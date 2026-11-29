@@ -102,6 +102,9 @@ public class Vacation : ITenantOwned
     /// <summary>Outlook "Block my calendar for this period": an Out of Office item covers the dates.</summary>
     public bool BlockCalendar { get; set; }
 
+    /// <summary>Outlook "Decline new invitations for events that occur during this period".</summary>
+    public bool DeclineInvitations { get; set; }
+
     public DateTimeOffset UpdatedAt { get; set; }
 }
 

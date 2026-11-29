@@ -62,7 +62,7 @@ public sealed record MailboxPlan(MailboxDelivery Delivery, IReadOnlyList<string>
 /// addresses only, SRS + ARC, loop-safe) and vacation replies (RFC 3834).
 /// </summary>
 public sealed class MailboxRules(BlueMailDbContext db, PgMailStore store, SystemMail mail, Srs srs, BmSettings settings, InboxOrganizer organizer,
-    ILogger<MailboxRules> log)
+    ILogger<MailboxRules> log, AwayDecliner away)
 {
     public const int MaxReceivedForForwarding = 25;
     public static readonly TimeSpan VacationInterval = TimeSpan.FromDays(4);
@@ -226,12 +226,25 @@ public sealed class MailboxRules(BlueMailDbContext db, PgMailStore store, System
     }
 
     /// <summary>After the copy is stored: forwards and the vacation reply. Failures are logged, never fail the delivery.</summary>
-    public async Task AfterDeliveryAsync(Guid tenant, Guid mailboxId, MailboxPlan plan, IncomingMessage m, CancellationToken ct, Guid? threadId = null)
+    public async Task AfterDeliveryAsync(Guid tenant, Guid mailboxId, MailboxPlan plan, IncomingMessage m, CancellationToken ct, Guid? threadId = null,
+        Guid? messageId = null)
     {
         if (threadId is { } thread && !plan.Blocked && plan.Delivery.SystemLabels.Contains(SystemLabels.Inbox))
         {
             // New mail in a snoozed conversation brings it back now (PROMPT 6.5).
             await new Mail.SnoozeService(db, store).WakeOnNewMailAsync(tenant, mailboxId, thread, ct);
+        }
+
+        if (messageId is { } mid && !plan.Blocked && m.Facts.Parts.Any(p => p.Type == "text/calendar"))
+        {
+            try
+            {
+                await away.CheckAsync(tenant, mailboxId, mid, ct);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                log.LogError(ex, "Declining an invitation while away failed for mailbox {Mailbox}", mailboxId);
+            }
         }
 
         if (plan.ForwardTo.Count == 0 && !plan.Vacation)

@@ -160,7 +160,7 @@ public sealed class OutgoingDispatcher(IServiceScopeFactory scopes, BmSettings s
                             var plan = await rules.PlanAsync(r.TenantId, mb, [rcpt], incoming, ct);
                             s.Position = 0;
                             var stored = await store.DeliverAsync(new DeliveryRequest(r.TenantId, s, facts, [plan.Delivery], incoming.ReceivedAt), ct);
-                            await rules.AfterDeliveryAsync(r.TenantId, mb, plan, incoming, ct, stored[0].ThreadId);
+                            await rules.AfterDeliveryAsync(r.TenantId, mb, plan, incoming, ct, stored[0].ThreadId, stored[0].MessageId);
                         }
                     }
 
@@ -235,12 +235,13 @@ public sealed class OutgoingDispatcher(IServiceScopeFactory scopes, BmSettings s
     public static Task<bool> HasMessageAsync(BlueMailDbContext db, Guid tenant, Guid mailbox, string rfcId, CancellationToken ct) =>
         db.Messages.IgnoreQueryFilters().AnyAsync(m => m.TenantId == tenant && m.MailboxId == mailbox && m.RfcMessageId == rfcId && m.ExpungedAt == null && m.DeletedAt == null, ct);
 
-    public static async Task DeliverRawAsync(PgMailStore store, Guid tenant, byte[] raw, MailboxDelivery target, CancellationToken ct)
+    /// <returns>The id of the stored message.</returns>
+    public static async Task<Guid> DeliverRawAsync(PgMailStore store, Guid tenant, byte[] raw, MailboxDelivery target, CancellationToken ct)
     {
         var s = new MemoryStream(raw, writable: false);
         var facts = MessageFacts.Extract(MimeMessage.Parse(s), s);
         s.Position = 0;
-        await store.DeliverAsync(new DeliveryRequest(tenant, s, facts, [target], DateTimeOffset.UtcNow), ct);
+        return (await store.DeliverAsync(new DeliveryRequest(tenant, s, facts, [target], DateTimeOffset.UtcNow), ct))[0].MessageId;
     }
 
     private static async Task<string?> LocaleAsync(BlueMailDbContext db, Guid user, CancellationToken ct) =>

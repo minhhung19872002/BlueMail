@@ -91,6 +91,7 @@ public static class ApplicationServices
         services.AddScoped<Features.Calendar.RoomBooker>();
         services.AddScoped<Features.Security.AccountNotices>();
         services.AddScoped<Features.Rules.MailboxRules>();
+        services.AddScoped<Features.Rules.AwayDecliner>();
         services.AddScoped<Features.Rules.InboxOrganizer>();
         services.AddScoped<Features.Mail.SnoozeService>();
         services.AddScoped<Features.Admin.Policies.PolicyService>();

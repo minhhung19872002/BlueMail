@@ -63,6 +63,8 @@ export interface Vacation {
   externalHtml?: string | null;
   /** Outlook "Block my calendar for this period". */
   blockCalendar?: boolean;
+  /** Outlook "Decline new invitations for events that occur during this period". */
+  declineInvitations?: boolean;
 }
 
 export interface ForwardingAddress {

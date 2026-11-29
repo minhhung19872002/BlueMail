@@ -1,3 +1,4 @@
+using Microsoft.Extensions.DependencyInjection;
 using BlueMail.Application.Features.Sending;
 using BlueMail.Dkim;
 using BlueMail.Domain.Mail;
@@ -11,7 +12,7 @@ namespace BlueMail.Application.Features.Rules;
 /// Mail BlueMail itself sends on a user's behalf (forwards, auto replies, verification codes): internal recipients
 /// are delivered directly, external ones go to the outbound queue (BlueMail.Outbound delivers, retries, bounces).
 /// </summary>
-public sealed class SystemMail(BlueMailDbContext db, PgMailStore store, BlobStore blobs, RecipientResolver resolver, DkimKeyService dkim)
+public sealed class SystemMail(BlueMailDbContext db, PgMailStore store, BlobStore blobs, RecipientResolver resolver, DkimKeyService dkim, IServiceProvider services)
 {
     /// <summary>Adds a DKIM signature of <paramref name="domain"/> when the tenant has a key for it.</summary>
     public async Task<byte[]> SignAsync(Guid tenant, string domain, byte[] message, CancellationToken ct)
@@ -55,8 +56,13 @@ public sealed class SystemMail(BlueMailDbContext db, PgMailStore store, BlobStor
         {
             foreach (var mb in r.MailboxIds)
             {
-                await OutgoingDispatcher.DeliverRawAsync(store, r.TenantId, message, new MailboxDelivery(mb, [SystemLabels.Inbox, SystemLabels.CategoryPrimary],
+                var stored = await OutgoingDispatcher.DeliverRawAsync(store, r.TenantId, message, new MailboxDelivery(mb, [SystemLabels.Inbox, SystemLabels.CategoryPrimary],
                     DeliveredTo: [rcpt]), ct);
+                if (!notification && System.Text.Encoding.ASCII.GetString(message).Contains("text/calendar", StringComparison.OrdinalIgnoreCase))
+                {
+                    // An invitation inside the organisation: a guest who is away may decline it at once (resolved here: it sends mail itself).
+                    await services.GetRequiredService<AwayDecliner>().CheckAsync(r.TenantId, mb, stored, ct);
+                }
             }
 
             return true;

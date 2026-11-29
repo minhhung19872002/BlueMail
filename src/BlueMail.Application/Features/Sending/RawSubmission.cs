@@ -142,7 +142,7 @@ public sealed class RawSubmission(IServiceProvider sp, BlueMailDbContext db, PgM
                 var plan = await rules.PlanAsync(r.TenantId, mb, [rcpt], incoming, ct);
                 s.Position = 0;
                 var stored = await store.DeliverAsync(new DeliveryRequest(r.TenantId, s, facts, [plan.Delivery], incoming.ReceivedAt), ct);
-                await rules.AfterDeliveryAsync(r.TenantId, mb, plan, incoming, ct, stored[0].ThreadId);
+                await rules.AfterDeliveryAsync(r.TenantId, mb, plan, incoming, ct, stored[0].ThreadId, stored[0].MessageId);
             }
 
             await OutgoingDispatcher.LogAsync(db, login.TenantId, rfcId, from, rcpt, forRecipients.Length, MailDirection.Internal, MailLogStatus.Delivered,

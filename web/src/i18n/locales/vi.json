@@ -824,7 +824,8 @@
     "turnOff": "Tắt",
     "outsideOwn": "Gửi thư trả lời khác cho người ngoài tổ chức",
     "outsideMessage": "Thư trả lời cho người ngoài tổ chức",
-    "blockCalendar": "Chặn lịch của tôi trong thời gian này (Vắng mặt)"
+    "blockCalendar": "Chặn lịch của tôi trong thời gian này (Vắng mặt)",
+    "declineInvitations": "Từ chối lời mời họp mới trong thời gian này"
   },
   "forwarding": {
     "title": "Chuyển tiếp",

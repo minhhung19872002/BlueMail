@@ -407,4 +407,38 @@ public class CalendarTests(StackFixture stack)
         var updated = await Data(await lucas.PostAsJsonAsync($"/api/v1/calendar/events/{created.GetProperty("id").GetGuid()}/forward", new { addresses = new[] { "ivan@acme.test" } }));
         updated.GetProperty("attendees").EnumerateArray().Should().Contain(a => a.GetProperty("address").GetString() == "ivan@acme.test");
     }
+
+    [Fact]
+    public async Task New_invitations_during_an_away_period_are_declined_for_the_guest()
+    {
+        using var lucas = await Client("lucas@acme.test");
+        using var olivia = await Client("olivia@acme.test");
+        var tag = Guid.NewGuid().ToString("N")[..6];
+        var away = DateTimeOffset.UtcNow.Date.AddDays(10);
+        (await olivia.PutAsJsonAsync("/api/v1/mail/vacation", new
+        {
+            enabled = true, startAt = new DateTimeOffset(away, TimeSpan.Zero), endAt = new DateTimeOffset(away.AddDays(5), TimeSpan.Zero), subject = "Away",
+            html = "<p>Away</p>", onlyContacts = false, onlyOrganization = false, declineInvitations = true,
+        })).EnsureSuccessStatusCode();
+        try
+        {
+            async Task Invite(string title, DateTimeOffset start) => await Data(await lucas.PostAsJsonAsync("/api/v1/calendar/events", new
+            {
+                summary = title, start, end = start.AddHours(1), allDay = false, timeZone = "UTC",
+                attendees = new[] { new { name = "Olivia", address = "olivia@acme.test" } }, reminderMinutes = (int?)null,
+            }));
+
+            await Invite("During " + tag, new DateTimeOffset(away.AddDays(1).AddHours(9), TimeSpan.Zero));
+            await LatestMessage(lucas, "Declined: During " + tag);
+
+            // A meeting after the period is left for her to answer.
+            await Invite("After " + tag, new DateTimeOffset(away.AddDays(8).AddHours(9), TimeSpan.Zero));
+            var invite = await LatestMessage(olivia, "Invitation: After " + tag);
+            (await Data(await olivia.GetAsync($"/api/v1/mail/messages/{invite}/invite"))).GetProperty("myResponse").ValueKind.Should().Be(JsonValueKind.Null);
+        }
+        finally
+        {
+            await olivia.PutAsJsonAsync("/api/v1/mail/vacation", new { enabled = false, subject = "", html = "" });
+        }
+    }
 }

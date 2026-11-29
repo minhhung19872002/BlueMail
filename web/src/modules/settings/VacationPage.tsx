@@ -66,6 +66,9 @@ export function VacationPage() {
         <Checkbox checked={!!v.blockCalendar} disabled={!v.startAt || !v.endAt} onChange={(e) => setV({ ...v, blockCalendar: e.target.checked })}>
           {t("vacation.blockCalendar")}
         </Checkbox>
+        <Checkbox checked={!!v.declineInvitations} disabled={!v.startAt || !v.endAt} onChange={(e) => setV({ ...v, declineInvitations: e.target.checked })}>
+          {t("vacation.declineInvitations")}
+        </Checkbox>
         <Typography.Text type="secondary">{t("vacation.rules")}</Typography.Text>
         {error && <Alert type="error" showIcon message={error} />}
         <Button type="primary" onClick={() => void save()}>{t("vacation.save")}</Button>

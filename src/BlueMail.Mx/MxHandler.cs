@@ -511,7 +511,7 @@ public sealed class MxHandler(
         });
         // Authentication results as an ARC-Authentication-Results value, when we pass the message on.
         var authValue = arHeader[(arHeader.IndexOf(';', StringComparison.Ordinal) + 1)..].Replace("\r\n\t", " ", StringComparison.Ordinal).Trim();
-        var after = new List<(Guid Tenant, Guid Mailbox, MailboxPlan Plan, IncomingMessage Incoming, Guid Thread)>();
+        var after = new List<(Guid Tenant, Guid Mailbox, MailboxPlan Plan, IncomingMessage Incoming, Guid Thread, Guid Message)>();
         try
         {
             foreach (var group in plan.GroupBy(p => (p.Tenant, Kind: p.Verdict.Decision is SpamDecision.Reject or SpamDecision.Quarantine)))
@@ -533,7 +533,7 @@ public sealed class MxHandler(
                     var copies = await store.DeliverAsync(new DeliveryRequest(group.Key.Tenant, final, facts, [mailboxPlan.Delivery], receivedAt,
                         authJson, v.Score, v.ReportJson, statuses), ct);
                     final.Position = 0;
-                    after.Add((group.Key.Tenant, v.MailboxId, mailboxPlan, incoming, copies[0].ThreadId));
+                    after.Add((group.Key.Tenant, v.MailboxId, mailboxPlan, incoming, copies[0].ThreadId, copies[0].MessageId));
                 }
             }
 
@@ -570,9 +570,9 @@ public sealed class MxHandler(
             await scope.ServiceProvider.GetRequiredService<SystemMail>().SendAsync(bccTenant, null, srs, bccTarget, raw.Value, string.IsNullOrEmpty(srs), null, msgId, ct);
         }
 
-        foreach (var (t, mb, mailboxPlan, incoming, thread) in after)
+        foreach (var (t, mb, mailboxPlan, incoming, thread, storedId) in after)
         {
-            await rules.AfterDeliveryAsync(t, mb, mailboxPlan, incoming, ct, thread);
+            await rules.AfterDeliveryAsync(t, mb, mailboxPlan, incoming, ct, thread, storedId);
         }
 
         var ok = new SmtpReply(250, "2.0.0", "Message accepted for delivery");

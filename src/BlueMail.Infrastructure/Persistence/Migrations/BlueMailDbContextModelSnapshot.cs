@@ -5587,6 +5587,10 @@ namespace BlueMail.Infrastructure.Persistence.Migrations
                         .HasColumnType("boolean")
                         .HasColumnName("block_calendar");
 
+                    b.Property<bool>("DeclineInvitations")
+                        .HasColumnType("boolean")
+                        .HasColumnName("decline_invitations");
+
                     b.Property<bool>("Enabled")
                         .HasColumnType("boolean")
                         .HasColumnName("enabled");
