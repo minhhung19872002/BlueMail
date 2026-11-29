@@ -13,3 +13,12 @@ export const fontSizes = [
   { key: "large", css: "18px" },
   { key: "huge", css: "24px" },
 ] as const;
+
+// Outlook "Highlight": text background colours (the first is "no colour").
+export const highlightColors = ["", "#fff475", "#ccff90", "#a7ffeb", "#aecbfa", "#fdcfe8", "#fbbc04", "#e8eaed"] as const;
+
+// A small emoji panel like Outlook's: inserted as Unicode text, no images or service.
+export const emojis = [
+  "😀", "😊", "😂", "😉", "😍", "🤔", "😢", "😮", "😡", "👍", "👎", "👏", "🙏", "💪", "🎉", "❤️",
+  "✅", "❌", "⚠️", "📌", "📎", "📅", "⏰", "💡", "🔥", "⭐", "🚀", "☕", "🌟", "👋", "🤝", "📞",
+] as const;

@@ -52,6 +52,7 @@ Ký hiệu: ✅ có · ⚠️ có một phần · ❌ chưa có · — không á
 | Search Folders (thư mục tìm kiếm: chưa đọc, gắn cờ, từ người cụ thể, thư lớn, thư cũ, có tệp, có từ…, tuỳ chỉnh) | ✅ | "+" ở mục Thư mục tìm kiếm trong cột thư mục (các mẫu theo nhóm như hộp thoại New Search Folder) hoặc "Lưu tìm kiếm" trên trang kết quả; số thư chưa đọc, ghim vào Yêu thích; lưu trong cài đặt người dùng (tối đa 20), truy vấn hỏng bị từ chối |
 | Cửa sổ vừa khít màn hình (cột thư mục, danh sách, ngăn đọc cuộn riêng) | ✅ | Trên máy tính trang không cuộn, như Outlook |
 | Recall This Message (thu hồi thư) | ✅ | Menu "…" của thư mình đã gửi: xoá các bản người trong tổ chức chưa mở, báo cáo từng người nhận (Đã thu hồi / Đã mở / Ngoài tổ chức / Không còn bản nào); thư đã ra Internet không thu hồi được (như Outlook); legal hold vẫn giữ bản lưu |
+| Format Text khi soạn (kiểu Normal/Heading, phông, cỡ, đậm/nghiêng/gạch, màu chữ, tô sáng, căn trái/giữa/phải/đều, danh sách, thụt lề, liên kết, ảnh, bảng với chèn/xoá hàng cột, emoji, hoàn tác/làm lại) | ✅ | Chỉ số trên/dưới và Format Painter chưa có (ít dùng trong thư) |
 | Save as MSG | — | Định dạng riêng của Microsoft (CFB); BlueMail lưu .eml chuẩn RFC 5322 |
 | Translate | — | Cần gửi nội dung thư tới dịch vụ dịch bên ngoài; không làm để thư không rời máy chủ |
 | Read Aloud, Zoom | — | Dùng tính năng của trình duyệt |

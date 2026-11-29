@@ -525,7 +525,30 @@
       "high": "Mức quan trọng cao",
       "low": "Mức quan trọng thấp"
     },
-    "readReceipt": "Yêu cầu xác nhận đã đọc"
+    "readReceipt": "Yêu cầu xác nhận đã đọc",
+    "highlight": "Tô sáng",
+    "noHighlight": "Không tô sáng",
+    "emoji": "Biểu tượng cảm xúc",
+    "tableTools": "Bảng",
+    "tableCmd": {
+      "addRowBefore": "Chèn hàng phía trên",
+      "addRowAfter": "Chèn hàng phía dưới",
+      "addColumnBefore": "Chèn cột bên trái",
+      "addColumnAfter": "Chèn cột bên phải",
+      "deleteRow": "Xoá hàng",
+      "deleteColumn": "Xoá cột",
+      "deleteTable": "Xoá bảng"
+    },
+    "undoEdit": "Bỏ bước vừa gõ (Ctrl+Z)",
+    "redoEdit": "Làm lại (Ctrl+Y)",
+    "styles": "Kiểu",
+    "style": {
+      "normal": "Bình thường",
+      "h1": "Tiêu đề 1",
+      "h2": "Tiêu đề 2",
+      "h3": "Tiêu đề 3"
+    },
+    "alignJustify": "Căn đều hai bên"
   },
   "signatures": {
     "title": "Chữ ký và mẫu thư",

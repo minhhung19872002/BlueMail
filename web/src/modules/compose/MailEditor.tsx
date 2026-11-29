@@ -3,7 +3,7 @@ import { Button, Divider, Dropdown, Input, Popover, Space, Tooltip } from "antd"
 import {
   AlignCenterOutlined, AlignLeftOutlined, AlignRightOutlined, BoldOutlined, ClearOutlined, FontColorsOutlined, FontSizeOutlined,
   ItalicOutlined, LinkOutlined, OrderedListOutlined, PictureOutlined, StrikethroughOutlined, TableOutlined, UnderlineOutlined,
-  UnorderedListOutlined, MenuFoldOutlined, MenuUnfoldOutlined,
+  UnorderedListOutlined, MenuFoldOutlined, MenuUnfoldOutlined, HighlightOutlined, SmileOutlined, MenuOutlined, UndoOutlined, RedoOutlined,
 } from "@ant-design/icons";
 import { EditorContent, useEditor, type Editor } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
@@ -13,7 +13,7 @@ import Image from "@tiptap/extension-image";
 import { TableKit } from "@tiptap/extension-table";
 import { Placeholder } from "@tiptap/extensions";
 import { useTranslation } from "react-i18next";
-import { fontFamilies, fontSizes, textColors } from "./editorPalette";
+import { emojis, fontFamilies, fontSizes, highlightColors, textColors } from "./editorPalette";
 import { composeApi, type Suggestion } from "./composeApi";
 import { mentionQuery } from "./compose";
 
@@ -174,6 +174,18 @@ function Toolbar({ editor, onPickImage }: { editor: Editor; onPickImage: (f: Fil
   return (
     <div className="bm-editor-toolbar" role="toolbar" aria-label={t("compose.formatting")}>
       <Space size={0} wrap>
+        {b(t("compose.undoEdit"), <UndoOutlined />, false, () => c().undo().run())}
+        {b(t("compose.redoEdit"), <RedoOutlined />, false, () => c().redo().run())}
+        <Divider type="vertical" />
+        <Dropdown trigger={["click"]} menu={{
+          // Outlook "Styles": Normal and headings.
+          items: (["normal", "h1", "h2", "h3"] as const).map((k) => ({ key: k, label: t(`compose.style.${k}`) })),
+          onClick: ({ key }) => (key === "normal" ? c().setParagraph().run() : c().setHeading({ level: Number(key.slice(1)) as 1 | 2 | 3 }).run()),
+        }}>
+          <Button size="small" type="text" aria-label={t("compose.styles")}>
+            {t(`compose.style.${editor.isActive("heading", { level: 1 }) ? "h1" : editor.isActive("heading", { level: 2 }) ? "h2" : editor.isActive("heading", { level: 3 }) ? "h3" : "normal"}`)}
+          </Button>
+        </Dropdown>
         <Dropdown trigger={["click"]} menu={{
           items: fontFamilies.map((f) => ({ key: f.key, label: t(`compose.font.${f.key}`) })),
           onClick: ({ key }) => c().setFontFamily(fontFamilies.find((f) => f.key === key)!.css).run(),
@@ -205,10 +217,22 @@ function Toolbar({ editor, onPickImage }: { editor: Editor; onPickImage: (f: Fil
         }>
           <Button size="small" type="text" icon={<FontColorsOutlined />} aria-label={t("compose.textColor")} />
         </Popover>
+        <Popover trigger="click" content={
+          <div className="bm-palette" role="radiogroup" aria-label={t("compose.highlight")}>
+            {highlightColors.map((col, i) => (
+              <button key={col || "none"} type="button" className={col ? "bm-swatch" : "bm-swatch bm-swatch-none"} style={col ? { background: col } : undefined}
+                aria-label={col ? t("mail.colorN", { n: i }) : t("compose.noHighlight")}
+                onClick={() => (col ? c().setBackgroundColor(col).run() : c().unsetBackgroundColor().run())} />
+            ))}
+          </div>
+        }>
+          <Button size="small" type="text" icon={<HighlightOutlined />} aria-label={t("compose.highlight")} />
+        </Popover>
         <Divider type="vertical" />
         {b(t("compose.alignStart"), <AlignLeftOutlined />, editor.isActive({ textAlign: "left" }), () => c().setTextAlign("left").run())}
         {b(t("compose.alignCenter"), <AlignCenterOutlined />, editor.isActive({ textAlign: "center" }), () => c().setTextAlign("center").run())}
         {b(t("compose.alignEnd"), <AlignRightOutlined />, editor.isActive({ textAlign: "right" }), () => c().setTextAlign("right").run())}
+        {b(t("compose.alignJustify"), <MenuOutlined />, editor.isActive({ textAlign: "justify" }), () => c().setTextAlign("justify").run())}
         {b(t("compose.bulletList"), <UnorderedListOutlined />, editor.isActive("bulletList"), () => c().toggleBulletList().run())}
         {b(t("compose.orderedList"), <OrderedListOutlined />, editor.isActive("orderedList"), () => c().toggleOrderedList().run())}
         {b(t("compose.indent"), <MenuUnfoldOutlined className="bm-flip-rtl" />, false, () => c().sinkListItem("listItem").run())}
@@ -237,7 +261,34 @@ function Toolbar({ editor, onPickImage }: { editor: Editor; onPickImage: (f: Fil
             input.click();
           }} />
         </Tooltip>
-        {b(t("compose.table"), <TableOutlined />, editor.isActive("table"), () => c().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run())}
+        <Popover trigger="click" content={
+          <div className="bm-emoji-panel" role="group" aria-label={t("compose.emoji")}>
+            {emojis.map((e) => (
+              <button key={e} type="button" className="bm-emoji" aria-label={e} onClick={() => c().insertContent(e).run()}>{e}</button>
+            ))}
+          </div>
+        }>
+          <Tooltip title={t("compose.emoji")}><Button size="small" type="text" icon={<SmileOutlined />} aria-label={t("compose.emoji")} /></Tooltip>
+        </Popover>
+        {editor.isActive("table") ? (
+          // Outlook's Table tab while the cursor is in a table: rows, columns, delete.
+          <Dropdown trigger={["click"]} menu={{
+            items: (["addRowBefore", "addRowAfter", "addColumnBefore", "addColumnAfter", "deleteRow", "deleteColumn", "deleteTable"] as const)
+              .map((k) => ({ key: k, label: t(`compose.tableCmd.${k}`), danger: k.startsWith("delete") })),
+            onClick: ({ key }) => {
+              const chain = c();
+              if (key === "addRowBefore") chain.addRowBefore().run();
+              if (key === "addRowAfter") chain.addRowAfter().run();
+              if (key === "addColumnBefore") chain.addColumnBefore().run();
+              if (key === "addColumnAfter") chain.addColumnAfter().run();
+              if (key === "deleteRow") chain.deleteRow().run();
+              if (key === "deleteColumn") chain.deleteColumn().run();
+              if (key === "deleteTable") chain.deleteTable().run();
+            },
+          }}>
+            <Button size="small" type="primary" icon={<TableOutlined />} aria-label={t("compose.tableTools")} />
+          </Dropdown>
+        ) : b(t("compose.table"), <TableOutlined />, false, () => c().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run())}
         {b(t("compose.clearFormatting"), <ClearOutlined />, false, () => c().unsetAllMarks().clearNodes().run())}
       </Space>
     </div>

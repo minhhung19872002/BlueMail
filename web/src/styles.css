@@ -445,3 +445,7 @@ kbd { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; bor
 .bm-sf-group { display: block; border-block-end: 1px solid var(--bm-border); margin-block-end: 2px; }
 .bm-sf-query { overflow-wrap: anywhere; }
 .bm-recall-addr { overflow-wrap: anywhere; }
+.bm-swatch-none { background: var(--bm-surface); border: 1px dashed var(--bm-border); }
+.bm-emoji-panel { display: grid; grid-template-columns: repeat(8, 32px); gap: 2px; }
+.bm-emoji { inline-size: 32px; block-size: 32px; font-size: 18px; border: 0; background: none; border-radius: 4px; cursor: pointer; }
+.bm-emoji:hover, .bm-emoji:focus-visible { background: var(--bm-bg); }
