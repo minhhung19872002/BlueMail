@@ -42,3 +42,13 @@ describe("format painter", () => {
   });
 });
 
+describe("horizontal line", () => {
+  it("is kept as <hr> in the message", () => {
+    const e = new Editor({ extensions: [StarterKit], content: "<p>a</p>" });
+    e.commands.setTextSelection(2);
+    e.commands.setHorizontalRule();
+    expect(e.getHTML()).toContain("<hr>");
+    e.destroy();
+  });
+});
+

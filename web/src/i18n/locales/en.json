@@ -613,7 +613,8 @@
     "saveSent": {
       "title": "Save the sent copy in",
       "sentOnly": "Sent only"
-    }
+    },
+    "horizontalLine": "Horizontal line"
   },
   "signatures": {
     "title": "Signatures and templates",

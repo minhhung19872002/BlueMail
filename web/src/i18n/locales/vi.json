@@ -613,7 +613,8 @@
     "saveSent": {
       "title": "Lưu bản đã gửi vào",
       "sentOnly": "Chỉ Đã gửi"
-    }
+    },
+    "horizontalLine": "Đường kẻ ngang"
   },
   "signatures": {
     "title": "Chữ ký và mẫu thư",

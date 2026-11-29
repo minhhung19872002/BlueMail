@@ -3,7 +3,7 @@ import { Button, Divider, Dropdown, Input, Popover, Space, Tooltip } from "antd"
 import {
   AlignCenterOutlined, AlignLeftOutlined, AlignRightOutlined, BoldOutlined, ClearOutlined, FontColorsOutlined, FontSizeOutlined,
   ItalicOutlined, LinkOutlined, OrderedListOutlined, PictureOutlined, StrikethroughOutlined, TableOutlined, UnderlineOutlined,
-  UnorderedListOutlined, FormatPainterOutlined, MenuFoldOutlined, MenuUnfoldOutlined, HighlightOutlined, SmileOutlined, MenuOutlined, UndoOutlined, RedoOutlined,
+  UnorderedListOutlined, FormatPainterOutlined, MinusOutlined, MenuFoldOutlined, MenuUnfoldOutlined, HighlightOutlined, SmileOutlined, MenuOutlined, UndoOutlined, RedoOutlined,
 } from "@ant-design/icons";
 import { EditorContent, useEditor, type Editor } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
@@ -229,6 +229,8 @@ function Toolbar({ editor, onPickImage }: { editor: Editor; onPickImage: (f: Fil
         {b(t("compose.strike"), <StrikethroughOutlined />, editor.isActive("strike"), () => c().toggleStrike().run())}
         {b(t("compose.superscript"), <span className="bm-script-icon" aria-hidden>x²</span>, editor.isActive("superscript"), () => c().toggleSuperscript().run())}
         {b(t("compose.subscript"), <span className="bm-script-icon" aria-hidden>x₂</span>, editor.isActive("subscript"), () => c().toggleSubscript().run())}
+        {/* Outlook "Insert › Horizontal Line". */}
+        {b(t("compose.horizontalLine"), <MinusOutlined />, false, () => c().setHorizontalRule().run())}
         <Popover trigger="click" content={
           <div className="bm-palette" role="radiogroup" aria-label={t("compose.textColor")}>
             {textColors.map((col, i) => (
