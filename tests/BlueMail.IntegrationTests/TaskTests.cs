@@ -198,6 +198,13 @@ public class TaskTests(StackFixture stack)
         var nextDue = DateOnly.Parse(regenerated!.Value.GetProperty("dueDate").GetString()!, System.Globalization.CultureInfo.InvariantCulture);
         var utcToday = DateOnly.FromDateTime(DateTime.UtcNow);
         nextDue.DayNumber.Should().BeInRange(utcToday.DayNumber + 2, utcToday.DayNumber + 4, "three days after today in the user's zone");
+
+        // "The last Friday of every month".
+        title = "Họp cuối tháng " + Guid.NewGuid().ToString("N")[..6];
+        var monthly = await Data(await joao.PostAsJsonAsync("/api/v1/tasks", new { title, dueDate = "2026-12-25", recurrence = "MONTHLY;BYDAY=-1FR" }));
+        stored = monthly.GetProperty("recurrence").GetString();
+        stored.Should().Be("MONTHLY;BYDAY=-1FR");
+        (await CompleteAsync(monthly.GetProperty("id").GetGuid(), "2026-12-25"))!.Value.GetProperty("dueDate").GetString().Should().Be("2027-01-29");
     }
 }
 

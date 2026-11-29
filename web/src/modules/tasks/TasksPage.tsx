@@ -258,7 +258,8 @@ function useRepeatLabel() {
     const day = (d: number) => new Intl.DateTimeFormat(i18n.language, { weekday: "short", timeZone: "UTC" }).format(new Date(Date.UTC(2026, 0, 4 + d)));
     return [
       t("tasks.repeat.every", { count: r.interval, unit: r.unit }),
-      ...(r.days.length > 0 ? [t("tasks.repeat.on", { days: r.days.map(day).join(", ") })] : []),
+      ...(r.unit === "MONTHLY" && r.nth && r.days[0] !== undefined ? [t("tasks.repeat.onNth", { ordinal: t(`tasks.repeat.nth.${r.nth < 0 ? "last" : r.nth}`), day: day(r.days[0]) })]
+        : r.days.length > 0 ? [t("tasks.repeat.on", { days: r.days.map(day).join(", ") })] : []),
       ...(r.until ? [t("tasks.repeat.until", { date: r.until })] : []),
       ...(r.fromCompletion ? [t("tasks.repeat.afterDone")] : []),
       ...(r.count ? [t("tasks.repeat.timesLeft", { count: r.count })] : []),
@@ -300,12 +301,28 @@ function RepeatEditor({ initial, onOk, onCancel }: { initial: RepeatRule; onOk: 
           <span>{t("tasks.repeat.everyLabel")}</span>
           <InputNumber min={1} max={99} precision={0} value={rule.interval} aria-label={t("tasks.repeat.interval")}
             onChange={(n) => setRule({ ...rule, interval: Math.min(99, Math.max(1, Number(n) || 1)) })} />
-          <Select value={rule.unit} aria-label={t("tasks.repeat.unit")} className="bm-repeat-unit" onChange={(unit: RepeatUnit) => setRule({ ...rule, unit })}
+          <Select value={rule.unit} aria-label={t("tasks.repeat.unit")} className="bm-repeat-unit" onChange={(unit: RepeatUnit) => setRule({ ...rule, unit, nth: null, days: unit === "WEEKLY" && !rule.nth ? rule.days : [] })}
             options={(["DAILY", "WEEKLY", "MONTHLY", "YEARLY"] as RepeatUnit[]).map((u) => ({ value: u, label: t("tasks.repeat.units", { unit: u }) }))} />
         </Space>
         <Checkbox checked={!!rule.fromCompletion} onChange={(e) => setRule({ ...rule, fromCompletion: e.target.checked, days: e.target.checked ? [] : rule.days })}>
           {t("tasks.repeat.regenerate")}
         </Checkbox>
+        {rule.unit === "MONTHLY" && !rule.fromCompletion && (
+          // Outlook "The [second] [Monday] of every N months"; without it, the same day number as the due date.
+          <Space wrap>
+            <Checkbox checked={!!rule.nth} onChange={(e) => setRule({ ...rule, nth: e.target.checked ? 1 : null, days: e.target.checked ? [1] : [] })}>
+              {t("tasks.repeat.byWeekday")}
+            </Checkbox>
+            {rule.nth && (
+              <>
+                <Select value={rule.nth} aria-label={t("tasks.repeat.which")} className="bm-repeat-unit" onChange={(nth: number) => setRule({ ...rule, nth })}
+                  options={[1, 2, 3, 4, -1].map((n) => ({ value: n, label: t(`tasks.repeat.nth.${n < 0 ? "last" : n}`) }))} />
+                <Select value={rule.days[0] ?? 1} aria-label={t("tasks.repeat.weekday")} className="bm-repeat-unit" onChange={(d: number) => setRule({ ...rule, days: [d] })}
+                  options={[1, 2, 3, 4, 5, 6, 0].map((d) => ({ value: d, label: day(d) }))} />
+              </>
+            )}
+          </Space>
+        )}
         {rule.unit === "WEEKLY" && !rule.fromCompletion && (
           <Checkbox.Group value={rule.days} aria-label={t("tasks.repeat.days")} onChange={(v) => setRule({ ...rule, days: v as number[] })}
             options={[1, 2, 3, 4, 5, 6, 0].map((d) => ({ value: d, label: day(d) }))} />

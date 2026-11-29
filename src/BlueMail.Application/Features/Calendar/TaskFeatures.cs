@@ -55,7 +55,8 @@ public static class TaskRecurrence
     /// </summary>
     /// <remarks><see cref="Count"/>: occurrences left counting the current task (Outlook "End after N occurrences"); the next task gets one less.</remarks>
     /// <remarks><see cref="FromCompletion"/>: Outlook "Regenerate new task N … after each task is completed" (FROM=COMPLETION).</remarks>
-    public sealed record Rule(string Unit, int Interval, IReadOnlyList<DayOfWeek> Days, DateOnly? Until, int? Count = null, bool FromCompletion = false)
+    /// <remarks><see cref="Nth"/>: for MONTHLY, the Nth (1-4, or -1 = last) of the single day in <see cref="Days"/> ("the second Monday").</remarks>
+    public sealed record Rule(string Unit, int Interval, IReadOnlyList<DayOfWeek> Days, DateOnly? Until, int? Count = null, bool FromCompletion = false, int? Nth = null)
     {
         /// <summary>The stored form: a simple choice when it is one, otherwise "WEEKLY;INTERVAL=2;BYDAY=MO,WE;UNTIL=2027-01-31".</summary>
         public override string ToString()
@@ -74,7 +75,7 @@ public static class TaskRecurrence
 
             if (Days.Count > 0)
             {
-                parts.Add("BYDAY=" + string.Join(',', Days.Select(d => DayCodes[(int)d])));
+                parts.Add("BYDAY=" + (Nth is { } nth ? nth.ToString(System.Globalization.CultureInfo.InvariantCulture) : "") + string.Join(',', Days.Select(d => DayCodes[(int)d])));
             }
 
             if (Until is { } u)
@@ -120,6 +121,7 @@ public static class TaskRecurrence
         DateOnly? until = null;
         int? count = null;
         var fromCompletion = false;
+        int? nth = null;
         var seen = new HashSet<string>(StringComparer.Ordinal);
         foreach (var part in parts.Skip(1))
         {
@@ -135,6 +137,21 @@ public static class TaskRecurrence
                 case "INTERVAL" when int.TryParse(value, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var n) && n is >= 1 and <= 99:
                     interval = n;
                     break;
+                case "BYDAY" when parts[0] == "MONTHLY":
+                {
+                    // One ordinal day: 1MO..4MO, or -1MO for the last one in the month.
+                    var code = value.Length >= 3 ? value[^2..] : "";
+                    var d = Array.IndexOf(DayCodes, code);
+                    if (d < 0 || value[..^2] is not ("1" or "2" or "3" or "4" or "-1"))
+                    {
+                        return null;
+                    }
+
+                    nth = int.Parse(value[..^2], System.Globalization.NumberStyles.AllowLeadingSign, System.Globalization.CultureInfo.InvariantCulture);
+                    days.Add((DayOfWeek)d);
+                    break;
+                }
+
                 case "BYDAY" when parts[0] == "WEEKLY":
                     foreach (var code in value.Split(','))
                     {
@@ -167,7 +184,7 @@ public static class TaskRecurrence
         // An end date or a number of occurrences, not both (as in Outlook's "Range of recurrence").
         // Counting from the completion day has no week days (Outlook offers only "N units after").
         return (until is not null && count is not null) || (fromCompletion && days.Count > 0) ? null
-            : new Rule(parts[0], interval, days.OrderBy(Offset).ToList(), until, count, fromCompletion);
+            : new Rule(parts[0], interval, days.OrderBy(Offset).ToList(), until, count, fromCompletion, nth);
     }
 
     /// <summary>
@@ -192,6 +209,7 @@ public static class TaskRecurrence
             "DAILY" => due.AddDays(r.Interval),
             "WEEKLY" when r.Days.Count > 0 => NextWeekday(due, r),
             "WEEKLY" => due.AddDays(7 * r.Interval),
+            "MONTHLY" when r.Nth is { } nth => NthWeekday(due.AddDays(1 - due.Day).AddMonths(r.Interval), r.Days[0], nth),
             "MONTHLY" => due.AddMonths(r.Interval),
             _ => due.AddYears(r.Interval),
         };
@@ -203,6 +221,18 @@ public static class TaskRecurrence
         Parse(text) is { Count: { } n } r ? (r with { Count = n - 1 }).ToString() : text;
 
     private static int Offset(DayOfWeek d) => ((int)d + 6) % 7;
+
+    /// <summary>The <paramref name="nth"/> (1-4, or -1 = last) <paramref name="day"/> of the month that starts on <paramref name="first"/>.</summary>
+    public static DateOnly NthWeekday(DateOnly first, DayOfWeek day, int nth)
+    {
+        if (nth < 0)
+        {
+            var last = first.AddMonths(1).AddDays(-1);
+            return last.AddDays(-(((int)last.DayOfWeek - (int)day + 7) % 7));
+        }
+
+        return first.AddDays(((int)day - (int)first.DayOfWeek + 7) % 7 + 7 * (nth - 1));
+    }
 
     // A later chosen day in the same week (Monday to Sunday), else the first chosen day N weeks on.
     private static DateOnly NextWeekday(DateOnly due, Rule r)

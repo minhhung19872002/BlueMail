@@ -1994,7 +1994,18 @@
       "endAfter": "Kết thúc sau",
       "occurrences": "lần",
       "afterDone": "sau mỗi lần hoàn thành",
-      "regenerate": "Tính từ ngày hoàn thành việc (tạo việc mới sau khi xong)"
+      "regenerate": "Tính từ ngày hoàn thành việc (tạo việc mới sau khi xong)",
+      "onNth": "vào {day} {ordinal} của tháng",
+      "byWeekday": "Theo thứ trong tháng",
+      "which": "Lần thứ",
+      "weekday": "Thứ trong tuần",
+      "nth": {
+        "1": "thứ nhất",
+        "2": "thứ hai",
+        "3": "thứ ba",
+        "4": "thứ tư",
+        "last": "cuối cùng"
+      }
     },
     "repeatNeedsDue": "Hãy chọn ngày hạn cho việc lặp lại.",
     "steps": {

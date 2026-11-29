@@ -1994,7 +1994,18 @@
       "endAfter": "End after",
       "occurrences": "occurrences",
       "afterDone": "after each completion",
-      "regenerate": "Count from the day the task is completed (regenerate a new task)"
+      "regenerate": "Count from the day the task is completed (regenerate a new task)",
+      "onNth": "on the {ordinal} {day}",
+      "byWeekday": "On a week day of the month",
+      "which": "Which one",
+      "weekday": "Day of the week",
+      "nth": {
+        "1": "first",
+        "2": "second",
+        "3": "third",
+        "4": "fourth",
+        "last": "last"
+      }
     },
     "repeatNeedsDue": "Choose a due date for a repeating task.",
     "steps": {

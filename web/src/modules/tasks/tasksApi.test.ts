@@ -74,6 +74,9 @@ describe("task repeat rules", () => {
     expect(parseRepeat("DAILY;COUNT=3;UNTIL=2027-01-01")).toBeNull();
     expect(formatRepeat({ unit: "WEEKLY", interval: 2, days: [1], until: null, fromCompletion: true })).toBe("WEEKLY;INTERVAL=2;FROM=COMPLETION");
     expect(parseRepeat("WEEKLY;BYDAY=MO;FROM=COMPLETION")).toBeNull();
+    expect(formatRepeat(parseRepeat("MONTHLY;BYDAY=-1FR;INTERVAL=3")!)).toBe("MONTHLY;INTERVAL=3;BYDAY=-1FR");
+    expect(formatRepeat({ unit: "MONTHLY", interval: 1, days: [1], until: null, nth: 2 })).toBe("MONTHLY;BYDAY=2MO");
+    expect(parseRepeat("MONTHLY;BYDAY=5MO")).toBeNull();
   });
 
   it("refuse what the server refuses", () => {

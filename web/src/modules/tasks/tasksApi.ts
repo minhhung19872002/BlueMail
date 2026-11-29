@@ -54,6 +54,8 @@ export interface RepeatRule {
   count?: number | null;
   /** Outlook "Regenerate new task … after each task is completed" (FROM=COMPLETION, no week days). */
   fromCompletion?: boolean;
+  /** Months only: the Nth (1-4, -1 = last) of days[0], "the second Monday". */
+  nth?: number | null;
 }
 
 const dayCodes = ["SU", "MO", "TU", "WE", "TH", "FR", "SA"];
@@ -76,6 +78,11 @@ export function parseRepeat(text: string | null | undefined): RepeatRule | null 
       const days = value.split(",").map((c) => dayCodes.indexOf(c));
       if (days.some((d) => d < 0) || new Set(days).size !== days.length) return null;
       rule.days = days.sort((a, b) => mondayFirst(a) - mondayFirst(b));
+    } else if (key === "BYDAY" && unit === "MONTHLY") {
+      const m = /^(-1|[1-4])(SU|MO|TU|WE|TH|FR|SA)$/.exec(value);
+      if (!m) return null;
+      rule.nth = Number(m[1]);
+      rule.days = [dayCodes.indexOf(m[2]!)];
     } else if (key === "UNTIL" && /^\d{4}-\d{2}-\d{2}$/.test(value)) rule.until = value;
     else if (key === "COUNT" && /^\d{1,3}$/.test(value) && Number(value) >= 1) rule.count = Number(value);
     else if (key === "FROM" && value === "COMPLETION") rule.fromCompletion = true;
@@ -89,11 +96,12 @@ export function formatRepeat(r: RepeatRule): string {
   const days = [...new Set(r.days)].sort((a, b) => mondayFirst(a) - mondayFirst(b));
   const weekdays = r.unit === "WEEKLY" && days.length === 5 && !days.includes(0) && !days.includes(6);
   if (r.fromCompletion) days.length = 0;
-  if (r.interval === 1 && !r.until && !r.count && !r.fromCompletion && (days.length === 0 || weekdays)) return weekdays ? "WEEKDAYS" : r.unit;
+  if (r.interval === 1 && !r.until && !r.count && !r.fromCompletion && !(r.unit === "MONTHLY" && r.nth) && (days.length === 0 || weekdays)) return weekdays ? "WEEKDAYS" : r.unit;
   return [
     r.unit,
     ...(r.interval !== 1 ? [`INTERVAL=${r.interval}`] : []),
     ...(r.unit === "WEEKLY" && days.length > 0 ? [`BYDAY=${days.map((d) => dayCodes[d]).join(",")}`] : []),
+    ...(r.unit === "MONTHLY" && r.nth && days.length === 1 && !r.fromCompletion ? [`BYDAY=${r.nth}${dayCodes[days[0]!]}`] : []),
     ...(r.until ? [`UNTIL=${r.until}`] : []),
     ...(r.count && !r.until ? [`COUNT=${r.count}`] : []),
     ...(r.fromCompletion ? ["FROM=COMPLETION"] : []),
