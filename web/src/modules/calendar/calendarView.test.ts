@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import dayjs from "dayjs";
-import { dueReminders, eventDates, layoutDay, reminderKey, repeatKind, repeatToRrule, ruleFor, rruleToRepeat, step, visibleDays } from "./calendarView";
+import { dueReminders, eventDates, layoutDay, reminderKey, repeatKind, repeatToRrule, ruleFor, rruleToRepeat, step, visibleDays, isoWeek } from "./calendarView";
 
 const tz = "Asia/Ho_Chi_Minh";
 
@@ -143,6 +143,16 @@ describe("appointment recurrence dialog", () => {
     for (const r of ["FREQ=MONTHLY;BYMONTHDAY=15", "FREQ=YEARLY;BYMONTH=3", "FREQ=MONTHLY;BYDAY=1MO,3MO", "FREQ=HOURLY", "FREQ=WEEKLY;BYSETPOS=1"]) {
       expect(rruleToRepeat(r)).toBeNull();
     }
+  });
+});
+
+describe("week numbers", () => {
+  it("follow ISO 8601", () => {
+    expect(isoWeek(dayjs("2026-11-30"))).toBe(49);
+    expect(isoWeek(dayjs("2027-01-01"))).toBe(53); // Friday: last week of 2026
+    expect(isoWeek(dayjs("2027-01-04"))).toBe(1);
+    expect(isoWeek(dayjs("2024-12-30"))).toBe(1); // Monday of 2025's week 1
+    expect(isoWeek(dayjs("2021-01-03"))).toBe(53);
   });
 });
 

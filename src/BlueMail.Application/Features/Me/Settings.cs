@@ -51,6 +51,12 @@ public sealed record MailSettings
     /// <summary>Outlook "Show a second time zone" in the day and week views (an IANA zone), or null.</summary>
     public string? SecondTimeZone { get; init; }
 
+    /// <summary>Outlook calendar options "Show week numbers" (ISO 8601).</summary>
+    public bool ShowWeekNumbers { get; init; }
+
+    /// <summary>Outlook "Default reminders": minutes before a new event (0-10080), or null for none.</summary>
+    public int? DefaultReminderMinutes { get; init; } = 10;
+
     /// <summary>Outlook "Conversation settings": NEWEST_FIRST (newest message on top) or OLDEST_FIRST.</summary>
     public string ConversationOrder { get; init; } = "OLDEST_FIRST";
 
@@ -182,6 +188,7 @@ public sealed record MailSettings
             BlockedTopLevelDomains = (s.BlockedTopLevelDomains ?? []).Select(x => x.Trim().TrimStart('.').ToLowerInvariant())
                 .Where(x => x.Length is >= 2 and <= 63 && x.All(c => char.IsAsciiLetterOrDigit(c) || c == '-') && char.IsAsciiLetter(x[0]))
                 .Distinct().Take(MaxBlockedTopLevelDomains).ToList(),
+            DefaultReminderMinutes = s.DefaultReminderMinutes is null or (>= 0 and <= 10_080) ? s.DefaultReminderMinutes : d.DefaultReminderMinutes,
             SecondTimeZone = s.SecondTimeZone is { Length: > 0 and <= 64 } z && TimeZoneInfo.TryFindSystemTimeZoneById(z, out _) ? z : null,
             ConversationOrder = s.ConversationOrder is "NEWEST_FIRST" or "OLDEST_FIRST" ? s.ConversationOrder : d.ConversationOrder,
             HoverActions = (s.HoverActions ?? d.HoverActions).Where(HoverActionNames.Contains).Distinct(StringComparer.Ordinal).Take(MaxHoverActions).ToList(),

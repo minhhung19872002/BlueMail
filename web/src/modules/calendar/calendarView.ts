@@ -167,6 +167,15 @@ export function repeatToRrule(r: RepeatRule): string {
   ].join(";");
 }
 
+/** ISO 8601 week number (weeks start on Monday; week 1 holds the year's first Thursday). */
+export function isoWeek(d: Dayjs): number {
+  const date = new Date(Date.UTC(d.year(), d.month(), d.date()));
+  const day = (date.getUTCDay() + 6) % 7;
+  date.setUTCDate(date.getUTCDate() - day + 3); // the Thursday of this week
+  const firstThursday = new Date(Date.UTC(date.getUTCFullYear(), 0, 4));
+  return 1 + Math.round(((date.getTime() - firstThursday.getTime()) / 86_400_000 - 3 + ((firstThursday.getUTCDay() + 6) % 7)) / 7);
+}
+
 export const eventColors: Record<string, string> = {
   blue: "#1a5fb4", green: "#26734d", red: "#a51d2d", purple: "#6b2fa0", orange: "#9c4b00", teal: "#0f6b6b", gray: "#5e5c64",
 };

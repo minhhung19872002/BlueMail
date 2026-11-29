@@ -1036,7 +1036,9 @@
       "holidays": "Ngày lễ trên lịch",
       "holidaysNone": "Không hiện",
       "holidaysVN": "Việt Nam",
-      "holidaysUS": "Hoa Kỳ"
+      "holidaysUS": "Hoa Kỳ",
+      "weekNumbers": "Hiện số tuần",
+      "defaultReminder": "Nhắc mặc định cho sự kiện mới"
     }
   },
   "shortcuts": {
@@ -1940,7 +1942,9 @@
       "done": "{count, plural, other {Đã gửi lời mời tới # người.}}",
       "hintOrganizer": "Họ được thêm vào danh sách khách và nhận lời mời.",
       "hintGuest": "Họ nhận được lời mời; người tổ chức sẽ được báo là bạn đã chuyển tiếp."
-    }
+    },
+    "week": "Tuần {n}",
+    "weeks": "Tuần {from}–{to}"
   },
   "ribbon": {
     "title": "Thanh lệnh",

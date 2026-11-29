@@ -297,6 +297,16 @@ function CalendarOptions({ s, save }: { s: MailSettings; save: (p: Partial<MailS
           onChange={(v: string | undefined) => save({ secondTimeZone: v ?? null })} />
       </Space>
       <Space wrap>
+        <Switch size="small" checked={s.showWeekNumbers} onChange={(showWeekNumbers) => save({ showWeekNumbers })} aria-label={t("settings.calendar.weekNumbers")} />
+        <Typography.Text>{t("settings.calendar.weekNumbers")}</Typography.Text>
+      </Space>
+      <Space wrap>
+        <Typography.Text>{t("settings.calendar.defaultReminder")}</Typography.Text>
+        <Select size="small" style={{ minInlineSize: 160 }} value={s.defaultReminderMinutes ?? -1} aria-label={t("settings.calendar.defaultReminder")}
+          options={[-1, 0, 5, 10, 15, 30, 60, 120, 1440].map((m) => ({ value: m, label: m < 0 ? t("calendar.reminder.none") : t("calendar.reminder.before", { count: m }) }))}
+          onChange={(m: number) => save({ defaultReminderMinutes: m < 0 ? null : m })} />
+      </Space>
+      <Space wrap>
         {/* Outlook "Add Holidays". */}
         <Typography.Text>{t("settings.calendar.holidays")}</Typography.Text>
         <Select size="small" style={{ minInlineSize: 160 }} value={s.holidayCountry ?? "NONE"} aria-label={t("settings.calendar.holidays")}

@@ -15,7 +15,7 @@ import { CalendarGroups } from "./CalendarGroups";
 import { EmailCalendar } from "./EmailCalendar";
 import { RepeatEditor, useRepeatLabel } from "../tasks/RepeatEditor";
 import { formatRepeat, type RepeatRule } from "../tasks/tasksApi";
-import { availability, eventColors, eventDates, eventTitle, layoutDay, secondZoneLabels, showAsClass, zoneName, repeatKind, repeatToRrule, ruleFor, rruleToRepeat, step, visibleDays, type CalendarView, type RepeatKind } from "./calendarView";
+import { availability, eventColors, eventDates, eventTitle, layoutDay, secondZoneLabels, showAsClass, zoneName, isoWeek, repeatKind, repeatToRrule, ruleFor, rruleToRepeat, step, visibleDays, type CalendarView, type RepeatKind } from "./calendarView";
 
 const HourPx = 48;
 
@@ -90,6 +90,12 @@ export function CalendarPage() {
         <DatePicker aria-label={t("calendar.goTo")} placeholder={t("calendar.goTo")} allowClear={false} format="YYYY-MM-DD"
           onChange={(d) => { if (d) setAnchor(dayjs.tz(d.format("YYYY-MM-DD"), tz).hour(12)); }} />
         <Typography.Title level={4} id="cal-title" className="bm-cal-title">{title}</Typography.Title>
+        {/* Outlook "Show week numbers". */}
+        {settings?.showWeekNumbers && (
+          <Tag className="bm-cal-week">{view === "month"
+            ? t("calendar.weeks", { from: isoWeek(days[0]!), to: isoWeek(days[days.length - 1]!) })
+            : t("calendar.week", { n: isoWeek(days[0]!) })}</Tag>
+        )}
         {(shares.data?.withMe.length ?? 0) > 0 && (
           <Select mode="multiple" allowClear maxTagCount="responsive" style={{ minInlineSize: 200 }} placeholder={t("calendar.share.others")}
             aria-label={t("calendar.share.others")} value={shown} onChange={setShown}
@@ -418,6 +424,8 @@ function EventEditor({ initial, tz, onClose }: { initial: EditorInit; tz: string
   const [form] = Form.useForm<EditorValues>();
   const [busy, setBusy] = useState(false);
   const e = initial.event;
+  // Outlook "Default reminders" for new events.
+  const defaultReminder = useSettings()?.defaultReminderMinutes ?? null;
   // Outlook "Recurrence…" dialog: a custom rule made here, or the event's own rule when the dialog can show it.
   const [custom, setCustom] = useState<string | null>(repeatKind(e?.recurrenceRule ?? null) === "custom" ? e!.recurrenceRule : null);
   const [editingRule, setEditingRule] = useState<RepeatRule | null>(null);
@@ -442,7 +450,7 @@ function EventEditor({ initial, tz, onClose }: { initial: EditorInit; tz: string
     summary: e?.summary ?? initial.prefill?.summary ?? "", allDay: initial.allDay,
     start: e?.allDay ? dayjs(start.format("YYYY-MM-DD")) : toPicker(start, tz), end: e?.allDay ? dayjs(end.format("YYYY-MM-DD")) : toPicker(end, tz),
     repeat: repeatKind(e?.recurrenceRule ?? null), location: e?.location ?? undefined, guests: e?.attendees.map((a) => a.address) ?? initial.prefill?.guests ?? [],
-    reminder: e ? e.reminderMinutes : 10, color: e?.color ?? "blue", description: e?.description ?? undefined,
+    reminder: e ? e.reminderMinutes : defaultReminder, color: e?.color ?? "blue", description: e?.description ?? undefined,
     showAs: e?.showAs ?? "BUSY", private: e?.private ?? false,
   };
 

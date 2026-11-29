@@ -1036,7 +1036,9 @@
       "holidays": "Holidays on the calendar",
       "holidaysNone": "None",
       "holidaysVN": "Vietnam",
-      "holidaysUS": "United States"
+      "holidaysUS": "United States",
+      "weekNumbers": "Show week numbers",
+      "defaultReminder": "Default reminder for new events"
     }
   },
   "shortcuts": {
@@ -1940,7 +1942,9 @@
       "done": "{count, plural, one {Invitation sent to # person.} other {Invitations sent to # people.}}",
       "hintOrganizer": "They are added to the guests and get the invitation.",
       "hintGuest": "They get the invitation; the organizer is told that you forwarded it."
-    }
+    },
+    "week": "Week {n}",
+    "weeks": "Weeks {from}–{to}"
   },
   "ribbon": {
     "title": "Ribbon",
