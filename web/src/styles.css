@@ -460,3 +460,8 @@ kbd { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; bor
 .bm-cal-ev-free { opacity: 0.6; }
 .bm-cal-showas-workingelsewhere { background: radial-gradient(var(--bm-primary) 1px, transparent 1px) 0 0 / 3px 3px; }
 .bm-cal-ev-elsewhere { background-image: radial-gradient(color-mix(in srgb, var(--bm-primary) 35%, transparent) 1px, transparent 1px); background-size: 4px 4px; }
+/* To Do "Steps" inside a task. */
+.bm-task-steps { margin-block-end: 16px; }
+.bm-task-steps ul { list-style: none; margin: 0 0 4px; padding: 0; }
+.bm-task-steps li { display: flex; align-items: center; gap: 4px; }
+.bm-step-done { text-decoration: line-through; color: var(--bm-textMuted); }

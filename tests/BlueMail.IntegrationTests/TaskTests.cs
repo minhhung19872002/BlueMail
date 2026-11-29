@@ -124,4 +124,34 @@ public class TaskTests(StackFixture stack)
         await Data(await joao.PutAsJsonAsync($"/api/v1/tasks/{id}", body));
         (await Data(await joao.GetAsync("/api/v1/tasks?view=my"))).EnumerateArray().Count(t => t.GetProperty("title").GetString() == title).Should().Be(1);
     }
+
+    [Fact]
+    public async Task Steps_are_kept_cleaned_and_start_unticked_on_the_next_occurrence()
+    {
+        using var joao = await Client("joao@acme.test");
+        var title = "Chuẩn bị họp " + Guid.NewGuid().ToString("N")[..6];
+        var task = await Data(await joao.PostAsJsonAsync("/api/v1/tasks", new
+        {
+            title, dueDate = "2026-12-07", recurrence = "WEEKLY",
+            steps = new object[] { new { id = "", title = "  Đặt phòng  ", done = true }, new { id = "", title = "   ", done = false }, new { id = "", title = "Gửi tài liệu", done = false } },
+        }));
+        var id = task.GetProperty("id").GetGuid();
+        var steps = task.GetProperty("steps").EnumerateArray().ToList();
+        steps.Select(x => x.GetProperty("title").GetString()).Should().Equal("Đặt phòng", "Gửi tài liệu");
+        steps[0].GetProperty("done").GetBoolean().Should().BeTrue();
+        steps.Should().OnlyContain(x => x.GetProperty("id").GetString()!.Length > 0);
+
+        // Saving without steps leaves them; too many is refused.
+        var kept = await Data(await joao.PutAsJsonAsync($"/api/v1/tasks/{id}", new { title, dueDate = "2026-12-07", recurrence = "WEEKLY", important = true }));
+        kept.GetProperty("steps").GetArrayLength().Should().Be(2);
+        (await joao.PutAsJsonAsync($"/api/v1/tasks/{id}", new { title, dueDate = "2026-12-07", steps = Enumerable.Range(0, 51).Select(i => new { id = "", title = "s" + i, done = false }) }))
+            .StatusCode.Should().Be(HttpStatusCode.BadRequest);
+
+        // Completing the weekly task: the next one has the same steps, none ticked.
+        await Data(await joao.PutAsJsonAsync($"/api/v1/tasks/{id}", new { title, dueDate = "2026-12-07", recurrence = "WEEKLY", completed = true }));
+        var next = (await Data(await joao.GetAsync("/api/v1/tasks?view=my"))).EnumerateArray().Single(t => t.GetProperty("title").GetString() == title);
+        next.GetProperty("steps").EnumerateArray().Select(x => (x.GetProperty("title").GetString(), x.GetProperty("done").GetBoolean()))
+            .Should().Equal(("Đặt phòng", false), ("Gửi tài liệu", false));
+    }
 }
+

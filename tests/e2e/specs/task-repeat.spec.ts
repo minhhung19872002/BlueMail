@@ -30,7 +30,7 @@ test("a weekly task: completing it brings the next one a week later", async ({ p
   const next = page.locator("li", { hasText: title });
   await expect(next).toHaveCount(1);
   await expect(next.getByText("Hằng tuần")).toBeVisible();
-  await expect(next.getByText(/11/)).toBeVisible();
+  await expect(next.getByText(/11 thg 12/)).toBeVisible();
 
   // Leave the list as it was: delete the next occurrence.
   await page.getByText(title).click();
@@ -38,5 +38,35 @@ test("a weekly task: completing it brings the next one a week later", async ({ p
   const removed = page.waitForResponse((r) => r.url().includes("/api/v1/tasks/") && r.request().method() === "DELETE");
   await page.getByRole("dialog").getByRole("button", { name: /OK|Đồng ý/ }).last().click();
   expect((await removed).ok()).toBeTruthy();
+  await expect(page.locator("li", { hasText: title })).toHaveCount(0);
+});
+
+test("steps inside a task, as Microsoft To Do", async ({ page }) => {
+  const title = `Chuẩn bị họp ${tag()}`;
+  await signIn(page, "hoa@bluemail.test", "/tasks");
+  const box = page.getByRole("textbox", { name: "Thêm việc" });
+  await box.fill(title);
+  await box.press("Enter");
+  await page.getByText(title).click();
+  const drawer = page.getByRole("dialog", { name: "Việc" });
+  const add = drawer.getByRole("textbox", { name: "Thêm bước" });
+  for (const step of ["Đặt phòng", "Gửi tài liệu"]) {
+    const saved = page.waitForResponse((r) => r.url().includes("/api/v1/tasks/") && r.request().method() === "PUT");
+    await add.fill(step);
+    await add.press("Enter");
+    expect((await saved).ok()).toBeTruthy();
+  }
+  const ticked = page.waitForResponse((r) => r.url().includes("/api/v1/tasks/") && r.request().method() === "PUT");
+  await drawer.getByRole("checkbox", { name: "Xong: Đặt phòng" }).check();
+  expect((await ticked).ok()).toBeTruthy();
+  await expectNoHorizontalScroll(page);
+  await page.screenshot({ path: `out/task-steps-${page.viewportSize()?.width}.png` });
+  await drawer.getByRole("button", { name: "Đóng" }).click();
+  await expect(page.locator("li", { hasText: title }).getByText("1/2")).toBeVisible();
+
+  // Clean up.
+  await page.getByText(title).click();
+  await drawer.getByRole("button", { name: "Xoá việc" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: /OK|Đồng ý/ }).last().click();
   await expect(page.locator("li", { hasText: title })).toHaveCount(0);
 });

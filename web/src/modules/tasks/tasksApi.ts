@@ -24,7 +24,19 @@ export interface TaskItem {
   reminderAt: string | null;
   /** Outlook / To Do "Repeat"; null = once. */
   recurrence: TaskRecurrence | null;
+  /** To Do "Steps": a checklist inside the task. */
+  steps: TaskStep[];
 }
+
+export interface TaskStep {
+  id: string;
+  title: string;
+  done: boolean;
+}
+
+/** "2/5" for the list, or null without steps. */
+export const stepsLabel = (steps: TaskStep[] | undefined): string | null =>
+  steps && steps.length > 0 ? `${steps.filter((s) => s.done).length}/${steps.length}` : null;
 
 export const taskRecurrences = ["DAILY", "WEEKDAYS", "WEEKLY", "MONTHLY", "YEARLY"] as const;
 export type TaskRecurrence = (typeof taskRecurrences)[number];
@@ -39,6 +51,8 @@ export interface TaskInput {
   category?: string | null;
   reminderAt?: string | null;
   recurrence?: TaskRecurrence | null;
+  /** Omitted: the steps stay as they are. */
+  steps?: TaskStep[];
 }
 
 export const taskKeys = { all: ["tasks"] as const, view: (v: TaskView) => ["tasks", v] as const };
@@ -54,7 +68,7 @@ export const tasksApi = {
 };
 
 export const inputOf = (t: TaskItem, change: Partial<TaskInput> = {}): TaskInput => ({
-  title: t.title, notes: t.notes, dueDate: t.dueDate, important: t.important, completed: t.completedAt !== null, category: t.category, reminderAt: t.reminderAt, recurrence: t.recurrence, ...change,
+  title: t.title, notes: t.notes, dueDate: t.dueDate, important: t.important, completed: t.completedAt !== null, category: t.category, reminderAt: t.reminderAt, recurrence: t.recurrence, steps: t.steps, ...change,
 });
 
 /** "overdue", "today", "soon" (within 7 days) or "later", by calendar date in the user's zone. */

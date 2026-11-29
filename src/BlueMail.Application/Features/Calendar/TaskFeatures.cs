@@ -9,8 +9,36 @@ using Microsoft.EntityFrameworkCore;
 
 namespace BlueMail.Application.Features.Calendar;
 
+/// <summary>One step of a task (Microsoft To Do "Add step").</summary>
+public sealed record TaskStep(string Id, string Title, bool Done);
+
+public static class TaskSteps
+{
+    public const int Max = 50;
+    public static readonly System.Text.Json.JsonSerializerOptions Json = new(System.Text.Json.JsonSerializerDefaults.Web);
+
+    public static IReadOnlyList<TaskStep> Read(string? json)
+    {
+        try
+        {
+            return System.Text.Json.JsonSerializer.Deserialize<List<TaskStep>>(json ?? "[]", Json) ?? [];
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            return [];
+        }
+    }
+
+    /// <summary>Trimmed titles (at most 255), empty ones dropped, ids kept or made, at most 50.</summary>
+    public static IReadOnlyList<TaskStep> Normalize(IEnumerable<TaskStep?>? steps) =>
+        (steps ?? []).Where(s => s is not null && !string.IsNullOrWhiteSpace(s.Title))
+            .Select(s => new TaskStep(s!.Id is { Length: > 0 and <= 40 } id ? id : Guid.NewGuid().ToString("N"), s.Title.Trim().Length > 255 ? s.Title.Trim()[..255] : s.Title.Trim(), s.Done))
+            .DistinctBy(s => s.Id).Take(Max).ToList();
+}
+
 public sealed record TaskDto(Guid Id, string Title, string? Notes, DateOnly? DueDate, bool Important, DateTimeOffset? CompletedAt, Guid? MessageId,
-    Guid? ThreadId, DateTimeOffset CreatedAt, string? Category = null, string? AssignedTo = null, string? AssignedBy = null, DateTimeOffset? ReminderAt = null, string? Recurrence = null);
+    Guid? ThreadId, DateTimeOffset CreatedAt, string? Category = null, string? AssignedTo = null, string? AssignedBy = null, DateTimeOffset? ReminderAt = null, string? Recurrence = null,
+    IReadOnlyList<TaskStep>? Steps = null);
 
 /// <summary>Outlook / To Do "Repeat": when a repeating task is completed, the next one appears with the next due date.</summary>
 public static class TaskRecurrence
@@ -37,7 +65,7 @@ public static class TaskViews
 
     public static TaskDto Dto(TaskItem t, IReadOnlyDictionary<Guid, string>? names = null) =>
         new(t.Id, t.Title, t.Notes, t.DueDate, t.Important, t.CompletedAt, t.MessageId, t.ThreadId, t.CreatedAt, t.Category,
-            t.AssignedToId is { } to ? names?.GetValueOrDefault(to) : null, t.AssignedById is { } by ? names?.GetValueOrDefault(by) : null, t.ReminderAt, t.Recurrence);
+            t.AssignedToId is { } to ? names?.GetValueOrDefault(to) : null, t.AssignedById is { } by ? names?.GetValueOrDefault(by) : null, t.ReminderAt, t.Recurrence, TaskSteps.Read(t.Steps));
 
     /// <summary>Display names (or addresses) of the people tasks were assigned to or by, in the user's organisation.</summary>
     public static async Task<IReadOnlyDictionary<Guid, string>> NamesAsync(BlueMailDbContext db, IEnumerable<TaskItem> tasks, CancellationToken ct)
@@ -81,7 +109,7 @@ public sealed class ListTasksHandler(BlueMailDbContext db, ICurrentUser me) : IR
 }
 
 public sealed record SaveTaskCommand(Guid? Id, string? Title, string? Notes, DateOnly? DueDate, bool Important, bool Completed, Guid? MessageId,
-    string? Category = null, DateTimeOffset? ReminderAt = null, string? Recurrence = null) : IRequest<TaskDto>;
+    string? Category = null, DateTimeOffset? ReminderAt = null, string? Recurrence = null, IReadOnlyList<TaskStep>? Steps = null) : IRequest<TaskDto>;
 
 public sealed class SaveTaskValidator : AbstractValidator<SaveTaskCommand>
 {
@@ -95,6 +123,7 @@ public sealed class SaveTaskValidator : AbstractValidator<SaveTaskCommand>
         RuleFor(x => x.ReminderAt).Must(r => r is null || (r.Value.Year >= 2000 && r.Value.Year <= 2200)).WithErrorCode("invalid_date");
         RuleFor(x => x.Recurrence).Must(r => r is null || TaskRecurrence.All.Contains(r)).WithErrorCode("invalid_option");
         RuleFor(x => x.DueDate).NotNull().When(x => x.Recurrence is not null).WithErrorCode("task_repeat_needs_due");
+        RuleFor(x => x.Steps).Must(s => s is null || s.Count <= TaskSteps.Max).WithErrorCode(ValidationCodes.TooMany);
     }
 }
 
@@ -141,6 +170,11 @@ public sealed class SaveTaskHandler(BlueMailDbContext db, ICurrentUser me, Mailb
         t.Category = c.Category;
         t.ReminderAt = c.ReminderAt?.ToUniversalTime();
         t.Recurrence = c.Recurrence;
+        if (c.Steps is not null)
+        {
+            t.Steps = System.Text.Json.JsonSerializer.Serialize(TaskSteps.Normalize(c.Steps), TaskSteps.Json); // null = leave the steps as they are
+        }
+
         var completing = c.Completed && t.CompletedAt is null;
         t.CompletedAt = c.Completed ? t.CompletedAt ?? DateTimeOffset.UtcNow : null;
         TaskItem? next = null;
@@ -152,6 +186,7 @@ public sealed class SaveTaskHandler(BlueMailDbContext db, ICurrentUser me, Mailb
             {
                 Id = Guid.NewGuid(), TenantId = t.TenantId, UserId = t.UserId, Title = t.Title, Notes = t.Notes, DueDate = nextDue, Important = t.Important,
                 Category = t.Category, MessageId = t.MessageId, ThreadId = t.ThreadId, Recurrence = rule, PreviousTaskId = t.Id,
+                Steps = System.Text.Json.JsonSerializer.Serialize(TaskSteps.Read(t.Steps).Select(s => s with { Id = Guid.NewGuid().ToString("N"), Done = false }), TaskSteps.Json),
                 ReminderAt = t.ReminderAt?.AddDays(nextDue.DayNumber - due.DayNumber),
             };
             db.Tasks.Add(next);

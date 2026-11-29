@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { customFollowUp, dueState, dueTaskReminders, followUpDue, inputOf, taskReminderKey, type TaskItem } from "./tasksApi";
+import { customFollowUp, dueState, dueTaskReminders, followUpDue, inputOf, taskReminderKey, type TaskItem, type TaskStep } from "./tasksApi";
 
 describe("tasks", () => {
   it("classifies due dates by calendar day", () => {
@@ -10,8 +10,8 @@ describe("tasks", () => {
   });
 
   it("keeps every field when one changes", () => {
-    const t: TaskItem = { id: "1", title: "A", notes: "n", dueDate: "2026-12-01", important: true, completedAt: null, messageId: null, threadId: null, createdAt: "", category: "green", assignedTo: null, assignedBy: null, reminderAt: null, recurrence: "WEEKLY" };
-    expect(inputOf(t, { completed: true })).toEqual({ title: "A", notes: "n", dueDate: "2026-12-01", important: true, completed: true, category: "green", reminderAt: null, recurrence: "WEEKLY" });
+    const t: TaskItem = { id: "1", title: "A", notes: "n", dueDate: "2026-12-01", important: true, completedAt: null, messageId: null, threadId: null, createdAt: "", category: "green", assignedTo: null, assignedBy: null, reminderAt: null, recurrence: "WEEKLY", steps: [{ id: "s1", title: "x", done: true }] };
+    expect(inputOf(t, { completed: true })).toEqual({ title: "A", notes: "n", dueDate: "2026-12-01", important: true, completed: true, category: "green", reminderAt: null, recurrence: "WEEKLY", steps: [{ id: "s1", title: "x", done: true }] });
   });
 });
 
@@ -31,7 +31,7 @@ describe("follow-up flags", () => {
 });
 
 describe("task reminders", () => {
-  const base = { id: "a", title: "A", notes: null, dueDate: null, important: false, completedAt: null, messageId: null, threadId: null, createdAt: "", recurrence: null,
+  const base = { id: "a", title: "A", notes: null, dueDate: null, important: false, completedAt: null, messageId: null, threadId: null, createdAt: "", recurrence: null, steps: [] as TaskStep[],
     category: null, assignedTo: null, assignedBy: null } as const;
   it("are due once their time has come, for a day, unless done or shown", () => {
     const now = Date.parse("2026-12-01T10:00:00Z");
@@ -50,5 +50,13 @@ describe("custom follow-up", () => {
     expect(customFollowUp("2026-12-01", "2026-11-30T02:00:00.000Z", now)).toEqual({ dueDate: "2026-12-01", reminderAt: "2026-11-30T02:00:00.000Z" });
     expect(customFollowUp(null, null, now)).toEqual({ dueDate: null, reminderAt: null });
     expect(customFollowUp("2026-12-01", "2026-11-29T07:00:00.000Z", now)).toBeNull();
+  });
+});
+
+describe("task steps", () => {
+  it("show progress only when there are steps", async () => {
+    const { stepsLabel } = await import("./tasksApi");
+    expect(stepsLabel([])).toBeNull();
+    expect(stepsLabel([{ id: "a", title: "A", done: true }, { id: "b", title: "B", done: false }])).toBe("1/2");
   });
 });

@@ -1945,7 +1945,15 @@
       "MONTHLY": "Hằng tháng",
       "YEARLY": "Hằng năm"
     },
-    "repeatNeedsDue": "Hãy chọn ngày hạn cho việc lặp lại."
+    "repeatNeedsDue": "Hãy chọn ngày hạn cho việc lặp lại.",
+    "steps": {
+      "title": "Các bước",
+      "add": "Thêm bước",
+      "name": "Bước",
+      "done": "Xong: {title}",
+      "remove": "Xoá bước {title}",
+      "progress": "Xong {done}/{total} bước"
+    }
   },
   "quickSteps": {
     "title": "Quick Steps",

@@ -451,7 +451,7 @@ public sealed class TasksController(ISender mediator) : ControllerBase
     private const string Guarded = "own tasks of the signed-in user";
 
     public sealed record TaskBody(string? Title, string? Notes, DateOnly? DueDate, bool Important, bool Completed, Guid? MessageId, string? Category = null,
-        DateTimeOffset? ReminderAt = null, string? Recurrence = null);
+        DateTimeOffset? ReminderAt = null, string? Recurrence = null, IReadOnlyList<BlueMail.Application.Features.Calendar.TaskStep>? Steps = null);
 
     [HttpGet]
     [SelfGuarded(Guarded)]
@@ -461,12 +461,12 @@ public sealed class TasksController(ISender mediator) : ControllerBase
     [HttpPost]
     [SelfGuarded(Guarded)]
     public async Task<ApiResponse<BlueMail.Application.Features.Calendar.TaskDto>> Create([FromBody] TaskBody b, CancellationToken ct) =>
-        ApiResponses.Ok(await mediator.Send(new BlueMail.Application.Features.Calendar.SaveTaskCommand(null, b.Title, b.Notes, b.DueDate, b.Important, b.Completed, b.MessageId, b.Category, b.ReminderAt, b.Recurrence), ct));
+        ApiResponses.Ok(await mediator.Send(new BlueMail.Application.Features.Calendar.SaveTaskCommand(null, b.Title, b.Notes, b.DueDate, b.Important, b.Completed, b.MessageId, b.Category, b.ReminderAt, b.Recurrence, b.Steps), ct));
 
     [HttpPut("{id:guid}")]
     [SelfGuarded(Guarded)]
     public async Task<ApiResponse<BlueMail.Application.Features.Calendar.TaskDto>> Update(Guid id, [FromBody] TaskBody b, CancellationToken ct) =>
-        ApiResponses.Ok(await mediator.Send(new BlueMail.Application.Features.Calendar.SaveTaskCommand(id, b.Title, b.Notes, b.DueDate, b.Important, b.Completed, null, b.Category, b.ReminderAt, b.Recurrence), ct));
+        ApiResponses.Ok(await mediator.Send(new BlueMail.Application.Features.Calendar.SaveTaskCommand(id, b.Title, b.Notes, b.DueDate, b.Important, b.Completed, null, b.Category, b.ReminderAt, b.Recurrence, b.Steps), ct));
 
     [HttpDelete("{id:guid}")]
     [SelfGuarded(Guarded)]

@@ -1945,7 +1945,15 @@
       "MONTHLY": "Monthly",
       "YEARLY": "Yearly"
     },
-    "repeatNeedsDue": "Choose a due date for a repeating task."
+    "repeatNeedsDue": "Choose a due date for a repeating task.",
+    "steps": {
+      "title": "Steps",
+      "add": "Add step",
+      "name": "Step",
+      "done": "Done: {title}",
+      "remove": "Remove step {title}",
+      "progress": "{done} of {total} steps done"
+    }
   },
   "quickSteps": {
     "title": "Quick Steps",

@@ -1,13 +1,13 @@
 import { useState } from "react";
 import { App, Button, Checkbox, DatePicker, Drawer, Empty, Form, Input, Modal, Segmented, Select, Space, Spin, Tag, Tooltip, Typography } from "antd";
-import { BellOutlined, CalendarOutlined, DeleteOutlined, MailOutlined, PlusOutlined, RetweetOutlined, StarFilled, StarOutlined, UserOutlined } from "@ant-design/icons";
+import { BellOutlined, CalendarOutlined, CloseOutlined, DeleteOutlined, MailOutlined, OrderedListOutlined, PlusOutlined, RetweetOutlined, StarFilled, StarOutlined, UserOutlined } from "@ant-design/icons";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 import dayjs from "dayjs";
 import { ApiError } from "../../api/client";
 import { useUserFormat } from "../../session";
-import { dueState, inputOf, taskKeys, tasksApi, taskRecurrences, type TaskItem, type TaskRecurrence, type TaskView } from "./tasksApi";
+import { dueState, inputOf, stepsLabel, taskKeys, tasksApi, taskRecurrences, type TaskItem, type TaskRecurrence, type TaskStep, type TaskView } from "./tasksApi";
 import { act, listConversations, mailKeys } from "../mail/mailApi";
 import { eventColors } from "../calendar/calendarView";
 
@@ -81,6 +81,7 @@ export function TasksPage() {
                       </Tag>
                     )}
                     {task.recurrence && <Tag icon={<RetweetOutlined />}>{t(`tasks.repeat.${task.recurrence}`)}</Tag>}
+                    {stepsLabel(task.steps) && <Tag icon={<OrderedListOutlined />} aria-label={t("tasks.steps.progress", { done: task.steps.filter((x) => x.done).length, total: task.steps.length })}>{stepsLabel(task.steps)}</Tag>}
                     {task.reminderAt && !task.completedAt && <Tag icon={<BellOutlined />}>{dayjs(task.reminderAt).format("YYYY-MM-DD HH:mm")}</Tag>}
                     {task.notes && <span className="bm-muted">{t("tasks.hasNotes")}</span>}
                   </span>
@@ -134,6 +135,7 @@ function TaskDrawer({ task, onClose, onSaved, onOpenMail }: { task: TaskItem; on
         <Form.Item name="title" label={t("tasks.fields.title")} rules={[{ required: true, whitespace: true, message: t("tasks.fields.titleRequired") }, { max: 500 }]}>
           <Input dir="auto" />
         </Form.Item>
+        <TaskStepsEditor task={task} />
         <Form.Item name="due" label={t("tasks.fields.due")}><DatePicker format="YYYY-MM-DD" /></Form.Item>
         <Form.Item name="repeat" label={t("tasks.fields.repeat")} dependencies={["due"]} rules={[({ getFieldValue }) => ({
           // A repeating task needs a due date (the server says so too).
@@ -197,6 +199,51 @@ function FlaggedMail({ onOpen }: { onOpen: (threadId: string) => void }) {
         </li>
       ))}
     </ul>
+  );
+}
+
+/** To Do "Steps": tick, rename, remove and add steps; every change is saved at once. */
+function TaskStepsEditor({ task }: { task: TaskItem }) {
+  const { t } = useTranslation();
+  const { message } = App.useApp();
+  const qc = useQueryClient();
+  const [steps, setSteps] = useState<TaskStep[]>(task.steps ?? []);
+  const [text, setText] = useState("");
+  const store = async (next: TaskStep[]) => {
+    setSteps(next);
+    try {
+      const saved = await tasksApi.update(task.id, inputOf(task, { steps: next }));
+      setSteps(saved.steps);
+      void qc.invalidateQueries({ queryKey: taskKeys.all });
+    } catch (e) {
+      message.error(e instanceof ApiError ? e.title : t("errors.actionFailed"));
+    }
+  };
+  const add = () => {
+    const title = text.trim();
+    if (!title || steps.length >= 50) return;
+    setText("");
+    void store([...steps, { id: "", title, done: false }]);
+  };
+  return (
+    <section className="bm-task-steps" aria-label={t("tasks.steps.title")}>
+      <ul>
+        {steps.map((s, i) => (
+          <li key={s.id || i}>
+            <Checkbox checked={s.done} aria-label={t("tasks.steps.done", { title: s.title })}
+              onChange={(e) => void store(steps.map((x, j) => (j === i ? { ...x, done: e.target.checked } : x)))} />
+            <Input variant="borderless" defaultValue={s.title} maxLength={255} className={s.done ? "bm-step-done" : undefined} aria-label={t("tasks.steps.name")}
+              onBlur={(e) => { const v = e.target.value.trim(); if (v && v !== s.title) void store(steps.map((x, j) => (j === i ? { ...x, title: v } : x))); }} />
+            <Button type="text" size="small" icon={<CloseOutlined />} aria-label={t("tasks.steps.remove", { title: s.title })}
+              onClick={() => void store(steps.filter((_, j) => j !== i))} />
+          </li>
+        ))}
+      </ul>
+      {steps.length < 50 && (
+        <Input prefix={<PlusOutlined />} value={text} maxLength={255} placeholder={t("tasks.steps.add")} aria-label={t("tasks.steps.add")}
+          onChange={(e) => setText(e.target.value)} onPressEnter={add} onBlur={add} />
+      )}
+    </section>
   );
 }
 
