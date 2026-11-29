@@ -356,6 +356,24 @@ public partial class RulesTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task Completing_a_follow_up_task_completes_the_flag_and_reopening_flags_again()
+    {
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        var id = await Receive("tuan@bluemail.test", $"From: a@partner.test\nTo: tuan@bluemail.test\nSubject: theo dõi {tag}\nMessage-ID: <fu{tag}@t>\n\nx\n");
+        using var api = await Client("tuan@bluemail.test");
+        await Data(await api.PostAsJsonAsync("/api/v1/mail/actions", new { action = "star", messageIds = new[] { id } }));
+        var task = await Data(await api.PostAsJsonAsync("/api/v1/tasks", new { title = (string?)null, messageId = id, dueDate = "2027-01-04" }));
+        var taskId = task.GetProperty("id").GetGuid();
+        var title = task.GetProperty("title").GetString();
+
+        await Data(await api.PutAsJsonAsync($"/api/v1/tasks/{taskId}", new { title, dueDate = "2027-01-04", completed = true }));
+        (await Labels(id)).Should().NotContain(SystemLabels.Starred, "the flag is complete");
+        await Data(await api.PutAsJsonAsync($"/api/v1/tasks/{taskId}", new { title, dueDate = "2027-01-04", completed = false }));
+        (await Labels(id)).Should().Contain(SystemLabels.Starred, "reopened, flagged again");
+        await Data(await api.DeleteAsync($"/api/v1/tasks/{taskId}"));
+    }
+
+    [Fact]
     public async Task Blocked_sender_goes_to_spam_and_never_spam_filters_cannot_pull_it_back()
     {
         var tag = Guid.NewGuid().ToString("N")[..8];

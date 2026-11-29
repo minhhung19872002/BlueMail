@@ -126,7 +126,7 @@ Ký hiệu: ✅ có · ⚠️ có một phần · ❌ chưa có · — không á
 | Outlook | BlueMail | Ghi chú |
 |---|---|---|
 | New Task, Delete, Mark Complete, Remove from List | ✅ | |
-| To-Do List gồm thư gắn cờ | ✅ | Danh sách "Thư gắn cờ"; xong = bỏ sao |
+| To-Do List gồm thư gắn cờ | ✅ | Danh sách "Thư gắn cờ"; xong = bỏ sao; việc "Theo dõi" tạo từ thư khi xong cũng bỏ sao thư, mở lại thì gắn sao lại |
 | Hạn, Quan trọng, ghi chú | ✅ | Danh sách Quan trọng / Có hạn / Đã xong |
 | Việc tạo từ thư, mở lại thư | ✅ | |
 | Categorize task | ✅ | Nhóm màu (cùng bảng màu với Lịch) |

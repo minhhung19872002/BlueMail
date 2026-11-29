@@ -385,6 +385,7 @@ public sealed class SaveTaskHandler(BlueMailDbContext db, ICurrentUser me, Mailb
         t.Status = completed || c.Status is null or "NOT_STARTED" ? null : c.Status;
         t.PercentComplete = completed ? 100 : c.PercentComplete;
         var completing = completed && t.CompletedAt is null;
+        var reopening = !completed && t.CompletedAt is not null;
         t.CompletedAt = completed ? t.CompletedAt ?? DateTimeOffset.UtcNow : null;
         if (!completed && t.PercentComplete == 100)
         {
@@ -431,7 +432,32 @@ public sealed class SaveTaskHandler(BlueMailDbContext db, ICurrentUser me, Mailb
             await db.SaveChangesAsync(ct);
         }
 
+        // Outlook: the follow-up of a flagged message is that flag; completing the task completes the flag (and reopening flags it
+        // again), unless the next occurrence of a repeating task still follows the message.
+        if ((completing && next is null) || reopening)
+        {
+            await FlagMessageAsync(t, flagged: reopening, ct);
+        }
+
         return TaskViews.Dto(t, await TaskViews.NamesAsync(db, [t], ct));
+    }
+
+    private async Task FlagMessageAsync(TaskItem t, bool flagged, CancellationToken ct)
+    {
+        if (t.MessageId is not { } messageId || t.AssignedById is not null)
+        {
+            return;
+        }
+
+        try
+        {
+            var access = await opener.OpenAsync(null, ct);
+            await store.ApplyAsync(access, [messageId], new MessageChange { Starred = flagged }, ct);
+        }
+        catch (Exception ex) when (ex is MailboxAccessDeniedException or AppException)
+        {
+            // The message is gone or not in the user's own mailbox: the task alone changes.
+        }
     }
 }
 
