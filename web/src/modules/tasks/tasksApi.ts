@@ -26,7 +26,14 @@ export interface TaskItem {
   recurrence: TaskRecurrence | null;
   /** To Do "Steps": a checklist inside the task. */
   steps: TaskStep[];
+  /** Outlook task details: start date, status and % complete. */
+  startDate: string | null;
+  status: TaskStatus | null;
+  percentComplete: number;
 }
+
+export const taskStatuses = ["NOT_STARTED", "IN_PROGRESS", "WAITING", "DEFERRED", "COMPLETED"] as const;
+export type TaskStatus = (typeof taskStatuses)[number];
 
 export interface TaskStep {
   id: string;
@@ -120,6 +127,9 @@ export interface TaskInput {
   recurrence?: TaskRecurrence | null;
   /** Omitted: the steps stay as they are. */
   steps?: TaskStep[];
+  startDate?: string | null;
+  status?: TaskStatus | null;
+  percentComplete?: number;
 }
 
 export const taskKeys = { all: ["tasks"] as const, view: (v: TaskView) => ["tasks", v] as const };
@@ -134,9 +144,14 @@ export const tasksApi = {
     api.post<TaskItem>("/api/v1/tasks", { title: null, notes: null, dueDate: null, important: false, completed: false, messageId }),
 };
 
-export const inputOf = (t: TaskItem, change: Partial<TaskInput> = {}): TaskInput => ({
-  title: t.title, notes: t.notes, dueDate: t.dueDate, important: t.important, completed: t.completedAt !== null, category: t.category, reminderAt: t.reminderAt, recurrence: t.recurrence, steps: t.steps, ...change,
-});
+export function inputOf(t: TaskItem, change: Partial<TaskInput> = {}): TaskInput {
+  const input: TaskInput = {
+    title: t.title, notes: t.notes, dueDate: t.dueDate, important: t.important, completed: t.completedAt !== null, category: t.category, reminderAt: t.reminderAt, recurrence: t.recurrence, steps: t.steps,
+    startDate: t.startDate ?? null, status: t.status === "COMPLETED" ? null : t.status ?? null, percentComplete: t.completedAt ? 100 : t.percentComplete ?? 0, ...change,
+  };
+  // Reopening a task: 100 % would complete it again on the server (Outlook rule), so it starts from 0 %.
+  return input.completed === false && input.percentComplete === 100 && change.percentComplete === undefined ? { ...input, percentComplete: 0 } : input;
+}
 
 /** "overdue", "today", "soon" (within 7 days) or "later", by calendar date in the user's zone. */
 export function dueState(due: string, today: string): "overdue" | "today" | "soon" | "later" {

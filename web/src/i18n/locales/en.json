@@ -2046,7 +2046,10 @@
       "notes": "Notes",
       "category": "Category",
       "remind": "Remind me",
-      "repeat": "Repeat"
+      "repeat": "Repeat",
+      "start": "Start date",
+      "status": "Status",
+      "percent": "% complete"
     },
     "addFromMail": "Add to To Do",
     "addedFromMail": "Added to To Do.",
@@ -2104,7 +2107,15 @@
       "done": "Done: {title}",
       "remove": "Remove step {title}",
       "progress": "{done} of {total} steps done"
-    }
+    },
+    "status": {
+      "NOT_STARTED": "Not started",
+      "IN_PROGRESS": "In progress",
+      "WAITING": "Waiting on someone else",
+      "DEFERRED": "Deferred",
+      "COMPLETED": "Completed"
+    },
+    "startAfterDue": "The start date cannot be after the due date."
   },
   "quickSteps": {
     "title": "Quick Steps",

@@ -2046,7 +2046,10 @@
       "notes": "Ghi chú",
       "category": "Nhóm màu",
       "remind": "Nhắc tôi lúc",
-      "repeat": "Lặp lại"
+      "repeat": "Lặp lại",
+      "start": "Ngày bắt đầu",
+      "status": "Trạng thái",
+      "percent": "% hoàn thành"
     },
     "addFromMail": "Thêm vào Việc cần làm",
     "addedFromMail": "Đã thêm vào Việc cần làm.",
@@ -2104,7 +2107,15 @@
       "done": "Xong: {title}",
       "remove": "Xoá bước {title}",
       "progress": "Xong {done}/{total} bước"
-    }
+    },
+    "status": {
+      "NOT_STARTED": "Chưa bắt đầu",
+      "IN_PROGRESS": "Đang làm",
+      "WAITING": "Đang chờ người khác",
+      "DEFERRED": "Hoãn lại",
+      "COMPLETED": "Đã xong"
+    },
+    "startAfterDue": "Ngày bắt đầu không được sau ngày hạn."
   },
   "quickSteps": {
     "title": "Quick Steps",

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { App, Button, Checkbox, DatePicker, Drawer, Empty, Form, Input, Modal, Segmented, Select, Space, Spin, Tag, Tooltip, Typography } from "antd";
+import { App, Button, Checkbox, DatePicker, Drawer, Empty, Form, Input, InputNumber, Modal, Segmented, Select, Space, Spin, Tag, Tooltip, Typography } from "antd";
 import { BellOutlined, CalendarOutlined, CloseOutlined, DeleteOutlined, MailOutlined, OrderedListOutlined, PlusOutlined, RetweetOutlined, StarFilled, StarOutlined, UserOutlined } from "@ant-design/icons";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
@@ -7,7 +7,7 @@ import { useNavigate } from "react-router-dom";
 import dayjs from "dayjs";
 import { ApiError } from "../../api/client";
 import { useUserFormat } from "../../session";
-import { dueState, formatRepeat, inputOf, parseRepeat, stepsLabel, taskKeys, tasksApi, taskRecurrences, type RepeatRule, type TaskItem, type TaskRecurrence, type TaskStep, type TaskView } from "./tasksApi";
+import { dueState, formatRepeat, inputOf, parseRepeat, stepsLabel, taskKeys, tasksApi, taskRecurrences, type RepeatRule, type TaskItem, type TaskRecurrence, type TaskStep, type TaskView, type TaskStatus, taskStatuses } from "./tasksApi";
 import { RepeatEditor, useRepeatLabel } from "./RepeatEditor";
 import { act, listConversations, mailKeys } from "../mail/mailApi";
 import { eventColors } from "../calendar/calendarView";
@@ -83,6 +83,7 @@ export function TasksPage() {
                       </Tag>
                     )}
                     {task.recurrence && <Tag icon={<RetweetOutlined />}>{repeatLabel(task.recurrence)}</Tag>}
+                    {!task.completedAt && task.status && task.status !== "NOT_STARTED" && <Tag color="processing">{t(`tasks.status.${task.status}`)}{task.percentComplete ? ` · ${task.percentComplete}%` : ""}</Tag>}
                     {stepsLabel(task.steps) && <Tag icon={<OrderedListOutlined />} aria-label={t("tasks.steps.progress", { done: task.steps.filter((x) => x.done).length, total: task.steps.length })}>{stepsLabel(task.steps)}</Tag>}
                     {task.reminderAt && !task.completedAt && <Tag icon={<BellOutlined />}>{dayjs(task.reminderAt).format("YYYY-MM-DD HH:mm")}</Tag>}
                     {task.notes && <span className="bm-muted">{t("tasks.hasNotes")}</span>}
@@ -111,11 +112,12 @@ function TaskDrawer({ task, onClose, onSaved, onOpenMail }: { task: TaskItem; on
   const { message, modal } = App.useApp();
   const [assigning, setAssigning] = useState(false);
   const [assignee, setAssignee] = useState("");
-  const [form] = Form.useForm<{ title: string; notes?: string; due: dayjs.Dayjs | null; category: string | null; remind: dayjs.Dayjs | null; repeat: TaskRecurrence | null }>();
-  const save = async (v: { title: string; notes?: string; due: dayjs.Dayjs | null; category: string | null; remind: dayjs.Dayjs | null; repeat: TaskRecurrence | null }) => {
+  const [form] = Form.useForm<{ title: string; notes?: string; due: dayjs.Dayjs | null; category: string | null; remind: dayjs.Dayjs | null; repeat: TaskRecurrence | null; start: dayjs.Dayjs | null; status: TaskStatus; percent: number | null }>();
+  const save = async (v: { title: string; notes?: string; due: dayjs.Dayjs | null; category: string | null; remind: dayjs.Dayjs | null; repeat: TaskRecurrence | null; start: dayjs.Dayjs | null; status: TaskStatus; percent: number | null }) => {
     try {
       await tasksApi.update(task.id, inputOf(task, { title: v.title.trim(), notes: v.notes?.trim() || null, dueDate: v.due ? v.due.format("YYYY-MM-DD") : null, category: v.category ?? null,
-        reminderAt: v.remind ? v.remind.toISOString() : null, recurrence: v.repeat ?? null }));
+        reminderAt: v.remind ? v.remind.toISOString() : null, recurrence: v.repeat ?? null, startDate: v.start ? v.start.format("YYYY-MM-DD") : null,
+        status: v.status, percentComplete: v.status === "COMPLETED" ? 100 : v.percent ?? 0, completed: v.status === "COMPLETED" || v.percent === 100 }));
       onSaved();
     } catch (e) {
       message.error(e instanceof ApiError ? e.title : t("errors.actionFailed"));
@@ -133,12 +135,29 @@ function TaskDrawer({ task, onClose, onSaved, onOpenMail }: { task: TaskItem; on
       </Space>
     }>
       <Form form={form} layout="vertical" onFinish={(v) => void save(v)} requiredMark={false}
-        initialValues={{ title: task.title, notes: task.notes ?? undefined, due: task.dueDate ? dayjs(task.dueDate) : null, category: task.category, remind: task.reminderAt ? dayjs(task.reminderAt) : null, repeat: task.recurrence }}>
+        initialValues={{ title: task.title, notes: task.notes ?? undefined, due: task.dueDate ? dayjs(task.dueDate) : null, category: task.category, remind: task.reminderAt ? dayjs(task.reminderAt) : null, repeat: task.recurrence,
+          start: task.startDate ? dayjs(task.startDate) : null, status: task.completedAt ? "COMPLETED" : task.status ?? "NOT_STARTED", percent: task.completedAt ? 100 : task.percentComplete ?? 0 }}>
         <Form.Item name="title" label={t("tasks.fields.title")} rules={[{ required: true, whitespace: true, message: t("tasks.fields.titleRequired") }, { max: 500 }]}>
           <Input dir="auto" />
         </Form.Item>
         <TaskStepsEditor task={task} />
-        <Form.Item name="due" label={t("tasks.fields.due")}><DatePicker format="YYYY-MM-DD" /></Form.Item>
+        {/* Outlook task details: start date, status, % complete. */}
+        <Space wrap>
+          <Form.Item name="start" label={t("tasks.fields.start")} dependencies={["due"]} rules={[({ getFieldValue }) => ({
+            validator: (_, v: dayjs.Dayjs | null) => (v && getFieldValue("due") && v.isAfter(getFieldValue("due"), "day") ? Promise.reject(new Error(t("tasks.startAfterDue"))) : Promise.resolve()),
+          })]}><DatePicker format="YYYY-MM-DD" /></Form.Item>
+          <Form.Item name="due" label={t("tasks.fields.due")}><DatePicker format="YYYY-MM-DD" /></Form.Item>
+        </Space>
+        <Space wrap>
+          <Form.Item name="status" label={t("tasks.fields.status")}>
+            <Select className="bm-repeat-unit" options={taskStatuses.map((s) => ({ value: s, label: t(`tasks.status.${s}`) }))}
+              onChange={(s: TaskStatus) => { if (s === "COMPLETED") form.setFieldValue("percent", 100); else if (form.getFieldValue("percent") === 100) form.setFieldValue("percent", 0); }} />
+          </Form.Item>
+          <Form.Item name="percent" label={t("tasks.fields.percent")}>
+            <InputNumber min={0} max={100} step={25} precision={0} addonAfter="%"
+              onChange={(n) => { if (n === 100) form.setFieldValue("status", "COMPLETED"); else if (form.getFieldValue("status") === "COMPLETED") form.setFieldValue("status", "IN_PROGRESS"); }} />
+          </Form.Item>
+        </Space>
         <Form.Item name="repeat" label={t("tasks.fields.repeat")} dependencies={["due"]} rules={[({ getFieldValue }) => ({
           // A repeating task needs a due date (the server says so too).
           validator: (_, v) => (v && !getFieldValue("due") ? Promise.reject(new Error(t("tasks.repeatNeedsDue"))) : Promise.resolve()),

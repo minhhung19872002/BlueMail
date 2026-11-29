@@ -45,4 +45,13 @@ public class TaskItem : TenantEntity
 
     /// <summary>On the next occurrence: the completed task it follows (unique, so completing twice makes one next task).</summary>
     public Guid? PreviousTaskId { get; set; }
+
+    /// <summary>Outlook task "Start date" (not after the due date).</summary>
+    public DateOnly? StartDate { get; set; }
+
+    /// <summary>Outlook task "Status" while open: IN_PROGRESS, WAITING, DEFERRED; null = not started (completed: CompletedAt).</summary>
+    public string? Status { get; set; }
+
+    /// <summary>Outlook task "% Complete" (0-100); 100 when completed.</summary>
+    public int PercentComplete { get; set; }
 }

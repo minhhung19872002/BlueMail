@@ -38,7 +38,7 @@ public static class TaskSteps
 
 public sealed record TaskDto(Guid Id, string Title, string? Notes, DateOnly? DueDate, bool Important, DateTimeOffset? CompletedAt, Guid? MessageId,
     Guid? ThreadId, DateTimeOffset CreatedAt, string? Category = null, string? AssignedTo = null, string? AssignedBy = null, DateTimeOffset? ReminderAt = null, string? Recurrence = null,
-    IReadOnlyList<TaskStep>? Steps = null);
+    IReadOnlyList<TaskStep>? Steps = null, DateOnly? StartDate = null, string? Status = null, int PercentComplete = 0);
 
 /// <summary>Outlook / To Do "Repeat": when a repeating task is completed, the next one appears with the next due date.</summary>
 public static class TaskRecurrence
@@ -258,7 +258,8 @@ public static class TaskViews
 
     public static TaskDto Dto(TaskItem t, IReadOnlyDictionary<Guid, string>? names = null) =>
         new(t.Id, t.Title, t.Notes, t.DueDate, t.Important, t.CompletedAt, t.MessageId, t.ThreadId, t.CreatedAt, t.Category,
-            t.AssignedToId is { } to ? names?.GetValueOrDefault(to) : null, t.AssignedById is { } by ? names?.GetValueOrDefault(by) : null, t.ReminderAt, t.Recurrence, TaskSteps.Read(t.Steps));
+            t.AssignedToId is { } to ? names?.GetValueOrDefault(to) : null, t.AssignedById is { } by ? names?.GetValueOrDefault(by) : null, t.ReminderAt, t.Recurrence, TaskSteps.Read(t.Steps),
+            t.StartDate, t.CompletedAt is null ? t.Status : "COMPLETED", t.CompletedAt is null ? t.PercentComplete : 100);
 
     /// <summary>Display names (or addresses) of the people tasks were assigned to or by, in the user's organisation.</summary>
     public static async Task<IReadOnlyDictionary<Guid, string>> NamesAsync(BlueMailDbContext db, IEnumerable<TaskItem> tasks, CancellationToken ct)
@@ -302,7 +303,14 @@ public sealed class ListTasksHandler(BlueMailDbContext db, ICurrentUser me) : IR
 }
 
 public sealed record SaveTaskCommand(Guid? Id, string? Title, string? Notes, DateOnly? DueDate, bool Important, bool Completed, Guid? MessageId,
-    string? Category = null, DateTimeOffset? ReminderAt = null, string? Recurrence = null, IReadOnlyList<TaskStep>? Steps = null) : IRequest<TaskDto>;
+    string? Category = null, DateTimeOffset? ReminderAt = null, string? Recurrence = null, IReadOnlyList<TaskStep>? Steps = null,
+    DateOnly? StartDate = null, string? Status = null, int PercentComplete = 0) : IRequest<TaskDto>;
+
+/// <summary>Outlook task statuses kept while a task is open (Completed is the completed flag).</summary>
+public static class TaskStatuses
+{
+    public static readonly string[] Open = ["IN_PROGRESS", "WAITING", "DEFERRED"];
+}
 
 public sealed class SaveTaskValidator : AbstractValidator<SaveTaskCommand>
 {
@@ -317,6 +325,9 @@ public sealed class SaveTaskValidator : AbstractValidator<SaveTaskCommand>
         RuleFor(x => x.Recurrence).Must(r => r is null || TaskRecurrence.Parse(r) is not null).WithErrorCode("invalid_option");
         RuleFor(x => x.DueDate).NotNull().When(x => x.Recurrence is not null).WithErrorCode("task_repeat_needs_due");
         RuleFor(x => x.Steps).Must(s => s is null || s.Count <= TaskSteps.Max).WithErrorCode(ValidationCodes.TooMany);
+        RuleFor(x => x.Status).Must(s => s is null or "NOT_STARTED" or "COMPLETED" || TaskStatuses.Open.Contains(s)).WithErrorCode("invalid_option");
+        RuleFor(x => x.PercentComplete).InclusiveBetween(0, 100).WithErrorCode("invalid_option");
+        RuleFor(x => x.StartDate).Must((c, s) => s is null || c.DueDate is null || s <= c.DueDate).WithErrorCode("task_start_after_due");
     }
 }
 
@@ -368,8 +379,17 @@ public sealed class SaveTaskHandler(BlueMailDbContext db, ICurrentUser me, Mailb
             t.Steps = System.Text.Json.JsonSerializer.Serialize(TaskSteps.Normalize(c.Steps), TaskSteps.Json); // null = leave the steps as they are
         }
 
-        var completing = c.Completed && t.CompletedAt is null;
-        t.CompletedAt = c.Completed ? t.CompletedAt ?? DateTimeOffset.UtcNow : null;
+        // Outlook: 100 % or the Completed status completes the task; a completed task is 100 %.
+        var completed = c.Completed || c.PercentComplete == 100 || c.Status == "COMPLETED";
+        t.StartDate = c.StartDate;
+        t.Status = completed || c.Status is null or "NOT_STARTED" ? null : c.Status;
+        t.PercentComplete = completed ? 100 : c.PercentComplete;
+        var completing = completed && t.CompletedAt is null;
+        t.CompletedAt = completed ? t.CompletedAt ?? DateTimeOffset.UtcNow : null;
+        if (!completed && t.PercentComplete == 100)
+        {
+            t.PercentComplete = 0; // reopened
+        }
         TaskItem? next = null;
         var today = completing && t.Recurrence is not null
             ? DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(DateTimeOffset.UtcNow, CalendarLimits.Zone(await db.Users.Where(u => u.Id == me.UserId).Select(u => u.TimeZone).FirstOrDefaultAsync(ct))).DateTime)
@@ -383,6 +403,7 @@ public sealed class SaveTaskHandler(BlueMailDbContext db, ICurrentUser me, Mailb
                 Category = t.Category, MessageId = t.MessageId, ThreadId = t.ThreadId, Recurrence = TaskRecurrence.Following(rule), PreviousTaskId = t.Id,
                 Steps = System.Text.Json.JsonSerializer.Serialize(TaskSteps.Read(t.Steps).Select(s => s with { Id = Guid.NewGuid().ToString("N"), Done = false }), TaskSteps.Json),
                 ReminderAt = t.ReminderAt?.AddDays(nextDue.DayNumber - due.DayNumber),
+                StartDate = t.StartDate?.AddDays(nextDue.DayNumber - due.DayNumber),
             };
             db.Tasks.Add(next);
         }

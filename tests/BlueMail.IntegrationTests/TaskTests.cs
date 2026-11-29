@@ -206,5 +206,36 @@ public class TaskTests(StackFixture stack)
         stored.Should().Be("MONTHLY;BYDAY=-1FR");
         (await CompleteAsync(monthly.GetProperty("id").GetGuid(), "2026-12-25"))!.Value.GetProperty("dueDate").GetString().Should().Be("2027-01-29");
     }
-}
 
+    [Fact]
+    public async Task Start_date_status_and_percent_complete_follow_outlook()
+    {
+        using var joao = await Client("joao@acme.test");
+        var title = "Báo cáo quý " + Guid.NewGuid().ToString("N")[..6];
+        (await joao.PostAsJsonAsync("/api/v1/tasks", new { title, dueDate = "2026-12-04", startDate = "2026-12-10" })).StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await joao.PostAsJsonAsync("/api/v1/tasks", new { title, status = "SLEEPING" })).StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await joao.PostAsJsonAsync("/api/v1/tasks", new { title, percentComplete = 101 })).StatusCode.Should().Be(HttpStatusCode.BadRequest);
+
+        var task = await Data(await joao.PostAsJsonAsync("/api/v1/tasks", new { title, dueDate = "2026-12-11", startDate = "2026-12-07", status = "IN_PROGRESS", percentComplete = 40 }));
+        var id = task.GetProperty("id").GetGuid();
+        (task.GetProperty("startDate").GetString(), task.GetProperty("status").GetString(), task.GetProperty("percentComplete").GetInt32())
+            .Should().Be(("2026-12-07", "IN_PROGRESS", 40));
+
+        // 100 % completes it; reopening starts again from 0 %, not started.
+        var done = await Data(await joao.PutAsJsonAsync($"/api/v1/tasks/{id}", new { title, dueDate = "2026-12-11", startDate = "2026-12-07", status = "IN_PROGRESS", percentComplete = 100 }));
+        done.GetProperty("completedAt").ValueKind.Should().NotBe(JsonValueKind.Null);
+        done.GetProperty("status").GetString().Should().Be("COMPLETED");
+        var reopened = await Data(await joao.PutAsJsonAsync($"/api/v1/tasks/{id}", new { title, dueDate = "2026-12-11", completed = false, percentComplete = 100 }));
+        reopened.GetProperty("completedAt").ValueKind.Should().NotBe(JsonValueKind.Null, "100 % is complete");
+        var open = await Data(await joao.PutAsJsonAsync($"/api/v1/tasks/{id}", new { title, dueDate = "2026-12-11", completed = false, percentComplete = 0, status = "WAITING" }));
+        (open.GetProperty("completedAt").ValueKind, open.GetProperty("status").GetString(), open.GetProperty("percentComplete").GetInt32())
+            .Should().Be((JsonValueKind.Null, "WAITING", 0));
+
+        // A repeating task's next occurrence moves its start date with the due date and starts not started.
+        var weekly = await Data(await joao.PostAsJsonAsync("/api/v1/tasks", new { title = title + " (tuần)", dueDate = "2026-12-11", startDate = "2026-12-09", recurrence = "WEEKLY", status = "IN_PROGRESS", percentComplete = 50 }));
+        await Data(await joao.PutAsJsonAsync($"/api/v1/tasks/{weekly.GetProperty("id").GetGuid()}", new { title = title + " (tuần)", dueDate = "2026-12-11", startDate = "2026-12-09", recurrence = "WEEKLY", completed = true }));
+        var next = (await Data(await joao.GetAsync("/api/v1/tasks?view=my"))).EnumerateArray().Single(t => t.GetProperty("title").GetString() == title + " (tuần)");
+        (next.GetProperty("startDate").GetString(), next.GetProperty("status").ValueKind, next.GetProperty("percentComplete").GetInt32())
+            .Should().Be(("2026-12-16", JsonValueKind.Null, 0));
+    }
+}

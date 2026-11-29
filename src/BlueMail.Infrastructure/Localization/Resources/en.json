@@ -320,6 +320,7 @@
   "error.invalid_reminder": "Choose one of the offered reminder times.",
   "error.invalid_color": "Choose one of the offered colours.",
   "error.event_not_found": "This event no longer exists.",
+  "error.task_start_after_due": "The start date cannot be after the due date.",
   "error.vacation_block_needs_dates": "Choose the start and end to block your calendar.",
   "error.event_cancelled": "This meeting was cancelled.",
   "error.invalid_address": "This is not a valid email address.",

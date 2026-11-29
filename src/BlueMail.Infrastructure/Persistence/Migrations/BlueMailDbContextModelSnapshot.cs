@@ -682,6 +682,10 @@ namespace BlueMail.Infrastructure.Persistence.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("origin_task_id");
 
+                    b.Property<int>("PercentComplete")
+                        .HasColumnType("integer")
+                        .HasColumnName("percent_complete");
+
                     b.Property<Guid?>("PreviousTaskId")
                         .HasColumnType("uuid")
                         .HasColumnName("previous_task_id");
@@ -694,6 +698,15 @@ namespace BlueMail.Infrastructure.Persistence.Migrations
                     b.Property<DateTimeOffset?>("ReminderAt")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("reminder_at");
+
+                    b.Property<DateOnly?>("StartDate")
+                        .HasColumnType("date")
+                        .HasColumnName("start_date");
+
+                    b.Property<string>("Status")
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)")
+                        .HasColumnName("status");
 
                     b.Property<string>("Steps")
                         .IsRequired()
