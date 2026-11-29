@@ -13,7 +13,9 @@ import { calendarApi, calendarKeys, showAsValues, type CalendarEvent, type Event
 import { CalendarSharing } from "./CalendarSharing";
 import { CalendarGroups } from "./CalendarGroups";
 import { EmailCalendar } from "./EmailCalendar";
-import { availability, eventColors, eventDates, eventTitle, layoutDay, secondZoneLabels, showAsClass, zoneName, repeatKind, ruleFor, step, visibleDays, type CalendarView, type RepeatKind } from "./calendarView";
+import { RepeatEditor, useRepeatLabel } from "../tasks/RepeatEditor";
+import { formatRepeat, type RepeatRule } from "../tasks/tasksApi";
+import { availability, eventColors, eventDates, eventTitle, layoutDay, secondZoneLabels, showAsClass, zoneName, repeatKind, repeatToRrule, ruleFor, rruleToRepeat, step, visibleDays, type CalendarView, type RepeatKind } from "./calendarView";
 
 const HourPx = 48;
 
@@ -396,6 +398,10 @@ function EventEditor({ initial, tz, onClose }: { initial: EditorInit; tz: string
   const [form] = Form.useForm<EditorValues>();
   const [busy, setBusy] = useState(false);
   const e = initial.event;
+  // Outlook "Recurrence…" dialog: a custom rule made here, or the event's own rule when the dialog can show it.
+  const [custom, setCustom] = useState<string | null>(repeatKind(e?.recurrenceRule ?? null) === "custom" ? e!.recurrenceRule : null);
+  const [editingRule, setEditingRule] = useState<RepeatRule | null>(null);
+  const repeatLabel = useRepeatLabel();
   const allDay = Form.useWatch("allDay", form) ?? initial.allDay;
   // Scheduling assistant (Outlook): guests of the organisation free or busy at the chosen time.
   const guests = (Form.useWatch("guests", form) as string[] | undefined) ?? [];
@@ -429,7 +435,7 @@ function EventEditor({ initial, tz, onClose }: { initial: EditorInit; tz: string
       end: v.allDay ? `${v.end.add(1, "day").format("YYYY-MM-DD")}T00:00:00Z` : fromPicker(v.end, tz).toISOString(),
       allDay: v.allDay,
       timeZone: tz,
-      recurrenceRule: ruleFor(v.repeat, e?.recurrenceRule ?? null),
+      recurrenceRule: ruleFor(v.repeat, custom ?? e?.recurrenceRule ?? null),
       attendees: v.guests.map((address) => ({ name: e?.attendees.find((a) => a.address === address)?.name ?? null, address: address.trim() })),
       reminderMinutes: v.reminder,
       color: v.color,
@@ -478,9 +484,30 @@ function EventEditor({ initial, tz, onClose }: { initial: EditorInit; tz: string
           </Form.Item>
         </Space>
         <Form.Item name="repeat" label={t("calendar.fields.repeat")}>
-          <Select options={(["none", "daily", "weekdays", "weekly", "monthly", "yearly", ...(repeatKind(e?.recurrenceRule ?? null) === "custom" ? ["custom"] : [])] as RepeatKind[])
-            .map((k) => ({ value: k, label: t(`calendar.repeat.${k}`) }))} />
+          <Select aria-label={t("calendar.fields.repeat")}
+            onSelect={(k: RepeatKind | "dialog") => {
+              if (k !== "dialog") return;
+              const current = form.getFieldValue("repeat") as RepeatKind;
+              const from = rruleToRepeat(custom ?? ruleFor(current === "custom" ? "custom" : current, custom))
+                ?? { unit: "WEEKLY", interval: 1, days: [], until: null, count: null, nth: null };
+              setEditingRule(from);
+              setTimeout(() => form.setFieldValue("repeat", current));
+            }}
+            options={[
+              ...(["none", "daily", "weekdays", "weekly", "monthly", "yearly"] as RepeatKind[]).map((k) => ({ value: k, label: t(`calendar.repeat.${k}`) })),
+              ...(custom ? [{ value: "custom", label: rruleToRepeat(custom) ? repeatLabel(formatRepeat(rruleToRepeat(custom)!)) : t("calendar.repeat.custom") }] : []),
+              { value: "dialog", label: t("calendar.repeat.dialog") },
+            ]} />
         </Form.Item>
+        {editingRule && (
+          <RepeatEditor initial={editingRule} onCancel={() => setEditingRule(null)} onOk={(r) => {
+            const rule = repeatToRrule(r);
+            setEditingRule(null);
+            const simple = repeatKind(rule);
+            if (simple === "custom") setCustom(rule);
+            form.setFieldValue("repeat", simple);
+          }} />
+        )}
         <Form.Item name="location" label={t("calendar.fields.location")}><Input dir="auto" maxLength={500} /></Form.Item>
         <Form.Item name="guests" label={t("calendar.fields.guests")} extra={t("calendar.fields.guestsHint")} rules={[{
           validator: (_, v: string[]) => (v ?? []).every((a) => /^[^\s@]+@[^\s@]+$/.test(a.trim())) ? Promise.resolve() : Promise.reject(new Error(t("calendar.fields.badGuest"))),

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import dayjs from "dayjs";
-import { dueReminders, eventDates, layoutDay, reminderKey, repeatKind, ruleFor, step, visibleDays } from "./calendarView";
+import { dueReminders, eventDates, layoutDay, reminderKey, repeatKind, repeatToRrule, ruleFor, rruleToRepeat, step, visibleDays } from "./calendarView";
 
 const tz = "Asia/Ho_Chi_Minh";
 
@@ -130,3 +130,19 @@ describe("calendar options", () => {
     expect(paris).toHaveLength(24);
   });
 });
+
+describe("appointment recurrence dialog", () => {
+  it("reads and writes the RRULE parts it shows", () => {
+    expect(rruleToRepeat("FREQ=WEEKLY;INTERVAL=2;BYDAY=FR,MO;UNTIL=20261218T235959Z")).toEqual({ unit: "WEEKLY", interval: 2, days: [5, 1], until: "2026-12-18", count: null, nth: null });
+    expect(repeatToRrule({ unit: "WEEKLY", interval: 2, days: [5, 1], until: "2026-12-18" })).toBe("FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,FR;UNTIL=20261218T235959Z");
+    expect(repeatToRrule(rruleToRepeat("FREQ=MONTHLY;BYDAY=-1FR;COUNT=6")!)).toBe("FREQ=MONTHLY;BYDAY=-1FR;COUNT=6");
+    expect(repeatToRrule({ unit: "DAILY", interval: 1, days: [], until: null })).toBe("FREQ=DAILY");
+  });
+
+  it("leaves rules it cannot show to stay as they are", () => {
+    for (const r of ["FREQ=MONTHLY;BYMONTHDAY=15", "FREQ=YEARLY;BYMONTH=3", "FREQ=MONTHLY;BYDAY=1MO,3MO", "FREQ=HOURLY", "FREQ=WEEKLY;BYSETPOS=1"]) {
+      expect(rruleToRepeat(r)).toBeNull();
+    }
+  });
+});
+

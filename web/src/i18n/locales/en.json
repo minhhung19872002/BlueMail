@@ -1781,7 +1781,8 @@
       "weekly": "Every week",
       "monthly": "Every month",
       "yearly": "Every year",
-      "custom": "Custom (from the invitation)"
+      "custom": "Custom (from the invitation)",
+      "dialog": "Custom…"
     },
     "reminder": {
       "none": "No reminder",

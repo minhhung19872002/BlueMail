@@ -1,6 +1,7 @@
 import dayjs, { type Dayjs } from "dayjs";
 import utc from "dayjs/plugin/utc";
 import timezone from "dayjs/plugin/timezone";
+import type { RepeatRule, RepeatUnit } from "../tasks/tasksApi";
 
 dayjs.extend(utc);
 dayjs.extend(timezone);
@@ -122,6 +123,48 @@ export function repeatKind(rule: string | null): RepeatKind {
   if (!rule) return "none";
   const found = (Object.keys(rules) as (keyof typeof rules)[]).find((k) => rules[k] === rule.toUpperCase());
   return found ?? "custom";
+}
+
+const rruleDays = ["SU", "MO", "TU", "WE", "TH", "FR", "SA"];
+
+/**
+ * An event RRULE (RFC 5545) as the recurrence dialog edits it, or null when it uses parts the dialog does not show
+ * (BYMONTHDAY, BYMONTH, several ordinal days...): those rules are kept as they are.
+ */
+export function rruleToRepeat(rule: string | null): RepeatRule | null {
+  if (!rule) return null;
+  const r: RepeatRule = { unit: "DAILY", interval: 1, days: [], until: null, count: null, nth: null };
+  let freq = "";
+  for (const part of rule.toUpperCase().split(";").filter(Boolean)) {
+    const [key = "", value = ""] = part.split("=");
+    if (key === "FREQ" && ["DAILY", "WEEKLY", "MONTHLY", "YEARLY"].includes(value)) freq = value;
+    else if (key === "INTERVAL" && /^\d{1,2}$/.test(value) && Number(value) >= 1) r.interval = Number(value);
+    else if (key === "COUNT" && /^\d{1,3}$/.test(value) && Number(value) >= 1) r.count = Number(value);
+    else if (key === "UNTIL" && /^\d{8}/.test(value)) r.until = `${value.slice(0, 4)}-${value.slice(4, 6)}-${value.slice(6, 8)}`;
+    else if (key === "BYDAY") {
+      const items = value.split(",").map((v) => /^(-1|[1-4])?(SU|MO|TU|WE|TH|FR|SA)$/.exec(v));
+      if (items.some((m) => !m)) return null;
+      const ordinals = items.filter((m) => m![1]);
+      if (ordinals.length > 0 && items.length > 1) return null;
+      if (ordinals.length === 1) r.nth = Number(items[0]![1]);
+      r.days = items.map((m) => rruleDays.indexOf(m![2]!));
+    } else if (key !== "WKST") return null;
+  }
+  if (!freq || (r.nth && freq !== "MONTHLY") || (!r.nth && r.days.length > 0 && freq !== "WEEKLY")) return null;
+  r.unit = freq as RepeatUnit;
+  return r;
+}
+
+/** The RRULE for a dialog rule; UNTIL is the end of that day in UTC (inclusive for any start time). */
+export function repeatToRrule(r: RepeatRule): string {
+  const days = r.unit === "WEEKLY" ? [...new Set(r.days)].sort((a, b) => ((a + 6) % 7) - ((b + 6) % 7)) : [];
+  return [
+    `FREQ=${r.unit}`,
+    ...(r.interval > 1 ? [`INTERVAL=${r.interval}`] : []),
+    ...(days.length > 0 ? [`BYDAY=${days.map((d) => rruleDays[d]).join(",")}`] : []),
+    ...(r.unit === "MONTHLY" && r.nth && r.days.length === 1 ? [`BYDAY=${r.nth}${rruleDays[r.days[0]!]}`] : []),
+    ...(r.until ? [`UNTIL=${r.until.replaceAll("-", "")}T235959Z`] : r.count ? [`COUNT=${r.count}`] : []),
+  ].join(";");
 }
 
 export const eventColors: Record<string, string> = {

@@ -1781,7 +1781,8 @@
       "weekly": "Hằng tuần",
       "monthly": "Hằng tháng",
       "yearly": "Hằng năm",
-      "custom": "Tuỳ chỉnh (theo lời mời)"
+      "custom": "Tuỳ chỉnh (theo lời mời)",
+      "dialog": "Tùy chỉnh…"
     },
     "reminder": {
       "none": "Không nhắc",

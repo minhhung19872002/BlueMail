@@ -65,6 +65,7 @@ Ký hiệu: ✅ có · ⚠️ có một phần · ❌ chưa có · — không á
 | Translate | — | Cần gửi nội dung thư tới dịch vụ dịch bên ngoài; không làm để thư không rời máy chủ |
 | Read Aloud, Zoom | — | Dùng tính năng của trình duyệt |
 | Send to OneNote | — | |
+| My Templates (mẫu thư) | ✅ | Lưu/chèn mẫu khi soạn thư (tên, tiêu đề, nội dung) |
 
 ## Lịch
 
@@ -73,7 +74,7 @@ Ký hiệu: ✅ có · ⚠️ có một phần · ❌ chưa có · — không á
 | Ngày / Tuần làm việc / Tuần / Tháng | ✅ | Điện thoại mặc định Ngày |
 | Today, Back/Forward, Go to Date | ✅ | |
 | New Appointment / New Meeting (mời khách) | ✅ | Thư mời iMIP REQUEST; khách trả lời cập nhật trạng thái |
-| Lặp lại (hằng ngày, ngày làm việc, tuần, tháng, năm) | ✅ | RRULE, EXDATE; xoá một lần hoặc cả chuỗi |
+| Lặp lại (hằng ngày, ngày làm việc, tuần, tháng, năm), hộp thoại Recurrence | ✅ | RRULE, EXDATE; xoá một lần hoặc cả chuỗi; "Tùy chỉnh…" dùng chung hộp thoại với Việc: mỗi N ngày/tuần/tháng/năm, các thứ trong tuần, "thứ Hai thứ hai của tháng", kết thúc vào ngày / sau N lần. Quy tắc từ lời mời mà hộp thoại không hiển thị được (BYMONTHDAY…) được giữ nguyên |
 | Nhắc (reminder) | ✅ | Trong trang và thông báo máy tính khi BlueMail đang mở |
 | Huỷ cuộc họp (thông báo khách) | ✅ | iMIP CANCEL |
 | Next 7 Days, Schedule view | ✅ | Chế độ "Lịch biểu": 7 ngày tới dạng danh sách theo ngày |
@@ -87,7 +88,6 @@ Ký hiệu: ✅ có · ⚠️ có một phần · ❌ chưa có · — không á
 | Calendar options: Work time (giờ, ngày làm việc), Time zones (múi giờ thứ hai) | ✅ | Cài đặt → Chung → Lịch: mặc định 08:00–17:00, Thứ 2–6 như Outlook; ngoài giờ tô nền, cuộn tới giờ bắt đầu, "Tuần làm việc" theo ngày đã chọn; múi giờ thứ hai là một cột giờ nữa (lệch nửa giờ hiện phút) |
 | Teams / Skype meeting | — | Không có dịch vụ họp trực tuyến |
 | Add Holidays (ngày lễ trên lịch) | ✅ | Cài đặt › Lịch › "Ngày lễ trên lịch": Việt Nam (Tết Dương lịch, Giao thừa và mùng 1–3 Tết, Giỗ Tổ Hùng Vương theo âm lịch tính cho múi giờ UTC+7, 30/4, 1/5, 2/9) hoặc Hoa Kỳ; mục chỉ đọc, chỉ trên lịch của chính mình |
-| My Templates (mẫu thư) | ✅ | Lưu/chèn mẫu khi soạn thư (tên, tiêu đề, nội dung) |
 
 ## Danh bạ
 
