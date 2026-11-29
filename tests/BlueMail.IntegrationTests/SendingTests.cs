@@ -249,6 +249,9 @@ public class SendingTests(StackFixture stack)
         var attemptsSlow = 0;
         mx.Rcpt["bad@partner.test"] = () => new SmtpReply(550, "5.1.1", "No such user");
         mx.Rcpt["slow@partner.test"] = () => Interlocked.Increment(ref attemptsSlow) == 1 ? new SmtpReply(451, "4.2.1", "Mailbox busy, try later") : null;
+        // Mail other tests left in the queue (they only check what was queued) is not this worker's to deliver.
+        await Db(db => db.OutboundRecipients.IgnoreQueryFilters().Where(r => r.Status == RecipientDeliveryStatus.Queued)
+            .ExecuteUpdateAsync(r => r.SetProperty(x => x.NextAttemptAt, DateTimeOffset.UtcNow.AddDays(1))));
         var (msgId, rfcId) = await QueueExternal("lucas@acme.test", "ok@partner.test", "bad@partner.test", "slow@partner.test");
         var now = DateTimeOffset.UtcNow; // after queueing: the rows are due "now" by the database clock
         var worker = Worker(mx, () => now);
