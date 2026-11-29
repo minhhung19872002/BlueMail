@@ -16,6 +16,7 @@ import { useTranslation } from "react-i18next";
 import { emojis, fontFamilies, fontSizes, highlightColors, textColors } from "./editorPalette";
 import { composeApi, type Suggestion } from "./composeApi";
 import { mentionQuery } from "./compose";
+import { Subscript, Superscript } from "./editorMarks";
 
 /** Image node that remembers which upload it came from (data-upload), so the stored HTML can use cid: references. */
 const UploadImage = Image.extend({
@@ -59,6 +60,8 @@ export function MailEditor({ initialHtml, onChange, onImage, onReady, ariaLabel,
       StarterKit.configure({ link: { openOnClick: false, autolink: true, protocols: ["mailto", "tel"], defaultProtocol: "https" } }),
       TextAlign.configure({ types: ["heading", "paragraph"] }),
       TextStyleKit,
+      Superscript,
+      Subscript,
       UploadImage.configure({ inline: true, allowBase64: false }),
       TableKit.configure({ table: { resizable: false } }),
       Placeholder.configure({ placeholder: t("compose.bodyPlaceholder") }),
@@ -207,6 +210,8 @@ function Toolbar({ editor, onPickImage }: { editor: Editor; onPickImage: (f: Fil
         {b(t("compose.italic"), <ItalicOutlined />, editor.isActive("italic"), () => c().toggleItalic().run())}
         {b(t("compose.underline"), <UnderlineOutlined />, editor.isActive("underline"), () => c().toggleUnderline().run())}
         {b(t("compose.strike"), <StrikethroughOutlined />, editor.isActive("strike"), () => c().toggleStrike().run())}
+        {b(t("compose.superscript"), <span className="bm-script-icon" aria-hidden>x²</span>, editor.isActive("superscript"), () => c().toggleSuperscript().run())}
+        {b(t("compose.subscript"), <span className="bm-script-icon" aria-hidden>x₂</span>, editor.isActive("subscript"), () => c().toggleSubscript().run())}
         <Popover trigger="click" content={
           <div className="bm-palette" role="radiogroup" aria-label={t("compose.textColor")}>
             {textColors.map((col, i) => (

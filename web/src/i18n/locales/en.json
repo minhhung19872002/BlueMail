@@ -563,7 +563,9 @@
     "directRepliesTo": "Direct replies to…",
     "deliveryReceipt": "Request a delivery receipt",
     "signature": "Signature",
-    "manageSignatures": "Manage signatures…"
+    "manageSignatures": "Manage signatures…",
+    "superscript": "Superscript (Ctrl+Shift+=)",
+    "subscript": "Subscript (Ctrl+=)"
   },
   "signatures": {
     "title": "Signatures and templates",

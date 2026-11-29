@@ -11,6 +11,10 @@ public class MailHtmlTests
     private static SanitizedHtml Clean(string html, bool show = false) =>
         MailHtml.Sanitize(html, cid => cid == "logo@x" ? "https://mail.test/api/v1/mail/p/T" : null, url => "https://mail.test/api/v1/mail/img/" + url.Length, show);
 
+    [Fact]
+    public void Superscript_and_subscript_from_the_editor_are_kept() =>
+        Clean("<p>H<sub>2</sub>O, m<sup>2</sup></p>").Html.Should().Contain("<sub>2</sub>").And.Contain("<sup>2</sup>");
+
     [Theory]
     [InlineData("<script>alert(1)</script><p>x</p>", "<script")]
     [InlineData("<img src=x onerror=alert(1)>", "onerror")]

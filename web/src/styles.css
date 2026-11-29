@@ -473,3 +473,6 @@ kbd { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; bor
 
 /* Task "Repeat > Custom": unit picker next to the interval. */
 .bm-repeat-unit { min-width: 120px; }
+
+/* Superscript / subscript buttons in the compose toolbar. */
+.bm-script-icon { font-family: serif; font-size: 14px; line-height: 1; }

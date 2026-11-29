@@ -563,7 +563,9 @@
     "directRepliesTo": "Gửi trả lời tới…",
     "deliveryReceipt": "Yêu cầu xác nhận đã chuyển",
     "signature": "Chữ ký",
-    "manageSignatures": "Quản lý chữ ký…"
+    "manageSignatures": "Quản lý chữ ký…",
+    "superscript": "Chỉ số trên (Ctrl+Shift+=)",
+    "subscript": "Chỉ số dưới (Ctrl+=)"
   },
   "signatures": {
     "title": "Chữ ký và mẫu thư",
