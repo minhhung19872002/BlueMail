@@ -70,7 +70,7 @@ public sealed record AttachmentDto(Guid Id, string PartPath, string? FileName, s
 
 public sealed record MessageDto(MessageView Message, IReadOnlyList<AttachmentDto> Attachments, string RawUrl);
 
-public sealed record ThreadDto(Guid ThreadId, string? Subject, bool Muted, IReadOnlyList<MessageDto> Messages);
+public sealed record ThreadDto(Guid ThreadId, string? Subject, bool Muted, IReadOnlyList<MessageDto> Messages, bool Pinned = false);
 
 public sealed record GetThreadQuery(Guid? MailboxId, Guid ThreadId) : IRequest<ThreadDto>;
 
@@ -87,7 +87,7 @@ public sealed class GetThreadHandler(MailboxOpener opener, PgMailStore store, Si
         var messages = thread.Messages.Select(m => new MessageDto(m with { Attachments = [] },
             m.Attachments.Select(a => Attachment(access, m.Id, a)).ToList(),
             Url(SignedUrls.Grant(SignedKind.Raw, access.TenantId, access.ActorUserId, access.MailboxId, m.Id, download: true)))).ToList();
-        return new ThreadDto(thread.ThreadId, thread.Subject, thread.Muted, messages);
+        return new ThreadDto(thread.ThreadId, thread.Subject, thread.Muted, messages, thread.Messages.Any(m => m.Pinned));
     }
 
     private AttachmentDto Attachment(MailboxAccess access, Guid messageId, AttachmentInfo a)
@@ -166,12 +166,13 @@ public static class MailActionNames
     public const string MarkRead = "markRead", MarkUnread = "markUnread", Star = "star", Unstar = "unstar", Important = "important",
         NotImportant = "notImportant", Archive = "archive", MoveToInbox = "moveToInbox", Trash = "trash", Untrash = "untrash", Spam = "spam",
         NotSpam = "notSpam", AddLabel = "addLabel", RemoveLabel = "removeLabel", MoveTo = "moveTo", DeleteForever = "deleteForever",
-        Mute = "mute", Unmute = "unmute", ReportPhishing = "reportPhishing", Snooze = "snooze", Unsnooze = "unsnooze";
+        Mute = "mute", Unmute = "unmute", ReportPhishing = "reportPhishing", Snooze = "snooze", Unsnooze = "unsnooze",
+        Pin = "pin", Unpin = "unpin";
 
     public static readonly IReadOnlySet<string> All = new HashSet<string>(StringComparer.Ordinal)
     {
         MarkRead, MarkUnread, Star, Unstar, Important, NotImportant, Archive, MoveToInbox, Trash, Untrash, Spam, NotSpam, AddLabel, RemoveLabel,
-        MoveTo, DeleteForever, Mute, Unmute, ReportPhishing, Snooze, Unsnooze,
+        MoveTo, DeleteForever, Mute, Unmute, ReportPhishing, Snooze, Unsnooze, Pin, Unpin,
     };
 }
 
@@ -278,6 +279,8 @@ public sealed class MailActionHandler(MailboxOpener opener, PgMailStore store, A
             case MailActionNames.Spam: return new MessageChange { AddSystem = [SystemLabels.Spam], RemoveSystem = [SystemLabels.Inbox, SystemLabels.Trash] };
             case MailActionNames.NotSpam: return new MessageChange { AddSystem = [SystemLabels.Inbox], RemoveSystem = [SystemLabels.Spam] };
             case MailActionNames.ReportPhishing: return new MessageChange { AddSystem = [SystemLabels.Spam], RemoveSystem = [SystemLabels.Inbox, SystemLabels.Trash] };
+            case MailActionNames.Pin: return new MessageChange { AddKeywords = [Pinning.Keyword] };
+            case MailActionNames.Unpin: return new MessageChange { RemoveKeywords = [Pinning.Keyword] };
             case MailActionNames.AddLabel: return new MessageChange { AddLabels = Label() };
             case MailActionNames.RemoveLabel: return new MessageChange { RemoveLabels = Label() };
             case MailActionNames.MoveTo:

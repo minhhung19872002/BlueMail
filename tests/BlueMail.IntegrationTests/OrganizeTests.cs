@@ -125,6 +125,33 @@ public class OrganizeTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task Pinned_conversation_is_found_by_is_pinned_and_unpins()
+    {
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        const string me = "kenji@bluemail.test";
+        using var api = await Client(me);
+        var a = await Receive(me, $"From: a@partner.test\nTo: {me}\nSubject: pin me {tag}\nMessage-ID: <p1{tag}@t>\n\nx\n");
+        var b = await Receive(me, $"From: a@partner.test\nTo: {me}\nSubject: Re: pin me {tag}\nMessage-ID: <p2{tag}@t>\nIn-Reply-To: <p1{tag}@t>\n\nx\n");
+        var other = await Receive(me, $"From: b@partner.test\nTo: {me}\nSubject: other {tag}\nMessage-ID: <p3{tag}@t>\n\nx\n");
+
+        async Task<List<JsonElement>> Pinned() => (await Data(await api.GetAsync($"/api/v1/mail/conversations?view=all&q={Uri.EscapeDataString("is:pinned " + tag)}")))
+            .GetProperty("items").EnumerateArray().ToList();
+
+        (await api.PostAsJsonAsync("/api/v1/mail/actions", new { action = "pin", threadIds = new[] { a.Thread } })).EnsureSuccessStatusCode();
+        var pinned = await Pinned();
+        pinned.Should().ContainSingle().Which.GetProperty("threadId").GetGuid().Should().Be(a.Thread);
+        pinned[0].GetProperty("pinned").GetBoolean().Should().BeTrue();
+        (await Data(await api.GetAsync($"/api/v1/mail/threads/{a.Thread}"))).GetProperty("pinned").GetBoolean().Should().BeTrue();
+        (await Data(await api.GetAsync($"/api/v1/mail/threads/{other.Thread}"))).GetProperty("pinned").GetBoolean().Should().BeFalse();
+        // Every message of the conversation carries the IMAP keyword, so mail programs keep the pin.
+        (await Db(db => db.Messages.IgnoreQueryFilters().Where(m => m.Id == a.Message || m.Id == b.Message).Select(m => m.Keywords).ToListAsync()))
+            .Should().AllSatisfy(k => k.Should().Contain(Pinning.Keyword));
+
+        (await api.PostAsJsonAsync("/api/v1/mail/actions", new { action = "unpin", threadIds = new[] { a.Thread } })).EnsureSuccessStatusCode();
+        (await Pinned()).Should().BeEmpty();
+    }
+
+    [Fact]
     public async Task Unsubscribe_by_mailto_sends_mail_and_explains_when_impossible()
     {
         var tag = Guid.NewGuid().ToString("N")[..8];

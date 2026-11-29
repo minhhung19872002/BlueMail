@@ -73,6 +73,7 @@ export function MailboxPage() {
         q: [query || (inboxTabs ? `category:${tab.toLowerCase()}` : ""), filterQuery].filter(Boolean).join(" ") || undefined, sort, asc }}
       onSort={(s, a) => setSearch((p) => { if (s === "date" && !a) p.delete("s"); else p.set("s", `${s}-${a ? "asc" : "desc"}`); p.delete("t"); return p; })}
       systemKey={view?.systemKey ?? null}
+      search={!!query}
       labels={all}
       title={title}
       openThreadId={threadId}

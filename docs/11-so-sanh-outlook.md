@@ -1,6 +1,6 @@
 # 11. So sánh với Outlook
 
-Đối chiếu ngày 2026-11-24. Outlook dùng để so là Outlook 16 (Microsoft 365, Windows), hồ sơ thử nghiệm `BlueMail-test`
+Đối chiếu ngày 2026-11-24, bổ sung 2026-11-29 với Outlook mới (olk.exe). Outlook dùng để so là Outlook 16 (Microsoft 365, Windows), hồ sơ thử nghiệm `BlueMail-test`
 (minh@bluemail.test, IMAP/SMTP tới BlueMail dev). Danh sách lệnh lấy từ ribbon từng mô-đun bằng agent-desktop.
 Giao diện web BlueMail làm theo Outlook trên web.
 
@@ -11,6 +11,9 @@ Ký hiệu: ✅ có · ⚠️ có một phần · ❌ chưa có · — không á
 | Outlook | BlueMail | Ghi chú |
 |---|---|---|
 | Ngăn đọc bên phải / dưới / tắt | ✅ | Mặc định bên phải như Outlook trên web; mật độ hiển thị |
+| Message preview (văn bản xem trước, tệp đính kèm trong danh sách) | ✅ | Hai tuỳ chọn trong Cài đặt; chip tệp "+N" như Outlook |
+| My Day (lịch hôm nay và việc cần làm cạnh thư) | ✅ | Nút ở thanh trên: ngăn bên phải có tab Lịch (chuyển ngày) và Việc cần làm (thêm, xong, quan trọng) |
+| Tệp đính kèm trên đầu thư, "2 attachments (140 KB)", Save all | ✅ | Tải tất cả dạng .zip |
 | Danh sách 3 dòng, ảnh đại diện, nhóm theo ngày | ✅ | Hôm nay / Hôm qua / Tuần này / Tuần trước / tháng… theo múi giờ người dùng |
 | Focused / Other | ✅ | Thẻ Chính / Quảng cáo / Mạng xã hội / Cập nhật / Diễn đàn |
 | Yêu thích ở đầu cột thư mục | ✅ | Ghim mọi thư mục/nhãn |
@@ -26,6 +29,8 @@ Ký hiệu: ✅ có · ⚠️ có một phần · ❌ chưa có · — không á
 | Filter Email (Unread, Has attachments, Flagged…) | ✅ | Menu "Lọc": Tất cả / Chưa đọc / Gắn sao / Gửi cho tôi / Quan trọng / Có tệp |
 | Follow Up (cờ có hạn: Hôm nay, Ngày mai, Tuần này, Tuần sau, Không hạn) | ✅ | Gắn cờ (sao, đồng bộ IMAP `\Flagged`) và tạo việc có hạn liên kết thư; hạn tuần này/tuần sau là thứ Sáu như Outlook |
 | Snooze, Schedule send, Undo send | ✅ | |
+| Pin (ghim lên đầu thư mục) | ✅ | Nút ghim trên thư và khi rê chuột trên danh sách; nhóm "Đã ghim" ở đầu trang đầu; từ khoá IMAP `$Pinned`, tìm bằng `is:pinned` |
+| Mark all as read | ✅ | Nút trên thanh danh sách khi chưa chọn thư: mọi thư chưa đọc của thư mục (cả các trang sau), chạy nền |
 | Encrypt / không chuyển tiếp | ✅ | Chế độ bảo mật |
 | Importance High / Low | ✅ | Nút "Tùy chọn thư" khi soạn: `Importance` + `X-Priority` như Outlook; đọc cả `Priority`; "!" đỏ / mũi tên xuống trong danh sách, ghi chú khi mở |
 | Request a Read Receipt, trả lời yêu cầu | ✅ | `Disposition-Notification-To`; khi nhận: hỏi / luôn gửi / không gửi (cài đặt), MDN RFC 8098, `$MDNSent` dùng chung với IMAP; không gửi cho thư trong Thư rác |

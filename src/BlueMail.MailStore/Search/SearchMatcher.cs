@@ -92,6 +92,7 @@ public sealed record SearchSubject
     public bool Starred { get; init; }
     public bool Important { get; init; }
     public bool Muted { get; init; }
+    public bool Pinned { get; init; }
     public IReadOnlyCollection<string> SystemLabels { get; init; } = [];
     public IReadOnlyCollection<string> UserLabels { get; init; } = [];
 
@@ -198,6 +199,7 @@ public sealed class SearchMatcher(ITextFolder fold, IReadOnlyList<string> myAddr
         IsNode { State: MessageState.Important } => m.Important,
         IsNode { State: MessageState.Snoozed } => m.SystemLabels.Contains("SNOOZED"),
         IsNode { State: MessageState.Muted } => m.Muted,
+        IsNode { State: MessageState.Pinned } => m.Pinned,
         HasNode { What: HasWhat.Attachment } => m.HasAttachments,
         HasNode { What: HasWhat.UserLabels } => m.UserLabels.Count > 0,
         HasNode { What: HasWhat.NoUserLabels } => m.UserLabels.Count == 0,

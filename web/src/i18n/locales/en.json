@@ -78,6 +78,10 @@
     "deleteForever": "Delete forever",
     "markRead": "Mark as read",
     "markUnread": "Mark as unread",
+    "markAllRead": "Mark all as read",
+    "pin": "Pin",
+    "unpin": "Unpin",
+    "pinned": "Pinned",
     "moveTo": "Move to",
     "labelAs": "Label as",
     "noUserLabels": "No labels yet",
@@ -112,6 +116,7 @@
     "alwaysShowImages": "Always display images from this sender",
     "attachments": "Attachments",
     "downloadAll": "Download all",
+    "attachSummary": "{count, plural, one {# attachment} other {# attachments}} ({size})",
     "download": "Download",
     "view": "View",
     "unnamedFile": "Unnamed file",
@@ -171,6 +176,7 @@
       "preparing": "Finding the conversations…"
     },
     "group": {
+      "pinned": "Pinned",
       "today": "Today",
       "yesterday": "Yesterday",
       "thisWeek": "This week",
@@ -789,6 +795,8 @@
     "imagesAsk": "Ask before showing",
     "imagesAlways": "Always show (never in Spam)",
     "conversationView": "Conversation view",
+    "previewText": "Show preview text in the message list",
+    "previewAttachments": "Show attachments in the message list",
     "shortcuts": "Keyboard shortcuts (press ? for the list)",
     "sendAndArchive": "Show “Send and archive”",
     "notifications": "Desktop notifications",
@@ -1671,6 +1679,14 @@
       "subject": "Calendar of {name}",
       "intro": "My calendar from {from} to {to}:"
     }
+  },
+  "myDay": {
+    "title": "My Day",
+    "calendar": "Calendar",
+    "todo": "To Do",
+    "prevDay": "Previous day",
+    "nextDay": "Next day",
+    "noTasks": "Nothing to do. Add a task above."
   },
   "tasks": {
     "title": "To Do",

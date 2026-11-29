@@ -12,6 +12,9 @@ export interface MailSettings {
   density: "DEFAULT" | "COMFORTABLE" | "COMPACT";
   readingPane: "NONE" | "RIGHT" | "BELOW";
   conversationView: boolean;
+  /** Outlook "Message preview": text under the subject, attachment names in the list. */
+  previewText: boolean;
+  previewAttachments: boolean;
   undoSendSeconds: 5 | 10 | 20 | 30;
   defaultReply: "REPLY" | "REPLY_ALL";
   externalImages: "ASK" | "ALWAYS";

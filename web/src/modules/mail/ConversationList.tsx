@@ -2,7 +2,7 @@ import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { App, Button, Checkbox, Dropdown, Empty, Space, Spin, Tag, Tooltip, Typography, type MenuProps } from "antd";
 import {
   ArrowDownOutlined, DeleteOutlined, ExclamationCircleOutlined, ExclamationOutlined, FolderOpenOutlined, InboxOutlined, LeftOutlined, MailOutlined,
-  PaperClipOutlined, ReloadOutlined, RightOutlined, StarFilled, StarOutlined, StopOutlined, TagOutlined, UndoOutlined,
+  PaperClipOutlined, PushpinFilled, PushpinOutlined, ReadOutlined, ReloadOutlined, RightOutlined, StarFilled, StarOutlined, StopOutlined, TagOutlined, UndoOutlined,
 } from "@ant-design/icons";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
@@ -31,10 +31,12 @@ interface Props {
   cards?: boolean;
   /** Changes the list order (Outlook "Sort by"); the menu is hidden without it. */
   onSort?: (sort: ListSort, asc: boolean) => void;
+  /** The list is a search the user typed (no pinned group then, as Outlook). */
+  search?: boolean;
 }
 
 /** Conversation list (PROMPT 6.2): cursor pages, selection, bulk and hover actions, drag to a label. */
-export function ConversationList({ scope, systemKey, labels, title, openThreadId, onOpen, cards = false, onSort }: Props) {
+export function ConversationList({ scope, systemKey, labels, title, openThreadId, onOpen, cards = false, onSort, search = false }: Props) {
   const { t } = useTranslation();
   const { message } = App.useApp();
   const me = useMe();
@@ -59,7 +61,16 @@ export function ConversationList({ scope, systemKey, labels, title, openThreadId
     queryFn: () => listConversations(scope, cursor, pageSize, threads),
     placeholderData: (prev) => prev,
   });
-  const items = page.data?.items ?? [];
+  // Outlook "Pin": pinned conversations of this folder (and tab/filter) sit above the dated list, on the first page
+  // (not in searches or Snoozed).
+  const showPinned = !search && scope.labelId !== null && systemKey !== "SNOOZED";
+  const pinnedQ = useQuery({
+    queryKey: [...mailKeys.list(`${key}|pinned`, null), threads],
+    queryFn: () => listConversations({ labelId: scope.labelId, q: `${scope.q ?? ""} is:pinned`.trim() }, null, 50, threads),
+    enabled: showPinned,
+  });
+  const pinned = showPinned ? pinnedQ.data?.items ?? [] : [];
+  const items = (page.data?.items ?? []).filter((c) => !showPinned || !c.pinned);
   const now = useMemo(() => new Date(), [page.data]);
   const labelById = useMemo(() => new Map(labels.map((l) => [l.id, l])), [labels]);
   const userLabels = labels.filter((l) => l.systemKey === null);
@@ -68,11 +79,11 @@ export function ConversationList({ scope, systemKey, labels, title, openThreadId
   const snoozed = useQuery({ queryKey: ["snoozed"], queryFn: getSnoozed, enabled: systemKey === "SNOOZED" });
   const snoozedUntil = useMemo(() => new Map((snoozed.data ?? []).map((s) => [s.threadId, s.untilAt])), [snoozed.data]);
 
-  const runBulk = async (action: MailAction, labelId?: string, snoozeUntil?: Date) => {
+  const runBulk = async (action: MailAction, labelId?: string, snoozeUntil?: Date, query = scope.q) => {
     const key = "bm-bulk";
     try {
       let job = await startBulkJob({ action, labelId, fromLabelId: action === "moveTo" ? scope.labelId ?? undefined : undefined,
-        snoozeUntil: snoozeUntil?.toISOString(), scopeLabelId: scope.labelId, query: scope.q });
+        snoozeUntil: snoozeUntil?.toISOString(), scopeLabelId: scope.labelId, query });
       setSelected(new Set());
       while (job.status === "QUEUED" || job.status === "RUNNING") {
         void message.open({ key, type: "loading", content: job.total === 0 ? t("mail.bulk.preparing") : t("mail.bulk.running", { done: job.done, total: job.total }), duration: 0 });
@@ -184,6 +195,13 @@ export function ConversationList({ scope, systemKey, labels, title, openThreadId
           <Button type="text" size="small">{t("mail.sort.label", { order: t(`mail.sort.${scope.sort ?? "date"}.${scope.asc ? "asc" : "desc"}`) })}</Button>
         </Dropdown>
       )}
+      {selected.size === 0 && (items.some((c) => c.unreadCount > 0) || (scope.labelId !== null && (labelById.get(scope.labelId)?.unread ?? 0) > 0)) && (
+        // Outlook "Mark all as read": every unread conversation of this list, not only this page (a background job).
+        <Tooltip title={t("mail.markAllRead")}>
+          <Button type="text" icon={<ReadOutlined />} aria-label={t("mail.markAllRead")}
+            onClick={() => void runBulk("markRead", undefined, undefined, `${scope.q ?? ""} is:unread`.trim())} />
+        </Tooltip>
+      )}
       {selected.size > 0 && (
         <Space size={0} wrap>
           {!inTrash && !inSpam && systemKey === "INBOX" && (
@@ -237,6 +255,27 @@ export function ConversationList({ scope, systemKey, labels, title, openThreadId
     return <>{toolbar}<Empty description={e instanceof ApiError && e.code.startsWith("search_") ? e.title : t("errors.loadList")} /></>;
   }
 
+  const rowFor = (c: ConversationSummary, i: number) => (
+    <Row
+      key={c.threadId}
+      c={c}
+      focused={i >= 0 && i === focused && (settings?.keyboardShortcuts ?? false)}
+      open={c.threadId === openThreadId}
+      checked={selected.has(c.threadId)}
+      onCheck={(v) => setSelected((s) => { const n = new Set(s); if (v) n.add(c.threadId); else n.delete(c.threadId); return n; })}
+      onOpen={() => onOpen(c.threadId, c.latestMessageId)}
+      onAction={(a) => void run(a, [c.threadId])}
+      labels={c.labelIds.map((id) => labelById.get(id)).filter((l): l is LabelSummary => !!l && l.systemKey === null && l.showInMessageList)}
+      dragIds={() => (selected.has(c.threadId) ? sel : [c.threadId])}
+      myAddress={me.email}
+      time={snoozedUntil.has(c.threadId) ? t("snooze.until", { time: dateTime(snoozedUntil.get(c.threadId)!, fmt) }) : listTime(c.lastMessageAt, fmt)}
+      systemKey={systemKey}
+      cards={cards}
+      previewText={settings?.previewText ?? true}
+      previewAttachments={settings?.previewAttachments ?? true}
+    />
+  );
+
   return (
     <>
       {toolbar}
@@ -252,10 +291,16 @@ export function ConversationList({ scope, systemKey, labels, title, openThreadId
                 </Button>}
         </div>
       )}
-      {items.length === 0 ? (
+      {items.length === 0 && pinned.length === 0 ? (
         <Empty className="bm-empty" description={t("mail.emptyLabel", { label: title })} />
       ) : (
         <ul className={cards ? "bm-conv-list bm-cards" : "bm-conv-list"} aria-label={title}>
+          {cursors.length === 1 && pinned.length > 0 && (
+            <>
+              <li className="bm-group-hdr" role="presentation"><span role="heading" aria-level={3}><PushpinOutlined /> {t("mail.group.pinned")}</span></li>
+              {pinned.map((c) => rowFor(c, -1))}
+            </>
+          )}
           {items.map((c, i) => {
             // Date headings, as Outlook groups the list "By date" (snoozed mail is ordered by wake-up time: no headings).
             // Date headings only make sense when the list is by date.
@@ -265,22 +310,7 @@ export function ConversationList({ scope, systemKey, labels, title, openThreadId
             return (
             <Fragment key={c.threadId}>
             {group && group !== prev && <li className="bm-group-hdr" role="presentation"><span role="heading" aria-level={3}>{t(`mail.group.${group}`)}</span></li>}
-            <Row
-              key={c.threadId}
-              c={c}
-              focused={i === focused && (settings?.keyboardShortcuts ?? false)}
-              open={c.threadId === openThreadId}
-              checked={selected.has(c.threadId)}
-              onCheck={(v) => setSelected((s) => { const n = new Set(s); if (v) n.add(c.threadId); else n.delete(c.threadId); return n; })}
-              onOpen={() => onOpen(c.threadId, c.latestMessageId)}
-              onAction={(a) => void run(a, [c.threadId])}
-              labels={c.labelIds.map((id) => labelById.get(id)).filter((l): l is LabelSummary => !!l && l.systemKey === null && l.showInMessageList)}
-              dragIds={() => (selected.has(c.threadId) ? sel : [c.threadId])}
-              myAddress={me.email}
-              time={snoozedUntil.has(c.threadId) ? t("snooze.until", { time: dateTime(snoozedUntil.get(c.threadId)!, fmt) }) : listTime(c.lastMessageAt, fmt)}
-              systemKey={systemKey}
-              cards={cards}
-            />
+            {rowFor(c, i)}
             </Fragment>
             );
           })}
@@ -301,6 +331,17 @@ async function selectAllMatching(scope: ListScope, total: number, set: (s: Set<s
   set(new Set(ids));
 }
 
+/** Attachment names under a conversation (Outlook shows the first files and "+N"). */
+function AttachmentChips({ names }: { names: string[] }) {
+  if (names.length === 0) return null;
+  return (
+    <span className="bm-att-chips">
+      {names.slice(0, 3).map((n) => <Tag key={n} icon={<PaperClipOutlined />}>{n}</Tag>)}
+      {names.length > 3 && <span className="bm-att-more">+{names.length - 3}</span>}
+    </span>
+  );
+}
+
 interface RowProps {
   c: ConversationSummary;
   open: boolean;
@@ -315,9 +356,12 @@ interface RowProps {
   systemKey: string | null;
   focused: boolean;
   cards: boolean;
+  /** Outlook View > Message preview: the first words of the text, and the attachment names, under the subject. */
+  previewText: boolean;
+  previewAttachments: boolean;
 }
 
-function Row({ c, open, checked, onCheck, onOpen, onAction, labels, dragIds, myAddress, time, systemKey, focused, cards }: RowProps) {
+function Row({ c, open, checked, onCheck, onOpen, onAction, labels, dragIds, myAddress, time, systemKey, focused, cards, previewText, previewAttachments }: RowProps) {
   const { t } = useTranslation();
   const ref = useRef<HTMLLIElement>(null);
   // The keyboard cursor (j/k) is visible and keeps the row on screen.
@@ -356,7 +400,7 @@ function Row({ c, open, checked, onCheck, onOpen, onAction, labels, dragIds, myA
             ))}
             {c.messageCount > 1 && <span className="bm-conv-count">{c.messageCount}</span>}
           </span>
-          <span className="bm-conv-time"><PriorityMark priority={c.priority} />{c.hasAttachments && <PaperClipOutlined aria-label={t("mail.hasAttachments")} />} {time}</span>
+          <span className="bm-conv-time">{c.pinned && <PushpinFilled className="bm-pin-mark" aria-label={t("mail.pinned")} />}<PriorityMark priority={c.priority} />{c.hasAttachments && <PaperClipOutlined aria-label={t("mail.hasAttachments")} />} {time}</span>
         </span>
         <span className={unread ? "bm-card-subject bm-strong bm-unread-accent" : "bm-card-subject"}>
           {labels.map((l) => (
@@ -364,7 +408,8 @@ function Row({ c, open, checked, onCheck, onOpen, onAction, labels, dragIds, myA
           ))}
           {c.subject || t("mail.noSubject")}
         </span>
-        {c.snippet && <span className="bm-card-snippet">{c.snippet}</span>}
+        {previewText && c.snippet && <span className="bm-card-snippet">{c.snippet}</span>}
+        {previewAttachments && <AttachmentChips names={c.attachmentNames} />}
       </button>
       ) : (
       <button type="button" className="bm-conv-main" onClick={onOpen} aria-current={open ? "true" : undefined}>
@@ -379,17 +424,13 @@ function Row({ c, open, checked, onCheck, onOpen, onAction, labels, dragIds, myA
             <Tag key={l.id} className="bm-label-chip" style={l.colorBg ? { background: l.colorBg, color: l.colorText ?? undefined, borderColor: l.colorBg } : undefined}>{l.name}</Tag>
           ))}
           <span className={unread ? "bm-strong" : undefined}>{c.subject || t("mail.noSubject")}</span>
-          {c.snippet && <span className="bm-snippet"> — {c.snippet}</span>}
-          {c.attachmentNames.length > 0 && (
-            <span className="bm-att-chips">
-              {c.attachmentNames.slice(0, 3).map((n) => <Tag key={n} icon={<PaperClipOutlined />}>{n}</Tag>)}
-            </span>
-          )}
+          {previewText && c.snippet && <span className="bm-snippet"> — {c.snippet}</span>}
+          {previewAttachments && <AttachmentChips names={c.attachmentNames} />}
         </span>
       </button>
       )}
       {!cards && <span className="bm-conv-time">
-        <PriorityMark priority={c.priority} />{c.hasAttachments && <PaperClipOutlined aria-label={t("mail.hasAttachments")} />} {time}
+        {c.pinned && <PushpinFilled className="bm-pin-mark" aria-label={t("mail.pinned")} />}<PriorityMark priority={c.priority} />{c.hasAttachments && <PaperClipOutlined aria-label={t("mail.hasAttachments")} />} {time}
       </span>}
       <span className="bm-conv-hover" role="group" aria-label={t("mail.quickActions")}>
         {systemKey === "INBOX" && (
@@ -398,6 +439,10 @@ function Row({ c, open, checked, onCheck, onOpen, onAction, labels, dragIds, myA
         {systemKey !== "TRASH" && (
           <Tooltip title={t("mail.delete")}><Button size="small" type="text" icon={<DeleteOutlined />} aria-label={t("mail.delete")} onClick={() => onAction("trash")} /></Tooltip>
         )}
+        <Tooltip title={c.pinned ? t("mail.unpin") : t("mail.pin")}>
+          <Button size="small" type="text" icon={c.pinned ? <PushpinFilled /> : <PushpinOutlined />} aria-label={c.pinned ? t("mail.unpin") : t("mail.pin")}
+            onClick={() => onAction(c.pinned ? "unpin" : "pin")} />
+        </Tooltip>
         <Tooltip title={unread ? t("mail.markRead") : t("mail.markUnread")}>
           <Button size="small" type="text" icon={<MailOutlined />} aria-label={unread ? t("mail.markRead") : t("mail.markUnread")} onClick={() => onAction(unread ? "markRead" : "markUnread")} />
         </Tooltip>

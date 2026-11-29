@@ -39,7 +39,7 @@ public sealed record InNode(string Where) : SearchNode
     public const string Anywhere = "ANYWHERE";
 }
 
-public enum MessageState { Unread, Read, Starred, Important, Snoozed, Muted }
+public enum MessageState { Unread, Read, Starred, Important, Snoozed, Muted, Pinned }
 
 public sealed record IsNode(MessageState State) : SearchNode;
 
@@ -96,7 +96,7 @@ public sealed class SearchParser
     private static readonly Dictionary<string, MessageState> IsValues = new(StringComparer.OrdinalIgnoreCase)
     {
         ["unread"] = MessageState.Unread, ["read"] = MessageState.Read, ["starred"] = MessageState.Starred, ["important"] = MessageState.Important,
-        ["snoozed"] = MessageState.Snoozed, ["muted"] = MessageState.Muted,
+        ["snoozed"] = MessageState.Snoozed, ["muted"] = MessageState.Muted, ["pinned"] = MessageState.Pinned,
     };
 
     private static readonly Dictionary<string, HasWhat> HasValues = new(StringComparer.OrdinalIgnoreCase)

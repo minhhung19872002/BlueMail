@@ -125,6 +125,12 @@ public static class MessagePriority
     };
 }
 
+/// <summary>Outlook "Pin": a pinned conversation stays at the top of its folder. Stored as an IMAP keyword so mail programs keep it.</summary>
+public static class Pinning
+{
+    public const string Keyword = "$Pinned";
+}
+
 public static class ReadReceipts
 {
     /// <summary>IMAP keyword of RFC 3503: an MDN was sent (or declined) for this message, so no client asks again.</summary>

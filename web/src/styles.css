@@ -58,7 +58,9 @@ body { background: var(--bm-bg); color: var(--bm-text); }
 .bm-conv-hover { display: none; position: absolute; inset-inline-end: 8px; background: inherit; }
 .bm-conv:hover .bm-conv-hover, .bm-conv:focus-within .bm-conv-hover { display: inline-flex; }
 .bm-conv:hover .bm-conv-time { visibility: hidden; }
-.bm-att-chips { display: block; margin-block-start: 2px; }
+.bm-att-chips { display: block; margin-block-start: 2px; overflow: hidden; white-space: nowrap; }
+.bm-att-chips .ant-tag { max-width: 160px; overflow: hidden; text-overflow: ellipsis; vertical-align: middle; }
+.bm-att-more { color: var(--bm-textMuted); font-size: 12px; }
 /* Outlook-like list beside the reading pane: three-line cards, unread marked by a bar, date headings. */
 .bm-cards .bm-conv { grid-template-columns: auto auto minmax(0, 1fr); align-items: start; padding-block: 8px; }
 .bm-avatar { inline-size: 32px; block-size: 32px; border-radius: 50%; color: #fff; font-size: 12px; font-weight: 600;
@@ -105,11 +107,11 @@ body { background: var(--bm-bg); color: var(--bm-text); }
 .bm-banner { margin-block-end: 8px; }
 .bm-msg-frame { inline-size: 100%; block-size: min(70vh, 900px); border: 0; background: var(--bm-surface); color-scheme: light; }
 .bm-msg-text { white-space: pre-wrap; overflow-wrap: anywhere; font-family: inherit; margin: 0; }
-.bm-attachments { margin-block-start: 12px; padding-block-start: 12px; border-block-start: 1px dashed var(--bm-border); }
+.bm-attachments { margin-block: 8px 12px; padding-block-end: 8px; border-block-end: 1px solid var(--bm-border); }
 .bm-att-card { inline-size: 220px; }
 .bm-att-name { max-inline-size: 190px; }
 .bm-att-infected { opacity: 0.8; }
-.bm-zip { margin-block-start: 8px; }
+.bm-zip { padding-inline: 0; }
 .bm-preview-img { max-inline-size: 100%; display: block; margin-inline: auto; }
 .bm-preview-text { inline-size: 100%; block-size: 70vh; border: 1px solid var(--bm-border); }
 .bm-pdf { max-block-size: 75vh; overflow: auto; }
@@ -352,3 +354,13 @@ kbd { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; bor
 .bm-cal-agenda-item:hover, .bm-cal-agenda-item:focus-visible { background: var(--bm-hover, rgba(0, 0, 0, 0.04)); }
 .bm-cal-agenda-time { min-inline-size: 120px; font-variant-numeric: tabular-nums; }
 .bm-cal-agenda-title { font-weight: 600; }
+
+.bm-pin-mark { color: var(--bm-accent, #0f6cbd); margin-inline-end: 4px; }
+.bm-att-summary { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-block-start: 4px; }
+.bm-myday-nav { display: flex; align-items: center; gap: 4px; margin-block-end: 8px; }
+.bm-myday-date { flex: 1; text-align: center; }
+.bm-myday-list { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.bm-myday-task { display: flex; align-items: center; gap: 8px; padding: 6px 4px; border-block-end: 1px solid var(--bm-border); }
+.bm-myday-task-title { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+/* My Day opens under the top bar (Outlook), so its button stays reachable. */
+.bm-myday-root .ant-drawer-content-wrapper { top: 64px; }

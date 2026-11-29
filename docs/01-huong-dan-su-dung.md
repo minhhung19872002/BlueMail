@@ -55,6 +55,16 @@ Khi thư bạn nhận có yêu cầu xác nhận, khung đọc hỏi **Gửi xá
 Hỏi mỗi lần / Luôn gửi / Không bao giờ gửi. "Luôn gửi" vẫn hỏi khi xác nhận đi tới địa chỉ khác người gửi; thư trong
 Thư rác không bao giờ gửi xác nhận. Đã trả lời (ở web hay ở Thunderbird/Outlook qua IMAP) thì không hỏi lại.
 
+### Ghim, đánh dấu tất cả là đã đọc, Ngày của tôi
+
+- **Ghim** (biểu tượng đinh ghim khi rê chuột trên hội thoại hoặc trên thanh của thư đang mở): hội thoại nằm trong nhóm
+  **Đã ghim** ở đầu thư mục cho tới khi bỏ ghim. Tìm lại bằng `is:pinned`.
+- **Đánh dấu tất cả là đã đọc**: nút trên thanh danh sách khi chưa chọn thư nào; áp dụng cho mọi thư chưa đọc của thư
+  mục (không chỉ trang đang xem).
+- **Ngày của tôi** (nút ở thanh trên cùng): ngăn bên phải với lịch trong ngày (chuyển ngày trước/sau) và danh sách việc
+  cần làm (thêm việc, đánh dấu xong, quan trọng) — không phải rời hộp thư.
+- Cài đặt → **Hiện đoạn xem trước** / **Hiện tệp đính kèm** trong danh sách thư (Outlook "Message preview").
+
 ## 5. Tìm kiếm
 
 Ô tìm kiếm hiểu toán tử như Gmail, kết hợp được:
@@ -65,7 +75,7 @@ Thư rác không bao giờ gửi xác nhận. Đã trả lời (ở web hay ở 
 | `subject:hợp đồng` | Trong tiêu đề |
 | `"báo giá quý IV"` | Đúng cụm từ |
 | `has:attachment`, `filename:pdf` | Có tệp, tên tệp |
-| `is:unread`, `is:starred`, `is:important`, `is:snoozed` | Trạng thái |
+| `is:unread`, `is:starred`, `is:important`, `is:snoozed`, `is:pinned` | Trạng thái |
 | `in:inbox`, `in:spam`, `in:trash`, `in:anywhere`, `label:dự-án` | Vị trí, nhãn |
 | `after:2026/01/01 before:2026/02/01`, `older_than:7d`, `newer_than:1m` | Thời gian |
 | `larger:5M`, `smaller:100K` | Kích thước |

@@ -19,6 +19,11 @@ public sealed record MailSettings
     public string Density { get; init; } = "DEFAULT";
     public string ReadingPane { get; init; } = "RIGHT"; // as Outlook: list and message side by side
     public bool ConversationView { get; init; } = true;
+
+    /// <summary>Outlook View > Message preview: the first words of the text and the attachment names in the list.</summary>
+    public bool PreviewText { get; init; } = true;
+
+    public bool PreviewAttachments { get; init; } = true;
     public int UndoSendSeconds { get; init; } = 10;
     public string DefaultReply { get; init; } = "REPLY";
     public string ExternalImages { get; init; } = "ASK";

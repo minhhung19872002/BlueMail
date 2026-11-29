@@ -78,6 +78,10 @@
     "deleteForever": "Xoá vĩnh viễn",
     "markRead": "Đánh dấu là đã đọc",
     "markUnread": "Đánh dấu là chưa đọc",
+    "markAllRead": "Đánh dấu tất cả là đã đọc",
+    "pin": "Ghim",
+    "unpin": "Bỏ ghim",
+    "pinned": "Đã ghim",
     "moveTo": "Di chuyển tới",
     "labelAs": "Gắn nhãn",
     "noUserLabels": "Chưa có nhãn nào",
@@ -112,6 +116,7 @@
     "alwaysShowImages": "Luôn hiển thị hình ảnh từ người gửi này",
     "attachments": "Tệp đính kèm",
     "downloadAll": "Tải tất cả",
+    "attachSummary": "{count} tệp đính kèm ({size})",
     "download": "Tải về",
     "view": "Xem",
     "unnamedFile": "Tệp không tên",
@@ -171,6 +176,7 @@
       "preparing": "Đang tìm các hội thoại…"
     },
     "group": {
+      "pinned": "Đã ghim",
       "today": "Hôm nay",
       "yesterday": "Hôm qua",
       "thisWeek": "Tuần này",
@@ -789,6 +795,8 @@
     "imagesAsk": "Hỏi trước khi hiển thị",
     "imagesAlways": "Luôn hiển thị (trừ Thư rác)",
     "conversationView": "Gộp thư thành hội thoại",
+    "previewText": "Hiện đoạn xem trước trong danh sách thư",
+    "previewAttachments": "Hiện tệp đính kèm trong danh sách thư",
     "shortcuts": "Phím tắt (bấm ? để xem)",
     "sendAndArchive": "Hiện “Gửi và lưu trữ”",
     "notifications": "Thông báo trên máy tính",
@@ -1671,6 +1679,14 @@
       "subject": "Lịch của {name}",
       "intro": "Lịch của tôi từ {from} đến {to}:"
     }
+  },
+  "myDay": {
+    "title": "Ngày của tôi",
+    "calendar": "Lịch",
+    "todo": "Việc cần làm",
+    "prevDay": "Ngày trước",
+    "nextDay": "Ngày sau",
+    "noTasks": "Không có việc nào. Thêm việc ở trên."
   },
   "tasks": {
     "title": "Việc cần làm",

@@ -63,6 +63,7 @@ public sealed class SearchSql
         IsNode { State: MessageState.Important } => "m.is_important",
         IsNode { State: MessageState.Snoozed } => SystemLabel("SNOOZED"),
         IsNode { State: MessageState.Muted } => "EXISTS (SELECT 1 FROM mail.threads th WHERE th.id = m.thread_id AND th.muted)",
+        IsNode { State: MessageState.Pinned } => $"{P(Pinning.Keyword)} = ANY(m.keywords)",
         HasNode { What: HasWhat.Attachment } => "m.has_attachments",
         HasNode { What: HasWhat.UserLabels } => UserLabels(),
         HasNode { What: HasWhat.NoUserLabels } => "NOT " + UserLabels(),

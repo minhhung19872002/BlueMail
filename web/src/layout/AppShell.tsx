@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState, type DragEvent } from "react";
 import { Outlet, useLocation, useNavigate } from "react-router-dom";
 import { Alert, App, Avatar, Button, Dropdown, FloatButton, Grid, Input, Layout, Menu, Modal, Progress, Tooltip, type MenuProps } from "antd";
 import {
-  BulbOutlined, CalendarOutlined, CheckSquareOutlined, CoffeeOutlined, ContactsOutlined, SettingOutlined, DeleteOutlined, EditOutlined, FilterOutlined, ForwardOutlined, LayoutOutlined, LogoutOutlined,
+  BulbOutlined, CalendarOutlined, CarryOutOutlined, CheckSquareOutlined, CoffeeOutlined, ContactsOutlined, SettingOutlined, DeleteOutlined, EditOutlined, FilterOutlined, ForwardOutlined, LayoutOutlined, LogoutOutlined,
   MenuOutlined, PlusOutlined, SafetyOutlined, SignatureFilled, TeamOutlined, UndoOutlined, UserOutlined, StarOutlined, StarFilled, MailOutlined,
 } from "@ant-design/icons";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -22,6 +22,7 @@ import { useSaveSettings, useSettings, type MailSettings } from "../modules/sett
 import { ComposeDock } from "../modules/compose/ComposeDock";
 import { CalendarReminders } from "../modules/calendar/CalendarReminders";
 import { MailboxSwitcher } from "./MailboxSwitcher";
+import { MyDay } from "./MyDay";
 import { useCompose } from "../modules/compose/composeStore";
 import { useMe } from "../session";
 import { useAdminSections } from "../modules/admin/adminSections";
@@ -38,6 +39,8 @@ export function AppShell() {
   const navigate = useNavigate();
   const location = useLocation();
   const screens = Grid.useBreakpoint();
+  // Outlook "My Day": today's calendar and the to-do list in a pane beside mail.
+  const [myDay, setMyDay] = useState(false);
   const { message, modal } = App.useApp();
   const qc = useQueryClient();
   // Phones (< md): the label column is an overlay, closed by default; desktop keeps the stored preference.
@@ -268,6 +271,10 @@ export function AppShell() {
         <span className="bm-brand">{me.tenantName}</span>
         <SearchBox />
         <span className="bm-header-spacer" />
+        <Tooltip title={t("myDay.title")}>
+          <Button type="text" icon={<CarryOutOutlined />} aria-label={t("myDay.title")} aria-pressed={myDay} onClick={() => setMyDay((v) => !v)} />
+        </Tooltip>
+        <MyDay open={myDay} onClose={() => setMyDay(false)} />
         <Dropdown menu={accountMenu} trigger={["click"]}>
           <Button type="text" aria-label={narrow ? t("nav.account") : `${me.displayName} · ${t("nav.account")}`}>
             <Avatar size="small" icon={<UserOutlined />} />

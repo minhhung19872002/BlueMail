@@ -73,7 +73,7 @@ export const getChanges = (since: number) => api.get<MailChanges>(`/api/v1/mail/
 
 export type MailAction =
   | "markRead" | "markUnread" | "star" | "unstar" | "important" | "notImportant" | "archive" | "moveToInbox"
-  | "trash" | "untrash" | "spam" | "notSpam" | "addLabel" | "removeLabel" | "moveTo" | "deleteForever" | "mute" | "unmute" | "reportPhishing" | "snooze" | "unsnooze";
+  | "trash" | "untrash" | "spam" | "notSpam" | "addLabel" | "removeLabel" | "moveTo" | "deleteForever" | "mute" | "unmute" | "reportPhishing" | "snooze" | "unsnooze" | "pin" | "unpin";
 
 export interface ActionRequest {
   action: MailAction;

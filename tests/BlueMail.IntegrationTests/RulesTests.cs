@@ -187,7 +187,7 @@ public partial class RulesTests(StackFixture stack)
             "from:an@acme", "from:nguyen", "from:tanaka", "to:me", "cc:hoa", "subject:\"hop dong\"", "subject:zazolc", "subject:(gesla jazn)",
             "filename:pdf", "filename:baocao_q4", "has:attachment", "-has:attachment", "list:shop", "rfc822msgid:a" + tag + "@t",
             "in:inbox", "category:primary", "is:unread", "larger:1", "smaller:1K", "lukasz OR tanaka", "strasse cafe naive", "deliveredto:me",
-            "newer_than:1d", "older_than:1d",
+            "newer_than:1d", "older_than:1d", "is:pinned", "-is:pinned",
         };
         var ids = subjects.Select(x => x.Id).ToHashSet();
         await using var scope = stack.ApiScope();

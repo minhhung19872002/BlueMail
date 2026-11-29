@@ -3,7 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { Alert, App, Button, Card, Descriptions, Dropdown, Modal, Popover, Space, Spin, Table, Tag, Tooltip, Typography, type MenuProps } from "antd";
 import {
   ArrowLeftOutlined, CaretDownOutlined, DeleteOutlined, FlagOutlined, DownloadOutlined, ExclamationCircleOutlined, EyeOutlined, FileZipOutlined, InboxOutlined,
-  MailOutlined, MoreOutlined, PaperClipOutlined, PrinterOutlined, RollbackOutlined, ShareAltOutlined, StarFilled, StarOutlined, WarningOutlined,
+  MailOutlined, MoreOutlined, PaperClipOutlined, PrinterOutlined, PushpinFilled, PushpinOutlined, RollbackOutlined, ShareAltOutlined, StarFilled, StarOutlined, WarningOutlined,
 } from "@ant-design/icons";
 import DOMPurify from "dompurify";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -152,6 +152,10 @@ export function ThreadView({ threadId, labels, systemKey, onClose }: Props) {
         }}>
           <Tooltip title={t("mail.followUp.button")}><Button type="text" icon={<FlagOutlined />} aria-label={t("mail.followUp.button")} /></Tooltip>
         </Dropdown>
+        <Tooltip title={thread.data.pinned ? t("mail.unpin") : t("mail.pin")}>
+          <Button type="text" icon={thread.data.pinned ? <PushpinFilled /> : <PushpinOutlined />} aria-pressed={thread.data.pinned}
+            aria-label={thread.data.pinned ? t("mail.unpin") : t("mail.pin")} onClick={() => void run(thread.data!.pinned ? "unpin" : "pin", false)} />
+        </Tooltip>
         <Tooltip title={t("mail.markUnread")}><Button type="text" icon={<MailOutlined />} aria-label={t("mail.markUnread")} onClick={() => void run("markUnread")} /></Tooltip>
         <Tooltip title={t("mail.print")}><Button type="text" icon={<PrinterOutlined />} aria-label={t("mail.print")} onClick={() => window.print()} /></Tooltip>
         <Dropdown trigger={["click"]} menu={{
@@ -372,6 +376,22 @@ function MessageItem({ m, open, toggle, inSpam, fromHere, onlyOne, onChanged }: 
       {external && !imitated && <Alert className="bm-banner" type="info" showIcon message={t("mail.warn.external")} />}
       {dangerous && <Alert className="bm-banner" type="error" showIcon message={t("mail.warn.dangerousAttachment")} />}
 
+      {files.length > 0 && (
+        // As Outlook: the files above the text, then "2 attachments (140 KB)" and "Download all".
+        <div className="bm-attachments" aria-label={t("mail.attachments")}>
+          <Space wrap>
+            {files.map((a) => <AttachmentCard key={a.partPath} a={a} />)}
+          </Space>
+          <div className="bm-att-summary">
+            <Typography.Text type="secondary">
+              {t("mail.attachSummary", { count: files.length, size: bytes(files.reduce((n, a) => n + a.size, 0), me.locale) })}
+            </Typography.Text>
+            {body.data?.zipUrl && (
+              <Button type="link" size="small" icon={<FileZipOutlined />} href={body.data.zipUrl} className="bm-zip">{t("mail.downloadAll")}</Button>
+            )}
+          </div>
+        </div>
+      )}
       {body.isPending && <Spin />}
       {body.data?.hasRemoteImages && !body.data.remoteImagesShown && (
         <Alert className="bm-banner" type="info" message={t("mail.imagesBlocked")} action={
@@ -392,16 +412,6 @@ function MessageItem({ m, open, toggle, inSpam, fromHere, onlyOne, onChanged }: 
         body.data?.text && <pre className="bm-msg-text" dir="auto">{body.data.text}</pre>
       )}
 
-      {files.length > 0 && (
-        <div className="bm-attachments" aria-label={t("mail.attachments")}>
-          <Space wrap>
-            {files.map((a) => <AttachmentCard key={a.partPath} a={a} />)}
-          </Space>
-          {body.data?.zipUrl && (
-            <Button icon={<FileZipOutlined />} href={body.data.zipUrl} className="bm-zip">{t("mail.downloadAll")}</Button>
-          )}
-        </div>
-      )}
       {sender && msg.rfcMessageId && sender.toLowerCase() === me.email.toLowerCase() && <ConfidentialBanner rfcMessageId={msg.rfcMessageId} />}
       <ReplyBar messageId={msg.id} />
       {original && <OriginalModal id={msg.id} onClose={() => setOriginal(false)} />}

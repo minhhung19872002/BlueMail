@@ -123,6 +123,8 @@ export interface ConversationSummary {
   muted: boolean;
   /** Sender's importance (Outlook "!"): 1 high, 3 normal, 5 low. */
   priority: number;
+  /** Outlook "Pin": shown at the top of its folder. */
+  pinned: boolean;
 }
 
 export interface ConversationPage {
@@ -198,6 +200,7 @@ export interface Thread {
   subject: string | null;
   muted: boolean;
   messages: ThreadMessage[];
+  pinned: boolean;
 }
 
 export interface MessageBody {

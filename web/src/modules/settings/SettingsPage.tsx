@@ -127,6 +127,8 @@ function General() {
       </Form.Item>
       <Space direction="vertical">
         <Switch aria-label={t("settings.conversationView")} checked={s.conversationView} onChange={(conversationView) => save({ conversationView })} /> <span>{t("settings.conversationView")}</span>
+        <Checkbox checked={s.previewText} onChange={(e) => save({ previewText: e.target.checked })}>{t("settings.previewText")}</Checkbox>
+        <Checkbox checked={s.previewAttachments} onChange={(e) => save({ previewAttachments: e.target.checked })}>{t("settings.previewAttachments")}</Checkbox>
         <Checkbox checked={s.keyboardShortcuts} onChange={(e) => save({ keyboardShortcuts: e.target.checked })}>{t("settings.shortcuts")}</Checkbox>
         <Checkbox checked={s.sendAndArchive} onChange={(e) => save({ sendAndArchive: e.target.checked })}>{t("settings.sendAndArchive")}</Checkbox>
         <Checkbox checked={s.desktopNotifications} onChange={(e) => {

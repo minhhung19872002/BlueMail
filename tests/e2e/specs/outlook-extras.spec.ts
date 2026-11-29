@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { expectNoHorizontalScroll, signIn, tag } from "./helpers";
+import { expectNoHorizontalScroll, isPhone, signIn, tag } from "./helpers";
 
 // Outlook features added after the first e2e run (docs/11): list sort, assign task.
 
@@ -134,4 +134,73 @@ test("high importance with a read receipt: the reader sees it and the sender get
     await page.goto("/mail/inbox");
     await expect(page.locator(".bm-conv-main", { hasText: `Đã đọc: ${subject}` })).toHaveCount(1, { timeout: 3_000 });
   }).toPass({ timeout: 60_000, intervals: [2_000] });
+});
+
+test("pin a conversation, mark all as read and My Day beside mail", async ({ page, browser }) => {
+  const subject = `Ghim ${tag()} kế hoạch quý`;
+  await signIn(page, "minh@bluemail.test");
+  const composeButtons = page.getByRole("button", { name: "Soạn thư" });
+  await ((page.viewportSize()?.width ?? 1366) < 768 ? composeButtons.last() : composeButtons.first()).click();
+  const to = page.getByRole("combobox", { name: "Tới" });
+  await to.fill("hoa@bluemail.test");
+  await to.press("Enter");
+  await page.getByPlaceholder("Tiêu đề").fill(subject);
+  await page.locator(".ProseMirror").first().fill("Kế hoạch quý tới.");
+  const sent = page.waitForResponse((r) => /\/drafts\/[^/]+\/send$/.test(new URL(r.url()).pathname) && r.request().method() === "POST");
+  await page.getByRole("button", { name: "Gửi", exact: true }).click();
+  expect((await sent).status()).toBe(200);
+
+  const reader = await browser.newPage({ viewport: page.viewportSize() ?? undefined });
+  await signIn(reader, "hoa@bluemail.test");
+  const row = reader.locator(".bm-conv", { hasText: subject });
+  await expect(async () => {
+    await reader.reload();
+    await expect(row).toHaveCount(1, { timeout: 3_000 });
+  }).toPass({ timeout: 60_000, intervals: [2_000] });
+
+  // Mark all as read: a background job over every unread conversation of the folder.
+  const job = reader.waitForResponse((r) => r.url().includes("/api/v1/mail/bulk-jobs") && r.request().method() === "POST");
+  await reader.getByRole("button", { name: "Đánh dấu tất cả là đã đọc" }).click();
+  expect((await job).ok()).toBeTruthy();
+  await expect(reader.locator(".bm-conv.bm-unread", { hasText: subject })).toHaveCount(0, { timeout: 30_000 });
+
+  // Pin (row hover actions; phones have no hover: from the open message): the conversation moves into "Đã ghim" at the top.
+  const pinned = reader.waitForResponse((r) => r.url().includes("/api/v1/mail/actions") && r.request().postData()?.includes('"pin"') === true);
+  if (isPhone(reader)) {
+    await row.locator(".bm-conv-main").click();
+    await reader.locator(".bm-thread").getByRole("button", { name: "Ghim", exact: true }).click();
+    expect((await pinned).ok()).toBeTruthy();
+    await reader.locator(".bm-thread").getByRole("button", { name: "Quay lại danh sách" }).click();
+  } else {
+    await row.hover();
+    await row.getByRole("button", { name: "Ghim", exact: true }).click();
+    expect((await pinned).ok()).toBeTruthy();
+  }
+  await expect(reader.getByRole("heading", { name: "Đã ghim" })).toBeVisible();
+  await expect(reader.locator(".bm-conv", { hasText: subject }).getByLabel("Đã ghim")).toBeVisible();
+  await expectNoHorizontalScroll(reader);
+  await reader.screenshot({ path: `out/pin-${reader.viewportSize()?.width}.png` });
+
+  // Unpin from the open message.
+  await reader.locator(".bm-conv", { hasText: subject }).locator(".bm-conv-main").click();
+  const unpinned = reader.waitForResponse((r) => r.url().includes("/api/v1/mail/actions") && r.request().postData()?.includes('"unpin"') === true);
+  await reader.locator(".bm-thread").getByRole("button", { name: "Bỏ ghim" }).click();
+  expect((await unpinned).ok()).toBeTruthy();
+
+  // My Day: today's calendar and the to-do list in a pane beside mail.
+  const todo = `Việc ${tag()}`;
+  await reader.getByRole("button", { name: "Ngày của tôi" }).click();
+  const pane = reader.locator(".bm-myday");
+  await expect(pane.getByText("Ngày của tôi")).toBeVisible();
+  await pane.getByText("Việc cần làm", { exact: true }).click();
+  const created = reader.waitForResponse((r) => r.url().endsWith("/api/v1/tasks") && r.request().method() === "POST");
+  await pane.getByRole("textbox", { name: "Thêm việc" }).fill(todo);
+  await pane.getByRole("textbox", { name: "Thêm việc" }).press("Enter");
+  expect((await created).ok()).toBeTruthy();
+  await expect(pane.getByText(todo)).toBeVisible();
+  await expectNoHorizontalScroll(reader);
+  await reader.screenshot({ path: `out/myday-${reader.viewportSize()?.width}.png` });
+  await pane.getByText("Lịch", { exact: true }).click();
+  await expect(pane.locator(".bm-myday-nav")).toBeVisible();
+  await reader.close();
 });
