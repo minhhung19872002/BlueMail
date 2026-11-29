@@ -203,8 +203,8 @@ public static class ICalendar
     /// An iTIP REPLY (RFC 5546 3.2.3) from <paramref name="attendee"/> with <paramref name="partStat"/> (ACCEPTED,
     /// TENTATIVE or DECLINED). Times are written in UTC so no VTIMEZONE is needed.
     /// </summary>
-    public static string Reply(CalendarEvent e, CalendarPerson attendee, string partStat, DateTimeOffset now) =>
-        FromAttendee("REPLY", e, attendee, partStat, e.Start, e.End, now);
+    public static string Reply(CalendarEvent e, CalendarPerson attendee, string partStat, DateTimeOffset now, string? comment = null) =>
+        FromAttendee("REPLY", e, attendee, partStat, e.Start, e.End, now, comment);
 
     /// <summary>
     /// Outlook "Propose new time": an iTIP COUNTER (RFC 5546 3.2.7) carrying the attendee's answer and the times they
@@ -214,7 +214,7 @@ public static class ICalendar
         FromAttendee("COUNTER", e, attendee, partStat, start, end, now);
 
     private static string FromAttendee(string method, CalendarEvent e, CalendarPerson attendee, string partStat, DateTimeOffset? start, DateTimeOffset? end,
-        DateTimeOffset now)
+        DateTimeOffset now, string? comment = null)
     {
         var sb = new StringBuilder();
         void Add(string line) => Fold(sb, line);
@@ -250,6 +250,12 @@ public static class ICalendar
         if (e.Summary is { } sum)
         {
             Add("SUMMARY:" + EscapeText(sum));
+        }
+
+        if (!string.IsNullOrWhiteSpace(comment))
+        {
+            // The attendee's note with the answer (RFC 5545 3.8.1.4), as Outlook's "Edit the response before sending".
+            Add("COMMENT:" + EscapeText(comment.Trim()));
         }
 
         Add("END:VEVENT");

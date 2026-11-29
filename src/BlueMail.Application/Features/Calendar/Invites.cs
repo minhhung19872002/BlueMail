@@ -68,12 +68,13 @@ public sealed class GetInviteHandler(MailboxOpener opener, Invites invites) : IR
 }
 
 public sealed record RespondInviteCommand(Guid? MailboxId, Guid MessageId, string Response, bool SendReply = true,
-    DateTimeOffset? ProposedStart = null, DateTimeOffset? ProposedEnd = null) : IRequest<InviteDto>;
+    DateTimeOffset? ProposedStart = null, DateTimeOffset? ProposedEnd = null, string? Comment = null) : IRequest<InviteDto>;
 
 public sealed class RespondInviteValidator : AbstractValidator<RespondInviteCommand>
 {
     public RespondInviteValidator()
     {
+        RuleFor(x => x.Comment).MaximumLength(2000).WithErrorCode(ValidationCodes.TooLong);
         RuleFor(x => x.Response).Must(InviteResponses.All.Contains).WithErrorCode("invalid_response");
         // Outlook: "Tentative" or "Decline" and propose new time; both times or neither.
         RuleFor(x => x).Must(x => x.ProposedStart is null == x.ProposedEnd is null).WithErrorCode("event_times");
@@ -96,7 +97,7 @@ public sealed class RespondInviteHandler(MailboxOpener opener, Invites invites) 
 
         var loaded = await invites.LoadAsync(access, c.MessageId, ct) ?? throw AppException.NotFound("invite_not_found");
         var proposal = c.ProposedStart is { } ps && c.ProposedEnd is { } pe ? (ps.ToUniversalTime(), pe.ToUniversalTime()) : ((DateTimeOffset, DateTimeOffset)?)null;
-        return await invites.RespondAsync(access, c.MessageId, loaded.Event, loaded.Mine, c.Response, c.SendReply, ct, proposal);
+        return await invites.RespondAsync(access, c.MessageId, loaded.Event, loaded.Mine, c.Response, c.SendReply, ct, proposal, c.Comment);
     }
 }
 
@@ -209,7 +210,7 @@ public sealed class Invites(PgMailStore store, SenderPolicy senders, BlueMailDbC
     }
 
     public async Task<InviteDto> RespondAsync(MailboxAccess access, Guid messageId, CalendarEvent e, HashSet<string> mine, string response, bool sendReply,
-        CancellationToken ct, (DateTimeOffset Start, DateTimeOffset End)? proposal = null)
+        CancellationToken ct, (DateTimeOffset Start, DateTimeOffset End)? proposal = null, string? comment = null)
     {
         if (proposal is not null && e.RecurrenceRule is not null)
         {
@@ -231,7 +232,7 @@ public sealed class Invites(PgMailStore store, SenderPolicy senders, BlueMailDbC
         await calendars.SaveAnsweredAsync(access.TenantId, access.ActorUserId, e, response, ct);
         if (sendReply)
         {
-            await SendReplyAsync(access, messageId, e, mine, organizer, response, ct, proposal);
+            await SendReplyAsync(access, messageId, e, mine, organizer, response, ct, proposal, comment);
         }
 
         return await DtoAsync(access, e, mine, ct);
@@ -248,7 +249,7 @@ public sealed class Invites(PgMailStore store, SenderPolicy senders, BlueMailDbC
     }
 
     private async Task SendReplyAsync(MailboxAccess access, Guid messageId, CalendarEvent e, HashSet<string> mine, CalendarPerson organizer, string response,
-        CancellationToken ct, (DateTimeOffset Start, DateTimeOffset End)? proposal = null)
+        CancellationToken ct, (DateTimeOffset Start, DateTimeOffset End)? proposal = null, string? comment = null)
     {
         var m = await store.GetMessageAsync(access, messageId, ct) ?? throw AppException.NotFound("message_not_found");
         // Answer as the address that was invited, when it is one of mine; otherwise as the address the mail came to.
@@ -277,10 +278,11 @@ public sealed class Invites(PgMailStore store, SenderPolicy senders, BlueMailDbC
             Date = now,
             InReplyTo = m.RfcMessageId,
             References = m.RfcMessageId is null ? [] : [m.RfcMessageId],
-            TextBody = JsonStringLocalizerFactory.Format(JsonStringLocalizerFactory.Get(key + ".body", culture), culture, args),
+            TextBody = JsonStringLocalizerFactory.Format(JsonStringLocalizerFactory.Get(key + ".body", culture), culture, args)
+                       + (string.IsNullOrWhiteSpace(comment) ? "" : "\r\n\r\n" + comment.Trim() + "\r\n"),
             Calendar = proposal is { } pr
                 ? ("COUNTER", ICalendar.Counter(e, new CalendarPerson(name, fromAddress, response, null), response, pr.Start, pr.End, now))
-                : ("REPLY", ICalendar.Reply(e, new CalendarPerson(name, fromAddress, response, null), response, now)),
+                : ("REPLY", ICalendar.Reply(e, new CalendarPerson(name, fromAddress, response, null), response, now, comment)),
         }.ToBytes();
         var signed = await mail.SignAsync(access.TenantId, fromAddress[(fromAddress.LastIndexOf('@') + 1)..], bytes, ct);
         if (!await mail.SendAsync(access.TenantId, access.ActorUserId, fromAddress, organizer.Address, signed, notification: false, user.Locale, null, ct))

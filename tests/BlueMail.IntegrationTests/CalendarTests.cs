@@ -458,4 +458,36 @@ public class CalendarTests(StackFixture stack)
             await olivia.PutAsJsonAsync("/api/v1/mail/vacation", new { enabled = false, subject = "", html = "" });
         }
     }
+
+    [Fact]
+    public async Task An_answer_can_carry_a_note_or_go_unsent()
+    {
+        using var lucas = await Client("lucas@acme.test");
+        using var priya = await Client("priya@acme.test");
+        var tag = Guid.NewGuid().ToString("N")[..6];
+        var start = new DateTimeOffset(2027, 2, 9, 9, 0, 0, TimeSpan.Zero);
+        async Task<Guid> Invite(string title)
+        {
+            await Data(await lucas.PostAsJsonAsync("/api/v1/calendar/events", new
+            {
+                summary = title, start, end = start.AddHours(1), allDay = false, timeZone = "UTC",
+                attendees = new[] { new { name = "Priya", address = "priya@acme.test" } }, reminderMinutes = (int?)null,
+            }));
+            return await LatestMessage(priya, "Invitation: " + title);
+        }
+
+        // "Edit the response before sending": the note reaches the organizer.
+        var first = await Invite("Note " + tag);
+        await Data(await priya.PostAsJsonAsync($"/api/v1/mail/messages/{first}/invite/respond", new { response = "DECLINED", comment = "Busy that morning " + tag }));
+        var list = await Data(await lucas.GetAsync("/api/v1/mail/conversations?view=all&limit=100"));
+        list.GetProperty("items").EnumerateArray().Single(c => c.GetProperty("subject").GetString() == "Declined: Note " + tag)
+            .GetProperty("snippet").GetString().Should().Contain("Busy that morning " + tag);
+
+        // "Don't send a response": recorded, nothing mailed.
+        var second = await Invite("Silent " + tag);
+        (await Data(await priya.PostAsJsonAsync($"/api/v1/mail/messages/{second}/invite/respond", new { response = "ACCEPTED", sendReply = false })))
+            .GetProperty("myResponse").GetString().Should().Be("ACCEPTED");
+        (await Data(await lucas.GetAsync("/api/v1/mail/conversations?view=all&limit=100"))).GetProperty("items").EnumerateArray()
+            .Should().NotContain(c => c.GetProperty("subject").GetString() == "Accepted: Silent " + tag);
+    }
 }

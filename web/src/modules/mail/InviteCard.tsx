@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Alert, App, Button, Card, DatePicker, Modal, Radio, Space, Spin, Tooltip, Typography } from "antd";
+import { Alert, App, Button, Card, DatePicker, Dropdown, Input, Modal, Radio, Space, Spin, Tooltip, Typography } from "antd";
 import { CalendarOutlined, CheckOutlined, ClockCircleOutlined, CloseOutlined, EnvironmentOutlined, QuestionOutlined, SyncOutlined, TeamOutlined } from "@ant-design/icons";
 import dayjs, { type Dayjs } from "dayjs";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -45,8 +45,8 @@ export interface Invite {
 
 export const inviteApi = {
   get: (messageId: string) => api.get<Invite | null>(`/api/v1/mail/messages/${messageId}/invite`),
-  respond: (messageId: string, response: InviteResponse, sendReply = true) =>
-    api.post<Invite>(`/api/v1/mail/messages/${messageId}/invite/respond`, { response, sendReply }),
+  respond: (messageId: string, response: InviteResponse, sendReply = true, comment: string | null = null) =>
+    api.post<Invite>(`/api/v1/mail/messages/${messageId}/invite/respond`, { response, sendReply, comment }),
   /** Outlook "Tentative / Decline and propose new time" (iTIP COUNTER). */
   propose: (messageId: string, response: "TENTATIVE" | "DECLINED", start: string, end: string) =>
     api.post<Invite>(`/api/v1/mail/messages/${messageId}/invite/respond`, { response, sendReply: true, proposedStart: start, proposedEnd: end }),
@@ -88,12 +88,14 @@ export function InviteCard({ messageId }: { messageId: string }) {
   const qc = useQueryClient();
   const key = ["invite", messageId];
   const invite = useQuery({ queryKey: key, queryFn: () => inviteApi.get(messageId) });
+  const [note, setNote] = useState<{ r: InviteResponse; text: string } | null>(null);
   const respond = useMutation({
-    mutationFn: (r: InviteResponse) => inviteApi.respond(messageId, r),
-    onSuccess: (data, r) => {
+    // Outlook's three ways to answer: send now, edit the response (a note) before sending, don't send a response.
+    mutationFn: (a: { r: InviteResponse; send: boolean; comment?: string | null }) => inviteApi.respond(messageId, a.r, a.send, a.comment ?? null),
+    onSuccess: (data, a) => {
       qc.setQueryData(key, data);
       void qc.invalidateQueries({ queryKey: mailKeys.lists });
-      message.success(t(`invite.sent.${r}`));
+      message.success(a.send ? t(`invite.sent.${a.r}`) : t("invite.notSent"));
     },
     onError: (e) => message.error(e instanceof ApiError ? e.title : t("errors.actionFailed")),
   });
@@ -136,12 +138,32 @@ export function InviteCard({ messageId }: { messageId: string }) {
         {inv.canRespond && (
           <Space wrap>
             {(["ACCEPTED", "TENTATIVE", "DECLINED"] as const).map((r) => (
-              <Button key={r} icon={icons[r]} type={inv.myResponse === r ? "primary" : "default"} aria-pressed={inv.myResponse === r}
-                loading={respond.isPending && respond.variables === r} disabled={respond.isPending} onClick={() => respond.mutate(r)}>
-                {t(`invite.answer.${r}`)}
-              </Button>
+              <Dropdown.Button key={r} type={inv.myResponse === r ? "primary" : "default"} disabled={respond.isPending}
+                loading={respond.isPending && respond.variables?.r === r} onClick={() => respond.mutate({ r, send: true })}
+                buttonsRender={([left, right]) => [left, <span key="more" aria-label={t("invite.howToSend", { answer: t(`invite.answer.${r}`) })}>{right}</span>]}
+                menu={{
+                  items: [
+                    { key: "send", label: t("invite.send.now") },
+                    { key: "edit", label: t("invite.send.edit") },
+                    { key: "none", label: t("invite.send.none") },
+                  ],
+                  onClick: ({ key }) => {
+                    if (key === "send") respond.mutate({ r, send: true });
+                    else if (key === "none") respond.mutate({ r, send: false });
+                    else setNote({ r, text: "" });
+                  },
+                }}>
+                {icons[r]} {t(`invite.answer.${r}`)}
+              </Dropdown.Button>
             ))}
           </Space>
+        )}
+        {note && (
+          <Modal open title={t("invite.send.editTitle", { answer: t(`invite.answer.${note.r}`) })} okText={t("invite.send.ok")}
+            onCancel={() => setNote(null)} onOk={() => { respond.mutate({ r: note.r, send: true, comment: note.text.trim() || null }); setNote(null); }}>
+            <Input.TextArea autoFocus rows={4} maxLength={2000} value={note.text} aria-label={t("invite.send.noteLabel")}
+              placeholder={t("invite.send.noteLabel")} onChange={(e) => setNote({ ...note, text: e.target.value })} />
+          </Modal>
         )}
         {inv.canRespond && !inv.recurring && inv.start && inv.end && !inv.allDay && (
           <Button type="link" size="small" icon={<ClockCircleOutlined />} onClick={() => setProposing(true)} className="bm-invite-propose">

@@ -1812,6 +1812,16 @@
       "accept": "Chấp nhận đề xuất",
       "accepted": "Cuộc họp đã chuyển sang giờ này.",
       "acceptedToast": "Đã chuyển cuộc họp; khách mời nhận được cập nhật."
+    },
+    "notSent": "Đã lưu câu trả lời, không gửi cho người tổ chức.",
+    "howToSend": "Cách gửi “{answer}”",
+    "send": {
+      "now": "Gửi trả lời ngay",
+      "edit": "Thêm lời nhắn trước khi gửi",
+      "none": "Không gửi trả lời",
+      "editTitle": "{answer}: thêm lời nhắn",
+      "ok": "Gửi",
+      "noteLabel": "Lời nhắn cho người tổ chức"
     }
   },
   "calendar": {

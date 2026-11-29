@@ -1812,6 +1812,16 @@
       "accept": "Accept proposal",
       "accepted": "Meeting moved to this time.",
       "acceptedToast": "Meeting moved; the guests get the update."
+    },
+    "notSent": "Answer saved; no response sent.",
+    "howToSend": "How to send “{answer}”",
+    "send": {
+      "now": "Send the response now",
+      "edit": "Edit the response before sending",
+      "none": "Don't send a response",
+      "editTitle": "{answer}: add a note",
+      "ok": "Send",
+      "noteLabel": "Note to the organizer"
     }
   },
   "calendar": {

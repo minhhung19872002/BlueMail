@@ -128,6 +128,16 @@ public sealed class ICalendarTests
     }
 
     [Fact]
+    public void A_reply_can_carry_the_attendees_note()
+    {
+        var e = ICalendar.Parse(OutlookRequest)!;
+        var reply = ICalendar.Reply(e, new CalendarPerson("Minh", "minh@bluemail.test", null, null), "DECLINED",
+            new DateTimeOffset(2026, 11, 24, 10, 0, 0, TimeSpan.Zero), "Em bận; hẹn tuần sau, nhé");
+        reply.Should().Contain(@"COMMENT:Em bận\; hẹn tuần sau\, nhé");
+        ICalendar.Reply(e, new CalendarPerson("Minh", "minh@bluemail.test", null, null), "ACCEPTED", DateTimeOffset.UtcNow, "  ").Should().NotContain("COMMENT");
+    }
+
+    [Fact]
     public void Reply_has_what_rfc_5546_requires_and_folds_long_lines()
     {
         var e = ICalendar.Parse(OutlookRequest)!;
