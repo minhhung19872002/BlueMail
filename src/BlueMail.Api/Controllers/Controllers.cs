@@ -440,6 +440,14 @@ public sealed class CalendarController(ISender mediator) : ControllerBase
         ApiResponses.Ok(await mediator.Send(ToCommand(id, b) with { Owner = owner }, ct));
 
     /// <summary>Deletes the event, or with <c>occurrence</c> only that occurrence of a series.</summary>
+    public sealed record ForwardBody(IReadOnlyList<string> Addresses);
+
+    /// <summary>Outlook "Forward" on a meeting: the organizer adds guests; a guest invites others and the organizer is told.</summary>
+    [HttpPost("events/{id:guid}/forward")]
+    [SelfGuarded(Guarded)]
+    public async Task<ApiResponse<BlueMail.Application.Features.Calendar.EventOccurrenceDto>> Forward(Guid id, [FromBody] ForwardBody b, CancellationToken ct) =>
+        ApiResponses.Ok(await mediator.Send(new BlueMail.Application.Features.Calendar.ForwardEventCommand(id, b.Addresses ?? []), ct));
+
     [HttpDelete("events/{id:guid}")]
     [SelfGuarded(Guarded)]
     public async Task<ApiResponse<bool>> Delete(Guid id, [FromQuery] DateTimeOffset? occurrence, [FromQuery] Guid? owner, CancellationToken ct) =>

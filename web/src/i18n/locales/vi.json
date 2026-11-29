@@ -1921,6 +1921,15 @@
       "add": "Thêm phòng",
       "placeholder": "Chọn phòng họp",
       "seats": "{count, plural, other {# chỗ}}"
+    },
+    "forward": {
+      "button": "Chuyển tiếp",
+      "title": "Chuyển tiếp cuộc họp",
+      "to": "Địa chỉ",
+      "send": "Gửi",
+      "done": "{count, plural, other {Đã gửi lời mời tới # người.}}",
+      "hintOrganizer": "Họ được thêm vào danh sách khách và nhận lời mời.",
+      "hintGuest": "Họ nhận được lời mời; người tổ chức sẽ được báo là bạn đã chuyển tiếp."
     }
   },
   "ribbon": {

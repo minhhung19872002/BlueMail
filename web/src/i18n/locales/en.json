@@ -1921,6 +1921,15 @@
       "add": "Add a room",
       "placeholder": "Choose a meeting room",
       "seats": "{count, plural, one {# seat} other {# seats}}"
+    },
+    "forward": {
+      "button": "Forward",
+      "title": "Forward meeting",
+      "to": "Addresses",
+      "send": "Send",
+      "done": "{count, plural, one {Invitation sent to # person.} other {Invitations sent to # people.}}",
+      "hintOrganizer": "They are added to the guests and get the invitation.",
+      "hintGuest": "They get the invitation; the organizer is told that you forwarded it."
     }
   },
   "ribbon": {

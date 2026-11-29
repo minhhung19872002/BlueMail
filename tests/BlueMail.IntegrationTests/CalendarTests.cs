@@ -367,5 +367,44 @@ public class CalendarTests(StackFixture stack)
             (await sofia.PutAsJsonAsync("/api/v1/me/settings", new { holidayCountry = (string?)null })).EnsureSuccessStatusCode();
         }
     }
-}
 
+    [Fact]
+    public async Task Forwarding_a_meeting_as_a_guest_invites_them_and_tells_the_organizer()
+    {
+        using var lucas = await Client("lucas@acme.test");
+        using var priya = await Client("priya@acme.test");
+        using var jonas = await Client("jonas@acme.test");
+        var title = "Forwarded " + Guid.NewGuid().ToString("N")[..6];
+        var start = new DateTimeOffset(2027, 1, 12, 9, 0, 0, TimeSpan.Zero);
+        var created = await Data(await lucas.PostAsJsonAsync("/api/v1/calendar/events", new
+        {
+            summary = title, start, end = start.AddHours(1), allDay = false, timeZone = "UTC",
+            attendees = new[] { new { name = "Priya", address = "priya@acme.test" } }, reminderMinutes = (int?)null,
+        }));
+        var invite = await LatestMessage(priya, "Invitation: " + title);
+        await Data(await priya.PostAsJsonAsync($"/api/v1/mail/messages/{invite}/invite/respond", new { response = "ACCEPTED" }));
+        var hers = (await Data(await priya.GetAsync(Range(start.AddDays(-1), start.AddDays(1))))).EnumerateArray().Single(e => e.GetProperty("summary").GetString() == title);
+
+        // Priya forwards it to Jonas: he gets the invitation, Lucas is told and lists him.
+        (await priya.PostAsJsonAsync($"/api/v1/calendar/events/{hers.GetProperty("id").GetGuid()}/forward", new { addresses = new[] { "not an address" } }))
+            .StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        await Data(await priya.PostAsJsonAsync($"/api/v1/calendar/events/{hers.GetProperty("id").GetGuid()}/forward", new { addresses = new[] { "Jonas@acme.test", "priya@acme.test" } }));
+        var forwarded = await LatestMessage(jonas, "Invitation: " + title);
+        var card = await Data(await jonas.GetAsync($"/api/v1/mail/messages/{forwarded}/invite"));
+        card.GetProperty("canRespond").GetBoolean().Should().BeTrue();
+        await LatestMessage(lucas, "Meeting Forward Notification: " + title);
+        var his = (await Data(await lucas.GetAsync(Range(start, start.AddDays(1))))).EnumerateArray().Single(e => e.GetProperty("id").GetGuid() == created.GetProperty("id").GetGuid());
+        his.GetProperty("attendees").EnumerateArray().Select(a => a.GetProperty("address").GetString()).Should().BeEquivalentTo("priya@acme.test", "jonas@acme.test");
+
+        // Jonas accepts: the organizer's event takes his answer.
+        await Data(await jonas.PostAsJsonAsync($"/api/v1/mail/messages/{forwarded}/invite/respond", new { response = "ACCEPTED" }));
+        var reply = await LatestMessage(lucas, "Accepted: " + title);
+        await Data(await lucas.GetAsync($"/api/v1/mail/messages/{reply}/invite"));
+        his = (await Data(await lucas.GetAsync(Range(start, start.AddDays(1))))).EnumerateArray().Single(e => e.GetProperty("id").GetGuid() == created.GetProperty("id").GetGuid());
+        his.GetProperty("attendees").EnumerateArray().Single(a => a.GetProperty("address").GetString() == "jonas@acme.test").GetProperty("response").GetString().Should().Be("ACCEPTED");
+
+        // The organizer forwarding adds a guest the usual way.
+        var updated = await Data(await lucas.PostAsJsonAsync($"/api/v1/calendar/events/{created.GetProperty("id").GetGuid()}/forward", new { addresses = new[] { "ivan@acme.test" } }));
+        updated.GetProperty("attendees").EnumerateArray().Should().Contain(a => a.GetProperty("address").GetString() == "ivan@acme.test");
+    }
+}

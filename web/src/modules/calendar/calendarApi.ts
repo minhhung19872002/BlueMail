@@ -102,6 +102,8 @@ export const calendarApi = {
   update: (id: string, e: EventInput, owner?: string) => api.put<CalendarEvent>(`/api/v1/calendar/events/${id}${owner ? `?owner=${owner}` : ""}`, e),
   freeBusy: (addresses: string[], from: string, to: string) =>
     api.get<FreeBusy[]>(`/api/v1/calendar/freebusy?${addresses.map((a) => "address=" + encodeURIComponent(a)).join("&")}&from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`),
+  /** Outlook "Forward" on a meeting. */
+  forward: (id: string, addresses: string[]) => api.post<CalendarEvent>(`/api/v1/calendar/events/${id}/forward`, { addresses }),
   remove: (id: string, occurrence?: string, owner?: string) => {
     const q = new URLSearchParams();
     if (occurrence) q.set("occurrence", occurrence);

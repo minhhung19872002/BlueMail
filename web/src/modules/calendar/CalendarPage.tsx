@@ -3,7 +3,7 @@ import { useQueries } from "@tanstack/react-query";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { useSettings } from "../settings/settingsApi";
 import { App, Button, DatePicker, Form, Input, Modal, Segmented, Select, Space, Spin, Switch, Tag, Tooltip, Typography } from "antd";
-import { CalendarOutlined, ContactsOutlined, DeleteOutlined, EditOutlined, EnvironmentOutlined, LeftOutlined, LockOutlined, PlusOutlined, RightOutlined, SyncOutlined, TeamOutlined } from "@ant-design/icons";
+import { CalendarOutlined, ContactsOutlined, DeleteOutlined, EditOutlined, EnvironmentOutlined, ShareAltOutlined, LeftOutlined, LockOutlined, PlusOutlined, RightOutlined, SyncOutlined, TeamOutlined } from "@ant-design/icons";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import dayjs, { type Dayjs } from "dayjs";
@@ -312,6 +312,17 @@ function EventDetails({ event, onClose, onEdit }: { event: CalendarEvent; onClos
   const holiday = event.kind === "HOLIDAY";
   const navigate = useNavigate();
   const canChange = !birthday && !holiday && (!owner || (owner.permission === "EDIT" && event.attendees.length === 0));
+  // Outlook "Forward": my own meetings and invitations (not birthdays, holidays or someone else's calendar).
+  const canForward = !birthday && !holiday && !owner && event.status !== "CANCELLED";
+  const [forwarding, setForwarding] = useState<string[] | null>(null);
+  const forward = () => {
+    const list = (forwarding ?? []).map((a) => a.trim()).filter(Boolean);
+    void calendarApi.forward(event.id, list).then(async () => {
+      setForwarding(null);
+      await qc.invalidateQueries({ queryKey: calendarKeys.all });
+      message.success(t("calendar.forward.done", { count: list.length }));
+    }, (e) => message.error(e instanceof ApiError ? e.title : t("errors.actionFailed")));
+  };
   const remove = (occurrence?: string) =>
     calendarApi.remove(event.id, occurrence, owner?.userId).then(async () => {
       await qc.invalidateQueries({ queryKey: calendarKeys.all });
@@ -339,10 +350,19 @@ function EventDetails({ event, onClose, onEdit }: { event: CalendarEvent; onClos
     <Modal open title={eventTitle(event, t("calendar.privateEvent"))} onCancel={onClose} footer={
       <Space>
         {event.isOrganizer && canChange && <Button icon={<EditOutlined />} onClick={onEdit}>{t("calendar.edit")}</Button>}
+        {canForward && <Button icon={<ShareAltOutlined />} onClick={() => setForwarding([])}>{t("calendar.forward.button")}</Button>}
         {canChange && <Button danger icon={<DeleteOutlined />} onClick={askDelete}>{t("calendar.delete")}</Button>}
         {birthday && <Button icon={<ContactsOutlined />} onClick={() => navigate(`/contacts?q=${encodeURIComponent(event.organizerName ?? "")}`)}>{t("calendar.openContact")}</Button>}
       </Space>
     }>
+      {forwarding !== null && (
+        <Modal open title={t("calendar.forward.title")} onCancel={() => setForwarding(null)} onOk={forward} okText={t("calendar.forward.send")}
+          okButtonProps={{ disabled: forwarding.length === 0 }} destroyOnHidden>
+          <Typography.Paragraph type="secondary">{t(event.isOrganizer ? "calendar.forward.hintOrganizer" : "calendar.forward.hintGuest")}</Typography.Paragraph>
+          <Select mode="tags" className="bm-full" open={false} tokenSeparators={[",", " ", ";"]} value={forwarding} autoFocus
+            aria-label={t("calendar.forward.to")} placeholder={t("calendar.forward.to")} onChange={(v: string[]) => setForwarding(v.slice(0, 20))} />
+        </Modal>
+      )}
       <Space direction="vertical" size={6} style={{ inlineSize: "100%" }}>
         {owner && <Tag>{t("calendar.share.ofOwner", { name: owner.name })}</Tag>}
         <Typography.Text><CalendarOutlined /> {when} {event.recurring && <Tooltip title={t("invite.recurring")}><SyncOutlined aria-label={t("invite.recurring")} /></Tooltip>}</Typography.Text>
