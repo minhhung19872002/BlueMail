@@ -5,17 +5,20 @@ import { useTranslation } from "react-i18next";
 import { composeApi, type Suggestion } from "./composeApi";
 import { domainOf, isValidAddress, parseRecipients, type Recipient } from "./compose";
 
+/** To / Cc / Bcc and Outlook's "Direct replies to" (Reply-To). */
+export type RecipientFieldName = "to" | "cc" | "bcc" | "replyTo";
+
 export const recipientDragType = "application/x-bluemail-recipient";
 
 interface Props {
   label: string;
-  field: "to" | "cc" | "bcc";
+  field: RecipientFieldName;
   value: Recipient[];
   onChange: (v: Recipient[]) => void;
   ourDomains: string[];
   autoFocus?: boolean;
   /** A chip dragged in from another field: remove it there. */
-  onMovedIn: (r: Recipient, from: "to" | "cc" | "bcc") => void;
+  onMovedIn: (r: Recipient, from: RecipientFieldName) => void;
 }
 
 const kindIcon = { user: <UserOutlined />, group: <TeamOutlined />, shared: <InboxOutlined />, recent: <HistoryOutlined /> } as const;
@@ -60,7 +63,7 @@ export function RecipientField({ label, field, value, onChange, ourDomains, auto
         const raw = e.dataTransfer.getData(recipientDragType);
         if (!raw) return;
         e.preventDefault();
-        const { r, from } = JSON.parse(raw) as { r: Recipient; from: "to" | "cc" | "bcc" };
+        const { r, from } = JSON.parse(raw) as { r: Recipient; from: RecipientFieldName };
         if (from === field) return;
         if (!value.some((x) => x.address.toLowerCase() === r.address.toLowerCase())) onChange([...value, r]);
         onMovedIn(r, from);

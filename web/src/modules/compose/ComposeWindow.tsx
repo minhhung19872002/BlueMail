@@ -18,7 +18,7 @@ import { confidentialDays } from "../mail/confidentialApi";
 import { addMentioned, asGuid, scheduleSuggestions, sendWarnings, toEditorHtml, toStoredHtml, uploadIdsIn, type Recipient, type SendWarning } from "./compose";
 import { composeApi, emptyDraft, type DraftAttachment, type DraftState } from "./composeApi";
 import { MailEditor } from "./LazyMailEditor";
-import { RecipientField } from "./RecipientField";
+import { RecipientField, type RecipientFieldName } from "./RecipientField";
 import { CustomChoices, votingPresets, type VotingPreset } from "../mail/Voting";
 import { useCompose, type ComposeWindowState } from "./composeStore";
 
@@ -48,6 +48,8 @@ export function ComposeWindow({ w }: { w: ComposeWindowState }) {
   const saving = useRef<Promise<void> | null>(null);
   const [savedAt, setSavedAt] = useState<string | null>(null);
   const [showCc, setShowCc] = useState(false);
+  // Outlook "Direct replies to" opened from the message options (shown anyway when the draft has Reply-To).
+  const [replyToOpen, setReplyToOpen] = useState(false);
   const [uploading, setUploading] = useState<Uploading[]>([]);
   const previews = useRef(new Map<string, string>());
   const editorRef = useRef<Editor | null>(null);
@@ -105,6 +107,12 @@ export function ComposeWindow({ w }: { w: ComposeWindowState }) {
 
   const stateRef = useRef(state);
   stateRef.current = state;
+
+  /** A chip dragged into another field leaves the one it came from. */
+  const moveOut = (r: Recipient, from: RecipientFieldName) => {
+    const s = stateRef.current;
+    if (s) patch({ [from]: (s[from] ?? []).filter((x) => x.address !== r.address) });
+  };
 
   /** Saves the draft now (serialised: one save at a time). */
   const save = useCallback(async (): Promise<string | null> => {
@@ -326,15 +334,20 @@ export function ComposeWindow({ w }: { w: ComposeWindowState }) {
               </div>
             )}
             <RecipientField label={t("compose.to")} field="to" value={state.to} onChange={(v) => patch({ to: v })} ourDomains={me.domains}
-              autoFocus={state.mode === "new" || state.mode === "forward"} onMovedIn={(r, from) => patch({ [from]: state[from].filter((x) => x.address !== r.address) })} />
+              autoFocus={state.mode === "new" || state.mode === "forward"} onMovedIn={moveOut} />
             {!showCc && <Button type="link" size="small" className="bm-cc-toggle" onClick={() => setShowCc(true)}>{t("compose.ccBcc")}</Button>}
             {showCc && (
               <>
                 <RecipientField label={t("compose.cc")} field="cc" value={state.cc} onChange={(v) => patch({ cc: v })} ourDomains={me.domains}
-                  onMovedIn={(r, from) => patch({ [from]: state[from].filter((x) => x.address !== r.address) })} />
+                  onMovedIn={moveOut} />
                 <RecipientField label={t("compose.bcc")} field="bcc" value={state.bcc} onChange={(v) => patch({ bcc: v })} ourDomains={me.domains}
-                  onMovedIn={(r, from) => patch({ [from]: state[from].filter((x) => x.address !== r.address) })} />
+                  onMovedIn={moveOut} />
               </>
+            )}
+            {(replyToOpen || (state.replyTo?.length ?? 0) > 0) && (
+              // Outlook "Direct replies to": answers go to these addresses instead of From.
+              <RecipientField label={t("compose.replyTo")} field="replyTo" value={state.replyTo ?? []} onChange={(v) => patch({ replyTo: v })}
+                ourDomains={me.domains} autoFocus={replyToOpen && (state.replyTo?.length ?? 0) === 0} onMovedIn={moveOut} />
             )}
             <Input variant="borderless" className="bm-subject" value={state.subject} maxLength={998} placeholder={t("compose.subject")} aria-label={t("compose.subject")}
               onChange={(e) => patch({ subject: e.target.value })} />
@@ -394,7 +407,7 @@ export function ComposeWindow({ w }: { w: ComposeWindowState }) {
               <Button type="text" icon={<FileTextOutlined />} aria-label={t("compose.templates")} />
             </Dropdown>
             <ConfidentialButton value={state.confidential ?? null} onChange={(v) => patch({ confidential: v })} />
-            <MessageOptions state={state} patch={patch} />
+            <MessageOptions onReplyTo={() => setReplyToOpen(true)} state={state} patch={patch} />
             <span className="bm-header-spacer" />
             {savedAt && <Typography.Text type="secondary" className="bm-saved">{t("compose.saved")}</Typography.Text>}
             <Tooltip title={t("compose.discard")}>
@@ -417,7 +430,7 @@ export function ComposeWindow({ w }: { w: ComposeWindowState }) {
 }
 
 /** Outlook's message options: Importance high / low and "Request a read receipt". */
-function MessageOptions({ state, patch }: { state: DraftState; patch: (p: Partial<DraftState>) => void }) {
+function MessageOptions({ state, patch, onReplyTo }: { state: DraftState; patch: (p: Partial<DraftState>) => void; onReplyTo: () => void }) {
   const { t } = useTranslation();
   const importance = state.importance ?? "normal";
   const [custom, setCustom] = useState(false);
@@ -437,6 +450,7 @@ function MessageOptions({ state, patch }: { state: DraftState; patch: (p: Partia
         { key: "low", icon: <ArrowDownOutlined />, label: t("compose.importance.low") },
         { type: "divider" },
         { key: "receipt", label: t("compose.readReceipt") },
+        { key: "replyTo", label: t("compose.directRepliesTo") },
         { type: "divider" },
         // Outlook "Use voting buttons".
         { key: "vote", label: t("vote.use"), children: [
@@ -450,6 +464,7 @@ function MessageOptions({ state, patch }: { state: DraftState; patch: (p: Partia
         else if (key === "vote:custom") setCustom(true);
         else if (key.startsWith("vote:")) patch({ votingOptions: votingKey === key.slice(5) ? null : presetOptions(key.slice(5) as VotingPreset) });
         else if (key === "receipt") patch({ readReceipt: !state.readReceipt });
+        else if (key === "replyTo") onReplyTo();
         else if (key === "high" || key === "low") patch({ importance: importance === key ? "normal" : key });
       },
     }}>

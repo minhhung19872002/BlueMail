@@ -44,6 +44,9 @@ public sealed record DraftState
     /// <summary>Outlook's "Request a read receipt": Disposition-Notification-To the From address (RFC 8098).</summary>
     public bool ReadReceipt { get; init; }
 
+    /// <summary>Outlook's "Direct replies to": Reply-To addresses (RFC 5322 3.6.2), at most 10.</summary>
+    public IReadOnlyList<DraftAddress> ReplyTo { get; init; } = [];
+
     /// <summary>Outlook's "Use voting buttons": the choices recipients answer with (2 to 6), or null.</summary>
     public IReadOnlyList<string>? VotingOptions { get; init; }
 
@@ -183,6 +186,7 @@ public sealed partial class MimeComposer(UploadStore uploads, PgMailStore store,
             To = s.To.Select(Addr).ToList(),
             Cc = s.Cc.Select(Addr).ToList(),
             Bcc = s.Bcc.Select(Addr).ToList(),
+            ReplyTo = (s.ReplyTo ?? []).Select(Addr).ToList(),
             IncludeBccHeader = includeBcc,
             Subject = s.Subject,
             Date = date,
@@ -428,6 +432,12 @@ public sealed class SendService(BlueMailDbContext db, PgMailStore store, SenderP
         if (recipients.FirstOrDefault(r => !EmailAddress.TryParse(r.Address, out _)) is { } bad)
         {
             throw new ComposeException("invalid_recipient:" + bad.Address);
+        }
+
+        // Reply-To is checked like a recipient: a broken one would only show up when someone answers.
+        if ((s.ReplyTo ?? []).FirstOrDefault(r => !EmailAddress.TryParse(r.Address, out _)) is { } badReplyTo)
+        {
+            throw new ComposeException("invalid_recipient:" + badReplyTo.Address);
         }
 
         if (s.From is null || !await senders.MayUseAsync(access, s.From, ct))

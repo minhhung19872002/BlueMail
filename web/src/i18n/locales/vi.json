@@ -548,7 +548,9 @@
       "h2": "Tiêu đề 2",
       "h3": "Tiêu đề 3"
     },
-    "alignJustify": "Căn đều hai bên"
+    "alignJustify": "Căn đều hai bên",
+    "replyTo": "Trả lời tới",
+    "directRepliesTo": "Gửi trả lời tới…"
   },
   "signatures": {
     "title": "Chữ ký và mẫu thư",

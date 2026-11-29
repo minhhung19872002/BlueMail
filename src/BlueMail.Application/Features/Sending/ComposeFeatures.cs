@@ -56,6 +56,7 @@ public sealed class SaveDraftValidator : AbstractValidator<SaveDraftCommand>
         RuleFor(x => x.State.Html.Length).LessThanOrEqualTo(5_000_000).WithErrorCode(ValidationCodes.TooLong);
         RuleFor(x => x.State.To.Count + x.State.Cc.Count + x.State.Bcc.Count).LessThanOrEqualTo(SendService.MaxRecipients).WithErrorCode(ValidationCodes.TooMany);
         RuleFor(x => x.State.Attachments.Count).LessThanOrEqualTo(100).WithErrorCode(ValidationCodes.TooMany);
+        RuleFor(x => x.State.ReplyTo == null ? 0 : x.State.ReplyTo.Count).LessThanOrEqualTo(10).WithErrorCode(ValidationCodes.TooMany);
     }
 }
 

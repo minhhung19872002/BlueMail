@@ -54,6 +54,7 @@ Ký hiệu: ✅ có · ⚠️ có một phần · ❌ chưa có · — không á
 | Recall This Message (thu hồi thư) | ✅ | Menu "…" của thư mình đã gửi: xoá các bản người trong tổ chức chưa mở, báo cáo từng người nhận (Đã thu hồi / Đã mở / Ngoài tổ chức / Không còn bản nào); thư đã ra Internet không thu hồi được (như Outlook); legal hold vẫn giữ bản lưu |
 | Format Text khi soạn (kiểu Normal/Heading, phông, cỡ, đậm/nghiêng/gạch, màu chữ, tô sáng, căn trái/giữa/phải/đều, danh sách, thụt lề, liên kết, ảnh, bảng với chèn/xoá hàng cột, emoji, hoàn tác/làm lại) | ✅ | Chỉ số trên/dưới và Format Painter chưa có (ít dùng trong thư) |
 | Use Voting Buttons (Approve;Reject, Yes;No, Yes;No;Maybe, tuỳ chỉnh) và Tracking | ✅ | "Tùy chọn thư" → Dùng nút bỏ phiếu; header `X-BlueMail-Voting` (Outlook dùng TNEF nên hai bên không đọc nút của nhau; phiếu là thư trả lời "Lựa chọn: tiêu đề" như Outlook nên vẫn đếm được); người gửi thấy bảng kết quả trên đầu hội thoại |
+| Direct Replies To (Reply-To) | ✅ | "Tùy chọn thư" → Gửi trả lời tới…: trường Reply-To như To/Cc (gợi ý, kéo chip), kiểm tra địa chỉ khi gửi; Trả lời / Trả lời tất cả đi theo Reply-To |
 | Save as MSG | — | Định dạng riêng của Microsoft (CFB); BlueMail lưu .eml chuẩn RFC 5322 |
 | Translate | — | Cần gửi nội dung thư tới dịch vụ dịch bên ngoài; không làm để thư không rời máy chủ |
 | Read Aloud, Zoom | — | Dùng tính năng của trình duyệt |

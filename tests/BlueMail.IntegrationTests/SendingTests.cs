@@ -797,4 +797,38 @@ public class SendingTests(StackFixture stack)
         myThread.GetProperty("messages").EnumerateArray().Single(m => m.GetProperty("message").GetProperty("subject").GetString() == "Đồng ý: " + subject)
             .GetProperty("message").GetProperty("votingOptions").ValueKind.Should().Be(JsonValueKind.Null, "a vote offers no buttons itself");
     }
+
+    [Fact]
+    public async Task Direct_replies_to_sets_reply_to_and_answers_go_there()
+    {
+        using var priya = await Client("priya@acme.test");
+        var subject = "Trả lời về nhóm " + Guid.NewGuid().ToString("N")[..8];
+        var bad = await SaveDraft(priya, new
+        {
+            to = new[] { new { name = (string?)null, address = "tomas@acme.test" } },
+            replyTo = new[] { new { name = (string?)null, address = "not an address" } },
+            subject,
+        });
+        (await priya.PostAsJsonAsync($"/api/v1/mail/drafts/{bad}/send", new { undoSeconds = 5 })).StatusCode.Should().Be(HttpStatusCode.BadRequest);
+
+        var draftId = await SaveDraft(priya, new
+        {
+            to = new[] { new { name = (string?)null, address = "tomas@acme.test" } },
+            replyTo = new[] { new { name = (string?)"Nhóm dự án", address = "amara@acme.test" } },
+            subject,
+            html = "<p>Trả lời giúp về chị Amara</p>",
+        });
+        var send = await Data(await priya.PostAsJsonAsync($"/api/v1/mail/drafts/{draftId}/send", new { undoSeconds = 5 }));
+        await MakeDue(send.GetProperty("outgoingId").GetGuid());
+        await Dispatcher.RunOnceAsync(default);
+
+        using var tomas = await Client("tomas@acme.test");
+        var list = await Data(await tomas.GetAsync("/api/v1/mail/conversations?view=all&limit=100"));
+        var conv = list.GetProperty("items").EnumerateArray().First(c => c.GetProperty("subject").GetString() == subject);
+        var thread = await Data(await tomas.GetAsync($"/api/v1/mail/threads/{conv.GetProperty("threadId").GetGuid()}"));
+        var msg = thread.GetProperty("messages")[0].GetProperty("message");
+        msg.GetProperty("replyTo")[0].GetProperty("address").GetString().Should().Be("amara@acme.test");
+        var reply = await Data(await tomas.GetAsync($"/api/v1/mail/compose/from-message/{msg.GetProperty("id").GetGuid()}?mode=reply"));
+        reply.GetProperty("to").EnumerateArray().Select(a => a.GetProperty("address").GetString()).Should().Equal("amara@acme.test");
+    }
 }
