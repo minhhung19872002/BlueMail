@@ -35,6 +35,7 @@ answer `404` (indistinguishable from "does not exist").
 | GET | `/health/ready` | anonymous | PostgreSQL, Valkey, S3 |
 | GET | `/api/v1/me` | self | Profile, effective locale/time zone, permissions, tenant branding |
 | GET | `/api/v1/mail/labels?mailboxId=` | self (via `IMailStore.OpenAsync`) | Labels with total/unread counts computed from rows; used/quota bytes |
+| GET | `/api/v1/mail/storage` | self | Outlook "Storage": used/quota bytes, bytes and message count per label, the 20 largest messages |
 | POST / PUT / DELETE | `/api/v1/mail/labels[/{id}]?mailboxId=` | self | Create (`{ name, parentId?, colorBg?, colorText? }`), rename/recolour, delete a user label (messages keep their other labels) |
 | GET | `/api/v1/mail/conversations?mailboxId=&labelId=&view=all&threads=true&unreadOnly=&cursor=&limit=&sort=date\|from\|subject\|size&asc=` | self | Cursor page of conversations (key: latest message time + id); `total` exact; `view=all` = everything except Spam/Trash; other sorts only for lists of ≤ 10,000 matching messages (`sort` in the answer says which order was used) |
 | GET | `/api/v1/mail/threads/{id}` | self | Messages of a conversation with attachments (signed `downloadUrl`/`viewUrl`; none for infected files) and signed `rawUrl` |

@@ -45,7 +45,8 @@
     "mail": "Mail",
     "calendar": "Calendar",
     "tasks": "To Do",
-    "mailbox": "Mailbox"
+    "mailbox": "Mailbox",
+    "storage": "Storage"
   },
   "theme": {
     "title": "Theme",
@@ -61,7 +62,17 @@
   },
   "storage": {
     "tooltip": "Storage used by your mailbox",
-    "used": "{used} of {quota} used"
+    "used": "{used} of {quota} used",
+    "title": "Storage",
+    "usedOf": "{used} of {quota} used",
+    "folders": "Space by folder",
+    "folder": "Folder",
+    "messages": "Messages",
+    "size": "Size",
+    "largest": "Largest messages",
+    "findLarge": "Find mail over 5 MB",
+    "subject": "Subject",
+    "from": "From"
   },
   "mail": {
     "emptyLabel": "No conversations in {label}",

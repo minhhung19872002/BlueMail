@@ -114,6 +114,28 @@ public class MailReadingApiTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task Storage_shows_space_per_folder_and_the_largest_messages()
+    {
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        var big = new string('x', 300_000);
+        var d = await Deliver("kenji@bluemail.test", $"""
+            From: files@shop.test
+            To: kenji@bluemail.test
+            Subject: big {tag}
+            Message-ID: <big{tag}@shop.test>
+
+            {big}
+            """);
+        using var api = await Client("kenji@bluemail.test");
+        var storage = await Data(await api.GetAsync("/api/v1/mail/storage"));
+        storage.GetProperty("usedBytes").GetInt64().Should().BeGreaterThan(300_000);
+        var inbox = storage.GetProperty("folders").EnumerateArray().Single(f => f.GetProperty("systemKey").GetString() == "INBOX");
+        inbox.GetProperty("bytes").GetInt64().Should().BeGreaterThan(300_000);
+        inbox.GetProperty("messages").GetInt32().Should().BeGreaterThan(0);
+        storage.GetProperty("largest").EnumerateArray().Should().Contain(m => m.GetProperty("messageId").GetGuid() == d.MessageId);
+    }
+
+    [Fact]
     public async Task Reading_in_plain_text_sends_no_html_until_asked_for_one_message()
     {
         var tag = Guid.NewGuid().ToString("N")[..8];

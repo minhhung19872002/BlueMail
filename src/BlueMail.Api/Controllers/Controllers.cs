@@ -48,6 +48,12 @@ public sealed class MailController(ISender mediator) : ControllerBase
 {
     private const string Guarded = "Mailbox access is checked by IMailStore.OpenAsync (own mailbox or granted shared mailbox).";
 
+    /// <summary>Outlook "Storage": space per folder and the largest messages.</summary>
+    [HttpGet("storage")]
+    [SelfGuarded(Guarded)]
+    public async Task<ApiResponse<BlueMail.Application.Features.Mail.StorageDto>> Storage([FromQuery] Guid? mailboxId, CancellationToken ct) =>
+        ApiResponses.Ok(await mediator.Send(new BlueMail.Application.Features.Mail.GetStorageQuery(mailboxId), ct));
+
     [HttpGet("labels")]
     [SelfGuarded(Guarded)]
     public async Task<ApiResponse<LabelsDto>> Labels([FromQuery] Guid? mailboxId, CancellationToken ct) =>

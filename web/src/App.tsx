@@ -20,6 +20,7 @@ import { MailboxPage } from "./modules/mail/MailboxPage";
 const SessionsPage = lazy(() => import("./modules/settings/SessionsPage").then((m) => ({ default: m.SessionsPage })));
 const SignaturesPage = lazy(() => import("./modules/settings/SignaturesPage").then((m) => ({ default: m.SignaturesPage })));
 const FiltersPage = lazy(() => import("./modules/settings/FiltersPage").then((m) => ({ default: m.FiltersPage })));
+const StoragePage = lazy(() => import("./modules/settings/StoragePage").then((m) => ({ default: m.StoragePage })));
 const VacationPage = lazy(() => import("./modules/settings/VacationPage").then((m) => ({ default: m.VacationPage })));
 const ForwardingPage = lazy(() => import("./modules/settings/ForwardingPage").then((m) => ({ default: m.ForwardingPage })));
 const CalendarPage = lazy(() => import("./modules/calendar/CalendarPage").then((m) => ({ default: m.CalendarPage })));
@@ -79,6 +80,7 @@ function Authenticated() {
           <Route path="/settings/signatures" element={<SignaturesPage />} />
           <Route path="/settings/filters" element={<FiltersPage />} />
           <Route path="/settings/vacation" element={<VacationPage />} />
+          <Route path="/settings/storage" element={<StoragePage />} />
           <Route path="/settings/forwarding" element={<ForwardingPage />} />
           <Route path="/settings" element={<SettingsPage />} />
           <Route path="/contacts" element={<ContactsPage />} />

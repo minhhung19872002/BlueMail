@@ -45,7 +45,8 @@
     "mail": "Thư",
     "calendar": "Lịch",
     "tasks": "Việc cần làm",
-    "mailbox": "Hộp thư"
+    "mailbox": "Hộp thư",
+    "storage": "Dung lượng"
   },
   "theme": {
     "title": "Chủ đề",
@@ -61,7 +62,17 @@
   },
   "storage": {
     "tooltip": "Dung lượng hộp thư đã dùng",
-    "used": "Đã dùng {used} / {quota}"
+    "used": "Đã dùng {used} / {quota}",
+    "title": "Dung lượng",
+    "usedOf": "Đã dùng {used} trên {quota}",
+    "folders": "Dung lượng theo thư mục",
+    "folder": "Thư mục",
+    "messages": "Số thư",
+    "size": "Kích thước",
+    "largest": "Thư lớn nhất",
+    "findLarge": "Tìm thư lớn hơn 5 MB",
+    "subject": "Tiêu đề",
+    "from": "Người gửi"
   },
   "mail": {
     "emptyLabel": "Không có hội thoại nào trong {label}",

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState, type DragEvent, type ReactNode } from "re
 import { Outlet, useLocation, useNavigate } from "react-router-dom";
 import { Alert, App, Avatar, Button, Dropdown, FloatButton, Grid, Input, Layout, Menu, Modal, Progress, Tooltip, type MenuProps } from "antd";
 import {
-  BulbOutlined, CalendarOutlined, CarryOutOutlined, CheckSquareOutlined, CoffeeOutlined, ContactsOutlined, SettingOutlined, DeleteOutlined, EditOutlined, FilterOutlined, ForwardOutlined, LayoutOutlined, LogoutOutlined,
+  BulbOutlined, CalendarOutlined, CarryOutOutlined, CheckSquareOutlined, CoffeeOutlined, DatabaseOutlined, ContactsOutlined, SettingOutlined, DeleteOutlined, EditOutlined, FilterOutlined, ForwardOutlined, LayoutOutlined, LogoutOutlined,
   MenuOutlined, PlusOutlined, InboxOutlined, ClockCircleOutlined, ExclamationCircleOutlined, SendOutlined, FileTextOutlined, FieldTimeOutlined,
   FolderOutlined, FileSearchOutlined, StopOutlined, SafetyOutlined, SignatureFilled, TeamOutlined, UndoOutlined, UserOutlined, StarOutlined, StarFilled, MailOutlined,
 } from "@ant-design/icons";
@@ -297,6 +297,7 @@ export function AppShell() {
       { key: "/settings/filters", icon: <FilterOutlined />, label: t("nav.filters") },
       { key: "/settings/vacation", icon: <CoffeeOutlined />, label: t("nav.vacation") },
       { key: "/settings/forwarding", icon: <ForwardOutlined />, label: t("nav.forwarding") },
+      { key: "/settings/storage", icon: <DatabaseOutlined />, label: t("nav.storage") },
       {
         key: "undo", icon: <UndoOutlined />, label: t("compose.undoSetting"),
         children: [5, 10, 20, 30].map((n) => ({ key: `undo:${n}`, label: t("compose.undoSeconds", { n }) })),

@@ -76,6 +76,7 @@ Ký hiệu: ✅ có · ⚠️ có một phần · ❌ chưa có · — không á
 | Automatic Replies: thư riêng cho người ngoài tổ chức, Block my calendar | ✅ | Trả lời tự động có thể dùng một thư khác cho người gửi ngoài tổ chức; "Chặn lịch của tôi trong thời gian này" tạo một mục Vắng mặt (Show As: Out of Office) trên lịch theo đúng khoảng ngày, tắt trả lời tự động thì gỡ. "Từ chối lời mời họp mới trong thời gian này": lời mời mới (chưa trả lời) bắt đầu trong khoảng vắng mặt được trả lời Từ chối ngay, cả lời mời từ ngoài (qua MX) lẫn trong tổ chức |
 | AutoArchive | ✅ | Cài đặt › "Tự lưu trữ thư đã đọc trong Hộp thư đến" sau 7/30/90/180/365 ngày: thư đã đọc, không gắn sao, không ghim, cũ hơn mốc đó rời Hộp thư đến (vẫn trong Tất cả thư); job chạy mỗi giờ qua đường thay đổi bình thường (IMAP thấy ngay) |
 | Message arrival: Play a sound | ✅ | Cài đặt "Phát âm báo khi có thư mới" (tiếng chuông ngắn bằng Web Audio, khi web đang mở) |
+| Settings › Storage (dung lượng theo thư mục, thư lớn nhất) | ✅ | Cài đặt › Dung lượng: % đã dùng, dung lượng và số thư của từng thư mục, 20 thư lớn nhất (bấm để mở), nút tìm thư lớn hơn 5 MB |
 
 ## Lịch
 
