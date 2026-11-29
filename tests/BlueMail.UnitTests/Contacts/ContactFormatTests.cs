@@ -176,4 +176,34 @@ public class UnsubscribeAndSettingsTests
         s.CalendarGroups.Should().ContainSingle();
         s.CalendarGroups[0].Should().BeEquivalentTo(new CalendarGroup("g1", "Team", [a]));
     }
+
+    [Fact]
+    public void Search_folders_keep_only_queries_that_parse()
+    {
+        var s = MailSettings.Normalize(new MailSettings
+        {
+            SearchFolders =
+            [
+                new SearchFolder("f1", "  Unread  ", " is:unread "),
+                new SearchFolder("f2", "Broken", "is:nothing"),
+                new SearchFolder("f3", "Empty", "  "),
+                new SearchFolder("f1", "Duplicate", "is:starred"),
+                new SearchFolder("", "Big mail with a very long name that goes past forty characters", "larger:5M has:attachment"),
+            ],
+        });
+        s.SearchFolders.Should().HaveCount(2);
+        s.SearchFolders[0].Should().BeEquivalentTo(new SearchFolder("f1", "Unread", "is:unread"));
+        s.SearchFolders[1].Name.Should().HaveLength(40);
+        s.SearchFolders[1].Id.Should().NotBeEmpty();
+    }
+
+    [Theory]
+    [InlineData("{is:unread is:starred}")]
+    [InlineData("{from:an@a.test to:an@a.test}")]
+    [InlineData("{\"hợp đồng\" \"báo giá\"}")]
+    [InlineData("has:userlabels")]
+    [InlineData("older_than:1y")]
+    [InlineData("larger:1M")]
+    public void The_web_search_folder_presets_are_valid_queries(string query) =>
+        MailSettings.Normalize(new MailSettings { SearchFolders = [new SearchFolder("f", "F", query)] }).SearchFolders.Should().ContainSingle();
 }

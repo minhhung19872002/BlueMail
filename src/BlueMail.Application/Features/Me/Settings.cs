@@ -64,6 +64,11 @@ public sealed record MailSettings
     public const int MaxCalendarGroups = 20;
     public const int MaxCalendarGroupMembers = 30;
 
+    /// <summary>Outlook "Search Folders": named saved searches shown in the folder pane (the query language of the search box).</summary>
+    public IReadOnlyList<SearchFolder> SearchFolders { get; init; } = [];
+
+    public const int MaxSearchFolders = 20;
+
     /// <summary>What a Quick Step may do: reversible actions only (no delete forever, no spam/phishing reports).</summary>
     public static readonly IReadOnlySet<string> QuickStepActions = new HashSet<string>(StringComparer.Ordinal)
     {
@@ -85,6 +90,24 @@ public sealed record MailSettings
     }
 
     public static readonly string[] Categories = ["PRIMARY", "PROMOTIONS", "SOCIAL", "UPDATES", "FORUMS"];
+
+    /// <summary>Syntax only (UTC): dates are read in the user's zone when the folder is opened.</summary>
+    private static bool ParsesAsSearch(string? query)
+    {
+        if (string.IsNullOrWhiteSpace(query) || query.Length > MailStore.Search.SearchParser.MaxLength)
+        {
+            return false;
+        }
+
+        try
+        {
+            return MailStore.Search.SearchParser.Parse(query, MailStore.Search.SearchContext.Utc()) is not null;
+        }
+        catch (MailStore.Search.SearchSyntaxException)
+        {
+            return false;
+        }
+    }
 
     public static MailSettings Normalize(MailSettings s)
     {
@@ -119,6 +142,11 @@ public sealed record MailSettings
                     g.Name.Trim().Length > 40 ? g.Name.Trim()[..40] : g.Name.Trim(),
                     (g.Members ?? []).Where(m => m != Guid.Empty).Distinct().Take(MaxCalendarGroupMembers).ToList()))
                 .Where(g => g.Members.Count > 0).DistinctBy(g => g.Id).Take(MaxCalendarGroups).ToList(),
+            // A query that does not parse is dropped: the folder could never be opened.
+            SearchFolders = (s.SearchFolders ?? []).Where(f => f is not null && !string.IsNullOrWhiteSpace(f.Name) && ParsesAsSearch(f.Query))
+                .Select(f => new SearchFolder(f.Id is { Length: > 0 and <= 40 } id ? id : Guid.NewGuid().ToString("N"),
+                    f.Name.Trim().Length > 40 ? f.Name.Trim()[..40] : f.Name.Trim(), f.Query.Trim()))
+                .DistinctBy(f => f.Id).Take(MaxSearchFolders).ToList(),
         };
     }
 }
@@ -188,4 +216,6 @@ public sealed record QuickStepAction(string Action, Guid? LabelId);
 public sealed record QuickStep(string Id, string Name, IReadOnlyList<QuickStepAction> Actions);
 
 public sealed record CalendarGroup(string Id, string Name, IReadOnlyList<Guid> Members);
+
+public sealed record SearchFolder(string Id, string Name, string Query);
 

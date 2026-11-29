@@ -1,9 +1,6 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { App, Button, Checkbox, Dropdown, Empty, Space, Spin, Tag, Tooltip, Typography, type MenuProps } from "antd";
-import {
-  ArrowDownOutlined, DeleteOutlined, ExclamationCircleOutlined, ExclamationOutlined, FolderOpenOutlined, InboxOutlined, LeftOutlined, MailOutlined,
-  PaperClipOutlined, ClockCircleOutlined, FlagFilled, FlagOutlined, PushpinFilled, PushpinOutlined, ReadOutlined, ReloadOutlined, RightOutlined, StarFilled, StarOutlined, StopOutlined, TagOutlined, UndoOutlined,
-} from "@ant-design/icons";
+import { ArrowDownOutlined, ClockCircleOutlined, DeleteOutlined, ExclamationCircleOutlined, ExclamationOutlined, FlagFilled, FlagOutlined, FolderAddOutlined, FolderOpenOutlined, InboxOutlined, LeftOutlined, MailOutlined, PaperClipOutlined, PushpinFilled, PushpinOutlined, ReadOutlined, ReloadOutlined, RightOutlined, StarFilled, StarOutlined, StopOutlined, TagOutlined, UndoOutlined } from "@ant-design/icons";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import type { ConversationSummary, LabelSummary } from "../../api/types";
@@ -39,10 +36,12 @@ interface Props {
   onSort?: (sort: ListSort, asc: boolean) => void;
   /** The list is a search the user typed (no pinned group then, as Outlook). */
   search?: boolean;
+  /** Outlook "Save search": keeps the search as a search folder. */
+  saveSearch?: () => void;
 }
 
 /** Conversation list (PROMPT 6.2): cursor pages, selection, bulk and hover actions, drag to a label. */
-export function ConversationList({ scope, systemKey, labels, title, openThreadId, onOpen, cards = false, onSort, search = false }: Props) {
+export function ConversationList({ scope, systemKey, labels, title, openThreadId, onOpen, cards = false, onSort, search = false, saveSearch }: Props) {
   const { t } = useTranslation();
   const { message } = App.useApp();
   const me = useMe();
@@ -281,6 +280,11 @@ export function ConversationList({ scope, systemKey, labels, title, openThreadId
         }}>
           <Button type="text" size="small">{t("mail.sort.label", { order: t(`mail.sort.${scope.sort ?? "date"}.${scope.asc ? "asc" : "desc"}`) })}</Button>
         </Dropdown>
+      )}
+      {saveSearch && selected.size === 0 && (
+        <Tooltip title={t("mail.searchFolders.save")}>
+          <Button type="text" size="small" icon={<FolderAddOutlined />} onClick={saveSearch}>{t("mail.searchFolders.saveShort")}</Button>
+        </Tooltip>
       )}
       {selected.size === 0 && (items.some((c) => c.unreadCount > 0) || (scope.labelId !== null && (labelById.get(scope.labelId)?.unread ?? 0) > 0)) && (
         // Outlook "Mark all as read": every unread conversation of this list, not only this page (a background job).

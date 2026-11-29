@@ -1,4 +1,5 @@
-import { useParams, useSearchParams } from "react-router-dom";
+import { useState } from "react";
+import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { DatePicker, Grid, Select, Spin, Tag, Typography } from "antd";
 import dayjs from "dayjs";
 import { CalendarOutlined, FilterOutlined } from "@ant-design/icons";
@@ -15,6 +16,7 @@ import { mailKeys } from "./mailApi";
 import { composeApi } from "../compose/composeApi";
 import { useCompose } from "../compose/composeStore";
 import { InboxTabs } from "./InboxTabs";
+import { NewSearchFolder, searchFolderPath } from "./SearchFolders";
 import { jumpQuery } from "./mailView";
 import { useUserFormat } from "../../session";
 import { useSettings, type Category } from "../settings/settingsApi";
@@ -25,7 +27,7 @@ import { useSettings, type Category } from "../settings/settingsApi";
  */
 export function MailboxPage() {
   const { t } = useTranslation();
-  const { label = "inbox", labelId } = useParams();
+  const { label = "inbox", labelId, folderId } = useParams();
   const [search, setSearch] = useSearchParams();
   const pane = useUi((s) => s.readingPane);
   const screens = Grid.useBreakpoint();
@@ -33,10 +35,15 @@ export function MailboxPage() {
   const threadId = search.get("t");
   const openCompose = useCompose((s) => s.open);
   const settings = useSettings();
+  const [saving, setSaving] = useState(false);
+  const navigate = useNavigate();
 
-  if (!labels.data) return <Spin className="bm-list-spin" />;
+  if (!labels.data || (folderId && !settings)) return <Spin className="bm-list-spin" />;
   const all = labels.data.labels;
-  const query = label === "search" ? search.get("q") ?? "" : "";
+  // Outlook "Search Folders": a saved search, opened like a folder.
+  const folder = folderId ? settings?.searchFolders.find((f) => f.id === folderId) : undefined;
+  if (folderId && !folder) return <Typography.Text>{t("mail.labelNotFound")}</Typography.Text>;
+  const query = folder ? folder.query : label === "search" ? search.get("q") ?? "" : "";
   const tabs = settings?.inboxCategories ?? [];
   const tab = (search.get("c") as Category | null) ?? "PRIMARY";
   // Quick filter above the list (Outlook "All / Unread"), kept in the URL like the open conversation.
@@ -58,7 +65,7 @@ export function MailboxPage() {
   if (!view && !userLabel) return <Typography.Text>{t("mail.labelNotFound")}</Typography.Text>;
   if (view && view.systemKey && !systemLabel) return <Typography.Text>{t("mail.labelNotFound")}</Typography.Text>;
 
-  const title = query ? t("search.resultsFor", { q: query }) : view ? t(view.i18nKey) : userLabel!.name;
+  const title = folder ? folder.name : query ? t("search.resultsFor", { q: query }) : view ? t(view.i18nKey) : userLabel!.name;
   // Drafts open in the editor, everything else in the reading pane.
   const open = (id: string, latestMessageId: string) => {
     if (view?.systemKey === "DRAFTS") {
@@ -81,6 +88,7 @@ export function MailboxPage() {
       onSort={(s, a) => setSearch((p) => { if (s === "date" && !a) p.delete("s"); else p.set("s", `${s}-${a ? "asc" : "desc"}`); p.delete("t"); return p; })}
       systemKey={view?.systemKey ?? null}
       search={!!query}
+      saveSearch={query && !folder ? () => setSaving(true) : undefined}
       labels={all}
       title={title}
       openThreadId={threadId}
@@ -111,10 +119,15 @@ export function MailboxPage() {
       {list}
     </>
   );
+  const saveDialog = (
+    <NewSearchFolder open={saving} initialQuery={query} onClose={() => setSaving(false)}
+      onCreated={(f) => { setSaving(false); navigate(searchFolderPath(f.id)); }} />
+  );
   const reader = threadId ? <ThreadView key={threadId} threadId={threadId} labels={all} systemKey={view?.systemKey ?? null} onClose={close} /> : null;
 
   return (
     <section aria-labelledby="mailbox-title" className={split ? `bm-split bm-split-${pane}` : undefined}>
+      {saveDialog}
       <Typography.Title level={4} id="mailbox-title" className={split || !threadId ? undefined : "bm-visually-hidden"}>{title}</Typography.Title>
       {split ? (
         <>

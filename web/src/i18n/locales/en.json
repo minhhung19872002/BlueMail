@@ -285,6 +285,45 @@
       "send": "Send receipt",
       "decline": "Don't send",
       "sent": "Read receipt sent"
+    },
+    "searchFolders": {
+      "heading": "Search Folders",
+      "new": "New search folder",
+      "choose": "Select a search folder",
+      "name": "Folder name",
+      "save": "Save this search as a search folder",
+      "saveShort": "Save search",
+      "delete": "Delete search folder {name}",
+      "deleteBody": "Only the folder goes: the messages it shows stay where they are.",
+      "query": "Search: {q}",
+      "full": "You already have 20 search folders.",
+      "queryLabel": "Search",
+      "queryPlaceholder": "For example: from:an has:attachment newer_than:7d",
+      "preset": {
+        "unread": "Unread mail",
+        "flagged": "Mail flagged for follow up",
+        "unreadOrFlagged": "Mail either unread or flagged for follow up",
+        "important": "Important mail",
+        "fromAndTo": "Mail from and to specific people",
+        "from": "Mail from specific people",
+        "toMe": "Mail sent directly to me",
+        "categorized": "Categorized mail",
+        "large": "Large mail (over 1 MB)",
+        "old": "Old mail (over a year)",
+        "attachments": "Mail with attachments",
+        "words": "Mail with specific words",
+        "custom": "Create a custom search folder"
+      },
+      "group": {
+        "reading": "Reading mail",
+        "people": "Mail from people",
+        "organizing": "Organizing mail",
+        "custom": "Custom"
+      },
+      "peopleLabel": "People",
+      "peoplePlaceholder": "Addresses or names, separated by commas",
+      "wordsLabel": "Words",
+      "wordsPlaceholder": "Words or phrases, separated by commas"
     }
   },
   "sessions": {

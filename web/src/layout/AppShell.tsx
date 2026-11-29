@@ -4,7 +4,7 @@ import { Alert, App, Avatar, Button, Dropdown, FloatButton, Grid, Input, Layout,
 import {
   BulbOutlined, CalendarOutlined, CarryOutOutlined, CheckSquareOutlined, CoffeeOutlined, ContactsOutlined, SettingOutlined, DeleteOutlined, EditOutlined, FilterOutlined, ForwardOutlined, LayoutOutlined, LogoutOutlined,
   MenuOutlined, PlusOutlined, InboxOutlined, ClockCircleOutlined, ExclamationCircleOutlined, SendOutlined, FileTextOutlined, FieldTimeOutlined,
-  FolderOutlined, StopOutlined, SafetyOutlined, SignatureFilled, TeamOutlined, UndoOutlined, UserOutlined, StarOutlined, StarFilled, MailOutlined,
+  FolderOutlined, FileSearchOutlined, StopOutlined, SafetyOutlined, SignatureFilled, TeamOutlined, UndoOutlined, UserOutlined, StarOutlined, StarFilled, MailOutlined,
 } from "@ant-design/icons";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
@@ -17,6 +17,7 @@ import { act, createLabel, deleteLabel, mailKeys } from "../modules/mail/mailApi
 import { dragType } from "../modules/mail/ConversationList";
 import { useMailboxLive } from "../modules/mail/realtime";
 import { SearchBox } from "../modules/mail/SearchBox";
+import { NewSearchFolder, searchFolderPath, useSearchFolderCounts } from "../modules/mail/SearchFolders";
 import { ShortcutHost } from "../modules/mail/ShortcutHost";
 import { rulesApi, rulesKeys, vacationActive } from "../modules/settings/rulesApi";
 import { useSaveSettings, useSettings, type MailSettings } from "../modules/settings/settingsApi";
@@ -72,6 +73,9 @@ export function AppShell() {
   const saveSettings = useSaveSettings();
   const [newLabel, setNewLabel] = useState<string | null>(null);
   const [newColor, setNewColor] = useState<string | null>(null);
+  const [newFolder, setNewFolder] = useState(false);
+  const searchFolders = useMemo(() => settings?.searchFolders ?? [], [settings?.searchFolders]);
+  const folderCounts = useSearchFolderCounts(searchFolders);
   useMailboxLive();
 
   const inboxUnread = labels.data ? countFor(systemViews[0]!, labels.data.labels) : 0;
@@ -114,6 +118,18 @@ export function AppShell() {
         },
       });
 
+    const confirmDeleteFolder = (id: string, name: string) =>
+      modal.confirm({
+        title: t("mail.searchFolders.delete", { name }),
+        content: t("mail.searchFolders.deleteBody"),
+        okButtonProps: { danger: true },
+        onOk: async () => {
+          const path = searchFolderPath(id);
+          await saveSettings({ searchFolders: searchFolders.filter((f) => f.id !== id), favorites: (settings?.favorites ?? []).filter((x) => x !== path) });
+          if (location.pathname === path) navigate("/mail/inbox");
+        },
+      });
+
     // Favorites (Outlook on the web): pinned lists at the top of the folder pane; a star on every list toggles it.
     const favorites = settings?.favorites ?? [];
     const toggleFavorite = (key: string) => {
@@ -130,6 +146,22 @@ export function AppShell() {
     for (const key of favorites) {
       const v = systemViews.find((x) => `/mail/${x.route}` === key);
       const l = key.startsWith("/mail/label/") ? labels.data?.labels.find((x) => `/mail/label/${x.id}` === key) : undefined;
+      const sf = key.startsWith("/mail/folder/") ? searchFolders.find((x) => searchFolderPath(x.id) === key) : undefined;
+      if (sf) {
+        const n = folderCounts[sf.id] ?? 0;
+        favItems.push({
+          key: "fav:" + key,
+          icon: <FileSearchOutlined />,
+          label: (
+            <span className="bm-nav-item">
+              <span className="bm-nav-label">{sf.name}</span>
+              {n > 0 && <span className="bm-nav-count">{n}</span>}
+              {favButton(key, sf.name)}
+            </span>
+          ),
+        });
+        continue;
+      }
       if (!v && !l) continue;
       const name = v ? t(v.i18nKey) : l!.name;
       const n = v ? (labels.data ? countFor(v, labels.data.labels) : 0) : l!.unread;
@@ -188,6 +220,35 @@ export function AppShell() {
         </span>
       ),
     })));
+    // Outlook "Search Folders": saved searches with their unread count.
+    items.push({ type: "divider" });
+    items.push({
+      key: "folders-head",
+      className: "bm-nav-heading",
+      label: (
+        <span className="bm-nav-item">
+          <span>{t("mail.searchFolders.heading")}</span>
+          <Button size="small" type="text" className="bm-nav-add" icon={<PlusOutlined />} aria-label={t("mail.searchFolders.new")}
+            onClick={(e) => { e.stopPropagation(); setNewFolder(true); }} />
+        </span>
+      ),
+    });
+    items.push(...searchFolders.map((f) => {
+      const n = folderCounts[f.id] ?? 0;
+      return {
+        key: searchFolderPath(f.id),
+        icon: <FileSearchOutlined />,
+        label: (
+          <span className="bm-nav-item" title={f.query}>
+            <span className="bm-nav-label">{f.name}</span>
+            {n > 0 && <span className="bm-nav-count" aria-label={t("labels.unreadCount", { count: n })}>{n}</span>}
+            {favButton(searchFolderPath(f.id), f.name)}
+            <Button size="small" type="text" className="bm-nav-del" icon={<DeleteOutlined />} aria-label={t("mail.searchFolders.delete", { name: f.name })}
+              onClick={(e) => { e.stopPropagation(); confirmDeleteFolder(f.id, f.name); }} />
+          </span>
+        ),
+      };
+    }));
     if (narrow) {
       // Phones have no app rail: the other apps are reached from the menu.
       items.unshift(
@@ -210,7 +271,7 @@ export function AppShell() {
     }
     return items;
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [labels.data, canAdmin, adminSections, t, qc, message, modal, location.pathname, navigate, settings?.favorites, narrow]);
+  }, [labels.data, canAdmin, adminSections, t, qc, message, modal, location.pathname, navigate, settings?.favorites, narrow, searchFolders, folderCounts]);
 
   const saveLabel = async () => {
     const name = newLabel?.trim();
@@ -355,6 +416,8 @@ export function AppShell() {
             </div>
           )}
         </Sider>}
+        <NewSearchFolder open={newFolder} onClose={() => setNewFolder(false)}
+          onCreated={(f) => { setNewFolder(false); navigate(searchFolderPath(f.id)); }} />
         <Modal open={newLabel !== null} title={t("mail.newLabel")} okText={t("mail.create")} onOk={() => void saveLabel()}
           onCancel={() => setNewLabel(null)} okButtonProps={{ disabled: !newLabel?.trim() }}>
           <Input autoFocus maxLength={225} value={newLabel ?? ""} onChange={(e) => setNewLabel(e.target.value)} onPressEnter={() => void saveLabel()}

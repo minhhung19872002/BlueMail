@@ -285,6 +285,45 @@
       "send": "Gửi xác nhận",
       "decline": "Không gửi",
       "sent": "Đã gửi xác nhận đã đọc"
+    },
+    "searchFolders": {
+      "heading": "Thư mục tìm kiếm",
+      "new": "Thư mục tìm kiếm mới",
+      "choose": "Chọn thư mục tìm kiếm",
+      "name": "Tên thư mục",
+      "save": "Lưu tìm kiếm này thành thư mục tìm kiếm",
+      "saveShort": "Lưu tìm kiếm",
+      "delete": "Xoá thư mục tìm kiếm {name}",
+      "deleteBody": "Chỉ xoá thư mục: các thư nó hiện vẫn ở nguyên chỗ cũ.",
+      "query": "Tìm: {q}",
+      "full": "Bạn đã có 20 thư mục tìm kiếm.",
+      "queryLabel": "Tìm kiếm",
+      "queryPlaceholder": "Ví dụ: from:an has:attachment newer_than:7d",
+      "preset": {
+        "unread": "Thư chưa đọc",
+        "flagged": "Thư gắn cờ theo dõi",
+        "unreadOrFlagged": "Thư chưa đọc hoặc gắn cờ theo dõi",
+        "important": "Thư quan trọng",
+        "fromAndTo": "Thư từ và tới những người cụ thể",
+        "from": "Thư từ những người cụ thể",
+        "toMe": "Thư gửi trực tiếp cho tôi",
+        "categorized": "Thư đã phân loại",
+        "large": "Thư lớn (trên 1 MB)",
+        "old": "Thư cũ (hơn một năm)",
+        "attachments": "Thư có tệp đính kèm",
+        "words": "Thư có những từ cụ thể",
+        "custom": "Tạo thư mục tìm kiếm tuỳ chỉnh"
+      },
+      "group": {
+        "reading": "Đọc thư",
+        "people": "Thư theo người",
+        "organizing": "Sắp xếp thư",
+        "custom": "Tuỳ chỉnh"
+      },
+      "peopleLabel": "Người",
+      "peoplePlaceholder": "Địa chỉ hoặc tên, cách nhau bằng dấu phẩy",
+      "wordsLabel": "Từ",
+      "wordsPlaceholder": "Từ hoặc cụm từ, cách nhau bằng dấu phẩy"
     }
   },
   "sessions": {

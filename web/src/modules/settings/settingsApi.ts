@@ -37,6 +37,14 @@ export interface MailSettings {
   quickSteps: QuickStep[];
   /** Outlook "Calendar groups": named sets of shared calendars (user ids). */
   calendarGroups: CalendarGroup[];
+  /** Outlook "Search Folders": saved searches in the folder pane. */
+  searchFolders: SearchFolder[];
+}
+
+export interface SearchFolder {
+  id: string;
+  name: string;
+  query: string;
 }
 
 export interface CalendarGroup {

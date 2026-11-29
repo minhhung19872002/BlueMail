@@ -49,6 +49,8 @@ Ký hiệu: ✅ có · ⚠️ có một phần · ❌ chưa có · — không á
 | Menu chuột phải trên thư trong danh sách | ✅ | Trả lời / Trả lời tất cả / Chuyển tiếp, Xoá, Lưu trữ, Di chuyển ›, Sao chép tới › (gắn nhãn), Đã đọc/Chưa đọc, Ghim, Phân loại ›, Gắn cờ, Tạm ẩn ›, Đặt thao tác nhanh, Báo cáo, Tìm liên quan › (thư từ người gửi, thư trong hội thoại), Xem › Mở trong cửa sổ mới; tác động lên các thư đã tick nếu thư được bấm nằm trong đó |
 | Customize actions (nút khi rê chuột trên danh sách) | ✅ | Cài đặt → Thao tác nhanh: chọn tối đa 4 trong Lưu trữ, Xoá, Ghim, Đã đọc/Chưa đọc, Gắn cờ, Tạm ẩn, Báo cáo thư rác; mục "Tuỳ chỉnh thao tác" trong menu "…" của thư |
 | File: Account info, Save as, Print, Open and export, Settings, About, Exit | ✅ | Tab Tệp của ribbon: Tài khoản, Bảo mật, In, Nhập và xuất, Trả lời tự động, Bộ lọc, Chữ ký, Chuyển tiếp, Tuỳ chọn, Giới thiệu, Đăng xuất |
+| Search Folders (thư mục tìm kiếm: chưa đọc, gắn cờ, từ người cụ thể, thư lớn, thư cũ, có tệp, có từ…, tuỳ chỉnh) | ✅ | "+" ở mục Thư mục tìm kiếm trong cột thư mục (các mẫu theo nhóm như hộp thoại New Search Folder) hoặc "Lưu tìm kiếm" trên trang kết quả; số thư chưa đọc, ghim vào Yêu thích; lưu trong cài đặt người dùng (tối đa 20), truy vấn hỏng bị từ chối |
+| Cửa sổ vừa khít màn hình (cột thư mục, danh sách, ngăn đọc cuộn riêng) | ✅ | Trên máy tính trang không cuộn, như Outlook |
 | Save as MSG | — | Định dạng riêng của Microsoft (CFB); BlueMail lưu .eml chuẩn RFC 5322 |
 | Translate | — | Cần gửi nội dung thư tới dịch vụ dịch bên ngoài; không làm để thư không rời máy chủ |
 | Read Aloud, Zoom | — | Dùng tính năng của trình duyệt |

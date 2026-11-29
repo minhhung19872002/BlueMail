@@ -86,6 +86,11 @@ Thư rác không bao giờ gửi xác nhận. Đã trả lời (ở web hay ở 
 Tìm kiếm không phân biệt dấu ("hoa don" tìm thấy "hoá đơn"). Nút phễu cạnh ô tìm mở biểu mẫu tìm nâng cao, và tạo
 **bộ lọc** từ điều kiện đang tìm.
 
+**Thư mục tìm kiếm** (như Search Folders của Outlook): bấm "+" ở mục *Thư mục tìm kiếm* trong cột thư mục, chọn một mẫu
+(thư chưa đọc, gắn cờ, từ/tới những người cụ thể, thư lớn, thư cũ, có tệp, có những từ cụ thể…) hoặc viết truy vấn
+tuỳ chỉnh; trên trang kết quả tìm kiếm, nút **Lưu tìm kiếm** lưu luôn điều kiện đang tìm. Thư mục hiện số thư chưa đọc,
+gắn sao để đưa vào Yêu thích; xoá thư mục không xoá thư. Mỗi người có tối đa 20 thư mục tìm kiếm.
+
 ## 6. Bộ lọc, chặn, trả lời tự động, chuyển tiếp
 
 - Cài đặt → Bộ lọc: điều kiện như tìm kiếm; hành động gắn nhãn, lưu trữ, đánh dấu đã đọc, gắn sao, chuyển tiếp, xoá,
