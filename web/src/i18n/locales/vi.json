@@ -82,6 +82,9 @@
       "label": "Đi tới ngày",
       "active": "Từ {date} trở về trước"
     },
+    "printMessage": "In thư này",
+    "openNewWindow": "Mở trong cửa sổ mới",
+    "customizeActions": "Tuỳ chỉnh thao tác",
     "markAllRead": "Đánh dấu tất cả là đã đọc",
     "pin": "Ghim",
     "unpin": "Bỏ ghim",
@@ -803,6 +806,17 @@
     "externalImages": "Hình ảnh từ Internet",
     "imagesAsk": "Hỏi trước khi hiển thị",
     "imagesAlways": "Luôn hiển thị (trừ Thư rác)",
+    "hoverActions": "Thao tác nhanh trên danh sách thư",
+    "hoverActionsHint": "Hiện khi rê chuột lên một hội thoại (tối đa 4), như \"Tuỳ chỉnh thao tác\" của Outlook.",
+    "hover": {
+      "archive": "Lưu trữ",
+      "trash": "Xoá",
+      "pin": "Ghim",
+      "read": "Đánh dấu đã đọc/chưa đọc",
+      "flag": "Gắn cờ",
+      "snooze": "Tạm ẩn",
+      "spam": "Báo cáo thư rác"
+    },
     "conversationView": "Gộp thư thành hội thoại",
     "previewText": "Hiện đoạn xem trước trong danh sách thư",
     "previewAttachments": "Hiện tệp đính kèm trong danh sách thư",
@@ -1715,6 +1729,9 @@
       "help": "Trợ giúp"
     },
     "options": "Tuỳ chọn",
+    "about": "Giới thiệu",
+    "aboutTitle": "Giới thiệu BlueMail",
+    "aboutBody": "BlueMail web {version}. Thư, lịch, danh bạ và việc cần làm trên máy chủ của bạn.",
     "newMail": "Thư mới",
     "delete": "Xoá",
     "report": "Báo cáo",

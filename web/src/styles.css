@@ -424,3 +424,6 @@ kbd { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; bor
   .bm-brand { display: none; }
   .bm-header-search > * { inline-size: 100%; }
 }
+@media print {
+  .bm-print-one .bm-msg:not(.bm-print-target) { display: none !important; }
+}

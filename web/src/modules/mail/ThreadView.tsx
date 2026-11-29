@@ -299,6 +299,7 @@ function MessageItem({ m, open, toggle, inSpam, fromHere, onlyOne, onChanged }: 
   const { message, modal } = App.useApp();
   const [showImages, setShowImages] = useState(false);
   const [original, setOriginal] = useState(false);
+  const cardRef = useRef<HTMLDivElement>(null);
   const msg = m.message;
   const body = useQuery({ queryKey: mailKeys.body(msg.id, showImages), queryFn: () => getBody(msg.id, showImages), enabled: open });
   const qc = useQueryClient();
@@ -336,6 +337,9 @@ function MessageItem({ m, open, toggle, inSpam, fromHere, onlyOne, onChanged }: 
       { key: "unreadFromHere", label: t("mail.markUnreadFromHere") },
       { key: "toTask", label: t("tasks.addFromMail") },
       { type: "divider" },
+      { key: "print", label: t("mail.printMessage") },
+      { key: "newWindow", label: t("mail.openNewWindow") },
+      { key: "customize", label: t("mail.customizeActions") },
       { key: "original", label: t("mail.showOriginal") },
       { key: "eml", label: <a href={m.rawUrl} download>{t("mail.downloadEml")}</a> },
       ...(sender && sender.toLowerCase() !== me.email.toLowerCase() ? [{ key: "block", danger: true, label: t("mail.blockSender", { address: sender }) }] : []),
@@ -355,6 +359,22 @@ function MessageItem({ m, open, toggle, inSpam, fromHere, onlyOne, onChanged }: 
           () => message.error(t("errors.actionFailed")));
       }
       if (key === "original") setOriginal(true);
+      if (key === "print") {
+        // Outlook prints the one message: the others of the conversation are hidden while printing.
+        const card = cardRef.current;
+        document.body.classList.add("bm-print-one");
+        card?.classList.add("bm-print-target");
+        const done = () => { document.body.classList.remove("bm-print-one"); card?.classList.remove("bm-print-target"); window.removeEventListener("afterprint", done); };
+        window.addEventListener("afterprint", done);
+        window.print();
+      }
+      if (key === "customize") window.location.assign("/settings#hover-actions");
+      if (key === "newWindow") {
+        // Outlook "Open in new window": the conversation alone, in its own window.
+        const url = new URL(window.location.href);
+        url.searchParams.set("t", msg.threadId);
+        window.open(url.toString(), "_blank", "popup,width=1000,height=800");
+      }
       if (key === "block" && sender) {
         modal.confirm({
           title: t("mail.blockSender", { address: sender }),
@@ -367,7 +387,7 @@ function MessageItem({ m, open, toggle, inSpam, fromHere, onlyOne, onChanged }: 
   };
 
   return (
-    <Card className="bm-msg" size="small" variant="borderless">
+    <Card ref={cardRef} className="bm-msg" size="small" variant="borderless">
       <div className="bm-msg-head">
         {msg.from && <span className="bm-avatar bm-msg-avatar" aria-hidden style={{ background: avatarColor(msg.from.address) }}>{initials(msg.from.name, msg.from.address)}</span>}
         <button type="button" className="bm-msg-from" onClick={toggle} aria-expanded>

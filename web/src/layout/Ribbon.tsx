@@ -1,12 +1,14 @@
 import { useState, type ReactNode } from "react";
+import { signOut } from "../auth/auth";
+import { version } from "../../package.json";
 import { useLocation, useNavigate } from "react-router-dom";
-import { App, Button, Dropdown, Tooltip, type MenuProps } from "antd";
+import { App, Button, Dropdown, Modal, Tooltip, Typography, type MenuProps } from "antd";
 import {
   BgColorsOutlined, ClockCircleOutlined, DeleteOutlined, DownOutlined, EditOutlined, FlagFilled, FlagOutlined, FolderOpenOutlined,
   InboxOutlined, LayoutOutlined, MenuOutlined, MailOutlined, MenuFoldOutlined, PrinterOutlined, PushpinFilled, PushpinOutlined, QuestionCircleOutlined,
   ReadOutlined, RollbackOutlined, SettingOutlined, ShareAltOutlined, StopOutlined, TagOutlined, UnorderedListOutlined, UpOutlined,
   CarryOutOutlined, ColumnHeightOutlined, EyeOutlined, UsergroupAddOutlined, UserOutlined, SafetyOutlined, ImportOutlined, CoffeeOutlined,
-  FilterOutlined, SignatureOutlined, ForwardOutlined,
+  FilterOutlined, SignatureOutlined, ForwardOutlined, InfoCircleOutlined, LogoutOutlined,
 } from "@ant-design/icons";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
@@ -267,8 +269,16 @@ export function Ribbon({ onToggleFolders, onToggleMyDay, myDay }: { onToggleFold
         <Cmd icon={<SignatureOutlined />} label={t("nav.signatures")} onClick={() => navigate("/settings/signatures")} />
         <Cmd icon={<ForwardOutlined />} label={t("nav.forwarding")} onClick={() => navigate("/settings/forwarding")} />
       </Group>
+      <Group name={t("ribbon.group.print")}>
+        <Cmd icon={<PrinterOutlined />} label={t("mail.print")} disabled={!threadOpen} onClick={() => window.print()} />
+      </Group>
       <Group name={t("ribbon.group.options")}>
         <Cmd icon={<SettingOutlined />} label={t("ribbon.options")} onClick={() => navigate("/settings")} />
+        <Cmd icon={<InfoCircleOutlined />} label={t("ribbon.about")} onClick={() => Modal.info({
+          title: t("ribbon.aboutTitle"),
+          content: <Typography.Paragraph>{t("ribbon.aboutBody", { version })}</Typography.Paragraph>,
+        })} />
+        <Cmd icon={<LogoutOutlined />} label={t("nav.signOut")} onClick={() => void signOut()} />
       </Group>
     </>
   );

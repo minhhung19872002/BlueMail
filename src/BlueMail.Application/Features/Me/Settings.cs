@@ -45,6 +45,16 @@ public sealed record MailSettings
     /// <summary>Outlook "Quick Steps": named sequences of mail actions run with one click.</summary>
     public IReadOnlyList<QuickStep> QuickSteps { get; init; } = [];
 
+    /// <summary>Outlook "Customize actions": the buttons shown when hovering a conversation in the list, in order.</summary>
+    public IReadOnlyList<string> HoverActions { get; init; } = ["archive", "trash", "pin", "read"];
+
+    public static readonly IReadOnlySet<string> HoverActionNames = new HashSet<string>(StringComparer.Ordinal)
+    {
+        "archive", "trash", "pin", "read", "flag", "snooze", "spam",
+    };
+
+    public const int MaxHoverActions = 4;
+
     public const int MaxQuickSteps = 20;
     public const int MaxQuickStepActions = 5;
 
@@ -92,6 +102,7 @@ public sealed record MailSettings
             Theme = s.Theme is "SYSTEM" or "LIGHT" or "DARK" ? s.Theme : d.Theme,
             AutoAdvance = s.AutoAdvance is "LIST" or "NEWER" or "OLDER" ? s.AutoAdvance : d.AutoAdvance,
             ReadReceipts = s.ReadReceipts is "ASK" or "ALWAYS" or "NEVER" ? s.ReadReceipts : d.ReadReceipts,
+            HoverActions = (s.HoverActions ?? d.HoverActions).Where(HoverActionNames.Contains).Distinct(StringComparer.Ordinal).Take(MaxHoverActions).ToList(),
             Favorites = (s.Favorites ?? d.Favorites).Where(f => f is { Length: > 6 and <= 64 } && f.StartsWith("/mail/", StringComparison.Ordinal))
                 .Distinct(StringComparer.Ordinal).Take(MaxFavorites).ToList(),
             QuickSteps = (s.QuickSteps ?? []).Where(q => q is not null && !string.IsNullOrWhiteSpace(q.Name))

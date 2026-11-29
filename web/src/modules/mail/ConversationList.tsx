@@ -2,7 +2,7 @@ import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { App, Button, Checkbox, Dropdown, Empty, Space, Spin, Tag, Tooltip, Typography, type MenuProps } from "antd";
 import {
   ArrowDownOutlined, DeleteOutlined, ExclamationCircleOutlined, ExclamationOutlined, FolderOpenOutlined, InboxOutlined, LeftOutlined, MailOutlined,
-  PaperClipOutlined, PushpinFilled, PushpinOutlined, ReadOutlined, ReloadOutlined, RightOutlined, StarFilled, StarOutlined, StopOutlined, TagOutlined, UndoOutlined,
+  PaperClipOutlined, ClockCircleOutlined, FlagFilled, FlagOutlined, PushpinFilled, PushpinOutlined, ReadOutlined, ReloadOutlined, RightOutlined, StarFilled, StarOutlined, StopOutlined, TagOutlined, UndoOutlined,
 } from "@ant-design/icons";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
@@ -14,7 +14,7 @@ import { act, getBulkJob, getSnoozed, listConversations, mailKeys, maxBulk, maxS
 import { SnoozeMenu } from "./SnoozeMenu";
 import { useShortcuts } from "./ShortcutHost";
 import { inverse } from "./shortcuts";
-import { useSettings } from "../settings/settingsApi";
+import { useSettings, type HoverAction } from "../settings/settingsApi";
 import { useMailTargets } from "../../store/mailTarget";
 import { avatarColor, dateGroup, initials, senderParts, type DateGroup } from "./mailView";
 import type { ListSort } from "../../api/types";
@@ -288,6 +288,8 @@ export function ConversationList({ scope, systemKey, labels, title, openThreadId
       cards={cards}
       previewText={settings?.previewText ?? true}
       previewAttachments={settings?.previewAttachments ?? true}
+      hoverActions={settings?.hoverActions ?? ["archive", "trash", "pin", "read"]}
+      onSnooze={(until) => void run("snooze", [c.threadId], undefined, until)}
     />
   );
 
@@ -374,9 +376,11 @@ interface RowProps {
   /** Outlook View > Message preview: the first words of the text, and the attachment names, under the subject. */
   previewText: boolean;
   previewAttachments: boolean;
+  hoverActions: HoverAction[];
+  onSnooze: (until: Date) => void;
 }
 
-function Row({ c, open, checked, onCheck, onOpen, onAction, labels, dragIds, myAddress, time, systemKey, focused, cards, previewText, previewAttachments }: RowProps) {
+function Row({ c, open, checked, onCheck, onOpen, onAction, labels, dragIds, myAddress, time, systemKey, focused, cards, previewText, previewAttachments, hoverActions, onSnooze }: RowProps) {
   const { t } = useTranslation();
   const ref = useRef<HTMLLIElement>(null);
   // The keyboard cursor (j/k) is visible and keeps the row on screen.
@@ -448,19 +452,24 @@ function Row({ c, open, checked, onCheck, onOpen, onAction, labels, dragIds, myA
         {c.pinned && <PushpinFilled className="bm-pin-mark" aria-label={t("mail.pinned")} />}<PriorityMark priority={c.priority} />{c.hasAttachments && <PaperClipOutlined aria-label={t("mail.hasAttachments")} />} {time}
       </span>}
       <span className="bm-conv-hover" role="group" aria-label={t("mail.quickActions")}>
-        {systemKey === "INBOX" && (
-          <Tooltip title={t("mail.archive")}><Button size="small" type="text" icon={<InboxOutlined />} aria-label={t("mail.archive")} onClick={() => onAction("archive")} /></Tooltip>
-        )}
-        {systemKey !== "TRASH" && (
-          <Tooltip title={t("mail.delete")}><Button size="small" type="text" icon={<DeleteOutlined />} aria-label={t("mail.delete")} onClick={() => onAction("trash")} /></Tooltip>
-        )}
-        <Tooltip title={c.pinned ? t("mail.unpin") : t("mail.pin")}>
-          <Button size="small" type="text" icon={c.pinned ? <PushpinFilled /> : <PushpinOutlined />} aria-label={c.pinned ? t("mail.unpin") : t("mail.pin")}
-            onClick={() => onAction(c.pinned ? "unpin" : "pin")} />
-        </Tooltip>
-        <Tooltip title={unread ? t("mail.markRead") : t("mail.markUnread")}>
-          <Button size="small" type="text" icon={<MailOutlined />} aria-label={unread ? t("mail.markRead") : t("mail.markUnread")} onClick={() => onAction(unread ? "markRead" : "markUnread")} />
-        </Tooltip>
+        {hoverActions.map((a) => {
+          // Outlook "Customize actions": the buttons the user picked, in their order; ones that make no sense in this list are skipped.
+          const b = (label: string, icon: React.ReactNode, action: MailAction) => (
+            <Tooltip key={a} title={label}><Button size="small" type="text" icon={icon} aria-label={label} onClick={() => onAction(action)} /></Tooltip>
+          );
+          switch (a) {
+            case "archive": return systemKey === "INBOX" ? b(t("mail.archive"), <InboxOutlined />, "archive") : null;
+            case "trash": return systemKey !== "TRASH" ? b(t("mail.delete"), <DeleteOutlined />, "trash") : null;
+            case "pin": return b(c.pinned ? t("mail.unpin") : t("mail.pin"), c.pinned ? <PushpinFilled /> : <PushpinOutlined />, c.pinned ? "unpin" : "pin");
+            case "read": return b(unread ? t("mail.markRead") : t("mail.markUnread"), <MailOutlined />, unread ? "markRead" : "markUnread");
+            case "flag": return b(c.starred ? t("ribbon.unflag") : t("ribbon.flag"), c.starred ? <FlagFilled className="bm-flag-on" /> : <FlagOutlined />, c.starred ? "unstar" : "star");
+            case "spam": return systemKey !== "SPAM" ? b(t("mail.reportSpam"), <ExclamationCircleOutlined />, "spam") : null;
+            case "snooze": return systemKey !== "SNOOZED" && systemKey !== "TRASH" && systemKey !== "SPAM"
+              ? <SnoozeMenu key={a} onSnooze={onSnooze} trigger={<Tooltip title={t("snooze.title")}><Button size="small" type="text" icon={<ClockCircleOutlined />} aria-label={t("snooze.title")} /></Tooltip>} />
+              : null;
+            default: return null;
+          }
+        })}
       </span>
     </li>
   );

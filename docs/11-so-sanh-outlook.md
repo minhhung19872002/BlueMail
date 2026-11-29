@@ -45,6 +45,11 @@ Ký hiệu: ✅ có · ⚠️ có một phần · ❌ chưa có · — không á
 | Quick Steps | ✅ | Tạo/sửa trong "Quản lý Quick Steps…" (tối đa 20 bước, mỗi bước 5 thao tác có thể hoàn tác); chạy từ thanh công cụ thư |
 | Clean Up (xoá thư lặp trong hội thoại) | ✅ | Menu "…" của hội thoại → Dọn dẹp hội thoại: thư được thư sau trích nguyên văn vào Thùng rác (hoàn tác được); giữ thư có tệp, nháp, thư rất ngắn |
 | Reply with Meeting | ✅ | Menu "…" của hội thoại: mở sự kiện mới với tiêu đề hội thoại và mọi người trong hội thoại làm khách mời |
+| Menu "…" của thư: Print (một thư), Open in new window, View message source, Save as EML | ✅ | "In thư này" chỉ in thư đó trong hội thoại; mở hội thoại trong cửa sổ riêng; xem nguồn; tải .eml |
+| Customize actions (nút khi rê chuột trên danh sách) | ✅ | Cài đặt → Thao tác nhanh: chọn tối đa 4 trong Lưu trữ, Xoá, Ghim, Đã đọc/Chưa đọc, Gắn cờ, Tạm ẩn, Báo cáo thư rác; mục "Tuỳ chỉnh thao tác" trong menu "…" của thư |
+| File: Account info, Save as, Print, Open and export, Settings, About, Exit | ✅ | Tab Tệp của ribbon: Tài khoản, Bảo mật, In, Nhập và xuất, Trả lời tự động, Bộ lọc, Chữ ký, Chuyển tiếp, Tuỳ chọn, Giới thiệu, Đăng xuất |
+| Save as MSG | — | Định dạng riêng của Microsoft (CFB); BlueMail lưu .eml chuẩn RFC 5322 |
+| Translate | — | Cần gửi nội dung thư tới dịch vụ dịch bên ngoài; không làm để thư không rời máy chủ |
 | Read Aloud, Zoom | — | Dùng tính năng của trình duyệt |
 | Send to OneNote | — | |
 

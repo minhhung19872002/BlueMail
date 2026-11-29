@@ -82,6 +82,9 @@
       "label": "Jump to",
       "active": "{date} and earlier"
     },
+    "printMessage": "Print this message",
+    "openNewWindow": "Open in new window",
+    "customizeActions": "Customize actions",
     "markAllRead": "Mark all as read",
     "pin": "Pin",
     "unpin": "Unpin",
@@ -803,6 +806,17 @@
     "externalImages": "Images from the Internet",
     "imagesAsk": "Ask before showing",
     "imagesAlways": "Always show (never in Spam)",
+    "hoverActions": "Quick actions on the message list",
+    "hoverActionsHint": "Shown when you point at a conversation (up to 4), like Outlook's Customize actions.",
+    "hover": {
+      "archive": "Archive",
+      "trash": "Delete",
+      "pin": "Pin",
+      "read": "Mark as read/unread",
+      "flag": "Flag",
+      "snooze": "Snooze",
+      "spam": "Report spam"
+    },
     "conversationView": "Conversation view",
     "previewText": "Show preview text in the message list",
     "previewAttachments": "Show attachments in the message list",
@@ -1715,6 +1729,9 @@
       "help": "Help"
     },
     "options": "Options",
+    "about": "About",
+    "aboutTitle": "About BlueMail",
+    "aboutBody": "BlueMail web {version}. Mail, calendar, contacts and To Do on your own server.",
     "newMail": "New mail",
     "delete": "Delete",
     "report": "Report",

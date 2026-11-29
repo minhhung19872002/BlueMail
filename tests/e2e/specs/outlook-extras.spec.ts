@@ -254,3 +254,34 @@ test("ribbon: flag with a due date, and the File tab", async ({ page }) => {
   await ribbon.getByRole("button", { name: "Trả lời tự động" }).click();
   await expect(page).toHaveURL(/\/settings\/vacation/);
 });
+
+test("customize the quick actions shown on the message list", async ({ page }) => {
+  test.skip(isPhone(page), "hover actions need a pointer");
+  await signIn(page, "hoa@bluemail.test", "/settings");
+  const group = page.locator("#hover-actions");
+  const read = group.getByLabel("Đánh dấu đã đọc/chưa đọc");
+  const flag = group.getByLabel("Gắn cờ");
+  const saved = () => page.waitForResponse((r) => r.url().includes("/api/v1/me/settings") && r.request().method() === "PUT");
+  let s = saved();
+  await read.click();
+  expect((await s).ok()).toBeTruthy();
+  s = saved();
+  await flag.click();
+  expect((await s).ok()).toBeTruthy();
+
+  await page.goto("/mail/inbox");
+  const row = page.locator(".bm-conv").first();
+  await row.hover();
+  await expect(row.getByRole("button", { name: /^(Gắn cờ|Bỏ cờ)$/ })).toBeVisible();
+  await expect(row.getByRole("button", { name: /^Đánh dấu là (đã|chưa) đọc$/ })).toHaveCount(0);
+  await page.screenshot({ path: `out/hover-actions-${page.viewportSize()?.width}.png` });
+
+  // Back to the defaults.
+  await page.goto("/settings");
+  s = saved();
+  await flag.click();
+  expect((await s).ok()).toBeTruthy();
+  s = saved();
+  await read.click();
+  expect((await s).ok()).toBeTruthy();
+});

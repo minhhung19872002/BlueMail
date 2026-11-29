@@ -16,7 +16,7 @@ import { ForwardingPage } from "./ForwardingPage";
 import { SignaturesPage } from "./SignaturesPage";
 import { ImportExportSettings } from "./importExport";
 import { MailAppsSettings } from "./AppPasswords";
-import { settingsApi, useSaveSettings, useSettings, type Category, type MailSettings, type Profile } from "./settingsApi";
+import { hoverActionNames, settingsApi, useSaveSettings, useSettings, type Category, type HoverAction, type MailSettings, type Profile } from "./settingsApi";
 
 /** Settings in tabs, as Gmail (PROMPT 6.11). */
 export function SettingsPage() {
@@ -125,6 +125,12 @@ function General() {
           <Radio value="NEVER">{t("settings.receipts.NEVER")}</Radio>
         </Radio.Group>
       </Form.Item>
+      <div id="hover-actions">
+      <Form.Item label={t("settings.hoverActions")} extra={t("settings.hoverActionsHint")}>
+        <Checkbox.Group value={s.hoverActions} onChange={(v) => save({ hoverActions: (v as HoverAction[]).slice(0, 4) })}
+          options={hoverActionNames.map((a) => ({ value: a, label: t(`settings.hover.${a}`), disabled: !s.hoverActions.includes(a) && s.hoverActions.length >= 4 }))} />
+      </Form.Item>
+      </div>
       <Space direction="vertical">
         <Switch aria-label={t("settings.conversationView")} checked={s.conversationView} onChange={(conversationView) => save({ conversationView })} /> <span>{t("settings.conversationView")}</span>
         <Checkbox checked={s.previewText} onChange={(e) => save({ previewText: e.target.checked })}>{t("settings.previewText")}</Checkbox>

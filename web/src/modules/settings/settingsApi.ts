@@ -5,6 +5,9 @@ import { useUi, type Density, type ReadingPane, type ThemePreference } from "../
 
 // Account settings stored on the server (mail.user_settings, PROMPT 6.11): they follow the user to every device.
 
+export type HoverAction = "archive" | "trash" | "pin" | "read" | "flag" | "snooze" | "spam";
+export const hoverActionNames: HoverAction[] = ["archive", "trash", "pin", "read", "flag", "snooze", "spam"];
+
 export type Category = "PRIMARY" | "PROMOTIONS" | "SOCIAL" | "UPDATES" | "FORUMS";
 
 export interface MailSettings {
@@ -15,6 +18,8 @@ export interface MailSettings {
   /** Outlook "Message preview": text under the subject, attachment names in the list. */
   previewText: boolean;
   previewAttachments: boolean;
+  /** Outlook "Customize actions": buttons shown when hovering a conversation (at most 4, in order). */
+  hoverActions: HoverAction[];
   undoSendSeconds: 5 | 10 | 20 | 30;
   defaultReply: "REPLY" | "REPLY_ALL";
   externalImages: "ASK" | "ALWAYS";

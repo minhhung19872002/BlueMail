@@ -52,6 +52,15 @@ public class MessagePriorityTests
     public void Draft_importance_is_normalised(string? input, string expected) => DraftImportance.Normalize(input).Should().Be(expected);
 
     [Fact]
+    public void Hover_actions_keep_known_ones_in_order_at_most_four()
+    {
+        MailSettings.Normalize(new MailSettings { HoverActions = ["flag", "bogus", "trash", "flag", "read", "pin", "spam"] }).HoverActions
+            .Should().Equal("flag", "trash", "read", "pin");
+        MailSettings.Normalize(new MailSettings { HoverActions = null! }).HoverActions.Should().Equal("archive", "trash", "pin", "read");
+        MailSettings.Normalize(new MailSettings { HoverActions = [] }).HoverActions.Should().BeEmpty();
+    }
+
+    [Fact]
     public void Read_receipt_setting_falls_back_to_ask()
     {
         MailSettings.Normalize(new MailSettings { ReadReceipts = "ALWAYS" }).ReadReceipts.Should().Be("ALWAYS");
