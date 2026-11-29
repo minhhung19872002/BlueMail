@@ -4386,6 +4386,10 @@ namespace BlueMail.Infrastructure.Persistence.Migrations
                         .HasColumnType("boolean")
                         .HasColumnName("draft");
 
+                    b.Property<DateTimeOffset?>("ExpiresAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("expires_at");
+
                     b.Property<DateTimeOffset?>("ExpungedAt")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("expunged_at");
@@ -4481,6 +4485,10 @@ namespace BlueMail.Infrastructure.Persistence.Migrations
                     b.Property<bool>("Seen")
                         .HasColumnType("boolean")
                         .HasColumnName("seen");
+
+                    b.Property<string>("Sensitivity")
+                        .HasColumnType("text")
+                        .HasColumnName("sensitivity");
 
                     b.Property<DateTimeOffset?>("SentAt")
                         .HasColumnType("timestamp with time zone")

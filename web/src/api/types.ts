@@ -189,6 +189,10 @@ export interface MessageView {
   readReceiptSent: boolean;
   /** Outlook voting buttons the sender offers (X-BlueMail-Voting); null when none. */
   votingOptions: string[] | null;
+  /** Outlook "Sensitivity" the sender set (personal, private, confidential); null = normal. */
+  sensitivity?: "personal" | "private" | "confidential" | null;
+  /** Outlook "Expires after" (Expires header); null when none. */
+  expiresAt?: string | null;
 }
 
 export interface ThreadMessage {

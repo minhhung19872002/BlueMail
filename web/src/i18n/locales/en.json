@@ -348,7 +348,14 @@
     "resend": "Resend this message",
     "safeSender": "Never block {address}",
     "safeAdded": "{address} is now a safe sender.",
-    "safeDomain": "Never block the domain {domain}"
+    "safeDomain": "Never block the domain {domain}",
+    "sensitivity": {
+      "personal": "Please treat this as Personal.",
+      "private": "Please treat this as Private.",
+      "confidential": "Please treat this as Confidential."
+    },
+    "expired": "This message expired on {date}.",
+    "expires": "This message expires on {date}."
   },
   "sessions": {
     "title": "Security and devices",
@@ -566,7 +573,18 @@
     "manageSignatures": "Manage signatures…",
     "superscript": "Superscript (Ctrl+Shift+=)",
     "subscript": "Subscript (Ctrl+=)",
-    "formatPainter": "Format Painter"
+    "formatPainter": "Format Painter",
+    "sensitivity": {
+      "title": "Sensitivity",
+      "normal": "Normal",
+      "personal": "Personal",
+      "private": "Private",
+      "confidential": "Confidential"
+    },
+    "expires": {
+      "set": "Expires after…",
+      "on": "Expires {date} (remove)"
+    }
   },
   "signatures": {
     "title": "Signatures and templates",

@@ -348,7 +348,14 @@
     "resend": "Gửi lại thư này",
     "safeSender": "Không bao giờ chặn {address}",
     "safeAdded": "{address} đã là người gửi an toàn.",
-    "safeDomain": "Không bao giờ chặn tên miền {domain}"
+    "safeDomain": "Không bao giờ chặn tên miền {domain}",
+    "sensitivity": {
+      "personal": "Vui lòng xử lý thư này như thư Cá nhân.",
+      "private": "Vui lòng xử lý thư này như thư Riêng tư.",
+      "confidential": "Vui lòng xử lý thư này như thư Mật."
+    },
+    "expired": "Thư này đã hết hạn lúc {date}.",
+    "expires": "Thư này hết hạn lúc {date}."
   },
   "sessions": {
     "title": "Bảo mật và thiết bị",
@@ -566,7 +573,18 @@
     "manageSignatures": "Quản lý chữ ký…",
     "superscript": "Chỉ số trên (Ctrl+Shift+=)",
     "subscript": "Chỉ số dưới (Ctrl+=)",
-    "formatPainter": "Sao chép định dạng"
+    "formatPainter": "Sao chép định dạng",
+    "sensitivity": {
+      "title": "Mức độ nhạy cảm",
+      "normal": "Bình thường",
+      "personal": "Cá nhân",
+      "private": "Riêng tư",
+      "confidential": "Mật"
+    },
+    "expires": {
+      "set": "Hết hạn sau…",
+      "on": "Hết hạn {date} (bỏ)"
+    }
   },
   "signatures": {
     "title": "Chữ ký và mẫu thư",

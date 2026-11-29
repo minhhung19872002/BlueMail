@@ -36,7 +36,14 @@ export interface DraftState {
   replyTo?: Recipient[];
   /** Outlook "Use voting buttons": 2 to 6 choices, or null. */
   votingOptions?: string[] | null;
+  /** Outlook "Sensitivity" (Sensitivity header). */
+  sensitivity?: Sensitivity;
+  /** Outlook "Expires after": ISO time, or null. */
+  expiresAt?: string | null;
 }
+
+export const sensitivities = ["normal", "personal", "private", "confidential"] as const;
+export type Sensitivity = (typeof sensitivities)[number];
 
 export interface DraftDto {
   id: string;

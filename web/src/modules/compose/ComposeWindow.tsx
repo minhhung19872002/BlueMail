@@ -15,7 +15,7 @@ import { useUi } from "../../store/ui";
 import { mailKeys } from "../mail/mailApi";
 import { confidentialDays } from "../mail/confidentialApi";
 import { addMentioned, asGuid, scheduleSuggestions, sendWarnings, toEditorHtml, toStoredHtml, uploadIdsIn, type Recipient, type SendWarning } from "./compose";
-import { composeApi, emptyDraft, type DraftAttachment, type DraftState } from "./composeApi";
+import { composeApi, emptyDraft, type DraftAttachment, type DraftState, sensitivities } from "./composeApi";
 import { MailEditor } from "./LazyMailEditor";
 import { RecipientField, type RecipientFieldName } from "./RecipientField";
 import { CustomChoices, votingPresets, type VotingPreset } from "../mail/Voting";
@@ -451,7 +451,10 @@ function MessageOptions({ state, patch, onReplyTo }: { state: DraftState; patch:
   const voting = state.votingOptions ?? null;
   const presetOptions = (p: VotingPreset) => t(`vote.preset.${p}`).split(";");
   const votingKey = voting ? votingPresets.find((p) => presetOptions(p).join(";") === voting.join(";")) ?? "custom" : null;
-  const selected = [...(importance !== "normal" ? [importance] : []), ...(state.readReceipt ? ["receipt"] : []), ...(state.deliveryReceipt ? ["delivery"] : []), ...(votingKey ? [`vote:${votingKey}`] : [])];
+  const sensitivity = state.sensitivity ?? "normal";
+  const [expiring, setExpiring] = useState(false);
+  const selected = [...(importance !== "normal" ? [importance] : []), ...(state.readReceipt ? ["receipt"] : []), ...(state.deliveryReceipt ? ["delivery"] : []), ...(votingKey ? [`vote:${votingKey}`] : []),
+    ...(sensitivity !== "normal" ? [`sens:${sensitivity}`] : []), ...(state.expiresAt ? ["expires"] : [])];
   const icon = importance === "high" ? <ExclamationOutlined /> : importance === "low" ? <ArrowDownOutlined /> : <ControlOutlined />;
   return (
     <>
@@ -473,9 +476,14 @@ function MessageOptions({ state, patch, onReplyTo }: { state: DraftState; patch:
           { key: "vote:custom", label: t("vote.custom") },
           ...(voting ? [{ type: "divider" as const }, { key: "vote:none", label: t("vote.none") }] : []),
         ] },
+        // Outlook Message Options: "Sensitivity" and "Expires after".
+        { key: "sens", label: t("compose.sensitivity.title"), children: sensitivities.map((v) => ({ key: `sens:${v}`, label: t(`compose.sensitivity.${v}`) })) },
+        { key: "expires", label: state.expiresAt ? t("compose.expires.on", { date: new Date(state.expiresAt).toLocaleString() }) : t("compose.expires.set") },
       ],
       onClick: ({ key }) => {
-        if (key === "vote:none") patch({ votingOptions: null });
+        if (key.startsWith("sens:")) patch({ sensitivity: key.slice(5) as DraftState["sensitivity"] });
+        else if (key === "expires") { if (state.expiresAt) patch({ expiresAt: null }); else setExpiring(true); }
+        else if (key === "vote:none") patch({ votingOptions: null });
         else if (key === "vote:custom") setCustom(true);
         else if (key.startsWith("vote:")) patch({ votingOptions: votingKey === key.slice(5) ? null : presetOptions(key.slice(5) as VotingPreset) });
         else if (key === "receipt") patch({ readReceipt: !state.readReceipt });
@@ -490,6 +498,13 @@ function MessageOptions({ state, patch, onReplyTo }: { state: DraftState; patch:
     </Dropdown>
     <CustomChoices open={custom} initial={voting ?? []} onClose={() => setCustom(false)}
       onSave={(options) => { setCustom(false); patch({ votingOptions: options }); }} />
+    {expiring && (
+      <Modal open title={t("compose.expires.set")} onCancel={() => setExpiring(false)} footer={null} destroyOnHidden>
+        <DatePicker showTime={{ format: "HH:mm", minuteStep: 15 }} format="YYYY-MM-DD HH:mm" aria-label={t("compose.expires.set")} autoFocus
+          disabledDate={(d) => d.isBefore(new Date(), "day")}
+          onChange={(d: Dayjs | null) => { if (d) { patch({ expiresAt: d.toISOString() }); setExpiring(false); } }} />
+      </Modal>
+    )}
     </>
   );
 }

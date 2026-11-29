@@ -131,6 +131,12 @@ public class Message : TenantEntity
     /// <summary>Outlook voting buttons offered by the sender (X-BlueMail-Voting); null = none.</summary>
     public List<string>? VotingOptions { get; set; }
 
+    /// <summary>Outlook "Sensitivity" of the message (personal, private, confidential); null = normal.</summary>
+    public string? Sensitivity { get; set; }
+
+    /// <summary>Outlook "Expires after" (Expires header, RFC 4021): after this the message shows as expired.</summary>
+    public DateTimeOffset? ExpiresAt { get; set; }
+
     public long Modseq { get; set; }
 
     /// <summary>Recomputed from compliance.legal_holds in the same transaction as hold changes.</summary>

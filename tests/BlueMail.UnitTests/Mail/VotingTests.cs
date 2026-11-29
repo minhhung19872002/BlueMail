@@ -54,6 +54,38 @@ public class QuoteHeaderTests
     }
 }
 
+public class SensitivityAndExpiryTests
+{
+    private static MessageFacts Facts(string raw)
+    {
+        var stream = new MemoryStream(Encoding.UTF8.GetBytes(raw));
+        return MessageFacts.Extract(MimeMessage.Parse(stream), stream);
+    }
+
+    [Theory]
+    [InlineData("Company-Confidential", "confidential")]
+    [InlineData(" private ", "private")]
+    [InlineData("Personal", "personal")]
+    [InlineData("Normal", null)]
+    [InlineData("whatever", null)]
+    public void Sensitivity_is_read_from_the_header(string header, string? expected) =>
+        Facts($"From: a@x.test\r\nTo: b@x.test\r\nSubject: s\r\nSensitivity: {header}\r\n\r\nBody\r\n").Sensitivity.Should().Be(expected);
+
+    [Fact]
+    public void Expiry_comes_from_expires_or_the_older_expiry_date()
+    {
+        Facts("From: a@x.test\r\nSubject: s\r\nExpires: Tue, 01 Dec 2026 09:00:00 +0700\r\n\r\nB\r\n").ExpiresAt
+            .Should().Be(new DateTimeOffset(2026, 12, 1, 2, 0, 0, TimeSpan.Zero));
+        Facts("From: a@x.test\r\nSubject: s\r\nExpiry-Date: Tue, 01 Dec 2026 09:00:00 +0000\r\n\r\nB\r\n").ExpiresAt.Should().NotBeNull();
+        Facts("From: a@x.test\r\nSubject: s\r\n\r\nB\r\n").ExpiresAt.Should().BeNull();
+    }
+
+    [Fact]
+    public void Written_values_are_what_outlook_reads() =>
+        new[] { MessageSensitivity.Header("confidential"), MessageSensitivity.Header("private"), MessageSensitivity.Header("normal") }
+            .Should().Equal("Company-Confidential", "Private", null);
+}
+
 public class TaskRecurrenceTests
 {
     [Theory]

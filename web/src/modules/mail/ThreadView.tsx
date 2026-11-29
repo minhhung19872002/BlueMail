@@ -464,6 +464,13 @@ function MessageItem({ m, open, toggle, inSpam, fromHere, onlyOne, onChanged }: 
 
       <SpamReasons report={msg.spamReport} inSpam={inSpam} />
       {msg.readReceiptTo && <ReadReceiptBanner m={msg} threadId={msg.threadId} inSpam={inSpam} />}
+      {/* Outlook's info bar: "Please treat this as Confidential." and "This message expired on …". */}
+      {msg.sensitivity && <Typography.Paragraph className="bm-importance-note" type="warning">{t(`mail.sensitivity.${msg.sensitivity}`)}</Typography.Paragraph>}
+      {msg.expiresAt && (
+        <Typography.Paragraph className="bm-importance-note" type={new Date(msg.expiresAt) < new Date() ? "danger" : "secondary"}>
+          {t(new Date(msg.expiresAt) < new Date() ? "mail.expired" : "mail.expires", { date: dateTime(msg.expiresAt, fmt) })}
+        </Typography.Paragraph>
+      )}
       {msg.priority !== 3 && (
         <Typography.Paragraph className="bm-importance-note" type={msg.priority === 1 ? "danger" : "secondary"}>
           {t(msg.priority === 1 ? "mail.importance.sentHigh" : "mail.importance.sentLow")}

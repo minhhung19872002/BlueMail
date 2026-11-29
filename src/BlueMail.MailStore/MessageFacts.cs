@@ -16,7 +16,7 @@ public sealed record MessageFacts(
     IReadOnlyList<MailboxAddress> ReplyTo, DateTimeOffset? Date, string Snippet, string BodyText, bool HasAttachments,
     IReadOnlyList<PartInfo> Parts, IReadOnlyList<AttachmentFact> Attachments, string? ListId, string? ListUnsubscribe, string? ListUnsubscribePost,
     bool AutoSubmitted, bool Bulk, long Size, short Priority = MessagePriority.Normal, string? DispositionNotificationTo = null,
-    IReadOnlyList<string>? VotingOptions = null)
+    IReadOnlyList<string>? VotingOptions = null, string? Sensitivity = null, DateTimeOffset? ExpiresAt = null)
 {
     public static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
@@ -70,7 +70,8 @@ public sealed record MessageFacts(
             m.ReplyTo.Select(Clean).ToList(), m.Date, SearchText.Snippet(body), body, attachments.Any(a => !a.Inline), parts, attachments,
             SearchText.Clean(m.Headers.Text("List-Id")), SearchText.Clean(m.Headers.Text("List-Unsubscribe")), SearchText.Clean(m.Headers.Text("List-Unsubscribe-Post")),
             auto is not null && !auto.Equals("no", StringComparison.OrdinalIgnoreCase), precedence is "bulk" or "list" or "junk", m.Length,
-            MessagePriority.Of(m.Headers), ReadReceiptAddress(m), Voting.Parse(m.Headers.Text(Voting.Header)));
+            MessagePriority.Of(m.Headers), ReadReceiptAddress(m), Voting.Parse(m.Headers.Text(Voting.Header)),
+            MessageSensitivity.Parse(m.Headers.Text("Sensitivity")), DateParser.Parse(m.Headers.Text("Expires") ?? m.Headers.Text("Expiry-Date")));
     }
 
     /// <summary>
@@ -162,3 +163,32 @@ public static class ReadReceipts
     /// <summary>IMAP keyword of RFC 3503: an MDN was sent (or declined) for this message, so no client asks again.</summary>
     public const string SentKeyword = "$MDNSent";
 }
+
+/// <summary>
+/// Outlook "Sensitivity" (RFC 2156 / RFC 4021 header): personal, private or confidential ("Company-Confidential"); null for
+/// normal or anything else.
+/// </summary>
+public static class MessageSensitivity
+{
+    public const string Personal = "personal";
+    public const string Private = "private";
+    public const string Confidential = "confidential";
+
+    public static string? Parse(string? header) => header?.Trim().ToLowerInvariant() switch
+    {
+        "personal" => Personal,
+        "private" => Private,
+        "company-confidential" or "confidential" => Confidential,
+        _ => null,
+    };
+
+    /// <summary>The header value to write, or null for normal.</summary>
+    public static string? Header(string? value) => Parse(value) switch
+    {
+        Personal => "Personal",
+        Private => "Private",
+        Confidential => "Company-Confidential",
+        _ => null,
+    };
+}
+

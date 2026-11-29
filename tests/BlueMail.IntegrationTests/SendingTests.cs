@@ -875,6 +875,39 @@ public class SendingTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task Sensitivity_and_expiry_travel_with_the_message()
+    {
+        using var priya = await Client("priya@acme.test");
+        var subject = "Mật " + Guid.NewGuid().ToString("N")[..8];
+        var expires = DateTimeOffset.UtcNow.AddDays(3);
+        var draftId = await SaveDraft(priya, new
+        {
+            to = new[] { new { name = (string?)null, address = "tomas@acme.test" } },
+            subject,
+            html = "<p>Chỉ trong nội bộ</p>",
+            sensitivity = "CONFIDENTIAL",
+            expiresAt = expires,
+        });
+        var state = (await Data(await priya.GetAsync($"/api/v1/mail/drafts/{draftId}"))).GetProperty("state");
+        state.GetProperty("sensitivity").GetString().Should().Be("confidential");
+        var send = await Data(await priya.PostAsJsonAsync($"/api/v1/mail/drafts/{draftId}/send", new { undoSeconds = 5 }));
+        await MakeDue(send.GetProperty("outgoingId").GetGuid());
+        await Dispatcher.RunOnceAsync(default);
+
+        using var tomas = await Client("tomas@acme.test");
+        var list = await Data(await tomas.GetAsync("/api/v1/mail/conversations?view=all&limit=100"));
+        var conv = list.GetProperty("items").EnumerateArray().First(c => c.GetProperty("subject").GetString() == subject);
+        var message = (await Data(await tomas.GetAsync($"/api/v1/mail/threads/{conv.GetProperty("threadId").GetGuid()}"))).GetProperty("messages")[0].GetProperty("message");
+        message.GetProperty("sensitivity").GetString().Should().Be("confidential");
+        message.GetProperty("expiresAt").GetDateTimeOffset().Should().BeCloseTo(expires, TimeSpan.FromSeconds(1), "the Expires header has whole seconds");
+
+        // An expiry in the past is not kept.
+        var past = await SaveDraft(priya, new { to = new[] { new { name = (string?)null, address = "tomas@acme.test" } }, subject = subject + " 2", html = "<p>x</p>",
+            expiresAt = DateTimeOffset.UtcNow.AddDays(-1) });
+        (await Data(await priya.GetAsync($"/api/v1/mail/drafts/{past}"))).GetProperty("state").GetProperty("expiresAt").ValueKind.Should().Be(JsonValueKind.Null);
+    }
+
+    [Fact]
     public async Task Resend_makes_a_copy_with_the_same_recipients_and_only_for_my_own_mail()
     {
         using var priya = await Client("priya@acme.test");

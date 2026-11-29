@@ -53,6 +53,12 @@ public sealed record DraftState
     /// <summary>Outlook's "Use voting buttons": the choices recipients answer with (2 to 6), or null.</summary>
     public IReadOnlyList<string>? VotingOptions { get; init; }
 
+    /// <summary>Outlook's "Sensitivity": "normal", "personal", "private" or "confidential" (Sensitivity header).</summary>
+    public string Sensitivity { get; init; } = "normal";
+
+    /// <summary>Outlook's "Expires after": the message shows as expired after this time (Expires header), or null.</summary>
+    public DateTimeOffset? ExpiresAt { get; init; }
+
     public static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
     public IEnumerable<DraftAddress> AllRecipients => To.Concat(Cc).Concat(Bcc);
@@ -182,6 +188,16 @@ public sealed partial class MimeComposer(UploadStore uploads, PgMailStore store,
             headers.Add((Voting.Header, voting));
         }
 
+        if (MessageSensitivity.Header(s.Sensitivity) is { } sensitivity)
+        {
+            headers.Add(("Sensitivity", sensitivity));
+        }
+
+        if (s.ExpiresAt is { } expires)
+        {
+            headers.Add(("Expires", DateParser.Format(expires)));
+        }
+
         var builder = new MessageBuilder
         {
             From = Addr(new DraftAddress(null, s.From ?? "")) with { Name = await DisplayNameAsync(access, s.From, ct) },
@@ -286,7 +302,9 @@ public sealed class DraftService(BlueMailDbContext db, PgMailStore store, MimeCo
     {
         access.Require(MailboxRights.Write);
         state = state with { From = state.From ?? await senders.DefaultFromAsync(access, ct), Importance = DraftImportance.Normalize(state.Importance),
-            VotingOptions = Voting.Normalize(state.VotingOptions) };
+            VotingOptions = Voting.Normalize(state.VotingOptions), Sensitivity = MessageSensitivity.Parse(state.Sensitivity) ?? "normal",
+            // An expiry in the past or more than ten years ahead is dropped.
+            ExpiresAt = state.ExpiresAt is { } x && x > DateTimeOffset.UtcNow && x < DateTimeOffset.UtcNow.AddYears(10) ? x.ToUniversalTime() : null };
         Draft draft;
         if (draftId is { } id)
         {
