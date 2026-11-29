@@ -1,0 +1,111 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Text.Json;
+using BlueMail.IntegrationTests.Infrastructure;
+
+namespace BlueMail.IntegrationTests;
+
+/// <summary>Meeting rooms (Outlook Room Finder / Exchange resource booking): admin, booking by invitation, never twice.</summary>
+[Collection(StackCollection.Name)]
+public class RoomTests(StackFixture stack)
+{
+    private async Task<HttpClient> Client(string email) => OidcLogin.ApiClient(stack, await OidcLogin.LoginAsync(stack, email, StackFixture.UserPassword));
+
+    private static async Task<JsonElement> Data(HttpResponseMessage r)
+    {
+        var body = await r.Content.ReadAsStringAsync();
+        r.IsSuccessStatusCode.Should().BeTrue(body);
+        return JsonDocument.Parse(body).RootElement.GetProperty("data").Clone();
+    }
+
+    private static object Meeting(string summary, DateTimeOffset start, int minutes, params string[] guests) => new
+    {
+        summary, location = (string?)null, description = (string?)null, start, end = start.AddMinutes(minutes), allDay = false, timeZone = "Asia/Ho_Chi_Minh",
+        recurrenceRule = (string?)null, attendees = guests.Select(g => new { name = (string?)null, address = g }).ToArray(), reminderMinutes = (int?)null,
+    };
+
+    private static string RoomAnswer(JsonElement e, string room) =>
+        e.GetProperty("attendees").EnumerateArray().Single(a => a.GetProperty("address").GetString() == room).GetProperty("response").GetString()!;
+
+    [Fact]
+    public async Task A_room_accepts_when_free_declines_when_taken_and_is_never_booked_twice_at_once()
+    {
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        var room = $"phong-{tag}@bluemail.test";
+        using var admin = await Client("lan@bluemail.test");
+        using var tuan = await Client("tuan@bluemail.test");
+        using var hoa = await Client("hoa@bluemail.test");
+
+        // Only admins manage rooms; the address must be free and on the tenant's domain.
+        (await tuan.PostAsJsonAsync("/api/v1/admin/rooms", new { name = "x", email = $"x-{tag}@bluemail.test", capacity = 4, location = (string?)null, disabled = false }))
+            .StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        (await admin.PostAsJsonAsync("/api/v1/admin/rooms", new { name = "x", email = "tuan@bluemail.test", capacity = 4, location = (string?)null, disabled = false }))
+            .StatusCode.Should().Be(HttpStatusCode.Conflict);
+        var roomId = (await Data(await admin.PostAsJsonAsync("/api/v1/admin/rooms", new { name = "Phòng họp " + tag, email = room, capacity = 8, location = "Tầng 3", disabled = false }))).GetGuid();
+        (await Data(await tuan.GetAsync("/api/v1/calendar/rooms"))).EnumerateArray().Should().Contain(r => r.GetProperty("email").GetString() == room);
+
+        var start = new DateTimeOffset(2027, 3, 1 + (int)(Guid.NewGuid().ToByteArray()[0] % 20), 2, 0, 0, TimeSpan.Zero);
+        var first = await Data(await tuan.PostAsJsonAsync("/api/v1/calendar/events", Meeting("Họp A " + tag, start, 60, room, "hoa@bluemail.test")));
+        RoomAnswer(first, room).Should().Be("ACCEPTED");
+
+        // Overlapping: declined. Back to back: accepted.
+        var clash = await Data(await hoa.PostAsJsonAsync("/api/v1/calendar/events", Meeting("Họp B " + tag, start.AddMinutes(30), 60, room)));
+        RoomAnswer(clash, room).Should().Be("DECLINED");
+        var after = await Data(await hoa.PostAsJsonAsync("/api/v1/calendar/events", Meeting("Họp C " + tag, start.AddMinutes(60), 30, room)));
+        RoomAnswer(after, room).Should().Be("ACCEPTED");
+
+        // Free/busy shows the room's booked times.
+        var fb = (await Data(await hoa.GetAsync($"/api/v1/calendar/freebusy?address={Uri.EscapeDataString(room)}&from={Uri.EscapeDataString(start.AddHours(-1).ToString("O"))}&to={Uri.EscapeDataString(start.AddHours(3).ToString("O"))}")))
+            .EnumerateArray().Single();
+        fb.GetProperty("known").GetBoolean().Should().BeTrue();
+        fb.GetProperty("busy").EnumerateArray().Select(b => (b.GetProperty("start").GetDateTimeOffset(), b.GetProperty("end").GetDateTimeOffset()))
+            .Should().Equal((start, start.AddMinutes(90)));
+
+        // Deleting the first meeting frees the room; the declined one can then have it on saving again.
+        (await tuan.DeleteAsync($"/api/v1/calendar/events/{first.GetProperty("id").GetGuid()}")).EnsureSuccessStatusCode();
+        var retry = await Data(await hoa.PutAsJsonAsync($"/api/v1/calendar/events/{clash.GetProperty("id").GetGuid()}", Meeting("Họp B " + tag, start.AddMinutes(30), 30, room)));
+        RoomAnswer(retry, room).Should().Be("ACCEPTED");
+
+        // Ten people book the same free slot at the same moment: exactly one gets the room.
+        var slot = start.AddDays(1);
+        var results = await Task.WhenAll(Enumerable.Range(0, 10).Select(async i =>
+        {
+            using var who = await Client(i % 2 == 0 ? "tuan@bluemail.test" : "hoa@bluemail.test");
+            return RoomAnswer(await Data(await who.PostAsJsonAsync("/api/v1/calendar/events", Meeting($"Đua {i} {tag}", slot, 45, room))), room);
+        }));
+        results.Count(r => r == "ACCEPTED").Should().Be(1);
+        results.Count(r => r == "DECLINED").Should().Be(9);
+
+        // A deleted room's address is free again and the room is no longer offered.
+        (await admin.DeleteAsync($"/api/v1/admin/rooms/{roomId}")).EnsureSuccessStatusCode();
+        (await Data(await tuan.GetAsync("/api/v1/calendar/rooms"))).EnumerateArray().Should().NotContain(r => r.GetProperty("email").GetString() == room);
+    }
+
+    [Fact]
+    public async Task A_series_books_its_occurrences_and_one_cancelled_occurrence_frees_that_time()
+    {
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        var room = $"phong-chuoi-{tag}@bluemail.test";
+        using var admin = await Client("lan@bluemail.test");
+        using var tuan = await Client("tuan@bluemail.test");
+        using var hoa = await Client("hoa@bluemail.test");
+        await Data(await admin.PostAsJsonAsync("/api/v1/admin/rooms", new { name = "Phòng " + tag, email = room, capacity = 6, location = (string?)null, disabled = false }));
+
+        var monday = DateTimeOffset.UtcNow.Date.AddDays(7 + (8 - (int)DateTimeOffset.UtcNow.DayOfWeek) % 7);
+        var start = new DateTimeOffset(monday.AddHours(3), TimeSpan.Zero);
+        var series = await Data(await tuan.PostAsJsonAsync("/api/v1/calendar/events", new
+        {
+            summary = "Giao ban " + tag, location = (string?)null, description = (string?)null, start, end = start.AddHours(1), allDay = false, timeZone = "UTC",
+            recurrenceRule = "FREQ=WEEKLY;COUNT=4", attendees = new[] { new { name = (string?)null, address = room } }, reminderMinutes = (int?)null,
+        }));
+        RoomAnswer(series, room).Should().Be("ACCEPTED");
+
+        // The third week is taken: someone else cannot have it.
+        RoomAnswer(await Data(await hoa.PostAsJsonAsync("/api/v1/calendar/events", Meeting("Chen " + tag, start.AddDays(14), 30, room))), room).Should().Be("DECLINED");
+
+        // Cancelling that one occurrence frees it.
+        var id = series.GetProperty("id").GetGuid();
+        (await tuan.DeleteAsync($"/api/v1/calendar/events/{id}?occurrence={Uri.EscapeDataString(start.AddDays(14).ToString("O"))}")).EnsureSuccessStatusCode();
+        RoomAnswer(await Data(await hoa.PostAsJsonAsync("/api/v1/calendar/events", Meeting("Chen lại " + tag, start.AddDays(14), 30, room))), room).Should().Be("ACCEPTED");
+    }
+}

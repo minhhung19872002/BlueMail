@@ -759,6 +759,29 @@ internal sealed class BulkMailJobConfig : IEntityTypeConfiguration<BulkMailJob>
     }
 }
 
+internal sealed class RoomConfig : IEntityTypeConfiguration<BlueMail.Domain.Calendar.Room>
+{
+    public void Configure(EntityTypeBuilder<BlueMail.Domain.Calendar.Room> b)
+    {
+        b.ToTable("rooms", "cal");
+        b.Property(x => x.Name).HasMaxLength(200);
+        b.Property(x => x.Email).HasMaxLength(320);
+        b.Property(x => x.Location).HasMaxLength(300);
+        b.HasIndex(x => new { x.TenantId, x.Email }).IsUnique().HasFilter("deleted_at IS NULL");
+    }
+}
+
+/// <remarks>No two bookings of a room overlap: exclusion constraint ex_room_bookings_no_overlap (migration Rooms).</remarks>
+internal sealed class RoomBookingConfig : IEntityTypeConfiguration<BlueMail.Domain.Calendar.RoomBooking>
+{
+    public void Configure(EntityTypeBuilder<BlueMail.Domain.Calendar.RoomBooking> b)
+    {
+        b.ToTable("room_bookings", "cal");
+        b.HasIndex(x => x.EventId);
+        b.HasIndex(x => new { x.RoomId, x.StartAt });
+    }
+}
+
 internal sealed class CalendarItemConfig : IEntityTypeConfiguration<BlueMail.Domain.Calendar.CalendarItem>
 {
     public void Configure(EntityTypeBuilder<BlueMail.Domain.Calendar.CalendarItem> b)

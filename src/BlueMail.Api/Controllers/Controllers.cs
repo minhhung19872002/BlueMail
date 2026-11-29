@@ -416,6 +416,12 @@ public sealed class CalendarController(ISender mediator) : ControllerBase
         CancellationToken ct) =>
         ApiResponses.Ok(await mediator.Send(body, ct));
 
+    /// <summary>The organisation's meeting rooms (Room Finder); invite a room's address to book it.</summary>
+    [HttpGet("rooms")]
+    [SelfGuarded("the caller's own organisation's rooms: names, addresses, capacity, place")]
+    public async Task<ApiResponse<IReadOnlyList<BlueMail.Application.Features.Calendar.RoomDto>>> Rooms(CancellationToken ct) =>
+        ApiResponses.Ok(await mediator.Send(new BlueMail.Application.Features.Calendar.ListRoomsQuery(), ct));
+
     /// <summary>Busy times of people of the organisation (no event details), for planning a meeting.</summary>
     [HttpGet("freebusy")]
     [SelfGuarded("free/busy of the caller's own organisation only; times without details")]

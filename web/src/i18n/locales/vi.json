@@ -1527,6 +1527,18 @@
         "complaint_rate": "Quá nhiều khiếu nại thư rác"
       },
       "unlock": "Cho gửi lại"
+    },
+    "rooms": {
+      "title": "Phòng họp",
+      "hint": "Mời địa chỉ của phòng vào cuộc họp để đặt phòng: phòng trống nhận ngay, phòng đã có người đặt vào giờ đó sẽ từ chối.",
+      "email": "Địa chỉ phòng",
+      "name": "Tên phòng",
+      "capacity": "Số chỗ",
+      "location": "Vị trí",
+      "inUse": "Đang dùng",
+      "inUseOf": "{name} đang dùng",
+      "delete": "Xoá {name}",
+      "deleteConfirm": "Xoá phòng {name}? Các lượt đặt của phòng sẽ được giải phóng."
     }
   },
   "support": {
@@ -1886,7 +1898,12 @@
     },
     "privateEvent": "Cuộc hẹn riêng tư",
     "openContact": "Mở liên hệ",
-    "secondZone": "Giờ ở {zone}"
+    "secondZone": "Giờ ở {zone}",
+    "rooms": {
+      "add": "Thêm phòng",
+      "placeholder": "Chọn phòng họp",
+      "seats": "{count, plural, other {# chỗ}}"
+    }
   },
   "ribbon": {
     "title": "Thanh lệnh",

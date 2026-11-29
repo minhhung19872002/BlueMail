@@ -174,7 +174,8 @@ public static class AddressRules
         var taken = await db.Users.IgnoreQueryFilters().AnyAsync(u => u.PrimaryEmail == email.Value && u.DeletedAt == null, ct)
                     || await db.UserAliases.IgnoreQueryFilters().AnyAsync(a => a.Email == email.Value && a.DeletedAt == null, ct)
                     || await db.Groups.IgnoreQueryFilters().AnyAsync(g => g.Email == email.Value && g.DeletedAt == null, ct)
-                    || await db.SharedMailboxes.IgnoreQueryFilters().AnyAsync(s => s.Email == email.Value && s.DeletedAt == null, ct);
+                    || await db.SharedMailboxes.IgnoreQueryFilters().AnyAsync(s => s.Email == email.Value && s.DeletedAt == null, ct)
+                    || await db.Rooms.IgnoreQueryFilters().AnyAsync(r => r.Email == email.Value && r.DeletedAt == null, ct);
         return taken ? throw AppException.Conflict("email_taken") : email.Value;
     }
 }

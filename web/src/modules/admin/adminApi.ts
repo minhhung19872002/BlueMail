@@ -114,6 +114,9 @@ export const adminApi = {
   deleteGroup: (id: string) => api.delete<boolean>(`/api/v1/admin/groups/${id}`),
   addMember: (id: string, email: string, role: string) => api.post<string>(`/api/v1/admin/groups/${id}/members`, { email, role }),
   removeMember: (id: string, memberId: string) => api.delete<boolean>(`/api/v1/admin/groups/${id}/members/${memberId}`),
+  rooms: () => api.get<Room[]>("/api/v1/admin/rooms"),
+  saveRoom: (id: string | null, r: Omit<Room, "id">) => (id ? api.put<string>(`/api/v1/admin/rooms/${id}`, r) : api.post<string>("/api/v1/admin/rooms", r)),
+  deleteRoom: (id: string) => api.delete<boolean>(`/api/v1/admin/rooms/${id}`),
   shared: () => api.get<SharedMailbox[]>("/api/v1/admin/shared-mailboxes"),
   createShared: (email: string, name: string) => api.post<string>("/api/v1/admin/shared-mailboxes", { email, name }),
   setSharedMember: (id: string, m: { userId: string; canRead: boolean; canSendAs: boolean; canSendOnBehalf: boolean }) =>
@@ -209,3 +212,14 @@ export interface TlsSummary {
   failed: number;
   failureTypes: string[];
 }
+
+/** A meeting room (Outlook Room Finder): invite its address to book it. */
+export interface Room {
+  id: string;
+  name: string;
+  email: string;
+  capacity: number | null;
+  location: string | null;
+  disabled: boolean;
+}
+

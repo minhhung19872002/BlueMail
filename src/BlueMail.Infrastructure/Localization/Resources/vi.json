@@ -166,6 +166,7 @@
   "error.photo_too_large": "Ảnh tối đa 1 MB.",
   "error.group_exists": "Đã có nhóm trùng tên.",
   "error.group_not_found": "Không tìm thấy nhóm.",
+  "error.room_not_found": "Không tìm thấy phòng họp.",
   "error.no_contacts_in_file": "Không tìm thấy liên hệ nào trong tệp (vCard hoặc CSV).",
   "error.rule_no_condition": "Hãy nhập tên miền người gửi hoặc mã danh sách thư.",
   "error.domain_not_found": "Không tìm thấy tên miền.",

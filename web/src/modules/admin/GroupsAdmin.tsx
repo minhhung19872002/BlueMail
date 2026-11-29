@@ -1,11 +1,11 @@
 import { useState } from "react";
-import { App, Button, Checkbox, Drawer, Form, Input, Select, Space, Table, Tag, Typography } from "antd";
+import { App, Button, Checkbox, Drawer, Form, Input, InputNumber, Select, Space, Switch, Table, Tag, Typography } from "antd";
 import { DeleteOutlined, PlusOutlined } from "@ant-design/icons";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { api, ApiError } from "../../api/client";
 import { useCan } from "../../session";
-import { AdminPermission, adminApi, type Group, type SharedMailbox } from "./adminApi";
+import { AdminPermission, adminApi, type Group, type Room, type SharedMailbox } from "./adminApi";
 
 type GroupForm = Omit<Group, "id" | "members">;
 
@@ -65,7 +65,54 @@ export function GroupsAdmin() {
             onOk: () => adminApi.deleteGroup(g.id).then(() => { setEditing(null); return refresh(); }, fail) })} />
       )}
       {sharedOpen && <SharedDrawer box={shared.data?.find((s) => s.id === sharedOpen.id) ?? sharedOpen} canEdit={canEdit} onClose={() => setSharedOpen(null)} onChanged={refresh} />}
+      <RoomsAdmin canEdit={canEdit} />
     </Space>
+  );
+}
+
+/** Meeting rooms (Exchange room mailboxes): a free room accepts an invitation, a taken one declines. */
+function RoomsAdmin({ canEdit }: { canEdit: boolean }) {
+  const { t } = useTranslation();
+  const { message, modal } = App.useApp();
+  const qc = useQueryClient();
+  const rooms = useQuery({ queryKey: ["admin-rooms"], queryFn: adminApi.rooms });
+  const [draft, setDraft] = useState({ email: "", name: "", capacity: null as number | null, location: "" });
+  const fail = (e: unknown) => void message.error(e instanceof ApiError ? e.title : t("errors.generic"));
+  const refresh = () => qc.invalidateQueries({ queryKey: ["admin-rooms"] });
+  const update = (r: Room, change: Partial<Room>) => void adminApi.saveRoom(r.id, { ...r, ...change }).then(refresh, fail);
+  return (
+    <>
+      <Typography.Title level={5}>{t("admin.rooms.title")}</Typography.Title>
+      <Typography.Text type="secondary">{t("admin.rooms.hint")}</Typography.Text>
+      {canEdit && (
+        <Space wrap className="bm-full">
+          <Input placeholder={t("admin.groups.email")} aria-label={t("admin.rooms.email")} value={draft.email} onChange={(e) => setDraft({ ...draft, email: e.target.value })} />
+          <Input placeholder={t("admin.groups.name")} aria-label={t("admin.rooms.name")} value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} />
+          <InputNumber min={1} max={10000} precision={0} placeholder={t("admin.rooms.capacity")} aria-label={t("admin.rooms.capacity")} value={draft.capacity}
+            onChange={(v) => setDraft({ ...draft, capacity: v === null ? null : Number(v) })} />
+          <Input placeholder={t("admin.rooms.location")} aria-label={t("admin.rooms.location")} value={draft.location} onChange={(e) => setDraft({ ...draft, location: e.target.value })} />
+          <Button icon={<PlusOutlined />} disabled={!draft.email.trim() || !draft.name.trim()}
+            onClick={() => void adminApi.saveRoom(null, { email: draft.email.trim(), name: draft.name.trim(), capacity: draft.capacity, location: draft.location.trim() || null, disabled: false })
+              .then(() => { setDraft({ email: "", name: "", capacity: null, location: "" }); return refresh(); }, fail)}>
+            {t("admin.add")}
+          </Button>
+        </Space>
+      )}
+      <Table<Room> rowKey="id" size="small" pagination={false} loading={rooms.isPending} dataSource={rooms.data ?? []} scroll={{ x: true }}
+        columns={[
+          { title: t("admin.groups.email"), dataIndex: "email" },
+          { title: t("admin.groups.name"), render: (_, r) => <span dir="auto">{r.name}</span> },
+          { title: t("admin.rooms.capacity"), render: (_, r) => r.capacity ?? "" },
+          { title: t("admin.rooms.location"), render: (_, r) => <span dir="auto">{r.location ?? ""}</span> },
+          { title: t("admin.rooms.inUse"), render: (_, r) => <Switch size="small" checked={!r.disabled} disabled={!canEdit} aria-label={t("admin.rooms.inUseOf", { name: r.name })}
+              onChange={(on) => update(r, { disabled: !on })} /> },
+          ...(canEdit ? [{ title: "", render: (_: unknown, r: Room) => (
+            <Button type="text" danger icon={<DeleteOutlined />} aria-label={t("admin.rooms.delete", { name: r.name })}
+              onClick={() => modal.confirm({ title: t("admin.rooms.deleteConfirm", { name: r.name }), okButtonProps: { danger: true },
+                onOk: () => adminApi.deleteRoom(r.id).then(refresh, fail) })} />
+          ) }] : []),
+        ]} />
+    </>
   );
 }
 

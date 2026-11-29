@@ -81,7 +81,17 @@ export type ShowAs = (typeof showAsValues)[number];
 
 export const calendarKeys = { all: ["calendar"] as const, range: (from: string, to: string) => ["calendar", from, to] as const };
 
+/** A meeting room of the organisation (Room Finder). */
+export interface CalendarRoom {
+  id: string;
+  name: string;
+  email: string;
+  capacity: number | null;
+  location: string | null;
+}
+
 export const calendarApi = {
+  rooms: () => api.get<CalendarRoom[]>("/api/v1/calendar/rooms"),
   list: (from: string, to: string, owner?: string) =>
     api.get<CalendarEvent[]>(`/api/v1/calendar/events?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}${owner ? `&owner=${owner}` : ""}`),
   shares: () => api.get<CalendarShares>("/api/v1/calendar/shares"),

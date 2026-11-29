@@ -83,6 +83,8 @@ public class BlueMailDbContext(DbContextOptions<BlueMailDbContext> options, ITen
     public DbSet<BulkMailJob> BulkMailJobs => Set<BulkMailJob>();
     public DbSet<InviteResponse> InviteResponses => Set<InviteResponse>();
     public DbSet<BlueMail.Domain.Calendar.CalendarItem> CalendarItems => Set<BlueMail.Domain.Calendar.CalendarItem>();
+    public DbSet<BlueMail.Domain.Calendar.Room> Rooms => Set<BlueMail.Domain.Calendar.Room>();
+    public DbSet<BlueMail.Domain.Calendar.RoomBooking> RoomBookings => Set<BlueMail.Domain.Calendar.RoomBooking>();
     public DbSet<BlueMail.Domain.Calendar.TaskItem> Tasks => Set<BlueMail.Domain.Calendar.TaskItem>();
     public DbSet<BlueMail.Domain.Calendar.CalendarShare> CalendarShares => Set<BlueMail.Domain.Calendar.CalendarShare>();
     public DbSet<BlueMail.Domain.Calendar.CalendarFeed> CalendarFeeds => Set<BlueMail.Domain.Calendar.CalendarFeed>();

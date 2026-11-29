@@ -1527,6 +1527,18 @@
         "complaint_rate": "Too many spam complaints"
       },
       "unlock": "Allow sending"
+    },
+    "rooms": {
+      "title": "Meeting rooms",
+      "hint": "Invite a room's address to a meeting to book it: a free room accepts at once, a room already booked at that time declines.",
+      "email": "Room address",
+      "name": "Room name",
+      "capacity": "Seats",
+      "location": "Place",
+      "inUse": "In use",
+      "inUseOf": "{name} in use",
+      "delete": "Delete {name}",
+      "deleteConfirm": "Delete the room {name}? Its bookings are released."
     }
   },
   "support": {
@@ -1886,7 +1898,12 @@
     },
     "privateEvent": "Private appointment",
     "openContact": "Open contact",
-    "secondZone": "Time in {zone}"
+    "secondZone": "Time in {zone}",
+    "rooms": {
+      "add": "Add a room",
+      "placeholder": "Choose a meeting room",
+      "seats": "{count, plural, one {# seat} other {# seats}}"
+    }
   },
   "ribbon": {
     "title": "Ribbon",

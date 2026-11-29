@@ -402,6 +402,8 @@ function EventEditor({ initial, tz, onClose }: { initial: EditorInit; tz: string
   const [custom, setCustom] = useState<string | null>(repeatKind(e?.recurrenceRule ?? null) === "custom" ? e!.recurrenceRule : null);
   const [editingRule, setEditingRule] = useState<RepeatRule | null>(null);
   const repeatLabel = useRepeatLabel();
+  // Outlook "Room Finder": adding a room puts its address among the guests; it answers at once when the meeting is saved.
+  const rooms = useQuery({ queryKey: ["calendar-rooms"], queryFn: calendarApi.rooms, staleTime: 5 * 60_000 });
   const allDay = Form.useWatch("allDay", form) ?? initial.allDay;
   // Scheduling assistant (Outlook): guests of the organisation free or busy at the chosen time.
   const guests = (Form.useWatch("guests", form) as string[] | undefined) ?? [];
@@ -509,6 +511,19 @@ function EventEditor({ initial, tz, onClose }: { initial: EditorInit; tz: string
           }} />
         )}
         <Form.Item name="location" label={t("calendar.fields.location")}><Input dir="auto" maxLength={500} /></Form.Item>
+        {(rooms.data?.length ?? 0) > 0 && (
+          <Form.Item label={t("calendar.rooms.add")}>
+            <Select showSearch allowClear value={null} placeholder={t("calendar.rooms.placeholder")} aria-label={t("calendar.rooms.add")} optionFilterProp="label"
+              onChange={(email: string | null) => {
+                if (!email) return;
+                const current = (form.getFieldValue("guests") as string[] | undefined) ?? [];
+                if (!current.includes(email)) form.setFieldValue("guests", [...current, email]);
+                const room = rooms.data!.find((r) => r.email === email);
+                if (room && !form.getFieldValue("location")) form.setFieldValue("location", [room.name, room.location].filter(Boolean).join(", "));
+              }}
+              options={rooms.data!.map((r) => ({ value: r.email, label: [r.name, r.capacity ? t("calendar.rooms.seats", { count: r.capacity }) : null, r.location].filter(Boolean).join(" · ") }))} />
+          </Form.Item>
+        )}
         <Form.Item name="guests" label={t("calendar.fields.guests")} extra={t("calendar.fields.guestsHint")} rules={[{
           validator: (_, v: string[]) => (v ?? []).every((a) => /^[^\s@]+@[^\s@]+$/.test(a.trim())) ? Promise.resolve() : Promise.reject(new Error(t("calendar.fields.badGuest"))),
         }]}>

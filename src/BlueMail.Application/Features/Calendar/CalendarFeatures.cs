@@ -212,7 +212,7 @@ public sealed class SaveEventValidator : AbstractValidator<SaveEventCommand>
     }
 }
 
-public sealed class SaveEventHandler(BlueMailDbContext db, ICurrentUser me, Calendars calendars) : IRequestHandler<SaveEventCommand, EventOccurrenceDto>
+public sealed class SaveEventHandler(BlueMailDbContext db, ICurrentUser me, Calendars calendars, RoomBooker rooms) : IRequestHandler<SaveEventCommand, EventOccurrenceDto>
 {
     public async Task<EventOccurrenceDto> Handle(SaveEventCommand c, CancellationToken ct)
     {
@@ -286,17 +286,28 @@ public sealed class SaveEventHandler(BlueMailDbContext db, ICurrentUser me, Cale
         e.Attendees = JsonSerializer.Serialize(people, Calendars.Json);
         await db.SaveChangesAsync(ct);
 
+        // Rooms among the guests are booked (they accept or decline at once) and get no mail.
+        var (answered, roomAddresses) = await rooms.BookAsync(e, people, ct);
+        if (roomAddresses.Count > 0)
+        {
+            people = answered;
+            e.Attendees = JsonSerializer.Serialize(people, Calendars.Json);
+            await db.SaveChangesAsync(ct);
+        }
+
         // Invitations (or updates) to the guests; a guest removed from the list gets a cancellation.
-        await calendars.SendAsync(user, e, "REQUEST", people, ct);
+        await calendars.SendAsync(user, e, "REQUEST", people.Where(p => !roomAddresses.Contains(p.Address)).ToList(), ct);
         var removed = before.Where(b => people.All(p => !p.Address.Equals(b.Address, StringComparison.OrdinalIgnoreCase))).ToList();
-        await calendars.SendAsync(user, e, "CANCEL", removed, ct);
+        var removedAddresses = removed.Select(x => x.Address).ToList();
+        var removedRooms = await db.Rooms.AsNoTracking().Where(r => removedAddresses.Contains(r.Email)).Select(r => r.Email).ToListAsync(ct);
+        await calendars.SendAsync(user, e, "CANCEL", removed.Where(b => !removedRooms.Contains(b.Address)).ToList(), ct);
         return Calendars.Dto(e, e.StartAt, e.EndAt);
     }
 }
 
 public sealed record DeleteEventCommand(Guid Id, DateTimeOffset? Occurrence, Guid? Owner = null) : IRequest<bool>;
 
-public sealed class DeleteEventHandler(BlueMailDbContext db, ICurrentUser me, Calendars calendars) : IRequestHandler<DeleteEventCommand, bool>
+public sealed class DeleteEventHandler(BlueMailDbContext db, ICurrentUser me, Calendars calendars, RoomBooker rooms) : IRequestHandler<DeleteEventCommand, bool>
 {
     public async Task<bool> Handle(DeleteEventCommand c, CancellationToken ct)
     {
@@ -314,6 +325,7 @@ public sealed class DeleteEventHandler(BlueMailDbContext db, ICurrentUser me, Ca
             e.ExceptionDates = [.. e.ExceptionDates, at.ToUniversalTime()];
             e.Sequence++;
             await db.SaveChangesAsync(ct);
+            await rooms.ReleaseAsync(e.Id, at, ct);
             if (e.IsOrganizer)
             {
                 await calendars.SendAsync(user, e, "REQUEST", Calendars.People(e.Attendees), ct);
@@ -324,6 +336,7 @@ public sealed class DeleteEventHandler(BlueMailDbContext db, ICurrentUser me, Ca
 
         e.DeletedAt = DateTimeOffset.UtcNow;
         await db.SaveChangesAsync(ct);
+        await rooms.ReleaseAsync(e.Id, null, ct);
         if (e.IsOrganizer)
         {
             e.Sequence++;
@@ -546,9 +559,20 @@ public sealed class FreeBusyHandler(BlueMailDbContext db) : IRequestHandler<Free
             .Where(e => ids.Contains(e.UserId) && e.Status != "CANCELLED" && e.MyResponse != "DECLINED" && !ShowAs.Available.Contains(e.ShowAs) && e.StartAt < to
                         && (e.RecurrenceRule != null || e.EndAt > from))
             .Take(10_000).ToListAsync(ct);
+        // Rooms of the organisation: busy when booked (Room Finder).
+        var rooms = await db.Rooms.AsNoTracking().Where(r => wanted.Contains(r.Email) && !r.Disabled).Select(r => new { r.Id, r.Email }).ToListAsync(ct);
+        var roomIds = rooms.Select(r => r.Id).ToList();
+        var bookings = roomIds.Count == 0 ? []
+            : await db.RoomBookings.AsNoTracking().Where(b => roomIds.Contains(b.RoomId) && b.StartAt < to && b.EndAt > from).Take(10_000).ToListAsync(ct);
         var result = new List<FreeBusyDto>();
         foreach (var address in wanted)
         {
+            if (rooms.FirstOrDefault(r => r.Email == address) is { } room)
+            {
+                result.Add(new FreeBusyDto(address, true, Merge(bookings.Where(b => b.RoomId == room.Id).Select(b => new BusyInterval(b.StartAt, b.EndAt)))));
+                continue;
+            }
+
             var user = users.FirstOrDefault(u => u.PrimaryEmail == address);
             if (user is null)
             {

@@ -166,6 +166,7 @@
   "error.photo_too_large": "The photo must be at most 1 MB.",
   "error.group_exists": "A group with this name already exists.",
   "error.group_not_found": "Group not found.",
+  "error.room_not_found": "Room not found.",
   "error.no_contacts_in_file": "No contacts were found in this file (vCard or CSV).",
   "error.rule_no_condition": "Give a sender domain or a list id.",
   "error.domain_not_found": "Domain not found.",
