@@ -229,6 +229,10 @@
       "noTls": "Not encrypted in transit"
     },
     "followUp": {
+      "custom": "Custom…",
+      "customTitle": "Custom follow-up",
+      "remindPast": "The reminder must be in the future.",
+      "customHint": "The message is flagged and a task linked to it is added to To Do.",
       "button": "Follow up",
       "today": "Today",
       "tomorrow": "Tomorrow",

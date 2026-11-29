@@ -86,3 +86,9 @@ export function dueTaskReminders(tasks: TaskItem[], now: number, shown: Readonly
 }
 
 export const taskReminderKey = (t: { id: string; reminderAt: string | null }) => `task|${t.id}|${t.reminderAt}`;
+
+/** Outlook "Custom" follow-up: a due date and/or a reminder; a reminder must be in the future (exported for tests). */
+export function customFollowUp(due: string | null, remindIso: string | null, now: number): { dueDate: string | null; reminderAt: string | null } | null {
+  if (remindIso && Date.parse(remindIso) <= now) return null;
+  return { dueDate: due, reminderAt: remindIso };
+}

@@ -17,6 +17,7 @@ import { SweepButton } from "./Sweep";
 import { QuickStepsMenu } from "./QuickSteps";
 import { InviteCard } from "./InviteCard";
 import { followUpDue, taskKeys, tasksApi, type FollowUp } from "../tasks/tasksApi";
+import { FollowUpCustom } from "../tasks/FollowUpCustom";
 import { useMailTargets } from "../../store/mailTarget";
 import { useShortcuts } from "./ShortcutHost";
 import { api, ApiError } from "../../api/client";
@@ -81,6 +82,7 @@ export function ThreadView({ threadId, labels, systemKey, onClose }: Props) {
   const unreadNow = msgs.some((m) => !m.message.seen);
   const starredNow = msgs.some((m) => m.message.starred);
   const closeRef = useRef(onClose);
+  const [customFollow, setCustomFollow] = useState(false);
   closeRef.current = onClose;
   useEffect(() => {
     if (!thread.data) return;
@@ -114,6 +116,12 @@ export function ThreadView({ threadId, labels, systemKey, onClose }: Props) {
   if (thread.isPending) return <Spin className="bm-list-spin" />;
   if (thread.isError || !thread.data) return <Alert type="warning" showIcon message={t("errors.loadThread")} action={<Button onClick={onClose}>{t("mail.back")}</Button>} />;
 
+  const followUpWith = (dueDate: string | null, reminderAt: string | null) => {
+    if (!lastId) return;
+    void Promise.all([run("star", false), tasksApi.create({ title: null, notes: null, dueDate, important: false, completed: false, messageId: lastId, reminderAt })])
+      .then(() => { void qc.invalidateQueries({ queryKey: taskKeys.all }); message.success(t("mail.followUp.done")); },
+        () => message.error(t("errors.actionFailed")));
+  };
   const starred = msgs.some((m) => m.message.starred);
   // Unsubscribe from the newest message that offers it (List-Unsubscribe, RFC 2369 / 8058).
   const unsubscribable = [...msgs].reverse().find((m) => m.message.listUnsubscribe)?.message.id;
@@ -152,19 +160,19 @@ export function ThreadView({ threadId, labels, systemKey, onClose }: Props) {
         )}
         <QuickStepsMenu threadIds={[threadId]} labels={labels} onLeft={onClose} />
         <Dropdown trigger={["click"]} menu={{
-          items: (["today", "tomorrow", "thisWeek", "nextWeek", "noDate"] as const).map((k) => ({ key: k, label: t(`mail.followUp.${k}`) })),
+          items: [...(["today", "tomorrow", "thisWeek", "nextWeek", "noDate"] as const).map((k) => ({ key: k, label: t(`mail.followUp.${k}`) })),
+            { key: "custom", label: t("mail.followUp.custom") }],
           onClick: ({ key }) => {
+            if (key === "custom") { setCustomFollow(true); return; }
             // Outlook "Follow Up": the message is flagged (starred) and a dated task links to it.
             const today = new Intl.DateTimeFormat("en-CA", { timeZone: userFmt.timeZone }).format(new Date());
-            const due = followUpDue(key as FollowUp, today);
-            if (!lastId) return;
-            void Promise.all([run("star", false), tasksApi.create({ title: null, notes: null, dueDate: due, important: false, completed: false, messageId: lastId })])
-              .then(() => { void qc.invalidateQueries({ queryKey: taskKeys.all }); message.success(t("mail.followUp.done")); },
-                () => message.error(t("errors.actionFailed")));
+            followUpWith(followUpDue(key as FollowUp, today), null);
           },
         }}>
           <Tooltip title={t("mail.followUp.button")}><Button type="text" className="bm-ribbon-dup" icon={<FlagOutlined />} aria-label={t("mail.followUp.button")} /></Tooltip>
         </Dropdown>
+        <FollowUpCustom open={customFollow} onCancel={() => setCustomFollow(false)}
+          onOk={(v) => { setCustomFollow(false); followUpWith(v.dueDate, v.reminderAt); }} />
         <Tooltip title={thread.data.pinned ? t("mail.unpin") : t("mail.pin")}>
           <Button type="text" className="bm-ribbon-dup" icon={thread.data.pinned ? <PushpinFilled /> : <PushpinOutlined />} aria-pressed={thread.data.pinned}
             aria-label={thread.data.pinned ? t("mail.unpin") : t("mail.pin")} onClick={() => void run(thread.data!.pinned ? "unpin" : "pin", false)} />

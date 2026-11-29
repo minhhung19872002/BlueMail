@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { dueState, dueTaskReminders, followUpDue, inputOf, taskReminderKey, type TaskItem } from "./tasksApi";
+import { customFollowUp, dueState, dueTaskReminders, followUpDue, inputOf, taskReminderKey, type TaskItem } from "./tasksApi";
 
 describe("tasks", () => {
   it("classifies due dates by calendar day", () => {
@@ -41,5 +41,14 @@ describe("task reminders", () => {
     const done = { ...base, id: "d", reminderAt: "2026-12-01T09:00:00Z", completedAt: "2026-12-01T09:30:00Z" };
     expect(dueTaskReminders([later, due, old, done], now, new Set()).map((t) => t.id)).toEqual(["a"]);
     expect(dueTaskReminders([due], now, new Set([taskReminderKey(due)]))).toEqual([]);
+  });
+});
+
+describe("custom follow-up", () => {
+  const now = Date.parse("2026-11-29T08:00:00Z");
+  it("keeps a due date and a future reminder, refuses a past reminder", () => {
+    expect(customFollowUp("2026-12-01", "2026-11-30T02:00:00.000Z", now)).toEqual({ dueDate: "2026-12-01", reminderAt: "2026-11-30T02:00:00.000Z" });
+    expect(customFollowUp(null, null, now)).toEqual({ dueDate: null, reminderAt: null });
+    expect(customFollowUp("2026-12-01", "2026-11-29T07:00:00.000Z", now)).toBeNull();
   });
 });

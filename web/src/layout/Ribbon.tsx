@@ -20,6 +20,7 @@ import { useCompose } from "../modules/compose/composeStore";
 import { useSaveSettings, useSettings, type MailSettings } from "../modules/settings/settingsApi";
 import { currentTarget, useMailTargets } from "../store/mailTarget";
 import { followUpDue, taskKeys, tasksApi, type FollowUp } from "../modules/tasks/tasksApi";
+import { FollowUpCustom } from "../modules/tasks/FollowUpCustom";
 import { useUserFormat } from "../session";
 import { useUi, type Density, type ReadingPane, type ThemePreference } from "../store/ui";
 
@@ -154,21 +155,27 @@ export function Ribbon({ onToggleFolders, onToggleMyDay, myDay }: { onToggleFold
   };
   // Outlook "Flag": flag now, or flag with a due date (a task in To Do linked to the message), or clear.
   const fmt = useUserFormat();
+  const [customFollow, setCustomFollow] = useState(false);
+  const followUp = (dueDate: string | null, reminderAt: string | null = null) => {
+    if (!target) return;
+    void Promise.all([run("star"), ...target.messageIds.map((messageId) =>
+      tasksApi.create({ title: null, notes: null, dueDate, important: false, completed: false, messageId, reminderAt }))])
+      .then(() => { void qc.invalidateQueries({ queryKey: taskKeys.all }); message.success(t("mail.followUp.done")); },
+        () => message.error(t("errors.actionFailed")));
+  };
   const flagMenu: MenuProps = {
     items: [
       ...(["today", "tomorrow", "thisWeek", "nextWeek", "noDate"] as FollowUp[]).map((k) => ({ key: k, label: t(`mail.followUp.${k}`) })),
+      { key: "custom", label: t("mail.followUp.custom") },
       { type: "divider" as const },
       target?.starred ? { key: "clear", label: t("ribbon.unflag") } : { key: "flag", label: t("ribbon.flag") },
     ],
     onClick: ({ key }) => {
       if (!target) return;
       if (key === "flag" || key === "clear") { void run(key === "flag" ? "star" : "unstar"); return; }
+      if (key === "custom") { setCustomFollow(true); return; }
       const today = new Intl.DateTimeFormat("en-CA", { timeZone: fmt.timeZone }).format(new Date());
-      const due = followUpDue(key as FollowUp, today);
-      void Promise.all([run("star"), ...target.messageIds.map((messageId) =>
-        tasksApi.create({ title: null, notes: null, dueDate: due, important: false, completed: false, messageId }))])
-        .then(() => { void qc.invalidateQueries({ queryKey: taskKeys.all }); message.success(t("mail.followUp.done")); },
-          () => message.error(t("errors.actionFailed")));
+      followUp(followUpDue(key as FollowUp, today));
     },
   };
   const ribbonMenu: MenuProps = {
@@ -285,6 +292,7 @@ export function Ribbon({ onToggleFolders, onToggleMyDay, myDay }: { onToggleFold
             aria-label={mode === "classic" ? t("ribbon.simplified") : t("ribbon.classic")} onClick={() => setMode(mode === "classic" ? "simplified" : "classic")} />
         </Tooltip>
       </div>
+      <FollowUpCustom open={customFollow} onCancel={() => setCustomFollow(false)} onOk={(v) => { setCustomFollow(false); followUp(v.dueDate, v.reminderAt); }} />
       <div className="bm-rb-body" role="tabpanel">
         {tab === "file" ? fileTab : tab === "home" ? home : tab === "view" ? viewTab : helpTab}
       </div>

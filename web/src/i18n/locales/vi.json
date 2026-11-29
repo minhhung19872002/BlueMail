@@ -229,6 +229,10 @@
       "noTls": "Không mã hoá khi truyền"
     },
     "followUp": {
+      "custom": "Tuỳ chỉnh…",
+      "customTitle": "Theo dõi tuỳ chỉnh",
+      "remindPast": "Giờ nhắc phải ở tương lai.",
+      "customHint": "Thư được gắn cờ và một việc liên kết với thư được thêm vào Việc cần làm.",
       "button": "Theo dõi",
       "today": "Hôm nay",
       "tomorrow": "Ngày mai",
