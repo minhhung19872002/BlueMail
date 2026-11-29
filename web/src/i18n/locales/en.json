@@ -1688,11 +1688,16 @@
   "ribbon": {
     "title": "Ribbon",
     "tab": {
+      "file": "File",
       "home": "Home",
       "view": "View",
       "help": "Help"
     },
     "group": {
+      "info": "Info",
+      "openExport": "Open & export",
+      "manage": "Manage",
+      "options": "Options",
       "new": "New",
       "delete": "Delete",
       "report": "Report",
@@ -1705,6 +1710,7 @@
       "layout": "Layout",
       "help": "Help"
     },
+    "options": "Options",
     "newMail": "New mail",
     "delete": "Delete",
     "report": "Report",

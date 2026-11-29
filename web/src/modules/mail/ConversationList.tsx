@@ -134,7 +134,7 @@ export function ConversationList({ scope, systemKey, labels, title, openThreadId
     if (selected.size === 0) { setTarget(null); return; }
     const picked = [...pinned, ...items].filter((c) => selected.has(c.threadId));
     setTarget({
-      threadIds: [...selected], unread: picked.some((c) => c.unreadCount > 0), starred: picked.length > 0 && picked.every((c) => c.starred),
+      threadIds: [...selected], messageIds: picked.map((c) => c.latestMessageId), unread: picked.some((c) => c.unreadCount > 0), starred: picked.length > 0 && picked.every((c) => c.starred),
       pinned: picked.length > 0 && picked.every((c) => c.pinned), leave: () => setSelected(new Set()),
     });
   // eslint-disable-next-line react-hooks/exhaustive-deps

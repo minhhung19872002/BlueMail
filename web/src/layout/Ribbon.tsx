@@ -5,7 +5,8 @@ import {
   BgColorsOutlined, ClockCircleOutlined, DeleteOutlined, DownOutlined, EditOutlined, FlagFilled, FlagOutlined, FolderOpenOutlined,
   InboxOutlined, LayoutOutlined, MenuOutlined, MailOutlined, MenuFoldOutlined, PrinterOutlined, PushpinFilled, PushpinOutlined, QuestionCircleOutlined,
   ReadOutlined, RollbackOutlined, SettingOutlined, ShareAltOutlined, StopOutlined, TagOutlined, UnorderedListOutlined, UpOutlined,
-  CarryOutOutlined, ColumnHeightOutlined, EyeOutlined, UsergroupAddOutlined,
+  CarryOutOutlined, ColumnHeightOutlined, EyeOutlined, UsergroupAddOutlined, UserOutlined, SafetyOutlined, ImportOutlined, CoffeeOutlined,
+  FilterOutlined, SignatureOutlined, ForwardOutlined,
 } from "@ant-design/icons";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
@@ -18,9 +19,11 @@ import { helpEvent, sendCommand } from "../modules/mail/shortcuts";
 import { useCompose } from "../modules/compose/composeStore";
 import { useSaveSettings, useSettings, type MailSettings } from "../modules/settings/settingsApi";
 import { currentTarget, useMailTargets } from "../store/mailTarget";
+import { followUpDue, taskKeys, tasksApi, type FollowUp } from "../modules/tasks/tasksApi";
+import { useUserFormat } from "../session";
 import { useUi, type Density, type ReadingPane, type ThemePreference } from "../store/ui";
 
-type Tab = "home" | "view" | "help";
+type Tab = "file" | "home" | "view" | "help";
 
 /** One ribbon command: a big icon over its label (classic) or icon and label on one line (simplified). */
 function Cmd({ icon, label, onClick, disabled, menu, pressed }: {
@@ -149,6 +152,25 @@ export function Ribbon({ onToggleFolders, onToggleMyDay, myDay }: { onToggleFold
     items: (["system", "light", "dark"] as ThemePreference[]).map((m) => ({ key: m, label: t(`theme.${m}`) })),
     onClick: ({ key }) => { setTheme(key as ThemePreference); void save({ theme: key.toUpperCase() as MailSettings["theme"] }); },
   };
+  // Outlook "Flag": flag now, or flag with a due date (a task in To Do linked to the message), or clear.
+  const fmt = useUserFormat();
+  const flagMenu: MenuProps = {
+    items: [
+      ...(["today", "tomorrow", "thisWeek", "nextWeek", "noDate"] as FollowUp[]).map((k) => ({ key: k, label: t(`mail.followUp.${k}`) })),
+      { type: "divider" as const },
+      target?.starred ? { key: "clear", label: t("ribbon.unflag") } : { key: "flag", label: t("ribbon.flag") },
+    ],
+    onClick: ({ key }) => {
+      if (!target) return;
+      if (key === "flag" || key === "clear") { void run(key === "flag" ? "star" : "unstar"); return; }
+      const today = new Intl.DateTimeFormat("en-CA", { timeZone: fmt.timeZone }).format(new Date());
+      const due = followUpDue(key as FollowUp, today);
+      void Promise.all([run("star"), ...target.messageIds.map((messageId) =>
+        tasksApi.create({ title: null, notes: null, dueDate: due, important: false, completed: false, messageId }))])
+        .then(() => { void qc.invalidateQueries({ queryKey: taskKeys.all }); message.success(t("mail.followUp.done")); },
+          () => message.error(t("errors.actionFailed")));
+    },
+  };
   const ribbonMenu: MenuProps = {
     selectable: true, selectedKeys: [mode],
     items: [{ key: "classic", label: t("ribbon.classic") }, { key: "simplified", label: t("ribbon.simplified") }],
@@ -185,8 +207,8 @@ export function Ribbon({ onToggleFolders, onToggleMyDay, myDay }: { onToggleFold
           : <Cmd icon={<MailOutlined />} label={target.unread ? t("ribbon.markRead") : t("ribbon.markUnread")}
               onClick={() => void run(target.unread ? "markRead" : "markUnread")} />}
         <Cmd icon={<TagOutlined />} label={t("ribbon.categorize")} disabled={none} menu={categorizeMenu} />
-        <Cmd icon={target?.starred ? <FlagFilled className="bm-flag-on" /> : <FlagOutlined />} label={target?.starred ? t("ribbon.unflag") : t("ribbon.flag")}
-          disabled={none} pressed={target?.starred} onClick={() => void run(target?.starred ? "unstar" : "star")} />
+        <Cmd icon={target?.starred ? <FlagFilled className="bm-flag-on" /> : <FlagOutlined />} label={t("ribbon.flag")}
+          disabled={none} pressed={target?.starred} menu={flagMenu} />
         <Cmd icon={target?.pinned ? <PushpinFilled /> : <PushpinOutlined />} label={target?.pinned ? t("mail.unpin") : t("mail.pin")}
           disabled={none} pressed={target?.pinned} onClick={() => void run(target?.pinned ? "unpin" : "pin")} />
         {none
@@ -223,6 +245,27 @@ export function Ribbon({ onToggleFolders, onToggleMyDay, myDay }: { onToggleFold
     </>
   );
 
+  const fileTab = (
+    <>
+      <Group name={t("ribbon.group.info")}>
+        <Cmd icon={<UserOutlined />} label={t("settings.tabs.accounts")} onClick={() => navigate("/settings?tab=accounts")} />
+        <Cmd icon={<SafetyOutlined />} label={t("nav.sessions")} onClick={() => navigate("/settings/sessions")} />
+      </Group>
+      <Group name={t("ribbon.group.openExport")}>
+        <Cmd icon={<ImportOutlined />} label={t("settings.tabs.import")} onClick={() => navigate("/settings?tab=import")} />
+      </Group>
+      <Group name={t("ribbon.group.manage")}>
+        <Cmd icon={<CoffeeOutlined />} label={t("nav.vacation")} onClick={() => navigate("/settings/vacation")} />
+        <Cmd icon={<FilterOutlined />} label={t("nav.filters")} onClick={() => navigate("/settings/filters")} />
+        <Cmd icon={<SignatureOutlined />} label={t("nav.signatures")} onClick={() => navigate("/settings/signatures")} />
+        <Cmd icon={<ForwardOutlined />} label={t("nav.forwarding")} onClick={() => navigate("/settings/forwarding")} />
+      </Group>
+      <Group name={t("ribbon.group.options")}>
+        <Cmd icon={<SettingOutlined />} label={t("ribbon.options")} onClick={() => navigate("/settings")} />
+      </Group>
+    </>
+  );
+
   const helpTab = (
     <Group name={t("ribbon.group.help")}>
       <Cmd icon={<QuestionCircleOutlined />} label={t("shortcuts.title")} onClick={() => window.dispatchEvent(new Event(helpEvent))} />
@@ -233,7 +276,7 @@ export function Ribbon({ onToggleFolders, onToggleMyDay, myDay }: { onToggleFold
     <div className={`bm-ribbon bm-ribbon-${mode}`} role="region" aria-label={t("ribbon.title")}>
       <div className="bm-rb-tabs" role="tablist" aria-label={t("ribbon.title")}>
         <Button type="text" icon={<MenuOutlined />} onClick={onToggleFolders} aria-label={t("nav.toggleMenu")} className="bm-rb-menu" />
-        {(["home", "view", "help"] as Tab[]).map((k) => (
+        {(["file", "home", "view", "help"] as Tab[]).map((k) => (
           <button key={k} type="button" role="tab" aria-selected={tab === k} className="bm-rb-tab" onClick={() => setTab(k)}>{t(`ribbon.tab.${k}`)}</button>
         ))}
         <span className="bm-header-spacer" />
@@ -243,7 +286,7 @@ export function Ribbon({ onToggleFolders, onToggleMyDay, myDay }: { onToggleFold
         </Tooltip>
       </div>
       <div className="bm-rb-body" role="tabpanel">
-        {tab === "home" ? home : tab === "view" ? viewTab : helpTab}
+        {tab === "file" ? fileTab : tab === "home" ? home : tab === "view" ? viewTab : helpTab}
       </div>
     </div>
   );

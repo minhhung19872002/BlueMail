@@ -10,7 +10,7 @@ Ký hiệu: ✅ có · ⚠️ có một phần · ❌ chưa có · — không á
 
 | Outlook | BlueMail | Ghi chú |
 |---|---|---|
-| Giao diện: ribbon Trang chủ / Xem / Trợ giúp (đầy đủ hoặc gọn), màu Fluent, cột thư mục có biểu tượng, danh sách và ngăn đọc là hai khung | ✅ | Trên máy tính; điện thoại giữ thanh lệnh gọn của danh sách như Outlook mobile. Ribbon tác động lên các hội thoại đã tick, nếu không thì hội thoại đang mở; mờ khi không có gì để tác động |
+| Giao diện: ribbon Tệp / Trang chủ / Xem / Trợ giúp (đầy đủ hoặc gọn), màu Fluent, cột thư mục có biểu tượng, danh sách và ngăn đọc là hai khung | ✅ | Trên máy tính; điện thoại giữ thanh lệnh gọn của danh sách như Outlook mobile. Ribbon tác động lên các hội thoại đã tick, nếu không thì hội thoại đang mở; mờ khi không có gì để tác động |
 | Ngăn đọc bên phải / dưới / tắt | ✅ | Mặc định bên phải như Outlook trên web; mật độ hiển thị |
 | Message preview (văn bản xem trước, tệp đính kèm trong danh sách) | ✅ | Hai tuỳ chọn trong Cài đặt; chip tệp "+N" như Outlook |
 | My Day (lịch hôm nay và việc cần làm cạnh thư) | ✅ | Nút ở thanh trên: ngăn bên phải có tab Lịch (chuyển ngày) và Việc cần làm (thêm, xong, quan trọng) |
@@ -28,7 +28,7 @@ Ký hiệu: ✅ có · ⚠️ có một phần · ❌ chưa có · — không á
 | Categorize | ✅ | Nhãn màu, lồng nhau |
 | Rules | ✅ | Bộ lọc với ngôn ngữ tìm kiếm |
 | Filter Email (Unread, Has attachments, Flagged…) | ✅ | Menu "Lọc": Tất cả / Chưa đọc / Gắn sao / Gửi cho tôi / Quan trọng / Có tệp |
-| Follow Up (cờ có hạn: Hôm nay, Ngày mai, Tuần này, Tuần sau, Không hạn) | ✅ | Gắn cờ (sao, đồng bộ IMAP `\Flagged`) và tạo việc có hạn liên kết thư; hạn tuần này/tuần sau là thứ Sáu như Outlook |
+| Follow Up (cờ có hạn: Hôm nay, Ngày mai, Tuần này, Tuần sau, Không hạn) | ✅ | Menu "Gắn cờ" trên ribbon (máy tính), nút Theo dõi trên điện thoại: gắn cờ (sao, đồng bộ IMAP `\Flagged`) và tạo việc có hạn liên kết thư; hạn tuần này/tuần sau là thứ Sáu như Outlook |
 | Snooze, Schedule send, Undo send | ✅ | |
 | Pin (ghim lên đầu thư mục) | ✅ | Nút ghim trên thư và khi rê chuột trên danh sách; nhóm "Đã ghim" ở đầu trang đầu; từ khoá IMAP `$Pinned`, tìm bằng `is:pinned` |
 | Mark all as read | ✅ | Nút trên thanh danh sách khi chưa chọn thư: mọi thư chưa đọc của thư mục (cả các trang sau), chạy nền |

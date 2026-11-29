@@ -3,6 +3,8 @@ import { create } from "zustand";
 /** What the ribbon acts on: the conversations checked in the list, or the one open in the reading pane. */
 export interface MailTarget {
   threadIds: string[];
+  /** Newest message of each conversation (a follow-up task links to it). */
+  messageIds: string[];
   unread: boolean;
   starred: boolean;
   pinned: boolean;

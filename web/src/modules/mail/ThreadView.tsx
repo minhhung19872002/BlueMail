@@ -84,8 +84,8 @@ export function ThreadView({ threadId, labels, systemKey, onClose }: Props) {
   closeRef.current = onClose;
   useEffect(() => {
     if (!thread.data) return;
-    setTarget({ threadIds: [threadId], unread: unreadNow, starred: starredNow, pinned: pinnedNow, leave: () => closeRef.current() });
-  }, [thread.data, threadId, unreadNow, starredNow, pinnedNow, setTarget]);
+    setTarget({ threadIds: [threadId], messageIds: lastId ? [lastId] : [], unread: unreadNow, starred: starredNow, pinned: pinnedNow, leave: () => closeRef.current() });
+  }, [thread.data, threadId, lastId, unreadNow, starredNow, pinnedNow, setTarget]);
   useEffect(() => () => setTarget(null), [setTarget]);
   const openCompose = useCompose((s) => s.open);
   const replyWith = (mode: "reply" | "replyAll" | "forward") => {
@@ -163,7 +163,7 @@ export function ThreadView({ threadId, labels, systemKey, onClose }: Props) {
                 () => message.error(t("errors.actionFailed")));
           },
         }}>
-          <Tooltip title={t("mail.followUp.button")}><Button type="text" icon={<FlagOutlined />} aria-label={t("mail.followUp.button")} /></Tooltip>
+          <Tooltip title={t("mail.followUp.button")}><Button type="text" className="bm-ribbon-dup" icon={<FlagOutlined />} aria-label={t("mail.followUp.button")} /></Tooltip>
         </Dropdown>
         <Tooltip title={thread.data.pinned ? t("mail.unpin") : t("mail.pin")}>
           <Button type="text" className="bm-ribbon-dup" icon={thread.data.pinned ? <PushpinFilled /> : <PushpinOutlined />} aria-pressed={thread.data.pinned}

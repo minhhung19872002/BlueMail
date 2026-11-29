@@ -1688,11 +1688,16 @@
   "ribbon": {
     "title": "Thanh lệnh",
     "tab": {
+      "file": "Tệp",
       "home": "Trang chủ",
       "view": "Xem",
       "help": "Trợ giúp"
     },
     "group": {
+      "info": "Thông tin",
+      "openExport": "Mở và xuất",
+      "manage": "Quản lý",
+      "options": "Tuỳ chọn",
       "new": "Mới",
       "delete": "Xoá",
       "report": "Báo cáo",
@@ -1705,6 +1710,7 @@
       "layout": "Bố cục",
       "help": "Trợ giúp"
     },
+    "options": "Tuỳ chọn",
     "newMail": "Thư mới",
     "delete": "Xoá",
     "report": "Báo cáo",

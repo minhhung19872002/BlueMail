@@ -234,3 +234,23 @@ test("jump to a date shows that day and earlier, kept in the URL", async ({ page
   await chip.locator(".ant-tag-close-icon").click();
   await expect(page).not.toHaveURL(/[?&]j=/);
 });
+
+test("ribbon: flag with a due date, and the File tab", async ({ page }) => {
+  test.skip(isPhone(page), "phones have no ribbon (Outlook mobile)");
+  await signIn(page, "minh@bluemail.test");
+  const ribbon = page.getByRole("region", { name: "Thanh lệnh" });
+  await expect(ribbon.getByRole("button", { name: "Xoá", exact: true })).toBeDisabled();
+  await page.locator(".bm-conv-main").first().click();
+  await expect(ribbon.getByRole("button", { name: "Xoá", exact: true })).toBeEnabled();
+  await ribbon.getByRole("button", { name: "Gắn cờ" }).click();
+  const task = page.waitForResponse((r) => r.url().endsWith("/api/v1/tasks") && r.request().method() === "POST");
+  await page.getByRole("menuitem", { name: "Ngày mai" }).click();
+  expect((await task).ok()).toBeTruthy();
+  await expect(page.getByText("Đã gắn cờ và thêm vào Việc cần làm.")).toBeVisible();
+
+  await ribbon.getByRole("tab", { name: "Tệp" }).click();
+  await expectNoHorizontalScroll(page);
+  await page.screenshot({ path: `out/ribbon-file-${page.viewportSize()?.width}.png` });
+  await ribbon.getByRole("button", { name: "Trả lời tự động" }).click();
+  await expect(page).toHaveURL(/\/settings\/vacation/);
+});
