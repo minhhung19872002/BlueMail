@@ -937,6 +937,32 @@ public class SendingTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task Plain_text_mail_has_no_html_part()
+    {
+        using var priya = await Client("priya@acme.test");
+        var subject = "Văn bản thuần " + Guid.NewGuid().ToString("N")[..8];
+        var draftId = await SaveDraft(priya, new
+        {
+            to = new[] { new { name = (string?)null, address = "partner1@partner.test" } },
+            subject,
+            html = "<p>Xin chào <b>anh</b></p><ul><li>một</li></ul>",
+            plainText = true,
+        });
+        var send = await Data(await priya.PostAsJsonAsync($"/api/v1/mail/drafts/{draftId}/send", new { undoSeconds = 5 }));
+        var outgoingId = send.GetProperty("outgoingId").GetGuid();
+        await MakeDue(outgoingId);
+        await Dispatcher.RunOnceAsync(default);
+        var queued = await Db(db => db.OutboundMessages.IgnoreQueryFilters().SingleAsync(m => m.OutgoingId == outgoingId));
+        await using var scope = stack.ApiScope();
+        var raw = new MemoryStream();
+        await scope.ServiceProvider.GetRequiredService<BlobStore>().ReadAsync(queued.TenantId, queued.BlobSha256, raw);
+        var text = Encoding.UTF8.GetString(raw.ToArray());
+        text.Should().NotContain("text/html").And.Contain("text/plain");
+        // Mail other tests leave queued is not this test's to deliver.
+        await Db(db => db.OutboundRecipients.IgnoreQueryFilters().Where(r => r.OutboundMessageId == queued.Id).ExecuteUpdateAsync(r => r.SetProperty(x => x.NextAttemptAt, DateTimeOffset.UtcNow.AddDays(1))));
+    }
+
+    [Fact]
     public async Task Resend_makes_a_copy_with_the_same_recipients_and_only_for_my_own_mail()
     {
         using var priya = await Client("priya@acme.test");

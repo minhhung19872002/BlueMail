@@ -191,6 +191,7 @@ public class UnsubscribeAndSettingsTests
             .Should().Equal("dev@lists.vn", "lists.vn");
         MailSettings.Normalize(new MailSettings { DefaultReminderMinutes = 99_999 }).DefaultReminderMinutes.Should().Be(10);
         MailSettings.Normalize(new MailSettings { AutoArchiveDays = 0 }).AutoArchiveDays.Should().BeNull();
+        MailSettings.Normalize(new MailSettings { ComposeFormat = "RTF" }).ComposeFormat.Should().Be("HTML");
         MailSettings.Normalize(new MailSettings { AutoArchiveDays = 90 }).AutoArchiveDays.Should().Be(90);
         MailSettings.Normalize(new MailSettings { DefaultReminderMinutes = null }).DefaultReminderMinutes.Should().BeNull("no reminder is a choice");
         MailSettings.Normalize(new MailSettings { BlockedEncodings = ["CYRILLIC", "KLINGON", "CYRILLIC", "KOREAN"] }).BlockedEncodings.Should().Equal("CYRILLIC", "KOREAN");

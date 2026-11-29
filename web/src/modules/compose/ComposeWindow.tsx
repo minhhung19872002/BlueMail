@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { MailOutlined } from "@ant-design/icons";
 import { AttachItem } from "./AttachItem";
+import { useSettings } from "../settings/settingsApi";
 import { followUpDue, type FollowUp } from "../tasks/tasksApi";
 import { App, Button, Checkbox, DatePicker, Dropdown, Input, Modal, Progress, Select, Space, Tag, Tooltip, Typography, type MenuProps } from "antd";
 import {
@@ -59,6 +60,7 @@ export function ComposeWindow({ w }: { w: ComposeWindowState }) {
   const [custom, setCustom] = useState<Dayjs | null>(null);
   const fromOptions = useQuery({ queryKey: ["fromOptions"], queryFn: composeApi.fromOptions, staleTime: 300_000 });
   const signatures = useQuery({ queryKey: ["signatures"], queryFn: composeApi.signatures, staleTime: 60_000 });
+  const settings = useSettings();
   const templates = useQuery({ queryKey: ["templates"], queryFn: composeApi.templates, staleTime: 60_000 });
 
   // Load: an existing draft, or a new state (reply/forward prefill or empty) with the default signature.
@@ -77,6 +79,8 @@ export function ComposeWindow({ w }: { w: ComposeWindowState }) {
         s = { ...s, html: toEditorHtml(s.html, (id) => previews.current.get(id)) };
       } else {
         s = w.initial ?? emptyDraft();
+        // Outlook "Compose messages in this format": new messages start as plain text when chosen.
+        if (!w.initial && settings?.composeFormat === "PLAIN") s = { ...s, plainText: true };
         const sigs = signatures.data ?? (await composeApi.signatures().catch(() => []));
         const isReply = s.mode === "reply" || s.mode === "replyAll" || s.mode === "forward";
         const sig = sigs.find((x) => (isReply ? x.isDefaultReply : x.isDefaultNew) && (!x.fromAddress || x.fromAddress === s.from)) ?? null;
@@ -464,7 +468,8 @@ function MessageOptions({ state, patch, onReplyTo }: { state: DraftState; patch:
   const sensitivity = state.sensitivity ?? "normal";
   const [expiring, setExpiring] = useState(false);
   const selected = [...(importance !== "normal" ? [importance] : []), ...(state.readReceipt ? ["receipt"] : []), ...(state.deliveryReceipt ? ["delivery"] : []), ...(votingKey ? [`vote:${votingKey}`] : []),
-    ...(sensitivity !== "normal" ? [`sens:${sensitivity}`] : []), ...(state.expiresAt ? ["expires"] : []), ...(state.recipientFlag ? ["rflag"] : [])];
+    ...(sensitivity !== "normal" ? [`sens:${sensitivity}`] : []), ...(state.expiresAt ? ["expires"] : []), ...(state.recipientFlag ? ["rflag"] : []),
+    ...(state.plainText ? ["plain"] : [])];
   const icon = importance === "high" ? <ExclamationOutlined /> : importance === "low" ? <ArrowDownOutlined /> : <ControlOutlined />;
   return (
     <>
@@ -489,6 +494,8 @@ function MessageOptions({ state, patch, onReplyTo }: { state: DraftState; patch:
         // Outlook Message Options: "Sensitivity" and "Expires after".
         { key: "sens", label: t("compose.sensitivity.title"), children: sensitivities.map((v) => ({ key: `sens:${v}`, label: t(`compose.sensitivity.${v}`) })) },
         { key: "expires", label: state.expiresAt ? t("compose.expires.on", { date: new Date(state.expiresAt).toLocaleString() }) : t("compose.expires.set") },
+        // Outlook "Format Text › Plain Text": no HTML is sent (formatting and pictures in the text are not kept).
+        { key: "plain", label: t("compose.plainText") },
         // Outlook "Flag for Recipients": the message arrives flagged, with a follow-up due then.
         { key: "rflag", label: t("compose.recipientFlag.title"), children: [
           ...(["today", "tomorrow", "thisWeek", "nextWeek", "noDate"] as FollowUp[]).map((k) => ({ key: `rflag:${k}`, label: t(`mail.followUp.${k}`) })),
@@ -496,7 +503,8 @@ function MessageOptions({ state, patch, onReplyTo }: { state: DraftState; patch:
         ] },
       ],
       onClick: ({ key }) => {
-        if (key === "rflag:none") patch({ recipientFlag: null, recipientFlagDue: null });
+        if (key === "plain") patch({ plainText: !state.plainText });
+        else if (key === "rflag:none") patch({ recipientFlag: null, recipientFlagDue: null });
         else if (key.startsWith("rflag:")) {
           const due = followUpDue(key.slice(6) as FollowUp, dayjs().format("YYYY-MM-DD"));
           patch({ recipientFlag: t("compose.recipientFlag.followUp"), recipientFlagDue: due ? dayjs(due).hour(17).minute(0).second(0).toISOString() : null });

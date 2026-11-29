@@ -132,6 +132,12 @@ function General() {
       </Form.Item>
       </div>
       <Space direction="vertical">
+        {/* Outlook "Compose messages in this format". */}
+        <Radio.Group aria-label={t("settings.composeFormat.title")} value={s.composeFormat} onChange={(e) => save({ composeFormat: e.target.value as MailSettings["composeFormat"] })}>
+          <Radio value="HTML">{t("settings.composeFormat.html")}</Radio>
+          <Radio value="PLAIN">{t("settings.composeFormat.plain")}</Radio>
+        </Radio.Group> <span>{t("settings.composeFormat.title")}</span>
+        <br />
         {/* Outlook "AutoArchive": old read mail leaves the Inbox by itself. */}
         <Select size="small" style={{ minInlineSize: 220 }} value={s.autoArchiveDays ?? 0} aria-label={t("settings.autoArchive.title")}
           options={[0, 7, 30, 90, 180, 365].map((d) => ({ value: d, label: d === 0 ? t("settings.autoArchive.off") : t("settings.autoArchive.after", { count: d }) }))}

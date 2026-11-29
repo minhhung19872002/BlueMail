@@ -608,7 +608,8 @@
       "title": "Flag for recipients",
       "clear": "Clear the flag",
       "followUp": "Follow up"
-    }
+    },
+    "plainText": "Plain text (no formatting)"
   },
   "signatures": {
     "title": "Signatures and templates",
@@ -1066,6 +1067,11 @@
       "title": "AutoArchive read mail in the Inbox",
       "off": "Off",
       "after": "{count, plural, one {After # day} other {After # days}}"
+    },
+    "composeFormat": {
+      "title": "Compose messages in",
+      "html": "HTML",
+      "plain": "Plain text"
     }
   },
   "shortcuts": {

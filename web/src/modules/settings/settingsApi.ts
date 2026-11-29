@@ -54,6 +54,8 @@ export interface MailSettings {
   secondTimeZone: string | null;
   /** Outlook calendar options: week numbers, and the reminder new events start with (minutes, null = none). */
   showWeekNumbers: boolean;
+  /** Outlook "Compose messages in this format". */
+  composeFormat: "HTML" | "PLAIN";
   /** Outlook "AutoArchive": days after which read Inbox mail is archived; null = off. */
   autoArchiveDays: number | null;
   defaultReminderMinutes: number | null;

@@ -608,7 +608,8 @@
       "title": "Gắn cờ cho người nhận",
       "clear": "Bỏ cờ",
       "followUp": "Theo dõi"
-    }
+    },
+    "plainText": "Văn bản thuần (không định dạng)"
   },
   "signatures": {
     "title": "Chữ ký và mẫu thư",
@@ -1066,6 +1067,11 @@
       "title": "Tự lưu trữ thư đã đọc trong Hộp thư đến",
       "off": "Tắt",
       "after": "{count, plural, other {Sau # ngày}}"
+    },
+    "composeFormat": {
+      "title": "Soạn thư dạng",
+      "html": "HTML",
+      "plain": "Văn bản thuần"
     }
   },
   "shortcuts": {

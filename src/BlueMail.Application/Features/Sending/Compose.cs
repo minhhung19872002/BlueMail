@@ -64,6 +64,9 @@ public sealed record DraftState
 
     public DateTimeOffset? RecipientFlagDue { get; init; }
 
+    /// <summary>Outlook "Format Text › Plain Text": only a text/plain body is sent (pictures in the text become attachments).</summary>
+    public bool PlainText { get; init; }
+
     public static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
     public IEnumerable<DraftAddress> AllRecipients => To.Concat(Cc).Concat(Bcc);
@@ -163,7 +166,7 @@ public sealed partial class MimeComposer(UploadStore uploads, PgMailStore store,
                 FileName = a.FileName,
                 ContentType = a.ContentType,
                 Open = () => new MemoryStream(bytes, writable: false),
-                ContentId = a.Inline && a.UploadId is { } u ? $"{u:N}@upload" : null,
+                ContentId = a.Inline && !s.PlainText && a.UploadId is { } u ? $"{u:N}@upload" : null,
             });
         }
 
@@ -227,7 +230,7 @@ public sealed partial class MimeComposer(UploadStore uploads, PgMailStore store,
             InReplyTo = s.InReplyTo,
             References = s.References,
             TextBody = text,
-            HtmlBody = html.Length == 0 ? null : html,
+            HtmlBody = s.PlainText || html.Length == 0 ? null : html,
             Attachments = atts,
             ExtraHeaders = headers,
         };

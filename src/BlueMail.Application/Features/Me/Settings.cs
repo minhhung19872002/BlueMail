@@ -57,6 +57,9 @@ public sealed record MailSettings
     /// </summary>
     public int? AutoArchiveDays { get; init; }
 
+    /// <summary>Outlook "Compose messages in this format": HTML or PLAIN (new messages start that way).</summary>
+    public string ComposeFormat { get; init; } = "HTML";
+
     /// <summary>Outlook calendar options "Show week numbers" (ISO 8601).</summary>
     public bool ShowWeekNumbers { get; init; }
 
@@ -194,6 +197,7 @@ public sealed record MailSettings
             BlockedTopLevelDomains = (s.BlockedTopLevelDomains ?? []).Select(x => x.Trim().TrimStart('.').ToLowerInvariant())
                 .Where(x => x.Length is >= 2 and <= 63 && x.All(c => char.IsAsciiLetterOrDigit(c) || c == '-') && char.IsAsciiLetter(x[0]))
                 .Distinct().Take(MaxBlockedTopLevelDomains).ToList(),
+            ComposeFormat = s.ComposeFormat is "HTML" or "PLAIN" ? s.ComposeFormat : d.ComposeFormat,
             AutoArchiveDays = s.AutoArchiveDays is >= 1 and <= 3650 ? s.AutoArchiveDays : null,
             DefaultReminderMinutes = s.DefaultReminderMinutes is null or (>= 0 and <= 10_080) ? s.DefaultReminderMinutes : d.DefaultReminderMinutes,
             SecondTimeZone = s.SecondTimeZone is { Length: > 0 and <= 64 } z && TimeZoneInfo.TryFindSystemTimeZoneById(z, out _) ? z : null,
