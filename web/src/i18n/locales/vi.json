@@ -565,7 +565,8 @@
     "signature": "Chữ ký",
     "manageSignatures": "Quản lý chữ ký…",
     "superscript": "Chỉ số trên (Ctrl+Shift+=)",
-    "subscript": "Chỉ số dưới (Ctrl+=)"
+    "subscript": "Chỉ số dưới (Ctrl+=)",
+    "formatPainter": "Sao chép định dạng"
   },
   "signatures": {
     "title": "Chữ ký và mẫu thư",

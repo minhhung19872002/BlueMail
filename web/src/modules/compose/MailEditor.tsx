@@ -3,7 +3,7 @@ import { Button, Divider, Dropdown, Input, Popover, Space, Tooltip } from "antd"
 import {
   AlignCenterOutlined, AlignLeftOutlined, AlignRightOutlined, BoldOutlined, ClearOutlined, FontColorsOutlined, FontSizeOutlined,
   ItalicOutlined, LinkOutlined, OrderedListOutlined, PictureOutlined, StrikethroughOutlined, TableOutlined, UnderlineOutlined,
-  UnorderedListOutlined, MenuFoldOutlined, MenuUnfoldOutlined, HighlightOutlined, SmileOutlined, MenuOutlined, UndoOutlined, RedoOutlined,
+  UnorderedListOutlined, FormatPainterOutlined, MenuFoldOutlined, MenuUnfoldOutlined, HighlightOutlined, SmileOutlined, MenuOutlined, UndoOutlined, RedoOutlined,
 } from "@ant-design/icons";
 import { EditorContent, useEditor, type Editor } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
@@ -16,7 +16,7 @@ import { useTranslation } from "react-i18next";
 import { emojis, fontFamilies, fontSizes, highlightColors, textColors } from "./editorPalette";
 import { composeApi, type Suggestion } from "./composeApi";
 import { mentionQuery } from "./compose";
-import { Subscript, Superscript } from "./editorMarks";
+import { applyFormat, copyFormat, Subscript, Superscript, type CopiedFormat } from "./editorMarks";
 
 /** Image node that remembers which upload it came from (data-upload), so the stored HTML can use cid: references. */
 const UploadImage = Image.extend({
@@ -156,6 +156,22 @@ export function MailEditor({ initialHtml, onChange, onImage, onReady, ariaLabel,
 function Toolbar({ editor, onPickImage }: { editor: Editor; onPickImage: (f: FileList | null) => void }) {
   const { t } = useTranslation();
   const [link, setLink] = useState("");
+  // Format Painter: formatting copied by the button, put on the next text selected with the mouse (Escape cancels).
+  const [painter, setPainter] = useState<CopiedFormat | null>(null);
+  useEffect(() => {
+    if (!painter) return;
+    const dom = editor.view.dom;
+    const up = () => setTimeout(() => { if (applyFormat(editor, painter)) setPainter(null); });
+    const key = (e: KeyboardEvent) => { if (e.key === "Escape") setPainter(null); };
+    dom.addEventListener("mouseup", up);
+    dom.addEventListener("keydown", key);
+    dom.classList.add("bm-painting");
+    return () => {
+      dom.removeEventListener("mouseup", up);
+      dom.removeEventListener("keydown", key);
+      dom.classList.remove("bm-painting");
+    };
+  }, [editor, painter]);
   const [, force] = useState(0);
   useEffect(() => {
     const h = () => force((n) => n + 1);
@@ -179,6 +195,7 @@ function Toolbar({ editor, onPickImage }: { editor: Editor; onPickImage: (f: Fil
       <Space size={0} wrap>
         {b(t("compose.undoEdit"), <UndoOutlined />, false, () => c().undo().run())}
         {b(t("compose.redoEdit"), <RedoOutlined />, false, () => c().redo().run())}
+        {b(t("compose.formatPainter"), <FormatPainterOutlined />, painter !== null, () => { setPainter(painter ? null : copyFormat(editor)); editor.commands.focus(); })}
         <Divider type="vertical" />
         <Dropdown trigger={["click"]} menu={{
           // Outlook "Styles": Normal and headings.

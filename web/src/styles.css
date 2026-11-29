@@ -476,3 +476,6 @@ kbd { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; bor
 
 /* Superscript / subscript buttons in the compose toolbar. */
 .bm-script-icon { font-family: serif; font-size: 14px; line-height: 1; }
+
+/* Format Painter armed: the text cursor shows a brush-like copy cursor. */
+.bm-editor.bm-painting { cursor: copy; }

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { Editor } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
-import { Subscript, Superscript } from "./editorMarks";
+import { applyFormat, copyFormat, Subscript, Superscript } from "./editorMarks";
 
 describe("superscript and subscript", () => {
   const make = (content: string) => new Editor({ extensions: [StarterKit, Superscript, Subscript], content });
@@ -24,3 +24,21 @@ describe("superscript and subscript", () => {
     e.destroy();
   });
 });
+
+describe("format painter", () => {
+  it("puts the copied character formatting on the selection, replacing its own and keeping links", () => {
+    const e = new Editor({ extensions: [StarterKit, Superscript, Subscript], content: '<p><strong><em>ab</em></strong> <s>cd</s> <a href="https://x.vn">ef</a></p>' });
+    e.commands.setTextSelection(2);
+    const format = copyFormat(e);
+    expect(format.map((m) => m.type).sort()).toEqual(["bold", "italic"]);
+    e.commands.setTextSelection({ from: 4, to: 6 });
+    expect(applyFormat(e, format)).toBe(true);
+    e.commands.setTextSelection({ from: 7, to: 9 });
+    applyFormat(e, format);
+    expect(e.getHTML()).toBe('<p><strong><em>ab</em></strong> <strong><em>cd</em></strong> <a target="_blank" rel="noopener noreferrer nofollow" href="https://x.vn"><strong><em>ef</em></strong></a></p>');
+    e.commands.setTextSelection(3);
+    expect(applyFormat(e, format)).toBe(false);
+    e.destroy();
+  });
+});
+

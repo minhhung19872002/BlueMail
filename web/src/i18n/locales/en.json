@@ -565,7 +565,8 @@
     "signature": "Signature",
     "manageSignatures": "Manage signatures…",
     "superscript": "Superscript (Ctrl+Shift+=)",
-    "subscript": "Subscript (Ctrl+=)"
+    "subscript": "Subscript (Ctrl+=)",
+    "formatPainter": "Format Painter"
   },
   "signatures": {
     "title": "Signatures and templates",
