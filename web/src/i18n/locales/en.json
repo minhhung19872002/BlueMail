@@ -372,7 +372,10 @@
     "plainRead": {
       "note": "This message was converted to plain text.",
       "showHtml": "Show as HTML"
-    }
+    },
+    "addContact": "Add {address} to contacts",
+    "contactAdded": "{address} was added to your contacts.",
+    "contactExists": "{address} is already in your contacts."
   },
   "sessions": {
     "title": "Security and devices",

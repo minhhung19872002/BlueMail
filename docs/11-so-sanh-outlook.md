@@ -112,6 +112,7 @@ Ký hiệu: ✅ có · ⚠️ có một phần · ❌ chưa có · — không á
 | Address Book (danh bạ tổ chức) | ✅ | |
 | Forward Contact (vCard), nhập/xuất | ✅ | vCard 2.1–4.0, CSV Google/Outlook |
 | People Favorites (liên hệ yêu thích) | ✅ | Nút sao trên từng liên hệ, tab "Yêu thích" trong Danh bạ |
+| Add to Outlook contacts (từ thư) | ✅ | Menu "…" của thư: "Thêm … vào danh bạ" (báo nếu đã có) |
 | Gộp liên hệ trùng | ✅ | |
 | Share Contacts, Open Shared Contacts | ✅ | Chia sẻ chỉ xem cho đồng nghiệp cùng tổ chức; ô "Danh bạ của" để mở danh bạ được chia sẻ |
 | Mail Merge | ✅ | Từ một nhóm danh bạ: mỗi người một thư riêng ({{name}}, {{fullName}}, {{email}}), gửi qua đường gửi thường, tối đa 100 |

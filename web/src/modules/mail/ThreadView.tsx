@@ -30,6 +30,7 @@ import { VoteBar, VoteTally } from "./Voting";
 import { baseSubject, createRulePath, ruleCriteria } from "./rules";
 import { ReadReceiptBanner } from "./ReadReceipt";
 import { rulesApi } from "../settings/rulesApi";
+import { contactsApi } from "../contacts/contactsApi";
 import { composeApi } from "../compose/composeApi";
 import { useCompose } from "../compose/composeStore";
 import { confidentialApi } from "./confidentialApi";
@@ -395,6 +396,8 @@ function MessageItem({ m, open, toggle, inSpam, fromHere, onlyOne, onChanged }: 
       { key: "original", label: t("mail.showOriginal") },
       { key: "eml", label: <a href={m.rawUrl} download>{t("mail.downloadEml")}</a> },
       ...(sender && sender.toLowerCase() !== me.email.toLowerCase() ? [
+        // Outlook "Add to Outlook contacts".
+        { key: "addContact", label: t("mail.addContact", { address: sender }) },
         // Outlook Junk > "Never Block Sender".
         { key: "safe", label: t("mail.safeSender", { address: sender }) },
         { key: "safeDomain", label: t("mail.safeDomain", { domain: "@" + sender.slice(sender.lastIndexOf("@") + 1) }) },
@@ -437,6 +440,24 @@ function MessageItem({ m, open, toggle, inSpam, fromHere, onlyOne, onChanged }: 
         const url = new URL(window.location.href);
         url.searchParams.set("t", msg.threadId);
         window.open(url.toString(), "_blank", "popup,width=1000,height=800");
+      }
+      if (key === "addContact" && sender) {
+        void (async () => {
+          try {
+            const existing = await contactsApi.list(sender, null, false, 1);
+            if (existing.items.some((c) => c.emails.some((e) => e.value.toLowerCase() === sender.toLowerCase()))) {
+              message.info(t("mail.contactExists", { address: sender }));
+              return;
+            }
+            await contactsApi.save(null, {
+              displayName: msg.from?.name || sender, emails: [{ value: sender, label: null }], phones: [], org: null, title: null, notes: null, groupIds: [],
+              department: null, website: null, addresses: [], birthday: null, nickname: null, manager: null, anniversary: null,
+            });
+            message.success(t("mail.contactAdded", { address: sender }));
+          } catch (e) {
+            message.error(e instanceof ApiError ? e.title : t("errors.actionFailed"));
+          }
+        })();
       }
       if (key === "safeDomain" && sender) {
         const domain = sender.slice(sender.lastIndexOf("@") + 1);

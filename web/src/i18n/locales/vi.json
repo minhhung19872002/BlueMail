@@ -372,7 +372,10 @@
     "plainRead": {
       "note": "Thư này đã được chuyển sang văn bản thuần.",
       "showHtml": "Hiện dạng HTML"
-    }
+    },
+    "addContact": "Thêm {address} vào danh bạ",
+    "contactAdded": "Đã thêm {address} vào danh bạ.",
+    "contactExists": "{address} đã có trong danh bạ."
   },
   "sessions": {
     "title": "Bảo mật và thiết bị",
