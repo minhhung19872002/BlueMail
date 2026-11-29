@@ -59,6 +59,11 @@ public sealed record DraftState
     /// <summary>Outlook's "Expires after": the message shows as expired after this time (Expires header), or null.</summary>
     public DateTimeOffset? ExpiresAt { get; init; }
 
+    /// <summary>Outlook "Flag for Recipients": the flag text ("Follow up", "Reply"…) or null, and when it is due.</summary>
+    public string? RecipientFlag { get; init; }
+
+    public DateTimeOffset? RecipientFlagDue { get; init; }
+
     public static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
     public IEnumerable<DraftAddress> AllRecipients => To.Concat(Cc).Concat(Bcc);
@@ -196,6 +201,15 @@ public sealed partial class MimeComposer(UploadStore uploads, PgMailStore store,
         if (s.ExpiresAt is { } expires)
         {
             headers.Add(("Expires", DateParser.Format(expires)));
+        }
+
+        if (MessageFacts.FlagRequestText(s.RecipientFlag) is { } flag)
+        {
+            headers.Add(("X-Message-Flag", flag));
+            if (s.RecipientFlagDue is { } due)
+            {
+                headers.Add(("Reply-By", DateParser.Format(due)));
+            }
         }
 
         var builder = new MessageBuilder

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { MailOutlined } from "@ant-design/icons";
 import { AttachItem } from "./AttachItem";
+import { followUpDue, type FollowUp } from "../tasks/tasksApi";
 import { App, Button, Checkbox, DatePicker, Dropdown, Input, Modal, Progress, Select, Space, Tag, Tooltip, Typography, type MenuProps } from "antd";
 import {
   ArrowDownOutlined, CloseOutlined, ControlOutlined, DeleteOutlined, DownOutlined, ExclamationOutlined, ExpandAltOutlined, FileTextOutlined, LockOutlined, MinusOutlined, PaperClipOutlined, ShrinkOutlined, SignatureOutlined,
@@ -8,7 +9,7 @@ import {
 import type { Editor } from "@tiptap/react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import type { Dayjs } from "dayjs";
+import dayjs, { type Dayjs } from "dayjs";
 import { ApiError } from "../../api/client";
 import { uploadFile, type UploadHandle } from "../../api/uploads";
 import { bytes, dateTime } from "../../format";
@@ -463,7 +464,7 @@ function MessageOptions({ state, patch, onReplyTo }: { state: DraftState; patch:
   const sensitivity = state.sensitivity ?? "normal";
   const [expiring, setExpiring] = useState(false);
   const selected = [...(importance !== "normal" ? [importance] : []), ...(state.readReceipt ? ["receipt"] : []), ...(state.deliveryReceipt ? ["delivery"] : []), ...(votingKey ? [`vote:${votingKey}`] : []),
-    ...(sensitivity !== "normal" ? [`sens:${sensitivity}`] : []), ...(state.expiresAt ? ["expires"] : [])];
+    ...(sensitivity !== "normal" ? [`sens:${sensitivity}`] : []), ...(state.expiresAt ? ["expires"] : []), ...(state.recipientFlag ? ["rflag"] : [])];
   const icon = importance === "high" ? <ExclamationOutlined /> : importance === "low" ? <ArrowDownOutlined /> : <ControlOutlined />;
   return (
     <>
@@ -488,9 +489,19 @@ function MessageOptions({ state, patch, onReplyTo }: { state: DraftState; patch:
         // Outlook Message Options: "Sensitivity" and "Expires after".
         { key: "sens", label: t("compose.sensitivity.title"), children: sensitivities.map((v) => ({ key: `sens:${v}`, label: t(`compose.sensitivity.${v}`) })) },
         { key: "expires", label: state.expiresAt ? t("compose.expires.on", { date: new Date(state.expiresAt).toLocaleString() }) : t("compose.expires.set") },
+        // Outlook "Flag for Recipients": the message arrives flagged, with a follow-up due then.
+        { key: "rflag", label: t("compose.recipientFlag.title"), children: [
+          ...(["today", "tomorrow", "thisWeek", "nextWeek", "noDate"] as FollowUp[]).map((k) => ({ key: `rflag:${k}`, label: t(`mail.followUp.${k}`) })),
+          ...(state.recipientFlag ? [{ type: "divider" as const }, { key: "rflag:none", label: t("compose.recipientFlag.clear") }] : []),
+        ] },
       ],
       onClick: ({ key }) => {
-        if (key.startsWith("sens:")) patch({ sensitivity: key.slice(5) as DraftState["sensitivity"] });
+        if (key === "rflag:none") patch({ recipientFlag: null, recipientFlagDue: null });
+        else if (key.startsWith("rflag:")) {
+          const due = followUpDue(key.slice(6) as FollowUp, dayjs().format("YYYY-MM-DD"));
+          patch({ recipientFlag: t("compose.recipientFlag.followUp"), recipientFlagDue: due ? dayjs(due).hour(17).minute(0).second(0).toISOString() : null });
+        }
+        else if (key.startsWith("sens:")) patch({ sensitivity: key.slice(5) as DraftState["sensitivity"] });
         else if (key === "expires") { if (state.expiresAt) patch({ expiresAt: null }); else setExpiring(true); }
         else if (key === "vote:none") patch({ votingOptions: null });
         else if (key === "vote:custom") setCustom(true);

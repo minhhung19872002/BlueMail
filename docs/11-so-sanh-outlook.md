@@ -40,6 +40,7 @@ Ký hiệu: ✅ có · ⚠️ có một phần · ❌ chưa có · — không á
 | @mention khi soạn | ✅ | Gõ `@tên` trong nội dung: gợi ý danh bạ/người gần đây, chèn `@Tên` (liên kết mailto) và thêm người đó vào Tới |
 | Encrypt / không chuyển tiếp | ✅ | Chế độ bảo mật |
 | Importance High / Low | ✅ | Nút "Tùy chọn thư" khi soạn: `Importance` + `X-Priority` như Outlook; đọc cả `Priority`; "!" đỏ / mũi tên xuống trong danh sách, ghi chú khi mở |
+| Flag for Recipients | ✅ | Tuỳ chọn thư › "Gắn cờ cho người nhận" (Hôm nay … Không đặt hạn): `X-Message-Flag` + `Reply-By`; người nhận thấy thư đã gắn cờ và một việc "Theo dõi" có hạn liên kết với thư. Chỉ nhận cờ từ trong tổ chức hoặc thư qua DMARC, không phải Thư rác |
 | Message Options: Sensitivity, Expires after | ✅ | Tuỳ chọn thư khi soạn: Bình thường / Cá nhân / Riêng tư / Mật và "Hết hạn sau…"; người nhận thấy dòng "Vui lòng xử lý thư này như thư Mật" và "Thư này đã hết hạn lúc …" |
 | Request a Read Receipt, trả lời yêu cầu | ✅ | `Disposition-Notification-To`; khi nhận: hỏi / luôn gửi / không gửi (cài đặt), MDN RFC 8098, `$MDNSent` dùng chung với IMAP; không gửi cho thư trong Thư rác |
 | Meeting invitation card (Yes / Maybe / No) | ✅ | iMIP, tự vào lịch |

@@ -42,10 +42,10 @@ public partial class RulesTests(StackFixture stack)
             Dkim.ArcStatus.None);
         var plan = await rules.PlanAsync(tenant, mailbox, [to], incoming, default);
         s.Position = 0;
-        var id = (await scope.ServiceProvider.GetRequiredService<PgMailStore>()
-            .DeliverAsync(new DeliveryRequest(tenant, s, facts, [plan.Delivery], incoming.ReceivedAt)))[0].MessageId;
-        await rules.AfterDeliveryAsync(tenant, mailbox, plan, incoming, default);
-        return id;
+        var copy = (await scope.ServiceProvider.GetRequiredService<PgMailStore>()
+            .DeliverAsync(new DeliveryRequest(tenant, s, facts, [plan.Delivery], incoming.ReceivedAt)))[0];
+        await rules.AfterDeliveryAsync(tenant, mailbox, plan, incoming, default, copy.ThreadId, copy.MessageId);
+        return copy.MessageId;
     }
 
     private async Task<HttpClient> Client(string email) => OidcLogin.ApiClient(stack, await OidcLogin.LoginAsync(stack, email, StackFixture.UserPassword));
@@ -365,6 +365,18 @@ public partial class RulesTests(StackFixture stack)
         finally
         {
             (await api.PutAsJsonAsync("/api/v1/me/settings", new { blockedEncodings = Array.Empty<string>() })).EnsureSuccessStatusCode();
+        }
+
+        // "Flag for Recipients" from outside counts only when DMARC passed (nobody else fills the task list).
+        string Flagged(string id) => $"From: boss@flag-{tag}.test\nTo: tuan@bluemail.test\nSubject: flag {id} {tag}\nMessage-ID: <{id}{tag}@t>\nX-Message-Flag: Reply\n\nx\n";
+        (await Labels(await Receive("tuan@bluemail.test", Flagged("f1"), auth: "spf=pass dmarc=pass header.from=flag.test"))).Should().Contain(SystemLabels.Starred);
+        (await Labels(await Receive("tuan@bluemail.test", Flagged("f2"), auth: "spf=fail dmarc=fail header.from=flag.test"))).Should().NotContain(SystemLabels.Starred);
+        var flaggedTasks = (await Data(await api.GetAsync("/api/v1/tasks?view=my"))).EnumerateArray().Where(t => t.GetProperty("title").GetString()!.EndsWith(tag, StringComparison.Ordinal)
+            && t.GetProperty("title").GetString()!.StartsWith("flag ", StringComparison.Ordinal)).ToList();
+        flaggedTasks.Select(t => t.GetProperty("title").GetString()).Should().Equal("flag f1 " + tag);
+        foreach (var ft in flaggedTasks)
+        {
+            await Data(await api.DeleteAsync($"/api/v1/tasks/{ft.GetProperty("id").GetGuid()}"));
         }
 
         // "Safe Recipients": mail to a mailing list on the list is let in; a forged one (DMARC fail) is not.

@@ -81,6 +81,16 @@ public class SensitivityAndExpiryTests
     }
 
     [Fact]
+    public void A_flag_request_and_its_reply_by_date_are_read()
+    {
+        var f = Facts("From: a@x.test\r\nSubject: s\r\nX-Message-Flag:  Follow up \r\nReply-By: Fri, 04 Dec 2026 17:00:00 +0700\r\n\r\nB\r\n");
+        f.FlagRequest.Should().Be("Follow up");
+        f.ReplyBy.Should().Be(new DateTimeOffset(2026, 12, 4, 10, 0, 0, TimeSpan.Zero));
+        Facts("From: a@x.test\r\nSubject: s\r\nX-Message-Flag: \r\n\r\nB\r\n").FlagRequest.Should().BeNull();
+        MessageFacts.FlagRequestText(new string('x', 300)).Should().HaveLength(100);
+    }
+
+    [Fact]
     public void Written_values_are_what_outlook_reads() =>
         new[] { MessageSensitivity.Header("confidential"), MessageSensitivity.Header("private"), MessageSensitivity.Header("normal") }
             .Should().Equal("Company-Confidential", "Private", null);

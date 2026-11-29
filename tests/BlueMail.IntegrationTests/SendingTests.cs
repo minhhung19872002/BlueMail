@@ -908,6 +908,35 @@ public class SendingTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task Flag_for_recipients_arrives_flagged_with_a_follow_up_task()
+    {
+        using var priya = await Client("priya@acme.test");
+        var subject = "Gắn cờ " + Guid.NewGuid().ToString("N")[..8];
+        var due = new DateTimeOffset(2027, 1, 15, 10, 0, 0, TimeSpan.Zero);
+        var draftId = await SaveDraft(priya, new
+        {
+            to = new[] { new { name = (string?)null, address = "tomas@acme.test" } },
+            subject,
+            html = "<p>Anh xem giúp</p>",
+            recipientFlag = "Follow up",
+            recipientFlagDue = due,
+        });
+        var send = await Data(await priya.PostAsJsonAsync($"/api/v1/mail/drafts/{draftId}/send", new { undoSeconds = 5 }));
+        await MakeDue(send.GetProperty("outgoingId").GetGuid());
+        await Dispatcher.RunOnceAsync(default);
+
+        using var tomas = await Client("tomas@acme.test");
+        var list = await Data(await tomas.GetAsync("/api/v1/mail/conversations?view=all&limit=100"));
+        var conv = list.GetProperty("items").EnumerateArray().First(c => c.GetProperty("subject").GetString() == subject);
+        conv.GetProperty("starred").GetBoolean().Should().BeTrue("it arrives flagged");
+        var task = (await Data(await tomas.GetAsync("/api/v1/tasks?view=my"))).EnumerateArray().Single(t => t.GetProperty("title").GetString() == subject);
+        task.GetProperty("notes").GetString().Should().Be("Follow up");
+        task.GetProperty("messageId").GetGuid().Should().Be(conv.GetProperty("latestMessageId").GetGuid());
+        task.GetProperty("dueDate").GetString().Should().NotBeNull();
+        await Data(await tomas.DeleteAsync($"/api/v1/tasks/{task.GetProperty("id").GetGuid()}"));
+    }
+
+    [Fact]
     public async Task Resend_makes_a_copy_with_the_same_recipients_and_only_for_my_own_mail()
     {
         using var priya = await Client("priya@acme.test");

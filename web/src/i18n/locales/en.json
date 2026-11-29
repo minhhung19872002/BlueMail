@@ -590,6 +590,11 @@
       "search": "Search your mail",
       "none": "No messages found.",
       "pick": "Attach “{subject}”"
+    },
+    "recipientFlag": {
+      "title": "Flag for recipients",
+      "clear": "Clear the flag",
+      "followUp": "Follow up"
     }
   },
   "signatures": {

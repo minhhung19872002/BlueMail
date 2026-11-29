@@ -40,6 +40,9 @@ export interface DraftState {
   sensitivity?: Sensitivity;
   /** Outlook "Expires after": ISO time, or null. */
   expiresAt?: string | null;
+  /** Outlook "Flag for Recipients": flag text and due time (X-Message-Flag, Reply-By). */
+  recipientFlag?: string | null;
+  recipientFlagDue?: string | null;
 }
 
 export const sensitivities = ["normal", "personal", "private", "confidential"] as const;

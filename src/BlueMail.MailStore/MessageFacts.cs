@@ -16,9 +16,14 @@ public sealed record MessageFacts(
     IReadOnlyList<MailboxAddress> ReplyTo, DateTimeOffset? Date, string Snippet, string BodyText, bool HasAttachments,
     IReadOnlyList<PartInfo> Parts, IReadOnlyList<AttachmentFact> Attachments, string? ListId, string? ListUnsubscribe, string? ListUnsubscribePost,
     bool AutoSubmitted, bool Bulk, long Size, short Priority = MessagePriority.Normal, string? DispositionNotificationTo = null,
-    IReadOnlyList<string>? VotingOptions = null, string? Sensitivity = null, DateTimeOffset? ExpiresAt = null)
+    IReadOnlyList<string>? VotingOptions = null, string? Sensitivity = null, DateTimeOffset? ExpiresAt = null, string? FlagRequest = null,
+    DateTimeOffset? ReplyBy = null)
 {
     public static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+
+    /// <summary>Outlook "Flag for Recipients" (X-Message-Flag): the flag text, trimmed to 100 characters; null when absent.</summary>
+    public static string? FlagRequestText(string? header) =>
+        SearchText.Clean(header)?.Trim() is { Length: > 0 } f ? (f.Length > 100 ? f[..100] : f) : null;
 
     public static MessageFacts Extract(MimeMessage m, Stream source)
     {
@@ -71,7 +76,8 @@ public sealed record MessageFacts(
             SearchText.Clean(m.Headers.Text("List-Id")), SearchText.Clean(m.Headers.Text("List-Unsubscribe")), SearchText.Clean(m.Headers.Text("List-Unsubscribe-Post")),
             auto is not null && !auto.Equals("no", StringComparison.OrdinalIgnoreCase), precedence is "bulk" or "list" or "junk", m.Length,
             MessagePriority.Of(m.Headers), ReadReceiptAddress(m), Voting.Parse(m.Headers.Text(Voting.Header)),
-            MessageSensitivity.Parse(m.Headers.Text("Sensitivity")), DateParser.Parse(m.Headers.Text("Expires") ?? m.Headers.Text("Expiry-Date")));
+            MessageSensitivity.Parse(m.Headers.Text("Sensitivity")), DateParser.Parse(m.Headers.Text("Expires") ?? m.Headers.Text("Expiry-Date")),
+            FlagRequestText(m.Headers.Text("X-Message-Flag")), DateParser.Parse(m.Headers.Text("Reply-By")));
     }
 
     /// <summary>

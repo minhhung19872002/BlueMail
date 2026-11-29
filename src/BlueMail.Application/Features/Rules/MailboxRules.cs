@@ -215,6 +215,11 @@ public sealed class MailboxRules(BlueMailDbContext db, PgMailStore store, System
         var verified = forwards.Count == 0 || userId is null ? [] : await VerifiedTargetsAsync(tenant, userId.Value, forwards, ct);
         var vacation = userId is not null && !spam && !labels.Contains(SystemLabels.Trash);
         var isImportant = important ?? (!spam && (org?.Important ?? false));
+        if (FlagRequested(m, spam))
+        {
+            labels.Add(SystemLabels.Starred); // Outlook "Flag for Recipients": arrives flagged
+        }
+
         if (isImportant)
         {
             labels.Add(SystemLabels.Important);
@@ -233,6 +238,18 @@ public sealed class MailboxRules(BlueMailDbContext db, PgMailStore store, System
         {
             // New mail in a snoozed conversation brings it back now (PROMPT 6.5).
             await new Mail.SnoozeService(db, store).WakeOnNewMailAsync(tenant, mailboxId, thread, ct);
+        }
+
+        if (messageId is { } flagged && !plan.Blocked && FlagRequested(m, plan.Delivery.SystemLabels.Contains(SystemLabels.Spam)))
+        {
+            try
+            {
+                await FollowUpTaskAsync(tenant, mailboxId, flagged, threadId, m, ct);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                log.LogError(ex, "The follow-up task of a flagged message failed for mailbox {Mailbox}", mailboxId);
+            }
         }
 
         if (messageId is { } mid && !plan.Blocked && m.Facts.Parts.Any(p => p.Type == "text/calendar"))
@@ -277,6 +294,35 @@ public sealed class MailboxRules(BlueMailDbContext db, PgMailStore store, System
                 log.LogError(ex, "Vacation reply failed for mailbox {Mailbox}", mailboxId);
             }
         }
+    }
+
+    /// <summary>
+    /// A sender's flag request is honoured for mail that is not Spam and comes from inside (no authentication results:
+    /// internal delivery) or passed DMARC, so nobody outside can fill someone's task list.
+    /// </summary>
+    private static bool FlagRequested(IncomingMessage m, bool spam) =>
+        m.Facts.FlagRequest is not null && !spam && (m.AuthResults is null || Dmarc(m.AuthResults) == "pass");
+
+    /// <summary>The follow-up of a flagged message, as the user's own "Follow up" makes it: a task linked to the message.</summary>
+    private async Task FollowUpTaskAsync(Guid tenant, Guid mailboxId, Guid messageId, Guid? threadId, IncomingMessage m, CancellationToken ct)
+    {
+        var mailbox = await db.Mailboxes.IgnoreQueryFilters().AsNoTracking().FirstAsync(x => x.Id == mailboxId, ct);
+        if (mailbox.OwnerKind != MailboxOwnerKind.User)
+        {
+            return;
+        }
+
+        var zone = await db.Users.IgnoreQueryFilters().Where(u => u.Id == mailbox.OwnerId).Select(u => u.TimeZone).FirstOrDefaultAsync(ct);
+        DateOnly? due = m.Facts.ReplyBy is { } by
+            ? DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(by, Calendar.CalendarLimits.Zone(zone)).DateTime)
+            : null;
+        var subject = string.IsNullOrWhiteSpace(m.Facts.Subject) ? "(?)" : m.Facts.Subject!.Trim();
+        db.Tasks.Add(new Domain.Calendar.TaskItem
+        {
+            Id = Guid.NewGuid(), TenantId = tenant, UserId = mailbox.OwnerId, Title = subject.Length > 500 ? subject[..500] : subject,
+            Notes = m.Facts.FlagRequest, DueDate = due, MessageId = messageId, ThreadId = threadId,
+        });
+        await db.SaveChangesAsync(ct);
     }
 
     // ---------- blocked senders ----------

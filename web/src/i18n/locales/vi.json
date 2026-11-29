@@ -590,6 +590,11 @@
       "search": "Tìm trong thư của bạn",
       "none": "Không tìm thấy thư.",
       "pick": "Đính kèm “{subject}”"
+    },
+    "recipientFlag": {
+      "title": "Gắn cờ cho người nhận",
+      "clear": "Bỏ cờ",
+      "followUp": "Theo dõi"
     }
   },
   "signatures": {
