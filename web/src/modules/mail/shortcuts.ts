@@ -5,7 +5,14 @@
 export type Command =
   | "compose" | "search" | "help" | "next" | "prev" | "nextMessage" | "prevMessage" | "open" | "back" | "archive" | "trash" | "spam" | "star"
   | "important" | "notImportant" | "select" | "reply" | "replyAll" | "forward" | "markRead" | "markUnread" | "label" | "move" | "snooze" | "mute"
-  | "undo" | "goInbox" | "goStarred" | "goSent" | "goDrafts" | "goAll" | "selectAll" | "selectNone" | "close";
+  | "undo" | "goInbox" | "goStarred" | "goSent" | "goDrafts" | "goAll" | "selectAll" | "selectNone" | "close"
+  // Ribbon only (no key):
+  | "markAllRead";
+
+/** Sends a command to whichever part of the page owns it (the list or the reading pane). */
+export function sendCommand(cmd: Command): boolean {
+  return !window.dispatchEvent(new CustomEvent<Command>(shortcutEvent, { detail: cmd, cancelable: true }));
+}
 
 export const singleKeys: Record<string, Command> = {
   c: "compose", "/": "search", "?": "help", j: "next", k: "prev", n: "nextMessage", p: "prevMessage", o: "open", Enter: "open", u: "back",
@@ -24,6 +31,7 @@ export const helpRows: { keys: string; command: Command }[] = [
 ];
 
 export const shortcutEvent = "bm-shortcut";
+export const helpEvent = "bm-shortcut-help";
 
 /** A stateful reader of keydown events: returns the command, or null (also while waiting for a sequence). */
 export class ShortcutReader {

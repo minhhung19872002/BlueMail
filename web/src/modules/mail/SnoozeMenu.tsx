@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { Button, DatePicker, Dropdown, Modal, Tooltip } from "antd";
 import { ClockCircleOutlined } from "@ant-design/icons";
 import dayjs, { type Dayjs } from "dayjs";
@@ -8,7 +8,7 @@ import { dateTime } from "../../format";
 import { snoozePresets } from "./snooze";
 
 /** "Snooze until…" with Gmail's presets and a date-time picker (PROMPT 6.5). */
-export function SnoozeMenu({ onSnooze }: { onSnooze: (until: Date) => void }) {
+export function SnoozeMenu({ onSnooze, trigger }: { onSnooze: (until: Date) => void; trigger?: ReactNode }) {
   const { t } = useTranslation();
   const me = useMe();
   const fmt = useUserFormat();
@@ -29,7 +29,7 @@ export function SnoozeMenu({ onSnooze }: { onSnooze: (until: Date) => void }) {
           else onSnooze(presets.find((p) => p.key === key)!.at.toDate());
         },
       }}>
-        <Tooltip title={t("snooze.title")}><Button type="text" icon={<ClockCircleOutlined />} aria-label={t("snooze.title")} data-shortcut="snooze" /></Tooltip>
+        {trigger ?? <Tooltip title={t("snooze.title")}><Button type="text" icon={<ClockCircleOutlined />} aria-label={t("snooze.title")} data-shortcut="snooze" /></Tooltip>}
       </Dropdown>
       <Modal open={picking} title={t("snooze.pick")} onCancel={() => setPicking(false)} okButtonProps={{ disabled: !custom || custom.isBefore(dayjs()) }}
         onOk={() => { if (custom) onSnooze(custom.toDate()); setPicking(false); }}>

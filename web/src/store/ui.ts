@@ -11,6 +11,9 @@ interface UiState {
   sidebarCollapsed: boolean;
   readingPane: ReadingPane;
   threaded: boolean;
+  /** Outlook ribbon: classic (big buttons with labels and groups) or simplified (one line). */
+  ribbon: "classic" | "simplified";
+  setRibbon: (r: "classic" | "simplified") => void;
   undoSeconds: 5 | 10 | 20 | 30;
   setUndoSeconds: (s: 5 | 10 | 20 | 30) => void;
   setReadingPane: (p: ReadingPane) => void;
@@ -28,6 +31,8 @@ export const useUi = create<UiState>()(
       sidebarCollapsed: false,
       readingPane: "right",
       threaded: true,
+      ribbon: "classic",
+      setRibbon: (ribbon) => set({ ribbon }),
       undoSeconds: 10,
       setUndoSeconds: (undoSeconds) => set({ undoSeconds }),
       setReadingPane: (readingPane) => set({ readingPane }),

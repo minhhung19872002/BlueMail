@@ -17,9 +17,10 @@ import { SweepButton } from "./Sweep";
 import { QuickStepsMenu } from "./QuickSteps";
 import { InviteCard } from "./InviteCard";
 import { followUpDue, taskKeys, tasksApi, type FollowUp } from "../tasks/tasksApi";
+import { useMailTargets } from "../../store/mailTarget";
 import { useShortcuts } from "./ShortcutHost";
 import { api, ApiError } from "../../api/client";
-import { authWarnings, domainOf, isExternal, looksLike, senderDetails } from "./mailView";
+import { authWarnings, avatarColor, domainOf, initials, isExternal, looksLike, senderDetails } from "./mailView";
 const PdfPreview = lazy(() => import("./PdfPreview").then((m) => ({ default: m.PdfPreview })));
 import { SpamReasons } from "./SpamReasons";
 import { ReadReceiptBanner } from "./ReadReceipt";
@@ -74,6 +75,18 @@ export function ThreadView({ threadId, labels, systemKey, onClose }: Props) {
   };
 
   const lastId = msgs[msgs.length - 1]?.message.id;
+  // The ribbon acts on the open conversation when nothing is checked in the list.
+  const setTarget = useMailTargets((s) => s.setThread);
+  const pinnedNow = thread.data?.pinned ?? false;
+  const unreadNow = msgs.some((m) => !m.message.seen);
+  const starredNow = msgs.some((m) => m.message.starred);
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
+  useEffect(() => {
+    if (!thread.data) return;
+    setTarget({ threadIds: [threadId], unread: unreadNow, starred: starredNow, pinned: pinnedNow, leave: () => closeRef.current() });
+  }, [thread.data, threadId, unreadNow, starredNow, pinnedNow, setTarget]);
+  useEffect(() => () => setTarget(null), [setTarget]);
   const openCompose = useCompose((s) => s.open);
   const replyWith = (mode: "reply" | "replyAll" | "forward") => {
     if (lastId) void composeApi.fromMessage(lastId, mode).then((initial) => openCompose({ initial }), () => message.error(t("errors.actionFailed")));
@@ -125,13 +138,13 @@ export function ThreadView({ threadId, labels, systemKey, onClose }: Props) {
     <article className="bm-thread" aria-labelledby="bm-thread-subject">
       <div className="bm-list-toolbar" role="toolbar" aria-label={t("mail.toolbar")}>
         <Tooltip title={t("mail.back")}><Button type="text" icon={<ArrowLeftOutlined className="bm-flip-rtl" />} aria-label={t("mail.back")} onClick={onClose} /></Tooltip>
-        {systemKey === "INBOX" && <Tooltip title={t("mail.archive")}><Button type="text" icon={<InboxOutlined />} aria-label={t("mail.archive")} onClick={() => void run("archive")} /></Tooltip>}
-        {systemKey !== "SPAM" && <Tooltip title={t("mail.reportSpam")}><Button type="text" icon={<ExclamationCircleOutlined />} aria-label={t("mail.reportSpam")} onClick={() => void run("spam")} /></Tooltip>}
+        {systemKey === "INBOX" && <Tooltip title={t("mail.archive")}><Button type="text" className="bm-ribbon-dup" icon={<InboxOutlined />} aria-label={t("mail.archive")} onClick={() => void run("archive")} /></Tooltip>}
+        {systemKey !== "SPAM" && <Tooltip title={t("mail.reportSpam")}><Button type="text" className="bm-ribbon-dup" icon={<ExclamationCircleOutlined />} aria-label={t("mail.reportSpam")} onClick={() => void run("spam")} /></Tooltip>}
         {systemKey === "SPAM" && <Button type="text" onClick={() => void run("notSpam")}>{t("mail.notSpam")}</Button>}
-        {systemKey !== "TRASH" && <Tooltip title={t("mail.delete")}><Button type="text" icon={<DeleteOutlined />} aria-label={t("mail.delete")} onClick={() => void run("trash")} /></Tooltip>}
+        {systemKey !== "TRASH" && <Tooltip title={t("mail.delete")}><Button type="text" className="bm-ribbon-dup" icon={<DeleteOutlined />} aria-label={t("mail.delete")} onClick={() => void run("trash")} /></Tooltip>}
         {systemKey === "INBOX" && sweepSender && inboxLabelId && <SweepButton sender={sweepSender} inboxLabelId={inboxLabelId} onDone={onClose} />}
         {systemKey !== "SNOOZED" && systemKey !== "TRASH" && systemKey !== "SPAM" && (
-          <SnoozeMenu onSnooze={(until) => void run("snooze", true, until).then(() => message.success(t("mail.done.snoozed", { count: 1 })))} />
+          <span className="bm-ribbon-dup"><SnoozeMenu onSnooze={(until) => void run("snooze", true, until).then(() => message.success(t("mail.done.snoozed", { count: 1 })))} /></span>
         )}
         {systemKey === "SNOOZED" && <Button type="text" onClick={() => void run("unsnooze")}>{t("snooze.unsnooze")}</Button>}
         {unsubscribable && (
@@ -153,11 +166,11 @@ export function ThreadView({ threadId, labels, systemKey, onClose }: Props) {
           <Tooltip title={t("mail.followUp.button")}><Button type="text" icon={<FlagOutlined />} aria-label={t("mail.followUp.button")} /></Tooltip>
         </Dropdown>
         <Tooltip title={thread.data.pinned ? t("mail.unpin") : t("mail.pin")}>
-          <Button type="text" icon={thread.data.pinned ? <PushpinFilled /> : <PushpinOutlined />} aria-pressed={thread.data.pinned}
+          <Button type="text" className="bm-ribbon-dup" icon={thread.data.pinned ? <PushpinFilled /> : <PushpinOutlined />} aria-pressed={thread.data.pinned}
             aria-label={thread.data.pinned ? t("mail.unpin") : t("mail.pin")} onClick={() => void run(thread.data!.pinned ? "unpin" : "pin", false)} />
         </Tooltip>
-        <Tooltip title={t("mail.markUnread")}><Button type="text" icon={<MailOutlined />} aria-label={t("mail.markUnread")} onClick={() => void run("markUnread")} /></Tooltip>
-        <Tooltip title={t("mail.print")}><Button type="text" icon={<PrinterOutlined />} aria-label={t("mail.print")} onClick={() => window.print()} /></Tooltip>
+        <Tooltip title={t("mail.markUnread")}><Button type="text" className="bm-ribbon-dup" icon={<MailOutlined />} aria-label={t("mail.markUnread")} onClick={() => void run("markUnread")} /></Tooltip>
+        <Tooltip title={t("mail.print")}><Button type="text" className="bm-ribbon-dup" icon={<PrinterOutlined />} aria-label={t("mail.print")} onClick={() => window.print()} /></Tooltip>
         <Dropdown trigger={["click"]} menu={{
           items: [
             { key: "meeting", label: t("mail.replyWithMeeting") },
@@ -348,6 +361,7 @@ function MessageItem({ m, open, toggle, inSpam, fromHere, onlyOne, onChanged }: 
   return (
     <Card className="bm-msg" size="small" variant="borderless">
       <div className="bm-msg-head">
+        {msg.from && <span className="bm-avatar bm-msg-avatar" aria-hidden style={{ background: avatarColor(msg.from.address) }}>{initials(msg.from.name, msg.from.address)}</span>}
         <button type="button" className="bm-msg-from" onClick={toggle} aria-expanded>
           <span className="bm-strong">{msg.from?.name || msg.from?.address}</span>
           {msg.from?.name && <span className="bm-muted"> &lt;{msg.from.address}&gt;</span>}

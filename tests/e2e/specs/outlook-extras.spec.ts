@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { expectNoHorizontalScroll, isPhone, signIn, tag } from "./helpers";
+import { expectNoHorizontalScroll, isPhone, openCompose, signIn, tag, threadCommand } from "./helpers";
 
 // Outlook features added after the first e2e run (docs/11): list sort, assign task.
 
@@ -91,8 +91,7 @@ test("a contact can be shared, and a meeting started from a contact", async ({ p
 test("high importance with a read receipt: the reader sees it and the sender gets the receipt", async ({ page, browser }) => {
   const subject = `Gấp ${tag()} duyệt hợp đồng`;
   await signIn(page, "minh@bluemail.test");
-  const composeButtons = page.getByRole("button", { name: "Soạn thư" });
-  await ((page.viewportSize()?.width ?? 1366) < 768 ? composeButtons.last() : composeButtons.first()).click();
+  await openCompose(page);
   const to = page.getByRole("combobox", { name: "Tới" });
   await to.fill("hoa@bluemail.test");
   await to.press("Enter");
@@ -139,8 +138,7 @@ test("high importance with a read receipt: the reader sees it and the sender get
 test("pin a conversation, mark all as read and My Day beside mail", async ({ page, browser }) => {
   const subject = `Ghim ${tag()} kế hoạch quý`;
   await signIn(page, "minh@bluemail.test");
-  const composeButtons = page.getByRole("button", { name: "Soạn thư" });
-  await ((page.viewportSize()?.width ?? 1366) < 768 ? composeButtons.last() : composeButtons.first()).click();
+  await openCompose(page);
   const to = page.getByRole("combobox", { name: "Tới" });
   await to.fill("hoa@bluemail.test");
   await to.press("Enter");
@@ -184,7 +182,7 @@ test("pin a conversation, mark all as read and My Day beside mail", async ({ pag
   // Unpin from the open message.
   await reader.locator(".bm-conv", { hasText: subject }).locator(".bm-conv-main").click();
   const unpinned = reader.waitForResponse((r) => r.url().includes("/api/v1/mail/actions") && r.request().postData()?.includes('"unpin"') === true);
-  await reader.locator(".bm-thread").getByRole("button", { name: "Bỏ ghim" }).click();
+  await threadCommand(reader, "Bỏ ghim").click();
   expect((await unpinned).ok()).toBeTruthy();
 
   // My Day: today's calendar and the to-do list in a pane beside mail.
@@ -207,8 +205,7 @@ test("pin a conversation, mark all as read and My Day beside mail", async ({ pag
 
 test("@mention in the message adds the person to To", async ({ page }) => {
   await signIn(page, "minh@bluemail.test");
-  const composeButtons = page.getByRole("button", { name: "Soạn thư" });
-  await ((page.viewportSize()?.width ?? 1366) < 768 ? composeButtons.last() : composeButtons.first()).click();
+  await openCompose(page);
   await page.getByPlaceholder("Tiêu đề").fill(`Nhắc ${tag()}`);
   const body = page.locator(".ProseMirror").first();
   await body.click();

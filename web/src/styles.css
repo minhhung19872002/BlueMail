@@ -12,7 +12,7 @@ body { background: var(--bm-bg); color: var(--bm-text); }
 .bm-header-spacer { flex: 1; }
 .bm-sider { background: var(--bm-bg); padding-block: 8px; }
 .bm-content { padding: 16px; min-inline-size: 0; }
-.bm-panel { background: var(--bm-surface); border-radius: 16px; padding: 16px; min-block-size: calc(100vh - 96px); }
+.bm-panel { background: var(--bm-surface); border-radius: 8px; padding: 12px 16px; min-block-size: calc(100vh - 96px); }
 .bm-nav-count { margin-inline-start: auto; font-variant-numeric: tabular-nums; }
 .bm-nav-item { display: flex; align-items: center; gap: 8px; inline-size: 100%; }
 .bm-storage { padding-inline: 24px; padding-block: 16px; color: var(--bm-textMuted); font-size: 12px; }
@@ -372,3 +372,55 @@ kbd { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; bor
 .bm-mention-list li { padding: 6px 12px; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bm-mention-list li.bm-mention-active { background: var(--bm-selected); color: var(--bm-onSelected); }
 .bm-editor a[href^="mailto:"] { font-weight: 600; text-decoration: none; }
+
+/* ---------- Outlook look (header, ribbon, panes) ---------- */
+.bm-brand { display: inline-flex; align-items: center; gap: 10px; font-weight: 600; font-size: 18px; }
+.bm-brand-mark { display: inline-grid; place-items: center; inline-size: 28px; block-size: 28px; border-radius: 6px;
+  background: var(--bm-primary); color: var(--bm-onPrimary); font-size: 16px; }
+.bm-header-search { flex: 1; display: flex; justify-content: center; min-inline-size: 0; }
+.bm-header-search > * { inline-size: min(560px, 100%); }
+.bm-work { background: transparent; min-inline-size: 0; }
+.bm-work-main { background: transparent; }
+.bm-ribbon { background: var(--bm-surface); border-radius: 8px; margin: 4px 12px 4px 4px;
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--bm-text) 14%, transparent); }
+.bm-rb-tabs { display: flex; align-items: center; gap: 2px; padding: 2px 8px 0; }
+.bm-rb-tab { border: 0; background: none; color: var(--bm-text); font: inherit; font-size: 14px; padding: 8px 10px 6px; cursor: pointer;
+  border-block-end: 2px solid transparent; }
+.bm-rb-tab:hover { color: var(--bm-primary); }
+.bm-rb-tab[aria-selected="true"] { font-weight: 600; border-block-end-color: var(--bm-primary); }
+.bm-rb-tab:focus-visible { outline: 2px solid var(--bm-primary); outline-offset: -2px; }
+.bm-rb-body { display: flex; align-items: stretch; padding: 4px 8px 6px; overflow-x: auto; border-block-start: 1px solid var(--bm-border); }
+.bm-rb-group { display: flex; flex-direction: column; justify-content: space-between; padding-inline: 4px; flex: none;
+  border-inline-end: 1px solid var(--bm-border); }
+.bm-rb-group:last-child { border-inline-end: 0; }
+.bm-rb-cmds { display: flex; align-items: flex-start; gap: 2px; }
+.bm-rb-group-name { font-size: 11px; color: var(--bm-textMuted); text-align: center; padding-block-start: 2px; white-space: nowrap; }
+.ant-btn.bm-rb-cmd { block-size: auto; min-inline-size: 52px; max-inline-size: 84px; padding: 4px 6px; display: inline-flex; flex-direction: column;
+  align-items: center; gap: 2px; white-space: normal; line-height: 1.2; }
+.bm-rb-icon { font-size: 22px; color: var(--bm-primary); line-height: 1; }
+.bm-rb-cmd:disabled .bm-rb-icon { color: inherit; }
+.bm-rb-label { font-size: 12px; text-align: center; }
+.bm-rb-caret { font-size: 8px; margin-inline-start: 3px; }
+.bm-ribbon-simplified .bm-rb-body { padding-block: 2px; }
+.bm-ribbon-simplified .ant-btn.bm-rb-cmd { flex-direction: row; max-inline-size: none; min-inline-size: 0; gap: 6px; block-size: 32px; }
+.bm-ribbon-simplified .bm-rb-icon { font-size: 16px; }
+.bm-ribbon-simplified .bm-rb-label { white-space: nowrap; font-size: 13px; }
+.bm-ribbon-simplified .bm-rb-group-name { display: none; }
+.bm-flag-on { color: var(--bm-danger); }
+/* The ribbon carries these commands on wide screens: the list and reading-pane copies are for phones. */
+.bm-has-ribbon .bm-ribbon-dup { display: none !important; }
+.bm-sider .ant-menu-item .anticon { color: var(--bm-primary); }
+
+.bm-nav-heading .bm-nav-item { font-weight: 600; color: var(--bm-text); }
+.bm-msg-avatar { flex: none; }
+.bm-msg-to { padding-inline-start: 40px; display: block; }
+/* Outlook: the message list and the reading pane are two cards on the window background. */
+.bm-has-ribbon .bm-panel:has(> .bm-split), .bm-has-ribbon .bm-panel:has(> section > .bm-split-list) { background: transparent; padding: 0; }
+.bm-has-ribbon .bm-split-list, .bm-has-ribbon .bm-split-reader { background: var(--bm-surface); border-radius: 8px; padding: 8px 12px; }
+.bm-has-ribbon .bm-split { gap: 8px; }
+.bm-has-ribbon #mailbox-title { font-size: 18px; margin: 0 0 4px; }
+.bm-has-ribbon .bm-sider, .bm-has-ribbon .bm-sider .ant-menu { background: transparent; }
+@media (max-width: 767px) {
+  .bm-brand { display: none; }
+  .bm-header-search > * { inline-size: 100%; }
+}

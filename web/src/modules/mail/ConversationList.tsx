@@ -15,6 +15,7 @@ import { SnoozeMenu } from "./SnoozeMenu";
 import { useShortcuts } from "./ShortcutHost";
 import { inverse } from "./shortcuts";
 import { useSettings } from "../settings/settingsApi";
+import { useMailTargets } from "../../store/mailTarget";
 import { avatarColor, dateGroup, initials, senderParts, type DateGroup } from "./mailView";
 import type { ListSort } from "../../api/types";
 
@@ -126,6 +127,19 @@ export function ConversationList({ scope, systemKey, labels, title, openThreadId
   };
 
   const sel = [...selected];
+  const markAllRead = () => void runBulk("markRead", undefined, undefined, `${scope.q ?? ""} is:unread`.trim());
+  // The ribbon acts on the checked conversations (Outlook); "select all N" stays with the list's own bar.
+  const setTarget = useMailTargets((s) => s.setList);
+  useEffect(() => {
+    if (selected.size === 0) { setTarget(null); return; }
+    const picked = [...pinned, ...items].filter((c) => selected.has(c.threadId));
+    setTarget({
+      threadIds: [...selected], unread: picked.some((c) => c.unreadCount > 0), starred: picked.length > 0 && picked.every((c) => c.starred),
+      pinned: picked.length > 0 && picked.every((c) => c.pinned), leave: () => setSelected(new Set()),
+    });
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selected, page.data, pinnedQ.data]);
+  useEffect(() => () => setTarget(null), [setTarget]);
   // Keyboard (PROMPT 6.12): a focused row moves with j/k; actions go to the selection, or to the focused row.
   const [focused, setFocused] = useState(0);
   const [lastAction, setLastAction] = useState<{ action: MailAction; threadIds: string[] } | null>(null);
@@ -150,6 +164,7 @@ export function ConversationList({ scope, systemKey, labels, title, openThreadId
     notImportant: () => act1("notImportant"),
     markRead: () => act1("markRead"),
     markUnread: () => act1("markUnread"),
+    markAllRead,
     mute: () => act1("mute"),
     label: () => document.querySelector<HTMLElement>("[data-shortcut=label]")?.click(),
     move: () => document.querySelector<HTMLElement>("[data-shortcut=move]")?.click(),
@@ -198,12 +213,12 @@ export function ConversationList({ scope, systemKey, labels, title, openThreadId
       {selected.size === 0 && (items.some((c) => c.unreadCount > 0) || (scope.labelId !== null && (labelById.get(scope.labelId)?.unread ?? 0) > 0)) && (
         // Outlook "Mark all as read": every unread conversation of this list, not only this page (a background job).
         <Tooltip title={t("mail.markAllRead")}>
-          <Button type="text" icon={<ReadOutlined />} aria-label={t("mail.markAllRead")}
-            onClick={() => void runBulk("markRead", undefined, undefined, `${scope.q ?? ""} is:unread`.trim())} />
+          <Button type="text" className="bm-ribbon-dup" icon={<ReadOutlined />} aria-label={t("mail.markAllRead")}
+            onClick={markAllRead} />
         </Tooltip>
       )}
       {selected.size > 0 && (
-        <Space size={0} wrap>
+        <Space size={0} wrap className={allMatching ? undefined : "bm-ribbon-dup"}>
           {!inTrash && !inSpam && systemKey === "INBOX" && (
             <Tooltip title={t("mail.archive")}><Button type="text" icon={<InboxOutlined />} aria-label={t("mail.archive")} onClick={() => void run("archive", sel)} /></Tooltip>
           )}

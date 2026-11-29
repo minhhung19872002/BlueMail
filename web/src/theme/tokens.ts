@@ -23,18 +23,19 @@ export interface Palette {
 }
 
 export const palettes: Record<Mode, Palette> = {
+  // Outlook (Fluent) colours: brand blue #0f6cbd, grey-blue window background, light-blue selection.
   light: {
-    bg: "#f6f8fc",
+    bg: "#eef2f7",
     surface: "#ffffff",
-    surfaceRaised: "#eef2f9",
-    text: "#1f1f1f",
-    textMuted: "#4d5562",
-    primary: "#0b57d0",
+    surfaceRaised: "#f5f7fa",
+    text: "#242424",
+    textMuted: "#5c5c5c",
+    primary: "#0f6cbd",
     onPrimary: "#ffffff",
-    border: "#c7cfdb",
-    selected: "#d3e3fd",
-    onSelected: "#041e49",
-    danger: "#b3261e",
+    border: "#d1d1d1",
+    selected: "#cfe4fa",
+    onSelected: "#0c3b5e",
+    danger: "#c50f1f",
     warning: "#a35200",
   },
   dark: {
@@ -43,11 +44,11 @@ export const palettes: Record<Mode, Palette> = {
     surfaceRaised: "#252a31",
     text: "#e6e8eb",
     textMuted: "#b4bcc7",
-    primary: "#a8c7fa",
-    onPrimary: "#062e6f",
+    primary: "#479ef5",
+    onPrimary: "#04213b",
     border: "#4a525d",
-    selected: "#004a77",
-    onSelected: "#d3e3fd",
+    selected: "#0f548c",
+    onSelected: "#ffffff",
     danger: "#f2b8b5",
     warning: "#fdd663",
   },
@@ -84,7 +85,7 @@ export function antdTheme(mode: Mode, density: "default" | "comfortable" | "comp
       colorTextDescription: p.textMuted,
       colorBorder: p.border,
       colorError: p.danger,
-      borderRadius: 8,
+      borderRadius: 4, // Fluent controls
       fontFamily: fontStack,
       sizeUnit: density === "comfortable" ? 5 : 4,
     },
@@ -93,7 +94,7 @@ export function antdTheme(mode: Mode, density: "default" | "comfortable" | "comp
 
 /** System fonts per script so every language renders with native glyphs (PROMPT 14.20). */
 export const fontStack =
-  'system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", "Noto Sans CJK SC", "Noto Sans CJK JP", "Noto Sans CJK KR", ' +
+  '"Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", "Noto Sans CJK SC", "Noto Sans CJK JP", "Noto Sans CJK KR", ' +
   '"Noto Sans Arabic", "Noto Sans Hebrew", "Noto Sans Thai", "Helvetica Neue", Arial, sans-serif';
 
 export function applyCssVariables(mode: Mode): void {

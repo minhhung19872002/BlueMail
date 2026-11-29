@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { expectNoHorizontalScroll, isPhone, signIn, tag } from "./helpers";
+import { expectNoHorizontalScroll, isPhone, openCompose, signIn, tag } from "./helpers";
 
 test.describe("mail", () => {
   test("sign in, read a conversation", async ({ page }) => {
@@ -19,8 +19,7 @@ test.describe("mail", () => {
     const subject = `E2E ${t} tệp đính kèm`;
     await signIn(page, "minh@bluemail.test");
     // On phones the folder pane is closed and Compose is the floating button (the last one in the page).
-    const composeButtons = page.getByRole("button", { name: "Soạn thư" });
-    await (isPhone(page) ? composeButtons.last() : composeButtons.first()).click();
+    await openCompose(page);
 
     const to = page.getByRole("combobox", { name: "Tới" });
     await to.fill("hoa@bluemail.test");

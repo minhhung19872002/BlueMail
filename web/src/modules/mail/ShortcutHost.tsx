@@ -3,7 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { Modal, Table } from "antd";
 import { useTranslation } from "react-i18next";
 import { useCompose } from "../compose/composeStore";
-import { helpRows, isTyping, shortcutEvent, ShortcutReader, type Command } from "./shortcuts";
+import { helpEvent, helpRows, isTyping, shortcutEvent, ShortcutReader, type Command } from "./shortcuts";
 
 /** Calls the handlers for the commands a component owns while it is mounted. */
 export function useShortcuts(handlers: Partial<Record<Command, () => void>>, enabled = true) {
@@ -30,6 +30,13 @@ export function ShortcutHost({ enabled }: { enabled: boolean }) {
   const navigate = useNavigate();
   const openCompose = useCompose((s) => s.open);
   const [help, setHelp] = useState(false);
+
+  // The ribbon's Help > Keyboard shortcuts opens the list even when shortcuts are off.
+  useEffect(() => {
+    const open = () => setHelp(true);
+    window.addEventListener(helpEvent, open);
+    return () => window.removeEventListener(helpEvent, open);
+  }, []);
 
   useEffect(() => {
     if (!enabled) return;

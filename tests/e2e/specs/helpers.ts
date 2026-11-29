@@ -28,3 +28,16 @@ export const isPhone = (page: Page) => (page.viewportSize()?.width ?? 1366) < 76
 
 /** A short unique tag so repeated runs do not see each other's data. */
 export const tag = () => Math.random().toString(36).slice(2, 8);
+
+/** New message: the ribbon's "Thư mới" on wide screens (Outlook), the floating Compose button on phones. */
+export async function openCompose(page: Page): Promise<void> {
+  if (isPhone(page)) await page.getByRole("button", { name: "Soạn thư" }).last().click();
+  else await page.getByRole("region", { name: "Thanh lệnh" }).getByRole("button", { name: "Thư mới" }).click();
+}
+
+/** A command on the open conversation: in the ribbon on wide screens, in the reading pane's bar on phones. */
+export function threadCommand(page: Page, name: string) {
+  return isPhone(page)
+    ? page.locator(".bm-thread").getByRole("button", { name, exact: true })
+    : page.getByRole("region", { name: "Thanh lệnh" }).getByRole("button", { name, exact: true });
+}

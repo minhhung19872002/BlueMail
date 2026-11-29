@@ -1685,6 +1685,50 @@
       "intro": "Lịch của tôi từ {from} đến {to}:"
     }
   },
+  "ribbon": {
+    "title": "Thanh lệnh",
+    "tab": {
+      "home": "Trang chủ",
+      "view": "Xem",
+      "help": "Trợ giúp"
+    },
+    "group": {
+      "new": "Mới",
+      "delete": "Xoá",
+      "report": "Báo cáo",
+      "respond": "Phản hồi",
+      "move": "Di chuyển",
+      "tags": "Thẻ",
+      "print": "In",
+      "settings": "Cài đặt",
+      "messages": "Thư",
+      "layout": "Bố cục",
+      "help": "Trợ giúp"
+    },
+    "newMail": "Thư mới",
+    "delete": "Xoá",
+    "report": "Báo cáo",
+    "reply": "Trả lời",
+    "replyAll": "Trả lời tất cả",
+    "forward": "Chuyển tiếp",
+    "move": "Di chuyển",
+    "markRead": "Đã đọc",
+    "markUnread": "Chưa đọc",
+    "categorize": "Phân loại",
+    "flag": "Gắn cờ",
+    "unflag": "Bỏ cờ",
+    "snooze": "Tạm ẩn",
+    "viewSettings": "Cài đặt xem",
+    "conversations": "Hội thoại",
+    "conversationsOn": "Gộp thư thành hội thoại",
+    "conversationsOff": "Hiện từng thư",
+    "messagePreview": "Xem trước thư",
+    "ribbon": "Thanh lệnh",
+    "classic": "Thanh lệnh đầy đủ",
+    "simplified": "Thanh lệnh gọn",
+    "folderPane": "Ngăn thư mục",
+    "readingPane": "Ngăn đọc"
+  },
   "myDay": {
     "title": "Ngày của tôi",
     "calendar": "Lịch",

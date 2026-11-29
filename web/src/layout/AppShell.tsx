@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useState, type DragEvent } from "react";
+import { useEffect, useMemo, useState, type DragEvent, type ReactNode } from "react";
 import { Outlet, useLocation, useNavigate } from "react-router-dom";
 import { Alert, App, Avatar, Button, Dropdown, FloatButton, Grid, Input, Layout, Menu, Modal, Progress, Tooltip, type MenuProps } from "antd";
 import {
   BulbOutlined, CalendarOutlined, CarryOutOutlined, CheckSquareOutlined, CoffeeOutlined, ContactsOutlined, SettingOutlined, DeleteOutlined, EditOutlined, FilterOutlined, ForwardOutlined, LayoutOutlined, LogoutOutlined,
-  MenuOutlined, PlusOutlined, SafetyOutlined, SignatureFilled, TeamOutlined, UndoOutlined, UserOutlined, StarOutlined, StarFilled, MailOutlined,
+  MenuOutlined, PlusOutlined, InboxOutlined, ClockCircleOutlined, ExclamationCircleOutlined, SendOutlined, FileTextOutlined, FieldTimeOutlined,
+  FolderOutlined, StopOutlined, SafetyOutlined, SignatureFilled, TeamOutlined, UndoOutlined, UserOutlined, StarOutlined, StarFilled, MailOutlined,
 } from "@ant-design/icons";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
@@ -23,6 +24,7 @@ import { ComposeDock } from "../modules/compose/ComposeDock";
 import { CalendarReminders } from "../modules/calendar/CalendarReminders";
 import { MailboxSwitcher } from "./MailboxSwitcher";
 import { MyDay } from "./MyDay";
+import { Ribbon } from "./Ribbon";
 import { useCompose } from "../modules/compose/composeStore";
 import { useMe } from "../session";
 import { useAdminSections } from "../modules/admin/adminSections";
@@ -32,6 +34,13 @@ const { Header, Sider, Content } = Layout;
 
 // System lists that accept dropped conversations ("move to").
 const dropTargets = new Set(["INBOX", "SPAM", "TRASH", "IMPORTANT", "STARRED"]);
+
+// Folder icons as in Outlook's folder pane.
+const viewIcons: Record<string, ReactNode> = {
+  inbox: <InboxOutlined />, starred: <StarOutlined />, snoozed: <ClockCircleOutlined />, important: <ExclamationCircleOutlined />,
+  sent: <SendOutlined />, drafts: <FileTextOutlined />, scheduled: <FieldTimeOutlined />, all: <FolderOutlined />, spam: <StopOutlined />,
+  trash: <DeleteOutlined />,
+};
 
 export function AppShell() {
   const { t } = useTranslation();
@@ -126,6 +135,7 @@ export function AppShell() {
       const n = v ? (labels.data ? countFor(v, labels.data.labels) : 0) : l!.unread;
       favItems.push({
         key: "fav:" + key,
+        icon: v ? viewIcons[v.route] : <span className="bm-label-dot" style={l!.colorBg ? { background: l!.colorBg } : undefined} aria-hidden />,
         label: (
           <span className="bm-nav-item">
             <span className="bm-nav-label">{name}</span>
@@ -141,6 +151,7 @@ export function AppShell() {
       const target = v.systemKey ? labels.data?.labels.find((l) => l.systemKey === v.systemKey) : undefined;
       return {
         key: `/mail/${v.route}`,
+        icon: viewIcons[v.route],
         label: (
           <span className="bm-nav-item" {...(target && dropTargets.has(v.systemKey ?? "") ? drop(target.id, true) : {})}>
             <span>{t(v.i18nKey)}</span>
@@ -261,16 +272,17 @@ export function AppShell() {
     },
   };
 
+  // Outlook: the ribbon over mail on wide screens (phones keep the list's own bars).
+  const showRibbon = !narrow && location.pathname.startsWith("/mail");
   const quota = labels.data?.quotaBytes ?? 0;
   const used = labels.data?.usedBytes ?? 0;
 
   return (
-    <Layout className="bm-shell">
+    <Layout className={showRibbon ? "bm-shell bm-has-ribbon" : "bm-shell"}>
       <Header className="bm-header">
-        <Button type="text" icon={<MenuOutlined />} onClick={toggle} aria-label={t("nav.toggleMenu")} aria-expanded={!collapsed} />
-        <span className="bm-brand">{me.tenantName}</span>
-        <SearchBox />
-        <span className="bm-header-spacer" />
+        {!showRibbon && <Button type="text" icon={<MenuOutlined />} onClick={toggle} aria-label={t("nav.toggleMenu")} aria-expanded={!collapsed} />}
+        <span className="bm-brand"><span className="bm-brand-mark" aria-hidden><MailOutlined /></span>{me.tenantName}</span>
+        <div className="bm-header-search"><SearchBox /></div>
         <Tooltip title={t("myDay.title")}>
           <Button type="text" icon={<CarryOutOutlined />} aria-label={t("myDay.title")} aria-pressed={myDay} onClick={() => setMyDay((v) => !v)} />
         </Tooltip>
@@ -304,6 +316,9 @@ export function AppShell() {
             </Tooltip>
           </nav>
         )}
+        <Layout className="bm-work">
+        {showRibbon && <Ribbon onToggleFolders={toggle} onToggleMyDay={() => setMyDay((v) => !v)} myDay={myDay} />}
+        <Layout hasSider className="bm-work-main">
         {!(/^\/(calendar|tasks)(\/|$)/.test(location.pathname) && !narrow) && <Sider
           className={narrow ? "bm-sider bm-sider-overlay" : "bm-sider"}
           width={256}
@@ -312,12 +327,12 @@ export function AppShell() {
           trigger={null}
           theme="light"
         >
-          <div className="bm-compose-btn-wrap">
+          {!showRibbon && <div className="bm-compose-btn-wrap">
             <Button type="primary" size="large" icon={<EditOutlined />} className="bm-compose-btn" onClick={() => openCompose({})}
               aria-label={t("compose.compose")}>
               {!collapsed && t("compose.compose")}
             </Button>
-          </div>
+          </div>}
           <MailboxSwitcher collapsed={collapsed} />
           <nav aria-label={t("nav.labels")}>
             <Menu
@@ -367,6 +382,8 @@ export function AppShell() {
             <Outlet />
           </div>
         </Content>
+        </Layout>
+        </Layout>
         {narrow && location.pathname.startsWith("/mail") && (
         // Phones: the folder pane (with its Compose button) is closed, so Compose floats like in Outlook mobile.
         <FloatButton type="primary" icon={<EditOutlined />} aria-label={t("compose.compose")} tooltip={t("compose.compose")}

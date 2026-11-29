@@ -1685,6 +1685,50 @@
       "intro": "My calendar from {from} to {to}:"
     }
   },
+  "ribbon": {
+    "title": "Ribbon",
+    "tab": {
+      "home": "Home",
+      "view": "View",
+      "help": "Help"
+    },
+    "group": {
+      "new": "New",
+      "delete": "Delete",
+      "report": "Report",
+      "respond": "Respond",
+      "move": "Move",
+      "tags": "Tags",
+      "print": "Print",
+      "settings": "Settings",
+      "messages": "Messages",
+      "layout": "Layout",
+      "help": "Help"
+    },
+    "newMail": "New mail",
+    "delete": "Delete",
+    "report": "Report",
+    "reply": "Reply",
+    "replyAll": "Reply all",
+    "forward": "Forward",
+    "move": "Move",
+    "markRead": "Read",
+    "markUnread": "Unread",
+    "categorize": "Categorize",
+    "flag": "Flag",
+    "unflag": "Clear flag",
+    "snooze": "Snooze",
+    "viewSettings": "View settings",
+    "conversations": "Conversations",
+    "conversationsOn": "Group messages into conversations",
+    "conversationsOff": "Show each message",
+    "messagePreview": "Message preview",
+    "ribbon": "Ribbon",
+    "classic": "Classic ribbon",
+    "simplified": "Simplified ribbon",
+    "folderPane": "Folder pane",
+    "readingPane": "Reading pane"
+  },
   "myDay": {
     "title": "My Day",
     "calendar": "Calendar",
