@@ -1086,7 +1086,8 @@
       "html": "HTML",
       "plain": "Plain text"
     },
-    "readAsPlainText": "Read all mail in plain text"
+    "readAsPlainText": "Read all mail in plain text",
+    "newMailSound": "Play a sound when new mail arrives"
   },
   "shortcuts": {
     "title": "Keyboard shortcuts",

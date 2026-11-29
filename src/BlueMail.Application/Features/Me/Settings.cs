@@ -57,6 +57,9 @@ public sealed record MailSettings
     /// </summary>
     public int? AutoArchiveDays { get; init; }
 
+    /// <summary>Outlook "Play a sound" when new mail arrives (while the web app is open).</summary>
+    public bool NewMailSound { get; init; }
+
     /// <summary>Outlook Trust Center "Read all standard mail in plain text": no HTML is shown unless asked for one message.</summary>
     public bool ReadAsPlainText { get; init; }
 

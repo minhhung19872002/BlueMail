@@ -31,6 +31,8 @@ export interface MailSettings {
   sendAndArchive: boolean;
   autoAdvance: "LIST" | "NEWER" | "OLDER";
   desktopNotifications: boolean;
+  /** Outlook "Play a sound" on new mail. */
+  newMailSound: boolean;
   /** Outlook "Read receipts" for mail that asks for one. */
   readReceipts: "ASK" | "ALWAYS" | "NEVER";
   /** Outlook Junk options: trust mail from my contacts / from people I email (when the sender is authenticated). */

@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 import { accessToken } from "../../auth/auth";
 import { config } from "../../config";
 import { getChanges, mailKeys } from "./mailApi";
+import { useSettings } from "../settings/settingsApi";
 
 /**
  * Live mailbox (PROMPT 6.2): the hub only says "mailbox X changed"; the client then asks /mail/changes since the
@@ -18,6 +19,9 @@ export function useMailboxLive(): void {
   const tRef = useRef(t);
   tRef.current = t;
 
+  // Outlook "Play a sound" when new mail arrives (read through a ref: the connection lives across renders).
+  const soundRef = useRef(false);
+  soundRef.current = useSettings()?.newMailSound === true;
   useEffect(() => {
     let disposed = false;
     const conn = new HubConnectionBuilder()
@@ -38,6 +42,7 @@ export function useMailboxLive(): void {
       const threads = new Set(c.changed.map((x) => x.threadId));
       for (const id of threads) await qc.invalidateQueries({ queryKey: mailKeys.thread(id) });
       if (c.tooOld || c.removed.length > 0) await qc.invalidateQueries({ queryKey: ["thread"] });
+      if (added && soundRef.current) chime();
       if (added && document.hidden && "Notification" in window && Notification.permission === "granted") {
         // Content-free: the notification never shows sender or subject on a locked screen.
         new Notification(tRef.current("mail.notifyTitle"), { body: tRef.current("mail.notifyBody"), tag: "bm-new-mail" });
@@ -67,3 +72,28 @@ export function useMailboxLive(): void {
     };
   }, [qc]);
 }
+
+/** A short two-note chime made with Web Audio (no sound file to load); silent where audio is not allowed yet. */
+export function chime(): void {
+  try {
+    const Ctx = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!Ctx) return;
+    const ctx = new Ctx();
+    [880, 1320].forEach((freq, i) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.frequency.value = freq;
+      const at = ctx.currentTime + i * 0.12;
+      gain.gain.setValueAtTime(0.0001, at);
+      gain.gain.exponentialRampToValueAtTime(0.15, at + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.0001, at + 0.25);
+      osc.connect(gain).connect(ctx.destination);
+      osc.start(at);
+      osc.stop(at + 0.3);
+    });
+    window.setTimeout(() => void ctx.close(), 1000);
+  } catch {
+    // No audio: nothing to do.
+  }
+}
+
