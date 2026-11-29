@@ -54,3 +54,22 @@ public class ShowAsTests
     }
 }
 
+
+public class CounterTests
+{
+    [Fact]
+    public void A_counter_carries_the_proposed_times_and_reads_back()
+    {
+        var at = DateTimeOffset.Parse("2027-04-06T09:00:00Z", System.Globalization.CultureInfo.InvariantCulture);
+        var e = new BlueMail.Application.Features.Calendar.CalendarEvent("REQUEST", "m1@x", 2, "Budget", null, null, at, at.AddHours(1), false, "UTC", null, null,
+            new BlueMail.Application.Features.Calendar.CalendarPerson("Lucas", "lucas@acme.test", null, null), [], "CONFIRMED");
+        var ics = BlueMail.Application.Features.Calendar.ICalendar.Counter(e, new("Priya", "priya@acme.test", "TENTATIVE", null), "TENTATIVE",
+            at.AddHours(5), at.AddHours(6), at);
+        ics.Should().Contain("METHOD:COUNTER").And.Contain("DTSTART:20270406T140000Z").And.Contain("DTEND:20270406T150000Z").And.Contain("SEQUENCE:2")
+            .And.Contain("PARTSTAT=TENTATIVE");
+        var back = BlueMail.Application.Features.Calendar.ICalendar.Parse(ics)!;
+        back.Method.Should().Be("COUNTER");
+        back.Start.Should().Be(at.AddHours(5));
+        back.Attendees.Should().ContainSingle(a => a.Address == "priya@acme.test" && a.PartStat == "TENTATIVE");
+    }
+}

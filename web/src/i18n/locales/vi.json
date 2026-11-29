@@ -1655,6 +1655,18 @@
       "TENTATIVE": "{name} có thể tham dự.",
       "DECLINED": "{name} đã từ chối.",
       "OTHER": "{name} đã trả lời."
+    },
+    "proposal": {
+      "button": "Đề xuất giờ mới",
+      "title": "Đề xuất giờ mới",
+      "send": "Gửi đề xuất",
+      "tentative": "Có thể và đề xuất giờ mới",
+      "decline": "Từ chối và đề xuất giờ mới",
+      "sent": "Đã gửi đề xuất cho người tổ chức.",
+      "received": "{name} đề xuất giờ mới: {when}",
+      "accept": "Chấp nhận đề xuất",
+      "accepted": "Cuộc họp đã chuyển sang giờ này.",
+      "acceptedToast": "Đã chuyển cuộc họp; khách mời nhận được cập nhật."
     }
   },
   "calendar": {

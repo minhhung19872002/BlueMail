@@ -38,7 +38,9 @@ public sealed record InviteDto(
     bool IAmOrganizer,
     bool CanRespond,
     string? MyResponse,
-    DateTimeOffset? RespondedAt);
+    DateTimeOffset? RespondedAt,
+    InvitePersonDto? ProposedBy = null,
+    bool ProposalAccepted = false);
 
 public static class InviteResponses
 {
@@ -65,11 +67,21 @@ public sealed class GetInviteHandler(MailboxOpener opener, Invites invites) : IR
     }
 }
 
-public sealed record RespondInviteCommand(Guid? MailboxId, Guid MessageId, string Response, bool SendReply = true) : IRequest<InviteDto>;
+public sealed record RespondInviteCommand(Guid? MailboxId, Guid MessageId, string Response, bool SendReply = true,
+    DateTimeOffset? ProposedStart = null, DateTimeOffset? ProposedEnd = null) : IRequest<InviteDto>;
 
 public sealed class RespondInviteValidator : AbstractValidator<RespondInviteCommand>
 {
-    public RespondInviteValidator() => RuleFor(x => x.Response).Must(InviteResponses.All.Contains).WithErrorCode("invalid_response");
+    public RespondInviteValidator()
+    {
+        RuleFor(x => x.Response).Must(InviteResponses.All.Contains).WithErrorCode("invalid_response");
+        // Outlook: "Tentative" or "Decline" and propose new time; both times or neither.
+        RuleFor(x => x).Must(x => x.ProposedStart is null == x.ProposedEnd is null).WithErrorCode("event_times");
+        RuleFor(x => x).Must(x => x.ProposedStart is null || (x.ProposedEnd > x.ProposedStart && x.ProposedEnd - x.ProposedStart <= TimeSpan.FromDays(31)))
+            .WithErrorCode("event_times");
+        RuleFor(x => x.Response).Must(r => r is "TENTATIVE" or "DECLINED").When(x => x.ProposedStart is not null).WithErrorCode("invalid_response");
+        RuleFor(x => x.SendReply).Equal(true).When(x => x.ProposedStart is not null).WithErrorCode("invalid_response");
+    }
 }
 
 public sealed class RespondInviteHandler(MailboxOpener opener, Invites invites) : IRequestHandler<RespondInviteCommand, InviteDto>
@@ -83,7 +95,21 @@ public sealed class RespondInviteHandler(MailboxOpener opener, Invites invites) 
         }
 
         var loaded = await invites.LoadAsync(access, c.MessageId, ct) ?? throw AppException.NotFound("invite_not_found");
-        return await invites.RespondAsync(access, c.MessageId, loaded.Event, loaded.Mine, c.Response, c.SendReply, ct);
+        var proposal = c.ProposedStart is { } ps && c.ProposedEnd is { } pe ? (ps.ToUniversalTime(), pe.ToUniversalTime()) : ((DateTimeOffset, DateTimeOffset)?)null;
+        return await invites.RespondAsync(access, c.MessageId, loaded.Event, loaded.Mine, c.Response, c.SendReply, ct, proposal);
+    }
+}
+
+/// <summary>The organizer accepts a guest's proposed time: the meeting moves there and every guest gets the update.</summary>
+public sealed record AcceptProposalCommand(Guid? MailboxId, Guid MessageId) : IRequest<InviteDto>;
+
+public sealed class AcceptProposalHandler(MailboxOpener opener, Invites invites) : IRequestHandler<AcceptProposalCommand, InviteDto>
+{
+    public async Task<InviteDto> Handle(AcceptProposalCommand c, CancellationToken ct)
+    {
+        var access = await opener.OpenAsync(c.MailboxId, ct);
+        var loaded = await invites.LoadAsync(access, c.MessageId, ct) ?? throw AppException.NotFound("invite_not_found");
+        return await invites.AcceptProposalAsync(access, loaded.Event, loaded.Mine, ct);
     }
 }
 
@@ -133,16 +159,63 @@ public sealed class Invites(PgMailStore store, SenderPolicy senders, BlueMailDbC
         // An answer given to an older version of the event no longer counts once the organizer changed it.
         var myResponse = saved is not null && saved.Sequence >= e.Sequence ? saved.Response
             : meAttending?.PartStat is "ACCEPTED" or "TENTATIVE" or "DECLINED" && e.Method != "REQUEST" ? meAttending.PartStat : null;
+        // A COUNTER to my meeting: who proposed, and whether the meeting already sits at that time.
+        InvitePersonDto? proposedBy = null;
+        var accepted = false;
+        if (e.Method == "COUNTER" && iAmOrganizer && e.Attendees.FirstOrDefault() is { } guest)
+        {
+            proposedBy = new InvitePersonDto(guest.Name, guest.Address, guest.PartStat);
+            var item = await db.CalendarItems.IgnoreQueryFilters().AsNoTracking()
+                .FirstOrDefaultAsync(x => x.TenantId == access.TenantId && x.UserId == access.ActorUserId && x.Uid == e.Uid && x.IsOrganizer && x.DeletedAt == null, ct);
+            accepted = item is not null && e.Start is { } ps && item.StartAt == ps.ToUniversalTime() && (e.End is null || item.EndAt == e.End.Value.ToUniversalTime());
+        }
+
         return new InviteDto(e.Method, e.Uid, e.Sequence, e.Summary, e.Location, e.Description, e.Start, e.End, e.AllDay, e.TimeZone, e.RecurrenceRule is not null,
             e.Organizer is { } org ? new InvitePersonDto(org.Name, org.Address, null) : null,
             e.Attendees.Take(InviteResponses.MaxShownAttendees).Select(a => new InvitePersonDto(a.Name, a.Address, a.PartStat)).ToList(), e.Attendees.Count,
             cancelled, iAmOrganizer, e.Method == "REQUEST" && !cancelled && !iAmOrganizer && e.Organizer is not null,
-            myResponse, saved is not null && saved.Sequence >= e.Sequence ? saved.RespondedAt : null);
+            myResponse, saved is not null && saved.Sequence >= e.Sequence ? saved.RespondedAt : null, proposedBy, accepted);
+    }
+
+    public async Task<InviteDto> AcceptProposalAsync(MailboxAccess access, CalendarEvent e, HashSet<string> mine, CancellationToken ct)
+    {
+        if (e.Method != "COUNTER" || e.Organizer is not { } o || !mine.Contains(o.Address) || e.Start is not { } start || e.End is not { } end || end <= start)
+        {
+            throw AppException.BadRequest("invite_cannot_respond");
+        }
+
+        var item = await db.CalendarItems.IgnoreQueryFilters()
+            .FirstOrDefaultAsync(x => x.TenantId == access.TenantId && x.UserId == access.ActorUserId && x.Uid == e.Uid && x.IsOrganizer && x.DeletedAt == null, ct)
+            ?? throw AppException.NotFound("event_not_found");
+        if (item.RecurrenceRule is not null)
+        {
+            throw AppException.BadRequest("invite_cannot_respond"); // a series is moved from the calendar, not from one proposal
+        }
+
+        if (item.StartAt != start.ToUniversalTime() || item.EndAt != end.ToUniversalTime())
+        {
+            item.StartAt = start.ToUniversalTime();
+            item.EndAt = end.ToUniversalTime();
+            item.Sequence++;
+            // Everyone answers the new time again (RFC 5546 3.2.2.1); the proposer's tentative yes stays theirs to give.
+            var people = Calendars.People(item.Attendees).Select(p => p with { Response = "NEEDS-ACTION" }).ToList();
+            item.Attendees = System.Text.Json.JsonSerializer.Serialize(people, Calendars.Json);
+            await db.SaveChangesAsync(ct);
+            var organizer = await db.Users.IgnoreQueryFilters().AsNoTracking().FirstAsync(u => u.Id == access.ActorUserId, ct);
+            await calendars.SendAsync(organizer, item, "REQUEST", people, ct);
+        }
+
+        return await DtoAsync(access, e, mine, ct);
     }
 
     public async Task<InviteDto> RespondAsync(MailboxAccess access, Guid messageId, CalendarEvent e, HashSet<string> mine, string response, bool sendReply,
-        CancellationToken ct)
+        CancellationToken ct, (DateTimeOffset Start, DateTimeOffset End)? proposal = null)
     {
+        if (proposal is not null && e.RecurrenceRule is not null)
+        {
+            throw AppException.BadRequest("invite_cannot_propose_series");
+        }
+
         if (e.Method != "REQUEST" || e.Organizer is not { } organizer || mine.Contains(organizer.Address))
         {
             throw AppException.BadRequest("invite_cannot_respond");
@@ -158,7 +231,7 @@ public sealed class Invites(PgMailStore store, SenderPolicy senders, BlueMailDbC
         await calendars.SaveAnsweredAsync(access.TenantId, access.ActorUserId, e, response, ct);
         if (sendReply)
         {
-            await SendReplyAsync(access, messageId, e, mine, organizer, response, ct);
+            await SendReplyAsync(access, messageId, e, mine, organizer, response, ct, proposal);
         }
 
         return await DtoAsync(access, e, mine, ct);
@@ -175,7 +248,7 @@ public sealed class Invites(PgMailStore store, SenderPolicy senders, BlueMailDbC
     }
 
     private async Task SendReplyAsync(MailboxAccess access, Guid messageId, CalendarEvent e, HashSet<string> mine, CalendarPerson organizer, string response,
-        CancellationToken ct)
+        CancellationToken ct, (DateTimeOffset Start, DateTimeOffset End)? proposal = null)
     {
         var m = await store.GetMessageAsync(access, messageId, ct) ?? throw AppException.NotFound("message_not_found");
         // Answer as the address that was invited, when it is one of mine; otherwise as the address the mail came to.
@@ -185,7 +258,15 @@ public sealed class Invites(PgMailStore store, SenderPolicy senders, BlueMailDbC
         var name = invited?.Name ?? user.DisplayName;
         var culture = CultureInfo.GetCultureInfo(user.Locale ?? "en");
         var args = new Dictionary<string, object?> { ["name"] = name, ["summary"] = e.Summary ?? "" };
-        var key = "invite.reply." + response.ToLowerInvariant();
+        var key = proposal is null ? "invite.reply." + response.ToLowerInvariant() : "invite.counter";
+        if (proposal is { } p)
+        {
+            // The user's zone, else the organisation's default (as everywhere else), else the event's.
+            var tenantZone = await db.Tenants.IgnoreQueryFilters().AsNoTracking().Where(x => x.Id == access.TenantId).Select(x => x.DefaultTimeZone).FirstOrDefaultAsync(ct);
+            var zone = CalendarLimits.Zone(user.TimeZone ?? tenantZone ?? e.TimeZone);
+            args["when"] = TimeZoneInfo.ConvertTime(p.Start, zone).ToString("f", culture) + " – " + TimeZoneInfo.ConvertTime(p.End, zone).ToString("t", culture);
+        }
+
         var now = DateTimeOffset.UtcNow;
         var bytes = new MessageBuilder
         {
@@ -197,7 +278,9 @@ public sealed class Invites(PgMailStore store, SenderPolicy senders, BlueMailDbC
             InReplyTo = m.RfcMessageId,
             References = m.RfcMessageId is null ? [] : [m.RfcMessageId],
             TextBody = JsonStringLocalizerFactory.Format(JsonStringLocalizerFactory.Get(key + ".body", culture), culture, args),
-            Calendar = ("REPLY", ICalendar.Reply(e, new CalendarPerson(name, fromAddress, response, null), response, now)),
+            Calendar = proposal is { } pr
+                ? ("COUNTER", ICalendar.Counter(e, new CalendarPerson(name, fromAddress, response, null), response, pr.Start, pr.End, now))
+                : ("REPLY", ICalendar.Reply(e, new CalendarPerson(name, fromAddress, response, null), response, now)),
         }.ToBytes();
         var signed = await mail.SignAsync(access.TenantId, fromAddress[(fromAddress.LastIndexOf('@') + 1)..], bytes, ct);
         if (!await mail.SendAsync(access.TenantId, access.ActorUserId, fromAddress, organizer.Address, signed, notification: false, user.Locale, null, ct))

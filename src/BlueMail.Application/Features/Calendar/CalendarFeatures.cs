@@ -368,7 +368,7 @@ public sealed class Calendars(BlueMailDbContext db, SystemMail mail, BmSettings 
             return;
         }
 
-        if (e.Method == "REPLY" && item.IsOrganizer)
+        if (e.Method is "REPLY" or "COUNTER" && item.IsOrganizer)
         {
             var people = People(item.Attendees);
             var changed = false;

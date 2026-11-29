@@ -1,5 +1,7 @@
-import { Alert, App, Button, Card, Space, Spin, Tooltip, Typography } from "antd";
-import { CalendarOutlined, CheckOutlined, CloseOutlined, EnvironmentOutlined, QuestionOutlined, SyncOutlined, TeamOutlined } from "@ant-design/icons";
+import { useState } from "react";
+import { Alert, App, Button, Card, DatePicker, Modal, Radio, Space, Spin, Tooltip, Typography } from "antd";
+import { CalendarOutlined, CheckOutlined, ClockCircleOutlined, CloseOutlined, EnvironmentOutlined, QuestionOutlined, SyncOutlined, TeamOutlined } from "@ant-design/icons";
+import dayjs, { type Dayjs } from "dayjs";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { api, ApiError } from "../../api/client";
@@ -35,12 +37,20 @@ export interface Invite {
   canRespond: boolean;
   myResponse: InviteResponse | null;
   respondedAt: string | null;
+  /** On a COUNTER to my meeting: the guest who proposed the new time (start/end are the proposal). */
+  proposedBy: InvitePerson | null;
+  /** The meeting already sits at the proposed time. */
+  proposalAccepted: boolean;
 }
 
 export const inviteApi = {
   get: (messageId: string) => api.get<Invite | null>(`/api/v1/mail/messages/${messageId}/invite`),
   respond: (messageId: string, response: InviteResponse, sendReply = true) =>
     api.post<Invite>(`/api/v1/mail/messages/${messageId}/invite/respond`, { response, sendReply }),
+  /** Outlook "Tentative / Decline and propose new time" (iTIP COUNTER). */
+  propose: (messageId: string, response: "TENTATIVE" | "DECLINED", start: string, end: string) =>
+    api.post<Invite>(`/api/v1/mail/messages/${messageId}/invite/respond`, { response, sendReply: true, proposedStart: start, proposedEnd: end }),
+  acceptProposal: (messageId: string) => api.post<Invite>(`/api/v1/mail/messages/${messageId}/invite/accept-proposal`, {}),
 };
 
 /**
@@ -87,6 +97,16 @@ export function InviteCard({ messageId }: { messageId: string }) {
     },
     onError: (e) => message.error(e instanceof ApiError ? e.title : t("errors.actionFailed")),
   });
+  const accept = useMutation({
+    mutationFn: () => inviteApi.acceptProposal(messageId),
+    onSuccess: (data) => {
+      qc.setQueryData(key, data);
+      void qc.invalidateQueries({ queryKey: ["calendar"] });
+      message.success(t("invite.proposal.acceptedToast"));
+    },
+    onError: (e) => message.error(e instanceof ApiError ? e.title : t("errors.actionFailed")),
+  });
+  const [proposing, setProposing] = useState(false);
 
   if (invite.isPending) return <Spin size="small" />;
   const inv = invite.data;
@@ -123,8 +143,72 @@ export function InviteCard({ messageId }: { messageId: string }) {
             ))}
           </Space>
         )}
+        {inv.canRespond && !inv.recurring && inv.start && inv.end && !inv.allDay && (
+          <Button type="link" size="small" icon={<ClockCircleOutlined />} onClick={() => setProposing(true)} className="bm-invite-propose">
+            {t("invite.proposal.button")}
+          </Button>
+        )}
+        {inv.proposedBy && inv.start && (
+          // The organizer's view of a COUNTER: who proposes what, and Outlook's "Accept proposal".
+          <Alert type="info" showIcon message={t("invite.proposal.received", { name: who(inv.proposedBy), when: eventWhen(inv.start, inv.end, inv.allDay, fmt) })}
+            action={inv.proposalAccepted
+              ? <Typography.Text type="success">{t("invite.proposal.accepted")}</Typography.Text>
+              : <Button size="small" type="primary" loading={accept.isPending} onClick={() => accept.mutate()}>{t("invite.proposal.accept")}</Button>} />
+        )}
         {inv.myResponse && <Typography.Text type="secondary">{t(`invite.yours.${inv.myResponse}`)}</Typography.Text>}
+        {proposing && inv.start && inv.end && (
+          <ProposeTime messageId={messageId} start={inv.start} end={inv.end} onClose={() => setProposing(false)}
+            onSent={(data) => { qc.setQueryData(key, data); setProposing(false); }} />
+        )}
       </Space>
     </Card>
   );
 }
+
+/** Outlook "Propose new time": a new start and end, sent with a tentative or a declined answer. */
+function ProposeTime({ messageId, start, end, onClose, onSent }: {
+  messageId: string; start: string; end: string; onClose: () => void; onSent: (data: Invite) => void;
+}) {
+  const { t } = useTranslation();
+  const { message } = App.useApp();
+  const fmt = useUserFormat();
+  const tz = fmt.timeZone || "UTC";
+  // Pickers show wall times in the user's zone.
+  const toPicker = (iso: string) => dayjs(dayjs(iso).tz(tz).format("YYYY-MM-DDTHH:mm"));
+  const fromPicker = (d: Dayjs) => dayjs.tz(d.format("YYYY-MM-DDTHH:mm"), tz).toISOString();
+  const [from, setFrom] = useState<Dayjs>(toPicker(start));
+  const [to, setTo] = useState<Dayjs>(toPicker(end));
+  const [answer, setAnswer] = useState<"TENTATIVE" | "DECLINED">("TENTATIVE");
+  const [busy, setBusy] = useState(false);
+  const valid = to.isAfter(from);
+  const send = async () => {
+    setBusy(true);
+    try {
+      onSent(await inviteApi.propose(messageId, answer, fromPicker(from), fromPicker(to)));
+      message.success(t("invite.proposal.sent"));
+    } catch (e) {
+      message.error(e instanceof ApiError ? e.title : t("errors.actionFailed"));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Modal open title={t("invite.proposal.title")} onCancel={onClose} onOk={() => void send()} okText={t("invite.proposal.send")}
+      okButtonProps={{ disabled: !valid, loading: busy }} destroyOnHidden>
+      <Space direction="vertical" className="bm-full">
+        <Space wrap>
+          <DatePicker showTime={{ format: "HH:mm", minuteStep: 5 }} format="YYYY-MM-DD HH:mm" allowClear={false} value={from} aria-label={t("calendar.fields.start")}
+            onChange={(d) => { if (d) { setTo(d.add(to.diff(from), "millisecond")); setFrom(d); } }} />
+          <DatePicker showTime={{ format: "HH:mm", minuteStep: 5 }} format="YYYY-MM-DD HH:mm" allowClear={false} value={to} aria-label={t("calendar.fields.end")}
+            onChange={(d) => d && setTo(d)} status={valid ? undefined : "error"} />
+        </Space>
+        {!valid && <Typography.Text type="danger">{t("calendar.fields.endAfterStart")}</Typography.Text>}
+        <Radio.Group value={answer} onChange={(e) => setAnswer(e.target.value as "TENTATIVE" | "DECLINED")}>
+          <Radio value="TENTATIVE">{t("invite.proposal.tentative")}</Radio>
+          <Radio value="DECLINED">{t("invite.proposal.decline")}</Radio>
+        </Radio.Group>
+      </Space>
+    </Modal>
+  );
+}
+

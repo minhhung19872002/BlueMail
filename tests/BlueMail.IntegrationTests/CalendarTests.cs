@@ -255,4 +255,55 @@ public class CalendarTests(StackFixture stack)
         (await (await sofia.GetAsync(Range(day, day.AddDays(1)))).Content.ReadAsStringAsync()).Should().Contain("Doctor " + tag).And.Contain("Clinic");
         await Data(await sofia.PutAsJsonAsync("/api/v1/calendar/shares", new { email = "tomas@acme.test", permission = "NONE" }));
     }
+
+    [Fact]
+    public async Task A_guest_proposes_a_new_time_and_the_organizer_accepts_it()
+    {
+        using var lucas = await Client("lucas@acme.test");
+        using var priya = await Client("priya@acme.test");
+        var title = "Budget review " + Guid.NewGuid().ToString("N")[..6];
+        var start = new DateTimeOffset(2027, 4, 6, 9, 0, 0, TimeSpan.Zero);
+        var created = await Data(await lucas.PostAsJsonAsync("/api/v1/calendar/events", new
+        {
+            summary = title, start, end = start.AddHours(1), allDay = false, timeZone = "UTC",
+            attendees = new[] { new { name = "Priya", address = "priya@acme.test" } },
+        }));
+        var id = created.GetProperty("id").GetGuid();
+
+        // Priya: "Tentative and propose new time" 14:00-15:00; a series or a broken time is refused.
+        var invite = await LatestMessage(priya, "Invitation: " + title);
+        (await priya.PostAsJsonAsync($"/api/v1/mail/messages/{invite}/invite/respond",
+            new { response = "ACCEPTED", proposedStart = start.AddHours(5), proposedEnd = start.AddHours(6) })).StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await priya.PostAsJsonAsync($"/api/v1/mail/messages/{invite}/invite/respond",
+            new { response = "TENTATIVE", proposedStart = start.AddHours(6), proposedEnd = start.AddHours(5) })).StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        await Data(await priya.PostAsJsonAsync($"/api/v1/mail/messages/{invite}/invite/respond",
+            new { response = "TENTATIVE", proposedStart = start.AddHours(5), proposedEnd = start.AddHours(6) }));
+
+        // Lucas opens the proposal: who, when, not yet accepted; his event shows Priya as tentative.
+        var counter = await LatestMessage(lucas, "New time proposed: " + title);
+        var card = await Data(await lucas.GetAsync($"/api/v1/mail/messages/{counter}/invite"));
+        card.GetProperty("method").GetString().Should().Be("COUNTER");
+        card.GetProperty("proposedBy").GetProperty("address").GetString().Should().Be("priya@acme.test");
+        card.GetProperty("start").GetDateTimeOffset().Should().Be(start.AddHours(5));
+        card.GetProperty("proposalAccepted").GetBoolean().Should().BeFalse();
+        card.GetProperty("canRespond").GetBoolean().Should().BeFalse();
+        var his = (await Data(await lucas.GetAsync(Range(start.AddDays(-1), start.AddDays(1))))).EnumerateArray().Single(e => e.GetProperty("id").GetGuid() == id);
+        his.GetProperty("attendees")[0].GetProperty("response").GetString().Should().Be("TENTATIVE");
+
+        // Only the organizer can accept; accepting moves the meeting and sends the update.
+        (await priya.PostAsync($"/api/v1/mail/messages/{counter}/invite/accept-proposal", null)).StatusCode.Should().Be(HttpStatusCode.NotFound);
+        var accepted = await Data(await lucas.PostAsync($"/api/v1/mail/messages/{counter}/invite/accept-proposal", null));
+        accepted.GetProperty("proposalAccepted").GetBoolean().Should().BeTrue();
+        his = (await Data(await lucas.GetAsync(Range(start.AddDays(-1), start.AddDays(1))))).EnumerateArray().Single(e => e.GetProperty("id").GetGuid() == id);
+        his.GetProperty("start").GetDateTimeOffset().Should().Be(start.AddHours(5));
+        his.GetProperty("end").GetDateTimeOffset().Should().Be(start.AddHours(6));
+
+        // Priya gets the updated invitation at the new time (a second accept does not send again).
+        await Data(await lucas.PostAsync($"/api/v1/mail/messages/{counter}/invite/accept-proposal", null));
+        var list = await Data(await priya.GetAsync("/api/v1/mail/conversations?view=all&limit=100&threads=false"));
+        list.GetProperty("items").EnumerateArray().Count(c => c.GetProperty("subject").GetString() == "Invitation: " + title).Should().Be(2);
+        var update = await LatestMessage(priya, "Invitation: " + title);
+        (await Data(await priya.GetAsync($"/api/v1/mail/messages/{update}/invite"))).GetProperty("start").GetDateTimeOffset().Should().Be(start.AddHours(5));
+    }
 }
+

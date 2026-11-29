@@ -1655,6 +1655,18 @@
       "TENTATIVE": "{name} might attend.",
       "DECLINED": "{name} declined.",
       "OTHER": "{name} answered."
+    },
+    "proposal": {
+      "button": "Propose new time",
+      "title": "Propose a new time",
+      "send": "Send proposal",
+      "tentative": "Tentative and propose new time",
+      "decline": "Decline and propose new time",
+      "sent": "Your proposal was sent to the organiser.",
+      "received": "{name} proposes a new time: {when}",
+      "accept": "Accept proposal",
+      "accepted": "Meeting moved to this time.",
+      "acceptedToast": "Meeting moved; the guests get the update."
     }
   },
   "calendar": {

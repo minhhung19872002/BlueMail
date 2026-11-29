@@ -203,14 +203,25 @@ public static class ICalendar
     /// An iTIP REPLY (RFC 5546 3.2.3) from <paramref name="attendee"/> with <paramref name="partStat"/> (ACCEPTED,
     /// TENTATIVE or DECLINED). Times are written in UTC so no VTIMEZONE is needed.
     /// </summary>
-    public static string Reply(CalendarEvent e, CalendarPerson attendee, string partStat, DateTimeOffset now)
+    public static string Reply(CalendarEvent e, CalendarPerson attendee, string partStat, DateTimeOffset now) =>
+        FromAttendee("REPLY", e, attendee, partStat, e.Start, e.End, now);
+
+    /// <summary>
+    /// Outlook "Propose new time": an iTIP COUNTER (RFC 5546 3.2.7) carrying the attendee's answer and the times they
+    /// suggest; the organizer may accept it by sending an updated REQUEST.
+    /// </summary>
+    public static string Counter(CalendarEvent e, CalendarPerson attendee, string partStat, DateTimeOffset start, DateTimeOffset end, DateTimeOffset now) =>
+        FromAttendee("COUNTER", e, attendee, partStat, start, end, now);
+
+    private static string FromAttendee(string method, CalendarEvent e, CalendarPerson attendee, string partStat, DateTimeOffset? start, DateTimeOffset? end,
+        DateTimeOffset now)
     {
         var sb = new StringBuilder();
         void Add(string line) => Fold(sb, line);
         Add("BEGIN:VCALENDAR");
         Add("PRODID:-//BlueMail//BlueMail//EN");
         Add("VERSION:2.0");
-        Add("METHOD:REPLY");
+        Add("METHOD:" + method);
         Add("BEGIN:VEVENT");
         Add("UID:" + EscapeText(e.Uid));
         Add("DTSTAMP:" + Utc(now));
@@ -226,12 +237,12 @@ public static class ICalendar
         }
 
         Add("ATTENDEE;PARTSTAT=" + partStat + Cn(attendee.Name) + ":mailto:" + attendee.Address);
-        if (e.Start is { } s)
+        if (start is { } s)
         {
             Add(e.AllDay ? "DTSTART;VALUE=DATE:" + s.ToString("yyyyMMdd", CultureInfo.InvariantCulture) : "DTSTART:" + Utc(s));
         }
 
-        if (e.End is { } en)
+        if (end is { } en)
         {
             Add(e.AllDay ? "DTEND;VALUE=DATE:" + en.ToString("yyyyMMdd", CultureInfo.InvariantCulture) : "DTEND:" + Utc(en));
         }
