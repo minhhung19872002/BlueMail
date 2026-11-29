@@ -151,6 +151,7 @@
   "error.snooze_time_required": "Hãy chọn thời điểm hội thoại quay lại.",
   "error.snooze_time_invalid": "Thời điểm tạm ẩn phải ở tương lai.",
   "error.no_unsubscribe": "Người gửi này không cung cấp cách hủy đăng ký.",
+  "error.resend_not_mine": "Chỉ gửi lại được thư do chính bạn gửi.",
   "error.task_repeat_needs_due": "Việc lặp lại cần có ngày hạn.",
   "quote.from": "Từ",
   "quote.sent": "Đã gửi",

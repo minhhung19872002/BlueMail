@@ -344,7 +344,8 @@
       "fromSender": "Always do something with mail from {address}…",
       "withSubject": "Create a rule for this subject…",
       "manage": "Manage rules"
-    }
+    },
+    "resend": "Resend this message"
   },
   "sessions": {
     "title": "Security and devices",

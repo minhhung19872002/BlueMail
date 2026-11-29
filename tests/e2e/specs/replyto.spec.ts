@@ -34,3 +34,16 @@ test("direct replies to: the answer goes to the Reply-To address", async ({ page
   await expect(compose.getByText("hoa@bluemail.test")).toHaveCount(0);
   await minh.close();
 });
+
+test("resend this message: a copy of a sent message with the same recipients", async ({ page }) => {
+  test.skip(isPhone(page), "same message menu on phones");
+  await signIn(page, "hoa@bluemail.test", "/mail/sent");
+  await page.locator(".bm-conv-main").first().click();
+  const subject = (await page.locator("#bm-thread-subject").innerText()).trim();
+  await page.locator(".bm-msg").last().getByRole("button", { name: "Thêm" }).click();
+  await page.getByRole("menuitem", { name: "Gửi lại thư này" }).click();
+  await expect(page.getByPlaceholder("Tiêu đề")).toHaveValue(subject);
+  await expect(page.locator(".bm-rcpt-chips .ant-tag").first()).toBeVisible();
+  await page.screenshot({ path: `out/resend-${page.viewportSize()?.width}.png` });
+  await page.getByRole("button", { name: "Huỷ thư nháp" }).click();
+});

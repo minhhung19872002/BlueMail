@@ -151,6 +151,7 @@
   "error.snooze_time_required": "Choose when the conversation should come back.",
   "error.snooze_time_invalid": "The snooze time must be in the future.",
   "error.no_unsubscribe": "This sender offers no way to unsubscribe.",
+  "error.resend_not_mine": "Only a message you sent can be sent again.",
   "error.task_repeat_needs_due": "A repeating task needs a due date.",
   "quote.from": "From",
   "quote.sent": "Sent",

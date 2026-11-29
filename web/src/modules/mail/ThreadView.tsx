@@ -369,7 +369,7 @@ function MessageItem({ m, open, toggle, inSpam, fromHere, onlyOne, onChanged }: 
       { key: "unreadFromHere", label: t("mail.markUnreadFromHere") },
       { key: "toTask", label: t("tasks.addFromMail") },
       // Outlook "Recall This Message", on mail this user sent.
-      ...(sender && sender.toLowerCase() === me.email.toLowerCase() ? [{ key: "recall", label: t("mail.recall.menu") }] : []),
+      ...(sender && sender.toLowerCase() === me.email.toLowerCase() ? [{ key: "recall", label: t("mail.recall.menu") }, { key: "resend", label: t("mail.resend") }] : []),
       { type: "divider" },
       { key: "print", label: t("mail.printMessage") },
       { key: "newWindow", label: t("mail.openNewWindow") },
@@ -399,6 +399,8 @@ function MessageItem({ m, open, toggle, inSpam, fromHere, onlyOne, onChanged }: 
       }
       if (key === "original") setOriginal(true);
       if (key === "recall") recall(msg.id);
+      // Outlook "Resend This Message": a copy to edit and send again.
+      if (key === "resend") void composeApi.fromMessage(msg.id, "resend").then((initial) => openCompose({ initial }), (e) => message.error(e instanceof ApiError ? e.title : t("errors.actionFailed")));
       if (key === "print") {
         // Outlook prints the one message: the others of the conversation are hidden while printing.
         const card = cardRef.current;

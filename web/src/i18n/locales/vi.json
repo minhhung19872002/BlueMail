@@ -344,7 +344,8 @@
       "fromSender": "Tạo quy tắc cho thư từ {address}…",
       "withSubject": "Tạo quy tắc cho thư có tiêu đề này…",
       "manage": "Quản lý quy tắc"
-    }
+    },
+    "resend": "Gửi lại thư này"
   },
   "sessions": {
     "title": "Bảo mật và thiết bị",

@@ -870,4 +870,49 @@ public class SendingTests(StackFixture stack)
         await Dispatcher.RunOnceAsync(default);
         (await Db(db => db.Messages.IgnoreQueryFilters().CountAsync(m => m.RfcMessageId!.StartsWith("dsn-ok-" + plainSend.GetProperty("outgoingId").GetGuid().ToString("N"))))).Should().Be(0);
     }
+
+    [Fact]
+    public async Task Resend_makes_a_copy_with_the_same_recipients_and_only_for_my_own_mail()
+    {
+        using var priya = await Client("priya@acme.test");
+        var subject = "Gửi lại " + Guid.NewGuid().ToString("N")[..8];
+        var draftId = await SaveDraft(priya, new
+        {
+            to = new[] { new { name = (string?)"Tomáš", address = "tomas@acme.test" } },
+            cc = new[] { new { name = (string?)null, address = "partner1@partner.test" } },
+            bcc = new[] { new { name = (string?)null, address = "amara@acme.test" } },
+            subject,
+            html = "<p>Nội dung <b>quan trọng</b></p>",
+        });
+        var send = await Data(await priya.PostAsJsonAsync($"/api/v1/mail/drafts/{draftId}/send", new { undoSeconds = 5 }));
+        var outgoingId = send.GetProperty("outgoingId").GetGuid();
+        await MakeDue(outgoingId);
+        await Dispatcher.RunOnceAsync(default);
+        var rfcId = (await Db(db => db.Outgoing.IgnoreQueryFilters().AsNoTracking().SingleAsync(o => o.Id == outgoingId))).RfcMessageId.Trim('<', '>');
+        var sentId = await Db(db => (from m in db.Messages.IgnoreQueryFilters()
+                                     join b in db.Mailboxes.IgnoreQueryFilters() on m.MailboxId equals b.Id
+                                     join u in db.Users.IgnoreQueryFilters() on b.OwnerId equals u.Id
+                                     where u.PrimaryEmail == "priya@acme.test" && m.RfcMessageId == rfcId
+                                     select m.Id).SingleAsync());
+
+        var copy = await Data(await priya.GetAsync($"/api/v1/mail/compose/from-message/{sentId}?mode=resend"));
+        copy.GetProperty("subject").GetString().Should().Be(subject, "no Fwd: or Re:");
+        copy.GetProperty("to")[0].GetProperty("address").GetString().Should().Be("tomas@acme.test");
+        copy.GetProperty("cc")[0].GetProperty("address").GetString().Should().Be("partner1@partner.test");
+        copy.GetProperty("bcc")[0].GetProperty("address").GetString().Should().Be("amara@acme.test", "the Sent copy keeps Bcc");
+        copy.GetProperty("html").GetString().Should().Contain("quan trọng");
+        copy.GetProperty("mode").GetString().Should().Be("new");
+
+        // A received message cannot be "resent" as if it were mine.
+        using var tomas = await Client("tomas@acme.test");
+        var received = await Db(db => (from m in db.Messages.IgnoreQueryFilters()
+                                       join b in db.Mailboxes.IgnoreQueryFilters() on m.MailboxId equals b.Id
+                                       join u in db.Users.IgnoreQueryFilters() on b.OwnerId equals u.Id
+                                       where u.PrimaryEmail == "tomas@acme.test" && m.RfcMessageId == rfcId
+                                       select m.Id).SingleAsync());
+        var refused = await tomas.GetAsync($"/api/v1/mail/compose/from-message/{received}?mode=resend");
+        refused.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await refused.Content.ReadAsStringAsync()).Should().Contain("resend_not_mine");
+    }
 }
+

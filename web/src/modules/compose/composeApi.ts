@@ -94,7 +94,7 @@ export const emptyDraft = (): DraftState => ({
 
 export const composeApi = {
   fromOptions: () => api.get<FromOption[]>("/api/v1/mail/compose/from-options"),
-  fromMessage: (messageId: string, mode: "reply" | "replyAll" | "forward" | "forwardAttachment") =>
+  fromMessage: (messageId: string, mode: "reply" | "replyAll" | "forward" | "forwardAttachment" | "resend") =>
     api.get<DraftState>(`/api/v1/mail/compose/from-message/${messageId}?mode=${mode}`),
   suggest: (q: string) => api.get<Suggestion[]>(`/api/v1/mail/compose/suggest?q=${encodeURIComponent(q)}`),
   save: (draftId: string | null, version: number | null, state: DraftState) => api.post<DraftDto>("/api/v1/mail/drafts", { draftId, version, state }),

@@ -141,7 +141,8 @@ public sealed record ComposeFromMessageQuery(Guid? MailboxId, Guid MessageId, st
 
 public sealed class ComposeFromMessageValidator : AbstractValidator<ComposeFromMessageQuery>
 {
-    public ComposeFromMessageValidator() => RuleFor(x => x.Mode).Must(m => m is "reply" or "replyAll" or "forward" or "forwardAttachment").WithErrorCode("invalid_mode");
+    public ComposeFromMessageValidator() =>
+        RuleFor(x => x.Mode).Must(m => m is "reply" or "replyAll" or "forward" or "forwardAttachment" or "resend").WithErrorCode("invalid_mode");
 }
 
 /// <summary>
@@ -149,7 +150,7 @@ public sealed class ComposeFromMessageValidator : AbstractValidator<ComposeFromM
 /// original quoted (blockquote with attribution), recipients chosen per RFC 5322 3.6.3 (Reply-To wins over From;
 /// reply all adds To/Cc minus the replier's own addresses). Forward carries the original files as attachments.
 /// </summary>
-public sealed class ComposeFromMessageHandler(MailboxOpener opener, PgMailStore store, SenderPolicy senders, SearchContexts contexts)
+public sealed class ComposeFromMessageHandler(MailboxOpener opener, PgMailStore store, SenderPolicy senders, SearchContexts contexts, BlueMailDbContext db)
     : IRequestHandler<ComposeFromMessageQuery, DraftState>
 {
     public async Task<DraftState> Handle(ComposeFromMessageQuery q, CancellationToken ct)
@@ -162,6 +163,11 @@ public sealed class ComposeFromMessageHandler(MailboxOpener opener, PgMailStore 
         var from = m.To.Concat(m.Cc).Select(a => a.Address).FirstOrDefault(mine.Contains) ?? mine.First();
 
         var subject = m.Subject ?? "";
+        if (q.Mode == "resend")
+        {
+            return await ResendAsync(access, m, content, mine, subject, ct);
+        }
+
         // The header block is written in the user's language and time zone (the request culture), as Outlook does.
         var zone = (await contexts.ForMailboxAsync(access.TenantId, access.MailboxId, access.ActorUserId, ct)).Zone;
         var quoted = Quote(m, content, System.Globalization.CultureInfo.CurrentUICulture, zone);
@@ -231,6 +237,39 @@ public sealed class ComposeFromMessageHandler(MailboxOpener opener, PgMailStore 
             References = await ReferencesAsync(access, m, ct),
             ReplyToMessageId = m.Id,
             Mode = q.Mode,
+        };
+    }
+
+    /// <summary>
+    /// Outlook "Resend This Message": a new draft with the same recipients (Bcc too), subject, body and files, only for
+    /// mail this mailbox sent. Pictures inside the text are not carried (they are parts of the old message).
+    /// </summary>
+    private async Task<DraftState> ResendAsync(MailboxAccess access, MessageView m, MessageContent? content, HashSet<string> mine, string subject, CancellationToken ct)
+    {
+        if (m.From is not { } sender || !mine.Contains(sender.Address))
+        {
+            throw AppException.BadRequest("resend_not_mine");
+        }
+
+        var bccJson = await db.Messages.IgnoreQueryFilters().AsNoTracking()
+            .Where(x => x.Id == m.Id && x.TenantId == access.TenantId && x.MailboxId == access.MailboxId).Select(x => x.BccAddrs).FirstOrDefaultAsync(ct) ?? "[]";
+        static List<DraftAddress> Addresses(IEnumerable<AddressDto> list) => list.Select(a => new DraftAddress(a.Name, a.Address)).ToList();
+        var bcc = System.Text.Json.JsonSerializer.Deserialize<List<AddressDto>>(bccJson, DraftState.Json) ?? [];
+        var html = content?.Html is { } h
+            ? MailHtml.Sanitize(h, _ => null, u => u, showRemote: false).Html
+            : "<p>" + WebUtility.HtmlEncode(content?.Text ?? m.Snippet ?? "").Replace("\n", "<br>", StringComparison.Ordinal) + "</p>";
+        return new DraftState
+        {
+            From = sender.Address,
+            To = Addresses(m.To),
+            Cc = Addresses(m.Cc),
+            Bcc = Addresses(bcc.Where(a => !string.IsNullOrWhiteSpace(a.Address))),
+            ReplyTo = Addresses(m.ReplyTo),
+            Subject = subject,
+            Html = html,
+            Mode = "new",
+            Attachments = m.Attachments.Where(a => !a.Inline && a.VirusStatus != VirusStatus.Infected)
+                .Select(a => new DraftAttachment("part", null, m.Id, a.PartPath, a.FileName ?? "attachment", a.ContentType, a.Size)).ToList(),
         };
     }
 
