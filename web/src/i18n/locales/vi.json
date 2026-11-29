@@ -355,7 +355,14 @@
       "confidential": "Vui lòng xử lý thư này như thư Mật."
     },
     "expired": "Thư này đã hết hạn lúc {date}.",
-    "expires": "Thư này hết hạn lúc {date}."
+    "expires": "Thư này hết hạn lúc {date}.",
+    "emptyFolder": {
+      "button": "Làm trống thư mục",
+      "trashTitle": "Làm trống Thùng rác?",
+      "spamTitle": "Làm trống Thư rác?",
+      "body": "Mọi thư trong thư mục sẽ bị xoá vĩnh viễn. Không thể hoàn tác.",
+      "ok": "Xoá vĩnh viễn"
+    }
   },
   "sessions": {
     "title": "Bảo mật và thiết bị",

@@ -44,7 +44,7 @@ interface Props {
 /** Conversation list (PROMPT 6.2): cursor pages, selection, bulk and hover actions, drag to a label. */
 export function ConversationList({ scope, systemKey, labels, title, openThreadId, onOpen, cards = false, onSort, search = false, saveSearch }: Props) {
   const { t } = useTranslation();
-  const { message } = App.useApp();
+  const { message, modal } = App.useApp();
   const me = useMe();
   const fmt = useUserFormat();
   const qc = useQueryClient();
@@ -302,6 +302,14 @@ export function ConversationList({ scope, systemKey, labels, title, openThreadId
           <Button type="text" className="bm-ribbon-dup" icon={<ReadOutlined />} aria-label={t("mail.markAllRead")}
             onClick={markAllRead} />
         </Tooltip>
+      )}
+      {selected.size === 0 && (systemKey === "TRASH" || systemKey === "SPAM") && items.length > 0 && !search && (
+        // Outlook "Empty Folder" (Deleted Items / Junk): everything in it, deleted forever after a confirmation.
+        <Button type="text" danger icon={<DeleteOutlined />} onClick={() => modal.confirm({
+          title: t(systemKey === "TRASH" ? "mail.emptyFolder.trashTitle" : "mail.emptyFolder.spamTitle"),
+          content: t("mail.emptyFolder.body"), okText: t("mail.emptyFolder.ok"), okButtonProps: { danger: true },
+          onOk: () => void runBulk("deleteForever", undefined, undefined, scope.q),
+        })}>{t("mail.emptyFolder.button")}</Button>
       )}
       {selected.size > 0 && (
         <Space size={0} wrap className={allMatching ? undefined : "bm-ribbon-dup"}>

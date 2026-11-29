@@ -355,7 +355,14 @@
       "confidential": "Please treat this as Confidential."
     },
     "expired": "This message expired on {date}.",
-    "expires": "This message expires on {date}."
+    "expires": "This message expires on {date}.",
+    "emptyFolder": {
+      "button": "Empty folder",
+      "trashTitle": "Empty Trash?",
+      "spamTitle": "Empty Spam?",
+      "body": "Every message in it is deleted forever. This cannot be undone.",
+      "ok": "Delete forever"
+    }
   },
   "sessions": {
     "title": "Security and devices",

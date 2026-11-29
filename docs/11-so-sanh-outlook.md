@@ -35,6 +35,7 @@ Ký hiệu: ✅ có · ⚠️ có một phần · ❌ chưa có · — không á
 | Follow Up (cờ có hạn: Hôm nay, Ngày mai, Tuần này, Tuần sau, Không hạn, Tuỳ chỉnh có giờ nhắc) | ✅ | Menu "Gắn cờ" trên ribbon (máy tính), nút Theo dõi trên điện thoại: gắn cờ (sao, đồng bộ IMAP `\Flagged`) và tạo việc có hạn liên kết thư; hạn tuần này/tuần sau là thứ Sáu như Outlook |
 | Snooze, Schedule send, Undo send | ✅ | |
 | Pin (ghim lên đầu thư mục) | ✅ | Nút ghim trên thư và khi rê chuột trên danh sách; nhóm "Đã ghim" ở đầu trang đầu; từ khoá IMAP `$Pinned`, tìm bằng `is:pinned` |
+| Empty Folder (Deleted Items, Junk) | ✅ | Nút "Làm trống thư mục" trên danh sách Thùng rác / Thư rác, hỏi xác nhận, xoá vĩnh viễn mọi thư (job nền, cả các trang sau); máy chủ chỉ cho xoá vĩnh viễn thư trong Thùng rác hoặc Thư rác, lưu giữ pháp lý vẫn được tôn trọng |
 | Mark all as read | ✅ | Nút trên thanh danh sách khi chưa chọn thư: mọi thư chưa đọc của thư mục (cả các trang sau), chạy nền |
 | Jump to (tới một ngày trong danh sách) | ✅ | Ô "Đi tới ngày" cạnh bộ lọc khi xếp theo ngày; danh sách từ cuối ngày đó trở về trước, giữ trong URL |
 | @mention khi soạn | ✅ | Gõ `@tên` trong nội dung: gợi ý danh bạ/người gần đây, chèn `@Tên` (liên kết mailto) và thêm người đó vào Tới |

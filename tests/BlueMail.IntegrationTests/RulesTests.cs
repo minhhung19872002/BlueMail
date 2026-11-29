@@ -337,6 +337,25 @@ public partial class RulesTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task Empty_trash_deletes_forever_only_what_is_in_trash()
+    {
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        var kept = await Receive("quang@bluemail.test", $"From: a@partner.test\nTo: quang@bluemail.test\nSubject: rỗng {tag} giữ\nMessage-ID: <k{tag}@t>\n\nx\n");
+        var trashed = await Receive("quang@bluemail.test", $"From: a@partner.test\nTo: quang@bluemail.test\nSubject: rỗng {tag} xoá\nMessage-ID: <d{tag}@t>\n\nx\n");
+        using var api = await Client("quang@bluemail.test");
+        await Data(await api.PostAsJsonAsync("/api/v1/mail/actions", new { action = "trash", messageIds = new[] { trashed } }));
+        var trashLabel = (await Data(await api.GetAsync("/api/v1/mail/labels"))).GetProperty("labels").EnumerateArray()
+            .Single(l => l.GetProperty("systemKey").GetString() == "TRASH").GetProperty("id").GetGuid();
+
+        // Outlook "Empty Folder" on Deleted Items: a background job over the whole Trash list.
+        var job = await Data(await api.PostAsJsonAsync("/api/v1/mail/bulk-jobs", new { action = "deleteForever", scopeLabelId = trashLabel, query = $"rỗng {tag}" }));
+        await stack.Api.Services.GetRequiredService<Application.Features.Mail.BulkMailJobWorker>().RunOnceAsync(default);
+        (await WaitForJob(api, job.GetProperty("id").GetGuid())).GetProperty("status").GetString().Should().Be("DONE");
+        (await Labels(trashed)).Should().BeEmpty("deleted forever");
+        (await Labels(kept)).Should().Contain(SystemLabels.Inbox, "only Trash was emptied");
+    }
+
+    [Fact]
     public async Task Blocked_sender_goes_to_spam_and_never_spam_filters_cannot_pull_it_back()
     {
         var tag = Guid.NewGuid().ToString("N")[..8];
