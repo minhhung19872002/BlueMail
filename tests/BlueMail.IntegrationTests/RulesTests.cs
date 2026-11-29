@@ -353,6 +353,20 @@ public partial class RulesTests(StackFixture stack)
             (await api.PutAsJsonAsync("/api/v1/me/settings", new { blockedTopLevelDomains = Array.Empty<string>() })).EnsureSuccessStatusCode();
         }
 
+        // "Blocked Encodings": a Cyrillic (KOI8-R) message goes to Spam; the same text in UTF-8 does not.
+        string Encoded(string charset, string id) =>
+            $"From: x@enc-{tag}.test\nTo: tuan@bluemail.test\nSubject: enc {tag}\nMessage-ID: <{id}{tag}@t>\nMIME-Version: 1.0\nContent-Type: text/plain; charset={charset}\n\nprivet\n";
+        try
+        {
+            (await api.PutAsJsonAsync("/api/v1/me/settings", new { blockedEncodings = new[] { "CYRILLIC" } })).EnsureSuccessStatusCode();
+            (await Labels(await Receive("tuan@bluemail.test", Encoded("\"KOI8-R\"", "e1")))).Should().Contain(SystemLabels.Spam);
+            (await Labels(await Receive("tuan@bluemail.test", Encoded("utf-8", "e2")))).Should().Contain(SystemLabels.Inbox);
+        }
+        finally
+        {
+            (await api.PutAsJsonAsync("/api/v1/me/settings", new { blockedEncodings = Array.Empty<string>() })).EnsureSuccessStatusCode();
+        }
+
         // "Safe Recipients": mail to a mailing list on the list is let in; a forged one (DMARC fail) is not.
         var list = $"dev@lists-{tag}.test";
         string ToList(string id) => $"From: x@sender-{tag}.test\nTo: {list}\nCc: tuan@bluemail.test\nSubject: list {tag}\nMessage-ID: <{id}{tag}@t>\n\nx\n";

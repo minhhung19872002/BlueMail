@@ -68,6 +68,9 @@ public sealed record MailSettings
 
     public const int MaxBlockedTopLevelDomains = 100;
 
+    /// <summary>Outlook "International › Blocked Encodings List": groups from <see cref="BlockedEncodings.Groups"/>.</summary>
+    public IReadOnlyList<string> BlockedEncodings { get; init; } = [];
+
     /// <summary>
     /// Outlook "Safe Recipients": mail addressed (To/Cc) to one of these addresses or domains - usually a mailing list the user
     /// is on - is not moved to Spam, unless DMARC failed or the verdict is final.
@@ -173,6 +176,7 @@ public sealed record MailSettings
             WorkStartHour = s.WorkStartHour is >= 0 and <= 23 && s.WorkEndHour > s.WorkStartHour && s.WorkEndHour <= 24 ? s.WorkStartHour : d.WorkStartHour,
             WorkEndHour = s.WorkStartHour is >= 0 and <= 23 && s.WorkEndHour > s.WorkStartHour && s.WorkEndHour <= 24 ? s.WorkEndHour : d.WorkEndHour,
             HolidayCountry = s.HolidayCountry is { } hc && Calendar.PublicHolidays.Countries.Contains(hc) ? hc : null,
+            BlockedEncodings = (s.BlockedEncodings ?? []).Where(Me.BlockedEncodings.Groups.ContainsKey).Distinct().ToList(),
             SafeRecipients = (s.SafeRecipients ?? []).Where(x => x is { Length: > 0 and <= 320 } && Rules.BlockSenderHandler.IsValid(x))
                 .Select(Rules.BlockSenderHandler.Normalize).Distinct().Take(MaxSafeRecipients).ToList(),
             BlockedTopLevelDomains = (s.BlockedTopLevelDomains ?? []).Select(x => x.Trim().TrimStart('.').ToLowerInvariant())
@@ -273,4 +277,39 @@ public sealed record QuickStep(string Id, string Name, IReadOnlyList<QuickStepAc
 public sealed record CalendarGroup(string Id, string Name, IReadOnlyList<Guid> Members);
 
 public sealed record SearchFolder(string Id, string Name, string Query);
+
+/// <summary>
+/// Language groups of Outlook's "Blocked Encodings List" and the MIME charsets (RFC 2046 / IANA names) each one covers.
+/// Unicode (UTF-8) and Western encodings are never blocked: everyone uses them.
+/// </summary>
+public static class BlockedEncodings
+{
+    public static readonly IReadOnlyDictionary<string, string[]> Groups = new Dictionary<string, string[]>(StringComparer.Ordinal)
+    {
+        ["ARABIC"] = ["windows-1256", "iso-8859-6", "iso-8859-6-i", "iso-8859-6-e", "asmo-708"],
+        ["BALTIC"] = ["windows-1257", "iso-8859-4", "iso-8859-13"],
+        ["CENTRAL_EUROPEAN"] = ["windows-1250", "iso-8859-2"],
+        ["CHINESE_SIMPLIFIED"] = ["gb2312", "gbk", "gb18030", "hz-gb-2312", "x-gbk", "euc-cn"],
+        ["CHINESE_TRADITIONAL"] = ["big5", "big5-hkscs", "x-big5", "cp950"],
+        ["CYRILLIC"] = ["koi8-r", "koi8-u", "windows-1251", "iso-8859-5", "ibm866", "cp866", "x-mac-cyrillic"],
+        ["GREEK"] = ["windows-1253", "iso-8859-7"],
+        ["HEBREW"] = ["windows-1255", "iso-8859-8", "iso-8859-8-i"],
+        ["JAPANESE"] = ["shift_jis", "shift-jis", "sjis", "windows-31j", "cp932", "iso-2022-jp", "euc-jp"],
+        ["KOREAN"] = ["euc-kr", "ks_c_5601-1987", "iso-2022-kr", "cp949"],
+        ["THAI"] = ["windows-874", "tis-620", "iso-8859-11"],
+        ["TURKISH"] = ["windows-1254", "iso-8859-9"],
+    };
+
+    /// <summary>Whether one of the message's text charsets belongs to a blocked group.</summary>
+    public static bool Matches(IEnumerable<string?> charsets, IReadOnlyList<string> blockedGroups)
+    {
+        if (blockedGroups.Count == 0)
+        {
+            return false;
+        }
+
+        var blocked = blockedGroups.SelectMany(g => Groups.GetValueOrDefault(g) ?? []).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return charsets.Any(c => c is not null && blocked.Contains(c.Trim().Trim('"')));
+    }
+}
 

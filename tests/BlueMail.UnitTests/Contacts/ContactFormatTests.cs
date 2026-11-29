@@ -189,6 +189,10 @@ public class UnsubscribeAndSettingsTests
             .Should().Equal("ru", "cn", "xn--p1ai");
         MailSettings.Normalize(new MailSettings { SafeRecipients = ["Dev@Lists.VN", "@lists.vn", "lists.vn", "not an address", ""] }).SafeRecipients
             .Should().Equal("dev@lists.vn", "lists.vn");
+        MailSettings.Normalize(new MailSettings { BlockedEncodings = ["CYRILLIC", "KLINGON", "CYRILLIC", "KOREAN"] }).BlockedEncodings.Should().Equal("CYRILLIC", "KOREAN");
+        BlockedEncodings.Matches(["UTF-8", "\"KOI8-R\""], ["CYRILLIC"]).Should().BeTrue();
+        BlockedEncodings.Matches(["utf-8", "iso-8859-1", null], ["CYRILLIC", "JAPANESE"]).Should().BeFalse();
+        BlockedEncodings.Matches(["koi8-r"], []).Should().BeFalse();
         var cal = MailSettings.Normalize(new MailSettings { WorkDays = [5, 1, 1, 9], WorkStartHour = 9, WorkEndHour = 18, SecondTimeZone = "Europe/Paris" });
         cal.WorkDays.Should().Equal(1, 5);
         (cal.WorkStartHour, cal.WorkEndHour, cal.SecondTimeZone).Should().Be((9, 18, "Europe/Paris"));

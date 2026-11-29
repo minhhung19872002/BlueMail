@@ -87,7 +87,7 @@ public sealed class MailboxRules(BlueMailDbContext db, PgMailStore store, System
         }
 
         // Blocked top-level domains (Outlook "International"): Spam like a blocked sender, unless the sender is a safe sender.
-        if (userId is { } tldUser && from is not null && await IsBlockedTopLevelDomainAsync(tenant, tldUser, from, ct)
+        if (userId is { } tldUser && from is not null && await IsBlockedInternationalAsync(tenant, tldUser, from, m.Facts, ct)
             && !await IsSafeAsync(tenant, tldUser, from, Dmarc(m.AuthResults), ct))
         {
             return new MailboxPlan(new MailboxDelivery(mailboxId, [SystemLabels.Spam], DeliveredTo: deliveredTo), [], false, [], true);
@@ -296,18 +296,22 @@ public sealed class MailboxRules(BlueMailDbContext db, PgMailStore store, System
             .Any(a => safe.Contains(a) || (a.LastIndexOf('@') is var at and >= 0 && safe.Contains(a[(at + 1)..])));
     }
 
-    /// <summary>Whether the sender's domain ends in a top-level domain the user blocked.</summary>
-    public async Task<bool> IsBlockedTopLevelDomainAsync(Guid tenant, Guid userId, string from, CancellationToken ct)
+    /// <summary>
+    /// Outlook "International": the sender's domain ends in a blocked top-level domain, or a text part of the message uses an
+    /// encoding of a blocked language group.
+    /// </summary>
+    public async Task<bool> IsBlockedInternationalAsync(Guid tenant, Guid userId, string from, MessageFacts facts, CancellationToken ct)
     {
-        var tld = from[(from.LastIndexOf('.') + 1)..];
-        if (tld.Length < 2 || !from.Contains('@', StringComparison.Ordinal))
-        {
-            return false;
-        }
-
         var settings = Me.MailSettings.Parse(await db.UserSettings.IgnoreQueryFilters().AsNoTracking()
             .Where(s => s.TenantId == tenant && s.UserId == userId).Select(s => s.Settings).FirstOrDefaultAsync(ct));
-        return settings.BlockedTopLevelDomains.Contains(tld, StringComparer.OrdinalIgnoreCase);
+        var tld = from[(from.LastIndexOf('.') + 1)..];
+        if (tld.Length >= 2 && from.Contains('@', StringComparison.Ordinal) && settings.BlockedTopLevelDomains.Contains(tld, StringComparer.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        return Me.BlockedEncodings.Matches(facts.Parts.Where(p => p.Type.StartsWith("text/", StringComparison.Ordinal)).Select(p => p.Charset),
+            settings.BlockedEncodings);
     }
 
     /// <summary>The dmarc= result in our Authentication-Results value ("pass", "fail", "none"…), or null without one.</summary>

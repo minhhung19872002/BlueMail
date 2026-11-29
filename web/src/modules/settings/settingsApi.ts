@@ -40,6 +40,8 @@ export interface MailSettings {
   blockedTopLevelDomains: string[];
   /** Outlook "Safe Recipients": mail addressed to these (mailing lists) is not moved to Spam. */
   safeRecipients: string[];
+  /** Outlook "Blocked Encodings List": language groups (CYRILLIC, CHINESE_SIMPLIFIED…). */
+  blockedEncodings: string[];
   /** Outlook "Add Holidays": public holidays of this country on the calendar. */
   holidayCountry: "VN" | "US" | null;
   /** Outlook "Mark as read": when a conversation opened in the reading pane counts as read. */

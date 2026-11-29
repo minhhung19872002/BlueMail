@@ -771,6 +771,22 @@
       "title": "Tên miền cấp cao nhất bị chặn",
       "hint": "Thư từ địa chỉ có đuôi tên miền này (ví dụ .ru) sẽ vào Thư rác, trừ khi người gửi là người gửi an toàn.",
       "placeholder": "Gõ tên miền như ru rồi nhấn Enter"
+    },
+    "encodings": {
+      "title": "Bảng mã bị chặn",
+      "hint": "Thư viết bằng bảng mã của các ngôn ngữ này sẽ vào Thư rác, trừ khi người gửi là người gửi an toàn. Thư Unicode không bao giờ bị chặn.",
+      "ARABIC": "Ả Rập",
+      "BALTIC": "Baltic",
+      "CENTRAL_EUROPEAN": "Trung Âu",
+      "CHINESE_SIMPLIFIED": "Tiếng Trung (giản thể)",
+      "CHINESE_TRADITIONAL": "Tiếng Trung (phồn thể)",
+      "CYRILLIC": "Kirin (Nga…)",
+      "GREEK": "Hy Lạp",
+      "HEBREW": "Do Thái",
+      "JAPANESE": "Tiếng Nhật",
+      "KOREAN": "Tiếng Hàn",
+      "THAI": "Tiếng Thái",
+      "TURKISH": "Thổ Nhĩ Kỳ"
     }
   },
   "vacation": {

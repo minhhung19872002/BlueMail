@@ -243,6 +243,9 @@ function FilterEditor({ value, onClose, onSaved }: { value: Editing; onClose: ()
   );
 }
 
+/** Outlook "Blocked Encodings List" groups (server BlockedEncodings.Groups). */
+const encodingGroups = ["ARABIC", "BALTIC", "CENTRAL_EUROPEAN", "CHINESE_SIMPLIFIED", "CHINESE_TRADITIONAL", "CYRILLIC", "GREEK", "HEBREW", "JAPANESE", "KOREAN", "THAI", "TURKISH"];
+
 function Blocked() {
   const { t } = useTranslation();
   const { message } = App.useApp();
@@ -288,6 +291,12 @@ function Blocked() {
             onChange={(v: string[]) => void saveSettings({ blockedTopLevelDomains: v.map((x) => x.trim().replace(/^\./, "").toLowerCase()).filter(Boolean) })
               .catch((e) => message.error(e instanceof ApiError ? e.title : t("errors.generic")))}
             options={["ru", "cn", "kp", "ir", "top", "xyz", "click", "zip"].map((x) => ({ value: x, label: "." + x }))} />
+          {/* Outlook "Blocked Encodings List". */}
+          <Typography.Paragraph strong className="bm-mt-8">{t("filters.encodings.title")}</Typography.Paragraph>
+          <Typography.Paragraph type="secondary">{t("filters.encodings.hint")}</Typography.Paragraph>
+          <Checkbox.Group value={settings.blockedEncodings} aria-label={t("filters.encodings.title")}
+            onChange={(v) => void saveSettings({ blockedEncodings: v as string[] }).catch((e) => message.error(e instanceof ApiError ? e.title : t("errors.generic")))}
+            options={encodingGroups.map((g) => ({ value: g, label: t(`filters.encodings.${g}`) }))} />
         </div>
       )}
     </>

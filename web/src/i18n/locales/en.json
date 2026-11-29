@@ -771,6 +771,22 @@
       "title": "Blocked top-level domains",
       "hint": "Mail from addresses ending in these domains (for example .ru) goes to Spam, unless the sender is a safe sender.",
       "placeholder": "Type a domain such as ru and press Enter"
+    },
+    "encodings": {
+      "title": "Blocked encodings",
+      "hint": "Mail written in these language encodings goes to Spam, unless the sender is a safe sender. Unicode mail is never blocked.",
+      "ARABIC": "Arabic",
+      "BALTIC": "Baltic",
+      "CENTRAL_EUROPEAN": "Central European",
+      "CHINESE_SIMPLIFIED": "Chinese (Simplified)",
+      "CHINESE_TRADITIONAL": "Chinese (Traditional)",
+      "CYRILLIC": "Cyrillic",
+      "GREEK": "Greek",
+      "HEBREW": "Hebrew",
+      "JAPANESE": "Japanese",
+      "KOREAN": "Korean",
+      "THAI": "Thai",
+      "TURKISH": "Turkish"
     }
   },
   "vacation": {
