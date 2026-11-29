@@ -1941,5 +1941,25 @@
       "fullName": "full name",
       "email": "email address"
     }
+  },
+  "vote": {
+    "use": "Use voting buttons",
+    "custom": "Custom choices…",
+    "customPlaceholder": "Approve; Reject; Need more time",
+    "customHint": "2 to 6 choices separated by semicolons.",
+    "none": "No voting buttons",
+    "preset": {
+      "approveReject": "Approve;Reject",
+      "yesNo": "Yes;No",
+      "yesNoMaybe": "Yes;No;Maybe"
+    },
+    "ask": "The sender asks you to vote. Click a choice to send your answer.",
+    "youVoted": "You voted: {option}",
+    "sent": "Your vote “{option}” was sent.",
+    "tracking": "Voting responses",
+    "choice": "Choice",
+    "count": "Count",
+    "who": "Who",
+    "responses": "{count, plural, one {# response} other {# responses}}"
   }
 }

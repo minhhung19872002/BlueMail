@@ -128,6 +128,9 @@ public class Message : TenantEntity
     /// <summary>Disposition-Notification-To (RFC 8098): where the sender asks for a read receipt; null = not asked.</summary>
     public string? MdnTo { get; set; }
 
+    /// <summary>Outlook voting buttons offered by the sender (X-BlueMail-Voting); null = none.</summary>
+    public List<string>? VotingOptions { get; set; }
+
     public long Modseq { get; set; }
 
     /// <summary>Recomputed from compliance.legal_holds in the same transaction as hold changes.</summary>

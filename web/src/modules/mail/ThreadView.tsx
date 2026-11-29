@@ -25,6 +25,7 @@ import { authWarnings, avatarColor, domainOf, initials, isExternal, looksLike, s
 const PdfPreview = lazy(() => import("./PdfPreview").then((m) => ({ default: m.PdfPreview })));
 import { SpamReasons } from "./SpamReasons";
 import { useRecall } from "./Recall";
+import { VoteBar, VoteTally } from "./Voting";
 import { ReadReceiptBanner } from "./ReadReceipt";
 import { rulesApi } from "../settings/rulesApi";
 import { composeApi } from "../compose/composeApi";
@@ -52,6 +53,8 @@ export function ThreadView({ threadId, labels, systemKey, onClose }: Props) {
   const navigate = useNavigate();
 
   const msgs = thread.data?.messages ?? [];
+  // The latest message of the conversation that offers voting buttons (Outlook "Use voting buttons").
+  const voteRequest = [...msgs].reverse().find((m) => m.message.votingOptions && m.message.votingOptions.length > 1);
   // Open by default: unread messages and the last one (PROMPT 6.3).
   const defaultOpen = useMemo(() => new Set(msgs.filter((m, i) => !m.message.seen || i === msgs.length - 1).map((m) => m.message.id)), [msgs]);
 
@@ -239,6 +242,10 @@ export function ThreadView({ threadId, labels, systemKey, onClose }: Props) {
         </button>
       </header>
       {systemKey === "SCHEDULED" && msgs.length > 0 && <ScheduledBanner messageId={msgs[msgs.length - 1]!.message.id} />}
+      {voteRequest && systemKey !== "SPAM" && (voteRequest.message.from?.address.toLowerCase() === me.email.toLowerCase()
+        // Outlook voting: the sender sees the tally, a recipient the buttons, above the conversation.
+        ? <VoteTally request={voteRequest} messages={msgs} myAddress={me.email} />
+        : <VoteBar request={voteRequest} messages={msgs} myAddress={me.email} />)}
       {msgs.map((m, i) => {
         if (hiddenIds.has(m.message.id)) {
           return i === 1 ? (

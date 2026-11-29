@@ -187,6 +187,8 @@ export interface MessageView {
   readReceiptTo: string | null;
   /** A receipt was sent or declined already ($MDNSent, also from other mail programs). */
   readReceiptSent: boolean;
+  /** Outlook voting buttons the sender offers (X-BlueMail-Voting); null when none. */
+  votingOptions: string[] | null;
 }
 
 export interface ThreadMessage {

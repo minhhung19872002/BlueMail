@@ -1,0 +1,145 @@
+import { useState } from "react";
+import { Alert, App, Button, Input, Modal, Space, Table, Typography } from "antd";
+import { useQueryClient } from "@tanstack/react-query";
+import { useTranslation } from "react-i18next";
+import type { ThreadMessage } from "../../api/types";
+import { composeApi } from "../compose/composeApi";
+import { mailKeys } from "./mailApi";
+
+// Outlook "Use voting buttons": the sender offers choices, a vote is a reply whose subject starts with "Choice:".
+
+export const votingPresets = ["approveReject", "yesNo", "yesNoMaybe"] as const;
+export type VotingPreset = (typeof votingPresets)[number];
+
+/** The choices as the client normalises them (the server applies the same rules). */
+export function normalizeOptions(options: string[]): string[] | null {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of options) {
+    const o = raw.replace(/[;:]/g, "").trim().slice(0, 40).trim();
+    if (!o || seen.has(o.toLowerCase())) continue;
+    seen.add(o.toLowerCase());
+    out.push(o);
+    if (out.length === 6) break;
+  }
+  return out.length >= 2 ? out : null;
+}
+
+/** "Approve: Budget" (the original subject without its reply prefixes). */
+export function voteSubject(option: string, subject: string | null): string {
+  const base = (subject ?? "").replace(/^\s*((re|fw|fwd|tr|aw|sv|vs)\s*:\s*)+/i, "").trim();
+  return `${option}: ${base}`;
+}
+
+/** The choice a reply's subject carries, if any. */
+export function voteOf(subject: string | null, options: string[]): string | null {
+  const s = (subject ?? "").trim().toLowerCase();
+  return options.find((o) => s.startsWith(o.toLowerCase() + ":")) ?? null;
+}
+
+export interface Tally {
+  option: string;
+  voters: string[];
+}
+
+/** Outlook's "Tracking": who answered what, from the replies in the conversation after the request. */
+export function tally(request: ThreadMessage, messages: ThreadMessage[], myAddress: string): Tally[] {
+  const options = request.message.votingOptions ?? [];
+  const latest = new Map<string, string>();
+  const after = messages.filter((m) => m.message.receivedAt >= request.message.receivedAt && m.message.id !== request.message.id);
+  for (const m of after) {
+    const from = m.message.from?.address.toLowerCase();
+    if (!from || from === myAddress.toLowerCase()) continue;
+    const v = voteOf(m.message.subject, options);
+    if (v) latest.set(from, v); // a later vote replaces an earlier one, as Outlook
+  }
+  return options.map((option) => ({ option, voters: [...latest.entries()].filter(([, v]) => v === option).map(([a]) => a).sort() }));
+}
+
+/** My own vote in the conversation, if I answered already. */
+export function myVote(request: ThreadMessage, messages: ThreadMessage[], myAddress: string): string | null {
+  const options = request.message.votingOptions ?? [];
+  let vote: string | null = null;
+  for (const m of messages) {
+    if (m.message.id === request.message.id || m.message.receivedAt < request.message.receivedAt) continue;
+    if (m.message.from?.address.toLowerCase() !== myAddress.toLowerCase()) continue;
+    vote = voteOf(m.message.subject, options) ?? vote;
+  }
+  return vote;
+}
+
+/** Recipient side: the buttons, or the vote already sent. */
+export function VoteBar({ request, messages, myAddress }: { request: ThreadMessage; messages: ThreadMessage[]; myAddress: string }) {
+  const { t } = useTranslation();
+  const { message } = App.useApp();
+  const qc = useQueryClient();
+  const [busy, setBusy] = useState<string | null>(null);
+  const options = request.message.votingOptions ?? [];
+  const voted = myVote(request, messages, myAddress);
+
+  const vote = async (option: string) => {
+    setBusy(option);
+    try {
+      // A reply to the sender only, sent at once (Outlook "Send the response now").
+      const initial = await composeApi.fromMessage(request.message.id, "reply");
+      const draft = await composeApi.save(null, null, { ...initial, subject: voteSubject(option, request.message.subject), html: `<p>${escapeHtml(option)}</p>`, votingOptions: null });
+      await composeApi.send(draft.id, { undoSeconds: 5 });
+      message.success(t("vote.sent", { option }));
+      void qc.invalidateQueries({ queryKey: ["thread"] });
+      void qc.invalidateQueries({ queryKey: mailKeys.lists });
+    } catch {
+      message.error(t("errors.actionFailed"));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  return (
+    <Alert className="bm-vote" type="info" showIcon
+      message={voted ? t("vote.youVoted", { option: voted }) : t("vote.ask")}
+      description={
+        <Space wrap>
+          {options.map((o) => (
+            <Button key={o} size="small" type={voted === o ? "primary" : "default"} loading={busy === o} disabled={busy !== null}
+              onClick={() => void vote(o)}>{o}</Button>
+          ))}
+        </Space>
+      } />
+  );
+}
+
+/** Sender side: the tally of answers in the conversation. */
+export function VoteTally({ request, messages, myAddress }: { request: ThreadMessage; messages: ThreadMessage[]; myAddress: string }) {
+  const { t } = useTranslation();
+  const rows = tally(request, messages, myAddress);
+  const total = rows.reduce((n, r) => n + r.voters.length, 0);
+  return (
+    <div className="bm-vote" role="region" aria-label={t("vote.tracking")}>
+      <Typography.Text strong>{t("vote.tracking")}</Typography.Text>{" "}
+      <Typography.Text type="secondary">{t("vote.responses", { count: total })}</Typography.Text>
+      <Table size="small" pagination={false} rowKey="option" dataSource={rows} columns={[
+        { title: t("vote.choice"), dataIndex: "option", width: "30%" },
+        { title: t("vote.count"), render: (_, r) => r.voters.length, width: "15%" },
+        { title: t("vote.who"), render: (_, r) => <span className="bm-vote-who">{r.voters.join(", ")}</span> },
+      ]} />
+    </div>
+  );
+}
+
+/** Compose: choose a preset or type custom choices. */
+export function CustomChoices({ open, initial, onClose, onSave }: { open: boolean; initial: string[]; onClose: () => void; onSave: (options: string[]) => void }) {
+  const { t } = useTranslation();
+  const [text, setText] = useState(initial.join("; "));
+  const options = normalizeOptions(text.split(";"));
+  return (
+    <Modal open={open} title={t("vote.custom")} onCancel={onClose} okButtonProps={{ disabled: !options }} destroyOnHidden
+      onOk={() => options && onSave(options)} afterOpenChange={(o) => { if (o) setText(initial.join("; ")); }}>
+      <Input value={text} onChange={(e) => setText(e.target.value)} aria-label={t("vote.custom")} placeholder={t("vote.customPlaceholder")} />
+      <Typography.Text type="secondary">{t("vote.customHint")}</Typography.Text>
+    </Modal>
+  );
+}
+
+function escapeHtml(s: string): string {
+  return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}

@@ -44,6 +44,9 @@ public sealed record DraftState
     /// <summary>Outlook's "Request a read receipt": Disposition-Notification-To the From address (RFC 8098).</summary>
     public bool ReadReceipt { get; init; }
 
+    /// <summary>Outlook's "Use voting buttons": the choices recipients answer with (2 to 6), or null.</summary>
+    public IReadOnlyList<string>? VotingOptions { get; init; }
+
     public static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
     public IEnumerable<DraftAddress> AllRecipients => To.Concat(Cc).Concat(Bcc);
@@ -168,6 +171,11 @@ public sealed partial class MimeComposer(UploadStore uploads, PgMailStore store,
             headers.Add(("Disposition-Notification-To", "<" + dnt.Trim() + ">"));
         }
 
+        if (Voting.Format(s.VotingOptions) is { } voting)
+        {
+            headers.Add((Voting.Header, voting));
+        }
+
         var builder = new MessageBuilder
         {
             From = Addr(new DraftAddress(null, s.From ?? "")) with { Name = await DisplayNameAsync(access, s.From, ct) },
@@ -270,7 +278,8 @@ public sealed class DraftService(BlueMailDbContext db, PgMailStore store, MimeCo
     public async Task<DraftDto> SaveAsync(MailboxAccess access, Guid? draftId, int? expectedVersion, DraftState state, CancellationToken ct)
     {
         access.Require(MailboxRights.Write);
-        state = state with { From = state.From ?? await senders.DefaultFromAsync(access, ct), Importance = DraftImportance.Normalize(state.Importance) };
+        state = state with { From = state.From ?? await senders.DefaultFromAsync(access, ct), Importance = DraftImportance.Normalize(state.Importance),
+            VotingOptions = Voting.Normalize(state.VotingOptions) };
         Draft draft;
         if (draftId is { } id)
         {

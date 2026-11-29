@@ -47,6 +47,13 @@ Nút ổ khoá trong khung soạn: người nhận **bên ngoài** nhận một 
 ngày, có thể yêu cầu **mã 6 số** gửi tới email của họ. Trong thư đã gửi bạn thấy ai đã mở và có thể **thu hồi** hoặc
 cho xem lại. Lưu ý: không ngăn được người nhận chụp màn hình hay chép lại.
 
+### Nút bỏ phiếu
+
+Khi soạn, bấm **Tùy chọn thư → Dùng nút bỏ phiếu** và chọn Đồng ý; Từ chối, Có; Không, Có; Không; Có thể hoặc tự đặt
+2–6 lựa chọn. Người nhận dùng BlueMail thấy các nút trên đầu hội thoại; bấm một nút là gửi ngay thư trả lời
+"Lựa chọn: tiêu đề". Người gửi mở hội thoại sẽ thấy bảng kết quả (ai chọn gì; phiếu sau thay phiếu trước).
+Người nhận dùng phần mềm khác vẫn trả lời được bằng tay với tiêu đề bắt đầu bằng lựa chọn.
+
 ### Thu hồi thư
 
 Gửi nhầm cho đồng nghiệp? Mở thư trong *Đã gửi*, bấm "…" trên thư → **Thu hồi thư này**. Bản nào người trong tổ chức

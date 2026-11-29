@@ -19,6 +19,7 @@ import { addMentioned, asGuid, scheduleSuggestions, sendWarnings, toEditorHtml, 
 import { composeApi, emptyDraft, type DraftAttachment, type DraftState } from "./composeApi";
 import { MailEditor } from "./LazyMailEditor";
 import { RecipientField } from "./RecipientField";
+import { CustomChoices, votingPresets, type VotingPreset } from "../mail/Voting";
 import { useCompose, type ComposeWindowState } from "./composeStore";
 
 const linkThreshold = 25 * 1024 * 1024;
@@ -419,9 +420,14 @@ export function ComposeWindow({ w }: { w: ComposeWindowState }) {
 function MessageOptions({ state, patch }: { state: DraftState; patch: (p: Partial<DraftState>) => void }) {
   const { t } = useTranslation();
   const importance = state.importance ?? "normal";
-  const selected = [...(importance !== "normal" ? [importance] : []), ...(state.readReceipt ? ["receipt"] : [])];
+  const [custom, setCustom] = useState(false);
+  const voting = state.votingOptions ?? null;
+  const presetOptions = (p: VotingPreset) => t(`vote.preset.${p}`).split(";");
+  const votingKey = voting ? votingPresets.find((p) => presetOptions(p).join(";") === voting.join(";")) ?? "custom" : null;
+  const selected = [...(importance !== "normal" ? [importance] : []), ...(state.readReceipt ? ["receipt"] : []), ...(votingKey ? [`vote:${votingKey}`] : [])];
   const icon = importance === "high" ? <ExclamationOutlined /> : importance === "low" ? <ArrowDownOutlined /> : <ControlOutlined />;
   return (
+    <>
     <Dropdown trigger={["click"]} menu={{
       selectable: true,
       multiple: true,
@@ -431,9 +437,19 @@ function MessageOptions({ state, patch }: { state: DraftState; patch: (p: Partia
         { key: "low", icon: <ArrowDownOutlined />, label: t("compose.importance.low") },
         { type: "divider" },
         { key: "receipt", label: t("compose.readReceipt") },
+        { type: "divider" },
+        // Outlook "Use voting buttons".
+        { key: "vote", label: t("vote.use"), children: [
+          ...votingPresets.map((p) => ({ key: `vote:${p}`, label: presetOptions(p).join("; ") })),
+          { key: "vote:custom", label: t("vote.custom") },
+          ...(voting ? [{ type: "divider" as const }, { key: "vote:none", label: t("vote.none") }] : []),
+        ] },
       ],
       onClick: ({ key }) => {
-        if (key === "receipt") patch({ readReceipt: !state.readReceipt });
+        if (key === "vote:none") patch({ votingOptions: null });
+        else if (key === "vote:custom") setCustom(true);
+        else if (key.startsWith("vote:")) patch({ votingOptions: votingKey === key.slice(5) ? null : presetOptions(key.slice(5) as VotingPreset) });
+        else if (key === "receipt") patch({ readReceipt: !state.readReceipt });
         else if (key === "high" || key === "low") patch({ importance: importance === key ? "normal" : key });
       },
     }}>
@@ -441,6 +457,9 @@ function MessageOptions({ state, patch }: { state: DraftState; patch: (p: Partia
         <Button type={selected.length > 0 ? "link" : "text"} icon={icon} aria-label={t("compose.options")} />
       </Tooltip>
     </Dropdown>
+    <CustomChoices open={custom} initial={voting ?? []} onClose={() => setCustom(false)}
+      onSave={(options) => { setCustom(false); patch({ votingOptions: options }); }} />
+    </>
   );
 }
 

@@ -92,7 +92,8 @@ public sealed record MessageView(
     short Priority = MessagePriority.Normal,
     string? ReadReceiptTo = null,
     bool ReadReceiptSent = false,
-    bool Pinned = false);
+    bool Pinned = false,
+    IReadOnlyList<string>? VotingOptions = null);
 
 public sealed record ThreadView(Guid ThreadId, string? Subject, bool Muted, IReadOnlyList<MessageView> Messages);
 
@@ -530,7 +531,7 @@ public sealed partial class PgMailStore
                 attachments.Where(a => a.MessageId == m.Id)
                     .Select(a => new AttachmentInfo(a.Id, a.PartPath, a.FileName, a.ContentType, a.Size, a.ContentId, a.IsInline, a.VirusStatus)).ToList(),
                 m.AuthResults, m.SpamReport, m.SpamScore, m.ListUnsubscribe, m.Modseq, m.Priority, m.MdnTo, m.Keywords.Contains(ReadReceipts.SentKeyword, StringComparer.OrdinalIgnoreCase),
-                m.Keywords.Contains(Pinning.Keyword, StringComparer.OrdinalIgnoreCase));
+                m.Keywords.Contains(Pinning.Keyword, StringComparer.OrdinalIgnoreCase), m.VotingOptions);
         }).ToList();
     }
 

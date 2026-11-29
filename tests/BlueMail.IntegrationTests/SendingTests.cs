@@ -753,4 +753,48 @@ public class SendingTests(StackFixture stack)
         again.GetProperty("recipients").EnumerateArray().Single(r => r.GetProperty("address").GetString() == "amara@acme.test")
             .GetProperty("outcome").GetString().Should().Be("GONE");
     }
+
+    [Fact]
+    public async Task Voting_buttons_reach_the_recipient_and_a_vote_comes_back_in_the_conversation()
+    {
+        using var priya = await Client("priya@acme.test");
+        var subject = "Duyệt ngân sách " + Guid.NewGuid().ToString("N")[..8];
+        var draftId = await SaveDraft(priya, new
+        {
+            to = new[] { new { name = (string?)null, address = "tomas@acme.test" } },
+            subject,
+            html = "<p>Anh duyệt giúp</p>",
+            votingOptions = new[] { " Đồng ý ", "Từ chối", "đồng ý", "x" },
+        });
+        var draft = await Data(await priya.GetAsync($"/api/v1/mail/drafts/{draftId}"));
+        draft.GetProperty("state").GetProperty("votingOptions").EnumerateArray().Select(o => o.GetString()).Should().Equal("Đồng ý", "Từ chối", "x");
+        var send = await Data(await priya.PostAsJsonAsync($"/api/v1/mail/drafts/{draftId}/send", new { undoSeconds = 5 }));
+        await MakeDue(send.GetProperty("outgoingId").GetGuid());
+        await Dispatcher.RunOnceAsync(default);
+
+        using var tomas = await Client("tomas@acme.test");
+        var list = await Data(await tomas.GetAsync("/api/v1/mail/conversations?view=all&limit=100"));
+        var conv = list.GetProperty("items").EnumerateArray().First(c => c.GetProperty("subject").GetString() == subject);
+        var thread = await Data(await tomas.GetAsync($"/api/v1/mail/threads/{conv.GetProperty("threadId").GetGuid()}"));
+        var request = thread.GetProperty("messages")[0].GetProperty("message");
+        request.GetProperty("votingOptions").EnumerateArray().Select(o => o.GetString()).Should().Equal("Đồng ý", "Từ chối", "x");
+
+        // The vote is a plain reply "Đồng ý: <subject>"; it threads with the request in priya's mailbox.
+        var reply = await Data(await tomas.GetAsync($"/api/v1/mail/compose/from-message/{request.GetProperty("id").GetGuid()}?mode=reply"));
+        var vote = JsonSerializer.Deserialize<Dictionary<string, object?>>(reply.GetRawText())!;
+        vote["subject"] = "Đồng ý: " + subject;
+        vote["html"] = "<p>Đồng ý</p>";
+        var voteDraft = await Data(await tomas.PostAsJsonAsync("/api/v1/mail/drafts", new { state = vote }));
+        var voteSend = await Data(await tomas.PostAsJsonAsync($"/api/v1/mail/drafts/{voteDraft.GetProperty("id").GetGuid()}/send", new { undoSeconds = 5 }));
+        await MakeDue(voteSend.GetProperty("outgoingId").GetGuid());
+        await Dispatcher.RunOnceAsync(default);
+
+        var mine = await Data(await priya.GetAsync("/api/v1/mail/conversations?view=all&limit=100"));
+        var myConv = mine.GetProperty("items").EnumerateArray().First(c => c.GetProperty("subject").GetString()!.EndsWith(subject, StringComparison.Ordinal));
+        var myThread = await Data(await priya.GetAsync($"/api/v1/mail/threads/{myConv.GetProperty("threadId").GetGuid()}"));
+        var subjects = myThread.GetProperty("messages").EnumerateArray().Select(m => m.GetProperty("message").GetProperty("subject").GetString()).ToList();
+        subjects.Should().Contain(subject).And.Contain("Đồng ý: " + subject);
+        myThread.GetProperty("messages").EnumerateArray().Single(m => m.GetProperty("message").GetProperty("subject").GetString() == "Đồng ý: " + subject)
+            .GetProperty("message").GetProperty("votingOptions").ValueKind.Should().Be(JsonValueKind.Null, "a vote offers no buttons itself");
+    }
 }

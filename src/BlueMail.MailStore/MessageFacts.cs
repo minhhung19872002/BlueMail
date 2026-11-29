@@ -15,7 +15,8 @@ public sealed record MessageFacts(
     MailboxAddress? From, IReadOnlyList<MailboxAddress> To, IReadOnlyList<MailboxAddress> Cc, IReadOnlyList<MailboxAddress> Bcc,
     IReadOnlyList<MailboxAddress> ReplyTo, DateTimeOffset? Date, string Snippet, string BodyText, bool HasAttachments,
     IReadOnlyList<PartInfo> Parts, IReadOnlyList<AttachmentFact> Attachments, string? ListId, string? ListUnsubscribe, string? ListUnsubscribePost,
-    bool AutoSubmitted, bool Bulk, long Size, short Priority = MessagePriority.Normal, string? DispositionNotificationTo = null)
+    bool AutoSubmitted, bool Bulk, long Size, short Priority = MessagePriority.Normal, string? DispositionNotificationTo = null,
+    IReadOnlyList<string>? VotingOptions = null)
 {
     public static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
@@ -69,7 +70,7 @@ public sealed record MessageFacts(
             m.ReplyTo.Select(Clean).ToList(), m.Date, SearchText.Snippet(body), body, attachments.Any(a => !a.Inline), parts, attachments,
             SearchText.Clean(m.Headers.Text("List-Id")), SearchText.Clean(m.Headers.Text("List-Unsubscribe")), SearchText.Clean(m.Headers.Text("List-Unsubscribe-Post")),
             auto is not null && !auto.Equals("no", StringComparison.OrdinalIgnoreCase), precedence is "bulk" or "list" or "junk", m.Length,
-            MessagePriority.Of(m.Headers), ReadReceiptAddress(m));
+            MessagePriority.Of(m.Headers), ReadReceiptAddress(m), Voting.Parse(m.Headers.Text(Voting.Header)));
     }
 
     /// <summary>
@@ -95,6 +96,31 @@ public sealed record MessageFacts(
 /// The sender's importance, as Outlook and Thunderbird write it: <c>Importance: high|normal|low</c> (RFC 2156),
 /// <c>X-Priority: 1..5</c> (1-2 high, 4-5 low) and <c>Priority: urgent|non-urgent</c> (RFC 2156). The first one present wins.
 /// </summary>
+/// <summary>
+/// Outlook "Use voting buttons": the choices a sender offers (Approve;Reject, Yes;No;Maybe…). Outlook carries them in
+/// TNEF; BlueMail writes one header, so any client shows a normal message and BlueMail shows the buttons. A vote is a
+/// plain reply whose subject starts with "Choice:", as Outlook's.
+/// </summary>
+public static class Voting
+{
+    public const string Header = "X-BlueMail-Voting";
+    public const int MaxOptions = 6;
+    public const int MaxLength = 40;
+
+    /// <summary>Trimmed, distinct, without the separator, at most 6 of at most 40 characters; null when fewer than two remain.</summary>
+    public static IReadOnlyList<string>? Normalize(IEnumerable<string?>? options)
+    {
+        var list = (options ?? []).Select(o => (o ?? "").Replace(";", "", StringComparison.Ordinal).Replace(":", "", StringComparison.Ordinal).Trim())
+            .Where(o => o.Length > 0).Select(o => o.Length > MaxLength ? o[..MaxLength].Trim() : o)
+            .Distinct(StringComparer.OrdinalIgnoreCase).Take(MaxOptions).ToList();
+        return list.Count >= 2 ? list : null;
+    }
+
+    public static IReadOnlyList<string>? Parse(string? header) => header is null ? null : Normalize(SearchText.Clean(header)?.Split(';'));
+
+    public static string? Format(IReadOnlyList<string>? options) => Normalize(options) is { } list ? string.Join(';', list) : null;
+}
+
 public static class MessagePriority
 {
     public const short High = 1;

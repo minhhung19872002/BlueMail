@@ -30,6 +30,8 @@ export interface DraftState {
   importance?: "high" | "normal" | "low";
   /** Outlook "Request a read receipt" (Disposition-Notification-To, RFC 8098). */
   readReceipt?: boolean;
+  /** Outlook "Use voting buttons": 2 to 6 choices, or null. */
+  votingOptions?: string[] | null;
 }
 
 export interface DraftDto {

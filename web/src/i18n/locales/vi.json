@@ -1941,5 +1941,25 @@
       "fullName": "họ tên",
       "email": "địa chỉ email"
     }
+  },
+  "vote": {
+    "use": "Dùng nút bỏ phiếu",
+    "custom": "Lựa chọn tuỳ chỉnh…",
+    "customPlaceholder": "Đồng ý; Từ chối; Cần thêm thời gian",
+    "customHint": "2 đến 6 lựa chọn, cách nhau bằng dấu chấm phẩy.",
+    "none": "Không dùng nút bỏ phiếu",
+    "preset": {
+      "approveReject": "Đồng ý;Từ chối",
+      "yesNo": "Có;Không",
+      "yesNoMaybe": "Có;Không;Có thể"
+    },
+    "ask": "Người gửi đề nghị bạn bỏ phiếu. Bấm một lựa chọn để gửi câu trả lời.",
+    "youVoted": "Bạn đã bỏ phiếu: {option}",
+    "sent": "Đã gửi phiếu “{option}”.",
+    "tracking": "Kết quả bỏ phiếu",
+    "choice": "Lựa chọn",
+    "count": "Số phiếu",
+    "who": "Người bỏ phiếu",
+    "responses": "{count, plural, other {# phiếu}}"
   }
 }

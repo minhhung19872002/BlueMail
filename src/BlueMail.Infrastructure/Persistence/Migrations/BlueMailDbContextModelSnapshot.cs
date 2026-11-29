@@ -4319,6 +4319,10 @@ namespace BlueMail.Infrastructure.Persistence.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("updated_by");
 
+                    b.PrimitiveCollection<List<string>>("VotingOptions")
+                        .HasColumnType("text[]")
+                        .HasColumnName("voting_options");
+
                     b.HasKey("TenantId", "Id")
                         .HasName("pk_messages");
 
