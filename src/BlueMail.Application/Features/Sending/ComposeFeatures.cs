@@ -3,6 +3,7 @@ using System.Text;
 using BlueMail.Application.Common;
 using BlueMail.Application.Features.Mail;
 using BlueMail.Domain.Mail;
+using BlueMail.Infrastructure.Localization;
 using BlueMail.Infrastructure.Persistence;
 using BlueMail.MailStore;
 using FluentValidation;
@@ -148,7 +149,8 @@ public sealed class ComposeFromMessageValidator : AbstractValidator<ComposeFromM
 /// original quoted (blockquote with attribution), recipients chosen per RFC 5322 3.6.3 (Reply-To wins over From;
 /// reply all adds To/Cc minus the replier's own addresses). Forward carries the original files as attachments.
 /// </summary>
-public sealed class ComposeFromMessageHandler(MailboxOpener opener, PgMailStore store, SenderPolicy senders) : IRequestHandler<ComposeFromMessageQuery, DraftState>
+public sealed class ComposeFromMessageHandler(MailboxOpener opener, PgMailStore store, SenderPolicy senders, SearchContexts contexts)
+    : IRequestHandler<ComposeFromMessageQuery, DraftState>
 {
     public async Task<DraftState> Handle(ComposeFromMessageQuery q, CancellationToken ct)
     {
@@ -160,7 +162,9 @@ public sealed class ComposeFromMessageHandler(MailboxOpener opener, PgMailStore 
         var from = m.To.Concat(m.Cc).Select(a => a.Address).FirstOrDefault(mine.Contains) ?? mine.First();
 
         var subject = m.Subject ?? "";
-        var quoted = Quote(m, content);
+        // The header block is written in the user's language and time zone (the request culture), as Outlook does.
+        var zone = (await contexts.ForMailboxAsync(access.TenantId, access.MailboxId, access.ActorUserId, ct)).Zone;
+        var quoted = Quote(m, content, System.Globalization.CultureInfo.CurrentUICulture, zone);
         var refs = (m.RfcMessageId is null ? [] : new List<string> { m.RfcMessageId }).ToList();
         if (q.Mode == "forwardAttachment")
         {
@@ -255,15 +259,40 @@ public sealed class ComposeFromMessageHandler(MailboxOpener opener, PgMailStore 
         return prefix + " " + s;
     }
 
-    private static string Quote(MessageView m, MessageContent? content)
+    /// <summary>Outlook's reply header: From, Sent (local date and time), To, Cc, Subject, then the original.</summary>
+    public static string QuoteHeader(MessageView m, System.Globalization.CultureInfo culture, TimeZoneInfo zone)
     {
-        var who = m.From is null ? "" : WebUtility.HtmlEncode(m.From.Name is { Length: > 0 } n ? $"{n} <{m.From.Address}>" : m.From.Address);
-        var when = (m.SentAt ?? m.ReceivedAt).ToString("u", System.Globalization.CultureInfo.InvariantCulture);
+        static string Person(AddressDto a) => a.Name is { Length: > 0 } n ? $"{n} <{a.Address}>" : a.Address;
+        string T(string key) => JsonStringLocalizerFactory.Get(key, culture);
+        var local = TimeZoneInfo.ConvertTime(m.SentAt ?? m.ReceivedAt, zone);
+        var dtf = culture.DateTimeFormat;
+        var when = local.ToString(dtf.LongDatePattern + " " + dtf.ShortTimePattern, culture);
+        var rows = new List<(string Key, string Value)>
+        {
+            ("quote.from", m.From is null ? "" : Person(m.From)),
+            ("quote.sent", when),
+            ("quote.to", string.Join("; ", m.To.Select(Person))),
+        };
+        if (m.Cc.Count > 0)
+        {
+            rows.Add(("quote.cc", string.Join("; ", m.Cc.Select(Person))));
+        }
+
+        rows.Add(("quote.subject", m.Subject ?? ""));
+        return "<p>" + string.Join("<br>", rows.Select(r => "<b>" + Esc(T(r.Key)) + ":</b> " + Esc(r.Value))) + "</p>";
+    }
+
+    /// <summary>Escapes markup only; letters such as "ã" stay as they are (WebUtility would write &amp;#227;).</summary>
+    private static string Esc(string s) => s.Replace("&", "&amp;", StringComparison.Ordinal).Replace("<", "&lt;", StringComparison.Ordinal)
+        .Replace(">", "&gt;", StringComparison.Ordinal).Replace("\"", "&quot;", StringComparison.Ordinal);
+
+    private static string Quote(MessageView m, MessageContent? content, System.Globalization.CultureInfo culture, TimeZoneInfo zone)
+    {
         var body = content?.Html is { } html
             ? MailHtml.Sanitize(html, _ => null, u => u, showRemote: false).Html
             : "<pre>" + WebUtility.HtmlEncode(content?.Text ?? m.Snippet ?? "") + "</pre>";
         var sb = new StringBuilder();
-        sb.Append("<div class=\"bm-quote\"><p>").Append(WebUtility.HtmlEncode(when)).Append(", ").Append(who).Append(":</p>");
+        sb.Append("<div class=\"bm-quote\"><hr>").Append(QuoteHeader(m, culture, zone));
         sb.Append("<blockquote style=\"margin:0 0 0 .8ex;border-inline-start:1px solid #ccc;padding-inline-start:1ex\">").Append(body).Append("</blockquote></div>");
         return sb.ToString();
     }

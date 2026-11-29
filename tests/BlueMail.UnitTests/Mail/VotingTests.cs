@@ -34,3 +34,22 @@ public class VotingTests
         Facts("From: a@x.test\r\nSubject: x\r\n\r\nBody\r\n").VotingOptions.Should().BeNull();
     }
 }
+
+public class QuoteHeaderTests
+{
+    private static MessageView Message() => new(Guid.NewGuid(), Guid.NewGuid(), "a@x", "Kế hoạch <quý>", new AddressDto("Phạm Thu Hoa", "hoa@x.test"),
+        [new AddressDto(null, "minh@x.test")], [new AddressDto("Lan", "lan@x.test")], [], new DateTimeOffset(2026, 11, 29, 14, 32, 0, TimeSpan.Zero),
+        DateTimeOffset.UtcNow, 10, null, true, false, false, false, [], [], null, null, null, null, 1);
+
+    [Fact]
+    public void Outlook_reply_header_is_in_the_users_language_and_time_zone()
+    {
+        var vi = BlueMail.Application.Features.Sending.ComposeFromMessageHandler.QuoteHeader(Message(), new System.Globalization.CultureInfo("vi"),
+            TimeZoneInfo.FindSystemTimeZoneById("Asia/Ho_Chi_Minh"));
+        vi.Should().Contain("<b>Từ:</b> Phạm Thu Hoa &lt;hoa@x.test&gt;").And.Contain("<b>Tới:</b> minh@x.test")
+            .And.Contain("<b>Cc:</b> Lan &lt;lan@x.test&gt;").And.Contain("<b>Chủ đề:</b> Kế hoạch &lt;quý&gt;").And.Contain("21:32").And.Contain("2026");
+
+        var en = BlueMail.Application.Features.Sending.ComposeFromMessageHandler.QuoteHeader(Message(), new System.Globalization.CultureInfo("en-US"), TimeZoneInfo.Utc);
+        en.Should().Contain("<b>From:</b>").And.Contain("<b>Sent:</b> Sunday, November 29, 2026 2:32 PM").And.Contain("<b>Subject:</b>");
+    }
+}
