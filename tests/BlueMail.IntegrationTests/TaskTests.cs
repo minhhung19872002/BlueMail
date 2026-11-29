@@ -179,6 +179,16 @@ public class TaskTests(StackFixture stack)
         var third = await CompleteAsync(second.Value.GetProperty("id").GetGuid(), "2026-12-14");
         third!.Value.GetProperty("dueDate").GetString().Should().Be("2026-12-18");
         (await CompleteAsync(third.Value.GetProperty("id").GetGuid(), "2026-12-18")).Should().BeNull("the series ended on 18 Dec");
+
+        // "End after 2 occurrences": the next task carries one left, and completing that one ends the series.
+        title = "Đếm lần " + Guid.NewGuid().ToString("N")[..6];
+        var counted = await Data(await joao.PostAsJsonAsync("/api/v1/tasks", new { title, dueDate = "2026-12-04", recurrence = "DAILY;COUNT=2" }));
+        stored = counted.GetProperty("recurrence").GetString();
+        var last = await CompleteAsync(counted.GetProperty("id").GetGuid(), "2026-12-04");
+        last!.Value.GetProperty("dueDate").GetString().Should().Be("2026-12-05");
+        last.Value.GetProperty("recurrence").GetString().Should().Be("DAILY;COUNT=1");
+        stored = "DAILY;COUNT=1";
+        (await CompleteAsync(last.Value.GetProperty("id").GetGuid(), "2026-12-05")).Should().BeNull("two occurrences done");
     }
 }
 

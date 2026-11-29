@@ -50,6 +50,8 @@ export interface RepeatRule {
   interval: number;
   days: number[];
   until: string | null;
+  /** Occurrences left counting this one (Outlook "End after N occurrences"); null = not counted. */
+  count?: number | null;
 }
 
 const dayCodes = ["SU", "MO", "TU", "WE", "TH", "FR", "SA"];
@@ -73,21 +75,23 @@ export function parseRepeat(text: string | null | undefined): RepeatRule | null 
       if (days.some((d) => d < 0) || new Set(days).size !== days.length) return null;
       rule.days = days.sort((a, b) => mondayFirst(a) - mondayFirst(b));
     } else if (key === "UNTIL" && /^\d{4}-\d{2}-\d{2}$/.test(value)) rule.until = value;
+    else if (key === "COUNT" && /^\d{1,3}$/.test(value) && Number(value) >= 1) rule.count = Number(value);
     else return null;
   }
-  return rule;
+  return rule.until && rule.count ? null : rule;
 }
 
 /** The one stored form of a rule (same as the server's). */
 export function formatRepeat(r: RepeatRule): string {
   const days = [...new Set(r.days)].sort((a, b) => mondayFirst(a) - mondayFirst(b));
   const weekdays = r.unit === "WEEKLY" && days.length === 5 && !days.includes(0) && !days.includes(6);
-  if (r.interval === 1 && !r.until && (days.length === 0 || weekdays)) return weekdays ? "WEEKDAYS" : r.unit;
+  if (r.interval === 1 && !r.until && !r.count && (days.length === 0 || weekdays)) return weekdays ? "WEEKDAYS" : r.unit;
   return [
     r.unit,
     ...(r.interval !== 1 ? [`INTERVAL=${r.interval}`] : []),
     ...(r.unit === "WEEKLY" && days.length > 0 ? [`BYDAY=${days.map((d) => dayCodes[d]).join(",")}`] : []),
     ...(r.until ? [`UNTIL=${r.until}`] : []),
+    ...(r.count && !r.until ? [`COUNT=${r.count}`] : []),
   ].join(";");
 }
 

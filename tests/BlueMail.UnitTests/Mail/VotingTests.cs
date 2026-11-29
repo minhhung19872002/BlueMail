@@ -76,6 +76,17 @@ public class TaskRecurrenceTests
             .Should().Be(DateOnly.Parse(expected, System.Globalization.CultureInfo.InvariantCulture));
 
     [Fact]
+    public void A_counted_series_hands_one_less_to_each_next_task_and_stops_after_the_last()
+    {
+        var r = BlueMail.Application.Features.Calendar.TaskRecurrence.Following("WEEKLY;COUNT=3");
+        r.Should().Be("WEEKLY;COUNT=2");
+        BlueMail.Application.Features.Calendar.TaskRecurrence.Following(r).Should().Be("WEEKLY;COUNT=1");
+        BlueMail.Application.Features.Calendar.TaskRecurrence.Next(new DateOnly(2026, 12, 4), "WEEKLY;COUNT=2").Should().Be(new DateOnly(2026, 12, 11));
+        BlueMail.Application.Features.Calendar.TaskRecurrence.Next(new DateOnly(2026, 12, 4), "WEEKLY;COUNT=1").Should().BeNull();
+        BlueMail.Application.Features.Calendar.TaskRecurrence.Following("MONTHLY").Should().Be("MONTHLY");
+    }
+
+    [Fact]
     public void A_series_ends_after_its_end_date() =>
         BlueMail.Application.Features.Calendar.TaskRecurrence.Next(new DateOnly(2026, 12, 28), "WEEKLY;UNTIL=2027-01-03").Should().BeNull();
 
@@ -90,6 +101,11 @@ public class TaskRecurrenceTests
     [InlineData("WEEKLY;BYDAY=MO,MO", null)]
     [InlineData("WEEKLY;INTERVAL=2;INTERVAL=3", null)]
     [InlineData("HOURLY", null)]
+    [InlineData("WEEKLY;COUNT=5;INTERVAL=2", "WEEKLY;INTERVAL=2;COUNT=5")]
+    [InlineData("DAILY;COUNT=1", "DAILY;COUNT=1")]
+    [InlineData("DAILY;COUNT=0", null)]
+    [InlineData("DAILY;COUNT=1000", null)]
+    [InlineData("DAILY;COUNT=3;UNTIL=2027-01-01", null)]
     [InlineData("WEEKLY;UNTIL=2027-13-01", null)]
     public void Rules_have_one_stored_form_and_bad_ones_are_refused(string text, string? stored) =>
         BlueMail.Application.Features.Calendar.TaskRecurrence.Parse(text)?.ToString().Should().Be(stored);

@@ -89,6 +89,7 @@ test("a custom repeat: every 2 weeks on Monday and Friday, ending on a date", as
   await editor.getByRole("spinbutton", { name: "Lặp lại mỗi" }).fill("2");
   await editor.getByRole("checkbox", { name: "Thứ 2" }).check();
   await editor.getByRole("checkbox", { name: "Thứ 6" }).check();
+  await editor.getByRole("radio", { name: "Kết thúc vào" }).check();
   await editor.getByRole("textbox", { name: "Kết thúc vào" }).fill("2026-12-18");
   await editor.getByRole("textbox", { name: "Kết thúc vào" }).press("Enter");
   await page.screenshot({ path: `out/task-repeat-custom-${page.viewportSize()?.width}.png` });

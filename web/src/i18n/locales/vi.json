@@ -1988,7 +1988,11 @@
       "units": "{unit, select, DAILY {ngày} WEEKLY {tuần} MONTHLY {tháng} other {năm}}",
       "days": "Vào các ngày",
       "endBy": "Kết thúc vào",
-      "noEnd": "Không có ngày kết thúc"
+      "noEnd": "Không có ngày kết thúc",
+      "timesLeft": "{count, plural, one {(lần cuối)} other {(còn # lần)}}",
+      "range": "Phạm vi lặp lại",
+      "endAfter": "Kết thúc sau",
+      "occurrences": "lần"
     },
     "repeatNeedsDue": "Hãy chọn ngày hạn cho việc lặp lại.",
     "steps": {

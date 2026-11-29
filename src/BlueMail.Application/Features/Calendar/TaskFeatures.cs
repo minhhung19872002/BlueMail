@@ -53,13 +53,14 @@ public static class TaskRecurrence
     /// A parsed rule: every <see cref="Interval"/> days/weeks/months/years, in a week on <see cref="Days"/> (empty = the due
     /// date's weekday), no occurrence after <see cref="Until"/>. Outlook's "Task Recurrence" dialog (recur every N weeks on…, end by).
     /// </summary>
-    public sealed record Rule(string Unit, int Interval, IReadOnlyList<DayOfWeek> Days, DateOnly? Until)
+    /// <remarks><see cref="Count"/>: occurrences left counting the current task (Outlook "End after N occurrences"); the next task gets one less.</remarks>
+    public sealed record Rule(string Unit, int Interval, IReadOnlyList<DayOfWeek> Days, DateOnly? Until, int? Count = null)
     {
         /// <summary>The stored form: a simple choice when it is one, otherwise "WEEKLY;INTERVAL=2;BYDAY=MO,WE;UNTIL=2027-01-31".</summary>
         public override string ToString()
         {
             var weekdays = Unit == "WEEKLY" && Days.Count == 5 && !Days.Contains(DayOfWeek.Saturday) && !Days.Contains(DayOfWeek.Sunday);
-            if (Interval == 1 && Until is null && (Days.Count == 0 || weekdays))
+            if (Interval == 1 && Until is null && Count is null && (Days.Count == 0 || weekdays))
             {
                 return weekdays ? "WEEKDAYS" : Unit;
             }
@@ -78,6 +79,11 @@ public static class TaskRecurrence
             if (Until is { } u)
             {
                 parts.Add("UNTIL=" + u.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture));
+            }
+
+            if (Count is { } n)
+            {
+                parts.Add("COUNT=" + n.ToString(System.Globalization.CultureInfo.InvariantCulture));
             }
 
             return string.Join(';', parts);
@@ -106,6 +112,7 @@ public static class TaskRecurrence
         var interval = 1;
         var days = new List<DayOfWeek>();
         DateOnly? until = null;
+        int? count = null;
         var seen = new HashSet<string>(StringComparer.Ordinal);
         foreach (var part in parts.Skip(1))
         {
@@ -138,13 +145,17 @@ public static class TaskRecurrence
                                   && u.Year is >= 2000 and <= 2200:
                     until = u;
                     break;
+                case "COUNT" when int.TryParse(value, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var c) && c is >= 1 and <= 999:
+                    count = c;
+                    break;
                 default:
                     return null;
             }
         }
 
         // Monday-first order, as the week is counted (ISO 8601).
-        return new Rule(parts[0], interval, days.OrderBy(Offset).ToList(), until);
+        // An end date or a number of occurrences, not both (as in Outlook's "Range of recurrence").
+        return until is not null && count is not null ? null : new Rule(parts[0], interval, days.OrderBy(Offset).ToList(), until, count);
     }
 
     /// <summary>
@@ -154,6 +165,11 @@ public static class TaskRecurrence
     public static DateOnly? Next(DateOnly due, string text)
     {
         var r = Parse(text) ?? throw new ArgumentOutOfRangeException(nameof(text));
+        if (r.Count == 1)
+        {
+            return null; // this was the last occurrence
+        }
+
         var next = r.Unit switch
         {
             "DAILY" => due.AddDays(r.Interval),
@@ -164,6 +180,10 @@ public static class TaskRecurrence
         };
         return r.Until is { } until && next > until ? null : next;
     }
+
+    /// <summary>The rule the next task carries: the same, with one occurrence less when the series is counted.</summary>
+    public static string Following(string text) =>
+        Parse(text) is { Count: { } n } r ? (r with { Count = n - 1 }).ToString() : text;
 
     private static int Offset(DayOfWeek d) => ((int)d + 6) % 7;
 
@@ -310,7 +330,7 @@ public sealed class SaveTaskHandler(BlueMailDbContext db, ICurrentUser me, Mailb
             next = new TaskItem
             {
                 Id = Guid.NewGuid(), TenantId = t.TenantId, UserId = t.UserId, Title = t.Title, Notes = t.Notes, DueDate = nextDue, Important = t.Important,
-                Category = t.Category, MessageId = t.MessageId, ThreadId = t.ThreadId, Recurrence = rule, PreviousTaskId = t.Id,
+                Category = t.Category, MessageId = t.MessageId, ThreadId = t.ThreadId, Recurrence = TaskRecurrence.Following(rule), PreviousTaskId = t.Id,
                 Steps = System.Text.Json.JsonSerializer.Serialize(TaskSteps.Read(t.Steps).Select(s => s with { Id = Guid.NewGuid().ToString("N"), Done = false }), TaskSteps.Json),
                 ReminderAt = t.ReminderAt?.AddDays(nextDue.DayNumber - due.DayNumber),
             };

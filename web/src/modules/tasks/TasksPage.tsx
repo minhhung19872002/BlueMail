@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { App, Button, Checkbox, DatePicker, Drawer, Empty, Form, Input, InputNumber, Modal, Segmented, Select, Space, Spin, Tag, Tooltip, Typography } from "antd";
+import { App, Button, Checkbox, DatePicker, Drawer, Empty, Form, Input, InputNumber, Modal, Radio, Segmented, Select, Space, Spin, Tag, Tooltip, Typography } from "antd";
 import { BellOutlined, CalendarOutlined, CloseOutlined, DeleteOutlined, MailOutlined, OrderedListOutlined, PlusOutlined, RetweetOutlined, StarFilled, StarOutlined, UserOutlined } from "@ant-design/icons";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
@@ -260,6 +260,7 @@ function useRepeatLabel() {
       t("tasks.repeat.every", { count: r.interval, unit: r.unit }),
       ...(r.days.length > 0 ? [t("tasks.repeat.on", { days: r.days.map(day).join(", ") })] : []),
       ...(r.until ? [t("tasks.repeat.until", { date: r.until })] : []),
+      ...(r.count ? [t("tasks.repeat.timesLeft", { count: r.count })] : []),
     ].join(" ");
   };
 }
@@ -305,11 +306,25 @@ function RepeatEditor({ initial, onOk, onCancel }: { initial: RepeatRule; onOk: 
           <Checkbox.Group value={rule.days} aria-label={t("tasks.repeat.days")} onChange={(v) => setRule({ ...rule, days: v as number[] })}
             options={[1, 2, 3, 4, 5, 6, 0].map((d) => ({ value: d, label: day(d) }))} />
         )}
-        <Space wrap>
-          <span>{t("tasks.repeat.endBy")}</span>
-          <DatePicker format="YYYY-MM-DD" allowClear value={rule.until ? dayjs(rule.until) : null} aria-label={t("tasks.repeat.endBy")}
-            placeholder={t("tasks.repeat.noEnd")} onChange={(d) => setRule({ ...rule, until: d ? d.format("YYYY-MM-DD") : null })} />
-        </Space>
+        {/* Outlook "Range of recurrence": no end date, end by a date, or end after N occurrences. */}
+        <Radio.Group value={rule.until ? "until" : rule.count ? "count" : "none"} aria-label={t("tasks.repeat.range")}
+          onChange={(e) => setRule({ ...rule, until: e.target.value === "until" ? rule.until ?? dayjs().add(1, "month").format("YYYY-MM-DD") : null,
+            count: e.target.value === "count" ? rule.count ?? 10 : null })}>
+          <Space direction="vertical">
+            <Radio value="none">{t("tasks.repeat.noEnd")}</Radio>
+            <Space wrap>
+              <Radio value="until">{t("tasks.repeat.endBy")}</Radio>
+              <DatePicker format="YYYY-MM-DD" allowClear={false} value={rule.until ? dayjs(rule.until) : null} aria-label={t("tasks.repeat.endBy")}
+                disabled={!rule.until} onChange={(d) => d && setRule({ ...rule, until: d.format("YYYY-MM-DD"), count: null })} />
+            </Space>
+            <Space wrap>
+              <Radio value="count">{t("tasks.repeat.endAfter")}</Radio>
+              <InputNumber min={1} max={999} precision={0} value={rule.count ?? null} disabled={!rule.count} aria-label={t("tasks.repeat.occurrences")}
+                onChange={(n) => setRule({ ...rule, count: Math.min(999, Math.max(1, Number(n) || 1)), until: null })} />
+              <span>{t("tasks.repeat.occurrences")}</span>
+            </Space>
+          </Space>
+        </Radio.Group>
       </Space>
     </Modal>
   );

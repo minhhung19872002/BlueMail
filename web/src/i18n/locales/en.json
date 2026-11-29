@@ -1988,7 +1988,11 @@
       "units": "{unit, select, DAILY {day(s)} WEEKLY {week(s)} MONTHLY {month(s)} other {year(s)}}",
       "days": "On these days",
       "endBy": "End by",
-      "noEnd": "No end date"
+      "noEnd": "No end date",
+      "timesLeft": "{count, plural, one {(last time)} other {(# times left)}}",
+      "range": "Range of recurrence",
+      "endAfter": "End after",
+      "occurrences": "occurrences"
     },
     "repeatNeedsDue": "Choose a due date for a repeating task.",
     "steps": {
