@@ -754,11 +754,13 @@
     "noneBlocked": "Nobody is blocked.",
     "safe": {
       "title": "Safe senders",
-      "hint": "Mail from these addresses or domains (and from people in your contacts) is never moved to Spam, unless you blocked them or it is certainly harmful.",
+      "hint": "Mail from these addresses or domains is never moved to Spam, unless you blocked them, the sender failed authentication (DMARC) or the message is certainly harmful.",
       "add": "Add to safe senders",
       "none": "No safe senders.",
       "remove": "Remove {address} from safe senders",
-      "removeShort": "Remove"
+      "removeShort": "Remove",
+      "trustContacts": "Also trust email from my contacts",
+      "trustPeopleIEmail": "Also trust email from people I email"
     }
   },
   "vacation": {

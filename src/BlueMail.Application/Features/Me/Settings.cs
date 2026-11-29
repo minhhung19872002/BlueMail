@@ -57,6 +57,12 @@ public sealed record MailSettings
     /// <summary>Outlook "Read receipts" for mail that asks for one: ASK each time, ALWAYS send, NEVER send.</summary>
     public string ReadReceipts { get; init; } = "ASK";
 
+    /// <summary>Outlook Junk options "Also trust email from my Contacts" (only when DMARC passed).</summary>
+    public bool TrustContacts { get; init; } = true;
+
+    /// <summary>Outlook "Automatically add people I email to the Safe Senders List": people you wrote to are trusted (DMARC pass).</summary>
+    public bool TrustPeopleIEmail { get; init; }
+
     /// <summary>Lists pinned at the top of the folder pane (Outlook "Favorites"): web paths /mail/inbox, /mail/label/{id}.</summary>
     public IReadOnlyList<string> Favorites { get; init; } = ["/mail/inbox", "/mail/sent", "/mail/drafts"];
 

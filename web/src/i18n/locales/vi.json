@@ -754,11 +754,13 @@
     "noneBlocked": "Chưa chặn ai.",
     "safe": {
       "title": "Người gửi an toàn",
-      "hint": "Thư từ các địa chỉ hoặc tên miền này (và từ người trong danh bạ của bạn) không bao giờ bị chuyển vào Thư rác, trừ khi bạn đã chặn hoặc thư chắc chắn độc hại.",
+      "hint": "Thư từ các địa chỉ hoặc tên miền này không bao giờ bị chuyển vào Thư rác, trừ khi bạn đã chặn, người gửi không qua xác thực (DMARC) hoặc thư chắc chắn độc hại.",
       "add": "Thêm vào người gửi an toàn",
       "none": "Chưa có người gửi an toàn.",
       "remove": "Bỏ {address} khỏi người gửi an toàn",
-      "removeShort": "Bỏ"
+      "removeShort": "Bỏ",
+      "trustContacts": "Tin cả thư từ người trong danh bạ của tôi",
+      "trustPeopleIEmail": "Tin cả thư từ những người tôi đã gửi thư"
     }
   },
   "vacation": {

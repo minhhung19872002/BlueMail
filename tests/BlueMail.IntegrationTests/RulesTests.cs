@@ -316,6 +316,28 @@ public partial class RulesTests(StackFixture stack)
         (await Labels(await Receive("tuan@bluemail.test", Mail($"a@trusted-{tag}.test", "s3")))).Should().Contain(SystemLabels.Spam);
         await Data(await api.PostAsJsonAsync("/api/v1/mail/safe-senders", new { addressOrDomain = $"trusted-{tag}.test" }));
         (await Data(await api.GetAsync("/api/v1/mail/blocked"))).EnumerateArray().Should().NotContain(x => x.GetProperty("addressOrDomain").GetString() == $"trusted-{tag}.test");
+
+        // "Also trust email from people I email": someone tuan wrote to (an auto-saved contact) only when that option is on;
+        // "Also trust email from my contacts" off: saved contacts are not trusted either.
+        var (tenant, _, user) = await MailboxOf("tuan@bluemail.test");
+        await using (var scope = stack.ApiScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<BlueMail.Application.Features.Contacts.ContactRecorder>()
+                .RecordSentAsync(tenant, user, [new BlueMail.Mime.MailboxAddress(null, $"doitac@wrote-{tag}.test")], default);
+        }
+
+        const string pass = "spf=pass dmarc=pass header.from=wrote.test";
+        (await Labels(await Receive("tuan@bluemail.test", Mail($"doitac@wrote-{tag}.test", "w1"), spam: true, auth: pass))).Should().Contain(SystemLabels.Spam);
+        try
+        {
+            (await api.PutAsJsonAsync("/api/v1/me/settings", new { trustPeopleIEmail = true, trustContacts = false })).EnsureSuccessStatusCode();
+            (await Labels(await Receive("tuan@bluemail.test", Mail($"doitac@wrote-{tag}.test", "w2"), spam: true, auth: pass))).Should().Contain(SystemLabels.Inbox);
+            (await Labels(await Receive("tuan@bluemail.test", Mail($"ban@contact-{tag}.test", "c3"), spam: true, auth: pass))).Should().Contain(SystemLabels.Spam);
+        }
+        finally
+        {
+            (await api.PutAsJsonAsync("/api/v1/me/settings", new { trustPeopleIEmail = false, trustContacts = true })).EnsureSuccessStatusCode();
+        }
     }
 
     [Fact]

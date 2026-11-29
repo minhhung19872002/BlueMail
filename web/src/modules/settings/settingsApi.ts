@@ -33,6 +33,9 @@ export interface MailSettings {
   desktopNotifications: boolean;
   /** Outlook "Read receipts" for mail that asks for one. */
   readReceipts: "ASK" | "ALWAYS" | "NEVER";
+  /** Outlook Junk options: trust mail from my contacts / from people I email (when the sender is authenticated). */
+  trustContacts: boolean;
+  trustPeopleIEmail: boolean;
   /** Outlook "Mark as read": when a conversation opened in the reading pane counts as read. */
   markAsRead: MarkAsRead;
   markAsReadSeconds: number;

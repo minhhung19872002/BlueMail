@@ -9,6 +9,7 @@ import type { Labels } from "../../api/types";
 import { mailKeys } from "../mail/mailApi";
 import { userLabels } from "../mail/labels";
 import { hasAction, noActions, rulesApi, rulesKeys, type Filter, type FilterActions, type FilterJob } from "./rulesApi";
+import { useSaveSettings, useSettings } from "./settingsApi";
 
 /** Filters and blocked senders (PROMPT 6.8). Filters run on the server for every delivery. */
 export function FiltersPage() {
@@ -285,6 +286,8 @@ function SafeSenders() {
   const { message } = App.useApp();
   const qc = useQueryClient();
   const safe = useQuery({ queryKey: rulesKeys.safe, queryFn: rulesApi.safeSenders });
+  const settings = useSettings();
+  const saveSettings = useSaveSettings();
   const [value, setValue] = useState("");
   const refresh = () => Promise.all([qc.invalidateQueries({ queryKey: rulesKeys.safe }), qc.invalidateQueries({ queryKey: rulesKeys.blocked })]);
   const add = async () => {
@@ -313,6 +316,12 @@ function SafeSenders() {
           {b.addressOrDomain}
         </List.Item>
       )} />
+      {settings && (
+        <Space direction="vertical" className="bm-mt-8">
+          <Checkbox checked={settings.trustContacts} onChange={(e) => void saveSettings({ trustContacts: e.target.checked })}>{t("filters.safe.trustContacts")}</Checkbox>
+          <Checkbox checked={settings.trustPeopleIEmail} onChange={(e) => void saveSettings({ trustPeopleIEmail: e.target.checked })}>{t("filters.safe.trustPeopleIEmail")}</Checkbox>
+        </Space>
+      )}
     </>
   );
 }

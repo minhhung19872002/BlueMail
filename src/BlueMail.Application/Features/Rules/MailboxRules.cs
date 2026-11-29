@@ -306,8 +306,21 @@ public sealed class MailboxRules(BlueMailDbContext db, PgMailStore store, System
             return true;
         }
 
-        return dmarc == "pass" && await db.Contacts.IgnoreQueryFilters().AnyAsync(c => c.TenantId == tenant && c.UserId == userId && c.DeletedAt == null
-                                                                                         && !c.IsAutoSaved && c.EmailKeys.Contains(from), ct);
+        if (dmarc != "pass")
+        {
+            return false;
+        }
+
+        // Contacts the user saved ("Also trust email from my Contacts") and, when asked, people the user wrote to (auto-saved).
+        var settings = Me.MailSettings.Parse(await db.UserSettings.IgnoreQueryFilters().AsNoTracking()
+            .Where(s => s.TenantId == tenant && s.UserId == userId).Select(s => s.Settings).FirstOrDefaultAsync(ct));
+        if (!settings.TrustContacts && !settings.TrustPeopleIEmail)
+        {
+            return false;
+        }
+
+        return await db.Contacts.IgnoreQueryFilters().AnyAsync(c => c.TenantId == tenant && c.UserId == userId && c.DeletedAt == null && c.EmailKeys.Contains(from)
+                                                                     && (c.IsAutoSaved ? settings.TrustPeopleIEmail : settings.TrustContacts), ct);
     }
 
     // ---------- forwarding ----------

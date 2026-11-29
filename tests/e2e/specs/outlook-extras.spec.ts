@@ -392,7 +392,19 @@ test("safe senders: add from a message and manage the list", async ({ page }) =>
   const address = sender.replace(/[<>]/g, "").trim();
   const row = page.locator(".ant-list-item", { hasText: address });
   await expect(row).toBeVisible();
+  // Outlook's two options under the list; saving one writes the user settings.
+  const people = page.getByRole("checkbox", { name: "Tin cả thư từ những người tôi đã gửi thư" });
+  await expect(page.getByRole("checkbox", { name: "Tin cả thư từ người trong danh bạ của tôi" })).toBeChecked();
+  const wasOn = await people.isChecked();
+  const saved = page.waitForResponse((r) => r.url().endsWith("/api/v1/me/settings") && r.request().method() === "PUT");
+  await people.click();
+  expect((await saved).ok()).toBeTruthy();
+  await expect(people).toBeChecked({ checked: !wasOn });
+  await page.waitForTimeout(400); // the checkbox animation, for the picture only
   await page.screenshot({ path: `out/safe-senders-${page.viewportSize()?.width}.png` });
+  const back = page.waitForResponse((r) => r.url().endsWith("/api/v1/me/settings") && r.request().method() === "PUT");
+  await people.click();
+  await back;
   await row.getByRole("button", { name: `Bỏ ${address} khỏi người gửi an toàn` }).click();
   await expect(row).toHaveCount(0);
 });
