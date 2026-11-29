@@ -153,5 +153,32 @@ public class TaskTests(StackFixture stack)
         next.GetProperty("steps").EnumerateArray().Select(x => (x.GetProperty("title").GetString(), x.GetProperty("done").GetBoolean()))
             .Should().Equal(("Đặt phòng", false), ("Gửi tài liệu", false));
     }
+
+    [Fact]
+    public async Task A_custom_rule_repeats_every_two_weeks_on_chosen_days_and_stops_at_its_end_date()
+    {
+        using var joao = await Client("joao@acme.test");
+        var title = "Trực ca " + Guid.NewGuid().ToString("N")[..6];
+        (await joao.PostAsJsonAsync("/api/v1/tasks", new { title, dueDate = "2026-12-04", recurrence = "DAILY;BYDAY=MO" })).StatusCode.Should().Be(HttpStatusCode.BadRequest);
+
+        // Friday 4 Dec, every 2 weeks on Monday and Friday, until 18 Dec (written in another order: stored one way).
+        const string rule = "WEEKLY;UNTIL=2026-12-18;BYDAY=FR,MO;INTERVAL=2";
+        var task = await Data(await joao.PostAsJsonAsync("/api/v1/tasks", new { title, dueDate = "2026-12-04", recurrence = rule }));
+        task.GetProperty("recurrence").GetString().Should().Be("WEEKLY;INTERVAL=2;BYDAY=MO,FR;UNTIL=2026-12-18");
+        var stored = task.GetProperty("recurrence").GetString();
+
+        async Task<JsonElement?> CompleteAsync(Guid id, string due)
+        {
+            await Data(await joao.PutAsJsonAsync($"/api/v1/tasks/{id}", new { title, dueDate = due, recurrence = stored, completed = true }));
+            var open = (await Data(await joao.GetAsync("/api/v1/tasks?view=my"))).EnumerateArray().Where(t => t.GetProperty("title").GetString() == title).ToList();
+            return open.Count == 0 ? null : open.Single();
+        }
+
+        var second = await CompleteAsync(task.GetProperty("id").GetGuid(), "2026-12-04");
+        second!.Value.GetProperty("dueDate").GetString().Should().Be("2026-12-14", "the Monday two weeks on");
+        var third = await CompleteAsync(second.Value.GetProperty("id").GetGuid(), "2026-12-14");
+        third!.Value.GetProperty("dueDate").GetString().Should().Be("2026-12-18");
+        (await CompleteAsync(third.Value.GetProperty("id").GetGuid(), "2026-12-18")).Should().BeNull("the series ended on 18 Dec");
+    }
 }
 

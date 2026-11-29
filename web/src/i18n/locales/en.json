@@ -1969,7 +1969,19 @@
       "WEEKDAYS": "Weekdays",
       "WEEKLY": "Weekly",
       "MONTHLY": "Monthly",
-      "YEARLY": "Yearly"
+      "YEARLY": "Yearly",
+      "custom": "Custom…",
+      "customTitle": "Repeat",
+      "every": "{unit, select, DAILY {{count, plural, one {Every day} other {Every # days}}} WEEKLY {{count, plural, one {Every week} other {Every # weeks}}} MONTHLY {{count, plural, one {Every month} other {Every # months}}} other {{count, plural, one {Every year} other {Every # years}}}}",
+      "on": "on {days}",
+      "until": "until {date}",
+      "everyLabel": "Every",
+      "interval": "Repeat every",
+      "unit": "Unit",
+      "units": "{unit, select, DAILY {day(s)} WEEKLY {week(s)} MONTHLY {month(s)} other {year(s)}}",
+      "days": "On these days",
+      "endBy": "End by",
+      "noEnd": "No end date"
     },
     "repeatNeedsDue": "Choose a due date for a repeating task.",
     "steps": {

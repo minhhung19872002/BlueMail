@@ -65,7 +65,32 @@ public class TaskRecurrenceTests
     [InlineData("2026-12-04", "WEEKLY", "2026-12-11")]
     [InlineData("2026-01-31", "MONTHLY", "2026-02-28")]
     [InlineData("2028-02-29", "YEARLY", "2029-02-28")]
+    [InlineData("2026-12-04", "DAILY;INTERVAL=3", "2026-12-07")]
+    [InlineData("2026-12-02", "WEEKLY;INTERVAL=2;BYDAY=MO,WE,FR", "2026-12-04")]
+    [InlineData("2026-12-04", "WEEKLY;INTERVAL=2;BYDAY=MO,WE,FR", "2026-12-14")]
+    [InlineData("2026-12-06", "WEEKLY;BYDAY=MO,SU", "2026-12-07")]
+    [InlineData("2026-12-04", "MONTHLY;INTERVAL=3", "2027-03-04")]
+    [InlineData("2026-12-04", "YEARLY;INTERVAL=2;UNTIL=2030-01-01", "2028-12-04")]
     public void Next_due_date_follows_the_rule(string due, string rule, string expected) =>
         BlueMail.Application.Features.Calendar.TaskRecurrence.Next(DateOnly.Parse(due, System.Globalization.CultureInfo.InvariantCulture), rule)
             .Should().Be(DateOnly.Parse(expected, System.Globalization.CultureInfo.InvariantCulture));
+
+    [Fact]
+    public void A_series_ends_after_its_end_date() =>
+        BlueMail.Application.Features.Calendar.TaskRecurrence.Next(new DateOnly(2026, 12, 28), "WEEKLY;UNTIL=2027-01-03").Should().BeNull();
+
+    [Theory]
+    [InlineData("WEEKLY;BYDAY=WE,MO", "WEEKLY;BYDAY=MO,WE")]
+    [InlineData("WEEKLY;BYDAY=MO,TU,WE,TH,FR", "WEEKDAYS")]
+    [InlineData("DAILY;INTERVAL=1", "DAILY")]
+    [InlineData("MONTHLY;UNTIL=2027-06-30;INTERVAL=2", "MONTHLY;INTERVAL=2;UNTIL=2027-06-30")]
+    [InlineData("DAILY;BYDAY=MO", null)]
+    [InlineData("WEEKLY;INTERVAL=0", null)]
+    [InlineData("WEEKLY;INTERVAL=100", null)]
+    [InlineData("WEEKLY;BYDAY=MO,MO", null)]
+    [InlineData("WEEKLY;INTERVAL=2;INTERVAL=3", null)]
+    [InlineData("HOURLY", null)]
+    [InlineData("WEEKLY;UNTIL=2027-13-01", null)]
+    public void Rules_have_one_stored_form_and_bad_ones_are_refused(string text, string? stored) =>
+        BlueMail.Application.Features.Calendar.TaskRecurrence.Parse(text)?.ToString().Should().Be(stored);
 }

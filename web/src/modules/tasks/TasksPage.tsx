@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { App, Button, Checkbox, DatePicker, Drawer, Empty, Form, Input, Modal, Segmented, Select, Space, Spin, Tag, Tooltip, Typography } from "antd";
+import { App, Button, Checkbox, DatePicker, Drawer, Empty, Form, Input, InputNumber, Modal, Segmented, Select, Space, Spin, Tag, Tooltip, Typography } from "antd";
 import { BellOutlined, CalendarOutlined, CloseOutlined, DeleteOutlined, MailOutlined, OrderedListOutlined, PlusOutlined, RetweetOutlined, StarFilled, StarOutlined, UserOutlined } from "@ant-design/icons";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
@@ -7,13 +7,14 @@ import { useNavigate } from "react-router-dom";
 import dayjs from "dayjs";
 import { ApiError } from "../../api/client";
 import { useUserFormat } from "../../session";
-import { dueState, inputOf, stepsLabel, taskKeys, tasksApi, taskRecurrences, type TaskItem, type TaskRecurrence, type TaskStep, type TaskView } from "./tasksApi";
+import { dueState, formatRepeat, inputOf, parseRepeat, stepsLabel, taskKeys, tasksApi, taskRecurrences, type RepeatRule, type RepeatUnit, type TaskItem, type TaskRecurrence, type TaskStep, type TaskView } from "./tasksApi";
 import { act, listConversations, mailKeys } from "../mail/mailApi";
 import { eventColors } from "../calendar/calendarView";
 
 /** To-dos like Outlook / Microsoft To Do: smart lists, quick add, important, due dates, tasks made from messages. */
 export function TasksPage() {
   const { t } = useTranslation();
+  const repeatLabel = useRepeatLabel();
   const fmt = useUserFormat();
   const { message } = App.useApp();
   const qc = useQueryClient();
@@ -80,7 +81,7 @@ export function TasksPage() {
                         {due === "today" ? t("tasks.today") : dueLabel(task.dueDate)}
                       </Tag>
                     )}
-                    {task.recurrence && <Tag icon={<RetweetOutlined />}>{t(`tasks.repeat.${task.recurrence}`)}</Tag>}
+                    {task.recurrence && <Tag icon={<RetweetOutlined />}>{repeatLabel(task.recurrence)}</Tag>}
                     {stepsLabel(task.steps) && <Tag icon={<OrderedListOutlined />} aria-label={t("tasks.steps.progress", { done: task.steps.filter((x) => x.done).length, total: task.steps.length })}>{stepsLabel(task.steps)}</Tag>}
                     {task.reminderAt && !task.completedAt && <Tag icon={<BellOutlined />}>{dayjs(task.reminderAt).format("YYYY-MM-DD HH:mm")}</Tag>}
                     {task.notes && <span className="bm-muted">{t("tasks.hasNotes")}</span>}
@@ -141,7 +142,7 @@ function TaskDrawer({ task, onClose, onSaved, onOpenMail }: { task: TaskItem; on
           // A repeating task needs a due date (the server says so too).
           validator: (_, v) => (v && !getFieldValue("due") ? Promise.reject(new Error(t("tasks.repeatNeedsDue"))) : Promise.resolve()),
         })]}>
-          <Select allowClear placeholder={t("tasks.repeat.none")} options={taskRecurrences.map((r) => ({ value: r, label: t(`tasks.repeat.${r}`) }))} />
+          <RepeatSelect />
         </Form.Item>
         <Form.Item name="remind" label={t("tasks.fields.remind")}><DatePicker showTime={{ format: "HH:mm", minuteStep: 5 }} format="YYYY-MM-DD HH:mm" /></Form.Item>
         <Form.Item name="category" label={t("tasks.fields.category")}>
@@ -244,6 +245,73 @@ function TaskStepsEditor({ task }: { task: TaskItem }) {
           onChange={(e) => setText(e.target.value)} onPressEnter={add} onBlur={add} />
       )}
     </section>
+  );
+}
+
+/** "Every 2 weeks on Mon, Fri until 2026-12-18", or the simple choice's name. */
+function useRepeatLabel() {
+  const { t, i18n } = useTranslation();
+  return (text: string) => {
+    if ((taskRecurrences as readonly string[]).includes(text)) return t(`tasks.repeat.${text}`);
+    const r = parseRepeat(text);
+    if (!r) return text;
+    const day = (d: number) => new Intl.DateTimeFormat(i18n.language, { weekday: "short", timeZone: "UTC" }).format(new Date(Date.UTC(2026, 0, 4 + d)));
+    return [
+      t("tasks.repeat.every", { count: r.interval, unit: r.unit }),
+      ...(r.days.length > 0 ? [t("tasks.repeat.on", { days: r.days.map(day).join(", ") })] : []),
+      ...(r.until ? [t("tasks.repeat.until", { date: r.until })] : []),
+    ].join(" ");
+  };
+}
+
+/** Repeat field: the To Do choices plus Outlook's "Custom…" (every N days/weeks/months/years, week days, end by). */
+function RepeatSelect({ value, onChange }: { value?: TaskRecurrence | null; onChange?: (v: TaskRecurrence | null) => void }) {
+  const { t } = useTranslation();
+  const label = useRepeatLabel();
+  const [editing, setEditing] = useState<RepeatRule | null>(null);
+  const custom = value && !(taskRecurrences as readonly string[]).includes(value) ? value : null;
+  return (
+    <>
+      <Select allowClear placeholder={t("tasks.repeat.none")} value={value ?? null} aria-label={t("tasks.fields.repeat")}
+        onChange={(v?: string) => {
+          if (v === "CUSTOM") setEditing(parseRepeat(value) ?? { unit: "WEEKLY", interval: 1, days: [], until: null });
+          else onChange?.(v ?? null);
+        }}
+        options={[
+          ...taskRecurrences.map((r) => ({ value: r, label: t(`tasks.repeat.${r}`) })),
+          ...(custom ? [{ value: custom, label: label(custom) }] : []),
+          { value: "CUSTOM", label: t("tasks.repeat.custom") },
+        ]} />
+      {editing && <RepeatEditor initial={editing} onCancel={() => setEditing(null)} onOk={(r) => { onChange?.(formatRepeat(r)); setEditing(null); }} />}
+    </>
+  );
+}
+
+function RepeatEditor({ initial, onOk, onCancel }: { initial: RepeatRule; onOk: (r: RepeatRule) => void; onCancel: () => void }) {
+  const { t, i18n } = useTranslation();
+  const [rule, setRule] = useState(initial);
+  const day = (d: number) => new Intl.DateTimeFormat(i18n.language, { weekday: "short", timeZone: "UTC" }).format(new Date(Date.UTC(2026, 0, 4 + d)));
+  return (
+    <Modal open title={t("tasks.repeat.customTitle")} onCancel={onCancel} onOk={() => onOk(rule)} okText={t("tasks.save")} destroyOnHidden>
+      <Space direction="vertical" className="bm-full">
+        <Space wrap>
+          <span>{t("tasks.repeat.everyLabel")}</span>
+          <InputNumber min={1} max={99} precision={0} value={rule.interval} aria-label={t("tasks.repeat.interval")}
+            onChange={(n) => setRule({ ...rule, interval: Math.min(99, Math.max(1, Number(n) || 1)) })} />
+          <Select value={rule.unit} aria-label={t("tasks.repeat.unit")} className="bm-repeat-unit" onChange={(unit: RepeatUnit) => setRule({ ...rule, unit })}
+            options={(["DAILY", "WEEKLY", "MONTHLY", "YEARLY"] as RepeatUnit[]).map((u) => ({ value: u, label: t("tasks.repeat.units", { unit: u }) }))} />
+        </Space>
+        {rule.unit === "WEEKLY" && (
+          <Checkbox.Group value={rule.days} aria-label={t("tasks.repeat.days")} onChange={(v) => setRule({ ...rule, days: v as number[] })}
+            options={[1, 2, 3, 4, 5, 6, 0].map((d) => ({ value: d, label: day(d) }))} />
+        )}
+        <Space wrap>
+          <span>{t("tasks.repeat.endBy")}</span>
+          <DatePicker format="YYYY-MM-DD" allowClear value={rule.until ? dayjs(rule.until) : null} aria-label={t("tasks.repeat.endBy")}
+            placeholder={t("tasks.repeat.noEnd")} onChange={(d) => setRule({ ...rule, until: d ? d.format("YYYY-MM-DD") : null })} />
+        </Space>
+      </Space>
+    </Modal>
   );
 }
 

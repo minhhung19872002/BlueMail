@@ -470,3 +470,6 @@ kbd { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; bor
 .bm-cal-zone { font-size: 11px; color: var(--bm-textMuted); text-align: center; align-self: end; padding-block-end: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bm-cal-hours-second { color: var(--bm-textMuted); border-inline-end: 1px dashed var(--bm-border); }
 .bm-cal-options { display: flex; flex-direction: column; gap: 8px; margin-block: 16px; }
+
+/* Task "Repeat > Custom": unit picker next to the interval. */
+.bm-repeat-unit { min-width: 120px; }

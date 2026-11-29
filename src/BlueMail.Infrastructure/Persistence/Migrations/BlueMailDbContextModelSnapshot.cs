@@ -551,8 +551,8 @@ namespace BlueMail.Infrastructure.Persistence.Migrations
                         .HasColumnName("previous_task_id");
 
                     b.Property<string>("Recurrence")
-                        .HasMaxLength(16)
-                        .HasColumnType("character varying(16)")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
                         .HasColumnName("recurrence");
 
                     b.Property<DateTimeOffset?>("ReminderAt")

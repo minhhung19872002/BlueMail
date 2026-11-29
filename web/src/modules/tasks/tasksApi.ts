@@ -39,7 +39,57 @@ export const stepsLabel = (steps: TaskStep[] | undefined): string | null =>
   steps && steps.length > 0 ? `${steps.filter((s) => s.done).length}/${steps.length}` : null;
 
 export const taskRecurrences = ["DAILY", "WEEKDAYS", "WEEKLY", "MONTHLY", "YEARLY"] as const;
-export type TaskRecurrence = (typeof taskRecurrences)[number];
+/** One of the simple choices, or a custom rule such as "WEEKLY;INTERVAL=2;BYDAY=MO,WE;UNTIL=2027-01-31" (server TaskRecurrence). */
+export type TaskRecurrence = string;
+
+export type RepeatUnit = "DAILY" | "WEEKLY" | "MONTHLY" | "YEARLY";
+
+/** Outlook "Task Recurrence": every `interval` units, on `days` (0 = Sunday; weeks only), until a date (inclusive). */
+export interface RepeatRule {
+  unit: RepeatUnit;
+  interval: number;
+  days: number[];
+  until: string | null;
+}
+
+const dayCodes = ["SU", "MO", "TU", "WE", "TH", "FR", "SA"];
+const mondayFirst = (d: number) => (d + 6) % 7;
+
+/** The rule, or null when the server would refuse it. */
+export function parseRepeat(text: string | null | undefined): RepeatRule | null {
+  if (!text || text.length > 64) return null;
+  if (text === "WEEKDAYS") return { unit: "WEEKLY", interval: 1, days: [1, 2, 3, 4, 5], until: null };
+  const [unit = "", ...parts] = text.split(";");
+  if (!["DAILY", "WEEKLY", "MONTHLY", "YEARLY"].includes(unit)) return null;
+  const rule: RepeatRule = { unit: unit as RepeatUnit, interval: 1, days: [], until: null };
+  const seen = new Set<string>();
+  for (const part of parts) {
+    const [key, value] = [part.slice(0, part.indexOf("=")), part.slice(part.indexOf("=") + 1)];
+    if (!key || seen.has(key)) return null;
+    seen.add(key);
+    if (key === "INTERVAL" && /^\d{1,2}$/.test(value) && Number(value) >= 1) rule.interval = Number(value);
+    else if (key === "BYDAY" && unit === "WEEKLY") {
+      const days = value.split(",").map((c) => dayCodes.indexOf(c));
+      if (days.some((d) => d < 0) || new Set(days).size !== days.length) return null;
+      rule.days = days.sort((a, b) => mondayFirst(a) - mondayFirst(b));
+    } else if (key === "UNTIL" && /^\d{4}-\d{2}-\d{2}$/.test(value)) rule.until = value;
+    else return null;
+  }
+  return rule;
+}
+
+/** The one stored form of a rule (same as the server's). */
+export function formatRepeat(r: RepeatRule): string {
+  const days = [...new Set(r.days)].sort((a, b) => mondayFirst(a) - mondayFirst(b));
+  const weekdays = r.unit === "WEEKLY" && days.length === 5 && !days.includes(0) && !days.includes(6);
+  if (r.interval === 1 && !r.until && (days.length === 0 || weekdays)) return weekdays ? "WEEKDAYS" : r.unit;
+  return [
+    r.unit,
+    ...(r.interval !== 1 ? [`INTERVAL=${r.interval}`] : []),
+    ...(r.unit === "WEEKLY" && days.length > 0 ? [`BYDAY=${days.map((d) => dayCodes[d]).join(",")}`] : []),
+    ...(r.until ? [`UNTIL=${r.until}`] : []),
+  ].join(";");
+}
 
 export interface TaskInput {
   title: string | null;

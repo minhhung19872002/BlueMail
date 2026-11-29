@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { customFollowUp, dueState, dueTaskReminders, followUpDue, inputOf, taskReminderKey, type TaskItem, type TaskStep } from "./tasksApi";
+import { formatRepeat, parseRepeat } from "./tasksApi";
 
 describe("tasks", () => {
   it("classifies due dates by calendar day", () => {
@@ -58,5 +59,22 @@ describe("task steps", () => {
     const { stepsLabel } = await import("./tasksApi");
     expect(stepsLabel([])).toBeNull();
     expect(stepsLabel([{ id: "a", title: "A", done: true }, { id: "b", title: "B", done: false }])).toBe("1/2");
+  });
+});
+
+describe("task repeat rules", () => {
+  it("keep one stored form, like the server", () => {
+    expect(formatRepeat(parseRepeat("WEEKLY;UNTIL=2026-12-18;BYDAY=FR,MO;INTERVAL=2")!)).toBe("WEEKLY;INTERVAL=2;BYDAY=MO,FR;UNTIL=2026-12-18");
+    expect(formatRepeat({ unit: "WEEKLY", interval: 1, days: [5, 4, 3, 2, 1], until: null })).toBe("WEEKDAYS");
+    expect(formatRepeat({ unit: "DAILY", interval: 1, days: [], until: null })).toBe("DAILY");
+    expect(formatRepeat({ unit: "MONTHLY", interval: 3, days: [1], until: null })).toBe("MONTHLY;INTERVAL=3");
+    expect(parseRepeat("WEEKDAYS")).toEqual({ unit: "WEEKLY", interval: 1, days: [1, 2, 3, 4, 5], until: null });
+    expect(parseRepeat("WEEKLY;BYDAY=SU,MO")!.days).toEqual([1, 0]);
+  });
+
+  it("refuse what the server refuses", () => {
+    for (const bad of ["HOURLY", "DAILY;BYDAY=MO", "WEEKLY;INTERVAL=0", "WEEKLY;INTERVAL=100", "WEEKLY;BYDAY=MO,MO", "WEEKLY;INTERVAL=2;INTERVAL=3", ""]) {
+      expect(parseRepeat(bad)).toBeNull();
+    }
   });
 });

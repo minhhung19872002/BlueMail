@@ -1969,7 +1969,19 @@
       "WEEKDAYS": "Ngày làm việc",
       "WEEKLY": "Hằng tuần",
       "MONTHLY": "Hằng tháng",
-      "YEARLY": "Hằng năm"
+      "YEARLY": "Hằng năm",
+      "custom": "Tùy chỉnh…",
+      "customTitle": "Lặp lại",
+      "every": "{unit, select, DAILY {{count, plural, one {Mỗi ngày} other {Mỗi # ngày}}} WEEKLY {{count, plural, one {Mỗi tuần} other {Mỗi # tuần}}} MONTHLY {{count, plural, one {Mỗi tháng} other {Mỗi # tháng}}} other {{count, plural, one {Mỗi năm} other {Mỗi # năm}}}}",
+      "on": "vào {days}",
+      "until": "đến {date}",
+      "everyLabel": "Mỗi",
+      "interval": "Lặp lại mỗi",
+      "unit": "Đơn vị",
+      "units": "{unit, select, DAILY {ngày} WEEKLY {tuần} MONTHLY {tháng} other {năm}}",
+      "days": "Vào các ngày",
+      "endBy": "Kết thúc vào",
+      "noEnd": "Không có ngày kết thúc"
     },
     "repeatNeedsDue": "Hãy chọn ngày hạn cho việc lặp lại.",
     "steps": {

@@ -111,7 +111,7 @@ Ký hiệu: ✅ có · ⚠️ có một phần · ❌ chưa có · — không á
 | Việc tạo từ thư, mở lại thư | ✅ | |
 | Categorize task | ✅ | Nhóm màu (cùng bảng màu với Lịch) |
 | Giao việc (Assign task) | ✅ | Trong cùng tổ chức: người nhận có bản riêng trong Việc cần làm; việc của người giao tự xong khi người nhận làm xong (không gửi VTODO ra ngoài) |
-| Lặp lại (Recurrence) | ⚠️ | Như Outlook mới / To Do: Hằng ngày, Ngày làm việc, Hằng tuần, Hằng tháng, Hằng năm theo ngày hạn; xong việc thì việc kế tiếp hiện ra (giữ quan trọng, nhóm màu, ghi chú, giờ nhắc dời theo); chưa có "mỗi N tuần vào thứ…" và ngày kết thúc như hộp thoại Outlook cổ điển |
+| Lặp lại (Recurrence) | ✅ | Như Outlook mới / To Do: Hằng ngày, Ngày làm việc, Hằng tuần, Hằng tháng, Hằng năm theo ngày hạn; "Tùy chỉnh…" như hộp thoại Task Recurrence: mỗi N (1–99) ngày/tuần/tháng/năm, chọn các thứ trong tuần, "Kết thúc vào" (lưu dạng tập con RRULE, ví dụ `WEEKLY;INTERVAL=2;BYDAY=MO,FR;UNTIL=2026-12-18`). Xong việc thì việc kế tiếp hiện ra (giữ quan trọng, nhóm màu, ghi chú, bước, giờ nhắc dời theo); không tạo sau ngày kết thúc. Chưa có "End after N occurrences", "Regenerate new task" và kiểu "thứ Hai thứ hai của tháng" |
 | Các bước (To Do "Add step") | ✅ | Danh sách bước trong việc: thêm, đánh dấu xong, đổi tên, xoá (tối đa 50), lưu ngay; danh sách việc hiện "1/2"; việc lặp lại mang các bước sang lần sau và bỏ dấu xong |
 | Nhắc cho việc | ✅ | "Nhắc tôi lúc": thông báo trong trang và trên desktop (nếu cho phép) khi web đang mở |
 

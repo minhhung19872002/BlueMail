@@ -70,3 +70,39 @@ test("steps inside a task, as Microsoft To Do", async ({ page }) => {
   await page.getByRole("dialog").getByRole("button", { name: /OK|Đồng ý/ }).last().click();
   await expect(page.locator("li", { hasText: title })).toHaveCount(0);
 });
+
+test("a custom repeat: every 2 weeks on Monday and Friday, ending on a date", async ({ page }) => {
+  const title = `Trực ca ${tag()}`;
+  await signIn(page, "hoa@bluemail.test", "/tasks");
+  const box = page.getByRole("textbox", { name: "Thêm việc" });
+  await box.fill(title);
+  await box.press("Enter");
+  await page.getByText(title).click();
+
+  const drawer = page.getByRole("dialog", { name: "Việc" });
+  await drawer.getByRole("textbox", { name: "Hạn" }).fill("2026-12-04");
+  await drawer.getByRole("textbox", { name: "Hạn" }).press("Enter");
+  await drawer.getByRole("combobox", { name: "Lặp lại" }).click();
+  await page.locator(".ant-select-dropdown:visible .ant-select-item-option", { hasText: "Tùy chỉnh…" }).click();
+
+  const editor = page.getByRole("dialog", { name: "Lặp lại" });
+  await editor.getByRole("spinbutton", { name: "Lặp lại mỗi" }).fill("2");
+  await editor.getByRole("checkbox", { name: "Thứ 2" }).check();
+  await editor.getByRole("checkbox", { name: "Thứ 6" }).check();
+  await editor.getByRole("textbox", { name: "Kết thúc vào" }).fill("2026-12-18");
+  await editor.getByRole("textbox", { name: "Kết thúc vào" }).press("Enter");
+  await page.screenshot({ path: `out/task-repeat-custom-${page.viewportSize()?.width}.png` });
+  // While choosing, the field still shows the old value (not "Custom…").
+  await expect(drawer.getByText("Tùy chỉnh…")).toHaveCount(0);
+  await editor.getByRole("button", { name: "Lưu" }).click();
+  await expect(editor).toHaveCount(0);
+  await expect(drawer.getByText(/^Mỗi 2 tuần vào/)).toBeVisible();
+  await page.screenshot({ path: `out/task-repeat-chosen-${page.viewportSize()?.width}.png` });
+
+  const saved = page.waitForResponse((r) => r.url().includes("/api/v1/tasks/") && r.request().method() === "PUT");
+  await drawer.getByRole("button", { name: "Lưu" }).click();
+  const body = await (await saved).json();
+  expect(body.data.recurrence).toBe("WEEKLY;INTERVAL=2;BYDAY=MO,FR;UNTIL=2026-12-18");
+  await expect(page.locator("li", { hasText: title }).getByText(/^Mỗi 2 tuần vào .+ đến 2026-12-18$/)).toBeVisible();
+  await expectNoHorizontalScroll(page);
+});

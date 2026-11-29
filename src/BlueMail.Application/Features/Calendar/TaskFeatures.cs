@@ -43,18 +43,144 @@ public sealed record TaskDto(Guid Id, string Title, string? Notes, DateOnly? Due
 /// <summary>Outlook / To Do "Repeat": when a repeating task is completed, the next one appears with the next due date.</summary>
 public static class TaskRecurrence
 {
+    /// <summary>The simple choices (To Do menu); custom rules use <see cref="Parse"/>'s RRULE subset.</summary>
     public static readonly string[] All = ["DAILY", "WEEKDAYS", "WEEKLY", "MONTHLY", "YEARLY"];
 
-    /// <summary>The next due date after <paramref name="due"/> (from the due date, not the completion day, as To Do).</summary>
-    public static DateOnly Next(DateOnly due, string rule) => rule switch
+    private static readonly string[] Units = ["DAILY", "WEEKLY", "MONTHLY", "YEARLY"];
+    private static readonly string[] DayCodes = ["SU", "MO", "TU", "WE", "TH", "FR", "SA"];
+
+    /// <summary>
+    /// A parsed rule: every <see cref="Interval"/> days/weeks/months/years, in a week on <see cref="Days"/> (empty = the due
+    /// date's weekday), no occurrence after <see cref="Until"/>. Outlook's "Task Recurrence" dialog (recur every N weeks on…, end by).
+    /// </summary>
+    public sealed record Rule(string Unit, int Interval, IReadOnlyList<DayOfWeek> Days, DateOnly? Until)
     {
-        "DAILY" => due.AddDays(1),
-        "WEEKDAYS" => due.DayOfWeek switch { DayOfWeek.Friday => due.AddDays(3), DayOfWeek.Saturday => due.AddDays(2), _ => due.AddDays(1) },
-        "WEEKLY" => due.AddDays(7),
-        "MONTHLY" => due.AddMonths(1),
-        "YEARLY" => due.AddYears(1),
-        _ => throw new ArgumentOutOfRangeException(nameof(rule)),
-    };
+        /// <summary>The stored form: a simple choice when it is one, otherwise "WEEKLY;INTERVAL=2;BYDAY=MO,WE;UNTIL=2027-01-31".</summary>
+        public override string ToString()
+        {
+            var weekdays = Unit == "WEEKLY" && Days.Count == 5 && !Days.Contains(DayOfWeek.Saturday) && !Days.Contains(DayOfWeek.Sunday);
+            if (Interval == 1 && Until is null && (Days.Count == 0 || weekdays))
+            {
+                return weekdays ? "WEEKDAYS" : Unit;
+            }
+
+            var parts = new List<string> { Unit };
+            if (Interval != 1)
+            {
+                parts.Add("INTERVAL=" + Interval.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            }
+
+            if (Days.Count > 0)
+            {
+                parts.Add("BYDAY=" + string.Join(',', Days.Select(d => DayCodes[(int)d])));
+            }
+
+            if (Until is { } u)
+            {
+                parts.Add("UNTIL=" + u.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture));
+            }
+
+            return string.Join(';', parts);
+        }
+    }
+
+    /// <summary>The rule, or null when it is not one we accept (interval 1-99, BYDAY only for WEEKLY, at most 64 characters).</summary>
+    public static Rule? Parse(string? text)
+    {
+        if (string.IsNullOrEmpty(text) || text.Length > 64)
+        {
+            return null;
+        }
+
+        if (text == "WEEKDAYS")
+        {
+            return new Rule("WEEKLY", 1, [DayOfWeek.Monday, DayOfWeek.Tuesday, DayOfWeek.Wednesday, DayOfWeek.Thursday, DayOfWeek.Friday], null);
+        }
+
+        var parts = text.Split(';');
+        if (!Units.Contains(parts[0]))
+        {
+            return null;
+        }
+
+        var interval = 1;
+        var days = new List<DayOfWeek>();
+        DateOnly? until = null;
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var part in parts.Skip(1))
+        {
+            var eq = part.IndexOf('=', StringComparison.Ordinal);
+            if (eq <= 0 || !seen.Add(part[..eq]))
+            {
+                return null;
+            }
+
+            var value = part[(eq + 1)..];
+            switch (part[..eq])
+            {
+                case "INTERVAL" when int.TryParse(value, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var n) && n is >= 1 and <= 99:
+                    interval = n;
+                    break;
+                case "BYDAY" when parts[0] == "WEEKLY":
+                    foreach (var code in value.Split(','))
+                    {
+                        var d = Array.IndexOf(DayCodes, code);
+                        if (d < 0 || days.Contains((DayOfWeek)d))
+                        {
+                            return null;
+                        }
+
+                        days.Add((DayOfWeek)d);
+                    }
+
+                    break;
+                case "UNTIL" when DateOnly.TryParseExact(value, "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var u)
+                                  && u.Year is >= 2000 and <= 2200:
+                    until = u;
+                    break;
+                default:
+                    return null;
+            }
+        }
+
+        // Monday-first order, as the week is counted (ISO 8601).
+        return new Rule(parts[0], interval, days.OrderBy(Offset).ToList(), until);
+    }
+
+    /// <summary>
+    /// The next due date after <paramref name="due"/> (from the due date, not the completion day, as To Do), or null when the
+    /// series has ended.
+    /// </summary>
+    public static DateOnly? Next(DateOnly due, string text)
+    {
+        var r = Parse(text) ?? throw new ArgumentOutOfRangeException(nameof(text));
+        var next = r.Unit switch
+        {
+            "DAILY" => due.AddDays(r.Interval),
+            "WEEKLY" when r.Days.Count > 0 => NextWeekday(due, r),
+            "WEEKLY" => due.AddDays(7 * r.Interval),
+            "MONTHLY" => due.AddMonths(r.Interval),
+            _ => due.AddYears(r.Interval),
+        };
+        return r.Until is { } until && next > until ? null : next;
+    }
+
+    private static int Offset(DayOfWeek d) => ((int)d + 6) % 7;
+
+    // A later chosen day in the same week (Monday to Sunday), else the first chosen day N weeks on.
+    private static DateOnly NextWeekday(DateOnly due, Rule r)
+    {
+        var monday = due.AddDays(-Offset(due.DayOfWeek));
+        foreach (var d in r.Days)
+        {
+            if (Offset(d) > Offset(due.DayOfWeek))
+            {
+                return monday.AddDays(Offset(d));
+            }
+        }
+
+        return monday.AddDays(7 * r.Interval + Offset(r.Days[0]));
+    }
 }
 
 public static class TaskViews
@@ -121,7 +247,7 @@ public sealed class SaveTaskValidator : AbstractValidator<SaveTaskCommand>
         RuleFor(x => x.DueDate).Must(d => d is null || (d.Value.Year >= 2000 && d.Value.Year <= 2200)).WithErrorCode("invalid_date");
         RuleFor(x => x.Category).Must(c => c is null || CalendarLimits.Colors.Contains(c)).WithErrorCode("invalid_color");
         RuleFor(x => x.ReminderAt).Must(r => r is null || (r.Value.Year >= 2000 && r.Value.Year <= 2200)).WithErrorCode("invalid_date");
-        RuleFor(x => x.Recurrence).Must(r => r is null || TaskRecurrence.All.Contains(r)).WithErrorCode("invalid_option");
+        RuleFor(x => x.Recurrence).Must(r => r is null || TaskRecurrence.Parse(r) is not null).WithErrorCode("invalid_option");
         RuleFor(x => x.DueDate).NotNull().When(x => x.Recurrence is not null).WithErrorCode("task_repeat_needs_due");
         RuleFor(x => x.Steps).Must(s => s is null || s.Count <= TaskSteps.Max).WithErrorCode(ValidationCodes.TooMany);
     }
@@ -169,7 +295,7 @@ public sealed class SaveTaskHandler(BlueMailDbContext db, ICurrentUser me, Mailb
         t.Important = c.Important;
         t.Category = c.Category;
         t.ReminderAt = c.ReminderAt?.ToUniversalTime();
-        t.Recurrence = c.Recurrence;
+        t.Recurrence = TaskRecurrence.Parse(c.Recurrence)?.ToString(); // one stored form per rule
         if (c.Steps is not null)
         {
             t.Steps = System.Text.Json.JsonSerializer.Serialize(TaskSteps.Normalize(c.Steps), TaskSteps.Json); // null = leave the steps as they are
@@ -178,10 +304,9 @@ public sealed class SaveTaskHandler(BlueMailDbContext db, ICurrentUser me, Mailb
         var completing = c.Completed && t.CompletedAt is null;
         t.CompletedAt = c.Completed ? t.CompletedAt ?? DateTimeOffset.UtcNow : null;
         TaskItem? next = null;
-        if (completing && t.Recurrence is { } rule && t.DueDate is { } due)
+        if (completing && t.Recurrence is { } rule && t.DueDate is { } due && TaskRecurrence.Next(due, rule) is { } nextDue)
         {
-            // The next occurrence carries everything over, shifted to the next due date (reminder too).
-            var nextDue = TaskRecurrence.Next(due, rule);
+            // The next occurrence carries everything over, shifted to the next due date (reminder too); none after "end by".
             next = new TaskItem
             {
                 Id = Guid.NewGuid(), TenantId = t.TenantId, UserId = t.UserId, Title = t.Title, Notes = t.Notes, DueDate = nextDue, Important = t.Important,
