@@ -94,7 +94,8 @@ public sealed class MailboxRules(BlueMailDbContext db, PgMailStore store, System
         }
 
         // Outlook "Safe Senders" (and "also trust email from my Contacts"): not Spam unless the verdict is final.
-        if (m.IsSpam && !m.SpamIsFinal && userId is { } safeUser && from is not null && await IsSafeAsync(tenant, safeUser, from, Dmarc(m.AuthResults), ct))
+        if (m.IsSpam && !m.SpamIsFinal && userId is { } safeUser
+            && ((from is not null && await IsSafeAsync(tenant, safeUser, from, Dmarc(m.AuthResults), ct)) || await IsToSafeRecipientAsync(tenant, safeUser, m, ct)))
         {
             m = m with { IsSpam = false };
         }
@@ -273,6 +274,26 @@ public sealed class MailboxRules(BlueMailDbContext db, PgMailStore store, System
         var candidates = new[] { from, domain, "@" + domain };
         return await db.BlockedSenders.IgnoreQueryFilters().AnyAsync(b => b.TenantId == tenant && b.UserId == userId && b.DeletedAt == null
                                                                          && candidates.Contains(b.AddressOrDomain), ct);
+    }
+
+    /// <summary>Outlook "Safe Recipients": the message is addressed (To/Cc) to an address or domain on the user's list.</summary>
+    public async Task<bool> IsToSafeRecipientAsync(Guid tenant, Guid userId, IncomingMessage m, CancellationToken ct)
+    {
+        if (Dmarc(m.AuthResults) == "fail" || (m.Facts.To.Count == 0 && m.Facts.Cc.Count == 0))
+        {
+            return false;
+        }
+
+        var settings = Me.MailSettings.Parse(await db.UserSettings.IgnoreQueryFilters().AsNoTracking()
+            .Where(s => s.TenantId == tenant && s.UserId == userId).Select(s => s.Settings).FirstOrDefaultAsync(ct));
+        if (settings.SafeRecipients.Count == 0)
+        {
+            return false;
+        }
+
+        var safe = settings.SafeRecipients.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return m.Facts.To.Concat(m.Facts.Cc).Select(a => a.Address.ToLowerInvariant())
+            .Any(a => safe.Contains(a) || (a.LastIndexOf('@') is var at and >= 0 && safe.Contains(a[(at + 1)..])));
     }
 
     /// <summary>Whether the sender's domain ends in a top-level domain the user blocked.</summary>

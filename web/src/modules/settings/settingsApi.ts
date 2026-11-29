@@ -38,6 +38,8 @@ export interface MailSettings {
   trustPeopleIEmail: boolean;
   /** Outlook Junk "International": top-level domains (without the dot) whose mail goes to Spam. */
   blockedTopLevelDomains: string[];
+  /** Outlook "Safe Recipients": mail addressed to these (mailing lists) is not moved to Spam. */
+  safeRecipients: string[];
   /** Outlook "Mark as read": when a conversation opened in the reading pane counts as read. */
   markAsRead: MarkAsRead;
   markAsReadSeconds: number;

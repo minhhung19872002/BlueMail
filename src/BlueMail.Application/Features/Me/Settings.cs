@@ -68,6 +68,14 @@ public sealed record MailSettings
 
     public const int MaxBlockedTopLevelDomains = 100;
 
+    /// <summary>
+    /// Outlook "Safe Recipients": mail addressed (To/Cc) to one of these addresses or domains - usually a mailing list the user
+    /// is on - is not moved to Spam, unless DMARC failed or the verdict is final.
+    /// </summary>
+    public IReadOnlyList<string> SafeRecipients { get; init; } = [];
+
+    public const int MaxSafeRecipients = 200;
+
     /// <summary>Lists pinned at the top of the folder pane (Outlook "Favorites"): web paths /mail/inbox, /mail/label/{id}.</summary>
     public IReadOnlyList<string> Favorites { get; init; } = ["/mail/inbox", "/mail/sent", "/mail/drafts"];
 
@@ -161,6 +169,8 @@ public sealed record MailSettings
             WorkDays = (s.WorkDays ?? d.WorkDays).Where(x => x is >= 0 and <= 6).Distinct().Order().ToList() is { Count: > 0 } days ? days : d.WorkDays,
             WorkStartHour = s.WorkStartHour is >= 0 and <= 23 && s.WorkEndHour > s.WorkStartHour && s.WorkEndHour <= 24 ? s.WorkStartHour : d.WorkStartHour,
             WorkEndHour = s.WorkStartHour is >= 0 and <= 23 && s.WorkEndHour > s.WorkStartHour && s.WorkEndHour <= 24 ? s.WorkEndHour : d.WorkEndHour,
+            SafeRecipients = (s.SafeRecipients ?? []).Where(x => x is { Length: > 0 and <= 320 } && Rules.BlockSenderHandler.IsValid(x))
+                .Select(Rules.BlockSenderHandler.Normalize).Distinct().Take(MaxSafeRecipients).ToList(),
             BlockedTopLevelDomains = (s.BlockedTopLevelDomains ?? []).Select(x => x.Trim().TrimStart('.').ToLowerInvariant())
                 .Where(x => x.Length is >= 2 and <= 63 && x.All(c => char.IsAsciiLetterOrDigit(c) || c == '-') && char.IsAsciiLetter(x[0]))
                 .Distinct().Take(MaxBlockedTopLevelDomains).ToList(),

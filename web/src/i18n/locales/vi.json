@@ -763,7 +763,9 @@
       "remove": "Bỏ {address} khỏi người gửi an toàn",
       "removeShort": "Bỏ",
       "trustContacts": "Tin cả thư từ người trong danh bạ của tôi",
-      "trustPeopleIEmail": "Tin cả thư từ những người tôi đã gửi thư"
+      "trustPeopleIEmail": "Tin cả thư từ những người tôi đã gửi thư",
+      "recipients": "Người nhận an toàn",
+      "recipientsHint": "Thư gửi tới các địa chỉ hoặc tên miền này (ví dụ nhóm thư bạn tham gia) không bị chuyển vào Thư rác."
     },
     "tld": {
       "title": "Tên miền cấp cao nhất bị chặn",

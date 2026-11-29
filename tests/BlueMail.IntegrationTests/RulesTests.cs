@@ -352,6 +352,20 @@ public partial class RulesTests(StackFixture stack)
         {
             (await api.PutAsJsonAsync("/api/v1/me/settings", new { blockedTopLevelDomains = Array.Empty<string>() })).EnsureSuccessStatusCode();
         }
+
+        // "Safe Recipients": mail to a mailing list on the list is let in; a forged one (DMARC fail) is not.
+        var list = $"dev@lists-{tag}.test";
+        string ToList(string id) => $"From: x@sender-{tag}.test\nTo: {list}\nCc: tuan@bluemail.test\nSubject: list {tag}\nMessage-ID: <{id}{tag}@t>\n\nx\n";
+        try
+        {
+            (await api.PutAsJsonAsync("/api/v1/me/settings", new { safeRecipients = new[] { list.ToUpperInvariant() } })).EnsureSuccessStatusCode();
+            (await Labels(await Receive("tuan@bluemail.test", ToList("r1"), spam: true))).Should().Contain(SystemLabels.Inbox);
+            (await Labels(await Receive("tuan@bluemail.test", ToList("r2"), spam: true, auth: "dmarc=fail header.from=x"))).Should().Contain(SystemLabels.Spam);
+        }
+        finally
+        {
+            (await api.PutAsJsonAsync("/api/v1/me/settings", new { safeRecipients = Array.Empty<string>() })).EnsureSuccessStatusCode();
+        }
     }
 
     [Fact]

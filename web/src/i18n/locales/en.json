@@ -763,7 +763,9 @@
       "remove": "Remove {address} from safe senders",
       "removeShort": "Remove",
       "trustContacts": "Also trust email from my contacts",
-      "trustPeopleIEmail": "Also trust email from people I email"
+      "trustPeopleIEmail": "Also trust email from people I email",
+      "recipients": "Safe recipients",
+      "recipientsHint": "Mail sent to these addresses or domains (for example a mailing list you are on) is not moved to Spam."
     },
     "tld": {
       "title": "Blocked top-level domains",

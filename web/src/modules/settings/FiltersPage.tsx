@@ -334,6 +334,13 @@ function SafeSenders() {
         <Space direction="vertical" className="bm-mt-8">
           <Checkbox checked={settings.trustContacts} onChange={(e) => void saveSettings({ trustContacts: e.target.checked })}>{t("filters.safe.trustContacts")}</Checkbox>
           <Checkbox checked={settings.trustPeopleIEmail} onChange={(e) => void saveSettings({ trustPeopleIEmail: e.target.checked })}>{t("filters.safe.trustPeopleIEmail")}</Checkbox>
+          {/* Outlook "Safe Recipients": mailing lists the user receives. */}
+          <Typography.Text strong>{t("filters.safe.recipients")}</Typography.Text>
+          <Typography.Text type="secondary">{t("filters.safe.recipientsHint")}</Typography.Text>
+          <Select mode="tags" className="bm-full" value={settings.safeRecipients} aria-label={t("filters.safe.recipients")} placeholder={t("filters.blockPlaceholder")}
+            tokenSeparators={[",", " ", ";"]} open={false} maxCount={200}
+            onChange={(v: string[]) => void saveSettings({ safeRecipients: v.map((x) => x.trim().toLowerCase()).filter(Boolean) })
+              .catch((e) => message.error(e instanceof ApiError ? e.title : t("errors.generic")))} />
         </Space>
       )}
     </>
