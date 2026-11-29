@@ -461,6 +461,34 @@ public partial class RulesTests(StackFixture stack)
         await api.PutAsJsonAsync("/api/v1/mail/vacation", new { enabled = false, subject = "", html = "" });
     }
 
+    [Fact]
+    public async Task Vacation_has_its_own_message_for_outside_senders_and_can_block_the_calendar()
+    {
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        var outsider = $"ngoai.{tag}@partner.test";
+        using var api = await Client("somchai@bluemail.test");
+        var start = DateTimeOffset.UtcNow.AddHours(-1);
+        var end = DateTimeOffset.UtcNow.AddDays(3);
+        (await api.PutAsJsonAsync("/api/v1/mail/vacation", new { enabled = true, subject = "Vắng mặt", html = "<p>Trong công ty</p>", blockCalendar = true }))
+            .StatusCode.Should().Be(HttpStatusCode.BadRequest, "blocking the calendar needs the dates");
+        (await api.PutAsJsonAsync("/api/v1/mail/vacation", new
+        {
+            enabled = true, startAt = start, endAt = end, subject = "Vắng mặt", html = $"<p>INSIDE-{tag}</p>", externalHtml = $"<p>OUTSIDE-{tag}</p>",
+            onlyContacts = false, onlyOrganization = false, blockCalendar = true,
+        })).EnsureSuccessStatusCode();
+
+        await Receive("somchai@bluemail.test", $"From: {outsider}\nTo: somchai@bluemail.test\nSubject: Hỏi {tag}\nMessage-ID: <o1{tag}@t>\n\nx\n", outsider);
+        var reply = await Blob((await Queued(outsider)).Single().Tenant, (await Queued(outsider)).Single().Sha);
+        reply.Should().Contain("OUTSIDE-" + tag).And.NotContain("INSIDE-" + tag);
+
+        // The calendar shows the time as Out of Office; turning the auto reply off takes it away.
+        string Range(DateTimeOffset f, DateTimeOffset t) => $"/api/v1/calendar/events?from={Uri.EscapeDataString(f.ToString("O"))}&to={Uri.EscapeDataString(t.ToString("O"))}";
+        var oof = (await Data(await api.GetAsync(Range(start, end)))).EnumerateArray().Where(e => e.GetProperty("showAs").GetString() == "OOF").ToList();
+        oof.Should().ContainSingle().Which.GetProperty("summary").GetString().Should().Be("Vắng mặt");
+        await api.PutAsJsonAsync("/api/v1/mail/vacation", new { enabled = false, subject = "", html = "" });
+        (await Data(await api.GetAsync(Range(start, end)))).EnumerateArray().Count(e => e.GetProperty("showAs").GetString() == "OOF").Should().Be(0);
+    }
+
     [GeneratedRegex("\\b\\d{6}\\b")]
     private static partial Regex CodeRegex();
 }

@@ -485,10 +485,14 @@ public sealed class MailboxRules(BlueMailDbContext db, PgMailStore store, System
 
         var sender = m.EnvelopeFrom!.ToLowerInvariant();
         var senderDomain = sender[(sender.LastIndexOf('@') + 1)..];
-        if (v.OnlyOrganization && !await db.Domains.IgnoreQueryFilters().AnyAsync(d => d.TenantId == tenant && d.Domain == senderDomain && d.DeletedAt == null, ct))
+        var inside = await db.Domains.IgnoreQueryFilters().AnyAsync(d => d.TenantId == tenant && d.Domain == senderDomain && d.DeletedAt == null, ct);
+        if (v.OnlyOrganization && !inside)
         {
             return;
         }
+
+        // Outlook "Outside my organization": its own message when one is set.
+        var html = !inside && v.ExternalHtml is { Length: > 0 } outside ? outside : v.Html;
 
         if (v.OnlyContacts && !await db.Contacts.IgnoreQueryFilters().AnyAsync(c => c.TenantId == tenant && c.UserId == userId && c.DeletedAt == null
                                                                                   && c.EmailKeys.Contains(sender), ct))
@@ -528,8 +532,8 @@ public sealed class MailboxRules(BlueMailDbContext db, PgMailStore store, System
             Date = DateTimeOffset.UtcNow,
             InReplyTo = m.Facts.RfcMessageId,
             References = refs,
-            HtmlBody = v.Html,
-            TextBody = HtmlToText.Convert(v.Html),
+            HtmlBody = html,
+            TextBody = HtmlToText.Convert(html),
             ExtraHeaders = [("Auto-Submitted", "auto-replied"), ("X-Auto-Response-Suppress", "All")],
         }.ToBytes();
         var signed = await mail.SignAsync(tenant, userEmail[(userEmail.LastIndexOf('@') + 1)..], reply, ct);

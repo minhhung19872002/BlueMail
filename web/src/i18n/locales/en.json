@@ -821,7 +821,10 @@
     "save": "Save",
     "saved": "Auto-reply saved.",
     "banner": "Your auto-reply is on.",
-    "turnOff": "Turn off"
+    "turnOff": "Turn off",
+    "outsideOwn": "Send a different reply to people outside my organisation",
+    "outsideMessage": "Reply for people outside my organisation",
+    "blockCalendar": "Block my calendar for this period (Out of Office)"
   },
   "forwarding": {
     "title": "Forwarding",

@@ -821,7 +821,10 @@
     "save": "Lưu",
     "saved": "Đã lưu trả lời tự động.",
     "banner": "Trả lời tự động đang bật.",
-    "turnOff": "Tắt"
+    "turnOff": "Tắt",
+    "outsideOwn": "Gửi thư trả lời khác cho người ngoài tổ chức",
+    "outsideMessage": "Thư trả lời cho người ngoài tổ chức",
+    "blockCalendar": "Chặn lịch của tôi trong thời gian này (Vắng mặt)"
   },
   "forwarding": {
     "title": "Chuyển tiếp",

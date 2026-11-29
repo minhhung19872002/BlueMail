@@ -5583,6 +5583,10 @@ namespace BlueMail.Infrastructure.Persistence.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("user_id");
 
+                    b.Property<bool>("BlockCalendar")
+                        .HasColumnType("boolean")
+                        .HasColumnName("block_calendar");
+
                     b.Property<bool>("Enabled")
                         .HasColumnType("boolean")
                         .HasColumnName("enabled");
@@ -5590,6 +5594,10 @@ namespace BlueMail.Infrastructure.Persistence.Migrations
                     b.Property<DateTimeOffset?>("EndAt")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("end_at");
+
+                    b.Property<string>("ExternalHtml")
+                        .HasColumnType("text")
+                        .HasColumnName("external_html");
 
                     b.Property<string>("Html")
                         .IsRequired()

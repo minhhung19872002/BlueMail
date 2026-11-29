@@ -96,6 +96,12 @@ public class Vacation : ITenantOwned
     /// <summary>Only senders of the user's own organisation.</summary>
     public bool OnlyOrganization { get; set; }
 
+    /// <summary>Outlook "Outside my organization": another message for senders outside it; null = the same message.</summary>
+    public string? ExternalHtml { get; set; }
+
+    /// <summary>Outlook "Block my calendar for this period": an Out of Office item covers the dates.</summary>
+    public bool BlockCalendar { get; set; }
+
     public DateTimeOffset UpdatedAt { get; set; }
 }
 

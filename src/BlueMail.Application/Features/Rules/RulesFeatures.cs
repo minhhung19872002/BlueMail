@@ -417,7 +417,8 @@ public sealed class RemoveSafeSenderHandler(BlueMailDbContext db, ICurrentUser m
 
 // ---------- vacation ----------
 
-public sealed record VacationDto(bool Enabled, DateTimeOffset? StartAt, DateTimeOffset? EndAt, string Subject, string Html, bool OnlyContacts, bool OnlyOrganization);
+public sealed record VacationDto(bool Enabled, DateTimeOffset? StartAt, DateTimeOffset? EndAt, string Subject, string Html, bool OnlyContacts, bool OnlyOrganization,
+    string? ExternalHtml = null, bool BlockCalendar = false);
 
 public sealed record GetVacationQuery : IRequest<VacationDto>;
 
@@ -427,11 +428,12 @@ public sealed class GetVacationHandler(BlueMailDbContext db, ICurrentUser me) : 
     {
         var v = await db.Vacations.AsNoTracking().FirstOrDefaultAsync(x => x.UserId == me.UserId, ct);
         return v is null ? new VacationDto(false, null, null, "", "", false, false)
-            : new VacationDto(v.Enabled, v.StartAt, v.EndAt, v.Subject, v.Html, v.OnlyContacts, v.OnlyOrganization);
+            : new VacationDto(v.Enabled, v.StartAt, v.EndAt, v.Subject, v.Html, v.OnlyContacts, v.OnlyOrganization, v.ExternalHtml, v.BlockCalendar);
     }
 }
 
-public sealed record SaveVacationCommand(bool Enabled, DateTimeOffset? StartAt, DateTimeOffset? EndAt, string Subject, string Html, bool OnlyContacts, bool OnlyOrganization)
+public sealed record SaveVacationCommand(bool Enabled, DateTimeOffset? StartAt, DateTimeOffset? EndAt, string Subject, string Html, bool OnlyContacts, bool OnlyOrganization,
+    string? ExternalHtml = null, bool BlockCalendar = false)
     : IRequest<Unit>;
 
 public sealed class SaveVacationValidator : AbstractValidator<SaveVacationCommand>
@@ -440,6 +442,8 @@ public sealed class SaveVacationValidator : AbstractValidator<SaveVacationComman
     {
         RuleFor(x => x.Subject).MaximumLength(500).WithErrorCode(ValidationCodes.TooLong);
         RuleFor(x => x.Html).MaximumLength(100_000).WithErrorCode(ValidationCodes.TooLong);
+        RuleFor(x => x.ExternalHtml).MaximumLength(100_000).WithErrorCode(ValidationCodes.TooLong);
+        RuleFor(x => x).Must(x => x.StartAt is not null && x.EndAt is not null).When(x => x.Enabled && x.BlockCalendar).WithErrorCode("vacation_block_needs_dates");
         RuleFor(x => x.Html).NotEmpty().When(x => x.Enabled).WithErrorCode("vacation_no_message");
         RuleFor(x => x.EndAt).GreaterThan(x => x.StartAt).When(x => x.StartAt is not null && x.EndAt is not null).WithErrorCode("date_range_reversed");
     }
@@ -463,11 +467,53 @@ public sealed class SaveVacationHandler(BlueMailDbContext db, ICurrentUser me) :
         v.Html = MailHtml.Sanitize(c.Html, _ => null, u => u, showRemote: true).Html;
         v.OnlyContacts = c.OnlyContacts;
         v.OnlyOrganization = c.OnlyOrganization;
+        v.ExternalHtml = string.IsNullOrWhiteSpace(c.ExternalHtml) ? null : MailHtml.Sanitize(c.ExternalHtml, _ => null, u => u, showRemote: true).Html;
+        v.BlockCalendar = c.BlockCalendar;
         v.UpdatedAt = DateTimeOffset.UtcNow;
         await db.SaveChangesAsync(ct);
+        await BlockCalendarAsync(v, ct);
         // A changed or restarted auto reply answers everyone again once (as Gmail).
         await db.VacationReplies.Where(r => r.UserId == me.UserId).ExecuteDeleteAsync(ct);
         return Unit.Value;
+    }
+
+    /// <summary>The user's one Out of Office item (fixed UID) follows the auto reply's dates, or goes away.</summary>
+    private async Task BlockCalendarAsync(Vacation v, CancellationToken ct)
+    {
+        var uid = $"oof-{me.UserId:N}@bluemail";
+        var item = await db.CalendarItems.FirstOrDefaultAsync(e => e.UserId == me.UserId && e.Uid == uid, ct);
+        if (!(v.Enabled && v.BlockCalendar && v.StartAt is { } start && v.EndAt is { } end))
+        {
+            if (item is not null)
+            {
+                item.DeletedAt = DateTimeOffset.UtcNow;
+                await db.SaveChangesAsync(ct);
+            }
+
+            return;
+        }
+
+        var user = await db.Users.AsNoTracking().FirstAsync(u => u.Id == me.UserId, ct);
+        if (item is null)
+        {
+            item = new Domain.Calendar.CalendarItem
+            {
+                Id = Guid.NewGuid(), TenantId = me.TenantId, UserId = me.UserId, Uid = uid, IsOrganizer = true,
+                OrganizerEmail = user.PrimaryEmail, OrganizerName = user.DisplayName, Attendees = "[]",
+            };
+            db.CalendarItems.Add(item);
+        }
+
+        var culture = System.Globalization.CultureInfo.GetCultureInfo(user.Locale ?? "en");
+        item.Summary = string.IsNullOrWhiteSpace(v.Subject) ? Infrastructure.Localization.JsonStringLocalizerFactory.Get("calendar.out_of_office", culture) : v.Subject;
+        item.StartAt = start.ToUniversalTime();
+        item.EndAt = end.ToUniversalTime();
+        item.AllDay = false;
+        item.TimeZone = user.TimeZone ?? "UTC";
+        item.ShowAs = Calendar.ShowAs.OutOfOffice;
+        item.Status = "CONFIRMED";
+        item.ReminderMinutes = null;
+        await db.SaveChangesAsync(ct);
     }
 }
 

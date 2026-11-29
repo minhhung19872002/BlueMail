@@ -67,6 +67,7 @@ Ký hiệu: ✅ có · ⚠️ có một phần · ❌ chưa có · — không á
 | Read Aloud, Zoom | — | Dùng tính năng của trình duyệt |
 | Send to OneNote | — | |
 | My Templates (mẫu thư) | ✅ | Lưu/chèn mẫu khi soạn thư (tên, tiêu đề, nội dung) |
+| Automatic Replies: thư riêng cho người ngoài tổ chức, Block my calendar | ✅ | Trả lời tự động có thể dùng một thư khác cho người gửi ngoài tổ chức; "Chặn lịch của tôi trong thời gian này" tạo một mục Vắng mặt (Show As: Out of Office) trên lịch theo đúng khoảng ngày, tắt trả lời tự động thì gỡ. Chưa có "Từ chối lời mời mới trong thời gian này" |
 
 ## Lịch
 

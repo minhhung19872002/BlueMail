@@ -59,6 +59,10 @@ export interface Vacation {
   html: string;
   onlyContacts: boolean;
   onlyOrganization: boolean;
+  /** Outlook "Outside my organization": its own message, or null for the same one. */
+  externalHtml?: string | null;
+  /** Outlook "Block my calendar for this period". */
+  blockCalendar?: boolean;
 }
 
 export interface ForwardingAddress {

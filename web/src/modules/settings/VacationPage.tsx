@@ -51,6 +51,21 @@ export function VacationPage() {
         </Card>
         <Checkbox checked={v.onlyContacts} onChange={(e) => setV({ ...v, onlyContacts: e.target.checked })}>{t("vacation.onlyContacts")}</Checkbox>
         <Checkbox checked={v.onlyOrganization} onChange={(e) => setV({ ...v, onlyOrganization: e.target.checked })}>{t("vacation.onlyOrganization")}</Checkbox>
+        {/* Outlook "Outside my organization": a different message for people outside it. */}
+        {!v.onlyOrganization && (
+          <>
+            <Checkbox checked={v.externalHtml != null} onChange={(e) => setV({ ...v, externalHtml: e.target.checked ? v.html : null })}>{t("vacation.outsideOwn")}</Checkbox>
+            {v.externalHtml != null && (
+              <Card size="small">
+                <MailEditor initialHtml={v.externalHtml} onChange={(html) => setV((x) => (x ? { ...x, externalHtml: html } : x))} onImage={noImages} ariaLabel={t("vacation.outsideMessage")} />
+              </Card>
+            )}
+          </>
+        )}
+        {/* Outlook "Block my calendar for this period". */}
+        <Checkbox checked={!!v.blockCalendar} disabled={!v.startAt || !v.endAt} onChange={(e) => setV({ ...v, blockCalendar: e.target.checked })}>
+          {t("vacation.blockCalendar")}
+        </Checkbox>
         <Typography.Text type="secondary">{t("vacation.rules")}</Typography.Text>
         {error && <Alert type="error" showIcon message={error} />}
         <Button type="primary" onClick={() => void save()}>{t("vacation.save")}</Button>
