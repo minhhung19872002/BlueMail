@@ -76,6 +76,8 @@
   "error.selection_size": "Choose between 1 and 500 conversations.",
   "error.invalid_view": "Unknown list.",
   "error.label_name_slash": "A label name cannot contain \"/\". Use a sub-label instead.",
+  "dsn.delivered.intro": "Your message \"{subject}\" was delivered to these recipients ({mta}):",
+  "dsn.delivered.outro": "This is a delivery receipt you asked for; nothing needs to be done.",
   "dsn.failed.intro": "Your message \"{subject}\" could not be delivered to the following recipients. The mail server {mta} gave up:",
   "dsn.failed.outro": "Check the addresses and try again. The technical details are attached.",
   "dsn.delayed.intro": "Your message \"{subject}\" has not been delivered yet to the following recipients. The mail server {mta} is still trying:",

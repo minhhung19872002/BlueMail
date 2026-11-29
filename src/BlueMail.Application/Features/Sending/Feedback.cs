@@ -326,6 +326,12 @@ public sealed class FeedbackProcessor(IServiceProvider sp, BlueMailDbContext db,
             {
                 await DeliverToSenderAsync(msg, raw, ct);
             }
+            else if (msg.NotifySuccess && report.Recipients.Any(r => r.Action is "delivered" or "relayed" or "expanded"))
+            {
+                // Outlook "Request a delivery receipt": the remote server's success notice is the receipt (RFC 3464).
+                await DeliverToSenderAsync(msg, raw, ct);
+                return 1;
+            }
         }
 
         if (recorded > 0 && msg.SenderUserId is { } user)

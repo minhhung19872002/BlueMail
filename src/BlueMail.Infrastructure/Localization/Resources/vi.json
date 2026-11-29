@@ -76,6 +76,8 @@
   "error.selection_size": "Hãy chọn từ 1 đến 500 hội thoại.",
   "error.invalid_view": "Danh sách không hợp lệ.",
   "error.label_name_slash": "Tên nhãn không được chứa \"/\". Hãy dùng nhãn con.",
+  "dsn.delivered.intro": "Thư \"{subject}\" của bạn đã được chuyển tới những người nhận sau ({mta}):",
+  "dsn.delivered.outro": "Đây là xác nhận đã chuyển thư bạn đã yêu cầu; bạn không cần làm gì thêm.",
   "dsn.failed.intro": "Thư \"{subject}\" của bạn không gửi được tới những người nhận dưới đây. Máy chủ thư {mta} đã dừng gửi:",
   "dsn.failed.outro": "Hãy kiểm tra lại địa chỉ rồi gửi lại. Chi tiết kỹ thuật ở phần đính kèm.",
   "dsn.delayed.intro": "Thư \"{subject}\" của bạn chưa tới được những người nhận dưới đây. Máy chủ thư {mta} vẫn đang thử gửi:",

@@ -44,6 +44,9 @@ public sealed record DraftState
     /// <summary>Outlook's "Request a read receipt": Disposition-Notification-To the From address (RFC 8098).</summary>
     public bool ReadReceipt { get; init; }
 
+    /// <summary>Outlook's "Request a delivery receipt": a delivery status notification when the message arrives (RFC 3461/3464).</summary>
+    public bool DeliveryReceipt { get; init; }
+
     /// <summary>Outlook's "Direct replies to": Reply-To addresses (RFC 5322 3.6.2), at most 10.</summary>
     public IReadOnlyList<DraftAddress> ReplyTo { get; init; } = [];
 

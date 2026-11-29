@@ -184,3 +184,9 @@ export function addMentioned(to: Recipient[], others: Recipient[], person: Recip
   const a = person.address.toLowerCase();
   return [...to, ...others].some((r) => r.address.toLowerCase() === a) ? to : [...to, person];
 }
+
+/** A suggestion still fits the text being typed (its address or name contains it). */
+export function stillMatches(o: { address: string; name: string | null }, q: string): boolean {
+  const needle = q.trim().toLowerCase();
+  return needle.length > 0 && (o.address.toLowerCase().includes(needle) || (o.name ?? "").toLowerCase().includes(needle));
+}

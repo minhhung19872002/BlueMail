@@ -322,7 +322,7 @@ public sealed class DeliveryWorker(
             await client.ConnectAsync(host, ip, port, ct);
             greeted = true;
             await TlsResultAsync(domain, policyType, host, ipText, source, client.TlsActive ? null : TlsFailures.StartTlsNotSupported, ct);
-            var (perRcpt, final) = await client.SendAsync(ReturnPath(msg), rcpts, content, msg.SmtpUtf8, msg.EightBit, ct);
+            var (perRcpt, final) = await client.SendAsync(ReturnPath(msg), rcpts, content, msg.SmtpUtf8, msg.EightBit, ct, msg.NotifySuccess);
             await client.QuitAsync(ct);
             var results = new Dictionary<string, Outcome>(StringComparer.OrdinalIgnoreCase);
             foreach (var r in perRcpt)

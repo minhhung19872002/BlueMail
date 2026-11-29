@@ -30,6 +30,8 @@ export interface DraftState {
   importance?: "high" | "normal" | "low";
   /** Outlook "Request a read receipt" (Disposition-Notification-To, RFC 8098). */
   readReceipt?: boolean;
+  /** Outlook "Request a delivery receipt" (DSN, RFC 3461/3464). */
+  deliveryReceipt?: boolean;
   /** Outlook "Direct replies to": Reply-To addresses. */
   replyTo?: Recipient[];
   /** Outlook "Use voting buttons": 2 to 6 choices, or null. */

@@ -216,13 +216,34 @@ public sealed class SmtpClient : IAsyncDisposable
         await HelloAsync(ct); // RFC 3207 4.2: forget what was learned before TLS
     }
 
+    /// <summary>RFC 3461 4.2 xtext: "+", "=" and characters outside "!".."~" as "+XX".</summary>
+    public static string XText(string s)
+    {
+        var sb = new StringBuilder(s.Length);
+        foreach (var ch in s)
+        {
+            if (ch is < '!' or > '~' or '+' or '=')
+            {
+                sb.Append('+').Append(((int)ch).ToString("X2", CultureInfo.InvariantCulture));
+            }
+            else
+            {
+                sb.Append(ch);
+            }
+        }
+
+        return sb.ToString();
+    }
+
     /// <summary>
     /// One transaction. Returns per-recipient results; the final reply applies to every accepted recipient.
     /// Throws for failures of the whole transaction (MAIL refused, DATA refused, connection lost).
     /// </summary>
     public async Task<(IReadOnlyList<RecipientResult> Rcpts, SmtpResponse? Final)> SendAsync(string from, IReadOnlyList<string> recipients, byte[] message,
-        bool smtpUtf8, bool eightBit, CancellationToken ct)
+        bool smtpUtf8, bool eightBit, CancellationToken ct, bool notifySuccess = false)
     {
+        // RFC 3461: ask for success and failure notices only where the server offers DSN; headers only, never the content.
+        var dsn = notifySuccess && Extensions.Contains("DSN");
         if (smtpUtf8 && !Extensions.Contains("SMTPUTF8"))
         {
             throw new SmtpClientException("recipient server does not support SMTPUTF8", transient: false);
@@ -249,6 +270,11 @@ public sealed class SmtpClient : IAsyncDisposable
             mail.Append(" SMTPUTF8");
         }
 
+        if (dsn)
+        {
+            mail.Append(" RET=HDRS");
+        }
+
         var m = await CommandAsync(mail.ToString(), ct);
         if (!m.IsPositive)
         {
@@ -258,7 +284,8 @@ public sealed class SmtpClient : IAsyncDisposable
         var results = new List<RecipientResult>();
         foreach (var rcpt in recipients)
         {
-            results.Add(new RecipientResult(rcpt, await CommandAsync("RCPT TO:<" + rcpt + ">", ct)));
+            var rcptLine = "RCPT TO:<" + rcpt + ">" + (dsn ? " NOTIFY=SUCCESS,FAILURE" + (Ascii.IsValid(rcpt) ? " ORCPT=rfc822;" + XText(rcpt) : "") : "");
+            results.Add(new RecipientResult(rcpt, await CommandAsync(rcptLine, ct)));
         }
 
         if (!results.Any(r => r.Response.IsPositive))

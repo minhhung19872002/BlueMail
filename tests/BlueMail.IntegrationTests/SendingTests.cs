@@ -831,4 +831,43 @@ public class SendingTests(StackFixture stack)
         var reply = await Data(await tomas.GetAsync($"/api/v1/mail/compose/from-message/{msg.GetProperty("id").GetGuid()}?mode=reply"));
         reply.GetProperty("to").EnumerateArray().Select(a => a.GetProperty("address").GetString()).Should().Equal("amara@acme.test");
     }
+
+    [Fact]
+    public async Task Delivery_receipt_reports_internal_delivery_once_and_asks_remote_servers_for_dsn()
+    {
+        using var priya = await Client("priya@acme.test");
+        var subject = "Cần xác nhận đã nhận " + Guid.NewGuid().ToString("N")[..8];
+        var draftId = await SaveDraft(priya, new
+        {
+            to = new[] { new { name = (string?)null, address = "tomas@acme.test" }, new { name = (string?)null, address = "partner1@partner.test" } },
+            subject,
+            html = "<p>Hợp đồng</p>",
+            deliveryReceipt = true,
+        });
+        var send = await Data(await priya.PostAsJsonAsync($"/api/v1/mail/drafts/{draftId}/send", new { undoSeconds = 5 }));
+        var outgoingId = send.GetProperty("outgoingId").GetGuid();
+        await MakeDue(outgoingId);
+        await Dispatcher.RunOnceAsync(default);
+
+        // A crash after the receipt: the retried dispatch does not report twice.
+        await Db(db => db.Outgoing.IgnoreQueryFilters().Where(o => o.Id == outgoingId).ExecuteUpdateAsync(o => o
+            .SetProperty(x => x.Status, OutgoingStatus.Submitting).SetProperty(x => x.ClaimedAt, DateTimeOffset.UtcNow.AddMinutes(-10))));
+        await Dispatcher.RunOnceAsync(default);
+
+        var receipts = await Db(db => (from m in db.Messages.IgnoreQueryFilters()
+                                       join b in db.Mailboxes.IgnoreQueryFilters() on m.MailboxId equals b.Id
+                                       join u in db.Users.IgnoreQueryFilters() on b.OwnerId equals u.Id
+                                       where u.PrimaryEmail == "priya@acme.test" && m.Subject == "Delivery Status Notification (Success)" && m.RfcMessageId!.StartsWith("dsn-ok-" + outgoingId.ToString("N"))
+                                       select m.Snippet).ToListAsync());
+        receipts.Should().ContainSingle();
+        var queued = await Db(db => db.OutboundMessages.IgnoreQueryFilters().SingleAsync(m => m.OutgoingId == outgoingId));
+        queued.NotifySuccess.Should().BeTrue("the Internet recipients' servers are asked for a success notice");
+
+        // Without the option nothing is reported.
+        var plain = await SaveDraft(priya, new { to = new[] { new { name = (string?)null, address = "tomas@acme.test" } }, subject = subject + " (2)", html = "<p>x</p>" });
+        var plainSend = await Data(await priya.PostAsJsonAsync($"/api/v1/mail/drafts/{plain}/send", new { undoSeconds = 5 }));
+        await MakeDue(plainSend.GetProperty("outgoingId").GetGuid());
+        await Dispatcher.RunOnceAsync(default);
+        (await Db(db => db.Messages.IgnoreQueryFilters().CountAsync(m => m.RfcMessageId!.StartsWith("dsn-ok-" + plainSend.GetProperty("outgoingId").GetGuid().ToString("N"))))).Should().Be(0);
+    }
 }

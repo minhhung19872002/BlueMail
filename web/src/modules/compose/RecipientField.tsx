@@ -3,7 +3,7 @@ import { AutoComplete, Tag, Tooltip } from "antd";
 import { TeamOutlined, InboxOutlined, UserOutlined, HistoryOutlined } from "@ant-design/icons";
 import { useTranslation } from "react-i18next";
 import { composeApi, type Suggestion } from "./composeApi";
-import { domainOf, isValidAddress, parseRecipients, type Recipient } from "./compose";
+import { domainOf, isValidAddress, parseRecipients, stillMatches, type Recipient } from "./compose";
 
 /** To / Cc / Bcc and Outlook's "Direct replies to" (Reply-To). */
 export type RecipientFieldName = "to" | "cc" | "bcc" | "replyTo";
@@ -39,10 +39,14 @@ export function RecipientField({ label, field, value, onChange, ourDomains, auto
     const fresh = valid.filter((r) => !known.has(r.address.toLowerCase()));
     if (fresh.length) onChange([...value, ...fresh]);
     setText(invalid.join(", "));
+    setOptions([]); // suggestions belonged to the text just added (BUG-097)
   };
 
   const search = (q: string) => {
     setText(q);
+    // Until the new answer arrives, keep only suggestions that still match what is typed: a stale one would be
+    // picked by Enter instead of the typed address (BUG-097).
+    setOptions((prev) => prev.filter((o) => stillMatches(o, q)));
     window.clearTimeout(timer.current);
     if (q.trim().length < 2) {
       setOptions([]);

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { addMentioned, asGuid, mentionQuery, isValidAddress, parseRecipients, scheduleSuggestions, sendWarnings, toEditorHtml, toStoredHtml, uploadIdsIn, zonedToUtc } from "./compose";
+import { addMentioned, asGuid, mentionQuery, isValidAddress, parseRecipients, scheduleSuggestions, sendWarnings, toEditorHtml, stillMatches, toStoredHtml, uploadIdsIn, zonedToUtc } from "./compose";
 
 describe("addresses", () => {
   it("accepts international addresses (RFC 6531) and rejects broken ones", () => {
@@ -91,5 +91,15 @@ describe("@mentions", () => {
     expect(addMentioned([], [], hoa)).toEqual([hoa]);
     expect(addMentioned([{ name: null, address: "HOA@bluemail.test" }], [], hoa)).toHaveLength(1);
     expect(addMentioned([], [hoa], hoa)).toEqual([]);
+  });
+});
+
+describe("recipient suggestions", () => {
+  it("drop the ones that no longer match what is typed (BUG-097)", () => {
+    const minh = { name: "Nguyễn Đức Minh", address: "minh@bluemail.test" };
+    expect(stillMatches(minh, "minh@blue")).toBe(true);
+    expect(stillMatches(minh, "đức")).toBe(true);
+    expect(stillMatches(minh, "nguon@doitac.test")).toBe(false);
+    expect(stillMatches(minh, " ")).toBe(false);
   });
 });

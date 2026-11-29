@@ -437,7 +437,7 @@ function MessageOptions({ state, patch, onReplyTo }: { state: DraftState; patch:
   const voting = state.votingOptions ?? null;
   const presetOptions = (p: VotingPreset) => t(`vote.preset.${p}`).split(";");
   const votingKey = voting ? votingPresets.find((p) => presetOptions(p).join(";") === voting.join(";")) ?? "custom" : null;
-  const selected = [...(importance !== "normal" ? [importance] : []), ...(state.readReceipt ? ["receipt"] : []), ...(votingKey ? [`vote:${votingKey}`] : [])];
+  const selected = [...(importance !== "normal" ? [importance] : []), ...(state.readReceipt ? ["receipt"] : []), ...(state.deliveryReceipt ? ["delivery"] : []), ...(votingKey ? [`vote:${votingKey}`] : [])];
   const icon = importance === "high" ? <ExclamationOutlined /> : importance === "low" ? <ArrowDownOutlined /> : <ControlOutlined />;
   return (
     <>
@@ -449,6 +449,7 @@ function MessageOptions({ state, patch, onReplyTo }: { state: DraftState; patch:
         { key: "high", icon: <ExclamationOutlined />, label: t("compose.importance.high") },
         { key: "low", icon: <ArrowDownOutlined />, label: t("compose.importance.low") },
         { type: "divider" },
+        { key: "delivery", label: t("compose.deliveryReceipt") },
         { key: "receipt", label: t("compose.readReceipt") },
         { key: "replyTo", label: t("compose.directRepliesTo") },
         { type: "divider" },
@@ -464,6 +465,7 @@ function MessageOptions({ state, patch, onReplyTo }: { state: DraftState; patch:
         else if (key === "vote:custom") setCustom(true);
         else if (key.startsWith("vote:")) patch({ votingOptions: votingKey === key.slice(5) ? null : presetOptions(key.slice(5) as VotingPreset) });
         else if (key === "receipt") patch({ readReceipt: !state.readReceipt });
+        else if (key === "delivery") patch({ deliveryReceipt: !state.deliveryReceipt });
         else if (key === "replyTo") onReplyTo();
         else if (key === "high" || key === "low") patch({ importance: importance === key ? "normal" : key });
       },

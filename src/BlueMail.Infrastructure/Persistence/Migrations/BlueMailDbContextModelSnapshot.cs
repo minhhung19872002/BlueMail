@@ -4418,6 +4418,10 @@ namespace BlueMail.Infrastructure.Persistence.Migrations
                         .HasColumnType("boolean")
                         .HasColumnName("is_notification");
 
+                    b.Property<bool>("NotifySuccess")
+                        .HasColumnType("boolean")
+                        .HasColumnName("notify_success");
+
                     b.Property<Guid?>("OutgoingId")
                         .HasColumnType("uuid")
                         .HasColumnName("outgoing_id");

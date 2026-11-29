@@ -47,6 +47,12 @@ Nút ổ khoá trong khung soạn: người nhận **bên ngoài** nhận một 
 ngày, có thể yêu cầu **mã 6 số** gửi tới email của họ. Trong thư đã gửi bạn thấy ai đã mở và có thể **thu hồi** hoặc
 cho xem lại. Lưu ý: không ngăn được người nhận chụp màn hình hay chép lại.
 
+### Xác nhận đã chuyển
+
+**Tùy chọn thư → Yêu cầu xác nhận đã chuyển**: khi thư tới hộp thư người nhận, bạn nhận một báo cáo
+"Delivery Status Notification (Success)" trong Hộp thư đến (người trong BlueMail: ngay lập tức; người ngoài: do máy chủ
+của họ gửi, nếu máy chủ đó hỗ trợ). Khác với xác nhận đã đọc: thư đã tới nơi, chưa chắc đã được mở.
+
 ### Nút bỏ phiếu
 
 Khi soạn, bấm **Tùy chọn thư → Dùng nút bỏ phiếu** và chọn Đồng ý; Từ chối, Có; Không, Có; Không; Có thể hoặc tự đặt

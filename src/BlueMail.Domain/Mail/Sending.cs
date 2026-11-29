@@ -112,6 +112,9 @@ public class OutboundMessage : ITenantOwned
 
     public string? SenderLocale { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
+
+    /// <summary>Outlook "Request a delivery receipt": RCPT ... NOTIFY=SUCCESS,FAILURE where the server offers DSN (RFC 3461).</summary>
+    public bool NotifySuccess { get; set; }
 }
 
 public class OutboundRecipient : ITenantOwned

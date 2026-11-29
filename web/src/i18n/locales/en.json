@@ -556,7 +556,8 @@
     },
     "alignJustify": "Justify",
     "replyTo": "Reply to",
-    "directRepliesTo": "Direct replies to…"
+    "directRepliesTo": "Direct replies to…",
+    "deliveryReceipt": "Request a delivery receipt"
   },
   "signatures": {
     "title": "Signatures and templates",

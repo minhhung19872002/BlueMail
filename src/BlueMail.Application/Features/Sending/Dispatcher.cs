@@ -138,6 +138,7 @@ public sealed class OutgoingDispatcher(IServiceScopeFactory scopes, BmSettings s
         var resolver = sp.GetRequiredService<RecipientResolver>();
         var external = new List<string>();
         var failed = new List<DsnRecipient>();
+        var delivered = new List<DsnRecipient>();
         foreach (var rcpt in state.AllRecipients.Select(r => r.Address.Trim()).Concat(archive).Distinct(StringComparer.OrdinalIgnoreCase))
         {
             var r = await resolver.ResolveAsync(rcpt, forRecipients.Length, ct);
@@ -164,6 +165,7 @@ public sealed class OutgoingDispatcher(IServiceScopeFactory scopes, BmSettings s
                     }
 
                     await LogAsync(db, o, rcpt, forRecipients.Length, MailDirection.Internal, MailLogStatus.Delivered, "250 2.0.0 delivered internally", ct);
+                    delivered.Add(new DsnRecipient(rcpt, DsnAction.Delivered, "2.0.0", settings.MailHostname, "250 2.0.0 delivered to the mailbox", DateTimeOffset.UtcNow));
                     break;
                 default:
                     var (status, text) = r.Status switch
@@ -196,7 +198,7 @@ public sealed class OutgoingDispatcher(IServiceScopeFactory scopes, BmSettings s
                 : await composer.BuildAsync(access, state with { From = o.FromAddress, Html = state.Html + "<hr><p>" + System.Net.WebUtility.HtmlEncode(footer).Replace("\n", "<br>", StringComparison.Ordinal) + "</p>" },
                     rfcId, date, includeBcc: false, makeLinks: true, ct);
             var signed = await SignAsync(sp, o.TenantId, o.FromAddress, forExternal, ct);
-            await QueueAsync(sp, o.TenantId, o.Id, o.UserId, o.FromAddress, o.RfcMessageId, signed, external, ct);
+            await QueueAsync(sp, o.TenantId, o.Id, o.UserId, o.FromAddress, o.RfcMessageId, signed, external, ct, notifySuccess: state.DeliveryReceipt);
         }
 
         if (failed.Count > 0 && !await HasDsnAsync(db, o, ct))
@@ -204,6 +206,14 @@ public sealed class OutgoingDispatcher(IServiceScopeFactory scopes, BmSettings s
             var subject = state.Subject;
             var dsn = DsnBuilder.Build(settings.MailHostname, o.FromAddress, await LocaleAsync(db, o.UserId, ct), subject, rfcId, DsnBuilder.HeadersOf(forRecipients), failed,
                 o.SendAt, DsnMessageId(o), DateTimeOffset.UtcNow);
+            await DeliverRawAsync(store, o.TenantId, dsn, new MailboxDelivery(o.MailboxId, [SystemLabels.Inbox, SystemLabels.CategoryUpdates]), ct);
+        }
+
+        // Outlook "Request a delivery receipt": our own recipients are reported at once (the Internet ones by their servers).
+        if (state.DeliveryReceipt && delivered.Count > 0 && !await HasMessageAsync(db, o.TenantId, o.MailboxId, DeliveredDsnMessageId(o), ct))
+        {
+            var dsn = DsnBuilder.Build(settings.MailHostname, o.FromAddress, await LocaleAsync(db, o.UserId, ct), state.Subject, rfcId, DsnBuilder.HeadersOf(forRecipients),
+                delivered, o.SendAt, DeliveredDsnMessageId(o), DateTimeOffset.UtcNow);
             await DeliverRawAsync(store, o.TenantId, dsn, new MailboxDelivery(o.MailboxId, [SystemLabels.Inbox, SystemLabels.CategoryUpdates]), ct);
         }
 
@@ -217,6 +227,8 @@ public sealed class OutgoingDispatcher(IServiceScopeFactory scopes, BmSettings s
     }
 
     private string DsnMessageId(Outgoing o) => $"dsn-{o.Id:N}@{settings.MailHostname}";
+
+    private string DeliveredDsnMessageId(Outgoing o) => $"dsn-ok-{o.Id:N}@{settings.MailHostname}";
 
     private Task<bool> HasDsnAsync(BlueMailDbContext db, Outgoing o, CancellationToken ct) => HasMessageAsync(db, o.TenantId, o.MailboxId, DsnMessageId(o), ct);
 
@@ -252,7 +264,7 @@ public sealed class OutgoingDispatcher(IServiceScopeFactory scopes, BmSettings s
 
     /// <summary>Signed message into the outbound queue, one row per external recipient (outgoingId null: SMTP submission).</summary>
     internal static async Task QueueAsync(IServiceProvider sp, Guid tenant, Guid? outgoingId, Guid userId, string from, string rfcMessageId, byte[] signed,
-        List<string> rcpts, CancellationToken ct)
+        List<string> rcpts, CancellationToken ct, bool notifySuccess = false)
     {
         var db = sp.GetRequiredService<BlueMailDbContext>();
         var blobs = sp.GetRequiredService<BlobStore>();
@@ -265,9 +277,9 @@ public sealed class OutgoingDispatcher(IServiceScopeFactory scopes, BmSettings s
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         var inserted = await db.Database.ExecuteSqlInterpolatedAsync($"""
             INSERT INTO mta.outbound_messages (id, tenant_id, outgoing_id, sender_user_id, blob_sha256, size, envelope_from, dkim_domain, rfc_message_id,
-                smtp_utf8, eight_bit, priority, is_notification, sender_locale, created_at)
+                smtp_utf8, eight_bit, priority, is_notification, sender_locale, notify_success, created_at)
             VALUES ({msgId}, {tenant}, {outgoingId}, {userId}, {sha}, {signed.LongLength}, {from}, {from[(from.LastIndexOf('@') + 1)..]},
-                {rfcMessageId.Trim('<', '>')}, {smtpUtf8}, {true}, {0}, {false}, {await LocaleAsync(db, userId, ct)}, now())
+                {rfcMessageId.Trim('<', '>')}, {smtpUtf8}, {true}, {0}, {false}, {await LocaleAsync(db, userId, ct)}, {notifySuccess}, now())
             ON CONFLICT (outgoing_id) WHERE outgoing_id IS NOT NULL DO NOTHING
             """, ct);
         if (inserted == 1)

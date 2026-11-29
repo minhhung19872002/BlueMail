@@ -5,7 +5,7 @@ using BlueMail.Mime;
 
 namespace BlueMail.Application.Features.Sending;
 
-public enum DsnAction { Failed, Delayed }
+public enum DsnAction { Failed, Delayed, Delivered }
 
 public sealed record DsnRecipient(string Address, DsnAction Action, string Status, string? RemoteMta, string DiagnosticCode, DateTimeOffset? LastAttempt);
 
@@ -20,6 +20,8 @@ public static class DsnBuilder
         string originalHeaders, IReadOnlyList<DsnRecipient> recipients, DateTimeOffset arrival, string messageId, DateTimeOffset now)
     {
         var delayed = recipients.All(r => r.Action == DsnAction.Delayed);
+        var delivered = recipients.All(r => r.Action == DsnAction.Delivered);
+        var kind = delivered ? "delivered" : delayed ? "delayed" : "failed";
         var cultures = new List<CultureInfo> { CultureInfo.GetCultureInfo("en") };
         if (senderLocale is not null)
         {
@@ -40,13 +42,13 @@ public static class DsnBuilder
         foreach (var c in cultures)
         {
             var args = new Dictionary<string, object?> { ["subject"] = originalSubject, ["mta"] = reportingMta };
-            human.Append(JsonStringLocalizerFactory.Format(JsonStringLocalizerFactory.Get(delayed ? "dsn.delayed.intro" : "dsn.failed.intro", c), c, args)).Append("\r\n\r\n");
+            human.Append(JsonStringLocalizerFactory.Format(JsonStringLocalizerFactory.Get($"dsn.{kind}.intro", c), c, args)).Append("\r\n\r\n");
             foreach (var r in recipients)
             {
                 human.Append("  ").Append(r.Address).Append(": ").Append(r.DiagnosticCode).Append("\r\n");
             }
 
-            human.Append("\r\n").Append(JsonStringLocalizerFactory.Get(delayed ? "dsn.delayed.outro" : "dsn.failed.outro", c)).Append("\r\n\r\n");
+            human.Append("\r\n").Append(JsonStringLocalizerFactory.Get($"dsn.{kind}.outro", c)).Append("\r\n\r\n");
         }
 
         var status = new StringBuilder();
@@ -56,7 +58,7 @@ public static class DsnBuilder
         {
             status.Append("\r\n");
             status.Append("Final-Recipient: rfc822; ").Append(r.Address).Append("\r\n");
-            status.Append("Action: ").Append(r.Action == DsnAction.Failed ? "failed" : "delayed").Append("\r\n");
+            status.Append("Action: ").Append(r.Action switch { DsnAction.Failed => "failed", DsnAction.Delivered => "delivered", _ => "delayed" }).Append("\r\n");
             status.Append("Status: ").Append(r.Status).Append("\r\n");
             if (r.RemoteMta is not null)
             {
@@ -71,7 +73,7 @@ public static class DsnBuilder
         }
 
         var boundary = "bm-dsn-" + Guid.NewGuid().ToString("N");
-        var subject = delayed ? "Delivery Status Notification (Delay)" : "Delivery Status Notification (Failure)";
+        var subject = delivered ? "Delivery Status Notification (Success)" : delayed ? "Delivery Status Notification (Delay)" : "Delivery Status Notification (Failure)";
         var sb = new StringBuilder();
         sb.Append("From: Mail Delivery System <MAILER-DAEMON@").Append(reportingMta).Append(">\r\n");
         sb.Append("To: ").Append(to).Append("\r\n");
