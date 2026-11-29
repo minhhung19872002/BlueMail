@@ -63,6 +63,11 @@ public sealed record MailSettings
     /// <summary>Outlook "Automatically add people I email to the Safe Senders List": people you wrote to are trusted (DMARC pass).</summary>
     public bool TrustPeopleIEmail { get; init; }
 
+    /// <summary>Outlook Junk options "International › Blocked Top-Level Domain List": mail from these TLDs goes to Spam (safe senders excepted).</summary>
+    public IReadOnlyList<string> BlockedTopLevelDomains { get; init; } = [];
+
+    public const int MaxBlockedTopLevelDomains = 100;
+
     /// <summary>Lists pinned at the top of the folder pane (Outlook "Favorites"): web paths /mail/inbox, /mail/label/{id}.</summary>
     public IReadOnlyList<string> Favorites { get; init; } = ["/mail/inbox", "/mail/sent", "/mail/drafts"];
 
@@ -156,6 +161,9 @@ public sealed record MailSettings
             WorkDays = (s.WorkDays ?? d.WorkDays).Where(x => x is >= 0 and <= 6).Distinct().Order().ToList() is { Count: > 0 } days ? days : d.WorkDays,
             WorkStartHour = s.WorkStartHour is >= 0 and <= 23 && s.WorkEndHour > s.WorkStartHour && s.WorkEndHour <= 24 ? s.WorkStartHour : d.WorkStartHour,
             WorkEndHour = s.WorkStartHour is >= 0 and <= 23 && s.WorkEndHour > s.WorkStartHour && s.WorkEndHour <= 24 ? s.WorkEndHour : d.WorkEndHour,
+            BlockedTopLevelDomains = (s.BlockedTopLevelDomains ?? []).Select(x => x.Trim().TrimStart('.').ToLowerInvariant())
+                .Where(x => x.Length is >= 2 and <= 63 && x.All(c => char.IsAsciiLetterOrDigit(c) || c == '-') && char.IsAsciiLetter(x[0]))
+                .Distinct().Take(MaxBlockedTopLevelDomains).ToList(),
             SecondTimeZone = s.SecondTimeZone is { Length: > 0 and <= 64 } z && TimeZoneInfo.TryFindSystemTimeZoneById(z, out _) ? z : null,
             ConversationOrder = s.ConversationOrder is "NEWEST_FIRST" or "OLDEST_FIRST" ? s.ConversationOrder : d.ConversationOrder,
             HoverActions = (s.HoverActions ?? d.HoverActions).Where(HoverActionNames.Contains).Distinct(StringComparer.Ordinal).Take(MaxHoverActions).ToList(),

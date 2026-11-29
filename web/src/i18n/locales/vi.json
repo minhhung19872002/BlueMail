@@ -764,6 +764,11 @@
       "removeShort": "Bỏ",
       "trustContacts": "Tin cả thư từ người trong danh bạ của tôi",
       "trustPeopleIEmail": "Tin cả thư từ những người tôi đã gửi thư"
+    },
+    "tld": {
+      "title": "Tên miền cấp cao nhất bị chặn",
+      "hint": "Thư từ địa chỉ có đuôi tên miền này (ví dụ .ru) sẽ vào Thư rác, trừ khi người gửi là người gửi an toàn.",
+      "placeholder": "Gõ tên miền như ru rồi nhấn Enter"
     }
   },
   "vacation": {

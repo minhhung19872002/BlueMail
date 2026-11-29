@@ -86,6 +86,13 @@ public sealed class MailboxRules(BlueMailDbContext db, PgMailStore store, System
             return new MailboxPlan(new MailboxDelivery(mailboxId, [SystemLabels.Spam], DeliveredTo: deliveredTo), [], false, [], true);
         }
 
+        // Blocked top-level domains (Outlook "International"): Spam like a blocked sender, unless the sender is a safe sender.
+        if (userId is { } tldUser && from is not null && await IsBlockedTopLevelDomainAsync(tenant, tldUser, from, ct)
+            && !await IsSafeAsync(tenant, tldUser, from, Dmarc(m.AuthResults), ct))
+        {
+            return new MailboxPlan(new MailboxDelivery(mailboxId, [SystemLabels.Spam], DeliveredTo: deliveredTo), [], false, [], true);
+        }
+
         // Outlook "Safe Senders" (and "also trust email from my Contacts"): not Spam unless the verdict is final.
         if (m.IsSpam && !m.SpamIsFinal && userId is { } safeUser && from is not null && await IsSafeAsync(tenant, safeUser, from, Dmarc(m.AuthResults), ct))
         {
@@ -266,6 +273,20 @@ public sealed class MailboxRules(BlueMailDbContext db, PgMailStore store, System
         var candidates = new[] { from, domain, "@" + domain };
         return await db.BlockedSenders.IgnoreQueryFilters().AnyAsync(b => b.TenantId == tenant && b.UserId == userId && b.DeletedAt == null
                                                                          && candidates.Contains(b.AddressOrDomain), ct);
+    }
+
+    /// <summary>Whether the sender's domain ends in a top-level domain the user blocked.</summary>
+    public async Task<bool> IsBlockedTopLevelDomainAsync(Guid tenant, Guid userId, string from, CancellationToken ct)
+    {
+        var tld = from[(from.LastIndexOf('.') + 1)..];
+        if (tld.Length < 2 || !from.Contains('@', StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        var settings = Me.MailSettings.Parse(await db.UserSettings.IgnoreQueryFilters().AsNoTracking()
+            .Where(s => s.TenantId == tenant && s.UserId == userId).Select(s => s.Settings).FirstOrDefaultAsync(ct));
+        return settings.BlockedTopLevelDomains.Contains(tld, StringComparer.OrdinalIgnoreCase);
     }
 
     /// <summary>The dmarc= result in our Authentication-Results value ("pass", "fail", "none"…), or null without one.</summary>

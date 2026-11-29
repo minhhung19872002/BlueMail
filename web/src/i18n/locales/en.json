@@ -764,6 +764,11 @@
       "removeShort": "Remove",
       "trustContacts": "Also trust email from my contacts",
       "trustPeopleIEmail": "Also trust email from people I email"
+    },
+    "tld": {
+      "title": "Blocked top-level domains",
+      "hint": "Mail from addresses ending in these domains (for example .ru) goes to Spam, unless the sender is a safe sender.",
+      "placeholder": "Type a domain such as ru and press Enter"
     }
   },
   "vacation": {

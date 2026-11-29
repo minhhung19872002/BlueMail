@@ -185,6 +185,8 @@ public class UnsubscribeAndSettingsTests
         MailSettings.Normalize(new MailSettings { MarkAsRead = "ON_LEAVE" }).MarkAsRead.Should().Be("ON_LEAVE");
         MailSettings.Normalize(new MailSettings { ConversationOrder = "NEWEST_FIRST" }).ConversationOrder.Should().Be("NEWEST_FIRST");
         MailSettings.Normalize(new MailSettings { ConversationOrder = "RANDOM" }).ConversationOrder.Should().Be("OLDEST_FIRST");
+        MailSettings.Normalize(new MailSettings { BlockedTopLevelDomains = [".RU", "cn", "cn", "x", "1ab", "b@d", " xn--p1ai "] }).BlockedTopLevelDomains
+            .Should().Equal("ru", "cn", "xn--p1ai");
         var cal = MailSettings.Normalize(new MailSettings { WorkDays = [5, 1, 1, 9], WorkStartHour = 9, WorkEndHour = 18, SecondTimeZone = "Europe/Paris" });
         cal.WorkDays.Should().Equal(1, 5);
         (cal.WorkStartHour, cal.WorkEndHour, cal.SecondTimeZone).Should().Be((9, 18, "Europe/Paris"));

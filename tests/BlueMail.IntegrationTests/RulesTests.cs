@@ -338,6 +338,20 @@ public partial class RulesTests(StackFixture stack)
         {
             (await api.PutAsJsonAsync("/api/v1/me/settings", new { trustPeopleIEmail = false, trustContacts = true })).EnsureSuccessStatusCode();
         }
+
+        // Blocked top-level domain (Outlook "International"): Spam, even when the scorer liked it; a safe sender there is still let in.
+        var tld = "t" + tag;
+        try
+        {
+            (await api.PutAsJsonAsync("/api/v1/me/settings", new { blockedTopLevelDomains = new[] { "." + tld.ToUpperInvariant() } })).EnsureSuccessStatusCode();
+            (await Labels(await Receive("tuan@bluemail.test", Mail($"shop@ban-hang.{tld}", "t1")))).Should().Contain(SystemLabels.Spam).And.NotContain(SystemLabels.Inbox);
+            await Data(await api.PostAsJsonAsync("/api/v1/mail/safe-senders", new { addressOrDomain = $"ok@ban-hang.{tld}" }));
+            (await Labels(await Receive("tuan@bluemail.test", Mail($"ok@ban-hang.{tld}", "t2")))).Should().Contain(SystemLabels.Inbox);
+        }
+        finally
+        {
+            (await api.PutAsJsonAsync("/api/v1/me/settings", new { blockedTopLevelDomains = Array.Empty<string>() })).EnsureSuccessStatusCode();
+        }
     }
 
     [Fact]

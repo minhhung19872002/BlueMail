@@ -247,6 +247,8 @@ function Blocked() {
   const { t } = useTranslation();
   const { message } = App.useApp();
   const qc = useQueryClient();
+  const settings = useSettings();
+  const saveSettings = useSaveSettings();
   const blocked = useQuery({ queryKey: rulesKeys.blocked, queryFn: rulesApi.blocked });
   const [value, setValue] = useState("");
   const add = async () => {
@@ -276,6 +278,18 @@ function Blocked() {
           {b.addressOrDomain}
         </List.Item>
       )} />
+      {settings && (
+        // Outlook "International › Blocked Top-Level Domain List".
+        <div className="bm-mt-8">
+          <Typography.Text strong>{t("filters.tld.title")}</Typography.Text>
+          <Typography.Paragraph type="secondary">{t("filters.tld.hint")}</Typography.Paragraph>
+          <Select mode="tags" className="bm-full" value={settings.blockedTopLevelDomains} aria-label={t("filters.tld.title")} placeholder={t("filters.tld.placeholder")}
+            tokenSeparators={[",", " "]} maxCount={100}
+            onChange={(v: string[]) => void saveSettings({ blockedTopLevelDomains: v.map((x) => x.trim().replace(/^\./, "").toLowerCase()).filter(Boolean) })
+              .catch((e) => message.error(e instanceof ApiError ? e.title : t("errors.generic")))}
+            options={["ru", "cn", "kp", "ir", "top", "xyz", "click", "zip"].map((x) => ({ value: x, label: "." + x }))} />
+        </div>
+      )}
     </>
   );
 }

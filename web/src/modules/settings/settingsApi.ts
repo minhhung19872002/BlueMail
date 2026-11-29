@@ -36,6 +36,8 @@ export interface MailSettings {
   /** Outlook Junk options: trust mail from my contacts / from people I email (when the sender is authenticated). */
   trustContacts: boolean;
   trustPeopleIEmail: boolean;
+  /** Outlook Junk "International": top-level domains (without the dot) whose mail goes to Spam. */
+  blockedTopLevelDomains: string[];
   /** Outlook "Mark as read": when a conversation opened in the reading pane counts as read. */
   markAsRead: MarkAsRead;
   markAsReadSeconds: number;
