@@ -324,6 +324,18 @@ public class CalendarTests(StackFixture stack)
         saved.GetProperty("department").GetString().Should().Be("Sales");
         saved.GetProperty("website").ValueKind.Should().Be(JsonValueKind.Null, "only http(s) links are kept");
         saved.GetProperty("addresses")[0].GetProperty("value").GetString().Should().Be("1 Le Loi, HCM");
+
+        // Outlook People "Favorites": its own list; only the owner's saved contacts.
+        (await sofia.PutAsJsonAsync($"/api/v1/contacts/{id}/favorite", new { favorite = true })).EnsureSuccessStatusCode();
+        (await Data(await sofia.GetAsync("/api/v1/contacts?favorites=true"))).GetProperty("items").EnumerateArray()
+            .Should().Contain(c => c.GetProperty("id").GetGuid() == id && c.GetProperty("isFavorite").GetBoolean());
+        using (var other = await Client("tomas@acme.test"))
+        {
+            (await other.PutAsJsonAsync($"/api/v1/contacts/{id}/favorite", new { favorite = true })).StatusCode.Should().Be(HttpStatusCode.NotFound);
+        }
+
+        (await sofia.PutAsJsonAsync($"/api/v1/contacts/{id}/favorite", new { favorite = false })).EnsureSuccessStatusCode();
+        (await Data(await sofia.GetAsync("/api/v1/contacts?favorites=true"))).GetProperty("items").EnumerateArray().Should().NotContain(c => c.GetProperty("id").GetGuid() == id);
         (saved.GetProperty("nickname").GetString(), saved.GetProperty("manager").GetString(), saved.GetProperty("anniversary").GetString())
             .Should().Be(("Bin", "Lê Thị Hoa", "2015-10-20"));
 

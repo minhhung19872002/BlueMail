@@ -947,7 +947,10 @@
     "manager": "Manager's name",
     "anniversary": "Anniversary",
     "anniversaryOn": "Anniversary {date}",
-    "managerIs": "Manager: {name}"
+    "managerIs": "Manager: {name}",
+    "favorites": "Favorites",
+    "favorite": "Add {name} to favorites",
+    "unfavorite": "Remove {name} from favorites"
   },
   "settings": {
     "title": "Settings",

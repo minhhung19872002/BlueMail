@@ -15,7 +15,7 @@ namespace BlueMail.Application.Features.Contacts;
 public sealed record ContactDto(Guid Id, string DisplayName, IReadOnlyList<LabeledValue> Emails, IReadOnlyList<LabeledValue> Phones, string? Org, string? Title,
     string? Notes, bool HasPhoto, bool IsAutoSaved, DateTimeOffset? LastContactedAt, IReadOnlyList<Guid> GroupIds,
     string? Department = null, string? Website = null, IReadOnlyList<LabeledValue>? Addresses = null, string? Birthday = null,
-    string? Nickname = null, string? Manager = null, string? Anniversary = null);
+    string? Nickname = null, string? Manager = null, string? Anniversary = null, bool IsFavorite = false);
 
 public static class ContactMapping
 {
@@ -25,7 +25,7 @@ public static class ContactMapping
 
     public static ContactDto ToDto(Contact c, IReadOnlyList<Guid> groups) => new(c.Id, c.DisplayName, Values(c.Emails), Values(c.Phones), c.Org, c.Title, c.Notes,
         c.PhotoSha256 is not null, c.IsAutoSaved, c.LastContactedAt, groups, c.Department, c.Website, Values(c.Addresses), c.Birthday,
-        c.Nickname, c.Manager, c.Anniversary);
+        c.Nickname, c.Manager, c.Anniversary, c.IsFavorite);
 
     public static ContactCard ToCard(Contact c) => new()
     {
@@ -66,7 +66,7 @@ public static class ContactMapping
 
 // ---------- list / get / save / delete ----------
 
-public sealed record ListContactsQuery(string? Q, Guid? GroupId, bool Other, int Page, int PageSize, Guid? Owner = null) : IRequest<Paged<ContactDto>>;
+public sealed record ListContactsQuery(string? Q, Guid? GroupId, bool Other, int Page, int PageSize, Guid? Owner = null, bool Favorites = false) : IRequest<Paged<ContactDto>>;
 
 public sealed class ListContactsHandler(BlueMailDbContext db, ICurrentUser me) : IRequestHandler<ListContactsQuery, Paged<ContactDto>>
 {
@@ -77,6 +77,11 @@ public sealed class ListContactsHandler(BlueMailDbContext db, ICurrentUser me) :
         var owner = await ContactShares.ResolveAsync(db, me, q.Owner, ct);
         var shared = owner != me.UserId;
         var query = db.Contacts.AsNoTracking().Where(c => c.UserId == owner && c.IsAutoSaved == (q.Other && !shared));
+        if (q.Favorites && !shared)
+        {
+            query = query.Where(c => c.IsFavorite);
+        }
+
         if (q.GroupId is { } g && !shared)
         {
             query = query.Where(c => db.ContactGroupMembers.Any(m => m.GroupId == g && m.ContactId == c.Id));
@@ -95,6 +100,19 @@ public sealed class ListContactsHandler(BlueMailDbContext db, ICurrentUser me) :
         var groups = shared ? [] : await db.ContactGroupMembers.AsNoTracking().Where(m => ids.Contains(m.ContactId)).ToListAsync(ct);
         return new Paged<ContactDto>(rows.Select(r => ContactMapping.ToDto(r, groups.Where(x => x.ContactId == r.Id).Select(x => x.GroupId).ToList())).ToList(),
             total, page, size);
+    }
+}
+
+/// <summary>Outlook People "Add to Favorites" / "Remove from Favorites" (own saved contacts only).</summary>
+public sealed record SetContactFavoriteCommand(Guid Id, bool Favorite) : IRequest<Unit>;
+
+public sealed class SetContactFavoriteHandler(BlueMailDbContext db, ICurrentUser me) : IRequestHandler<SetContactFavoriteCommand, Unit>
+{
+    public async Task<Unit> Handle(SetContactFavoriteCommand c, CancellationToken ct)
+    {
+        var n = await db.Contacts.Where(x => x.Id == c.Id && x.UserId == me.UserId && !x.IsAutoSaved)
+            .ExecuteUpdateAsync(x => x.SetProperty(y => y.IsFavorite, c.Favorite).SetProperty(y => y.UpdatedAt, DateTimeOffset.UtcNow), ct);
+        return n == 0 ? throw AppException.NotFound("contact_not_found") : Unit.Value;
     }
 }
 

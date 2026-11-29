@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { App, Avatar, Button, Checkbox, DatePicker, Dropdown, Empty, Input, List, Modal, Pagination, Select, Space, Tabs, Tag, Typography, Upload } from "antd";
-import { CalendarOutlined, DeleteOutlined, DownloadOutlined, EditOutlined, FlagOutlined, MailOutlined, MergeCellsOutlined, MinusCircleOutlined, PlusOutlined, TeamOutlined, UploadOutlined, UserOutlined } from "@ant-design/icons";
+import { CalendarOutlined, DeleteOutlined, DownloadOutlined, EditOutlined, FlagOutlined, MailOutlined, MergeCellsOutlined, MinusCircleOutlined, PlusOutlined, TeamOutlined, UploadOutlined, UserOutlined, StarFilled, StarOutlined } from "@ant-design/icons";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { ApiError } from "../../api/client";
@@ -22,6 +22,7 @@ export function ContactsPage() {
       <Typography.Title level={4} id="contacts-title">{t("contacts.title")}</Typography.Title>
       <Tabs activeKey={tab} onChange={setTab} items={[
         { key: "mine", label: t("contacts.mine"), children: <ContactList other={false} /> },
+        { key: "favorites", label: t("contacts.favorites"), children: <ContactList other={false} favorites /> },
         { key: "other", label: t("contacts.other"), children: <ContactList other /> },
         { key: "dir", label: t("contacts.directory"), children: <Directory /> },
       ]} />
@@ -38,7 +39,7 @@ function download(blob: Blob, name: string) {
   URL.revokeObjectURL(url);
 }
 
-function ContactList({ other }: { other: boolean }) {
+function ContactList({ other, favorites = false }: { other: boolean; favorites?: boolean }) {
   const { t, i18n } = useTranslation();
   const { message, modal } = App.useApp();
   const qc = useQueryClient();
@@ -54,7 +55,7 @@ function ContactList({ other }: { other: boolean }) {
   const shares = useQuery({ queryKey: contactKeys.shares, queryFn: contactsApi.shares, enabled: !other });
   const readOnly = owner !== null;
   const navigate = useNavigate();
-  const list = useQuery({ queryKey: [...contactKeys.all, q, group, other, page, owner], queryFn: () => contactsApi.list(q, readOnly ? null : group, other, page, owner) });
+  const list = useQuery({ queryKey: [...contactKeys.all, q, group, other, page, owner, favorites], queryFn: () => contactsApi.list(q, readOnly ? null : group, other, page, owner, favorites) });
   const followUp = async (c: Contact) => {
     try {
       await tasksApi.create({ title: t("contacts.followUpTitle", { name: c.displayName }), notes: c.emails[0]?.value ?? null,
@@ -147,6 +148,11 @@ function ContactList({ other }: { other: boolean }) {
             onClick={() => navigate(`/calendar?meet=1&title=&guests=${encodeURIComponent(c.emails[0]!.value)}`)} />] : []),
           <Button key="follow" type="text" icon={<FlagOutlined />} aria-label={t("contacts.followUp", { name: c.displayName })} onClick={() => void followUp(c)} />,
           ...(readOnly ? [] : [
+            ...(!other && !readOnly ? [
+              <Button key="fav" type="text" icon={c.isFavorite ? <StarFilled /> : <StarOutlined />} aria-pressed={!!c.isFavorite}
+                aria-label={t(c.isFavorite ? "contacts.unfavorite" : "contacts.favorite", { name: c.displayName })}
+                onClick={() => void contactsApi.setFavorite(c.id, !c.isFavorite).then(() => qc.invalidateQueries({ queryKey: contactKeys.all }))} />,
+            ] : []),
             <Button key="e" type="text" icon={<EditOutlined />} aria-label={other ? t("contacts.save") : t("contacts.edit")} onClick={() => setEdit({ id: c.id, value: toInput(c) })} />,
             <Button key="d" type="text" danger icon={<DeleteOutlined />} aria-label={t("contacts.delete")}
               onClick={() => modal.confirm({ title: t("contacts.deleteConfirm", { name: c.displayName }), okButtonProps: { danger: true },

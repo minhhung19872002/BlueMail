@@ -947,7 +947,10 @@
     "manager": "Tên người quản lý",
     "anniversary": "Ngày kỷ niệm",
     "anniversaryOn": "Kỷ niệm {date}",
-    "managerIs": "Quản lý: {name}"
+    "managerIs": "Quản lý: {name}",
+    "favorites": "Yêu thích",
+    "favorite": "Thêm {name} vào yêu thích",
+    "unfavorite": "Bỏ {name} khỏi yêu thích"
   },
   "settings": {
     "title": "Cài đặt",

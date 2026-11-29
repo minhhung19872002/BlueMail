@@ -29,6 +29,8 @@ export interface Contact {
   nickname: string | null;
   manager: string | null;
   anniversary: string | null;
+  /** Outlook People "Favorites". */
+  isFavorite?: boolean;
 }
 
 export interface ContactPage {
@@ -96,8 +98,10 @@ export const contactKeys = {
 };
 
 export const contactsApi = {
-  list: (q: string, groupId: string | null, other: boolean, page: number, owner: string | null = null) => {
+  setFavorite: (id: string, favorite: boolean) => api.put<boolean>(`/api/v1/contacts/${id}/favorite`, { favorite }),
+  list: (q: string, groupId: string | null, other: boolean, page: number, owner: string | null = null, favorites = false) => {
     const p = new URLSearchParams({ page: String(page), pageSize: "50", other: String(other) });
+    if (favorites) p.set("favorites", "true");
     if (q) p.set("q", q);
     if (groupId) p.set("groupId", groupId);
     if (owner) p.set("owner", owner);

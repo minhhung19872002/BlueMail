@@ -19,8 +19,19 @@ public sealed class ContactsController(ISender mediator) : ControllerBase
     [HttpGet]
     [SelfGuarded(Own)]
     public async Task<ApiResponse<Paged<ContactDto>>> List([FromQuery] string? q, [FromQuery] Guid? groupId, [FromQuery] bool other = false, [FromQuery] int page = 1,
-        [FromQuery] int pageSize = 50, [FromQuery] Guid? owner = null, CancellationToken ct = default) =>
-        ApiResponses.Ok(await mediator.Send(new ListContactsQuery(q, groupId, other, page, pageSize, owner), ct));
+        [FromQuery] int pageSize = 50, [FromQuery] Guid? owner = null, [FromQuery] bool favorites = false, CancellationToken ct = default) =>
+        ApiResponses.Ok(await mediator.Send(new ListContactsQuery(q, groupId, other, page, pageSize, owner, favorites), ct));
+
+    public sealed record FavoriteBody(bool Favorite);
+
+    /// <summary>Outlook People "Favorites".</summary>
+    [HttpPut("{id:guid}/favorite")]
+    [SelfGuarded(Own)]
+    public async Task<ApiResponse<bool>> Favorite(Guid id, [FromBody] FavoriteBody body, CancellationToken ct)
+    {
+        await mediator.Send(new SetContactFavoriteCommand(id, body.Favorite), ct);
+        return ApiResponses.Ok(true);
+    }
 
     /// <summary>Who may read my contacts, and whose contacts I may open (Outlook "Share Contacts").</summary>
     [HttpGet("shares")]

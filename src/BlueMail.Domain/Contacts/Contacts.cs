@@ -31,6 +31,9 @@ public class Contact : TenantEntity
     public string? Manager { get; set; }
     public string? Anniversary { get; set; }
 
+    /// <summary>Outlook People "Favorites": shown in their own list.</summary>
+    public bool IsFavorite { get; set; }
+
     public byte[]? PhotoSha256 { get; set; }
     public string? PhotoContentType { get; set; }
     public bool IsAutoSaved { get; set; }
