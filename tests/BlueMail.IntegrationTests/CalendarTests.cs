@@ -317,12 +317,15 @@ public class CalendarTests(StackFixture stack)
         {
             displayName = "Birthday " + tag, emails = Array.Empty<object>(), phones = Array.Empty<object>(), birthday = "--02-29", department = "Sales",
             website = "javascript:alert(1)", addresses = new[] { new { value = "1 Le Loi, HCM", label = "work" } },
+            nickname = "  Bin  ", manager = "Lê Thị Hoa", anniversary = "2015-10-20",
         }))).GetGuid();
         var saved = (await Data(await sofia.GetAsync($"/api/v1/contacts?q={tag}"))).GetProperty("items").EnumerateArray().Single();
         saved.GetProperty("birthday").GetString().Should().Be("--02-29");
         saved.GetProperty("department").GetString().Should().Be("Sales");
         saved.GetProperty("website").ValueKind.Should().Be(JsonValueKind.Null, "only http(s) links are kept");
         saved.GetProperty("addresses")[0].GetProperty("value").GetString().Should().Be("1 Le Loi, HCM");
+        (saved.GetProperty("nickname").GetString(), saved.GetProperty("manager").GetString(), saved.GetProperty("anniversary").GetString())
+            .Should().Be(("Bin", "Lê Thị Hoa", "2015-10-20"));
 
         var day = new DateTimeOffset(2027, 2, 28, 0, 0, 0, TimeSpan.Zero);
         var events = (await Data(await sofia.GetAsync(Range(day.AddDays(-1), day.AddDays(2))))).EnumerateArray()

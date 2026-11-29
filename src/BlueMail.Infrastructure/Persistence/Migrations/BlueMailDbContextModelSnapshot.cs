@@ -929,6 +929,11 @@ namespace BlueMail.Infrastructure.Persistence.Migrations
                         .HasColumnName("addresses")
                         .HasDefaultValueSql("'[]'::jsonb");
 
+                    b.Property<string>("Anniversary")
+                        .HasMaxLength(10)
+                        .HasColumnType("character varying(10)")
+                        .HasColumnName("anniversary");
+
                     b.Property<string>("Birthday")
                         .HasMaxLength(10)
                         .HasColumnType("character varying(10)")
@@ -980,6 +985,16 @@ namespace BlueMail.Infrastructure.Persistence.Migrations
                     b.Property<DateTimeOffset?>("LastContactedAt")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("last_contacted_at");
+
+                    b.Property<string>("Manager")
+                        .HasMaxLength(300)
+                        .HasColumnType("character varying(300)")
+                        .HasColumnName("manager");
+
+                    b.Property<string>("Nickname")
+                        .HasMaxLength(300)
+                        .HasColumnType("character varying(300)")
+                        .HasColumnName("nickname");
 
                     b.Property<string>("Notes")
                         .HasMaxLength(10000)

@@ -882,7 +882,12 @@
     "noYear": "Không rõ năm",
     "addresses": "Địa chỉ",
     "address": "Địa chỉ",
-    "addAddress": "Thêm địa chỉ"
+    "addAddress": "Thêm địa chỉ",
+    "nickname": "Biệt danh",
+    "manager": "Tên người quản lý",
+    "anniversary": "Ngày kỷ niệm",
+    "anniversaryOn": "Kỷ niệm {date}",
+    "managerIs": "Quản lý: {name}"
   },
   "settings": {
     "title": "Cài đặt",

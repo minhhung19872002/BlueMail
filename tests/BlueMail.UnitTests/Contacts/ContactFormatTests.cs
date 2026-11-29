@@ -282,5 +282,21 @@ public class ContactDetailsTests
         c.Birthday.Should().Be("1985-04-12");
         c.Addresses.Single().Should().Be(new LabeledValue("1 Le Loi, HCM", "work"));
     }
+
+    [Fact]
+    public void Nickname_manager_and_anniversary_round_trip_through_vcard_and_csv()
+    {
+        var card = new ContactCard { DisplayName = "Trần Văn An", Nickname = "An béo", Manager = "Lê Thị Hoa, Trưởng phòng", Anniversary = "2015-10-20" };
+        var text = VCard.Write([card]);
+        text.Should().Contain("NICKNAME:An béo").And.Contain("X-MS-MANAGER:Lê Thị Hoa\\, Trưởng phòng").And.Contain("ANNIVERSARY:20151020");
+        var back = VCard.Read(text).Single();
+        (back.Nickname, back.Manager, back.Anniversary).Should().Be(("An béo", "Lê Thị Hoa, Trưởng phòng", "2015-10-20"));
+
+        var csv = ContactCsv.Read(ContactCsv.Write([card])).Single();
+        (csv.Nickname, csv.Manager, csv.Anniversary).Should().Be(("An béo", "Lê Thị Hoa, Trưởng phòng", "2015-10-20"));
+        var outlook = ContactCsv.Read("First Name,E-mail Address,Nickname,Manager's Name,Anniversary\r\nAn,an@abc.vn,Bin,Mr Lâm,--10-20\r\n").Single();
+        (outlook.Nickname, outlook.Manager, outlook.Anniversary).Should().Be(("Bin", "Mr Lâm", "--10-20"));
+        VCard.Read("BEGIN:VCARD\r\nVERSION:3.0\r\nFN:X\r\nX-ANNIVERSARY:2001-02-03\r\nEND:VCARD\r\n").Single().Anniversary.Should().Be("2001-02-03");
+    }
 }
 

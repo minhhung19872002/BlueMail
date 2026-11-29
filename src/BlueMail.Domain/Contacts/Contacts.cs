@@ -25,6 +25,12 @@ public class Contact : TenantEntity
     /// <summary>"YYYY-MM-DD", or "--MM-DD" when the year is not known (vCard BDAY, RFC 6350 4.3.1).</summary>
     public string? Birthday { get; set; }
 
+    /// <summary>Outlook contact details: nickname, manager's name, anniversary (same format as the birthday).</summary>
+    public string? Nickname { get; set; }
+
+    public string? Manager { get; set; }
+    public string? Anniversary { get; set; }
+
     public byte[]? PhotoSha256 { get; set; }
     public string? PhotoContentType { get; set; }
     public bool IsAutoSaved { get; set; }

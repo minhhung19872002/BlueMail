@@ -97,7 +97,7 @@ function ContactList({ other }: { other: boolean }) {
   };
 
   const toInput = (c: Contact): ContactInput => ({ displayName: c.displayName, emails: c.emails, phones: c.phones, org: c.org, title: c.title, notes: c.notes, groupIds: c.groupIds,
-    department: c.department, website: c.website, addresses: c.addresses ?? [], birthday: c.birthday });
+    department: c.department, website: c.website, addresses: c.addresses ?? [], birthday: c.birthday, nickname: c.nickname, manager: c.manager, anniversary: c.anniversary });
 
   return (
     <>
@@ -120,7 +120,7 @@ function ContactList({ other }: { other: boolean }) {
               </Button>
             )}
             <Button type="primary" icon={<PlusOutlined />} onClick={() => setEdit({ id: null, value: { displayName: "", emails: [{ value: "", label: null }], phones: [], org: null, title: null, notes: null, groupIds: group ? [group] : [],
-              department: null, website: null, addresses: [], birthday: null } })}>
+              department: null, website: null, addresses: [], birthday: null, nickname: null, manager: null, anniversary: null } })}>
               {t("contacts.new")}
             </Button>
             <Upload accept=".vcf,.csv,text/vcard,text/csv" showUploadList={false} beforeUpload={(f) => void importFile(f) as unknown as boolean}>
@@ -157,7 +157,9 @@ function ContactList({ other }: { other: boolean }) {
             avatar={<ContactAvatar c={c} photo={!readOnly} />}
             title={c.displayName}
             description={[c.emails.map((e) => e.value).join(", "), c.phones[0]?.value, [c.title, c.department, c.org].filter(Boolean).join(", "),
-              c.birthday ? `🎂 ${birthdayLabel(c.birthday, i18n.language)}` : null].filter(Boolean).join(" · ")}
+              c.birthday ? `🎂 ${birthdayLabel(c.birthday, i18n.language)}` : null,
+              c.anniversary ? t("contacts.anniversaryOn", { date: birthdayLabel(c.anniversary, i18n.language) }) : null,
+              c.manager ? t("contacts.managerIs", { name: c.manager }) : null].filter(Boolean).join(" · ")}
           />
           {c.groupIds.map((g) => <Tag key={g}>{groups.data?.find((x) => x.id === g)?.name}</Tag>)}
         </List.Item>
@@ -247,12 +249,15 @@ function ContactEditor({ id, value, groups, onClose, onSaved }: {
     <Modal open width="min(640px, 96vw)" title={id ? t("contacts.edit") : t("contacts.new")} onCancel={onClose} onOk={() => void save()} okText={t("contacts.save")}>
       <Space direction="vertical" className="bm-full">
         <Input value={c.displayName} maxLength={300} placeholder={t("contacts.name")} aria-label={t("contacts.name")} onChange={(e) => setC({ ...c, displayName: e.target.value })} />
+        <Input value={c.nickname ?? ""} maxLength={300} placeholder={t("contacts.nickname")} aria-label={t("contacts.nickname")} onChange={(e) => setC({ ...c, nickname: e.target.value || null })} />
         <ValueRows label={t("contacts.emails")} type="email" values={c.emails} onChange={(emails) => setC({ ...c, emails })} />
         <ValueRows label={t("contacts.phones")} type="tel" values={c.phones} onChange={(phones) => setC({ ...c, phones })} />
         <Input value={c.org ?? ""} maxLength={300} placeholder={t("contacts.org")} aria-label={t("contacts.org")} onChange={(e) => setC({ ...c, org: e.target.value || null })} />
         <Input value={c.title ?? ""} maxLength={300} placeholder={t("contacts.jobTitle")} aria-label={t("contacts.jobTitle")} onChange={(e) => setC({ ...c, title: e.target.value || null })} />
         <Input value={c.department ?? ""} maxLength={300} placeholder={t("contacts.department")} aria-label={t("contacts.department")}
           onChange={(e) => setC({ ...c, department: e.target.value || null })} />
+        <Input value={c.manager ?? ""} maxLength={300} placeholder={t("contacts.manager")} aria-label={t("contacts.manager")}
+          onChange={(e) => setC({ ...c, manager: e.target.value || null })} />
         <Input value={c.website ?? ""} maxLength={2000} type="url" placeholder={t("contacts.website")} aria-label={t("contacts.website")}
           onChange={(e) => setC({ ...c, website: e.target.value || null })} />
         <Space wrap>
@@ -263,6 +268,9 @@ function ContactEditor({ id, value, groups, onClose, onSaved }: {
             onChange={(e) => setC({ ...c, birthday: c.birthday ? (e.target.checked ? `--${c.birthday.slice(-5)}` : `2000-${c.birthday.slice(-5)}`) : null })}>
             {t("contacts.noYear")}
           </Checkbox>
+          <DatePicker value={c.anniversary && !c.anniversary.startsWith("--") ? dayjs(c.anniversary) : null} format="DD/MM/YYYY"
+            placeholder={t("contacts.anniversary")} aria-label={t("contacts.anniversary")}
+            onChange={(d) => setC({ ...c, anniversary: d ? d.format("YYYY-MM-DD") : null })} />
         </Space>
         <AddressRows values={c.addresses} onChange={(addresses) => setC({ ...c, addresses })} />
         <Input.TextArea value={c.notes ?? ""} maxLength={10_000} autoSize={{ minRows: 2, maxRows: 6 }} placeholder={t("contacts.notes")} aria-label={t("contacts.notes")}

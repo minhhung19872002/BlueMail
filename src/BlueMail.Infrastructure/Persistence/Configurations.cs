@@ -950,6 +950,9 @@ internal sealed class ContactConfig : IEntityTypeConfiguration<BlueMail.Domain.C
         b.Property(x => x.Phones).HasColumnType("jsonb");
         b.Property(x => x.Org).HasMaxLength(300);
         b.Property(x => x.Department).HasMaxLength(300);
+        b.Property(x => x.Nickname).HasMaxLength(300);
+        b.Property(x => x.Manager).HasMaxLength(300);
+        b.Property(x => x.Anniversary).HasMaxLength(10);
         b.Property(x => x.Website).HasMaxLength(2000);
         b.Property(x => x.Addresses).HasColumnType("jsonb").HasDefaultValueSql("'[]'::jsonb");
         b.Property(x => x.Birthday).HasMaxLength(10);

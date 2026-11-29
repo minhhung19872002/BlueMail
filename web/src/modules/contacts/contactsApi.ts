@@ -25,6 +25,10 @@ export interface Contact {
   addresses: LabeledValue[];
   /** "YYYY-MM-DD", or "--MM-DD" when the year is not known. */
   birthday: string | null;
+  /** Outlook details: nickname, manager's name, anniversary ("YYYY-MM-DD"). */
+  nickname: string | null;
+  manager: string | null;
+  anniversary: string | null;
 }
 
 export interface ContactPage {
@@ -72,6 +76,9 @@ export interface ContactInput {
   website: string | null;
   addresses: LabeledValue[];
   birthday: string | null;
+  nickname: string | null;
+  manager: string | null;
+  anniversary: string | null;
 }
 
 /** A birthday for display: "12 Apr 1985", or "12 Apr" without a year. */

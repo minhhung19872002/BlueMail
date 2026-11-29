@@ -20,6 +20,9 @@ public sealed record ContactCard
     public string? Website { get; init; }
     public IReadOnlyList<LabeledValue> Addresses { get; init; } = [];
     public string? Birthday { get; init; }
+    public string? Nickname { get; init; }
+    public string? Manager { get; init; }
+    public string? Anniversary { get; init; }
 }
 
 /// <summary>Contact birthdays: "YYYY-MM-DD" or "--MM-DD" (year unknown), as vCard writes them.</summary>
@@ -238,6 +241,9 @@ public static class VCard
             Website = Text("URL"),
             Addresses = addresses,
             Birthday = Birthdays.Normalize(Text("BDAY")),
+            Nickname = Text("NICKNAME"),
+            Manager = Text("X-MS-MANAGER") ?? Text("X-MANAGER"),
+            Anniversary = Birthdays.Normalize(Text("ANNIVERSARY") ?? Text("X-ANNIVERSARY")),
         };
     }
 
@@ -281,6 +287,23 @@ public static class VCard
                 // vCard 4.0 basic format: 19850412, or --0412 without a year (RFC 6350 4.3.1).
                 var noYear = c.Birthday.StartsWith("--", StringComparison.Ordinal);
                 Line(sb, "BDAY:" + (noYear ? "--" : "") + c.Birthday.Replace("-", "", StringComparison.Ordinal));
+            }
+
+            if (c.Anniversary is not null)
+            {
+                var noYear = c.Anniversary.StartsWith("--", StringComparison.Ordinal);
+                Line(sb, "ANNIVERSARY:" + (noYear ? "--" : "") + c.Anniversary.Replace("-", "", StringComparison.Ordinal));
+            }
+
+            if (c.Nickname is not null)
+            {
+                Line(sb, "NICKNAME:" + Escape(c.Nickname));
+            }
+
+            if (c.Manager is not null)
+            {
+                // Outlook's own property for the manager's name (vCard has no standard one).
+                Line(sb, "X-MS-MANAGER:" + Escape(c.Manager));
             }
 
             if (c.Title is not null)
@@ -583,6 +606,9 @@ public static class ContactCsv
                 Notes = Col(r, "Notes"),
                 Website = Col(r, "Website 1 - Value", "Web Page"),
                 Birthday = Birthdays.Normalize(Col(r, "Birthday")),
+                Nickname = Col(r, "Nickname"),
+                Manager = Col(r, "Manager's Name"),
+                Anniversary = Birthdays.Normalize(Col(r, "Anniversary")),
                 Addresses = new[] { ("Address 1 - Formatted", (string?)null), ("Business Address", "work"), ("Home Address", "home") }
                     .Select(x => Col(r, x.Item1) is { } v ? new LabeledValue(v, x.Item2) : null).OfType<LabeledValue>().ToList(),
             });
@@ -596,7 +622,7 @@ public static class ContactCsv
         var sb = new StringBuilder();
         string[] header = ["Name", "E-mail 1 - Type", "E-mail 1 - Value", "E-mail 2 - Type", "E-mail 2 - Value", "E-mail 3 - Type", "E-mail 3 - Value",
             "Phone 1 - Type", "Phone 1 - Value", "Phone 2 - Type", "Phone 2 - Value", "Organization Name", "Organization Title", "Notes",
-            "Organization 1 - Department", "Website 1 - Value", "Birthday", "Address 1 - Formatted"];
+            "Organization 1 - Department", "Website 1 - Value", "Birthday", "Address 1 - Formatted", "Nickname", "Manager's Name", "Anniversary"];
         sb.Append(string.Join(',', header)).Append("\r\n");
         foreach (var c in cards)
         {
@@ -613,7 +639,7 @@ public static class ContactCsv
                 cells.Add(c.Phones.ElementAtOrDefault(i)?.Value);
             }
 
-            cells.AddRange([c.Org, c.Title, c.Notes, c.Department, c.Website, c.Birthday, c.Addresses.FirstOrDefault()?.Value]);
+            cells.AddRange([c.Org, c.Title, c.Notes, c.Department, c.Website, c.Birthday, c.Addresses.FirstOrDefault()?.Value, c.Nickname, c.Manager, c.Anniversary]);
             sb.Append(string.Join(',', cells.Select(Quote))).Append("\r\n");
         }
 

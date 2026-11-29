@@ -882,7 +882,12 @@
     "noYear": "Year not known",
     "addresses": "Addresses",
     "address": "Address",
-    "addAddress": "Add an address"
+    "addAddress": "Add an address",
+    "nickname": "Nickname",
+    "manager": "Manager's name",
+    "anniversary": "Anniversary",
+    "anniversaryOn": "Anniversary {date}",
+    "managerIs": "Manager: {name}"
   },
   "settings": {
     "title": "Settings",

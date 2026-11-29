@@ -97,7 +97,8 @@ Ký hiệu: ✅ có · ⚠️ có một phần · ❌ chưa có · — không á
 | Gộp liên hệ trùng | ✅ | |
 | Share Contacts, Open Shared Contacts | ✅ | Chia sẻ chỉ xem cho đồng nghiệp cùng tổ chức; ô "Danh bạ của" để mở danh bạ được chia sẻ |
 | Mail Merge | ✅ | Từ một nhóm danh bạ: mỗi người một thư riêng ({{name}}, {{fullName}}, {{email}}), gửi qua đường gửi thường, tối đa 100 |
-| Chi tiết liên hệ: Department, Web page, Birthday, Addresses | ✅ | Phòng ban, Trang web (chỉ http/https), Ngày sinh (có hoặc không rõ năm), tối đa 10 địa chỉ; vCard ORG;unit, URL, BDAY, ADR và cột CSV kiểu Outlook/Google; chưa có Anniversary, Manager, Nickname |
+| Chi tiết liên hệ: Department, Web page, Birthday, Addresses | ✅ | Phòng ban, Trang web (chỉ http/https), Ngày sinh (có hoặc không rõ năm), tối đa 10 địa chỉ; vCard ORG;unit, URL, BDAY, ADR và cột CSV kiểu Outlook/Google |
+| Chi tiết liên hệ: Nickname, Manager's name, Anniversary | ✅ | Biệt danh, Tên người quản lý, Ngày kỷ niệm; vCard NICKNAME, X-MS-MANAGER (thuộc tính của Outlook), ANNIVERSARY (đọc cả X-ANNIVERSARY); cột CSV "Nickname", "Manager's Name", "Anniversary" như Outlook; gộp liên hệ giữ lại |
 | Lịch sinh nhật | ✅ | Sinh nhật của liên hệ hiện cả ngày trên lịch của mình mỗi năm (29/2 sang 28/2 năm thường), chỉ xem, "Mở liên hệ"; người xem lịch chia sẻ không thấy |
 | Meeting / Follow Up từ liên hệ | ✅ | Nút Họp (sự kiện mới mời liên hệ) và Theo dõi (việc cần làm hạn ngày mai) |
 

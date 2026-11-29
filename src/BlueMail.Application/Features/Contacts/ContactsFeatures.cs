@@ -14,7 +14,8 @@ namespace BlueMail.Application.Features.Contacts;
 
 public sealed record ContactDto(Guid Id, string DisplayName, IReadOnlyList<LabeledValue> Emails, IReadOnlyList<LabeledValue> Phones, string? Org, string? Title,
     string? Notes, bool HasPhoto, bool IsAutoSaved, DateTimeOffset? LastContactedAt, IReadOnlyList<Guid> GroupIds,
-    string? Department = null, string? Website = null, IReadOnlyList<LabeledValue>? Addresses = null, string? Birthday = null);
+    string? Department = null, string? Website = null, IReadOnlyList<LabeledValue>? Addresses = null, string? Birthday = null,
+    string? Nickname = null, string? Manager = null, string? Anniversary = null);
 
 public static class ContactMapping
 {
@@ -23,12 +24,14 @@ public static class ContactMapping
     public static IReadOnlyList<LabeledValue> Values(string json) => JsonSerializer.Deserialize<List<LabeledValue>>(json, Json) ?? [];
 
     public static ContactDto ToDto(Contact c, IReadOnlyList<Guid> groups) => new(c.Id, c.DisplayName, Values(c.Emails), Values(c.Phones), c.Org, c.Title, c.Notes,
-        c.PhotoSha256 is not null, c.IsAutoSaved, c.LastContactedAt, groups, c.Department, c.Website, Values(c.Addresses), c.Birthday);
+        c.PhotoSha256 is not null, c.IsAutoSaved, c.LastContactedAt, groups, c.Department, c.Website, Values(c.Addresses), c.Birthday,
+        c.Nickname, c.Manager, c.Anniversary);
 
     public static ContactCard ToCard(Contact c) => new()
     {
         DisplayName = c.DisplayName, Emails = Values(c.Emails), Phones = Values(c.Phones), Org = c.Org, Title = c.Title, Notes = c.Notes,
         Department = c.Department, Website = c.Website, Addresses = Values(c.Addresses), Birthday = c.Birthday,
+        Nickname = c.Nickname, Manager = c.Manager, Anniversary = c.Anniversary,
     };
 
     /// <summary>Writes the card's fields onto the row (and the lower-cased address keys used for lookups).</summary>
@@ -53,6 +56,9 @@ public static class ContactMapping
         c.Addresses = JsonSerializer.Serialize(card.Addresses.Where(a => a.Value.Trim().Length is > 0 and <= 1000)
             .Select(a => a with { Value = a.Value.Trim(), Label = Clip(a.Label, 50) }).Take(10).ToList(), Json);
         c.Birthday = Birthdays.Normalize(card.Birthday);
+        c.Nickname = Clip(card.Nickname?.Trim(), 300);
+        c.Manager = Clip(card.Manager?.Trim(), 300);
+        c.Anniversary = Birthdays.Normalize(card.Anniversary);
     }
 
     private static string? Clip(string? s, int max) => string.IsNullOrEmpty(s) ? null : s.Length <= max ? s : s[..max];
@@ -94,7 +100,7 @@ public sealed class ListContactsHandler(BlueMailDbContext db, ICurrentUser me) :
 
 public sealed record SaveContactCommand(Guid? Id, string DisplayName, IReadOnlyList<LabeledValue> Emails, IReadOnlyList<LabeledValue> Phones, string? Org,
     string? Title, string? Notes, IReadOnlyList<Guid>? GroupIds, string? Department = null, string? Website = null, IReadOnlyList<LabeledValue>? Addresses = null,
-    string? Birthday = null) : IRequest<Guid>;
+    string? Birthday = null, string? Nickname = null, string? Manager = null, string? Anniversary = null) : IRequest<Guid>;
 
 public sealed class SaveContactValidator : AbstractValidator<SaveContactCommand>
 {
@@ -108,6 +114,9 @@ public sealed class SaveContactValidator : AbstractValidator<SaveContactCommand>
         RuleFor(x => x.Notes).MaximumLength(10_000).WithErrorCode(ValidationCodes.TooLong);
         RuleFor(x => x.Birthday).Must(b => string.IsNullOrWhiteSpace(b) || Birthdays.Normalize(b) is not null).WithErrorCode("invalid_date");
         RuleFor(x => x.Website).MaximumLength(2000).WithErrorCode(ValidationCodes.TooLong);
+        RuleFor(x => x.Anniversary).Must(b => string.IsNullOrWhiteSpace(b) || Birthdays.Normalize(b) is not null).WithErrorCode("invalid_date");
+        RuleFor(x => x.Nickname).MaximumLength(300).WithErrorCode(ValidationCodes.TooLong);
+        RuleFor(x => x.Manager).MaximumLength(300).WithErrorCode(ValidationCodes.TooLong);
         RuleFor(x => x.Addresses).Must(a => a is null || a.Count <= 10).WithErrorCode(ValidationCodes.TooMany);
     }
 }
@@ -138,6 +147,7 @@ public sealed class SaveContactHandler(BlueMailDbContext db, ICurrentUser me) : 
         {
             DisplayName = c.DisplayName, Emails = c.Emails, Phones = c.Phones, Org = c.Org, Title = c.Title, Notes = c.Notes,
             Department = c.Department, Website = c.Website, Addresses = c.Addresses ?? [], Birthday = c.Birthday,
+            Nickname = c.Nickname, Manager = c.Manager, Anniversary = c.Anniversary,
         });
         row.IsAutoSaved = false; // editing an "other contact" makes it a real one
         if (c.GroupIds is { } groups)
@@ -367,6 +377,9 @@ public static class ContactMerge
         Department = a.Department ?? b.Department,
         Website = a.Website ?? b.Website,
         Birthday = a.Birthday ?? b.Birthday,
+        Nickname = a.Nickname ?? b.Nickname,
+        Manager = a.Manager ?? b.Manager,
+        Anniversary = a.Anniversary ?? b.Anniversary,
         Addresses = a.Addresses.Concat(b.Addresses).DistinctBy(x => x.Value.Trim().ToLowerInvariant()).ToList(),
         Notes = a.Notes is null ? b.Notes : b.Notes is null || a.Notes.Contains(b.Notes, StringComparison.Ordinal) ? a.Notes : a.Notes + "\n\n" + b.Notes,
     };
