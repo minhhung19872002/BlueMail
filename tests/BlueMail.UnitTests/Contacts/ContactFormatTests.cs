@@ -207,3 +207,64 @@ public class UnsubscribeAndSettingsTests
     public void The_web_search_folder_presets_are_valid_queries(string query) =>
         MailSettings.Normalize(new MailSettings { SearchFolders = [new SearchFolder("f", "F", query)] }).SearchFolders.Should().ContainSingle();
 }
+
+public class ContactDetailsTests
+{
+    [Theory]
+    [InlineData("19850412", "1985-04-12")]
+    [InlineData("1985-04-12", "1985-04-12")]
+    [InlineData("1985-04-12T00:00:00Z", "1985-04-12")]
+    [InlineData("--0412", "--04-12")]
+    [InlineData("--02-29", "--02-29")]
+    [InlineData("1985-02-30", null)]
+    [InlineData("tomorrow", null)]
+    [InlineData("", null)]
+    public void Birthdays_are_normalised(string input, string? expected) => Birthdays.Normalize(input).Should().Be(expected);
+
+    [Fact]
+    public void A_29_february_birthday_falls_on_the_28th_in_other_years()
+    {
+        Birthdays.In("--02-29", 2027).Should().Be(new DateOnly(2027, 2, 28));
+        Birthdays.In("2000-02-29", 2028).Should().Be(new DateOnly(2028, 2, 29));
+        Birthdays.In(null, 2027).Should().BeNull();
+    }
+
+    [Fact]
+    public void Outlook_details_round_trip_through_vcard()
+    {
+        var card = new ContactCard
+        {
+            DisplayName = "Trần Văn An", Org = "Công ty ABC", Department = "Kế toán; thuế", Website = "https://abc.vn/an",
+            Addresses = [new LabeledValue("12 Lê Lợi, Quận 1, TP HCM", "work")], Birthday = "--04-12",
+        };
+        var text = VCard.Write([card]);
+        text.Should().Contain("ORG:Công ty ABC;Kế toán\\; thuế").And.Contain("BDAY:--0412").And.Contain("URL:https://abc.vn/an").And.Contain("ADR;TYPE=work:;;12 Lê Lợi\\, Quận 1\\, TP HCM;;;;");
+        var back = VCard.Read(text).Single();
+        back.Department.Should().Be("Kế toán; thuế");
+        back.Birthday.Should().Be("--04-12");
+        back.Website.Should().Be("https://abc.vn/an");
+        back.Addresses.Should().ContainSingle().Which.Value.Should().Be("12 Lê Lợi, Quận 1, TP HCM");
+    }
+
+    [Fact]
+    public void Structured_addresses_from_other_programs_become_one_line()
+    {
+        var text = "BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Bob\r\nADR;TYPE=HOME:;;1 Main St;Springfield;IL;62701;USA\r\nBDAY:1990-07-04\r\nEND:VCARD\r\n";
+        var c = VCard.Read(text).Single();
+        c.Addresses.Single().Value.Should().Be("1 Main St, Springfield, IL, 62701, USA");
+        c.Addresses.Single().Label.Should().Be("home");
+        c.Birthday.Should().Be("1990-07-04");
+    }
+
+    [Fact]
+    public void Outlook_csv_columns_are_read()
+    {
+        var csv = "First Name,Last Name,E-mail Address,Department,Web Page,Birthday,Business Address\r\nAn,Tran,an@abc.vn,Sales,abc.vn,1985-04-12,\"1 Le Loi, HCM\"\r\n";
+        var c = ContactCsv.Read(csv).Single();
+        c.Department.Should().Be("Sales");
+        c.Website.Should().Be("abc.vn");
+        c.Birthday.Should().Be("1985-04-12");
+        c.Addresses.Single().Should().Be(new LabeledValue("1 Le Loi, HCM", "work"));
+    }
+}
+

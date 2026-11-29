@@ -938,6 +938,10 @@ internal sealed class ContactConfig : IEntityTypeConfiguration<BlueMail.Domain.C
         b.Property(x => x.Emails).HasColumnType("jsonb");
         b.Property(x => x.Phones).HasColumnType("jsonb");
         b.Property(x => x.Org).HasMaxLength(300);
+        b.Property(x => x.Department).HasMaxLength(300);
+        b.Property(x => x.Website).HasMaxLength(2000);
+        b.Property(x => x.Addresses).HasColumnType("jsonb").HasDefaultValueSql("'[]'::jsonb");
+        b.Property(x => x.Birthday).HasMaxLength(10);
         b.Property(x => x.Title).HasMaxLength(300);
         b.Property(x => x.Notes).HasMaxLength(10_000);
         b.Property(x => x.PhotoContentType).HasMaxLength(50);

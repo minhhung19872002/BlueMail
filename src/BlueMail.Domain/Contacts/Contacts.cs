@@ -15,6 +15,16 @@ public class Contact : TenantEntity
     public string? Org { get; set; }
     public string? Title { get; set; }
     public string? Notes { get; set; }
+
+    /// <summary>Outlook contact details: department (vCard ORG unit), web page, postal addresses (JSON { value, label }).</summary>
+    public string? Department { get; set; }
+
+    public string? Website { get; set; }
+    public string Addresses { get; set; } = "[]";
+
+    /// <summary>"YYYY-MM-DD", or "--MM-DD" when the year is not known (vCard BDAY, RFC 6350 4.3.1).</summary>
+    public string? Birthday { get; set; }
+
     public byte[]? PhotoSha256 { get; set; }
     public string? PhotoContentType { get; set; }
     public bool IsAutoSaved { get; set; }

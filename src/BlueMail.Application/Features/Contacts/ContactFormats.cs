@@ -16,6 +16,63 @@ public sealed record ContactCard
     public string? Notes { get; init; }
     public byte[]? Photo { get; init; }
     public string? PhotoType { get; init; }
+    public string? Department { get; init; }
+    public string? Website { get; init; }
+    public IReadOnlyList<LabeledValue> Addresses { get; init; } = [];
+    public string? Birthday { get; init; }
+}
+
+/// <summary>Contact birthdays: "YYYY-MM-DD" or "--MM-DD" (year unknown), as vCard writes them.</summary>
+public static class Birthdays
+{
+    /// <summary>The stored form of a birthday written as vCard or a form does ("19850412", "1985-04-12", "--0412", "--04-12"); null when not a real date.</summary>
+    public static string? Normalize(string? value)
+    {
+        var v = value?.Trim();
+        if (string.IsNullOrEmpty(v))
+        {
+            return null;
+        }
+
+        if (v.Length > 10 && v[10] == 'T')
+        {
+            v = v[..10]; // a date-time: the date part
+        }
+
+        var noYear = v.StartsWith("--", StringComparison.Ordinal);
+        var digits = new string(v.Where(char.IsAsciiDigit).ToArray());
+        if (noYear && digits.Length == 4 && int.TryParse(digits[..2], out var m1) && int.TryParse(digits[2..], out var d1) && Valid(2000, m1, d1))
+        {
+            return $"--{m1:00}-{d1:00}";
+        }
+
+        if (!noYear && digits.Length == 8 && int.TryParse(digits[..4], out var y) && int.TryParse(digits[4..6], out var m) && int.TryParse(digits[6..], out var d)
+            && y is >= 1800 and <= 2200 && Valid(y, m, d))
+        {
+            return $"{y:0000}-{m:00}-{d:00}";
+        }
+
+        return null;
+    }
+
+    private static bool Valid(int year, int month, int day) => month is >= 1 and <= 12 && day >= 1 && day <= DateTime.DaysInMonth(year, month);
+
+    /// <summary>Month and day of a stored birthday.</summary>
+    public static (int Month, int Day)? MonthDay(string? stored)
+    {
+        // "YYYY-MM-DD" or "--MM-DD": month and day are the last five characters.
+        if (stored is not { Length: 7 or 10 } s)
+        {
+            return null;
+        }
+
+        var md = s[^5..];
+        return int.TryParse(md.AsSpan(0, 2), out var m) && int.TryParse(md.AsSpan(3, 2), out var d) ? (m, d) : null;
+    }
+
+    /// <summary>The birthday in <paramref name="year"/> (29 February falls on the 28th in other years).</summary>
+    public static DateOnly? In(string? stored, int year) =>
+        MonthDay(stored) is { } md ? new DateOnly(year, md.Month, Math.Min(md.Day, DateTime.DaysInMonth(year, md.Month))) : null;
 }
 
 /// <summary>
@@ -158,17 +215,29 @@ public static class VCard
             }
         }
 
-        var org = Text("ORG") is { } o ? SplitUnescaped(o, ';')[0] : null;
+        // ORG: organisation;unit - split before unescaping, so "\;" inside a name stays part of it.
+        var orgParts = props.FirstOrDefault(p => p.Name == "ORG") is { Value: { } o } ? SplitUnescaped(o, ';') : [];
+        var org = orgParts.ElementAtOrDefault(0);
+        var department = orgParts.ElementAtOrDefault(1);
+        // ADR: post office box;extended;street;locality;region;postal code;country - shown as one line per address.
+        var addresses = props.Where(p => p.Name == "ADR")
+            .Select(p => new LabeledValue(string.Join(", ", SplitUnescaped(p.Value.Replace("\\n", ", ", StringComparison.OrdinalIgnoreCase), ';')
+                    .Select(x => x.Trim(' ', ',')).Where(x => x.Length > 0)), Label(p.Params)))
+            .Where(a => a.Value.Length > 0).ToList();
         return new ContactCard
         {
             DisplayName = (fn ?? emails.FirstOrDefault()?.Value ?? "").Trim(),
             Emails = emails,
             Phones = phones,
             Org = string.IsNullOrWhiteSpace(org) ? null : org,
+            Department = string.IsNullOrWhiteSpace(department) ? null : department,
             Title = Text("TITLE"),
             Notes = Text("NOTE"),
             Photo = photo,
             PhotoType = photoType,
+            Website = Text("URL"),
+            Addresses = addresses,
+            Birthday = Birthdays.Normalize(Text("BDAY")),
         };
     }
 
@@ -191,9 +260,27 @@ public static class VCard
                 Line(sb, "TEL;VALUE=uri" + (t.Label is null ? "" : ";TYPE=" + Param(t.Label)) + ":tel:" + Escape(t.Value.Replace(" ", "", StringComparison.Ordinal)));
             }
 
-            if (c.Org is not null)
+            if (c.Org is not null || c.Department is not null)
             {
-                Line(sb, "ORG:" + Escape(c.Org));
+                Line(sb, "ORG:" + Escape(c.Org ?? "") + (c.Department is null ? "" : ";" + Escape(c.Department)));
+            }
+
+            foreach (var a in c.Addresses)
+            {
+                // The whole address as the street component: no guessing which part is the city.
+                Line(sb, "ADR" + (a.Label is null ? "" : ";TYPE=" + Param(a.Label)) + ":;;" + Escape(a.Value) + ";;;;");
+            }
+
+            if (c.Website is not null)
+            {
+                Line(sb, "URL:" + Escape(c.Website));
+            }
+
+            if (c.Birthday is not null)
+            {
+                // vCard 4.0 basic format: 19850412, or --0412 without a year (RFC 6350 4.3.1).
+                var noYear = c.Birthday.StartsWith("--", StringComparison.Ordinal);
+                Line(sb, "BDAY:" + (noYear ? "--" : "") + c.Birthday.Replace("-", "", StringComparison.Ordinal));
             }
 
             if (c.Title is not null)
@@ -492,7 +579,12 @@ public static class ContactCsv
                 Phones = phones,
                 Org = Col(r, "Organization 1 - Name", "Organization Name", "Company"),
                 Title = Col(r, "Organization 1 - Title", "Organization Title", "Job Title"),
+                Department = Col(r, "Organization 1 - Department", "Department"),
                 Notes = Col(r, "Notes"),
+                Website = Col(r, "Website 1 - Value", "Web Page"),
+                Birthday = Birthdays.Normalize(Col(r, "Birthday")),
+                Addresses = new[] { ("Address 1 - Formatted", (string?)null), ("Business Address", "work"), ("Home Address", "home") }
+                    .Select(x => Col(r, x.Item1) is { } v ? new LabeledValue(v, x.Item2) : null).OfType<LabeledValue>().ToList(),
             });
         }
 
@@ -503,7 +595,8 @@ public static class ContactCsv
     {
         var sb = new StringBuilder();
         string[] header = ["Name", "E-mail 1 - Type", "E-mail 1 - Value", "E-mail 2 - Type", "E-mail 2 - Value", "E-mail 3 - Type", "E-mail 3 - Value",
-            "Phone 1 - Type", "Phone 1 - Value", "Phone 2 - Type", "Phone 2 - Value", "Organization Name", "Organization Title", "Notes"];
+            "Phone 1 - Type", "Phone 1 - Value", "Phone 2 - Type", "Phone 2 - Value", "Organization Name", "Organization Title", "Notes",
+            "Organization 1 - Department", "Website 1 - Value", "Birthday", "Address 1 - Formatted"];
         sb.Append(string.Join(',', header)).Append("\r\n");
         foreach (var c in cards)
         {
@@ -520,7 +613,7 @@ public static class ContactCsv
                 cells.Add(c.Phones.ElementAtOrDefault(i)?.Value);
             }
 
-            cells.AddRange([c.Org, c.Title, c.Notes]);
+            cells.AddRange([c.Org, c.Title, c.Notes, c.Department, c.Website, c.Birthday, c.Addresses.FirstOrDefault()?.Value]);
             sb.Append(string.Join(',', cells.Select(Quote))).Append("\r\n");
         }
 

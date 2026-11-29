@@ -34,6 +34,8 @@ export interface CalendarEvent {
   showAs: ShowAs;
   /** Outlook "Private": on someone else's calendar only the time is sent (summary empty). */
   private: boolean;
+  /** "BIRTHDAY": a contact's birthday (read-only; the id is the contact's). */
+  kind?: "EVENT" | "BIRTHDAY";
   /** Set on events of a calendar shared with the user (whose it is and what they may do). */
   owner?: SharedCalendar;
 }

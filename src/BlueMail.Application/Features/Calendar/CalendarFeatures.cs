@@ -38,7 +38,8 @@ public sealed record EventOccurrenceDto(
     int? ReminderMinutes,
     string? Color,
     string ShowAs = "BUSY",
-    bool Private = false);
+    bool Private = false,
+    string Kind = "EVENT");
 
 public static class CalendarLimits
 {
@@ -87,7 +88,47 @@ public sealed class ListEventsHandler(BlueMailDbContext db, ICurrentUser me) : I
             }
         }
 
+        if (owner == me.UserId)
+        {
+            result.AddRange(await BirthdaysAsync(q.From, q.To, ct));
+        }
+
         return result.OrderBy(o => o.Start).ThenBy(o => o.Summary, StringComparer.Ordinal).ToList();
+    }
+
+    /// <summary>
+    /// Outlook's birthdays calendar: every contact with a birthday shows on that day each year (all day, free, read-only;
+    /// the id is the contact's). Only on the user's own calendar.
+    /// </summary>
+    private async Task<IEnumerable<EventOccurrenceDto>> BirthdaysAsync(DateTimeOffset from, DateTimeOffset to, CancellationToken ct)
+    {
+        var people = await db.Contacts.AsNoTracking().Where(c => c.UserId == me.UserId && !c.IsAutoSaved && c.Birthday != null)
+            .Select(c => new { c.Id, c.DisplayName, c.Birthday }).Take(25_000).ToListAsync(ct);
+        var culture = CultureInfo.CurrentUICulture;
+        var template = JsonStringLocalizerFactory.Get("calendar.birthday", culture);
+        var list = new List<EventOccurrenceDto>();
+        for (var year = from.UtcDateTime.Year; year <= to.UtcDateTime.Year; year++)
+        {
+            foreach (var p in people)
+            {
+                if (Contacts.Birthdays.In(p.Birthday, year) is not { } day)
+                {
+                    continue;
+                }
+
+                var start = new DateTimeOffset(day.ToDateTime(TimeOnly.MinValue), TimeSpan.Zero);
+                if (start >= to || start.AddDays(1) <= from)
+                {
+                    continue;
+                }
+
+                var summary = JsonStringLocalizerFactory.Format(template, culture, new Dictionary<string, object?> { ["name"] = p.DisplayName });
+                list.Add(new EventOccurrenceDto(p.Id, "birthday:" + p.Id.ToString("N"), summary, null, null, start, start.AddDays(1), true, "UTC", "FREQ=YEARLY", true,
+                    false, null, p.DisplayName, [], null, "CONFIRMED", null, "purple", ShowAs.Free, false, "BIRTHDAY")); // organizer name = whose birthday
+            }
+        }
+
+        return list;
     }
 }
 

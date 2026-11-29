@@ -260,6 +260,7 @@
   "error.too_many_jobs": "Bạn đang có vài tác vụ lớn đang chạy. Hãy đợi một tác vụ xong rồi thử lại.",
   "invite.reply.accepted.subject": "Đã chấp nhận: {summary}",
   "invite.reply.accepted.body": "{name} đã chấp nhận cuộc họp này.\r\n",
+  "calendar.birthday": "Sinh nhật {name}",
   "invite.counter.subject": "Đề xuất giờ mới: {summary}",
   "invite.counter.body": "{name} đề xuất giờ mới cho cuộc họp này: {when}.\r\n",
   "error.invite_cannot_propose_series": "Chỉ đề xuất giờ mới được cho một cuộc họp đơn lẻ, không cho cả chuỗi.",

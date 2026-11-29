@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQueries } from "@tanstack/react-query";
-import { useSearchParams } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { App, Button, DatePicker, Form, Input, Modal, Segmented, Select, Space, Spin, Switch, Tag, Tooltip, Typography } from "antd";
-import { CalendarOutlined, DeleteOutlined, EditOutlined, EnvironmentOutlined, LeftOutlined, LockOutlined, PlusOutlined, RightOutlined, SyncOutlined, TeamOutlined } from "@ant-design/icons";
+import { CalendarOutlined, ContactsOutlined, DeleteOutlined, EditOutlined, EnvironmentOutlined, LeftOutlined, LockOutlined, PlusOutlined, RightOutlined, SyncOutlined, TeamOutlined } from "@ant-design/icons";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import dayjs, { type Dayjs } from "dayjs";
@@ -280,7 +280,10 @@ function EventDetails({ event, onClose, onEdit }: { event: CalendarEvent; onClos
     : `${new Intl.DateTimeFormat(fmt.locale, { timeZone: fmt.timeZone, dateStyle: "full", timeStyle: "short", hourCycle: fmt.hourCycle ?? undefined }).format(new Date(event.start))} – ${
       new Intl.DateTimeFormat(fmt.locale, { timeZone: fmt.timeZone, timeStyle: "short", hourCycle: fmt.hourCycle ?? undefined }).format(new Date(event.end))}`;
   const owner = event.owner;
-  const canChange = !owner || (owner.permission === "EDIT" && event.attendees.length === 0);
+  // A contact's birthday is changed in Contacts, not here.
+  const birthday = event.kind === "BIRTHDAY";
+  const navigate = useNavigate();
+  const canChange = !birthday && (!owner || (owner.permission === "EDIT" && event.attendees.length === 0));
   const remove = (occurrence?: string) =>
     calendarApi.remove(event.id, occurrence, owner?.userId).then(async () => {
       await qc.invalidateQueries({ queryKey: calendarKeys.all });
@@ -309,6 +312,7 @@ function EventDetails({ event, onClose, onEdit }: { event: CalendarEvent; onClos
       <Space>
         {event.isOrganizer && canChange && <Button icon={<EditOutlined />} onClick={onEdit}>{t("calendar.edit")}</Button>}
         {canChange && <Button danger icon={<DeleteOutlined />} onClick={askDelete}>{t("calendar.delete")}</Button>}
+        {birthday && <Button icon={<ContactsOutlined />} onClick={() => navigate(`/contacts?q=${encodeURIComponent(event.organizerName ?? "")}`)}>{t("calendar.openContact")}</Button>}
       </Space>
     }>
       <Space direction="vertical" size={6} style={{ inlineSize: "100%" }}>

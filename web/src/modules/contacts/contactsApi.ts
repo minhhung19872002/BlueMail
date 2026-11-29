@@ -19,6 +19,12 @@ export interface Contact {
   isAutoSaved: boolean;
   lastContactedAt: string | null;
   groupIds: string[];
+  /** Outlook contact details. */
+  department: string | null;
+  website: string | null;
+  addresses: LabeledValue[];
+  /** "YYYY-MM-DD", or "--MM-DD" when the year is not known. */
+  birthday: string | null;
 }
 
 export interface ContactPage {
@@ -62,6 +68,18 @@ export interface ContactInput {
   title: string | null;
   notes: string | null;
   groupIds: string[];
+  department: string | null;
+  website: string | null;
+  addresses: LabeledValue[];
+  birthday: string | null;
+}
+
+/** A birthday for display: "12 Apr 1985", or "12 Apr" without a year. */
+export function birthdayLabel(b: string | null, locale: string): string | null {
+  if (!b) return null;
+  const noYear = b.startsWith("--");
+  const d = new Date(Date.UTC(noYear ? 2000 : Number(b.slice(0, 4)), Number(b.slice(-5, -3)) - 1, Number(b.slice(-2))));
+  return new Intl.DateTimeFormat(locale, { timeZone: "UTC", day: "numeric", month: "short", ...(noYear ? {} : { year: "numeric" }) }).format(d);
 }
 
 export const contactKeys = {

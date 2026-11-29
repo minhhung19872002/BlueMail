@@ -859,7 +859,14 @@
     "meet": "Meeting with {name}",
     "followUp": "Follow up {name}",
     "followUpTitle": "Follow up with {name}",
-    "followUpDone": "Added to To Do for tomorrow."
+    "followUpDone": "Added to To Do for tomorrow.",
+    "department": "Department",
+    "website": "Web page",
+    "birthday": "Birthday",
+    "noYear": "Year not known",
+    "addresses": "Addresses",
+    "address": "Address",
+    "addAddress": "Add an address"
   },
   "settings": {
     "title": "Settings",
@@ -1813,7 +1820,8 @@
       "OOF": "Out of office",
       "WORKINGELSEWHERE": "Working elsewhere"
     },
-    "privateEvent": "Private appointment"
+    "privateEvent": "Private appointment",
+    "openContact": "Open contact"
   },
   "ribbon": {
     "title": "Ribbon",

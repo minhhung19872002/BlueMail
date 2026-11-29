@@ -260,6 +260,7 @@
   "error.too_many_jobs": "You already have several large tasks running. Wait until one finishes.",
   "invite.reply.accepted.subject": "Accepted: {summary}",
   "invite.reply.accepted.body": "{name} has accepted this meeting.\r\n",
+  "calendar.birthday": "{name}'s birthday",
   "invite.counter.subject": "New time proposed: {summary}",
   "invite.counter.body": "{name} proposes a new time for this meeting: {when}.\r\n",
   "error.invite_cannot_propose_series": "A new time can only be proposed for a single meeting, not a series.",

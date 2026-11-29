@@ -305,5 +305,40 @@ public class CalendarTests(StackFixture stack)
         var update = await LatestMessage(priya, "Invitation: " + title);
         (await Data(await priya.GetAsync($"/api/v1/mail/messages/{update}/invite"))).GetProperty("start").GetDateTimeOffset().Should().Be(start.AddHours(5));
     }
+
+    [Fact]
+    public async Task Contact_details_are_kept_and_birthdays_show_on_the_owners_calendar_only()
+    {
+        using var sofia = await Client("sofia@acme.test");
+        var tag = Guid.NewGuid().ToString("N")[..5];
+        (await sofia.PostAsJsonAsync("/api/v1/contacts", new { displayName = "x", emails = Array.Empty<object>(), phones = Array.Empty<object>(), birthday = "1990-02-30" }))
+            .StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        var id = (await Data(await sofia.PostAsJsonAsync("/api/v1/contacts", new
+        {
+            displayName = "Birthday " + tag, emails = Array.Empty<object>(), phones = Array.Empty<object>(), birthday = "--02-29", department = "Sales",
+            website = "javascript:alert(1)", addresses = new[] { new { value = "1 Le Loi, HCM", label = "work" } },
+        }))).GetGuid();
+        var saved = (await Data(await sofia.GetAsync($"/api/v1/contacts?q={tag}"))).GetProperty("items").EnumerateArray().Single();
+        saved.GetProperty("birthday").GetString().Should().Be("--02-29");
+        saved.GetProperty("department").GetString().Should().Be("Sales");
+        saved.GetProperty("website").ValueKind.Should().Be(JsonValueKind.Null, "only http(s) links are kept");
+        saved.GetProperty("addresses")[0].GetProperty("value").GetString().Should().Be("1 Le Loi, HCM");
+
+        var day = new DateTimeOffset(2027, 2, 28, 0, 0, 0, TimeSpan.Zero);
+        var events = (await Data(await sofia.GetAsync(Range(day.AddDays(-1), day.AddDays(2))))).EnumerateArray()
+            .Where(e => e.GetProperty("kind").GetString() == "BIRTHDAY" && e.GetProperty("id").GetGuid() == id).ToList();
+        events.Should().ContainSingle();
+        events[0].GetProperty("start").GetDateTimeOffset().Should().Be(day);
+        events[0].GetProperty("allDay").GetBoolean().Should().BeTrue();
+        events[0].GetProperty("summary").GetString().Should().Contain("Birthday " + tag);
+
+        // Someone viewing her shared calendar does not get her contacts' birthdays.
+        using var tomas = await Client("tomas@acme.test");
+        var sofiaId = (await Data(await sofia.GetAsync("/api/v1/me"))).GetProperty("id").GetGuid();
+        await Data(await sofia.PutAsJsonAsync("/api/v1/calendar/shares", new { email = "tomas@acme.test", permission = "VIEW" }));
+        (await Data(await tomas.GetAsync(Range(day.AddDays(-1), day.AddDays(2)) + $"&owner={sofiaId}"))).EnumerateArray()
+            .Should().NotContain(e => e.GetProperty("kind").GetString() == "BIRTHDAY");
+        await Data(await sofia.PutAsJsonAsync("/api/v1/calendar/shares", new { email = "tomas@acme.test", permission = "NONE" }));
+    }
 }
 

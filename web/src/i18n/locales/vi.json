@@ -859,7 +859,14 @@
     "meet": "Họp với {name}",
     "followUp": "Theo dõi {name}",
     "followUpTitle": "Liên hệ lại với {name}",
-    "followUpDone": "Đã thêm vào Việc cần làm, hạn ngày mai."
+    "followUpDone": "Đã thêm vào Việc cần làm, hạn ngày mai.",
+    "department": "Phòng ban",
+    "website": "Trang web",
+    "birthday": "Ngày sinh",
+    "noYear": "Không rõ năm",
+    "addresses": "Địa chỉ",
+    "address": "Địa chỉ",
+    "addAddress": "Thêm địa chỉ"
   },
   "settings": {
     "title": "Cài đặt",
@@ -1813,7 +1820,8 @@
       "OOF": "Vắng mặt",
       "WORKINGELSEWHERE": "Làm việc nơi khác"
     },
-    "privateEvent": "Cuộc hẹn riêng tư"
+    "privateEvent": "Cuộc hẹn riêng tư",
+    "openContact": "Mở liên hệ"
   },
   "ribbon": {
     "title": "Thanh lệnh",

@@ -1,17 +1,17 @@
 import { useEffect, useState } from "react";
-import { App, Avatar, Button, Dropdown, Empty, Input, List, Modal, Pagination, Select, Space, Tabs, Tag, Typography, Upload } from "antd";
+import { App, Avatar, Button, Checkbox, DatePicker, Dropdown, Empty, Input, List, Modal, Pagination, Select, Space, Tabs, Tag, Typography, Upload } from "antd";
 import { CalendarOutlined, DeleteOutlined, DownloadOutlined, EditOutlined, FlagOutlined, MailOutlined, MergeCellsOutlined, MinusCircleOutlined, PlusOutlined, TeamOutlined, UploadOutlined, UserOutlined } from "@ant-design/icons";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { ApiError } from "../../api/client";
 import { useCompose } from "../compose/composeStore";
 import { emptyDraft } from "../compose/composeApi";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import dayjs from "dayjs";
 import { tasksApi } from "../tasks/tasksApi";
 import { ContactSharing } from "./ContactSharing";
 import { MailMerge } from "./MailMerge";
-import { contactKeys, contactsApi, type Contact, type ContactInput, type LabeledValue } from "./contactsApi";
+import { birthdayLabel, contactKeys, contactsApi, type Contact, type ContactInput, type LabeledValue } from "./contactsApi";
 
 /** Contacts (PROMPT 6.10): personal contacts and groups, "Other contacts" saved automatically, the organisation directory. */
 export function ContactsPage() {
@@ -39,11 +39,13 @@ function download(blob: Blob, name: string) {
 }
 
 function ContactList({ other }: { other: boolean }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const { message, modal } = App.useApp();
   const qc = useQueryClient();
   const openCompose = useCompose((s) => s.open);
-  const [q, setQ] = useState("");
+  // "Open contact" from a birthday on the calendar arrives as ?q=name.
+  const [params] = useSearchParams();
+  const [q, setQ] = useState(other ? "" : params.get("q") ?? "");
   const [group, setGroup] = useState<string | null>(null);
   const [page, setPage] = useState(1);
   const [edit, setEdit] = useState<{ id: string | null; value: ContactInput } | null>(null);
@@ -94,12 +96,13 @@ function ContactList({ other }: { other: boolean }) {
     });
   };
 
-  const toInput = (c: Contact): ContactInput => ({ displayName: c.displayName, emails: c.emails, phones: c.phones, org: c.org, title: c.title, notes: c.notes, groupIds: c.groupIds });
+  const toInput = (c: Contact): ContactInput => ({ displayName: c.displayName, emails: c.emails, phones: c.phones, org: c.org, title: c.title, notes: c.notes, groupIds: c.groupIds,
+    department: c.department, website: c.website, addresses: c.addresses ?? [], birthday: c.birthday });
 
   return (
     <>
       <Space wrap className="bm-contacts-bar">
-        <Input.Search allowClear placeholder={t("contacts.search")} aria-label={t("contacts.search")} onSearch={(v) => { setQ(v); setPage(1); }} />
+        <Input.Search allowClear defaultValue={q} placeholder={t("contacts.search")} aria-label={t("contacts.search")} onSearch={(v) => { setQ(v); setPage(1); }} />
         {!other && (shares.data?.withMe.length ?? 0) > 0 && (
           <Select className="bm-filter-select" value={owner ?? ""} onChange={(v: string) => { setOwner(v || null); setPage(1); }} aria-label={t("contacts.share.of")}
             options={[{ value: "", label: t("contacts.share.mine") }, ...(shares.data?.withMe ?? []).map((s) => ({ value: s.userId, label: t("contacts.share.theirs", { name: s.name }) }))]} />
@@ -116,7 +119,8 @@ function ContactList({ other }: { other: boolean }) {
                 {t("contacts.deleteGroup")}
               </Button>
             )}
-            <Button type="primary" icon={<PlusOutlined />} onClick={() => setEdit({ id: null, value: { displayName: "", emails: [{ value: "", label: null }], phones: [], org: null, title: null, notes: null, groupIds: group ? [group] : [] } })}>
+            <Button type="primary" icon={<PlusOutlined />} onClick={() => setEdit({ id: null, value: { displayName: "", emails: [{ value: "", label: null }], phones: [], org: null, title: null, notes: null, groupIds: group ? [group] : [],
+              department: null, website: null, addresses: [], birthday: null } })}>
               {t("contacts.new")}
             </Button>
             <Upload accept=".vcf,.csv,text/vcard,text/csv" showUploadList={false} beforeUpload={(f) => void importFile(f) as unknown as boolean}>
@@ -152,7 +156,8 @@ function ContactList({ other }: { other: boolean }) {
           <List.Item.Meta
             avatar={<ContactAvatar c={c} photo={!readOnly} />}
             title={c.displayName}
-            description={[c.emails.map((e) => e.value).join(", "), c.phones[0]?.value, [c.title, c.org].filter(Boolean).join(", ")].filter(Boolean).join(" · ")}
+            description={[c.emails.map((e) => e.value).join(", "), c.phones[0]?.value, [c.title, c.department, c.org].filter(Boolean).join(", "),
+              c.birthday ? `🎂 ${birthdayLabel(c.birthday, i18n.language)}` : null].filter(Boolean).join(" · ")}
           />
           {c.groupIds.map((g) => <Tag key={g}>{groups.data?.find((x) => x.id === g)?.name}</Tag>)}
         </List.Item>
@@ -177,6 +182,29 @@ function ContactAvatar({ c, photo = true }: { c: Contact; photo?: boolean }) {
     return () => { if (url) URL.revokeObjectURL(url); };
   }, [c.id, c.hasPhoto, photo]);
   return src ? <Avatar src={src} alt="" /> : <Avatar icon={<UserOutlined />} />;
+}
+
+/** Postal addresses (one text per address, as Outlook shows them). */
+function AddressRows({ values, onChange }: { values: LabeledValue[]; onChange: (v: LabeledValue[]) => void }) {
+  const { t } = useTranslation();
+  return (
+    <Space direction="vertical" className="bm-full">
+      <Typography.Text strong>{t("contacts.addresses")}</Typography.Text>
+      {values.map((v, i) => (
+        <Space.Compact key={i} className="bm-full">
+          <Input.TextArea value={v.value} aria-label={t("contacts.address")} maxLength={1000} autoSize={{ minRows: 1, maxRows: 3 }}
+            onChange={(e) => onChange(values.map((x, j) => (j === i ? { ...x, value: e.target.value } : x)))} />
+          <Select className="bm-label-select" value={v.label ?? ""} aria-label={t("contacts.kind")}
+            onChange={(k: string) => onChange(values.map((x, j) => (j === i ? { ...x, label: k || null } : x)))}
+            options={[{ value: "", label: "—" }, ...["work", "home", "other"].map((k) => ({ value: k, label: t(`contacts.kinds.${k}`) }))]} />
+          <Button icon={<MinusCircleOutlined />} aria-label={t("contacts.removeValue")} onClick={() => onChange(values.filter((_, j) => j !== i))} />
+        </Space.Compact>
+      ))}
+      {values.length < 10 && (
+        <Button type="dashed" icon={<PlusOutlined />} onClick={() => onChange([...values, { value: "", label: null }])}>{t("contacts.addAddress")}</Button>
+      )}
+    </Space>
+  );
 }
 
 function ValueRows({ label, values, onChange, type }: { label: string; values: LabeledValue[]; onChange: (v: LabeledValue[]) => void; type: "email" | "tel" }) {
@@ -207,7 +235,7 @@ function ContactEditor({ id, value, groups, onClose, onSaved }: {
   const [photo, setPhoto] = useState<File | null>(null);
   const save = async () => {
     try {
-      const clean = { ...c, emails: c.emails.filter((e) => e.value.trim()), phones: c.phones.filter((p) => p.value.trim()) };
+      const clean = { ...c, emails: c.emails.filter((e) => e.value.trim()), phones: c.phones.filter((p) => p.value.trim()), addresses: c.addresses.filter((a) => a.value.trim()) };
       const saved = await contactsApi.save(id, clean);
       if (photo) await contactsApi.setPhoto(saved, photo);
       onSaved();
@@ -223,6 +251,20 @@ function ContactEditor({ id, value, groups, onClose, onSaved }: {
         <ValueRows label={t("contacts.phones")} type="tel" values={c.phones} onChange={(phones) => setC({ ...c, phones })} />
         <Input value={c.org ?? ""} maxLength={300} placeholder={t("contacts.org")} aria-label={t("contacts.org")} onChange={(e) => setC({ ...c, org: e.target.value || null })} />
         <Input value={c.title ?? ""} maxLength={300} placeholder={t("contacts.jobTitle")} aria-label={t("contacts.jobTitle")} onChange={(e) => setC({ ...c, title: e.target.value || null })} />
+        <Input value={c.department ?? ""} maxLength={300} placeholder={t("contacts.department")} aria-label={t("contacts.department")}
+          onChange={(e) => setC({ ...c, department: e.target.value || null })} />
+        <Input value={c.website ?? ""} maxLength={2000} type="url" placeholder={t("contacts.website")} aria-label={t("contacts.website")}
+          onChange={(e) => setC({ ...c, website: e.target.value || null })} />
+        <Space wrap>
+          <DatePicker value={c.birthday && !c.birthday.startsWith("--") ? dayjs(c.birthday) : c.birthday ? dayjs(`2000${c.birthday.slice(1)}`) : null}
+            format={c.birthday?.startsWith("--") ? "DD/MM" : "DD/MM/YYYY"} placeholder={t("contacts.birthday")} aria-label={t("contacts.birthday")}
+            onChange={(d) => setC({ ...c, birthday: d ? (c.birthday?.startsWith("--") ? d.format("--MM-DD") : d.format("YYYY-MM-DD")) : null })} />
+          <Checkbox checked={!!c.birthday?.startsWith("--")} disabled={!c.birthday}
+            onChange={(e) => setC({ ...c, birthday: c.birthday ? (e.target.checked ? `--${c.birthday.slice(-5)}` : `2000-${c.birthday.slice(-5)}`) : null })}>
+            {t("contacts.noYear")}
+          </Checkbox>
+        </Space>
+        <AddressRows values={c.addresses} onChange={(addresses) => setC({ ...c, addresses })} />
         <Input.TextArea value={c.notes ?? ""} maxLength={10_000} autoSize={{ minRows: 2, maxRows: 6 }} placeholder={t("contacts.notes")} aria-label={t("contacts.notes")}
           onChange={(e) => setC({ ...c, notes: e.target.value || null })} />
         {groups.length > 0 && (
