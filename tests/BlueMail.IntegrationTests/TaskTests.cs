@@ -84,6 +84,10 @@ public class TaskTests(StackFixture stack)
         var theirs = (await Data(await amara.GetAsync("/api/v1/tasks?view=my"))).EnumerateArray().Single(x => x.GetProperty("title").GetString() == "Send report " + tag);
         theirs.GetProperty("assignedBy").GetString().Should().NotBeNullOrEmpty();
         theirs.GetProperty("dueDate").GetString().Should().Be("2026-12-01");
+        // Progress reaches the assigner too (Outlook status report).
+        await Data(await amara.PutAsJsonAsync($"/api/v1/tasks/{theirs.GetProperty("id").GetGuid()}", new { title = "Send report " + tag, dueDate = "2026-12-01", status = "IN_PROGRESS", percentComplete = 60 }));
+        var mine = (await Data(await joao.GetAsync("/api/v1/tasks?view=my"))).EnumerateArray().Single(x => x.GetProperty("id").GetGuid() == due.GetProperty("id").GetGuid());
+        (mine.GetProperty("status").GetString(), mine.GetProperty("percentComplete").GetInt32()).Should().Be(("IN_PROGRESS", 60));
         await Data(await amara.PutAsJsonAsync($"/api/v1/tasks/{theirs.GetProperty("id").GetGuid()}", new { title = "Send report " + tag, dueDate = "2026-12-01", completed = true }));
         (await Titles(joao, "completed")).Should().Contain("Send report " + tag, "the assigner's task completes with the assignee's");
         await Data(await amara.DeleteAsync($"/api/v1/tasks/{theirs.GetProperty("id").GetGuid()}"));

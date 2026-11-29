@@ -414,6 +414,8 @@ public sealed class SaveTaskHandler(BlueMailDbContext db, ICurrentUser me, Mailb
             if (theirs is not null)
             {
                 theirs.CompletedAt = t.CompletedAt;
+                theirs.Status = t.Status;
+                theirs.PercentComplete = t.PercentComplete;
             }
         }
 
