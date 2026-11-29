@@ -87,6 +87,14 @@ public class TaskRecurrenceTests
     }
 
     [Fact]
+    public void Regenerating_counts_from_the_completion_day()
+    {
+        var done = new DateOnly(2026, 12, 10);
+        BlueMail.Application.Features.Calendar.TaskRecurrence.Next(new DateOnly(2026, 12, 4), "DAILY;INTERVAL=3;FROM=COMPLETION", done).Should().Be(new DateOnly(2026, 12, 13));
+        BlueMail.Application.Features.Calendar.TaskRecurrence.Next(new DateOnly(2026, 12, 4), "DAILY;INTERVAL=3", done).Should().Be(new DateOnly(2026, 12, 7));
+    }
+
+    [Fact]
     public void A_series_ends_after_its_end_date() =>
         BlueMail.Application.Features.Calendar.TaskRecurrence.Next(new DateOnly(2026, 12, 28), "WEEKLY;UNTIL=2027-01-03").Should().BeNull();
 
@@ -106,6 +114,9 @@ public class TaskRecurrenceTests
     [InlineData("DAILY;COUNT=0", null)]
     [InlineData("DAILY;COUNT=1000", null)]
     [InlineData("DAILY;COUNT=3;UNTIL=2027-01-01", null)]
+    [InlineData("WEEKLY;FROM=COMPLETION", "WEEKLY;FROM=COMPLETION")]
+    [InlineData("WEEKLY;FROM=COMPLETION;BYDAY=MO", null)]
+    [InlineData("WEEKLY;FROM=DUE", null)]
     [InlineData("WEEKLY;UNTIL=2027-13-01", null)]
     public void Rules_have_one_stored_form_and_bad_ones_are_refused(string text, string? stored) =>
         BlueMail.Application.Features.Calendar.TaskRecurrence.Parse(text)?.ToString().Should().Be(stored);

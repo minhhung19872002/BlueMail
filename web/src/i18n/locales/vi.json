@@ -1992,7 +1992,9 @@
       "timesLeft": "{count, plural, one {(lần cuối)} other {(còn # lần)}}",
       "range": "Phạm vi lặp lại",
       "endAfter": "Kết thúc sau",
-      "occurrences": "lần"
+      "occurrences": "lần",
+      "afterDone": "sau mỗi lần hoàn thành",
+      "regenerate": "Tính từ ngày hoàn thành việc (tạo việc mới sau khi xong)"
     },
     "repeatNeedsDue": "Hãy chọn ngày hạn cho việc lặp lại.",
     "steps": {

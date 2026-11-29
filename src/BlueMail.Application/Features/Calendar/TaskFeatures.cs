@@ -54,13 +54,14 @@ public static class TaskRecurrence
     /// date's weekday), no occurrence after <see cref="Until"/>. Outlook's "Task Recurrence" dialog (recur every N weeks on…, end by).
     /// </summary>
     /// <remarks><see cref="Count"/>: occurrences left counting the current task (Outlook "End after N occurrences"); the next task gets one less.</remarks>
-    public sealed record Rule(string Unit, int Interval, IReadOnlyList<DayOfWeek> Days, DateOnly? Until, int? Count = null)
+    /// <remarks><see cref="FromCompletion"/>: Outlook "Regenerate new task N … after each task is completed" (FROM=COMPLETION).</remarks>
+    public sealed record Rule(string Unit, int Interval, IReadOnlyList<DayOfWeek> Days, DateOnly? Until, int? Count = null, bool FromCompletion = false)
     {
         /// <summary>The stored form: a simple choice when it is one, otherwise "WEEKLY;INTERVAL=2;BYDAY=MO,WE;UNTIL=2027-01-31".</summary>
         public override string ToString()
         {
             var weekdays = Unit == "WEEKLY" && Days.Count == 5 && !Days.Contains(DayOfWeek.Saturday) && !Days.Contains(DayOfWeek.Sunday);
-            if (Interval == 1 && Until is null && Count is null && (Days.Count == 0 || weekdays))
+            if (Interval == 1 && Until is null && Count is null && !FromCompletion && (Days.Count == 0 || weekdays))
             {
                 return weekdays ? "WEEKDAYS" : Unit;
             }
@@ -84,6 +85,11 @@ public static class TaskRecurrence
             if (Count is { } n)
             {
                 parts.Add("COUNT=" + n.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            }
+
+            if (FromCompletion)
+            {
+                parts.Add("FROM=COMPLETION");
             }
 
             return string.Join(';', parts);
@@ -113,6 +119,7 @@ public static class TaskRecurrence
         var days = new List<DayOfWeek>();
         DateOnly? until = null;
         int? count = null;
+        var fromCompletion = false;
         var seen = new HashSet<string>(StringComparer.Ordinal);
         foreach (var part in parts.Skip(1))
         {
@@ -148,6 +155,9 @@ public static class TaskRecurrence
                 case "COUNT" when int.TryParse(value, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var c) && c is >= 1 and <= 999:
                     count = c;
                     break;
+                case "FROM" when value == "COMPLETION":
+                    fromCompletion = true;
+                    break;
                 default:
                     return null;
             }
@@ -155,19 +165,26 @@ public static class TaskRecurrence
 
         // Monday-first order, as the week is counted (ISO 8601).
         // An end date or a number of occurrences, not both (as in Outlook's "Range of recurrence").
-        return until is not null && count is not null ? null : new Rule(parts[0], interval, days.OrderBy(Offset).ToList(), until, count);
+        // Counting from the completion day has no week days (Outlook offers only "N units after").
+        return (until is not null && count is not null) || (fromCompletion && days.Count > 0) ? null
+            : new Rule(parts[0], interval, days.OrderBy(Offset).ToList(), until, count, fromCompletion);
     }
 
     /// <summary>
-    /// The next due date after <paramref name="due"/> (from the due date, not the completion day, as To Do), or null when the
-    /// series has ended.
+    /// The next due date after <paramref name="due"/> (from the due date, not the completion day, as To Do; from
+    /// <paramref name="completedOn"/> for FROM=COMPLETION rules), or null when the series has ended.
     /// </summary>
-    public static DateOnly? Next(DateOnly due, string text)
+    public static DateOnly? Next(DateOnly due, string text, DateOnly? completedOn = null)
     {
         var r = Parse(text) ?? throw new ArgumentOutOfRangeException(nameof(text));
         if (r.Count == 1)
         {
             return null; // this was the last occurrence
+        }
+
+        if (r.FromCompletion && completedOn is { } done)
+        {
+            due = done;
         }
 
         var next = r.Unit switch
@@ -324,7 +341,10 @@ public sealed class SaveTaskHandler(BlueMailDbContext db, ICurrentUser me, Mailb
         var completing = c.Completed && t.CompletedAt is null;
         t.CompletedAt = c.Completed ? t.CompletedAt ?? DateTimeOffset.UtcNow : null;
         TaskItem? next = null;
-        if (completing && t.Recurrence is { } rule && t.DueDate is { } due && TaskRecurrence.Next(due, rule) is { } nextDue)
+        var today = completing && t.Recurrence is not null
+            ? DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(DateTimeOffset.UtcNow, CalendarLimits.Zone(await db.Users.Where(u => u.Id == me.UserId).Select(u => u.TimeZone).FirstOrDefaultAsync(ct))).DateTime)
+            : (DateOnly?)null;
+        if (completing && t.Recurrence is { } rule && t.DueDate is { } due && TaskRecurrence.Next(due, rule, today) is { } nextDue)
         {
             // The next occurrence carries everything over, shifted to the next due date (reminder too); none after "end by".
             next = new TaskItem

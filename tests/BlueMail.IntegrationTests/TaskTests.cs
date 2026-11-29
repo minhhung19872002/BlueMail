@@ -189,6 +189,15 @@ public class TaskTests(StackFixture stack)
         last.Value.GetProperty("recurrence").GetString().Should().Be("DAILY;COUNT=1");
         stored = "DAILY;COUNT=1";
         (await CompleteAsync(last.Value.GetProperty("id").GetGuid(), "2026-12-05")).Should().BeNull("two occurrences done");
+
+        // "Regenerate new task 3 days after each task is completed": counted from today (the user's day), not the old due date.
+        title = "Tưới cây " + Guid.NewGuid().ToString("N")[..6];
+        var regen = await Data(await joao.PostAsJsonAsync("/api/v1/tasks", new { title, dueDate = "2026-01-02", recurrence = "DAILY;INTERVAL=3;FROM=COMPLETION" }));
+        stored = regen.GetProperty("recurrence").GetString();
+        var regenerated = await CompleteAsync(regen.GetProperty("id").GetGuid(), "2026-01-02");
+        var nextDue = DateOnly.Parse(regenerated!.Value.GetProperty("dueDate").GetString()!, System.Globalization.CultureInfo.InvariantCulture);
+        var utcToday = DateOnly.FromDateTime(DateTime.UtcNow);
+        nextDue.DayNumber.Should().BeInRange(utcToday.DayNumber + 2, utcToday.DayNumber + 4, "three days after today in the user's zone");
     }
 }
 

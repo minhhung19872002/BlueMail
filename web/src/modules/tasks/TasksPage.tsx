@@ -260,6 +260,7 @@ function useRepeatLabel() {
       t("tasks.repeat.every", { count: r.interval, unit: r.unit }),
       ...(r.days.length > 0 ? [t("tasks.repeat.on", { days: r.days.map(day).join(", ") })] : []),
       ...(r.until ? [t("tasks.repeat.until", { date: r.until })] : []),
+      ...(r.fromCompletion ? [t("tasks.repeat.afterDone")] : []),
       ...(r.count ? [t("tasks.repeat.timesLeft", { count: r.count })] : []),
     ].join(" ");
   };
@@ -302,7 +303,10 @@ function RepeatEditor({ initial, onOk, onCancel }: { initial: RepeatRule; onOk: 
           <Select value={rule.unit} aria-label={t("tasks.repeat.unit")} className="bm-repeat-unit" onChange={(unit: RepeatUnit) => setRule({ ...rule, unit })}
             options={(["DAILY", "WEEKLY", "MONTHLY", "YEARLY"] as RepeatUnit[]).map((u) => ({ value: u, label: t("tasks.repeat.units", { unit: u }) }))} />
         </Space>
-        {rule.unit === "WEEKLY" && (
+        <Checkbox checked={!!rule.fromCompletion} onChange={(e) => setRule({ ...rule, fromCompletion: e.target.checked, days: e.target.checked ? [] : rule.days })}>
+          {t("tasks.repeat.regenerate")}
+        </Checkbox>
+        {rule.unit === "WEEKLY" && !rule.fromCompletion && (
           <Checkbox.Group value={rule.days} aria-label={t("tasks.repeat.days")} onChange={(v) => setRule({ ...rule, days: v as number[] })}
             options={[1, 2, 3, 4, 5, 6, 0].map((d) => ({ value: d, label: day(d) }))} />
         )}

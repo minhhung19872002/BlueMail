@@ -1992,7 +1992,9 @@
       "timesLeft": "{count, plural, one {(last time)} other {(# times left)}}",
       "range": "Range of recurrence",
       "endAfter": "End after",
-      "occurrences": "occurrences"
+      "occurrences": "occurrences",
+      "afterDone": "after each completion",
+      "regenerate": "Count from the day the task is completed (regenerate a new task)"
     },
     "repeatNeedsDue": "Choose a due date for a repeating task.",
     "steps": {
