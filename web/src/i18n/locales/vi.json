@@ -770,7 +770,8 @@
       "alwaysImportant": "Luôn đánh dấu quan trọng",
       "neverImportant": "Không bao giờ đánh dấu quan trọng",
       "category": "Phân loại vào",
-      "categoryNamed": "Tab {name}"
+      "categoryNamed": "Tab {name}",
+      "stopProcessing": "Dừng, không chạy các bộ lọc sau"
     },
     "cat": {
       "PRIMARY": "Chính",

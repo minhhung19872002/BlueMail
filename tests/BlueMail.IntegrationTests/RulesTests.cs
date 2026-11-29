@@ -276,6 +276,25 @@ public partial class RulesTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task Stop_processing_more_rules_keeps_later_filters_from_running()
+    {
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        using var api = await Client("tuan@bluemail.test");
+        var first = await Data(await api.PostAsJsonAsync("/api/v1/mail/filters", new { criteria = "dừng" + tag, actions = new { star = true, stopProcessing = true } }));
+        var second = await Data(await api.PostAsJsonAsync("/api/v1/mail/filters", new { criteria = "dừng" + tag, actions = new { markRead = true, skipInbox = true } }));
+        try
+        {
+            var id = await Receive("tuan@bluemail.test", $"From: a@partner.test\nTo: tuan@bluemail.test\nSubject: dừng{tag}\nMessage-ID: <s{tag}@t>\n\nx\n");
+            (await Labels(id)).Should().Contain(SystemLabels.Starred).And.Contain(SystemLabels.Inbox, "the second filter did not run");
+        }
+        finally
+        {
+            await api.DeleteAsync($"/api/v1/mail/filters/{first.GetGuid()}");
+            await api.DeleteAsync($"/api/v1/mail/filters/{second.GetGuid()}");
+        }
+    }
+
+    [Fact]
     public async Task Blocked_sender_goes_to_spam_and_never_spam_filters_cannot_pull_it_back()
     {
         var tag = Guid.NewGuid().ToString("N")[..8];

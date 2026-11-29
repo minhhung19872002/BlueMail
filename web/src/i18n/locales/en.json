@@ -770,7 +770,8 @@
       "alwaysImportant": "Always mark as important",
       "neverImportant": "Never mark as important",
       "category": "Categorise as",
-      "categoryNamed": "Category {name}"
+      "categoryNamed": "Category {name}",
+      "stopProcessing": "Stop processing more filters"
     },
     "cat": {
       "PRIMARY": "Primary",

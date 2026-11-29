@@ -31,13 +31,17 @@ public sealed record FilterActions
     /// <summary>PRIMARY / SOCIAL / PROMOTIONS / UPDATES / FORUMS / null.</summary>
     public string? Category { get; init; }
 
+    /// <summary>Outlook "Stop processing more rules": filters after this one do not run for the message.</summary>
+    public bool StopProcessing { get; init; }
+
     public static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
     public static FilterActions Parse(string json) => JsonSerializer.Deserialize<FilterActions>(json, Json) ?? new FilterActions();
 
     public string ToJson() => JsonSerializer.Serialize(this, Json);
 
-    public bool IsEmpty => !SkipInbox && !MarkRead && !Star && LabelIds.Count == 0 && ForwardTo is null && !Trash && !NeverSpam && Important is null && Category is null;
+    public bool IsEmpty => !SkipInbox && !MarkRead && !Star && LabelIds.Count == 0 && ForwardTo is null && !Trash && !NeverSpam && Important is null && Category is null
+                           && !StopProcessing;
 }
 
 /// <summary>What arrived, as the delivery path knows it.</summary>
@@ -117,7 +121,7 @@ public sealed class MailboxRules(BlueMailDbContext db, PgMailStore store, System
             }
         }
 
-        // 3. Filters, in order; every matching filter applies (as Gmail).
+        // 3. Filters, in order; every matching filter applies (as Gmail) until one says "stop processing more rules" (Outlook).
         var filters = await db.Filters.IgnoreQueryFilters().AsNoTracking()
             .Where(f => f.TenantId == tenant && f.MailboxId == mailboxId && f.IsEnabled && f.DeletedAt == null).OrderBy(f => f.SortOrder).ThenBy(f => f.CreatedAt)
             .ToListAsync(ct);
@@ -190,6 +194,11 @@ public sealed class MailboxRules(BlueMailDbContext db, PgMailStore store, System
                 if (a.ForwardTo is { } to && userId is not null)
                 {
                     forwards.Add(to);
+                }
+
+                if (a.StopProcessing)
+                {
+                    break;
                 }
             }
         }

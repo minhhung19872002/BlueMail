@@ -127,7 +127,7 @@ function ActionSummary({ f }: { f: Filter }) {
   const parts = [
     a.skipInbox && t("filters.a.skipInbox"), a.markRead && t("filters.a.markRead"), a.star && t("filters.a.star"),
     ...a.labelIds.map((id) => t("filters.a.labelNamed", { name: labels.data?.labels.find((l) => l.id === id)?.name ?? "?" })),
-    a.forwardTo && t("filters.a.forwardTo", { address: a.forwardTo }), a.trash && t("filters.a.trash"), a.neverSpam && t("filters.a.neverSpam"),
+    a.forwardTo && t("filters.a.forwardTo", { address: a.forwardTo }), a.trash && t("filters.a.trash"), a.neverSpam && t("filters.a.neverSpam"), a.stopProcessing && t("filters.a.stopProcessing"),
     a.important === "ALWAYS" && t("filters.a.alwaysImportant"), a.important === "NEVER" && t("filters.a.neverImportant"),
     a.category && t("filters.a.categoryNamed", { name: t(`filters.cat.${a.category}`) }),
   ].filter(Boolean);
@@ -216,6 +216,7 @@ function FilterEditor({ value, onClose, onSaved }: { value: Editing; onClose: ()
         </Space>
         <Checkbox checked={a.trash} onChange={(e) => set({ trash: e.target.checked })}>{t("filters.a.trash")}</Checkbox>
         <Checkbox checked={a.neverSpam} onChange={(e) => set({ neverSpam: e.target.checked })}>{t("filters.a.neverSpam")}</Checkbox>
+        <Checkbox checked={!!a.stopProcessing} onChange={(e) => set({ stopProcessing: e.target.checked })}>{t("filters.a.stopProcessing")}</Checkbox>
         <Space wrap>
           <span>{t("filters.a.important")}</span>
           <Select className="bm-filter-select" value={a.important ?? ""} onChange={(v: string) => set({ important: (v || null) as FilterActions["important"] })}

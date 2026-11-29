@@ -13,6 +13,8 @@ export interface FilterActions {
   forwardTo: string | null;
   trash: boolean;
   neverSpam: boolean;
+  /** Outlook "Stop processing more rules". */
+  stopProcessing?: boolean;
   important: Important;
   category: Category;
 }
@@ -22,7 +24,7 @@ export const noActions: FilterActions = {
 };
 
 export function hasAction(a: FilterActions): boolean {
-  return a.skipInbox || a.markRead || a.star || a.labelIds.length > 0 || !!a.forwardTo || a.trash || a.neverSpam || a.important !== null || a.category !== null;
+  return a.skipInbox || a.markRead || a.star || a.labelIds.length > 0 || !!a.forwardTo || a.trash || a.neverSpam || a.important !== null || a.category !== null || !!a.stopProcessing;
 }
 
 export interface Filter {
