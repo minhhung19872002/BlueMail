@@ -362,6 +362,12 @@
       "spamTitle": "Empty Spam?",
       "body": "Every message in it is deleted forever. This cannot be undone.",
       "ok": "Delete forever"
+    },
+    "notSpamTrust": {
+      "title": "Moved to the Inbox",
+      "body": "Always trust mail from {address}? It will never be moved to Spam.",
+      "ok": "Always trust",
+      "no": "Not now"
     }
   },
   "sessions": {

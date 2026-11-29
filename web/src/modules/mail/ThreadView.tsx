@@ -44,7 +44,7 @@ interface Props {
 /** Reading pane (PROMPT 6.3). */
 export function ThreadView({ threadId, labels, systemKey, onClose }: Props) {
   const { t } = useTranslation();
-  const { message } = App.useApp();
+  const { message, modal } = App.useApp();
   const qc = useQueryClient();
   const thread = useQuery({ queryKey: mailKeys.thread(threadId), queryFn: () => getThread(threadId) });
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
@@ -173,7 +173,19 @@ export function ThreadView({ threadId, labels, systemKey, onClose }: Props) {
         <Tooltip title={t("mail.back")}><Button type="text" icon={<ArrowLeftOutlined className="bm-flip-rtl" />} aria-label={t("mail.back")} onClick={onClose} /></Tooltip>
         {systemKey === "INBOX" && <Tooltip title={t("mail.archive")}><Button type="text" className="bm-ribbon-dup" icon={<InboxOutlined />} aria-label={t("mail.archive")} onClick={() => void run("archive")} /></Tooltip>}
         {systemKey !== "SPAM" && <Tooltip title={t("mail.reportSpam")}><Button type="text" className="bm-ribbon-dup" icon={<ExclamationCircleOutlined />} aria-label={t("mail.reportSpam")} onClick={() => void run("spam")} /></Tooltip>}
-        {systemKey === "SPAM" && <Button type="text" onClick={() => void run("notSpam")}>{t("mail.notSpam")}</Button>}
+        {systemKey === "SPAM" && <Button type="text" onClick={() => {
+          // Outlook "Not Junk": back to the Inbox, and the offer to always trust the sender (safe senders).
+          const sender = [...msgs].reverse().find((m) => m.message.from?.address)?.message.from?.address;
+          void run("notSpam").then(() => {
+            if (!sender) return;
+            modal.confirm({
+              title: t("mail.notSpamTrust.title"), content: t("mail.notSpamTrust.body", { address: sender }),
+              okText: t("mail.notSpamTrust.ok"), cancelText: t("mail.notSpamTrust.no"),
+              onOk: () => rulesApi.addSafe(sender).then(() => { message.success(t("mail.safeAdded", { address: sender })); },
+                (e) => { message.error(e instanceof ApiError ? e.title : t("errors.actionFailed")); }),
+            });
+          });
+        }}>{t("mail.notSpam")}</Button>}
         {systemKey !== "TRASH" && <Tooltip title={t("mail.delete")}><Button type="text" className="bm-ribbon-dup" icon={<DeleteOutlined />} aria-label={t("mail.delete")} onClick={() => void run("trash")} /></Tooltip>}
         {systemKey === "INBOX" && sweepSender && inboxLabelId && <SweepButton sender={sweepSender} inboxLabelId={inboxLabelId} onDone={onClose} />}
         {systemKey !== "SNOOZED" && systemKey !== "TRASH" && systemKey !== "SPAM" && (

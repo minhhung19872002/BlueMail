@@ -362,6 +362,12 @@
       "spamTitle": "Làm trống Thư rác?",
       "body": "Mọi thư trong thư mục sẽ bị xoá vĩnh viễn. Không thể hoàn tác.",
       "ok": "Xoá vĩnh viễn"
+    },
+    "notSpamTrust": {
+      "title": "Đã chuyển về Hộp thư đến",
+      "body": "Luôn tin thư từ {address}? Thư từ địa chỉ này sẽ không bao giờ bị chuyển vào Thư rác.",
+      "ok": "Luôn tin",
+      "no": "Để sau"
     }
   },
   "sessions": {
