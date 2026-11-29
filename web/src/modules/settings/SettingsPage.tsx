@@ -133,6 +133,10 @@ function General() {
       </div>
       <Space direction="vertical">
         <Switch aria-label={t("settings.conversationView")} checked={s.conversationView} onChange={(conversationView) => save({ conversationView })} /> <span>{t("settings.conversationView")}</span>
+        <Radio.Group aria-label={t("settings.conversationOrder")} value={s.conversationOrder} onChange={(e) => save({ conversationOrder: e.target.value as MailSettings["conversationOrder"] })}>
+          <Radio value="NEWEST_FIRST">{t("settings.newestFirst")}</Radio>
+          <Radio value="OLDEST_FIRST">{t("settings.oldestFirst")}</Radio>
+        </Radio.Group>
         <Checkbox checked={s.previewText} onChange={(e) => save({ previewText: e.target.checked })}>{t("settings.previewText")}</Checkbox>
         <Checkbox checked={s.previewAttachments} onChange={(e) => save({ previewAttachments: e.target.checked })}>{t("settings.previewAttachments")}</Checkbox>
         <Checkbox checked={s.keyboardShortcuts} onChange={(e) => save({ keyboardShortcuts: e.target.checked })}>{t("settings.shortcuts")}</Checkbox>

@@ -948,7 +948,10 @@
       "ASK": "Hỏi tôi mỗi lần",
       "ALWAYS": "Luôn gửi",
       "NEVER": "Không bao giờ gửi"
-    }
+    },
+    "conversationOrder": "Thứ tự thư trong hội thoại",
+    "newestFirst": "Mới nhất trên cùng",
+    "oldestFirst": "Cũ nhất trên cùng"
   },
   "shortcuts": {
     "title": "Phím tắt",

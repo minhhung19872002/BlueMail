@@ -948,7 +948,10 @@
       "ASK": "Ask me each time",
       "ALWAYS": "Always send",
       "NEVER": "Never send"
-    }
+    },
+    "conversationOrder": "Order of messages in a conversation",
+    "newestFirst": "Newest on top",
+    "oldestFirst": "Oldest on top"
   },
   "shortcuts": {
     "title": "Keyboard shortcuts",

@@ -36,6 +36,8 @@ export interface MailSettings {
   /** Outlook "Mark as read": when a conversation opened in the reading pane counts as read. */
   markAsRead: MarkAsRead;
   markAsReadSeconds: number;
+  /** Outlook conversation settings: newest message on top, or oldest first. */
+  conversationOrder: "NEWEST_FIRST" | "OLDEST_FIRST";
   /** Lists pinned at the top of the folder pane (paths such as /mail/inbox). */
   favorites: string[];
   /** Outlook "Quick Steps": named sequences of mail actions. */

@@ -163,6 +163,9 @@ export function ThreadView({ threadId, labels, systemKey, onClose }: Props) {
   const chips = labels.filter((l) => l.systemKey === null && userLabelIds.has(l.id));
   const hidden = !showOlder && msgs.length > 4 ? msgs.slice(1, -2).filter((m) => !defaultOpen.has(m.message.id)) : [];
   const hiddenIds = new Set(hidden.map((m) => m.message.id));
+  const newestFirst = settings?.conversationOrder === "NEWEST_FIRST";
+  // Where the "older messages" button goes: at the first folded message in the order shown.
+  const firstHiddenId = (newestFirst ? [...hidden].reverse() : hidden)[0]?.message.id;
 
   return (
     <article className="bm-thread" aria-labelledby="bm-thread-subject">
@@ -264,9 +267,10 @@ export function ThreadView({ threadId, labels, systemKey, onClose }: Props) {
         // Outlook voting: the sender sees the tally, a recipient the buttons, above the conversation.
         ? <VoteTally request={voteRequest} messages={msgs} myAddress={me.email} />
         : <VoteBar request={voteRequest} messages={msgs} myAddress={me.email} />)}
-      {msgs.map((m, i) => {
+      {(newestFirst ? msgs.map((m, i) => ({ m, i })).reverse() : msgs.map((m, i) => ({ m, i }))).map(({ m, i }) => {
+        // Outlook "Newest on top" shows the conversation upside down; the folded older messages stay one button.
         if (hiddenIds.has(m.message.id)) {
-          return i === 1 ? (
+          return m.message.id === firstHiddenId ? (
             <Button key="older" className="bm-older" onClick={() => setShowOlder(true)}>{t("mail.olderMessages", { count: hidden.length })}</Button>
           ) : null;
         }

@@ -346,3 +346,26 @@ test("mark as read: 'don't mark automatically' keeps an opened conversation unre
   await page.locator(".bm-conv").first().locator(".bm-conv-main").click();
   await expect(page.locator(".bm-conv").first()).not.toHaveClass(/bm-unread/);
 });
+
+test("conversation order: newest message on top, as Outlook", async ({ page }) => {
+  test.skip(isPhone(page), "same reading pane on phones");
+  await signIn(page, "hoa@bluemail.test", "/settings");
+  const pick = async (label: string) => {
+    const radio = page.getByRole("radio", { name: label });
+    if (await radio.isChecked()) return;
+    const saved = page.waitForResponse((r) => r.url().endsWith("/api/v1/me/settings") && r.request().method() === "PUT");
+    await radio.click();
+    expect((await saved).ok()).toBeTruthy();
+  };
+  await pick("Mới nhất trên cùng");
+  // A voting conversation: the request, then minh's vote.
+  await page.goto(`/mail/search?q=${encodeURIComponent('subject:"Đồng ý: Bỏ phiếu"')}`);
+  await page.locator(".bm-conv-main").first().click();
+  // The vote (minh, newest) comes before the request (hoa).
+  await expect(page.locator(".bm-msg, .bm-msg-collapsed").first()).toContainText("Nguyễn Đức Minh");
+  await page.goto("/settings");
+  await pick("Cũ nhất trên cùng");
+  await page.goto(`/mail/search?q=${encodeURIComponent('subject:"Đồng ý: Bỏ phiếu"')}`);
+  await page.locator(".bm-conv-main").first().click();
+  await expect(page.locator(".bm-msg, .bm-msg-collapsed").first()).toContainText("Phạm Thu Hoa");
+});

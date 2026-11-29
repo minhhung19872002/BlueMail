@@ -42,6 +42,9 @@ public sealed record MailSettings
 
     public int MarkAsReadSeconds { get; init; } = 5;
 
+    /// <summary>Outlook "Conversation settings": NEWEST_FIRST (newest message on top) or OLDEST_FIRST.</summary>
+    public string ConversationOrder { get; init; } = "OLDEST_FIRST";
+
     /// <summary>Outlook "Read receipts" for mail that asks for one: ASK each time, ALWAYS send, NEVER send.</summary>
     public string ReadReceipts { get; init; } = "ASK";
 
@@ -135,6 +138,7 @@ public sealed record MailSettings
             ReadReceipts = s.ReadReceipts is "ASK" or "ALWAYS" or "NEVER" ? s.ReadReceipts : d.ReadReceipts,
             MarkAsRead = s.MarkAsRead is "IMMEDIATE" or "DELAY" or "ON_LEAVE" or "NEVER" ? s.MarkAsRead : d.MarkAsRead,
             MarkAsReadSeconds = Math.Clamp(s.MarkAsReadSeconds, 1, 60),
+            ConversationOrder = s.ConversationOrder is "NEWEST_FIRST" or "OLDEST_FIRST" ? s.ConversationOrder : d.ConversationOrder,
             HoverActions = (s.HoverActions ?? d.HoverActions).Where(HoverActionNames.Contains).Distinct(StringComparer.Ordinal).Take(MaxHoverActions).ToList(),
             Favorites = (s.Favorites ?? d.Favorites).Where(f => f is { Length: > 6 and <= 64 } && f.StartsWith("/mail/", StringComparison.Ordinal))
                 .Distinct(StringComparer.Ordinal).Take(MaxFavorites).ToList(),

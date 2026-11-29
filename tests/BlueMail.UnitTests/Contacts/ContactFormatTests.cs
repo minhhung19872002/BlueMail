@@ -183,6 +183,8 @@ public class UnsubscribeAndSettingsTests
         MailSettings.Normalize(new MailSettings { MarkAsRead = "DELAY", MarkAsReadSeconds = 500 }).Should().Match<MailSettings>(x => x.MarkAsRead == "DELAY" && x.MarkAsReadSeconds == 60);
         MailSettings.Normalize(new MailSettings { MarkAsRead = "SOMETIMES", MarkAsReadSeconds = 0 }).Should().Match<MailSettings>(x => x.MarkAsRead == "IMMEDIATE" && x.MarkAsReadSeconds == 1);
         MailSettings.Normalize(new MailSettings { MarkAsRead = "ON_LEAVE" }).MarkAsRead.Should().Be("ON_LEAVE");
+        MailSettings.Normalize(new MailSettings { ConversationOrder = "NEWEST_FIRST" }).ConversationOrder.Should().Be("NEWEST_FIRST");
+        MailSettings.Normalize(new MailSettings { ConversationOrder = "RANDOM" }).ConversationOrder.Should().Be("OLDEST_FIRST");
     }
 
     [Fact]
