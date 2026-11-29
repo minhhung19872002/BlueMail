@@ -951,7 +951,16 @@
     },
     "conversationOrder": "Order of messages in a conversation",
     "newestFirst": "Newest on top",
-    "oldestFirst": "Oldest on top"
+    "oldestFirst": "Oldest on top",
+    "calendar": {
+      "title": "Calendar",
+      "workDays": "Work days",
+      "workHours": "Work hours",
+      "start": "Start",
+      "end": "End",
+      "secondZone": "Second time zone",
+      "noSecondZone": "None"
+    }
   },
   "shortcuts": {
     "title": "Keyboard shortcuts",
@@ -1826,7 +1835,8 @@
       "WORKINGELSEWHERE": "Working elsewhere"
     },
     "privateEvent": "Private appointment",
-    "openContact": "Open contact"
+    "openContact": "Open contact",
+    "secondZone": "Time in {zone}"
   },
   "ribbon": {
     "title": "Ribbon",

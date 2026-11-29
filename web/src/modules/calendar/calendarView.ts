@@ -11,15 +11,15 @@ export type CalendarView = "day" | "workweek" | "week" | "month" | "agenda";
 export const AgendaDays = 7;
 
 /** The days a view shows around `anchor` (in the user's zone); weeks start on `weekStart` (0 = Sunday, 1 = Monday). */
-export function visibleDays(view: CalendarView, anchor: Dayjs, weekStart: number): Dayjs[] {
+export function visibleDays(view: CalendarView, anchor: Dayjs, weekStart: number, workDays: number[] = [1, 2, 3, 4, 5]): Dayjs[] {
   const day = anchor.startOf("day");
   if (view === "day") return [day];
   if (view === "agenda") return Array.from({ length: AgendaDays }, (_, i) => day.add(i, "day"));
   if (view === "week" || view === "workweek") {
     const first = day.subtract((day.day() - weekStart + 7) % 7, "day");
     const week = Array.from({ length: 7 }, (_, i) => first.add(i, "day"));
-    // Outlook's "Work week": Monday to Friday.
-    return view === "workweek" ? week.filter((d) => d.day() !== 0 && d.day() !== 6) : week;
+    // Outlook's "Work week": the work days chosen in the calendar options (Monday to Friday by default).
+    return view === "workweek" ? week.filter((d) => workDays.includes(d.day())) : week;
   }
   const month = day.startOf("month");
   const first = month.subtract((month.day() - weekStart + 7) % 7, "day");
@@ -176,5 +176,21 @@ export function showAsClass(e: { showAs?: string; myResponse: string | null }): 
 /** The title to show: someone else's private event arrives without one. */
 export function eventTitle(e: { summary: string; private?: boolean }, privateLabel: string): string {
   return e.summary || (e.private ? privateLabel : "");
+}
+
+/**
+ * Outlook "Show a second time zone": the time in <paramref name="other"/> at each hour of <paramref name="day"/> in
+ * <paramref name="zone"/> ("14:30" when the zones are half an hour apart).
+ */
+export function secondZoneLabels(day: string, zone: string, other: string, locale: string, hourCycle?: "h12" | "h23"): string[] {
+  return Array.from({ length: 24 }, (_, h) => {
+    const at = dayjs.tz(`${day}T${String(h).padStart(2, "0")}:00`, zone).toDate();
+    return new Intl.DateTimeFormat(locale, { timeZone: other, hour: "numeric", minute: "2-digit", hourCycle }).format(at);
+  });
+}
+
+/** A short name of a zone at a moment ("GMT+7", "CET"). */
+export function zoneName(zone: string, locale: string, at = new Date()): string {
+  return new Intl.DateTimeFormat(locale, { timeZone: zone, timeZoneName: "short" }).formatToParts(at).find((p) => p.type === "timeZoneName")?.value ?? zone;
 }
 

@@ -294,11 +294,11 @@ kbd { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; bor
 .bm-cal-tentative, .bm-cal-event.bm-cal-tentative, .bm-cal-chip.bm-cal-tentative { background-image: repeating-linear-gradient(135deg, transparent 0 5px, color-mix(in srgb, var(--bm-primary) 22%, transparent) 5px 9px); }
 .bm-cal-more { all: unset; cursor: pointer; font-size: 12px; color: var(--bm-primary); }
 .bm-cal-week { border: 1px solid var(--bm-border); border-radius: 8px; overflow: hidden; background: var(--bm-surface); }
-.bm-cal-week-head, .bm-cal-allday { display: grid; grid-template-columns: 56px repeat(var(--bm-cal-days), minmax(0, 1fr)); border-block-end: 1px solid var(--bm-border); }
+.bm-cal-week-head, .bm-cal-allday { display: grid; grid-template-columns: var(--bm-cal-gutters, 56px) repeat(var(--bm-cal-days), minmax(0, 1fr)); border-block-end: 1px solid var(--bm-border); }
 .bm-cal-week-day { padding: 6px; text-align: center; font-size: 13px; }
 .bm-cal-allday-cell { min-block-size: 28px; padding: 2px; border-inline-start: 1px solid var(--bm-border); display: flex; flex-direction: column; gap: 2px; min-inline-size: 0; }
 .bm-cal-gutter { font-size: 11px; color: var(--bm-textMuted); padding: 4px; }
-.bm-cal-scroll { display: grid; grid-template-columns: 56px repeat(var(--bm-cal-days), minmax(0, 1fr)); max-block-size: calc(100vh - 260px); overflow-y: auto; }
+.bm-cal-scroll { display: grid; grid-template-columns: var(--bm-cal-gutters, 56px) repeat(var(--bm-cal-days), minmax(0, 1fr)); max-block-size: calc(100vh - 260px); overflow-y: auto; }
 .bm-cal-hour { font-size: 11px; color: var(--bm-textMuted); text-align: end; padding-inline-end: 6px; transform: translateY(-7px); }
 .bm-cal-col { position: relative; border-inline-start: 1px solid var(--bm-border); cursor: cell;
   background-image: repeating-linear-gradient(to bottom, var(--bm-border) 0 1px, transparent 1px 48px); }
@@ -465,3 +465,8 @@ kbd { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; bor
 .bm-task-steps ul { list-style: none; margin: 0 0 4px; padding: 0; }
 .bm-task-steps li { display: flex; align-items: center; gap: 4px; }
 .bm-step-done { text-decoration: line-through; color: var(--bm-textMuted); }
+/* Outlook calendar options: time outside the work hours is shaded; a second time zone gets its own hour column. */
+.bm-cal-offhours { position: absolute; inset-inline: 0; background: color-mix(in srgb, var(--bm-text) 4%, transparent); pointer-events: none; }
+.bm-cal-zone { font-size: 11px; color: var(--bm-textMuted); text-align: center; align-self: end; padding-block-end: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bm-cal-hours-second { color: var(--bm-textMuted); border-inline-end: 1px dashed var(--bm-border); }
+.bm-cal-options { display: flex; flex-direction: column; gap: 8px; margin-block: 16px; }

@@ -106,3 +106,35 @@ test("propose new time: the guest proposes, the organizer accepts", async ({ pag
   await expect(page.getByText("Cuộc họp đã chuyển sang giờ này.")).toBeVisible();
   await page.screenshot({ path: `out/proposal-${page.viewportSize()?.width}.png` });
 });
+
+test("calendar options: work days and hours, and a second time zone", async ({ page }) => {
+  test.skip(isPhone(page), "the week grid is a desktop view");
+  await signIn(page, "lan@bluemail.test", "/settings");
+  const saveAfter = async (act: () => Promise<void>) => {
+    const saved = page.waitForResponse((r) => r.url().endsWith("/api/v1/me/settings") && r.request().method() === "PUT");
+    await act();
+    expect((await saved).ok()).toBeTruthy();
+  };
+  const options = page.getByRole("region", { name: "Lịch" });
+  const saturday = options.getByRole("checkbox", { name: "Thứ 7" });
+  if (!(await saturday.isChecked())) await saveAfter(() => saturday.click());
+  const zone = options.getByRole("combobox", { name: "Múi giờ thứ hai" });
+  await saveAfter(async () => {
+    await zone.click({ force: true });
+    await zone.fill("Europe/Paris");
+    await page.locator(".ant-select-dropdown:visible .ant-select-item-option", { hasText: "Europe/Paris" }).click();
+  });
+  await expectNoHorizontalScroll(page);
+
+  await page.goto("/calendar");
+  await page.getByText("Tuần làm việc", { exact: true }).click();
+  await expect(page.locator(".bm-cal-week-day")).toHaveCount(6);
+  await expect(page.getByLabel("Giờ ở Europe/Paris")).toBeVisible();
+  await expect(page.locator(".bm-cal-offhours").first()).toBeAttached();
+  await page.screenshot({ path: `out/calendar-options-${page.viewportSize()?.width}.png` });
+
+  // Leave lan's settings as they were.
+  await page.goto("/settings");
+  await saveAfter(() => page.getByRole("region", { name: "Lịch" }).getByRole("checkbox", { name: "Thứ 7" }).click());
+  await saveAfter(() => page.getByRole("region", { name: "Lịch" }).locator(".ant-select-clear").last().click({ force: true }));
+});

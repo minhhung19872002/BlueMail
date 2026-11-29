@@ -133,6 +133,7 @@ function General() {
       </div>
       <Space direction="vertical">
         <Switch aria-label={t("settings.conversationView")} checked={s.conversationView} onChange={(conversationView) => save({ conversationView })} /> <span>{t("settings.conversationView")}</span>
+        <Typography.Text>{t("settings.conversationOrder")}</Typography.Text>
         <Radio.Group aria-label={t("settings.conversationOrder")} value={s.conversationOrder} onChange={(e) => save({ conversationOrder: e.target.value as MailSettings["conversationOrder"] })}>
           <Radio value="NEWEST_FIRST">{t("settings.newestFirst")}</Radio>
           <Radio value="OLDEST_FIRST">{t("settings.oldestFirst")}</Radio>
@@ -151,6 +152,7 @@ function General() {
         <Select aria-label={t("settings.autoAdvance")} value={s.autoAdvance} onChange={(autoAdvance: MailSettings["autoAdvance"]) => save({ autoAdvance })}
           options={["LIST", "NEWER", "OLDER"].map((v) => ({ value: v, label: t(`settings.advance.${v}`) }))} />
       </Form.Item>
+      <CalendarOptions s={s} save={save} />
       <Space wrap>
         <Link to="/settings?tab=templates">{t("nav.signatures")}</Link>
         <Link to="/settings/vacation">{t("nav.vacation")}</Link>
@@ -266,3 +268,35 @@ function Appearance() {
     </Form>
   );
 }
+
+/** Outlook calendar options: work days, work hours and a second time zone. */
+function CalendarOptions({ s, save }: { s: MailSettings; save: (p: Partial<MailSettings>) => void }) {
+  const { t, i18n } = useTranslation();
+  const dayName = (d: number) => new Intl.DateTimeFormat(i18n.language, { weekday: "short", timeZone: "UTC" }).format(new Date(Date.UTC(2026, 0, 4 + d)));
+  const hours = Array.from({ length: 25 }, (_, h) => ({ value: h, label: `${String(h).padStart(2, "0")}:00` }));
+  return (
+    <section className="bm-cal-options" aria-label={t("settings.calendar.title")}>
+      <Typography.Text strong>{t("settings.calendar.title")}</Typography.Text>
+      <div>
+        <Typography.Text>{t("settings.calendar.workDays")}</Typography.Text>{" "}
+        <Checkbox.Group value={s.workDays} onChange={(v) => (v as number[]).length > 0 && save({ workDays: (v as number[]).sort() })}
+          options={[1, 2, 3, 4, 5, 6, 0].map((d) => ({ value: d, label: dayName(d) }))} aria-label={t("settings.calendar.workDays")} />
+      </div>
+      <Space wrap>
+        <Typography.Text>{t("settings.calendar.workHours")}</Typography.Text>
+        <Select size="small" value={s.workStartHour} aria-label={t("settings.calendar.start")} options={hours.slice(0, 24).filter((h) => h.value < s.workEndHour)}
+          onChange={(v: number) => save({ workStartHour: v })} />
+        –
+        <Select size="small" value={s.workEndHour} aria-label={t("settings.calendar.end")} options={hours.slice(1).filter((h) => h.value > s.workStartHour)}
+          onChange={(v: number) => save({ workEndHour: v })} />
+      </Space>
+      <Space wrap>
+        <Typography.Text>{t("settings.calendar.secondZone")}</Typography.Text>
+        <Select size="small" showSearch allowClear style={{ minInlineSize: 220 }} value={s.secondTimeZone ?? undefined} placeholder={t("settings.calendar.noSecondZone")}
+          aria-label={t("settings.calendar.secondZone")} options={timeZones().map((z) => ({ value: z, label: z }))}
+          onChange={(v: string | undefined) => save({ secondTimeZone: v ?? null })} />
+      </Space>
+    </section>
+  );
+}
+

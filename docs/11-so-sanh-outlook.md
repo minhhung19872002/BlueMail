@@ -82,6 +82,7 @@ Ký hiệu: ✅ có · ⚠️ có một phần · ❌ chưa có · — không á
 | E-mail Calendar | ✅ | Chọn khoảng ngày (tối đa 30 ngày) và mức chi tiết: thư mới có bảng lịch và tệp calendar.ics |
 | Show As (Free / Working Elsewhere / Tentative / Busy / Out of Office), Private | ✅ | Trong hộp thoại sự kiện; Rảnh và Làm việc nơi khác không tính bận (Scheduling Assistant, ICS công khai); Riêng tư: người xem lịch chia sẻ / ICS đầy đủ chỉ thấy giờ ("Cuộc hẹn riêng tư"); iCalendar TRANSP, CLASS:PRIVATE và X-MICROSOFT-CDO-BUSYSTATUS (đọc cả lời mời từ Outlook); trả lời "Có thể" hiện là Tạm thời |
 | Propose New Time, Accept Proposal | ✅ | Thẻ lời mời → Đề xuất giờ mới (Có thể / Từ chối kèm giờ mới, iTIP COUNTER RFC 5546 3.2.7); người tổ chức thấy đề xuất và bấm Chấp nhận đề xuất → cuộc họp chuyển giờ, khách nhận bản cập nhật; chưa áp dụng cho chuỗi lặp |
+| Calendar options: Work time (giờ, ngày làm việc), Time zones (múi giờ thứ hai) | ✅ | Cài đặt → Chung → Lịch: mặc định 08:00–17:00, Thứ 2–6 như Outlook; ngoài giờ tô nền, cuộn tới giờ bắt đầu, "Tuần làm việc" theo ngày đã chọn; múi giờ thứ hai là một cột giờ nữa (lệch nửa giờ hiện phút) |
 | Teams / Skype meeting | — | Không có dịch vụ họp trực tuyến |
 
 ## Danh bạ

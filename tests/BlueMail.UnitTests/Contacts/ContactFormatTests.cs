@@ -185,6 +185,12 @@ public class UnsubscribeAndSettingsTests
         MailSettings.Normalize(new MailSettings { MarkAsRead = "ON_LEAVE" }).MarkAsRead.Should().Be("ON_LEAVE");
         MailSettings.Normalize(new MailSettings { ConversationOrder = "NEWEST_FIRST" }).ConversationOrder.Should().Be("NEWEST_FIRST");
         MailSettings.Normalize(new MailSettings { ConversationOrder = "RANDOM" }).ConversationOrder.Should().Be("OLDEST_FIRST");
+        var cal = MailSettings.Normalize(new MailSettings { WorkDays = [5, 1, 1, 9], WorkStartHour = 9, WorkEndHour = 18, SecondTimeZone = "Europe/Paris" });
+        cal.WorkDays.Should().Equal(1, 5);
+        (cal.WorkStartHour, cal.WorkEndHour, cal.SecondTimeZone).Should().Be((9, 18, "Europe/Paris"));
+        var bad = MailSettings.Normalize(new MailSettings { WorkDays = [], WorkStartHour = 18, WorkEndHour = 9, SecondTimeZone = "Mars/Base" });
+        bad.WorkDays.Should().Equal(1, 2, 3, 4, 5);
+        (bad.WorkStartHour, bad.WorkEndHour, bad.SecondTimeZone).Should().Be((8, 17, (string?)null));
     }
 
     [Fact]

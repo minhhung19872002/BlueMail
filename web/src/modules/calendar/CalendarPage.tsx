@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQueries } from "@tanstack/react-query";
 import { useNavigate, useSearchParams } from "react-router-dom";
+import { useSettings } from "../settings/settingsApi";
 import { App, Button, DatePicker, Form, Input, Modal, Segmented, Select, Space, Spin, Switch, Tag, Tooltip, Typography } from "antd";
 import { CalendarOutlined, ContactsOutlined, DeleteOutlined, EditOutlined, EnvironmentOutlined, LeftOutlined, LockOutlined, PlusOutlined, RightOutlined, SyncOutlined, TeamOutlined } from "@ant-design/icons";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -12,7 +13,7 @@ import { calendarApi, calendarKeys, showAsValues, type CalendarEvent, type Event
 import { CalendarSharing } from "./CalendarSharing";
 import { CalendarGroups } from "./CalendarGroups";
 import { EmailCalendar } from "./EmailCalendar";
-import { availability, eventColors, eventDates, eventTitle, layoutDay, showAsClass, repeatKind, ruleFor, step, visibleDays, type CalendarView, type RepeatKind } from "./calendarView";
+import { availability, eventColors, eventDates, eventTitle, layoutDay, secondZoneLabels, showAsClass, zoneName, repeatKind, ruleFor, step, visibleDays, type CalendarView, type RepeatKind } from "./calendarView";
 
 const HourPx = 48;
 
@@ -38,7 +39,9 @@ export function CalendarPage() {
     setParams({}, { replace: true });
   }, [params, setParams, tz]);
 
-  const days = useMemo(() => visibleDays(view, anchor, weekStart), [view, anchor, weekStart]);
+  const settings = useSettings();
+  const workDays = settings?.workDays ?? [1, 2, 3, 4, 5];
+  const days = useMemo(() => visibleDays(view, anchor, weekStart, workDays), [view, anchor, weekStart, workDays.join()]); // eslint-disable-line react-hooks/exhaustive-deps
   const from = days[0]!.toISOString();
   const to = days[days.length - 1]!.add(1, "day").toISOString();
   const own = useQuery({ queryKey: calendarKeys.range(from, to), queryFn: () => calendarApi.list(from, to) });
@@ -103,7 +106,8 @@ export function CalendarPage() {
       ) : view === "month" ? (
         <MonthGrid days={days} anchor={anchor} byDate={byDate} tz={tz} onOpen={setOpen} onDay={(d) => { setAnchor(d); setView("day"); }} onNew={(d) => newAt(d, true)} />
       ) : (
-        <TimeGrid days={days} byDate={byDate} events={events.data ?? []} tz={tz} onOpen={setOpen} onNew={newAt} />
+        <TimeGrid days={days} byDate={byDate} events={events.data ?? []} tz={tz} onOpen={setOpen} onNew={newAt}
+          work={{ days: workDays, start: settings?.workStartHour ?? 8, end: settings?.workEndHour ?? 17 }} secondTz={settings?.secondTimeZone ?? null} />
       )}
       {open && <EventDetails event={open} onClose={() => setOpen(null)} onEdit={() => { setEditing({ event: open, start: dayjs(open.start).tz(tz), allDay: open.allDay }); setOpen(null); }} />}
       {editing && <EventEditor key={editing.event?.id ?? "new"} initial={editing} tz={tz} onClose={() => setEditing(null)} />}
@@ -198,9 +202,13 @@ function MonthGrid({ days, anchor, byDate, tz, onOpen, onDay, onNew }: {
   );
 }
 
-function TimeGrid({ days, byDate, events, tz, onOpen, onNew }: {
+function TimeGrid({ days, byDate, events, tz, onOpen, onNew, work, secondTz }: {
   days: Dayjs[]; byDate: Map<string, CalendarEvent[]>; events: CalendarEvent[]; tz: string;
   onOpen: (e: CalendarEvent) => void; onNew: (start: Dayjs, allDay?: boolean) => void;
+  /** Outlook work days and hours: the rest of the grid is shaded. */
+  work: { days: number[]; start: number; end: number };
+  /** Outlook "Show a second time zone": another hour column. */
+  secondTz: string | null;
 }) {
   const { t } = useTranslation();
   const fmt = useUserFormat();
@@ -208,7 +216,7 @@ function TimeGrid({ days, byDate, events, tz, onOpen, onNew }: {
   const scroller = useRef<HTMLDivElement>(null);
   const [now, setNow] = useState(() => dayjs());
   useEffect(() => {
-    scroller.current?.scrollTo({ top: 7 * HourPx });
+    scroller.current?.scrollTo({ top: Math.max(0, work.start - 1) * HourPx });
     const id = window.setInterval(() => setNow(dayjs()), 60_000);
     return () => window.clearInterval(id);
   }, []);
@@ -217,15 +225,20 @@ function TimeGrid({ days, byDate, events, tz, onOpen, onNew }: {
     .format(new Date(Date.UTC(2026, 0, 1, h)));
   const today = now.tz(tz).format("YYYY-MM-DD");
   const nowMinutes = now.tz(tz).hour() * 60 + now.tz(tz).minute();
+  const firstDay = days[0]?.format("YYYY-MM-DD") ?? today;
+  const second = secondTz && secondTz !== tz ? secondZoneLabels(firstDay, tz, secondTz, fmt.locale, fmt.hourCycle ?? undefined) : null;
+  const gutters = second ? "56px 56px" : "56px";
   return (
-    <div className="bm-cal-week" style={{ ["--bm-cal-days" as string]: days.length }}>
+    <div className="bm-cal-week" style={{ ["--bm-cal-days" as string]: days.length, ["--bm-cal-gutters" as string]: gutters }}>
       <div className="bm-cal-week-head">
-        <div />
+        {second && <div className="bm-cal-zone" title={secondTz!}>{zoneName(secondTz!, fmt.locale)}</div>}
+        <div className="bm-cal-zone" title={tz}>{second ? zoneName(tz, fmt.locale) : ""}</div>
         {days.map((d) => (
           <div key={d.valueOf()} className={"bm-cal-week-day" + (d.format("YYYY-MM-DD") === today ? " bm-cal-today" : "")}>{head.format(d.toDate())}</div>
         ))}
       </div>
       <div className="bm-cal-allday" aria-label={t("calendar.allDay")}>
+        {second && <div />}
         <div className="bm-cal-gutter">{t("calendar.allDay")}</div>
         {days.map((d) => (
           <div key={d.valueOf()} className="bm-cal-allday-cell" onDoubleClick={() => onNew(d, true)}>
@@ -234,6 +247,11 @@ function TimeGrid({ days, byDate, events, tz, onOpen, onNew }: {
         ))}
       </div>
       <div className="bm-cal-scroll" ref={scroller}>
+        {second && (
+          <div className="bm-cal-hours bm-cal-hours-second" aria-label={t("calendar.secondZone", { zone: secondTz })}>
+            {second.map((label, h) => <div key={h} className="bm-cal-hour" style={{ blockSize: HourPx }}>{h > 0 ? label : ""}</div>)}
+          </div>
+        )}
         <div className="bm-cal-hours">
           {Array.from({ length: 24 }, (_, h) => <div key={h} className="bm-cal-hour" style={{ blockSize: HourPx }}>{h > 0 ? hourLabel(h) : ""}</div>)}
         </div>
@@ -247,6 +265,13 @@ function TimeGrid({ days, byDate, events, tz, onOpen, onNew }: {
                 const minutes = Math.floor(y / HourPx * 2) * 30;
                 onNew(d.tz(tz, true).startOf("day").add(minutes, "minute"));
               }}>
+              {/* Outlook shades the time outside the work hours (and whole days off). */}
+              {work.days.includes(d.day()) ? (
+                <>
+                  {work.start > 0 && <div className="bm-cal-offhours" style={{ insetBlockStart: 0, blockSize: work.start * HourPx }} aria-hidden />}
+                  {work.end < 24 && <div className="bm-cal-offhours" style={{ insetBlockStart: work.end * HourPx, blockSize: (24 - work.end) * HourPx }} aria-hidden />}
+                </>
+              ) : <div className="bm-cal-offhours" style={{ insetBlockStart: 0, blockSize: 24 * HourPx }} aria-hidden />}
               {key === today && <div className="bm-cal-now" style={{ insetBlockStart: (nowMinutes / 60) * HourPx }} aria-hidden />}
               {placed.map((p) => {
                 const color = eventColors[p.item.color ?? "blue"] ?? eventColors.blue;

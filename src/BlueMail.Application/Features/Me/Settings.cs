@@ -42,6 +42,15 @@ public sealed record MailSettings
 
     public int MarkAsReadSeconds { get; init; } = 5;
 
+    /// <summary>Outlook calendar options: work days (0 = Sunday … 6 = Saturday) and work hours [start, end) in the user's zone.</summary>
+    public IReadOnlyList<int> WorkDays { get; init; } = [1, 2, 3, 4, 5];
+
+    public int WorkStartHour { get; init; } = 8;
+    public int WorkEndHour { get; init; } = 17;
+
+    /// <summary>Outlook "Show a second time zone" in the day and week views (an IANA zone), or null.</summary>
+    public string? SecondTimeZone { get; init; }
+
     /// <summary>Outlook "Conversation settings": NEWEST_FIRST (newest message on top) or OLDEST_FIRST.</summary>
     public string ConversationOrder { get; init; } = "OLDEST_FIRST";
 
@@ -138,6 +147,10 @@ public sealed record MailSettings
             ReadReceipts = s.ReadReceipts is "ASK" or "ALWAYS" or "NEVER" ? s.ReadReceipts : d.ReadReceipts,
             MarkAsRead = s.MarkAsRead is "IMMEDIATE" or "DELAY" or "ON_LEAVE" or "NEVER" ? s.MarkAsRead : d.MarkAsRead,
             MarkAsReadSeconds = Math.Clamp(s.MarkAsReadSeconds, 1, 60),
+            WorkDays = (s.WorkDays ?? d.WorkDays).Where(x => x is >= 0 and <= 6).Distinct().Order().ToList() is { Count: > 0 } days ? days : d.WorkDays,
+            WorkStartHour = s.WorkStartHour is >= 0 and <= 23 && s.WorkEndHour > s.WorkStartHour && s.WorkEndHour <= 24 ? s.WorkStartHour : d.WorkStartHour,
+            WorkEndHour = s.WorkStartHour is >= 0 and <= 23 && s.WorkEndHour > s.WorkStartHour && s.WorkEndHour <= 24 ? s.WorkEndHour : d.WorkEndHour,
+            SecondTimeZone = s.SecondTimeZone is { Length: > 0 and <= 64 } z && TimeZoneInfo.TryFindSystemTimeZoneById(z, out _) ? z : null,
             ConversationOrder = s.ConversationOrder is "NEWEST_FIRST" or "OLDEST_FIRST" ? s.ConversationOrder : d.ConversationOrder,
             HoverActions = (s.HoverActions ?? d.HoverActions).Where(HoverActionNames.Contains).Distinct(StringComparer.Ordinal).Take(MaxHoverActions).ToList(),
             Favorites = (s.Favorites ?? d.Favorites).Where(f => f is { Length: > 6 and <= 64 } && f.StartsWith("/mail/", StringComparison.Ordinal))

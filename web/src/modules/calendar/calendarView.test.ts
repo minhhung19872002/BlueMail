@@ -113,3 +113,20 @@ describe("show as and private", () => {
     expect(eventTitle({ summary: "Doctor", private: true }, "Private appointment")).toBe("Doctor");
   });
 });
+
+describe("calendar options", () => {
+  it("the work week follows the chosen work days", async () => {
+    const { visibleDays } = await import("./calendarView");
+    const days = visibleDays("workweek", dayjs("2027-01-14"), 1, [1, 2, 3, 4, 6]).map((d) => d.day());
+    expect(days).toEqual([1, 2, 3, 4, 6]);
+  });
+
+  it("label the hours of a second time zone, half hours included", async () => {
+    const { secondZoneLabels } = await import("./calendarView");
+    const paris = secondZoneLabels("2027-01-14", "Asia/Ho_Chi_Minh", "Europe/Paris", "en-GB", "h23");
+    expect(paris[9]).toBe("3:00");
+    const india = secondZoneLabels("2027-01-14", "Asia/Ho_Chi_Minh", "Asia/Kolkata", "en-GB", "h23");
+    expect(india[9]).toBe("7:30");
+    expect(paris).toHaveLength(24);
+  });
+});

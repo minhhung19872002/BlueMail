@@ -951,7 +951,16 @@
     },
     "conversationOrder": "Thứ tự thư trong hội thoại",
     "newestFirst": "Mới nhất trên cùng",
-    "oldestFirst": "Cũ nhất trên cùng"
+    "oldestFirst": "Cũ nhất trên cùng",
+    "calendar": {
+      "title": "Lịch",
+      "workDays": "Ngày làm việc",
+      "workHours": "Giờ làm việc",
+      "start": "Bắt đầu",
+      "end": "Kết thúc",
+      "secondZone": "Múi giờ thứ hai",
+      "noSecondZone": "Không"
+    }
   },
   "shortcuts": {
     "title": "Phím tắt",
@@ -1826,7 +1835,8 @@
       "WORKINGELSEWHERE": "Làm việc nơi khác"
     },
     "privateEvent": "Cuộc hẹn riêng tư",
-    "openContact": "Mở liên hệ"
+    "openContact": "Mở liên hệ",
+    "secondZone": "Giờ ở {zone}"
   },
   "ribbon": {
     "title": "Thanh lệnh",
