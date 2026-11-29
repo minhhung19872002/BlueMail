@@ -57,6 +57,9 @@ public sealed record MailSettings
     /// </summary>
     public int? AutoArchiveDays { get; init; }
 
+    /// <summary>Outlook Trust Center "Read all standard mail in plain text": no HTML is shown unless asked for one message.</summary>
+    public bool ReadAsPlainText { get; init; }
+
     /// <summary>Outlook "Compose messages in this format": HTML or PLAIN (new messages start that way).</summary>
     public string ComposeFormat { get; init; } = "HTML";
 

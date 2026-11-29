@@ -368,6 +368,10 @@
       "body": "Always trust mail from {address}? It will never be moved to Spam.",
       "ok": "Always trust",
       "no": "Not now"
+    },
+    "plainRead": {
+      "note": "This message was converted to plain text.",
+      "showHtml": "Show as HTML"
     }
   },
   "sessions": {
@@ -1078,7 +1082,8 @@
       "title": "Compose messages in",
       "html": "HTML",
       "plain": "Plain text"
-    }
+    },
+    "readAsPlainText": "Read all mail in plain text"
   },
   "shortcuts": {
     "title": "Keyboard shortcuts",

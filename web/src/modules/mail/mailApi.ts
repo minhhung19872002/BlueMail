@@ -9,7 +9,7 @@ export const mailKeys = {
   lists: ["conversations"] as const,
   list: (scope: string, cursor: string | null) => ["conversations", scope, cursor] as const,
   thread: (id: string) => ["thread", id] as const,
-  body: (id: string, images: boolean) => ["body", id, images] as const,
+  body: (id: string, images: boolean, html = false) => ["body", id, images, html] as const,
 };
 
 export interface ListScope {
@@ -62,8 +62,8 @@ export const answerReadReceipt = (messageId: string, send: boolean, automatic = 
 
 export const getThread = (id: string) => api.get<Thread>(`/api/v1/mail/threads/${id}`);
 
-export const getBody = (id: string, showImages: boolean) =>
-  api.get<MessageBody>(`/api/v1/mail/messages/${id}/body?showImages=${showImages ? "true" : "false"}`);
+export const getBody = (id: string, showImages: boolean, showHtml = false) =>
+  api.get<MessageBody>(`/api/v1/mail/messages/${id}/body?showImages=${showImages ? "true" : "false"}${showHtml ? "&showHtml=true" : ""}`);
 
 export const getOriginal = (id: string) => api.get<Original>(`/api/v1/mail/messages/${id}/original`);
 

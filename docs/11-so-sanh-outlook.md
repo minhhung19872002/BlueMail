@@ -42,6 +42,7 @@ Ký hiệu: ✅ có · ⚠️ có một phần · ❌ chưa có · — không á
 | Encrypt / không chuyển tiếp | ✅ | Chế độ bảo mật |
 | Importance High / Low | ✅ | Nút "Tùy chọn thư" khi soạn: `Importance` + `X-Priority` như Outlook; đọc cả `Priority`; "!" đỏ / mũi tên xuống trong danh sách, ghi chú khi mở |
 | Flag for Recipients | ✅ | Tuỳ chọn thư › "Gắn cờ cho người nhận" (Hôm nay … Không đặt hạn): `X-Message-Flag` + `Reply-By`; người nhận thấy thư đã gắn cờ và một việc "Theo dõi" có hạn liên kết với thư. Chỉ nhận cờ từ trong tổ chức hoặc thư qua DMARC, không phải Thư rác |
+| Trust Center: "Read all standard mail in plain text" | ✅ | Cài đặt "Đọc mọi thư ở dạng văn bản thuần": máy chủ không gửi HTML tới trình duyệt (đổi sang chữ); thư có dòng "đã chuyển sang văn bản thuần" và nút "Hiện dạng HTML" cho riêng thư đó |
 | Format Text › Plain Text, "Compose messages in this format" | ✅ | Tuỳ chọn thư "Văn bản thuần" (chỉ gửi text/plain; ảnh trong thư thành tệp đính kèm) và Cài đặt "Soạn thư dạng: HTML / Văn bản thuần" cho thư mới |
 | Save Sent Item To | ✅ | Tuỳ chọn thư › "Lưu bản đã gửi vào": bản trong Đã gửi được gắn thêm một nhãn (thư mục) của hộp thư |
 | Message Options: Sensitivity, Expires after | ✅ | Tuỳ chọn thư khi soạn: Bình thường / Cá nhân / Riêng tư / Mật và "Hết hạn sau…"; người nhận thấy dòng "Vui lòng xử lý thư này như thư Mật" và "Thư này đã hết hạn lúc …" |

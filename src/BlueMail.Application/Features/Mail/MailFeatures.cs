@@ -110,9 +110,9 @@ public sealed class GetThreadHandler(MailboxOpener opener, PgMailStore store, Si
 // ---------- body ----------
 
 public sealed record MessageBodyDto(string? HtmlDocument, string? Text, bool HasRemoteImages, bool RemoteImagesShown, bool SenderTrusted, string? Calendar,
-    string? ZipUrl);
+    string? ZipUrl, bool ConvertedToText = false);
 
-public sealed record GetMessageBodyQuery(Guid? MailboxId, Guid MessageId, bool ShowImages) : IRequest<MessageBodyDto>;
+public sealed record GetMessageBodyQuery(Guid? MailboxId, Guid MessageId, bool ShowImages, bool ShowHtml = false) : IRequest<MessageBodyDto>;
 
 public sealed class GetMessageBodyHandler(MailboxOpener opener, PgMailStore store, SignedUrls signer, BmSettings settings, BlueMailDbContext db)
     : IRequestHandler<GetMessageBodyQuery, MessageBodyDto>
@@ -127,12 +127,24 @@ public sealed class GetMessageBodyHandler(MailboxOpener opener, PgMailStore stor
             return new MessageBodyDto(null, message.Snippet, false, false, false, null, null);
         }
 
+        var mine = Me.MailSettings.Parse(await db.UserSettings.AsNoTracking().Where(s => s.UserId == access.ActorUserId).Select(s => s.Settings).FirstOrDefaultAsync(ct));
+        // Outlook "Read all standard mail in plain text": the HTML is not sent to the browser at all, unless asked for this message.
+        if (mine.ReadAsPlainText && !q.ShowHtml && content.Html is { } htmlOnly)
+        {
+            var files0 = message.Attachments.Count(a => !a.Inline && a.VirusStatus != VirusStatus.Infected);
+            return new MessageBodyDto(null, content.Text ?? BlueMail.Mime.HtmlToText.Convert(htmlOnly), false, false, false, content.Calendar, null, ConvertedToText: true)
+            {
+                ZipUrl = files0 > 1
+                    ? settings.WebUrl + "/api/v1/mail/p/" + signer.Sign(SignedUrls.Grant(SignedKind.Zip, access.TenantId, access.ActorUserId, access.MailboxId, message.Id, download: true))
+                    : null,
+            };
+        }
+
         var trusted = message.From is { } f && await store.IsImageSenderTrustedAsync(access, f.Address, ct);
         // Setting "external images: always show" (PROMPT 6.11), never for mail the filter considered spam.
         if (!trusted && message.SpamScore is null or < 5)
         {
-            var json = await db.UserSettings.AsNoTracking().Where(s => s.UserId == access.ActorUserId).Select(s => s.Settings).FirstOrDefaultAsync(ct);
-            trusted = Me.MailSettings.Parse(json).ExternalImages == "ALWAYS";
+            trusted = mine.ExternalImages == "ALWAYS";
         }
         string Sign(SignedGrant g) => signer.Sign(g);
         string? html = null;

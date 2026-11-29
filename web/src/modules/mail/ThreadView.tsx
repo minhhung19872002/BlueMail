@@ -340,10 +340,11 @@ function MessageItem({ m, open, toggle, inSpam, fromHere, onlyOne, onChanged }: 
   const fmt = useUserFormat();
   const { message, modal } = App.useApp();
   const [showImages, setShowImages] = useState(false);
+  const [showHtml, setShowHtml] = useState(false);
   const [original, setOriginal] = useState(false);
   const cardRef = useRef<HTMLDivElement>(null);
   const msg = m.message;
-  const body = useQuery({ queryKey: mailKeys.body(msg.id, showImages), queryFn: () => getBody(msg.id, showImages), enabled: open });
+  const body = useQuery({ queryKey: mailKeys.body(msg.id, showImages, showHtml), queryFn: () => getBody(msg.id, showImages, showHtml), enabled: open });
   const qc = useQueryClient();
   const openCompose = useCompose((s) => s.open);
   const recall = useRecall();
@@ -523,6 +524,11 @@ function MessageItem({ m, open, toggle, inSpam, fromHere, onlyOne, onChanged }: 
       )}
       {(body.data?.calendar || m.attachments.some((a) => /^(text\/calendar|application\/ics)/i.test(a.contentType) || /\.ics$/i.test(a.fileName ?? ""))) && (
         <InviteCard messageId={msg.id} />
+      )}
+      {body.data?.convertedToText && (
+        // Outlook: "We converted this message into plain text. Click here to display it as HTML."
+        <Alert type="info" showIcon className="bm-mt-8" message={t("mail.plainRead.note")}
+          action={<Button size="small" onClick={() => setShowHtml(true)}>{t("mail.plainRead.showHtml")}</Button>} />
       )}
       {body.data?.htmlDocument ? (
         <MessageFrame html={body.data.htmlDocument} title={t("mail.messageBody")} />

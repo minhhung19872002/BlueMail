@@ -112,6 +112,9 @@ function General() {
           <Radio value="REPLY_ALL">{t("settings.replyAll")}</Radio>
         </Radio.Group>
       </Form.Item>
+      <Form.Item label={t("settings.readAsPlainText")}>
+        <Switch checked={s.readAsPlainText} onChange={(readAsPlainText) => save({ readAsPlainText })} aria-label={t("settings.readAsPlainText")} />
+      </Form.Item>
       <Form.Item label={t("settings.externalImages")}>
         <Radio.Group aria-label={t("settings.externalImages")} value={s.externalImages} onChange={(e) => save({ externalImages: e.target.value as MailSettings["externalImages"] })}>
           <Radio value="ASK">{t("settings.imagesAsk")}</Radio>

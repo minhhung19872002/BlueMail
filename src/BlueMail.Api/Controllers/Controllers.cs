@@ -87,8 +87,9 @@ public sealed class MailController(ISender mediator) : ControllerBase
 
     [HttpGet("messages/{id:guid}/body")]
     [SelfGuarded(Guarded)]
-    public async Task<ApiResponse<MessageBodyDto>> Body(Guid id, [FromQuery] Guid? mailboxId, [FromQuery] bool showImages = false, CancellationToken ct = default) =>
-        ApiResponses.Ok(await mediator.Send(new GetMessageBodyQuery(mailboxId, id, showImages), ct));
+    public async Task<ApiResponse<MessageBodyDto>> Body(Guid id, [FromQuery] Guid? mailboxId, [FromQuery] bool showImages = false, [FromQuery] bool showHtml = false,
+        CancellationToken ct = default) =>
+        ApiResponses.Ok(await mediator.Send(new GetMessageBodyQuery(mailboxId, id, showImages, showHtml), ct));
 
     [HttpGet("messages/{id:guid}/original")]
     [SelfGuarded(Guarded)]

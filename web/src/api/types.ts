@@ -217,6 +217,8 @@ export interface MessageBody {
   senderTrusted: boolean;
   calendar: string | null;
   zipUrl: string | null;
+  /** Outlook "Read all standard mail in plain text": the HTML was not sent; "show as HTML" asks for it. */
+  convertedToText?: boolean;
 }
 
 export interface Original {

@@ -114,6 +114,39 @@ public class MailReadingApiTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task Reading_in_plain_text_sends_no_html_until_asked_for_one_message()
+    {
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        var d = await Deliver("kenji@bluemail.test", $"""
+            From: news@shop.test
+            To: kenji@bluemail.test
+            Subject: plain {tag}
+            Message-ID: <p{tag}@shop.test>
+            MIME-Version: 1.0
+            Content-Type: text/html; charset=utf-8
+
+            <p>Xin chào <b>{tag}</b></p><img src="https://track.shop.test/o.gif">
+            """);
+        using var api = await Client("kenji@bluemail.test");
+        try
+        {
+            (await api.PutAsJsonAsync("/api/v1/me/settings", new { readAsPlainText = true })).EnsureSuccessStatusCode();
+            var body = await Data(await api.GetAsync($"/api/v1/mail/messages/{d.MessageId}/body"));
+            body.GetProperty("htmlDocument").ValueKind.Should().Be(JsonValueKind.Null, "no HTML reaches the browser");
+            body.GetProperty("text").GetString().Should().Contain("Xin chào").And.Contain(tag);
+            body.GetProperty("convertedToText").GetBoolean().Should().BeTrue();
+
+            var html = await Data(await api.GetAsync($"/api/v1/mail/messages/{d.MessageId}/body?showHtml=true"));
+            html.GetProperty("htmlDocument").GetString().Should().Contain(tag);
+            html.GetProperty("convertedToText").GetBoolean().Should().BeFalse();
+        }
+        finally
+        {
+            (await api.PutAsJsonAsync("/api/v1/me/settings", new { readAsPlainText = false })).EnsureSuccessStatusCode();
+        }
+    }
+
+    [Fact]
     public async Task Actions_update_lists_counts_and_incremental_changes()
     {
         var tag = Guid.NewGuid().ToString("N")[..8];

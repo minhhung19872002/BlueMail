@@ -368,6 +368,10 @@
       "body": "Luôn tin thư từ {address}? Thư từ địa chỉ này sẽ không bao giờ bị chuyển vào Thư rác.",
       "ok": "Luôn tin",
       "no": "Để sau"
+    },
+    "plainRead": {
+      "note": "Thư này đã được chuyển sang văn bản thuần.",
+      "showHtml": "Hiện dạng HTML"
     }
   },
   "sessions": {
@@ -1078,7 +1082,8 @@
       "title": "Soạn thư dạng",
       "html": "HTML",
       "plain": "Văn bản thuần"
-    }
+    },
+    "readAsPlainText": "Đọc mọi thư ở dạng văn bản thuần"
   },
   "shortcuts": {
     "title": "Phím tắt",
