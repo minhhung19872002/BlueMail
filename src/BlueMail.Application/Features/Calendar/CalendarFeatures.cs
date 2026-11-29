@@ -36,7 +36,9 @@ public sealed record EventOccurrenceDto(
     string? MyResponse,
     string Status,
     int? ReminderMinutes,
-    string? Color);
+    string? Color,
+    string ShowAs = "BUSY",
+    bool Private = false);
 
 public static class CalendarLimits
 {
@@ -79,7 +81,9 @@ public sealed class ListEventsHandler(BlueMailDbContext db, ICurrentUser me) : I
             var rule = RecurrenceRule.Parse(e.RecurrenceRule);
             foreach (var start in Recurrence.Expand(e.StartAt, duration, rule, CalendarLimits.Zone(e.TimeZone), q.From, q.To, e.ExceptionDates))
             {
-                result.Add(Calendars.Dto(e, start, start + duration));
+                var dto = Calendars.Dto(e, start, start + duration);
+                // Outlook "Private": someone viewing a shared calendar sees the time, never the details.
+                result.Add(e.Private && owner != me.UserId ? Calendars.Masked(dto) : dto);
             }
         }
 
@@ -104,7 +108,9 @@ public sealed record SaveEventCommand(
     IReadOnlyList<AttendeeInput>? Attendees,
     int? ReminderMinutes,
     string? Color,
-    Guid? Owner = null) : IRequest<EventOccurrenceDto>;
+    Guid? Owner = null,
+    string? ShowAs = null,
+    bool Private = false) : IRequest<EventOccurrenceDto>;
 
 public sealed class SaveEventValidator : AbstractValidator<SaveEventCommand>
 {
@@ -121,6 +127,7 @@ public sealed class SaveEventValidator : AbstractValidator<SaveEventCommand>
         RuleForEach(x => x.Attendees).Must(a => Domain.Common.EmailAddress.TryParse(a.Address, out _)).WithErrorCode("invalid_address");
         RuleFor(x => x.ReminderMinutes).Must(m => m is null || CalendarLimits.Reminders.Contains(m.Value)).WithErrorCode("invalid_reminder");
         RuleFor(x => x.Color).Must(c => c is null || CalendarLimits.Colors.Contains(c)).WithErrorCode("invalid_color");
+        RuleFor(x => x.ShowAs).Must(s => s is null || BlueMail.Application.Features.Calendar.ShowAs.All.Contains(s)).WithErrorCode("invalid_option");
     }
 }
 
@@ -149,9 +156,11 @@ public sealed class SaveEventHandler(BlueMailDbContext db, ICurrentUser me, Cale
 
             if (!e.IsOrganizer)
             {
-                // An invitation from someone else: only my own reminder and colour can change.
+                // An invitation from someone else: only my own reminder, colour, show-as and privacy can change.
                 e.ReminderMinutes = c.ReminderMinutes;
                 e.Color = c.Color;
+                e.ShowAs = c.ShowAs ?? e.ShowAs;
+                e.Private = c.Private;
                 await db.SaveChangesAsync(ct);
                 return Calendars.Dto(e, e.StartAt, e.EndAt);
             }
@@ -186,6 +195,8 @@ public sealed class SaveEventHandler(BlueMailDbContext db, ICurrentUser me, Cale
         e.RecurrenceRule = string.IsNullOrWhiteSpace(c.RecurrenceRule) ? null : c.RecurrenceRule.Trim().ToUpperInvariant();
         e.ReminderMinutes = c.ReminderMinutes;
         e.Color = c.Color;
+        e.ShowAs = c.ShowAs ?? ShowAs.Busy;
+        e.Private = c.Private;
         var people = (c.Attendees ?? []).Where(a => !a.Address.Equals(user.PrimaryEmail, StringComparison.OrdinalIgnoreCase))
             .DistinctBy(a => a.Address.Trim().ToLowerInvariant())
             .Select(a => new AttendeeDto(string.IsNullOrWhiteSpace(a.Name) ? null : a.Name.Trim(), a.Address.Trim().ToLowerInvariant(),
@@ -261,7 +272,13 @@ public sealed class Calendars(BlueMailDbContext db, SystemMail mail, BmSettings 
 
     public static EventOccurrenceDto Dto(CalendarItem e, DateTimeOffset start, DateTimeOffset end) => new(
         e.Id, e.Uid, e.Summary, e.Location, e.Description, start, end, e.AllDay, e.TimeZone, e.RecurrenceRule, e.RecurrenceRule is not null, e.IsOrganizer,
-        e.OrganizerEmail, e.OrganizerName, People(e.Attendees), e.MyResponse, e.Status, e.ReminderMinutes, e.Color);
+        e.OrganizerEmail, e.OrganizerName, People(e.Attendees), e.MyResponse, e.Status, e.ReminderMinutes, e.Color, e.ShowAs, e.Private);
+
+    /// <summary>A private event as others see it: its time and show-as only (the title is written by the client).</summary>
+    public static EventOccurrenceDto Masked(EventOccurrenceDto d) => d with
+    {
+        Summary = "", Location = null, Description = null, Attendees = [], OrganizerEmail = null, OrganizerName = null, MyResponse = null, Color = null,
+    };
 
     public static CalendarEvent ToEvent(CalendarItem e, string method, IReadOnlyList<AttendeeDto> attendees) => new(
         method, e.Uid, e.Sequence, e.Summary, e.Location, e.Description, e.StartAt, e.EndAt, e.AllDay, e.TimeZone, e.RecurrenceRule, null,
@@ -269,6 +286,8 @@ public sealed class Calendars(BlueMailDbContext db, SystemMail mail, BmSettings 
         attendees.Select(a => new CalendarPerson(a.Name, a.Address, a.Response, null)).ToList(), e.Status)
     {
         ExceptionDates = e.ExceptionDates,
+        ShowAs = e.ShowAs,
+        Private = e.Private,
     };
 
     /// <summary>Sends <paramref name="method"/> (REQUEST or CANCEL) to each of <paramref name="to"/>, one message each.</summary>
@@ -334,6 +353,8 @@ public sealed class Calendars(BlueMailDbContext db, SystemMail mail, BmSettings 
 
         Apply(item, e);
         item.MyResponse = response;
+        // Outlook: a tentative answer shows the time as tentative; otherwise as the organizer meant it.
+        item.ShowAs = response == "TENTATIVE" ? ShowAs.Tentative : e.ShowAs ?? ShowAs.Busy;
         await db.SaveChangesAsync(ct);
     }
 
@@ -396,6 +417,11 @@ public sealed class Calendars(BlueMailDbContext db, SystemMail mail, BmSettings 
         item.IsOrganizer = false;
         item.Attendees = JsonSerializer.Serialize(e.Attendees.Select(a => new AttendeeDto(a.Name, a.Address.ToLowerInvariant(), a.PartStat)).ToList(), Json);
         item.Status = e.Method == "CANCEL" || e.Status == "CANCELLED" ? "CANCELLED" : "CONFIRMED";
+        item.Private = e.Private;
+        if (item.MyResponse != "TENTATIVE")
+        {
+            item.ShowAs = e.ShowAs ?? item.ShowAs;
+        }
     }
 }
 
@@ -436,7 +462,7 @@ public sealed class FreeBusyHandler(BlueMailDbContext db) : IRequestHandler<Free
             .Select(u => new { u.Id, u.PrimaryEmail }).ToListAsync(ct);
         var ids = users.Select(u => u.Id).ToList();
         var items = await db.CalendarItems.AsNoTracking()
-            .Where(e => ids.Contains(e.UserId) && e.Status != "CANCELLED" && e.MyResponse != "DECLINED" && e.StartAt < to
+            .Where(e => ids.Contains(e.UserId) && e.Status != "CANCELLED" && e.MyResponse != "DECLINED" && !ShowAs.Available.Contains(e.ShowAs) && e.StartAt < to
                         && (e.RecurrenceRule != null || e.EndAt > from))
             .Take(10_000).ToListAsync(ct);
         var result = new List<FreeBusyDto>();

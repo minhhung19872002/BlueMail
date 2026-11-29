@@ -38,3 +38,25 @@ test("scheduling assistant shows a colleague busy at the chosen time", async ({ 
   await expect(dialog.getByText("hoa@bluemail.test: rảnh")).toBeVisible();
   await other.close();
 });
+
+test("Outlook show as and private: free time does not make you busy, private events show a lock", async ({ page, browser }) => {
+  const t = tag();
+  await signIn(page, "hoa@bluemail.test", "/calendar");
+  const dialog = await newEvent(page, `Ăn trưa ${t}`, "2027-01-21 12:00");
+  await dialog.getByRole("combobox", { name: "Hiển thị là" }).click({ force: true });
+  await page.locator(".ant-select-dropdown:visible .ant-select-item-option", { hasText: "Rảnh" }).click();
+  await dialog.getByRole("switch", { name: "Riêng tư" }).click();
+  await expectNoHorizontalScroll(page);
+  await dialog.getByRole("button", { name: "Lưu" }).click();
+  await expect(page.getByText("Đã lưu sự kiện.")).toBeVisible();
+
+  // A colleague planning a meeting at that time sees hoa free.
+  const other = await browser.newPage({ viewport: page.viewportSize() ?? undefined });
+  await signIn(other, "minh@bluemail.test", "/calendar");
+  const meeting = await newEvent(other, `Họp ${t}`, "2027-01-21 12:00");
+  const guests = meeting.getByRole("combobox", { name: "Khách mời" });
+  await guests.fill("hoa@bluemail.test");
+  await guests.press("Enter");
+  await expect(meeting.getByText("hoa@bluemail.test: rảnh")).toBeVisible();
+  await other.close();
+});

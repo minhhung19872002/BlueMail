@@ -768,6 +768,8 @@ internal sealed class CalendarItemConfig : IEntityTypeConfiguration<BlueMail.Dom
         b.Property(x => x.Summary).HasMaxLength(500);
         b.Property(x => x.Location).HasMaxLength(500);
         b.Property(x => x.Description).HasMaxLength(8000);
+        // Outlook "Show as": existing events were busy.
+        b.Property(x => x.ShowAs).HasMaxLength(16).HasDefaultValue("BUSY");
         b.Property(x => x.TimeZone).HasMaxLength(64);
         b.Property(x => x.RecurrenceRule).HasMaxLength(500);
         b.Property(x => x.OrganizerEmail).HasMaxLength(320);

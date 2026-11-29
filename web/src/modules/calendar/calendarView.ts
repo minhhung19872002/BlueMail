@@ -163,3 +163,18 @@ export function availability(fb: FreeBusy | undefined, start: string, end: strin
   const e = Date.parse(end);
   return fb.busy.some((b) => Date.parse(b.start) < e && Date.parse(b.end) > s) ? "busy" : "free";
 }
+
+/** CSS classes for Outlook "Show as" (a tentative answer looks tentative too). */
+export function showAsClass(e: { showAs?: string; myResponse: string | null }): string {
+  if (e.myResponse === "TENTATIVE" || e.showAs === "TENTATIVE") return " bm-cal-tentative";
+  if (e.showAs === "OOF") return " bm-cal-ev-oof";
+  if (e.showAs === "FREE") return " bm-cal-ev-free";
+  if (e.showAs === "WORKINGELSEWHERE") return " bm-cal-ev-elsewhere";
+  return "";
+}
+
+/** The title to show: someone else's private event arrives without one. */
+export function eventTitle(e: { summary: string; private?: boolean }, privateLabel: string): string {
+  return e.summary || (e.private ? privateLabel : "");
+}
+

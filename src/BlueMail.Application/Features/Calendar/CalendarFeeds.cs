@@ -99,7 +99,7 @@ public sealed class CalendarFeedIcsHandler(BlueMailDbContext db) : IRequestHandl
         var from = now - CalendarFeedRules.Back;
         var to = now + CalendarFeedRules.Ahead;
         var items = await db.CalendarItems.IgnoreQueryFilters().AsNoTracking()
-            .Where(e => e.TenantId == feed.TenantId && e.UserId == feed.UserId && e.DeletedAt == null && e.Status != "CANCELLED" && e.MyResponse != "DECLINED"
+            .Where(e => e.TenantId == feed.TenantId && e.UserId == feed.UserId && e.DeletedAt == null && e.Status != "CANCELLED" && e.MyResponse != "DECLINED" && !ShowAs.Available.Contains(e.ShowAs)
                         && e.StartAt < to && (e.RecurrenceRule != null || e.EndAt > from))
             .OrderBy(e => e.StartAt).Take(5000).ToListAsync(ct);
         var full = feed.Detail == CalendarFeedRules.Full;
@@ -108,9 +108,9 @@ public sealed class CalendarFeedIcsHandler(BlueMailDbContext db) : IRequestHandl
             var ev = Calendars.ToEvent(e, "PUBLISH", []) with
             {
                 Organizer = null,
-                Summary = full ? e.Summary : "Busy",
-                Location = full ? e.Location : null,
-                Description = full ? e.Description : null,
+                Summary = full && !e.Private ? e.Summary : "Busy",
+                Location = full && !e.Private ? e.Location : null,
+                Description = full && !e.Private ? e.Description : null,
             };
             return (ev, CalendarLimits.Zone(e.TimeZone));
         });
@@ -153,9 +153,9 @@ public sealed class ExportCalendarHandler(BlueMailDbContext db, ICurrentUser me)
         var events = items.Select(e => (Calendars.ToEvent(e, "PUBLISH", []) with
         {
             Organizer = null,
-            Summary = full ? e.Summary : "Busy",
-            Location = full ? e.Location : null,
-            Description = full ? e.Description : null,
+            Summary = full && !e.Private ? e.Summary : "Busy",
+            Location = full && !e.Private ? e.Location : null,
+            Description = full && !e.Private ? e.Description : null,
         }, CalendarLimits.Zone(e.TimeZone)));
         return ICalendar.Publish(user, events, DateTimeOffset.UtcNow);
     }

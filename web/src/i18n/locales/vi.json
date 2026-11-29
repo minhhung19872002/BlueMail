@@ -1704,7 +1704,9 @@
       "badGuest": "Có khách mời không phải địa chỉ email.",
       "reminder": "Nhắc nhở",
       "color": "Màu",
-      "description": "Ghi chú"
+      "description": "Ghi chú",
+      "showAs": "Hiển thị là",
+      "private": "Riêng tư"
     },
     "repeat": {
       "none": "Không lặp lại",
@@ -1791,7 +1793,15 @@
       "busy": "Bận",
       "subject": "Lịch của {name}",
       "intro": "Lịch của tôi từ {from} đến {to}:"
-    }
+    },
+    "showAs": {
+      "FREE": "Rảnh",
+      "TENTATIVE": "Tạm thời",
+      "BUSY": "Bận",
+      "OOF": "Vắng mặt",
+      "WORKINGELSEWHERE": "Làm việc nơi khác"
+    },
+    "privateEvent": "Cuộc hẹn riêng tư"
   },
   "ribbon": {
     "title": "Thanh lệnh",

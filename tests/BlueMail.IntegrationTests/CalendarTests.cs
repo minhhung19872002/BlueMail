@@ -214,5 +214,45 @@ public class CalendarTests(StackFixture stack)
         using var amara = await Client("amara@acme.test");
         (await amara.GetStringAsync(Export(day, day.AddDays(1), "FULL"))).Should().NotContain(title, "only one's own calendar");
     }
-}
 
+    [Fact]
+    public async Task Show_as_free_does_not_block_time_and_private_events_show_only_their_time_to_others()
+    {
+        using var sofia = await Client("sofia@acme.test");
+        using var tomas = await Client("tomas@acme.test");
+        var sofiaId = (await Data(await sofia.GetAsync("/api/v1/me"))).GetProperty("id").GetGuid();
+        var day = new DateTimeOffset(2027, 3, 9, 0, 0, 0, TimeSpan.Zero);
+        var tag = Guid.NewGuid().ToString("N")[..5];
+        (await sofia.PostAsJsonAsync("/api/v1/calendar/events", new { summary = "x", start = day.AddHours(8), end = day.AddHours(9), allDay = false, showAs = "LAZY" }))
+            .StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        var free = await Data(await sofia.PostAsJsonAsync("/api/v1/calendar/events", new
+        {
+            summary = "Lunch " + tag, start = day.AddHours(12), end = day.AddHours(13), allDay = false, timeZone = "UTC", showAs = "FREE",
+        }));
+        free.GetProperty("showAs").GetString().Should().Be("FREE");
+        await Data(await sofia.PostAsJsonAsync("/api/v1/calendar/events", new
+        {
+            summary = "Doctor " + tag, location = "Clinic", description = "Blood test", start = day.AddHours(15), end = day.AddHours(16), allDay = false,
+            timeZone = "UTC", showAs = "OOF", @private = true,
+        }));
+
+        // Free/busy: the free lunch is not busy, the private appointment is.
+        var url = $"/api/v1/calendar/freebusy?address=sofia@acme.test&from={Uri.EscapeDataString(day.ToString("O"))}&to={Uri.EscapeDataString(day.AddDays(1).ToString("O"))}";
+        var busy = (await Data(await tomas.GetAsync(url))).EnumerateArray().Single().GetProperty("busy").EnumerateArray()
+            .Select(b => b.GetProperty("start").GetDateTimeOffset()).ToList();
+        busy.Should().Contain(day.AddHours(15)).And.NotContain(day.AddHours(12));
+
+        // A colleague with a VIEW share sees when, not what.
+        await Data(await sofia.PutAsJsonAsync("/api/v1/calendar/shares", new { email = "tomas@acme.test", permission = "VIEW" }));
+        var range = Range(day, day.AddDays(1)) + $"&owner={sofiaId}";
+        var body = await (await tomas.GetAsync(range)).Content.ReadAsStringAsync();
+        body.Should().NotContain("Doctor").And.NotContain("Clinic").And.NotContain("Blood test").And.Contain("Lunch " + tag);
+        var hidden = JsonDocument.Parse(body).RootElement.GetProperty("data").EnumerateArray().Single(e => e.GetProperty("private").GetBoolean());
+        hidden.GetProperty("summary").GetString().Should().BeEmpty();
+        hidden.GetProperty("showAs").GetString().Should().Be("OOF");
+
+        // The owner still sees everything.
+        (await (await sofia.GetAsync(Range(day, day.AddDays(1)))).Content.ReadAsStringAsync()).Should().Contain("Doctor " + tag).And.Contain("Clinic");
+        await Data(await sofia.PutAsJsonAsync("/api/v1/calendar/shares", new { email = "tomas@acme.test", permission = "NONE" }));
+    }
+}

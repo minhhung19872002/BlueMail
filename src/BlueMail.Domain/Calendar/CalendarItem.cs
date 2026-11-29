@@ -49,6 +49,12 @@ public class CalendarItem : TenantEntity
     public int? ReminderMinutes { get; set; }
 
     public string? Color { get; set; }
+
+    /// <summary>Outlook "Show as": FREE, TENTATIVE, BUSY or OOF (out of office); FREE time is not busy for others.</summary>
+    public string ShowAs { get; set; } = "BUSY";
+
+    /// <summary>Outlook "Private" (iCalendar CLASS:PRIVATE): people who see this calendar get the time only.</summary>
+    public bool Private { get; set; }
 }
 
 /// <summary>The owner lets a colleague see (VIEW) or also change (EDIT) their calendar (Outlook "Share Calendar").</summary>

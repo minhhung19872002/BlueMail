@@ -30,6 +30,10 @@ export interface CalendarEvent {
   status: string;
   reminderMinutes: number | null;
   color: string | null;
+  /** Outlook "Show as". */
+  showAs: ShowAs;
+  /** Outlook "Private": on someone else's calendar only the time is sent (summary empty). */
+  private: boolean;
   /** Set on events of a calendar shared with the user (whose it is and what they may do). */
   owner?: SharedCalendar;
 }
@@ -66,7 +70,12 @@ export interface EventInput {
   attendees: { name: string | null; address: string }[];
   reminderMinutes: number | null;
   color: string | null;
+  showAs: ShowAs;
+  private: boolean;
 }
+
+export const showAsValues = ["FREE", "WORKINGELSEWHERE", "TENTATIVE", "BUSY", "OOF"] as const;
+export type ShowAs = (typeof showAsValues)[number];
 
 export const calendarKeys = { all: ["calendar"] as const, range: (from: string, to: string) => ["calendar", from, to] as const };
 

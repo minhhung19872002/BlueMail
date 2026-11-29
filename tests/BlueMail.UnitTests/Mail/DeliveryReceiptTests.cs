@@ -26,3 +26,31 @@ public class DeliveryReceiptTests
         BlueMail.MailStore.MessageFacts.Extract(parsed, stream).BodyText.Should().Contain("đã được chuyển tới").And.Contain("was delivered");
     }
 }
+
+public class ShowAsTests
+{
+    [Theory]
+    [InlineData("OOF", null, "OOF")]
+    [InlineData("tentative", "OPAQUE", "TENTATIVE")]
+    [InlineData("WORKINGELSEWHERE", null, "WORKINGELSEWHERE")]
+    [InlineData(null, "TRANSPARENT", "FREE")]
+    [InlineData(null, "OPAQUE", "BUSY")]
+    [InlineData(null, null, null)]
+    public void Show_as_is_read_from_outlook_or_transp(string? busyStatus, string? transp, string? expected) =>
+        BlueMail.Application.Features.Calendar.ShowAs.Read(busyStatus, transp).Should().Be(expected);
+
+    [Fact]
+    public void Private_free_events_round_trip_through_icalendar()
+    {
+        var e = new BlueMail.Application.Features.Calendar.CalendarEvent("REQUEST", "u1@x", 0, "Lunch", null, null, DateTimeOffset.Parse("2027-03-09T12:00:00Z",
+            System.Globalization.CultureInfo.InvariantCulture), DateTimeOffset.Parse("2027-03-09T13:00:00Z", System.Globalization.CultureInfo.InvariantCulture), false, "UTC",
+            null, null, new BlueMail.Application.Features.Calendar.CalendarPerson(null, "a@x.test", null, null), [], "CONFIRMED") { ShowAs = "FREE", Private = true };
+        var ics = BlueMail.Application.Features.Calendar.ICalendar.Organizer("REQUEST", e, TimeZoneInfo.Utc, DateTimeOffset.UtcNow);
+        ics.Should().Contain("TRANSP:TRANSPARENT").And.Contain("X-MICROSOFT-CDO-BUSYSTATUS:FREE").And.Contain("CLASS:PRIVATE");
+        var back = BlueMail.Application.Features.Calendar.ICalendar.Parse(ics);
+        back.Should().NotBeNull();
+        back!.ShowAs.Should().Be("FREE");
+        back.Private.Should().BeTrue();
+    }
+}
+

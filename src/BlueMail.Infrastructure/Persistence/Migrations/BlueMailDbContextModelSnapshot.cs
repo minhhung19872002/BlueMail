@@ -337,6 +337,10 @@ namespace BlueMail.Infrastructure.Persistence.Migrations
                         .HasColumnType("character varying(200)")
                         .HasColumnName("organizer_name");
 
+                    b.Property<bool>("Private")
+                        .HasColumnType("boolean")
+                        .HasColumnName("private");
+
                     b.Property<string>("RecurrenceRule")
                         .HasMaxLength(500)
                         .HasColumnType("character varying(500)")
@@ -349,6 +353,14 @@ namespace BlueMail.Infrastructure.Persistence.Migrations
                     b.Property<int>("Sequence")
                         .HasColumnType("integer")
                         .HasColumnName("sequence");
+
+                    b.Property<string>("ShowAs")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)")
+                        .HasDefaultValue("BUSY")
+                        .HasColumnName("show_as");
 
                     b.Property<DateTimeOffset>("StartAt")
                         .HasColumnType("timestamp with time zone")

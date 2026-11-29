@@ -96,3 +96,20 @@ describe("scheduling assistant", () => {
     expect(availability(undefined, "2027-01-12T10:00:00Z", "2027-01-12T10:30:00Z")).toBe("unknown");
   });
 });
+
+describe("show as and private", () => {
+  it("style tentative, out of office and free time like Outlook", async () => {
+    const { showAsClass } = await import("./calendarView");
+    expect(showAsClass({ showAs: "BUSY", myResponse: null })).toBe("");
+    expect(showAsClass({ showAs: "BUSY", myResponse: "TENTATIVE" })).toBe(" bm-cal-tentative");
+    expect(showAsClass({ showAs: "TENTATIVE", myResponse: "ACCEPTED" })).toBe(" bm-cal-tentative");
+    expect(showAsClass({ showAs: "OOF", myResponse: null })).toBe(" bm-cal-ev-oof");
+    expect(showAsClass({ showAs: "FREE", myResponse: null })).toBe(" bm-cal-ev-free");
+  });
+
+  it("name someone else's private event", async () => {
+    const { eventTitle } = await import("./calendarView");
+    expect(eventTitle({ summary: "", private: true }, "Private appointment")).toBe("Private appointment");
+    expect(eventTitle({ summary: "Doctor", private: true }, "Private appointment")).toBe("Doctor");
+  });
+});

@@ -77,6 +77,7 @@ Ký hiệu: ✅ có · ⚠️ có một phần · ❌ chưa có · — không á
 | Publish Online | ✅ | Đường dẫn ICS bí mật (chỉ giờ bận, hoặc đầy đủ trừ khách mời), tạo lại để thu hồi; iPhone/Google/Outlook đăng ký được |
 | Calendar Groups | ✅ | Lưu các lịch được chia sẻ đang hiện thành nhóm có tên (cài đặt người dùng, tối đa 20 nhóm × 30 lịch), mở lại một lần |
 | E-mail Calendar | ✅ | Chọn khoảng ngày (tối đa 30 ngày) và mức chi tiết: thư mới có bảng lịch và tệp calendar.ics |
+| Show As (Free / Working Elsewhere / Tentative / Busy / Out of Office), Private | ✅ | Trong hộp thoại sự kiện; Rảnh và Làm việc nơi khác không tính bận (Scheduling Assistant, ICS công khai); Riêng tư: người xem lịch chia sẻ / ICS đầy đủ chỉ thấy giờ ("Cuộc hẹn riêng tư"); iCalendar TRANSP, CLASS:PRIVATE và X-MICROSOFT-CDO-BUSYSTATUS (đọc cả lời mời từ Outlook); trả lời "Có thể" hiện là Tạm thời |
 | Teams / Skype meeting | — | Không có dịch vụ họp trực tuyến |
 
 ## Danh bạ

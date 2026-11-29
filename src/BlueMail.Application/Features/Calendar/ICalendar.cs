@@ -25,6 +25,33 @@ public sealed record CalendarEvent(
 {
     /// <summary>EXDATE values (RFC 5545 3.8.5.1).</summary>
     public IReadOnlyList<DateTimeOffset> ExceptionDates { get; init; } = [];
+
+    /// <summary>Outlook "Show as" (X-MICROSOFT-CDO-BUSYSTATUS, else TRANSP:TRANSPARENT = FREE); null when not said.</summary>
+    public string? ShowAs { get; init; }
+
+    /// <summary>CLASS:PRIVATE or CONFIDENTIAL (RFC 5545 3.8.1.3).</summary>
+    public bool Private { get; init; }
+}
+
+public static class ShowAs
+{
+    public const string Free = "FREE", WorkingElsewhere = "WORKINGELSEWHERE", Tentative = "TENTATIVE", Busy = "BUSY", OutOfOffice = "OOF";
+    public static readonly string[] All = [Free, WorkingElsewhere, Tentative, Busy, OutOfOffice];
+
+    /// <summary>Time others may book: free and working elsewhere (as Outlook's Scheduling Assistant).</summary>
+    public static readonly string[] Available = [Free, WorkingElsewhere];
+
+    /// <summary>How an iCalendar event says it: Outlook's own property first, then TRANSP.</summary>
+    public static string? Read(string? busyStatus, string? transp)
+    {
+        var b = busyStatus?.Trim().ToUpperInvariant();
+        if (b is not null && All.Contains(b))
+        {
+            return b;
+        }
+
+        return transp?.Trim().ToUpperInvariant() switch { "TRANSPARENT" => Free, "OPAQUE" => Busy, _ => null };
+    }
 }
 
 /// <summary>
@@ -164,7 +191,12 @@ public static class ICalendar
             Prop("RECURRENCE-ID"),
             PropLine("ORGANIZER") is { } o ? Person(o) : null,
             chosen.Where(x => x.Name == "ATTENDEE").Take(MaxAttendees).Select(Person).Where(p => p.Address.Length > 0).ToList(),
-            Prop("STATUS")?.Trim().ToUpperInvariant()) { ExceptionDates = exdates };
+            Prop("STATUS")?.Trim().ToUpperInvariant())
+        {
+            ExceptionDates = exdates,
+            ShowAs = ShowAs.Read(Prop("X-MICROSOFT-CDO-BUSYSTATUS"), Prop("TRANSP")),
+            Private = Prop("CLASS")?.Trim().ToUpperInvariant() is "PRIVATE" or "CONFIDENTIAL",
+        };
     }
 
     /// <summary>
@@ -290,6 +322,15 @@ public static class ICalendar
         }
 
         Add("STATUS:" + (method == "CANCEL" ? "CANCELLED" : "CONFIRMED"));
+        // Outlook "Show as" and "Private": the standard TRANSP / CLASS, and Outlook's own busy status.
+        var showAs = e.ShowAs ?? ShowAs.Busy;
+        Add("TRANSP:" + (ShowAs.Available.Contains(showAs) ? "TRANSPARENT" : "OPAQUE"));
+        Add("X-MICROSOFT-CDO-BUSYSTATUS:" + showAs);
+        if (e.Private)
+        {
+            Add("CLASS:PRIVATE");
+        }
+
         Add("END:VEVENT");
         Add("END:VCALENDAR");
         return sb.ToString();

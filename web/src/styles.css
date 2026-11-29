@@ -291,7 +291,7 @@ kbd { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; bor
 .bm-cal-chip { all: unset; cursor: pointer; display: block; font-size: 12px; padding: 1px 4px; border-inline-start: 3px solid; border-radius: 3px;
   background: color-mix(in srgb, var(--bm-primary) 10%, var(--bm-surface)); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bm-cal-chip-time { color: var(--bm-textMuted); }
-.bm-cal-tentative { background-image: repeating-linear-gradient(135deg, transparent 0 6px, color-mix(in srgb, var(--bm-text) 6%, transparent) 6px 12px); }
+.bm-cal-tentative, .bm-cal-event.bm-cal-tentative, .bm-cal-chip.bm-cal-tentative { background-image: repeating-linear-gradient(135deg, transparent 0 5px, color-mix(in srgb, var(--bm-primary) 22%, transparent) 5px 9px); }
 .bm-cal-more { all: unset; cursor: pointer; font-size: 12px; color: var(--bm-primary); }
 .bm-cal-week { border: 1px solid var(--bm-border); border-radius: 8px; overflow: hidden; background: var(--bm-surface); }
 .bm-cal-week-head, .bm-cal-allday { display: grid; grid-template-columns: 56px repeat(var(--bm-cal-days), minmax(0, 1fr)); border-block-end: 1px solid var(--bm-border); }
@@ -450,3 +450,13 @@ kbd { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; bor
 .bm-emoji { inline-size: 32px; block-size: 32px; font-size: 18px; border: 0; background: none; border-radius: 4px; cursor: pointer; }
 .bm-emoji:hover, .bm-emoji:focus-visible { background: var(--bm-bg); }
 .bm-vote { margin-block: 8px; } .bm-vote-who { overflow-wrap: anywhere; }
+/* Outlook "Show as": tentative is hatched, out of office purple, free outlined only; private shows a lock. */
+.bm-cal-showas { display: inline-block; inline-size: 10px; block-size: 10px; border-radius: 2px; border: 1px solid var(--bm-primary); vertical-align: middle; }
+.bm-cal-showas-busy { background: var(--bm-primary); }
+.bm-cal-showas-tentative { background: repeating-linear-gradient(45deg, var(--bm-primary) 0 2px, transparent 2px 4px); }
+.bm-cal-showas-oof { background: #7627bb; border-color: #7627bb; }
+.bm-cal-showas-free { background: transparent; }
+.bm-cal-ev-oof { box-shadow: inset 4px 0 0 #7627bb; }
+.bm-cal-ev-free { opacity: 0.6; }
+.bm-cal-showas-workingelsewhere { background: radial-gradient(var(--bm-primary) 1px, transparent 1px) 0 0 / 3px 3px; }
+.bm-cal-ev-elsewhere { background-image: radial-gradient(color-mix(in srgb, var(--bm-primary) 35%, transparent) 1px, transparent 1px); background-size: 4px 4px; }

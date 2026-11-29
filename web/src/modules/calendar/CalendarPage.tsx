@@ -2,17 +2,17 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useQueries } from "@tanstack/react-query";
 import { useSearchParams } from "react-router-dom";
 import { App, Button, DatePicker, Form, Input, Modal, Segmented, Select, Space, Spin, Switch, Tag, Tooltip, Typography } from "antd";
-import { CalendarOutlined, DeleteOutlined, EditOutlined, EnvironmentOutlined, LeftOutlined, PlusOutlined, RightOutlined, SyncOutlined, TeamOutlined } from "@ant-design/icons";
+import { CalendarOutlined, DeleteOutlined, EditOutlined, EnvironmentOutlined, LeftOutlined, LockOutlined, PlusOutlined, RightOutlined, SyncOutlined, TeamOutlined } from "@ant-design/icons";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import dayjs, { type Dayjs } from "dayjs";
 import { ApiError } from "../../api/client";
 import { useMe, useUserFormat } from "../../session";
-import { calendarApi, calendarKeys, type CalendarEvent, type EventInput, type SharedCalendar } from "./calendarApi";
+import { calendarApi, calendarKeys, showAsValues, type CalendarEvent, type EventInput, type SharedCalendar, type ShowAs } from "./calendarApi";
 import { CalendarSharing } from "./CalendarSharing";
 import { CalendarGroups } from "./CalendarGroups";
 import { EmailCalendar } from "./EmailCalendar";
-import { availability, eventColors, eventDates, layoutDay, repeatKind, ruleFor, step, visibleDays, type CalendarView, type RepeatKind } from "./calendarView";
+import { availability, eventColors, eventDates, eventTitle, layoutDay, showAsClass, repeatKind, ruleFor, step, visibleDays, type CalendarView, type RepeatKind } from "./calendarView";
 
 const HourPx = 48;
 
@@ -117,12 +117,13 @@ function useTimeLabel() {
 }
 
 function Chip({ e, onOpen }: { e: CalendarEvent; onOpen: (e: CalendarEvent) => void }) {
+  const { t } = useTranslation();
   const time = useTimeLabel();
   const color = eventColors[e.color ?? "blue"] ?? eventColors.blue;
   return (
-    <button type="button" className={"bm-cal-chip" + (e.myResponse === "TENTATIVE" ? " bm-cal-tentative" : "")} style={{ borderInlineStartColor: color }}
+    <button type="button" className={"bm-cal-chip" + showAsClass(e)} style={{ borderInlineStartColor: color }}
       onClick={(ev) => { ev.stopPropagation(); onOpen(e); }}>
-      {!e.allDay && <span className="bm-cal-chip-time">{time(e.start)}</span>} {e.summary}
+      {!e.allDay && <span className="bm-cal-chip-time">{time(e.start)}</span>} {e.private && <LockOutlined aria-label={t("calendar.fields.private")} />} {eventTitle(e, t("calendar.privateEvent"))}
     </button>
   );
 }
@@ -149,7 +150,7 @@ function Agenda({ days, byDate, tz, onOpen }: { days: Dayjs[]; byDate: Map<strin
                     <button type="button" className="bm-cal-agenda-item" onClick={() => onOpen(e)}
                       style={{ borderInlineStartColor: eventColors[e.color ?? "blue"] ?? eventColors.blue }}>
                       <span className="bm-cal-agenda-time">{e.allDay ? t("calendar.allDay") : `${time(e.start)} – ${time(e.end)}`}</span>
-                      <span className="bm-cal-agenda-title" dir="auto">{e.summary}</span>
+                      <span className="bm-cal-agenda-title" dir="auto">{e.private && <LockOutlined />} {eventTitle(e, t("calendar.privateEvent"))}</span>
                       {e.location && <span className="bm-muted" dir="auto"><EnvironmentOutlined /> {e.location}</span>}
                       {e.owner && <Tag>{e.owner.name}</Tag>}
                     </button>
@@ -250,12 +251,12 @@ function TimeGrid({ days, byDate, events, tz, onOpen, onNew }: {
               {placed.map((p) => {
                 const color = eventColors[p.item.color ?? "blue"] ?? eventColors.blue;
                 return (
-                  <button type="button" key={p.item.id + p.item.start} className={"bm-cal-event" + (p.item.myResponse === "TENTATIVE" ? " bm-cal-tentative" : "")}
+                  <button type="button" key={p.item.id + p.item.start} className={"bm-cal-event" + showAsClass(p.item)}
                     style={{ insetBlockStart: (p.top / 60) * HourPx, blockSize: Math.max(18, (p.height / 60) * HourPx - 2),
                       insetInlineStart: `calc(${(100 / p.columns) * p.column}% + 2px)`, inlineSize: `calc(${100 / p.columns}% - 4px)`,
-                      background: `color-mix(in srgb, ${color} 18%, var(--bm-surface))`, borderInlineStartColor: color }}
+                      backgroundColor: `color-mix(in srgb, ${color} 18%, var(--bm-surface))`, borderInlineStartColor: color }}
                     onClick={(ev) => { ev.stopPropagation(); onOpen(p.item); }}>
-                    <span className="bm-strong">{p.item.summary}</span>
+                    <span className="bm-strong">{p.item.private && <LockOutlined />} {eventTitle(p.item, t("calendar.privateEvent"))}</span>
                     <span className="bm-cal-event-time">{time(p.item.start)} – {time(p.item.end)}</span>
                     {p.item.location && <span className="bm-cal-event-time">{p.item.location}</span>}
                   </button>
@@ -304,7 +305,7 @@ function EventDetails({ event, onClose, onEdit }: { event: CalendarEvent; onClos
     });
   };
   return (
-    <Modal open title={event.summary} onCancel={onClose} footer={
+    <Modal open title={eventTitle(event, t("calendar.privateEvent"))} onCancel={onClose} footer={
       <Space>
         {event.isOrganizer && canChange && <Button icon={<EditOutlined />} onClick={onEdit}>{t("calendar.edit")}</Button>}
         {canChange && <Button danger icon={<DeleteOutlined />} onClick={askDelete}>{t("calendar.delete")}</Button>}
@@ -343,6 +344,8 @@ interface EditorValues {
   reminder: number | null;
   color: string;
   description?: string;
+  showAs: ShowAs;
+  private: boolean;
 }
 
 /** Picker values are wall times in the user's zone (the browser's zone may differ). */
@@ -382,6 +385,7 @@ function EventEditor({ initial, tz, onClose }: { initial: EditorInit; tz: string
     start: e?.allDay ? dayjs(start.format("YYYY-MM-DD")) : toPicker(start, tz), end: e?.allDay ? dayjs(end.format("YYYY-MM-DD")) : toPicker(end, tz),
     repeat: repeatKind(e?.recurrenceRule ?? null), location: e?.location ?? undefined, guests: e?.attendees.map((a) => a.address) ?? initial.prefill?.guests ?? [],
     reminder: e ? e.reminderMinutes : 10, color: e?.color ?? "blue", description: e?.description ?? undefined,
+    showAs: e?.showAs ?? "BUSY", private: e?.private ?? false,
   };
 
   const previousStart = useRef<Dayjs>(initialValues.start);
@@ -399,6 +403,8 @@ function EventEditor({ initial, tz, onClose }: { initial: EditorInit; tz: string
       attendees: v.guests.map((address) => ({ name: e?.attendees.find((a) => a.address === address)?.name ?? null, address: address.trim() })),
       reminderMinutes: v.reminder,
       color: v.color,
+      showAs: v.showAs,
+      private: v.private,
     };
     setBusy(true);
     try {
@@ -462,6 +468,14 @@ function EventEditor({ initial, tz, onClose }: { initial: EditorInit; tz: string
         <Space wrap>
           <Form.Item name="reminder" label={t("calendar.fields.reminder")}>
             <Select style={{ minInlineSize: 160 }} options={[null, 0, 5, 10, 15, 30, 60, 120, 1440].map((m) => ({ value: m, label: m === null ? t("calendar.reminder.none") : t("calendar.reminder.before", { count: m }) }))} />
+          </Form.Item>
+          <Form.Item name="showAs" label={t("calendar.fields.showAs")}>
+            <Select style={{ minInlineSize: 150 }} options={showAsValues.map((s) => ({
+              value: s, label: <span><span className={`bm-cal-showas bm-cal-showas-${s.toLowerCase()}`} aria-hidden /> {t(`calendar.showAs.${s}`)}</span>,
+            }))} />
+          </Form.Item>
+          <Form.Item name="private" label={t("calendar.fields.private")} valuePropName="checked">
+            <Switch checkedChildren={<LockOutlined />} />
           </Form.Item>
           <Form.Item name="color" label={t("calendar.fields.color")}>
             <Select style={{ minInlineSize: 140 }} options={Object.entries(eventColors).map(([k, c]) => ({

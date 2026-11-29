@@ -1704,7 +1704,9 @@
       "badGuest": "One of the guests is not an email address.",
       "reminder": "Reminder",
       "color": "Colour",
-      "description": "Notes"
+      "description": "Notes",
+      "showAs": "Show as",
+      "private": "Private"
     },
     "repeat": {
       "none": "Does not repeat",
@@ -1791,7 +1793,15 @@
       "busy": "Busy",
       "subject": "Calendar of {name}",
       "intro": "My calendar from {from} to {to}:"
-    }
+    },
+    "showAs": {
+      "FREE": "Free",
+      "TENTATIVE": "Tentative",
+      "BUSY": "Busy",
+      "OOF": "Out of office",
+      "WORKINGELSEWHERE": "Working elsewhere"
+    },
+    "privateEvent": "Private appointment"
   },
   "ribbon": {
     "title": "Ribbon",

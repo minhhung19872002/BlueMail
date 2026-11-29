@@ -7,7 +7,7 @@ import { useNavigate } from "react-router-dom";
 import dayjs from "dayjs";
 import { useUserFormat } from "../session";
 import { calendarApi, calendarKeys, type CalendarEvent } from "../modules/calendar/calendarApi";
-import { eventColors, eventDates } from "../modules/calendar/calendarView";
+import { eventColors, eventDates, eventTitle } from "../modules/calendar/calendarView";
 import { inputOf, taskKeys, tasksApi, type TaskItem } from "../modules/tasks/tasksApi";
 
 /** Events of one day (YYYY-MM-DD in the user's zone), all-day first, then by start (exported for tests). */
@@ -64,7 +64,7 @@ function DayAgenda() {
               <button type="button" className="bm-cal-agenda-item" style={{ borderInlineStartColor: eventColors[e.color ?? "blue"] ?? eventColors.blue }}
                 onClick={() => navigate("/calendar")}>
                 <span className="bm-cal-agenda-time">{e.allDay ? t("calendar.allDay") : `${time(e.start)} – ${time(e.end)}`}</span>
-                <span className="bm-cal-agenda-title" dir="auto">{e.summary}</span>
+                <span className="bm-cal-agenda-title" dir="auto">{eventTitle(e, t("calendar.privateEvent"))}</span>
                 {e.location && <span className="bm-muted" dir="auto">{e.location}</span>}
               </button>
             </li>
