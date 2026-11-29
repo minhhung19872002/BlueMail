@@ -25,6 +25,8 @@ dấu vết kiểm toán.
 - **Bí danh** người dùng (có cho phép gửi bằng bí danh không).
 - **Nhóm** (danh sách thư): thành viên trong/ngoài tổ chức, ai được gửi tới nhóm, kiểm duyệt (thư chờ người duyệt).
 - **Hộp thư dùng chung** (ví dụ `hotro@`): thành viên đọc/gửi theo quyền được cấp.
+- **Phòng họp** (cùng trang Nhóm): địa chỉ trên tên miền của tổ chức, số chỗ, vị trí, bật/tắt. Người dùng mời địa chỉ
+  phòng để đặt; cơ sở dữ liệu không cho hai lượt đặt trùng giờ. Xoá phòng giải phóng mọi lượt đặt.
 - **Tài khoản tạm ngừng gửi** (Luồng thư → Tài khoản tạm ngừng gửi): tài khoản tự bị khoá gửi khi tỉ lệ thư trả lại
   hoặc khiếu nại vượt ngưỡng (`docs/07` mục 6). Kiểm tra (đổi mật khẩu, phiên, chuyển tiếp lạ) rồi "Cho gửi lại".
 
@@ -69,5 +71,6 @@ Chi tiết vận hành: `docs/07`.
 ## 10. Việc nền
 
 Chạy trong tiến trình `worker`: trả thư tạm ẩn, nộp thư hẹn giờ, dọn Thùng rác/Thư rác 30 ngày (trừ giữ pháp lý),
-kiểm DNS tên miền, áp lưu giữ, nhập/xuất, áp bộ lọc cho thư cũ, cập nhật danh sách mã độc. Báo cáo TLS-RPT hằng ngày
+kiểm DNS tên miền, áp lưu giữ, nhập/xuất, áp bộ lọc cho thư cũ, cập nhật danh sách mã độc, tự lưu trữ thư cũ (mỗi giờ,
+cho người bật Tự lưu trữ). Báo cáo TLS-RPT hằng ngày
 chạy trong `outbound`. Mọi việc dùng "thuê" có hạn trong CSDL: chạy nhiều bản song song an toàn.

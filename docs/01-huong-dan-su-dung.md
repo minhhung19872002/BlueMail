@@ -74,6 +74,19 @@ Khi thư bạn nhận có yêu cầu xác nhận, khung đọc hỏi **Gửi xá
 Hỏi mỗi lần / Luôn gửi / Không bao giờ gửi. "Luôn gửi" vẫn hỏi khi xác nhận đi tới địa chỉ khác người gửi; thư trong
 Thư rác không bao giờ gửi xác nhận. Đã trả lời (ở web hay ở Thunderbird/Outlook qua IMAP) thì không hỏi lại.
 
+Cũng trong **Tùy chọn thư**:
+
+- **Mức độ nhạy cảm** Cá nhân / Riêng tư / Mật: người nhận thấy dòng "Vui lòng xử lý thư này như thư …".
+- **Hết hạn sau…**: sau thời điểm chọn, người nhận thấy "Thư này đã hết hạn".
+- **Gắn cờ cho người nhận** (Hôm nay … Không đặt hạn): người nhận trong tổ chức (hoặc nhận thư qua DMARC) thấy thư đã
+  gắn cờ và một việc **Theo dõi** có hạn trong Việc cần làm.
+- **Văn bản thuần**: thư chỉ có phần chữ; ảnh trong nội dung thành tệp đính kèm. Cài đặt → **Soạn thư dạng** chọn
+  HTML hoặc Văn bản thuần cho thư mới.
+
+Thanh định dạng có **Chỉ số trên / dưới** (Ctrl+Shift+= / Ctrl+=) và **Sao chép định dạng**: đặt con trỏ ở chữ có định
+dạng muốn chép, bấm nút, rồi bôi đen đoạn cần áp bằng chuột (Esc để huỷ). Nút **Đính kèm thư** (cạnh kẹp giấy) tìm
+một thư trong hộp thư và đính kèm thành tệp `.eml`.
+
 ### Ghim, đánh dấu tất cả là đã đọc, Ngày của tôi
 
 - **Ghim** (biểu tượng đinh ghim khi rê chuột trên hội thoại hoặc trên thanh của thư đang mở): hội thoại nằm trong nhóm
@@ -114,14 +127,35 @@ gắn sao để đưa vào Yêu thích; xoá thư mục không xoá thư. Mỗi 
 
 - Cài đặt → Bộ lọc: điều kiện như tìm kiếm; hành động gắn nhãn, lưu trữ, đánh dấu đã đọc, gắn sao, chuyển tiếp, xoá,
   không bao giờ vào Thư rác… Có thể áp cho cả thư cũ. Nhập/xuất bộ lọc định dạng Gmail.
-- Chặn người gửi: trong thư → "Chặn" — thư sau này vào Thư rác.
+- Chặn người gửi: trong thư → "Chặn" — thư sau này vào Thư rác. Bộ lọc có thêm hành động **Dừng, không chạy các bộ lọc
+  sau**.
+- **Người gửi an toàn** (Cài đặt → Bộ lọc → Người gửi an toàn, hoặc "Không bao giờ chặn …" trong menu "…" của thư):
+  thư từ địa chỉ/tên miền đó không vào Thư rác, trừ khi người gửi giả mạo (DMARC fail) hoặc thư chắc chắn độc hại. Hai
+  tuỳ chọn: tin người trong danh bạ (mặc định bật), tin những người bạn đã gửi thư. **Người nhận an toàn**: thư gửi tới
+  nhóm thư bạn tham gia không vào Thư rác. Bấm "Không phải thư rác" trong thư sẽ hỏi có luôn tin người gửi không.
+- **Tên miền cấp cao nhất** (ví dụ `.ru`) và **bảng mã** (Kirin, tiếng Trung…) bị chặn: ở tab Địa chỉ bị chặn.
+- **Làm trống thư mục**: nút trên danh sách Thùng rác / Thư rác (hỏi trước, xoá vĩnh viễn).
+- **Tự lưu trữ** (Cài đặt): thư đã đọc, không gắn sao, không ghim, cũ hơn 7…365 ngày tự rời Hộp thư đến.
 - Trả lời tự động (nghỉ phép): Cài đặt → Trả lời tự động, có ngày bắt đầu/kết thúc, chỉ trả lời người trong danh bạ
-  hoặc trong tổ chức; mỗi người gửi chỉ nhận một lần trong vài ngày.
+  hoặc trong tổ chức; mỗi người gửi chỉ nhận một lần trong vài ngày. Có thể dùng **thư khác cho người ngoài tổ chức**,
+  **chặn lịch** trong thời gian đó (một mục Vắng mặt) và **từ chối lời mời họp mới** rơi vào thời gian đó.
 - Chuyển tiếp: Cài đặt → Chuyển tiếp; địa chỉ đích phải **xác minh** bằng mã gửi tới đó.
 
 ## 7. Danh bạ
 
 Danh bạ của bạn, "Liên hệ khác" (tự thêm người bạn đã gửi thư), danh bạ tổ chức. Nhập/xuất vCard và CSV.
+Liên hệ có biệt danh, tên người quản lý, ngày sinh, ngày kỷ niệm (cả hai hiện trên lịch hằng năm). Nút sao đưa liên hệ
+vào tab **Yêu thích**; nút kính lúp liệt kê thư qua lại với người đó.
+
+## 7a. Lịch và việc cần làm
+
+- **Lặp lại → Tùy chỉnh…** (sự kiện và việc): mỗi N ngày/tuần/tháng/năm, các thứ trong tuần, "thứ Hai thứ hai của tháng",
+  kết thúc vào ngày hoặc sau N lần. Việc còn có "tính từ ngày hoàn thành".
+- **Phòng họp**: "Thêm phòng" khi tạo cuộc họp; phòng trống tự nhận, phòng đã có người đặt tự từ chối.
+- **Trả lời lời mời**: mũi tên cạnh Có / Có thể / Không — gửi ngay, thêm lời nhắn, hoặc không gửi.
+- **Chuyển tiếp** và **Nhân bản** trong chi tiết sự kiện; khi chỉ thêm/bớt khách, chọn gửi cập nhật cho riêng họ.
+- Cài đặt → Lịch: **ngày lễ** (Việt Nam theo âm lịch, Hoa Kỳ), **số tuần**, **nhắc mặc định** cho sự kiện mới.
+- Việc có **ngày bắt đầu, trạng thái, % hoàn thành** (100% là xong); việc được giao báo tiến độ cho người giao.
 
 ## 8. Phần mềm thư (Outlook, Thunderbird, điện thoại)
 
