@@ -132,6 +132,11 @@ function General() {
       </Form.Item>
       </div>
       <Space direction="vertical">
+        {/* Outlook "AutoArchive": old read mail leaves the Inbox by itself. */}
+        <Select size="small" style={{ minInlineSize: 220 }} value={s.autoArchiveDays ?? 0} aria-label={t("settings.autoArchive.title")}
+          options={[0, 7, 30, 90, 180, 365].map((d) => ({ value: d, label: d === 0 ? t("settings.autoArchive.off") : t("settings.autoArchive.after", { count: d }) }))}
+          onChange={(d: number) => save({ autoArchiveDays: d === 0 ? null : d })} /> <span>{t("settings.autoArchive.title")}</span>
+        <br />
         <Switch aria-label={t("settings.conversationView")} checked={s.conversationView} onChange={(conversationView) => save({ conversationView })} /> <span>{t("settings.conversationView")}</span>
         <Typography.Text>{t("settings.conversationOrder")}</Typography.Text>
         <Radio.Group aria-label={t("settings.conversationOrder")} value={s.conversationOrder} onChange={(e) => save({ conversationOrder: e.target.value as MailSettings["conversationOrder"] })}>

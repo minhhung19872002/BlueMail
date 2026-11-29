@@ -1,3 +1,4 @@
+using BlueMail.Domain.Mail;
 using Npgsql;
 
 namespace BlueMail.MailStore;
@@ -41,6 +42,42 @@ public sealed partial class PgMailStore
         }
 
         return done;
+    }
+
+    /// <summary>
+    /// Outlook "AutoArchive" for one mailbox: read Inbox messages received more than <paramref name="days"/> days ago that are
+    /// not starred and not pinned leave the Inbox (archive), through the normal change path. Returns how many.
+    /// </summary>
+    public async Task<int> AutoArchiveAsync(Guid tenantId, Guid mailboxId, int days, int limit, CancellationToken ct = default)
+    {
+        var c = await OpenConnAsync(ct);
+        var ids = new List<Guid>();
+        await using (var cmd = new NpgsqlCommand("""
+            SELECT m.id
+            FROM mail.message_labels ml
+            JOIN mail.labels l ON l.id = ml.label_id AND l.system_key = 'INBOX'
+            JOIN mail.messages m ON m.tenant_id = ml.tenant_id AND m.id = ml.message_id
+            WHERE ml.tenant_id = @t AND l.mailbox_id = @mb AND m.mailbox_id = @mb
+              AND m.expunged_at IS NULL AND m.deleted_at IS NULL AND m.seen AND NOT m.flagged AND NOT (m.keywords @> ARRAY[@pin]::text[])
+              AND m.received_at < now() - make_interval(days => @days)
+            ORDER BY m.received_at
+            LIMIT @lim
+            """, c))
+        {
+            cmd.Parameters.AddWithValue("t", tenantId);
+            cmd.Parameters.AddWithValue("mb", mailboxId);
+            cmd.Parameters.AddWithValue("pin", Pinning.Keyword);
+            cmd.Parameters.AddWithValue("days", days);
+            cmd.Parameters.AddWithValue("lim", limit);
+            await using var rd = await cmd.ExecuteReaderAsync(ct);
+            while (await rd.ReadAsync(ct))
+            {
+                ids.Add(rd.GetGuid(0));
+            }
+        }
+
+        return ids.Count == 0 ? 0
+            : (await ApplyAsync(SystemAccess(tenantId, mailboxId), ids, new MessageChange { RemoveSystem = [SystemLabels.Inbox] }, ct)).Messages;
     }
 
     /// <summary>

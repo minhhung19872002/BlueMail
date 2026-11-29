@@ -54,6 +54,8 @@ export interface MailSettings {
   secondTimeZone: string | null;
   /** Outlook calendar options: week numbers, and the reminder new events start with (minutes, null = none). */
   showWeekNumbers: boolean;
+  /** Outlook "AutoArchive": days after which read Inbox mail is archived; null = off. */
+  autoArchiveDays: number | null;
   defaultReminderMinutes: number | null;
   /** Outlook conversation settings: newest message on top, or oldest first. */
   conversationOrder: "NEWEST_FIRST" | "OLDEST_FIRST";

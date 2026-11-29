@@ -51,6 +51,12 @@ public sealed record MailSettings
     /// <summary>Outlook "Show a second time zone" in the day and week views (an IANA zone), or null.</summary>
     public string? SecondTimeZone { get; init; }
 
+    /// <summary>
+    /// Outlook "AutoArchive": read messages in the Inbox older than this many days (not starred, not pinned) leave the
+    /// Inbox; null = off.
+    /// </summary>
+    public int? AutoArchiveDays { get; init; }
+
     /// <summary>Outlook calendar options "Show week numbers" (ISO 8601).</summary>
     public bool ShowWeekNumbers { get; init; }
 
@@ -188,6 +194,7 @@ public sealed record MailSettings
             BlockedTopLevelDomains = (s.BlockedTopLevelDomains ?? []).Select(x => x.Trim().TrimStart('.').ToLowerInvariant())
                 .Where(x => x.Length is >= 2 and <= 63 && x.All(c => char.IsAsciiLetterOrDigit(c) || c == '-') && char.IsAsciiLetter(x[0]))
                 .Distinct().Take(MaxBlockedTopLevelDomains).ToList(),
+            AutoArchiveDays = s.AutoArchiveDays is >= 1 and <= 3650 ? s.AutoArchiveDays : null,
             DefaultReminderMinutes = s.DefaultReminderMinutes is null or (>= 0 and <= 10_080) ? s.DefaultReminderMinutes : d.DefaultReminderMinutes,
             SecondTimeZone = s.SecondTimeZone is { Length: > 0 and <= 64 } z && TimeZoneInfo.TryFindSystemTimeZoneById(z, out _) ? z : null,
             ConversationOrder = s.ConversationOrder is "NEWEST_FIRST" or "OLDEST_FIRST" ? s.ConversationOrder : d.ConversationOrder,

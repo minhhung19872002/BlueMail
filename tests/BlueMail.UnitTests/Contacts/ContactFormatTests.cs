@@ -190,6 +190,8 @@ public class UnsubscribeAndSettingsTests
         MailSettings.Normalize(new MailSettings { SafeRecipients = ["Dev@Lists.VN", "@lists.vn", "lists.vn", "not an address", ""] }).SafeRecipients
             .Should().Equal("dev@lists.vn", "lists.vn");
         MailSettings.Normalize(new MailSettings { DefaultReminderMinutes = 99_999 }).DefaultReminderMinutes.Should().Be(10);
+        MailSettings.Normalize(new MailSettings { AutoArchiveDays = 0 }).AutoArchiveDays.Should().BeNull();
+        MailSettings.Normalize(new MailSettings { AutoArchiveDays = 90 }).AutoArchiveDays.Should().Be(90);
         MailSettings.Normalize(new MailSettings { DefaultReminderMinutes = null }).DefaultReminderMinutes.Should().BeNull("no reminder is a choice");
         MailSettings.Normalize(new MailSettings { BlockedEncodings = ["CYRILLIC", "KLINGON", "CYRILLIC", "KOREAN"] }).BlockedEncodings.Should().Equal("CYRILLIC", "KOREAN");
         BlockedEncodings.Matches(["UTF-8", "\"KOI8-R\""], ["CYRILLIC"]).Should().BeTrue();

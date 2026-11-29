@@ -1045,6 +1045,11 @@
       "holidaysUS": "United States",
       "weekNumbers": "Show week numbers",
       "defaultReminder": "Default reminder for new events"
+    },
+    "autoArchive": {
+      "title": "AutoArchive read mail in the Inbox",
+      "off": "Off",
+      "after": "{count, plural, one {After # day} other {After # days}}"
     }
   },
   "shortcuts": {

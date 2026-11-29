@@ -1045,6 +1045,11 @@
       "holidaysUS": "Hoa Kỳ",
       "weekNumbers": "Hiện số tuần",
       "defaultReminder": "Nhắc mặc định cho sự kiện mới"
+    },
+    "autoArchive": {
+      "title": "Tự lưu trữ thư đã đọc trong Hộp thư đến",
+      "off": "Tắt",
+      "after": "{count, plural, other {Sau # ngày}}"
     }
   },
   "shortcuts": {

@@ -295,6 +295,48 @@ public partial class RulesTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task AutoArchive_moves_old_read_inbox_mail_but_not_unread_starred_or_new_mail()
+    {
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        using var api = await Client("hoa@bluemail.test");
+        var (tenant, mailbox, _) = await MailboxOf("hoa@bluemail.test");
+
+        async Task<Guid> Put(string id, int daysAgo, bool seen, bool starred)
+        {
+            var raw = Encoding.UTF8.GetBytes($"From: a@partner.test\r\nTo: hoa@bluemail.test\r\nSubject: cũ {id} {tag}\r\nMessage-ID: <{id}{tag}@t>\r\n\r\nx\r\n");
+            var stream = new MemoryStream(raw);
+            var facts = MessageFacts.Extract(MimeMessage.Parse(stream), stream);
+            stream.Position = 0;
+            await using var scope = stack.ApiScope();
+            List<string> labels = starred ? [SystemLabels.Inbox, SystemLabels.CategoryPrimary, SystemLabels.Starred] : [SystemLabels.Inbox, SystemLabels.CategoryPrimary];
+            return (await scope.ServiceProvider.GetRequiredService<PgMailStore>().DeliverAsync(new DeliveryRequest(tenant, stream, facts,
+                [new MailboxDelivery(mailbox, labels, Seen: seen)], DateTimeOffset.UtcNow.AddDays(-daysAgo))))[0].MessageId;
+        }
+
+        var oldRead = await Put("a", 40, seen: true, starred: false);
+        var oldUnread = await Put("b", 40, seen: false, starred: false);
+        var oldStarred = await Put("c", 40, seen: true, starred: true);
+        var newRead = await Put("d", 5, seen: true, starred: false);
+        try
+        {
+            (await api.PutAsJsonAsync("/api/v1/me/settings", new { autoArchiveDays = 30 })).EnsureSuccessStatusCode();
+            await using (var scope = stack.ApiScope())
+            {
+                await scope.ServiceProvider.GetRequiredService<BlueMail.Application.Jobs.PeriodicJobs>().AutoArchiveAsync(default);
+            }
+
+            (await Labels(oldRead)).Should().NotContain(SystemLabels.Inbox, "old and read");
+            (await Labels(oldUnread)).Should().Contain(SystemLabels.Inbox, "not read yet");
+            (await Labels(oldStarred)).Should().Contain(SystemLabels.Inbox, "starred");
+            (await Labels(newRead)).Should().Contain(SystemLabels.Inbox, "newer than 30 days");
+        }
+        finally
+        {
+            (await api.PutAsJsonAsync("/api/v1/me/settings", new { autoArchiveDays = (int?)null })).EnsureSuccessStatusCode();
+        }
+    }
+
+    [Fact]
     public async Task Blocked_sender_goes_to_spam_and_never_spam_filters_cannot_pull_it_back()
     {
         var tag = Guid.NewGuid().ToString("N")[..8];

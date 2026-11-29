@@ -4,6 +4,7 @@ using BlueMail.Infrastructure.Persistence;
 using BlueMail.MailStore;
 using Hangfire;
 using Hangfire.PostgreSql;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
@@ -20,6 +21,40 @@ public sealed class PeriodicJobs(IServiceScopeFactory scopes, ILogger<PeriodicJo
     public const string PurgeId = "mail-purge-trash-spam";
     public const string BlobsId = "mail-collect-blobs";
     public const string DomainsId = "domains-dns-check";
+    public const string AutoArchiveId = "mail-auto-archive";
+
+    /// <summary>Outlook "AutoArchive": for every user who turned it on, old read Inbox mail is archived.</summary>
+    [DisableConcurrentExecution(timeoutInSeconds: 600)]
+    [AutomaticRetry(Attempts = 2)]
+    public async Task AutoArchiveAsync(CancellationToken ct)
+    {
+        await using var scope = scopes.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<BlueMailDbContext>();
+        var store = scope.ServiceProvider.GetRequiredService<PgMailStore>();
+        var rows = await db.UserSettings.IgnoreQueryFilters().AsNoTracking()
+            .Where(s => EF.Functions.JsonExists(s.Settings, "autoArchiveDays")).Select(s => new { s.UserId, s.Settings }).ToListAsync(ct);
+        var total = 0;
+        foreach (var row in rows)
+        {
+            if (Features.Me.MailSettings.Parse(row.Settings).AutoArchiveDays is not { } days)
+            {
+                continue;
+            }
+
+            var mailbox = await db.Mailboxes.IgnoreQueryFilters().AsNoTracking()
+                .Where(m => m.OwnerKind == Domain.Mail.MailboxOwnerKind.User && m.OwnerId == row.UserId && m.DeletedAt == null)
+                .Select(m => new { m.Id, m.TenantId }).FirstOrDefaultAsync(ct);
+            if (mailbox is not null)
+            {
+                total += await store.AutoArchiveAsync(mailbox.TenantId, mailbox.Id, days, 5000, ct);
+            }
+        }
+
+        if (total > 0)
+        {
+            log.LogInformation("AutoArchive moved {Count} old read messages out of the Inbox", total);
+        }
+    }
 
     /// <summary>Deletes forever what stayed 30 days in Trash or Spam (PROMPT 6.5; legal holds are respected by the store).</summary>
     [DisableConcurrentExecution(timeoutInSeconds: 600)]
@@ -99,5 +134,6 @@ public static class JobsRegistration
         jobs.AddOrUpdate<PeriodicJobs>(PeriodicJobs.PurgeId, j => j.PurgeTrashAndSpamAsync(CancellationToken.None), "5 * * * *");
         jobs.AddOrUpdate<PeriodicJobs>(PeriodicJobs.BlobsId, j => j.CollectBlobsAsync(CancellationToken.None), "35 * * * *");
         jobs.AddOrUpdate<PeriodicJobs>(PeriodicJobs.DomainsId, j => j.CheckDomainsAsync(CancellationToken.None), "*/30 * * * *");
+        jobs.AddOrUpdate<PeriodicJobs>(PeriodicJobs.AutoArchiveId, j => j.AutoArchiveAsync(CancellationToken.None), "15 * * * *");
     }
 }
