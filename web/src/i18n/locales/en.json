@@ -1993,7 +1993,8 @@
       "body": "Only the guest list changed. Who should get the update?",
       "changed": "Only added or removed guests",
       "all": "All guests"
-    }
+    },
+    "duplicate": "Duplicate"
   },
   "ribbon": {
     "title": "Ribbon",

@@ -1993,7 +1993,8 @@
       "body": "Chỉ danh sách khách thay đổi. Gửi cập nhật cho ai?",
       "changed": "Chỉ người được thêm hoặc bị xoá",
       "all": "Tất cả khách"
-    }
+    },
+    "duplicate": "Nhân bản"
   },
   "ribbon": {
     "title": "Thanh lệnh",

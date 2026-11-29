@@ -84,6 +84,7 @@ Ký hiệu: ✅ có · ⚠️ có một phần · ❌ chưa có · — không á
 | Lặp lại (hằng ngày, ngày làm việc, tuần, tháng, năm), hộp thoại Recurrence | ✅ | RRULE, EXDATE; xoá một lần hoặc cả chuỗi; "Tùy chỉnh…" dùng chung hộp thoại với Việc: mỗi N ngày/tuần/tháng/năm, các thứ trong tuần, "thứ Hai thứ hai của tháng", kết thúc vào ngày / sau N lần. Quy tắc từ lời mời mà hộp thoại không hiển thị được (BYMONTHDAY…) được giữ nguyên |
 | Nhắc (reminder) | ✅ | Trong trang và thông báo máy tính khi BlueMail đang mở |
 | "Send updates only to added or deleted attendees" | ✅ | Khi chỉ danh sách khách thay đổi, hộp thoại hỏi gửi cập nhật cho người được thêm/bị xoá hay cho tất cả |
+| Duplicate event | ✅ | Nút "Nhân bản" trong chi tiết sự kiện: mở sự kiện mới với cùng tiêu đề, giờ, địa điểm, khách, lặp lại, nhắc, màu |
 | Huỷ cuộc họp (thông báo khách) | ✅ | iMIP CANCEL |
 | Next 7 Days, Schedule view | ✅ | Chế độ "Lịch biểu": 7 ngày tới dạng danh sách theo ngày |
 | Scheduling Assistant (rảnh/bận khi mời họp) | ✅ | Người trong tổ chức: rảnh / bận giờ này; ngoài tổ chức: không xem được lịch; chỉ thời gian, không lộ tiêu đề |

@@ -3,7 +3,7 @@ import { useQueries } from "@tanstack/react-query";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { useSettings } from "../settings/settingsApi";
 import { App, Button, DatePicker, Form, Input, Modal, Segmented, Select, Space, Spin, Switch, Tag, Tooltip, Typography } from "antd";
-import { CalendarOutlined, ContactsOutlined, DeleteOutlined, EditOutlined, EnvironmentOutlined, ShareAltOutlined, LeftOutlined, LockOutlined, PlusOutlined, RightOutlined, SyncOutlined, TeamOutlined } from "@ant-design/icons";
+import { CalendarOutlined, ContactsOutlined, CopyOutlined, DeleteOutlined, EditOutlined, EnvironmentOutlined, ShareAltOutlined, LeftOutlined, LockOutlined, PlusOutlined, RightOutlined, SyncOutlined, TeamOutlined } from "@ant-design/icons";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import dayjs, { type Dayjs } from "dayjs";
@@ -117,7 +117,8 @@ export function CalendarPage() {
         <TimeGrid days={days} byDate={byDate} events={events.data ?? []} tz={tz} onOpen={setOpen} onNew={newAt}
           work={{ days: workDays, start: settings?.workStartHour ?? 8, end: settings?.workEndHour ?? 17 }} secondTz={settings?.secondTimeZone ?? null} />
       )}
-      {open && <EventDetails event={open} onClose={() => setOpen(null)} onEdit={() => { setEditing({ event: open, start: dayjs(open.start).tz(tz), allDay: open.allDay }); setOpen(null); }} />}
+      {open && <EventDetails event={open} onClose={() => setOpen(null)} onEdit={() => { setEditing({ event: open, start: dayjs(open.start).tz(tz), allDay: open.allDay }); setOpen(null); }}
+        onDuplicate={() => { setEditing({ event: open, start: dayjs(open.start).tz(tz), allDay: open.allDay, copy: true }); setOpen(null); }} />}
       {editing && <EventEditor key={editing.event?.id ?? "new"} initial={editing} tz={tz} onClose={() => setEditing(null)} />}
     </section>
   );
@@ -303,7 +304,7 @@ function TimeGrid({ days, byDate, events, tz, onOpen, onNew, work, secondTz }: {
   );
 }
 
-function EventDetails({ event, onClose, onEdit }: { event: CalendarEvent; onClose: () => void; onEdit: () => void }) {
+function EventDetails({ event, onClose, onEdit, onDuplicate }: { event: CalendarEvent; onClose: () => void; onEdit: () => void; onDuplicate: () => void }) {
   const { t } = useTranslation();
   const fmt = useUserFormat();
   const { message, modal } = App.useApp();
@@ -358,6 +359,8 @@ function EventDetails({ event, onClose, onEdit }: { event: CalendarEvent; onClos
       <Space>
         {event.isOrganizer && canChange && <Button icon={<EditOutlined />} onClick={onEdit}>{t("calendar.edit")}</Button>}
         {canForward && <Button icon={<ShareAltOutlined />} onClick={() => setForwarding([])}>{t("calendar.forward.button")}</Button>}
+        {/* Outlook "Duplicate event": a new event with the same details (my own events, not birthdays or holidays). */}
+        {!birthday && !holiday && !owner && <Button icon={<CopyOutlined />} onClick={onDuplicate}>{t("calendar.duplicate")}</Button>}
         {canChange && <Button danger icon={<DeleteOutlined />} onClick={askDelete}>{t("calendar.delete")}</Button>}
         {birthday && <Button icon={<ContactsOutlined />} onClick={() => navigate(`/contacts?q=${encodeURIComponent(event.organizerName ?? "")}`)}>{t("calendar.openContact")}</Button>}
       </Space>
@@ -416,6 +419,8 @@ interface EditorInit {
   start: Dayjs;
   allDay: boolean;
   prefill?: { summary: string; guests: string[] };
+  /** Outlook "Duplicate event": the editor starts from this event but saves a new one. */
+  copy?: boolean;
 }
 
 function EventEditor({ initial, tz, onClose }: { initial: EditorInit; tz: string; onClose: () => void }) {
@@ -424,11 +429,13 @@ function EventEditor({ initial, tz, onClose }: { initial: EditorInit; tz: string
   const qc = useQueryClient();
   const [form] = Form.useForm<EditorValues>();
   const [busy, setBusy] = useState(false);
-  const e = initial.event;
+  // The event being edited; for a duplicate, only the source of the values (the copy is a new event).
+  const src = initial.event;
+  const e = initial.copy ? null : src;
   // Outlook "Default reminders" for new events.
   const defaultReminder = useSettings()?.defaultReminderMinutes ?? null;
   // Outlook "Recurrence…" dialog: a custom rule made here, or the event's own rule when the dialog can show it.
-  const [custom, setCustom] = useState<string | null>(repeatKind(e?.recurrenceRule ?? null) === "custom" ? e!.recurrenceRule : null);
+  const [custom, setCustom] = useState<string | null>(repeatKind(src?.recurrenceRule ?? null) === "custom" ? src!.recurrenceRule : null);
   const [editingRule, setEditingRule] = useState<RepeatRule | null>(null);
   const repeatLabel = useRepeatLabel();
   // Outlook "Room Finder": adding a room puts its address among the guests; it answers at once when the meeting is saved.
@@ -445,14 +452,14 @@ function EventEditor({ initial, tz, onClose }: { initial: EditorInit; tz: string
     queryFn: () => calendarApi.freeBusy(validGuests, dayjs(span!.s).startOf("day").toISOString(), dayjs(span!.s).startOf("day").add(1, "day").toISOString()),
     enabled: span !== null && validGuests.length > 0 && dayjs(span.e).diff(dayjs(span.s), "day") < 1,
   });
-  const start = e ? (e.allDay ? dayjs.utc(e.start) : dayjs(e.start).tz(tz)) : initial.start;
-  const end = e ? (e.allDay ? dayjs.utc(e.end).subtract(1, "day") : dayjs(e.end).tz(tz)) : initial.allDay ? initial.start : initial.start.add(30, "minute");
+  const start = src ? (src.allDay ? dayjs.utc(src.start) : dayjs(src.start).tz(tz)) : initial.start;
+  const end = src ? (src.allDay ? dayjs.utc(src.end).subtract(1, "day") : dayjs(src.end).tz(tz)) : initial.allDay ? initial.start : initial.start.add(30, "minute");
   const initialValues: EditorValues = {
-    summary: e?.summary ?? initial.prefill?.summary ?? "", allDay: initial.allDay,
-    start: e?.allDay ? dayjs(start.format("YYYY-MM-DD")) : toPicker(start, tz), end: e?.allDay ? dayjs(end.format("YYYY-MM-DD")) : toPicker(end, tz),
-    repeat: repeatKind(e?.recurrenceRule ?? null), location: e?.location ?? undefined, guests: e?.attendees.map((a) => a.address) ?? initial.prefill?.guests ?? [],
-    reminder: e ? e.reminderMinutes : defaultReminder, color: e?.color ?? "blue", description: e?.description ?? undefined,
-    showAs: e?.showAs ?? "BUSY", private: e?.private ?? false,
+    summary: src?.summary ?? initial.prefill?.summary ?? "", allDay: initial.allDay,
+    start: src?.allDay ? dayjs(start.format("YYYY-MM-DD")) : toPicker(start, tz), end: src?.allDay ? dayjs(end.format("YYYY-MM-DD")) : toPicker(end, tz),
+    repeat: repeatKind(src?.recurrenceRule ?? null), location: src?.location ?? undefined, guests: src?.attendees.map((a) => a.address) ?? initial.prefill?.guests ?? [],
+    reminder: src ? src.reminderMinutes : defaultReminder, color: src?.color ?? "blue", description: src?.description ?? undefined,
+    showAs: src?.showAs ?? "BUSY", private: src?.private ?? false,
   };
 
   const previousStart = useRef<Dayjs>(initialValues.start);
