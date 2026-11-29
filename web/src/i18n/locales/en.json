@@ -2005,7 +2005,10 @@
       "changed": "Only added or removed guests",
       "all": "All guests"
     },
-    "duplicate": "Duplicate"
+    "duplicate": "Duplicate",
+    "editRecurring": "Change a repeating event",
+    "editThis": "Only this one",
+    "editSeries": "The whole series"
   },
   "ribbon": {
     "title": "Ribbon",

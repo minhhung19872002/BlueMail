@@ -437,8 +437,9 @@ public sealed class CalendarController(ISender mediator) : ControllerBase
 
     [HttpPut("events/{id:guid}")]
     [SelfGuarded(Guarded)]
-    public async Task<ApiResponse<BlueMail.Application.Features.Calendar.EventOccurrenceDto>> Update(Guid id, [FromBody] EventBody b, [FromQuery] Guid? owner, CancellationToken ct) =>
-        ApiResponses.Ok(await mediator.Send(ToCommand(id, b) with { Owner = owner }, ct));
+    public async Task<ApiResponse<BlueMail.Application.Features.Calendar.EventOccurrenceDto>> Update(Guid id, [FromBody] EventBody b, [FromQuery] Guid? owner,
+        [FromQuery] DateTimeOffset? occurrence, CancellationToken ct) =>
+        ApiResponses.Ok(await mediator.Send(ToCommand(id, b) with { Owner = owner, Occurrence = occurrence }, ct));
 
     /// <summary>Deletes the event, or with <c>occurrence</c> only that occurrence of a series.</summary>
     public sealed record ForwardBody(IReadOnlyList<string> Addresses);

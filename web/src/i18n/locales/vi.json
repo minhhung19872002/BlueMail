@@ -2005,7 +2005,10 @@
       "changed": "Chỉ người được thêm hoặc bị xoá",
       "all": "Tất cả khách"
     },
-    "duplicate": "Nhân bản"
+    "duplicate": "Nhân bản",
+    "editRecurring": "Sửa sự kiện lặp lại",
+    "editThis": "Chỉ lần này",
+    "editSeries": "Cả chuỗi"
   },
   "ribbon": {
     "title": "Thanh lệnh",

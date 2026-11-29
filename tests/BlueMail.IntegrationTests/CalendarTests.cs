@@ -513,5 +513,35 @@ public class CalendarTests(StackFixture stack)
         await LatestMessage(jonas, "Invitation: " + title);
         Count(await Data(await priya.GetAsync("/api/v1/mail/conversations?view=all&limit=100&threads=false"))).Should().Be(before, "only the added guest is mailed");
     }
+
+    [Fact]
+    public async Task One_occurrence_can_be_changed_on_its_own()
+    {
+        using var lucas = await Client("lucas@acme.test");
+        var title = "Weekly one-off " + Guid.NewGuid().ToString("N")[..6];
+        var start = new DateTimeOffset(2027, 4, 5, 9, 0, 0, TimeSpan.Zero);
+        var series = await Data(await lucas.PostAsJsonAsync("/api/v1/calendar/events", new
+        {
+            summary = title, start, end = start.AddHours(1), allDay = false, timeZone = "UTC", recurrenceRule = "FREQ=WEEKLY;COUNT=3", reminderMinutes = (int?)null,
+        }));
+        var id = series.GetProperty("id").GetGuid();
+        var second = start.AddDays(7);
+        var moved = await Data(await lucas.PutAsJsonAsync($"/api/v1/calendar/events/{id}?occurrence={Uri.EscapeDataString(second.ToString("O"))}", new
+        {
+            summary = title + " (moved)", start = second.AddHours(5), end = second.AddHours(6), allDay = false, timeZone = "UTC", reminderMinutes = (int?)null,
+        }));
+        moved.GetProperty("id").GetGuid().Should().NotBe(id);
+        moved.GetProperty("recurring").GetBoolean().Should().BeFalse();
+
+        var items = (await Data(await lucas.GetAsync(Range(start.AddDays(-1), start.AddDays(20))))).EnumerateArray()
+            .Where(e => e.GetProperty("summary").GetString()!.StartsWith(title, StringComparison.Ordinal)).ToList();
+        items.Select(e => e.GetProperty("start").GetDateTimeOffset()).Should().BeEquivalentTo(new[] { start, second.AddHours(5), start.AddDays(14) });
+
+        // A single event has no occurrences to split.
+        (await lucas.PutAsJsonAsync($"/api/v1/calendar/events/{moved.GetProperty("id").GetGuid()}?occurrence={Uri.EscapeDataString(second.ToString("O"))}", new
+        {
+            summary = "x", start = second, end = second.AddHours(1), allDay = false, timeZone = "UTC",
+        })).StatusCode.Should().Be(HttpStatusCode.BadRequest);
+    }
 }
 

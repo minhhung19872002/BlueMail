@@ -321,6 +321,7 @@
   "error.invalid_reminder": "Chọn một thời điểm nhắc có sẵn.",
   "error.invalid_color": "Chọn một màu có sẵn.",
   "error.event_not_found": "Sự kiện này không còn nữa.",
+  "error.event_not_recurring": "Chỉ sửa riêng được một lần của sự kiện lặp lại do bạn tổ chức.",
   "error.task_start_after_due": "Ngày bắt đầu không được sau ngày hạn.",
   "error.vacation_block_needs_dates": "Hãy chọn thời gian bắt đầu và kết thúc để chặn lịch.",
   "error.event_cancelled": "Cuộc họp này đã bị huỷ.",

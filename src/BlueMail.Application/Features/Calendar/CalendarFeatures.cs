@@ -196,7 +196,8 @@ public sealed record SaveEventCommand(
     Guid? Owner = null,
     string? ShowAs = null,
     bool Private = false,
-    bool UpdateOnlyChanged = false) : IRequest<EventOccurrenceDto>;
+    bool UpdateOnlyChanged = false,
+    DateTimeOffset? Occurrence = null) : IRequest<EventOccurrenceDto>;
 
 public sealed class SaveEventValidator : AbstractValidator<SaveEventCommand>
 {
@@ -233,6 +234,30 @@ public sealed class SaveEventHandler(BlueMailDbContext db, ICurrentUser me, Cale
         CalendarItem e;
         var before = new List<AttendeeDto>();
         (string, string?, string?, DateTimeOffset, DateTimeOffset, bool, string?)? detailsBefore = null;
+        if (c.Id is { } seriesId && c.Occurrence is { } occurrence)
+        {
+            // Outlook "Open this occurrence": that time leaves the series (EXDATE) and the edited copy becomes an event of its own.
+            var series = await db.CalendarItems.FirstOrDefaultAsync(x => x.Id == seriesId && x.UserId == owner, ct) ?? throw AppException.NotFound("event_not_found");
+            if (series.RecurrenceRule is null || !series.IsOrganizer)
+            {
+                throw AppException.BadRequest("event_not_recurring");
+            }
+
+            series.ExceptionDates = [.. series.ExceptionDates, occurrence.ToUniversalTime()];
+            series.Sequence++;
+            await db.SaveChangesAsync(ct);
+            await rooms.ReleaseAsync(series.Id, occurrence, ct);
+            var seriesGuests = Calendars.People(series.Attendees);
+            if (seriesGuests.Count > 0)
+            {
+                var organizer = await db.Users.AsNoTracking().FirstAsync(u => u.Id == owner, ct);
+                var roomEmails = await db.Rooms.AsNoTracking().Select(r => r.Email).ToListAsync(ct);
+                await calendars.SendAsync(organizer, series, "REQUEST", seriesGuests.Where(g => !roomEmails.Contains(g.Address)).ToList(), ct);
+            }
+
+            return await Handle(c with { Id = null, Occurrence = null, RecurrenceRule = null }, ct);
+        }
+
         if (c.Id is { } id)
         {
             e = await db.CalendarItems.FirstOrDefaultAsync(x => x.Id == id && x.UserId == owner, ct) ?? throw AppException.NotFound("event_not_found");

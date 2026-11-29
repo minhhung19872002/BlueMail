@@ -101,7 +101,13 @@ export const calendarApi = {
   publish: (detail: "BUSY" | "FULL" | null) => api.put<CalendarFeed>("/api/v1/calendar/feed", { detail }),
   setShare: (email: string, permission: "VIEW" | "EDIT" | "NONE") => api.put<CalendarShares>("/api/v1/calendar/shares", { email, permission }),
   create: (e: EventInput) => api.post<CalendarEvent>("/api/v1/calendar/events", e),
-  update: (id: string, e: EventInput, owner?: string) => api.put<CalendarEvent>(`/api/v1/calendar/events/${id}${owner ? `?owner=${owner}` : ""}`, e),
+  /** With `occurrence` (its start): Outlook "Open this occurrence", only that time changes (it becomes an event of its own). */
+  update: (id: string, e: EventInput, owner?: string, occurrence?: string) => {
+    const q = new URLSearchParams();
+    if (owner) q.set("owner", owner);
+    if (occurrence) q.set("occurrence", occurrence);
+    return api.put<CalendarEvent>(`/api/v1/calendar/events/${id}${q.size > 0 ? "?" + q.toString() : ""}`, e);
+  },
   freeBusy: (addresses: string[], from: string, to: string) =>
     api.get<FreeBusy[]>(`/api/v1/calendar/freebusy?${addresses.map((a) => "address=" + encodeURIComponent(a)).join("&")}&from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`),
   /** Outlook "Forward" on a meeting. */

@@ -117,7 +117,7 @@ export function CalendarPage() {
         <TimeGrid days={days} byDate={byDate} events={events.data ?? []} tz={tz} onOpen={setOpen} onNew={newAt}
           work={{ days: workDays, start: settings?.workStartHour ?? 8, end: settings?.workEndHour ?? 17 }} secondTz={settings?.secondTimeZone ?? null} />
       )}
-      {open && <EventDetails event={open} onClose={() => setOpen(null)} onEdit={() => { setEditing({ event: open, start: dayjs(open.start).tz(tz), allDay: open.allDay }); setOpen(null); }}
+      {open && <EventDetails event={open} onClose={() => setOpen(null)} onEdit={(occurrence) => { setEditing({ event: open, start: dayjs(open.start).tz(tz), allDay: open.allDay, occurrence }); setOpen(null); }}
         onDuplicate={() => { setEditing({ event: open, start: dayjs(open.start).tz(tz), allDay: open.allDay, copy: true }); setOpen(null); }} />}
       {editing && <EventEditor key={editing.event?.id ?? "new"} initial={editing} tz={tz} onClose={() => setEditing(null)} />}
     </section>
@@ -304,7 +304,7 @@ function TimeGrid({ days, byDate, events, tz, onOpen, onNew, work, secondTz }: {
   );
 }
 
-function EventDetails({ event, onClose, onEdit, onDuplicate }: { event: CalendarEvent; onClose: () => void; onEdit: () => void; onDuplicate: () => void }) {
+function EventDetails({ event, onClose, onEdit, onDuplicate }: { event: CalendarEvent; onClose: () => void; onEdit: (occurrence?: string) => void; onDuplicate: () => void }) {
   const { t } = useTranslation();
   const fmt = useUserFormat();
   const { message, modal } = App.useApp();
@@ -357,7 +357,20 @@ function EventDetails({ event, onClose, onEdit, onDuplicate }: { event: Calendar
   return (
     <Modal open title={eventTitle(event, t("calendar.privateEvent"))} onCancel={onClose} footer={
       <Space>
-        {event.isOrganizer && canChange && <Button icon={<EditOutlined />} onClick={onEdit}>{t("calendar.edit")}</Button>}
+        {event.isOrganizer && canChange && <Button icon={<EditOutlined />} onClick={() => {
+          if (!event.recurring) { onEdit(); return; }
+          // Outlook: "Open this occurrence" or "Open the series".
+          const m = modal.confirm({
+            title: t("calendar.editRecurring"),
+            footer: (
+              <Space style={{ marginBlockStart: 16 }}>
+                <Button onClick={() => { m.destroy(); onEdit(event.start); }}>{t("calendar.editThis")}</Button>
+                <Button type="primary" onClick={() => { m.destroy(); onEdit(); }}>{t("calendar.editSeries")}</Button>
+                <Button onClick={() => m.destroy()}>{t("common.cancel")}</Button>
+              </Space>
+            ),
+          });
+        }}>{t("calendar.edit")}</Button>}
         {canForward && <Button icon={<ShareAltOutlined />} onClick={() => setForwarding([])}>{t("calendar.forward.button")}</Button>}
         {/* Outlook "Duplicate event": a new event with the same details (my own events, not birthdays or holidays). */}
         {!birthday && !holiday && !owner && <Button icon={<CopyOutlined />} onClick={onDuplicate}>{t("calendar.duplicate")}</Button>}
@@ -421,6 +434,8 @@ interface EditorInit {
   prefill?: { summary: string; guests: string[] };
   /** Outlook "Duplicate event": the editor starts from this event but saves a new one. */
   copy?: boolean;
+  /** Outlook "Open this occurrence": the start of the one time being changed. */
+  occurrence?: string;
 }
 
 function EventEditor({ initial, tz, onClose }: { initial: EditorInit; tz: string; onClose: () => void }) {
@@ -496,7 +511,8 @@ function EventEditor({ initial, tz, onClose }: { initial: EditorInit; tz: string
     }
     setBusy(true);
     try {
-      if (e) await calendarApi.update(e.id, input, e.owner?.userId);
+      if (e && initial.occurrence) await calendarApi.update(e.id, { ...input, recurrenceRule: null }, e.owner?.userId, initial.occurrence);
+      else if (e) await calendarApi.update(e.id, input, e.owner?.userId);
       else await calendarApi.create(input);
       await qc.invalidateQueries({ queryKey: calendarKeys.all });
       message.success(input.attendees.length > 0 ? t("calendar.savedInvited", { count: input.attendees.length }) : t("calendar.saved"));
@@ -535,7 +551,7 @@ function EventEditor({ initial, tz, onClose }: { initial: EditorInit; tz: string
             <DatePicker showTime={allDay ? false : { format: "HH:mm", minuteStep: 5 }} format={allDay ? "YYYY-MM-DD" : "YYYY-MM-DD HH:mm"} allowClear={false} />
           </Form.Item>
         </Space>
-        <Form.Item name="repeat" label={t("calendar.fields.repeat")}>
+        <Form.Item name="repeat" label={t("calendar.fields.repeat")} hidden={!!initial.occurrence}>
           <Select aria-label={t("calendar.fields.repeat")}
             onSelect={(k: RepeatKind | "dialog") => {
               if (k !== "dialog") return;
