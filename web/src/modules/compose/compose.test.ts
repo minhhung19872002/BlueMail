@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { asGuid, isValidAddress, parseRecipients, scheduleSuggestions, sendWarnings, toEditorHtml, toStoredHtml, uploadIdsIn, zonedToUtc } from "./compose";
+import { addMentioned, asGuid, mentionQuery, isValidAddress, parseRecipients, scheduleSuggestions, sendWarnings, toEditorHtml, toStoredHtml, uploadIdsIn, zonedToUtc } from "./compose";
 
 describe("addresses", () => {
   it("accepts international addresses (RFC 6531) and rejects broken ones", () => {
@@ -73,5 +73,23 @@ describe("upload ids", () => {
     expect(asGuid("34f9852705564b2eb290db88a71c499b")).toBe("34f98527-0556-4b2e-b290-db88a71c499b");
     expect(asGuid("34F98527-0556-4B2E-B290-DB88A71C499B")).toBe("34f98527-0556-4b2e-b290-db88a71c499b");
     expect(asGuid("not-an-id")).toBe("not-an-id");
+  });
+});
+
+describe("@mentions", () => {
+  it("finds the name typed after @, not an e-mail address", () => {
+    expect(mentionQuery("Chào @Ho")).toBe("Ho");
+    expect(mentionQuery("@Nguyễn")).toBe("Nguyễn");
+    expect(mentionQuery("(@an")).toBe("an");
+    expect(mentionQuery("gửi an@doitac")).toBeNull();
+    expect(mentionQuery("Chào @Hoa ")).toBeNull();
+    expect(mentionQuery("Chào @")).toBeNull();
+  });
+
+  it("adds the person to To once", () => {
+    const hoa = { name: "Hoa", address: "hoa@bluemail.test" };
+    expect(addMentioned([], [], hoa)).toEqual([hoa]);
+    expect(addMentioned([{ name: null, address: "HOA@bluemail.test" }], [], hoa)).toHaveLength(1);
+    expect(addMentioned([], [hoa], hoa)).toEqual([]);
   });
 });

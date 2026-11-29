@@ -31,6 +31,8 @@ Ký hiệu: ✅ có · ⚠️ có một phần · ❌ chưa có · — không á
 | Snooze, Schedule send, Undo send | ✅ | |
 | Pin (ghim lên đầu thư mục) | ✅ | Nút ghim trên thư và khi rê chuột trên danh sách; nhóm "Đã ghim" ở đầu trang đầu; từ khoá IMAP `$Pinned`, tìm bằng `is:pinned` |
 | Mark all as read | ✅ | Nút trên thanh danh sách khi chưa chọn thư: mọi thư chưa đọc của thư mục (cả các trang sau), chạy nền |
+| Jump to (tới một ngày trong danh sách) | ✅ | Ô "Đi tới ngày" cạnh bộ lọc khi xếp theo ngày; danh sách từ cuối ngày đó trở về trước, giữ trong URL |
+| @mention khi soạn | ✅ | Gõ `@tên` trong nội dung: gợi ý danh bạ/người gần đây, chèn `@Tên` (liên kết mailto) và thêm người đó vào Tới |
 | Encrypt / không chuyển tiếp | ✅ | Chế độ bảo mật |
 | Importance High / Low | ✅ | Nút "Tùy chọn thư" khi soạn: `Importance` + `X-Priority` như Outlook; đọc cả `Priority`; "!" đỏ / mũi tên xuống trong danh sách, ghi chú khi mở |
 | Request a Read Receipt, trả lời yêu cầu | ✅ | `Disposition-Notification-To`; khi nhận: hỏi / luôn gửi / không gửi (cài đặt), MDN RFC 8098, `$MDNSent` dùng chung với IMAP; không gửi cho thư trong Thư rác |

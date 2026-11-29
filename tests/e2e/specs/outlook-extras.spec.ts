@@ -204,3 +204,36 @@ test("pin a conversation, mark all as read and My Day beside mail", async ({ pag
   await expect(pane.locator(".bm-myday-nav")).toBeVisible();
   await reader.close();
 });
+
+test("@mention in the message adds the person to To", async ({ page }) => {
+  await signIn(page, "minh@bluemail.test");
+  const composeButtons = page.getByRole("button", { name: "Soạn thư" });
+  await ((page.viewportSize()?.width ?? 1366) < 768 ? composeButtons.last() : composeButtons.first()).click();
+  await page.getByPlaceholder("Tiêu đề").fill(`Nhắc ${tag()}`);
+  const body = page.locator(".ProseMirror").first();
+  await body.click();
+  await page.keyboard.type("Nhờ @hoa");
+  const list = page.getByRole("listbox", { name: "Người được nhắc tới" });
+  await expect(list.getByRole("option").first()).toBeVisible();
+  await expectNoHorizontalScroll(page);
+  await page.screenshot({ path: `out/mention-${page.viewportSize()?.width}.png` });
+  await page.keyboard.press("Enter");
+  await expect(list).toHaveCount(0);
+  await expect(body.locator('a[href="mailto:hoa@bluemail.test"]')).toHaveText(/^@/);
+  await expect(page.locator(".bm-compose").getByText("hoa@bluemail.test").or(page.locator(".bm-compose").getByText("Phạm Thu Hoa")).first()).toBeVisible();
+  await page.keyboard.type("xem giúp em.");
+});
+
+test("jump to a date shows that day and earlier, kept in the URL", async ({ page }) => {
+  await signIn(page, "minh@bluemail.test");
+  const listed = page.waitForResponse((r) => r.url().includes("/api/v1/mail/conversations") && decodeURIComponent(r.url()).includes("before:2026-11-25"));
+  await page.goto("/mail/inbox?j=2026-11-24");
+  expect((await listed).ok()).toBeTruthy();
+  const chip = page.locator(".bm-jump .ant-tag");
+  await expect(chip).toContainText("trở về trước");
+  await expect(page.getByRole("button", { name: "Đi tới ngày" }).or(page.getByPlaceholder("Đi tới ngày")).or(page.locator(".bm-jump .ant-picker")).first()).toBeVisible();
+  await expectNoHorizontalScroll(page);
+  await page.screenshot({ path: `out/jump-${page.viewportSize()?.width}.png` });
+  await chip.locator(".ant-tag-close-icon").click();
+  await expect(page).not.toHaveURL(/[?&]j=/);
+});

@@ -64,6 +64,8 @@ Thư rác không bao giờ gửi xác nhận. Đã trả lời (ở web hay ở 
 - **Ngày của tôi** (nút ở thanh trên cùng): ngăn bên phải với lịch trong ngày (chuyển ngày trước/sau) và danh sách việc
   cần làm (thêm việc, đánh dấu xong, quan trọng) — không phải rời hộp thư.
 - Cài đặt → **Hiện đoạn xem trước** / **Hiện tệp đính kèm** trong danh sách thư (Outlook "Message preview").
+- **Đi tới ngày** (cạnh bộ lọc, khi xếp theo ngày): danh sách bắt đầu từ ngày đã chọn trở về trước; bấm ✕ trên thẻ ngày để bỏ.
+- **@nhắc tên** khi soạn: gõ `@` rồi vài chữ của tên, chọn người (↑ ↓ Enter) — tên được chèn đậm và người đó được thêm vào ô Tới.
 
 ## 5. Tìm kiếm
 

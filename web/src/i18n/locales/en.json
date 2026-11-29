@@ -78,6 +78,10 @@
     "deleteForever": "Delete forever",
     "markRead": "Mark as read",
     "markUnread": "Mark as unread",
+    "jump": {
+      "label": "Jump to",
+      "active": "{date} and earlier"
+    },
     "markAllRead": "Mark all as read",
     "pin": "Pin",
     "unpin": "Unpin",
@@ -450,6 +454,7 @@
     },
     "forwardAttachment": "Forward as attachment",
     "onBehalfOf": "On behalf of {name} <{address}>",
+    "mention": "People to mention",
     "options": "Message options",
     "importance": {
       "high": "High importance",

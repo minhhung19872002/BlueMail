@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { authWarnings, avatarColor, avatarPalette, dateGroup, initials, isExternal, looksLike, parseSpamReport, senderDetails, senderParts } from "./mailView";
+import { authWarnings, avatarColor, avatarPalette, dateGroup, initials, isExternal, jumpQuery, looksLike, parseSpamReport, senderDetails, senderParts } from "./mailView";
 import en from "../../i18n/locales/en.json";
 import vi from "../../i18n/locales/vi.json";
 
@@ -135,5 +135,14 @@ describe("sender details", () => {
     expect(senderDetails(null)).toEqual({ mailedBy: null, signedBy: [], tls: null });
     expect(senderDetails("{oops")).toEqual({ mailedBy: null, signedBy: [], tls: null });
     expect(senderDetails(JSON.stringify({ spf: "fail", spfDomain: "x.test" })).mailedBy).toBeNull();
+  });
+});
+
+describe("jump to a date", () => {
+  it("lists from the end of the chosen day back, across month and year ends", () => {
+    expect(jumpQuery("2026-11-29")).toBe("before:2026-11-30");
+    expect(jumpQuery("2026-11-30")).toBe("before:2026-12-01");
+    expect(jumpQuery("2026-12-31")).toBe("before:2027-01-01");
+    expect(jumpQuery("29/11/2026")).toBeNull();
   });
 });

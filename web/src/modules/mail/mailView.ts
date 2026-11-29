@@ -193,3 +193,12 @@ export function senderDetails(json: string | null): SenderDetails {
     tls: typeof a.tls === "boolean" ? a.tls : null,
   };
 }
+
+/** Outlook "Jump to" a date: the list from the end of that day (YYYY-MM-DD, user's zone) back, as a search term. */
+export function jumpQuery(day: string): string | null {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(day);
+  if (!m) return null;
+  const next = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]) + 1));
+  if (Number.isNaN(next.getTime())) return null;
+  return `before:${next.toISOString().slice(0, 10)}`;
+}

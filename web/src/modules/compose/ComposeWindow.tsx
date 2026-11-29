@@ -15,7 +15,7 @@ import { useMe, useUserFormat } from "../../session";
 import { useUi } from "../../store/ui";
 import { mailKeys } from "../mail/mailApi";
 import { confidentialDays } from "../mail/confidentialApi";
-import { asGuid, scheduleSuggestions, sendWarnings, toEditorHtml, toStoredHtml, uploadIdsIn, type Recipient, type SendWarning } from "./compose";
+import { addMentioned, asGuid, scheduleSuggestions, sendWarnings, toEditorHtml, toStoredHtml, uploadIdsIn, type Recipient, type SendWarning } from "./compose";
 import { composeApi, emptyDraft, type DraftAttachment, type DraftState } from "./composeApi";
 import { MailEditor } from "./LazyMailEditor";
 import { RecipientField } from "./RecipientField";
@@ -339,7 +339,12 @@ export function ComposeWindow({ w }: { w: ComposeWindowState }) {
               onChange={(e) => patch({ subject: e.target.value })} />
           </div>
           <MailEditor initialHtml={state.html} onChange={(html) => patch({ html })} onImage={onImage} ariaLabel={t("compose.body")}
-            onReady={(e) => { editorRef.current = e; }} />
+            onReady={(e) => { editorRef.current = e; }}
+            onMention={(p) => {
+              // Outlook: mentioning someone adds them to To.
+              const s = stateRef.current ?? state;
+              patch({ to: addMentioned(s.to, [...s.cc, ...s.bcc], { name: p.name, address: p.address }) });
+            }} />
           <AttachmentList attachments={state.attachments.filter((a) => !a.inline)} uploading={uploading}
             onRemove={(a) => patch({ attachments: state.attachments.filter((x) => x !== a) })}
             onCancel={(u) => { u.handle.abort(); setUploading((x) => x.filter((y) => y.key !== u.key)); }} />

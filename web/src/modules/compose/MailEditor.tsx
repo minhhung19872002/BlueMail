@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button, Divider, Dropdown, Input, Popover, Space, Tooltip } from "antd";
 import {
   AlignCenterOutlined, AlignLeftOutlined, AlignRightOutlined, BoldOutlined, ClearOutlined, FontColorsOutlined, FontSizeOutlined,
@@ -14,6 +14,8 @@ import { TableKit } from "@tiptap/extension-table";
 import { Placeholder } from "@tiptap/extensions";
 import { useTranslation } from "react-i18next";
 import { fontFamilies, fontSizes, textColors } from "./editorPalette";
+import { composeApi, type Suggestion } from "./composeApi";
+import { mentionQuery } from "./compose";
 
 /** Image node that remembers which upload it came from (data-upload), so the stored HTML can use cid: references. */
 const UploadImage = Image.extend({
@@ -32,11 +34,26 @@ interface Props {
   onImage: (file: File) => Promise<{ id: string; url: string } | null>;
   onReady?: (editor: Editor) => void;
   ariaLabel: string;
+  /** Outlook "@mention": called with the person picked after typing "@name" (the compose window adds them to To). */
+  onMention?: (person: Suggestion) => void;
+}
+
+interface MentionState {
+  query: string;
+  from: number;
+  to: number;
+  left: number;
+  top: number;
 }
 
 /** The message editor (PROMPT 6.4): TipTap with only free extensions; the browser's spell checker stays on. */
-export function MailEditor({ initialHtml, onChange, onImage, onReady, ariaLabel }: Props) {
+export function MailEditor({ initialHtml, onChange, onImage, onReady, ariaLabel, onMention }: Props) {
   const { t } = useTranslation();
+  const [mention, setMention] = useState<MentionState | null>(null);
+  const [people, setPeople] = useState<Suggestion[]>([]);
+  const [active, setActive] = useState(0);
+  // Key handling runs inside ProseMirror: it reads the picker through a ref.
+  const picker = useRef({ open: false, count: 0, move: (_d: number) => {}, pick: () => {}, close: () => {} });
   const editor = useEditor({
     extensions: [
       StarterKit.configure({ link: { openOnClick: false, autolink: true, protocols: ["mailto", "tel"], defaultProtocol: "https" } }),
@@ -51,9 +68,52 @@ export function MailEditor({ initialHtml, onChange, onImage, onReady, ariaLabel 
       attributes: { class: "bm-editor", spellcheck: "true", "aria-label": ariaLabel, role: "textbox", "aria-multiline": "true" },
       handlePaste: (_view, event) => insertImages(event.clipboardData?.files),
       handleDrop: (_view, event) => insertImages((event as DragEvent).dataTransfer?.files),
+      handleKeyDown: (_view, event) => {
+        const p = picker.current;
+        if (!p.open || p.count === 0) return false;
+        if (event.key === "ArrowDown" || event.key === "ArrowUp") { p.move(event.key === "ArrowDown" ? 1 : -1); return true; }
+        if (event.key === "Enter" || event.key === "Tab") { p.pick(); return true; }
+        if (event.key === "Escape") { p.close(); return true; }
+        return false;
+      },
     },
     onUpdate: ({ editor: e }) => onChange(e.getHTML()),
+    onSelectionUpdate: ({ editor: e }) => {
+      if (!onMention) return;
+      const { $from, empty } = e.state.selection;
+      const q = empty ? mentionQuery($from.parent.textBetween(0, $from.parentOffset, undefined, "\ufffc")) : null;
+      if (!q) { setMention(null); return; }
+      const at = $from.pos - q.length - 1;
+      const c = e.view.coordsAtPos(at);
+      setMention({ query: q, from: at, to: $from.pos, left: c.left, top: c.bottom + 4 });
+    },
   });
+
+  // Suggestions for the typed name (the same directory and recent people as the To field).
+  useEffect(() => {
+    if (!mention) { setPeople([]); return; }
+    const timer = window.setTimeout(() => {
+      void composeApi.suggest(mention.query).then((s) => { setPeople(s.filter((x) => x.kind !== "group").slice(0, 6)); setActive(0); }, () => setPeople([]));
+    }, 150);
+    return () => window.clearTimeout(timer);
+  }, [mention?.query]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const pickPerson = (person: Suggestion | undefined) => {
+    if (!editor || !mention || !person) return;
+    const name = person.name || person.address;
+    editor.chain().focus().deleteRange({ from: mention.from, to: mention.to })
+      .insertContent([{ type: "text", text: "@" + name, marks: [{ type: "link", attrs: { href: "mailto:" + person.address } }] }, { type: "text", text: " " }])
+      .unsetMark("link").run();
+    setMention(null);
+    onMention?.(person);
+  };
+  picker.current = {
+    open: mention !== null,
+    count: people.length,
+    move: (d) => setActive((a) => (a + d + people.length) % people.length),
+    pick: () => pickPerson(people[active]),
+    close: () => setMention(null),
+  };
 
   function insertImages(files: FileList | null | undefined): boolean {
     const images = [...(files ?? [])].filter((f) => f.type.startsWith("image/"));
@@ -74,6 +134,17 @@ export function MailEditor({ initialHtml, onChange, onImage, onReady, ariaLabel 
   return (
     <div className="bm-editor-wrap">
       <EditorContent editor={editor} />
+      {mention && people.length > 0 && (
+        <ul className="bm-mention-list" role="listbox" aria-label={t("compose.mention")} style={{ left: mention.left, top: mention.top }}>
+          {people.map((p, i) => (
+            <li key={p.address} role="option" aria-selected={i === active} className={i === active ? "bm-mention-active" : undefined}
+              onMouseDown={(e) => { e.preventDefault(); pickPerson(p); }} onMouseMove={() => { if (i !== active) setActive(i); }}>
+              <span className="bm-strong">{p.name || p.address}</span>
+              {p.name && p.name.toLowerCase() !== p.address.toLowerCase() && <span className="bm-muted"> {p.address}</span>}
+            </li>
+          ))}
+        </ul>
+      )}
       <Toolbar editor={editor} onPickImage={(files) => insertImages(files)} />
     </div>
   );

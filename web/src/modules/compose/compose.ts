@@ -169,3 +169,18 @@ export function asGuid(id: string): string {
   const hex = id.replace(/-/g, "").toLowerCase();
   return /^[0-9a-f]{32}$/.test(hex) ? `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}` : id;
 }
+
+/**
+ * Outlook "@mention": the name being typed after "@" just before the cursor (at the start or after a space or bracket),
+ * or null. An e-mail address being typed ("an@doitac") is not a mention.
+ */
+export function mentionQuery(textBefore: string): string | null {
+  const m = /(?:^|[\s([{"'])@([\p{L}\p{N}._-]{1,40})$/u.exec(textBefore);
+  return m ? m[1]! : null;
+}
+
+/** Recipients after a mention: the person joins To unless already in To, Cc or Bcc. */
+export function addMentioned(to: Recipient[], others: Recipient[], person: Recipient): Recipient[] {
+  const a = person.address.toLowerCase();
+  return [...to, ...others].some((r) => r.address.toLowerCase() === a) ? to : [...to, person];
+}

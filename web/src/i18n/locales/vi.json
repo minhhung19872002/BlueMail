@@ -78,6 +78,10 @@
     "deleteForever": "Xoá vĩnh viễn",
     "markRead": "Đánh dấu là đã đọc",
     "markUnread": "Đánh dấu là chưa đọc",
+    "jump": {
+      "label": "Đi tới ngày",
+      "active": "Từ {date} trở về trước"
+    },
     "markAllRead": "Đánh dấu tất cả là đã đọc",
     "pin": "Ghim",
     "unpin": "Bỏ ghim",
@@ -450,6 +454,7 @@
     },
     "forwardAttachment": "Chuyển tiếp dưới dạng tệp đính kèm",
     "onBehalfOf": "Thay mặt {name} <{address}>",
+    "mention": "Người được nhắc tới",
     "options": "Tùy chọn thư",
     "importance": {
       "high": "Mức quan trọng cao",

@@ -1,6 +1,7 @@
 import { useParams, useSearchParams } from "react-router-dom";
-import { Grid, Select, Spin, Typography } from "antd";
-import { FilterOutlined } from "@ant-design/icons";
+import { DatePicker, Grid, Select, Spin, Tag, Typography } from "antd";
+import dayjs from "dayjs";
+import { CalendarOutlined, FilterOutlined } from "@ant-design/icons";
 import type { ListSort } from "../../api/types";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
@@ -14,6 +15,8 @@ import { mailKeys } from "./mailApi";
 import { composeApi } from "../compose/composeApi";
 import { useCompose } from "../compose/composeStore";
 import { InboxTabs } from "./InboxTabs";
+import { jumpQuery } from "./mailView";
+import { useUserFormat } from "../../session";
 import { useSettings, type Category } from "../settings/settingsApi";
 
 /**
@@ -39,7 +42,11 @@ export function MailboxPage() {
   // Quick filter above the list (Outlook "All / Unread"), kept in the URL like the open conversation.
   const filters = { all: "", unread: "is:unread", starred: "is:starred", toMe: "to:me", important: "is:important", attachments: "has:attachment" } as const;
   const filter = (search.get("f") ?? "all") in filters ? (search.get("f") ?? "all") as keyof typeof filters : "all";
-  const filterQuery = filters[filter];
+  // Outlook "Jump to": the list from a chosen day back (a date list only), in the URL too.
+  const fmt = useUserFormat();
+  const jumpDay = search.get("j");
+  const jump = jumpDay ? jumpQuery(jumpDay) : null;
+  const filterQuery = [filters[filter], jump].filter(Boolean).join(" ");
   // Sort by (Outlook), kept in the URL: s=from-asc, s=size-desc…
   const [sortName, sortDir] = (search.get("s") ?? "date-desc").split("-");
   const sort = (["date", "from", "subject", "size"].includes(sortName ?? "") ? sortName : "date") as ListSort;
@@ -68,7 +75,7 @@ export function MailboxPage() {
   const inboxTabs = view?.systemKey === "INBOX" && !query && tabs.length > 1;
   const list = (
     <ConversationList
-      key={(scopeLabelId ?? "all") + query + (inboxTabs ? tab : "") + filter + sort + asc}
+      key={(scopeLabelId ?? "all") + query + (inboxTabs ? tab : "") + filter + (jump ?? "") + sort + asc}
       scope={{ labelId: view?.route === "all" ? null : scopeLabelId,
         q: [query || (inboxTabs ? `category:${tab.toLowerCase()}` : ""), filterQuery].filter(Boolean).join(" ") || undefined, sort, asc }}
       onSort={(s, a) => setSearch((p) => { if (s === "date" && !a) p.delete("s"); else p.set("s", `${s}-${a ? "asc" : "desc"}`); p.delete("t"); return p; })}
@@ -88,10 +95,19 @@ export function MailboxPage() {
       options={(Object.keys(filters) as (keyof typeof filters)[]).map((f) => ({ value: f, label: t(`mail.filter.${f}`) }))}
       onChange={(v: string) => setSearch((s) => { if (v === "all") s.delete("f"); else s.set("f", v); s.delete("t"); return s; })} />
   );
+  const setJump = (day: string | null) => setSearch((s) => { if (day) s.set("j", day); else s.delete("j"); s.delete("t"); return s; });
+  const jumpBar = sort === "date" && !asc && (
+    <span className="bm-jump">
+      <DatePicker size="small" variant="borderless" allowClear={false} value={jumpDay && jump ? dayjs(jumpDay) : null} placeholder={t("mail.jump.label")}
+        suffixIcon={<CalendarOutlined />} aria-label={t("mail.jump.label")} inputReadOnly disabledDate={(d) => d.isAfter(dayjs(), "day")}
+        onChange={(d) => setJump(d ? d.format("YYYY-MM-DD") : null)} />
+      {jump && <Tag closable onClose={() => setJump(null)}>{t("mail.jump.active", { date: new Intl.DateTimeFormat(fmt.locale, { timeZone: "UTC", dateStyle: "medium" }).format(new Date(jumpDay + "T12:00:00Z")) })}</Tag>}
+    </span>
+  );
   const listWithTabs = (
     <>
       {inboxTabs && <InboxTabs categories={tabs} active={tab} labels={all} onChange={(c) => setSearch((s) => { s.set("c", c); s.delete("t"); return s; })} />}
-      {filterBar}
+      <div className="bm-list-filters">{filterBar}{jumpBar}</div>
       {list}
     </>
   );
