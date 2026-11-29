@@ -444,3 +444,4 @@ kbd { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; bor
 .bm-sf-presets > div { display: flex; flex-direction: column; gap: 2px; }
 .bm-sf-group { display: block; border-block-end: 1px solid var(--bm-border); margin-block-end: 2px; }
 .bm-sf-query { overflow-wrap: anywhere; }
+.bm-recall-addr { overflow-wrap: anywhere; }

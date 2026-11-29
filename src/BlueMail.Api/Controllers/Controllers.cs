@@ -105,6 +105,11 @@ public sealed class MailController(ISender mediator) : ControllerBase
     public async Task<ApiResponse<BlueMail.Application.Features.Mail.UnsubscribeResult>> Unsubscribe(Guid id, [FromQuery] Guid? mailboxId, CancellationToken ct) =>
         ApiResponses.Ok(await mediator.Send(new BlueMail.Application.Features.Mail.UnsubscribeCommand(id, mailboxId), ct));
 
+    [HttpPost("messages/{id:guid}/recall")]
+    [SelfGuarded(Guarded)]
+    public async Task<ApiResponse<BlueMail.Application.Features.Mail.RecallResult>> Recall(Guid id, [FromQuery] Guid? mailboxId, CancellationToken ct) =>
+        ApiResponses.Ok(await mediator.Send(new BlueMail.Application.Features.Mail.RecallMessageCommand(mailboxId, id), ct));
+
     [HttpPost("messages/{id:guid}/trust-images")]
     [SelfGuarded(Guarded)]
     public async Task<ApiResponse<bool>> TrustImages(Guid id, [FromQuery] Guid? mailboxId, CancellationToken ct)

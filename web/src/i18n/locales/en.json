@@ -324,6 +324,20 @@
       "peoplePlaceholder": "Addresses or names, separated by commas",
       "wordsLabel": "Words",
       "wordsPlaceholder": "Words or phrases, separated by commas"
+    },
+    "recall": {
+      "menu": "Recall this message",
+      "title": "Recall this message?",
+      "ok": "Recall",
+      "body": "Copies that people in your organisation have not opened yet are deleted from their mailboxes. Mail that went outside the organisation, and copies already opened, cannot be called back.",
+      "report": "Message recall report",
+      "none": "This message has no recipients.",
+      "outcome": {
+        "RECALLED": "Recalled",
+        "READ": "Already opened",
+        "EXTERNAL": "Outside the organisation",
+        "GONE": "No copy left"
+      }
     }
   },
   "sessions": {

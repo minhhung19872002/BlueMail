@@ -47,6 +47,12 @@ Nút ổ khoá trong khung soạn: người nhận **bên ngoài** nhận một 
 ngày, có thể yêu cầu **mã 6 số** gửi tới email của họ. Trong thư đã gửi bạn thấy ai đã mở và có thể **thu hồi** hoặc
 cho xem lại. Lưu ý: không ngăn được người nhận chụp màn hình hay chép lại.
 
+### Thu hồi thư
+
+Gửi nhầm cho đồng nghiệp? Mở thư trong *Đã gửi*, bấm "…" trên thư → **Thu hồi thư này**. Bản nào người trong tổ chức
+chưa mở sẽ bị xoá khỏi hộp thư của họ; báo cáo cho biết từng người: đã thu hồi, đã mở (không thu hồi được), ngoài tổ chức
+(thư đã ra Internet thì không gọi lại được). Thư đang trong thời gian "Hoàn tác" thì dùng Hoàn tác thay vì thu hồi.
+
 ### Mức quan trọng và xác nhận đã đọc
 
 Nút **Tùy chọn thư** trong khung soạn (như Outlook): **Mức quan trọng cao / thấp** và **Yêu cầu xác nhận đã đọc**.

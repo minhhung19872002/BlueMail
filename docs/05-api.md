@@ -73,6 +73,7 @@ answer `404` (indistinguishable from "does not exist").
 | GET | `/api/v1/mail/snoozed` | self | Active snoozes with their time |
 | POST | `/api/v1/mail/messages/{id}/read-receipt?mailboxId=` | self (Write + SendAs) | `{ send, automatic? }` → `{ outcome: SENT \| DECLINED \| ALREADY }`: MDN (RFC 8098, multipart/report) with a null envelope sender; `$MDNSent` (RFC 3503) is set first so only one receipt goes out; refused for Spam and for messages that ask nothing |
 | POST | `/api/v1/mail/messages/{id}/unsubscribe` | self | `{ outcome: DONE \| OPEN_URL, url }`: RFC 8058 one-click POST (only with DKIM pass), else mailto:, else the page |
+| POST | `/api/v1/mail/messages/{id}/recall` | self | Outlook "Recall This Message" on a message this mailbox sent through BlueMail: unread copies in the same organisation are expunged (holds still apply); `{ recipients: [{ address, outcome: RECALLED \| READ \| EXTERNAL \| GONE }] }`; 400 `recall_not_sent_here` otherwise |
 | GET / PUT | `/api/v1/me/settings`, `PUT /api/v1/me/profile` | self | Account settings (normalised server-side) and profile (name, locale, time zone, clock, week start) |
 | GET / POST / PUT | `/api/v1/contacts[/{id}]`, `POST /api/v1/contacts/delete` | self | Contacts (`?q=&groupId=&other=`): emails/phones with labels, org, title, notes |
 | GET / PUT / DELETE | `/api/v1/contacts/{id}/photo` | self | JPEG/PNG ≤ 1 MB (checked by magic bytes), encrypted in S3 |

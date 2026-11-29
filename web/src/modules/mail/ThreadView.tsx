@@ -24,6 +24,7 @@ import { api, ApiError } from "../../api/client";
 import { authWarnings, avatarColor, domainOf, initials, isExternal, looksLike, senderDetails } from "./mailView";
 const PdfPreview = lazy(() => import("./PdfPreview").then((m) => ({ default: m.PdfPreview })));
 import { SpamReasons } from "./SpamReasons";
+import { useRecall } from "./Recall";
 import { ReadReceiptBanner } from "./ReadReceipt";
 import { rulesApi } from "../settings/rulesApi";
 import { composeApi } from "../compose/composeApi";
@@ -304,6 +305,7 @@ function MessageItem({ m, open, toggle, inSpam, fromHere, onlyOne, onChanged }: 
   const body = useQuery({ queryKey: mailKeys.body(msg.id, showImages), queryFn: () => getBody(msg.id, showImages), enabled: open });
   const qc = useQueryClient();
   const openCompose = useCompose((s) => s.open);
+  const recall = useRecall();
 
   const warnings = authWarnings(msg.authResults);
   const fromDomain = msg.from ? domainOf(msg.from.address) : "";
@@ -336,6 +338,8 @@ function MessageItem({ m, open, toggle, inSpam, fromHere, onlyOne, onChanged }: 
       { key: "deleteOne", label: t("mail.deleteThisMessage") },
       { key: "unreadFromHere", label: t("mail.markUnreadFromHere") },
       { key: "toTask", label: t("tasks.addFromMail") },
+      // Outlook "Recall This Message", on mail this user sent.
+      ...(sender && sender.toLowerCase() === me.email.toLowerCase() ? [{ key: "recall", label: t("mail.recall.menu") }] : []),
       { type: "divider" },
       { key: "print", label: t("mail.printMessage") },
       { key: "newWindow", label: t("mail.openNewWindow") },
@@ -359,6 +363,7 @@ function MessageItem({ m, open, toggle, inSpam, fromHere, onlyOne, onChanged }: 
           () => message.error(t("errors.actionFailed")));
       }
       if (key === "original") setOriginal(true);
+      if (key === "recall") recall(msg.id);
       if (key === "print") {
         // Outlook prints the one message: the others of the conversation are hidden while printing.
         const card = cardRef.current;

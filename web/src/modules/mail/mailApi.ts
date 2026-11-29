@@ -109,3 +109,12 @@ export const createLabel = (name: string, colorBg: string | null, parentId: stri
   api.post<string>("/api/v1/mail/labels", { name, colorBg, colorText: colorBg ? "#ffffff" : null, parentId });
 
 export const deleteLabel = (id: string) => api.delete<boolean>(`/api/v1/mail/labels/${id}`);
+
+export type RecallOutcome = "RECALLED" | "READ" | "EXTERNAL" | "GONE";
+
+export interface RecallResult {
+  recipients: { address: string; outcome: RecallOutcome }[];
+}
+
+/** Outlook "Recall This Message": unread copies in the organisation are removed. */
+export const recallMessage = (messageId: string) => api.post<RecallResult>(`/api/v1/mail/messages/${messageId}/recall`, {});

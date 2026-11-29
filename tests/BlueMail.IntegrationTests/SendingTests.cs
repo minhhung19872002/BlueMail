@@ -694,4 +694,63 @@ public class SendingTests(StackFixture stack)
         var eml = await anon.GetStringAsync(url.IsAbsoluteUri ? url.PathAndQuery : url.OriginalString);
         eml.Should().Contain("Subject: =?").And.Contain("Message-ID:");
     }
+
+    [Fact]
+    public async Task Recall_removes_unread_internal_copies_and_reports_each_recipient()
+    {
+        using var priya = await Client("priya@acme.test");
+        var subject = "Gửi nhầm " + Guid.NewGuid().ToString("N")[..8];
+        var draftId = await SaveDraft(priya, new
+        {
+            to = new[] { new { name = (string?)null, address = "tomas@acme.test" }, new { name = (string?)null, address = "partner1@partner.test" } },
+            cc = new[] { new { name = (string?)null, address = "amara@acme.test" } },
+            subject,
+            html = "<p>Bảng lương</p>",
+        });
+        var send = await Data(await priya.PostAsJsonAsync($"/api/v1/mail/drafts/{draftId}/send", new { undoSeconds = 5 }));
+        var outgoingId = send.GetProperty("outgoingId").GetGuid();
+        await MakeDue(outgoingId);
+        await Dispatcher.RunOnceAsync(default);
+        var rfcId = (await Db(db => db.Outgoing.IgnoreQueryFilters().AsNoTracking().SingleAsync(o => o.Id == outgoingId))).RfcMessageId.Trim('<', '>');
+        (await CountMessages("amara@acme.test", rfcId, SystemLabels.Inbox)).Should().Be(1);
+
+        // tomas opens it; amara does not.
+        using var tomas = await Client("tomas@acme.test");
+        var copy = await Db(db => (from m in db.Messages.IgnoreQueryFilters()
+                                   join b in db.Mailboxes.IgnoreQueryFilters() on m.MailboxId equals b.Id
+                                   join u in db.Users.IgnoreQueryFilters() on b.OwnerId equals u.Id
+                                   where u.PrimaryEmail == "tomas@acme.test" && m.RfcMessageId == rfcId
+                                   select m.Id).SingleAsync());
+        (await tomas.PostAsJsonAsync("/api/v1/mail/actions", new { action = "markRead", messageIds = new[] { copy } })).EnsureSuccessStatusCode();
+
+        // Only the sender's own copy can be recalled: tomas cannot recall the one he received, nor see priya's.
+        var sent = await Db(db => (from m in db.Messages.IgnoreQueryFilters()
+                                   join b in db.Mailboxes.IgnoreQueryFilters() on m.MailboxId equals b.Id
+                                   join u in db.Users.IgnoreQueryFilters() on b.OwnerId equals u.Id
+                                   where u.PrimaryEmail == "priya@acme.test" && m.RfcMessageId == rfcId
+                                   select m.Id).SingleAsync());
+        var notMine = await tomas.PostAsync($"/api/v1/mail/messages/{copy}/recall", null);
+        notMine.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await notMine.Content.ReadAsStringAsync()).Should().Contain("recall_not_sent_here");
+        (await tomas.PostAsync($"/api/v1/mail/messages/{sent}/recall", null)).StatusCode.Should().Be(HttpStatusCode.NotFound);
+
+        var result = await Data(await priya.PostAsync($"/api/v1/mail/messages/{sent}/recall", null));
+        var outcomes = result.GetProperty("recipients").EnumerateArray()
+            .ToDictionary(r => r.GetProperty("address").GetString()!, r => r.GetProperty("outcome").GetString());
+        outcomes.Should().BeEquivalentTo(new Dictionary<string, string?>
+        {
+            ["tomas@acme.test"] = "READ", ["amara@acme.test"] = "RECALLED", ["partner1@partner.test"] = "EXTERNAL",
+        });
+        (await Db(db => (from m in db.Messages.IgnoreQueryFilters()
+                         join b in db.Mailboxes.IgnoreQueryFilters() on m.MailboxId equals b.Id
+                         join u in db.Users.IgnoreQueryFilters() on b.OwnerId equals u.Id
+                         where u.PrimaryEmail == "amara@acme.test" && m.RfcMessageId == rfcId && m.DeletedAt == null
+                         select m.Id).AnyAsync())).Should().BeFalse("the unread copy is gone");
+        (await Db(db => db.Messages.IgnoreQueryFilters().AnyAsync(m => m.Id == copy && m.DeletedAt == null))).Should().BeTrue("a read copy stays");
+        (await Db(db => db.Messages.IgnoreQueryFilters().AnyAsync(m => m.Id == sent && m.DeletedAt == null))).Should().BeTrue("the sender keeps the Sent copy");
+
+        var again = await Data(await priya.PostAsync($"/api/v1/mail/messages/{sent}/recall", null));
+        again.GetProperty("recipients").EnumerateArray().Single(r => r.GetProperty("address").GetString() == "amara@acme.test")
+            .GetProperty("outcome").GetString().Should().Be("GONE");
+    }
 }

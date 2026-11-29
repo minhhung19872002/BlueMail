@@ -149,6 +149,7 @@
   "error.snooze_time_required": "Choose when the conversation should come back.",
   "error.snooze_time_invalid": "The snooze time must be in the future.",
   "error.no_unsubscribe": "This sender offers no way to unsubscribe.",
+  "error.recall_not_sent_here": "Only mail sent from BlueMail from this mailbox can be recalled.",
   "error.contact_empty": "Enter a name or an email address.",
   "error.contact_not_found": "Contact not found.",
   "error.too_many_contacts": "You have reached the maximum number of contacts.",

@@ -324,6 +324,20 @@
       "peoplePlaceholder": "Địa chỉ hoặc tên, cách nhau bằng dấu phẩy",
       "wordsLabel": "Từ",
       "wordsPlaceholder": "Từ hoặc cụm từ, cách nhau bằng dấu phẩy"
+    },
+    "recall": {
+      "menu": "Thu hồi thư này",
+      "title": "Thu hồi thư này?",
+      "ok": "Thu hồi",
+      "body": "Các bản người trong tổ chức chưa mở sẽ bị xoá khỏi hộp thư của họ. Thư đã ra ngoài tổ chức và các bản đã được mở thì không thu hồi được.",
+      "report": "Báo cáo thu hồi thư",
+      "none": "Thư này không có người nhận.",
+      "outcome": {
+        "RECALLED": "Đã thu hồi",
+        "READ": "Đã mở",
+        "EXTERNAL": "Ngoài tổ chức",
+        "GONE": "Không còn bản nào"
+      }
     }
   },
   "sessions": {
