@@ -72,6 +72,13 @@ public class BlockedSender : TenantEntity
     public string AddressOrDomain { get; set; } = "";
 }
 
+/// <summary>Outlook "Safe Senders": mail from this address or domain is never moved to Spam (unless blocked or certainly harmful).</summary>
+public class SafeSender : TenantEntity
+{
+    public Guid UserId { get; set; }
+    public string AddressOrDomain { get; set; } = "";
+}
+
 /// <summary>Out-of-office auto reply (RFC 3834).</summary>
 public class Vacation : ITenantOwned
 {

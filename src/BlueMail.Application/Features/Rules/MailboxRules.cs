@@ -76,7 +76,6 @@ public sealed class MailboxRules(BlueMailDbContext db, PgMailStore store, System
 
     public async Task<MailboxPlan> PlanAsync(Guid tenant, Guid mailboxId, IReadOnlyList<string> deliveredTo, IncomingMessage m, CancellationToken ct)
     {
-        var labels = new List<string>(m.IsSpam ? [SystemLabels.Spam] : [SystemLabels.Inbox, SystemLabels.CategoryPrimary]);
         var mailbox = await db.Mailboxes.IgnoreQueryFilters().AsNoTracking().FirstAsync(x => x.Id == mailboxId, ct);
         var userId = mailbox.OwnerKind == MailboxOwnerKind.User ? mailbox.OwnerId : (Guid?)null;
         var from = m.Facts.From?.Address.ToLowerInvariant();
@@ -86,6 +85,14 @@ public sealed class MailboxRules(BlueMailDbContext db, PgMailStore store, System
         {
             return new MailboxPlan(new MailboxDelivery(mailboxId, [SystemLabels.Spam], DeliveredTo: deliveredTo), [], false, [], true);
         }
+
+        // Outlook "Safe Senders" (and "also trust email from my Contacts"): not Spam unless the verdict is final.
+        if (m.IsSpam && !m.SpamIsFinal && userId is { } safeUser && from is not null && await IsSafeAsync(tenant, safeUser, from, Dmarc(m.AuthResults), ct))
+        {
+            m = m with { IsSpam = false };
+        }
+
+        var labels = new List<string>(m.IsSpam ? [SystemLabels.Spam] : [SystemLabels.Inbox, SystemLabels.CategoryPrimary]);
 
         // 2. Tab, automatic importance, muted conversations (explainable rules, PROMPT 6.5/6.6). Filters may override.
         var owner = await new Mail.SearchContexts(db).ForMailboxAsync(tenant, mailboxId, null, ct);
@@ -259,6 +266,48 @@ public sealed class MailboxRules(BlueMailDbContext db, PgMailStore store, System
         var candidates = new[] { from, domain, "@" + domain };
         return await db.BlockedSenders.IgnoreQueryFilters().AnyAsync(b => b.TenantId == tenant && b.UserId == userId && b.DeletedAt == null
                                                                          && candidates.Contains(b.AddressOrDomain), ct);
+    }
+
+    /// <summary>The dmarc= result in our Authentication-Results value ("pass", "fail", "none"…), or null without one.</summary>
+    public static string? Dmarc(string? authResults)
+    {
+        if (authResults is null)
+        {
+            return null;
+        }
+
+        var i = authResults.IndexOf("dmarc=", StringComparison.OrdinalIgnoreCase);
+        if (i < 0)
+        {
+            return null;
+        }
+
+        var rest = authResults[(i + 6)..];
+        var end = rest.IndexOfAny([' ', ';', '\t', '\r', '\n', '(']);
+        return (end < 0 ? rest : rest[..end]).ToLowerInvariant();
+    }
+
+    /// <summary>
+    /// A safe sender of the user (address, domain or "@domain"), honoured unless DMARC failed (a forged From cannot use it, as
+    /// Exchange Online does), or an address in the user's own contacts when DMARC passed.
+    /// </summary>
+    public async Task<bool> IsSafeAsync(Guid tenant, Guid userId, string from, string? dmarc, CancellationToken ct)
+    {
+        if (dmarc == "fail")
+        {
+            return false;
+        }
+
+        var domain = from.Contains('@', StringComparison.Ordinal) ? from[(from.LastIndexOf('@') + 1)..] : from;
+        var candidates = new[] { from, domain, "@" + domain };
+        if (await db.SafeSenders.IgnoreQueryFilters().AnyAsync(s => s.TenantId == tenant && s.UserId == userId && s.DeletedAt == null
+                                                                    && candidates.Contains(s.AddressOrDomain), ct))
+        {
+            return true;
+        }
+
+        return dmarc == "pass" && await db.Contacts.IgnoreQueryFilters().AnyAsync(c => c.TenantId == tenant && c.UserId == userId && c.DeletedAt == null
+                                                                                         && !c.IsAutoSaved && c.EmailKeys.Contains(from), ct);
     }
 
     // ---------- forwarding ----------

@@ -345,7 +345,10 @@
       "withSubject": "Tạo quy tắc cho thư có tiêu đề này…",
       "manage": "Quản lý quy tắc"
     },
-    "resend": "Gửi lại thư này"
+    "resend": "Gửi lại thư này",
+    "safeSender": "Không bao giờ chặn {address}",
+    "safeAdded": "{address} đã là người gửi an toàn.",
+    "safeDomain": "Không bao giờ chặn tên miền {domain}"
   },
   "sessions": {
     "title": "Bảo mật và thiết bị",
@@ -748,7 +751,15 @@
     "blockPlaceholder": "Địa chỉ hoặc tên miền, ví dụ ads@shop.vn hoặc shop.vn",
     "block": "Chặn",
     "unblock": "Bỏ chặn",
-    "noneBlocked": "Chưa chặn ai."
+    "noneBlocked": "Chưa chặn ai.",
+    "safe": {
+      "title": "Người gửi an toàn",
+      "hint": "Thư từ các địa chỉ hoặc tên miền này (và từ người trong danh bạ của bạn) không bao giờ bị chuyển vào Thư rác, trừ khi bạn đã chặn hoặc thư chắc chắn độc hại.",
+      "add": "Thêm vào người gửi an toàn",
+      "none": "Chưa có người gửi an toàn.",
+      "remove": "Bỏ {address} khỏi người gửi an toàn",
+      "removeShort": "Bỏ"
+    }
   },
   "vacation": {
     "title": "Trả lời tự động",
@@ -1890,7 +1901,8 @@
     "classic": "Thanh lệnh đầy đủ",
     "simplified": "Thanh lệnh gọn",
     "folderPane": "Ngăn thư mục",
-    "readingPane": "Ngăn đọc"
+    "readingPane": "Ngăn đọc",
+    "junkOptions": "Tùy chọn thư rác…"
   },
   "myDay": {
     "title": "Ngày của tôi",

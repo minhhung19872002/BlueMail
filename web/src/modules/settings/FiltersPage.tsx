@@ -13,12 +13,15 @@ import { hasAction, noActions, rulesApi, rulesKeys, type Filter, type FilterActi
 /** Filters and blocked senders (PROMPT 6.8). Filters run on the server for every delivery. */
 export function FiltersPage() {
   const { t } = useTranslation();
+  // ?tab=safe|blocked opens that list directly (the ribbon's "Junk email options").
+  const tab = new URLSearchParams(window.location.search).get("tab");
   return (
     <section aria-labelledby="filters-title">
       <Typography.Title level={4} id="filters-title">{t("filters.title")}</Typography.Title>
-      <Tabs items={[
+      <Tabs defaultActiveKey={tab === "safe" || tab === "blocked" ? tab : "filters"} items={[
         { key: "filters", label: t("filters.filters"), children: <Filters /> },
         { key: "blocked", label: t("filters.blocked"), children: <Blocked /> },
+        { key: "safe", label: t("filters.safe.title"), children: <SafeSenders /> },
       ]} />
     </section>
   );
@@ -275,3 +278,42 @@ function Blocked() {
     </>
   );
 }
+
+/** Outlook Junk options "Safe Senders": addresses or domains whose mail never goes to Spam (contacts are trusted too). */
+function SafeSenders() {
+  const { t } = useTranslation();
+  const { message } = App.useApp();
+  const qc = useQueryClient();
+  const safe = useQuery({ queryKey: rulesKeys.safe, queryFn: rulesApi.safeSenders });
+  const [value, setValue] = useState("");
+  const refresh = () => Promise.all([qc.invalidateQueries({ queryKey: rulesKeys.safe }), qc.invalidateQueries({ queryKey: rulesKeys.blocked })]);
+  const add = async () => {
+    try {
+      await rulesApi.addSafe(value.trim());
+      setValue("");
+      await refresh();
+    } catch (e) {
+      message.error(e instanceof ApiError ? e.title : t("errors.generic"));
+    }
+  };
+  return (
+    <>
+      <Typography.Paragraph type="secondary">{t("filters.safe.hint")}</Typography.Paragraph>
+      <Space.Compact className="bm-full">
+        <Input value={value} maxLength={320} placeholder={t("filters.blockPlaceholder")} aria-label={t("filters.safe.add")}
+          onChange={(e) => setValue(e.target.value)} onPressEnter={() => void add()} />
+        <Button type="primary" onClick={() => void add()} disabled={!value.trim()}>{t("filters.safe.add")}</Button>
+      </Space.Compact>
+      {safe.data && safe.data.length === 0 && <Empty description={t("filters.safe.none")} />}
+      <List className="bm-settings-list" dataSource={safe.data ?? []} renderItem={(b) => (
+        <List.Item actions={[
+          <Button key="r" type="link" aria-label={t("filters.safe.remove", { address: b.addressOrDomain })}
+            onClick={() => void rulesApi.removeSafe(b.id).then(refresh)}>{t("filters.safe.removeShort")}</Button>,
+        ]}>
+          {b.addressOrDomain}
+        </List.Item>
+      )} />
+    </>
+  );
+}
+

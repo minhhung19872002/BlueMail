@@ -123,8 +123,11 @@ export function Ribbon({ onToggleFolders, onToggleMyDay, myDay }: { onToggleFold
     items: [
       { key: "spam", label: t("mail.reportSpam") },
       { key: "phishing", label: t("mail.reportPhishing"), danger: true },
+      { type: "divider" },
+      // Outlook Junk > "Junk E-mail Options…": safe and blocked senders.
+      { key: "options", label: t("ribbon.junkOptions") },
     ],
-    onClick: ({ key }) => void run(key === "spam" ? "spam" : "reportPhishing", { leaves: true }),
+    onClick: ({ key }) => key === "options" ? navigate("/settings/filters?tab=safe") : void run(key === "spam" ? "spam" : "reportPhishing", { leaves: true }),
   };
 
   const pane = (settings?.readingPane ?? "RIGHT").toLowerCase() as ReadingPane;

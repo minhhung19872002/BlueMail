@@ -4805,6 +4805,63 @@ namespace BlueMail.Infrastructure.Persistence.Migrations
                     b.ToTable("quarantine", "admin");
                 });
 
+            modelBuilder.Entity("BlueMail.Domain.Mail.SafeSender", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("id")
+                        .HasDefaultValueSql("gen_random_uuid()");
+
+                    b.Property<string>("AddressOrDomain")
+                        .IsRequired()
+                        .HasMaxLength(320)
+                        .HasColumnType("character varying(320)")
+                        .HasColumnName("address_or_domain");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at")
+                        .HasDefaultValueSql("now()");
+
+                    b.Property<Guid?>("CreatedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("created_by");
+
+                    b.Property<DateTimeOffset?>("DeletedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("deleted_at");
+
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("tenant_id");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at")
+                        .HasDefaultValueSql("now()");
+
+                    b.Property<Guid?>("UpdatedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("updated_by");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("user_id");
+
+                    b.HasKey("Id")
+                        .HasName("pk_safe_senders");
+
+                    b.HasIndex("TenantId", "UserId", "AddressOrDomain")
+                        .IsUnique()
+                        .HasDatabaseName("ix_safe_senders_tenant_id_user_id_address_or_domain")
+                        .HasFilter("deleted_at IS NULL");
+
+                    b.ToTable("safe_senders", "mail");
+                });
+
             modelBuilder.Entity("BlueMail.Domain.Mail.SendingIp", b =>
                 {
                     b.Property<int>("Id")

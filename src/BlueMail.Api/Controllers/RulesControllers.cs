@@ -72,6 +72,22 @@ public sealed class RulesController(ISender mediator) : ControllerBase
         return ApiResponses.Ok(await mediator.Send(new ImportFiltersCommand(s), ct));
     }
 
+    [HttpGet("safe-senders")]
+    [SelfGuarded(Own)]
+    public async Task<ApiResponse<IReadOnlyList<BlockedSenderDto>>> SafeSenders(CancellationToken ct) => ApiResponses.Ok(await mediator.Send(new ListSafeQuery(), ct));
+
+    [HttpPost("safe-senders")]
+    [SelfGuarded(Own)]
+    public async Task<ApiResponse<Guid>> AddSafeSender([FromBody] AddSafeSenderCommand body, CancellationToken ct) => ApiResponses.Ok(await mediator.Send(body, ct));
+
+    [HttpDelete("safe-senders/{id:guid}")]
+    [SelfGuarded(Own)]
+    public async Task<ApiResponse<bool>> RemoveSafeSender(Guid id, CancellationToken ct)
+    {
+        await mediator.Send(new RemoveSafeSenderCommand(id), ct);
+        return ApiResponses.Ok(true);
+    }
+
     [HttpGet("blocked")]
     [SelfGuarded(Own)]
     public async Task<ApiResponse<IReadOnlyList<BlockedSenderDto>>> Blocked(CancellationToken ct) => ApiResponses.Ok(await mediator.Send(new ListBlockedQuery(), ct));

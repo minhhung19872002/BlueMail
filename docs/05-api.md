@@ -67,6 +67,7 @@ answer `404` (indistinguishable from "does not exist").
 | POST / GET | `/api/v1/mail/filters/{id}/apply`, `/api/v1/mail/filter-jobs/{id}` | self | Apply to existing mail in the background; progress `{ status, total, done }` |
 | GET / POST | `/api/v1/mail/filters/export`, `/api/v1/mail/filters/import` (multipart `file`) | self | Gmail mailFilters.xml; import reports entries it could not take |
 | GET / POST / DELETE | `/api/v1/mail/blocked[/{id}]` | self | Blocked addresses or domains (`@shop.vn` or `shop.vn`) |
+| GET / POST / DELETE | `/api/v1/mail/safe-senders[/{id}]` | self | Safe senders (Outlook Junk options): never moved to Spam unless blocked, DMARC failed or the verdict is final; adding one removes it from the blocked list and vice versa |
 | GET / PUT | `/api/v1/mail/vacation` | self | Auto reply `{ enabled, startAt, endAt, subject, html, onlyContacts, onlyOrganization }` |
 | GET / POST / DELETE | `/api/v1/mail/forwarding[/{id}]`, `POST …/{id}/verify { code }`, `PUT /api/v1/mail/forwarding/active { id?, keepCopy }` | self | Forwarding addresses: a 6-digit code is mailed to the address (24 h, 5 tries); one active automatic forward |
 | POST | `/api/v1/mail/actions` `action: snooze \| unsnooze` (`snoozeUntil`), `mute` | self | Snooze (one active per conversation, DB rule; new mail wakes it); mute also archives |

@@ -337,6 +337,8 @@ public sealed class BlockSenderHandler(BlueMailDbContext db, ICurrentUser me) : 
             return existing.Id;
         }
 
+        await db.SafeSenders.Where(b => b.UserId == me.UserId && b.AddressOrDomain == value)
+            .ExecuteUpdateAsync(b => b.SetProperty(x => x.DeletedAt, DateTimeOffset.UtcNow), ct);
         var row = new BlockedSender { TenantId = me.TenantId, UserId = me.UserId, AddressOrDomain = value };
         db.BlockedSenders.Add(row);
         await db.SaveChangesAsync(ct);
@@ -351,6 +353,64 @@ public sealed class UnblockSenderHandler(BlueMailDbContext db, ICurrentUser me) 
     public async Task<Unit> Handle(UnblockSenderCommand c, CancellationToken ct)
     {
         var n = await db.BlockedSenders.Where(b => b.Id == c.Id && b.UserId == me.UserId).ExecuteUpdateAsync(b => b.SetProperty(x => x.DeletedAt, DateTimeOffset.UtcNow), ct);
+        return n == 0 ? throw AppException.NotFound("not_found") : Unit.Value;
+    }
+}
+
+// ---------- safe senders (Outlook Junk options) ----------
+
+public sealed record ListSafeQuery : IRequest<IReadOnlyList<BlockedSenderDto>>;
+
+public sealed class ListSafeHandler(BlueMailDbContext db, ICurrentUser me) : IRequestHandler<ListSafeQuery, IReadOnlyList<BlockedSenderDto>>
+{
+    public async Task<IReadOnlyList<BlockedSenderDto>> Handle(ListSafeQuery q, CancellationToken ct) =>
+        await db.SafeSenders.AsNoTracking().Where(b => b.UserId == me.UserId).OrderBy(b => b.AddressOrDomain)
+            .Select(b => new BlockedSenderDto(b.Id, b.AddressOrDomain, b.CreatedAt)).ToListAsync(ct);
+}
+
+public sealed record AddSafeSenderCommand(string AddressOrDomain) : IRequest<Guid>;
+
+public sealed class AddSafeSenderValidator : AbstractValidator<AddSafeSenderCommand>
+{
+    public AddSafeSenderValidator() =>
+        RuleFor(x => x.AddressOrDomain).NotEmpty().MaximumLength(320).Must(BlockSenderHandler.IsValid).WithErrorCode(ValidationCodes.InvalidFormat);
+}
+
+public sealed class AddSafeSenderHandler(BlueMailDbContext db, ICurrentUser me) : IRequestHandler<AddSafeSenderCommand, Guid>
+{
+    public const int Max = 1000;
+
+    public async Task<Guid> Handle(AddSafeSenderCommand c, CancellationToken ct)
+    {
+        var value = BlockSenderHandler.Normalize(c.AddressOrDomain);
+        var existing = await db.SafeSenders.FirstOrDefaultAsync(b => b.UserId == me.UserId && b.AddressOrDomain == value, ct);
+        if (existing is not null)
+        {
+            return existing.Id;
+        }
+
+        if (await db.SafeSenders.CountAsync(b => b.UserId == me.UserId, ct) >= Max)
+        {
+            throw AppException.BadRequest(ValidationCodes.TooMany);
+        }
+
+        // Trusting someone takes them off the blocked list (one or the other, as Outlook keeps it).
+        await db.BlockedSenders.Where(b => b.UserId == me.UserId && b.AddressOrDomain == value)
+            .ExecuteUpdateAsync(b => b.SetProperty(x => x.DeletedAt, DateTimeOffset.UtcNow), ct);
+        var row = new SafeSender { TenantId = me.TenantId, UserId = me.UserId, AddressOrDomain = value };
+        db.SafeSenders.Add(row);
+        await db.SaveChangesAsync(ct);
+        return row.Id;
+    }
+}
+
+public sealed record RemoveSafeSenderCommand(Guid Id) : IRequest<Unit>;
+
+public sealed class RemoveSafeSenderHandler(BlueMailDbContext db, ICurrentUser me) : IRequestHandler<RemoveSafeSenderCommand, Unit>
+{
+    public async Task<Unit> Handle(RemoveSafeSenderCommand c, CancellationToken ct)
+    {
+        var n = await db.SafeSenders.Where(b => b.Id == c.Id && b.UserId == me.UserId).ExecuteUpdateAsync(b => b.SetProperty(x => x.DeletedAt, DateTimeOffset.UtcNow), ct);
         return n == 0 ? throw AppException.NotFound("not_found") : Unit.Value;
     }
 }

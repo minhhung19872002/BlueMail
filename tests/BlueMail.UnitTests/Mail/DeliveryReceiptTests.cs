@@ -73,3 +73,15 @@ public class CounterTests
         back.Attendees.Should().ContainSingle(a => a.Address == "priya@acme.test" && a.PartStat == "TENTATIVE");
     }
 }
+
+public class DmarcResultTests
+{
+    [Theory]
+    [InlineData("mx.bluemail.test; spf=pass smtp.mailfrom=a.test; dmarc=pass header.from=a.test", "pass")]
+    [InlineData("mx; dmarc=fail (p=reject) header.from=a.test", "fail")]
+    [InlineData("mx; DMARC=None", "none")]
+    [InlineData("mx; spf=pass", null)]
+    [InlineData(null, null)]
+    public void The_dmarc_result_is_read_from_authentication_results(string? header, string? expected) =>
+        BlueMail.Application.Features.Rules.MailboxRules.Dmarc(header).Should().Be(expected);
+}

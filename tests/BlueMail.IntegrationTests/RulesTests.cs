@@ -29,7 +29,8 @@ public partial class RulesTests(StackFixture stack)
     }
 
     /// <summary>Delivers like BlueMail.Mx does after scoring: mailbox rules, store, then forwards and vacation.</summary>
-    private async Task<Guid> Receive(string to, string raw, string? envelopeFrom = "sender@partner.test", bool spam = false)
+    private async Task<Guid> Receive(string to, string raw, string? envelopeFrom = "sender@partner.test", bool spam = false,
+        string auth = "spf=pass smtp.mailfrom=partner.test")
     {
         var (tenant, mailbox, _) = await MailboxOf(to);
         await using var scope = stack.ApiScope();
@@ -37,7 +38,7 @@ public partial class RulesTests(StackFixture stack)
         var s = new MemoryStream(bytes);
         var facts = MessageFacts.Extract(MimeMessage.Parse(s), s);
         var rules = scope.ServiceProvider.GetRequiredService<MailboxRules>();
-        var incoming = new IncomingMessage(facts, bytes, envelopeFrom, DateTimeOffset.UtcNow, spam, false, "mx.bluemail.test", "spf=pass smtp.mailfrom=partner.test",
+        var incoming = new IncomingMessage(facts, bytes, envelopeFrom, DateTimeOffset.UtcNow, spam, false, "mx.bluemail.test", auth,
             Dkim.ArcStatus.None);
         var plan = await rules.PlanAsync(tenant, mailbox, [to], incoming, default);
         s.Position = 0;
@@ -288,6 +289,33 @@ public partial class RulesTests(StackFixture stack)
         // never spam does rescue a message the scorer put in Spam.
         var scored = await Receive("tuan@bluemail.test", $"From: y@other-{tag}.test\nTo: tuan@bluemail.test\nSubject: spammy {tag}\nMessage-ID: <c{tag}@t>\n\nx\n", spam: true);
         (await Labels(scored)).Should().Contain(SystemLabels.Inbox).And.NotContain(SystemLabels.Spam);
+    }
+
+    [Fact]
+    public async Task Safe_senders_and_authenticated_contacts_stay_out_of_spam_but_forged_mail_does_not()
+    {
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        using var api = await Client("tuan@bluemail.test");
+        string Mail(string from, string id) => $"From: {from}\nTo: tuan@bluemail.test\nSubject: tin {tag}\nMessage-ID: <{id}{tag}@t>\n\nx\n";
+
+        // A safe domain: the scorer's Spam verdict is overruled, unless DMARC failed (forged From).
+        await Data(await api.PostAsJsonAsync("/api/v1/mail/safe-senders", new { addressOrDomain = $"@trusted-{tag}.test" }));
+        (await Labels(await Receive("tuan@bluemail.test", Mail($"a@trusted-{tag}.test", "s1"), spam: true))).Should().Contain(SystemLabels.Inbox).And.NotContain(SystemLabels.Spam);
+        (await Labels(await Receive("tuan@bluemail.test", Mail($"a@trusted-{tag}.test", "s2"), spam: true, auth: "spf=fail dmarc=fail header.from=x")))
+            .Should().Contain(SystemLabels.Spam);
+
+        // People in the contacts: trusted only when DMARC passed.
+        await Data(await api.PostAsJsonAsync("/api/v1/contacts", new { displayName = "Bạn " + tag, emails = new[] { new { value = $"ban@contact-{tag}.test" } }, phones = Array.Empty<object>() }));
+        (await Labels(await Receive("tuan@bluemail.test", Mail($"ban@contact-{tag}.test", "c1"), spam: true, auth: "spf=pass dmarc=pass header.from=contact.test")))
+            .Should().Contain(SystemLabels.Inbox);
+        (await Labels(await Receive("tuan@bluemail.test", Mail($"ban@contact-{tag}.test", "c2"), spam: true))).Should().Contain(SystemLabels.Spam);
+
+        // Blocking and trusting exclude each other.
+        await Data(await api.PostAsJsonAsync("/api/v1/mail/blocked", new { addressOrDomain = $"trusted-{tag}.test" }));
+        (await Data(await api.GetAsync("/api/v1/mail/safe-senders"))).EnumerateArray().Should().NotContain(x => x.GetProperty("addressOrDomain").GetString() == $"trusted-{tag}.test");
+        (await Labels(await Receive("tuan@bluemail.test", Mail($"a@trusted-{tag}.test", "s3")))).Should().Contain(SystemLabels.Spam);
+        await Data(await api.PostAsJsonAsync("/api/v1/mail/safe-senders", new { addressOrDomain = $"trusted-{tag}.test" }));
+        (await Data(await api.GetAsync("/api/v1/mail/blocked"))).EnumerateArray().Should().NotContain(x => x.GetProperty("addressOrDomain").GetString() == $"trusted-{tag}.test");
     }
 
     [Fact]

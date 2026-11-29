@@ -77,6 +77,7 @@ export interface ForwardingList {
 export const rulesKeys = {
   filters: ["filters"] as const,
   blocked: ["blocked"] as const,
+  safe: ["safe-senders"] as const,
   vacation: ["vacation"] as const,
   forwarding: ["forwarding"] as const,
 };
@@ -100,6 +101,10 @@ export const rulesApi = {
   blocked: () => api.get<BlockedSender[]>("/api/v1/mail/blocked"),
   block: (addressOrDomain: string) => api.post<string>("/api/v1/mail/blocked", { addressOrDomain }),
   unblock: (id: string) => api.delete<boolean>(`/api/v1/mail/blocked/${id}`),
+  /** Outlook "Safe Senders": never moved to Spam. */
+  safeSenders: () => api.get<BlockedSender[]>("/api/v1/mail/safe-senders"),
+  addSafe: (addressOrDomain: string) => api.post<string>("/api/v1/mail/safe-senders", { addressOrDomain }),
+  removeSafe: (id: string) => api.delete<boolean>(`/api/v1/mail/safe-senders/${id}`),
 
   vacation: () => api.get<Vacation>("/api/v1/mail/vacation"),
   saveVacation: (v: Vacation) => api.put<boolean>("/api/v1/mail/vacation", v),

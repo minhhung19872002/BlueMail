@@ -369,3 +369,30 @@ test("conversation order: newest message on top, as Outlook", async ({ page }) =
   await page.locator(".bm-conv-main").first().click();
   await expect(page.locator(".bm-msg, .bm-msg-collapsed").first()).toContainText("Phạm Thu Hoa");
 });
+
+test("safe senders: add from a message and manage the list", async ({ page }) => {
+  test.skip(isPhone(page), "same pages on phones");
+  await signIn(page, "hoa@bluemail.test");
+  await page.locator(".bm-conv-main").first().click();
+  const sender = await page.locator(".bm-msg").last().locator(".bm-msg-from .bm-muted").innerText().catch(() => "");
+  await page.locator(".bm-msg").last().getByRole("button", { name: "Thêm" }).click();
+  const item = page.getByRole("menuitem", { name: /^Không bao giờ chặn (?!tên miền)/ });
+  test.skip((await item.count()) === 0, "the first conversation is hoa's own mail");
+  await expect(page.getByRole("menuitem", { name: /^Không bao giờ chặn tên miền @/ })).toBeVisible();
+  await page.screenshot({ path: `out/safe-menu-${page.viewportSize()?.width}.png` });
+  const added = page.waitForResponse((r) => r.url().endsWith("/api/v1/mail/safe-senders") && r.request().method() === "POST");
+  await item.click();
+  expect((await added).ok()).toBeTruthy();
+  await expect(page.getByText(/đã là người gửi an toàn/)).toBeVisible();
+
+  // Ribbon "Báo cáo" > "Tùy chọn thư rác…" opens the safe senders list (Outlook Junk E-mail Options).
+  await page.getByRole("button", { name: "Báo cáo" }).click();
+  await page.getByRole("menuitem", { name: "Tùy chọn thư rác…" }).click();
+  await expect(page.getByRole("tab", { name: "Người gửi an toàn", selected: true })).toBeVisible();
+  const address = sender.replace(/[<>]/g, "").trim();
+  const row = page.locator(".ant-list-item", { hasText: address });
+  await expect(row).toBeVisible();
+  await page.screenshot({ path: `out/safe-senders-${page.viewportSize()?.width}.png` });
+  await row.getByRole("button", { name: `Bỏ ${address} khỏi người gửi an toàn` }).click();
+  await expect(row).toHaveCount(0);
+});

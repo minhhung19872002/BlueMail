@@ -345,7 +345,10 @@
       "withSubject": "Create a rule for this subject…",
       "manage": "Manage rules"
     },
-    "resend": "Resend this message"
+    "resend": "Resend this message",
+    "safeSender": "Never block {address}",
+    "safeAdded": "{address} is now a safe sender.",
+    "safeDomain": "Never block the domain {domain}"
   },
   "sessions": {
     "title": "Security and devices",
@@ -748,7 +751,15 @@
     "blockPlaceholder": "Address or domain, e.g. ads@shop.vn or shop.vn",
     "block": "Block",
     "unblock": "Unblock",
-    "noneBlocked": "Nobody is blocked."
+    "noneBlocked": "Nobody is blocked.",
+    "safe": {
+      "title": "Safe senders",
+      "hint": "Mail from these addresses or domains (and from people in your contacts) is never moved to Spam, unless you blocked them or it is certainly harmful.",
+      "add": "Add to safe senders",
+      "none": "No safe senders.",
+      "remove": "Remove {address} from safe senders",
+      "removeShort": "Remove"
+    }
   },
   "vacation": {
     "title": "Auto-reply",
@@ -1890,7 +1901,8 @@
     "classic": "Classic ribbon",
     "simplified": "Simplified ribbon",
     "folderPane": "Folder pane",
-    "readingPane": "Reading pane"
+    "readingPane": "Reading pane",
+    "junkOptions": "Junk email options…"
   },
   "myDay": {
     "title": "My Day",

@@ -87,6 +87,7 @@ public class BlueMailDbContext(DbContextOptions<BlueMailDbContext> options, ITen
     public DbSet<BlueMail.Domain.Calendar.CalendarShare> CalendarShares => Set<BlueMail.Domain.Calendar.CalendarShare>();
     public DbSet<BlueMail.Domain.Calendar.CalendarFeed> CalendarFeeds => Set<BlueMail.Domain.Calendar.CalendarFeed>();
     public DbSet<BlockedSender> BlockedSenders => Set<BlockedSender>();
+    public DbSet<SafeSender> SafeSenders => Set<SafeSender>();
     public DbSet<Vacation> Vacations => Set<Vacation>();
     public DbSet<VacationReply> VacationReplies => Set<VacationReply>();
     public DbSet<ForwardingAddress> ForwardingAddresses => Set<ForwardingAddress>();

@@ -381,7 +381,12 @@ function MessageItem({ m, open, toggle, inSpam, fromHere, onlyOne, onChanged }: 
       ] },
       { key: "original", label: t("mail.showOriginal") },
       { key: "eml", label: <a href={m.rawUrl} download>{t("mail.downloadEml")}</a> },
-      ...(sender && sender.toLowerCase() !== me.email.toLowerCase() ? [{ key: "block", danger: true, label: t("mail.blockSender", { address: sender }) }] : []),
+      ...(sender && sender.toLowerCase() !== me.email.toLowerCase() ? [
+        // Outlook Junk > "Never Block Sender".
+        { key: "safe", label: t("mail.safeSender", { address: sender }) },
+        { key: "safeDomain", label: t("mail.safeDomain", { domain: "@" + sender.slice(sender.lastIndexOf("@") + 1) }) },
+        { key: "block", danger: true, label: t("mail.blockSender", { address: sender }) },
+      ] : []),
     ],
     onClick: ({ key }) => {
       if (key === "reply" || key === "replyAll" || key === "forward" || key === "forwardAttachment") startCompose(key);
@@ -419,6 +424,13 @@ function MessageItem({ m, open, toggle, inSpam, fromHere, onlyOne, onChanged }: 
         const url = new URL(window.location.href);
         url.searchParams.set("t", msg.threadId);
         window.open(url.toString(), "_blank", "popup,width=1000,height=800");
+      }
+      if (key === "safeDomain" && sender) {
+        const domain = sender.slice(sender.lastIndexOf("@") + 1);
+        void rulesApi.addSafe(domain).then(() => message.success(t("mail.safeAdded", { address: "@" + domain })), (e) => message.error(e instanceof ApiError ? e.title : t("errors.actionFailed")));
+      }
+      if (key === "safe" && sender) {
+        void rulesApi.addSafe(sender).then(() => message.success(t("mail.safeAdded", { address: sender })), (e) => message.error(e instanceof ApiError ? e.title : t("errors.actionFailed")));
       }
       if (key === "block" && sender) {
         modal.confirm({

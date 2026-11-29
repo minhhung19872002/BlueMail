@@ -853,6 +853,16 @@ internal sealed class BlockedSenderConfig : IEntityTypeConfiguration<BlockedSend
     }
 }
 
+internal sealed class SafeSenderConfig : IEntityTypeConfiguration<SafeSender>
+{
+    public void Configure(EntityTypeBuilder<SafeSender> b)
+    {
+        b.ToTable("safe_senders", "mail");
+        b.Property(x => x.AddressOrDomain).HasMaxLength(320);
+        b.HasIndex(x => new { x.TenantId, x.UserId, x.AddressOrDomain }).IsUnique().HasFilter("deleted_at IS NULL");
+    }
+}
+
 internal sealed class VacationConfig : IEntityTypeConfiguration<Vacation>
 {
     public void Configure(EntityTypeBuilder<Vacation> b)
