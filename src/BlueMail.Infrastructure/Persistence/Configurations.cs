@@ -789,7 +789,10 @@ internal sealed class TaskItemConfig : IEntityTypeConfiguration<BlueMail.Domain.
         b.Property(x => x.Title).HasMaxLength(500);
         b.Property(x => x.Notes).HasMaxLength(8000);
         b.Property(x => x.Category).HasMaxLength(16);
+        b.Property(x => x.Recurrence).HasMaxLength(16);
         b.HasIndex(x => new { x.UserId, x.CompletedAt, x.DueDate });
+        // One next occurrence per completed repeating task, even when it is completed twice at once.
+        b.HasIndex(x => x.PreviousTaskId).IsUnique().HasFilter("previous_task_id IS NOT NULL");
     }
 }
 

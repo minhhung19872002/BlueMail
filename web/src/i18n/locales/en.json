@@ -1884,7 +1884,8 @@
       "due": "Due date",
       "notes": "Notes",
       "category": "Category",
-      "remind": "Remind me"
+      "remind": "Remind me",
+      "repeat": "Repeat"
     },
     "addFromMail": "Add to To Do",
     "addedFromMail": "Added to To Do.",
@@ -1896,7 +1897,16 @@
     "assignedBy": "From {name}",
     "assignedNote": "Assigned to {name}: this task completes when they complete it.",
     "remindBody": "Task reminder",
-    "remindOpen": "Open To Do"
+    "remindOpen": "Open To Do",
+    "repeat": {
+      "none": "Does not repeat",
+      "DAILY": "Daily",
+      "WEEKDAYS": "Weekdays",
+      "WEEKLY": "Weekly",
+      "MONTHLY": "Monthly",
+      "YEARLY": "Yearly"
+    },
+    "repeatNeedsDue": "Choose a due date for a repeating task."
   },
   "quickSteps": {
     "title": "Quick Steps",

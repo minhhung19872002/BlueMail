@@ -53,3 +53,19 @@ public class QuoteHeaderTests
         en.Should().Contain("<b>From:</b>").And.Contain("<b>Sent:</b> Sunday, November 29, 2026 2:32 PM").And.Contain("<b>Subject:</b>");
     }
 }
+
+public class TaskRecurrenceTests
+{
+    [Theory]
+    [InlineData("2026-12-04", "DAILY", "2026-12-05")]
+    [InlineData("2026-12-04", "WEEKDAYS", "2026-12-07")]
+    [InlineData("2026-12-05", "WEEKDAYS", "2026-12-07")]
+    [InlineData("2026-12-06", "WEEKDAYS", "2026-12-07")]
+    [InlineData("2026-12-07", "WEEKDAYS", "2026-12-08")]
+    [InlineData("2026-12-04", "WEEKLY", "2026-12-11")]
+    [InlineData("2026-01-31", "MONTHLY", "2026-02-28")]
+    [InlineData("2028-02-29", "YEARLY", "2029-02-28")]
+    public void Next_due_date_follows_the_rule(string due, string rule, string expected) =>
+        BlueMail.Application.Features.Calendar.TaskRecurrence.Next(DateOnly.Parse(due, System.Globalization.CultureInfo.InvariantCulture), rule)
+            .Should().Be(DateOnly.Parse(expected, System.Globalization.CultureInfo.InvariantCulture));
+}

@@ -22,7 +22,12 @@ export interface TaskItem {
   assignedBy: string | null;
   /** ISO time to be reminded at (Outlook task reminder). */
   reminderAt: string | null;
+  /** Outlook / To Do "Repeat"; null = once. */
+  recurrence: TaskRecurrence | null;
 }
+
+export const taskRecurrences = ["DAILY", "WEEKDAYS", "WEEKLY", "MONTHLY", "YEARLY"] as const;
+export type TaskRecurrence = (typeof taskRecurrences)[number];
 
 export interface TaskInput {
   title: string | null;
@@ -33,6 +38,7 @@ export interface TaskInput {
   messageId?: string | null;
   category?: string | null;
   reminderAt?: string | null;
+  recurrence?: TaskRecurrence | null;
 }
 
 export const taskKeys = { all: ["tasks"] as const, view: (v: TaskView) => ["tasks", v] as const };
@@ -48,7 +54,7 @@ export const tasksApi = {
 };
 
 export const inputOf = (t: TaskItem, change: Partial<TaskInput> = {}): TaskInput => ({
-  title: t.title, notes: t.notes, dueDate: t.dueDate, important: t.important, completed: t.completedAt !== null, category: t.category, reminderAt: t.reminderAt, ...change,
+  title: t.title, notes: t.notes, dueDate: t.dueDate, important: t.important, completed: t.completedAt !== null, category: t.category, reminderAt: t.reminderAt, recurrence: t.recurrence, ...change,
 });
 
 /** "overdue", "today", "soon" (within 7 days) or "later", by calendar date in the user's zone. */

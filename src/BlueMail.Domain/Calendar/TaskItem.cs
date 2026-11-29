@@ -36,4 +36,10 @@ public class TaskItem : TenantEntity
     public Guid? AssignedById { get; set; }
 
     public Guid? OriginTaskId { get; set; }
+
+    /// <summary>Outlook / To Do "Repeat": DAILY, WEEKDAYS, WEEKLY, MONTHLY or YEARLY (needs a due date); null = once.</summary>
+    public string? Recurrence { get; set; }
+
+    /// <summary>On the next occurrence: the completed task it follows (unique, so completing twice makes one next task).</summary>
+    public Guid? PreviousTaskId { get; set; }
 }

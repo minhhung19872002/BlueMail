@@ -91,4 +91,37 @@ public class TaskTests(StackFixture stack)
         await Data(await joao.DeleteAsync($"/api/v1/tasks/{due.GetProperty("id").GetGuid()}"));
         (await Titles(joao, "completed")).Should().NotContain("Send report " + tag);
     }
+
+    [Fact]
+    public async Task Completing_a_repeating_task_makes_one_next_occurrence_even_when_completed_twice_at_once()
+    {
+        using var joao = await Client("joao@acme.test");
+        var title = "Báo cáo tuần " + Guid.NewGuid().ToString("N")[..6];
+        (await joao.PostAsJsonAsync("/api/v1/tasks", new { title, recurrence = "WEEKLY" })).StatusCode.Should().Be(HttpStatusCode.BadRequest, "repeat needs a due date");
+        (await joao.PostAsJsonAsync("/api/v1/tasks", new { title, dueDate = "2026-12-04", recurrence = "HOURLY" })).StatusCode.Should().Be(HttpStatusCode.BadRequest);
+
+        var task = await Data(await joao.PostAsJsonAsync("/api/v1/tasks", new
+        {
+            title, dueDate = "2026-12-04", recurrence = "WEEKDAYS", important = true, reminderAt = "2026-12-04T02:00:00Z",
+        }));
+        var id = task.GetProperty("id").GetGuid();
+        task.GetProperty("recurrence").GetString().Should().Be("WEEKDAYS");
+
+        // Two windows complete it at the same moment.
+        var body = new { title, dueDate = "2026-12-04", recurrence = "WEEKDAYS", important = true, completed = true, reminderAt = "2026-12-04T02:00:00Z" };
+        var results = await Task.WhenAll(Enumerable.Range(0, 4).Select(_ => joao.PutAsJsonAsync($"/api/v1/tasks/{id}", body)));
+        results.Should().OnlyContain(r => r.IsSuccessStatusCode);
+
+        var open = (await Data(await joao.GetAsync("/api/v1/tasks?view=my"))).EnumerateArray().Where(t => t.GetProperty("title").GetString() == title).ToList();
+        open.Should().ContainSingle("one next occurrence");
+        open[0].GetProperty("dueDate").GetString().Should().Be("2026-12-07", "Friday's next weekday is Monday");
+        open[0].GetProperty("reminderAt").GetDateTimeOffset().Should().Be(DateTimeOffset.Parse("2026-12-07T02:00:00Z", System.Globalization.CultureInfo.InvariantCulture));
+        open[0].GetProperty("important").GetBoolean().Should().BeTrue();
+        open[0].GetProperty("recurrence").GetString().Should().Be("WEEKDAYS");
+
+        // Reopening and completing the first one again does not make another.
+        await Data(await joao.PutAsJsonAsync($"/api/v1/tasks/{id}", body with { completed = false }));
+        await Data(await joao.PutAsJsonAsync($"/api/v1/tasks/{id}", body));
+        (await Data(await joao.GetAsync("/api/v1/tasks?view=my"))).EnumerateArray().Count(t => t.GetProperty("title").GetString() == title).Should().Be(1);
+    }
 }

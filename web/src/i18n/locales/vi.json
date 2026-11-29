@@ -1884,7 +1884,8 @@
       "due": "Hạn",
       "notes": "Ghi chú",
       "category": "Nhóm màu",
-      "remind": "Nhắc tôi lúc"
+      "remind": "Nhắc tôi lúc",
+      "repeat": "Lặp lại"
     },
     "addFromMail": "Thêm vào Việc cần làm",
     "addedFromMail": "Đã thêm vào Việc cần làm.",
@@ -1896,7 +1897,16 @@
     "assignedBy": "Từ {name}",
     "assignedNote": "Đã giao cho {name}: việc này tự đánh dấu xong khi họ làm xong.",
     "remindBody": "Nhắc việc cần làm",
-    "remindOpen": "Mở Việc cần làm"
+    "remindOpen": "Mở Việc cần làm",
+    "repeat": {
+      "none": "Không lặp lại",
+      "DAILY": "Hằng ngày",
+      "WEEKDAYS": "Ngày làm việc",
+      "WEEKLY": "Hằng tuần",
+      "MONTHLY": "Hằng tháng",
+      "YEARLY": "Hằng năm"
+    },
+    "repeatNeedsDue": "Hãy chọn ngày hạn cho việc lặp lại."
   },
   "quickSteps": {
     "title": "Quick Steps",

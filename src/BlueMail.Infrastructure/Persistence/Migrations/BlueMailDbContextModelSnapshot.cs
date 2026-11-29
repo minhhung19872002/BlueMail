@@ -534,6 +534,15 @@ namespace BlueMail.Infrastructure.Persistence.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("origin_task_id");
 
+                    b.Property<Guid?>("PreviousTaskId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("previous_task_id");
+
+                    b.Property<string>("Recurrence")
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)")
+                        .HasColumnName("recurrence");
+
                     b.Property<DateTimeOffset?>("ReminderAt")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("reminder_at");
@@ -568,6 +577,11 @@ namespace BlueMail.Infrastructure.Persistence.Migrations
 
                     b.HasKey("Id")
                         .HasName("pk_tasks");
+
+                    b.HasIndex("PreviousTaskId")
+                        .IsUnique()
+                        .HasDatabaseName("ix_tasks_previous_task_id")
+                        .HasFilter("previous_task_id IS NOT NULL");
 
                     b.HasIndex("UserId", "CompletedAt", "DueDate")
                         .HasDatabaseName("ix_tasks_user_id_completed_at_due_date");

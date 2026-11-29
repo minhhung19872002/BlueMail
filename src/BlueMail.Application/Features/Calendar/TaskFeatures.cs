@@ -10,7 +10,24 @@ using Microsoft.EntityFrameworkCore;
 namespace BlueMail.Application.Features.Calendar;
 
 public sealed record TaskDto(Guid Id, string Title, string? Notes, DateOnly? DueDate, bool Important, DateTimeOffset? CompletedAt, Guid? MessageId,
-    Guid? ThreadId, DateTimeOffset CreatedAt, string? Category = null, string? AssignedTo = null, string? AssignedBy = null, DateTimeOffset? ReminderAt = null);
+    Guid? ThreadId, DateTimeOffset CreatedAt, string? Category = null, string? AssignedTo = null, string? AssignedBy = null, DateTimeOffset? ReminderAt = null, string? Recurrence = null);
+
+/// <summary>Outlook / To Do "Repeat": when a repeating task is completed, the next one appears with the next due date.</summary>
+public static class TaskRecurrence
+{
+    public static readonly string[] All = ["DAILY", "WEEKDAYS", "WEEKLY", "MONTHLY", "YEARLY"];
+
+    /// <summary>The next due date after <paramref name="due"/> (from the due date, not the completion day, as To Do).</summary>
+    public static DateOnly Next(DateOnly due, string rule) => rule switch
+    {
+        "DAILY" => due.AddDays(1),
+        "WEEKDAYS" => due.DayOfWeek switch { DayOfWeek.Friday => due.AddDays(3), DayOfWeek.Saturday => due.AddDays(2), _ => due.AddDays(1) },
+        "WEEKLY" => due.AddDays(7),
+        "MONTHLY" => due.AddMonths(1),
+        "YEARLY" => due.AddYears(1),
+        _ => throw new ArgumentOutOfRangeException(nameof(rule)),
+    };
+}
 
 public static class TaskViews
 {
@@ -20,7 +37,7 @@ public static class TaskViews
 
     public static TaskDto Dto(TaskItem t, IReadOnlyDictionary<Guid, string>? names = null) =>
         new(t.Id, t.Title, t.Notes, t.DueDate, t.Important, t.CompletedAt, t.MessageId, t.ThreadId, t.CreatedAt, t.Category,
-            t.AssignedToId is { } to ? names?.GetValueOrDefault(to) : null, t.AssignedById is { } by ? names?.GetValueOrDefault(by) : null, t.ReminderAt);
+            t.AssignedToId is { } to ? names?.GetValueOrDefault(to) : null, t.AssignedById is { } by ? names?.GetValueOrDefault(by) : null, t.ReminderAt, t.Recurrence);
 
     /// <summary>Display names (or addresses) of the people tasks were assigned to or by, in the user's organisation.</summary>
     public static async Task<IReadOnlyDictionary<Guid, string>> NamesAsync(BlueMailDbContext db, IEnumerable<TaskItem> tasks, CancellationToken ct)
@@ -64,7 +81,7 @@ public sealed class ListTasksHandler(BlueMailDbContext db, ICurrentUser me) : IR
 }
 
 public sealed record SaveTaskCommand(Guid? Id, string? Title, string? Notes, DateOnly? DueDate, bool Important, bool Completed, Guid? MessageId,
-    string? Category = null, DateTimeOffset? ReminderAt = null) : IRequest<TaskDto>;
+    string? Category = null, DateTimeOffset? ReminderAt = null, string? Recurrence = null) : IRequest<TaskDto>;
 
 public sealed class SaveTaskValidator : AbstractValidator<SaveTaskCommand>
 {
@@ -76,6 +93,8 @@ public sealed class SaveTaskValidator : AbstractValidator<SaveTaskCommand>
         RuleFor(x => x.DueDate).Must(d => d is null || (d.Value.Year >= 2000 && d.Value.Year <= 2200)).WithErrorCode("invalid_date");
         RuleFor(x => x.Category).Must(c => c is null || CalendarLimits.Colors.Contains(c)).WithErrorCode("invalid_color");
         RuleFor(x => x.ReminderAt).Must(r => r is null || (r.Value.Year >= 2000 && r.Value.Year <= 2200)).WithErrorCode("invalid_date");
+        RuleFor(x => x.Recurrence).Must(r => r is null || TaskRecurrence.All.Contains(r)).WithErrorCode("invalid_option");
+        RuleFor(x => x.DueDate).NotNull().When(x => x.Recurrence is not null).WithErrorCode("task_repeat_needs_due");
     }
 }
 
@@ -121,7 +140,22 @@ public sealed class SaveTaskHandler(BlueMailDbContext db, ICurrentUser me, Mailb
         t.Important = c.Important;
         t.Category = c.Category;
         t.ReminderAt = c.ReminderAt?.ToUniversalTime();
+        t.Recurrence = c.Recurrence;
+        var completing = c.Completed && t.CompletedAt is null;
         t.CompletedAt = c.Completed ? t.CompletedAt ?? DateTimeOffset.UtcNow : null;
+        TaskItem? next = null;
+        if (completing && t.Recurrence is { } rule && t.DueDate is { } due)
+        {
+            // The next occurrence carries everything over, shifted to the next due date (reminder too).
+            var nextDue = TaskRecurrence.Next(due, rule);
+            next = new TaskItem
+            {
+                Id = Guid.NewGuid(), TenantId = t.TenantId, UserId = t.UserId, Title = t.Title, Notes = t.Notes, DueDate = nextDue, Important = t.Important,
+                Category = t.Category, MessageId = t.MessageId, ThreadId = t.ThreadId, Recurrence = rule, PreviousTaskId = t.Id,
+                ReminderAt = t.ReminderAt?.AddDays(nextDue.DayNumber - due.DayNumber),
+            };
+            db.Tasks.Add(next);
+        }
         if (t.OriginTaskId is { } origin)
         {
             // An assigned task reports its progress to the assigner's copy (Outlook "status report").
@@ -132,7 +166,18 @@ public sealed class SaveTaskHandler(BlueMailDbContext db, ICurrentUser me, Mailb
             }
         }
 
-        await db.SaveChangesAsync(ct);
+        try
+        {
+            await db.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateException e) when (next is not null && e.InnerException is Npgsql.PostgresException { SqlState: Npgsql.PostgresErrorCodes.UniqueViolation })
+        {
+            // The next occurrence exists already (completed at the same time elsewhere, or reopened and completed again):
+            // keep this change without making another one.
+            db.Entry(next).State = EntityState.Detached;
+            await db.SaveChangesAsync(ct);
+        }
+
         return TaskViews.Dto(t, await TaskViews.NamesAsync(db, [t], ct));
     }
 }
