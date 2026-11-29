@@ -343,5 +343,29 @@ public class CalendarTests(StackFixture stack)
             .Should().NotContain(e => e.GetProperty("kind").GetString() == "BIRTHDAY");
         await Data(await sofia.PutAsJsonAsync("/api/v1/calendar/shares", new { email = "tomas@acme.test", permission = "NONE" }));
     }
+
+    [Fact]
+    public async Task Public_holidays_of_the_chosen_country_show_on_the_owners_calendar()
+    {
+        using var sofia = await Client("sofia@acme.test");
+        var tet = new DateTimeOffset(2026, 2, 17, 0, 0, 0, TimeSpan.Zero);
+        static bool Holiday(JsonElement e) => e.GetProperty("kind").GetString() == "HOLIDAY";
+        (await Data(await sofia.GetAsync(Range(tet.AddDays(-3), tet.AddDays(4))))).EnumerateArray().Count(Holiday).Should().Be(0, "none chosen");
+        try
+        {
+            (await sofia.PutAsJsonAsync("/api/v1/me/settings", new { holidayCountry = "VN" })).EnsureSuccessStatusCode();
+            var holidays = (await Data(await sofia.GetAsync(Range(tet.AddDays(-3), tet.AddDays(4))))).EnumerateArray().Where(Holiday).ToList();
+            holidays.Select(h => h.GetProperty("start").GetDateTimeOffset()).Should().Equal(tet.AddDays(-1), tet, tet.AddDays(1), tet.AddDays(2));
+            holidays.Should().OnlyContain(h => h.GetProperty("allDay").GetBoolean() && !h.GetProperty("summary").GetString()!.StartsWith("calendar.", StringComparison.Ordinal));
+            holidays.Select(h => h.GetProperty("id").GetGuid()).Should().OnlyHaveUniqueItems();
+
+            (await sofia.PutAsJsonAsync("/api/v1/me/settings", new { holidayCountry = "XX" })).EnsureSuccessStatusCode();
+            (await Data(await sofia.GetAsync(Range(tet.AddDays(-3), tet.AddDays(4))))).EnumerateArray().Count(Holiday).Should().Be(0, "unknown country ignored");
+        }
+        finally
+        {
+            (await sofia.PutAsJsonAsync("/api/v1/me/settings", new { holidayCountry = (string?)null })).EnsureSuccessStatusCode();
+        }
+    }
 }
 

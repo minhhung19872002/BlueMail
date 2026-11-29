@@ -86,6 +86,8 @@ Ký hiệu: ✅ có · ⚠️ có một phần · ❌ chưa có · — không á
 | Propose New Time, Accept Proposal | ✅ | Thẻ lời mời → Đề xuất giờ mới (Có thể / Từ chối kèm giờ mới, iTIP COUNTER RFC 5546 3.2.7); người tổ chức thấy đề xuất và bấm Chấp nhận đề xuất → cuộc họp chuyển giờ, khách nhận bản cập nhật; chưa áp dụng cho chuỗi lặp |
 | Calendar options: Work time (giờ, ngày làm việc), Time zones (múi giờ thứ hai) | ✅ | Cài đặt → Chung → Lịch: mặc định 08:00–17:00, Thứ 2–6 như Outlook; ngoài giờ tô nền, cuộn tới giờ bắt đầu, "Tuần làm việc" theo ngày đã chọn; múi giờ thứ hai là một cột giờ nữa (lệch nửa giờ hiện phút) |
 | Teams / Skype meeting | — | Không có dịch vụ họp trực tuyến |
+| Add Holidays (ngày lễ trên lịch) | ✅ | Cài đặt › Lịch › "Ngày lễ trên lịch": Việt Nam (Tết Dương lịch, Giao thừa và mùng 1–3 Tết, Giỗ Tổ Hùng Vương theo âm lịch tính cho múi giờ UTC+7, 30/4, 1/5, 2/9) hoặc Hoa Kỳ; mục chỉ đọc, chỉ trên lịch của chính mình |
+| My Templates (mẫu thư) | ✅ | Lưu/chèn mẫu khi soạn thư (tên, tiêu đề, nội dung) |
 
 ## Danh bạ
 

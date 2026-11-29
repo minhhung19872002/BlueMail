@@ -988,7 +988,11 @@
       "start": "Start",
       "end": "End",
       "secondZone": "Second time zone",
-      "noSecondZone": "None"
+      "noSecondZone": "None",
+      "holidays": "Holidays on the calendar",
+      "holidaysNone": "None",
+      "holidaysVN": "Vietnam",
+      "holidaysUS": "United States"
     }
   },
   "shortcuts": {

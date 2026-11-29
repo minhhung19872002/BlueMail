@@ -62,7 +62,7 @@ public sealed class ListEventsValidator : AbstractValidator<ListEventsQuery>
         RuleFor(x => x).Must(q => q.To > q.From && q.To - q.From <= CalendarLimits.MaxWindow).WithErrorCode("calendar_window");
 }
 
-public sealed class ListEventsHandler(BlueMailDbContext db, ICurrentUser me) : IRequestHandler<ListEventsQuery, IReadOnlyList<EventOccurrenceDto>>
+public sealed partial class ListEventsHandler(BlueMailDbContext db, ICurrentUser me) : IRequestHandler<ListEventsQuery, IReadOnlyList<EventOccurrenceDto>>
 {
     public async Task<IReadOnlyList<EventOccurrenceDto>> Handle(ListEventsQuery q, CancellationToken ct)
     {
@@ -91,6 +91,7 @@ public sealed class ListEventsHandler(BlueMailDbContext db, ICurrentUser me) : I
         if (owner == me.UserId)
         {
             result.AddRange(await BirthdaysAsync(q.From, q.To, ct));
+            result.AddRange(await HolidaysAsync(q.From, q.To, ct));
         }
 
         return result.OrderBy(o => o.Start).ThenBy(o => o.Summary, StringComparer.Ordinal).ToList();
@@ -125,6 +126,45 @@ public sealed class ListEventsHandler(BlueMailDbContext db, ICurrentUser me) : I
                 var summary = JsonStringLocalizerFactory.Format(template, culture, new Dictionary<string, object?> { ["name"] = p.DisplayName });
                 list.Add(new EventOccurrenceDto(p.Id, "birthday:" + p.Id.ToString("N"), summary, null, null, start, start.AddDays(1), true, "UTC", "FREQ=YEARLY", true,
                     false, null, p.DisplayName, [], null, "CONFIRMED", null, "purple", ShowAs.Free, false, "BIRTHDAY")); // organizer name = whose birthday
+            }
+        }
+
+        return list;
+    }
+}
+
+// ---------- holidays ----------
+
+public sealed partial class ListEventsHandler
+{
+    /// <summary>
+    /// Outlook "Add Holidays": the chosen country's public holidays as read-only, all-day, free items (kind HOLIDAY) on the
+    /// user's own calendar; the id is stable per country, holiday and year.
+    /// </summary>
+    private async Task<IEnumerable<EventOccurrenceDto>> HolidaysAsync(DateTimeOffset from, DateTimeOffset to, CancellationToken ct)
+    {
+        var json = await db.UserSettings.AsNoTracking().Where(s => s.UserId == me.UserId).Select(s => s.Settings).FirstOrDefaultAsync(ct);
+        if (Me.MailSettings.Parse(json).HolidayCountry is not { } country)
+        {
+            return [];
+        }
+
+        var culture = CultureInfo.CurrentUICulture;
+        var list = new List<EventOccurrenceDto>();
+        for (var year = from.UtcDateTime.Year; year <= to.UtcDateTime.Year; year++)
+        {
+            foreach (var (day, code) in PublicHolidays.In(country, year))
+            {
+                var start = new DateTimeOffset(day.ToDateTime(TimeOnly.MinValue), TimeSpan.Zero);
+                if (start >= to || start.AddDays(1) <= from)
+                {
+                    continue;
+                }
+
+                var id = new Guid(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes($"holiday:{code}:{year}")).AsSpan(0, 16));
+                var summary = JsonStringLocalizerFactory.Get("calendar.holiday." + code, culture);
+                list.Add(new EventOccurrenceDto(id, $"holiday:{code}:{year}", summary, null, null, start, start.AddDays(1), true, "UTC", null, false,
+                    false, null, null, [], null, "CONFIRMED", null, "green", ShowAs.Free, false, "HOLIDAY"));
             }
         }
 

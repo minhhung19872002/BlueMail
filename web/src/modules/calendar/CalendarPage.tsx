@@ -307,8 +307,9 @@ function EventDetails({ event, onClose, onEdit }: { event: CalendarEvent; onClos
   const owner = event.owner;
   // A contact's birthday is changed in Contacts, not here.
   const birthday = event.kind === "BIRTHDAY";
+  const holiday = event.kind === "HOLIDAY";
   const navigate = useNavigate();
-  const canChange = !birthday && (!owner || (owner.permission === "EDIT" && event.attendees.length === 0));
+  const canChange = !birthday && !holiday && (!owner || (owner.permission === "EDIT" && event.attendees.length === 0));
   const remove = (occurrence?: string) =>
     calendarApi.remove(event.id, occurrence, owner?.userId).then(async () => {
       await qc.invalidateQueries({ queryKey: calendarKeys.all });

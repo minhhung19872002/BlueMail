@@ -988,7 +988,11 @@
       "start": "Bắt đầu",
       "end": "Kết thúc",
       "secondZone": "Múi giờ thứ hai",
-      "noSecondZone": "Không"
+      "noSecondZone": "Không",
+      "holidays": "Ngày lễ trên lịch",
+      "holidaysNone": "Không hiện",
+      "holidaysVN": "Việt Nam",
+      "holidaysUS": "Hoa Kỳ"
     }
   },
   "shortcuts": {

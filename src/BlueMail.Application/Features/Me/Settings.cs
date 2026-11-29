@@ -76,6 +76,9 @@ public sealed record MailSettings
 
     public const int MaxSafeRecipients = 200;
 
+    /// <summary>Outlook "Add Holidays": a country (VN, US) whose public holidays show on the user's own calendar; null = none.</summary>
+    public string? HolidayCountry { get; init; }
+
     /// <summary>Lists pinned at the top of the folder pane (Outlook "Favorites"): web paths /mail/inbox, /mail/label/{id}.</summary>
     public IReadOnlyList<string> Favorites { get; init; } = ["/mail/inbox", "/mail/sent", "/mail/drafts"];
 
@@ -169,6 +172,7 @@ public sealed record MailSettings
             WorkDays = (s.WorkDays ?? d.WorkDays).Where(x => x is >= 0 and <= 6).Distinct().Order().ToList() is { Count: > 0 } days ? days : d.WorkDays,
             WorkStartHour = s.WorkStartHour is >= 0 and <= 23 && s.WorkEndHour > s.WorkStartHour && s.WorkEndHour <= 24 ? s.WorkStartHour : d.WorkStartHour,
             WorkEndHour = s.WorkStartHour is >= 0 and <= 23 && s.WorkEndHour > s.WorkStartHour && s.WorkEndHour <= 24 ? s.WorkEndHour : d.WorkEndHour,
+            HolidayCountry = s.HolidayCountry is { } hc && Calendar.PublicHolidays.Countries.Contains(hc) ? hc : null,
             SafeRecipients = (s.SafeRecipients ?? []).Where(x => x is { Length: > 0 and <= 320 } && Rules.BlockSenderHandler.IsValid(x))
                 .Select(Rules.BlockSenderHandler.Normalize).Distinct().Take(MaxSafeRecipients).ToList(),
             BlockedTopLevelDomains = (s.BlockedTopLevelDomains ?? []).Select(x => x.Trim().TrimStart('.').ToLowerInvariant())

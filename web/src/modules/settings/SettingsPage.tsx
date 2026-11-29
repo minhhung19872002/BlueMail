@@ -296,6 +296,13 @@ function CalendarOptions({ s, save }: { s: MailSettings; save: (p: Partial<MailS
           aria-label={t("settings.calendar.secondZone")} options={timeZones().map((z) => ({ value: z, label: z }))}
           onChange={(v: string | undefined) => save({ secondTimeZone: v ?? null })} />
       </Space>
+      <Space wrap>
+        {/* Outlook "Add Holidays". */}
+        <Typography.Text>{t("settings.calendar.holidays")}</Typography.Text>
+        <Select size="small" style={{ minInlineSize: 160 }} value={s.holidayCountry ?? "NONE"} aria-label={t("settings.calendar.holidays")}
+          options={[{ value: "NONE", label: t("settings.calendar.holidaysNone") }, { value: "VN", label: t("settings.calendar.holidaysVN") }, { value: "US", label: t("settings.calendar.holidaysUS") }]}
+          onChange={(v: string) => save({ holidayCountry: v === "NONE" ? null : (v as "VN" | "US") })} />
+      </Space>
     </section>
   );
 }
