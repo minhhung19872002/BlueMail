@@ -300,3 +300,15 @@ test("right-click menu on a conversation, as Outlook", async ({ page }) => {
   await page.getByRole("menuitem", { name: "Thư từ người gửi này" }).click();
   await expect(page).toHaveURL(/\/mail\/search\?q=from%3A/);
 });
+
+test("Rules > create a rule from a conversation opens the filter with the sender", async ({ page }) => {
+  test.skip(isPhone(page), "no right click on phones");
+  await signIn(page, "hoa@bluemail.test");
+  await page.locator(".bm-conv").first().click({ button: "right" });
+  const menu = page.locator(".bm-ctx-menu .ant-dropdown-menu").first();
+  await menu.getByText("Quy tắc", { exact: true }).hover();
+  await page.getByRole("menuitem", { name: /^Tạo quy tắc cho thư từ / }).click();
+  await expect(page).toHaveURL(/\/settings\/filters/);
+  await expect(page.getByRole("dialog").getByText(/from:\S+@/).or(page.getByRole("dialog").locator("input[value^='from:'], textarea"))).not.toHaveCount(0);
+  await page.screenshot({ path: `out/create-rule-${page.viewportSize()?.width}.png` });
+});

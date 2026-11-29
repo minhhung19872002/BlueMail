@@ -11,6 +11,7 @@ import { act, getBulkJob, getSnoozed, listConversations, mailKeys, maxBulk, maxS
 import { SnoozeMenu } from "./SnoozeMenu";
 import { useShortcuts } from "./ShortcutHost";
 import { inverse } from "./shortcuts";
+import { baseSubject, createRulePath, ruleCriteria } from "./rules";
 import { useSettings, type HoverAction } from "../settings/settingsApi";
 import { useMailTargets } from "../../store/mailTarget";
 import { useNavigate } from "react-router-dom";
@@ -177,6 +178,12 @@ export function ConversationList({ scope, systemKey, labels, title, openThreadId
           { key: "inConversation", label: t("mail.inConversation") },
         ] },
         { key: "view", label: t("mail.view"), children: [{ key: "newWindow", label: t("mail.openNewWindow") }] },
+        // Outlook "Rules": a filter made from this conversation, finished in the filter editor.
+        { key: "rules", label: t("mail.rules.menu"), children: [
+          ...(sender ? [{ key: "rule:from", label: t("mail.rules.fromSender", { address: sender }) }] : []),
+          ...(baseSubject(c.subject) ? [{ key: "rule:subject", label: t("mail.rules.withSubject") }] : []),
+          { key: "rule:manage", label: t("mail.rules.manage") },
+        ] },
       ],
       onClick: ({ key }) => {
         const [k, arg] = key.split(/:(.*)/s) as [string, string | undefined];
@@ -186,6 +193,9 @@ export function ConversationList({ scope, systemKey, labels, title, openThreadId
         else if (k === "copy" && arg && arg !== "none") void run("addLabel", ids, arg);
         else if (k === "snooze" && arg) void run("snooze", ids, undefined, new Date(arg));
         else if (k === "quickActions") navigate("/settings#hover-actions");
+        else if (k === "rule" && arg === "from" && sender) navigate(createRulePath(ruleCriteria("from", sender)));
+        else if (k === "rule" && arg === "subject") navigate(createRulePath(ruleCriteria("subject", baseSubject(c.subject))));
+        else if (k === "rule" && arg === "manage") navigate("/settings/filters");
         else if (k === "fromSender" && sender) navigate(`/mail/search?q=${encodeURIComponent(`from:${sender}`)}`);
         else if (k === "inConversation") onOpen(c.threadId, c.latestMessageId);
         else if (k === "newWindow") {

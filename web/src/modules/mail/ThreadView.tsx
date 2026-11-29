@@ -26,6 +26,7 @@ const PdfPreview = lazy(() => import("./PdfPreview").then((m) => ({ default: m.P
 import { SpamReasons } from "./SpamReasons";
 import { useRecall } from "./Recall";
 import { VoteBar, VoteTally } from "./Voting";
+import { baseSubject, createRulePath, ruleCriteria } from "./rules";
 import { ReadReceiptBanner } from "./ReadReceipt";
 import { rulesApi } from "../settings/rulesApi";
 import { composeApi } from "../compose/composeApi";
@@ -313,6 +314,7 @@ function MessageItem({ m, open, toggle, inSpam, fromHere, onlyOne, onChanged }: 
   const qc = useQueryClient();
   const openCompose = useCompose((s) => s.open);
   const recall = useRecall();
+  const navigate = useNavigate();
 
   const warnings = authWarnings(msg.authResults);
   const fromDomain = msg.from ? domainOf(msg.from.address) : "";
@@ -351,6 +353,11 @@ function MessageItem({ m, open, toggle, inSpam, fromHere, onlyOne, onChanged }: 
       { key: "print", label: t("mail.printMessage") },
       { key: "newWindow", label: t("mail.openNewWindow") },
       { key: "customize", label: t("mail.customizeActions") },
+      { key: "rules", label: t("mail.rules.menu"), children: [
+        ...(sender ? [{ key: "rule:from", label: t("mail.rules.fromSender", { address: sender }) }] : []),
+        ...(baseSubject(msg.subject) ? [{ key: "rule:subject", label: t("mail.rules.withSubject") }] : []),
+        { key: "rule:manage", label: t("mail.rules.manage") },
+      ] },
       { key: "original", label: t("mail.showOriginal") },
       { key: "eml", label: <a href={m.rawUrl} download>{t("mail.downloadEml")}</a> },
       ...(sender && sender.toLowerCase() !== me.email.toLowerCase() ? [{ key: "block", danger: true, label: t("mail.blockSender", { address: sender }) }] : []),
@@ -381,6 +388,9 @@ function MessageItem({ m, open, toggle, inSpam, fromHere, onlyOne, onChanged }: 
         window.print();
       }
       if (key === "customize") window.location.assign("/settings#hover-actions");
+      if (key === "rule:from" && sender) navigate(createRulePath(ruleCriteria("from", sender)));
+      if (key === "rule:subject") navigate(createRulePath(ruleCriteria("subject", baseSubject(msg.subject))));
+      if (key === "rule:manage") navigate("/settings/filters");
       if (key === "newWindow") {
         // Outlook "Open in new window": the conversation alone, in its own window.
         const url = new URL(window.location.href);

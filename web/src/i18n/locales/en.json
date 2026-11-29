@@ -338,6 +338,12 @@
         "EXTERNAL": "Outside the organisation",
         "GONE": "No copy left"
       }
+    },
+    "rules": {
+      "menu": "Rules",
+      "fromSender": "Always do something with mail from {address}…",
+      "withSubject": "Create a rule for this subject…",
+      "manage": "Manage rules"
     }
   },
   "sessions": {

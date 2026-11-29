@@ -26,7 +26,7 @@ Ký hiệu: ✅ có · ⚠️ có một phần · ❌ chưa có · — không á
 | Sweep | ✅ | Theo hội thoại; tuỳ chọn chặn, chỉ thư cũ hơn 10 ngày |
 | Ignore conversation | ✅ | "Tắt tiếng" |
 | Categorize | ✅ | Nhãn màu, lồng nhau |
-| Rules | ✅ | Bộ lọc với ngôn ngữ tìm kiếm |
+| Rules, Create rule từ thư | ✅ | Bộ lọc với ngôn ngữ tìm kiếm; menu chuột phải / "…" của thư → Quy tắc › Tạo quy tắc cho thư từ người gửi / theo tiêu đề (mở bộ lọc đã điền điều kiện), Quản lý quy tắc |
 | Filter Email (Unread, Has attachments, Flagged…) | ✅ | Menu "Lọc": Tất cả / Chưa đọc / Gắn sao / Gửi cho tôi / Quan trọng / Có tệp |
 | Follow Up (cờ có hạn: Hôm nay, Ngày mai, Tuần này, Tuần sau, Không hạn, Tuỳ chỉnh có giờ nhắc) | ✅ | Menu "Gắn cờ" trên ribbon (máy tính), nút Theo dõi trên điện thoại: gắn cờ (sao, đồng bộ IMAP `\Flagged`) và tạo việc có hạn liên kết thư; hạn tuần này/tuần sau là thứ Sáu như Outlook |
 | Snooze, Schedule send, Undo send | ✅ | |

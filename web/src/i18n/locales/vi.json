@@ -338,6 +338,12 @@
         "EXTERNAL": "Ngoài tổ chức",
         "GONE": "Không còn bản nào"
       }
+    },
+    "rules": {
+      "menu": "Quy tắc",
+      "fromSender": "Tạo quy tắc cho thư từ {address}…",
+      "withSubject": "Tạo quy tắc cho thư có tiêu đề này…",
+      "manage": "Quản lý quy tắc"
     }
   },
   "sessions": {
