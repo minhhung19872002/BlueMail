@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { MailOutlined } from "@ant-design/icons";
 import { AttachItem } from "./AttachItem";
+import { userLabels } from "../mail/labels";
+import type { Labels } from "../../api/types";
 import { useSettings } from "../settings/settingsApi";
 import { followUpDue, type FollowUp } from "../tasks/tasksApi";
 import { App, Button, Checkbox, DatePicker, Dropdown, Input, Modal, Progress, Select, Space, Tag, Tooltip, Typography, type MenuProps } from "antd";
@@ -11,7 +13,7 @@ import type { Editor } from "@tiptap/react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import dayjs, { type Dayjs } from "dayjs";
-import { ApiError } from "../../api/client";
+import { api, ApiError } from "../../api/client";
 import { uploadFile, type UploadHandle } from "../../api/uploads";
 import { bytes, dateTime } from "../../format";
 import { useMe, useUserFormat } from "../../session";
@@ -469,7 +471,10 @@ function MessageOptions({ state, patch, onReplyTo }: { state: DraftState; patch:
   const [expiring, setExpiring] = useState(false);
   const selected = [...(importance !== "normal" ? [importance] : []), ...(state.readReceipt ? ["receipt"] : []), ...(state.deliveryReceipt ? ["delivery"] : []), ...(votingKey ? [`vote:${votingKey}`] : []),
     ...(sensitivity !== "normal" ? [`sens:${sensitivity}`] : []), ...(state.expiresAt ? ["expires"] : []), ...(state.recipientFlag ? ["rflag"] : []),
-    ...(state.plainText ? ["plain"] : [])];
+    ...(state.plainText ? ["plain"] : []), ...(state.saveSentLabelId ? [`sent:${state.saveSentLabelId}`] : [])];
+  // Outlook "Save Sent Item To": the mailbox's own folders (labels).
+  const labelsQuery = useQuery({ queryKey: mailKeys.labels, queryFn: () => api.get<Labels>("/api/v1/mail/labels") });
+  const folders = labelsQuery.data ? userLabels(labelsQuery.data.labels) : [];
   const icon = importance === "high" ? <ExclamationOutlined /> : importance === "low" ? <ArrowDownOutlined /> : <ControlOutlined />;
   return (
     <>
@@ -494,6 +499,10 @@ function MessageOptions({ state, patch, onReplyTo }: { state: DraftState; patch:
         // Outlook Message Options: "Sensitivity" and "Expires after".
         { key: "sens", label: t("compose.sensitivity.title"), children: sensitivities.map((v) => ({ key: `sens:${v}`, label: t(`compose.sensitivity.${v}`) })) },
         { key: "expires", label: state.expiresAt ? t("compose.expires.on", { date: new Date(state.expiresAt).toLocaleString() }) : t("compose.expires.set") },
+        ...(folders.length > 0 ? [{ key: "sentTo", label: t("compose.saveSent.title"), children: [
+          { key: "sent:none", label: t("compose.saveSent.sentOnly") },
+          ...folders.map((l) => ({ key: `sent:${l.id}`, label: l.name })),
+        ] }] : []),
         // Outlook "Format Text › Plain Text": no HTML is sent (formatting and pictures in the text are not kept).
         { key: "plain", label: t("compose.plainText") },
         // Outlook "Flag for Recipients": the message arrives flagged, with a follow-up due then.
@@ -503,7 +512,8 @@ function MessageOptions({ state, patch, onReplyTo }: { state: DraftState; patch:
         ] },
       ],
       onClick: ({ key }) => {
-        if (key === "plain") patch({ plainText: !state.plainText });
+        if (key.startsWith("sent:")) patch({ saveSentLabelId: key === "sent:none" ? null : key.slice(5) });
+        else if (key === "plain") patch({ plainText: !state.plainText });
         else if (key === "rflag:none") patch({ recipientFlag: null, recipientFlagDue: null });
         else if (key.startsWith("rflag:")) {
           const due = followUpDue(key.slice(6) as FollowUp, dayjs().format("YYYY-MM-DD"));

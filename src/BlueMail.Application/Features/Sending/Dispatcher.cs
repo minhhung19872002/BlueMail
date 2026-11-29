@@ -107,7 +107,8 @@ public sealed class OutgoingDispatcher(IServiceScopeFactory scopes, BmSettings s
         // 1. Sent copy, threaded with the conversation it answers.
         if (!await HasMessageAsync(db, o.TenantId, o.MailboxId, rfcId, ct))
         {
-            await DeliverRawAsync(store, o.TenantId, forSent, new MailboxDelivery(o.MailboxId, [SystemLabels.Sent], Seen: true), ct);
+            await DeliverRawAsync(store, o.TenantId, forSent, new MailboxDelivery(o.MailboxId, [SystemLabels.Sent], Seen: true,
+                ExtraLabelIds: state.SaveSentLabelId is { } saveTo ? [saveTo] : null), ct);
             // Recipients go to "Other contacts" once per send (inside the Sent-copy step, so a retried dispatch does not count twice).
             await sp.GetRequiredService<Contacts.ContactRecorder>().RecordSentAsync(o.TenantId, o.UserId,
                 state.AllRecipients.Select(r => new MailboxAddress(r.Name, r.Address.Trim())), ct);

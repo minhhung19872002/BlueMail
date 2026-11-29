@@ -45,6 +45,8 @@ export interface DraftState {
   recipientFlagDue?: string | null;
   /** Outlook "Plain Text": sent without HTML. */
   plainText?: boolean;
+  /** Outlook "Save Sent Item To": a label the Sent copy also gets. */
+  saveSentLabelId?: string | null;
 }
 
 export const sensitivities = ["normal", "personal", "private", "confidential"] as const;

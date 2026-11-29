@@ -609,7 +609,11 @@
       "clear": "Clear the flag",
       "followUp": "Follow up"
     },
-    "plainText": "Plain text (no formatting)"
+    "plainText": "Plain text (no formatting)",
+    "saveSent": {
+      "title": "Save the sent copy in",
+      "sentOnly": "Sent only"
+    }
   },
   "signatures": {
     "title": "Signatures and templates",

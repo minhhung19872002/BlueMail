@@ -67,6 +67,9 @@ public sealed record DraftState
     /// <summary>Outlook "Format Text › Plain Text": only a text/plain body is sent (pictures in the text become attachments).</summary>
     public bool PlainText { get; init; }
 
+    /// <summary>Outlook "Save Sent Item To": a label of the mailbox the Sent copy also gets; null = Sent only.</summary>
+    public Guid? SaveSentLabelId { get; init; }
+
     public static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
     public IEnumerable<DraftAddress> AllRecipients => To.Concat(Cc).Concat(Bcc);
@@ -319,6 +322,9 @@ public sealed class DraftService(BlueMailDbContext db, PgMailStore store, MimeCo
     {
         access.Require(MailboxRights.Write);
         state = state with { From = state.From ?? await senders.DefaultFromAsync(access, ct), Importance = DraftImportance.Normalize(state.Importance),
+            // Only a label of this mailbox the user made (not a system one).
+            SaveSentLabelId = state.SaveSentLabelId is { } sl && await db.Labels.IgnoreQueryFilters().AnyAsync(l => l.Id == sl && l.MailboxId == access.MailboxId
+                && l.TenantId == access.TenantId && l.SystemKey == null && l.DeletedAt == null, ct) ? sl : null,
             VotingOptions = Voting.Normalize(state.VotingOptions), Sensitivity = MessageSensitivity.Parse(state.Sensitivity) ?? "normal",
             // An expiry in the past or more than ten years ahead is dropped.
             ExpiresAt = state.ExpiresAt is { } x && x > DateTimeOffset.UtcNow && x < DateTimeOffset.UtcNow.AddYears(10) ? x.ToUniversalTime() : null };

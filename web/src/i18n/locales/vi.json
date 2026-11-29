@@ -609,7 +609,11 @@
       "clear": "Bỏ cờ",
       "followUp": "Theo dõi"
     },
-    "plainText": "Văn bản thuần (không định dạng)"
+    "plainText": "Văn bản thuần (không định dạng)",
+    "saveSent": {
+      "title": "Lưu bản đã gửi vào",
+      "sentOnly": "Chỉ Đã gửi"
+    }
   },
   "signatures": {
     "title": "Chữ ký và mẫu thư",

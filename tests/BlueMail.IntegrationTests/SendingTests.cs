@@ -963,6 +963,36 @@ public class SendingTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task The_sent_copy_can_also_go_into_a_label()
+    {
+        using var priya = await Client("priya@acme.test");
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        var label = (await Data(await priya.PostAsJsonAsync("/api/v1/mail/labels", new { name = "Dự án " + tag }))).GetGuid();
+        var subject = "Lưu vào nhãn " + tag;
+        var draftId = await SaveDraft(priya, new
+        {
+            to = new[] { new { name = (string?)null, address = "tomas@acme.test" } }, subject, html = "<p>x</p>", saveSentLabelId = label,
+        });
+        var send = await Data(await priya.PostAsJsonAsync($"/api/v1/mail/drafts/{draftId}/send", new { undoSeconds = 5 }));
+        var outgoingId = send.GetProperty("outgoingId").GetGuid();
+        await MakeDue(outgoingId);
+        await Dispatcher.RunOnceAsync(default);
+        var rfcId = (await Db(db => db.Outgoing.IgnoreQueryFilters().AsNoTracking().SingleAsync(o => o.Id == outgoingId))).RfcMessageId.Trim('<', '>');
+        var labels = await Db(db => (from m in db.Messages.IgnoreQueryFilters()
+                                     join b in db.Mailboxes.IgnoreQueryFilters() on m.MailboxId equals b.Id
+                                     join u in db.Users.IgnoreQueryFilters() on b.OwnerId equals u.Id
+                                     join ml in db.MessageLabels.IgnoreQueryFilters() on m.Id equals ml.MessageId
+                                     where u.PrimaryEmail == "priya@acme.test" && m.RfcMessageId == rfcId
+                                     select ml.LabelId).ToListAsync());
+        labels.Should().Contain(label);
+
+        // Someone else's label id is ignored.
+        using var tomas = await Client("tomas@acme.test");
+        var other = await SaveDraft(tomas, new { to = new[] { new { name = (string?)null, address = "priya@acme.test" } }, subject = subject + " 2", html = "<p>x</p>", saveSentLabelId = label });
+        (await Data(await tomas.GetAsync($"/api/v1/mail/drafts/{other}"))).GetProperty("state").GetProperty("saveSentLabelId").ValueKind.Should().Be(JsonValueKind.Null);
+    }
+
+    [Fact]
     public async Task Resend_makes_a_copy_with_the_same_recipients_and_only_for_my_own_mail()
     {
         using var priya = await Client("priya@acme.test");
