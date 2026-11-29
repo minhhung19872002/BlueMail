@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { MailOutlined } from "@ant-design/icons";
+import { AttachItem } from "./AttachItem";
 import { App, Button, Checkbox, DatePicker, Dropdown, Input, Modal, Progress, Select, Space, Tag, Tooltip, Typography, type MenuProps } from "antd";
 import {
   ArrowDownOutlined, CloseOutlined, ControlOutlined, DeleteOutlined, DownOutlined, ExclamationOutlined, ExpandAltOutlined, FileTextOutlined, LockOutlined, MinusOutlined, PaperClipOutlined, ShrinkOutlined, SignatureOutlined,
@@ -172,6 +174,7 @@ export function ComposeWindow({ w }: { w: ComposeWindowState }) {
     });
   }, [message, t]);
 
+  const [attachingItem, setAttachingItem] = useState(false);
   const attachFiles = (files: FileList | File[] | null) => {
     for (const file of [...(files ?? [])]) {
       const key = crypto.randomUUID();
@@ -377,6 +380,12 @@ export function ComposeWindow({ w }: { w: ComposeWindowState }) {
                 input.click();
               }} />
             </Tooltip>
+            {/* Outlook "Attach Item": a message from the mailbox, as .eml. */}
+            <Tooltip title={t("compose.attachItem.title")}>
+              <Button type="text" icon={<MailOutlined />} aria-label={t("compose.attachItem.title")} onClick={() => setAttachingItem(true)} />
+            </Tooltip>
+            <AttachItem open={attachingItem} onClose={() => setAttachingItem(false)}
+              onPick={(a) => patch({ attachments: [...(stateRef.current?.attachments ?? []), a] })} />
             <Dropdown trigger={["click"]} menu={{
               items: [
                 ...(templates.data ?? []).map((tp) => ({ key: "ins:" + tp.id, label: t("compose.insertTemplate", { name: tp.name }) })),

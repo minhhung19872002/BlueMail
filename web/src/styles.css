@@ -479,3 +479,8 @@ kbd { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; bor
 
 /* Format Painter armed: the text cursor shows a brush-like copy cursor. */
 .bm-editor.bm-painting { cursor: copy; }
+
+/* A list row that is one button (Attach Item picker). */
+.bm-link-button { all: unset; display: block; cursor: pointer; box-sizing: border-box; padding: 2px 4px; border-radius: 4px; }
+.bm-link-button:hover { background: rgba(0, 0, 0, 0.04); }
+.bm-link-button:focus-visible { outline: 2px solid #1a5fb4; }

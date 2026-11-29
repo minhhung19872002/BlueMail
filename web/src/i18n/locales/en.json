@@ -584,6 +584,12 @@
     "expires": {
       "set": "Expires after…",
       "on": "Expires {date} (remove)"
+    },
+    "attachItem": {
+      "title": "Attach a message",
+      "search": "Search your mail",
+      "none": "No messages found.",
+      "pick": "Attach “{subject}”"
     }
   },
   "signatures": {

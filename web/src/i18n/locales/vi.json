@@ -584,6 +584,12 @@
     "expires": {
       "set": "Hết hạn sau…",
       "on": "Hết hạn {date} (bỏ)"
+    },
+    "attachItem": {
+      "title": "Đính kèm thư",
+      "search": "Tìm trong thư của bạn",
+      "none": "Không tìm thấy thư.",
+      "pick": "Đính kèm “{subject}”"
     }
   },
   "signatures": {
