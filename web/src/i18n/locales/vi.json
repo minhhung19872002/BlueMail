@@ -557,7 +557,9 @@
     "alignJustify": "Căn đều hai bên",
     "replyTo": "Trả lời tới",
     "directRepliesTo": "Gửi trả lời tới…",
-    "deliveryReceipt": "Yêu cầu xác nhận đã chuyển"
+    "deliveryReceipt": "Yêu cầu xác nhận đã chuyển",
+    "signature": "Chữ ký",
+    "manageSignatures": "Quản lý chữ ký…"
   },
   "signatures": {
     "title": "Chữ ký và mẫu thư",

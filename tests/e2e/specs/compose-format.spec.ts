@@ -56,3 +56,32 @@ test("Outlook formatting: highlight, emoji and a table with an added row survive
   await expect(frame.locator("h2")).toHaveText("Kế hoạch");
   await expect(frame.locator("table tr")).toHaveCount(4);
 });
+
+test("Insert > Signature puts any of my signatures in the message", async ({ page }) => {
+  test.skip(isPhone(page), "same compose window on phones");
+  const name = `Ký ${tag()}`;
+  await signIn(page, "hoa@bluemail.test", "/settings/signatures");
+  await page.getByRole("button", { name: "Chữ ký mới" }).click();
+  const dialog = page.getByRole("dialog", { name: "Chữ ký mới" });
+  await dialog.getByRole("textbox", { name: "Tên" }).fill(name);
+  await dialog.locator(".ProseMirror").fill(`Phạm Thu Hoa — ${name}`);
+  await dialog.getByRole("checkbox", { name: "Mặc định cho thư mới" }).uncheck();
+  await dialog.getByRole("checkbox", { name: /Mặc định khi trả lời/ }).uncheck();
+  await dialog.getByRole("button", { name: "Đồng ý" }).click();
+  await expect(page.getByText(name).first()).toBeVisible();
+
+  await page.goto("/mail/inbox");
+  await openCompose(page);
+  await page.locator(".ProseMirror").first().fill("Chào anh,");
+  await page.getByRole("button", { name: "Chữ ký", exact: true }).click();
+  await page.getByRole("menuitem", { name }).click();
+  await expect(page.locator(".ProseMirror").first()).toContainText(`Phạm Thu Hoa — ${name}`);
+  await page.screenshot({ path: `out/signature-${page.viewportSize()?.width}.png` });
+  await page.getByRole("button", { name: "Huỷ thư nháp" }).click();
+
+  // Leave the signatures as they were.
+  await page.goto("/settings/signatures");
+  await page.getByRole("button", { name: `Xoá ${name}` }).click();
+  await page.getByRole("dialog").getByRole("button", { name: /OK|Đồng ý/ }).click();
+  await expect(page.getByText(name)).toHaveCount(0);
+});

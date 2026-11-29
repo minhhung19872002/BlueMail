@@ -1,8 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { App, Button, Checkbox, DatePicker, Dropdown, Input, Modal, Progress, Select, Space, Tag, Tooltip, Typography, type MenuProps } from "antd";
 import {
-  ArrowDownOutlined, CloseOutlined, ControlOutlined, DeleteOutlined, DownOutlined, ExclamationOutlined, ExpandAltOutlined, FileTextOutlined, LockOutlined,
-  MinusOutlined, PaperClipOutlined, ShrinkOutlined,
+  ArrowDownOutlined, CloseOutlined, ControlOutlined, DeleteOutlined, DownOutlined, ExclamationOutlined, ExpandAltOutlined, FileTextOutlined, LockOutlined, MinusOutlined, PaperClipOutlined, ShrinkOutlined, SignatureOutlined,
 } from "@ant-design/icons";
 import type { Editor } from "@tiptap/react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -405,6 +404,21 @@ export function ComposeWindow({ w }: { w: ComposeWindowState }) {
               },
             }}>
               <Button type="text" icon={<FileTextOutlined />} aria-label={t("compose.templates")} />
+            </Dropdown>
+            {/* Outlook "Insert > Signature": one of my signatures at the cursor, or manage them. */}
+            <Dropdown trigger={["click"]} menu={{
+              items: [
+                ...(signatures.data ?? []).map((sg) => ({ key: "sig:" + sg.id, label: sg.name })),
+                ...((signatures.data?.length ?? 0) > 0 ? [{ type: "divider" as const }] : []),
+                { key: "manage", label: t("compose.manageSignatures") },
+              ],
+              onClick: ({ key }) => {
+                if (key === "manage") { window.open("/settings/signatures", "_blank"); return; }
+                const sg = signatures.data?.find((x) => "sig:" + x.id === key);
+                if (sg) editorRef.current?.chain().focus().insertContent(`<p>--<br>${sg.html}</p>`).run();
+              },
+            }}>
+              <Tooltip title={t("compose.signature")}><Button type="text" icon={<SignatureOutlined />} aria-label={t("compose.signature")} /></Tooltip>
             </Dropdown>
             <ConfidentialButton value={state.confidential ?? null} onChange={(v) => patch({ confidential: v })} />
             <MessageOptions onReplyTo={() => setReplyToOpen(true)} state={state} patch={patch} />

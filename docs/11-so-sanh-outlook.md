@@ -56,6 +56,7 @@ Ký hiệu: ✅ có · ⚠️ có một phần · ❌ chưa có · — không á
 | Use Voting Buttons (Approve;Reject, Yes;No, Yes;No;Maybe, tuỳ chỉnh) và Tracking | ✅ | "Tùy chọn thư" → Dùng nút bỏ phiếu; header `X-BlueMail-Voting` (Outlook dùng TNEF nên hai bên không đọc nút của nhau; phiếu là thư trả lời "Lựa chọn: tiêu đề" như Outlook nên vẫn đếm được); người gửi thấy bảng kết quả trên đầu hội thoại |
 | Direct Replies To (Reply-To) | ✅ | "Tùy chọn thư" → Gửi trả lời tới…: trường Reply-To như To/Cc (gợi ý, kéo chip), kiểm tra địa chỉ khi gửi; Trả lời / Trả lời tất cả đi theo Reply-To |
 | Request a Delivery Receipt | ✅ | "Tùy chọn thư" → Yêu cầu xác nhận đã chuyển: người nhận trong BlueMail được báo ngay (DSN thành công RFC 3464); máy chủ Internet hỗ trợ DSN được hỏi NOTIFY=SUCCESS (RFC 3461) và báo cáo của họ về Hộp thư đến |
+| Insert > Signature (chọn chữ ký khi soạn) | ✅ | Nút Chữ ký ở chân khung soạn: chèn bất kỳ chữ ký nào tại con trỏ, "Quản lý chữ ký…"; chữ ký mặc định vẫn tự thêm cho thư mới / trả lời |
 | Save as MSG | — | Định dạng riêng của Microsoft (CFB); BlueMail lưu .eml chuẩn RFC 5322 |
 | Translate | — | Cần gửi nội dung thư tới dịch vụ dịch bên ngoài; không làm để thư không rời máy chủ |
 | Read Aloud, Zoom | — | Dùng tính năng của trình duyệt |
