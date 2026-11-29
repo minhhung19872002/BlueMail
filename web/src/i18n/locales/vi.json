@@ -1110,7 +1110,8 @@
       "plain": "Văn bản thuần"
     },
     "readAsPlainText": "Đọc mọi thư ở dạng văn bản thuần",
-    "newMailSound": "Phát âm báo khi có thư mới"
+    "newMailSound": "Phát âm báo khi có thư mới",
+    "emptyTrashOnSignOut": "Làm trống Thùng rác khi đăng xuất"
   },
   "shortcuts": {
     "title": "Phím tắt",

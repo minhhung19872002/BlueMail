@@ -1110,7 +1110,8 @@
       "plain": "Plain text"
     },
     "readAsPlainText": "Read all mail in plain text",
-    "newMailSound": "Play a sound when new mail arrives"
+    "newMailSound": "Play a sound when new mail arrives",
+    "emptyTrashOnSignOut": "Empty Trash when signing out"
   },
   "shortcuts": {
     "title": "Keyboard shortcuts",

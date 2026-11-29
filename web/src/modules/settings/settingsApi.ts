@@ -33,6 +33,8 @@ export interface MailSettings {
   desktopNotifications: boolean;
   /** Outlook "Play a sound" on new mail. */
   newMailSound: boolean;
+  /** Outlook "Empty my Deleted Items folder when signing out". */
+  emptyTrashOnSignOut: boolean;
   /** Outlook "Read receipts" for mail that asks for one. */
   readReceipts: "ASK" | "ALWAYS" | "NEVER";
   /** Outlook Junk options: trust mail from my contacts / from people I email (when the sender is authenticated). */

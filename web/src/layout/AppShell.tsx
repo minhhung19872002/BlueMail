@@ -13,7 +13,7 @@ import type { Labels } from "../api/types";
 import { signOut } from "../auth/auth";
 import { bytes } from "../format";
 import { countFor, labelPalette, systemViews, userLabels } from "../modules/mail/labels";
-import { act, createLabel, deleteLabel, mailKeys } from "../modules/mail/mailApi";
+import { startBulkJob, act, createLabel, deleteLabel, mailKeys } from "../modules/mail/mailApi";
 import { dragType } from "../modules/mail/ConversationList";
 import { useMailboxLive } from "../modules/mail/realtime";
 import { SearchBox } from "../modules/mail/SearchBox";
@@ -319,7 +319,14 @@ export function AppShell() {
       { key: "signout", icon: <LogoutOutlined />, label: t("nav.signOut") },
     ],
     onClick: ({ key }) => {
-      if (key === "signout") void signOut();
+      if (key === "signout") {
+        // Outlook "Empty my Deleted Items folder when signing out": the background job deletes Trash forever, then sign-out.
+        const trash = labels.data?.labels.find((l) => l.systemKey === "TRASH");
+        const empty = settings?.emptyTrashOnSignOut && trash && trash.total > 0
+          ? startBulkJob({ action: "deleteForever", scopeLabelId: trash.id }).catch(() => undefined)
+          : Promise.resolve();
+        void empty.then(() => signOut());
+      }
       else if (key === "notify") void Notification.requestPermission();
       // Quick switches change the account settings (server), which every device follows.
       else if (key.startsWith("theme:")) { setTheme(key.slice(6) as ThemePreference); void saveSettings({ theme: key.slice(6).toUpperCase() as MailSettings["theme"] }); }

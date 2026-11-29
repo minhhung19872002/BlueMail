@@ -157,6 +157,7 @@ function General() {
         <Checkbox checked={s.keyboardShortcuts} onChange={(e) => save({ keyboardShortcuts: e.target.checked })}>{t("settings.shortcuts")}</Checkbox>
         <Checkbox checked={s.sendAndArchive} onChange={(e) => save({ sendAndArchive: e.target.checked })}>{t("settings.sendAndArchive")}</Checkbox>
         <Checkbox checked={s.newMailSound} onChange={(e) => save({ newMailSound: e.target.checked })}>{t("settings.newMailSound")}</Checkbox>
+        <Checkbox checked={s.emptyTrashOnSignOut} onChange={(e) => save({ emptyTrashOnSignOut: e.target.checked })}>{t("settings.emptyTrashOnSignOut")}</Checkbox>
         <Checkbox checked={s.desktopNotifications} onChange={(e) => {
           const on = e.target.checked;
           if (on && "Notification" in window && Notification.permission === "default") void Notification.requestPermission();

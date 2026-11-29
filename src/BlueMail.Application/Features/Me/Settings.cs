@@ -57,6 +57,9 @@ public sealed record MailSettings
     /// </summary>
     public int? AutoArchiveDays { get; init; }
 
+    /// <summary>Outlook "Empty my Deleted Items folder when signing out" (the web app starts it on sign-out).</summary>
+    public bool EmptyTrashOnSignOut { get; init; }
+
     /// <summary>Outlook "Play a sound" when new mail arrives (while the web app is open).</summary>
     public bool NewMailSound { get; init; }
 
