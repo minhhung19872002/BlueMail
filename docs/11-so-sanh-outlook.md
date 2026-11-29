@@ -11,6 +11,7 @@ Ký hiệu: ✅ có · ⚠️ có một phần · ❌ chưa có · — không á
 | Outlook | BlueMail | Ghi chú |
 |---|---|---|
 | Giao diện: ribbon Tệp / Trang chủ / Xem / Trợ giúp (đầy đủ hoặc gọn), màu Fluent, cột thư mục có biểu tượng, danh sách và ngăn đọc là hai khung | ✅ | Trên máy tính; điện thoại giữ thanh lệnh gọn của danh sách như Outlook mobile. Ribbon tác động lên các hội thoại đã tick, nếu không thì hội thoại đang mở; mờ khi không có gì để tác động |
+| Reading Pane options: Mark as read (khi xem / sau N giây / khi chuyển thư / không tự động) | ✅ | Cài đặt → Giao diện → Đánh dấu đã đọc (theo tài khoản, mọi thiết bị) |
 | Ngăn đọc bên phải / dưới / tắt | ✅ | Mặc định bên phải như Outlook trên web; mật độ hiển thị |
 | Message preview (văn bản xem trước, tệp đính kèm trong danh sách) | ✅ | Hai tuỳ chọn trong Cài đặt; chip tệp "+N" như Outlook |
 | My Day (lịch hôm nay và việc cần làm cạnh thư) | ✅ | Nút ở thanh trên: ngăn bên phải có tab Lịch (chuyển ngày) và Việc cần làm (thêm, xong, quan trọng) |

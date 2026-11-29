@@ -178,6 +178,14 @@ public class UnsubscribeAndSettingsTests
     }
 
     [Fact]
+    public void Mark_as_read_choices_are_kept_within_bounds()
+    {
+        MailSettings.Normalize(new MailSettings { MarkAsRead = "DELAY", MarkAsReadSeconds = 500 }).Should().Match<MailSettings>(x => x.MarkAsRead == "DELAY" && x.MarkAsReadSeconds == 60);
+        MailSettings.Normalize(new MailSettings { MarkAsRead = "SOMETIMES", MarkAsReadSeconds = 0 }).Should().Match<MailSettings>(x => x.MarkAsRead == "IMMEDIATE" && x.MarkAsReadSeconds == 1);
+        MailSettings.Normalize(new MailSettings { MarkAsRead = "ON_LEAVE" }).MarkAsRead.Should().Be("ON_LEAVE");
+    }
+
+    [Fact]
     public void Search_folders_keep_only_queries_that_parse()
     {
         var s = MailSettings.Normalize(new MailSettings

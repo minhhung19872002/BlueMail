@@ -2020,5 +2020,14 @@
     "count": "Count",
     "who": "Who",
     "responses": "{count, plural, one {# response} other {# responses}}"
+  },
+  "markRead": {
+    "title": "Mark as read",
+    "immediate": "When the conversation opens",
+    "delay": "After it has been in the reading pane for",
+    "seconds": "Seconds",
+    "secondsUnit": "s",
+    "onLeave": "When the selection changes",
+    "never": "Don't mark as read automatically"
   }
 }

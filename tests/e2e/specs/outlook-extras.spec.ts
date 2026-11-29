@@ -312,3 +312,37 @@ test("Rules > create a rule from a conversation opens the filter with the sender
   await expect(page.getByRole("dialog").getByText(/from:\S+@/).or(page.getByRole("dialog").locator("input[value^='from:'], textarea"))).not.toHaveCount(0);
   await page.screenshot({ path: `out/create-rule-${page.viewportSize()?.width}.png` });
 });
+
+test("mark as read: 'don't mark automatically' keeps an opened conversation unread", async ({ page }) => {
+  test.skip(isPhone(page), "uses the right-click menu");
+  await signIn(page, "minh@bluemail.test", "/settings");
+  const choose = async (label: string) => {
+    await page.getByRole("tab", { name: "Giao diện" }).click();
+    const radio = page.getByRole("radio", { name: label });
+    if (await radio.isChecked()) return; // already the choice (an earlier run)
+    const saved = page.waitForResponse((r) => r.url().endsWith("/api/v1/me/settings") && r.request().method() === "PUT");
+    await radio.click();
+    expect((await saved).ok()).toBeTruthy();
+  };
+  await choose("Không tự động đánh dấu đã đọc");
+  await page.goto("/mail/inbox");
+  const row = page.locator(".bm-conv").first();
+  await row.click({ button: "right" });
+  // The menu offers "mark unread" only when the conversation is read.
+  const unreadItem = page.getByRole("menuitem", { name: "Đánh dấu là chưa đọc" });
+  await page.getByRole("menuitem").first().waitFor();
+  if (await unreadItem.count()) await unreadItem.click();
+  else await page.keyboard.press("Escape");
+  await expect(row).toHaveClass(/bm-unread/);
+  await row.locator(".bm-conv-main").click();
+  await page.waitForTimeout(2000);
+  await page.reload();
+  await expect(page.locator(".bm-conv").first()).toHaveClass(/bm-unread/);
+
+  // Back to Outlook's default: opening marks it read.
+  await page.goto("/settings");
+  await choose("Khi mở hội thoại");
+  await page.goto("/mail/inbox");
+  await page.locator(".bm-conv").first().locator(".bm-conv-main").click();
+  await expect(page.locator(".bm-conv").first()).not.toHaveClass(/bm-unread/);
+});

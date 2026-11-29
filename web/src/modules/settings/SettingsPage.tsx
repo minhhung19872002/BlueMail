@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { Alert, App, Button, Checkbox, Descriptions, Form, Input, List, Progress, Radio, Select, Space, Switch, Tabs, Typography } from "antd";
+import { Alert, App, Button, Checkbox, Descriptions, Form, Input, InputNumber, List, Progress, Radio, Select, Space, Switch, Tabs, Typography } from "antd";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { api, ApiError } from "../../api/client";
@@ -240,6 +240,22 @@ function Appearance() {
       <Form.Item label={t("pane.title")}>
         <Radio.Group aria-label={t("pane.title")} value={s.readingPane} onChange={(e) => save({ readingPane: e.target.value as MailSettings["readingPane"] })}>
           {(["NONE", "RIGHT", "BELOW"] as const).map((v) => <Radio key={v} value={v}>{t(`pane.${v.toLowerCase()}`)}</Radio>)}
+        </Radio.Group>
+      </Form.Item>
+      <Form.Item label={t("markRead.title")}>
+        <Radio.Group aria-label={t("markRead.title")} value={s.markAsRead} onChange={(e) => save({ markAsRead: e.target.value as MailSettings["markAsRead"] })}>
+          <Space direction="vertical">
+            <Radio value="IMMEDIATE">{t("markRead.immediate")}</Radio>
+            <Radio value="DELAY">
+              <Space>
+                {t("markRead.delay")}
+                <InputNumber size="small" min={1} max={60} value={s.markAsReadSeconds} disabled={s.markAsRead !== "DELAY"} aria-label={t("markRead.seconds")}
+                  onChange={(v) => v && save({ markAsReadSeconds: v })} addonAfter={t("markRead.secondsUnit")} />
+              </Space>
+            </Radio>
+            <Radio value="ON_LEAVE">{t("markRead.onLeave")}</Radio>
+            <Radio value="NEVER">{t("markRead.never")}</Radio>
+          </Space>
         </Radio.Group>
       </Form.Item>
       <Alert type="info" showIcon message={t("settings.appearanceHint")} />

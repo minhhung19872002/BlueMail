@@ -34,6 +34,14 @@ public sealed record MailSettings
     public string AutoAdvance { get; init; } = "LIST";
     public bool DesktopNotifications { get; init; }
 
+    /// <summary>
+    /// Outlook "Mark as read": IMMEDIATE when opened, DELAY after <see cref="MarkAsReadSeconds"/> in the reading pane,
+    /// ON_LEAVE when the selection changes, NEVER (the user marks it).
+    /// </summary>
+    public string MarkAsRead { get; init; } = "IMMEDIATE";
+
+    public int MarkAsReadSeconds { get; init; } = 5;
+
     /// <summary>Outlook "Read receipts" for mail that asks for one: ASK each time, ALWAYS send, NEVER send.</summary>
     public string ReadReceipts { get; init; } = "ASK";
 
@@ -125,6 +133,8 @@ public sealed record MailSettings
             Theme = s.Theme is "SYSTEM" or "LIGHT" or "DARK" ? s.Theme : d.Theme,
             AutoAdvance = s.AutoAdvance is "LIST" or "NEWER" or "OLDER" ? s.AutoAdvance : d.AutoAdvance,
             ReadReceipts = s.ReadReceipts is "ASK" or "ALWAYS" or "NEVER" ? s.ReadReceipts : d.ReadReceipts,
+            MarkAsRead = s.MarkAsRead is "IMMEDIATE" or "DELAY" or "ON_LEAVE" or "NEVER" ? s.MarkAsRead : d.MarkAsRead,
+            MarkAsReadSeconds = Math.Clamp(s.MarkAsReadSeconds, 1, 60),
             HoverActions = (s.HoverActions ?? d.HoverActions).Where(HoverActionNames.Contains).Distinct(StringComparer.Ordinal).Take(MaxHoverActions).ToList(),
             Favorites = (s.Favorites ?? d.Favorites).Where(f => f is { Length: > 6 and <= 64 } && f.StartsWith("/mail/", StringComparison.Ordinal))
                 .Distinct(StringComparer.Ordinal).Take(MaxFavorites).ToList(),

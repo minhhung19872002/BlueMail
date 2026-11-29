@@ -25,6 +25,7 @@ import { authWarnings, avatarColor, domainOf, initials, isExternal, looksLike, s
 const PdfPreview = lazy(() => import("./PdfPreview").then((m) => ({ default: m.PdfPreview })));
 import { SpamReasons } from "./SpamReasons";
 import { useRecall } from "./Recall";
+import { useSettings } from "../settings/settingsApi";
 import { VoteBar, VoteTally } from "./Voting";
 import { baseSubject, createRulePath, ruleCriteria } from "./rules";
 import { ReadReceiptBanner } from "./ReadReceipt";
@@ -50,6 +51,7 @@ export function ThreadView({ threadId, labels, systemKey, onClose }: Props) {
   const [showOlder, setShowOlder] = useState(false);
   const markedRead = useRef<string | null>(null);
   const me = useMe();
+  const settings = useSettings();
   const userFmt = useUserFormat();
   const navigate = useNavigate();
 
@@ -59,16 +61,31 @@ export function ThreadView({ threadId, labels, systemKey, onClose }: Props) {
   // Open by default: unread messages and the last one (PROMPT 6.3).
   const defaultOpen = useMemo(() => new Set(msgs.filter((m, i) => !m.message.seen || i === msgs.length - 1).map((m) => m.message.id)), [msgs]);
 
+  // Outlook "Mark as read": at once, after N seconds in the pane, when another conversation is chosen, or never.
+  const markMode = settings?.markAsRead ?? "IMMEDIATE";
+  const markSeconds = settings?.markAsReadSeconds ?? 5;
+  const hasUnread = !!thread.data?.messages.some((m) => !m.message.seen);
   useEffect(() => {
-    if (!thread.data || markedRead.current === threadId) return;
-    markedRead.current = threadId;
-    if (thread.data.messages.some((m) => !m.message.seen)) {
+    if (!thread.data || !settings || markedRead.current === threadId || !hasUnread || markMode === "NEVER") return;
+    const mark = () => {
+      markedRead.current = threadId;
       void act({ action: "markRead", threadIds: [threadId] }).then(() => {
         void qc.invalidateQueries({ queryKey: mailKeys.lists });
         void qc.invalidateQueries({ queryKey: mailKeys.labels });
       });
+    };
+    if (markMode === "IMMEDIATE") {
+      mark();
+      return;
     }
-  }, [thread.data, threadId, qc]);
+    if (markMode === "DELAY") {
+      const timer = window.setTimeout(mark, markSeconds * 1000);
+      return () => window.clearTimeout(timer);
+    }
+    // ON_LEAVE: when this conversation is left (another one opens, or the pane closes).
+    return () => { if (markedRead.current !== threadId) mark(); };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [thread.data ? threadId : null, hasUnread, markMode, markSeconds, !!settings]);
 
   const run = async (action: MailAction, close = true, snoozeUntil?: Date) => {
     await act({ action, threadIds: [threadId], snoozeUntil: snoozeUntil?.toISOString() });

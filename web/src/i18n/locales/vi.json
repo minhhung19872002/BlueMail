@@ -2020,5 +2020,14 @@
     "count": "Số phiếu",
     "who": "Người bỏ phiếu",
     "responses": "{count, plural, other {# phiếu}}"
+  },
+  "markRead": {
+    "title": "Đánh dấu đã đọc",
+    "immediate": "Khi mở hội thoại",
+    "delay": "Sau khi hiển thị trong ngăn đọc",
+    "seconds": "Số giây",
+    "secondsUnit": "giây",
+    "onLeave": "Khi chuyển sang thư khác",
+    "never": "Không tự động đánh dấu đã đọc"
   }
 }

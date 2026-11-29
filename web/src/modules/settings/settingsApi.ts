@@ -8,6 +8,8 @@ import { useUi, type Density, type ReadingPane, type ThemePreference } from "../
 export type HoverAction = "archive" | "trash" | "pin" | "read" | "flag" | "snooze" | "spam";
 export const hoverActionNames: HoverAction[] = ["archive", "trash", "pin", "read", "flag", "snooze", "spam"];
 
+export type MarkAsRead = "IMMEDIATE" | "DELAY" | "ON_LEAVE" | "NEVER";
+
 export type Category = "PRIMARY" | "PROMOTIONS" | "SOCIAL" | "UPDATES" | "FORUMS";
 
 export interface MailSettings {
@@ -31,6 +33,9 @@ export interface MailSettings {
   desktopNotifications: boolean;
   /** Outlook "Read receipts" for mail that asks for one. */
   readReceipts: "ASK" | "ALWAYS" | "NEVER";
+  /** Outlook "Mark as read": when a conversation opened in the reading pane counts as read. */
+  markAsRead: MarkAsRead;
+  markAsReadSeconds: number;
   /** Lists pinned at the top of the folder pane (paths such as /mail/inbox). */
   favorites: string[];
   /** Outlook "Quick Steps": named sequences of mail actions. */
