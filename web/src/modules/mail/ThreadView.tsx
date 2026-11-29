@@ -450,7 +450,13 @@ function MessageItem({ m, open, toggle, inSpam, fromHere, onlyOne, onChanged }: 
           title: t("mail.blockSender", { address: sender }),
           content: t("mail.blockSenderBody"),
           okButtonProps: { danger: true },
-          onOk: () => rulesApi.block(sender).then(() => message.success(t("mail.blocked", { address: sender }))),
+          // Outlook "Block Sender": later mail goes to Spam, and this message moves there now.
+          onOk: () => rulesApi.block(sender)
+            .then(() => act({ action: "spam", messageIds: [msg.id] }))
+            .then(() => {
+              void qc.invalidateQueries({ queryKey: mailKeys.lists });
+              message.success(t("mail.blocked", { address: sender }));
+            }),
         });
       }
     },
