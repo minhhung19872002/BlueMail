@@ -374,6 +374,35 @@ public partial class RulesTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task Deleting_older_mail_of_a_folder_moves_only_old_messages_to_trash()
+    {
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        var (tenant, mailbox, _) = await MailboxOf("quang@bluemail.test");
+
+        async Task<Guid> Put(string id, int daysAgo)
+        {
+            var raw = Encoding.UTF8.GetBytes($"From: a@partner.test\r\nTo: quang@bluemail.test\r\nSubject: dọn {id} {tag}\r\nMessage-ID: <c{id}{tag}@t>\r\n\r\nx\r\n");
+            var stream = new MemoryStream(raw);
+            var facts = MessageFacts.Extract(MimeMessage.Parse(stream), stream);
+            stream.Position = 0;
+            await using var scope = stack.ApiScope();
+            return (await scope.ServiceProvider.GetRequiredService<PgMailStore>().DeliverAsync(new DeliveryRequest(tenant, stream, facts,
+                [new MailboxDelivery(mailbox, [SystemLabels.Inbox, SystemLabels.CategoryPrimary])], DateTimeOffset.UtcNow.AddDays(-daysAgo))))[0].MessageId;
+        }
+
+        var old = await Put("old", 500);
+        var recent = await Put("new", 10);
+        using var api = await Client("quang@bluemail.test");
+        var inbox = (await Data(await api.GetAsync("/api/v1/mail/labels"))).GetProperty("labels").EnumerateArray()
+            .Single(l => l.GetProperty("systemKey").GetString() == "INBOX").GetProperty("id").GetGuid();
+        var job = await Data(await api.PostAsJsonAsync("/api/v1/mail/bulk-jobs", new { action = "trash", scopeLabelId = inbox, query = $"older_than:1y dọn {tag}" }));
+        await stack.Api.Services.GetRequiredService<Application.Features.Mail.BulkMailJobWorker>().RunOnceAsync(default);
+        (await WaitForJob(api, job.GetProperty("id").GetGuid())).GetProperty("status").GetString().Should().Be("DONE");
+        (await Labels(old)).Should().Contain(SystemLabels.Trash);
+        (await Labels(recent)).Should().Contain(SystemLabels.Inbox).And.NotContain(SystemLabels.Trash);
+    }
+
+    [Fact]
     public async Task Blocked_sender_goes_to_spam_and_never_spam_filters_cannot_pull_it_back()
     {
         var tag = Guid.NewGuid().ToString("N")[..8];
