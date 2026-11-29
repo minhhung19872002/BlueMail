@@ -1987,7 +1987,13 @@
       "hintGuest": "They get the invitation; the organizer is told that you forwarded it."
     },
     "week": "Week {n}",
-    "weeks": "Weeks {from}–{to}"
+    "weeks": "Weeks {from}–{to}",
+    "updates": {
+      "title": "Send updates",
+      "body": "Only the guest list changed. Who should get the update?",
+      "changed": "Only added or removed guests",
+      "all": "All guests"
+    }
   },
   "ribbon": {
     "title": "Ribbon",

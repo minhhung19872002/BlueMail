@@ -61,6 +61,8 @@ export interface CalendarFeed {
 }
 
 export interface EventInput {
+  /** Outlook "Send updates only to added or deleted attendees" (when only the guest list changed). */
+  updateOnlyChanged?: boolean;
   summary: string;
   location: string | null;
   description: string | null;

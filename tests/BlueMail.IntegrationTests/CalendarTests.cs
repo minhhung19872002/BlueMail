@@ -490,4 +490,28 @@ public class CalendarTests(StackFixture stack)
         (await Data(await lucas.GetAsync("/api/v1/mail/conversations?view=all&limit=100"))).GetProperty("items").EnumerateArray()
             .Should().NotContain(c => c.GetProperty("subject").GetString() == "Accepted: Silent " + tag);
     }
+
+    [Fact]
+    public async Task Adding_a_guest_can_notify_only_the_new_guest()
+    {
+        using var lucas = await Client("lucas@acme.test");
+        using var priya = await Client("priya@acme.test");
+        using var jonas = await Client("jonas@acme.test");
+        var title = "Only added " + Guid.NewGuid().ToString("N")[..6];
+        var start = new DateTimeOffset(2027, 3, 2, 9, 0, 0, TimeSpan.Zero);
+        object Body(params string[] guests) => new
+        {
+            summary = title, start, end = start.AddHours(1), allDay = false, timeZone = "UTC", updateOnlyChanged = true,
+            attendees = guests.Select(g => new { name = (string?)null, address = g }).ToArray(), reminderMinutes = (int?)null,
+        };
+        var created = await Data(await lucas.PostAsJsonAsync("/api/v1/calendar/events", Body("priya@acme.test")));
+        await LatestMessage(priya, "Invitation: " + title);
+        int Count(JsonElement list) => list.GetProperty("items").EnumerateArray().Count(c => c.GetProperty("subject").GetString() == "Invitation: " + title);
+        var before = Count(await Data(await priya.GetAsync("/api/v1/mail/conversations?view=all&limit=100&threads=false")));
+
+        await Data(await lucas.PutAsJsonAsync($"/api/v1/calendar/events/{created.GetProperty("id").GetGuid()}", Body("priya@acme.test", "jonas@acme.test")));
+        await LatestMessage(jonas, "Invitation: " + title);
+        Count(await Data(await priya.GetAsync("/api/v1/mail/conversations?view=all&limit=100&threads=false"))).Should().Be(before, "only the added guest is mailed");
+    }
 }
+

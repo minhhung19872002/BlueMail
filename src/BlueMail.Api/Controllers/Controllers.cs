@@ -357,7 +357,7 @@ public sealed class CalendarController(ISender mediator) : ControllerBase
 
     public sealed record EventBody(string Summary, string? Location, string? Description, DateTimeOffset Start, DateTimeOffset End, bool AllDay,
         string? TimeZone, string? RecurrenceRule, IReadOnlyList<BlueMail.Application.Features.Calendar.AttendeeInput>? Attendees, int? ReminderMinutes,
-        string? Color, string? ShowAs = null, bool Private = false);
+        string? Color, string? ShowAs = null, bool Private = false, bool UpdateOnlyChanged = false);
 
     [HttpGet("events")]
     [SelfGuarded(Guarded)]
@@ -454,7 +454,7 @@ public sealed class CalendarController(ISender mediator) : ControllerBase
         ApiResponses.Ok(await mediator.Send(new BlueMail.Application.Features.Calendar.DeleteEventCommand(id, occurrence, owner), ct));
 
     private static BlueMail.Application.Features.Calendar.SaveEventCommand ToCommand(Guid? id, EventBody b) =>
-        new(id, b.Summary ?? "", b.Location, b.Description, b.Start, b.End, b.AllDay, b.TimeZone, b.RecurrenceRule, b.Attendees, b.ReminderMinutes, b.Color, null, b.ShowAs, b.Private);
+        new(id, b.Summary ?? "", b.Location, b.Description, b.Start, b.End, b.AllDay, b.TimeZone, b.RecurrenceRule, b.Attendees, b.ReminderMinutes, b.Color, null, b.ShowAs, b.Private, b.UpdateOnlyChanged);
 }
 
 /// <summary>The user's to-dos (Outlook To Do): smart lists, create from scratch or from a message, complete, delete.</summary>

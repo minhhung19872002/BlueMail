@@ -1987,7 +1987,13 @@
       "hintGuest": "Họ nhận được lời mời; người tổ chức sẽ được báo là bạn đã chuyển tiếp."
     },
     "week": "Tuần {n}",
-    "weeks": "Tuần {from}–{to}"
+    "weeks": "Tuần {from}–{to}",
+    "updates": {
+      "title": "Gửi cập nhật",
+      "body": "Chỉ danh sách khách thay đổi. Gửi cập nhật cho ai?",
+      "changed": "Chỉ người được thêm hoặc bị xoá",
+      "all": "Tất cả khách"
+    }
   },
   "ribbon": {
     "title": "Thanh lệnh",

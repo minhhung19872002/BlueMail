@@ -420,7 +420,7 @@ interface EditorInit {
 
 function EventEditor({ initial, tz, onClose }: { initial: EditorInit; tz: string; onClose: () => void }) {
   const { t } = useTranslation();
-  const { message } = App.useApp();
+  const { message, modal } = App.useApp();
   const qc = useQueryClient();
   const [form] = Form.useForm<EditorValues>();
   const [busy, setBusy] = useState(false);
@@ -473,6 +473,20 @@ function EventEditor({ initial, tz, onClose }: { initial: EditorInit; tz: string
       showAs: v.showAs,
       private: v.private,
     };
+    // Outlook: when only the guest list of a meeting changed, updates may go to the added or removed guests only.
+    const guestsBefore = new Set((e?.attendees ?? []).map((a) => a.address.toLowerCase()));
+    const guestsNow = new Set(input.attendees.map((a) => a.address.toLowerCase()));
+    const guestsChanged = guestsBefore.size !== guestsNow.size || [...guestsNow].some((a) => !guestsBefore.has(a));
+    const detailsSame = !!e && e.summary === input.summary && (e.location ?? null) === input.location && (e.description ?? null) === input.description
+      && Date.parse(e.start) === Date.parse(input.start) && Date.parse(e.end) === Date.parse(input.end) && e.allDay === input.allDay
+      && (e.recurrenceRule ?? null) === (input.recurrenceRule ?? null);
+    if (e?.isOrganizer && guestsChanged && detailsSame && guestsBefore.size > 0) {
+      input.updateOnlyChanged = await new Promise<boolean>((resolve) => modal.confirm({
+        title: t("calendar.updates.title"), content: t("calendar.updates.body"),
+        okText: t("calendar.updates.changed"), cancelText: t("calendar.updates.all"),
+        onOk: () => resolve(true), onCancel: () => resolve(false),
+      }));
+    }
     setBusy(true);
     try {
       if (e) await calendarApi.update(e.id, input, e.owner?.userId);

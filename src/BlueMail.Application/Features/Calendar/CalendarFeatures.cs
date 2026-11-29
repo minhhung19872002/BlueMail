@@ -195,7 +195,8 @@ public sealed record SaveEventCommand(
     string? Color,
     Guid? Owner = null,
     string? ShowAs = null,
-    bool Private = false) : IRequest<EventOccurrenceDto>;
+    bool Private = false,
+    bool UpdateOnlyChanged = false) : IRequest<EventOccurrenceDto>;
 
 public sealed class SaveEventValidator : AbstractValidator<SaveEventCommand>
 {
@@ -231,6 +232,7 @@ public sealed class SaveEventHandler(BlueMailDbContext db, ICurrentUser me, Cale
         var user = await db.Users.AsNoTracking().FirstAsync(u => u.Id == owner, ct);
         CalendarItem e;
         var before = new List<AttendeeDto>();
+        (string, string?, string?, DateTimeOffset, DateTimeOffset, bool, string?)? detailsBefore = null;
         if (c.Id is { } id)
         {
             e = await db.CalendarItems.FirstOrDefaultAsync(x => x.Id == id && x.UserId == owner, ct) ?? throw AppException.NotFound("event_not_found");
@@ -251,6 +253,7 @@ public sealed class SaveEventHandler(BlueMailDbContext db, ICurrentUser me, Cale
             }
 
             before = Calendars.People(e.Attendees);
+            detailsBefore = (e.Summary, e.Location, e.Description, e.StartAt, e.EndAt, e.AllDay, e.RecurrenceRule);
             e.Sequence++;
         }
         else
@@ -299,8 +302,12 @@ public sealed class SaveEventHandler(BlueMailDbContext db, ICurrentUser me, Cale
             await db.SaveChangesAsync(ct);
         }
 
-        // Invitations (or updates) to the guests; a guest removed from the list gets a cancellation.
-        await calendars.SendAsync(user, e, "REQUEST", people.Where(p => !roomAddresses.Contains(p.Address)).ToList(), ct);
+        // Invitations (or updates) to the guests; a guest removed from the list gets a cancellation. Outlook "Send updates only to
+        // added or deleted attendees": when only the guest list changed, the others are not mailed again.
+        var onlyGuestsChanged = c.UpdateOnlyChanged && detailsBefore == (e.Summary, e.Location, e.Description, e.StartAt, e.EndAt, e.AllDay, e.RecurrenceRule);
+        var invited = people.Where(p => !roomAddresses.Contains(p.Address)
+                                        && (!onlyGuestsChanged || before.All(b => !b.Address.Equals(p.Address, StringComparison.OrdinalIgnoreCase)))).ToList();
+        await calendars.SendAsync(user, e, "REQUEST", invited, ct);
         var removed = before.Where(b => people.All(p => !p.Address.Equals(b.Address, StringComparison.OrdinalIgnoreCase))).ToList();
         var removedAddresses = removed.Select(x => x.Address).ToList();
         var removedRooms = await db.Rooms.AsNoTracking().Where(r => removedAddresses.Contains(r.Email)).Select(r => r.Email).ToListAsync(ct);
