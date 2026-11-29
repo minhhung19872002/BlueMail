@@ -16,6 +16,11 @@ import { useShortcuts } from "./ShortcutHost";
 import { inverse } from "./shortcuts";
 import { useSettings, type HoverAction } from "../settings/settingsApi";
 import { useMailTargets } from "../../store/mailTarget";
+import { useNavigate } from "react-router-dom";
+import dayjs from "dayjs";
+import { snoozePresets } from "./snooze";
+import { composeApi } from "../compose/composeApi";
+import { useCompose } from "../compose/composeStore";
 import { avatarColor, dateGroup, initials, senderParts, type DateGroup } from "./mailView";
 import type { ListSort } from "../../api/types";
 
@@ -127,6 +132,73 @@ export function ConversationList({ scope, systemKey, labels, title, openThreadId
   };
 
   const sel = [...selected];
+  const navigate = useNavigate();
+  const openCompose = useCompose((s) => s.open);
+
+  /**
+   * Outlook's right-click menu on a conversation: it acts on the checked conversations when the clicked one is
+   * among them, else on the clicked one alone.
+   */
+  const contextMenu = (c: ConversationSummary): MenuProps => {
+    const ids = selected.has(c.threadId) ? sel : [c.threadId];
+    const one = ids.length === 1;
+    const unread = c.unreadCount > 0;
+    const inbox = labels.find((l) => l.systemKey === "INBOX");
+    const labelItems = (prefix: string) => (userLabels.length === 0
+      ? [{ key: `${prefix}:none`, label: t("mail.noUserLabels"), disabled: true }]
+      : userLabels.map((l) => ({ key: `${prefix}:${l.id}`, label: l.name })));
+    const sender = c.participants.find((p) => p.address.toLowerCase() !== me.email.toLowerCase())?.address;
+    return {
+      items: [
+        { key: "reply", label: t("ribbon.reply"), disabled: !one },
+        { key: "replyAll", label: t("ribbon.replyAll"), disabled: !one },
+        { key: "forward", label: t("ribbon.forward"), disabled: !one },
+        { type: "divider" },
+        systemKey === "TRASH" ? { key: "deleteForever", label: t("mail.deleteForever"), danger: true } : { key: "trash", label: t("mail.delete") },
+        ...(systemKey === "INBOX" ? [{ key: "archive", label: t("mail.archive") }] : []),
+        { key: "move", label: t("ribbon.move"), children: [
+          ...(inbox && systemKey !== "INBOX" ? [{ key: `move:${inbox.id}`, label: t("labels.inbox") }] : []),
+          ...labelItems("move"),
+        ] },
+        { key: "copy", label: t("mail.copyTo"), children: labelItems("copy") },
+        { type: "divider" },
+        { key: unread ? "markRead" : "markUnread", label: unread ? t("mail.markRead") : t("mail.markUnread") },
+        { key: c.pinned ? "unpin" : "pin", label: c.pinned ? t("mail.unpin") : t("mail.pin") },
+        { key: "categorize", label: t("ribbon.categorize"), children: labelItems("copy") },
+        { key: c.starred ? "unstar" : "star", label: c.starred ? t("ribbon.unflag") : t("ribbon.flag") },
+        ...(systemKey !== "SNOOZED" && systemKey !== "TRASH" && systemKey !== "SPAM"
+          ? [{ key: "snooze", label: t("ribbon.snooze"), children: snoozePresets(dayjs(), me.timeZone || "UTC").map((p) => ({ key: `snooze:${p.at.toISOString()}`, label: t(`snooze.${p.key}`) })) }]
+          : []),
+        { key: "quickActions", label: t("mail.setQuickActions") },
+        { type: "divider" },
+        systemKey === "SPAM" ? { key: "notSpam", label: t("mail.notSpam") } : { key: "spam", label: t("ribbon.report") },
+        { type: "divider" },
+        { key: "related", label: t("mail.findRelated"), children: [
+          ...(sender ? [{ key: "fromSender", label: t("mail.fromSender") }] : []),
+          { key: "inConversation", label: t("mail.inConversation") },
+        ] },
+        { key: "view", label: t("mail.view"), children: [{ key: "newWindow", label: t("mail.openNewWindow") }] },
+      ],
+      onClick: ({ key }) => {
+        const [k, arg] = key.split(/:(.*)/s) as [string, string | undefined];
+        if (k === "reply" || k === "replyAll" || k === "forward") {
+          void composeApi.fromMessage(c.latestMessageId, k).then((initial) => openCompose({ initial }), () => message.error(t("errors.actionFailed")));
+        } else if (k === "move" && arg && arg !== "none") void run("moveTo", ids, arg);
+        else if (k === "copy" && arg && arg !== "none") void run("addLabel", ids, arg);
+        else if (k === "snooze" && arg) void run("snooze", ids, undefined, new Date(arg));
+        else if (k === "quickActions") navigate("/settings#hover-actions");
+        else if (k === "fromSender" && sender) navigate(`/mail/search?q=${encodeURIComponent(`from:${sender}`)}`);
+        else if (k === "inConversation") onOpen(c.threadId, c.latestMessageId);
+        else if (k === "newWindow") {
+          const url = new URL(window.location.href);
+          url.searchParams.set("t", c.threadId);
+          window.open(url.toString(), "_blank", "popup,width=1000,height=800");
+        } else if (["trash", "deleteForever", "archive", "markRead", "markUnread", "pin", "unpin", "star", "unstar", "spam", "notSpam"].includes(k)) {
+          void run(k as MailAction, ids);
+        }
+      },
+    };
+  };
   const markAllRead = () => void runBulk("markRead", undefined, undefined, `${scope.q ?? ""} is:unread`.trim());
   // The ribbon acts on the checked conversations (Outlook); "select all N" stays with the list's own bar.
   const setTarget = useMailTargets((s) => s.setList);
@@ -289,6 +361,7 @@ export function ConversationList({ scope, systemKey, labels, title, openThreadId
       previewText={settings?.previewText ?? true}
       previewAttachments={settings?.previewAttachments ?? true}
       hoverActions={settings?.hoverActions ?? ["archive", "trash", "pin", "read"]}
+      contextMenu={() => contextMenu(c)}
       onSnooze={(until) => void run("snooze", [c.threadId], undefined, until)}
     />
   );
@@ -359,6 +432,21 @@ function AttachmentChips({ names }: { names: string[] }) {
   );
 }
 
+/** A long menu opened near the bottom flips up past the top edge: move it back inside the window (Outlook keeps it on screen). */
+function keepOnScreen() {
+  const fit = () => {
+    const el = document.querySelector<HTMLElement>(".bm-ctx-menu:not(.ant-dropdown-hidden)");
+    if (!el) return;
+    const r = el.getBoundingClientRect();
+    if (r.top >= 8 && r.bottom <= window.innerHeight - 8) return;
+    // The popup is placed with top or bottom; pin it from the top instead, inside the window.
+    el.style.bottom = "auto";
+    el.style.top = `${Math.max(8, Math.min(r.top, window.innerHeight - 8 - r.height)) + window.scrollY}px`;
+  };
+  window.setTimeout(fit, 30);
+  window.setTimeout(fit, 250); // after the opening animation
+}
+
 interface RowProps {
   c: ConversationSummary;
   open: boolean;
@@ -378,16 +466,20 @@ interface RowProps {
   previewAttachments: boolean;
   hoverActions: HoverAction[];
   onSnooze: (until: Date) => void;
+  /** Built when the menu opens (Outlook's right-click menu). */
+  contextMenu: () => MenuProps;
 }
 
-function Row({ c, open, checked, onCheck, onOpen, onAction, labels, dragIds, myAddress, time, systemKey, focused, cards, previewText, previewAttachments, hoverActions, onSnooze }: RowProps) {
+function Row({ c, open, checked, onCheck, onOpen, onAction, labels, dragIds, myAddress, time, systemKey, focused, cards, previewText, previewAttachments, hoverActions, onSnooze, contextMenu }: RowProps) {
   const { t } = useTranslation();
   const ref = useRef<HTMLLIElement>(null);
   // The keyboard cursor (j/k) is visible and keeps the row on screen.
   useEffect(() => { if (focused) ref.current?.scrollIntoView({ block: "nearest" }); }, [focused]);
   const unread = c.unreadCount > 0;
   const senders = senderParts(c.participants, myAddress);
+  const [menu, setMenu] = useState<MenuProps | null>(null);
   return (
+    <Dropdown trigger={["contextMenu"]} rootClassName="bm-ctx-menu" menu={menu ?? { items: [] }} onOpenChange={(o) => { setMenu(o ? contextMenu() : null); if (o) keepOnScreen(); }}>
     <li
       ref={ref}
       className={`bm-conv${unread ? " bm-unread" : ""}${open ? " bm-open" : ""}${checked ? " bm-checked" : ""}${focused ? " bm-kbd-focus" : ""}`}
@@ -472,6 +564,7 @@ function Row({ c, open, checked, onCheck, onOpen, onAction, labels, dragIds, myA
         })}
       </span>
     </li>
+    </Dropdown>
   );
 }
 

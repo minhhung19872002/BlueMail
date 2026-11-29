@@ -285,3 +285,18 @@ test("customize the quick actions shown on the message list", async ({ page }) =
   await read.click();
   expect((await s).ok()).toBeTruthy();
 });
+
+test("right-click menu on a conversation, as Outlook", async ({ page }) => {
+  test.skip(isPhone(page), "no right click on phones");
+  await signIn(page, "hoa@bluemail.test");
+  const row = page.locator(".bm-conv").first();
+  await row.click({ button: "right" });
+  const menu = page.locator(".bm-ctx-menu .ant-dropdown-menu").first();
+  for (const item of ["Trả lời", "Chuyển tiếp", "Di chuyển", "Sao chép tới", "Phân loại", "Tạm ẩn", "Đặt thao tác nhanh", "Tìm liên quan"]) {
+    await expect(menu.getByText(item, { exact: true })).toBeVisible();
+  }
+  await page.screenshot({ path: `out/context-menu-${page.viewportSize()?.width}.png` });
+  await menu.getByText("Tìm liên quan", { exact: true }).hover();
+  await page.getByRole("menuitem", { name: "Thư từ người gửi này" }).click();
+  await expect(page).toHaveURL(/\/mail\/search\?q=from%3A/);
+});

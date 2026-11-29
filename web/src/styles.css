@@ -427,3 +427,4 @@ kbd { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; bor
 @media print {
   .bm-print-one .bm-msg:not(.bm-print-target) { display: none !important; }
 }
+.bm-ctx-menu .ant-dropdown-menu { max-block-size: calc(100vh - 16px); overflow-y: auto; }

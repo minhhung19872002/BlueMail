@@ -33,7 +33,7 @@ for the full specification.
 | P11-11 | iPhone Mail run: a physical iPhone (Thunderbird and Outlook already pass) |
 | P12-12 | Skipped by the owner: delivery to Gmail/Outlook.com from 14.225.83.93 waits for the provider's PTR record |
 
-Last full run (2026-11-29): unit 892/892, integration 99/99, web 98/98, e2e 32/32 (+2 skipped on phones: no ribbon, no hover).
+Last full run (2026-11-29): unit 892/892, integration 99/99, web 98/98, e2e 33/33 (+3 skipped on phones: no ribbon, hover or right click).
 
 ## Quick start (development)
 
