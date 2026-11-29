@@ -143,6 +143,9 @@ body { background: var(--bm-bg); color: var(--bm-text); }
   .bm-header, .bm-sider, .bm-list-toolbar, .bm-banner, .bm-attachments button { display: none !important; }
   .bm-panel { min-block-size: 0; padding: 0; }
   .bm-msg-frame { block-size: auto; min-block-size: 60vh; }
+  /* Calendar print: the grid and its title only; events keep their colours. */
+  .bm-cal-toolbar > :not(.bm-cal-title) { display: none !important; }
+  .bm-cal * { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
 }
 .bm-nav-heading { cursor: default; color: var(--bm-textMuted); }
 

@@ -3,7 +3,7 @@ import { useQueries } from "@tanstack/react-query";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { useSettings } from "../settings/settingsApi";
 import { App, Button, DatePicker, Form, Input, Modal, Segmented, Select, Space, Spin, Switch, Tag, Tooltip, Typography } from "antd";
-import { CalendarOutlined, ContactsOutlined, CopyOutlined, DeleteOutlined, EditOutlined, EnvironmentOutlined, ShareAltOutlined, LeftOutlined, LockOutlined, PlusOutlined, RightOutlined, SyncOutlined, TeamOutlined } from "@ant-design/icons";
+import { CalendarOutlined, ContactsOutlined, CopyOutlined, PrinterOutlined, DeleteOutlined, EditOutlined, EnvironmentOutlined, ShareAltOutlined, LeftOutlined, LockOutlined, PlusOutlined, RightOutlined, SyncOutlined, TeamOutlined } from "@ant-design/icons";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import dayjs, { type Dayjs } from "dayjs";
@@ -89,6 +89,10 @@ export function CalendarPage() {
         <Button type="text" icon={<RightOutlined className="bm-flip-rtl" />} aria-label={t("calendar.next")} onClick={() => setAnchor((a) => step(view, a, 1))} />
         <DatePicker aria-label={t("calendar.goTo")} placeholder={t("calendar.goTo")} allowClear={false} format="YYYY-MM-DD"
           onChange={(d) => { if (d) setAnchor(dayjs.tz(d.format("YYYY-MM-DD"), tz).hour(12)); }} />
+        {/* Outlook "Print": the view as shown (day, week or month), without the toolbars. */}
+        <Tooltip title={t("calendar.print")}>
+          <Button type="text" icon={<PrinterOutlined />} aria-label={t("calendar.print")} onClick={() => window.print()} />
+        </Tooltip>
         <Typography.Title level={4} id="cal-title" className="bm-cal-title">{title}</Typography.Title>
         {/* Outlook "Show week numbers". */}
         {settings?.showWeekNumbers && (

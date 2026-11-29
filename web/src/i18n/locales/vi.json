@@ -2035,7 +2035,8 @@
     "duplicate": "Nhân bản",
     "editRecurring": "Sửa sự kiện lặp lại",
     "editThis": "Chỉ lần này",
-    "editSeries": "Cả chuỗi"
+    "editSeries": "Cả chuỗi",
+    "print": "In lịch"
   },
   "ribbon": {
     "title": "Thanh lệnh",

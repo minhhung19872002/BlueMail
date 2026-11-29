@@ -2035,7 +2035,8 @@
     "duplicate": "Duplicate",
     "editRecurring": "Change a repeating event",
     "editThis": "Only this one",
-    "editSeries": "The whole series"
+    "editSeries": "The whole series",
+    "print": "Print calendar"
   },
   "ribbon": {
     "title": "Ribbon",
