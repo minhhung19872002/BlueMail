@@ -964,7 +964,8 @@
     "managerIs": "Quản lý: {name}",
     "favorites": "Yêu thích",
     "favorite": "Thêm {name} vào yêu thích",
-    "unfavorite": "Bỏ {name} khỏi yêu thích"
+    "unfavorite": "Bỏ {name} khỏi yêu thích",
+    "mails": "Thư qua lại với {name}"
   },
   "settings": {
     "title": "Cài đặt",

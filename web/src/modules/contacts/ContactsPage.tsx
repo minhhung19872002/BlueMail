@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { App, Avatar, Button, Checkbox, DatePicker, Dropdown, Empty, Input, List, Modal, Pagination, Select, Space, Tabs, Tag, Typography, Upload } from "antd";
-import { CalendarOutlined, DeleteOutlined, DownloadOutlined, EditOutlined, FlagOutlined, MailOutlined, MergeCellsOutlined, MinusCircleOutlined, PlusOutlined, TeamOutlined, UploadOutlined, UserOutlined, StarFilled, StarOutlined } from "@ant-design/icons";
+import { CalendarOutlined, DeleteOutlined, DownloadOutlined, EditOutlined, FlagOutlined, MailOutlined, MergeCellsOutlined, MinusCircleOutlined, PlusOutlined, TeamOutlined, UploadOutlined, UserOutlined, StarFilled, StarOutlined, SearchOutlined } from "@ant-design/icons";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { ApiError } from "../../api/client";
@@ -143,6 +143,9 @@ function ContactList({ other, favorites = false }: { other: boolean; favorites?:
         <List.Item actions={[
           ...(c.emails[0] ? [<Button key="m" type="text" icon={<MailOutlined />} aria-label={t("contacts.write", { name: c.displayName })}
             onClick={() => openCompose({ initial: { ...emptyDraft(), to: [{ name: c.displayName, address: c.emails[0]!.value }] } })} />] : []),
+          // Outlook contact card "Emails": the mail exchanged with this person (any of their addresses).
+          ...(c.emails[0] ? [<Button key="mails" type="text" icon={<SearchOutlined />} aria-label={t("contacts.mails", { name: c.displayName })}
+            onClick={() => navigate(`/mail/search?q=${encodeURIComponent(c.emails.map((e) => `from:${e.value} OR to:${e.value}`).join(" OR "))}`)} />] : []),
           // Outlook: "Meeting" and "Follow Up" from a contact.
           ...(c.emails[0] ? [<Button key="meet" type="text" icon={<CalendarOutlined />} aria-label={t("contacts.meet", { name: c.displayName })}
             onClick={() => navigate(`/calendar?meet=1&title=&guests=${encodeURIComponent(c.emails[0]!.value)}`)} />] : []),
