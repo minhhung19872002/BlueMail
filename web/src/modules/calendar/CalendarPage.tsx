@@ -314,7 +314,8 @@ function EventDetails({ event, onClose, onEdit }: { event: CalendarEvent; onClos
       new Intl.DateTimeFormat(fmt.locale, { timeZone: fmt.timeZone, timeStyle: "short", hourCycle: fmt.hourCycle ?? undefined }).format(new Date(event.end))}`;
   const owner = event.owner;
   // A contact's birthday is changed in Contacts, not here.
-  const birthday = event.kind === "BIRTHDAY";
+  // A contact's birthday or anniversary: changed in Contacts.
+  const birthday = event.kind === "BIRTHDAY" || event.kind === "ANNIVERSARY";
   const holiday = event.kind === "HOLIDAY";
   const navigate = useNavigate();
   const canChange = !birthday && !holiday && (!owner || (owner.permission === "EDIT" && event.attendees.length === 0));

@@ -335,6 +335,11 @@ public class CalendarTests(StackFixture stack)
         events[0].GetProperty("allDay").GetBoolean().Should().BeTrue();
         events[0].GetProperty("summary").GetString().Should().Contain("Birthday " + tag);
 
+        // The contact's anniversary shows too, every year on its day.
+        var anniversary = (await Data(await sofia.GetAsync(Range(new DateTimeOffset(2027, 10, 19, 0, 0, 0, TimeSpan.Zero), new DateTimeOffset(2027, 10, 22, 0, 0, 0, TimeSpan.Zero)))))
+            .EnumerateArray().Where(e => e.GetProperty("kind").GetString() == "ANNIVERSARY" && e.GetProperty("id").GetGuid() == id).ToList();
+        anniversary.Should().ContainSingle().Which.GetProperty("start").GetDateTimeOffset().Should().Be(new DateTimeOffset(2027, 10, 20, 0, 0, 0, TimeSpan.Zero));
+
         // Someone viewing her shared calendar does not get her contacts' birthdays.
         using var tomas = await Client("tomas@acme.test");
         var sofiaId = (await Data(await sofia.GetAsync("/api/v1/me"))).GetProperty("id").GetGuid();

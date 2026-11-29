@@ -263,6 +263,7 @@
   "invite.reply.accepted.subject": "Accepted: {summary}",
   "invite.reply.accepted.body": "{name} has accepted this meeting.\r\n",
   "calendar.birthday": "{name}'s birthday",
+  "calendar.anniversary": "{name}'s anniversary",
   "calendar.out_of_office": "Out of office",
   "calendar.holiday.vn.new_year": "New Year's Day",
   "calendar.holiday.vn.tet_eve": "Lunar New Year's Eve",

@@ -263,6 +263,7 @@
   "invite.reply.accepted.subject": "Đã chấp nhận: {summary}",
   "invite.reply.accepted.body": "{name} đã chấp nhận cuộc họp này.\r\n",
   "calendar.birthday": "Sinh nhật {name}",
+  "calendar.anniversary": "Ngày kỷ niệm của {name}",
   "calendar.out_of_office": "Vắng mặt",
   "calendar.holiday.vn.new_year": "Tết Dương lịch",
   "calendar.holiday.vn.tet_eve": "Giao thừa Tết Nguyên đán",
