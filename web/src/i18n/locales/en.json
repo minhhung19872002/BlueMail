@@ -72,7 +72,19 @@
     "largest": "Largest messages",
     "findLarge": "Find mail over 5 MB",
     "subject": "Subject",
-    "from": "From"
+    "from": "From",
+    "cleanShort": "Delete older…",
+    "clean": "Delete older mail in {folder}",
+    "cleanTitle": "Delete older mail in {folder}?",
+    "cleanBody": "Messages older than {period} move to Trash (they can be restored for 30 days).",
+    "cleanOk": "Move to Trash",
+    "cleanStarted": "Moving the older messages to Trash…",
+    "period": {
+      "3m": "3 months",
+      "6m": "6 months",
+      "1y": "1 year",
+      "2y": "2 years"
+    }
   },
   "mail": {
     "emptyLabel": "No conversations in {label}",

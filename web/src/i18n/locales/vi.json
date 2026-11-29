@@ -72,7 +72,19 @@
     "largest": "Thư lớn nhất",
     "findLarge": "Tìm thư lớn hơn 5 MB",
     "subject": "Tiêu đề",
-    "from": "Người gửi"
+    "from": "Người gửi",
+    "cleanShort": "Xoá thư cũ…",
+    "clean": "Xoá thư cũ trong {folder}",
+    "cleanTitle": "Xoá thư cũ trong {folder}?",
+    "cleanBody": "Thư cũ hơn {period} được chuyển vào Thùng rác (khôi phục được trong 30 ngày).",
+    "cleanOk": "Chuyển vào Thùng rác",
+    "cleanStarted": "Đang chuyển thư cũ vào Thùng rác…",
+    "period": {
+      "3m": "3 tháng",
+      "6m": "6 tháng",
+      "1y": "1 năm",
+      "2y": "2 năm"
+    }
   },
   "mail": {
     "emptyLabel": "Không có hội thoại nào trong {label}",
