@@ -251,6 +251,12 @@ test("show declined events: struck through on my own calendar", async ({ page, b
       await expect(view).toBeHidden();
     }
     await minh.close();
+    // Like Outlook, hoa's copy goes when she opens the cancellation: open it so her calendar is clean again.
+    await expect(async () => {
+      await page.goto(`/mail/search?q=${encodeURIComponent(`subject:"${title}"`)}`);
+      await page.locator(".bm-conv-main").first().click();
+      await expect(page.getByText("Cuộc họp này đã bị huỷ.").first()).toBeVisible({ timeout: 3_000 });
+    }).toPass({ timeout: 60_000, intervals: [2_000] });
   }
 });
 
