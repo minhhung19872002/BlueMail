@@ -100,7 +100,7 @@ Decisions: `docs/00-quyet-dinh-ky-thuat.md`. Bugs (including our own): `docs/08-
 - Policies: add a key to `PolicyKeys` and read it where it acts (`PolicyService`); `Every_policy_key_has_a_reader` enforces it.
 - Domain records come from `DomainRecordPlanner` (customer domains include `_spf.<platform>`); keep `scripts/dev-gen-zones.py`
   matching it, then `docker restart bluemail-dev-dns-1`. Integration tests use `stack.Dns` (`FakeDomainDns`) for DNS answers.
-- Seed platform admin must change password at first sign-in; tests clear `MustChangePassword`/`TwoFactorEnabled` before using it.
+- Platform administrators are BlueID people with the role `Mail.PlatformAdmin` (docs/13 R8); in tests the sample platform admin gets it in its token.
 
 ## Compliance and migration (Phase 10)
 - `BlueMail.Protocols.Imap`: shared reader/parser + import client (Phase 11 adds the server on the same parser). Interop:
@@ -114,7 +114,7 @@ Decisions: `docs/00-quyet-dinh-ky-thuat.md`. Bugs (including our own): `docs/08-
 ## Mail programs (Phase 11)
 - `BlueMail.Submission` (compose `submission`, 10.77.0.27, host ports 55587/55465) and `BlueMail.Imap` (`imap`, 10.77.0.28,
   55143/55994) use the dev certificate `deploy/dev/tls` (SANs smtp/imap/mx.bluemail.test). Rebuild them with mx.
-- Sign-in for both: `MailLoginService` (passwords, app passwords, BlueID tokens, brute-force counters in Valkey).
+- Sign-in for both: `MailLoginService` (BlueID app passwords and BlueID tokens only, brute-force counters in Valkey; docs/13 3.5).
 - IMAP session code: `src/BlueMail.Imap/ImapSession*.cs`; store queries `MailStore/ImapStore.cs`; writes only through
   `ApplyAsync`/`DeliverAsync`. After IMAP changes run `sh scripts/dev-phase11-check.sh` (imaptest must stay 0/460).
 - SMTP AUTH lives in `SmtpServerSession` (pending SASL line state); MX passes no Authenticate and offers no AUTH.
