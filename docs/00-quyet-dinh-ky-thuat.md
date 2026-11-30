@@ -516,3 +516,15 @@ dev thật (đăng nhập; khoá người → web, IMAP IDLE, SMTP cắt < 5 gi�
 **Việc phải đổi lại khi gói lên GitHub Packages**: B0–B2 dùng tạm feed cục bộ ngoài kho (`dotnet pack` từ bản clone BlueID vào
 `%BM_BLUEID_LOCAL_FEED%`, thêm nguồn bằng `dotnet nuget add source` chỉ trên máy dev). Khi chủ sản phẩm đẩy thẻ `v1.18.0`: gỡ nguồn
 cục bộ, khôi phục gói từ nguồn `blueid` của GitHub Packages, kiểm `dotnet restore --locked-mode`/CI với `packages: read`.
+
+## D38. Khoá người dùng/tenant suy ra từ `sub`/`tid`; bản sao danh bạ trong lúc chuyển (2026-11-30)
+
+- Hợp đồng BlueID mục 1: `sub`, `tid` là **chuỗi mờ** (hiện là UUID), không được dựa vào định dạng. BlueMail dùng khoá `Guid` ở mọi
+  bảng thư, nên khoá nội bộ **suy ra cố định** từ chuỗi: chuỗi là UUID thì dùng đúng UUID đó (hộp thư khoá theo `sub` đúng nghĩa),
+  ngược lại UUID v5 (không gian tên riêng của BlueMail) của chuỗi. Bảng sao giữ cả chuỗi gốc (`sub`/`tid`) để so sánh nguyên chuỗi
+  và để gọi lại BlueID. Một hàm duy nhất (`BlueIdKeys`) làm việc này.
+- Trong lúc chạy song song (B1–B6), bản sao chỉ đọc của danh bạ được ghi vào **chính các bảng `users`/`tenants` hiện có** (không mật
+  khẩu, không 2FA) bởi một luồng đồng bộ duy nhất (delta + sự kiện); mọi chỗ đọc `db.Users` giữ nguyên. B7 tách thành schema
+  `directory` (bản sao hồ sơ) + bảng tài khoản thư của BlueMail (dung lượng, IMAP bật/tắt, khoá gửi thư) và bỏ cột danh tính.
+- Gói `BlueID.AspNetCore` chỉ dùng qua API công khai mà `docs/11` mô tả (đã xem chữ ký công khai của gói, không xem mã của nó).
+
