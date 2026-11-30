@@ -20,6 +20,8 @@ export interface MailSettings {
   readingPane: "NONE" | "RIGHT" | "BELOW";
   conversationView: boolean;
   /** Outlook "Message preview": text under the subject, attachment names in the list. */
+  /** Outlook "Preview links in email": a pasted link gets a card with the page's title and description. */
+  linkPreview: boolean;
   /** Outlook "Show sender images" in the message list. */
   showSenderImages: boolean;
   previewText: boolean;

@@ -5,7 +5,7 @@ import {
   ItalicOutlined, LinkOutlined, OrderedListOutlined, PictureOutlined, StrikethroughOutlined, TableOutlined, UnderlineOutlined,
   UnorderedListOutlined, FormatPainterOutlined, MinusOutlined, MenuFoldOutlined, MenuUnfoldOutlined, HighlightOutlined, SmileOutlined, MenuOutlined, UndoOutlined, RedoOutlined,
 } from "@ant-design/icons";
-import { EditorContent, useEditor, type Editor } from "@tiptap/react";
+import { EditorContent, useEditor, type Editor, type JSONContent } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
 import TextAlign from "@tiptap/extension-text-align";
 import { TextStyleKit } from "@tiptap/extension-text-style";
@@ -14,7 +14,7 @@ import { TableKit } from "@tiptap/extension-table";
 import { Placeholder } from "@tiptap/extensions";
 import { useTranslation } from "react-i18next";
 import { emojis, fontFamilies, fontSizes, highlightColors, textColors } from "./editorPalette";
-import { composeApi, type Suggestion } from "./composeApi";
+import { type LinkPreview, composeApi, type Suggestion } from "./composeApi";
 import { mentionQuery } from "./compose";
 import { applyFormat, copyFormat, Subscript, Superscript, type CopiedFormat } from "./editorMarks";
 
@@ -37,6 +37,8 @@ interface Props {
   ariaLabel: string;
   /** Outlook "@mention": called with the person picked after typing "@name" (the compose window adds them to To). */
   onMention?: (person: Suggestion) => void;
+  /** Outlook "Preview links in email": the preview of a pasted link, or null (no card). */
+  onLinkPreview?: (url: string) => Promise<LinkPreview | null>;
 }
 
 interface MentionState {
@@ -48,8 +50,10 @@ interface MentionState {
 }
 
 /** The message editor (PROMPT 6.4): TipTap with only free extensions; the browser's spell checker stays on. */
-export function MailEditor({ initialHtml, onChange, onImage, onReady, ariaLabel, onMention }: Props) {
+export function MailEditor({ initialHtml, onChange, onImage, onReady, ariaLabel, onMention, onLinkPreview }: Props) {
   const { t } = useTranslation();
+  const previewRef = useRef(onLinkPreview);
+  previewRef.current = onLinkPreview;
   const [mention, setMention] = useState<MentionState | null>(null);
   const [people, setPeople] = useState<Suggestion[]>([]);
   const [active, setActive] = useState(0);
@@ -69,7 +73,11 @@ export function MailEditor({ initialHtml, onChange, onImage, onReady, ariaLabel,
     content: initialHtml,
     editorProps: {
       attributes: { class: "bm-editor", spellcheck: "true", "aria-label": ariaLabel, role: "textbox", "aria-multiline": "true" },
-      handlePaste: (_view, event) => insertImages(event.clipboardData?.files),
+      handlePaste: (_view, event) => {
+        if (insertImages(event.clipboardData?.files)) return true;
+        previewLink(event.clipboardData?.getData("text/plain") ?? "");
+        return false; // the link itself is pasted as usual
+      },
       handleDrop: (_view, event) => insertImages((event as DragEvent).dataTransfer?.files),
       handleKeyDown: (_view, event) => {
         const p = picker.current;
@@ -117,6 +125,30 @@ export function MailEditor({ initialHtml, onChange, onImage, onReady, ariaLabel,
     pick: () => pickPerson(people[active]),
     close: () => setMention(null),
   };
+
+  /**
+   * Outlook link preview: when the paste is a single web address, a one-cell table follows the paragraph with the page's
+   * title (linked), description and site. Inserted as text nodes, never as HTML; delete it like any table.
+   */
+  function previewLink(text: string) {
+    const url = text.trim();
+    const preview = previewRef.current;
+    if (!preview || !/^https?:\/\/\S+$/i.test(url) || url.length > 2048) return;
+    void preview(url).then((p) => {
+      if (!p || !editor || editor.isDestroyed) return;
+      const para = (content: JSONContent[]): JSONContent => ({ type: "paragraph", content });
+      const cell: JSONContent[] = [
+        para([{ type: "text", text: p.title, marks: [{ type: "bold" }, { type: "link", attrs: { href: url } }] }]),
+        ...(p.description ? [para([{ type: "text", text: p.description }])] : []),
+        para([{ type: "text", text: p.site, marks: [{ type: "italic" }] }]),
+      ];
+      // After the paragraph the cursor is in; the cursor stays where the user is typing.
+      const { from, to } = editor.state.selection;
+      const at = editor.state.selection.$from.after(1);
+      editor.chain().insertContentAt(at, { type: "table", content: [{ type: "tableRow", content: [{ type: "tableCell", content: cell }] }] })
+        .setTextSelection({ from, to }).run();
+    }, () => undefined);
+  }
 
   function insertImages(files: FileList | null | undefined): boolean {
     const images = [...(files ?? [])].filter((f) => f.type.startsWith("image/"));

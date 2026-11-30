@@ -363,6 +363,7 @@ export function ComposeWindow({ w }: { w: ComposeWindowState }) {
           </div>
           <MailEditor initialHtml={state.html} onChange={(html) => patch({ html })} onImage={onImage} ariaLabel={t("compose.body")}
             onReady={(e) => { editorRef.current = e; }}
+            onLinkPreview={settings?.linkPreview === false ? undefined : (url) => composeApi.linkPreview(url).catch(() => null)}
             onMention={(p) => {
               // Outlook: mentioning someone adds them to To.
               const s = stateRef.current ?? state;

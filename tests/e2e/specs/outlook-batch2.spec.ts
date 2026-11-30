@@ -267,3 +267,28 @@ test("sender images can be hidden in the message list", async ({ page }) => {
   }
 });
 
+test("link preview: a pasted web address gets a card", async ({ page }) => {
+  test.skip(isPhone(page), "same editor on phones");
+  await signIn(page, "hoa@bluemail.test");
+  await openCompose(page);
+  const body = page.locator(".ProseMirror").first();
+  await body.click();
+  const url = "https://example.com/";
+  const preview = page.waitForResponse((r) => r.url().includes("/api/v1/mail/link-preview"));
+  await body.evaluate((el, u) => {
+    const dt = new DataTransfer();
+    dt.setData("text/plain", u);
+    el.dispatchEvent(new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true }));
+  }, url);
+  const answer = await (await preview).json() as { data: { title: string } | null };
+  test.skip(answer.data === null, "the dev machine cannot reach example.com");
+  const card = body.locator("table");
+  await expect(card.getByRole("link", { name: answer.data!.title })).toHaveAttribute("href", url);
+  await expect(card).toContainText("example.com");
+  await expect(body.getByText(url, { exact: true })).toBeVisible();
+  // Typing goes on after the link, not into the card.
+  await page.keyboard.type(" tiếp");
+  await expect(card).not.toContainText("tiếp");
+  await page.screenshot({ path: `out/link-preview-${page.viewportSize()?.width}.png` });
+  await page.getByRole("button", { name: "Huỷ thư nháp" }).click();
+});

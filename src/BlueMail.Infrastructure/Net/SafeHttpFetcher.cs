@@ -6,7 +6,10 @@ namespace BlueMail.Infrastructure.Net;
 
 public sealed record FetchedImage(byte[] Content, string ContentType);
 
-public enum FetchFailure { BadUrl, Forbidden, NotFound, NotAnImage, TooLarge, Upstream }
+public enum FetchFailure { BadUrl, Forbidden, NotFound, NotAnImage, NotAPage, TooLarge, Upstream }
+
+/// <summary>The start of an HTML page (for link previews): where it ended up after redirects, and its text.</summary>
+public sealed record FetchedPage(Uri Url, string Html);
 
 public sealed class FetchException(FetchFailure reason) : Exception("Image fetch failed: " + reason)
 {
@@ -237,6 +240,100 @@ public sealed class SafeHttpFetcher : IDisposable
                 var image = new FetchedImage(ms.ToArray(), type.ToLowerInvariant());
                 _cache.Set(url, image, new MemoryCacheEntryOptions { Size = image.Content.Length + 256, AbsoluteExpirationRelativeToNow = TimeSpan.FromHours(6) });
                 return image;
+            }
+        }
+
+        throw new FetchException(FetchFailure.Upstream);
+    }
+
+    /// <summary>The most of a page a link preview reads: its head is near the start.</summary>
+    public const int MaxPageBytes = 256 * 1024;
+
+    /// <summary>
+    /// The first <see cref="MaxPageBytes"/> of an HTML page, with the same address checks and hand-followed redirects as
+    /// images; anything but text/html is refused. Decoded with the charset the server declares (UTF-8 otherwise).
+    /// </summary>
+    public async Task<FetchedPage> FetchPageAsync(string url, CancellationToken ct)
+    {
+        if (_cache.TryGetValue("page:" + url, out FetchedPage? hit) && hit is not null)
+        {
+            return hit;
+        }
+
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || !IsAllowedUrl(uri))
+        {
+            throw new FetchException(FetchFailure.BadUrl);
+        }
+
+        for (var hop = 0; hop <= MaxRedirects; hop++)
+        {
+            using var req = new HttpRequestMessage(HttpMethod.Get, uri);
+            req.Headers.Accept.ParseAdd("text/html");
+            HttpResponseMessage resp;
+            try
+            {
+                resp = await _http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct);
+            }
+            catch (HttpRequestException ex) when (ex.InnerException is FetchException fe)
+            {
+                throw fe;
+            }
+            catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException && !ct.IsCancellationRequested)
+            {
+                throw new FetchException(FetchFailure.Upstream);
+            }
+
+            using (resp)
+            {
+                if ((int)resp.StatusCode is >= 300 and < 400 && resp.Headers.Location is { } loc)
+                {
+                    var next = loc.IsAbsoluteUri ? loc : new Uri(uri, loc);
+                    if (!IsAllowedUrl(next))
+                    {
+                        throw new FetchException(FetchFailure.Forbidden);
+                    }
+
+                    uri = next;
+                    continue;
+                }
+
+                if (resp.StatusCode == HttpStatusCode.NotFound)
+                {
+                    throw new FetchException(FetchFailure.NotFound);
+                }
+
+                if (!resp.IsSuccessStatusCode)
+                {
+                    throw new FetchException(FetchFailure.Upstream);
+                }
+
+                if (!string.Equals(resp.Content.Headers.ContentType?.MediaType, "text/html", StringComparison.OrdinalIgnoreCase))
+                {
+                    throw new FetchException(FetchFailure.NotAPage);
+                }
+
+                await using var body = await resp.Content.ReadAsStreamAsync(ct);
+                var buf = new byte[MaxPageBytes];
+                var read = 0;
+                int n;
+                while (read < buf.Length && (n = await body.ReadAsync(buf.AsMemory(read), ct)) > 0)
+                {
+                    read += n; // the rest of a long page is not needed
+                }
+
+                System.Text.Encoding encoding;
+                try
+                {
+                    encoding = resp.Content.Headers.ContentType?.CharSet is { Length: > 0 } cs ? System.Text.Encoding.GetEncoding(cs.Trim('"')) : System.Text.Encoding.UTF8;
+                }
+                catch (ArgumentException)
+                {
+                    encoding = System.Text.Encoding.UTF8;
+                }
+
+                var page = new FetchedPage(uri, encoding.GetString(buf, 0, read));
+                _cache.Set("page:" + url, page, new MemoryCacheEntryOptions { Size = (read * 2) + 256, AbsoluteExpirationRelativeToNow = TimeSpan.FromHours(1) });
+                return page;
             }
         }
 

@@ -126,6 +126,52 @@ public class SafeHttpFetcherTests
     }
 }
 
+public class LinkPreviewTests
+{
+    private static readonly Uri Page = new("https://tin.example.vn/bai-viet/1");
+
+    [Fact]
+    public void Open_graph_comes_first_then_title_and_description()
+    {
+        const string html = """
+            <html><head><meta charset="utf-8"><title>Fallback &amp; title</title>
+            <meta property="og:title" content="Giá vàng hôm nay &#8211; tăng mạnh">
+            <meta content='Thị trường   biến động
+            mạnh' property='og:description'>
+            <meta property="og:site_name" content="Tin Example">
+            <meta name="description" content="not used">
+            </head><body><meta property="og:title" content="in the body: ignored"></body></html>
+            """;
+        LinkPreviewParser.Parse(html, Page).Should().Be(new LinkPreviewDto(Page.AbsoluteUri, "Giá vàng hôm nay – tăng mạnh", "Thị trường biến động mạnh", "Tin Example"));
+
+        LinkPreviewParser.Parse("<head><TITLE> Chỉ có tiêu đề </TITLE><meta name=description content=Mô_tả></head>", Page)
+            .Should().Be(new LinkPreviewDto(Page.AbsoluteUri, "Chỉ có tiêu đề", "Mô_tả", "tin.example.vn"));
+        LinkPreviewParser.Parse("<head><meta name=\"viewport\" content=\"x\"></head>", Page).Should().BeNull("no title: no card");
+    }
+
+    [Fact]
+    public void Text_is_plain_and_cut()
+    {
+        var html = $"<head><meta property=\"og:title\" content=\"&lt;script&gt;alert(1)&lt;/script&gt;\u0007\"><meta property=\"og:description\" content=\"{new string('a', 500)}\"></head>";
+        var p = LinkPreviewParser.Parse(html, Page)!;
+        p.Title.Should().Be("<script>alert(1)</script>", "kept as text: the web app inserts it as text, never as HTML");
+        p.Description!.Length.Should().Be(LinkPreviewParser.MaxDescription);
+        p.Description.Should().EndWith("…");
+    }
+
+    [Fact]
+    public async Task Pages_on_internal_addresses_are_refused()
+    {
+        using var f = new SafeHttpFetcher((_, _) => Task.FromResult(new[] { IPAddress.Parse("10.0.0.5") }));
+        (await f.Awaiting(x => x.FetchPageAsync("https://intranet.example/", default)).Should().ThrowAsync<FetchException>())
+            .Which.Reason.Should().Be(FetchFailure.Forbidden);
+        (await f.Awaiting(x => x.FetchPageAsync("http://127.0.0.1:8080/", default)).Should().ThrowAsync<FetchException>())
+            .Which.Reason.Should().Be(FetchFailure.BadUrl);
+        (await f.Awaiting(x => x.FetchPageAsync("file:///etc/passwd", default)).Should().ThrowAsync<FetchException>())
+            .Which.Reason.Should().Be(FetchFailure.BadUrl);
+    }
+}
+
 public class SignedUrlTests
 {
     private static readonly SignedUrls Signer = new(new KeyService(RandomNumberGenerator.GetBytes(32)));

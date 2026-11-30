@@ -55,6 +55,24 @@ public class MailReadingApiTests(StackFixture stack)
     private static string Path(string signedUrl) => new Uri(signedUrl).PathAndQuery;
 
     [Fact]
+    public async Task Link_preview_never_reaches_internal_addresses()
+    {
+        using var api = await Client("thao@bluemail.test");
+        // The stack's own services and the cloud metadata address: no preview, no error that tells what is there.
+        foreach (var url in new[] { "http://10.77.0.25/", "http://169.254.169.254/latest/meta-data/", "http://localhost/" })
+        {
+            var r = await api.GetAsync("/api/v1/mail/link-preview?url=" + Uri.EscapeDataString(url));
+            r.StatusCode.Should().Be(HttpStatusCode.OK, url);
+            (await Data(r)).ValueKind.Should().Be(JsonValueKind.Null, url);
+        }
+
+        foreach (var url in new[] { "file:///etc/passwd", "http://example.com:8080/", "gopher://example.com/", "not a url" })
+        {
+            (await api.GetAsync("/api/v1/mail/link-preview?url=" + Uri.EscapeDataString(url))).StatusCode.Should().Be(HttpStatusCode.BadRequest, url);
+        }
+    }
+
+    [Fact]
     public async Task Inbox_list_thread_body_and_cursor_paging()
     {
         var tag = Guid.NewGuid().ToString("N")[..8];

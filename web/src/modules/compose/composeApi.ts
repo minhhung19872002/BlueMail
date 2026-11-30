@@ -106,8 +106,17 @@ export const emptyDraft = (): DraftState => ({
   from: null, to: [], cc: [], bcc: [], subject: "", html: "", inReplyTo: null, references: [], replyToMessageId: null, mode: "new", attachments: [],
 });
 
+/** Outlook link preview: what the server read of a public page (null when it has nothing to show). */
+export interface LinkPreview {
+  url: string;
+  title: string;
+  description: string | null;
+  site: string;
+}
+
 export const composeApi = {
   fromOptions: () => api.get<FromOption[]>("/api/v1/mail/compose/from-options"),
+  linkPreview: (url: string) => api.get<LinkPreview | null>(`/api/v1/mail/link-preview?url=${encodeURIComponent(url)}`),
   fromMessage: (messageId: string, mode: "reply" | "replyAll" | "forward" | "forwardAttachment" | "resend") =>
     api.get<DraftState>(`/api/v1/mail/compose/from-message/${messageId}?mode=${mode}`),
   suggest: (q: string) => api.get<Suggestion[]>(`/api/v1/mail/compose/suggest?q=${encodeURIComponent(q)}`),

@@ -26,6 +26,9 @@ public sealed record MailSettings
     /// <summary>Outlook View > Message preview: the first words of the text and the attachment names in the list.</summary>
     public bool PreviewText { get; init; } = true;
 
+    /// <summary>Outlook "Preview links in email": a pasted link gets a card with the page's title and description.</summary>
+    public bool LinkPreview { get; init; } = true;
+
     /// <summary>Outlook "Show sender images" in the message list.</summary>
     public bool ShowSenderImages { get; init; } = true;
 

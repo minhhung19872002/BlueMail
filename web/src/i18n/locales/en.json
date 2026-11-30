@@ -1130,7 +1130,8 @@
     "readAsPlainText": "Read all mail in plain text",
     "newMailSound": "Play a sound when new mail arrives",
     "emptyTrashOnSignOut": "Empty Trash when signing out",
-    "senderImages": "Show sender images in the message list"
+    "senderImages": "Show sender images in the message list",
+    "linkPreview": "Preview links in email (pasting a web address adds the page's title and description)"
   },
   "shortcuts": {
     "title": "Keyboard shortcuts",

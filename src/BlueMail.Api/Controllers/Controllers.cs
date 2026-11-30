@@ -176,6 +176,12 @@ public sealed class MailController(ISender mediator) : ControllerBase
         ApiResponses.Ok(await mediator.Send(new BlueMail.Application.Features.Calendar.RespondInviteCommand(mailboxId, id, body.Response, body.SendReply,
             body.ProposedStart, body.ProposedEnd, body.Comment, body.OccurrenceDate), ct));
 
+    /// <summary>Outlook "Preview links in email": title, description and site of a public page (null when it has none).</summary>
+    [HttpGet("link-preview")]
+    [SelfGuarded("reads public pages only (SafeHttpFetcher); no mailbox data")]
+    public async Task<ApiResponse<BlueMail.Application.Features.Mail.LinkPreviewDto?>> LinkPreview([FromQuery] string url, CancellationToken ct) =>
+        ApiResponses.Ok(await mediator.Send(new BlueMail.Application.Features.Mail.LinkPreviewQuery(url), ct));
+
     /// <summary>Outlook "Accept proposal": the organizer moves the meeting to the time a guest proposed (COUNTER) and sends the update.</summary>
     [HttpPost("messages/{id:guid}/invite/accept-proposal")]
     [SelfGuarded(Guarded)]

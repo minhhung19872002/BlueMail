@@ -141,6 +141,8 @@ function General() {
           <Radio value="HTML">{t("settings.composeFormat.html")}</Radio>
           <Radio value="PLAIN">{t("settings.composeFormat.plain")}</Radio>
         </Radio.Group> <span>{t("settings.composeFormat.title")}</span>
+        {/* Outlook "Preview links in email". */}
+        <Checkbox checked={s.linkPreview} onChange={(e) => save({ linkPreview: e.target.checked })}>{t("settings.linkPreview")}</Checkbox>
         <br />
         {/* Outlook "AutoArchive": old read mail leaves the Inbox by itself. */}
         <Select size="small" style={{ minInlineSize: 220 }} value={s.autoArchiveDays ?? 0} aria-label={t("settings.autoArchive.title")}
