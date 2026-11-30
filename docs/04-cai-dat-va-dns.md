@@ -126,7 +126,7 @@ BlueMail đăng nhập và đọc danh bạ qua BlueID dùng chung. Trên máy d
 - CSDL riêng cho chế độ blueid (`bluemail_blueid`, `dev-run.sh` tự dùng khi `BM_IDENTITY=blueid`): tạo database, rồi
   `CREATE EXTENSION unaccent; CREATE EXTENSION pg_trgm; CREATE EXTENSION pgcrypto;` trên nó (script init chỉ chạy cho `bluemail`), rồi
   `dotnet ef database update` với `BM_DB_CONNECTION` trỏ tới nó. Chạy API: `BM_IDENTITY=blueid BM_BLUEID_KEY_FILE=… BM_BLUEID_CA_FILE=…
-  sh scripts/dev-run.sh api`; `web/public/config.json` thêm `"auth": "bff", "blueIdPortal": "https://id.blue.test:54443/"` (không commit).
+  sh scripts/dev-run.sh api` (và `… dev-run.sh imap`: IMAP trên host, cổng 56143/56993, cho e2e); `web/public/config.json` thêm `"auth": "bff", "blueIdPortal": "https://id.blue.test:54443/"` (không commit).
 - Ứng dụng `bluemail` khai ở `deploy/dev/products/product-clients.json` của BlueID (tệp bị git bỏ qua): redirect
   `http://localhost:5173/signin-oidc`, logout `http://localhost:5173/signout-callback-oidc`, back-channel
   `http://localhost:5080/blueid/backchannel-logout`, sự kiện `http://localhost:5080/blueid/events`, `jwksFile` `bluemail.jwks.json`.

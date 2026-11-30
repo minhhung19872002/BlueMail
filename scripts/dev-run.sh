@@ -26,7 +26,12 @@ main() {
   case "$1" in
     identity) export ASPNETCORE_URLS=http://localhost:5070; exec dotnet run --no-launch-profile --project src/BlueMail.Identity ;;
     api) export ASPNETCORE_URLS=http://localhost:5080; exec dotnet run --no-launch-profile --project src/BlueMail.Api ;;
-    *) echo "usage: $0 identity|api" >&2; exit 2 ;;
+    # IMAP on the host (mainly for BM_IDENTITY=blueid, whose database the compose imap does not use): 56143 STARTTLS, 56993 TLS.
+    imap)
+      export BM_IMAP_PORT="${BM_IMAP_PORT:-56143}" BM_IMAPS_PORT="${BM_IMAPS_PORT:-56993}" BM_HEALTH_PORT="${BM_HEALTH_PORT:-56080}"
+      export BM_TLS_CERT="$root/deploy/dev/tls/cert.pem" BM_TLS_KEY="$root/deploy/dev/tls/key.pem" BM_IMAP_HOSTNAME=imap.bluemail.test
+      exec dotnet run --no-launch-profile --project src/BlueMail.Imap ;;
+    *) echo "usage: $0 identity|api|imap" >&2; exit 2 ;;
   esac
 }
 main "$@"
