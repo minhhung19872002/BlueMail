@@ -28,8 +28,8 @@ Decisions: `docs/00-quyet-dinh-ky-thuat.md`. Bugs (including our own): `docs/08-
 - Migrations: generated ones + hand-written `MailStorePartitionedTables` (partitioned tables, triggers). Never edit a
   committed migration. `dotnet ef migrations add <Name> -p src/BlueMail.Infrastructure -s src/BlueMail.Infrastructure -o Persistence/Migrations`.
 - Stop host-run dev processes before `dotnet build/test` (they lock bin/). Integration tests need Docker. Stopping the
-  `dev-run.sh` shell leaves the `BlueMail.Api`/`BlueMail.Identity` processes running: kill them by command line
-  (PowerShell `Get-CimInstance Win32_Process | ? CommandLine -match 'BlueMail\.(Api|Identity)'`).
+  `dev-run.sh` shell leaves the `BlueMail.Api`/`BlueMail.Imap` processes running: kill them by image name
+  (PowerShell `Get-CimInstance Win32_Process -Filter "Name='BlueMail.Api.exe'"`; matching on CommandLine also kills your own shell).
 - Server strings: `src/BlueMail.Infrastructure/Localization/Resources/{en,vi}.json`; web: `web/src/i18n/locales`.
 - New endpoint: add `[RequirePermission]` or `[SelfGuarded("why")]`; new package: list it in docs/09.
 - Python heredocs: never put `\r\n` / `\n` escapes for C# strings inside them (they become real newlines); use the Edit tool.
@@ -155,3 +155,13 @@ Decisions: `docs/00-quyet-dinh-ky-thuat.md`. Bugs (including our own): `docs/08-
   need the dev `doitac` and `tools` containers running (they get killed when the machine runs out of memory).
 - New user setting: add it to `MailSettings` (+ `Normalize` for enums/lists, a unit test), `settingsApi.ts`, the settings page,
   en/vi strings; e2e specs restore the setting in `finally`.
+
+## BlueID (docs/13)
+- Sign-in is BlueID's only (no `BM_IDENTITY`). Dev: BlueID dev on the host (`id.blue.test:54443`, BlueID docs/12); set
+  `BM_BLUEID_KEY_FILE` (bluemail.key.pem, outside the repo) and `BM_BLUEID_CA_FILE` (Caddy root) for `dev-run.sh api|imap` and compose.
+  Database `bluemail_blueid`; `dev-run.sh identity` only seeds the old sample database until B6.
+- Restore needs `GITHUB_PACKAGES_TOKEN` (user env var; a shell opened before it was set must read it from the user environment).
+- Integration tests: every sign-in is a token of `FakeBlueId` (`OidcLogin.LoginAsync`, `StackFixture.SignInNewPersonAsync`,
+  `PushBlueIdEventAsync`); account commands answer 409 `managed_by_blueid`.
+- E2E with the real BlueID dev: `BM_E2E_BLUEID=1 npx playwright test specs/blueid.spec.ts --project desktop` (API + `dev-run.sh imap`).
+  Contract gaps go to docs/13 section 6 (R1-R8), never guessed.

@@ -123,10 +123,10 @@ BlueMail đăng nhập và đọc danh bạ qua BlueID dùng chung. Trên máy d
   trường **của người dùng** `GITHUB_PACKAGES_TOKEN` (không ghi vào tệp nào của kho); `nuget.config` của kho chỉ nhắc tên biến.
   Restore báo 401 → máy chưa có token. Ảnh Docker: `docker compose -f deploy/docker-compose.dev.yml --env-file deploy/.env.dev build mx`
   với biến đó trong môi trường (compose đưa vào build secret `github_packages_token`); CI dùng secret `BLUEID_PACKAGES_TOKEN`.
-- CSDL riêng cho chế độ blueid (`bluemail_blueid`, `dev-run.sh` tự dùng khi `BM_IDENTITY=blueid`): tạo database, rồi
+- CSDL dev `bluemail_blueid` (người dùng khoá theo `sub` của BlueID; `dev-run.sh api|imap` và compose mx/submission/imap/outbound dùng nó; CSDL `bluemail` cũ chỉ còn dữ liệu mẫu nhúng tới B6): tạo database, rồi
   `CREATE EXTENSION unaccent; CREATE EXTENSION pg_trgm; CREATE EXTENSION pgcrypto;` trên nó (script init chỉ chạy cho `bluemail`), rồi
-  `dotnet ef database update` với `BM_DB_CONNECTION` trỏ tới nó. Chạy API: `BM_IDENTITY=blueid BM_BLUEID_KEY_FILE=… BM_BLUEID_CA_FILE=…
-  sh scripts/dev-run.sh api` (và `… dev-run.sh imap`: IMAP trên host, cổng 56143/56993, cho e2e); `web/public/config.json` thêm `"auth": "bff", "blueIdPortal": "https://id.blue.test:54443/"` (không commit).
+  `dotnet ef database update` với `BM_DB_CONNECTION` trỏ tới nó. Chạy API: `BM_BLUEID_KEY_FILE=… BM_BLUEID_CA_FILE=…
+  sh scripts/dev-run.sh api` (và `… dev-run.sh imap`: IMAP trên host, cổng 56143/56993, cho e2e); compose cần cùng hai biến đó trong môi trường (đường dẫn trên máy, được mount vào `/run/blueid`); container tới BlueID qua `host-gateway`.
 - Ứng dụng `bluemail` khai ở `deploy/dev/products/product-clients.json` của BlueID (tệp bị git bỏ qua): redirect
   `http://localhost:5173/signin-oidc`, logout `http://localhost:5173/signout-callback-oidc`, back-channel
   `http://localhost:5080/blueid/backchannel-logout`, sự kiện `http://localhost:5080/blueid/events`, `jwksFile` `bluemail.jwks.json`.
