@@ -5,16 +5,16 @@ import { expectNoHorizontalScroll, isPhone, openCompose, signIn, tag } from "./h
 
 test("storage page: space per folder, largest messages, delete older", async ({ page }) => {
   await signIn(page, "hoa@bluemail.test", "/settings/storage");
-  await expect(page.getByRole("heading", { name: "Dung lượng" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Dung lượng", exact: true })).toBeVisible();
   await expect(page.getByRole("columnheader", { name: "Thư mục" })).toBeVisible();
   await expect(page.getByText("Thư lớn nhất")).toBeVisible();
   const clean = page.getByRole("button", { name: /^Xoá thư cũ trong / }).first();
   await clean.click();
   await page.getByRole("menuitem", { name: "2 năm" }).click();
-  await expect(page.getByText(/^Xoá thư cũ trong .+\?$/)).toBeVisible();
+  await expect(page.locator(".ant-modal-confirm-title")).toHaveText(/^Xoá thư cũ trong .+\?$/);
   await page.getByRole("button", { name: "Hủy" }).click();
   await expectNoHorizontalScroll(page);
-  await page.screenshot({ path: `out/storage-${page.viewportSize()?.width}.png`, fullPage: true });
+  await page.screenshot({ path: `out/storage-${page.viewportSize()?.width}.png` });
 });
 
 test("read in plain text, with 'show as HTML' for one message", async ({ page }) => {
@@ -52,8 +52,13 @@ test("calendar: duplicate an event and change one occurrence of a series", async
   await page.getByRole("button", { name: "Sự kiện mới" }).click();
   const editor = page.getByRole("dialog", { name: "Sự kiện mới" });
   await editor.getByRole("textbox", { name: "Tiêu đề" }).fill(title);
-  await editor.getByRole("combobox", { name: "Lặp lại" }).click({ force: true });
-  await page.locator(".ant-select-dropdown:visible .ant-select-item-option", { hasText: "Hằng ngày" }).click();
+  // The dialog may still be opening: retry until the options show.
+  const daily = page.locator(".ant-select-dropdown:visible .ant-select-item-option", { hasText: "Hằng ngày" });
+  await expect(async () => {
+    if (!(await daily.isVisible())) await editor.getByRole("combobox", { name: "Lặp lại" }).click({ force: true });
+    await expect(daily).toBeVisible({ timeout: 1_000 });
+  }).toPass({ timeout: 15_000 });
+  await daily.click();
   const created = page.waitForResponse((r) => r.url().endsWith("/api/v1/calendar/events") && r.request().method() === "POST");
   await editor.getByRole("button", { name: "Lưu" }).click();
   expect((await created).ok()).toBeTruthy();
@@ -77,6 +82,23 @@ test("calendar: duplicate an event and change one occurrence of a series", async
   await expect(copy.getByRole("textbox", { name: "Tiêu đề" })).toHaveValue(title + " (riêng)");
   await page.screenshot({ path: `out/duplicate-event-${page.viewportSize()?.width}.png` });
   await copy.getByRole("button", { name: "Hủy" }).click();
+  await expect(copy).toBeHidden();
+
+  // Clean up: the separate occurrence, then the series (and leftovers of earlier runs this week).
+  const deleted = () => page.waitForResponse((r) => r.url().includes("/api/v1/calendar/events/") && r.request().method() === "DELETE");
+  const events = page.getByRole("button", { name: /Giao ban / }).filter({ visible: true });
+  while ((await events.count()) > 0) {
+    const label = (await events.first().getAttribute("aria-label")) ?? "";
+    await events.first().click();
+    const view = page.getByRole("dialog").filter({ has: page.getByRole("button", { name: "Xoá" }) });
+    await view.getByRole("button", { name: "Xoá" }).click();
+    const done = deleted();
+    const series = page.getByRole("button", { name: "Cả chuỗi" });
+    if (await series.isVisible({ timeout: 2_000 }).catch(() => false)) await series.click();
+    else await page.locator(".ant-modal-confirm-btns .ant-btn-dangerous").click();
+    expect((await done).ok(), label).toBeTruthy();
+    await expect(page.getByRole("button", { name: label, exact: true })).toHaveCount(0);
+  }
 });
 
 test("compose: save the sent copy in a label, horizontal line", async ({ page }) => {
