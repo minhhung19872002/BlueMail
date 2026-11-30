@@ -19,6 +19,12 @@ internal static class BlueIdApiAuthentication
     public const string AdminRole = "Mail.Admin";
     public const string ComplianceRole = "Mail.ComplianceReader";
 
+    /// <summary>
+    /// BlueMail's platform administration (tenants, sending IPs, warm-up): a role of BlueMail's resource that only people of the BlueID
+    /// platform tenant are given (docs/13 R8, decided 2026-11-30). Same permissions as the embedded platform administrator.
+    /// </summary>
+    public const string PlatformRole = "Mail.PlatformAdmin";
+
     public static void Add(IServiceCollection services, BlueIdSettings blueId, BmSettings settings)
     {
         services.AddBlueMailBlueId(blueId);
@@ -57,7 +63,7 @@ internal static class BlueIdApiAuthentication
                 var mirror = ctx.HttpContext.RequestServices.GetRequiredService<BlueIdDirectoryMirror>();
                 var userId = await mirror.EnsureUserAsync(caller.Person, ctx.HttpContext.RequestAborted);
                 var tenantId = BlueIdKeys.Of(caller.Person.Tid);
-                var state = new SessionState(userId, tenantId, caller.Person.Email, caller.Roles.Contains(AdminRole), IsPlatformAdmin: false,
+                var state = new SessionState(userId, tenantId, caller.Person.Email, caller.Roles.Contains(AdminRole), IsPlatformAdmin: caller.Roles.Contains(PlatformRole),
                     caller.Person.Locale, caller.Person.TimeZone, TenantLocale: null, SessionRejection.None, GrantedPermissions: PermissionsFor(caller.Roles));
                 ctx.HttpContext.RequestServices.GetRequiredService<ITenantContext>().Set(tenantId, userId);
                 SessionItem.Set(ctx.HttpContext, state, BlueIdKeys.Of(caller.Sid));
@@ -65,11 +71,19 @@ internal static class BlueIdApiAuthentication
         });
     }
 
-    /// <summary>Mail.Admin: the tenant's mail administration; Mail.ComplianceReader: compliance, read only (docs/13 3.6).</summary>
+    /// <summary>
+    /// Mail.PlatformAdmin: platform and tenant administration; Mail.Admin: the tenant's mail administration; Mail.ComplianceReader:
+    /// compliance, read only (docs/13 3.6, R8).
+    /// </summary>
     public static IReadOnlySet<string> PermissionsFor(IReadOnlySet<string> roles)
     {
         var set = new HashSet<string>(StringComparer.Ordinal);
-        if (roles.Contains(AdminRole))
+        if (roles.Contains(PlatformRole))
+        {
+            set.UnionWith(Permissions.Platform);
+        }
+
+        if (roles.Contains(AdminRole) || roles.Contains(PlatformRole))
         {
             set.UnionWith(Permissions.TenantAdmin);
         }

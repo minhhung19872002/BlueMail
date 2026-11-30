@@ -55,5 +55,8 @@ public class BlueIdCallerTests
         BlueIdApiAuthentication.PermissionsFor(new HashSet<string> { "Mail.ComplianceReader" }).Should().Equal(Permissions.AdminComplianceView);
         BlueIdApiAuthentication.PermissionsFor(new HashSet<string> { "Drive.Admin" }).Should().BeEmpty("roles of another product give nothing here");
         BlueIdApiAuthentication.PermissionsFor(new HashSet<string>()).Should().NotContain(Permissions.Platform);
+        BlueIdApiAuthentication.PermissionsFor(new HashSet<string> { "Mail.Admin" }).Should().NotContain(Permissions.Platform);
+        BlueIdApiAuthentication.PermissionsFor(new HashSet<string> { "Mail.PlatformAdmin" })
+            .Should().BeEquivalentTo(Permissions.For(isPlatformAdmin: true, isTenantAdmin: false), "the same as the embedded platform administrator");
     }
 }

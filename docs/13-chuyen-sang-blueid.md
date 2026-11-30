@@ -148,6 +148,10 @@ cục bộ ngoài kho, đã gỡ (docs/00 D37).
   vào dữ liệu mẫu, khi có thì bỏ bước này): trên BlueID dev, `admin@blue.test` (mật khẩu đặt lại qua "Forgot your password?" + Mailpit,
   lưu ở tệp cục bộ ngoài kho, không ghi vào kho) → Tổ chức → tenant → "Thêm gói" `mail.standard` (bluemail.test 50 ghế, acme.test
   10100 ghế); `admin@bluemail.test` → Users → Licences gán `mail.standard` cho Alex Admin, Emma Smith, Minh Jensen, Wei Kim, Yara Lê.
+- **R8. Vai trò quản trị nền tảng của BlueMail** (quyết định 2026-11-30): tài nguyên `https://api.mail.blue.test` khai thêm vai trò
+  `Mail.PlatformAdmin` (cạnh `Mail.Admin`, `Mail.ComplianceReader`), cho quyền `mail.platform.tenants.*` cùng quyền quản trị tenant
+  như quản trị nền tảng nhúng. Cần BlueID: thêm vai trò này vào tài nguyên BlueMail (dev và mẫu) và bảo đảm chỉ gán được cho thành
+  viên tenant nền tảng (BlueMail không tự dựa vào tên/mã tenant nền tảng).
 
 ## 7. Rủi ro
 - Web dev với BlueID: `web/public/config.json` thêm `"auth": "bff"` (không commit), vite chuyển `/signin*`, `/signout*` tới API.
