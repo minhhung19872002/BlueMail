@@ -60,12 +60,12 @@ def wait_maildir(box, needle, seconds=90):
 
 
 def send_all():
-    via_postfix("an@doitac.test", "minh@bluemail.test", f"Hoa don thang 11 {marker}")
-    via_postfix("binh@doitac.test", "hoa@bluemail.test", f"Blocked {marker}")
-    via_postfix("an@doitac.test", "tuan@bluemail.test", f"Vacation {marker}")
-    via_postfix("an@doitac.test", "ngoc@bluemail.test", f"Forward {marker}")
-    via_postfix("chi@doitac.test", "minh@bluemail.test", f"Newsletter {marker}", {"List-Id": "<news.doitac.test>"})
-    via_postfix("an@doitac.test", "yen@bluemail.test", f"Bounce {marker}")
+    via_postfix("an@doitac.test", "minh.jensen@bluemail.test", f"Hoa don thang 11 {marker}")
+    via_postfix("binh@doitac.test", "emma.smith@bluemail.test", f"Blocked {marker}")
+    via_postfix("an@doitac.test", "wei.kim@bluemail.test", f"Vacation {marker}")
+    via_postfix("an@doitac.test", "aarav.kim@bluemail.test", f"Forward {marker}")
+    via_postfix("chi@doitac.test", "minh.jensen@bluemail.test", f"Newsletter {marker}", {"List-Id": "<news.doitac.test>"})
+    via_postfix("an@doitac.test", "yara.le@bluemail.test", f"Bounce {marker}")
 
 
 def forward_bounce():

@@ -2,6 +2,8 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Text;
 using BlueMail.Application.Features.BlueId;
+using BlueMail.Application.Features.Sending;
+using BlueMail.Domain.Tenants;
 using BlueMail.Domain.Identity;
 using BlueMail.Infrastructure.Configuration;
 using BlueMail.Infrastructure.Persistence;
@@ -210,5 +212,37 @@ public sealed class BlueIdDirectorySyncTests(StackFixture stack)
         stack.BlueId.RemoveGroup(tid, sales.Id);
         await SyncAsync(tid);
         (await Db(db => db.Groups.IgnoreQueryFilters().Where(g => g.Id == group.Id).Select(g => g.DeletedAt).SingleAsync())).Should().NotBeNull();
+    }
+
+    [Fact]
+    public async Task Parallel_first_sends_of_a_new_blueid_domain_share_one_dkim_key()
+    {
+        // BUG-103: a forward and a vacation reply of the same delivery both created the domain's first key; one lost the race and
+        // its message was dropped.
+        var tid = Guid.NewGuid().ToString();
+        var domain = $"k{Guid.NewGuid():N}"[..12] + ".bid.test";
+        stack.BlueId.ServeTenant(tid, "Công ty Khoá", domain);
+        stack.BlueId.PutUser(Person(tid, "an", domain, ["mail.standard"]));
+        await SyncAsync(tid);
+        var tenantId = BlueIdKeys.Of(tid);
+
+        using var gate = new SemaphoreSlim(0);
+        var tasks = Enumerable.Range(0, 8).Select(_ => Task.Run(async () =>
+        {
+            await using var scope = stack.BlueIdApi.Services.CreateAsyncScope();
+            var keys = scope.ServiceProvider.GetRequiredService<DkimKeyService>();
+            await gate.WaitAsync();
+            var key = await keys.GetOrCreateAsync(tenantId, domain, default);
+            using (key!.Rsa)
+            {
+                return key.Selector;
+            }
+        })).ToList();
+        gate.Release(tasks.Count);
+        var selectors = await Task.WhenAll(tasks);
+
+        selectors.Distinct().Should().ContainSingle("every sender signs with the one key that won");
+        (await Db(db => db.DkimKeys.IgnoreQueryFilters().CountAsync(k => k.TenantId == tenantId && k.Status == DkimKeyStatus.Active && k.DeletedAt == null)))
+            .Should().Be(1);
     }
 }

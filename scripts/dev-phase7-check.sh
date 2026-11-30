@@ -14,20 +14,20 @@ main() {
   }
 
   sql() {
-    MSYS_NO_PATHCONV=1 $compose exec -T postgres psql -U bluemail -d bluemail -v ON_ERROR_STOP=1 -tAc "$1"
+    MSYS_NO_PATHCONV=1 $compose exec -T postgres psql -U bluemail -d bluemail_blueid -v ON_ERROR_STOP=1 -tAc "$1"
   }
 
   uid() { sql "select id from identity.users where primary_email = '$1'"; }
   mbx() { sql "select m.id from mail.mailboxes m join identity.users u on u.id = m.owner_id where u.primary_email = '$1'"; }
 
-  minh=$(uid minh@bluemail.test); hoa=$(uid hoa@bluemail.test); tuan=$(uid tuan@bluemail.test); ngoc=$(uid ngoc@bluemail.test)
-  yen=$(uid yen@bluemail.test)
-  tenant=$(sql "select tenant_id from identity.users where primary_email = 'minh@bluemail.test'")
+  minh=$(uid minh.jensen@bluemail.test); hoa=$(uid emma.smith@bluemail.test); tuan=$(uid wei.kim@bluemail.test); ngoc=$(uid aarav.kim@bluemail.test)
+  yen=$(uid yara.le@bluemail.test)
+  tenant=$(sql "select tenant_id from identity.users where primary_email = 'minh.jensen@bluemail.test'")
 
   # Rules: a filter for minh, a block for hoa, a vacation for tuan, a verified active forward for ngoc.
   sql "update mail.filters set deleted_at = now() where user_id = '$minh' and criteria like '%p7-%';
        insert into mail.filters (id, tenant_id, user_id, mailbox_id, criteria, actions, sort_order, is_enabled, created_at, updated_at)
-       values (gen_random_uuid(), '$tenant', '$minh', '$(mbx minh@bluemail.test)', 'from:an@doitac.test subject:\"hoa don\" $marker',
+       values (gen_random_uuid(), '$tenant', '$minh', '$(mbx minh.jensen@bluemail.test)', 'from:an@doitac.test subject:\"hoa don\" $marker',
                '{\"skipInbox\":true,\"markRead\":true,\"star\":true}', 1, true, now(), now())" >/dev/null
   sql "insert into mail.blocked_senders (id, tenant_id, user_id, address_or_domain, created_at, updated_at)
        values (gen_random_uuid(), '$tenant', '$hoa', 'binh@doitac.test', now(), now()) on conflict do nothing" >/dev/null
@@ -56,7 +56,7 @@ main() {
   check "filter: marked read and flagged" "test \"\$(sql \"select seen::text || flagged::text from mail.messages where subject = 'Hoa don thang 11 $marker'\")\" = 'truetrue'"
   check "filter: mailing-list mail not matched stays in Inbox" "labels 'Newsletter $marker' | grep -q INBOX"
   check "block: hoa's mail from binh goes to Spam" "test \"\$(labels 'Blocked $marker')\" = 'SPAM'"
-  check "deliveredto: stored with the envelope recipient" "test \"\$(sql \"select delivered_to[1] from mail.messages where subject = 'Forward $marker'\")\" = 'ngoc@bluemail.test'"
+  check "deliveredto: stored with the envelope recipient" "test \"\$(sql \"select delivered_to[1] from mail.messages where subject = 'Forward $marker'\")\" = 'aarav.kim@bluemail.test'"
 
   # SRS: use the return path of the forward that was just queued.
   srs=$(sql "select envelope_from from mta.outbound_messages where envelope_from like 'SRS0=%' order by created_at desc limit 1")

@@ -1,7 +1,9 @@
 #!/bin/sh
 # Phase 3 acceptance check: BlueMail.Mx receives mail (PROMPT section 13, Phase 3).
-# Requires: dev stack with mx running and the database migrated + seeded (scripts/dev-run.sh identity once):
-#   docker compose -f deploy/docker-compose.dev.yml --env-file deploy/.env.dev up -d --build
+# Requires: dev stack with mx running, the database migrated by the API, and the BlueID dev sample directory synced
+# (docs/13 B6): people admin@ (alias sales@), emma.smith@, minh.jensen@, wei.kim@ with mail licences; BlueID groups
+# kinhdoanh@ (those four) and kythuat@ (elif.sharma@, yara.le@).
+#   BM_BLUEID_KEY_FILE=… BM_BLUEID_CA_FILE=… (docs/04) docker compose -f deploy/docker-compose.dev.yml --env-file deploy/.env.dev up -d --build
 set -eu
 
 main() {
@@ -15,14 +17,20 @@ main() {
   }
 
   sql() { # query -> trimmed single value
-    MSYS_NO_PATHCONV=1 $compose exec -T postgres psql -U bluemail -d bluemail -tAc "$1"
+    MSYS_NO_PATHCONV=1 $compose exec -T postgres psql -U bluemail -d bluemail_blueid -tAc "$1"
   }
+
+  # Who may post is BlueMail's setting of a BlueID group: kinhdoanh@ takes outside mail, kythuat@ stays internal.
+  sql "update identity.groups set who_can_post = case email when 'kinhdoanh@bluemail.test' then 'ANYONE' else 'DOMAIN' end,
+         allow_external = (email = 'kinhdoanh@bluemail.test')
+       where email in ('kinhdoanh@bluemail.test', 'kythuat@bluemail.test') and deleted_at is null" >/dev/null
+  test "$(sql "select count(*) from identity.groups where email in ('kinhdoanh@bluemail.test', 'kythuat@bluemail.test') and blue_id_group_id is not null and deleted_at is null")" = 2     || { echo "FAIL BlueID groups kinhdoanh@/kythuat@ not synced yet (start the API, wait for blueid-directory-sync)"; exit 1; }
 
   # 1. SMTP behaviour (python smtplib / raw sockets as the reference client)
   MSYS_NO_PATHCONV=1 $tools python /work/tests/interop/mx_checks.py "$marker" || fail=1
 
   # 2. Real MTA path: Postfix of doitac.test (DKIM-signing, SPF-listed) relays to mx.bluemail.test
-  $tools swaks --server 10.77.0.30 --from an@doitac.test --to minh@bluemail.test --header "Subject: postfix $marker" \
+  $tools swaks --server 10.77.0.30 --from an@doitac.test --to minh.jensen@bluemail.test --header "Subject: postfix $marker" \
     --body "Xin chào từ doitac.test" >/dev/null 2>&1 || fail=1
   i=0
   while [ "$(sql "select count(*) from mail.messages where subject = 'postfix $marker'")" != "1" ] && [ $i -lt 30 ]; do sleep 1; i=$((i + 1)); done
@@ -30,10 +38,10 @@ main() {
   q="select auth_results->>'spf' || ',' || (auth_results->'dkim'->0->>'result') || ',' || (auth_results->>'dmarc')
      from mail.messages where subject = 'postfix $marker'"
   check "postfix -> mx: stored once with spf=pass, dkim=pass, dmarc=pass" "test \"\$(sql \"$q\")\" = 'pass,pass,pass'"
-  check "postfix -> mx: in minh's INBOX with an IMAP UID" "test \"\$(sql \"select count(*) from mail.messages m
+  check "postfix -> mx: in minh.jensen's INBOX with an IMAP UID" "test \"\$(sql \"select count(*) from mail.messages m
      join mail.message_labels ml on ml.message_id = m.id join mail.labels l on l.id = ml.label_id
      join mail.mailboxes b on b.id = m.mailbox_id join identity.users u on u.id = b.owner_id
-     where m.subject = 'postfix $marker' and l.system_key = 'INBOX' and u.primary_email = 'minh@bluemail.test' and ml.imap_uid > 0\")\" = 1"
+     where m.subject = 'postfix $marker' and l.system_key = 'INBOX' and u.primary_email = 'minh.jensen@bluemail.test' and ml.imap_uid > 0\")\" = 1"
 
   # 3. What mx_checks sent: stored exactly where it belongs, refused mail stored nowhere
   check "BDAT message stored, dot line intact" "sql \"select snippet from mail.messages where subject = 'bdat $marker'\" | grep -q '^\.line starting with a dot'"

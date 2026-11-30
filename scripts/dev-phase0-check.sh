@@ -24,7 +24,7 @@ main() {
   check "tools: checkdmarc reads doitac.test" "$tools sh -c 'checkdmarc doitac.test --skip-tls -n 10.77.0.53 | grep -q reject'"
 
   marker="phase0-$(date +%s)"
-  check "postfix: relay out to mx.bluemail.test" "$tools swaks --server 10.77.0.30 --from an@doitac.test --to lan@bluemail.test --header 'Subject: $marker' --tls"
+  check "postfix: relay out to mx.bluemail.test" "$tools swaks --server 10.77.0.30 --from an@doitac.test --to admin@bluemail.test --header 'Subject: $marker' --tls"
   check "postfix: inbound to binh@doitac.test" "$tools swaks --server 10.77.0.30 --from probe@bluemail.test --to binh@doitac.test --header 'Subject: in-$marker'"
   sleep 2
   check "postfix: verifies DKIM of inbound mail (dkim=pass)" "MSYS_NO_PATHCONV=1 $tools python /work/tests/interop/postfix_dkim_check.py dkim-$marker"

@@ -29,7 +29,7 @@ def check(name, fn):
     print(("PASS " if r["ok"] else "FAIL ") + name + ("" if r["ok"] else ": " + r["detail"]), flush=True)
 
 
-def message(subject, to="lan@bluemail.test", sender="tester@example.test", body="test body"):
+def message(subject, to="admin@bluemail.test", sender="tester@example.test", body="test body"):
     m = EmailMessage()
     m["From"] = sender
     m["To"] = to
@@ -90,7 +90,7 @@ def main():
     check("unknown user is refused at RCPT with 550", lambda: rcpt_code("no.such.user@bluemail.test") == 550 or "not 550")
     check("alias and group addresses are accepted at RCPT",
           lambda: (rcpt_code("sales@bluemail.test"), rcpt_code("kinhdoanh@bluemail.test")) == (250, 250) or "not 250")
-    check("sub-address lan+news@ is accepted", lambda: rcpt_code("lan+news@bluemail.test") == 250 or "not 250")
+    check("sub-address admin+news@ is accepted", lambda: rcpt_code("admin+news@bluemail.test") == 250 or "not 250")
     check("internal-only group refuses an outside sender (550 5.7.1)", lambda: rcpt_code("kythuat@bluemail.test") == 550 or "not 550")
 
     def declared_size():
@@ -106,7 +106,7 @@ def main():
             s.ehlo()
             limit = int(s.esmtp_features["size"])
             s.mail("tester@example.test")
-            s.rcpt("lan@bluemail.test")
+            s.rcpt("admin@bluemail.test")
             line = b"x" * 998 + b"\r\n"
             body = b"Subject: big " + marker.encode() + b"\r\n\r\n" + line * (limit // len(line) + 10)
             try:
@@ -121,8 +121,8 @@ def main():
             s.ehlo()
             if not s.has_extn("smtputf8"):
                 return "SMTPUTF8 not advertised"
-            m = message(f"Tiếng Việt có dấu {marker}-utf8", to="lan@bluemail.test", sender="người.gửi@ví-dụ.test")
-            s.send_message(m, from_addr="người.gửi@ví-dụ.test", to_addrs=["lan@bluemail.test"], mail_options=["SMTPUTF8"])
+            m = message(f"Tiếng Việt có dấu {marker}-utf8", to="admin@bluemail.test", sender="người.gửi@ví-dụ.test")
+            s.send_message(m, from_addr="người.gửi@ví-dụ.test", to_addrs=["admin@bluemail.test"], mail_options=["SMTPUTF8"])
     check("SMTPUTF8: UTF-8 envelope and headers are accepted", deliver_utf8)
 
     def utf8_without_extension():
@@ -137,8 +137,8 @@ def main():
         r = Raw()
         r.cmd("EHLO tools.example.test")
         r.cmd("MAIL FROM:<tester@example.test>")
-        r.cmd("RCPT TO:<lan@bluemail.test>")
-        msg = (f"From: tester@example.test\r\nTo: lan@bluemail.test\r\nSubject: bdat {marker}\r\n"
+        r.cmd("RCPT TO:<admin@bluemail.test>")
+        msg = (f"From: tester@example.test\r\nTo: admin@bluemail.test\r\nSubject: bdat {marker}\r\n"
                f"Message-ID: <bdat-{marker}@example.test>\r\n\r\n.line starting with a dot\r\n").encode()
         half = len(msg) // 2
         r.send(b"BDAT %d\r\n" % half + msg[:half])
@@ -153,7 +153,7 @@ def main():
     def pipelining():
         r = Raw()
         r.cmd("EHLO tools.example.test")
-        r.send("MAIL FROM:<tester@example.test>\r\nRCPT TO:<lan@bluemail.test>\r\nRCPT TO:<nobody@bluemail.test>\r\nDATA\r\n")
+        r.send("MAIL FROM:<tester@example.test>\r\nRCPT TO:<admin@bluemail.test>\r\nRCPT TO:<nobody@bluemail.test>\r\nDATA\r\n")
         codes = [r.reply()[0] for _ in range(4)]
         body = f"From: tester@example.test\r\nSubject: pipelined {marker}\r\nMessage-ID: <pipe-{marker}@example.test>\r\n\r\nhello\r\n.\r\n"
         r.send(body)
@@ -201,7 +201,7 @@ def main():
         with smtplib.SMTP(MX, 25, local_hostname="tools.example.test", timeout=30) as s:
             s.ehlo()
             try:
-                s.send_message(message(f"spoof {marker}", sender="an@doitac.test"), from_addr="an@doitac.test", to_addrs=["lan@bluemail.test"])
+                s.send_message(message(f"spoof {marker}", sender="an@doitac.test"), from_addr="an@doitac.test", to_addrs=["admin@bluemail.test"])
                 return "spoofed message was accepted"
             except smtplib.SMTPDataError as e:
                 return (e.smtp_code == 550 and b"DMARC" in e.smtp_error) or f"{e.smtp_code} {e.smtp_error!r}"
@@ -215,7 +215,7 @@ def main():
         with smtplib.SMTP(MX, 25, local_hostname="tools.example.test", timeout=30) as s:
             s.ehlo()
             try:
-                s.send_message(m, to_addrs=["lan@bluemail.test"])
+                s.send_message(m, to_addrs=["admin@bluemail.test"])
                 return "dangerous attachment was accepted"
             except smtplib.SMTPDataError as e:
                 return e.smtp_code == 554 or f"{e.smtp_code} {e.smtp_error!r}"
@@ -224,7 +224,7 @@ def main():
     def group_and_alias():
         with smtplib.SMTP(MX, 25, local_hostname="tools.example.test", timeout=30) as s:
             s.ehlo()
-            s.send_message(message(f"group {marker}", to="kinhdoanh@bluemail.test"), to_addrs=["kinhdoanh@bluemail.test", "minh@bluemail.test", "sales@bluemail.test"])
+            s.send_message(message(f"group {marker}", to="kinhdoanh@bluemail.test"), to_addrs=["kinhdoanh@bluemail.test", "minh.jensen@bluemail.test", "sales@bluemail.test"])
     check("group + member + alias in one transaction is accepted", group_and_alias)
 
     def too_many_errors():

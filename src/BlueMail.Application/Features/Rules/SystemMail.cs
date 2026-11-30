@@ -5,6 +5,7 @@ using BlueMail.Domain.Mail;
 using BlueMail.Infrastructure.Persistence;
 using BlueMail.MailStore;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 
 namespace BlueMail.Application.Features.Rules;
 
@@ -12,7 +13,8 @@ namespace BlueMail.Application.Features.Rules;
 /// Mail BlueMail itself sends on a user's behalf (forwards, auto replies, verification codes): internal recipients
 /// are delivered directly, external ones go to the outbound queue (BlueMail.Outbound delivers, retries, bounces).
 /// </summary>
-public sealed class SystemMail(BlueMailDbContext db, PgMailStore store, BlobStore blobs, RecipientResolver resolver, DkimKeyService dkim, IServiceProvider services)
+public sealed class SystemMail(BlueMailDbContext db, PgMailStore store, BlobStore blobs, RecipientResolver resolver, DkimKeyService dkim, IServiceProvider services,
+    ILogger<SystemMail> log)
 {
     /// <summary>Adds a DKIM signature of <paramref name="domain"/> when the tenant has a key for it.</summary>
     public async Task<byte[]> SignAsync(Guid tenant, string domain, byte[] message, CancellationToken ct)
@@ -70,6 +72,8 @@ public sealed class SystemMail(BlueMailDbContext db, PgMailStore store, BlobStor
 
         if (r.Status != RecipientStatus.NotOurDomain)
         {
+            // The domain is one of ours (BlueID says so) but nobody here takes this address: the message is not sent.
+            log.LogWarning("System mail to {Rcpt} not sent: the domain is hosted here and the recipient is {Status}", rcpt, r.Status);
             return false;
         }
 

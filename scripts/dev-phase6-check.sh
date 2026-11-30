@@ -13,7 +13,7 @@ main() {
   }
 
   sql() {
-    MSYS_NO_PATHCONV=1 $compose exec -T postgres psql -U bluemail -d bluemail -tAc "$1"
+    MSYS_NO_PATHCONV=1 $compose exec -T postgres psql -U bluemail -d bluemail_blueid -tAc "$1"
   }
 
   label_of() { # subject prefix -> system labels of minh's copy

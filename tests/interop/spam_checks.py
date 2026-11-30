@@ -31,7 +31,7 @@ def send(helo, mail_from, msg):
     with smtplib.SMTP(MX, 25, local_hostname=helo, timeout=30) as s:
         s.ehlo(helo)
         try:
-            s.send_message(msg, from_addr=mail_from, to_addrs=["minh@bluemail.test"])
+            s.send_message(msg, from_addr=mail_from, to_addrs=["minh.jensen@bluemail.test"])
             return 250, ""
         except smtplib.SMTPDataError as e:
             return e.smtp_code, e.smtp_error.decode(errors="replace")
@@ -40,7 +40,7 @@ def send(helo, mail_from, msg):
 def ordinary():
     m = EmailMessage()
     m["From"] = "Chị Hạnh <hanh@nhacungcap.test>"
-    m["To"] = "minh@bluemail.test"
+    m["To"] = "minh.jensen@bluemail.test"
     m["Subject"] = f"Lịch giao hàng tuần sau {marker}"
     m["Date"] = formatdate(localtime=True)
     m["Message-ID"] = make_msgid(domain="nhacungcap.test")
@@ -52,7 +52,7 @@ def ordinary():
 def phishing():
     m = EmailMessage()
     m["From"] = "\"bluemail.test IT Helpdesk\" <helpdesk@bluemaiI-support.test>"
-    m["To"] = "minh@bluemail.test"
+    m["To"] = "minh.jensen@bluemail.test"
     m["Reply-To"] = "bluemail.helpdesk@gmail.com"
     m["Subject"] = f"Your password expires today - verify your account {marker}"
     m["Date"] = formatdate(localtime=True)
@@ -69,7 +69,7 @@ def phishing():
 def extreme():
     m = EmailMessage()
     m["From"] = "\"paypal.com Security\" <security@bluemaiI.test>"
-    m["To"] = "minh@bluemail.test"
+    m["To"] = "minh.jensen@bluemail.test"
     m["Reply-To"] = "claims.desk@gmail.com"
     m["Subject"] = f"URGENT!!! YOUR ACCOUNT IS SUSPENDED - VERIFY YOUR PASSWORD NOW {marker}"
     m.set_content("Verify your account. Your password expires today. Confirm your bank details to claim your prize.")

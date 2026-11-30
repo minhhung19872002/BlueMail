@@ -11,7 +11,7 @@ main() {
     if (eval "$2") >/dev/null 2>&1; then echo "PASS $1"; else echo "FAIL $1"; fail=1; fi
   }
   sql() {
-    MSYS_NO_PATHCONV=1 $compose exec -T postgres psql -U bluemail -d bluemail -v ON_ERROR_STOP=1 -tAc "$1"
+    MSYS_NO_PATHCONV=1 $compose exec -T postgres psql -U bluemail -d bluemail_blueid -v ON_ERROR_STOP=1 -tAc "$1"
   }
   py() { MSYS_NO_PATHCONV=1 $compose exec -T tools python /work/tests/interop/phase12_mail.py "$@"; }
   wait_for() { # sql returning a non-empty value when done, seconds
@@ -23,7 +23,7 @@ main() {
     return 1
   }
 
-  user=lan@bluemail.test
+  user=admin@bluemail.test
   pass="${BM_SEED_USER_PASSWORD:-Sample-User-Dev-1}"
   tag=$(date +%s)
 

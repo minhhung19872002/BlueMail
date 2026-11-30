@@ -9,7 +9,7 @@ set -eu
 main() {
   compose="docker compose -f deploy/docker-compose.dev.yml --env-file deploy/.env.dev"
   sql() {
-    MSYS_NO_PATHCONV=1 $compose exec -T postgres psql -U bluemail -d bluemail -v ON_ERROR_STOP=1 -tAc "$1"
+    MSYS_NO_PATHCONV=1 $compose exec -T postgres psql -U bluemail -d bluemail_blueid -v ON_ERROR_STOP=1 -tAc "$1"
   }
 
   # A known dev app password for lan (hash = SHA-256 of the 16 letters, as MailLoginService stores it).

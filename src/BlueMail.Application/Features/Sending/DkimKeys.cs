@@ -4,6 +4,8 @@ using BlueMail.Domain.Tenants;
 using BlueMail.Infrastructure.Persistence;
 using BlueMail.Infrastructure.Security;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
+using Npgsql;
 
 namespace BlueMail.Application.Features.Sending;
 
@@ -12,8 +14,11 @@ namespace BlueMail.Application.Features.Sending;
 /// (AES-256-GCM, associated data binds it to the domain). Rotation and DNS checks come with the domain wizard
 /// (Phase 9); until a key is published, receivers report dkim=fail for it, which is visible in the admin pages.
 /// </summary>
-public sealed class DkimKeyService(BlueMailDbContext db, TenantKeyProvider tenantKeys)
+public sealed class DkimKeyService(BlueMailDbContext db, TenantKeyProvider tenantKeys, IConfiguration config)
 {
+    /// <summary>The selector of the dev keys in deploy/dev/dkim, which the dev DNS publishes.</summary>
+    public const string DevSelector = "bm2026";
+
     public sealed record SigningKey(string Domain, string Selector, RSA Rsa);
 
     public static string NewSelector(DateTimeOffset now) => "bm" + now.ToString("yyyyMM", CultureInfo.InvariantCulture);
@@ -33,8 +38,27 @@ public sealed class DkimKeyService(BlueMailDbContext db, TenantKeyProvider tenan
             .OrderByDescending(k => k.ActivatedAt).FirstOrDefaultAsync(ct);
         if (key is null)
         {
+            // Dev only (BM_DEV_DKIM_DIR): a test domain whose key the dev DNS publishes gets that key, wherever the domain came from.
             using var rsa = RSA.Create(2048);
-            key = await StoreAsync(tenantId, d.Id, NewSelector(DateTimeOffset.UtcNow), rsa, ct);
+            var selector = NewSelector(DateTimeOffset.UtcNow);
+            if (config["BM_DEV_DKIM_DIR"] is { Length: > 0 } dir && Path.Combine(dir, d.Domain + ".private.pem") is var pem && File.Exists(pem))
+            {
+                rsa.ImportFromPem(await File.ReadAllTextAsync(pem, ct));
+                selector = DevSelector;
+            }
+
+            try
+            {
+                key = await StoreAsync(tenantId, d.Id, selector, rsa, ct);
+            }
+            catch (DbUpdateException ex) when (ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation })
+            {
+                // Another delivery created the domain's key at the same moment (BUG-103): sign with that one.
+                db.ChangeTracker.Clear();
+                key = await db.DkimKeys.IgnoreQueryFilters().AsNoTracking()
+                    .Where(k => k.TenantId == tenantId && k.DomainId == d.Id && k.Status == DkimKeyStatus.Active && k.DeletedAt == null)
+                    .OrderByDescending(k => k.ActivatedAt).FirstAsync(ct);
+            }
         }
 
         var tk = await tenantKeys.GetAsync(tenantId, ct);
