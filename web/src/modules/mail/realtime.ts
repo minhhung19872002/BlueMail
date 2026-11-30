@@ -2,7 +2,7 @@ import { useEffect, useRef } from "react";
 import { HubConnectionBuilder, HubConnectionState, LogLevel } from "@microsoft/signalr";
 import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { accessToken } from "../../auth/auth";
+import { accessToken, CsrfHeader, isBff } from "../../auth/auth";
 import { config } from "../../config";
 import { getChanges, mailKeys } from "./mailApi";
 import { useSettings } from "../settings/settingsApi";
@@ -25,7 +25,8 @@ export function useMailboxLive(): void {
   useEffect(() => {
     let disposed = false;
     const conn = new HubConnectionBuilder()
-      .withUrl(config().apiBase + "/hubs/mail", { accessTokenFactory: async () => (await accessToken()) ?? "" })
+      // bff: the hub uses the same session cookie as every request (docs/13 3.3).
+      .withUrl(config().apiBase + "/hubs/mail", isBff() ? { headers: { [CsrfHeader]: "1" } } : { accessTokenFactory: async () => (await accessToken()) ?? "" })
       .withAutomaticReconnect([0, 2000, 5000, 10000, 30000])
       .configureLogging(LogLevel.Warning)
       .build();

@@ -1,4 +1,4 @@
-import { accessToken, dropLocalSession, signIn } from "../auth/auth";
+import { claimsDemand, dropLocalSession, requestHeaders, signIn } from "../auth/auth";
 import { config } from "../config";
 import { withMailbox } from "../store/mailbox";
 
@@ -35,9 +35,7 @@ interface Problem {
 
 async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
   path = withMailbox(path);
-  const token = await accessToken();
-  const headers: Record<string, string> = { Accept: "application/json" };
-  if (token) headers.Authorization = `Bearer ${token}`;
+  const headers: Record<string, string> = { Accept: "application/json", ...(await requestHeaders(method)) };
   if (body !== undefined) headers["Content-Type"] = "application/json";
 
   const res = await fetch(config().apiBase + path, {
@@ -48,7 +46,8 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
 
   if (res.status === 401) {
     await dropLocalSession();
-    await signIn();
+    // A revoked token (contract 7.6) sends the person back to BlueID with what the API demands.
+    await signIn(undefined, claimsDemand(res.headers.get("WWW-Authenticate")));
     throw new ApiError(401, "unauthenticated", "");
   }
 
@@ -63,8 +62,7 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
 
 /** Binary content with the bearer token (e.g. preview of an uploaded inline image). */
 async function blob(path: string): Promise<Blob> {
-  const token = await accessToken();
-  const res = await fetch(config().apiBase + path, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
+  const res = await fetch(config().apiBase + path, { headers: await requestHeaders("GET") });
   if (!res.ok) throw new ApiError(res.status, "http_" + res.status, res.statusText);
   return res.blob();
 }
@@ -72,8 +70,7 @@ async function blob(path: string): Promise<Blob> {
 /** multipart/form-data upload (e.g. a Gmail filter export); same envelope and errors as JSON calls. */
 async function form<T>(path: string, data: FormData, method: "POST" | "PUT" = "POST"): Promise<T> {
   path = withMailbox(path);
-  const token = await accessToken();
-  const res = await fetch(config().apiBase + path, { method, body: data, headers: token ? { Authorization: `Bearer ${token}` } : {} });
+  const res = await fetch(config().apiBase + path, { method, body: data, headers: await requestHeaders(method) });
   const text = await res.text();
   const json: unknown = text ? JSON.parse(text) : null;
   if (!res.ok) {

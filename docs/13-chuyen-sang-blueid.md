@@ -102,7 +102,7 @@ hộp thư theo `sub`, rồi gửi thư mẫu qua SMTP như cũ. CSDL dev của 
 | **B0** Môi trường ✅ 2026-11-30 (product check 7/7 PASS) | BlueID dev (4 container + web/api trên máy), CA Caddy, khoá `bluemail`, `product-clients.json` của BlueID (redirect/logout/back-channel/events về BlueMail trên máy), gói `BlueID.AspNetCore` (mục 5), `nuget.config` | `dev-product-check.py bluemail https://api.mail.blue.test "mail.read mail.send mail.settings"` → PASS |
 | **B1** Nền ◐ 2026-11-30: API kiểm thẻ BlueID, bản sao từ thẻ, vai trò, BlueID giả + 3 phép thử; còn đồng bộ delta (chờ R5) | `AddBlueId` (api, worker, imap, submission), cấu hình `BM_BLUEID_*`, cờ `BM_IDENTITY`; `ICurrentUser` từ `sub/tid/sid/roles/lic`; bản sao `directory` + đồng bộ delta; bộ phát thẻ giả trong tests | tích hợp chạy được với cả hai cờ |
 | **B2** Sự kiện ◐ 2026-11-30: `/blueid/events`, giấy phép → hộp thư/khoá (cổng `MailboxLockGate`), thu hồi (API + kênh IMAP/SMTP), tên miền, tạm ngừng tenant, tình trạng tenant; 6 phép thử. Còn: nhóm, `user.updated`, xoá dữ liệu khi `permanent`/`tenant.deleted` (cần danh bạ, R5), back-channel logout (cùng B3) | `/blueid/events`, back-channel logout, handler idempotent (hộp thư theo giấy phép, thu hồi, nhóm, tên miền), kênh Valkey tới imap/submission, tình trạng tenant | tích hợp: từng loại sự kiện, gửi lại không đổi kết quả |
-| **B3** Web BFF | đăng nhập/xuất qua BlueID, cookie, CSRF, SignalR; bỏ `oidc-client-ts`; re-challenge `insufficient_claims` | e2e (1); toàn bộ e2e với người dùng mẫu BlueID |
+| **B3** Web BFF ◐ 2026-11-30: máy chủ (`BlueIdBff`: `/signin`, `/signin-oidc`, `/signout`, cookie `__Host-bm_session`, `BffTokenRelay` + refresh một lần/phiên, CSRF `X-BlueMail-Csrf`, back-channel logout) và web (`config.json` `"auth": "bff"`, hub cùng cookie, re-challenge với `claims`); 4 phép thử tích hợp + 2 vitest. Còn: e2e với BlueID dev thật (cần dòng hosts); bỏ hẳn `oidc-client-ts` ở B7 | đăng nhập/xuất qua BlueID, cookie, CSRF, SignalR; bỏ `oidc-client-ts`; re-challenge `insufficient_claims` | e2e (1); toàn bộ e2e với người dùng mẫu BlueID |
 | **B4** IMAP/SMTP | mật khẩu ứng dụng qua BlueID, XOAUTH2/OAUTHBEARER, ngắt kết nối khi thu hồi; MX tra by-address có đệm | e2e (2), (4); `dev-phase11-check.sh` |
 | **B5** Quản trị, tên miền | trang quản trị chỉ còn phần thư + liên kết cổng BlueID; quyền theo vai trò; giữ pháp lý; tên miền theo sự kiện | e2e (3); tích hợp quyền |
 | **B6** Dữ liệu mẫu | seeder hộp thư theo người có giấy phép (delta), thư mẫu qua SMTP, e2e/interop dùng người dùng BlueID | `dev-phase3/6/7/11-check.sh` |
@@ -142,6 +142,7 @@ Gói chưa phát hành (2026-11-30): B0–B2 dùng tạm feed cục bộ **ngoà
   dựng từ thẻ của người đăng nhập và payload sự kiện (`user.created` có `upn`, `mail`, `displayName`), không có delta theo tenant.
 
 ## 7. Rủi ro
+- Web dev với BlueID: `web/public/config.json` thêm `"auth": "bff"` (không commit), vite chuyển `/signin*`, `/signout*` tới API.
 - B3 đổi cách đăng nhập của toàn web; B1 đổi xác thực của mọi endpoint/hub/IMAP/SMTP: sau cờ tới B7.
 - RAM máy dev: BlueMail dev + BlueID dev — nếu thiếu, báo số đo cụ thể.
 - R1 chưa có lời giải: hộp thư dùng chung mới có thể trùng địa chỉ với người/nhóm tạo sau ở BlueID.

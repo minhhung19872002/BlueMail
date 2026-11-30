@@ -67,6 +67,20 @@ public sealed class BlueIdWebSessionTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task The_mail_hub_uses_the_same_session()
+    {
+        var (web, _) = await SignInAsync();
+        using (web)
+        {
+            (await web.PostAsync("/hubs/mail/negotiate?negotiateVersion=1", null)).StatusCode.Should().Be(HttpStatusCode.Forbidden, "CSRF header missing");
+            using var negotiate = new HttpRequestMessage(HttpMethod.Post, "/hubs/mail/negotiate?negotiateVersion=1");
+            negotiate.Headers.Add("X-BlueMail-Csrf", "1");
+            var r = await web.SendAsync(negotiate);
+            r.StatusCode.Should().Be(HttpStatusCode.OK, await r.Content.ReadAsStringAsync());
+        }
+    }
+
+    [Fact]
     public async Task Parallel_requests_refresh_the_rotating_token_once()
     {
         stack.BlueId.AccessTokenSeconds = 30; // under the one-minute margin: the next request refreshes

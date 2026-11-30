@@ -1,5 +1,5 @@
 import { Upload } from "tus-js-client";
-import { accessToken } from "../auth/auth";
+import { requestHeaders } from "../auth/auth";
 import { config } from "../config";
 
 // Resumable uploads (tus 1.0) for compose attachments (PROMPT 6.4): a dropped connection resumes from the last
@@ -20,8 +20,7 @@ export function uploadFile(
     metadata: { filename: file.name, filetype: file.type || "application/octet-stream" },
     removeFingerprintOnSuccess: true,
     onBeforeRequest: async (req) => {
-      const token = await accessToken();
-      if (token) req.setHeader("Authorization", `Bearer ${token}`);
+      for (const [k, v] of Object.entries(await requestHeaders(req.getMethod()))) req.setHeader(k, v);
     },
     onProgress: on.progress,
     onSuccess: () => {

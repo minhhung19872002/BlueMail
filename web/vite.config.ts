@@ -10,6 +10,11 @@ export default defineConfig({
       "/api": { target: process.env.BM_DEV_API ?? "http://localhost:5080", changeOrigin: true },
       "/hubs": { target: process.env.BM_DEV_API ?? "http://localhost:5080", changeOrigin: true, ws: true },
       "/hangfire": { target: process.env.BM_DEV_API ?? "http://localhost:5080", changeOrigin: true },
+      // BlueID sign-in through BlueMail's server (docs/13 3.3): the same origin as the page.
+      "/signin": { target: process.env.BM_DEV_API ?? "http://localhost:5080", changeOrigin: true },
+      "/signout": { target: process.env.BM_DEV_API ?? "http://localhost:5080", changeOrigin: true },
+      "/signin-oidc": { target: process.env.BM_DEV_API ?? "http://localhost:5080", changeOrigin: true },
+      "/signout-callback-oidc": { target: process.env.BM_DEV_API ?? "http://localhost:5080", changeOrigin: true },
     },
   },
   build: { sourcemap: true, target: "es2022" },
