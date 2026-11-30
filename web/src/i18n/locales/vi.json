@@ -1850,7 +1850,9 @@
       "received": "{name} đề xuất giờ mới: {when}",
       "accept": "Chấp nhận đề xuất",
       "accepted": "Cuộc họp đã chuyển sang giờ này.",
-      "acceptedToast": "Đã chuyển cuộc họp; khách mời nhận được cập nhật."
+      "acceptedToast": "Đã chuyển cuộc họp; khách mời nhận được cập nhật.",
+      "meeting": "Buổi họp ngày",
+      "receivedOccurrence": "{name} đề xuất dời buổi họp {meeting} sang: {when}"
     },
     "notSent": "Đã lưu câu trả lời, không gửi cho người tổ chức.",
     "howToSend": "Cách gửi “{answer}”",

@@ -107,6 +107,62 @@ test("propose new time: the guest proposes, the organizer accepts", async ({ pag
   await page.screenshot({ path: `out/proposal-${page.viewportSize()?.width}.png` });
 });
 
+test("propose new time for one meeting of a series", async ({ page, browser }) => {
+  test.skip(isPhone(page), "same cards on phones");
+  const title = `Giao ban tuần ${tag()}`;
+  await signIn(page, "hoa@bluemail.test", "/calendar");
+  const dialog = await newEvent(page, title, "2027-02-15 09:00");
+  const daily = page.locator(".ant-select-dropdown:visible .ant-select-item-option", { hasText: "Hằng ngày" });
+  await expect(async () => {
+    if (!(await daily.isVisible())) await dialog.getByRole("combobox", { name: "Lặp lại" }).click({ force: true });
+    await expect(daily).toBeVisible({ timeout: 1_000 });
+  }).toPass({ timeout: 15_000 });
+  await daily.click();
+  const guests = dialog.getByRole("combobox", { name: "Khách mời" });
+  await guests.fill("minh@bluemail.test");
+  await guests.press("Enter");
+  await dialog.getByRole("button", { name: "Lưu" }).click();
+  await expect(page.getByText(/Đã lưu sự kiện/).first()).toBeVisible();
+
+  // minh proposes 14:00 for Wednesday's meeting: choosing the day moves the times to it.
+  const minh = await browser.newPage({ viewport: page.viewportSize() ?? undefined });
+  await signIn(minh, "minh@bluemail.test");
+  await expect(async () => {
+    await minh.goto(`/mail/search?q=${encodeURIComponent(`subject:"${title}"`)}`);
+    await expect(minh.locator(".bm-conv-main").first()).toBeVisible({ timeout: 3_000 });
+  }).toPass({ timeout: 60_000, intervals: [2_000] });
+  await minh.locator(".bm-conv-main").first().click();
+  await minh.getByRole("button", { name: "Đề xuất giờ mới" }).click();
+  const propose = minh.getByRole("dialog", { name: "Đề xuất giờ mới" });
+  const day = propose.getByRole("textbox", { name: "Buổi họp ngày" });
+  await day.click();
+  await day.fill("2027-02-17");
+  await day.press("Enter");
+  const from = propose.getByRole("textbox", { name: "Bắt đầu" });
+  await expect(from).toHaveValue("2027-02-17 09:00");
+  await from.click();
+  await from.fill("2027-02-17 14:00");
+  await from.press("Enter");
+  await minh.screenshot({ path: `out/proposal-series-guest-${minh.viewportSize()?.width}.png` });
+  const sent = minh.waitForResponse((r) => r.url().includes("/invite/respond"));
+  await propose.getByRole("button", { name: "Gửi đề xuất" }).click();
+  expect((await sent).ok()).toBeTruthy();
+  await minh.close();
+
+  // hoa sees which meeting is meant and accepts: only that one moves.
+  await expect(async () => {
+    await page.goto(`/mail/search?q=${encodeURIComponent(`subject:"Đề xuất giờ mới: ${title}"`)}`);
+    await expect(page.locator(".bm-conv-main").first()).toBeVisible({ timeout: 3_000 });
+  }).toPass({ timeout: 60_000, intervals: [2_000] });
+  await page.locator(".bm-conv-main").first().click();
+  await expect(page.getByText(/đề xuất dời buổi họp .* sang:/)).toBeVisible();
+  const accepted = page.waitForResponse((r) => r.url().includes("/accept-proposal"));
+  await page.getByRole("button", { name: "Chấp nhận đề xuất" }).click();
+  expect((await accepted).ok()).toBeTruthy();
+  await expect(page.getByText("Cuộc họp đã chuyển sang giờ này.")).toBeVisible();
+  await page.screenshot({ path: `out/proposal-series-${page.viewportSize()?.width}.png` });
+});
+
 test("calendar options: work days and hours, and a second time zone", async ({ page }) => {
   test.skip(isPhone(page), "the week grid is a desktop view");
   await signIn(page, "lan@bluemail.test", "/settings");

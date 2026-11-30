@@ -31,6 +31,9 @@ public sealed record CalendarEvent(
 
     /// <summary>CLASS:PRIVATE or CONFIDENTIAL (RFC 5545 3.8.1.3).</summary>
     public bool Private { get; init; }
+
+    /// <summary>RECURRENCE-ID as a time: the occurrence of a series this event is about (RFC 5545 3.8.4.4).</summary>
+    public DateTimeOffset? RecurrenceAt { get; init; }
 }
 
 public static class ShowAs
@@ -196,6 +199,7 @@ public static class ICalendar
             ExceptionDates = exdates,
             ShowAs = ShowAs.Read(Prop("X-MICROSOFT-CDO-BUSYSTATUS"), Prop("TRANSP")),
             Private = Prop("CLASS")?.Trim().ToUpperInvariant() is "PRIVATE" or "CONFIDENTIAL",
+            RecurrenceAt = PropLine("RECURRENCE-ID") is { } rl ? ParseTime(rl, timeZoneOffsets, out _) : null,
         };
     }
 
@@ -226,7 +230,11 @@ public static class ICalendar
         Add("UID:" + EscapeText(e.Uid));
         Add("DTSTAMP:" + Utc(now));
         Add("SEQUENCE:" + e.Sequence.ToString(CultureInfo.InvariantCulture));
-        if (e.RecurrenceId is { } rid)
+        if (e.RecurrenceAt is { } at)
+        {
+            Add(e.AllDay ? "RECURRENCE-ID;VALUE=DATE:" + at.UtcDateTime.ToString("yyyyMMdd", CultureInfo.InvariantCulture) : "RECURRENCE-ID:" + Utc(at));
+        }
+        else if (e.RecurrenceId is { } rid)
         {
             Add("RECURRENCE-ID:" + rid);
         }

@@ -1850,7 +1850,9 @@
       "received": "{name} proposes a new time: {when}",
       "accept": "Accept proposal",
       "accepted": "Meeting moved to this time.",
-      "acceptedToast": "Meeting moved; the guests get the update."
+      "acceptedToast": "Meeting moved; the guests get the update.",
+      "meeting": "Meeting on",
+      "receivedOccurrence": "{name} proposes to move the meeting of {meeting} to: {when}"
     },
     "notSent": "Answer saved; no response sent.",
     "howToSend": "How to send “{answer}”",

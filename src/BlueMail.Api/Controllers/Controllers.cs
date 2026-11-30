@@ -136,7 +136,7 @@ public sealed class MailController(ISender mediator) : ControllerBase
 
     public sealed record BulkJobBody(string Action, Guid? LabelId, Guid? FromLabelId, DateTimeOffset? SnoozeUntil, Guid? ScopeLabelId, string? Query);
 
-    public sealed record InviteResponseBody(string Response, bool SendReply = true, DateTimeOffset? ProposedStart = null, DateTimeOffset? ProposedEnd = null, string? Comment = null);
+    public sealed record InviteResponseBody(string Response, bool SendReply = true, DateTimeOffset? ProposedStart = null, DateTimeOffset? ProposedEnd = null, string? Comment = null, DateOnly? OccurrenceDate = null);
 
     /// <summary>An action on every conversation of a list or search, run in the background (PROMPT 8.3).</summary>
     [HttpPost("bulk-jobs")]
@@ -174,7 +174,7 @@ public sealed class MailController(ISender mediator) : ControllerBase
     public async Task<ApiResponse<BlueMail.Application.Features.Calendar.InviteDto>> RespondInvite(Guid id, [FromQuery] Guid? mailboxId, [FromBody] InviteResponseBody body,
         CancellationToken ct) =>
         ApiResponses.Ok(await mediator.Send(new BlueMail.Application.Features.Calendar.RespondInviteCommand(mailboxId, id, body.Response, body.SendReply,
-            body.ProposedStart, body.ProposedEnd, body.Comment), ct));
+            body.ProposedStart, body.ProposedEnd, body.Comment, body.OccurrenceDate), ct));
 
     /// <summary>Outlook "Accept proposal": the organizer moves the meeting to the time a guest proposed (COUNTER) and sends the update.</summary>
     [HttpPost("messages/{id:guid}/invite/accept-proposal")]

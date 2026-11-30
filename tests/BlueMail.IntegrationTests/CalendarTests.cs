@@ -307,6 +307,53 @@ public class CalendarTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task A_guest_proposes_a_new_time_for_one_meeting_of_a_series()
+    {
+        using var lucas = await Client("lucas@acme.test");
+        using var priya = await Client("priya@acme.test");
+        var title = "Standup " + Guid.NewGuid().ToString("N")[..6];
+        var start = new DateTimeOffset(2027, 5, 3, 9, 0, 0, TimeSpan.Zero);
+        await Data(await lucas.PostAsJsonAsync("/api/v1/calendar/events", new
+        {
+            summary = title, start, end = start.AddMinutes(30), allDay = false, timeZone = "UTC", recurrenceRule = "FREQ=DAILY;COUNT=5",
+            attendees = new[] { new { name = "Priya", address = "priya@acme.test" } },
+        }));
+
+        // Outlook proposes for one occurrence: without a day, or on a day without a meeting, it is refused.
+        var invite = await LatestMessage(priya, "Invitation: " + title);
+        var wednesday = start.AddDays(2);
+        (await priya.PostAsJsonAsync($"/api/v1/mail/messages/{invite}/invite/respond",
+            new { response = "TENTATIVE", proposedStart = wednesday.AddHours(5), proposedEnd = wednesday.AddHours(6) })).StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await priya.PostAsJsonAsync($"/api/v1/mail/messages/{invite}/invite/respond",
+            new { response = "TENTATIVE", proposedStart = wednesday.AddHours(5), proposedEnd = wednesday.AddHours(6), occurrenceDate = "2027-05-20" }))
+            .StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await priya.PostAsJsonAsync($"/api/v1/mail/messages/{invite}/invite/respond",
+            new { response = "ACCEPTED", occurrenceDate = "2027-05-05" })).StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        await Data(await priya.PostAsJsonAsync($"/api/v1/mail/messages/{invite}/invite/respond",
+            new { response = "TENTATIVE", proposedStart = wednesday.AddHours(5), proposedEnd = wednesday.AddHours(6), occurrenceDate = "2027-05-05" }));
+
+        // Lucas sees which meeting the proposal is for.
+        var counter = await LatestMessage(lucas, "New time proposed: " + title);
+        var card = await Data(await lucas.GetAsync($"/api/v1/mail/messages/{counter}/invite"));
+        card.GetProperty("method").GetString().Should().Be("COUNTER");
+        card.GetProperty("occurrence").GetDateTimeOffset().Should().Be(wednesday);
+        card.GetProperty("start").GetDateTimeOffset().Should().Be(wednesday.AddHours(5));
+        card.GetProperty("proposalAccepted").GetBoolean().Should().BeFalse();
+
+        // Accepting moves that meeting only; the other days keep their time.
+        var accepted = await Data(await lucas.PostAsync($"/api/v1/mail/messages/{counter}/invite/accept-proposal", null));
+        accepted.GetProperty("proposalAccepted").GetBoolean().Should().BeTrue();
+        var week = (await Data(await lucas.GetAsync(Range(start, start.AddDays(7))))).EnumerateArray()
+            .Where(e => e.GetProperty("summary").GetString() == title).Select(e => e.GetProperty("start").GetDateTimeOffset()).Order().ToList();
+        week.Should().Equal(start, start.AddDays(1), wednesday.AddHours(5), start.AddDays(3), start.AddDays(4));
+
+        // Priya gets the series without that day and the moved meeting; accepting again sends nothing.
+        await Data(await lucas.PostAsync($"/api/v1/mail/messages/{counter}/invite/accept-proposal", null));
+        var list = await Data(await priya.GetAsync("/api/v1/mail/conversations?view=all&limit=100&threads=false"));
+        list.GetProperty("items").EnumerateArray().Count(c => c.GetProperty("subject").GetString() == "Invitation: " + title).Should().Be(3);
+    }
+
+    [Fact]
     public async Task Contact_details_are_kept_and_birthdays_show_on_the_owners_calendar_only()
     {
         using var sofia = await Client("sofia@acme.test");

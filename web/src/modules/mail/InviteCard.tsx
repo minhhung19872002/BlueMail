@@ -41,6 +41,8 @@ export interface Invite {
   proposedBy: InvitePerson | null;
   /** The meeting already sits at the proposed time. */
   proposalAccepted: boolean;
+  /** On a COUNTER for one meeting of a series: when that meeting was (RECURRENCE-ID). */
+  occurrence: string | null;
 }
 
 export const inviteApi = {
@@ -48,8 +50,8 @@ export const inviteApi = {
   respond: (messageId: string, response: InviteResponse, sendReply = true, comment: string | null = null) =>
     api.post<Invite>(`/api/v1/mail/messages/${messageId}/invite/respond`, { response, sendReply, comment }),
   /** Outlook "Tentative / Decline and propose new time" (iTIP COUNTER). */
-  propose: (messageId: string, response: "TENTATIVE" | "DECLINED", start: string, end: string) =>
-    api.post<Invite>(`/api/v1/mail/messages/${messageId}/invite/respond`, { response, sendReply: true, proposedStart: start, proposedEnd: end }),
+  propose: (messageId: string, response: "TENTATIVE" | "DECLINED", start: string, end: string, occurrenceDate: string | null = null) =>
+    api.post<Invite>(`/api/v1/mail/messages/${messageId}/invite/respond`, { response, sendReply: true, proposedStart: start, proposedEnd: end, occurrenceDate }),
   acceptProposal: (messageId: string) => api.post<Invite>(`/api/v1/mail/messages/${messageId}/invite/accept-proposal`, {}),
 };
 
@@ -165,21 +167,23 @@ export function InviteCard({ messageId }: { messageId: string }) {
               placeholder={t("invite.send.noteLabel")} onChange={(e) => setNote({ ...note, text: e.target.value })} />
           </Modal>
         )}
-        {inv.canRespond && !inv.recurring && inv.start && inv.end && !inv.allDay && (
+        {inv.canRespond && inv.start && inv.end && !inv.allDay && (
           <Button type="link" size="small" icon={<ClockCircleOutlined />} onClick={() => setProposing(true)} className="bm-invite-propose">
             {t("invite.proposal.button")}
           </Button>
         )}
         {inv.proposedBy && inv.start && (
           // The organizer's view of a COUNTER: who proposes what, and Outlook's "Accept proposal".
-          <Alert type="info" showIcon message={t("invite.proposal.received", { name: who(inv.proposedBy), when: eventWhen(inv.start, inv.end, inv.allDay, fmt) })}
+          <Alert type="info" showIcon message={inv.occurrence
+            ? t("invite.proposal.receivedOccurrence", { name: who(inv.proposedBy), meeting: eventWhen(inv.occurrence, null, inv.allDay, fmt), when: eventWhen(inv.start, inv.end, inv.allDay, fmt) })
+            : t("invite.proposal.received", { name: who(inv.proposedBy), when: eventWhen(inv.start, inv.end, inv.allDay, fmt) })}
             action={inv.proposalAccepted
               ? <Typography.Text type="success">{t("invite.proposal.accepted")}</Typography.Text>
               : <Button size="small" type="primary" loading={accept.isPending} onClick={() => accept.mutate()}>{t("invite.proposal.accept")}</Button>} />
         )}
         {inv.myResponse && <Typography.Text type="secondary">{t(`invite.yours.${inv.myResponse}`)}</Typography.Text>}
         {proposing && inv.start && inv.end && (
-          <ProposeTime messageId={messageId} start={inv.start} end={inv.end} onClose={() => setProposing(false)}
+          <ProposeTime messageId={messageId} start={inv.start} end={inv.end} recurring={inv.recurring} onClose={() => setProposing(false)}
             onSent={(data) => { qc.setQueryData(key, data); setProposing(false); }} />
         )}
       </Space>
@@ -187,9 +191,12 @@ export function InviteCard({ messageId }: { messageId: string }) {
   );
 }
 
-/** Outlook "Propose new time": a new start and end, sent with a tentative or a declined answer. */
-function ProposeTime({ messageId, start, end, onClose, onSent }: {
-  messageId: string; start: string; end: string; onClose: () => void; onSent: (data: Invite) => void;
+/**
+ * Outlook "Propose new time": a new start and end, sent with a tentative or a declined answer. For a series it is about one
+ * meeting (Outlook opens one occurrence first): the day of that meeting is chosen here.
+ */
+function ProposeTime({ messageId, start, end, recurring, onClose, onSent }: {
+  messageId: string; start: string; end: string; recurring: boolean; onClose: () => void; onSent: (data: Invite) => void;
 }) {
   const { t } = useTranslation();
   const { message } = App.useApp();
@@ -201,12 +208,13 @@ function ProposeTime({ messageId, start, end, onClose, onSent }: {
   const [from, setFrom] = useState<Dayjs>(toPicker(start));
   const [to, setTo] = useState<Dayjs>(toPicker(end));
   const [answer, setAnswer] = useState<"TENTATIVE" | "DECLINED">("TENTATIVE");
+  const [meeting, setMeeting] = useState<Dayjs>(toPicker(start));
   const [busy, setBusy] = useState(false);
   const valid = to.isAfter(from);
   const send = async () => {
     setBusy(true);
     try {
-      onSent(await inviteApi.propose(messageId, answer, fromPicker(from), fromPicker(to)));
+      onSent(await inviteApi.propose(messageId, answer, fromPicker(from), fromPicker(to), recurring ? meeting.format("YYYY-MM-DD") : null));
       message.success(t("invite.proposal.sent"));
     } catch (e) {
       message.error(e instanceof ApiError ? e.title : t("errors.actionFailed"));
@@ -218,6 +226,19 @@ function ProposeTime({ messageId, start, end, onClose, onSent }: {
     <Modal open title={t("invite.proposal.title")} onCancel={onClose} onOk={() => void send()} okText={t("invite.proposal.send")}
       okButtonProps={{ disabled: !valid, loading: busy }} destroyOnHidden>
       <Space direction="vertical" className="bm-full">
+        {recurring && (
+          <Space direction="vertical" size={2}>
+            <Typography.Text>{t("invite.proposal.meeting")}</Typography.Text>
+            {/* Choosing the meeting moves the proposed times to its day, keeping the hours. */}
+            <DatePicker allowClear={false} value={meeting} aria-label={t("invite.proposal.meeting")} onChange={(d) => {
+              if (!d) return;
+              const days = d.startOf("day").diff(meeting.startOf("day"), "day");
+              setMeeting(d);
+              setFrom(from.add(days, "day"));
+              setTo(to.add(days, "day"));
+            }} />
+          </Space>
+        )}
         <Space wrap>
           <DatePicker showTime={{ format: "HH:mm", minuteStep: 5 }} format="YYYY-MM-DD HH:mm" allowClear={false} value={from} aria-label={t("calendar.fields.start")}
             onChange={(d) => { if (d) { setTo(d.add(to.diff(from), "millisecond")); setFrom(d); } }} />

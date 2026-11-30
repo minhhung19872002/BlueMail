@@ -3,6 +3,7 @@ using BlueMail.Application.Common;
 using BlueMail.Application.Features.Mail;
 using BlueMail.Application.Features.Rules;
 using BlueMail.Application.Features.Sending;
+using BlueMail.Domain.Calendar;
 using BlueMail.Domain.Mail;
 using BlueMail.Infrastructure.Configuration;
 using BlueMail.Infrastructure.Localization;
@@ -40,7 +41,8 @@ public sealed record InviteDto(
     string? MyResponse,
     DateTimeOffset? RespondedAt,
     InvitePersonDto? ProposedBy = null,
-    bool ProposalAccepted = false);
+    bool ProposalAccepted = false,
+    DateTimeOffset? Occurrence = null);
 
 public static class InviteResponses
 {
@@ -68,7 +70,7 @@ public sealed class GetInviteHandler(MailboxOpener opener, Invites invites) : IR
 }
 
 public sealed record RespondInviteCommand(Guid? MailboxId, Guid MessageId, string Response, bool SendReply = true,
-    DateTimeOffset? ProposedStart = null, DateTimeOffset? ProposedEnd = null, string? Comment = null) : IRequest<InviteDto>;
+    DateTimeOffset? ProposedStart = null, DateTimeOffset? ProposedEnd = null, string? Comment = null, DateOnly? OccurrenceDate = null) : IRequest<InviteDto>;
 
 public sealed class RespondInviteValidator : AbstractValidator<RespondInviteCommand>
 {
@@ -82,6 +84,8 @@ public sealed class RespondInviteValidator : AbstractValidator<RespondInviteComm
             .WithErrorCode("event_times");
         RuleFor(x => x.Response).Must(r => r is "TENTATIVE" or "DECLINED").When(x => x.ProposedStart is not null).WithErrorCode("invalid_response");
         RuleFor(x => x.SendReply).Equal(true).When(x => x.ProposedStart is not null).WithErrorCode("invalid_response");
+        // Outlook proposes a new time for one occurrence of a series, never for the whole series.
+        RuleFor(x => x.OccurrenceDate).Null().When(x => x.ProposedStart is null).WithErrorCode("invalid_response");
     }
 }
 
@@ -97,7 +101,7 @@ public sealed class RespondInviteHandler(MailboxOpener opener, Invites invites) 
 
         var loaded = await invites.LoadAsync(access, c.MessageId, ct) ?? throw AppException.NotFound("invite_not_found");
         var proposal = c.ProposedStart is { } ps && c.ProposedEnd is { } pe ? (ps.ToUniversalTime(), pe.ToUniversalTime()) : ((DateTimeOffset, DateTimeOffset)?)null;
-        return await invites.RespondAsync(access, c.MessageId, loaded.Event, loaded.Mine, c.Response, c.SendReply, ct, proposal, c.Comment);
+        return await invites.RespondAsync(access, c.MessageId, loaded.Event, loaded.Mine, c.Response, c.SendReply, ct, proposal, c.Comment, c.OccurrenceDate);
     }
 }
 
@@ -118,8 +122,35 @@ public sealed class AcceptProposalHandler(MailboxOpener opener, Invites invites)
 /// Meeting invitations in mail (iMIP, RFC 6047): reads the event of a message, records the user's answer per event UID
 /// and sends the iTIP REPLY (RFC 5546 3.2.3) to the organizer, with a copy in Sent.
 /// </summary>
-public sealed class Invites(PgMailStore store, SenderPolicy senders, BlueMailDbContext db, SystemMail mail, BmSettings settings, Calendars calendars)
+public sealed class Invites(PgMailStore store, SenderPolicy senders, BlueMailDbContext db, SystemMail mail, BmSettings settings, Calendars calendars, RoomBooker rooms)
 {
+    /// <summary>
+    /// The start of the series' occurrence on <paramref name="date"/> (a date in the event's own zone), or null when the series
+    /// has none that day (not in the rule, or removed with EXDATE).
+    /// </summary>
+    public static DateTimeOffset? OccurrenceOn(CalendarEvent e, DateOnly date)
+    {
+        if (e.RecurrenceRule is null || e.Start is not { } start || RecurrenceRule.Parse(e.RecurrenceRule) is not { } rule)
+        {
+            return null;
+        }
+
+        var zone = e.AllDay ? TimeZoneInfo.Utc : CalendarLimits.Zone(e.TimeZone);
+        var local = date.ToDateTime(TimeOnly.MinValue);
+        var from = new DateTimeOffset(local, zone.GetUtcOffset(local));
+        var duration = (e.End ?? start) - start;
+        return Recurrence.Expand(start, duration, rule, zone, from - duration, from.AddDays(1), e.ExceptionDates)
+            .Where(s => DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(s, zone).DateTime) == date)
+            .Select(s => (DateTimeOffset?)s).FirstOrDefault();
+    }
+
+    /// <summary>The UID of the event an accepted proposal splits off a series: fixed, so accepting twice finds it again.</summary>
+    public static string SplitUid(string seriesUid, DateTimeOffset occurrence)
+    {
+        var suffix = "-" + occurrence.UtcDateTime.ToString("yyyyMMdd'T'HHmmss'Z'", CultureInfo.InvariantCulture);
+        return (seriesUid.Length + suffix.Length > 255 ? seriesUid[..(255 - suffix.Length)] : seriesUid) + suffix;
+    }
+
     public async Task<(CalendarEvent Event, HashSet<string> Mine)?> LoadAsync(MailboxAccess access, Guid messageId, CancellationToken ct)
     {
         var m = await store.GetMessageAsync(access, messageId, ct) ?? throw AppException.NotFound("message_not_found");
@@ -166,8 +197,10 @@ public sealed class Invites(PgMailStore store, SenderPolicy senders, BlueMailDbC
         if (e.Method == "COUNTER" && iAmOrganizer && e.Attendees.FirstOrDefault() is { } guest)
         {
             proposedBy = new InvitePersonDto(guest.Name, guest.Address, guest.PartStat);
+            // A proposal for one occurrence is accepted when the event split off for it sits at the proposed time.
+            var uid = e.RecurrenceAt is { } occ ? SplitUid(e.Uid, occ) : e.Uid;
             var item = await db.CalendarItems.IgnoreQueryFilters().AsNoTracking()
-                .FirstOrDefaultAsync(x => x.TenantId == access.TenantId && x.UserId == access.ActorUserId && x.Uid == e.Uid && x.IsOrganizer && x.DeletedAt == null, ct);
+                .FirstOrDefaultAsync(x => x.TenantId == access.TenantId && x.UserId == access.ActorUserId && x.Uid == uid && x.IsOrganizer && x.DeletedAt == null, ct);
             accepted = item is not null && e.Start is { } ps && item.StartAt == ps.ToUniversalTime() && (e.End is null || item.EndAt == e.End.Value.ToUniversalTime());
         }
 
@@ -175,7 +208,7 @@ public sealed class Invites(PgMailStore store, SenderPolicy senders, BlueMailDbC
             e.Organizer is { } org ? new InvitePersonDto(org.Name, org.Address, null) : null,
             e.Attendees.Take(InviteResponses.MaxShownAttendees).Select(a => new InvitePersonDto(a.Name, a.Address, a.PartStat)).ToList(), e.Attendees.Count,
             cancelled, iAmOrganizer, e.Method == "REQUEST" && !cancelled && !iAmOrganizer && e.Organizer is not null,
-            myResponse, saved is not null && saved.Sequence >= e.Sequence ? saved.RespondedAt : null, proposedBy, accepted);
+            myResponse, saved is not null && saved.Sequence >= e.Sequence ? saved.RespondedAt : null, proposedBy, accepted, e.RecurrenceAt);
     }
 
     public async Task<InviteDto> AcceptProposalAsync(MailboxAccess access, CalendarEvent e, HashSet<string> mine, CancellationToken ct)
@@ -190,7 +223,14 @@ public sealed class Invites(PgMailStore store, SenderPolicy senders, BlueMailDbC
             ?? throw AppException.NotFound("event_not_found");
         if (item.RecurrenceRule is not null)
         {
-            throw AppException.BadRequest("invite_cannot_respond"); // a series is moved from the calendar, not from one proposal
+            // A proposal for the whole series is not accepted from mail (Outlook never sends one); one occurrence is split off.
+            if (e.RecurrenceAt is not { } occurrence)
+            {
+                throw AppException.BadRequest("invite_cannot_respond");
+            }
+
+            await SplitOccurrenceAsync(access, item, occurrence.ToUniversalTime(), start.ToUniversalTime(), end.ToUniversalTime(), ct);
+            return await DtoAsync(access, e, mine, ct);
         }
 
         if (item.StartAt != start.ToUniversalTime() || item.EndAt != end.ToUniversalTime())
@@ -209,12 +249,86 @@ public sealed class Invites(PgMailStore store, SenderPolicy senders, BlueMailDbC
         return await DtoAsync(access, e, mine, ct);
     }
 
+    /// <summary>
+    /// Outlook "Accept proposal" for one occurrence: that time leaves the series (EXDATE, the guests get the updated series) and
+    /// becomes a meeting of its own at the proposed time, which every guest answers again.
+    /// </summary>
+    private async Task SplitOccurrenceAsync(MailboxAccess access, CalendarItem series, DateTimeOffset occurrence, DateTimeOffset start, DateTimeOffset end,
+        CancellationToken ct)
+    {
+        var organizer = await db.Users.IgnoreQueryFilters().AsNoTracking().FirstAsync(u => u.Id == access.ActorUserId, ct);
+        var uid = SplitUid(series.Uid, occurrence);
+        var split = await db.CalendarItems.IgnoreQueryFilters()
+            .FirstOrDefaultAsync(x => x.TenantId == access.TenantId && x.UserId == access.ActorUserId && x.Uid == uid && x.DeletedAt == null, ct);
+        if (split is null)
+        {
+            var duration = series.EndAt - series.StartAt;
+            var inSeries = Recurrence.Expand(series.StartAt, duration, RecurrenceRule.Parse(series.RecurrenceRule), CalendarLimits.Zone(series.TimeZone),
+                occurrence, occurrence.AddTicks(1), series.ExceptionDates).Contains(occurrence);
+            if (!inSeries)
+            {
+                throw AppException.BadRequest("invite_no_occurrence");
+            }
+
+            series.ExceptionDates = [.. series.ExceptionDates, occurrence];
+            series.Sequence++;
+            split = new CalendarItem
+            {
+                Id = Guid.NewGuid(), TenantId = series.TenantId, UserId = series.UserId, Uid = uid, IsOrganizer = true,
+                OrganizerEmail = series.OrganizerEmail, OrganizerName = series.OrganizerName, Summary = series.Summary, Location = series.Location,
+                Description = series.Description, AllDay = series.AllDay, TimeZone = series.TimeZone, ReminderMinutes = series.ReminderMinutes,
+                Color = series.Color, ShowAs = series.ShowAs, Private = series.Private, Status = series.Status, Attendees = series.Attendees,
+            };
+            db.CalendarItems.Add(split);
+        }
+        else if (split.StartAt == start && split.EndAt == end)
+        {
+            return; // already accepted
+        }
+        else
+        {
+            split.Sequence++;
+        }
+
+        split.StartAt = start;
+        split.EndAt = end;
+        // Everyone answers the new time again (RFC 5546 3.2.2.1).
+        var people = Calendars.People(split.Attendees).Select(p => p with { Response = "NEEDS-ACTION" }).ToList();
+        split.Attendees = System.Text.Json.JsonSerializer.Serialize(people, Calendars.Json);
+        await db.SaveChangesAsync(ct);
+        await rooms.ReleaseAsync(series.Id, occurrence, ct);
+        var (answered, roomAddresses) = await rooms.BookAsync(split, people, ct);
+        if (roomAddresses.Count > 0)
+        {
+            split.Attendees = System.Text.Json.JsonSerializer.Serialize(answered, Calendars.Json);
+            await db.SaveChangesAsync(ct);
+        }
+
+        var seriesGuests = Calendars.People(series.Attendees).Where(g => !roomAddresses.Contains(g.Address)).ToList();
+        await calendars.SendAsync(organizer, series, "REQUEST", seriesGuests, ct);
+        await calendars.SendAsync(organizer, split, "REQUEST", answered.Where(p => !roomAddresses.Contains(p.Address)).ToList(), ct);
+    }
+
     public async Task<InviteDto> RespondAsync(MailboxAccess access, Guid messageId, CalendarEvent e, HashSet<string> mine, string response, bool sendReply,
-        CancellationToken ct, (DateTimeOffset Start, DateTimeOffset End)? proposal = null, string? comment = null)
+        CancellationToken ct, (DateTimeOffset Start, DateTimeOffset End)? proposal = null, string? comment = null, DateOnly? occurrenceDate = null)
     {
         if (proposal is not null && e.RecurrenceRule is not null)
         {
-            throw AppException.BadRequest("invite_cannot_propose_series");
+            // Outlook: a new time is proposed for one occurrence of a series, not for the series.
+            if (occurrenceDate is not { } date)
+            {
+                throw AppException.BadRequest("invite_cannot_propose_series");
+            }
+
+            var occurrence = OccurrenceOn(e, date) ?? throw AppException.BadRequest("invite_no_occurrence");
+            if (e.Method != "REQUEST" || e.Organizer is not { } seriesOrganizer || mine.Contains(seriesOrganizer.Address) || e.Status == "CANCELLED")
+            {
+                throw AppException.BadRequest("invite_cannot_respond");
+            }
+
+            // The answer to the series stays as it was: the proposal is about that one time only.
+            await SendReplyAsync(access, messageId, e with { RecurrenceAt = occurrence }, mine, seriesOrganizer, response, ct, proposal, comment);
+            return await DtoAsync(access, e, mine, ct);
         }
 
         if (e.Method != "REQUEST" || e.Organizer is not { } organizer || mine.Contains(organizer.Address))
