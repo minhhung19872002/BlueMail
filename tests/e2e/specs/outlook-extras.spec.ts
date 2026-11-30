@@ -4,7 +4,7 @@ import { expectNoHorizontalScroll, isPhone, openCompose, signIn, tag, threadComm
 // Outlook features added after the first e2e run (docs/11): list sort, assign task.
 
 test("the inbox can be sorted by sender and the order is kept in the URL", async ({ page }) => {
-  await signIn(page, "minh@bluemail.test");
+  await signIn(page, "minh.jensen@bluemail.test");
   await page.getByRole("button", { name: /^Sắp xếp:/ }).click();
   const answer = page.waitForResponse((r) => r.url().includes("/api/v1/mail/conversations") && r.url().includes("sort=from"));
   await page.getByRole("menuitem", { name: "Người gửi (A đến Z)" }).click();
@@ -19,14 +19,14 @@ test("the inbox can be sorted by sender and the order is kept in the URL", async
 
 test("an assigned task completes for the assigner when the assignee completes it", async ({ page, browser }) => {
   const title = `Giao ${tag()}`;
-  await signIn(page, "hoa@bluemail.test", "/tasks");
+  await signIn(page, "emma.smith@bluemail.test", "/tasks");
   const box = page.getByRole("textbox", { name: "Thêm việc" });
   await box.fill(title);
   await box.press("Enter");
   await page.getByText(title).click();
   await page.getByRole("button", { name: "Giao việc" }).click();
   const dialog = page.getByRole("dialog", { name: "Giao việc" });
-  await dialog.getByRole("textbox", { name: "Địa chỉ email đồng nghiệp" }).fill("minh@bluemail.test");
+  await dialog.getByRole("textbox", { name: "Địa chỉ email đồng nghiệp" }).fill("minh.jensen@bluemail.test");
   const assigned = page.waitForResponse((r) => r.url().includes("/assign") && r.request().method() === "POST");
   await dialog.getByRole("button", { name: /OK|Đồng ý/ }).click();
   expect((await assigned).ok()).toBeTruthy();
@@ -34,7 +34,7 @@ test("an assigned task completes for the assigner when the assignee completes it
   await expectNoHorizontalScroll(page);
 
   const other = await browser.newPage({ viewport: page.viewportSize() ?? undefined });
-  await signIn(other, "minh@bluemail.test", "/tasks");
+  await signIn(other, "minh.jensen@bluemail.test", "/tasks");
   await expect(other.getByText(title)).toBeVisible();
   const done = other.waitForResponse((r) => r.url().includes("/api/v1/tasks/") && r.request().method() === "PUT");
   await other.getByRole("checkbox", { name: `Hoàn thành: ${title}` }).click();
@@ -46,7 +46,7 @@ test("an assigned task completes for the assigner when the assignee completes it
 });
 
 test("filter To me, the Schedule view and E-mail calendar", async ({ page }) => {
-  await signIn(page, "minh@bluemail.test");
+  await signIn(page, "minh.jensen@bluemail.test");
   await page.locator(".bm-list-filter").click();
   const filtered = page.waitForResponse((r) => r.url().includes("/api/v1/mail/conversations") && decodeURIComponent(r.url()).includes("to:me"));
   await page.getByTitle("Gửi cho tôi").click();
@@ -67,7 +67,7 @@ test("filter To me, the Schedule view and E-mail calendar", async ({ page }) => 
 
 test("a contact can be shared, and a meeting started from a contact", async ({ page }) => {
   const name = `Đối tác ${tag()}`;
-  await signIn(page, "hoa@bluemail.test", "/contacts");
+  await signIn(page, "emma.smith@bluemail.test", "/contacts");
   await page.getByRole("button", { name: "Liên hệ mới" }).click();
   await page.getByRole("dialog").getByRole("textbox").first().fill(name);
   await page.getByRole("dialog").locator("input[type=email]").first().fill(`${tag()}@doitac.test`);
@@ -76,11 +76,11 @@ test("a contact can be shared, and a meeting started from a contact", async ({ p
 
   await page.getByRole("button", { name: "Chia sẻ danh bạ" }).click();
   const dialog = page.getByRole("dialog", { name: "Chia sẻ danh bạ của tôi" });
-  await dialog.getByRole("textbox", { name: "Địa chỉ email đồng nghiệp" }).fill("minh@bluemail.test");
+  await dialog.getByRole("textbox", { name: "Địa chỉ email đồng nghiệp" }).fill("minh.jensen@bluemail.test");
   const shared = page.waitForResponse((r) => r.url().endsWith("/api/v1/contacts/shares") && r.request().method() === "PUT");
   await dialog.getByRole("button", { name: "Chia sẻ", exact: true }).click();
   expect((await shared).ok()).toBeTruthy();
-  await expect(dialog.getByText("minh@bluemail.test")).toBeVisible();
+  await expect(dialog.getByText("minh.jensen@bluemail.test")).toBeVisible();
   await dialog.getByRole("button", { name: "Close" }).click().catch(() => page.keyboard.press("Escape"));
 
   await page.getByRole("button", { name: `Họp với ${name}` }).click();
@@ -90,10 +90,10 @@ test("a contact can be shared, and a meeting started from a contact", async ({ p
 
 test("high importance with a read receipt: the reader sees it and the sender gets the receipt", async ({ page, browser }) => {
   const subject = `Gấp ${tag()} duyệt hợp đồng`;
-  await signIn(page, "minh@bluemail.test");
+  await signIn(page, "minh.jensen@bluemail.test");
   await openCompose(page);
   const to = page.getByRole("combobox", { name: "Tới" });
-  await to.fill("hoa@bluemail.test");
+  await to.fill("emma.smith@bluemail.test");
   await to.press("Enter");
   await page.getByPlaceholder("Tiêu đề").fill(subject);
   await page.locator(".ProseMirror").first().fill("Chị duyệt giúp em trong hôm nay.");
@@ -109,7 +109,7 @@ test("high importance with a read receipt: the reader sees it and the sender get
 
   // hoa: "!" in the list, the note and the request in the message; she sends the receipt.
   const reader = await browser.newPage({ viewport: page.viewportSize() ?? undefined });
-  await signIn(reader, "hoa@bluemail.test");
+  await signIn(reader, "emma.smith@bluemail.test");
   const row = reader.locator(".bm-conv", { hasText: subject });
   await expect(async () => {
     await reader.reload();
@@ -118,7 +118,7 @@ test("high importance with a read receipt: the reader sees it and the sender get
   await expect(row.getByRole("img", { name: "Quan trọng cao" })).toBeVisible();
   await row.locator(".bm-conv-main").click();
   await expect(reader.getByText("Thư này được gửi với mức quan trọng cao.")).toBeVisible();
-  await expect(reader.getByText("Người gửi yêu cầu xác nhận đã đọc (minh@bluemail.test).")).toBeVisible();
+  await expect(reader.getByText("Người gửi yêu cầu xác nhận đã đọc (minh.jensen@bluemail.test).")).toBeVisible();
   await expect(reader.locator(".bm-msg iframe, .bm-msg-text").first()).toBeVisible();
   await expectNoHorizontalScroll(reader);
   await reader.screenshot({ path: `out/read-receipt-${reader.viewportSize()?.width}.png` });
@@ -137,10 +137,10 @@ test("high importance with a read receipt: the reader sees it and the sender get
 
 test("pin a conversation, mark all as read and My Day beside mail", async ({ page, browser }) => {
   const subject = `Ghim ${tag()} kế hoạch quý`;
-  await signIn(page, "minh@bluemail.test");
+  await signIn(page, "minh.jensen@bluemail.test");
   await openCompose(page);
   const to = page.getByRole("combobox", { name: "Tới" });
-  await to.fill("hoa@bluemail.test");
+  await to.fill("emma.smith@bluemail.test");
   await to.press("Enter");
   await page.getByPlaceholder("Tiêu đề").fill(subject);
   await page.locator(".ProseMirror").first().fill("Kế hoạch quý tới.");
@@ -149,7 +149,7 @@ test("pin a conversation, mark all as read and My Day beside mail", async ({ pag
   expect((await sent).status()).toBe(200);
 
   const reader = await browser.newPage({ viewport: page.viewportSize() ?? undefined });
-  await signIn(reader, "hoa@bluemail.test");
+  await signIn(reader, "emma.smith@bluemail.test");
   const row = reader.locator(".bm-conv", { hasText: subject });
   await expect(async () => {
     await reader.reload();
@@ -204,7 +204,7 @@ test("pin a conversation, mark all as read and My Day beside mail", async ({ pag
 });
 
 test("@mention in the message adds the person to To", async ({ page }) => {
-  await signIn(page, "minh@bluemail.test");
+  await signIn(page, "minh.jensen@bluemail.test");
   await openCompose(page);
   await page.getByPlaceholder("Tiêu đề").fill(`Nhắc ${tag()}`);
   const body = page.locator(".ProseMirror").first();
@@ -216,13 +216,13 @@ test("@mention in the message adds the person to To", async ({ page }) => {
   await page.screenshot({ path: `out/mention-${page.viewportSize()?.width}.png` });
   await page.keyboard.press("Enter");
   await expect(list).toHaveCount(0);
-  await expect(body.locator('a[href="mailto:hoa@bluemail.test"]')).toHaveText(/^@/);
-  await expect(page.locator(".bm-compose").getByText("hoa@bluemail.test").or(page.locator(".bm-compose").getByText("Phạm Thu Hoa")).first()).toBeVisible();
+  await expect(body.locator('a[href="mailto:emma.smith@bluemail.test"]')).toHaveText(/^@/);
+  await expect(page.locator(".bm-compose").getByText("emma.smith@bluemail.test").or(page.locator(".bm-compose").getByText("Emma Smith")).first()).toBeVisible();
   await page.keyboard.type("xem giúp em.");
 });
 
 test("jump to a date shows that day and earlier, kept in the URL", async ({ page }) => {
-  await signIn(page, "minh@bluemail.test");
+  await signIn(page, "minh.jensen@bluemail.test");
   const listed = page.waitForResponse((r) => r.url().includes("/api/v1/mail/conversations") && decodeURIComponent(r.url()).includes("before:2026-11-25"));
   await page.goto("/mail/inbox?j=2026-11-24");
   expect((await listed).ok()).toBeTruthy();
@@ -237,7 +237,7 @@ test("jump to a date shows that day and earlier, kept in the URL", async ({ page
 
 test("ribbon: flag with a due date, and the File tab", async ({ page }) => {
   test.skip(isPhone(page), "phones have no ribbon (Outlook mobile)");
-  await signIn(page, "minh@bluemail.test");
+  await signIn(page, "minh.jensen@bluemail.test");
   const ribbon = page.getByRole("region", { name: "Thanh lệnh" });
   await expect(ribbon.getByRole("button", { name: "Xoá", exact: true })).toBeDisabled();
   await page.locator(".bm-conv-main").first().click();
@@ -257,7 +257,7 @@ test("ribbon: flag with a due date, and the File tab", async ({ page }) => {
 
 test("customize the quick actions shown on the message list", async ({ page }) => {
   test.skip(isPhone(page), "hover actions need a pointer");
-  await signIn(page, "hoa@bluemail.test", "/settings");
+  await signIn(page, "emma.smith@bluemail.test", "/settings");
   const group = page.locator("#hover-actions");
   const read = group.getByLabel("Đánh dấu đã đọc/chưa đọc");
   const flag = group.getByLabel("Gắn cờ");
@@ -288,7 +288,7 @@ test("customize the quick actions shown on the message list", async ({ page }) =
 
 test("right-click menu on a conversation, as Outlook", async ({ page }) => {
   test.skip(isPhone(page), "no right click on phones");
-  await signIn(page, "hoa@bluemail.test");
+  await signIn(page, "emma.smith@bluemail.test");
   const row = page.locator(".bm-conv").first();
   await row.click({ button: "right" });
   const menu = page.locator(".bm-ctx-menu .ant-dropdown-menu").first();
@@ -303,7 +303,7 @@ test("right-click menu on a conversation, as Outlook", async ({ page }) => {
 
 test("Rules > create a rule from a conversation opens the filter with the sender", async ({ page }) => {
   test.skip(isPhone(page), "no right click on phones");
-  await signIn(page, "hoa@bluemail.test");
+  await signIn(page, "emma.smith@bluemail.test");
   await page.locator(".bm-conv").first().click({ button: "right" });
   const menu = page.locator(".bm-ctx-menu .ant-dropdown-menu").first();
   await menu.getByText("Quy tắc", { exact: true }).hover();
@@ -315,7 +315,7 @@ test("Rules > create a rule from a conversation opens the filter with the sender
 
 test("mark as read: 'don't mark automatically' keeps an opened conversation unread", async ({ page }) => {
   test.skip(isPhone(page), "uses the right-click menu");
-  await signIn(page, "minh@bluemail.test", "/settings");
+  await signIn(page, "minh.jensen@bluemail.test", "/settings");
   const choose = async (label: string) => {
     await page.getByRole("tab", { name: "Giao diện" }).click();
     const radio = page.getByRole("radio", { name: label });
@@ -349,7 +349,7 @@ test("mark as read: 'don't mark automatically' keeps an opened conversation unre
 
 test("conversation order: newest message on top, as Outlook", async ({ page }) => {
   test.skip(isPhone(page), "same reading pane on phones");
-  await signIn(page, "hoa@bluemail.test", "/settings");
+  await signIn(page, "emma.smith@bluemail.test", "/settings");
   const pick = async (label: string) => {
     const radio = page.getByRole("radio", { name: label });
     if (await radio.isChecked()) return;
@@ -362,17 +362,17 @@ test("conversation order: newest message on top, as Outlook", async ({ page }) =
   await page.goto(`/mail/search?q=${encodeURIComponent('subject:"Đồng ý: Bỏ phiếu"')}`);
   await page.locator(".bm-conv-main").first().click();
   // The vote (minh, newest) comes before the request (hoa).
-  await expect(page.locator(".bm-msg, .bm-msg-collapsed").first()).toContainText("Nguyễn Đức Minh");
+  await expect(page.locator(".bm-msg, .bm-msg-collapsed").first()).toContainText("Minh Jensen");
   await page.goto("/settings");
   await pick("Cũ nhất trên cùng");
   await page.goto(`/mail/search?q=${encodeURIComponent('subject:"Đồng ý: Bỏ phiếu"')}`);
   await page.locator(".bm-conv-main").first().click();
-  await expect(page.locator(".bm-msg, .bm-msg-collapsed").first()).toContainText("Phạm Thu Hoa");
+  await expect(page.locator(".bm-msg, .bm-msg-collapsed").first()).toContainText("Emma Smith");
 });
 
 test("safe senders: add from a message and manage the list", async ({ page }) => {
   test.skip(isPhone(page), "same pages on phones");
-  await signIn(page, "hoa@bluemail.test");
+  await signIn(page, "emma.smith@bluemail.test");
   await page.locator(".bm-conv-main").first().click();
   const sender = await page.locator(".bm-msg").last().locator(".bm-msg-from .bm-muted").innerText().catch(() => "");
   await page.locator(".bm-msg").last().getByRole("button", { name: "Thêm" }).click();

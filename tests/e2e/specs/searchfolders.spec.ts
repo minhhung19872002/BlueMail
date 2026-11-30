@@ -4,7 +4,7 @@ import { expectNoHorizontalScroll, isPhone, signIn, tag } from "./helpers";
 test("Outlook search folders: create from a preset, save a search, delete", async ({ page }) => {
   test.skip(isPhone(page), "the folder pane is a menu on phones; covered on desktop");
   const name = `Chưa đọc ${tag()}`;
-  await signIn(page, "hoa@bluemail.test");
+  await signIn(page, "emma.smith@bluemail.test");
   const nav = page.locator(".ant-layout-sider");
 
   // Earlier runs may have left folders behind (at most 20 per user).

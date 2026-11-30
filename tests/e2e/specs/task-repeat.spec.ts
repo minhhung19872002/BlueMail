@@ -3,7 +3,7 @@ import { expectNoHorizontalScroll, signIn, tag } from "./helpers";
 
 test("a weekly task: completing it brings the next one a week later", async ({ page }) => {
   const title = `Báo cáo tuần ${tag()}`;
-  await signIn(page, "hoa@bluemail.test", "/tasks");
+  await signIn(page, "emma.smith@bluemail.test", "/tasks");
   const box = page.getByRole("textbox", { name: "Thêm việc" });
   await box.fill(title);
   await box.press("Enter");
@@ -43,7 +43,7 @@ test("a weekly task: completing it brings the next one a week later", async ({ p
 
 test("steps inside a task, as Microsoft To Do", async ({ page }) => {
   const title = `Chuẩn bị họp ${tag()}`;
-  await signIn(page, "hoa@bluemail.test", "/tasks");
+  await signIn(page, "emma.smith@bluemail.test", "/tasks");
   const box = page.getByRole("textbox", { name: "Thêm việc" });
   await box.fill(title);
   await box.press("Enter");
@@ -73,7 +73,7 @@ test("steps inside a task, as Microsoft To Do", async ({ page }) => {
 
 test("a custom repeat: every 2 weeks on Monday and Friday, ending on a date", async ({ page }) => {
   const title = `Trực ca ${tag()}`;
-  await signIn(page, "hoa@bluemail.test", "/tasks");
+  await signIn(page, "emma.smith@bluemail.test", "/tasks");
   const box = page.getByRole("textbox", { name: "Thêm việc" });
   await box.fill(title);
   await box.press("Enter");

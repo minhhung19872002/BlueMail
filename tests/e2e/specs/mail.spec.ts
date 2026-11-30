@@ -3,7 +3,7 @@ import { expectNoHorizontalScroll, isPhone, openCompose, signIn, tag } from "./h
 
 test.describe("mail", () => {
   test("sign in, read a conversation", async ({ page }) => {
-    await signIn(page, "minh@bluemail.test");
+    await signIn(page, "minh.jensen@bluemail.test");
     await expect(page.getByRole("heading", { name: "Hộp thư đến", level: 4 })).toBeVisible();
     await expectNoHorizontalScroll(page);
 
@@ -17,12 +17,12 @@ test.describe("mail", () => {
   test("compose with an attachment, undo the send, send again", async ({ page }) => {
     const t = tag();
     const subject = `E2E ${t} tệp đính kèm`;
-    await signIn(page, "minh@bluemail.test");
+    await signIn(page, "minh.jensen@bluemail.test");
     // On phones the folder pane is closed and Compose is the floating button (the last one in the page).
     await openCompose(page);
 
     const to = page.getByRole("combobox", { name: "Tới" });
-    await to.fill("hoa@bluemail.test");
+    await to.fill("emma.smith@bluemail.test");
     await to.press("Enter");
     await page.getByPlaceholder("Tiêu đề").fill(subject);
     await page.locator(".ProseMirror").first().fill("Nội dung thử e2e " + t);
@@ -54,7 +54,7 @@ test.describe("mail", () => {
   });
 
   test("search with an operator, create a filter from it, snooze", async ({ page }) => {
-    await signIn(page, "minh@bluemail.test");
+    await signIn(page, "minh.jensen@bluemail.test");
     const box = page.getByRole("combobox", { name: "Tìm thư" });
     await box.fill("from:an@doitac.test");
     await box.press("Enter");
@@ -80,7 +80,7 @@ test.describe("mail", () => {
   });
 
   test("calendar and to do pages fit the screen", async ({ page }) => {
-    await signIn(page, "minh@bluemail.test", "/calendar");
+    await signIn(page, "minh.jensen@bluemail.test", "/calendar");
     await expect(page.getByRole("button", { name: "Sự kiện mới" })).toBeVisible();
     await expectNoHorizontalScroll(page);
     await page.goto("/tasks");

@@ -133,7 +133,8 @@ Decisions: `docs/00-quyet-dinh-ky-thuat.md`. Bugs (including our own): `docs/08-
 - Perf: `tests/perf/fill.sql` / `cleanup.sql` (synthetic rows, dev only), `api_latency.py`, `smtp_load.py`, `imap_idle_load.py`.
   The conversation list has two paths (D30); keep `ConversationPagingTests` green when touching it.
 - Backups: `scripts/backup.sh` / `restore.sh` (pg_dump + rclone); drill numbers in docs/03.
-- E2E: dev stack up (api, vite 5173), then `cd tests/e2e && npx playwright test` (installed Chrome, 1366×768 + 375×812,
+- E2E: BlueID dev up, dev stack up (api, vite on BM_WEB_URL), then `cd tests/e2e && npx playwright test` (installed Chrome; signs in
+  through BlueID as its sample people admin@/emma.smith@/minh.jensen@, pins read by `blueid-pins.cjs`; 1366×768 + 375×812,
   checks no horizontal scrolling). Wait for the request you trigger (`waitForResponse`), not for a toast that may be an old one.
   Settings checkboxes/switches follow the saved settings: `click()` + wait for the PUT, never `check()`. antd selects need
   `click({ force: true })`; wait for a drawer to be in the viewport before clicking in it; multi-select menus stay open after a

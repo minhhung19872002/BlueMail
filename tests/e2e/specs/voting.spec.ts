@@ -12,10 +12,10 @@ async function openConversation(page: Page, subject: string) {
 test("voting buttons: the colleague votes and the sender sees the tally", async ({ page, browser }) => {
   test.skip(isPhone(page), "the options menu is the same on phones; one run is enough for the mail flow");
   const subject = `Bỏ phiếu ${tag()}`;
-  await signIn(page, "hoa@bluemail.test");
+  await signIn(page, "emma.smith@bluemail.test");
   await openCompose(page);
   const to = page.getByRole("combobox", { name: "Tới" });
-  await to.fill("minh@bluemail.test");
+  await to.fill("minh.jensen@bluemail.test");
   await to.press("Enter");
   await page.getByPlaceholder("Tiêu đề").fill(subject);
   await page.locator(".ProseMirror").first().fill("Anh duyệt giúp em ngân sách quý tới.");
@@ -29,7 +29,7 @@ test("voting buttons: the colleague votes and the sender sees the tally", async 
 
   // minh votes "Đồng ý".
   const minh = await browser.newPage({ viewport: page.viewportSize() ?? undefined });
-  await signIn(minh, "minh@bluemail.test");
+  await signIn(minh, "minh.jensen@bluemail.test");
   await openConversation(minh, subject);
   await expect(minh.getByText("Người gửi đề nghị bạn bỏ phiếu.", { exact: false })).toBeVisible();
   const voted = minh.waitForResponse((r) => /\/drafts\/[^/]+\/send$/.test(new URL(r.url()).pathname));
@@ -42,7 +42,7 @@ test("voting buttons: the colleague votes and the sender sees the tally", async 
   // hoa sees the tally once the vote has been delivered.
   await expect(async () => {
     await openConversation(page, subject);
-    await expect(page.getByRole("region", { name: "Kết quả bỏ phiếu" }).getByText("minh@bluemail.test")).toBeVisible({ timeout: 3_000 });
+    await expect(page.getByRole("region", { name: "Kết quả bỏ phiếu" }).getByText("minh.jensen@bluemail.test")).toBeVisible({ timeout: 3_000 });
   }).toPass({ timeout: 60_000, intervals: [3_000] });
   await expect(page.getByRole("region", { name: "Kết quả bỏ phiếu" }).getByText("1 phiếu")).toBeVisible();
 });

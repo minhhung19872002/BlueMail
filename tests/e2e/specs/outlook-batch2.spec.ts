@@ -5,7 +5,7 @@ import { expectNoHorizontalScroll, isPhone, openCompose, signIn, tag } from "./h
 // Second batch of Outlook parity screens made while vite was stopped.
 
 test("storage page: space per folder, largest messages, delete older", async ({ page }) => {
-  await signIn(page, "hoa@bluemail.test", "/settings/storage");
+  await signIn(page, "emma.smith@bluemail.test", "/settings/storage");
   await expect(page.getByRole("heading", { name: "Dung lượng", exact: true })).toBeVisible();
   await expect(page.getByRole("columnheader", { name: "Thư mục" })).toBeVisible();
   await expect(page.getByText("Thư lớn nhất")).toBeVisible();
@@ -23,7 +23,7 @@ test("storage page: space per folder, largest messages, delete older", async ({ 
 
 test("read in plain text, with 'show as HTML' for one message", async ({ page }) => {
   test.skip(isPhone(page), "same reading pane on phones");
-  await signIn(page, "hoa@bluemail.test", "/settings");
+  await signIn(page, "emma.smith@bluemail.test", "/settings");
   const toggle = page.getByRole("switch", { name: "Đọc mọi thư ở dạng văn bản thuần" });
   if (!(await toggle.isChecked())) {
     const saved = page.waitForResponse((r) => r.url().endsWith("/api/v1/me/settings") && r.request().method() === "PUT");
@@ -52,7 +52,7 @@ test("read in plain text, with 'show as HTML' for one message", async ({ page })
 test("calendar: duplicate an event and change one occurrence of a series", async ({ page }) => {
   test.skip(isPhone(page), "calendar navigation differs on phones");
   const title = `Giao ban ${tag()}`;
-  await signIn(page, "hoa@bluemail.test", "/calendar");
+  await signIn(page, "emma.smith@bluemail.test", "/calendar");
   await page.getByRole("button", { name: "Sự kiện mới" }).click();
   const editor = page.getByRole("dialog", { name: "Sự kiện mới" });
   await editor.getByRole("textbox", { name: "Tiêu đề" }).fill(title);
@@ -107,7 +107,7 @@ test("calendar: duplicate an event and change one occurrence of a series", async
 
 test("compose: save the sent copy in a label, horizontal line", async ({ page }) => {
   test.skip(isPhone(page), "same compose window on phones");
-  await signIn(page, "hoa@bluemail.test");
+  await signIn(page, "emma.smith@bluemail.test");
   await openCompose(page);
   const toolbar = page.getByRole("toolbar", { name: "Định dạng" });
   const body = page.locator(".ProseMirror").first();
@@ -127,7 +127,7 @@ test("compose: save the sent copy in a label, horizontal line", async ({ page })
 
 test("calendar: Vietnamese lunar dates (Outlook global calendar)", async ({ page }) => {
   test.skip(isPhone(page), "same calendar on phones");
-  await signIn(page, "hoa@bluemail.test", "/settings");
+  await signIn(page, "emma.smith@bluemail.test", "/settings");
   const lunar = page.getByRole("switch", { name: "Hiện ngày âm lịch" });
   const putSettings = () => page.waitForResponse((r) => r.url().endsWith("/api/v1/me/settings") && r.request().method() === "PUT");
   if (!(await lunar.isChecked())) {
@@ -166,7 +166,7 @@ test("calendar: conditional formatting colours matching events", async ({ page }
   const mark = tag();
   const title = `Khách hàng ${mark}`;
   const putSettings = () => page.waitForResponse((r) => r.url().endsWith("/api/v1/me/settings") && r.request().method() === "PUT");
-  await signIn(page, "hoa@bluemail.test", "/settings");
+  await signIn(page, "emma.smith@bluemail.test", "/settings");
   const formatting = page.getByRole("group", { name: "Định dạng có điều kiện" });
   // Leftovers of earlier runs first (once the settings are loaded).
   await expect(formatting.getByRole("button", { name: "Thêm quy tắc" })).toBeVisible();
@@ -220,7 +220,7 @@ test("calendar: conditional formatting colours matching events", async ({ page }
 
 test("text size of the message list and reading pane", async ({ page }) => {
   const putSettings = () => page.waitForResponse((r) => r.url().endsWith("/api/v1/me/settings") && r.request().method() === "PUT");
-  await signIn(page, "hoa@bluemail.test", "/settings?tab=appearance");
+  await signIn(page, "emma.smith@bluemail.test", "/settings?tab=appearance");
   let saved = putSettings();
   await page.getByRole("radio", { name: "Lớn", exact: true }).click();
   expect((await saved).ok()).toBeTruthy();
@@ -241,7 +241,7 @@ test("text size of the message list and reading pane", async ({ page }) => {
 
 test("sender images can be hidden in the message list", async ({ page }) => {
   const putSettings = () => page.waitForResponse((r) => r.url().endsWith("/api/v1/me/settings") && r.request().method() === "PUT");
-  await signIn(page, "hoa@bluemail.test", "/settings");
+  await signIn(page, "emma.smith@bluemail.test", "/settings");
   const toggle = page.getByRole("checkbox", { name: "Hiện ảnh người gửi trong danh sách thư" });
   if (await toggle.isChecked()) {
     const saved = putSettings();
@@ -272,7 +272,7 @@ test("sender images can be hidden in the message list", async ({ page }) => {
 
 test("link preview: a pasted web address gets a card", async ({ page }) => {
   test.skip(isPhone(page), "same editor on phones");
-  await signIn(page, "hoa@bluemail.test");
+  await signIn(page, "emma.smith@bluemail.test");
   await openCompose(page);
   const body = page.locator(".ProseMirror").first();
   await body.click();
@@ -298,7 +298,7 @@ test("link preview: a pasted web address gets a card", async ({ page }) => {
 
 test("calendar time scale: 15 minutes makes an hour four rows", async ({ page }) => {
   test.skip(isPhone(page), "same grid on phones");
-  await signIn(page, "hoa@bluemail.test", "/settings");
+  await signIn(page, "emma.smith@bluemail.test", "/settings");
   const putSettings = () => page.waitForResponse((r) => r.url().endsWith("/api/v1/me/settings") && r.request().method() === "PUT");
   const pick = async (label: string) => {
     const saved = putSettings();
@@ -328,7 +328,7 @@ test("default message font: the editor writes in it", async ({ page }) => {
     await page.locator(".ant-select-dropdown:visible .ant-select-item-option", { hasText: new RegExp(`^${label}$`) }).click();
     expect((await saved).ok()).toBeTruthy();
   };
-  await signIn(page, "hoa@bluemail.test", "/settings");
+  await signIn(page, "emma.smith@bluemail.test", "/settings");
   await pick("Kiểu chữ mặc định", "Có chân");
   await pick("Cỡ chữ mặc định", "Lớn");
   try {
@@ -351,7 +351,7 @@ test("events from email: a flight confirmation from an authenticated domain land
   test.skip(isPhone(page), "same calendar on phones");
   test.setTimeout(180_000);
   const putSettings = () => page.waitForResponse((r) => r.url().endsWith("/api/v1/me/settings") && r.request().method() === "PUT");
-  await signIn(page, "hoa@bluemail.test", "/settings");
+  await signIn(page, "emma.smith@bluemail.test", "/settings");
   const toggle = page.getByRole("switch", { name: /^Sự kiện từ thư/ });
   let saved = putSettings();
   await toggle.click();
@@ -370,7 +370,7 @@ test("events from email: a flight confirmation from an authenticated domain land
     // doitac.test signs with DKIM through its Postfix: DMARC passes at our MX.
     const tag = tag6();
     execFileSync("docker", ["compose", "-p", "bluemail-dev", "-f", "../../deploy/docker-compose.dev.yml", "--env-file", "../../deploy/.env.dev",
-      "exec", "-T", "tools", "python", "/work/tests/interop/send_booking.py", "hoa@bluemail.test", tag], { env: { ...process.env, MSYS_NO_PATHCONV: "1" } });
+      "exec", "-T", "tools", "python", "/work/tests/interop/send_booking.py", "emma.smith@bluemail.test", tag], { env: { ...process.env, MSYS_NO_PATHCONV: "1" } });
     await expect(async () => {
       await goTo();
       await expect(page.getByRole("button", { name: /Chuyến bay VN213 HAN → SGN/ }).filter({ visible: true }).first()).toBeVisible({ timeout: 3_000 });

@@ -3,10 +3,10 @@ import { expectNoHorizontalScroll, openCompose, signIn, tag } from "./helpers";
 
 test("recall a message: the unread copy leaves the colleague's inbox", async ({ page, browser }) => {
   const subject = `Thu hồi ${tag()}`;
-  await signIn(page, "hoa@bluemail.test");
+  await signIn(page, "emma.smith@bluemail.test");
   await openCompose(page);
   const to = page.getByRole("combobox", { name: "Tới" });
-  await to.fill("minh@bluemail.test");
+  await to.fill("minh.jensen@bluemail.test");
   await to.press("Enter");
   await page.getByPlaceholder("Tiêu đề").fill(subject);
   await page.locator(".ProseMirror").first().fill("Gửi nhầm người");
@@ -27,13 +27,13 @@ test("recall a message: the unread copy leaves the colleague's inbox", async ({ 
   await page.getByRole("dialog").getByRole("button", { name: "Thu hồi" }).click();
   expect((await recalled).status()).toBe(200);
   const report = page.getByRole("dialog", { name: "Báo cáo thu hồi thư" });
-  await expect(report.getByText("minh@bluemail.test")).toBeVisible();
+  await expect(report.getByText("minh.jensen@bluemail.test")).toBeVisible();
   await expect(report.getByText("Đã thu hồi")).toBeVisible();
   await expectNoHorizontalScroll(page);
 
   // minh never opened it: it is gone from his mailbox.
   const other = await browser.newPage({ viewport: page.viewportSize() ?? undefined });
-  await signIn(other, "minh@bluemail.test", `/mail/search?q=${encodeURIComponent(`subject:"${subject}"`)}`);
+  await signIn(other, "minh.jensen@bluemail.test", `/mail/search?q=${encodeURIComponent(`subject:"${subject}"`)}`);
   await expect(other.getByText(/Không có hội thoại nào/)).toBeVisible();
   await other.close();
 });

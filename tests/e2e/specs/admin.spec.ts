@@ -4,7 +4,7 @@ import { expectNoHorizontalScroll, signIn, tag } from "./helpers";
 test.describe("administration", () => {
   test("add a domain and a user", async ({ page }) => {
     const t = tag();
-    await signIn(page, "lan@bluemail.test", "/admin/domains");
+    await signIn(page, "admin@bluemail.test", "/admin/domains");
 
     // A new domain appears unverified, with the DNS records to publish.
     const domain = `e2e-${t}.test`;

@@ -4,7 +4,7 @@ import { expectNoHorizontalScroll, isPhone, signIn, tag } from "./helpers";
 test("contact details as Outlook: birthday, address, web page; the birthday shows on the calendar", async ({ page }) => {
   test.skip(isPhone(page), "the same form on phones; calendar navigation differs");
   const name = `Sinh nhật thử ${tag()}`;
-  await signIn(page, "hoa@bluemail.test", "/contacts");
+  await signIn(page, "emma.smith@bluemail.test", "/contacts");
   await page.getByRole("button", { name: "Liên hệ mới" }).click();
   const dialog = page.getByRole("dialog");
   await dialog.getByRole("textbox", { name: "Tên", exact: true }).fill(name);

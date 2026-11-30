@@ -5,7 +5,7 @@ import { expectNoHorizontalScroll, isPhone, openCompose, signIn, tag } from "./h
 
 test("superscript, subscript and the format painter in the compose toolbar", async ({ page }) => {
   test.skip(isPhone(page), "same toolbar on phones");
-  await signIn(page, "hoa@bluemail.test");
+  await signIn(page, "emma.smith@bluemail.test");
   await openCompose(page);
   const body = page.locator(".ProseMirror").first();
   await body.fill("m2 H2O");
@@ -37,7 +37,7 @@ test("superscript, subscript and the format painter in the compose toolbar", asy
 
 test("message options: sensitivity, expiry, flag for recipients, plain text", async ({ page }) => {
   test.skip(isPhone(page), "same menu on phones");
-  await signIn(page, "hoa@bluemail.test");
+  await signIn(page, "emma.smith@bluemail.test");
   await openCompose(page);
   // The options menu allows several choices and stays open after one: open it only when it is closed.
   const options = async () => {
@@ -62,7 +62,7 @@ test("message options: sensitivity, expiry, flag for recipients, plain text", as
 
 test("attach a message from the mailbox", async ({ page }) => {
   test.skip(isPhone(page), "same dialog on phones");
-  await signIn(page, "hoa@bluemail.test");
+  await signIn(page, "emma.smith@bluemail.test");
   await openCompose(page);
   await page.getByRole("button", { name: "Đính kèm thư" }).click();
   const dialog = page.getByRole("dialog", { name: "Đính kèm thư" });
@@ -77,7 +77,7 @@ test("attach a message from the mailbox", async ({ page }) => {
 
 test("junk options: safe recipients, blocked top-level domains and encodings", async ({ page }) => {
   test.skip(isPhone(page), "same settings on phones");
-  await signIn(page, "hoa@bluemail.test", "/settings/filters?tab=blocked");
+  await signIn(page, "emma.smith@bluemail.test", "/settings/filters?tab=blocked");
   const putSettings = () => page.waitForResponse((r) => r.url().endsWith("/api/v1/me/settings") && r.request().method() === "PUT");
   // Leftovers of earlier runs (test domains start with "zz") go first, once the settings are loaded.
   await expect(page.getByRole("combobox", { name: "Tên miền cấp cao nhất bị chặn" })).toBeVisible();
@@ -120,7 +120,7 @@ test("junk options: safe recipients, blocked top-level domains and encodings", a
 
 test("empty Trash asks first", async ({ page }) => {
   test.skip(isPhone(page), "same list on phones");
-  await signIn(page, "hoa@bluemail.test", "/mail/trash");
+  await signIn(page, "emma.smith@bluemail.test", "/mail/trash");
   const empty = page.getByRole("button", { name: "Làm trống thư mục" });
   test.skip((await empty.count()) === 0, "Trash is empty");
   await empty.click();
@@ -131,7 +131,7 @@ test("empty Trash asks first", async ({ page }) => {
 
 test("task details: start date, status and percent complete", async ({ page }) => {
   const title = `Trạng thái ${tag()}`;
-  await signIn(page, "hoa@bluemail.test", "/tasks");
+  await signIn(page, "emma.smith@bluemail.test", "/tasks");
   const box = page.getByRole("textbox", { name: "Thêm việc" });
   await box.fill(title);
   await box.press("Enter");
@@ -152,7 +152,7 @@ test("task details: start date, status and percent complete", async ({ page }) =
 
 test("contact favorites", async ({ page }) => {
   test.skip(isPhone(page), "same list on phones");
-  await signIn(page, "hoa@bluemail.test", "/contacts");
+  await signIn(page, "emma.smith@bluemail.test", "/contacts");
   const star = page.getByRole("button", { name: /^Thêm .+ vào yêu thích$/ }).first();
   test.skip((await star.count()) === 0, "no saved contacts");
   const name = ((await star.getAttribute("aria-label")) ?? "").replace(/^Thêm /, "").replace(/ vào yêu thích$/, "");
@@ -169,7 +169,7 @@ test("contact favorites", async ({ page }) => {
 
 test("calendar options: holidays, week numbers; Tết shows on the calendar", async ({ page }) => {
   test.skip(isPhone(page), "same settings on phones; calendar navigation differs");
-  await signIn(page, "hoa@bluemail.test", "/settings");
+  await signIn(page, "emma.smith@bluemail.test", "/settings");
   const holidays = page.getByRole("combobox", { name: "Ngày lễ trên lịch" });
   await holidays.click({ force: true });
   await page.locator(".ant-select-dropdown:visible .ant-select-item-option", { hasText: "Việt Nam" }).click();
@@ -194,7 +194,7 @@ test("calendar options: holidays, week numbers; Tết shows on the calendar", as
 
 test("automatic replies: outside message and block my calendar", async ({ page }) => {
   test.skip(isPhone(page), "same form on phones");
-  await signIn(page, "hoa@bluemail.test", "/settings/vacation");
+  await signIn(page, "emma.smith@bluemail.test", "/settings/vacation");
   await page.getByRole("checkbox", { name: "Gửi thư trả lời khác cho người ngoài tổ chức" }).check();
   await expect(page.getByRole("textbox", { name: "Thư trả lời cho người ngoài tổ chức" })).toBeVisible();
   await expect(page.getByRole("checkbox", { name: /Chặn lịch của tôi/ })).toBeVisible();

@@ -16,32 +16,32 @@ async function newEvent(page: Page, title: string, start: string) {
 test("scheduling assistant shows a colleague busy at the chosen time", async ({ page, browser }) => {
   const t = tag();
   // hoa is busy 10:00-10:30 on 2027-01-14.
-  await signIn(page, "hoa@bluemail.test", "/calendar");
+  await signIn(page, "emma.smith@bluemail.test", "/calendar");
   const busyDialog = await newEvent(page, `Bận ${t}`, "2027-01-14 10:00");
   await busyDialog.getByRole("button", { name: "Lưu" }).click();
   await expect(page.getByText("Đã lưu sự kiện.")).toBeVisible();
 
   // minh plans a meeting at 10:15 with hoa: the assistant says she is busy; at 11:00 she is free.
   const other = await browser.newPage({ viewport: page.viewportSize() ?? undefined });
-  await signIn(other, "minh@bluemail.test", "/calendar");
+  await signIn(other, "minh.jensen@bluemail.test", "/calendar");
   const dialog = await newEvent(other, `Họp ${t}`, "2027-01-14 10:15");
   const guests = dialog.getByRole("combobox", { name: "Khách mời" });
-  await guests.fill("hoa@bluemail.test");
+  await guests.fill("emma.smith@bluemail.test");
   await guests.press("Enter");
-  await expect(dialog.getByText("hoa@bluemail.test: bận giờ này")).toBeVisible();
+  await expect(dialog.getByText("emma.smith@bluemail.test: bận giờ này")).toBeVisible();
   await expectNoHorizontalScroll(other);
 
   const startBox = dialog.getByRole("textbox", { name: "Bắt đầu" });
   await startBox.click();
   await startBox.fill("2027-01-14 11:00");
   await startBox.press("Enter");
-  await expect(dialog.getByText("hoa@bluemail.test: rảnh")).toBeVisible();
+  await expect(dialog.getByText("emma.smith@bluemail.test: rảnh")).toBeVisible();
   await other.close();
 });
 
 test("Outlook show as and private: free time does not make you busy, private events show a lock", async ({ page, browser }) => {
   const t = tag();
-  await signIn(page, "hoa@bluemail.test", "/calendar");
+  await signIn(page, "emma.smith@bluemail.test", "/calendar");
   const dialog = await newEvent(page, `Ăn trưa ${t}`, "2027-01-21 12:00");
   await dialog.getByRole("combobox", { name: "Hiển thị là" }).click({ force: true });
   await page.locator(".ant-select-dropdown:visible .ant-select-item-option", { hasText: "Rảnh" }).click();
@@ -52,12 +52,12 @@ test("Outlook show as and private: free time does not make you busy, private eve
 
   // A colleague planning a meeting at that time sees hoa free.
   const other = await browser.newPage({ viewport: page.viewportSize() ?? undefined });
-  await signIn(other, "minh@bluemail.test", "/calendar");
+  await signIn(other, "minh.jensen@bluemail.test", "/calendar");
   const meeting = await newEvent(other, `Họp ${t}`, "2027-01-21 12:00");
   const guests = meeting.getByRole("combobox", { name: "Khách mời" });
-  await guests.fill("hoa@bluemail.test");
+  await guests.fill("emma.smith@bluemail.test");
   await guests.press("Enter");
-  await expect(meeting.getByText("hoa@bluemail.test: rảnh")).toBeVisible();
+  await expect(meeting.getByText("emma.smith@bluemail.test: rảnh")).toBeVisible();
   await other.close();
 });
 
@@ -65,17 +65,17 @@ test("propose new time: the guest proposes, the organizer accepts", async ({ pag
   test.skip(isPhone(page), "same cards on phones");
   const t = tag();
   const title = `Đề xuất ${t}`;
-  await signIn(page, "hoa@bluemail.test", "/calendar");
+  await signIn(page, "emma.smith@bluemail.test", "/calendar");
   const dialog = await newEvent(page, title, "2027-02-03 09:00");
   const guests = dialog.getByRole("combobox", { name: "Khách mời" });
-  await guests.fill("minh@bluemail.test");
+  await guests.fill("minh.jensen@bluemail.test");
   await guests.press("Enter");
   await dialog.getByRole("button", { name: "Lưu" }).click();
   await expect(page.getByText(/Đã lưu sự kiện/).first()).toBeVisible();
 
   // minh opens the invitation and proposes 14:00.
   const minh = await browser.newPage({ viewport: page.viewportSize() ?? undefined });
-  await signIn(minh, "minh@bluemail.test");
+  await signIn(minh, "minh.jensen@bluemail.test");
   await expect(async () => {
     await minh.goto(`/mail/search?q=${encodeURIComponent(`subject:"${title}"`)}`);
     await expect(minh.locator(".bm-conv-main").first()).toBeVisible({ timeout: 3_000 });
@@ -110,7 +110,7 @@ test("propose new time: the guest proposes, the organizer accepts", async ({ pag
 test("propose new time for one meeting of a series", async ({ page, browser }) => {
   test.skip(isPhone(page), "same cards on phones");
   const title = `Giao ban tuần ${tag()}`;
-  await signIn(page, "hoa@bluemail.test", "/calendar");
+  await signIn(page, "emma.smith@bluemail.test", "/calendar");
   const dialog = await newEvent(page, title, "2027-02-15 09:00");
   const daily = page.locator(".ant-select-dropdown:visible .ant-select-item-option", { hasText: "Hằng ngày" });
   await expect(async () => {
@@ -119,14 +119,14 @@ test("propose new time for one meeting of a series", async ({ page, browser }) =
   }).toPass({ timeout: 15_000 });
   await daily.click();
   const guests = dialog.getByRole("combobox", { name: "Khách mời" });
-  await guests.fill("minh@bluemail.test");
+  await guests.fill("minh.jensen@bluemail.test");
   await guests.press("Enter");
   await dialog.getByRole("button", { name: "Lưu" }).click();
   await expect(page.getByText(/Đã lưu sự kiện/).first()).toBeVisible();
 
   // minh proposes 14:00 for Wednesday's meeting: choosing the day moves the times to it.
   const minh = await browser.newPage({ viewport: page.viewportSize() ?? undefined });
-  await signIn(minh, "minh@bluemail.test");
+  await signIn(minh, "minh.jensen@bluemail.test");
   await expect(async () => {
     await minh.goto(`/mail/search?q=${encodeURIComponent(`subject:"${title}"`)}`);
     await expect(minh.locator(".bm-conv-main").first()).toBeVisible({ timeout: 3_000 });
@@ -200,18 +200,18 @@ test("show declined events: struck through on my own calendar", async ({ page, b
   };
   const putSettings = () => page.waitForResponse((r) => r.url().endsWith("/api/v1/me/settings") && r.request().method() === "PUT");
   const minh = await browser.newPage({ viewport: page.viewportSize() ?? undefined });
-  await signIn(minh, "minh@bluemail.test", "/calendar");
+  await signIn(minh, "minh.jensen@bluemail.test", "/calendar");
   try {
     // minh invites hoa.
     const dialog = await newEvent(minh, title, "2027-03-10 09:00");
     const guests = dialog.getByRole("combobox", { name: "Khách mời" });
-    await guests.fill("hoa@bluemail.test");
+    await guests.fill("emma.smith@bluemail.test");
     await guests.press("Enter");
     await dialog.getByRole("button", { name: "Lưu" }).click();
     await expect(minh.getByText(/Đã lưu sự kiện/).first()).toBeVisible();
 
     // hoa declines it from the invitation.
-    await signIn(page, "hoa@bluemail.test");
+    await signIn(page, "emma.smith@bluemail.test");
     await expect(async () => {
       await page.goto(`/mail/search?q=${encodeURIComponent(`subject:"${title}"`)}`);
       await expect(page.locator(".bm-conv-main").first()).toBeVisible({ timeout: 3_000 });
@@ -269,12 +269,12 @@ test("delete updated invitations: the outdated one goes to Trash", async ({ page
   test.setTimeout(180_000);
   const title = `Cập nhật ${tag()}`;
   const putSettings = () => page.waitForResponse((r) => r.url().endsWith("/api/v1/me/settings") && r.request().method() === "PUT");
-  await signIn(page, "hoa@bluemail.test", "/settings");
+  await signIn(page, "emma.smith@bluemail.test", "/settings");
   let saved = putSettings();
   await page.getByRole("switch", { name: /^Xoá lời mời và thư trả lời đã có bản cập nhật/ }).click();
   await saved;
   const minh = await browser.newPage({ viewport: page.viewportSize() ?? undefined });
-  await signIn(minh, "minh@bluemail.test", "/calendar");
+  await signIn(minh, "minh.jensen@bluemail.test", "/calendar");
   const goTo = async (p: Page) => {
     await p.goto("/calendar");
     const box = p.getByRole("textbox", { name: "Đến ngày" });
@@ -293,7 +293,7 @@ test("delete updated invitations: the outdated one goes to Trash", async ({ page
   try {
     const dialog = await newEvent(minh, title, "2027-04-14 09:00");
     const guests = dialog.getByRole("combobox", { name: "Khách mời" });
-    await guests.fill("hoa@bluemail.test");
+    await guests.fill("emma.smith@bluemail.test");
     await guests.press("Enter");
     await dialog.getByRole("button", { name: "Lưu" }).click();
     await expect(minh.getByText(/Đã lưu sự kiện/).first()).toBeVisible();
@@ -338,7 +338,7 @@ test("delete updated invitations: the outdated one goes to Trash", async ({ page
 
 test("calendar options: work days and hours, and a second time zone", async ({ page }) => {
   test.skip(isPhone(page), "the week grid is a desktop view");
-  await signIn(page, "lan@bluemail.test", "/settings");
+  await signIn(page, "admin@bluemail.test", "/settings");
   const saveAfter = async (act: () => Promise<void>) => {
     const saved = page.waitForResponse((r) => r.url().endsWith("/api/v1/me/settings") && r.request().method() === "PUT");
     await act();

@@ -5,8 +5,8 @@ import { join } from "node:path";
 import { expect, test, type Browser, type BrowserContext, type Page } from "@playwright/test";
 
 // docs/13 mandatory e2e against the real BlueID dev (BlueID docs/12). Needs, besides the BlueID dev:
-//   BM_IDENTITY=blueid sh scripts/dev-run.sh api   and   BM_IDENTITY=blueid sh scripts/dev-run.sh imap   (database bluemail_blueid),
-//   vite on 5173 with web/public/config.json "auth": "bff", and a mail.standard subscription in bluemail.test (docs/13 R7).
+//   sh scripts/dev-run.sh api   and   sh scripts/dev-run.sh imap   (database bluemail_blueid), vite on BM_WEB_URL (the redirect URI
+//   registered at BlueID), and a mail.standard subscription in bluemail.test (docs/13 R7).
 // Run with BM_E2E_BLUEID=1. The browser reaches id.blue.test without a hosts line (Chrome host resolver rule) and trusts exactly
 // the certificates the BlueID dev Caddy serves (SPKI pins taken from the live connection); certificate checks stay on otherwise.
 const enabled = process.env.BM_E2E_BLUEID === "1";

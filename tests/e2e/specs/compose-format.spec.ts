@@ -4,10 +4,10 @@ import { expectNoHorizontalScroll, isPhone, openCompose, signIn, tag } from "./h
 test("Outlook formatting: highlight, emoji and a table with an added row survive sending", async ({ page }) => {
   test.skip(isPhone(page), "the same toolbar wraps on phones; checked for horizontal scrolling in mail.spec");
   const subject = `Định dạng ${tag()}`;
-  await signIn(page, "hoa@bluemail.test");
+  await signIn(page, "emma.smith@bluemail.test");
   await openCompose(page);
   const to = page.getByRole("combobox", { name: "Tới" });
-  await to.fill("hoa@bluemail.test");
+  await to.fill("emma.smith@bluemail.test");
   await to.press("Enter");
   await page.getByPlaceholder("Tiêu đề").fill(subject);
   const body = page.locator(".ProseMirror").first();
@@ -60,7 +60,7 @@ test("Outlook formatting: highlight, emoji and a table with an added row survive
 test("Insert > Signature puts any of my signatures in the message", async ({ page }) => {
   test.skip(isPhone(page), "same compose window on phones");
   const name = `Ký ${tag()}`;
-  await signIn(page, "hoa@bluemail.test", "/settings/signatures");
+  await signIn(page, "emma.smith@bluemail.test", "/settings/signatures");
   await page.getByRole("button", { name: "Chữ ký mới" }).click();
   const dialog = page.getByRole("dialog", { name: "Chữ ký mới" });
   await dialog.getByRole("textbox", { name: "Tên" }).fill(name);

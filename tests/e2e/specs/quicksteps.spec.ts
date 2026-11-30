@@ -3,7 +3,7 @@ import { expectNoHorizontalScroll, signIn, tag } from "./helpers";
 
 test("create a Quick Step and run it on a conversation", async ({ page }) => {
   const name = `Đã xem ${tag()}`;
-  await signIn(page, "hoa@bluemail.test");
+  await signIn(page, "emma.smith@bluemail.test");
   await page.locator(".bm-conv-main").first().click();
   await page.getByRole("button", { name: "Quick Steps" }).click();
   await page.getByRole("menuitem", { name: "Quản lý Quick Steps…" }).click();

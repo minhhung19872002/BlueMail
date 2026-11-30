@@ -1,20 +1,18 @@
 import { expect, type Page } from "@playwright/test";
 
-/** Dev sample data (deploy/.env.dev, not secret): every sample user has this password; lan@ administers bluemail.test. */
-export const Password = process.env.BM_E2E_PASSWORD ?? "Sample-User-Dev-1";
+/** BlueID dev sample people (BlueID docs/12 section 5, dev only) share this password; admin@ administers bluemail.test. */
+export const Password = process.env.BM_E2E_BLUEID_PASSWORD ?? "Sample-User-Pass-2026";
 
-/** Signs in through BlueID (OIDC code + PKCE) and waits for the mailbox. */
+/** Signs in through BlueID (BlueMail's BFF, docs/13) and waits for the mailbox. */
 export async function signIn(page: Page, email: string, path = "/mail/inbox"): Promise<void> {
   await page.goto(path);
-  // BlueID allows 20 sign-ins a minute per address; a long run can hit it: wait for the window and retry once.
-  if (await page.getByText("rate_limited").isVisible().catch(() => false)) {
-    await page.waitForTimeout(61_000);
-    await page.reload();
-  }
-  await page.locator("#email").fill(email);
-  await page.locator("#password").fill(Password);
-  await page.locator("form button[type=submit]").click();
-  await page.waitForURL((u) => u.port === "5173" && !u.pathname.startsWith("/auth/"), { timeout: 30_000 });
+  await page.waitForURL((u) => u.hostname === "id.blue.test", { timeout: 30_000 });
+  await page.locator("#UserName").fill(email);
+  await page.getByRole("button", { name: /^(Next|Tiếp)/ }).click();
+  await page.locator("input[type=password]:visible").first().fill(Password);
+  await page.getByRole("button", { name: /^(Sign in|Đăng nhập)$/ }).click();
+  const web = new URL(process.env.BM_WEB_URL ?? "http://localhost:5173"); // the same base URL as playwright.config.ts
+  await page.waitForURL((u) => u.host === web.host && !u.pathname.startsWith("/signin-oidc"), { timeout: 30_000 });
   await expect(page.locator("main")).toBeVisible();
 }
 

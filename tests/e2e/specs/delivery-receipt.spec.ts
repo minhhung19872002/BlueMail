@@ -4,7 +4,7 @@ import { isPhone, openCompose, signIn, tag } from "./helpers";
 test("delivery receipt: the sender gets a success report", async ({ page }) => {
   test.skip(isPhone(page), "same compose window on phones");
   const subject = `Xác nhận chuyển ${tag()}`;
-  await signIn(page, "hoa@bluemail.test");
+  await signIn(page, "emma.smith@bluemail.test");
   // How many remote success reports hoa has now (the new one is counted below).
   const reports = async () => {
     await page.goto(`/mail/search?q=${encodeURIComponent('subject:"Successful Mail Delivery Report"')}`);
@@ -17,7 +17,7 @@ test("delivery receipt: the sender gets a success report", async ({ page }) => {
   const before = await reports();
   await openCompose(page);
   const to = page.getByRole("combobox", { name: "Tới" });
-  for (const a of ["minh@bluemail.test", "nguon@doitac.test"]) {
+  for (const a of ["minh.jensen@bluemail.test", "nguon@doitac.test"]) {
     await to.fill(a);
     await to.press("Enter");
     await expect(page.locator(".bm-rcpt-chips").getByText(a)).toBeVisible();
@@ -38,7 +38,7 @@ test("delivery receipt: the sender gets a success report", async ({ page }) => {
     await expect(page.locator(".bm-conv-main").first()).toBeVisible({ timeout: 3_000 });
   }).toPass({ timeout: 90_000, intervals: [3_000] });
   await page.locator(".bm-conv-main").first().click();
-  await expect(page.getByText("minh@bluemail.test: 250 2.0.0 delivered to the mailbox").first()).toBeVisible();
+  await expect(page.getByText("minh.jensen@bluemail.test: 250 2.0.0 delivered to the mailbox").first()).toBeVisible();
   await page.screenshot({ path: `out/delivery-receipt-${page.viewportSize()?.width}.png` });
 
   // doitac.test's Postfix was asked with NOTIFY=SUCCESS: its own report reaches the Inbox through the VERP return path.
