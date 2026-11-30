@@ -42,5 +42,8 @@ jobs:
           tags: |
             ghcr.io/minhhung19872002/bluemail-${{ matrix.name }}:${{ github.sha }}
             ghcr.io/minhhung19872002/bluemail-${{ matrix.name }}:main
+          # BlueID.AspNetCore from GitHub Packages (BlueID docs/11 section 6): read:packages token kept as a repository secret.
+          secrets: |
+            github_packages_token=${{ secrets.BLUEID_PACKAGES_TOKEN }}
           cache-from: type=gha,scope=${{ matrix.name }}
           cache-to: type=gha,mode=max,scope=${{ matrix.name }}

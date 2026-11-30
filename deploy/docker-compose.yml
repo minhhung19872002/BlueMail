@@ -27,13 +27,11 @@ x-server-env: &server-env
   BM_DNS_SERVERS: ${BM_DNS_SERVERS:-}
   BM_PSL_URL: ${BM_PSL_URL:-}
 
-# The server image (docs/13 5): the BlueID package from a local feed (BM_BLUEID_FEED) until it is on GitHub Packages, then
-# with the secret below (GITHUB_PACKAGES_TOKEN in the environment of the build, never written to a file).
+# The server image needs the BlueID package from GitHub Packages: GITHUB_PACKAGES_TOKEN in the environment of the build is
+# passed as a build secret (never written to a file or a layer; BlueID docs/11 section 6).
 x-server-build: &server-build
   context: ..
   dockerfile: deploy/docker/server.Dockerfile
-  additional_contexts:
-    blueid-feed: ${BM_BLUEID_FEED:-./docker/blueid-feed-empty}
   secrets: [github_packages_token]
 
 services:

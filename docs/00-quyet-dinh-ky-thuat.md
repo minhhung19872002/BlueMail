@@ -480,9 +480,10 @@ khoá ký tĩnh) và phần BlueID của D35 sẽ hết hiệu lực khi bước
 - Danh bạ ở BlueMail là **bản sao chỉ đọc** (schema `directory`) do đồng bộ delta + sự kiện ghi, không phải nguồn sự thật.
 - Web theo mẫu BFF; API nhận access token BlueID (`aud = https://api.mail.<domain>`).
 
-**Gói `BlueID.AspNetCore`**: chưa có trên GitHub Packages (2026-11-30). Tạm thời dùng `dotnet pack` từ bản clone ra feed cục bộ
-ngoài kho (`D:\Source\_feeds\blueid`, trỏ bằng biến môi trường trên máy dev). **Phải đổi lại** khi chủ sản phẩm đẩy thẻ `v1.18.0`:
-bỏ nguồn cục bộ, chỉ còn nguồn `blueid` của GitHub Packages (`GITHUB_PACKAGES_TOKEN`), CI cấp `packages: read`; liệt kê gói ở docs/09.
+**Gói `BlueID.AspNetCore`**: **1.18.1** từ GitHub Packages (2026-11-30; thẻ `v1.18.0` hỏng trước khi đẩy gói, BlueID BUG-120,
+nên không có 1.18.0). Nguồn theo BlueID docs/11 mục 6: `nuget.config` của kho (có `<clear />`), token `read:packages` trong biến
+`GITHUB_PACKAGES_TOKEN` (máy dev: biến môi trường của người dùng; CI và ảnh Docker: secret `BLUEID_PACKAGES_TOKEN` → build secret
+`github_packages_token`). Không tệp nào trong kho chứa token. Web không dùng `@blueid/client` (mẫu BFF: trình duyệt không cầm thẻ).
 
 **Hợp đồng còn thiếu** (chờ phiên BlueID trả lời, BlueMail không tự đoán):
 1. API gán giấy phép/vai trò cho tự động hoá (seeder dev, e2e "gỡ giấy phép → khoá hộp thư"): hợp đồng chỉ có đọc
@@ -515,12 +516,9 @@ danh bạ có delta, thư mẫu qua SMTP như cũ); tên miền xác minh ở Bl
 thư dùng chung cần BlueID giữ chỗ (yêu cầu R1 ở docs/13 mục 6); bộ phát thẻ giả đúng hợp đồng chỉ nằm trong `tests/`; e2e với BlueID
 dev thật (đăng nhập; khoá người → web, IMAP IDLE, SMTP cắt < 5 giây; gỡ giấy phép → khoá hộp thư; mật khẩu ứng dụng).
 
-**Việc phải đổi lại khi gói lên GitHub Packages**: B0–B2 dùng tạm feed cục bộ ngoài kho (`dotnet pack` từ bản clone BlueID vào
-`%BM_BLUEID_LOCAL_FEED%`, thêm nguồn bằng `dotnet nuget add source` chỉ trên máy dev). Khi chủ sản phẩm đẩy thẻ `v1.18.0`: gỡ nguồn
-cục bộ, khôi phục gói từ nguồn `blueid` của GitHub Packages, kiểm `dotnet restore --locked-mode`/CI với `packages: read`.
-Ảnh `server` (2026-11-30): feed cục bộ vào qua build context `blueid-feed` (compose `BM_BLUEID_FEED`, mặc định thư mục rỗng
-`deploy/docker/blueid-feed-empty`), token qua build secret `github_packages_token` (biến `GITHUB_PACKAGES_TOKEN`, không vào lớp
-nào của ảnh); thiếu token thì Dockerfile tắt nguồn `blueid`. Khi có gói thật: bỏ build context đó và thư mục rỗng, build với token.
+**Đã đổi lại (2026-11-30) khi gói lên GitHub Packages**: bỏ feed cục bộ (`blueid-local` ở NuGet config của người dùng, build
+context `blueid-feed` của ảnh `server`, thư mục rỗng), `Directory.Packages.props` dùng `1.18.1`, `images.yml` truyền secret
+`BLUEID_PACKAGES_TOKEN`.
 
 ## D38. Khoá người dùng/tenant suy ra từ `sub`/`tid`; bản sao danh bạ trong lúc chuyển (2026-11-30)
 

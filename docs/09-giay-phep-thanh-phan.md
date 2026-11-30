@@ -48,7 +48,7 @@ Mọi gói NuGet/npm và image chạy thật phải có trong bảng này trư�
 | HtmlSanitizer | 11.0.26 | MIT | Lọc HTML thư đến phía máy chủ (PROMPT 1, 6.3); kéo theo AngleSharp 1.10.0 và AngleSharp.Css 1.4.0 (MIT) |
 | OpenIddict.AspNetCore | 7.9.0 | Apache-2.0 | Máy chủ OIDC (BlueID) |
 | OpenIddict.EntityFrameworkCore | 7.9.0 | Apache-2.0 | Lưu ứng dụng/thẻ OIDC |
-| BlueID.AspNetCore | 1.18.0-local.1 (tạm, docs/00 D37) → 1.18.x | Nội bộ bộ Blue (cùng chủ sở hữu, không khai giấy phép trong gói) | Tích hợp BlueID: kiểm thẻ, sự kiện SET, danh bạ có delta, mật khẩu ứng dụng (docs/13) |
+| BlueID.AspNetCore | 1.18.1 (GitHub Packages) | Nội bộ bộ Blue (cùng chủ sở hữu, không khai giấy phép trong gói) | Tích hợp BlueID: kiểm thẻ, sự kiện SET, danh bạ có delta, mật khẩu ứng dụng (docs/13) |
 | Microsoft.AspNetCore.Authentication.JwtBearer | 10.0.15 | MIT | API kiểm thẻ truy cập; IMAP/SMTP kiểm thẻ XOAUTH2/OAUTHBEARER (JsonWebTokenHandler) |
 | Microsoft.AspNetCore.Authentication.OpenIdConnect | 10.0.15 | MIT | Web đăng nhập qua BlueID theo mẫu BFF (code + PKCE, private_key_jwt; docs/13 3.3) |
 | MediatR | 12.5.0 | Apache-2.0 | CQRS (bản Apache cuối, không nâng lên 13+) |

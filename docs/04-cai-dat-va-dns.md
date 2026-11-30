@@ -119,12 +119,14 @@ BlueMail đăng nhập và đọc danh bạ qua BlueID dùng chung. Trên máy d
   BlueMail tin riêng chứng chỉ đó qua `BM_BLUEID_CA_FILE` (không tắt kiểm chứng chỉ).
 - Khoá riêng của ứng dụng `bluemail` (sinh bằng `scripts/dev-product-key.py bluemail` trong kho BlueID) để **ngoài** kho BlueMail,
   trỏ bằng `BM_BLUEID_KEY_FILE`.
-- Gói `BlueID.AspNetCore` khi chưa có trên GitHub Packages (docs/00 D37): `dotnet pack src/BlueID.AspNetCore -c Release -o D:\Source\_feeds\blueid -p:Version=1.18.0-local.1`
-  trong bản clone BlueID; trong NuGet config **của người dùng** (không phải của kho): `dotnet nuget add source D:\Source\_feeds\blueid -n blueid-local`
-  và tắt nguồn `blueid` (`<disabledPackageSources><add key="blueid" value="true" /></disabledPackageSources>`). Khi có gói thật: bỏ hai
-  dòng đó, đặt `GITHUB_PACKAGES_TOKEN` (classic, chỉ `read:packages`).
-- Ảnh Docker `bluemail/server` cần gói đó lúc build: `BM_BLUEID_FEED=D:/Source/_feeds/blueid docker compose -f deploy/docker-compose.dev.yml
-  --env-file deploy/.env.dev build mx` (hoặc `GITHUB_PACKAGES_TOKEN=… docker compose … build` khi gói đã lên GitHub Packages).
+- Gói `BlueID.AspNetCore` 1.18.1 từ GitHub Packages (BlueID docs/11 mục 6): token classic chỉ `read:packages` trong biến môi
+  trường **của người dùng** `GITHUB_PACKAGES_TOKEN` (không ghi vào tệp nào của kho); `nuget.config` của kho chỉ nhắc tên biến.
+  Restore báo 401 → máy chưa có token. Ảnh Docker: `docker compose -f deploy/docker-compose.dev.yml --env-file deploy/.env.dev build mx`
+  với biến đó trong môi trường (compose đưa vào build secret `github_packages_token`); CI dùng secret `BLUEID_PACKAGES_TOKEN`.
+- CSDL riêng cho chế độ blueid (`bluemail_blueid`, `dev-run.sh` tự dùng khi `BM_IDENTITY=blueid`): tạo database, rồi
+  `CREATE EXTENSION unaccent; CREATE EXTENSION pg_trgm; CREATE EXTENSION pgcrypto;` trên nó (script init chỉ chạy cho `bluemail`), rồi
+  `dotnet ef database update` với `BM_DB_CONNECTION` trỏ tới nó. Chạy API: `BM_IDENTITY=blueid BM_BLUEID_KEY_FILE=… BM_BLUEID_CA_FILE=…
+  sh scripts/dev-run.sh api`; `web/public/config.json` thêm `"auth": "bff", "blueIdPortal": "https://id.blue.test:54443/"` (không commit).
 - Ứng dụng `bluemail` khai ở `deploy/dev/products/product-clients.json` của BlueID (tệp bị git bỏ qua): redirect
   `http://localhost:5173/signin-oidc`, logout `http://localhost:5173/signout-callback-oidc`, back-channel
   `http://localhost:5080/blueid/backchannel-logout`, sự kiện `http://localhost:5080/blueid/events`, `jwksFile` `bluemail.jwks.json`.

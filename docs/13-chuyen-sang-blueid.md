@@ -113,9 +113,8 @@ hộp thư theo `sub`, rồi gửi thư mẫu qua SMTP như cũ. CSDL dev của 
 Dùng `BlueID.AspNetCore` **1.18.x từ GitHub Packages** theo `docs/11` mục 6: `nuget.config` có nguồn `blueid`
 (`https://nuget.pkg.github.com/minhhung19872002/index.json`), `packageSourceMapping` chỉ `BlueID.*`, mật khẩu
 `%GITHUB_PACKAGES_TOKEN%` (không ghi token vào kho); liệt kê ở docs/09. **Không** tham chiếu dự án theo đường dẫn `D:\…`.
-Gói chưa phát hành (2026-11-30): B0–B2 dùng tạm feed cục bộ **ngoài kho** (`dotnet pack` từ bản clone BlueID vào
-`%BM_BLUEID_LOCAL_FEED%`, nguồn chỉ thêm trên máy dev qua `dotnet nuget add source`, không ghi vào `nuget.config` của kho); việc phải
-đổi lại ghi ở docs/00 D37.
+Gói `BlueID.AspNetCore` 1.18.1 từ GitHub Packages (2026-11-30), cấu hình theo BlueID docs/11 mục 6; B0–B5 lúc đầu dùng feed
+cục bộ ngoài kho, đã gỡ (docs/00 D37).
 
 ## 6. Yêu cầu gửi phiên BlueID (hợp đồng 1.18 chưa có; BlueMail không tự đoán)
 

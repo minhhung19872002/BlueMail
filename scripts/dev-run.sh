@@ -13,6 +13,16 @@ main() {
   export BM_IMPORT_TRUSTED_CERTS="$root/deploy/dev/postfix/tls/cert.pem"
   # Host-run processes ask the dev CoreDNS through its published port (domain wizard checks).
   export BM_DNS_SERVERS="${BM_DNS_SERVERS_HOST:-127.0.0.1:55353}"
+  # Sign-in through the shared BlueID dev (docs/04 "Môi trường dev với BlueID", docs/13): BM_IDENTITY=blueid sh scripts/dev-run.sh api.
+  # Its own database (people are keyed by BlueID's sub there); the key and the Caddy CA stay outside the repository.
+  if [ "${BM_IDENTITY:-embedded}" = blueid ]; then
+    export BM_DB_CONNECTION="${BM_BLUEID_DB_CONNECTION:-Host=localhost;Port=55432;Database=bluemail_blueid;Username=bluemail;Password=bluemail-dev}"
+    export BM_BLUEID_ISSUER="${BM_BLUEID_ISSUER:-https://id.blue.test:54443/}"
+    export BM_BLUEID_RESOURCE="${BM_BLUEID_RESOURCE:-https://api.mail.blue.test}"
+    export BM_BLUEID_KEY_FILE="${BM_BLUEID_KEY_FILE:?set BM_BLUEID_KEY_FILE to bluemail.key.pem (outside this repository)}"
+    export BM_BLUEID_CA_FILE="${BM_BLUEID_CA_FILE:?set BM_BLUEID_CA_FILE to the BlueID dev Caddy root certificate}"
+    export BM_BLUEID_DEV_HOSTS="${BM_BLUEID_DEV_HOSTS:-id.blue.test=127.0.0.1}"
+  fi
   case "$1" in
     identity) export ASPNETCORE_URLS=http://localhost:5070; exec dotnet run --no-launch-profile --project src/BlueMail.Identity ;;
     api) export ASPNETCORE_URLS=http://localhost:5080; exec dotnet run --no-launch-profile --project src/BlueMail.Api ;;
