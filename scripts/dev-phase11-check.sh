@@ -12,26 +12,24 @@ main() {
     MSYS_NO_PATHCONV=1 $compose exec -T postgres psql -U bluemail -d bluemail_blueid -v ON_ERROR_STOP=1 -tAc "$1"
   }
 
-  # A known dev app password for lan (hash = SHA-256 of the 16 letters, as MailLoginService stores it).
-  app="devappimapcheckx"
-  hash=$(printf '%s' "$app" | sha256sum | cut -d' ' -f1)
-  lan=$(sql "select id from identity.users where primary_email = 'lan@bluemail.test'")
-  tenant=$(sql "select tenant_id from identity.users where id = '$lan'")
-  sql "delete from identity.app_passwords where user_id = '$lan' and name = 'phase11-check';
-       insert into identity.app_passwords (id, tenant_id, user_id, name, secret_hash, created_at, updated_at)
-       values (gen_random_uuid(), '$tenant', '$lan', 'phase11-check', '$hash', now(), now())" >/dev/null
+  # Mail programs sign in with BlueID app passwords (docs/13 3.5). Create them in the BlueID portal (Sign-in and security, app
+  # BlueMail) and keep them outside the repository, e.g. in D:/Source/_dev/bluemail-dev-app-passwords.env:
+  #   BM_DEV_APP_PASSWORD (admin@bluemail.test), BM_DEV_IMAPTEST_APP_PASSWORD (aarav.kim@bluemail.test, imaptest's mailbox).
+  : "${BM_DEV_APP_PASSWORD:?set BM_DEV_APP_PASSWORD (a BlueID app password of admin@bluemail.test)}"
+  user=admin@bluemail.test
+  imaptest_user=aarav.kim@bluemail.test
 
   fail=0
-  MSYS_NO_PATHCONV=1 $compose exec -T tools python /work/tests/interop/imap_submission_checks.py lan@bluemail.test "${BM_SEED_USER_PASSWORD:-Sample-User-Dev-1}" "$app" || fail=1
+  MSYS_NO_PATHCONV=1 $compose exec -T tools python /work/tests/interop/imap_submission_checks.py "$user" "${BM_BLUEID_SAMPLE_PASSWORD:-Sample-User-Pass-2026}" "$BM_DEV_APP_PASSWORD" || fail=1
 
   tests="tests/interop/out/imaptest/imaptest-main/src/tests"
-  if [ -d "$tests" ] && [ -z "$(sql "select id from identity.users where primary_email = 'imaptest@bluemail.test'")" ]; then
-    echo "FAIL imaptest: create the user imaptest@bluemail.test / Imaptest-Dev-Password-1 first (docs/06, Phase 11)"
+  if [ -d "$tests" ] && [ -z "${BM_DEV_IMAPTEST_APP_PASSWORD:-}" ]; then
+    echo "FAIL imaptest: set BM_DEV_IMAPTEST_APP_PASSWORD (a BlueID app password of $imaptest_user, docs/06 Phase 11)"
     fail=1
   elif [ -d "$tests" ]; then
     root=$(pwd -W 2>/dev/null || pwd)
     out=$(MSYS_NO_PATHCONV=1 $compose --profile imap-compliance run --rm -v "$root/$tests:/tests:ro" imaptest \
-      host=imap.bluemail.test port=993 ssl=any-cert user=imaptest@bluemail.test pass=Imaptest-Dev-Password-1 test=/tests 2>&1 | tail -3)
+      host=imap.bluemail.test port=993 ssl=any-cert user=$imaptest_user pass=$BM_DEV_IMAPTEST_APP_PASSWORD test=/tests 2>&1 | tail -3)
     echo "$out"
     echo "$out" | grep -q "base protocol: 0/" && echo "PASS imaptest base protocol" || { echo "FAIL imaptest base protocol"; fail=1; }
   else

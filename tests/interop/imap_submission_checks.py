@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Phase 11 checks of BlueMail.Imap and BlueMail.Submission with Python's imaplib/smtplib (independent clients).
 
-Usage: imap_submission_checks.py USER PASSWORD APP_PASSWORD
+Usage: imap_submission_checks.py USER ACCOUNT_PASSWORD APP_PASSWORD
+
+Sign-in is BlueID's (docs/13 3.5): mail programs use a BlueID app password; the BlueID account password is refused.
 Prints PASS/FAIL lines; exit code 1 when something failed.
 """
 import email.utils
@@ -42,8 +44,14 @@ except imaplib.IMAP4.error as e:
     check("plaintext LOGIN refused", "PRIVACYREQUIRED" in str(e) or "LOGINDISABLED" in str(e), e)
 c = imaplib.IMAP4(IMAP, 143)
 c.starttls(ssl_context=CTX)
-check("STARTTLS then LOGIN", c.login(USER, PASSWORD)[0] == "OK")
+check("STARTTLS then LOGIN", c.login(USER, APP)[0] == "OK")
 c.logout()
+c = imaplib.IMAP4_SSL(IMAP, 993, ssl_context=CTX)
+try:
+    c.login(USER, PASSWORD)
+    check("BlueID account password refused (app passwords only)", False, "accepted")
+except imaplib.IMAP4.error as e:
+    check("BlueID account password refused (app passwords only)", "AUTHENTICATIONFAILED" in str(e), e)
 
 # 2. App password signs in; a wrong one is AUTHENTICATIONFAILED.
 c = imaplib.IMAP4_SSL(IMAP, 993, ssl_context=CTX)
