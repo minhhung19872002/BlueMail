@@ -15,6 +15,7 @@ test("storage page: space per folder, largest messages, delete older", async ({ 
   await page.getByRole("menuitem", { name: "2 năm" }).click();
   await expect(page.locator(".ant-modal-confirm-title")).toHaveText(/^Xoá thư cũ trong .+\?$/);
   await page.getByRole("button", { name: "Hủy" }).click();
+  await expect(page.locator(".ant-modal-confirm")).toHaveCount(0);
   await expectNoHorizontalScroll(page);
   await page.screenshot({ path: `out/storage-${page.viewportSize()?.width}.png` });
 });
