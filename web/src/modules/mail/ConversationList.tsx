@@ -406,7 +406,7 @@ export function ConversationList({ scope, systemKey, labels, title, openThreadId
       {items.length === 0 && pinned.length === 0 ? (
         <Empty className="bm-empty" description={t("mail.emptyLabel", { label: title })} />
       ) : (
-        <ul className={cards ? "bm-conv-list bm-cards" : "bm-conv-list"} aria-label={title}>
+        <ul className={(cards ? "bm-conv-list bm-cards" : "bm-conv-list") + (settings?.showSenderImages === false ? " bm-no-avatars" : "")} aria-label={title}>
           {cursors.length === 1 && pinned.length > 0 && (
             <>
               <li className="bm-group-hdr" role="presentation"><span role="heading" aria-level={3}><PushpinOutlined /> {t("mail.group.pinned")}</span></li>

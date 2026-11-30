@@ -236,3 +236,34 @@ test("text size of the message list and reading pane", async ({ page }) => {
   }
 });
 
+test("sender images can be hidden in the message list", async ({ page }) => {
+  const putSettings = () => page.waitForResponse((r) => r.url().endsWith("/api/v1/me/settings") && r.request().method() === "PUT");
+  await signIn(page, "hoa@bluemail.test", "/settings");
+  const toggle = page.getByRole("checkbox", { name: "Hiện ảnh người gửi trong danh sách thư" });
+  if (await toggle.isChecked()) {
+    const saved = putSettings();
+    await toggle.click();
+    await saved;
+  }
+  try {
+    await page.goto("/mail/inbox");
+    await expect(page.locator(".bm-conv").first()).toBeVisible();
+    await expect(page.locator(".bm-avatar").filter({ visible: true })).toHaveCount(0);
+    await expectNoHorizontalScroll(page);
+    await page.screenshot({ path: `out/sender-images-off-${page.viewportSize()?.width}.png` });
+  } finally {
+    await page.goto("/settings");
+    const on = page.getByRole("checkbox", { name: "Hiện ảnh người gửi trong danh sách thư" });
+    if (!(await on.isChecked())) {
+      const saved = putSettings();
+      await on.click();
+      await saved;
+    }
+  }
+  // The phone list has no avatars at all; on a computer they come back.
+  if (!isPhone(page)) {
+    await page.goto("/mail/inbox");
+    await expect(page.locator(".bm-avatar").filter({ visible: true }).first()).toBeVisible();
+  }
+});
+

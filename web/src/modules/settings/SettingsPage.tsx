@@ -154,6 +154,7 @@ function General() {
           <Radio value="OLDEST_FIRST">{t("settings.oldestFirst")}</Radio>
         </Radio.Group>
         <Checkbox checked={s.previewText} onChange={(e) => save({ previewText: e.target.checked })}>{t("settings.previewText")}</Checkbox>
+        <Checkbox checked={s.showSenderImages} onChange={(e) => save({ showSenderImages: e.target.checked })}>{t("settings.senderImages")}</Checkbox>
         <Checkbox checked={s.previewAttachments} onChange={(e) => save({ previewAttachments: e.target.checked })}>{t("settings.previewAttachments")}</Checkbox>
         <Checkbox checked={s.keyboardShortcuts} onChange={(e) => save({ keyboardShortcuts: e.target.checked })}>{t("settings.shortcuts")}</Checkbox>
         <Checkbox checked={s.sendAndArchive} onChange={(e) => save({ sendAndArchive: e.target.checked })}>{t("settings.sendAndArchive")}</Checkbox>

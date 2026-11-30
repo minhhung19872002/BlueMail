@@ -503,3 +503,6 @@ kbd { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; bor
 [data-text-size="small"] :is(.bm-conv-list, .bm-thread) { zoom: 0.9; }
 [data-text-size="large"] :is(.bm-conv-list, .bm-thread) { zoom: 1.15; }
 [data-text-size="xlarge"] :is(.bm-conv-list, .bm-thread) { zoom: 1.3; }
+/* Outlook "Show sender images" off: no avatar column in the card list. */
+.bm-no-avatars .bm-avatar { display: none; }
+.bm-cards.bm-no-avatars .bm-conv { grid-template-columns: auto minmax(0, 1fr); }

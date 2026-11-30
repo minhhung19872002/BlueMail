@@ -20,6 +20,8 @@ export interface MailSettings {
   readingPane: "NONE" | "RIGHT" | "BELOW";
   conversationView: boolean;
   /** Outlook "Message preview": text under the subject, attachment names in the list. */
+  /** Outlook "Show sender images" in the message list. */
+  showSenderImages: boolean;
   previewText: boolean;
   previewAttachments: boolean;
   /** Outlook "Customize actions": buttons shown when hovering a conversation (at most 4, in order). */

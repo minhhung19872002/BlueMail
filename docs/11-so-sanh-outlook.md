@@ -15,6 +15,7 @@ Ký hiệu: ✅ có · ⚠️ có một phần · ❌ chưa có · — không á
 | Conversation settings: Newest messages on top / bottom | ✅ | Cài đặt → Chung → Thứ tự thư trong hội thoại (mặc định cũ nhất trên cùng); thư cũ gấp lại vẫn là một nút |
 | Ngăn đọc bên phải / dưới / tắt | ✅ | Mặc định bên phải như Outlook trên web; mật độ hiển thị |
 | Text size (cỡ chữ danh sách thư và ngăn đọc) | ✅ | Cài đặt › Giao diện › "Cỡ chữ": Nhỏ / Vừa / Lớn / Rất lớn (0,9 / 1 / 1,15 / 1,3), phóng cả chữ và khoảng cách của danh sách thư và ngăn đọc như Outlook; lưu theo tài khoản, áp dụng trên mọi thiết bị |
+| Show sender images (ảnh người gửi trong danh sách) | ✅ | Cài đặt › Chung › "Hiện ảnh người gửi trong danh sách thư" (mặc định bật): tắt thì danh sách dạng thẻ bỏ cột ảnh, chừa chỗ cho tiêu đề; điện thoại vốn không hiện ảnh |
 | Message preview (văn bản xem trước, tệp đính kèm trong danh sách) | ✅ | Hai tuỳ chọn trong Cài đặt; chip tệp "+N" như Outlook |
 | My Day (lịch hôm nay và việc cần làm cạnh thư) | ✅ | Nút ở thanh trên: ngăn bên phải có tab Lịch (chuyển ngày) và Việc cần làm (thêm, xong, quan trọng) |
 | Tệp đính kèm trên đầu thư, "2 attachments (140 KB)", Save all | ✅ | Tải tất cả dạng .zip |

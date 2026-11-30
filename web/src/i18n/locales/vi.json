@@ -1129,7 +1129,8 @@
     },
     "readAsPlainText": "Đọc mọi thư ở dạng văn bản thuần",
     "newMailSound": "Phát âm báo khi có thư mới",
-    "emptyTrashOnSignOut": "Làm trống Thùng rác khi đăng xuất"
+    "emptyTrashOnSignOut": "Làm trống Thùng rác khi đăng xuất",
+    "senderImages": "Hiện ảnh người gửi trong danh sách thư"
   },
   "shortcuts": {
     "title": "Phím tắt",

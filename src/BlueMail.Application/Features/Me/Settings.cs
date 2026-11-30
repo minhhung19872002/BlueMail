@@ -26,6 +26,9 @@ public sealed record MailSettings
     /// <summary>Outlook View > Message preview: the first words of the text and the attachment names in the list.</summary>
     public bool PreviewText { get; init; } = true;
 
+    /// <summary>Outlook "Show sender images" in the message list.</summary>
+    public bool ShowSenderImages { get; init; } = true;
+
     public bool PreviewAttachments { get; init; } = true;
     public int UndoSendSeconds { get; init; } = 10;
     public string DefaultReply { get; init; } = "REPLY";

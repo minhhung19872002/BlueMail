@@ -1129,7 +1129,8 @@
     },
     "readAsPlainText": "Read all mail in plain text",
     "newMailSound": "Play a sound when new mail arrives",
-    "emptyTrashOnSignOut": "Empty Trash when signing out"
+    "emptyTrashOnSignOut": "Empty Trash when signing out",
+    "senderImages": "Show sender images in the message list"
   },
   "shortcuts": {
     "title": "Keyboard shortcuts",
