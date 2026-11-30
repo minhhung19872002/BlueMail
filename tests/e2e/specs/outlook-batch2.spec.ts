@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { expect, test } from "@playwright/test";
 import { expectNoHorizontalScroll, isPhone, openCompose, signIn, tag } from "./helpers";
 
@@ -343,4 +344,54 @@ test("default message font: the editor writes in it", async ({ page }) => {
     await pick("Cỡ chữ mặc định", "Bình thường");
   }
 });
+
+test("events from email: a flight confirmation from an authenticated domain lands on the calendar", async ({ page }) => {
+  test.skip(isPhone(page), "same calendar on phones");
+  test.setTimeout(180_000);
+  const putSettings = () => page.waitForResponse((r) => r.url().endsWith("/api/v1/me/settings") && r.request().method() === "PUT");
+  await signIn(page, "hoa@bluemail.test", "/settings");
+  const toggle = page.getByRole("switch", { name: /^Sự kiện từ thư/ });
+  let saved = putSettings();
+  await toggle.click();
+  await saved;
+  const goTo = async () => {
+    await page.goto("/calendar");
+    const box = page.getByRole("textbox", { name: "Đến ngày" });
+    await box.click();
+    await box.fill("2027-09-14");
+    await box.press("Enter");
+    await page.keyboard.press("Escape");
+  };
+  try {
+    // doitac.test signs with DKIM through its Postfix: DMARC passes at our MX.
+    const tag = tag6();
+    execFileSync("docker", ["compose", "-p", "bluemail-dev", "-f", "../../deploy/docker-compose.dev.yml", "--env-file", "../../deploy/.env.dev",
+      "exec", "-T", "tools", "python", "/work/tests/interop/send_booking.py", "hoa@bluemail.test", tag], { env: { ...process.env, MSYS_NO_PATHCONV: "1" } });
+    await expect(async () => {
+      await goTo();
+      await expect(page.getByRole("button", { name: /Chuyến bay VN213 HAN → SGN/ }).filter({ visible: true }).first()).toBeVisible({ timeout: 3_000 });
+    }).toPass({ timeout: 90_000, intervals: [3_000] });
+    await expect(page.locator(".ant-picker-dropdown:visible")).toHaveCount(0);
+    await page.screenshot({ path: `out/events-from-email-${page.viewportSize()?.width}.png` });
+  } finally {
+    // Remove the flights this test (or an earlier run) added, and turn the option off again.
+    await goTo();
+    const flights = page.getByRole("button", { name: /Chuyến bay VN213/ }).filter({ visible: true });
+    while ((await flights.count()) > 0) {
+      await flights.first().click();
+      const view = page.getByRole("dialog").filter({ has: page.getByRole("button", { name: "Xoá" }) });
+      await view.getByRole("button", { name: "Xoá" }).click();
+      const gone = page.waitForResponse((r) => r.url().includes("/api/v1/calendar/events/") && r.request().method() === "DELETE");
+      await page.locator(".ant-modal-confirm-btns .ant-btn-dangerous").click();
+      await gone;
+      await expect(view).toBeHidden();
+    }
+    await page.goto("/settings");
+    saved = putSettings();
+    await page.getByRole("switch", { name: /^Sự kiện từ thư/ }).click();
+    await saved;
+  }
+});
+
+const tag6 = () => Math.random().toString(36).slice(2, 8);
 
