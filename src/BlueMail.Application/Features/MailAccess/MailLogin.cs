@@ -3,6 +3,7 @@ using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text;
 using BlueMail.Domain.Identity;
+using BlueMail.Domain.Mail;
 using BlueMail.Domain.Tenants;
 using BlueMail.Infrastructure.Configuration;
 using BlueMail.Infrastructure.Persistence;
@@ -157,6 +158,12 @@ public sealed class MailLoginService(IServiceScopeFactory scopes, ISessionValida
         if (!user.ImapEnabled)
         {
             return "disabled"; // administrator turned off IMAP/SMTP for this user (PROMPT 7.3)
+        }
+
+        if (await db.Mailboxes.IgnoreQueryFilters().AnyAsync(m => m.TenantId == user.TenantId && m.OwnerId == user.Id
+                && m.OwnerKind == MailboxOwnerKind.User && m.LockedAt != null && m.DeletedAt == null, ct))
+        {
+            return "disabled"; // BlueID took the mail licence away (docs/13 3.4)
         }
 
         var tenant = await db.Tenants.IgnoreQueryFilters().Where(t => t.Id == user.TenantId).Select(t => t.Status).FirstAsync(ct);

@@ -15,6 +15,15 @@ public class Mailbox : TenantEntity
 
     /// <summary>Recomputed from message sizes by query; never incremented by hand (PROMPT 2.5).</summary>
     public long UsedBytes { get; set; }
+
+    /// <summary>
+    /// Set when the owner may not use the mailbox (BlueID took the mail licence away, docs/13 3.4): no web, IMAP or SMTP access;
+    /// the mail stays. Null = usable.
+    /// </summary>
+    public DateTimeOffset? LockedAt { get; set; }
+
+    /// <summary>Why it is locked, e.g. "license_removed".</summary>
+    public string? LockReason { get; set; }
 }
 
 public enum MailboxOwnerKind { User, Shared }

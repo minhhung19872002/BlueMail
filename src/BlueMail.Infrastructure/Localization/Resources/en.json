@@ -11,6 +11,7 @@
   "error.invalid_email": "This is not a valid email address.",
   "error.invalid_format": "The value has an invalid format.",
   "error.mailbox_not_found": "Mailbox not found.",
+  "error.mailbox_locked": "This mailbox is locked: your mail licence was removed.",
   "error.not_found": "Not found.",
   "error.password_too_weak": "The password is too weak. Use at least 10 characters.",
   "error.permission_denied": "You do not have permission to do this.",

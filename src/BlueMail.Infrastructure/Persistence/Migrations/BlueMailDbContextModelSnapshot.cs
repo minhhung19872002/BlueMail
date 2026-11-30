@@ -4360,6 +4360,15 @@ namespace BlueMail.Infrastructure.Persistence.Migrations
                         .HasColumnType("bigint")
                         .HasColumnName("highest_modseq");
 
+                    b.Property<string>("LockReason")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("lock_reason");
+
+                    b.Property<DateTimeOffset?>("LockedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("locked_at");
+
                     b.Property<Guid>("OwnerId")
                         .HasColumnType("uuid")
                         .HasColumnName("owner_id");

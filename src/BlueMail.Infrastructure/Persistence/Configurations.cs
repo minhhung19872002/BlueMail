@@ -248,6 +248,7 @@ internal sealed class MailboxConfig : IEntityTypeConfiguration<Mailbox>
     {
         b.ToTable("mailboxes", "mail");
         b.HasIndex(x => x.OwnerId).IsUnique().HasFilter(Sql.NotDeleted);
+        b.Property(x => x.LockReason).HasMaxLength(64);
     }
 }
 

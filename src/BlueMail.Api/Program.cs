@@ -136,6 +136,10 @@ if (!app.Environment.IsProduction())
 }
 
 app.UseAuthentication();
+if (blueId.Enabled)
+{
+    app.UseMiddleware<MailboxLockGate>();
+}
 app.UseRequestLocalization(o =>
 {
     o.SetDefaultCulture("en");
@@ -189,5 +193,12 @@ if (runJobs)
 }
 
 app.MapHub<BlueMail.Api.Realtime.MailHub>("/hubs/mail");
+if (blueId.Enabled)
+{
+    // BlueID's security events (RFC 8935) and the tenant status question (contract 7.7). Not behind a BlueMail sign-in: the
+    // package checks BlueID's signature on the SET and on the status token itself.
+    BlueID.AspNetCore.BlueIdEndpointExtensions.MapBlueIdEvents(app, "/blueid/events").AllowAnonymous();
+    BlueID.AspNetCore.BlueIdTenantStatusEndpoint.MapBlueIdTenantStatus(app, "/blueid/tenants/{tid}/status").AllowAnonymous();
+}
 
 app.Run();

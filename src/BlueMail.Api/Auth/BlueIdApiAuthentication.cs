@@ -33,6 +33,8 @@ internal static class BlueIdApiAuthentication
         });
         services.AddMemoryCache();
         services.AddScoped<BlueIdDirectoryMirror>();
+        services.AddScoped<IBlueIdEventHandler, BlueIdMailEvents>();
+        services.AddScoped<IBlueIdTenantStatusProvider, BlueIdMailTenantStatus>();
         services.PostConfigure<JwtBearerOptions>(BlueIdDefaults.Scheme, o =>
         {
             // Add to the package's events, never replace them: it checks revocations and answers insufficient_claims (contract 7.6).

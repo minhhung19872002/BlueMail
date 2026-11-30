@@ -1,0 +1,180 @@
+using System.Text.Json;
+using BlueID.AspNetCore;
+using BlueMail.Domain.Mail;
+using BlueMail.Domain.Tenants;
+using BlueMail.Infrastructure.Configuration;
+using BlueMail.Infrastructure.Persistence;
+using BlueMail.Infrastructure.Security;
+using BlueMail.MailStore;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
+
+namespace BlueMail.Application.Features.BlueId;
+
+/// <summary>
+/// What BlueMail does with BlueID's security events (contract 1.18 section 7, docs/13 3.4). The package has already checked
+/// the SET, dropped duplicates (jti) and stale ones (bid_seq), and recorded revocations for the API; this handler keeps the
+/// mail side in step. Every branch is idempotent: an event delivered twice leaves the same state.
+/// </summary>
+public sealed class BlueIdMailEvents(BlueMailDbContext db, BlueIdDirectoryMirror mirror, PgMailStore store, ISessionValidator sessions,
+    ILogger<BlueIdMailEvents> log) : IBlueIdEventHandler
+{
+    public const string LicenseRemoved = "license_removed";
+
+    /// <summary>"urn:blueid:event:user.disabled:v1" or "user.disabled" → "user.disabled".</summary>
+    public static string Kind(string type)
+    {
+        var t = type.StartsWith("urn:blueid:event:", StringComparison.Ordinal) ? type["urn:blueid:event:".Length..] : type;
+        var colon = t.LastIndexOf(':');
+        return colon > 0 && t[(colon + 1)..].StartsWith('v') ? t[..colon] : t;
+    }
+
+    public async Task HandleAsync(BlueIdEvent e, CancellationToken ct)
+    {
+        switch (Kind(e.Type))
+        {
+            case "user.created":
+                await UserCreatedAsync(e, ct);
+                break;
+            case "user.license_changed":
+                await LicenseChangedAsync(e, ct);
+                break;
+            case "user.disabled" or "user.deleted" or "user.sessions_revoked" or "user.credentials_changed":
+                await RevokedAsync(e, ct);
+                break;
+            case "tenant.suspended":
+                await TenantStatusAsync(e.TenantId, TenantStatus.Suspended, ct);
+                break;
+            case "tenant.resumed":
+                await TenantStatusAsync(e.TenantId, TenantStatus.Active, ct);
+                break;
+            case "tenant.domain_verified":
+                await DomainAsync(e, verified: true, ct);
+                break;
+            case "tenant.domain_removed":
+                await DomainAsync(e, verified: false, ct);
+                break;
+            default:
+                // Contract 1: unknown event types are ignored. Groups need the directory (docs/13 R5).
+                break;
+        }
+    }
+
+    private async Task UserCreatedAsync(BlueIdEvent e, CancellationToken ct)
+    {
+        var mail = Str(e.Payload, "mail") ?? Str(e.Payload, "upn");
+        if (mail is null)
+        {
+            return; // a permanently deleted person's old event has no personal fields (contract 7.5a)
+        }
+
+        await mirror.EnsureUserAsync(new BlueIdPerson(e.SubjectId, e.TenantId, mail, Str(e.Payload, "displayName") ?? mail, null, null, HasMailLicense: false), ct);
+    }
+
+    private async Task LicenseChangedAsync(BlueIdEvent e, CancellationToken ct)
+    {
+        var added = Strings(e.Payload, "added").Intersect(BlueIdDirectoryMirror.MailLicenses).Any();
+        var removed = Strings(e.Payload, "removed").Intersect(BlueIdDirectoryMirror.MailLicenses).Any();
+        var userId = BlueIdKeys.Of(e.SubjectId);
+        var tenantId = BlueIdKeys.Of(e.TenantId);
+        if (!await db.Users.IgnoreQueryFilters().AnyAsync(u => u.Id == userId && u.TenantId == tenantId, ct))
+        {
+            // Not known yet (no user.created seen, and the directory cannot be read: docs/13 R5): the mailbox comes with the first sign-in.
+            log.LogInformation("Licence change for BlueID user {Sub} not in the directory copy yet", e.SubjectId);
+            return;
+        }
+
+        if (added)
+        {
+            await store.ProvisionMailboxAsync(tenantId, userId, MailboxOwnerKind.User, ct);
+            await db.Mailboxes.IgnoreQueryFilters().Where(m => m.TenantId == tenantId && m.OwnerId == userId && m.OwnerKind == MailboxOwnerKind.User)
+                .ExecuteUpdateAsync(u => u.SetProperty(m => m.LockedAt, (DateTimeOffset?)null).SetProperty(m => m.LockReason, (string?)null), ct);
+        }
+        else if (removed)
+        {
+            // Only the change is in the event; without the directory (R5) a second mail licence the person still holds is not seen.
+            await db.Mailboxes.IgnoreQueryFilters().Where(m => m.TenantId == tenantId && m.OwnerId == userId && m.OwnerKind == MailboxOwnerKind.User && m.LockedAt == null)
+                .ExecuteUpdateAsync(u => u.SetProperty(m => m.LockedAt, e.Toe).SetProperty(m => m.LockReason, LicenseRemoved), ct);
+            await sessions.InvalidateUserAsync(userId); // open IMAP/SMTP connections close now
+        }
+    }
+
+    private async Task RevokedAsync(BlueIdEvent e, CancellationToken ct)
+    {
+        // The web API already refuses the tokens (the package's revocation list); IMAP and SMTP submission listen on this channel.
+        var userId = BlueIdKeys.Of(e.SubjectId);
+        await sessions.InvalidateUserAsync(userId);
+        if (Kind(e.Type) == "user.deleted" && e.Payload.ValueKind == JsonValueKind.Object && e.Payload.TryGetProperty("permanent", out var p)
+            && p.ValueKind == JsonValueKind.True)
+        {
+            await db.Users.IgnoreQueryFilters().Where(u => u.Id == userId && u.DeletedAt == null)
+                .ExecuteUpdateAsync(u => u.SetProperty(x => x.DeletedAt, DateTimeOffset.UtcNow), ct);
+        }
+    }
+
+    private async Task TenantStatusAsync(string tid, TenantStatus status, CancellationToken ct)
+    {
+        var tenantId = BlueIdKeys.Of(tid);
+        var changed = await db.Tenants.IgnoreQueryFilters().Where(t => t.Id == tenantId && t.Status != status)
+            .ExecuteUpdateAsync(u => u.SetProperty(t => t.Status, status), ct);
+        if (changed > 0 && status != TenantStatus.Active)
+        {
+            foreach (var userId in await db.Users.IgnoreQueryFilters().Where(u => u.TenantId == tenantId).Select(u => u.Id).ToListAsync(ct))
+            {
+                await sessions.InvalidateUserAsync(userId);
+            }
+        }
+    }
+
+    private async Task DomainAsync(BlueIdEvent e, bool verified, CancellationToken ct)
+    {
+        if (Str(e.Payload, "domain") is not { } raw)
+        {
+            return;
+        }
+
+        var name = raw.Trim().TrimEnd('.').ToLowerInvariant();
+        var tenantId = await mirror.EnsureTenantAsync(e.TenantId, null, ct);
+        var domain = await db.Domains.IgnoreQueryFilters().FirstOrDefaultAsync(d => d.TenantId == tenantId && d.Domain == name && d.DeletedAt == null, ct);
+        if (verified && domain is null)
+        {
+            // Ownership is BlueID's (it verified the domain); BlueMail only keeps the mail records (MX, SPF, DKIM, DMARC) from here on.
+            var first = !await db.Domains.IgnoreQueryFilters().AnyAsync(d => d.TenantId == tenantId && d.DeletedAt == null, ct);
+            db.Domains.Add(new TenantDomain { TenantId = tenantId, Domain = name, IsPrimary = first, VerificationToken = "blueid", VerifiedAt = e.Toe });
+            await db.SaveChangesAsync(ct);
+        }
+        else if (!verified && domain is not null)
+        {
+            domain.DeletedAt = DateTimeOffset.UtcNow;
+            await db.SaveChangesAsync(ct);
+        }
+    }
+
+    private static string? Str(JsonElement payload, string name) =>
+        payload.ValueKind == JsonValueKind.Object && payload.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String && v.GetString() is { Length: > 0 } s
+            ? s
+            : null;
+
+    private static IEnumerable<string> Strings(JsonElement payload, string name) =>
+        payload.ValueKind == JsonValueKind.Object && payload.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Array
+            ? v.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.String).Select(x => x.GetString()!)
+            : [];
+}
+
+/// <summary>Contract 7.7: whether BlueMail has started the tenant, its people with a usable mailbox, the mail they store.</summary>
+public sealed class BlueIdMailTenantStatus(BlueMailDbContext db) : IBlueIdTenantStatusProvider
+{
+    public async Task<BlueIdTenantStatus> GetAsync(string tenantId, CancellationToken ct)
+    {
+        var id = BlueIdKeys.Of(tenantId);
+        if (!await db.Tenants.IgnoreQueryFilters().AnyAsync(t => t.Id == id, ct))
+        {
+            return new BlueIdTenantStatus(false, null, null);
+        }
+
+        var mailboxes = db.Mailboxes.IgnoreQueryFilters().Where(m => m.TenantId == id && m.DeletedAt == null);
+        var active = await mailboxes.CountAsync(m => m.OwnerKind == MailboxOwnerKind.User && m.LockedAt == null, ct);
+        var bytes = await mailboxes.SumAsync(m => (long?)m.UsedBytes, ct) ?? 0;
+        return new BlueIdTenantStatus(true, active, bytes);
+    }
+}

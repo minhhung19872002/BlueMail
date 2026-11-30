@@ -84,6 +84,54 @@ public sealed class FakeBlueId : IAsyncDisposable
         ["jti"] = Guid.NewGuid().ToString(), ["ver"] = "1.0",
     }, MailResource, Issuer, "at+jwt", DateTimeOffset.UtcNow);
 
+    private long _seq;
+
+    /// <summary>
+    /// A Security Event Token (contract 7.1): one event, <c>urn:blueid:event:{type}:v1</c>, for a user/group/tenant subject.
+    /// <paramref name="seq"/> defaults to a fresh, higher bid_seq; <paramref name="toe"/> to now.
+    /// </summary>
+    public string Set(string type, string subjectType, string subjectId, string tid, object payload, long? seq = null, DateTimeOffset? toe = null,
+        string? jti = null, string issuer = Issuer)
+    {
+        var now = DateTimeOffset.UtcNow;
+        var claims = new Dictionary<string, object>
+        {
+            ["jti"] = jti ?? Guid.NewGuid().ToString(),
+            ["toe"] = (toe ?? now).ToUnixTimeSeconds(),
+            ["txn"] = Guid.NewGuid().ToString("N"),
+            ["sub_id"] = new Dictionary<string, object> { ["format"] = "opaque", ["id"] = subjectId },
+            ["tid"] = tid,
+            ["bid_subject_type"] = subjectType,
+            ["bid_seq"] = seq ?? Interlocked.Increment(ref _seq) + 1000,
+            ["events"] = new Dictionary<string, object> { [$"urn:blueid:event:{type}:v1"] = JsonSerializer.SerializeToElement(payload) },
+        };
+        return new JsonWebTokenHandler().CreateToken(new SecurityTokenDescriptor
+        {
+            Issuer = issuer,
+            Audience = MailResource,
+            IssuedAt = now.UtcDateTime,
+            TokenType = "secevent+jwt",
+            Claims = claims,
+            SigningCredentials = new SigningCredentials(new RsaSecurityKey(_key) { KeyId = KeyId }, SecurityAlgorithms.RsaSha256),
+        });
+    }
+
+    /// <summary>The token BlueID sends when it asks a product for a tenant's status (contract 7.7).</summary>
+    public string StatusToken(string tid)
+    {
+        var now = DateTimeOffset.UtcNow;
+        return new JsonWebTokenHandler().CreateToken(new SecurityTokenDescriptor
+        {
+            Issuer = Issuer,
+            Audience = MailResource,
+            IssuedAt = now.UtcDateTime,
+            Expires = now.AddMinutes(1).UtcDateTime,
+            TokenType = "blueid-status+jwt",
+            Claims = new Dictionary<string, object> { ["tid"] = tid, ["jti"] = Guid.NewGuid().ToString() },
+            SigningCredentials = new SigningCredentials(new RsaSecurityKey(_key) { KeyId = KeyId }, SecurityAlgorithms.RsaSha256),
+        });
+    }
+
     private string Sign(Dictionary<string, object> claims, string audience, string issuer, string type, DateTimeOffset now) =>
         new JsonWebTokenHandler().CreateToken(new SecurityTokenDescriptor
         {
