@@ -168,7 +168,8 @@ test("calendar: conditional formatting colours matching events", async ({ page }
   const putSettings = () => page.waitForResponse((r) => r.url().endsWith("/api/v1/me/settings") && r.request().method() === "PUT");
   await signIn(page, "hoa@bluemail.test", "/settings");
   const formatting = page.getByRole("group", { name: "Định dạng có điều kiện" });
-  // Leftovers of earlier runs first.
+  // Leftovers of earlier runs first (once the settings are loaded).
+  await expect(formatting.getByRole("button", { name: "Thêm quy tắc" })).toBeVisible();
   const del = formatting.getByRole("button", { name: "Xoá quy tắc" });
   while ((await del.count()) > 0) {
     const saved = putSettings();
@@ -207,6 +208,7 @@ test("calendar: conditional formatting colours matching events", async ({ page }
     expect((await gone).ok()).toBeTruthy();
   } finally {
     await page.goto("/settings");
+    await expect(page.getByRole("group", { name: "Định dạng có điều kiện" }).getByRole("button", { name: "Thêm quy tắc" })).toBeVisible();
     const rules = page.getByRole("group", { name: "Định dạng có điều kiện" }).getByRole("button", { name: "Xoá quy tắc" });
     while ((await rules.count()) > 0) {
       const done = putSettings();
@@ -359,7 +361,9 @@ test("events from email: a flight confirmation from an authenticated domain land
     const box = page.getByRole("textbox", { name: "Đến ngày" });
     await box.click();
     await box.fill("2027-09-14");
+    const loaded = page.waitForResponse((r) => r.url().includes("/api/v1/calendar/events?"));
     await box.press("Enter");
+    await loaded; // the week's events are in before anything counts them
     await page.keyboard.press("Escape");
   };
   try {

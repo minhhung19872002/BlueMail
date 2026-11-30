@@ -79,7 +79,8 @@ test("junk options: safe recipients, blocked top-level domains and encodings", a
   test.skip(isPhone(page), "same settings on phones");
   await signIn(page, "hoa@bluemail.test", "/settings/filters?tab=blocked");
   const putSettings = () => page.waitForResponse((r) => r.url().endsWith("/api/v1/me/settings") && r.request().method() === "PUT");
-  // Leftovers of earlier runs (test domains start with "zz") go first.
+  // Leftovers of earlier runs (test domains start with "zz") go first, once the settings are loaded.
+  await expect(page.getByRole("combobox", { name: "Tên miền cấp cao nhất bị chặn" })).toBeVisible();
   const stale = page.locator(".ant-select-selection-item", { hasText: /^zz/ });
   while ((await stale.count()) > 0) {
     const saved = putSettings();

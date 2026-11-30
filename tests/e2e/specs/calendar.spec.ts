@@ -167,7 +167,9 @@ test("propose new time for one meeting of a series", async ({ page, browser }) =
   const box = page.getByRole("textbox", { name: "Đến ngày" });
   await box.click();
   await box.fill("2027-02-17");
+  const loaded = page.waitForResponse((r) => r.url().includes("/api/v1/calendar/events?"));
   await box.press("Enter");
+  await loaded;
   await page.keyboard.press("Escape");
   const events = page.getByRole("button", { name: /Giao ban tuần / }).filter({ visible: true });
   while ((await events.count()) > 0) {
@@ -191,7 +193,9 @@ test("show declined events: struck through on my own calendar", async ({ page, b
     const box = p.getByRole("textbox", { name: "Đến ngày" });
     await box.click();
     await box.fill("2027-03-10");
+    const loaded = p.waitForResponse((r) => r.url().includes("/api/v1/calendar/events?"));
     await box.press("Enter");
+    await loaded; // the week's events are in before anything counts them
     await p.keyboard.press("Escape");
   };
   const putSettings = () => page.waitForResponse((r) => r.url().endsWith("/api/v1/me/settings") && r.request().method() === "PUT");
@@ -257,6 +261,78 @@ test("show declined events: struck through on my own calendar", async ({ page, b
       await page.locator(".bm-conv-main").first().click();
       await expect(page.getByText("Cuộc họp này đã bị huỷ.").first()).toBeVisible({ timeout: 3_000 });
     }).toPass({ timeout: 60_000, intervals: [2_000] });
+  }
+});
+
+test("delete updated invitations: the outdated one goes to Trash", async ({ page, browser }) => {
+  test.skip(isPhone(page), "same mail list on phones");
+  test.setTimeout(180_000);
+  const title = `Cập nhật ${tag()}`;
+  const putSettings = () => page.waitForResponse((r) => r.url().endsWith("/api/v1/me/settings") && r.request().method() === "PUT");
+  await signIn(page, "hoa@bluemail.test", "/settings");
+  let saved = putSettings();
+  await page.getByRole("switch", { name: /^Xoá lời mời và thư trả lời đã có bản cập nhật/ }).click();
+  await saved;
+  const minh = await browser.newPage({ viewport: page.viewportSize() ?? undefined });
+  await signIn(minh, "minh@bluemail.test", "/calendar");
+  const goTo = async (p: Page) => {
+    await p.goto("/calendar");
+    const box = p.getByRole("textbox", { name: "Đến ngày" });
+    await box.click();
+    await box.fill("2027-04-14");
+    const loaded = p.waitForResponse((r) => r.url().includes("/api/v1/calendar/events?"));
+    await box.press("Enter");
+    await loaded;
+    await p.keyboard.press("Escape");
+  };
+  // Open the list and wait until it shows exactly n conversations of this meeting (reloading while mail arrives).
+  const expectCount = (path: string, n: number, timeout = 60_000) => expect(async () => {
+    await page.goto(path);
+    await expect(page.locator(".bm-conv-main", { hasText: title })).toHaveCount(n, { timeout: 3_000 });
+  }).toPass({ timeout, intervals: [2_000] });
+  try {
+    const dialog = await newEvent(minh, title, "2027-04-14 09:00");
+    const guests = dialog.getByRole("combobox", { name: "Khách mời" });
+    await guests.fill("hoa@bluemail.test");
+    await guests.press("Enter");
+    await dialog.getByRole("button", { name: "Lưu" }).click();
+    await expect(minh.getByText(/Đã lưu sự kiện/).first()).toBeVisible();
+    await expectCount(`/mail/search?q=${encodeURIComponent(`subject:"${title}"`)}`, 1);
+
+    // minh moves the meeting to 14:00: hoa gets the update, the first invitation leaves her Inbox.
+    await goTo(minh);
+    await minh.getByRole("button", { name: new RegExp(title) }).filter({ visible: true }).first().click();
+    await minh.getByRole("button", { name: "Sửa" }).click();
+    const edit = minh.getByRole("dialog", { name: "Sửa sự kiện" });
+    const start = edit.getByRole("textbox", { name: "Bắt đầu" });
+    await start.click();
+    await start.fill("2027-04-14 14:00");
+    await start.press("Enter");
+    const updated = minh.waitForResponse((r) => r.url().includes("/api/v1/calendar/events/") && r.request().method() === "PUT");
+    await edit.getByRole("button", { name: "Lưu" }).click();
+    expect((await updated).ok()).toBeTruthy();
+
+    await expectCount("/mail/trash", 1);
+    await expectCount("/mail/inbox", 1, 30_000);
+    await page.goto("/mail/trash");
+    await page.screenshot({ path: `out/delete-updated-${page.viewportSize()?.width}.png` });
+  } finally {
+    await page.goto("/settings");
+    saved = putSettings();
+    await page.getByRole("switch", { name: /^Xoá lời mời và thư trả lời đã có bản cập nhật/ }).click();
+    await saved;
+    await goTo(minh);
+    const meetings = minh.getByRole("button", { name: /Cập nhật / }).filter({ visible: true });
+    while ((await meetings.count()) > 0) {
+      await meetings.first().click();
+      const view = minh.getByRole("dialog").filter({ has: minh.getByRole("button", { name: "Xoá" }) });
+      await view.getByRole("button", { name: "Xoá" }).click();
+      const gone = minh.waitForResponse((r) => r.url().includes("/api/v1/calendar/events/") && r.request().method() === "DELETE");
+      await minh.locator(".ant-modal-confirm-btns .ant-btn-dangerous").click();
+      await gone;
+      await expect(view).toBeHidden();
+    }
+    await minh.close();
   }
 });
 
