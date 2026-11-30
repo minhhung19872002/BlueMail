@@ -94,6 +94,18 @@ internal sealed class UserConfig : IEntityTypeConfiguration<User>
     }
 }
 
+internal sealed class BlueIdSyncStateConfig : IEntityTypeConfiguration<BlueIdSyncState>
+{
+    public void Configure(EntityTypeBuilder<BlueIdSyncState> b)
+    {
+        b.ToTable("blueid_sync_state", "identity");
+        b.HasKey(x => x.TenantId);
+        b.Property(x => x.Tid).HasMaxLength(255);
+        b.Property(x => x.UsersDeltaToken).HasMaxLength(4096);
+        b.Property(x => x.LastError).HasMaxLength(500);
+    }
+}
+
 internal sealed class UserAliasConfig : IEntityTypeConfiguration<UserAlias>
 {
     public void Configure(EntityTypeBuilder<UserAlias> b)

@@ -22,6 +22,24 @@ public sealed class PeriodicJobs(IServiceScopeFactory scopes, ILogger<PeriodicJo
     public const string BlobsId = "mail-collect-blobs";
     public const string DomainsId = "domains-dns-check";
     public const string AutoArchiveId = "mail-auto-archive";
+    public const string BlueIdDirectoryId = "blueid-directory-sync";
+
+    /// <summary>Every tenant's directory from BlueID (docs/13 B1): users delta, domains, licences.</summary>
+    [DisableConcurrentExecution(timeoutInSeconds: 1800)]
+    [AutomaticRetry(Attempts = 1)]
+    public async Task SyncBlueIdDirectoryAsync(CancellationToken ct)
+    {
+        await using var scope = scopes.CreateAsyncScope();
+        await scope.ServiceProvider.GetRequiredService<Features.BlueId.BlueIdDirectorySync>().SyncAllAsync(ct);
+    }
+
+    /// <summary>One tenant right away (its mail subscription just started, contract 7.2 tenant.subscription_changed).</summary>
+    [AutomaticRetry(Attempts = 3)]
+    public async Task SyncBlueIdTenantAsync(string tid, CancellationToken ct)
+    {
+        await using var scope = scopes.CreateAsyncScope();
+        await scope.ServiceProvider.GetRequiredService<Features.BlueId.BlueIdDirectorySync>().SyncTenantAsync(tid, null, ct);
+    }
 
     /// <summary>Outlook "AutoArchive": for every user who turned it on, old read Inbox mail is archived.</summary>
     [DisableConcurrentExecution(timeoutInSeconds: 600)]
@@ -135,5 +153,6 @@ public static class JobsRegistration
         jobs.AddOrUpdate<PeriodicJobs>(PeriodicJobs.BlobsId, j => j.CollectBlobsAsync(CancellationToken.None), "35 * * * *");
         jobs.AddOrUpdate<PeriodicJobs>(PeriodicJobs.DomainsId, j => j.CheckDomainsAsync(CancellationToken.None), "*/30 * * * *");
         jobs.AddOrUpdate<PeriodicJobs>(PeriodicJobs.AutoArchiveId, j => j.AutoArchiveAsync(CancellationToken.None), "15 * * * *");
+        jobs.AddOrUpdate<PeriodicJobs>(PeriodicJobs.BlueIdDirectoryId, j => j.SyncBlueIdDirectoryAsync(CancellationToken.None), "*/5 * * * *");
     }
 }

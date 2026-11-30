@@ -24,6 +24,7 @@ public static class BlueIdServices
         services.AddMemoryCache();
         services.AddSingleton<BlueIdMailRevocations>();
         services.AddScoped<BlueIdDirectoryMirror>();
+        services.AddScoped<BlueIdDirectorySync>();
         services.AddScoped<BlueMail.MailStore.IAddressDirectory, BlueIdAddressDirectory>(); // MX and internal delivery (docs/13 3.5)
         services.AddScoped<IExternalLegalHold, BlueIdLegalHolds>();
         return services;

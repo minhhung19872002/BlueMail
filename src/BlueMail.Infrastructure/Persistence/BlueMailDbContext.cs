@@ -32,6 +32,7 @@ public class BlueMailDbContext(DbContextOptions<BlueMailDbContext> options, ITen
     public DbSet<SharedMailbox> SharedMailboxes => Set<SharedMailbox>();
     public DbSet<SharedMailboxMember> SharedMailboxMembers => Set<SharedMailboxMember>();
     public DbSet<User> Users => Set<User>();
+    public DbSet<BlueIdSyncState> BlueIdSyncStates => Set<BlueIdSyncState>();
     public DbSet<LoginEvent> LoginEvents => Set<LoginEvent>();
     public DbSet<AuditLog> AuditLogs => Set<AuditLog>();
     public DbSet<BlueMail.Domain.Admin.MailLogEntry> MailLog => Set<BlueMail.Domain.Admin.MailLogEntry>();

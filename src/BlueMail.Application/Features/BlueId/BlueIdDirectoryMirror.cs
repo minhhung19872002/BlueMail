@@ -108,6 +108,35 @@ public sealed class BlueIdDirectoryMirror(BlueMailDbContext db, KeyService keys,
         return id;
     }
 
+    /// <summary>
+    /// A domain BlueID verified for the tenant: mail is accepted for it. Ownership is BlueID's; BlueMail keeps only the mail
+    /// records (MX, SPF, DKIM, DMARC) from here on. Returns whether a row was added.
+    /// </summary>
+    public async Task<bool> EnsureDomainAsync(Guid tenantId, string domain, DateTimeOffset verifiedAt, CancellationToken ct)
+    {
+        var name = domain.Trim().TrimEnd('.').ToLowerInvariant();
+        if (await db.Domains.IgnoreQueryFilters().AnyAsync(d => d.TenantId == tenantId && d.Domain == name && d.DeletedAt == null, ct))
+        {
+            return false;
+        }
+
+        var first = !await db.Domains.IgnoreQueryFilters().AnyAsync(d => d.TenantId == tenantId && d.DeletedAt == null, ct);
+        db.Domains.Add(new TenantDomain { TenantId = tenantId, Domain = name, IsPrimary = first, VerificationToken = BlueIdVerified, VerifiedAt = verifiedAt });
+        await db.SaveChangesAsync(ct);
+        return true;
+    }
+
+    /// <summary>BlueID no longer has the domain for the tenant: mail for it is refused from now on.</summary>
+    public async Task RemoveDomainAsync(Guid tenantId, string domain, CancellationToken ct)
+    {
+        var name = domain.Trim().TrimEnd('.').ToLowerInvariant();
+        await db.Domains.IgnoreQueryFilters().Where(d => d.TenantId == tenantId && d.Domain == name && d.DeletedAt == null)
+            .ExecuteUpdateAsync(u => u.SetProperty(d => d.DeletedAt, DateTimeOffset.UtcNow), ct);
+    }
+
+    /// <summary>The verification token of domains BlueID verified (BlueMail did not ask for a TXT record).</summary>
+    public const string BlueIdVerified = "blueid";
+
     private async Task SaveIgnoringRaceAsync(CancellationToken ct)
     {
         try

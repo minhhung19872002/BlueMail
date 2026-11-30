@@ -1398,6 +1398,39 @@ namespace BlueMail.Infrastructure.Persistence.Migrations
                     b.ToTable("directory_overrides", "contact");
                 });
 
+            modelBuilder.Entity("BlueMail.Domain.Identity.BlueIdSyncState", b =>
+                {
+                    b.Property<Guid>("TenantId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("tenant_id");
+
+                    b.Property<string>("LastError")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)")
+                        .HasColumnName("last_error");
+
+                    b.Property<DateTimeOffset?>("LastSyncAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("last_sync_at");
+
+                    b.Property<string>("Tid")
+                        .IsRequired()
+                        .HasMaxLength(255)
+                        .HasColumnType("character varying(255)")
+                        .HasColumnName("tid");
+
+                    b.Property<string>("UsersDeltaToken")
+                        .HasMaxLength(4096)
+                        .HasColumnType("character varying(4096)")
+                        .HasColumnName("users_delta_token");
+
+                    b.HasKey("TenantId")
+                        .HasName("pk_blueid_sync_state");
+
+                    b.ToTable("blueid_sync_state", "identity");
+                });
+
             modelBuilder.Entity("BlueMail.Domain.Identity.Group", b =>
                 {
                     b.Property<Guid>("Id")

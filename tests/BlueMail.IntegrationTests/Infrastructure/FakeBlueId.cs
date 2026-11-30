@@ -44,6 +44,9 @@ public sealed class FakeBlueId : IAsyncDisposable
         _app.MapPost("/internal/v1/app-passwords/verify", VerifyAppPasswordAsync);
         _app.MapGet("/internal/v1/users/by-address", ByAddress);
         _app.MapPut("/internal/v1/users/{sub}/legal-hold", LegalHoldAsync);
+        _app.MapGet("/internal/v1/tenants", ListTenants);
+        _app.MapGet("/directory/v1/domains", Domains);
+        _app.MapGet("/directory/v1/users/delta", UsersDelta);
         _app.MapGet("/.well-known/jwks.json", () =>
         {
             var jwk = JsonWebKeyConverter.ConvertFromRSASecurityKey(new RsaSecurityKey(_key.ExportParameters(false)) { KeyId = KeyId });
@@ -215,11 +218,17 @@ public sealed class FakeBlueId : IAsyncDisposable
         LastTokenRequest = f.ToDictionary(x => x.Key, x => x.Value.ToString());
         if (f["grant_type"] == "client_credentials")
         {
-            // BlueMail calling BlueID's internal API as itself (contract 3.1).
+            // BlueMail calling BlueID's internal API as itself (contract 3.1), or a served tenant's directory (3.4: tenant=<tid>).
+            var tenant = f["tenant"].ToString();
+            if (tenant.Length > 0 && !_tenants.ContainsKey(tenant))
+            {
+                return Results.Json(new { error = "unauthorized_client" }, statusCode: 400);
+            }
+
             var app = Sign(new Dictionary<string, object>
             {
-                ["sub"] = "bluemail", ["tid"] = "BlueID Platform", ["idtyp"] = "app", ["client_id"] = "bluemail", ["jti"] = Guid.NewGuid().ToString(),
-                ["scp"] = f["scope"].ToString(),
+                ["sub"] = "bluemail", ["tid"] = tenant.Length > 0 ? tenant : "BlueID Platform", ["idtyp"] = "app", ["client_id"] = "bluemail",
+                ["jti"] = Guid.NewGuid().ToString(), ["scp"] = f["scope"].ToString(),
             }, f["resource"].ToString() is { Length: > 0 } res ? res : Issuer, Issuer, "at+jwt", DateTimeOffset.UtcNow, 900);
             return Results.Json(new { access_token = app, token_type = "Bearer", expires_in = 900 });
         }
@@ -383,6 +392,95 @@ public sealed class FakeBlueId : IAsyncDisposable
         var until = doc.RootElement.GetProperty("until");
         LegalHolds[sub] = until.ValueKind == System.Text.Json.JsonValueKind.Null ? null : until.GetDateTimeOffset();
         return Results.NoContent();
+    }
+
+    // ---------- directory of served tenants (contract 1.19: 3.4, 8.5, 10) ----------
+
+    /// <summary>A person or resource account as /directory/v1 shows it.</summary>
+    public sealed record DirectoryUser(string Sub, string Tid, string Email, string DisplayName, string[] Licenses, string Status = "ACTIVE",
+        string[]? Aliases = null, string AccountType = "MEMBER", string? Locale = null, string? TimeZone = null);
+
+    private readonly ConcurrentDictionary<string, (string Name, string[] Domains)> _tenants = new();
+    private readonly ConcurrentDictionary<(string Tid, string Sub), (long Seq, DirectoryUser? User, string? Removed)> _users = new();
+    private long _changeSeq;
+
+    /// <summary>Delta tokens BlueID no longer knows (30 days unused): the next round answers 410.</summary>
+    public bool ExpireDeltaTokens { get; set; }
+
+    public int DeltaCalls => _deltaCalls;
+
+    private int _deltaCalls;
+
+    public void ServeTenant(string tid, string name, params string[] domains) => _tenants[tid] = (name, domains);
+
+    public void PutUser(DirectoryUser u) => _users[(u.Tid, u.Sub)] = (Interlocked.Increment(ref _changeSeq), u, null);
+
+    public void RemoveUser(string tid, string sub, bool hard = false) =>
+        _users[(tid, sub)] = (Interlocked.Increment(ref _changeSeq), null, hard ? "hardDeleted" : "deleted");
+
+    private static string? TokenTid(HttpRequest r)
+    {
+        var auth = r.Headers.Authorization.ToString();
+        if (!auth.StartsWith("Bearer ", StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        var jwt = new JsonWebToken(auth[7..]);
+        return jwt.TryGetPayloadValue<string>("tid", out var tid) ? tid : null;
+    }
+
+    private IResult ListTenants(HttpRequest r) =>
+        TokenTid(r) is null
+            ? Results.Json(new { code = "unauthenticated" }, statusCode: 401)
+            : Envelope(new
+            {
+                items = _tenants.OrderBy(t => t.Key, StringComparer.Ordinal).Select(t => new
+                {
+                    id = t.Key, name = t.Value.Name, status = "ACTIVE", defaultLocale = "vi", defaultTimeZone = "Asia/Ho_Chi_Minh",
+                    subscriptions = new[] { new { sku = "mail.standard", seats = 50, validFrom = "2026-01-01T00:00:00Z", validTo = (string?)null, trial = false } },
+                }),
+                nextCursor = (string?)null,
+            });
+
+    private IResult Domains(HttpRequest r) =>
+        TokenTid(r) is { } tid && _tenants.TryGetValue(tid, out var t)
+            ? Envelope(new { items = t.Domains.Select(d => new { name = d, verified = true, isDefault = d == t.Domains[0], federated = false }), nextCursor = (string?)null })
+            : Results.Json(new { code = "forbidden" }, statusCode: 403);
+
+    /// <summary>Contract 8.5: one page; deltaToken = the highest change seq seen; removed people carry @removed.</summary>
+    private IResult UsersDelta(HttpRequest r)
+    {
+        if (TokenTid(r) is not { } tid || !_tenants.ContainsKey(tid))
+        {
+            return Results.Json(new { code = "forbidden" }, statusCode: 403);
+        }
+
+        Interlocked.Increment(ref _deltaCalls);
+        var since = 0L;
+        if (r.Query["deltaToken"].ToString() is { Length: > 0 } token)
+        {
+            if (ExpireDeltaTokens)
+            {
+                return Results.Json(new { success = false, data = (object?)null, message = "", errors = new[] { new { code = "delta_token_expired", field = (string?)null } } },
+                    statusCode: 410);
+            }
+
+            since = long.Parse(token, System.Globalization.CultureInfo.InvariantCulture);
+        }
+
+        var changes = _users.Where(u => u.Key.Tid == tid && u.Value.Seq > since).OrderBy(u => u.Value.Seq).ToList();
+        var items = changes.Select(c => c.Value.User is { } u
+            ? (object)new
+            {
+                id = u.Sub, tenantId = u.Tid, userPrincipalName = u.Email, mail = u.Email, displayName = u.DisplayName,
+                addresses = new[] { new { address = u.Email, type = "PRIMARY" } }.Concat((u.Aliases ?? []).Select(a => new { address = a, type = "ALIAS" })),
+                accountType = u.AccountType, status = u.Status, accountEnabled = u.Status == "ACTIVE", licenses = u.Licenses,
+                locale = u.Locale, timeZone = u.TimeZone,
+            }
+            : new Dictionary<string, object> { ["id"] = c.Key.Sub, ["@removed"] = new { reason = c.Value.Removed } }).ToList();
+        var max = changes.Count == 0 ? since : changes[^1].Value.Seq;
+        return Envelope(new { items, deltaToken = max.ToString(System.Globalization.CultureInfo.InvariantCulture) });
     }
 
     public async ValueTask DisposeAsync()

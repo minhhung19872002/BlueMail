@@ -1,5 +1,6 @@
 using System.Text.Json;
 using BlueID.AspNetCore;
+using Hangfire;
 using BlueMail.Domain.Mail;
 using BlueMail.Domain.Tenants;
 using BlueMail.Infrastructure.Configuration;
@@ -17,7 +18,7 @@ namespace BlueMail.Application.Features.BlueId;
 /// mail side in step. Every branch is idempotent: an event delivered twice leaves the same state.
 /// </summary>
 public sealed class BlueIdMailEvents(BlueMailDbContext db, BlueIdDirectoryMirror mirror, PgMailStore store, ISessionValidator sessions,
-    BlueIdMailRevocations marks, ILogger<BlueIdMailEvents> log) : IBlueIdEventHandler
+    BlueIdMailRevocations marks, IBackgroundJobClient jobs, ILogger<BlueIdMailEvents> log) : IBlueIdEventHandler
 {
     public const string LicenseRemoved = "license_removed";
 
@@ -53,6 +54,9 @@ public sealed class BlueIdMailEvents(BlueMailDbContext db, BlueIdDirectoryMirror
                 break;
             case "tenant.domain_removed":
                 await DomainAsync(e, verified: false, ct);
+                break;
+            case "tenant.subscription_changed":
+                await SubscriptionAsync(e, ct);
                 break;
             default:
                 // Contract 1: unknown event types are ignored. Groups need the directory (docs/13 R5).
@@ -135,6 +139,21 @@ public sealed class BlueIdMailEvents(BlueMailDbContext db, BlueIdDirectoryMirror
         }
     }
 
+    /// <summary>
+    /// Contract 7.2 (1.19): a mail subscription of the tenant started or changed. Live: the tenant and its directory come over now
+    /// (a background job; this answer must stay quick), without waiting for the first person to sign in.
+    /// </summary>
+    private async Task SubscriptionAsync(BlueIdEvent e, CancellationToken ct)
+    {
+        if (e.Payload.ValueKind != JsonValueKind.Object || !e.Payload.TryGetProperty("live", out var live) || live.ValueKind != JsonValueKind.True)
+        {
+            return; // an ended subscription: BlueID stops the tenant's tokens and licences itself (licence events follow)
+        }
+
+        await mirror.EnsureTenantAsync(e.TenantId, null, ct);
+        jobs.Enqueue<Jobs.PeriodicJobs>(j => j.SyncBlueIdTenantAsync(e.TenantId, CancellationToken.None));
+    }
+
     private async Task TenantStatusAsync(string tid, TenantStatus status, CancellationToken ct)
     {
         var tenantId = BlueIdKeys.Of(tid);
@@ -156,20 +175,14 @@ public sealed class BlueIdMailEvents(BlueMailDbContext db, BlueIdDirectoryMirror
             return;
         }
 
-        var name = raw.Trim().TrimEnd('.').ToLowerInvariant();
         var tenantId = await mirror.EnsureTenantAsync(e.TenantId, null, ct);
-        var domain = await db.Domains.IgnoreQueryFilters().FirstOrDefaultAsync(d => d.TenantId == tenantId && d.Domain == name && d.DeletedAt == null, ct);
-        if (verified && domain is null)
+        if (verified)
         {
-            // Ownership is BlueID's (it verified the domain); BlueMail only keeps the mail records (MX, SPF, DKIM, DMARC) from here on.
-            var first = !await db.Domains.IgnoreQueryFilters().AnyAsync(d => d.TenantId == tenantId && d.DeletedAt == null, ct);
-            db.Domains.Add(new TenantDomain { TenantId = tenantId, Domain = name, IsPrimary = first, VerificationToken = "blueid", VerifiedAt = e.Toe });
-            await db.SaveChangesAsync(ct);
+            await mirror.EnsureDomainAsync(tenantId, raw, e.Toe, ct);
         }
-        else if (!verified && domain is not null)
+        else
         {
-            domain.DeletedAt = DateTimeOffset.UtcNow;
-            await db.SaveChangesAsync(ct);
+            await mirror.RemoveDomainAsync(tenantId, raw, ct);
         }
     }
 

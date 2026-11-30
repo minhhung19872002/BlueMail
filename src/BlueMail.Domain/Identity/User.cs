@@ -114,6 +114,21 @@ public class SharedMailboxMember : TenantEntity
 
 
 
+/// <summary>Where the directory sync with BlueID stands for one tenant (docs/13 B1, contract 1.19 sections 3.4 and 8.5).</summary>
+public class BlueIdSyncState : ITenantOwned
+{
+    public Guid TenantId { get; set; }
+
+    /// <summary>BlueID's tenant id as BlueID wrote it.</summary>
+    public string Tid { get; set; } = "";
+
+    /// <summary>Opaque token of the last complete users delta round; null = start from the beginning.</summary>
+    public string? UsersDeltaToken { get; set; }
+
+    public DateTimeOffset? LastSyncAt { get; set; }
+    public string? LastError { get; set; }
+}
+
 public enum LoginProtocol { Web, Imap, Smtp }
 
 public enum LoginResult { Success, Failure }
