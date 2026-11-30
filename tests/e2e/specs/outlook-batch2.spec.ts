@@ -123,3 +123,39 @@ test("compose: save the sent copy in a label, horizontal line", async ({ page })
   await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "Huỷ thư nháp" }).click();
 });
+
+test("calendar: Vietnamese lunar dates (Outlook global calendar)", async ({ page }) => {
+  test.skip(isPhone(page), "same calendar on phones");
+  await signIn(page, "hoa@bluemail.test", "/settings");
+  const lunar = page.getByRole("switch", { name: "Hiện ngày âm lịch" });
+  const putSettings = () => page.waitForResponse((r) => r.url().endsWith("/api/v1/me/settings") && r.request().method() === "PUT");
+  if (!(await lunar.isChecked())) {
+    const saved = putSettings();
+    await lunar.click();
+    await saved;
+  }
+  try {
+    await page.goto("/calendar");
+    await page.getByText("Tháng", { exact: true }).click();
+    const box = page.getByRole("textbox", { name: "Đến ngày" });
+    await box.click();
+    await box.fill("2027-02-06");
+    await box.press("Enter");
+    await page.keyboard.press("Escape");
+    // Tết 2027 is 6 February: the cell says 1/1; month 12 began on 8 January (new moon at 03:24 UTC+7), so the eve is its 29th.
+    const tet = page.locator(".bm-cal-cell", { has: page.getByRole("button", { name: "2027-02-06" }) });
+    await expect(tet.locator(".bm-cal-lunar")).toHaveText("1/1");
+    const eve = page.locator(".bm-cal-cell", { has: page.getByRole("button", { name: "2027-02-05" }) });
+    await expect(eve.locator(".bm-cal-lunar")).toHaveText("29");
+    await expectNoHorizontalScroll(page);
+    await expect(page.locator(".ant-picker-dropdown:visible")).toHaveCount(0);
+    await page.screenshot({ path: `out/lunar-month-${page.viewportSize()?.width}.png` });
+  } finally {
+    await page.goto("/settings");
+    const off = page.getByRole("switch", { name: "Hiện ngày âm lịch" });
+    const saved = putSettings();
+    await off.click();
+    await saved;
+    await expect(off).not.toBeChecked();
+  }
+});

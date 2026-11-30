@@ -92,8 +92,18 @@ export interface CalendarRoom {
   location: string | null;
 }
 
+/** A day of the Vietnamese lunar calendar (Outlook "Add a global calendar"). */
+export interface LunarDate {
+  date: string;
+  day: number;
+  month: number;
+  leap: boolean;
+}
+
 export const calendarApi = {
   rooms: () => api.get<CalendarRoom[]>("/api/v1/calendar/rooms"),
+  /** Lunar dates of the days from..to (yyyy-MM-dd, at most 62 days). */
+  lunar: (from: string, to: string) => api.get<LunarDate[]>(`/api/v1/calendar/lunar?from=${from}&to=${to}`),
   list: (from: string, to: string, owner?: string) =>
     api.get<CalendarEvent[]>(`/api/v1/calendar/events?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}${owner ? `&owner=${owner}` : ""}`),
   shares: () => api.get<CalendarShares>("/api/v1/calendar/shares"),

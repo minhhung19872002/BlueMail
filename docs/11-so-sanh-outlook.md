@@ -107,6 +107,7 @@ Ký hiệu: ✅ có · ⚠️ có một phần · ❌ chưa có · — không á
 | Teams / Skype meeting | — | Không có dịch vụ họp trực tuyến |
 | Phòng họp (Room Finder, phòng tự nhận/từ chối lời mời) | ✅ | Quản trị › Nhóm › Phòng họp (địa chỉ trên tên miền của tổ chức, số chỗ, vị trí, bật/tắt); "Thêm phòng" khi tạo cuộc họp; phòng trống trả lời Chấp nhận ngay, phòng đã có người đặt trả lời Từ chối; chuỗi lặp lại đặt các lần trong 1 năm tới; huỷ một lần hoặc cả cuộc họp trả lại phòng; rảnh/bận của phòng trong Scheduling Assistant. Không bao giờ đặt trùng: ràng buộc loại trừ của PostgreSQL |
 | Add Holidays (ngày lễ trên lịch) | ✅ | Cài đặt › Lịch › "Ngày lễ trên lịch": Việt Nam (Tết Dương lịch, Giao thừa và mùng 1–3 Tết, Giỗ Tổ Hùng Vương theo âm lịch tính cho múi giờ UTC+7, 30/4, 1/5, 2/9) hoặc Hoa Kỳ; mục chỉ đọc, chỉ trên lịch của chính mình |
+| Global calendar (lịch thứ hai: âm lịch dưới ngày dương) | ✅ | Cài đặt › Lịch › "Hiện ngày âm lịch": ngày âm Việt Nam (UTC+7, thuật toán Hồ Ngọc Đức, cùng mã với ngày lễ) ở góc ô Tháng, cạnh tiêu đề ngày ở Ngày/Tuần và Lịch biểu; mùng 1 ghi kèm tháng ("1/1", "1/6 nhuận"). Outlook cho chọn nhiều loại lịch (Trung Quốc, Hijri…); BlueMail chỉ có âm lịch Việt Nam |
 
 ## Danh bạ
 

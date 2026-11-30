@@ -317,6 +317,10 @@ function CalendarOptions({ s, save }: { s: MailSettings; save: (p: Partial<MailS
         <Typography.Text>{t("settings.calendar.weekNumbers")}</Typography.Text>
       </Space>
       <Space wrap>
+        <Switch size="small" checked={s.showLunarDates} onChange={(showLunarDates) => save({ showLunarDates })} aria-label={t("settings.calendar.lunarDates")} />
+        <Typography.Text>{t("settings.calendar.lunarDates")}</Typography.Text>
+      </Space>
+      <Space wrap>
         <Typography.Text>{t("settings.calendar.defaultReminder")}</Typography.Text>
         <Select size="small" style={{ minInlineSize: 160 }} value={s.defaultReminderMinutes ?? -1} aria-label={t("settings.calendar.defaultReminder")}
           options={[-1, 0, 5, 10, 15, 30, 60, 120, 1440].map((m) => ({ value: m, label: m < 0 ? t("calendar.reminder.none") : t("calendar.reminder.before", { count: m }) }))}

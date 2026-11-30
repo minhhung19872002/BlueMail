@@ -161,6 +161,26 @@ test("propose new time for one meeting of a series", async ({ page, browser }) =
   expect((await accepted).ok()).toBeTruthy();
   await expect(page.getByText("Cuộc họp đã chuyển sang giờ này.")).toBeVisible();
   await page.screenshot({ path: `out/proposal-series-${page.viewportSize()?.width}.png` });
+
+  // Clean up hoa's calendar: the series, the moved meeting, and leftovers of earlier runs (the series repeat daily).
+  await page.goto("/calendar");
+  const box = page.getByRole("textbox", { name: "Đến ngày" });
+  await box.click();
+  await box.fill("2027-02-17");
+  await box.press("Enter");
+  await page.keyboard.press("Escape");
+  const events = page.getByRole("button", { name: /Giao ban tuần / }).filter({ visible: true });
+  while ((await events.count()) > 0) {
+    await events.first().click();
+    const view = page.getByRole("dialog").filter({ has: page.getByRole("button", { name: "Xoá" }) });
+    await view.getByRole("button", { name: "Xoá" }).click();
+    const done = page.waitForResponse((r) => r.url().includes("/api/v1/calendar/events/") && r.request().method() === "DELETE");
+    const series = page.getByRole("button", { name: "Cả chuỗi" });
+    if (await series.isVisible({ timeout: 2_000 }).catch(() => false)) await series.click();
+    else await page.locator(".ant-modal-confirm-btns .ant-btn-dangerous").click();
+    expect((await done).ok()).toBeTruthy();
+    await expect(view).toBeHidden();
+  }
 });
 
 test("calendar options: work days and hours, and a second time zone", async ({ page }) => {

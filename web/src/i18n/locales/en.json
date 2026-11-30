@@ -1097,7 +1097,8 @@
       "holidaysVN": "Vietnam",
       "holidaysUS": "United States",
       "weekNumbers": "Show week numbers",
-      "defaultReminder": "Default reminder for new events"
+      "defaultReminder": "Default reminder for new events",
+      "lunarDates": "Show Vietnamese lunar dates"
     },
     "autoArchive": {
       "title": "AutoArchive read mail in the Inbox",
@@ -2039,7 +2040,12 @@
     "editRecurring": "Change a repeating event",
     "editThis": "Only this one",
     "editSeries": "The whole series",
-    "print": "Print calendar"
+    "print": "Print calendar",
+    "lunar": {
+      "first": "{day}/{month}",
+      "firstLeap": "{day}/{month} leap",
+      "title": "Lunar calendar"
+    }
   },
   "ribbon": {
     "title": "Ribbon",

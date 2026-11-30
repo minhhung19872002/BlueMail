@@ -366,6 +366,13 @@ public sealed class CalendarController(ISender mediator) : ControllerBase
         string? TimeZone, string? RecurrenceRule, IReadOnlyList<BlueMail.Application.Features.Calendar.AttendeeInput>? Attendees, int? ReminderMinutes,
         string? Color, string? ShowAs = null, bool Private = false, bool UpdateOnlyChanged = false);
 
+    /// <summary>Outlook "Add a global calendar" (Vietnamese lunar): the lunar date of each day in [from, to].</summary>
+    [HttpGet("lunar")]
+    [SelfGuarded("computed dates only, no user data")]
+    public async Task<ApiResponse<IReadOnlyList<BlueMail.Application.Features.Calendar.LunarDateDto>>> Lunar([FromQuery] DateOnly from, [FromQuery] DateOnly to,
+        CancellationToken ct) =>
+        ApiResponses.Ok(await mediator.Send(new BlueMail.Application.Features.Calendar.LunarDatesQuery(from, to), ct));
+
     [HttpGet("events")]
     [SelfGuarded(Guarded)]
     public async Task<ApiResponse<IReadOnlyList<BlueMail.Application.Features.Calendar.EventOccurrenceDto>>> Events([FromQuery] DateTimeOffset from,

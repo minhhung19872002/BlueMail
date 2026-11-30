@@ -1097,7 +1097,8 @@
       "holidaysVN": "Việt Nam",
       "holidaysUS": "Hoa Kỳ",
       "weekNumbers": "Hiện số tuần",
-      "defaultReminder": "Nhắc mặc định cho sự kiện mới"
+      "defaultReminder": "Nhắc mặc định cho sự kiện mới",
+      "lunarDates": "Hiện ngày âm lịch"
     },
     "autoArchive": {
       "title": "Tự lưu trữ thư đã đọc trong Hộp thư đến",
@@ -2039,7 +2040,12 @@
     "editRecurring": "Sửa sự kiện lặp lại",
     "editThis": "Chỉ lần này",
     "editSeries": "Cả chuỗi",
-    "print": "In lịch"
+    "print": "In lịch",
+    "lunar": {
+      "first": "{day}/{month}",
+      "firstLeap": "{day}/{month} nhuận",
+      "title": "Âm lịch"
+    }
   },
   "ribbon": {
     "title": "Thanh lệnh",

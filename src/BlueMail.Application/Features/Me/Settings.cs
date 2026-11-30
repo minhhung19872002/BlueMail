@@ -72,6 +72,9 @@ public sealed record MailSettings
     /// <summary>Outlook calendar options "Show week numbers" (ISO 8601).</summary>
     public bool ShowWeekNumbers { get; init; }
 
+    /// <summary>Outlook "Add a global calendar" with the Vietnamese lunar calendar: the lunar date under each day.</summary>
+    public bool ShowLunarDates { get; init; }
+
     /// <summary>Outlook "Default reminders": minutes before a new event (0-10080), or null for none.</summary>
     public int? DefaultReminderMinutes { get; init; } = 10;
 

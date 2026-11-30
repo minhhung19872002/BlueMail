@@ -354,6 +354,18 @@ public class CalendarTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task Lunar_dates_for_the_calendar_view()
+    {
+        using var sofia = await Client("sofia@acme.test");
+        var days = (await Data(await sofia.GetAsync("/api/v1/calendar/lunar?from=2026-02-16&to=2026-02-18"))).EnumerateArray().ToList();
+        days.Select(d => (d.GetProperty("date").GetString(), d.GetProperty("day").GetInt32(), d.GetProperty("month").GetInt32()))
+            .Should().Equal(("2026-02-16", 29, 12), ("2026-02-17", 1, 1), ("2026-02-18", 2, 1));
+        (await Data(await sofia.GetAsync("/api/v1/calendar/lunar?from=2025-07-25&to=2025-07-25")))[0].GetProperty("leap").GetBoolean().Should().BeTrue();
+        (await sofia.GetAsync("/api/v1/calendar/lunar?from=2026-01-01&to=2026-03-31")).StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await sofia.GetAsync("/api/v1/calendar/lunar?from=2026-03-01&to=2026-02-01")).StatusCode.Should().Be(HttpStatusCode.BadRequest);
+    }
+
+    [Fact]
     public async Task Contact_details_are_kept_and_birthdays_show_on_the_owners_calendar_only()
     {
         using var sofia = await Client("sofia@acme.test");

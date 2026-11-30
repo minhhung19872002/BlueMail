@@ -492,3 +492,8 @@ kbd { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; bor
 .bm-attach-item-list .ant-list-item { min-inline-size: 0; }
 .bm-attach-item-list .bm-link-button { flex: 1 1 auto; min-inline-size: 0; overflow: hidden; }
 .bm-attach-item-line { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-inline-size: 100%; }
+
+/* Outlook "Add a global calendar": the lunar date beside the solar one. */
+.bm-cal-lunar { font-size: 11px; color: var(--bm-textMuted); margin-inline-start: 4px; font-weight: normal; }
+.bm-cal-cell { position: relative; }
+.bm-cal-cell .bm-cal-lunar { position: absolute; inset-block-start: 7px; inset-inline-end: 8px; margin: 0; }

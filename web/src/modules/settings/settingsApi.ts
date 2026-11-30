@@ -58,6 +58,8 @@ export interface MailSettings {
   secondTimeZone: string | null;
   /** Outlook calendar options: week numbers, and the reminder new events start with (minutes, null = none). */
   showWeekNumbers: boolean;
+  /** Outlook "Add a global calendar" (Vietnamese lunar): the lunar date under each day. */
+  showLunarDates: boolean;
   /** Outlook Trust Center "Read all standard mail in plain text". */
   readAsPlainText: boolean;
   /** Outlook "Compose messages in this format". */

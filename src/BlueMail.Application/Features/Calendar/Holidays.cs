@@ -1,3 +1,4 @@
+using FluentValidation;
 namespace BlueMail.Application.Features.Calendar;
 
 /// <summary>
@@ -61,6 +62,61 @@ public static class LunarCalendar
         }
 
         return FromJdn(NewMoonDay(k + off) + day - 1);
+    }
+
+    /// <summary>
+    /// The lunar date of a solar date (Hồ Ngọc Đức, convertSolar2Lunar): day, month (1-12), lunar year and whether the
+    /// month is the leap month (tháng nhuận) of that year.
+    /// </summary>
+    public static (int Day, int Month, int Year, bool Leap) ToLunar(DateOnly date)
+    {
+        var dayNumber = Jdn(date);
+        var k = (int)Math.Floor((dayNumber - 2415021.076998695) / 29.530588853);
+        var monthStart = NewMoonDay(k + 1);
+        if (monthStart > dayNumber)
+        {
+            monthStart = NewMoonDay(k);
+        }
+
+        var a11 = LunarMonth11(date.Year);
+        var b11 = a11;
+        int lunarYear;
+        if (a11 >= monthStart)
+        {
+            lunarYear = date.Year;
+            a11 = LunarMonth11(date.Year - 1);
+        }
+        else
+        {
+            lunarYear = date.Year + 1;
+            b11 = LunarMonth11(date.Year + 1);
+        }
+
+        var lunarDay = dayNumber - monthStart + 1;
+        var diff = (int)Math.Floor((monthStart - a11) / 29.0);
+        var leap = false;
+        var lunarMonth = diff + 11;
+        if (b11 - a11 > 365)
+        {
+            var leapMonthDiff = LeapMonthOffset(a11);
+            if (diff >= leapMonthDiff)
+            {
+                lunarMonth = diff + 10;
+                leap = diff == leapMonthDiff;
+            }
+        }
+
+        if (lunarMonth > 12)
+        {
+            lunarMonth -= 12;
+        }
+
+        if (lunarMonth >= 11 && diff < 4)
+        {
+            lunarYear -= 1;
+        }
+
+        return (lunarDay, lunarMonth, lunarYear, leap);
     }
 
     // Day number of the k-th new moon after 1900-01-01, in local time.
@@ -184,5 +240,39 @@ public static class PublicHolidays
             (Nth(11, DayOfWeek.Thursday, 4), "us.thanksgiving"),
             (new DateOnly(year, 12, 25), "us.christmas"),
         ];
+    }
+}
+
+/// <summary>One day of the Vietnamese lunar calendar, shown under the solar date (Outlook "Add a global calendar").</summary>
+public sealed record LunarDateDto(DateOnly Date, int Day, int Month, bool Leap);
+
+/// <summary>Lunar dates of the days in [From, To]: pure computation, at most <see cref="LunarDates.MaxDays"/> days.</summary>
+public sealed record LunarDatesQuery(DateOnly From, DateOnly To) : MediatR.IRequest<IReadOnlyList<LunarDateDto>>;
+
+public static class LunarDates
+{
+    public const int MaxDays = 62;
+}
+
+public sealed class LunarDatesValidator : FluentValidation.AbstractValidator<LunarDatesQuery>
+{
+    public LunarDatesValidator()
+    {
+        RuleFor(x => x).Must(x => x.To >= x.From && x.To.DayNumber - x.From.DayNumber < LunarDates.MaxDays).WithErrorCode("calendar_window");
+    }
+}
+
+public sealed class LunarDatesHandler : MediatR.IRequestHandler<LunarDatesQuery, IReadOnlyList<LunarDateDto>>
+{
+    public Task<IReadOnlyList<LunarDateDto>> Handle(LunarDatesQuery q, CancellationToken ct)
+    {
+        var list = new List<LunarDateDto>();
+        for (var d = q.From; d <= q.To; d = d.AddDays(1))
+        {
+            var (day, month, _, leap) = LunarCalendar.ToLunar(d);
+            list.Add(new LunarDateDto(d, day, month, leap));
+        }
+
+        return Task.FromResult<IReadOnlyList<LunarDateDto>>(list);
     }
 }

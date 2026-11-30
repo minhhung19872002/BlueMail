@@ -50,4 +50,25 @@ public class HolidayTests
         days["us.thanksgiving"].Should().Be(new DateOnly(2026, 11, 26));
         PublicHolidays.In("XX", 2026).Should().BeEmpty();
     }
+
+    [Theory]
+    [InlineData("2026-02-17", 1, 1, 2026, false)] // Tết Bính Ngọ
+    [InlineData("2026-02-16", 29, 12, 2025, false)] // giao thừa: the last day of the previous lunar year
+    [InlineData("2023-03-22", 1, 2, 2023, true)] // tháng 2 nhuận Quý Mão
+    [InlineData("2023-02-20", 1, 2, 2023, false)]
+    [InlineData("2025-07-25", 1, 6, 2025, true)] // tháng 6 nhuận Ất Tỵ
+    [InlineData("2026-11-30", 22, 10, 2026, false)] // new moon of 2026-11-09 starts month 10
+    public void Solar_dates_convert_to_vietnamese_lunar_dates(string solar, int day, int month, int year, bool leap) =>
+        LunarCalendar.ToLunar(DateOnly.Parse(solar, CultureInfo.InvariantCulture)).Should().Be((day, month, year, leap));
+
+    [Fact]
+    public void Every_day_from_2000_to_2040_converts_to_lunar_and_back()
+    {
+        for (var d = new DateOnly(2000, 1, 1); d <= new DateOnly(2040, 12, 31); d = d.AddDays(1))
+        {
+            var (day, month, year, leap) = LunarCalendar.ToLunar(d);
+            day.Should().BeInRange(1, 30);
+            LunarCalendar.ToSolar(day, month, year, leap).Should().Be(d, "{0} is {1}/{2}/{3}{4}", d, day, month, year, leap ? " leap" : "");
+        }
+    }
 }

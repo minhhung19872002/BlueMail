@@ -6,10 +6,11 @@ import { App, Button, DatePicker, Form, Input, Modal, Segmented, Select, Space, 
 import { CalendarOutlined, ContactsOutlined, CopyOutlined, PrinterOutlined, DeleteOutlined, EditOutlined, EnvironmentOutlined, ShareAltOutlined, LeftOutlined, LockOutlined, PlusOutlined, RightOutlined, SyncOutlined, TeamOutlined } from "@ant-design/icons";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
+import type { TFunction } from "i18next";
 import dayjs, { type Dayjs } from "dayjs";
 import { ApiError } from "../../api/client";
 import { useMe, useUserFormat } from "../../session";
-import { calendarApi, calendarKeys, showAsValues, type CalendarEvent, type EventInput, type SharedCalendar, type ShowAs } from "./calendarApi";
+import { calendarApi, calendarKeys, showAsValues, type LunarDate, type CalendarEvent, type EventInput, type SharedCalendar, type ShowAs } from "./calendarApi";
 import { CalendarSharing } from "./CalendarSharing";
 import { CalendarGroups } from "./CalendarGroups";
 import { EmailCalendar } from "./EmailCalendar";
@@ -57,6 +58,20 @@ export function CalendarPage() {
       queryFn: async () => (await calendarApi.list(from, to, s.userId)).map((e): CalendarEvent => ({ ...e, owner: s, color: e.color ?? "gray" })),
     })),
   });
+  // Outlook "Add a global calendar": the Vietnamese lunar date of each visible day.
+  const firstDay = days[0]!.format("YYYY-MM-DD");
+  const lastDay = days[days.length - 1]!.format("YYYY-MM-DD");
+  const lunarDays = useQuery({
+    queryKey: [...calendarKeys.all, "lunar", firstDay, lastDay],
+    queryFn: () => calendarApi.lunar(firstDay, lastDay),
+    enabled: settings?.showLunarDates === true,
+    staleTime: Infinity,
+  });
+  const lunar = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const l of settings?.showLunarDates ? lunarDays.data ?? [] : []) map.set(l.date, lunarLabel(l, t));
+    return map;
+  }, [lunarDays.data, settings?.showLunarDates, t]);
   const events = {
     isPending: own.isPending,
     data: [...(own.data ?? []), ...others.flatMap((q) => q.data ?? [])].sort((a, b) => a.start.localeCompare(b.start)),
@@ -114,11 +129,11 @@ export function CalendarPage() {
           options={(["day", "workweek", "week", "month", "agenda"] as const).map((v) => ({ value: v, label: t(`calendar.views.${v}`) }))} />
       </div>
       {events.isPending ? <Spin /> : view === "agenda" ? (
-        <Agenda days={days} byDate={byDate} tz={tz} onOpen={setOpen} />
+        <Agenda days={days} byDate={byDate} tz={tz} onOpen={setOpen} lunar={lunar} />
       ) : view === "month" ? (
-        <MonthGrid days={days} anchor={anchor} byDate={byDate} tz={tz} onOpen={setOpen} onDay={(d) => { setAnchor(d); setView("day"); }} onNew={(d) => newAt(d, true)} />
+        <MonthGrid days={days} anchor={anchor} byDate={byDate} tz={tz} lunar={lunar} onOpen={setOpen} onDay={(d) => { setAnchor(d); setView("day"); }} onNew={(d) => newAt(d, true)} />
       ) : (
-        <TimeGrid days={days} byDate={byDate} events={events.data ?? []} tz={tz} onOpen={setOpen} onNew={newAt}
+        <TimeGrid days={days} byDate={byDate} events={events.data ?? []} tz={tz} lunar={lunar} onOpen={setOpen} onNew={newAt}
           work={{ days: workDays, start: settings?.workStartHour ?? 8, end: settings?.workEndHour ?? 17 }} secondTz={settings?.secondTimeZone ?? null} />
       )}
       {open && <EventDetails event={open} onClose={() => setOpen(null)} onEdit={(occurrence) => { setEditing({ event: open, start: dayjs(open.start).tz(tz), allDay: open.allDay, occurrence }); setOpen(null); }}
@@ -146,7 +161,21 @@ function Chip({ e, onOpen }: { e: CalendarEvent; onOpen: (e: CalendarEvent) => v
 }
 
 /** Outlook "Schedule": the next seven days as a list, every day with its events (or "Nothing planned"). */
-function Agenda({ days, byDate, tz, onOpen }: { days: Dayjs[]; byDate: Map<string, CalendarEvent[]>; tz: string; onOpen: (e: CalendarEvent) => void }) {
+/** A lunar date as Vietnamese calendars print it: the day, with the month on the first day of a month ("1/10", "1/6 nhuận"). */
+function lunarLabel(l: LunarDate, t: TFunction): string {
+  if (l.day !== 1) return String(l.day);
+  return l.leap ? t("calendar.lunar.firstLeap", { day: l.day, month: l.month }) : t("calendar.lunar.first", { day: l.day, month: l.month });
+}
+
+function LunarTag({ label }: { label: string | undefined }) {
+  const { t } = useTranslation();
+  if (!label) return null;
+  return <span className="bm-cal-lunar" title={t("calendar.lunar.title")}>{label}</span>;
+}
+
+function Agenda({ days, byDate, tz, onOpen, lunar }: {
+  days: Dayjs[]; byDate: Map<string, CalendarEvent[]>; tz: string; onOpen: (e: CalendarEvent) => void; lunar: Map<string, string>;
+}) {
   const { t } = useTranslation();
   const fmt = useUserFormat();
   const time = useTimeLabel();
@@ -159,7 +188,7 @@ function Agenda({ days, byDate, tz, onOpen }: { days: Dayjs[]; byDate: Map<strin
         const list = byDate.get(key) ?? [];
         return (
           <li key={key} className={key === today ? "bm-cal-agenda-today" : undefined}>
-            <h3 className="bm-cal-agenda-day">{dayName.format(new Date(key + "T12:00:00Z"))}</h3>
+            <h3 className="bm-cal-agenda-day">{dayName.format(new Date(key + "T12:00:00Z"))} <LunarTag label={lunar.get(key)} /></h3>
             {list.length === 0 ? <Typography.Text type="secondary">{t("calendar.nothingPlanned")}</Typography.Text> : (
               <ul>
                 {list.map((e) => (
@@ -182,8 +211,8 @@ function Agenda({ days, byDate, tz, onOpen }: { days: Dayjs[]; byDate: Map<strin
   );
 }
 
-function MonthGrid({ days, anchor, byDate, tz, onOpen, onDay, onNew }: {
-  days: Dayjs[]; anchor: Dayjs; byDate: Map<string, CalendarEvent[]>; tz: string;
+function MonthGrid({ days, anchor, byDate, tz, lunar, onOpen, onDay, onNew }: {
+  days: Dayjs[]; anchor: Dayjs; byDate: Map<string, CalendarEvent[]>; tz: string; lunar: Map<string, string>;
   onOpen: (e: CalendarEvent) => void; onDay: (d: Dayjs) => void; onNew: (d: Dayjs) => void;
 }) {
   const { t } = useTranslation();
@@ -204,6 +233,7 @@ function MonthGrid({ days, anchor, byDate, tz, onOpen, onDay, onNew }: {
               <div key={key} role="gridcell" className={"bm-cal-cell" + (d.month() !== anchor.month() ? " bm-cal-other" : "") + (key === today ? " bm-cal-today" : "")}
                 onDoubleClick={() => onNew(d)}>
                 <button type="button" className="bm-cal-daynum" onClick={() => onDay(d)} aria-label={d.format("YYYY-MM-DD")}>{d.date()}</button>
+                <LunarTag label={lunar.get(key)} />
                 {list.slice(0, 3).map((e) => <Chip key={e.id + e.start} e={e} onOpen={onOpen} />)}
                 {list.length > 3 && <button type="button" className="bm-cal-more" onClick={() => onDay(d)}>{t("calendar.more", { count: list.length - 3 })}</button>}
               </div>
@@ -215,8 +245,8 @@ function MonthGrid({ days, anchor, byDate, tz, onOpen, onDay, onNew }: {
   );
 }
 
-function TimeGrid({ days, byDate, events, tz, onOpen, onNew, work, secondTz }: {
-  days: Dayjs[]; byDate: Map<string, CalendarEvent[]>; events: CalendarEvent[]; tz: string;
+function TimeGrid({ days, byDate, events, tz, lunar, onOpen, onNew, work, secondTz }: {
+  days: Dayjs[]; byDate: Map<string, CalendarEvent[]>; events: CalendarEvent[]; tz: string; lunar: Map<string, string>;
   onOpen: (e: CalendarEvent) => void; onNew: (start: Dayjs, allDay?: boolean) => void;
   /** Outlook work days and hours: the rest of the grid is shaded. */
   work: { days: number[]; start: number; end: number };
@@ -247,7 +277,7 @@ function TimeGrid({ days, byDate, events, tz, onOpen, onNew, work, secondTz }: {
         {second && <div className="bm-cal-zone" title={secondTz!}>{zoneName(secondTz!, fmt.locale)}</div>}
         <div className="bm-cal-zone" title={tz}>{second ? zoneName(tz, fmt.locale) : ""}</div>
         {days.map((d) => (
-          <div key={d.valueOf()} className={"bm-cal-week-day" + (d.format("YYYY-MM-DD") === today ? " bm-cal-today" : "")}>{head.format(d.toDate())}</div>
+          <div key={d.valueOf()} className={"bm-cal-week-day" + (d.format("YYYY-MM-DD") === today ? " bm-cal-today" : "")}>{head.format(d.toDate())} <LunarTag label={lunar.get(d.format("YYYY-MM-DD"))} /></div>
         ))}
       </div>
       <div className="bm-cal-allday" aria-label={t("calendar.allDay")}>
