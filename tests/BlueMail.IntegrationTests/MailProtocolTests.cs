@@ -5,26 +5,21 @@ using System.Security.Cryptography.X509Certificates;
 using BlueMail.Application.Features.MailAccess;
 using BlueMail.Domain.Identity;
 using BlueMail.Imap;
-using BlueMail.Infrastructure.Configuration;
 using BlueMail.Infrastructure.Persistence;
-using BlueMail.Infrastructure.Security;
 using BlueMail.IntegrationTests.Infrastructure;
 using BlueMail.Protocols.Imap;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using StackExchange.Redis;
 
 namespace BlueMail.IntegrationTests;
 
-/// <summary>Phase 11: sign-in for IMAP/SMTP (passwords, app passwords, two-step verification, brute force) and revocation of open IMAP connections.</summary>
+/// <summary>Phase 11 / docs/13 3.5: sign-in for IMAP/SMTP with BlueID app passwords, brute force, and revocation of open IMAP connections.</summary>
 [Collection(StackCollection.Name)]
 public class MailProtocolTests(StackFixture stack)
 {
-    private MailLoginService Logins() => new(stack.Api.Services.GetRequiredService<IServiceScopeFactory>(), stack.Api.Services.GetRequiredService<ISessionValidator>(),
-        stack.Api.Services.GetRequiredService<BmSettings>(), OidcKeys.Load(stack.Api.Services.GetRequiredService<IConfiguration>()),
-        stack.Api.Services.GetRequiredService<IConnectionMultiplexer>());
+    private MailLoginService Logins() => ActivatorUtilities.CreateInstance<MailLoginService>(stack.Api.Services);
 
     private async Task<T> Db<T>(Func<BlueMailDbContext, Task<T>> f)
     {
@@ -35,56 +30,41 @@ public class MailProtocolTests(StackFixture stack)
     private async Task<(Guid User, Guid Tenant)> UserAsync(string email) =>
         await Db(async db => await db.Users.IgnoreQueryFilters().Where(u => u.PrimaryEmail == email).Select(u => new ValueTuple<Guid, Guid>(u.Id, u.TenantId)).SingleAsync());
 
-    private async Task<Guid> AppPasswordAsync(string email, string secret)
+    /// <summary>The person makes an app password in the BlueID portal (docs/13 3.5); returns BlueID's id of it.</summary>
+    private async Task<string> AppPasswordAsync(string email, string secret)
     {
         var (user, tenant) = await UserAsync(email);
-        return await Db(async db =>
-        {
-            var row = new AppPassword { TenantId = tenant, UserId = user, Name = "test", SecretHash = MailLoginService.HashAppPassword(secret) };
-            db.AppPasswords.Add(row);
-            await db.SaveChangesAsync();
-            return row.Id;
-        });
+        return stack.BlueId.AddAppPassword(new FakeBlueId.Person(user.ToString(), tenant.ToString(), email, [], ["mail.standard"]), secret);
     }
 
     [Fact]
-    public async Task Passwords_app_passwords_two_step_and_brute_force()
+    public async Task App_passwords_and_brute_force()
     {
         var logins = Logins();
         var ip = IPAddress.Parse("198.51.100." + RandomNumberGenerator.GetInt32(1, 250));
-        (await logins.AuthenticateAsync("anna@bluemail.test", StackFixture.UserPassword, false, LoginProtocol.Imap, ip, default)).Login.Should().NotBeNull();
         await AppPasswordAsync("anna@bluemail.test", "abcd efgh ijkl mnop");
         (await logins.AuthenticateAsync("anna@bluemail.test", "ABCDEFGHIJKLMNOP", false, LoginProtocol.Smtp, ip, default)).Login!.AppPasswordId.Should().NotBeNull(
             "spaces and case of an app password do not matter");
-
-        // With two-step verification on, the account password no longer works for mail programs.
-        var (anna, _) = await UserAsync("anna@bluemail.test");
-        await Db(db => db.Users.IgnoreQueryFilters().Where(u => u.Id == anna).ExecuteUpdateAsync(u => u.SetProperty(x => x.TwoFactorEnabled, true)));
-        try
-        {
-            (await logins.AuthenticateAsync("anna@bluemail.test", StackFixture.UserPassword, false, LoginProtocol.Imap, ip, default)).Failure.Should().Be(MailLoginFailure.Wrong);
-            (await Db(db => db.LoginEvents.IgnoreQueryFilters().Where(e => e.UserId == anna).OrderByDescending(e => e.OccurredAt).Select(e => e.Reason).FirstAsync()))
-                .Should().Be("app_password_required");
-            (await logins.AuthenticateAsync("anna@bluemail.test", "abcdefghijklmnop", false, LoginProtocol.Imap, ip, default)).Login.Should().NotBeNull();
-        }
-        finally
-        {
-            await Db(db => db.Users.IgnoreQueryFilters().Where(u => u.Id == anna).ExecuteUpdateAsync(u => u.SetProperty(x => x.TwoFactorEnabled, false)));
-        }
+        (await logins.AuthenticateAsync("anna@bluemail.test", StackFixture.UserPassword, false, LoginProtocol.Imap, ip, default)).Failure
+            .Should().Be(MailLoginFailure.Wrong, "the account password is BlueID's and never works for mail programs");
 
         // Ten wrong passwords lock the account for a while, even the right password is not checked then.
+        await AppPasswordAsync("thao@bluemail.test", "thao thao thao thao");
         var guess = IPAddress.Parse("203.0.113." + RandomNumberGenerator.GetInt32(1, 250));
         for (var i = 0; i < MailLoginService.MaxFailuresPerAccount; i++)
         {
             await logins.AuthenticateAsync("thao@bluemail.test", "wrong-" + i, false, LoginProtocol.Imap, guess, default);
         }
 
-        (await logins.AuthenticateAsync("thao@bluemail.test", StackFixture.UserPassword, false, LoginProtocol.Imap, guess, default)).Failure.Should().Be(MailLoginFailure.Locked);
+        var verified = stack.BlueId.Verifications;
+        (await logins.AuthenticateAsync("thao@bluemail.test", "thaothaothaothao", false, LoginProtocol.Imap, guess, default)).Failure.Should().Be(MailLoginFailure.Locked);
+        stack.BlueId.Verifications.Should().Be(verified, "a locked account is not even asked about");
         await stack.Api.Services.GetRequiredService<IConnectionMultiplexer>().GetDatabase().KeyDeleteAsync("bm:authfail:u:thao@bluemail.test");
 
         // IMAP access turned off by the administrator.
+        var (anna, _) = await UserAsync("anna@bluemail.test");
         await Db(db => db.Users.IgnoreQueryFilters().Where(u => u.Id == anna).ExecuteUpdateAsync(u => u.SetProperty(x => x.ImapEnabled, false)));
-        (await logins.AuthenticateAsync("anna@bluemail.test", StackFixture.UserPassword, false, LoginProtocol.Imap, ip, default)).Failure.Should().Be(MailLoginFailure.Disabled);
+        (await logins.AuthenticateAsync("anna@bluemail.test", "abcdefghijklmnop", false, LoginProtocol.Imap, ip, default)).Failure.Should().Be(MailLoginFailure.Disabled);
         await Db(db => db.Users.IgnoreQueryFilters().Where(u => u.Id == anna).ExecuteUpdateAsync(u => u.SetProperty(x => x.ImapEnabled, true)));
     }
 
@@ -114,8 +94,11 @@ public class MailProtocolTests(StackFixture stack)
         var inbox = (await client.ListAsync(default)).Single(f => f.Name == "INBOX");
         (await client.ExamineAsync(inbox, default)).UidValidity.Should().BeGreaterThan(0u);
 
-        await Db(db => db.AppPasswords.IgnoreQueryFilters().Where(a => a.Id == app).ExecuteUpdateAsync(a => a.SetProperty(x => x.RevokedAt, DateTimeOffset.UtcNow)));
-        await stack.Api.Services.GetRequiredService<ISessionValidator>().InvalidateUserAsync((await UserAsync("yen@bluemail.test")).User);
+        // Revoked in the BlueID portal: BlueID tells BlueMail (contract 7.5), which closes the connections that used it.
+        var (yen, yenTenant) = await UserAsync("yen@bluemail.test");
+        stack.BlueId.RevokeAppPassword(app);
+        await stack.PushBlueIdEventAsync(stack.BlueId.Set("user.credentials_changed", "user", yen.ToString(), yenTenant.ToString(),
+            new { kind = "app_password_revoked", appPasswordId = app }));
 
         (await Task.WhenAny(server, Task.Delay(TimeSpan.FromSeconds(10)))).Should().Be(server, "the server side of the session ends at once");
         var act = () => client.CapabilityAsync(default);
@@ -165,7 +148,8 @@ public class MailProtocolTests(StackFixture stack)
 
         await using var client = new ImapClient(new ImapClientOptions { CertificateValidation = ImapCertificates.WithPinned([cert]) });
         await client.ConnectAsync("127.0.0.1", port, default);
-        await client.LoginAsync("hoa@bluemail.test", StackFixture.UserPassword, default);
+        await AppPasswordAsync("hoa@bluemail.test", "hoah oahh oahh oahh");
+        await client.LoginAsync("hoa@bluemail.test", "hoahoahhoahhoahh", default);
         await client.ExamineAsync((await client.ListAsync(default)).Single(f => f.Name == "INBOX"), default);
         var uids = await client.UidSearchAsync("SUBJECT " + token, default);
         uids.Should().HaveCount(3);

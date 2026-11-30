@@ -23,7 +23,6 @@ var settings = BmSettings.Load(builder.Configuration);
 // BM_ROLE: "api" serves HTTP only, "worker" runs the background jobs (same image, PROMPT 9), unset/"all" both (dev).
 var role = builder.Configuration["BM_ROLE"] is { Length: > 0 } r ? r : "all";
 var runJobs = role is "all" or "worker";
-var keys = OidcKeys.Load(builder.Configuration);
 
 builder.AddBlueMailLogging(settings, "api");
 builder.Services.AddBlueMailInfrastructure(settings);
@@ -38,7 +37,7 @@ builder.Services.AddBlueMailIdentityCore();
 builder.Services.AddDataProtection().SetApplicationName("bluemail").PersistKeysToDbContext<BlueMail.Infrastructure.Persistence.BlueMailDbContext>();
 var blueId = BlueIdSettings.Load(builder.Configuration);
 builder.Services.AddSingleton(blueId);
-builder.Services.AddApiAuthentication(settings, keys, blueId);
+builder.Services.AddApiAuthentication(settings, blueId);
 builder.Services.AddSingleton<IStringLocalizerFactory, JsonStringLocalizerFactory>();
 
 builder.Services.AddControllers()
@@ -135,17 +134,10 @@ if (!app.Environment.IsProduction())
     app.UseSwagger();
 }
 
-if (blueId.Enabled)
-{
-    app.UseMiddleware<EmptyAuthProblems>(); // BlueID's 401/403 carry headers only; BlueMail adds the problem JSON
-    app.UseMiddleware<BffTokenRelay>(); // the web session's cookie becomes the BlueID access token it holds
-}
-
+app.UseMiddleware<EmptyAuthProblems>(); // BlueID's 401/403 carry headers only; BlueMail adds the problem JSON
+app.UseMiddleware<BffTokenRelay>(); // the web session's cookie becomes the BlueID access token it holds
 app.UseAuthentication();
-if (blueId.Enabled)
-{
-    app.UseMiddleware<MailboxLockGate>();
-}
+app.UseMiddleware<MailboxLockGate>();
 app.UseRequestLocalization(o =>
 {
     o.SetDefaultCulture("en");
@@ -199,13 +191,10 @@ if (runJobs)
 }
 
 app.MapHub<BlueMail.Api.Realtime.MailHub>("/hubs/mail");
-if (blueId.Enabled)
-{
-    // BlueID's security events (RFC 8935) and the tenant status question (contract 7.7). Not behind a BlueMail sign-in: the
-    // package checks BlueID's signature on the SET and on the status token itself.
-    BlueID.AspNetCore.BlueIdEndpointExtensions.MapBlueIdEvents(app, "/blueid/events").AllowAnonymous();
-    BlueID.AspNetCore.BlueIdTenantStatusEndpoint.MapBlueIdTenantStatus(app, "/blueid/tenants/{tid}/status").AllowAnonymous();
-    BlueIdBff.Map(app, settings);
-}
+// BlueID's security events (RFC 8935) and the tenant status question (contract 7.7). Not behind a BlueMail sign-in: the
+// package checks BlueID's signature on the SET and on the status token itself.
+BlueID.AspNetCore.BlueIdEndpointExtensions.MapBlueIdEvents(app, "/blueid/events").AllowAnonymous();
+BlueID.AspNetCore.BlueIdTenantStatusEndpoint.MapBlueIdTenantStatus(app, "/blueid/tenants/{tid}/status").AllowAnonymous();
+BlueIdBff.Map(app, settings);
 
 app.Run();

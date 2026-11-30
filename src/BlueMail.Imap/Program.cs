@@ -22,16 +22,7 @@ int Int(string name, int fallback) => int.TryParse(cfg[name], NumberStyles.None,
 builder.AddBlueMailLogging(settings, "imap");
 builder.Services.AddBlueMailInfrastructure(settings);
 builder.Services.AddBlueMailMailStore();
-var blueId = BlueIdSettings.Load(cfg);
-if (blueId.Enabled)
-{
-    builder.Services.AddBlueMailBlueId(blueId); // app passwords and tokens are BlueID's (docs/13 3.5)
-}
-else
-{
-    builder.Services.AddSingleton(blueId);
-    builder.Services.AddSingleton(OidcKeys.Load(cfg)); // the embedded BlueID's token keys (until docs/13 B7)
-}
+builder.Services.AddBlueMailBlueId(BlueIdSettings.Load(cfg)); // app passwords and tokens are BlueID's (docs/13 3.5)
 
 builder.Services.AddSingleton<MailLoginService>();
 builder.Services.AddSingleton<ImapSessionRegistry>();

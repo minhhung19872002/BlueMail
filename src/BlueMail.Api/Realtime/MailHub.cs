@@ -16,7 +16,7 @@ namespace BlueMail.Api.Realtime;
 /// access with IMailStore.OpenAsync. Payloads carry only mailbox id, modseq and kind - the client then calls
 /// GET /mail/changes, so nothing private travels through the hub and a missed event is never a missed change.
 /// </summary>
-public sealed class MailHub(IMailStore store, ISessionValidator sessions, BlueIdSettings blueId, IServiceProvider services) : Hub
+public sealed class MailHub(IMailStore store, IServiceProvider services) : Hub
 {
     public static string Group(Guid mailboxId) => "mbx:" + mailboxId.ToString("N");
 
@@ -26,7 +26,7 @@ public sealed class MailHub(IMailStore store, ISessionValidator sessions, BlueId
     /// </summary>
     public async Task<Guid> Subscribe(Guid? mailboxId)
     {
-        var (tenantId, userId) = blueId.Enabled ? await BlueIdCallerAsync() : await EmbeddedCallerAsync();
+        var (tenantId, userId) = await BlueIdCallerAsync();
         try
         {
             var access = await store.OpenAsync(tenantId, userId, mailboxId, Context.ConnectionAborted);
@@ -61,25 +61,6 @@ public sealed class MailHub(IMailStore store, ISessionValidator sessions, BlueId
         }
 
         return (tenantId, userId);
-    }
-
-    private async Task<(Guid TenantId, Guid UserId)> EmbeddedCallerAsync()
-    {
-        var p = Context.User;
-        if (p is null || !Guid.TryParse(p.FindFirstValue("sub"), out var userId) || !Guid.TryParse(p.FindFirstValue(OidcKeys.SessionClaim), out var sessionId)
-            || p.FindFirstValue(OidcKeys.StampClaim) is not { } stamp)
-        {
-            throw new HubException("unauthenticated");
-        }
-
-        var state = await sessions.ValidateAsync(userId, sessionId, stamp, Context.ConnectionAborted);
-        if (!state.IsValid)
-        {
-            Context.Abort();
-            throw new HubException("unauthenticated");
-        }
-
-        return (state.TenantId, state.UserId);
     }
 
     public Task Unsubscribe(Guid mailboxId) => Groups.RemoveFromGroupAsync(Context.ConnectionId, Group(mailboxId));

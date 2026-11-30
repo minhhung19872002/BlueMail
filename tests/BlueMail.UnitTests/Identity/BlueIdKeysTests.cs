@@ -30,19 +30,16 @@ public class BlueIdKeysTests
     }
 
     [Fact]
-    public void Settings_default_to_the_embedded_identity_and_name_what_blueid_mode_needs()
+    public void Settings_name_what_blueid_sign_in_needs()
     {
-        BlueIdSettings.Load(new ConfigurationBuilder().Build()).Mode.Should().Be(IdentityMode.Embedded);
-        FluentActions.Invoking(() => BlueIdSettings.Load(Config(("BM_IDENTITY", "both")))).Should().Throw<InvalidOperationException>().WithMessage("*BM_IDENTITY*");
-        FluentActions.Invoking(() => BlueIdSettings.Load(Config(("BM_IDENTITY", "blueid")))).Should().Throw<InvalidOperationException>().WithMessage("*BM_BLUEID_ISSUER*");
+        FluentActions.Invoking(() => BlueIdSettings.Load(new ConfigurationBuilder().Build())).Should().Throw<InvalidOperationException>().WithMessage("*BM_BLUEID_ISSUER*");
 
         var key = Path.GetTempFileName();
         try
         {
             File.WriteAllText(key, "pem");
-            var s = BlueIdSettings.Load(Config(("BM_IDENTITY", "BlueID"), ("BM_BLUEID_ISSUER", "https://id.blue.test:54443"), ("BM_BLUEID_KEY_FILE", key),
+            var s = BlueIdSettings.Load(Config(("BM_BLUEID_ISSUER", "https://id.blue.test:54443"), ("BM_BLUEID_KEY_FILE", key),
                 ("BM_BLUEID_RESOURCE", "https://api.mail.blue.test/"), ("BM_BLUEID_DEV_HOSTS", "id.blue.test=127.0.0.1, bad=notanip")));
-            s.Enabled.Should().BeTrue();
             s.Issuer.Should().Be("https://id.blue.test:54443/");
             s.Resource.Should().Be("https://api.mail.blue.test");
             s.ClientId.Should().Be("bluemail");

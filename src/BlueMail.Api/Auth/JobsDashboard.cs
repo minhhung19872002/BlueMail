@@ -10,7 +10,7 @@ namespace BlueMail.Api.Auth;
 /// Access to the Hangfire dashboard (PROMPT 9: platform administrators only). The browser opens it without the API's
 /// bearer token, so a platform administrator first asks the API for a short-lived, signed cookie bound to their session
 /// (POST /api/v1/admin/platform/jobs-dashboard); every dashboard request checks the cookie and the session again
-/// through <see cref="ISessionValidator"/> (signed out, suspended or demoted: no access).
+/// against BlueID's revocations (signed out, disabled: no access).
 /// </summary>
 public sealed class JobsDashboard : IDashboardAsyncAuthorizationFilter
 {
@@ -48,19 +48,13 @@ public sealed class JobsDashboard : IDashboardAsyncAuthorizationFilter
             return false;
         }
 
-        if (http.RequestServices.GetRequiredService<BlueMail.Infrastructure.Configuration.BlueIdSettings>().Enabled)
-        {
-            // BlueID (docs/13): the ticket was given to a Mail.PlatformAdmin; it ends with the person's revocations (new stamp) or
-            // the end of that BlueID session.
-            var db = http.RequestServices.GetRequiredService<BlueMail.Infrastructure.Persistence.BlueMailDbContext>();
-            var stamp = await Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.FirstOrDefaultAsync(
-                Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.IgnoreQueryFilters(db.Users).Where(u => u.Id == userId && u.DeletedAt == null)
-                    .Select(u => u.SecurityStamp), http.RequestAborted);
-            return stamp == parts[2]
-                && !await http.RequestServices.GetRequiredService<BlueMail.Application.Features.BlueId.BlueIdMailRevocations>().IsSessionRevokedAsync(sessionId);
-        }
-
-        var state = await http.RequestServices.GetRequiredService<ISessionValidator>().ValidateAsync(userId, sessionId, parts[2], http.RequestAborted);
-        return state.IsValid && state.IsPlatformAdmin && state.ActorUserId is null; // not through a support sign-in
+        // The ticket was given to a Mail.PlatformAdmin (docs/13 R8); it ends with the person's revocations (new stamp in BlueMail's
+        // copy) or the end of that BlueID session.
+        var db = http.RequestServices.GetRequiredService<BlueMail.Infrastructure.Persistence.BlueMailDbContext>();
+        var stamp = await Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.FirstOrDefaultAsync(
+            Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.IgnoreQueryFilters(db.Users).Where(u => u.Id == userId && u.DeletedAt == null)
+                .Select(u => u.SecurityStamp), http.RequestAborted);
+        return stamp == parts[2]
+            && !await http.RequestServices.GetRequiredService<BlueMail.Application.Features.BlueId.BlueIdMailRevocations>().IsSessionRevokedAsync(sessionId);
     }
 }

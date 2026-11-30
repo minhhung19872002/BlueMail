@@ -197,7 +197,6 @@ public sealed class StackFixture : IAsyncLifetime
             _blueIdClientKey = FakeBlueId.WriteClientKey();
             var fake = BlueId;
             _blueIdApi = new WebApplicationFactory<BlueMail.Api.ApiAssemblyMarker>().WithWebHostBuilder(b => b.UseEnvironment("Testing")
-                .UseSetting("BM_IDENTITY", "blueid")
                 .UseSetting("BM_BLUEID_ISSUER", FakeBlueId.Issuer)
                 .UseSetting("BM_BLUEID_RESOURCE", FakeBlueId.MailResource)
                 .UseSetting("BM_BLUEID_KEY_FILE", _blueIdClientKey)
@@ -240,6 +239,15 @@ public sealed class StackFixture : IAsyncLifetime
         }
 
         return sub;
+    }
+
+    /// <summary>The BlueID settings every BlueMail host needs (docs/13), pointing at the test BlueID.</summary>
+    public IWebHostBuilder WithBlueId(IWebHostBuilder b)
+    {
+        _ = BlueIdApi; // writes the client key
+        return b.UseSetting("BM_BLUEID_ISSUER", FakeBlueId.Issuer)
+            .UseSetting("BM_BLUEID_RESOURCE", FakeBlueId.MailResource)
+            .UseSetting("BM_BLUEID_KEY_FILE", _blueIdClientKey);
     }
 
     /// <summary>A client of <see cref="BlueIdApi"/> carrying the given BlueID access token.</summary>

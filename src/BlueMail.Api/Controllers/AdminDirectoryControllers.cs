@@ -299,14 +299,11 @@ public sealed class PlatformJobsController(ICurrentUser me, Microsoft.AspNetCore
     /// <summary>Sets the short-lived cookie that opens /hangfire in this browser (bound to the current session).</summary>
     [HttpPost("jobs-dashboard")]
     [RequirePermission(Permissions.PlatformTenantsView)]
-    public async Task<ApiResponse<string>> JobsDashboard([FromServices] BlueMail.Infrastructure.Configuration.BlueIdSettings blueId,
-        [FromServices] BlueMail.Infrastructure.Persistence.BlueMailDbContext db, CancellationToken ct)
+    public async Task<ApiResponse<string>> JobsDashboard([FromServices] BlueMail.Infrastructure.Persistence.BlueMailDbContext db, CancellationToken ct)
     {
-        // The ticket is bound to the person's security stamp: BlueID's copy (changes with every revocation, docs/13) or the embedded token's.
-        var stamp = blueId.Enabled
-            ? await Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.FirstOrDefaultAsync(
-                Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.IgnoreQueryFilters(db.Users).Where(u => u.Id == me.UserId).Select(u => u.SecurityStamp), ct)
-            : User.FindFirst(BlueMail.Infrastructure.Security.OidcKeys.StampClaim)?.Value;
+        // The ticket is bound to the person's security stamp in BlueMail's copy (it changes with every BlueID revocation, docs/13).
+        var stamp = await Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.FirstOrDefaultAsync(
+            Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.IgnoreQueryFilters(db.Users).Where(u => u.Id == me.UserId).Select(u => u.SecurityStamp), ct);
         if (!me.IsPlatformAdmin || stamp is not { Length: > 0 })
         {
             throw AppException.Forbidden("forbidden");

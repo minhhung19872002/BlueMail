@@ -300,6 +300,14 @@ public sealed class FakeBlueId : IAsyncDisposable
         return (id, string.Join(' ', secret.Chunk(4).Select(c => new string(c))));
     }
 
+    /// <summary>An app password with a chosen secret (spaces, hyphens and case do not matter, as at BlueID).</summary>
+    public string AddAppPassword(Person who, string secret)
+    {
+        var id = Guid.NewGuid().ToString();
+        _appPasswords[id] = new AppPassword(id, who, secret.Replace(" ", "", StringComparison.Ordinal).Replace("-", "", StringComparison.Ordinal).ToLowerInvariant());
+        return id;
+    }
+
     public void RevokeAppPassword(string id) => _appPasswords.TryRemove(id, out _);
 
     public int Verifications => _verifications;

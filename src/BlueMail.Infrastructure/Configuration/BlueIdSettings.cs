@@ -4,18 +4,13 @@ using Microsoft.Extensions.Configuration;
 
 namespace BlueMail.Infrastructure.Configuration;
 
-/// <summary>Who signs people in: the embedded BlueID (until docs/13 step B7) or the shared BlueID service.</summary>
-public enum IdentityMode { Embedded, BlueId }
-
 /// <summary>
 /// The shared BlueID (docs/13, contract 1.18): issuer, BlueMail's resource and client, the client's private key file (kept
-/// outside the repository) and, in development, the Caddy CA to trust for BlueID only and host overrides. BM_IDENTITY selects
-/// the mode during the move; no release ships with the switch (docs/00 D37).
+/// outside the repository) and, in development, the Caddy CA to trust for BlueID only and host overrides. BlueID is the only way
+/// to sign in to BlueMail (docs/13 B7).
 /// </summary>
 public sealed class BlueIdSettings
 {
-    public IdentityMode Mode { get; init; } = IdentityMode.Embedded;
-
     /// <summary>Issuer exactly as in discovery, with the trailing slash (e.g. https://id.blue.test:54443/).</summary>
     public string Issuer { get; init; } = "";
 
@@ -35,30 +30,16 @@ public sealed class BlueIdSettings
     /// <summary>Development only: "id.blue.test=127.0.0.1" style overrides for reaching BlueID without a hosts entry.</summary>
     public IReadOnlyDictionary<string, string> DevHosts { get; init; } = new Dictionary<string, string>();
 
-    public bool Enabled => Mode == IdentityMode.BlueId;
-
     public static BlueIdSettings Load(IConfiguration config)
     {
-        var mode = (config["BM_IDENTITY"] ?? "embedded").Trim().ToLowerInvariant() switch
-        {
-            "embedded" => IdentityMode.Embedded,
-            "blueid" => IdentityMode.BlueId,
-            var other => throw new InvalidOperationException($"BM_IDENTITY must be 'embedded' or 'blueid', not '{other}'."),
-        };
-        if (mode == IdentityMode.Embedded)
-        {
-            return new BlueIdSettings();
-        }
-
         string Required(string key) => config[key] is { Length: > 0 } v
             ? v
-            : throw new InvalidOperationException($"Required environment variable {key} is not set (BM_IDENTITY=blueid). See docs/04.");
+            : throw new InvalidOperationException($"Required environment variable {key} is not set (BlueID sign-in). See docs/04.");
 
         var issuer = Required("BM_BLUEID_ISSUER");
         var keyFile = Required("BM_BLUEID_KEY_FILE");
         return new BlueIdSettings
         {
-            Mode = mode,
             Issuer = issuer.EndsWith('/') ? issuer : issuer + "/",
             Resource = Required("BM_BLUEID_RESOURCE").TrimEnd('/'),
             ClientId = config["BM_BLUEID_CLIENT_ID"] ?? "bluemail",

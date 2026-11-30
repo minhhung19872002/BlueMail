@@ -100,10 +100,6 @@ public sealed class BlueIdSignInTests(StackFixture stack)
         create.StatusCode.Should().Be(HttpStatusCode.Conflict);
         (await create.Content.ReadAsStringAsync()).Should().Contain("managed_by_blueid");
 
-        var app = await admin.PostAsJsonAsync("/api/v1/me/app-passwords", new { name = "Thunderbird" });
-        app.StatusCode.Should().Be(HttpStatusCode.Conflict);
-        (await app.Content.ReadAsStringAsync()).Should().Contain("managed_by_blueid");
-
         (await admin.GetAsync("/api/v1/admin/users")).StatusCode.Should().Be(HttpStatusCode.OK, "reading the mail side of people stays");
     }
 }

@@ -28,71 +28,10 @@ public static class ApiAuthentication
 {
     public const string PermissionPolicyPrefix = "perm:";
 
-    public static IServiceCollection AddApiAuthentication(this IServiceCollection services, BmSettings settings, OidcKeys keys, BlueIdSettings blueId)
+    /// <summary>Sign-in is BlueID's (docs/13): its bearer scheme, the web BFF, and BlueMail's permission policies.</summary>
+    public static IServiceCollection AddApiAuthentication(this IServiceCollection services, BmSettings settings, BlueIdSettings blueId)
     {
-        if (blueId.Enabled)
-        {
-            BlueIdApiAuthentication.Add(services, blueId, settings);
-            return AddAuthorizationParts(services);
-        }
-
-        services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer(o =>
-        {
-            o.MapInboundClaims = false;
-            o.TokenValidationParameters = new TokenValidationParameters
-            {
-                ValidIssuer = settings.IdentityUrl + "/",
-                ValidAudience = OidcKeys.ApiAudience,
-                IssuerSigningKey = keys.Signing,
-                ValidateIssuerSigningKey = true,
-                ValidTypes = ["at+jwt", "JWT"],
-                ClockSkew = TimeSpan.FromSeconds(30),
-                NameClaimType = "sub",
-            };
-            o.Events = new JwtBearerEvents
-            {
-                // Browsers cannot set headers on WebSocket requests: SignalR sends the token as access_token, only for the hub.
-                OnMessageReceived = ctx =>
-                {
-                    if (ctx.HttpContext.Request.Path.StartsWithSegments("/hubs") && ctx.Request.Query["access_token"] is { Count: 1 } t)
-                    {
-                        ctx.Token = t[0];
-                    }
-
-                    return Task.CompletedTask;
-                },
-                // PROMPT 8.1 / 14.9: "may this holder still get in" is decided here, once, for every endpoint.
-                OnTokenValidated = async ctx =>
-                {
-                    var p = ctx.Principal!;
-                    if (!Guid.TryParse(p.FindFirstValue("sub"), out var userId) ||
-                        !Guid.TryParse(p.FindFirstValue(OidcKeys.SessionClaim), out var sessionId) ||
-                        p.FindFirstValue(OidcKeys.StampClaim) is not { } stamp)
-                    {
-                        ctx.Fail("token_incomplete");
-                        return;
-                    }
-
-                    var validator = ctx.HttpContext.RequestServices.GetRequiredService<ISessionValidator>();
-                    var state = await validator.ValidateAsync(userId, sessionId, stamp, ctx.HttpContext.RequestAborted);
-                    if (!state.IsValid)
-                    {
-                        ctx.Fail(state.Rejection.ToString());
-                        return;
-                    }
-
-                    ctx.HttpContext.RequestServices.GetRequiredService<ITenantContext>().Set(state.TenantId, state.UserId);
-                    SessionItem.Set(ctx.HttpContext, state, sessionId);
-                },
-                OnChallenge = async ctx =>
-                {
-                    ctx.HandleResponse();
-                    await Problems.WriteAsync(ctx.HttpContext, HttpStatusCode.Unauthorized, "unauthenticated");
-                },
-                OnForbidden = ctx => Problems.WriteAsync(ctx.HttpContext, HttpStatusCode.Forbidden, "permission_denied"),
-            };
-        });
-
+        BlueIdApiAuthentication.Add(services, blueId, settings);
         return AddAuthorizationParts(services);
     }
 

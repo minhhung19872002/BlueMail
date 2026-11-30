@@ -30,8 +30,7 @@ public sealed class HostStartupTests(StackFixture stack)
     [Fact]
     public void Api_starts_with_full_DI_validation()
     {
-        _ = stack;
-        using var factory = new WebApplicationFactory<BlueMail.Api.ApiAssemblyMarker>().WithWebHostBuilder(b => b.UseEnvironment("Development"));
+        using var factory = new WebApplicationFactory<BlueMail.Api.ApiAssemblyMarker>().WithWebHostBuilder(b => stack.WithBlueId(b.UseEnvironment("Development")));
         var act = () =>
         {
             using var scope = factory.Services.CreateScope();

@@ -1,4 +1,3 @@
-using BlueMail.Infrastructure.Configuration;
 using MediatR;
 
 namespace BlueMail.Application.Common;
@@ -9,9 +8,9 @@ namespace BlueMail.Application.Common;
 /// </summary>
 public interface IIdentityCommand;
 
-public sealed class IdentityCommandGuard<TRequest, TResponse>(BlueIdSettings? blueId = null) : IPipelineBehavior<TRequest, TResponse>
+public sealed class IdentityCommandGuard<TRequest, TResponse> : IPipelineBehavior<TRequest, TResponse>
     where TRequest : notnull
 {
     public Task<TResponse> Handle(TRequest request, RequestHandlerDelegate<TResponse> next, CancellationToken cancellationToken) =>
-        request is IIdentityCommand && blueId?.Enabled == true ? throw AppException.Conflict("managed_by_blueid") : next(cancellationToken);
+        request is IIdentityCommand ? throw AppException.Conflict("managed_by_blueid") : next(cancellationToken);
 }
