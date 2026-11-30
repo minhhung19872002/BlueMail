@@ -110,6 +110,11 @@ public sealed class BlueIdMailEvents(BlueMailDbContext db, BlueIdDirectoryMirror
         // Open connections re-check when the invalidation channel tells them to.
         var userId = BlueIdKeys.Of(e.SubjectId);
         var kind = Kind(e.Type);
+        if (kind is "user.disabled" or "user.deleted" && await mirror.DisableResourceAsync(e.SubjectId, ct))
+        {
+            return; // a shared mailbox or room (contract 13): locked / out of use; nobody signs in as it
+        }
+
         var credential = kind == "user.credentials_changed" ? Str(e.Payload, "kind") : null;
         var sessionIds = kind == "user.sessions_revoked" ? Strings(e.Payload, "sessionIds").ToList() : [];
         if (credential == "app_password_revoked")

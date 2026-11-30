@@ -100,6 +100,9 @@ public class SharedMailbox : TenantEntity
 {
     public string Email { get; set; } = "";
     public string Name { get; set; } = "";
+
+    /// <summary>The BlueID resource account (kind SHARED_MAILBOX) this mailbox belongs to (contract 1.19 sections 8.6, 13).</summary>
+    public string? BlueIdSub { get; set; }
 }
 
 public class SharedMailboxMember : TenantEntity

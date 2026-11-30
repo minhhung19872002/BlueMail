@@ -15,6 +15,9 @@ public class Room : TenantEntity
 
     /// <summary>Out of use: not offered and not booked.</summary>
     public bool Disabled { get; set; }
+
+    /// <summary>The BlueID resource account (kind ROOM) this room belongs to (contract 1.19 sections 8.6, 13).</summary>
+    public string? BlueIdSub { get; set; }
 }
 
 /// <summary>

@@ -30,9 +30,16 @@ public sealed class BlueIdDirectoryMirror(BlueMailDbContext db, KeyService keys,
     public async Task<Guid> EnsureTenantAsync(string tid, string? name, CancellationToken ct)
     {
         var id = BlueIdKeys.Of(tid);
-        if (cache.TryGetValue(("bid-tenant", id), out _))
+        if (cache.TryGetValue(("bid-tenant", id), out string? known) && (name is null || known == name.Trim()))
         {
             return id;
+        }
+
+        if (name is { Length: > 0 })
+        {
+            // The directory sync knows BlueID's name for the tenant; a tenant first seen in a token or an event got its id.
+            await db.Tenants.IgnoreQueryFilters().Where(t => t.Id == id && t.Name != name.Trim())
+                .ExecuteUpdateAsync(u => u.SetProperty(t => t.Name, name.Trim()), ct);
         }
 
         if (!await db.Tenants.IgnoreQueryFilters().AnyAsync(t => t.Id == id, ct))
@@ -50,7 +57,7 @@ public sealed class BlueIdDirectoryMirror(BlueMailDbContext db, KeyService keys,
             await SaveIgnoringRaceAsync(ct);
         }
 
-        cache.Set(("bid-tenant", id), true, Remember);
+        cache.Set(("bid-tenant", id), name?.Trim() ?? "", Remember);
         return id;
     }
 
@@ -106,6 +113,94 @@ public sealed class BlueIdDirectoryMirror(BlueMailDbContext db, KeyService keys,
 
         cache.Set(("bid-user", id), fingerprint, Remember);
         return id;
+    }
+
+    /// <summary>Lock reason of a shared mailbox whose BlueID resource account is disabled or deleted.</summary>
+    public const string ResourceDisabled = "resource_disabled";
+
+    /// <summary>
+    /// A BlueID resource account (contract 1.19 sections 8.6, 13): SHARED_MAILBOX becomes a shared mailbox, ROOM a room. An
+    /// existing one of the same address in the tenant without a BlueID link is linked (the move of BlueMail's own shared mailboxes
+    /// and rooms, contract 13 step 2); otherwise one is made, keyed by the sub. A disabled account locks the mailbox / the room.
+    /// Returns false for kinds BlueMail has no use for (EQUIPMENT).
+    /// </summary>
+    public async Task<bool> EnsureResourceAsync(string tid, string sub, string kind, string email, string name, int? capacity, string? location, bool enabled,
+        CancellationToken ct)
+    {
+        var tenantId = await EnsureTenantAsync(tid, null, ct);
+        var address = email.Trim().ToLowerInvariant();
+        var display = string.IsNullOrWhiteSpace(name) ? address : name.Trim();
+        switch (kind)
+        {
+            case "SHARED_MAILBOX":
+            {
+                var box = await db.SharedMailboxes.IgnoreQueryFilters().FirstOrDefaultAsync(x => x.BlueIdSub == sub && x.DeletedAt == null, ct)
+                          ?? await db.SharedMailboxes.IgnoreQueryFilters()
+                              .FirstOrDefaultAsync(x => x.TenantId == tenantId && x.Email == address && x.BlueIdSub == null && x.DeletedAt == null, ct);
+                if (box is null)
+                {
+                    box = new SharedMailbox { Id = BlueIdKeys.Of(sub), TenantId = tenantId };
+                    db.SharedMailboxes.Add(box);
+                }
+
+                box.BlueIdSub = sub;
+                box.Email = address;
+                box.Name = display;
+                await db.SaveChangesAsync(ct);
+                await store.ProvisionMailboxAsync(tenantId, box.Id, MailboxOwnerKind.Shared, ct);
+                await LockSharedAsync(tenantId, box.Id, !enabled, ct);
+                return true;
+            }
+
+            case "ROOM":
+            {
+                var room = await db.Rooms.IgnoreQueryFilters().FirstOrDefaultAsync(x => x.BlueIdSub == sub && x.DeletedAt == null, ct)
+                           ?? await db.Rooms.IgnoreQueryFilters()
+                               .FirstOrDefaultAsync(x => x.TenantId == tenantId && x.Email == address && x.BlueIdSub == null && x.DeletedAt == null, ct);
+                if (room is null)
+                {
+                    room = new BlueMail.Domain.Calendar.Room { Id = BlueIdKeys.Of(sub), TenantId = tenantId };
+                    db.Rooms.Add(room);
+                }
+
+                room.BlueIdSub = sub;
+                room.Email = address;
+                room.Name = display;
+                room.Capacity = capacity;
+                room.Location = location;
+                room.Disabled = !enabled;
+                await db.SaveChangesAsync(ct);
+                return true;
+            }
+
+            default:
+                return false;
+        }
+    }
+
+    /// <summary>The resource account of this sub is disabled or gone: its shared mailbox is locked, its room out of use.</summary>
+    public async Task<bool> DisableResourceAsync(string sub, CancellationToken ct)
+    {
+        var box = await db.SharedMailboxes.IgnoreQueryFilters().Where(x => x.BlueIdSub == sub && x.DeletedAt == null)
+            .Select(x => new { x.TenantId, x.Id }).FirstOrDefaultAsync(ct);
+        if (box is not null)
+        {
+            await LockSharedAsync(box.TenantId, box.Id, true, ct);
+        }
+
+        var rooms = await db.Rooms.IgnoreQueryFilters().Where(x => x.BlueIdSub == sub && x.DeletedAt == null)
+            .ExecuteUpdateAsync(u => u.SetProperty(r => r.Disabled, true), ct);
+        return box is not null || rooms > 0;
+    }
+
+    private Task<int> LockSharedAsync(Guid tenantId, Guid ownerId, bool locked, CancellationToken ct)
+    {
+        var boxes = db.Mailboxes.IgnoreQueryFilters()
+            .Where(m => m.TenantId == tenantId && m.OwnerId == ownerId && m.OwnerKind == MailboxOwnerKind.Shared && m.DeletedAt == null);
+        return locked
+            ? boxes.Where(m => m.LockedAt == null).ExecuteUpdateAsync(u => u.SetProperty(m => m.LockedAt, DateTimeOffset.UtcNow).SetProperty(m => m.LockReason, ResourceDisabled), ct)
+            : boxes.Where(m => m.LockReason == ResourceDisabled)
+                .ExecuteUpdateAsync(u => u.SetProperty(m => m.LockedAt, (DateTimeOffset?)null).SetProperty(m => m.LockReason, (string?)null), ct);
     }
 
     /// <summary>

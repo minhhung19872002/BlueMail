@@ -157,7 +157,9 @@ internal sealed class SharedMailboxConfig : IEntityTypeConfiguration<SharedMailb
         b.ToTable("shared_mailboxes", "identity");
         b.Property(x => x.Email).HasMaxLength(320);
         b.Property(x => x.Name).HasMaxLength(200);
+        b.Property(x => x.BlueIdSub).HasMaxLength(255);
         b.HasIndex(x => x.Email).IsUnique().HasFilter(Sql.NotDeleted);
+        b.HasIndex(x => x.BlueIdSub).IsUnique().HasFilter("blue_id_sub IS NOT NULL AND deleted_at IS NULL");
     }
 
     public void Configure(EntityTypeBuilder<SharedMailboxMember> b)
@@ -728,7 +730,9 @@ internal sealed class RoomConfig : IEntityTypeConfiguration<BlueMail.Domain.Cale
         b.Property(x => x.Name).HasMaxLength(200);
         b.Property(x => x.Email).HasMaxLength(320);
         b.Property(x => x.Location).HasMaxLength(300);
+        b.Property(x => x.BlueIdSub).HasMaxLength(255);
         b.HasIndex(x => new { x.TenantId, x.Email }).IsUnique().HasFilter("deleted_at IS NULL");
+        b.HasIndex(x => x.BlueIdSub).IsUnique().HasFilter("blue_id_sub IS NOT NULL AND deleted_at IS NULL");
     }
 }
 

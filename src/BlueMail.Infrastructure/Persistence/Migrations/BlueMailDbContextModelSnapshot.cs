@@ -494,6 +494,11 @@ namespace BlueMail.Infrastructure.Persistence.Migrations
                         .HasColumnName("id")
                         .HasDefaultValueSql("gen_random_uuid()");
 
+                    b.Property<string>("BlueIdSub")
+                        .HasMaxLength(255)
+                        .HasColumnType("character varying(255)")
+                        .HasColumnName("blue_id_sub");
+
                     b.Property<int?>("Capacity")
                         .HasColumnType("integer")
                         .HasColumnName("capacity");
@@ -549,6 +554,11 @@ namespace BlueMail.Infrastructure.Persistence.Migrations
 
                     b.HasKey("Id")
                         .HasName("pk_rooms");
+
+                    b.HasIndex("BlueIdSub")
+                        .IsUnique()
+                        .HasDatabaseName("ix_rooms_blue_id_sub")
+                        .HasFilter("blue_id_sub IS NOT NULL AND deleted_at IS NULL");
 
                     b.HasIndex("TenantId", "Email")
                         .IsUnique()
@@ -1748,6 +1758,11 @@ namespace BlueMail.Infrastructure.Persistence.Migrations
                         .HasColumnName("id")
                         .HasDefaultValueSql("gen_random_uuid()");
 
+                    b.Property<string>("BlueIdSub")
+                        .HasMaxLength(255)
+                        .HasColumnType("character varying(255)")
+                        .HasColumnName("blue_id_sub");
+
                     b.Property<DateTimeOffset>("CreatedAt")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("timestamp with time zone")
@@ -1790,6 +1805,11 @@ namespace BlueMail.Infrastructure.Persistence.Migrations
 
                     b.HasKey("Id")
                         .HasName("pk_shared_mailboxes");
+
+                    b.HasIndex("BlueIdSub")
+                        .IsUnique()
+                        .HasDatabaseName("ix_shared_mailboxes_blue_id_sub")
+                        .HasFilter("blue_id_sub IS NOT NULL AND deleted_at IS NULL");
 
                     b.HasIndex("Email")
                         .IsUnique()

@@ -116,4 +116,48 @@ public sealed class BlueIdDirectorySyncTests(StackFixture stack)
         var act = () => SyncAsync(Guid.NewGuid().ToString());
         (await act.Should().ThrowAsync<HttpRequestException>()).Which.Message.Should().Contain("unauthorized_client");
     }
+
+    [Fact]
+    public async Task Shared_mailboxes_and_rooms_come_from_blueid_resource_accounts()
+    {
+        var tid = Guid.NewGuid().ToString();
+        var domain = $"r{Guid.NewGuid():N}"[..12] + ".bid.test";
+        stack.BlueId.ServeTenant(tid, "Công ty Tài Nguyên", domain);
+        var tenantId = BlueIdKeys.Of(tid);
+        await SyncAsync(tid); // the tenant exists
+
+        // A room BlueMail had before the move, not yet linked to BlueID (contract 13 step 2 links it by address).
+        var oldRoom = Guid.NewGuid();
+        await Db(async db =>
+        {
+            db.Rooms.Add(new BlueMail.Domain.Calendar.Room { Id = oldRoom, TenantId = tenantId, Name = "Phòng cũ", Email = $"phong-a@{domain}", Capacity = 6 });
+            return await db.SaveChangesAsync();
+        });
+
+        var shared = new FakeBlueId.DirectoryUser(Guid.NewGuid().ToString(), tid, $"hotro@{domain}", "Hỗ trợ khách hàng", [], AccountType: "RESOURCE",
+            Resource: new FakeBlueId.DirectoryResource("SHARED_MAILBOX"));
+        var room = new FakeBlueId.DirectoryUser(Guid.NewGuid().ToString(), tid, $"phong-a@{domain}", "Phòng A", [], AccountType: "RESOURCE",
+            Resource: new FakeBlueId.DirectoryResource("ROOM", 12, "Tầng 5"));
+        stack.BlueId.PutUser(shared);
+        stack.BlueId.PutUser(room);
+        await SyncAsync(tid);
+
+        var box = await Db(db => db.SharedMailboxes.IgnoreQueryFilters().SingleAsync(x => x.BlueIdSub == shared.Sub));
+        box.Should().Match<SharedMailbox>(b => b.TenantId == tenantId && b.Email == $"hotro@{domain}" && b.Name == "Hỗ trợ khách hàng");
+        (await Db(db => db.Mailboxes.IgnoreQueryFilters().CountAsync(m => m.OwnerId == box.Id && m.LockedAt == null))).Should().Be(1);
+        var linked = await Db(db => db.Rooms.IgnoreQueryFilters().SingleAsync(x => x.Id == oldRoom));
+        linked.Should().Match<BlueMail.Domain.Calendar.Room>(r => r.BlueIdSub == room.Sub && r.Name == "Phòng A" && r.Capacity == 12 && r.Location == "Tầng 5" && !r.Disabled,
+            "the room BlueMail had is the one BlueID now owns: bookings stay");
+        (await Db(db => db.Users.IgnoreQueryFilters().AnyAsync(u => u.Id == BlueIdKeys.Of(shared.Sub)))).Should().BeFalse("a resource account is not a person");
+
+        // Disabled at BlueID: the mailbox is locked, the room out of use; enabled again: open again.
+        stack.BlueId.PutUser(shared with { Status = "DISABLED" });
+        stack.BlueId.PutUser(room with { Status = "DISABLED" });
+        await SyncAsync(tid);
+        (await Db(db => db.Mailboxes.IgnoreQueryFilters().CountAsync(m => m.OwnerId == box.Id && m.LockedAt != null))).Should().Be(1);
+        (await Db(db => db.Rooms.IgnoreQueryFilters().Where(x => x.Id == oldRoom).Select(x => x.Disabled).SingleAsync())).Should().BeTrue();
+        stack.BlueId.PutUser(shared);
+        await SyncAsync(tid);
+        (await Db(db => db.Mailboxes.IgnoreQueryFilters().CountAsync(m => m.OwnerId == box.Id && m.LockedAt == null))).Should().Be(1);
+    }
 }

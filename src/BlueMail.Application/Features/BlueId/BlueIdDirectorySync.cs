@@ -42,7 +42,7 @@ public sealed class BlueIdDirectorySync(BlueMailDbContext db, BlueIdDirectoryMir
             {
                 results.Add(await SyncTenantAsync(tid, name, ct));
             }
-            catch (Exception e) when (e is HttpRequestException or JsonException or InvalidOperationException && !ct.IsCancellationRequested)
+            catch (Exception e) when (e is not OperationCanceledException || !ct.IsCancellationRequested)
             {
                 log.LogWarning(e, "Directory sync of BlueID tenant {Tid} failed; the next run retries", tid);
                 await RecordErrorAsync(tid, e.Message, ct);
@@ -62,7 +62,7 @@ public sealed class BlueIdDirectorySync(BlueMailDbContext db, BlueIdDirectoryMir
         {
             using var page = await GetAsync(token, "/internal/v1/tenants?top=200" + (cursor is null ? "" : "&cursor=" + Uri.EscapeDataString(cursor)), ct);
             var data = Data(page.RootElement);
-            foreach (var t in data.GetProperty("items").EnumerateArray())
+            foreach (var t in Items(data))
             {
                 list.Add((t.GetProperty("id").GetString()!, Str(t, "name") ?? ""));
             }
@@ -77,8 +77,7 @@ public sealed class BlueIdDirectorySync(BlueMailDbContext db, BlueIdDirectoryMir
     public async Task<DirectorySyncResult> SyncTenantAsync(string tid, string? name, CancellationToken ct)
     {
         var tenantId = await mirror.EnsureTenantAsync(tid, name, ct);
-        var token = await TenantTokenAsync(tid, ct);
-        await SyncDomainsAsync(tenantId, token, ct);
+        await SyncDomainsAsync(tenantId, await TenantTokenAsync(tid, ct), ct);
 
         var state = await db.BlueIdSyncStates.IgnoreQueryFilters().FirstOrDefaultAsync(s => s.TenantId == tenantId, ct);
         if (state is null)
@@ -94,7 +93,17 @@ public sealed class BlueIdDirectorySync(BlueMailDbContext db, BlueIdDirectoryMir
             JsonDocument page;
             try
             {
-                page = await GetAsync(token, path, ct);
+                // A large tenant takes longer than one token lives: a fresh one per page (cached until near expiry), and once more
+                // after a 401 (BlueID ends a token early when the tenant's subscription changes, contract 3.4).
+                try
+                {
+                    page = await GetAsync(await TenantTokenAsync(tid, ct), path, ct);
+                }
+                catch (HttpRequestException e) when (e.StatusCode == HttpStatusCode.Unauthorized)
+                {
+                    cache.Remove(("bid-dir-token", tid));
+                    page = await GetAsync(await TenantTokenAsync(tid, ct), path, ct);
+                }
             }
             catch (HttpRequestException e) when (e.StatusCode == HttpStatusCode.Gone && state.UsersDeltaToken is not null)
             {
@@ -109,7 +118,7 @@ public sealed class BlueIdDirectorySync(BlueMailDbContext db, BlueIdDirectoryMir
             using (page)
             {
                 var data = Data(page.RootElement);
-                foreach (var item in data.GetProperty("items").EnumerateArray())
+                foreach (var item in Items(data))
                 {
                     switch (await ApplyAsync(tid, tenantId, item, ct))
                     {
@@ -157,12 +166,8 @@ public sealed class BlueIdDirectorySync(BlueMailDbContext db, BlueIdDirectoryMir
                 await sessions.InvalidateUserAsync(userId);
             }
 
+            await mirror.DisableResourceAsync(sub, ct); // a shared mailbox or room that went at BlueID
             return Applied.Removed;
-        }
-
-        if (Str(u, "accountType") is "RESOURCE")
-        {
-            return Applied.Skipped; // shared mailboxes and rooms: docs/13 B6 (contract 13, resource accounts)
         }
 
         var email = Str(u, "mail") ?? Str(u, "userPrincipalName");
@@ -171,12 +176,25 @@ public sealed class BlueIdDirectorySync(BlueMailDbContext db, BlueIdDirectoryMir
             return Applied.Skipped;
         }
 
+        var enabled = Str(u, "status") is null or "ACTIVE" && (!u.TryGetProperty("accountEnabled", out var on) || on.ValueKind != JsonValueKind.False);
+        if (Str(u, "accountType") is "RESOURCE")
+        {
+            // Shared mailboxes and rooms (contract 1.19 sections 8.6, 13).
+            var hasResource = u.TryGetProperty("resource", out var r) && r.ValueKind == JsonValueKind.Object;
+            var kind = hasResource ? Str(r, "kind") : null;
+            int? capacity = hasResource && r.TryGetProperty("capacity", out var c) && c.ValueKind == JsonValueKind.Number && c.TryGetInt32(out var n) ? n : null;
+            var location = hasResource ? Str(r, "location") : null;
+            return kind is not null && await mirror.EnsureResourceAsync(tid, sub, kind, email, Str(u, "displayName") ?? email, capacity, location, enabled, ct)
+                ? Applied.Person
+                : Applied.Skipped;
+        }
+
         var licensed = u.TryGetProperty("licenses", out var lic) && lic.ValueKind == JsonValueKind.Array
             && lic.EnumerateArray().Any(l => l.ValueKind == JsonValueKind.String && BlueIdDirectoryMirror.MailLicenses.Contains(l.GetString()));
         await mirror.EnsureUserAsync(new BlueIdPerson(sub, tid, email, Str(u, "displayName") ?? email, Str(u, "locale"), Str(u, "timeZone"), licensed), ct);
 
         var user = await db.Users.IgnoreQueryFilters().FirstAsync(x => x.Id == userId, ct);
-        var active = Str(u, "status") is null or "ACTIVE" && (!u.TryGetProperty("accountEnabled", out var en) || en.ValueKind != JsonValueKind.False);
+        var active = enabled;
         var revoke = false;
         if (active && user.Status != UserStatus.Active)
         {
@@ -239,7 +257,7 @@ public sealed class BlueIdDirectorySync(BlueMailDbContext db, BlueIdDirectoryMir
     {
         using var doc = await GetAsync(token, "/directory/v1/domains", ct);
         var data = Data(doc.RootElement);
-        var verified = data.GetProperty("items").EnumerateArray().Where(d => d.TryGetProperty("verified", out var v) && v.ValueKind != JsonValueKind.False)
+        var verified = Items(data).Where(d => !d.TryGetProperty("verified", out var v) || v.ValueKind != JsonValueKind.False)
             .Select(d => Str(d, "name")!.ToLowerInvariant()).ToHashSet(StringComparer.Ordinal);
         foreach (var name in verified)
         {
@@ -330,9 +348,15 @@ public sealed class BlueIdDirectorySync(BlueMailDbContext db, BlueIdDirectoryMir
             .ExecuteUpdateAsync(u => u.SetProperty(s => s.LastError, Trim(error)), ct);
     }
 
+    /// <summary>The rows of a list answer: <c>data</c> itself when it is an array, otherwise its <c>items</c> (contract 8.2).</summary>
+    private static IEnumerable<JsonElement> Items(JsonElement data) =>
+        data.ValueKind == JsonValueKind.Array ? data.EnumerateArray()
+        : data.ValueKind == JsonValueKind.Object && data.TryGetProperty("items", out var items) && items.ValueKind == JsonValueKind.Array ? items.EnumerateArray()
+        : throw new JsonException("Unexpected BlueID list answer: " + Trim(data.GetRawText()));
+
     /// <summary>BlueID's own APIs answer { success, data } (contract 8.1); discovery and lists may be bare.</summary>
     private static JsonElement Data(JsonElement root) =>
-        root.ValueKind == JsonValueKind.Object && root.TryGetProperty("data", out var d) && d.ValueKind == JsonValueKind.Object ? d : root;
+        root.ValueKind == JsonValueKind.Object && root.TryGetProperty("data", out var d) && d.ValueKind is JsonValueKind.Object or JsonValueKind.Array ? d : root;
 
     private static string? Str(JsonElement e, string name) =>
         e.ValueKind == JsonValueKind.Object && e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String && v.GetString() is { Length: > 0 } s ? s : null;
