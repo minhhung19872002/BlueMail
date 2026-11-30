@@ -51,7 +51,8 @@ public sealed class SubmissionHandler(IServiceProvider services, MailLoginServic
         {
             RecipientStatus.Ok or RecipientStatus.NotOurDomain => null,
             RecipientStatus.OverQuota => new SmtpReply(452, "4.2.2", "Mailbox full"),
-            RecipientStatus.TenantSuspended => new SmtpReply(550, "5.2.1", "Mailbox disabled"),
+            RecipientStatus.TenantSuspended or RecipientStatus.MailboxDisabled => new SmtpReply(550, "5.2.1", "Mailbox disabled"),
+            RecipientStatus.NotYetProvisioned => new SmtpReply(450, "4.2.1", "Mailbox not ready, try again later"),
             _ => new SmtpReply(550, "5.1.1", "No such user here"),
         };
     }

@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Net;
 using BlueMail.MailStore;
 using BlueMail.Application;
+using BlueMail.Application.Features.BlueId;
 using BlueMail.Dns;
 using BlueMail.Infrastructure;
 using BlueMail.Infrastructure.Configuration;
@@ -22,6 +23,11 @@ builder.AddBlueMailLogging(settings, "mx");
 builder.Services.AddBlueMailInfrastructure(settings);
 builder.Services.AddBlueMailMailStore(); // not ApplicationCore: provisioning needs ASP.NET Identity (BUG-002)
 builder.Services.AddBlueMailSendingCore(); // Bayes store, greylisting
+var blueId = BlueIdSettings.Load(builder.Configuration);
+if (blueId.Enabled)
+{
+    builder.Services.AddBlueMailBlueId(blueId); // recipients BlueMail's copy does not know are looked up at BlueID (docs/13 3.5)
+}
 builder.Services.AddScoped<BlueMail.Application.Features.Antispam.DnsblChecker>();
 builder.Services.AddScoped<MxSpamFilter>();
 builder.Services.AddSingleton(new MxOptions

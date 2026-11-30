@@ -42,6 +42,7 @@ public sealed class FakeBlueId : IAsyncDisposable
         _app.MapGet("/connect/authorize", Authorize);
         _app.MapPost("/connect/token", TokenAsync);
         _app.MapPost("/internal/v1/app-passwords/verify", VerifyAppPasswordAsync);
+        _app.MapGet("/internal/v1/users/by-address", ByAddress);
         _app.MapGet("/.well-known/jwks.json", () =>
         {
             var jwk = JsonWebKeyConverter.ConvertFromRSASecurityKey(new RsaSecurityKey(_key.ExportParameters(false)) { KeyId = KeyId });
@@ -317,6 +318,31 @@ public sealed class FakeBlueId : IAsyncDisposable
         return hit is null
             ? Envelope(new { valid = false, reason = "invalid" })
             : Envelope(new { valid = true, sub = hit.Who.Sub, tid = hit.Who.Tid, appPasswordId = hit.Id });
+    }
+
+    // ---------- addresses (contract 10, /internal/v1/users/by-address) ----------
+
+    private readonly ConcurrentDictionary<string, (Person Who, string Status, bool Alias)> _addresses = new(StringComparer.OrdinalIgnoreCase);
+
+    public int AddressLookups => _addressLookups;
+
+    private int _addressLookups;
+
+    /// <summary>BlueID knows this address: the person's primary one, or an alias of it.</summary>
+    public void AddAddress(string address, Person who, string status = "active") =>
+        _addresses[address] = (who, status, !address.Equals(who.Email, StringComparison.OrdinalIgnoreCase));
+
+    private IResult ByAddress(HttpRequest r)
+    {
+        if (!r.Headers.Authorization.ToString().StartsWith("Bearer ", StringComparison.Ordinal))
+        {
+            return Results.Json(new { code = "unauthenticated" }, statusCode: 401);
+        }
+
+        Interlocked.Increment(ref _addressLookups);
+        return _addresses.TryGetValue(r.Query["address"].ToString(), out var a)
+            ? Envelope(new { sub = a.Who.Sub, tid = a.Who.Tid, status = a.Status, primary = a.Who.Email, isAlias = a.Alias })
+            : Results.Json(new { success = false, data = (object?)null, message = "", errors = new[] { new { code = "address_not_found", field = (string?)null } } }, statusCode: 404);
     }
 
     public async ValueTask DisposeAsync()

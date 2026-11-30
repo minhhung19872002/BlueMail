@@ -7,7 +7,19 @@ using Microsoft.EntityFrameworkCore;
 
 namespace BlueMail.MailStore;
 
-public enum RecipientStatus { Ok, NotOurDomain, Unknown, TenantSuspended, OverQuota }
+public enum RecipientStatus { Ok, NotOurDomain, Unknown, TenantSuspended, OverQuota, MailboxDisabled, NotYetProvisioned }
+
+/// <summary>An address in the shared directory (BlueID <c>by-address</c>, contract 10): a person (Sub) or a group with mail (GroupId).</summary>
+public sealed record DirectoryAddress(string? Sub, string? GroupId, string Tid, string? Status, string Primary, bool IsAlias);
+
+/// <summary>Who owns an address when BlueMail's copy of the directory does not know it (docs/13 3.5). Null: nobody.</summary>
+public interface IAddressDirectory
+{
+    Task<DirectoryAddress?> FindAsync(string address, CancellationToken ct);
+
+    /// <summary>The tenant key BlueMail uses for a directory tenant id (docs/00 D38).</summary>
+    Guid TenantKey(string tid);
+}
 
 /// <summary>Where mail for one RCPT TO goes: one or more mailboxes of one tenant.</summary>
 /// <remarks>For a group: <see cref="GroupId"/> (posting rules) and the external members' addresses (sent on through the queue).</remarks>
@@ -20,7 +32,7 @@ public sealed record ResolvedRecipient(RecipientStatus Status, Guid TenantId, st
 /// bounced later. Sub-addresses ("lan+news@") deliver to the base address. Lookups run before the tenant is known,
 /// so each query binds the tenant of the domain explicitly.
 /// </summary>
-public sealed class RecipientResolver(BlueMailDbContext db)
+public sealed class RecipientResolver(BlueMailDbContext db, IAddressDirectory? directory = null)
 {
     public const int MaxGroupExpansionDepth = 3;
 
@@ -74,6 +86,11 @@ public sealed class RecipientResolver(BlueMailDbContext db)
             }
         }
 
+        if (directory is not null && await FromDirectoryAsync(domain.TenantId, email.Value, declaredSize, ct) is { } known)
+        {
+            return known;
+        }
+
         return new ResolvedRecipient(RecipientStatus.Unknown, domain.TenantId, email.Value, []);
     }
 
@@ -88,6 +105,11 @@ public sealed class RecipientResolver(BlueMailDbContext db)
         if (userId is { } uid)
         {
             var mailbox = await MailboxOfAsync(tenant, uid, ct);
+            if (mailbox is null && await LockedAsync(tenant, uid, ct))
+            {
+                return new ResolvedRecipient(RecipientStatus.MailboxDisabled, tenant, email, [], "user"); // mail licence taken away (docs/13 3.4)
+            }
+
             return mailbox is null ? null : new ResolvedRecipient(RecipientStatus.Ok, tenant, email, [mailbox.Value], "user");
         }
 
@@ -119,9 +141,49 @@ public sealed class RecipientResolver(BlueMailDbContext db)
         return null;
     }
 
+    /// <summary>A usable mailbox of the owner: not deleted, not locked (docs/13 3.4: a locked mailbox receives nothing).</summary>
     private Task<Guid?> MailboxOfAsync(Guid tenant, Guid owner, CancellationToken ct) =>
         db.Mailboxes.IgnoreQueryFilters().AsNoTracking()
-            .Where(m => m.TenantId == tenant && m.OwnerId == owner && m.DeletedAt == null).Select(m => (Guid?)m.Id).FirstOrDefaultAsync(ct);
+            .Where(m => m.TenantId == tenant && m.OwnerId == owner && m.DeletedAt == null && m.LockedAt == null).Select(m => (Guid?)m.Id).FirstOrDefaultAsync(ct);
+
+    private Task<bool> LockedAsync(Guid tenant, Guid owner, CancellationToken ct) =>
+        db.Mailboxes.IgnoreQueryFilters().AsNoTracking().AnyAsync(m => m.TenantId == tenant && m.OwnerId == owner && m.DeletedAt == null && m.LockedAt != null, ct);
+
+    /// <summary>
+    /// The address is not in the copy: BlueID may know it (an alias added there, or a person who has not used BlueMail yet).
+    /// An alias goes to its primary address; a person without a mailbox here gets a temporary failure, so the sender retries
+    /// until the mailbox exists (first sign-in or licence event); a disabled person is refused.
+    /// </summary>
+    private async Task<ResolvedRecipient?> FromDirectoryAsync(Guid tenant, string email, long declaredSize, CancellationToken ct)
+    {
+        DirectoryAddress? found;
+        try
+        {
+            found = await directory!.FindAsync(email, ct);
+        }
+        catch (HttpRequestException)
+        {
+            // BlueID cannot answer now: a temporary failure, never "no such user" for someone who may exist.
+            return new ResolvedRecipient(RecipientStatus.NotYetProvisioned, tenant, email, []);
+        }
+
+        if (found is null || directory.TenantKey(found.Tid) != tenant)
+        {
+            return null;
+        }
+
+        if (found.Status is { } st && !st.Equals("active", StringComparison.OrdinalIgnoreCase))
+        {
+            return new ResolvedRecipient(RecipientStatus.MailboxDisabled, tenant, email, []);
+        }
+
+        if (!found.Primary.Equals(email, StringComparison.OrdinalIgnoreCase) && await ResolveExactAsync(tenant, found.Primary.ToLowerInvariant(), 0, ct) is { } primary)
+        {
+            return await WithQuotaAsync(primary with { Address = email }, declaredSize, ct);
+        }
+
+        return found.Sub is null ? null : new ResolvedRecipient(RecipientStatus.NotYetProvisioned, tenant, email, []);
+    }
 
     /// <summary>Quota (PROMPT 2.5): usage recomputed from message sizes, compared with the owner's quota.</summary>
     private async Task<ResolvedRecipient> WithQuotaAsync(ResolvedRecipient r, long declaredSize, CancellationToken ct)

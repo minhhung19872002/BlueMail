@@ -163,6 +163,8 @@ public sealed class MxHandler(
             RecipientStatus.Unknown => new SmtpReply(550, "5.1.1", "No such user here"),
             RecipientStatus.TenantSuspended => r.Kind == "temporary" ? new SmtpReply(450, "4.2.1", "Mailbox temporarily disabled") : new SmtpReply(550, "5.2.1", "Mailbox disabled"),
             RecipientStatus.OverQuota => new SmtpReply(452, "4.2.2", "Mailbox full"),
+            RecipientStatus.MailboxDisabled => new SmtpReply(550, "5.2.1", "Mailbox disabled"),
+            RecipientStatus.NotYetProvisioned => new SmtpReply(450, "4.2.1", "Mailbox not ready, try again later"),
             _ => SmtpReply.TemporaryFailure,
         };
         if (reply is null && r.Status == RecipientStatus.Ok)

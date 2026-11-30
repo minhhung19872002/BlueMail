@@ -172,7 +172,7 @@ public sealed class OutgoingDispatcher(IServiceScopeFactory scopes, BmSettings s
                     var (status, text) = r.Status switch
                     {
                         RecipientStatus.OverQuota => ("5.2.2", "552 5.2.2 Mailbox full"),
-                        RecipientStatus.TenantSuspended => ("5.2.1", "550 5.2.1 Mailbox disabled"),
+                        RecipientStatus.TenantSuspended or RecipientStatus.MailboxDisabled => ("5.2.1", "550 5.2.1 Mailbox disabled"),
                         _ => ("5.1.1", "550 5.1.1 No such user here"),
                     };
                     failed.Add(new DsnRecipient(rcpt, DsnAction.Failed, status, settings.MailHostname, text, DateTimeOffset.UtcNow));
