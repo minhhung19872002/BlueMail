@@ -2309,5 +2309,12 @@
     "secondsUnit": "s",
     "onLeave": "When the selection changes",
     "never": "Don't mark as read automatically"
+  },
+  "textSize": {
+    "title": "Text size (message list and reading pane)",
+    "small": "Small",
+    "medium": "Medium",
+    "large": "Large",
+    "xlarge": "Extra large"
   }
 }

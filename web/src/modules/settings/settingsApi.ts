@@ -15,6 +15,8 @@ export type Category = "PRIMARY" | "PROMOTIONS" | "SOCIAL" | "UPDATES" | "FORUMS
 export interface MailSettings {
   pageSize: 25 | 50 | 100;
   density: "DEFAULT" | "COMFORTABLE" | "COMPACT";
+  /** Outlook "Text size" of the message list and reading pane. */
+  textSize: TextSize;
   readingPane: "NONE" | "RIGHT" | "BELOW";
   conversationView: boolean;
   /** Outlook "Message preview": text under the subject, attachment names in the list. */
@@ -133,6 +135,9 @@ export const settingsApi = {
   saveProfile: (p: Profile) => api.put<boolean>("/api/v1/me/profile", p),
 };
 
+export type TextSize = "SMALL" | "MEDIUM" | "LARGE" | "XLARGE";
+export const textSizes: TextSize[] = ["SMALL", "MEDIUM", "LARGE", "XLARGE"];
+
 /** Server settings, mirrored into the device store the layout already reads (theme, density, pane, undo). */
 export function useSettings(): MailSettings | undefined {
   const q = useQuery({ queryKey: settingsKey, queryFn: settingsApi.get, staleTime: 60_000 });
@@ -147,6 +152,8 @@ export function useSettings(): MailSettings | undefined {
     if (ui.density !== density) ui.setDensity(density);
     if (ui.readingPane !== pane) ui.setReadingPane(pane);
     if (ui.undoSeconds !== s.undoSendSeconds) ui.setUndoSeconds(s.undoSendSeconds);
+    // Outlook "Text size": styles.css scales the message list and the reading pane by this attribute.
+    document.documentElement.dataset.textSize = s.textSize.toLowerCase();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [q.data]);
   return q.data;

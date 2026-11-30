@@ -17,7 +17,7 @@ import { ForwardingPage } from "./ForwardingPage";
 import { SignaturesPage } from "./SignaturesPage";
 import { ImportExportSettings } from "./importExport";
 import { MailAppsSettings } from "./AppPasswords";
-import { hoverActionNames, settingsApi, useSaveSettings, useSettings, type Category, type HoverAction, type MailSettings, type Profile } from "./settingsApi";
+import { hoverActionNames, settingsApi, useSaveSettings, useSettings, textSizes, type Category, type HoverAction, type MailSettings, type Profile, type TextSize } from "./settingsApi";
 
 /** Settings in tabs, as Gmail (PROMPT 6.11). */
 export function SettingsPage() {
@@ -258,6 +258,11 @@ function Appearance() {
       <Form.Item label={t("density.title")}>
         <Radio.Group aria-label={t("density.title")} value={s.density} onChange={(e) => save({ density: e.target.value as MailSettings["density"] })}>
           {(["DEFAULT", "COMFORTABLE", "COMPACT"] as const).map((v) => <Radio key={v} value={v}>{t(`density.${v.toLowerCase()}`)}</Radio>)}
+        </Radio.Group>
+      </Form.Item>
+      <Form.Item label={t("textSize.title")}>
+        <Radio.Group aria-label={t("textSize.title")} value={s.textSize} onChange={(e) => save({ textSize: e.target.value as TextSize })}>
+          {textSizes.map((v) => <Radio key={v} value={v}>{t(`textSize.${v.toLowerCase()}`)}</Radio>)}
         </Radio.Group>
       </Form.Item>
       <Form.Item label={t("pane.title")}>

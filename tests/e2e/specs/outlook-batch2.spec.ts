@@ -215,3 +215,24 @@ test("calendar: conditional formatting colours matching events", async ({ page }
   }
 });
 
+test("text size of the message list and reading pane", async ({ page }) => {
+  const putSettings = () => page.waitForResponse((r) => r.url().endsWith("/api/v1/me/settings") && r.request().method() === "PUT");
+  await signIn(page, "hoa@bluemail.test", "/settings?tab=appearance");
+  let saved = putSettings();
+  await page.getByRole("radio", { name: "Lớn", exact: true }).click();
+  expect((await saved).ok()).toBeTruthy();
+  try {
+    await page.goto("/mail/inbox");
+    const list = page.locator(".bm-conv-list").first();
+    await expect(list).toBeVisible();
+    await expect.poll(() => list.evaluate((el) => getComputedStyle(el).zoom)).toBe("1.15");
+    await expectNoHorizontalScroll(page);
+    await page.screenshot({ path: `out/text-size-large-${page.viewportSize()?.width}.png` });
+  } finally {
+    await page.goto("/settings?tab=appearance");
+    saved = putSettings();
+    await page.getByRole("radio", { name: "Vừa", exact: true }).click();
+    await saved;
+  }
+});
+

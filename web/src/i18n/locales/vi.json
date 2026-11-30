@@ -2309,5 +2309,12 @@
     "secondsUnit": "giây",
     "onLeave": "Khi chuyển sang thư khác",
     "never": "Không tự động đánh dấu đã đọc"
+  },
+  "textSize": {
+    "title": "Cỡ chữ (danh sách thư và ngăn đọc)",
+    "small": "Nhỏ",
+    "medium": "Vừa",
+    "large": "Lớn",
+    "xlarge": "Rất lớn"
   }
 }

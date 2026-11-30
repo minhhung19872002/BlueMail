@@ -17,6 +17,9 @@ public sealed record MailSettings
 {
     public int PageSize { get; init; } = 50;
     public string Density { get; init; } = "DEFAULT";
+
+    /// <summary>Outlook "Text size" of the message list and reading pane: SMALL, MEDIUM, LARGE or XLARGE.</summary>
+    public string TextSize { get; init; } = "MEDIUM";
     public string ReadingPane { get; init; } = "RIGHT"; // as Outlook: list and message side by side
     public bool ConversationView { get; init; } = true;
 
@@ -199,6 +202,7 @@ public sealed record MailSettings
         {
             PageSize = s.PageSize is 25 or 50 or 100 ? s.PageSize : d.PageSize,
             Density = s.Density is "DEFAULT" or "COMFORTABLE" or "COMPACT" ? s.Density : d.Density,
+            TextSize = s.TextSize is "SMALL" or "MEDIUM" or "LARGE" or "XLARGE" ? s.TextSize : d.TextSize,
             ReadingPane = s.ReadingPane is "NONE" or "RIGHT" or "BELOW" ? s.ReadingPane : d.ReadingPane,
             UndoSendSeconds = s.UndoSendSeconds is 5 or 10 or 20 or 30 ? s.UndoSendSeconds : d.UndoSendSeconds,
             DefaultReply = s.DefaultReply is "REPLY" or "REPLY_ALL" ? s.DefaultReply : d.DefaultReply,

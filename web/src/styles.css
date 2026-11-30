@@ -499,3 +499,7 @@ kbd { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; bor
 .bm-cal-cell .bm-cal-lunar { position: absolute; inset-block-start: 7px; inset-inline-end: 8px; margin: 0; }
 .bm-cal-format { display: flex; flex-direction: column; gap: 6px; margin-block-start: 8px; }
 .bm-cal-format-help { margin: 0 !important; }
+/* Outlook "Text size": the message list and the reading pane (text and spacing together, like Outlook). */
+[data-text-size="small"] :is(.bm-conv-list, .bm-thread) { zoom: 0.9; }
+[data-text-size="large"] :is(.bm-conv-list, .bm-thread) { zoom: 1.15; }
+[data-text-size="xlarge"] :is(.bm-conv-list, .bm-thread) { zoom: 1.3; }

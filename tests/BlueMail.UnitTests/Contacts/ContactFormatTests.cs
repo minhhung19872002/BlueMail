@@ -133,6 +133,8 @@ public class UnsubscribeAndSettingsTests
         s.UndoSendSeconds.Should().Be(10);
         s.InboxCategories.Should().Equal("PRIMARY", "SOCIAL");
         s.Theme.Should().Be("SYSTEM");
+        MailSettings.Normalize(new MailSettings { TextSize = "HUGE" }).TextSize.Should().Be("MEDIUM");
+        MailSettings.Normalize(new MailSettings { TextSize = "XLARGE" }).TextSize.Should().Be("XLARGE");
         MailSettings.Parse("{not json").Should().BeEquivalentTo(new MailSettings());
     }
 

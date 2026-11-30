@@ -14,6 +14,7 @@ Ký hiệu: ✅ có · ⚠️ có một phần · ❌ chưa có · — không á
 | Reading Pane options: Mark as read (khi xem / sau N giây / khi chuyển thư / không tự động) | ✅ | Cài đặt → Giao diện → Đánh dấu đã đọc (theo tài khoản, mọi thiết bị) |
 | Conversation settings: Newest messages on top / bottom | ✅ | Cài đặt → Chung → Thứ tự thư trong hội thoại (mặc định cũ nhất trên cùng); thư cũ gấp lại vẫn là một nút |
 | Ngăn đọc bên phải / dưới / tắt | ✅ | Mặc định bên phải như Outlook trên web; mật độ hiển thị |
+| Text size (cỡ chữ danh sách thư và ngăn đọc) | ✅ | Cài đặt › Giao diện › "Cỡ chữ": Nhỏ / Vừa / Lớn / Rất lớn (0,9 / 1 / 1,15 / 1,3), phóng cả chữ và khoảng cách của danh sách thư và ngăn đọc như Outlook; lưu theo tài khoản, áp dụng trên mọi thiết bị |
 | Message preview (văn bản xem trước, tệp đính kèm trong danh sách) | ✅ | Hai tuỳ chọn trong Cài đặt; chip tệp "+N" như Outlook |
 | My Day (lịch hôm nay và việc cần làm cạnh thư) | ✅ | Nút ở thanh trên: ngăn bên phải có tab Lịch (chuyển ngày) và Việc cần làm (thêm, xong, quan trọng) |
 | Tệp đính kèm trên đầu thư, "2 attachments (140 KB)", Save all | ✅ | Tải tất cả dạng .zip |
