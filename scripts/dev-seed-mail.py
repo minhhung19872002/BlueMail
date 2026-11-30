@@ -1,8 +1,8 @@
 """Sample mailbox content for the dev stack (PROMPT 10): delivered through BlueMail.Mx over SMTP, never inserted.
 
-    docker exec bluemail-dev-tools-1 python /work/scripts/dev-seed-mail.py [recipient]
+    docker exec bluemail-dev-tools-1 python /work/scripts/dev-seed-mail.py [recipient]   (a BlueID sample person with a mail licence)
 
-Sends a multilingual set to the recipient (default lan@bluemail.test): a reply thread, an HTML newsletter with a
+Sends a multilingual set to the recipient (default admin@bluemail.test, BlueID docs/12 section 5): a reply thread, an HTML newsletter with a
 remote tracking pixel and an inline cid: image, attachments (PDF, text, PNG), a message from a look-alike domain,
 and messages in Vietnamese, Japanese, Chinese, Thai, Arabic and Russian. Each run adds new messages (unique ids).
 """
@@ -69,7 +69,7 @@ def msg(sender, to, subject, body, when, html=None, msgid=None, reply_to=None):
 
 
 def main():
-    to = sys.argv[1] if len(sys.argv) > 1 else "lan@bluemail.test"
+    to = sys.argv[1] if len(sys.argv) > 1 else "admin@bluemail.test"
     now = datetime.now(timezone.utc)
     tag = str(int(time.time()))[-5:]
     out = []
