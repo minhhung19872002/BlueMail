@@ -47,6 +47,7 @@ public sealed class FakeBlueId : IAsyncDisposable
         _app.MapGet("/internal/v1/tenants", ListTenants);
         _app.MapGet("/directory/v1/domains", Domains);
         _app.MapGet("/directory/v1/users/delta", UsersDelta);
+        _app.MapGet("/directory/v1/groups/delta", GroupsDelta);
         _app.MapGet("/.well-known/jwks.json", () =>
         {
             var jwk = JsonWebKeyConverter.ConvertFromRSASecurityKey(new RsaSecurityKey(_key.ExportParameters(false)) { KeyId = KeyId });
@@ -417,6 +418,42 @@ public sealed class FakeBlueId : IAsyncDisposable
     public void ServeTenant(string tid, string name, params string[] domains) => _tenants[tid] = (name, domains);
 
     public void PutUser(DirectoryUser u) => _users[(u.Tid, u.Sub)] = (Interlocked.Increment(ref _changeSeq), u, null);
+
+    /// <summary>A group as /directory/v1 shows it; <paramref name="Members"/> are people's subs.</summary>
+    public sealed record DirectoryGroup(string Id, string Tid, string DisplayName, string? Mail, string[] Members, string Type = "DISTRIBUTION", string? Description = null);
+
+    private readonly ConcurrentDictionary<(string Tid, string Id), (long Seq, DirectoryGroup? Group, string[] Before)> _groups = new();
+
+    public void PutGroup(DirectoryGroup g) =>
+        _groups.AddOrUpdate((g.Tid, g.Id), _ => (Interlocked.Increment(ref _changeSeq), g, []),
+            (_, old) => (Interlocked.Increment(ref _changeSeq), g, old.Group?.Members ?? []));
+
+    public void RemoveGroup(string tid, string id) => _groups[(tid, id)] = (Interlocked.Increment(ref _changeSeq), null, []);
+
+    /// <summary>Contract 8.5: the first round names every member in added; later rounds the net change since the token.</summary>
+    private IResult GroupsDelta(HttpRequest r)
+    {
+        if (TokenTid(r) is not { } tid || !_tenants.ContainsKey(tid))
+        {
+            return Results.Json(new { code = "forbidden" }, statusCode: 403);
+        }
+
+        var since = r.Query["deltaToken"].ToString() is { Length: > 0 } t ? long.Parse(t, System.Globalization.CultureInfo.InvariantCulture) : 0L;
+        var changes = _groups.Where(g => g.Key.Tid == tid && g.Value.Seq > since).OrderBy(g => g.Value.Seq).ToList();
+        var items = changes.Select(c => c.Value.Group is { } g
+            ? (object)new
+            {
+                id = g.Id, displayName = g.DisplayName, description = g.Description, mail = g.Mail, type = g.Type, membership = "ASSIGNED",
+                membersDelta = new
+                {
+                    added = (since == 0 ? g.Members : g.Members.Except(c.Value.Before)).Select(m => new { type = "user", id = m }),
+                    removed = (since == 0 ? [] : c.Value.Before.Except(g.Members)).Select(m => new { type = "user", id = m }),
+                },
+            }
+            : new Dictionary<string, object> { ["id"] = c.Key.Id, ["@removed"] = new { reason = "deleted" } }).ToList();
+        var max = changes.Count == 0 ? since : changes[^1].Value.Seq;
+        return Envelope(new { items, deltaToken = max.ToString(System.Globalization.CultureInfo.InvariantCulture) });
+    }
 
     public void RemoveUser(string tid, string sub, bool hard = false) =>
         _users[(tid, sub)] = (Interlocked.Increment(ref _changeSeq), null, hard ? "hardDeleted" : "deleted");

@@ -1415,6 +1415,11 @@ namespace BlueMail.Infrastructure.Persistence.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("tenant_id");
 
+                    b.Property<string>("GroupsDeltaToken")
+                        .HasMaxLength(4096)
+                        .HasColumnType("character varying(4096)")
+                        .HasColumnName("groups_delta_token");
+
                     b.Property<string>("LastError")
                         .HasMaxLength(500)
                         .HasColumnType("character varying(500)")
@@ -1452,6 +1457,11 @@ namespace BlueMail.Infrastructure.Persistence.Migrations
                     b.Property<bool>("AllowExternal")
                         .HasColumnType("boolean")
                         .HasColumnName("allow_external");
+
+                    b.Property<string>("BlueIdGroupId")
+                        .HasMaxLength(255)
+                        .HasColumnType("character varying(255)")
+                        .HasColumnName("blue_id_group_id");
 
                     b.Property<DateTimeOffset>("CreatedAt")
                         .ValueGeneratedOnAdd()
@@ -1515,6 +1525,11 @@ namespace BlueMail.Infrastructure.Persistence.Migrations
 
                     b.HasKey("Id")
                         .HasName("pk_groups");
+
+                    b.HasIndex("BlueIdGroupId")
+                        .IsUnique()
+                        .HasDatabaseName("ix_groups_blue_id_group_id")
+                        .HasFilter("blue_id_group_id IS NOT NULL AND deleted_at IS NULL");
 
                     b.HasIndex("Email")
                         .IsUnique()

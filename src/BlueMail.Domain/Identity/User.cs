@@ -84,6 +84,9 @@ public class Group : TenantEntity
     public GroupPostPermission WhoCanPost { get; set; } = GroupPostPermission.Domain;
     public bool AllowExternal { get; set; }
     public bool Moderated { get; set; }
+
+    /// <summary>The BlueID group with a mail address this group follows (docs/13 B6); its people members come from BlueID.</summary>
+    public string? BlueIdGroupId { get; set; }
 }
 
 public enum GroupMemberRole { Owner, Manager, Member }
@@ -127,6 +130,9 @@ public class BlueIdSyncState : ITenantOwned
 
     /// <summary>Opaque token of the last complete users delta round; null = start from the beginning.</summary>
     public string? UsersDeltaToken { get; set; }
+
+    /// <summary>Same for groups (contract 8.5: separate tokens per kind).</summary>
+    public string? GroupsDeltaToken { get; set; }
 
     public DateTimeOffset? LastSyncAt { get; set; }
     public string? LastError { get; set; }

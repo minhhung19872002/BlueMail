@@ -160,4 +160,55 @@ public sealed class BlueIdDirectorySyncTests(StackFixture stack)
         await SyncAsync(tid);
         (await Db(db => db.Mailboxes.IgnoreQueryFilters().CountAsync(m => m.OwnerId == box.Id && m.LockedAt == null))).Should().Be(1);
     }
+
+    [Fact]
+    public async Task Mail_groups_and_their_people_follow_blueid_while_posting_rules_stay_bluemail_s()
+    {
+        var tid = Guid.NewGuid().ToString();
+        var domain = $"g{Guid.NewGuid():N}"[..12] + ".bid.test";
+        stack.BlueId.ServeTenant(tid, "Công ty Nhóm", domain);
+        var an = Person(tid, "an", domain, ["mail.standard"]);
+        var binh = Person(tid, "binh", domain, ["mail.standard"]);
+        var chi = Person(tid, "chi", domain, ["mail.standard"]);
+        foreach (var p in new[] { an, binh, chi })
+        {
+            stack.BlueId.PutUser(p);
+        }
+
+        var sales = new FakeBlueId.DirectoryGroup(Guid.NewGuid().ToString(), tid, "Kinh doanh", $"kinhdoanh@{domain}", [an.Sub, binh.Sub]);
+        var security = new FakeBlueId.DirectoryGroup(Guid.NewGuid().ToString(), tid, "Chỉ để phân quyền", null, [an.Sub], "SECURITY");
+        stack.BlueId.PutGroup(sales);
+        stack.BlueId.PutGroup(security);
+        (await SyncAsync(tid)).Groups.Should().Be(1, "only groups with a mail address are mail groups");
+
+        var group = await Db(db => db.Groups.IgnoreQueryFilters().SingleAsync(g => g.BlueIdGroupId == sales.Id));
+        group.Should().Match<Group>(g => g.Email == $"kinhdoanh@{domain}" && g.Name == "Kinh doanh" && g.TenantId == BlueIdKeys.Of(tid));
+        Task<List<Guid>> People() => Db(db => db.GroupMembers.IgnoreQueryFilters().Where(m => m.GroupId == group.Id && m.UserId != null && m.DeletedAt == null)
+            .Select(m => m.UserId!.Value).ToListAsync());
+        (await People()).Should().BeEquivalentTo([BlueIdKeys.Of(an.Sub), BlueIdKeys.Of(binh.Sub)]);
+
+        // BlueMail's own settings of the group, and an outside member.
+        await Db(async db =>
+        {
+            var g = await db.Groups.IgnoreQueryFilters().SingleAsync(x => x.Id == group.Id);
+            g.WhoCanPost = GroupPostPermission.Members;
+            g.Moderated = true;
+            db.GroupMembers.Add(new GroupMember { TenantId = g.TenantId, GroupId = g.Id, ExternalEmail = "doitac@ngoai.test" });
+            return await db.SaveChangesAsync();
+        });
+
+        // Membership changes at BlueID; the name too.
+        stack.BlueId.PutGroup(sales with { DisplayName = "Kinh doanh miền Bắc", Members = [binh.Sub, chi.Sub] });
+        await SyncAsync(tid);
+        (await People()).Should().BeEquivalentTo([BlueIdKeys.Of(binh.Sub), BlueIdKeys.Of(chi.Sub)]);
+        var after = await Db(db => db.Groups.IgnoreQueryFilters().SingleAsync(g => g.Id == group.Id));
+        after.Should().Match<Group>(g => g.Name == "Kinh doanh miền Bắc" && g.WhoCanPost == GroupPostPermission.Members && g.Moderated, "posting rules are BlueMail's");
+        (await Db(db => db.GroupMembers.IgnoreQueryFilters().CountAsync(m => m.GroupId == group.Id && m.ExternalEmail == "doitac@ngoai.test" && m.DeletedAt == null)))
+            .Should().Be(1, "outside members are BlueMail's");
+
+        // Deleted at BlueID: the mail group goes.
+        stack.BlueId.RemoveGroup(tid, sales.Id);
+        await SyncAsync(tid);
+        (await Db(db => db.Groups.IgnoreQueryFilters().Where(g => g.Id == group.Id).Select(g => g.DeletedAt).SingleAsync())).Should().NotBeNull();
+    }
 }

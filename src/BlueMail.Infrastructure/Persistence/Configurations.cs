@@ -102,6 +102,7 @@ internal sealed class BlueIdSyncStateConfig : IEntityTypeConfiguration<BlueIdSyn
         b.HasKey(x => x.TenantId);
         b.Property(x => x.Tid).HasMaxLength(255);
         b.Property(x => x.UsersDeltaToken).HasMaxLength(4096);
+        b.Property(x => x.GroupsDeltaToken).HasMaxLength(4096);
         b.Property(x => x.LastError).HasMaxLength(500);
     }
 }
@@ -136,6 +137,8 @@ internal sealed class GroupConfig : IEntityTypeConfiguration<Group>, IEntityType
         b.Property(x => x.Email).HasMaxLength(320);
         b.Property(x => x.Name).HasMaxLength(200);
         b.HasIndex(x => x.Email).IsUnique().HasFilter(Sql.NotDeleted);
+        b.Property(x => x.BlueIdGroupId).HasMaxLength(255);
+        b.HasIndex(x => x.BlueIdGroupId).IsUnique().HasFilter("blue_id_group_id IS NOT NULL AND deleted_at IS NULL");
     }
 
     public void Configure(EntityTypeBuilder<GroupMember> b)

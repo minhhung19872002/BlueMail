@@ -15,7 +15,7 @@ using Microsoft.Extensions.Options;
 namespace BlueMail.Application.Features.BlueId;
 
 /// <summary>What one sync of a tenant did (logs and tests).</summary>
-public sealed record DirectorySyncResult(string Tid, int People, int Removed, int Skipped, bool FullResync);
+public sealed record DirectorySyncResult(string Tid, int People, int Removed, int Skipped, bool FullResync, int Groups = 0);
 
 /// <summary>
 /// BlueMail's copy of each tenant's directory, kept up to date from BlueID (docs/13 B1, contract 1.19 sections 3.4 and 8.5):
@@ -140,13 +140,167 @@ public sealed class BlueIdDirectorySync(BlueMailDbContext db, BlueIdDirectoryMir
         }
 
         state.Tid = tid;
+        await db.SaveChangesAsync(ct);
+        var groups = await SyncGroupsAsync(tid, tenantId, state, ct);
         state.LastSyncAt = DateTimeOffset.UtcNow;
         state.LastError = null;
         await db.SaveChangesAsync(ct);
-        log.LogInformation("Directory of BlueID tenant {Tid}: {People} people, {Removed} removed, {Skipped} skipped{Full}", tid, people, removed, skipped,
-            full ? " (full)" : "");
-        return new DirectorySyncResult(tid, people, removed, skipped, full);
+        log.LogInformation("Directory of BlueID tenant {Tid}: {People} people, {Removed} removed, {Skipped} skipped, {Groups} groups{Full}", tid, people, removed,
+            skipped, groups, full ? " (full)" : "");
+        return new DirectorySyncResult(tid, people, removed, skipped, full, groups);
     }
+
+    /// <summary>
+    /// BlueID groups with a mail address (contract 8.3 types DISTRIBUTION, MAIL_SECURITY) become BlueMail mail groups: name,
+    /// description, address and their people members follow BlueID (groups delta, <c>membersDelta</c>); who may post, moderation
+    /// and outside members stay BlueMail's. A BlueMail group of the same address without a link is linked. Nested groups are
+    /// not expanded here (BlueMail groups hold people and outside addresses).
+    /// </summary>
+    private async Task<int> SyncGroupsAsync(string tid, Guid tenantId, BlueIdSyncState state, CancellationToken ct)
+    {
+        var full = state.GroupsDeltaToken is null;
+        var seen = new Dictionary<Guid, HashSet<Guid>>(); // full round: the people each group has, to drop the others after
+        var count = 0;
+        var path = "/directory/v1/groups/delta" + (full ? "" : "?deltaToken=" + Uri.EscapeDataString(state.GroupsDeltaToken!));
+        while (true)
+        {
+            JsonDocument page;
+            try
+            {
+                page = await GetAsync(await TenantTokenAsync(tid, ct), path, ct);
+            }
+            catch (HttpRequestException e) when (e.StatusCode == HttpStatusCode.Gone && !full)
+            {
+                state.GroupsDeltaToken = null;
+                full = true;
+                path = "/directory/v1/groups/delta";
+                continue;
+            }
+            catch (HttpRequestException e) when (e.StatusCode == HttpStatusCode.Unauthorized)
+            {
+                cache.Remove(("bid-dir-token", tid));
+                continue;
+            }
+
+            using (page)
+            {
+                var data = Data(page.RootElement);
+                foreach (var g in Items(data))
+                {
+                    if (await ApplyGroupAsync(tenantId, g, full ? seen : null, ct))
+                    {
+                        count++;
+                    }
+                }
+
+                if (Str(data, "nextCursor") is { } next)
+                {
+                    path = "/directory/v1/groups/delta?cursor=" + Uri.EscapeDataString(next);
+                    continue;
+                }
+
+                state.GroupsDeltaToken = Str(data, "deltaToken") ?? state.GroupsDeltaToken;
+                break;
+            }
+        }
+
+        // After a full round, people who are no longer members of a group BlueID listed go (the first round names every member).
+        foreach (var (groupId, members) in seen)
+        {
+            var stale = await db.GroupMembers.IgnoreQueryFilters()
+                .Where(m => m.GroupId == groupId && m.UserId != null && m.DeletedAt == null && !members.Contains(m.UserId.Value)).ToListAsync(ct);
+            foreach (var m in stale)
+            {
+                m.DeletedAt = DateTimeOffset.UtcNow;
+            }
+        }
+
+        await db.SaveChangesAsync(ct);
+        return count;
+    }
+
+    private async Task<bool> ApplyGroupAsync(Guid tenantId, JsonElement g, Dictionary<Guid, HashSet<Guid>>? seen, CancellationToken ct)
+    {
+        var id = g.GetProperty("id").GetString()!;
+        var group = await db.Groups.IgnoreQueryFilters().FirstOrDefaultAsync(x => x.BlueIdGroupId == id && x.DeletedAt == null, ct);
+        var mail = Str(g, "mail")?.Trim().ToLowerInvariant();
+        if (g.TryGetProperty("@removed", out _) || (mail is null && Str(g, "displayName") is not null))
+        {
+            // Deleted at BlueID, or no longer a mail group: BlueMail's group goes too.
+            if (group is not null)
+            {
+                group.DeletedAt = DateTimeOffset.UtcNow;
+                await db.SaveChangesAsync(ct);
+            }
+
+            return false;
+        }
+
+        if (mail is not null)
+        {
+            group ??= await db.Groups.IgnoreQueryFilters().FirstOrDefaultAsync(x => x.TenantId == tenantId && x.Email == mail && x.BlueIdGroupId == null && x.DeletedAt == null, ct);
+            if (group is null)
+            {
+                group = new Group { Id = BlueIdKeys.Of(id), TenantId = tenantId, WhoCanPost = GroupPostPermission.Domain };
+                db.Groups.Add(group);
+            }
+
+            group.BlueIdGroupId = id;
+            group.Email = mail;
+            group.Name = Str(g, "displayName") ?? mail;
+            group.Description = Str(g, "description");
+            group.Type = Str(g, "type") == "MAIL_SECURITY" ? GroupType.Security : GroupType.Distribution;
+            await db.SaveChangesAsync(ct);
+        }
+
+        if (group is null)
+        {
+            return false; // only a member change of a group BlueMail does not keep
+        }
+
+        if (g.TryGetProperty("membersDelta", out var delta) && delta.ValueKind == JsonValueKind.Object)
+        {
+            var members = await db.GroupMembers.IgnoreQueryFilters().Where(m => m.GroupId == group.Id && m.UserId != null && m.DeletedAt == null).ToListAsync(ct);
+            foreach (var who in Members(delta, "added"))
+            {
+                if (members.All(m => m.UserId != who))
+                {
+                    var row = new GroupMember { TenantId = tenantId, GroupId = group.Id, UserId = who, Role = GroupMemberRole.Member };
+                    db.GroupMembers.Add(row);
+                    members.Add(row);
+                }
+
+                if (seen is not null)
+                {
+                    (seen.TryGetValue(group.Id, out var set) ? set : seen[group.Id] = []).Add(who);
+                }
+            }
+
+            foreach (var who in Members(delta, "removed"))
+            {
+                foreach (var m in members.Where(m => m.UserId == who))
+                {
+                    m.DeletedAt = DateTimeOffset.UtcNow;
+                }
+            }
+
+            await db.SaveChangesAsync(ct);
+        }
+        else if (seen is not null)
+        {
+            seen.TryAdd(group.Id, []);
+        }
+
+        return true;
+    }
+
+    /// <summary>People in a membersDelta list (contract 8.4 member objects); nested groups are left out.</summary>
+    private static IEnumerable<Guid> Members(JsonElement delta, string name) =>
+        delta.TryGetProperty(name, out var list) && list.ValueKind == JsonValueKind.Array
+            ? list.EnumerateArray()
+                .Select(m => m.ValueKind == JsonValueKind.String ? (Type: "user", Id: m.GetString()) : (Type: Str(m, "type") ?? "user", Id: Str(m, "id")))
+                .Where(m => m.Type == "user" && m.Id is not null).Select(m => BlueIdKeys.Of(m.Id!))
+            : [];
 
     private enum Applied { Person, Removed, Skipped }
 
