@@ -16,7 +16,7 @@ using Microsoft.EntityFrameworkCore;
 namespace BlueMail.Application.Features.Compliance;
 
 /// <summary>Shared pieces: parsing compliance queries in the tenant's time zone, mailboxes in a scope, hold recomputation.</summary>
-public sealed class ComplianceScope(BlueMailDbContext db, PgMailStore store)
+public sealed class ComplianceScope(BlueMailDbContext db, PgMailStore store, IEnumerable<BlueMail.Application.Features.BlueId.IExternalLegalHold> external)
 {
     /// <summary>Hard limit of messages a query hold may cover (each one is a row).</summary>
     public const int MaxQueryHold = 500_000;
@@ -62,6 +62,10 @@ public sealed class ComplianceScope(BlueMailDbContext db, PgMailStore store)
                         select m.MailboxId).Distinct().ToListAsync(ct),
         };
         await store.RecomputeHoldCountsAsync(h.TenantId, mailboxes, ct);
+        foreach (var e in external)
+        {
+            await e.SyncTenantAsync(h.TenantId, ct); // BlueID keeps the person's record while held (docs/13 B5)
+        }
     }
 }
 

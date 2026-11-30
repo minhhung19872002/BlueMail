@@ -86,6 +86,7 @@ internal sealed class UserConfig : IEntityTypeConfiguration<User>
         b.Property(x => x.Email).HasMaxLength(320);
         b.Property(x => x.NormalizedEmail).HasMaxLength(320);
         b.Property(x => x.PrimaryEmail).HasMaxLength(320);
+        b.Property(x => x.BlueIdSub).HasMaxLength(255);
         b.Property(x => x.DisplayName).HasMaxLength(200);
         b.Property(x => x.GivenName).HasMaxLength(100);
         b.Property(x => x.FamilyName).HasMaxLength(100);
@@ -1074,6 +1075,16 @@ internal sealed class LegalHoldConfig : IEntityTypeConfiguration<BlueMail.Domain
         b.HasIndex(x => new { x.TenantId, x.Scope }).HasFilter("released_at IS NULL AND deleted_at IS NULL");
         b.HasIndex(x => x.UserId).HasFilter("released_at IS NULL AND deleted_at IS NULL");
         b.HasIndex(x => x.OrgUnitId).HasFilter("released_at IS NULL AND deleted_at IS NULL");
+    }
+}
+
+internal sealed class BlueIdHoldReportConfig : IEntityTypeConfiguration<BlueMail.Domain.Compliance.BlueIdHoldReport>
+{
+    public void Configure(EntityTypeBuilder<BlueMail.Domain.Compliance.BlueIdHoldReport> b)
+    {
+        b.ToTable("blueid_hold_reports", "compliance");
+        b.HasKey(x => x.UserId);
+        b.HasIndex(x => x.TenantId);
     }
 }
 

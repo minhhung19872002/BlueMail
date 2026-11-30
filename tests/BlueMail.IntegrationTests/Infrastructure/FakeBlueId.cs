@@ -43,6 +43,7 @@ public sealed class FakeBlueId : IAsyncDisposable
         _app.MapPost("/connect/token", TokenAsync);
         _app.MapPost("/internal/v1/app-passwords/verify", VerifyAppPasswordAsync);
         _app.MapGet("/internal/v1/users/by-address", ByAddress);
+        _app.MapPut("/internal/v1/users/{sub}/legal-hold", LegalHoldAsync);
         _app.MapGet("/.well-known/jwks.json", () =>
         {
             var jwk = JsonWebKeyConverter.ConvertFromRSASecurityKey(new RsaSecurityKey(_key.ExportParameters(false)) { KeyId = KeyId });
@@ -343,6 +344,24 @@ public sealed class FakeBlueId : IAsyncDisposable
         return _addresses.TryGetValue(r.Query["address"].ToString(), out var a)
             ? Envelope(new { sub = a.Who.Sub, tid = a.Who.Tid, status = a.Status, primary = a.Who.Email, isAlias = a.Alias })
             : Results.Json(new { success = false, data = (object?)null, message = "", errors = new[] { new { code = "address_not_found", field = (string?)null } } }, statusCode: 404);
+    }
+
+    // ---------- legal hold (contract 10, PUT /internal/v1/users/{sub}/legal-hold) ----------
+
+    /// <summary>Per sub: the last "until" BlueMail sent (null = released). Absent: never told.</summary>
+    public ConcurrentDictionary<string, DateTimeOffset?> LegalHolds { get; } = new();
+
+    private async Task<IResult> LegalHoldAsync(string sub, HttpRequest r)
+    {
+        if (!r.Headers.Authorization.ToString().StartsWith("Bearer ", StringComparison.Ordinal))
+        {
+            return Results.Json(new { code = "unauthenticated" }, statusCode: 401);
+        }
+
+        using var doc = await System.Text.Json.JsonDocument.ParseAsync(r.Body);
+        var until = doc.RootElement.GetProperty("until");
+        LegalHolds[sub] = until.ValueKind == System.Text.Json.JsonValueKind.Null ? null : until.GetDateTimeOffset();
+        return Results.NoContent();
     }
 
     public async ValueTask DisposeAsync()

@@ -28,6 +28,9 @@ public class User : IdentityUser<Guid>, ITenantOwned, IAuditedEntity, ISoftDelet
     public string? Locale { get; set; }
     public string? TimeZone { get; set; }
 
+    /// <summary>The person's BlueID <c>sub</c> as BlueID wrote it (opaque; the key is derived from it, docs/00 D38). Null for embedded accounts.</summary>
+    public string? BlueIdSub { get; set; }
+
     /// <summary>"h12" or "h23" (Intl hourCycle); null = locale default.</summary>
     public string? HourCycle { get; set; }
 

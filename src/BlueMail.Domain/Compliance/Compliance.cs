@@ -23,6 +23,18 @@ public class LegalHold : TenantEntity
 }
 
 /// <summary>A message covered by a QUERY hold.</summary>
+/// <summary>
+/// A person BlueMail told BlueID to keep a minimal record of (contract 10 legal-hold, docs/13 B5): renewed while a hold covers them,
+/// cleared (until = null) when none does.
+/// </summary>
+public class BlueIdHoldReport : ITenantOwned
+{
+    public Guid UserId { get; set; }
+    public Guid TenantId { get; set; }
+    public DateTimeOffset Until { get; set; }
+    public DateTimeOffset ReportedAt { get; set; }
+}
+
 public class HoldMessage : ITenantOwned
 {
     public Guid TenantId { get; set; }

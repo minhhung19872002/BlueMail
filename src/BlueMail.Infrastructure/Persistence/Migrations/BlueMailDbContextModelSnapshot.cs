@@ -757,6 +757,34 @@ namespace BlueMail.Infrastructure.Persistence.Migrations
                     b.ToTable("tasks", "cal");
                 });
 
+            modelBuilder.Entity("BlueMail.Domain.Compliance.BlueIdHoldReport", b =>
+                {
+                    b.Property<Guid>("UserId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("user_id");
+
+                    b.Property<DateTimeOffset>("ReportedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("reported_at");
+
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("tenant_id");
+
+                    b.Property<DateTimeOffset>("Until")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("until");
+
+                    b.HasKey("UserId")
+                        .HasName("pk_blueid_hold_reports");
+
+                    b.HasIndex("TenantId")
+                        .HasDatabaseName("ix_blueid_hold_reports_tenant_id");
+
+                    b.ToTable("blueid_hold_reports", "compliance");
+                });
+
             modelBuilder.Entity("BlueMail.Domain.Compliance.DataExport", b =>
                 {
                     b.Property<Guid>("Id")
@@ -2136,6 +2164,11 @@ namespace BlueMail.Infrastructure.Persistence.Migrations
                     b.Property<int>("AccessFailedCount")
                         .HasColumnType("integer")
                         .HasColumnName("failed_login_count");
+
+                    b.Property<string>("BlueIdSub")
+                        .HasMaxLength(255)
+                        .HasColumnType("character varying(255)")
+                        .HasColumnName("blue_id_sub");
 
                     b.Property<string>("ConcurrencyStamp")
                         .IsConcurrencyToken()

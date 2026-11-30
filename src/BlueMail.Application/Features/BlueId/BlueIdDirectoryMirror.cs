@@ -83,6 +83,7 @@ public sealed class BlueIdDirectoryMirror(BlueMailDbContext db, KeyService keys,
             throw new InvalidOperationException($"BlueID user {p.Sub} is already known in another tenant.");
         }
 
+        user.BlueIdSub = p.Sub;
         user.PrimaryEmail = email;
         user.Email = email;
         user.UserName = email;

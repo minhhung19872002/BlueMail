@@ -77,6 +77,8 @@ public sealed class MailMaintenanceWorker(IServiceScopeFactory scopes, ILogger<M
 {
     public static readonly TimeSpan TrashRetention = TimeSpan.FromDays(30);
 
+    private DateTimeOffset _lastHoldSync = DateTimeOffset.MinValue;
+
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         while (!stoppingToken.IsCancellationRequested)
@@ -84,6 +86,16 @@ public sealed class MailMaintenanceWorker(IServiceScopeFactory scopes, ILogger<M
             try
             {
                 await WakeDueAsync(stoppingToken);
+                if (DateTimeOffset.UtcNow - _lastHoldSync > TimeSpan.FromHours(6))
+                {
+                    _lastHoldSync = DateTimeOffset.UtcNow;
+                    await using var scope = scopes.CreateAsyncScope();
+                    foreach (var e in scope.ServiceProvider.GetServices<BlueId.IExternalLegalHold>())
+                    {
+                        await e.SyncAllAsync(stoppingToken); // renew BlueID's legal-hold records, retry failed ones
+                    }
+                }
+
                 await Task.Delay(TimeSpan.FromSeconds(15), stoppingToken);
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
