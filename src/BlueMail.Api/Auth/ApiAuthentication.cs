@@ -28,8 +28,14 @@ public static class ApiAuthentication
 {
     public const string PermissionPolicyPrefix = "perm:";
 
-    public static IServiceCollection AddApiAuthentication(this IServiceCollection services, BmSettings settings, OidcKeys keys)
+    public static IServiceCollection AddApiAuthentication(this IServiceCollection services, BmSettings settings, OidcKeys keys, BlueIdSettings blueId)
     {
+        if (blueId.Enabled)
+        {
+            BlueIdApiAuthentication.Add(services, blueId);
+            return AddAuthorizationParts(services);
+        }
+
         services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer(o =>
         {
             o.MapInboundClaims = false;
@@ -87,6 +93,11 @@ public static class ApiAuthentication
             };
         });
 
+        return AddAuthorizationParts(services);
+    }
+
+    private static IServiceCollection AddAuthorizationParts(IServiceCollection services)
+    {
         services.AddSingleton<IAuthorizationPolicyProvider, PermissionPolicyProvider>();
         services.AddSingleton<IAuthorizationHandler, PermissionHandler>();
         services.AddAuthorization(o => o.FallbackPolicy = new AuthorizationPolicyBuilder().RequireAuthenticatedUser().Build());
@@ -137,7 +148,7 @@ internal sealed class PermissionHandler(IHttpContextAccessor http) : Authorizati
     protected override Task HandleRequirementAsync(AuthorizationHandlerContext context, PermissionRequirement requirement)
     {
         var s = http.HttpContext is { } h ? SessionItem.Get(h) : null;
-        if (s is { } session && Permissions.For(session.State.IsPlatformAdmin, session.State.IsTenantAdmin).Contains(requirement.Permission))
+        if (s is { } session && (session.State.Granted ?? Permissions.For(session.State.IsPlatformAdmin, session.State.IsTenantAdmin)).Contains(requirement.Permission))
         {
             context.Succeed(requirement);
         }
@@ -158,7 +169,7 @@ internal sealed class HttpCurrentUser(IHttpContextAccessor accessor) : ICurrentU
     public bool IsPlatformAdmin => Session?.State.IsPlatformAdmin ?? false;
 
     public IReadOnlySet<string> Permissions =>
-        Session is { } s ? Application.Common.Permissions.For(s.State.IsPlatformAdmin, s.State.IsTenantAdmin) : new HashSet<string>();
+        Session is { } s ? s.State.Granted ?? Application.Common.Permissions.For(s.State.IsPlatformAdmin, s.State.IsTenantAdmin) : new HashSet<string>();
 
     public string? Ip => accessor.HttpContext?.Connection.RemoteIpAddress?.ToString();
     public string? UserAgent => accessor.HttpContext?.Request.Headers.UserAgent.ToString();

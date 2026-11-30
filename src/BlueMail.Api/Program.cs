@@ -36,7 +36,9 @@ BlueMail.Application.Jobs.JobsRegistration.AddBlueMailHangfire(builder.Services,
 builder.Services.AddBlueMailIdentityCore();
 // One key ring with BlueID (signed dashboard cookies must read in every API instance).
 builder.Services.AddDataProtection().SetApplicationName("bluemail").PersistKeysToDbContext<BlueMail.Infrastructure.Persistence.BlueMailDbContext>();
-builder.Services.AddApiAuthentication(settings, keys);
+var blueId = BlueIdSettings.Load(builder.Configuration);
+builder.Services.AddSingleton(blueId);
+builder.Services.AddApiAuthentication(settings, keys, blueId);
 builder.Services.AddSingleton<IStringLocalizerFactory, JsonStringLocalizerFactory>();
 
 builder.Services.AddControllers()

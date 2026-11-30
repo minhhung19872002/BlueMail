@@ -1,0 +1,59 @@
+using System.Security.Claims;
+using BlueMail.Api.Auth;
+using BlueMail.Application.Common;
+using BlueMail.Infrastructure.Configuration;
+
+namespace BlueMail.UnitTests.Identity;
+
+/// <summary>docs/13 3.3, 3.6: a BlueID user access token (contract 5.3) becomes a BlueMail caller.</summary>
+public class BlueIdCallerTests
+{
+    private static ClaimsPrincipal Token(params (string Type, string Value)[] claims) =>
+        new(new ClaimsIdentity(claims.Select(c => new Claim(c.Type, c.Value)), "BlueID"));
+
+    private static readonly (string, string)[] Lan =
+    [
+        ("sub", "6f1c2a7e-6c0e-4b0e-9a55-0c1c8f3d2b11"), ("tid", "0b9f3c1e-1111-4b0e-9a55-0c1c8f3d2b11"), ("sid", "e4a1"), ("idtyp", "user"),
+        ("email", "lan@acme.vn"), ("name", "Nguyễn Thị Lan"), ("locale", "vi"), ("zoneinfo", "Asia/Ho_Chi_Minh"),
+        ("roles", "Mail.Admin"), ("lic", "mail.standard"),
+    ];
+
+    [Fact]
+    public void A_user_token_gives_the_person_roles_and_licence()
+    {
+        var c = BlueIdApiAuthentication.Caller(Token(Lan))!;
+        c.Person.Sub.Should().Be("6f1c2a7e-6c0e-4b0e-9a55-0c1c8f3d2b11");
+        c.Person.Email.Should().Be("lan@acme.vn");
+        c.Person.DisplayName.Should().Be("Nguyễn Thị Lan");
+        c.Person.Locale.Should().Be("vi");
+        c.Person.TimeZone.Should().Be("Asia/Ho_Chi_Minh");
+        c.Person.HasMailLicense.Should().BeTrue();
+        c.Sid.Should().Be("e4a1");
+        c.Roles.Should().Contain("Mail.Admin");
+        BlueIdKeys.Of(c.Person.Sub).Should().Be(Guid.Parse("6f1c2a7e-6c0e-4b0e-9a55-0c1c8f3d2b11"));
+    }
+
+    [Fact]
+    public void App_tokens_and_incomplete_tokens_are_not_callers()
+    {
+        BlueIdApiAuthentication.Caller(Token([.. Lan.Where(c => c.Item1 != "idtyp"), ("idtyp", "app")])).Should().BeNull();
+        foreach (var needed in new[] { "sub", "tid", "sid", "email" })
+        {
+            BlueIdApiAuthentication.Caller(Token([.. Lan.Where(c => c.Item1 != needed)])).Should().BeNull(needed);
+        }
+
+        // preferred_username stands in for email; no licence → no mailbox.
+        var c = BlueIdApiAuthentication.Caller(Token([.. Lan.Where(c => c.Item1 is not ("email" or "lic")), ("preferred_username", "lan@acme.vn")]))!;
+        c.Person.Email.Should().Be("lan@acme.vn");
+        c.Person.HasMailLicense.Should().BeFalse();
+    }
+
+    [Fact]
+    public void Roles_map_to_mail_permissions()
+    {
+        BlueIdApiAuthentication.PermissionsFor(new HashSet<string> { "Mail.Admin" }).Should().BeEquivalentTo(Permissions.TenantAdmin);
+        BlueIdApiAuthentication.PermissionsFor(new HashSet<string> { "Mail.ComplianceReader" }).Should().Equal(Permissions.AdminComplianceView);
+        BlueIdApiAuthentication.PermissionsFor(new HashSet<string> { "Drive.Admin" }).Should().BeEmpty("roles of another product give nothing here");
+        BlueIdApiAuthentication.PermissionsFor(new HashSet<string>()).Should().NotContain(Permissions.Platform);
+    }
+}

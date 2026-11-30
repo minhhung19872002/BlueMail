@@ -13,8 +13,15 @@ namespace BlueMail.Infrastructure.Security;
 public enum SessionRejection { None, UnknownSession, SessionRevoked, UserNotActive, TenantSuspended, StampChanged }
 
 public sealed record SessionState(Guid UserId, Guid TenantId, string PrimaryEmail, bool IsTenantAdmin, bool IsPlatformAdmin,
-    string? Locale, string? TimeZone, string? TenantLocale, SessionRejection Rejection, Guid? ActorUserId = null)
+    string? Locale, string? TimeZone, string? TenantLocale, SessionRejection Rejection, Guid? ActorUserId = null,
+    IReadOnlySet<string>? GrantedPermissions = null)
 {
+    /// <summary>
+    /// Permissions decided by the identity provider (BlueID roles, docs/13 3.6); null = derived from the admin flags of the
+    /// embedded identity.
+    /// </summary>
+    public IReadOnlySet<string>? Granted => GrantedPermissions;
+
     public bool IsValid => Rejection == SessionRejection.None;
 }
 

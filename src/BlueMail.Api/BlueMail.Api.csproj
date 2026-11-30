@@ -9,5 +9,6 @@
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="BlueMail.IntegrationTests" />
+    <InternalsVisibleTo Include="BlueMail.UnitTests" />
   </ItemGroup>
 </Project>
