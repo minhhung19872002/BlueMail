@@ -21,19 +21,8 @@ internal static class BlueIdApiAuthentication
 
     public static void Add(IServiceCollection services, BlueIdSettings blueId, BmSettings settings)
     {
-        services.AddBlueId(o =>
-        {
-            o.Issuer = blueId.Issuer;
-            o.Resource = blueId.Resource;
-            o.ClientId = blueId.ClientId;
-            o.KeyId = blueId.KeyId;
-            o.PrivateKeyPem = blueId.PrivateKeyPem;
-            o.EventBearerToken = blueId.EventBearerToken;
-            o.BackchannelHandler = BlueIdHttp.CreateHandler(blueId);
-        });
-        services.AddMemoryCache();
+        services.AddBlueMailBlueId(blueId);
         BlueIdBff.Add(services, blueId, settings);
-        services.AddScoped<BlueIdDirectoryMirror>();
         services.AddScoped<IBlueIdEventHandler, BlueIdMailEvents>();
         services.AddScoped<IBlueIdTenantStatusProvider, BlueIdMailTenantStatus>();
         services.PostConfigure<JwtBearerOptions>(BlueIdDefaults.Scheme, o =>

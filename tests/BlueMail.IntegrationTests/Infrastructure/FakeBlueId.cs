@@ -41,6 +41,7 @@ public sealed class FakeBlueId : IAsyncDisposable
         }));
         _app.MapGet("/connect/authorize", Authorize);
         _app.MapPost("/connect/token", TokenAsync);
+        _app.MapPost("/internal/v1/app-passwords/verify", VerifyAppPasswordAsync);
         _app.MapGet("/.well-known/jwks.json", () =>
         {
             var jwk = JsonWebKeyConverter.ConvertFromRSASecurityKey(new RsaSecurityKey(_key.ExportParameters(false)) { KeyId = KeyId });
@@ -196,6 +197,18 @@ public sealed class FakeBlueId : IAsyncDisposable
             return Results.Json(new { error = "invalid_client" }, statusCode: 401);
         }
 
+        LastTokenRequest = f.ToDictionary(x => x.Key, x => x.Value.ToString());
+        if (f["grant_type"] == "client_credentials")
+        {
+            // BlueMail calling BlueID's internal API as itself (contract 3.1).
+            var app = Sign(new Dictionary<string, object>
+            {
+                ["sub"] = "bluemail", ["tid"] = "BlueID Platform", ["idtyp"] = "app", ["client_id"] = "bluemail", ["jti"] = Guid.NewGuid().ToString(),
+                ["scp"] = f["scope"].ToString(),
+            }, f["resource"].ToString() is { Length: > 0 } res ? res : Issuer, Issuer, "at+jwt", DateTimeOffset.UtcNow, 900);
+            return Results.Json(new { access_token = app, token_type = "Bearer", expires_in = 900 });
+        }
+
         if (f["resource"] != MailResource)
         {
             return Results.Json(new { error = "invalid_target" }, statusCode: 400);
@@ -254,6 +267,57 @@ public sealed class FakeBlueId : IAsyncDisposable
             ["sub"] = sub, ["sid"] = sid, ["tid"] = tid, ["jti"] = Guid.NewGuid().ToString(),
             ["events"] = new Dictionary<string, object> { ["http://schemas.openid.net/event/backchannel-logout"] = new Dictionary<string, object>() },
         }, "bluemail", Issuer, "logout+jwt", DateTimeOffset.UtcNow, 120);
+
+    // ---------- app passwords (contract 13, /internal/v1/app-passwords/verify) ----------
+
+    public IReadOnlyDictionary<string, string> LastTokenRequest { get; private set; } = new Dictionary<string, string>();
+
+    private sealed record AppPassword(string Id, Person Who, string Secret);
+
+    private readonly ConcurrentDictionary<string, AppPassword> _appPasswords = new();
+
+    /// <summary>Creates an app password as the BlueID portal would; returns (id, secret shown once).</summary>
+    public (string Id, string Secret) AddAppPassword(Person who)
+    {
+        var secret = string.Concat(Enumerable.Range(0, 16).Select(_ => (char)('a' + RandomNumberGenerator.GetInt32(26))));
+        var id = Guid.NewGuid().ToString();
+        _appPasswords[id] = new AppPassword(id, who, secret);
+        return (id, string.Join(' ', secret.Chunk(4).Select(c => new string(c))));
+    }
+
+    public void RevokeAppPassword(string id) => _appPasswords.TryRemove(id, out _);
+
+    public int Verifications => _verifications;
+
+    private int _verifications;
+
+    /// <summary>Contract 9: BlueID's own APIs answer { success, data, message, errors }.</summary>
+    private static IResult Envelope(object data) => Results.Json(new { success = true, data, message = (string?)null, errors = Array.Empty<object>() });
+
+    private async Task<IResult> VerifyAppPasswordAsync(HttpRequest r)
+    {
+        if (r.Headers.Authorization.ToString() is not { Length: > 7 } auth || !auth.StartsWith("Bearer ", StringComparison.Ordinal))
+        {
+            return Results.Json(new { code = "unauthenticated" }, statusCode: 401);
+        }
+
+        Interlocked.Increment(ref _verifications);
+        using var reader = new StreamReader(r.Body);
+        var raw = await reader.ReadToEndAsync();
+        using var doc = System.Text.Json.JsonDocument.Parse(raw);
+        var root = doc.RootElement;
+        var user = root.GetProperty("username").GetString() ?? "";
+        var given = (root.GetProperty("password").GetString() ?? "").Replace(" ", "", StringComparison.Ordinal).Replace("-", "", StringComparison.Ordinal).ToLowerInvariant();
+        if (string.IsNullOrEmpty(root.GetProperty("clientIp").GetString()))
+        {
+            return Results.Json(new { code = "validation_failed" }, statusCode: 400);
+        }
+
+        var hit = _appPasswords.Values.FirstOrDefault(a => a.Who.Email.Equals(user, StringComparison.OrdinalIgnoreCase) && a.Secret == given);
+        return hit is null
+            ? Envelope(new { valid = false, reason = "invalid" })
+            : Envelope(new { valid = true, sub = hit.Who.Sub, tid = hit.Who.Tid, appPasswordId = hit.Id });
+    }
 
     public async ValueTask DisposeAsync()
     {

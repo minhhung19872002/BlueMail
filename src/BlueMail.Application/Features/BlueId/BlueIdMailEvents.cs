@@ -17,7 +17,7 @@ namespace BlueMail.Application.Features.BlueId;
 /// mail side in step. Every branch is idempotent: an event delivered twice leaves the same state.
 /// </summary>
 public sealed class BlueIdMailEvents(BlueMailDbContext db, BlueIdDirectoryMirror mirror, PgMailStore store, ISessionValidator sessions,
-    ILogger<BlueIdMailEvents> log) : IBlueIdEventHandler
+    BlueIdMailRevocations marks, ILogger<BlueIdMailEvents> log) : IBlueIdEventHandler
 {
     public const string LicenseRemoved = "license_removed";
 
@@ -101,8 +101,31 @@ public sealed class BlueIdMailEvents(BlueMailDbContext db, BlueIdDirectoryMirror
 
     private async Task RevokedAsync(BlueIdEvent e, CancellationToken ct)
     {
-        // The web API already refuses the tokens (the package's revocation list); IMAP and SMTP submission listen on this channel.
+        // The web API already refuses the tokens (the package's revocation list). For IMAP and SMTP submission (contract 7.5):
+        // everything of the person ends with a new security stamp; one app password or some sessions end with a mark in Valkey.
+        // Open connections re-check when the invalidation channel tells them to.
         var userId = BlueIdKeys.Of(e.SubjectId);
+        var kind = Kind(e.Type);
+        var credential = kind == "user.credentials_changed" ? Str(e.Payload, "kind") : null;
+        var sessionIds = kind == "user.sessions_revoked" ? Strings(e.Payload, "sessionIds").ToList() : [];
+        if (credential == "app_password_revoked")
+        {
+            if (Str(e.Payload, "appPasswordId") is { } app)
+            {
+                await marks.RevokeAppPasswordAsync(BlueIdKeys.Of(app));
+            }
+        }
+        else if (sessionIds.Count > 0)
+        {
+            await marks.RevokeSessionsAsync(sessionIds.Select(BlueIdKeys.Of));
+        }
+        else if (credential is null or "password")
+        {
+            // A password change also revokes every app password (contract 1.4); adding or removing MFA ends nothing.
+            await db.Users.IgnoreQueryFilters().Where(u => u.Id == userId)
+                .ExecuteUpdateAsync(u => u.SetProperty(x => x.SecurityStamp, Guid.NewGuid().ToString("N")), ct);
+        }
+
         await sessions.InvalidateUserAsync(userId);
         if (Kind(e.Type) == "user.deleted" && e.Payload.ValueKind == JsonValueKind.Object && e.Payload.TryGetProperty("permanent", out var p)
             && p.ValueKind == JsonValueKind.True)

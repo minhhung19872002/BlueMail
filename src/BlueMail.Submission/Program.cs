@@ -1,5 +1,6 @@
 using System.Globalization;
 using BlueMail.Application;
+using BlueMail.Application.Features.BlueId;
 using BlueMail.Application.Features.MailAccess;
 using BlueMail.Application.Features.Sending;
 using BlueMail.Infrastructure;
@@ -25,7 +26,17 @@ builder.Services.AddBlueMailInfrastructure(settings);
 builder.Services.AddBlueMailMailStore();
 builder.Services.AddBlueMailSendingCore();
 builder.Services.AddScoped<RawSubmission>();
-builder.Services.AddSingleton(OidcKeys.Load(cfg));
+var blueId = BlueIdSettings.Load(cfg);
+if (blueId.Enabled)
+{
+    builder.Services.AddBlueMailBlueId(blueId); // app passwords and tokens are BlueID's (docs/13 3.5)
+}
+else
+{
+    builder.Services.AddSingleton(blueId);
+    builder.Services.AddSingleton(OidcKeys.Load(cfg)); // the embedded BlueID's token keys (until docs/13 B7)
+}
+
 builder.Services.AddSingleton<MailLoginService>();
 var hostname = cfg["BM_SUBMISSION_HOSTNAME"] ?? "smtp." + settings.MailHostname[(settings.MailHostname.IndexOf('.', StringComparison.Ordinal) + 1)..];
 builder.Services.AddSingleton(sp => new ServerCertificate(cfg, hostname, sp.GetRequiredService<ILogger<ServerCertificate>>()));

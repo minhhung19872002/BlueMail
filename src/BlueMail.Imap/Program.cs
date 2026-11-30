@@ -1,4 +1,5 @@
 using System.Globalization;
+using BlueMail.Application.Features.BlueId;
 using BlueMail.Application.Features.MailAccess;
 using BlueMail.Imap;
 using BlueMail.Infrastructure;
@@ -21,7 +22,17 @@ int Int(string name, int fallback) => int.TryParse(cfg[name], NumberStyles.None,
 builder.AddBlueMailLogging(settings, "imap");
 builder.Services.AddBlueMailInfrastructure(settings);
 builder.Services.AddBlueMailMailStore();
-builder.Services.AddSingleton(OidcKeys.Load(cfg));
+var blueId = BlueIdSettings.Load(cfg);
+if (blueId.Enabled)
+{
+    builder.Services.AddBlueMailBlueId(blueId); // app passwords and tokens are BlueID's (docs/13 3.5)
+}
+else
+{
+    builder.Services.AddSingleton(blueId);
+    builder.Services.AddSingleton(OidcKeys.Load(cfg)); // the embedded BlueID's token keys (until docs/13 B7)
+}
+
 builder.Services.AddSingleton<MailLoginService>();
 builder.Services.AddSingleton<ImapSessionRegistry>();
 var hostname = cfg["BM_IMAP_HOSTNAME"] ?? "imap." + settings.MailHostname[(settings.MailHostname.IndexOf('.', StringComparison.Ordinal) + 1)..];

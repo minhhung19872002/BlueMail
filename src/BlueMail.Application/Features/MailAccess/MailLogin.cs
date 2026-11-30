@@ -2,15 +2,19 @@ using System.Net;
 using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text;
+using BlueID.AspNetCore;
+using BlueMail.Application.Features.BlueId;
 using BlueMail.Domain.Identity;
 using BlueMail.Domain.Mail;
 using BlueMail.Domain.Tenants;
 using BlueMail.Infrastructure.Configuration;
 using BlueMail.Infrastructure.Persistence;
 using BlueMail.Infrastructure.Security;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.IdentityModel.JsonWebTokens;
+using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Tokens;
 using StackExchange.Redis;
 
@@ -26,9 +30,14 @@ public enum MailLoginFailure { None, Wrong, Locked, Disabled }
 /// password (always allowed, required with two-step verification) or a BlueID access token (XOAUTH2/OAUTHBEARER).
 /// Brute force is limited per account and per IP; every attempt goes to login_events. Whether an open connection may
 /// continue is decided by <see cref="StillValidAsync"/> with the same rules as the web (one place, PROMPT 14.9).
+/// With BlueID (docs/13 3.5) the passwords are BlueID's: app passwords are checked by BlueID's internal API, tokens are BlueID
+/// access tokens for BlueMail's resource, and revocations arrive as events (new stamp, or a mark in Valkey).
 /// </summary>
-public sealed class MailLoginService(IServiceScopeFactory scopes, ISessionValidator sessions, BmSettings settings, OidcKeys keys, IConnectionMultiplexer? valkey = null)
+public sealed class MailLoginService(IServiceScopeFactory scopes, ISessionValidator sessions, BmSettings settings, OidcKeys? keys = null, IConnectionMultiplexer? valkey = null,
+    BlueIdSettings? blueId = null)
 {
+    private bool UseBlueId => blueId?.Enabled == true;
+
     public const int MaxFailuresPerAccount = 10;
     public const int MaxFailuresPerIp = 30;
     public static readonly TimeSpan FailureWindow = TimeSpan.FromMinutes(15);
@@ -52,7 +61,13 @@ public sealed class MailLoginService(IServiceScopeFactory scopes, ISessionValida
 
         await using var scope = scopes.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<BlueMailDbContext>();
-        var (login, reason) = bearer ? await BearerAsync(db, name, secret, ct) : await PasswordAsync(db, name, secret, ct);
+        var (login, reason) = (UseBlueId, bearer) switch
+        {
+            (true, true) => await BlueIdBearerAsync(scope.ServiceProvider, db, name, secret, protocol, ct),
+            (true, false) => await BlueIdAppPasswordAsync(scope.ServiceProvider, db, name, secret, protocol, ip, ct),
+            (false, true) => await BearerAsync(db, name, secret, ct),
+            _ => await PasswordAsync(db, name, secret, ct),
+        };
         var target = login?.UserId ?? await db.Users.IgnoreQueryFilters().Where(u => u.PrimaryEmail == name).Select(u => (Guid?)u.Id).FirstOrDefaultAsync(ct);
         var tenant = login?.TenantId ?? await db.Users.IgnoreQueryFilters().Where(u => u.PrimaryEmail == name).Select(u => (Guid?)u.TenantId).FirstOrDefaultAsync(ct);
         if (tenant is { } t)
@@ -68,7 +83,7 @@ public sealed class MailLoginService(IServiceScopeFactory scopes, ISessionValida
         if (login is null)
         {
             await CountFailureAsync(name, ip);
-            return (null, reason == "disabled" ? MailLoginFailure.Disabled : MailLoginFailure.Wrong);
+            return (null, reason switch { "disabled" => MailLoginFailure.Disabled, "locked" => MailLoginFailure.Locked, _ => MailLoginFailure.Wrong });
         }
 
         return (login, MailLoginFailure.None);
@@ -115,7 +130,7 @@ public sealed class MailLoginService(IServiceScopeFactory scopes, ISessionValida
         {
             ValidIssuer = settings.IdentityUrl + "/",
             ValidAudience = OidcKeys.ApiAudience,
-            IssuerSigningKey = keys.Signing,
+            IssuerSigningKey = (keys ?? throw new InvalidOperationException("Embedded sign-in needs OidcKeys")).Signing,
             ValidTypes = ["at+jwt", "JWT"],
             ClockSkew = TimeSpan.FromSeconds(30),
         });
@@ -142,6 +157,91 @@ public sealed class MailLoginService(IServiceScopeFactory scopes, ISessionValida
         var user = await db.Users.IgnoreQueryFilters().FirstAsync(u => u.Id == userId, ct);
         return await UsableAsync(db, user, ct) is { } why ? (null, why) : (new MailLogin(user.Id, user.TenantId, user.PrimaryEmail, stamp, null, sessionId), "");
     }
+
+    /// <summary>Contract 13 / BlueID docs/11: the app password belongs to BlueID and works only for BlueMail's resource.</summary>
+    private static async Task<(MailLogin?, string)> BlueIdAppPasswordAsync(IServiceProvider sp, BlueMailDbContext db, string name, string secret, LoginProtocol protocol,
+        IPAddress ip, CancellationToken ct)
+    {
+        AppPasswordResult result;
+        try
+        {
+            result = await sp.GetRequiredService<IBlueIdAppPasswords>().VerifyAsync(name, secret, ip.ToString(), ProtocolName(protocol), ct);
+        }
+        catch (HttpRequestException)
+        {
+            return (null, "blueid_unreachable"); // fail closed: no offline sign-in
+        }
+
+        if (!result.Valid || result.Sub is null || result.Tid is null)
+        {
+            return (null, result.Reason is "locked" ? "locked" : result.Reason is "disabled_by_policy" or "blocked_by_policy" ? "disabled" : "wrong_password");
+        }
+
+        var user = await KnownAsync(db, result.Sub, result.Tid, ct);
+        if (user is null)
+        {
+            return (null, "unknown_user"); // not in the directory copy yet (docs/13 8: first web sign-in or user.created; R5)
+        }
+
+        if (await UsableAsync(db, user, ct) is { } why)
+        {
+            return (null, why);
+        }
+
+        var app = result.AppPasswordId is { } a ? BlueIdKeys.Of(a) : (Guid?)null;
+        return (new MailLogin(user.Id, user.TenantId, user.PrimaryEmail, user.SecurityStamp ?? "", app ?? Guid.Empty, null), "");
+    }
+
+    /// <summary>XOAUTH2/OAUTHBEARER with a BlueID access token for BlueMail's resource, checked like the API does.</summary>
+    private static async Task<(MailLogin?, string)> BlueIdBearerAsync(IServiceProvider sp, BlueMailDbContext db, string name, string token, LoginProtocol protocol,
+        CancellationToken ct)
+    {
+        var options = sp.GetRequiredService<IOptionsMonitor<JwtBearerOptions>>().Get(BlueIdDefaults.Scheme);
+        var metadata = await options.ConfigurationManager!.GetConfigurationAsync(ct);
+        var parameters = options.TokenValidationParameters.Clone();
+        parameters.IssuerSigningKeys = metadata.SigningKeys;
+        parameters.ValidIssuer ??= metadata.Issuer;
+        var result = await new JsonWebTokenHandler().ValidateTokenAsync(token, parameters);
+        if (!result.IsValid || result.SecurityToken is not JsonWebToken jwt || jwt.TryGetPayloadValue<string>("idtyp", out var idtyp) && idtyp == "app")
+        {
+            return (null, "invalid_token");
+        }
+
+        var scopes = jwt.TryGetPayloadValue<string>("scp", out var scp) ? scp.Split(' ') : [];
+        if (!scopes.Contains(protocol == LoginProtocol.Imap ? "mail.read" : "mail.send"))
+        {
+            return (null, "insufficient_scope");
+        }
+
+        if (!jwt.TryGetPayloadValue<string>("sub", out var sub) || !jwt.TryGetPayloadValue<string>("tid", out var tid) || await KnownAsync(db, sub, tid, ct) is not { } user)
+        {
+            return (null, "unknown_user");
+        }
+
+        if (name.Length > 0 && !name.Equals(user.PrimaryEmail, StringComparison.OrdinalIgnoreCase))
+        {
+            return (null, "token_user_mismatch");
+        }
+
+        // Signed in before the person's last revocation (the stamp changed after the token was issued)? The API's revocation list
+        // lives in the API process; here the stamp and the session marks decide (contract 7.5).
+        var sid = jwt.TryGetPayloadValue<string>("sid", out var s) ? BlueIdKeys.Of(s) : (Guid?)null;
+        if (sid is { } id && await sp.GetRequiredService<BlueIdMailRevocations>().IsSessionRevokedAsync(id))
+        {
+            return (null, "session_revoked");
+        }
+
+        return await UsableAsync(db, user, ct) is { } why ? (null, why) : (new MailLogin(user.Id, user.TenantId, user.PrimaryEmail, user.SecurityStamp ?? "", null, sid), "");
+    }
+
+    private static Task<User?> KnownAsync(BlueMailDbContext db, string sub, string tid, CancellationToken ct)
+    {
+        var userId = BlueIdKeys.Of(sub);
+        var tenantId = BlueIdKeys.Of(tid);
+        return db.Users.IgnoreQueryFilters().FirstOrDefaultAsync(u => u.Id == userId && u.TenantId == tenantId && u.DeletedAt == null, ct);
+    }
+
+    private static string ProtocolName(LoginProtocol protocol) => protocol == LoginProtocol.Imap ? "imap" : "smtp";
 
     private static Task<User?> FindAsync(BlueMailDbContext db, string name, CancellationToken ct) =>
         db.Users.IgnoreQueryFilters().FirstOrDefaultAsync(u => u.DeletedAt == null && (u.PrimaryEmail == name
@@ -176,6 +276,11 @@ public sealed class MailLoginService(IServiceScopeFactory scopes, ISessionValida
     /// </summary>
     public async Task<bool> StillValidAsync(MailLogin login, CancellationToken ct)
     {
+        if (UseBlueId)
+        {
+            return await StillValidWithBlueIdAsync(login, ct);
+        }
+
         if (login.SessionId is { } sid)
         {
             if (!(await sessions.ValidateAsync(login.UserId, sid, login.SecurityStamp, ct)).IsValid)
@@ -194,6 +299,25 @@ public sealed class MailLoginService(IServiceScopeFactory scopes, ISessionValida
 
         return login.AppPasswordId is not { } app
                || await db.AppPasswords.IgnoreQueryFilters().AnyAsync(a => a.Id == app && a.RevokedAt == null && a.DeletedAt == null, ct);
+    }
+
+    private async Task<bool> StillValidWithBlueIdAsync(MailLogin login, CancellationToken ct)
+    {
+        await using var scope = scopes.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<BlueMailDbContext>();
+        var marks = scope.ServiceProvider.GetRequiredService<BlueIdMailRevocations>();
+        var user = await db.Users.IgnoreQueryFilters().AsNoTracking().FirstOrDefaultAsync(u => u.Id == login.UserId, ct);
+        if (user is null || user.SecurityStamp != login.SecurityStamp || await UsableAsync(db, user, ct) is not null)
+        {
+            return false;
+        }
+
+        if (login.AppPasswordId is { } app && app != Guid.Empty && await marks.IsAppPasswordRevokedAsync(app))
+        {
+            return false;
+        }
+
+        return login.SessionId is not { } sid || !await marks.IsSessionRevokedAsync(sid);
     }
 
     /// <summary>Raised by user suspension, password change, app password revocation (the same Valkey channel as the web).</summary>
