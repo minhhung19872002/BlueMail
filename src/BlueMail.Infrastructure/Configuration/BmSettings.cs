@@ -16,10 +16,7 @@ public sealed class BmSettings
     public required string S3SecretKey { get; init; }
     public string S3Region { get; init; } = "garage";
 
-    /// <summary>Public URL of BlueID (OIDC issuer), e.g. https://id.bluemail.test.</summary>
-    public required string IdentityUrl { get; init; }
-
-    /// <summary>Public URL of the web app (OIDC redirect target), e.g. https://mail.bluemail.test.</summary>
+    /// <summary>Public URL of the web app (BlueID redirects back to it, docs/13), e.g. https://mail.bluemail.test.</summary>
     public required string WebUrl { get; init; }
 
     /// <summary>Host name used in SMTP/IMAP greetings and generated Message-IDs.</summary>
@@ -69,7 +66,6 @@ public sealed class BmSettings
             S3AccessKey = Required("BM_S3_ACCESS_KEY"),
             S3SecretKey = Required("BM_S3_SECRET_KEY"),
             S3Region = config["BM_S3_REGION"] ?? "garage",
-            IdentityUrl = Required("BM_IDENTITY_URL").TrimEnd('/'),
             WebUrl = Required("BM_WEB_URL").TrimEnd('/'),
             MailHostname = Required("BM_MAIL_HOSTNAME"),
             TrustedProxies = (config["BM_TRUSTED_PROXIES"] ?? "")

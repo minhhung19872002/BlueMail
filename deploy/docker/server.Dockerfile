@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1.10
 # One image for every BlueMail .NET process (docs/00 D1). The process is chosen by the first argument:
-#   docker run bluemail/server identity|api|mx|outbound|submission|imap
+#   docker run bluemail/server api|worker|mx|outbound|submission|imap
 # mx binds port 25 as a non-root user: run it with sysctl net.ipv4.ip_unprivileged_port_start=25 (compose does).
 FROM mcr.microsoft.com/dotnet/sdk:10.0.404 AS build
 WORKDIR /src
@@ -10,7 +10,6 @@ COPY src/ src/
 # read into the environment of this step only, never into a layer. Without it restore fails with 401.
 RUN --mount=type=secret,id=github_packages_token,env=GITHUB_PACKAGES_TOKEN \
     { test -n "${GITHUB_PACKAGES_TOKEN:-}" || { echo "build secret github_packages_token is missing (BlueID docs/11 section 6)" >&2; exit 1; }; } \
- && dotnet publish src/BlueMail.Identity -c Release -o /out/identity --nologo \
  && dotnet publish src/BlueMail.Api -c Release -o /out/api --nologo \
  && dotnet publish src/BlueMail.Mx -c Release -o /out/mx --nologo \
  && dotnet publish src/BlueMail.Outbound -c Release -o /out/outbound --nologo \

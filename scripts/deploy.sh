@@ -18,7 +18,7 @@ main() {
 
   ok=0
   for _ in $(seq 1 60); do
-    if $compose exec -T api /usr/local/bin/bluemail healthcheck && $compose exec -T identity /usr/local/bin/bluemail healthcheck; then
+    if $compose exec -T api /usr/local/bin/bluemail healthcheck; then
       ok=1
       break
     fi

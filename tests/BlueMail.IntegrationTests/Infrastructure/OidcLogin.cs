@@ -1,11 +1,4 @@
-using System.Net;
 using System.Net.Http.Headers;
-using System.Security.Cryptography;
-using System.Text;
-using System.Text.Json;
-using System.Text.RegularExpressions;
-using Microsoft.AspNetCore.Mvc.Testing;
-using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -15,10 +8,8 @@ namespace BlueMail.IntegrationTests.Infrastructure;
 /// Drives the real browser flow against BlueID: /connect/authorize -> login page (antiforgery) ->
 /// authorization code -> /connect/token with PKCE. Returns an access token for the API.
 /// </summary>
-public static partial class OidcLogin
+public static class OidcLogin
 {
-    public const string Redirect = StackFixture.WebUrl + "/auth/callback";
-
     /// <summary>
     /// A BlueID access token (from the test BlueID) for a sample person: their sub/tid are BlueMail's ids, their roles follow the sample
     /// data (tenant/platform administrator), their locale and time zone are theirs. The password is not checked here: BlueID does that.
@@ -63,19 +54,6 @@ public static partial class OidcLogin
         });
     }
 
-    public static async Task<HttpResponseMessage> PostLoginAsync(StackFixture stack, string email, string password)
-    {
-        var browser = stack.Identity.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false, HandleCookies = true });
-        var page = await (await browser.GetAsync("/account/login")).Content.ReadAsStringAsync();
-        var token = Antiforgery().Match(page).Groups[1].Value;
-        return await browser.PostAsync("/account/login", new FormUrlEncodedContent(new Dictionary<string, string>
-        {
-            ["Email"] = email,
-            ["Password"] = password,
-            ["__RequestVerificationToken"] = token,
-        }));
-    }
-
     public static HttpClient ApiClient(StackFixture stack, string accessToken)
     {
         var c = stack.Api.CreateClient();
@@ -83,8 +61,4 @@ public static partial class OidcLogin
         return c;
     }
 
-    private static string Base64Url(byte[] b) => Convert.ToBase64String(b).TrimEnd('=').Replace('+', '-').Replace('/', '_');
-
-    [GeneratedRegex("name=\"__RequestVerificationToken\" type=\"hidden\" value=\"([^\"]+)\"")]
-    private static partial Regex Antiforgery();
 }

@@ -1,5 +1,5 @@
-# Edge reverse proxy: HTTPS for the web app, the API and BlueID. Mail ports (25/465/587/993) do not pass
-# through Caddy. BM_TLS is "internal" (self-signed, test/dev) or the ACME account email (production).
+# Edge reverse proxy: HTTPS for the web app and the API (BlueID is a separate service, docs/13). Mail ports
+# (25/465/587/993) do not pass through Caddy. BM_TLS is "internal" (self-signed, test/dev) or the ACME account email (production).
 {
 	servers {
 		trusted_proxies static private_ranges
@@ -39,7 +39,7 @@
 		reverse_proxy api:8080
 	}
 	handle {
-		header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' https://{$BM_ID_HOST}; frame-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action https://{$BM_ID_HOST}"
+		header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; frame-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
 		reverse_proxy web:8080
 	}
 	handle_errors {
@@ -47,13 +47,6 @@
 		header @api Content-Type "application/problem+json; charset=utf-8"
 		respond @api `{"success":false,"type":"https://bluemail.dev/errors/service_unavailable","title":"The service is temporarily unavailable.","status":{err.status_code},"code":"service_unavailable","errors":[]}` {err.status_code}
 	}
-}
-
-{$BM_ID_HOST} {
-	tls {$BM_TLS}
-	import security_headers
-	encode zstd gzip
-	reverse_proxy identity:8080
 }
 
 # Mail host names: Caddy only obtains and renews their certificates; mx, submission and imap read them from the

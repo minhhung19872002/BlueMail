@@ -71,11 +71,15 @@ public sealed class SampleDataSeeder(
         [("support", "Customer Support", ["olivia", "amara", "sofia"])]),
     ];
 
+    /// <summary>BlueMail's own tenant (platform mail such as TLS reports and system notices belongs to it); made once.</summary>
+    public async Task<Tenant> EnsurePlatformTenantAsync(string platformDomain, CancellationToken ct) =>
+        await db.Tenants.IgnoreQueryFilters().FirstOrDefaultAsync(t => t.Kind == TenantKind.Platform && t.DeletedAt == null, ct)
+        ?? await tenants.CreateAsync(new NewTenant("platform", "BlueMail Platform", platformDomain, "en", "UTC", Kind: TenantKind.Platform), ct);
+
+    /// <summary>Sample data only (tests until docs/13 B6): a platform administrator of the sample data.</summary>
     public async Task SeedPlatformAsync(SeedOptions o, CancellationToken ct)
     {
-        var platform = await db.Tenants.IgnoreQueryFilters().FirstOrDefaultAsync(t => t.Kind == TenantKind.Platform && t.DeletedAt == null, ct)
-                       ?? await tenants.CreateAsync(new NewTenant("platform", "BlueMail Platform", o.PlatformDomain, "en", "UTC",
-                           Kind: TenantKind.Platform), ct);
+        var platform = await EnsurePlatformTenantAsync(o.PlatformDomain, ct);
 
         var exists = await db.Users.IgnoreQueryFilters().AnyAsync(u => u.PrimaryEmail == o.PlatformAdminEmail.ToLowerInvariant() && u.DeletedAt == null, ct);
         if (!exists)

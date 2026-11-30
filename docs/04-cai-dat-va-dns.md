@@ -49,7 +49,7 @@ Muốn có dữ liệu mẫu (hai tổ chức `bluemail.test`, `acme.test`, ngư
 | Dịch vụ | Vai trò |
 |---|---|
 | `postgres`, `valkey`, `s3` (Garage) | Dữ liệu, bộ nhớ đệm/sự kiện, nội dung thư (mã hoá theo tổ chức) |
-| `identity` | BlueID (OIDC), chạy migration CSDL khi khởi động |
+| `api` | API, web BFF đăng nhập qua BlueID; chạy migration CSDL khi khởi động (docs/13 B7) |
 | `api` | REST API + SignalR (`BM_ROLE=api`) |
 | `worker` | Việc nền (`BM_ROLE=worker`, cùng image) |
 | `mx` | Nhận thư cổng 25 |
@@ -72,7 +72,7 @@ git pull && sh scripts/deploy.sh deploy/.env
 ```
 
 Build image gắn mã commit, chạy bản mới, kiểm `/health`; không lành thì tự quay về bản trước. Giữ image của bản đang
-chạy và bản trước, xoá cũ hơn. Migration CSDL chạy khi `identity` khởi động (chỉ thêm, không sửa migration đã phát hành). Migration tạo chỉ mục trên
+chạy và bản trước, xoá cũ hơn. Migration CSDL chạy khi `api` khởi động (khoá migration của EF: api và worker cùng khởi động vẫn an toàn) (chỉ thêm, không sửa migration đã phát hành). Migration tạo chỉ mục trên
 bảng thư lớn có thể mất nhiều phút và chặn ghi thư trong lúc đó (thư đến được bên gửi thử lại); hạn mỗi lệnh 60 phút
 (`BM_DB_MIGRATE_TIMEOUT_MINUTES`). Nâng cấp vào giờ thấp điểm.
 

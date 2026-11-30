@@ -16,9 +16,6 @@ public static class PolicyKeys
     public const string MaxMessageSizeMb = "max_message_size_mb";
     public const string BlockedExtensions = "blocked_extensions";
     public const string AllowExternalForwarding = "allow_external_forwarding";
-    public const string RequireTwoFactor = "require_2fa";
-    public const string PasswordMinLength = "password_min_length";
-    public const string LockoutAttempts = "lockout_attempts";
     public const string ExternalSenderBanner = "external_sender_banner";
     public const string OrgAllowList = "org_allow_list";
     public const string OrgBlockList = "org_block_list";
@@ -29,9 +26,6 @@ public static class PolicyKeys
         new(MaxMessageSizeMb, "int", 50),
         new(BlockedExtensions, "list", Array.Empty<string>()),
         new(AllowExternalForwarding, "bool", true),
-        new(RequireTwoFactor, "bool", false),
-        new(PasswordMinLength, "int", 10),
-        new(LockoutAttempts, "int", 10),
         new(ExternalSenderBanner, "bool", true),
         new(OrgAllowList, "list", Array.Empty<string>()),
         new(OrgBlockList, "list", Array.Empty<string>()),

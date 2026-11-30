@@ -1,4 +1,3 @@
-using BlueMail.Identity.Services;
 using BlueMail.IntegrationTests.Infrastructure;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -14,18 +13,6 @@ namespace BlueMail.IntegrationTests;
 [Collection(StackCollection.Name)]
 public sealed class HostStartupTests(StackFixture stack)
 {
-    [Fact]
-    public void BlueID_starts_with_full_DI_validation_and_reseeding_is_harmless()
-    {
-        _ = stack;
-        using var factory = new WebApplicationFactory<SignInService>().WithWebHostBuilder(b => b.UseEnvironment("Development"));
-        var act = () =>
-        {
-            using var scope = factory.Services.CreateScope(); // building the host runs ValidateOnBuild
-            scope.ServiceProvider.GetRequiredService<SignInService>();
-        };
-        act.Should().NotThrow();
-    }
 
     [Fact]
     public void Api_starts_with_full_DI_validation()

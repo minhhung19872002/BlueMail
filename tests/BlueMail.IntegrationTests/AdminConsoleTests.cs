@@ -134,7 +134,7 @@ public class AdminConsoleTests(StackFixture stack)
     {
         using var admin = await Client("lan@bluemail.test");
         var list = await Data(await admin.GetAsync("/api/v1/admin/policies"));
-        list.EnumerateArray().Select(p => p.GetProperty("key").GetString()).Should().Contain(["max_message_size_mb", "require_2fa", "outbound_footer"]);
+        list.EnumerateArray().Select(p => p.GetProperty("key").GetString()).Should().Contain(["max_message_size_mb", "outbound_footer"]).And.NotContain("require_2fa", "sign-in policies are BlueID's (docs/13)");
         (await admin.PutAsJsonAsync("/api/v1/admin/policies/max_message_size_mb", new { value = "big" })).StatusCode.Should().Be(HttpStatusCode.BadRequest);
         (await admin.PutAsJsonAsync("/api/v1/admin/policies/no_such_key", new { value = 1 })).StatusCode.Should().Be(HttpStatusCode.NotFound);
 
@@ -326,10 +326,8 @@ public class AdminConsoleTests(StackFixture stack)
     }
 
     [Fact]
-    public async Task Platform_admin_manages_tenants_and_support_sign_in_is_audited_and_announced()
+    public async Task Platform_admin_manages_tenants()
     {
-        // Another test turns on two-step verification for the platform administrator; this one signs in with the password only.
-        await Db(db => db.Users.IgnoreQueryFilters().Where(u => u.PrimaryEmail == StackFixture.PlatformAdmin).ExecuteUpdateAsync(u => u.SetProperty(x => x.TwoFactorEnabled, false).SetProperty(x => x.MustChangePassword, false)));
         using var platform = await Client(StackFixture.PlatformAdmin, StackFixture.PlatformAdminPassword);
         using var tenantAdmin = await Client("lan@bluemail.test");
         var tenants = await Data(await platform.GetAsync("/api/v1/admin/tenants"));
@@ -338,13 +336,6 @@ public class AdminConsoleTests(StackFixture stack)
         var detail = await Data(await platform.GetAsync($"/api/v1/admin/tenants/{bm}"));
         detail.GetProperty("usage").GetProperty("users").GetInt32().Should().BeGreaterThan(5);
 
-        var anna = await Db(db => db.Users.IgnoreQueryFilters().Where(u => u.PrimaryEmail == "anna@bluemail.test").Select(u => u.Id).SingleAsync());
-        (await platform.PostAsJsonAsync($"/api/v1/admin/tenants/{bm}/support-signin", new { userId = anna, reason = "" })).StatusCode.Should().Be(HttpStatusCode.BadRequest);
-        var link = (await Data(await platform.PostAsJsonAsync($"/api/v1/admin/tenants/{bm}/support-signin", new { userId = anna, reason = "Ticket #123: lost mail" }))).GetString()!;
-        link.Should().StartWith(StackFixture.IdentityUrl + "/account/support?ticket=");
-        (await Db(db => db.AuditLogs.IgnoreQueryFilters().AnyAsync(a => a.Action == "support.signin.start" && a.EntityId == anna.ToString()))).Should().BeTrue();
-        (await Db(db => db.Messages.IgnoreQueryFilters().AnyAsync(m => m.Subject!.StartsWith("Đăng nhập hộ để hỗ trợ: anna@bluemail.test")))).Should().BeTrue(
-            "the tenant's administrators are told");
 
         // Suspension mode: 450 (retry) by default, 550 when the platform says so.
         var body = new

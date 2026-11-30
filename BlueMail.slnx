@@ -7,7 +7,6 @@
     <Project Path="src/BlueMail.Dkim/BlueMail.Dkim.csproj" />
     <Project Path="src/BlueMail.Dns/BlueMail.Dns.csproj" />
     <Project Path="src/BlueMail.Domain/BlueMail.Domain.csproj" />
-    <Project Path="src/BlueMail.Identity/BlueMail.Identity.csproj" />
     <Project Path="src/BlueMail.Imap/BlueMail.Imap.csproj" />
     <Project Path="src/BlueMail.Infrastructure/BlueMail.Infrastructure.csproj" />
     <Project Path="src/BlueMail.MailStore/BlueMail.MailStore.csproj" />

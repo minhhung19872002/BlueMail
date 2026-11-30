@@ -14,7 +14,7 @@ public class DomainRecordTests
 {
     private static readonly BmSettings Settings = new()
     {
-        DbConnection = "x", MasterKeyBase64 = "x", Valkey = "x", S3Endpoint = "x", S3AccessKey = "x", S3SecretKey = "x", IdentityUrl = "x", WebUrl = "x",
+        DbConnection = "x", MasterKeyBase64 = "x", Valkey = "x", S3Endpoint = "x", S3AccessKey = "x", S3SecretKey = "x", WebUrl = "x",
         MailHostname = "mx.bluemail.test",
     };
 

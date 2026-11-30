@@ -197,4 +197,5 @@ BlueID.AspNetCore.BlueIdEndpointExtensions.MapBlueIdEvents(app, "/blueid/events"
 BlueID.AspNetCore.BlueIdTenantStatusEndpoint.MapBlueIdTenantStatus(app, "/blueid/tenants/{tid}/status").AllowAnonymous();
 BlueIdBff.Map(app, settings);
 
+await BlueMail.Api.DatabaseStartup.RunAsync(app.Services, builder.Configuration, settings); // migrations and the platform tenant (docs/13 B7)
 app.Run();

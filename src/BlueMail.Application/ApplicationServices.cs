@@ -55,7 +55,7 @@ public static class ApplicationServices
                 o.Password.RequireUppercase = false;
                 o.Password.RequireNonAlphanumeric = false;
                 o.Password.RequiredUniqueChars = 4;
-                o.Lockout.MaxFailedAccessAttempts = 1000; // the real limit is the tenant policy lockout_attempts (SignInService)
+                o.Lockout.MaxFailedAccessAttempts = 1000; // nobody signs in with these passwords: BlueID does (docs/13)
                 o.Lockout.DefaultLockoutTimeSpan = TimeSpan.FromMinutes(15);
                 o.Lockout.AllowedForNewUsers = true;
             })
@@ -89,7 +89,6 @@ public static class ApplicationServices
         services.AddScoped<Features.Calendar.Invites>();
         services.AddScoped<Features.Calendar.Calendars>();
         services.AddScoped<Features.Calendar.RoomBooker>();
-        services.AddScoped<Features.Security.AccountNotices>();
         services.AddScoped<Features.Rules.MailboxRules>();
         services.AddScoped<Features.Rules.AwayDecliner>();
         services.AddScoped<Features.Rules.InviteTracker>();

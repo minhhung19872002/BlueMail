@@ -23,7 +23,7 @@ Decisions: `docs/00-quyet-dinh-ky-thuat.md`. Bugs (including our own): `docs/08-
 ## Layout (Phase 1)
 - `src/BlueMail.Domain` entities · `Infrastructure` (EF context, migrations, security, audit, localisation JSON)
   · `MailStore` (IMailStore, the only writer of mail.*) · `Application` (MediatR features, provisioning, seeder,
-  web plumbing) · `Identity` (BlueID) · `Api`.
+  web plumbing) · `Api` (sign-in is the shared BlueID's, docs/13; the API migrates the database at start).
 - DI: every process `AddBlueMailApplicationCore()`; only the API `AddBlueMailApiFeatures()` (needs ICurrentUser).
 - Migrations: generated ones + hand-written `MailStorePartitionedTables` (partitioned tables, triggers). Never edit a
   committed migration. `dotnet ef migrations add <Name> -p src/BlueMail.Infrastructure -s src/BlueMail.Infrastructure -o Persistence/Migrations`.
@@ -47,7 +47,7 @@ Decisions: `docs/00-quyet-dinh-ky-thuat.md`. Bugs (including our own): `docs/08-
 - `BlueMail.Protocols.Smtp`: `SmtpServerSession` (state machine, no I/O, `ISmtpHandler` hooks) + `SmtpTransport`
   (stream framing, DATA/BDAT to temp files, STARTTLS). Reused by submission (Phase 4).
 - `BlueMail.Mx` runs in the dev compose (`mx`, 10.77.0.25, image `bluemail/server:dev`, `command: [mx]`); rebuild it
-  after code changes: `docker compose … up -d --build mx`. It needs a migrated DB (run identity once).
+  after code changes: `docker compose … up -d --build mx`. It needs a migrated DB (start the API once).
 - `PgMailStore.DeliverAsync`: S3 first (chunked AES-GCM per tenant, `ChunkedAead`), then one PG transaction, then
   the Valkey event `bm:mbx:<mailbox>`. Only `MessageFacts.Extract` decides what is indexed.
 - Integration tests start Garage too (StackFixture); the Garage image has no shell: wait on log lines, not port probes.
@@ -67,8 +67,8 @@ Decisions: `docs/00-quyet-dinh-ky-thuat.md`. Bugs (including our own): `docs/08-
   Every dispatcher step is idempotent by the fixed Message-ID; keep it that way.
 - Raw SQL via `SqlQuery<T>`: column aliases must be snake_case (naming convention applies, BUG-030).
 - Outbound runs in the dev compose (`outbound`, 10.77.0.26); rebuild with mx. Dev DKIM keys are imported by
-  `dev-run.sh identity` (BM_DEV_DKIM_DIR). In the doitac container OpenDKIM signs and dkimpy-milter verifies (BUG-027).
-- Start `dev-run.sh identity` and `api` one after the other: two `dotnet run` builds at once lock shared obj/ files.
+  the API's sample seeding (BM_DEV_DKIM_DIR, tests only until docs/13 B6). In the doitac container OpenDKIM signs and dkimpy-milter verifies (BUG-027).
+- Start `dev-run.sh api` and `imap` one after the other: two `dotnet run` builds at once lock shared obj/ files.
 - Docker's embedded DNS answers PTR of container IPs with container names; ask CoreDNS (@10.77.0.53) in checks.
 - Dev keys in git are intentional (docs/00 D12).
 
@@ -133,7 +133,7 @@ Decisions: `docs/00-quyet-dinh-ky-thuat.md`. Bugs (including our own): `docs/08-
 - Perf: `tests/perf/fill.sql` / `cleanup.sql` (synthetic rows, dev only), `api_latency.py`, `smtp_load.py`, `imap_idle_load.py`.
   The conversation list has two paths (D30); keep `ConversationPagingTests` green when touching it.
 - Backups: `scripts/backup.sh` / `restore.sh` (pg_dump + rclone); drill numbers in docs/03.
-- E2E: dev stack up (identity, api, vite 5173), then `cd tests/e2e && npx playwright test` (installed Chrome, 1366×768 + 375×812,
+- E2E: dev stack up (api, vite 5173), then `cd tests/e2e && npx playwright test` (installed Chrome, 1366×768 + 375×812,
   checks no horizontal scrolling). Wait for the request you trigger (`waitForResponse`), not for a toast that may be an old one.
   Settings checkboxes/switches follow the saved settings: `click()` + wait for the PUT, never `check()`. antd selects need
   `click({ force: true })`; wait for a drawer to be in the viewport before clicking in it; multi-select menus stay open after a
@@ -159,7 +159,7 @@ Decisions: `docs/00-quyet-dinh-ky-thuat.md`. Bugs (including our own): `docs/08-
 ## BlueID (docs/13)
 - Sign-in is BlueID's only (no `BM_IDENTITY`). Dev: BlueID dev on the host (`id.blue.test:54443`, BlueID docs/12); set
   `BM_BLUEID_KEY_FILE` (bluemail.key.pem, outside the repo) and `BM_BLUEID_CA_FILE` (Caddy root) for `dev-run.sh api|imap` and compose.
-  Database `bluemail_blueid`; `dev-run.sh identity` only seeds the old sample database until B6.
+  Database `bluemail_blueid` (migrated by the API at start). Sample data (`BM_SEED_SAMPLE_DATA`) is for the integration tests only until B6.
 - Restore needs `GITHUB_PACKAGES_TOKEN` (user env var; a shell opened before it was set must read it from the user environment).
 - Integration tests: every sign-in is a token of `FakeBlueId` (`OidcLogin.LoginAsync`, `StackFixture.SignInNewPersonAsync`,
   `PushBlueIdEventAsync`); account commands answer 409 `managed_by_blueid`.

@@ -1,6 +1,4 @@
 using System.Security.Cryptography;
-using BlueMail.Identity.Services;
-using BlueMail.Infrastructure.Security;
 using DotNet.Testcontainers.Builders;
 using DotNet.Testcontainers.Containers;
 using Microsoft.AspNetCore.Hosting;
@@ -17,7 +15,6 @@ namespace BlueMail.IntegrationTests.Infrastructure;
 /// </summary>
 public sealed class StackFixture : IAsyncLifetime
 {
-    public const string IdentityUrl = "http://id.test";
     public const string WebUrl = "http://web.test";
     public const string PlatformAdmin = "admin@platform.test";
     public const string PlatformAdminPassword = "Platform-Admin-2026!";
@@ -46,7 +43,6 @@ public sealed class StackFixture : IAsyncLifetime
         .WithWaitStrategy(Wait.ForUnixContainer().UntilMessageIsLogged("S3 API server listening")) // image has no shell for port probes
         .Build();
 
-    public WebApplicationFactory<SignInService> Identity { get; private set; } = null!;
     public WebApplicationFactory<BlueMail.Api.ApiAssemblyMarker> Api { get; private set; } = null!;
     public string ConnectionString { get; private set; } = "";
 
@@ -62,7 +58,6 @@ public sealed class StackFixture : IAsyncLifetime
             await cmd.ExecuteNonQueryAsync();
         }
 
-        var (signing, encryption) = OidcKeys.Generate();
         var env = new Dictionary<string, string>
         {
             ["ASPNETCORE_ENVIRONMENT"] = "Testing",
@@ -72,11 +67,8 @@ public sealed class StackFixture : IAsyncLifetime
             ["BM_S3_ENDPOINT"] = $"http://{_s3.Hostname}:{_s3.GetMappedPublicPort(3900)}",
             ["BM_S3_ACCESS_KEY"] = S3AccessKey,
             ["BM_S3_SECRET_KEY"] = S3SecretKey,
-            ["BM_IDENTITY_URL"] = IdentityUrl,
             ["BM_WEB_URL"] = WebUrl,
             ["BM_MAIL_HOSTNAME"] = "mx.bluemail.test",
-            ["BM_OIDC_SIGNING_KEY"] = signing,
-            ["BM_OIDC_ENCRYPTION_KEY"] = encryption,
             ["BM_PSL_URL"] = "off", // tests never download; PublicSuffixFeedTests drive the feed directly
             // Every test reaches the API from the same in-process "client IP": the per-IP limit (600/min in production) would
             // throttle the suite itself once it has enough tests. No test exercises that limit.
@@ -98,9 +90,7 @@ public sealed class StackFixture : IAsyncLifetime
             Environment.SetEnvironmentVariable(k, v);
         }
 
-        Identity = new WebApplicationFactory<SignInService>().WithWebHostBuilder(b => b.UseEnvironment("Testing"));
-        _ = Identity.Server; // start: migrate + seed (the sample people until docs/13 B6)
-        Api = BlueIdApi; // sign-in through BlueID only (docs/13 B7): tests get tokens from the test BlueID
+        Api = BlueIdApi; // migrates and seeds the sample people at start (until docs/13 B6); tokens come from the test BlueID
     }
 
     public async Task DisposeAsync()
@@ -119,9 +109,6 @@ public sealed class StackFixture : IAsyncLifetime
         {
             File.Delete(_blueIdClientKey);
         }
-
-
-        await Identity.DisposeAsync();
         await _pg.DisposeAsync();
         await _valkey.DisposeAsync();
         await _s3.DisposeAsync();

@@ -149,7 +149,6 @@ export const adminApi = {
   updateTenant: (id: string, t: Omit<TenantDetail, "id" | "code" | "status" | "usage">) => api.put<boolean>(`/api/v1/admin/tenants/${id}`, { id, ...t }),
   setTenantStatus: (id: string, status: "ACTIVE" | "SUSPENDED") => api.put<boolean>(`/api/v1/admin/tenants/${id}/status`, { status }),
   exportTenant: (id: string) => api.post<string>(`/api/v1/admin/tenants/${id}/export`, {}),
-  supportSignIn: (id: string, userId: string, reason: string) => api.post<string>(`/api/v1/admin/tenants/${id}/support-signin`, { userId, reason }),
 };
 
 export function download(blob: Blob, name: string) {
