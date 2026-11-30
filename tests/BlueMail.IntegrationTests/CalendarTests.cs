@@ -401,6 +401,71 @@ public class CalendarTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task Updated_invitations_and_answers_move_the_outdated_ones_to_trash_when_asked()
+    {
+        using var lucas = await Client("lucas@acme.test");
+        using var priya = await Client("priya@acme.test");
+        var title = "Updated " + Guid.NewGuid().ToString("N")[..6];
+        var start = new DateTimeOffset(2027, 7, 6, 9, 0, 0, TimeSpan.Zero);
+        object Body(DateTimeOffset at) => new
+        {
+            summary = title, start = at, end = at.AddHours(1), allDay = false, timeZone = "UTC",
+            attendees = new[] { new { name = "Priya", address = "priya@acme.test" } },
+        };
+
+        async Task<Guid> Trash(HttpClient c) => (await Data(await c.GetAsync("/api/v1/mail/labels"))).GetProperty("labels").EnumerateArray()
+            .First(l => l.GetProperty("systemKey").GetString() == "TRASH").GetProperty("id").GetGuid();
+        async Task<List<Guid>> Messages(HttpClient c, string subject, Guid? label = null) =>
+            (await Data(await c.GetAsync($"/api/v1/mail/conversations?{(label is { } l ? $"labelId={l}" : "view=all")}&limit=100&threads=false")))
+            .GetProperty("items").EnumerateArray().Where(x => x.GetProperty("subject").GetString() == subject)
+            .Select(x => x.GetProperty("latestMessageId").GetGuid()).ToList();
+
+        (await priya.PutAsJsonAsync("/api/v1/me/settings", new { deleteUpdatedInvitations = true })).EnsureSuccessStatusCode();
+        (await lucas.PutAsJsonAsync("/api/v1/me/settings", new { deleteUpdatedInvitations = true })).EnsureSuccessStatusCode();
+        try
+        {
+            var id = (await Data(await lucas.PostAsJsonAsync("/api/v1/calendar/events", Body(start)))).GetProperty("id").GetGuid();
+            var first = await LatestMessage(priya, "Invitation: " + title);
+            await Data(await lucas.PutAsJsonAsync($"/api/v1/calendar/events/{id}", Body(start.AddHours(2))));
+
+            // The first invitation went to Trash ("all mail" leaves Trash out); the update stays.
+            var update = (await Messages(priya, "Invitation: " + title)).Single();
+            update.Should().NotBe(first);
+            (await Messages(priya, "Invitation: " + title, await Trash(priya))).Should().Equal(first);
+
+            // Priya answers Yes, then Maybe: Lucas keeps only her latest answer outside Trash.
+            await Data(await priya.PostAsJsonAsync($"/api/v1/mail/messages/{update}/invite/respond", new { response = "ACCEPTED" }));
+            var yes = await LatestMessage(lucas, "Accepted: " + title);
+            await Data(await priya.PostAsJsonAsync($"/api/v1/mail/messages/{update}/invite/respond", new { response = "TENTATIVE" }));
+            await LatestMessage(lucas, "Tentative: " + title);
+            var lucasTrash = await Trash(lucas);
+            (await Messages(lucas, "Accepted: " + title, lucasTrash)).Should().Equal(yes);
+            (await Messages(lucas, "Tentative: " + title, lucasTrash)).Should().BeEmpty();
+        }
+        finally
+        {
+            (await priya.PutAsJsonAsync("/api/v1/me/settings", new { deleteUpdatedInvitations = false })).EnsureSuccessStatusCode();
+            (await lucas.PutAsJsonAsync("/api/v1/me/settings", new { deleteUpdatedInvitations = false })).EnsureSuccessStatusCode();
+        }
+
+        // Off (the default): nothing is moved.
+        var other = "Kept " + Guid.NewGuid().ToString("N")[..6];
+        var keptId = (await Data(await lucas.PostAsJsonAsync("/api/v1/calendar/events", new
+        {
+            summary = other, start, end = start.AddHours(1), allDay = false, timeZone = "UTC",
+            attendees = new[] { new { name = "Priya", address = "priya@acme.test" } },
+        }))).GetProperty("id").GetGuid();
+        await LatestMessage(priya, "Invitation: " + other);
+        await Data(await lucas.PutAsJsonAsync($"/api/v1/calendar/events/{keptId}", new
+        {
+            summary = other, start = start.AddHours(3), end = start.AddHours(4), allDay = false, timeZone = "UTC",
+            attendees = new[] { new { name = "Priya", address = "priya@acme.test" } },
+        }));
+        (await Messages(priya, "Invitation: " + other)).Should().HaveCount(2);
+        (await Messages(priya, "Invitation: " + other, await Trash(priya))).Should().BeEmpty();
+    }
+
+    [Fact]
     public async Task Contact_details_are_kept_and_birthdays_show_on_the_owners_calendar_only()
     {
         using var sofia = await Client("sofia@acme.test");

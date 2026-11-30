@@ -1118,7 +1118,8 @@
       },
       "declined": "Hiện cuộc họp đã từ chối (gạch ngang)",
       "timeScale": "Độ chia thời gian",
-      "minutes": "{count, plural, other {# phút}}"
+      "minutes": "{count, plural, other {# phút}}",
+      "deleteUpdated": "Xoá lời mời và thư trả lời đã có bản cập nhật (chuyển vào Thùng rác)"
     },
     "autoArchive": {
       "title": "Tự lưu trữ thư đã đọc trong Hộp thư đến",

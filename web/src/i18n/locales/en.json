@@ -1118,7 +1118,8 @@
       },
       "declined": "Show declined events (struck through)",
       "timeScale": "Time scale",
-      "minutes": "{count, plural, one {# minute} other {# minutes}}"
+      "minutes": "{count, plural, one {# minute} other {# minutes}}",
+      "deleteUpdated": "Delete invitations and responses that have been updated (to Trash)"
     },
     "autoArchive": {
       "title": "AutoArchive read mail in the Inbox",

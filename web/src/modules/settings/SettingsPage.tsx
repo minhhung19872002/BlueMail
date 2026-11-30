@@ -333,6 +333,11 @@ function CalendarOptions({ s, save }: { s: MailSettings; save: (p: Partial<MailS
           onChange={(calendarTimeScale: MailSettings["calendarTimeScale"]) => save({ calendarTimeScale })} />
       </Space>
       <Space wrap>
+        <Switch size="small" checked={s.deleteUpdatedInvitations} onChange={(deleteUpdatedInvitations) => save({ deleteUpdatedInvitations })}
+          aria-label={t("settings.calendar.deleteUpdated")} />
+        <Typography.Text>{t("settings.calendar.deleteUpdated")}</Typography.Text>
+      </Space>
+      <Space wrap>
         <Switch size="small" checked={s.showDeclinedEvents} onChange={(showDeclinedEvents) => save({ showDeclinedEvents })} aria-label={t("settings.calendar.declined")} />
         <Typography.Text>{t("settings.calendar.declined")}</Typography.Text>
       </Space>

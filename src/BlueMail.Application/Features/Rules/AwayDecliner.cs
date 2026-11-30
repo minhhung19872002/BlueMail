@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Logging;
 using BlueMail.Domain.Mail;
 using BlueMail.Infrastructure.Persistence;
 using BlueMail.MailStore;
@@ -6,16 +7,40 @@ using Microsoft.EntityFrameworkCore;
 namespace BlueMail.Application.Features.Rules;
 
 /// <summary>
-/// Outlook "Decline new invitations for events that occur during this period" (automatic replies): a new invitation, not
-/// one already answered, whose time starts within the away period gets a "No" sent to the organizer. Runs after delivery,
-/// from the mailbox rules (mail from outside) and from system mail (invitations inside the organisation).
+/// Meeting mail just delivered to a user's mailbox. First <see cref="InviteTracker"/> records it (and moves outdated
+/// invitations/answers to Trash when the user asked for that). Then Outlook "Decline new invitations for events that occur
+/// during this period" (automatic replies): a new invitation, not one already answered, whose time starts within the away
+/// period gets a "No" sent to the organizer. Runs after delivery, from the mailbox rules (mail from outside) and from
+/// system mail (invitations inside the organisation).
 /// </summary>
-public sealed class AwayDecliner(BlueMailDbContext db, PgMailStore store, Calendar.Invites invites)
+public sealed class AwayDecliner(BlueMailDbContext db, PgMailStore store, Calendar.Invites invites, InviteTracker tracker, ILogger<AwayDecliner> log)
 {
     public async Task CheckAsync(Guid tenant, Guid mailboxId, Guid messageId, CancellationToken ct)
     {
         var mailbox = await db.Mailboxes.IgnoreQueryFilters().AsNoTracking().FirstAsync(x => x.Id == mailboxId, ct);
         if (mailbox.OwnerKind != MailboxOwnerKind.User)
+        {
+            return;
+        }
+
+        var access = await store.OpenAsync(tenant, mailbox.OwnerId, mailboxId, ct);
+        (Calendar.CalendarEvent Event, HashSet<string> Mine)? loaded;
+        try
+        {
+            loaded = await invites.LoadAsync(access, messageId, ct);
+            if (loaded is { } l)
+            {
+                await tracker.TrackAsync(access, messageId, l.Event, ct);
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // Delivery is done; a meeting mail that cannot be read or tracked only misses this housekeeping.
+            log.LogError(ex, "Reading the meeting mail {Message} of mailbox {Mailbox} after delivery failed", messageId, mailboxId);
+            return;
+        }
+
+        if (loaded is not { } meeting)
         {
             return;
         }
@@ -26,18 +51,16 @@ public sealed class AwayDecliner(BlueMailDbContext db, PgMailStore store, Calend
             return;
         }
 
-        var access = await store.OpenAsync(tenant, mailbox.OwnerId, mailboxId, ct);
-        if (await invites.LoadAsync(access, messageId, ct) is not { } loaded || loaded.Event.Method != "REQUEST" || loaded.Event.Status == "CANCELLED"
-            || loaded.Event.Start >= until || loaded.Event.Start < from)
+        if (meeting.Event.Method != "REQUEST" || meeting.Event.Status == "CANCELLED" || meeting.Event.Start >= until || meeting.Event.Start < from)
         {
             return;
         }
 
-        if (await db.InviteResponses.IgnoreQueryFilters().AnyAsync(r => r.MailboxId == mailboxId && r.Uid == loaded.Event.Uid, ct))
+        if (await db.InviteResponses.IgnoreQueryFilters().AnyAsync(r => r.MailboxId == mailboxId && r.Uid == meeting.Event.Uid, ct))
         {
             return; // an update of a meeting already answered
         }
 
-        await invites.RespondAsync(access, messageId, loaded.Event, loaded.Mine, "DECLINED", sendReply: true, ct);
+        await invites.RespondAsync(access, messageId, meeting.Event, meeting.Mine, "DECLINED", sendReply: true, ct);
     }
 }

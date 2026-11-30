@@ -856,6 +856,19 @@ internal sealed class CalendarFeedConfig : IEntityTypeConfiguration<BlueMail.Dom
     }
 }
 
+internal sealed class InviteMessageConfig : IEntityTypeConfiguration<InviteMessage>
+{
+    public void Configure(EntityTypeBuilder<InviteMessage> b)
+    {
+        b.ToTable("invite_messages", "mail");
+        b.Property(x => x.Uid).HasMaxLength(255);
+        b.Property(x => x.Method).HasMaxLength(16);
+        b.Property(x => x.Attendee).HasMaxLength(320);
+        b.HasIndex(x => x.MessageId).IsUnique();
+        b.HasIndex(x => new { x.MailboxId, x.Uid });
+    }
+}
+
 internal sealed class InviteResponseConfig : IEntityTypeConfiguration<InviteResponse>
 {
     public void Configure(EntityTypeBuilder<InviteResponse> b)

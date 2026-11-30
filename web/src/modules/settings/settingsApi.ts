@@ -66,6 +66,8 @@ export interface MailSettings {
   showWeekNumbers: boolean;
   /** Outlook calendar "Time scale": minutes per row of the day and week grid. */
   calendarTimeScale: 5 | 6 | 10 | 15 | 30 | 60;
+  /** Outlook "Delete invitations and responses that have been updated". */
+  deleteUpdatedInvitations: boolean;
   /** Outlook "Show declined events" on my own calendar. */
   showDeclinedEvents: boolean;
   /** Outlook "Add a global calendar" (Vietnamese lunar): the lunar date under each day. */

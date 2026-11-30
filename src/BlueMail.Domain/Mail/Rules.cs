@@ -140,6 +140,29 @@ public class ForwardingAddress : TenantEntity
 /// The user's answer to a meeting invitation (PROMPT 6.3, iMIP RFC 6047): one row per mailbox and event UID, so the
 /// card shows it on every copy of the invitation and an update (higher SEQUENCE) can be answered again.
 /// </summary>
+/// <summary>
+/// Which message of a mailbox carries which meeting mail (iTIP method, UID, sequence, and for answers who answered), so
+/// Outlook's "Delete invitations and responses that have been updated" can find the outdated ones.
+/// </summary>
+public class InviteMessage : ITenantOwned
+{
+    public Guid Id { get; set; }
+    public Guid TenantId { get; set; }
+    public Guid MailboxId { get; set; }
+    public Guid MessageId { get; set; }
+    public string Uid { get; set; } = "";
+
+    /// <summary>REQUEST, CANCEL, REPLY or COUNTER.</summary>
+    public string Method { get; set; } = "";
+
+    public int Sequence { get; set; }
+
+    /// <summary>For REPLY and COUNTER: the attendee who answered (lower case); empty otherwise.</summary>
+    public string Attendee { get; set; } = "";
+
+    public DateTimeOffset ReceivedAt { get; set; }
+}
+
 public class InviteResponse : ITenantOwned
 {
     public Guid Id { get; set; }

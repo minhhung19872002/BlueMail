@@ -78,6 +78,9 @@ public sealed record MailSettings
     /// <summary>Outlook "Compose messages in this format": HTML or PLAIN (new messages start that way).</summary>
     public string ComposeFormat { get; init; } = "HTML";
 
+    /// <summary>Outlook "Delete invitations and responses that have been updated": outdated meeting mail goes to Trash.</summary>
+    public bool DeleteUpdatedInvitations { get; init; }
+
     /// <summary>Outlook "Show declined events": meetings I declined stay on my own calendar (struck through, never busy).</summary>
     public bool ShowDeclinedEvents { get; init; }
 
