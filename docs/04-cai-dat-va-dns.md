@@ -119,3 +119,12 @@ BlueMail đăng nhập và đọc danh bạ qua BlueID dùng chung. Trên máy d
   BlueMail tin riêng chứng chỉ đó qua `BM_BLUEID_CA_FILE` (không tắt kiểm chứng chỉ).
 - Khoá riêng của ứng dụng `bluemail` (sinh bằng `scripts/dev-product-key.py bluemail` trong kho BlueID) để **ngoài** kho BlueMail,
   trỏ bằng `BM_BLUEID_KEY_FILE`.
+- Gói `BlueID.AspNetCore` khi chưa có trên GitHub Packages (docs/00 D37): `dotnet pack src/BlueID.AspNetCore -c Release -o D:\Source\_feedslueid -p:Version=1.18.0-local.1`
+  trong bản clone BlueID; trong NuGet config **của người dùng** (không phải của kho): `dotnet nuget add source D:\Source\_feedslueid -n blueid-local`
+  và tắt nguồn `blueid` (`<disabledPackageSources><add key="blueid" value="true" /></disabledPackageSources>`). Khi có gói thật: bỏ hai
+  dòng đó, đặt `GITHUB_PACKAGES_TOKEN` (classic, chỉ `read:packages`).
+- Ứng dụng `bluemail` khai ở `deploy/dev/products/product-clients.json` của BlueID (tệp bị git bỏ qua): redirect
+  `http://localhost:5173/signin-oidc`, logout `http://localhost:5173/signout-callback-oidc`, back-channel
+  `http://localhost:5080/blueid/backchannel-logout`, sự kiện `http://localhost:5080/blueid/events`, `jwksFile` `bluemail.jwks.json`.
+  Kiểm: `python scripts/dev-product-check.py [--resolve id.blue.test=127.0.0.1] bluemail https://api.mail.blue.test "mail.read mail.send mail.settings"` → `PRODUCT CHECK: PASS`.
+

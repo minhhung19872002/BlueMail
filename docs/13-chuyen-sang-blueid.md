@@ -99,7 +99,7 @@ hộp thư theo `sub`, rồi gửi thư mẫu qua SMTP như cũ. CSDL dev của 
 
 | Bước | Nội dung | Phép thử chính |
 |---|---|---|
-| **B0** Môi trường | BlueID dev (4 container + web/api trên máy), CA Caddy, khoá `bluemail`, `product-clients.json` của BlueID (redirect/logout/back-channel/events về BlueMail trên máy), gói `BlueID.AspNetCore` (mục 5), `nuget.config` | `dev-product-check.py bluemail https://api.mail.blue.test "mail.read mail.send mail.settings"` → PASS |
+| **B0** Môi trường ✅ 2026-11-30 (product check 7/7 PASS) | BlueID dev (4 container + web/api trên máy), CA Caddy, khoá `bluemail`, `product-clients.json` của BlueID (redirect/logout/back-channel/events về BlueMail trên máy), gói `BlueID.AspNetCore` (mục 5), `nuget.config` | `dev-product-check.py bluemail https://api.mail.blue.test "mail.read mail.send mail.settings"` → PASS |
 | **B1** Nền | `AddBlueId` (api, worker, imap, submission), cấu hình `BM_BLUEID_*`, cờ `BM_IDENTITY`; `ICurrentUser` từ `sub/tid/sid/roles/lic`; bản sao `directory` + đồng bộ delta; bộ phát thẻ giả trong tests | tích hợp chạy được với cả hai cờ |
 | **B2** Sự kiện | `/blueid/events`, back-channel logout, handler idempotent (hộp thư theo giấy phép, thu hồi, nhóm, tên miền), kênh Valkey tới imap/submission, tình trạng tenant | tích hợp: từng loại sự kiện, gửi lại không đổi kết quả |
 | **B3** Web BFF | đăng nhập/xuất qua BlueID, cookie, CSRF, SignalR; bỏ `oidc-client-ts`; re-challenge `insufficient_claims` | e2e (1); toàn bộ e2e với người dùng mẫu BlueID |
