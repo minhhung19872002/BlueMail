@@ -1,0 +1,100 @@
+import { expect, test } from "@playwright/test";
+import { expectNoHorizontalScroll, isPhone, openCompose, signIn, tag } from "./helpers";
+
+// Second batch of Outlook parity screens made while vite was stopped.
+
+test("storage page: space per folder, largest messages, delete older", async ({ page }) => {
+  await signIn(page, "hoa@bluemail.test", "/settings/storage");
+  await expect(page.getByRole("heading", { name: "Dung lượng" })).toBeVisible();
+  await expect(page.getByRole("columnheader", { name: "Thư mục" })).toBeVisible();
+  await expect(page.getByText("Thư lớn nhất")).toBeVisible();
+  const clean = page.getByRole("button", { name: /^Xoá thư cũ trong / }).first();
+  await clean.click();
+  await page.getByRole("menuitem", { name: "2 năm" }).click();
+  await expect(page.getByText(/^Xoá thư cũ trong .+\?$/)).toBeVisible();
+  await page.getByRole("button", { name: "Hủy" }).click();
+  await expectNoHorizontalScroll(page);
+  await page.screenshot({ path: `out/storage-${page.viewportSize()?.width}.png`, fullPage: true });
+});
+
+test("read in plain text, with 'show as HTML' for one message", async ({ page }) => {
+  test.skip(isPhone(page), "same reading pane on phones");
+  await signIn(page, "hoa@bluemail.test", "/settings");
+  const toggle = page.getByRole("switch", { name: "Đọc mọi thư ở dạng văn bản thuần" });
+  if (!(await toggle.isChecked())) {
+    const saved = page.waitForResponse((r) => r.url().endsWith("/api/v1/me/settings") && r.request().method() === "PUT");
+    await toggle.click();
+    await saved;
+  }
+  try {
+    await page.goto("/mail/inbox");
+    await page.locator(".bm-conv-main").first().click();
+    const note = page.getByText("Thư này đã được chuyển sang văn bản thuần.").first();
+    if (await note.isVisible({ timeout: 5_000 }).catch(() => false)) {
+      await page.screenshot({ path: `out/plain-read-${page.viewportSize()?.width}.png` });
+      await page.getByRole("button", { name: "Hiện dạng HTML" }).first().click();
+      await expect(note).toHaveCount(0);
+    }
+  } finally {
+    await page.goto("/settings");
+    const off = page.getByRole("switch", { name: "Đọc mọi thư ở dạng văn bản thuần" });
+    const saved = page.waitForResponse((r) => r.url().endsWith("/api/v1/me/settings") && r.request().method() === "PUT");
+    await off.click();
+    await saved;
+    await expect(off).not.toBeChecked();
+  }
+});
+
+test("calendar: duplicate an event and change one occurrence of a series", async ({ page }) => {
+  test.skip(isPhone(page), "calendar navigation differs on phones");
+  const title = `Giao ban ${tag()}`;
+  await signIn(page, "hoa@bluemail.test", "/calendar");
+  await page.getByRole("button", { name: "Sự kiện mới" }).click();
+  const editor = page.getByRole("dialog", { name: "Sự kiện mới" });
+  await editor.getByRole("textbox", { name: "Tiêu đề" }).fill(title);
+  await editor.getByRole("combobox", { name: "Lặp lại" }).click({ force: true });
+  await page.locator(".ant-select-dropdown:visible .ant-select-item-option", { hasText: "Hằng ngày" }).click();
+  const created = page.waitForResponse((r) => r.url().endsWith("/api/v1/calendar/events") && r.request().method() === "POST");
+  await editor.getByRole("button", { name: "Lưu" }).click();
+  expect((await created).ok()).toBeTruthy();
+
+  // Open one occurrence: "Only this one" saves a separate event.
+  await page.getByRole("button", { name: new RegExp(title) }).first().click();
+  await page.getByRole("button", { name: "Sửa" }).click();
+  await page.getByRole("button", { name: "Chỉ lần này" }).click();
+  const one = page.getByRole("dialog", { name: "Sửa sự kiện" });
+  await expect(one.getByRole("combobox", { name: "Lặp lại" })).toBeHidden();
+  await one.getByRole("textbox", { name: "Tiêu đề" }).fill(title + " (riêng)");
+  const split = page.waitForResponse((r) => r.url().includes("occurrence=") && r.request().method() === "PUT");
+  await one.getByRole("button", { name: "Lưu" }).click();
+  expect((await split).ok()).toBeTruthy();
+  await expect(page.getByRole("button", { name: new RegExp(`${title} \\(riêng\\)`) }).first()).toBeVisible();
+
+  // Duplicate opens a new event with the same title.
+  await page.getByRole("button", { name: new RegExp(`${title} \\(riêng\\)`) }).first().click();
+  await page.getByRole("button", { name: "Nhân bản" }).click();
+  const copy = page.getByRole("dialog", { name: "Sự kiện mới" });
+  await expect(copy.getByRole("textbox", { name: "Tiêu đề" })).toHaveValue(title + " (riêng)");
+  await page.screenshot({ path: `out/duplicate-event-${page.viewportSize()?.width}.png` });
+  await copy.getByRole("button", { name: "Hủy" }).click();
+});
+
+test("compose: save the sent copy in a label, horizontal line", async ({ page }) => {
+  test.skip(isPhone(page), "same compose window on phones");
+  await signIn(page, "hoa@bluemail.test");
+  await openCompose(page);
+  const toolbar = page.getByRole("toolbar", { name: "Định dạng" });
+  const body = page.locator(".ProseMirror").first();
+  await body.fill("Đoạn một");
+  await toolbar.getByRole("button", { name: "Đường kẻ ngang" }).click();
+  await expect(body.locator("hr")).toHaveCount(1);
+  await page.getByRole("button", { name: "Tùy chọn thư" }).click();
+  const sentTo = page.getByRole("menuitem", { name: "Lưu bản đã gửi vào" });
+  if (await sentTo.isVisible()) {
+    await sentTo.hover();
+    await expect(page.getByRole("menuitem", { name: "Chỉ Đã gửi" })).toBeVisible();
+  }
+  await page.screenshot({ path: `out/save-sent-to-${page.viewportSize()?.width}.png` });
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Huỷ thư nháp" }).click();
+});
