@@ -108,4 +108,37 @@ public class RoomTests(StackFixture stack)
         (await tuan.DeleteAsync($"/api/v1/calendar/events/{id}?occurrence={Uri.EscapeDataString(start.AddDays(14).ToString("O"))}")).EnsureSuccessStatusCode();
         RoomAnswer(await Data(await hoa.PostAsJsonAsync("/api/v1/calendar/events", Meeting("Chen lại " + tag, start.AddDays(14), 30, room))), room).Should().Be("ACCEPTED");
     }
+
+    [Fact]
+    public async Task Parallel_bookings_of_one_room_slot_never_fail_and_exactly_one_wins()
+    {
+        // BUG-102: the room's EXCLUDE constraint checks after inserting into the index, so two bookings of the same slot at the same
+        // moment can wait on each other; Postgres then answers 40P01 (deadlock) instead of 23P01, and that request was a 500.
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        var room = $"dua-{tag}@bluemail.test";
+        using var tuan = await Client("tuan@bluemail.test");
+        using var hoa = await Client("hoa@bluemail.test");
+        var tenant = (await Data(await tuan.GetAsync("/api/v1/me"))).GetProperty("tenantId").GetGuid();
+        await stack.AddResourceAccountAsync(tenant, "ROOM", room, "Phòng đua " + tag, 4, null);
+
+        var start = DateTimeOffset.UtcNow.Date.AddDays(200 + Random.Shared.Next(0, 300)).AddHours(2);
+        for (var round = 0; round < 15; round++)
+        {
+            var slot = new DateTimeOffset(start.AddHours(round), TimeSpan.Zero);
+            using var gate = new SemaphoreSlim(0);
+            var tasks = Enumerable.Range(0, 10).Select(i => Task.Run(async () =>
+            {
+                await gate.WaitAsync();
+                var r = await (i % 2 == 0 ? tuan : hoa).PostAsJsonAsync("/api/v1/calendar/events", Meeting($"Đua {round}.{i} {tag}", slot, 30, room));
+                return (r.StatusCode, Body: await r.Content.ReadAsStringAsync());
+            })).ToList();
+            gate.Release(tasks.Count);
+            var results = await Task.WhenAll(tasks);
+
+            results.Where(x => x.StatusCode != HttpStatusCode.OK && x.StatusCode != HttpStatusCode.Created).Select(x => $"{(int)x.StatusCode} {x.Body}")
+                .Should().BeEmpty($"round {round}: every booking request is answered");
+            results.Select(x => RoomAnswer(JsonDocument.Parse(x.Body).RootElement.GetProperty("data"), room)).Count(a => a == "ACCEPTED")
+                .Should().Be(1, $"round {round}: the slot goes to exactly one meeting");
+        }
+    }
 }

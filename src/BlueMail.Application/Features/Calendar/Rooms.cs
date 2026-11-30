@@ -81,18 +81,22 @@ public sealed class RoomBooker(BlueMailDbContext db)
     // when one time is taken, the room declines and holds nothing for the event.
     private async Task<bool> TryBookAsync(CalendarItem e, Room room, List<(DateTimeOffset Start, DateTimeOffset End)> times, CancellationToken ct)
     {
-        var rows = times.Select(t => new RoomBooking { TenantId = e.TenantId, RoomId = room.Id, EventId = e.Id, StartAt = t.Start.ToUniversalTime(), EndAt = t.End.ToUniversalTime() }).ToList();
-        await using (var tx = await db.Database.BeginTransactionAsync(ct))
+        for (var attempt = 1; ; attempt++)
         {
-            await db.RoomBookings.Where(b => b.EventId == e.Id && b.RoomId == room.Id).ExecuteDeleteAsync(ct);
-            db.RoomBookings.AddRange(rows);
+            var rows = times.Select(t => new RoomBooking { TenantId = e.TenantId, RoomId = room.Id, EventId = e.Id, StartAt = t.Start.ToUniversalTime(), EndAt = t.End.ToUniversalTime() }).ToList();
+            await using var tx = await db.Database.BeginTransactionAsync(ct);
             try
             {
+                // Bookings of one room take turns (BUG-102): the EXCLUDE constraint checks after inserting into its index, so two
+                // bookings of one slot at the same moment would wait on each other and Postgres would answer with a deadlock.
+                await db.Database.ExecuteSqlInterpolatedAsync($"SELECT 1 FROM cal.rooms WHERE id = {room.Id} FOR UPDATE", ct);
+                await db.RoomBookings.Where(b => b.EventId == e.Id && b.RoomId == room.Id).ExecuteDeleteAsync(ct);
+                db.RoomBookings.AddRange(rows);
                 await db.SaveChangesAsync(ct);
                 await tx.CommitAsync(ct);
                 return true;
             }
-            catch (DbUpdateException ex) when (ex.InnerException is Npgsql.PostgresException { SqlState: Npgsql.PostgresErrorCodes.ExclusionViolation })
+            catch (Exception ex) when (SqlState(ex) is Npgsql.PostgresErrorCodes.ExclusionViolation or Npgsql.PostgresErrorCodes.DeadlockDetected)
             {
                 foreach (var row in rows)
                 {
@@ -100,11 +104,37 @@ public sealed class RoomBooker(BlueMailDbContext db)
                 }
 
                 await tx.RollbackAsync(ct);
+                if (SqlState(ex) == Npgsql.PostgresErrorCodes.ExclusionViolation)
+                {
+                    break;
+                }
+
+                // A deadlock with something else that locks the room (an update of the room at the same moment): try again.
+                if (attempt == 3)
+                {
+                    throw;
+                }
+
+                await Task.Delay(Random.Shared.Next(5, 25 * attempt), ct);
             }
         }
 
         // Taken: the room holds no other time for this event either (it may have had the old ones).
         await db.RoomBookings.Where(b => b.EventId == e.Id && b.RoomId == room.Id).ExecuteDeleteAsync(ct);
         return false;
+    }
+
+    /// <summary>The Postgres error code under EF's wrappers (DbUpdateException, the retry strategy's InvalidOperationException).</summary>
+    private static string? SqlState(Exception? ex)
+    {
+        for (; ex is not null; ex = ex.InnerException)
+        {
+            if (ex is Npgsql.PostgresException pg)
+            {
+                return pg.SqlState;
+            }
+        }
+
+        return null;
     }
 }
