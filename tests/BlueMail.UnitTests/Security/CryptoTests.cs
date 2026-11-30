@@ -6,47 +6,6 @@ using Microsoft.AspNetCore.Identity;
 
 namespace BlueMail.UnitTests.Security;
 
-public class Argon2PasswordHasherTests
-{
-    private readonly Argon2PasswordHasher _hasher = new();
-
-    [Fact]
-    public void Hash_is_PHC_argon2id_and_verifies()
-    {
-        var hash = _hasher.HashPassword(new User(), "Mật khẩu rất dài 🔐");
-        hash.Should().StartWith("$argon2id$v=19$m=19456,t=2,p=1$");
-        _hasher.VerifyHashedPassword(new User(), hash, "Mật khẩu rất dài 🔐").Should().Be(PasswordVerificationResult.Success);
-        _hasher.VerifyHashedPassword(new User(), hash, "Mat khau rat dai").Should().Be(PasswordVerificationResult.Failed);
-    }
-
-    [Fact]
-    public void Same_password_gets_different_salts()
-    {
-        Argon2PasswordHasher.Hash("same").Should().NotBe(Argon2PasswordHasher.Hash("same"));
-    }
-
-    [Theory]
-    [InlineData("")]
-    [InlineData("$argon2i$v=19$m=19456,t=2,p=1$c2FsdHNhbHQ$aGFzaGhhc2hoYXNoaGFzaA")]
-    [InlineData("$argon2id$v=19$m=999999999,t=2,p=1$c2FsdHNhbHQ$aGFzaGhhc2hoYXNoaGFzaA")]
-    [InlineData("$argon2id$v=19$m=19456,t=2$c2FsdHNhbHQ$aGFzaA")]
-    [InlineData("$argon2id$v=19$m=19456,t=2,p=1$!!!$###")]
-    public void Malformed_or_abusive_hashes_fail_closed(string phc)
-    {
-        Argon2PasswordHasher.Verify("x", phc).Should().BeFalse();
-    }
-
-    [Fact]
-    public void Weaker_stored_parameters_ask_for_rehash()
-    {
-        // m=8192,t=1 produced by an older configuration
-        var salt = RandomNumberGenerator.GetBytes(16);
-        using var argon = new Konscious.Security.Cryptography.Argon2id(Encoding.UTF8.GetBytes("pw")) { Salt = salt, MemorySize = 8192, Iterations = 1, DegreeOfParallelism = 1 };
-        var h = argon.GetBytes(32);
-        var phc = $"$argon2id$v=19$m=8192,t=1,p=1${Convert.ToBase64String(salt).TrimEnd('=')}${Convert.ToBase64String(h).TrimEnd('=')}";
-        _hasher.VerifyHashedPassword(new User(), phc, "pw").Should().Be(PasswordVerificationResult.SuccessRehashNeeded);
-    }
-}
 
 public class TotpTests
 {

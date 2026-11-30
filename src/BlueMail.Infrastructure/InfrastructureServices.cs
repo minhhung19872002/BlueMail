@@ -8,7 +8,6 @@ using BlueMail.Infrastructure.Persistence;
 using BlueMail.Infrastructure.Security;
 using BlueMail.Infrastructure.Tenancy;
 using Microsoft.AspNetCore.Builder;
-using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -74,7 +73,6 @@ public static class InfrastructureServices
         services.AddSingleton<TenantKeyProvider>();
         services.AddSingleton<SignedUrls>();
         services.AddSingleton<Net.SafeHttpFetcher>(_ => new Net.SafeHttpFetcher());
-        services.AddSingleton<IPasswordHasher<User>, Argon2PasswordHasher>();
         services.AddScoped<AuditWriter>();
         services.AddScoped<AuditChainVerifier>();
 

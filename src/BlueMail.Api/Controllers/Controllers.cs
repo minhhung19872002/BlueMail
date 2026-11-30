@@ -311,11 +311,6 @@ public sealed class AdminTenantsController(ISender mediator) : ControllerBase
     public async Task<ApiResponse<Paged<TenantDto>>> List([FromQuery] int page = 1, [FromQuery] int pageSize = 50, CancellationToken ct = default) =>
         ApiResponses.Ok(await mediator.Send(new ListTenantsQuery(page, pageSize), ct));
 
-    [HttpPost]
-    [RequirePermission(Permissions.PlatformTenantsEdit)]
-    public async Task<ApiResponse<Guid>> Create([FromBody] CreateTenantCommand command, CancellationToken ct) =>
-        ApiResponses.Ok(await mediator.Send(command, ct));
-
     public sealed record StatusBody(TenantStatus Status);
 
     [HttpPut("{id:guid}/status")]

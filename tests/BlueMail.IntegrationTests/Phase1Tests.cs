@@ -111,14 +111,6 @@ public sealed class TenantIsolationTests(StackFixture stack)
     [Fact]
     public async Task Platform_admin_lists_all_tenants()
     {
-        await using (var scope = stack.ApiScope())
-        {
-            // The seeded platform admin must change the password first; clear the flag for this API-level test.
-            var db = scope.ServiceProvider.GetRequiredService<BlueMailDbContext>();
-            await db.Users.IgnoreQueryFilters().Where(u => u.PrimaryEmail == StackFixture.PlatformAdmin)
-                .ExecuteUpdateAsync(u => u.SetProperty(x => x.MustChangePassword, false));
-        }
-
         var token = await OidcLogin.LoginAsync(stack, StackFixture.PlatformAdmin, StackFixture.PlatformAdminPassword);
         using var api = OidcLogin.ApiClient(stack, token);
         var tenants = await api.GetFromJsonAsync<JsonElement>("/api/v1/admin/tenants");

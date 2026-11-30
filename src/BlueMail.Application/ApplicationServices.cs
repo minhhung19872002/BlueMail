@@ -3,12 +3,10 @@ using BlueMail.Application.Features.Admin.Tenants;
 using BlueMail.Application.Features.Admin.Users;
 using BlueMail.Application.Seeding;
 using BlueMail.Domain.Identity;
-using BlueMail.Infrastructure.Identity;
 using BlueMail.Infrastructure.Persistence;
 using BlueMail.MailStore;
 using FluentValidation;
 using MediatR;
-using Microsoft.AspNetCore.Identity;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace BlueMail.Application;
@@ -42,31 +40,6 @@ public static class ApplicationServices
         services.AddValidatorsFromAssembly(typeof(ApplicationServices).Assembly, includeInternalTypes: true);
         return services;
     }
-
-    /// <summary>ASP.NET Core Identity core services shared by BlueID and the API (user management).</summary>
-    public static IdentityBuilder AddBlueMailIdentityCore(this IServiceCollection services) =>
-        services.AddIdentityCore<User>(o =>
-            {
-                o.User.AllowedUserNameCharacters = ""; // RFC 6531 addresses: any character; validated by EmailAddress.
-                o.User.RequireUniqueEmail = false;     // primary_email has a unique index; aliases checked separately
-                o.Password.RequiredLength = UserProvisioning.MinPasswordLength;
-                o.Password.RequireDigit = false;
-                o.Password.RequireLowercase = false;
-                o.Password.RequireUppercase = false;
-                o.Password.RequireNonAlphanumeric = false;
-                o.Password.RequiredUniqueChars = 4;
-                o.Lockout.MaxFailedAccessAttempts = 1000; // nobody signs in with these passwords: BlueID does (docs/13)
-                o.Lockout.DefaultLockoutTimeSpan = TimeSpan.FromMinutes(15);
-                o.Lockout.AllowedForNewUsers = true;
-            })
-            .AddRoles<Role>()
-            .AddUserStore<BlueMailUserStore>()
-            .AddRoleStore<Microsoft.AspNetCore.Identity.EntityFrameworkCore.RoleStore<Role, BlueMailDbContext, Guid>>()
-            .AddDefaultTokenProviders()
-            .AddSignInManager()
-            .Services.AddSingleton<ILookupNormalizer, EmailLookupNormalizer>().AddIdentityCoreBuilder();
-
-    private static IdentityBuilder AddIdentityCoreBuilder(this IServiceCollection services) => new(typeof(User), typeof(Role), services);
 
     /// <summary>Drafts, sending and the dispatcher: used by the API and by BlueMail.Outbound (no ICurrentUser needed).</summary>
     public static IServiceCollection AddBlueMailSendingCore(this IServiceCollection services)

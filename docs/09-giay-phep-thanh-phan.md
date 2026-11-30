@@ -57,7 +57,6 @@ Mọi gói NuGet/npm và image chạy thật phải có trong bảng này trư�
 | Serilog.AspNetCore | 10.0.0 | Apache-2.0 | Log có cấu trúc |
 | Serilog.Sinks.File | 7.0.0 | Apache-2.0 | Log ra tệp |
 | Serilog.Sinks.PostgreSQL | 2.3.0 | MIT | Log vào PostgreSQL |
-| Konscious.Security.Cryptography.Argon2 | 1.3.1 | MIT | Băm mật khẩu Argon2id (BCL chưa có Argon2; docs/00 D2) |
 | StackExchange.Redis | 3.4.35 | MIT | Kết nối Valkey |
 | AWSSDK.S3 | 4.1.2 | Apache-2.0 | Kết nối kho S3 |
 | Swashbuckle.AspNetCore | 10.3.1 | MIT | Swagger |

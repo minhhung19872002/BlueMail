@@ -20,7 +20,7 @@ namespace BlueMail.Application.Features.Admin.Users;
 
 public sealed record LoginDto(string Protocol, string Result, string? Reason, string? Ip, DateTimeOffset At);
 
-public sealed record UserDetailDto(Guid Id, string Email, string DisplayName, string Status, bool IsTenantAdmin, bool TwoFactorEnabled, long QuotaBytes, long UsedBytes,
+public sealed record UserDetailDto(Guid Id, string Email, string DisplayName, string Status, bool IsTenantAdmin, long QuotaBytes, long UsedBytes,
     Guid? OrgUnitId, bool ImapEnabled, IReadOnlyList<string> Aliases, IReadOnlyList<LoginDto> RecentLogins, DateTimeOffset? LastLoginAt);
 
 public sealed record GetUserQuery(Guid Id) : IRequest<UserDetailDto>;
@@ -36,7 +36,7 @@ public sealed class GetUserHandler(BlueMailDbContext db) : IRequestHandler<GetUs
         // Recent sign-ins by protocol (PROMPT 7.3): web now, IMAP/SMTP from Phase 11 on, all in the same table.
         var logins = await db.LoginEvents.AsNoTracking().Where(e => e.UserId == u.Id).OrderByDescending(e => e.OccurredAt).Take(20)
             .Select(e => new LoginDto(e.Protocol.ToString().ToUpper(), e.Result.ToString().ToUpper(), e.Reason, e.Ip, e.OccurredAt)).ToListAsync(ct);
-        return new UserDetailDto(u.Id, u.PrimaryEmail, u.DisplayName, EnumNames.ToUpperSnake(u.Status.ToString()), u.IsTenantAdmin, u.TwoFactorEnabled, u.QuotaBytes, used,
+        return new UserDetailDto(u.Id, u.PrimaryEmail, u.DisplayName, EnumNames.ToUpperSnake(u.Status.ToString()), u.IsTenantAdmin, u.QuotaBytes, used,
             u.OrgUnitId, u.ImapEnabled, aliases, logins, u.LastLoginAt);
     }
 }

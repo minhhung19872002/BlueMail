@@ -37,7 +37,6 @@ public sealed class BlueIdSignInTests(StackFixture stack)
         var user = await db.Users.IgnoreQueryFilters().SingleAsync(u => u.PrimaryEmail == email);
         user.Id.Should().Be(Guid.Parse(sub), "the mailbox owner key is BlueID's sub (docs/00 D38)");
         user.TenantId.Should().Be(BlueIdKeys.Of(tid));
-        user.PasswordHash.Should().BeNull("BlueID keeps the password");
         (await db.Mailboxes.IgnoreQueryFilters().CountAsync(m => m.OwnerId == user.Id)).Should().Be(1);
         user.Locale.Should().Be("vi");
 

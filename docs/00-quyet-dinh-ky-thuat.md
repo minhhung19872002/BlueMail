@@ -527,7 +527,9 @@ context `blueid-feed` của ảnh `server`, thư mục rỗng), `Directory.Packa
   ngược lại UUID v5 (không gian tên riêng của BlueMail) của chuỗi. Bảng sao giữ cả chuỗi gốc (`sub`/`tid`) để so sánh nguyên chuỗi
   và để gọi lại BlueID. Một hàm duy nhất (`BlueIdKeys`) làm việc này.
 - Trong lúc chạy song song (B1–B6), bản sao chỉ đọc của danh bạ được ghi vào **chính các bảng `users`/`tenants` hiện có** (không mật
-  khẩu, không 2FA) bởi một luồng đồng bộ duy nhất (delta + sự kiện); mọi chỗ đọc `db.Users` giữ nguyên. B7 tách thành schema
-  `directory` (bản sao hồ sơ) + bảng tài khoản thư của BlueMail (dung lượng, IMAP bật/tắt, khoá gửi thư) và bỏ cột danh tính.
+  khẩu, không 2FA) bởi một luồng đồng bộ duy nhất (delta + sự kiện); mọi chỗ đọc `db.Users` giữ nguyên. B7 (2026-11-30) đã bỏ cột
+  và bảng danh tính nhúng (migration `DropEmbeddedIdentity`, `User` thôi kế thừa ASP.NET `IdentityUser`). Việc tách thành schema
+  `directory` (bản sao hồ sơ) + bảng tài khoản thư (dung lượng, IMAP, khoá gửi thư) **hoãn** tới khi có đồng bộ danh bạ (R5/B6):
+  lúc đó bản sao mới có nguồn ghi riêng; tách sớm chỉ đổi tên bảng mà không đổi cách ghi.
 - Gói `BlueID.AspNetCore` chỉ dùng qua API công khai mà `docs/11` mô tả (đã xem chữ ký công khai của gói, không xem mã của nó).
 

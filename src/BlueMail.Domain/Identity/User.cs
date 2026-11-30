@@ -1,17 +1,21 @@
 using BlueMail.Domain.Common;
-using Microsoft.AspNetCore.Identity;
 
 namespace BlueMail.Domain.Identity;
 
 public enum UserStatus { Active, Suspended, Deleted }
 
 /// <summary>
-/// A person with a mailbox. Extends the ASP.NET Core Identity user so BlueID can use UserManager /
-/// SignInManager; the columns follow PROMPT section 4 (identity.users).
+/// BlueMail's copy of a BlueID person (docs/13, docs/00 D38: the key is derived from BlueID's sub) with their mail settings.
+/// Passwords, two-step verification and sessions are BlueID's; nothing here signs anyone in.
 /// </summary>
-public class User : IdentityUser<Guid>, ITenantOwned, IAuditedEntity, ISoftDeletable
+public class User : ITenantOwned, IAuditedEntity, ISoftDeletable
 {
+    public Guid Id { get; set; }
     public Guid TenantId { get; set; }
+
+    /// <summary>Changes with every BlueID revocation of the person (disable, delete, password change, all sessions): open IMAP/SMTP
+    /// connections and dashboard tickets bound to the old value end (docs/13 3.5).</summary>
+    public string? SecurityStamp { get; set; }
 
     /// <summary>Primary address (local part may be non-ASCII, domain in A-label form). Unique system-wide.</summary>
     public string PrimaryEmail { get; set; } = "";
@@ -37,7 +41,6 @@ public class User : IdentityUser<Guid>, ITenantOwned, IAuditedEntity, ISoftDelet
     /// <summary>ISO day number 1 (Monday) .. 7 (Sunday); null = locale default.</summary>
     public int? WeekStart { get; set; }
 
-    public bool MustChangePassword { get; set; }
     public DateTimeOffset? LastLoginAt { get; set; }
     public Guid? OrgUnitId { get; set; }
     public bool ImapEnabled { get; set; } = true;
@@ -54,9 +57,6 @@ public class User : IdentityUser<Guid>, ITenantOwned, IAuditedEntity, ISoftDelet
     public DateTimeOffset? DeletedAt { get; set; }
 }
 
-public class Role : IdentityRole<Guid>
-{
-}
 
 public class UserAlias : TenantEntity
 {
@@ -111,43 +111,8 @@ public class SharedMailboxMember : TenantEntity
     public bool CanSendOnBehalf { get; set; }
 }
 
-public class AppPassword : TenantEntity
-{
-    public Guid UserId { get; set; }
-    public string Name { get; set; } = "";
-    public string SecretHash { get; set; } = "";
-    public DateTimeOffset? LastUsedAt { get; set; }
-    public DateTimeOffset? RevokedAt { get; set; }
-}
 
-public class TwoFactor : TenantEntity
-{
-    public Guid UserId { get; set; }
 
-    /// <summary>TOTP secret encrypted with the tenant data key (AES-GCM).</summary>
-    public byte[] TotpSecretEncrypted { get; set; } = [];
-
-    /// <summary>JSON array of Argon2id hashes of unused recovery codes.</summary>
-    public string RecoveryCodesHash { get; set; } = "[]";
-
-    /// <summary>Last accepted TOTP time step, to refuse code replay within the same window.</summary>
-    public long LastUsedStep { get; set; }
-}
-
-public class Session : TenantEntity
-{
-    public Guid UserId { get; set; }
-    public string? Device { get; set; }
-    public string? Ip { get; set; }
-    public string? UserAgent { get; set; }
-    public DateTimeOffset LastSeenAt { get; set; }
-    public DateTimeOffset? RevokedAt { get; set; }
-
-    /// <summary>Support sign-in (PROMPT 7.1): the platform administrator acting as this user; such sessions end at <see cref="ExpiresAt"/>.</summary>
-    public Guid? ActorUserId { get; set; }
-
-    public DateTimeOffset? ExpiresAt { get; set; }
-}
 
 public enum LoginProtocol { Web, Imap, Smtp }
 

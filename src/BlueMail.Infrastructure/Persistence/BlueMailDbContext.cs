@@ -8,14 +8,13 @@ using BlueMail.Domain.Tenants;
 using BlueMail.Infrastructure.Tenancy;
 using Microsoft.AspNetCore.DataProtection.EntityFrameworkCore;
 using Microsoft.AspNetCore.Identity;
-using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 
 namespace BlueMail.Infrastructure.Persistence;
 
 public class BlueMailDbContext(DbContextOptions<BlueMailDbContext> options, ITenantContext tenant)
-    : IdentityDbContext<User, Role, Guid>(options), IDataProtectionKeyContext
+    : DbContext(options), IDataProtectionKeyContext
 {
     private readonly ITenantContext _tenant = tenant;
 
@@ -32,9 +31,7 @@ public class BlueMailDbContext(DbContextOptions<BlueMailDbContext> options, ITen
     public DbSet<GroupMember> GroupMembers => Set<GroupMember>();
     public DbSet<SharedMailbox> SharedMailboxes => Set<SharedMailbox>();
     public DbSet<SharedMailboxMember> SharedMailboxMembers => Set<SharedMailboxMember>();
-    public DbSet<AppPassword> AppPasswords => Set<AppPassword>();
-    public DbSet<TwoFactor> TwoFactors => Set<TwoFactor>();
-    public DbSet<Session> Sessions => Set<Session>();
+    public DbSet<User> Users => Set<User>();
     public DbSet<LoginEvent> LoginEvents => Set<LoginEvent>();
     public DbSet<AuditLog> AuditLogs => Set<AuditLog>();
     public DbSet<BlueMail.Domain.Admin.MailLogEntry> MailLog => Set<BlueMail.Domain.Admin.MailLogEntry>();
@@ -95,7 +92,6 @@ public class BlueMailDbContext(DbContextOptions<BlueMailDbContext> options, ITen
     public DbSet<VacationReply> VacationReplies => Set<VacationReply>();
     public DbSet<ForwardingAddress> ForwardingAddresses => Set<ForwardingAddress>();
     public DbSet<Snooze> Snoozes => Set<Snooze>();
-    public DbSet<BlueMail.Domain.Identity.SupportTicket> SupportTickets => Set<BlueMail.Domain.Identity.SupportTicket>();
     public DbSet<BlueMail.Domain.Tenants.Policy> Policies => Set<BlueMail.Domain.Tenants.Policy>();
     public DbSet<BlueMail.Domain.Tenants.RoutingRule> RoutingRules => Set<BlueMail.Domain.Tenants.RoutingRule>();
     public DbSet<UserSettings> UserSettings => Set<UserSettings>();

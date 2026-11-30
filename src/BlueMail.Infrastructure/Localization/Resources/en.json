@@ -215,7 +215,6 @@
   "report.kind.MAIL_BY_DAY": "Mail by day",
   "report.kind.SPAM_RATE": "Spam rate",
   "report.kind.STORAGE_BY_USER": "Storage by user",
-  "report.kind.USERS_WITHOUT_2FA": "Users without two-step verification",
   "report.filter": "Period: {from} – {to}",
   "report.truncated": "Cut at {limit} rows: narrow the period to see everything.",
   "report.complete": "Complete: {count} rows.",

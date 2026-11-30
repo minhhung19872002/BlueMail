@@ -71,9 +71,7 @@ public sealed class BlueIdDirectoryMirror(BlueMailDbContext db, KeyService keys,
         {
             user = new User
             {
-                Id = id, TenantId = tenantId, UserName = email, NormalizedUserName = email.ToUpperInvariant(), Email = email,
-                NormalizedEmail = email.ToUpperInvariant(), EmailConfirmed = true, SecurityStamp = Guid.NewGuid().ToString("N"),
-                LockoutEnabled = false, Status = UserStatus.Active,
+                Id = id, TenantId = tenantId, SecurityStamp = Guid.NewGuid().ToString("N"), Status = UserStatus.Active,
             };
             db.Users.Add(user);
         }
@@ -85,10 +83,6 @@ public sealed class BlueIdDirectoryMirror(BlueMailDbContext db, KeyService keys,
 
         user.BlueIdSub = p.Sub;
         user.PrimaryEmail = email;
-        user.Email = email;
-        user.UserName = email;
-        user.NormalizedEmail = email.ToUpperInvariant();
-        user.NormalizedUserName = email.ToUpperInvariant();
         user.DisplayName = string.IsNullOrWhiteSpace(p.DisplayName) ? email : p.DisplayName.Trim();
         user.Locale = p.Locale;
         user.TimeZone = p.TimeZone;

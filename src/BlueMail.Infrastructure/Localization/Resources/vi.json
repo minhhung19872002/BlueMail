@@ -215,7 +215,6 @@
   "report.kind.MAIL_BY_DAY": "Thư theo ngày",
   "report.kind.SPAM_RATE": "Tỉ lệ thư rác",
   "report.kind.STORAGE_BY_USER": "Dung lượng theo người dùng",
-  "report.kind.USERS_WITHOUT_2FA": "Người dùng chưa bật xác minh hai bước",
   "report.filter": "Khoảng thời gian: {from} – {to}",
   "report.truncated": "Đã cắt ở {limit} dòng: thu hẹp khoảng thời gian để xem đủ.",
   "report.complete": "Đầy đủ: {count} dòng.",

@@ -1557,7 +1557,6 @@
         "MAIL_BY_DAY": "Thư theo ngày",
         "SPAM_RATE": "Tỉ lệ thư rác",
         "STORAGE_BY_USER": "Dung lượng theo người dùng",
-        "USERS_WITHOUT_2FA": "Người dùng chưa bật xác minh hai bước",
         "DMARC_REPORTS": "Báo cáo DMARC nhận về",
         "TLS_REPORTS": "Báo cáo TLS nhận về"
       },

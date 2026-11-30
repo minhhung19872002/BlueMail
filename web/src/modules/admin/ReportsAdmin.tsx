@@ -9,7 +9,7 @@ import { date } from "../../format";
 import { useUserFormat } from "../../session";
 import { adminApi, download, type Report } from "./adminApi";
 
-const kinds: string[] = ["MAIL_BY_DAY", "SPAM_RATE", "STORAGE_BY_USER", "USERS_WITHOUT_2FA"];
+const kinds: string[] = ["MAIL_BY_DAY", "SPAM_RATE", "STORAGE_BY_USER"];
 // Which column a report charts (the first column is the category axis). Reports without one show only the table.
 const chartColumn: Record<string, string> = { MAIL_BY_DAY: "received", SPAM_RATE: "spam_percent", STORAGE_BY_USER: "used_mb", DMARC_REPORTS: "messages", TLS_REPORTS: "failed" };
 

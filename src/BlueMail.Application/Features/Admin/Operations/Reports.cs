@@ -23,7 +23,7 @@ public sealed class ReportHandler(BlueMailDbContext db) : IRequestHandler<Report
 {
     public const int Limit = 50_000;
     public const double SpamScore = 5.0;
-    public static readonly string[] Kinds = ["MAIL_BY_DAY", "SPAM_RATE", "STORAGE_BY_USER", "USERS_WITHOUT_2FA", "DMARC_REPORTS", "TLS_REPORTS"];
+    public static readonly string[] Kinds = ["MAIL_BY_DAY", "SPAM_RATE", "STORAGE_BY_USER", "DMARC_REPORTS", "TLS_REPORTS"];
 
     public async Task<ReportDto> Handle(ReportQuery q, CancellationToken ct)
     {
@@ -79,14 +79,6 @@ public sealed class ReportHandler(BlueMailDbContext db) : IRequestHandler<Report
                 return Build(q.Kind, from, to, ["user", "used_mb", "quota_mb", "used_percent"],
                     rows.Select(r => (IReadOnlyList<object?>)[r.PrimaryEmail, Math.Round(r.Used / 1048576.0, 1), Math.Round(r.QuotaBytes / 1048576.0, 0),
                         r.QuotaBytes == 0 ? 0.0 : Math.Round(100.0 * r.Used / r.QuotaBytes, 1)]).ToList());
-            }
-
-            case "USERS_WITHOUT_2FA":
-            {
-                var rows = await db.Users.AsNoTracking().Where(u => u.DeletedAt == null && u.Status == UserStatus.Active && !u.TwoFactorEnabled)
-                    .OrderBy(u => u.PrimaryEmail).Take(Limit + 1).Select(u => new { u.PrimaryEmail, u.DisplayName, u.IsTenantAdmin, u.LastLoginAt }).ToListAsync(ct);
-                return Build(q.Kind, from, to, ["user", "name", "admin", "last_login"],
-                    rows.Select(r => (IReadOnlyList<object?>)[r.PrimaryEmail, r.DisplayName, r.IsTenantAdmin ? "yes" : "no", r.LastLoginAt]).ToList());
             }
 
             case "DMARC_REPORTS":

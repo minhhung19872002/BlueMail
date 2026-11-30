@@ -84,8 +84,8 @@ public sealed class SampleDataSeeder(
         var exists = await db.Users.IgnoreQueryFilters().AnyAsync(u => u.PrimaryEmail == o.PlatformAdminEmail.ToLowerInvariant() && u.DeletedAt == null, ct);
         if (!exists)
         {
-            await users.CreateAsync(new NewUser(platform.Id, o.PlatformAdminEmail, "Platform Administrator", o.PlatformAdminPassword,
-                IsTenantAdmin: true, IsPlatformAdmin: true, MustChangePassword: true), ct);
+            await users.CreateAsync(new NewUser(platform.Id, o.PlatformAdminEmail, "Platform Administrator",
+                IsTenantAdmin: true, IsPlatformAdmin: true), ct);
             log.LogInformation("Seeded platform administrator {Email}", o.PlatformAdminEmail);
         }
     }
@@ -139,8 +139,7 @@ public sealed class SampleDataSeeder(
             {
                 var email = $"{u.Local}@{t.Domain}";
                 var user = await db.Users.IgnoreQueryFilters().FirstOrDefaultAsync(x => x.PrimaryEmail == email && x.DeletedAt == null, ct)
-                           ?? await users.CreateAsync(new NewUser(tenant.Id, email, u.DisplayName, o.SampleUserPassword, u.Admin,
-                               MustChangePassword: false, Locale: u.Locale, TimeZone: u.TimeZone), ct);
+                           ?? await users.CreateAsync(new NewUser(tenant.Id, email, u.DisplayName, u.Admin, Locale: u.Locale, TimeZone: u.TimeZone), ct);
                 if (u.OrgUnit is not null && user.OrgUnitId != units[u.OrgUnit])
                 {
                     user.OrgUnitId = units[u.OrgUnit];

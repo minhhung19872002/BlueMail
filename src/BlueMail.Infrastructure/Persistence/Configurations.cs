@@ -78,13 +78,7 @@ internal sealed class UserConfig : IEntityTypeConfiguration<User>
     public void Configure(EntityTypeBuilder<User> b)
     {
         b.ToTable("users", "identity");
-        // Identity's own columns under the names of PROMPT section 4.
-        b.Property(x => x.AccessFailedCount).HasColumnName("failed_login_count");
-        b.Property(x => x.LockoutEnd).HasColumnName("locked_until");
-        b.Property(x => x.UserName).HasMaxLength(320);
-        b.Property(x => x.NormalizedUserName).HasMaxLength(320);
-        b.Property(x => x.Email).HasMaxLength(320);
-        b.Property(x => x.NormalizedEmail).HasMaxLength(320);
+        b.Property(x => x.SecurityStamp).HasMaxLength(64);
         b.Property(x => x.PrimaryEmail).HasMaxLength(320);
         b.Property(x => x.BlueIdSub).HasMaxLength(255);
         b.Property(x => x.DisplayName).HasMaxLength(200);
@@ -95,28 +89,9 @@ internal sealed class UserConfig : IEntityTypeConfiguration<User>
         b.Property(x => x.HourCycle).HasMaxLength(3);
         b.HasIndex(x => x.PrimaryEmail).IsUnique().HasFilter(Sql.NotDeleted);
         b.HasIndex(x => x.TenantId);
-        // Replace Identity's default unique indexes with soft-delete aware ones.
-        b.HasIndex(x => x.NormalizedUserName).HasDatabaseName("UserNameIndex").IsUnique().HasFilter(Sql.NotDeleted);
-        b.HasIndex(x => x.NormalizedEmail).HasDatabaseName("EmailIndex");
         b.HasOne<Tenant>().WithMany().HasForeignKey(x => x.TenantId).OnDelete(DeleteBehavior.Restrict);
         b.HasOne<OrgUnit>().WithMany().HasForeignKey(x => x.OrgUnitId).OnDelete(DeleteBehavior.SetNull);
     }
-}
-
-internal sealed class IdentityTablesConfig :
-    IEntityTypeConfiguration<Role>,
-    IEntityTypeConfiguration<IdentityUserRole<Guid>>,
-    IEntityTypeConfiguration<IdentityUserClaim<Guid>>,
-    IEntityTypeConfiguration<IdentityUserLogin<Guid>>,
-    IEntityTypeConfiguration<IdentityUserToken<Guid>>,
-    IEntityTypeConfiguration<IdentityRoleClaim<Guid>>
-{
-    public void Configure(EntityTypeBuilder<Role> b) => b.ToTable("roles", "identity");
-    public void Configure(EntityTypeBuilder<IdentityUserRole<Guid>> b) => b.ToTable("user_roles", "identity");
-    public void Configure(EntityTypeBuilder<IdentityUserClaim<Guid>> b) => b.ToTable("user_claims", "identity");
-    public void Configure(EntityTypeBuilder<IdentityUserLogin<Guid>> b) => b.ToTable("user_logins", "identity");
-    public void Configure(EntityTypeBuilder<IdentityUserToken<Guid>> b) => b.ToTable("user_tokens", "identity");
-    public void Configure(EntityTypeBuilder<IdentityRoleClaim<Guid>> b) => b.ToTable("role_claims", "identity");
 }
 
 internal sealed class UserAliasConfig : IEntityTypeConfiguration<UserAlias>
@@ -182,36 +157,8 @@ internal sealed class SharedMailboxConfig : IEntityTypeConfiguration<SharedMailb
     }
 }
 
-internal sealed class SecurityTablesConfig :
-    IEntityTypeConfiguration<AppPassword>, IEntityTypeConfiguration<TwoFactor>,
-    IEntityTypeConfiguration<Session>, IEntityTypeConfiguration<LoginEvent>
+internal sealed class SecurityTablesConfig : IEntityTypeConfiguration<LoginEvent>
 {
-    public void Configure(EntityTypeBuilder<AppPassword> b)
-    {
-        b.ToTable("app_passwords", "identity");
-        b.Property(x => x.Name).HasMaxLength(100);
-        b.HasIndex(x => x.UserId);
-        b.HasOne<User>().WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Cascade);
-    }
-
-    public void Configure(EntityTypeBuilder<TwoFactor> b)
-    {
-        b.ToTable("two_factor", "identity");
-        b.Property(x => x.RecoveryCodesHash).HasColumnType("jsonb");
-        b.HasIndex(x => x.UserId).IsUnique().HasFilter(Sql.NotDeleted);
-        b.HasOne<User>().WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Cascade);
-    }
-
-    public void Configure(EntityTypeBuilder<Session> b)
-    {
-        b.ToTable("sessions", "identity");
-        b.Property(x => x.Device).HasMaxLength(200);
-        b.Property(x => x.Ip).HasMaxLength(45);
-        b.Property(x => x.UserAgent).HasMaxLength(512);
-        b.HasIndex(x => new { x.UserId, x.RevokedAt });
-        b.HasOne<User>().WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Cascade);
-    }
-
     public void Configure(EntityTypeBuilder<LoginEvent> b)
     {
         b.ToTable("login_events", "identity");
@@ -1051,16 +998,6 @@ internal sealed class RoutingRuleConfig : IEntityTypeConfiguration<BlueMail.Doma
         b.Property(x => x.Condition).HasColumnType("jsonb");
         b.Property(x => x.Action).HasColumnType("jsonb");
         b.HasIndex(x => new { x.TenantId, x.Direction, x.SortOrder });
-    }
-}
-
-internal sealed class SupportTicketConfig : IEntityTypeConfiguration<BlueMail.Domain.Identity.SupportTicket>
-{
-    public void Configure(EntityTypeBuilder<BlueMail.Domain.Identity.SupportTicket> b)
-    {
-        b.ToTable("support_tickets", "identity");
-        b.Property(x => x.Reason).HasMaxLength(500);
-        b.HasIndex(x => x.TokenHash).IsUnique();
     }
 }
 

@@ -1557,7 +1557,6 @@
         "MAIL_BY_DAY": "Mail by day",
         "SPAM_RATE": "Spam rate",
         "STORAGE_BY_USER": "Storage by user",
-        "USERS_WITHOUT_2FA": "Users without two-step verification",
         "DMARC_REPORTS": "DMARC reports received",
         "TLS_REPORTS": "TLS reports received"
       },

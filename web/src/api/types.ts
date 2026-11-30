@@ -12,15 +12,12 @@ export interface Me {
   weekStart: number | null;
   isPlatformAdmin: boolean;
   isTenantAdmin: boolean;
-  twoFactorEnabled: boolean;
-  mustChangePassword: boolean;
   permissions: string[];
   branding: string;
   domains: string[];
   /** Policy external_sender_banner (PROMPT 7.4). */
   externalSenderBanner: boolean;
   /** Set when a platform administrator is signed in as this user for support (PROMPT 7.6). */
-  supportActor: string | null;
 }
 
 export type LabelVisibility = "SHOW" | "HIDE" | "IF_UNREAD";
@@ -60,7 +57,6 @@ export interface AdminUser {
   displayName: string;
   status: UserStatus;
   isTenantAdmin: boolean;
-  twoFactorEnabled: boolean;
   quotaBytes: number;
   lastLoginAt: string | null;
   createdAt: string;

@@ -213,11 +213,11 @@ public class AdminConsoleTests(StackFixture stack)
         var report = await Data(await admin.GetAsync("/api/v1/admin/reports/spam_rate"));
         report.GetProperty("columns").EnumerateArray().Select(c => c.GetString()).Should().Contain("spam_percent");
         (await admin.GetAsync("/api/v1/admin/reports/nope")).StatusCode.Should().Be(HttpStatusCode.BadRequest);
-        var xlsx = await admin.GetAsync("/api/v1/admin/reports/users_without_2fa/xlsx");
+        var xlsx = await admin.GetAsync("/api/v1/admin/reports/storage_by_user/xlsx");
         xlsx.EnsureSuccessStatusCode();
         using var zip = new System.IO.Compression.ZipArchive(await xlsx.Content.ReadAsStreamAsync());
         var sheet = await new StreamReader(zip.GetEntry("xl/worksheets/sheet1.xml")!.Open()).ReadToEndAsync();
-        sheet.Should().Contain("Người dùng chưa bật xác minh hai bước").And.Contain("Đầy đủ:", "every export says whether it is complete").And.Contain("lan@bluemail.test");
+        sheet.Should().Contain("Dung lượng theo người dùng").And.Contain("Đầy đủ:", "every export says whether it is complete").And.Contain("lan@bluemail.test");
     }
 
     [Fact]
@@ -311,7 +311,6 @@ public class AdminConsoleTests(StackFixture stack)
         (await anon.GetAsync("/hangfire")).StatusCode.Should().BeOneOf(HttpStatusCode.Unauthorized, HttpStatusCode.Forbidden);
 
         // A platform administrator gets a cookie bound to the session; the dashboard opens with it.
-        await Db(db => db.Users.IgnoreQueryFilters().Where(u => u.PrimaryEmail == StackFixture.PlatformAdmin).ExecuteUpdateAsync(u => u.SetProperty(x => x.TwoFactorEnabled, false).SetProperty(x => x.MustChangePassword, false)));
         using var platform = await Client(StackFixture.PlatformAdmin, StackFixture.PlatformAdminPassword);
         var issued = await platform.PostAsync("/api/v1/admin/platform/jobs-dashboard", null);
         issued.StatusCode.Should().Be(HttpStatusCode.OK);

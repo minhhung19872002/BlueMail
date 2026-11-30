@@ -32,7 +32,6 @@ builder.Services.AddScoped<BlueMail.Application.Features.Admin.Domains.MtaStsPol
 // Periodic jobs (purge, blob collection, domain DNS checks) run on Hangfire; the dashboard is for platform admins.
 BlueMail.Application.Jobs.JobsRegistration.AddBlueMailHangfire(builder.Services, settings.DbConnection, runServer: runJobs);
 
-builder.Services.AddBlueMailIdentityCore();
 // One key ring with BlueID (signed dashboard cookies must read in every API instance).
 builder.Services.AddDataProtection().SetApplicationName("bluemail").PersistKeysToDbContext<BlueMail.Infrastructure.Persistence.BlueMailDbContext>();
 var blueId = BlueIdSettings.Load(builder.Configuration);

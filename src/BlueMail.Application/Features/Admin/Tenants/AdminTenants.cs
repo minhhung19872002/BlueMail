@@ -96,43 +96,6 @@ public sealed class ListTenantsHandler(BlueMailDbContext db, ICurrentUser me) : 
     }
 }
 
-public sealed record CreateTenantCommand(
-    string Code, string Name, string PrimaryDomain, string DefaultLocale, string DefaultTimeZone, int UserLimit,
-    long StorageQuotaBytes, string AdminEmail, string AdminDisplayName, string AdminPassword) : IRequest<Guid>;
-
-public sealed class CreateTenantValidator : AbstractValidator<CreateTenantCommand>
-{
-    public CreateTenantValidator()
-    {
-        RuleFor(x => x.Code).NotEmpty().WithErrorCode(ValidationCodes.Required)
-            .Matches("^[a-z0-9][a-z0-9-]{1,62}$").WithErrorCode(ValidationCodes.InvalidFormat);
-        RuleFor(x => x.Name).NotEmpty().WithErrorCode(ValidationCodes.Required).MaximumLength(200).WithErrorCode(ValidationCodes.TooLong);
-        RuleFor(x => x.PrimaryDomain).NotEmpty().WithErrorCode(ValidationCodes.Required);
-        RuleFor(x => x.DefaultTimeZone).Must(tz => TimeZoneInfo.TryFindSystemTimeZoneById(tz, out _)).WithErrorCode(ValidationCodes.InvalidFormat);
-        RuleFor(x => x.DefaultLocale).Matches("^[a-zA-Z]{2,3}(-[a-zA-Z0-9]{2,8})*$").WithErrorCode(ValidationCodes.InvalidFormat);
-        RuleFor(x => x.AdminEmail).Must(e => EmailAddress.TryParse(e, out _)).WithErrorCode(ValidationCodes.InvalidEmail);
-        RuleFor(x => x.AdminDisplayName).NotEmpty().WithErrorCode(ValidationCodes.Required);
-        RuleFor(x => x.AdminPassword).MinimumLength(UserProvisioning.MinPasswordLength).WithErrorCode(ValidationCodes.PasswordTooWeak);
-    }
-}
-
-public sealed class CreateTenantHandler(BlueMailDbContext db, TenantProvisioning tenants, UserProvisioning users, AuditWriter audit, ICurrentUser me)
-    : IRequestHandler<CreateTenantCommand, Guid>
-{
-    public async Task<Guid> Handle(CreateTenantCommand c, CancellationToken ct)
-    {
-        me.Require(Permissions.PlatformTenantsEdit);
-        await using var tx = await db.Database.BeginTransactionAsync(ct);
-        var tenant = await tenants.CreateAsync(new NewTenant(c.Code, c.Name, c.PrimaryDomain, c.DefaultLocale, c.DefaultTimeZone,
-            c.UserLimit, c.StorageQuotaBytes), ct);
-        await users.CreateAsync(new NewUser(tenant.Id, c.AdminEmail, c.AdminDisplayName, c.AdminPassword, IsTenantAdmin: true), ct);
-        await audit.WriteAsync(new AuditEntry("tenant.create", AuditResult.Success, me.TenantId, me.UserId, me.Email, me.Ip, me.UserAgent,
-            "tenant", tenant.Id.ToString(), NewValueJson: JsonSerializer.Serialize(new { tenant.Code, tenant.Name, domain = c.PrimaryDomain })), ct);
-        await tx.CommitAsync(ct);
-        return tenant.Id;
-    }
-}
-
 public sealed record SetTenantStatusCommand(Guid TenantId, TenantStatus Status) : IRequest;
 
 public sealed class SetTenantStatusHandler(BlueMailDbContext db, ISessionValidator sessions, AuditWriter audit, ICurrentUser me)

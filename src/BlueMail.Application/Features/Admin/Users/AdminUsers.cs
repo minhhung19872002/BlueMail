@@ -18,7 +18,6 @@ public sealed record UserDto(
     string DisplayName,
     UserStatus Status,
     bool IsTenantAdmin,
-    bool TwoFactorEnabled,
     long QuotaBytes,
     DateTimeOffset? LastLoginAt,
     DateTimeOffset CreatedAt);
@@ -44,7 +43,7 @@ public sealed class ListUsersHandler(BlueMailDbContext db, ICurrentUser me) : IR
         var total = await query.CountAsync(ct);
         var items = await query.OrderBy(u => u.DisplayName).ThenBy(u => u.Id)
             .Skip((page - 1) * size).Take(size)
-            .Select(u => new UserDto(u.Id, u.PrimaryEmail, u.DisplayName, u.Status, u.IsTenantAdmin, u.TwoFactorEnabled,
+            .Select(u => new UserDto(u.Id, u.PrimaryEmail, u.DisplayName, u.Status, u.IsTenantAdmin,
                 u.QuotaBytes, u.LastLoginAt, u.CreatedAt))
             .ToListAsync(ct);
         return new Paged<UserDto>(items, total, page, size);

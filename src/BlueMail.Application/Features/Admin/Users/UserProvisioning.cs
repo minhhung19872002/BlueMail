@@ -4,7 +4,6 @@ using BlueMail.Domain.Identity;
 using BlueMail.Domain.Mail;
 using BlueMail.Infrastructure.Persistence;
 using BlueMail.MailStore;
-using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
 
@@ -14,18 +13,18 @@ public sealed record NewUser(
     Guid TenantId,
     string Email,
     string DisplayName,
-    string Password,
     bool IsTenantAdmin = false,
     bool IsPlatformAdmin = false,
     long? QuotaBytes = null,
-    bool MustChangePassword = true,
     string? Locale = null,
     string? TimeZone = null);
 
-/// <summary>Creates a user with its mailbox. Shared by the admin API, tenant creation and the seeder.</summary>
-public sealed class UserProvisioning(BlueMailDbContext db, UserManager<User> users, IMailStore store)
+/// <summary>
+/// Creates a person with a mailbox directly in BlueMail's copy: the sample data of the tests only (until docs/13 B6). People of
+/// real tenants come from BlueID (BlueIdDirectoryMirror); nobody here has a password.
+/// </summary>
+public sealed class UserProvisioning(BlueMailDbContext db, IMailStore store)
 {
-    public const int MinPasswordLength = 10;
     public const long DefaultQuotaBytes = 30L * 1024 * 1024 * 1024;
 
     public async Task<User> CreateAsync(NewUser n, CancellationToken ct)
@@ -71,25 +70,21 @@ public sealed class UserProvisioning(BlueMailDbContext db, UserManager<User> use
         {
             Id = Guid.NewGuid(),
             TenantId = n.TenantId,
-            UserName = email.Value,
-            Email = email.Value,
-            EmailConfirmed = true,
             PrimaryEmail = email.Value,
+            SecurityStamp = Guid.NewGuid().ToString("N"),
             DisplayName = n.DisplayName.Trim().Normalize(System.Text.NormalizationForm.FormC),
             IsTenantAdmin = n.IsTenantAdmin,
             IsPlatformAdmin = n.IsPlatformAdmin,
             QuotaBytes = n.QuotaBytes ?? DefaultQuotaBytes,
-            MustChangePassword = n.MustChangePassword,
             Locale = n.Locale,
             TimeZone = n.TimeZone,
-            LockoutEnabled = true,
         };
 
         await using var tx = await db.Database.BeginTransactionAsync(ct);
-        IdentityResult result;
         try
         {
-            result = await users.CreateAsync(user, n.Password);
+            db.Users.Add(user);
+            await db.SaveChangesAsync(ct);
         }
         catch (DbUpdateException ex) when (ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation })
         {
@@ -97,23 +92,8 @@ public sealed class UserProvisioning(BlueMailDbContext db, UserManager<User> use
             throw AppException.Conflict("email_taken");
         }
 
-        if (!result.Succeeded)
-        {
-            var dup = result.Errors.Any(e => e.Code is "DuplicateUserName" or "DuplicateEmail");
-            throw dup
-                ? AppException.Conflict("email_taken")
-                : new ValidationFailedException(result.Errors.Select(e => new FieldError("password", MapIdentityError(e.Code))).ToList());
-        }
-
         await store.ProvisionMailboxAsync(n.TenantId, user.Id, MailboxOwnerKind.User, ct);
         await tx.CommitAsync(ct);
         return user;
     }
-
-    private static string MapIdentityError(string code) => code switch
-    {
-        "PasswordTooShort" or "PasswordRequiresUniqueChars" or "PasswordRequiresNonAlphanumeric" or "PasswordRequiresDigit"
-            or "PasswordRequiresLower" or "PasswordRequiresUpper" => ValidationCodes.PasswordTooWeak,
-        _ => ValidationCodes.InvalidFormat,
-    };
 }

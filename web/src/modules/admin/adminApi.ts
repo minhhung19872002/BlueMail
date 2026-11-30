@@ -34,7 +34,7 @@ export interface DnsRecordCheck { kind: string; type: string; name: string; expe
 // ---- users ----
 export interface LoginEntry { protocol: string; result: string; reason: string | null; ip: string | null; at: string }
 export interface UserDetail {
-  id: string; email: string; displayName: string; status: string; isTenantAdmin: boolean; twoFactorEnabled: boolean; quotaBytes: number; usedBytes: number;
+  id: string; email: string; displayName: string; status: string; isTenantAdmin: boolean; quotaBytes: number; usedBytes: number;
   orgUnitId: string | null; imapEnabled: boolean; aliases: string[]; recentLogins: LoginEntry[]; lastLoginAt: string | null;
 }
 export interface OrgUnit { id: string; name: string; parentId: string | null; users: number }

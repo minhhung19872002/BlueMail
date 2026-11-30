@@ -438,10 +438,6 @@ export function AppShell() {
           </div>
         </Modal>
         <Content className="bm-content">
-          {me.supportActor && (
-            // A support sign-in is never silent (PROMPT 7.6): the whole session shows who is acting.
-            <Alert className="bm-banner" type="warning" showIcon message={t("support.banner", { actor: me.supportActor })} />
-          )}
           {vacationActive(vacation.data) && (
             // "While it is on there is a reminder at the top of the page" (PROMPT 6.8)
             <Alert className="bm-banner bm-vacation-banner" type="info" showIcon message={t("vacation.banner")} action={
