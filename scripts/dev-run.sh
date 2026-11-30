@@ -21,6 +21,8 @@ main() {
   export BM_BLUEID_KEY_FILE="${BM_BLUEID_KEY_FILE:?set BM_BLUEID_KEY_FILE to bluemail.key.pem (outside this repository)}"
   export BM_BLUEID_CA_FILE="${BM_BLUEID_CA_FILE:?set BM_BLUEID_CA_FILE to the BlueID dev Caddy root certificate}"
   export BM_BLUEID_DEV_HOSTS="${BM_BLUEID_DEV_HOSTS:-id.blue.test=127.0.0.1}"
+  # The web origin BlueID sends people back to (a registered redirect URI); BM_DEV_WEB_URL when vite is not on 5173.
+  export BM_WEB_URL="${BM_DEV_WEB_URL:-$BM_WEB_URL}"
   case "$1" in
     api) export ASPNETCORE_URLS=http://localhost:5080; exec dotnet run --no-launch-profile --project src/BlueMail.Api ;;
     # IMAP on the host (e2e against a fresh build without rebuilding the image): 56143 STARTTLS, 56993 TLS.

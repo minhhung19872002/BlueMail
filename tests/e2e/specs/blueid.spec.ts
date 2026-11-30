@@ -18,6 +18,7 @@ const imapPort = Number(process.env.BM_E2E_BLUEID_IMAPS_PORT ?? 56993);
 const imapCa = readFileSync(join(process.cwd(), "..", "..", "deploy", "dev", "tls", "cert.pem")); // run from tests/e2e
 const tenantAdmin = "admin@bluemail.test";
 const cutWithinMs = 5_000;
+const webUrl = process.env.BM_WEB_URL ?? "http://localhost:5173"; // BlueMail's web as registered at BlueID (redirect URI)
 
 /** base64 SHA-256 of the SubjectPublicKeyInfo of every certificate the server sends (Chrome's --ignore-certificate-errors-spki-list). */
 async function servedSpkiPins(): Promise<string> {
@@ -51,9 +52,9 @@ async function blueIdSignIn(page: Page, email: string): Promise<void> {
 async function mailSession(browser: Browser, email: string): Promise<{ context: BrowserContext; page: Page }> {
   const context = await browser.newContext({ locale: "en-GB" });
   const page = await context.newPage();
-  await page.goto("http://localhost:5173/mail/inbox");
+  await page.goto(webUrl + "/mail/inbox");
   await blueIdSignIn(page, email);
-  await page.waitForURL((u) => u.port === "5173" && u.pathname.startsWith("/mail"), { timeout: 30_000 });
+  await page.waitForURL((u) => u.port === new URL(webUrl).port && u.pathname.startsWith("/mail"), { timeout: 30_000 });
   return { context, page };
 }
 
@@ -222,7 +223,7 @@ test.describe("BlueID (docs/13 mandatory e2e)", () => {
     test.skip(info.project.name !== "desktop", "one run is enough");
     const { context, page } = await mailSession(pinned, tenantAdmin);
     await expect(page.locator("main")).toBeVisible();
-    const cookies = await context.cookies("http://localhost:5173");
+    const cookies = await context.cookies(webUrl);
     expect(cookies.find((c) => c.name === "__Host-bm_session")).toMatchObject({ httpOnly: true, secure: true, sameSite: "Lax" });
     const stored = await page.evaluate(() => JSON.stringify({ ...sessionStorage, ...localStorage }) + document.cookie);
     expect(stored).not.toContain("eyJ");
