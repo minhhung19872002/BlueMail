@@ -24,7 +24,8 @@ main() {
   }
 
   user=admin@bluemail.test
-  pass="${BM_SEED_USER_PASSWORD:-Sample-User-Dev-1}"
+  # Submission takes BlueID app passwords only (docs/13 3.5); same variable as dev-phase11-check.sh, kept outside the repository.
+  pass="${BM_DEV_APP_PASSWORD:?set BM_DEV_APP_PASSWORD (a BlueID app password of admin@bluemail.test)}"
   tag=$(date +%s)
 
   # 1. DANE: doitac.test is signed and mail.doitac.test publishes TLSA 3 1 1 of the Postfix key.
