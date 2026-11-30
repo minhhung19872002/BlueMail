@@ -27,14 +27,16 @@ public sealed class BlueIdWebSessionTests(StackFixture stack)
 
         using var blueId = new HttpClient(stack.BlueId.Handler, disposeHandler: false) { BaseAddress = new Uri(FakeBlueId.Issuer) };
         var back = await blueId.GetAsync(authorize.PathAndQuery);
-        back.StatusCode.Should().Be(HttpStatusCode.Redirect, await back.Content.ReadAsStringAsync());
+        back.StatusCode.Should().Be(HttpStatusCode.OK, await back.Content.ReadAsStringAsync());
         var asked = stack.BlueId.LastAuthorize;
         asked["resource"].Should().Be(FakeBlueId.MailResource);
         asked["redirect_uri"].Should().Be(StackFixture.WebUrl + "/signin-oidc");
         asked["claims"].Should().Contain("cp1", "BlueMail declares it handles insufficient_claims (contract 7.6)");
         asked["scope"].Split(' ').Should().Contain(["openid", "offline_access", "mail.read", "mail.send"]);
 
-        var done = await web.GetAsync(back.Headers.Location!.PathAndQuery);
+        asked["response_mode"].Should().Be("form_post", "BlueID's login page CSP blocks a redirect back (docs/13 R6)");
+        using var answer = new FormUrlEncodedContent(stack.BlueId.LastFormPost);
+        var done = await web.PostAsync(new Uri(stack.BlueId.LastFormPostTarget).PathAndQuery, answer);
         done.StatusCode.Should().Be(HttpStatusCode.Redirect, await done.Content.ReadAsStringAsync());
         done.Headers.Location!.OriginalString.Should().Be("/mail/inbox");
         done.Headers.GetValues("Set-Cookie").Should().Contain(c => c.StartsWith("__Host-bm_session", StringComparison.Ordinal)

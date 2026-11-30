@@ -67,7 +67,9 @@ internal static class BlueIdBff
                 o.ClientId = blueId.ClientId;
                 o.SignInScheme = CookieScheme;
                 o.ResponseType = OpenIdConnectResponseType.Code;
-                o.ResponseMode = OpenIdConnectResponseMode.Query; // contract 4: query or form_post; a top-level GET keeps SameSite=Lax cookies simple
+                // Contract 4 allows query or form_post. form_post: BlueID's login page has CSP form-action 'self', which Chrome also applies
+                // to the redirects after the login POST, so a query-mode redirect back to BlueMail is blocked (docs/13 R6).
+                o.ResponseMode = OpenIdConnectResponseMode.FormPost;
                 o.UsePkce = true;
                 o.MapInboundClaims = false;
                 o.SaveTokens = true;
@@ -247,6 +249,7 @@ internal sealed class BffTokenRelay(RequestDelegate next)
         IOptions<BlueIdOptions> blueIdOptions, ILogger<BffTokenRelay> log)
     {
         if (http.Request.Headers.Authorization.Count > 0 || http.Request.Path.StartsWithSegments("/blueid")
+            || http.Request.Path.StartsWithSegments("/signin-oidc") || http.Request.Path.StartsWithSegments("/signout-callback-oidc") // BlueID's own POSTs
             || !http.Request.Cookies.ContainsKey(BlueIdBff.CookieName))
         {
             await next(http);

@@ -167,6 +167,11 @@ public sealed class FakeBlueId : IAsyncDisposable
 
     public int Refreshes => _refreshes;
 
+    /// <summary>form_post answer of the last authorize request, and where it goes.</summary>
+    public IReadOnlyDictionary<string, string> LastFormPost { get; private set; } = new Dictionary<string, string>();
+
+    public string LastFormPostTarget { get; private set; } = "";
+
     /// <summary>The BlueID session (sid) of the last sign-in.</summary>
     public string? LastSid { get; private set; }
 
@@ -187,6 +192,14 @@ public sealed class FakeBlueId : IAsyncDisposable
         var code = Guid.NewGuid().ToString("N");
         LastSid = Guid.NewGuid().ToString();
         _codes[code] = new Grant(who, LastSid, r.Query["nonce"], r.Query["code_challenge"].ToString());
+        if (r.Query["response_mode"] == "form_post")
+        {
+            // The page that posts the answer back to the client (OAuth 2.0 Form Post Response Mode); the test posts LastFormPost itself.
+            LastFormPost = new Dictionary<string, string> { ["code"] = code, ["state"] = r.Query["state"].ToString(), ["iss"] = Issuer };
+            LastFormPostTarget = r.Query["redirect_uri"].ToString();
+            return Results.Content("<!doctype html><form method=post action=\"" + LastFormPostTarget + "\"></form>", "text/html");
+        }
+
         var target = $"{r.Query["redirect_uri"]}?code={code}&state={Uri.EscapeDataString(r.Query["state"].ToString())}&iss={Uri.EscapeDataString(Issuer)}";
         return Results.Redirect(target);
     }
