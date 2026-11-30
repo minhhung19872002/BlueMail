@@ -467,3 +467,27 @@ chống chạy trùng và tự nhận lại việc chết, và đã được ki�
   phiên hỗ trợ → không vào được). Bộ lọc "chỉ request nội bộ" mặc định của Hangfire bị tắt vì sau proxy nó cho mọi người vào.
   CSP riêng cho `/hangfire`: script chỉ từ chính nó, không inline.
 - Newtonsoft.Json (phụ thuộc của Hangfire) được ghim bản vá 13.0.4.
+
+## D36. BlueID là dịch vụ riêng; BlueMail bỏ BlueID nhúng (2026-11-30)
+
+Chủ sản phẩm quyết (2026-11-30): BlueMail bỏ `BlueMail.Identity` và mọi phần tự quản danh tính (đăng nhập, 2FA, phiên, người
+dùng/nhóm/bí danh/đơn vị, mật khẩu ứng dụng, xác minh quyền sở hữu tên miền) và dùng **BlueID** — dịch vụ đăng nhập và danh bạ
+dùng chung của bộ Blue (kho `minhhung19872002/BlueID`, hợp đồng tích hợp **1.18**). BlueMail chỉ đọc tài liệu của BlueID
+(`docs/05`, `docs/11`, `docs/12`, `samples/SampleProduct`), không đọc mã/CSDL, không sửa kho BlueID. D1–D3 (mật khẩu, BlueID nhúng,
+khoá ký tĩnh) và phần BlueID của D35 sẽ hết hiệu lực khi bước B7 của `docs/13` xong. Kế hoạch và các bước: `docs/13`.
+
+- Không chuyển người dùng cũ (chưa chạy thật); hộp thư khoá theo `sub` của BlueID.
+- Danh bạ ở BlueMail là **bản sao chỉ đọc** (schema `directory`) do đồng bộ delta + sự kiện ghi, không phải nguồn sự thật.
+- Web theo mẫu BFF; API nhận access token BlueID (`aud = https://api.mail.<domain>`).
+
+**Gói `BlueID.AspNetCore`**: chưa có trên GitHub Packages (2026-11-30). Tạm thời dùng `dotnet pack` từ bản clone ra feed cục bộ
+ngoài kho (`D:\Source\_feeds\blueid`, trỏ bằng biến môi trường trên máy dev). **Phải đổi lại** khi chủ sản phẩm đẩy thẻ `v1.18.0`:
+bỏ nguồn cục bộ, chỉ còn nguồn `blueid` của GitHub Packages (`GITHUB_PACKAGES_TOKEN`), CI cấp `packages: read`; liệt kê gói ở docs/09.
+
+**Hợp đồng còn thiếu** (chờ phiên BlueID trả lời, BlueMail không tự đoán):
+1. API gán giấy phép/vai trò cho tự động hoá (seeder dev, e2e "gỡ giấy phép → khoá hộp thư"): hợp đồng chỉ có đọc
+   `GET /directory/v1/users/{id}/licenses`.
+2. Địa chỉ của đối tượng do sản phẩm sở hữu (hộp thư dùng chung, phòng họp): cách giữ chỗ để BlueID không cấp trùng.
+3. Máy khách công khai/ứng dụng gốc của BlueMail cho XOAUTH2/OAUTHBEARER từ Thunderbird/Outlook/iOS Mail.
+4. Địa chỉ thật của `GET {identifier}/blueid/tenants/{tid}/status` ở dev (identifier `https://api.mail.blue.test` không trỏ tới máy).
+5. Phòng họp/hộp thư dùng chung có nên là đối tượng danh bạ của BlueID không.
