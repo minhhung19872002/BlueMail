@@ -27,6 +27,7 @@
     <!-- BlueID integration package (docs/13). 1.18.0-local.1 is a local pack until the v1.18.0 tag is released (docs/00 D37). -->
     <PackageVersion Include="BlueID.AspNetCore" Version="1.18.0-local.1" />
     <PackageVersion Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="10.0.15" />
+    <PackageVersion Include="Microsoft.AspNetCore.Authentication.OpenIdConnect" Version="10.0.15" />
     <PackageVersion Include="Microsoft.Extensions.Caching.Memory" Version="10.0.15" />
     <PackageVersion Include="Microsoft.AspNetCore.DataProtection.EntityFrameworkCore" Version="10.0.15" />
     <PackageVersion Include="HtmlSanitizer" Version="11.0.26" />

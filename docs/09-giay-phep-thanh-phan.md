@@ -50,6 +50,7 @@ Mọi gói NuGet/npm và image chạy thật phải có trong bảng này trư�
 | OpenIddict.EntityFrameworkCore | 7.9.0 | Apache-2.0 | Lưu ứng dụng/thẻ OIDC |
 | BlueID.AspNetCore | 1.18.0-local.1 (tạm, docs/00 D37) → 1.18.x | Nội bộ bộ Blue (cùng chủ sở hữu, không khai giấy phép trong gói) | Tích hợp BlueID: kiểm thẻ, sự kiện SET, danh bạ có delta, mật khẩu ứng dụng (docs/13) |
 | Microsoft.AspNetCore.Authentication.JwtBearer | 10.0.15 | MIT | API kiểm thẻ truy cập; IMAP/SMTP kiểm thẻ XOAUTH2/OAUTHBEARER (JsonWebTokenHandler) |
+| Microsoft.AspNetCore.Authentication.OpenIdConnect | 10.0.15 | MIT | Web đăng nhập qua BlueID theo mẫu BFF (code + PKCE, private_key_jwt; docs/13 3.3) |
 | MediatR | 12.5.0 | Apache-2.0 | CQRS (bản Apache cuối, không nâng lên 13+) |
 | FluentValidation | 12.2.0 | Apache-2.0 | Kiểm dữ liệu vào |
 | FluentValidation.DependencyInjectionExtensions | 12.2.0 | Apache-2.0 | Đăng ký validator |

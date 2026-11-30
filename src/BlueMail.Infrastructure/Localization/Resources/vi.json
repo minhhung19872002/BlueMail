@@ -12,6 +12,7 @@
   "error.invalid_format": "Giá trị không đúng định dạng.",
   "error.mailbox_not_found": "Không tìm thấy hộp thư.",
   "error.mailbox_locked": "Hộp thư đã bị khoá vì giấy phép thư của bạn đã bị gỡ.",
+  "error.csrf_required": "Yêu cầu này phải đến từ ứng dụng web BlueMail.",
   "error.not_found": "Không tìm thấy.",
   "error.password_too_weak": "Mật khẩu quá yếu. Hãy dùng ít nhất 10 ký tự.",
   "error.permission_denied": "Bạn không có quyền thực hiện thao tác này.",

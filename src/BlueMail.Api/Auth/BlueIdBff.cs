@@ -1,0 +1,359 @@
+using System.Collections.Concurrent;
+using System.Globalization;
+using System.Net;
+using System.Security.Claims;
+using System.Text.Json;
+using BlueID.AspNetCore;
+using BlueMail.Application.Web;
+using BlueMail.Infrastructure.Configuration;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authentication.Cookies;
+using Microsoft.AspNetCore.Authentication.OpenIdConnect;
+using Microsoft.Extensions.Caching.Memory;
+using Microsoft.Extensions.Options;
+using Microsoft.IdentityModel.JsonWebTokens;
+using Microsoft.IdentityModel.Protocols.OpenIdConnect;
+using Microsoft.IdentityModel.Tokens;
+
+namespace BlueMail.Api.Auth;
+
+/// <summary>
+/// The web app's sign-in through BlueID as a backend-for-frontend (docs/13 3.3, BlueID docs/11 section 4, contract 1.18):
+/// code + PKCE with <c>resource</c>, <c>private_key_jwt</c>, tokens kept in BlueMail's own <c>__Host-</c> cookie (HttpOnly,
+/// Secure, SameSite=Lax) and never given to JavaScript. Browser requests carry only the cookie; <see cref="BffTokenRelay"/>
+/// puts the session's access token on the request so the BlueID scheme checks it like any other (revocations,
+/// insufficient_claims, the BlueMail session of B1). Write requests made with the cookie need the CSRF header.
+/// </summary>
+internal static class BlueIdBff
+{
+    public const string CookieScheme = "bm-web";
+    public const string OidcScheme = "bm-oidc";
+    public const string CookieName = "__Host-bm_session";
+    public const string CsrfHeader = "X-BlueMail-Csrf";
+    public static readonly string[] Scopes = ["openid", "profile", "email", "offline_access", "mail.read", "mail.send", "mail.settings"];
+
+    public static void Add(IServiceCollection services, BlueIdSettings blueId, BmSettings settings)
+    {
+        services.AddSingleton<BffSessions>();
+        // Three schemes now (BlueID bearer, the web cookie, OIDC): name the default, so every API request — including one whose
+        // token the relay took from the cookie — is checked by the BlueID scheme.
+        services.AddAuthentication(o => o.DefaultScheme = BlueIdDefaults.Scheme)
+            .AddCookie(CookieScheme, o =>
+            {
+                o.Cookie.Name = CookieName;
+                o.Cookie.HttpOnly = true;
+                o.Cookie.SecurePolicy = CookieSecurePolicy.Always; // also on http://localhost: browsers treat it as secure
+                o.Cookie.SameSite = SameSiteMode.Lax;
+                o.Cookie.Path = "/";
+                o.ExpireTimeSpan = TimeSpan.FromDays(14);
+                o.SlidingExpiration = true;
+                o.Events.OnValidatePrincipal = async ctx =>
+                {
+                    // Back-channel logout and security events end the BlueMail session with the BlueID one (contract 6, 7.5).
+                    var revocations = ctx.HttpContext.RequestServices.GetRequiredService<IBlueIdRevocations>();
+                    if (ctx.Principal is { } p && await revocations.CheckAsync(p, ctx.HttpContext.RequestAborted) is not null)
+                    {
+                        ctx.RejectPrincipal();
+                        await ctx.HttpContext.SignOutAsync(CookieScheme);
+                    }
+                };
+                // The API never redirects to a login page: the web app sends people to /signin itself.
+                o.Events.OnRedirectToLogin = ctx => Problems.WriteAsync(ctx.HttpContext, HttpStatusCode.Unauthorized, "unauthenticated");
+                o.Events.OnRedirectToAccessDenied = ctx => Problems.WriteAsync(ctx.HttpContext, HttpStatusCode.Forbidden, "permission_denied");
+            })
+            .AddOpenIdConnect(OidcScheme, o =>
+            {
+                o.Authority = blueId.Issuer;
+                o.ClientId = blueId.ClientId;
+                o.SignInScheme = CookieScheme;
+                o.ResponseType = OpenIdConnectResponseType.Code;
+                o.ResponseMode = OpenIdConnectResponseMode.Query; // contract 4: query or form_post; a top-level GET keeps SameSite=Lax cookies simple
+                o.UsePkce = true;
+                o.MapInboundClaims = false;
+                o.SaveTokens = true;
+                o.GetClaimsFromUserInfoEndpoint = false;
+                o.CallbackPath = "/signin-oidc";
+                o.SignedOutCallbackPath = "/signout-callback-oidc";
+                o.Scope.Clear();
+                foreach (var s in Scopes)
+                {
+                    o.Scope.Add(s);
+                }
+
+                o.TokenValidationParameters.NameClaimType = "name";
+                o.ClaimActions.Remove("iat"); // a user-level revocation applies to sign-ins at or before the event (contract 7.5)
+                o.Events.OnRedirectToIdentityProvider = ctx =>
+                {
+                    // The browser reaches BlueMail through the web origin (vite or Caddy): the redirect URI is registered there.
+                    ctx.ProtocolMessage.RedirectUri = settings.WebUrl + "/signin-oidc";
+                    ctx.ProtocolMessage.SetParameter("resource", blueId.Resource);
+                    ctx.ProtocolMessage.SetParameter("claims", ClaimsRequest(ctx.Properties.Items.TryGetValue("claims", out var c) ? c : null));
+                    return Task.CompletedTask;
+                };
+                o.Events.OnPushAuthorization = async ctx =>
+                {
+                    ctx.ProtocolMessage.ClientSecret = null;
+                    ctx.ProtocolMessage.ClientAssertionType = "urn:ietf:params:oauth:client-assertion-type:jwt-bearer";
+                    ctx.ProtocolMessage.ClientAssertion = await AssertionAsync(ctx.HttpContext, ctx.Options);
+                    ctx.HandleClientAuthentication();
+                };
+                o.Events.OnAuthorizationCodeReceived = async ctx =>
+                {
+                    ctx.TokenEndpointRequest!.ClientSecret = null;
+                    ctx.TokenEndpointRequest.ClientAssertionType = "urn:ietf:params:oauth:client-assertion-type:jwt-bearer";
+                    ctx.TokenEndpointRequest.ClientAssertion = await AssertionAsync(ctx.HttpContext, ctx.Options);
+                    ctx.TokenEndpointRequest.SetParameter("resource", blueId.Resource);
+                    ctx.TokenEndpointRequest.RedirectUri = settings.WebUrl + "/signin-oidc";
+                };
+                o.Events.OnRedirectToIdentityProviderForSignOut = ctx =>
+                {
+                    ctx.ProtocolMessage.PostLogoutRedirectUri = settings.WebUrl + "/signout-callback-oidc";
+                    return Task.CompletedTask;
+                };
+            });
+        // Reach BlueID through the same handler as the package (tests swap it for the test BlueID).
+        services.AddOptions<OpenIdConnectOptions>(OidcScheme)
+            .Configure<IOptions<BlueIdOptions>>((o, b) => o.BackchannelHttpHandler = b.Value.BackchannelHandler);
+    }
+
+    public static void Map(WebApplication app, BmSettings settings)
+    {
+        // /signin?returnTo=/mail/inbox[&claims=<base64url from WWW-Authenticate>] after a 401 (contract 7.6).
+        app.MapGet("/signin", (string? returnTo, string? claims) =>
+        {
+            var props = new AuthenticationProperties { RedirectUri = LocalPath(returnTo) };
+            if (claims is { Length: > 0 and < 2048 })
+            {
+                props.Items["claims"] = claims;
+            }
+
+            return Results.Challenge(props, [OidcScheme]);
+        }).AllowAnonymous();
+        app.MapGet("/signout", () => Results.SignOut(new AuthenticationProperties { RedirectUri = "/" }, [CookieScheme, OidcScheme])).AllowAnonymous();
+        app.MapPost("/blueid/backchannel-logout", BackchannelLogoutAsync).AllowAnonymous().DisableAntiforgery();
+    }
+
+    /// <summary>Only paths of this site, never another origin (no open redirect).</summary>
+    public static string LocalPath(string? returnTo) =>
+        returnTo is { Length: > 0 and < 2048 } r && r.StartsWith('/') && !r.StartsWith("//", StringComparison.Ordinal) && !r.StartsWith("/\\", StringComparison.Ordinal)
+            ? r
+            : "/";
+
+    private static async Task<string> AssertionAsync(HttpContext http, OpenIdConnectOptions oidc)
+    {
+        var metadata = await oidc.ConfigurationManager!.GetConfigurationAsync(http.RequestAborted);
+        return BlueIdTokenClient.CreateAssertion(http.RequestServices.GetRequiredService<IOptions<BlueIdOptions>>().Value, metadata.Issuer);
+    }
+
+    /// <summary>{"access_token":{"xms_cc":{"values":["cp1"]}, "nbf": …}}: always cp1; nbf only from a well-formed demand of the API.</summary>
+    public static string ClaimsRequest(string? demandBase64Url)
+    {
+        var accessToken = new Dictionary<string, object> { ["xms_cc"] = new { values = new[] { "cp1" } } };
+        if (demandBase64Url is not null)
+        {
+            try
+            {
+                using var doc = JsonDocument.Parse(Base64UrlEncoder.Decode(demandBase64Url));
+                if (doc.RootElement.TryGetProperty("access_token", out var at) && at.TryGetProperty("nbf", out var nbf))
+                {
+                    accessToken["nbf"] = nbf.Clone();
+                }
+            }
+            catch (Exception e) when (e is JsonException or FormatException or ArgumentException)
+            {
+                // Not a demand of BlueMail's API: sign in without it.
+            }
+        }
+
+        return JsonSerializer.Serialize(new { access_token = accessToken });
+    }
+
+    /// <summary>OIDC Back-Channel Logout 1.0 section 2.6: BlueID ends this session; it is revoked for the cookie and for its tokens.</summary>
+    private static async Task<IResult> BackchannelLogoutAsync(HttpContext http, IBlueIdRevocations revocations, IOptionsMonitor<OpenIdConnectOptions> oidc,
+        ILogger<BffSessions> log)
+    {
+        if (!http.Request.HasFormContentType)
+        {
+            return Results.BadRequest();
+        }
+
+        var form = await http.Request.ReadFormAsync(http.RequestAborted);
+        var options = oidc.Get(OidcScheme);
+        var config = await options.ConfigurationManager!.GetConfigurationAsync(http.RequestAborted);
+        var result = await new JsonWebTokenHandler().ValidateTokenAsync(form["logout_token"].ToString(), new TokenValidationParameters
+        {
+            ValidIssuer = config.Issuer,
+            ValidAudience = options.ClientId,
+            IssuerSigningKeys = config.SigningKeys,
+            ValidAlgorithms = [SecurityAlgorithms.RsaSha256, SecurityAlgorithms.EcdsaSha256],
+            ValidTypes = ["logout+jwt"],
+            ClockSkew = TimeSpan.FromSeconds(60),
+        });
+        if (!result.IsValid || result.SecurityToken is not JsonWebToken jwt || !HasLogoutEvent(jwt) || jwt.TryGetPayloadValue<string>("nonce", out _)
+            || !jwt.TryGetPayloadValue<string>("sid", out var sid))
+        {
+            log.LogWarning("Refused a logout token: {Error}", result.Exception?.Message ?? "claims");
+            return Results.BadRequest();
+        }
+
+        await revocations.RevokeSessionsAsync([sid], DateTimeOffset.UtcNow, "backchannel_logout", http.RequestAborted);
+        return Results.Ok();
+    }
+
+    private static bool HasLogoutEvent(JsonWebToken jwt)
+    {
+        if (!jwt.TryGetClaim("events", out var claim))
+        {
+            return false;
+        }
+
+        try
+        {
+            using var doc = JsonDocument.Parse(claim.Value);
+            return doc.RootElement.ValueKind == JsonValueKind.Object && doc.RootElement.TryGetProperty("http://schemas.openid.net/event/backchannel-logout", out _);
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+    }
+}
+
+/// <summary>
+/// Per BlueID session: one refresh at a time (BlueID rotates refresh tokens and treats a reused one as theft, revoking the whole
+/// chain — contract 4), and the newest tokens for requests that still carry the older cookie.
+/// </summary>
+internal sealed class BffSessions(IMemoryCache cache)
+{
+    private readonly ConcurrentDictionary<string, SemaphoreSlim> _locks = new(StringComparer.Ordinal);
+
+    public sealed record Tokens(string AccessToken, string? RefreshToken, DateTimeOffset ExpiresAt);
+
+    public SemaphoreSlim Lock(string sid) => _locks.GetOrAdd(sid, _ => new SemaphoreSlim(1, 1));
+
+    public Tokens? Newest(string sid) => cache.TryGetValue(("bff", sid), out Tokens? t) ? t : null;
+
+    public void Remember(string sid, Tokens t) => cache.Set(("bff", sid), t, t.ExpiresAt.AddMinutes(1));
+}
+
+/// <summary>
+/// Before authentication: a request with the session cookie and no Authorization header gets the session's access token
+/// (refreshed when it is about to expire). Unsafe methods made with the cookie need the CSRF header, which another site cannot
+/// send without CORS.
+/// </summary>
+internal sealed class BffTokenRelay(RequestDelegate next)
+{
+    public async Task InvokeAsync(HttpContext http, BffSessions sessions, IHttpClientFactory httpClients, IOptionsMonitor<OpenIdConnectOptions> oidc,
+        IOptions<BlueIdOptions> blueIdOptions, ILogger<BffTokenRelay> log)
+    {
+        if (http.Request.Headers.Authorization.Count > 0 || http.Request.Path.StartsWithSegments("/blueid")
+            || !http.Request.Cookies.ContainsKey(BlueIdBff.CookieName))
+        {
+            await next(http);
+            return;
+        }
+
+        var auth = await http.AuthenticateAsync(BlueIdBff.CookieScheme);
+        if (!auth.Succeeded || auth.Properties is null)
+        {
+            await next(http);
+            return;
+        }
+
+        if (!HttpMethods.IsGet(http.Request.Method) && !HttpMethods.IsHead(http.Request.Method) && !HttpMethods.IsOptions(http.Request.Method)
+            && http.Request.Headers[BlueIdBff.CsrfHeader] != "1")
+        {
+            await Problems.WriteAsync(http, HttpStatusCode.Forbidden, "csrf_required");
+            return;
+        }
+
+        var sid = auth.Principal?.FindFirstValue("sid") ?? "";
+        var tokens = Current(auth.Properties, sessions.Newest(sid));
+        if (tokens is not null && tokens.ExpiresAt <= DateTimeOffset.UtcNow.AddSeconds(60) && tokens.RefreshToken is not null)
+        {
+            var gate = sessions.Lock(sid);
+            await gate.WaitAsync(http.RequestAborted);
+            try
+            {
+                tokens = Current(auth.Properties, sessions.Newest(sid))!; // another request may have refreshed meanwhile
+                if (tokens.ExpiresAt <= DateTimeOffset.UtcNow.AddSeconds(60) && tokens.RefreshToken is { } refresh)
+                {
+                    tokens = await RefreshAsync(http, refresh, httpClients, oidc.Get(BlueIdBff.OidcScheme), blueIdOptions.Value, log);
+                    if (tokens is null)
+                    {
+                        // BlueID said no (revoked, policy, expired): the BlueMail session ends; the web app signs in again.
+                        await http.SignOutAsync(BlueIdBff.CookieScheme);
+                        await Problems.WriteAsync(http, HttpStatusCode.Unauthorized, "unauthenticated");
+                        return;
+                    }
+
+                    sessions.Remember(sid, tokens);
+                    auth.Properties.UpdateTokenValue("access_token", tokens.AccessToken);
+                    auth.Properties.UpdateTokenValue("expires_at", tokens.ExpiresAt.ToString("o", CultureInfo.InvariantCulture));
+                    if (tokens.RefreshToken is { } next1)
+                    {
+                        auth.Properties.UpdateTokenValue("refresh_token", next1);
+                    }
+
+                    await http.SignInAsync(BlueIdBff.CookieScheme, auth.Principal!, auth.Properties);
+                }
+            }
+            finally
+            {
+                gate.Release();
+            }
+        }
+
+        if (tokens is not null)
+        {
+            http.Request.Headers.Authorization = "Bearer " + tokens.AccessToken;
+        }
+
+        await next(http);
+    }
+
+    private static BffSessions.Tokens? Current(AuthenticationProperties p, BffSessions.Tokens? newest)
+    {
+        if (p.GetTokenValue("access_token") is not { } access)
+        {
+            return newest;
+        }
+
+        var expires = DateTimeOffset.TryParse(p.GetTokenValue("expires_at"), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var e) ? e : DateTimeOffset.MinValue;
+        var fromCookie = new BffSessions.Tokens(access, p.GetTokenValue("refresh_token"), expires);
+        return newest is not null && newest.ExpiresAt > fromCookie.ExpiresAt ? newest : fromCookie;
+    }
+
+    private static async Task<BffSessions.Tokens?> RefreshAsync(HttpContext http, string refreshToken, IHttpClientFactory httpClients, OpenIdConnectOptions oidc,
+        BlueIdOptions blueId, ILogger log)
+    {
+        var metadata = await oidc.ConfigurationManager!.GetConfigurationAsync(http.RequestAborted);
+        using var client = httpClients.CreateClient(BlueIdDefaults.HttpClient);
+        using var body = new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["grant_type"] = "refresh_token",
+            ["refresh_token"] = refreshToken,
+            ["resource"] = blueId.Resource ?? "",
+            ["client_id"] = blueId.ClientId ?? "",
+            ["client_assertion_type"] = "urn:ietf:params:oauth:client-assertion-type:jwt-bearer",
+            ["client_assertion"] = BlueIdTokenClient.CreateAssertion(blueId, metadata.Issuer),
+        });
+        using var response = await client.PostAsync(metadata.TokenEndpoint, body, http.RequestAborted);
+        if (!response.IsSuccessStatusCode)
+        {
+            log.LogInformation("BlueID refused to refresh a web session: {Status}", (int)response.StatusCode);
+            return null;
+        }
+
+        using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync(http.RequestAborted));
+        var root = json.RootElement;
+        if (!root.TryGetProperty("access_token", out var at) || at.GetString() is not { } access)
+        {
+            return null;
+        }
+
+        var seconds = root.TryGetProperty("expires_in", out var ei) && ei.TryGetInt32(out var s) ? s : 300;
+        var rotated = root.TryGetProperty("refresh_token", out var rt) ? rt.GetString() : null;
+        return new BffSessions.Tokens(access, rotated ?? refreshToken, DateTimeOffset.UtcNow.AddSeconds(seconds));
+    }
+}

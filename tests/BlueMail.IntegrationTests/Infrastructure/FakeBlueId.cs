@@ -1,4 +1,6 @@
+using System.Collections.Concurrent;
 using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
@@ -37,6 +39,8 @@ public sealed class FakeBlueId : IAsyncDisposable
             end_session_endpoint = Issuer + "connect/logout",
             id_token_signing_alg_values_supported = new[] { "RS256", "ES256" },
         }));
+        _app.MapGet("/connect/authorize", Authorize);
+        _app.MapPost("/connect/token", TokenAsync);
         _app.MapGet("/.well-known/jwks.json", () =>
         {
             var jwk = JsonWebKeyConverter.ConvertFromRSASecurityKey(new RsaSecurityKey(_key.ExportParameters(false)) { KeyId = KeyId });
@@ -61,7 +65,7 @@ public sealed class FakeBlueId : IAsyncDisposable
 
     /// <summary>A user access token for BlueMail's resource (contract 5.3). Change anything through <paramref name="tweak"/>.</summary>
     public string UserToken(string sub, string tid, string email, string[]? roles = null, string[]? licenses = null, string? sid = null,
-        Action<Dictionary<string, object>>? tweak = null, string audience = MailResource, string issuer = Issuer, string type = "at+jwt")
+        Action<Dictionary<string, object>>? tweak = null, string audience = MailResource, string issuer = Issuer, string type = "at+jwt", int lifetimeSeconds = 900)
     {
         var now = DateTimeOffset.UtcNow;
         var claims = new Dictionary<string, object>
@@ -74,7 +78,7 @@ public sealed class FakeBlueId : IAsyncDisposable
             ["jti"] = Guid.NewGuid().ToString(),
         };
         tweak?.Invoke(claims);
-        return Sign(claims, audience, issuer, type, now);
+        return Sign(claims, audience, issuer, type, now, lifetimeSeconds);
     }
 
     /// <summary>An application token (client credentials, idtyp = app): no person.</summary>
@@ -82,7 +86,7 @@ public sealed class FakeBlueId : IAsyncDisposable
     {
         ["sub"] = Guid.NewGuid().ToString(), ["tid"] = tid, ["idtyp"] = "app", ["client_id"] = "other-app", ["roles"] = Array.Empty<string>(),
         ["jti"] = Guid.NewGuid().ToString(), ["ver"] = "1.0",
-    }, MailResource, Issuer, "at+jwt", DateTimeOffset.UtcNow);
+    }, MailResource, Issuer, "at+jwt", DateTimeOffset.UtcNow, 900);
 
     private long _seq;
 
@@ -132,18 +136,124 @@ public sealed class FakeBlueId : IAsyncDisposable
         });
     }
 
-    private string Sign(Dictionary<string, object> claims, string audience, string issuer, string type, DateTimeOffset now) =>
+    private string Sign(Dictionary<string, object> claims, string audience, string issuer, string type, DateTimeOffset now, int lifetimeSeconds) =>
         new JsonWebTokenHandler().CreateToken(new SecurityTokenDescriptor
         {
             Issuer = issuer,
             Audience = audience,
             IssuedAt = now.UtcDateTime,
             NotBefore = now.UtcDateTime,
-            Expires = now.AddMinutes(15).UtcDateTime,
+            Expires = now.AddSeconds(lifetimeSeconds).UtcDateTime,
             TokenType = type,
             Claims = claims,
             SigningCredentials = new SigningCredentials(new RsaSecurityKey(_key) { KeyId = KeyId }, SecurityAlgorithms.RsaSha256),
         });
+
+    // ---------- sign-in (authorization code + PKCE, refresh with rotation): enough for BlueMail's web BFF ----------
+
+    /// <summary>Who signs in at /connect/authorize next (the test chooses; there is no login page).</summary>
+    public sealed record Person(string Sub, string Tid, string Email, string[] Roles, string[] Licenses);
+
+    public Person? NextSignIn { get; set; }
+
+    /// <summary>Access token lifetime handed out by /connect/token (short to make the BFF refresh).</summary>
+    public int AccessTokenSeconds { get; set; } = 900;
+
+    /// <summary>What the last authorize request asked for (resource, claims…).</summary>
+    public IReadOnlyDictionary<string, string> LastAuthorize { get; private set; } = new Dictionary<string, string>();
+
+    public int Refreshes => _refreshes;
+
+    /// <summary>The BlueID session (sid) of the last sign-in.</summary>
+    public string? LastSid { get; private set; }
+
+    private sealed record Grant(Person Who, string Sid, string? Nonce, string Challenge);
+
+    private readonly ConcurrentDictionary<string, Grant> _codes = new();
+    private readonly ConcurrentDictionary<string, (Person Who, string Sid)> _refresh = new();
+    private int _refreshes;
+
+    private IResult Authorize(HttpRequest r)
+    {
+        LastAuthorize = r.Query.ToDictionary(q => q.Key, q => q.Value.ToString());
+        if (NextSignIn is not { } who || r.Query["code_challenge_method"] != "S256" || string.IsNullOrEmpty(r.Query["resource"]))
+        {
+            return Results.BadRequest(new { error = "invalid_request" });
+        }
+
+        var code = Guid.NewGuid().ToString("N");
+        LastSid = Guid.NewGuid().ToString();
+        _codes[code] = new Grant(who, LastSid, r.Query["nonce"], r.Query["code_challenge"].ToString());
+        var target = $"{r.Query["redirect_uri"]}?code={code}&state={Uri.EscapeDataString(r.Query["state"].ToString())}&iss={Uri.EscapeDataString(Issuer)}";
+        return Results.Redirect(target);
+    }
+
+    private async Task<IResult> TokenAsync(HttpRequest r)
+    {
+        var f = await r.ReadFormAsync();
+        if (string.IsNullOrEmpty(f["client_assertion"]) || f["client_assertion_type"] != "urn:ietf:params:oauth:client-assertion-type:jwt-bearer")
+        {
+            return Results.Json(new { error = "invalid_client" }, statusCode: 401);
+        }
+
+        if (f["resource"] != MailResource)
+        {
+            return Results.Json(new { error = "invalid_target" }, statusCode: 400);
+        }
+
+        (Person Who, string Sid, string? Nonce) session;
+        if (f["grant_type"] == "authorization_code")
+        {
+            if (!_codes.TryRemove(f["code"].ToString(), out var g)
+                || Base64UrlEncoder.Encode(SHA256.HashData(Encoding.ASCII.GetBytes(f["code_verifier"].ToString()))) != g.Challenge)
+            {
+                return Results.Json(new { error = "invalid_grant" }, statusCode: 400);
+            }
+
+            session = (g.Who, g.Sid, g.Nonce);
+        }
+        else if (f["grant_type"] == "refresh_token")
+        {
+            // Rotation (contract 4): a refresh token works once; a reused one is refused.
+            if (!_refresh.TryRemove(f["refresh_token"].ToString(), out var held))
+            {
+                return Results.Json(new { error = "invalid_grant" }, statusCode: 400);
+            }
+
+            Interlocked.Increment(ref _refreshes);
+            session = (held.Who, held.Sid, null);
+        }
+        else
+        {
+            return Results.Json(new { error = "unsupported_grant_type" }, statusCode: 400);
+        }
+
+        var refresh = Guid.NewGuid().ToString("N");
+        _refresh[refresh] = (session.Who, session.Sid);
+        var w = session.Who;
+        var access = UserToken(w.Sub, w.Tid, w.Email, w.Roles, w.Licenses, session.Sid, lifetimeSeconds: AccessTokenSeconds);
+        var now = DateTimeOffset.UtcNow;
+        var idClaims = new Dictionary<string, object>
+        {
+            ["sub"] = w.Sub, ["tid"] = w.Tid, ["sid"] = session.Sid, ["name"] = w.Email, ["email"] = w.Email, ["iat"] = now.ToUnixTimeSeconds(),
+            ["auth_time"] = now.ToUnixTimeSeconds(), ["roles"] = w.Roles,
+        };
+        if (session.Nonce is { } nonce)
+        {
+            idClaims["nonce"] = nonce;
+        }
+
+        var id = Sign(idClaims, "bluemail", Issuer, "JWT", now, 900);
+        return Results.Json(new { access_token = access, token_type = "Bearer", expires_in = AccessTokenSeconds, refresh_token = refresh, id_token = id });
+    }
+
+    /// <summary>An OIDC Back-Channel Logout 1.0 logout token for the client "bluemail".</summary>
+    public string LogoutToken(string sub, string sid, string tid) =>
+        Sign(new Dictionary<string, object>
+        {
+            ["sub"] = sub, ["sid"] = sid, ["tid"] = tid, ["jti"] = Guid.NewGuid().ToString(),
+            ["events"] = new Dictionary<string, object> { ["http://schemas.openid.net/event/backchannel-logout"] = new Dictionary<string, object>() },
+        }, "bluemail", Issuer, "logout+jwt", DateTimeOffset.UtcNow, 120);
 
     public async ValueTask DisposeAsync()
     {

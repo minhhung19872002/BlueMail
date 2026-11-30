@@ -19,7 +19,7 @@ internal static class BlueIdApiAuthentication
     public const string AdminRole = "Mail.Admin";
     public const string ComplianceRole = "Mail.ComplianceReader";
 
-    public static void Add(IServiceCollection services, BlueIdSettings blueId)
+    public static void Add(IServiceCollection services, BlueIdSettings blueId, BmSettings settings)
     {
         services.AddBlueId(o =>
         {
@@ -32,6 +32,7 @@ internal static class BlueIdApiAuthentication
             o.BackchannelHandler = BlueIdHttp.CreateHandler(blueId);
         });
         services.AddMemoryCache();
+        BlueIdBff.Add(services, blueId, settings);
         services.AddScoped<BlueIdDirectoryMirror>();
         services.AddScoped<IBlueIdEventHandler, BlueIdMailEvents>();
         services.AddScoped<IBlueIdTenantStatusProvider, BlueIdMailTenantStatus>();

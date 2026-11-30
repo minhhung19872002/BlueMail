@@ -32,7 +32,7 @@ public static class ApiAuthentication
     {
         if (blueId.Enabled)
         {
-            BlueIdApiAuthentication.Add(services, blueId);
+            BlueIdApiAuthentication.Add(services, blueId, settings);
             return AddAuthorizationParts(services);
         }
 

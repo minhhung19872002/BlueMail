@@ -135,6 +135,11 @@ if (!app.Environment.IsProduction())
     app.UseSwagger();
 }
 
+if (blueId.Enabled)
+{
+    app.UseMiddleware<BffTokenRelay>(); // the web session's cookie becomes the BlueID access token it holds
+}
+
 app.UseAuthentication();
 if (blueId.Enabled)
 {
@@ -199,6 +204,7 @@ if (blueId.Enabled)
     // package checks BlueID's signature on the SET and on the status token itself.
     BlueID.AspNetCore.BlueIdEndpointExtensions.MapBlueIdEvents(app, "/blueid/events").AllowAnonymous();
     BlueID.AspNetCore.BlueIdTenantStatusEndpoint.MapBlueIdTenantStatus(app, "/blueid/tenants/{tid}/status").AllowAnonymous();
+    BlueIdBff.Map(app, settings);
 }
 
 app.Run();
