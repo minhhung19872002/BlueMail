@@ -160,4 +160,32 @@ public sealed class ICalendarTests
         back.Summary.Should().Be(e.Summary);
         reply.Should().Contain("DTSTAMP:20261124T100000Z");
     }
+
+    [Fact]
+    public void A_proposal_for_one_meeting_finds_it_by_the_readers_day_and_carries_its_recurrence_id()
+    {
+        // A daily 23:30 UTC series: in Ho Chi Minh City (UTC+7) each meeting is at 06:30 the next morning.
+        var start = new DateTimeOffset(2027, 5, 3, 23, 30, 0, TimeSpan.Zero);
+        var e = new CalendarEvent("REQUEST", "series@x", 0, "Sync", null, null, start, start.AddMinutes(30), false, "UTC", "FREQ=DAILY;COUNT=3", null,
+            new CalendarPerson("An", "an@doitac.test", null, null), [new CalendarPerson(null, "minh@bluemail.test", "NEEDS-ACTION", null)], null)
+        {
+            ExceptionDates = [start.AddDays(2)],
+        };
+        var hcm = TimeZoneInfo.FindSystemTimeZoneById("Asia/Ho_Chi_Minh");
+
+        Invites.OccurrenceOn(e, new DateOnly(2027, 5, 5), hcm).Should().Be(start.AddDays(1));
+        // The same day means another meeting depending on where it is read.
+        Invites.OccurrenceOn(e, new DateOnly(2027, 5, 4), hcm).Should().Be(start);
+        Invites.OccurrenceOn(e, new DateOnly(2027, 5, 4), TimeZoneInfo.Utc).Should().Be(start.AddDays(1));
+        Invites.OccurrenceOn(e, new DateOnly(2027, 5, 3), hcm).Should().BeNull(); // before the first meeting as seen there
+        Invites.OccurrenceOn(e, new DateOnly(2027, 5, 6), hcm).Should().BeNull(); // removed with EXDATE
+        Invites.OccurrenceOn(e with { RecurrenceRule = null }, new DateOnly(2027, 5, 4), hcm).Should().BeNull();
+
+        var counter = ICalendar.Counter(e with { RecurrenceAt = start.AddDays(1) }, new CalendarPerson(null, "minh@bluemail.test", "TENTATIVE", null), "TENTATIVE",
+            start.AddDays(1).AddHours(3), start.AddDays(1).AddHours(4), start);
+        counter.Should().Contain("RECURRENCE-ID:20270504T233000Z").And.NotContain("RRULE");
+        ICalendar.Parse(counter)!.RecurrenceAt.Should().Be(start.AddDays(1));
+        Invites.SplitUid("series@x", start.AddDays(1)).Should().Be("series@x-20270504T233000Z");
+        Invites.SplitUid(new string('u', 255), start).Length.Should().Be(255);
+    }
 }

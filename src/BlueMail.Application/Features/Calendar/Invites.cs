@@ -125,23 +125,33 @@ public sealed class AcceptProposalHandler(MailboxOpener opener, Invites invites)
 public sealed class Invites(PgMailStore store, SenderPolicy senders, BlueMailDbContext db, SystemMail mail, BmSettings settings, Calendars calendars, RoomBooker rooms)
 {
     /// <summary>
-    /// The start of the series' occurrence on <paramref name="date"/> (a date in the event's own zone), or null when the series
-    /// has none that day (not in the rule, or removed with EXDATE).
+    /// The start of the series' occurrence on <paramref name="date"/> as the reader sees it (a date in <paramref name="readerZone"/>,
+    /// the zone the web app shows times in), or null when the series has none that day (not in the rule, or removed with EXDATE).
+    /// The series itself is expanded in its own zone, so its wall time holds across daylight-saving changes.
     /// </summary>
-    public static DateTimeOffset? OccurrenceOn(CalendarEvent e, DateOnly date)
+    public static DateTimeOffset? OccurrenceOn(CalendarEvent e, DateOnly date, TimeZoneInfo readerZone)
     {
         if (e.RecurrenceRule is null || e.Start is not { } start || RecurrenceRule.Parse(e.RecurrenceRule) is not { } rule)
         {
             return null;
         }
 
-        var zone = e.AllDay ? TimeZoneInfo.Utc : CalendarLimits.Zone(e.TimeZone);
+        var eventZone = e.AllDay ? TimeZoneInfo.Utc : CalendarLimits.Zone(e.TimeZone);
+        var seen = e.AllDay ? TimeZoneInfo.Utc : readerZone; // all-day events are dates, not times
         var local = date.ToDateTime(TimeOnly.MinValue);
-        var from = new DateTimeOffset(local, zone.GetUtcOffset(local));
+        var from = new DateTimeOffset(local, seen.GetUtcOffset(local));
         var duration = (e.End ?? start) - start;
-        return Recurrence.Expand(start, duration, rule, zone, from - duration, from.AddDays(1), e.ExceptionDates)
-            .Where(s => DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(s, zone).DateTime) == date)
+        return Recurrence.Expand(start, duration, rule, eventZone, from - duration, from.AddDays(1), e.ExceptionDates)
+            .Where(s => DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(s, seen).DateTime) == date)
             .Select(s => (DateTimeOffset?)s).FirstOrDefault();
+    }
+
+    /// <summary>The zone times are shown in to this user: theirs, else the organisation's default, else <paramref name="fallback"/>.</summary>
+    private async Task<TimeZoneInfo> ReaderZoneAsync(MailboxAccess access, string? fallback, CancellationToken ct)
+    {
+        var userZone = await db.Users.IgnoreQueryFilters().AsNoTracking().Where(u => u.Id == access.ActorUserId).Select(u => u.TimeZone).FirstOrDefaultAsync(ct);
+        var tenantZone = await db.Tenants.IgnoreQueryFilters().AsNoTracking().Where(x => x.Id == access.TenantId).Select(x => x.DefaultTimeZone).FirstOrDefaultAsync(ct);
+        return CalendarLimits.Zone(userZone ?? tenantZone ?? fallback);
     }
 
     /// <summary>The UID of the event an accepted proposal splits off a series: fixed, so accepting twice finds it again.</summary>
@@ -320,7 +330,7 @@ public sealed class Invites(PgMailStore store, SenderPolicy senders, BlueMailDbC
                 throw AppException.BadRequest("invite_cannot_propose_series");
             }
 
-            var occurrence = OccurrenceOn(e, date) ?? throw AppException.BadRequest("invite_no_occurrence");
+            var occurrence = OccurrenceOn(e, date, await ReaderZoneAsync(access, e.TimeZone, ct)) ?? throw AppException.BadRequest("invite_no_occurrence");
             if (e.Method != "REQUEST" || e.Organizer is not { } seriesOrganizer || mine.Contains(seriesOrganizer.Address) || e.Status == "CANCELLED")
             {
                 throw AppException.BadRequest("invite_cannot_respond");
