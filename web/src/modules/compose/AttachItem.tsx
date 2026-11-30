@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Empty, Input, List, Modal, Typography } from "antd";
+import { Empty, Input, List, Modal } from "antd";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { getThread, listConversations } from "../mail/mailApi";
@@ -26,14 +26,11 @@ export function AttachItem({ open, onClose, onPick }: { open: boolean; onClose: 
   });
   const pick = async (threadId: string, messageId: string, subject: string | null) => {
     setBusy(messageId);
-    try {
-      const thread = await getThread(threadId);
-      const size = thread.messages.find((m) => m.message.id === messageId)?.message.size ?? 0;
-      onPick({ kind: "message", uploadId: null, messageId, partPath: null, fileName: emlName(subject), contentType: "message/rfc822", size, inline: false });
-      onClose();
-    } finally {
-      setBusy(null);
-    }
+    // The size is only for the attachment chip; the file is still attached when it cannot be read.
+    const size = await getThread(threadId).then((th) => th.messages.find((m) => m.message.id === messageId)?.message.size ?? 0, () => 0);
+    onPick({ kind: "message", uploadId: null, messageId, partPath: null, fileName: emlName(subject), contentType: "message/rfc822", size, inline: false });
+    setBusy(null);
+    onClose();
   };
   return (
     <Modal open={open} title={t("compose.attachItem.title")} onCancel={onClose} footer={null} destroyOnHidden width="min(560px, 96vw)">
@@ -42,10 +39,9 @@ export function AttachItem({ open, onClose, onPick }: { open: boolean; onClose: 
       <List className="bm-attach-item-list" loading={found.isFetching} dataSource={found.data?.items ?? []} renderItem={(c) => (
         <List.Item>
           <button type="button" className="bm-link-button bm-full" disabled={busy !== null} onClick={() => void pick(c.threadId, c.latestMessageId, c.subject)}
-            aria-label={t("compose.attachItem.pick", { subject: c.subject ?? t("mail.noSubject") })}>
-            <Typography.Text strong ellipsis dir="auto">{c.subject ?? t("mail.noSubject")}</Typography.Text>
-            <br />
-            <Typography.Text type="secondary" ellipsis dir="auto">{c.participants.map((p) => p.name || p.address).join(", ")} · {c.snippet}</Typography.Text>
+            aria-label={t("compose.attachItem.pick", { subject: c.subject || t("mail.noSubject") })}>
+            <span className="bm-attach-item-line bm-strong" dir="auto">{c.subject || t("mail.noSubject")}</span>
+            <span className="bm-attach-item-line bm-muted" dir="auto">{c.participants.map((p) => p.name || p.address).join(", ")}{c.snippet ? ` · ${c.snippet}` : ""}</span>
           </button>
         </List.Item>
       )} />

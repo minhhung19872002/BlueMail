@@ -9,7 +9,10 @@ test("superscript, subscript and the format painter in the compose toolbar", asy
   await openCompose(page);
   const body = page.locator(".ProseMirror").first();
   await body.fill("m2 H2O");
+  // The draft is saved as soon as there is text; select after that so the save does not take the selection away.
+  await expect(page.getByText("Đã lưu")).toBeVisible();
   const toolbar = page.getByRole("toolbar", { name: "Định dạng" });
+  await body.click();
   await body.press("Home");
   await body.press("ArrowRight");
   await body.press("Shift+ArrowRight");
@@ -36,18 +39,22 @@ test("message options: sensitivity, expiry, flag for recipients, plain text", as
   test.skip(isPhone(page), "same menu on phones");
   await signIn(page, "hoa@bluemail.test");
   await openCompose(page);
-  await page.getByRole("button", { name: "Tùy chọn thư" }).click();
+  // The options menu allows several choices and stays open after one: open it only when it is closed.
+  const options = async () => {
+    if (!(await page.getByRole("menuitem", { name: "Mức quan trọng cao" }).isVisible())) await page.getByRole("button", { name: "Tùy chọn thư" }).click();
+  };
+  await options();
   await page.getByRole("menuitem", { name: "Mức độ nhạy cảm" }).hover();
   const saved = page.waitForResponse((r) => r.url().includes("/api/v1/mail/drafts") && ["POST", "PUT"].includes(r.request().method()));
   await page.getByRole("menuitem", { name: "Mật" }).click();
   expect((await saved).ok()).toBeTruthy();
-  await page.getByRole("button", { name: "Tùy chọn thư" }).click();
+  await options();
   await page.getByRole("menuitem", { name: "Gắn cờ cho người nhận" }).hover();
   await page.getByRole("menuitem", { name: "Ngày mai" }).click();
-  await page.getByRole("button", { name: "Tùy chọn thư" }).click();
+  await options();
   await page.getByRole("menuitem", { name: /^Văn bản thuần/ }).click();
-  await page.getByRole("button", { name: "Tùy chọn thư" }).click();
-  await expect(page.getByRole("menuitem", { name: "Mật" })).toBeAttached();
+  await options();
+  await expect(page.getByRole("menuitem", { name: /^Văn bản thuần/ })).toHaveClass(/selected/);
   await page.screenshot({ path: `out/message-options-${page.viewportSize()?.width}.png` });
   await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "Huỷ thư nháp" }).click();
@@ -71,19 +78,39 @@ test("attach a message from the mailbox", async ({ page }) => {
 test("junk options: safe recipients, blocked top-level domains and encodings", async ({ page }) => {
   test.skip(isPhone(page), "same settings on phones");
   await signIn(page, "hoa@bluemail.test", "/settings/filters?tab=blocked");
+  const putSettings = () => page.waitForResponse((r) => r.url().endsWith("/api/v1/me/settings") && r.request().method() === "PUT");
+  // Leftovers of earlier runs (test domains start with "zz") go first.
+  const stale = page.locator(".ant-select-selection-item", { hasText: /^zz/ });
+  while ((await stale.count()) > 0) {
+    const saved = putSettings();
+    await stale.first().locator(".ant-select-selection-item-remove").click();
+    await saved;
+  }
   const tld = page.getByRole("combobox", { name: "Tên miền cấp cao nhất bị chặn" });
-  const savedTld = page.waitForResponse((r) => r.url().endsWith("/api/v1/me/settings") && r.request().method() === "PUT");
-  await tld.fill("zz" + tag().slice(0, 3));
+  const name = "zz" + tag().slice(0, 3);
+  let saved = putSettings();
+  await tld.fill(name);
   await tld.press("Enter");
-  expect((await savedTld).ok()).toBeTruthy();
+  expect((await saved).ok()).toBeTruthy();
+  await page.keyboard.press("Escape");
+
+  // Controlled by the saved settings: click, wait for the save, then look.
   const cyrillic = page.getByRole("checkbox", { name: "Kirin (Nga…)" });
-  const savedEnc = page.waitForResponse((r) => r.url().endsWith("/api/v1/me/settings") && r.request().method() === "PUT");
-  await cyrillic.check();
-  expect((await savedEnc).ok()).toBeTruthy();
+  const was = await cyrillic.isChecked();
+  saved = putSettings();
+  await cyrillic.click();
+  expect((await saved).ok()).toBeTruthy();
+  await expect(cyrillic).toBeChecked({ checked: !was });
   await page.screenshot({ path: `out/junk-international-${page.viewportSize()?.width}.png` });
+
   // Put things back.
-  await cyrillic.uncheck();
-  await page.locator(".ant-select-selection-item-remove").last().click();
+  saved = putSettings();
+  await cyrillic.click();
+  await saved;
+  if (was !== (await cyrillic.isChecked())) throw new Error("the encoding was not restored");
+  saved = putSettings();
+  await page.locator(".ant-select-selection-item", { hasText: name }).locator(".ant-select-selection-item-remove").click();
+  await saved;
 
   await page.getByRole("tab", { name: "Người gửi an toàn" }).click();
   await expect(page.getByRole("combobox", { name: "Người nhận an toàn" })).toBeVisible();
@@ -109,7 +136,9 @@ test("task details: start date, status and percent complete", async ({ page }) =
   await box.press("Enter");
   await page.getByText(title).click();
   const drawer = page.getByRole("dialog", { name: "Việc" });
-  await drawer.getByRole("combobox", { name: "Trạng thái" }).click();
+  // Wait for the drawer to finish sliding in.
+  await expect(drawer).toBeInViewport({ ratio: 0.99 });
+  await drawer.getByRole("combobox", { name: "Trạng thái" }).click({ force: true });
   await page.locator(".ant-select-dropdown:visible .ant-select-item-option", { hasText: "Đang làm" }).click();
   await drawer.getByRole("spinbutton", { name: "% hoàn thành" }).fill("50");
   const saved = page.waitForResponse((r) => r.url().includes("/api/v1/tasks/") && r.request().method() === "PUT");
@@ -128,9 +157,13 @@ test("contact favorites", async ({ page }) => {
   const name = ((await star.getAttribute("aria-label")) ?? "").replace(/^Thêm /, "").replace(/ vào yêu thích$/, "");
   await star.click();
   await page.getByRole("tab", { name: "Yêu thích" }).click();
-  await expect(page.locator(".ant-list-item", { hasText: name })).toBeVisible();
+  const favorites = page.getByRole("tabpanel", { name: "Yêu thích" });
+  await expect(favorites.locator(".ant-list-item", { hasText: name })).toBeVisible();
   await page.screenshot({ path: `out/contact-favorites-${page.viewportSize()?.width}.png` });
-  await page.getByRole("button", { name: `Bỏ ${name} khỏi yêu thích` }).first().click();
+  const removed = page.waitForResponse((r) => r.url().endsWith("/favorite") && r.request().method() === "PUT");
+  await favorites.getByRole("button", { name: `Bỏ ${name} khỏi yêu thích` }).click();
+  expect((await removed).ok()).toBeTruthy();
+  await expect(favorites.locator(".ant-list-item", { hasText: name })).toHaveCount(0);
 });
 
 test("calendar options: holidays, week numbers; Tết shows on the calendar", async ({ page }) => {
