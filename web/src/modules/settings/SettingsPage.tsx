@@ -12,6 +12,7 @@ import { mailKeys } from "../mail/mailApi";
 import { userLabels } from "../mail/labels";
 import { composeApi } from "../compose/composeApi";
 import { FiltersPage } from "./FiltersPage";
+import { CalendarFormatting } from "./CalendarFormatting";
 import { ForwardingPage } from "./ForwardingPage";
 import { SignaturesPage } from "./SignaturesPage";
 import { ImportExportSettings } from "./importExport";
@@ -333,6 +334,7 @@ function CalendarOptions({ s, save }: { s: MailSettings; save: (p: Partial<MailS
           options={[{ value: "NONE", label: t("settings.calendar.holidaysNone") }, { value: "VN", label: t("settings.calendar.holidaysVN") }, { value: "US", label: t("settings.calendar.holidaysUS") }]}
           onChange={(v: string) => save({ holidayCountry: v === "NONE" ? null : (v as "VN" | "US") })} />
       </Space>
+      <CalendarFormatting s={s} save={save} />
     </section>
   );
 }

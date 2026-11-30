@@ -77,6 +77,21 @@ export interface MailSettings {
   calendarGroups: CalendarGroup[];
   /** Outlook "Search Folders": saved searches in the folder pane. */
   searchFolders: SearchFolder[];
+  /** Outlook calendar "Conditional formatting": the first enabled matching rule colours an event. */
+  calendarFormatting: CalendarFormatRule[];
+}
+
+export type CalendarFormatField = "SUBJECT" | "ORGANIZER" | "LOCATION";
+
+export interface CalendarFormatRule {
+  id: string;
+  name: string;
+  field: CalendarFormatField;
+  /** Text the field contains (case-insensitive). */
+  contains: string;
+  /** One of the event colours (calendarView `eventColors`). */
+  color: string;
+  enabled: boolean;
 }
 
 export interface SearchFolder {

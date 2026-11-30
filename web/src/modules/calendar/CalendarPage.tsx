@@ -16,7 +16,7 @@ import { CalendarGroups } from "./CalendarGroups";
 import { EmailCalendar } from "./EmailCalendar";
 import { RepeatEditor, useRepeatLabel } from "../tasks/RepeatEditor";
 import { formatRepeat, type RepeatRule } from "../tasks/tasksApi";
-import { availability, eventColors, eventDates, eventTitle, layoutDay, secondZoneLabels, showAsClass, zoneName, isoWeek, repeatKind, repeatToRrule, ruleFor, rruleToRepeat, step, visibleDays, type CalendarView, type RepeatKind } from "./calendarView";
+import { availability, eventColors, formatColor, eventDates, eventTitle, layoutDay, secondZoneLabels, showAsClass, zoneName, isoWeek, repeatKind, repeatToRrule, ruleFor, rruleToRepeat, step, visibleDays, type CalendarView, type RepeatKind } from "./calendarView";
 
 const HourPx = 48;
 
@@ -72,9 +72,12 @@ export function CalendarPage() {
     for (const l of settings?.showLunarDates ? lunarDays.data ?? [] : []) map.set(l.date, lunarLabel(l, t));
     return map;
   }, [lunarDays.data, settings?.showLunarDates, t]);
+  // Outlook "Conditional formatting": the colour shown, not the event's own (editing still sees that one).
+  const formatting = settings?.calendarFormatting ?? [];
   const events = {
     isPending: own.isPending,
-    data: [...(own.data ?? []), ...others.flatMap((q) => q.data ?? [])].sort((a, b) => a.start.localeCompare(b.start)),
+    data: [...(own.data ?? []), ...others.flatMap((q) => q.data ?? [])].sort((a, b) => a.start.localeCompare(b.start))
+      .map((e) => { const c = formatColor(e, formatting); return c ? { ...e, formatColor: c } : e; }),
   };
 
   const title = useMemo(() => {
@@ -151,7 +154,7 @@ function useTimeLabel() {
 function Chip({ e, onOpen }: { e: CalendarEvent; onOpen: (e: CalendarEvent) => void }) {
   const { t } = useTranslation();
   const time = useTimeLabel();
-  const color = eventColors[e.color ?? "blue"] ?? eventColors.blue;
+  const color = eventColors[e.formatColor ?? e.color ?? "blue"] ?? eventColors.blue;
   return (
     <button type="button" className={"bm-cal-chip" + showAsClass(e)} style={{ borderInlineStartColor: color }}
       onClick={(ev) => { ev.stopPropagation(); onOpen(e); }}>
@@ -194,7 +197,7 @@ function Agenda({ days, byDate, tz, onOpen, lunar }: {
                 {list.map((e) => (
                   <li key={e.id + e.start}>
                     <button type="button" className="bm-cal-agenda-item" onClick={() => onOpen(e)}
-                      style={{ borderInlineStartColor: eventColors[e.color ?? "blue"] ?? eventColors.blue }}>
+                      style={{ borderInlineStartColor: eventColors[e.formatColor ?? e.color ?? "blue"] ?? eventColors.blue }}>
                       <span className="bm-cal-agenda-time">{e.allDay ? t("calendar.allDay") : `${time(e.start)} – ${time(e.end)}`}</span>
                       <span className="bm-cal-agenda-title" dir="auto">{e.private && <LockOutlined />} {eventTitle(e, t("calendar.privateEvent"))}</span>
                       {e.location && <span className="bm-muted" dir="auto"><EnvironmentOutlined /> {e.location}</span>}
@@ -317,7 +320,7 @@ function TimeGrid({ days, byDate, events, tz, lunar, onOpen, onNew, work, second
               ) : <div className="bm-cal-offhours" style={{ insetBlockStart: 0, blockSize: 24 * HourPx }} aria-hidden />}
               {key === today && <div className="bm-cal-now" style={{ insetBlockStart: (nowMinutes / 60) * HourPx }} aria-hidden />}
               {placed.map((p) => {
-                const color = eventColors[p.item.color ?? "blue"] ?? eventColors.blue;
+                const color = eventColors[p.item.formatColor ?? p.item.color ?? "blue"] ?? eventColors.blue;
                 return (
                   <button type="button" key={p.item.id + p.item.start} className={"bm-cal-event" + showAsClass(p.item)}
                     style={{ insetBlockStart: (p.top / 60) * HourPx, blockSize: Math.max(18, (p.height / 60) * HourPx - 2),

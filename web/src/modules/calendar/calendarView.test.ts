@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import dayjs from "dayjs";
-import { dueReminders, eventDates, layoutDay, reminderKey, repeatKind, repeatToRrule, ruleFor, rruleToRepeat, step, visibleDays, isoWeek } from "./calendarView";
+import { dueReminders, eventDates, formatColor, layoutDay, reminderKey, repeatKind, repeatToRrule, ruleFor, rruleToRepeat, step, visibleDays, isoWeek } from "./calendarView";
 
 const tz = "Asia/Ho_Chi_Minh";
 
@@ -153,6 +153,23 @@ describe("week numbers", () => {
     expect(isoWeek(dayjs("2027-01-04"))).toBe(1);
     expect(isoWeek(dayjs("2024-12-30"))).toBe(1); // Monday of 2025's week 1
     expect(isoWeek(dayjs("2021-01-03"))).toBe(53);
+  });
+});
+
+describe("conditional formatting", () => {
+  const e = { summary: "Họp KHÁCH HÀNG quý", location: "Phòng 3", organizerName: "Lê Văn Giám", organizerEmail: "giamdoc@bluemail.test" };
+  it("takes the first enabled rule whose field contains the text, ignoring case", () => {
+    expect(formatColor(e, [
+      { field: "SUBJECT", contains: "nội bộ", color: "green", enabled: true },
+      { field: "SUBJECT", contains: "khách hàng", color: "red", enabled: false },
+      { field: "ORGANIZER", contains: "GIAMDOC@", color: "purple", enabled: true },
+      { field: "SUBJECT", contains: "khách hàng", color: "red", enabled: true },
+    ])).toBe("purple");
+    expect(formatColor(e, [{ field: "LOCATION", contains: "phòng 3", color: "teal", enabled: true }])).toBe("teal");
+    expect(formatColor({ ...e, location: null }, [{ field: "LOCATION", contains: "phòng", color: "teal", enabled: true }])).toBeNull();
+    expect(formatColor(e, [{ field: "SUBJECT", contains: "  ", color: "red", enabled: true }])).toBeNull();
+    // Vietnamese written decomposed (NFD) still matches.
+    expect(formatColor({ ...e, summary: "Khách hàng".normalize("NFD") }, [{ field: "SUBJECT", contains: "khách", color: "red", enabled: true }])).toBe("red");
   });
 });
 

@@ -141,6 +141,15 @@ public sealed record MailSettings
 
     public const int MaxSearchFolders = 20;
 
+    /// <summary>
+    /// Outlook calendar "Conditional formatting": rules, in order, that show matching events in a colour (the first match wins;
+    /// the event keeps its own colour).
+    /// </summary>
+    public IReadOnlyList<CalendarFormatRule> CalendarFormatting { get; init; } = [];
+
+    public const int MaxCalendarFormatRules = 20;
+    public static readonly string[] CalendarFormatFields = ["SUBJECT", "ORGANIZER", "LOCATION"];
+
     /// <summary>What a Quick Step may do: reversible actions only (no delete forever, no spam/phishing reports).</summary>
     public static readonly IReadOnlySet<string> QuickStepActions = new HashSet<string>(StringComparer.Ordinal)
     {
@@ -148,6 +157,8 @@ public sealed record MailSettings
     };
 
     public static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+
+    private static string Cut(string s, int max) => s.Length > max ? s[..max] : s;
 
     public static MailSettings Parse(string? json)
     {
@@ -236,6 +247,13 @@ public sealed record MailSettings
                 .Select(f => new SearchFolder(f.Id is { Length: > 0 and <= 40 } id ? id : Guid.NewGuid().ToString("N"),
                     f.Name.Trim().Length > 40 ? f.Name.Trim()[..40] : f.Name.Trim(), f.Query.Trim()))
                 .DistinctBy(f => f.Id).Take(MaxSearchFolders).ToList(),
+            // A rule needs a known field, some text to look for and one of the event colours.
+            CalendarFormatting = (s.CalendarFormatting ?? []).Where(r => r is not null && !string.IsNullOrWhiteSpace(r.Contains)
+                    && CalendarFormatFields.Contains(r.Field?.Trim().ToUpperInvariant()) && Calendar.CalendarLimits.Colors.Contains(r.Color))
+                .Select(r => new CalendarFormatRule(r.Id is { Length: > 0 and <= 40 } id ? id : Guid.NewGuid().ToString("N"),
+                    Cut(string.IsNullOrWhiteSpace(r.Name) ? r.Contains.Trim() : r.Name.Trim(), 40), r.Field.Trim().ToUpperInvariant(), Cut(r.Contains.Trim(), 100), r.Color,
+                    r.Enabled))
+                .DistinctBy(r => r.Id).Take(MaxCalendarFormatRules).ToList(),
         };
     }
 }
@@ -307,6 +325,9 @@ public sealed record QuickStep(string Id, string Name, IReadOnlyList<QuickStepAc
 public sealed record CalendarGroup(string Id, string Name, IReadOnlyList<Guid> Members);
 
 public sealed record SearchFolder(string Id, string Name, string Query);
+
+/// <summary>One Outlook "Conditional formatting" rule: events whose <paramref name="Field"/> contains the text show in <paramref name="Color"/>.</summary>
+public sealed record CalendarFormatRule(string Id, string Name, string Field, string Contains, string Color, bool Enabled = true);
 
 /// <summary>
 /// Language groups of Outlook's "Blocked Encodings List" and the MIME charsets (RFC 2046 / IANA names) each one covers.

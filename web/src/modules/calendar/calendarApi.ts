@@ -36,6 +36,8 @@ export interface CalendarEvent {
   private: boolean;
   /** "BIRTHDAY": a contact's birthday (read-only; the id is the contact's). "HOLIDAY": a public holiday (read-only). */
   kind?: "EVENT" | "BIRTHDAY" | "ANNIVERSARY" | "HOLIDAY";
+  /** The colour of the first matching "Conditional formatting" rule (display only; set by the calendar page). */
+  formatColor?: string;
   /** Set on events of a calendar shared with the user (whose it is and what they may do). */
   owner?: SharedCalendar;
 }

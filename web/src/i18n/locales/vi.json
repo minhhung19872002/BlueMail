@@ -1098,7 +1098,24 @@
       "holidaysUS": "Hoa Kỳ",
       "weekNumbers": "Hiện số tuần",
       "defaultReminder": "Nhắc mặc định cho sự kiện mới",
-      "lunarDates": "Hiện ngày âm lịch"
+      "lunarDates": "Hiện ngày âm lịch",
+      "formatting": {
+        "title": "Định dạng có điều kiện",
+        "help": "Sự kiện khớp quy tắc đầu tiên (theo thứ tự) hiện bằng màu của quy tắc đó; màu riêng của sự kiện không đổi.",
+        "rule": "Quy tắc {n}",
+        "enabled": "Bật quy tắc",
+        "name": "Tên quy tắc",
+        "field": "Xét",
+        "contains": "Có chứa",
+        "color": "Màu",
+        "delete": "Xoá quy tắc",
+        "add": "Thêm quy tắc",
+        "fields": {
+          "SUBJECT": "Tiêu đề",
+          "ORGANIZER": "Người tổ chức",
+          "LOCATION": "Địa điểm"
+        }
+      }
     },
     "autoArchive": {
       "title": "Tự lưu trữ thư đã đọc trong Hộp thư đến",

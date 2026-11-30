@@ -246,3 +246,36 @@ export function zoneName(zone: string, locale: string, at = new Date()): string 
   return new Intl.DateTimeFormat(locale, { timeZone: zone, timeZoneName: "short" }).formatToParts(at).find((p) => p.type === "timeZoneName")?.value ?? zone;
 }
 
+
+/** What a conditional formatting rule needs of an event. */
+export interface FormatTarget {
+  summary: string;
+  location: string | null;
+  organizerName: string | null;
+  organizerEmail: string | null;
+}
+
+/** A rule of Outlook's calendar "Conditional formatting" (settings `calendarFormatting`). */
+export interface FormatRule {
+  field: "SUBJECT" | "ORGANIZER" | "LOCATION";
+  contains: string;
+  color: string;
+  enabled: boolean;
+}
+
+/**
+ * The colour Outlook's "Conditional formatting" gives an event: the first enabled rule whose field contains the text
+ * (ignoring case and accents' composition), else null (the event's own colour).
+ */
+export function formatColor(e: FormatTarget, rules: readonly FormatRule[]): string | null {
+  const norm = (v: string | null | undefined) => (v ?? "").normalize("NFC").toLocaleLowerCase();
+  for (const r of rules) {
+    const text = norm(r.contains.trim());
+    if (!r.enabled || text.length === 0) continue;
+    const value = r.field === "SUBJECT" ? norm(e.summary)
+      : r.field === "LOCATION" ? norm(e.location)
+        : `${norm(e.organizerName)} ${norm(e.organizerEmail)}`;
+    if (value.includes(text)) return r.color;
+  }
+  return null;
+}

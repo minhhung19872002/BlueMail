@@ -1098,7 +1098,24 @@
       "holidaysUS": "United States",
       "weekNumbers": "Show week numbers",
       "defaultReminder": "Default reminder for new events",
-      "lunarDates": "Show Vietnamese lunar dates"
+      "lunarDates": "Show Vietnamese lunar dates",
+      "formatting": {
+        "title": "Conditional formatting",
+        "help": "Events matching the first rule (in order) show in that rule's colour; the event's own colour does not change.",
+        "rule": "Rule {n}",
+        "enabled": "Rule on",
+        "name": "Rule name",
+        "field": "Look at",
+        "contains": "Contains",
+        "color": "Colour",
+        "delete": "Delete rule",
+        "add": "Add rule",
+        "fields": {
+          "SUBJECT": "Subject",
+          "ORGANIZER": "Organizer",
+          "LOCATION": "Location"
+        }
+      }
     },
     "autoArchive": {
       "title": "AutoArchive read mail in the Inbox",

@@ -497,3 +497,5 @@ kbd { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; bor
 .bm-cal-lunar { font-size: 11px; color: var(--bm-textMuted); margin-inline-start: 4px; font-weight: normal; }
 .bm-cal-cell { position: relative; }
 .bm-cal-cell .bm-cal-lunar { position: absolute; inset-block-start: 7px; inset-inline-end: 8px; margin: 0; }
+.bm-cal-format { display: flex; flex-direction: column; gap: 6px; margin-block-start: 8px; }
+.bm-cal-format-help { margin: 0 !important; }

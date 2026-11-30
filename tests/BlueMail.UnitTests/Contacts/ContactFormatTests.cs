@@ -160,6 +160,33 @@ public class UnsubscribeAndSettingsTests
     }
 
     [Fact]
+    public void Calendar_conditional_formatting_rules_are_normalised()
+    {
+        var s = MailSettings.Normalize(new MailSettings
+        {
+            CalendarFormatting =
+            [
+                new CalendarFormatRule("a", "  Khách hàng  ", "subject", "  khách hàng ", "red"),
+                new CalendarFormatRule("b", "", "ORGANIZER", "giamdoc@", "purple", Enabled: false),
+                new CalendarFormatRule("c", "Bad field", "BODY", "x", "red"),
+                new CalendarFormatRule("d", "Bad colour", "SUBJECT", "x", "pink"),
+                new CalendarFormatRule("e", "No text", "LOCATION", "   ", "green"),
+                new CalendarFormatRule("a", "Duplicate id", "LOCATION", "Phòng 3", "teal"),
+                new CalendarFormatRule("", new string('n', 60), "LOCATION", new string('p', 150), "teal"),
+            ],
+        });
+        s.CalendarFormatting.Select(r => (r.Id, r.Name, r.Field, r.Contains, r.Color, r.Enabled)).Take(2).Should().Equal(
+            ("a", "Khách hàng", "SUBJECT", "khách hàng", "red", true), ("b", "giamdoc@", "ORGANIZER", "giamdoc@", "purple", false));
+        s.CalendarFormatting.Should().HaveCount(3);
+        var last = s.CalendarFormatting[2];
+        last.Id.Should().NotBeEmpty();
+        last.Name.Should().HaveLength(40);
+        last.Contains.Should().HaveLength(100);
+        MailSettings.Normalize(new MailSettings { CalendarFormatting = Enumerable.Range(0, 30)
+            .Select(i => new CalendarFormatRule("r" + i, "R", "SUBJECT", "x", "blue")).ToList() }).CalendarFormatting.Should().HaveCount(MailSettings.MaxCalendarFormatRules);
+    }
+
+    [Fact]
     public void Calendar_groups_are_normalised()
     {
         var a = Guid.NewGuid();

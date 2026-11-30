@@ -159,3 +159,59 @@ test("calendar: Vietnamese lunar dates (Outlook global calendar)", async ({ page
     await expect(off).not.toBeChecked();
   }
 });
+
+test("calendar: conditional formatting colours matching events", async ({ page }) => {
+  test.skip(isPhone(page), "same calendar on phones");
+  const mark = tag();
+  const title = `Khách hàng ${mark}`;
+  const putSettings = () => page.waitForResponse((r) => r.url().endsWith("/api/v1/me/settings") && r.request().method() === "PUT");
+  await signIn(page, "hoa@bluemail.test", "/settings");
+  const formatting = page.getByRole("group", { name: "Định dạng có điều kiện" });
+  // Leftovers of earlier runs first.
+  const del = formatting.getByRole("button", { name: "Xoá quy tắc" });
+  while ((await del.count()) > 0) {
+    const saved = putSettings();
+    await del.first().click();
+    await saved;
+  }
+  await formatting.getByRole("button", { name: "Thêm quy tắc" }).click();
+  await formatting.getByRole("textbox", { name: "Có chứa" }).fill(mark);
+  let saved = putSettings();
+  await formatting.getByRole("textbox", { name: "Tên quy tắc" }).click(); // leaving the field saves it
+  expect((await saved).ok()).toBeTruthy();
+  saved = putSettings();
+  await formatting.getByRole("combobox", { name: "Màu" }).click({ force: true });
+  await page.locator(".ant-select-dropdown:visible .ant-select-item-option", { hasText: "Tím" }).click();
+  expect((await saved).ok()).toBeTruthy();
+  await expectNoHorizontalScroll(page);
+  await page.screenshot({ path: `out/calendar-formatting-settings-${page.viewportSize()?.width}.png` });
+
+  try {
+    // A new event at the next hour: purple (#6b2fa0) on the calendar, its own colour stays blue.
+    await page.goto("/calendar");
+    await page.getByRole("button", { name: "Sự kiện mới" }).click();
+    const dialog = page.getByRole("dialog", { name: "Sự kiện mới" });
+    await dialog.getByRole("textbox", { name: "Tiêu đề" }).fill(title);
+    const created = page.waitForResponse((r) => r.url().endsWith("/api/v1/calendar/events") && r.request().method() === "POST");
+    await dialog.getByRole("button", { name: "Lưu" }).click();
+    expect((await created).ok()).toBeTruthy();
+    const event = page.getByRole("button", { name: new RegExp(title) }).filter({ visible: true }).first();
+    await expect(event).toHaveAttribute("style", /6b2fa0|107, 47, 160/i);
+    await page.screenshot({ path: `out/calendar-formatting-${page.viewportSize()?.width}.png` });
+    await event.click();
+    const view = page.getByRole("dialog").filter({ has: page.getByRole("button", { name: "Xoá" }) });
+    await view.getByRole("button", { name: "Xoá" }).click();
+    const gone = page.waitForResponse((r) => r.url().includes("/api/v1/calendar/events/") && r.request().method() === "DELETE");
+    await page.locator(".ant-modal-confirm-btns .ant-btn-dangerous").click();
+    expect((await gone).ok()).toBeTruthy();
+  } finally {
+    await page.goto("/settings");
+    const rules = page.getByRole("group", { name: "Định dạng có điều kiện" }).getByRole("button", { name: "Xoá quy tắc" });
+    while ((await rules.count()) > 0) {
+      const done = putSettings();
+      await rules.first().click();
+      await done;
+    }
+  }
+});
+
