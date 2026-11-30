@@ -38,44 +38,5 @@ public partial class AccountNoticeTests(StackFixture stack)
                       select m.Id).CountAsync();
     }
 
-    [Fact]
-    public async Task A_sign_in_from_a_new_browser_alerts_the_owner_once()
-    {
-        const string email = "tomas@acme.test";
-        const string subject = "New sign-in to " + email;
-        (await SignIn(email, "BrowserA/1.0 (Windows)")).StatusCode.Should().Be(HttpStatusCode.Redirect);
-        var afterFirst = await Count(email, subject);
-
-        (await SignIn(email, "BrowserA/1.0 (Windows)")).StatusCode.Should().Be(HttpStatusCode.Redirect);
-        (await Count(email, subject)).Should().Be(afterFirst, "the same browser again is not news");
-
-        (await SignIn(email, "BrowserB/2.0 (Android)")).StatusCode.Should().Be(HttpStatusCode.Redirect);
-        (await Count(email, subject)).Should().Be(afterFirst + 1, "a browser never seen before");
-
-        // A failed attempt from yet another browser sends nothing (no session was made).
-        (await PostForm("BrowserC/3.0", "/account/login", new() { ["Email"] = email, ["Password"] = "wrong-password-123" })).StatusCode.Should().Be(HttpStatusCode.OK);
-        (await Count(email, subject)).Should().Be(afterFirst + 1);
-    }
-
-    [Fact]
-    public async Task Forgot_password_tells_the_administrators_once_and_answers_the_same_for_unknown_addresses()
-    {
-        const string subject = "Password reset requested for amara@acme.test";
-        var before = await Count("olivia@acme.test", subject);
-
-        var known = await PostForm("Test/1.0", "/account/forgot-password", new() { ["Email"] = "Amara@acme.test" });
-        known.StatusCode.Should().Be(HttpStatusCode.OK);
-        var knownText = await known.Content.ReadAsStringAsync();
-        (await Count("olivia@acme.test", subject)).Should().Be(before + 1);
-        (await Count("amara@acme.test", subject)).Should().Be(0, "the owner's mailbox is what they cannot open");
-
-        await PostForm("Test/1.0", "/account/forgot-password", new() { ["Email"] = "amara@acme.test" });
-        (await Count("olivia@acme.test", subject)).Should().Be(before + 1, "at most one notice per hour");
-
-        var unknown = await PostForm("Test/1.0", "/account/forgot-password", new() { ["Email"] = "nobody-here@acme.test" });
-        unknown.StatusCode.Should().Be(HttpStatusCode.OK);
-        Status(await unknown.Content.ReadAsStringAsync()).Should().Be(Status(knownText), "the answer must not reveal which addresses exist");
-    }
-
     private static string Status(string html) => Regex.Match(html, "<p role=\"status\">([^<]*)</p>").Groups[1].Value;
 }

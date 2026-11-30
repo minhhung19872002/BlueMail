@@ -137,6 +137,7 @@ if (!app.Environment.IsProduction())
 
 if (blueId.Enabled)
 {
+    app.UseMiddleware<EmptyAuthProblems>(); // BlueID's 401/403 carry headers only; BlueMail adds the problem JSON
     app.UseMiddleware<BffTokenRelay>(); // the web session's cookie becomes the BlueID access token it holds
 }
 

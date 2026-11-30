@@ -55,7 +55,8 @@ public class AdminConsoleTests(StackFixture stack)
         plan.GetProperty("domain").GetProperty("verified").GetBoolean().Should().BeFalse();
 
         // Unverified: no mail accepted for it.
-        await AddUserAsync(admin, $"giam.doc@{domain}");
+        var tenant = (await Data(await admin.GetAsync("/api/v1/me"))).GetProperty("tenantId").GetGuid();
+        await stack.SignInNewPersonAsync(tenant, $"giam.doc@{domain}");
         (await Resolve($"giam.doc@{domain}")).Status.Should().Be(RecipientStatus.NotOurDomain);
 
         // The admin publishes the records; the check sees them.
@@ -91,61 +92,6 @@ public class AdminConsoleTests(StackFixture stack)
         (await admin.PutAsJsonAsync($"/api/v1/admin/domains/{id}/catch-all", new { target = $"giam.doc@{domain}" })).EnsureSuccessStatusCode();
         (await Resolve($"nobody@{domain}")).Kind.Should().Be("catch-all");
         (await admin.DeleteAsync($"/api/v1/admin/domains/{id}")).StatusCode.Should().Be(HttpStatusCode.Conflict, "users and an alias domain still use it");
-    }
-
-    private static async Task<Guid> AddUserAsync(HttpClient admin, string email) =>
-        (await Data(await admin.PostAsJsonAsync("/api/v1/admin/users", new { email, displayName = "Giám đốc", password = "Very-Long-Password-1", isTenantAdmin = false, quotaBytes = (long?)null })))
-        .GetProperty("id").GetGuid();
-
-    [Fact]
-    public async Task Users_csv_import_reports_errors_then_creates_and_admin_actions_work()
-    {
-        var tag = Guid.NewGuid().ToString("N")[..8];
-        using var admin = await Client("lan@bluemail.test");
-        var csv = $"Email,Name,Admin,Quota,Org unit\r\nnv1.{tag}@bluemail.test,Nhân viên 1,no,5,Kế toán\r\nbad-address,X,,,\r\nnv1.{tag}@bluemail.test,Trùng,,,\r\nnv2.{tag}@other.test,Y,,,\r\n";
-        using var form = new MultipartFormDataContent { { new ByteArrayContent(Encoding.UTF8.GetBytes(csv)), "file", "users.csv" } };
-        var rows = await Data(await admin.PostAsync("/api/v1/admin/users/import/parse", form));
-        rows.GetArrayLength().Should().Be(4);
-        var check = await Data(await admin.PostAsJsonAsync("/api/v1/admin/users/import", new { rows, commit = true }));
-        check.GetProperty("created").GetInt32().Should().Be(0, "nothing is created while a row is wrong");
-        check.GetProperty("errors").EnumerateArray().Select(e => (e.GetProperty("row").GetInt32(), e.GetProperty("code").GetString()))
-            .Should().BeEquivalentTo([(2, "invalid_email"), (3, "duplicate_in_file"), (4, "domain_not_in_tenant")]);
-
-        // The admin corrects the table and sends it again.
-        var fixedRows = new[] { new { email = $"nv1.{tag}@bluemail.test", displayName = "Nhân viên 1", password = (string?)null, isTenantAdmin = false, quotaGb = (long?)5, orgUnit = "Kế toán" } };
-        var done = await Data(await admin.PostAsJsonAsync("/api/v1/admin/users/import", new { rows = fixedRows, commit = true }));
-        done.GetProperty("created").GetInt32().Should().Be(1);
-        var password = done.GetProperty("passwords")[0].GetProperty("password").GetString()!;
-
-        var id = await Db(db => db.Users.IgnoreQueryFilters().Where(u => u.PrimaryEmail == $"nv1.{tag}@bluemail.test").Select(u => u.Id).SingleAsync());
-        (await Db(db => db.Users.IgnoreQueryFilters().SingleAsync(u => u.Id == id))).QuotaBytes.Should().Be(5L * 1024 * 1024 * 1024);
-
-        // Reset password, alias, change address (old one stays as alias), details with sign-ins.
-        var temp = (await Data(await admin.PostAsync($"/api/v1/admin/users/{id}/reset-password", null))).GetString()!;
-        temp.Should().NotBe(password).And.HaveLength(16);
-        (await admin.PostAsJsonAsync($"/api/v1/admin/users/{id}/aliases", new { email = $"alias.{tag}@bluemail.test" })).EnsureSuccessStatusCode();
-        (await admin.PostAsJsonAsync($"/api/v1/admin/users/{id}/aliases", new { email = "lan@bluemail.test" })).StatusCode.Should().Be(HttpStatusCode.Conflict);
-        (await admin.PutAsJsonAsync($"/api/v1/admin/users/{id}/address", new { email = $"moi.{tag}@bluemail.test" })).EnsureSuccessStatusCode();
-        var detail = await Data(await admin.GetAsync($"/api/v1/admin/users/{id}"));
-        detail.GetProperty("email").GetString().Should().Be($"moi.{tag}@bluemail.test");
-        detail.GetProperty("aliases").EnumerateArray().Select(a => a.GetString()).Should().Contain([$"nv1.{tag}@bluemail.test", $"alias.{tag}@bluemail.test"]);
-        (await Resolve($"nv1.{tag}@bluemail.test")).Status.Should().Be(RecipientStatus.Ok, "mail to the old address still arrives");
-
-        // Delete, moving the mail to another user first.
-        await using (var scope = stack.ApiScope())
-        {
-            var store = scope.ServiceProvider.GetRequiredService<PgMailStore>();
-            var r = await Resolve($"moi.{tag}@bluemail.test");
-            var raw = Encoding.UTF8.GetBytes($"From: a@doitac.test\r\nTo: moi.{tag}@bluemail.test\r\nSubject: keep {tag}\r\nMessage-ID: <k{tag}@t>\r\n\r\nx\r\n");
-            await BlueMail.Application.Features.Sending.OutgoingDispatcher.DeliverRawAsync(store, r.TenantId, raw,
-                new MailboxDelivery(r.MailboxIds[0], [Domain.Mail.SystemLabels.Inbox]), default);
-        }
-
-        var hoa = await Db(db => db.Users.IgnoreQueryFilters().Where(u => u.PrimaryEmail == "hoa@bluemail.test").Select(u => u.Id).SingleAsync());
-        (await Data(await admin.DeleteAsync($"/api/v1/admin/users/{id}?transferTo={hoa}"))).GetInt32().Should().Be(1);
-        (await Resolve($"moi.{tag}@bluemail.test")).Status.Should().Be(RecipientStatus.Unknown);
-        (await Db(db => db.Messages.IgnoreQueryFilters().CountAsync(m => m.Subject == "keep " + tag && db.Mailboxes.Any(b => b.Id == m.MailboxId && b.OwnerId == hoa))))
-            .Should().Be(1);
     }
 
     [Fact]

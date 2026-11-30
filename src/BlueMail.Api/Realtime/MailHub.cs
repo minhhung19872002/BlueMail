@@ -1,6 +1,10 @@
 using System.Text.Json;
 using System.Security.Claims;
+using BlueID.AspNetCore;
+using BlueMail.Api.Auth;
+using BlueMail.Infrastructure.Configuration;
 using BlueMail.Infrastructure.Security;
+using Microsoft.EntityFrameworkCore;
 using BlueMail.MailStore;
 using Microsoft.AspNetCore.SignalR;
 using StackExchange.Redis;
@@ -12,7 +16,7 @@ namespace BlueMail.Api.Realtime;
 /// access with IMailStore.OpenAsync. Payloads carry only mailbox id, modseq and kind - the client then calls
 /// GET /mail/changes, so nothing private travels through the hub and a missed event is never a missed change.
 /// </summary>
-public sealed class MailHub(IMailStore store, ISessionValidator sessions) : Hub
+public sealed class MailHub(IMailStore store, ISessionValidator sessions, BlueIdSettings blueId, IServiceProvider services) : Hub
 {
     public static string Group(Guid mailboxId) => "mbx:" + mailboxId.ToString("N");
 
@@ -21,6 +25,45 @@ public sealed class MailHub(IMailStore store, ISessionValidator sessions) : Hub
     /// session behind the token is validated again on every subscription, so a revoked session cannot subscribe.
     /// </summary>
     public async Task<Guid> Subscribe(Guid? mailboxId)
+    {
+        var (tenantId, userId) = blueId.Enabled ? await BlueIdCallerAsync() : await EmbeddedCallerAsync();
+        try
+        {
+            var access = await store.OpenAsync(tenantId, userId, mailboxId, Context.ConnectionAborted);
+            await Groups.AddToGroupAsync(Context.ConnectionId, Group(access.MailboxId), Context.ConnectionAborted);
+            return access.MailboxId;
+        }
+        catch (MailboxAccessDeniedException)
+        {
+            throw new HubException("mailbox_not_found");
+        }
+    }
+
+    /// <summary>BlueID (docs/13 3.3): the token is checked again against the revocations BlueID sent; a locked mailbox cannot subscribe.</summary>
+    private async Task<(Guid TenantId, Guid UserId)> BlueIdCallerAsync()
+    {
+        var p = Context.User;
+        if (p is null || BlueIdApiAuthentication.Caller(p) is not { } caller
+            || await services.GetRequiredService<IBlueIdRevocations>().CheckAsync(p, Context.ConnectionAborted) is not null)
+        {
+            Context.Abort();
+            throw new HubException("unauthenticated");
+        }
+
+        var userId = BlueIdKeys.Of(caller.Person.Sub);
+        var tenantId = BlueIdKeys.Of(caller.Person.Tid);
+        await using var scope = services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<BlueMail.Infrastructure.Persistence.BlueMailDbContext>();
+        if (await db.Mailboxes.IgnoreQueryFilters().AnyAsync(m => m.TenantId == tenantId && m.OwnerId == userId
+                && m.OwnerKind == BlueMail.Domain.Mail.MailboxOwnerKind.User && m.LockedAt != null && m.DeletedAt == null, Context.ConnectionAborted))
+        {
+            throw new HubException("mailbox_locked");
+        }
+
+        return (tenantId, userId);
+    }
+
+    private async Task<(Guid TenantId, Guid UserId)> EmbeddedCallerAsync()
     {
         var p = Context.User;
         if (p is null || !Guid.TryParse(p.FindFirstValue("sub"), out var userId) || !Guid.TryParse(p.FindFirstValue(OidcKeys.SessionClaim), out var sessionId)
@@ -36,16 +79,7 @@ public sealed class MailHub(IMailStore store, ISessionValidator sessions) : Hub
             throw new HubException("unauthenticated");
         }
 
-        try
-        {
-            var access = await store.OpenAsync(state.TenantId, state.UserId, mailboxId, Context.ConnectionAborted);
-            await Groups.AddToGroupAsync(Context.ConnectionId, Group(access.MailboxId), Context.ConnectionAborted);
-            return access.MailboxId;
-        }
-        catch (MailboxAccessDeniedException)
-        {
-            throw new HubException("mailbox_not_found");
-        }
+        return (state.TenantId, state.UserId);
     }
 
     public Task Unsubscribe(Guid mailboxId) => Groups.RemoveFromGroupAsync(Context.ConnectionId, Group(mailboxId));

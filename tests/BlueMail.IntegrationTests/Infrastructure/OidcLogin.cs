@@ -6,6 +6,8 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.WebUtilities;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace BlueMail.IntegrationTests.Infrastructure;
 
@@ -17,61 +19,50 @@ public static partial class OidcLogin
 {
     public const string Redirect = StackFixture.WebUrl + "/auth/callback";
 
+    /// <summary>
+    /// A BlueID access token (from the test BlueID) for a sample person: their sub/tid are BlueMail's ids, their roles follow the sample
+    /// data (tenant/platform administrator), their locale and time zone are theirs. The password is not checked here: BlueID does that.
+    /// </summary>
     public static async Task<string> LoginAsync(StackFixture stack, string email, string password)
     {
-        var browser = stack.Identity.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false, HandleCookies = true });
-        var verifier = Base64Url(RandomNumberGenerator.GetBytes(32));
-        var challenge = Base64Url(SHA256.HashData(Encoding.ASCII.GetBytes(verifier)));
-        var authorize = QueryHelpers.AddQueryString("/connect/authorize", new Dictionary<string, string?>
+        _ = password;
+        await using var scope = stack.ApiScope();
+        var db = scope.ServiceProvider.GetRequiredService<BlueMail.Infrastructure.Persistence.BlueMailDbContext>();
+        var user = await db.Users.IgnoreQueryFilters().AsNoTracking().SingleAsync(u => u.PrimaryEmail == email.ToLowerInvariant() && u.DeletedAt == null);
+        var roles = new List<string>();
+        if (user.IsPlatformAdmin)
         {
-            ["client_id"] = "bluemail-web",
-            ["redirect_uri"] = Redirect,
-            ["response_type"] = "code",
-            ["scope"] = "openid email profile offline_access bluemail-api",
-            ["code_challenge"] = challenge,
-            ["code_challenge_method"] = "S256",
-            ["state"] = "s1",
+            roles.Add("Mail.PlatformAdmin");
+        }
+
+        if (user.IsTenantAdmin)
+        {
+            roles.Add("Mail.Admin");
+        }
+
+        return stack.BlueId.UserToken(user.Id.ToString(), user.TenantId.ToString(), user.PrimaryEmail, [.. roles], ["mail.standard"], tweak: c =>
+        {
+            c["name"] = user.DisplayName ?? user.PrimaryEmail;
+            if (user.Locale is { } locale)
+            {
+                c["locale"] = locale;
+            }
+            else
+            {
+                c.Remove("locale");
+            }
+
+            if (user.TimeZone is { } zone)
+            {
+                c["zoneinfo"] = zone;
+            }
+            else
+            {
+                c.Remove("zoneinfo");
+            }
         });
-
-        var r1 = await browser.GetAsync(authorize);
-        r1.StatusCode.Should().Be(HttpStatusCode.Redirect);
-        var loginUrl = r1.Headers.Location!.ToString();
-        loginUrl.Should().StartWith("/account/login");
-
-        var page = await (await browser.GetAsync(loginUrl)).Content.ReadAsStringAsync();
-        var token = Antiforgery().Match(page).Groups[1].Value;
-        var returnUrl = QueryHelpers.ParseQuery(new Uri("http://x" + loginUrl).Query)["returnUrl"].ToString();
-        var post = await browser.PostAsync("/account/login", new FormUrlEncodedContent(new Dictionary<string, string>
-        {
-            ["Email"] = email,
-            ["Password"] = password,
-            ["ReturnUrl"] = returnUrl,
-            ["__RequestVerificationToken"] = token,
-        }));
-        post.StatusCode.Should().Be(HttpStatusCode.Redirect, "sign-in with correct credentials redirects back to the authorize endpoint");
-
-        var r2 = await browser.GetAsync(post.Headers.Location!.ToString());
-        r2.StatusCode.Should().Be(HttpStatusCode.Redirect, "after {0}: {1}", post.Headers.Location, r2.StatusCode == HttpStatusCode.Redirect ? "" : await r2.Content.ReadAsStringAsync());
-        var callback = r2.Headers.Location!;
-        callback.ToString().Should().StartWith(Redirect);
-        var code = QueryHelpers.ParseQuery(callback.Query)["code"].ToString();
-        code.Should().NotBeNullOrEmpty();
-
-        var tokenResponse = await browser.PostAsync("/connect/token", new FormUrlEncodedContent(new Dictionary<string, string>
-        {
-            ["grant_type"] = "authorization_code",
-            ["code"] = code,
-            ["redirect_uri"] = Redirect,
-            ["client_id"] = "bluemail-web",
-            ["code_verifier"] = verifier,
-        }));
-        var json = await tokenResponse.Content.ReadAsStringAsync();
-        tokenResponse.StatusCode.Should().Be(HttpStatusCode.OK, json);
-        using var doc = JsonDocument.Parse(json);
-        return doc.RootElement.GetProperty("access_token").GetString()!;
     }
 
-    /// <summary>Posts the login form and returns the raw response (for failure-path tests).</summary>
     public static async Task<HttpResponseMessage> PostLoginAsync(StackFixture stack, string email, string password)
     {
         var browser = stack.Identity.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false, HandleCookies = true });

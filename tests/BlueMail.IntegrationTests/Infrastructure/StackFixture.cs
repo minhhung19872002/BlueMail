@@ -99,10 +99,8 @@ public sealed class StackFixture : IAsyncLifetime
         }
 
         Identity = new WebApplicationFactory<SignInService>().WithWebHostBuilder(b => b.UseEnvironment("Testing"));
-        Api = new WebApplicationFactory<BlueMail.Api.ApiAssemblyMarker>().WithWebHostBuilder(b => b.UseEnvironment("Testing")
-            .ConfigureServices(s => s.AddSingleton<BlueMail.Application.Features.Admin.Domains.IDomainDns>(Dns)));
-        _ = Identity.Server; // start: migrate + seed
-        _ = Api.Server;
+        _ = Identity.Server; // start: migrate + seed (the sample people until docs/13 B6)
+        Api = BlueIdApi; // sign-in through BlueID only (docs/13 B7): tests get tokens from the test BlueID
     }
 
     public async Task DisposeAsync()
@@ -122,7 +120,7 @@ public sealed class StackFixture : IAsyncLifetime
             File.Delete(_blueIdClientKey);
         }
 
-        await Api.DisposeAsync();
+
         await Identity.DisposeAsync();
         await _pg.DisposeAsync();
         await _valkey.DisposeAsync();
@@ -212,6 +210,36 @@ public sealed class StackFixture : IAsyncLifetime
             _ = _blueIdApi.Server;
             return _blueIdApi;
         }
+    }
+
+    /// <summary>BlueID delivers a security event (contract 7.1); the API must accept it.</summary>
+    public async Task PushBlueIdEventAsync(string set)
+    {
+        using var c = BlueIdApi.CreateClient();
+        using var body = new StringContent(set, System.Text.Encoding.ASCII);
+        body.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/secevent+jwt");
+        var r = await c.PostAsync("/blueid/events", body);
+        if (r.StatusCode != System.Net.HttpStatusCode.Accepted)
+        {
+            throw new InvalidOperationException($"BlueID event refused: {(int)r.StatusCode} {await r.Content.ReadAsStringAsync()}");
+        }
+    }
+
+    /// <summary>
+    /// A new person of the tenant, as BlueID has them (people are created in BlueID, docs/13): their first sign-in makes BlueMail's
+    /// copy and, with a mail licence, the mailbox. Returns BlueMail's id of the person.
+    /// </summary>
+    public async Task<Guid> SignInNewPersonAsync(Guid tenantId, string email, bool mailLicence = true)
+    {
+        var sub = Guid.NewGuid();
+        using var c = BlueIdClient(BlueId.UserToken(sub.ToString(), tenantId.ToString(), email, licenses: mailLicence ? ["mail.standard"] : []));
+        var r = await c.GetAsync("/api/v1/me");
+        if (!r.IsSuccessStatusCode)
+        {
+            throw new InvalidOperationException($"first sign-in of {email}: {(int)r.StatusCode} {await r.Content.ReadAsStringAsync()}");
+        }
+
+        return sub;
     }
 
     /// <summary>A client of <see cref="BlueIdApi"/> carrying the given BlueID access token.</summary>
