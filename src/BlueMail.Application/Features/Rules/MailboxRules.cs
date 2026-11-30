@@ -66,7 +66,7 @@ public sealed record MailboxPlan(MailboxDelivery Delivery, IReadOnlyList<string>
 /// addresses only, SRS + ARC, loop-safe) and vacation replies (RFC 3834).
 /// </summary>
 public sealed class MailboxRules(BlueMailDbContext db, PgMailStore store, SystemMail mail, Srs srs, BmSettings settings, InboxOrganizer organizer,
-    ILogger<MailboxRules> log, AwayDecliner away)
+    ILogger<MailboxRules> log, AwayDecliner away, Calendar.ReservationImporter reservations)
 {
     public const int MaxReceivedForForwarding = 25;
     public static readonly TimeSpan VacationInterval = TimeSpan.FromDays(4);
@@ -258,6 +258,25 @@ public sealed class MailboxRules(BlueMailDbContext db, PgMailStore store, System
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 log.LogError(ex, "The follow-up task of a flagged message failed for mailbox {Mailbox}", mailboxId);
+            }
+        }
+
+        // Outlook "Events from email": only from senders whose domain vouches for the message (DMARC pass), never from spam.
+        if (messageId is { } booking && !plan.Blocked && !m.IsSpam && Dmarc(m.AuthResults) == "pass" && m.Facts.Parts.Any(p => p.Type == "text/html"))
+        {
+            try
+            {
+                var owner = await db.Mailboxes.IgnoreQueryFilters().AsNoTracking().Where(x => x.Id == mailboxId && x.OwnerKind == MailboxOwnerKind.User)
+                    .Select(x => (Guid?)x.OwnerId).FirstOrDefaultAsync(ct);
+                if (owner is { } userId && Me.MailSettings.Parse(await db.UserSettings.IgnoreQueryFilters().AsNoTracking()
+                        .Where(s => s.UserId == userId).Select(s => s.Settings).FirstOrDefaultAsync(ct)).EventsFromEmail)
+                {
+                    await reservations.ImportAsync(await store.OpenAsync(tenant, userId, mailboxId, ct), booking, ct);
+                }
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                log.LogError(ex, "Adding the bookings of a message to the calendar failed for mailbox {Mailbox}", mailboxId);
             }
         }
 

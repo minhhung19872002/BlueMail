@@ -97,6 +97,9 @@ public sealed record MailSettings
     /// <summary>Outlook "Compose messages in this format": HTML or PLAIN (new messages start that way).</summary>
     public string ComposeFormat { get; init; } = "HTML";
 
+    /// <summary>Outlook "Events from email": bookings (flights, hotels, tables, tickets…) in authenticated mail go on my calendar.</summary>
+    public bool EventsFromEmail { get; init; }
+
     /// <summary>Outlook "Delete invitations and responses that have been updated": outdated meeting mail goes to Trash.</summary>
     public bool DeleteUpdatedInvitations { get; init; }
 

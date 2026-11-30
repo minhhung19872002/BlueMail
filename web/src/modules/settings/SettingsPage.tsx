@@ -343,6 +343,10 @@ function CalendarOptions({ s, save }: { s: MailSettings; save: (p: Partial<MailS
           onChange={(calendarTimeScale: MailSettings["calendarTimeScale"]) => save({ calendarTimeScale })} />
       </Space>
       <Space wrap>
+        <Switch size="small" checked={s.eventsFromEmail} onChange={(eventsFromEmail) => save({ eventsFromEmail })} aria-label={t("settings.calendar.eventsFromEmail")} />
+        <Typography.Text>{t("settings.calendar.eventsFromEmail")}</Typography.Text>
+      </Space>
+      <Space wrap>
         <Switch size="small" checked={s.deleteUpdatedInvitations} onChange={(deleteUpdatedInvitations) => save({ deleteUpdatedInvitations })}
           aria-label={t("settings.calendar.deleteUpdated")} />
         <Typography.Text>{t("settings.calendar.deleteUpdated")}</Typography.Text>

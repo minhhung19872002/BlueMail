@@ -69,6 +69,8 @@ export interface MailSettings {
   showWeekNumbers: boolean;
   /** Outlook calendar "Time scale": minutes per row of the day and week grid. */
   calendarTimeScale: 5 | 6 | 10 | 15 | 30 | 60;
+  /** Outlook "Events from email": bookings in authenticated mail go on the calendar. */
+  eventsFromEmail: boolean;
   /** Outlook "Delete invitations and responses that have been updated". */
   deleteUpdatedInvitations: boolean;
   /** Outlook "Show declined events" on my own calendar. */

@@ -93,6 +93,7 @@ public static class ApplicationServices
         services.AddScoped<Features.Rules.MailboxRules>();
         services.AddScoped<Features.Rules.AwayDecliner>();
         services.AddScoped<Features.Rules.InviteTracker>();
+        services.AddScoped<Features.Calendar.ReservationImporter>();
         services.AddScoped<Features.Rules.InboxOrganizer>();
         services.AddScoped<Features.Mail.SnoozeService>();
         services.AddScoped<Features.Admin.Policies.PolicyService>();

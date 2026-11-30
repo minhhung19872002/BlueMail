@@ -51,6 +51,56 @@ public partial class RulesTests(StackFixture stack)
     private async Task<HttpClient> Client(string email) => OidcLogin.ApiClient(stack, await OidcLogin.LoginAsync(stack, email, StackFixture.UserPassword));
 
     [Fact]
+    public async Task Bookings_in_authenticated_mail_go_on_the_calendar_when_asked()
+    {
+        var tag = Guid.NewGuid().ToString("N")[..6];
+        string Booking(string id) => $$$"""
+            From: Vietnam Airlines <booking@airline-{{{tag}}}.test>
+            To: quang@bluemail.test
+            Subject: Xác nhận đặt chỗ {{{id}}}
+            Message-ID: <{{{id}}}{{{tag}}}@t>
+            MIME-Version: 1.0
+            Content-Type: text/html; charset=utf-8
+
+            <html><body><p>Cảm ơn quý khách.</p>
+            <script type="application/ld+json">{"@context":"http://schema.org","@type":"FlightReservation","reservationNumber":"PNR{{{tag}}}",
+            "reservationFor":{"@type":"Flight","flightNumber":"213","airline":{"@type":"Airline","iataCode":"VN"},
+            "departureAirport":{"@type":"Airport","name":"Nội Bài","iataCode":"HAN"},"departureTime":"2027-08-02T08:30:00+07:00",
+            "arrivalAirport":{"@type":"Airport","name":"Tân Sơn Nhất","iataCode":"SGN"},"arrivalTime":"2027-08-02T10:40:00+07:00"}}</script>
+            </body></html>
+            """;
+        using var api = await Client("quang@bluemail.test");
+        var day = new DateTimeOffset(2027, 8, 2, 0, 0, 0, TimeSpan.Zero);
+        async Task<List<JsonElement>> Flights() => (await Data(await api.GetAsync(
+                $"/api/v1/calendar/events?from={Uri.EscapeDataString(day.ToString("O"))}&to={Uri.EscapeDataString(day.AddDays(1).ToString("O"))}")))
+            .EnumerateArray().Where(e => e.GetProperty("description").GetString()?.Contains("PNR" + tag) == true).ToList();
+        const string pass = "spf=pass dkim=pass dmarc=pass header.from=airline.test";
+
+        await Receive("quang@bluemail.test", Booking("off"), auth: pass);
+        (await Flights()).Should().BeEmpty("the option is off by default");
+
+        (await api.PutAsJsonAsync("/api/v1/me/settings", new { eventsFromEmail = true })).EnsureSuccessStatusCode();
+        try
+        {
+            await Receive("quang@bluemail.test", Booking("fail"), auth: "spf=fail dmarc=fail header.from=airline.test");
+            await Receive("quang@bluemail.test", Booking("spam"), auth: pass, spam: true);
+            (await Flights()).Should().BeEmpty("only mail whose domain vouches for it, never spam");
+
+            await Receive("quang@bluemail.test", Booking("ok"), auth: pass);
+            await Receive("quang@bluemail.test", Booking("again"), auth: pass);
+            var flight = (await Flights()).Should().ContainSingle("a resent confirmation is the same booking").Which;
+            flight.GetProperty("summary").GetString().Should().Be("Chuyến bay VN213 HAN → SGN");
+            flight.GetProperty("location").GetString().Should().Be("Nội Bài");
+            flight.GetProperty("start").GetDateTimeOffset().Should().Be(new DateTimeOffset(2027, 8, 2, 1, 30, 0, TimeSpan.Zero));
+            flight.GetProperty("private").GetBoolean().Should().BeTrue();
+        }
+        finally
+        {
+            (await api.PutAsJsonAsync("/api/v1/me/settings", new { eventsFromEmail = false })).EnsureSuccessStatusCode();
+        }
+    }
+
+    [Fact]
     public async Task Select_all_of_a_search_runs_as_a_background_job_with_progress()
     {
         // PROMPT 6.3 / 8.3: "select all N" beyond one request's limit becomes a bulk job over the list or search.

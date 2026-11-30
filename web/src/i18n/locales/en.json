@@ -1119,7 +1119,8 @@
       "declined": "Show declined events (struck through)",
       "timeScale": "Time scale",
       "minutes": "{count, plural, one {# minute} other {# minutes}}",
-      "deleteUpdated": "Delete invitations and responses that have been updated (to Trash)"
+      "deleteUpdated": "Delete invitations and responses that have been updated (to Trash)",
+      "eventsFromEmail": "Events from email: add flights, hotels, tables, tickets… from authenticated mail to the calendar"
     },
     "autoArchive": {
       "title": "AutoArchive read mail in the Inbox",

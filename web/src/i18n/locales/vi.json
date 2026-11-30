@@ -1119,7 +1119,8 @@
       "declined": "Hiện cuộc họp đã từ chối (gạch ngang)",
       "timeScale": "Độ chia thời gian",
       "minutes": "{count, plural, other {# phút}}",
-      "deleteUpdated": "Xoá lời mời và thư trả lời đã có bản cập nhật (chuyển vào Thùng rác)"
+      "deleteUpdated": "Xoá lời mời và thư trả lời đã có bản cập nhật (chuyển vào Thùng rác)",
+      "eventsFromEmail": "Sự kiện từ thư: thêm chuyến bay, khách sạn, đặt bàn, vé… trong thư đã xác thực vào lịch"
     },
     "autoArchive": {
       "title": "Tự lưu trữ thư đã đọc trong Hộp thư đến",
