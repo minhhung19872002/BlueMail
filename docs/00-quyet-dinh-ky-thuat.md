@@ -491,3 +491,28 @@ bỏ nguồn cục bộ, chỉ còn nguồn `blueid` của GitHub Packages (`GIT
 3. Máy khách công khai/ứng dụng gốc của BlueMail cho XOAUTH2/OAUTHBEARER từ Thunderbird/Outlook/iOS Mail.
 4. Địa chỉ thật của `GET {identifier}/blueid/tenants/{tid}/status` ở dev (identifier `https://api.mail.blue.test` không trỏ tới máy).
 5. Phòng họp/hộp thư dùng chung có nên là đối tượng danh bạ của BlueID không.
+
+## D37. Cách chuyển sang BlueID (chủ sản phẩm duyệt 2026-11-30)
+
+Trả lời các điểm của `docs/13` (2026-11-30):
+
+1. Chạy song song bằng cờ `BM_IDENTITY=embedded|blueid` **chỉ trong lúc chuyển**; không phát hành bản nào còn cờ. B7 (gỡ BlueID nhúng,
+   bảng `identity.*`, biến cũ) bắt buộc và là điều kiện xong việc.
+2. Người dùng, 2FA, mật khẩu, mật khẩu ứng dụng quản trị ở cổng BlueID; trang quản trị BlueMail chỉ còn phần thư, có liên kết sang
+   cổng BlueID.
+3. BFF trong `BlueMail.Api`: cookie `__Host-` HttpOnly SameSite=Lax, trình duyệt không bao giờ giữ thẻ, SignalR cùng phiên, chống
+   CSRF cho mọi yêu cầu ghi.
+4. Dev: chỉ 4 container BlueID (`postgres valkey mail caddy`), BlueID web/api trên máy; dòng hosts do chủ sản phẩm thêm (ghi ở
+   docs/04). Thiếu RAM thì báo số đo cụ thể.
+5. Gói `BlueID.AspNetCore` 1.18.x từ GitHub Packages (`docs/11` mục 6 của BlueID; `nuget.config`, `GITHUB_PACKAGES_TOKEN`, không ghi
+   token vào kho; liệt kê ở docs/09); không tham chiếu dự án theo đường dẫn.
+
+Sửa kế hoạch: không có bước nhập dữ liệu (tenant mẫu của BlueID; hộp thư mẫu theo `sub` người có giấy phép `mail.standard`, đọc qua
+danh bạ có delta, thư mẫu qua SMTP như cũ); tên miền xác minh ở BlueID, BlueMail chỉ giữ MX/SPF/DKIM/DMARC và bật/tắt nhận thư theo
+`tenant.domain_verified/removed`; địa chỉ, bí danh, nhóm phân phối là của BlueID, MX tra qua `by-address` có đệm ngắn; địa chỉ hộp
+thư dùng chung cần BlueID giữ chỗ (yêu cầu R1 ở docs/13 mục 6); bộ phát thẻ giả đúng hợp đồng chỉ nằm trong `tests/`; e2e với BlueID
+dev thật (đăng nhập; khoá người → web, IMAP IDLE, SMTP cắt < 5 giây; gỡ giấy phép → khoá hộp thư; mật khẩu ứng dụng).
+
+**Việc phải đổi lại khi gói lên GitHub Packages**: B0–B2 dùng tạm feed cục bộ ngoài kho (`dotnet pack` từ bản clone BlueID vào
+`%BM_BLUEID_LOCAL_FEED%`, thêm nguồn bằng `dotnet nuget add source` chỉ trên máy dev). Khi chủ sản phẩm đẩy thẻ `v1.18.0`: gỡ nguồn
+cục bộ, khôi phục gói từ nguồn `blueid` của GitHub Packages, kiểm `dotnet restore --locked-mode`/CI với `packages: read`.

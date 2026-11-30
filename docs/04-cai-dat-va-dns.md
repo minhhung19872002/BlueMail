@@ -102,3 +102,20 @@ Danh sách đầy đủ có chú thích trong `deploy/.env.example`. Thiếu bi�
 - Điều kiện trước khi gửi thử: PTR 14.225.83.93 → `mail.bm.bluestar.com.vn` (VNPT) và các bản ghi DNS ở docs/06 P12-12,
   thêm A cho `bm`, `id.bm`, `smtp.bm`, `imap.bm` → 14.225.83.93.
 - Trên VM (đã chạy 2026-11-24): `~/BlueMail/bm.sh` gói lệnh compose (base + `vm` overlay + `deploy/vm/local.yml` cục bộ, không trong git: submission/imap dùng chứng chỉ `mail.bm` khi `smtp.bm`/`imap.bm` chưa có DNS). `~/proxy/sites/bluemail.caddy` hiện chỉ có `mail.bm`; khi đủ DNS thay bằng `deploy/vm/bluemail.caddy` và `docker network connect bluemail_default proxy-caddy`. Mật khẩu quản trị đầu tiên nằm trong `deploy/.env` trên VM.
+
+## Môi trường dev với BlueID (2026-11-30, docs/13)
+
+BlueMail đăng nhập và đọc danh bạ qua BlueID dùng chung. Trên máy dev cần:
+
+- Dòng hosts (Windows `C:\Windows\System32\drivers\etc\hosts`, quyền admin; Linux/macOS `/etc/hosts`):
+
+  ```
+  127.0.0.1 id.blue.test
+  ```
+
+- BlueID dev theo `docs/12` của BlueID: chỉ 4 container `postgres valkey mail caddy`, BlueID web và api chạy trên máy
+  (`sh scripts/dev-run.sh web`, rồi `api`); không bật keycloak, openldap, conformance. Issuer `https://id.blue.test:54443/`.
+- CA của Caddy dev: `docker exec blueid-dev-caddy-1 cat /data/caddy/pki/authorities/local/root.crt > <ngoài kho>/blueid-dev-root.crt`;
+  BlueMail tin riêng chứng chỉ đó qua `BM_BLUEID_CA_FILE` (không tắt kiểm chứng chỉ).
+- Khoá riêng của ứng dụng `bluemail` (sinh bằng `scripts/dev-product-key.py bluemail` trong kho BlueID) để **ngoài** kho BlueMail,
+  trỏ bằng `BM_BLUEID_KEY_FILE`.
