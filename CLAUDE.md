@@ -140,3 +140,18 @@ Decisions: `docs/00-quyet-dinh-ky-thuat.md`. Bugs (including our own): `docs/08-
   choice (open them only when closed); scope list locators to the active `tabpanel`. Specs must undo what they change on the
   shared dev users (and clean leftovers of failed runs), so they can run again.
 - Long fuzz: `BM_FUZZ_SECONDS=240 BM_FUZZ_ITERATIONS=100000000 dotnet test tests/BlueMail.FuzzTests`; replay saved inputs, then a red test.
+
+## Outlook parity (after Phase 13)
+- Feature list and gaps: `docs/11-so-sanh-outlook.md` (one row per Outlook option); left open on purpose: offline mail (D32),
+  S/MIME (needs System.Security.Cryptography.Pkcs or an own CMS), weather (an outside service gets the user's location).
+- After delivery of meeting mail (`AwayDecliner.CheckAsync`, called from `MailboxRules` and `SystemMail`): `InviteTracker`
+  records it in `mail.invite_messages` and trashes outdated invitations/answers when the user asked. Failures there are logged,
+  never thrown: delivery must not depend on them. Bookings in mail (`ReservationImporter`) need DMARC pass and the user's option.
+- Fetching outside pages: only `SafeHttpFetcher` (`FetchAsync` images, `FetchPageAsync` HTML heads); it checks every connection
+  and redirect against internal addresses. Never add another HttpClient that follows user-given URLs.
+- Proposals for one meeting of a series: COUNTER with RECURRENCE-ID; accepting splits the occurrence (UID `Invites.SplitUid`).
+- Lunar dates: `LunarCalendar.ToLunar`/`ToSolar` (UTC+7); check new expectations against a new-moon table, not memory.
+- Integration tests share one client IP: `StackFixture` sets `BM_API_RATE_PER_MINUTE` high (BUG-101). The IMAP import tests
+  need the dev `doitac` and `tools` containers running (they get killed when the machine runs out of memory).
+- New user setting: add it to `MailSettings` (+ `Normalize` for enums/lists, a unit test), `settingsApi.ts`, the settings page,
+  en/vi strings; e2e specs restore the setting in `finally`.
