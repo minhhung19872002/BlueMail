@@ -135,4 +135,8 @@ Decisions: `docs/00-quyet-dinh-ky-thuat.md`. Bugs (including our own): `docs/08-
 - Backups: `scripts/backup.sh` / `restore.sh` (pg_dump + rclone); drill numbers in docs/03.
 - E2E: dev stack up (identity, api, vite 5173), then `cd tests/e2e && npx playwright test` (installed Chrome, 1366×768 + 375×812,
   checks no horizontal scrolling). Wait for the request you trigger (`waitForResponse`), not for a toast that may be an old one.
+  Settings checkboxes/switches follow the saved settings: `click()` + wait for the PUT, never `check()`. antd selects need
+  `click({ force: true })`; wait for a drawer to be in the viewport before clicking in it; multi-select menus stay open after a
+  choice (open them only when closed); scope list locators to the active `tabpanel`. Specs must undo what they change on the
+  shared dev users (and clean leftovers of failed runs), so they can run again.
 - Long fuzz: `BM_FUZZ_SECONDS=240 BM_FUZZ_ITERATIONS=100000000 dotnet test tests/BlueMail.FuzzTests`; replay saved inputs, then a red test.
