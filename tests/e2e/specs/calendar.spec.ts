@@ -183,6 +183,77 @@ test("propose new time for one meeting of a series", async ({ page, browser }) =
   }
 });
 
+test("show declined events: struck through on my own calendar", async ({ page, browser }) => {
+  test.skip(isPhone(page), "same calendar on phones");
+  const title = `Từ chối ${tag()}`;
+  const goTo = async (p: Page) => {
+    await p.goto("/calendar");
+    const box = p.getByRole("textbox", { name: "Đến ngày" });
+    await box.click();
+    await box.fill("2027-03-10");
+    await box.press("Enter");
+    await p.keyboard.press("Escape");
+  };
+  const putSettings = () => page.waitForResponse((r) => r.url().endsWith("/api/v1/me/settings") && r.request().method() === "PUT");
+  const minh = await browser.newPage({ viewport: page.viewportSize() ?? undefined });
+  await signIn(minh, "minh@bluemail.test", "/calendar");
+  try {
+    // minh invites hoa.
+    const dialog = await newEvent(minh, title, "2027-03-10 09:00");
+    const guests = dialog.getByRole("combobox", { name: "Khách mời" });
+    await guests.fill("hoa@bluemail.test");
+    await guests.press("Enter");
+    await dialog.getByRole("button", { name: "Lưu" }).click();
+    await expect(minh.getByText(/Đã lưu sự kiện/).first()).toBeVisible();
+
+    // hoa declines it from the invitation.
+    await signIn(page, "hoa@bluemail.test");
+    await expect(async () => {
+      await page.goto(`/mail/search?q=${encodeURIComponent(`subject:"${title}"`)}`);
+      await expect(page.locator(".bm-conv-main").first()).toBeVisible({ timeout: 3_000 });
+    }).toPass({ timeout: 60_000, intervals: [2_000] });
+    await page.locator(".bm-conv-main").first().click();
+    const answered = page.waitForResponse((r) => r.url().includes("/invite/respond"));
+    await page.locator(".ant-btn").filter({ hasText: /^\s*Không\s*$/ }).first().click();
+    expect((await answered).ok()).toBeTruthy();
+
+    await goTo(page);
+    await expect(page.getByRole("button", { name: new RegExp(title) })).toHaveCount(0);
+
+    await page.goto("/settings");
+    let saved = putSettings();
+    await page.getByRole("switch", { name: "Hiện cuộc họp đã từ chối (gạch ngang)" }).click();
+    await saved;
+    try {
+      await goTo(page);
+      const meeting = page.getByRole("button", { name: new RegExp(title) }).filter({ visible: true }).first();
+      await expect(meeting).toHaveClass(/bm-cal-declined/);
+      await expect(meeting).toHaveCSS("text-decoration-line", "line-through");
+      await expect(page.locator(".ant-picker-dropdown:visible")).toHaveCount(0);
+      await page.screenshot({ path: `out/declined-event-${page.viewportSize()?.width}.png` });
+    } finally {
+      await page.goto("/settings");
+      saved = putSettings();
+      await page.getByRole("switch", { name: "Hiện cuộc họp đã từ chối (gạch ngang)" }).click();
+      await saved;
+    }
+  } finally {
+    // minh deletes the meetings of this test (and leftovers of failed runs); hoa gets the cancellations.
+    await goTo(minh);
+    const meetings = minh.getByRole("button", { name: /Từ chối / }).filter({ visible: true });
+    while ((await meetings.count()) > 0) {
+      await meetings.first().click();
+      const view = minh.getByRole("dialog").filter({ has: minh.getByRole("button", { name: "Xoá" }) });
+      await view.getByRole("button", { name: "Xoá" }).click();
+      const gone = minh.waitForResponse((r) => r.url().includes("/api/v1/calendar/events/") && r.request().method() === "DELETE");
+      await minh.locator(".ant-modal-confirm-btns .ant-btn-dangerous").click();
+      expect((await gone).ok()).toBeTruthy();
+      await expect(view).toBeHidden();
+    }
+    await minh.close();
+  }
+});
+
 test("calendar options: work days and hours, and a second time zone", async ({ page }) => {
   test.skip(isPhone(page), "the week grid is a desktop view");
   await signIn(page, "lan@bluemail.test", "/settings");
