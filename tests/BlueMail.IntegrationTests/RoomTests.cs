@@ -36,12 +36,11 @@ public class RoomTests(StackFixture stack)
         using var tuan = await Client("tuan@bluemail.test");
         using var hoa = await Client("hoa@bluemail.test");
 
-        // Only admins manage rooms; the address must be free and on the tenant's domain.
-        (await tuan.PostAsJsonAsync("/api/v1/admin/rooms", new { name = "x", email = $"x-{tag}@bluemail.test", capacity = 4, location = (string?)null, disabled = false }))
-            .StatusCode.Should().Be(HttpStatusCode.Forbidden);
-        (await admin.PostAsJsonAsync("/api/v1/admin/rooms", new { name = "x", email = "tuan@bluemail.test", capacity = 4, location = (string?)null, disabled = false }))
-            .StatusCode.Should().Be(HttpStatusCode.Conflict);
-        var roomId = (await Data(await admin.PostAsJsonAsync("/api/v1/admin/rooms", new { name = "Phòng họp " + tag, email = room, capacity = 8, location = "Tầng 3", disabled = false }))).GetGuid();
+        // Rooms are BlueID resource accounts (contract 1.19 section 13); BlueMail offers no way to make one.
+        (await admin.PostAsJsonAsync("/api/v1/admin/rooms", new { name = "x", email = $"x-{tag}@bluemail.test", capacity = 4, location = (string?)null, disabled = false }))
+            .StatusCode.Should().Be(HttpStatusCode.MethodNotAllowed);
+        var tenant = (await Data(await admin.GetAsync("/api/v1/me"))).GetProperty("tenantId").GetGuid();
+        var roomId = await stack.AddResourceAccountAsync(tenant, "ROOM", room, "Phòng họp " + tag, 8, "Tầng 3");
         (await Data(await tuan.GetAsync("/api/v1/calendar/rooms"))).EnumerateArray().Should().Contain(r => r.GetProperty("email").GetString() == room);
 
         var start = new DateTimeOffset(2027, 3, 1 + (int)(Guid.NewGuid().ToByteArray()[0] % 20), 2, 0, 0, TimeSpan.Zero);
@@ -76,8 +75,9 @@ public class RoomTests(StackFixture stack)
         results.Count(r => r == "ACCEPTED").Should().Be(1);
         results.Count(r => r == "DECLINED").Should().Be(9);
 
-        // A deleted room's address is free again and the room is no longer offered.
-        (await admin.DeleteAsync($"/api/v1/admin/rooms/{roomId}")).EnsureSuccessStatusCode();
+        // The room's resource account is deleted at BlueID: the room is no longer offered.
+        stack.BlueId.RemoveUser(tenant.ToString(), roomId.ToString());
+        await stack.SyncBlueIdTenantAsync(tenant);
         (await Data(await tuan.GetAsync("/api/v1/calendar/rooms"))).EnumerateArray().Should().NotContain(r => r.GetProperty("email").GetString() == room);
     }
 
@@ -89,7 +89,7 @@ public class RoomTests(StackFixture stack)
         using var admin = await Client("lan@bluemail.test");
         using var tuan = await Client("tuan@bluemail.test");
         using var hoa = await Client("hoa@bluemail.test");
-        await Data(await admin.PostAsJsonAsync("/api/v1/admin/rooms", new { name = "Phòng " + tag, email = room, capacity = 6, location = (string?)null, disabled = false }));
+        await stack.AddResourceAccountAsync((await Data(await admin.GetAsync("/api/v1/me"))).GetProperty("tenantId").GetGuid(), "ROOM", room, "Phòng " + tag, 6);
 
         var monday = DateTimeOffset.UtcNow.Date.AddDays(7 + (8 - (int)DateTimeOffset.UtcNow.DayOfWeek) % 7);
         var start = new DateTimeOffset(monday.AddHours(3), TimeSpan.Zero);

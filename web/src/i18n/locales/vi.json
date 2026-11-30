@@ -1675,7 +1675,8 @@
       "inUse": "Đang dùng",
       "inUseOf": "{name} đang dùng",
       "delete": "Xoá {name}",
-      "deleteConfirm": "Xoá phòng {name}? Các lượt đặt của phòng sẽ được giải phóng."
+      "deleteConfirm": "Xoá phòng {name}? Các lượt đặt của phòng sẽ được giải phóng.",
+      "outOfUse": "Không dùng"
     }
   },
   "support": {
@@ -2338,6 +2339,7 @@
     "people": "Người dùng, địa chỉ và mật khẩu được quản lý ở cổng BlueID. Ở đây bạn quản lý phần thư của họ: dung lượng, chương trình thư, chuyển tiếp.",
     "security": "Mật khẩu, xác minh hai bước và các thiết bị đang đăng nhập được quản lý ở cổng BlueID.",
     "appPasswords": "Mật khẩu ứng dụng cho chương trình thư (Outlook, Thunderbird, điện thoại) được tạo và thu hồi ở cổng BlueID.",
-    "open": "Mở cổng BlueID"
+    "open": "Mở cổng BlueID",
+    "resources": "Hộp thư dùng chung và phòng họp được tạo, đổi tên, tắt và xoá ở cổng BlueID (Tài khoản tài nguyên). Ở đây bạn chọn ai được dùng chúng."
   }
 }

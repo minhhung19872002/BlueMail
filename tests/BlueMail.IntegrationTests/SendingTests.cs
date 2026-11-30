@@ -597,7 +597,8 @@ public class SendingTests(StackFixture stack)
         using var olivia = await Client("olivia@acme.test");
         var tag = Guid.NewGuid().ToString("N")[..6];
         var address = $"support-{tag}@acme.test";
-        var sid = (await Data(await olivia.PostAsJsonAsync("/api/v1/admin/shared-mailboxes", new { email = address, name = "Support" }))).GetGuid();
+        // Shared mailboxes start at BlueID (resource accounts, contract 1.19 section 13).
+        var sid = await stack.AddResourceAccountAsync((await Data(await olivia.GetAsync("/api/v1/me"))).GetProperty("tenantId").GetGuid(), "SHARED_MAILBOX", address, "Support");
         var tomasId = await Db(db => db.Users.IgnoreQueryFilters().Where(u => u.PrimaryEmail == "tomas@acme.test").Select(u => u.Id).SingleAsync());
         (await olivia.PutAsJsonAsync($"/api/v1/admin/shared-mailboxes/{sid}/members", new { userId = tomasId, canRead = true, canSendAs = false, canSendOnBehalf = true }))
             .EnsureSuccessStatusCode();

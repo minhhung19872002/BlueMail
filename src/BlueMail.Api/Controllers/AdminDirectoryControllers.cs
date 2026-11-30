@@ -67,31 +67,9 @@ public sealed class AdminDirectoryController(ISender mediator) : ControllerBase
     public async Task<ApiResponse<IReadOnlyList<BlueMail.Application.Features.Calendar.RoomDto>>> Rooms(CancellationToken ct) =>
         ApiResponses.Ok(await mediator.Send(new BlueMail.Application.Features.Calendar.ListRoomsQuery(true), ct));
 
-    [HttpPost("rooms")]
-    [RequirePermission(Permissions.AdminGroupsEdit)]
-    public async Task<ApiResponse<Guid>> CreateRoom([FromBody] BlueMail.Application.Features.Calendar.SaveRoomCommand body, CancellationToken ct) =>
-        ApiResponses.Ok(await mediator.Send(body with { Id = null }, ct));
-
-    [HttpPut("rooms/{id:guid}")]
-    [RequirePermission(Permissions.AdminGroupsEdit)]
-    public async Task<ApiResponse<Guid>> UpdateRoom(Guid id, [FromBody] BlueMail.Application.Features.Calendar.SaveRoomCommand body, CancellationToken ct) =>
-        ApiResponses.Ok(await mediator.Send(body with { Id = id }, ct));
-
-    [HttpDelete("rooms/{id:guid}")]
-    [RequirePermission(Permissions.AdminGroupsEdit)]
-    public async Task<ApiResponse<bool>> DeleteRoom(Guid id, CancellationToken ct)
-    {
-        await mediator.Send(new BlueMail.Application.Features.Calendar.DeleteRoomCommand(id), ct);
-        return ApiResponses.Ok(true);
-    }
-
     [HttpGet("shared-mailboxes")]
     [RequirePermission(Permissions.AdminGroupsEdit)]
     public async Task<ApiResponse<IReadOnlyList<SharedMailboxDto>>> Shared(CancellationToken ct) => ApiResponses.Ok(await mediator.Send(new ListSharedMailboxesQuery(), ct));
-
-    [HttpPost("shared-mailboxes")]
-    [RequirePermission(Permissions.AdminGroupsEdit)]
-    public async Task<ApiResponse<Guid>> CreateShared([FromBody] CreateSharedMailboxCommand body, CancellationToken ct) => ApiResponses.Ok(await mediator.Send(body, ct));
 
     [HttpPut("shared-mailboxes/{id:guid}/members")]
     [RequirePermission(Permissions.AdminGroupsEdit)]

@@ -119,7 +119,9 @@ public class AdminConsoleTests(StackFixture stack)
         (await posting.CheckAsync(r.TenantId, gid, "stranger@doitac.test", default)).Should().Be(BlueMail.Application.Features.Admin.Directory.PostingDecision.Moderate);
         (await posting.CheckAsync(r.TenantId, gid, "tuan@bluemail.test", default)).Should().Be(BlueMail.Application.Features.Admin.Directory.PostingDecision.Allow, "managers skip moderation");
 
-        var sid = (await Data(await admin.PostAsJsonAsync("/api/v1/admin/shared-mailboxes", new { email = $"hotro-{tag}@bluemail.test", name = "Hỗ trợ" }))).GetGuid();
+        // Shared mailboxes start at BlueID (resource accounts, contract 1.19 section 13); who may use them is BlueMail's.
+        var tenant = (await Data(await admin.GetAsync("/api/v1/me"))).GetProperty("tenantId").GetGuid();
+        var sid = await stack.AddResourceAccountAsync(tenant, "SHARED_MAILBOX", $"hotro-{tag}@bluemail.test", "Hỗ trợ");
         var mei = await Db(db => db.Users.IgnoreQueryFilters().Where(u => u.PrimaryEmail == "mei@bluemail.test").Select(u => u.Id).SingleAsync());
         (await admin.PutAsJsonAsync($"/api/v1/admin/shared-mailboxes/{sid}/members", new { userId = mei, canRead = true, canSendAs = true, canSendOnBehalf = false }))
             .EnsureSuccessStatusCode();

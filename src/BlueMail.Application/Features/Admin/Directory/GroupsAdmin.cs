@@ -166,22 +166,6 @@ public sealed class ListSharedMailboxesHandler(BlueMailDbContext db) : IRequestH
     }
 }
 
-public sealed record CreateSharedMailboxCommand(string Email, string Name) : IRequest<Guid>;
-
-public sealed class CreateSharedMailboxHandler(BlueMailDbContext db, IMailStore store, ICurrentUser me, AuditWriter audit) : IRequestHandler<CreateSharedMailboxCommand, Guid>
-{
-    public async Task<Guid> Handle(CreateSharedMailboxCommand c, CancellationToken ct)
-    {
-        var email = await AddressRules.FreeOwnedAddressAsync(db, me.TenantId, c.Email, ct);
-        var s = db.SharedMailboxes.Add(new SharedMailbox { TenantId = me.TenantId, Email = email, Name = string.IsNullOrWhiteSpace(c.Name) ? email : c.Name.Trim() }).Entity;
-        await db.SaveChangesAsync(ct);
-        await store.ProvisionMailboxAsync(me.TenantId, s.Id, MailboxOwnerKind.Shared, ct);
-        await audit.WriteAsync(new AuditEntry("shared.create", AuditResult.Success, me.TenantId, me.UserId, me.Email, me.Ip, me.UserAgent, "shared_mailbox", s.Id.ToString(),
-            NewValueJson: JsonSerializer.Serialize(new { email })), ct);
-        return s.Id;
-    }
-}
-
 /// <summary>Grants (or with all rights false, removes) a user's access to a shared mailbox.</summary>
 public sealed record SetSharedMemberCommand(Guid SharedMailboxId, Guid UserId, bool CanRead, bool CanSendAs, bool CanSendOnBehalf) : IRequest<Unit>;
 

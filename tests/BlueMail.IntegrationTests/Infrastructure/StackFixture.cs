@@ -237,6 +237,28 @@ public sealed class StackFixture : IAsyncLifetime
             .UseSetting("BM_BLUEID_KEY_FILE", _blueIdClientKey);
     }
 
+    /// <summary>
+    /// A shared mailbox or room as BlueID makes it (contract 1.19 section 13: they start at BlueID): a resource account in the test
+    /// BlueID, then one directory sync of the tenant. Returns BlueMail's id of the shared mailbox / room.
+    /// </summary>
+    public async Task<Guid> AddResourceAccountAsync(Guid tenantId, string kind, string email, string name, int? capacity = null, string? location = null)
+    {
+        var tid = tenantId.ToString();
+        BlueId.ServeTenant(tid, "", email[(email.IndexOf('@') + 1)..]);
+        var sub = Guid.NewGuid().ToString();
+        BlueId.PutUser(new FakeBlueId.DirectoryUser(sub, tid, email, name, [], AccountType: "RESOURCE",
+            Resource: new FakeBlueId.DirectoryResource(kind, capacity, location)));
+        await SyncBlueIdTenantAsync(tenantId);
+        return Guid.Parse(sub);
+    }
+
+    /// <summary>One directory sync of the tenant from the test BlueID (docs/13 B1).</summary>
+    public async Task SyncBlueIdTenantAsync(Guid tenantId)
+    {
+        await using var scope = BlueIdApi.Services.CreateAsyncScope();
+        await scope.ServiceProvider.GetRequiredService<BlueMail.Application.Features.BlueId.BlueIdDirectorySync>().SyncTenantAsync(tenantId.ToString(), null, default);
+    }
+
     /// <summary>A client of <see cref="BlueIdApi"/> carrying the given BlueID access token.</summary>
     public HttpClient BlueIdClient(string accessToken)
     {
