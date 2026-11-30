@@ -28,7 +28,6 @@
     "i18next": "27.2.4",
     "i18next-icu": "2.7.1",
     "intl-messageformat": "12.2.1",
-    "oidc-client-ts": "3.5.0",
     "pdfjs-dist": "6.5.438",
     "react": "18.3.1",
     "react-dom": "18.3.1",

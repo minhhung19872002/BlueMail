@@ -90,6 +90,10 @@ internal static class BlueIdBff
                     ctx.ProtocolMessage.RedirectUri = settings.WebUrl + "/signin-oidc";
                     ctx.ProtocolMessage.SetParameter("resource", blueId.Resource);
                     ctx.ProtocolMessage.SetParameter("claims", ClaimsRequest(ctx.Properties.Items.TryGetValue("claims", out var c) ? c : null));
+                    if (ctx.Properties.Items.TryGetValue("ui_locales", out var locales) && locales is not null)
+                    {
+                        ctx.ProtocolMessage.UiLocales = locales;
+                    }
                     return Task.CompletedTask;
                 };
                 o.Events.OnPushAuthorization = async ctx =>
@@ -121,12 +125,18 @@ internal static class BlueIdBff
     public static void Map(WebApplication app, BmSettings settings)
     {
         // /signin?returnTo=/mail/inbox[&claims=<base64url from WWW-Authenticate>] after a 401 (contract 7.6).
-        app.MapGet("/signin", (string? returnTo, string? claims) =>
+        app.MapGet("/signin", (string? returnTo, string? claims, [Microsoft.AspNetCore.Mvc.FromQuery(Name = "ui_locales")] string? uiLocales) =>
         {
             var props = new AuthenticationProperties { RedirectUri = LocalPath(returnTo) };
             if (claims is { Length: > 0 and < 2048 })
             {
                 props.Items["claims"] = claims;
+            }
+
+            // The language of BlueID's sign-in page (OIDC ui_locales): only language tags, nothing else passes.
+            if (uiLocales is { Length: > 0 and < 64 } && uiLocales.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or ' '))
+            {
+                props.Items["ui_locales"] = uiLocales;
             }
 
             return Results.Challenge(props, [OidcScheme]);

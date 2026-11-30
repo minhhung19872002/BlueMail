@@ -3,8 +3,8 @@
 set -eu
 
 main() {
-  : "${BM_IDENTITY_URL:?BM_IDENTITY_URL is required (public URL of BlueID)}"
-  printf '{"identityUrl":"%s","apiBase":""}\n' "$BM_IDENTITY_URL" > /srv/config.json
+  : "${BM_BLUEID_PORTAL:?BM_BLUEID_PORTAL is required (public URL of the BlueID portal, docs/13)}"
+  printf '{"apiBase":"","blueIdPortal":"%s"}\n' "$BM_BLUEID_PORTAL" > /srv/config.json
   exec caddy run --config /etc/caddy/Caddyfile --adapter caddyfile
 }
 

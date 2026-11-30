@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useMemo, useState } from "react";
-import { Navigate, Route, Routes, useNavigate } from "react-router-dom";
+import { Navigate, Route, Routes } from "react-router-dom";
 import { App as AntApp, ConfigProvider, Result, Spin } from "antd";
 import enUS from "antd/locale/en_US";
 import viVN from "antd/locale/vi_VN";
@@ -8,7 +8,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { api } from "./api/client";
 import type { Me } from "./api/types";
-import { completeSignIn, currentUser, signIn } from "./auth/auth";
+import { currentUser, signIn } from "./auth/auth";
 import { directionOf, pickLanguage } from "./i18n";
 import { antdTheme, applyCssVariables, type Mode } from "./theme/tokens";
 import { useUi } from "./store/ui";
@@ -44,16 +44,6 @@ function useSystemDark(): boolean {
     return () => mq.removeEventListener("change", on);
   }, []);
   return dark;
-}
-
-function Callback() {
-  const navigate = useNavigate();
-  const { t } = useTranslation();
-  const [failed, setFailed] = useState(false);
-  useEffect(() => {
-    completeSignIn().then((to) => navigate(to, { replace: true }), () => setFailed(true));
-  }, [navigate]);
-  return failed ? <Result status="error" title={t("auth.callbackFailed")} /> : <Spin fullscreen />;
 }
 
 function Authenticated() {
@@ -137,7 +127,6 @@ export function App() {
       <AntApp>
         <Suspense fallback={<Spin fullscreen />}>
         <Routes>
-          <Route path="/auth/callback" element={<Callback />} />
           <Route path="/c/:token" element={<ConfidentialPage />} />
           <Route path="*" element={<AuthGate />} />
         </Routes>

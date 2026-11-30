@@ -37,8 +37,6 @@ export interface UserDetail {
   id: string; email: string; displayName: string; status: string; isTenantAdmin: boolean; twoFactorEnabled: boolean; quotaBytes: number; usedBytes: number;
   orgUnitId: string | null; imapEnabled: boolean; aliases: string[]; recentLogins: LoginEntry[]; lastLoginAt: string | null;
 }
-export interface ImportRow { email: string; displayName: string; password: string | null; isTenantAdmin: boolean; quotaGb: number | null; orgUnit: string | null }
-export interface ImportResult { rows: ImportRow[]; errors: { row: number; field: string; code: string }[]; created: number; passwords: { email: string; password: string }[] }
 export interface OrgUnit { id: string; name: string; parentId: string | null; users: number }
 
 // ---- groups / shared ----
@@ -94,18 +92,7 @@ export const adminApi = {
   user: (id: string) => api.get<UserDetail>(`/api/v1/admin/users/${id}`),
   updateUser: (id: string, b: { displayName: string; isTenantAdmin: boolean; quotaBytes: number; orgUnitId: string | null; imapEnabled: boolean }) =>
     api.put<boolean>(`/api/v1/admin/users/${id}`, { id, ...b }),
-  resetPassword: (id: string) => api.post<string>(`/api/v1/admin/users/${id}/reset-password`, {}),
-  addAlias: (id: string, email: string) => api.post<boolean>(`/api/v1/admin/users/${id}/aliases`, { email }),
-  removeAlias: (id: string, email: string) => api.delete<boolean>(`/api/v1/admin/users/${id}/aliases/${encodeURIComponent(email)}`),
-  changeAddress: (id: string, email: string) => api.put<boolean>(`/api/v1/admin/users/${id}/address`, { email }),
-  deleteUser: (id: string, transferTo: string | null) => api.delete<number>(`/api/v1/admin/users/${id}${transferTo ? `?transferTo=${transferTo}` : ""}`),
   setStatus: (id: string, status: "ACTIVE" | "SUSPENDED") => api.put<boolean>(`/api/v1/admin/users/${id}/status`, { status }),
-  parseUsers: (file: File) => {
-    const f = new FormData();
-    f.append("file", file);
-    return api.form<ImportRow[]>("/api/v1/admin/users/import/parse", f);
-  },
-  importUsers: (rows: ImportRow[], commit: boolean) => api.post<ImportResult>("/api/v1/admin/users/import", { rows, commit }),
   orgUnits: () => api.get<OrgUnit[]>("/api/v1/admin/org-units"),
   setDirectoryHidden: (userId: string, hidden: boolean) => api.put<boolean>(`/api/v1/admin/directory/${userId}`, { hidden }),
 

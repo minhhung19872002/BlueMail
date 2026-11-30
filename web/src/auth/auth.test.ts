@@ -1,15 +1,11 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
-const cfg = { identityUrl: "", apiBase: "", auth: "bff" as "bff" | "oidc" };
+const cfg = { apiBase: "", blueIdPortal: "https://id.blue.test:54443/" };
 vi.mock("../config", () => ({ config: () => cfg }));
 
 import { claimsDemand, CsrfHeader, requestHeaders } from "./auth";
 
 describe("BlueID sign-in through the server (docs/13 3.3)", () => {
-  beforeEach(() => {
-    cfg.auth = "bff";
-  });
-
   it("reads the claims demand of insufficient_claims only", () => {
     expect(claimsDemand('Bearer error="insufficient_claims", claims="eyJhY2Nlc3NfdG9rZW4iOnt9fQ"')).toBe("eyJhY2Nlc3NfdG9rZW4iOnt9fQ");
     expect(claimsDemand('Bearer error="invalid_token"')).toBeNull();

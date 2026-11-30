@@ -240,7 +240,7 @@ function Accounts() {
   const labels = useQuery({ queryKey: mailKeys.labels, queryFn: () => api.get<Labels>("/api/v1/mail/labels") });
   const quota = labels.data?.quotaBytes ?? 0;
   const used = labels.data?.usedBytes ?? 0;
-  const changePassword = `${config().identityUrl}/account/change-password?returnUrl=${encodeURIComponent(window.location.href)}`;
+  const changePassword = `${config().blueIdPortal.replace(/\/$/, "")}/portal/security`; // BlueID (docs/13)
   return (
     <Space direction="vertical" className="bm-settings-form">
       <Descriptions column={1} size="small" items={[{ key: "e", label: t("settings.address"), children: me.email }]} />

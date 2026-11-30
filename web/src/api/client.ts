@@ -1,4 +1,4 @@
-import { claimsDemand, dropLocalSession, requestHeaders, signIn } from "../auth/auth";
+import { claimsDemand, requestHeaders, signIn } from "../auth/auth";
 import { config } from "../config";
 import { withMailbox } from "../store/mailbox";
 
@@ -45,7 +45,6 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
   });
 
   if (res.status === 401) {
-    await dropLocalSession();
     // A revoked token (contract 7.6) sends the person back to BlueID with what the API demands.
     await signIn(undefined, claimsDemand(res.headers.get("WWW-Authenticate")));
     throw new ApiError(401, "unauthenticated", "");

@@ -1,6 +1,6 @@
 #!/bin/sh
 # Run a BlueMail .NET process on the host against the dev containers.
-# Usage: scripts/dev-run.sh identity|api   (vite: cd web && npm run dev)
+# Usage: scripts/dev-run.sh api|imap|identity   (vite: cd web && npm run dev). api/imap need BM_BLUEID_KEY_FILE and BM_BLUEID_CA_FILE (docs/04).
 set -eu
 main() {
   set -a
@@ -13,9 +13,10 @@ main() {
   export BM_IMPORT_TRUSTED_CERTS="$root/deploy/dev/postfix/tls/cert.pem"
   # Host-run processes ask the dev CoreDNS through its published port (domain wizard checks).
   export BM_DNS_SERVERS="${BM_DNS_SERVERS_HOST:-127.0.0.1:55353}"
-  # Sign-in through the shared BlueID dev (docs/04 "Môi trường dev với BlueID", docs/13): BM_IDENTITY=blueid sh scripts/dev-run.sh api.
-  # Its own database (people are keyed by BlueID's sub there); the key and the Caddy CA stay outside the repository.
-  if [ "${BM_IDENTITY:-embedded}" = blueid ]; then
+  # Sign-in is the shared BlueID dev's (docs/04 "Môi trường dev với BlueID", docs/13). Database bluemail_blueid: people are keyed by
+  # BlueID's sub there. The key and the Caddy CA stay outside the repository. "identity" only migrates and seeds the old sample
+  # database (bluemail) until docs/13 B6.
+  if [ "$1" != identity ]; then
     export BM_DB_CONNECTION="${BM_BLUEID_DB_CONNECTION:-Host=localhost;Port=55432;Database=bluemail_blueid;Username=bluemail;Password=bluemail-dev}"
     export BM_BLUEID_ISSUER="${BM_BLUEID_ISSUER:-https://id.blue.test:54443/}"
     export BM_BLUEID_RESOURCE="${BM_BLUEID_RESOURCE:-https://api.mail.blue.test}"
@@ -26,12 +27,12 @@ main() {
   case "$1" in
     identity) export ASPNETCORE_URLS=http://localhost:5070; exec dotnet run --no-launch-profile --project src/BlueMail.Identity ;;
     api) export ASPNETCORE_URLS=http://localhost:5080; exec dotnet run --no-launch-profile --project src/BlueMail.Api ;;
-    # IMAP on the host (mainly for BM_IDENTITY=blueid, whose database the compose imap does not use): 56143 STARTTLS, 56993 TLS.
+    # IMAP on the host (e2e against a fresh build without rebuilding the image): 56143 STARTTLS, 56993 TLS.
     imap)
       export BM_IMAP_PORT="${BM_IMAP_PORT:-56143}" BM_IMAPS_PORT="${BM_IMAPS_PORT:-56993}" BM_HEALTH_PORT="${BM_HEALTH_PORT:-56080}"
       export BM_TLS_CERT="$root/deploy/dev/tls/cert.pem" BM_TLS_KEY="$root/deploy/dev/tls/key.pem" BM_IMAP_HOSTNAME=imap.bluemail.test
       exec dotnet run --no-launch-profile --project src/BlueMail.Imap ;;
-    *) echo "usage: $0 identity|api|imap" >&2; exit 2 ;;
+    *) echo "usage: $0 api|imap|identity" >&2; exit 2 ;;
   esac
 }
 main "$@"

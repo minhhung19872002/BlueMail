@@ -20,7 +20,7 @@ public sealed class BlueIdWebSessionTests(StackFixture stack)
             AllowAutoRedirect = false, HandleCookies = true, BaseAddress = new Uri("https://localhost"),
         });
 
-        var toBlueId = await web.GetAsync("/signin?returnTo=%2Fmail%2Finbox");
+        var toBlueId = await web.GetAsync("/signin?returnTo=%2Fmail%2Finbox&ui_locales=vi");
         toBlueId.StatusCode.Should().Be(HttpStatusCode.Redirect);
         var authorize = toBlueId.Headers.Location!;
         authorize.GetLeftPart(UriPartial.Path).Should().Be(FakeBlueId.Issuer + "connect/authorize");
@@ -30,6 +30,7 @@ public sealed class BlueIdWebSessionTests(StackFixture stack)
         back.StatusCode.Should().Be(HttpStatusCode.OK, await back.Content.ReadAsStringAsync());
         var asked = stack.BlueId.LastAuthorize;
         asked["resource"].Should().Be(FakeBlueId.MailResource);
+        asked["ui_locales"].Should().Be("vi", "BlueID's page speaks the person's language");
         asked["redirect_uri"].Should().Be(StackFixture.WebUrl + "/signin-oidc");
         asked["claims"].Should().Contain("cp1", "BlueMail declares it handles insufficient_claims (contract 7.6)");
         asked["scope"].Split(' ').Should().Contain(["openid", "offline_access", "mail.read", "mail.send"]);
