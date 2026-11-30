@@ -1,11 +1,24 @@
+# syntax=docker/dockerfile:1.10
 # One image for every BlueMail .NET process (docs/00 D1). The process is chosen by the first argument:
 #   docker run bluemail/server identity|api|mx|outbound|submission|imap
 # mx binds port 25 as a non-root user: run it with sysctl net.ipv4.ip_unprivileged_port_start=25 (compose does).
+# Overridden by the build context of the same name; empty by default.
+FROM scratch AS blueid-feed
+
 FROM mcr.microsoft.com/dotnet/sdk:10.0.404 AS build
 WORKDIR /src
-COPY Directory.Build.props Directory.Packages.props BlueMail.slnx .editorconfig ./
+COPY Directory.Build.props Directory.Packages.props BlueMail.slnx .editorconfig nuget.config ./
 COPY src/ src/
-RUN dotnet publish src/BlueMail.Identity -c Release -o /out/identity --nologo \
+# BlueID.AspNetCore (docs/13 5): from GitHub Packages with the build secret github_packages_token (never in a layer), or until
+# it is published from a local feed given as the build context "blueid-feed" (compose: BM_BLUEID_FEED). Without a token the
+# GitHub source is switched off, so restore uses only the local feed.
+# (NuGet refuses an empty credential, so a missing token becomes a placeholder for the disabled source.)
+RUN --mount=type=bind,from=blueid-feed,target=/feeds/blueid \
+    --mount=type=secret,id=github_packages_token,env=GITHUB_PACKAGES_TOKEN \
+    if [ -z "${GITHUB_PACKAGES_TOKEN:-}" ]; then export GITHUB_PACKAGES_TOKEN=none NO_TOKEN=1; fi \
+ && dotnet nuget add source /feeds/blueid -n blueid-local --configfile nuget.config >/dev/null \
+ && if [ -n "${NO_TOKEN:-}" ]; then dotnet nuget disable source blueid --configfile nuget.config >/dev/null; fi \
+ && dotnet publish src/BlueMail.Identity -c Release -o /out/identity --nologo \
  && dotnet publish src/BlueMail.Api -c Release -o /out/api --nologo \
  && dotnet publish src/BlueMail.Mx -c Release -o /out/mx --nologo \
  && dotnet publish src/BlueMail.Outbound -c Release -o /out/outbound --nologo \

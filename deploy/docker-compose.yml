@@ -27,6 +27,15 @@ x-server-env: &server-env
   BM_DNS_SERVERS: ${BM_DNS_SERVERS:-}
   BM_PSL_URL: ${BM_PSL_URL:-}
 
+# The server image (docs/13 5): the BlueID package from a local feed (BM_BLUEID_FEED) until it is on GitHub Packages, then
+# with the secret below (GITHUB_PACKAGES_TOKEN in the environment of the build, never written to a file).
+x-server-build: &server-build
+  context: ..
+  dockerfile: deploy/docker/server.Dockerfile
+  additional_contexts:
+    blueid-feed: ${BM_BLUEID_FEED:-./docker/blueid-feed-empty}
+  secrets: [github_packages_token]
+
 services:
   postgres:
     image: postgres:16.16-alpine
@@ -71,7 +80,7 @@ services:
 
   identity:
     image: bluemail/server:${BM_VERSION:?BM_VERSION is required}
-    build: { context: .., dockerfile: deploy/docker/server.Dockerfile }
+    build: *server-build
     command: ["identity"]
     environment:
       <<: *server-env
@@ -207,3 +216,7 @@ volumes:
   s3data:
   caddydata:
   caddyconfig:
+
+secrets:
+  github_packages_token:
+    environment: GITHUB_PACKAGES_TOKEN

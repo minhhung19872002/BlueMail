@@ -518,6 +518,9 @@ dev thật (đăng nhập; khoá người → web, IMAP IDLE, SMTP cắt < 5 gi�
 **Việc phải đổi lại khi gói lên GitHub Packages**: B0–B2 dùng tạm feed cục bộ ngoài kho (`dotnet pack` từ bản clone BlueID vào
 `%BM_BLUEID_LOCAL_FEED%`, thêm nguồn bằng `dotnet nuget add source` chỉ trên máy dev). Khi chủ sản phẩm đẩy thẻ `v1.18.0`: gỡ nguồn
 cục bộ, khôi phục gói từ nguồn `blueid` của GitHub Packages, kiểm `dotnet restore --locked-mode`/CI với `packages: read`.
+Ảnh `server` (2026-11-30): feed cục bộ vào qua build context `blueid-feed` (compose `BM_BLUEID_FEED`, mặc định thư mục rỗng
+`deploy/docker/blueid-feed-empty`), token qua build secret `github_packages_token` (biến `GITHUB_PACKAGES_TOKEN`, không vào lớp
+nào của ảnh); thiếu token thì Dockerfile tắt nguồn `blueid`. Khi có gói thật: bỏ build context đó và thư mục rỗng, build với token.
 
 ## D38. Khoá người dùng/tenant suy ra từ `sub`/`tid`; bản sao danh bạ trong lúc chuyển (2026-11-30)
 

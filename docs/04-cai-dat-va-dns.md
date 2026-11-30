@@ -123,6 +123,8 @@ BlueMail đăng nhập và đọc danh bạ qua BlueID dùng chung. Trên máy d
   trong bản clone BlueID; trong NuGet config **của người dùng** (không phải của kho): `dotnet nuget add source D:\Source\_feeds\blueid -n blueid-local`
   và tắt nguồn `blueid` (`<disabledPackageSources><add key="blueid" value="true" /></disabledPackageSources>`). Khi có gói thật: bỏ hai
   dòng đó, đặt `GITHUB_PACKAGES_TOKEN` (classic, chỉ `read:packages`).
+- Ảnh Docker `bluemail/server` cần gói đó lúc build: `BM_BLUEID_FEED=D:/Source/_feeds/blueid docker compose -f deploy/docker-compose.dev.yml
+  --env-file deploy/.env.dev build mx` (hoặc `GITHUB_PACKAGES_TOKEN=… docker compose … build` khi gói đã lên GitHub Packages).
 - Ứng dụng `bluemail` khai ở `deploy/dev/products/product-clients.json` của BlueID (tệp bị git bỏ qua): redirect
   `http://localhost:5173/signin-oidc`, logout `http://localhost:5173/signout-callback-oidc`, back-channel
   `http://localhost:5080/blueid/backchannel-logout`, sự kiện `http://localhost:5080/blueid/events`, `jwksFile` `bluemail.jwks.json`.
