@@ -113,6 +113,7 @@ Ký hiệu: ✅ có · ⚠️ có một phần · ❌ chưa có · — không á
 | Global calendar (lịch thứ hai: âm lịch dưới ngày dương) | ✅ | Cài đặt › Lịch › "Hiện ngày âm lịch": ngày âm Việt Nam (UTC+7, thuật toán Hồ Ngọc Đức, cùng mã với ngày lễ) ở góc ô Tháng, cạnh tiêu đề ngày ở Ngày/Tuần và Lịch biểu; mùng 1 ghi kèm tháng ("1/1", "1/6 nhuận"). Outlook cho chọn nhiều loại lịch (Trung Quốc, Hijri…); BlueMail chỉ có âm lịch Việt Nam |
 | Conditional formatting (lịch) | ✅ | Cài đặt › Lịch › "Định dạng có điều kiện": tối đa 20 quy tắc theo thứ tự, mỗi quy tắc bật/tắt, xét Tiêu đề / Người tổ chức (tên hoặc địa chỉ) / Địa điểm có chứa một chuỗi (không phân biệt hoa thường, cả chữ Việt dạng tổ hợp), tô bằng một trong 7 màu sự kiện; quy tắc khớp đầu tiên thắng, chỉ đổi màu hiển thị (màu riêng của sự kiện giữ nguyên); áp dụng cả lịch người khác chia sẻ. Outlook còn xét người dự, nội dung, kiểu hiển thị |
 | Show declined events | ✅ | Cài đặt › Lịch › "Hiện cuộc họp đã từ chối (gạch ngang)" (mặc định tắt): cuộc họp mình đã từ chối vẫn nằm trên lịch của mình, mờ và gạch ngang, không nhắc; người khác (rảnh/bận, lịch chia sẻ) không thấy |
+| Time scale (độ chia lưới Ngày/Tuần) | ✅ | Cài đặt › Lịch › "Độ chia thời gian": 5, 6, 10, 15, 30 (mặc định) hoặc 60 phút như Outlook; mỗi dòng cao như nhau nên giờ cao/thấp theo độ chia, có vạch mờ cho từng dòng; bấm vào lưới tạo sự kiện làm tròn theo độ chia |
 
 ## Danh bạ
 

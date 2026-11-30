@@ -64,6 +64,8 @@ export interface MailSettings {
   secondTimeZone: string | null;
   /** Outlook calendar options: week numbers, and the reminder new events start with (minutes, null = none). */
   showWeekNumbers: boolean;
+  /** Outlook calendar "Time scale": minutes per row of the day and week grid. */
+  calendarTimeScale: 5 | 6 | 10 | 15 | 30 | 60;
   /** Outlook "Show declined events" on my own calendar. */
   showDeclinedEvents: boolean;
   /** Outlook "Add a global calendar" (Vietnamese lunar): the lunar date under each day. */

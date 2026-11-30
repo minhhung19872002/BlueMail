@@ -292,3 +292,27 @@ test("link preview: a pasted web address gets a card", async ({ page }) => {
   await page.screenshot({ path: `out/link-preview-${page.viewportSize()?.width}.png` });
   await page.getByRole("button", { name: "Huỷ thư nháp" }).click();
 });
+
+test("calendar time scale: 15 minutes makes an hour four rows", async ({ page }) => {
+  test.skip(isPhone(page), "same grid on phones");
+  await signIn(page, "hoa@bluemail.test", "/settings");
+  const putSettings = () => page.waitForResponse((r) => r.url().endsWith("/api/v1/me/settings") && r.request().method() === "PUT");
+  const pick = async (label: string) => {
+    const saved = putSettings();
+    await page.getByRole("combobox", { name: "Độ chia thời gian" }).click({ force: true });
+    await page.locator(".ant-select-dropdown:visible .ant-select-item-option", { hasText: new RegExp(`^${label}$`) }).click();
+    expect((await saved).ok()).toBeTruthy();
+  };
+  await pick("15 phút");
+  try {
+    await page.goto("/calendar");
+    const hour = page.locator(".bm-cal-hours .bm-cal-hour").nth(9);
+    await expect.poll(() => hour.evaluate((el) => el.getBoundingClientRect().height)).toBe(96);
+    await expectNoHorizontalScroll(page);
+    await page.screenshot({ path: `out/time-scale-15-${page.viewportSize()?.width}.png` });
+  } finally {
+    await page.goto("/settings");
+    await pick("30 phút");
+  }
+});
+

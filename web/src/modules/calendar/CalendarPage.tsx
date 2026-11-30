@@ -18,7 +18,8 @@ import { RepeatEditor, useRepeatLabel } from "../tasks/RepeatEditor";
 import { formatRepeat, type RepeatRule } from "../tasks/tasksApi";
 import { availability, eventColors, formatColor, eventDates, eventTitle, layoutDay, secondZoneLabels, showAsClass, zoneName, isoWeek, repeatKind, repeatToRrule, ruleFor, rruleToRepeat, step, visibleDays, type CalendarView, type RepeatKind } from "./calendarView";
 
-const HourPx = 48;
+/** Height of one row of the day/week grid; an hour is (60 / time scale) rows (Outlook "Time scale"). */
+const SlotPx = 24;
 
 /** Calendar like Outlook on the web: day, week and month views, events with guests (invitations go out by mail). */
 export function CalendarPage() {
@@ -137,7 +138,8 @@ export function CalendarPage() {
         <MonthGrid days={days} anchor={anchor} byDate={byDate} tz={tz} lunar={lunar} onOpen={setOpen} onDay={(d) => { setAnchor(d); setView("day"); }} onNew={(d) => newAt(d, true)} />
       ) : (
         <TimeGrid days={days} byDate={byDate} events={events.data ?? []} tz={tz} lunar={lunar} onOpen={setOpen} onNew={newAt}
-          work={{ days: workDays, start: settings?.workStartHour ?? 8, end: settings?.workEndHour ?? 17 }} secondTz={settings?.secondTimeZone ?? null} />
+          work={{ days: workDays, start: settings?.workStartHour ?? 8, end: settings?.workEndHour ?? 17 }} secondTz={settings?.secondTimeZone ?? null}
+          scale={settings?.calendarTimeScale ?? 30} />
       )}
       {open && <EventDetails event={open} onClose={() => setOpen(null)} onEdit={(occurrence) => { setEditing({ event: open, start: dayjs(open.start).tz(tz), allDay: open.allDay, occurrence }); setOpen(null); }}
         onDuplicate={() => { setEditing({ event: open, start: dayjs(open.start).tz(tz), allDay: open.allDay, copy: true }); setOpen(null); }} />}
@@ -248,14 +250,17 @@ function MonthGrid({ days, anchor, byDate, tz, lunar, onOpen, onDay, onNew }: {
   );
 }
 
-function TimeGrid({ days, byDate, events, tz, lunar, onOpen, onNew, work, secondTz }: {
+function TimeGrid({ days, byDate, events, tz, lunar, onOpen, onNew, work, secondTz, scale }: {
   days: Dayjs[]; byDate: Map<string, CalendarEvent[]>; events: CalendarEvent[]; tz: string; lunar: Map<string, string>;
   onOpen: (e: CalendarEvent) => void; onNew: (start: Dayjs, allDay?: boolean) => void;
   /** Outlook work days and hours: the rest of the grid is shaded. */
   work: { days: number[]; start: number; end: number };
   /** Outlook "Show a second time zone": another hour column. */
   secondTz: string | null;
+  /** Outlook "Time scale": minutes per row. */
+  scale: number;
 }) {
+  const HourPx = (60 / scale) * SlotPx;
   const { t } = useTranslation();
   const fmt = useUserFormat();
   const time = useTimeLabel();
@@ -305,10 +310,10 @@ function TimeGrid({ days, byDate, events, tz, lunar, onOpen, onNew, work, second
           const key = d.format("YYYY-MM-DD");
           const placed = layoutDay(events.filter((e) => !e.allDay), d, tz);
           return (
-            <div key={key} className="bm-cal-col" style={{ blockSize: 24 * HourPx }} role="group" aria-label={head.format(d.toDate())}
+            <div key={key} className="bm-cal-col" style={{ blockSize: 24 * HourPx, ["--bm-hour-px" as string]: `${HourPx}px`, ["--bm-slot-px" as string]: `${SlotPx}px` }} role="group" aria-label={head.format(d.toDate())}
               onClick={(ev) => {
                 const y = ev.clientY - (ev.currentTarget as HTMLElement).getBoundingClientRect().top;
-                const minutes = Math.floor(y / HourPx * 2) * 30;
+                const minutes = Math.floor((y / HourPx) * (60 / scale)) * scale;
                 onNew(d.tz(tz, true).startOf("day").add(minutes, "minute"));
               }}>
               {/* Outlook shades the time outside the work hours (and whole days off). */}

@@ -135,6 +135,8 @@ public class UnsubscribeAndSettingsTests
         s.Theme.Should().Be("SYSTEM");
         MailSettings.Normalize(new MailSettings { TextSize = "HUGE" }).TextSize.Should().Be("MEDIUM");
         MailSettings.Normalize(new MailSettings { TextSize = "XLARGE" }).TextSize.Should().Be("XLARGE");
+        MailSettings.Normalize(new MailSettings { CalendarTimeScale = 7 }).CalendarTimeScale.Should().Be(30);
+        MailSettings.Normalize(new MailSettings { CalendarTimeScale = 15 }).CalendarTimeScale.Should().Be(15);
         MailSettings.Parse("{not json").Should().BeEquivalentTo(new MailSettings());
     }
 

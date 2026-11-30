@@ -81,6 +81,11 @@ public sealed record MailSettings
     /// <summary>Outlook "Show declined events": meetings I declined stay on my own calendar (struck through, never busy).</summary>
     public bool ShowDeclinedEvents { get; init; }
 
+    /// <summary>Outlook calendar "Time scale": minutes per row of the day and week grid (5, 6, 10, 15, 30 or 60).</summary>
+    public int CalendarTimeScale { get; init; } = 30;
+
+    public static readonly int[] CalendarTimeScales = [5, 6, 10, 15, 30, 60];
+
     /// <summary>Outlook calendar options "Show week numbers" (ISO 8601).</summary>
     public bool ShowWeekNumbers { get; init; }
 
@@ -212,6 +217,7 @@ public sealed record MailSettings
             PageSize = s.PageSize is 25 or 50 or 100 ? s.PageSize : d.PageSize,
             Density = s.Density is "DEFAULT" or "COMFORTABLE" or "COMPACT" ? s.Density : d.Density,
             TextSize = s.TextSize is "SMALL" or "MEDIUM" or "LARGE" or "XLARGE" ? s.TextSize : d.TextSize,
+            CalendarTimeScale = CalendarTimeScales.Contains(s.CalendarTimeScale) ? s.CalendarTimeScale : d.CalendarTimeScale,
             ReadingPane = s.ReadingPane is "NONE" or "RIGHT" or "BELOW" ? s.ReadingPane : d.ReadingPane,
             UndoSendSeconds = s.UndoSendSeconds is 5 or 10 or 20 or 30 ? s.UndoSendSeconds : d.UndoSendSeconds,
             DefaultReply = s.DefaultReply is "REPLY" or "REPLY_ALL" ? s.DefaultReply : d.DefaultReply,

@@ -304,7 +304,9 @@ kbd { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; bor
 .bm-cal-scroll { display: grid; grid-template-columns: var(--bm-cal-gutters, 56px) repeat(var(--bm-cal-days), minmax(0, 1fr)); max-block-size: calc(100vh - 260px); overflow-y: auto; }
 .bm-cal-hour { font-size: 11px; color: var(--bm-textMuted); text-align: end; padding-inline-end: 6px; transform: translateY(-7px); }
 .bm-cal-col { position: relative; border-inline-start: 1px solid var(--bm-border); cursor: cell;
-  background-image: repeating-linear-gradient(to bottom, var(--bm-border) 0 1px, transparent 1px 48px); }
+  /* Hour lines, and lighter lines for each row of the time scale. */
+  background-image: repeating-linear-gradient(to bottom, var(--bm-border) 0 1px, transparent 1px var(--bm-hour-px, 48px)),
+    repeating-linear-gradient(to bottom, color-mix(in srgb, var(--bm-border) 45%, transparent) 0 1px, transparent 1px var(--bm-slot-px, 24px)); }
 .bm-cal-event { all: unset; position: absolute; box-sizing: border-box; cursor: pointer; padding: 2px 4px; font-size: 12px; overflow: hidden;
   border-inline-start: 3px solid; border-radius: 4px; display: flex; flex-direction: column; color: var(--bm-text); }
 .bm-cal-event-time { color: var(--bm-textMuted); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

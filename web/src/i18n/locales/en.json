@@ -1116,7 +1116,9 @@
           "LOCATION": "Location"
         }
       },
-      "declined": "Show declined events (struck through)"
+      "declined": "Show declined events (struck through)",
+      "timeScale": "Time scale",
+      "minutes": "{count, plural, one {# minute} other {# minutes}}"
     },
     "autoArchive": {
       "title": "AutoArchive read mail in the Inbox",

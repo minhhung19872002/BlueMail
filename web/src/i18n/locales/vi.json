@@ -1116,7 +1116,9 @@
           "LOCATION": "Địa điểm"
         }
       },
-      "declined": "Hiện cuộc họp đã từ chối (gạch ngang)"
+      "declined": "Hiện cuộc họp đã từ chối (gạch ngang)",
+      "timeScale": "Độ chia thời gian",
+      "minutes": "{count, plural, other {# phút}}"
     },
     "autoArchive": {
       "title": "Tự lưu trữ thư đã đọc trong Hộp thư đến",

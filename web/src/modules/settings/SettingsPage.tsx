@@ -326,6 +326,13 @@ function CalendarOptions({ s, save }: { s: MailSettings; save: (p: Partial<MailS
         <Typography.Text>{t("settings.calendar.weekNumbers")}</Typography.Text>
       </Space>
       <Space wrap>
+        {/* Outlook "Time scale". */}
+        <Typography.Text>{t("settings.calendar.timeScale")}</Typography.Text>
+        <Select size="small" style={{ minInlineSize: 120 }} value={s.calendarTimeScale} aria-label={t("settings.calendar.timeScale")}
+          options={([5, 6, 10, 15, 30, 60] as const).map((m) => ({ value: m, label: t("settings.calendar.minutes", { count: m }) }))}
+          onChange={(calendarTimeScale: MailSettings["calendarTimeScale"]) => save({ calendarTimeScale })} />
+      </Space>
+      <Space wrap>
         <Switch size="small" checked={s.showDeclinedEvents} onChange={(showDeclinedEvents) => save({ showDeclinedEvents })} aria-label={t("settings.calendar.declined")} />
         <Typography.Text>{t("settings.calendar.declined")}</Typography.Text>
       </Space>
