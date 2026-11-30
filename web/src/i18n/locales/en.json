@@ -1115,7 +1115,8 @@
           "ORGANIZER": "Organizer",
           "LOCATION": "Location"
         }
-      }
+      },
+      "declined": "Show declined events (struck through)"
     },
     "autoArchive": {
       "title": "AutoArchive read mail in the Inbox",

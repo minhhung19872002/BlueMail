@@ -71,8 +71,11 @@ public sealed partial class ListEventsHandler(BlueMailDbContext db, ICurrentUser
         var from = q.From.ToUniversalTime();
         var to = q.To.ToUniversalTime();
         var owner = await CalendarPermissions.ResolveAsync(db, me, q.Owner, CalendarPermissions.View, ct);
+        // Outlook "Show declined events" is about my own calendar; others never see what I declined.
+        var showDeclined = owner == me.UserId && Me.MailSettings.Parse(await db.UserSettings.AsNoTracking()
+            .Where(s => s.UserId == me.UserId).Select(s => s.Settings).FirstOrDefaultAsync(ct)).ShowDeclinedEvents;
         var items = await db.CalendarItems.AsNoTracking()
-            .Where(e => e.UserId == owner && e.Status != "CANCELLED" && e.MyResponse != "DECLINED" && e.StartAt < to
+            .Where(e => e.UserId == owner && e.Status != "CANCELLED" && (showDeclined || e.MyResponse != "DECLINED") && e.StartAt < to
                         && (e.RecurrenceRule != null || e.EndAt > from))
             .OrderBy(e => e.StartAt).Take(5000).ToListAsync(ct);
         var result = new List<EventOccurrenceDto>();

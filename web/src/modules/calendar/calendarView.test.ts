@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import dayjs from "dayjs";
-import { dueReminders, eventDates, formatColor, layoutDay, reminderKey, repeatKind, repeatToRrule, ruleFor, rruleToRepeat, step, visibleDays, isoWeek } from "./calendarView";
+import { dueReminders, eventDates, formatColor, showAsClass, layoutDay, reminderKey, repeatKind, repeatToRrule, ruleFor, rruleToRepeat, step, visibleDays, isoWeek } from "./calendarView";
 
 const tz = "Asia/Ho_Chi_Minh";
 
@@ -173,3 +173,12 @@ describe("conditional formatting", () => {
   });
 });
 
+describe("declined meetings", () => {
+  it("never remind and are shown struck through", () => {
+    const now = Date.parse("2026-11-30T09:00:00Z");
+    const e = { id: "a", start: "2026-11-30T09:05:00Z", end: "2026-11-30T10:00:00Z", allDay: false, reminderMinutes: 10, myResponse: "DECLINED" };
+    expect(dueReminders([e], now, new Set())).toEqual([]);
+    expect(dueReminders([{ ...e, myResponse: "ACCEPTED" }], now, new Set())).toHaveLength(1);
+    expect(showAsClass({ showAs: "BUSY", myResponse: "DECLINED" })).toBe(" bm-cal-declined");
+  });
+});

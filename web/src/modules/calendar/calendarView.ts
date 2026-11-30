@@ -191,10 +191,11 @@ export interface Reminder<T> {
  * was not shown yet (`shown` holds `id|start`). A reminder missed while the page was closed shows once, if the
  * event is still ahead or running.
  */
-export function dueReminders<T extends Span & { id: string; reminderMinutes: number | null; status?: string }>(
+export function dueReminders<T extends Span & { id: string; reminderMinutes: number | null; status?: string; myResponse?: string | null }>(
   events: T[], now: number, shown: ReadonlySet<string>): Reminder<T>[] {
   return events
-    .filter((e) => e.reminderMinutes !== null && e.status !== "CANCELLED")
+    // A meeting I declined (shown with "Show declined events") never reminds me.
+    .filter((e) => e.reminderMinutes !== null && e.status !== "CANCELLED" && e.myResponse !== "DECLINED")
     .map((e) => ({ event: e, at: Date.parse(e.start) - (e.reminderMinutes ?? 0) * 60_000 }))
     .filter((r) => r.at <= now && Date.parse(r.event.end) > now && !shown.has(reminderKey(r.event)))
     .sort((a, b) => a.at - b.at);
@@ -218,6 +219,7 @@ export function availability(fb: FreeBusy | undefined, start: string, end: strin
 
 /** CSS classes for Outlook "Show as" (a tentative answer looks tentative too). */
 export function showAsClass(e: { showAs?: string; myResponse: string | null }): string {
+  if (e.myResponse === "DECLINED") return " bm-cal-declined"; // Outlook "Show declined events": struck through
   if (e.myResponse === "TENTATIVE" || e.showAs === "TENTATIVE") return " bm-cal-tentative";
   if (e.showAs === "OOF") return " bm-cal-ev-oof";
   if (e.showAs === "FREE") return " bm-cal-ev-free";

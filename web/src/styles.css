@@ -506,3 +506,5 @@ kbd { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; bor
 /* Outlook "Show sender images" off: no avatar column in the card list. */
 .bm-no-avatars .bm-avatar { display: none; }
 .bm-cards.bm-no-avatars .bm-conv { grid-template-columns: auto minmax(0, 1fr); }
+/* Outlook "Show declined events": still there, clearly not happening for me. */
+.bm-cal-declined { opacity: 0.6; text-decoration: line-through; }

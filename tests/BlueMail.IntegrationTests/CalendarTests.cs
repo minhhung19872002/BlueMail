@@ -366,6 +366,41 @@ public class CalendarTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task Declined_meetings_show_on_my_calendar_only_when_asked_and_never_make_me_busy()
+    {
+        using var lucas = await Client("lucas@acme.test");
+        using var priya = await Client("priya@acme.test");
+        var title = "Declined " + Guid.NewGuid().ToString("N")[..6];
+        var start = new DateTimeOffset(2027, 6, 8, 10, 0, 0, TimeSpan.Zero);
+        await Data(await lucas.PostAsJsonAsync("/api/v1/calendar/events", new
+        {
+            summary = title, start, end = start.AddHours(1), allDay = false, timeZone = "UTC",
+            attendees = new[] { new { name = "Priya", address = "priya@acme.test" } },
+        }));
+        var invite = await LatestMessage(priya, "Invitation: " + title);
+        await Data(await priya.PostAsJsonAsync($"/api/v1/mail/messages/{invite}/invite/respond", new { response = "DECLINED" }));
+
+        async Task<List<JsonElement>> Mine(HttpClient c) =>
+            (await Data(await c.GetAsync(Range(start.AddHours(-1), start.AddHours(2))))).EnumerateArray().Where(e => e.GetProperty("summary").GetString() == title).ToList();
+
+        (await Mine(priya)).Should().BeEmpty("declined meetings are hidden by default");
+        (await priya.PutAsJsonAsync("/api/v1/me/settings", new { showDeclinedEvents = true })).EnsureSuccessStatusCode();
+        try
+        {
+            (await Mine(priya)).Single().GetProperty("myResponse").GetString().Should().Be("DECLINED");
+            // Still free for anyone planning a meeting.
+            var url = $"/api/v1/calendar/freebusy?address=priya@acme.test&from={Uri.EscapeDataString(start.AddHours(-1).ToString("O"))}&to={Uri.EscapeDataString(start.AddHours(2).ToString("O"))}";
+            var busy = (await Data(await lucas.GetAsync(url))).EnumerateArray().Single().GetProperty("busy").EnumerateArray()
+                .Select(b => b.GetProperty("start").GetDateTimeOffset()).ToList();
+            busy.Should().NotContain(start);
+        }
+        finally
+        {
+            (await priya.PutAsJsonAsync("/api/v1/me/settings", new { showDeclinedEvents = false })).EnsureSuccessStatusCode();
+        }
+    }
+
+    [Fact]
     public async Task Contact_details_are_kept_and_birthdays_show_on_the_owners_calendar_only()
     {
         using var sofia = await Client("sofia@acme.test");

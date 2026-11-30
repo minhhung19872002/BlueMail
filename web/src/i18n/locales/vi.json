@@ -1115,7 +1115,8 @@
           "ORGANIZER": "Người tổ chức",
           "LOCATION": "Địa điểm"
         }
-      }
+      },
+      "declined": "Hiện cuộc họp đã từ chối (gạch ngang)"
     },
     "autoArchive": {
       "title": "Tự lưu trữ thư đã đọc trong Hộp thư đến",

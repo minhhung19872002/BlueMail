@@ -64,6 +64,8 @@ export interface MailSettings {
   secondTimeZone: string | null;
   /** Outlook calendar options: week numbers, and the reminder new events start with (minutes, null = none). */
   showWeekNumbers: boolean;
+  /** Outlook "Show declined events" on my own calendar. */
+  showDeclinedEvents: boolean;
   /** Outlook "Add a global calendar" (Vietnamese lunar): the lunar date under each day. */
   showLunarDates: boolean;
   /** Outlook Trust Center "Read all standard mail in plain text". */

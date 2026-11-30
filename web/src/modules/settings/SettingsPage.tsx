@@ -326,6 +326,10 @@ function CalendarOptions({ s, save }: { s: MailSettings; save: (p: Partial<MailS
         <Typography.Text>{t("settings.calendar.weekNumbers")}</Typography.Text>
       </Space>
       <Space wrap>
+        <Switch size="small" checked={s.showDeclinedEvents} onChange={(showDeclinedEvents) => save({ showDeclinedEvents })} aria-label={t("settings.calendar.declined")} />
+        <Typography.Text>{t("settings.calendar.declined")}</Typography.Text>
+      </Space>
+      <Space wrap>
         <Switch size="small" checked={s.showLunarDates} onChange={(showLunarDates) => save({ showLunarDates })} aria-label={t("settings.calendar.lunarDates")} />
         <Typography.Text>{t("settings.calendar.lunarDates")}</Typography.Text>
       </Space>
