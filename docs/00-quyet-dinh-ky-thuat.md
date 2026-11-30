@@ -491,6 +491,8 @@ bỏ nguồn cục bộ, chỉ còn nguồn `blueid` của GitHub Packages (`GIT
 3. Máy khách công khai/ứng dụng gốc của BlueMail cho XOAUTH2/OAUTHBEARER từ Thunderbird/Outlook/iOS Mail.
 4. Địa chỉ thật của `GET {identifier}/blueid/tenants/{tid}/status` ở dev (identifier `https://api.mail.blue.test` không trỏ tới máy).
 5. Phòng họp/hộp thư dùng chung có nên là đối tượng danh bạ của BlueID không.
+6. (2026-11-30, chặn) Ứng dụng của nền tảng không đọc được danh bạ/delta của tenant khác: thẻ client credentials của `bluemail` thuộc
+   tenant "BlueID Platform" (đã thử trên BlueID dev). Yêu cầu R5 ở docs/13 mục 6.
 
 ## D37. Cách chuyển sang BlueID (chủ sản phẩm duyệt 2026-11-30)
 

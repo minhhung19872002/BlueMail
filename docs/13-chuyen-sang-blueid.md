@@ -131,6 +131,16 @@ Gói chưa phát hành (2026-11-30): B0–B2 dùng tạm feed cục bộ **ngoà
 - **R4. Địa chỉ thật của tình trạng tenant ở dev**: `{identifier}/blueid/tenants/{tid}/status` với identifier
   `https://api.mail.blue.test` không trỏ tới máy dev; cần trường khai địa chỉ (như `eventEndpoint`).
 
+- **R5. Ứng dụng sản phẩm đọc danh bạ của từng tenant** (chặn B1 phần danh bạ và B6). Đã thử trên BlueID dev 2026-11-30: thẻ client
+  credentials của `bluemail` (`directory.read.all directory.delta`) mang `tid` của tenant **BlueID Platform**; `/directory/v1/tenant`
+  trả "BlueID Platform", `/directory/v1/users` chỉ thấy `admin@blue.test`. Hợp đồng 5.4 ("thẻ ứng dụng theo tenant của ứng dụng") và
+  3.3 (`directory.read.all` "đọc toàn tenant đã đồng ý cho ứng dụng") không có cách cho một sản phẩm của nền tảng (nhận sự kiện của
+  **mọi** tenant, 7.1) đọc danh bạ/delta của `bluemail.test`, `acme.test`. Cần một trong hai: (a) tham số chọn tenant ở client
+  credentials cho ứng dụng first-party của nền tảng (vd. `tenant=<tid>` ở `/connect/token`, thẻ mang `tid` đó, chỉ cho tenant đang
+  hoạt động), hoặc (b) danh bạ/delta toàn nền tảng cho tài nguyên của nền tảng (vd. `/directory/v1/users/delta` trả mọi tenant, mỗi
+  đối tượng có `tenantId`), kèm cách liệt kê tenant (`/directory/v1/tenants` hoặc `/internal/v1/tenants`). Trong lúc chờ: bản sao chỉ
+  dựng từ thẻ của người đăng nhập và payload sự kiện (`user.created` có `upn`, `mail`, `displayName`), không có delta theo tenant.
+
 ## 7. Rủi ro
 - B3 đổi cách đăng nhập của toàn web; B1 đổi xác thực của mọi endpoint/hub/IMAP/SMTP: sau cờ tới B7.
 - RAM máy dev: BlueMail dev + BlueID dev — nếu thiếu, báo số đo cụ thể.
