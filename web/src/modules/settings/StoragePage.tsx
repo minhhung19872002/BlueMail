@@ -41,7 +41,7 @@ export function StoragePage() {
   const q = useQuery({ queryKey: ["storage"], queryFn: () => api.get<Storage>("/api/v1/mail/storage") });
   // Outlook Storage "Delete older than…": a background job moves the folder's older mail to Trash (it can still be restored).
   const cleanOlder = (f: FolderUsage, period: string) => modal.confirm({
-    title: t("storage.cleanTitle", { folder: f.systemKey ? t(`labels.${f.systemKey.toLowerCase()}`, { defaultValue: f.name }) : f.name }),
+    title: t("storage.cleanTitle", { folder: folderName(f) }),
     content: t("storage.cleanBody", { period: t(`storage.period.${period}`) }),
     okText: t("storage.cleanOk"), okButtonProps: { danger: true },
     onOk: () => startBulkJob({ action: "trash", scopeLabelId: f.labelId, query: `older_than:${period}` }).then(
@@ -51,7 +51,12 @@ export function StoragePage() {
   if (q.isPending) return <Spin className="bm-list-spin" />;
   if (!q.data) return <Empty />;
   const s = q.data;
-  const folderName = (f: FolderUsage) => (f.systemKey ? t(`labels.${f.systemKey.toLowerCase()}`, { defaultValue: f.name }) : f.name);
+  // Inbox tabs (CATEGORY_*) are named like the tabs; other system folders by their own key.
+  const folderName = (f: FolderUsage) => {
+    if (!f.systemKey) return f.name;
+    if (f.systemKey.startsWith("CATEGORY_")) return `${t("labels.inbox")} › ${t(`filters.cat.${f.systemKey.slice("CATEGORY_".length)}`, { defaultValue: f.name })}`;
+    return t(`labels.${f.systemKey.toLowerCase()}`, { defaultValue: f.name });
+  };
   return (
     <section aria-labelledby="storage-title" className="bm-settings-form">
       <Typography.Title level={4} id="storage-title">{t("storage.title")}</Typography.Title>

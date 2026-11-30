@@ -8,6 +8,8 @@ test("storage page: space per folder, largest messages, delete older", async ({ 
   await expect(page.getByRole("heading", { name: "Dung lượng", exact: true })).toBeVisible();
   await expect(page.getByRole("columnheader", { name: "Thư mục" })).toBeVisible();
   await expect(page.getByText("Thư lớn nhất")).toBeVisible();
+  // Inbox tabs are named, not shown by their system key.
+  await expect(page.getByRole("cell", { name: /^CATEGORY_/ })).toHaveCount(0);
   const clean = page.getByRole("button", { name: /^Xoá thư cũ trong / }).first();
   await clean.click();
   await page.getByRole("menuitem", { name: "2 năm" }).click();
