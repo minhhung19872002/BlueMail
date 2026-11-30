@@ -6,7 +6,8 @@ import type { SessionInfo } from "../../api/types";
 import { config } from "../../config";
 import { dateTime } from "../../format";
 import { useMe, useUserFormat } from "../../session";
-import { signOut } from "../../auth/auth";
+import { isBff, signOut } from "../../auth/auth";
+import { BlueIdPortalNotice } from "../../auth/BlueIdPortalNotice";
 
 export function SessionsPage() {
   const { t } = useTranslation();
@@ -14,7 +15,7 @@ export function SessionsPage() {
   const fmt = useUserFormat();
   const qc = useQueryClient();
   const { message } = App.useApp();
-  const sessions = useQuery({ queryKey: ["sessions"], queryFn: () => api.get<SessionInfo[]>("/api/v1/account/sessions") });
+  const sessions = useQuery({ queryKey: ["sessions"], queryFn: () => api.get<SessionInfo[]>("/api/v1/account/sessions"), enabled: !isBff() });
   const revoke = useMutation({
     mutationFn: (s: SessionInfo) => api.delete<boolean>(`/api/v1/account/sessions/${s.id}`),
     onSuccess: async (_, s) => {
@@ -27,6 +28,15 @@ export function SessionsPage() {
     },
     onError: (e) => void message.error(e instanceof ApiError ? e.title : t("errors.generic")),
   });
+
+  if (isBff()) {
+    return (
+      <section aria-labelledby="sessions-title">
+        <Typography.Title level={4} id="sessions-title">{t("sessions.title")}</Typography.Title>
+        <BlueIdPortalNotice what="security" />
+      </section>
+    );
+  }
 
   return (
     <section aria-labelledby="sessions-title">

@@ -2,6 +2,8 @@ import { useState } from "react";
 import { Alert, App, Button, Descriptions, Input, Modal, Space, Table, Typography } from "antd";
 import { DeleteOutlined, PlusOutlined } from "@ant-design/icons";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { isBff } from "../../auth/auth";
+import { BlueIdPortalNotice } from "../../auth/BlueIdPortalNotice";
 import { useTranslation } from "react-i18next";
 import { api, ApiError } from "../../api/client";
 import { dateTime } from "../../format";
@@ -17,13 +19,21 @@ export function MailAppsSettings() {
   const me = useMe();
   const fmt = useUserFormat();
   const qc = useQueryClient();
-  const list = useQuery({ queryKey: ["app-passwords"], queryFn: () => api.get<AppPassword[]>("/api/v1/me/app-passwords") });
+  const list = useQuery({ queryKey: ["app-passwords"], queryFn: () => api.get<AppPassword[]>("/api/v1/me/app-passwords"), enabled: !isBff() });
   const [name, setName] = useState("");
   const [created, setCreated] = useState<NewAppPassword | null>(null);
   const fail = (e: unknown) => void message.error(e instanceof ApiError ? e.title : t("errors.generic"));
   const create = () => void api.post<NewAppPassword>("/api/v1/me/app-passwords", { name: name.trim() })
     .then((r) => { setCreated(r); setName(""); return qc.invalidateQueries({ queryKey: ["app-passwords"] }); }, fail);
 
+  if (isBff()) {
+    return (
+      <Space direction="vertical" className="bm-full">
+        <Typography.Title level={5}>{t("mailApps.title")}</Typography.Title>
+        <BlueIdPortalNotice what="appPasswords" />
+      </Space>
+    );
+  }
   return (
     <Space direction="vertical" className="bm-full">
       <Typography.Title level={5}>{t("mailApps.title")}</Typography.Title>

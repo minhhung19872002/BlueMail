@@ -2340,5 +2340,11 @@
     "medium": "Vừa",
     "large": "Lớn",
     "xlarge": "Rất lớn"
+  },
+  "blueid": {
+    "people": "Người dùng, địa chỉ và mật khẩu được quản lý ở cổng BlueID. Ở đây bạn quản lý phần thư của họ: dung lượng, chương trình thư, chuyển tiếp.",
+    "security": "Mật khẩu, xác minh hai bước và các thiết bị đang đăng nhập được quản lý ở cổng BlueID.",
+    "appPasswords": "Mật khẩu ứng dụng cho chương trình thư (Outlook, Thunderbird, điện thoại) được tạo và thu hồi ở cổng BlueID.",
+    "open": "Mở cổng BlueID"
   }
 }

@@ -54,7 +54,7 @@ public sealed class ListUsersHandler(BlueMailDbContext db, ICurrentUser me) : IR
 // ---------------- create ----------------
 
 public sealed record CreateUserCommand(string Email, string DisplayName, string Password, bool IsTenantAdmin, long? QuotaBytes)
-    : IRequest<UserDto>;
+    : IRequest<UserDto>, IIdentityCommand;
 
 public sealed class CreateUserValidator : AbstractValidator<CreateUserCommand>
 {
@@ -86,7 +86,7 @@ public sealed class CreateUserHandler(UserProvisioning provisioning, AuditWriter
 
 // ---------------- suspend / reactivate ----------------
 
-public sealed record SetUserStatusCommand(Guid UserId, UserStatus Status) : IRequest;
+public sealed record SetUserStatusCommand(Guid UserId, UserStatus Status) : IRequest, IIdentityCommand;
 
 public sealed class SetUserStatusHandler(
     BlueMailDbContext db, UserManager<User> users, ISessionValidator sessions, AuditWriter audit, ICurrentUser me)

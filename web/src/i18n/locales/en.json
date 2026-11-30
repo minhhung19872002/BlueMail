@@ -2340,5 +2340,11 @@
     "medium": "Medium",
     "large": "Large",
     "xlarge": "Extra large"
+  },
+  "blueid": {
+    "people": "People, their addresses and passwords are managed in the BlueID portal. Here you manage their mail: storage, mail programs, forwarding.",
+    "security": "Your password, two-step verification and signed-in devices are managed in the BlueID portal.",
+    "appPasswords": "App passwords for mail programs (Outlook, Thunderbird, phones) are created and revoked in the BlueID portal.",
+    "open": "Open the BlueID portal"
   }
 }

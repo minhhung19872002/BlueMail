@@ -7,6 +7,8 @@ export interface RuntimeConfig {
    * "oidc" (default until docs/13 B7): the embedded BlueID, tokens in this page.
    */
   auth?: "oidc" | "bff";
+  /** bff: the BlueID portal, where people, passwords, sessions and app passwords are managed. */
+  blueIdPortal?: string;
 }
 
 let current: RuntimeConfig | null = null;

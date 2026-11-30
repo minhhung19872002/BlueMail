@@ -1,6 +1,8 @@
 import { useState } from "react";
 import { App, Button, Checkbox, Form, Input, Modal, Space, Table, Tag, Typography } from "antd";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { isBff } from "../../auth/auth";
+import { BlueIdPortalNotice } from "../../auth/BlueIdPortalNotice";
 import { useTranslation } from "react-i18next";
 import { api, ApiError } from "../../api/client";
 import { Permission, type AdminUser, type Paged } from "../../api/types";
@@ -76,10 +78,11 @@ export function UsersPage() {
               setSearch(v);
             }}
           />
-          {canEdit && <Button onClick={() => setImporting(true)}>{t("admin.import.title")}</Button>}
-          {canEdit && <Button type="primary" onClick={() => setCreating(true)}>{t("adminUsers.add")}</Button>}
+          {canEdit && !isBff() && <Button onClick={() => setImporting(true)}>{t("admin.import.title")}</Button>}
+          {canEdit && !isBff() && <Button type="primary" onClick={() => setCreating(true)}>{t("adminUsers.add")}</Button>}
         </Space>
       </Space>
+      {isBff() && <BlueIdPortalNotice what="people" />}
       <Table<AdminUser>
         rowKey="id"
         loading={users.isPending}
@@ -113,7 +116,7 @@ export function UsersPage() {
           {
             title: <span className="bm-visually-hidden">{t("common.actions")}</span>,
             render: (_, u) =>
-              canEdit && u.id !== me.id ? (
+              canEdit && !isBff() && u.id !== me.id ? (
                 <Button size="small" danger={u.status === "ACTIVE"} onClick={(e) => { e.stopPropagation(); setStatus.mutate(u); }}>
                   {u.status === "ACTIVE" ? t("adminUsers.suspend") : t("adminUsers.reactivate")}
                 </Button>

@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Alert, App, Button, Checkbox, Descriptions, Drawer, Form, Input, InputNumber, Modal, Select, Space, Switch, Table, Tag, Typography, Upload } from "antd";
 import { DeleteOutlined, UploadOutlined } from "@ant-design/icons";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { isBff } from "../../auth/auth";
 import { useTranslation } from "react-i18next";
 import { api, ApiError } from "../../api/client";
 import type { Paged } from "../../api/types";
@@ -18,6 +19,7 @@ export function UserDrawer({ id, onClose }: { id: string; onClose: () => void })
   const fmt = useUserFormat();
   const qc = useQueryClient();
   const canEdit = useCan(AdminPermission.UsersEdit);
+  const canEditIdentity = canEdit && !isBff(); // addresses, password, deletion: BlueID portal (docs/00 D37)
   const user = useQuery({ queryKey: ["admin-user", id], queryFn: () => adminApi.user(id) });
   const units = useQuery({ queryKey: ["admin-org-units"], queryFn: adminApi.orgUnits });
   const others = useQuery({ queryKey: ["admin-users-all"], queryFn: () => api.get<Paged<{ id: string; email: string }>>("/api/v1/admin/users?page=1&pageSize=200") });
@@ -69,16 +71,16 @@ export function UserDrawer({ id, onClose }: { id: string; onClose: () => void })
 
           <Typography.Title level={5}>{t("admin.users.aliases")}</Typography.Title>
           {u.aliases.map((a) => (
-            <Space key={a}>{a}{canEdit && <Button size="small" type="text" icon={<DeleteOutlined />} aria-label={t("admin.users.removeAlias", { email: a })}
+            <Space key={a}>{a}{canEditIdentity && <Button size="small" type="text" icon={<DeleteOutlined />} aria-label={t("admin.users.removeAlias", { email: a })}
               onClick={() => void adminApi.removeAlias(id, a).then(refresh, fail)} />}</Space>
           ))}
-          {canEdit && (
+          {canEditIdentity && (
             <Space.Compact className="bm-full">
               <Input placeholder={t("admin.users.newAlias")} aria-label={t("admin.users.newAlias")} value={alias} onChange={(e) => setAlias(e.target.value)} />
               <Button disabled={!alias.trim()} onClick={() => void adminApi.addAlias(id, alias.trim()).then(() => { setAlias(""); return refresh(); }, fail)}>{t("admin.add")}</Button>
             </Space.Compact>
           )}
-          {canEdit && (
+          {canEditIdentity && (
             <>
               <Typography.Title level={5}>{t("admin.users.changeAddress")}</Typography.Title>
               <Typography.Text type="secondary">{t("admin.users.changeAddressHint")}</Typography.Text>

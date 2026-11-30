@@ -37,6 +37,7 @@ public static class ApplicationServices
         services.AddMediatR(cfg =>
         {
             cfg.RegisterServicesFromAssembly(typeof(ApplicationServices).Assembly);
+            cfg.AddOpenBehavior(typeof(IdentityCommandGuard<,>));
             cfg.AddOpenBehavior(typeof(ValidationBehavior<,>));
         });
         services.AddValidatorsFromAssembly(typeof(ApplicationServices).Assembly, includeInternalTypes: true);

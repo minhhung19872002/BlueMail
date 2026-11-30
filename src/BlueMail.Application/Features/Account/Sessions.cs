@@ -23,7 +23,7 @@ public sealed class ListMySessionsHandler(BlueMailDbContext db, ICurrentUser me)
 }
 
 /// <summary>Sign out another device (or this one). Takes effect immediately through the session validator.</summary>
-public sealed record RevokeSessionCommand(Guid SessionId) : IRequest;
+public sealed record RevokeSessionCommand(Guid SessionId) : IRequest, IIdentityCommand;
 
 public sealed class RevokeSessionHandler(BlueMailDbContext db, ISessionValidator sessions, AuditWriter audit, ICurrentUser me)
     : IRequestHandler<RevokeSessionCommand>

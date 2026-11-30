@@ -25,7 +25,7 @@ public sealed class ListAppPasswordsHandler(BlueMailDbContext db, ICurrentUser m
             .Select(a => new AppPasswordDto(a.Id, a.Name, a.CreatedAt, a.LastUsedAt)).ToListAsync(ct);
 }
 
-public sealed record CreateAppPasswordCommand(string Name) : IRequest<NewAppPasswordDto>;
+public sealed record CreateAppPasswordCommand(string Name) : IRequest<NewAppPasswordDto>, IIdentityCommand;
 
 public sealed class CreateAppPasswordValidator : AbstractValidator<CreateAppPasswordCommand>
 {
@@ -57,7 +57,7 @@ public sealed class CreateAppPasswordHandler(BlueMailDbContext db, ICurrentUser 
     }
 }
 
-public sealed record RevokeAppPasswordCommand(Guid Id) : IRequest<Unit>;
+public sealed record RevokeAppPasswordCommand(Guid Id) : IRequest<Unit>, IIdentityCommand;
 
 public sealed class RevokeAppPasswordHandler(BlueMailDbContext db, ICurrentUser me, AuditWriter audit, ISessionValidator sessions) : IRequestHandler<RevokeAppPasswordCommand, Unit>
 {

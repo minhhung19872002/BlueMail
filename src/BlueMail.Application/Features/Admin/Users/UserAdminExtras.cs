@@ -91,7 +91,7 @@ public sealed class UpdateUserHandler(BlueMailDbContext db, ICurrentUser me, Aud
 }
 
 /// <summary>Resets the password to a generated one shown once; the user must change it at the next sign-in; open sessions end.</summary>
-public sealed record ResetPasswordCommand(Guid Id) : IRequest<string>;
+public sealed record ResetPasswordCommand(Guid Id) : IRequest<string>, IIdentityCommand;
 
 public sealed class ResetPasswordHandler(BlueMailDbContext db, UserManager<User> users, ICurrentUser me, AuditWriter audit) : IRequestHandler<ResetPasswordCommand, string>
 {
@@ -113,7 +113,7 @@ public sealed class ResetPasswordHandler(BlueMailDbContext db, UserManager<User>
     }
 }
 
-public sealed record AddAliasCommand(Guid UserId, string Email) : IRequest<Unit>;
+public sealed record AddAliasCommand(Guid UserId, string Email) : IRequest<Unit>, IIdentityCommand;
 
 public sealed class AddAliasHandler(BlueMailDbContext db, ICurrentUser me, AuditWriter audit) : IRequestHandler<AddAliasCommand, Unit>
 {
@@ -137,7 +137,7 @@ public sealed class AddAliasHandler(BlueMailDbContext db, ICurrentUser me, Audit
     }
 }
 
-public sealed record RemoveAliasCommand(Guid UserId, string Email) : IRequest<Unit>;
+public sealed record RemoveAliasCommand(Guid UserId, string Email) : IRequest<Unit>, IIdentityCommand;
 
 public sealed class RemoveAliasHandler(BlueMailDbContext db, ICurrentUser me, AuditWriter audit) : IRequestHandler<RemoveAliasCommand, Unit>
 {
@@ -181,7 +181,7 @@ public static class AddressRules
 }
 
 /// <summary>New primary address; the old one stays as an alias so nothing sent to it is lost (PROMPT 7.3).</summary>
-public sealed record ChangePrimaryAddressCommand(Guid UserId, string NewEmail) : IRequest<Unit>;
+public sealed record ChangePrimaryAddressCommand(Guid UserId, string NewEmail) : IRequest<Unit>, IIdentityCommand;
 
 public sealed class ChangePrimaryAddressHandler(BlueMailDbContext db, UserManager<User> users, ICurrentUser me, AuditWriter audit, ISessionValidator sessions)
     : IRequestHandler<ChangePrimaryAddressCommand, Unit>
@@ -211,7 +211,7 @@ public sealed class ChangePrimaryAddressHandler(BlueMailDbContext db, UserManage
 /// Deletes a user (soft): sessions end, sign-in stops, the address is freed only by an administrator later.
 /// Optionally first copies all their mail to another user under a label "From &lt;address&gt;" (PROMPT 7.3).
 /// </summary>
-public sealed record DeleteUserCommand(Guid Id, Guid? TransferToUserId) : IRequest<int>;
+public sealed record DeleteUserCommand(Guid Id, Guid? TransferToUserId) : IRequest<int>, IIdentityCommand;
 
 public sealed class DeleteUserHandler(BlueMailDbContext db, UserManager<User> users, PgMailStore store, ICurrentUser me, AuditWriter audit, ISessionValidator sessions)
     : IRequestHandler<DeleteUserCommand, int>
@@ -276,7 +276,7 @@ public sealed record GeneratedPassword(string Email, string Password);
 public sealed record ImportUsersResult(IReadOnlyList<ImportUserRow> Rows, IReadOnlyList<ImportRowError> Errors, int Created, IReadOnlyList<GeneratedPassword> Passwords);
 
 /// <summary>Reads a CSV: email, display name, password (optional), admin (yes/no), quota GB, org unit; the header names are free.</summary>
-public sealed record ParseUsersCsvCommand(string Text) : IRequest<IReadOnlyList<ImportUserRow>>;
+public sealed record ParseUsersCsvCommand(string Text) : IRequest<IReadOnlyList<ImportUserRow>>, IIdentityCommand;
 
 public sealed class ParseUsersCsvHandler : IRequestHandler<ParseUsersCsvCommand, IReadOnlyList<ImportUserRow>>
 {
@@ -309,7 +309,7 @@ public sealed class ParseUsersCsvHandler : IRequestHandler<ParseUsersCsvCommand,
 /// Validates (and with <see cref="Commit"/> creates) users from rows the admin may have corrected in the table.
 /// Nothing is created while any row has an error: the admin fixes the table and sends it again.
 /// </summary>
-public sealed record ImportUsersCommand(IReadOnlyList<ImportUserRow> Rows, bool Commit) : IRequest<ImportUsersResult>;
+public sealed record ImportUsersCommand(IReadOnlyList<ImportUserRow> Rows, bool Commit) : IRequest<ImportUsersResult>, IIdentityCommand;
 
 public sealed class ImportUsersHandler(BlueMailDbContext db, ICurrentUser me, UserProvisioning provisioning, Policies.PolicyService policies, AuditWriter audit)
     : IRequestHandler<ImportUsersCommand, ImportUsersResult>

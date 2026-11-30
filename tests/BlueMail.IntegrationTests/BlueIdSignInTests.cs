@@ -1,3 +1,4 @@
+using System.Net.Http.Json;
 using System.Net;
 using System.Text.Json;
 using BlueMail.Infrastructure.Configuration;
@@ -88,5 +89,21 @@ public sealed class BlueIdSignInTests(StackFixture stack)
             using var user = stack.BlueIdClient(Token(roles));
             (await user.GetAsync("/api/v1/admin/trace")).StatusCode.Should().Be(HttpStatusCode.Forbidden, string.Join(",", roles));
         }
+    }
+
+    [Fact]
+    public async Task Account_management_is_left_to_the_blueid_portal()
+    {
+        var tid = Guid.NewGuid().ToString();
+        using var admin = stack.BlueIdClient(stack.BlueId.UserToken(Guid.NewGuid().ToString(), tid, "boss@acme-port.test", roles: ["Mail.Admin"]));
+        var create = await admin.PostAsJsonAsync("/api/v1/admin/users", new { email = "new@acme-port.test", displayName = "New", password = "Correct-horse-9" });
+        create.StatusCode.Should().Be(HttpStatusCode.Conflict);
+        (await create.Content.ReadAsStringAsync()).Should().Contain("managed_by_blueid");
+
+        var app = await admin.PostAsJsonAsync("/api/v1/me/app-passwords", new { name = "Thunderbird" });
+        app.StatusCode.Should().Be(HttpStatusCode.Conflict);
+        (await app.Content.ReadAsStringAsync()).Should().Contain("managed_by_blueid");
+
+        (await admin.GetAsync("/api/v1/admin/users")).StatusCode.Should().Be(HttpStatusCode.OK, "reading the mail side of people stays");
     }
 }
