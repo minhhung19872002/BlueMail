@@ -75,6 +75,25 @@ public sealed record MailSettings
     /// <summary>Outlook Trust Center "Read all standard mail in plain text": no HTML is shown unless asked for one message.</summary>
     public bool ReadAsPlainText { get; init; }
 
+    /// <summary>Outlook "Message format › font": DEFAULT, SANS, SERIF or MONO for the text of new messages and replies.</summary>
+    public string ComposeFontFamily { get; init; } = "DEFAULT";
+
+    /// <summary>Outlook default font size: DEFAULT, SMALL, LARGE or HUGE.</summary>
+    public string ComposeFontSize { get; init; } = "DEFAULT";
+
+    /// <summary>CSS of the default fonts (the same stacks as the web editor's font menu).</summary>
+    public static readonly IReadOnlyDictionary<string, string> ComposeFontFamilies = new Dictionary<string, string>
+    {
+        ["SANS"] = "system-ui, -apple-system, 'Segoe UI', Roboto, 'Noto Sans', Arial, sans-serif",
+        ["SERIF"] = "Georgia, 'Times New Roman', 'Noto Serif', serif",
+        ["MONO"] = "ui-monospace, 'Cascadia Mono', Consolas, 'Noto Sans Mono', monospace",
+    };
+
+    public static readonly IReadOnlyDictionary<string, string> ComposeFontSizes = new Dictionary<string, string>
+    {
+        ["SMALL"] = "12px", ["LARGE"] = "18px", ["HUGE"] = "24px",
+    };
+
     /// <summary>Outlook "Compose messages in this format": HTML or PLAIN (new messages start that way).</summary>
     public string ComposeFormat { get; init; } = "HTML";
 
@@ -220,6 +239,8 @@ public sealed record MailSettings
             PageSize = s.PageSize is 25 or 50 or 100 ? s.PageSize : d.PageSize,
             Density = s.Density is "DEFAULT" or "COMFORTABLE" or "COMPACT" ? s.Density : d.Density,
             TextSize = s.TextSize is "SMALL" or "MEDIUM" or "LARGE" or "XLARGE" ? s.TextSize : d.TextSize,
+            ComposeFontFamily = ComposeFontFamilies.ContainsKey(s.ComposeFontFamily ?? "") ? s.ComposeFontFamily! : d.ComposeFontFamily,
+            ComposeFontSize = ComposeFontSizes.ContainsKey(s.ComposeFontSize ?? "") ? s.ComposeFontSize! : d.ComposeFontSize,
             CalendarTimeScale = CalendarTimeScales.Contains(s.CalendarTimeScale) ? s.CalendarTimeScale : d.CalendarTimeScale,
             ReadingPane = s.ReadingPane is "NONE" or "RIGHT" or "BELOW" ? s.ReadingPane : d.ReadingPane,
             UndoSendSeconds = s.UndoSendSeconds is 5 or 10 or 20 or 30 ? s.UndoSendSeconds : d.UndoSendSeconds,

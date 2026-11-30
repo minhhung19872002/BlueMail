@@ -337,6 +337,43 @@ public class SendingTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task Default_message_font_wraps_the_body_when_chosen()
+    {
+        using var ivan = await Client("ivan@acme.test");
+        using var jiwoo = await Client("jiwoo@acme.test");
+        async Task<string> SendAndRead(string subject)
+        {
+            var d = await SaveDraft(ivan, new
+            {
+                to = new[] { new { address = "jiwoo@acme.test" } }, subject, html = "<p>Nội dung <b>đậm</b></p>", attachments = Array.Empty<object>(),
+            });
+            var s = await Data(await ivan.PostAsJsonAsync($"/api/v1/mail/drafts/{d}/send", new { }));
+            await MakeDue(s.GetProperty("outgoingId").GetGuid());
+            await Dispatcher.RunOnceAsync(default);
+            var inbox = await Data(await jiwoo.GetAsync("/api/v1/mail/conversations?view=all&limit=100"));
+            var id = inbox.GetProperty("items").EnumerateArray().First(c => c.GetProperty("subject").GetString() == subject).GetProperty("latestMessageId").GetGuid();
+            // The "original" view: the message source (headers and the parts as sent).
+            return (await Data(await jiwoo.GetAsync($"/api/v1/mail/messages/{id}/original"))).GetProperty("headers").GetString()!;
+        }
+
+        var tag = Guid.NewGuid().ToString("N")[..6];
+        (await SendAndRead("Phông mặc định " + tag)).Should().NotContain("font-family:Georgia", "nothing is added for the defaults");
+
+        (await ivan.PutAsJsonAsync("/api/v1/me/settings", new { composeFontFamily = "SERIF", composeFontSize = "LARGE" })).EnsureSuccessStatusCode();
+        try
+        {
+            var raw = await SendAndRead("Phông có chân " + tag);
+            // Quoted-printable may fold the line; compare without soft line breaks.
+            var flat = raw.Replace("=\r\n", "", StringComparison.Ordinal).Replace("=3D", "=", StringComparison.Ordinal);
+            flat.Should().Contain("<div style=\"font-family:Georgia, 'Times New Roman', 'Noto Serif', serif;font-size:18px;\">");
+        }
+        finally
+        {
+            (await ivan.PutAsJsonAsync("/api/v1/me/settings", new { composeFontFamily = "DEFAULT", composeFontSize = "DEFAULT" })).EnsureSuccessStatusCode();
+        }
+    }
+
+    [Fact]
     public async Task Reply_reply_all_and_forward_prefill_and_thread_together()
     {
         // ivan writes to jiwoo, cc david; jiwoo replies all; the reply joins the same conversation for ivan.

@@ -137,6 +137,10 @@ public class UnsubscribeAndSettingsTests
         MailSettings.Normalize(new MailSettings { TextSize = "XLARGE" }).TextSize.Should().Be("XLARGE");
         MailSettings.Normalize(new MailSettings { CalendarTimeScale = 7 }).CalendarTimeScale.Should().Be(30);
         MailSettings.Normalize(new MailSettings { CalendarTimeScale = 15 }).CalendarTimeScale.Should().Be(15);
+        MailSettings.Normalize(new MailSettings { ComposeFontFamily = "COMIC", ComposeFontSize = "TINY" })
+            .Should().Match<MailSettings>(x => x.ComposeFontFamily == "DEFAULT" && x.ComposeFontSize == "DEFAULT");
+        MailSettings.Normalize(new MailSettings { ComposeFontFamily = "MONO", ComposeFontSize = "HUGE" })
+            .Should().Match<MailSettings>(x => x.ComposeFontFamily == "MONO" && x.ComposeFontSize == "HUGE");
         MailSettings.Parse("{not json").Should().BeEquivalentTo(new MailSettings());
     }
 

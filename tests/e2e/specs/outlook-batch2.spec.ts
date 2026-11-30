@@ -316,3 +316,31 @@ test("calendar time scale: 15 minutes makes an hour four rows", async ({ page })
   }
 });
 
+test("default message font: the editor writes in it", async ({ page }) => {
+  test.skip(isPhone(page), "same editor on phones");
+  const putSettings = () => page.waitForResponse((r) => r.url().endsWith("/api/v1/me/settings") && r.request().method() === "PUT");
+  const pick = async (box: string, label: string) => {
+    const saved = putSettings();
+    await page.getByRole("combobox", { name: box }).click({ force: true });
+    await page.locator(".ant-select-dropdown:visible .ant-select-item-option", { hasText: new RegExp(`^${label}$`) }).click();
+    expect((await saved).ok()).toBeTruthy();
+  };
+  await signIn(page, "hoa@bluemail.test", "/settings");
+  await pick("Kiểu chữ mặc định", "Có chân");
+  await pick("Cỡ chữ mặc định", "Lớn");
+  try {
+    await page.goto("/mail/inbox");
+    await openCompose(page);
+    const body = page.locator(".ProseMirror").first();
+    await body.fill("Kính gửi anh chị,");
+    await expect(body).toHaveCSS("font-family", /Georgia/);
+    await expect(body).toHaveCSS("font-size", "18px");
+    await page.screenshot({ path: `out/default-font-${page.viewportSize()?.width}.png` });
+    await page.getByRole("button", { name: "Huỷ thư nháp" }).click();
+  } finally {
+    await page.goto("/settings");
+    await pick("Kiểu chữ mặc định", "Mặc định");
+    await pick("Cỡ chữ mặc định", "Bình thường");
+  }
+});
+

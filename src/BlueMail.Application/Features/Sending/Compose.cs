@@ -104,6 +104,33 @@ public sealed partial class MimeComposer(UploadStore uploads, PgMailStore store,
 
     public static MailboxAddress Addr(DraftAddress a) => new(string.IsNullOrWhiteSpace(a.Name) ? null : a.Name.Trim(), a.Address.Trim());
 
+    /// <summary>
+    /// Outlook's default message font: the body is wrapped in a block with the sender's chosen font and size, so the reader
+    /// sees what the editor showed. Text the user formatted keeps its own font. Nothing is added for the defaults.
+    /// </summary>
+    public async Task<string> WithDefaultFontAsync(MailboxAccess access, string html, CancellationToken ct)
+    {
+        if (html.Length == 0)
+        {
+            return html;
+        }
+
+        var json = await db.UserSettings.IgnoreQueryFilters().AsNoTracking().Where(x => x.UserId == access.ActorUserId).Select(x => x.Settings).FirstOrDefaultAsync(ct);
+        var s = Me.MailSettings.Parse(json);
+        var style = new StringBuilder();
+        if (Me.MailSettings.ComposeFontFamilies.TryGetValue(s.ComposeFontFamily, out var family))
+        {
+            style.Append("font-family:").Append(family).Append(';');
+        }
+
+        if (Me.MailSettings.ComposeFontSizes.TryGetValue(s.ComposeFontSize, out var size))
+        {
+            style.Append("font-size:").Append(size).Append(';');
+        }
+
+        return style.Length == 0 ? html : $"<div style=\"{style}\">{html}</div>";
+    }
+
     public async Task<byte[]> BuildAsync(MailboxAccess access, DraftState s, string messageId, DateTimeOffset date, bool includeBcc, bool makeLinks,
         CancellationToken ct)
     {
@@ -184,6 +211,8 @@ public sealed partial class MimeComposer(UploadStore uploads, PgMailStore store,
 
             html = sb.Append("</div>").ToString();
         }
+
+        html = await WithDefaultFontAsync(access, html, ct);
 
         // The editor shows inline images from blob: URLs; the stored HTML references them as cid:{upload}@upload.
         var text = HtmlToText.Convert(html);

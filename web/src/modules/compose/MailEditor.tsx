@@ -39,6 +39,8 @@ interface Props {
   onMention?: (person: Suggestion) => void;
   /** Outlook "Preview links in email": the preview of a pasted link, or null (no card). */
   onLinkPreview?: (url: string) => Promise<LinkPreview | null>;
+  /** Outlook default message font (CSS), shown while writing; the server applies it when sending. */
+  defaultFont?: { family?: string; size?: string };
 }
 
 interface MentionState {
@@ -50,7 +52,7 @@ interface MentionState {
 }
 
 /** The message editor (PROMPT 6.4): TipTap with only free extensions; the browser's spell checker stays on. */
-export function MailEditor({ initialHtml, onChange, onImage, onReady, ariaLabel, onMention, onLinkPreview }: Props) {
+export function MailEditor({ initialHtml, onChange, onImage, onReady, ariaLabel, onMention, onLinkPreview, defaultFont }: Props) {
   const { t } = useTranslation();
   const previewRef = useRef(onLinkPreview);
   previewRef.current = onLinkPreview;
@@ -168,7 +170,7 @@ export function MailEditor({ initialHtml, onChange, onImage, onReady, ariaLabel,
   if (!editor) return null;
   return (
     <div className="bm-editor-wrap">
-      <EditorContent editor={editor} />
+      <EditorContent editor={editor} style={{ fontFamily: defaultFont?.family, fontSize: defaultFont?.size }} />
       {mention && people.length > 0 && (
         <ul className="bm-mention-list" role="listbox" aria-label={t("compose.mention")} style={{ left: mention.left, top: mention.top }}>
           {people.map((p, i) => (

@@ -141,6 +141,16 @@ function General() {
           <Radio value="HTML">{t("settings.composeFormat.html")}</Radio>
           <Radio value="PLAIN">{t("settings.composeFormat.plain")}</Radio>
         </Radio.Group> <span>{t("settings.composeFormat.title")}</span>
+        {/* Outlook "Message format": default font and size of new messages and replies. */}
+        <Space wrap>
+          <span>{t("settings.composeFont.title")}</span>
+          <Select size="small" style={{ minInlineSize: 140 }} value={s.composeFontFamily} aria-label={t("settings.composeFont.family")}
+            options={(["DEFAULT", "SANS", "SERIF", "MONO"] as const).map((v) => ({ value: v, label: t(`settings.composeFont.families.${v}`) }))}
+            onChange={(composeFontFamily: MailSettings["composeFontFamily"]) => save({ composeFontFamily })} />
+          <Select size="small" style={{ minInlineSize: 120 }} value={s.composeFontSize} aria-label={t("settings.composeFont.size")}
+            options={(["DEFAULT", "SMALL", "LARGE", "HUGE"] as const).map((v) => ({ value: v, label: t(`settings.composeFont.sizes.${v}`) }))}
+            onChange={(composeFontSize: MailSettings["composeFontSize"]) => save({ composeFontSize })} />
+        </Space>
         {/* Outlook "Preview links in email". */}
         <Checkbox checked={s.linkPreview} onChange={(e) => save({ linkPreview: e.target.checked })}>{t("settings.linkPreview")}</Checkbox>
         <br />

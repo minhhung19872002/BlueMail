@@ -1135,7 +1135,24 @@
     "newMailSound": "Play a sound when new mail arrives",
     "emptyTrashOnSignOut": "Empty Trash when signing out",
     "senderImages": "Show sender images in the message list",
-    "linkPreview": "Preview links in email (pasting a web address adds the page's title and description)"
+    "linkPreview": "Preview links in email (pasting a web address adds the page's title and description)",
+    "composeFont": {
+      "title": "Default message font",
+      "family": "Default font",
+      "size": "Default size",
+      "families": {
+        "DEFAULT": "Default",
+        "SANS": "Sans serif",
+        "SERIF": "Serif",
+        "MONO": "Monospace"
+      },
+      "sizes": {
+        "DEFAULT": "Normal",
+        "SMALL": "Small",
+        "LARGE": "Large",
+        "HUGE": "Huge"
+      }
+    }
   },
   "shortcuts": {
     "title": "Keyboard shortcuts",

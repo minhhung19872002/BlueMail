@@ -21,6 +21,7 @@ import { useUi } from "../../store/ui";
 import { mailKeys } from "../mail/mailApi";
 import { confidentialDays } from "../mail/confidentialApi";
 import { addMentioned, asGuid, scheduleSuggestions, sendWarnings, toEditorHtml, toStoredHtml, uploadIdsIn, type Recipient, type SendWarning } from "./compose";
+import { fontFamilies, fontSizes } from "./editorPalette";
 import { composeApi, emptyDraft, type DraftAttachment, type DraftState, sensitivities } from "./composeApi";
 import { MailEditor } from "./LazyMailEditor";
 import { RecipientField, type RecipientFieldName } from "./RecipientField";
@@ -364,6 +365,10 @@ export function ComposeWindow({ w }: { w: ComposeWindowState }) {
           <MailEditor initialHtml={state.html} onChange={(html) => patch({ html })} onImage={onImage} ariaLabel={t("compose.body")}
             onReady={(e) => { editorRef.current = e; }}
             onLinkPreview={settings?.linkPreview === false ? undefined : (url) => composeApi.linkPreview(url).catch(() => null)}
+            defaultFont={{
+              family: fontFamilies.find((f) => f.key.toUpperCase() === settings?.composeFontFamily)?.css,
+              size: fontSizes.find((f) => f.key.toUpperCase() === settings?.composeFontSize)?.css || undefined,
+            }}
             onMention={(p) => {
               // Outlook: mentioning someone adds them to To.
               const s = stateRef.current ?? state;

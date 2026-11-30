@@ -1135,7 +1135,24 @@
     "newMailSound": "Phát âm báo khi có thư mới",
     "emptyTrashOnSignOut": "Làm trống Thùng rác khi đăng xuất",
     "senderImages": "Hiện ảnh người gửi trong danh sách thư",
-    "linkPreview": "Xem trước liên kết trong thư (dán một địa chỉ web sẽ chèn tiêu đề và mô tả của trang)"
+    "linkPreview": "Xem trước liên kết trong thư (dán một địa chỉ web sẽ chèn tiêu đề và mô tả của trang)",
+    "composeFont": {
+      "title": "Phông chữ mặc định của thư",
+      "family": "Kiểu chữ mặc định",
+      "size": "Cỡ chữ mặc định",
+      "families": {
+        "DEFAULT": "Mặc định",
+        "SANS": "Không chân",
+        "SERIF": "Có chân",
+        "MONO": "Đơn cách"
+      },
+      "sizes": {
+        "DEFAULT": "Bình thường",
+        "SMALL": "Nhỏ",
+        "LARGE": "Lớn",
+        "HUGE": "Rất lớn"
+      }
+    }
   },
   "shortcuts": {
     "title": "Phím tắt",
