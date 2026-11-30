@@ -107,6 +107,21 @@ public sealed class StackFixture : IAsyncLifetime
 
     public async Task DisposeAsync()
     {
+        if (_blueIdApi is not null)
+        {
+            await _blueIdApi.DisposeAsync();
+        }
+
+        if (_blueId is not null)
+        {
+            await _blueId.DisposeAsync();
+        }
+
+        if (_blueIdClientKey is not null)
+        {
+            File.Delete(_blueIdClientKey);
+        }
+
         await Api.DisposeAsync();
         await Identity.DisposeAsync();
         await _pg.DisposeAsync();
@@ -163,6 +178,49 @@ public sealed class StackFixture : IAsyncLifetime
     }
 
     public AsyncServiceScope ApiScope() => Api.Services.CreateAsyncScope();
+
+    private FakeBlueId? _blueId;
+    private WebApplicationFactory<BlueMail.Api.ApiAssemblyMarker>? _blueIdApi;
+    private string? _blueIdClientKey;
+
+    /// <summary>The test-only BlueID (docs/13 3.8).</summary>
+    public FakeBlueId BlueId => _blueId ??= new FakeBlueId();
+
+    /// <summary>The API in BM_IDENTITY=blueid mode against <see cref="BlueId"/>, same database and stores as <see cref="Api"/>.</summary>
+    public WebApplicationFactory<BlueMail.Api.ApiAssemblyMarker> BlueIdApi
+    {
+        get
+        {
+            if (_blueIdApi is not null)
+            {
+                return _blueIdApi;
+            }
+
+            _blueIdClientKey = FakeBlueId.WriteClientKey();
+            var fake = BlueId;
+            _blueIdApi = new WebApplicationFactory<BlueMail.Api.ApiAssemblyMarker>().WithWebHostBuilder(b => b.UseEnvironment("Testing")
+                .UseSetting("BM_IDENTITY", "blueid")
+                .UseSetting("BM_BLUEID_ISSUER", FakeBlueId.Issuer)
+                .UseSetting("BM_BLUEID_RESOURCE", FakeBlueId.MailResource)
+                .UseSetting("BM_BLUEID_KEY_FILE", _blueIdClientKey)
+                .ConfigureServices(s =>
+                {
+                    s.AddSingleton<BlueMail.Application.Features.Admin.Domains.IDomainDns>(Dns);
+                    // As BlueID's sample does in its tests: reach the test BlueID through its in-memory handler.
+                    s.PostConfigure<BlueID.AspNetCore.BlueIdOptions>(o => o.BackchannelHandler = fake.Handler);
+                }));
+            _ = _blueIdApi.Server;
+            return _blueIdApi;
+        }
+    }
+
+    /// <summary>A client of <see cref="BlueIdApi"/> carrying the given BlueID access token.</summary>
+    public HttpClient BlueIdClient(string accessToken)
+    {
+        var c = BlueIdApi.CreateClient();
+        c.DefaultRequestHeaders.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", accessToken);
+        return c;
+    }
 
     /// <summary>DNS as the domain wizard sees it in tests; tests add the records an administrator would publish.</summary>
     public FakeDomainDns Dns { get; } = new();
