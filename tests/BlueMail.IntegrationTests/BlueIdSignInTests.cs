@@ -97,8 +97,7 @@ public sealed class BlueIdSignInTests(StackFixture stack)
         var tid = Guid.NewGuid().ToString();
         using var admin = stack.BlueIdClient(stack.BlueId.UserToken(Guid.NewGuid().ToString(), tid, "boss@acme-port.test", roles: ["Mail.Admin"]));
         var create = await admin.PostAsJsonAsync("/api/v1/admin/users", new { email = "new@acme-port.test", displayName = "New", password = "Correct-horse-9" });
-        create.StatusCode.Should().Be(HttpStatusCode.Conflict);
-        (await create.Content.ReadAsStringAsync()).Should().Contain("managed_by_blueid");
+        create.StatusCode.Should().Be(HttpStatusCode.MethodNotAllowed, "people are created in BlueID; BlueMail offers no such endpoint");
 
         (await admin.GetAsync("/api/v1/admin/users")).StatusCode.Should().Be(HttpStatusCode.OK, "reading the mail side of people stays");
     }

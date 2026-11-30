@@ -13,7 +13,6 @@
   "error.mailbox_not_found": "Mailbox not found.",
   "error.mailbox_locked": "This mailbox is locked: your mail licence was removed.",
   "error.csrf_required": "This request must come from the BlueMail web app.",
-  "error.managed_by_blueid": "This is managed in the BlueID portal.",
   "error.not_found": "Not found.",
   "error.password_too_weak": "The password is too weak. Use at least 10 characters.",
   "error.permission_denied": "You do not have permission to do this.",

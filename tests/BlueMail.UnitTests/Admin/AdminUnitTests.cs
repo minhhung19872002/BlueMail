@@ -123,14 +123,4 @@ public class PolicyAndRoutingTests
         RoutingEngine.Matches(new RoutingCondition(SenderContains: "cfo"), m).Should().BeFalse();
     }
 
-    [Fact]
-    public async Task Users_csv_with_free_headers()
-    {
-        var rows = await new ParseUsersCsvHandler().Handle(new ParseUsersCsvCommand(
-            "﻿Họ tên,Email,Quản trị,Dung lượng,Đơn vị\r\nNguyễn An,an@acme.vn,có,10,Kế toán\r\nBình,binh@acme.vn,,,\r\n"), default);
-        rows.Should().HaveCount(2);
-        rows[0].Should().Be(new ImportUserRow("an@acme.vn", "Nguyễn An", null, true, 10, "Kế toán"));
-        rows[1].IsTenantAdmin.Should().BeFalse();
-        ResetPasswordHandler.NewPassword().Should().HaveLength(16).And.MatchRegex("^[A-Za-z0-9]+$");
-    }
 }

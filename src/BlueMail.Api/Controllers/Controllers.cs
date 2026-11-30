@@ -1,6 +1,5 @@
 using BlueMail.Api.Auth;
 using BlueMail.Application.Common;
-using BlueMail.Application.Features.Account;
 using BlueMail.Application.Features.Admin.Tenants;
 using BlueMail.Application.Features.Admin.Users;
 using BlueMail.Application.Features.Mail;
@@ -293,24 +292,6 @@ public sealed class MailContentController(SignedContent content) : ControllerBas
 }
 
 [ApiController]
-[Route("api/v1/account/sessions")]
-public sealed class AccountSessionsController(ISender mediator) : ControllerBase
-{
-    [HttpGet]
-    [SelfGuarded("Lists the caller's own sessions only.")]
-    public async Task<ApiResponse<IReadOnlyList<SessionDto>>> List(CancellationToken ct) =>
-        ApiResponses.Ok(await mediator.Send(new ListMySessionsQuery(), ct));
-
-    [HttpDelete("{id:guid}")]
-    [SelfGuarded("Revokes a session of the caller only (filtered by user id in the handler).")]
-    public async Task<ApiResponse<bool>> Revoke(Guid id, CancellationToken ct)
-    {
-        await mediator.Send(new RevokeSessionCommand(id), ct);
-        return ApiResponses.Ok(true);
-    }
-}
-
-[ApiController]
 [Route("api/v1/admin/users")]
 public sealed class AdminUsersController(ISender mediator) : ControllerBase
 {
@@ -319,21 +300,6 @@ public sealed class AdminUsersController(ISender mediator) : ControllerBase
     public async Task<ApiResponse<Paged<UserDto>>> List([FromQuery] string? search, [FromQuery] int page = 1, [FromQuery] int pageSize = 50,
         CancellationToken ct = default) =>
         ApiResponses.Ok(await mediator.Send(new ListUsersQuery(search, page, pageSize), ct));
-
-    [HttpPost]
-    [RequirePermission(Permissions.AdminUsersEdit)]
-    public async Task<ApiResponse<UserDto>> Create([FromBody] CreateUserCommand command, CancellationToken ct) =>
-        ApiResponses.Ok(await mediator.Send(command, ct));
-
-    public sealed record StatusBody(UserStatus Status);
-
-    [HttpPut("{id:guid}/status")]
-    [RequirePermission(Permissions.AdminUsersEdit)]
-    public async Task<ApiResponse<bool>> SetStatus(Guid id, [FromBody] StatusBody body, CancellationToken ct)
-    {
-        await mediator.Send(new SetUserStatusCommand(id, body.Status), ct);
-        return ApiResponses.Ok(true);
-    }
 }
 
 [ApiController]

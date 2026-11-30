@@ -27,54 +27,6 @@ public sealed class AdminDirectoryController(ISender mediator) : ControllerBase
         return ApiResponses.Ok(true);
     }
 
-    [HttpPost("users/{id:guid}/reset-password")]
-    [RequirePermission(Permissions.AdminUsersEdit)]
-    public async Task<ApiResponse<string>> ResetPassword(Guid id, CancellationToken ct) => ApiResponses.Ok(await mediator.Send(new ResetPasswordCommand(id), ct));
-
-    public sealed record EmailBody(string Email);
-
-    [HttpPost("users/{id:guid}/aliases")]
-    [RequirePermission(Permissions.AdminUsersEdit)]
-    public async Task<ApiResponse<bool>> AddAlias(Guid id, [FromBody] EmailBody body, CancellationToken ct)
-    {
-        await mediator.Send(new AddAliasCommand(id, body.Email), ct);
-        return ApiResponses.Ok(true);
-    }
-
-    [HttpDelete("users/{id:guid}/aliases/{email}")]
-    [RequirePermission(Permissions.AdminUsersEdit)]
-    public async Task<ApiResponse<bool>> RemoveAlias(Guid id, string email, CancellationToken ct)
-    {
-        await mediator.Send(new RemoveAliasCommand(id, email), ct);
-        return ApiResponses.Ok(true);
-    }
-
-    [HttpPut("users/{id:guid}/address")]
-    [RequirePermission(Permissions.AdminUsersEdit)]
-    public async Task<ApiResponse<bool>> ChangeAddress(Guid id, [FromBody] EmailBody body, CancellationToken ct)
-    {
-        await mediator.Send(new ChangePrimaryAddressCommand(id, body.Email), ct);
-        return ApiResponses.Ok(true);
-    }
-
-    [HttpDelete("users/{id:guid}")]
-    [RequirePermission(Permissions.AdminUsersEdit)]
-    public async Task<ApiResponse<int>> DeleteUser(Guid id, [FromQuery] Guid? transferTo, CancellationToken ct) =>
-        ApiResponses.Ok(await mediator.Send(new DeleteUserCommand(id, transferTo), ct));
-
-    [HttpPost("users/import/parse")]
-    [RequirePermission(Permissions.AdminUsersEdit)]
-    [RequestSizeLimit(5_000_000)]
-    public async Task<ApiResponse<IReadOnlyList<ImportUserRow>>> ParseCsv(IFormFile file, CancellationToken ct)
-    {
-        using var r = new StreamReader(file.OpenReadStream(), System.Text.Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
-        return ApiResponses.Ok(await mediator.Send(new ParseUsersCsvCommand(await r.ReadToEndAsync(ct)), ct));
-    }
-
-    [HttpPost("users/import")]
-    [RequirePermission(Permissions.AdminUsersEdit)]
-    public async Task<ApiResponse<ImportUsersResult>> Import([FromBody] ImportUsersCommand body, CancellationToken ct) => ApiResponses.Ok(await mediator.Send(body, ct));
-
     [HttpGet("groups")]
     [RequirePermission(Permissions.AdminGroupsEdit)]
     public async Task<ApiResponse<IReadOnlyList<GroupDto>>> Groups(CancellationToken ct) => ApiResponses.Ok(await mediator.Send(new ListGroupsQuery(), ct));
