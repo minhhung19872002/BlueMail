@@ -30,8 +30,10 @@ test("direct replies to: the answer goes to the Reply-To address", async ({ page
   await minh.locator(".bm-conv-main", { hasText: subject }).click();
   await threadCommand(minh, "Trả lời").click();
   const compose = minh.locator(".bm-compose, .ant-modal").last();
-  await expect(compose.getByText("lan@bluemail.test")).toBeVisible();
-  await expect(compose.getByText("hoa@bluemail.test")).toHaveCount(0);
+  // Recipients only: the quoted header of the original names hoa as its sender.
+  const recipients = compose.locator(".bm-rcpt-chips");
+  await expect(recipients.getByText("lan@bluemail.test")).toBeVisible();
+  await expect(recipients.getByText("hoa@bluemail.test")).toHaveCount(0);
   await minh.close();
 });
 
