@@ -109,6 +109,7 @@ export function SearchBox() {
     <form role="search" className="bm-search" onSubmit={(e) => { e.preventDefault(); go(text); }}>
       <AutoComplete
         className="bm-full"
+        maxLength={2000}
         value={text}
         onSearch={onType}
         onChange={(v) => setText(v)}
@@ -126,7 +127,6 @@ export function SearchBox() {
       <Input
         placeholder={t("search.placeholder")}
         aria-label={t("search.placeholder")}
-        maxLength={2000}
         prefix={<SearchOutlined aria-hidden />}
         allowClear
         suffix={narrow ? (
