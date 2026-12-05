@@ -135,7 +135,7 @@ public sealed class RecipientResolver(BlueMailDbContext db, IAddressDirectory? d
                 .Where(m => m.TenantId == tenant && m.GroupId == gid && m.DeletedAt == null && m.UserId != null)
                 .Select(m => m.UserId!.Value).ToListAsync(ct);
             var mailboxes = await db.Mailboxes.IgnoreQueryFilters().AsNoTracking()
-                .Where(m => m.TenantId == tenant && memberUsers.Contains(m.OwnerId) && m.DeletedAt == null)
+                .Where(m => m.TenantId == tenant && memberUsers.Contains(m.OwnerId) && m.DeletedAt == null && m.LockedAt == null) // docs/13 3.4 (BUG-110)
                 .Select(m => m.Id).ToListAsync(ct);
             var external = await db.GroupMembers.IgnoreQueryFilters().AsNoTracking()
                 .Where(m => m.TenantId == tenant && m.GroupId == gid && m.DeletedAt == null && m.ExternalEmail != null).Select(m => m.ExternalEmail!).ToListAsync(ct);

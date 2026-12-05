@@ -61,9 +61,23 @@ public sealed class BlueIdRecipientTests(StackFixture stack)
         (await Resolve(gone.Email)).Status.Should().Be(RecipientStatus.MailboxDisabled);
         (await Resolve("nobody@" + domain)).Status.Should().Be(RecipientStatus.Unknown);
 
-        // The mail licence goes: the mailbox keeps its mail and receives nothing new.
+        // A group Lan is in.
+        var group = Guid.NewGuid();
+        await using (var scope = stack.BlueIdApi.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<BlueMailDbContext>();
+            var tenantId = BlueMail.Infrastructure.Configuration.BlueIdKeys.Of(tid);
+            db.Groups.Add(new Domain.Identity.Group { Id = group, TenantId = tenantId, Email = "nhom@" + domain, Name = "Nhóm" });
+            db.GroupMembers.Add(new Domain.Identity.GroupMember { TenantId = tenantId, GroupId = group, UserId = BlueMail.Infrastructure.Configuration.BlueIdKeys.Of(lan.Sub) });
+            await db.SaveChangesAsync();
+        }
+
+        (await Resolve("nhom@" + domain)).MailboxIds.Should().HaveCount(1);
+
+        // The mail licence goes: the mailbox keeps its mail and receives nothing new, not through a group either.
         await Push(stack.BlueId.Set("user.license_changed", "user", lan.Sub, tid, new { added = Array.Empty<string>(), removed = new[] { "mail.standard" } }));
         (await Resolve(lan.Email)).Status.Should().Be(RecipientStatus.MailboxDisabled);
+        (await Resolve("nhom@" + domain)).MailboxIds.Should().BeEmpty("a locked mailbox receives nothing (docs/13 3.4)");
     }
 
     [Fact]
