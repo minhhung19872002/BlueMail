@@ -109,7 +109,7 @@ function GroupDrawer({ group, canEdit, onClose, onSaved, onDelete }: {
   return (
     <Drawer open width="min(720px, 100vw)" title={group?.name ?? t("admin.groups.new")} onClose={onClose}
       extra={canEdit && group && !fromBlueId && <Button danger icon={<DeleteOutlined />} onClick={() => onDelete(group)}>{t("admin.delete")}</Button>}>
-      {fromBlueId && <BlueIdPortalNotice what="groups" />}
+      {fromBlueId && <div className="bm-notice-gap"><BlueIdPortalNotice what="groups" /></div>}
       <Form<GroupForm> form={form} layout="vertical" disabled={!canEdit} onFinish={(v) => void save(v)} key={group?.id ?? "new"}
         initialValues={group ?? { email: "", name: "", description: null, whoCanPost: "DOMAIN", allowExternal: false, moderated: false }}>
         <Form.Item name="email" label={t("admin.groups.email")} rules={[{ required: !group }]}><Input disabled={!!group} /></Form.Item>
@@ -127,8 +127,8 @@ function GroupDrawer({ group, canEdit, onClose, onSaved, onDelete }: {
           <Typography.Title level={5} className="bm-settings-gap">{t("admin.groups.members")}</Typography.Title>
           {canEdit && (
             <Space.Compact className="bm-full">
-              <Input placeholder={t("admin.groups.memberEmail")} aria-label={t("admin.groups.memberEmail")} value={member.email} onChange={(e) => setMember({ ...member, email: e.target.value })} />
-              <Select value={member.role} onChange={(role) => setMember({ ...member, role })} aria-label={t("admin.groups.role")} className="bm-filter-select"
+              <Input className="bm-member-email" placeholder={t("admin.groups.memberEmail")} aria-label={t("admin.groups.memberEmail")} value={member.email} onChange={(e) => setMember({ ...member, email: e.target.value })} />
+              <Select value={member.role} onChange={(role) => setMember({ ...member, role })} aria-label={t("admin.groups.role")} className="bm-member-role"
                 options={["MEMBER", "MANAGER", "OWNER"].map((v) => ({ value: v, label: t(`admin.groups.roles.${v}`) }))} />
               <Button icon={<PlusOutlined />} disabled={!member.email.trim()}
                 onClick={() => void adminApi.addMember(group.id, member.email.trim(), member.role).then(() => { setMember({ email: "", role: "MEMBER" }); return onSaved(group.id); }, fail)}>

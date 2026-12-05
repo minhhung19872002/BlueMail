@@ -233,6 +233,10 @@ body { background: var(--bm-bg); color: var(--bm-text); }
 .bm-filter-select { min-width: 220px; }
 .bm-settings-form { max-width: 760px; }
 .bm-settings-gap { margin-block-start: 12px; }
+.bm-notice-gap { margin-block-end: 16px; }
+/* Group member row: the address takes the room left by the role and the button, also at 375 px. */
+.bm-member-email { flex: 1 1 auto; min-inline-size: 0; }
+.bm-member-role { flex: 0 0 8.5rem; }
 .bm-code-input { width: 110px; }
 .bm-vacation-banner { margin: 8px 8px 0; }
 @media (max-width: 767px) {
