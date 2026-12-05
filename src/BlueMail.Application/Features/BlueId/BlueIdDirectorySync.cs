@@ -480,11 +480,12 @@ public sealed class BlueIdDirectorySync(BlueMailDbContext db, BlueIdDirectoryMir
     {
         using var doc = await GetAsync(token, "/directory/v1/domains", ct);
         var data = Data(doc.RootElement);
-        var verified = Items(data).Where(d => !d.TryGetProperty("verified", out var v) || v.ValueKind != JsonValueKind.False)
-            .Select(d => Str(d, "name")!.ToLowerInvariant()).ToHashSet(StringComparer.Ordinal);
-        foreach (var name in verified)
+        var listed = Items(data).Where(d => !d.TryGetProperty("verified", out var v) || v.ValueKind != JsonValueKind.False)
+            .Select(d => (Name: Str(d, "name")!.ToLowerInvariant(), Email: BlueIdDirectoryMirror.MailService(d))).ToList();
+        var verified = listed.Select(d => d.Name).ToHashSet(StringComparer.Ordinal);
+        foreach (var (name, email) in listed)
         {
-            await mirror.EnsureDomainAsync(tenantId, name, DateTimeOffset.UtcNow, ct);
+            await mirror.EnsureDomainAsync(tenantId, name, DateTimeOffset.UtcNow, email, changed: false, ct);
         }
 
         // Only domains that came from BlueID go when BlueID no longer lists them.

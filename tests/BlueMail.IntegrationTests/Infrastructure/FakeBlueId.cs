@@ -419,6 +419,11 @@ public sealed class FakeBlueId : IAsyncDisposable
 
     public void ServeTenant(string tid, string name, params string[] domains) => _tenants[tid] = (name, domains);
 
+    /// <summary>Contract 1.21: the services using a domain (<c>supportedServices</c>); not set = the field is left out.</summary>
+    private readonly ConcurrentDictionary<(string Tid, string Domain), string[]> _domainServices = new();
+
+    public void SetDomainServices(string tid, string domain, params string[] services) => _domainServices[(tid, domain)] = services;
+
     /// <summary>Contract 8.4: a tenant's org unit tree (id, parentId, name).</summary>
     private readonly ConcurrentDictionary<(string Tid, string Id), (string? ParentId, string Name)> _orgUnits = new();
 
@@ -503,7 +508,15 @@ public sealed class FakeBlueId : IAsyncDisposable
 
     private IResult Domains(HttpRequest r) =>
         TokenTid(r) is { } tid && _tenants.TryGetValue(tid, out var t)
-            ? Envelope(new { items = t.Domains.Select(d => new { name = d, verified = true, isDefault = d == t.Domains[0], federated = false }), nextCursor = (string?)null })
+            ? Envelope(new
+            {
+                items = t.Domains.Select(d => new
+                {
+                    name = d, verified = true, isDefault = d == t.Domains[0], federated = false,
+                    supportedServices = _domainServices.TryGetValue((tid, d), out var s) ? s : null,
+                }),
+                nextCursor = (string?)null,
+            })
             : Results.Json(new { code = "forbidden" }, statusCode: 403);
 
     /// <summary>Contract 8.5: one page; deltaToken = the highest change seq seen; removed people carry @removed.</summary>

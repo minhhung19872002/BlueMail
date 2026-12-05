@@ -548,7 +548,9 @@ context `blueid-feed` của ảnh `server`, thư mục rỗng), `Directory.Packa
   nhau (409 `catch_all_on_relay_domain`): catch-all sẽ giữ lại thư của hệ thống kia. Tên miền bí danh có cách định tuyến riêng của nó.
 - Chỉ `RecipientResolver` quyết định (trả `NotOurDomain`), nên mọi đường gửi dùng chung một luật. Các chỗ coi người gửi là "trong tổ chức"
   (nhóm, phân loại, cảnh báo bên ngoài) vẫn xem tên miền relay là của tenant.
-- Khi BlueID có trường dịch vụ cho tên miền (R9), giá trị đó có thể làm mặc định lúc tên miền đến; lựa chọn của quản trị viên vẫn thắng.
+- R9 xong (BlueID hợp đồng 1.21, 2026-12-06): mỗi tên miền có `supportedServices`. Tên miền đến (đồng bộ hoặc `tenant.domain_verified`)
+  không có `"email"` thì là `INTERNAL_RELAY`, có hoặc không nói gì thì `AUTHORITATIVE`. Sau đó chỉ `tenant.domain_updated` (thay đổi ở
+  BlueID) đặt lại theo giá trị mới; vòng đồng bộ không ghi đè lựa chọn của quản trị viên tenant. Giá trị lạ bị bỏ qua.
 
 ## D40. Xoá vĩnh viễn dữ liệu của một người / một tenant (2026-12-06)
 

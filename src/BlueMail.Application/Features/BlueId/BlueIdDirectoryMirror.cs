@@ -1,3 +1,4 @@
+using System.Text.Json;
 using BlueMail.Domain.Identity;
 using BlueMail.Domain.Mail;
 using BlueMail.Domain.Tenants;
@@ -223,19 +224,49 @@ public sealed class BlueIdDirectoryMirror(BlueMailDbContext db, KeyService keys,
     /// A domain BlueID verified for the tenant: mail is accepted for it. Ownership is BlueID's; BlueMail keeps only the mail
     /// records (MX, SPF, DKIM, DMARC) from here on. Returns whether a row was added.
     /// </summary>
-    public async Task<bool> EnsureDomainAsync(Guid tenantId, string domain, DateTimeOffset verifiedAt, CancellationToken ct)
+    /// <param name="email">
+    /// Contract 1.21 <c>supportedServices</c> (docs/13 R9): false = the domain's mail is elsewhere, so an address nobody here takes is
+    /// sent on by its MX (docs/00 D39 <c>INTERNAL_RELAY</c>); true = BlueMail holds its mail; null = BlueID did not say (nothing changes).
+    /// It is the routing of a domain when it arrives. Later only <paramref name="changed"/> (<c>tenant.domain_updated</c>, a change made at
+    /// BlueID) applies it again; otherwise the tenant administrator's choice of routing stays (D39).
+    /// </param>
+    public async Task<bool> EnsureDomainAsync(Guid tenantId, string domain, DateTimeOffset verifiedAt, bool? email, bool changed, CancellationToken ct)
     {
         var name = domain.Trim().TrimEnd('.').ToLowerInvariant();
-        if (await db.Domains.IgnoreQueryFilters().AnyAsync(d => d.TenantId == tenantId && d.Domain == name && d.DeletedAt == null, ct))
+        var row = await db.Domains.IgnoreQueryFilters().FirstOrDefaultAsync(d => d.TenantId == tenantId && d.Domain == name && d.DeletedAt == null, ct);
+        if (row is not null)
         {
+            var routing = (email, changed) switch
+            {
+                (false, true) => DomainMailRouting.InternalRelay,
+                (true, true) => DomainMailRouting.Authoritative,
+                _ => row.MailRouting,
+            };
+            if (routing != row.MailRouting && row.AliasOfDomainId == null)
+            {
+                row.MailRouting = routing;
+                await db.SaveChangesAsync(ct);
+                log.LogInformation("Domain {Domain} of tenant {Tenant}: mail routing {Routing} (BlueID supportedServices)", name, tenantId, routing);
+            }
+
             return false;
         }
 
         var first = !await db.Domains.IgnoreQueryFilters().AnyAsync(d => d.TenantId == tenantId && d.DeletedAt == null, ct);
-        db.Domains.Add(new TenantDomain { TenantId = tenantId, Domain = name, IsPrimary = first, VerificationToken = BlueIdVerified, VerifiedAt = verifiedAt });
+        db.Domains.Add(new TenantDomain
+        {
+            TenantId = tenantId, Domain = name, IsPrimary = first, VerificationToken = BlueIdVerified, VerifiedAt = verifiedAt,
+            MailRouting = email == false ? DomainMailRouting.InternalRelay : DomainMailRouting.Authoritative,
+        });
         await db.SaveChangesAsync(ct);
         return true;
     }
+
+    /// <summary>Contract 1.21: whether a domain's <c>supportedServices</c> include mail (unknown values are ignored); null when absent.</summary>
+    public static bool? MailService(JsonElement domain) =>
+        domain.ValueKind == JsonValueKind.Object && domain.TryGetProperty("supportedServices", out var s) && s.ValueKind == JsonValueKind.Array
+            ? s.EnumerateArray().Any(x => x.ValueKind == JsonValueKind.String && x.GetString() == "email")
+            : null;
 
     /// <summary>BlueID no longer has the domain for the tenant: mail for it is refused from now on.</summary>
     public async Task RemoveDomainAsync(Guid tenantId, string domain, CancellationToken ct)

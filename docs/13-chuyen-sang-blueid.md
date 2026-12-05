@@ -158,7 +158,8 @@ R5 ✅ (mục 3.4, đã dùng ở B1); R6 ✅ BlueID BUG-122 (BlueMail vẫn dù
   `Mail.PlatformAdmin` (cạnh `Mail.Admin`, `Mail.ComplianceReader`), cho quyền `mail.platform.tenants.*` cùng quyền quản trị tenant
   như quản trị nền tảng nhúng. Cần BlueID: thêm vai trò này vào tài nguyên BlueMail (dev và mẫu) và bảo đảm chỉ gán được cho thành
   viên tenant nền tảng (BlueMail không tự dựa vào tên/mã tenant nền tảng).
-- **R9. Tên miền nào có thư ở BlueMail** (phát hiện 2026-11-30, đã gửi phiên BlueID 2026-12-06, không chặn): `/directory/v1/domains` chỉ có `verified`, `isDefault`,
+- **R9. Tên miền nào có thư ở BlueMail** (phát hiện 2026-11-30; ✅ 2026-12-06: BlueID hợp đồng 1.21 `supportedServices` + sự kiện
+  `tenant.domain_updated`, BlueMail dùng làm định tuyến D39 khi tên miền đến / khi BlueID đổi): `/directory/v1/domains` chỉ có `verified`, `isDefault`,
   `federated`; BlueMail đang nhận thư cho mọi tên miền đã xác minh của tenant. BlueID dev gán `doitac.test` (đã xác minh, không
   liên kết) cho Công ty Acme, trong khi ở môi trường dev của BlueMail `doitac.test` là đối tác bên ngoài có Postfix riêng: BlueMail coi
   `an@doitac.test` là người không tồn tại ở tên miền của mình, nên thư chuyển tiếp, trả lời vắng mặt và DSN tới đó không đi ra

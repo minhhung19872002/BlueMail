@@ -57,10 +57,14 @@ public sealed class BlueIdMailEvents(BlueMailDbContext db, BlueIdDirectoryMirror
                 jobs.Enqueue<Jobs.PeriodicJobs>(j => j.EraseBlueIdTenantAsync(e.TenantId, CancellationToken.None));
                 break;
             case "tenant.domain_verified":
-                await DomainAsync(e, verified: true, ct);
+                await DomainAsync(e, verified: true, changed: false, ct);
                 break;
             case "tenant.domain_removed":
-                await DomainAsync(e, verified: false, ct);
+                await DomainAsync(e, verified: false, changed: false, ct);
+                break;
+            case "tenant.domain_updated":
+                // Contract 1.21: the services using a verified domain changed (docs/13 R9).
+                await DomainAsync(e, verified: true, changed: true, ct);
                 break;
             case "tenant.subscription_changed":
                 await SubscriptionAsync(e, ct);
@@ -188,7 +192,7 @@ public sealed class BlueIdMailEvents(BlueMailDbContext db, BlueIdDirectoryMirror
         }
     }
 
-    private async Task DomainAsync(BlueIdEvent e, bool verified, CancellationToken ct)
+    private async Task DomainAsync(BlueIdEvent e, bool verified, bool changed, CancellationToken ct)
     {
         if (Str(e.Payload, "domain") is not { } raw)
         {
@@ -198,7 +202,7 @@ public sealed class BlueIdMailEvents(BlueMailDbContext db, BlueIdDirectoryMirror
         var tenantId = await mirror.EnsureTenantAsync(e.TenantId, null, ct);
         if (verified)
         {
-            await mirror.EnsureDomainAsync(tenantId, raw, e.Toe, ct);
+            await mirror.EnsureDomainAsync(tenantId, raw, e.Toe, BlueIdDirectoryMirror.MailService(e.Payload), changed, ct);
         }
         else
         {

@@ -85,6 +85,19 @@ public sealed class BlueIdDirectorySyncTests(StackFixture stack)
         // Nothing new: nothing changes.
         (await SyncAsync(tid)).Should().Match<DirectorySyncResult>(r => r.People == 0 && r.Removed == 0);
 
+        // docs/13 R9: a domain that arrives with its mail elsewhere (supportedServices without "email") sends unknown addresses on (D39);
+        // one already here keeps the routing its administrator chose (tenant.domain_updated carries BlueID's later changes).
+        var other = $"o{Guid.NewGuid():N}"[..12] + ".bid.test";
+        stack.BlueId.ServeTenant(tid, "Công ty Đồng Bộ", domain, other);
+        stack.BlueId.SetDomainServices(tid, other, "chat");
+        stack.BlueId.SetDomainServices(tid, domain);
+        await SyncAsync(tid);
+        Task<DomainMailRouting> Routing(string name) => Db(db => db.Domains.IgnoreQueryFilters()
+            .Where(d => d.TenantId == tenantId && d.Domain == name && d.DeletedAt == null).Select(d => d.MailRouting).SingleAsync());
+        (await Routing(other)).Should().Be(DomainMailRouting.InternalRelay);
+        (await Routing(domain)).Should().Be(DomainMailRouting.Authoritative);
+        stack.BlueId.ServeTenant(tid, "Công ty Đồng Bộ", domain);
+
         // A delta token BlueID forgot (410): everything again, same result.
         stack.BlueId.ExpireDeltaTokens = true;
         try

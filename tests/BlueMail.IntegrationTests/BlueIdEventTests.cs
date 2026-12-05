@@ -104,6 +104,27 @@ public sealed class BlueIdEventTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task A_domain_without_mail_at_bluemail_sends_unknown_addresses_on()
+    {
+        // docs/13 R9, contract 1.21: supportedServices says whether BlueMail holds the domain's mail (docs/00 D39 routing).
+        var tid = Guid.NewGuid().ToString();
+        var domain = $"r{Guid.NewGuid():N}"[..12] + ".bid.test";
+        Task<DomainMailRouting> Routing() => Db(db => db.Domains.IgnoreQueryFilters().Where(d => d.Domain == domain && d.DeletedAt == null).Select(d => d.MailRouting).SingleAsync());
+
+        (await Push(stack.BlueId.Set("tenant.domain_verified", "tenant", tid, tid, new { domain, supportedServices = Array.Empty<string>() }))).Should().Be(HttpStatusCode.Accepted);
+        (await Routing()).Should().Be(DomainMailRouting.InternalRelay, "the domain's mail is elsewhere");
+
+        (await Push(stack.BlueId.Set("tenant.domain_updated", "tenant", tid, tid, new { domain, supportedServices = new[] { "email", "chat" } }))).Should().Be(HttpStatusCode.Accepted);
+        (await Routing()).Should().Be(DomainMailRouting.Authoritative, "mail was turned on at BlueID; unknown services are ignored");
+
+        // A repeated verification without the field changes nothing; mail turned off sends unknown addresses on again.
+        (await Push(stack.BlueId.Set("tenant.domain_verified", "tenant", tid, tid, new { domain }))).Should().Be(HttpStatusCode.Accepted);
+        (await Routing()).Should().Be(DomainMailRouting.Authoritative);
+        (await Push(stack.BlueId.Set("tenant.domain_updated", "tenant", tid, tid, new { domain, supportedServices = new[] { "chat" } }))).Should().Be(HttpStatusCode.Accepted);
+        (await Routing()).Should().Be(DomainMailRouting.InternalRelay);
+    }
+
+    [Fact]
     public async Task A_suspended_tenant_is_marked_and_resumed()
     {
         var (_, tid, _) = await KnownPersonAsync(licensed: true);
