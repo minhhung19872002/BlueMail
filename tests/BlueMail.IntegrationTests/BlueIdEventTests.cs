@@ -74,6 +74,41 @@ public sealed class BlueIdEventTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task A_licence_event_is_settled_by_the_directory_a_second_mail_licence_and_an_unknown_person_included()
+    {
+        // The event says only what changed (contract 7.2): the directory sync it queues decides what the person holds now.
+        var tid = Guid.NewGuid().ToString();
+        var tenantId = Guid.Parse(tid);
+        stack.BlueId.ServeTenant(tid, "Lic", "lic-bid.test");
+        await stack.SyncBlueIdTenantAsync(tenantId);
+
+        var kept = Guid.NewGuid().ToString();
+        stack.BlueId.PutUser(new FakeBlueId.DirectoryUser(kept, tid, $"k-{kept[..6]}@lic-bid.test", "Kept", ["mail.standard", "mail.premium"]));
+        await stack.SyncBlueIdTenantAsync(tenantId);
+        var keptId = Guid.Parse(kept);
+        stack.BlueId.PutUser(new FakeBlueId.DirectoryUser(kept, tid, $"k-{kept[..6]}@lic-bid.test", "Kept", ["mail.premium"]));
+        (await Push(stack.BlueId.Set("user.license_changed", "user", kept, tid, new { added = Array.Empty<string>(), removed = new[] { "mail.standard" } })))
+            .Should().Be(HttpStatusCode.Accepted);
+
+        // Someone BlueMail has not seen yet gets a licence: no sign-in needed for the mailbox to exist.
+        var fresh = Guid.NewGuid().ToString();
+        stack.BlueId.PutUser(new FakeBlueId.DirectoryUser(fresh, tid, $"f-{fresh[..6]}@lic-bid.test", "Fresh", ["mail.standard"]));
+        (await Push(stack.BlueId.Set("user.license_changed", "user", fresh, tid, new { added = new[] { "mail.standard" }, removed = Array.Empty<string>() })))
+            .Should().Be(HttpStatusCode.Accepted);
+        var freshId = Guid.Parse(fresh);
+
+        var until = DateTime.UtcNow.AddSeconds(30);
+        while (DateTime.UtcNow < until && await Db(db => db.Mailboxes.IgnoreQueryFilters()
+                   .CountAsync(m => (m.OwnerId == freshId || m.OwnerId == keptId) && m.LockedAt == null)) < 2)
+        {
+            await Task.Delay(200);
+        }
+
+        (await Db(db => db.Mailboxes.IgnoreQueryFilters().CountAsync(m => m.OwnerId == keptId && m.LockedAt == null))).Should().Be(1, "mail.premium is still held");
+        (await Db(db => db.Mailboxes.IgnoreQueryFilters().CountAsync(m => m.OwnerId == freshId && m.LockedAt == null))).Should().Be(1, "the directory brought the person");
+    }
+
+    [Fact]
     public async Task Disabling_a_person_refuses_their_tokens_at_once()
     {
         var (sub, tid, email) = await KnownPersonAsync(licensed: true);

@@ -39,6 +39,9 @@ public sealed class BlueIdMailEvents(BlueMailDbContext db, BlueIdDirectoryMirror
                 break;
             case "user.license_changed":
                 await LicenseChangedAsync(e, ct);
+                // The event carries only the change: the directory delta gives the licences the person holds now (a second
+                // mail licence kept, a person not in the copy yet), and the sync settles the mailbox from that.
+                jobs.Enqueue<Jobs.PeriodicJobs>(j => j.SyncBlueIdTenantAsync(e.TenantId, CancellationToken.None));
                 break;
             case "user.disabled" or "user.deleted" or "user.sessions_revoked" or "user.credentials_changed":
                 await RevokedAsync(e, ct);
@@ -99,7 +102,7 @@ public sealed class BlueIdMailEvents(BlueMailDbContext db, BlueIdDirectoryMirror
         var tenantId = BlueIdKeys.Of(e.TenantId);
         if (!await db.Users.IgnoreQueryFilters().AnyAsync(u => u.Id == userId && u.TenantId == tenantId, ct))
         {
-            // Not known yet (no user.created seen, and the directory cannot be read: docs/13 R5): the mailbox comes with the first sign-in.
+            // Not in the copy yet: the directory sync queued after this brings the person and the mailbox.
             log.LogInformation("Licence change for BlueID user {Sub} not in the directory copy yet", e.SubjectId);
             return;
         }
@@ -112,7 +115,7 @@ public sealed class BlueIdMailEvents(BlueMailDbContext db, BlueIdDirectoryMirror
         }
         else if (removed)
         {
-            // Only the change is in the event; without the directory (R5) a second mail licence the person still holds is not seen.
+            // Locked at once; a second mail licence the person still holds is seen by the directory sync queued after this, which opens it again.
             await db.Mailboxes.IgnoreQueryFilters().Where(m => m.TenantId == tenantId && m.OwnerId == userId && m.OwnerKind == MailboxOwnerKind.User && m.LockedAt == null)
                 .ExecuteUpdateAsync(u => u.SetProperty(m => m.LockedAt, e.Toe).SetProperty(m => m.LockReason, LicenseRemoved), ct);
             await sessions.InvalidateUserAsync(userId); // open IMAP/SMTP connections close now

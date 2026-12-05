@@ -176,9 +176,8 @@ R5 ✅ (mục 3.4, đã dùng ở B1); R6 ✅ BlueID BUG-122 (BlueMail vẫn dù
 - RAM máy dev: BlueMail dev + BlueID dev — nếu thiếu, báo số đo cụ thể.
 - R1 chưa có lời giải: hộp thư dùng chung mới có thể trùng địa chỉ với người/nhóm tạo sau ở BlueID.
 
-## 8. Giới hạn đang có (do R5)
-- Khoá hộp thư khi một sự kiện chỉ gỡ giấy phép thư: không thấy được giấy phép thư khác người đó còn giữ (sự kiện chỉ mang phần
-  thay đổi; danh bạ không đọc được).
-- Người chưa từng đăng nhập và chưa có `user.created` được ghi nhận: sự kiện giấy phép chỉ được ghi log; hộp thư có ở lần đăng nhập đầu.
-- `user.updated` (chỉ có tên trường đã đổi) và nhóm chưa cập nhật được bản sao.
+## 8. Giới hạn trước R5 (đã gỡ)
+- `user.license_changed` (2026-12-06): khoá ngay khi gỡ giấy phép thư, rồi xếp một lần đồng bộ danh bạ của tenant; đồng bộ mở lại
+  nếu người đó còn giấy phép thư khác, và tạo người + hộp thư nếu bản sao chưa có người đó (không cần đăng nhập lần đầu).
+- `user.updated`, nhóm, đơn vị tổ chức: xếp đồng bộ danh bạ (delta mang trạng thái mới).
 
