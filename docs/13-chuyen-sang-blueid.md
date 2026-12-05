@@ -49,9 +49,9 @@ BlueID nhúng, bảng `identity.*`, biến cũ, cờ) là bắt buộc và là �
   âm ~15 s, xoá đệm khi có sự kiện `user.updated`/`group.*`/`user.deleted`); nhóm phân phối mở rộng thành viên qua danh bạ.
 - **Tên miền**: quyền sở hữu xác minh ở BlueID. BlueMail bật nhận thư cho tên miền khi có `tenant.domain_verified`, tắt khi
   `tenant.domain_removed` (và đồng bộ lại từ `GET /directory/v1/domains`); BlueMail chỉ giữ và kiểm MX/SPF/DKIM/DMARC, khoá DKIM.
-- **Hộp thư dùng chung / phòng**: địa chỉ phải được BlueID giữ chỗ để không trùng người/nhóm. Hợp đồng 1.18 **chưa có** cách (mục
-  6, yêu cầu R1); trong lúc chờ, BlueMail không cho tạo địa chỉ mới cho hộp thư dùng chung/phòng ở tên miền có BlueID quản lý mà
-  trước đó không kiểm `by-address` → 404, và ghi rõ rủi ro trùng trên trang quản trị.
+- **Hộp thư dùng chung / phòng**: là tài khoản tài nguyên `SHARED_MAILBOX`/`ROOM` của BlueID (hợp đồng 1.19, R1), nên BlueID giữ
+  địa chỉ, không trùng người/nhóm. BlueMail không tự tạo: chỉ đồng bộ danh bạ (`BlueIdDirectoryMirror`) tạo chúng; quản trị ở BlueMail
+  chỉ đặt thành viên và quyền.
 
 ### 3.3. Web: BFF trong BlueMail.Api
 Theo `docs/11` mục 4 và `samples/SampleProduct`: cookie phiên `__Host-` (dev qua `localhost` http: tên không tiền tố, ghi rõ trong
@@ -174,7 +174,6 @@ R5 ✅ (mục 3.4, đã dùng ở B1); R6 ✅ BlueID BUG-122 (BlueMail vẫn dù
 - Web dev với BlueID: `web/public/config.json` thêm `"auth": "bff"` (không commit), vite chuyển `/signin*`, `/signout*` tới API.
 - B3 đổi cách đăng nhập của toàn web; B1 đổi xác thực của mọi endpoint/hub/IMAP/SMTP: sau cờ tới B7.
 - RAM máy dev: BlueMail dev + BlueID dev — nếu thiếu, báo số đo cụ thể.
-- R1 chưa có lời giải: hộp thư dùng chung mới có thể trùng địa chỉ với người/nhóm tạo sau ở BlueID.
 
 ## 8. Giới hạn trước R5 (đã gỡ)
 - `user.license_changed` (2026-12-06): khoá ngay khi gỡ giấy phép thư, rồi xếp một lần đồng bộ danh bạ của tenant; đồng bộ mở lại
