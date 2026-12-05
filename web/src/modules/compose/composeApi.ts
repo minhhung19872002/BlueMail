@@ -58,6 +58,8 @@ export interface DraftDto {
   state: DraftState;
   messageId: string | null;
   updatedAt: string;
+  /** Why its last send failed for good, in the user's language (BUG-112). */
+  sendError?: string | null;
 }
 
 export interface FromOption {

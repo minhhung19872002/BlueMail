@@ -183,6 +183,7 @@ body { background: var(--bm-bg); color: var(--bm-text); }
 .bm-compose-title { flex: 1; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bm-compose-loading { padding: 24px; }
 .bm-compose-fields { padding-inline: 12px; }
+.bm-compose-alert { margin: 8px 12px 0; }
 .bm-rcpt-field { display: flex; align-items: flex-start; gap: 8px; border-block-end: 1px solid var(--bm-border); padding-block: 4px; position: relative; }
 .bm-rcpt-label { color: var(--bm-textMuted); min-inline-size: 36px; padding-block-start: 5px; }
 .bm-rcpt-chips { flex: 1; display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-inline-size: 0; }

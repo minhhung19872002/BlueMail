@@ -345,7 +345,8 @@ public sealed partial class MimeComposer(UploadStore uploads, PgMailStore store,
 /// </summary>
 public sealed class DraftService(BlueMailDbContext db, PgMailStore store, MimeComposer composer, SenderPolicy senders, BmSettings settings)
 {
-    public sealed record DraftDto(Guid Id, int Version, DraftState State, Guid? MessageId, DateTimeOffset UpdatedAt);
+    /// <param name="SendError">Why its last send failed for good (BUG-112), in the reader's language; null when it did not.</param>
+    public sealed record DraftDto(Guid Id, int Version, DraftState State, Guid? MessageId, DateTimeOffset UpdatedAt, string? SendError = null);
 
     public async Task<DraftDto> SaveAsync(MailboxAccess access, Guid? draftId, int? expectedVersion, DraftState state, CancellationToken ct)
     {

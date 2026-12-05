@@ -72,13 +72,27 @@ public sealed class SaveDraftHandler(MailboxOpener opener, DraftService drafts) 
 
 public sealed record GetDraftQuery(Guid? MailboxId, Guid? DraftId, Guid? MessageId) : IRequest<DraftService.DraftDto>;
 
-public sealed class GetDraftHandler(MailboxOpener opener, DraftService drafts) : IRequestHandler<GetDraftQuery, DraftService.DraftDto>
+public sealed class GetDraftHandler(MailboxOpener opener, DraftService drafts, BlueMailDbContext db) : IRequestHandler<GetDraftQuery, DraftService.DraftDto>
 {
     public async Task<DraftService.DraftDto> Handle(GetDraftQuery q, CancellationToken ct)
     {
         var access = await opener.OpenAsync(q.MailboxId, ct);
         var id = q.DraftId ?? (q.MessageId is { } m ? await drafts.FindByMessageAsync(access, m, ct) : null);
-        return id is { } d && await drafts.GetAsync(access, d, ct) is { } dto ? dto : throw AppException.NotFound("draft_not_found");
+        var dto = id is { } d && await drafts.GetAsync(access, d, ct) is { } found ? found : throw AppException.NotFound("draft_not_found");
+
+        // The draft came back from a send that failed for good (BUG-112): say why.
+        var last = await db.Outgoing.IgnoreQueryFilters().AsNoTracking().Where(o => o.DraftId == dto.Id && o.TenantId == access.TenantId)
+            .OrderByDescending(o => o.CreatedAt).Select(o => new { o.Status, o.Error }).FirstOrDefaultAsync(ct);
+        if (last is not { Status: OutgoingStatus.Failed, Error: { } error })
+        {
+            return dto;
+        }
+
+        var culture = System.Globalization.CultureInfo.CurrentUICulture;
+        var code = error.Split(':')[0];
+        var args = error.Contains(':', StringComparison.Ordinal) ? new Dictionary<string, object?> { ["address"] = error[(error.IndexOf(':') + 1)..] } : null;
+        return dto with { SendError = JsonStringLocalizerFactory.Format(
+            JsonStringLocalizerFactory.Get("error." + code, culture), culture, args) };
     }
 }
 

@@ -231,6 +231,10 @@ public class SendingTests(StackFixture stack)
             await Db(db => db.Users.IgnoreQueryFilters().Where(u => u.Id == me).ExecuteUpdateAsync(u => u.SetProperty(x => x.Status, BlueMail.Domain.Identity.UserStatus.Suspended)));
             (await RunDueAsync(first)).Should().Be((OutgoingStatus.Failed, "account_disabled"));
             await Db(db => db.Users.IgnoreQueryFilters().Where(u => u.Id == me).ExecuteUpdateAsync(u => u.SetProperty(x => x.Status, BlueMail.Domain.Identity.UserStatus.Active)));
+            var reopened = await Data(await api.GetAsync($"/api/v1/mail/drafts/{turnedOff}"));
+            reopened.GetProperty("sendError").GetString().Should().NotBeNullOrWhiteSpace("opening the draft says why it did not go (BUG-112)")
+                .And.NotContain("error.", "a translated sentence, not a key");
+            (await Data(await api.GetAsync($"/api/v1/mail/drafts/{unlicensed}"))).GetProperty("sendError").ValueKind.Should().Be(JsonValueKind.Null);
 
             await Db(db => db.Mailboxes.IgnoreQueryFilters().Where(m => m.OwnerId == me).ExecuteUpdateAsync(m => m.SetProperty(x => x.LockedAt, DateTimeOffset.UtcNow)));
             (await RunDueAsync(second)).Should().Be((OutgoingStatus.Failed, "mailbox_locked"));

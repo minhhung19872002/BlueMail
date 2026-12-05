@@ -5,7 +5,7 @@ import { userLabels } from "../mail/labels";
 import type { Labels } from "../../api/types";
 import { useSettings } from "../settings/settingsApi";
 import { followUpDue, type FollowUp } from "../tasks/tasksApi";
-import { App, Button, Checkbox, DatePicker, Dropdown, Input, Modal, Progress, Select, Space, Tag, Tooltip, Typography, type MenuProps } from "antd";
+import { Alert, App, Button, Checkbox, DatePicker, Dropdown, Input, Modal, Progress, Select, Space, Tag, Tooltip, Typography, type MenuProps } from "antd";
 import {
   ArrowDownOutlined, CloseOutlined, ControlOutlined, DeleteOutlined, DownOutlined, ExclamationOutlined, ExpandAltOutlined, FileTextOutlined, LockOutlined, MinusOutlined, PaperClipOutlined, ShrinkOutlined, SignatureOutlined,
 } from "@ant-design/icons";
@@ -53,6 +53,8 @@ export function ComposeWindow({ w }: { w: ComposeWindowState }) {
   const dirty = useRef(false);
   const saving = useRef<Promise<void> | null>(null);
   const [savedAt, setSavedAt] = useState<string | null>(null);
+  // Why the last send of this draft failed for good (BUG-112): it came back to Drafts.
+  const [sendError, setSendError] = useState<string | null>(null);
   const [showCc, setShowCc] = useState(false);
   // Outlook "Direct replies to" opened from the message options (shown anyway when the draft has Reply-To).
   const [replyToOpen, setReplyToOpen] = useState(false);
@@ -74,6 +76,7 @@ export function ComposeWindow({ w }: { w: ComposeWindowState }) {
       if (w.draftId) {
         const d = await composeApi.get(w.draftId);
         version.current = d.version;
+        if (!cancelled) setSendError(d.sendError ?? null);
         s = d.state;
         for (const id of uploadIdsIn(s.html)) {
           const blob = await composeApi.uploadPreview(id).catch(() => null);
@@ -333,6 +336,8 @@ export function ComposeWindow({ w }: { w: ComposeWindowState }) {
         <Typography.Text type="secondary" className="bm-compose-loading">{t("compose.loading")}</Typography.Text>
       ) : (
         <>
+          {sendError && <Alert className="bm-compose-alert" type="error" showIcon message={t("compose.notSent")} description={sendError}
+            closable onClose={() => setSendError(null)} />}
           <div className="bm-compose-fields">
             {(fromOptions.data?.length ?? 0) > 1 && (
               <div className="bm-rcpt-field">

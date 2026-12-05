@@ -477,6 +477,7 @@
     "newMessage": "New message",
     "loading": "Loading…",
     "loadFailed": "This draft could not be opened.",
+    "notSent": "This message was not sent",
     "from": "From",
     "to": "To",
     "cc": "Cc",
