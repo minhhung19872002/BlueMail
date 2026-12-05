@@ -2349,6 +2349,7 @@
     "security": "Mật khẩu, xác minh hai bước và các thiết bị đang đăng nhập được quản lý ở cổng BlueID.",
     "appPasswords": "Mật khẩu ứng dụng cho chương trình thư (Outlook, Thunderbird, điện thoại) được tạo và thu hồi ở cổng BlueID.",
     "open": "Mở cổng BlueID",
-    "resources": "Hộp thư dùng chung và phòng họp được tạo, đổi tên, tắt và xoá ở cổng BlueID (Tài khoản tài nguyên). Ở đây bạn chọn ai được dùng chúng."
+    "resources": "Hộp thư dùng chung và phòng họp được tạo, đổi tên, tắt và xoá ở cổng BlueID (Tài khoản tài nguyên). Ở đây bạn chọn ai được dùng chúng.",
+    "groups": "Nhóm này lấy từ BlueID: tên, mô tả và người trong tổ chức thuộc nhóm được đổi ở cổng BlueID (Nhóm). Ở đây bạn đặt ai được gửi, kiểm duyệt và thành viên bên ngoài."
   }
 }

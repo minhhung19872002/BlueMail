@@ -8,7 +8,7 @@ import { api, ApiError } from "../../api/client";
 import { useCan } from "../../session";
 import { AdminPermission, adminApi, type Group, type Room, type SharedMailbox } from "./adminApi";
 
-type GroupForm = Omit<Group, "id" | "members">;
+type GroupForm = Omit<Group, "id" | "members" | "fromBlueId">;
 
 /** Groups with posting rules and external members, and shared mailboxes (PROMPT 7.3). */
 export function GroupsAdmin() {
@@ -91,6 +91,7 @@ function GroupDrawer({ group, canEdit, onClose, onSaved, onDelete }: {
   const { message } = App.useApp();
   const [form] = Form.useForm<GroupForm>();
   const [member, setMember] = useState({ email: "", role: "MEMBER" });
+  const fromBlueId = !!group?.fromBlueId; // name, description and people are BlueID's (docs/13 B6)
   const fail = (e: unknown) => {
     if (e instanceof ApiError && e.fieldErrors.length > 0) form.setFields(e.fieldErrors.map((f) => ({ name: f.field as keyof GroupForm, errors: [f.message] })));
     else void message.error(e instanceof ApiError ? e.title : t("errors.generic"));
@@ -107,12 +108,13 @@ function GroupDrawer({ group, canEdit, onClose, onSaved, onDelete }: {
 
   return (
     <Drawer open width="min(720px, 100vw)" title={group?.name ?? t("admin.groups.new")} onClose={onClose}
-      extra={canEdit && group && <Button danger icon={<DeleteOutlined />} onClick={() => onDelete(group)}>{t("admin.delete")}</Button>}>
+      extra={canEdit && group && !fromBlueId && <Button danger icon={<DeleteOutlined />} onClick={() => onDelete(group)}>{t("admin.delete")}</Button>}>
+      {fromBlueId && <BlueIdPortalNotice what="groups" />}
       <Form<GroupForm> form={form} layout="vertical" disabled={!canEdit} onFinish={(v) => void save(v)} key={group?.id ?? "new"}
         initialValues={group ?? { email: "", name: "", description: null, whoCanPost: "DOMAIN", allowExternal: false, moderated: false }}>
         <Form.Item name="email" label={t("admin.groups.email")} rules={[{ required: !group }]}><Input disabled={!!group} /></Form.Item>
-        <Form.Item name="name" label={t("admin.groups.name")} rules={[{ required: true }]}><Input /></Form.Item>
-        <Form.Item name="description" label={t("admin.groups.description")}><Input.TextArea rows={2} /></Form.Item>
+        <Form.Item name="name" label={t("admin.groups.name")} rules={[{ required: true }]}><Input disabled={fromBlueId} /></Form.Item>
+        <Form.Item name="description" label={t("admin.groups.description")}><Input.TextArea rows={2} disabled={fromBlueId} /></Form.Item>
         <Form.Item name="whoCanPost" label={t("admin.groups.whoCanPost")}>
           <Select options={["ANYONE", "DOMAIN", "MEMBERS", "MANAGERS"].map((v) => ({ value: v, label: t(`admin.groups.post.${v}`) }))} />
         </Form.Item>
@@ -138,7 +140,7 @@ function GroupDrawer({ group, canEdit, onClose, onSaved, onDelete }: {
             columns={[
               { title: t("admin.groups.memberEmail"), render: (_, m) => <Space>{m.email}{!m.userId && <Tag>{t("admin.groups.externalMember")}</Tag>}</Space> },
               { title: t("admin.groups.role"), render: (_, m) => t(`admin.groups.roles.${m.role}`) },
-              { title: <span className="bm-visually-hidden">{t("common.actions")}</span>, render: (_, m) => canEdit &&
+              { title: <span className="bm-visually-hidden">{t("common.actions")}</span>, render: (_, m) => canEdit && !(fromBlueId && m.userId) &&
                 <Button size="small" type="text" icon={<DeleteOutlined />} aria-label={t("admin.groups.removeMember", { email: m.email })}
                   onClick={() => void adminApi.removeMember(group.id, m.id).then(() => onSaved(group.id), fail)} /> },
             ]} />

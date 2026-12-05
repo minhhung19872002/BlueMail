@@ -2349,6 +2349,7 @@
     "security": "Your password, two-step verification and signed-in devices are managed in the BlueID portal.",
     "appPasswords": "App passwords for mail programs (Outlook, Thunderbird, phones) are created and revoked in the BlueID portal.",
     "open": "Open the BlueID portal",
-    "resources": "Shared mailboxes and meeting rooms are created, renamed, turned off and deleted in the BlueID portal (Resource accounts). Here you choose who may use them."
+    "resources": "Shared mailboxes and meeting rooms are created, renamed, turned off and deleted in the BlueID portal (Resource accounts). Here you choose who may use them.",
+    "groups": "This group comes from BlueID: its name, description and the people of your organisation in it are changed in the BlueID portal (Groups). Here you set who may post, moderation and outside members."
   }
 }
