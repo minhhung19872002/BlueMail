@@ -128,5 +128,16 @@ public sealed class BlueIdSignInTests(StackFixture stack)
         create.StatusCode.Should().Be(HttpStatusCode.MethodNotAllowed, "people are created in BlueID; BlueMail offers no such endpoint");
 
         (await admin.GetAsync("/api/v1/admin/users")).StatusCode.Should().Be(HttpStatusCode.OK, "reading the mail side of people stays");
+
+        // The mail side (quota, IMAP) stays BlueMail's; the name and the department are BlueID's.
+        var me = await admin.GetFromJsonAsync<JsonElement>("/api/v1/me");
+        var id = me.GetProperty("data").GetProperty("id").GetString();
+        var detail = (await admin.GetFromJsonAsync<JsonElement>($"/api/v1/admin/users/{id}")).GetProperty("data");
+        var name = detail.GetProperty("displayName").GetString();
+        object Body(string displayName) => new { displayName, isTenantAdmin = false, quotaBytes = 2L << 30, orgUnitId = (Guid?)null, imapEnabled = true };
+        (await admin.PutAsJsonAsync($"/api/v1/admin/users/{id}", Body(name!))).StatusCode.Should().Be(HttpStatusCode.OK);
+        var renamed = await admin.PutAsJsonAsync($"/api/v1/admin/users/{id}", Body("Someone Else"));
+        renamed.StatusCode.Should().Be(HttpStatusCode.Conflict);
+        (await renamed.Content.ReadAsStringAsync()).Should().Contain("managed_by_blueid");
     }
 }

@@ -63,9 +63,9 @@ public sealed class UpdateUserHandler(BlueMailDbContext db, ICurrentUser me, Aud
             throw AppException.BadRequest("cannot_change_own_status"); // an admin cannot lock themselves out
         }
 
-        if (c.OrgUnitId is { } ou && !await db.OrgUnits.AnyAsync(o => o.Id == ou, ct))
+        if (c.DisplayName.Trim() != u.DisplayName || c.OrgUnitId != u.OrgUnitId)
         {
-            throw AppException.NotFound("org_unit_not_found");
+            throw AppException.Conflict("managed_by_blueid"); // the directory sync brings them from BlueID (docs/13)
         }
 
         var old = JsonSerializer.Serialize(new { u.DisplayName, u.IsTenantAdmin, u.QuotaBytes, u.OrgUnitId, u.ImapEnabled });

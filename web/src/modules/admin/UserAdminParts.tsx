@@ -1,4 +1,4 @@
-import { App, Button, Descriptions, Drawer, Form, InputNumber, Select, Space, Switch, Table, Tag, Typography } from "antd";
+import { App, Button, Descriptions, Drawer, Form, InputNumber, Space, Switch, Table, Tag, Typography } from "antd";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { ApiError } from "../../api/client";
@@ -35,18 +35,16 @@ export function UserDrawer({ id, onClose }: { id: string; onClose: () => void })
             { key: "usage", label: t("admin.users.storage"), children: `${bytes(u.usedBytes, i18n.language)} / ${bytes(u.quotaBytes, i18n.language)}` },
             { key: "last", label: t("adminUsers.lastLogin"), children: u.lastLoginAt ? dateTime(u.lastLoginAt, fmt) : t("adminUsers.never") },
             { key: "aliases", label: t("admin.users.aliases"), children: u.aliases.length ? u.aliases.join(", ") : "—" },
+            { key: "unit", label: t("admin.users.orgUnit"), children: (units.data ?? []).find((o) => o.id === u.orgUnitId)?.name ?? "—" },
           ]} />
           <BlueIdPortalNotice what="people" />
           <Form layout="vertical" disabled={!canEdit} key={u.id + u.quotaBytes}
-            initialValues={{ quotaGb: u.quotaBytes / GB, orgUnitId: u.orgUnitId, imapEnabled: u.imapEnabled }}
-            onFinish={(v: { quotaGb: number; orgUnitId: string | null; imapEnabled: boolean }) =>
+            initialValues={{ quotaGb: u.quotaBytes / GB, imapEnabled: u.imapEnabled }}
+            onFinish={(v: { quotaGb: number; imapEnabled: boolean }) =>
               void adminApi.updateUser(id, { displayName: u.displayName, isTenantAdmin: u.isTenantAdmin, quotaBytes: Math.round(v.quotaGb * GB),
-                orgUnitId: v.orgUnitId ?? null, imapEnabled: v.imapEnabled })
+                orgUnitId: u.orgUnitId, imapEnabled: v.imapEnabled })
                 .then(() => { void message.success(t("settings.saved")); return refresh(); }, fail)}>
             <Form.Item name="quotaGb" label={t("admin.users.quotaGb")}><InputNumber min={0.1} step={1} /></Form.Item>
-            <Form.Item name="orgUnitId" label={t("admin.users.orgUnit")}>
-              <Select allowClear options={(units.data ?? []).map((o) => ({ value: o.id, label: o.name }))} />
-            </Form.Item>
             <Form.Item name="imapEnabled" valuePropName="checked" label={t("admin.users.imap")}><Switch /></Form.Item>
             {canEdit && <Button type="primary" htmlType="submit">{t("admin.save")}</Button>}
           </Form>
