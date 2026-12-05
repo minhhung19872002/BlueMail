@@ -1,0 +1,139 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Text;
+using BlueMail.Application.Features.Compliance;
+using BlueMail.Domain.Contacts;
+using BlueMail.Domain.Identity;
+using BlueMail.Domain.Mail;
+using BlueMail.Domain.Tenants;
+using BlueMail.Infrastructure.Configuration;
+using BlueMail.Infrastructure.Persistence;
+using BlueMail.IntegrationTests.Infrastructure;
+using BlueMail.MailStore;
+using BlueMail.Mime;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace BlueMail.IntegrationTests;
+
+/// <summary>
+/// docs/13 B2, contract 7.5/7.5a: a person or tenant BlueID deleted for good loses their data in BlueMail, except what a legal
+/// hold keeps (PROMPT: "delete on request unless under legal hold", docs/00 D22).
+/// </summary>
+[Collection(StackCollection.Name)]
+public sealed class BlueIdErasureTests(StackFixture stack)
+{
+    private async Task<HttpStatusCode> Push(string set)
+    {
+        using var c = stack.BlueIdApi.CreateClient();
+        using var body = new StringContent(set, Encoding.ASCII);
+        body.Headers.ContentType = new MediaTypeHeaderValue("application/secevent+jwt");
+        return (await c.PostAsync("/blueid/events", body)).StatusCode;
+    }
+
+    private async Task<T> Db<T>(Func<BlueMailDbContext, Task<T>> read)
+    {
+        await using var scope = stack.BlueIdApi.Services.CreateAsyncScope();
+        return await read(scope.ServiceProvider.GetRequiredService<BlueMailDbContext>());
+    }
+
+    private static async Task Until(Func<Task<bool>> done, string what)
+    {
+        var deadline = DateTime.UtcNow.AddSeconds(60);
+        while (!await done())
+        {
+            DateTime.UtcNow.Should().BeBefore(deadline, what);
+            await Task.Delay(250);
+        }
+    }
+
+    /// <summary>A licensed person who signed in once, with three messages (one under a legal hold), a contact and settings.</summary>
+    private async Task<(string Sub, string Tid, Guid Tenant, Guid User, Guid Mailbox, Guid Held)> PersonWithDataAsync()
+    {
+        var sub = Guid.NewGuid().ToString();
+        var tid = Guid.NewGuid().ToString();
+        using (var api = stack.BlueIdClient(stack.BlueId.UserToken(sub, tid, $"er-{sub[..6]}@acme-bid.test", licenses: ["mail.standard"])))
+        {
+            (await api.GetAsync("/api/v1/me")).StatusCode.Should().Be(HttpStatusCode.OK);
+        }
+
+        var (tenant, user) = (BlueIdKeys.Of(tid), BlueIdKeys.Of(sub));
+        var mailbox = await Db(db => db.Mailboxes.IgnoreQueryFilters().Where(m => m.OwnerId == user).Select(m => m.Id).SingleAsync());
+        var ids = new List<Guid>();
+        await using (var scope = stack.BlueIdApi.Services.CreateAsyncScope())
+        {
+            var store = scope.ServiceProvider.GetRequiredService<PgMailStore>();
+            for (var i = 0; i < 3; i++)
+            {
+                var raw = new MessageBuilder
+                {
+                    From = new MailboxAddress(null, "an@doitac.test"), To = [new MailboxAddress(null, $"er-{sub[..6]}@acme-bid.test")],
+                    Subject = $"Erasure {i}", MessageId = Guid.NewGuid().ToString("N") + "@doitac.test", TextBody = "personal " + Guid.NewGuid(),
+                }.ToBytes();
+                var s = new MemoryStream(raw, writable: false);
+                var facts = MessageFacts.Extract(MimeMessage.Parse(s), s);
+                s.Position = 0;
+                ids.Add((await store.DeliverAsync(new DeliveryRequest(tenant, s, facts, [new MailboxDelivery(mailbox, [SystemLabels.Inbox])],
+                    DateTimeOffset.UtcNow)))[0].MessageId);
+            }
+
+            var db = scope.ServiceProvider.GetRequiredService<BlueMailDbContext>();
+            db.Contacts.Add(new Contact { TenantId = tenant, UserId = user, DisplayName = "Bạn của tôi" });
+            db.UserSettings.Add(new UserSettings { TenantId = tenant, UserId = user, Settings = "{}", UpdatedAt = DateTimeOffset.UtcNow });
+            await db.SaveChangesAsync();
+            // A hold on one message (as compliance.f_recompute_hold_counts would set it).
+            await db.Database.ExecuteSqlAsync($"UPDATE mail.messages SET legal_hold_count = 1 WHERE tenant_id = {tenant} AND id = {ids[0]}");
+        }
+
+        return (sub, tid, tenant, user, mailbox, ids[0]);
+    }
+
+    [Fact]
+    public async Task A_person_deleted_for_good_loses_their_data_except_what_a_legal_hold_keeps()
+    {
+        var (sub, tid, tenant, user, mailbox, held) = await PersonWithDataAsync();
+
+        // A soft delete (restorable for 30 days) only revokes: the data stays.
+        (await Push(stack.BlueId.Set("user.deleted", "user", sub, tid, new { restoreUntil = "2027-01-05T00:00:00Z", permanent = false })))
+            .Should().Be(HttpStatusCode.Accepted);
+        (await Db(db => db.Contacts.IgnoreQueryFilters().CountAsync(c => c.UserId == user))).Should().Be(1);
+
+        (await Push(stack.BlueId.Set("user.deleted", "user", sub, tid, new { permanent = true }))).Should().Be(HttpStatusCode.Accepted);
+        await Until(() => Db(db => db.Contacts.IgnoreQueryFilters().AllAsync(c => c.UserId != user)), "the erasure runs as a background job");
+        await Until(() => Db(db => db.Users.IgnoreQueryFilters().AnyAsync(u => u.Id == user && u.Status == UserStatus.Deleted && u.DisplayName == "")),
+            "the person's row keeps only its keys");
+
+        var messages = await Db(db => db.Messages.IgnoreQueryFilters().Where(m => m.TenantId == tenant && m.MailboxId == mailbox)
+            .Select(m => new { m.Id, m.DeletedAt, m.ExpungedAt }).ToListAsync());
+        messages.Should().HaveCount(3).And.OnlyContain(m => m.DeletedAt != null, "nothing stays visible");
+        messages.Single(m => m.Id == held).ExpungedAt.Should().BeNull("the legal hold keeps it");
+        messages.Where(m => m.Id != held).Should().OnlyContain(m => m.ExpungedAt != null);
+        (await Db(db => db.UserSettings.IgnoreQueryFilters().CountAsync(s => s.UserId == user))).Should().Be(0);
+        (await Db(db => db.Mailboxes.IgnoreQueryFilters().Where(m => m.Id == mailbox).Select(m => m.LockReason).SingleAsync()))
+            .Should().Be(PersonalDataEraser.Erased);
+
+        // Once more (BlueID sends events at least once): nothing else to do.
+        await using var scope = stack.BlueIdApi.Services.CreateAsyncScope();
+        var again = await scope.ServiceProvider.GetRequiredService<PersonalDataEraser>().EraseUserAsync(tenant, user, default);
+        again.Should().Be(new ErasureResult(0, 1, 0));
+    }
+
+    [Fact]
+    public async Task A_deleted_tenant_stays_out_and_its_data_goes()
+    {
+        var (_, tid, tenant, user, mailbox, held) = await PersonWithDataAsync();
+        (await Push(stack.BlueId.Set("tenant.deleted", "tenant", tid, tid, new { deletedAt = DateTimeOffset.UtcNow }))).Should().Be(HttpStatusCode.Accepted);
+        var row = await Db(db => db.Tenants.IgnoreQueryFilters().SingleAsync(t => t.Id == tenant));
+        row.Status.Should().Be(TenantStatus.Suspended);
+        row.DeletedAt.Should().NotBeNull();
+
+        await Until(() => Db(db => db.Users.IgnoreQueryFilters().AnyAsync(u => u.Id == user && u.Status == UserStatus.Deleted)), "the tenant's people are erased");
+        await Until(async () => await Db(db => db.Messages.IgnoreQueryFilters().CountAsync(m => m.TenantId == tenant && m.MailboxId == mailbox && m.ExpungedAt == null)) == 1,
+            "only the held message stays");
+        (await Db(db => db.Messages.IgnoreQueryFilters().AnyAsync(m => m.Id == held && m.ExpungedAt == null))).Should().BeTrue();
+
+        // tenant.deleted is final: a late tenant.resumed does not bring it back.
+        (await Push(stack.BlueId.Set("tenant.resumed", "tenant", tid, tid, new { }))).Should().Be(HttpStatusCode.Accepted);
+        (await Db(db => db.Tenants.IgnoreQueryFilters().Where(t => t.Id == tenant).Select(t => t.Status).SingleAsync())).Should().Be(TenantStatus.Suspended);
+    }
+}

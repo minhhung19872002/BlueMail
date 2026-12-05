@@ -549,3 +549,17 @@ context `blueid-feed` của ảnh `server`, thư mục rỗng), `Directory.Packa
 - Chỉ `RecipientResolver` quyết định (trả `NotOurDomain`), nên mọi đường gửi dùng chung một luật. Các chỗ coi người gửi là "trong tổ chức"
   (nhóm, phân loại, cảnh báo bên ngoài) vẫn xem tên miền relay là của tenant.
 - Khi BlueID có trường dịch vụ cho tên miền (R9), giá trị đó có thể làm mặc định lúc tên miền đến; lựa chọn của quản trị viên vẫn thắng.
+
+## D40. Xoá vĩnh viễn dữ liệu của một người / một tenant (2026-12-06)
+
+BlueID gửi `user.deleted` với `permanent=true` (sau 30 ngày xoá mềm) và `tenant.deleted` (hợp đồng 7.5, 7.5a); PROMPT yêu cầu
+"xoá vĩnh viễn theo yêu cầu (trừ khi đang giữ pháp lý)". `PersonalDataEraser` (job Hangfire, idempotent):
+- Thư: mọi thư của hộp thư người đó đi qua `ExpungeSql` (D22) — biến khỏi mọi giao diện; thư đang bị giữ hoặc chưa qua KEEP_MIN
+  còn lưu và được `ExpungeReleasedAsync` xoá khi hết giữ; đối tượng S3 do bộ gom blob xoá (D34). Hộp thư khoá với lý do `erased`
+  (đồng bộ giấy phép không mở lại).
+- Dữ liệu riêng khác của người đó (danh bạ, lịch, việc, cài đặt, bộ lọc, chữ ký, mẫu, tự trả lời, chuyển tiếp, thư nháp, hàng gửi,
+  bí danh, huấn luyện lọc rác…): xoá hẳn (`PersonalTables`; bảng mới có dữ liệu riêng của người dùng phải thêm vào đó).
+- Giữ lại: dòng `identity.users` (khoá của nhật ký và lệnh giữ) nhưng xoá tên, ngôn ngữ, múi giờ; nhật ký kiểm toán, nhật ký đăng
+  nhập, bản ghi lệnh giữ (bằng chứng của việc đã xảy ra, có thời hạn lưu riêng). Tệp tải lên tự hết hạn.
+- Tenant: trạng thái tạm ngừng + `deleted_at` (không `tenant.resumed` nào mở lại), tên miền xoá (MX từ chối), rồi xoá từng người và
+  mọi hộp thư còn lại (cả hộp thư dùng chung).

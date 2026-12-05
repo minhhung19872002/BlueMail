@@ -1,0 +1,131 @@
+using BlueMail.Domain.Identity;
+using BlueMail.Domain.Mail;
+using BlueMail.Domain.Tenants;
+using BlueMail.Infrastructure.Persistence;
+using BlueMail.Infrastructure.Security;
+using BlueMail.MailStore;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
+using Npgsql;
+
+namespace BlueMail.Application.Features.Compliance;
+
+/// <summary>How much an erasure removed: messages taken out of every view, of them still stored for a legal hold or KEEP_MIN, other rows.</summary>
+public sealed record ErasureResult(int Messages, int Kept, int Rows);
+
+/// <summary>
+/// Permanent deletion of a person's data (PROMPT "GDPR and similar laws": delete on request unless under legal hold), started
+/// by BlueID's <c>user.deleted</c> with <c>permanent=true</c> and <c>tenant.deleted</c> (contract 7.5, docs/13 B2).
+/// Mail goes through the store's expunge (docs/00 D22): held messages and those inside KEEP_MIN leave every view and are
+/// expunged later by <c>ExpungeReleasedAsync</c>; their S3 objects go with the blob collector (D34). Everything else that is
+/// the person's own (contacts, calendar, tasks, settings, filters, aliases…) is deleted outright. The audit log and the
+/// legal hold records stay (they are the record of what happened). Idempotent: running it again changes nothing more.
+/// </summary>
+public sealed class PersonalDataEraser(BlueMailDbContext db, PgMailStore store, ISessionValidator sessions, ILogger<PersonalDataEraser> log)
+{
+    public const string Erased = "erased";
+    private const int Batch = 5000;
+
+    /// <summary>Tables with the person's own rows: (table, column naming the person). All have tenant_id.</summary>
+    internal static readonly (string Table, string Column)[] PersonalTables =
+    [
+        ("cal.calendar_feeds", "user_id"), ("cal.calendar_shares", "owner_user_id"), ("cal.events", "user_id"), ("cal.tasks", "user_id"),
+        ("contact.contact_groups", "user_id"), ("contact.contact_shares", "owner_user_id"), ("contact.contacts", "user_id"),
+        ("contact.directory_overrides", "user_id"),
+        ("identity.shared_mailbox_members", "user_id"), ("identity.user_aliases", "user_id"),
+        ("mail.blocked_senders", "user_id"), ("mail.bulk_jobs", "user_id"), ("mail.drafts", "user_id"), ("mail.filter_jobs", "user_id"),
+        ("mail.filters", "user_id"), ("mail.forwarding", "user_id"), ("mail.outgoing", "user_id"), ("mail.safe_senders", "user_id"),
+        ("mail.signatures", "user_id"), ("mail.snoozes", "user_id"), ("mail.templates", "user_id"), ("mail.user_settings", "user_id"),
+        ("mail.vacation", "user_id"), ("mail.vacation_replies", "user_id"), ("migration.import_jobs", "user_id"), ("spam.training", "user_id"),
+    ];
+
+    /// <summary>The statements, from the fixed table names above only (parameters @t tenant, @u user).</summary>
+    private static readonly string[] DeleteSql = [.. PersonalTables.Select(x => "DELETE FROM " + x.Table + " WHERE tenant_id = @t AND " + x.Column + " = @u")];
+
+    public async Task<ErasureResult> EraseUserAsync(Guid tenantId, Guid userId, CancellationToken ct)
+    {
+        var user = await db.Users.IgnoreQueryFilters().FirstOrDefaultAsync(u => u.Id == userId && u.TenantId == tenantId, ct);
+        if (user is null)
+        {
+            return new ErasureResult(0, 0, 0);
+        }
+
+        // First nobody signs in as the person any more, then the data goes.
+        user.Status = UserStatus.Deleted;
+        user.DeletedAt ??= DateTimeOffset.UtcNow;
+        user.SecurityStamp = Guid.NewGuid().ToString("N");
+        await db.SaveChangesAsync(ct);
+        await sessions.InvalidateUserAsync(userId);
+
+        var mailboxes = await db.Mailboxes.IgnoreQueryFilters()
+            .Where(m => m.TenantId == tenantId && m.OwnerId == userId && m.OwnerKind == MailboxOwnerKind.User).Select(m => m.Id).ToListAsync(ct);
+        var (messages, kept) = await EraseMailboxesAsync(tenantId, mailboxes, ct);
+
+        var rows = 0;
+        foreach (var sql in DeleteSql)
+        {
+            rows += await db.Database.ExecuteSqlRawAsync(sql, [new NpgsqlParameter("t", tenantId), new NpgsqlParameter("u", userId)], ct);
+        }
+
+        // The row stays as the key of the audit log and holds; what describes the person goes.
+        await db.Users.IgnoreQueryFilters().Where(u => u.Id == userId)
+            .ExecuteUpdateAsync(u => u.SetProperty(x => x.DisplayName, "").SetProperty(x => x.Locale, (string?)null)
+                .SetProperty(x => x.TimeZone, (string?)null), ct);
+
+        log.LogInformation("Erased the data of user {UserId}: {Messages} messages removed, {Kept} of the mailbox still kept by holds or retention, {Rows} other rows",
+            userId, messages, kept, rows);
+        return new ErasureResult(messages, kept, rows);
+    }
+
+    /// <summary>A tenant that ended at BlueID (contract 7.5 tenant.deleted): nobody of it signs in again, and its data goes.</summary>
+    public async Task<ErasureResult> EraseTenantAsync(Guid tenantId, CancellationToken ct)
+    {
+        var now = DateTimeOffset.UtcNow;
+        await db.Tenants.IgnoreQueryFilters().Where(t => t.Id == tenantId)
+            .ExecuteUpdateAsync(t => t.SetProperty(x => x.Status, TenantStatus.Suspended).SetProperty(x => x.DeletedAt, x => x.DeletedAt ?? now), ct);
+
+        // No mail is accepted for its domains any more (the recipient resolver knows only live domains).
+        await db.Domains.IgnoreQueryFilters().Where(d => d.TenantId == tenantId && d.DeletedAt == null)
+            .ExecuteUpdateAsync(d => d.SetProperty(x => x.DeletedAt, now), ct);
+
+        var total = new ErasureResult(0, 0, 0);
+        foreach (var userId in await db.Users.IgnoreQueryFilters().Where(u => u.TenantId == tenantId).Select(u => u.Id).ToListAsync(ct))
+        {
+            var r = await EraseUserAsync(tenantId, userId, ct);
+            total = new ErasureResult(total.Messages + r.Messages, total.Kept + r.Kept, total.Rows + r.Rows);
+        }
+
+        // Shared mailboxes and every other mailbox of the tenant.
+        var rest = await db.Mailboxes.IgnoreQueryFilters().Where(m => m.TenantId == tenantId).Select(m => m.Id).ToListAsync(ct);
+        var (messages, kept) = await EraseMailboxesAsync(tenantId, rest, ct);
+        return new ErasureResult(total.Messages + messages, kept, total.Rows);
+    }
+
+    /// <summary>Expunges every message of the mailboxes and locks them; returns (deleted for good, kept hidden by a hold or KEEP_MIN).</summary>
+    private async Task<(int Messages, int Kept)> EraseMailboxesAsync(Guid tenantId, IReadOnlyList<Guid> mailboxIds, CancellationToken ct)
+    {
+        var messages = 0;
+        foreach (var mailboxId in mailboxIds)
+        {
+            await db.Mailboxes.IgnoreQueryFilters().Where(m => m.Id == mailboxId && m.LockReason != Erased)
+                .ExecuteUpdateAsync(m => m.SetProperty(x => x.LockedAt, DateTimeOffset.UtcNow).SetProperty(x => x.LockReason, Erased), ct);
+            var access = PgMailStore.SystemAccess(tenantId, mailboxId);
+            while (true)
+            {
+                var ids = await db.Messages.IgnoreQueryFilters()
+                    .Where(m => m.TenantId == tenantId && m.MailboxId == mailboxId && m.DeletedAt == null && m.ExpungedAt == null)
+                    .OrderBy(m => m.Id).Select(m => m.Id).Take(Batch).ToListAsync(ct);
+                if (ids.Count == 0)
+                {
+                    break;
+                }
+
+                messages += (await store.ApplyAsync(access, ids, new MessageChange { Expunge = true }, ct)).Messages;
+            }
+        }
+
+        var kept = mailboxIds.Count == 0 ? 0 : await db.Messages.IgnoreQueryFilters()
+            .CountAsync(m => m.TenantId == tenantId && mailboxIds.Contains(m.MailboxId) && m.ExpungedAt == null, ct);
+        return (messages, kept);
+    }
+}

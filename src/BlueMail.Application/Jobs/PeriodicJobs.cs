@@ -43,6 +43,23 @@ public sealed class PeriodicJobs(IServiceScopeFactory scopes, ILogger<PeriodicJo
         await scope.ServiceProvider.GetRequiredService<Features.BlueId.BlueIdDirectorySync>().SyncTenantAsync(tid, null, ct);
     }
 
+    /// <summary>A person BlueID deleted for good (contract 7.5a): their data goes, except what a legal hold keeps.</summary>
+    [AutomaticRetry(Attempts = 5)]
+    public async Task EraseBlueIdUserAsync(string tid, string sub, CancellationToken ct)
+    {
+        await using var scope = scopes.CreateAsyncScope();
+        await scope.ServiceProvider.GetRequiredService<Features.Compliance.PersonalDataEraser>()
+            .EraseUserAsync(BlueMail.Infrastructure.Configuration.BlueIdKeys.Of(tid), BlueMail.Infrastructure.Configuration.BlueIdKeys.Of(sub), ct);
+    }
+
+    /// <summary>A tenant that ended at BlueID (contract 7.5 tenant.deleted).</summary>
+    [AutomaticRetry(Attempts = 5)]
+    public async Task EraseBlueIdTenantAsync(string tid, CancellationToken ct)
+    {
+        await using var scope = scopes.CreateAsyncScope();
+        await scope.ServiceProvider.GetRequiredService<Features.Compliance.PersonalDataEraser>().EraseTenantAsync(BlueMail.Infrastructure.Configuration.BlueIdKeys.Of(tid), ct);
+    }
+
     /// <summary>Outlook "AutoArchive": for every user who turned it on, old read Inbox mail is archived.</summary>
     [DisableConcurrentExecution(timeoutInSeconds: 600)]
     [AutomaticRetry(Attempts = 2)]

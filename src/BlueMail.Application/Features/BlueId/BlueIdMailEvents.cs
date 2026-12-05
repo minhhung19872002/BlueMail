@@ -49,6 +49,13 @@ public sealed class BlueIdMailEvents(BlueMailDbContext db, BlueIdDirectoryMirror
             case "tenant.resumed":
                 await TenantStatusAsync(e.TenantId, TenantStatus.Active, ct);
                 break;
+            case "tenant.deleted":
+                // Contract 7.5: never again, and its data goes (a job; legal holds keep what they hold).
+                await TenantStatusAsync(e.TenantId, TenantStatus.Suspended, ct);
+                await db.Tenants.IgnoreQueryFilters().Where(t => t.Id == BlueIdKeys.Of(e.TenantId) && t.DeletedAt == null)
+                    .ExecuteUpdateAsync(t => t.SetProperty(x => x.DeletedAt, DateTimeOffset.UtcNow), ct);
+                jobs.Enqueue<Jobs.PeriodicJobs>(j => j.EraseBlueIdTenantAsync(e.TenantId, CancellationToken.None));
+                break;
             case "tenant.domain_verified":
                 await DomainAsync(e, verified: true, ct);
                 break;
@@ -145,6 +152,8 @@ public sealed class BlueIdMailEvents(BlueMailDbContext db, BlueIdDirectoryMirror
         {
             await db.Users.IgnoreQueryFilters().Where(u => u.Id == userId && u.DeletedAt == null)
                 .ExecuteUpdateAsync(u => u.SetProperty(x => x.DeletedAt, DateTimeOffset.UtcNow), ct);
+            // The data goes in a job (a large mailbox takes longer than this answer may); legal holds keep what they hold.
+            jobs.Enqueue<Jobs.PeriodicJobs>(j => j.EraseBlueIdUserAsync(e.TenantId, e.SubjectId, CancellationToken.None));
         }
     }
 
@@ -166,7 +175,8 @@ public sealed class BlueIdMailEvents(BlueMailDbContext db, BlueIdDirectoryMirror
     private async Task TenantStatusAsync(string tid, TenantStatus status, CancellationToken ct)
     {
         var tenantId = BlueIdKeys.Of(tid);
-        var changed = await db.Tenants.IgnoreQueryFilters().Where(t => t.Id == tenantId && t.Status != status)
+        // A deleted tenant stays out (tenant.deleted is final, contract 7.5).
+        var changed = await db.Tenants.IgnoreQueryFilters().Where(t => t.Id == tenantId && t.Status != status && t.DeletedAt == null)
             .ExecuteUpdateAsync(u => u.SetProperty(t => t.Status, status), ct);
         if (changed > 0 && status != TenantStatus.Active)
         {

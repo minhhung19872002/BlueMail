@@ -16,6 +16,7 @@ public static class ComplianceServiceRegistration
     {
         services.AddScoped<ComplianceScope>();
         services.AddScoped<ExportBuilder>();
+        services.AddScoped<PersonalDataEraser>();
         services.AddScoped<ExportDownloads>();
         services.AddScoped<MailImporter>();
         services.AddSingleton(ImportOptionsFrom(cfg));
