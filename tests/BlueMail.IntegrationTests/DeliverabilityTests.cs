@@ -115,6 +115,56 @@ public partial class DeliverabilityTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task A_late_bounce_does_not_reach_a_sender_whose_mailbox_was_locked_since()
+    {
+        // BUG-110: a locked mailbox (mail licence gone, or erased: docs/00 D40) receives nothing, DSNs included.
+        using var api = await Client("fatima@acme.test");
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        var o = await SendAsync(api, new { to = new[] { new { address = $"gone-{tag}@partner.test" } }, subject = "Locked " + tag, html = "<p>x</p>" });
+        await using var mx = new FakeMx();
+        (await Worker(mx).RunOnceAsync(default)).Should().BeGreaterThan(0);
+        var queued = await Db(db => db.OutboundMessages.IgnoreQueryFilters().AsNoTracking().SingleAsync(m => m.OutgoingId == o.Id));
+        var verp = stack.Api.Services.GetRequiredService<Verp>();
+        var dsn = Crlf($"""
+            From: MAILER-DAEMON@mx.partner.test
+            To: {verp.Encode(queued.Id, "acme.test")}
+            Subject: Undelivered Mail Returned to Sender
+            Message-ID: <locked-{tag}@mx.partner.test>
+            MIME-Version: 1.0
+            Content-Type: multipart/report; report-type=delivery-status; boundary="b"
+
+            --b
+            Content-Type: text/plain
+
+            Mailbox removed.
+            --b
+            Content-Type: message/delivery-status
+
+            Reporting-MTA: dns; mx.partner.test
+
+            Final-Recipient: rfc822; gone-{tag}@partner.test
+            Action: failed
+            Status: 5.1.1
+            --b--
+            """);
+        var sender = queued.SenderUserId!.Value;
+        await Db(db => db.Mailboxes.IgnoreQueryFilters().Where(m => m.OwnerId == sender).ExecuteUpdateAsync(m => m.SetProperty(x => x.LockedAt, DateTimeOffset.UtcNow)));
+        try
+        {
+            await using (var scope = stack.ApiScope())
+            {
+                (await scope.ServiceProvider.GetRequiredService<FeedbackProcessor>().HandleAsync(dsn, queued.Id, default)).Should().Be(1, "the bounce itself is recorded");
+            }
+
+            (await Db(db => db.Messages.IgnoreQueryFilters().AnyAsync(m => m.RfcMessageId == $"locked-{tag}@mx.partner.test"))).Should().BeFalse();
+        }
+        finally
+        {
+            await Db(db => db.Mailboxes.IgnoreQueryFilters().Where(m => m.OwnerId == sender).ExecuteUpdateAsync(m => m.SetProperty(x => x.LockedAt, (DateTimeOffset?)null)));
+        }
+    }
+
+    [Fact]
     public async Task Complaints_and_bounces_above_the_threshold_pause_sending_until_an_admin_allows_it()
     {
         using var api = await Client("sofia@acme.test");

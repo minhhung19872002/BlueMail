@@ -243,6 +243,35 @@ public class SendingTests(StackFixture stack)
         Db(db => db.OutboundRecipients.IgnoreQueryFilters().AsNoTracking().Where(r => r.OutboundMessageId == messageId).OrderBy(r => r.Rcpt).ToListAsync());
 
     [Fact]
+    public async Task A_failure_dsn_does_not_reach_a_sender_whose_mailbox_was_locked_since()
+    {
+        // BUG-110: a locked mailbox (mail licence gone, or erased: docs/00 D40) receives nothing, DSNs included.
+        await using var mx = new FakeMx();
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        mx.Rcpt[$"bad-{tag}@partner.test"] = () => new SmtpReply(550, "5.1.1", "No such user");
+        await Db(db => db.OutboundRecipients.IgnoreQueryFilters().Where(r => r.Status == RecipientDeliveryStatus.Queued)
+            .ExecuteUpdateAsync(r => r.SetProperty(x => x.NextAttemptAt, DateTimeOffset.UtcNow.AddDays(1))));
+        var (msgId, rfcId) = await QueueExternal("lucas@acme.test", $"bad-{tag}@partner.test");
+        var sender = await Db(db => db.OutboundMessages.IgnoreQueryFilters().Where(m => m.Id == msgId).Select(m => m.SenderUserId!.Value).SingleAsync());
+        await Db(db => db.Mailboxes.IgnoreQueryFilters().Where(m => m.OwnerId == sender).ExecuteUpdateAsync(m => m.SetProperty(x => x.LockedAt, DateTimeOffset.UtcNow)));
+        try
+        {
+            var now = DateTimeOffset.UtcNow;
+            var worker = Worker(mx, () => now);
+            while (await worker.RunOnceAsync(default) > 0)
+            {
+            }
+
+            (await Recipients(msgId)).Single().Status.Should().Be(RecipientDeliveryStatus.Bounced);
+            (await Db(db => db.Messages.IgnoreQueryFilters().CountAsync(m => m.InReplyTo == rfcId))).Should().Be(0);
+        }
+        finally
+        {
+            await Db(db => db.Mailboxes.IgnoreQueryFilters().Where(m => m.OwnerId == sender).ExecuteUpdateAsync(m => m.SetProperty(x => x.LockedAt, (DateTimeOffset?)null)));
+        }
+    }
+
+    [Fact]
     public async Task Delivery_per_recipient_outcomes_retry_schedule_suppression_and_dsn()
     {
         await using var mx = new FakeMx();
