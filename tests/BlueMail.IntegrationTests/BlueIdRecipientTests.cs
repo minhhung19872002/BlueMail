@@ -1,8 +1,11 @@
 using System.Net;
 using System.Net.Http.Headers;
 using System.Text;
+using BlueMail.Domain.Tenants;
+using BlueMail.Infrastructure.Persistence;
 using BlueMail.IntegrationTests.Infrastructure;
 using BlueMail.MailStore;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace BlueMail.IntegrationTests;
@@ -61,5 +64,37 @@ public sealed class BlueIdRecipientTests(StackFixture stack)
         // The mail licence goes: the mailbox keeps its mail and receives nothing new.
         await Push(stack.BlueId.Set("user.license_changed", "user", lan.Sub, tid, new { added = Array.Empty<string>(), removed = new[] { "mail.standard" } }));
         (await Resolve(lan.Email)).Status.Should().Be(RecipientStatus.MailboxDisabled);
+    }
+
+    [Fact]
+    public async Task On_an_internal_relay_domain_only_mailboxes_here_receive_and_everyone_else_goes_out()
+    {
+        var tid = Guid.NewGuid().ToString();
+        var domain = $"x{Guid.NewGuid():N}"[..12] + ".bid.test";
+        await Push(stack.BlueId.Set("tenant.domain_verified", "tenant", tid, tid, new { domain }));
+        await using (var scope = stack.BlueIdApi.Services.CreateAsyncScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<BlueMailDbContext>().Domains.IgnoreQueryFilters().Where(d => d.Domain == domain)
+                .ExecuteUpdateAsync(d => d.SetProperty(x => x.MailRouting, DomainMailRouting.InternalRelay));
+        }
+
+        var lan = new FakeBlueId.Person(Guid.NewGuid().ToString(), tid, "lan@" + domain, [], ["mail.standard"]);
+        using (var api = stack.BlueIdClient(stack.BlueId.UserToken(lan.Sub, lan.Tid, lan.Email)))
+        {
+            (await api.GetAsync("/api/v1/me")).StatusCode.Should().Be(HttpStatusCode.OK);
+        }
+
+        (await Resolve(lan.Email)).Status.Should().Be(RecipientStatus.Ok);
+        stack.BlueId.AddAddress("lan.nguyen@" + domain, lan);
+        (await Resolve("lan.nguyen@" + domain)).Status.Should().Be(RecipientStatus.Ok, "an alias of a mailbox here");
+
+        // A person whose mailbox is at the other mail system (no mailbox here, enabled or not) and an unknown address go out.
+        var minh = new FakeBlueId.Person(Guid.NewGuid().ToString(), tid, "minh@" + domain, [], []);
+        stack.BlueId.AddAddress(minh.Email, minh);
+        (await Resolve(minh.Email)).Status.Should().Be(RecipientStatus.NotOurDomain);
+        var gone = new FakeBlueId.Person(Guid.NewGuid().ToString(), tid, "gone@" + domain, [], []);
+        stack.BlueId.AddAddress(gone.Email, gone, status: "disabled");
+        (await Resolve(gone.Email)).Status.Should().Be(RecipientStatus.NotOurDomain);
+        (await Resolve("nobody@" + domain)).Status.Should().Be(RecipientStatus.NotOurDomain);
     }
 }

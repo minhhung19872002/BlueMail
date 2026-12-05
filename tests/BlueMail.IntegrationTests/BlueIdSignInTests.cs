@@ -46,6 +46,35 @@ public sealed class BlueIdSignInTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task Language_and_time_zone_chosen_in_bluemail_stay_when_blueid_sends_its_profile_again()
+    {
+        // BUG-107: the copy took BlueID's locale at every refresh, so a choice made in BlueMail's settings was lost within minutes.
+        var sub = Guid.NewGuid().ToString();
+        var tid = Guid.NewGuid().ToString();
+        var email = $"reg-{sub[..6]}@acme-bid.test";
+        string Token(string name, string locale) => stack.BlueId.UserToken(sub, tid, email, tweak: c => { c["name"] = name; c["locale"] = locale; c["zoneinfo"] = "Europe/London"; });
+
+        using (var api = stack.BlueIdClient(Token("Lan", "en")))
+        {
+            var me = await Data(await api.GetAsync("/api/v1/me"));
+            (me.GetProperty("locale").GetString(), me.GetProperty("timeZone").GetString()).Should().Be(("en", "Europe/London"), "BlueID's profile is the default");
+            (await api.PutAsJsonAsync("/api/v1/me/profile", new { locale = "vi", timeZone = "Asia/Ho_Chi_Minh" })).EnsureSuccessStatusCode();
+        }
+
+        // BlueID sends the profile again (a changed name makes the copy refresh): the name follows BlueID, the regional choice stays,
+        // and the server answers in the chosen language.
+        using (var api = stack.BlueIdClient(Token("Lan Nguyen", "en")))
+        {
+            var me = await Data(await api.GetAsync("/api/v1/me"));
+            me.GetProperty("displayName").GetString().Should().Be("Lan Nguyen");
+            (me.GetProperty("locale").GetString(), me.GetProperty("timeZone").GetString()).Should().Be(("vi", "Asia/Ho_Chi_Minh"));
+            var refused = await api.PutAsJsonAsync("/api/v1/me/profile", new { locale = "xx" });
+            refused.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+            JsonDocument.Parse(await refused.Content.ReadAsStringAsync()).RootElement.GetProperty("errors")[0].GetProperty("message").GetString().Should().Be("Lựa chọn không hợp lệ.");
+        }
+    }
+
+    [Fact]
     public async Task Tokens_for_another_resource_issuer_or_type_and_app_tokens_are_refused()
     {
         var sub = Guid.NewGuid().ToString();

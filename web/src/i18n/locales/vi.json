@@ -1027,6 +1027,7 @@
       "1": "Thứ hai",
       "6": "Thứ bảy"
     },
+    "nameInBlueId": "Đổi tên ở BlueID",
     "saveProfile": "Lưu",
     "mail": "Thư",
     "pageSize": "Số hội thoại mỗi trang",
@@ -1240,6 +1241,14 @@
       "rotate": "Đổi khoá DKIM",
       "catchAll": "Địa chỉ nhận thư lạc",
       "catchAllHint": "Thư gửi tới địa chỉ không tồn tại sẽ chuyển về… (để trống = từ chối)",
+      "relayTag": "Dùng chung với hệ thống thư khác",
+      "routing": {
+        "title": "Thư của tên miền này",
+        "AUTHORITATIVE": "Mọi hộp thư đều ở BlueMail",
+        "AUTHORITATIVE_hint": "Thư gửi tới địa chỉ không ai ở đây có sẽ bị từ chối.",
+        "INTERNAL_RELAY": "Dùng chung với hệ thống thư khác",
+        "INTERNAL_RELAY_hint": "Thư gửi tới địa chỉ không ai ở đây có sẽ được chuyển tới máy chủ thư riêng của tên miền (bản ghi MX). Dùng khi một số người của tên miền vẫn còn hộp thư ở nơi khác."
+      },
       "kind": {
         "VERIFICATION": "Xác minh quyền sở hữu",
         "MX": "Nhận thư (MX)",

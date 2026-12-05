@@ -24,9 +24,10 @@ export const AdminPermission = {
 } as const;
 
 // ---- domains ----
+export type MailRouting = "AUTHORITATIVE" | "INTERNAL_RELAY";
 export interface DkimKey { id: string; selector: string; status: string; activatedAt: string | null; retireAt: string | null }
 export interface Domain {
-  id: string; domain: string; isPrimary: boolean; verified: boolean; aliasOf: string | null; catchAllTarget: string | null;
+  id: string; domain: string; isPrimary: boolean; verified: boolean; aliasOf: string | null; catchAllTarget: string | null; mailRouting: MailRouting;
   mxOk: boolean; spfOk: boolean; dkimOk: boolean; dmarcOk: boolean; mtaStsOk: boolean; lastCheckedAt: string | null; dkimKeys: DkimKey[];
 }
 export interface DnsRecordCheck { kind: string; type: string; name: string; expected: string; required: boolean; state: "OK" | "MISSING" | "WRONG" | "UNKNOWN"; found: string[] }
@@ -87,6 +88,7 @@ export const adminApi = {
   addDomain: (domain: string, aliasOfDomainId: string | null) => api.post<string>("/api/v1/admin/domains", { domain, aliasOfDomainId }),
   deleteDomain: (id: string) => api.delete<boolean>(`/api/v1/admin/domains/${id}`),
   catchAll: (id: string, target: string | null) => api.put<boolean>(`/api/v1/admin/domains/${id}/catch-all`, { target }),
+  mailRouting: (id: string, routing: MailRouting) => api.put<boolean>(`/api/v1/admin/domains/${id}/mail-routing`, { routing }),
   rotateDkim: (id: string) => api.post<DkimKey>(`/api/v1/admin/domains/${id}/dkim/rotate`, {}),
 
   user: (id: string) => api.get<UserDetail>(`/api/v1/admin/users/${id}`),

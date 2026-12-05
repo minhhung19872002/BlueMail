@@ -174,6 +174,7 @@
   "error.domain_not_found": "Domain not found.",
   "error.domain_in_use": "This domain still has addresses or aliases, or is the primary domain.",
   "error.catch_all_not_internal": "The catch-all target must be an address of your organisation.",
+  "error.catch_all_on_relay_domain": "A domain that shares its mail with another system cannot have a catch-all address.",
   "error.rotation_in_progress": "A new DKIM key is already waiting for its DNS record.",
   "domain.broken.subject": "DNS problem on {domain}",
   "domain.broken.body": "BlueMail checked the DNS of {domain} and these records are no longer right: {records}.\r\n\r\nMail to or from this domain may be refused or marked as spam until they are fixed.\r\nOpen Administration > Domains > {domain} to see the expected values.\r\n",

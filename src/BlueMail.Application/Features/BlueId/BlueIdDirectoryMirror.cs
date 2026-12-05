@@ -61,14 +61,25 @@ public sealed class BlueIdDirectoryMirror(BlueMailDbContext db, KeyService keys,
         return id;
     }
 
+    /// <summary>The language and time zone BlueMail uses for a person: their own choice in BlueMail, else BlueID's profile (BUG-107).</summary>
+    public sealed record Regional(Guid UserId, string? Locale, string? TimeZone);
+
+    private sealed record Seen((string, string, string?, string?, bool) Fingerprint, Regional Regional);
+
     /// <summary>Creates or refreshes the person's copy; with a mail licence, makes sure they have a mailbox.</summary>
-    public async Task<Guid> EnsureUserAsync(BlueIdPerson p, CancellationToken ct)
+    public async Task<Guid> EnsureUserAsync(BlueIdPerson p, CancellationToken ct) => (await EnsureUserRegionalAsync(p, ct)).UserId;
+
+    /// <summary>Forgets what was remembered of the person, so the next request reads their copy again (after a settings change).</summary>
+    public void Forget(Guid userId) => cache.Remove(("bid-user", userId));
+
+    /// <summary><see cref="EnsureUserAsync"/>, also returning the language and time zone in effect.</summary>
+    public async Task<Regional> EnsureUserRegionalAsync(BlueIdPerson p, CancellationToken ct)
     {
         var id = BlueIdKeys.Of(p.Sub);
         var fingerprint = (p.Email, p.DisplayName, p.Locale, p.TimeZone, p.HasMailLicense);
-        if (cache.TryGetValue(("bid-user", id), out (string, string, string?, string?, bool) seen) && seen == fingerprint)
+        if (cache.TryGetValue(("bid-user", id), out Seen? seen) && seen!.Fingerprint == fingerprint)
         {
-            return id;
+            return seen.Regional;
         }
 
         var tenantId = await EnsureTenantAsync(p.Tid, null, ct);
@@ -91,8 +102,12 @@ public sealed class BlueIdDirectoryMirror(BlueMailDbContext db, KeyService keys,
         user.BlueIdSub = p.Sub;
         user.PrimaryEmail = email;
         user.DisplayName = string.IsNullOrWhiteSpace(p.DisplayName) ? email : p.DisplayName.Trim();
-        user.Locale = p.Locale;
-        user.TimeZone = p.TimeZone;
+        if (user.RegionalSettingsChosenAt is null)
+        {
+            // BlueID's profile is the default; a choice made in BlueMail's settings stays (BUG-107).
+            user.Locale = p.Locale;
+            user.TimeZone = p.TimeZone;
+        }
         try
         {
             await SaveIgnoringRaceAsync(ct);
@@ -111,8 +126,9 @@ public sealed class BlueIdDirectoryMirror(BlueMailDbContext db, KeyService keys,
             await store.ProvisionMailboxAsync(tenantId, id, MailboxOwnerKind.User, ct);
         }
 
-        cache.Set(("bid-user", id), fingerprint, Remember);
-        return id;
+        var regional = new Regional(id, user.Locale, user.TimeZone);
+        cache.Set(("bid-user", id), new Seen(fingerprint, regional), Remember);
+        return regional;
     }
 
     /// <summary>Lock reason of a shared mailbox whose BlueID resource account is disabled or deleted.</summary>

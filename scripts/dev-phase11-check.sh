@@ -20,6 +20,9 @@ main() {
   imaptest_user=aarav.kim@bluemail.test
 
   fail=0
+  # The BlueID dev gives doitac.test (the outside partner here) to Acme (docs/13 R9): Acme's administrator marks it shared with
+  # another mail system, so mail to it goes out to the partner's Postfix (docs/00 D39).
+  sql "update tenant.domains set mail_routing = 'INTERNAL_RELAY' where domain = 'doitac.test' and mail_routing <> 'INTERNAL_RELAY'" >/dev/null
   MSYS_NO_PATHCONV=1 $compose exec -T tools python /work/tests/interop/imap_submission_checks.py "$user" "${BM_BLUEID_SAMPLE_PASSWORD:-Sample-User-Pass-2026}" "$BM_DEV_APP_PASSWORD" || fail=1
 
   tests="tests/interop/out/imaptest/imaptest-main/src/tests"
@@ -28,6 +31,8 @@ main() {
     fail=1
   elif [ -d "$tests" ]; then
     root=$(pwd -W 2>/dev/null || pwd)
+    # The portal shows app passwords in groups of four; BlueID ignores spaces and dashes, imaptest needs one word.
+    BM_DEV_IMAPTEST_APP_PASSWORD=$(printf %s "$BM_DEV_IMAPTEST_APP_PASSWORD" | tr -d ' -')
     out=$(MSYS_NO_PATHCONV=1 $compose --profile imap-compliance run --rm -v "$root/$tests:/tests:ro" imaptest \
       host=imap.bluemail.test port=993 ssl=any-cert user=$imaptest_user pass=$BM_DEV_IMAPTEST_APP_PASSWORD test=/tests 2>&1 | tail -3)
     echo "$out"

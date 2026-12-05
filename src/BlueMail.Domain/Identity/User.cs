@@ -32,6 +32,12 @@ public class User : ITenantOwned, IAuditedEntity, ISoftDeletable
     public string? Locale { get; set; }
     public string? TimeZone { get; set; }
 
+    /// <summary>
+    /// When the person chose language and time zone in BlueMail's settings (like Outlook's mailbox regional settings). From then on
+    /// BlueID's profile values no longer replace them (BUG-107); null = follow BlueID.
+    /// </summary>
+    public DateTimeOffset? RegionalSettingsChosenAt { get; set; }
+
     /// <summary>The person's BlueID <c>sub</c> as BlueID wrote it (opaque; the key is derived from it, docs/00 D38). Null for embedded accounts.</summary>
     public string? BlueIdSub { get; set; }
 

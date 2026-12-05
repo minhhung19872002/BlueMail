@@ -533,3 +533,19 @@ context `blueid-feed` của ảnh `server`, thư mục rỗng), `Directory.Packa
   lúc đó bản sao mới có nguồn ghi riêng; tách sớm chỉ đổi tên bảng mà không đổi cách ghi.
 - Gói `BlueID.AspNetCore` chỉ dùng qua API công khai mà `docs/11` mô tả (đã xem chữ ký công khai của gói, không xem mã của nó).
 
+
+## D39. Tên miền dùng chung với hệ thống thư khác: Authoritative / Internal relay (2026-12-05)
+
+- BlueID chỉ cho biết tên miền đã xác minh là của tenant (`/directory/v1/domains`: `verified`, `isDefault`, `federated`), không cho
+  biết thư của nó ở đâu (docs/13 R9). Một tổ chức thật có thể xác minh tên miền ở BlueID khi một phần hộp thư vẫn ở hệ thống khác
+  (đang chuyển dần, công ty con dùng chung tên miền).
+- Như "accepted domain" của Exchange Online, mỗi tên miền của tenant có `mail_routing`: **`AUTHORITATIVE`** (mặc định; địa chỉ không ai
+  ở BlueMail có bị từ chối ở RCPT như trước) hoặc **`INTERNAL_RELAY`** (địa chỉ không ai ở BlueMail có — kể cả người BlueID biết mà không
+  có hộp thư ở đây, hay đã bị khoá — được coi như địa chỉ bên ngoài: submission/dispatcher/thư hệ thống gửi ra theo MX của tên miền).
+  Hộp thư, bí danh (cả bí danh BlueID của hộp thư ở đây), nhóm, hộp thư dùng chung ở BlueMail vẫn nhận như thường.
+- Quản trị viên tenant chọn (`PUT /api/v1/admin/domains/{id}/mail-routing`, trang Tên miền), BlueMail không tự đoán. MX không chuyển tiếp
+  thư vào cho tên miền relay (vẫn "Relaying denied"): thư từ ngoài tới phải đi thẳng tới MX của hệ thống kia. Catch-all và relay loại trừ
+  nhau (409 `catch_all_on_relay_domain`): catch-all sẽ giữ lại thư của hệ thống kia. Tên miền bí danh có cách định tuyến riêng của nó.
+- Chỉ `RecipientResolver` quyết định (trả `NotOurDomain`), nên mọi đường gửi dùng chung một luật. Các chỗ coi người gửi là "trong tổ chức"
+  (nhóm, phân loại, cảnh báo bên ngoài) vẫn xem tên miền relay là của tenant.
+- Khi BlueID có trường dịch vụ cho tên miền (R9), giá trị đó có thể làm mặc định lúc tên miền đến; lựa chọn của quản trị viên vẫn thắng.

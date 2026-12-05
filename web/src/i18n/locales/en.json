@@ -1027,6 +1027,7 @@
       "1": "Monday",
       "6": "Saturday"
     },
+    "nameInBlueId": "Change your name in BlueID",
     "saveProfile": "Save",
     "mail": "Mail",
     "pageSize": "Conversations per page",
@@ -1240,6 +1241,14 @@
       "rotate": "Rotate DKIM key",
       "catchAll": "Catch-all address",
       "catchAllHint": "Mail to unknown addresses goes to… (empty = reject)",
+      "relayTag": "Shared with another mail system",
+      "routing": {
+        "title": "Mail for this domain",
+        "AUTHORITATIVE": "Every mailbox is in BlueMail",
+        "AUTHORITATIVE_hint": "Mail to an address nobody here has is refused.",
+        "INTERNAL_RELAY": "Shared with another mail system",
+        "INTERNAL_RELAY_hint": "Mail to an address nobody here has is sent on to the domain's own mail servers (its MX). Use it while some people of the domain still have their mailbox elsewhere."
+      },
       "kind": {
         "VERIFICATION": "Ownership check",
         "MX": "Incoming mail (MX)",

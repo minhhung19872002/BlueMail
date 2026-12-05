@@ -135,7 +135,6 @@ export interface QuickStep {
 }
 
 export interface Profile {
-  displayName: string;
   locale: string | null;
   timeZone: string | null;
   hourCycle: "h12" | "h23" | null;

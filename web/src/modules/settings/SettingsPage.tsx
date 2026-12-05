@@ -61,7 +61,7 @@ function General() {
   const qc = useQueryClient();
   const s = useSettings();
   const save = useSaver();
-  const [profile, setProfile] = useState<Profile>({ displayName: me.displayName, locale: me.locale, timeZone: me.timeZone, hourCycle: me.hourCycle, weekStart: me.weekStart });
+  const [profile, setProfile] = useState<Profile>({ locale: me.locale, timeZone: me.timeZone, hourCycle: me.hourCycle, weekStart: me.weekStart });
   if (!s) return null;
   const saveProfile = async () => {
     try {
@@ -75,8 +75,9 @@ function General() {
 
   return (
     <Form layout="vertical" className="bm-settings-form">
-      <Form.Item label={t("settings.name")}>
-        <Input aria-label={t("settings.name")} value={profile.displayName} maxLength={200} onChange={(e) => setProfile({ ...profile, displayName: e.target.value })} />
+      {/* The name is BlueID's (docs/13): shown here, changed in the BlueID portal. */}
+      <Form.Item label={t("settings.name")} extra={<a href={`${config().blueIdPortal.replace(/\/$/, "")}/portal/`} target="_blank" rel="noopener noreferrer">{t("settings.nameInBlueId")}</a>}>
+        <Input aria-label={t("settings.name")} value={me.displayName} readOnly />
       </Form.Item>
       <Form.Item label={t("settings.language")}>
         <Select aria-label={t("settings.language")} value={profile.locale ?? "en"} onChange={(locale: string) => setProfile({ ...profile, locale })}

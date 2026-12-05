@@ -43,6 +43,16 @@ public sealed class AdminDomainsController(ISender mediator) : ControllerBase
         return ApiResponses.Ok(true);
     }
 
+    public sealed record MailRoutingBody(string Routing);
+
+    [HttpPut("{id:guid}/mail-routing")]
+    [RequirePermission(Permissions.AdminDomainsEdit)]
+    public async Task<ApiResponse<bool>> MailRouting(Guid id, [FromBody] MailRoutingBody body, CancellationToken ct)
+    {
+        await mediator.Send(new SetMailRoutingCommand(id, body.Routing), ct);
+        return ApiResponses.Ok(true);
+    }
+
     [HttpPost("{id:guid}/dkim/rotate")]
     [RequirePermission(Permissions.AdminDomainsEdit)]
     public async Task<ApiResponse<DkimKeyDto>> Rotate(Guid id, CancellationToken ct) => ApiResponses.Ok(await mediator.Send(new RotateDkimCommand(id), ct));

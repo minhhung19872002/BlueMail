@@ -250,9 +250,9 @@ public class OrganizeTests(StackFixture stack)
         body.GetProperty("remoteImagesShown").GetBoolean().Should().BeTrue();
         await api.PutAsJsonAsync("/api/v1/me/settings", new { externalImages = "ASK" });
 
-        (await api.PutAsJsonAsync("/api/v1/me/profile", new { displayName = "Võ Bảo Ngọc", locale = "xx", timeZone = "Asia/Ho_Chi_Minh" }))
+        (await api.PutAsJsonAsync("/api/v1/me/profile", new { locale = "xx", timeZone = "Asia/Ho_Chi_Minh" }))
             .StatusCode.Should().Be(HttpStatusCode.BadRequest);
-        (await api.PutAsJsonAsync("/api/v1/me/profile", new { displayName = "Võ Bảo Ngọc", locale = "vi", timeZone = "Asia/Ho_Chi_Minh", hourCycle = "h23", weekStart = 1 }))
+        (await api.PutAsJsonAsync("/api/v1/me/profile", new { locale = "vi", timeZone = "Asia/Ho_Chi_Minh", hourCycle = "h23", weekStart = 1 }))
             .EnsureSuccessStatusCode();
     }
 

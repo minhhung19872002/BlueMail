@@ -60,6 +60,19 @@ public class TenantDomain : TenantEntity
 
     /// <summary>Last DNS check result per record (JSON), shown in the wizard and compared to notice breakage.</summary>
     public string? LastCheck { get; set; }
+
+    /// <summary>Who holds the domain's mailboxes (docs/00 D39). Chosen by the tenant's administrator, never guessed.</summary>
+    public DomainMailRouting MailRouting { get; set; } = DomainMailRouting.Authoritative;
+}
+
+/// <summary>Where mail for an address of a tenant domain goes when nobody at BlueMail takes it (docs/00 D39).</summary>
+public enum DomainMailRouting
+{
+    /// <summary>Every mailbox of the domain is at BlueMail: an unknown address is refused.</summary>
+    Authoritative,
+
+    /// <summary>The domain is shared with another mail system: an address nobody here takes is sent on by the domain's MX.</summary>
+    InternalRelay,
 }
 
 public enum DkimAlgorithm { Rsa2048, Ed25519 }

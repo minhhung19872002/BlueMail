@@ -30,7 +30,7 @@ def check(name, ok, detail=""):
 
 def imap():
     c = imaplib.IMAP4_SSL(IMAP, 993, ssl_context=CTX)
-    c.login(USER, PASSWORD)
+    c.login(USER, APP)
     return c
 
 
@@ -138,7 +138,7 @@ refused = s.sendmail(USER, [USER, "an@doitac.test"], msg)
 check("587 accepts the message", refused == {}, refused)
 s.quit()
 s = smtplib.SMTP_SSL(SMTP, 465, context=CTX, timeout=30)
-s.login(USER, PASSWORD)
+s.login(USER, APP)
 try:
     s.sendmail(USER, ["an@doitac.test"], b"From: someone.else@bluemail.test\r\nTo: an@doitac.test\r\nSubject: spoof\r\n\r\nx\r\n")
     check("465 refuses a From the user may not use", False, "accepted")
@@ -164,7 +164,7 @@ date = email.utils.formatdate()
 outlook = lambda m: (f"From: {USER}\r\nTo: an@doitac.test\r\nSubject: outlook twin {token}\r\nMessage-ID: {m}\r\n"  # noqa: E731
                      f"Date: {date}\r\n\r\nSent like Outlook\r\n").encode()
 s = smtplib.SMTP_SSL(SMTP, 465, context=CTX, timeout=30)
-s.login(USER, PASSWORD)
+s.login(USER, APP)
 s.sendmail(USER, ["an@doitac.test"], outlook(f"<a{token}@bluemail.test>"))
 s.quit()
 time.sleep(1)

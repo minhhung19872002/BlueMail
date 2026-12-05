@@ -1,16 +1,16 @@
 import { useState } from "react";
-import { Alert, App, Button, Drawer, Input, List, Select, Space, Table, Tag, Typography } from "antd";
+import { Alert, App, Button, Drawer, Input, List, Radio, Select, Space, Table, Tag, Typography } from "antd";
 import { CopyOutlined, DeleteOutlined, PlusOutlined, ReloadOutlined, SyncOutlined } from "@ant-design/icons";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { ApiError } from "../../api/client";
 import { dateTime } from "../../format";
 import { useCan, useUserFormat } from "../../session";
-import { AdminPermission, adminApi, type DnsRecordCheck, type Domain } from "./adminApi";
+import { AdminPermission, adminApi, type DnsRecordCheck, type Domain, type MailRouting } from "./adminApi";
 
 const stateColor: Record<DnsRecordCheck["state"], string> = { OK: "green", MISSING: "red", WRONG: "orange", UNKNOWN: "default" };
 
-/** Domains (PROMPT 7.2): add, publish the records shown, check DNS, aliases, catch-all, DKIM rotation. */
+/** Domains (PROMPT 7.2): add, publish the records shown, check DNS, aliases, catch-all, DKIM rotation, mail routing (docs/00 D39). */
 export function DomainsAdmin() {
   const { t } = useTranslation();
   const { message, modal } = App.useApp();
@@ -49,7 +49,7 @@ export function DomainsAdmin() {
       <Table<Domain> scroll={{ x: "max-content" }} rowKey="id" size="small" pagination={false} dataSource={domains.data ?? []} loading={domains.isPending}
         onRow={(d) => ({ onClick: () => setOpen(d.id), style: { cursor: "pointer" } })}
         columns={[
-          { title: t("admin.domains.domain"), render: (_, d) => <Space>{d.domain}{d.isPrimary && <Tag color="blue">{t("admin.domains.primary")}</Tag>}{d.aliasOf && <Tag>{t("admin.domains.aliasTag", { of: d.aliasOf })}</Tag>}</Space> },
+          { title: t("admin.domains.domain"), render: (_, d) => <Space>{d.domain}{d.isPrimary && <Tag color="blue">{t("admin.domains.primary")}</Tag>}{d.aliasOf && <Tag>{t("admin.domains.aliasTag", { of: d.aliasOf })}</Tag>}{d.mailRouting === "INTERNAL_RELAY" && <Tag color="purple">{t("admin.domains.relayTag")}</Tag>}</Space> },
           { title: t("admin.domains.verified"), render: (_, d) => (d.verified ? <Tag color="green">{t("admin.domains.yes")}</Tag> : <Tag color="red">{t("admin.domains.no")}</Tag>) },
           { title: "MX", render: (_, d) => ok(d.mxOk) },
           { title: "SPF", render: (_, d) => ok(d.spfOk) },
@@ -85,6 +85,15 @@ function DomainDrawer({ id, canEdit, onClose, onDelete }: { id: string; canEdit:
   };
   const copy = (v: string) => void navigator.clipboard.writeText(v).then(() => message.success(t("admin.copied")));
   const d = data.data?.domain;
+  const setRouting = async (routing: MailRouting) => {
+    try {
+      await adminApi.mailRouting(id, routing);
+      await data.refetch();
+      message.success(t("settings.saved"));
+    } catch (e) {
+      fail(e);
+    }
+  };
 
   return (
     <Drawer open width="min(980px, 100vw)" title={d?.domain} onClose={onClose} extra={canEdit && d && !d.isPrimary &&
@@ -110,7 +119,14 @@ function DomainDrawer({ id, canEdit, onClose, onDelete }: { id: string; canEdit:
             <List.Item>{k.selector} <Tag>{t(`admin.domains.dkim.${k.status}`)}</Tag>{k.retireAt && t("admin.domains.retireAt", { at: dateTime(k.retireAt, fmt) })}</List.Item>
           )} />
           {canEdit && <Button icon={<SyncOutlined />} onClick={() => void adminApi.rotateDkim(id).then(() => data.refetch(), fail)}>{t("admin.domains.rotate")}</Button>}
-          {canEdit && (
+          <Typography.Title level={5}>{t("admin.domains.routing.title")}</Typography.Title>
+          <Radio.Group value={d.mailRouting} disabled={!canEdit} onChange={(e) => void setRouting(e.target.value as MailRouting)} aria-label={t("admin.domains.routing.title")}>
+            <Space direction="vertical">
+              <Radio value="AUTHORITATIVE"><strong>{t("admin.domains.routing.AUTHORITATIVE")}</strong><br /><Typography.Text type="secondary">{t("admin.domains.routing.AUTHORITATIVE_hint")}</Typography.Text></Radio>
+              <Radio value="INTERNAL_RELAY"><strong>{t("admin.domains.routing.INTERNAL_RELAY")}</strong><br /><Typography.Text type="secondary">{t("admin.domains.routing.INTERNAL_RELAY_hint")}</Typography.Text></Radio>
+            </Space>
+          </Radio.Group>
+          {canEdit && d.mailRouting === "AUTHORITATIVE" && (
             <>
               <Typography.Title level={5}>{t("admin.domains.catchAll")}</Typography.Title>
               <Space.Compact className="bm-full">

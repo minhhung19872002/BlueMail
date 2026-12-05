@@ -91,6 +91,20 @@ public class AdminConsoleTests(StackFixture stack)
         (await admin.PutAsJsonAsync($"/api/v1/admin/domains/{id}/catch-all", new { target = "someone@doitac.test" })).StatusCode.Should().Be(HttpStatusCode.BadRequest);
         (await admin.PutAsJsonAsync($"/api/v1/admin/domains/{id}/catch-all", new { target = $"giam.doc@{domain}" })).EnsureSuccessStatusCode();
         (await Resolve($"nobody@{domain}")).Kind.Should().Be("catch-all");
+
+        // Mail routing (docs/00 D39): internal relay sends addresses nobody here has out by the domain's MX; mailboxes here still receive.
+        (await admin.PutAsJsonAsync($"/api/v1/admin/domains/{id}/mail-routing", new { routing = "INTERNAL_RELAY" })).StatusCode.Should().Be(HttpStatusCode.Conflict, "a catch-all is set");
+        (await admin.PutAsJsonAsync($"/api/v1/admin/domains/{id}/catch-all", new { target = (string?)null })).EnsureSuccessStatusCode();
+        (await admin.PutAsJsonAsync($"/api/v1/admin/domains/{id}/mail-routing", new { routing = "SOMEWHERE" })).StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await Resolve($"nobody@{domain}")).Status.Should().Be(RecipientStatus.Unknown);
+        (await admin.PutAsJsonAsync($"/api/v1/admin/domains/{id}/mail-routing", new { routing = "INTERNAL_RELAY" })).EnsureSuccessStatusCode();
+        (await Data(await admin.GetAsync($"/api/v1/admin/domains/{id}/records"))).GetProperty("domain").GetProperty("mailRouting").GetString().Should().Be("INTERNAL_RELAY");
+        (await Resolve($"nobody@{domain}")).Status.Should().Be(RecipientStatus.NotOurDomain);
+        (await Resolve($"giam.doc@{domain}")).Status.Should().Be(RecipientStatus.Ok);
+        (await Resolve($"nobody@{alias}")).Status.Should().Be(RecipientStatus.Unknown, "the alias domain has its own routing");
+        (await admin.PutAsJsonAsync($"/api/v1/admin/domains/{id}/catch-all", new { target = $"giam.doc@{domain}" })).StatusCode.Should().Be(HttpStatusCode.Conflict);
+        (await admin.PutAsJsonAsync($"/api/v1/admin/domains/{id}/mail-routing", new { routing = "AUTHORITATIVE" })).EnsureSuccessStatusCode();
+        (await Resolve($"nobody@{domain}")).Status.Should().Be(RecipientStatus.Unknown);
         (await admin.DeleteAsync($"/api/v1/admin/domains/{id}")).StatusCode.Should().Be(HttpStatusCode.Conflict, "users and an alias domain still use it");
     }
 

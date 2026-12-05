@@ -48,7 +48,7 @@ public sealed class RecipientResolver(BlueMailDbContext db, IAddressDirectory? d
             .Where(d => d.Domain == email.Domain && d.DeletedAt == null && d.VerifiedAt != null)
             .Select(d => new
             {
-                d.TenantId, d.CatchAllTarget, Status = db.Tenants.IgnoreQueryFilters().Where(t => t.Id == d.TenantId).Select(t => t.Status).First(),
+                d.TenantId, d.CatchAllTarget, d.MailRouting, Status = db.Tenants.IgnoreQueryFilters().Where(t => t.Id == d.TenantId).Select(t => t.Status).First(),
                 Temporary = db.Tenants.IgnoreQueryFilters().Where(t => t.Id == d.TenantId).Select(t => t.SuspendTemporary).First(),
                 AliasOf = db.Domains.IgnoreQueryFilters().Where(t => t.Id == d.AliasOfDomainId && t.DeletedAt == null).Select(t => t.Domain).FirstOrDefault(),
             })
@@ -86,12 +86,16 @@ public sealed class RecipientResolver(BlueMailDbContext db, IAddressDirectory? d
             }
         }
 
-        if (directory is not null && await FromDirectoryAsync(domain.TenantId, email.Value, declaredSize, ct) is { } known)
+        var relay = domain.MailRouting == DomainMailRouting.InternalRelay;
+        if (directory is not null && await FromDirectoryAsync(domain.TenantId, email.Value, declaredSize, relay, ct) is { } known)
         {
             return known;
         }
 
-        return new ResolvedRecipient(RecipientStatus.Unknown, domain.TenantId, email.Value, []);
+        // Internal relay (docs/00 D39): the domain's other mailboxes are elsewhere, so the address goes out by the domain's MX.
+        return relay
+            ? new ResolvedRecipient(RecipientStatus.NotOurDomain, Guid.Empty, email.Value, [])
+            : new ResolvedRecipient(RecipientStatus.Unknown, domain.TenantId, email.Value, []);
     }
 
     private async Task<ResolvedRecipient?> ResolveExactAsync(Guid tenant, string email, int depth, CancellationToken ct)
@@ -152,9 +156,10 @@ public sealed class RecipientResolver(BlueMailDbContext db, IAddressDirectory? d
     /// <summary>
     /// The address is not in the copy: BlueID may know it (an alias added there, or a person who has not used BlueMail yet).
     /// An alias goes to its primary address; a person without a mailbox here gets a temporary failure, so the sender retries
-    /// until the mailbox exists (first sign-in or licence event); a disabled person is refused.
+    /// until the mailbox exists (first sign-in or licence event); a disabled person is refused. On an internal relay domain only
+    /// an alias of a mailbox here counts: anyone else's mail is at the other mail system.
     /// </summary>
-    private async Task<ResolvedRecipient?> FromDirectoryAsync(Guid tenant, string email, long declaredSize, CancellationToken ct)
+    private async Task<ResolvedRecipient?> FromDirectoryAsync(Guid tenant, string email, long declaredSize, bool relay, CancellationToken ct)
     {
         DirectoryAddress? found;
         try
@@ -170,6 +175,13 @@ public sealed class RecipientResolver(BlueMailDbContext db, IAddressDirectory? d
         if (found is null || directory.TenantKey(found.Tid) != tenant)
         {
             return null;
+        }
+
+        if (relay)
+        {
+            return !found.Primary.Equals(email, StringComparison.OrdinalIgnoreCase) && await ResolveExactAsync(tenant, found.Primary.ToLowerInvariant(), 0, ct) is { } own
+                ? await WithQuotaAsync(own with { Address = email }, declaredSize, ct)
+                : null;
         }
 
         if (found.Status is { } st && !st.Equals("active", StringComparison.OrdinalIgnoreCase))

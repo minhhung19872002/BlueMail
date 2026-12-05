@@ -23,6 +23,10 @@ main() {
     return 1
   }
 
+  # The BlueID dev gives doitac.test (the outside partner here) to Acme (docs/13 R9): Acme's administrator marks it shared with
+  # another mail system, so mail to it goes out to the partner's Postfix (docs/00 D39).
+  sql "update tenant.domains set mail_routing = 'INTERNAL_RELAY' where domain = 'doitac.test' and mail_routing <> 'INTERNAL_RELAY'" >/dev/null
+
   user=admin@bluemail.test
   # Submission takes BlueID app passwords only (docs/13 3.5); same variable as dev-phase11-check.sh, kept outside the repository.
   pass="${BM_DEV_APP_PASSWORD:?set BM_DEV_APP_PASSWORD (a BlueID app password of admin@bluemail.test)}"

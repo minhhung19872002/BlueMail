@@ -24,7 +24,7 @@ using Microsoft.Extensions.Logging;
 namespace BlueMail.Application.Features.Admin.Domains;
 
 public sealed record DomainDto(Guid Id, string Domain, bool IsPrimary, bool Verified, string? AliasOf, string? CatchAllTarget, bool MxOk, bool SpfOk, bool DkimOk,
-    bool DmarcOk, bool MtaStsOk, DateTimeOffset? LastCheckedAt, IReadOnlyList<DkimKeyDto> DkimKeys);
+    bool DmarcOk, bool MtaStsOk, DateTimeOffset? LastCheckedAt, IReadOnlyList<DkimKeyDto> DkimKeys, string MailRouting);
 
 public sealed record DkimKeyDto(Guid Id, string Selector, string Status, DateTimeOffset? ActivatedAt, DateTimeOffset? RetireAt);
 
@@ -81,7 +81,7 @@ public sealed class DomainService(BlueMailDbContext db, DomainRecordPlanner plan
             .Select(k => new DkimKeyDto(k.Id, k.Selector, EnumNames.ToUpperSnake(k.Status.ToString()), k.ActivatedAt, k.RetireAt)).ToListAsync(ct);
         var aliasOf = d.AliasOfDomainId is { } a ? await db.Domains.IgnoreQueryFilters().Where(x => x.Id == a).Select(x => x.Domain).FirstOrDefaultAsync(ct) : null;
         return new DomainDto(d.Id, d.Domain, d.IsPrimary, d.VerifiedAt is not null, aliasOf, d.CatchAllTarget, d.MxOk, d.SpfOk, d.DkimOk, d.DmarcOk, d.MtaStsOk,
-            d.LastCheckedAt, keys);
+            d.LastCheckedAt, keys, EnumNames.ToUpperSnake(d.MailRouting.ToString()));
     }
 
     /// <summary>A key waiting for its DNS record (rotation), with a new selector.</summary>
@@ -232,6 +232,11 @@ public sealed class SetCatchAllHandler(BlueMailDbContext db, ICurrentUser me, Re
     {
         var d = await db.Domains.FirstOrDefaultAsync(x => x.Id == c.Id, ct) ?? throw AppException.NotFound("domain_not_found");
         var target = string.IsNullOrWhiteSpace(c.Target) ? null : c.Target.Trim().ToLowerInvariant();
+        if (target is not null && d.MailRouting == DomainMailRouting.InternalRelay)
+        {
+            throw AppException.Conflict("catch_all_on_relay_domain"); // a catch-all would keep the other mail system's mail here (D39)
+        }
+
         if (target is not null)
         {
             var r = await resolver.ResolveAsync(target, 0, ct);
@@ -245,6 +250,45 @@ public sealed class SetCatchAllHandler(BlueMailDbContext db, ICurrentUser me, Re
         await db.SaveChangesAsync(ct);
         await audit.WriteAsync(new AuditEntry("domain.catch_all", AuditResult.Success, me.TenantId, me.UserId, me.Email, me.Ip, me.UserAgent, "domain", d.Domain,
             NewValueJson: JsonSerializer.Serialize(new { target })), ct);
+        return Unit.Value;
+    }
+}
+
+public sealed record SetMailRoutingCommand(Guid Id, string Routing) : IRequest<Unit>;
+
+public sealed class SetMailRoutingValidator : AbstractValidator<SetMailRoutingCommand>
+{
+    public SetMailRoutingValidator() => RuleFor(x => x.Routing).Must(r => SetMailRoutingHandler.Parse(r) is not null).WithErrorCode(ValidationCodes.InvalidFormat);
+}
+
+/// <summary>
+/// Authoritative or internal relay (docs/00 D39): whether every mailbox of the domain is here, or the domain is shared with another
+/// mail system that receives what nobody here takes. BlueID says only that the domain is the tenant's (R9), so the administrator decides.
+/// </summary>
+public sealed class SetMailRoutingHandler(BlueMailDbContext db, ICurrentUser me, AuditWriter audit) : IRequestHandler<SetMailRoutingCommand, Unit>
+{
+    public static DomainMailRouting? Parse(string? routing) => routing switch
+    {
+        "AUTHORITATIVE" => DomainMailRouting.Authoritative,
+        "INTERNAL_RELAY" => DomainMailRouting.InternalRelay,
+        _ => null,
+    };
+
+    public async Task<Unit> Handle(SetMailRoutingCommand c, CancellationToken ct)
+    {
+        var d = await db.Domains.FirstOrDefaultAsync(x => x.Id == c.Id, ct) ?? throw AppException.NotFound("domain_not_found");
+        var routing = Parse(c.Routing)!.Value;
+        if (routing == DomainMailRouting.InternalRelay && d.CatchAllTarget is not null)
+        {
+            throw AppException.Conflict("catch_all_on_relay_domain");
+        }
+
+        var old = d.MailRouting;
+        d.MailRouting = routing;
+        await db.SaveChangesAsync(ct);
+        await audit.WriteAsync(new AuditEntry("domain.mail_routing", AuditResult.Success, me.TenantId, me.UserId, me.Email, me.Ip, me.UserAgent, "domain", d.Domain,
+            OldValueJson: JsonSerializer.Serialize(new { routing = EnumNames.ToUpperSnake(old.ToString()) }),
+            NewValueJson: JsonSerializer.Serialize(new { routing = c.Routing })), ct);
         return Unit.Value;
     }
 }

@@ -61,10 +61,10 @@ internal static class BlueIdApiAuthentication
                 }
 
                 var mirror = ctx.HttpContext.RequestServices.GetRequiredService<BlueIdDirectoryMirror>();
-                var userId = await mirror.EnsureUserAsync(caller.Person, ctx.HttpContext.RequestAborted);
+                var (userId, locale, timeZone) = await mirror.EnsureUserRegionalAsync(caller.Person, ctx.HttpContext.RequestAborted);
                 var tenantId = BlueIdKeys.Of(caller.Person.Tid);
                 var state = new SessionState(userId, tenantId, caller.Person.Email, caller.Roles.Contains(AdminRole), IsPlatformAdmin: caller.Roles.Contains(PlatformRole),
-                    caller.Person.Locale, caller.Person.TimeZone, TenantLocale: null, SessionRejection.None, GrantedPermissions: PermissionsFor(caller.Roles));
+                    locale, timeZone, TenantLocale: null, SessionRejection.None, GrantedPermissions: PermissionsFor(caller.Roles));
                 ctx.HttpContext.RequestServices.GetRequiredService<ITenantContext>().Set(tenantId, userId);
                 SessionItem.Set(ctx.HttpContext, state, BlueIdKeys.Of(caller.Sid));
             };

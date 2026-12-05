@@ -165,4 +165,8 @@ Decisions: `docs/00-quyet-dinh-ky-thuat.md`. Bugs (including our own): `docs/08-
 - Integration tests: every sign-in is a token of `FakeBlueId` (`OidcLogin.LoginAsync`, `StackFixture.SignInNewPersonAsync`,
   `PushBlueIdEventAsync`); account commands answer 409 `managed_by_blueid`.
 - E2E with the real BlueID dev: `BM_E2E_BLUEID=1 npx playwright test specs/blueid.spec.ts --project desktop` (API + `dev-run.sh imap`).
-  Contract gaps go to docs/13 section 6 (R1-R8), never guessed.
+  Contract gaps go to docs/13 section 6 (R1-R9), never guessed.
+- Dev checks on BlueID: BlueID dev `cd ../BlueID && sh scripts/dev-run.sh web` then `api`; `BM_BLUEID_KEY_FILE=D:/Source/BlueID/deploy/dev/products/bluemail.key.pem`,
+  `BM_BLUEID_CA_FILE=D:/Source/_dev/blueid-dev-root.crt`; source `D:/Source/_dev/bluemail-dev-app-passwords.env` for phase 11/12.
+- Domain mail routing (D39): `INTERNAL_RELAY` domains send addresses without a mailbox here out by MX; only `RecipientResolver` decides.
+  The dev checks mark `doitac.test` (BlueID gives it to Acme) as relay.

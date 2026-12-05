@@ -333,14 +333,16 @@ public sealed class SaveSettingsHandler(BlueMailDbContext db, ICurrentUser me) :
     }
 }
 
-/// <summary>Language, time zone, clock and week start of the account (PROMPT 6.11 "Chung").</summary>
-public sealed record SaveProfileCommand(string DisplayName, string? Locale, string? TimeZone, string? HourCycle, int? WeekStart) : IRequest<Unit>;
+/// <summary>
+/// Language, time zone, clock and week start of the account (PROMPT 6.11 "Chung"). The name is BlueID's (docs/13), changed in its
+/// portal; language and time zone chosen here win over BlueID's profile from then on (BUG-107).
+/// </summary>
+public sealed record SaveProfileCommand(string? Locale, string? TimeZone, string? HourCycle, int? WeekStart) : IRequest<Unit>;
 
 public sealed class SaveProfileValidator : AbstractValidator<SaveProfileCommand>
 {
     public SaveProfileValidator()
     {
-        RuleFor(x => x.DisplayName).NotEmpty().MaximumLength(200).WithErrorCode(ValidationCodes.TooLong);
         RuleFor(x => x.Locale).Must(l => l is null || JsonStringLocalizerFactory.Languages.Contains(l)).WithErrorCode("invalid_option");
         RuleFor(x => x.TimeZone).Must(tz => tz is null || TimeZoneInfo.TryFindSystemTimeZoneById(tz, out _)).WithErrorCode(ValidationCodes.InvalidFormat);
         RuleFor(x => x.HourCycle).Must(h => h is null or "h12" or "h23").WithErrorCode("invalid_option");
@@ -348,17 +350,19 @@ public sealed class SaveProfileValidator : AbstractValidator<SaveProfileCommand>
     }
 }
 
-public sealed class SaveProfileHandler(BlueMailDbContext db, ICurrentUser me, ISessionValidator sessions) : IRequestHandler<SaveProfileCommand, Unit>
+public sealed class SaveProfileHandler(BlueMailDbContext db, ICurrentUser me, ISessionValidator sessions, BlueMail.Application.Features.BlueId.BlueIdDirectoryMirror mirror)
+    : IRequestHandler<SaveProfileCommand, Unit>
 {
     public async Task<Unit> Handle(SaveProfileCommand c, CancellationToken ct)
     {
         var u = await db.Users.FirstAsync(x => x.Id == me.UserId, ct);
-        u.DisplayName = c.DisplayName.Trim();
         u.Locale = c.Locale;
         u.TimeZone = c.TimeZone;
+        u.RegionalSettingsChosenAt = DateTimeOffset.UtcNow;
         u.HourCycle = c.HourCycle;
         u.WeekStart = c.WeekStart;
         await db.SaveChangesAsync(ct);
+        mirror.Forget(me.UserId); // the next request reads the new language and time zone
         await sessions.InvalidateUserAsync(me.UserId); // cached session state carries the locale
         return Unit.Value;
     }

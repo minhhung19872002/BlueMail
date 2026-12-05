@@ -14,6 +14,20 @@ export async function signIn(page: Page, email: string, path = "/mail/inbox"): P
   const web = new URL(process.env.BM_WEB_URL ?? "http://localhost:5173"); // the same base URL as playwright.config.ts
   await page.waitForURL((u) => u.host === web.host && !u.pathname.startsWith("/signin-oidc"), { timeout: 30_000 });
   await expect(page.locator("main")).toBeVisible();
+  // The specs read the Vietnamese interface. BlueID's sample people have English profiles, and a language chosen in BlueMail's
+  // settings stays (BUG-107): choose Vietnamese once, keeping the person's other regional settings.
+  const changed = await page.evaluate(async () => {
+    const me = (await (await fetch("/api/v1/me")).json()).data;
+    if (me.locale === "vi") return false;
+    const body = { locale: "vi", timeZone: me.timeZone, hourCycle: me.hourCycle, weekStart: me.weekStart };
+    const r = await fetch("/api/v1/me/profile", { method: "PUT", headers: { "Content-Type": "application/json", "X-BlueMail-Csrf": "1" }, body: JSON.stringify(body) });
+    if (!r.ok) throw new Error(`profile ${r.status}`);
+    return true;
+  });
+  if (changed) {
+    await page.reload();
+    await expect(page.locator("main")).toBeVisible();
+  }
 }
 
 /** PROMPT 11: no page may scroll sideways, at either screen size. */

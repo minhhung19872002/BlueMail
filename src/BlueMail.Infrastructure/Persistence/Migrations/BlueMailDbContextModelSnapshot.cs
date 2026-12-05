@@ -1986,6 +1986,10 @@ namespace BlueMail.Infrastructure.Persistence.Migrations
                         .HasColumnType("bigint")
                         .HasColumnName("quota_bytes");
 
+                    b.Property<DateTimeOffset?>("RegionalSettingsChosenAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("regional_settings_chosen_at");
+
                     b.Property<string>("SecurityStamp")
                         .HasMaxLength(64)
                         .HasColumnType("character varying(64)")
@@ -6206,6 +6210,12 @@ namespace BlueMail.Infrastructure.Persistence.Migrations
                     b.Property<DateTimeOffset?>("LastCheckedAt")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("last_checked_at");
+
+                    b.Property<string>("MailRouting")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)")
+                        .HasColumnName("mail_routing");
 
                     b.Property<bool>("MtaStsOk")
                         .HasColumnType("boolean")

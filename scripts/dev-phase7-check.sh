@@ -17,6 +17,10 @@ main() {
     MSYS_NO_PATHCONV=1 $compose exec -T postgres psql -U bluemail -d bluemail_blueid -v ON_ERROR_STOP=1 -tAc "$1"
   }
 
+  # The BlueID dev gives doitac.test (the outside partner here) to Acme (docs/13 R9): Acme's administrator marks it shared with
+  # another mail system, so mail to it goes out to the partner's Postfix (docs/00 D39).
+  sql "update tenant.domains set mail_routing = 'INTERNAL_RELAY' where domain = 'doitac.test' and mail_routing <> 'INTERNAL_RELAY'" >/dev/null
+
   uid() { sql "select id from identity.users where primary_email = '$1'"; }
   mbx() { sql "select m.id from mail.mailboxes m join identity.users u on u.id = m.owner_id where u.primary_email = '$1'"; }
 
