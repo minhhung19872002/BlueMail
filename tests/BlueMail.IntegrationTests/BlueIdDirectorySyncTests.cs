@@ -101,6 +101,61 @@ public sealed class BlueIdDirectorySyncTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task Org_units_come_from_blueid_and_department_holds_follow_a_person_who_moves()
+    {
+        var tid = Guid.NewGuid().ToString();
+        var domain = $"o{Guid.NewGuid():N}"[..12] + ".bid.test";
+        stack.BlueId.ServeTenant(tid, "Công ty Phòng Ban", domain);
+        var (finance, hanoi, sales) = (Guid.NewGuid().ToString(), Guid.NewGuid().ToString(), Guid.NewGuid().ToString());
+        stack.BlueId.PutOrgUnit(tid, finance, null, "Kế toán");
+        stack.BlueId.PutOrgUnit(tid, hanoi, finance, "Kế toán Hà Nội");
+        stack.BlueId.PutOrgUnit(tid, sales, null, "Kinh doanh");
+        var lan = Person(tid, "lan", domain, ["mail.standard"]) with { OrgUnitId = hanoi };
+        stack.BlueId.PutUser(lan);
+        (await SyncAsync(tid)).OrgUnits.Should().Be(3);
+
+        var tenantId = BlueIdKeys.Of(tid);
+        var userId = BlueIdKeys.Of(lan.Sub);
+        (await Db(db => db.OrgUnits.IgnoreQueryFilters().Where(o => o.Id == BlueIdKeys.Of(hanoi)).Select(o => new { o.Name, o.ParentId }).SingleAsync()))
+            .Should().BeEquivalentTo(new { Name = "Kế toán Hà Nội", ParentId = (Guid?)BlueIdKeys.Of(finance) });
+        (await Db(db => db.Users.IgnoreQueryFilters().Where(u => u.Id == userId).Select(u => u.OrgUnitId).SingleAsync())).Should().Be(BlueIdKeys.Of(hanoi));
+
+        // A legal hold on the Hanoi office holds Lan's mail; she moves to sales at BlueID and the hold lets go of it.
+        var mailbox = await Db(db => db.Mailboxes.IgnoreQueryFilters().Where(m => m.OwnerId == userId).Select(m => m.Id).SingleAsync());
+        await using (var scope = stack.BlueIdApi.Services.CreateAsyncScope())
+        {
+            var raw = new BlueMail.Mime.MessageBuilder
+            {
+                From = new BlueMail.Mime.MailboxAddress(null, "an@doitac.test"), To = [new BlueMail.Mime.MailboxAddress(null, lan.Email)], Subject = "Sổ sách",
+                MessageId = Guid.NewGuid().ToString("N") + "@doitac.test", TextBody = "hold " + Guid.NewGuid(),
+            }.ToBytes();
+            var s = new MemoryStream(raw, writable: false);
+            var facts = BlueMail.MailStore.MessageFacts.Extract(BlueMail.Mime.MimeMessage.Parse(s), s);
+            s.Position = 0;
+            var store = scope.ServiceProvider.GetRequiredService<BlueMail.MailStore.PgMailStore>();
+            await store.DeliverAsync(new BlueMail.MailStore.DeliveryRequest(tenantId, s, facts,
+                [new BlueMail.MailStore.MailboxDelivery(mailbox, [BlueMail.Domain.Mail.SystemLabels.Inbox])], DateTimeOffset.UtcNow));
+            var db = scope.ServiceProvider.GetRequiredService<BlueMailDbContext>();
+            db.LegalHolds.Add(new BlueMail.Domain.Compliance.LegalHold
+            {
+                TenantId = tenantId, Name = "Thanh tra", Scope = BlueMail.Domain.Compliance.HoldScope.OrgUnit, OrgUnitId = BlueIdKeys.Of(hanoi),
+            });
+            await db.SaveChangesAsync();
+            await store.RecomputeHoldCountsAsync(tenantId, [mailbox]);
+        }
+
+        Task<int> Held() => Db(db => db.Messages.IgnoreQueryFilters().CountAsync(m => m.TenantId == tenantId && m.MailboxId == mailbox && m.LegalHoldCount > 0));
+        (await Held()).Should().Be(1);
+
+        stack.BlueId.PutUser(lan with { OrgUnitId = sales });
+        stack.BlueId.RemoveOrgUnit(tid, hanoi);
+        (await SyncAsync(tid)).OrgUnits.Should().Be(2);
+        (await Db(db => db.Users.IgnoreQueryFilters().Where(u => u.Id == userId).Select(u => u.OrgUnitId).SingleAsync())).Should().Be(BlueIdKeys.Of(sales));
+        (await Held()).Should().Be(0, "the hold is on the Hanoi office, which she left");
+        (await Db(db => db.OrgUnits.IgnoreQueryFilters().AnyAsync(o => o.Id == BlueIdKeys.Of(hanoi) && o.DeletedAt != null))).Should().BeTrue();
+    }
+
+    [Fact]
     public async Task A_user_updated_event_brings_the_change_without_waiting_for_the_periodic_round()
     {
         var tid = Guid.NewGuid().ToString();

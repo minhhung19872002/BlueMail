@@ -65,7 +65,8 @@ public sealed class BlueIdMailEvents(BlueMailDbContext db, BlueIdDirectoryMirror
             case "tenant.subscription_changed":
                 await SubscriptionAsync(e, ct);
                 break;
-            case "user.updated" or "user.enabled" or "user.restored" or "group.created" or "group.updated" or "group.deleted" or "group.membership_changed":
+            case "user.updated" or "user.enabled" or "user.restored" or "group.created" or "group.updated" or "group.deleted" or "group.membership_changed"
+                or "org_unit.created" or "org_unit.updated" or "org_unit.deleted":
                 // The payload says only what changed (contract 7.2): the tenant's directory delta brings the new state.
                 jobs.Enqueue<Jobs.PeriodicJobs>(j => j.SyncBlueIdTenantAsync(e.TenantId, CancellationToken.None));
                 break;

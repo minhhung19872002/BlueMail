@@ -15,7 +15,7 @@ using Microsoft.Extensions.Options;
 namespace BlueMail.Application.Features.BlueId;
 
 /// <summary>What one sync of a tenant did (logs and tests).</summary>
-public sealed record DirectorySyncResult(string Tid, int People, int Removed, int Skipped, bool FullResync, int Groups = 0);
+public sealed record DirectorySyncResult(string Tid, int People, int Removed, int Skipped, bool FullResync, int Groups = 0, int OrgUnits = 0);
 
 /// <summary>
 /// BlueMail's copy of each tenant's directory, kept up to date from BlueID (docs/13 B1, contract 1.19 sections 3.4 and 8.5):
@@ -25,7 +25,7 @@ public sealed record DirectorySyncResult(string Tid, int People, int Removed, in
 /// gets a new security stamp so open IMAP/SMTP connections end. Events (B2) do the same at once; this sync catches what an
 /// event did not say (a new tenant, a missed event, aliases, names). Idempotent: running it twice changes nothing.
 /// </summary>
-public sealed class BlueIdDirectorySync(BlueMailDbContext db, BlueIdDirectoryMirror mirror, ISessionValidator sessions, IHttpClientFactory http,
+public sealed class BlueIdDirectorySync(BlueMailDbContext db, BlueIdDirectoryMirror mirror, ISessionValidator sessions, MailStore.PgMailStore store, IHttpClientFactory http,
     BlueIdTokenClient tokens, IOptions<BlueIdOptions> options, BlueIdSettings settings, IMemoryCache cache, ILogger<BlueIdDirectorySync> log)
 {
     private const string Directory = "/directory";
@@ -78,6 +78,7 @@ public sealed class BlueIdDirectorySync(BlueMailDbContext db, BlueIdDirectoryMir
     {
         var tenantId = await mirror.EnsureTenantAsync(tid, name, ct);
         await SyncDomainsAsync(tenantId, await TenantTokenAsync(tid, ct), ct);
+        var units = await SyncOrgUnitsAsync(tid, tenantId, ct); // before the people, who name their unit
 
         var state = await db.BlueIdSyncStates.IgnoreQueryFilters().FirstOrDefaultAsync(s => s.TenantId == tenantId, ct);
         if (state is null)
@@ -145,9 +146,62 @@ public sealed class BlueIdDirectorySync(BlueMailDbContext db, BlueIdDirectoryMir
         state.LastSyncAt = DateTimeOffset.UtcNow;
         state.LastError = null;
         await db.SaveChangesAsync(ct);
-        log.LogInformation("Directory of BlueID tenant {Tid}: {People} people, {Removed} removed, {Skipped} skipped, {Groups} groups{Full}", tid, people, removed,
-            skipped, groups, full ? " (full)" : "");
-        return new DirectorySyncResult(tid, people, removed, skipped, full, groups);
+        log.LogInformation("Directory of BlueID tenant {Tid}: {People} people, {Removed} removed, {Skipped} skipped, {Groups} groups, {Units} org units{Full}", tid,
+            people, removed, skipped, groups, units, full ? " (full)" : "");
+        return new DirectorySyncResult(tid, people, removed, skipped, full, groups, units);
+    }
+
+    /// <summary>
+    /// The tenant's org units (contract 1.19 section 8.4, <c>GET /directory/v1/orgUnits</c>): the whole tree each round (it is small);
+    /// BlueID's ids give the keys, names and parents follow, units gone at BlueID are deleted. Department policies and legal holds
+    /// (docs/00 D22) use them; people get theirs from <c>orgUnitId</c>.
+    /// </summary>
+    private async Task<int> SyncOrgUnitsAsync(string tid, Guid tenantId, CancellationToken ct)
+    {
+        var tree = new Dictionary<Guid, (Guid? Parent, string Name)>();
+        var path = "/directory/v1/orgUnits";
+        while (true)
+        {
+            using var page = await GetAsync(await TenantTokenAsync(tid, ct), path, ct);
+            var data = Data(page.RootElement);
+            foreach (var item in Items(data))
+            {
+                if (Str(item, "id") is { } id && Str(item, "name") is { Length: > 0 } unitName)
+                {
+                    tree[BlueIdKeys.Of(id)] = (Str(item, "parentId") is { } parent ? BlueIdKeys.Of(parent) : null, unitName.Trim());
+                }
+            }
+
+            if (Str(data, "nextCursor") is not { } next)
+            {
+                break;
+            }
+
+            path = "/directory/v1/orgUnits?cursor=" + Uri.EscapeDataString(next);
+        }
+
+        var rows = await db.OrgUnits.IgnoreQueryFilters().Where(o => o.TenantId == tenantId).ToDictionaryAsync(o => o.Id, ct);
+        foreach (var (id, (parent, unitName)) in tree)
+        {
+            // A parent BlueID did not list would break the tree's foreign key: the unit sits at the top then.
+            var parentId = parent is { } p && tree.ContainsKey(p) ? parent : null;
+            if (rows.TryGetValue(id, out var row))
+            {
+                (row.ParentId, row.Name, row.DeletedAt) = (parentId, unitName, null);
+            }
+            else
+            {
+                db.OrgUnits.Add(new OrgUnit { Id = id, TenantId = tenantId, ParentId = parentId, Name = unitName });
+            }
+        }
+
+        foreach (var gone in rows.Values.Where(o => !tree.ContainsKey(o.Id) && o.DeletedAt == null))
+        {
+            gone.DeletedAt = DateTimeOffset.UtcNow;
+        }
+
+        await db.SaveChangesAsync(ct);
+        return tree.Count;
     }
 
     /// <summary>
@@ -348,6 +402,14 @@ public sealed class BlueIdDirectorySync(BlueMailDbContext db, BlueIdDirectoryMir
         await mirror.EnsureUserAsync(new BlueIdPerson(sub, tid, email, Str(u, "displayName") ?? email, Str(u, "locale"), Str(u, "timeZone"), licensed), ct);
 
         var user = await db.Users.IgnoreQueryFilters().FirstAsync(x => x.Id == userId, ct);
+        Guid? unit = Str(u, "orgUnitId") is { } ou ? BlueIdKeys.Of(ou) : null;
+        if (unit is { } x && !await db.OrgUnits.IgnoreQueryFilters().AnyAsync(o => o.Id == x && o.TenantId == tenantId && o.DeletedAt == null, ct))
+        {
+            unit = null;
+        }
+
+        var unitChanged = user.OrgUnitId != unit;
+        user.OrgUnitId = unit;
         var active = enabled;
         var revoke = false;
         if (active && user.Status != UserStatus.Active)
@@ -363,6 +425,13 @@ public sealed class BlueIdDirectorySync(BlueMailDbContext db, BlueIdDirectoryMir
 
         await SyncAliasesAsync(tenantId, userId, email, u, ct);
         await db.SaveChangesAsync(ct);
+        if (unitChanged)
+        {
+            // Org-unit legal holds follow the person (docs/00 D22).
+            var boxes = await db.Mailboxes.IgnoreQueryFilters().Where(m => m.TenantId == tenantId && m.OwnerId == userId && m.DeletedAt == null)
+                .Select(m => m.Id).ToListAsync(ct);
+            await store.RecomputeHoldCountsAsync(tenantId, boxes, ct);
+        }
 
         // The licence decides whether the mailbox may be used (docs/13 3.4); the mail stays either way.
         var mailbox = db.Mailboxes.IgnoreQueryFilters().Where(m => m.TenantId == tenantId && m.OwnerId == userId && m.OwnerKind == MailboxOwnerKind.User && m.DeletedAt == null);

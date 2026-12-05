@@ -48,6 +48,7 @@ public sealed class FakeBlueId : IAsyncDisposable
         _app.MapGet("/directory/v1/domains", Domains);
         _app.MapGet("/directory/v1/users/delta", UsersDelta);
         _app.MapGet("/directory/v1/groups/delta", GroupsDelta);
+        _app.MapGet("/directory/v1/orgUnits", OrgUnits);
         _app.MapGet("/.well-known/jwks.json", () =>
         {
             var jwk = JsonWebKeyConverter.ConvertFromRSASecurityKey(new RsaSecurityKey(_key.ExportParameters(false)) { KeyId = KeyId });
@@ -399,7 +400,8 @@ public sealed class FakeBlueId : IAsyncDisposable
 
     /// <summary>A person or resource account as /directory/v1 shows it.</summary>
     public sealed record DirectoryUser(string Sub, string Tid, string Email, string DisplayName, string[] Licenses, string Status = "ACTIVE",
-        string[]? Aliases = null, string AccountType = "MEMBER", string? Locale = null, string? TimeZone = null, DirectoryResource? Resource = null);
+        string[]? Aliases = null, string AccountType = "MEMBER", string? Locale = null, string? TimeZone = null, DirectoryResource? Resource = null,
+        string? OrgUnitId = null);
 
     /// <summary>Contract 1.19 section 8.6: the resource part of a resource account.</summary>
     public sealed record DirectoryResource(string Kind, int? Capacity = null, string? Location = null);
@@ -416,6 +418,22 @@ public sealed class FakeBlueId : IAsyncDisposable
     private int _deltaCalls;
 
     public void ServeTenant(string tid, string name, params string[] domains) => _tenants[tid] = (name, domains);
+
+    /// <summary>Contract 8.4: a tenant's org unit tree (id, parentId, name).</summary>
+    private readonly ConcurrentDictionary<(string Tid, string Id), (string? ParentId, string Name)> _orgUnits = new();
+
+    public void PutOrgUnit(string tid, string id, string? parentId, string name) => _orgUnits[(tid, id)] = (parentId, name);
+
+    public void RemoveOrgUnit(string tid, string id) => _orgUnits.TryRemove((tid, id), out _);
+
+    private IResult OrgUnits(HttpRequest r) =>
+        TokenTid(r) is { } tid && _tenants.ContainsKey(tid)
+            ? Envelope(new
+            {
+                items = _orgUnits.Where(o => o.Key.Tid == tid).Select(o => new { id = o.Key.Id, parentId = o.Value.ParentId, name = o.Value.Name }),
+                nextCursor = (string?)null,
+            })
+            : Results.Json(new { code = "forbidden" }, statusCode: 403);
 
     public void PutUser(DirectoryUser u) => _users[(u.Tid, u.Sub)] = (Interlocked.Increment(ref _changeSeq), u, null);
 
@@ -516,7 +534,7 @@ public sealed class FakeBlueId : IAsyncDisposable
                 id = u.Sub, tenantId = u.Tid, userPrincipalName = u.Email, mail = u.Email, displayName = u.DisplayName,
                 addresses = new[] { new { address = u.Email, type = "PRIMARY" } }.Concat((u.Aliases ?? []).Select(a => new { address = a, type = "ALIAS" })),
                 accountType = u.AccountType, status = u.Status, accountEnabled = u.Status == "ACTIVE", licenses = u.Licenses,
-                locale = u.Locale, timeZone = u.TimeZone,
+                locale = u.Locale, timeZone = u.TimeZone, orgUnitId = u.OrgUnitId,
                 resource = u.Resource is { } r ? new { kind = r.Kind, capacity = r.Capacity, location = r.Location } : null,
             }
             : new Dictionary<string, object> { ["id"] = c.Key.Sub, ["@removed"] = new { reason = c.Value.Removed } }).ToList();
