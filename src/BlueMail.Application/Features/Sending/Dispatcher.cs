@@ -59,8 +59,8 @@ public sealed class OutgoingDispatcher(IServiceScopeFactory scopes, BmSettings s
             await db.Outgoing.IgnoreQueryFilters().Where(o => o.Id == id)
                 .ExecuteUpdateAsync(o => o.SetProperty(x => x.Status, OutgoingStatus.Failed).SetProperty(x => x.Error, e.Code).SetProperty(x => x.UpdatedAt, DateTimeOffset.UtcNow), ct);
 
-            // The message goes back to Drafts (as a cancelled schedule does) instead of staying in Scheduled for ever: sending it
-            // again from there shows the reason.
+            // The message goes back to Drafts (as a cancelled schedule does), where its sender sees it, instead of staying in
+            // Scheduled for ever; the reason stays in mail.outgoing.error.
             if (await db.Drafts.IgnoreQueryFilters().AsNoTracking().Where(d => d.Id == row.DraftId && d.DeletedAt == null)
                     .Select(d => new { d.MailboxId, d.MessageId }).FirstOrDefaultAsync(ct) is { MessageId: { } message } draft)
             {
