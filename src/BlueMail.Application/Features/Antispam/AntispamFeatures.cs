@@ -209,7 +209,11 @@ public sealed class DecideQuarantineHandler(BlueMailDbContext db, PgMailStore st
             using var raw = new MemoryStream();
             await blobs.ReadAsync(item.TenantId, item.BlobSha256, raw, ct: ct);
             var bytes = raw.ToArray();
-            foreach (var mb in JsonSerializer.Deserialize<List<Guid>>(item.Recipients) ?? [])
+            var wanted = JsonSerializer.Deserialize<List<Guid>>(item.Recipients) ?? [];
+            // A mailbox locked since the message was held receives nothing (docs/13 3.4, BUG-110).
+            var open = await db.Mailboxes.IgnoreQueryFilters().AsNoTracking()
+                .Where(m => m.TenantId == item.TenantId && wanted.Contains(m.Id) && m.DeletedAt == null && m.LockedAt == null).Select(m => m.Id).ToListAsync(ct);
+            foreach (var mb in wanted.Where(open.Contains))
             {
                 await OutgoingDispatcher.DeliverRawAsync(store, item.TenantId, bytes, new MailboxDelivery(mb, [SystemLabels.Inbox]), ct);
             }

@@ -368,7 +368,7 @@ public sealed class FeedbackProcessor(IServiceProvider sp, BlueMailDbContext db,
             return;
         }
 
-        var mailbox = await db.Mailboxes.IgnoreQueryFilters().AsNoTracking().Where(m => m.TenantId == msg.TenantId && m.OwnerId == user && m.DeletedAt == null)
+        var mailbox = await db.Mailboxes.IgnoreQueryFilters().AsNoTracking().Where(m => m.TenantId == msg.TenantId && m.OwnerId == user && m.DeletedAt == null && m.LockedAt == null)
             .Select(m => (Guid?)m.Id).FirstOrDefaultAsync(ct);
         if (mailbox is null)
         {

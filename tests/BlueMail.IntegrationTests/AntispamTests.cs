@@ -128,6 +128,7 @@ public class AntispamTests(StackFixture stack)
     public async Task Quarantined_message_is_released_once_to_its_recipients()
     {
         var (tenant, mailbox, _) = await MailboxOf("mei@bluemail.test");
+        var (_, locked, _) = await MailboxOf("hoa@bluemail.test"); // its licence goes while the message is held (BUG-110)
         var tag = Guid.NewGuid().ToString("N")[..8];
         var raw = Encoding.UTF8.GetBytes($"From: a@partner.test\r\nTo: mei@bluemail.test\r\nSubject: held {tag}\r\nMessage-ID: <{tag}@t>\r\n\r\nx\r\n");
         await using (var scope = stack.ApiScope())
@@ -138,7 +139,7 @@ public class AntispamTests(StackFixture stack)
             var db = scope.ServiceProvider.GetRequiredService<BlueMailDbContext>();
             db.Quarantine.Add(new QuarantinedMessage
             {
-                TenantId = tenant, BlobSha256 = sha, Size = raw.Length, Recipients = JsonSerializer.Serialize(new[] { mailbox }), Subject = "held " + tag,
+                TenantId = tenant, BlobSha256 = sha, Size = raw.Length, Recipients = JsonSerializer.Serialize(new[] { mailbox, locked }), Subject = "held " + tag,
                 FromAddress = "a@partner.test", Reason = "suspicious_attachment", Status = QuarantineStatus.Held,
             });
             await db.SaveChangesAsync();
@@ -151,9 +152,18 @@ public class AntispamTests(StackFixture stack)
         var item = list.GetProperty("items").EnumerateArray().Single(i => i.GetProperty("subject").GetString() == "held " + tag);
         var itemId = item.GetProperty("id").GetGuid();
 
-        var results = await Task.WhenAll(admin.PostAsync($"/api/v1/admin/quarantine/{itemId}/release", null), admin.PostAsync($"/api/v1/admin/quarantine/{itemId}/release", null));
-        results.Count(r => r.IsSuccessStatusCode).Should().Be(1, "two administrators releasing at once deliver once");
-        (await Db(db => db.Messages.IgnoreQueryFilters().CountAsync(m => m.MailboxId == mailbox && m.Subject == "held " + tag))).Should().Be(1);
+        await Db(db => db.Mailboxes.IgnoreQueryFilters().Where(m => m.Id == locked).ExecuteUpdateAsync(m => m.SetProperty(x => x.LockedAt, DateTimeOffset.UtcNow)));
+        try
+        {
+            var results = await Task.WhenAll(admin.PostAsync($"/api/v1/admin/quarantine/{itemId}/release", null), admin.PostAsync($"/api/v1/admin/quarantine/{itemId}/release", null));
+            results.Count(r => r.IsSuccessStatusCode).Should().Be(1, "two administrators releasing at once deliver once");
+            (await Db(db => db.Messages.IgnoreQueryFilters().CountAsync(m => m.MailboxId == mailbox && m.Subject == "held " + tag))).Should().Be(1);
+            (await Db(db => db.Messages.IgnoreQueryFilters().CountAsync(m => m.MailboxId == locked && m.Subject == "held " + tag))).Should().Be(0, "a locked mailbox receives nothing");
+        }
+        finally
+        {
+            await Db(db => db.Mailboxes.IgnoreQueryFilters().Where(m => m.Id == locked).ExecuteUpdateAsync(m => m.SetProperty(x => x.LockedAt, (DateTimeOffset?)null)));
+        }
     }
 
     [Fact]
