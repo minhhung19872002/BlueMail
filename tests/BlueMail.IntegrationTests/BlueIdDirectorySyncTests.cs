@@ -1,6 +1,8 @@
 using System.Net;
+using System.Net.Http.Json;
 using System.Net.Http.Headers;
 using System.Text;
+using System.Text.Json;
 using BlueMail.Application.Features.BlueId;
 using BlueMail.Application.Features.Sending;
 using BlueMail.Domain.Tenants;
@@ -329,6 +331,23 @@ public sealed class BlueIdDirectorySyncTests(StackFixture stack)
         stack.BlueId.PutGroup(sales with { DisplayName = "Kinh doanh miền Bắc", Members = [binh.Sub], Groups = [] });
         await SyncAsync(tid);
         (await People()).Should().BeEquivalentTo([BlueIdKeys.Of(binh.Sub)]);
+
+        // In BlueMail's administration the group's name and people are BlueID's; posting rules and outside members stay here.
+        using (var admin = stack.BlueIdClient(stack.BlueId.UserToken(Guid.NewGuid().ToString(), tid, $"boss@{domain}", roles: ["Mail.Admin"])))
+        {
+            var listed = (await admin.GetFromJsonAsync<JsonElement>("/api/v1/admin/groups")).GetProperty("data").EnumerateArray().Single(g => g.GetProperty("id").GetGuid() == group.Id);
+            listed.GetProperty("fromBlueId").GetBoolean().Should().BeTrue();
+            object Body(string name) => new { email = $"kinhdoanh@{domain}", name, description = (string?)null, whoCanPost = "ANYONE", allowExternal = true, moderated = false };
+            (await admin.PutAsJsonAsync($"/api/v1/admin/groups/{group.Id}", Body("Kinh doanh miền Bắc"))).StatusCode.Should().Be(HttpStatusCode.OK);
+            var renamed = await admin.PutAsJsonAsync($"/api/v1/admin/groups/{group.Id}", Body("Tên khác"));
+            renamed.StatusCode.Should().Be(HttpStatusCode.Conflict);
+            (await renamed.Content.ReadAsStringAsync()).Should().Contain("group_managed_by_blueid");
+            (await admin.PostAsJsonAsync($"/api/v1/admin/groups/{group.Id}/members", new { email = $"an@{domain}", role = "MEMBER" })).StatusCode.Should().Be(HttpStatusCode.Conflict);
+            (await admin.PostAsJsonAsync($"/api/v1/admin/groups/{group.Id}/members", new { email = "khach@ngoai.test", role = "MEMBER" })).StatusCode.Should().Be(HttpStatusCode.OK);
+            var binhRow = await Db(db => db.GroupMembers.IgnoreQueryFilters().Where(m => m.GroupId == group.Id && m.UserId == BlueIdKeys.Of(binh.Sub) && m.DeletedAt == null).Select(m => m.Id).SingleAsync());
+            (await admin.DeleteAsync($"/api/v1/admin/groups/{group.Id}/members/{binhRow}")).StatusCode.Should().Be(HttpStatusCode.Conflict);
+            (await admin.DeleteAsync($"/api/v1/admin/groups/{group.Id}")).StatusCode.Should().Be(HttpStatusCode.Conflict);
+        }
 
         // Deleted at BlueID: the mail group goes.
         stack.BlueId.RemoveGroup(tid, sales.Id);

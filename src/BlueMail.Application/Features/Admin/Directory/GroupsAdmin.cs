@@ -17,7 +17,8 @@ namespace BlueMail.Application.Features.Admin.Directory;
 
 public sealed record GroupMemberDto(Guid Id, Guid? UserId, string Email, string? Name, string Role);
 
-public sealed record GroupDto(Guid Id, string Email, string Name, string? Description, string WhoCanPost, bool AllowExternal, bool Moderated, IReadOnlyList<GroupMemberDto> Members);
+public sealed record GroupDto(Guid Id, string Email, string Name, string? Description, string WhoCanPost, bool AllowExternal, bool Moderated, IReadOnlyList<GroupMemberDto> Members,
+    bool FromBlueId = false);
 
 public sealed record ListGroupsQuery : IRequest<IReadOnlyList<GroupDto>>;
 
@@ -33,7 +34,8 @@ public sealed class ListGroupsHandler(BlueMailDbContext db) : IRequestHandler<Li
             .ToListAsync(ct);
         return groups.Select(g => new GroupDto(g.Id, g.Email, g.Name, g.Description, EnumNames.ToUpperSnake(g.WhoCanPost.ToString()), g.AllowExternal, g.Moderated,
             members.Where(m => m.GroupId == g.Id).OrderBy(m => m.Email)
-                .Select(m => new GroupMemberDto(m.Id, m.UserId, m.Email, m.Name, EnumNames.ToUpperSnake(m.Role.ToString()))).ToList())).ToList();
+                .Select(m => new GroupMemberDto(m.Id, m.UserId, m.Email, m.Name, EnumNames.ToUpperSnake(m.Role.ToString()))).ToList(),
+            g.BlueIdGroupId != null)).ToList();
     }
 }
 
@@ -57,6 +59,10 @@ public sealed class SaveGroupHandler(BlueMailDbContext db, ICurrentUser me, Audi
         if (c.Id is { } id)
         {
             g = await db.Groups.FirstOrDefaultAsync(x => x.Id == id, ct) ?? throw AppException.NotFound("group_not_found");
+            if (g.BlueIdGroupId is not null && (c.Name.Trim() != g.Name || (c.Description?.Trim() ?? "") != (g.Description ?? "")))
+            {
+                throw AppException.Conflict(BlueIdGroups.Managed); // the directory sync brings them from BlueID (docs/13 B6)
+            }
         }
         else
         {
@@ -82,6 +88,11 @@ public sealed class DeleteGroupHandler(BlueMailDbContext db, ICurrentUser me, Au
 {
     public async Task<Unit> Handle(DeleteGroupCommand c, CancellationToken ct)
     {
+        if (await db.Groups.AnyAsync(g => g.Id == c.Id && g.BlueIdGroupId != null, ct))
+        {
+            throw AppException.Conflict(BlueIdGroups.Managed); // deleted at BlueID, then here by the sync
+        }
+
         if (await db.Groups.Where(g => g.Id == c.Id).ExecuteUpdateAsync(g => g.SetProperty(x => x.DeletedAt, DateTimeOffset.UtcNow), ct) == 0)
         {
             throw AppException.NotFound("group_not_found");
@@ -100,7 +111,7 @@ public sealed class AddGroupMemberHandler(BlueMailDbContext db, ICurrentUser me,
 {
     public async Task<Guid> Handle(AddGroupMemberCommand c, CancellationToken ct)
     {
-        _ = await db.Groups.AsNoTracking().FirstOrDefaultAsync(g => g.Id == c.GroupId, ct) ?? throw AppException.NotFound("group_not_found");
+        var group = await db.Groups.AsNoTracking().FirstOrDefaultAsync(g => g.Id == c.GroupId, ct) ?? throw AppException.NotFound("group_not_found");
         if (!Domain.Common.EmailAddress.TryParse(c.Email.Trim(), out var parsed))
         {
             throw new ValidationFailedException([new FieldError("email", ValidationCodes.InvalidEmail)]);
@@ -114,6 +125,11 @@ public sealed class AddGroupMemberHandler(BlueMailDbContext db, ICurrentUser me,
         if (userId is null && ours)
         {
             throw AppException.BadRequest("member_unknown"); // an address of ours that is not a user (groups nest by user, not by address)
+        }
+
+        if (userId is not null && group.BlueIdGroupId is not null)
+        {
+            throw AppException.Conflict(BlueIdGroups.Managed); // people of the organisation join at BlueID; outside addresses here
         }
 
         if (await db.GroupMembers.AnyAsync(m => m.GroupId == c.GroupId && (userId != null ? m.UserId == userId : m.ExternalEmail == email), ct))
@@ -135,6 +151,12 @@ public sealed class RemoveGroupMemberHandler(BlueMailDbContext db, ICurrentUser 
 {
     public async Task<Unit> Handle(RemoveGroupMemberCommand c, CancellationToken ct)
     {
+        if (await db.GroupMembers.AnyAsync(m => m.Id == c.MemberId && m.GroupId == c.GroupId && m.UserId != null
+                                               && db.Groups.Any(g => g.Id == c.GroupId && g.BlueIdGroupId != null), ct))
+        {
+            throw AppException.Conflict(BlueIdGroups.Managed);
+        }
+
         if (await db.GroupMembers.Where(m => m.Id == c.MemberId && m.GroupId == c.GroupId).ExecuteUpdateAsync(m => m.SetProperty(x => x.DeletedAt, DateTimeOffset.UtcNow), ct) == 0)
         {
             throw AppException.NotFound("not_found");
@@ -144,6 +166,12 @@ public sealed class RemoveGroupMemberHandler(BlueMailDbContext db, ICurrentUser 
             JsonSerializer.Serialize(new { member = c.MemberId })), ct);
         return Unit.Value;
     }
+}
+
+/// <summary>Groups that follow a BlueID group (docs/13 B6): their name, description and people are BlueID's.</summary>
+public static class BlueIdGroups
+{
+    public const string Managed = "group_managed_by_blueid";
 }
 
 // ---------- shared mailboxes (PROMPT 7.3: read, send as, send on behalf) ----------

@@ -175,6 +175,7 @@
   "error.domain_in_use": "Tên miền vẫn còn địa chỉ, bí danh, hoặc là tên miền chính.",
   "error.catch_all_not_internal": "Địa chỉ nhận thư catch-all phải thuộc tổ chức của bạn.",
   "error.managed_by_blueid": "Tên và phòng ban được quản lý ở cổng BlueID.",
+  "error.group_managed_by_blueid": "Tên và thành viên trong tổ chức của nhóm này lấy từ BlueID: hãy đổi ở cổng BlueID. Quy định gửi và thành viên bên ngoài vẫn đặt ở đây.",
   "error.catch_all_on_relay_domain": "Tên miền dùng chung thư với hệ thống khác không đặt được địa chỉ catch-all.",
   "error.rotation_in_progress": "Đã có khoá DKIM mới đang chờ bản ghi DNS.",
   "domain.broken.subject": "Bản ghi DNS của {domain} có vấn đề",
