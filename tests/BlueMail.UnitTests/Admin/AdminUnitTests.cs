@@ -30,6 +30,14 @@ public class DomainRecordTests
     }
 
     [Fact]
+    public void A_domain_verified_at_blueid_has_no_verification_record_to_publish()
+    {
+        var planner = new DomainRecordPlanner(Settings);
+        var plan = planner.Plan("acme.vn", "blueid", [], DateTimeOffset.UnixEpoch, verified: true);
+        plan.Select(p => p.Kind).Should().NotContain(RecordKind.Verification).And.Contain([RecordKind.Mx, RecordKind.Spf]);
+    }
+
+    [Fact]
     public async Task Plan_lists_every_record_and_check_reads_ok_missing_and_wrong()
     {
         var planner = new DomainRecordPlanner(Settings);

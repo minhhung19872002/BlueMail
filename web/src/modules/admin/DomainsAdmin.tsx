@@ -109,8 +109,8 @@ function DomainDrawer({ id, canEdit, onClose, onDelete }: { id: string; canEdit:
             columns={[
               { title: t("admin.domains.record"), render: (_, r) => <Space direction="vertical" size={0}><strong>{t(`admin.domains.kind.${r.kind}`)}</strong>{!r.required && <Typography.Text type="secondary">{t(r.kind === "VERIFICATION" ? "admin.domains.verifiedDone" : "admin.domains.recommended")}</Typography.Text>}</Space> },
               { title: t("admin.domains.type"), dataIndex: "type" },
-              { title: t("admin.domains.name"), render: (_, r) => <Space><code className="bm-query">{r.name}</code><Button size="small" type="text" icon={<CopyOutlined />} aria-label={t("admin.copy")} onClick={() => copy(r.name)} /></Space> },
-              { title: t("admin.domains.value"), render: (_, r) => <Space><code className="bm-query">{r.expected}</code><Button size="small" type="text" icon={<CopyOutlined />} aria-label={t("admin.copy")} onClick={() => copy(r.expected)} /></Space> },
+              { title: t("admin.domains.name"), render: (_, r) => <Space><code className="bm-query bm-dns-name">{r.name}</code><Button size="small" type="text" icon={<CopyOutlined />} aria-label={t("admin.copy")} onClick={() => copy(r.name)} /></Space> },
+              { title: t("admin.domains.value"), render: (_, r) => <Space><code className="bm-query bm-dns-value">{r.expected}</code><Button size="small" type="text" icon={<CopyOutlined />} aria-label={t("admin.copy")} onClick={() => copy(r.expected)} /></Space> },
               { title: t("admin.domains.state"), render: (_, r) => <Space direction="vertical" size={0}><Tag color={stateColor[r.state]}>{t(`admin.domains.st.${r.state}`)}</Tag>
                 {r.state === "WRONG" && r.found.map((f) => <Typography.Text key={f} type="secondary" className="bm-query">{t("admin.domains.found", { value: f })}</Typography.Text>)}</Space> },
             ]} />

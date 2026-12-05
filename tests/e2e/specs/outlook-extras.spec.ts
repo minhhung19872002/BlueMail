@@ -209,7 +209,7 @@ test("@mention in the message adds the person to To", async ({ page }) => {
   await page.getByPlaceholder("Tiêu đề").fill(`Nhắc ${tag()}`);
   const body = page.locator(".ProseMirror").first();
   await body.click();
-  await page.keyboard.type("Nhờ @hoa");
+  await page.keyboard.type("Nhờ @emma");
   const list = page.getByRole("listbox", { name: "Người được nhắc tới" });
   await expect(list.getByRole("option").first()).toBeVisible();
   await expectNoHorizontalScroll(page);
@@ -360,6 +360,8 @@ test("conversation order: newest message on top, as Outlook", async ({ page }) =
   await pick("Mới nhất trên cùng");
   // A voting conversation: the request, then minh's vote.
   await page.goto(`/mail/search?q=${encodeURIComponent('subject:"Đồng ý: Bỏ phiếu"')}`);
+  // voting.spec.ts makes this conversation (it runs later in a first run on a fresh database).
+  await expect(page.locator(".bm-conv-main").first(), "a voting conversation from voting.spec.ts").toBeVisible();
   await page.locator(".bm-conv-main").first().click();
   // The vote (minh, newest) comes before the request (hoa).
   await expect(page.locator(".bm-msg, .bm-msg-collapsed").first()).toContainText("Minh Jensen");

@@ -92,7 +92,9 @@ test("calendar: duplicate an event and change one occurrence of a series", async
   const deleted = () => page.waitForResponse((r) => r.url().includes("/api/v1/calendar/events/") && r.request().method() === "DELETE");
   const events = page.getByRole("button", { name: /Giao ban / }).filter({ visible: true });
   while ((await events.count()) > 0) {
-    const label = (await events.first().getAttribute("aria-label")) ?? "";
+    // The calendar redraws after each delete: an event counted a moment ago may be gone already.
+    const label = await events.first().getAttribute("aria-label", { timeout: 5_000 }).catch(() => null);
+    if (label === null) break;
     await events.first().click();
     const view = page.getByRole("dialog").filter({ has: page.getByRole("button", { name: "Xoá" }) });
     await view.getByRole("button", { name: "Xoá" }).click();

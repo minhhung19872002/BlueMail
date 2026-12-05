@@ -124,7 +124,7 @@ test("empty Trash asks first", async ({ page }) => {
   const empty = page.getByRole("button", { name: "Làm trống thư mục" });
   test.skip((await empty.count()) === 0, "Trash is empty");
   await empty.click();
-  await expect(page.getByText("Làm trống Thùng rác?")).toBeVisible();
+  await expect(page.getByRole("dialog", { name: "Làm trống Thùng rác?" })).toBeVisible();
   await page.screenshot({ path: `out/empty-trash-${page.viewportSize()?.width}.png` });
   await page.getByRole("button", { name: "Hủy" }).click();
 });

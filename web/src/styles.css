@@ -226,6 +226,9 @@ body { background: var(--bm-bg); color: var(--bm-text); }
 .bm-advanced-search { width: min(460px, 100%); }
 .ant-popover .bm-advanced-search { width: 460px; }
 .bm-query { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; word-break: break-word; }
+/* DNS records: names and values keep a readable width; the table scrolls inside itself on phones. */
+.bm-dns-name { display: inline-block; min-inline-size: 13rem; }
+.bm-dns-value { display: inline-block; min-inline-size: 16rem; max-inline-size: 30rem; word-break: break-all; }
 .bm-within { min-width: 160px; }
 .bm-filter-select { min-width: 220px; }
 .bm-settings-form { max-width: 760px; }

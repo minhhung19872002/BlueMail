@@ -210,7 +210,8 @@ public partial class DeliverabilityTests(StackFixture stack)
         // Outside: only a link, never the content.
         var notice = await QueuedText(reader, t => t.Contains("/c/", StringComparison.Ordinal));
         notice.Should().NotContain("bí mật").And.NotContain(tag + "</p>").And.StartWith("DKIM-Signature:");
-        var token = LinkPattern().Match(notice.Replace("=\r\n", "", StringComparison.Ordinal)).Groups[1].Value;
+        // Only the body: the DKIM-Signature header comes first and its base64 can contain "/c/" too (BUG-104).
+        var token = LinkPattern().Match(notice[notice.IndexOf("\r\n\r\n", StringComparison.Ordinal)..].Replace("=\r\n", "", StringComparison.Ordinal)).Groups[1].Value;
         token.Should().HaveLength(32);
 
         // A retried dispatch gives the same link and queues nothing new.

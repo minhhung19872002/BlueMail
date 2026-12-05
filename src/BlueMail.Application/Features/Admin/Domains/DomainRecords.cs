@@ -85,7 +85,9 @@ public sealed class DomainRecordPlanner(BmSettings settings)
             (RecordKind.SrvImaps, "SRV", "_imaps._tcp." + domain, $"0 1 993 imap.{p}", false),
         ]);
         // The platform's own domain: its host names are the targets themselves (A records), not CNAMEs to itself.
-        return list.Where(r => !(r.Item2 == "CNAME" && string.Equals(r.Item3, r.Item4, StringComparison.OrdinalIgnoreCase))).ToList();
+        // A domain verified at BlueID (docs/13) has no BlueMail verification record to publish.
+        return list.Where(r => !(r.Item2 == "CNAME" && string.Equals(r.Item3, r.Item4, StringComparison.OrdinalIgnoreCase))
+                               && !(r.Item1 == RecordKind.Verification && !token.StartsWith(VerificationPrefix, StringComparison.Ordinal))).ToList();
     }
 
     /// <summary>Asks DNS for every planned record and says, per record, whether what is there does the job.</summary>
