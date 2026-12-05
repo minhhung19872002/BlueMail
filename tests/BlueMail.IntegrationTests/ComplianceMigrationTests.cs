@@ -153,6 +153,55 @@ public class ComplianceMigrationTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task Expired_uploads_leave_storage_unless_a_draft_or_an_unfinished_import_still_needs_them()
+    {
+        // docs/00 D40 "uploads expire": nothing removed them from S3 before.
+        var (tenant, user, mailbox) = await Who("lan@bluemail.test");
+        var stale = await UploadAsync("lan@bluemail.test", "cu.txt", "old"u8.ToArray());
+        var inDraft = await UploadAsync("lan@bluemail.test", "nhap.txt", "draft"u8.ToArray());
+        var importing = await UploadAsync("lan@bluemail.test", "nhap.mbox", "mbox"u8.ToArray());
+        var fresh = await UploadAsync("lan@bluemail.test", "moi.txt", "new"u8.ToArray());
+        await Db(async db =>
+        {
+            await db.Uploads.IgnoreQueryFilters().Where(u => u.Id == stale || u.Id == inDraft || u.Id == importing)
+                .ExecuteUpdateAsync(u => u.SetProperty(x => x.ExpiresAt, DateTimeOffset.UtcNow.AddDays(-1)));
+            db.Drafts.Add(new Draft
+            {
+                TenantId = tenant, MailboxId = mailbox, UserId = user,
+                State = JsonSerializer.Serialize(new { subject = "x", attachments = new[] { new { kind = "upload", uploadId = inDraft.ToString(), fileName = "nhap.txt" } } }),
+            });
+            // Running with a lease held (the API's own import worker leaves it alone).
+            db.ImportJobs.Add(new Domain.Migration.ImportJob { Id = Guid.NewGuid(), TenantId = tenant, UserId = user, RequestedBy = user, Source = Domain.Migration.ImportSource.Mbox,
+                UploadId = importing, UploadChunks = 1, Status = JobStatus.Running, CreatedAt = DateTimeOffset.UtcNow, LockedUntil = DateTimeOffset.UtcNow.AddHours(1) });
+            return await db.SaveChangesAsync();
+        });
+
+        await stack.Api.Services.GetRequiredService<Application.Jobs.PeriodicJobs>().CollectUploadsAsync(default);
+
+        await using var scope = stack.ApiScope();
+        var store = scope.ServiceProvider.GetRequiredService<UploadStore>();
+        async Task<bool> Stored(Guid id)
+        {
+            try
+            {
+                await store.ReadAllAsync(tenant, id, 1, default);
+                return true;
+            }
+            catch (Amazon.S3.AmazonS3Exception e) when (e.StatusCode == HttpStatusCode.NotFound)
+            {
+                return false;
+            }
+        }
+
+        (await Stored(stale)).Should().BeFalse();
+        (await Db(db => db.Uploads.IgnoreQueryFilters().Where(u => u.Id == stale).Select(u => u.DeletedAt).SingleAsync())).Should().NotBeNull();
+        (await Stored(inDraft)).Should().BeTrue("a draft still names it");
+        (await Stored(importing)).Should().BeTrue("the import has not read it yet");
+        (await Stored(fresh)).Should().BeTrue();
+        await Db(db => db.ImportJobs.IgnoreQueryFilters().Where(j => j.UploadId == importing).ExecuteUpdateAsync(j => j.SetProperty(x => x.Status, JobStatus.Cancelled)));
+    }
+
+    [Fact]
     public async Task Mbox_import_reads_takeout_labels_and_unquotes_from_lines()
     {
         var tag = Guid.NewGuid().ToString("N")[..8];

@@ -23,6 +23,7 @@ public sealed class PeriodicJobs(IServiceScopeFactory scopes, ILogger<PeriodicJo
     public const string DomainsId = "domains-dns-check";
     public const string AutoArchiveId = "mail-auto-archive";
     public const string BlueIdDirectoryId = "blueid-directory-sync";
+    public const string UploadsId = "mail-collect-uploads";
 
     /// <summary>Every tenant's directory from BlueID (docs/13 B1): users delta, domains, licences.</summary>
     [DisableConcurrentExecution(timeoutInSeconds: 1800)]
@@ -128,6 +129,51 @@ public sealed class PeriodicJobs(IServiceScopeFactory scopes, ILogger<PeriodicJo
         }
     }
 
+    /// <summary>
+    /// Uploaded files past their expiry (compose attachments 2 days, large-file links 30 days + 1, mbox imports): their S3 chunks go.
+    /// A file a live draft still names or an import not finished yet still reads is kept (docs/00 D40: "uploads expire").
+    /// </summary>
+    [DisableConcurrentExecution(timeoutInSeconds: 600)]
+    [AutomaticRetry(Attempts = 2)]
+    public async Task CollectUploadsAsync(CancellationToken ct)
+    {
+        await using var scope = scopes.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<BlueMailDbContext>();
+        var uploads = scope.ServiceProvider.GetRequiredService<UploadStore>();
+        var total = 0;
+        while (!ct.IsCancellationRequested)
+        {
+            var due = await db.Database.SqlQuery<ExpiredUpload>($"""
+                SELECT u.id, u.tenant_id, u.chunks FROM mail.uploads u
+                WHERE u.expires_at < now() AND u.deleted_at IS NULL
+                  AND NOT EXISTS (SELECT 1 FROM mail.drafts d WHERE d.tenant_id = u.tenant_id AND d.deleted_at IS NULL
+                                  AND d.state -> 'attachments' @> jsonb_build_array(jsonb_build_object('uploadId', u.id::text)))
+                  AND NOT EXISTS (SELECT 1 FROM migration.import_jobs j WHERE j.tenant_id = u.tenant_id AND j.upload_id = u.id
+                                  AND j.status IN ('QUEUED', 'RUNNING'))
+                ORDER BY u.expires_at LIMIT 200
+                """).ToListAsync(ct);
+            foreach (var u in due)
+            {
+                await uploads.DeleteAsync(u.TenantId, u.Id, u.Chunks, ct);
+                await db.Uploads.IgnoreQueryFilters().Where(x => x.Id == u.Id)
+                    .ExecuteUpdateAsync(x => x.SetProperty(y => y.DeletedAt, DateTimeOffset.UtcNow).SetProperty(y => y.Chunks, 0), ct);
+            }
+
+            total += due.Count;
+            if (due.Count < 200)
+            {
+                break;
+            }
+        }
+
+        if (total > 0)
+        {
+            log.LogInformation("Deleted {Count} expired uploaded files", total);
+        }
+    }
+
+    private sealed record ExpiredUpload(Guid Id, Guid TenantId, int Chunks);
+
     /// <summary>DNS of every domain not checked for <see cref="DomainWatchWorker.Interval"/> (PROMPT 7.2).</summary>
     [DisableConcurrentExecution(timeoutInSeconds: 1800)]
     [AutomaticRetry(Attempts = 1)]
@@ -170,6 +216,7 @@ public static class JobsRegistration
     {
         jobs.AddOrUpdate<PeriodicJobs>(PeriodicJobs.PurgeId, j => j.PurgeTrashAndSpamAsync(CancellationToken.None), "5 * * * *");
         jobs.AddOrUpdate<PeriodicJobs>(PeriodicJobs.BlobsId, j => j.CollectBlobsAsync(CancellationToken.None), "35 * * * *");
+        jobs.AddOrUpdate<PeriodicJobs>(PeriodicJobs.UploadsId, j => j.CollectUploadsAsync(CancellationToken.None), "45 * * * *");
         jobs.AddOrUpdate<PeriodicJobs>(PeriodicJobs.DomainsId, j => j.CheckDomainsAsync(CancellationToken.None), "*/30 * * * *");
         jobs.AddOrUpdate<PeriodicJobs>(PeriodicJobs.AutoArchiveId, j => j.AutoArchiveAsync(CancellationToken.None), "15 * * * *");
         jobs.AddOrUpdate<PeriodicJobs>(PeriodicJobs.BlueIdDirectoryId, j => j.SyncBlueIdDirectoryAsync(CancellationToken.None), "*/5 * * * *");
