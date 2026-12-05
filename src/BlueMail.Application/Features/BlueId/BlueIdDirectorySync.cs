@@ -291,22 +291,39 @@ public sealed class BlueIdDirectorySync(BlueMailDbContext db, BlueIdDirectoryMir
         foreach (var group in groups)
         {
             var everyone = new HashSet<Guid>();
+            var gone = false;
             if (group.Nested)
             {
                 var path = $"/directory/v1/groups/{Uri.EscapeDataString(group.BlueIdGroupId!)}/transitiveMembers";
                 while (path is not null)
                 {
-                    using var page = await GetAsync(await TenantTokenAsync(tid, ct), path, ct);
+                    JsonDocument page;
+                    try
+                    {
+                        page = await GetAsync(await TenantTokenAsync(tid, ct), path, ct);
+                    }
+                    catch (HttpRequestException e) when (e.StatusCode == HttpStatusCode.NotFound)
+                    {
+                        gone = true; // deleted at BlueID since the delta: the next round removes the group
+                        break;
+                    }
+
+                    using var _ = page;
                     var data = Data(page.RootElement);
                     everyone.UnionWith(Items(data).Where(m => (Str(m, "type") ?? "user") == "user" && Str(m, "id") is not null).Select(m => BlueIdKeys.Of(Str(m, "id")!)));
                     path = Str(data, "nextCursor") is { } next ? $"/directory/v1/groups/{Uri.EscapeDataString(group.BlueIdGroupId!)}/transitiveMembers?cursor={Uri.EscapeDataString(next)}" : null;
                 }
             }
 
-            var rows = await db.GroupMembers.IgnoreQueryFilters().Where(m => m.GroupId == group.Id && m.UserId != null && m.DeletedAt == null).ToListAsync(ct);
-            foreach (var gone in rows.Where(m => m.ViaNestedGroup && !everyone.Contains(m.UserId!.Value)))
+            if (gone)
             {
-                gone.DeletedAt = DateTimeOffset.UtcNow;
+                continue;
+            }
+
+            var rows = await db.GroupMembers.IgnoreQueryFilters().Where(m => m.GroupId == group.Id && m.UserId != null && m.DeletedAt == null).ToListAsync(ct);
+            foreach (var left in rows.Where(m => m.ViaNestedGroup && !everyone.Contains(m.UserId!.Value)))
+            {
+                left.DeletedAt = DateTimeOffset.UtcNow;
             }
 
             foreach (var who in everyone.Where(p => rows.All(m => m.UserId != p)))
