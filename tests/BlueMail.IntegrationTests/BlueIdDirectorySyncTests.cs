@@ -101,6 +101,38 @@ public sealed class BlueIdDirectorySyncTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task A_user_updated_event_brings_the_change_without_waiting_for_the_periodic_round()
+    {
+        var tid = Guid.NewGuid().ToString();
+        var domain = $"u{Guid.NewGuid():N}"[..12] + ".bid.test";
+        stack.BlueId.ServeTenant(tid, "Công ty Sự Kiện", domain);
+        var mai = Person(tid, "mai", domain, ["mail.standard"]);
+        stack.BlueId.PutUser(mai);
+        await SyncAsync(tid);
+
+        // The event carries only the names of the changed fields (contract 7.2); the directory has the new value.
+        stack.BlueId.PutUser(mai with { DisplayName = "Trần Thị Mai", Aliases = [$"mai.tran@{domain}"] });
+        using (var c = stack.BlueIdApi.CreateClient())
+        {
+            using var body = new StringContent(stack.BlueId.Set("user.updated", "user", mai.Sub, tid, new { changed = new[] { "displayName", "addresses" } }),
+                Encoding.ASCII);
+            body.Headers.ContentType = new MediaTypeHeaderValue("application/secevent+jwt");
+            (await c.PostAsync("/blueid/events", body)).StatusCode.Should().Be(HttpStatusCode.Accepted);
+        }
+
+        var userId = BlueIdKeys.Of(mai.Sub);
+        var deadline = DateTime.UtcNow.AddSeconds(60);
+        while (await Db(db => db.Users.IgnoreQueryFilters().Where(u => u.Id == userId).Select(u => u.DisplayName).SingleAsync()) != "Trần Thị Mai")
+        {
+            DateTime.UtcNow.Should().BeBefore(deadline, "the event starts a directory round for the tenant (a background job)");
+            await Task.Delay(250);
+        }
+
+        (await Db(db => db.UserAliases.IgnoreQueryFilters().Where(a => a.UserId == userId && a.DeletedAt == null).Select(a => a.Email).ToListAsync()))
+            .Should().Equal($"mai.tran@{domain}");
+    }
+
+    [Fact]
     public async Task A_live_mail_subscription_brings_the_tenant_over_and_unserved_tenants_get_no_token()
     {
         var tid = Guid.NewGuid().ToString();

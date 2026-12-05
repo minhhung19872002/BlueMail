@@ -58,8 +58,12 @@ public sealed class BlueIdMailEvents(BlueMailDbContext db, BlueIdDirectoryMirror
             case "tenant.subscription_changed":
                 await SubscriptionAsync(e, ct);
                 break;
+            case "user.updated" or "user.enabled" or "user.restored" or "group.created" or "group.updated" or "group.deleted" or "group.membership_changed":
+                // The payload says only what changed (contract 7.2): the tenant's directory delta brings the new state.
+                jobs.Enqueue<Jobs.PeriodicJobs>(j => j.SyncBlueIdTenantAsync(e.TenantId, CancellationToken.None));
+                break;
             default:
-                // Contract 1: unknown event types are ignored. Groups need the directory (docs/13 R5).
+                // Contract 1: unknown event types are ignored.
                 break;
         }
     }

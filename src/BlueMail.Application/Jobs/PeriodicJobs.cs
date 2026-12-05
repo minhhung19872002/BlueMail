@@ -33,7 +33,9 @@ public sealed class PeriodicJobs(IServiceScopeFactory scopes, ILogger<PeriodicJo
         await scope.ServiceProvider.GetRequiredService<Features.BlueId.BlueIdDirectorySync>().SyncAllAsync(ct);
     }
 
-    /// <summary>One tenant right away (its mail subscription just started, contract 7.2 tenant.subscription_changed).</summary>
+    /// <summary>One tenant right away (its mail subscription started, or a person or group changed: contract 7.2).</summary>
+    /// <remarks>One at a time: a burst of events must not read the same delta token side by side.</remarks>
+    [DisableConcurrentExecution(timeoutInSeconds: 600)]
     [AutomaticRetry(Attempts = 3)]
     public async Task SyncBlueIdTenantAsync(string tid, CancellationToken ct)
     {
