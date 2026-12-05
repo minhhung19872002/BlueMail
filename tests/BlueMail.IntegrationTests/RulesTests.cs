@@ -309,9 +309,15 @@ public partial class RulesTests(StackFixture stack)
         // Existing mail: in the background, with progress.
         (await Data(await api.GetAsync($"/api/v1/mail/filters/matches?q={Uri.EscapeDataString($"from:hoadon@evn.test subject:{tag}")}"))).GetInt32().Should().Be(2);
         var job = await Data(await api.PostAsync($"/api/v1/mail/filters/{filterId.GetGuid()}/apply", null));
-        (await stack.Api.Services.GetRequiredService<FilterJobWorker>().RunOnceAsync(default)).Should().BeTrue();
-        var status = await Data(await api.GetAsync($"/api/v1/mail/filter-jobs/{job.GetProperty("id").GetGuid()}"));
-        status.GetProperty("status").GetString().Should().Be("DONE");
+        // The API's own worker may claim the job first (it runs in the test host too): run one round, then wait for DONE.
+        await stack.Api.Services.GetRequiredService<FilterJobWorker>().RunOnceAsync(default);
+        var deadline = DateTime.UtcNow.AddSeconds(30);
+        JsonElement status;
+        while ((status = await Data(await api.GetAsync($"/api/v1/mail/filter-jobs/{job.GetProperty("id").GetGuid()}"))).GetProperty("status").GetString() != "DONE")
+        {
+            DateTime.UtcNow.Should().BeBefore(deadline, "the filter job finishes");
+            await Task.Delay(200);
+        }
         status.GetProperty("total").GetInt32().Should().Be(2);
         (await Labels(old)).Should().Contain("Hoá đơn " + tag).And.NotContain(SystemLabels.Inbox);
 
