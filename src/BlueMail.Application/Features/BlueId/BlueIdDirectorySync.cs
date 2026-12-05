@@ -207,14 +207,16 @@ public sealed class BlueIdDirectorySync(BlueMailDbContext db, BlueIdDirectoryMir
     /// <summary>
     /// BlueID groups with a mail address (contract 8.3 types DISTRIBUTION, MAIL_SECURITY) become BlueMail mail groups: name,
     /// description, address and their people members follow BlueID (groups delta, <c>membersDelta</c>); who may post, moderation
-    /// and outside members stay BlueMail's. A BlueMail group of the same address without a link is linked. Nested groups are
-    /// not expanded here (BlueMail groups hold people and outside addresses).
+    /// and outside members stay BlueMail's. A BlueMail group of the same address without a link is linked. People of nested
+    /// groups become members too (<see cref="GroupMember.ViaNestedGroup"/>, from <c>transitiveMembers</c>): a nested group's own
+    /// change shows only in its delta, so after any membership change every group with nesting is worked out again.
     /// </summary>
     private async Task<int> SyncGroupsAsync(string tid, Guid tenantId, BlueIdSyncState state, CancellationToken ct)
     {
         var full = state.GroupsDeltaToken is null;
         var seen = new Dictionary<Guid, HashSet<Guid>>(); // full round: the people each group has, to drop the others after
         var count = 0;
+        var changed = false;
         var path = "/directory/v1/groups/delta" + (full ? "" : "?deltaToken=" + Uri.EscapeDataString(state.GroupsDeltaToken!));
         while (true)
         {
@@ -241,6 +243,7 @@ public sealed class BlueIdDirectorySync(BlueMailDbContext db, BlueIdDirectoryMir
                 var data = Data(page.RootElement);
                 foreach (var g in Items(data))
                 {
+                    changed |= g.TryGetProperty("membersDelta", out _) || g.TryGetProperty("@removed", out _);
                     if (await ApplyGroupAsync(tenantId, g, full ? seen : null, ct))
                     {
                         count++;
@@ -262,7 +265,7 @@ public sealed class BlueIdDirectorySync(BlueMailDbContext db, BlueIdDirectoryMir
         foreach (var (groupId, members) in seen)
         {
             var stale = await db.GroupMembers.IgnoreQueryFilters()
-                .Where(m => m.GroupId == groupId && m.UserId != null && m.DeletedAt == null && !members.Contains(m.UserId.Value)).ToListAsync(ct);
+                .Where(m => m.GroupId == groupId && m.UserId != null && m.DeletedAt == null && !m.ViaNestedGroup && !members.Contains(m.UserId.Value)).ToListAsync(ct);
             foreach (var m in stale)
             {
                 m.DeletedAt = DateTimeOffset.UtcNow;
@@ -270,7 +273,49 @@ public sealed class BlueIdDirectorySync(BlueMailDbContext db, BlueIdDirectoryMir
         }
 
         await db.SaveChangesAsync(ct);
+        if (full || changed)
+        {
+            await SyncNestedMembersAsync(tid, tenantId, ct);
+        }
+
         return count;
+    }
+
+    /// <summary>People who are members of a mail group only through nested BlueID groups (contract 8.4 transitiveMembers).</summary>
+    private async Task SyncNestedMembersAsync(string tid, Guid tenantId, CancellationToken ct)
+    {
+        var groups = await db.Groups.IgnoreQueryFilters()
+            .Where(g => g.TenantId == tenantId && g.BlueIdGroupId != null && g.DeletedAt == null
+                        && (g.BlueIdNestedGroups.Count > 0 || db.GroupMembers.Any(m => m.GroupId == g.Id && m.ViaNestedGroup && m.DeletedAt == null)))
+            .Select(g => new { g.Id, g.BlueIdGroupId, Nested = g.BlueIdNestedGroups.Count > 0 }).ToListAsync(ct);
+        foreach (var group in groups)
+        {
+            var everyone = new HashSet<Guid>();
+            if (group.Nested)
+            {
+                var path = $"/directory/v1/groups/{Uri.EscapeDataString(group.BlueIdGroupId!)}/transitiveMembers";
+                while (path is not null)
+                {
+                    using var page = await GetAsync(await TenantTokenAsync(tid, ct), path, ct);
+                    var data = Data(page.RootElement);
+                    everyone.UnionWith(Items(data).Where(m => (Str(m, "type") ?? "user") == "user" && Str(m, "id") is not null).Select(m => BlueIdKeys.Of(Str(m, "id")!)));
+                    path = Str(data, "nextCursor") is { } next ? $"/directory/v1/groups/{Uri.EscapeDataString(group.BlueIdGroupId!)}/transitiveMembers?cursor={Uri.EscapeDataString(next)}" : null;
+                }
+            }
+
+            var rows = await db.GroupMembers.IgnoreQueryFilters().Where(m => m.GroupId == group.Id && m.UserId != null && m.DeletedAt == null).ToListAsync(ct);
+            foreach (var gone in rows.Where(m => m.ViaNestedGroup && !everyone.Contains(m.UserId!.Value)))
+            {
+                gone.DeletedAt = DateTimeOffset.UtcNow;
+            }
+
+            foreach (var who in everyone.Where(p => rows.All(m => m.UserId != p)))
+            {
+                db.GroupMembers.Add(new GroupMember { TenantId = tenantId, GroupId = group.Id, UserId = who, Role = GroupMemberRole.Member, ViaNestedGroup = true });
+            }
+
+            await db.SaveChangesAsync(ct);
+        }
     }
 
     private async Task<bool> ApplyGroupAsync(Guid tenantId, JsonElement g, Dictionary<Guid, HashSet<Guid>>? seen, CancellationToken ct)
@@ -315,9 +360,17 @@ public sealed class BlueIdDirectorySync(BlueMailDbContext db, BlueIdDirectoryMir
         if (g.TryGetProperty("membersDelta", out var delta) && delta.ValueKind == JsonValueKind.Object)
         {
             var members = await db.GroupMembers.IgnoreQueryFilters().Where(m => m.GroupId == group.Id && m.UserId != null && m.DeletedAt == null).ToListAsync(ct);
-            foreach (var who in Members(delta, "added"))
+            var nested = new HashSet<string>(seen is not null ? [] : group.BlueIdNestedGroups, StringComparer.Ordinal); // a full round names them all
+            nested.UnionWith(Members(delta, "added", "group"));
+            nested.ExceptWith(Members(delta, "removed", "group"));
+            group.BlueIdNestedGroups = [.. nested.Order(StringComparer.Ordinal)];
+            foreach (var who in Members(delta, "added", "user").Select(BlueIdKeys.Of))
             {
-                if (members.All(m => m.UserId != who))
+                if (members.FirstOrDefault(m => m.UserId == who) is { } had)
+                {
+                    had.ViaNestedGroup = false; // now a member in its own right
+                }
+                else
                 {
                     var row = new GroupMember { TenantId = tenantId, GroupId = group.Id, UserId = who, Role = GroupMemberRole.Member };
                     db.GroupMembers.Add(row);
@@ -330,7 +383,7 @@ public sealed class BlueIdDirectorySync(BlueMailDbContext db, BlueIdDirectoryMir
                 }
             }
 
-            foreach (var who in Members(delta, "removed"))
+            foreach (var who in Members(delta, "removed", "user").Select(BlueIdKeys.Of))
             {
                 foreach (var m in members.Where(m => m.UserId == who))
                 {
@@ -348,12 +401,12 @@ public sealed class BlueIdDirectorySync(BlueMailDbContext db, BlueIdDirectoryMir
         return true;
     }
 
-    /// <summary>People in a membersDelta list (contract 8.4 member objects); nested groups are left out.</summary>
-    private static IEnumerable<Guid> Members(JsonElement delta, string name) =>
+    /// <summary>BlueID ids of one type (user or group) in a membersDelta list (contract 8.4 member objects).</summary>
+    private static IEnumerable<string> Members(JsonElement delta, string name, string type) =>
         delta.TryGetProperty(name, out var list) && list.ValueKind == JsonValueKind.Array
             ? list.EnumerateArray()
                 .Select(m => m.ValueKind == JsonValueKind.String ? (Type: "user", Id: m.GetString()) : (Type: Str(m, "type") ?? "user", Id: Str(m, "id")))
-                .Where(m => m.Type == "user" && m.Id is not null).Select(m => BlueIdKeys.Of(m.Id!))
+                .Where(m => m.Type == type && m.Id is not null).Select(m => m.Id!)
             : [];
 
     private enum Applied { Person, Removed, Skipped }

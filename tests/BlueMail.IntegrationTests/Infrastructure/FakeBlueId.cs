@@ -48,6 +48,7 @@ public sealed class FakeBlueId : IAsyncDisposable
         _app.MapGet("/directory/v1/domains", Domains);
         _app.MapGet("/directory/v1/users/delta", UsersDelta);
         _app.MapGet("/directory/v1/groups/delta", GroupsDelta);
+        _app.MapGet("/directory/v1/groups/{id}/transitiveMembers", TransitiveMembers);
         _app.MapGet("/directory/v1/orgUnits", OrgUnits);
         _app.MapGet("/.well-known/jwks.json", () =>
         {
@@ -442,16 +443,50 @@ public sealed class FakeBlueId : IAsyncDisposable
 
     public void PutUser(DirectoryUser u) => _users[(u.Tid, u.Sub)] = (Interlocked.Increment(ref _changeSeq), u, null);
 
-    /// <summary>A group as /directory/v1 shows it; <paramref name="Members"/> are people's subs.</summary>
-    public sealed record DirectoryGroup(string Id, string Tid, string DisplayName, string? Mail, string[] Members, string Type = "DISTRIBUTION", string? Description = null);
+    /// <summary>A group as /directory/v1 shows it; <paramref name="Members"/> are people's subs, <paramref name="Groups"/> nested groups' ids.</summary>
+    public sealed record DirectoryGroup(string Id, string Tid, string DisplayName, string? Mail, string[] Members, string Type = "DISTRIBUTION", string? Description = null,
+        string[]? Groups = null);
 
     private readonly ConcurrentDictionary<(string Tid, string Id), (long Seq, DirectoryGroup? Group, string[] Before)> _groups = new();
 
+    /// <summary>Members as (type, id) keys, "user:…" / "group:…", to work out a membersDelta.</summary>
+    private static string[] Keys(DirectoryGroup? g) => g is null ? [] : [.. g.Members.Select(m => "user:" + m), .. (g.Groups ?? []).Select(m => "group:" + m)];
+
+    private static object Member(string key) =>
+        new { type = key[..key.IndexOf(':', StringComparison.Ordinal)], id = key[(key.IndexOf(':', StringComparison.Ordinal) + 1)..] };
+
     public void PutGroup(DirectoryGroup g) =>
         _groups.AddOrUpdate((g.Tid, g.Id), _ => (Interlocked.Increment(ref _changeSeq), g, []),
-            (_, old) => (Interlocked.Increment(ref _changeSeq), g, old.Group?.Members ?? []));
+            (_, old) => (Interlocked.Increment(ref _changeSeq), g, Keys(old.Group)));
 
     public void RemoveGroup(string tid, string id) => _groups[(tid, id)] = (Interlocked.Increment(ref _changeSeq), null, []);
+
+    /// <summary>Contract 8.4: people and groups in a group, nested ones included.</summary>
+    private IResult TransitiveMembers(HttpRequest r, string id)
+    {
+        if (TokenTid(r) is not { } tid || !_groups.TryGetValue((tid, id), out var root) || root.Group is null)
+        {
+            return Results.Json(new { code = "not_found" }, statusCode: 404);
+        }
+
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var items = new List<object>();
+        var queue = new Queue<DirectoryGroup>([root.Group]);
+        while (queue.TryDequeue(out var g))
+        {
+            items.AddRange(g.Members.Where(m => seen.Add("user:" + m)).Select(m => new { type = "user", id = m }));
+            foreach (var nested in (g.Groups ?? []).Where(n => seen.Add("group:" + n)))
+            {
+                items.Add(new { type = "group", id = nested });
+                if (_groups.TryGetValue((tid, nested), out var n) && n.Group is not null)
+                {
+                    queue.Enqueue(n.Group);
+                }
+            }
+        }
+
+        return Envelope(new { items, nextCursor = (string?)null });
+    }
 
     /// <summary>Contract 8.5: the first round names every member in added; later rounds the net change since the token.</summary>
     private IResult GroupsDelta(HttpRequest r)
@@ -469,8 +504,8 @@ public sealed class FakeBlueId : IAsyncDisposable
                 id = g.Id, displayName = g.DisplayName, description = g.Description, mail = g.Mail, type = g.Type, membership = "ASSIGNED",
                 membersDelta = new
                 {
-                    added = (since == 0 ? g.Members : g.Members.Except(c.Value.Before)).Select(m => new { type = "user", id = m }),
-                    removed = (since == 0 ? [] : c.Value.Before.Except(g.Members)).Select(m => new { type = "user", id = m }),
+                    added = (since == 0 ? Keys(g) : Keys(g).Except(c.Value.Before)).Select(Member),
+                    removed = (since == 0 ? [] : c.Value.Before.Except(Keys(g))).Select(Member),
                 },
             }
             : new Dictionary<string, object> { ["id"] = c.Key.Id, ["@removed"] = new { reason = "deleted" } }).ToList();

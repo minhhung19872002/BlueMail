@@ -93,6 +93,9 @@ public class Group : TenantEntity
 
     /// <summary>The BlueID group with a mail address this group follows (docs/13 B6); its people members come from BlueID.</summary>
     public string? BlueIdGroupId { get; set; }
+
+    /// <summary>BlueID groups nested in <see cref="BlueIdGroupId"/> (contract 8.4 members of type group): their people are members too.</summary>
+    public List<string> BlueIdNestedGroups { get; set; } = [];
 }
 
 public enum GroupMemberRole { Owner, Manager, Member }
@@ -103,6 +106,9 @@ public class GroupMember : TenantEntity
     public Guid? UserId { get; set; }
     public string? ExternalEmail { get; set; }
     public GroupMemberRole Role { get; set; } = GroupMemberRole.Member;
+
+    /// <summary>A member only through a BlueID group nested in this one (kept by the directory sync from transitiveMembers).</summary>
+    public bool ViaNestedGroup { get; set; }
 }
 
 public class SharedMailbox : TenantEntity

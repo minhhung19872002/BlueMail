@@ -1463,6 +1463,13 @@ namespace BlueMail.Infrastructure.Persistence.Migrations
                         .HasColumnType("character varying(255)")
                         .HasColumnName("blue_id_group_id");
 
+                    b.PrimitiveCollection<List<string>>("BlueIdNestedGroups")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("text[]")
+                        .HasColumnName("blue_id_nested_groups")
+                        .HasDefaultValueSql("'{}'::text[]");
+
                     b.Property<DateTimeOffset>("CreatedAt")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("timestamp with time zone")
@@ -1593,6 +1600,10 @@ namespace BlueMail.Infrastructure.Persistence.Migrations
                     b.Property<Guid?>("UserId")
                         .HasColumnType("uuid")
                         .HasColumnName("user_id");
+
+                    b.Property<bool>("ViaNestedGroup")
+                        .HasColumnType("boolean")
+                        .HasColumnName("via_nested_group");
 
                     b.HasKey("Id")
                         .HasName("pk_group_members");

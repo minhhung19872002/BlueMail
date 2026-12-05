@@ -308,6 +308,28 @@ public sealed class BlueIdDirectorySyncTests(StackFixture stack)
         (await Db(db => db.GroupMembers.IgnoreQueryFilters().CountAsync(m => m.GroupId == group.Id && m.ExternalEmail == "doitac@ngoai.test" && m.DeletedAt == null)))
             .Should().Be(1, "outside members are BlueMail's");
 
+        // A nested group: its people are members too, and follow its own changes (they show only in its delta).
+        var dung = Person(tid, "dung", domain, ["mail.standard"]);
+        stack.BlueId.PutUser(dung);
+        var north = new FakeBlueId.DirectoryGroup(Guid.NewGuid().ToString(), tid, "Nhóm miền Bắc", null, [chi.Sub, dung.Sub], "SECURITY");
+        stack.BlueId.PutGroup(north);
+        stack.BlueId.PutGroup(sales with { DisplayName = "Kinh doanh miền Bắc", Members = [binh.Sub, chi.Sub], Groups = [north.Id] });
+        await SyncAsync(tid);
+        (await People()).Should().BeEquivalentTo([BlueIdKeys.Of(binh.Sub), BlueIdKeys.Of(chi.Sub), BlueIdKeys.Of(dung.Sub)]);
+        (await Db(db => db.GroupMembers.IgnoreQueryFilters().Where(m => m.GroupId == group.Id && m.DeletedAt == null && m.ViaNestedGroup).Select(m => m.UserId).ToListAsync()))
+            .Should().Equal(BlueIdKeys.Of(dung.Sub));
+        stack.BlueId.PutGroup(north with { Members = [chi.Sub, an.Sub] });
+        await SyncAsync(tid);
+        (await People()).Should().BeEquivalentTo([BlueIdKeys.Of(binh.Sub), BlueIdKeys.Of(chi.Sub), BlueIdKeys.Of(an.Sub)]);
+
+        // A direct member who leaves stays through the nested group; the nested group taken out takes its people with it.
+        stack.BlueId.PutGroup(sales with { DisplayName = "Kinh doanh miền Bắc", Members = [binh.Sub], Groups = [north.Id] });
+        await SyncAsync(tid);
+        (await People()).Should().BeEquivalentTo([BlueIdKeys.Of(binh.Sub), BlueIdKeys.Of(chi.Sub), BlueIdKeys.Of(an.Sub)]);
+        stack.BlueId.PutGroup(sales with { DisplayName = "Kinh doanh miền Bắc", Members = [binh.Sub], Groups = [] });
+        await SyncAsync(tid);
+        (await People()).Should().BeEquivalentTo([BlueIdKeys.Of(binh.Sub)]);
+
         // Deleted at BlueID: the mail group goes.
         stack.BlueId.RemoveGroup(tid, sales.Id);
         await SyncAsync(tid);

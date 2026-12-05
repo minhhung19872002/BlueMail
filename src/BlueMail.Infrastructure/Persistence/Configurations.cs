@@ -139,6 +139,7 @@ internal sealed class GroupConfig : IEntityTypeConfiguration<Group>, IEntityType
         b.HasIndex(x => x.Email).IsUnique().HasFilter(Sql.NotDeleted);
         b.Property(x => x.BlueIdGroupId).HasMaxLength(255);
         b.HasIndex(x => x.BlueIdGroupId).IsUnique().HasFilter("blue_id_group_id IS NOT NULL AND deleted_at IS NULL");
+        b.Property(x => x.BlueIdNestedGroups).HasDefaultValueSql("'{}'::text[]");
     }
 
     public void Configure(EntityTypeBuilder<GroupMember> b)
