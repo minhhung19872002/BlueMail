@@ -562,6 +562,6 @@ BlueID gửi `user.deleted` với `permanent=true` (sau 30 ngày xoá mềm) và
 - Dữ liệu riêng khác của người đó (danh bạ, lịch, việc, cài đặt, bộ lọc, chữ ký, mẫu, tự trả lời, chuyển tiếp, thư nháp, hàng gửi,
   bí danh, huấn luyện lọc rác…): xoá hẳn (`PersonalTables`; bảng mới có dữ liệu riêng của người dùng phải thêm vào đó).
 - Giữ lại: dòng `identity.users` (khoá của nhật ký và lệnh giữ) nhưng xoá tên, ngôn ngữ, múi giờ; nhật ký kiểm toán, nhật ký đăng
-  nhập, bản ghi lệnh giữ (bằng chứng của việc đã xảy ra, có thời hạn lưu riêng). Tệp tải lên tự hết hạn.
+  nhập, bản ghi lệnh giữ (bằng chứng của việc đã xảy ra, có thời hạn lưu riêng). Tệp tải lên tự hết hạn: job `mail-collect-uploads` (mỗi giờ) xoá đối tượng S3 của tệp quá hạn, trừ tệp thư nháp còn dùng hay lệnh nhập chưa xong còn đọc.
 - Tenant: trạng thái tạm ngừng + `deleted_at` (không `tenant.resumed` nào mở lại), tên miền xoá (MX từ chối), rồi xoá từng người và
   mọi hộp thư còn lại (cả hộp thư dùng chung).
