@@ -58,6 +58,15 @@ public sealed class OutgoingDispatcher(IServiceScopeFactory scopes, BmSettings s
             log.LogWarning("Send {Id} failed: {Code}", id, e.Code);
             await db.Outgoing.IgnoreQueryFilters().Where(o => o.Id == id)
                 .ExecuteUpdateAsync(o => o.SetProperty(x => x.Status, OutgoingStatus.Failed).SetProperty(x => x.Error, e.Code).SetProperty(x => x.UpdatedAt, DateTimeOffset.UtcNow), ct);
+
+            // The message goes back to Drafts (as a cancelled schedule does) instead of staying in Scheduled for ever: sending it
+            // again from there shows the reason.
+            if (await db.Drafts.IgnoreQueryFilters().AsNoTracking().Where(d => d.Id == row.DraftId && d.DeletedAt == null)
+                    .Select(d => new { d.MailboxId, d.MessageId }).FirstOrDefaultAsync(ct) is { MessageId: { } message } draft)
+            {
+                await scope.ServiceProvider.GetRequiredService<PgMailStore>().ApplyAsync(PgMailStore.SystemAccess(row.TenantId, draft.MailboxId), [message],
+                    new MessageChange { AddSystem = [SystemLabels.Drafts], RemoveSystem = [SystemLabels.Scheduled] }, ct);
+            }
         }
 
         // Transient errors (database, S3) propagate: the row stays SUBMITTING and is retried after the lease.

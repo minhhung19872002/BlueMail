@@ -234,6 +234,12 @@ public class SendingTests(StackFixture stack)
 
             await Db(db => db.Mailboxes.IgnoreQueryFilters().Where(m => m.OwnerId == me).ExecuteUpdateAsync(m => m.SetProperty(x => x.LockedAt, DateTimeOffset.UtcNow)));
             (await RunDueAsync(second)).Should().Be((OutgoingStatus.Failed, "mailbox_locked"));
+
+            // Not left in Scheduled: back in Drafts, where sending again shows why.
+            var messageId = await Db(db => db.Drafts.IgnoreQueryFilters().Where(d => d.Id == turnedOff).Select(d => d.MessageId!.Value).SingleAsync());
+            var labels = await Db(db => (from ml in db.MessageLabels.IgnoreQueryFilters() join l in db.Labels.IgnoreQueryFilters() on ml.LabelId equals l.Id
+                                         where ml.MessageId == messageId select l.SystemKey).ToListAsync());
+            labels.Should().Contain(SystemLabels.Drafts).And.NotContain(SystemLabels.Scheduled);
         }
         finally
         {
