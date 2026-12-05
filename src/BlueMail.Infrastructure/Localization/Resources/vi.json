@@ -193,6 +193,7 @@
   "error.support_reason_required": "Hãy ghi lý do cần đăng nhập hộ người dùng này.",
   "error.support_not_for_admins": "Không thể đăng nhập hộ quản trị viên nền tảng.",
   "error.tenant_suspended": "Tổ chức này đang bị tạm khoá.",
+  "error.account_disabled": "Tài khoản này đã bị tắt nên thư hẹn giờ của nó không được gửi.",
   "error.sending_locked": "Tài khoản tạm ngừng gửi thư vì quá nhiều thư bị trả lại hoặc bị báo thư rác. Hãy liên hệ quản trị viên.",
   "confidential.mail.subject": "{sender} đã gửi cho bạn một thư bảo mật",
   "confidential.mail.body": "{sender} đã gửi cho bạn một thư ở chế độ bảo mật của BlueMail. Mở thư tại: {link}\r\n\r\nLiên kết chỉ dành cho bạn và dùng được tới {expires}. Người gửi có thể thu hồi sớm hơn.",

@@ -210,6 +210,39 @@ public class SendingTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task Scheduled_mail_of_someone_turned_off_or_unlicensed_since_does_not_go_out()
+    {
+        // An employee who leaves must not keep sending through mail scheduled before (BlueID user.disabled, licence removed).
+        using var api = await Client("joao@acme.test");
+        var me = (await Data(await api.GetAsync("/api/v1/me"))).GetProperty("id").GetGuid();
+        async Task<(OutgoingStatus, string?)> RunDueAsync(Guid id)
+        {
+            await MakeDue(id);
+            await Dispatcher.RunOnceAsync(default);
+            return await Db(db => db.Outgoing.IgnoreQueryFilters().Where(o => o.Id == id).Select(o => new ValueTuple<OutgoingStatus, string?>(o.Status, o.Error)).SingleAsync());
+        }
+
+        var turnedOff = await SaveDraft(api, new { to = new[] { new { address = "x@partner.test" } }, subject = "Hẹn giờ 1", html = "<p>x</p>" });
+        var unlicensed = await SaveDraft(api, new { to = new[] { new { address = "x@partner.test" } }, subject = "Hẹn giờ 2", html = "<p>x</p>" });
+        var first = (await Data(await api.PostAsJsonAsync($"/api/v1/mail/drafts/{turnedOff}/send", new { scheduleAt = DateTimeOffset.UtcNow.AddHours(1) }))).GetProperty("outgoingId").GetGuid();
+        var second = (await Data(await api.PostAsJsonAsync($"/api/v1/mail/drafts/{unlicensed}/send", new { scheduleAt = DateTimeOffset.UtcNow.AddHours(1) }))).GetProperty("outgoingId").GetGuid();
+        try
+        {
+            await Db(db => db.Users.IgnoreQueryFilters().Where(u => u.Id == me).ExecuteUpdateAsync(u => u.SetProperty(x => x.Status, BlueMail.Domain.Identity.UserStatus.Suspended)));
+            (await RunDueAsync(first)).Should().Be((OutgoingStatus.Failed, "account_disabled"));
+            await Db(db => db.Users.IgnoreQueryFilters().Where(u => u.Id == me).ExecuteUpdateAsync(u => u.SetProperty(x => x.Status, BlueMail.Domain.Identity.UserStatus.Active)));
+
+            await Db(db => db.Mailboxes.IgnoreQueryFilters().Where(m => m.OwnerId == me).ExecuteUpdateAsync(m => m.SetProperty(x => x.LockedAt, DateTimeOffset.UtcNow)));
+            (await RunDueAsync(second)).Should().Be((OutgoingStatus.Failed, "mailbox_locked"));
+        }
+        finally
+        {
+            await Db(db => db.Users.IgnoreQueryFilters().Where(u => u.Id == me).ExecuteUpdateAsync(u => u.SetProperty(x => x.Status, BlueMail.Domain.Identity.UserStatus.Active)));
+            await Db(db => db.Mailboxes.IgnoreQueryFilters().Where(m => m.OwnerId == me).ExecuteUpdateAsync(m => m.SetProperty(x => x.LockedAt, (DateTimeOffset?)null)));
+        }
+    }
+
+    [Fact]
     public async Task Sender_cannot_use_an_address_that_is_not_theirs()
     {
         using var api = await Client("david@acme.test");

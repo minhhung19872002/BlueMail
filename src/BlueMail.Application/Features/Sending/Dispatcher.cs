@@ -86,6 +86,18 @@ public sealed class OutgoingDispatcher(IServiceScopeFactory scopes, BmSettings s
             throw new ComposeException("tenant_suspended"); // a suspended tenant stops sending (PROMPT 7.1)
         }
 
+        // Scheduled mail of someone turned off at BlueID, or whose mail licence went, since it was queued does not go out.
+        if (await db.Users.IgnoreQueryFilters().AnyAsync(u => u.Id == o.UserId && u.Status != BlueMail.Domain.Identity.UserStatus.Active, ct))
+        {
+            throw new ComposeException("account_disabled");
+        }
+
+        if (await db.Mailboxes.IgnoreQueryFilters().AnyAsync(m => m.TenantId == o.TenantId && m.OwnerId == o.UserId && m.OwnerKind == MailboxOwnerKind.User
+                                                                  && m.DeletedAt == null && m.LockedAt != null, ct))
+        {
+            throw new ComposeException("mailbox_locked");
+        }
+
         if (await sp.GetRequiredService<SenderReputation>().IsLockedAsync(o.UserId, ct))
         {
             throw new ComposeException("sending_locked"); // abuse self-lock (PROMPT 2.4)

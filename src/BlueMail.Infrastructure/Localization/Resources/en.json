@@ -193,6 +193,7 @@
   "error.support_reason_required": "Say why you need to sign in as this user.",
   "error.support_not_for_admins": "Platform administrators cannot be signed in as.",
   "error.tenant_suspended": "This organisation is suspended.",
+  "error.account_disabled": "This account is turned off, so its scheduled mail was not sent.",
   "error.sending_locked": "Sending from this account is paused because too many messages bounced or were reported as spam. Ask your administrator.",
   "confidential.mail.subject": "{sender} sent you a confidential message",
   "confidential.mail.body": "{sender} sent you a message in BlueMail confidential mode. Open it here: {link}\r\n\r\nThe link is for you only and works until {expires}. The sender can withdraw it earlier.",
