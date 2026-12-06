@@ -466,5 +466,21 @@
   "error.report_not_found": "Không có báo cáo này.",
   "error.step_not_found": "Không có bước này.",
   "error.step_conflict": "Không chọn được các bước này cùng nhau.",
-  "error.operation_not_found": "Không có thao tác này."
+  "error.operation_not_found": "Không có thao tác này.",
+  "mail.center.report.activeUsers": "Người dùng thư hoạt động",
+  "mail.center.report.activeUsers.help": "Số người dùng thư mỗi ngày (web, chương trình thư hoặc gửi thư).",
+  "mail.center.report.activeUsers.date": "Ngày",
+  "mail.center.report.activeUsers.activeUsers": "Người hoạt động",
+  "mail.center.report.mailActivity": "Hoạt động thư",
+  "mail.center.report.mailActivity.help": "Số thư gửi và nhận mỗi ngày, tính theo người nhận.",
+  "mail.center.report.mailActivity.date": "Ngày",
+  "mail.center.report.mailActivity.sent": "Đã gửi",
+  "mail.center.report.mailActivity.received": "Đã nhận",
+  "mail.center.report.mailboxUsage": "Dung lượng hộp thư",
+  "mail.center.report.mailboxUsage.help": "Dung lượng từng hộp thư đang dùng, lớn nhất trước.",
+  "mail.center.report.mailboxUsage.user": "Người dùng",
+  "mail.center.report.mailboxUsage.storageUsed": "Đã dùng",
+  "mail.center.report.mailboxUsage.quota": "Hạn mức",
+  "mail.center.report.mailboxUsage.messages": "Số thư",
+  "mail.center.report.mailboxUsage.lastActivity": "Hoạt động gần nhất"
 }

@@ -36,7 +36,7 @@ public sealed class PersonalDataEraser(BlueMailDbContext db, PgMailStore store, 
         ("identity.shared_mailbox_members", "user_id"), ("identity.user_aliases", "user_id"),
         ("mail.blocked_senders", "user_id"), ("mail.bulk_jobs", "user_id"), ("mail.drafts", "user_id"), ("mail.filter_jobs", "user_id"),
         ("mail.filters", "user_id"), ("mail.forwarding", "user_id"), ("mail.outgoing", "user_id"), ("mail.safe_senders", "user_id"),
-        ("mail.signatures", "user_id"), ("mail.snoozes", "user_id"), ("mail.templates", "user_id"), ("mail.user_settings", "user_id"),
+        ("mail.signatures", "user_id"), ("mail.snoozes", "user_id"), ("mail.templates", "user_id"), ("mail.user_activity_days", "user_id"), ("mail.user_settings", "user_id"),
         ("mail.vacation", "user_id"), ("mail.vacation_replies", "user_id"), ("migration.import_jobs", "user_id"), ("spam.training", "user_id"),
     ];
 

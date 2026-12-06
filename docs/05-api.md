@@ -151,6 +151,8 @@ else, 403 `insufficient_scope`), or its application token with role `AdminCenter
 | GET | `/blueadmin/v1/health` | `mail.admin.center.status` (also the application token) | `status` (worst) and components `web`, `smtpInbound`, `smtpSubmission`, `delivery`, `imap`: `OPERATIONAL \| DEGRADED \| INTERRUPTED` from heartbeats in Valkey |
 | GET | `/blueadmin/v1/summary` | `mail.admin.center.status` (also the application token) | `metrics` (`mailboxes`, `sharedMailboxes`, `rooms`, `storageUsed`) and `actions` (`MAIL_DOMAIN_*_MISSING`, `MAIL_MAILBOX_NEARLY_FULL`, `MAIL_OUTBOUND_QUEUE_STUCK`, `MAIL_EXTERNAL_FORWARDING_ON`) |
 | GET | `/blueadmin/v1/domains/{domain}/records?check=` | `mail.admin.center.view` | The domain page's records in the contract's shape; `check=true` asks DNS (a check under 60 s old is reused); 404 `domain_not_found` |
+| GET | `/blueadmin/v1/reports` | `mail.admin.center.status` (also the application token) | The reports: `activeUsers`, `mailActivity`, `mailboxUsage`, with periods and columns |
+| GET | `/blueadmin/v1/reports/{name}?period=&top=&cursor=&format=csv` | `mail.admin.center.status` (also the application token) | Rows of the period (UTC days to yesterday); `format=csv` downloads every row; 404 `report_not_found`, 400 `period_unsupported` |
 | GET | `/blueadmin/v1/audit?from=&to=&actor=&action=&target=&q=&top=&cursor=` | `mail.admin.center.audit` (also `Mail.ComplianceReader`) | The tenant's audit rows, newest first; `from`/`to` required, ≤ 90 days (`range_too_large`); `details` flat, no secrets |
 | GET | `/blueadmin/v1/links` | self (only pages the caller's BlueMail permissions open) | `admin_center`, `user_settings` (`urlTemplate` with `{sub}`), `import`, `security`, `reports` |
 

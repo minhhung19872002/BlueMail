@@ -1,0 +1,217 @@
+using System.Globalization;
+using System.Text;
+using BlueMail.Application.Common;
+using BlueMail.Domain.Admin;
+using BlueMail.Domain.Mail;
+using BlueMail.Infrastructure.Persistence;
+using MediatR;
+using Microsoft.EntityFrameworkCore;
+
+namespace BlueMail.Application.Features.AdminCenter;
+
+// BlueAdmin's product admin contract 10 (docs/00 D42): usage reports BlueAdmin merges across products.
+
+public sealed record CenterReportColumnDto(string Key, string Type, string LabelKey, string Label, bool? Chart);
+
+public sealed record CenterReportInfoDto(string Name, string TitleKey, string Title, string DescriptionKey, string Description, string Kind,
+    IReadOnlyList<string> Periods, IReadOnlyList<CenterReportColumnDto> Columns);
+
+public sealed record CenterReportListDto(IReadOnlyList<CenterReportInfoDto> Items);
+
+public sealed record CenterReportDto(string Name, string Period, string From, string To, DateTimeOffset GeneratedAt, IReadOnlyList<CenterReportColumnDto> Columns,
+    IReadOnlyList<IReadOnlyDictionary<string, object?>> Rows, string? NextCursor);
+
+public static class CenterReports
+{
+    public static readonly IReadOnlyList<string> Periods = ["D7", "D30", "D90", "D180"];
+
+    /// <summary>Name, kind and columns (key, type, chart) of each report BlueMail offers.</summary>
+    public static readonly IReadOnlyList<(string Name, string Kind, (string Key, string Type, bool Chart)[] Columns)> All =
+    [
+        ("activeUsers", "DAILY", [("date", "date", false), ("activeUsers", "int", true)]),
+        ("mailActivity", "DAILY", [("date", "date", false), ("sent", "int", true), ("received", "int", true)]),
+        ("mailboxUsage", "PER_USER", [("user", "user", false), ("storageUsed", "bytes", true), ("quota", "bytes", false), ("messages", "int", false),
+            ("lastActivity", "date", false)]),
+    ];
+
+    public static IReadOnlyList<CenterReportColumnDto> Columns(string name, CultureInfo c) =>
+        [.. All.Single(r => r.Name == name).Columns.Select(col => new CenterReportColumnDto(col.Key, col.Type, $"mail.center.report.{name}.{col.Key}",
+            CenterText.Of($"mail.center.report.{name}.{col.Key}", c), col.Chart ? true : null))];
+}
+
+public sealed record ListCenterReportsQuery(CultureInfo Culture) : IRequest<CenterReportListDto>;
+
+public sealed class ListCenterReportsHandler : IRequestHandler<ListCenterReportsQuery, CenterReportListDto>
+{
+    public Task<CenterReportListDto> Handle(ListCenterReportsQuery q, CancellationToken ct) =>
+        Task.FromResult(new CenterReportListDto([.. CenterReports.All.Select(r => new CenterReportInfoDto(r.Name,
+            $"mail.center.report.{r.Name}", CenterText.Of($"mail.center.report.{r.Name}", q.Culture),
+            $"mail.center.report.{r.Name}.help", CenterText.Of($"mail.center.report.{r.Name}.help", q.Culture),
+            r.Kind, CenterReports.Periods, CenterReports.Columns(r.Name, q.Culture)))]));
+}
+
+/// <param name="All">CSV: every row of the period, no pages (contract 10.2).</param>
+public sealed record GetCenterReportQuery(string Name, string? Period, int Top, string? Cursor, bool All, CultureInfo Culture) : IRequest<CenterReportDto>;
+
+public sealed class GetCenterReportHandler(BlueMailDbContext db) : IRequestHandler<GetCenterReportQuery, CenterReportDto>
+{
+    public const int MaxTop = 500;
+    public const int MaxCsvRows = 1_000_000;
+
+    public async Task<CenterReportDto> Handle(GetCenterReportQuery q, CancellationToken ct)
+    {
+        if (CenterReports.All.All(r => r.Name != q.Name))
+        {
+            throw AppException.NotFound("report_not_found");
+        }
+
+        var period = q.Period ?? "D30";
+        if (!CenterReports.Periods.Contains(period))
+        {
+            throw AppException.BadRequest("period_unsupported");
+        }
+
+        if (q.Top is < 1 or > MaxTop)
+        {
+            throw new ValidationFailedException([new FieldError("top", "field_invalid")]);
+        }
+
+        // Days in UTC; the last one is yesterday, the last full day (contract 10.2).
+        var days = int.Parse(period[1..], CultureInfo.InvariantCulture);
+        var to = DateOnly.FromDateTime(DateTime.UtcNow).AddDays(-1);
+        var from = to.AddDays(-(days - 1));
+        var start = new DateTimeOffset(from.ToDateTime(TimeOnly.MinValue), TimeSpan.Zero);
+        var end = new DateTimeOffset(to.AddDays(1).ToDateTime(TimeOnly.MinValue), TimeSpan.Zero);
+
+        IReadOnlyList<IReadOnlyDictionary<string, object?>> rows;
+        string? next = null;
+        switch (q.Name)
+        {
+            case "activeUsers":
+            {
+                var counts = await db.UserActivityDays.AsNoTracking().Where(a => a.Day >= from && a.Day <= to)
+                    .GroupBy(a => a.Day).Select(g => new { Day = g.Key, Count = g.Count() }).ToDictionaryAsync(x => x.Day, x => x.Count, ct);
+                rows = EveryDay(from, to, d => new Dictionary<string, object?> { ["date"] = Date(d), ["activeUsers"] = counts.GetValueOrDefault(d) });
+                break;
+            }
+
+            case "mailActivity":
+            {
+                // One mail log row per recipient: a message to three people counts three (as delivery reports do).
+                var log = await db.MailLog.AsNoTracking().Where(l => l.OccurredAt >= start && l.OccurredAt < end && l.Status == MailLogStatus.Delivered)
+                    .GroupBy(l => l.OccurredAt.Date).Select(g => new
+                    {
+                        Day = g.Key,
+                        Sent = g.Count(l => l.Direction == MailDirection.Outbound || l.Direction == MailDirection.Internal),
+                        Received = g.Count(l => l.Direction == MailDirection.Inbound || l.Direction == MailDirection.Internal),
+                    }).ToListAsync(ct);
+                var byDay = log.ToDictionary(x => DateOnly.FromDateTime(x.Day));
+                rows = EveryDay(from, to, d => new Dictionary<string, object?>
+                {
+                    ["date"] = Date(d), ["sent"] = byDay.GetValueOrDefault(d)?.Sent ?? 0, ["received"] = byDay.GetValueOrDefault(d)?.Received ?? 0,
+                });
+                break;
+            }
+
+            default: // mailboxUsage: now, whatever the period; people with the most mail first
+            {
+                var offset = 0;
+                if (q.Cursor is { Length: > 0 } && !q.All)
+                {
+                    offset = ReadCursor(q.Cursor) ?? throw AppException.BadRequest("cursor_invalid");
+                }
+
+                var take = q.All ? MaxCsvRows : q.Top;
+                var page = await (from u in db.Users.AsNoTracking()
+                                  join m in db.Mailboxes.AsNoTracking() on u.Id equals m.OwnerId
+                                  where u.DeletedAt == null && m.OwnerKind == MailboxOwnerKind.User && m.DeletedAt == null
+                                  orderby m.UsedBytes descending, u.Id
+                                  select new
+                                  {
+                                      u.Id, u.DisplayName, u.PrimaryEmail, m.UsedBytes, m.QuotaBytes,
+                                      Messages = db.Messages.Count(x => x.MailboxId == m.Id && x.ExpungedAt == null && x.DeletedAt == null),
+                                      Last = db.UserActivityDays.Where(a => a.UserId == u.Id).Max(a => (DateOnly?)a.Day),
+                                  }).Skip(offset).Take(take + 1).ToListAsync(ct);
+                if (page.Count > take)
+                {
+                    page.RemoveAt(page.Count - 1);
+                    next = q.All ? null : WriteCursor(offset + take);
+                }
+
+                rows = [.. page.Select(r => (IReadOnlyDictionary<string, object?>)new Dictionary<string, object?>
+                {
+                    ["user"] = new CenterUserRefDto(r.Id.ToString(), r.DisplayName.Length > 0 ? r.DisplayName : r.PrimaryEmail, r.PrimaryEmail),
+                    ["storageUsed"] = r.UsedBytes, ["quota"] = r.QuotaBytes > 0 ? r.QuotaBytes : null, ["messages"] = r.Messages,
+                    ["lastActivity"] = r.Last is { } l ? Date(l) : null,
+                })];
+                break;
+            }
+        }
+
+        return new CenterReportDto(q.Name, period, Date(from), Date(to), DateTimeOffset.UtcNow, CenterReports.Columns(q.Name, q.Culture), rows, next);
+    }
+
+    private static string Date(DateOnly d) => d.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+
+    private static List<IReadOnlyDictionary<string, object?>> EveryDay(DateOnly from, DateOnly to, Func<DateOnly, Dictionary<string, object?>> row)
+    {
+        var list = new List<IReadOnlyDictionary<string, object?>>();
+        for (var d = from; d <= to; d = d.AddDays(1))
+        {
+            list.Add(row(d));
+        }
+
+        return list;
+    }
+
+    private static string WriteCursor(int offset) => Convert.ToBase64String(Encoding.ASCII.GetBytes("o:" + offset.ToString(CultureInfo.InvariantCulture))).TrimEnd('=');
+
+    private static int? ReadCursor(string cursor)
+    {
+        try
+        {
+            var text = Encoding.ASCII.GetString(Convert.FromBase64String(cursor + new string('=', (4 - cursor.Length % 4) % 4)));
+            return text.StartsWith("o:", StringComparison.Ordinal) && int.TryParse(text[2..], NumberStyles.None, CultureInfo.InvariantCulture, out var o) ? o : null;
+        }
+        catch (FormatException)
+        {
+            return null;
+        }
+    }
+}
+
+/// <summary>A person in a report (contract 10.2): BlueID's sub, the name, and the address that stands for them in CSV.</summary>
+public sealed record CenterUserRefDto(string Id, string DisplayName, string UserPrincipalName);
+
+/// <summary>Contract 10.2 CSV: UTF-8 with BOM, the first line the columns' labels, a person as their address.</summary>
+public static class CenterReportCsv
+{
+    public static byte[] Write(CenterReportDto report)
+    {
+        var sb = new StringBuilder();
+        sb.AppendJoin(',', report.Columns.Select(c => Field(c.Label))).Append("\r\n");
+        foreach (var row in report.Rows)
+        {
+            sb.AppendJoin(',', report.Columns.Select(c => Field(row.GetValueOrDefault(c.Key) switch
+            {
+                null => "",
+                CenterUserRefDto u => u.UserPrincipalName,
+                IFormattable f => f.ToString(null, CultureInfo.InvariantCulture),
+                var v => v.ToString() ?? "",
+            }))).Append("\r\n");
+        }
+
+        return [.. Encoding.UTF8.GetPreamble(), .. Encoding.UTF8.GetBytes(sb.ToString())];
+    }
+
+    /// <summary>RFC 4180 quoting; a text starting like a formula is prefixed so a spreadsheet does not run it.</summary>
+    private static string Field(string value)
+    {
+        if (value.Length > 0 && "=+-@\t\r".Contains(value[0], StringComparison.Ordinal) && !double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out _))
+        {
+            value = "'" + value;
+        }
+
+        return value.IndexOfAny([',', '"', '\r', '\n']) >= 0 ? "\"" + value.Replace("\"", "\"\"", StringComparison.Ordinal) + "\"" : value;
+    }
+}

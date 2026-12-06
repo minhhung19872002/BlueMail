@@ -19,6 +19,7 @@ public static class ApplicationServices
         services.AddBlueMailMailStore();
         services.AddBlueMailSendingCore();
         services.AddScoped<UserProvisioning>();
+        services.AddScoped<Features.AdminCenter.ActivityRecorder>();
         services.AddScoped<TenantProvisioning>();
         services.AddScoped<SampleDataSeeder>();
         return services;

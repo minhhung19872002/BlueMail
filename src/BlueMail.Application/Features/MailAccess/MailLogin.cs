@@ -73,6 +73,11 @@ public sealed class MailLoginService(IServiceScopeFactory scopes, IConnectionMul
             return (null, reason switch { "disabled" => MailLoginFailure.Disabled, "locked" => MailLoginFailure.Locked, _ => MailLoginFailure.Wrong });
         }
 
+        if (valkey is not null)
+        {
+            await ActivatorUtilities.CreateInstance<AdminCenter.ActivityRecorder>(scope.ServiceProvider, valkey).RecordAsync(login.TenantId, login.UserId, ct);
+        }
+
         return (login, MailLoginFailure.None);
     }
 

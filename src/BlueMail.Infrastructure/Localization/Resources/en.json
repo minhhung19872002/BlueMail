@@ -466,5 +466,21 @@
   "error.report_not_found": "There is no such report.",
   "error.step_not_found": "There is no such step.",
   "error.step_conflict": "These steps cannot be chosen together.",
-  "error.operation_not_found": "There is no such operation."
+  "error.operation_not_found": "There is no such operation.",
+  "mail.center.report.activeUsers": "Active mail users",
+  "mail.center.report.activeUsers.help": "People who used their mail each day (web, mail programs or sending).",
+  "mail.center.report.activeUsers.date": "Date",
+  "mail.center.report.activeUsers.activeUsers": "Active users",
+  "mail.center.report.mailActivity": "Mail activity",
+  "mail.center.report.mailActivity.help": "Messages sent and received each day, counted per recipient.",
+  "mail.center.report.mailActivity.date": "Date",
+  "mail.center.report.mailActivity.sent": "Sent",
+  "mail.center.report.mailActivity.received": "Received",
+  "mail.center.report.mailboxUsage": "Mailbox usage",
+  "mail.center.report.mailboxUsage.help": "Storage used by each mailbox now, largest first.",
+  "mail.center.report.mailboxUsage.user": "User",
+  "mail.center.report.mailboxUsage.storageUsed": "Storage used",
+  "mail.center.report.mailboxUsage.quota": "Quota",
+  "mail.center.report.mailboxUsage.messages": "Messages",
+  "mail.center.report.mailboxUsage.lastActivity": "Last activity"
 }

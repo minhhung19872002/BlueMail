@@ -110,6 +110,29 @@ namespace BlueMail.Infrastructure.Persistence.Migrations
                     b.ToTable("mail_log", "admin");
                 });
 
+            modelBuilder.Entity("BlueMail.Domain.Admin.UserActivityDay", b =>
+                {
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("user_id");
+
+                    b.Property<DateOnly>("Day")
+                        .HasColumnType("date")
+                        .HasColumnName("day");
+
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("tenant_id");
+
+                    b.HasKey("UserId", "Day")
+                        .HasName("pk_user_activity_days");
+
+                    b.HasIndex("TenantId", "Day")
+                        .HasDatabaseName("ix_user_activity_days_tenant_id_day");
+
+                    b.ToTable("user_activity_days", "mail");
+                });
+
             modelBuilder.Entity("BlueMail.Domain.Audit.AuditLog", b =>
                 {
                     b.Property<long>("Id")

@@ -30,6 +30,29 @@ public sealed class AdminCenterController(ISender mediator) : ControllerBase
     public async Task<ApiResponse<CenterDnsRecordsDto>> DomainRecords(string domain, [FromQuery] bool check = false, CancellationToken ct = default) =>
         ApiResponses.Ok(await mediator.Send(new GetCenterDomainRecordsQuery(domain, check, AdminCenterContract.Culture(HttpContext)), ct));
 
+    [HttpGet("reports")]
+    [RequirePermission(Permissions.AdminCenterStatus)]
+    public async Task<ApiResponse<CenterReportListDto>> Reports(CancellationToken ct) =>
+        ApiResponses.Ok(await mediator.Send(new ListCenterReportsQuery(AdminCenterContract.Culture(HttpContext)), ct));
+
+    /// <summary>Contract 10.2: JSON by default; <c>format=csv</c> gives every row as a UTF-8 CSV file.</summary>
+    [HttpGet("reports/{name}")]
+    [RequirePermission(Permissions.AdminCenterStatus)]
+    public async Task<IActionResult> Report(string name, [FromQuery] string? period, [FromQuery] string? format, [FromQuery] int top = 100,
+        [FromQuery] string? cursor = null, CancellationToken ct = default)
+    {
+        var csv = string.Equals(format, "csv", StringComparison.OrdinalIgnoreCase);
+        if (format is { Length: > 0 } && !csv && !string.Equals(format, "json", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new ValidationFailedException([new FieldError("format", "field_invalid")]);
+        }
+
+        var report = await mediator.Send(new GetCenterReportQuery(name, period, top, cursor, csv, AdminCenterContract.Culture(HttpContext)), ct);
+        return csv
+            ? File(CenterReportCsv.Write(report), "text/csv; charset=utf-8", $"bluemail-{report.Name}-{report.From}-{report.To}.csv")
+            : Ok(ApiResponses.Ok(report));
+    }
+
     [HttpGet("audit")]
     [RequirePermission(Permissions.AdminCenterAudit)]
     public async Task<ApiResponse<CenterAuditPageDto>> Audit([FromQuery] DateTimeOffset? from, [FromQuery] DateTimeOffset? to, [FromQuery] string? actor,

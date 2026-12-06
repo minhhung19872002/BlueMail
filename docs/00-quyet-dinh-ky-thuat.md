@@ -623,3 +623,7 @@ BlueID gửi `user.deleted` với `permanent=true` (sau 30 ngày xoá mềm) và
 - Tình trạng dịch vụ (`/health`): mỗi tiến trình MX, submission, outbound, IMAP ghi nhịp sống vào Valkey mỗi 20 giây (`ServiceHeartbeat`,
   tập có thứ tự `bm:hb:<thành phần>`); quá 60 giây không ai ghi → `INTERRUPTED`. Web = chính API cộng kiểm `ready` (PostgreSQL, Valkey, S3).
   Không lộ tên máy. BlueMail không có CalDAV/CardDAV nên không có thành phần đó.
+- Báo cáo sử dụng (`/reports`): "người hoạt động" = người dùng thư của mình trong ngày (UTC) qua web/API, IMAP hoặc gửi SMTP; bảng
+  `mail.user_activity_days` một dòng mỗi người mỗi ngày (`ActivityRecorder`, Valkey `bm:act:<ngày>:<người>` chặn ghi lặp, lỗi Valkey → bỏ
+  qua chứ không ghi DB mỗi yêu cầu). Không ghi gì về việc họ làm. Lời gọi của trung tâm quản trị (thẻ `mail.admin`) không tính là dùng thư.
+  Bảng nằm trong `PersonalDataEraser.PersonalTables`. Thư gửi/nhận đếm theo người nhận từ nhật ký thư (`mta.mail_log`).

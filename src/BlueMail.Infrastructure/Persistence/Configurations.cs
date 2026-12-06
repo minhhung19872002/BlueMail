@@ -1123,3 +1123,12 @@ internal sealed class ImportedMessageConfig : IEntityTypeConfiguration<BlueMail.
     }
 }
 
+internal sealed class UserActivityDayConfig : IEntityTypeConfiguration<BlueMail.Domain.Admin.UserActivityDay>
+{
+    public void Configure(EntityTypeBuilder<BlueMail.Domain.Admin.UserActivityDay> b)
+    {
+        b.ToTable("user_activity_days", "mail");
+        b.HasKey(x => new { x.UserId, x.Day });
+        b.HasIndex(x => new { x.TenantId, x.Day });
+    }
+}

@@ -328,6 +328,83 @@ public sealed class AdminCenterTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task Reports_count_active_people_and_mail_per_day_and_mailbox_usage_also_as_csv()
+    {
+        var (center, tenant, user, _, tid) = await TenantWithDomainAsync();
+        using var _c = center;
+        var today = DateOnly.FromDateTime(DateTime.UtcNow);
+        var yesterday = today.AddDays(-1);
+        await using (var scope = stack.BlueIdApi.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<BlueMail.Infrastructure.Persistence.BlueMailDbContext>();
+            // The person's own sign-in (the helper's /me) marked today; the admin center's calls do not count as use.
+            (await Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.CountAsync(
+                Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.IgnoreQueryFilters(db.UserActivityDays), a => a.UserId == user && a.Day == today))
+                .Should().Be(1);
+            db.UserActivityDays.Add(new BlueMail.Domain.Admin.UserActivityDay { TenantId = tenant, UserId = user, Day = yesterday });
+            db.UserActivityDays.Add(new BlueMail.Domain.Admin.UserActivityDay { TenantId = tenant, UserId = Guid.NewGuid(), Day = yesterday });
+            db.UserActivityDays.Add(new BlueMail.Domain.Admin.UserActivityDay { TenantId = Guid.NewGuid(), UserId = Guid.NewGuid(), Day = yesterday });
+            var at = new DateTimeOffset(yesterday.ToDateTime(new TimeOnly(10, 0)), TimeSpan.Zero);
+            foreach (var (dir, status) in new[]
+                     {
+                         (BlueMail.Domain.Admin.MailDirection.Outbound, BlueMail.Domain.Admin.MailLogStatus.Delivered),
+                         (BlueMail.Domain.Admin.MailDirection.Inbound, BlueMail.Domain.Admin.MailLogStatus.Delivered),
+                         (BlueMail.Domain.Admin.MailDirection.Inbound, BlueMail.Domain.Admin.MailLogStatus.Delivered),
+                         (BlueMail.Domain.Admin.MailDirection.Internal, BlueMail.Domain.Admin.MailLogStatus.Delivered),
+                         (BlueMail.Domain.Admin.MailDirection.Inbound, BlueMail.Domain.Admin.MailLogStatus.Rejected),
+                     })
+            {
+                db.MailLog.Add(new BlueMail.Domain.Admin.MailLogEntry { TenantId = tenant, Direction = dir, Status = status, Rcpt = "x@center.test", OccurredAt = at });
+            }
+
+            await db.SaveChangesAsync();
+            await Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.ExecuteUpdateAsync(
+                Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.IgnoreQueryFilters(db.Mailboxes).Where(m => m.TenantId == tenant && m.OwnerId == user),
+                s => s.SetProperty(m => m.UsedBytes, 12345L));
+        }
+
+        center.DefaultRequestHeaders.AcceptLanguage.ParseAdd("vi");
+        var list = (await Body(await center.GetAsync("/blueadmin/v1/reports"))).GetProperty("data").GetProperty("items");
+        list.EnumerateArray().Select(r => r.GetProperty("name").GetString()).Should().Equal("activeUsers", "mailActivity", "mailboxUsage");
+        list[0].GetProperty("title").GetString().Should().Be("Người dùng thư hoạt động");
+        list[0].GetProperty("periods").EnumerateArray().Select(p => p.GetString()).Should().Contain("D30");
+
+        // The application token reads reports too.
+        using var app = stack.BlueIdClient(stack.BlueId.AdminCenterAppToken(tid));
+        var active = (await Body(await app.GetAsync("/blueadmin/v1/reports/activeUsers?period=D7"))).GetProperty("data");
+        active.GetProperty("from").GetString().Should().Be(today.AddDays(-7).ToString("yyyy-MM-dd"));
+        active.GetProperty("to").GetString().Should().Be(yesterday.ToString("yyyy-MM-dd"));
+        var activeRows = active.GetProperty("rows").EnumerateArray().ToList();
+        activeRows.Should().HaveCount(7, "every day, also the quiet ones");
+        activeRows[^1].GetProperty("activeUsers").GetInt32().Should().Be(2, "the other organisation's person is not counted");
+        activeRows[0].GetProperty("activeUsers").GetInt32().Should().Be(0);
+
+        var mail = (await Body(await center.GetAsync("/blueadmin/v1/reports/mailActivity?period=D7"))).GetProperty("data").GetProperty("rows")[6];
+        mail.GetProperty("sent").GetInt32().Should().Be(2, "outbound and internal");
+        mail.GetProperty("received").GetInt32().Should().Be(3, "two inbound and internal; a rejection is not received");
+
+        var usage = (await Body(await center.GetAsync("/blueadmin/v1/reports/mailboxUsage?top=1"))).GetProperty("data");
+        var row = usage.GetProperty("rows")[0];
+        row.GetProperty("user").GetProperty("id").GetString().Should().Be(user.ToString());
+        row.GetProperty("storageUsed").GetInt64().Should().Be(12345);
+        row.GetProperty("lastActivity").GetString().Should().Be(today.ToString("yyyy-MM-dd"));
+
+        var csv = await center.GetAsync("/blueadmin/v1/reports/mailActivity?period=D7&format=csv");
+        csv.StatusCode.Should().Be(HttpStatusCode.OK);
+        csv.Content.Headers.ContentType!.MediaType.Should().Be("text/csv");
+        var bytes = await csv.Content.ReadAsByteArrayAsync();
+        bytes.Take(3).Should().Equal(0xEF, 0xBB, 0xBF);
+        var lines = System.Text.Encoding.UTF8.GetString(bytes, 3, bytes.Length - 3).Split("\r\n", StringSplitOptions.RemoveEmptyEntries);
+        lines[0].Should().Be("Ngày,Đã gửi,Đã nhận");
+        lines.Should().HaveCount(8);
+        lines[^1].Should().Be($"{yesterday:yyyy-MM-dd},2,3");
+
+        await ExpectError(await center.GetAsync("/blueadmin/v1/reports/nothing"), HttpStatusCode.NotFound, "report_not_found");
+        await ExpectError(await center.GetAsync("/blueadmin/v1/reports/activeUsers?period=D365"), HttpStatusCode.BadRequest, "period_unsupported");
+        await ExpectError(await center.GetAsync("/blueadmin/v1/reports/mailboxUsage?cursor=zz"), HttpStatusCode.BadRequest, "cursor_invalid");
+    }
+
+    [Fact]
     public async Task An_endpoint_BlueMail_does_not_offer_is_a_404_without_a_code()
     {
         var (sub, tid, email) = NewPerson();

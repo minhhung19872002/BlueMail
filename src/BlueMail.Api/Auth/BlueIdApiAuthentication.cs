@@ -88,6 +88,12 @@ internal static class BlueIdApiAuthentication
                     locale, timeZone, TenantLocale: null, SessionRejection.None, GrantedPermissions: granted);
                 ctx.HttpContext.RequestServices.GetRequiredService<ITenantContext>().Set(tenantId, userId);
                 SessionItem.Set(ctx.HttpContext, state, BlueIdKeys.Of(caller.Sid));
+                if (!token.HasScope)
+                {
+                    // The person used their mail today (usage reports); the admin center acting for them is not their use.
+                    await ctx.HttpContext.RequestServices.GetRequiredService<BlueMail.Application.Features.AdminCenter.ActivityRecorder>()
+                        .RecordAsync(tenantId, userId, ctx.HttpContext.RequestAborted);
+                }
             };
         });
     }
