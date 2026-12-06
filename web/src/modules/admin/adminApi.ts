@@ -37,6 +37,8 @@ export interface LoginEntry { protocol: string; result: string; reason: string |
 export interface UserDetail {
   id: string; email: string; displayName: string; status: string; isTenantAdmin: boolean; quotaBytes: number; usedBytes: number;
   orgUnitId: string | null; imapEnabled: boolean; aliases: string[]; recentLogins: LoginEntry[]; lastLoginAt: string | null;
+  /** False for someone without a mail licence: quota and IMAP are the mailbox's (docs/00 D38). */
+  hasMailbox: boolean;
 }
 export interface OrgUnit { id: string; name: string; parentId: string | null; users: number }
 

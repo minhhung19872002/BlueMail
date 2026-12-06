@@ -1281,6 +1281,7 @@
     "users": {
       "storage": "Storage",
       "quotaGb": "Quota (GB)",
+      "noMailbox": "No mailbox: this person has no mail licence at BlueID.",
       "orgUnit": "Department",
       "imap": "IMAP/SMTP access for mail apps",
       "aliases": "Aliases",

@@ -1281,6 +1281,7 @@
     "users": {
       "storage": "Dung lượng",
       "quotaGb": "Hạn mức (GB)",
+      "noMailbox": "Chưa có hộp thư: người này chưa có giấy phép thư ở BlueID.",
       "orgUnit": "Phòng ban",
       "imap": "Cho phép ứng dụng thư (IMAP/SMTP)",
       "aliases": "Địa chỉ phụ",

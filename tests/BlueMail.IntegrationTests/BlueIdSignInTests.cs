@@ -136,6 +136,9 @@ public sealed class BlueIdSignInTests(StackFixture stack)
         var name = detail.GetProperty("displayName").GetString();
         object Body(string displayName) => new { displayName, isTenantAdmin = false, quotaBytes = 2L << 30, orgUnitId = (Guid?)null, imapEnabled = true };
         (await admin.PutAsJsonAsync($"/api/v1/admin/users/{id}", Body(name!))).StatusCode.Should().Be(HttpStatusCode.OK);
+        var saved = (await admin.GetFromJsonAsync<JsonElement>($"/api/v1/admin/users/{id}")).GetProperty("data");
+        saved.GetProperty("hasMailbox").GetBoolean().Should().BeTrue();
+        saved.GetProperty("quotaBytes").GetInt64().Should().Be(2L << 30, "the quota is kept on the mailbox (docs/00 D38)");
         var renamed = await admin.PutAsJsonAsync($"/api/v1/admin/users/{id}", Body("Someone Else"));
         renamed.StatusCode.Should().Be(HttpStatusCode.Conflict);
         (await renamed.Content.ReadAsStringAsync()).Should().Contain("managed_by_blueid");

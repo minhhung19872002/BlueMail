@@ -32,13 +32,14 @@ export function UserDrawer({ id, onClose }: { id: string; onClose: () => void })
           <Descriptions size="small" column={1} bordered items={[
             { key: "email", label: t("adminUsers.email"), children: u.email },
             { key: "status", label: t("adminUsers.status"), children: <Tag>{t(`userStatus.${u.status}`)}</Tag> },
-            { key: "usage", label: t("admin.users.storage"), children: `${bytes(u.usedBytes, i18n.language)} / ${bytes(u.quotaBytes, i18n.language)}` },
+            { key: "usage", label: t("admin.users.storage"),
+              children: u.hasMailbox ? `${bytes(u.usedBytes, i18n.language)} / ${bytes(u.quotaBytes, i18n.language)}` : t("admin.users.noMailbox") },
             { key: "last", label: t("adminUsers.lastLogin"), children: u.lastLoginAt ? dateTime(u.lastLoginAt, fmt) : t("adminUsers.never") },
             { key: "aliases", label: t("admin.users.aliases"), children: u.aliases.length ? u.aliases.join(", ") : "—" },
             { key: "unit", label: t("admin.users.orgUnit"), children: (units.data ?? []).find((o) => o.id === u.orgUnitId)?.name ?? "—" },
           ]} />
           <BlueIdPortalNotice what="people" />
-          <Form layout="vertical" disabled={!canEdit} key={u.id + u.quotaBytes}
+          {u.hasMailbox && <Form layout="vertical" disabled={!canEdit} key={u.id + u.quotaBytes}
             initialValues={{ quotaGb: u.quotaBytes / GB, imapEnabled: u.imapEnabled }}
             onFinish={(v: { quotaGb: number; imapEnabled: boolean }) =>
               void adminApi.updateUser(id, { displayName: u.displayName, isTenantAdmin: u.isTenantAdmin, quotaBytes: Math.round(v.quotaGb * GB),
@@ -47,7 +48,7 @@ export function UserDrawer({ id, onClose }: { id: string; onClose: () => void })
             <Form.Item name="quotaGb" label={t("admin.users.quotaGb")}><InputNumber min={0.1} step={1} /></Form.Item>
             <Form.Item name="imapEnabled" valuePropName="checked" label={t("admin.users.imap")}><Switch /></Form.Item>
             {canEdit && <Button type="primary" htmlType="submit">{t("admin.save")}</Button>}
-          </Form>
+          </Form>}
 
           <Typography.Title level={5}>{t("admin.users.signIns")}</Typography.Title>
           <Table rowKey={(r) => r.at + r.protocol} size="small" pagination={false} dataSource={u.recentLogins} scroll={{ x: true }}

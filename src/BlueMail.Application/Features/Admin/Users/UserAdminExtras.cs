@@ -21,7 +21,8 @@ namespace BlueMail.Application.Features.Admin.Users;
 public sealed record LoginDto(string Protocol, string Result, string? Reason, string? Ip, DateTimeOffset At);
 
 public sealed record UserDetailDto(Guid Id, string Email, string DisplayName, string Status, bool IsTenantAdmin, long QuotaBytes, long UsedBytes,
-    Guid? OrgUnitId, bool ImapEnabled, IReadOnlyList<string> Aliases, IReadOnlyList<LoginDto> RecentLogins, DateTimeOffset? LastLoginAt);
+    Guid? OrgUnitId, bool ImapEnabled, IReadOnlyList<string> Aliases, IReadOnlyList<LoginDto> RecentLogins, DateTimeOffset? LastLoginAt,
+    bool HasMailbox = true);
 
 public sealed record GetUserQuery(Guid Id) : IRequest<UserDetailDto>;
 
@@ -39,7 +40,8 @@ public sealed class GetUserHandler(BlueMailDbContext db) : IRequestHandler<GetUs
         var logins = await db.LoginEvents.AsNoTracking().Where(e => e.UserId == u.Id).OrderByDescending(e => e.OccurredAt).Take(20)
             .Select(e => new LoginDto(e.Protocol.ToString().ToUpper(), e.Result.ToString().ToUpper(), e.Reason, e.Ip, e.OccurredAt)).ToListAsync(ct);
         return new UserDetailDto(u.Id, u.PrimaryEmail, u.DisplayName, EnumNames.ToUpperSnake(u.Status.ToString()), u.IsTenantAdmin,
-            box?.QuotaBytes ?? Domain.Mail.Mailbox.DefaultQuotaBytes, used, u.OrgUnitId, box?.ImapEnabled ?? true, aliases, logins, u.LastLoginAt);
+            box?.QuotaBytes ?? Domain.Mail.Mailbox.DefaultQuotaBytes, used, u.OrgUnitId, box?.ImapEnabled ?? true, aliases, logins, u.LastLoginAt,
+            box is not null);
     }
 }
 
