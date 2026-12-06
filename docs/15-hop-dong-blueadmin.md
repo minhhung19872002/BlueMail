@@ -14,11 +14,11 @@ về thẻ và quyền: docs/00 D42.
 | Mã | Nội dung | Trạng thái | Ghi chú |
 |---|---|---|---|
 | P-MAIL-01 | Thẻ `mail.admin` / `AdminCenter.Read`, quyền, tiêu đề phiên bản, khuôn lỗi | Đã cài (1.0, 2026-12-06) | `Mail.Admin`, `Mail.PlatformAdmin` hoặc `GLOBAL_ADMIN`; thẻ `mail.admin` không mở API thường (D42) |
-| P-MAIL-02 | `GET /summary` | Chờ | |
+| P-MAIL-02 | `GET /summary` | Đã cài (1.0, 2026-12-06) | Chỉ số: hộp thư, hộp thư dùng chung, phòng, dung lượng (giới hạn của tenant nếu có). Việc cần làm: `MAIL_DOMAIN_{MX,SPF,DKIM,DMARC}_MISSING` theo lần kiểm DNS gần nhất (tên miền mang thư; bí danh chỉ MX), `MAIL_MAILBOX_NEARLY_FULL` (> 90 %), `MAIL_OUTBOUND_QUEUE_STUCK` (chờ > 1 giờ), `MAIL_EXTERNAL_FORWARDING_ON` |
 | P-MAIL-03 | `GET /health` | Đã cài (1.0, 2026-12-06) | `web`, `smtpInbound`, `smtpSubmission`, `delivery`, `imap`; không có CalDAV/CardDAV |
 | P-MAIL-04 | `GET\|PATCH /users/{sub}/card`, `/provisioning` | Chờ | |
 | P-MAIL-05 | `GET\|POST /users/{sub}/offboarding` | Chờ | |
-| P-MAIL-06 | `GET /domains/{domain}/records` | Chờ | |
+| P-MAIL-06 | `GET /domains/{domain}/records` | Đã cài (1.0, 2026-12-06) | Cùng kế hoạch với trang Tên miền của BlueMail (`DomainRecordPlanner`); `check=true` dùng lại lần kiểm < 60 giây. Tên miền BlueID nói không mang thư (D39 `INTERNAL_RELAY`): chỉ SPF/DKIM/DMARC, không bắt buộc. `id`: `mx`, `spf`, `dkim.<selector>`, `dmarc`, `mtaSts`, `mtaStsHost`, `tlsRpt`, `autoconfig`, `autodiscover`, `srvSubmission`, `srvImaps` |
 | P-MAIL-07 | `GET /reports`, `/reports/{name}` | Chờ | |
 | P-MAIL-08 | `GET\|PATCH /settings` | Chờ | |
 | P-MAIL-09 | `GET /audit` | Chờ | |

@@ -20,6 +20,16 @@ public sealed class AdminCenterController(ISender mediator) : ControllerBase
     public async Task<ApiResponse<HealthDto>> Health(CancellationToken ct) =>
         ApiResponses.Ok(await mediator.Send(new GetCenterHealthQuery(AdminCenterContract.Culture(HttpContext)), ct));
 
+    [HttpGet("summary")]
+    [RequirePermission(Permissions.AdminCenterStatus)]
+    public async Task<ApiResponse<CenterSummaryDto>> Summary(CancellationToken ct) =>
+        ApiResponses.Ok(await mediator.Send(new GetCenterSummaryQuery(AdminCenterContract.Culture(HttpContext)), ct));
+
+    [HttpGet("domains/{domain}/records")]
+    [RequirePermission(Permissions.AdminCenterView)]
+    public async Task<ApiResponse<CenterDnsRecordsDto>> DomainRecords(string domain, [FromQuery] bool check = false, CancellationToken ct = default) =>
+        ApiResponses.Ok(await mediator.Send(new GetCenterDomainRecordsQuery(domain, check, AdminCenterContract.Culture(HttpContext)), ct));
+
     [HttpGet("links")]
     [SelfGuarded("Returns only the pages of BlueMail's console the caller's own permissions open.")]
     public async Task<ApiResponse<CenterLinksDto>> Links(CancellationToken ct) =>

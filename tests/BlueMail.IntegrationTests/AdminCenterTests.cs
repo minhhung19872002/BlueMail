@@ -147,6 +147,129 @@ public sealed class AdminCenterTests(StackFixture stack)
         (await Body(await global.GetAsync("/blueadmin/v1/links"))).GetProperty("data").GetProperty("items").GetArrayLength().Should().Be(0);
     }
 
+    /// <summary>A person signs in (their tenant and mailbox appear) and the tenant gets a domain from BlueID.</summary>
+    private async Task<(HttpClient Center, Guid Tenant, Guid User, string Domain, string Tid)> TenantWithDomainAsync(bool email = true)
+    {
+        var (sub, tid, email0) = NewPerson();
+        using (var own = stack.BlueIdClient(stack.BlueId.UserToken(sub, tid, email0)))
+        {
+            (await own.GetAsync("/api/v1/me")).EnsureSuccessStatusCode();
+        }
+
+        var tenant = BlueMail.Infrastructure.Configuration.BlueIdKeys.Of(tid);
+        var domain = $"center-{sub[..8]}.test";
+        await using (var scope = stack.BlueIdApi.Services.CreateAsyncScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<BlueMail.Application.Features.BlueId.BlueIdDirectoryMirror>()
+                .EnsureDomainAsync(tenant, domain, DateTimeOffset.UtcNow, email, changed: false, CancellationToken.None);
+        }
+
+        return (stack.BlueIdClient(stack.BlueId.AdminCenterUserToken(sub, tid, email0, ["Mail.Admin"])), tenant, Guid.Parse(sub), domain, tid);
+    }
+
+    private static async Task<Dictionary<string, JsonElement>> Records(HttpClient c, string domain, bool check)
+    {
+        var r = await c.GetAsync($"/blueadmin/v1/domains/{domain}/records?check={(check ? "true" : "false")}");
+        r.StatusCode.Should().Be(HttpStatusCode.OK, await r.Content.ReadAsStringAsync());
+        return (await Body(r)).GetProperty("data").GetProperty("items").EnumerateArray().ToDictionary(x => x.GetProperty("id").GetString()!);
+    }
+
+    [Fact]
+    public async Task Domain_records_are_BlueMails_plan_checked_in_DNS_at_most_a_minute_old()
+    {
+        var (center, _, _, domain, _) = await TenantWithDomainAsync();
+        using var _c = center;
+        var mailHost = stack.BlueIdApi.Services.GetRequiredService<BlueMail.Infrastructure.Configuration.BmSettings>().MailHostname;
+
+        var plan = await Records(center, domain, check: false);
+        plan["mx"].GetProperty("type").GetString().Should().Be("MX");
+        plan["mx"].GetProperty("name").GetString().Should().Be(domain);
+        plan["mx"].GetProperty("value").GetString().Should().Be(mailHost);
+        plan["mx"].GetProperty("priority").GetInt32().Should().Be(10);
+        plan["mx"].GetProperty("required").GetBoolean().Should().BeTrue();
+        plan["mx"].GetProperty("check").ValueKind.Should().Be(JsonValueKind.Null, "no check was asked for");
+        plan["spf"].GetProperty("match").GetString().Should().Be("SPF_INCLUDE");
+        plan["srvImaps"].GetProperty("port").GetInt32().Should().Be(993);
+        plan.Keys.Should().NotContain("verification", "BlueID verified the domain; BlueMail asks for no ownership record");
+
+        stack.Dns.Records[("MX", domain)] = [mailHost];
+        var checkedNow = await Records(center, domain, check: true);
+        checkedNow["mx"].GetProperty("check").GetProperty("status").GetString().Should().Be("OK");
+        checkedNow["mx"].GetProperty("check").GetProperty("found")[0].GetString().Should().Be(mailHost);
+        checkedNow["spf"].GetProperty("check").GetProperty("status").GetString().Should().Be("MISSING");
+
+        // Within a minute the same check answers (contract 7: no cache over 60 seconds).
+        stack.Dns.Records[("TXT", domain)] = ["v=spf1 include:_spf.nowhere.test -all"];
+        (await Records(center, domain, check: true))["spf"].GetProperty("check").GetProperty("status").GetString().Should().Be("MISSING");
+
+        var unknown = await center.GetAsync("/blueadmin/v1/domains/not-ours.test/records");
+        await ExpectError(unknown, HttpStatusCode.NotFound, "domain_not_found");
+    }
+
+    [Fact]
+    public async Task A_domain_whose_mail_is_elsewhere_needs_only_the_sending_records_and_none_of_them_is_required()
+    {
+        var (center, _, _, domain, _) = await TenantWithDomainAsync(email: false);
+        using var _c = center;
+        var items = await Records(center, domain, check: false);
+        items.Keys.Should().BeEquivalentTo(["spf", "dmarc"]);
+        items.Values.Should().OnlyContain(i => !i.GetProperty("required").GetBoolean());
+    }
+
+    [Fact]
+    public async Task Another_organisations_domain_is_not_found()
+    {
+        var (center, _, _, _, _) = await TenantWithDomainAsync();
+        var (other, _, _, otherDomain, _) = await TenantWithDomainAsync();
+        using var _c = center;
+        other.Dispose();
+        await ExpectError(await center.GetAsync($"/blueadmin/v1/domains/{otherDomain}/records"), HttpStatusCode.NotFound, "domain_not_found");
+    }
+
+    [Fact]
+    public async Task The_summary_counts_mailboxes_and_lists_what_an_administrator_should_look_at()
+    {
+        var (center, tenant, user, domain, tid) = await TenantWithDomainAsync();
+        using var _c = center;
+        var mailHost = stack.BlueIdApi.Services.GetRequiredService<BlueMail.Infrastructure.Configuration.BmSettings>().MailHostname;
+        stack.Dns.Records[("MX", domain)] = [mailHost];
+        await Records(center, domain, check: true); // MX found; SPF, DKIM, DMARC not
+
+        await using (var scope = stack.BlueIdApi.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<BlueMail.Infrastructure.Persistence.BlueMailDbContext>();
+            await Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.ExecuteUpdateAsync(
+                Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.IgnoreQueryFilters(db.Mailboxes).Where(m => m.TenantId == tenant && m.OwnerId == user),
+                s => s.SetProperty(m => m.UsedBytes, m => m.QuotaBytes / 100 * 95));
+            db.ForwardingAddresses.Add(new BlueMail.Domain.Mail.ForwardingAddress
+            {
+                TenantId = tenant, UserId = user, TargetEmail = "me@outside.example", VerifiedAt = DateTimeOffset.UtcNow, IsActive = true,
+            });
+            await db.SaveChangesAsync();
+        }
+
+        center.DefaultRequestHeaders.AcceptLanguage.ParseAdd("en");
+        var data = (await Body(await center.GetAsync("/blueadmin/v1/summary"))).GetProperty("data");
+        data.GetProperty("product").GetString().Should().Be("MAIL");
+        var metrics = data.GetProperty("metrics").EnumerateArray().ToDictionary(m => m.GetProperty("key").GetString()!);
+        metrics["mailboxes"].GetProperty("value").GetInt64().Should().Be(1);
+        metrics["storageUsed"].GetProperty("unit").GetString().Should().Be("bytes");
+        metrics["storageUsed"].GetProperty("value").GetInt64().Should().BeGreaterThan(0);
+
+        var actions = data.GetProperty("actions").EnumerateArray().ToDictionary(a => a.GetProperty("code").GetString()!);
+        actions.Keys.Should().BeEquivalentTo(["MAIL_DOMAIN_SPF_MISSING", "MAIL_DOMAIN_DKIM_MISSING", "MAIL_DOMAIN_DMARC_MISSING", "MAIL_MAILBOX_NEARLY_FULL",
+            "MAIL_EXTERNAL_FORWARDING_ON"]);
+        actions["MAIL_DOMAIN_SPF_MISSING"].GetProperty("target").GetProperty("id").GetString().Should().Be(domain);
+        actions["MAIL_DOMAIN_SPF_MISSING"].GetProperty("title").GetString().Should().Contain(domain);
+        actions["MAIL_DOMAIN_DMARC_MISSING"].GetProperty("severity").GetString().Should().Be("INFO");
+        actions["MAIL_MAILBOX_NEARLY_FULL"].GetProperty("count").GetInt32().Should().Be(1);
+        actions["MAIL_MAILBOX_NEARLY_FULL"].GetProperty("title").GetString().Should().Be("Mailboxes almost full: 1");
+
+        // The admin center's own token reads the same card for the tenant (background "to do" reports).
+        using var app = stack.BlueIdClient(stack.BlueId.AdminCenterAppToken(tid));
+        (await app.GetAsync("/blueadmin/v1/summary")).StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
     [Fact]
     public async Task An_endpoint_BlueMail_does_not_offer_is_a_404_without_a_code()
     {
