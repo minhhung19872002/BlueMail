@@ -21,11 +21,14 @@ trước BlueID) vẫn chạy trên VM với project compose `bluemail`.
 | `smtp.mail.bluestar.com.vn` | SMTP nộp thư 465/587 | (`smtp.` + tên miền nền tảng) |
 | `imap.mail.bluestar.com.vn` | IMAP 993 | (`imap.` + tên miền nền tảng) |
 | `mta-sts.`, `autoconfig.`, `autodiscover.mail.bluestar.com.vn` | chính sách MTA-STS, cấu hình tự động cho phần mềm thư (do API trả) | — |
-| `platform.mail.bluestar.com.vn` | chỉ là khoá của tenant nền tảng trong BlueMail, **không cần DNS** | `BM_PLATFORM_DOMAIN` |
+| `platform.mail.bluestar.com.vn` | chỉ là tên miền của tenant nền tảng trong BlueMail, **không cần DNS** | `BM_PLATFORM_TENANT_DOMAIN` |
 
 Tên miền nền tảng thư (nơi có `_spf`, `mta-sts`, hộp nhận báo cáo `dmarc-reports@`/`tls-reports@`) suy ra từ `BM_MAIL_HOSTNAME`:
-`mx.mail.bluestar.com.vn` → `mail.bluestar.com.vn`. `BM_PLATFORM_DOMAIN` phải **khác** `mail.bluestar.com.vn`: tên miền là duy nhất
-trong BlueMail, còn `mail.bluestar.com.vn` thuộc tenant BlueStar do BlueID xác minh (giống dev: `platform.bluemail.test`).
+`mx.mail.bluestar.com.vn` → `mail.bluestar.com.vn`; `BM_PLATFORM_DOMAIN=mail.bluestar.com.vn` (compose và Caddy lấy chứng chỉ
+`smtp.`/`imap.`/`mta-sts.` theo nó). Tenant nền tảng thì cần tên miền **khác** (`BM_PLATFORM_TENANT_DOMAIN`, thêm 2026-12-06): tên miền
+là duy nhất trong BlueMail, còn `mail.bluestar.com.vn` thuộc tenant BlueStar do BlueID xác minh. Thiếu biến này thì tenant nền tảng
+chiếm `mail.bluestar.com.vn` và đồng bộ BlueID của BlueStar hỏng vì trùng tên miền. (Trước bản sửa, `install.sh` còn suy ra
+`bluestar.com.vn` từ tên máy web — tên miền thư Microsoft 365 của công ty.)
 
 ## 2. Máy chủ
 
@@ -106,7 +109,7 @@ Các bước (phiên này làm, sau khi anh đồng ý; phối hợp phiên Driv
    thời đăng nhập nhúng). Cần anh đồng ý xoá. Gỡ site `bm`/`id.bm` khỏi `~/proxy/sites/`. Bản ghi DNS `bm`, `id.bm`, `mail.bm`… anh
    xoá sau.
 2. `deploy/.env` mới trên VM (không vào git): `BM_WEB_HOST=mail.bluestar.com.vn`, `BM_MAIL_HOSTNAME=mx.mail.bluestar.com.vn`,
-   `BM_PLATFORM_DOMAIN=platform.mail.bluestar.com.vn`, `BM_BLUEID_ISSUER=https://id.bluestar.com.vn/`,
+   `BM_PLATFORM_DOMAIN=mail.bluestar.com.vn`, `BM_PLATFORM_TENANT_DOMAIN=platform.mail.bluestar.com.vn`, `BM_BLUEID_ISSUER=https://id.bluestar.com.vn/`,
    `BM_BLUEID_PORTAL=https://id.bluestar.com.vn/portal`, `BM_BLUEID_RESOURCE=https://api.mail.bluestar.com.vn` (định danh, không cần DNS),
    `BM_BLUEID_KEY_FILE` (khoá riêng ứng dụng, mục 6), `BM_DNS_SERVERS=1.1.1.1,8.8.8.8` (resolver VM giữ kết quả âm lâu, P12-12),
    `BM_IMAGE_REPO=ghcr.io/minhhung19872002`, `BM_VERSION=<sha>`, mật khẩu/khoá ngẫu nhiên (`install.sh` sinh). **Chép `.env` ra ngoài

@@ -5,6 +5,9 @@
 #   BM_BLUEID_ISSUER=https://id.example.com/ BM_BLUEID_RESOURCE=https://api.mail.example.com \
 #   BM_BLUEID_PORTAL=https://id.example.com/portal BM_BLUEID_KEY_FILE=/etc/bluemail/bluemail.key.pem \
 #   GITHUB_PACKAGES_TOKEN=... scripts/install.sh <web-host> <mail-host> <tls: internal|email>
+# BM_PLATFORM_DOMAIN is the domain of the mail host names (mail host mx.example.com -> smtp./imap./mta-sts.example.com).
+# BM_PLATFORM_TENANT_DOMAIN (optional): the platform tenant's own domain, default platform.<that domain>. It must not be a
+# domain a customer tenant gets from BlueID: domains are unique in BlueMail (docs/14).
 set -eu
 
 rand_b64() { openssl rand -base64 "$1" | tr -d '\n'; }
@@ -41,7 +44,8 @@ BM_S3_ADMIN_TOKEN=$(rand_hex 24)
 BM_S3_ACCESS_KEY=GK$(rand_hex 12)
 BM_S3_SECRET_KEY=$(rand_hex 32)
 BM_TRUSTED_PROXIES=10.0.0.0/8,172.16.0.0/12,192.168.0.0/16
-BM_PLATFORM_DOMAIN=${1#*.}
+BM_PLATFORM_DOMAIN=${2#*.}
+BM_PLATFORM_TENANT_DOMAIN=${BM_PLATFORM_TENANT_DOMAIN:-platform.${2#*.}}
 EOF
     echo "Wrote $env_file. Platform administrators are BlueID people with the role Mail.PlatformAdmin (docs/13 R8)."
     echo "Back up BM_MASTER_KEY offline: without it stored mail cannot be decrypted."

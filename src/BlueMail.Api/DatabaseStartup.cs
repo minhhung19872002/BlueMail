@@ -27,7 +27,11 @@ internal static class DatabaseStartup
         }
 
         var seeder = sp.GetRequiredService<SampleDataSeeder>();
-        var platformDomain = config["BM_PLATFORM_DOMAIN"] ?? settings.MailHostname[(settings.MailHostname.IndexOf('.', StringComparison.Ordinal) + 1)..];
+        // The platform tenant's own domain. BM_PLATFORM_DOMAIN also names the mail host names (smtp./imap./mta-sts.), whose domain is
+        // often a customer's mail domain too (docs/14: users at @mail.bluestar.com.vn): then the tenant needs another one, as domains
+        // are unique in BlueMail.
+        var platformDomain = config["BM_PLATFORM_TENANT_DOMAIN"] is { Length: > 0 } own ? own
+            : config["BM_PLATFORM_DOMAIN"] ?? settings.MailHostname[(settings.MailHostname.IndexOf('.', StringComparison.Ordinal) + 1)..];
         await seeder.EnsurePlatformTenantAsync(platformDomain, CancellationToken.None);
 
         if (!string.Equals(config["BM_SEED_SAMPLE_DATA"], "true", StringComparison.OrdinalIgnoreCase))
