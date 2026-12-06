@@ -364,5 +364,21 @@
   "mdn.body": "Your message\r\n\r\n  To: {to}\r\n  Subject: {subject}\r\n  Sent: {sent}\r\n\r\nwas read on {read}.\r\n",
   "error.read_receipt_not_requested": "This message does not ask for a read receipt.",
   "error.read_receipt_spam": "No read receipt is sent for mail in Spam.",
-  "error.read_receipt_unreachable": "The read receipt could not be delivered to the sender."
+  "error.read_receipt_unreachable": "The read receipt could not be delivered to the sender.",
+  "error.unauthorized": "Please sign in.",
+  "error.insufficient_scope": "This token cannot be used here.",
+  "error.support_session_read_only": "A support session can only look, not change anything.",
+  "mail.center.health.web": "Web mail",
+  "mail.center.health.smtpInbound": "Receiving mail",
+  "mail.center.health.smtpSubmission": "Sending from mail apps (SMTP)",
+  "mail.center.health.delivery": "Delivering mail to other servers",
+  "mail.center.health.imap": "Mail apps (IMAP)",
+  "mail.center.health.storageUnreachable": "Some stored data cannot be reached right now.",
+  "mail.center.health.notAnswering": "Not answering.",
+  "mail.center.health.unknown": "The status cannot be read right now.",
+  "mail.center.link.admin_center": "BlueMail admin center",
+  "mail.center.link.user_settings": "Mailbox settings of the user",
+  "mail.center.link.import": "Mail import",
+  "mail.center.link.security": "Mail security",
+  "mail.center.link.reports": "Mail reports"
 }

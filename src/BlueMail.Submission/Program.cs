@@ -23,6 +23,7 @@ int Int(string name, int fallback) => int.TryParse(cfg[name], NumberStyles.None,
 
 builder.AddBlueMailLogging(settings, "submission");
 builder.Services.AddBlueMailInfrastructure(settings);
+builder.Services.AddServiceHeartbeat(BlueMail.Infrastructure.Health.MailComponents.SmtpSubmission); // status for the admin center (docs/00 D42)
 builder.Services.AddBlueMailMailStore();
 builder.Services.AddBlueMailSendingCore();
 builder.Services.AddScoped<RawSubmission>();

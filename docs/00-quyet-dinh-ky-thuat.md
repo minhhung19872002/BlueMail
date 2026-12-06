@@ -605,3 +605,21 @@ BlueID gửi `user.deleted` với `permanent=true` (sau 30 ngày xoá mềm) và
   vì "không giữ bản sao" của chuyển tiếp. Thư hẹn giờ của họ không gửi (BUG-111).
 - `by-address`: bí danh của người bị tắt có hộp thư ở đây → nhận; người bị tắt chưa có hộp thư ở đây → 550 (không có chỗ để nhận).
 - Phương án khác đã cân nhắc: từ chối mọi thư (như Google Workspace với người bị tạm ngưng) — mất thư gửi tới trong lúc tắt tạm thời.
+
+## D42. Hợp đồng quản trị của BlueAdmin: `/blueadmin/v1` chỉ cho thẻ của trung tâm quản trị (2026-12-06)
+
+- Bối cảnh: BlueAdmin (trung tâm quản trị chung của bộ Blue) gửi BlueMail yêu cầu P-MAIL-01…11 theo hợp đồng quản trị sản phẩm 1.0
+  (BlueAdmin `docs/05-hop-dong-quan-tri.md`, `docs/yeu-cau/P-mail.md`); BlueID 1.22/1.23 cấp cho nó thẻ BlueMail với phạm vi `mail.admin`
+  (thay mặt quản trị viên) và thẻ ứng dụng `AdminCenter.Read` theo tenant. Tiến độ từng yêu cầu: docs/15.
+- **Tách hẳn hai loại thẻ**: thẻ có `mail.admin` chỉ mở `/blueadmin/…` — không đọc được thư, cài đặt hay trang quản trị riêng của
+  BlueMail, kể cả hộp thư của chính quản trị viên (`AdminCenterScopeGate`, 403 `insufficient_scope`). Ngược lại `/blueadmin` không nhận
+  thẻ của BlueMail (web, phần mềm thư). Trước bản này API không kiểm `scp`: thẻ của BlueAdmin dùng được cả API thường.
+- **Quyền** (hợp đồng 2.3, sản phẩm tự quyết): `Mail.Admin`, `Mail.PlatformAdmin` hoặc `GLOBAL_ADMIN` trong `bid_admin_roles` → mọi quyền
+  `mail.admin.center.*`; `Mail.ComplianceReader` → chỉ nhật ký (`audit`); thẻ ứng dụng → chỉ `GET health|summary|reports`. Quyền
+  quản trị toàn cục của BlueID **chỉ** tính trong hợp đồng này; trang quản trị riêng của BlueMail vẫn theo vai trò của BlueMail (mở rộng
+  sang đó là quyết định riêng của chủ sản phẩm). Phiên hỗ trợ (`act.bid_support`) chỉ đọc (`support_session_read_only`).
+- Mọi trả lời dưới `/blueadmin` mang `BlueAdmin-Contract: 1.0`; lỗi theo khuôn của hợp đồng (`message` theo `Accept-Language`,
+  `errors[].code`, `unauthenticated` → `unauthorized`, `permission_denied` → `forbidden`); endpoint chưa có → 404 không mã.
+- Tình trạng dịch vụ (`/health`): mỗi tiến trình MX, submission, outbound, IMAP ghi nhịp sống vào Valkey mỗi 20 giây (`ServiceHeartbeat`,
+  tập có thứ tự `bm:hb:<thành phần>`); quá 60 giây không ai ghi → `INTERRUPTED`. Web = chính API cộng kiểm `ready` (PostgreSQL, Valkey, S3).
+  Không lộ tên máy. BlueMail không có CalDAV/CardDAV nên không có thành phần đó.

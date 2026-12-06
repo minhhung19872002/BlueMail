@@ -19,6 +19,7 @@ int Int(string name, int fallback) => int.TryParse(cfg[name], NumberStyles.None,
 
 builder.AddBlueMailLogging(settings, "outbound");
 builder.Services.AddBlueMailInfrastructure(settings);
+builder.Services.AddServiceHeartbeat(BlueMail.Infrastructure.Health.MailComponents.Delivery); // status for the admin center (docs/00 D42)
 builder.Services.AddBlueMailMailStore();      // not ApplicationCore: provisioning needs ASP.NET Identity (BUG-002)
 builder.Services.AddBlueMailSendingCore();
 

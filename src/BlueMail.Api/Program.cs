@@ -110,6 +110,7 @@ builder.Services.AddRateLimiter(o =>
 var app = builder.Build();
 
 app.UseForwardedHeaders();
+app.UseMiddleware<BlueMail.Api.Auth.AdminCenterVersionHeader>(); // BlueAdmin contract 1: on every answer under /blueadmin, errors too
 app.UseSerilogRequestLogging();   // request logging before the exception handler (PROMPT 12)
 app.UseMiddleware<ErrorHandlingMiddleware>();
 app.UseMiddleware<SecurityHeadersMiddleware>("default-src 'none'; frame-ancestors 'none'");
@@ -136,6 +137,7 @@ if (!app.Environment.IsProduction())
 app.UseMiddleware<EmptyAuthProblems>(); // BlueID's 401/403 carry headers only; BlueMail adds the problem JSON
 app.UseMiddleware<BffTokenRelay>(); // the web session's cookie becomes the BlueID access token it holds
 app.UseAuthentication();
+app.UseMiddleware<BlueMail.Api.Auth.AdminCenterScopeGate>(); // mail.admin tokens open /blueadmin only, and only they do (docs/00 D42)
 app.UseMiddleware<MailboxLockGate>();
 app.UseRequestLocalization(o =>
 {

@@ -42,8 +42,38 @@ public static class Problems
         IReadOnlyList<FieldError>? fields = null)
     {
         http.Response.StatusCode = (int)status;
+        if (AdminCenterContract.IsPath(http.Request.Path))
+        {
+            return WriteAdminCenterAsync(http, status, code, args, fields);
+        }
+
         http.Response.ContentType = "application/problem+json; charset=utf-8";
         return http.Response.WriteAsync(JsonSerializer.Serialize(Build(http, status, code, args, fields), WebJson.Options));
+    }
+
+    /// <summary>
+    /// BlueAdmin's error shape (its contract 3.1, 14): <c>message</c> in the caller's Accept-Language, the stable codes in
+    /// <c>errors[].code</c> (one entry with <c>field = null</c> when the error is not about a field), the 401/403 codes renamed.
+    /// </summary>
+    private static Task WriteAdminCenterAsync(HttpContext http, HttpStatusCode status, string code, IReadOnlyDictionary<string, object?>? args,
+        IReadOnlyList<FieldError>? fields)
+    {
+        code = code switch
+        {
+            "unauthenticated" => "unauthorized",
+            "permission_denied" => "forbidden",
+            _ => code,
+        };
+        var culture = AdminCenterContract.Culture(http);
+        string Text(string c, IReadOnlyDictionary<string, object?>? a) =>
+            JsonStringLocalizerFactory.Format(JsonStringLocalizerFactory.Get("error." + c, culture), culture, a);
+        var message = Text(code, args);
+        IReadOnlyList<object> errors = fields is { Count: > 0 }
+            ? [.. fields.Select(f => new { code = f.Code, field = (string?)f.Field, message = Text(f.Code, f.Args) })]
+            : [new { code, field = (string?)null, message }];
+        http.Response.ContentType = "application/json; charset=utf-8";
+        return http.Response.WriteAsync(JsonSerializer.Serialize(new { success = false, data = (object?)null, message, errors, code, traceId = http.TraceIdentifier },
+            WebJson.Options));
     }
 }
 

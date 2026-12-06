@@ -1,0 +1,26 @@
+# 15 — Hợp đồng quản trị của BlueAdmin (`/blueadmin/v1`)
+
+BlueAdmin là trung tâm quản trị chung của bộ Blue (như admin.microsoft.com). Nó gọi mỗi sản phẩm theo **hợp đồng quản trị sản phẩm**
+(BlueAdmin `docs/05-hop-dong-quan-tri.md`, bản 1.0) và gửi BlueMail các yêu cầu trong BlueAdmin `docs/yeu-cau/P-mail.md`. Quyết định
+về thẻ và quyền: docs/00 D42.
+
+- Địa chỉ dev (`baseUrl` cho BlueAdmin): `http://localhost:5080` (`scripts/dev-run.sh api`). Bản thật: địa chỉ API công khai.
+- `resource` ở BlueID: `https://api.mail.blue.test` (dev). Phiên bản hợp đồng đã cài: **1.0** (tiêu đề `BlueAdmin-Contract`).
+- Phép thử phía BlueMail: `tests/BlueMail.IntegrationTests/AdminCenterTests.cs`. Phép thử hợp đồng phía BlueAdmin:
+  `BA_CONTRACT_MAIL_BASEURL=http://localhost:5080` + thẻ của quản trị viên dev (`tests/BlueAdmin.ContractTests`).
+
+## Tiến độ
+
+| Mã | Nội dung | Trạng thái | Ghi chú |
+|---|---|---|---|
+| P-MAIL-01 | Thẻ `mail.admin` / `AdminCenter.Read`, quyền, tiêu đề phiên bản, khuôn lỗi | Đã cài (1.0, 2026-12-06) | `Mail.Admin`, `Mail.PlatformAdmin` hoặc `GLOBAL_ADMIN`; thẻ `mail.admin` không mở API thường (D42) |
+| P-MAIL-02 | `GET /summary` | Chờ | |
+| P-MAIL-03 | `GET /health` | Đã cài (1.0, 2026-12-06) | `web`, `smtpInbound`, `smtpSubmission`, `delivery`, `imap`; không có CalDAV/CardDAV |
+| P-MAIL-04 | `GET\|PATCH /users/{sub}/card`, `/provisioning` | Chờ | |
+| P-MAIL-05 | `GET\|POST /users/{sub}/offboarding` | Chờ | |
+| P-MAIL-06 | `GET /domains/{domain}/records` | Chờ | |
+| P-MAIL-07 | `GET /reports`, `/reports/{name}` | Chờ | |
+| P-MAIL-08 | `GET\|PATCH /settings` | Chờ | |
+| P-MAIL-09 | `GET /audit` | Chờ | |
+| P-MAIL-10 | `GET /links` | Đã cài (1.0, 2026-12-06) | `admin_center`, `user_settings` (`/admin/users?user={sub}`), `import`, `security`, `reports` — chỉ những trang người gọi mở được trong trang quản trị của BlueMail |
+| P-MAIL-11 | `GET /operations/{id}` | Chờ | |

@@ -164,6 +164,13 @@ Decisions: `docs/00-quyet-dinh-ky-thuat.md`. Bugs (including our own): `docs/08-
   store.test.ts. Server: `Features/Mail/Offline.cs` (key per session, package endpoint), policy `offline_mail`.
   Vite dev loads changed modules with `?t=`: `import("/src/...")` from a test gets a second instance, not the app's.
 
+## BlueAdmin admin contract (docs/15, D42)
+- `/blueadmin/v1` (`AdminCenterController`, handlers in `Application/Features/AdminCenter`): only the admin center's tokens (scope
+  `mail.admin`, or app role `AdminCenter.Read` for health/summary/reports); `AdminCenterScopeGate` keeps `mail.admin` tokens out of
+  everything else. Texts are server strings `mail.center.*` in the caller's Accept-Language (`AdminCenterContract.Culture`).
+- Track each BlueAdmin request (P-MAIL-xx) in docs/15; a PATCH must have a reader of the value and an audit row (contract 3.4).
+- Service status comes from `ServiceHeartbeat` (each mail process); a new server process registers `AddServiceHeartbeat`.
+
 ## BlueID (docs/13)
 - Sign-in is BlueID's only (no `BM_IDENTITY`). Dev: BlueID dev on the host (`id.blue.test:54443`, BlueID docs/12); set
   `BM_BLUEID_KEY_FILE` (bluemail.key.pem, outside the repo) and `BM_BLUEID_CA_FILE` (Caddy root) for `dev-run.sh api|imap` and compose.

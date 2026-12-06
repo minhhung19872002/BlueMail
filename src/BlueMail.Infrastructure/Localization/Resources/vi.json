@@ -364,5 +364,21 @@
   "mdn.body": "Thư của bạn\r\n\r\n  Đến: {to}\r\n  Chủ đề: {subject}\r\n  Gửi lúc: {sent}\r\n\r\nđã được đọc lúc {read}.\r\n",
   "error.read_receipt_not_requested": "Thư này không yêu cầu xác nhận đã đọc.",
   "error.read_receipt_spam": "Không gửi xác nhận đã đọc cho thư trong Thư rác.",
-  "error.read_receipt_unreachable": "Không gửi được xác nhận đã đọc tới người gửi."
+  "error.read_receipt_unreachable": "Không gửi được xác nhận đã đọc tới người gửi.",
+  "error.unauthorized": "Vui lòng đăng nhập.",
+  "error.insufficient_scope": "Không dùng được thẻ này ở đây.",
+  "error.support_session_read_only": "Phiên hỗ trợ chỉ được xem, không được thay đổi.",
+  "mail.center.health.web": "Thư trên web",
+  "mail.center.health.smtpInbound": "Nhận thư",
+  "mail.center.health.smtpSubmission": "Gửi thư từ phần mềm thư (SMTP)",
+  "mail.center.health.delivery": "Chuyển thư tới máy chủ khác",
+  "mail.center.health.imap": "Phần mềm thư (IMAP)",
+  "mail.center.health.storageUnreachable": "Hiện không truy cập được một phần dữ liệu đã lưu.",
+  "mail.center.health.notAnswering": "Không phản hồi.",
+  "mail.center.health.unknown": "Hiện không đọc được tình trạng.",
+  "mail.center.link.admin_center": "Trang quản trị BlueMail",
+  "mail.center.link.user_settings": "Cài đặt hộp thư của người dùng",
+  "mail.center.link.import": "Công cụ nhập thư",
+  "mail.center.link.security": "Bảo mật thư",
+  "mail.center.link.reports": "Báo cáo thư"
 }

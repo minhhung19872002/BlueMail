@@ -97,6 +97,32 @@ public sealed class FakeBlueId : IAsyncDisposable
         ["jti"] = Guid.NewGuid().ToString(), ["ver"] = "1.0",
     }, MailResource, Issuer, "at+jwt", DateTimeOffset.UtcNow, 900);
 
+    /// <summary>The admin center's own token for one tenant (BlueID contract 1.23, B-06): no scope, role AdminCenter.Read.</summary>
+    public string AdminCenterAppToken(string tid) => Sign(new Dictionary<string, object>
+    {
+        ["sub"] = Guid.NewGuid().ToString(), ["tid"] = tid, ["idtyp"] = "app", ["client_id"] = "blueadmin", ["roles"] = new[] { "AdminCenter.Read" },
+        ["jti"] = Guid.NewGuid().ToString(), ["ver"] = "1.0",
+    }, MailResource, Issuer, "at+jwt", DateTimeOffset.UtcNow, 900);
+
+    /// <summary>
+    /// A delegated token BlueAdmin holds for an administrator (BlueID contract 1.23, B-04): scope mail.admin only, the person's roles
+    /// on BlueMail and their BlueID administrator roles (bid_admin_roles, contract 1.22).
+    /// </summary>
+    public string AdminCenterUserToken(string sub, string tid, string email, string[]? roles = null, string[]? blueIdAdminRoles = null,
+        Action<Dictionary<string, object>>? tweak = null) =>
+        UserToken(sub, tid, email, roles, tweak: c =>
+        {
+            c["client_id"] = "blueadmin";
+            c["scp"] = "mail.admin";
+            c["scope"] = "mail.admin";
+            if (blueIdAdminRoles is { Length: > 0 })
+            {
+                c["bid_admin_roles"] = blueIdAdminRoles;
+            }
+
+            tweak?.Invoke(c);
+        });
+
     private long _seq;
 
     /// <summary>

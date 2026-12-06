@@ -25,6 +25,16 @@ public static class Permissions
     public const string AdminComplianceEdit = "mail.admin.compliance.edit";
     public const string AdminMigrationEdit = "mail.admin.migration.edit";
 
+    // BlueAdmin's product admin contract (/blueadmin/v1, docs/00 D42). Only tokens BlueID gives the admin center carry these:
+    // delegated tokens with the scope mail.admin, and the admin center's own tokens (AdminCenter.Read) for status alone.
+    public const string AdminCenterStatus = "mail.admin.center.status";
+    public const string AdminCenterView = "mail.admin.center.view";
+    public const string AdminCenterEdit = "mail.admin.center.edit";
+    public const string AdminCenterAudit = "mail.admin.center.audit";
+
+    /// <summary>What an administrator gets through the admin center (BlueMail administrators and BlueID global administrators).</summary>
+    public static readonly IReadOnlyList<string> AdminCenter = [AdminCenterStatus, AdminCenterView, AdminCenterEdit, AdminCenterAudit];
+
     public static readonly IReadOnlyList<string> Platform = [PlatformTenantsView, PlatformTenantsEdit];
 
     public static readonly IReadOnlyList<string> TenantAdmin =

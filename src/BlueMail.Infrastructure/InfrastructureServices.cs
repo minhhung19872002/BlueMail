@@ -85,6 +85,7 @@ public static class InfrastructureServices
             return ConnectionMultiplexer.Connect(options);
         });
         services.AddSingleton<ISessionValidator, SessionValidator>();
+        services.AddSingleton<Health.ServiceHeartbeats>();
 
         services.AddSingleton<IAmazonS3>(_ => new AmazonS3Client(settings.S3AccessKey, settings.S3SecretKey, new AmazonS3Config
         {

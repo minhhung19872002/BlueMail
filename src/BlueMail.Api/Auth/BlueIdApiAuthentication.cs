@@ -2,6 +2,7 @@ using System.Security.Claims;
 using BlueID.AspNetCore;
 using BlueMail.Application.Common;
 using BlueMail.Application.Features.BlueId;
+using BlueMail.Application.Web;
 using BlueMail.Infrastructure.Configuration;
 using BlueMail.Infrastructure.Security;
 using BlueMail.Infrastructure.Tenancy;
@@ -54,17 +55,37 @@ internal static class BlueIdApiAuthentication
                     return;
                 }
 
+                // The admin center's own token for one tenant (docs/00 D42): no person, status reads only, never outside /blueadmin.
+                if (AdminCenterAccess.AppTenant(ctx.Principal) is { } appTid && AdminCenterContract.IsPath(ctx.HttpContext.Request.Path))
+                {
+                    var appTenant = BlueIdKeys.Of(appTid);
+                    var appState = new SessionState(Guid.Empty, appTenant, "", IsTenantAdmin: false, IsPlatformAdmin: false, null, null, TenantLocale: null,
+                        SessionRejection.None, GrantedPermissions: new HashSet<string>(StringComparer.Ordinal) { Permissions.AdminCenterStatus });
+                    ctx.HttpContext.RequestServices.GetRequiredService<ITenantContext>().Set(appTenant, null);
+                    SessionItem.Set(ctx.HttpContext, appState, Guid.Empty);
+                    AdminCenterAccess.Set(ctx.HttpContext, new AdminCenterToken(IsApp: true, HasScope: false, IsSupport: false));
+                    return;
+                }
+
                 if (Caller(ctx.Principal) is not { } caller)
                 {
                     ctx.Fail("token_incomplete");
                     return;
                 }
 
+                var token = AdminCenterAccess.Read(ctx.Principal);
+                AdminCenterAccess.Set(ctx.HttpContext, token);
                 var mirror = ctx.HttpContext.RequestServices.GetRequiredService<BlueIdDirectoryMirror>();
                 var (userId, locale, timeZone) = await mirror.EnsureUserRegionalAsync(caller.Person, ctx.HttpContext.RequestAborted);
                 var tenantId = BlueIdKeys.Of(caller.Person.Tid);
+                var granted = new HashSet<string>(PermissionsFor(caller.Roles), StringComparer.Ordinal);
+                if (token.HasScope)
+                {
+                    granted.UnionWith(AdminCenterAccess.PermissionsFor(caller.Roles, AdminCenterAccess.BlueIdAdminRoles(ctx.Principal)));
+                }
+
                 var state = new SessionState(userId, tenantId, caller.Person.Email, caller.Roles.Contains(AdminRole), IsPlatformAdmin: caller.Roles.Contains(PlatformRole),
-                    locale, timeZone, TenantLocale: null, SessionRejection.None, GrantedPermissions: PermissionsFor(caller.Roles));
+                    locale, timeZone, TenantLocale: null, SessionRejection.None, GrantedPermissions: granted);
                 ctx.HttpContext.RequestServices.GetRequiredService<ITenantContext>().Set(tenantId, userId);
                 SessionItem.Set(ctx.HttpContext, state, BlueIdKeys.Of(caller.Sid));
             };

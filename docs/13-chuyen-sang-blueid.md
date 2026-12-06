@@ -122,7 +122,7 @@ cục bộ ngoài kho, đã gỡ (docs/00 D37).
 mục 13); R2 ◐ → `POST|DELETE /directory/v1/users/{id}/licenses` (thẻ uỷ quyền `directory.readwrite` của quản trị viên); R3 ✅ cho
 ứng dụng của bộ Blue (máy khách công khai), ứng dụng thư của hãng khác vẫn dùng mật khẩu ứng dụng; R4 ✅ `tenantStatusBaseUrl`;
 R5 ✅ (mục 3.4, đã dùng ở B1); R6 ✅ BlueID BUG-122 (BlueMail vẫn dùng `form_post`, cả hai cách đều được); R7 ✅
-`BID_SEED_SAMPLE_LICENSES`; R8 (`Mail.PlatformAdmin`) chưa có trả lời. Gói `BlueID.AspNetCore` 1.19.0 (không đổi API).
+`BID_SEED_SAMPLE_LICENSES`; R8 (`Mail.PlatformAdmin`) chưa có trả lời. (2026-12-06) BlueID 1.22/1.23 không thêm vai trò đó, nhưng thẻ của người điều hành nền tảng nay có `PLATFORM_ADMIN` trong `bid_admin_roles` (chỉ gán được cho người của tenant nền tảng) — dùng nó thay `Mail.PlatformAdmin` là việc chủ sản phẩm quyết; BlueMail chưa đổi (D42 chỉ dùng `GLOBAL_ADMIN` cho hợp đồng của BlueAdmin). Gói `BlueID.AspNetCore` 1.19.0 (không đổi API).
 
 - **R1. Giữ chỗ địa chỉ cho đối tượng của sản phẩm** (hộp thư dùng chung, phòng họp). Cần: (a) `PUT /internal/v1/addresses/{address}`
   `{ "tid", "kind": "shared_mailbox|room", "objectId", "displayName" }` (phạm vi mới, vd. `internal.addresses.write`, chỉ tài nguyên

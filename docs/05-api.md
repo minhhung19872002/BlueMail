@@ -140,6 +140,16 @@ answer `404` (indistinguishable from "does not exist").
 | GET | `/api/v1/admin/tenants/{id}/users?search=` | `mail.platform.tenants.edit` | Users of a customer, for support sign-in |
 | POST | `/api/v1/admin/tenants/{id}/support-signin` | `mail.platform.tenants.edit` | `{ userId, reason }` → one-time link (10 min) to `BlueID /account/support`; session lasts 1 h, carries the actor, audited, tenant admins mailed |
 
+## BlueAdmin admin contract (`/blueadmin/v1`, docs/00 D42, docs/15)
+
+BlueAdmin's product admin contract 1.0. Only the admin center's tokens: delegated with scope `mail.admin` (such a token opens nothing
+else, 403 `insufficient_scope`), or its application token with role `AdminCenter.Read` (status reads only). Every answer carries
+`BlueAdmin-Contract: 1.0`; errors are `{ success, data, message, errors: [{ code, field, message }] }` with texts in `Accept-Language`.
+
+| Method | Path | Permission | Notes |
+|---|---|---|---|
+| GET | `/blueadmin/v1/health` | `mail.admin.center.status` (also the application token) | `status` (worst) and components `web`, `smtpInbound`, `smtpSubmission`, `delivery`, `imap`: `OPERATIONAL \| DEGRADED \| INTERRUPTED` from heartbeats in Valkey |
+| GET | `/blueadmin/v1/links` | self (only pages the caller's BlueMail permissions open) | `admin_center`, `user_settings` (`urlTemplate` with `{sub}`), `import`, `security`, `reports` |
 
 ## BlueID (OIDC)
 

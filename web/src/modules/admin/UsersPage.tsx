@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { Input, Space, Table, Tag, Typography } from "antd";
 import { useQuery } from "@tanstack/react-query";
 import { BlueIdPortalNotice } from "../../auth/BlueIdPortalNotice";
@@ -17,7 +18,16 @@ export function UsersPage() {
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(50);
-  const [openUser, setOpenUser] = useState<string | null>(null);
+  // ?user=<id> opens that person (the admin center links here: BlueAdmin contract 12, docs/00 D42).
+  const [params, setParams] = useSearchParams();
+  const [openUser, setOpenUserState] = useState<string | null>(() => params.get("user"));
+  const setOpenUser = (id: string | null) => {
+    setOpenUserState(id);
+    if (id === null && params.has("user")) {
+      params.delete("user");
+      setParams(params, { replace: true });
+    }
+  };
 
   const users = useQuery({
     queryKey: ["admin-users", search, page, pageSize],

@@ -21,6 +21,7 @@ int Int(string name, int fallback) => int.TryParse(cfg[name], NumberStyles.None,
 
 builder.AddBlueMailLogging(settings, "imap");
 builder.Services.AddBlueMailInfrastructure(settings);
+builder.Services.AddServiceHeartbeat(BlueMail.Infrastructure.Health.MailComponents.Imap); // status for the admin center (docs/00 D42)
 builder.Services.AddBlueMailMailStore();
 builder.Services.AddBlueMailBlueId(BlueIdSettings.Load(cfg)); // app passwords and tokens are BlueID's (docs/13 3.5)
 

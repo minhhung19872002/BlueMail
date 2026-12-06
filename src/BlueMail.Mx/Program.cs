@@ -21,6 +21,7 @@ int Int(string name, int fallback) => int.TryParse(cfg[name], NumberStyles.None,
 
 builder.AddBlueMailLogging(settings, "mx");
 builder.Services.AddBlueMailInfrastructure(settings);
+builder.Services.AddServiceHeartbeat(BlueMail.Infrastructure.Health.MailComponents.SmtpInbound); // status for the admin center (docs/00 D42)
 builder.Services.AddBlueMailMailStore(); // not ApplicationCore: provisioning needs ASP.NET Identity (BUG-002)
 builder.Services.AddBlueMailSendingCore(); // Bayes store, greylisting
 builder.Services.AddBlueMailBlueId(BlueIdSettings.Load(builder.Configuration)); // recipients the copy does not know: BlueID (docs/13 3.5)
