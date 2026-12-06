@@ -22,12 +22,8 @@ services:
   s3:
     deploy: { resources: { limits: { memory: 384m } } }
 
-  identity:
-    image: ${BM_IMAGE_REPO:?BM_IMAGE_REPO is required}/bluemail-server:${BM_VERSION}
-    deploy: { resources: { limits: { memory: 384m, cpus: "1" } } }
-
   api:
-    image: ${BM_IMAGE_REPO}/bluemail-server:${BM_VERSION}
+    image: ${BM_IMAGE_REPO:?BM_IMAGE_REPO is required}/bluemail-server:${BM_VERSION}
     deploy: { resources: { limits: { memory: 512m, cpus: "2" } } }
 
   worker:

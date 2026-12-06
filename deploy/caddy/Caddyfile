@@ -49,6 +49,17 @@
 	}
 }
 
+# The platform domain's MTA-STS policy host and mail program set-up hosts (DomainRecordPlanner): answered by the API.
+mta-sts.{$BM_PLATFORM_DOMAIN}, autoconfig.{$BM_PLATFORM_DOMAIN}, autodiscover.{$BM_PLATFORM_DOMAIN} {
+	tls {$BM_TLS}
+	import security_headers
+	@served path /.well-known/mta-sts.txt /.well-known/autoconfig/mail/config-v1.1.xml /mail/config-v1.1.xml /autodiscover/autodiscover.xml /Autodiscover/Autodiscover.xml
+	handle @served {
+		reverse_proxy api:8080
+	}
+	respond 404
+}
+
 # Mail host names: Caddy only obtains and renews their certificates; mx, submission and imap read them from the
 # shared caddy data volume and reload them when they change (BM_TLS_CERT / BM_TLS_KEY, docs/04).
 {$BM_MAIL_HOSTNAME}, smtp.{$BM_PLATFORM_DOMAIN}, imap.{$BM_PLATFORM_DOMAIN} {

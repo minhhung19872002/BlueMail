@@ -89,6 +89,8 @@ Danh sách đầy đủ có chú thích trong `deploy/.env.example`. Thiếu bi�
 
 ## Máy chủ dùng chung (VM BlueStar 14.225.83.93) — chuẩn bị cho P12-12
 
+> Bản chạy thật trên `mail.bluestar.com.vn` (thay bản thử `bm` dưới đây, overlay và site Caddy đã cập nhật): **docs/14**.
+
 - Image không build trên máy chủ: `.github/workflows/images.yml` build `bluemail-server` và `bluemail-web` trên GitHub Actions,
   đẩy lên `ghcr.io/minhhung19872002/bluemail-<tên>:<sha>` (và `:main`).
 - Chạy: `docker compose --env-file deploy/.env -f deploy/docker-compose.yml -f deploy/vm/docker-compose.vm.yml up -d --no-build`

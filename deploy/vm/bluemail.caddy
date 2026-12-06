@@ -1,8 +1,9 @@
 # Site file for the shared proxy on the BlueStar VM (~/proxy/sites/bluemail.caddy). Same routing as
 # deploy/caddy/Caddyfile, with the full container names of the "bluemail" compose project (the shared Caddy joins
-# many networks; short names could resolve into another project). Host names: platform domain bm.bluestar.com.vn.
+# many networks; short names could resolve into another project). Platform domain mail.bluestar.com.vn (docs/14):
+# web mail.bluestar.com.vn, mail host mx.mail.bluestar.com.vn; sign-in is BlueID's (id.bluestar.com.vn, docs/13).
 
-bm.bluestar.com.vn {
+mail.bluestar.com.vn {
 	header {
 		Strict-Transport-Security "max-age=31536000; includeSubDomains"
 		X-Content-Type-Options "nosniff"
@@ -20,8 +21,13 @@ bm.bluestar.com.vn {
 	handle /hangfire* {
 		reverse_proxy bluemail-api-1:8080
 	}
+	# Sign-in through BlueID, done by the API as a backend-for-frontend (docs/13 3.3), and BlueID's calls to BlueMail.
+	@blueid path /signin /signout /signin-oidc /signout-callback-oidc /blueid/*
+	handle @blueid {
+		reverse_proxy bluemail-api-1:8080
+	}
 	handle {
-		header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' https://id.bm.bluestar.com.vn; frame-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action https://id.bm.bluestar.com.vn"
+		header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; frame-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
 		reverse_proxy bluemail-web-1:8080
 	}
 	handle_errors {
@@ -31,17 +37,16 @@ bm.bluestar.com.vn {
 	}
 }
 
-id.bm.bluestar.com.vn {
-	header {
-		Strict-Transport-Security "max-age=31536000; includeSubDomains"
-		X-Content-Type-Options "nosniff"
-		-Server
+# MTA-STS policy and mail program set-up of the platform domain: answered by the API.
+mta-sts.mail.bluestar.com.vn, autoconfig.mail.bluestar.com.vn, autodiscover.mail.bluestar.com.vn {
+	@served path /.well-known/mta-sts.txt /.well-known/autoconfig/mail/config-v1.1.xml /mail/config-v1.1.xml /autodiscover/autodiscover.xml /Autodiscover/Autodiscover.xml
+	handle @served {
+		reverse_proxy bluemail-api-1:8080
 	}
-	encode zstd gzip
-	reverse_proxy bluemail-identity-1:8080
+	respond 404
 }
 
 # Mail host names: only for the certificates that mx, submission and imap read from the shared data volume.
-mail.bm.bluestar.com.vn, smtp.bm.bluestar.com.vn, imap.bm.bluestar.com.vn {
+mx.mail.bluestar.com.vn, smtp.mail.bluestar.com.vn, imap.mail.bluestar.com.vn {
 	respond "BlueMail mail service: use SMTP or IMAP." 200
 }
