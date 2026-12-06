@@ -118,6 +118,8 @@ internal sealed class ImportRun(IServiceProvider sp, ImportJob job)
     private int _skipped;
     private int _failed;
     private int _total;
+    /// <summary>Source keys this job imported, skipped or reported, so a new connection neither repeats nor recounts them.</summary>
+    private readonly HashSet<string> _settled = new(StringComparer.Ordinal);
     private string? _folder;
     private DateTimeOffset _lastBeat = DateTimeOffset.UtcNow;
 
@@ -141,7 +143,37 @@ internal sealed class ImportRun(IServiceProvider sp, ImportJob job)
 
     // ---- IMAP ----
 
+    /// <summary>
+    /// Connections lost after some progress (a Microsoft 365 token expires after about an hour, servers end long sessions)
+    /// are opened again with fresh credentials and the import goes on where it was; a connection that brings nothing fails the job.
+    /// </summary>
+    internal const int MaxReconnects = 20;
+
     private async Task RunImapAsync(MailboxAccess access, ImportLabels labels, CancellationToken ct)
+    {
+        var total = _total;
+        for (var reconnects = 0; ; reconnects++)
+        {
+            var settled = _settled.Count;
+            try
+            {
+                await RunImapConnectionAsync(access, labels, ct);
+                return;
+            }
+            catch (Exception e) when (e is IOException or System.Net.Sockets.SocketException or (ImapProtocolException and not ImapCommandException)
+                                      && _settled.Count > settled && reconnects < MaxReconnects)
+            {
+                sp.GetRequiredService<ILogger<ImportWorker>>().LogWarning(e, "Import {Job}: source connection lost, connecting again", job.Id);
+                _db.ChangeTracker.Clear();
+                _total = total; // counted again from the source's folders
+                await Task.Delay(ReconnectDelay, ct);
+            }
+        }
+    }
+
+    internal static TimeSpan ReconnectDelay { get; set; } = TimeSpan.FromSeconds(5);
+
+    private async Task RunImapConnectionAsync(MailboxAccess access, ImportLabels labels, CancellationToken ct)
     {
         var options = sp.GetRequiredService<ImportOptions>();
         var (address, error) = await options.CheckAsync(job.Host!, job.Port, ct);
@@ -180,8 +212,9 @@ internal sealed class ImportRun(IServiceProvider sp, ImportJob job)
             var folderKey = $"{prefix}{folder.RawName}:{selected.UidValidity}:";
             var uids = await client.UidSearchAsync("ALL", ct);
             var done = await DoneUidsAsync(access, folderKey, ct);
-            _skipped += uids.Count(done.Contains);
-            var todo = uids.Where(u => !done.Contains(u)).ToList();
+            // Messages this job already took (or reported) on an earlier connection are not counted twice.
+            _skipped += uids.Count(u => done.Contains(u) && !_settled.Contains(folderKey + u));
+            var todo = uids.Where(u => !done.Contains(u) && !_settled.Contains(folderKey + u)).ToList();
 
             // Sizes first: a message too large for BlueMail is reported, not fetched.
             var sizes = new Dictionary<uint, long>();
@@ -193,6 +226,7 @@ internal sealed class ImportRun(IServiceProvider sp, ImportJob job)
             foreach (var big in todo.Where(u => sizes.GetValueOrDefault(u) > MailImporter.MaxMessageBytes))
             {
                 await ErrorAsync(folder.Name, big, "too_large", null, ct);
+                _settled.Add(folderKey + big);
             }
 
             var (folderSystem, folderUser) = ImportMapping.Folder(folder);
@@ -208,6 +242,7 @@ internal sealed class ImportRun(IServiceProvider sp, ImportJob job)
                         if (flags.Deleted)
                         {
                             _skipped++; // marked for deletion on the source: not carried over
+                            _settled.Add(folderKey + m.Uid);
                             return;
                         }
 
@@ -238,6 +273,7 @@ internal sealed class ImportRun(IServiceProvider sp, ImportJob job)
                         await using var content = m.Body!.OpenRead();
                         await ImportOneAsync(access, labels, folder.Name, m.Uid, new ImportItem(folderKey + m.Uid, content, m.InternalDate, system, user,
                             flags.Seen, flags.Answered, flags.Forwarded, flags.Keywords), ct);
+                        _settled.Add(folderKey + m.Uid);
                     }, ct);
                 }
                 catch (ImapCommandException e) when (e.Response.Status == ImapStatus.No)
@@ -247,6 +283,7 @@ internal sealed class ImportRun(IServiceProvider sp, ImportJob job)
                     foreach (var uid in batch.Where(u => !answered.Contains(u)))
                     {
                         await ErrorAsync(folder.Name, uid, "source_unreadable", e.Response.Text, ct);
+                        _settled.Add(folderKey + uid);
                     }
                 }
 

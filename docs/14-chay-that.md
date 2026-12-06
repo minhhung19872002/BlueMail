@@ -186,8 +186,9 @@ theo lịch `WarmupSchedule` (Quản trị → Hạ tầng gửi thư), chuyển
   Online), đồng ý của quản trị, tạo client secret; trong Exchange Online PowerShell `New-ServicePrincipal -AppId <app> -ObjectId <id
   của enterprise app>` rồi `Add-MailboxPermission -Identity <hộp thư> -User <id service principal> -AccessRights FullAccess` cho từng
   hộp (hoặc vòng lặp cho cả công ty). Bí mật chỉ nằm mã hoá trong công việc nhập và bị xoá khi xong; xoá secret ở Entra ID sau bước 2.
-  Thẻ truy cập lấy lại ở mỗi lần kết nối; một hộp thư rất lớn nhập quá thời hạn thẻ (~1 giờ) mà Microsoft ngắt kết nối thì chạy lại
-  công việc: thư đã nhập được bỏ qua, không nhập trùng.
+  Mỗi lần kết nối lấy thẻ mới; hộp thư lớn nhập quá thời hạn thẻ (~1 giờ) mà Microsoft ngắt kết nối thì công cụ tự kết nối lại
+  (tối đa 20 lần, chỉ khi lần trước đã nhập được thư) và nhập tiếp, không trùng, không đếm lại. Thư nguồn không trả được ghi vào
+  danh sách lỗi (`source_unreadable`, BUG-113); chạy lại công việc sau sẽ lấy nốt.
 - Đổi MX `bluestar.com.vn` sang BlueMail, SPF gộp (`include:_spf.<nền tảng>` thay cho Microsoft khi xong), autodiscover trỏ BlueMail,
   DKIM mới cho `bluestar.com.vn`; trong thời gian chuyển dùng `INTERNAL_RELAY` (D39) để người chưa chuyển vẫn nhận ở Microsoft 365.
 

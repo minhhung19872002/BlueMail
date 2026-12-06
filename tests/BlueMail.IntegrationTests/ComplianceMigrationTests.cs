@@ -178,6 +178,18 @@ public class ComplianceMigrationTests(StackFixture stack)
             }
         }
 
+        // Enough for two fetch batches: the source connection is cut in the middle (as when a Microsoft 365 token expires).
+        for (var i = 0; i < 30; i++)
+        {
+            await using var scope = stack.ApiScope();
+            var raw = new MemoryStream(Encoding.UTF8.GetBytes(
+                $"From: x@doitac.test\r\nTo: {sourceEmail}\r\nSubject: {subject} bulk {i}\r\nMessage-ID: <{Guid.NewGuid()}@m365.test>\r\n\r\nbody {i}\r\n"));
+            var facts = MessageFacts.Extract(MimeMessage.Parse(raw), raw);
+            raw.Position = 0;
+            await scope.ServiceProvider.GetRequiredService<PgMailStore>().DeliverAsync(new DeliveryRequest(
+                sourceTenant, raw, facts, [new MailboxDelivery(sourceMailbox, [SystemLabels.Inbox])], DateTimeOffset.UtcNow));
+        }
+
         var tls = Path.Combine(StackFixture.RepoRoot(), "deploy", "dev", "postfix", "tls");
         using var pem = System.Security.Cryptography.X509Certificates.X509Certificate2.CreateFromPemFile(Path.Combine(tls, "cert.pem"), Path.Combine(tls, "key.pem"));
         var cert = System.Security.Cryptography.X509Certificates.X509CertificateLoader.LoadPkcs12(pem.Export(System.Security.Cryptography.X509Certificates.X509ContentType.Pkcs12), null);
@@ -186,11 +198,13 @@ public class ComplianceMigrationTests(StackFixture stack)
         var listener = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 55996);
         listener.Start();
         using var stop = new CancellationTokenSource();
+        System.Net.Sockets.TcpClient? latest = null;
         var server = Task.Run(async () =>
         {
             while (!stop.IsCancellationRequested)
             {
                 var tcp = await listener.AcceptTcpClientAsync(stop.Token);
+                latest = tcp;
                 _ = Task.Run(async () =>
                 {
                     using (tcp)
@@ -228,8 +242,24 @@ public class ComplianceMigrationTests(StackFixture stack)
             test.GetProperty("ok").GetBoolean().Should().BeTrue(test.ToString());
 
             var id = (await Data(await admin.PostAsJsonAsync("/api/v1/admin/imports", new { userId = target, source = Source("app-secret") }))).GetGuid();
+            var sourcePrefix = $"imap:127.0.0.1:{sourceEmail}:";
+            var cut = Task.Run(async () =>
+            {
+                while (await Db(db => db.ImportedMessages.IgnoreQueryFilters().CountAsync(x => x.MailboxId == targetMailbox && x.SourceKey.StartsWith(sourcePrefix))) < 10)
+                {
+                    await Task.Delay(10);
+                }
+
+                latest!.Client.Close();
+            });
             var job = await WaitJob(admin, "/api/v1/admin/imports", id);
+            cut.IsCompletedSuccessfully.Should().BeTrue("the source connection was cut during the import");
             job.GetProperty("status").GetString().Should().Be("DONE", job.ToString());
+            (job.GetProperty("imported").GetInt32(), job.GetProperty("skipped").GetInt32(), job.GetProperty("failed").GetInt32())
+                .Should().Be((31, 0, 2), "the second connection neither repeats nor recounts what the first one took");
+            (await Db(db => db.Messages.IgnoreQueryFilters().CountAsync(m => m.MailboxId == targetMailbox && m.Subject!.StartsWith(subject) && m.ExpungedAt == null)))
+                .Should().Be(31);
+            identity.Requests.Count.Should().Be(4, "the wrong secret, the test, and one token for each of the job's two connections");
             (await Db(db => db.ImportErrors.IgnoreQueryFilters().Where(e => e.JobId == id).Select(e => e.Code).ToListAsync()))
                 .Should().Equal(["source_unreadable", "source_unreadable"], "the two messages the source could not give are reported");
             (await Db(db => db.Messages.IgnoreQueryFilters().AnyAsync(m => m.MailboxId == targetMailbox && m.Subject == subject && m.ExpungedAt == null)))
