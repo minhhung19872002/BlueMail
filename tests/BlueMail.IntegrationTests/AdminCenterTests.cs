@@ -488,6 +488,162 @@ public sealed class AdminCenterTests(StackFixture stack)
         (await reader.GetAsync("/blueadmin/v1/settings")).StatusCode.Should().Be(HttpStatusCode.Forbidden);
     }
 
+    private static HttpRequestMessage PatchCard(string sub, string body, string? ifMatch)
+    {
+        var r = new HttpRequestMessage(HttpMethod.Patch, $"/blueadmin/v1/users/{sub}/card")
+        {
+            Content = new StringContent(body, System.Text.Encoding.UTF8, "application/json"),
+        };
+        if (ifMatch is not null)
+        {
+            r.Headers.TryAddWithoutValidation("If-Match", ifMatch);
+        }
+
+        return r;
+    }
+
+    [Fact]
+    public async Task A_persons_card_shows_and_changes_their_mailbox_forwarding_and_automatic_replies()
+    {
+        var (center, tenant, user, domain, tid) = await TenantWithDomainAsync();
+        using var _c = center;
+        center.DefaultRequestHeaders.AcceptLanguage.ParseAdd("en");
+        var sub = user.ToString();
+        var got = await center.GetAsync($"/blueadmin/v1/users/{sub}/card");
+        got.StatusCode.Should().Be(HttpStatusCode.OK, await got.Content.ReadAsStringAsync());
+        var card = (await Body(got)).GetProperty("data");
+        card.GetProperty("status").GetProperty("state").GetString().Should().Be("PROVISIONED");
+        got.Headers.ETag!.Tag.Should().Be(card.GetProperty("etag").GetString());
+        var fields = card.GetProperty("fields").EnumerateArray().ToDictionary(f => f.GetProperty("key").GetString()!);
+        fields["quotaBytes"].GetProperty("editable").GetBoolean().Should().BeTrue();
+        fields["aliases"].GetProperty("editable").GetBoolean().Should().BeFalse();
+        fields["forwardingAddress"].GetProperty("value").ValueKind.Should().Be(JsonValueKind.Null);
+        var etag = card.GetProperty("etag").GetString()!;
+
+        // Read-only and invalid values: nothing changes.
+        var bad = await center.SendAsync(PatchCard(sub, """{"values":{"aliases":["x@y.test"],"quotaBytes":5,"nonsense":true,"mailPrograms":false}}""", etag));
+        bad.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await Body(bad)).GetProperty("errors").EnumerateArray().Select(e => (e.GetProperty("field").GetString(), e.GetProperty("code").GetString()))
+            .Should().BeEquivalentTo([("aliases", "field_read_only"), ("quotaBytes", "field_invalid"), ("nonsense", "field_unknown")]);
+        await ExpectError(await center.SendAsync(PatchCard(sub, """{"values":{"mailPrograms":false}}""", "\"x\"")), HttpStatusCode.PreconditionFailed, "etag_mismatch");
+
+        // Forwarding outside the organisation follows its policy.
+        await using (var scope = stack.BlueIdApi.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<BlueMail.Infrastructure.Persistence.BlueMailDbContext>();
+            db.Policies.Add(new BlueMail.Domain.Tenants.Policy { TenantId = tenant, Key = "allow_external_forwarding", Value = "false" });
+            await db.SaveChangesAsync();
+        }
+
+        var outside = await center.SendAsync(PatchCard(sub, """{"values":{"forwardingAddress":"me@outside.example"}}""", etag));
+        outside.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await Body(outside)).GetProperty("errors")[0].GetProperty("field").GetString().Should().Be("forwardingAddress");
+
+        var saved = await center.SendAsync(PatchCard(sub, $$$"""
+            {"values":{"quotaBytes":2147483648,"mailPrograms":false,"forwardingAddress":"Boss@{{{domain}}}","forwardingKeepCopy":false,
+             "autoReplyEnabled":true,"autoReplyMessage":"Away <until> Monday\nThanks"}}
+            """, etag));
+        saved.StatusCode.Should().Be(HttpStatusCode.OK, await saved.Content.ReadAsStringAsync());
+        var after = (await Body(saved)).GetProperty("data");
+        after.GetProperty("etag").GetString().Should().NotBe(etag);
+        var values = after.GetProperty("fields").EnumerateArray().ToDictionary(f => f.GetProperty("key").GetString()!, f => f.GetProperty("value"));
+        values["forwardingAddress"].GetString().Should().Be($"boss@{domain}");
+        values["autoReplyMessage"].GetString().Should().Be("Away <until> Monday\nThanks");
+
+        await using (var scope = stack.BlueIdApi.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<BlueMail.Infrastructure.Persistence.BlueMailDbContext>();
+            var q = Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.IgnoreQueryFilters(db.Mailboxes).Single(m => m.OwnerId == user);
+            q.QuotaBytes.Should().Be(2147483648);
+            q.ImapEnabled.Should().BeFalse();
+            var forward = Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.IgnoreQueryFilters(db.ForwardingAddresses).Single(f => f.UserId == user);
+            (forward.IsActive, forward.VerifiedAt is not null, forward.KeepCopy).Should().Be((true, true, false));
+            var vacation = Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.IgnoreQueryFilters(db.Vacations).Single(v => v.UserId == user);
+            vacation.Enabled.Should().BeTrue();
+            vacation.Html.Should().Be("Away &lt;until&gt; Monday<br>Thanks");
+            Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.IgnoreQueryFilters(db.AuditLogs)
+                .Any(a => a.TenantId == tenant && a.Action == "card.update" && a.EntityId == user.ToString()).Should().BeTrue();
+        }
+
+        // Clearing the address stops forwarding.
+        var cleared = await center.SendAsync(PatchCard(sub, """{"values":{"forwardingAddress":null}}""", after.GetProperty("etag").GetString()));
+        cleared.StatusCode.Should().Be(HttpStatusCode.OK);
+        await using (var scope = stack.BlueIdApi.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<BlueMail.Infrastructure.Persistence.BlueMailDbContext>();
+            Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.IgnoreQueryFilters(db.ForwardingAddresses).Any(f => f.UserId == user && f.IsActive)
+                .Should().BeFalse();
+        }
+
+        var provisioning = (await Body(await center.GetAsync($"/blueadmin/v1/users/{sub}/provisioning"))).GetProperty("data");
+        provisioning.GetProperty("state").GetString().Should().Be("PROVISIONED");
+        var unknown = (await Body(await center.GetAsync($"/blueadmin/v1/users/{Guid.NewGuid()}/provisioning"))).GetProperty("data");
+        unknown.GetProperty("state").GetString().Should().Be("PENDING");
+        unknown.GetProperty("detail").GetString().Should().NotBeNullOrEmpty();
+        await ExpectError(await center.GetAsync($"/blueadmin/v1/users/{Guid.NewGuid()}/card"), HttpStatusCode.NotFound, "user_not_found");
+
+        // Someone of another organisation is not found.
+        var (_, _, otherUser, _, _) = await TenantWithDomainAsync();
+        await ExpectError(await center.GetAsync($"/blueadmin/v1/users/{otherUser}/card"), HttpStatusCode.NotFound, "user_not_found");
+        _ = tid;
+    }
+
+    [Fact]
+    public async Task A_shared_mailbox_card_changes_who_has_access_and_a_room_card_is_read_only()
+    {
+        var (center, tenant, user, domain, tid) = await TenantWithDomainAsync();
+        using var _c = center;
+        var (helperSub, _, helperEmail) = NewPerson();
+        using (var own = stack.BlueIdClient(stack.BlueId.UserToken(helperSub, tid, helperEmail)))
+        {
+            (await own.GetAsync("/api/v1/me")).EnsureSuccessStatusCode();
+        }
+
+        var sharedSub = Guid.NewGuid().ToString();
+        var roomSub = Guid.NewGuid().ToString();
+        await using (var scope = stack.BlueIdApi.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<BlueMail.Infrastructure.Persistence.BlueMailDbContext>();
+            var shared = new BlueMail.Domain.Identity.SharedMailbox
+            {
+                Id = BlueMail.Infrastructure.Configuration.BlueIdKeys.Of(sharedSub), TenantId = tenant, Email = $"sales@{domain}", Name = "Sales", BlueIdSub = sharedSub,
+            };
+            db.SharedMailboxes.Add(shared);
+            db.SharedMailboxMembers.Add(new BlueMail.Domain.Identity.SharedMailboxMember { TenantId = tenant, SharedMailboxId = shared.Id, UserId = user, CanRead = false, CanSendAs = true });
+            db.Rooms.Add(new BlueMail.Domain.Calendar.Room { TenantId = tenant, Name = "Hanoi", Email = $"hanoi@{domain}", Capacity = 8, BlueIdSub = roomSub });
+            await db.SaveChangesAsync();
+            await scope.ServiceProvider.GetRequiredService<BlueMail.MailStore.PgMailStore>().ProvisionMailboxAsync(tenant, shared.Id,
+                BlueMail.Domain.Mail.MailboxOwnerKind.Shared);
+        }
+
+        var card = (await Body(await center.GetAsync($"/blueadmin/v1/users/{sharedSub}/card"))).GetProperty("data");
+        var fields = card.GetProperty("fields").EnumerateArray().ToDictionary(f => f.GetProperty("key").GetString()!);
+        fields["sendAs"].GetProperty("value")[0].GetProperty("id").GetString().Should().Be(user.ToString());
+        fields["fullAccess"].GetProperty("value").GetArrayLength().Should().Be(0);
+
+        var saved = await center.SendAsync(PatchCard(sharedSub,
+            $$$"""{"values":{"fullAccess":[{"id":"{{{helperSub}}}"}],"sendAs":[],"sendOnBehalf":["{{{helperSub}}}"]}}""", card.GetProperty("etag").GetString()));
+        saved.StatusCode.Should().Be(HttpStatusCode.OK, await saved.Content.ReadAsStringAsync());
+        await using (var scope = stack.BlueIdApi.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<BlueMail.Infrastructure.Persistence.BlueMailDbContext>();
+            var members = Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.IgnoreQueryFilters(db.SharedMailboxMembers)
+                .Where(m => m.TenantId == tenant && m.DeletedAt == null).ToList();
+            members.Should().ContainSingle();
+            (members[0].UserId, members[0].CanRead, members[0].CanSendAs, members[0].CanSendOnBehalf)
+                .Should().Be((Guid.Parse(helperSub), true, false, true));
+        }
+
+        var unknownPerson = await center.SendAsync(PatchCard(sharedSub, $$$"""{"values":{"fullAccess":["{{{Guid.NewGuid()}}}"]}}""",
+            (await Body(saved)).GetProperty("data").GetProperty("etag").GetString()));
+        unknownPerson.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+
+        var room = (await Body(await center.GetAsync($"/blueadmin/v1/users/{roomSub}/card"))).GetProperty("data");
+        room.GetProperty("status").GetProperty("state").GetString().Should().Be("PROVISIONED");
+        room.GetProperty("fields").EnumerateArray().Should().OnlyContain(f => !f.GetProperty("editable").GetBoolean());
+        room.GetProperty("fields").EnumerateArray().Single(f => f.GetProperty("key").GetString() == "roomCapacity").GetProperty("value").GetInt32().Should().Be(8);
+    }
+
     [Fact]
     public async Task An_organisation_without_a_logo_answers_404_for_it()
     {

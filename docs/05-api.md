@@ -152,6 +152,9 @@ else, 403 `insufficient_scope`), or its application token with role `AdminCenter
 | GET | `/blueadmin/v1/health` | `mail.admin.center.status` (also the application token) | `status` (worst) and components `web`, `smtpInbound`, `smtpSubmission`, `delivery`, `imap`: `OPERATIONAL \| DEGRADED \| INTERRUPTED` from heartbeats in Valkey |
 | GET | `/blueadmin/v1/summary` | `mail.admin.center.status` (also the application token) | `metrics` (`mailboxes`, `sharedMailboxes`, `rooms`, `storageUsed`) and `actions` (`MAIL_DOMAIN_*_MISSING`, `MAIL_MAILBOX_NEARLY_FULL`, `MAIL_OUTBOUND_QUEUE_STUCK`, `MAIL_EXTERNAL_FORWARDING_ON`) |
 | GET | `/blueadmin/v1/domains/{domain}/records?check=` | `mail.admin.center.view` | The domain page's records in the contract's shape; `check=true` asks DNS (a check under 60 s old is reused); 404 `domain_not_found` |
+| GET | `/blueadmin/v1/users/{sub}/card` | `mail.admin.center.view` | BlueMail's card of a person, shared mailbox or room (field descriptors, `ETag`); 404 `user_not_found` |
+| PATCH | `/blueadmin/v1/users/{sub}/card` | `mail.admin.center.edit` | Like settings: `If-Match`, all or none (`field_unknown`, `field_read_only`, `field_invalid`) |
+| GET | `/blueadmin/v1/users/{sub}/provisioning` | `mail.admin.center.view` | `state` (`NOT_LICENSED`, `PENDING`, `PROVISIONED`, `DISABLED`, `DELETED`), `since`, `detail` |
 | GET | `/blueadmin/v1/settings` | `mail.admin.center.view` | The organisation's settings as field descriptors, `ETag` header + `etag`; `editable` false for support sessions and readers |
 | PATCH | `/blueadmin/v1/settings` | `mail.admin.center.edit` | `If-Match` required (412 `if_match_required` / `etag_mismatch`); `{values:{…}}` all or none (`field_unknown`, `field_invalid`); answers the new document |
 | GET | `/blueadmin/v1/reports` | `mail.admin.center.status` (also the application token) | The reports: `activeUsers`, `mailActivity`, `mailboxUsage`, with periods and columns |

@@ -30,6 +30,30 @@ public sealed class AdminCenterController(ISender mediator) : ControllerBase
     public async Task<ApiResponse<CenterDnsRecordsDto>> DomainRecords(string domain, [FromQuery] bool check = false, CancellationToken ct = default) =>
         ApiResponses.Ok(await mediator.Send(new GetCenterDomainRecordsQuery(domain, check, AdminCenterContract.Culture(HttpContext)), ct));
 
+    [HttpGet("users/{sub}/card")]
+    [RequirePermission(Permissions.AdminCenterView)]
+    public async Task<ApiResponse<CenterCardDto>> Card(string sub, [FromServices] ICurrentUser me, CancellationToken ct)
+    {
+        var canEdit = me.Permissions.Contains(Permissions.AdminCenterEdit) && AdminCenterAccess.Get(HttpContext) is not { IsSupport: true };
+        var card = await mediator.Send(new GetCenterCardQuery(sub, canEdit, AdminCenterContract.Culture(HttpContext)), ct);
+        Response.Headers.ETag = card.Etag;
+        return ApiResponses.Ok(card);
+    }
+
+    [HttpPatch("users/{sub}/card")]
+    [RequirePermission(Permissions.AdminCenterEdit)]
+    public async Task<ApiResponse<CenterCardDto>> SaveCard(string sub, [FromBody] System.Text.Json.JsonElement body, CancellationToken ct)
+    {
+        var card = await mediator.Send(new PatchCenterCardCommand(sub, Request.Headers.IfMatch.ToString(), body, AdminCenterContract.Culture(HttpContext)), ct);
+        Response.Headers.ETag = card.Etag;
+        return ApiResponses.Ok(card);
+    }
+
+    [HttpGet("users/{sub}/provisioning")]
+    [RequirePermission(Permissions.AdminCenterView)]
+    public async Task<ApiResponse<CenterProvisioningDto>> Provisioning(string sub, CancellationToken ct) =>
+        ApiResponses.Ok(await mediator.Send(new GetCenterProvisioningQuery(sub, AdminCenterContract.Culture(HttpContext)), ct));
+
     [HttpGet("settings")]
     [RequirePermission(Permissions.AdminCenterView)]
     public async Task<ApiResponse<CenterSettingsDto>> Settings([FromServices] ICurrentUser me, CancellationToken ct)
