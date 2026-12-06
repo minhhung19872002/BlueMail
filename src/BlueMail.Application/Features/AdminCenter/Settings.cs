@@ -74,7 +74,7 @@ public static partial class TenantBranding
 public sealed record CenterOptionDto(string Value, string LabelKey, string Label);
 
 public sealed record CenterFieldDto(string Key, string Type, string LabelKey, string Label, string? DescriptionKey, string? Description, object? Value,
-    bool Editable, bool? Required, string? Group, IReadOnlyDictionary<string, object>? Constraints, IReadOnlyList<string>? Tags, string? DeepLink);
+    bool Editable, bool? Required, string? Group, IReadOnlyDictionary<string, object>? Constraints, IReadOnlyList<string>? Tags, string? DeepLink, bool? Sensitive = null);
 
 public sealed record CenterSectionDto(string Key, string LabelKey, string Label);
 

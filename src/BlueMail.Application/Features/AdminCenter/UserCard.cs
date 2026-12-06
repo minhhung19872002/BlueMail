@@ -114,7 +114,7 @@ internal sealed class CardBuilder(BlueMailDbContext db, string web, CultureInfo 
         var groups = new List<string>();
         var links = new List<CenterLinkDto>();
         void Field(string key, string type, string group, object? value, bool editable, Dictionary<string, object>? constraints = null, bool? required = null,
-            string? deepLink = null)
+            string? deepLink = null, bool? sensitive = null)
         {
             values[key] = value;
             if (!groups.Contains(group))
@@ -123,7 +123,7 @@ internal sealed class CardBuilder(BlueMailDbContext db, string web, CultureInfo 
             }
 
             fields.Add(new CenterFieldDto(key, type, $"mail.card.{key}", CenterText.Of($"mail.card.{key}", c), $"mail.card.{key}.help",
-                CenterText.Of($"mail.card.{key}.help", c), value, editable && canEdit, required, group, constraints, null, deepLink));
+                CenterText.Of($"mail.card.{key}.help", c), value, editable && canEdit, required, group, constraints, null, deepLink, sensitive));
         }
 
         var box = await db.Mailboxes.AsNoTracking().Where(m => m.OwnerId == s.Id && m.DeletedAt == null)
@@ -150,7 +150,8 @@ internal sealed class CardBuilder(BlueMailDbContext db, string web, CultureInfo 
                 }).ToList(), false);
 
                 var forward = await db.ForwardingAddresses.AsNoTracking().FirstOrDefaultAsync(f => f.UserId == user.Id && f.IsActive && f.VerifiedAt != null, ct);
-                Field("forwardingAddress", "email", "forwarding", forward?.TargetEmail, true, new() { ["maxLength"] = 254 });
+                // Mail leaving for another address: BlueAdmin asks the administrator to sign in again first (contract 3.3 sensitive).
+                Field("forwardingAddress", "email", "forwarding", forward?.TargetEmail, true, new() { ["maxLength"] = 254 }, sensitive: true);
                 Field("forwardingKeepCopy", "bool", "forwarding", forward?.KeepCopy ?? true, true, required: true);
 
                 var vacation = await db.Vacations.AsNoTracking().FirstOrDefaultAsync(v => v.UserId == user.Id, ct);

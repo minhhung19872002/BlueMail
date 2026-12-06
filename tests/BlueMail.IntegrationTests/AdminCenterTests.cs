@@ -518,6 +518,7 @@ public sealed class AdminCenterTests(StackFixture stack)
         fields["quotaBytes"].GetProperty("editable").GetBoolean().Should().BeTrue();
         fields["aliases"].GetProperty("editable").GetBoolean().Should().BeFalse();
         fields["forwardingAddress"].GetProperty("value").ValueKind.Should().Be(JsonValueKind.Null);
+        fields["forwardingAddress"].GetProperty("sensitive").GetBoolean().Should().BeTrue("BlueAdmin asks for a new sign-in before sending mail elsewhere");
         var etag = card.GetProperty("etag").GetString()!;
 
         // Read-only and invalid values: nothing changes.
@@ -727,6 +728,88 @@ public sealed class AdminCenterTests(StackFixture stack)
         {
             await ExpectError(await other.GetAsync($"/blueadmin/v1/operations/{opId}"), HttpStatusCode.NotFound, "operation_not_found");
         }
+    }
+
+    /// <summary>Every text the contract answers with (label, title, …) next to its key; the text equals the key only when a translation is missing.</summary>
+    private static IEnumerable<string> Untranslated(JsonElement e)
+    {
+        string[] pairs = ["label", "title", "description", "message", "detail", "purpose"];
+        if (e.ValueKind == JsonValueKind.Object)
+        {
+            foreach (var name in pairs)
+            {
+                if (e.TryGetProperty(name + "Key", out var key) && key.ValueKind == JsonValueKind.String
+                    && (!e.TryGetProperty(name, out var text) || text.ValueKind != JsonValueKind.String || text.GetString() == key.GetString()))
+                {
+                    yield return key.GetString()!;
+                }
+            }
+
+            foreach (var p in e.EnumerateObject())
+            {
+                foreach (var k in Untranslated(p.Value))
+                {
+                    yield return k;
+                }
+            }
+        }
+        else if (e.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var item in e.EnumerateArray())
+            {
+                foreach (var k in Untranslated(item))
+                {
+                    yield return k;
+                }
+            }
+        }
+    }
+
+    [Theory]
+    [InlineData("en")]
+    [InlineData("vi")]
+    public async Task Every_text_of_the_contract_is_translated(string language)
+    {
+        var (center, tenant, user, domain, _) = await TenantWithDomainAsync();
+        using var _c = center;
+        center.DefaultRequestHeaders.AcceptLanguage.ParseAdd(language);
+        var sharedSub = Guid.NewGuid().ToString();
+        var roomSub = Guid.NewGuid().ToString();
+        await using (var scope = stack.BlueIdApi.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<BlueMail.Infrastructure.Persistence.BlueMailDbContext>();
+            var shared = new BlueMail.Domain.Identity.SharedMailbox
+            {
+                Id = BlueMail.Infrastructure.Configuration.BlueIdKeys.Of(sharedSub), TenantId = tenant, Email = $"t-{sharedSub[..6]}@{domain}", Name = "T", BlueIdSub = sharedSub,
+            };
+            db.SharedMailboxes.Add(shared);
+            db.Rooms.Add(new BlueMail.Domain.Calendar.Room { TenantId = tenant, Name = "R", Email = $"r-{roomSub[..6]}@{domain}", BlueIdSub = roomSub });
+            db.LegalHolds.Add(new BlueMail.Domain.Compliance.LegalHold { TenantId = tenant, Name = "Case", Scope = BlueMail.Domain.Compliance.HoldScope.User, UserId = user });
+            await db.SaveChangesAsync();
+            await scope.ServiceProvider.GetRequiredService<BlueMail.MailStore.PgMailStore>().ProvisionMailboxAsync(tenant, shared.Id, BlueMail.Domain.Mail.MailboxOwnerKind.Shared);
+        }
+
+        var stackHost = stack.BlueIdApi.Services.GetRequiredService<BlueMail.Infrastructure.Configuration.BmSettings>().MailHostname;
+        stack.Dns.Records[("MX", domain)] = [stackHost];
+        string[] paths =
+        [
+            "/blueadmin/v1/health", "/blueadmin/v1/summary", $"/blueadmin/v1/domains/{domain}/records?check=true", "/blueadmin/v1/links",
+            "/blueadmin/v1/settings", "/blueadmin/v1/reports", "/blueadmin/v1/reports/mailboxUsage", $"/blueadmin/v1/users/{user}/card",
+            $"/blueadmin/v1/users/{sharedSub}/card", $"/blueadmin/v1/users/{roomSub}/card", $"/blueadmin/v1/users/{Guid.NewGuid()}/provisioning",
+            $"/blueadmin/v1/users/{user}/offboarding",
+        ];
+        var missing = new List<string>();
+        foreach (var path in paths)
+        {
+            var r = await center.GetAsync(path);
+            r.StatusCode.Should().Be(HttpStatusCode.OK, path);
+            missing.AddRange(Untranslated((await Body(r)).GetProperty("data")).Select(k => $"{path}: {k}"));
+        }
+
+        var steps = """{"steps":[{"id":"signOutEverywhere"},{"id":"removeFromSharedAccess"},{"id":"exportMailbox"}],"dryRun":true}""";
+        var preview = await center.PostAsync($"/blueadmin/v1/users/{user}/offboarding", new StringContent(steps, System.Text.Encoding.UTF8, "application/json"));
+        missing.AddRange(Untranslated((await Body(preview)).GetProperty("data")).Select(k => "offboarding preview: " + k));
+        missing.Should().BeEmpty();
     }
 
     [Fact]
