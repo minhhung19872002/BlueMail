@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { Input, Space, Table, Tag, Typography } from "antd";
 import { useQuery } from "@tanstack/react-query";
@@ -23,11 +23,20 @@ export function UsersPage() {
   const [openUser, setOpenUserState] = useState<string | null>(() => params.get("user"));
   const setOpenUser = (id: string | null) => {
     setOpenUserState(id);
-    if (id === null && params.has("user")) {
+    if (id === null && (params.has("user") || params.has("sub"))) {
       params.delete("user");
+      params.delete("sub");
       setParams(params, { replace: true });
     }
   };
+  // ?sub=<BlueID sub>: the admin center's user_settings link names people by sub; the server knows their BlueMail id.
+  const sub = params.get("sub");
+  useEffect(() => {
+    if (!sub) return;
+    let alive = true;
+    api.get<string>(`/api/v1/admin/users/by-sub/${encodeURIComponent(sub)}`).then((id) => { if (alive) setOpenUserState(id); }, () => undefined);
+    return () => { alive = false; };
+  }, [sub]);
 
   const users = useQuery({
     queryKey: ["admin-users", search, page, pageSize],

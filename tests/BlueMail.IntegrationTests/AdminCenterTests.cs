@@ -138,7 +138,7 @@ public sealed class AdminCenterTests(StackFixture stack)
                 .ToDictionary(x => x.GetProperty("key").GetString()!);
             items.Keys.Should().Contain(["admin_center", "user_settings", "import"]);
             items["admin_center"].GetProperty("url").GetString().Should().EndWith("/admin");
-            items["user_settings"].GetProperty("urlTemplate").GetString().Should().EndWith("/admin/users?user={sub}");
+            items["user_settings"].GetProperty("urlTemplate").GetString().Should().EndWith("/admin/users?sub={sub}");
         }
 
         // A global administrator of BlueID without a BlueMail role reaches the contract but cannot open BlueMail's own console.
@@ -389,7 +389,9 @@ public sealed class AdminCenterTests(StackFixture stack)
         row.GetProperty("storageUsed").GetInt64().Should().Be(12345);
         row.GetProperty("lastActivity").GetString().Should().Be(today.ToString("yyyy-MM-dd"));
 
-        var csv = await center.GetAsync("/blueadmin/v1/reports/mailActivity?period=D7&format=csv");
+        using var csvRequest = new HttpRequestMessage(HttpMethod.Get, "/blueadmin/v1/reports/mailActivity?period=D7");
+        csvRequest.Headers.Accept.ParseAdd("text/csv"); // contract 10.2: how BlueAdmin asks for CSV
+        var csv = await center.SendAsync(csvRequest);
         csv.StatusCode.Should().Be(HttpStatusCode.OK);
         csv.Content.Headers.ContentType!.MediaType.Should().Be("text/csv");
         var bytes = await csv.Content.ReadAsByteArrayAsync();
@@ -810,6 +812,43 @@ public sealed class AdminCenterTests(StackFixture stack)
         var preview = await center.PostAsync($"/blueadmin/v1/users/{user}/offboarding", new StringContent(steps, System.Text.Encoding.UTF8, "application/json"));
         missing.AddRange(Untranslated((await Body(preview)).GetProperty("data")).Select(k => "offboarding preview: " + k));
         missing.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task People_are_named_by_their_BlueID_sub_even_when_it_is_not_a_uuid()
+    {
+        var (center, tenant, _, _, tid) = await TenantWithDomainAsync();
+        using var _c = center;
+        var sub = "ext-" + Guid.NewGuid().ToString("N")[..12];
+        using (var own = stack.BlueIdClient(stack.BlueId.UserToken(sub, tid, $"{sub}@acme-center.test")))
+        {
+            (await own.GetAsync("/api/v1/me")).EnsureSuccessStatusCode();
+        }
+
+        var id = BlueMail.Infrastructure.Configuration.BlueIdKeys.Of(sub);
+        id.ToString().Should().NotBe(sub);
+        await using (var scope = stack.BlueIdApi.Services.CreateAsyncScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<BlueMail.Infrastructure.Audit.AuditWriter>().WriteAsync(new(Action: "domain.add",
+                Result: BlueMail.Domain.Audit.AuditResult.Success, TenantId: tenant, UserId: id, Entity: "user", EntityId: id.ToString()));
+        }
+
+        var from = Uri.EscapeDataString(DateTimeOffset.UtcNow.AddHours(-1).ToString("O"));
+        var to = Uri.EscapeDataString(DateTimeOffset.UtcNow.AddHours(1).ToString("O"));
+        var items = (await Body(await center.GetAsync($"/blueadmin/v1/audit?from={from}&to={to}&actor={sub}"))).GetProperty("data").GetProperty("items");
+        items.GetArrayLength().Should().Be(1);
+        items[0].GetProperty("actor").GetProperty("id").GetString().Should().Be(sub);
+        items[0].GetProperty("target").GetProperty("id").GetString().Should().Be(sub);
+
+        var rows = (await Body(await center.GetAsync("/blueadmin/v1/reports/mailboxUsage?top=500"))).GetProperty("data").GetProperty("rows");
+        rows.EnumerateArray().Select(r => r.GetProperty("user").GetProperty("id").GetString()).Should().Contain(sub);
+        (await center.GetAsync($"/blueadmin/v1/users/{sub}/card")).StatusCode.Should().Be(HttpStatusCode.OK);
+
+        // The user_settings link (?sub=) opens the person in BlueMail's console: the console finds their BlueMail id.
+        var (adminSub, _, adminEmail) = NewPerson();
+        using var console = stack.BlueIdClient(stack.BlueId.UserToken(adminSub, tid, adminEmail, ["Mail.Admin"]));
+        (await Body(await console.GetAsync($"/api/v1/admin/users/by-sub/{sub}"))).GetProperty("data").GetGuid().Should().Be(id);
+        (await console.GetAsync($"/api/v1/admin/users/by-sub/nobody-{Guid.NewGuid():N}")).StatusCode.Should().Be(HttpStatusCode.NotFound);
     }
 
     [Fact]

@@ -163,6 +163,7 @@ else, 403 `insufficient_scope`), or its application token with role `AdminCenter
 | GET | `/blueadmin/v1/reports` | `mail.admin.center.status` (also the application token) | The reports: `activeUsers`, `mailActivity`, `mailboxUsage`, with periods and columns |
 | GET | `/blueadmin/v1/reports/{name}?period=&top=&cursor=&format=csv` | `mail.admin.center.status` (also the application token) | Rows of the period (UTC days to yesterday); `format=csv` downloads every row; 404 `report_not_found`, 400 `period_unsupported` |
 | GET | `/blueadmin/v1/audit?from=&to=&actor=&action=&target=&q=&top=&cursor=` | `mail.admin.center.audit` (also `Mail.ComplianceReader`) | The tenant's audit rows, newest first; `from`/`to` required, ≤ 90 days (`range_too_large`); `details` flat, no secrets |
+| GET | `/api/v1/admin/users/by-sub/{sub}` | `mail.admin.users.view` | The BlueMail id of the person with this BlueID sub (the admin center's links); 404 `user_not_found` |
 | GET | `/blueadmin/v1/links` | self (only pages the caller's BlueMail permissions open) | `admin_center`, `user_settings` (`urlTemplate` with `{sub}`), `import`, `security`, `reports` |
 
 ## BlueID (OIDC)

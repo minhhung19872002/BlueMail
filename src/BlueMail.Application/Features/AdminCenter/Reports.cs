@@ -128,7 +128,7 @@ public sealed class GetCenterReportHandler(BlueMailDbContext db) : IRequestHandl
                                   orderby m.UsedBytes descending, u.Id
                                   select new
                                   {
-                                      u.Id, u.DisplayName, u.PrimaryEmail, m.UsedBytes, m.QuotaBytes,
+                                      u.Id, u.BlueIdSub, u.DisplayName, u.PrimaryEmail, m.UsedBytes, m.QuotaBytes,
                                       Messages = db.Messages.Count(x => x.MailboxId == m.Id && x.ExpungedAt == null && x.DeletedAt == null),
                                       Last = db.UserActivityDays.Where(a => a.UserId == u.Id).Max(a => (DateOnly?)a.Day),
                                   }).Skip(offset).Take(take + 1).ToListAsync(ct);
@@ -140,7 +140,7 @@ public sealed class GetCenterReportHandler(BlueMailDbContext db) : IRequestHandl
 
                 rows = [.. page.Select(r => (IReadOnlyDictionary<string, object?>)new Dictionary<string, object?>
                 {
-                    ["user"] = new CenterUserRefDto(r.Id.ToString(), r.DisplayName.Length > 0 ? r.DisplayName : r.PrimaryEmail, r.PrimaryEmail),
+                    ["user"] = new CenterUserRefDto(r.BlueIdSub ?? r.Id.ToString(), r.DisplayName.Length > 0 ? r.DisplayName : r.PrimaryEmail, r.PrimaryEmail),
                     ["storageUsed"] = r.UsedBytes, ["quota"] = r.QuotaBytes > 0 ? r.QuotaBytes : null, ["messages"] = r.Messages,
                     ["lastActivity"] = r.Last is { } l ? Date(l) : null,
                 })];

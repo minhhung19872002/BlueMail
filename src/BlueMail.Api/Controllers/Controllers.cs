@@ -324,6 +324,11 @@ public sealed class AdminUsersController(ISender mediator) : ControllerBase
     public async Task<ApiResponse<Paged<UserDto>>> List([FromQuery] string? search, [FromQuery] int page = 1, [FromQuery] int pageSize = 50,
         CancellationToken ct = default) =>
         ApiResponses.Ok(await mediator.Send(new ListUsersQuery(search, page, pageSize), ct));
+
+    [HttpGet("by-sub/{sub}")]
+    [RequirePermission(Permissions.AdminUsersView)]
+    public async Task<ApiResponse<Guid>> BySub(string sub, CancellationToken ct) =>
+        ApiResponses.Ok(await mediator.Send(new BlueMail.Application.Features.Admin.Users.FindUserBySubQuery(sub), ct));
 }
 
 [ApiController]

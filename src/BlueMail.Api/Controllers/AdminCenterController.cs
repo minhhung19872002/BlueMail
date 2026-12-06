@@ -98,13 +98,14 @@ public sealed class AdminCenterController(ISender mediator) : ControllerBase
     public async Task<ApiResponse<CenterReportListDto>> Reports(CancellationToken ct) =>
         ApiResponses.Ok(await mediator.Send(new ListCenterReportsQuery(AdminCenterContract.Culture(HttpContext)), ct));
 
-    /// <summary>Contract 10.2: JSON by default; <c>format=csv</c> gives every row as a UTF-8 CSV file.</summary>
+    /// <summary>Contract 10.2: JSON by default; <c>Accept: text/csv</c> (or <c>format=csv</c>) gives every row as a UTF-8 CSV file.</summary>
     [HttpGet("reports/{name}")]
     [RequirePermission(Permissions.AdminCenterStatus)]
     public async Task<IActionResult> Report(string name, [FromQuery] string? period, [FromQuery] string? format, [FromQuery] int top = 100,
         [FromQuery] string? cursor = null, CancellationToken ct = default)
     {
-        var csv = string.Equals(format, "csv", StringComparison.OrdinalIgnoreCase);
+        var csv = string.Equals(format, "csv", StringComparison.OrdinalIgnoreCase)
+                  || (format is not { Length: > 0 } && Request.GetTypedHeaders().Accept.Any(a => a.MediaType.Equals("text/csv", StringComparison.OrdinalIgnoreCase)));
         if (format is { Length: > 0 } && !csv && !string.Equals(format, "json", StringComparison.OrdinalIgnoreCase))
         {
             throw new ValidationFailedException([new FieldError("format", "field_invalid")]);

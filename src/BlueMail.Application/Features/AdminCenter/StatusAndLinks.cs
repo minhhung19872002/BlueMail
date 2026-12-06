@@ -97,7 +97,7 @@ public sealed class GetCenterLinksHandler(ICurrentUser me, BmSettings settings) 
 
         if (p.Contains(Permissions.AdminUsersView))
         {
-            Add("user_settings", null, web + "/admin/users?user={sub}");
+            Add("user_settings", null, web + "/admin/users?sub={sub}");
         }
 
         if (p.Contains(Permissions.AdminMigrationEdit))

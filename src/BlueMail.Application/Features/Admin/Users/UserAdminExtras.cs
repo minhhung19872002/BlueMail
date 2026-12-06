@@ -136,3 +136,20 @@ public sealed record ImportRowError(int Row, string Field, string Code);
 
 public sealed record GeneratedPassword(string Email, string Password);
 
+
+/// <summary>The BlueMail id of a person named by their BlueID sub (the admin center's links name people by sub, docs/15 P-MAIL-10).</summary>
+public sealed record FindUserBySubQuery(string Sub) : IRequest<Guid>;
+
+public sealed class FindUserBySubHandler(BlueMailDbContext db) : IRequestHandler<FindUserBySubQuery, Guid>
+{
+    public async Task<Guid> Handle(FindUserBySubQuery q, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(q.Sub) || q.Sub.Length > 200)
+        {
+            throw AppException.NotFound("user_not_found");
+        }
+
+        var id = BlueMail.Infrastructure.Configuration.BlueIdKeys.Of(q.Sub);
+        return await db.Users.AnyAsync(u => u.Id == id && u.DeletedAt == null, ct) ? id : throw AppException.NotFound("user_not_found");
+    }
+}

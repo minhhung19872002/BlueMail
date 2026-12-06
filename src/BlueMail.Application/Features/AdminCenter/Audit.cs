@@ -75,7 +75,8 @@ public sealed class GetCenterAuditHandler(BlueMailDbContext db, ICurrentUser me)
 
         if (q.Actor is { Length: > 0 })
         {
-            rows = Guid.TryParse(q.Actor, out var actor) ? rows.Where(a => a.UserId == actor) : rows.Where(a => false);
+            var actor = BlueMail.Infrastructure.Configuration.BlueIdKeys.Of(q.Actor); // BlueAdmin names people by BlueID sub (contract 11)
+            rows = rows.Where(a => a.UserId == actor);
         }
 
         if (q.Action is { Length: > 0 })
@@ -107,17 +108,18 @@ public sealed class GetCenterAuditHandler(BlueMailDbContext db, ICurrentUser me)
         var ids = page.Select(a => a.UserId).OfType<Guid>()
             .Concat(page.Where(a => a.Entity == "user" && Guid.TryParse(a.EntityId, out _)).Select(a => Guid.Parse(a.EntityId!))).Distinct().ToList();
         var names = await db.Users.IgnoreQueryFilters().AsNoTracking().Where(u => u.TenantId == tenant && ids.Contains(u.Id))
-            .ToDictionaryAsync(u => u.Id, u => u.DisplayName.Length > 0 ? u.DisplayName : u.PrimaryEmail, ct);
+            .ToDictionaryAsync(u => u.Id, u => (Name: u.DisplayName.Length > 0 ? u.DisplayName : u.PrimaryEmail, Sub: u.BlueIdSub ?? u.Id.ToString()), ct);
 
         var items = page.Select(a =>
         {
             var actor = a.UserId is { } uid
-                ? new CenterAuditActorDto("user", uid.ToString(), names.GetValueOrDefault(uid) ?? a.ActorEmail)
+                ? new CenterAuditActorDto("user", names.TryGetValue(uid, out var who) ? who.Sub : uid.ToString(), names.TryGetValue(uid, out var n) ? n.Name : a.ActorEmail)
                 : new CenterAuditActorDto("system", null, null);
             CenterAuditTargetDto? target = a.Entity is null && a.EntityId is null
                 ? null
-                : new CenterAuditTargetDto(a.Entity ?? "other", a.EntityId,
-                    a.Entity == "user" && Guid.TryParse(a.EntityId, out var t) ? names.GetValueOrDefault(t) : a.EntityId);
+                : a.Entity == "user" && Guid.TryParse(a.EntityId, out var t) && names.TryGetValue(t, out var person)
+                    ? new CenterAuditTargetDto("user", person.Sub, person.Name)
+                    : new CenterAuditTargetDto(a.Entity ?? "other", a.EntityId, a.EntityId);
             var labelKey = "mail.center.audit." + a.Action;
             var label = CenterText.Of(labelKey, q.Culture);
             return new CenterAuditItemDto("a_" + a.Id.ToString(CultureInfo.InvariantCulture), a.OccurredAt, actor, a.Action, label == labelKey ? a.Action : label, target,
