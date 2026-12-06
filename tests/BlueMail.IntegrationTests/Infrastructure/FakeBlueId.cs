@@ -213,9 +213,17 @@ public sealed class FakeBlueId : IAsyncDisposable
     /// <summary>BlueID is restarting: client-credentials tokens and the legal-hold call answer 503 (a token cached earlier is no help).</summary>
     public bool ClientCredentialsDown { get; set; }
 
+    /// <summary>The token endpoint answers a refresh with 503, as while BlueID restarts.</summary>
+    public bool RefreshDown { get; set; }
+
     private async Task<IResult> TokenAsync(HttpRequest r)
     {
         var f = await r.ReadFormAsync();
+        if (RefreshDown && f["grant_type"] == "refresh_token")
+        {
+            return Results.Json(new { error = "temporarily_unavailable" }, statusCode: 503);
+        }
+
         if (ClientCredentialsDown && f["grant_type"] == "client_credentials")
         {
             return Results.Json(new { error = "temporarily_unavailable" }, statusCode: 503);

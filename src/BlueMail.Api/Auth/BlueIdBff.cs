@@ -291,7 +291,21 @@ internal sealed class BffTokenRelay(RequestDelegate next)
                 tokens = Current(auth.Properties, sessions.Newest(sid))!; // another request may have refreshed meanwhile
                 if (tokens.ExpiresAt <= DateTimeOffset.UtcNow.AddSeconds(60) && tokens.RefreshToken is { } refresh)
                 {
-                    tokens = await RefreshAsync(http, refresh, httpClients, oidc.Get(BlueIdBff.OidcScheme), blueIdOptions.Value, log);
+                    BffSessions.Tokens? refreshed;
+                    try
+                    {
+                        refreshed = await RefreshAsync(http, refresh, httpClients, oidc.Get(BlueIdBff.OidcScheme), blueIdOptions.Value, log);
+                    }
+                    catch (Exception e) when (e is BlueIdUnavailableException or HttpRequestException or IOException or InvalidOperationException
+                                              || e is OperationCanceledException && !http.RequestAborted.IsCancellationRequested)
+                    {
+                        // BlueID is away (restarting, discovery or token endpoint down): try later, the session stays (BUG-117).
+                        log.LogWarning(e, "BlueID could not refresh a web session now");
+                        await Problems.WriteAsync(http, HttpStatusCode.ServiceUnavailable, "signin_unavailable");
+                        return;
+                    }
+
+                    tokens = refreshed;
                     if (tokens is null)
                     {
                         // BlueID said no (revoked, policy, expired): the BlueMail session ends; the web app signs in again.
@@ -352,6 +366,11 @@ internal sealed class BffTokenRelay(RequestDelegate next)
             ["client_assertion"] = BlueIdTokenClient.CreateAssertion(blueId, metadata.Issuer),
         });
         using var response = await client.PostAsync(metadata.TokenEndpoint, body, http.RequestAborted);
+        if ((int)response.StatusCode >= 500 || response.StatusCode == HttpStatusCode.TooManyRequests)
+        {
+            throw new BlueIdUnavailableException((int)response.StatusCode);
+        }
+
         if (!response.IsSuccessStatusCode)
         {
             log.LogInformation("BlueID refused to refresh a web session: {Status}", (int)response.StatusCode);
@@ -370,3 +389,6 @@ internal sealed class BffTokenRelay(RequestDelegate next)
         return new BffSessions.Tokens(access, rotated ?? refreshToken, DateTimeOffset.UtcNow.AddSeconds(seconds));
     }
 }
+
+/// <summary>BlueID answered a refresh with 5xx or 429: it is away for now, it did not refuse the session.</summary>
+internal sealed class BlueIdUnavailableException(int status) : Exception("BlueID token endpoint answered " + status);

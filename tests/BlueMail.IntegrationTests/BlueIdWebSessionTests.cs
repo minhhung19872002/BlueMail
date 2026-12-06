@@ -106,6 +106,44 @@ public sealed class BlueIdWebSessionTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task A_refresh_while_blueid_is_away_fails_for_now_and_keeps_the_session()
+    {
+        // BUG-117: a 502/503 from BlueID's token endpoint was taken as "BlueID said no" and signed the person out.
+        stack.BlueId.AccessTokenSeconds = 30;
+        try
+        {
+            var (web, _) = await SignInAsync();
+            using (web)
+            {
+                stack.BlueId.AccessTokenSeconds = 900;
+                stack.BlueId.RefreshDown = true;
+                HttpResponseMessage away;
+                try
+                {
+                    away = await web.GetAsync("/api/v1/me");
+                }
+                finally
+                {
+                    stack.BlueId.RefreshDown = false;
+                }
+
+                away.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
+                (await away.Content.ReadAsStringAsync()).Should().Contain("signin_unavailable");
+                away.Headers.TryGetValues("Set-Cookie", out var cleared).Should().BeFalse("the session cookie stays: {0}", string.Join(" | ", cleared ?? []));
+
+                var before = stack.BlueId.Refreshes;
+                (await web.GetAsync("/api/v1/me")).StatusCode.Should().Be(HttpStatusCode.OK, "back as soon as BlueID answers, no new sign-in");
+                (stack.BlueId.Refreshes - before).Should().Be(1);
+            }
+        }
+        finally
+        {
+            stack.BlueId.AccessTokenSeconds = 900;
+            stack.BlueId.RefreshDown = false;
+        }
+    }
+
+    [Fact]
     public async Task Back_channel_logout_ends_the_web_session()
     {
         var (web, who) = await SignInAsync();
