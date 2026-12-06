@@ -124,7 +124,7 @@ public sealed class BlueIdDirectoryMirror(BlueMailDbContext db, KeyService keys,
 
         if (p.HasMailLicense)
         {
-            await store.ProvisionMailboxAsync(tenantId, id, MailboxOwnerKind.User, ct);
+            await Admin.Users.NewMailboxes.ProvisionUserAsync(db, store, tenantId, id, ct);
         }
 
         var regional = new Regional(id, user.Locale, user.TimeZone);

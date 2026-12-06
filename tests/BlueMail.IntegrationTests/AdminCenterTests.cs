@@ -405,6 +405,100 @@ public sealed class AdminCenterTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task Settings_are_changed_all_or_nothing_against_the_etag_and_act_where_they_are_read()
+    {
+        var (center, tenant, _, _, tid) = await TenantWithDomainAsync();
+        using var _c = center;
+        center.DefaultRequestHeaders.AcceptLanguage.ParseAdd("en");
+        var got = await center.GetAsync("/blueadmin/v1/settings");
+        got.StatusCode.Should().Be(HttpStatusCode.OK);
+        var doc = (await Body(got)).GetProperty("data");
+        var etag = doc.GetProperty("etag").GetString()!;
+        got.Headers.ETag!.Tag.Should().Be(etag);
+        doc.GetProperty("product").GetString().Should().Be("MAIL");
+        var fields = doc.GetProperty("fields").EnumerateArray().ToDictionary(f => f.GetProperty("key").GetString()!);
+        fields["externalForwarding"].GetProperty("value").GetBoolean().Should().BeTrue();
+        fields["externalForwarding"].GetProperty("tags")[0].GetString().Should().Be("security");
+        fields["externalForwarding"].GetProperty("editable").GetBoolean().Should().BeTrue();
+        fields["defaultQuotaBytes"].GetProperty("value").GetInt64().Should().Be(BlueMail.Domain.Mail.Mailbox.DefaultQuotaBytes);
+        fields["logoUrl"].GetProperty("tags")[0].GetString().Should().Be("branding");
+        fields["logoUrl"].GetProperty("value").ValueKind.Should().Be(JsonValueKind.Null);
+
+        static HttpRequestMessage Patch(string body, string? ifMatch)
+        {
+            var r = new HttpRequestMessage(HttpMethod.Patch, "/blueadmin/v1/settings") { Content = new StringContent(body, System.Text.Encoding.UTF8, "application/json") };
+            if (ifMatch is not null)
+            {
+                r.Headers.TryAddWithoutValidation("If-Match", ifMatch);
+            }
+
+            return r;
+        }
+
+        const string change = """{"values":{"externalForwarding":false,"defaultQuotaBytes":1073741824,"mailProgramsForNewUsers":false,"logoUrl":"https://acme.example/logo.png","accentColor":"#0F6CBD"}}""";
+        await ExpectError(await center.SendAsync(Patch(change, null)), HttpStatusCode.PreconditionFailed, "if_match_required");
+        await ExpectError(await center.SendAsync(Patch(change, "\"old\"")), HttpStatusCode.PreconditionFailed, "etag_mismatch");
+
+        // One bad key: nothing changes.
+        var bad = await center.SendAsync(Patch("""{"values":{"externalForwarding":false,"nonsense":1,"defaultQuotaBytes":1073741825,"accentColor":"blue"}}""", etag));
+        bad.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await Body(bad)).GetProperty("errors").EnumerateArray().Select(e => (e.GetProperty("field").GetString(), e.GetProperty("code").GetString()))
+            .Should().BeEquivalentTo([("nonsense", "field_unknown"), ("defaultQuotaBytes", "field_invalid"), ("accentColor", "field_invalid")]);
+        (await Body(await center.GetAsync("/blueadmin/v1/settings"))).GetProperty("data").GetProperty("etag").GetString().Should().Be(etag);
+
+        var saved = await center.SendAsync(Patch(change, etag));
+        saved.StatusCode.Should().Be(HttpStatusCode.OK, await saved.Content.ReadAsStringAsync());
+        var after = (await Body(saved)).GetProperty("data");
+        after.GetProperty("etag").GetString().Should().NotBe(etag).And.Be(saved.Headers.ETag!.Tag);
+        var values = after.GetProperty("fields").EnumerateArray().ToDictionary(f => f.GetProperty("key").GetString()!, f => f.GetProperty("value"));
+        values["externalForwarding"].GetBoolean().Should().BeFalse();
+        values["defaultQuotaBytes"].GetInt64().Should().Be(1073741824);
+        values["accentColor"].GetString().Should().Be("#0f6cbd");
+
+        // Where the values act: the forwarding policy, a new person's mailbox, the web app's branding; and the audit row.
+        await using (var scope = stack.BlueIdApi.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<BlueMail.Infrastructure.Persistence.BlueMailDbContext>();
+            (await new BlueMail.Application.Features.Admin.Policies.PolicyService(db).BoolAsync(tenant, null,
+                BlueMail.Application.Features.Admin.Policies.PolicyKeys.AllowExternalForwarding, CancellationToken.None)).Should().BeFalse();
+        }
+
+        var newcomer = Guid.NewGuid().ToString();
+        using (var own = stack.BlueIdClient(stack.BlueId.UserToken(newcomer, tid, $"new-{newcomer[..6]}@acme-center.test")))
+        {
+            var me = (await Body(await own.GetAsync("/api/v1/me"))).GetProperty("data");
+            me.GetProperty("branding").GetString().Should().Contain("https://acme.example/logo.png").And.Contain("#0f6cbd");
+        }
+
+        await using (var scope = stack.BlueIdApi.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<BlueMail.Infrastructure.Persistence.BlueMailDbContext>();
+            var box = Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.IgnoreQueryFilters(db.Mailboxes).Single(m => m.OwnerId == Guid.Parse(newcomer));
+            box.QuotaBytes.Should().Be(1073741824);
+            box.ImapEnabled.Should().BeFalse();
+            var row = Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.IgnoreQueryFilters(db.AuditLogs)
+                .Where(a => a.TenantId == tenant && a.Action == "settings.update").OrderByDescending(a => a.Id).First();
+            row.NewValue.Should().Contain("externalForwarding").And.Contain("1073741824");
+            row.OldValue.Should().Contain("true");
+        }
+
+        // A compliance reader of the organisation does not see the settings.
+        var (sub, _, email) = NewPerson();
+        using var reader = stack.BlueIdClient(stack.BlueId.AdminCenterUserToken(sub, tid, email, ["Mail.ComplianceReader"]));
+        (await reader.GetAsync("/blueadmin/v1/settings")).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+    }
+
+    [Fact]
+    public async Task An_organisation_without_a_logo_answers_404_for_it()
+    {
+        var (sub, tid, email) = NewPerson();
+        using var own = stack.BlueIdClient(stack.BlueId.UserToken(sub, tid, email));
+        var r = await own.GetAsync("/api/v1/me/brand-logo");
+        r.StatusCode.Should().Be(HttpStatusCode.NotFound);
+        (await Body(r)).GetProperty("code").GetString().Should().Be("logo_not_found");
+    }
+
+    [Fact]
     public async Task An_endpoint_BlueMail_does_not_offer_is_a_404_without_a_code()
     {
         var (sub, tid, email) = NewPerson();

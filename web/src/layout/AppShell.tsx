@@ -28,6 +28,7 @@ import { MyDay } from "./MyDay";
 import { Ribbon } from "./Ribbon";
 import { useCompose } from "../modules/compose/composeStore";
 import { useMe } from "../session";
+import { BrandMark } from "./BrandMark";
 import { OfflineBar } from "../offline/OfflineBar";
 import { useAdminSections } from "../modules/admin/adminSections";
 import { useUi, type Density, type ReadingPane, type ThemePreference } from "../store/ui";
@@ -351,7 +352,7 @@ export function AppShell() {
     <Layout className={showRibbon ? "bm-shell bm-has-ribbon" : "bm-shell"}>
       <Header className="bm-header">
         {!showRibbon && <Button type="text" icon={<MenuOutlined />} onClick={toggle} aria-label={t("nav.toggleMenu")} aria-expanded={!collapsed} />}
-        <span className="bm-brand"><span className="bm-brand-mark" aria-hidden><MailOutlined /></span>{me.tenantName}</span>
+        <span className="bm-brand"><BrandMark branding={me.branding} />{me.tenantName}</span>
         <div className="bm-header-search"><SearchBox /></div>
         <Tooltip title={t("myDay.title")}>
           <Button type="text" icon={<CarryOutOutlined />} aria-label={t("myDay.title")} aria-pressed={myDay} onClick={() => setMyDay((v) => !v)} />

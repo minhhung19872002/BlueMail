@@ -35,7 +35,9 @@ dấu vết kiểm toán.
 Quản trị → Chính sách, theo tổ chức hoặc đơn vị: cỡ thư tối đa, loại tệp cấm, chân thư bắt buộc khi gửi ra ngoài,
 người gửi luôn tin cậy / luôn chặn, bật/tắt IMAP, bắt buộc 2FA, chuyển tiếp ra ngoài, ngưỡng thư rác, cho phép đọc
 thư ngoại tuyến (`offline_mail`, mặc định bật; tắt thì trình duyệt của người dùng xoá bản lưu ở lần kết nối tiếp
-theo, docs/00 D32)… Đổi chính sách có tác dụng ngay (không cần khởi động lại). **Quy tắc định tuyến**: thư đến/đi khớp điều kiện → từ chối, cách ly,
+theo, docs/00 D32), dung lượng và chương trình thư (IMAP/SMTP) cho hộp thư **mới** (`new_mailbox_quota_mb`,
+`new_mailbox_imap`; hộp thư đã có giữ nguyên)… Trung tâm quản trị BlueAdmin đổi được một số chính sách này và logo/màu nhấn
+của tổ chức (docs/15 P-MAIL-08). Đổi chính sách có tác dụng ngay (không cần khởi động lại). **Quy tắc định tuyến**: thư đến/đi khớp điều kiện → từ chối, cách ly,
 chuyển hướng, gửi bản lưu (BCC).
 
 ## 5. Thư rác và cách ly

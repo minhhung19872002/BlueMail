@@ -109,7 +109,7 @@ public sealed class BlueIdMailEvents(BlueMailDbContext db, BlueIdDirectoryMirror
 
         if (added)
         {
-            await store.ProvisionMailboxAsync(tenantId, userId, MailboxOwnerKind.User, ct);
+            await Admin.Users.NewMailboxes.ProvisionUserAsync(db, store, tenantId, userId, ct);
             await db.Mailboxes.IgnoreQueryFilters().Where(m => m.TenantId == tenantId && m.OwnerId == userId && m.OwnerKind == MailboxOwnerKind.User)
                 .ExecuteUpdateAsync(u => u.SetProperty(m => m.LockedAt, (DateTimeOffset?)null).SetProperty(m => m.LockReason, (string?)null), ct);
         }

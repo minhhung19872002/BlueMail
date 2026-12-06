@@ -1382,7 +1382,9 @@
         "org_allow_list": "Always accept from",
         "org_block_list": "Always refuse from",
         "outbound_footer": "Footer on outgoing mail",
-        "offline_mail": "Offline mail"
+        "offline_mail": "Offline mail",
+        "new_mailbox_quota_mb": "Mailbox size for new people (MB)",
+        "new_mailbox_imap": "Mail programs for new people"
       },
       "h": {
         "max_message_size_mb": "Larger mail is refused when sent or received.",
@@ -1392,7 +1394,9 @@
         "org_allow_list": "Addresses or domains whose mail skips the spam folder when it passes DMARC.",
         "org_block_list": "Addresses or domains (@x.vn, *.x.vn) refused at once.",
         "outbound_footer": "Added to mail that leaves the organisation.",
-        "offline_mail": "People may keep recent mail on their devices to read and write without a connection (encrypted, wiped on sign-out)."
+        "offline_mail": "People may keep recent mail on their devices to read and write without a connection (encrypted, wiped on sign-out).",
+        "new_mailbox_quota_mb": "Storage a new mailbox gets. Existing mailboxes keep theirs.",
+        "new_mailbox_imap": "New mailboxes may be used from mail programs (IMAP and SMTP sending)."
       }
     },
     "routing": {

@@ -28,6 +28,16 @@ public sealed class MeController(ISender mediator) : ControllerBase
     public async Task<ApiResponse<BlueMail.Application.Features.Mail.OfflineAccessDto>> Offline(CancellationToken ct) =>
         ApiResponses.Ok(await mediator.Send(new BlueMail.Application.Features.Mail.GetOfflineAccessQuery(), ct));
 
+    /// <summary>The organisation's logo (branding <c>logoUrl</c>), fetched through SafeHttpFetcher: the page may load images only from itself.</summary>
+    [HttpGet("brand-logo")]
+    [SelfGuarded("The logo of the caller's own organisation only.")]
+    public async Task<IActionResult> BrandLogo(CancellationToken ct)
+    {
+        var logo = await mediator.Send(new BlueMail.Application.Features.Me.GetBrandLogoQuery(), ct);
+        Response.Headers.CacheControl = "private, max-age=3600";
+        return File(logo.Content, logo.ContentType);
+    }
+
     [HttpGet("settings")]
     [SelfGuarded("The caller's own settings only.")]
     public async Task<ApiResponse<BlueMail.Application.Features.Me.MailSettings>> Settings(CancellationToken ct) =>

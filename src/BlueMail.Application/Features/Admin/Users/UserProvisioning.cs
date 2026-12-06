@@ -89,7 +89,7 @@ public sealed class UserProvisioning(BlueMailDbContext db, IMailStore store)
             throw AppException.Conflict("email_taken");
         }
 
-        var mailbox = await store.ProvisionMailboxAsync(n.TenantId, user.Id, MailboxOwnerKind.User, ct);
+        var mailbox = await NewMailboxes.ProvisionUserAsync(db, store, n.TenantId, user.Id, ct);
         if (n.QuotaBytes is { } quota)
         {
             await db.Mailboxes.Where(m => m.Id == mailbox).ExecuteUpdateAsync(m => m.SetProperty(x => x.QuotaBytes, quota), ct);

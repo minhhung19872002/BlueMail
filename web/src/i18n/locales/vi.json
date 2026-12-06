@@ -1382,7 +1382,9 @@
         "org_allow_list": "Luôn nhận thư từ",
         "org_block_list": "Luôn chặn thư từ",
         "outbound_footer": "Chân thư gửi ra ngoài",
-        "offline_mail": "Đọc thư ngoại tuyến"
+        "offline_mail": "Đọc thư ngoại tuyến",
+        "new_mailbox_quota_mb": "Dung lượng hộp thư cho người mới (MB)",
+        "new_mailbox_imap": "Chương trình thư cho người mới"
       },
       "h": {
         "max_message_size_mb": "Thư lớn hơn sẽ bị từ chối khi gửi hoặc nhận.",
@@ -1392,7 +1394,9 @@
         "org_allow_list": "Địa chỉ hoặc tên miền được vào Hộp thư đến khi qua DMARC.",
         "org_block_list": "Địa chỉ hoặc tên miền (@x.vn, *.x.vn) bị từ chối ngay.",
         "outbound_footer": "Được thêm vào thư gửi ra ngoài tổ chức.",
-        "offline_mail": "Cho phép lưu thư gần đây trên thiết bị để đọc và soạn khi mất mạng (đã mã hoá, xoá khi đăng xuất)."
+        "offline_mail": "Cho phép lưu thư gần đây trên thiết bị để đọc và soạn khi mất mạng (đã mã hoá, xoá khi đăng xuất).",
+        "new_mailbox_quota_mb": "Dung lượng một hộp thư mới nhận được. Hộp thư đã có giữ nguyên.",
+        "new_mailbox_imap": "Hộp thư mới dùng được từ chương trình thư (IMAP và gửi SMTP)."
       }
     },
     "routing": {

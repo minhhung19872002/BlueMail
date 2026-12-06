@@ -390,6 +390,7 @@ kbd { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; bor
 .bm-brand { display: inline-flex; align-items: center; gap: 10px; font-weight: 600; font-size: 18px; }
 .bm-brand-mark { display: inline-grid; place-items: center; inline-size: 28px; block-size: 28px; border-radius: 6px;
   background: var(--bm-primary); color: var(--bm-onPrimary); font-size: 16px; }
+.bm-brand-logo { block-size: 28px; max-inline-size: 120px; object-fit: contain; }
 .bm-header-search { flex: 1; display: flex; justify-content: center; min-inline-size: 0; }
 .bm-header-search > * { inline-size: min(560px, 100%); }
 .bm-work { background: transparent; min-inline-size: 0; }

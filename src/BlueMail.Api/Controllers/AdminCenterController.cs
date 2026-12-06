@@ -30,6 +30,26 @@ public sealed class AdminCenterController(ISender mediator) : ControllerBase
     public async Task<ApiResponse<CenterDnsRecordsDto>> DomainRecords(string domain, [FromQuery] bool check = false, CancellationToken ct = default) =>
         ApiResponses.Ok(await mediator.Send(new GetCenterDomainRecordsQuery(domain, check, AdminCenterContract.Culture(HttpContext)), ct));
 
+    [HttpGet("settings")]
+    [RequirePermission(Permissions.AdminCenterView)]
+    public async Task<ApiResponse<CenterSettingsDto>> Settings([FromServices] ICurrentUser me, CancellationToken ct)
+    {
+        var canEdit = me.Permissions.Contains(Permissions.AdminCenterEdit) && AdminCenterAccess.Get(HttpContext) is not { IsSupport: true };
+        var doc = await mediator.Send(new GetCenterSettingsQuery(canEdit, AdminCenterContract.Culture(HttpContext)), ct);
+        Response.Headers.ETag = doc.Etag;
+        return ApiResponses.Ok(doc);
+    }
+
+    /// <summary>Contract 3.4: <c>If-Match</c> required, all values or none, the new document in the answer.</summary>
+    [HttpPatch("settings")]
+    [RequirePermission(Permissions.AdminCenterEdit)]
+    public async Task<ApiResponse<CenterSettingsDto>> SaveSettings([FromBody] System.Text.Json.JsonElement body, CancellationToken ct)
+    {
+        var doc = await mediator.Send(new PatchCenterSettingsCommand(Request.Headers.IfMatch.ToString(), body, AdminCenterContract.Culture(HttpContext)), ct);
+        Response.Headers.ETag = doc.Etag;
+        return ApiResponses.Ok(doc);
+    }
+
     [HttpGet("reports")]
     [RequirePermission(Permissions.AdminCenterStatus)]
     public async Task<ApiResponse<CenterReportListDto>> Reports(CancellationToken ct) =>
