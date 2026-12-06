@@ -614,6 +614,21 @@ public partial class RulesTests(StackFixture stack)
         await Receive("thao@bluemail.test", $"{loopHeader}\nFrom: an@acme.test\nTo: thao@bluemail.test\nSubject: loop {tag}\nMessage-ID: <l{tag}@t>\n\nx\n", "an@acme.test");
         (await Queued(target)).Count.Should().Be(before);
 
+        // Turned off at BlueID (a leaver): the mail stays here, nothing is forwarded (docs/00 D41).
+        await Db(db => db.Users.IgnoreQueryFilters().Where(u => u.PrimaryEmail == "thao@bluemail.test")
+            .ExecuteUpdateAsync(u => u.SetProperty(x => x.Status, BlueMail.Domain.Identity.UserStatus.Suspended)));
+        try
+        {
+            var kept = await Receive("thao@bluemail.test", $"From: an@acme.test\nTo: thao@bluemail.test\nSubject: left {tag}\nMessage-ID: <d{tag}@t>\n\nx\n", "an@acme.test");
+            (await Queued(target)).Count.Should().Be(before);
+            (await Labels(kept)).Should().Contain(SystemLabels.Inbox, "without the forward, keeping a copy is the only thing left");
+        }
+        finally
+        {
+            await Db(db => db.Users.IgnoreQueryFilters().Where(u => u.PrimaryEmail == "thao@bluemail.test")
+                .ExecuteUpdateAsync(u => u.SetProperty(x => x.Status, BlueMail.Domain.Identity.UserStatus.Active)));
+        }
+
         // Administrators forbid forwarding outside the organisation: existing forwards stop, new external addresses are refused.
         using var admin = await Client("lan@bluemail.test");
         (await admin.PutAsJsonAsync("/api/v1/admin/policies/allow_external_forwarding", new { value = false })).EnsureSuccessStatusCode();
@@ -653,6 +668,23 @@ public partial class RulesTests(StackFixture stack)
         await Receive("somchai@bluemail.test", $"From: {auto}\nTo: somchai@bluemail.test\nAuto-Submitted: auto-replied\nSubject: Re\nMessage-ID: <v4{tag}@t>\n\nx\n", auto);
         (await Queued(list)).Should().BeEmpty();
         (await Queued(auto)).Should().BeEmpty();
+
+        // Turned off at BlueID (a leaver): the mail still arrives, no automatic reply goes out in their name (docs/00 D41).
+        var other = $"other.{tag}@partner.test";
+        await Db(db => db.Users.IgnoreQueryFilters().Where(u => u.PrimaryEmail == "somchai@bluemail.test")
+            .ExecuteUpdateAsync(u => u.SetProperty(x => x.Status, BlueMail.Domain.Identity.UserStatus.Suspended)));
+        try
+        {
+            var kept = await Receive("somchai@bluemail.test", $"From: {other}\nTo: somchai@bluemail.test\nSubject: Hi {tag}\nMessage-ID: <v5{tag}@t>\n\nx\n", other);
+            (await Labels(kept)).Should().Contain(SystemLabels.Inbox);
+            (await Queued(other)).Should().BeEmpty();
+        }
+        finally
+        {
+            await Db(db => db.Users.IgnoreQueryFilters().Where(u => u.PrimaryEmail == "somchai@bluemail.test")
+                .ExecuteUpdateAsync(u => u.SetProperty(x => x.Status, BlueMail.Domain.Identity.UserStatus.Active)));
+        }
+
         await api.PutAsJsonAsync("/api/v1/mail/vacation", new { enabled = false, subject = "", html = "" });
     }
 

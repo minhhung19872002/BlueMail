@@ -52,6 +52,23 @@ public sealed class BlueIdRecipientTests(StackFixture stack)
         (await Resolve("lan.nguyen@" + domain)).Status.Should().Be(RecipientStatus.Ok);
         (stack.BlueId.AddressLookups - before).Should().Be(1);
 
+        // Turned off at BlueID with a mailbox here: mail still arrives, at the primary address and at an alias (docs/00 D41).
+        var lanId = BlueMail.Infrastructure.Configuration.BlueIdKeys.Of(lan.Sub);
+        await using (var scope = stack.BlueIdApi.Services.CreateAsyncScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<BlueMailDbContext>().Users.IgnoreQueryFilters().Where(u => u.Id == lanId)
+                .ExecuteUpdateAsync(u => u.SetProperty(x => x.Status, Domain.Identity.UserStatus.Suspended));
+        }
+
+        stack.BlueId.AddAddress("lan.off@" + domain, lan, status: "disabled");
+        (await Resolve(lan.Email)).Status.Should().Be(RecipientStatus.Ok);
+        (await Resolve("lan.off@" + domain)).Status.Should().Be(RecipientStatus.Ok);
+        await using (var scope = stack.BlueIdApi.Services.CreateAsyncScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<BlueMailDbContext>().Users.IgnoreQueryFilters().Where(u => u.Id == lanId)
+                .ExecuteUpdateAsync(u => u.SetProperty(x => x.Status, Domain.Identity.UserStatus.Active));
+        }
+
         // A person BlueID knows but who has no mailbox here yet: the sender retries.
         var minh = new FakeBlueId.Person(Guid.NewGuid().ToString(), tid, "minh@" + domain, [], ["mail.standard"]);
         stack.BlueId.AddAddress(minh.Email, minh);

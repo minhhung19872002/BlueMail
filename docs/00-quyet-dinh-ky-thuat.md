@@ -565,3 +565,13 @@ BlueID gửi `user.deleted` với `permanent=true` (sau 30 ngày xoá mềm) và
   nhập, bản ghi lệnh giữ (bằng chứng của việc đã xảy ra, có thời hạn lưu riêng). Tệp tải lên tự hết hạn: job `mail-collect-uploads` (mỗi giờ) xoá đối tượng S3 của tệp quá hạn, trừ tệp thư nháp còn dùng hay lệnh nhập chưa xong còn đọc.
 - Tenant: trạng thái tạm ngừng + `deleted_at` (không `tenant.resumed` nào mở lại), tên miền xoá (MX từ chối), rồi xoá từng người và
   mọi hộp thư còn lại (cả hộp thư dùng chung).
+
+## D41. Người bị tắt ở BlueID vẫn nhận thư, nhưng không có gì tự gửi đi nhân danh họ (chủ sản phẩm chọn 2026-12-06)
+
+- Bối cảnh: nhân viên nghỉ việc thường bị tắt ở BlueID trước khi gỡ giấy phép thư. Trước đây người đã có trong bản sao vẫn nhận thư và
+  luật chuyển tiếp ra ngoài, trả lời vắng mặt vẫn chạy; địa chỉ phải hỏi BlueID (`by-address`) lại bị từ chối 550: không nhất quán.
+- Chọn (như Exchange): hộp thư vẫn nhận (tắt tạm thời không làm mất thư); chuyển tiếp tự động (cả hành động chuyển tiếp của bộ lọc),
+  trả lời vắng mặt và tự từ chối lời mời họp không chạy (`MailboxRules.IsTurnedOffAsync`, `AwayDecliner`). Thư không bị bỏ vào Thùng rác
+  vì "không giữ bản sao" của chuyển tiếp. Thư hẹn giờ của họ không gửi (BUG-111).
+- `by-address`: bí danh của người bị tắt có hộp thư ở đây → nhận; người bị tắt chưa có hộp thư ở đây → 550 (không có chỗ để nhận).
+- Phương án khác đã cân nhắc: từ chối mọi thư (như Google Workspace với người bị tạm ngưng) — mất thư gửi tới trong lúc tắt tạm thời.

@@ -205,8 +205,12 @@ public sealed class MailboxRules(BlueMailDbContext db, PgMailStore store, System
 
         var spam = labels.Contains(SystemLabels.Spam);
 
+        // Someone turned off at BlueID (a leaver) still receives mail, but nothing goes out in their name: no forwards (the
+        // mail then stays in the Inbox), no automatic replies (docs/00 D41).
+        var turnedOff = userId is { } person && await IsTurnedOffAsync(person, ct);
+
         // 4. Automatic forwarding (never for spam, as Gmail).
-        if (userId is { } owner2 && !spam)
+        if (userId is { } owner2 && !spam && !turnedOff)
         {
             var active = await db.ForwardingAddresses.IgnoreQueryFilters().AsNoTracking()
                 .FirstOrDefaultAsync(x => x.TenantId == tenant && x.UserId == owner2 && x.IsActive && x.VerifiedAt != null && x.DeletedAt == null, ct);
@@ -221,8 +225,8 @@ public sealed class MailboxRules(BlueMailDbContext db, PgMailStore store, System
             }
         }
 
-        var verified = forwards.Count == 0 || userId is null ? [] : await VerifiedTargetsAsync(tenant, userId.Value, forwards, ct);
-        var vacation = userId is not null && !spam && !labels.Contains(SystemLabels.Trash);
+        var verified = forwards.Count == 0 || userId is null || turnedOff ? [] : await VerifiedTargetsAsync(tenant, userId.Value, forwards, ct);
+        var vacation = userId is not null && !turnedOff && !spam && !labels.Contains(SystemLabels.Trash);
         var isImportant = important ?? (!spam && (org?.Important ?? false));
         if (FlagRequested(m, spam))
         {
@@ -354,6 +358,10 @@ public sealed class MailboxRules(BlueMailDbContext db, PgMailStore store, System
     }
 
     // ---------- blocked senders ----------
+
+    /// <summary>The person is not active at BlueID (turned off): their mailbox receives, but sends nothing by itself (docs/00 D41).</summary>
+    public Task<bool> IsTurnedOffAsync(Guid userId, CancellationToken ct) =>
+        db.Users.IgnoreQueryFilters().AnyAsync(u => u.Id == userId && u.Status != BlueMail.Domain.Identity.UserStatus.Active, ct);
 
     public async Task<bool> IsBlockedAsync(Guid tenant, Guid userId, string from, CancellationToken ct)
     {

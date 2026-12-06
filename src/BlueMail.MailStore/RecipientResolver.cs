@@ -156,7 +156,7 @@ public sealed class RecipientResolver(BlueMailDbContext db, IAddressDirectory? d
     /// <summary>
     /// The address is not in the copy: BlueID may know it (an alias added there, or a person who has not used BlueMail yet).
     /// An alias goes to its primary address; a person without a mailbox here gets a temporary failure, so the sender retries
-    /// until the mailbox exists (first sign-in or licence event); a disabled person is refused. On an internal relay domain only
+    /// until the mailbox exists (first sign-in or licence event); a person turned off receives only in a mailbox already here (docs/00 D41). On an internal relay domain only
     /// an alias of a mailbox here counts: anyone else's mail is at the other mail system.
     /// </summary>
     private async Task<ResolvedRecipient?> FromDirectoryAsync(Guid tenant, string email, long declaredSize, bool relay, CancellationToken ct)
@@ -184,14 +184,15 @@ public sealed class RecipientResolver(BlueMailDbContext db, IAddressDirectory? d
                 : null;
         }
 
-        if (found.Status is { } st && !st.Equals("active", StringComparison.OrdinalIgnoreCase))
-        {
-            return new ResolvedRecipient(RecipientStatus.MailboxDisabled, tenant, email, []);
-        }
-
         if (!found.Primary.Equals(email, StringComparison.OrdinalIgnoreCase) && await ResolveExactAsync(tenant, found.Primary.ToLowerInvariant(), 0, ct) is { } primary)
         {
             return await WithQuotaAsync(primary with { Address = email }, declaredSize, ct);
+        }
+
+        if (found.Status is { } st && !st.Equals("active", StringComparison.OrdinalIgnoreCase))
+        {
+            // Turned off and no mailbox here to keep their mail: nothing will come to receive it (a mailbox here receives, docs/00 D41).
+            return new ResolvedRecipient(RecipientStatus.MailboxDisabled, tenant, email, []);
         }
 
         return found.Sub is null ? null : new ResolvedRecipient(RecipientStatus.NotYetProvisioned, tenant, email, []);

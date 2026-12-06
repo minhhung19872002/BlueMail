@@ -46,6 +46,11 @@ public sealed class AwayDecliner(BlueMailDbContext db, PgMailStore store, Calend
         }
 
         var v = await db.Vacations.IgnoreQueryFilters().AsNoTracking().FirstOrDefaultAsync(x => x.UserId == mailbox.OwnerId && x.TenantId == tenant, ct);
+        if (await db.Users.IgnoreQueryFilters().AnyAsync(u => u.Id == mailbox.OwnerId && u.Status != BlueMail.Domain.Identity.UserStatus.Active, ct))
+        {
+            return; // turned off at BlueID: no automatic answers in their name (docs/00 D41)
+        }
+
         if (v is not { Enabled: true, DeclineInvitations: true, StartAt: { } from, EndAt: { } until } || DateTimeOffset.UtcNow >= until)
         {
             return;
