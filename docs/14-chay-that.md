@@ -158,6 +158,7 @@ Các bước (phiên này làm, sau khi anh đồng ý; phối hợp phiên Driv
   hình SMTP cũ của BlueID để quay lại (mục 8).
 - Hộp thư `noreply@` nhận thư trả về (DSN) của thư hệ thống: xem định kỳ hoặc đặt bộ lọc.
 - Cập nhật / khởi động lại BlueID (vài chục giây) không làm mất thư hay phiên (BUG-115..117): MX trả 450 cho địa chỉ chưa có trong bản sao (bên gửi tự gửi lại), IMAP/SMTP trả "thử lại sau" và không tính là đoán mật khẩu, web báo "đăng nhập tạm thời chưa sẵn sàng" và giữ phiên, lệnh giữ thư vẫn lưu và báo BlueID ở lần chạy sau. Người đã có hộp thư vẫn nhận thư bình thường. Không cần dừng BlueMail khi cập nhật BlueID.
+- Bàn giao cho phiên BlueDrive (anh chọn 2026-12-06: chờ bản thật, không dùng stack `bm`): khi `mail.bluestar.com.vn` chạy, nhắn phiên đó đường dẫn file mode 600 chứa mật khẩu ứng dụng của `noreply@mail.bluestar.com.vn` và xác nhận `smtp.mail.bluestar.com.vn:587` STARTTLS tới được từ VM; phiên đó tự đặt `BID_SMTP_*` trong `~/BlueID/deploy/.env` và chỉ khởi động lại BlueID.
 
 ## 7. Sau triển khai: kiểm, sao lưu, giám sát, làm ấm IP
 
