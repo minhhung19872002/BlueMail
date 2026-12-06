@@ -210,9 +210,17 @@ public sealed class FakeBlueId : IAsyncDisposable
         return Results.Redirect(target);
     }
 
+    /// <summary>BlueID is restarting: client-credentials tokens and the legal-hold call answer 503 (a token cached earlier is no help).</summary>
+    public bool ClientCredentialsDown { get; set; }
+
     private async Task<IResult> TokenAsync(HttpRequest r)
     {
         var f = await r.ReadFormAsync();
+        if (ClientCredentialsDown && f["grant_type"] == "client_credentials")
+        {
+            return Results.Json(new { error = "temporarily_unavailable" }, statusCode: 503);
+        }
+
         if (string.IsNullOrEmpty(f["client_assertion"]) || f["client_assertion_type"] != "urn:ietf:params:oauth:client-assertion-type:jwt-bearer")
         {
             return Results.Json(new { error = "invalid_client" }, statusCode: 401);
@@ -394,6 +402,11 @@ public sealed class FakeBlueId : IAsyncDisposable
 
     private async Task<IResult> LegalHoldAsync(string sub, HttpRequest r)
     {
+        if (ClientCredentialsDown)
+        {
+            return Results.Json(new { code = "unavailable" }, statusCode: 503);
+        }
+
         if (!r.Headers.Authorization.ToString().StartsWith("Bearer ", StringComparison.Ordinal))
         {
             return Results.Json(new { code = "unauthenticated" }, statusCode: 401);

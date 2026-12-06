@@ -83,7 +83,9 @@ public sealed class BlueIdLegalHolds(BlueMailDbContext db, IHttpClientFactory ht
 
             await db.SaveChangesAsync(ct);
         }
-        catch (Exception e) when (e is HttpRequestException or TaskCanceledException or DbUpdateException && !ct.IsCancellationRequested)
+        catch (Exception e) when (e is HttpRequestException or TaskCanceledException or DbUpdateException or IOException
+                                      // BlueID down: its token client cannot read the discovery document (IDX20803, BUG-115)
+                                      or InvalidOperationException or BlueID.AspNetCore.BlueIdException && !ct.IsCancellationRequested)
         {
             log.LogWarning(e, "Could not bring BlueID's legal holds in line for tenant {Tenant}; the next run retries", tenantId);
         }

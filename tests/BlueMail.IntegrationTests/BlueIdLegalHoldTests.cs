@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using BlueMail.IntegrationTests.Infrastructure;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace BlueMail.IntegrationTests;
 
@@ -32,5 +33,37 @@ public sealed class BlueIdLegalHoldTests(StackFixture stack)
 
         (await admin.PostAsync($"/api/v1/admin/compliance/holds/{holdId}/release", null)).StatusCode.Should().Be(HttpStatusCode.OK);
         stack.BlueId.LegalHolds[lan.Sub].Should().BeNull("the hold is gone, so is BlueID's reason to keep the record");
+    }
+
+    [Fact]
+    public async Task A_hold_placed_while_blueid_is_away_is_kept_and_reported_on_the_next_run()
+    {
+        var tid = Guid.NewGuid().ToString();
+        var lan = new FakeBlueId.Person("user-" + Guid.NewGuid().ToString("N")[..10], tid, $"away-{Guid.NewGuid():N}"[..14] + "@acme-bid.test", [], ["mail.standard"]);
+        using (var self = stack.BlueIdClient(stack.BlueId.UserToken(lan.Sub, tid, lan.Email)))
+        {
+            (await self.GetAsync("/api/v1/me")).StatusCode.Should().Be(HttpStatusCode.OK);
+        }
+
+        using var admin = stack.BlueIdClient(stack.BlueId.UserToken(Guid.NewGuid().ToString(), tid, $"boss-{Guid.NewGuid():N}"[..14] + "@acme-bid.test", roles: ["Mail.Admin"]));
+        var userId = BlueMail.Infrastructure.Configuration.BlueIdKeys.Of(lan.Sub);
+        stack.BlueId.ClientCredentialsDown = true;
+        try
+        {
+            var created = await admin.PostAsJsonAsync("/api/v1/admin/compliance/holds", new { name = "Case 8", scope = "USER", userId, reason = "audit" });
+            created.StatusCode.Should().Be(HttpStatusCode.OK, await created.Content.ReadAsStringAsync());
+            stack.BlueId.LegalHolds.Should().NotContainKey(lan.Sub, "BlueID could not be told yet");
+        }
+        finally
+        {
+            stack.BlueId.ClientCredentialsDown = false;
+        }
+
+        await using (var scope = stack.BlueIdApi.Services.CreateAsyncScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<BlueMail.Application.Features.BlueId.IExternalLegalHold>().SyncAllAsync(default);
+        }
+
+        stack.BlueId.LegalHolds.Should().ContainKey(lan.Sub, "the next run tells BlueID");
     }
 }
