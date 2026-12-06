@@ -135,6 +135,9 @@ Các bước (phiên này làm, sau khi anh đồng ý; phối hợp phiên Driv
   để `supportedServices` **không** có `email`, BlueMail coi là Internal relay và không nhận thư cho nó).
 - Giấy phép `mail.standard` cho vài người thử; vai trò `Mail.Admin` cho người quản trị; `Mail.PlatformAdmin` (tenant nền tảng) cho anh.
 - Địa chỉ của người thử ở BlueID phải là `@mail.bluestar.com.vn` (địa chỉ chính hoặc bí danh).
+- Bí danh `postmaster@mail.bluestar.com.vn` và `abuse@mail.bluestar.com.vn` cho hộp thư của người quản trị: RFC 5321 bắt buộc có
+  `postmaster@`, Google Postmaster/Microsoft SNDS gửi thư xác nhận tới đó; BlueMail không tự tạo (thiếu thì MX trả 550).
+  Không cần tạo: `dmarc-reports@`, `tls-reports@` (MX đọc thành báo cáo, Quản trị → Khả năng gửi thư) và `fbl@` (khiếu nại JMRP).
 
 **BlueID gửi thư hệ thống qua BlueMail** (SMTP nộp thư chỉ nhận mật khẩu ứng dụng hoặc thẻ BlueID, docs/13 3.5):
 - Tạo ở BlueID người `noreply@mail.bluestar.com.vn` (tài khoản dịch vụ), cấp `mail.standard`, tạo **mật khẩu ứng dụng** ở cổng BlueID.
@@ -205,6 +208,8 @@ theo lịch `WarmupSchedule` (Quản trị → Hạ tầng gửi thư), chuyển
 1. VNPT: PTR 14.225.83.93 → `mx.mail.bluestar.com.vn` (N1); mở cổng vào 25, 465, 587, 993 (N2, N3); xác nhận IP tĩnh (N5).
    Xong việc nào thì chạy `python scripts/preflight.py mail.bluestar.com.vn 14.225.83.93` để thấy mục đó chuyển OK.
 2. PA Vietnam: thêm các bản ghi mục 4 (trừ DKIM và `_mta-sts`: thêm sau khi triển khai, giá trị lấy ở trang quản trị).
+2b. BlueID (cùng phiên Drive): mục 6 — ứng dụng `bluemail`, tên miền `mail.bluestar.com.vn` có `email`, giấy phép người thử,
+   người `noreply@` + mật khẩu ứng dụng, bí danh `postmaster@`/`abuse@`.
 3. Đồng ý: xoá stack thử `bm` và dữ liệu của nó; dùng VM 14.225.83.93 cho bước 1.
 4. Chọn nơi để bản sao lưu ngoài VM, và dịch vụ giám sát từ ngoài.
 5. Sau triển khai: đăng ký Google Postmaster Tools, Microsoft SNDS/JMRP; kiểm thư tới Gmail/Outlook.com của anh.
