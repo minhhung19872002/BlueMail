@@ -8,7 +8,12 @@ import { loadConfig } from "./config";
 import { App } from "./App";
 
 const queryClient = new QueryClient({
-  defaultOptions: { queries: { retry: 1, refetchOnWindowFocus: false, staleTime: 30_000 } },
+  // offlineFirst: a request is made even when the browser says it is offline, so the offline copy (D32) can answer it;
+  // only retries wait for the connection.
+  defaultOptions: {
+    queries: { retry: 1, refetchOnWindowFocus: false, staleTime: 30_000, networkMode: "offlineFirst" },
+    mutations: { networkMode: "offlineFirst" },
+  },
 });
 
 void loadConfig().then(() => {

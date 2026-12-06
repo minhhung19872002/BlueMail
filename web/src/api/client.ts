@@ -1,5 +1,6 @@
 import { claimsDemand, requestHeaders, signIn } from "../auth/auth";
 import { config } from "../config";
+import { offlineMail } from "../offline/instance";
 import { withMailbox } from "../store/mailbox";
 
 // All HTTP calls go through this module (PROMPT 12): it adds the bearer token, unwraps the
@@ -33,18 +34,41 @@ interface Problem {
   errors?: ApiFieldError[];
 }
 
-async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+/** Offline mail (D32): the answer from this device's copy, or "offline" when the copy does not hold it. */
+async function fromCopy<T>(method: string, path: string, body: unknown): Promise<T> {
+  const value = method === "GET" ? await offlineMail.read(path) : await offlineMail.write(method, path, body);
+  if (value === undefined) throw new ApiError(0, "offline", "");
+  return value as T;
+}
+
+/** `network`: always the server (the offline copy's own sync); otherwise the copy answers while the server cannot be reached. */
+async function request<T>(method: string, path: string, body?: unknown, network = false): Promise<T> {
   path = withMailbox(path);
   const headers: Record<string, string> = { Accept: "application/json", ...(await requestHeaders(method)) };
   if (body !== undefined) headers["Content-Type"] = "application/json";
 
-  const res = await fetch(config().apiBase + path, {
-    method,
-    headers,
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
+  const copy = !network && offlineMail.usable;
+  if (copy && !navigator.onLine) {
+    offlineMail.setOffline(true);
+    return fromCopy<T>(method, path, body);
+  }
+  let res: Response;
+  try {
+    res = await fetch(config().apiBase + path, {
+      method,
+      headers,
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+  } catch (e) {
+    if (!copy) throw e;
+    offlineMail.setOffline(true);
+    return fromCopy<T>(method, path, body);
+  }
+  if (!network) offlineMail.setOffline(false);
 
   if (res.status === 401) {
+    // The session ended (signed out elsewhere, revoked at BlueID): the offline copy goes with it.
+    await offlineMail.wipe();
     // A revoked token (contract 7.6) sends the person back to BlueID with what the API demands.
     await signIn(undefined, claimsDemand(res.headers.get("WWW-Authenticate")));
     throw new ApiError(401, "unauthenticated", "");
@@ -56,12 +80,21 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
     const p = (json ?? {}) as Problem;
     throw new ApiError(res.status, p.code ?? "http_" + res.status, p.title ?? res.statusText, p.errors ?? []);
   }
-  return (json as Envelope<T>).data;
+  const data = (json as Envelope<T>).data;
+  if (copy && method === "GET") void offlineMail.remember(path, data);
+  return data;
 }
 
 /** Binary content with the bearer token (e.g. preview of an uploaded inline image). */
 async function blob(path: string): Promise<Blob> {
   const res = await fetch(config().apiBase + path, { headers: await requestHeaders("GET") });
+  if (!res.ok) throw new ApiError(res.status, "http_" + res.status, res.statusText);
+  return res.blob();
+}
+
+/** A signed content link (attachment view/download): the token in the URL is the permission, no header needed. */
+export async function signedBlob(url: string): Promise<Blob> {
+  const res = await fetch(url);
   if (!res.ok) throw new ApiError(res.status, "http_" + res.status, res.statusText);
   return res.blob();
 }
@@ -78,6 +111,13 @@ async function form<T>(path: string, data: FormData, method: "POST" | "PUT" = "P
   }
   return (json as Envelope<T>).data;
 }
+
+/** Calls that must reach the server (the offline copy's sync and replay). */
+export const network = {
+  get: <T>(path: string) => request<T>("GET", path, undefined, true),
+  post: <T>(path: string, body: unknown) => request<T>("POST", path, body, true),
+  delete: <T>(path: string) => request<T>("DELETE", path, undefined, true),
+};
 
 export const api = {
   blob,

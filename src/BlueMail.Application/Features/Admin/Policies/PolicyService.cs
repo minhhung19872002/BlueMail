@@ -20,6 +20,7 @@ public static class PolicyKeys
     public const string OrgAllowList = "org_allow_list";
     public const string OrgBlockList = "org_block_list";
     public const string OutboundFooter = "outbound_footer";
+    public const string OfflineMail = "offline_mail";
 
     public static readonly IReadOnlyList<Definition> All =
     [
@@ -30,6 +31,7 @@ public static class PolicyKeys
         new(OrgAllowList, "list", Array.Empty<string>()),
         new(OrgBlockList, "list", Array.Empty<string>()),
         new(OutboundFooter, "text", ""),
+        new(OfflineMail, "bool", true),
     ];
 
     public static Definition? Find(string key) => All.FirstOrDefault(d => d.Key == key);

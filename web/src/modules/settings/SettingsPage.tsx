@@ -17,6 +17,7 @@ import { ForwardingPage } from "./ForwardingPage";
 import { SignaturesPage } from "./SignaturesPage";
 import { ImportExportSettings } from "./importExport";
 import { MailAppsSettings } from "./AppPasswords";
+import { OfflineSettings } from "../../offline/OfflineSettings";
 import { hoverActionNames, settingsApi, useSaveSettings, useSettings, textSizes, type Category, type HoverAction, type MailSettings, type Profile, type TextSize } from "./settingsApi";
 
 /** Settings in tabs, as Gmail (PROMPT 6.11). */
@@ -130,6 +131,7 @@ function General() {
           <Radio value="NEVER">{t("settings.receipts.NEVER")}</Radio>
         </Radio.Group>
       </Form.Item>
+      <OfflineSettings />
       <div id="hover-actions">
       <Form.Item label={t("settings.hoverActions")} extra={t("settings.hoverActionsHint")}>
         <Checkbox.Group value={s.hoverActions} onChange={(v) => save({ hoverActions: (v as HoverAction[]).slice(0, 4) })}

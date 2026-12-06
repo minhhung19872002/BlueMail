@@ -416,12 +416,36 @@ cả hai, cho dev). Mỗi tiến trình đặt `BM_DB_MAX_POOL` (identity/worker
 ~200) và PostgreSQL `max_connections=300`: khi 2.000 phiên IMAP IDLE cùng được đánh thức, tiến trình IMAP chờ trong
 pool của mình thay vì làm cạn kết nối của MX (BUG-069).
 
-## D32. PWA không lưu thư trên máy
+## D32. Thư ngoại tuyến: bản lưu mã hoá theo phiên, người dùng bật trên từng thiết bị
 
-Service worker (`web/public/sw.js`) chỉ cache khung ứng dụng (tệp `/assets/*` có băm nội dung, trang gốc, biểu tượng);
-không cache API, tệp đính kèm hay bất cứ dữ liệu người dùng nào — máy dùng chung/mất máy không lộ thư. Ngoại tuyến: mở
-được khung và báo không kết nối. Các trang ít dùng (quản trị, cài đặt, danh bạ, trang xem thư bảo mật) và trình soạn
-thảo (tiptap), xem PDF được tải khi cần: gói đầu từ 2,9 MB xuống 510 kB (162 kB gzip).
+Ban đầu (Phase 13) PWA không lưu thư trên máy. Từ 2026-12 có thư ngoại tuyến như Outlook trên web / Gmail ngoại tuyến:
+
+- **Bật theo thiết bị**: Cài đặt › Chung › Ngoại tuyến (lưu ở `localStorage` của trình duyệt đó), chọn 7, 30 hoặc 90
+  ngày. Mặc định tắt. Chính sách tổ chức `offline_mail` (mặc định cho phép) tắt được cho cả tenant; khi tắt, máy chủ
+  trả 403 `offline_disabled` và trình duyệt xoá bản lưu.
+- **Khoá gắn với phiên**: `GET /api/v1/me/offline` trả khoá AES-256 =
+  `HMACSHA256(KeyService.DeriveKey("offline-mail"), tenant:user:session)`; phiên = SHA-256 rút gọn của mã phiên BlueID.
+  Trình duyệt nhập khoá thành `CryptoKey` không xuất được (`extractable: false`) và giữ trong IndexedDB; mọi thứ
+  (hội thoại, nội dung, tệp đính kèm, hàng đợi, chỉ mục tìm kiếm) được niêm phong AES-GCM trước khi ghi. Không có
+  khoá thì dữ liệu trên đĩa không đọc được; khoá chỉ dùng được trong trình duyệt đó.
+- **Xoá**: khi đăng xuất, khi máy chủ trả 401 (phiên bị thu hồi ở BlueID, đăng xuất ở nơi khác), khi phiên đổi, khi
+  chính sách tắt, khi người dùng tắt. Lúc khởi động mà máy chủ nói không còn phiên thì cũng xoá trước khi chuyển sang
+  đăng nhập.
+- **Nội dung**: `GET /api/v1/mail/offline/package` (25 hội thoại/trang: tóm tắt, hội thoại, nội dung không ảnh ngoài)
+  theo `newer_than:{days}d`; đồng bộ tiếp theo dùng `/api/v1/mail/changes?sinceModseq` rồi lấy lại đúng các hội thoại
+  đổi (`threadIds`). Đồng bộ lúc mở, mỗi 5 phút và khi có mạng lại. Thêm `/me`, cài đặt, nhãn. Tệp đính kèm chỉ giữ
+  những tệp đã mở. Giới hạn: min(500 MB, nửa hạn mức trình duyệt); vượt thì bỏ tệp đính kèm trước, rồi hội thoại cũ nhất.
+- **Khi mất mạng**: `api/client.ts` trả lời từ bản lưu (danh sách, hội thoại, nội dung, tìm kiếm trên chỉ mục với
+  `is:`, `has:attachment`, `from:`, `subject:`, `category:`, `in:` và chữ thường). Thao tác (đọc, gắn sao, xoá, lưu
+  trữ, nhãn, ghim, …) áp dụng ngay trên bản lưu và vào hàng đợi; thư soạn mới thành nháp `offline-<uuid>`, "Gửi" thì
+  chờ. Có mạng lại: gửi hàng đợi theo thứ tự; máy chủ từ chối thì máy chủ thắng, thay đổi bị bỏ và người dùng được báo;
+  thư không gửi được nằm lại trong Thư nháp. React Query chạy `networkMode: "offlineFirst"` để yêu cầu vẫn tới được
+  bản lưu.
+- **Service worker** vẫn không cache dữ liệu người dùng: chỉ khung, `/assets/*` và `config.json` (cấu hình công khai).
+  Trình soạn thảo và xem PDF được tải sẵn khi đã có bản lưu, để dùng được khi mất mạng.
+
+Lý do: lưu thư trên máy dùng chung là rủi ro, nên chỉ lưu khi người dùng bật trên thiết bị đó, luôn mã hoá bằng khoá
+máy chủ cấp cho đúng phiên, và xoá khi phiên kết thúc. Gói đầu vẫn nhỏ (trang ít dùng tải khi cần).
 
 ## D33. Số đếm nhãn nhớ theo modseq
 

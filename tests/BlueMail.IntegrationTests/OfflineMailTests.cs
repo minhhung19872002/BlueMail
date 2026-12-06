@@ -1,0 +1,129 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Text.Json;
+using BlueMail.Domain.Mail;
+using BlueMail.Infrastructure.Persistence;
+using BlueMail.IntegrationTests.Infrastructure;
+using BlueMail.MailStore;
+using BlueMail.Mime;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace BlueMail.IntegrationTests;
+
+/// <summary>Offline mail (docs/00 D32): a key per sign-in session, the last N days with their bodies, and an organisation switch.</summary>
+[Collection(StackCollection.Name)]
+public sealed class OfflineMailTests(StackFixture stack)
+{
+    private const string Email = "ngoc@bluemail.test";
+
+    private static async Task<JsonElement> Data(HttpResponseMessage r)
+    {
+        var body = await r.Content.ReadAsStringAsync();
+        r.StatusCode.Should().Be(HttpStatusCode.OK, body);
+        return JsonDocument.Parse(body).RootElement.GetProperty("data").Clone();
+    }
+
+    private async Task<(Guid User, Guid Tenant)> Who()
+    {
+        await using var scope = stack.ApiScope();
+        var u = await scope.ServiceProvider.GetRequiredService<BlueMailDbContext>().Users.IgnoreQueryFilters().SingleAsync(x => x.PrimaryEmail == Email);
+        return (u.Id, u.TenantId);
+    }
+
+    private async Task<HttpClient> Session(string sid)
+    {
+        var (user, tenant) = await Who();
+        return OidcLogin.ApiClient(stack, stack.BlueId.UserToken(user.ToString(), tenant.ToString(), Email, [], ["mail.standard"], sid: sid));
+    }
+
+    private async Task<Guid> Deliver(string subject, DateTimeOffset at)
+    {
+        await using var scope = stack.ApiScope();
+        var db = scope.ServiceProvider.GetRequiredService<BlueMailDbContext>();
+        var (user, tenant) = await Who();
+        var mailbox = await db.Mailboxes.IgnoreQueryFilters().Where(m => m.OwnerId == user).Select(m => m.Id).SingleAsync();
+        var raw = new MessageBuilder
+        {
+            From = new MailboxAddress("An", "an@doitac.test"), To = [new MailboxAddress(null, Email)], Subject = subject,
+            MessageId = Guid.NewGuid().ToString("N") + "@doitac.test", TextBody = "offline body " + subject, Date = at,
+        }.ToBytes();
+        var s = new MemoryStream(raw, writable: false);
+        var facts = MessageFacts.Extract(MimeMessage.Parse(s), s);
+        s.Position = 0;
+        return (await scope.ServiceProvider.GetRequiredService<PgMailStore>()
+            .DeliverAsync(new DeliveryRequest(tenant, s, facts, [new MailboxDelivery(mailbox, [SystemLabels.Inbox])], at)))[0].ThreadId;
+    }
+
+    private static async Task<List<JsonElement>> Package(HttpClient api, int days)
+    {
+        var all = new List<JsonElement>();
+        string? cursor = null;
+        do
+        {
+            var page = await Data(await api.GetAsync($"/api/v1/mail/offline/package?days={days}" + (cursor is null ? "" : "&cursor=" + Uri.EscapeDataString(cursor))));
+            page.GetProperty("highestModseq").GetInt64().Should().BePositive();
+            all.AddRange(page.GetProperty("items").EnumerateArray());
+            cursor = page.GetProperty("nextCursor").ValueKind == JsonValueKind.String ? page.GetProperty("nextCursor").GetString() : null;
+        }
+        while (cursor is not null);
+        return all;
+    }
+
+    [Fact]
+    public async Task Each_session_gets_its_own_key_and_the_copy_holds_the_last_days_with_bodies()
+    {
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        var recent = await Deliver("recent " + tag, DateTimeOffset.UtcNow.AddDays(-2));
+        var old = await Deliver("old " + tag, DateTimeOffset.UtcNow.AddDays(-40));
+
+        using var one = await Session("offline-a-" + tag);
+        using var two = await Session("offline-b-" + tag);
+        var a = await Data(await one.GetAsync("/api/v1/me/offline"));
+        var b = await Data(await two.GetAsync("/api/v1/me/offline"));
+        a.GetProperty("allowed").GetBoolean().Should().BeTrue();
+        Convert.FromBase64String(a.GetProperty("key").GetString()!).Should().HaveCount(32);
+        a.GetProperty("key").GetString().Should().NotBe(b.GetProperty("key").GetString(), "another sign-in cannot read this session's copy");
+        a.GetProperty("session").GetString().Should().NotBe(b.GetProperty("session").GetString());
+        (await Data(await one.GetAsync("/api/v1/me/offline"))).GetProperty("key").GetString().Should().Be(a.GetProperty("key").GetString(), "stable within a session");
+
+        var month = await Package(one, 30);
+        var item = month.Single(i => i.GetProperty("summary").GetProperty("threadId").GetGuid() == recent);
+        var message = item.GetProperty("thread").GetProperty("messages")[0].GetProperty("message");
+        var body = item.GetProperty("bodies").GetProperty(message.GetProperty("id").GetString()!);
+        (body.GetProperty("text").GetString() + body.GetProperty("htmlDocument").GetString()).Should().Contain("offline body recent " + tag);
+        body.GetProperty("remoteImagesShown").GetBoolean().Should().BeFalse("the copy never loads outside images");
+        month.Should().NotContain(i => i.GetProperty("summary").GetProperty("threadId").GetGuid() == old, "older than 30 days");
+        (await Package(one, 90)).Should().Contain(i => i.GetProperty("summary").GetProperty("threadId").GetGuid() == old);
+        (await one.GetAsync("/api/v1/mail/offline/package?days=5")).StatusCode.Should().Be(HttpStatusCode.BadRequest, "7, 30 or 90 days");
+
+        // Incremental sync asks for exactly the conversations that changed; unknown ids are left out.
+        var some = await Data(await one.GetAsync($"/api/v1/mail/offline/package?days=30&threadIds={old}&threadIds={Guid.NewGuid()}"));
+        some.GetProperty("items").EnumerateArray().Select(i => i.GetProperty("summary").GetProperty("threadId").GetGuid()).Should().Equal(old);
+        some.GetProperty("items")[0].GetProperty("summary").GetProperty("messageCount").GetInt32().Should().Be(1);
+        some.GetProperty("nextCursor").ValueKind.Should().Be(JsonValueKind.Null);
+    }
+
+    [Fact]
+    public async Task The_organisation_can_turn_offline_mail_off()
+    {
+        using var admin = OidcLogin.ApiClient(stack, await OidcLogin.LoginAsync(stack, "lan@bluemail.test", StackFixture.UserPassword));
+        using var api = await Session("offline-policy-" + Guid.NewGuid().ToString("N")[..8]);
+        (await admin.PutAsJsonAsync("/api/v1/admin/policies/offline_mail", new { value = false })).EnsureSuccessStatusCode();
+        try
+        {
+            var access = await Data(await api.GetAsync("/api/v1/me/offline"));
+            access.GetProperty("allowed").GetBoolean().Should().BeFalse();
+            access.GetProperty("key").ValueKind.Should().Be(JsonValueKind.Null, "no key, so the browser wipes its copy");
+            var refused = await api.GetAsync("/api/v1/mail/offline/package?days=30");
+            refused.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+            (await refused.Content.ReadAsStringAsync()).Should().Contain("offline_disabled");
+        }
+        finally
+        {
+            await admin.PutAsJsonAsync("/api/v1/admin/policies/offline_mail", new { value = (string?)null });
+        }
+
+        (await Data(await api.GetAsync("/api/v1/me/offline"))).GetProperty("allowed").GetBoolean().Should().BeTrue();
+    }
+}

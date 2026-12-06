@@ -226,6 +226,11 @@ export function ComposeWindow({ w }: { w: ComposeWindowState }) {
       if (!id) return;
       const r = await composeApi.send(id, { scheduleAt: opts.scheduleAt?.toISOString(), archive: opts.archive ?? false, undoSeconds });
       close(w.key);
+      if (r.outgoingId.startsWith("offline-")) {
+        // Offline mail (D32): it waits on this device and goes out when the connection is back.
+        message.info(t("offline.queuedSend"));
+        return;
+      }
       await qc.invalidateQueries({ queryKey: mailKeys.lists });
       await qc.invalidateQueries({ queryKey: mailKeys.labels });
       const reopen = async () => {

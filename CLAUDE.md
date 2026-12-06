@@ -144,7 +144,7 @@ Decisions: `docs/00-quyet-dinh-ky-thuat.md`. Bugs (including our own): `docs/08-
 - Long fuzz: `BM_FUZZ_SECONDS=240 BM_FUZZ_ITERATIONS=100000000 dotnet test tests/BlueMail.FuzzTests`; replay saved inputs, then a red test.
 
 ## Outlook parity (after Phase 13)
-- Feature list and gaps: `docs/11-so-sanh-outlook.md` (one row per Outlook option); left open on purpose: offline mail (D32),
+- Feature list and gaps: `docs/11-so-sanh-outlook.md` (one row per Outlook option); left open on purpose:
   S/MIME (needs System.Security.Cryptography.Pkcs or an own CMS), weather (an outside service gets the user's location).
 - After delivery of meeting mail (`AwayDecliner.CheckAsync`, called from `MailboxRules` and `SystemMail`): `InviteTracker`
   records it in `mail.invite_messages` and trashes outdated invitations/answers when the user asked. Failures there are logged,
@@ -157,6 +157,12 @@ Decisions: `docs/00-quyet-dinh-ky-thuat.md`. Bugs (including our own): `docs/08-
   need the dev `doitac` and `tools` containers running (they get killed when the machine runs out of memory).
 - New user setting: add it to `MailSettings` (+ `Normalize` for enums/lists, a unit test), `settingsApi.ts`, the settings page,
   en/vi strings; e2e specs restore the setting in `finally`.
+
+- Offline mail (D32): `web/src/offline` (store.ts = encrypted IndexedDB copy, queue, local search; instance.ts hooks;
+  OfflineBar syncs). Every web HTTP call goes through `api/client.ts`, which answers from the copy when offline: a new
+  GET a page needs offline must be answered by `OfflineMail.read` (and a new write by `write`), with a case in
+  store.test.ts. Server: `Features/Mail/Offline.cs` (key per session, package endpoint), policy `offline_mail`.
+  Vite dev loads changed modules with `?t=`: `import("/src/...")` from a test gets a second instance, not the app's.
 
 ## BlueID (docs/13)
 - Sign-in is BlueID's only (no `BM_IDENTITY`). Dev: BlueID dev on the host (`id.blue.test:54443`, BlueID docs/12); set

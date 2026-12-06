@@ -377,6 +377,13 @@ public sealed partial class PgMailStore
         return list;
     }
 
+    /// <summary>The list rows of the given conversations, as a list shows them (offline copy, D32). Unknown ids are left out.</summary>
+    public Task<Dictionary<Guid, ConversationSummary>> ThreadSummariesAsync(MailboxAccess access, IReadOnlyCollection<Guid> threadIds, CancellationToken ct)
+    {
+        access.Require(MailboxRights.Read);
+        return SummariesAsync(access, [.. threadIds.Distinct()], new ConversationQuery(MailView.AllMail, null), ct);
+    }
+
     /// <summary>Details of the listed rows: latest message, participants, labels, attachment names.</summary>
     private async Task<Dictionary<Guid, ConversationSummary>> SummariesAsync(MailboxAccess access, Guid[] keys, ConversationQuery q, CancellationToken ct)
     {

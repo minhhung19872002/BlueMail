@@ -1,8 +1,9 @@
-// BlueMail service worker (PWA, Phase 13). Offline: the app shell opens from the cache and says it cannot reach the
-// server; mail itself is never cached here (no API responses, no attachments, nothing per user in Cache Storage).
+// BlueMail service worker (PWA, Phase 13). Offline: the app shell opens from the cache; mail itself is never cached here
+// (no API responses, no attachments, nothing per user in Cache Storage). Offline mail (D32) is the app's own encrypted
+// copy in IndexedDB, which this worker never sees.
 // - /assets/* are content-hashed by Vite: cache first, kept until a new version replaces the cache.
-// - navigations: network first, the cached shell when offline.
-// - everything else (API, hubs, identity, config.json, signed links): straight to the network.
+// - navigations and /config.json (public settings, the same for everyone): network first, the cached copy when offline.
+// - everything else (API, hubs, identity, signed links): straight to the network.
 const VERSION = "bm-shell-v1";
 const SHELL = ["/", "/manifest.webmanifest", "/icons/icon-192.png", "/icons/icon-512.png"];
 
@@ -33,6 +34,21 @@ self.addEventListener("fetch", (event) => {
         if (res.ok) cache.put(req, res.clone());
         return res;
       }),
+    );
+    return;
+  }
+
+  if (url.pathname === "/config.json") {
+    event.respondWith(
+      fetch(req)
+        .then((res) => {
+          if (res.ok) {
+            const copy = res.clone();
+            caches.open(VERSION).then((c) => c.put("/config.json", copy));
+          }
+          return res;
+        })
+        .catch(() => caches.match("/config.json").then((hit) => hit ?? Response.error())),
     );
     return;
   }

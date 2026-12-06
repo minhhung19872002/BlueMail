@@ -1381,7 +1381,8 @@
         "external_sender_banner": "Cảnh báo người gửi bên ngoài",
         "org_allow_list": "Luôn nhận thư từ",
         "org_block_list": "Luôn chặn thư từ",
-        "outbound_footer": "Chân thư gửi ra ngoài"
+        "outbound_footer": "Chân thư gửi ra ngoài",
+        "offline_mail": "Đọc thư ngoại tuyến"
       },
       "h": {
         "max_message_size_mb": "Thư lớn hơn sẽ bị từ chối khi gửi hoặc nhận.",
@@ -1390,7 +1391,8 @@
         "external_sender_banner": "Hiện thông báo phía trên thư đến từ bên ngoài tổ chức.",
         "org_allow_list": "Địa chỉ hoặc tên miền được vào Hộp thư đến khi qua DMARC.",
         "org_block_list": "Địa chỉ hoặc tên miền (@x.vn, *.x.vn) bị từ chối ngay.",
-        "outbound_footer": "Được thêm vào thư gửi ra ngoài tổ chức."
+        "outbound_footer": "Được thêm vào thư gửi ra ngoài tổ chức.",
+        "offline_mail": "Cho phép lưu thư gần đây trên thiết bị để đọc và soạn khi mất mạng (đã mã hoá, xoá khi đăng xuất)."
       }
     },
     "routing": {
@@ -2360,5 +2362,23 @@
     "open": "Mở cổng BlueID",
     "resources": "Hộp thư dùng chung và phòng họp được tạo, đổi tên, tắt và xoá ở cổng BlueID (Tài khoản tài nguyên). Ở đây bạn chọn ai được dùng chúng.",
     "groups": "Nhóm này lấy từ BlueID: tên, mô tả và người trong tổ chức thuộc nhóm được đổi ở cổng BlueID (Nhóm). Ở đây bạn đặt ai được gửi, kiểm duyệt và thành viên bên ngoài."
+  },
+  "offline": {
+    "title": "Ngoại tuyến",
+    "hint": "Lưu thư gần đây trên thiết bị này (đã mã hoá) để đọc, tìm, soạn và sắp xếp khi không có mạng. Thay đổi được gửi đi khi có mạng lại. Đăng xuất sẽ xoá bản lưu.",
+    "enable": "Dùng thư ngoại tuyến trên thiết bị này",
+    "days": "Lưu thư",
+    "daysN": "{count, plural, other {# ngày gần nhất}}",
+    "disabledByOrg": "Tổ chức của bạn đã tắt đọc thư ngoại tuyến.",
+    "syncing": "Đang cập nhật bản lưu trên thiết bị…",
+    "status": "{count, plural, other {# hội thoại}} trên thiết bị ({used} / {limit})",
+    "lastSync": "cập nhật {when}",
+    "syncNow": "Cập nhật ngay",
+    "banner": "Bạn đang ngoại tuyến. Bạn đang dùng thư lưu trên thiết bị này.",
+    "bannerPending": "{count, plural, other {Bạn đang ngoại tuyến. # thay đổi sẽ được gửi khi có mạng lại.}}",
+    "conflicts": "{count, plural, other {# thay đổi làm khi ngoại tuyến không được áp dụng: thư đã thay đổi trên máy chủ, giữ theo máy chủ.}}",
+    "failedSends": "{count, plural, other {# thư soạn khi ngoại tuyến không gửi được; thư nằm trong Thư nháp.}}",
+    "queuedSend": "Bạn đang ngoại tuyến. Thư sẽ được gửi khi có mạng lại.",
+    "attachmentNotKept": "Không có khi ngoại tuyến (chỉ lưu tệp đính kèm bạn đã mở)."
   }
 }

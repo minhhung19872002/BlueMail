@@ -1,0 +1,213 @@
+import { beforeEach, describe, expect, it } from "vitest";
+import type { ConversationPage, ConversationSummary, MessageBody, Thread } from "../api/types";
+import { MemoryBackend } from "./backend";
+import { OfflineMail, setDeviceOffline, type Net, type ServerRefusal } from "./store";
+
+const INBOX = "00000000-0000-0000-0000-00000000000a";
+const TRASH = "00000000-0000-0000-0000-00000000000b";
+const PRIMARY = "00000000-0000-0000-0000-00000000000c";
+const KEY = btoa(String.fromCharCode(...new Uint8Array(32).map((_, i) => i + 1)));
+
+function uuid(n: number) {
+  return `00000000-0000-0000-0000-${String(n).padStart(12, "0")}`;
+}
+
+function item(n: number, daysAgo: number, subject: string, body: string) {
+  const threadId = uuid(1000 + n);
+  const messageId = uuid(2000 + n);
+  const at = new Date(Date.now() - daysAgo * 86_400_000).toISOString();
+  const summary = {
+    threadId, latestMessageId: messageId, lastMessageAt: at, subject, snippet: body.slice(0, 20), participants: [{ name: "An", address: "an@doitac.test", unread: true }],
+    messageCount: 1, unreadCount: 1, starred: false, important: false, hasAttachments: false, attachmentNames: [], labelIds: [INBOX], muted: false, priority: 3, pinned: false,
+  } as unknown as ConversationSummary;
+  const thread = {
+    threadId, subject, muted: false, pinned: false,
+    messages: [{ message: { id: messageId, threadId, subject, seen: false, starred: false, important: false, labelIds: [INBOX] }, attachments: [], rawUrl: "" }],
+  } as unknown as Thread;
+  const bodies: Record<string, MessageBody> = { [messageId]: { htmlDocument: null, text: body, hasRemoteImages: false, remoteImagesShown: false, senderTrusted: false, calendar: null, zipUrl: null } };
+  return { summary, thread, bodies };
+}
+
+class FakeServer implements Net {
+  items = [item(1, 1, "Hop dong", "Gia 100 trieu"), item(2, 3, "Bao cao quy", "So lieu quy ba"), item(3, 20, "Cu", "Thu cu")];
+  modseq = 10;
+  session = "s1";
+  allowed = true;
+  posts: { path: string; body: unknown }[] = [];
+  refuse = new Set<string>();
+  /** Paths answered 500 (the server in trouble, e.g. a full disk), not a refusal. */
+  trouble = new Set<string>();
+  changes: { changed: { id: string; threadId: string }[]; removed: string[] } = { changed: [], removed: [] };
+  down = false;
+  docs: Record<string, unknown> = {
+    "/api/v1/me": { email: "lan@bluemail.test" },
+    "/api/v1/me/settings": { hoverActions: [] },
+    "/api/v1/mail/labels": { mailboxId: "m", usedBytes: 0, quotaBytes: 0, labels: [{ id: INBOX, systemKey: "INBOX" }, { id: TRASH, systemKey: "TRASH" }] },
+  };
+
+  get<T>(path: string): Promise<T> {
+    if (this.down) return Promise.reject(new TypeError("Failed to fetch"));
+    const url = new URL(path, "http://x");
+    if (url.pathname === "/api/v1/me/offline") return Promise.resolve({ allowed: this.allowed, key: this.allowed ? KEY : null, session: this.session } as T);
+    const doc = this.docs[url.pathname];
+    if (doc) return Promise.resolve(structuredClone(doc) as T);
+    if (url.pathname === "/api/v1/mail/changes") return Promise.resolve({ highestModseq: this.modseq, tooOld: false, ...this.changes } as T);
+    if (url.pathname === "/api/v1/mail/offline/package") {
+      const ids = url.searchParams.getAll("threadIds");
+      const days = Number(url.searchParams.get("days"));
+      const items = ids.length > 0
+        ? this.items.filter((i) => ids.includes(i.summary.threadId))
+        : this.items.filter((i) => Date.parse(i.summary.lastMessageAt) > Date.now() - days * 86_400_000);
+      return Promise.resolve({ items: structuredClone(items), nextCursor: null, highestModseq: this.modseq } as T);
+    }
+    return Promise.reject({ status: 404, code: "not_found" } satisfies ServerRefusal);
+  }
+
+  post<T>(path: string, body: unknown): Promise<T> {
+    if (this.down) return Promise.reject(new TypeError("Failed to fetch"));
+    this.posts.push({ path, body });
+    if (this.refuse.has(path)) return Promise.reject({ status: 404, code: "not_found" } satisfies ServerRefusal);
+    if (this.trouble.has(path)) return Promise.reject({ status: 500, code: "internal" } satisfies ServerRefusal);
+    if (path === "/api/v1/mail/drafts") return Promise.resolve({ id: "server-draft" } as T);
+    return Promise.resolve({} as T);
+  }
+
+  delete<T>(): Promise<T> {
+    return Promise.resolve(true as T);
+  }
+}
+
+async function started(server = new FakeServer(), backend = new MemoryBackend(), limit = 500 * 1024 * 1024) {
+  const offline = new OfflineMail(backend, server, () => Promise.resolve(limit));
+  await offline.start();
+  await offline.remember("/api/v1/mail/labels", { mailboxId: "m", usedBytes: 0, quotaBytes: 0, labels: [{ id: INBOX, systemKey: "INBOX" }, { id: TRASH, systemKey: "TRASH" }] });
+  return { offline, server, backend };
+}
+
+const list = async (o: OfflineMail, q: string) => (await o.read(q)) as ConversationPage;
+
+describe("offline mail", () => {
+  beforeEach(() => setDeviceOffline({ enabled: true, days: 7 }));
+
+  it("keeps the chosen days, answers lists, threads, bodies and search, and stores nothing in the clear", async () => {
+    const { offline, backend } = await started();
+    const inbox = await list(offline, `/api/v1/mail/conversations?labelId=${INBOX}&limit=50`);
+    expect(inbox.items.map((i) => i.subject)).toEqual(["Hop dong", "Bao cao quy"]);
+    const thread = (await offline.read(`/api/v1/mail/threads/${uuid(1001)}`)) as Thread;
+    expect(thread.subject).toBe("Hop dong");
+    expect(await offline.read("/api/v1/me")).toEqual({ email: "lan@bluemail.test" }); // kept by the sync itself
+    expect(((await offline.read(`/api/v1/mail/messages/${uuid(2001)}/body`)) as MessageBody).text).toBe("Gia 100 trieu");
+    expect((await list(offline, "/api/v1/mail/conversations?view=all&q=trieu")).items.map((i) => i.subject)).toEqual(["Hop dong"]);
+    expect((await list(offline, "/api/v1/mail/conversations?view=all&q=from:an%40doitac")).total).toBe(2);
+    expect(await offline.read(`/api/v1/mail/threads/${uuid(1001)}?mailboxId=other`)).toBeUndefined();
+
+    // The inbox tabs ask for category:<tab>; in:<system label> works too (SearchQuery).
+    await offline.remember("/api/v1/mail/labels", { mailboxId: "m", usedBytes: 0, quotaBytes: 0, labels: [{ id: INBOX, systemKey: "INBOX" }, { id: TRASH, systemKey: "TRASH" }, { id: PRIMARY, systemKey: "CATEGORY_PRIMARY" }] });
+    await offline.write("POST", "/api/v1/mail/actions", { action: "addLabel", labelId: PRIMARY, threadIds: [uuid(1002)] });
+    expect((await list(offline, `/api/v1/mail/conversations?labelId=${INBOX}&q=category%3Aprimary`)).items.map((i) => i.subject)).toEqual(["Bao cao quy"]);
+    expect((await list(offline, "/api/v1/mail/conversations?view=all&q=in%3Atrash")).total).toBe(0);
+
+    const stored = JSON.stringify(await backend.get("threads", uuid(1001)), (_, v: unknown) => (v instanceof ArrayBuffer ? new TextDecoder().decode(v) : v));
+    expect(stored).not.toContain("Hop dong");
+    expect(stored).not.toContain("trieu");
+  });
+
+  it("acts offline at once, queues, and sends in order when back; the server wins a conflict", async () => {
+    const { offline, server } = await started();
+    server.down = true;
+    await offline.write("POST", "/api/v1/mail/actions", { action: "markRead", threadIds: [uuid(1001)] });
+    await offline.write("POST", "/api/v1/mail/actions", { action: "trash", threadIds: [uuid(1002)] });
+    expect(offline.snapshot().pending).toBe(2);
+    expect((await list(offline, `/api/v1/mail/conversations?labelId=${INBOX}`)).items.map((i) => [i.subject, i.unreadCount])).toEqual([["Hop dong", 0]]);
+    expect((await list(offline, `/api/v1/mail/conversations?labelId=${TRASH}`)).items.map((i) => i.subject)).toEqual(["Bao cao quy"]);
+
+    await offline.replay();
+    expect(offline.snapshot().pending).toBe(2); // still no connection: nothing lost
+
+    server.down = false;
+    server.refuse.add("/api/v1/mail/actions");
+    await offline.replay();
+    expect(server.posts.map((p) => (p.body as { action: string }).action)).toEqual(["markRead", "trash"]);
+    expect(offline.snapshot()).toMatchObject({ pending: 0, conflicts: 2 });
+
+    // The server's state comes back with the next sync.
+    server.modseq = 11;
+    server.changes = { changed: [{ id: uuid(2002), threadId: uuid(1002) }], removed: [] };
+    await offline.sync();
+    expect((await list(offline, `/api/v1/mail/conversations?labelId=${INBOX}`)).items.map((i) => i.subject)).toContain("Bao cao quy");
+  });
+
+  it("writes and sends a message offline; it goes out when the connection is back", async () => {
+    const { offline, server } = await started();
+    server.down = true;
+    const draft = (await offline.write("POST", "/api/v1/mail/drafts", { draftId: null, version: null, state: { subject: "Gui sau" } })) as { id: string; version: number };
+    expect(draft.id).toMatch(/^offline-/);
+    const again = (await offline.write("POST", "/api/v1/mail/drafts", { draftId: draft.id, version: 1, state: { subject: "Gui sau 2" } })) as { id: string; version: number };
+    expect(again).toMatchObject({ id: draft.id, version: 2 });
+    expect(await offline.write("POST", "/api/v1/mail/drafts", { draftId: "a-server-draft", version: 3, state: {} })).toBeUndefined();
+    await offline.write("POST", `/api/v1/mail/drafts/${draft.id}/send`, { archive: false });
+    expect(offline.snapshot().pending).toBe(1);
+
+    // The server is in trouble when the send comes: it waits, and the draft the server already has is not saved twice.
+    server.down = false;
+    server.trouble.add("/api/v1/mail/drafts/server-draft/send");
+    await offline.replay();
+    expect(offline.snapshot()).toMatchObject({ pending: 1, failedSends: 0 });
+    server.trouble.clear();
+    server.posts = server.posts.filter((p) => p.path !== "/api/v1/mail/drafts/server-draft/send");
+    await offline.replay();
+    expect(server.posts.map((p) => p.path)).toEqual(["/api/v1/mail/drafts", "/api/v1/mail/drafts/server-draft/send"]);
+    expect((server.posts[0]!.body as { state: { subject: string } }).state.subject).toBe("Gui sau 2");
+    expect(offline.snapshot().pending).toBe(0);
+  });
+
+  it("removes what the server removed and stays within the device limit", async () => {
+    const { offline, server } = await started();
+    server.modseq = 12;
+    server.items = server.items.filter((i) => i.summary.threadId !== uuid(1002));
+    server.changes = { changed: [], removed: [uuid(2002)] };
+    await offline.sync();
+    expect(await offline.read(`/api/v1/mail/threads/${uuid(1002)}`)).toBeUndefined();
+
+    // A device that grants almost nothing: the oldest conversations go until the copy fits.
+    const full = (await (await started()).backend.keys("threads")).length;
+    const tight = await started(new FakeServer(), new MemoryBackend(), 1);
+    expect(full).toBe(2);
+    expect(await tight.backend.keys("threads")).toEqual([]);
+    expect(tight.offline.snapshot()).toMatchObject({ conversations: 0, usedBytes: 0 });
+  });
+
+  it("wipes the copy for another session, when the organisation turns it off, and on wipe()", async () => {
+    const backend = new MemoryBackend();
+    const { server } = await started(new FakeServer(), backend);
+    expect((await backend.keys("threads")).length).toBe(2);
+
+    server.session = "s2";
+    const other = new OfflineMail(backend, server, () => Promise.resolve(1e9));
+    await other.start();
+    expect(await backend.get("meta", "session")).toBe("s2");
+
+    server.allowed = false;
+    await other.start();
+    expect(other.snapshot().status).toBe("disabled");
+    expect(await backend.keys("threads")).toEqual([]);
+    expect(await backend.get("meta", "key")).toBeUndefined();
+
+    const third = await started();
+    await third.offline.wipe();
+    expect(await third.backend.keys("threads")).toEqual([]);
+    expect(await third.offline.read("/api/v1/mail/conversations?view=all")).toBeUndefined();
+  });
+
+  it("opens the copy without a network after a restart", async () => {
+    const backend = new MemoryBackend();
+    await started(new FakeServer(), backend);
+    const server = new FakeServer();
+    server.down = true;
+    const restarted = new OfflineMail(backend, server);
+    expect(await restarted.unlock()).toBe(true);
+    expect((await list(restarted, `/api/v1/mail/conversations?labelId=${INBOX}`)).total).toBe(2);
+    setDeviceOffline({ enabled: false, days: 7 });
+    expect(await new OfflineMail(backend, server).unlock()).toBe(false);
+  });
+});

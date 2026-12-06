@@ -28,6 +28,7 @@ import { MyDay } from "./MyDay";
 import { Ribbon } from "./Ribbon";
 import { useCompose } from "../modules/compose/composeStore";
 import { useMe } from "../session";
+import { OfflineBar } from "../offline/OfflineBar";
 import { useAdminSections } from "../modules/admin/adminSections";
 import { useUi, type Density, type ReadingPane, type ThemePreference } from "../store/ui";
 
@@ -438,6 +439,7 @@ export function AppShell() {
           </div>
         </Modal>
         <Content className="bm-content">
+          <OfflineBar />
           {vacationActive(vacation.data) && (
             // "While it is on there is a reminder at the top of the page" (PROMPT 6.8)
             <Alert className="bm-banner bm-vacation-banner" type="info" showIcon message={t("vacation.banner")} action={

@@ -22,6 +22,12 @@ public sealed class MeController(ISender mediator) : ControllerBase
     [SelfGuarded("Returns the caller's own profile only.")]
     public async Task<ApiResponse<MeDto>> Get(CancellationToken ct) => ApiResponses.Ok(await mediator.Send(new GetMeQuery(), ct));
 
+    /// <summary>Offline mail (D32): whether the organisation allows it, and this session's key for the browser's copy.</summary>
+    [HttpGet("offline")]
+    [SelfGuarded("The caller's own session key only.")]
+    public async Task<ApiResponse<BlueMail.Application.Features.Mail.OfflineAccessDto>> Offline(CancellationToken ct) =>
+        ApiResponses.Ok(await mediator.Send(new BlueMail.Application.Features.Mail.GetOfflineAccessQuery(), ct));
+
     [HttpGet("settings")]
     [SelfGuarded("The caller's own settings only.")]
     public async Task<ApiResponse<BlueMail.Application.Features.Me.MailSettings>> Settings(CancellationToken ct) =>
@@ -195,6 +201,14 @@ public sealed class MailController(ISender mediator) : ControllerBase
     public async Task<ApiResponse<BlueMail.Application.Features.Mail.ReadReceiptResult>> ReadReceipt(Guid id, [FromQuery] Guid? mailboxId, [FromBody] ReadReceiptBody body,
         CancellationToken ct) =>
         ApiResponses.Ok(await mediator.Send(new BlueMail.Application.Features.Mail.AnswerReadReceiptCommand(mailboxId, id, body.Send, body.Automatic), ct));
+
+    /// <summary>Offline mail (D32): a page of the last days' conversations with their bodies, for the browser's encrypted copy.</summary>
+    [HttpGet("offline/package")]
+    [SelfGuarded(Guarded)]
+    public async Task<ApiResponse<BlueMail.Application.Features.Mail.OfflinePackageDto>> OfflinePackage([FromQuery] Guid? mailboxId, [FromQuery] int days = 30,
+        [FromQuery] string? cursor = null, [FromQuery] Guid[]? threadIds = null, CancellationToken ct = default) =>
+        ApiResponses.Ok(await mediator.Send(new BlueMail.Application.Features.Mail.GetOfflinePackageQuery(mailboxId, days, cursor,
+            ThreadIds: threadIds is { Length: > 0 } ? threadIds : null), ct));
 
     [HttpGet("changes")]
     [SelfGuarded(Guarded)]

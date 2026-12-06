@@ -9,6 +9,7 @@ import { useTranslation } from "react-i18next";
 import { api } from "./api/client";
 import type { Me } from "./api/types";
 import { currentUser, signIn } from "./auth/auth";
+import { offlineMail } from "./offline/instance";
 import { directionOf, pickLanguage } from "./i18n";
 import { antdTheme, applyCssVariables, type Mode } from "./theme/tokens";
 import { useUi } from "./store/ui";
@@ -90,16 +91,26 @@ function AuthGate() {
   const { i18n } = useTranslation();
   const [state, setState] = useState<"checking" | "in" | "redirecting" | "failed">("checking");
   useEffect(() => {
-    currentUser()
-      .then((u) => {
+    // Offline (D32): with no connection the copy on this device opens the app; it was this person's last session.
+    const fromCopy = async () => {
+      if (!(await offlineMail.unlock())) return false;
+      offlineMail.setOffline(true);
+      setState("in");
+      return true;
+    };
+    (navigator.onLine ? currentUser() : Promise.reject(new TypeError("offline")))
+      .then(async (u) => {
         if (u) {
           setState("in");
           return;
         }
         setState("redirecting");
+        await offlineMail.wipe(); // the server says this browser's session is over: so is its offline copy (D32)
         return signIn(i18n.language);
       })
-      .catch(() => setState("failed"));
+      .catch(async (e: unknown) => {
+        if (!(e instanceof TypeError && (await fromCopy()))) setState("failed");
+      });
   }, [i18n.language]);
   if (state === "failed") return <Result status="error" title={i18n.t("auth.unreachable")} />;
   return state === "in" ? <Authenticated /> : <Spin fullscreen />;

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, lazy, Suspense } from "react";
+import { useAttachmentLinks } from "../../offline/instance";
 import { useNavigate } from "react-router-dom";
 import { Alert, App, Button, Card, Descriptions, Dropdown, Modal, Popover, Space, Spin, Table, Tag, Tooltip, Typography, type MenuProps } from "antd";
 import {
@@ -526,7 +527,7 @@ function MessageItem({ m, open, toggle, inSpam, fromHere, onlyOne, onChanged }: 
         // As Outlook: the files above the text, then "2 attachments (140 KB)" and "Download all".
         <div className="bm-attachments" aria-label={t("mail.attachments")}>
           <Space wrap>
-            {files.map((a) => <AttachmentCard key={a.partPath} a={a} />)}
+            {files.map((a) => <AttachmentCard key={a.partPath} a={a} threadId={msg.threadId} />)}
           </Space>
           <div className="bm-att-summary">
             <Typography.Text type="secondary">
@@ -651,10 +652,12 @@ function ScheduledBanner({ messageId }: { messageId: string }) {
   );
 }
 
-function AttachmentCard({ a }: { a: Attachment }) {
+function AttachmentCard({ a, threadId }: { a: Attachment; threadId: string }) {
   const { t } = useTranslation();
   const me = useMe();
   const [preview, setPreview] = useState(false);
+  // Offline mail (D32): kept once opened; offline only those links work.
+  const links = useAttachmentLinks(a, threadId);
   const infected = a.virusStatus === "INFECTED";
   return (
     <Card size="small" className={`bm-att-card${infected ? " bm-att-infected" : ""}`}>
@@ -665,17 +668,19 @@ function AttachmentCard({ a }: { a: Attachment }) {
           <Typography.Text type="danger">{t("mail.attachmentInfected")}</Typography.Text>
         ) : (
           <Space>
-            {a.viewUrl && <Button size="small" icon={<EyeOutlined />} onClick={() => setPreview(true)}>{t("mail.view")}</Button>}
-            {a.downloadUrl && <Button size="small" icon={<DownloadOutlined />} href={a.downloadUrl}>{t("mail.download")}</Button>}
+            {links.view && <Button size="small" icon={<EyeOutlined />} onClick={() => { links.remember(); setPreview(true); }}>{t("mail.view")}</Button>}
+            {links.download && <Button size="small" icon={<DownloadOutlined />} href={links.download} download={a.fileName ?? true}
+              onClick={links.remember}>{t("mail.download")}</Button>}
+            {!links.view && !links.download && <Typography.Text type="secondary">{t("offline.attachmentNotKept")}</Typography.Text>}
           </Space>
         )}
         {a.virusStatus === "SUSPICIOUS" && <Typography.Text type="warning">{t("mail.attachmentSuspicious")}</Typography.Text>}
       </Space>
-      {preview && a.viewUrl && (
+      {preview && links.view && (
         <Modal open title={a.fileName} footer={null} width="min(960px, 96vw)" onCancel={() => setPreview(false)} destroyOnHidden>
-          {a.contentType.startsWith("image/") && <img className="bm-preview-img" src={a.viewUrl} alt={a.fileName ?? ""} />}
-          {a.contentType === "application/pdf" && <Suspense fallback={<Spin />}><PdfPreview url={a.viewUrl} /></Suspense>}
-          {a.contentType === "text/plain" && <iframe className="bm-preview-text" title={a.fileName ?? ""} sandbox="" src={a.viewUrl} />}
+          {a.contentType.startsWith("image/") && <img className="bm-preview-img" src={links.view} alt={a.fileName ?? ""} />}
+          {a.contentType === "application/pdf" && <Suspense fallback={<Spin />}><PdfPreview url={links.view} /></Suspense>}
+          {a.contentType === "text/plain" && <iframe className="bm-preview-text" title={a.fileName ?? ""} sandbox="" src={links.view} />}
         </Modal>
       )}
     </Card>

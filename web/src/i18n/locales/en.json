@@ -1381,7 +1381,8 @@
         "external_sender_banner": "Warn about outside senders",
         "org_allow_list": "Always accept from",
         "org_block_list": "Always refuse from",
-        "outbound_footer": "Footer on outgoing mail"
+        "outbound_footer": "Footer on outgoing mail",
+        "offline_mail": "Offline mail"
       },
       "h": {
         "max_message_size_mb": "Larger mail is refused when sent or received.",
@@ -1390,7 +1391,8 @@
         "external_sender_banner": "Shows a notice above mail from outside the organisation.",
         "org_allow_list": "Addresses or domains whose mail skips the spam folder when it passes DMARC.",
         "org_block_list": "Addresses or domains (@x.vn, *.x.vn) refused at once.",
-        "outbound_footer": "Added to mail that leaves the organisation."
+        "outbound_footer": "Added to mail that leaves the organisation.",
+        "offline_mail": "People may keep recent mail on their devices to read and write without a connection (encrypted, wiped on sign-out)."
       }
     },
     "routing": {
@@ -2360,5 +2362,23 @@
     "open": "Open the BlueID portal",
     "resources": "Shared mailboxes and meeting rooms are created, renamed, turned off and deleted in the BlueID portal (Resource accounts). Here you choose who may use them.",
     "groups": "This group comes from BlueID: its name, description and the people of your organisation in it are changed in the BlueID portal (Groups). Here you set who may post, moderation and outside members."
+  },
+  "offline": {
+    "title": "Offline",
+    "hint": "Keeps recent mail on this device, encrypted, so you can read, search, write and organise it without a connection. Changes are sent when you are back online. Signing out removes it.",
+    "enable": "Use mail offline on this device",
+    "days": "Mail to keep",
+    "daysN": "{count, plural, one {Last # day} other {Last # days}}",
+    "disabledByOrg": "Your organisation has turned off offline mail.",
+    "syncing": "Updating the copy on this device…",
+    "status": "{count, plural, one {# conversation} other {# conversations}} on this device ({used} of {limit})",
+    "lastSync": "updated {when}",
+    "syncNow": "Update now",
+    "banner": "You are offline. You are working with the mail kept on this device.",
+    "bannerPending": "{count, plural, one {You are offline. # change will be sent when you are back online.} other {You are offline. # changes will be sent when you are back online.}}",
+    "conflicts": "{count, plural, one {# change made offline was not applied: the message had changed on the server, which was kept.} other {# changes made offline were not applied: the messages had changed on the server, which was kept.}}",
+    "failedSends": "{count, plural, one {# message written offline could not be sent; it is in Drafts.} other {# messages written offline could not be sent; they are in Drafts.}}",
+    "queuedSend": "You are offline. The message will be sent when you are back online.",
+    "attachmentNotKept": "Not available offline (only attachments you opened are kept)."
   }
 }
