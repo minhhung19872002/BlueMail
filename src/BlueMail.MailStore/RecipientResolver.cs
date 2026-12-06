@@ -208,7 +208,7 @@ public sealed class RecipientResolver(BlueMailDbContext db, IAddressDirectory? d
 
         var mb = r.MailboxIds[0];
         var quota = await db.Mailboxes.IgnoreQueryFilters().AsNoTracking().Where(m => m.Id == mb)
-            .Select(m => db.Users.IgnoreQueryFilters().Where(u => u.Id == m.OwnerId).Select(u => u.QuotaBytes).FirstOrDefault()).FirstOrDefaultAsync(ct);
+            .Select(m => m.QuotaBytes).FirstOrDefaultAsync(ct);
         if (quota <= 0)
         {
             return r;

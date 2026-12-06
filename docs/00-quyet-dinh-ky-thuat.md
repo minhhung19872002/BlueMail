@@ -532,6 +532,11 @@ context `blueid-feed` của ảnh `server`, thư mục rỗng), `Directory.Packa
   `directory` (bản sao hồ sơ) + bảng tài khoản thư (dung lượng, IMAP, khoá gửi thư) **hoãn** tới khi có đồng bộ danh bạ (R5/B6):
   lúc đó bản sao mới có nguồn ghi riêng; tách sớm chỉ đổi tên bảng mà không đổi cách ghi.
 - Gói `BlueID.AspNetCore` chỉ dùng qua API công khai mà `docs/11` mô tả (đã xem chữ ký công khai của gói, không xem mã của nó).
+- **Đã quyết (chủ sản phẩm 2026-12-06: "làm như Outlook")**: như Exchange Online, người (bản sao danh bạ từ BlueID, `identity.users`)
+  tách khỏi thuộc tính hộp thư. Dung lượng, bật IMAP/SMTP (Set-CASMailbox), khoá gửi thư do lạm dụng chuyển sang `mail.mailboxes`
+  (migration `MailboxProperties`, chép dữ liệu); hộp thư mới mặc định 30 GB (`Mailbox.DefaultQuotaBytes`). Sửa luôn lỗi người từ BlueID
+  không có dung lượng (0 = không giới hạn). Ngôn ngữ/múi giờ/định dạng vẫn ở người (theo BlueID, người dùng ghi đè: BUG-107). Không đổi
+  tên schema `identity` (chỉ đổi tên, phải sửa nhiều SQL).
 
 
 ## D39. Tên miền dùng chung với hệ thống thư khác: Authoritative / Internal relay (2026-12-05)

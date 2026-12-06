@@ -25,8 +25,6 @@ public sealed record NewUser(
 /// </summary>
 public sealed class UserProvisioning(BlueMailDbContext db, IMailStore store)
 {
-    public const long DefaultQuotaBytes = 30L * 1024 * 1024 * 1024;
-
     public async Task<User> CreateAsync(NewUser n, CancellationToken ct)
     {
         if (!EmailAddress.TryParse(n.Email, out var address))
@@ -75,7 +73,6 @@ public sealed class UserProvisioning(BlueMailDbContext db, IMailStore store)
             DisplayName = n.DisplayName.Trim().Normalize(System.Text.NormalizationForm.FormC),
             IsTenantAdmin = n.IsTenantAdmin,
             IsPlatformAdmin = n.IsPlatformAdmin,
-            QuotaBytes = n.QuotaBytes ?? DefaultQuotaBytes,
             Locale = n.Locale,
             TimeZone = n.TimeZone,
         };
@@ -92,7 +89,12 @@ public sealed class UserProvisioning(BlueMailDbContext db, IMailStore store)
             throw AppException.Conflict("email_taken");
         }
 
-        await store.ProvisionMailboxAsync(n.TenantId, user.Id, MailboxOwnerKind.User, ct);
+        var mailbox = await store.ProvisionMailboxAsync(n.TenantId, user.Id, MailboxOwnerKind.User, ct);
+        if (n.QuotaBytes is { } quota)
+        {
+            await db.Mailboxes.Where(m => m.Id == mailbox).ExecuteUpdateAsync(m => m.SetProperty(x => x.QuotaBytes, quota), ct);
+        }
+
         await tx.CommitAsync(ct);
         return user;
     }

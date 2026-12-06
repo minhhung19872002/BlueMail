@@ -232,7 +232,8 @@ public sealed class SenderReputation(BlueMailDbContext db, AuditWriter audit, Ab
             return false;
         }
 
-        var locked = await db.Users.IgnoreQueryFilters().Where(u => u.Id == user && u.SendingLockedAt == null)
+        // The lock is on the person's own mailbox (Exchange restricts the mailbox, docs/00 D38).
+        var locked = await OwnMailbox(user).Where(m => m.SendingLockedAt == null)
             .ExecuteUpdateAsync(u => u.SetProperty(x => x.SendingLockedAt, DateTimeOffset.UtcNow).SetProperty(x => x.SendingLockReason, reason), ct);
         if (locked == 0)
         {
@@ -245,8 +246,10 @@ public sealed class SenderReputation(BlueMailDbContext db, AuditWriter audit, Ab
         return true;
     }
 
-    public Task<bool> IsLockedAsync(Guid user, CancellationToken ct) =>
-        db.Users.IgnoreQueryFilters().AnyAsync(u => u.Id == user && u.SendingLockedAt != null, ct);
+    public Task<bool> IsLockedAsync(Guid user, CancellationToken ct) => OwnMailbox(user).AnyAsync(m => m.SendingLockedAt != null, ct);
+
+    private IQueryable<Mailbox> OwnMailbox(Guid user) =>
+        db.Mailboxes.IgnoreQueryFilters().Where(m => m.OwnerId == user && m.OwnerKind == MailboxOwnerKind.User && m.DeletedAt == null);
 }
 
 /// <summary>

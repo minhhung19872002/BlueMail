@@ -18,7 +18,7 @@ public sealed record StorageDto(long UsedBytes, long QuotaBytes, IReadOnlyList<F
 /// </summary>
 public sealed record GetStorageQuery(Guid? MailboxId) : IRequest<StorageDto>;
 
-public sealed class GetStorageHandler(MailboxOpener opener, PgMailStore store, BlueMailDbContext db, ICurrentUser me) : IRequestHandler<GetStorageQuery, StorageDto>
+public sealed class GetStorageHandler(MailboxOpener opener, PgMailStore store, BlueMailDbContext db) : IRequestHandler<GetStorageQuery, StorageDto>
 {
     public const int LargestCount = 20;
 
@@ -40,7 +40,7 @@ public sealed class GetStorageHandler(MailboxOpener opener, PgMailStore store, B
         var largest = await live.OrderByDescending(m => m.Size).Take(LargestCount)
             .Select(m => new LargeMessageDto(m.Id, m.ThreadId, m.Subject, m.FromName ?? m.FromAddr, m.Size, m.ReceivedAt)).ToListAsync(ct);
         var used = await store.GetUsedBytesAsync(access, ct);
-        var quota = await db.Users.Where(u => u.Id == me.UserId).Select(u => u.QuotaBytes).FirstOrDefaultAsync(ct);
+        var quota = await db.Mailboxes.IgnoreQueryFilters().Where(m => m.Id == access.MailboxId).Select(m => m.QuotaBytes).FirstOrDefaultAsync(ct);
         return new StorageDto(used, quota, folders, largest);
     }
 }

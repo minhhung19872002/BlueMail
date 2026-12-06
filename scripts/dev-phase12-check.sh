@@ -63,7 +63,7 @@ main() {
   py arf "fbl@bluemail.test" "an@doitac.test" "$good" >/dev/null
   check "complaint recorded" "wait_for \"select 1 from mta.feedback_events where outbound_message_id = '$msg' and kind = 'COMPLAINT'\" 20"
   sql "delete from mta.suppressions where address = 'an@doitac.test';
-       update identity.users set sending_locked_at = null, sending_lock_reason = null where primary_email = '$user'" >/dev/null
+       update mail.mailboxes set sending_locked_at = null, sending_lock_reason = null where owner_id = (select id from identity.users where primary_email = '$user')" >/dev/null
 
   # 6. TLS-RPT: yesterday's results for doitac.test go to its rua (tlsrpt@doitac.test) as a gzip JSON report.
   sql "delete from mta.suppressions where address = 'tlsrpt@doitac.test';

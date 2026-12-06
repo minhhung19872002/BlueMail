@@ -52,6 +52,8 @@ public sealed class BlueIdEventTests(StackFixture stack)
         (await Push(stack.BlueId.Set("user.license_changed", "user", sub, tid, grant))).Should().Be(HttpStatusCode.Accepted);
         (await Push(stack.BlueId.Set("user.license_changed", "user", sub, tid, grant))).Should().Be(HttpStatusCode.Accepted, "a second delivery is fine");
         (await Db(db => db.Mailboxes.IgnoreQueryFilters().CountAsync(m => m.OwnerId == id && m.LockedAt == null))).Should().Be(1);
+        (await Db(db => db.Mailboxes.IgnoreQueryFilters().Where(m => m.OwnerId == id).Select(m => m.QuotaBytes).SingleAsync()))
+            .Should().Be(Mailbox.DefaultQuotaBytes, "a mailbox from BlueID has the default quota, not none (docs/00 D38)");
 
         // The licence goes: the mailbox is locked even for a token that still says mail.standard.
         var take = new { added = Array.Empty<string>(), removed = new[] { "mail.standard" } };

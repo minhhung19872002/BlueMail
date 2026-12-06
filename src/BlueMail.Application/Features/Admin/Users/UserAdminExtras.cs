@@ -31,13 +31,15 @@ public sealed class GetUserHandler(BlueMailDbContext db) : IRequestHandler<GetUs
     {
         var u = await db.Users.AsNoTracking().FirstOrDefaultAsync(x => x.Id == q.Id, ct) ?? throw AppException.NotFound("user_not_found");
         var aliases = await db.UserAliases.AsNoTracking().Where(a => a.UserId == u.Id).OrderBy(a => a.Email).Select(a => a.Email).ToListAsync(ct);
-        var mailbox = await db.Mailboxes.AsNoTracking().Where(m => m.OwnerId == u.Id).Select(m => (Guid?)m.Id).FirstOrDefaultAsync(ct);
+        var box = await db.Mailboxes.AsNoTracking().Where(m => m.OwnerId == u.Id && m.DeletedAt == null)
+            .Select(m => new { m.Id, m.QuotaBytes, m.ImapEnabled }).FirstOrDefaultAsync(ct);
+        var mailbox = box?.Id;
         var used = mailbox is null ? 0 : await db.Messages.AsNoTracking().Where(m => m.MailboxId == mailbox && m.ExpungedAt == null && m.DeletedAt == null).SumAsync(m => (long?)m.Size, ct) ?? 0;
         // Recent sign-ins by protocol (PROMPT 7.3): web now, IMAP/SMTP from Phase 11 on, all in the same table.
         var logins = await db.LoginEvents.AsNoTracking().Where(e => e.UserId == u.Id).OrderByDescending(e => e.OccurredAt).Take(20)
             .Select(e => new LoginDto(e.Protocol.ToString().ToUpper(), e.Result.ToString().ToUpper(), e.Reason, e.Ip, e.OccurredAt)).ToListAsync(ct);
-        return new UserDetailDto(u.Id, u.PrimaryEmail, u.DisplayName, EnumNames.ToUpperSnake(u.Status.ToString()), u.IsTenantAdmin, u.QuotaBytes, used,
-            u.OrgUnitId, u.ImapEnabled, aliases, logins, u.LastLoginAt);
+        return new UserDetailDto(u.Id, u.PrimaryEmail, u.DisplayName, EnumNames.ToUpperSnake(u.Status.ToString()), u.IsTenantAdmin,
+            box?.QuotaBytes ?? Domain.Mail.Mailbox.DefaultQuotaBytes, used, u.OrgUnitId, box?.ImapEnabled ?? true, aliases, logins, u.LastLoginAt);
     }
 }
 
@@ -68,12 +70,23 @@ public sealed class UpdateUserHandler(BlueMailDbContext db, ICurrentUser me, Aud
             throw AppException.Conflict("managed_by_blueid"); // the directory sync brings them from BlueID (docs/13)
         }
 
-        var old = JsonSerializer.Serialize(new { u.DisplayName, u.IsTenantAdmin, u.QuotaBytes, u.OrgUnitId, u.ImapEnabled });
+        // Quota and IMAP are the mailbox's (docs/00 D38); someone without a mailbox here has none to set.
+        var box = await db.Mailboxes.FirstOrDefaultAsync(m => m.OwnerId == u.Id && m.OwnerKind == Domain.Mail.MailboxOwnerKind.User && m.DeletedAt == null, ct);
+        if (box is null && (c.QuotaBytes != Domain.Mail.Mailbox.DefaultQuotaBytes || !c.ImapEnabled))
+        {
+            throw AppException.Conflict("mailbox_not_found");
+        }
+
+        var old = JsonSerializer.Serialize(new { u.DisplayName, u.IsTenantAdmin, box?.QuotaBytes, u.OrgUnitId, box?.ImapEnabled });
         u.DisplayName = c.DisplayName.Trim();
         u.IsTenantAdmin = c.IsTenantAdmin;
-        u.QuotaBytes = c.QuotaBytes;
         u.OrgUnitId = c.OrgUnitId;
-        u.ImapEnabled = c.ImapEnabled;
+        if (box is not null)
+        {
+            box.QuotaBytes = c.QuotaBytes;
+            box.ImapEnabled = c.ImapEnabled;
+        }
+
         var unitChanged = db.Entry(u).Property(x => x.OrgUnitId).IsModified;
         await db.SaveChangesAsync(ct);
         if (unitChanged)

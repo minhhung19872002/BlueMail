@@ -26,7 +26,7 @@ public sealed class GetLabelsHandler(IMailStore store, ICurrentUser me, Infrastr
 
         var labels = await store.GetLabelsAsync(access, ct);
         var used = await store.GetUsedBytesAsync(access, ct);
-        var quota = db.Users.Where(u => u.Id == me.UserId).Select(u => u.QuotaBytes).FirstOrDefault();
+        var quota = db.Mailboxes.Where(m => m.Id == access.MailboxId).Select(m => m.QuotaBytes).FirstOrDefault();
         return new LabelsDto(access.MailboxId, used, quota, labels);
     }
 }

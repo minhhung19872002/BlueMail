@@ -63,9 +63,9 @@ public class MailProtocolTests(StackFixture stack)
 
         // IMAP access turned off by the administrator.
         var (anna, _) = await UserAsync("anna@bluemail.test");
-        await Db(db => db.Users.IgnoreQueryFilters().Where(u => u.Id == anna).ExecuteUpdateAsync(u => u.SetProperty(x => x.ImapEnabled, false)));
+        await Db(db => db.Mailboxes.IgnoreQueryFilters().Where(m => m.OwnerId == anna).ExecuteUpdateAsync(m => m.SetProperty(x => x.ImapEnabled, false)));
         (await logins.AuthenticateAsync("anna@bluemail.test", "abcdefghijklmnop", false, LoginProtocol.Imap, ip, default)).Failure.Should().Be(MailLoginFailure.Disabled);
-        await Db(db => db.Users.IgnoreQueryFilters().Where(u => u.Id == anna).ExecuteUpdateAsync(u => u.SetProperty(x => x.ImapEnabled, true)));
+        await Db(db => db.Mailboxes.IgnoreQueryFilters().Where(m => m.OwnerId == anna).ExecuteUpdateAsync(m => m.SetProperty(x => x.ImapEnabled, true)));
     }
 
     [Fact]

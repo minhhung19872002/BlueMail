@@ -24,6 +24,22 @@ public class Mailbox : TenantEntity
 
     /// <summary>Why it is locked, e.g. "license_removed".</summary>
     public string? LockReason { get; set; }
+
+    // Mailbox properties, as Exchange keeps them on the mailbox and not on the directory's person (docs/00 D38).
+
+    /// <summary>New mailboxes get 30 GB; administrators change it per mailbox.</summary>
+    public const long DefaultQuotaBytes = 30L * 1024 * 1024 * 1024;
+
+    /// <summary>Over it, incoming mail is refused (PROMPT 2.5); 0 = no limit.</summary>
+    public long QuotaBytes { get; set; } = DefaultQuotaBytes;
+
+    /// <summary>Exchange's per-mailbox IMAP switch (Set-CASMailbox -ImapEnabled).</summary>
+    public bool ImapEnabled { get; set; } = true;
+
+    /// <summary>Sending stopped by the abuse self-lock (bounce/complaint rates, SenderReputation) until an admin lifts it.</summary>
+    public DateTimeOffset? SendingLockedAt { get; set; }
+
+    public string? SendingLockReason { get; set; }
 }
 
 public enum MailboxOwnerKind { User, Shared }

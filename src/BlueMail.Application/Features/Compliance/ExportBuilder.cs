@@ -191,12 +191,16 @@ public sealed class ExportBuilder(BlueMailDbContext db, PgMailStore store, BlobS
     public async Task TenantAsync(ZipArchive zip, Guid tenantId, Func<Task> tick, CancellationToken ct)
     {
         var users = await db.Users.IgnoreQueryFilters().AsNoTracking().Where(u => u.TenantId == tenantId && u.DeletedAt == null).OrderBy(u => u.PrimaryEmail).ToListAsync(ct);
+        var quotas = await db.Mailboxes.IgnoreQueryFilters().AsNoTracking()
+            .Where(m => m.TenantId == tenantId && m.OwnerKind == MailboxOwnerKind.User && m.DeletedAt == null)
+            .ToDictionaryAsync(m => m.OwnerId, m => m.QuotaBytes, ct);
         var csv = new StringBuilder("﻿email,name,status,admin,quota_bytes,created_at\r\n");
         foreach (var u in users)
         {
             csv.Append(string.Join(',', new[]
             {
-                u.PrimaryEmail, u.DisplayName, u.Status.ToString(), u.IsTenantAdmin ? "yes" : "no", u.QuotaBytes.ToString(CultureInfo.InvariantCulture),
+                u.PrimaryEmail, u.DisplayName, u.Status.ToString(), u.IsTenantAdmin ? "yes" : "no",
+                (quotas.TryGetValue(u.Id, out var quota) ? quota : 0).ToString(CultureInfo.InvariantCulture),
                 u.CreatedAt.UtcDateTime.ToString("u", CultureInfo.InvariantCulture),
             }.Select(Csv))).Append("\r\n");
             await UserDataAsync(zip, tenantId, u.Id, "users/" + FileName(u.PrimaryEmail) + "/", tick, ct);

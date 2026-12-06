@@ -1962,10 +1962,6 @@ namespace BlueMail.Infrastructure.Persistence.Migrations
                         .HasColumnType("character varying(3)")
                         .HasColumnName("hour_cycle");
 
-                    b.Property<bool>("ImapEnabled")
-                        .HasColumnType("boolean")
-                        .HasColumnName("imap_enabled");
-
                     b.Property<bool>("IsPlatformAdmin")
                         .HasColumnType("boolean")
                         .HasColumnName("is_platform_admin");
@@ -1993,10 +1989,6 @@ namespace BlueMail.Infrastructure.Persistence.Migrations
                         .HasColumnType("character varying(320)")
                         .HasColumnName("primary_email");
 
-                    b.Property<long>("QuotaBytes")
-                        .HasColumnType("bigint")
-                        .HasColumnName("quota_bytes");
-
                     b.Property<DateTimeOffset?>("RegionalSettingsChosenAt")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("regional_settings_chosen_at");
@@ -2005,14 +1997,6 @@ namespace BlueMail.Infrastructure.Persistence.Migrations
                         .HasMaxLength(64)
                         .HasColumnType("character varying(64)")
                         .HasColumnName("security_stamp");
-
-                    b.Property<string>("SendingLockReason")
-                        .HasColumnType("text")
-                        .HasColumnName("sending_lock_reason");
-
-                    b.Property<DateTimeOffset?>("SendingLockedAt")
-                        .HasColumnType("timestamp with time zone")
-                        .HasColumnName("sending_locked_at");
 
                     b.Property<string>("Status")
                         .IsRequired()
@@ -4090,6 +4074,10 @@ namespace BlueMail.Infrastructure.Persistence.Migrations
                         .HasColumnType("bigint")
                         .HasColumnName("highest_modseq");
 
+                    b.Property<bool>("ImapEnabled")
+                        .HasColumnType("boolean")
+                        .HasColumnName("imap_enabled");
+
                     b.Property<string>("LockReason")
                         .HasMaxLength(64)
                         .HasColumnType("character varying(64)")
@@ -4108,6 +4096,18 @@ namespace BlueMail.Infrastructure.Persistence.Migrations
                         .HasMaxLength(32)
                         .HasColumnType("character varying(32)")
                         .HasColumnName("owner_kind");
+
+                    b.Property<long>("QuotaBytes")
+                        .HasColumnType("bigint")
+                        .HasColumnName("quota_bytes");
+
+                    b.Property<string>("SendingLockReason")
+                        .HasColumnType("text")
+                        .HasColumnName("sending_lock_reason");
+
+                    b.Property<DateTimeOffset?>("SendingLockedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("sending_locked_at");
 
                     b.Property<Guid>("TenantId")
                         .HasColumnType("uuid")

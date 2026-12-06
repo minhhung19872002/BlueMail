@@ -73,7 +73,8 @@ public sealed class ReportHandler(BlueMailDbContext db) : IRequestHandler<Report
                                   let mb = db.Mailboxes.Where(m => m.OwnerId == u.Id).Select(m => m.Id).FirstOrDefault()
                                   select new
                                   {
-                                      u.PrimaryEmail, u.QuotaBytes,
+                                      u.PrimaryEmail,
+                                      QuotaBytes = db.Mailboxes.Where(m => m.Id == mb).Select(m => m.QuotaBytes).FirstOrDefault(),
                                       Used = db.Messages.Where(m => m.MailboxId == mb && m.ExpungedAt == null && m.DeletedAt == null).Sum(m => (long?)m.Size) ?? 0,
                                   }).OrderByDescending(x => x.Used).Take(Limit + 1).ToListAsync(ct);
                 return Build(q.Kind, from, to, ["user", "used_mb", "quota_mb", "used_percent"],

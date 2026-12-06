@@ -205,7 +205,7 @@ public partial class DeliverabilityTests(StackFixture stack)
         mine.GetProperty("reason").GetString().Should().StartWith("hard_bounce_rate");
         mine.GetProperty("hardBounces").GetInt32().Should().Be(4);
         await Data(await admin.DeleteAsync($"/api/v1/admin/sending-locks/{user.Id}"));
-        (await Db(db => db.Users.IgnoreQueryFilters().Where(u => u.Id == user.Id).Select(u => u.SendingLockedAt).SingleAsync())).Should().BeNull();
+        (await Db(db => db.Mailboxes.IgnoreQueryFilters().Where(m => m.OwnerId == user.Id).Select(m => m.SendingLockedAt).SingleAsync())).Should().BeNull();
 
         // The rows that caused the lock are old news once the admin has looked: move them out of the window for other tests.
         await Db(db => db.OutboundMessages.IgnoreQueryFilters().Where(m => m.SenderUserId == user.Id && m.RfcMessageId!.StartsWith("bulk-"))

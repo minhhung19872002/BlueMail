@@ -197,13 +197,16 @@ public sealed class ListSendingLocksHandler(BlueMailDbContext db, ICurrentUser m
 {
     public async Task<IReadOnlyList<SendingLockDto>> Handle(ListSendingLocksQuery q, CancellationToken ct)
     {
-        var users = await db.Users.AsNoTracking().Where(u => u.TenantId == me.TenantId && u.SendingLockedAt != null && u.DeletedAt == null)
-            .OrderByDescending(u => u.SendingLockedAt).Take(200).ToListAsync(ct);
+        var users = await (from m in db.Mailboxes.AsNoTracking()
+                           join u in db.Users.AsNoTracking() on m.OwnerId equals u.Id
+                           where m.TenantId == me.TenantId && m.OwnerKind == MailboxOwnerKind.User && m.SendingLockedAt != null && m.DeletedAt == null && u.DeletedAt == null
+                           orderby m.SendingLockedAt descending
+                           select new { u.Id, u.PrimaryEmail, u.DisplayName, LockedAt = m.SendingLockedAt!.Value, m.SendingLockReason }).Take(200).ToListAsync(ct);
         var result = new List<SendingLockDto>();
         foreach (var u in users)
         {
             var s = await reputation.StatsAsync(u.Id, ct);
-            result.Add(new SendingLockDto(u.Id, u.PrimaryEmail, u.DisplayName, u.SendingLockedAt!.Value, u.SendingLockReason, s.Sent, s.HardBounces, s.Complaints));
+            result.Add(new SendingLockDto(u.Id, u.PrimaryEmail, u.DisplayName, u.LockedAt, u.SendingLockReason, s.Sent, s.HardBounces, s.Complaints));
         }
 
         return result;
@@ -216,8 +219,8 @@ public sealed class UnlockSendingHandler(BlueMailDbContext db, ICurrentUser me, 
 {
     public async Task<Unit> Handle(UnlockSendingCommand c, CancellationToken ct)
     {
-        var n = await db.Users.Where(u => u.Id == c.UserId && u.TenantId == me.TenantId && u.SendingLockedAt != null)
-            .ExecuteUpdateAsync(u => u.SetProperty(x => x.SendingLockedAt, (DateTimeOffset?)null).SetProperty(x => x.SendingLockReason, (string?)null), ct);
+        var n = await db.Mailboxes.Where(m => m.OwnerId == c.UserId && m.OwnerKind == MailboxOwnerKind.User && m.TenantId == me.TenantId && m.SendingLockedAt != null)
+            .ExecuteUpdateAsync(m => m.SetProperty(x => x.SendingLockedAt, (DateTimeOffset?)null).SetProperty(x => x.SendingLockReason, (string?)null), ct);
         if (n == 0)
         {
             throw AppException.NotFound();
