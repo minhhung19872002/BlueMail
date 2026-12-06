@@ -147,8 +147,9 @@ Các bước (phiên này làm, sau khi anh đồng ý; phối hợp phiên Driv
   `noreply@mail.bluestar.com.vn`, mật khẩu = mật khẩu ứng dụng, người gửi `noreply@mail.bluestar.com.vn`. Lưu trong bí mật của BlueID,
   không vào git.
 - BlueID và BlueMail cùng VM: container BlueID gọi `smtp.mail.bluestar.com.vn` sẽ ra IP công khai rồi quay lại chính máy (NAT hairpin)
-  — nếu nhà cung cấp không hỗ trợ, thêm `extra_hosts: smtp.mail.bluestar.com.vn:host-gateway` cho BlueID (chứng chỉ vẫn đúng tên).
-  Kiểm bằng một thư đặt lại mật khẩu.
+  — đã kiểm 2026-12-06: từ container trên VM, TCP tới 14.225.83.93:443 thông (Docker NAT hairpin), nên **không cần** `extra_hosts`;
+  lưu lượng không ra khỏi máy nên cũng không qua tường lửa của VNPT: BlueID gửi được qua 587 ngay cả trước N3. Kiểm bằng một thư
+  đặt lại mật khẩu.
 - Vòng phụ thuộc: SMTP của BlueMail kiểm mật khẩu ứng dụng **qua BlueID**. BlueID hỏng thì BlueID cũng không gửi được thư — chấp
   nhận được (thư hệ thống của BlueID vô nghĩa khi BlueID hỏng). BlueMail hỏng thì BlueID không gửi được mã/đặt lại mật khẩu: giữ cấu
   hình SMTP cũ của BlueID để quay lại (mục 8).
