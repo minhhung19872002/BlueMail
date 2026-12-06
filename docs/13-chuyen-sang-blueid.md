@@ -169,6 +169,12 @@ R5 ✅ (mục 3.4, đã dùng ở B1); R6 ✅ BlueID BUG-122 (BlueMail vẫn dù
   **Phía BlueMail (2026-12-05, D39)**: mỗi tên miền có `mail_routing` do quản trị viên tenant chọn (`AUTHORITATIVE` mặc định, `INTERNAL_RELAY`
   = địa chỉ không có hộp thư ở BlueMail được gửi ra theo MX), như accepted domain của Exchange; dev đặt `doitac.test` là relay. Yêu cầu
   với BlueID vẫn giữ: trường dịch vụ của tên miền sẽ là giá trị mặc định khi tên miền đến.
+- **R10. Đổi tài khoản người nghỉ việc thành hộp thư dùng chung** (2026-12-07, chủ sản phẩm chọn "chờ BlueID"; bước `convertToShared` của
+  hợp đồng quản trị BlueAdmin, docs/15 Q1). Hộp thư dùng chung của BlueMail là tài khoản tài nguyên `SHARED_MAILBOX` của BlueID (R1, hợp
+  đồng BlueID 8.6). Cần BlueID: một API (cho trung tâm quản trị) đổi tài khoản người thành `SHARED_MAILBOX` **giữ nguyên `sub` và địa
+  chỉ**, và một sự kiện (vd. `user.converted` với `kind` mới) để sản phẩm theo. Khi có, BlueMail: giữ hộp thư (không coi là người bị xoá,
+  D40), đổi chủ sang hộp thư dùng chung, cho người trong `grantAccessTo` toàn quyền; khai bước `convertToShared` (+ `grantAccessTo`).
+  Chưa có thì BlueMail không khai bước này (không tự tạo hộp thư dùng chung ngoài BlueID).
 
 ## 7. Rủi ro
 - Web dev với BlueID: `web/public/config.json` thêm `"auth": "bff"` (không commit), vite chuyển `/signin*`, `/signout*` tới API.

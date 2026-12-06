@@ -472,6 +472,7 @@ public sealed class SaveVacationHandler(BlueMailDbContext db, ICurrentUser me) :
         v.BlockCalendar = c.BlockCalendar;
         v.DeclineInvitations = c.DeclineInvitations;
         v.UpdatedAt = DateTimeOffset.UtcNow;
+        v.AdminSetAt = null; // the person's own answer now (docs/00 D43)
         await db.SaveChangesAsync(ct);
         await BlockCalendarAsync(v, ct);
         // A changed or restarted auto reply answers everyone again once (as Gmail).
@@ -655,7 +656,7 @@ public sealed class SetActiveForwardingHandler(BlueMailDbContext db, ICurrentUse
     public async Task<Unit> Handle(SetActiveForwardingCommand c, CancellationToken ct)
     {
         await using var tx = await db.Database.BeginTransactionAsync(ct);
-        await db.ForwardingAddresses.Where(f => f.UserId == me.UserId && f.IsActive).ExecuteUpdateAsync(f => f.SetProperty(x => x.IsActive, false), ct);
+        await db.ForwardingAddresses.Where(f => f.UserId == me.UserId && f.IsActive).ExecuteUpdateAsync(f => f.SetProperty(x => x.IsActive, false).SetProperty(x => x.AdminSetAt, (DateTimeOffset?)null), ct);
         string? target = null;
         if (c.Id is { } id)
         {
@@ -667,6 +668,7 @@ public sealed class SetActiveForwardingHandler(BlueMailDbContext db, ICurrentUse
 
             row.IsActive = true;
             row.KeepCopy = c.KeepCopy;
+            row.AdminSetAt = null; // the person's own forward now (docs/00 D43)
             target = row.TargetEmail;
             await db.SaveChangesAsync(ct);
         }

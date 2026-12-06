@@ -570,5 +570,16 @@
   "mail.off.result.exportRunning": "Đang xuất hộp thư.",
   "mail.off.result.exportReady": "Bản xuất đã sẵn sàng ở trang tuân thủ của BlueMail.",
   "mail.off.result.exportFailed": "Xuất hộp thư không thành công.",
-  "mail.center.audit.offboarding.run": "Chạy các bước nghỉ việc cho một người"
+  "mail.center.audit.offboarding.run": "Chạy các bước nghỉ việc cho một người",
+  "mail.off.forwardTo": "Chuyển tiếp thư của người này",
+  "mail.off.forwardTo.help": "Thư mới gửi tới người này được chuyển tới một đồng nghiệp, kể cả sau khi BlueID tắt tài khoản. Bộ lọc chuyển tiếp riêng của người đó ngừng chạy.",
+  "mail.off.forwardTo.address": "Chuyển tới",
+  "mail.off.forwardTo.keepCopy": "Giữ một bản trong hộp thư của người này",
+  "mail.off.autoReply": "Tự động trả lời người gửi",
+  "mail.off.autoReply.help": "Mọi người gửi nhận câu trả lời này (không lặp lại liên tục), kể cả sau khi BlueID tắt tài khoản.",
+  "mail.off.autoReply.message": "Nội dung trả lời",
+  "mail.off.result.forwardingSet": "Thư mới đã được chuyển tiếp.",
+  "mail.off.result.alreadyForwarding": "Thư đã được chuyển tới địa chỉ này rồi.",
+  "mail.off.result.autoReplySet": "Người gửi sẽ nhận câu trả lời tự động.",
+  "mail.off.result.alreadyAutoReplying": "Người gửi đã nhận câu trả lời này rồi."
 }

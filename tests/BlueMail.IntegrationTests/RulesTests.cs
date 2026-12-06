@@ -622,6 +622,13 @@ public partial class RulesTests(StackFixture stack)
             var kept = await Receive("thao@bluemail.test", $"From: an@acme.test\nTo: thao@bluemail.test\nSubject: left {tag}\nMessage-ID: <d{tag}@t>\n\nx\n", "an@acme.test");
             (await Queued(target)).Count.Should().Be(before);
             (await Labels(kept)).Should().Contain(SystemLabels.Inbox, "without the forward, keeping a copy is the only thing left");
+
+            // ...unless an administrator set the forward (BlueAdmin's leaver steps, the card): it goes on (docs/00 D43).
+            await Db(db => db.ForwardingAddresses.IgnoreQueryFilters().Where(f => f.Id == id)
+                .ExecuteUpdateAsync(f => f.SetProperty(x => x.AdminSetAt, DateTimeOffset.UtcNow)));
+            await Receive("thao@bluemail.test", $"From: an@acme.test\nTo: thao@bluemail.test\nSubject: handed {tag}\nMessage-ID: <h{tag}@t>\n\nx\n", "an@acme.test");
+            (await Queued(target)).Count.Should().Be(before + 1);
+            before++;
         }
         finally
         {
@@ -678,6 +685,13 @@ public partial class RulesTests(StackFixture stack)
             var kept = await Receive("somchai@bluemail.test", $"From: {other}\nTo: somchai@bluemail.test\nSubject: Hi {tag}\nMessage-ID: <v5{tag}@t>\n\nx\n", other);
             (await Labels(kept)).Should().Contain(SystemLabels.Inbox);
             (await Queued(other)).Should().BeEmpty();
+
+            // ...unless an administrator set the answer (BlueAdmin's leaver steps, the card): it goes on (docs/00 D43).
+            await Db(db => db.Vacations.IgnoreQueryFilters().Where(v => v.UserId == db.Users.IgnoreQueryFilters().Where(u => u.PrimaryEmail == "somchai@bluemail.test").Select(u => u.Id).First())
+                .ExecuteUpdateAsync(v => v.SetProperty(x => x.AdminSetAt, DateTimeOffset.UtcNow)));
+            var third = $"third.{tag}@partner.test";
+            await Receive("somchai@bluemail.test", $"From: {third}\nTo: somchai@bluemail.test\nSubject: Hi {tag}\nMessage-ID: <v6{tag}@t>\n\nx\n", third);
+            (await Queued(third)).Should().ContainSingle();
         }
         finally
         {

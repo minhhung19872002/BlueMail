@@ -106,6 +106,9 @@ public class Vacation : ITenantOwned
     public bool DeclineInvitations { get; set; }
 
     public DateTimeOffset UpdatedAt { get; set; }
+
+    /// <summary>Set by an administrator (card or leaver steps): keeps answering after the person is turned off at BlueID (docs/00 D43).</summary>
+    public DateTimeOffset? AdminSetAt { get; set; }
 }
 
 /// <summary>One auto reply per sender per <c>VacationRules.Interval</c> (UNIQUE user + sender).</summary>
@@ -134,6 +137,9 @@ public class ForwardingAddress : TenantEntity
 
     /// <summary>Keep BlueMail's copy in the Inbox; otherwise it goes to Trash after forwarding.</summary>
     public bool KeepCopy { get; set; } = true;
+
+    /// <summary>Set by an administrator (card or leaver steps): keeps forwarding after the person is turned off at BlueID (docs/00 D43).</summary>
+    public DateTimeOffset? AdminSetAt { get; set; }
 }
 
 /// <summary>

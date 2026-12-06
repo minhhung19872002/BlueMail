@@ -206,14 +206,20 @@ public sealed class MailboxRules(BlueMailDbContext db, PgMailStore store, System
         var spam = labels.Contains(SystemLabels.Spam);
 
         // Someone turned off at BlueID (a leaver) still receives mail, but nothing goes out in their name: no forwards (the
-        // mail then stays in the Inbox), no automatic replies (docs/00 D41).
+        // mail then stays in the Inbox), no automatic replies (docs/00 D41). Only what an administrator set (card, leaver steps)
+        // goes on: the forward and the automatic reply (docs/00 D43); the person's own filters do not forward.
         var turnedOff = userId is { } person && await IsTurnedOffAsync(person, ct);
+        if (turnedOff)
+        {
+            forwards.Clear();
+        }
 
         // 4. Automatic forwarding (never for spam, as Gmail).
-        if (userId is { } owner2 && !spam && !turnedOff)
+        if (userId is { } owner2 && !spam)
         {
             var active = await db.ForwardingAddresses.IgnoreQueryFilters().AsNoTracking()
-                .FirstOrDefaultAsync(x => x.TenantId == tenant && x.UserId == owner2 && x.IsActive && x.VerifiedAt != null && x.DeletedAt == null, ct);
+                .FirstOrDefaultAsync(x => x.TenantId == tenant && x.UserId == owner2 && x.IsActive && x.VerifiedAt != null && x.DeletedAt == null
+                                          && (!turnedOff || x.AdminSetAt != null), ct);
             if (active is not null)
             {
                 forwards.Add(active.TargetEmail);
@@ -225,8 +231,9 @@ public sealed class MailboxRules(BlueMailDbContext db, PgMailStore store, System
             }
         }
 
-        var verified = forwards.Count == 0 || userId is null || turnedOff ? [] : await VerifiedTargetsAsync(tenant, userId.Value, forwards, ct);
-        var vacation = userId is not null && !turnedOff && !spam && !labels.Contains(SystemLabels.Trash);
+        var verified = forwards.Count == 0 || userId is null ? [] : await VerifiedTargetsAsync(tenant, userId.Value, forwards, ct);
+        var vacation = userId is { } owner3 && !spam && !labels.Contains(SystemLabels.Trash)
+                       && (!turnedOff || await db.Vacations.IgnoreQueryFilters().AnyAsync(v => v.UserId == owner3 && v.TenantId == tenant && v.AdminSetAt != null, ct));
         var isImportant = important ?? (!spam && (org?.Important ?? false));
         if (FlagRequested(m, spam))
         {

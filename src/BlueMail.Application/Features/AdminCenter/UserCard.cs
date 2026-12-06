@@ -99,6 +99,33 @@ internal static class CardData
     public static string HtmlOf(string text) =>
         string.Join("<br>", text.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n').Select(l => WebUtility.HtmlEncode(l)));
 
+    /// <summary>
+    /// An administrator's forward (card, leaver steps): needs no code (Exchange's ForwardingSmtpAddress), only one is active (a database
+    /// rule), and it keeps working after the person is turned off at BlueID (docs/00 D43). Null target turns forwarding off.
+    /// </summary>
+    public static async Task SetForwardingAsync(BlueMailDbContext db, User user, string? target, bool keep, CancellationToken ct)
+    {
+        var rows = await db.ForwardingAddresses.Where(f => f.UserId == user.Id).ToListAsync(ct);
+        foreach (var other in rows.Where(r => r.IsActive && r.TargetEmail != target))
+        {
+            other.IsActive = false;
+            other.AdminSetAt = null;
+        }
+
+        await db.SaveChangesAsync(ct); // the old one off before the new one on (ux_forwarding_one_active)
+        if (target is null)
+        {
+            return;
+        }
+
+        var row = rows.FirstOrDefault(r => r.TargetEmail == target)
+                  ?? db.ForwardingAddresses.Add(new ForwardingAddress { TenantId = user.TenantId, UserId = user.Id, TargetEmail = target }).Entity;
+        row.VerifiedAt ??= DateTimeOffset.UtcNow;
+        row.IsActive = true;
+        row.KeepCopy = keep;
+        row.AdminSetAt = DateTimeOffset.UtcNow;
+    }
+
     public static long MinQuota => 100 * MiB;
     public static long MaxQuota => 100_000 * MiB;
 }
@@ -414,6 +441,7 @@ public sealed class PatchCenterCardHandler(BlueMailDbContext db, ICurrentUser me
                 }
 
                 vacation.UpdatedAt = DateTimeOffset.UtcNow;
+                vacation.AdminSetAt = vacation.UpdatedAt;
             }
         }
 
@@ -462,22 +490,6 @@ public sealed class PatchCenterCardHandler(BlueMailDbContext db, ICurrentUser me
 
         var target = changes.TryGetValue("forwardingAddress", out var t) ? (string?)t : (string?)current["forwardingAddress"];
         var keep = changes.TryGetValue("forwardingKeepCopy", out var k) ? (bool)k! : (bool)current["forwardingKeepCopy"]!;
-        var rows = await db.ForwardingAddresses.Where(f => f.UserId == user.Id).ToListAsync(ct);
-        foreach (var other in rows.Where(r => r.IsActive && r.TargetEmail != target))
-        {
-            other.IsActive = false;
-        }
-
-        await db.SaveChangesAsync(ct); // the old one off before the new one on (ux_forwarding_one_active)
-        if (target is null)
-        {
-            return;
-        }
-
-        var row = rows.FirstOrDefault(r => r.TargetEmail == target)
-                  ?? db.ForwardingAddresses.Add(new ForwardingAddress { TenantId = user.TenantId, UserId = user.Id, TargetEmail = target }).Entity;
-        row.VerifiedAt ??= DateTimeOffset.UtcNow;
-        row.IsActive = true;
-        row.KeepCopy = keep;
+        await CardData.SetForwardingAsync(db, user, target, keep, ct);
     }
 }

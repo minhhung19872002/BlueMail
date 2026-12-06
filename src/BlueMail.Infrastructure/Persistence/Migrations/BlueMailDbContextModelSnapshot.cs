@@ -3395,6 +3395,10 @@ namespace BlueMail.Infrastructure.Persistence.Migrations
                         .HasColumnName("id")
                         .HasDefaultValueSql("gen_random_uuid()");
 
+                    b.Property<DateTimeOffset?>("AdminSetAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("admin_set_at");
+
                     b.Property<DateTimeOffset?>("CodeExpiresAt")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("code_expires_at");
@@ -5474,6 +5478,10 @@ namespace BlueMail.Infrastructure.Persistence.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uuid")
                         .HasColumnName("user_id");
+
+                    b.Property<DateTimeOffset?>("AdminSetAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("admin_set_at");
 
                     b.Property<bool>("BlockCalendar")
                         .HasColumnType("boolean")

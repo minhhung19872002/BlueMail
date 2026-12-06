@@ -664,7 +664,7 @@ public sealed class AdminCenterTests(StackFixture stack)
         }
 
         var steps = (await Body(await center.GetAsync($"/blueadmin/v1/users/{sub}/offboarding"))).GetProperty("data").GetProperty("steps");
-        steps.EnumerateArray().Select(s => s.GetProperty("id").GetString()).Should().Equal("signOutEverywhere", "removeFromSharedAccess", "exportMailbox");
+        steps.EnumerateArray().Select(s => s.GetProperty("id").GetString()).Should().Equal("signOutEverywhere", "removeFromSharedAccess", "forwardTo", "autoReply", "exportMailbox");
         steps[0].GetProperty("title").GetString().Should().Be("Sign out of mail everywhere");
 
         static StringContent Json(string s) => new(s, System.Text.Encoding.UTF8, "application/json");
@@ -810,10 +810,68 @@ public sealed class AdminCenterTests(StackFixture stack)
             missing.AddRange(Untranslated((await Body(r)).GetProperty("data")).Select(k => $"{path}: {k}"));
         }
 
-        var steps = """{"steps":[{"id":"signOutEverywhere"},{"id":"removeFromSharedAccess"},{"id":"exportMailbox"}],"dryRun":true}""";
+        var steps = """{"steps":[{"id":"signOutEverywhere"},{"id":"removeFromSharedAccess"},{"id":"autoReply","parameters":{"message":"x"}},{"id":"exportMailbox"}],"dryRun":true}""";
         var preview = await center.PostAsync($"/blueadmin/v1/users/{user}/offboarding", new StringContent(steps, System.Text.Encoding.UTF8, "application/json"));
         missing.AddRange(Untranslated((await Body(preview)).GetProperty("data")).Select(k => "offboarding preview: " + k));
         missing.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Leaver_forwarding_and_automatic_answer_are_checked_set_by_the_administrator_and_not_run_twice()
+    {
+        var (center, tenant, user, domain, tid) = await TenantWithDomainAsync();
+        using var _c = center;
+        var colleague = "col-" + Guid.NewGuid().ToString("N")[..12];
+        using (var own = stack.BlueIdClient(stack.BlueId.UserToken(colleague, tid, $"{colleague}@{domain}")))
+        {
+            (await own.GetAsync("/api/v1/me")).EnsureSuccessStatusCode();
+        }
+
+        var steps = (await Body(await center.GetAsync($"/blueadmin/v1/users/{user}/offboarding"))).GetProperty("data").GetProperty("steps");
+        var forward = steps.EnumerateArray().Single(s => s.GetProperty("id").GetString() == "forwardTo").GetProperty("parameters");
+        forward.EnumerateArray().Select(f => (f.GetProperty("key").GetString(), f.GetProperty("type").GetString())).Should().Equal(("address", "user"), ("keepCopy", "bool"));
+        forward[0].GetProperty("required").GetBoolean().Should().BeTrue();
+
+        static StringContent Json(string s) => new(s, System.Text.Encoding.UTF8, "application/json");
+        async Task<List<(string?, string?)>> Errors(string body)
+        {
+            var r = await center.PostAsync($"/blueadmin/v1/users/{user}/offboarding", Json(body));
+            r.StatusCode.Should().Be(HttpStatusCode.BadRequest, body);
+            return [.. (await Body(r)).GetProperty("errors").EnumerateArray().Select(e => (e.GetProperty("field").GetString(), e.GetProperty("code").GetString()))];
+        }
+
+        (await Errors("""{"steps":[{"id":"forwardTo"},{"id":"autoReply","parameters":{"message":" "}}],"dryRun":true}"""))
+            .Should().BeEquivalentTo([("forwardTo.address", "field_required"), ("autoReply.message", "field_required")]);
+        static string Steps(object steps, object? more = null) => System.Text.Json.JsonSerializer.Serialize(new { steps, dryRun = more is null ? (bool?)true : null, requestId = more });
+        (await Errors(Steps(new object[] { new { id = "forwardTo", parameters = new { address = user.ToString(), cc = "x" } } })))
+            .Should().BeEquivalentTo([("forwardTo.cc", "field_unknown"), ("forwardTo.address", "field_invalid")], "not to the leaver themself");
+        (await Errors(Steps(new object[] { new { id = "forwardTo", parameters = new { address = $"nobody-{Guid.NewGuid():N}" } } })))
+            .Should().Equal(("forwardTo.address", "field_invalid"));
+
+        var chosen = new object[]
+        {
+            new { id = "autoReply", parameters = new { message = $"I left.\nWrite to <{colleague}@{domain}>." } },
+            new { id = "forwardTo", parameters = new { address = colleague, keepCopy = false } },
+        };
+        var preview = await center.PostAsync($"/blueadmin/v1/users/{user}/offboarding", Json(Steps(chosen)));
+        (await Body(preview)).GetProperty("data").GetProperty("results").EnumerateArray().Select(r => (r.GetProperty("id").GetString(), r.GetProperty("status").GetString()))
+            .Should().Equal(("forwardTo", "WOULD_SUCCEED"), ("autoReply", "WOULD_SUCCEED"));
+
+        var run = await center.PostAsync($"/blueadmin/v1/users/{user}/offboarding", Json(Steps(chosen, Guid.NewGuid())));
+        run.StatusCode.Should().Be(HttpStatusCode.OK, await run.Content.ReadAsStringAsync());
+        (await Body(run)).GetProperty("data").GetProperty("results").EnumerateArray().Select(r => r.GetProperty("status").GetString()).Should().Equal("SUCCEEDED", "SUCCEEDED");
+        await using (var scope = stack.BlueIdApi.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<BlueMail.Infrastructure.Persistence.BlueMailDbContext>();
+            var fw = Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.IgnoreQueryFilters(db.ForwardingAddresses).Single(f => f.UserId == user && f.IsActive);
+            (fw.TargetEmail, fw.KeepCopy, fw.VerifiedAt is not null, fw.AdminSetAt is not null).Should().Be(($"{colleague}@{domain}", false, true, true));
+            var v = Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.IgnoreQueryFilters(db.Vacations).Single(x => x.UserId == user);
+            (v.Enabled, v.AdminSetAt is not null).Should().Be((true, true));
+            v.Html.Should().Be($"I left.<br>Write to &lt;{colleague}@{domain}&gt;.");
+        }
+
+        var second = await center.PostAsync($"/blueadmin/v1/users/{user}/offboarding", Json(Steps(chosen, Guid.NewGuid())));
+        (await Body(second)).GetProperty("data").GetProperty("results").EnumerateArray().Select(r => r.GetProperty("status").GetString()).Should().Equal("SKIPPED", "SKIPPED");
     }
 
     [Fact]

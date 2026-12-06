@@ -6,6 +6,7 @@ using BlueMail.Domain.Admin;
 using BlueMail.Domain.Audit;
 using BlueMail.Domain.Compliance;
 using BlueMail.Domain.Identity;
+using BlueMail.Domain.Mail;
 using BlueMail.Infrastructure.Audit;
 using BlueMail.Infrastructure.Persistence;
 using BlueMail.Infrastructure.Security;
@@ -16,7 +17,7 @@ using Npgsql;
 namespace BlueMail.Application.Features.AdminCenter;
 
 // BlueAdmin's product admin contract 6 and 8 (docs/00 D42): BlueMail's steps when a person leaves, and the operation a long step runs as.
-// Only steps BlueMail does entirely on its own are offered; convertToShared, forwardTo and autoReply wait for decisions (docs/15).
+// forwardTo and autoReply keep working after BlueID turns the person off (docs/00 D43); convertToShared waits for BlueID (docs/13 R10).
 
 public sealed record CenterStepDto(string Id, string TitleKey, string Title, string DescriptionKey, string Description, bool DefaultSelected, bool Destructive,
     IReadOnlyList<string> Requires, IReadOnlyList<string> Conflicts, IReadOnlyList<CenterFieldDto> Parameters);
@@ -39,8 +40,24 @@ public static class CenterOperations
     [
         ("signOutEverywhere", true),
         ("removeFromSharedAccess", true),
+        ("forwardTo", false),
+        ("autoReply", false),
         ("exportMailbox", false),
     ];
+
+    /// <summary>The parameters of each step (contract 6.1: field descriptors).</summary>
+    public static readonly IReadOnlyDictionary<string, IReadOnlyList<(string Key, string Type, object? Value, Dictionary<string, object>? Constraints)>> Parameters =
+        new Dictionary<string, IReadOnlyList<(string, string, object?, Dictionary<string, object>?)>>
+        {
+            ["forwardTo"] = [("address", "user", null, null), ("keepCopy", "bool", true, null)],
+            ["autoReply"] = [("message", "text", null, new() { ["maxLength"] = MaxMessage })],
+        };
+
+    public const int MaxMessage = 10_000;
+
+    public static CenterFieldDto Parameter(string step, (string Key, string Type, object? Value, Dictionary<string, object>? Constraints) p, CultureInfo c) =>
+        new(p.Key, p.Type, $"mail.off.{step}.{p.Key}", CenterText.Of($"mail.off.{step}.{p.Key}", c), null, null, p.Value, true, true, null, p.Constraints, null,
+            null);
 
     public static string IdOf(CenterRequest r) => "op_" + r.Id.ToString("N");
 
@@ -91,7 +108,8 @@ public sealed class GetCenterOffboardingHandler(BlueMailDbContext db) : IRequest
         }
 
         return new CenterStepsDto([.. CenterOperations.Steps.Select(s => new CenterStepDto(s.Id, $"mail.off.{s.Id}", CenterText.Of($"mail.off.{s.Id}", q.Culture),
-            $"mail.off.{s.Id}.help", CenterText.Of($"mail.off.{s.Id}.help", q.Culture), s.DefaultSelected, false, [], [], []))]);
+            $"mail.off.{s.Id}.help", CenterText.Of($"mail.off.{s.Id}.help", q.Culture), s.DefaultSelected, false, [], [],
+            CenterOperations.Parameters.TryGetValue(s.Id, out var ps) ? [.. ps.Select(p => CenterOperations.Parameter(s.Id, p, q.Culture))] : []))]);
     }
 }
 
@@ -109,7 +127,8 @@ public sealed class RunCenterOffboardingHandler(BlueMailDbContext db, ICurrentUs
             throw AppException.NotFound("user_not_found");
         }
 
-        var (steps, dryRun, requestId) = Read(c.Body);
+        var (steps, parameters, dryRun, requestId) = Read(c.Body);
+        var input = await InputAsync(steps, parameters, user, ct);
         var culture = c.Culture;
         if (dryRun)
         {
@@ -121,6 +140,8 @@ public sealed class RunCenterOffboardingHandler(BlueMailDbContext db, ICurrentUs
                     "removeFromSharedAccess" when !await db.SharedMailboxMembers.AnyAsync(m => m.UserId == user.Id, ct) =>
                         CenterOperations.Result(step, "SKIPPED", "mail.off.result.noSharedAccess", culture),
                     "exportMailbox" when await ExportBlockerAsync(user, ct) is { } why => CenterOperations.Result(step, "WOULD_FAIL", why, culture),
+                    "forwardTo" when await ForwardingInPlaceAsync(user, input, ct) => CenterOperations.Result(step, "SKIPPED", "mail.off.result.alreadyForwarding", culture),
+                    "autoReply" when await AutoReplyInPlaceAsync(user, input, ct) => CenterOperations.Result(step, "SKIPPED", "mail.off.result.alreadyAutoReplying", culture),
                     _ => CenterOperations.Result(step, "WOULD_SUCCEED", null, culture),
                 });
             }
@@ -154,7 +175,7 @@ public sealed class RunCenterOffboardingHandler(BlueMailDbContext db, ICurrentUs
         var results = new List<CenterStepResultDto>();
         foreach (var step in steps)
         {
-            results.Add(await RunAsync(step, user, row, culture, ct));
+            results.Add(await RunAsync(step, user, input, row, culture, ct));
         }
 
         row.Results = JsonSerializer.Serialize(results, JsonSerializerOptions.Web);
@@ -177,10 +198,11 @@ public sealed class RunCenterOffboardingHandler(BlueMailDbContext db, ICurrentUs
         return new CenterOffboardingResultDto(operation?.Results ?? [.. stored.Select(s => CenterOperations.Result(s.Id, s.Status, s.MessageKey, c))], operation);
     }
 
-    private static (List<string> Steps, bool DryRun, Guid? RequestId) Read(JsonElement body)
+    private static (List<string> Steps, Dictionary<string, JsonElement> Parameters, bool DryRun, Guid? RequestId) Read(JsonElement body)
     {
         var errors = new List<FieldError>();
         var steps = new List<string>();
+        var parameters = new Dictionary<string, JsonElement>();
         if (body.ValueKind != JsonValueKind.Object || !body.TryGetProperty("steps", out var list) || list.ValueKind != JsonValueKind.Array || list.GetArrayLength() == 0)
         {
             throw new ValidationFailedException([new FieldError("steps", "field_required")]);
@@ -200,6 +222,10 @@ public sealed class RunCenterOffboardingHandler(BlueMailDbContext db, ICurrentUs
             }
 
             steps.Add(id);
+            if (s.TryGetProperty("parameters", out var ps) && ps.ValueKind != JsonValueKind.Null)
+            {
+                parameters[id] = ps;
+            }
         }
 
         var dryRun = body.TryGetProperty("dryRun", out var d) && d.ValueKind == JsonValueKind.True;
@@ -223,7 +249,112 @@ public sealed class RunCenterOffboardingHandler(BlueMailDbContext db, ICurrentUs
         }
 
         // Steps run in the order BlueMail declares them, whatever order they were sent in.
-        return ([.. CenterOperations.Steps.Select(x => x.Id).Where(steps.Contains)], dryRun, requestId);
+        return ([.. CenterOperations.Steps.Select(x => x.Id).Where(steps.Contains)], parameters, dryRun, requestId);
+    }
+
+    private sealed record StepInput(User? ForwardTo, bool KeepCopy, string? Message);
+
+    /// <summary>Checks the parameters of the chosen steps (contract 3.4 field errors, named "step.parameter").</summary>
+    private async Task<StepInput> InputAsync(List<string> steps, Dictionary<string, JsonElement> parameters, User leaver, CancellationToken ct)
+    {
+        var errors = new List<FieldError>();
+        User? forwardTo = null;
+        var keepCopy = true;
+        string? message = null;
+        foreach (var step in steps)
+        {
+            var known = CenterOperations.Parameters.GetValueOrDefault(step) ?? [];
+            var given = parameters.GetValueOrDefault(step);
+            if (given.ValueKind is not (JsonValueKind.Undefined or JsonValueKind.Object))
+            {
+                errors.Add(new FieldError($"{step}.parameters", "field_invalid"));
+                continue;
+            }
+
+            if (given.ValueKind == JsonValueKind.Object)
+            {
+                errors.AddRange(given.EnumerateObject().Where(p => known.All(k => k.Key != p.Name)).Select(p => new FieldError($"{step}.{p.Name}", "field_unknown")));
+            }
+
+            JsonElement Get(string key) => given.ValueKind == JsonValueKind.Object && given.TryGetProperty(key, out var v) ? v : default;
+            switch (step)
+            {
+                case "forwardTo":
+                {
+                    var address = Get("address");
+                    if (address.ValueKind is JsonValueKind.Undefined or JsonValueKind.Null)
+                    {
+                        errors.Add(new FieldError("forwardTo.address", "field_required"));
+                    }
+                    else if (address.ValueKind != JsonValueKind.String || address.GetString() is not { Length: > 0 and <= 200 } sub
+                             || await ForwardTargetAsync(sub, leaver, ct) is not { } target)
+                    {
+                        errors.Add(new FieldError("forwardTo.address", "field_invalid"));
+                    }
+                    else
+                    {
+                        forwardTo = target;
+                    }
+
+                    var keep = Get("keepCopy");
+                    if (keep.ValueKind is JsonValueKind.True or JsonValueKind.False)
+                    {
+                        keepCopy = keep.GetBoolean();
+                    }
+                    else if (keep.ValueKind is not (JsonValueKind.Undefined or JsonValueKind.Null))
+                    {
+                        errors.Add(new FieldError("forwardTo.keepCopy", "field_invalid"));
+                    }
+
+                    break;
+                }
+
+                case "autoReply":
+                {
+                    var text = Get("message");
+                    if (text.ValueKind is JsonValueKind.Undefined or JsonValueKind.Null || (text.ValueKind == JsonValueKind.String && string.IsNullOrWhiteSpace(text.GetString())))
+                    {
+                        errors.Add(new FieldError("autoReply.message", "field_required"));
+                    }
+                    else if (text.ValueKind != JsonValueKind.String || text.GetString()!.Length > CenterOperations.MaxMessage)
+                    {
+                        errors.Add(new FieldError("autoReply.message", "field_invalid"));
+                    }
+                    else
+                    {
+                        message = text.GetString()!.Trim();
+                    }
+
+                    break;
+                }
+            }
+        }
+
+        return errors.Count > 0 ? throw new ValidationFailedException(errors) : new StepInput(forwardTo, keepCopy, message);
+    }
+
+    /// <summary>The person mail goes to: someone else of the organisation, active, with a mailbox here (named by BlueID sub).</summary>
+    private async Task<User?> ForwardTargetAsync(string sub, User leaver, CancellationToken ct)
+    {
+        var id = BlueMail.Infrastructure.Configuration.BlueIdKeys.Of(sub);
+        if (id == leaver.Id)
+        {
+            return null;
+        }
+
+        var target = await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == id && u.DeletedAt == null && u.Status == UserStatus.Active, ct);
+        return target is not null && await db.Mailboxes.AnyAsync(m => m.OwnerId == id && m.DeletedAt == null && m.LockedAt == null, ct) ? target : null;
+    }
+
+    private Task<bool> ForwardingInPlaceAsync(User user, StepInput input, CancellationToken ct) =>
+        db.ForwardingAddresses.AnyAsync(f => f.UserId == user.Id && f.IsActive && f.AdminSetAt != null && f.TargetEmail == input.ForwardTo!.PrimaryEmail
+                                             && f.KeepCopy == input.KeepCopy, ct);
+
+    private Task<bool> AutoReplyInPlaceAsync(User user, StepInput input, CancellationToken ct)
+    {
+        var html = CardData.HtmlOf(input.Message!);
+        return db.Vacations.AnyAsync(v => v.UserId == user.Id && v.Enabled && v.AdminSetAt != null && v.Html == html && v.StartAt == null && v.EndAt == null
+                                          && v.ExternalHtml == null && !v.OnlyContacts && !v.OnlyOrganization, ct);
     }
 
     private async Task<string?> ExportBlockerAsync(User user, CancellationToken ct)
@@ -239,10 +370,45 @@ public sealed class RunCenterOffboardingHandler(BlueMailDbContext db, ICurrentUs
             : null;
     }
 
-    private async Task<CenterStepResultDto> RunAsync(string step, User user, CenterRequest row, CultureInfo c, CancellationToken ct)
+    private async Task<CenterStepResultDto> RunAsync(string step, User user, StepInput input, CenterRequest row, CultureInfo c, CancellationToken ct)
     {
         switch (step)
         {
+            case "forwardTo":
+            {
+                if (await ForwardingInPlaceAsync(user, input, ct))
+                {
+                    return CenterOperations.Result(step, "SKIPPED", "mail.off.result.alreadyForwarding", c);
+                }
+
+                await CardData.SetForwardingAsync(db, user, input.ForwardTo!.PrimaryEmail, input.KeepCopy, ct);
+                await db.SaveChangesAsync(ct);
+                return CenterOperations.Result(step, "SUCCEEDED", "mail.off.result.forwardingSet", c);
+            }
+
+            case "autoReply":
+            {
+                if (await AutoReplyInPlaceAsync(user, input, ct))
+                {
+                    return CenterOperations.Result(step, "SKIPPED", "mail.off.result.alreadyAutoReplying", c);
+                }
+
+                // Every sender gets it, for as long as the mailbox receives: no dates, no "only contacts/organisation".
+                var v = await db.Vacations.FirstOrDefaultAsync(x => x.UserId == user.Id, ct)
+                        ?? db.Vacations.Add(new Vacation { UserId = user.Id, TenantId = user.TenantId }).Entity;
+                v.Enabled = true;
+                v.Html = CardData.HtmlOf(input.Message!);
+                v.ExternalHtml = null;
+                v.StartAt = null;
+                v.EndAt = null;
+                v.OnlyContacts = false;
+                v.OnlyOrganization = false;
+                v.UpdatedAt = DateTimeOffset.UtcNow;
+                v.AdminSetAt = v.UpdatedAt;
+                await db.SaveChangesAsync(ct);
+                return CenterOperations.Result(step, "SUCCEEDED", "mail.off.result.autoReplySet", c);
+            }
+
             case "signOutEverywhere":
             {
                 // A new stamp ends web sessions and open IMAP/SMTP connections (MailLoginService.StillValidAsync).

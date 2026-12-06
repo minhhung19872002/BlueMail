@@ -605,6 +605,7 @@ BlueID gửi `user.deleted` với `permanent=true` (sau 30 ngày xoá mềm) và
   vì "không giữ bản sao" của chuyển tiếp. Thư hẹn giờ của họ không gửi (BUG-111).
 - `by-address`: bí danh của người bị tắt có hộp thư ở đây → nhận; người bị tắt chưa có hộp thư ở đây → 550 (không có chỗ để nhận).
 - Phương án khác đã cân nhắc: từ chối mọi thư (như Google Workspace với người bị tạm ngưng) — mất thư gửi tới trong lúc tắt tạm thời.
+- Ngoại lệ: chuyển tiếp và trả lời tự động **do quản trị viên đặt** vẫn chạy (D43).
 
 ## D42. Hợp đồng quản trị của BlueAdmin: `/blueadmin/v1` chỉ cho thẻ của trung tâm quản trị (2026-12-06)
 
@@ -627,3 +628,15 @@ BlueID gửi `user.deleted` với `permanent=true` (sau 30 ngày xoá mềm) và
   `mail.user_activity_days` một dòng mỗi người mỗi ngày (`ActivityRecorder`, Valkey `bm:act:<ngày>:<người>` chặn ghi lặp, lỗi Valkey → bỏ
   qua chứ không ghi DB mỗi yêu cầu). Không ghi gì về việc họ làm. Lời gọi của trung tâm quản trị (thẻ `mail.admin`) không tính là dùng thư.
   Bảng nằm trong `PersonalDataEraser.PersonalTables`. Thư gửi/nhận đếm theo người nhận từ nhật ký thư (`mta.mail_log`).
+
+## D43. Chuyển tiếp và trả lời tự động do quản trị viên đặt vẫn chạy khi người bị tắt (chủ sản phẩm chọn 2026-12-07)
+
+- Bối cảnh: bước nghỉ việc `forwardTo`/`autoReply` của BlueAdmin (hợp đồng quản trị 6, docs/15 Q2) vô nghĩa nếu D41 chặn chúng ngay khi
+  BlueID tắt người đó.
+- Chọn: `mail.forwarding.admin_set_at` / `mail.vacation.admin_set_at` đánh dấu cái quản trị viên đặt (thẻ người dùng P-MAIL-04, bước
+  nghỉ việc P-MAIL-05). Người bị tắt: chuyển tiếp có dấu và trả lời tự động có dấu vẫn chạy; bộ lọc chuyển tiếp riêng của họ, chuyển tiếp
+  họ tự đặt, trả lời vắng mặt họ tự đặt và tự từ chối lời mời họp vẫn không chạy (D41). Người tự sửa cài đặt (khi còn hoạt động) → bỏ dấu.
+  Chính sách chuyển tiếp ra ngoài vẫn áp dụng.
+- `forwardTo` chỉ tới một người khác của tổ chức, đang hoạt động và có hộp thư không khoá (tham số `address` là `sub` BlueID);
+  `autoReply` trả lời mọi người gửi, không hạn ngày (vẫn một lần mỗi người gửi mỗi khoảng, RFC 3834).
+- Giới hạn: gỡ giấy phép thư thì hộp thư bị khoá và thư đến bị từ chối, nên BlueAdmin phải chạy bước của BlueMail trước khi gỡ giấy phép.

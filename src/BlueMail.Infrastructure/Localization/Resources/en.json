@@ -570,5 +570,16 @@
   "mail.off.result.exportRunning": "The export is running.",
   "mail.off.result.exportReady": "The export is ready in BlueMail's compliance pages.",
   "mail.off.result.exportFailed": "The export failed.",
-  "mail.center.audit.offboarding.run": "Ran leaver steps for a person"
+  "mail.center.audit.offboarding.run": "Ran leaver steps for a person",
+  "mail.off.forwardTo": "Forward the person's mail",
+  "mail.off.forwardTo.help": "New mail to the person goes on to a colleague, also after BlueID turns the person off. Their own forwarding filters stop.",
+  "mail.off.forwardTo.address": "Forward to",
+  "mail.off.forwardTo.keepCopy": "Keep a copy in the person's mailbox",
+  "mail.off.autoReply": "Answer senders automatically",
+  "mail.off.autoReply.help": "Every sender gets this answer (at most once in a while), also after BlueID turns the person off.",
+  "mail.off.autoReply.message": "Answer",
+  "mail.off.result.forwardingSet": "New mail is forwarded.",
+  "mail.off.result.alreadyForwarding": "Mail is already forwarded there.",
+  "mail.off.result.autoReplySet": "Senders get the automatic answer.",
+  "mail.off.result.alreadyAutoReplying": "Senders already get this answer."
 }
