@@ -161,14 +161,21 @@ public class ComplianceMigrationTests(StackFixture stack)
         var (_, _, sourceMailbox) = await Who(sourceEmail);
         var token = stack.BlueId.UserToken(sourceUser.ToString(), sourceTenant.ToString(), sourceEmail, licenses: ["mail.standard"]);
         var subject = "m365 " + Guid.NewGuid().ToString("N")[..10];
-        await using (var scope = stack.ApiScope())
+        // Two more whose content the source cannot read: they are reported, the rest still comes over.
+        foreach (var (s, broken) in new[] { (subject + " a", true), (subject, false), (subject + " b", true) })
         {
+            await using var scope = stack.ApiScope();
             var raw = new MemoryStream(Encoding.UTF8.GetBytes(
-                $"From: x@doitac.test\r\nTo: {sourceEmail}\r\nSubject: {subject}\r\nMessage-ID: <{Guid.NewGuid()}@m365.test>\r\n\r\nbody\r\n"));
+                $"From: x@doitac.test\r\nTo: {sourceEmail}\r\nSubject: {s}\r\nMessage-ID: <{Guid.NewGuid()}@m365.test>\r\n\r\nbody\r\n"));
+            var sha = SHA256.HashData(raw.ToArray());
             var facts = MessageFacts.Extract(MimeMessage.Parse(raw), raw);
             raw.Position = 0;
             await scope.ServiceProvider.GetRequiredService<PgMailStore>().DeliverAsync(new DeliveryRequest(
                 sourceTenant, raw, facts, [new MailboxDelivery(sourceMailbox, [SystemLabels.Inbox])], DateTimeOffset.UtcNow));
+            if (broken)
+            {
+                await stack.Api.Services.GetRequiredService<Amazon.S3.IAmazonS3>().DeleteObjectAsync(BlobStore.Bucket, BlobStore.ObjectKey(sourceTenant, sha));
+            }
         }
 
         var tls = Path.Combine(StackFixture.RepoRoot(), "deploy", "dev", "postfix", "tls");
@@ -223,6 +230,8 @@ public class ComplianceMigrationTests(StackFixture stack)
             var id = (await Data(await admin.PostAsJsonAsync("/api/v1/admin/imports", new { userId = target, source = Source("app-secret") }))).GetGuid();
             var job = await WaitJob(admin, "/api/v1/admin/imports", id);
             job.GetProperty("status").GetString().Should().Be("DONE", job.ToString());
+            (await Db(db => db.ImportErrors.IgnoreQueryFilters().Where(e => e.JobId == id).Select(e => e.Code).ToListAsync()))
+                .Should().Equal(["source_unreadable", "source_unreadable"], "the two messages the source could not give are reported");
             (await Db(db => db.Messages.IgnoreQueryFilters().AnyAsync(m => m.MailboxId == targetMailbox && m.Subject == subject && m.ExpungedAt == null)))
                 .Should().BeTrue("the Microsoft 365 mail arrived in anna's mailbox");
             (await Db(db => db.ImportJobs.IgnoreQueryFilters().Where(j => j.Id == id).Select(j => new { j.PasswordCipher, j.OAuthClientId }).SingleAsync()))

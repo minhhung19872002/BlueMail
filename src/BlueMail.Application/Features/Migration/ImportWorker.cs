@@ -198,43 +198,58 @@ internal sealed class ImportRun(IServiceProvider sp, ImportJob job)
             var (folderSystem, folderUser) = ImportMapping.Folder(folder);
             foreach (var batch in todo.Where(u => sizes.GetValueOrDefault(u) <= MailImporter.MaxMessageBytes).Chunk(ImportWorker.FetchBatch))
             {
-                await client.UidFetchAsync(batch, withBody: true, async m =>
+                var answered = new HashSet<uint>();
+                try
                 {
-                    var flags = ImportMapping.Flags(m.Flags);
-                    if (flags.Deleted)
+                    await client.UidFetchAsync(batch, withBody: true, async m =>
                     {
-                        _skipped++; // marked for deletion on the source: not carried over
-                        return;
-                    }
+                        answered.Add(m.Uid);
+                        var flags = ImportMapping.Flags(m.Flags);
+                        if (flags.Deleted)
+                        {
+                            _skipped++; // marked for deletion on the source: not carried over
+                            return;
+                        }
 
-                    var system = new List<string>();
-                    var user = new List<IReadOnlyList<string>>();
-                    if (gmail)
+                        var system = new List<string>();
+                        var user = new List<IReadOnlyList<string>>();
+                        if (gmail)
+                        {
+                            var (s, u) = ImportMapping.GmailLabels(m.GmailLabels);
+                            system.AddRange(s);
+                            user.AddRange(u);
+                        }
+
+                        if (folderSystem is not null)
+                        {
+                            system.Add(folderSystem);
+                        }
+
+                        if (folderUser is not null && !gmail)
+                        {
+                            user.Add(folderUser);
+                        }
+
+                        if (flags.Flagged)
+                        {
+                            system.Add(SystemLabels.Starred);
+                        }
+
+                        await using var content = m.Body!.OpenRead();
+                        await ImportOneAsync(access, labels, folder.Name, m.Uid, new ImportItem(folderKey + m.Uid, content, m.InternalDate, system, user,
+                            flags.Seen, flags.Answered, flags.Forwarded, flags.Keywords), ct);
+                    }, ct);
+                }
+                catch (ImapCommandException e) when (e.Response.Status == ImapStatus.No)
+                {
+                    // The source could not give some of these (Exchange and BlueMail answer the others, then NO): report
+                    // each one left out and go on; running the import again later picks them up.
+                    foreach (var uid in batch.Where(u => !answered.Contains(u)))
                     {
-                        var (s, u) = ImportMapping.GmailLabels(m.GmailLabels);
-                        system.AddRange(s);
-                        user.AddRange(u);
+                        await ErrorAsync(folder.Name, uid, "source_unreadable", e.Response.Text, ct);
                     }
+                }
 
-                    if (folderSystem is not null)
-                    {
-                        system.Add(folderSystem);
-                    }
-
-                    if (folderUser is not null && !gmail)
-                    {
-                        user.Add(folderUser);
-                    }
-
-                    if (flags.Flagged)
-                    {
-                        system.Add(SystemLabels.Starred);
-                    }
-
-                    await using var content = m.Body!.OpenRead();
-                    await ImportOneAsync(access, labels, folder.Name, m.Uid, new ImportItem(folderKey + m.Uid, content, m.InternalDate, system, user,
-                        flags.Seen, flags.Answered, flags.Forwarded, flags.Keywords), ct);
-                }, ct);
                 await BeatAsync(force: false, ct);
             }
         }
