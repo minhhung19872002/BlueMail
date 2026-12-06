@@ -67,7 +67,7 @@ main() {
 
   # 6. TLS-RPT: yesterday's results for doitac.test go to its rua (tlsrpt@doitac.test) as a gzip JSON report.
   sql "delete from mta.suppressions where address = 'tlsrpt@doitac.test';
-       delete from mta.tls_results where policy_domain = 'doitac.test' and day = current_date - 1;
+       delete from mta.tls_results where policy_domain = 'doitac.test' and day < current_date; -- older runs' rows would collide below
        update mta.tls_results set day = current_date - 1, reported_at = null where policy_domain = 'doitac.test'" >/dev/null
   $compose restart outbound >/dev/null 2>&1
   check "TLS report mailed to the rua" "wait_for \"select 1 from admin.mail_log where rcpt = 'tlsrpt@doitac.test' and status = 'DELIVERED' and occurred_at > now() - interval '5 minutes'\" 150"
