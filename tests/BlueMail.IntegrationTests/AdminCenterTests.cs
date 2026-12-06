@@ -47,7 +47,9 @@ public sealed class AdminCenterTests(StackFixture stack)
         // BlueAdmin's token for the same person: /blueadmin only — not the person's mail, settings or BlueMail's own console.
         using (var center = stack.BlueIdClient(stack.BlueId.AdminCenterUserToken(sub, tid, email, roles: ["Mail.Admin"])))
         {
-            (await center.GetAsync("/blueadmin/v1/health")).StatusCode.Should().Be(HttpStatusCode.OK);
+            var health = await center.GetAsync("/blueadmin/v1/health");
+            health.StatusCode.Should().Be(HttpStatusCode.OK);
+            (await Body(health)).GetProperty("data").GetProperty("checkedAt").GetString().Should().EndWith("Z", "contract 3.1: UTC with Z");
             foreach (var path in new[] { "/api/v1/me", "/api/v1/mail/labels", "/api/v1/admin/users" })
             {
                 var r = await center.GetAsync(path);

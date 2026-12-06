@@ -85,8 +85,21 @@ public static class WebJson
     {
         o.Converters.Add(new JsonStringEnumConverter(JsonNamingPolicy.SnakeCaseUpper));
         o.Converters.Add(new NulStrippingStringConverter());
+        o.Converters.Add(new UtcDateTimeOffsetConverter());
         return o;
     }
+}
+
+/// <summary>
+/// Times go out as UTC with "Z" (BlueAdmin contract 3.1; System.Text.Json would write "+00:00"). The instant is the same; reading
+/// accepts any offset.
+/// </summary>
+public sealed class UtcDateTimeOffsetConverter : JsonConverter<DateTimeOffset>
+{
+    public override DateTimeOffset Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) => reader.GetDateTimeOffset();
+
+    public override void Write(Utf8JsonWriter writer, DateTimeOffset value, JsonSerializerOptions options) =>
+        writer.WriteStringValue(value.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss.FFFFFFF'Z'", System.Globalization.CultureInfo.InvariantCulture));
 }
 
 /// <summary>
