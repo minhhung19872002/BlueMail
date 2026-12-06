@@ -1,0 +1,65 @@
+#!/bin/sh
+# BlueMail on the shared BlueStar VM (docs/14 section 5): images from GHCR, never built here; the shared proxy-caddy serves
+# the web and obtains the mail certificates. Run from the repository checkout on the VM.
+#   deploy/vm/bluemail.sh up <commit>   pull that version, start it, check /health, go back to the previous one if unhealthy
+#   deploy/vm/bluemail.sh init          once, after the first `up` of postgres/valkey/s3: Garage layout, buckets, key
+#   deploy/vm/bluemail.sh ps | logs [service] | down
+# Needs deploy/.env (BM_IMAGE_REPO=ghcr.io/minhhung19872002 and the values of docs/14 section 5).
+set -eu
+
+env_file=deploy/.env
+export COMPOSE_PROJECT_NAME=bluemail
+compose() { docker compose --env-file "$env_file" -f deploy/docker-compose.yml -f deploy/vm/docker-compose.vm.yml "$@"; }
+
+pull() {
+  repo=$(grep '^BM_IMAGE_REPO=' "$env_file" | cut -d= -f2-)
+  [ -n "$repo" ] || { echo "BM_IMAGE_REPO is not set in $env_file" >&2; exit 2; }
+  # The VM's ~/.docker keeps an old ghcr login that breaks manifest queries; the packages are public (docs/04).
+  cfg=$(mktemp -d)
+  for image in bluemail-server bluemail-web; do
+    docker --config "$cfg" pull "$repo/$image:$1"
+  done
+  rm -rf "$cfg"
+}
+
+healthy() {
+  for _ in $(seq 1 60); do
+    if compose exec -T api /usr/local/bin/bluemail healthcheck >/dev/null 2>&1; then
+      return 0
+    fi
+    sleep 2
+  done
+  return 1
+}
+
+main() {
+  [ -f "$env_file" ] || { echo "$env_file is missing (docs/14 section 5)" >&2; exit 2; }
+  case "${1:-}" in
+    up)
+      version="${2:?usage: $0 up <commit>}"
+      previous=$(grep '^BM_VERSION=' "$env_file" | cut -d= -f2-)
+      pull "$version"
+      sed -i "s/^BM_VERSION=.*/BM_VERSION=$version/" "$env_file"
+      compose up -d --no-build --remove-orphans
+      if ! healthy; then
+        echo "BlueMail $version is not healthy; going back to ${previous:-nothing}" >&2
+        if [ -n "$previous" ]; then
+          sed -i "s/^BM_VERSION=.*/BM_VERSION=$previous/" "$env_file"
+          compose up -d --no-build
+        fi
+        exit 1
+      fi
+      echo "BlueMail $version is up (previous: ${previous:-none})."
+      ;;
+    init)
+      compose up -d --no-build postgres valkey s3
+      sh scripts/s3-init.sh deploy/docker-compose.yml "$env_file"
+      ;;
+    ps) compose ps ;;
+    logs) shift; compose logs --tail 200 "$@" ;;
+    down) compose down ;;
+    *) sed -n '2,8p' "$0" >&2; exit 2 ;;
+  esac
+}
+
+main "$@"

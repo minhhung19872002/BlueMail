@@ -114,9 +114,11 @@ Các bước (phiên này làm, sau khi anh đồng ý; phối hợp phiên Driv
    `BM_BLUEID_KEY_FILE` (khoá riêng ứng dụng, mục 6), `BM_DNS_SERVERS=1.1.1.1,8.8.8.8` (resolver VM giữ kết quả âm lâu, P12-12),
    `BM_IMAGE_REPO=ghcr.io/minhhung19872002`, `BM_VERSION=<sha>`, mật khẩu/khoá ngẫu nhiên (`install.sh` sinh). **Chép `.env` ra ngoài
    VM ngay** (thiếu `BM_MASTER_KEY` thì bản sao lưu vô dụng).
-3. Ảnh build trên GitHub Actions (`images.yml`), không build trên VM; kéo bằng cấu hình docker trống (docs/04).
-4. `docker compose --env-file deploy/.env -f deploy/docker-compose.yml -f deploy/vm/docker-compose.vm.yml up -d --no-build`;
-   chép `deploy/vm/bluemail.caddy` vào `~/proxy/sites/`, `docker network connect bluemail_default proxy-caddy`, `caddy validate`,
+3. Ảnh build trên GitHub Actions (`images.yml`), không build trên VM. `deploy/vm/bluemail.sh` gói mọi lệnh compose của VM
+   (project `bluemail`, base + overlay VM, kéo ảnh bằng cấu hình docker trống như docs/04):
+   `deploy/vm/bluemail.sh init` (lần đầu: postgres/valkey/s3 + khởi tạo Garage), rồi `deploy/vm/bluemail.sh up <commit>` (kéo ảnh
+   của commit đó, chạy, đợi `healthcheck` của api, không lành thì quay về `BM_VERSION` trước). Thay cho `~/BlueMail/bm.sh` cũ.
+4. Chép `deploy/vm/bluemail.caddy` vào `~/proxy/sites/`, `docker network connect bluemail_default proxy-caddy`, `caddy validate`,
    `caddy reload` (không tạo lại container Caddy chung). Caddy chung xin chứng chỉ Let's Encrypt cho mọi host ở mục 1.
 5. API migrate CSDL khi khởi động, tạo tenant nền tảng. Đồng bộ danh bạ BlueID kéo tenant BlueStar, tên miền `mail.bluestar.com.vn`,
    người có giấy phép thư → hộp thư.
@@ -179,7 +181,7 @@ theo lịch `WarmupSchedule` (Quản trị → Hạ tầng gửi thư), chuyển
 
 ## 8. Quay lại nếu hỏng
 
-- **Bản mới lỗi**: `scripts/deploy.sh` kiểm `/health`, không lành thì tự chạy lại ảnh trước; giữ hai ảnh gần nhất.
+- **Bản mới lỗi**: `deploy/vm/bluemail.sh up <commit>` tự quay về bản trước khi api không lành; quay tay: `up <commit cũ>`.
 - **BlueID không gửi được thư**: đổi cấu hình SMTP của BlueID về nhà cung cấp cũ (ghi lại trước khi đổi ở mục 6).
 - **Gửi ra bị từ chối hàng loạt** (thiếu PTR, IP vào danh sách đen): dừng `outbound` (thư nằm hàng đợi, không mất), sửa, chạy lại;
   hoặc đặt `BM_SMARTHOST` qua máy chuyển tiếp có uy tín.
