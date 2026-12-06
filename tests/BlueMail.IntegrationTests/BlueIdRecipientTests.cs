@@ -28,6 +28,40 @@ public sealed class BlueIdRecipientTests(StackFixture stack)
         return await scope.ServiceProvider.GetRequiredService<RecipientResolver>().ResolveAsync(address, 1000, default);
     }
 
+    /// <summary>BlueID down: the token client cannot read its discovery document (what the dev MX logged, BUG-115).</summary>
+    private sealed class UnreachableBlueId(IAddressDirectory real, Exception failure) : IAddressDirectory
+    {
+        public Task<DirectoryAddress?> FindAsync(string address, CancellationToken ct) => Task.FromException<DirectoryAddress?>(failure);
+
+        public Guid TenantKey(string tid) => real.TenantKey(tid);
+    }
+
+    [Fact]
+    public async Task An_unknown_address_gets_a_temporary_failure_while_blueid_cannot_answer()
+    {
+        var tid = Guid.NewGuid().ToString();
+        var domain = $"u{Guid.NewGuid():N}"[..12] + ".bid.test";
+        await Push(stack.BlueId.Set("tenant.domain_verified", "tenant", tid, tid, new { domain }));
+        await using var scope = stack.BlueIdApi.Services.CreateAsyncScope();
+        var real = scope.ServiceProvider.GetRequiredService<IAddressDirectory>();
+        foreach (var failure in new Exception[]
+                 {
+                     new InvalidOperationException("IDX20803: Unable to obtain configuration from: 'https://id.example/.well-known/openid-configuration'."),
+                     new HttpRequestException("connection refused"), new TaskCanceledException("timeout"), new IOException("reset"),
+                 })
+        {
+            var resolver = new RecipientResolver(scope.ServiceProvider.GetRequiredService<BlueMailDbContext>(), new UnreachableBlueId(real, failure));
+            (await resolver.ResolveAsync("nobody-yet@" + domain, 1000, default)).Status.Should().Be(RecipientStatus.NotYetProvisioned, failure.GetType().Name);
+        }
+
+        using var cancelled = new CancellationTokenSource();
+        await cancelled.CancelAsync();
+        var stopping = new RecipientResolver(scope.ServiceProvider.GetRequiredService<BlueMailDbContext>(),
+            new UnreachableBlueId(real, new OperationCanceledException(cancelled.Token)));
+        await FluentActions.Awaiting(() => stopping.ResolveAsync("nobody-yet@" + domain, 1000, cancelled.Token)).Should().ThrowAsync<OperationCanceledException>(
+            "the caller's own cancellation still ends the lookup");
+    }
+
     [Fact]
     public async Task Aliases_and_unprovisioned_people_come_from_blueid_and_locked_mailboxes_refuse()
     {

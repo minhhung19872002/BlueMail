@@ -166,9 +166,10 @@ public sealed class RecipientResolver(BlueMailDbContext db, IAddressDirectory? d
         {
             found = await directory!.FindAsync(email, ct);
         }
-        catch (HttpRequestException)
+        catch (Exception e) when (e is not OperationCanceledException || !ct.IsCancellationRequested)
         {
-            // BlueID cannot answer now: a temporary failure, never "no such user" for someone who may exist.
+            // BlueID cannot answer now (down, restarting, its discovery document or token unavailable, a timeout): a temporary
+            // failure, never "no such user" for someone who may exist, and never a dropped SMTP connection (BUG-115).
             return new ResolvedRecipient(RecipientStatus.NotYetProvisioned, tenant, email, []);
         }
 

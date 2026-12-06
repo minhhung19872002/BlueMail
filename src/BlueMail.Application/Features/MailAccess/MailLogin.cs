@@ -20,7 +20,8 @@ namespace BlueMail.Application.Features.MailAccess;
 /// <summary>An authenticated mail-protocol login: who, and what to re-check while the connection stays open.</summary>
 public sealed record MailLogin(Guid UserId, Guid TenantId, string Email, string SecurityStamp, Guid? AppPasswordId, Guid? SessionId);
 
-public enum MailLoginFailure { None, Wrong, Locked, Disabled }
+/// <summary><see cref="Unavailable"/>: BlueID could not be asked; a temporary failure, not counted as a wrong guess (BUG-115).</summary>
+public enum MailLoginFailure { None, Wrong, Locked, Disabled, Unavailable }
 
 /// <summary>
 /// Sign-in for IMAP and SMTP submission (PROMPT 8.1, docs/13 3.5): a BlueID app password (checked by BlueID's internal API) or a
@@ -31,6 +32,7 @@ public enum MailLoginFailure { None, Wrong, Locked, Disabled }
 public sealed class MailLoginService(IServiceScopeFactory scopes, IConnectionMultiplexer? valkey = null)
 {
     public const int MaxFailuresPerAccount = 10;
+    public const string BlueIdUnreachable = "blueid_unreachable";
     public const int MaxFailuresPerIp = 30;
     public static readonly TimeSpan FailureWindow = TimeSpan.FromMinutes(15);
 
@@ -60,6 +62,11 @@ public sealed class MailLoginService(IServiceScopeFactory scopes, IConnectionMul
             await db.SaveChangesAsync(ct);
         }
 
+        if (login is null && reason == BlueIdUnreachable)
+        {
+            return (null, MailLoginFailure.Unavailable); // fail closed, but the person's password was not wrong
+        }
+
         if (login is null)
         {
             await CountFailureAsync(name, ip);
@@ -78,9 +85,9 @@ public sealed class MailLoginService(IServiceScopeFactory scopes, IConnectionMul
         {
             result = await sp.GetRequiredService<IBlueIdAppPasswords>().VerifyAsync(name, secret, ip.ToString(), ProtocolName(protocol), ct);
         }
-        catch (HttpRequestException)
+        catch (Exception e) when (e is not OperationCanceledException || !ct.IsCancellationRequested)
         {
-            return (null, "blueid_unreachable"); // fail closed: no offline sign-in
+            return (null, BlueIdUnreachable); // fail closed: no offline sign-in (also when BlueID's discovery or token fails)
         }
 
         if (!result.Valid || result.Sub is null || result.Tid is null)
@@ -108,7 +115,15 @@ public sealed class MailLoginService(IServiceScopeFactory scopes, IConnectionMul
         CancellationToken ct)
     {
         var options = sp.GetRequiredService<IOptionsMonitor<JwtBearerOptions>>().Get(BlueIdDefaults.Scheme);
-        var metadata = await options.ConfigurationManager!.GetConfigurationAsync(ct);
+        Microsoft.IdentityModel.Protocols.OpenIdConnect.OpenIdConnectConfiguration metadata;
+        try
+        {
+            metadata = await options.ConfigurationManager!.GetConfigurationAsync(ct);
+        }
+        catch (Exception e) when (e is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            return (null, BlueIdUnreachable); // BlueID's keys cannot be read now
+        }
         var parameters = options.TokenValidationParameters.Clone();
         parameters.IssuerSigningKeys = metadata.SigningKeys;
         parameters.ValidIssuer ??= metadata.Issuer;

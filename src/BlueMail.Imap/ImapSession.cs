@@ -675,6 +675,7 @@ internal sealed partial class ImapSession(
             throw failure switch
             {
                 MailLoginFailure.Locked => new ImapNoException("Too many failed attempts, try later", "UNAVAILABLE"),
+                MailLoginFailure.Unavailable => new ImapNoException("Sign-in is temporarily unavailable, try later", "UNAVAILABLE"),
                 MailLoginFailure.Disabled => new ImapNoException("IMAP access is not available for this account", "AUTHORIZATIONFAILED"),
                 _ => new ImapNoException("Authentication failed", "AUTHENTICATIONFAILED"),
             };

@@ -329,8 +329,16 @@ public sealed class FakeBlueId : IAsyncDisposable
     /// <summary>Contract 9: BlueID's own APIs answer { success, data, message, errors }.</summary>
     private static IResult Envelope(object data) => Results.Json(new { success = true, data, message = (string?)null, errors = Array.Empty<object>() });
 
+    /// <summary>BlueID's app-password check is down (503), as while BlueID restarts.</summary>
+    public bool AppPasswordsDown { get; set; }
+
     private async Task<IResult> VerifyAppPasswordAsync(HttpRequest r)
     {
+        if (AppPasswordsDown)
+        {
+            return Results.Json(new { code = "unavailable" }, statusCode: 503);
+        }
+
         if (r.Headers.Authorization.ToString() is not { Length: > 7 } auth || !auth.StartsWith("Bearer ", StringComparison.Ordinal))
         {
             return Results.Json(new { code = "unauthenticated" }, statusCode: 401);

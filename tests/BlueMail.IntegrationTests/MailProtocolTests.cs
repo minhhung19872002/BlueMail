@@ -38,6 +38,34 @@ public class MailProtocolTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task While_blueid_cannot_check_passwords_sign_in_fails_for_now_and_counts_no_guess()
+    {
+        // BUG-115: BlueID restarting made IMAP/SMTP answer "wrong password" (Outlook asks the person for it again) and count a guess.
+        var logins = Logins();
+        var ip = IPAddress.Parse("198.51.100." + RandomNumberGenerator.GetInt32(1, 250));
+        await AppPasswordAsync("quang@bluemail.test", "qqqq wwww eeee rrrr");
+        var redis = stack.Api.Services.GetRequiredService<IConnectionMultiplexer>().GetDatabase();
+        stack.BlueId.AppPasswordsDown = true;
+        try
+        {
+            for (var i = 0; i < MailLoginService.MaxFailuresPerAccount + 2; i++)
+            {
+                (await logins.AuthenticateAsync("quang@bluemail.test", "qqqqwwwweeeerrrr", false, LoginProtocol.Smtp, ip, default)).Failure
+                    .Should().Be(MailLoginFailure.Unavailable);
+            }
+
+            (await redis.KeyExistsAsync("bm:authfail:u:quang@bluemail.test")).Should().BeFalse("BlueID being away is not a wrong guess");
+        }
+        finally
+        {
+            stack.BlueId.AppPasswordsDown = false;
+        }
+
+        (await logins.AuthenticateAsync("quang@bluemail.test", "qqqqwwwweeeerrrr", false, LoginProtocol.Smtp, ip, default)).Failure
+            .Should().Be(MailLoginFailure.None, "back at once when BlueID answers again, not locked out");
+    }
+
+    [Fact]
     public async Task App_passwords_and_brute_force()
     {
         var logins = Logins();

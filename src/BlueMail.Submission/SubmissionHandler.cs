@@ -32,7 +32,7 @@ public sealed class SubmissionHandler(IServiceProvider services, MailLoginServic
         var (login, failure) = await logins.AuthenticateAsync(c.User, c.Secret, c.IsBearerToken, LoginProtocol.Smtp, ip, ct);
         if (login is null)
         {
-            return failure == MailLoginFailure.Locked ? SaslResult.TryLater : SaslResult.Wrong;
+            return failure is MailLoginFailure.Locked or MailLoginFailure.Unavailable ? SaslResult.TryLater : SaslResult.Wrong;
         }
 
         Login = login;
