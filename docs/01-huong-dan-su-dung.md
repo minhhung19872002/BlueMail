@@ -179,5 +179,19 @@ trả lời tất cả / chuyển tiếp, `s` gắn sao, `l` nhãn, `b` tạm �
 ## 11. Trên điện thoại và cài như ứng dụng
 
 Giao diện tự co cho màn hình hẹp (danh sách và thư hiện lần lượt). Trên Chrome/Edge/Android chọn "Cài đặt ứng dụng",
-trên iPhone chọn Chia sẻ → "Thêm vào Màn hình chính". Khi mất mạng, ứng dụng vẫn mở được khung và báo không kết nối;
-thư không được lưu trên máy (vì an toàn).
+trên iPhone chọn Chia sẻ → "Thêm vào Màn hình chính". Khi mất mạng, ứng dụng vẫn mở được khung và báo không kết nối.
+
+### Thư ngoại tuyến
+
+Mặc định thư không được lưu trên máy. Muốn đọc và soạn thư khi mất mạng, bật **Cài đặt › Chung › Ngoại tuyến** trên
+thiết bị đó (mỗi trình duyệt bật riêng) và chọn giữ thư 7, 30 hoặc 90 ngày gần nhất. Cũng tại đó có số hội thoại đã
+lưu, dung lượng, lần cập nhật cuối và nút "Cập nhật ngay"; ứng dụng tự cập nhật lúc mở, mỗi 5 phút và khi có mạng lại.
+Khi mất mạng, thanh trên cùng báo bạn đang ngoại tuyến và còn bao nhiêu thay đổi chờ gửi.
+
+- Khi mất mạng: đọc, tìm (gồm `is:`, `has:attachment`, `from:`, `subject:`, `in:`), đánh dấu, gắn sao, ghim, gắn nhãn,
+  lưu trữ, xoá và soạn thư. Thư bấm "Gửi" nằm chờ và tự gửi khi có mạng lại; thay đổi máy chủ không nhận (ví dụ thư
+  đã bị xoá ở nơi khác) bị bỏ và bạn được báo, thư không gửi được nằm lại trong Thư nháp.
+- Chỉ giữ tệp đính kèm bạn đã mở; tối đa 500 MB (hoặc nửa dung lượng trình duyệt cho phép), quá thì bỏ tệp đính kèm
+  rồi đến thư cũ nhất.
+- Bản lưu được mã hoá bằng khoá chỉ phiên đăng nhập này có, và bị xoá khi bạn đăng xuất, khi phiên bị thu hồi (ví dụ
+  đăng xuất mọi thiết bị trong BlueID), khi tắt tính năng hoặc khi tổ chức không cho phép nữa. Không bật trên máy dùng chung.
