@@ -360,6 +360,14 @@ public class AdminConsoleTests(StackFixture stack)
         };
         (await platform.PutAsJsonAsync($"/api/v1/admin/tenants/{bm}", body)).EnsureSuccessStatusCode();
         (await Db(db => db.Tenants.IgnoreQueryFilters().SingleAsync(t => t.Id == bm))).SuspendTemporary.Should().BeFalse();
+
+        // Branding the web app reads: an https logo and a #rrggbb colour only (the same rules as BlueAdmin's settings).
+        (await platform.PutAsJsonAsync($"/api/v1/admin/tenants/{bm}", body with { branding = """{"logoUrl":"http://x.test/l.png"}""" })).StatusCode
+            .Should().Be(HttpStatusCode.BadRequest);
+        (await platform.PutAsJsonAsync($"/api/v1/admin/tenants/{bm}", body with { branding = """{"accentColor":"red"}""" })).StatusCode
+            .Should().Be(HttpStatusCode.BadRequest);
+        (await platform.PutAsJsonAsync($"/api/v1/admin/tenants/{bm}", body with { branding = """{"logoUrl":"https://x.test/l.png","accentColor":"#0f6cbd"}""" }))
+            .EnsureSuccessStatusCode();
         (await platform.PutAsJsonAsync($"/api/v1/admin/tenants/{bm}", body with { suspendTemporary = true })).EnsureSuccessStatusCode();
     }
 }

@@ -85,7 +85,15 @@ public sealed class UpdateTenantValidator : AbstractValidator<UpdateTenantComman
         {
             try
             {
-                return JsonDocument.Parse(b).RootElement.ValueKind == JsonValueKind.Object && b.Length <= 20_000;
+                if (JsonDocument.Parse(b).RootElement.ValueKind != JsonValueKind.Object || b.Length > 20_000)
+                {
+                    return false;
+                }
+
+                // The keys the web app reads follow the same rules as BlueAdmin's settings (docs/15 P-MAIL-08).
+                var logo = AdminCenter.TenantBranding.Read(b, AdminCenter.TenantBranding.LogoUrl);
+                var color = AdminCenter.TenantBranding.Read(b, AdminCenter.TenantBranding.AccentColor);
+                return (logo is null || AdminCenter.TenantBranding.IsLogoUrl(logo)) && (color is null || AdminCenter.TenantBranding.ColorPattern().IsMatch(color));
             }
             catch (JsonException)
             {

@@ -4,8 +4,9 @@ import { useTranslation } from "react-i18next";
 import { ApiError } from "../../api/client";
 import { bytes } from "../../format";
 import { adminApi, type TenantDetail } from "./adminApi";
+import { accentPattern, parseBranding, withBranding } from "../../layout/branding";
 
-type TenantForm = Omit<TenantDetail, "id" | "code" | "status" | "usage">;
+type TenantForm = Omit<TenantDetail, "id" | "code" | "status" | "usage"> & { logoUrl?: string; accentColor?: string };
 
 /** A customer organisation for the platform administrator (PROMPT 7.6): limits, usage, suspension mode (support sessions are BlueID's, docs/13). */
 export function TenantDrawer({ id, canEdit, onClose }: { id: string; canEdit: boolean; onClose: () => void }) {
@@ -26,8 +27,8 @@ export function TenantDrawer({ id, canEdit, onClose }: { id: string; canEdit: bo
             { key: "mail", label: t("admin.tenants.mail30d"), children: t("admin.tenants.mail30dValue", { received: d.usage.received30d, sent: d.usage.sent30d }) },
             { key: "domains", label: t("adminTenants.domains"), children: d.usage.domains.join(", ") },
           ]} />
-          <Form<TenantForm> layout="vertical" disabled={!canEdit} initialValues={d} key={JSON.stringify(d)}
-            onFinish={(v) => void adminApi.updateTenant(id, { ...v, branding: d.branding }).then(() => { void message.success(t("settings.saved")); return tenant.refetch(); }, fail)}>
+          <Form<TenantForm> layout="vertical" disabled={!canEdit} initialValues={{ ...d, ...parseBranding(d.branding) }} key={JSON.stringify(d)}
+            onFinish={({ logoUrl, accentColor, ...v }) => void adminApi.updateTenant(id, { ...v, branding: withBranding(d.branding, logoUrl, accentColor) }).then(() => { void message.success(t("settings.saved")); return tenant.refetch(); }, fail)}>
             <Form.Item name="name" label={t("adminTenants.name")} rules={[{ required: true }]}><Input dir="auto" /></Form.Item>
             <Form.Item name="plan" label={t("admin.tenants.plan")} rules={[{ required: true }]}><Input /></Form.Item>
             <Form.Item name="userLimit" label={t("admin.tenants.userLimit")} extra={t("admin.tenants.zeroUnlimited")}><InputNumber min={0} /></Form.Item>
@@ -38,6 +39,10 @@ export function TenantDrawer({ id, canEdit, onClose }: { id: string; canEdit: bo
             <Form.Item name="defaultTimeZone" label={t("admin.tenants.timeZone")}>
               <Select showSearch options={Intl.supportedValuesOf("timeZone").map((z) => ({ value: z, label: z }))} />
             </Form.Item>
+            <Form.Item name="logoUrl" label={t("admin.tenants.logoUrl")} extra={t("admin.tenants.logoUrlHint")}
+              rules={[{ type: "url", pattern: /^https:\/\//, message: t("admin.tenants.logoUrlInvalid") }]}><Input dir="ltr" inputMode="url" /></Form.Item>
+            <Form.Item name="accentColor" label={t("admin.tenants.accentColor")} extra={t("admin.tenants.accentColorHint")}
+              rules={[{ pattern: accentPattern, message: t("admin.tenants.accentColorInvalid") }]}><Input dir="ltr" maxLength={7} /></Form.Item>
             <Form.Item name="suspendTemporary" valuePropName="checked" extra={t("admin.tenants.suspendModeHint")}><Checkbox>{t("admin.tenants.suspendMode")}</Checkbox></Form.Item>
             {canEdit && <Button type="primary" htmlType="submit">{t("admin.save")}</Button>}
           </Form>

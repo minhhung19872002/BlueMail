@@ -20,3 +20,22 @@ export function textOn(hex: string): string {
   const l = 0.2126 * channel(1) + 0.7152 * channel(3) + 0.0722 * channel(5);
   return (l + 0.05) / 0.05 > 1.05 / (l + 0.05) ? "#000000" : "#ffffff";
 }
+
+export const accentPattern = /^#[0-9a-fA-F]{6}$/;
+
+/** The branding JSON with the logo and accent colour set (an empty value removes it); other keys stay. */
+export function withBranding(json: string | undefined, logoUrl: string | undefined, accentColor: string | undefined): string {
+  let v: Record<string, unknown> = {};
+  try {
+    const parsed: unknown = JSON.parse(json ?? "{}");
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) v = parsed as Record<string, unknown>;
+  } catch {
+    v = {};
+  }
+  const next: Record<string, unknown> = { ...v };
+  delete next.logoUrl;
+  delete next.accentColor;
+  if (logoUrl?.trim()) next.logoUrl = logoUrl.trim();
+  if (accentColor?.trim()) next.accentColor = accentColor.trim().toLowerCase();
+  return JSON.stringify(next);
+}
