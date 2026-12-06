@@ -157,6 +157,7 @@ Các bước (phiên này làm, sau khi anh đồng ý; phối hợp phiên Driv
   nhận được (thư hệ thống của BlueID vô nghĩa khi BlueID hỏng). BlueMail hỏng thì BlueID không gửi được mã/đặt lại mật khẩu: giữ cấu
   hình SMTP cũ của BlueID để quay lại (mục 8).
 - Hộp thư `noreply@` nhận thư trả về (DSN) của thư hệ thống: xem định kỳ hoặc đặt bộ lọc.
+- Cập nhật / khởi động lại BlueID (vài chục giây) không làm mất thư hay phiên (BUG-115..117): MX trả 450 cho địa chỉ chưa có trong bản sao (bên gửi tự gửi lại), IMAP/SMTP trả "thử lại sau" và không tính là đoán mật khẩu, web báo "đăng nhập tạm thời chưa sẵn sàng" và giữ phiên, lệnh giữ thư vẫn lưu và báo BlueID ở lần chạy sau. Người đã có hộp thư vẫn nhận thư bình thường. Không cần dừng BlueMail khi cập nhật BlueID.
 
 ## 7. Sau triển khai: kiểm, sao lưu, giám sát, làm ấm IP
 
