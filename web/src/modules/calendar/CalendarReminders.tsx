@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { App, Button } from "antd";
+import { App, Button, Grid } from "antd";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 import { useUserFormat } from "../../session";
@@ -22,6 +22,10 @@ export function CalendarReminders() {
   const navigate = useNavigate();
   const desktop = useRef(false);
   desktop.current = settings?.desktopNotifications === true;
+  // On a phone the bottom corner holds the compose button: reminders come from the top there, like a phone's banners.
+  const narrow = Grid.useBreakpoint().md === false;
+  const placement = useRef<"top" | "bottomRight">("bottomRight");
+  placement.current = narrow ? "top" : "bottomRight";
 
   useEffect(() => {
     let stopped = false;
@@ -38,7 +42,7 @@ export function CalendarReminders() {
             .format(new Date(r.event.start));
           const body = r.event.location ? t("calendar.remind.bodyAt", { time: when, place: r.event.location }) : t("calendar.remind.body", { time: when });
           notification.info({
-            key: reminderKey(r.event), message: r.event.summary, description: body, duration: 0, placement: "bottomRight",
+            key: reminderKey(r.event), message: r.event.summary, description: body, duration: 0, placement: placement.current,
             btn: <Button size="small" onClick={() => { notification.destroy(reminderKey(r.event)); navigate("/calendar"); }}>{t("calendar.remind.open")}</Button>,
           });
           if (desktop.current && "Notification" in window && Notification.permission === "granted") {
@@ -53,7 +57,7 @@ export function CalendarReminders() {
           shown.add(key);
           const body = t("tasks.remindBody");
           notification.info({
-            key, message: task.title, description: body, duration: 0, placement: "bottomRight",
+            key, message: task.title, description: body, duration: 0, placement: placement.current,
             btn: <Button size="small" onClick={() => { notification.destroy(key); navigate("/tasks"); }}>{t("tasks.remindOpen")}</Button>,
           });
           if (desktop.current && "Notification" in window && Notification.permission === "granted") {
