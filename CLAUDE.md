@@ -51,7 +51,8 @@ Decisions: `docs/00-quyet-dinh-ky-thuat.md`. Bugs (including our own): `docs/08-
 - `PgMailStore.DeliverAsync`: S3 first (chunked AES-GCM per tenant, `ChunkedAead`), then one PG transaction, then
   the Valkey event `bm:mbx:<mailbox>`. Only `MessageFacts.Extract` decides what is indexed.
 - Integration tests start Garage too (StackFixture); the Garage image has no shell: wait on log lines, not port probes.
-- Acceptance: `sh scripts/dev-phase3-check.sh` (uses `tests/interop/mx_checks.py`).
+- Acceptance: `sh scripts/dev-phase3-check.sh` (uses `tests/interop/mx_checks.py`). Needs BlueID dev up: with BlueID away the MX answers
+  unknown addresses 450 (try later, BUG-115), so the 550 and pipelining checks fail.
 
 ## Web reading (Phase 4)
 - Store reads/actions in `PgMailStore` (MailReading.cs, MailActions.cs): one modseq per action, new UIDs for added
