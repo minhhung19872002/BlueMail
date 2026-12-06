@@ -120,6 +120,9 @@ Các bước (phiên này làm, sau khi anh đồng ý; phối hợp phiên Driv
    của commit đó, chạy, đợi `healthcheck` của api, không lành thì quay về `BM_VERSION` trước). Thay cho `~/BlueMail/bm.sh` cũ.
 4. Chép `deploy/vm/bluemail.caddy` vào `~/proxy/sites/`, `docker network connect bluemail_default proxy-caddy`, `caddy validate`,
    `caddy reload` (không tạo lại container Caddy chung). Caddy chung xin chứng chỉ Let's Encrypt cho mọi host ở mục 1.
+   mx/submission/imap đọc chứng chỉ từ volume `bluedental_caddy_data` của nó (kiểm 2026-12-06: có thật, chỉ có thư mục
+   `acme-v02.api.letsencrypt.org-directory`, khớp mặc định). Nếu Caddy phải dùng ZeroSSL cho `smtp.`/`imap.`/`mx.` thì đặt
+   `BM_CERT_ISSUER=acme.zerossl.com-v2-dv90` trong `.env` (`ls /data/caddy/certificates/` trong `proxy-caddy` để xem).
 5. API migrate CSDL khi khởi động, tạo tenant nền tảng. Đồng bộ danh bạ BlueID kéo tenant BlueStar, tên miền `mail.bluestar.com.vn`,
    người có giấy phép thư → hộp thư.
 6. Quản trị → Tên miền: DKIM sinh khoá → anh thêm TXT DKIM; đợi mọi bản ghi xanh.
