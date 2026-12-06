@@ -53,7 +53,7 @@ bộ nhớ trong overlay ngăn BlueMail ăn của người khác, không ngăn c
 |---|---|---|
 | N1 | **PTR** của 14.225.83.93 → `mx.mail.bluestar.com.vn` | đang `static.vnpt.vn`. Gmail/Outlook từ chối hoặc đưa vào thư rác nếu PTR không khớp xuôi-ngược. **Bắt buộc trước khi gửi.** Một IP chỉ có một PTR; các web khác trên cùng IP không bị ảnh hưởng |
 | N2 | Mở **cổng 25 chiều vào** (TCP) tới 14.225.83.93 | đang bị tường lửa nhà cung cấp chặn (kiểm 2026-11-24). Thiếu thì không nhận được thư từ ngoài, kể cả thư trả về và báo cáo DMARC |
-| N3 | Mở **465, 587, 993** chiều vào | 993 đang bị chặn; 465/587 chưa kiểm. Cần cho phần mềm thư (Outlook, điện thoại). Web không cần |
+| N3 | Mở **465, 587, 993** chiều vào | cả ba đang bị chặn (`scripts/preflight.py` 2026-12-06: hết thời gian chờ, tức tường lửa bỏ gói, không phải máy từ chối). Cần cho phần mềm thư (Outlook, điện thoại) và cho BlueID gửi thư. Web không cần |
 | N4 | Giữ **cổng 25 chiều ra** mở | đang mở (EHLO tới Gmail, Outlook.com, Yandex: 250) |
 | N5 | Xác nhận IP **tĩnh** | là VPS, IP dùng cho `id.bluestar.com.vn` từ lâu; nhờ VNPT xác nhận bằng văn bản |
 | N6 | (Bước 2) một VPS riêng có IP riêng, PTR như N1 cho tên MX mới | — |
@@ -87,6 +87,11 @@ không ảnh hưởng tên miền con). Bản ghi xác minh tên miền: không 
 Quản trị → Tên miền của BlueMail kiểm từng bản ghi và in đúng giá trị cần nhập; bảng trên đã đối chiếu với `DomainRecordPlanner`.
 
 ## 5. Triển khai (khi đủ N1–N3 và DNS mục 4)
+
+Kiểm từ một máy ngoài VM (máy của anh cũng được, chỉ cần Python 3):
+`python scripts/preflight.py mail.bluestar.com.vn 14.225.83.93`. Script in từng mục OK/FAIL (bản ghi A, MX, SPF, DMARC, PTR,
+cổng 25/465/587/993 kèm chứng chỉ TLS); `[WAIT]` là mục có sau khi triển khai (DKIM: thêm `--dkim-selector <selector>`). Lần chạy
+2026-12-06: 1 OK, 16 FAIL (chưa có DNS, PTR, cổng).
 
 Đã chuẩn bị trong kho (2026-12-06):
 - `deploy/vm/docker-compose.vm.yml`: bỏ dịch vụ `identity` cũ (đã gỡ ở docs/13 B7; overlay còn nhắc tới nó thì compose chạy thêm
@@ -195,6 +200,7 @@ theo lịch `WarmupSchedule` (Quản trị → Hạ tầng gửi thư), chuyển
 ## 10. Danh sách việc của anh (tóm tắt)
 
 1. VNPT: PTR 14.225.83.93 → `mx.mail.bluestar.com.vn` (N1); mở cổng vào 25, 465, 587, 993 (N2, N3); xác nhận IP tĩnh (N5).
+   Xong việc nào thì chạy `python scripts/preflight.py mail.bluestar.com.vn 14.225.83.93` để thấy mục đó chuyển OK.
 2. PA Vietnam: thêm các bản ghi mục 4 (trừ DKIM và `_mta-sts`: thêm sau khi triển khai, giá trị lấy ở trang quản trị).
 3. Đồng ý: xoá stack thử `bm` và dữ liệu của nó; dùng VM 14.225.83.93 cho bước 1.
 4. Chọn nơi để bản sao lưu ngoài VM, và dịch vụ giám sát từ ngoài.
