@@ -262,7 +262,21 @@ test("customize the quick actions shown on the message list", async ({ page }) =
   const read = group.getByLabel("Đánh dấu đã đọc/chưa đọc");
   const flag = group.getByLabel("Gắn cờ");
   const saved = () => page.waitForResponse((r) => r.url().includes("/api/v1/me/settings") && r.request().method() === "PUT");
-  let s = saved();
+  // Leftovers of a run stopped halfway (four actions chosen locks the other boxes): back to the defaults first.
+  await expect(read).toBeVisible();
+  let s: ReturnType<typeof saved>;
+  if (await flag.isChecked()) {
+    s = saved();
+    await flag.click();
+    expect((await s).ok()).toBeTruthy();
+  }
+  if (!(await read.isChecked())) {
+    s = saved();
+    await read.click();
+    expect((await s).ok()).toBeTruthy();
+  }
+
+  s = saved();
   await read.click();
   expect((await s).ok()).toBeTruthy();
   s = saved();
