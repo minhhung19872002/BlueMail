@@ -107,6 +107,52 @@ public class MailProtocolTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task The_import_client_signs_in_with_an_oauth_token_and_a_bad_token_is_refused_without_hanging()
+    {
+        // docs/14 section 9: Microsoft 365 takes only XOAUTH2 for IMAP. BlueMail's own IMAP server speaks the same mechanism
+        // (with BlueID tokens), including the RFC 7628 error challenge a bad token gets before the NO.
+        var logins = Logins();
+        var registry = new ImapSessionRegistry(logins, stack.Api.Services.GetRequiredService<IConnectionMultiplexer>());
+        using var rsa = RSA.Create(2048);
+        using var self = new CertificateRequest("CN=imap.test", rsa, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1).CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(1));
+        var cert = X509CertificateLoader.LoadPkcs12(self.Export(X509ContentType.Pkcs12), null);
+        var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        var server = Task.Run(async () =>
+        {
+            for (var i = 0; i < 2; i++)
+            {
+                using var tcp = await listener.AcceptTcpClientAsync();
+                var session = new ImapSession(tcp.GetStream(), implicitTls: true, IPAddress.Loopback, stack.Api.Services,
+                    new ImapServerOptions { Hostname = "imap.test" }, () => cert, logins, registry, NullLogger.Instance);
+                await session.RunAsync(default);
+            }
+        });
+
+        var (user, tenant) = await UserAsync("hoa@bluemail.test");
+        var token = stack.BlueId.UserToken(user.ToString(), tenant.ToString(), "hoa@bluemail.test", licenses: ["mail.standard"]);
+        await using (var client = new ImapClient(new ImapClientOptions { CertificateValidation = ImapCertificates.WithPinned([cert]) }))
+        {
+            await client.ConnectAsync("127.0.0.1", port, default);
+            await client.AuthenticateXOAuth2Async("hoa@bluemail.test", token, default);
+            (await client.ListAsync(default)).Should().Contain(f => f.Name == "INBOX");
+            await client.LogoutAsync(default);
+        }
+
+        await using (var client = new ImapClient(new ImapClientOptions { CertificateValidation = ImapCertificates.WithPinned([cert]), CommandTimeout = TimeSpan.FromSeconds(20) }))
+        {
+            await client.ConnectAsync("127.0.0.1", port, default);
+            var act = () => client.AuthenticateXOAuth2Async("hoa@bluemail.test", "not-a-token", default);
+            (await act.Should().ThrowAsync<ImapCommandException>()).Which.IsAuthenticationFailure.Should().BeTrue();
+        }
+
+        await stack.Api.Services.GetRequiredService<IConnectionMultiplexer>().GetDatabase().KeyDeleteAsync("bm:authfail:u:hoa@bluemail.test");
+        (await Task.WhenAny(server, Task.Delay(TimeSpan.FromSeconds(10)))).Should().Be(server);
+        listener.Stop();
+    }
+
+    [Fact]
     public async Task A_message_whose_content_is_lost_does_not_end_the_fetch_or_the_session()
     {
         // BUG-078: storage lost the content of some messages; Outlook's FETCH of the whole Inbox closed the connection

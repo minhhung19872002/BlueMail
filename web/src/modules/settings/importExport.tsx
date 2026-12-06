@@ -11,7 +11,9 @@ import { useUserFormat } from "../../session";
 
 // Moving mail in and data out (PROMPT 7.7): IMAP and file imports, "download my data".
 
-export interface ImapSource { host: string; port: number; tls: "IMPLICIT" | "STARTTLS"; username: string; password: string }
+/** Microsoft 365 application access (Entra ID app with IMAP.AccessAsApp): imports need no person's password. */
+export interface M365App { tenantId: string; clientId: string; clientSecret: string }
+export interface ImapSource { host: string; port: number; tls: "IMPLICIT" | "STARTTLS"; username: string; password: string; m365?: M365App | null }
 export interface ImportJob {
   id: string; userId: string; userEmail: string | null; source: string; host: string | null; username: string | null; fileName: string | null; status: string;
   total: number; imported: number; skipped: number; failed: number; currentFolder: string | null; error: string | null; createdAt: string; finishedAt: string | null;
@@ -31,9 +33,14 @@ export const migrationApi = {
   cancel: (id: string) => api.post<boolean>(`/api/v1/me/imports/${id}/cancel`, {}),
   errors: (id: string) => api.blob(`/api/v1/me/imports/${id}/errors.csv`),
   startFor: (userId: string, source: ImapSource) => api.post<string>("/api/v1/admin/imports", { userId, source }),
-  batch: (file: File) => {
+  batch: (file: File, m365?: M365App | null) => {
     const f = new FormData();
     f.append("file", file);
+    if (m365) {
+      f.append("m365TenantId", m365.tenantId);
+      f.append("m365ClientId", m365.clientId);
+      f.append("m365ClientSecret", m365.clientSecret);
+    }
     return api.form<{ batchId: string | null; created: number; errors: { row: number; field: string; code: string }[] }>("/api/v1/admin/imports/batch", f);
   },
   all: () => api.get<ImportJob[]>("/api/v1/admin/imports"),
@@ -49,7 +56,7 @@ export function errorText(t: (k: "errors.generic") => string, e: unknown) {
 }
 
 /** IMAP source form with a "test" step; known providers fill in the server. */
-export function ImapImportForm({ onStart, extra }: { onStart: (s: ImapSource) => Promise<unknown>; extra?: React.ReactNode }) {
+export function ImapImportForm({ onStart, extra, m365 }: { onStart: (s: ImapSource) => Promise<unknown>; extra?: React.ReactNode; m365?: M365App | null }) {
   const { t } = useTranslation();
   const { message } = App.useApp();
   const [form] = Form.useForm<ImapSource>();
@@ -60,6 +67,7 @@ export function ImapImportForm({ onStart, extra }: { onStart: (s: ImapSource) =>
     outlook: { host: "outlook.office365.com", port: 993, tls: "IMPLICIT" },
     yahoo: { host: "imap.mail.yahoo.com", port: 993, tls: "IMPLICIT" },
   };
+  const source = (s: ImapSource): ImapSource => (m365 ? { ...s, password: "", m365 } : s);
   const run = async (fn: () => Promise<void>) => {
     setBusy(true);
     try {
@@ -86,16 +94,18 @@ export function ImapImportForm({ onStart, extra }: { onStart: (s: ImapSource) =>
         </Form.Item>
       </Space.Compact>
       <Form.Item name="username" label={t("import.username")} rules={[{ required: true }]}><Input autoComplete="off" /></Form.Item>
-      <Form.Item name="password" label={t("import.password")} extra={t("import.appPasswordHint")} rules={[{ required: true }]}>
-        <Input.Password autoComplete="new-password" />
-      </Form.Item>
+      {m365
+        ? <Typography.Paragraph type="secondary">{t("migration.m365InUse")}</Typography.Paragraph>
+        : <Form.Item name="password" label={t("import.password")} extra={t("import.appPasswordHint")} rules={[{ required: true }]}>
+          <Input.Password autoComplete="new-password" />
+        </Form.Item>}
       {test && (test.ok
         ? <Alert type="success" showIcon message={t("import.testOk", { folders: test.folders, messages: test.messages })} description={test.gmail ? t("import.gmailNote") : undefined} />
         : <Alert type="error" showIcon message={t(`importErrors.${test.error ?? "import_failed"}`)} />)}
       <Space className="bm-settings-gap">
-        <Button loading={busy} onClick={() => void run(async () => setTest(await migrationApi.test(await form.validateFields())))}>{t("import.test")}</Button>
+        <Button loading={busy} onClick={() => void run(async () => setTest(await migrationApi.test(source(await form.validateFields()))))}>{t("import.test")}</Button>
         <Button type="primary" loading={busy} disabled={!test?.ok} onClick={() => void run(async () => {
-          await onStart(await form.validateFields());
+          await onStart(source(await form.validateFields()));
           form.resetFields(["password"]);
           setTest(null);
           void message.success(t("import.started"));

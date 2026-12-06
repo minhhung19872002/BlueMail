@@ -135,6 +135,110 @@ public class ComplianceMigrationTests(StackFixture stack)
             .Should().Be(8);
     }
 
+    /// <summary>Microsoft's identity platform as an import sees it: client credentials in, an access token out.</summary>
+    private sealed class FakeM365Identity(string token) : HttpMessageHandler
+    {
+        public List<string> Requests { get; } = [];
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            var form = System.Web.HttpUtility.ParseQueryString(await request.Content!.ReadAsStringAsync(ct));
+            Requests.Add($"{request.RequestUri!.AbsolutePath} {form["grant_type"]} {form["client_id"]} {form["scope"]}");
+            return form["client_secret"] == "app-secret"
+                ? new HttpResponseMessage(HttpStatusCode.OK) { Content = JsonContent.Create(new { token_type = "Bearer", expires_in = 3599, access_token = token }) }
+                : new HttpResponseMessage(HttpStatusCode.Unauthorized) { Content = JsonContent.Create(new { error = "invalid_client" }) };
+        }
+    }
+
+    [Fact]
+    public async Task A_microsoft_365_mailbox_is_imported_with_the_organisations_application_and_no_password()
+    {
+        // docs/14 section 9: Exchange Online takes only OAuth for IMAP. The source here is BlueMail's own IMAP server (it speaks
+        // XOAUTH2 with BlueID tokens) behind the dev certificate the imports pin; the token comes from a fake identity platform.
+        var (sourceTenant, _, _) = await Who("hoa@bluemail.test");
+        var sourceEmail = "m365-" + Guid.NewGuid().ToString("N")[..8] + "@bluemail.test";
+        var sourceUser = await stack.SignInNewPersonAsync(sourceTenant, sourceEmail);
+        var (_, _, sourceMailbox) = await Who(sourceEmail);
+        var token = stack.BlueId.UserToken(sourceUser.ToString(), sourceTenant.ToString(), sourceEmail, licenses: ["mail.standard"]);
+        var subject = "m365 " + Guid.NewGuid().ToString("N")[..10];
+        await using (var scope = stack.ApiScope())
+        {
+            var raw = new MemoryStream(Encoding.UTF8.GetBytes(
+                $"From: x@doitac.test\r\nTo: {sourceEmail}\r\nSubject: {subject}\r\nMessage-ID: <{Guid.NewGuid()}@m365.test>\r\n\r\nbody\r\n"));
+            var facts = MessageFacts.Extract(MimeMessage.Parse(raw), raw);
+            raw.Position = 0;
+            await scope.ServiceProvider.GetRequiredService<PgMailStore>().DeliverAsync(new DeliveryRequest(
+                sourceTenant, raw, facts, [new MailboxDelivery(sourceMailbox, [SystemLabels.Inbox])], DateTimeOffset.UtcNow));
+        }
+
+        var tls = Path.Combine(StackFixture.RepoRoot(), "deploy", "dev", "postfix", "tls");
+        using var pem = System.Security.Cryptography.X509Certificates.X509Certificate2.CreateFromPemFile(Path.Combine(tls, "cert.pem"), Path.Combine(tls, "key.pem"));
+        var cert = System.Security.Cryptography.X509Certificates.X509CertificateLoader.LoadPkcs12(pem.Export(System.Security.Cryptography.X509Certificates.X509ContentType.Pkcs12), null);
+        var logins = ActivatorUtilities.CreateInstance<BlueMail.Application.Features.MailAccess.MailLoginService>(stack.Api.Services);
+        var registry = new BlueMail.Imap.ImapSessionRegistry(logins, stack.Api.Services.GetRequiredService<StackExchange.Redis.IConnectionMultiplexer>());
+        var listener = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 55996);
+        listener.Start();
+        using var stop = new CancellationTokenSource();
+        var server = Task.Run(async () =>
+        {
+            while (!stop.IsCancellationRequested)
+            {
+                var tcp = await listener.AcceptTcpClientAsync(stop.Token);
+                _ = Task.Run(async () =>
+                {
+                    using (tcp)
+                    {
+                        var session = new BlueMail.Imap.ImapSession(tcp.GetStream(), implicitTls: true, IPAddress.Loopback, stack.Api.Services,
+                            new BlueMail.Imap.ImapServerOptions { Hostname = "imap.test" }, () => cert, logins, registry,
+                            Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance);
+                        await session.RunAsync(stop.Token);
+                    }
+                });
+            }
+        });
+
+        var tokens = stack.Api.Services.GetRequiredService<BlueMail.Application.Features.Migration.M365AppTokens>();
+        var identity = new FakeM365Identity(token);
+        tokens.BackchannelHandler = identity;
+        try
+        {
+            using var admin = await Client("lan@bluemail.test");
+            var (_, target, targetMailbox) = await Who("anna@bluemail.test");
+            const string clientId = "6f1d2c3b-0000-4000-8000-00000000a365";
+            object Source(string secret) => new
+            {
+                host = "127.0.0.1", port = 55996, tls = "IMPLICIT", username = sourceEmail, password = "",
+                m365 = new { tenantId = "contoso.onmicrosoft.com", clientId, clientSecret = secret },
+            };
+
+            var wrong = await Data(await admin.PostAsJsonAsync("/api/v1/me/imports/test", Source("not-the-secret")));
+            wrong.GetProperty("error").GetString().Should().Be("import_app_refused");
+            (await admin.PostAsJsonAsync("/api/v1/admin/imports", new { userId = target, source = new { host = "127.0.0.1", port = 55996, tls = "IMPLICIT",
+                username = sourceEmail, password = "", m365 = new { tenantId = "../evil", clientId, clientSecret = "x" } } }))
+                .StatusCode.Should().Be(HttpStatusCode.BadRequest, "the tenant becomes a path segment at Microsoft: only a GUID or a domain name");
+
+            var test = await Data(await admin.PostAsJsonAsync("/api/v1/me/imports/test", Source("app-secret")));
+            test.GetProperty("ok").GetBoolean().Should().BeTrue(test.ToString());
+
+            var id = (await Data(await admin.PostAsJsonAsync("/api/v1/admin/imports", new { userId = target, source = Source("app-secret") }))).GetGuid();
+            var job = await WaitJob(admin, "/api/v1/admin/imports", id);
+            job.GetProperty("status").GetString().Should().Be("DONE", job.ToString());
+            (await Db(db => db.Messages.IgnoreQueryFilters().AnyAsync(m => m.MailboxId == targetMailbox && m.Subject == subject && m.ExpungedAt == null)))
+                .Should().BeTrue("the Microsoft 365 mail arrived in anna's mailbox");
+            (await Db(db => db.ImportJobs.IgnoreQueryFilters().Where(j => j.Id == id).Select(j => new { j.PasswordCipher, j.OAuthClientId }).SingleAsync()))
+                .Should().BeEquivalentTo(new { PasswordCipher = (byte[]?)null, OAuthClientId = clientId }, "the secret is dropped when the job ends");
+            identity.Requests.Should().Contain($"/contoso.onmicrosoft.com/oauth2/v2.0/token client_credentials {clientId} https://outlook.office365.com/.default");
+        }
+        finally
+        {
+            tokens.BackchannelHandler = null;
+            await stop.CancelAsync();
+            listener.Stop();
+            await stack.Api.Services.GetRequiredService<StackExchange.Redis.IConnectionMultiplexer>().GetDatabase().KeyDeleteAsync("bm:authfail:u:" + sourceEmail);
+            await Task.WhenAny(server, Task.Delay(TimeSpan.FromSeconds(5)));
+        }
+    }
+
     private async Task<Guid> UploadAsync(string email, string fileName, byte[] content)
     {
         var (tenant, user, _) = await Who(email);

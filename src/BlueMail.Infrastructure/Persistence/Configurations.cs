@@ -1088,6 +1088,8 @@ internal sealed class ImportJobConfig : IEntityTypeConfiguration<BlueMail.Domain
         b.Property(x => x.Host).HasMaxLength(253);
         b.Property(x => x.Username).HasMaxLength(320);
         b.Property(x => x.Tls).HasMaxLength(10);
+        b.Property(x => x.OAuthTenant).HasColumnName("oauth_tenant").HasMaxLength(253);
+        b.Property(x => x.OAuthClientId).HasColumnName("oauth_client_id").HasMaxLength(64);
         b.Property(x => x.FileName).HasMaxLength(255);
         b.Property(x => x.CurrentFolder).HasMaxLength(1000);
         b.HasIndex(x => new { x.Status, x.CreatedAt });

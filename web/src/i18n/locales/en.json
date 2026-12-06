@@ -1727,6 +1727,7 @@
     }
   },
   "importErrors": {
+    "import_app_refused": "Microsoft 365 refused the application (tenant, application ID, secret or admin consent).",
     "import_auth_failed": "Wrong user name or password (use an app password for Gmail and Outlook.com).",
     "import_connection_failed": "Could not connect, or the connection was lost.",
     "import_tls_failed": "The server's certificate could not be verified.",
@@ -1815,9 +1816,15 @@
     "target": "Into the mailbox of",
     "pickUser": "Choose the user first.",
     "batch": "Batch from CSV",
-    "batchHint": "Columns: email (BlueMail user), host, port, tls (IMPLICIT or STARTTLS), username, password. Nothing starts while a row is wrong.",
+    "batchHint": "Columns: email (BlueMail user), host, port, tls (IMPLICIT or STARTTLS), username, password (not needed with the Microsoft 365 application). Nothing starts while a row is wrong.",
     "batchCreated": "{count, plural, one {# import queued.} other {# imports queued.}}",
-    "field": "Column"
+    "field": "Column",
+    "m365": "Sign in with a Microsoft 365 application (no passwords)",
+    "m365Hint": "For moving a Microsoft 365 organisation: an application registered in Entra ID with the Office 365 Exchange Online permission IMAP.AccessAsApp, admin consent, and access to each mailbox (Exchange: New-ServicePrincipal, Add-MailboxPermission). The secret is kept encrypted only until the import ends.",
+    "m365Tenant": "Tenant (directory) ID or domain",
+    "m365Client": "Application (client) ID",
+    "m365Secret": "Client secret",
+    "m365InUse": "Signs in with the Microsoft 365 application above: no password needed. User name: the person's Microsoft 365 address."
   },
   "mailApps": {
     "title": "Mail programs (IMAP and SMTP)",

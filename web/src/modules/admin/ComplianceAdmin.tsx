@@ -7,7 +7,7 @@ import { api } from "../../api/client";
 import type { Paged } from "../../api/types";
 import { dateTime } from "../../format";
 import { useCan, useUserFormat } from "../../session";
-import { errorText, ExportsTable, ImapImportForm, ImportJobsTable, migrationApi, type DataExport } from "../settings/importExport";
+import { errorText, ExportsTable, ImapImportForm, ImportJobsTable, migrationApi, type DataExport, type M365App } from "../settings/importExport";
 import { AdminPermission, adminApi } from "./adminApi";
 
 // Compliance (PROMPT 7.5): legal holds, retention, eDiscovery and exports; migration (7.7): imports for users.
@@ -231,18 +231,36 @@ export function MigrationAdmin() {
   const users = useUsers();
   const [target, setTarget] = useState<string | undefined>();
   const [batchErrors, setBatchErrors] = useState<{ row: number; field: string; code: string }[]>([]);
+  const [useApp, setUseApp] = useState(false);
+  const [app, setApp] = useState<M365App>({ tenantId: "", clientId: "", clientSecret: "" });
+  const m365 = useApp && app.tenantId.trim() && app.clientId.trim() && app.clientSecret ? app : null;
   const refresh = () => qc.invalidateQueries({ queryKey: ["admin-imports"] });
   return (
     <Space direction="vertical" className="bm-full">
       <Typography.Paragraph type="secondary">{t("migration.intro")}</Typography.Paragraph>
-      <ImapImportForm onStart={(s) => (target ? migrationApi.startFor(target, s).then(refresh) : Promise.reject(new Error(t("migration.pickUser"))))}
+      <Checkbox checked={useApp} onChange={(e) => setUseApp(e.target.checked)}>{t("migration.m365")}</Checkbox>
+      {useApp && (
+        <Form layout="vertical" className="bm-settings-form">
+          <Typography.Paragraph type="secondary">{t("migration.m365Hint")}</Typography.Paragraph>
+          <Form.Item label={t("migration.m365Tenant")} required>
+            <Input autoComplete="off" value={app.tenantId} onChange={(e) => setApp({ ...app, tenantId: e.target.value })} />
+          </Form.Item>
+          <Form.Item label={t("migration.m365Client")} required>
+            <Input autoComplete="off" value={app.clientId} onChange={(e) => setApp({ ...app, clientId: e.target.value })} />
+          </Form.Item>
+          <Form.Item label={t("migration.m365Secret")} required>
+            <Input.Password autoComplete="new-password" value={app.clientSecret} onChange={(e) => setApp({ ...app, clientSecret: e.target.value })} />
+          </Form.Item>
+        </Form>
+      )}
+      <ImapImportForm m365={m365} onStart={(s) => (target ? migrationApi.startFor(target, s).then(refresh) : Promise.reject(new Error(t("migration.pickUser"))))}
         extra={<Form.Item label={t("migration.target")} required>
           <Select showSearch value={target} onChange={setTarget} optionFilterProp="label" aria-label={t("migration.target")}
             options={(users.data?.items ?? []).map((u) => ({ value: u.id, label: u.email }))} /></Form.Item>} />
       <Typography.Title level={5}>{t("migration.batch")}</Typography.Title>
       <Typography.Paragraph type="secondary">{t("migration.batchHint")}</Typography.Paragraph>
       <Upload accept=".csv,text/csv" showUploadList={false} beforeUpload={(file) => {
-        void migrationApi.batch(file).then((r) => {
+        void migrationApi.batch(file, m365).then((r) => {
           setBatchErrors(r.errors);
           if (r.created > 0) {
             void message.success(t("migration.batchCreated", { count: r.created }));

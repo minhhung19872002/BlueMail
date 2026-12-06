@@ -243,6 +243,7 @@
   "error.export_running": "Một bản xuất cùng loại đang được chuẩn bị.",
   "error.hold_not_found": "Không tìm thấy lệnh giữ pháp lý.",
   "error.hold_released": "Lệnh giữ pháp lý đã được gỡ.",
+  "error.import_app_refused": "Microsoft 365 từ chối ứng dụng: kiểm tra tenant, mã ứng dụng (client ID), bí mật và sự đồng ý của quản trị cho IMAP.AccessAsApp.",
   "error.import_auth_failed": "Máy chủ từ chối tên đăng nhập hoặc mật khẩu. Với Gmail và Outlook.com hãy dùng mật khẩu ứng dụng.",
   "error.import_connection_failed": "Không kết nối được tới máy chủ thư, hoặc kết nối bị ngắt.",
   "error.import_failed": "Việc nhập dừng lại vì có lỗi.",

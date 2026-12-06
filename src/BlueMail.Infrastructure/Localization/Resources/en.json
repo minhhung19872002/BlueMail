@@ -243,6 +243,7 @@
   "error.export_running": "An export of this kind is already being prepared.",
   "error.hold_not_found": "The legal hold was not found.",
   "error.hold_released": "The legal hold has already been released.",
+  "error.import_app_refused": "Microsoft 365 refused the application: check the tenant, the application (client) ID, the secret and the admin consent for IMAP.AccessAsApp.",
   "error.import_auth_failed": "The server refused the user name or password. For Gmail and Outlook.com use an app password.",
   "error.import_connection_failed": "Could not connect to the mail server, or the connection was lost.",
   "error.import_failed": "The import stopped because of an error.",

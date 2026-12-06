@@ -161,7 +161,7 @@ public sealed class ImapClient(ImapClientOptions options) : IAsyncDisposable
             }
             else
             {
-                await RunAsync([Encoding.ASCII.GetBytes("AUTHENTICATE PLAIN")], ct, continuation: token);
+                await RunAsync([Encoding.ASCII.GetBytes("AUTHENTICATE PLAIN")], ct, continuations: [token]);
             }
         }
         else if (Capabilities.Contains("LOGINDISABLED"))
@@ -179,6 +179,43 @@ public sealed class ImapClient(ImapClientOptions options) : IAsyncDisposable
             await CapabilityAsync(ct);
         }
     }
+
+    /// <summary>
+    /// Signs in with an OAuth 2.0 access token (SASL XOAUTH2, as Microsoft 365 and Gmail require for IMAP): the initial
+    /// response is "user=…^Aauth=Bearer …^A^A". On a bad token the server sends a challenge with the error and expects an empty
+    /// line before its NO.
+    /// </summary>
+    public async Task AuthenticateXOAuth2Async(string user, string accessToken, CancellationToken ct)
+    {
+        if (!TlsActive)
+        {
+            throw new ImapProtocolException("Refusing to send a token without TLS.");
+        }
+
+        if (!Capabilities.Contains("AUTH=XOAUTH2"))
+        {
+            throw new ImapProtocolException("The server does not offer XOAUTH2.");
+        }
+
+        var token = XOAuth2InitialResponse(user, accessToken);
+        if (Capabilities.Contains("SASL-IR"))
+        {
+            await RunAsync("AUTHENTICATE XOAUTH2 " + token, ct, redact: true, continuations: [""]);
+        }
+        else
+        {
+            await RunAsync([Encoding.ASCII.GetBytes("AUTHENTICATE XOAUTH2")], ct, continuations: [token, ""], redact: true);
+        }
+
+        if (Capabilities.Count == 0)
+        {
+            await CapabilityAsync(ct);
+        }
+    }
+
+    /// <summary>The base64 XOAUTH2 initial client response.</summary>
+    public static string XOAuth2InitialResponse(string user, string accessToken) =>
+        Convert.ToBase64String(Encoding.UTF8.GetBytes("user=" + user + "\u0001auth=Bearer " + accessToken + "\u0001\u0001"));
 
     public async Task<IReadOnlyList<ImapFolder>> ListAsync(CancellationToken ct)
     {
@@ -320,15 +357,15 @@ public sealed class ImapClient(ImapClientOptions options) : IAsyncDisposable
 
     // ---- command machinery ----
 
-    private Task RunAsync(string command, CancellationToken ct, bool redact = false) =>
-        RunAsync([Encoding.ASCII.GetBytes(command)], ct, redact: redact);
+    private Task RunAsync(string command, CancellationToken ct, bool redact = false, IReadOnlyList<string>? continuations = null) =>
+        RunAsync([Encoding.ASCII.GetBytes(command)], ct, redact: redact, continuations: continuations);
 
     /// <summary>
     /// Sends one command made of text parts and literal parts (<see cref="StringArg"/> marks literals with a leading null
     /// part), handles continuation requests and returns once its tagged response arrives; NO/BAD throw.
     /// </summary>
     private async Task RunAsync(IReadOnlyList<byte[]?> parts, CancellationToken ct, Action<ImapResponse>? untagged = null,
-        Func<ImapResponse, Task>? untaggedAsync = null, string? continuation = null, bool redact = false)
+        Func<ImapResponse, Task>? untaggedAsync = null, IReadOnlyList<string>? continuations = null, bool redact = false)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(options.CommandTimeout);
@@ -359,19 +396,19 @@ public sealed class ImapClient(ImapClientOptions options) : IAsyncDisposable
         await WriteAsync("\r\n"u8.ToArray(), t);
         await _stream.FlushAsync(t);
 
+        var answered = 0;
         while (true)
         {
             using var r = await ReadResponseAsync(t);
             if (r.IsContinuation)
             {
-                if (continuation is null)
+                if (continuations is null || answered >= continuations.Count)
                 {
                     throw new ImapProtocolException($"{name}: unexpected continuation request.");
                 }
 
-                await WriteAsync(Encoding.ASCII.GetBytes(continuation + "\r\n"), t);
+                await WriteAsync(Encoding.ASCII.GetBytes(continuations[answered++] + "\r\n"), t);
                 await _stream.FlushAsync(t);
-                continuation = null;
                 continue;
             }
 

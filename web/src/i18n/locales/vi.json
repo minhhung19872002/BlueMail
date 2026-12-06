@@ -1727,6 +1727,7 @@
     }
   },
   "importErrors": {
+    "import_app_refused": "Microsoft 365 từ chối ứng dụng (tenant, mã ứng dụng, bí mật hoặc sự đồng ý của quản trị).",
     "import_auth_failed": "Sai tên đăng nhập hoặc mật khẩu (Gmail và Outlook.com cần mật khẩu ứng dụng).",
     "import_connection_failed": "Không kết nối được, hoặc kết nối bị ngắt.",
     "import_tls_failed": "Không xác minh được chứng chỉ của máy chủ.",
@@ -1815,9 +1816,15 @@
     "target": "Vào hộp thư của",
     "pickUser": "Hãy chọn người dùng trước.",
     "batch": "Hàng loạt từ CSV",
-    "batchHint": "Các cột: email (người dùng BlueMail), host, port, tls (IMPLICIT hoặc STARTTLS), username, password. Chưa dòng nào chạy khi còn dòng sai.",
+    "batchHint": "Các cột: email (người dùng BlueMail), host, port, tls (IMPLICIT hoặc STARTTLS), username, password (không cần khi dùng ứng dụng Microsoft 365). Chưa dòng nào chạy khi còn dòng sai.",
     "batchCreated": "Đã xếp hàng {count} việc nhập.",
-    "field": "Cột"
+    "field": "Cột",
+    "m365": "Đăng nhập bằng ứng dụng Microsoft 365 (không cần mật khẩu)",
+    "m365Hint": "Để chuyển cả tổ chức Microsoft 365: một ứng dụng đăng ký ở Entra ID có quyền IMAP.AccessAsApp của Office 365 Exchange Online, được quản trị đồng ý, và được truy cập từng hộp thư (Exchange: New-ServicePrincipal, Add-MailboxPermission). Bí mật được giữ mã hoá đến khi nhập xong.",
+    "m365Tenant": "Mã tenant (thư mục) hoặc tên miền",
+    "m365Client": "Mã ứng dụng (client ID)",
+    "m365Secret": "Bí mật ứng dụng (client secret)",
+    "m365InUse": "Đăng nhập bằng ứng dụng Microsoft 365 ở trên: không cần mật khẩu. Tên đăng nhập: địa chỉ Microsoft 365 của người đó."
   },
   "mailApps": {
     "title": "Phần mềm thư (IMAP và SMTP)",

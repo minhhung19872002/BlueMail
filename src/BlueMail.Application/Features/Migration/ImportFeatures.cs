@@ -20,7 +20,8 @@ namespace BlueMail.Application.Features.Migration;
 public sealed record ImportJobDto(Guid Id, Guid UserId, string? UserEmail, string Source, string? Host, string? Username, string? FileName, string Status,
     int Total, int Imported, int Skipped, int Failed, string? CurrentFolder, string? Error, DateTimeOffset CreatedAt, DateTimeOffset? FinishedAt, Guid? BatchId);
 
-public sealed record ImapSourceDto(string Host, int Port, string Tls, string Username, string Password);
+/// <summary>An IMAP source; with <see cref="M365"/> the password is not needed (Microsoft 365 application access, docs/14 section 9).</summary>
+public sealed record ImapSourceDto(string Host, int Port, string Tls, string Username, string Password, M365AppDto? M365 = null);
 
 /// <summary>Who an import is for: the caller, or (with mail.admin.migration.edit) another user of the tenant.</summary>
 internal static class ImportTarget
@@ -64,7 +65,13 @@ public sealed class ImapSourceValidator : AbstractValidator<ImapSourceDto>
         RuleFor(x => x.Port).InclusiveBetween(1, 65535);
         RuleFor(x => x.Tls).Must(t => t is "IMPLICIT" or "STARTTLS").WithErrorCode("invalid_option");
         RuleFor(x => x.Username).NotEmpty().MaximumLength(320);
-        RuleFor(x => x.Password).NotEmpty().MaximumLength(1000);
+        RuleFor(x => x.Password).NotEmpty().MaximumLength(1000).When(x => x.M365 is null);
+        When(x => x.M365 is not null, () =>
+        {
+            RuleFor(x => x.M365!.TenantId).Must(M365AppTokens.IsTenant).WithErrorCode("invalid_format");
+            RuleFor(x => x.M365!.ClientId).Must(M365AppTokens.IsClientId).WithErrorCode("invalid_format");
+            RuleFor(x => x.M365!.ClientSecret).NotEmpty().MaximumLength(1000);
+        });
     }
 }
 
@@ -79,7 +86,7 @@ public sealed class TestImapSourceValidator : AbstractValidator<TestImapSourceCo
     public TestImapSourceValidator() => RuleFor(x => x.Source).SetValidator(new ImapSourceValidator());
 }
 
-public sealed class TestImapSourceHandler(ImportOptions options) : IRequestHandler<TestImapSourceCommand, ImapTestResult>
+public sealed class TestImapSourceHandler(ImportOptions options, M365AppTokens tokens) : IRequestHandler<TestImapSourceCommand, ImapTestResult>
 {
     public async Task<ImapTestResult> Handle(TestImapSourceCommand c, CancellationToken ct)
     {
@@ -96,7 +103,7 @@ public sealed class TestImapSourceHandler(ImportOptions options) : IRequestHandl
         {
             await using var client = new ImapClient(options.Client(s.Tls) with { ConnectTimeout = TimeSpan.FromSeconds(15), CommandTimeout = TimeSpan.FromSeconds(30) });
             await client.ConnectAsync(s.Host.Trim(), address, s.Port, timeout.Token);
-            await client.LoginAsync(s.Username.Trim(), s.Password, timeout.Token);
+            await ImportSignIn.SignInAsync(client, s.Username.Trim(), s.M365?.ClientSecret ?? s.Password, s.M365?.TenantId.Trim(), s.M365?.ClientId.Trim(), tokens, timeout.Token);
             var folders = (await client.ListAsync(timeout.Token)).Where(f => f.Selectable).ToList();
             long messages = 0;
             foreach (var f in folders.Where(f => !client.IsGmail || f.SpecialUse is "\\ALL" or "\\JUNK" or "\\TRASH"))
@@ -112,11 +119,15 @@ public sealed class TestImapSourceHandler(ImportOptions options) : IRequestHandl
         {
             return new ImapTestResult(false, "import_auth_failed", 0, 0, false);
         }
+        catch (ImportFailedException e)
+        {
+            return new ImapTestResult(false, e.Code, 0, 0, false);
+        }
         catch (System.Security.Authentication.AuthenticationException)
         {
             return new ImapTestResult(false, "import_tls_failed", 0, 0, false);
         }
-        catch (Exception e) when (e is IOException or System.Net.Sockets.SocketException or ImapProtocolException or OperationCanceledException)
+        catch (Exception e) when (e is IOException or System.Net.Sockets.SocketException or ImapProtocolException or OperationCanceledException or HttpRequestException)
         {
             return new ImapTestResult(false, "import_connection_failed", 0, 0, false);
         }
@@ -148,11 +159,12 @@ public sealed class StartImapImportHandler(BlueMailDbContext db, ICurrentUser me
         {
             Id = Guid.NewGuid(), TenantId = user.TenantId, UserId = user.Id, RequestedBy = me.UserId, Source = ImportSource.Imap, Host = s.Host.Trim().ToLowerInvariant(),
             Port = s.Port, Tls = s.Tls, Username = s.Username.Trim(), Status = JobStatus.Queued, CreatedAt = DateTimeOffset.UtcNow,
+            OAuthTenant = s.M365?.TenantId.Trim(), OAuthClientId = s.M365?.ClientId.Trim(),
         };
-        job.PasswordCipher = await keys.EncryptAsync(user.TenantId, "import-password", job.Id, Encoding.UTF8.GetBytes(s.Password), ct);
+        job.PasswordCipher = await keys.EncryptAsync(user.TenantId, "import-password", job.Id, Encoding.UTF8.GetBytes(s.M365?.ClientSecret ?? s.Password), ct);
         await ImportTarget.SaveAsync(db, job, ct);
         await audit.WriteAsync(new AuditEntry("import.start", AuditResult.Success, user.TenantId, me.UserId, me.Email, me.Ip, me.UserAgent, "user", user.Id.ToString(),
-            NewValueJson: JsonSerializer.Serialize(new { source = "IMAP", job.Host, job.Username })), ct);
+            NewValueJson: JsonSerializer.Serialize(new { source = "IMAP", job.Host, job.Username, auth = job.OAuthClientId is null ? "PASSWORD" : "M365_APP" })), ct);
         return job.Id;
     }
 }
@@ -199,7 +211,8 @@ public sealed record ImportBatchRow(string Email, string Host, int Port, string 
 
 public sealed record ImportBatchResult(Guid? BatchId, int Created, IReadOnlyList<Admin.Users.ImportRowError> Errors);
 
-public sealed record StartImportBatchCommand(string Csv) : IRequest<ImportBatchResult>;
+/// <summary>With <see cref="M365"/>, every row signs in with the Microsoft 365 application and the password column may stay empty.</summary>
+public sealed record StartImportBatchCommand(string Csv, M365AppDto? M365 = null) : IRequest<ImportBatchResult>;
 
 public sealed class StartImportBatchHandler(BlueMailDbContext db, ICurrentUser me, ImportOptions options, TenantKeyProvider keys, AuditWriter audit)
     : IRequestHandler<StartImportBatchCommand, ImportBatchResult>
@@ -209,6 +222,30 @@ public sealed class StartImportBatchHandler(BlueMailDbContext db, ICurrentUser m
     public async Task<ImportBatchResult> Handle(StartImportBatchCommand c, CancellationToken ct)
     {
         me.Require(Permissions.AdminMigrationEdit);
+        if (c.M365 is { } app)
+        {
+            var wrong = new List<FieldError>();
+            if (!M365AppTokens.IsTenant(app.TenantId.Trim()))
+            {
+                wrong.Add(new FieldError("m365TenantId", ValidationCodes.InvalidFormat));
+            }
+
+            if (!M365AppTokens.IsClientId(app.ClientId.Trim()))
+            {
+                wrong.Add(new FieldError("m365ClientId", ValidationCodes.InvalidFormat));
+            }
+
+            if (app.ClientSecret.Length is 0 or > 1000)
+            {
+                wrong.Add(new FieldError("m365ClientSecret", ValidationCodes.Required));
+            }
+
+            if (wrong.Count > 0)
+            {
+                throw new ValidationFailedException(wrong);
+            }
+        }
+
         var rows = Parse(c.Csv);
         if (rows.Count is 0 or > MaxRows)
         {
@@ -236,7 +273,7 @@ public sealed class StartImportBatchHandler(BlueMailDbContext db, ICurrentUser m
                 continue;
             }
 
-            foreach (var f in (await validator.ValidateAsync(new ImapSourceDto(r.Host, r.Port, r.Tls, r.Username, r.Password), ct)).Errors)
+            foreach (var f in (await validator.ValidateAsync(new ImapSourceDto(r.Host, r.Port, r.Tls, r.Username, r.Password, c.M365), ct)).Errors)
             {
                 errors.Add(new(n, char.ToLowerInvariant(f.PropertyName[0]) + f.PropertyName[1..], f.ErrorCode == "NotEmptyValidator" ? "required" : "invalid_format"));
             }
@@ -265,8 +302,9 @@ public sealed class StartImportBatchHandler(BlueMailDbContext db, ICurrentUser m
             {
                 Id = Guid.NewGuid(), TenantId = user.TenantId, UserId = user.Id, RequestedBy = me.UserId, BatchId = batch, Source = ImportSource.Imap,
                 Host = r.Host.Trim().ToLowerInvariant(), Port = r.Port, Tls = r.Tls, Username = r.Username.Trim(), Status = JobStatus.Queued, CreatedAt = DateTimeOffset.UtcNow,
+                OAuthTenant = c.M365?.TenantId.Trim(), OAuthClientId = c.M365?.ClientId.Trim(),
             };
-            job.PasswordCipher = await keys.EncryptAsync(user.TenantId, "import-password", job.Id, Encoding.UTF8.GetBytes(r.Password), ct);
+            job.PasswordCipher = await keys.EncryptAsync(user.TenantId, "import-password", job.Id, Encoding.UTF8.GetBytes(c.M365?.ClientSecret ?? r.Password), ct);
             db.ImportJobs.Add(job);
             created++;
         }

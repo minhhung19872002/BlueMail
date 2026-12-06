@@ -5592,6 +5592,16 @@ namespace BlueMail.Infrastructure.Persistence.Migrations
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("locked_until");
 
+                    b.Property<string>("OAuthClientId")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("oauth_client_id");
+
+                    b.Property<string>("OAuthTenant")
+                        .HasMaxLength(253)
+                        .HasColumnType("character varying(253)")
+                        .HasColumnName("oauth_tenant");
+
                     b.Property<byte[]>("PasswordCipher")
                         .HasColumnType("bytea")
                         .HasColumnName("password_cipher");

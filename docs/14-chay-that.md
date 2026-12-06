@@ -179,10 +179,15 @@ theo lịch `WarmupSchedule` (Quản trị → Hạ tầng gửi thư), chuyển
 ## 9. Bước 2 — điều kiện trước khi chuyển thư công ty (để anh quyết sau)
 
 - Máy riêng mục 2, IP riêng có PTR, đã ấm.
-- **Công cụ nhập IMAP chưa đăng nhập được Microsoft 365**: Exchange Online đã tắt đăng nhập IMAP bằng mật khẩu (Basic auth); phải
-  dùng OAuth2 (XOAUTH2) với ứng dụng đăng ký ở Entra ID (quyền `IMAP.AccessAsApp`, cấp cho từng hộp thư bằng
-  `New-ServicePrincipal`/`Add-MailboxPermission`). `ImapImportClient` hiện chỉ có LOGIN/AUTHENTICATE PLAIN: **cần làm XOAUTH2** trước
-  bước 2.
+- **Nhập từ Microsoft 365** (đã làm 2026-12-06): Exchange Online đã tắt đăng nhập IMAP bằng mật khẩu, nên công cụ nhập đăng nhập
+  bằng **ứng dụng Entra ID** (OAuth 2.0 client credentials → XOAUTH2), không cần mật khẩu của ai. Quản trị → Di chuyển thư → "Đăng
+  nhập bằng ứng dụng Microsoft 365": mã tenant, mã ứng dụng, bí mật; dùng cho cả nhập từng hộp và CSV hàng loạt (cột password để trống).
+  Việc của anh ở Microsoft 365 (một lần): đăng ký ứng dụng ở Entra ID, thêm quyền ứng dụng `IMAP.AccessAsApp` (Office 365 Exchange
+  Online), đồng ý của quản trị, tạo client secret; trong Exchange Online PowerShell `New-ServicePrincipal -AppId <app> -ObjectId <id
+  của enterprise app>` rồi `Add-MailboxPermission -Identity <hộp thư> -User <id service principal> -AccessRights FullAccess` cho từng
+  hộp (hoặc vòng lặp cho cả công ty). Bí mật chỉ nằm mã hoá trong công việc nhập và bị xoá khi xong; xoá secret ở Entra ID sau bước 2.
+  Thẻ truy cập lấy lại ở mỗi lần kết nối; một hộp thư rất lớn nhập quá thời hạn thẻ (~1 giờ) mà Microsoft ngắt kết nối thì chạy lại
+  công việc: thư đã nhập được bỏ qua, không nhập trùng.
 - Đổi MX `bluestar.com.vn` sang BlueMail, SPF gộp (`include:_spf.<nền tảng>` thay cho Microsoft khi xong), autodiscover trỏ BlueMail,
   DKIM mới cho `bluestar.com.vn`; trong thời gian chuyển dùng `INTERNAL_RELAY` (D39) để người chưa chuyển vẫn nhận ở Microsoft 365.
 

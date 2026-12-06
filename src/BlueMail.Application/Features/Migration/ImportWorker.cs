@@ -81,7 +81,7 @@ public sealed class ImportWorker(IServiceScopeFactory scopes, ILogger<ImportWork
         {
             error = "import_auth_failed";
         }
-        catch (Exception ex) when (ex is IOException or System.Net.Sockets.SocketException or ImapProtocolException or System.Security.Authentication.AuthenticationException)
+        catch (Exception ex) when (ex is IOException or System.Net.Sockets.SocketException or ImapProtocolException or System.Security.Authentication.AuthenticationException or HttpRequestException)
         {
             log.LogWarning(ex, "Import {Job} lost its source", job.Id);
             error = ex is System.Security.Authentication.AuthenticationException ? "import_tls_failed" : "import_connection_failed";
@@ -154,7 +154,7 @@ internal sealed class ImportRun(IServiceProvider sp, ImportJob job)
         var password = Encoding.UTF8.GetString(await keys.DecryptAsync(job.TenantId, "import-password", job.Id, job.PasswordCipher ?? throw new ImportFailedException("import_failed"), ct));
         await using var client = new ImapClient(options.Client(job.Tls));
         await client.ConnectAsync(job.Host!, address, job.Port, ct);
-        await client.LoginAsync(job.Username!, password, ct);
+        await ImportSignIn.SignInAsync(client, job.Username!, password, job.OAuthTenant, job.OAuthClientId, sp.GetRequiredService<M365AppTokens>(), ct);
         var folders = (await client.ListAsync(ct)).Where(f => f.Selectable).ToList();
 
         // Gmail shows every message in [Gmail]/All Mail with its labels; Spam and Trash are the only mail outside it.

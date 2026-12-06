@@ -66,10 +66,12 @@ public sealed class AdminImportsController(ISender mediator) : ControllerBase
     [HttpPost("batch")]
     [RequirePermission(Permissions.AdminMigrationEdit)]
     [RequestSizeLimit(5_000_000)]
-    public async Task<ApiResponse<ImportBatchResult>> Batch(IFormFile file, CancellationToken ct)
+    public async Task<ApiResponse<ImportBatchResult>> Batch(IFormFile file, [FromForm] string? m365TenantId, [FromForm] string? m365ClientId,
+        [FromForm] string? m365ClientSecret, CancellationToken ct)
     {
         using var r = new StreamReader(file.OpenReadStream(), System.Text.Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
-        return ApiResponses.Ok(await mediator.Send(new StartImportBatchCommand(await r.ReadToEndAsync(ct)), ct));
+        var m365 = string.IsNullOrWhiteSpace(m365ClientId) ? null : new M365AppDto(m365TenantId ?? "", m365ClientId, m365ClientSecret ?? "");
+        return ApiResponses.Ok(await mediator.Send(new StartImportBatchCommand(await r.ReadToEndAsync(ct), m365), ct));
     }
 
     [HttpGet]

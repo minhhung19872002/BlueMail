@@ -22,6 +22,12 @@ public class ImportJob : ITenantOwned
     public int Port { get; set; }
     public string Tls { get; set; } = "IMPLICIT";
     public string? Username { get; set; }
+    /// <summary>
+    /// Microsoft 365 app-only sign-in (docs/14 section 9): the Entra ID tenant and application whose client secret is in
+    /// <see cref="PasswordCipher"/>; the import gets an access token for each connection and signs in with XOAUTH2.
+    /// </summary>
+    public string? OAuthTenant { get; set; }
+    public string? OAuthClientId { get; set; }
     /// <summary>Encrypted with the tenant key; removed when the job ends.</summary>
     public byte[]? PasswordCipher { get; set; }
     public Guid? UploadId { get; set; }

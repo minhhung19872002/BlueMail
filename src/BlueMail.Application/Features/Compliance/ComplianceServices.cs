@@ -20,6 +20,7 @@ public static class ComplianceServiceRegistration
         services.AddScoped<ExportDownloads>();
         services.AddScoped<MailImporter>();
         services.AddSingleton(ImportOptionsFrom(cfg));
+        services.AddSingleton<M365AppTokens>();
         services.AddSingleton<ImportWorker>();
         services.AddSingleton<ComplianceWorker>();
         return services;
