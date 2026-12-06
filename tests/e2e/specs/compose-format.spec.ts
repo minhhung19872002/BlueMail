@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { expectNoHorizontalScroll, isPhone, openCompose, signIn, tag } from "./helpers";
 
 test("Outlook formatting: highlight, emoji and a table with an added row survive sending", async ({ page }) => {
@@ -61,6 +61,29 @@ test("Insert > Signature puts any of my signatures in the message", async ({ pag
   test.skip(isPhone(page), "same compose window on phones");
   const name = `Ký ${tag()}`;
   await signIn(page, "emma.smith@bluemail.test", "/settings/signatures");
+  await deleteTestSignatures(page); // leftovers of failed runs
+  try {
+    await insertSignature(page, name);
+  } finally {
+    // Leave the signatures as they were.
+    await page.goto("/settings/signatures");
+    await deleteTestSignatures(page);
+  }
+});
+
+/** Deletes the signatures this spec creates ("Ký" and a tag). */
+async function deleteTestSignatures(page: Page) {
+  await expect(page.getByRole("button", { name: "Chữ ký mới" })).toBeVisible();
+  const remove = page.getByRole("button", { name: /^Xoá Ký [a-z0-9]{1,6}$/ });
+  while ((await remove.count()) > 0) {
+    const before = await remove.count();
+    await remove.first().click();
+    await page.getByRole("dialog").getByRole("button", { name: /OK|Đồng ý/ }).click();
+    await expect(remove).toHaveCount(before - 1);
+  }
+}
+
+async function insertSignature(page: Page, name: string) {
   await page.getByRole("button", { name: "Chữ ký mới" }).click();
   const dialog = page.getByRole("dialog", { name: "Chữ ký mới" });
   await dialog.getByRole("textbox", { name: "Tên" }).fill(name);
@@ -78,10 +101,4 @@ test("Insert > Signature puts any of my signatures in the message", async ({ pag
   await expect(page.locator(".ProseMirror").first()).toContainText(`Phạm Thu Hoa — ${name}`);
   await page.screenshot({ path: `out/signature-${page.viewportSize()?.width}.png` });
   await page.getByRole("button", { name: "Huỷ thư nháp" }).click();
-
-  // Leave the signatures as they were.
-  await page.goto("/settings/signatures");
-  await page.getByRole("button", { name: `Xoá ${name}` }).click();
-  await page.getByRole("dialog").getByRole("button", { name: /OK|Đồng ý/ }).click();
-  await expect(page.getByText(name)).toHaveCount(0);
-});
+}
