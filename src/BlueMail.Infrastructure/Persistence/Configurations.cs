@@ -1132,3 +1132,16 @@ internal sealed class UserActivityDayConfig : IEntityTypeConfiguration<BlueMail.
         b.HasIndex(x => new { x.TenantId, x.Day });
     }
 }
+
+internal sealed class CenterRequestConfig : IEntityTypeConfiguration<BlueMail.Domain.Admin.CenterRequest>
+{
+    public void Configure(EntityTypeBuilder<BlueMail.Domain.Admin.CenterRequest> b)
+    {
+        b.ToTable("center_requests", "mail");
+        b.Property(x => x.Kind).HasMaxLength(32);
+        b.Property(x => x.Results).HasColumnType("jsonb");
+        // "Only one run per requestId" is a database rule (contract 6.2 idempotency).
+        b.HasIndex(x => new { x.TenantId, x.RequestId }).IsUnique();
+        b.HasIndex(x => x.CreatedAt);
+    }
+}

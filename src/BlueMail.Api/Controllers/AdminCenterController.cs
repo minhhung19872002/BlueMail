@@ -54,6 +54,25 @@ public sealed class AdminCenterController(ISender mediator) : ControllerBase
     public async Task<ApiResponse<CenterProvisioningDto>> Provisioning(string sub, CancellationToken ct) =>
         ApiResponses.Ok(await mediator.Send(new GetCenterProvisioningQuery(sub, AdminCenterContract.Culture(HttpContext)), ct));
 
+    [HttpGet("users/{sub}/offboarding")]
+    [RequirePermission(Permissions.AdminCenterView)]
+    public async Task<ApiResponse<CenterStepsDto>> Offboarding(string sub, CancellationToken ct) =>
+        ApiResponses.Ok(await mediator.Send(new GetCenterOffboardingQuery(sub, AdminCenterContract.Culture(HttpContext)), ct));
+
+    /// <summary>Contract 6.2: 200 when every step finished, 202 with the operation when one runs on.</summary>
+    [HttpPost("users/{sub}/offboarding")]
+    [RequirePermission(Permissions.AdminCenterEdit)]
+    public async Task<IActionResult> RunOffboarding(string sub, [FromBody] System.Text.Json.JsonElement body, CancellationToken ct)
+    {
+        var result = await mediator.Send(new RunCenterOffboardingCommand(sub, body, AdminCenterContract.Culture(HttpContext)), ct);
+        return StatusCode(result.Operation is { Status: "RUNNING" } ? StatusCodes.Status202Accepted : StatusCodes.Status200OK, ApiResponses.Ok(result));
+    }
+
+    [HttpGet("operations/{id}")]
+    [RequirePermission(Permissions.AdminCenterView)]
+    public async Task<ApiResponse<CenterOperationDto>> Operation(string id, CancellationToken ct) =>
+        ApiResponses.Ok(await mediator.Send(new GetCenterOperationQuery(id, AdminCenterContract.Culture(HttpContext)), ct));
+
     [HttpGet("settings")]
     [RequirePermission(Permissions.AdminCenterView)]
     public async Task<ApiResponse<CenterSettingsDto>> Settings([FromServices] ICurrentUser me, CancellationToken ct)

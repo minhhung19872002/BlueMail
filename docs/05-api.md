@@ -155,6 +155,9 @@ else, 403 `insufficient_scope`), or its application token with role `AdminCenter
 | GET | `/blueadmin/v1/users/{sub}/card` | `mail.admin.center.view` | BlueMail's card of a person, shared mailbox or room (field descriptors, `ETag`); 404 `user_not_found` |
 | PATCH | `/blueadmin/v1/users/{sub}/card` | `mail.admin.center.edit` | Like settings: `If-Match`, all or none (`field_unknown`, `field_read_only`, `field_invalid`) |
 | GET | `/blueadmin/v1/users/{sub}/provisioning` | `mail.admin.center.view` | `state` (`NOT_LICENSED`, `PENDING`, `PROVISIONED`, `DISABLED`, `DELETED`), `since`, `detail` |
+| GET | `/blueadmin/v1/users/{sub}/offboarding` | `mail.admin.center.view` | Leaver steps: `signOutEverywhere`, `removeFromSharedAccess`, `exportMailbox` |
+| POST | `/blueadmin/v1/users/{sub}/offboarding` | `mail.admin.center.edit` | `{steps, dryRun, requestId}`; preview (`WOULD_SUCCEED`/`WOULD_FAIL`/`SKIPPED`), or run once per `requestId` (24 h replay); 200, or 202 with `operation`; 400 `step_not_found` |
+| GET | `/blueadmin/v1/operations/{id}` | `mail.admin.center.view` | A long step's state (`RUNNING`+`progress`, `SUCCEEDED`, `FAILED`, `PARTIAL`), kept 7 days; 404 `operation_not_found` |
 | GET | `/blueadmin/v1/settings` | `mail.admin.center.view` | The organisation's settings as field descriptors, `ETag` header + `etag`; `editable` false for support sessions and readers |
 | PATCH | `/blueadmin/v1/settings` | `mail.admin.center.edit` | `If-Match` required (412 `if_match_required` / `etag_mismatch`); `{values:{…}}` all or none (`field_unknown`, `field_invalid`); answers the new document |
 | GET | `/blueadmin/v1/reports` | `mail.admin.center.status` (also the application token) | The reports: `activeUsers`, `mailActivity`, `mailboxUsage`, with periods and columns |

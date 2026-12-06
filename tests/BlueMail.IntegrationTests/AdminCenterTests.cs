@@ -645,6 +645,91 @@ public sealed class AdminCenterTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task Leaver_steps_preview_run_once_per_request_and_follow_the_export_as_an_operation()
+    {
+        var (center, tenant, user, domain, _) = await TenantWithDomainAsync();
+        using var _c = center;
+        center.DefaultRequestHeaders.AcceptLanguage.ParseAdd("en");
+        var sub = user.ToString();
+        string stamp;
+        await using (var scope = stack.BlueIdApi.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<BlueMail.Infrastructure.Persistence.BlueMailDbContext>();
+            stamp = Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.IgnoreQueryFilters(db.Users).Single(u => u.Id == user).SecurityStamp!;
+        }
+
+        var steps = (await Body(await center.GetAsync($"/blueadmin/v1/users/{sub}/offboarding"))).GetProperty("data").GetProperty("steps");
+        steps.EnumerateArray().Select(s => s.GetProperty("id").GetString()).Should().Equal("signOutEverywhere", "removeFromSharedAccess", "exportMailbox");
+        steps[0].GetProperty("title").GetString().Should().Be("Sign out of mail everywhere");
+
+        static StringContent Json(string s) => new(s, System.Text.Encoding.UTF8, "application/json");
+        const string all = """[{"id":"exportMailbox"},{"id":"signOutEverywhere"},{"id":"removeFromSharedAccess"}]""";
+        var preview = await center.PostAsync($"/blueadmin/v1/users/{sub}/offboarding", Json($$"""{"steps":{{all}},"dryRun":true}"""));
+        preview.StatusCode.Should().Be(HttpStatusCode.OK, await preview.Content.ReadAsStringAsync());
+        (await Body(preview)).GetProperty("data").GetProperty("results").EnumerateArray().Select(r => (r.GetProperty("id").GetString(), r.GetProperty("status").GetString()))
+            .Should().Equal(("signOutEverywhere", "WOULD_SUCCEED"), ("removeFromSharedAccess", "SKIPPED"), ("exportMailbox", "WOULD_SUCCEED"));
+
+        var noRequestId = await center.PostAsync($"/blueadmin/v1/users/{sub}/offboarding", Json($$"""{"steps":{{all}}}"""));
+        noRequestId.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        var error = (await Body(noRequestId)).GetProperty("errors")[0];
+        (error.GetProperty("field").GetString(), error.GetProperty("code").GetString()).Should().Be(("requestId", "field_required"));
+        await ExpectError(await center.PostAsync($"/blueadmin/v1/users/{sub}/offboarding", Json("""{"steps":[{"id":"convertToShared"}],"dryRun":true}""")),
+            HttpStatusCode.BadRequest, "step_not_found");
+
+        var sharedId = Guid.NewGuid();
+        await using (var scope = stack.BlueIdApi.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<BlueMail.Infrastructure.Persistence.BlueMailDbContext>();
+            db.SharedMailboxes.Add(new BlueMail.Domain.Identity.SharedMailbox { Id = sharedId, TenantId = tenant, Email = $"desk@{domain}", Name = "Desk" });
+            db.SharedMailboxMembers.Add(new BlueMail.Domain.Identity.SharedMailboxMember { TenantId = tenant, SharedMailboxId = sharedId, UserId = user });
+            await db.SaveChangesAsync();
+            stamp.Should().Be(Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.IgnoreQueryFilters(db.Users).Single(u => u.Id == user).SecurityStamp,
+                "a preview changes nothing");
+        }
+
+        var requestId = Guid.NewGuid();
+        var run = await center.PostAsync($"/blueadmin/v1/users/{sub}/offboarding", Json($$"""{"steps":{{all}},"requestId":"{{requestId}}"}"""));
+        run.StatusCode.Should().Be(HttpStatusCode.Accepted, await run.Content.ReadAsStringAsync());
+        var data = (await Body(run)).GetProperty("data");
+        data.GetProperty("results").EnumerateArray().Select(r => r.GetProperty("status").GetString()).Should().Equal("SUCCEEDED", "SUCCEEDED", "RUNNING");
+        var operation = data.GetProperty("operation");
+        operation.GetProperty("status").GetString().Should().Be("RUNNING");
+        var opId = operation.GetProperty("id").GetString()!;
+
+        // The same request again: the same answer, nothing runs twice.
+        var again = await center.PostAsync($"/blueadmin/v1/users/{sub}/offboarding", Json($$"""{"steps":{{all}},"requestId":"{{requestId}}"}"""));
+        (await Body(again)).GetProperty("data").GetProperty("operation").GetProperty("id").GetString().Should().Be(opId);
+
+        await using (var scope = stack.BlueIdApi.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<BlueMail.Infrastructure.Persistence.BlueMailDbContext>();
+            Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.IgnoreQueryFilters(db.Users).Single(u => u.Id == user).SecurityStamp.Should().NotBe(stamp);
+            Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.IgnoreQueryFilters(db.SharedMailboxMembers).Any(m => m.UserId == user && m.DeletedAt == null)
+                .Should().BeFalse();
+            var exports = Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.IgnoreQueryFilters(db.DataExports).Where(e => e.SubjectUserId == user).ToList();
+            exports.Should().ContainSingle();
+            Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.IgnoreQueryFilters(db.AuditLogs)
+                .Count(a => a.TenantId == tenant && a.Action == "offboarding.run").Should().Be(1);
+            await Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.ExecuteUpdateAsync(
+                Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.IgnoreQueryFilters(db.DataExports).Where(e => e.Id == exports[0].Id),
+                s => s.SetProperty(e => e.Status, BlueMail.Domain.Compliance.JobStatus.Done).SetProperty(e => e.FinishedAt, DateTimeOffset.UtcNow));
+        }
+
+        var done = (await Body(await center.GetAsync($"/blueadmin/v1/operations/{opId}"))).GetProperty("data");
+        done.GetProperty("status").GetString().Should().Be("SUCCEEDED");
+        done.GetProperty("progress").GetInt32().Should().Be(100);
+        done.GetProperty("results")[2].GetProperty("message").GetString().Should().Be("The export is ready in BlueMail's compliance pages.");
+        await ExpectError(await center.GetAsync($"/blueadmin/v1/operations/op_{Guid.NewGuid():N}"), HttpStatusCode.NotFound, "operation_not_found");
+
+        // Another organisation's administrator cannot read the operation.
+        var (other, _, _, _, _) = await TenantWithDomainAsync();
+        using (other)
+        {
+            await ExpectError(await other.GetAsync($"/blueadmin/v1/operations/{opId}"), HttpStatusCode.NotFound, "operation_not_found");
+        }
+    }
+
+    [Fact]
     public async Task An_organisation_without_a_logo_answers_404_for_it()
     {
         var (sub, tid, email) = NewPerson();

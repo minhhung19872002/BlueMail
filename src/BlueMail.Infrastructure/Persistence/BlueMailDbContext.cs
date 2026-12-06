@@ -93,6 +93,7 @@ public class BlueMailDbContext(DbContextOptions<BlueMailDbContext> options, ITen
     public DbSet<VacationReply> VacationReplies => Set<VacationReply>();
     public DbSet<ForwardingAddress> ForwardingAddresses => Set<ForwardingAddress>();
     public DbSet<BlueMail.Domain.Admin.UserActivityDay> UserActivityDays => Set<BlueMail.Domain.Admin.UserActivityDay>();
+    public DbSet<BlueMail.Domain.Admin.CenterRequest> CenterRequests => Set<BlueMail.Domain.Admin.CenterRequest>();
     public DbSet<Snooze> Snoozes => Set<Snooze>();
     public DbSet<BlueMail.Domain.Tenants.Policy> Policies => Set<BlueMail.Domain.Tenants.Policy>();
     public DbSet<BlueMail.Domain.Tenants.RoutingRule> RoutingRules => Set<BlueMail.Domain.Tenants.RoutingRule>();

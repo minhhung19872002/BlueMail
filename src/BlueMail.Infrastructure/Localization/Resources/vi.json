@@ -555,5 +555,20 @@
   "mail.card.roomBooking": "Ai được đặt",
   "mail.card.roomBooking.help": "Ai được đặt phòng.",
   "mail.card.roomBooking.everyone": "Mọi người trong tổ chức đặt được phòng này khi phòng trống.",
-  "mail.center.audit.card.update": "Đổi hộp thư từ trung tâm quản trị"
+  "mail.center.audit.card.update": "Đổi hộp thư từ trung tâm quản trị",
+  "mail.off.signOutEverywhere": "Đăng xuất thư ở mọi nơi",
+  "mail.off.signOutEverywhere.help": "Kết thúc ngay các phiên thư web và kết nối chương trình thư của người này.",
+  "mail.off.removeFromSharedAccess": "Gỡ quyền vào hộp thư dùng chung",
+  "mail.off.removeFromSharedAccess.help": "Người này không còn mở hay gửi được từ hộp thư dùng chung.",
+  "mail.off.exportMailbox": "Xuất hộp thư",
+  "mail.off.exportMailbox.help": "Tạo bản sao MBOX thư của người này cho quản trị viên tuân thủ của tổ chức (trang quản trị BlueMail, Tuân thủ → Xuất dữ liệu).",
+  "mail.off.result.signedOut": "Đã đăng xuất thư ở mọi nơi.",
+  "mail.off.result.noSharedAccess": "Người này không có quyền vào hộp thư dùng chung nào.",
+  "mail.off.result.sharedAccessRemoved": "Đã gỡ quyền vào hộp thư dùng chung.",
+  "mail.off.result.noMailbox": "Người này không có hộp thư.",
+  "mail.off.result.exportAlreadyRunning": "Đang có một lần xuất hộp thư này.",
+  "mail.off.result.exportRunning": "Đang xuất hộp thư.",
+  "mail.off.result.exportReady": "Bản xuất đã sẵn sàng ở trang tuân thủ của BlueMail.",
+  "mail.off.result.exportFailed": "Xuất hộp thư không thành công.",
+  "mail.center.audit.offboarding.run": "Chạy các bước nghỉ việc cho một người"
 }

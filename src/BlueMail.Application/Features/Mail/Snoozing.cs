@@ -94,6 +94,11 @@ public sealed class MailMaintenanceWorker(IServiceScopeFactory scopes, ILogger<M
                     {
                         await e.SyncAllAsync(stoppingToken); // renew BlueID's legal-hold records, retry failed ones
                     }
+
+                    // BlueAdmin's requests and operations are kept 7 days (contract 8).
+                    var cutoff = DateTimeOffset.UtcNow - AdminCenter.CenterOperations.Keep;
+                    await scope.ServiceProvider.GetRequiredService<BlueMail.Infrastructure.Persistence.BlueMailDbContext>().CenterRequests.IgnoreQueryFilters()
+                        .Where(r => r.CreatedAt < cutoff).ExecuteDeleteAsync(stoppingToken);
                 }
 
                 await Task.Delay(TimeSpan.FromSeconds(15), stoppingToken);

@@ -555,5 +555,20 @@
   "mail.card.roomBooking": "Who can book",
   "mail.card.roomBooking.help": "Who may book the room.",
   "mail.card.roomBooking.everyone": "Everyone in the organisation can book this room when it is free.",
-  "mail.center.audit.card.update": "Changed a mailbox from the admin center"
+  "mail.center.audit.card.update": "Changed a mailbox from the admin center",
+  "mail.off.signOutEverywhere": "Sign out of mail everywhere",
+  "mail.off.signOutEverywhere.help": "Ends the person's mail web sessions and mail program connections now.",
+  "mail.off.removeFromSharedAccess": "Remove access to shared mailboxes",
+  "mail.off.removeFromSharedAccess.help": "The person can no longer open or send from shared mailboxes.",
+  "mail.off.exportMailbox": "Export the mailbox",
+  "mail.off.exportMailbox.help": "Makes an MBOX copy of the person's mail for the organisation's compliance administrators (BlueMail admin, Compliance → Exports).",
+  "mail.off.result.signedOut": "Signed out of mail everywhere.",
+  "mail.off.result.noSharedAccess": "The person has no access to shared mailboxes.",
+  "mail.off.result.sharedAccessRemoved": "Access to shared mailboxes removed.",
+  "mail.off.result.noMailbox": "The person has no mailbox.",
+  "mail.off.result.exportAlreadyRunning": "An export of this mailbox is already running.",
+  "mail.off.result.exportRunning": "The export is running.",
+  "mail.off.result.exportReady": "The export is ready in BlueMail's compliance pages.",
+  "mail.off.result.exportFailed": "The export failed.",
+  "mail.center.audit.offboarding.run": "Ran leaver steps for a person"
 }
