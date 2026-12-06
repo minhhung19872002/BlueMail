@@ -30,8 +30,30 @@ public sealed class AdminCenterController(ISender mediator) : ControllerBase
     public async Task<ApiResponse<CenterDnsRecordsDto>> DomainRecords(string domain, [FromQuery] bool check = false, CancellationToken ct = default) =>
         ApiResponses.Ok(await mediator.Send(new GetCenterDomainRecordsQuery(domain, check, AdminCenterContract.Culture(HttpContext)), ct));
 
+    [HttpGet("audit")]
+    [RequirePermission(Permissions.AdminCenterAudit)]
+    public async Task<ApiResponse<CenterAuditPageDto>> Audit([FromQuery] DateTimeOffset? from, [FromQuery] DateTimeOffset? to, [FromQuery] string? actor,
+        [FromQuery] string? action, [FromQuery] string? target, [FromQuery] string? q, [FromQuery] int top = 100, [FromQuery] string? cursor = null,
+        CancellationToken ct = default) =>
+        ApiResponses.Ok(await mediator.Send(new GetCenterAuditQuery(from?.ToUniversalTime(), to?.ToUniversalTime(), actor, action, target, q, top, cursor,
+            AdminCenterContract.Culture(HttpContext)), ct));
+
     [HttpGet("links")]
     [SelfGuarded("Returns only the pages of BlueMail's console the caller's own permissions open.")]
     public async Task<ApiResponse<CenterLinksDto>> Links(CancellationToken ct) =>
         ApiResponses.Ok(await mediator.Send(new GetCenterLinksQuery(AdminCenterContract.Culture(HttpContext)), ct));
+}
+
+/// <summary>A query value of the wrong kind under /blueadmin: the contract's validation_failed, one field_invalid per field (contract 3.4).</summary>
+public static class AdminCenterValidation
+{
+    public static IActionResult Result(Microsoft.AspNetCore.Mvc.ModelBinding.ModelStateDictionary state) =>
+        new ProblemResult([.. state.Where(e => e.Value is { Errors.Count: > 0 })
+            .Select(e => new FieldError(System.Text.Json.JsonNamingPolicy.CamelCase.ConvertName(e.Key), "field_invalid"))]);
+
+    private sealed class ProblemResult(IReadOnlyList<FieldError> fields) : IActionResult
+    {
+        public Task ExecuteResultAsync(ActionContext context) =>
+            Problems.WriteAsync(context.HttpContext, System.Net.HttpStatusCode.BadRequest, "validation_failed", fields: fields);
+    }
 }

@@ -271,6 +271,63 @@ public sealed class AdminCenterTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task The_audit_shows_the_tenants_rows_newest_first_page_by_page_without_secrets()
+    {
+        var (center, tenant, user, _, tid) = await TenantWithDomainAsync();
+        using var _c = center;
+        var (_, otherTenant, otherUser, _, _) = await TenantWithDomainAsync();
+        await using (var scope = stack.BlueIdApi.Services.CreateAsyncScope())
+        {
+            var audit = scope.ServiceProvider.GetRequiredService<BlueMail.Infrastructure.Audit.AuditWriter>();
+            await audit.WriteAsync(new(Action: "domain.add", Result: BlueMail.Domain.Audit.AuditResult.Success, TenantId: tenant, UserId: user, Ip: "203.0.113.5",
+                Entity: "domain", EntityId: "first.test", NewValueJson: """{"domain":"first.test","dkimPrivateKey":"-----BEGIN","nested":{"a":1}}"""));
+            await audit.WriteAsync(new(Action: "forwarding.enable", Result: BlueMail.Domain.Audit.AuditResult.Denied, TenantId: tenant, UserId: user,
+                Entity: "user", EntityId: user.ToString()));
+            await audit.WriteAsync(new(Action: "domain.add", Result: BlueMail.Domain.Audit.AuditResult.Success, TenantId: otherTenant, UserId: otherUser,
+                Entity: "domain", EntityId: "other.test"));
+        }
+
+        var from = Uri.EscapeDataString(DateTimeOffset.UtcNow.AddHours(-1).ToString("O"));
+        var to = Uri.EscapeDataString(DateTimeOffset.UtcNow.AddHours(1).ToString("O"));
+        center.DefaultRequestHeaders.AcceptLanguage.ParseAdd("en");
+        var first = (await Body(await center.GetAsync($"/blueadmin/v1/audit?from={from}&to={to}&top=1"))).GetProperty("data");
+        var newest = first.GetProperty("items")[0];
+        newest.GetProperty("action").GetString().Should().Be("forwarding.enable");
+        newest.GetProperty("actionLabel").GetString().Should().Be("Turned on forwarding");
+        newest.GetProperty("result").GetString().Should().Be("FAILURE");
+        newest.GetProperty("actor").GetProperty("id").GetString().Should().Be(user.ToString());
+        newest.GetProperty("target").GetProperty("type").GetString().Should().Be("user");
+
+        var cursor = first.GetProperty("nextCursor").GetString()!;
+        var second = (await Body(await center.GetAsync($"/blueadmin/v1/audit?from={from}&to={to}&top=1&cursor={Uri.EscapeDataString(cursor)}"))).GetProperty("data");
+        var older = second.GetProperty("items")[0];
+        older.GetProperty("action").GetString().Should().Be("domain.add");
+        older.GetProperty("ip").GetString().Should().Be("203.0.113.5");
+        older.GetProperty("details").GetProperty("domain").GetString().Should().Be("first.test");
+        older.GetProperty("details").TryGetProperty("dkimPrivateKey", out _).Should().BeFalse("no secrets in details");
+        older.GetProperty("details").TryGetProperty("nested", out _).Should().BeFalse("details are flat");
+        second.GetProperty("nextCursor").ValueKind.Should().Be(JsonValueKind.Null, "the other organisation's row is not there");
+
+        var filtered = (await Body(await center.GetAsync($"/blueadmin/v1/audit?from={from}&to={to}&q=FIRST.test"))).GetProperty("data").GetProperty("items");
+        filtered.GetArrayLength().Should().Be(1);
+
+        // A compliance reader of the tenant reads it too; the dates are required and span at most 90 days.
+        var (sub, _, email) = NewPerson();
+        using var reader = stack.BlueIdClient(stack.BlueId.AdminCenterUserToken(sub, tid, email, ["Mail.ComplianceReader"]));
+        (await reader.GetAsync($"/blueadmin/v1/audit?from={from}&to={to}")).StatusCode.Should().Be(HttpStatusCode.OK);
+        var noDates = await center.GetAsync("/blueadmin/v1/audit");
+        noDates.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        var fields = (await Body(noDates)).GetProperty("errors").EnumerateArray().Select(e => (e.GetProperty("field").GetString(), e.GetProperty("code").GetString()));
+        fields.Should().BeEquivalentTo([("from", "field_required"), ("to", "field_required")]);
+        var long_ = Uri.EscapeDataString(DateTimeOffset.UtcNow.AddDays(-91).ToString("O"));
+        await ExpectError(await center.GetAsync($"/blueadmin/v1/audit?from={long_}&to={to}"), HttpStatusCode.BadRequest, "range_too_large");
+        await ExpectError(await center.GetAsync($"/blueadmin/v1/audit?from={from}&to={to}&cursor=nonsense"), HttpStatusCode.BadRequest, "cursor_invalid");
+        var badDate = await center.GetAsync($"/blueadmin/v1/audit?from=yesterday&to={to}");
+        badDate.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await Body(badDate)).GetProperty("errors")[0].GetProperty("field").GetString().Should().Be("from");
+    }
+
+    [Fact]
     public async Task An_endpoint_BlueMail_does_not_offer_is_a_404_without_a_code()
     {
         var (sub, tid, email) = NewPerson();

@@ -21,6 +21,6 @@ về thẻ và quyền: docs/00 D42.
 | P-MAIL-06 | `GET /domains/{domain}/records` | Đã cài (1.0, 2026-12-06) | Cùng kế hoạch với trang Tên miền của BlueMail (`DomainRecordPlanner`); `check=true` dùng lại lần kiểm < 60 giây. Tên miền BlueID nói không mang thư (D39 `INTERNAL_RELAY`): chỉ SPF/DKIM/DMARC, không bắt buộc. `id`: `mx`, `spf`, `dkim.<selector>`, `dmarc`, `mtaSts`, `mtaStsHost`, `tlsRpt`, `autoconfig`, `autodiscover`, `srvSubmission`, `srvImaps` |
 | P-MAIL-07 | `GET /reports`, `/reports/{name}` | Chờ | |
 | P-MAIL-08 | `GET\|PATCH /settings` | Chờ | |
-| P-MAIL-09 | `GET /audit` | Chờ | |
+| P-MAIL-09 | `GET /audit` | Đã cài (1.0, 2026-12-06) | Nhật ký kiểm toán của BlueMail (chuỗi băm, `audit.audit_logs`) của tenant; `actionLabel` theo `mail.center.audit.<action>` (mã chưa có nhãn → chính mã); `details` = trường đơn của giá trị mới, bỏ khoá có `password/secret/token/key/hash/code/body/content`, ≤ 200 ký tự. Quyền: quản trị thư, quản trị toàn cục, `Mail.ComplianceReader` |
 | P-MAIL-10 | `GET /links` | Đã cài (1.0, 2026-12-06) | `admin_center`, `user_settings` (`/admin/users?user={sub}`), `import`, `security`, `reports` — chỉ những trang người gọi mở được trong trang quản trị của BlueMail |
 | P-MAIL-11 | `GET /operations/{id}` | Chờ | |

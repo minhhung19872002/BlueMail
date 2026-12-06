@@ -42,8 +42,9 @@ builder.Services.AddSingleton<IStringLocalizerFactory, JsonStringLocalizerFactor
 builder.Services.AddControllers()
     .AddJsonOptions(o => WebJson.Configure(o.JsonSerializerOptions));
 builder.Services.Configure<ApiBehaviorOptions>(o =>
-    o.InvalidModelStateResponseFactory = ctx => new ObjectResult(Problems.Build(ctx.HttpContext, HttpStatusCode.BadRequest, "bad_request"))
-    { StatusCode = 400, ContentTypes = { "application/problem+json" } });
+    o.InvalidModelStateResponseFactory = ctx => AdminCenterContract.IsPath(ctx.HttpContext.Request.Path)
+        ? BlueMail.Api.Controllers.AdminCenterValidation.Result(ctx.ModelState) // BlueAdmin contract 3.4: validation_failed with the fields
+        : new ObjectResult(Problems.Build(ctx.HttpContext, HttpStatusCode.BadRequest, "bad_request")) { StatusCode = 400, ContentTypes = { "application/problem+json" } });
 builder.Services.AddSingleton<BlueMail.Scanner.MalwareHashList>();
 builder.Services.AddSingleton<BlueMail.Scanner.PatternRuleScanner>();
 builder.Services.AddHostedService<BlueMail.Application.Scanning.ScannerFeeds>();
