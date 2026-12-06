@@ -79,6 +79,9 @@ public sealed class BlueIdErasureTests(StackFixture stack)
 
             var db = scope.ServiceProvider.GetRequiredService<BlueMailDbContext>();
             db.Contacts.Add(new Contact { TenantId = tenant, UserId = user, DisplayName = "Bạn của tôi" });
+            var group = new BlueMail.Domain.Identity.Group { Id = Guid.NewGuid(), TenantId = tenant, Email = $"nhom-{user:N}@erase.test", Name = "Nhóm" };
+            db.Groups.Add(group);
+            db.GroupMembers.Add(new BlueMail.Domain.Identity.GroupMember { Id = Guid.NewGuid(), TenantId = tenant, GroupId = group.Id, UserId = user });
             db.UserSettings.Add(new UserSettings { TenantId = tenant, UserId = user, Settings = "{}", UpdatedAt = DateTimeOffset.UtcNow });
             await db.SaveChangesAsync();
             // A hold on one message (as compliance.f_recompute_hold_counts would set it).
@@ -109,6 +112,7 @@ public sealed class BlueIdErasureTests(StackFixture stack)
         messages.Single(m => m.Id == held).ExpungedAt.Should().BeNull("the legal hold keeps it");
         messages.Where(m => m.Id != held).Should().OnlyContain(m => m.ExpungedAt != null);
         (await Db(db => db.UserSettings.IgnoreQueryFilters().CountAsync(s => s.UserId == user))).Should().Be(0);
+        (await Db(db => db.GroupMembers.IgnoreQueryFilters().CountAsync(g => g.UserId == user))).Should().Be(0, "out of every group (D40)");
         (await Db(db => db.Mailboxes.IgnoreQueryFilters().Where(m => m.Id == mailbox).Select(m => m.LockReason).SingleAsync()))
             .Should().Be(PersonalDataEraser.Erased);
 

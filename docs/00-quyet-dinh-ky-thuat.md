@@ -552,7 +552,7 @@ context `blueid-feed` của ảnh `server`, thư mục rỗng), `Directory.Packa
   không có `"email"` thì là `INTERNAL_RELAY`, có hoặc không nói gì thì `AUTHORITATIVE`. Sau đó chỉ `tenant.domain_updated` (thay đổi ở
   BlueID) đặt lại theo giá trị mới; vòng đồng bộ không ghi đè lựa chọn của quản trị viên tenant. Giá trị lạ bị bỏ qua.
 
-## D40. Xoá vĩnh viễn dữ liệu của một người / một tenant (2026-12-06)
+## D40. Xoá vĩnh viễn dữ liệu của một người / một tenant (2026-12-06; chủ sản phẩm duyệt cùng ngày: "làm như Outlook")
 
 BlueID gửi `user.deleted` với `permanent=true` (sau 30 ngày xoá mềm) và `tenant.deleted` (hợp đồng 7.5, 7.5a); PROMPT yêu cầu
 "xoá vĩnh viễn theo yêu cầu (trừ khi đang giữ pháp lý)". `PersonalDataEraser` (job Hangfire, idempotent):
@@ -561,6 +561,7 @@ BlueID gửi `user.deleted` với `permanent=true` (sau 30 ngày xoá mềm) và
   (đồng bộ giấy phép không mở lại).
 - Dữ liệu riêng khác của người đó (danh bạ, lịch, việc, cài đặt, bộ lọc, chữ ký, mẫu, tự trả lời, chuyển tiếp, thư nháp, hàng gửi,
   bí danh, huấn luyện lọc rác…): xoá hẳn (`PersonalTables`; bảng mới có dữ liệu riêng của người dùng phải thêm vào đó).
+- Tư cách thành viên nhóm (`identity.group_members`): xoá, như Exchange gỡ người bị xoá khỏi mọi nhóm phân phối.
 - Giữ lại: dòng `identity.users` (khoá của nhật ký và lệnh giữ) nhưng xoá tên, ngôn ngữ, múi giờ; nhật ký kiểm toán, nhật ký đăng
   nhập, bản ghi lệnh giữ (bằng chứng của việc đã xảy ra, có thời hạn lưu riêng). Tệp tải lên tự hết hạn: job `mail-collect-uploads` (mỗi giờ) xoá đối tượng S3 của tệp quá hạn, trừ tệp thư nháp còn dùng hay lệnh nhập chưa xong còn đọc.
 - Tenant: trạng thái tạm ngừng + `deleted_at` (không `tenant.resumed` nào mở lại), tên miền xoá (MX từ chối), rồi xoá từng người và

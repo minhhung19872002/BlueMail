@@ -32,6 +32,7 @@ public sealed class PersonalDataEraser(BlueMailDbContext db, PgMailStore store, 
         ("cal.calendar_feeds", "user_id"), ("cal.calendar_shares", "owner_user_id"), ("cal.events", "user_id"), ("cal.tasks", "user_id"),
         ("contact.contact_groups", "user_id"), ("contact.contact_shares", "owner_user_id"), ("contact.contacts", "user_id"),
         ("contact.directory_overrides", "user_id"),
+        ("identity.group_members", "user_id"), // gone from every group, as Exchange does for a deleted person (D40)
         ("identity.shared_mailbox_members", "user_id"), ("identity.user_aliases", "user_id"),
         ("mail.blocked_senders", "user_id"), ("mail.bulk_jobs", "user_id"), ("mail.drafts", "user_id"), ("mail.filter_jobs", "user_id"),
         ("mail.filters", "user_id"), ("mail.forwarding", "user_id"), ("mail.outgoing", "user_id"), ("mail.safe_senders", "user_id"),
