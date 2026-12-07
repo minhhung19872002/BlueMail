@@ -1,6 +1,6 @@
 # 16. Đề xuất hợp đồng: tệp đính kèm với BlueDrive và BlueOffice
 
-Trạng thái: **đề xuất** (2026-12-07). BlueOffice: **đã chốt** mục 4 (4.1); phía BlueMail **đã làm** (máy chủ WOPI, nút Xem; phép thử `OfficeViewTests` với Office giả), chờ trang POST của Office để thử e2e. BlueDrive: chờ trả lời. BlueMail chưa có phần nào trong số này
+Trạng thái: **đề xuất** (2026-12-07). BlueOffice: **đã chốt** mục 4 (4.1); phía BlueMail **đã làm** (máy chủ WOPI, nút Xem; phép thử `OfficeViewTests` với Office giả), chờ trang POST của Office để thử e2e. BlueDrive: **đã trả lời** (mục 3.1), chưa có lịch làm (chờ chủ sản phẩm). BlueMail chưa có phần nào trong số này
 (docs/11 không có dòng ✅ nào về OneDrive/Office). Không sửa mã của Drive hay Office; mỗi bên làm phần của mình theo hợp đồng
 được chốt.
 
@@ -45,6 +45,22 @@ BlueOffice không cần thẻ của BlueMail: BlueMail là **máy chủ WOPI** c
 - `GET /api/v1/items/{id}` (thay mặt người dùng): `{ id, name, size, mimeType, webUrl, canShare }` — BlueMail kiểm lại khi gửi
   (người gửi còn quyền chia sẻ không) và trước khi soạn hiện cảnh báo "người nhận bên ngoài sẽ không mở được" khi `canShare` thiếu.
 - "Đính kèm bản sao": `GET /api/v1/files/{id}/content` (thay mặt người dùng) → BlueMail đính kèm nội dung như tệp thường.
+
+### 3.1. Trả lời của BlueDrive (2026-12-07, chưa phải cam kết lịch)
+
+- Phạm vi: BlueMail xin `drive.write` (đủ cho D1–D3) thay cho `drive.files.readwrite`. Drive chưa nhận thẻ đổi (chưa đọc `act`,
+  chưa kiểm `scp`/`azp`); khi làm sẽ bắt `scp` có `drive.write` và ghi `act` (BlueMail) vào nhật ký.
+- D1: Drive thêm `POST /api/v1/me/special-folders/email-attachments` → `{ id, webUrl }` và `PUT /folders/{id}/content?name=&conflict=rename`
+  đúng dạng mục 2 (BlueMail chọn dạng này: một luồng thân tệp, không multipart). Đã có: `POST /api/v1/files/upload` (multipart) và tus `/tus`.
+- D2: trang `/picker` mở bằng **cửa sổ bật lên** (Drive đặt `frame-ancestors 'self'`), `postMessage` chỉ tới gốc Blue được phép,
+  đúng `bluedrive.picker.picked` / `bluedrive.picker.cancelled`.
+- D3: quyền hiện có (`POST /items/{id}/permissions`, `levelId`) luôn gửi thư mời cho khách; Drive thêm `POST /items/{id}/grant` đúng
+  dạng mục 3 (role view/edit, kết quả từng người, không gửi thư). `canShare` có sẵn ở `GET /api/v1/files/{id}` → `access.canShare`.
+  Nội dung: có `GET /files/{id}/download-url` (URL ngắn hạn, Range); Drive thêm `GET /files/{id}/content` → 302 tới URL đó.
+- Giới hạn: `upload.max_size_mb` theo tenant (mặc định 5 GB); tải một lần ≤ 512 MB (tus ≤ 50 GB). Lỗi: Drive thêm `code` vào
+  ProblemDetails (`quota_exceeded`, `file_too_large`, `file_type_blocked`, `drive_not_licensed`); hiện hết dung lượng và quá lớn đều
+  là 413, loại bị chặn 415 — BlueMail đọc `code`, không đoán theo mã HTTP. Tệp đính kèm của BlueMail luôn dưới 512 MB nên chỉ dùng
+  `PUT …/content`, không cần tus.
 
 ## 4. BlueOffice — xem tệp Office đính kèm (R-MAIL-O1)
 
