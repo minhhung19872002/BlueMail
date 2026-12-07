@@ -23,7 +23,7 @@ public sealed record BlueIdPerson(string Sub, string Tid, string Email, string D
 /// A person with a mail licence gets a mailbox (keyed by the derived sub). Safe to call concurrently and repeatedly.
 /// </summary>
 public sealed class BlueIdDirectoryMirror(BlueMailDbContext db, KeyService keys, PgMailStore store, IMemoryCache cache, ISessionValidator sessions,
-    ILogger<BlueIdDirectoryMirror> log)
+    Sending.DkimKeyService dkim, ILogger<BlueIdDirectoryMirror> log)
 {
     public static readonly string[] MailLicenses = ["mail.standard", "mail.premium"];
     private static readonly TimeSpan Remember = TimeSpan.FromMinutes(5);
@@ -305,6 +305,11 @@ public sealed class BlueIdDirectoryMirror(BlueMailDbContext db, KeyService keys,
             MailRouting = email == false ? DomainMailRouting.InternalRelay : DomainMailRouting.Authoritative,
         });
         await db.SaveChangesAsync(ct);
+
+        // Its DKIM key at once, as for a domain the administrator adds (BUG-123): the Domains page shows the record to publish, and
+        // mail from the domain (notifications included) can pass DMARC before anybody has sent a message from it.
+        (await dkim.GetOrCreateAsync(tenantId, name, ct))?.Rsa.Dispose();
+
         return true;
     }
 

@@ -215,7 +215,7 @@ public sealed class AdminCenterTests(StackFixture stack)
         var (center, _, _, domain, _) = await TenantWithDomainAsync(email: false);
         using var _c = center;
         var items = await Records(center, domain, check: false);
-        items.Keys.Should().BeEquivalentTo(["spf", "dmarc"]);
+        items.Keys.Select(k => k.Split('.')[0]).Should().BeEquivalentTo(["spf", "dkim", "dmarc"], "the domain gets its DKIM key when it arrives (BUG-123)");
         items.Values.Should().OnlyContain(i => !i.GetProperty("required").GetBoolean());
     }
 

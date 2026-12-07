@@ -428,6 +428,8 @@ public sealed class BlueIdDirectorySyncTests(StackFixture stack)
         stack.BlueId.PutUser(Person(tid, "an", domain, ["mail.standard"]));
         await SyncAsync(tid);
         var tenantId = BlueIdKeys.Of(tid);
+        // The sync gives the domain its key; take it away to have the race of a domain without one (domains mirrored before that).
+        await Db(db => db.DkimKeys.IgnoreQueryFilters().Where(k => k.TenantId == tenantId).ExecuteDeleteAsync());
 
         using var gate = new SemaphoreSlim(0);
         var tasks = Enumerable.Range(0, 8).Select(_ => Task.Run(async () =>
@@ -446,6 +448,24 @@ public sealed class BlueIdDirectorySyncTests(StackFixture stack)
 
         selectors.Distinct().Should().ContainSingle("every sender signs with the one key that won");
         (await Db(db => db.DkimKeys.IgnoreQueryFilters().CountAsync(k => k.TenantId == tenantId && k.Status == DkimKeyStatus.Active && k.DeletedAt == null)))
+            .Should().Be(1);
+    }
+
+    [Fact]
+    public async Task A_domain_from_blueid_gets_its_dkim_key_when_it_arrives()
+    {
+        // BUG-123: a mirrored domain had no key until its first message went out, so the Domains page had no DKIM record to publish
+        // and the admin center refused notification mail from it (sender_domain_not_allowed) however long the domain had been there.
+        var tid = Guid.NewGuid().ToString();
+        var domain = $"d{Guid.NewGuid():N}"[..12] + ".bid.test";
+        stack.BlueId.ServeTenant(tid, "Công ty Khoá Sớm", domain);
+        stack.BlueId.PutUser(Person(tid, "an", domain, ["mail.standard"]));
+        await SyncAsync(tid);
+        var tenantId = BlueIdKeys.Of(tid);
+
+        (await Db(db => db.DkimKeys.IgnoreQueryFilters()
+                .CountAsync(k => k.TenantId == tenantId && k.Status == DkimKeyStatus.Active && k.DeletedAt == null
+                    && db.Domains.IgnoreQueryFilters().Any(d => d.Id == k.DomainId && d.Domain == domain))))
             .Should().Be(1);
     }
 }
