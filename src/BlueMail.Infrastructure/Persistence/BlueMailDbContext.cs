@@ -90,6 +90,8 @@ public class BlueMailDbContext(DbContextOptions<BlueMailDbContext> options, ITen
     public DbSet<BlockedSender> BlockedSenders => Set<BlockedSender>();
     public DbSet<SafeSender> SafeSenders => Set<SafeSender>();
     public DbSet<Vacation> Vacations => Set<Vacation>();
+    public DbSet<SmimeIdentity> SmimeIdentities => Set<SmimeIdentity>();
+    public DbSet<SmimeCertificate> SmimeCertificates => Set<SmimeCertificate>();
     public DbSet<VacationReply> VacationReplies => Set<VacationReply>();
     public DbSet<ForwardingAddress> ForwardingAddresses => Set<ForwardingAddress>();
     public DbSet<BlueMail.Domain.Admin.UserActivityDay> UserActivityDays => Set<BlueMail.Domain.Admin.UserActivityDay>();

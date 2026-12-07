@@ -246,6 +246,71 @@ public sealed class SafeHttpFetcher : IDisposable
         throw new FetchException(FetchFailure.Upstream);
     }
 
+    /// <summary>
+    /// Certificate revocation data for S/MIME (docs/00 D44): a CRL (GET, redirects followed and checked, cached for an hour) or an
+    /// OCSP answer (POST of the request, no redirects), with the same public-address checks as images. Null when there is no
+    /// usable answer: revocation then counts as not known, never as good.
+    /// </summary>
+    public async Task<byte[]?> FetchRevocationAsync(Uri url, byte[]? body, string? contentType, CancellationToken ct)
+    {
+        if (!IsAllowedUrl(url))
+        {
+            return null;
+        }
+
+        var key = "rev:" + url;
+        if (body is null && _cache.TryGetValue(key, out byte[]? hit) && hit is not null)
+        {
+            return hit;
+        }
+
+        var uri = url;
+        try
+        {
+            for (var hop = 0; hop <= (body is null ? MaxRedirects : 0); hop++)
+            {
+                using var req = new HttpRequestMessage(body is null ? HttpMethod.Get : HttpMethod.Post, uri);
+                if (body is not null)
+                {
+                    req.Content = new ByteArrayContent(body);
+                    req.Content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue(contentType ?? "application/octet-stream");
+                }
+
+                using var resp = await _http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct);
+                if (body is null && (int)resp.StatusCode is >= 300 and < 400 && resp.Headers.Location is { } loc)
+                {
+                    var next = loc.IsAbsoluteUri ? loc : new Uri(uri, loc);
+                    if (!IsAllowedUrl(next))
+                    {
+                        return null;
+                    }
+
+                    uri = next;
+                    continue;
+                }
+
+                if (!resp.IsSuccessStatusCode || resp.Content.Headers.ContentLength > MaxBytes)
+                {
+                    return null;
+                }
+
+                var data = await resp.Content.ReadAsByteArrayAsync(ct);
+                if (body is null)
+                {
+                    _cache.Set(key, data, new MemoryCacheEntryOptions { Size = data.Length + 256, AbsoluteExpirationRelativeToNow = TimeSpan.FromHours(1) });
+                }
+
+                return data;
+            }
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or FetchException && !ct.IsCancellationRequested)
+        {
+            return null;
+        }
+
+        return null;
+    }
+
     /// <summary>The most of a page a link preview reads: its head is near the start.</summary>
     public const int MaxPageBytes = 256 * 1024;
 

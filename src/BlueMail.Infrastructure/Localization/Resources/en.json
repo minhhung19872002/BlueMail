@@ -581,5 +581,15 @@
   "mail.off.result.forwardingSet": "New mail is forwarded.",
   "mail.off.result.alreadyForwarding": "Mail is already forwarded there.",
   "mail.off.result.autoReplySet": "Senders get the automatic answer.",
-  "mail.off.result.alreadyAutoReplying": "Senders already get this answer."
+  "mail.off.result.alreadyAutoReplying": "Senders already get this answer.",
+  "error.smime_disabled": "S/MIME is turned off for your organisation.",
+  "error.smime_file_unreadable": "The file could not be read. Check that it is a .pfx or .p12 file and that the password is right.",
+  "error.smime_no_private_key": "The file holds no private key. Export the certificate with its private key.",
+  "error.smime_key_unsupported": "Only RSA certificates whose private key can be exported are supported.",
+  "error.smime_expired": "The certificate is not valid now.",
+  "error.smime_not_for_email": "The certificate is not meant for email protection.",
+  "error.smime_address_mismatch": "The certificate does not name any of your email addresses.",
+  "error.smime_already_imported": "This certificate is already imported.",
+  "error.smime_identity_not_found": "The certificate was not found.",
+  "error.smime_certificate_not_found": "The certificate was not found."
 }

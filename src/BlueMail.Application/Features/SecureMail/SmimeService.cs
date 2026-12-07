@@ -1,0 +1,249 @@
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
+using BlueMail.Application.Common;
+using BlueMail.Application.Features.Admin.Policies;
+using BlueMail.Domain.Mail;
+using BlueMail.Infrastructure.Net;
+using BlueMail.Infrastructure.Persistence;
+using BlueMail.Infrastructure.Security;
+using BlueMail.MailStore;
+using BlueMail.Smime;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Caching.Memory;
+
+namespace BlueMail.Application.Features.SecureMail;
+
+/// <summary>A certificate to encrypt to: from the organisation (a colleague's own S/MIME certificate) or collected from signed mail.</summary>
+public sealed record RecipientCertificate(string Address, X509Certificate2 Certificate, bool ReadsGcm);
+
+/// <summary>
+/// S/MIME for one person (docs/00 D44): their certificates and keys (keys encrypted with the tenant key), the organisation's
+/// trust (policy smime_trusted_roots plus the platform roots), the certificates to encrypt to, and the policy switch.
+/// </summary>
+public sealed class SmimeService(BlueMailDbContext db, TenantKeyProvider tenantKeys, PolicyService policies, SmimeRevocation revocation)
+{
+    public const string KeyPurpose = "smime";
+    public const int MaxFileBytes = 256 * 1024;
+
+    public async Task<bool> EnabledAsync(Guid tenant, Guid user, CancellationToken ct) =>
+        await policies.BoolAsync(tenant, await policies.OrgUnitOfAsync(user, ct), PolicyKeys.Smime, ct);
+
+    public async Task RequireEnabledAsync(Guid tenant, Guid user, CancellationToken ct)
+    {
+        if (!await EnabledAsync(tenant, user, ct))
+        {
+            throw AppException.Forbidden("smime_disabled");
+        }
+    }
+
+    /// <summary>What verification trusts: the platform's roots and the organisation's own (policy, a PEM bundle).</summary>
+    public async Task<SmimeTrust> TrustAsync(Guid tenant, Guid user, bool checkRevocation, CancellationToken ct)
+    {
+        var pem = await policies.TextAsync(tenant, await policies.OrgUnitOfAsync(user, ct), PolicyKeys.SmimeTrustedRoots, ct);
+        return new SmimeTrust
+        {
+            UseSystemRoots = true,
+            OrganisationRoots = OrganisationRoots(pem),
+            Revocation = checkRevocation ? revocation.CheckAsync : null,
+        };
+    }
+
+    /// <summary>The certificates of a PEM bundle (bad blocks are skipped; the policy editor checks them when saved).</summary>
+    public static X509Certificate2Collection OrganisationRoots(string? pem)
+    {
+        var roots = new X509Certificate2Collection();
+        if (string.IsNullOrWhiteSpace(pem))
+        {
+            return roots;
+        }
+
+        var rest = pem.AsSpan();
+        while (PemEncoding.TryFind(rest, out var fields))
+        {
+            if (rest[fields.Label].SequenceEqual("CERTIFICATE"))
+            {
+                try
+                {
+                    roots.Add(X509CertificateLoader.LoadCertificate(Convert.FromBase64String(rest[fields.Base64Data].ToString())));
+                }
+                catch (CryptographicException)
+                {
+                    // not a certificate
+                }
+            }
+
+            rest = rest[fields.Location.End..];
+        }
+
+        return roots;
+    }
+
+    /// <summary>Every certificate of the person with its private key (old ones too: they still open old mail).</summary>
+    public async Task<X509Certificate2Collection> KeysAsync(Guid tenant, Guid user, CancellationToken ct)
+    {
+        var rows = await db.SmimeIdentities.IgnoreQueryFilters().AsNoTracking()
+            .Where(x => x.TenantId == tenant && x.UserId == user && x.DeletedAt == null).ToListAsync(ct);
+        var result = new X509Certificate2Collection();
+        foreach (var row in rows)
+        {
+            result.Add(await WithKeyAsync(row, ct));
+        }
+
+        return result;
+    }
+
+    /// <summary>The default certificate (valid now) with its key and intermediates; null when the person has none.</summary>
+    public async Task<(X509Certificate2 Certificate, IReadOnlyList<X509Certificate2> Chain)?> SigningIdentityAsync(Guid tenant, Guid user, CancellationToken ct)
+    {
+        var now = DateTimeOffset.UtcNow;
+        var row = await db.SmimeIdentities.IgnoreQueryFilters().AsNoTracking()
+            .Where(x => x.TenantId == tenant && x.UserId == user && x.DeletedAt == null && x.IsDefault && x.NotBefore <= now && x.NotAfter > now)
+            .FirstOrDefaultAsync(ct);
+        if (row is null)
+        {
+            return null;
+        }
+
+        return (await WithKeyAsync(row, ct), OrganisationRoots(row.ChainPem).Cast<X509Certificate2>().ToList());
+    }
+
+    private async Task<X509Certificate2> WithKeyAsync(SmimeIdentity row, CancellationToken ct)
+    {
+        var pkcs8 = await tenantKeys.DecryptAsync(row.TenantId, KeyPurpose, row.Id, row.PrivateKeyEncrypted, ct);
+        try
+        {
+            using var cert = X509CertificateLoader.LoadCertificate(row.Certificate);
+            using var rsa = RSA.Create();
+            rsa.ImportPkcs8PrivateKey(pkcs8, out _);
+            using var withKey = cert.CopyWithPrivateKey(rsa);
+            // Through PKCS#12 with an ephemeral key: a key CMS can use on every platform, never written to a key store.
+            var pfx = withKey.Export(X509ContentType.Pkcs12, (string?)null);
+            return X509CertificateLoader.LoadPkcs12(pfx, null, OperatingSystem.IsMacOS() ? X509KeyStorageFlags.DefaultKeySet : X509KeyStorageFlags.EphemeralKeySet);
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(pkcs8);
+        }
+    }
+
+    /// <summary>
+    /// The certificate to encrypt to an address: a colleague's own default certificate first (the organisation's directory, as
+    /// Exchange's address list), else the newest usable one collected from their signed mail.
+    /// </summary>
+    public async Task<RecipientCertificate?> RecipientAsync(Guid tenant, Guid user, string address, CancellationToken ct)
+    {
+        var a = address.Trim().ToLowerInvariant();
+        var now = DateTimeOffset.UtcNow;
+        var colleague = await db.SmimeIdentities.IgnoreQueryFilters().AsNoTracking()
+            .Where(x => x.TenantId == tenant && x.DeletedAt == null && x.IsDefault && x.Addresses.Contains(a) && x.NotAfter > now)
+            .OrderByDescending(x => x.NotAfter).Select(x => x.Certificate).FirstOrDefaultAsync(ct);
+        if (colleague is not null)
+        {
+            var cert = X509CertificateLoader.LoadCertificate(colleague);
+            if (SmimeCms.CanEncryptTo(cert, now))
+            {
+                return new RecipientCertificate(a, cert, ReadsGcm: true); // BlueMail itself reads AES-GCM
+            }
+        }
+
+        var collected = await db.SmimeCertificates.IgnoreQueryFilters().AsNoTracking()
+            .Where(x => x.TenantId == tenant && x.UserId == user && x.DeletedAt == null && x.Address == a && x.NotAfter > now)
+            .OrderByDescending(x => x.NotAfter).ToListAsync(ct);
+        foreach (var row in collected)
+        {
+            var cert = X509CertificateLoader.LoadCertificate(row.Certificate);
+            if (SmimeCms.CanEncryptTo(cert, now))
+            {
+                return new RecipientCertificate(a, cert, SmimeCms.ReadsGcm(row.Capabilities));
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>Keeps the sender's certificate from a good signature on their mail, to encrypt replies to them (Outlook does the same).</summary>
+    public async Task CollectAsync(Guid tenant, Guid user, string from, SmimeSignature signature, CancellationToken ct)
+    {
+        var a = from.Trim().ToLowerInvariant();
+        if (signature.Signer is not { } cert || signature.Status is not (SmimeSignatureStatus.Valid or SmimeSignatureStatus.RevocationUnknown)
+            || !signature.SignerAddresses.Contains(a) || !SmimeCms.CanEncryptTo(cert, DateTimeOffset.UtcNow))
+        {
+            return;
+        }
+
+        var now = DateTimeOffset.UtcNow;
+        var row = await db.SmimeCertificates.IgnoreQueryFilters()
+            .FirstOrDefaultAsync(x => x.TenantId == tenant && x.UserId == user && x.Address == a && x.Thumbprint == cert.Thumbprint && x.DeletedAt == null, ct);
+        if (row is null)
+        {
+            db.SmimeCertificates.Add(new SmimeCertificate
+            {
+                TenantId = tenant, UserId = user, Address = a, Thumbprint = cert.Thumbprint, Subject = Cut(cert.Subject), Issuer = Cut(cert.Issuer),
+                NotAfter = cert.NotAfter.ToUniversalTime(), Certificate = cert.RawData, Capabilities = [.. signature.Capabilities ?? []], SeenAt = now,
+            });
+        }
+        else
+        {
+            row.SeenAt = now;
+            row.Capabilities = [.. signature.Capabilities ?? []];
+        }
+
+        try
+        {
+            await db.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateException)
+        {
+            db.ChangeTracker.Clear(); // the same certificate collected by a parallel read
+        }
+    }
+
+    internal static string Cut(string s) => s.Length <= 1000 ? s : s[..1000];
+}
+
+/// <summary>Revocation answers through SafeHttpFetcher, kept an hour (not known: five minutes).</summary>
+public sealed class SmimeRevocation(SafeHttpFetcher fetcher, IMemoryCache cache)
+{
+    private readonly RevocationChecker _checker = new((url, body, type, ct) => fetcher.FetchRevocationAsync(url, body, type, ct));
+
+    public async Task<RevocationResult> CheckAsync(X509Certificate2 cert, X509Certificate2 issuer, CancellationToken ct)
+    {
+        var key = "smime-rev:" + cert.Thumbprint + ":" + issuer.Thumbprint;
+        if (cache.TryGetValue(key, out RevocationResult hit))
+        {
+            return hit;
+        }
+
+        var result = await _checker.CheckAsync(cert, issuer, ct);
+        cache.Set(key, result, result == RevocationResult.Unknown ? TimeSpan.FromMinutes(5) : TimeSpan.FromHours(1));
+        return result;
+    }
+}
+
+/// <summary>The store's S/MIME reader: the reader's keys, the organisation's trust, and collecting senders' certificates.</summary>
+public sealed class SmimeOpener(SmimeService smime) : ISmimeOpener
+{
+    public async Task<SmimeOutcome?> OpenAsync(MailboxAccess access, byte[] raw, string? from, bool verify, CancellationToken ct)
+    {
+        if (!await smime.EnabledAsync(access.TenantId, access.ActorUserId, ct))
+        {
+            return null;
+        }
+
+        var keys = await smime.KeysAsync(access.TenantId, access.ActorUserId, ct);
+        var trust = await smime.TrustAsync(access.TenantId, access.ActorUserId, checkRevocation: verify, ct);
+        var opened = await SmimeCms.OpenAsync(raw, keys, trust, from, ct);
+        var first = opened.Signatures.FirstOrDefault();
+        if (verify && from is not null)
+        {
+            foreach (var s in opened.Signatures)
+            {
+                await smime.CollectAsync(access.TenantId, access.ActorUserId, from, s, ct);
+            }
+        }
+
+        var summary = new SmimeSummary(first is not null, opened.Encrypted, first?.Status.ToString(), first?.Detail, first?.SignerAddresses ?? [],
+            first?.Signer?.Subject, first?.Signer?.Issuer, first?.SignedAt, first?.Signer?.NotAfter.ToUniversalTime(), opened.Error);
+        return new SmimeOutcome(opened.Error is null ? opened.Content : null, summary);
+    }
+}

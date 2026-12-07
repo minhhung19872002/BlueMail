@@ -581,5 +581,15 @@
   "mail.off.result.forwardingSet": "Thư mới đã được chuyển tiếp.",
   "mail.off.result.alreadyForwarding": "Thư đã được chuyển tới địa chỉ này rồi.",
   "mail.off.result.autoReplySet": "Người gửi sẽ nhận câu trả lời tự động.",
-  "mail.off.result.alreadyAutoReplying": "Người gửi đã nhận câu trả lời này rồi."
+  "mail.off.result.alreadyAutoReplying": "Người gửi đã nhận câu trả lời này rồi.",
+  "error.smime_disabled": "Tổ chức của bạn đã tắt S/MIME.",
+  "error.smime_file_unreadable": "Không đọc được tệp. Hãy kiểm tra tệp là .pfx hoặc .p12 và mật khẩu đúng.",
+  "error.smime_no_private_key": "Tệp không có khoá riêng. Hãy xuất chứng thư kèm khoá riêng.",
+  "error.smime_key_unsupported": "Chỉ hỗ trợ chứng thư RSA có khoá riêng xuất được.",
+  "error.smime_expired": "Chứng thư hiện không còn hiệu lực.",
+  "error.smime_not_for_email": "Chứng thư không dùng để bảo vệ thư điện tử.",
+  "error.smime_address_mismatch": "Chứng thư không ghi địa chỉ thư nào của bạn.",
+  "error.smime_already_imported": "Chứng thư này đã được nhập.",
+  "error.smime_identity_not_found": "Không tìm thấy chứng thư.",
+  "error.smime_certificate_not_found": "Không tìm thấy chứng thư."
 }

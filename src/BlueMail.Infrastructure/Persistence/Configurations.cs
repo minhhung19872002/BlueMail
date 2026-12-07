@@ -869,6 +869,34 @@ internal sealed class SafeSenderConfig : IEntityTypeConfiguration<SafeSender>
     }
 }
 
+internal sealed class SmimeIdentityConfig : IEntityTypeConfiguration<SmimeIdentity>
+{
+    public void Configure(EntityTypeBuilder<SmimeIdentity> b)
+    {
+        b.ToTable("smime_identities", "mail");
+        b.Property(x => x.Thumbprint).HasMaxLength(64);
+        b.Property(x => x.Subject).HasMaxLength(1000);
+        b.Property(x => x.Issuer).HasMaxLength(1000);
+        b.Property(x => x.ChainPem).HasMaxLength(100_000);
+        b.HasIndex(x => new { x.TenantId, x.UserId, x.Thumbprint }).IsUnique().HasFilter("deleted_at IS NULL");
+        // "Only one default certificate per person" is a database rule.
+        b.HasIndex(x => x.UserId).IsUnique().HasFilter("is_default AND deleted_at IS NULL").HasDatabaseName("ux_smime_identities_one_default");
+    }
+}
+
+internal sealed class SmimeCertificateConfig : IEntityTypeConfiguration<SmimeCertificate>
+{
+    public void Configure(EntityTypeBuilder<SmimeCertificate> b)
+    {
+        b.ToTable("smime_certificates", "mail");
+        b.Property(x => x.Address).HasMaxLength(320);
+        b.Property(x => x.Thumbprint).HasMaxLength(64);
+        b.Property(x => x.Subject).HasMaxLength(1000);
+        b.Property(x => x.Issuer).HasMaxLength(1000);
+        b.HasIndex(x => new { x.TenantId, x.UserId, x.Address, x.Thumbprint }).IsUnique().HasFilter("deleted_at IS NULL");
+    }
+}
+
 internal sealed class VacationConfig : IEntityTypeConfiguration<Vacation>
 {
     public void Configure(EntityTypeBuilder<Vacation> b)

@@ -109,8 +109,9 @@ public sealed class GetThreadHandler(MailboxOpener opener, PgMailStore store, Si
 
 // ---------- body ----------
 
+/// <summary>Smime: the S/MIME status (null: not S/MIME). Attachments: those inside encrypted or opaque-signed mail (they replace the stored list).</summary>
 public sealed record MessageBodyDto(string? HtmlDocument, string? Text, bool HasRemoteImages, bool RemoteImagesShown, bool SenderTrusted, string? Calendar,
-    string? ZipUrl, bool ConvertedToText = false);
+    string? ZipUrl, bool ConvertedToText = false, SmimeSummary? Smime = null, IReadOnlyList<AttachmentDto>? Attachments = null);
 
 public sealed record GetMessageBodyQuery(Guid? MailboxId, Guid MessageId, bool ShowImages, bool ShowHtml = false) : IRequest<MessageBodyDto>;
 
@@ -127,14 +128,16 @@ public sealed class GetMessageBodyHandler(MailboxOpener opener, PgMailStore stor
             return new MessageBodyDto(null, message.Snippet, false, false, false, null, null);
         }
 
+        var inner = content.Attachments?.Select(a => InnerAttachment(access, message.Id, a)).ToList();
         var mine = Me.MailSettings.Parse(await db.UserSettings.AsNoTracking().Where(s => s.UserId == access.ActorUserId).Select(s => s.Settings).FirstOrDefaultAsync(ct));
         // Outlook "Read all standard mail in plain text": the HTML is not sent to the browser at all, unless asked for this message.
         if (mine.ReadAsPlainText && !q.ShowHtml && content.Html is { } htmlOnly)
         {
             var files0 = message.Attachments.Count(a => !a.Inline && a.VirusStatus != VirusStatus.Infected);
-            return new MessageBodyDto(null, content.Text ?? BlueMail.Mime.HtmlToText.Convert(htmlOnly), false, false, false, content.Calendar, null, ConvertedToText: true)
+            return new MessageBodyDto(null, content.Text ?? BlueMail.Mime.HtmlToText.Convert(htmlOnly), false, false, false, content.Calendar, null, ConvertedToText: true,
+                Smime: content.Smime, Attachments: inner)
             {
-                ZipUrl = files0 > 1
+                ZipUrl = files0 > 1 && inner is null
                     ? settings.WebUrl + "/api/v1/mail/p/" + signer.Sign(SignedUrls.Grant(SignedKind.Zip, access.TenantId, access.ActorUserId, access.MailboxId, message.Id, download: true))
                     : null,
             };
@@ -164,10 +167,21 @@ public sealed class GetMessageBodyHandler(MailboxOpener opener, PgMailStore stor
         }
 
         var files = message.Attachments.Count(a => !a.Inline && a.VirusStatus != VirusStatus.Infected);
-        var zip = files > 1
+        var zip = files > 1 && inner is null
             ? settings.WebUrl + "/api/v1/mail/p/" + Sign(SignedUrls.Grant(SignedKind.Zip, access.TenantId, access.ActorUserId, access.MailboxId, message.Id, download: true))
             : null;
-        return new MessageBodyDto(html, content.Text, hasRemote, shown, trusted, content.Calendar, zip);
+        return new MessageBodyDto(html, content.Text, hasRemote, shown, trusted, content.Calendar, zip, Smime: content.Smime, Attachments: inner);
+    }
+
+    /// <summary>A part inside opened S/MIME mail: served by its inner path (GetPartAsync opens the message again).</summary>
+    private AttachmentDto InnerAttachment(MailboxAccess access, Guid messageId, AttachmentInfo a)
+    {
+        var download = settings.WebUrl + "/api/v1/mail/p/"
+                       + signer.Sign(SignedUrls.Grant(SignedKind.Part, access.TenantId, access.ActorUserId, access.MailboxId, messageId, a.PartPath, download: true));
+        var view = GetThreadHandler.Viewable.Contains(a.ContentType)
+            ? settings.WebUrl + "/api/v1/mail/p/" + signer.Sign(SignedUrls.Grant(SignedKind.Part, access.TenantId, access.ActorUserId, access.MailboxId, messageId, a.PartPath))
+            : null;
+        return new AttachmentDto(a.Id, a.PartPath, a.FileName, a.ContentType, a.Size, a.Inline, a.VirusStatus, download, view);
     }
 }
 

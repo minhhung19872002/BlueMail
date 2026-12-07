@@ -100,7 +100,9 @@ public sealed record MessageView(
 public sealed record ThreadView(Guid ThreadId, string? Subject, bool Muted, IReadOnlyList<MessageView> Messages);
 
 /// <summary>Displayable bodies of one message. HTML is raw here; the web layer sanitizes it.</summary>
-public sealed record MessageContent(string? Html, string? Text, IReadOnlyDictionary<string, string> ContentIds, string? Calendar);
+/// <summary>Smime: the S/MIME status (null when not S/MIME); Attachments: those of the opened inner entity of encrypted or opaque-signed mail.</summary>
+public sealed record MessageContent(string? Html, string? Text, IReadOnlyDictionary<string, string> ContentIds, string? Calendar,
+    SmimeSummary? Smime = null, IReadOnlyList<AttachmentInfo>? Attachments = null);
 
 public sealed record MessageChangeEntry(Guid Id, Guid ThreadId, long Modseq, bool Seen, bool Starred, IReadOnlyList<Guid> LabelIds);
 
@@ -601,13 +603,13 @@ public sealed partial class PgMailStore
     public async Task<MessageContent?> GetContentAsync(MailboxAccess access, Guid messageId, CancellationToken ct = default)
     {
         access.Require(MailboxRights.Read);
-        var loaded = await LoadAsync(access, messageId, ct);
+        var loaded = await LoadViewAsync(access, messageId, verify: true, ct);
         if (loaded is null)
         {
             return null;
         }
 
-        var (_, raw, parsed) = loaded.Value;
+        var (_, raw, parsed, smime, opened) = loaded.Value;
         using (raw)
         {
             MimeEntity? html = null, text = null, calendar = null;
@@ -661,7 +663,13 @@ public sealed partial class PgMailStore
                 plain = FormatFlowed.Decode(plain, text.ContentType["delsp"]?.Equals("yes", StringComparison.OrdinalIgnoreCase) == true);
             }
 
-            return new MessageContent(Read(html), plain ?? (html is null ? SearchText.Clean(parsed.BodyText(raw)) : null), cids, Read(calendar));
+            var innerAttachments = opened
+                ? parsed.Root.WalkOwn().Where(e => e.IsLeaf && (e.IsAttachment || (e.ContentId is not null && e.MediaType.StartsWith("image/", StringComparison.Ordinal))))
+                    .Select(e => new AttachmentInfo(Guid.Empty, e.PartPath, e.FileName, e.MediaType, e.BodyLength, e.ContentId, !e.IsAttachment || e.IsInline,
+                        VirusStatus.Unscanned)).ToList()
+                : null;
+            return new MessageContent(Read(html), plain ?? (html is null ? SearchText.Clean(parsed.BodyText(raw)) : null), cids, Read(calendar), smime,
+                innerAttachments);
         }
     }
 
@@ -669,13 +677,13 @@ public sealed partial class PgMailStore
     public async Task<(AttachmentInfo Info, byte[] Content)?> GetPartAsync(MailboxAccess access, Guid messageId, string partPath, CancellationToken ct = default)
     {
         access.Require(MailboxRights.Read);
-        var loaded = await LoadAsync(access, messageId, ct);
+        var loaded = await LoadViewAsync(access, messageId, verify: false, ct);
         if (loaded is null)
         {
             return null;
         }
 
-        var (row, raw, parsed) = loaded.Value;
+        var (row, raw, parsed, _, opened) = loaded.Value;
         using (raw)
         {
             var part = parsed.Root.Walk().FirstOrDefault(e => (e.IsLeaf || e.IsAttachedMessage) && e.PartPath == partPath);
@@ -684,7 +692,8 @@ public sealed partial class PgMailStore
                 return null;
             }
 
-            var att = await db.Attachments.IgnoreQueryFilters().AsNoTracking()
+            // Parts of opened S/MIME mail have no row (they were encrypted when the message was stored and scanned).
+            var att = opened ? null : await db.Attachments.IgnoreQueryFilters().AsNoTracking()
                 .FirstOrDefaultAsync(a => a.TenantId == access.TenantId && a.MessageId == row.Id && a.PartPath == partPath && a.DeletedAt == null, ct);
             var info = att is null
                 ? new AttachmentInfo(Guid.Empty, partPath, part.FileName, part.MediaType, part.BodyLength, part.ContentId, part.IsInline, VirusStatus.Unscanned)

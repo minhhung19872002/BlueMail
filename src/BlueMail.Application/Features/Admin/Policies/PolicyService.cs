@@ -23,6 +23,8 @@ public static class PolicyKeys
     public const string OfflineMail = "offline_mail";
     public const string NewMailboxQuotaMb = "new_mailbox_quota_mb";
     public const string NewMailboxMailPrograms = "new_mailbox_imap";
+    public const string Smime = "smime";
+    public const string SmimeTrustedRoots = "smime_trusted_roots";
 
     public static readonly IReadOnlyList<Definition> All =
     [
@@ -36,6 +38,8 @@ public static class PolicyKeys
         new(OfflineMail, "bool", true),
         new(NewMailboxQuotaMb, "int", (int)(BlueMail.Domain.Mail.Mailbox.DefaultQuotaBytes / (1024 * 1024))),
         new(NewMailboxMailPrograms, "bool", true),
+        new(Smime, "bool", true),
+        new(SmimeTrustedRoots, "text", ""),
     ];
 
     public static Definition? Find(string key) => All.FirstOrDefault(d => d.Key == key);

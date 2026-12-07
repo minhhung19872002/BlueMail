@@ -75,6 +75,12 @@ public sealed record MailSettings
     /// <summary>Outlook Trust Center "Read all standard mail in plain text": no HTML is shown unless asked for one message.</summary>
     public bool ReadAsPlainText { get; init; }
 
+    /// <summary>Outlook Trust Center "Add digital signature to outgoing messages" (S/MIME, needs an imported certificate).</summary>
+    public bool SmimeSignAll { get; init; }
+
+    /// <summary>Outlook Trust Center "Encrypt contents and attachments for outgoing messages" (S/MIME).</summary>
+    public bool SmimeEncryptAll { get; init; }
+
     /// <summary>Outlook "Message format › font": DEFAULT, SANS, SERIF or MONO for the text of new messages and replies.</summary>
     public string ComposeFontFamily { get; init; } = "DEFAULT";
 

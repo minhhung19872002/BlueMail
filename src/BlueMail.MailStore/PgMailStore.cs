@@ -8,7 +8,8 @@ using Npgsql;
 namespace BlueMail.MailStore;
 
 /// <summary>PostgreSQL implementation of <see cref="IMailStore"/>.</summary>
-public sealed partial class PgMailStore(BlueMailDbContext db, BlobStore blobs, IMailEvents events, MailboxCountCache counts) : IMailStore
+public sealed partial class PgMailStore(BlueMailDbContext db, BlobStore blobs, IMailEvents events, MailboxCountCache counts, IEnumerable<ISmimeOpener> smimeOpeners)
+    : IMailStore
 {
     public async Task<Guid> ProvisionMailboxAsync(Guid tenantId, Guid ownerId, MailboxOwnerKind kind, CancellationToken ct = default)
     {

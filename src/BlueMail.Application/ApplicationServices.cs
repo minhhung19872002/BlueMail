@@ -46,6 +46,9 @@ public static class ApplicationServices
     public static IServiceCollection AddBlueMailSendingCore(this IServiceCollection services)
     {
         services.AddScoped<Features.Sending.DkimKeyService>();
+        services.AddScoped<Features.SecureMail.SmimeService>();
+        services.AddSingleton<Features.SecureMail.SmimeRevocation>();
+        services.AddScoped<BlueMail.MailStore.ISmimeOpener, Features.SecureMail.SmimeOpener>();
         services.AddScoped<Features.Sending.MimeComposer>();
         services.AddScoped<Features.Sending.SenderPolicy>();
         services.AddScoped<Features.Sending.DraftService>();
