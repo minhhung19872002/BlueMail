@@ -89,6 +89,8 @@ public sealed class DriveClient : IDisposable
             "file_too_large" => AppException.BadRequest("drive_file_too_large"),
             "file_type_blocked" => AppException.BadRequest("drive_file_type_blocked"),
             "not_licensed" or "product_not_licensed" or "drive_not_licensed" => AppException.Forbidden("drive_not_licensed"),
+            // The exchanged token lacks drive.write (the platform's rule gives fewer scopes): BlueMail is not allowed, as when BlueID refuses.
+            "insufficient_scope" => AppException.Forbidden("drive_not_allowed"),
             _ => new AppException("drive_unavailable", HttpStatusCode.BadGateway),
         };
     }
