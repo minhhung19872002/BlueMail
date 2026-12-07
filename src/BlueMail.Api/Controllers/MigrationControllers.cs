@@ -13,7 +13,8 @@ public sealed record MigrationConnectionBody(string? Kind, string? Name, string?
 
 public sealed record MigrationCheckBody(string? TestAddress);
 
-public sealed record MigrationBatchBody(Guid ConnectionId, string? Name, IReadOnlyList<string>? Workloads, IReadOnlyList<MigrationUserInput>? Users, bool? Start);
+public sealed record MigrationBatchBody(Guid ConnectionId, string? Name, IReadOnlyList<string>? Workloads, IReadOnlyList<MigrationUserInput>? Users, bool? Start,
+    DateTimeOffset? MailSince = null);
 
 /// <summary>A list in the BlueAdmin contract's shape (all items fit on one page here).</summary>
 public sealed record CenterList<T>(IReadOnlyList<T> Items, string? NextCursor);
@@ -64,7 +65,7 @@ public sealed class AdminMigrationController(ISender mediator) : ControllerBase
     [HttpPost("batches")]
     [RequirePermission(Permissions.AdminMigrationEdit)]
     public async Task<ApiResponse<MigrationBatchDetailDto>> CreateBatch([FromBody] MigrationBatchBody b, CancellationToken ct) =>
-        ApiResponses.Ok(await mediator.Send(new CreateMigrationBatchCommand(b.ConnectionId, b.Name, b.Workloads, b.Users, b.Start ?? true), ct));
+        ApiResponses.Ok(await mediator.Send(new CreateMigrationBatchCommand(b.ConnectionId, b.Name, b.Workloads, b.Users, b.Start ?? true, b.MailSince), ct));
 
     [HttpGet("batches/{id:guid}")]
     [RequirePermission(Permissions.AdminMigrationEdit)]
@@ -163,7 +164,7 @@ public sealed class AdminCenterMigrationController(ISender mediator) : Controlle
     [RequirePermission(Permissions.AdminCenterEdit)]
     public async Task<IActionResult> CreateBatch([FromBody] MigrationBatchBody b, CancellationToken ct) =>
         StatusCode(StatusCodes.Status201Created,
-            ApiResponses.Ok(await mediator.Send(new CreateMigrationBatchCommand(b.ConnectionId, b.Name, b.Workloads, b.Users, b.Start ?? true), ct)));
+            ApiResponses.Ok(await mediator.Send(new CreateMigrationBatchCommand(b.ConnectionId, b.Name, b.Workloads, b.Users, b.Start ?? true, b.MailSince), ct)));
 
     [HttpGet("batches/{id:guid}")]
     [RequirePermission(Permissions.AdminCenterView)]

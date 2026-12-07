@@ -91,8 +91,23 @@ public sealed class CloudMigrationTests(StackFixture stack)
 
         private static object Msg(string id, bool read, bool flagged = false) => new
         {
-            id, isRead = read, flag = new { flagStatus = flagged ? "flagged" : "notFlagged" }, receivedDateTime = "2026-12-07T02:00:00Z", isDraft = false,
+            id, isRead = read, flag = new { flagStatus = flagged ? "flagged" : "notFlagged" }, receivedDateTime = "2026-11-01T02:00:00Z", isDraft = false,
         };
+
+        /// <summary>Graph's $filter=receivedDateTime ge …: the listed messages received at or after that moment.</summary>
+        private static object[] Since(Uri uri, params object[] items)
+        {
+            var filter = System.Web.HttpUtility.ParseQueryString(uri.Query)["$filter"];
+            if (filter is null)
+            {
+                return items;
+            }
+
+            filter.Should().StartWith("receivedDateTime ge ");
+            var since = DateTimeOffset.Parse(filter["receivedDateTime ge ".Length..], System.Globalization.CultureInfo.InvariantCulture);
+            return items.Where(i => DateTimeOffset.Parse((string)i.GetType().GetProperty("receivedDateTime")!.GetValue(i)!, System.Globalization.CultureInfo.InvariantCulture) >= since)
+                .ToArray();
+        }
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
@@ -152,11 +167,12 @@ public sealed class CloudMigrationTests(StackFixture stack)
                 case u + "/mailFolders/fi/messages" when !uri.Query.Contains("page=2", StringComparison.Ordinal):
                     return Json(new Dictionary<string, object>
                     {
-                        ["value"] = new[] { Msg("m1", read: true, flagged: true) },
-                        ["@odata.nextLink"] = "https://graph.microsoft.com/v1.0/users/anna@contoso.test/mailFolders/fi/messages?page=2",
+                        ["value"] = Since(uri, Msg("m1", read: true, flagged: true)),
+                        // Like Graph, the next link keeps the query (and so the filter).
+                        ["@odata.nextLink"] = "https://graph.microsoft.com/v1.0/users/anna@contoso.test/mailFolders/fi/messages" + uri.Query + "&page=2",
                     });
                 case u + "/mailFolders/fi/messages":
-                    return Json(new { value = new object[] { Msg("m2", read: false) }.Concat(Inbox2).ToArray() });
+                    return Json(new { value = Since(uri, [Msg("m2", read: false), .. Inbox2]) });
                 case u + "/mailFolders/fs/messages":
                     if (!_throttled)
                     {
@@ -166,11 +182,11 @@ public sealed class CloudMigrationTests(StackFixture stack)
                         return busy;
                     }
 
-                    return Json(new { value = new[] { Msg("m4", read: true) } });
+                    return Json(new { value = Since(uri, Msg("m4", read: true)) });
                 case u + "/mailFolders/fq/messages":
-                    return Json(new { value = new[] { Msg("m3", read: true), Msg("m5", read: false) } });
+                    return Json(new { value = Since(uri, Msg("m3", read: true), Msg("m5", read: false)) });
                 case u + "/mailFolders/fo/messages":
-                    return Json(new { value = new[] { Msg("m6", read: true) } });
+                    return Json(new { value = Since(uri, Msg("m6", read: true)) });
                 case u + "/mailFolders/fd/messages" or u + "/mailFolders/ft/messages" or u + "/mailFolders/fj/messages" or u + "/mailFolders/fa/messages"
                     or u + "/mailFolders/fp/messages":
                     return Json(new { value = Array.Empty<object>() });
@@ -387,13 +403,13 @@ public sealed class CloudMigrationTests(StackFixture stack)
             (w.GetProperty("CALENDAR").GetProperty("imported").GetInt32(), w.GetProperty("CONTACTS").GetProperty("imported").GetInt32(),
                 w.GetProperty("RULES").GetProperty("imported").GetInt32(), w.GetProperty("SIGNATURES").GetProperty("error").GetString())
                 .Should().Be((4, 2, 1, "signatures_not_available"));
-            graph.Requests.Should().Contain(r => r.EndsWith("fi/messages?page=2", StringComparison.Ordinal), "the next page was followed");
+            graph.Requests.Should().Contain(r => r.Contains("fi/messages?", StringComparison.Ordinal) && r.EndsWith("&page=2", StringComparison.Ordinal), "the next page was followed");
             graph.Requests.Count(r => r.StartsWith("/v1.0/users/anna@contoso.test/mailFolders/fs/messages", StringComparison.Ordinal)).Should().Be(2, "throttled once, asked again");
             graph.Requests.Should().NotContain(r => r.Contains("/messages/m6/", StringComparison.Ordinal), "the Outbox is not carried over");
 
             // A second run: only the new message and the changed meeting come over; nothing is doubled.
             graph.Mail["m7"] = Mime("m7-" + t, "Thư mới " + t);
-            graph.Inbox2.Add(new { id = "m7", isRead = false, flag = new { flagStatus = "notFlagged" }, receivedDateTime = "2026-12-08T02:00:00Z" });
+            graph.Inbox2.Add(new { id = "m7", isRead = false, flag = new { flagStatus = "notFlagged" }, receivedDateTime = "2026-11-20T02:00:00Z" });
             graph.EventChangeKey = "ck2";
             graph.EventSubject = "Họp dự án (đổi phòng)";
             var run = await Data(await admin.PostAsync($"/api/v1/admin/migration/batches/{batchId}/run", null));
@@ -432,6 +448,24 @@ public sealed class CloudMigrationTests(StackFixture stack)
             var failed = await WaitBatch(admin, ghost.GetProperty("batch").GetProperty("id").GetGuid());
             failed.GetProperty("batch").GetProperty("status").GetString().Should().Be("FAILED");
             failed.GetProperty("users")[0].GetProperty("error").GetString().Should().Be("migration_source_user_not_found");
+
+            // Only recent mail: a batch limited to mail received since 15 November asks Graph for that and moves only m7.
+            (await admin.PostAsJsonAsync("/api/v1/admin/migration/batches", new
+            {
+                connectionId = connId, name = "Đợt 3 " + t, workloads = new[] { "MAIL" }, mailSince = DateTimeOffset.UtcNow.AddDays(2),
+                users = new[] { new { source = "anna@contoso.test", target = otherEmail } },
+            })).StatusCode.Should().Be(HttpStatusCode.BadRequest, "a limit in the future would move nothing");
+            var recent = await Data(await admin.PostAsJsonAsync("/api/v1/admin/migration/batches", new
+            {
+                connectionId = connId, name = "Đợt 3 " + t, workloads = new[] { "MAIL" }, mailSince = "2026-11-15T07:00:00+07:00",
+                users = new[] { new { source = "anna@contoso.test", target = otherEmail } },
+            }));
+            recent.GetProperty("batch").GetProperty("mailSince").GetDateTimeOffset().Should().Be(new DateTimeOffset(2026, 11, 15, 0, 0, 0, TimeSpan.Zero));
+            var recentDone = await WaitBatch(admin, recent.GetProperty("batch").GetProperty("id").GetGuid());
+            var recentPerson = recentDone.GetProperty("users")[0];
+            (recentPerson.GetProperty("total").GetInt32(), recentPerson.GetProperty("imported").GetInt32()).Should().Be((1, 1), recentDone.ToString());
+            graph.Requests.Where(r => r.Contains("/mailFolders/fi/messages", StringComparison.Ordinal) && r.Contains("filter", StringComparison.Ordinal))
+                .Select(Uri.UnescapeDataString).Should().NotBeEmpty().And.OnlyContain(r => r.Contains("$filter=receivedDateTime ge 2026-11-15T00:00:00Z", StringComparison.Ordinal));
 
             // A wrong secret: checked, not stored as working; the batch cannot run without one.
             await Data(await admin.PutAsJsonAsync($"/api/v1/admin/migration/connections/{connId}", new { secret = "wrong" }));

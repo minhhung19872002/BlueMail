@@ -5974,6 +5974,10 @@ namespace BlueMail.Infrastructure.Persistence.Migrations
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("locked_until");
 
+                    b.Property<DateTimeOffset?>("MailSince")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("mail_since");
+
                     b.Property<string>("OAuthClientId")
                         .HasMaxLength(64)
                         .HasColumnType("character varying(64)")
@@ -6213,6 +6217,10 @@ namespace BlueMail.Infrastructure.Persistence.Migrations
                     b.Property<DateTimeOffset?>("LastRunAt")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("last_run_at");
+
+                    b.Property<DateTimeOffset?>("MailSince")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("mail_since");
 
                     b.Property<string>("Name")
                         .IsRequired()

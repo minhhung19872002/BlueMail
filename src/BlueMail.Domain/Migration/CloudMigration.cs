@@ -46,6 +46,9 @@ public class MigrationBatch : TenantEntity
     /// <summary>MAIL, CALENDAR, CONTACTS, RULES, SIGNATURES.</summary>
     public List<string> Workloads { get; set; } = [];
 
+    /// <summary>Only mail received at or after this moment moves (null: all mail). Calendar, contacts and rules are not limited.</summary>
+    public DateTimeOffset? MailSince { get; set; }
+
     public int Runs { get; set; }
     public DateTimeOffset? LastRunAt { get; set; }
 }

@@ -21,7 +21,8 @@ internal interface ICloudSource : IDisposable
     /// <summary>Throws <see cref="ImportFailedException"/> (migration_source_user_not_found / migration_app_refused).</summary>
     Task CheckUserAsync(CancellationToken ct);
 
-    IAsyncEnumerable<CloudMailRef> MailAsync(CancellationToken ct);
+    /// <summary>Every message, or only those received at or after <paramref name="since"/> (the source filters).</summary>
+    IAsyncEnumerable<CloudMailRef> MailAsync(DateTimeOffset? since, CancellationToken ct);
 
     IAsyncEnumerable<MigratedEvent> EventsAsync(Action<string, string> unmapped, CancellationToken ct);
 
@@ -130,8 +131,12 @@ internal sealed class GraphSource : ICloudSource
         return _folders = result;
     }
 
-    public async IAsyncEnumerable<CloudMailRef> MailAsync([System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
+    public async IAsyncEnumerable<CloudMailRef> MailAsync(DateTimeOffset? since, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
     {
+        // OData: a DateTimeOffset literal is unquoted; Graph keeps the filter in @odata.nextLink.
+        var filter = since is { } s
+            ? "&$filter=" + Uri.EscapeDataString("receivedDateTime ge " + s.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture))
+            : "";
         foreach (var (folderId, (system, path, name)) in await FoldersAsync(ct))
         {
             if (system == "OUTBOX")
@@ -139,7 +144,7 @@ internal sealed class GraphSource : ICloudSource
                 continue; // not sent yet at the source: not carried over
             }
 
-            var url = U + "/mailFolders/" + Uri.EscapeDataString(folderId) + "/messages?$select=id,isRead,flag,receivedDateTime,isDraft&$top=100";
+            var url = U + "/mailFolders/" + Uri.EscapeDataString(folderId) + "/messages?$select=id,isRead,flag,receivedDateTime,isDraft&$top=100" + filter;
             await foreach (var m in _api.PagesAsync(url, "value", Next, ct))
             {
                 var id = CloudMapping.Str(m, "id") ?? "";
@@ -469,10 +474,12 @@ internal sealed class GoogleSource : ICloudSource
         return _labels = result;
     }
 
-    public async IAsyncEnumerable<CloudMailRef> MailAsync([System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
+    public async IAsyncEnumerable<CloudMailRef> MailAsync(DateTimeOffset? since, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
     {
         var labels = await LabelsAsync(ct);
-        await foreach (var m in _api.PagesAsync(G + "/messages?maxResults=500&includeSpamTrash=true", "messages", Next, ct))
+        // Gmail search: after:<seconds since 1970> is an exact moment (a date would be read in Pacific time).
+        var query = since is { } s ? "&q=" + Uri.EscapeDataString("after:" + (s.ToUnixTimeSeconds() - 1).ToString(CultureInfo.InvariantCulture)) : "";
+        await foreach (var m in _api.PagesAsync(G + "/messages?maxResults=500&includeSpamTrash=true" + query, "messages", Next, ct))
         {
             var id = CloudMapping.Str(m, "id") ?? "";
             yield return new CloudMailRef(KeyPrefix + id, "Gmail", async c =>

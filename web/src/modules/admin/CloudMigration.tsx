@@ -5,7 +5,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { api, ApiError } from "../../api/client";
-import { dateTime } from "../../format";
+import { date, dateTime } from "../../format";
 import { useUserFormat } from "../../session";
 
 // Moving the organisation from Microsoft 365 or Google Workspace (docs/00 D45): read-only connections, batches of people,
@@ -19,7 +19,7 @@ interface Check { signedIn: boolean; signInError: string | null; canReadUsers: b
 interface Connection { id: string; kind: Kind; name: string; directoryId: string | null; clientId: string | null; clientEmail: string | null; hasSecret: boolean;
   secretExpiresAt: string | null; createdAt: string; checkedAt: string | null; check: Check | null }
 interface Counts { users: number; queued: number; running: number; done: number; failed: number; cancelled: number; notStarted: number }
-interface Batch { id: string; name: string; connectionId: string; kind: Kind; workloads: string[]; status: string; counts: Counts; runs: number; lastRunAt: string | null; createdAt: string }
+interface Batch { id: string; name: string; connectionId: string; kind: Kind; workloads: string[]; status: string; counts: Counts; runs: number; lastRunAt: string | null; createdAt: string; mailSince: string | null }
 interface WorkloadCounts { imported: number; updated: number; skipped: number; failed: number; error: string | null }
 interface Report { workloads: Record<string, WorkloadCounts>; unmapped: { workload: string; item: string; reason: string }[]; unmappedTotal: number }
 interface Person { sourceAddress: string; userId: string; targetEmail: string | null; jobId: string | null; status: string; total: number; imported: number; skipped: number;
@@ -35,7 +35,7 @@ const cloudApi = {
   remove: (id: string) => api.delete<boolean>(`/api/v1/admin/migration/connections/${id}`),
   batches: () => api.get<Batch[]>("/api/v1/admin/migration/batches"),
   batch: (id: string) => api.get<BatchDetail>(`/api/v1/admin/migration/batches/${id}`),
-  createBatch: (b: { connectionId: string; name: string; workloads: string[]; users: { source: string; target: string }[] }) =>
+  createBatch: (b: { connectionId: string; name: string; workloads: string[]; users: { source: string; target: string }[]; mailSince?: string }) =>
     api.post<BatchDetail>("/api/v1/admin/migration/batches", b),
   run: (id: string) => api.post<{ started: number; busy: string[] }>(`/api/v1/admin/migration/batches/${id}/run`, {}),
   cancel: (id: string) => api.post<number>(`/api/v1/admin/migration/batches/${id}/cancel`, {}),
@@ -274,14 +274,18 @@ function BatchModal({ onClose }: { onClose: (id?: string) => void }) {
   const [name, setName] = useState("");
   const [workloads, setWorkloads] = useState<string[]>([...WORKLOADS]);
   const [people, setPeople] = useState("");
+  const [since, setSince] = useState("");
   const [saving, setSaving] = useState(false);
   const parsed = parsePeople(people);
+  const today = new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10);
   return (
     <Modal open width={640} title={t("cloudMigration.newBatch")} onCancel={() => onClose()} okText={t("cloudMigration.start")} confirmLoading={saving}
       okButtonProps={{ disabled: !connectionId || !name.trim() || workloads.length === 0 || parsed.length === 0 }}
       onOk={() => {
         setSaving(true);
-        void cloudApi.createBatch({ connectionId: connectionId!, name, workloads, users: parsed }).then((d) => onClose(d.batch.id), fail).finally(() => setSaving(false));
+        // The day starts at midnight where the administrator is.
+        const mailSince = since ? new Date(`${since}T00:00:00`).toISOString() : undefined;
+        void cloudApi.createBatch({ connectionId: connectionId!, name, workloads, users: parsed, mailSince }).then((d) => onClose(d.batch.id), fail).finally(() => setSaving(false));
       }}>
       <Form layout="vertical">
         <Form.Item label={t("cloudMigration.connection")} required>
@@ -293,6 +297,11 @@ function BatchModal({ onClose }: { onClose: (id?: string) => void }) {
           <Checkbox.Group value={workloads} onChange={(v) => setWorkloads(v as string[])}
             options={WORKLOADS.map((w) => ({ value: w, label: t(`cloudMigration.workload.${w}`) }))} />
         </Form.Item>
+        {workloads.includes("MAIL") && (
+          <Form.Item label={t("cloudMigration.mailSince")} extra={t("cloudMigration.mailSinceHint")} htmlFor="cm-mail-since">
+            <Input id="cm-mail-since" type="date" value={since} max={today} onChange={(e) => setSince(e.target.value)} />
+          </Form.Item>
+        )}
         <Form.Item label={t("cloudMigration.peopleList")} required extra={t("cloudMigration.peopleHint", { count: parsed.length })} htmlFor="cm-people">
           <Input.TextArea id="cm-people" rows={6} value={people} onChange={(e) => setPeople(e.target.value)} placeholder={"anna@contoso.com,anna@company.vn"} spellCheck={false} />
         </Form.Item>
@@ -331,6 +340,9 @@ function BatchDrawer({ id, onClose }: { id: string; onClose: () => void }) {
           <Descriptions.Item label={t("cloudMigration.runs")}>{b.runs}</Descriptions.Item>
           <Descriptions.Item label={t("cloudMigration.what")}>{b.workloads.map((w) => t(`cloudMigration.workload.${w}`)).join(", ")}</Descriptions.Item>
           <Descriptions.Item label={t("cloudMigration.lastRun")}>{b.lastRunAt ? dateTime(b.lastRunAt, fmt) : "—"}</Descriptions.Item>
+          {b.workloads.includes("MAIL") && (
+            <Descriptions.Item label={t("cloudMigration.mailSince")}>{b.mailSince ? date(b.mailSince, fmt) : t("cloudMigration.allMail")}</Descriptions.Item>
+          )}
         </Descriptions>
       )}
       <Table<Person> rowKey="sourceAddress" size="small" loading={detail.isPending} dataSource={detail.data?.users ?? []} pagination={{ pageSize: 50, hideOnSinglePage: true }}

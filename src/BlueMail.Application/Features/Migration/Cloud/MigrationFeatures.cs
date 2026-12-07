@@ -28,7 +28,7 @@ public sealed record MigrationUserInput(string Source, string Target);
 public sealed record MigrationCountsDto(int Users, int Queued, int Running, int Done, int Failed, int Cancelled, int NotStarted);
 
 public sealed record MigrationBatchDto(Guid Id, string Name, Guid ConnectionId, string Kind, IReadOnlyList<string> Workloads, string Status, MigrationCountsDto Counts,
-    int Runs, DateTimeOffset? LastRunAt, DateTimeOffset CreatedAt);
+    int Runs, DateTimeOffset? LastRunAt, DateTimeOffset CreatedAt, DateTimeOffset? MailSince = null);
 
 public sealed record MigrationUserDto(string SourceAddress, Guid UserId, string? TargetEmail, Guid? JobId, string Status, int Total, int Imported, int Skipped,
     int Failed, string? Error, string? Current, CloudReport Report, DateTimeOffset? StartedAt, DateTimeOffset? FinishedAt);
@@ -117,7 +117,7 @@ internal static class MigrationRules
             var counts = new MigrationCountsDto(s.Count, s.Count(x => x == JobStatus.Queued), s.Count(x => x == JobStatus.Running), s.Count(x => x == JobStatus.Done),
                 s.Count(x => x == JobStatus.Failed), s.Count(x => x == JobStatus.Cancelled), s.Count(x => x is null));
             return new MigrationBatchDto(b.Id, b.Name, b.ConnectionId, kinds.TryGetValue(b.ConnectionId, out var k) ? Kind(k) : "M365", b.Workloads, Status(s), counts, b.Runs,
-                b.LastRunAt, b.CreatedAt);
+                b.LastRunAt, b.CreatedAt, b.MailSince);
         }).ToList();
     }
 }
@@ -495,8 +495,8 @@ public sealed class ListMigrationBatchesHandler(BlueMailDbContext db) : IRequest
     }
 }
 
-public sealed record CreateMigrationBatchCommand(Guid ConnectionId, string? Name, IReadOnlyList<string>? Workloads, IReadOnlyList<MigrationUserInput>? Users, bool Start = true)
-    : IRequest<MigrationBatchDetailDto>;
+public sealed record CreateMigrationBatchCommand(Guid ConnectionId, string? Name, IReadOnlyList<string>? Workloads, IReadOnlyList<MigrationUserInput>? Users, bool Start = true,
+    DateTimeOffset? MailSince = null) : IRequest<MigrationBatchDetailDto>;
 
 public sealed class CreateMigrationBatchHandler(BlueMailDbContext db, ICurrentUser me, AuditWriter audit, ISender mediator)
     : IRequestHandler<CreateMigrationBatchCommand, MigrationBatchDetailDto>
@@ -516,6 +516,11 @@ public sealed class CreateMigrationBatchHandler(BlueMailDbContext db, ICurrentUs
         if (workloads.Count == 0 || workloads.Any(w => !ImportRun.AllWorkloads.Contains(w)))
         {
             errors.Add(new FieldError("workloads", workloads.Count == 0 ? "field_required" : "field_invalid"));
+        }
+
+        if (c.MailSince is { } since && since > DateTimeOffset.UtcNow)
+        {
+            errors.Add(new FieldError("mailSince", "field_invalid"));
         }
 
         var users = c.Users ?? [];
@@ -567,7 +572,7 @@ public sealed class CreateMigrationBatchHandler(BlueMailDbContext db, ICurrentUs
         var batch = new MigrationBatch
         {
             Id = Guid.NewGuid(), TenantId = me.TenantId, ConnectionId = conn.Id, Name = name, Workloads = ImportRun.AllWorkloads.Where(workloads.Contains).ToList(),
-            CreatedAt = DateTimeOffset.UtcNow, UpdatedAt = DateTimeOffset.UtcNow, CreatedBy = me.UserId == Guid.Empty ? null : me.UserId,
+            MailSince = c.MailSince?.ToUniversalTime(), CreatedAt = DateTimeOffset.UtcNow, UpdatedAt = DateTimeOffset.UtcNow, CreatedBy = me.UserId == Guid.Empty ? null : me.UserId,
         };
         db.MigrationBatches.Add(batch);
         foreach (var (source, userId) in rows)
@@ -577,7 +582,7 @@ public sealed class CreateMigrationBatchHandler(BlueMailDbContext db, ICurrentUs
 
         await db.SaveChangesAsync(ct);
         await MigrationRules.WriteAuditAsync(audit, me, "migration.batch.create", "migration_batch", batch.Id,
-            new { batch.Name, connection = conn.Id, workloads = batch.Workloads, users = rows.Count }, ct);
+            new { batch.Name, connection = conn.Id, workloads = batch.Workloads, mailSince = batch.MailSince, users = rows.Count }, ct);
         if (c.Start)
         {
             await mediator.Send(new RunMigrationBatchCommand(batch.Id), ct);
@@ -614,7 +619,7 @@ public sealed class RunMigrationBatchHandler(BlueMailDbContext db, ICurrentUser 
             {
                 Id = Guid.NewGuid(), TenantId = batch.TenantId, UserId = person.UserId, RequestedBy = me.UserId, BatchId = batch.Id,
                 Source = conn.Kind == MigrationKind.M365 ? ImportSource.M365 : ImportSource.Google, ConnectionId = conn.Id, Username = person.SourceAddress,
-                Host = conn.Kind == MigrationKind.M365 ? "graph.microsoft.com" : "googleapis.com", Workloads = batch.Workloads, Status = JobStatus.Queued,
+                Host = conn.Kind == MigrationKind.M365 ? "graph.microsoft.com" : "googleapis.com", Workloads = batch.Workloads, MailSince = batch.MailSince, Status = JobStatus.Queued,
                 CreatedAt = DateTimeOffset.UtcNow,
             };
             db.ImportJobs.Add(job);

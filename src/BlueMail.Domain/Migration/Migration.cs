@@ -37,6 +37,9 @@ public class ImportJob : ITenantOwned
     /// <summary>Cloud migration: what this job moves (MAIL, CALENDAR, CONTACTS, RULES, SIGNATURES).</summary>
     public List<string> Workloads { get; set; } = [];
 
+    /// <summary>Cloud migration: only mail received at or after this moment (the batch's limit when the job started).</summary>
+    public DateTimeOffset? MailSince { get; set; }
+
     /// <summary>
     /// Cloud migration: counts per workload, JSON { "MAIL": { "imported", "skipped", "failed" }, … }, plus "unmapped"
     /// (rules that could not be carried over, with the reason).

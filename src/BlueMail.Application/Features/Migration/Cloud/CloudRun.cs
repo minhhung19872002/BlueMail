@@ -144,7 +144,7 @@ internal sealed partial class ImportRun
             .Where(x => x.TenantId == access.TenantId && x.MailboxId == access.MailboxId && x.SourceKey.StartsWith(prefix)).Select(x => x.SourceKey).ToListAsync(ct))
             .ToHashSet(StringComparer.Ordinal);
         var counts = Counts("MAIL");
-        await foreach (var m in source.MailAsync(ct))
+        await foreach (var m in source.MailAsync(job.MailSince, ct))
         {
             _total++;
             _folder = m.Folder;
