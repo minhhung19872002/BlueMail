@@ -1,6 +1,6 @@
 # 16. Đề xuất hợp đồng: tệp đính kèm với BlueDrive và BlueOffice
 
-Trạng thái: **đề xuất** (2026-12-07), chờ phiên BlueDrive và BlueOffice trả lời. BlueMail chưa có phần nào trong số này
+Trạng thái: **đề xuất** (2026-12-07). BlueOffice: **đã chốt** mục 4 (4.1). BlueDrive: chờ trả lời. BlueMail chưa có phần nào trong số này
 (docs/11 không có dòng ✅ nào về OneDrive/Office). Không sửa mã của Drive hay Office; mỗi bên làm phần của mình theo hợp đồng
 được chốt.
 
@@ -58,6 +58,18 @@ BlueMail làm máy chủ WOPI **chỉ đọc** cho phần đính kèm của thư
   iframe của BlueMail (`frame-ancestors` có gốc web BlueMail), không cần đăng nhập Office (thẻ WOPI là đủ); (d) tuỳ chọn khoá
   chứng minh WOPI (proof keys) — BlueMail kiểm nếu Office có.
 - "Sửa trong trình duyệt": BlueMail lưu tệp vào Drive (D1) rồi mở `webUrl` của Drive (Drive ↔ Office theo WOPI/BOHP của họ).
+
+### 4.1. Đã chốt với BlueOffice (2026-12-07; hợp đồng của Office: `docs/wopi-bluedrive.md` mục 2–6, nhánh `feat/blueid`, a85f1f9e)
+
+- Discovery có sẵn: `GET {office}/hosting/discovery`, action `view` cho docx/xlsx/pptx (và biến thể), doc/xls/ppt, odt/ods/odp.
+  `urlsrc` = `{office}/edit?action=view&<ui=UI_LLCC&>`; BlueMail thêm `&WOPISrc=<url-encoded>` và **POST form** (`access_token`,
+  `access_token_ttl`) vào iframe. `action=view` luôn chỉ đọc.
+- Cấu hình phía Office theo môi trường: `Hosts__N__Name=bluemail`, `Protocol=Wopi`, `BaseUrl=https://<api BlueMail>/wopi/files`,
+  `AllowedOrigins__0=<gốc web BlueMail>` (thành `frame-ancestors`), `TenantFromToken=true`, `JwksUrl`, `Issuer`.
+- **`access_token` là JWT** (như Drive): ký bằng khoá của BlueMail, kiểm qua JWKS của BlueMail; claim `iss`, `aud=blueoffice`, `sub`,
+  `name`, `exp`, `tid`, `fid` (= `fileId`). Thời hạn 1 giờ (Office không đóng phiên xem khi CheckFileInfo định kỳ trả 401 vì hết hạn).
+- Office luôn gửi khoá chứng minh `X-WOPI-Proof`, `X-WOPI-ProofOld`, `X-WOPI-TimeStamp`: BlueMail kiểm bằng khoá trong discovery.
+- `DisablePrint`/`DisableExport` của CheckFileInfo: Office đã đọc (tải xuống = false); nút in/lưu bản sao ở chế độ xem: Office đang kiểm.
 
 ## 5. Phần BlueMail tự làm (sau khi chốt)
 
