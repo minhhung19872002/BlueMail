@@ -594,5 +594,11 @@
   "error.smime_certificate_not_found": "Không tìm thấy chứng thư.",
   "error.smime_no_certificate": "Bạn chưa có chứng thư S/MIME còn hiệu lực. Hãy nhập chứng thư trong Cài đặt › Bảo mật thư.",
   "error.smime_certificate_address": "Chứng thư S/MIME của bạn không dùng cho {address}.",
-  "error.smime_recipient_without_certificate": "Không mã hoá được thư cho {address}: chưa có chứng thư của địa chỉ này."
+  "error.smime_recipient_without_certificate": "Không mã hoá được thư cho {address}: chưa có chứng thư của địa chỉ này.",
+  "error.email_invalid": "Địa chỉ thư không hợp lệ.",
+  "error.email_internal_domain": "Địa chỉ này thuộc tên miền của chính tổ chức: hãy thêm người, nhóm hoặc bí danh thay vì liên hệ.",
+  "error.contact_email_taken": "Địa chỉ này đã là của một người, nhóm hoặc liên hệ trong tổ chức.",
+  "mail.center.audit.contact.create": "Đã thêm liên hệ thư của tổ chức",
+  "mail.center.audit.contact.update": "Đã sửa liên hệ thư của tổ chức",
+  "mail.center.audit.contact.delete": "Đã xoá liên hệ thư của tổ chức"
 }

@@ -967,7 +967,8 @@
     },
     "kindOf": {
       "GROUP": "Nhóm",
-      "SHARED": "Hộp thư dùng chung"
+      "SHARED": "Hộp thư dùng chung",
+      "CONTACT": "Liên hệ ngoài tổ chức"
     },
     "noneDirectory": "Không có ai khớp.",
     "share": {

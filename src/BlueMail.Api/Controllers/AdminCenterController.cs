@@ -129,6 +129,48 @@ public sealed class AdminCenterController(ISender mediator) : ControllerBase
     [SelfGuarded("Returns only the pages of BlueMail's console the caller's own permissions open.")]
     public async Task<ApiResponse<CenterLinksDto>> Links(CancellationToken ct) =>
         ApiResponses.Ok(await mediator.Send(new GetCenterLinksQuery(AdminCenterContract.Culture(HttpContext)), ct));
+
+    // P-MAIL-12: organisation mail contacts (Microsoft 365 admin center "Users › Contacts").
+    [HttpGet("contacts")]
+    [RequirePermission(Permissions.AdminCenterView)]
+    public async Task<ApiResponse<CenterContactPageDto>> Contacts([FromQuery] string? search, [FromQuery] string? cursor, [FromQuery] int top = 100,
+        CancellationToken ct = default) =>
+        ApiResponses.Ok(await mediator.Send(new ListCenterContactsQuery(search, cursor, top), ct));
+
+    [HttpGet("contacts/{id:guid}")]
+    [RequirePermission(Permissions.AdminCenterView)]
+    public async Task<ApiResponse<CenterContactDto>> Contact(Guid id, CancellationToken ct)
+    {
+        var contact = await mediator.Send(new GetCenterContactQuery(id), ct);
+        Response.Headers.ETag = contact.Etag;
+        return ApiResponses.Ok(contact);
+    }
+
+    [HttpPost("contacts")]
+    [RequirePermission(Permissions.AdminCenterEdit)]
+    public async Task<IActionResult> CreateContact([FromBody] System.Text.Json.JsonElement body, CancellationToken ct)
+    {
+        var contact = await mediator.Send(new CreateCenterContactCommand(body), ct);
+        Response.Headers.ETag = contact.Etag;
+        return StatusCode(StatusCodes.Status201Created, ApiResponses.Ok(contact));
+    }
+
+    [HttpPatch("contacts/{id:guid}")]
+    [RequirePermission(Permissions.AdminCenterEdit)]
+    public async Task<ApiResponse<CenterContactDto>> SaveContact(Guid id, [FromBody] System.Text.Json.JsonElement body, CancellationToken ct)
+    {
+        var contact = await mediator.Send(new PatchCenterContactCommand(id, Request.Headers.IfMatch.ToString(), body), ct);
+        Response.Headers.ETag = contact.Etag;
+        return ApiResponses.Ok(contact);
+    }
+
+    [HttpDelete("contacts/{id:guid}")]
+    [RequirePermission(Permissions.AdminCenterEdit)]
+    public async Task<ApiResponse<bool>> DeleteContact(Guid id, CancellationToken ct)
+    {
+        await mediator.Send(new DeleteCenterContactCommand(id), ct);
+        return ApiResponses.Ok(true);
+    }
 }
 
 /// <summary>A query value of the wrong kind under /blueadmin: the contract's validation_failed, one field_invalid per field (contract 3.4).</summary>

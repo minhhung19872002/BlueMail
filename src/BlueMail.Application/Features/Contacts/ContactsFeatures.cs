@@ -492,7 +492,7 @@ public sealed record DirectoryEntryDto(string Kind, Guid Id, string Name, string
 
 public sealed record ListDirectoryQuery(string? Q) : IRequest<IReadOnlyList<DirectoryEntryDto>>;
 
-/// <summary>People, groups and shared mailboxes of the organisation; administrators can hide people (PROMPT 6.10).</summary>
+/// <summary>People, groups, shared mailboxes and mail contacts of the organisation; administrators can hide people and contacts (PROMPT 6.10).</summary>
 public sealed class ListDirectoryHandler(BlueMailDbContext db) : IRequestHandler<ListDirectoryQuery, IReadOnlyList<DirectoryEntryDto>>
 {
     public async Task<IReadOnlyList<DirectoryEntryDto>> Handle(ListDirectoryQuery q, CancellationToken ct)
@@ -511,7 +511,11 @@ public sealed class ListDirectoryHandler(BlueMailDbContext db) : IRequestHandler
             .OrderBy(g => g.Name).Take(200).Select(g => new DirectoryEntryDto("GROUP", g.Id, g.Name, g.Email, null)).ToListAsync(ct);
         var shared = await db.SharedMailboxes.AsNoTracking().Where(s => s.DeletedAt == null && (term == "" || EF.Functions.ILike(s.Name, like) || EF.Functions.ILike(s.Email, like)))
             .OrderBy(s => s.Name).Take(200).Select(s => new DirectoryEntryDto("SHARED", s.Id, s.Name, s.Email, null)).ToListAsync(ct);
-        return [.. users, .. groups, .. shared];
+        // Organisation mail contacts (outside people the administrators added, P-MAIL-12), unless hidden.
+        var contacts = await db.OrgContacts.AsNoTracking().Where(c => !c.HiddenFromDirectory && (term == "" || EF.Functions.ILike(c.Email, like)
+                                                                      || EF.Functions.ILike(EF.Functions.Unaccent(c.DisplayName), EF.Functions.Unaccent(like))))
+            .OrderBy(c => c.DisplayName).Take(200).Select(c => new DirectoryEntryDto("CONTACT", c.Id, c.DisplayName, c.Email, c.Company)).ToListAsync(ct);
+        return [.. users, .. groups, .. shared, .. contacts];
     }
 }
 

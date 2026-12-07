@@ -154,6 +154,23 @@ internal sealed class GroupConfig : IEntityTypeConfiguration<Group>, IEntityType
     }
 }
 
+internal sealed class OrgContactConfig : IEntityTypeConfiguration<OrgContact>
+{
+    public void Configure(EntityTypeBuilder<OrgContact> b)
+    {
+        b.ToTable("org_contacts", "identity");
+        b.Property(x => x.DisplayName).HasMaxLength(256);
+        b.Property(x => x.Email).HasMaxLength(320);
+        b.Property(x => x.GivenName).HasMaxLength(128);
+        b.Property(x => x.FamilyName).HasMaxLength(128);
+        b.Property(x => x.Company).HasMaxLength(256);
+        b.Property(x => x.JobTitle).HasMaxLength(256);
+        b.Property(x => x.Phone).HasMaxLength(64);
+        // One contact per address in an organisation (409 contact_email_taken is this constraint when two requests race).
+        b.HasIndex(x => new { x.TenantId, x.Email }).IsUnique().HasFilter(Sql.NotDeleted);
+    }
+}
+
 internal sealed class SharedMailboxConfig : IEntityTypeConfiguration<SharedMailbox>, IEntityTypeConfiguration<SharedMailboxMember>
 {
     public void Configure(EntityTypeBuilder<SharedMailbox> b)

@@ -96,6 +96,9 @@ public sealed class PersonalDataEraser(BlueMailDbContext db, PgMailStore store, 
             total = new ErasureResult(total.Messages + r.Messages, total.Kept + r.Kept, total.Rows + r.Rows);
         }
 
+        // The organisation's mail contacts are outside people's names and numbers: they go too.
+        await db.OrgContacts.IgnoreQueryFilters().Where(c => c.TenantId == tenantId).ExecuteDeleteAsync(ct);
+
         // Shared mailboxes and every other mailbox of the tenant.
         var rest = await db.Mailboxes.IgnoreQueryFilters().Where(m => m.TenantId == tenantId).Select(m => m.Id).ToListAsync(ct);
         var (messages, kept) = await EraseMailboxesAsync(tenantId, rest, ct);

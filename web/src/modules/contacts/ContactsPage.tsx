@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { App, Avatar, Button, Checkbox, DatePicker, Dropdown, Empty, Input, List, Modal, Pagination, Select, Space, Tabs, Tag, Typography, Upload } from "antd";
-import { CalendarOutlined, DeleteOutlined, DownloadOutlined, EditOutlined, FlagOutlined, MailOutlined, MergeCellsOutlined, MinusCircleOutlined, PlusOutlined, TeamOutlined, UploadOutlined, UserOutlined, StarFilled, StarOutlined, SearchOutlined } from "@ant-design/icons";
+import { CalendarOutlined, ContactsOutlined, DeleteOutlined, DownloadOutlined, EditOutlined, FlagOutlined, MailOutlined, MergeCellsOutlined, MinusCircleOutlined, PlusOutlined, TeamOutlined, UploadOutlined, UserOutlined, StarFilled, StarOutlined, SearchOutlined } from "@ant-design/icons";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { ApiError } from "../../api/client";
@@ -308,7 +308,7 @@ function Directory() {
       <List className="bm-settings-list" dataSource={dir.data ?? []} renderItem={(e) => (
         <List.Item actions={[<Button key="m" type="text" icon={<MailOutlined />} aria-label={t("contacts.write", { name: e.name })}
           onClick={() => openCompose({ initial: { ...emptyDraft(), to: [{ name: e.name, address: e.email }] } })} />]}>
-          <List.Item.Meta avatar={<Avatar icon={e.kind === "USER" ? <UserOutlined /> : <TeamOutlined />} />} title={e.name}
+          <List.Item.Meta avatar={<Avatar icon={e.kind === "USER" ? <UserOutlined /> : e.kind === "CONTACT" ? <ContactsOutlined /> : <TeamOutlined />} />} title={e.name}
             description={[e.email, e.orgUnit, e.kind !== "USER" ? t(`contacts.kindOf.${e.kind}`) : null].filter(Boolean).join(" · ")} />
         </List.Item>
       )} />

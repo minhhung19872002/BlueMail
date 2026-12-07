@@ -30,6 +30,7 @@ public class BlueMailDbContext(DbContextOptions<BlueMailDbContext> options, ITen
     public DbSet<Group> Groups => Set<Group>();
     public DbSet<GroupMember> GroupMembers => Set<GroupMember>();
     public DbSet<SharedMailbox> SharedMailboxes => Set<SharedMailbox>();
+    public DbSet<OrgContact> OrgContacts => Set<OrgContact>();
     public DbSet<SharedMailboxMember> SharedMailboxMembers => Set<SharedMailboxMember>();
     public DbSet<User> Users => Set<User>();
     public DbSet<BlueIdSyncState> BlueIdSyncStates => Set<BlueIdSyncState>();

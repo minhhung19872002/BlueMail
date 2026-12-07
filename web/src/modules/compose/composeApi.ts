@@ -74,7 +74,7 @@ export interface FromOption {
 export interface Suggestion {
   name: string | null;
   address: string;
-  kind: "user" | "group" | "shared" | "recent";
+  kind: "user" | "group" | "shared" | "orgContact" | "contact" | "recent";
 }
 
 export interface SendResult {

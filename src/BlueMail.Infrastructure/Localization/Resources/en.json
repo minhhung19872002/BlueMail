@@ -594,5 +594,11 @@
   "error.smime_certificate_not_found": "The certificate was not found.",
   "error.smime_no_certificate": "You have no valid S/MIME certificate. Import one in Settings › Email security.",
   "error.smime_certificate_address": "Your S/MIME certificate is not for {address}.",
-  "error.smime_recipient_without_certificate": "The message cannot be encrypted for {address}: there is no certificate for this address."
+  "error.smime_recipient_without_certificate": "The message cannot be encrypted for {address}: there is no certificate for this address.",
+  "error.email_invalid": "This is not a valid email address.",
+  "error.email_internal_domain": "This address is in one of the organisation’s own domains: add a person, group or alias instead of a contact.",
+  "error.contact_email_taken": "This address already belongs to a person, group or contact in the organisation.",
+  "mail.center.audit.contact.create": "Added an organisation mail contact",
+  "mail.center.audit.contact.update": "Changed an organisation mail contact",
+  "mail.center.audit.contact.delete": "Removed an organisation mail contact"
 }

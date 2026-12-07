@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { AutoComplete, Tag, Tooltip } from "antd";
-import { TeamOutlined, InboxOutlined, UserOutlined, HistoryOutlined } from "@ant-design/icons";
+import { ContactsOutlined, TeamOutlined, InboxOutlined, UserOutlined, HistoryOutlined } from "@ant-design/icons";
 import { useTranslation } from "react-i18next";
 import { composeApi, type Suggestion } from "./composeApi";
 import { domainOf, isValidAddress, parseRecipients, stillMatches, type Recipient } from "./compose";
@@ -21,7 +21,7 @@ interface Props {
   onMovedIn: (r: Recipient, from: RecipientFieldName) => void;
 }
 
-const kindIcon = { user: <UserOutlined />, group: <TeamOutlined />, shared: <InboxOutlined />, recent: <HistoryOutlined /> } as const;
+const kindIcon = { user: <UserOutlined />, group: <TeamOutlined />, shared: <InboxOutlined />, orgContact: <ContactsOutlined />, contact: <ContactsOutlined />, recent: <HistoryOutlined /> } as const;
 
 /** To / Cc / Bcc (PROMPT 6.4): suggestions, paste a list, external recipients marked, drag chips between fields. */
 export function RecipientField({ label, field, value, onChange, ourDomains, autoFocus, onMovedIn }: Props) {

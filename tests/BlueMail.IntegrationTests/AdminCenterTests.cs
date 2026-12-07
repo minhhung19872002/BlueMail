@@ -492,6 +492,119 @@ public sealed class AdminCenterTests(StackFixture stack)
         (await reader.GetAsync("/blueadmin/v1/settings")).StatusCode.Should().Be(HttpStatusCode.Forbidden);
     }
 
+    [Fact]
+    public async Task Organisation_contacts_are_added_changed_and_removed_with_audit_rows_and_show_in_the_address_book()
+    {
+        var (center, tenant, user, domain, tid) = await TenantWithDomainAsync();
+        using var _c = center;
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        static StringContent Json(string s) => new(s, System.Text.Encoding.UTF8, "application/json");
+
+        var created = await center.PostAsync("/blueadmin/v1/contacts",
+            Json($$"""{"displayName":"Lan Trần {{tag}}","email":"Lan.Tran-{{tag}}@DoiTac.test","company":"Đối Tác","phone":"+84 24 1234 5678"}"""));
+        created.StatusCode.Should().Be(HttpStatusCode.Created, await created.Content.ReadAsStringAsync());
+        var contact = (await Body(created)).GetProperty("data");
+        var id = contact.GetProperty("id").GetGuid();
+        contact.GetProperty("email").GetString().Should().Be($"lan.tran-{tag}@doitac.test");
+        contact.GetProperty("hiddenFromDirectory").GetBoolean().Should().BeFalse();
+        var etag = contact.GetProperty("etag").GetString()!;
+        created.Headers.ETag!.Tag.Should().Be(etag);
+
+        // The rules: a valid outside address, not the organisation's own domain, not already somebody or something here.
+        await ExpectError(await center.PostAsync("/blueadmin/v1/contacts", Json($$"""{"displayName":"X","email":"lan.tran-{{tag}}@doitac.test"}""")),
+            HttpStatusCode.Conflict, "contact_email_taken");
+        await ExpectError(await center.PostAsync("/blueadmin/v1/contacts", Json("""{"displayName":"X","email":"not an address"}""")), HttpStatusCode.BadRequest, "email_invalid");
+        await ExpectError(await center.PostAsync("/blueadmin/v1/contacts", Json($$"""{"displayName":"X","email":"someone@{{domain}}"}""")),
+            HttpStatusCode.BadRequest, "email_internal_domain");
+        var missing = await center.PostAsync("/blueadmin/v1/contacts", Json("""{"company":"x","nonsense":1}"""));
+        missing.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await Body(missing)).GetProperty("errors").EnumerateArray().Select(e => (e.GetProperty("field").GetString(), e.GetProperty("code").GetString()))
+            .Should().BeEquivalentTo([("nonsense", "field_unknown"), ("displayName", "field_required"), ("email", "field_required")]);
+
+        // Listed and searched (accents ignored), paged with a cursor.
+        await center.PostAsync("/blueadmin/v1/contacts", Json($$"""{"displayName":"Binh {{tag}}","email":"binh-{{tag}}@doitac.test"}"""));
+        var page = (await Body(await center.GetAsync("/blueadmin/v1/contacts?top=1"))).GetProperty("data");
+        page.GetProperty("items").GetArrayLength().Should().Be(1);
+        var next = page.GetProperty("nextCursor").GetString()!;
+        var second = (await Body(await center.GetAsync($"/blueadmin/v1/contacts?top=1&cursor={next}"))).GetProperty("data");
+        second.GetProperty("items")[0].GetProperty("id").GetGuid().Should().NotBe(page.GetProperty("items")[0].GetProperty("id").GetGuid());
+        var found = (await Body(await center.GetAsync($"/blueadmin/v1/contacts?search=lan%20tran%20{tag}"))).GetProperty("data").GetProperty("items");
+        found.EnumerateArray().Select(x => x.GetProperty("id").GetGuid()).Should().Equal([id]);
+        await ExpectError(await center.GetAsync("/blueadmin/v1/contacts?cursor=zz"), HttpStatusCode.BadRequest, "cursor_invalid");
+
+        // In the organisation's address book and the recipient suggestions.
+        string personEmail;
+        await using (var scope = stack.BlueIdApi.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<BlueMail.Infrastructure.Persistence.BlueMailDbContext>();
+            personEmail = Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.IgnoreQueryFilters(db.Users).Single(u => u.Id == user).PrimaryEmail;
+        }
+
+        using var person = stack.BlueIdClient(stack.BlueId.UserToken(user.ToString(), tid, personEmail));
+        async Task<List<string>> Directory()
+        {
+            var dir = (await Body(await person.GetAsync($"/api/v1/contacts/directory?q={tag}"))).GetProperty("data");
+            return [.. dir.EnumerateArray().Where(e => e.GetProperty("kind").GetString() == "CONTACT").Select(e => e.GetProperty("email").GetString()!)];
+        }
+
+        async Task<List<string>> Suggested()
+        {
+            var list = (await Body(await person.GetAsync($"/api/v1/mail/compose/suggest?q=lan.tran-{tag}"))).GetProperty("data");
+            return [.. list.EnumerateArray().Where(e => e.GetProperty("kind").GetString() == "orgContact").Select(e => e.GetProperty("address").GetString()!)];
+        }
+
+        (await Directory()).Should().Contain($"lan.tran-{tag}@doitac.test");
+        (await Suggested()).Should().Contain($"lan.tran-{tag}@doitac.test");
+
+        // Changed against its ETag; hidden from the address book.
+        static HttpRequestMessage Patch(Guid id, string body, string? ifMatch)
+        {
+            var r = new HttpRequestMessage(HttpMethod.Patch, $"/blueadmin/v1/contacts/{id}") { Content = new StringContent(body, System.Text.Encoding.UTF8, "application/json") };
+            if (ifMatch is not null)
+            {
+                r.Headers.TryAddWithoutValidation("If-Match", ifMatch);
+            }
+
+            return r;
+        }
+
+        await ExpectError(await center.SendAsync(Patch(id, """{"hiddenFromDirectory":true}""", null)), HttpStatusCode.PreconditionFailed, "if_match_required");
+        await ExpectError(await center.SendAsync(Patch(id, """{"hiddenFromDirectory":true}""", "\"old\"")), HttpStatusCode.PreconditionFailed, "etag_mismatch");
+        var saved = await center.SendAsync(Patch(id, """{"hiddenFromDirectory":true,"jobTitle":"Kế toán trưởng","phone":null}""", etag));
+        saved.StatusCode.Should().Be(HttpStatusCode.OK, await saved.Content.ReadAsStringAsync());
+        var after = (await Body(saved)).GetProperty("data");
+        (after.GetProperty("jobTitle").GetString(), after.GetProperty("phone").ValueKind).Should().Be(("Kế toán trưởng", JsonValueKind.Null));
+        after.GetProperty("etag").GetString().Should().NotBe(etag);
+        (await Body(await center.GetAsync($"/blueadmin/v1/contacts/{id}"))).GetProperty("data").GetProperty("hiddenFromDirectory").GetBoolean().Should().BeTrue();
+        (await Directory()).Should().NotContain($"lan.tran-{tag}@doitac.test");
+        (await Suggested()).Should().BeEmpty();
+
+        // Removed; then gone.
+        (await center.DeleteAsync($"/blueadmin/v1/contacts/{id}")).StatusCode.Should().Be(HttpStatusCode.OK);
+        await ExpectError(await center.GetAsync($"/blueadmin/v1/contacts/{id}"), HttpStatusCode.NotFound, "contact_not_found");
+        await ExpectError(await center.DeleteAsync($"/blueadmin/v1/contacts/{id}"), HttpStatusCode.NotFound, "contact_not_found");
+
+        // One audit row per write, with a label in the admin center's language.
+        await using (var scope = stack.BlueIdApi.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<BlueMail.Infrastructure.Persistence.BlueMailDbContext>();
+            var rows = Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.IgnoreQueryFilters(db.AuditLogs)
+                .Where(a => a.TenantId == tenant && a.Action.StartsWith("contact.")).OrderBy(a => a.Id).ToList();
+            rows.Where(a => a.EntityId == id.ToString()).Select(a => a.Action).Should().Equal("contact.create", "contact.update", "contact.delete");
+            rows.Single(a => a.Action == "contact.update").NewValue.Should().Contain("jobTitle").And.Contain("hiddenFromDirectory").And.NotContain("company");
+        }
+
+        center.DefaultRequestHeaders.AcceptLanguage.ParseAdd("vi");
+        var audit = (await Body(await center.GetAsync($"/blueadmin/v1/audit?action=contact.delete&from={Uri.EscapeDataString(DateTimeOffset.UtcNow.AddHours(-1).ToString("O"))}&to={Uri.EscapeDataString(DateTimeOffset.UtcNow.AddMinutes(1).ToString("O"))}")))
+            .GetProperty("data").GetProperty("items");
+        audit[0].GetProperty("actionLabel").GetString().Should().Be("Đã xoá liên hệ thư của tổ chức");
+
+        // A compliance reader of the organisation cannot write contacts.
+        var (sub, _, email) = NewPerson();
+        using var reader = stack.BlueIdClient(stack.BlueId.AdminCenterUserToken(sub, tid, email, ["Mail.ComplianceReader"]));
+        (await reader.PostAsync("/blueadmin/v1/contacts", Json("""{"displayName":"X","email":"x@doitac.test"}"""))).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+    }
+
     private static HttpRequestMessage PatchCard(string sub, string body, string? ifMatch)
     {
         var r = new HttpRequestMessage(HttpMethod.Patch, $"/blueadmin/v1/users/{sub}/card")

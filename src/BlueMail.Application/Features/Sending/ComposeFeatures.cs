@@ -357,7 +357,7 @@ public sealed record SuggestedAddress(string? Name, string Address, string Kind)
 
 public sealed record SuggestRecipientsQuery(Guid? MailboxId, string Q) : IRequest<IReadOnlyList<SuggestedAddress>>;
 
-/// <summary>Suggestions from the organisation (users, groups, shared mailboxes) and from people this mailbox wrote with.</summary>
+/// <summary>Suggestions from the organisation (users, groups, shared mailboxes, mail contacts) and from people this mailbox wrote with.</summary>
 public sealed class SuggestRecipientsHandler(MailboxOpener opener, BlueMailDbContext db) : IRequestHandler<SuggestRecipientsQuery, IReadOnlyList<SuggestedAddress>>
 {
     public async Task<IReadOnlyList<SuggestedAddress>> Handle(SuggestRecipientsQuery q, CancellationToken ct)
@@ -385,13 +385,17 @@ public sealed class SuggestRecipientsHandler(MailboxOpener opener, BlueMailDbCon
         var shared = await db.SharedMailboxes.AsNoTracking().Where(s => s.TenantId == access.TenantId && s.DeletedAt == null &&
                 (EF.Functions.ILike(s.Email, like) || EF.Functions.ILike(s.Name, like)))
             .Take(4).Select(s => new SuggestedAddress(s.Name, s.Email, "shared")).ToListAsync(ct);
+        // The organisation's mail contacts (P-MAIL-12) are in the address book like Outlook's GAL contacts.
+        var orgContacts = await db.OrgContacts.AsNoTracking().Where(c => c.TenantId == access.TenantId && !c.HiddenFromDirectory &&
+                (EF.Functions.ILike(c.Email, like) || EF.Functions.ILike(EF.Functions.Unaccent(c.DisplayName), EF.Functions.Unaccent(like))))
+            .OrderBy(c => c.DisplayName).Take(4).Select(c => new SuggestedAddress(c.DisplayName, c.Email, "orgContact")).ToListAsync(ct);
         var people = await db.Messages.IgnoreQueryFilters().AsNoTracking()
             .Where(m => m.TenantId == access.TenantId && m.MailboxId == access.MailboxId && m.FromAddr != null && m.ExpungedAt == null &&
                         (EF.Functions.ILike(m.FromAddr!, like) || EF.Functions.ILike(m.FromName ?? "", like)))
             .GroupBy(m => m.FromAddr!)
             .OrderByDescending(g => g.Max(m => m.ReceivedAt)).Take(8)
             .Select(g => new SuggestedAddress(g.Max(m => m.FromName), g.Key, "recent")).ToListAsync(ct);
-        return fromContacts.Concat(users).Concat(groups).Concat(shared).Concat(people)
+        return fromContacts.Concat(users).Concat(groups).Concat(shared).Concat(orgContacts).Concat(people)
             .DistinctBy(a => a.Address, StringComparer.OrdinalIgnoreCase).Take(12).ToList();
     }
 }

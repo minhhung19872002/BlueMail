@@ -967,7 +967,8 @@
     },
     "kindOf": {
       "GROUP": "Group",
-      "SHARED": "Shared mailbox"
+      "SHARED": "Shared mailbox",
+      "CONTACT": "Outside contact"
     },
     "noneDirectory": "Nobody matches.",
     "share": {

@@ -59,7 +59,7 @@ export interface ContactGroup {
 }
 
 export interface DirectoryEntry {
-  kind: "USER" | "GROUP" | "SHARED";
+  kind: "USER" | "GROUP" | "SHARED" | "CONTACT";
   id: string;
   name: string;
   email: string;
