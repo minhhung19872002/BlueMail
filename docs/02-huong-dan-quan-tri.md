@@ -67,15 +67,27 @@ Thư nhận/gửi theo ngày, thư rác bị chặn, dung lượng theo người
 - **eDiscovery**: tìm trên nhiều hộp thư, xuất kết quả (mbox + bảng kê), liên kết tải có hạn, ghi kiểm toán.
 - **Chuyển dữ liệu**: nhập hàng loạt từ máy chủ IMAP cũ cho nhiều người.
 - **Chuyển dữ liệu từ Microsoft 365 / Google Workspace** (D45): tab "Từ Microsoft 365 / Google".
-  1. Microsoft 365: trong Microsoft Entra admin center › App registrations › New registration (một tenant). API permissions ›
-     Microsoft Graph › *Application permissions*: `Mail.Read`, `Calendars.Read`, `Contacts.Read`, `MailboxSettings.Read`,
-     `User.Read.All` (chỉ đọc), rồi "Grant admin consent". Certificates & secrets › New client secret. Có thể giới hạn app vào một
-     nhóm hộp thư bằng Exchange Online RBAC for Applications. Nhập Directory (tenant) ID, Application (client) ID, secret, ngày hết hạn.
+  1. Microsoft 365: trong Microsoft Entra admin center › App registrations › New registration (một tenant). Cần một tài khoản
+     **Global Administrator** (hoặc Exchange Administrator + Application Administrator) đăng nhập được, kể cả MFA: tài khoản thường
+     tạo được app nhưng không cấp quyền và không khoá phạm vi được.
+     - **Chỉ một số hộp thư** (nên làm, nhất là khi thử): API permissions › Microsoft Graph › *Application permissions* chỉ thêm
+       `User.Read.All`, "Grant admin consent". Quyền đọc thư, lịch, danh bạ, quy tắc cấp bằng Exchange Online RBAC for Applications,
+       giới hạn vào danh sách hộp thư: chạy `scripts/m365-migration-scope.ps1 -AppId <Application ID> -SpObjectId <Object ID của
+       Enterprise application> -Mailboxes a@…,b@… -Admin <tài khoản quản trị>` (cần module `ExchangeOnlineManagement`). Script tạo
+       management scope, gán 4 vai trò `Application Mail.Read / Calendars.Read / Contacts.Read / MailboxSettings.Read` và kiểm bằng
+       `Test-ServicePrincipalAuthorization`; chỉ dùng app khi dòng cuối là `RESULT scope_ok=True` (đọc được hộp thư đã chọn, không
+       đọc được hộp thư khác). **Không** thêm `Mail.Read`… trong Entra: quyền ở Entra áp cho cả tenant, vượt qua phạm vi Exchange.
+       Exchange có thể mất tới 2 giờ mới áp vai trò mới cho Graph: "Kiểm tra" báo chưa đọc được thư thì đợi rồi thử lại.
+     - **Cả tổ chức**: thêm trực tiếp `Mail.Read`, `Calendars.Read`, `Contacts.Read`, `MailboxSettings.Read`, `User.Read.All`
+       (application, chỉ đọc), rồi "Grant admin consent".
+     Certificates & secrets › New client secret (hạn ngắn nhất đủ cho đợt chuyển). Nhập Directory (tenant) ID, Application (client) ID,
+     secret, ngày hết hạn. Xong việc: xoá secret và app registration, chạy lại script với `-Remove`.
   2. Google Workspace: Google Cloud › tạo service account, tạo khoá JSON, bật Gmail API, Calendar API, People API. Google Admin
      console › Security › API controls › Domain-wide delegation › thêm Client ID của service account với các scope
      `https://www.googleapis.com/auth/gmail.readonly`, `.../calendar.readonly`, `.../contacts.readonly`. Tải khoá JSON lên.
   3. "Kiểm tra" với một địa chỉ thử: thấy từng quyền đọc được. Bí mật được mã hoá, không hiện lại; "Quên bí mật" khi xong việc.
-  4. "Đợt chuyển mới": chọn kết nối, phần cần chuyển, danh sách `địa chỉ nguồn,địa chỉ BlueMail` (hoặc CSV). Hộp thư BlueMail
+  4. "Đợt chuyển mới": chọn kết nối, phần cần chuyển, "Thư nhận từ ngày" (tuỳ chọn: chỉ chuyển thư gần đây; lịch, danh bạ, quy tắc
+     không bị giới hạn), danh sách `địa chỉ nguồn,địa chỉ BlueMail` (hoặc CSV). Hộp thư BlueMail
      phải có trước. Bấm vào đợt để xem báo cáo từng người và những gì không chuyển được; "Chạy lại" chỉ lấy phần mới (nên chạy lần
      cuối ngay sau khi đổi MX).
 
