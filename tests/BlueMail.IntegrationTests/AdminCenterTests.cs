@@ -367,7 +367,7 @@ public sealed class AdminCenterTests(StackFixture stack)
 
         center.DefaultRequestHeaders.AcceptLanguage.ParseAdd("vi");
         var list = (await Body(await center.GetAsync("/blueadmin/v1/reports"))).GetProperty("data").GetProperty("items");
-        list.EnumerateArray().Select(r => r.GetProperty("name").GetString()).Should().Equal("activeUsers", "mailActivity", "mailboxUsage");
+        list.EnumerateArray().Select(r => r.GetProperty("name").GetString()).Should().Equal("activeUsers", "mailActivity", "mailboxUsage", "adoption");
         list[0].GetProperty("title").GetString().Should().Be("Người dùng thư hoạt động");
         list[0].GetProperty("periods").EnumerateArray().Select(p => p.GetString()).Should().Contain("D30");
 
@@ -406,6 +406,67 @@ public sealed class AdminCenterTests(StackFixture stack)
         await ExpectError(await center.GetAsync("/blueadmin/v1/reports/nothing"), HttpStatusCode.NotFound, "report_not_found");
         await ExpectError(await center.GetAsync("/blueadmin/v1/reports/activeUsers?period=D365"), HttpStatusCode.BadRequest, "period_unsupported");
         await ExpectError(await center.GetAsync("/blueadmin/v1/reports/mailboxUsage?cursor=zz"), HttpStatusCode.BadRequest, "cursor_invalid");
+    }
+
+    [Fact]
+    public async Task Adoption_counts_the_days_each_person_sent_mail_and_lists_only_people_who_did()
+    {
+        var (center, tenant, user, domain, tid) = await TenantWithDomainAsync();
+        using var _c = center;
+        // A second person of the organisation who sent nothing: not listed (contract 10.3).
+        var quiet = Guid.NewGuid().ToString();
+        using (var other = stack.BlueIdClient(stack.BlueId.UserToken(quiet, tid, $"quiet-{quiet[..6]}@acme-center.test")))
+        {
+            (await other.GetAsync("/api/v1/me")).EnsureSuccessStatusCode();
+        }
+
+        var today = DateTimeOffset.UtcNow.UtcDateTime.Date;
+        DateTimeOffset At(int daysAgo, int hour) => new(today.AddDays(-daysAgo).AddHours(hour), TimeSpan.Zero);
+        await using (var scope = stack.BlueIdApi.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<BlueMail.Infrastructure.Persistence.BlueMailDbContext>();
+            var store = scope.ServiceProvider.GetRequiredService<BlueMail.MailStore.PgMailStore>();
+            var mailbox = await Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.SingleAsync(
+                Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.IgnoreQueryFilters(db.Mailboxes), m => m.OwnerId == user);
+            async Task<Guid> Put(DateTimeOffset at, string label, bool draft = false)
+            {
+                var s = new MemoryStream(System.Text.Encoding.UTF8.GetBytes(
+                    $"From: a@{domain}\r\nTo: b@partner.test\r\nSubject: s\r\nMessage-ID: <{Guid.NewGuid():N}@{domain}>\r\n\r\nx\r\n"));
+                var facts = BlueMail.MailStore.MessageFacts.Extract(BlueMail.Mime.MimeMessage.Parse(s), s);
+                s.Position = 0;
+                return (await store.DeliverAsync(new BlueMail.MailStore.DeliveryRequest(tenant, s, facts,
+                    [new BlueMail.MailStore.MailboxDelivery(mailbox.Id, [label], Seen: true, Draft: draft)], at)))[0].MessageId;
+            }
+
+            await Put(At(1, 9), BlueMail.Domain.Mail.SystemLabels.Sent);
+            await Put(At(1, 15), BlueMail.Domain.Mail.SystemLabels.Sent); // the same day counts once
+            await Put(At(3, 9), BlueMail.Domain.Mail.SystemLabels.Sent);
+            await Put(At(12, 9), BlueMail.Domain.Mail.SystemLabels.Sent); // only in the last 30 days
+            await Put(At(0, 0), BlueMail.Domain.Mail.SystemLabels.Sent); // today: not a full day yet (contract 10.2)
+            await Put(At(2, 9), BlueMail.Domain.Mail.SystemLabels.Inbox); // received, not sent
+            await Put(At(4, 9), BlueMail.Domain.Mail.SystemLabels.Drafts, draft: true);
+            var migrated = await Put(At(5, 9), BlueMail.Domain.Mail.SystemLabels.Sent); // brought over from the old system
+            db.ImportedMessages.Add(new BlueMail.Domain.Migration.ImportedMessage
+            {
+                TenantId = tenant, MailboxId = mailbox.Id, SourceKey = "m365:x", ContentSha256 = new byte[32], MessageId = migrated, CreatedAt = DateTimeOffset.UtcNow,
+            });
+            await db.SaveChangesAsync();
+        }
+
+        var list = (await Body(await center.GetAsync("/blueadmin/v1/reports"))).GetProperty("data").GetProperty("items").EnumerateArray()
+            .Single(r => r.GetProperty("name").GetString() == "adoption");
+        list.GetProperty("kind").GetString().Should().Be("PER_USER");
+        list.GetProperty("periods").EnumerateArray().Select(p => p.GetString()).Should().Equal("D7", "D30");
+        list.GetProperty("columns").EnumerateArray().Select(c => c.GetProperty("key").GetString()).Should().Equal("user", "communication");
+
+        var week = (await Body(await center.GetAsync("/blueadmin/v1/reports/adoption?period=D7"))).GetProperty("data").GetProperty("rows");
+        week.GetArrayLength().Should().Be(1, "the person who sent nothing is left out");
+        week[0].GetProperty("user").GetProperty("id").GetString().Should().Be(user.ToString());
+        week[0].GetProperty("communication").GetInt32().Should().Be(2, "yesterday (twice) and three days ago; not today, a draft, received or migrated mail");
+        var month = (await Body(await center.GetAsync("/blueadmin/v1/reports/adoption?period=D30"))).GetProperty("data").GetProperty("rows");
+        month[0].GetProperty("communication").GetInt32().Should().Be(3);
+
+        await ExpectError(await center.GetAsync("/blueadmin/v1/reports/adoption?period=D90"), HttpStatusCode.BadRequest, "period_unsupported");
     }
 
     [Fact]

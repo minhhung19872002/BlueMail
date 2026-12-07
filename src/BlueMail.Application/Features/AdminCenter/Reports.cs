@@ -25,13 +25,18 @@ public static class CenterReports
 {
     public static readonly IReadOnlyList<string> Periods = ["D7", "D30", "D90", "D180"];
 
-    /// <summary>Name, kind and columns (key, type, chart) of each report BlueMail offers.</summary>
-    public static readonly IReadOnlyList<(string Name, string Kind, (string Key, string Type, bool Chart)[] Columns)> All =
+    /// <summary>Contract 10.3: the adoption score asks for the last 7 or 30 days only.</summary>
+    public static readonly IReadOnlyList<string> AdoptionPeriods = ["D7", "D30"];
+
+    /// <summary>Name, kind, periods and columns (key, type, chart) of each report BlueMail offers.</summary>
+    public static readonly IReadOnlyList<(string Name, string Kind, IReadOnlyList<string> Periods, (string Key, string Type, bool Chart)[] Columns)> All =
     [
-        ("activeUsers", "DAILY", [("date", "date", false), ("activeUsers", "int", true)]),
-        ("mailActivity", "DAILY", [("date", "date", false), ("sent", "int", true), ("received", "int", true)]),
-        ("mailboxUsage", "PER_USER", [("user", "user", false), ("storageUsed", "bytes", true), ("quota", "bytes", false), ("messages", "int", false),
+        ("activeUsers", "DAILY", Periods, [("date", "date", false), ("activeUsers", "int", true)]),
+        ("mailActivity", "DAILY", Periods, [("date", "date", false), ("sent", "int", true), ("received", "int", true)]),
+        ("mailboxUsage", "PER_USER", Periods, [("user", "user", false), ("storageUsed", "bytes", true), ("quota", "bytes", false), ("messages", "int", false),
             ("lastActivity", "date", false)]),
+        // Contract 10.3 (P-MAIL-15): days in the period the person sent mail. BlueMail has no mobile app, so no `mobility` column.
+        ("adoption", "PER_USER", AdoptionPeriods, [("user", "user", false), ("communication", "int", true)]),
     ];
 
     public static IReadOnlyList<CenterReportColumnDto> Columns(string name, CultureInfo c) =>
@@ -47,7 +52,7 @@ public sealed class ListCenterReportsHandler : IRequestHandler<ListCenterReports
         Task.FromResult(new CenterReportListDto([.. CenterReports.All.Select(r => new CenterReportInfoDto(r.Name,
             $"mail.center.report.{r.Name}", CenterText.Of($"mail.center.report.{r.Name}", q.Culture),
             $"mail.center.report.{r.Name}.help", CenterText.Of($"mail.center.report.{r.Name}.help", q.Culture),
-            r.Kind, CenterReports.Periods, CenterReports.Columns(r.Name, q.Culture)))]));
+            r.Kind, r.Periods, CenterReports.Columns(r.Name, q.Culture)))]));
 }
 
 /// <param name="All">CSV: every row of the period, no pages (contract 10.2).</param>
@@ -60,13 +65,14 @@ public sealed class GetCenterReportHandler(BlueMailDbContext db) : IRequestHandl
 
     public async Task<CenterReportDto> Handle(GetCenterReportQuery q, CancellationToken ct)
     {
-        if (CenterReports.All.All(r => r.Name != q.Name))
+        var info = CenterReports.All.FirstOrDefault(r => r.Name == q.Name);
+        if (info.Name is null)
         {
             throw AppException.NotFound("report_not_found");
         }
 
         var period = q.Period ?? "D30";
-        if (!CenterReports.Periods.Contains(period))
+        if (!info.Periods.Contains(period))
         {
             throw AppException.BadRequest("period_unsupported");
         }
@@ -113,14 +119,43 @@ public sealed class GetCenterReportHandler(BlueMailDbContext db) : IRequestHandl
                 break;
             }
 
-            default: // mailboxUsage: now, whatever the period; people with the most mail first
+            case "adoption":
             {
-                var offset = 0;
-                if (q.Cursor is { Length: > 0 } && !q.All)
+                // A day counts when the person's own mailbox got a Sent copy that day (web, mail programs, scheduled sends);
+                // migrated mail does not count. Only people with at least one day (contract 10.3); most days first.
+                var offset = Offset(q);
+                var take = q.All ? MaxCsvRows : q.Top;
+                var sentDays = from m in db.Messages.AsNoTracking()
+                               join ml in db.MessageLabels.AsNoTracking() on m.Id equals ml.MessageId
+                               join l in db.Labels.AsNoTracking() on ml.LabelId equals l.Id
+                               join mb in db.Mailboxes.AsNoTracking() on m.MailboxId equals mb.Id
+                               where l.SystemKey == SystemLabels.Sent && !m.Draft && mb.OwnerKind == MailboxOwnerKind.User
+                                     && m.ReceivedAt >= start && m.ReceivedAt < end
+                                     && !db.ImportedMessages.Any(i => i.MessageId == m.Id)
+                               select new { mb.OwnerId, Day = m.ReceivedAt.Date };
+                var perUser = sentDays.GroupBy(x => x.OwnerId).Select(g => new { UserId = g.Key, Days = g.Select(x => x.Day).Distinct().Count() });
+                var page = await (from a in perUser
+                                  join u in db.Users.AsNoTracking() on a.UserId equals u.Id
+                                  where u.DeletedAt == null
+                                  orderby a.Days descending, u.Id
+                                  select new { u.Id, u.BlueIdSub, u.DisplayName, u.PrimaryEmail, a.Days }).Skip(offset).Take(take + 1).ToListAsync(ct);
+                if (page.Count > take)
                 {
-                    offset = ReadCursor(q.Cursor) ?? throw AppException.BadRequest("cursor_invalid");
+                    page.RemoveAt(page.Count - 1);
+                    next = q.All ? null : WriteCursor(offset + take);
                 }
 
+                rows = [.. page.Select(r => (IReadOnlyDictionary<string, object?>)new Dictionary<string, object?>
+                {
+                    ["user"] = new CenterUserRefDto(r.BlueIdSub ?? r.Id.ToString(), r.DisplayName.Length > 0 ? r.DisplayName : r.PrimaryEmail, r.PrimaryEmail),
+                    ["communication"] = r.Days,
+                })];
+                break;
+            }
+
+            default: // mailboxUsage: now, whatever the period; people with the most mail first
+            {
+                var offset = Offset(q);
                 var take = q.All ? MaxCsvRows : q.Top;
                 var page = await (from u in db.Users.AsNoTracking()
                                   join m in db.Mailboxes.AsNoTracking() on u.Id equals m.OwnerId
@@ -150,6 +185,9 @@ public sealed class GetCenterReportHandler(BlueMailDbContext db) : IRequestHandl
 
         return new CenterReportDto(q.Name, period, Date(from), Date(to), DateTimeOffset.UtcNow, CenterReports.Columns(q.Name, q.Culture), rows, next);
     }
+
+    private static int Offset(GetCenterReportQuery q) =>
+        q.Cursor is { Length: > 0 } && !q.All ? ReadCursor(q.Cursor) ?? throw AppException.BadRequest("cursor_invalid") : 0;
 
     private static string Date(DateOnly d) => d.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
 
