@@ -22,7 +22,8 @@ public sealed record BlueIdPerson(string Sub, string Tid, string Email, string D
 /// product read each tenant's directory (docs/13 R5), the copy is filled from the signed-in user's token and from events.
 /// A person with a mail licence gets a mailbox (keyed by the derived sub). Safe to call concurrently and repeatedly.
 /// </summary>
-public sealed class BlueIdDirectoryMirror(BlueMailDbContext db, KeyService keys, PgMailStore store, IMemoryCache cache, ILogger<BlueIdDirectoryMirror> log)
+public sealed class BlueIdDirectoryMirror(BlueMailDbContext db, KeyService keys, PgMailStore store, IMemoryCache cache, ISessionValidator sessions,
+    ILogger<BlueIdDirectoryMirror> log)
 {
     public static readonly string[] MailLicenses = ["mail.standard", "mail.premium"];
     private static readonly TimeSpan Remember = TimeSpan.FromMinutes(5);
@@ -142,7 +143,7 @@ public sealed class BlueIdDirectoryMirror(BlueMailDbContext db, KeyService keys,
     /// Returns false for kinds BlueMail has no use for (EQUIPMENT).
     /// </summary>
     public async Task<bool> EnsureResourceAsync(string tid, string sub, string kind, string email, string name, int? capacity, string? location, bool enabled,
-        CancellationToken ct)
+        CancellationToken ct, string? ownerSub = null)
     {
         var tenantId = await EnsureTenantAsync(tid, null, ct);
         var address = email.Trim().ToLowerInvariant();
@@ -164,6 +165,7 @@ public sealed class BlueIdDirectoryMirror(BlueMailDbContext db, KeyService keys,
                 box.Email = address;
                 box.Name = display;
                 await db.SaveChangesAsync(ct);
+                await ConvertPersonAsync(tenantId, box.Id, ownerSub, ct);
                 await store.ProvisionMailboxAsync(tenantId, box.Id, MailboxOwnerKind.Shared, ct);
                 await LockSharedAsync(tenantId, box.Id, !enabled, ct);
                 return true;
@@ -193,6 +195,50 @@ public sealed class BlueIdDirectoryMirror(BlueMailDbContext db, KeyService keys,
             default:
                 return false;
         }
+    }
+
+    /// <summary>
+    /// BlueID turned a person into a shared mailbox (contract 1.24, <c>user.converted</c>; BlueAdmin's leaver step convertToShared, docs/13
+    /// R10): the person's mailbox becomes the shared one with all its mail, labels and UIDs (same owner id, the sub's key), the person no
+    /// longer signs in, uses shared mailboxes or appears in the directory copy. Not an erasure (D40): the mail stays. A licence-removal lock
+    /// is lifted (shared mailboxes hold no licence). The owner at BlueID (<c>managerId</c>) gets full access, so the mail can be read.
+    /// </summary>
+    private async Task ConvertPersonAsync(Guid tenantId, Guid id, string? ownerSub, CancellationToken ct)
+    {
+        var person = await db.Users.IgnoreQueryFilters().FirstOrDefaultAsync(u => u.Id == id && u.TenantId == tenantId && u.DeletedAt == null, ct);
+        if (person is null)
+        {
+            return;
+        }
+
+        await using (var tx = await db.Database.BeginTransactionAsync(ct))
+        {
+            await db.Mailboxes.IgnoreQueryFilters().Where(x => x.TenantId == tenantId && x.OwnerId == id && x.OwnerKind == MailboxOwnerKind.User && x.DeletedAt == null)
+                .ExecuteUpdateAsync(u => u.SetProperty(x => x.OwnerKind, MailboxOwnerKind.Shared), ct);
+            await db.Mailboxes.IgnoreQueryFilters().Where(x => x.TenantId == tenantId && x.OwnerId == id && x.LockReason == BlueIdMailEvents.LicenseRemoved)
+                .ExecuteUpdateAsync(u => u.SetProperty(x => x.LockedAt, (DateTimeOffset?)null).SetProperty(x => x.LockReason, (string?)null), ct);
+            await db.SharedMailboxMembers.IgnoreQueryFilters().Where(x => x.TenantId == tenantId && x.UserId == id).ExecuteDeleteAsync(ct);
+            person.Status = UserStatus.Suspended;
+            person.DeletedAt = DateTimeOffset.UtcNow;
+            person.SecurityStamp = Guid.NewGuid().ToString("N");
+            if (ownerSub is not null && BlueIdKeys.Of(ownerSub) is var owner && owner != id
+                && await db.Users.IgnoreQueryFilters().AnyAsync(u => u.Id == owner && u.TenantId == tenantId && u.DeletedAt == null, ct)
+                && !await db.SharedMailboxMembers.IgnoreQueryFilters().AnyAsync(x => x.SharedMailboxId == id && x.UserId == owner, ct))
+            {
+                db.SharedMailboxMembers.Add(new SharedMailboxMember { TenantId = tenantId, SharedMailboxId = id, UserId = owner, CanSendAs = true });
+            }
+
+            await db.SaveChangesAsync(ct);
+            await tx.CommitAsync(ct);
+        }
+
+        await sessions.InvalidateUserAsync(id);
+        if (ownerSub is not null)
+        {
+            await sessions.InvalidateUserAsync(BlueIdKeys.Of(ownerSub)); // what a session may open was decided at sign-in
+        }
+
+        log.LogInformation("BlueID person {UserId} became a shared mailbox; the mailbox was kept", id);
     }
 
     /// <summary>The resource account of this sub is disabled or gone: its shared mailbox is locked, its room out of use.</summary>

@@ -175,6 +175,12 @@ R5 ✅ (mục 3.4, đã dùng ở B1); R6 ✅ BlueID BUG-122 (BlueMail vẫn dù
   chỉ**, và một sự kiện (vd. `user.converted` với `kind` mới) để sản phẩm theo. Khi có, BlueMail: giữ hộp thư (không coi là người bị xoá,
   D40), đổi chủ sang hộp thư dùng chung, cho người trong `grantAccessTo` toàn quyền; khai bước `convertToShared` (+ `grantAccessTo`).
   Chưa có thì BlueMail không khai bước này (không tự tạo hộp thư dùng chung ngoài BlueID).
+  **✅ 2026-12-07: BlueID 1.24** (D57, `POST /admin/v1/users/{id}/convert-to-shared-mailbox`, sự kiện `user.converted`). BlueAdmin gọi nó
+  như một bước của BlueID, sau các bước của BlueMail, nên BlueMail **không** khai `convertToShared`. BlueMail theo `user.converted` / bản
+  sao danh bạ (`RESOURCE` cùng `sub`): hộp thư của người đó thành hộp thư dùng chung (cùng mã, giữ thư, nhãn, UID, bí danh), mở khoá
+  "mất giấy phép", người đó hết đăng nhập và bỏ quyền ở các hộp thư dùng chung khác; chủ ở BlueID (`managerId`) được toàn quyền. Ai khác
+  được quyền: thẻ hộp thư dùng chung (P-MAIL-04, `fullAccess`…). Chuyển tiếp/trả lời tự động đã đặt cho người đó thôi chạy (hộp thư dùng
+  chung không có).
 
 ## 7. Rủi ro
 - Web dev với BlueID: `web/public/config.json` thêm `"auth": "bff"` (không commit), vite chuyển `/signin*`, `/signout*` tới API.

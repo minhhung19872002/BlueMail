@@ -17,7 +17,8 @@ using Npgsql;
 namespace BlueMail.Application.Features.AdminCenter;
 
 // BlueAdmin's product admin contract 6 and 8 (docs/00 D42): BlueMail's steps when a person leaves, and the operation a long step runs as.
-// forwardTo and autoReply keep working after BlueID turns the person off (docs/00 D43); convertToShared waits for BlueID (docs/13 R10).
+// forwardTo and autoReply keep working after BlueID turns the person off (docs/00 D43). convertToShared is BlueID's step (contract 1.24, BlueAdmin
+// runs it after these); BlueMail follows user.converted and keeps the mailbox as a shared one (BlueIdDirectoryMirror.ConvertPersonAsync).
 
 public sealed record CenterStepDto(string Id, string TitleKey, string Title, string DescriptionKey, string Description, bool DefaultSelected, bool Destructive,
     IReadOnlyList<string> Requires, IReadOnlyList<string> Conflicts, IReadOnlyList<CenterFieldDto> Parameters);

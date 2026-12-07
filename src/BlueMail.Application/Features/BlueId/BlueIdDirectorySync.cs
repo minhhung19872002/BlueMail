@@ -462,7 +462,8 @@ public sealed class BlueIdDirectorySync(BlueMailDbContext db, BlueIdDirectoryMir
             var kind = hasResource ? Str(r, "kind") : null;
             int? capacity = hasResource && r.TryGetProperty("capacity", out var c) && c.ValueKind == JsonValueKind.Number && c.TryGetInt32(out var n) ? n : null;
             var location = hasResource ? Str(r, "location") : null;
-            return kind is not null && await mirror.EnsureResourceAsync(tid, sub, kind, email, Str(u, "displayName") ?? email, capacity, location, enabled, ct)
+            return kind is not null && await mirror.EnsureResourceAsync(tid, sub, kind, email, Str(u, "displayName") ?? email, capacity, location, enabled, ct,
+                       Str(u, "managerId"))
                 ? Applied.Person
                 : Applied.Skipped;
         }

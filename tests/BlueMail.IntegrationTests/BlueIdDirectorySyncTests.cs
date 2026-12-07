@@ -270,6 +270,64 @@ public sealed class BlueIdDirectorySyncTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task A_person_BlueID_turns_into_a_shared_mailbox_keeps_the_mail_for_the_owner()
+    {
+        var tid = Guid.NewGuid().ToString();
+        var domain = $"c{Guid.NewGuid():N}"[..12] + ".bid.test";
+        stack.BlueId.ServeTenant(tid, "Công ty Chuyển Đổi", domain);
+        var boss = Person(tid, "sep", domain, ["mail.standard"]);
+        var leaver = Person(tid, "nghi", domain, ["mail.standard"], aliases: ["ketoan"]);
+        stack.BlueId.PutUser(boss);
+        stack.BlueId.PutUser(leaver);
+        await SyncAsync(tid);
+        var tenantId = BlueIdKeys.Of(tid);
+        var id = BlueIdKeys.Of(leaver.Sub);
+        var mailbox = await Db(db => db.Mailboxes.IgnoreQueryFilters().Where(m => m.OwnerId == id).Select(m => m.Id).SingleAsync());
+        await using (var scope = stack.BlueIdApi.Services.CreateAsyncScope())
+        {
+            var raw = new BlueMail.Mime.MessageBuilder
+            {
+                From = new BlueMail.Mime.MailboxAddress(null, "an@doitac.test"), To = [new BlueMail.Mime.MailboxAddress(null, leaver.Email)], Subject = "Hoá đơn",
+                MessageId = Guid.NewGuid().ToString("N") + "@doitac.test", TextBody = "giu lai",
+            }.ToBytes();
+            var s = new MemoryStream(raw, writable: false);
+            var facts = BlueMail.MailStore.MessageFacts.Extract(BlueMail.Mime.MimeMessage.Parse(s), s);
+            s.Position = 0;
+            await scope.ServiceProvider.GetRequiredService<BlueMail.MailStore.PgMailStore>().DeliverAsync(new BlueMail.MailStore.DeliveryRequest(tenantId, s, facts,
+                [new BlueMail.MailStore.MailboxDelivery(mailbox, [BlueMail.Domain.Mail.SystemLabels.Inbox])], DateTimeOffset.UtcNow));
+        }
+
+        // BlueID 1.24: user.converted, then (same transaction) the licence goes. The licence event may be handled first: it locks the mailbox.
+        stack.BlueId.PutUser(leaver with { AccountType = "RESOURCE", Licenses = [], Resource = new FakeBlueId.DirectoryResource("SHARED_MAILBOX"), ManagerId = boss.Sub });
+        await stack.PushBlueIdEventAsync(stack.BlueId.Set("user.license_changed", "user", leaver.Sub, tid,
+            new { added = Array.Empty<string>(), removed = new[] { "mail.standard" } }));
+        (await Db(db => db.Mailboxes.IgnoreQueryFilters().Where(m => m.Id == mailbox).Select(m => m.LockedAt).SingleAsync())).Should().NotBeNull();
+        await SyncAsync(tid);
+        await SyncAsync(tid); // a second round changes nothing
+
+        var box = await Db(db => db.Mailboxes.IgnoreQueryFilters().Where(m => m.OwnerId == id && m.DeletedAt == null).ToListAsync());
+        box.Should().ContainSingle().Which.Should().Match<BlueMail.Domain.Mail.Mailbox>(m => m.Id == mailbox && m.OwnerKind == BlueMail.Domain.Mail.MailboxOwnerKind.Shared && m.LockedAt == null,
+            "the same mailbox, now shared and open: no licence needed");
+        (await Db(db => db.Messages.IgnoreQueryFilters().CountAsync(m => m.MailboxId == mailbox))).Should().Be(1, "converting is not erasing (D40)");
+        (await Db(db => db.SharedMailboxes.IgnoreQueryFilters().SingleAsync(x => x.BlueIdSub == leaver.Sub)))
+            .Should().Match<SharedMailbox>(x => x.Id == id && x.Email == leaver.Email);
+        (await Db(db => db.Users.IgnoreQueryFilters().Where(u => u.Id == id).Select(u => u.DeletedAt).SingleAsync())).Should().NotBeNull("nobody signs in as it");
+        (await Db(db => db.SharedMailboxMembers.IgnoreQueryFilters().Where(x => x.SharedMailboxId == id).Select(x => x.UserId).ToListAsync()))
+            .Should().Equal([BlueIdKeys.Of(boss.Sub)], "the owner at BlueID can read it");
+
+        // Mail to the address and to the alias still reaches it.
+        await using (var scope = stack.BlueIdApi.Services.CreateAsyncScope())
+        {
+            var resolver = scope.ServiceProvider.GetRequiredService<BlueMail.MailStore.RecipientResolver>();
+            foreach (var address in new[] { leaver.Email, $"ketoan@{domain}" })
+            {
+                var r = await resolver.ResolveAsync(address, 100, default);
+                (r.Status, r.MailboxIds.Single()).Should().Be((BlueMail.MailStore.RecipientStatus.Ok, mailbox), address);
+            }
+        }
+    }
+
+    [Fact]
     public async Task Mail_groups_and_their_people_follow_blueid_while_posting_rules_stay_bluemail_s()
     {
         var tid = Guid.NewGuid().ToString();
