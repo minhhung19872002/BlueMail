@@ -359,6 +359,27 @@ def build() -> list:
                 "Content-Type: text/plain", "", "x")
     cases.append(("date-unparseable", "malformed", msg))
 
+    # S/MIME layers (RFC 8551) as Outlook and Thunderbird write them. The CMS blobs are placeholders (the MIME
+    # structure is what is checked here; real signatures and encryption are checked by SmimeInteropTests).
+    cms = bytes([0x30, 0x82, 0x01, 0x00, 0x06, 0x09, 0x2A, 0x86, 0x48, 0x86, 0xF7, 0x0D, 0x01, 0x07, 0x02]) + bytes(range(256))
+    bs = "----=_NextPart_000_0012_01DB3C4A.5A1B2C30"
+    msg = lines(*hdr(ew_b("Hợp đồng đã ký số", "utf-8"), msgid="smime-clear-signed"),
+                f'Content-Type: multipart/signed; protocol="application/pkcs7-signature"; micalg=sha-256; boundary="{bs}"', "",
+                "This is a multipart message in MIME format.", "",
+                f"--{bs}", 'Content-Type: text/plain; charset="utf-8"', "Content-Transfer-Encoding: base64", "",
+                b64("Gửi chị Lan,\nHợp đồng đã ký số đính kèm.\n".encode()), "",
+                f"--{bs}", 'Content-Type: application/pkcs7-signature; name="smime.p7s"', "Content-Transfer-Encoding: base64",
+                'Content-Disposition: attachment; filename="smime.p7s"', "", b64(cms), "", f"--{bs}--")
+    cases.append(("smime-clear-signed-outlook", "wellformed", msg))
+
+    for name, smime_type, ctype in [("smime-opaque-signed", "signed-data", "application/pkcs7-mime"),
+                                    ("smime-enveloped", "enveloped-data", "application/pkcs7-mime"),
+                                    ("smime-auth-enveloped-legacy-x", "authEnveloped-data", "application/x-pkcs7-mime")]:
+        msg = lines(*hdr("S/MIME " + smime_type, msgid=name),
+                    f'Content-Type: {ctype}; smime-type={smime_type}; name="smime.p7m"', "Content-Transfer-Encoding: base64",
+                    'Content-Disposition: attachment; filename="smime.p7m"', "", b64(cms))
+        cases.append((name, "wellformed", msg))
+
     return cases
 
 

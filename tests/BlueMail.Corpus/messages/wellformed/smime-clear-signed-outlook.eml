@@ -1,0 +1,29 @@
+From: An Nguyen <an@doitac.test>
+To: lan@bluemail.test
+Subject: =?utf-8?B?SOG7o3AgxJHhu5NuZyDEkcOjIGvDvSBz4buR?=
+Date: Mon, 2 Nov 2026 09:15:00 +0700
+Message-ID: <smime-clear-signed@corpus.bluemail.test>
+MIME-Version: 1.0
+Content-Type: multipart/signed; protocol="application/pkcs7-signature"; micalg=sha-256; boundary="----=_NextPart_000_0012_01DB3C4A.5A1B2C30"
+
+This is a multipart message in MIME format.
+
+------=_NextPart_000_0012_01DB3C4A.5A1B2C30
+Content-Type: text/plain; charset="utf-8"
+Content-Transfer-Encoding: base64
+
+R+G7rWkgY2jhu4sgTGFuLApI4bujcCDEkeG7k25nIMSRw6Mga8O9IHPhu5EgxJHDrW5oIGvDqG0u
+Cg==
+
+------=_NextPart_000_0012_01DB3C4A.5A1B2C30
+Content-Type: application/pkcs7-signature; name="smime.p7s"
+Content-Transfer-Encoding: base64
+Content-Disposition: attachment; filename="smime.p7s"
+
+MIIBAAYJKoZIhvcNAQcCAAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygp
+KissLS4vMDEyMzQ1Njc4OTo7PD0+P0BBQkNERUZHSElKS0xNTk9QUVJTVFVWV1hZWltcXV5fYGFi
+Y2RlZmdoaWprbG1ub3BxcnN0dXZ3eHl6e3x9fn+AgYKDhIWGh4iJiouMjY6PkJGSk5SVlpeYmZqb
+nJ2en6ChoqOkpaanqKmqq6ytrq+wsbKztLW2t7i5uru8vb6/wMHCw8TFxsfIycrLzM3Oz9DR0tPU
+1dbX2Nna29zd3t/g4eLj5OXm5+jp6uvs7e7v8PHy8/T19vf4+fr7/P3+/w==
+
+------=_NextPart_000_0012_01DB3C4A.5A1B2C30--

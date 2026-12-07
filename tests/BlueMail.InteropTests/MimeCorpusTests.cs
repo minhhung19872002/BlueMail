@@ -40,6 +40,15 @@ public sealed class MimeCorpusTests
     }
 
     [Fact]
+    public void Only_the_smime_samples_are_taken_for_smime()
+    {
+        foreach (var f in Directory.EnumerateFiles(CorpusDir, "*.eml", SearchOption.AllDirectories))
+        {
+            BlueMail.Smime.SmimeCms.IsSmime(File.ReadAllBytes(f)).Should().Be(Path.GetFileName(f).StartsWith("smime-", StringComparison.Ordinal), f);
+        }
+    }
+
+    [Fact]
     public void Matches_python_email_on_the_whole_corpus()
     {
         var (code, stdout, stderr) = ToolsContainer.Exec("python", "/work/tests/interop/mime_dump.py", "/work/tests/BlueMail.Corpus/messages");

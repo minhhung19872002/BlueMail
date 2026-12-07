@@ -49,6 +49,11 @@ answer `404` (indistinguishable from "does not exist").
 | POST | `/api/v1/mail/actions?mailboxId=` | self | `{ action, threadIds?, messageIds?, labelId?, fromLabelId? }`; actions: markRead, markUnread, star, unstar, important, notImportant, archive, moveToInbox, trash, untrash, spam, notSpam, addLabel, removeLabel, moveTo, deleteForever (Trash/Spam only), mute, unmute; ≤ 500 items per call |
 | GET | `/api/v1/mail/changes?mailboxId=&sinceModseq=` | self | Incremental sync: changed messages (flags, labels), removed ids, `highestModseq`; `tooOld` when > 2000 changes (reload lists) |
 | GET | `/api/v1/me/brand-logo` | self | The organisation's logo (branding `logoUrl`) through `SafeHttpFetcher`; 404 `logo_not_found` |
+| GET | `/api/v1/smime` | self | S/MIME (D44): `enabled` (policy `smime`), `identities` (the person's digital IDs: subject, issuer, addresses, validity, thumbprint, `isDefault`), `certificates` (collected from signed mail) |
+| POST | `/api/v1/smime/identities` | self | multipart `file` (.pfx/.p12) + `password`; the key is stored encrypted under the tenant key. 400 `smime_file_unreadable`, `smime_no_private_key`, `smime_key_unsupported`, `smime_expired`, `smime_not_for_email`, `smime_address_mismatch`; 409 `smime_already_imported`; 403 `smime_disabled` |
+| POST / DELETE | `/api/v1/smime/identities/{id}/default`, `/api/v1/smime/identities/{id}` | self | Use for signing / remove (404 `smime_identity_not_found`) |
+| DELETE | `/api/v1/smime/certificates/{id}` | self | Remove a collected certificate (404 `smime_certificate_not_found`) |
+| POST | `/api/v1/smime/recipients` | self | `{ addresses }` → `[{ address, canEncrypt }]` (colleague's default ID or a collected certificate) |
 | GET | `/api/v1/me/offline` | self | Offline mail (D32): `allowed`, the AES-256 key for this session (base64; null when not allowed) and the session name the browser keeps its copy under |
 | GET | `/api/v1/mail/offline/package?days=7\|30\|90&cursor=&threadIds=` | self | Offline mail (D32): up to 25 conversations (summary, thread, bodies without remote images) from the last `days`, or exactly `threadIds`; `nextCursor`, `highestModseq`. 403 `offline_disabled` when the policy `offline_mail` is off |
 | GET | `/api/v1/mail/p/{token}` | signed URL (re-checks mailbox access) | Attachment / inline part / `.eml` / ZIP of attachments; `nosniff`, sandbox CSP, `Content-Disposition` |
@@ -59,7 +64,7 @@ answer `404` (indistinguishable from "does not exist").
 | GET | `/api/v1/mail/compose/suggest?q=` | self | Recipient suggestions (users, groups, shared mailboxes of the tenant; recent correspondents) |
 | POST | `/api/v1/mail/drafts` | self | `{ draftId?, version?, state }` autosave; stores a new RFC 5322 version in Drafts; 409 `draft_changed` on a stale version |
 | GET / DELETE | `/api/v1/mail/drafts/{id}`, `GET /api/v1/mail/drafts/by-message/{messageId}` | self | Open / discard a draft |
-| POST | `/api/v1/mail/drafts/{id}/send` | self | `{ scheduleAt?, archive?, undoSeconds (5/10/20/30) }`; 409 `already_sending`, 403 `from_not_allowed`, 400 `no_recipients`, `too_many_recipients`, `invalid_recipient`, `attachment_infected`, `upload_incomplete` |
+| POST | `/api/v1/mail/drafts/{id}/send` | self | `{ scheduleAt?, archive?, undoSeconds (5/10/20/30) }`; 409 `already_sending`, 403 `from_not_allowed`, 400 `no_recipients`, `too_many_recipients`, `invalid_recipient`, `attachment_infected`, `upload_incomplete`; S/MIME (draft `smimeSign`/`smimeEncrypt`, else the settings `smimeSignAll`/`smimeEncryptAll`): 400 `smime_disabled`, `smime_no_certificate`, `smime_certificate_address`, `smime_recipient_without_certificate` (the title names the address) |
 | POST | `/api/v1/mail/outgoing/{id}/cancel` | self | Undo / cancel a scheduled send; returns the draft id; 409 `too_late_to_undo` |
 | GET | `/api/v1/mail/outgoing` | self | Pending sends (undo window, scheduled, submitting) |
 | GET / POST / DELETE | `/api/v1/mail/signatures[/{id}]`, `/api/v1/mail/templates[/{id}]` | self | Signatures (defaults for new/reply) and templates; HTML sanitized on save |

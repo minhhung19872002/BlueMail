@@ -36,7 +36,9 @@ Quản trị → Chính sách, theo tổ chức hoặc đơn vị: cỡ thư t�
 người gửi luôn tin cậy / luôn chặn, bật/tắt IMAP, bắt buộc 2FA, chuyển tiếp ra ngoài, ngưỡng thư rác, cho phép đọc
 thư ngoại tuyến (`offline_mail`, mặc định bật; tắt thì trình duyệt của người dùng xoá bản lưu ở lần kết nối tiếp
 theo, docs/00 D32), dung lượng và chương trình thư (IMAP/SMTP) cho hộp thư **mới** (`new_mailbox_quota_mb`,
-`new_mailbox_imap`; hộp thư đã có giữ nguyên)… Trung tâm quản trị BlueAdmin đổi được một số chính sách này và logo/màu nhấn
+`new_mailbox_imap`; hộp thư đã có giữ nguyên), S/MIME (`smime`, mặc định bật; tắt thì không nhập chứng thư số, không
+ký/mã hoá được nữa, thư đã ký vẫn hiện) và CA gốc riêng của tổ chức (`smime_trusted_roots`, các chứng thư PEM của tổ chức
+cấp chứng thư, được tin cậy thêm khi kiểm tra chữ ký; chỉ nhận chứng thư CA)… Trung tâm quản trị BlueAdmin đổi được một số chính sách này và logo/màu nhấn
 của tổ chức (docs/15 P-MAIL-08). Đổi chính sách có tác dụng ngay (không cần khởi động lại). **Quy tắc định tuyến**: thư đến/đi khớp điều kiện → từ chối, cách ly,
 chuyển hướng, gửi bản lưu (BCC).
 

@@ -181,6 +181,22 @@ trả lời tất cả / chuyển tiếp, `s` gắn sao, `l` nhãn, `b` tạm �
 Giao diện tự co cho màn hình hẹp (danh sách và thư hiện lần lượt). Trên Chrome/Edge/Android chọn "Cài đặt ứng dụng",
 trên iPhone chọn Chia sẻ → "Thêm vào Màn hình chính". Khi mất mạng, ứng dụng vẫn mở được khung và báo không kết nối.
 
+### Ký số và mã hoá thư (S/MIME)
+
+Với chứng thư số (digital ID) do tổ chức cấp chứng thư cung cấp ở dạng tệp `.pfx`/`.p12`, bạn có thể ký số thư (người
+nhận biết thư do bạn gửi và không bị sửa) và mã hoá thư (chỉ người nhận đọc được), như Outlook.
+
+- **Cài đặt › Bảo mật thư**: "Nhập chứng thư số" (chọn tệp, gõ mật khẩu của tệp). Có nhiều chứng thư thì chọn một cái
+  "Dùng để ký"; chứng thư cũ nên giữ lại để còn mở được thư đã mã hoá cho nó. Cũng tại đó có "Ký số mọi thư tôi gửi" và
+  "Mã hoá mọi thư tôi gửi".
+- Khi soạn: nút **Ký số** (biểu tượng chứng thư) và **Mã hoá** (ổ khoá) cạnh Chế độ bảo mật; bật/tắt cho riêng thư đó.
+  Chỉ gửi thư mã hoá được cho người đã có chứng thư: đồng nghiệp đã nhập chứng thư số, hoặc người từng gửi bạn thư đã ký
+  (BlueMail tự giữ chứng thư của họ, xem danh sách "Chứng thư của người khác"). Người chưa có chứng thư được báo ngay.
+- Khi đọc: dải xanh "Thư được … ký số. Chữ ký hợp lệ.", dải đỏ khi thư bị sửa sau khi ký, chứng thư hết hạn hoặc bị thu
+  hồi, dải vàng khi tổ chức cấp không được tin cậy hoặc chưa kiểm tra được thu hồi; "Chi tiết" cho biết người ký, tổ chức
+  cấp, thời điểm ký. Thư mã hoá có dòng "Thư được mã hoá bằng S/MIME".
+- Thẻ USB chữ ký số (token) chưa dùng được: khoá của thẻ không ra khỏi thẻ (docs/11).
+
 ### Thư ngoại tuyến
 
 Mặc định thư không được lưu trên máy. Muốn đọc và soạn thư khi mất mạng, bật **Cài đặt › Chung › Ngoại tuyến** trên
