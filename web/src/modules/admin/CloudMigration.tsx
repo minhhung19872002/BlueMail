@@ -99,12 +99,12 @@ function Connections() {
         <Typography.Title level={5}>{t("cloudMigration.connections")}</Typography.Title>
         <Button icon={<PlusOutlined />} onClick={() => setEditing("new")}>{t("cloudMigration.addConnection")}</Button>
       </Space>
-      <Table<Connection> rowKey="id" size="small" loading={list.isPending} dataSource={list.data ?? []} pagination={false} scroll={{ x: true }}
+      <Table<Connection> rowKey="id" size="small" loading={list.isPending} dataSource={list.data ?? []} pagination={false} scroll={{ x: 960 }}
         locale={{ emptyText: t("cloudMigration.noConnections") }}
         columns={[
           { title: t("cloudMigration.name"), render: (_, c) => <Space direction="vertical" size={0}><Typography.Text strong>{c.name}</Typography.Text>
             <Tag>{t(`cloudMigration.kind.${c.kind}`)}</Tag></Space> },
-          { title: t("cloudMigration.app"), render: (_, c) => <Typography.Text type="secondary" className="bm-break-all">{c.kind === "M365" ? c.clientId : c.clientEmail}</Typography.Text> },
+          { title: t("cloudMigration.app"), render: (_, c) => <Typography.Text type="secondary">{c.kind === "M365" ? c.clientId : c.clientEmail}</Typography.Text> },
           { title: t("cloudMigration.secret"), render: (_, c) => c.hasSecret
             ? <Space direction="vertical" size={0}><Tag color="green">{t("cloudMigration.secretKept")}</Tag>
               {c.secretExpiresAt && <Typography.Text type="secondary">{t("cloudMigration.expires", { at: dateTime(c.secretExpiresAt, fmt) })}</Typography.Text>}</Space>
@@ -169,20 +169,20 @@ function ConnectionModal({ connection, onClose }: { connection: Connection | nul
           </Form.Item>
         )}
         <Typography.Paragraph type="secondary">{t(kind === "M365" ? "cloudMigration.m365Hint" : "cloudMigration.googleHint")}</Typography.Paragraph>
-        <Form.Item label={t("cloudMigration.name")} required><Input value={name} onChange={(e) => setName(e.target.value)} maxLength={200} /></Form.Item>
+        <Form.Item label={t("cloudMigration.name")} required htmlFor="cm-conn-name"><Input id="cm-conn-name" value={name} onChange={(e) => setName(e.target.value)} maxLength={200} /></Form.Item>
         {kind === "M365" ? (
           <>
-            <Form.Item label={t("cloudMigration.directoryId")} required>
-              <Input autoComplete="off" value={directoryId} onChange={(e) => setDirectoryId(e.target.value)} placeholder="00000000-0000-0000-0000-000000000000" />
+            <Form.Item label={t("cloudMigration.directoryId")} required htmlFor="cm-directory">
+              <Input id="cm-directory" autoComplete="off" value={directoryId} onChange={(e) => setDirectoryId(e.target.value)} placeholder="00000000-0000-0000-0000-000000000000" />
             </Form.Item>
-            <Form.Item label={t("cloudMigration.clientId")} required>
-              <Input autoComplete="off" value={clientId} onChange={(e) => setClientId(e.target.value)} placeholder="00000000-0000-0000-0000-000000000000" />
+            <Form.Item label={t("cloudMigration.clientId")} required htmlFor="cm-client">
+              <Input id="cm-client" autoComplete="off" value={clientId} onChange={(e) => setClientId(e.target.value)} placeholder="00000000-0000-0000-0000-000000000000" />
             </Form.Item>
-            <Form.Item label={t("cloudMigration.clientSecret")} required={!connection} extra={connection?.hasSecret ? t("cloudMigration.keepSecret") : undefined}>
-              <Input.Password autoComplete="new-password" value={secret} onChange={(e) => setSecret(e.target.value)} />
+            <Form.Item label={t("cloudMigration.clientSecret")} required={!connection} extra={connection?.hasSecret ? t("cloudMigration.keepSecret") : undefined} htmlFor="cm-secret">
+              <Input.Password id="cm-secret" autoComplete="new-password" value={secret} onChange={(e) => setSecret(e.target.value)} />
             </Form.Item>
-            <Form.Item label={t("cloudMigration.secretExpires")}>
-              <Input type="date" value={expires} onChange={(e) => setExpires(e.target.value)} />
+            <Form.Item label={t("cloudMigration.secretExpires")} htmlFor="cm-expires">
+              <Input id="cm-expires" type="date" value={expires} onChange={(e) => setExpires(e.target.value)} />
             </Form.Item>
           </>
         ) : (
@@ -213,7 +213,7 @@ function CheckModal({ connection, onClose }: { connection: Connection; onClose: 
       }}>
       <Typography.Paragraph type="secondary">{t("cloudMigration.checkHint")}</Typography.Paragraph>
       <Form layout="vertical">
-        <Form.Item label={t("cloudMigration.testAddress")}><Input type="email" value={address} onChange={(e) => setAddress(e.target.value)} /></Form.Item>
+        <Form.Item label={t("cloudMigration.testAddress")} htmlFor="cm-test-address"><Input id="cm-test-address" type="email" value={address} onChange={(e) => setAddress(e.target.value)} /></Form.Item>
       </Form>
     </Modal>
   );
@@ -236,7 +236,7 @@ function Batches() {
         <Typography.Title level={5}>{t("cloudMigration.batches")}</Typography.Title>
         <Button type="primary" icon={<PlusOutlined />} onClick={() => setCreating(true)}>{t("cloudMigration.newBatch")}</Button>
       </Space>
-      <Table<Batch> rowKey="id" size="small" loading={list.isPending} dataSource={list.data ?? []} pagination={{ pageSize: 20, hideOnSinglePage: true }} scroll={{ x: true }}
+      <Table<Batch> rowKey="id" size="small" loading={list.isPending} dataSource={list.data ?? []} pagination={{ pageSize: 20, hideOnSinglePage: true }} scroll={{ x: 720 }}
         locale={{ emptyText: t("cloudMigration.noBatches") }} onRow={(b) => ({ onClick: () => setOpen(b.id), className: "bm-clickable" })}
         columns={[
           { title: t("cloudMigration.name"), render: (_, b) => <Space direction="vertical" size={0}><Typography.Text strong>{b.name}</Typography.Text>
@@ -283,13 +283,13 @@ function BatchModal({ onClose }: { onClose: (id?: string) => void }) {
           <Select value={connectionId} onChange={setConnectionId} aria-label={t("cloudMigration.connection")}
             options={(connections.data ?? []).filter((c) => c.hasSecret).map((c) => ({ value: c.id, label: `${c.name} (${t(`cloudMigration.kind.${c.kind}`)})` }))} />
         </Form.Item>
-        <Form.Item label={t("cloudMigration.name")} required><Input value={name} onChange={(e) => setName(e.target.value)} maxLength={200} /></Form.Item>
+        <Form.Item label={t("cloudMigration.name")} required htmlFor="cm-batch-name"><Input id="cm-batch-name" value={name} onChange={(e) => setName(e.target.value)} maxLength={200} /></Form.Item>
         <Form.Item label={t("cloudMigration.what")} required>
           <Checkbox.Group value={workloads} onChange={(v) => setWorkloads(v as string[])}
             options={WORKLOADS.map((w) => ({ value: w, label: t(`cloudMigration.workload.${w}`) }))} />
         </Form.Item>
-        <Form.Item label={t("cloudMigration.peopleList")} required extra={t("cloudMigration.peopleHint", { count: parsed.length })}>
-          <Input.TextArea rows={6} value={people} onChange={(e) => setPeople(e.target.value)} placeholder={"anna@contoso.com,anna@company.vn"} spellCheck={false} />
+        <Form.Item label={t("cloudMigration.peopleList")} required extra={t("cloudMigration.peopleHint", { count: parsed.length })} htmlFor="cm-people">
+          <Input.TextArea id="cm-people" rows={6} value={people} onChange={(e) => setPeople(e.target.value)} placeholder={"anna@contoso.com,anna@company.vn"} spellCheck={false} />
         </Form.Item>
         <Upload accept=".csv,text/csv" showUploadList={false} beforeUpload={(file) => {
           void file.text().then(setPeople);
