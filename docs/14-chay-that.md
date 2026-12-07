@@ -94,7 +94,7 @@ Quản trị → Tên miền của BlueMail kiểm từng bản ghi và in đún
 Kiểm từ một máy ngoài VM (máy của anh cũng được, chỉ cần Python 3):
 `python scripts/preflight.py mail.bluestar.com.vn 14.225.83.93`. Script in từng mục OK/FAIL (bản ghi A, MX, SPF, DMARC, PTR,
 cổng 25/465/587/993 kèm chứng chỉ TLS); `[WAIT]` là mục có sau khi triển khai (DKIM: thêm `--dkim-selector <selector>`). Lần chạy
-2026-12-06: 1 OK, 16 FAIL (chưa có DNS, PTR, cổng).
+2026-12-06: 1 OK, 16 FAIL (chưa có DNS, PTR, cổng). Lần chạy 2026-12-07: **15 OK**, 5 FAIL, 2 WAIT — DNS mục 4 đã đủ (A ×7, không AAAA, MX, SPF ×2, DMARC, TLS-RPT, SRV ×2; không có CAA nên Let's Encrypt cấp được); còn chờ: PTR (N1) và cổng 25/465/587/993 (N2, N3) từ VNPT; `_mta-sts.mail` và DKIM thêm sau khi triển khai (giá trị lấy ở Quản trị → Tên miền).
 
 Đã chuẩn bị trong kho (2026-12-06):
 - `deploy/vm/docker-compose.vm.yml`: bỏ dịch vụ `identity` cũ (đã gỡ ở docs/13 B7; overlay còn nhắc tới nó thì compose chạy thêm
