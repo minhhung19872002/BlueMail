@@ -20,6 +20,9 @@ public sealed record DraftAddress(string? Name, string Address);
 public sealed record DraftAttachment(string Kind, Guid? UploadId, Guid? MessageId, string? PartPath, string FileName, string ContentType, long Size,
     bool Inline = false);
 
+/// <summary>A BlueDrive file sent as a link (docs/16 D3): recipients get <see cref="Role"/> ("view" or "edit") on it when the message is sent.</summary>
+public sealed record DraftDriveLink(string Id, string Name, string WebUrl, string Role);
+
 /// <summary>Everything the compose window holds (saved as JSON in mail.drafts.state).</summary>
 public sealed record DraftState
 {
@@ -34,6 +37,9 @@ public sealed record DraftState
     public Guid? ReplyToMessageId { get; init; }
     public string Mode { get; init; } = "new";
     public IReadOnlyList<DraftAttachment> Attachments { get; init; } = [];
+
+    /// <summary>Outlook "Share link" from OneDrive: BlueDrive files linked in the text (docs/16 D3), at most 20.</summary>
+    public IReadOnlyList<DraftDriveLink> DriveLinks { get; init; } = [];
 
     /// <summary>Confidential mode (Phase 12): outside recipients get a link instead of the message.</summary>
     public DraftConfidential? Confidential { get; init; }
@@ -363,7 +369,8 @@ public sealed class DraftService(BlueMailDbContext db, PgMailStore store, MimeCo
                 && l.TenantId == access.TenantId && l.SystemKey == null && l.DeletedAt == null, ct) ? sl : null,
             VotingOptions = Voting.Normalize(state.VotingOptions), Sensitivity = MessageSensitivity.Parse(state.Sensitivity) ?? "normal",
             // An expiry in the past or more than ten years ahead is dropped.
-            ExpiresAt = state.ExpiresAt is { } x && x > DateTimeOffset.UtcNow && x < DateTimeOffset.UtcNow.AddYears(10) ? x.ToUniversalTime() : null };
+            ExpiresAt = state.ExpiresAt is { } x && x > DateTimeOffset.UtcNow && x < DateTimeOffset.UtcNow.AddYears(10) ? x.ToUniversalTime() : null,
+            DriveLinks = Mail.DriveSharing.Normalize(state.DriveLinks, state.Html) };
         Draft draft;
         if (draftId is { } id)
         {
@@ -492,7 +499,11 @@ public sealed class SendService(BlueMailDbContext db, PgMailStore store, SenderP
     public const int MaxRecipients = 500;
     public static readonly int[] UndoChoices = [5, 10, 20, 30];
 
-    public sealed record SendResult(Guid OutgoingId, Guid DraftId, DateTimeOffset SendAt, bool Scheduled);
+    public sealed record SendResult(Guid OutgoingId, Guid DraftId, DateTimeOffset SendAt, bool Scheduled)
+    {
+        /// <summary>What BlueDrive did for each recipient of each linked file (docs/16 D3); empty without links.</summary>
+        public IReadOnlyList<Mail.DriveShareResult> DriveShares { get; init; } = [];
+    }
 
     public async Task<SendResult> SendAsync(MailboxAccess access, Guid draftId, DateTimeOffset? scheduleAt, bool archive, int undoSeconds, CancellationToken ct)
     {

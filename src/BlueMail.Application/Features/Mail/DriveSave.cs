@@ -1,8 +1,10 @@
 using System.Net;
 using System.Net.Http.Headers;
+using System.Net.Http.Json;
 using System.Text.Json;
 using BlueID.AspNetCore;
 using BlueMail.Application.Common;
+using BlueMail.Application.Features.Sending;
 using BlueMail.Domain.Mail;
 using BlueMail.Infrastructure.Configuration;
 using BlueMail.MailStore;
@@ -37,8 +39,10 @@ public sealed class DriveClient : IDisposable
     public void Dispose() => shared.Dispose();
 
     /// <summary>The test handler is read on every call (this client is a singleton built before a test sets it).</summary>
-    private Task<HttpResponseMessage> SendAsync(HttpRequestMessage req, CancellationToken ct) =>
-        Handler is { } h ? new HttpClient(h, disposeHandler: false).SendAsync(req, ct) : shared.SendAsync(req, ct);
+    private Task<HttpResponseMessage> SendAsync(HttpRequestMessage req, CancellationToken ct) => SendAsync(req, HttpCompletionOption.ResponseContentRead, ct);
+
+    private Task<HttpResponseMessage> SendAsync(HttpRequestMessage req, HttpCompletionOption option, CancellationToken ct) =>
+        Handler is { } h ? new HttpClient(h, disposeHandler: false).SendAsync(req, option, ct) : shared.SendAsync(req, option, ct);
 
     public async Task<(string Id, string WebUrl)> AttachmentsFolderAsync(string api, string token, CancellationToken ct)
     {
@@ -60,6 +64,56 @@ public sealed class DriveClient : IDisposable
         using var res = await SendAsync(req, ct);
         var doc = await ReadAsync(res, ct);
         return (doc.GetProperty("fileId").ToString(), doc.GetProperty("name").GetString() ?? name);
+    }
+
+    /// <summary>A file's content (<c>GET files/{id}/content</c>: a redirect to a short-lived signed URL, followed without the token).</summary>
+    public async Task<(string ContentType, byte[] Content)> DownloadAsync(string api, string token, string fileId, long maxBytes, CancellationToken ct)
+    {
+        using var req = new HttpRequestMessage(HttpMethod.Get, $"{api}/files/{Uri.EscapeDataString(fileId)}/content");
+        req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        using var res = await SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct);
+        if (!res.IsSuccessStatusCode)
+        {
+            await ReadAsync(res, ct);
+        }
+
+        if (res.Content.Headers.ContentLength > maxBytes)
+        {
+            throw AppException.BadRequest("drive_file_too_large");
+        }
+
+        await using var body = await res.Content.ReadAsStreamAsync(ct);
+        using var copy = new MemoryStream();
+        var buffer = new byte[81920];
+        int n;
+        while ((n = await body.ReadAsync(buffer, ct)) > 0)
+        {
+            if (copy.Length + n > maxBytes)
+            {
+                throw AppException.BadRequest("drive_file_too_large");
+            }
+
+            copy.Write(buffer, 0, n);
+        }
+
+        return (res.Content.Headers.ContentType?.MediaType ?? "application/octet-stream", copy.ToArray());
+    }
+
+    /// <summary>Gives recipients access to an item without any mail from Drive (<c>POST items/{id}/grant</c>, at most 50 a call).</summary>
+    public async Task<IReadOnlyList<(string Email, string Outcome, string? Reason)>> GrantAsync(string api, string token, string itemId,
+        IReadOnlyList<string> recipients, string role, CancellationToken ct)
+    {
+        using var req = new HttpRequestMessage(HttpMethod.Post, $"{api}/items/{Uri.EscapeDataString(itemId)}/grant")
+        {
+            Content = JsonContent.Create(new { recipients, role }),
+        };
+        req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        using var res = await SendAsync(req, ct);
+        var doc = await ReadAsync(res, ct);
+        return doc.GetProperty("results").EnumerateArray()
+            .Select(x => (x.GetProperty("email").GetString() ?? "", x.GetProperty("outcome").GetString() ?? "refused",
+                x.TryGetProperty("reason", out var why) && why.ValueKind == JsonValueKind.String ? why.GetString() : null))
+            .ToList();
     }
 
     /// <summary>BlueDrive's refusals carry a <c>code</c> (its answer 3.1); BlueMail reads that, never the HTTP status alone.</summary>
@@ -96,12 +150,12 @@ public sealed class DriveClient : IDisposable
     }
 }
 
-public sealed class SaveToDriveHandler(IMailStore stores, PgMailStore store, ICurrentUser me, BmSettings settings, IBlueIdTokenExchange exchange, DriveClient drive,
-    ILogger<SaveToDriveHandler> log) : IRequestHandler<SaveToDriveCommand, SaveToDriveDto>
+public sealed class SaveToDriveHandler(IMailStore stores, PgMailStore store, ICurrentUser me, DriveAccess driveAccess, DriveClient drive)
+    : IRequestHandler<SaveToDriveCommand, SaveToDriveDto>
 {
     public async Task<SaveToDriveDto> Handle(SaveToDriveCommand c, CancellationToken ct)
     {
-        if (settings.DriveApiUrl is not { } api || settings.DriveResource is not { } resource)
+        if (!driveAccess.Enabled)
         {
             throw AppException.NotFound("drive_unavailable");
         }
@@ -131,18 +185,8 @@ public sealed class SaveToDriveHandler(IMailStore stores, PgMailStore store, ICu
             files.Add((p, part.Info, part.Content));
         }
 
-        string token;
-        try
-        {
-            token = (await exchange.ExchangeAsync(c.UserAccessToken, resource, DriveClient.Scope, ct)).AccessToken;
-        }
-        catch (BlueIdException e)
-        {
-            // No exchange rule BlueMail -> BlueDrive, or the person's session ended: Drive cannot be reached for them.
-            log.LogWarning(e, "Token exchange for BlueDrive refused");
-            throw AppException.Forbidden("drive_not_allowed");
-        }
-
+        var token = await driveAccess.TokenAsync(c.UserAccessToken, ct);
+        var api = driveAccess.Api;
         var folder = await drive.AttachmentsFolderAsync(api, token, ct);
         var saved = new List<SavedToDriveDto>();
         foreach (var (p, info, content) in files)
@@ -153,5 +197,120 @@ public sealed class SaveToDriveHandler(IMailStore stores, PgMailStore store, ICu
         }
 
         return new SaveToDriveDto(folder.WebUrl, saved);
+    }
+}
+
+/// <summary>A person's token for BlueDrive, exchanged at BlueID (contract 9) for the token BlueMail received from them.</summary>
+public sealed class DriveAccess(BmSettings settings, IBlueIdTokenExchange exchange, ILogger<DriveAccess> log)
+{
+    public bool Enabled => settings.DriveApiUrl is not null && settings.DriveResource is not null;
+
+    public string Api => settings.DriveApiUrl ?? throw AppException.NotFound("drive_unavailable");
+
+    public async Task<string> TokenAsync(string userAccessToken, CancellationToken ct)
+    {
+        if (!Enabled)
+        {
+            throw AppException.NotFound("drive_unavailable");
+        }
+
+        try
+        {
+            return (await exchange.ExchangeAsync(userAccessToken, settings.DriveResource!, DriveClient.Scope, ct)).AccessToken;
+        }
+        catch (BlueIdException e)
+        {
+            log.LogWarning(e, "Token exchange for BlueDrive refused");
+            throw AppException.Forbidden("drive_not_allowed");
+        }
+    }
+}
+
+// ---------- Attach from BlueDrive (docs/16 D2, D3) ----------
+
+/// <summary>Outlook "Attach as copy": the file becomes an upload of the person (scanned, then attached by the web like any upload).</summary>
+public sealed record UploadFromDriveCommand(string FileId, string Name, string UserAccessToken = "") : IRequest<UploadInfo>;
+
+public sealed class UploadFromDriveHandler(DriveAccess access, DriveClient drive, UploadService uploads) : IRequestHandler<UploadFromDriveCommand, UploadInfo>
+{
+    /// <summary>Copies are attachments: bigger files go as a link.</summary>
+    public const long MaxCopyBytes = 150L * 1024 * 1024;
+
+    public async Task<UploadInfo> Handle(UploadFromDriveCommand c, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(c.FileId) || c.FileId.Length > 100)
+        {
+            throw new ValidationFailedException([new FieldError("fileId", "field_invalid")]);
+        }
+
+        var token = await access.TokenAsync(c.UserAccessToken, ct);
+        var (contentType, content) = await drive.DownloadAsync(access.Api, token, c.FileId.Trim(), MaxCopyBytes, ct);
+        var info = await uploads.CreateAsync(string.IsNullOrWhiteSpace(c.Name) ? "file" : c.Name, contentType, content.LongLength, ct);
+        for (var offset = 0L; offset < content.LongLength;)
+        {
+            var size = (int)Math.Min(UploadStore.MaxChunkBytes, content.LongLength - offset);
+            using var chunk = new MemoryStream(content, (int)offset, size, writable: false);
+            info = await uploads.AppendAsync(info.Id, offset, chunk, size, ct);
+            offset += size;
+        }
+
+        return info;
+    }
+}
+
+/// <summary>What BlueDrive did for one recipient of one linked file: granted, link_only (already had access) or refused (with a reason).</summary>
+public sealed record DriveShareResult(string FileId, string FileName, string Email, string Outcome, string? Reason);
+
+/// <summary>Outlook "Share link": recipients get access to the linked files when the message is sent (docs/16 D3).</summary>
+public sealed class DriveSharing(DriveAccess access, DriveClient drive, ILogger<DriveSharing> log)
+{
+    public const int MaxLinks = 20;
+
+    /// <summary>Valid links that are still in the text (a link the person deleted from the message gives no one access).</summary>
+    public static IReadOnlyList<DraftDriveLink> Normalize(IReadOnlyList<DraftDriveLink>? links, string html) =>
+        (links ?? [])
+            .Where(l => !string.IsNullOrWhiteSpace(l.Id) && l.Id.Length <= 100 && html.Contains(l.WebUrl ?? " ", StringComparison.Ordinal)
+                && Uri.TryCreate(l.WebUrl, UriKind.Absolute, out var u) && (u.Scheme == Uri.UriSchemeHttps || u.Scheme == Uri.UriSchemeHttp))
+            .DistinctBy(l => l.Id)
+            .Take(MaxLinks)
+            .Select(l => l with { Name = (l.Name ?? "").Length > 255 ? l.Name![..255] : l.Name ?? "", Role = l.Role == "edit" ? "edit" : "view" })
+            .ToList();
+
+    public async Task<IReadOnlyList<DriveShareResult>> GrantAsync(string userAccessToken, IReadOnlyList<DraftDriveLink> links,
+        IReadOnlyList<string> recipients, CancellationToken ct)
+    {
+        var to = recipients.Select(r => r.Trim().ToLowerInvariant()).Where(r => r.Length > 0).Distinct().ToList();
+        IReadOnlyList<DriveShareResult> AllRefused(DraftDriveLink l, string reason) =>
+            to.Select(r => new DriveShareResult(l.Id, l.Name, r, "refused", reason)).ToList();
+        string token;
+        try
+        {
+            token = await access.TokenAsync(userAccessToken, ct);
+        }
+        catch (AppException e)
+        {
+            // The mail still goes (the sender may undo it): every recipient is reported as unable to open the files.
+            return links.SelectMany(l => AllRefused(l, e.Code)).ToList();
+        }
+
+        var results = new List<DriveShareResult>();
+        foreach (var l in links)
+        {
+            try
+            {
+                foreach (var batch in to.Chunk(50))
+                {
+                    results.AddRange((await drive.GrantAsync(access.Api, token, l.Id, batch, l.Role, ct))
+                        .Select(x => new DriveShareResult(l.Id, l.Name, x.Email, x.Outcome, x.Reason)));
+                }
+            }
+            catch (AppException e)
+            {
+                log.LogInformation("BlueDrive refused sharing a linked file: {Code}", e.Code);
+                results.AddRange(AllRefused(l, e.Code));
+            }
+        }
+
+        return results;
     }
 }

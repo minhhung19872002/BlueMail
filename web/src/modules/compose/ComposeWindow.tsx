@@ -5,7 +5,7 @@ import { userLabels } from "../mail/labels";
 import type { Labels } from "../../api/types";
 import { useSettings } from "../settings/settingsApi";
 import { followUpDue, type FollowUp } from "../tasks/tasksApi";
-import { Alert, App, Button, Checkbox, DatePicker, Dropdown, Input, Modal, Progress, Select, Space, Tag, Tooltip, Typography, type MenuProps } from "antd";
+import { Alert, App, Button, Checkbox, DatePicker, Dropdown, Input, Modal, Progress, Select, Space, Spin, Tag, Tooltip, Typography, type MenuProps } from "antd";
 import {
   ArrowDownOutlined, CloseOutlined, ControlOutlined, DeleteOutlined, DownOutlined, ExclamationOutlined, ExpandAltOutlined, FileTextOutlined, LockOutlined, MinusOutlined, PaperClipOutlined, ShrinkOutlined, SignatureOutlined,
 } from "@ant-design/icons";
@@ -28,6 +28,7 @@ import { RecipientField, type RecipientFieldName } from "./RecipientField";
 import { CustomChoices, votingPresets, type VotingPreset } from "../mail/Voting";
 import { useCompose, type ComposeWindowState } from "./composeStore";
 import { SmimeButtons, SmimeRecipientsWarning } from "./SmimeCompose";
+import { DriveAttachButton, driveErrorText, driveLinkHtml, driveShareProblems, uploadFromDrive } from "./DriveAttach";
 
 const linkThreshold = 25 * 1024 * 1024;
 
@@ -60,6 +61,7 @@ export function ComposeWindow({ w }: { w: ComposeWindowState }) {
   // Outlook "Direct replies to" opened from the message options (shown anyway when the draft has Reply-To).
   const [replyToOpen, setReplyToOpen] = useState(false);
   const [uploading, setUploading] = useState<Uploading[]>([]);
+  const [driveCopying, setDriveCopying] = useState(0);
   const previews = useRef(new Map<string, string>());
   const editorRef = useRef<Editor | null>(null);
   const [scheduleOpen, setScheduleOpen] = useState(false);
@@ -209,7 +211,7 @@ export function ComposeWindow({ w }: { w: ComposeWindowState }) {
 
   const send = async (opts: { scheduleAt?: Date; archive?: boolean }) => {
     if (!state) return;
-    if (uploading.length > 0) {
+    if (uploading.length > 0 || driveCopying > 0) {
       message.warning(t("compose.waitUploads"));
       return;
     }
@@ -234,6 +236,8 @@ export function ComposeWindow({ w }: { w: ComposeWindowState }) {
       }
       await qc.invalidateQueries({ queryKey: mailKeys.lists });
       await qc.invalidateQueries({ queryKey: mailKeys.labels });
+      const notShared = driveShareProblems(r.driveShares);
+      if (notShared.length > 0) message.warning(t("compose.drive.notShared", { who: notShared.join(", ") }), 12);
       const reopen = async () => {
         try {
           const draft = await composeApi.cancel(r.outgoingId);
@@ -411,6 +415,22 @@ export function ComposeWindow({ w }: { w: ComposeWindowState }) {
             </Tooltip>
             <AttachItem open={attachingItem} onClose={() => setAttachingItem(false)}
               onPick={(a) => patch({ attachments: [...(stateRef.current?.attachments ?? []), a] })} />
+            <DriveAttachButton
+              onLinks={(links) => {
+                patch({ driveLinks: [...(stateRef.current?.driveLinks ?? []), ...links] });
+                for (const l of links) editorRef.current?.chain().focus().insertContent(driveLinkHtml(l)).run();
+              }}
+              onCopy={(files) => {
+                for (const f of files) {
+                  setDriveCopying((n) => n + 1);
+                  void uploadFromDrive(f.id, f.name)
+                    .then((u) => patch({ attachments: [...(stateRef.current?.attachments ?? []), { kind: "upload", uploadId: asGuid(u.id), messageId: null, partPath: null,
+                      fileName: u.fileName, contentType: u.contentType, size: u.length, inline: false }] }))
+                    .catch((e: unknown) => message.error(driveErrorText(e, t("compose.uploadFailed", { name: f.name }))))
+                    .finally(() => setDriveCopying((n) => n - 1));
+                }
+              }} />
+            {driveCopying > 0 && <Spin size="small" aria-label={t("compose.drive.copying")} />}
             <Dropdown trigger={["click"]} menu={{
               items: [
                 ...(templates.data ?? []).map((tp) => ({ key: "ins:" + tp.id, label: t("compose.insertTemplate", { name: tp.name }) })),

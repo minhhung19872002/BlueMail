@@ -23,6 +23,8 @@ export interface DraftState {
   references: string[];
   replyToMessageId: string | null;
   mode: "new" | "reply" | "replyAll" | "forward";
+  /** BlueDrive files shared as links (docs/16 D3): recipients get access on send. */
+  driveLinks?: { id: string; name: string; webUrl: string; role: "view" | "edit" }[];
   attachments: DraftAttachment[];
   /** Confidential mode (Phase 12): outside recipients get a link that expires; optional mailed code. */
   confidential?: { expiresDays: number; requireCode: boolean } | null;
@@ -82,6 +84,8 @@ export interface SendResult {
   draftId: string;
   sendAt: string;
   scheduled: boolean;
+  /** BlueDrive's answer for each recipient of each linked file. */
+  driveShares?: { fileId: string; fileName: string; email: string; outcome: "granted" | "link_only" | "refused"; reason?: string | null }[];
 }
 
 export interface Signature {

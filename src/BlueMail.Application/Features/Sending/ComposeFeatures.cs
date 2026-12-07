@@ -114,7 +114,8 @@ public sealed class DiscardDraftHandler(MailboxOpener opener, DraftService draft
 
 // ---------- send ----------
 
-public sealed record SendDraftCommand(Guid? MailboxId, Guid DraftId, DateTimeOffset? ScheduleAt, bool Archive, int UndoSeconds) : IRequest<SendService.SendResult>;
+public sealed record SendDraftCommand(Guid? MailboxId, Guid DraftId, DateTimeOffset? ScheduleAt, bool Archive, int UndoSeconds, string UserAccessToken = "")
+    : IRequest<SendService.SendResult>;
 
 public sealed class SendDraftValidator : AbstractValidator<SendDraftCommand>
 {
@@ -122,12 +123,22 @@ public sealed class SendDraftValidator : AbstractValidator<SendDraftCommand>
         RuleFor(x => x.ScheduleAt).Must(t => t is null || t < DateTimeOffset.UtcNow.AddYears(2)).WithErrorCode("schedule_too_far");
 }
 
-public sealed class SendDraftHandler(MailboxOpener opener, SendService sends) : IRequestHandler<SendDraftCommand, SendService.SendResult>
+public sealed class SendDraftHandler(MailboxOpener opener, SendService sends, DraftService drafts, Mail.DriveSharing sharing)
+    : IRequestHandler<SendDraftCommand, SendService.SendResult>
 {
     public async Task<SendService.SendResult> Handle(SendDraftCommand c, CancellationToken ct)
     {
         var access = await opener.OpenAsync(c.MailboxId, ct);
-        return await ComposeErrors.Guard(() => sends.SendAsync(access, c.DraftId, c.ScheduleAt, c.Archive, c.UndoSeconds, ct));
+        var draft = await drafts.GetAsync(access, c.DraftId, ct);
+        var sent = await ComposeErrors.Guard(() => sends.SendAsync(access, c.DraftId, c.ScheduleAt, c.Archive, c.UndoSeconds, ct));
+        if (draft?.State is not { DriveLinks.Count: > 0 } s)
+        {
+            return sent;
+        }
+
+        // Linked BlueDrive files (docs/16 D3): recipients get access once the send is accepted, while the person's token is at hand
+        // (the dispatcher has none). Undo leaves the access given, as Outlook does; the answers tell the sender who cannot open a file.
+        return sent with { DriveShares = await sharing.GrantAsync(c.UserAccessToken, s.DriveLinks, s.AllRecipients.Select(r => r.Address).ToList(), ct) };
     }
 }
 

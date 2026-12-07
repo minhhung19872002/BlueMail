@@ -282,7 +282,7 @@ public sealed class FakeBlueId : IAsyncDisposable
         {
             // Contract 9: only along a rule BlueMail -> target, only for a person's token issued for BlueMail.
             var target = f["resource"].ToString();
-            if (!ExchangeTargets.Contains(target))
+            if (!ExchangeTargets.ContainsKey(target))
             {
                 return Results.Json(new { error = "invalid_target" }, statusCode: 400);
             }
@@ -364,7 +364,7 @@ public sealed class FakeBlueId : IAsyncDisposable
     // ---------- app passwords (contract 13, /internal/v1/app-passwords/verify) ----------
 
     /// <summary>Targets of the platform's exchange rules BlueMail -> X (contract 9); others answer invalid_target.</summary>
-    public ConcurrentBag<string> ExchangeTargets { get; } = [];
+    public ConcurrentDictionary<string, bool> ExchangeTargets { get; } = new();
 
     public IReadOnlyDictionary<string, string> LastTokenRequest { get; private set; } = new Dictionary<string, string>();
 

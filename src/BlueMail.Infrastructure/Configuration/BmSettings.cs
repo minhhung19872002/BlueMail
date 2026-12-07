@@ -36,6 +36,9 @@ public sealed class BmSettings
     /// <summary>BlueDrive's identifier at BlueID (BM_DRIVE_RESOURCE), the target of the Token Exchange BlueMail makes for the person.</summary>
     public string? DriveResource { get; init; }
 
+    /// <summary>BlueDrive's web (BM_DRIVE_WEB_URL, e.g. https://drive.example.com): its file picker for "Attach from BlueDrive"; empty = no picker.</summary>
+    public string? DriveWebUrl { get; init; }
+
     /// <summary>
     /// BM_DB_MAX_POOL caps this process's connections (Npgsql's default is 100 per process; several processes against
     /// one PostgreSQL could exhaust max_connections when 2,000 IMAP sessions wake at once, BUG-069). An explicit
@@ -83,6 +86,7 @@ public sealed class BmSettings
             OfficeUrl = string.IsNullOrWhiteSpace(config["BM_OFFICE_URL"]) ? null : config["BM_OFFICE_URL"]!.Trim().TrimEnd('/'),
             DriveApiUrl = string.IsNullOrWhiteSpace(config["BM_DRIVE_API_URL"]) ? null : config["BM_DRIVE_API_URL"]!.Trim().TrimEnd('/'),
             DriveResource = string.IsNullOrWhiteSpace(config["BM_DRIVE_RESOURCE"]) ? null : config["BM_DRIVE_RESOURCE"]!.Trim(),
+            DriveWebUrl = string.IsNullOrWhiteSpace(config["BM_DRIVE_WEB_URL"]) ? null : config["BM_DRIVE_WEB_URL"]!.Trim().TrimEnd('/'),
         };
     }
 }

@@ -478,6 +478,17 @@
     "below": "Below inbox"
   },
   "compose": {
+    "drive": {
+      "attach": "Attach from BlueDrive",
+      "howTitle": "How do you want to attach?",
+      "ok": "Attach",
+      "linkView": "Share a link: recipients can view",
+      "linkEdit": "Share a link: recipients can edit",
+      "copy": "Attach a copy",
+      "popupBlocked": "Allow pop-ups to choose files from BlueDrive.",
+      "copying": "Copying files from BlueDrive",
+      "notShared": "BlueDrive could not give access to: {who}. They may not open the linked files."
+    },
     "compose": "Compose",
     "newMessage": "New message",
     "loading": "Loading…",

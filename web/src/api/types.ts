@@ -19,6 +19,8 @@ export interface Me {
   externalSenderBanner: boolean;
   /** "Save to BlueDrive" is available (BM_DRIVE_API_URL, docs/16 D1). */
   driveSave?: boolean;
+  /** BlueDrive's web: its picker for "Attach from BlueDrive" (docs/16 D2). */
+  driveWebUrl?: string | null;
   /** Set when a platform administrator is signed in as this user for support (PROMPT 7.6). */
 }
 

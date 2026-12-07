@@ -44,6 +44,24 @@ public sealed class DriveSaveTests(StackFixture stack)
                 };
             }
 
+            if (request.Method == HttpMethod.Get && url.StartsWith("https://drive.test/api/v1/files/", StringComparison.Ordinal))
+            {
+                // Drive answers 302 to a signed URL; the test handler gives the content straight away.
+                return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(Encoding.UTF8.GetBytes("nội dung " + url)) { Headers = { ContentType = new("text/plain") } } };
+            }
+
+            if (url.EndsWith("/grant", StringComparison.Ordinal))
+            {
+                using var grant = JsonDocument.Parse(body);
+                var role = grant.RootElement.GetProperty("role").GetString();
+                var results = grant.RootElement.GetProperty("recipients").EnumerateArray().Select(e => e.GetString()!.ToLowerInvariant())
+                    .Select(e => e.EndsWith("@bluemail.test", StringComparison.Ordinal)
+                        ? (object)new { email = e, outcome = role == "edit" ? "granted" : "link_only" }
+                        : new { email = e, outcome = "refused", reason = "external_sharing_disabled" })
+                    .ToList();
+                return new HttpResponseMessage(HttpStatusCode.OK) { Content = JsonContent.Create(new { results }) };
+            }
+
             object answer = request.Method == HttpMethod.Post && url == "https://drive.test/api/v1/me/special-folders/email-attachments"
                 ? new { id = "f-1", name = "Email attachments", webUrl = "https://drive.test/folders/f-1" }
                 : new { fileId = "file-" + Calls.Count, name = Uri.UnescapeDataString(url[(url.IndexOf("name=", StringComparison.Ordinal) + 5)..url.IndexOf('&')]) };
@@ -107,15 +125,13 @@ public sealed class DriveSaveTests(StackFixture stack)
             var url = $"/api/v1/mail/messages/{d.MessageId}/save-to-drive";
 
             // No exchange rule BlueMail -> BlueDrive yet: BlueID refuses, nothing reaches Drive.
+            stack.BlueId.ExchangeTargets.TryRemove("https://api.drive.test", out _);
             var refused = await api.PostAsJsonAsync(url, new { parts = new[] { "2" } });
             refused.StatusCode.Should().Be(HttpStatusCode.Forbidden);
             (await Code(refused)).Should().Be("drive_not_allowed");
             drive.Calls.Should().BeEmpty();
 
-            if (!stack.BlueId.ExchangeTargets.Contains("https://api.drive.test"))
-            {
-                stack.BlueId.ExchangeTargets.Add("https://api.drive.test");
-            }
+            stack.BlueId.ExchangeTargets["https://api.drive.test"] = true;
 
             // A part that does not exist: nothing is uploaded, not even the good one.
             var missing = await api.PostAsJsonAsync(url, new { parts = new[] { "2", "9" } });
@@ -152,6 +168,70 @@ public sealed class DriveSaveTests(StackFixture stack)
             // Someone else's message: not found, like every other mail action.
             using var other = OidcLogin.ApiClient(stack, await OidcLogin.LoginAsync(stack, "lan@bluemail.test", StackFixture.UserPassword));
             (await other.PostAsJsonAsync(url, new { parts = new[] { "2" } })).StatusCode.Should().Be(HttpStatusCode.NotFound);
+        }
+        finally
+        {
+            DriveClient.Handler = null;
+        }
+    }
+
+    [Fact]
+    public async Task Files_from_bluedrive_are_attached_as_copies_or_sent_as_links_that_recipients_get_access_to()
+    {
+        var drive = new FakeDrive();
+        DriveClient.Handler = drive;
+        stack.BlueId.ExchangeTargets["https://api.drive.test"] = true;
+
+        try
+        {
+            var token = await OidcLogin.LoginAsync(stack, "hoa@bluemail.test", StackFixture.UserPassword);
+            using var api = OidcLogin.ApiClient(stack, token);
+
+            // "Attach as copy": an upload of the person, scanned, with Drive's bytes.
+            var up = await api.PostAsJsonAsync("/api/v1/mail/uploads/from-drive", new { fileId = "d-42", name = "kế hoạch.txt", userAccessToken = "ignored" });
+            var upBody = await up.Content.ReadAsStringAsync();
+            up.StatusCode.Should().Be(HttpStatusCode.OK, upBody);
+            var upload = JsonDocument.Parse(upBody).RootElement.GetProperty("data");
+            upload.GetProperty("fileName").GetString().Should().Be("kế hoạch.txt");
+            upload.GetProperty("scanStatus").GetString().Should().Be("Clean");
+            var get = drive.Calls.Single(c => c.Method == "GET");
+            get.Url.Should().Be("https://drive.test/api/v1/files/d-42/content");
+            new JsonWebToken(get.Token).Audiences.Should().Equal("https://api.drive.test");
+            upload.GetProperty("length").GetInt64().Should().Be(Encoding.UTF8.GetByteCount("nội dung " + get.Url));
+
+            // "Share link": the link is kept in the draft (a bad URL is dropped, an unknown role becomes view) and access is given on send.
+            var draft = await api.PostAsJsonAsync("/api/v1/mail/drafts", new
+            {
+                state = new
+                {
+                    from = "hoa@bluemail.test", subject = "Tài liệu", html = "<p><a href=\"https://drive.test/files/d-7\">ngân sách.xlsx</a></p>",
+                    to = new[] { new { address = "lan@bluemail.test" }, new { address = "khach@partner.test" } },
+                    driveLinks = new object[]
+                    {
+                        new { id = "d-7", name = "ngân sách.xlsx", webUrl = "https://drive.test/files/d-7", role = "owner" },
+                        new { id = "d-8", name = "x", webUrl = "javascript:alert(1)", role = "edit" },
+                        new { id = "d-9", name = "đã xoá khỏi thư", webUrl = "https://drive.test/files/d-9", role = "edit" },
+                    },
+                },
+            });
+            var draftBody = await draft.Content.ReadAsStringAsync();
+            draft.StatusCode.Should().Be(HttpStatusCode.OK, draftBody);
+            var saved = JsonDocument.Parse(draftBody).RootElement.GetProperty("data");
+            var links = saved.GetProperty("state").GetProperty("driveLinks").EnumerateArray().ToList();
+            links.Should().ContainSingle();
+            links[0].GetProperty("role").GetString().Should().Be("view");
+
+            var send = await api.PostAsJsonAsync($"/api/v1/mail/drafts/{saved.GetProperty("id").GetGuid()}/send", new { undoSeconds = 0 });
+            var sendBody = await send.Content.ReadAsStringAsync();
+            send.StatusCode.Should().Be(HttpStatusCode.OK, sendBody);
+            var shares = JsonDocument.Parse(sendBody).RootElement.GetProperty("data").GetProperty("driveShares").EnumerateArray()
+                .Select(x => (x.GetProperty("email").GetString(), x.GetProperty("outcome").GetString(),
+                    x.TryGetProperty("reason", out var why) ? why.GetString() : null))
+                .ToList();
+            shares.Should().BeEquivalentTo(new[] { ("lan@bluemail.test", "link_only", (string?)null), ("khach@partner.test", "refused", "external_sharing_disabled") });
+            var grant = drive.Calls.Single(c => c.Url.EndsWith("/grant", StringComparison.Ordinal));
+            grant.Url.Should().Be("https://drive.test/api/v1/items/d-7/grant");
+            JsonDocument.Parse(grant.Body).RootElement.GetProperty("role").GetString().Should().Be("view");
         }
         finally
         {

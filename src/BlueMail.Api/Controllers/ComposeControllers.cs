@@ -60,7 +60,17 @@ public sealed class ComposeController(ISender mediator) : ControllerBase
     [HttpPost("drafts/{id:guid}/send")]
     [SelfGuarded(Guarded)]
     public async Task<ApiResponse<SendService.SendResult>> Send(Guid id, [FromQuery] Guid? mailboxId, [FromBody] SendBody body, CancellationToken ct) =>
-        ApiResponses.Ok(await mediator.Send(new SendDraftCommand(mailboxId, id, body.ScheduleAt, body.Archive, body.UndoSeconds), ct));
+        ApiResponses.Ok(await mediator.Send(new SendDraftCommand(mailboxId, id, body.ScheduleAt, body.Archive, body.UndoSeconds, BearerToken()), ct));
+
+    /// <summary>Attach a copy of a BlueDrive file (docs/16 D3): an upload like any other, scanned, then added to the draft by the web.</summary>
+    [HttpPost("uploads/from-drive")]
+    [SelfGuarded(Guarded)]
+    public async Task<ApiResponse<UploadInfo>> UploadFromDrive([FromBody] BlueMail.Application.Features.Mail.UploadFromDriveCommand body, CancellationToken ct) =>
+        ApiResponses.Ok(await mediator.Send(body with { UserAccessToken = BearerToken() }, ct));
+
+    /// <summary>The person's BlueID access token (the web's BFF puts it on every API call); never logged.</summary>
+    private string BearerToken() =>
+        Request.Headers.Authorization.ToString() is { } h && h.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase) ? h[7..].Trim() : "";
 
     [HttpPost("outgoing/{id:guid}/cancel")]
     [SelfGuarded(Guarded)]

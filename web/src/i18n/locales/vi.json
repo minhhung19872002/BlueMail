@@ -478,6 +478,17 @@
     "below": "Bên dưới hộp thư"
   },
   "compose": {
+    "drive": {
+      "attach": "Đính kèm từ BlueDrive",
+      "howTitle": "Bạn muốn đính kèm thế nào?",
+      "ok": "Đính kèm",
+      "linkView": "Chia sẻ liên kết: người nhận được xem",
+      "linkEdit": "Chia sẻ liên kết: người nhận được sửa",
+      "copy": "Đính kèm bản sao",
+      "popupBlocked": "Hãy cho phép cửa sổ bật lên để chọn tệp từ BlueDrive.",
+      "copying": "Đang sao chép tệp từ BlueDrive",
+      "notShared": "BlueDrive không cấp quyền được cho: {who}. Những người này có thể không mở được tệp liên kết."
+    },
     "compose": "Soạn thư",
     "newMessage": "Thư mới",
     "loading": "Đang tải…",
