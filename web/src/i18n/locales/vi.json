@@ -573,6 +573,7 @@
     "error": {
       "from_not_allowed": "Bạn không được gửi từ địa chỉ này.",
       "already_sending": "Thư này đang được gửi.",
+      "daily_send_limit": "Tổ chức của bạn đã gửi hết giới hạn trong ngày. Hãy gửi lại vào ngày mai.",
       "too_many_recipients": "Quá nhiều người nhận (tối đa 500).",
       "invalid_recipient": "Có địa chỉ người nhận không hợp lệ.",
       "attachment_infected": "Có tệp đính kèm nguy hiểm, không thể gửi.",

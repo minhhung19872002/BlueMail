@@ -57,6 +57,7 @@ public static class ApplicationServices
         services.AddScoped<Features.Sending.SenderPolicy>();
         services.AddScoped<Features.Sending.DraftService>();
         services.AddScoped<Features.Sending.SendService>();
+        services.AddScoped<Features.Sending.TenantSendingLimit>();
         services.AddSingleton<Features.Sending.OutgoingDispatcher>();
         services.AddScoped<Features.Mail.SearchContexts>();
         services.AddSingleton<Features.Rules.Srs>();

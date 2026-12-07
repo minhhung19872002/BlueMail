@@ -65,6 +65,12 @@ public sealed class RawSubmission(IServiceProvider sp, BlueMailDbContext db, PgM
             return new SubmissionReply(550, "5.7.1", "Sending from this account is paused (too many bounces or complaints); ask your administrator");
         }
 
+        // The organisation's daily sending limit (BUG-122), in recipients, shared with the web.
+        if (!await sp.GetRequiredService<TenantSendingLimit>().TryReserveAsync(login.TenantId, recipients.Count, 0, ct))
+        {
+            return new SubmissionReply(550, "5.7.1", "The organisation's daily sending limit is reached; try again tomorrow");
+        }
+
         // Tenant policies (PROMPT 7.4): message size, blocked file types.
         var unit = await policies.OrgUnitOfAsync(login.UserId, ct);
         var maxMb = await policies.IntAsync(login.TenantId, unit, PolicyKeys.MaxMessageSizeMb, ct);

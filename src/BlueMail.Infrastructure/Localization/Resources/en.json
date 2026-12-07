@@ -107,6 +107,7 @@
   "error.upload_incomplete": "An attachment has not finished uploading.",
   "error.upload_not_found": "Upload not found or expired.",
   "error.no_recipients": "Add at least one recipient.",
+  "error.daily_send_limit": "The organisation's daily sending limit is reached. Try again tomorrow.",
   "error.too_many_recipients": "Too many recipients (at most 500).",
   "error.invalid_recipient": "This address is not valid: {address}",
   "error.attachment_missing": "An attachment is no longer available. Remove it and attach it again.",

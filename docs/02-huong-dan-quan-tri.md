@@ -6,7 +6,7 @@ kiểm lại quyền. Mọi thay đổi ghi **nhật ký kiểm toán** (chuỗi
 
 ## 1. Tổ chức (quản trị nền tảng)
 
-Quản trị → Tổ chức: tạo tổ chức, gói, hạn mức lưu trữ và số người dùng, giới hạn gửi/ngày, dải IP gửi, tạm khoá (thư
+Quản trị → Tổ chức: tạo tổ chức, gói, hạn mức lưu trữ và số người dùng, giới hạn gửi/ngày (số người nhận mỗi ngày UTC của cả tổ chức, gộp web, phần mềm thư và thư thông báo; 0 = không giới hạn), dải IP gửi, tạm khoá (thư
 đến được trả `450` để bên gửi thử lại, hoặc `550`). "Đăng nhập hỗ trợ" vào tài khoản người dùng cần lý do và để lại
 dấu vết kiểm toán.
 

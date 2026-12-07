@@ -487,7 +487,7 @@ public sealed class SenderPolicy(BlueMailDbContext db)
 /// with two windows or two clicks.
 /// </summary>
 public sealed class SendService(BlueMailDbContext db, PgMailStore store, SenderPolicy senders, DraftService drafts, BmSettings settings,
-    SecureMail.SmimeSending smime)
+    SecureMail.SmimeSending smime, TenantSendingLimit sendingLimit)
 {
     public const int MaxRecipients = 500;
     public static readonly int[] UndoChoices = [5, 10, 20, 30];
@@ -528,6 +528,12 @@ public sealed class SendService(BlueMailDbContext db, PgMailStore store, SenderP
 
         // S/MIME problems (no certificate, a recipient without one) are told now, not after the undo window.
         await smime.PlanAsync(access, s, ct);
+
+        // The organisation's daily sending limit (BUG-122: set by the platform, never applied). Counted when the send is accepted.
+        if (!await sendingLimit.TryReserveAsync(access.TenantId, recipients.Count, 0, ct))
+        {
+            throw new ComposeException("daily_send_limit");
+        }
 
         var now = DateTimeOffset.UtcNow;
         var scheduled = scheduleAt is { } at && at > now.AddSeconds(30);

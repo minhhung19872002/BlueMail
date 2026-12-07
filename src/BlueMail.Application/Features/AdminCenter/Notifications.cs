@@ -12,7 +12,6 @@ using BlueMail.Mime;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
-using StackExchange.Redis;
 
 namespace BlueMail.Application.Features.AdminCenter;
 
@@ -41,7 +40,7 @@ public static class CenterNotifications
 }
 
 public sealed class SendCenterNotificationHandler(BlueMailDbContext db, ICurrentUser me, SystemMail mail, AuditWriter audit, BmSettings settings,
-    IConnectionMultiplexer valkey, ILogger<SendCenterNotificationHandler> log) : IRequestHandler<SendCenterNotificationCommand, Guid>
+    BlueMail.Application.Features.Sending.TenantSendingLimit limit, ILogger<SendCenterNotificationHandler> log) : IRequestHandler<SendCenterNotificationCommand, Guid>
 {
     public async Task<Guid> Handle(SendCenterNotificationCommand c, CancellationToken ct)
     {
@@ -106,7 +105,10 @@ public sealed class SendCenterNotificationHandler(BlueMailDbContext db, ICurrent
                 HttpStatusCode.UnprocessableEntity);
         }
 
-        await CountAsync(tenant, to.Count, ct);
+        if (!await limit.TryReserveAsync(tenant, to.Count, CenterNotifications.DefaultDailyRecipients, ct))
+        {
+            throw new AppException("rate_limited", HttpStatusCode.TooManyRequests);
+        }
 
         var id = Guid.NewGuid();
         var message = new MessageBuilder
@@ -135,29 +137,5 @@ public sealed class SendCenterNotificationHandler(BlueMailDbContext db, ICurrent
             "notification", id.ToString(), null, JsonSerializer.Serialize(new { from = from.Value.Value, recipients = to.Count, accepted = sent })), ct);
         log.LogInformation("Notification {Id} of tenant {Tenant} from {Domain}: {Accepted}/{Count} recipients accepted", id, tenant, domain, sent, to.Count);
         return id;
-    }
-
-    /// <summary>The tenant's daily sending limit (the platform's outbound limit, else a default), counted in recipients per UTC day.</summary>
-    private async Task CountAsync(Guid tenant, int recipients, CancellationToken ct)
-    {
-        var limit = await db.Tenants.IgnoreQueryFilters().Where(t => t.Id == tenant).Select(t => t.OutboundDailyLimit).FirstOrDefaultAsync(ct);
-        if (limit <= 0)
-        {
-            limit = CenterNotifications.DefaultDailyRecipients;
-        }
-
-        var key = $"bm:notify:{DateTime.UtcNow:yyyyMMdd}:{tenant:N}";
-        var redis = valkey.GetDatabase();
-        var used = await redis.StringIncrementAsync(key, recipients);
-        if (used == recipients)
-        {
-            await redis.KeyExpireAsync(key, TimeSpan.FromHours(48));
-        }
-
-        if (used > limit)
-        {
-            await redis.StringDecrementAsync(key, recipients);
-            throw new AppException("rate_limited", HttpStatusCode.TooManyRequests);
-        }
     }
 }

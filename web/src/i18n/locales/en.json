@@ -573,6 +573,7 @@
     "error": {
       "from_not_allowed": "You cannot send from this address.",
       "already_sending": "This message is already being sent.",
+      "daily_send_limit": "Your organisation's daily sending limit is reached. Try again tomorrow.",
       "too_many_recipients": "Too many recipients (at most 500).",
       "invalid_recipient": "One of the addresses is not valid.",
       "attachment_infected": "An attachment is dangerous and cannot be sent.",

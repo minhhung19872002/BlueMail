@@ -29,6 +29,7 @@ internal static class ComposeErrors
                 "draft_not_found" => AppException.NotFound(code),
                 "draft_changed" or "already_sending" or "draft_sending" => AppException.Conflict(code),
                 "from_not_allowed" => AppException.Forbidden(code),
+                "daily_send_limit" => new AppException(code, System.Net.HttpStatusCode.TooManyRequests),
                 _ => AppException.BadRequest(code, e.Code.Contains(':', StringComparison.Ordinal)
                     ? new Dictionary<string, object?> { ["address"] = e.Code[(e.Code.IndexOf(':') + 1)..] }
                     : null),

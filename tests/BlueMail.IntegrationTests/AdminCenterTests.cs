@@ -583,6 +583,60 @@ public sealed class AdminCenterTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task The_organisations_daily_sending_limit_counts_recipients_from_the_web_mail_programs_and_notifications()
+    {
+        // BUG-122: tenants.outbound_daily_limit was set by the platform (docs/02 "giới hạn gửi/ngày") and never applied.
+        var (center, tenant, _, domain, tid) = await TenantWithDomainAsync();
+        using var _c = center;
+        var sub = Guid.NewGuid().ToString();
+        var email = $"lan@{domain}";
+        using var lan = stack.BlueIdClient(stack.BlueId.UserToken(sub, tid, email));
+        (await lan.GetAsync("/api/v1/me")).EnsureSuccessStatusCode();
+        await using (var scope = stack.BlueIdApi.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<BlueMail.Infrastructure.Persistence.BlueMailDbContext>();
+            await Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.ExecuteUpdateAsync(
+                Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.IgnoreQueryFilters(db.Tenants).Where(t => t.Id == tenant),
+                s => s.SetProperty(t => t.OutboundDailyLimit, 3));
+        }
+
+        async Task<HttpResponseMessage> Send(params string[] to)
+        {
+            var draft = await lan.PostAsJsonAsync("/api/v1/mail/drafts", new
+            {
+                state = new { from = email, to = to.Select(a => new { address = a }).ToArray(), subject = "Hạn mức", html = "<p>x</p>" },
+            });
+            draft.EnsureSuccessStatusCode();
+            var draftId = (await Body(draft)).GetProperty("data").GetProperty("id").GetGuid();
+            return await lan.PostAsJsonAsync($"/api/v1/mail/drafts/{draftId}/send", new { undoSeconds = 0 });
+        }
+
+        (await Send("a@partner.test", "b@partner.test")).StatusCode.Should().Be(HttpStatusCode.OK, "2 of 3");
+        var over = await Send("c@partner.test", "d@partner.test");
+        over.StatusCode.Should().Be(HttpStatusCode.TooManyRequests, await over.Content.ReadAsStringAsync());
+        (await Body(over)).GetProperty("code").GetString().Should().Be("daily_send_limit");
+
+        // A mail program (SMTP submission) shares the count: one more is allowed, then refused.
+        await using (var scope = stack.BlueIdApi.Services.CreateAsyncScope())
+        {
+            var submit = ActivatorUtilities.CreateInstance<BlueMail.Application.Features.Sending.RawSubmission>(scope.ServiceProvider); // the submission process's service
+            var login = new BlueMail.Application.Features.MailAccess.MailLogin(Guid.Parse(sub), tenant, email, "", null, null);
+            byte[] Raw(string rcpt) => System.Text.Encoding.ASCII.GetBytes(
+                $"From: {email}\r\nTo: {rcpt}\r\nSubject: smtp\r\nMessage-ID: <{Guid.NewGuid():N}@{domain}>\r\n\r\nx\r\n");
+            (await submit.SubmitAsync(login, ["e@partner.test"], new MemoryStream(Raw("e@partner.test")), CancellationToken.None)).Code.Should().Be(250);
+            var refused = await submit.SubmitAsync(login, ["f@partner.test"], new MemoryStream(Raw("f@partner.test")), CancellationToken.None);
+            refused.Code.Should().Be(550);
+        }
+
+        // Notification mail counts against the same allowance.
+        await using (var scope = stack.BlueIdApi.Services.CreateAsyncScope())
+        {
+            (await scope.ServiceProvider.GetRequiredService<BlueMail.Application.Features.Sending.TenantSendingLimit>()
+                .TryReserveAsync(tenant, 1, 0, CancellationToken.None)).Should().BeFalse("the day's 3 recipients are used");
+        }
+    }
+
+    [Fact]
     public async Task Settings_are_changed_all_or_nothing_against_the_etag_and_act_where_they_are_read()
     {
         var (center, tenant, _, _, tid) = await TenantWithDomainAsync();
