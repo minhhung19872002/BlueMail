@@ -1,0 +1,151 @@
+using System.Security.Cryptography.X509Certificates;
+using System.Text;
+using BlueMail.Smime;
+
+namespace BlueMail.UnitTests.SecureMail;
+
+public sealed class SmimeTests
+{
+    private static readonly TestPki Pki = new();
+    private static readonly X509Certificate2 An = Pki.Person("an@bluemail.test");
+    private static readonly X509Certificate2 Lan = Pki.Person("lan@doitac.test");
+
+    private static readonly byte[] Entity = Encoding.UTF8.GetBytes(
+        "Content-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: base64\r\n\r\n"
+        + Convert.ToBase64String(Encoding.UTF8.GetBytes("Kính gửi chị Lan,\nBáo giá đính kèm.\n")) + "\r\n");
+
+    private static SmimeTrust Trust(Func<X509Certificate2, X509Certificate2, CancellationToken, Task<RevocationResult>>? revocation = null) =>
+        new() { UseSystemRoots = false, OrganisationRoots = [Pki.Root], Revocation = revocation };
+
+    private static byte[] Message(byte[] smimeEntity) =>
+        [.. Encoding.ASCII.GetBytes("From: an@bluemail.test\r\nTo: lan@doitac.test\r\nSubject: x\r\nMIME-Version: 1.0\r\n"), .. smimeEntity];
+
+    [Fact]
+    public async Task A_signed_message_verifies_to_its_content_and_signer()
+    {
+        var signed = SmimeCms.Sign(Entity, An, [Pki.Intermediate, Pki.Root]);
+        Encoding.ASCII.GetString(signed).Should().StartWith("Content-Type: multipart/signed; protocol=\"application/pkcs7-signature\"; micalg=sha-256");
+
+        var opened = await SmimeCms.OpenAsync(Message(signed), [], Trust(), "an@bluemail.test");
+        opened.Error.Should().BeNull();
+        opened.Encrypted.Should().BeFalse();
+        opened.Content.Should().Equal(Entity);
+        var s = opened.Signatures.Should().ContainSingle().Subject;
+        (s.Status, s.Signer!.Thumbprint).Should().Be((SmimeSignatureStatus.Valid, An.Thumbprint));
+        s.SignedAt.Should().BeCloseTo(DateTimeOffset.UtcNow, TimeSpan.FromMinutes(1));
+        opened.Certificates.Select(c => c.Thumbprint).Should().Contain(An.Thumbprint).And.Contain(Pki.Intermediate.Thumbprint)
+            .And.NotContain(Pki.Root.Thumbprint, "the root is not sent");
+    }
+
+    [Fact]
+    public async Task A_changed_body_a_stranger_s_root_a_foreign_address_and_other_uses_are_told_apart()
+    {
+        var signed = Encoding.ASCII.GetString(SmimeCms.Sign(Entity, An, [Pki.Intermediate]));
+        var b64 = Convert.ToBase64String(Encoding.UTF8.GetBytes("Kính gửi chị Lan,\nBáo giá đính kèm.\n"));
+        var tampered = signed.Replace(b64, Convert.ToBase64String(Encoding.UTF8.GetBytes("Kính gửi chị Lan,\nĐổi số tài khoản.\n")), StringComparison.Ordinal);
+        (await SmimeCms.OpenAsync(Message(Encoding.ASCII.GetBytes(tampered)), [], Trust(), "an@bluemail.test")).Signatures[0].Status
+            .Should().Be(SmimeSignatureStatus.Invalid);
+
+        var other = new TestPki("Other");
+        (await SmimeCms.OpenAsync(Message(Encoding.ASCII.GetBytes(signed)), [], new SmimeTrust { UseSystemRoots = false, OrganisationRoots = [other.Root] },
+            "an@bluemail.test")).Signatures[0].Status.Should().Be(SmimeSignatureStatus.Untrusted);
+
+        (await SmimeCms.OpenAsync(Message(Encoding.ASCII.GetBytes(signed)), [], Trust(), "ceo@bluemail.test")).Signatures[0].Status
+            .Should().Be(SmimeSignatureStatus.AddressMismatch);
+
+        var server = Pki.Person("an@bluemail.test", emailProtection: false);
+        (await SmimeCms.OpenAsync(Message(SmimeCms.Sign(Entity, server, [Pki.Intermediate])), [], Trust(), "an@bluemail.test")).Signatures[0]
+            .Should().Match<SmimeSignature>(x => x.Status == SmimeSignatureStatus.Untrusted && x.Detail == "not_for_email");
+    }
+
+    [Fact]
+    public async Task An_expired_certificate_signs_nothing_and_revocation_comes_from_the_caller()
+    {
+        var old = Pki.Person("an@bluemail.test", DateTimeOffset.UtcNow.AddYears(-2), DateTimeOffset.UtcNow.AddDays(-1));
+        (await SmimeCms.OpenAsync(Message(SmimeCms.Sign(Entity, old, [Pki.Intermediate])), [], Trust(), "an@bluemail.test")).Signatures[0].Status
+            .Should().Be(SmimeSignatureStatus.Expired);
+
+        var signed = Message(SmimeCms.Sign(Entity, An, [Pki.Intermediate]));
+        var asked = new List<string>();
+        (await SmimeCms.OpenAsync(signed, [], Trust((c, issuer, _) =>
+        {
+            asked.Add(c.Subject + " by " + issuer.Subject);
+            return Task.FromResult(c.Thumbprint == An.Thumbprint ? RevocationResult.Revoked : RevocationResult.Good);
+        }), "an@bluemail.test")).Signatures[0].Status.Should().Be(SmimeSignatureStatus.Revoked);
+        asked.Should().HaveCount(1, "the person's certificate is checked first; revoked ends it");
+
+        (await SmimeCms.OpenAsync(signed, [], Trust((_, _, _) => Task.FromResult(RevocationResult.Unknown)), "an@bluemail.test")).Signatures[0].Status
+            .Should().Be(SmimeSignatureStatus.RevocationUnknown);
+        var all = new List<string>();
+        (await SmimeCms.OpenAsync(signed, [], Trust((c, _, _) =>
+        {
+            all.Add(c.Subject);
+            return Task.FromResult(RevocationResult.Good);
+        }), "an@bluemail.test")).Signatures[0].Status.Should().Be(SmimeSignatureStatus.Valid);
+        all.Should().HaveCount(2, "the person's and the intermediate's, not the root");
+    }
+
+    [Fact]
+    public async Task Encrypted_mail_opens_only_with_a_recipient_key_and_sign_then_encrypt_gives_both()
+    {
+        var sealedMail = Message(SmimeCms.Encrypt(Entity, [Lan, An]));
+        Encoding.ASCII.GetString(sealedMail).Should().Contain("application/pkcs7-mime; smime-type=enveloped-data");
+
+        var forLan = await SmimeCms.OpenAsync(sealedMail, [Lan], Trust(), "an@bluemail.test");
+        (forLan.Error, forLan.Encrypted).Should().Be(((string?)null, true));
+        forLan.Content.Should().Equal(Entity);
+        (await SmimeCms.OpenAsync(sealedMail, [An], Trust(), null)).Content.Should().Equal(Entity, "the sender reads the Sent copy");
+
+        var stranger = Pki.Person("x@bluemail.test");
+        (await SmimeCms.OpenAsync(sealedMail, [stranger], Trust(), null)).Error.Should().Be("no_key");
+
+        var both = Message(SmimeCms.Encrypt(SmimeCms.Sign(Entity, An, [Pki.Intermediate]), [Lan, An]));
+        var opened = await SmimeCms.OpenAsync(both, [Lan], Trust(), "an@bluemail.test");
+        (opened.Encrypted, opened.Signatures.Single().Status, opened.Error).Should().Be((true, SmimeSignatureStatus.Valid, (string?)null));
+        opened.Content.Should().Equal(Entity);
+    }
+
+    [Fact]
+    public async Task Gcm_is_announced_by_signers_and_a_changed_byte_does_not_open()
+    {
+        var signed = await SmimeCms.OpenAsync(Message(SmimeCms.Sign(Entity, An, [Pki.Intermediate])), [], Trust(), "an@bluemail.test");
+        var capabilities = signed.Signatures[0].Capabilities;
+        capabilities.Should().StartWith(AuthEnveloped.OidAes256Gcm);
+        SmimeCms.ReadsGcm(capabilities).Should().BeTrue();
+        SmimeCms.ReadsGcm([SmimeCms.OidAes256Cbc]).Should().BeFalse();
+
+        var sealedMail = SmimeCms.Encrypt(Entity, [Lan, An], gcm: true);
+        Encoding.ASCII.GetString(sealedMail).Should().Contain("smime-type=authEnveloped-data");
+        var opened = await SmimeCms.OpenAsync(Message(sealedMail), [Lan], Trust(), null);
+        (opened.Error, opened.Encrypted).Should().Be(((string?)null, true));
+        opened.Content.Should().Equal(Entity);
+        (await SmimeCms.OpenAsync(Message(sealedMail), [Pki.Person("x@bluemail.test")], Trust(), null)).Error.Should().Be("no_key");
+
+        var der = MimeEntity.DecodedBody(sealedMail);
+        der[^20] ^= 1; // inside the ciphertext, before the tag
+        var changed = Encoding.ASCII.GetBytes("Content-Type: application/pkcs7-mime; smime-type=authEnveloped-data\r\nContent-Transfer-Encoding: base64\r\n\r\n"
+                                              + MimeEntity.Base64Lines(der));
+        (await SmimeCms.OpenAsync(Message(changed), [Lan], Trust(), null)).Error.Should().Be("malformed_smime");
+    }
+
+    [Fact]
+    public void Multipart_parts_keep_their_bytes_and_the_delimiter_owns_the_line_break()
+    {
+        var body = Encoding.ASCII.GetBytes("preamble\r\n--b\r\nA: 1\r\n\r\nx\r\n\r\n--b \r\nB: 2\r\n\r\ny\r\n--b--\r\nepilogue");
+        var parts = MimeEntity.Parts(body, "b")!;
+        parts.Select(p => Encoding.ASCII.GetString(p.Span)).Should().Equal("A: 1\r\n\r\nx\r\n", "B: 2\r\n\r\ny");
+        MimeEntity.Parts(Encoding.ASCII.GetBytes("--a\nA: 1\n\nx\n--a--\n"), "a")!.Select(p => Encoding.ASCII.GetString(p.Span)).Should().Equal("A: 1\n\nx");
+        MimeEntity.Parts(body, "zz").Should().BeNull();
+        MimeEntity.Canonical("a\nb\rc\r\n"u8).Should().Equal("a\r\nb\r\nc\r\n"u8.ToArray());
+    }
+
+    [Fact]
+    public void A_certificate_names_its_addresses_and_whether_mail_can_be_encrypted_to_it()
+    {
+        SmimeCms.Addresses(An).Should().Equal("an@bluemail.test");
+        SmimeCms.Addresses(Pki.Person("Old Style", subjectEmail: "Old@Bluemail.Test")).Should().Equal("old@bluemail.test");
+        SmimeCms.CanEncryptTo(Lan, DateTimeOffset.UtcNow).Should().BeTrue();
+        SmimeCms.CanEncryptTo(Lan, DateTimeOffset.UtcNow.AddYears(3)).Should().BeFalse("expired by then");
+        SmimeCms.CanEncryptTo(Pki.Person("s@bluemail.test", emailProtection: false), DateTimeOffset.UtcNow).Should().BeFalse();
+    }
+}

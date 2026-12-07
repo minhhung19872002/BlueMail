@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <IsPackable>true</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- CMS signing and enveloping: dotnet/runtime's own package (MIT), the one exception to "BCL only" (docs/00 D44). -->
+    <PackageReference Include="System.Security.Cryptography.Pkcs" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="BlueMail.UnitTests" />
+    <InternalsVisibleTo Include="BlueMail.InteropTests" />
+    <InternalsVisibleTo Include="BlueMail.FuzzTests" />
+  </ItemGroup>
+</Project>

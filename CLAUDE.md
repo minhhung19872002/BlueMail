@@ -145,7 +145,9 @@ Decisions: `docs/00-quyet-dinh-ky-thuat.md`. Bugs (including our own): `docs/08-
 
 ## Outlook parity (after Phase 13)
 - Feature list and gaps: `docs/11-so-sanh-outlook.md` (one row per Outlook option); left open on purpose:
-  S/MIME (needs System.Security.Cryptography.Pkcs or an own CMS), weather (an outside service gets the user's location).
+  weather (an outside service gets the user's location).
+- S/MIME (D44): `BlueMail.Smime` is the only project that references System.Security.Cryptography.Pkcs (the one exception to BCL-only
+  crypto). Its class is `SmimeCms` (a class named `Smime` would be hidden by the namespace). Interop: `SmimeInteropTests` (OpenSSL).
 - After delivery of meeting mail (`AwayDecliner.CheckAsync`, called from `MailboxRules` and `SystemMail`): `InviteTracker`
   records it in `mail.invite_messages` and trashes outdated invitations/answers when the user asked. Failures there are logged,
   never thrown: delivery must not depend on them. Bookings in mail (`ReservationImporter`) need DMARC pass and the user's option.

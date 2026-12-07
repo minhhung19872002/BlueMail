@@ -12,6 +12,7 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\BlueMail.Api\BlueMail.Api.csproj" />
     <ProjectReference Include="..\..\src\BlueMail.Mime\BlueMail.Mime.csproj" />
+    <ProjectReference Include="..\..\src\BlueMail.Smime\BlueMail.Smime.csproj" />
     <ProjectReference Include="..\..\src\BlueMail.Dns\BlueMail.Dns.csproj" />
     <ProjectReference Include="..\..\src\BlueMail.Dkim\BlueMail.Dkim.csproj" />
     <ProjectReference Include="..\..\src\BlueMail.Scanner\BlueMail.Scanner.csproj" />

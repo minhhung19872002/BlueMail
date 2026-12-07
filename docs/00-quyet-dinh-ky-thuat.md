@@ -641,3 +641,19 @@ BlueID gửi `user.deleted` với `permanent=true` (sau 30 ngày xoá mềm) và
   `autoReply` trả lời mọi người gửi, không hạn ngày (vẫn một lần mỗi người gửi mỗi khoảng, RFC 3834). Giá trị đề xuất của `address` là
   quản lý của người đó ở BlueID (`managerId`, đồng bộ vào `identity.users.manager_sub`).
 - Giới hạn: gỡ giấy phép thư thì hộp thư bị khoá và thư đến bị từ chối, nên BlueAdmin phải chạy bước của BlueMail trước khi gỡ giấy phép.
+
+## D44. S/MIME dùng `System.Security.Cryptography.Pkcs` (chủ sản phẩm chọn 2026-12-07)
+
+- Bối cảnh: S/MIME (RFC 8551) cần CMS (RFC 5652): ký, kiểm chữ ký, mã hoá và giải mã theo người nhận. BCL không có CMS; tự viết
+  CMS là nhiều mã mật mã tự làm hơn mức cần. Đến nay S/MIME là mục "để ngỏ có chủ ý" của docs/11.
+- Chọn: thêm gói `System.Security.Cryptography.Pkcs` (MIT, thuộc dotnet/runtime, cùng nhóm phát hành với BCL). Đây là ngoại lệ duy nhất
+  của nguyên tắc "mật mã chỉ từ BCL"; chỉ thư viện `BlueMail.Smime` được tham chiếu nó. Phần MIME quanh CMS (multipart/signed,
+  application/pkcs7-mime, tách phần theo byte) là mã của BlueMail.
+- Phạm vi như Outlook: ký (multipart/signed, SHA-256), mã hoá (enveloped-data; AES-GCM, tức authEnveloped-data RFC 5083/5084, khi mọi
+  người nhận đã báo hỗ trợ qua SMIMECapabilities, không thì AES-256-CBC), đọc thư đã ký/mã hoá, kiểm chữ ký (chuỗi tới gốc tin cậy tại
+  thời điểm ký, mục đích emailProtection, thu hồi OCSP/CRL qua `SafeHttpFetcher`, địa chỉ người ký khớp người gửi), người dùng nhập
+  .pfx/.p12 (khoá riêng mã hoá khi lưu bằng khoá của tenant), thu chứng thư người gửi từ thư đã ký để mã hoá thư trả lời, cài đặt
+  "luôn ký"/"luôn mã hoá", chính sách quản trị bật/tắt S/MIME và CA của tổ chức.
+- Không làm: token USB (PKCS#11, chữ ký số Việt Nam) phía máy chủ, vì khoá không rời token. Hướng sau này: ký phía trình duyệt hoặc
+  ứng dụng máy tính (docs/11).
+- Kiểm: `SmimeTests` (đơn vị), `SmimeInteropTests` (OpenSSL `smime`/`cms` hai chiều: ký, mã hoá, ký rồi mã hoá), mẫu MIME corpus, e2e.

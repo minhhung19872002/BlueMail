@@ -45,6 +45,7 @@ Mọi gói NuGet/npm và image chạy thật phải có trong bảng này trư�
 | EFCore.NamingConventions | 10.0.1 | Apache-2.0 | Tên bảng/cột snake_case |
 | Microsoft.AspNetCore.Identity.EntityFrameworkCore | 10.0.15 | MIT | ASP.NET Core Identity |
 | Microsoft.AspNetCore.DataProtection.EntityFrameworkCore | 10.0.15 | MIT | Lưu khoá Data Protection trong PostgreSQL |
+| System.Security.Cryptography.Pkcs | 10.0.15 | MIT (dotnet/runtime) | S/MIME: ký và mã hoá CMS (`SignedCms`, `EnvelopedCms`) trong `BlueMail.Smime`; ngoại lệ duy nhất của "chỉ BCL" cho mật mã (docs/00 D44) |
 | HtmlSanitizer | 11.0.26 | MIT | Lọc HTML thư đến phía máy chủ (PROMPT 1, 6.3); kéo theo AngleSharp 1.10.0 và AngleSharp.Css 1.4.0 (MIT) |
 | OpenIddict.AspNetCore | 7.9.0 | Apache-2.0 | Máy chủ OIDC (BlueID) |
 | OpenIddict.EntityFrameworkCore | 7.9.0 | Apache-2.0 | Lưu ứng dụng/thẻ OIDC |
