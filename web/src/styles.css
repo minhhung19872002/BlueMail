@@ -146,7 +146,7 @@ body { background: var(--bm-bg); color: var(--bm-text); }
 }
 
 @media print {
-  .bm-header, .bm-sider, .bm-list-toolbar, .bm-banner, .bm-attachments button { display: none !important; }
+  .bm-header, .bm-sider, .bm-app-rail, .bm-ribbon, .bm-list-toolbar, .bm-banner, .bm-attachments button { display: none !important; }
   .bm-panel { min-block-size: 0; padding: 0; }
   .bm-msg-frame { block-size: auto; min-block-size: 60vh; }
   /* Calendar print: the grid and its title only; events keep their colours. */

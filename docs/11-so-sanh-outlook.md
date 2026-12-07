@@ -6,6 +6,8 @@ Giao diện web BlueMail làm theo Outlook trên web.
 
 Ký hiệu: ✅ có · ⚠️ có một phần · ❌ chưa có · — không áp dụng.
 
+Tự nghiệm thu (bắt đầu 2026-12-07): mỗi dòng ✅ cần một phép thử ghi ở cột Ghi chú ("Kiểm: …"): e2e Playwright ở 1366×768 và 375×812, không cuộn ngang; dòng chỉ có phía máy chủ thì integration test. Lỗi tìm ra ghi ở docs/08 (đỏ rồi xanh). Đợt 1: 10 dòng chưa có phép thử nào (`outlook-audit1.spec.ts`), tìm ra BUG-120, BUG-121.
+
 ## Thư
 
 | Outlook | BlueMail | Ghi chú |
@@ -13,19 +15,19 @@ Ký hiệu: ✅ có · ⚠️ có một phần · ❌ chưa có · — không á
 | Giao diện: ribbon Tệp / Trang chủ / Xem / Trợ giúp (đầy đủ hoặc gọn), màu Fluent, cột thư mục có biểu tượng, danh sách và ngăn đọc là hai khung | ✅ | Trên máy tính; điện thoại giữ thanh lệnh gọn của danh sách như Outlook mobile. Ribbon tác động lên các hội thoại đã tick, nếu không thì hội thoại đang mở; mờ khi không có gì để tác động |
 | Reading Pane options: Mark as read (khi xem / sau N giây / khi chuyển thư / không tự động) | ✅ | Cài đặt → Giao diện → Đánh dấu đã đọc (theo tài khoản, mọi thiết bị) |
 | Conversation settings: Newest messages on top / bottom | ✅ | Cài đặt → Chung → Thứ tự thư trong hội thoại (mặc định cũ nhất trên cùng); thư cũ gấp lại vẫn là một nút |
-| Ngăn đọc bên phải / dưới / tắt | ✅ | Mặc định bên phải như Outlook trên web; mật độ hiển thị |
+| Ngăn đọc bên phải / dưới / tắt | ✅ | Mặc định bên phải như Outlook trên web; mật độ hiển thị · Kiểm: e2e `outlook-audit1.spec.ts` › "reading pane on the right, below the list, or off" (1366×768, 375×812) |
 | Text size (cỡ chữ danh sách thư và ngăn đọc) | ✅ | Cài đặt › Giao diện › "Cỡ chữ": Nhỏ / Vừa / Lớn / Rất lớn (0,9 / 1 / 1,15 / 1,3), phóng cả chữ và khoảng cách của danh sách thư và ngăn đọc như Outlook; lưu theo tài khoản, áp dụng trên mọi thiết bị |
 | Show sender images (ảnh người gửi trong danh sách) | ✅ | Cài đặt › Chung › "Hiện ảnh người gửi trong danh sách thư" (mặc định bật): tắt thì danh sách dạng thẻ bỏ cột ảnh, chừa chỗ cho tiêu đề; điện thoại vốn không hiện ảnh |
 | Message format: phông chữ mặc định | ✅ | Cài đặt › Chung › "Phông chữ mặc định của thư": kiểu (không chân / có chân / đơn cách) và cỡ (nhỏ / lớn / rất lớn); trình soạn thảo viết bằng phông đó, máy chủ bọc thân thư HTML trong một khối mang phông đó khi gửi nên người nhận thấy như người viết; chữ đã định dạng riêng giữ phông của nó; để Mặc định thì không thêm gì. Outlook cho chọn mọi phông của máy; BlueMail giới hạn ở ba bộ phông của trình soạn thảo |
 | Link preview (xem trước liên kết khi soạn) | ✅ | Cài đặt › Chung › "Xem trước liên kết trong thư" (mặc định bật): dán đúng một địa chỉ http/https thì sau đoạn văn có một thẻ (bảng một ô) gồm tiêu đề có link, mô tả và tên trang, đọc từ Open Graph / `<title>` / description; xoá như xoá bảng. Máy chủ đọc trang qua `SafeHttpFetcher` (chỉ cổng 80/443, kiểm tra địa chỉ ở mỗi kết nối và mỗi lần chuyển hướng, không vào mạng nội bộ, 256 KB đầu, chỉ text/html); chỉ lấy chữ, không lấy ảnh của trang (người gửi không lộ gì cho trang đó ngoài một lần tải từ máy chủ) |
-| Message preview (văn bản xem trước, tệp đính kèm trong danh sách) | ✅ | Hai tuỳ chọn trong Cài đặt; chip tệp "+N" như Outlook |
+| Message preview (văn bản xem trước, tệp đính kèm trong danh sách) | ✅ | Hai tuỳ chọn trong Cài đặt; chip tệp "+N" như Outlook · Kiểm: e2e `outlook-audit1.spec.ts` › "attachments above the text … list preview of text and files can be hidden" (1366×768, 375×812) |
 | My Day (lịch hôm nay và việc cần làm cạnh thư) | ✅ | Nút ở thanh trên: ngăn bên phải có tab Lịch (chuyển ngày) và Việc cần làm (thêm, xong, quan trọng) |
-| Tệp đính kèm trên đầu thư, "2 attachments (140 KB)", Save all | ✅ | Tải tất cả dạng .zip |
+| Tệp đính kèm trên đầu thư, "2 attachments (140 KB)", Save all | ✅ | Tải tất cả dạng .zip · Kiểm: e2e `outlook-audit1.spec.ts` › "attachments above the text … Download all as .zip …" (1366×768, 375×812) |
 | Xem tệp Word/Excel/PowerPoint đính kèm trong trình duyệt | ⚠️ | Nút "Xem" mở tệp bằng BlueOffice, chỉ đọc (BlueMail là máy chủ WOPI, docs/16). Phía BlueMail có phép thử `OfficeViewTests` với BlueOffice giả; chờ trang mở tệp của BlueOffice để thử thật. Lưu vào / đính kèm từ BlueDrive: chờ hợp đồng với Drive |
 | Danh sách 3 dòng, ảnh đại diện, nhóm theo ngày | ✅ | Hôm nay / Hôm qua / Tuần này / Tuần trước / tháng… theo múi giờ người dùng |
 | Focused / Other | ✅ | Thẻ Chính / Quảng cáo / Mạng xã hội / Cập nhật / Diễn đàn |
 | Yêu thích ở đầu cột thư mục | ✅ | Ghim mọi thư mục/nhãn |
-| Thanh ứng dụng Thư / Lịch / Danh bạ / Việc | ✅ | Trên điện thoại nằm trong menu |
+| Thanh ứng dụng Thư / Lịch / Danh bạ / Việc | ✅ | Trên điện thoại nằm trong menu · Kiểm: e2e `outlook-audit1.spec.ts` › "the app bar switches between Mail, Calendar, To Do and Contacts" (1366×768, 375×812) |
 | New Email, Reply, Reply All, Forward | ✅ | |
 | Forward as attachment | ✅ | `.eml` (message/rfc822) |
 | Attach Item (đính kèm một thư có sẵn khi soạn) | ✅ | Nút "Đính kèm thư" trong cửa sổ soạn: tìm trong hộp thư của mình, chọn hội thoại để đính kèm thư mới nhất dưới dạng .eml; máy chủ chỉ đọc thư từ hộp thư của người gửi |
@@ -40,7 +42,7 @@ Ký hiệu: ✅ có · ⚠️ có một phần · ❌ chưa có · — không á
 | Follow Up (cờ có hạn: Hôm nay, Ngày mai, Tuần này, Tuần sau, Không hạn, Tuỳ chỉnh có giờ nhắc) | ✅ | Menu "Gắn cờ" trên ribbon (máy tính), nút Theo dõi trên điện thoại: gắn cờ (sao, đồng bộ IMAP `\Flagged`) và tạo việc có hạn liên kết thư; hạn tuần này/tuần sau là thứ Sáu như Outlook |
 | Snooze, Schedule send, Undo send | ✅ | |
 | Pin (ghim lên đầu thư mục) | ✅ | Nút ghim trên thư và khi rê chuột trên danh sách; nhóm "Đã ghim" ở đầu trang đầu; từ khoá IMAP `$Pinned`, tìm bằng `is:pinned` |
-| "Empty my Deleted Items folder when signing out" | ✅ | Cài đặt "Làm trống Thùng rác khi đăng xuất": khi đăng xuất trên web, job nền xoá vĩnh viễn Thùng rác (giữ pháp lý vẫn được tôn trọng) |
+| "Empty my Deleted Items folder when signing out" | ✅ | Cài đặt "Làm trống Thùng rác khi đăng xuất": khi đăng xuất trên web, job nền xoá vĩnh viễn Thùng rác (giữ pháp lý vẫn được tôn trọng) · Kiểm: e2e `outlook-audit1.spec.ts` › "Empty Deleted Items when signing out asks the server to delete Trash forever …" (1366×768, 375×812) |
 | Empty Folder (Deleted Items, Junk) | ✅ | Nút "Làm trống thư mục" trên danh sách Thùng rác / Thư rác, hỏi xác nhận, xoá vĩnh viễn mọi thư (job nền, cả các trang sau); máy chủ chỉ cho xoá vĩnh viễn thư trong Thùng rác hoặc Thư rác, lưu giữ pháp lý vẫn được tôn trọng |
 | Mark all as read | ✅ | Nút trên thanh danh sách khi chưa chọn thư: mọi thư chưa đọc của thư mục (cả các trang sau), chạy nền |
 | Jump to (tới một ngày trong danh sách) | ✅ | Ô "Đi tới ngày" cạnh bộ lọc khi xếp theo ngày; danh sách từ cuối ngày đó trở về trước, giữ trong URL |
@@ -61,7 +63,7 @@ Ký hiệu: ✅ có · ⚠️ có một phần · ❌ chưa có · — không á
 | Sort by From / Size / Subject | ✅ | Menu "Sắp xếp" trên danh sách; danh sách > 10.000 thư khớp vẫn theo ngày và báo rõ (D30) |
 | Quick Steps | ✅ | Tạo/sửa trong "Quản lý Quick Steps…" (tối đa 20 bước, mỗi bước 5 thao tác có thể hoàn tác); chạy từ thanh công cụ thư |
 | Clean Up (xoá thư lặp trong hội thoại) | ✅ | Menu "…" của hội thoại → Dọn dẹp hội thoại: thư được thư sau trích nguyên văn vào Thùng rác (hoàn tác được); giữ thư có tệp, nháp, thư rất ngắn |
-| Reply with Meeting | ✅ | Menu "…" của hội thoại: mở sự kiện mới với tiêu đề hội thoại và mọi người trong hội thoại làm khách mời |
+| Reply with Meeting | ✅ | Menu "…" của hội thoại: mở sự kiện mới với tiêu đề hội thoại và mọi người trong hội thoại làm khách mời · Kiểm: e2e `outlook-audit1.spec.ts` › "Reply with Meeting opens a new event …" (1366×768, 375×812) |
 | Menu "…" của thư: Print (một thư), Open in new window, View message source, Save as EML | ✅ | "In thư này" chỉ in thư đó trong hội thoại; mở hội thoại trong cửa sổ riêng; xem nguồn; tải .eml |
 | Menu chuột phải trên thư trong danh sách | ✅ | Trả lời / Trả lời tất cả / Chuyển tiếp, Xoá, Lưu trữ, Di chuyển ›, Sao chép tới › (gắn nhãn), Đã đọc/Chưa đọc, Ghim, Phân loại ›, Gắn cờ, Tạm ẩn ›, Đặt thao tác nhanh, Báo cáo, Tìm liên quan › (thư từ người gửi, thư trong hội thoại), Xem › Mở trong cửa sổ mới; tác động lên các thư đã tick nếu thư được bấm nằm trong đó |
 | Customize actions (nút khi rê chuột trên danh sách) | ✅ | Cài đặt → Thao tác nhanh: chọn tối đa 4 trong Lưu trữ, Xoá, Ghim, Đã đọc/Chưa đọc, Gắn cờ, Tạm ẩn, Báo cáo thư rác; mục "Tuỳ chỉnh thao tác" trong menu "…" của thư |
@@ -80,7 +82,7 @@ Ký hiệu: ✅ có · ⚠️ có một phần · ❌ chưa có · — không á
 | Translate | — | Cần gửi nội dung thư tới dịch vụ dịch bên ngoài; không làm để thư không rời máy chủ |
 | Read Aloud, Zoom | — | Dùng tính năng của trình duyệt |
 | Send to OneNote | — | |
-| My Templates (mẫu thư) | ✅ | Lưu/chèn mẫu khi soạn thư (tên, tiêu đề, nội dung) |
+| My Templates (mẫu thư) | ✅ | Lưu/chèn mẫu khi soạn thư (tên, tiêu đề, nội dung) · Kiểm: e2e `outlook-audit1.spec.ts` › "My Templates: save a message as a template and insert it into a new one" (1366×768, 375×812) |
 | Automatic Replies: thư riêng cho người ngoài tổ chức, Block my calendar | ✅ | Trả lời tự động có thể dùng một thư khác cho người gửi ngoài tổ chức; "Chặn lịch của tôi trong thời gian này" tạo một mục Vắng mặt (Show As: Out of Office) trên lịch theo đúng khoảng ngày, tắt trả lời tự động thì gỡ. "Từ chối lời mời họp mới trong thời gian này": lời mời mới (chưa trả lời) bắt đầu trong khoảng vắng mặt được trả lời Từ chối ngay, cả lời mời từ ngoài (qua MX) lẫn trong tổ chức |
 | AutoArchive | ✅ | Cài đặt › "Tự lưu trữ thư đã đọc trong Hộp thư đến" sau 7/30/90/180/365 ngày: thư đã đọc, không gắn sao, không ghim, cũ hơn mốc đó rời Hộp thư đến (vẫn trong Tất cả thư); job chạy mỗi giờ qua đường thay đổi bình thường (IMAP thấy ngay) |
 | Message arrival: Play a sound | ✅ | Cài đặt "Phát âm báo khi có thư mới" (tiếng chuông ngắn bằng Web Audio, khi web đang mở) |
@@ -97,7 +99,7 @@ Ký hiệu: ✅ có · ⚠️ có một phần · ❌ chưa có · — không á
 | Lặp lại (hằng ngày, ngày làm việc, tuần, tháng, năm), hộp thoại Recurrence | ✅ | RRULE, EXDATE; xoá hoặc sửa riêng một lần ("Chỉ lần này": lần đó rời chuỗi và thành sự kiện riêng, khách nhận cập nhật chuỗi và lời mời mới) hoặc cả chuỗi; "Tùy chỉnh…" dùng chung hộp thoại với Việc: mỗi N ngày/tuần/tháng/năm, các thứ trong tuần, "thứ Hai thứ hai của tháng", kết thúc vào ngày / sau N lần. Quy tắc từ lời mời mà hộp thoại không hiển thị được (BYMONTHDAY…) được giữ nguyên |
 | Nhắc (reminder) | ✅ | Trong trang và thông báo máy tính khi BlueMail đang mở |
 | "Send updates only to added or deleted attendees" | ✅ | Khi chỉ danh sách khách thay đổi, hộp thoại hỏi gửi cập nhật cho người được thêm/bị xoá hay cho tất cả |
-| Print calendar | ✅ | Nút "In lịch" trên thanh lịch: in khung ngày/tuần/tháng đang xem với tiêu đề, giữ màu sự kiện, bỏ thanh công cụ |
+| Print calendar | ✅ | Nút "In lịch" trên thanh lịch: in khung ngày/tuần/tháng đang xem với tiêu đề, giữ màu sự kiện, bỏ thanh công cụ · Kiểm: e2e `outlook-audit1.spec.ts` › "Print calendar prints the shown view (BUG-121)" (1366×768, 375×812) |
 | Duplicate event | ✅ | Nút "Nhân bản" trong chi tiết sự kiện: mở sự kiện mới với cùng tiêu đề, giờ, địa điểm, khách, lặp lại, nhắc, màu |
 | Huỷ cuộc họp (thông báo khách) | ✅ | iMIP CANCEL |
 | Next 7 Days, Schedule view | ✅ | Chế độ "Lịch biểu": 7 ngày tới dạng danh sách theo ngày |
@@ -130,14 +132,14 @@ Ký hiệu: ✅ có · ⚠️ có một phần · ❌ chưa có · — không á
 | Address Book (danh bạ tổ chức) | ✅ | |
 | Forward Contact (vCard), nhập/xuất | ✅ | vCard 2.1–4.0, CSV Google/Outlook |
 | People Favorites (liên hệ yêu thích) | ✅ | Nút sao trên từng liên hệ, tab "Yêu thích" trong Danh bạ |
-| Add to Outlook contacts (từ thư) | ✅ | Menu "…" của thư: "Thêm … vào danh bạ" (báo nếu đã có) |
+| Add to Outlook contacts (từ thư) | ✅ | Menu "…" của thư: "Thêm … vào danh bạ" (báo nếu đã có) · Kiểm: e2e `outlook-audit1.spec.ts` › "Add the sender to contacts from the message, and the contact's Emails search" (1366×768, 375×812) |
 | Gộp liên hệ trùng | ✅ | |
 | Share Contacts, Open Shared Contacts | ✅ | Chia sẻ chỉ xem cho đồng nghiệp cùng tổ chức; ô "Danh bạ của" để mở danh bạ được chia sẻ |
 | Mail Merge | ✅ | Từ một nhóm danh bạ: mỗi người một thư riêng ({{name}}, {{fullName}}, {{email}}), gửi qua đường gửi thường, tối đa 100 |
 | Chi tiết liên hệ: Department, Web page, Birthday, Addresses | ✅ | Phòng ban, Trang web (chỉ http/https), Ngày sinh (có hoặc không rõ năm), tối đa 10 địa chỉ; vCard ORG;unit, URL, BDAY, ADR và cột CSV kiểu Outlook/Google |
 | Chi tiết liên hệ: Nickname, Manager's name, Anniversary | ✅ | Biệt danh, Tên người quản lý, Ngày kỷ niệm; vCard NICKNAME, X-MS-MANAGER (thuộc tính của Outlook), ANNIVERSARY (đọc cả X-ANNIVERSARY); cột CSV "Nickname", "Manager's Name", "Anniversary" như Outlook; gộp liên hệ giữ lại |
 | Lịch sinh nhật và ngày kỷ niệm | ✅ | Sinh nhật của liên hệ hiện cả ngày trên lịch của mình mỗi năm (29/2 sang 28/2 năm thường), chỉ xem, "Mở liên hệ"; người xem lịch chia sẻ không thấy Ngày kỷ niệm của liên hệ cũng hiện hằng năm (mục chỉ đọc, "Mở liên hệ"). |
-| Contact card › Emails (thư qua lại với liên hệ) | ✅ | Nút tìm trên từng liên hệ: mọi thư từ hoặc tới bất kỳ địa chỉ nào của người đó |
+| Contact card › Emails (thư qua lại với liên hệ) | ✅ | Nút tìm trên từng liên hệ: mọi thư từ hoặc tới bất kỳ địa chỉ nào của người đó · Kiểm: e2e `outlook-audit1.spec.ts` › "Add the sender to contacts from the message, and the contact's Emails search" (1366×768, 375×812) |
 | Meeting / Follow Up từ liên hệ | ✅ | Nút Họp (sự kiện mới mời liên hệ) và Theo dõi (việc cần làm hạn ngày mai) |
 
 ## Việc cần làm

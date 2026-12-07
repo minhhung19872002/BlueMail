@@ -178,7 +178,9 @@ public sealed class OutgoingDispatcher(IServiceScopeFactory scopes, BmSettings s
                 case RecipientStatus.Ok:
                     foreach (var mb in r.MailboxIds)
                     {
-                        if (!await HasMessageAsync(db, r.TenantId, mb, rfcId, ct))
+                        // Mail to myself: my mailbox already holds the Sent copy with this Message-ID; the inbox copy is a
+                        // second message (Outlook: one in Sent Items, one in the Inbox), so two copies mean "delivered" (BUG-120).
+                        if (await CountMessagesAsync(db, r.TenantId, mb, rfcId, ct) < (mb == o.MailboxId ? 2 : 1))
                         {
                             // Internal mail goes through the recipient's rules too: blocks, filters, forwarding, vacation (PROMPT 6.8).
                             var rules = sp.GetRequiredService<Rules.MailboxRules>();
@@ -262,6 +264,9 @@ public sealed class OutgoingDispatcher(IServiceScopeFactory scopes, BmSettings s
 
     public static Task<bool> HasMessageAsync(BlueMailDbContext db, Guid tenant, Guid mailbox, string rfcId, CancellationToken ct) =>
         db.Messages.IgnoreQueryFilters().AnyAsync(m => m.TenantId == tenant && m.MailboxId == mailbox && m.RfcMessageId == rfcId && m.ExpungedAt == null && m.DeletedAt == null, ct);
+
+    private static Task<int> CountMessagesAsync(BlueMailDbContext db, Guid tenant, Guid mailbox, string rfcId, CancellationToken ct) =>
+        db.Messages.IgnoreQueryFilters().CountAsync(m => m.TenantId == tenant && m.MailboxId == mailbox && m.RfcMessageId == rfcId && m.ExpungedAt == null && m.DeletedAt == null, ct);
 
     /// <returns>The id of the stored message.</returns>
     public static async Task<Guid> DeliverRawAsync(PgMailStore store, Guid tenant, byte[] raw, MailboxDelivery target, CancellationToken ct)

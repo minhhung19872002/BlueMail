@@ -137,6 +137,31 @@ public class SendingTests(StackFixture stack)
          select m.Id).CountAsync());
 
     [Fact]
+    public async Task Mail_to_myself_arrives_in_my_inbox_as_well_as_sent_once_even_when_dispatched_again()
+    {
+        // BUG-120: the Sent copy has the same Message-ID, so the inbox copy was taken for an earlier delivery and skipped.
+        using var api = await Client("priya@acme.test");
+        var draftId = await SaveDraft(api, new
+        {
+            to = new[] { new { name = (string?)null, address = "priya@acme.test" }, new { name = (string?)null, address = "tomas@acme.test" } },
+            subject = "Ghi chú cho mình " + Guid.NewGuid().ToString("N")[..8], html = "<p>Nhớ gọi lại</p>",
+        });
+        var send = await Data(await api.PostAsJsonAsync($"/api/v1/mail/drafts/{draftId}/send", new { undoSeconds = 0 }));
+        var outgoingId = send.GetProperty("outgoingId").GetGuid();
+        await MakeDue(outgoingId);
+        await Dispatcher.RunOnceAsync(default);
+        // A crash after submitting: the next dispatcher must not add a third copy.
+        await Db(db => db.Outgoing.IgnoreQueryFilters().Where(o => o.Id == outgoingId).ExecuteUpdateAsync(o => o
+            .SetProperty(x => x.Status, OutgoingStatus.Submitting).SetProperty(x => x.ClaimedAt, DateTimeOffset.UtcNow.AddMinutes(-10))));
+        await Dispatcher.RunOnceAsync(default);
+
+        var rfcId = (await Db(db => db.Outgoing.IgnoreQueryFilters().AsNoTracking().SingleAsync(o => o.Id == outgoingId))).RfcMessageId.Trim('<', '>');
+        (await CountMessages("priya@acme.test", rfcId, SystemLabels.Sent)).Should().Be(1);
+        (await CountMessages("priya@acme.test", rfcId, SystemLabels.Inbox)).Should().Be(1, "as in Outlook: one copy in Sent Items, one in the Inbox");
+        (await CountMessages("tomas@acme.test", rfcId, SystemLabels.Inbox)).Should().Be(1);
+    }
+
+    [Fact]
     public async Task Send_undo_resend_and_crash_safe_dispatch_never_duplicates()
     {
         using var api = await Client("priya@acme.test");
