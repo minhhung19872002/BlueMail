@@ -109,7 +109,7 @@ internal sealed class ImportFailedException(string code) : Exception(code)
 }
 
 /// <summary>One execution of a job: counters, heartbeat, errors, and the source-specific loops.</summary>
-internal sealed class ImportRun(IServiceProvider sp, ImportJob job)
+internal sealed partial class ImportRun(IServiceProvider sp, ImportJob job)
 {
     private readonly BlueMailDbContext _db = sp.GetRequiredService<BlueMailDbContext>();
     private readonly PgMailStore _store = sp.GetRequiredService<PgMailStore>();
@@ -134,6 +134,9 @@ internal sealed class ImportRun(IServiceProvider sp, ImportJob job)
         {
             case ImportSource.Imap:
                 await RunImapAsync(access, labels, ct);
+                break;
+            case ImportSource.M365 or ImportSource.Google:
+                await RunCloudAsync(access, labels, ct);
                 break;
             default:
                 await RunFileAsync(access, labels, ct);
@@ -465,7 +468,7 @@ internal sealed class ImportRun(IServiceProvider sp, ImportJob job)
 
         await _db.ImportJobs.IgnoreQueryFilters().Where(j => j.Id == job.Id).ExecuteUpdateAsync(j => j
             .SetProperty(x => x.Total, _total).SetProperty(x => x.Imported, _imported).SetProperty(x => x.Skipped, _skipped)
-            .SetProperty(x => x.Failed, _failed).SetProperty(x => x.CurrentFolder, _folder)
+            .SetProperty(x => x.Failed, _failed).SetProperty(x => x.CurrentFolder, _folder).SetProperty(x => x.Report, ReportJson())
             .SetProperty(x => x.LockedUntil, DateTimeOffset.UtcNow + ImportWorker.Lease), ct);
     }
 
@@ -477,6 +480,7 @@ internal sealed class ImportRun(IServiceProvider sp, ImportJob job)
             .SetProperty(x => x.Status, error is null ? JobStatus.Done : JobStatus.Failed).SetProperty(x => x.Error, error)
             .SetProperty(x => x.Total, _total).SetProperty(x => x.Imported, _imported).SetProperty(x => x.Skipped, _skipped)
             .SetProperty(x => x.Failed, _failed).SetProperty(x => x.FinishedAt, DateTimeOffset.UtcNow).SetProperty(x => x.LockedUntil, (DateTimeOffset?)null)
+            .SetProperty(x => x.Report, ReportJson())
             .SetProperty(x => x.PasswordCipher, (byte[]?)null), ct);
     }
 }

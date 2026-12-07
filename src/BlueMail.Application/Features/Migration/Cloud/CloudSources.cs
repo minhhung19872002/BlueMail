@@ -1,0 +1,729 @@
+using System.Globalization;
+using System.Text.Json;
+using BlueMail.Application.Features.Calendar;
+using BlueMail.Application.Features.Contacts;
+using BlueMail.Domain.Mail;
+
+namespace BlueMail.Application.Features.Migration.Cloud;
+
+/// <summary>A message's bytes and state at the source.</summary>
+internal sealed record CloudMessage(Stream Content, IReadOnlyList<string> System, IReadOnlyList<IReadOnlyList<string>> User, bool Seen, DateTimeOffset? Date);
+
+/// <summary>A message listed at the source; its content is fetched only when it was not moved before.</summary>
+internal sealed record CloudMailRef(string Key, string Folder, Func<CancellationToken, Task<CloudMessage?>> LoadAsync);
+
+/// <summary>One person's data at Microsoft 365 or Google Workspace, read only.</summary>
+internal interface ICloudSource : IDisposable
+{
+    /// <summary>Prefix of every source key of this person ("m365:anna@contoso.com:").</summary>
+    string KeyPrefix { get; }
+
+    /// <summary>Throws <see cref="ImportFailedException"/> (migration_source_user_not_found / migration_app_refused).</summary>
+    Task CheckUserAsync(CancellationToken ct);
+
+    IAsyncEnumerable<CloudMailRef> MailAsync(CancellationToken ct);
+
+    IAsyncEnumerable<MigratedEvent> EventsAsync(Action<string, string> unmapped, CancellationToken ct);
+
+    IAsyncEnumerable<MigratedContact> ContactsAsync(CancellationToken ct);
+
+    IAsyncEnumerable<MigratedRule> RulesAsync(CancellationToken ct);
+
+    /// <summary>Null when the source has no way to read signatures (Microsoft Graph).</summary>
+    IAsyncEnumerable<MigratedSignature>? SignaturesAsync(CancellationToken ct);
+}
+
+// ====================================================================================================================
+// Microsoft 365 (Microsoft Graph v1.0, application permissions Mail.Read, Calendars.Read, Contacts.Read,
+// MailboxSettings.Read, User.Read.All)
+// ====================================================================================================================
+
+internal sealed class GraphSource : ICloudSource
+{
+    private readonly CloudHttp _http;
+    private readonly CloudApi _api;
+    private readonly string _user;
+    private Dictionary<string, (string? System, IReadOnlyList<string>? Path, string Name)>? _folders;
+
+    public GraphSource(CloudHttp http, string directoryId, string clientId, string secret, string user)
+    {
+        _http = http;
+        _user = user.Trim().ToLowerInvariant();
+        _api = new CloudApi(http, ct => http.GraphTokenAsync(directoryId, clientId, secret, ct), http.GraphBase);
+        // Ids that survive moves between folders; times in UTC; bodies as text (event descriptions).
+        _api.Header("Prefer", "IdType=\"ImmutableId\", outlook.timezone=\"UTC\", outlook.body-content-type=\"text\"");
+    }
+
+    public string KeyPrefix => "m365:" + _user + ":";
+
+    private string U => _http.GraphBase + "/users/" + Uri.EscapeDataString(_user);
+
+    private static string? Next(JsonElement root, string _) => CloudMapping.Str(root, "@odata.nextLink");
+
+    public async Task CheckUserAsync(CancellationToken ct)
+    {
+        using var me = await _api.JsonAsync(U + "?$select=id,userPrincipalName,mail", ct);
+        if (me is null)
+        {
+            throw new ImportFailedException("migration_source_user_not_found");
+        }
+    }
+
+    // ---------- mail ----------
+
+    private static readonly (string WellKnown, string? System)[] WellKnown =
+    [
+        ("inbox", SystemLabels.Inbox), ("sentitems", SystemLabels.Sent), ("drafts", SystemLabels.Drafts), ("deleteditems", SystemLabels.Trash),
+        ("junkemail", SystemLabels.Spam), ("archive", null), ("outbox", "OUTBOX"),
+    ];
+
+    /// <summary>Every mail folder: its system label (or none for Archive), or its path as a user label.</summary>
+    private async Task<Dictionary<string, (string? System, IReadOnlyList<string>? Path, string Name)>> FoldersAsync(CancellationToken ct)
+    {
+        if (_folders is not null)
+        {
+            return _folders;
+        }
+
+        var special = new Dictionary<string, string?>(StringComparer.Ordinal);
+        foreach (var (name, system) in WellKnown)
+        {
+            using var f = await _api.JsonAsync(U + "/mailFolders/" + name + "?$select=id", ct);
+            if (f is not null && CloudMapping.Str(f.RootElement, "id") is { } id)
+            {
+                special[id] = system ?? "ARCHIVE";
+            }
+        }
+
+        var result = new Dictionary<string, (string?, IReadOnlyList<string>?, string)>(StringComparer.Ordinal);
+        async Task WalkAsync(string url, IReadOnlyList<string> parent)
+        {
+            var children = new List<(string Id, IReadOnlyList<string> Path, bool HasChildren)>();
+            await foreach (var f in _api.PagesAsync(url, "value", Next, ct))
+            {
+                var id = CloudMapping.Str(f, "id") ?? "";
+                var name = CloudMapping.Str(f, "displayName") ?? id;
+                if (f.TryGetProperty("isHidden", out var h) && h.ValueKind == JsonValueKind.True)
+                {
+                    continue;
+                }
+
+                var path = special.ContainsKey(id) ? (IReadOnlyList<string>)[] : [.. parent, name];
+                var system = special.GetValueOrDefault(id);
+                result[id] = system switch
+                {
+                    null => (null, path, name),
+                    "ARCHIVE" => (null, null, name),
+                    _ => (system, null, name),
+                };
+                var hasChildren = f.TryGetProperty("childFolderCount", out var cc) && cc.TryGetInt32(out var n) && n > 0;
+                children.Add((id, system is null ? path : [], hasChildren));
+            }
+
+            foreach (var (id, path, hasChildren) in children.Where(c => c.HasChildren))
+            {
+                await WalkAsync(U + "/mailFolders/" + Uri.EscapeDataString(id) + "/childFolders?$top=100", path);
+            }
+        }
+
+        await WalkAsync(U + "/mailFolders?$top=100", []);
+        return _folders = result;
+    }
+
+    public async IAsyncEnumerable<CloudMailRef> MailAsync([System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
+    {
+        foreach (var (folderId, (system, path, name)) in await FoldersAsync(ct))
+        {
+            if (system == "OUTBOX")
+            {
+                continue; // not sent yet at the source: not carried over
+            }
+
+            var url = U + "/mailFolders/" + Uri.EscapeDataString(folderId) + "/messages?$select=id,isRead,flag,receivedDateTime,isDraft&$top=100";
+            await foreach (var m in _api.PagesAsync(url, "value", Next, ct))
+            {
+                var id = CloudMapping.Str(m, "id") ?? "";
+                var seen = m.TryGetProperty("isRead", out var r) && r.ValueKind == JsonValueKind.True;
+                var flagged = m.TryGetProperty("flag", out var fl) && CloudMapping.Str(fl, "flagStatus") == "flagged";
+                var date = DateTimeOffset.TryParse(CloudMapping.Str(m, "receivedDateTime"), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var d) ? d : (DateTimeOffset?)null;
+                var labels = new List<string>();
+                if (system is not null)
+                {
+                    labels.Add(system);
+                }
+
+                if (flagged)
+                {
+                    labels.Add(SystemLabels.Starred);
+                }
+
+                IReadOnlyList<IReadOnlyList<string>> user = path is { Count: > 0 } ? [path] : [];
+                yield return new CloudMailRef(KeyPrefix + id, name, async c =>
+                {
+                    var file = await _api.DownloadAsync(U + "/messages/" + Uri.EscapeDataString(id) + "/$value", MailImporter.MaxMessageBytes, c);
+                    return file is null ? null : new CloudMessage(file, labels, user, seen, date);
+                });
+            }
+        }
+    }
+
+    // ---------- calendar ----------
+
+    public async IAsyncEnumerable<MigratedEvent> EventsAsync(Action<string, string> unmapped, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
+    {
+        await foreach (var e in _api.PagesAsync(U + "/calendar/events?$top=100", "value", Next, ct))
+        {
+            var master = Event(e, null);
+            if (master is null)
+            {
+                continue;
+            }
+
+            if (CloudMapping.Str(e, "type") != "seriesMaster")
+            {
+                yield return master;
+                continue;
+            }
+
+            var zoneName = e.TryGetProperty("recurrence", out var rec) && rec.TryGetProperty("range", out var range) ? CloudMapping.Str(range, "recurrenceTimeZone") : null;
+            var zone = CalendarLimits.Zone(CloudMapping.Zone(zoneName ?? CloudMapping.Str(e, "originalStartTimeZone")));
+            var rrule = CloudMapping.GraphRecurrence(rec, zone);
+            if (rrule is null)
+            {
+                unmapped(CloudMapping.Str(e, "subject") ?? "", "recurrence_unsupported");
+                yield return master with { RecurrenceRule = null };
+                continue;
+            }
+
+            // Changed and removed occurrences: the series' instances against what its rule produces.
+            var rule = RecurrenceRule.Parse(rrule);
+            var duration = master.End - master.Start;
+            var until = rule!.Until ?? (rule.Count is null ? DateTimeOffset.UtcNow.AddYears(2) : DateTimeOffset.MaxValue);
+            var expected = Recurrence.Expand(master.Start, duration, rule, zone, master.Start, until == DateTimeOffset.MaxValue ? master.Start.AddYears(10) : until.AddDays(1));
+            var windowEnd = expected.Count > 0 ? expected[^1].AddDays(1) : master.Start.AddDays(1);
+            var seen = new HashSet<DateTimeOffset>();
+            var exceptions = new List<MigratedEvent>();
+            var changedAt = new List<DateTimeOffset>();
+            for (var from = master.Start.AddDays(-1); from < windowEnd; from = from.AddDays(365))
+            {
+                var to = from.AddDays(365) < windowEnd ? from.AddDays(365) : windowEnd;
+                var url = U + "/events/" + Uri.EscapeDataString(CloudMapping.Str(e, "id") ?? "") + "/instances?startDateTime="
+                          + Uri.EscapeDataString(from.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture)) + "&endDateTime="
+                          + Uri.EscapeDataString(to.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture)) + "&$top=100";
+                await foreach (var i in _api.PagesAsync(url, "value", Next, ct))
+                {
+                    if (!DateTimeOffset.TryParse(CloudMapping.Str(i, "originalStart"), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var original))
+                    {
+                        continue;
+                    }
+
+                    original = Minute(original);
+                    seen.Add(original);
+                    if (CloudMapping.Str(i, "type") == "exception" && Event(i, null) is { } changed)
+                    {
+                        changedAt.Add(original);
+                        exceptions.Add(changed with
+                        {
+                            Key = master.Key + ":" + original.UtcTicks.ToString(CultureInfo.InvariantCulture), Uid = Invites.SplitUid(master.Uid, original),
+                            RecurrenceRule = null, ExceptionDates = [],
+                        });
+                    }
+                }
+            }
+
+            var removed = expected.Select(Minute).Where(x => !seen.Contains(x));
+            var exdates = removed.Concat(changedAt).Distinct().Order().ToList();
+            yield return master with { RecurrenceRule = rrule, ExceptionDates = exdates };
+            foreach (var x in exceptions)
+            {
+                yield return x;
+            }
+        }
+    }
+
+    private static DateTimeOffset Minute(DateTimeOffset t) => new(t.UtcTicks - (t.UtcTicks % TimeSpan.TicksPerMinute), TimeSpan.Zero);
+
+    private MigratedEvent? Event(JsonElement e, string? uidOverride)
+    {
+        var id = CloudMapping.Str(e, "id");
+        var uid = uidOverride ?? CloudMapping.Str(e, "iCalUId") ?? id;
+        if (id is null || uid is null || !e.TryGetProperty("start", out var s) || !e.TryGetProperty("end", out var en))
+        {
+            return null;
+        }
+
+        var allDay = e.TryGetProperty("isAllDay", out var ad) && ad.ValueKind == JsonValueKind.True;
+        if (Time(s, allDay) is not { } start || Time(en, allDay) is not { } end)
+        {
+            return null;
+        }
+
+        var attendees = new List<MigratedAttendee>();
+        if (e.TryGetProperty("attendees", out var att) && att.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var a in att.EnumerateArray())
+            {
+                if (a.TryGetProperty("emailAddress", out var ea) && CloudMapping.Str(ea, "address") is { Length: > 0 } address)
+                {
+                    attendees.Add(new MigratedAttendee(CloudMapping.Str(ea, "name"), address,
+                        CloudMapping.GraphResponse(a.TryGetProperty("status", out var st) ? CloudMapping.Str(st, "response") : null)));
+                }
+            }
+        }
+
+        var organizer = e.TryGetProperty("organizer", out var o) && o.TryGetProperty("emailAddress", out var oe) ? oe : default;
+        var isOrganizer = e.TryGetProperty("isOrganizer", out var io) && io.ValueKind == JsonValueKind.True;
+        var my = e.TryGetProperty("responseStatus", out var rs) ? CloudMapping.Str(rs, "response") : null;
+        var reminder = e.TryGetProperty("isReminderOn", out var ro) && ro.ValueKind == JsonValueKind.True && e.TryGetProperty("reminderMinutesBeforeStart", out var rm)
+                       && rm.TryGetInt32(out var minutes) ? minutes : (int?)null;
+        return new MigratedEvent(
+            KeyPrefix + "event:" + id, CloudMapping.Str(e, "changeKey") ?? CloudMapping.Version(e.GetRawText()), uid, CloudMapping.Str(e, "subject") ?? "",
+            e.TryGetProperty("location", out var loc) ? CloudMapping.Str(loc, "displayName") is { Length: > 0 } l ? l : null : null,
+            e.TryGetProperty("body", out var body) ? CloudMapping.Str(body, "content") is { Length: > 0 } b ? b.Trim() : null : null,
+            start, end, allDay, CloudMapping.Zone(CloudMapping.Str(e, "originalStartTimeZone")), null, [],
+            organizer.ValueKind == JsonValueKind.Object ? CloudMapping.Str(organizer, "address") : null,
+            organizer.ValueKind == JsonValueKind.Object ? CloudMapping.Str(organizer, "name") : null,
+            isOrganizer, attendees, isOrganizer ? null : my is "none" or "notResponded" or null ? null : CloudMapping.GraphResponse(my),
+            e.TryGetProperty("isCancelled", out var ic) && ic.ValueKind == JsonValueKind.True, reminder,
+            CloudMapping.GraphShowAs(CloudMapping.Str(e, "showAs")), CloudMapping.Str(e, "sensitivity") is "private" or "confidential");
+    }
+
+    /// <summary>A Graph dateTimeTimeZone (UTC, as asked in Prefer); all-day events keep their date at midnight UTC.</summary>
+    private static DateTimeOffset? Time(JsonElement t, bool allDay)
+    {
+        if (!DateTime.TryParse(CloudMapping.Str(t, "dateTime"), CultureInfo.InvariantCulture, DateTimeStyles.None, out var dt))
+        {
+            return null;
+        }
+
+        if (allDay)
+        {
+            return new DateTimeOffset(dt.Date, TimeSpan.Zero);
+        }
+
+        var zone = CalendarLimits.Zone(CloudMapping.Zone(CloudMapping.Str(t, "timeZone")));
+        var local = DateTime.SpecifyKind(dt, DateTimeKind.Unspecified);
+        return new DateTimeOffset(local, zone.GetUtcOffset(local)).ToUniversalTime();
+    }
+
+    // ---------- contacts ----------
+
+    public async IAsyncEnumerable<MigratedContact> ContactsAsync([System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
+    {
+        await foreach (var c in _api.PagesAsync(U + "/contacts?$top=100", "value", Next, ct))
+        {
+            yield return Contact(c, null);
+        }
+
+        var folders = new List<(string Id, string Name)>();
+        await foreach (var f in _api.PagesAsync(U + "/contactFolders?$top=100", "value", Next, ct))
+        {
+            folders.Add((CloudMapping.Str(f, "id") ?? "", CloudMapping.Str(f, "displayName") ?? ""));
+        }
+
+        foreach (var (id, name) in folders)
+        {
+            await foreach (var c in _api.PagesAsync(U + "/contactFolders/" + Uri.EscapeDataString(id) + "/contacts?$top=100", "value", Next, ct))
+            {
+                yield return Contact(c, name);
+            }
+        }
+    }
+
+    private static readonly string[] AddressParts = ["street", "city", "state", "postalCode", "countryOrRegion"];
+
+    private MigratedContact Contact(JsonElement c, string? folder)
+    {
+        var emails = c.TryGetProperty("emailAddresses", out var ea) && ea.ValueKind == JsonValueKind.Array
+            ? ea.EnumerateArray().Select(e => CloudMapping.Str(e, "address")).Where(a => !string.IsNullOrWhiteSpace(a)).Select(a => new LabeledValue(a!, null)).ToList()
+            : [];
+        var phones = new List<LabeledValue>();
+        if (CloudMapping.Str(c, "mobilePhone") is { Length: > 0 } mobile)
+        {
+            phones.Add(new LabeledValue(mobile, "mobile"));
+        }
+
+        foreach (var (prop, label) in new[] { ("businessPhones", "work"), ("homePhones", "home") })
+        {
+            if (c.TryGetProperty(prop, out var arr) && arr.ValueKind == JsonValueKind.Array)
+            {
+                phones.AddRange(arr.EnumerateArray().Select(p => p.GetString()).Where(p => !string.IsNullOrWhiteSpace(p)).Select(p => new LabeledValue(p!, label)));
+            }
+        }
+
+        var addresses = new List<LabeledValue>();
+        foreach (var (prop, label) in new[] { ("businessAddress", "work"), ("homeAddress", "home"), ("otherAddress", (string?)null) })
+        {
+            if (c.TryGetProperty(prop, out var a) && a.ValueKind == JsonValueKind.Object)
+            {
+                var text = string.Join(", ", AddressParts.Select(k => CloudMapping.Str(a, k))
+                    .Where(v => !string.IsNullOrWhiteSpace(v)));
+                if (text.Length > 0)
+                {
+                    addresses.Add(new LabeledValue(text, label));
+                }
+            }
+        }
+
+        var birthday = DateTimeOffset.TryParse(CloudMapping.Str(c, "birthday"), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var bd)
+            ? bd.UtcDateTime.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) : null;
+        var name = CloudMapping.Str(c, "displayName") is { Length: > 0 } dn ? dn
+            : string.Join(' ', new[] { CloudMapping.Str(c, "givenName"), CloudMapping.Str(c, "surname") }.Where(x => !string.IsNullOrWhiteSpace(x)));
+        var card = new ContactCard
+        {
+            DisplayName = name, Emails = emails, Phones = phones, Org = CloudMapping.Str(c, "companyName"), Title = CloudMapping.Str(c, "jobTitle"),
+            Department = CloudMapping.Str(c, "department"), Notes = CloudMapping.Str(c, "personalNotes"), Website = CloudMapping.Str(c, "businessHomePage"),
+            Addresses = addresses, Birthday = birthday, Nickname = CloudMapping.Str(c, "nickName"), Manager = CloudMapping.Str(c, "manager"),
+        };
+        return new MigratedContact(KeyPrefix + "contact:" + CloudMapping.Str(c, "id"), CloudMapping.Str(c, "changeKey"), card, folder);
+    }
+
+    // ---------- rules ----------
+
+    public async IAsyncEnumerable<MigratedRule> RulesAsync([System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
+    {
+        var folders = await FoldersAsync(ct);
+        var rules = new List<JsonElement>();
+        await foreach (var r in _api.PagesAsync(U + "/mailFolders/inbox/messageRules", "value", Next, ct))
+        {
+            rules.Add(r);
+        }
+
+        foreach (var r in rules.OrderBy(r => r.TryGetProperty("sequence", out var s) && s.TryGetInt32(out var n) ? n : int.MaxValue))
+        {
+            var rule = CloudMapping.GraphRule(r, id => folders.TryGetValue(id, out var f) ? (f.System == "OUTBOX" ? "OUTBOX" : f.System, f.Path) : (null, null));
+            yield return rule with { Key = KeyPrefix + "rule:" + rule.Key, Version = CloudMapping.Version(r.GetRawText()) };
+        }
+    }
+
+    /// <summary>Microsoft Graph has no API for Outlook signatures (they live in the mailbox's roaming settings).</summary>
+    public IAsyncEnumerable<MigratedSignature>? SignaturesAsync(CancellationToken ct) => null;
+
+    public void Dispose() => _api.Dispose();
+}
+
+// ====================================================================================================================
+// Google Workspace (service account with domain-wide delegation; gmail.readonly, calendar.readonly, contacts.readonly)
+// ====================================================================================================================
+
+internal sealed class GoogleSource : ICloudSource
+{
+    private readonly CloudHttp _http;
+    private readonly CloudApi _api;
+    private readonly string _user;
+    private readonly string _clientEmail;
+    private readonly string _key;
+    private Dictionary<string, IReadOnlyList<string>>? _labels;
+
+    public GoogleSource(CloudHttp http, string clientEmail, string privateKeyPem, string user)
+    {
+        _http = http;
+        _user = user.Trim().ToLowerInvariant();
+        _clientEmail = clientEmail;
+        _key = privateKeyPem;
+        _api = new CloudApi(http, ct => http.GoogleTokenAsync(clientEmail, privateKeyPem, _user, ct), http.GmailBase, http.CalendarBase, http.PeopleBase);
+    }
+
+    public string KeyPrefix => "google:" + _user + ":";
+
+    private string G => _http.GmailBase + "/users/me";
+
+    private static Func<JsonElement, string, string?> Next => (root, url) => CloudMapping.Str(root, "nextPageToken") is { Length: > 0 } t ? PageToken(url, t) : null;
+
+    internal static string PageToken(string url, string token)
+    {
+        var at = url.IndexOf("&pageToken=", StringComparison.Ordinal);
+        var bare = at < 0 ? url : url[..at];
+        return bare + (bare.Contains('?', StringComparison.Ordinal) ? "&" : "?") + "pageToken=" + Uri.EscapeDataString(token);
+    }
+
+    public async Task CheckUserAsync(CancellationToken ct)
+    {
+        if (await _http.GoogleTokenAsync(_clientEmail, _key, _user, ct) is null)
+        {
+            // The account itself signs in but not as this person: the address is not in the Workspace (or delegation is missing).
+            throw new ImportFailedException(await _http.GoogleTokenAsync(_clientEmail, _key, null, ct) is null ? "migration_app_refused" : "migration_source_user_not_found");
+        }
+    }
+
+    private async Task<Dictionary<string, IReadOnlyList<string>>> LabelsAsync(CancellationToken ct)
+    {
+        if (_labels is not null)
+        {
+            return _labels;
+        }
+
+        var result = new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal);
+        using var doc = await _api.JsonAsync(G + "/labels", ct);
+        if (doc is not null && doc.RootElement.TryGetProperty("labels", out var arr) && arr.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var l in arr.EnumerateArray().Where(l => CloudMapping.Str(l, "type") == "user"))
+            {
+                if (CloudMapping.Str(l, "id") is { } id && CloudMapping.Str(l, "name") is { Length: > 0 } name)
+                {
+                    result[id] = name.Split('/', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+                }
+            }
+        }
+
+        return _labels = result;
+    }
+
+    public async IAsyncEnumerable<CloudMailRef> MailAsync([System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
+    {
+        var labels = await LabelsAsync(ct);
+        await foreach (var m in _api.PagesAsync(G + "/messages?maxResults=500&includeSpamTrash=true", "messages", Next, ct))
+        {
+            var id = CloudMapping.Str(m, "id") ?? "";
+            yield return new CloudMailRef(KeyPrefix + id, "Gmail", async c =>
+            {
+                using var doc = await _api.JsonAsync(G + "/messages/" + Uri.EscapeDataString(id) + "?format=raw", c);
+                if (doc is null)
+                {
+                    return null;
+                }
+
+                var root = doc.RootElement;
+                if (root.TryGetProperty("sizeEstimate", out var se) && se.TryGetInt64(out var size) && size > MailImporter.MaxMessageBytes)
+                {
+                    throw new CloudTooLargeException();
+                }
+
+                var raw = CloudMapping.Str(root, "raw") ?? "";
+                var bytes = Convert.FromBase64String(raw.Replace('-', '+').Replace('_', '/').PadRight(raw.Length + ((4 - (raw.Length % 4)) % 4), '='));
+                var ids = root.TryGetProperty("labelIds", out var li) && li.ValueKind == JsonValueKind.Array ? li.EnumerateArray().Select(x => x.GetString() ?? "").ToList() : [];
+                var (system, user, seen) = CloudMapping.GmailLabels(ids, x => labels.GetValueOrDefault(x));
+                var date = long.TryParse(CloudMapping.Str(root, "internalDate"), NumberStyles.None, CultureInfo.InvariantCulture, out var ms)
+                    ? DateTimeOffset.FromUnixTimeMilliseconds(ms) : (DateTimeOffset?)null;
+                return new CloudMessage(new MemoryStream(bytes, writable: false), system, user, seen, date);
+            });
+        }
+    }
+
+    public async IAsyncEnumerable<MigratedEvent> EventsAsync(Action<string, string> unmapped, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
+    {
+        // Masters, single events and the changed or cancelled occurrences of series come in any order: collect, then match.
+        var all = new List<JsonElement>();
+        await foreach (var e in _api.PagesAsync(_http.CalendarBase + "/calendars/primary/events?maxResults=250&singleEvents=false&showDeleted=false", "items", Next, ct))
+        {
+            all.Add(e);
+        }
+
+        var masters = all.Where(e => CloudMapping.Str(e, "recurringEventId") is null && CloudMapping.Str(e, "status") != "cancelled")
+            .Select(e => (Raw: e, Event: Event(e, unmapped))).Where(x => x.Event is not null).ToDictionary(x => CloudMapping.Str(x.Raw, "id")!, x => x.Event!);
+        var extra = new Dictionary<string, List<DateTimeOffset>>(StringComparer.Ordinal);
+        var changed = new List<MigratedEvent>();
+        foreach (var e in all.Where(e => CloudMapping.Str(e, "recurringEventId") is not null))
+        {
+            var seriesId = CloudMapping.Str(e, "recurringEventId")!;
+            if (!masters.TryGetValue(seriesId, out var master) || !e.TryGetProperty("originalStartTime", out var ost) || Time(ost) is not { } original)
+            {
+                continue;
+            }
+
+            (extra.TryGetValue(seriesId, out var list) ? list : extra[seriesId] = []).Add(original.Time);
+            if (CloudMapping.Str(e, "status") != "cancelled" && Event(e, unmapped) is { } x)
+            {
+                changed.Add(x with { Uid = Invites.SplitUid(master.Uid, original.Time), RecurrenceRule = null, ExceptionDates = [] });
+            }
+        }
+
+        foreach (var (id, master) in masters)
+        {
+            yield return extra.TryGetValue(id, out var dates) ? master with { ExceptionDates = master.ExceptionDates.Concat(dates).Distinct().Order().ToList() } : master;
+        }
+
+        foreach (var x in changed)
+        {
+            yield return x;
+        }
+    }
+
+    private MigratedEvent? Event(JsonElement e, Action<string, string> unmapped)
+    {
+        var id = CloudMapping.Str(e, "id");
+        if (id is null || !e.TryGetProperty("start", out var s) || !e.TryGetProperty("end", out var en) || Time(s) is not { } start || Time(en) is not { } end)
+        {
+            return null;
+        }
+
+        string? rrule = null;
+        var exdates = new List<DateTimeOffset>();
+        if (e.TryGetProperty("recurrence", out var rec) && rec.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var line in rec.EnumerateArray().Select(l => l.GetString() ?? ""))
+            {
+                if (line.StartsWith("RRULE:", StringComparison.OrdinalIgnoreCase))
+                {
+                    rrule = line[6..];
+                }
+                else if (line.StartsWith("EXDATE", StringComparison.OrdinalIgnoreCase))
+                {
+                    exdates.AddRange(ExDates(line, start.Zone));
+                }
+            }
+
+            if (rrule is not null && RecurrenceRule.Parse(rrule) is null)
+            {
+                unmapped(CloudMapping.Str(e, "summary") ?? "", "recurrence_unsupported");
+                rrule = null;
+            }
+        }
+
+        var attendees = new List<MigratedAttendee>();
+        string? my = null;
+        if (e.TryGetProperty("attendees", out var att) && att.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var a in att.EnumerateArray())
+            {
+                if (CloudMapping.Str(a, "email") is not { Length: > 0 } address)
+                {
+                    continue;
+                }
+
+                var response = CloudMapping.GoogleResponse(CloudMapping.Str(a, "responseStatus"));
+                attendees.Add(new MigratedAttendee(CloudMapping.Str(a, "displayName"), address, response));
+                if (a.TryGetProperty("self", out var self) && self.ValueKind == JsonValueKind.True)
+                {
+                    my = response == "NEEDS-ACTION" ? null : response;
+                }
+            }
+        }
+
+        var organizer = e.TryGetProperty("organizer", out var o) ? o : default;
+        var isOrganizer = organizer.ValueKind == JsonValueKind.Object && organizer.TryGetProperty("self", out var os) && os.ValueKind == JsonValueKind.True;
+        int? reminder = null;
+        if (e.TryGetProperty("reminders", out var rem) && rem.TryGetProperty("overrides", out var ov) && ov.ValueKind == JsonValueKind.Array)
+        {
+            reminder = ov.EnumerateArray().Select(r => r.TryGetProperty("minutes", out var m) && m.TryGetInt32(out var n) ? n : (int?)null).Where(n => n is not null).Min();
+        }
+
+        return new MigratedEvent(
+            KeyPrefix + "event:" + id, CloudMapping.Str(e, "etag") ?? CloudMapping.Version(e.GetRawText()), CloudMapping.Str(e, "iCalUID") ?? id, CloudMapping.Str(e, "summary") ?? "",
+            CloudMapping.Str(e, "location"), CloudMapping.Str(e, "description"), start.Time, end.Time, start.AllDay, start.Zone, rrule, exdates,
+            organizer.ValueKind == JsonValueKind.Object ? CloudMapping.Str(organizer, "email") : null,
+            organizer.ValueKind == JsonValueKind.Object ? CloudMapping.Str(organizer, "displayName") : null,
+            isOrganizer, attendees, isOrganizer ? null : my, CloudMapping.Str(e, "status") == "cancelled", reminder,
+            CloudMapping.Str(e, "transparency") == "transparent" ? ShowAs.Free : CloudMapping.Str(e, "eventType") == "outOfOffice" ? ShowAs.OutOfOffice : ShowAs.Busy,
+            CloudMapping.Str(e, "visibility") is "private" or "confidential");
+    }
+
+    /// <summary>A Google EventDateTime: dateTime (RFC 3339) with its zone, or an all-day date (midnight UTC, as BlueMail keeps them).</summary>
+    private static (DateTimeOffset Time, bool AllDay, string Zone)? Time(JsonElement t)
+    {
+        var zone = CloudMapping.Zone(CloudMapping.Str(t, "timeZone"));
+        if (CloudMapping.Str(t, "dateTime") is { } dt && DateTimeOffset.TryParse(dt, CultureInfo.InvariantCulture, DateTimeStyles.None, out var at))
+        {
+            return (at.ToUniversalTime(), false, zone);
+        }
+
+        return DateOnly.TryParseExact(CloudMapping.Str(t, "date"), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var d)
+            ? (new DateTimeOffset(d.ToDateTime(TimeOnly.MinValue), TimeSpan.Zero), true, zone)
+            : null;
+    }
+
+    /// <summary>EXDATE lines: "EXDATE;TZID=Asia/Ho_Chi_Minh:20261210T090000,…", "EXDATE:20261210T020000Z", "EXDATE;VALUE=DATE:20261210".</summary>
+    internal static IEnumerable<DateTimeOffset> ExDates(string line, string defaultZone)
+    {
+        var colon = line.IndexOf(':', StringComparison.Ordinal);
+        if (colon < 0)
+        {
+            yield break;
+        }
+
+        var head = line[..colon];
+        var tz = head.Split(';').FirstOrDefault(p => p.StartsWith("TZID=", StringComparison.OrdinalIgnoreCase))?[5..] ?? defaultZone;
+        var zone = CalendarLimits.Zone(CloudMapping.Zone(tz));
+        foreach (var v in line[(colon + 1)..].Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            if (v.EndsWith('Z') && DateTime.TryParseExact(v, "yyyyMMdd'T'HHmmss'Z'", CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var u))
+            {
+                yield return new DateTimeOffset(u, TimeSpan.Zero);
+            }
+            else if (DateTime.TryParseExact(v, "yyyyMMdd'T'HHmmss", CultureInfo.InvariantCulture, DateTimeStyles.None, out var local))
+            {
+                yield return new DateTimeOffset(local, zone.GetUtcOffset(local)).ToUniversalTime();
+            }
+            else if (DateTime.TryParseExact(v, "yyyyMMdd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var day))
+            {
+                yield return new DateTimeOffset(day, TimeSpan.Zero);
+            }
+        }
+    }
+
+    public async IAsyncEnumerable<MigratedContact> ContactsAsync([System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
+    {
+        const string fields = "names,emailAddresses,phoneNumbers,organizations,biographies,birthdays,urls,addresses,nicknames";
+        await foreach (var p in _api.PagesAsync(_http.PeopleBase + "/people/me/connections?pageSize=1000&personFields=" + fields, "connections", Next, ct))
+        {
+            string? First(string list, string field) => p.TryGetProperty(list, out var arr) && arr.ValueKind == JsonValueKind.Array
+                ? arr.EnumerateArray().Select(x => CloudMapping.Str(x, field)).FirstOrDefault(v => !string.IsNullOrWhiteSpace(v)) : null;
+            List<LabeledValue> All(string list, string field) => p.TryGetProperty(list, out var arr) && arr.ValueKind == JsonValueKind.Array
+                ? arr.EnumerateArray().Where(x => !string.IsNullOrWhiteSpace(CloudMapping.Str(x, field)))
+                    .Select(x => new LabeledValue(CloudMapping.Str(x, field)!, CloudMapping.Str(x, "type") is { Length: > 0 } t ? t.ToLowerInvariant() : null)).ToList()
+                : [];
+            string? birthday = null;
+            if (p.TryGetProperty("birthdays", out var bds) && bds.ValueKind == JsonValueKind.Array && bds.EnumerateArray().FirstOrDefault() is { ValueKind: JsonValueKind.Object } bd
+                && bd.TryGetProperty("date", out var date))
+            {
+                int Part(string n) => date.TryGetProperty(n, out var v) && v.TryGetInt32(out var i) ? i : 0;
+                var (y, m, d) = (Part("year"), Part("month"), Part("day"));
+                birthday = m is >= 1 and <= 12 && d is >= 1 and <= 31
+                    ? (y > 0 ? y.ToString("D4", CultureInfo.InvariantCulture) : "-") + "-" + m.ToString("D2", CultureInfo.InvariantCulture) + "-" + d.ToString("D2", CultureInfo.InvariantCulture)
+                    : null;
+            }
+
+            var org = p.TryGetProperty("organizations", out var orgs) && orgs.ValueKind == JsonValueKind.Array ? orgs.EnumerateArray().FirstOrDefault() : default;
+            var card = new ContactCard
+            {
+                DisplayName = First("names", "displayName") ?? "", Emails = All("emailAddresses", "value"), Phones = All("phoneNumbers", "value"),
+                Org = org.ValueKind == JsonValueKind.Object ? CloudMapping.Str(org, "name") : null,
+                Title = org.ValueKind == JsonValueKind.Object ? CloudMapping.Str(org, "title") : null,
+                Department = org.ValueKind == JsonValueKind.Object ? CloudMapping.Str(org, "department") : null,
+                Notes = First("biographies", "value"), Website = First("urls", "value"), Addresses = All("addresses", "formattedValue"), Birthday = birthday,
+                Nickname = First("nicknames", "value"),
+            };
+            yield return new MigratedContact(KeyPrefix + "contact:" + CloudMapping.Str(p, "resourceName"), CloudMapping.Str(p, "etag"), card, null);
+        }
+    }
+
+    public async IAsyncEnumerable<MigratedRule> RulesAsync([System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
+    {
+        var labels = await LabelsAsync(ct);
+        using var doc = await _api.JsonAsync(G + "/settings/filters", ct);
+        if (doc is null || !doc.RootElement.TryGetProperty("filter", out var arr) || arr.ValueKind != JsonValueKind.Array)
+        {
+            yield break;
+        }
+
+        foreach (var f in arr.EnumerateArray())
+        {
+            var rule = CloudMapping.GmailFilter(f, id => labels.GetValueOrDefault(id));
+            yield return rule with { Key = KeyPrefix + "rule:" + rule.Key, Version = CloudMapping.Version(f.GetRawText()) };
+        }
+    }
+
+    public async IAsyncEnumerable<MigratedSignature>? SignaturesAsync([System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
+    {
+        using var doc = await _api.JsonAsync(G + "/settings/sendAs", ct);
+        if (doc is null || !doc.RootElement.TryGetProperty("sendAs", out var arr) || arr.ValueKind != JsonValueKind.Array)
+        {
+            yield break;
+        }
+
+        foreach (var s in arr.EnumerateArray())
+        {
+            if (CloudMapping.Str(s, "signature") is not { Length: > 0 } html || CloudMapping.Str(s, "sendAsEmail") is not { Length: > 0 } email)
+            {
+                continue;
+            }
+
+            var primary = s.TryGetProperty("isPrimary", out var ip) && ip.ValueKind == JsonValueKind.True;
+            var isDefault = s.TryGetProperty("isDefault", out var id) && id.ValueKind == JsonValueKind.True;
+            yield return new MigratedSignature(KeyPrefix + "signature:" + email.ToLowerInvariant(), "Gmail" + (primary ? "" : " - " + email), html,
+                primary ? null : email.ToLowerInvariant(), isDefault || primary);
+        }
+    }
+
+    public void Dispose() => _api.Dispose();
+}

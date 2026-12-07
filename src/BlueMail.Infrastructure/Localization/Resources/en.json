@@ -600,5 +600,21 @@
   "error.contact_email_taken": "This address already belongs to a person, group or contact in the organisation.",
   "mail.center.audit.contact.create": "Added an organisation mail contact",
   "mail.center.audit.contact.update": "Changed an organisation mail contact",
-  "mail.center.audit.contact.delete": "Removed an organisation mail contact"
+  "mail.center.audit.contact.delete": "Removed an organisation mail contact",
+  "error.migration_connection_not_found": "No such migration connection.",
+  "error.migration_connection_name_taken": "Another migration connection already has this name.",
+  "error.migration_connection_in_use": "Migration batches use this connection; their reports still need it.",
+  "error.migration_secret_missing": "The connection has no secret: give one before running.",
+  "error.migration_connection_missing": "The batch's connection was deleted.",
+  "error.migration_batch_not_found": "No such migration batch.",
+  "error.migration_target_not_found": "No BlueMail person with this address in the organisation.",
+  "error.duplicate_in_batch": "This person appears twice in the batch.",
+  "import.error.migration_access_denied": "The source refused to give this",
+  "mail.center.audit.migration.connection.create": "Added a migration connection",
+  "mail.center.audit.migration.connection.update": "Changed a migration connection",
+  "mail.center.audit.migration.connection.secret_delete": "Forgot a migration connection's secret",
+  "mail.center.audit.migration.connection.delete": "Deleted a migration connection",
+  "mail.center.audit.migration.batch.create": "Created a migration batch",
+  "mail.center.audit.migration.batch.run": "Started a migration batch",
+  "mail.center.audit.migration.batch.cancel": "Cancelled a migration batch"
 }

@@ -3,7 +3,8 @@ using BlueMail.Domain.Compliance;
 
 namespace BlueMail.Domain.Migration;
 
-public enum ImportSource { Imap, Mbox, Eml }
+/// <summary>M365 and Google: a migration batch's job reading through Microsoft Graph / Google APIs (docs/00 D45).</summary>
+public enum ImportSource { Imap, Mbox, Eml, M365, Google }
 
 /// <summary>
 /// Moving a mailbox into BlueMail (PROMPT 7.7): from an IMAP server with BlueMail's own client, or from an uploaded
@@ -30,6 +31,18 @@ public class ImportJob : ITenantOwned
     public string? OAuthClientId { get; set; }
     /// <summary>Encrypted with the tenant key; removed when the job ends.</summary>
     public byte[]? PasswordCipher { get; set; }
+    /// <summary>Cloud migration: the connection whose secret signs in (the job holds no secret of its own).</summary>
+    public Guid? ConnectionId { get; set; }
+
+    /// <summary>Cloud migration: what this job moves (MAIL, CALENDAR, CONTACTS, RULES, SIGNATURES).</summary>
+    public List<string> Workloads { get; set; } = [];
+
+    /// <summary>
+    /// Cloud migration: counts per workload, JSON { "MAIL": { "imported", "skipped", "failed" }, … }, plus "unmapped"
+    /// (rules that could not be carried over, with the reason).
+    /// </summary>
+    public string Report { get; set; } = "{}";
+
     public Guid? UploadId { get; set; }
     public int UploadChunks { get; set; }
     public string? FileName { get; set; }

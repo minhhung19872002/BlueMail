@@ -600,5 +600,21 @@
   "error.contact_email_taken": "Địa chỉ này đã là của một người, nhóm hoặc liên hệ trong tổ chức.",
   "mail.center.audit.contact.create": "Đã thêm liên hệ thư của tổ chức",
   "mail.center.audit.contact.update": "Đã sửa liên hệ thư của tổ chức",
-  "mail.center.audit.contact.delete": "Đã xoá liên hệ thư của tổ chức"
+  "mail.center.audit.contact.delete": "Đã xoá liên hệ thư của tổ chức",
+  "error.migration_connection_not_found": "Không có kết nối chuyển dữ liệu này.",
+  "error.migration_connection_name_taken": "Đã có kết nối chuyển dữ liệu khác mang tên này.",
+  "error.migration_connection_in_use": "Có đợt chuyển dùng kết nối này; báo cáo của chúng vẫn cần nó.",
+  "error.migration_secret_missing": "Kết nối chưa có bí mật: hãy nhập trước khi chạy.",
+  "error.migration_connection_missing": "Kết nối của đợt chuyển đã bị xoá.",
+  "error.migration_batch_not_found": "Không có đợt chuyển này.",
+  "error.migration_target_not_found": "Không có người dùng BlueMail nào trong tổ chức mang địa chỉ này.",
+  "error.duplicate_in_batch": "Người này xuất hiện hai lần trong đợt chuyển.",
+  "import.error.migration_access_denied": "Nguồn từ chối cung cấp mục này",
+  "mail.center.audit.migration.connection.create": "Đã thêm kết nối chuyển dữ liệu",
+  "mail.center.audit.migration.connection.update": "Đã sửa kết nối chuyển dữ liệu",
+  "mail.center.audit.migration.connection.secret_delete": "Đã quên bí mật của kết nối chuyển dữ liệu",
+  "mail.center.audit.migration.connection.delete": "Đã xoá kết nối chuyển dữ liệu",
+  "mail.center.audit.migration.batch.create": "Đã tạo đợt chuyển dữ liệu",
+  "mail.center.audit.migration.batch.run": "Đã chạy đợt chuyển dữ liệu",
+  "mail.center.audit.migration.batch.cancel": "Đã huỷ đợt chuyển dữ liệu"
 }

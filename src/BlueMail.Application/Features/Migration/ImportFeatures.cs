@@ -389,7 +389,8 @@ internal static class ImportAccess
     }
 }
 
-public sealed record ImportErrorsCsvQuery(Guid JobId) : IRequest<byte[]>;
+/// <summary>With <see cref="BatchId"/> (migration batches; the controller checked the permission) the job must belong to that batch.</summary>
+public sealed record ImportErrorsCsvQuery(Guid JobId, Guid? BatchId = null) : IRequest<byte[]>;
 
 public sealed class ImportErrorsCsvHandler(BlueMailDbContext db, ICurrentUser me) : IRequestHandler<ImportErrorsCsvQuery, byte[]>
 {
@@ -397,7 +398,9 @@ public sealed class ImportErrorsCsvHandler(BlueMailDbContext db, ICurrentUser me
 
     public async Task<byte[]> Handle(ImportErrorsCsvQuery q, CancellationToken ct)
     {
-        var job = await ImportAccess.FindAsync(db, me, q.JobId, ct);
+        var job = q.BatchId is { } batch
+            ? await db.ImportJobs.FirstOrDefaultAsync(j => j.Id == q.JobId && j.BatchId == batch, ct) ?? throw AppException.NotFound("import_not_found")
+            : await ImportAccess.FindAsync(db, me, q.JobId, ct);
         var rows = await db.ImportErrors.AsNoTracking().Where(e => e.JobId == job.Id).OrderBy(e => e.Id).Take(100_000).ToListAsync(ct);
         var culture = CultureInfo.CurrentUICulture;
         var sb = new StringBuilder("﻿");

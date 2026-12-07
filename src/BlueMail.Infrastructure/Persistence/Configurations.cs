@@ -1137,6 +1137,7 @@ internal sealed class ImportJobConfig : IEntityTypeConfiguration<BlueMail.Domain
         b.Property(x => x.OAuthClientId).HasColumnName("oauth_client_id").HasMaxLength(64);
         b.Property(x => x.FileName).HasMaxLength(255);
         b.Property(x => x.CurrentFolder).HasMaxLength(1000);
+        b.Property(x => x.Report).HasColumnType("jsonb").HasDefaultValue("{}");
         b.HasIndex(x => new { x.Status, x.CreatedAt });
         b.HasIndex(x => new { x.TenantId, x.UserId });
         b.HasIndex(x => new { x.TenantId, x.BatchId });
@@ -1165,6 +1166,54 @@ internal sealed class ImportedMessageConfig : IEntityTypeConfiguration<BlueMail.
         b.Property(x => x.SourceKey).HasMaxLength(1500);
         b.HasIndex(x => new { x.TenantId, x.MailboxId, x.SourceKey }).IsUnique();
         b.HasIndex(x => new { x.TenantId, x.MailboxId, x.ContentSha256 });
+    }
+}
+
+internal sealed class MigrationConnectionConfig : IEntityTypeConfiguration<BlueMail.Domain.Migration.MigrationConnection>
+{
+    public void Configure(EntityTypeBuilder<BlueMail.Domain.Migration.MigrationConnection> b)
+    {
+        b.ToTable("connections", "migration");
+        b.Property(x => x.Name).HasMaxLength(200);
+        b.Property(x => x.DirectoryId).HasMaxLength(64);
+        b.Property(x => x.ClientId).HasMaxLength(128);
+        b.Property(x => x.ClientEmail).HasMaxLength(320);
+        b.Property(x => x.CheckResult).HasColumnType("jsonb");
+        b.HasIndex(x => new { x.TenantId, x.Name }).IsUnique().HasFilter(Sql.NotDeleted);
+    }
+}
+
+internal sealed class MigrationBatchConfig : IEntityTypeConfiguration<BlueMail.Domain.Migration.MigrationBatch>
+{
+    public void Configure(EntityTypeBuilder<BlueMail.Domain.Migration.MigrationBatch> b)
+    {
+        b.ToTable("batches", "migration");
+        b.Property(x => x.Name).HasMaxLength(200);
+        b.HasIndex(x => new { x.TenantId, x.ConnectionId });
+    }
+}
+
+internal sealed class MigrationBatchUserConfig : IEntityTypeConfiguration<BlueMail.Domain.Migration.MigrationBatchUser>
+{
+    public void Configure(EntityTypeBuilder<BlueMail.Domain.Migration.MigrationBatchUser> b)
+    {
+        b.ToTable("batch_users", "migration");
+        b.Property(x => x.SourceAddress).HasMaxLength(320);
+        b.HasIndex(x => new { x.BatchId, x.SourceAddress }).IsUnique();
+        b.HasIndex(x => new { x.BatchId, x.UserId }).IsUnique();
+        b.HasIndex(x => new { x.TenantId, x.UserId });
+    }
+}
+
+internal sealed class MigratedItemConfig : IEntityTypeConfiguration<BlueMail.Domain.Migration.MigratedItem>
+{
+    public void Configure(EntityTypeBuilder<BlueMail.Domain.Migration.MigratedItem> b)
+    {
+        b.ToTable("migrated_items", "migration");
+        b.Property(x => x.Kind).HasMaxLength(16);
+        b.Property(x => x.SourceKey).HasMaxLength(1500);
+        b.Property(x => x.Version).HasMaxLength(512);
+        b.HasIndex(x => new { x.TenantId, x.UserId, x.Kind, x.SourceKey }).IsUnique();
     }
 }
 

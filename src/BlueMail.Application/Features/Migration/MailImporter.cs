@@ -20,7 +20,8 @@ public sealed record ImportItem(
     bool Seen,
     bool Answered = false,
     bool Forwarded = false,
-    IReadOnlyList<string>? Keywords = null);
+    IReadOnlyList<string>? Keywords = null,
+    bool MergeOnMessageId = false);
 
 public enum ImportOutcome { Imported, Skipped, Merged, Failed }
 
@@ -62,14 +63,7 @@ public sealed class MailImporter(BlueMailDbContext db, PgMailStore store, IFileS
         if (existing is { } same)
         {
             // A copy of a message already imported (the same mail in two folders): one message, both labels.
-            var add = item.SystemLabels.Where(l => l is not (SystemLabels.Starred or SystemLabels.Important)).ToList();
-            await store.ApplyAsync(access, [same], new MessageChange
-            {
-                AddSystem = add, AddLabels = labelIds,
-                Starred = item.SystemLabels.Contains(SystemLabels.Starred) ? true : null,
-                Important = item.SystemLabels.Contains(SystemLabels.Important) ? true : null,
-            }, ct);
-            await RecordAsync(access, item.SourceKey, sha, same, ct);
+            await MergeAsync(access, item, labelIds, sha, same, ct);
             return (ImportOutcome.Merged, null);
         }
 
@@ -86,6 +80,20 @@ public sealed class MailImporter(BlueMailDbContext db, PgMailStore store, IFileS
         if (parsed.Headers.Count == 0)
         {
             return (ImportOutcome.Failed, "unreadable");
+        }
+
+        // Cloud migrations (D45): the same mail already in this mailbox (an earlier IMAP import, mail delivered here during the
+        // move, the copy in another Outlook folder) is one message by its Message-ID, not a second copy.
+        if (item.MergeOnMessageId && parsed.MessageId is { Length: > 0 } rfcId)
+        {
+            var byId = await db.Messages.IgnoreQueryFilters()
+                .Where(m => m.TenantId == access.TenantId && m.MailboxId == access.MailboxId && m.RfcMessageId == rfcId && m.ExpungedAt == null && m.DeletedAt == null)
+                .Select(m => (Guid?)m.Id).FirstOrDefaultAsync(ct);
+            if (byId is { } known)
+            {
+                await MergeAsync(access, item, labelIds, sha, known, ct);
+                return (ImportOutcome.Merged, null);
+            }
         }
 
         // Imported files go through the same scanner as mail from the Internet; dangerous content is not stored.
@@ -117,6 +125,18 @@ public sealed class MailImporter(BlueMailDbContext db, PgMailStore store, IFileS
             item.Date ?? facts.Date ?? DateTimeOffset.UtcNow, AttachmentStatus: statuses), ct);
         await RecordAsync(access, item.SourceKey, sha, delivered[0].MessageId, ct);
         return (ImportOutcome.Imported, null);
+    }
+
+    private async Task MergeAsync(MailboxAccess access, ImportItem item, List<Guid> labelIds, byte[] sha, Guid messageId, CancellationToken ct)
+    {
+        var add = item.SystemLabels.Where(l => l is not (SystemLabels.Starred or SystemLabels.Important)).ToList();
+        await store.ApplyAsync(access, [messageId], new MessageChange
+        {
+            AddSystem = add, AddLabels = labelIds,
+            Starred = item.SystemLabels.Contains(SystemLabels.Starred) ? true : null,
+            Important = item.SystemLabels.Contains(SystemLabels.Important) ? true : null,
+        }, ct);
+        await RecordAsync(access, item.SourceKey, sha, messageId, ct);
     }
 
     private async Task RecordAsync(MailboxAccess access, string sourceKey, byte[] sha, Guid messageId, CancellationToken ct)

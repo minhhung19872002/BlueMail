@@ -115,6 +115,10 @@ public class BlueMailDbContext(DbContextOptions<BlueMailDbContext> options, ITen
     public DbSet<BlueMail.Domain.Migration.ImportJob> ImportJobs => Set<BlueMail.Domain.Migration.ImportJob>();
     public DbSet<BlueMail.Domain.Migration.ImportError> ImportErrors => Set<BlueMail.Domain.Migration.ImportError>();
     public DbSet<BlueMail.Domain.Migration.ImportedMessage> ImportedMessages => Set<BlueMail.Domain.Migration.ImportedMessage>();
+    public DbSet<BlueMail.Domain.Migration.MigrationConnection> MigrationConnections => Set<BlueMail.Domain.Migration.MigrationConnection>();
+    public DbSet<BlueMail.Domain.Migration.MigrationBatch> MigrationBatches => Set<BlueMail.Domain.Migration.MigrationBatch>();
+    public DbSet<BlueMail.Domain.Migration.MigrationBatchUser> MigrationBatchUsers => Set<BlueMail.Domain.Migration.MigrationBatchUser>();
+    public DbSet<BlueMail.Domain.Migration.MigratedItem> MigratedItems => Set<BlueMail.Domain.Migration.MigratedItem>();
 
     protected override void OnModelCreating(ModelBuilder builder)
     {

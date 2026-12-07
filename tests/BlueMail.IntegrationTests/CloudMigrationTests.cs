@@ -1,0 +1,675 @@
+using System.Diagnostics;
+using System.Net;
+using System.Net.Http.Json;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using BlueMail.Application.Features.Calendar;
+using BlueMail.Application.Features.Migration.Cloud;
+using BlueMail.Domain.Mail;
+using BlueMail.Infrastructure.Persistence;
+using BlueMail.IntegrationTests.Infrastructure;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace BlueMail.IntegrationTests;
+
+/// <summary>
+/// Moving an organisation from Microsoft 365 and Google Workspace (docs/00 D45, BlueAdmin P-MAIL-13). The sources are fakes of
+/// Microsoft Graph v1.0, the Microsoft identity platform, Google's token endpoint, Gmail, Calendar and People APIs answering
+/// with the documented JSON shapes; a real tenant is checked once the product owner has created read-only applications.
+/// </summary>
+[Collection(StackCollection.Name)]
+public sealed class CloudMigrationTests(StackFixture stack)
+{
+    private async Task<HttpClient> Admin() => OidcLogin.ApiClient(stack, await OidcLogin.LoginAsync(stack, "lan@bluemail.test", StackFixture.UserPassword));
+
+    private static async Task<JsonElement> Data(HttpResponseMessage r)
+    {
+        var body = await r.Content.ReadAsStringAsync();
+        r.IsSuccessStatusCode.Should().BeTrue(body);
+        return JsonDocument.Parse(body).RootElement.GetProperty("data").Clone();
+    }
+
+    private async Task<T> Db<T>(Func<BlueMailDbContext, Task<T>> f)
+    {
+        await using var scope = stack.ApiScope();
+        return await f(scope.ServiceProvider.GetRequiredService<BlueMailDbContext>());
+    }
+
+    private async Task<(Guid Tenant, Guid User, Guid Mailbox)> NewTarget(string prefix)
+    {
+        var tenant = await Db(db => db.Users.IgnoreQueryFilters().Where(x => x.PrimaryEmail == "lan@bluemail.test").Select(x => x.TenantId).SingleAsync());
+        var email = $"{prefix}-{Guid.NewGuid().ToString("N")[..8]}@bluemail.test";
+        var user = await stack.SignInNewPersonAsync(tenant, email);
+        var mailbox = await Db(db => db.Mailboxes.IgnoreQueryFilters().Where(m => m.OwnerId == user).Select(m => m.Id).SingleAsync());
+        return (tenant, user, mailbox);
+    }
+
+    private static async Task<JsonElement> WaitBatch(HttpClient api, Guid id)
+    {
+        var watch = Stopwatch.StartNew();
+        while (true)
+        {
+            var batch = await Data(await api.GetAsync($"/api/v1/admin/migration/batches/{id}"));
+            var status = batch.GetProperty("batch").GetProperty("status").GetString();
+            if (status is not ("RUNNING" or "NOT_STARTED"))
+            {
+                return batch;
+            }
+
+            watch.Elapsed.Should().BeLessThan(TimeSpan.FromMinutes(3), $"batch {id} is {status}");
+            await Task.Delay(300);
+        }
+    }
+
+    private static string Mime(string id, string subject, string extra = "") =>
+        $"From: Khách <khach@contoso.test>\r\nTo: anna@contoso.test\r\nSubject: {subject}\r\nMessage-ID: <{id}@contoso.test>\r\nDate: Mon, 07 Dec 2026 09:00:00 +0700\r\n{extra}MIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nNội dung {subject}\r\n";
+
+    /// <summary>
+    /// Microsoft Graph and the identity platform as documented: client credentials token, users, well-known and nested mail
+    /// folders, paged messages (one page throttled once with Retry-After), MIME at /$value, events with a series whose
+    /// occurrences are changed and removed, contacts and contact folders, inbox rules. Every request must carry the token.
+    /// </summary>
+    private sealed class FakeGraph : HttpMessageHandler
+    {
+        public const string Directory = "8d3b2c1a-0000-4000-8000-0000000000aa";
+        public const string App = "4c6f1d2e-0000-4000-8000-0000000000bb";
+        public const string Secret = "graph-app-secret";
+        public string Tag { get; } = Guid.NewGuid().ToString("N")[..8];
+        public List<string> Requests { get; } = [];
+        public Dictionary<string, string> Mail { get; } = [];
+        public List<object> Inbox2 { get; } = [];
+        public string EventChangeKey { get; set; } = "ck1";
+        public string EventSubject { get; set; } = "Họp dự án";
+        public string ContactChangeKey { get; set; } = "c1v1";
+        private bool _throttled;
+
+        private static HttpResponseMessage Json(object o, HttpStatusCode s = HttpStatusCode.OK) => new(s) { Content = JsonContent.Create(o) };
+
+        private static object Msg(string id, bool read, bool flagged = false) => new
+        {
+            id, isRead = read, flag = new { flagStatus = flagged ? "flagged" : "notFlagged" }, receivedDateTime = "2026-12-07T02:00:00Z", isDraft = false,
+        };
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            var uri = request.RequestUri!;
+            var path = Uri.UnescapeDataString(uri.AbsolutePath);
+            if (request.Method == HttpMethod.Post && path == $"/{Directory}/oauth2/v2.0/token")
+            {
+                var form = System.Web.HttpUtility.ParseQueryString(await request.Content!.ReadAsStringAsync(ct));
+                Requests.Add($"token {form["scope"]}");
+                return form["client_secret"] == Secret && form["client_id"] == App && form["scope"] == CloudHttp.GraphScope
+                    ? Json(new { token_type = "Bearer", expires_in = 3599, access_token = "graph-token" })
+                    : Json(new { error = "invalid_client" }, HttpStatusCode.Unauthorized);
+            }
+
+            request.Method.Should().Be(HttpMethod.Get, "a migration never writes to the source");
+            uri.Host.Should().Be("graph.microsoft.com");
+            Requests.Add(path + uri.Query);
+            if (request.Headers.Authorization?.Parameter != "graph-token")
+            {
+                return Json(new { error = new { code = "InvalidAuthenticationToken" } }, HttpStatusCode.Unauthorized);
+            }
+
+            const string u = "/v1.0/users/anna@contoso.test";
+            if (path.StartsWith("/v1.0/users/ghost@contoso.test", StringComparison.Ordinal))
+            {
+                return Json(new { error = new { code = "Request_ResourceNotFound" } }, HttpStatusCode.NotFound);
+            }
+
+            switch (path)
+            {
+                case "/v1.0/users":
+                    return Json(new { value = new[] { new { id = "u1" } } });
+                case u:
+                    return Json(new { id = "u1", userPrincipalName = "anna@contoso.test" });
+                case u + "/mailFolders/inbox": return Json(new { id = "fi" });
+                case u + "/calendar": return Json(new { id = "cal1", name = "Calendar" });
+                case u + "/mailFolders/sentitems": return Json(new { id = "fs" });
+                case u + "/mailFolders/drafts": return Json(new { id = "fd" });
+                case u + "/mailFolders/deleteditems": return Json(new { id = "ft" });
+                case u + "/mailFolders/junkemail": return Json(new { id = "fj" });
+                case u + "/mailFolders/archive": return Json(new { id = "fa" });
+                case u + "/mailFolders/outbox": return Json(new { id = "fo" });
+                case u + "/mailFolders":
+                    return Json(new
+                    {
+                        value = new object[]
+                        {
+                            new { id = "fi", displayName = "Inbox", childFolderCount = 0 }, new { id = "fs", displayName = "Sent Items", childFolderCount = 0 },
+                            new { id = "fd", displayName = "Drafts", childFolderCount = 0 }, new { id = "ft", displayName = "Deleted Items", childFolderCount = 0 },
+                            new { id = "fj", displayName = "Junk Email", childFolderCount = 0 }, new { id = "fa", displayName = "Archive", childFolderCount = 0 },
+                            new { id = "fo", displayName = "Outbox", childFolderCount = 0 }, new { id = "fp", displayName = "Dự án", childFolderCount = 1 },
+                            new { id = "fh", displayName = "Hidden", childFolderCount = 0, isHidden = true },
+                        },
+                    });
+                case u + "/mailFolders/fp/childFolders":
+                    return Json(new { value = new[] { new { id = "fq", displayName = "Q4", childFolderCount = 0 } } });
+                case u + "/mailFolders/fi/messages" when !uri.Query.Contains("page=2", StringComparison.Ordinal):
+                    return Json(new Dictionary<string, object>
+                    {
+                        ["value"] = new[] { Msg("m1", read: true, flagged: true) },
+                        ["@odata.nextLink"] = "https://graph.microsoft.com/v1.0/users/anna@contoso.test/mailFolders/fi/messages?page=2",
+                    });
+                case u + "/mailFolders/fi/messages":
+                    return Json(new { value = new object[] { Msg("m2", read: false) }.Concat(Inbox2).ToArray() });
+                case u + "/mailFolders/fs/messages":
+                    if (!_throttled)
+                    {
+                        _throttled = true;
+                        var busy = new HttpResponseMessage(HttpStatusCode.TooManyRequests);
+                        busy.Headers.RetryAfter = new System.Net.Http.Headers.RetryConditionHeaderValue(TimeSpan.Zero);
+                        return busy;
+                    }
+
+                    return Json(new { value = new[] { Msg("m4", read: true) } });
+                case u + "/mailFolders/fq/messages":
+                    return Json(new { value = new[] { Msg("m3", read: true), Msg("m5", read: false) } });
+                case u + "/mailFolders/fo/messages":
+                    return Json(new { value = new[] { Msg("m6", read: true) } });
+                case u + "/mailFolders/fd/messages" or u + "/mailFolders/ft/messages" or u + "/mailFolders/fj/messages" or u + "/mailFolders/fa/messages"
+                    or u + "/mailFolders/fp/messages":
+                    return Json(new { value = Array.Empty<object>() });
+                case u + "/calendar/events":
+                    return Json(new
+                    {
+                        value = new object[]
+                        {
+                            new
+                            {
+                                id = "e1", iCalUId = "uid-e1-" + Tag, changeKey = EventChangeKey, type = "singleInstance", subject = EventSubject,
+                                body = new { contentType = "text", content = "Chuẩn bị số liệu" }, location = new { displayName = "Phòng 2" },
+                                start = new { dateTime = "2026-12-10T02:00:00.0000000", timeZone = "UTC" }, end = new { dateTime = "2026-12-10T03:00:00.0000000", timeZone = "UTC" },
+                                isAllDay = false, originalStartTimeZone = "SE Asia Standard Time", isOrganizer = false, isCancelled = false, showAs = "tentative",
+                                sensitivity = "private", isReminderOn = true, reminderMinutesBeforeStart = 20,
+                                organizer = new { emailAddress = new { name = "Sếp", address = "boss@contoso.test" } },
+                                responseStatus = new { response = "tentativelyAccepted" },
+                                attendees = new[] { new { type = "required", status = new { response = "accepted" }, emailAddress = new { name = "Bình", address = "binh@contoso.test" } } },
+                            },
+                            new
+                            {
+                                id = "e2", iCalUId = "uid-e2-" + Tag, changeKey = "s1", type = "seriesMaster", subject = "Giao ban",
+                                start = new { dateTime = "2026-12-07T02:00:00.0000000", timeZone = "UTC" }, end = new { dateTime = "2026-12-07T02:30:00.0000000", timeZone = "UTC" },
+                                isAllDay = false, originalStartTimeZone = "SE Asia Standard Time", isOrganizer = true, showAs = "busy", isReminderOn = false,
+                                organizer = new { emailAddress = new { name = "Anna", address = "anna@contoso.test" } },
+                                recurrence = new
+                                {
+                                    pattern = new { type = "weekly", interval = 1, daysOfWeek = new[] { "monday" }, firstDayOfWeek = "monday" },
+                                    range = new { type = "numbered", numberOfOccurrences = 4, recurrenceTimeZone = "SE Asia Standard Time", startDate = "2026-12-07" },
+                                },
+                            },
+                            new
+                            {
+                                id = "e3", iCalUId = "uid-e3-" + Tag, changeKey = "a1", type = "singleInstance", subject = "Nghỉ phép", isAllDay = true,
+                                start = new { dateTime = "2026-12-24T00:00:00.0000000", timeZone = "UTC" }, end = new { dateTime = "2026-12-26T00:00:00.0000000", timeZone = "UTC" },
+                                originalStartTimeZone = "SE Asia Standard Time", isOrganizer = true, showAs = "oof",
+                            },
+                        },
+                    });
+                case "/v1.0/users/anna@contoso.test/events/e2/instances":
+                    object Instance(string type, string original, string start, string end, string subject) => new
+                    {
+                        id = "e2-" + original, type, seriesMasterId = "e2", originalStart = original, subject, iCalUId = "uid-e2-" + Tag,
+                        start = new { dateTime = start, timeZone = "UTC" }, end = new { dateTime = end, timeZone = "UTC" }, showAs = "busy",
+                    };
+                    return Json(new
+                    {
+                        value = new[]
+                        {
+                            Instance("occurrence", "2026-12-07T02:00:00Z", "2026-12-07T02:00:00.0000000", "2026-12-07T02:30:00.0000000", "Giao ban"),
+                            Instance("exception", "2026-12-14T02:00:00Z", "2026-12-14T03:00:00.0000000", "2026-12-14T03:30:00.0000000", "Giao ban (dời giờ)"),
+                            // 21 December was cancelled: Graph gives no instance for it.
+                            Instance("occurrence", "2026-12-28T02:00:00Z", "2026-12-28T02:00:00.0000000", "2026-12-28T02:30:00.0000000", "Giao ban"),
+                        },
+                    });
+                case u + "/contacts":
+                    return Json(new
+                    {
+                        value = new[]
+                        {
+                            new
+                            {
+                                id = "c1", changeKey = ContactChangeKey, displayName = "Nguyễn Văn Khách", givenName = "Khách", surname = "Nguyễn",
+                                emailAddresses = new[] { new { name = "Khách", address = $"khach-{Tag}@contoso.test" } }, mobilePhone = "+84 90 000 0001",
+                                businessPhones = new[] { "+84 24 0000 0002" }, companyName = "Contoso", jobTitle = "Giám đốc", birthday = "1980-05-17T00:00:00Z",
+                                businessAddress = new { street = "1 Tràng Tiền", city = "Hà Nội", countryOrRegion = "Việt Nam" },
+                            },
+                        },
+                    });
+                case u + "/contactFolders":
+                    return Json(new { value = new[] { new { id = "cf1", displayName = "Đối tác " + Tag } } });
+                case u + "/contactFolders/cf1/contacts":
+                    return Json(new
+                    {
+                        value = new[] { new { id = "c2", changeKey = "c2v1", displayName = "Trần Đối Tác", emailAddresses = new[] { new { address = $"doitac-{Tag}@fabrikam.test" } } } },
+                    });
+                case u + "/mailFolders/inbox/messageRules":
+                    return Json(new
+                    {
+                        value = new object[]
+                        {
+                            new
+                            {
+                                id = "r1", displayName = "Dự án Q4", sequence = 1, isEnabled = true, hasError = false,
+                                conditions = new { fromAddresses = new[] { new { emailAddress = new { address = "pm@contoso.test" } } } },
+                                actions = new { moveToFolder = "fq", stopProcessingRules = true },
+                            },
+                            new
+                            {
+                                id = "r2", displayName = "Lời mời họp", sequence = 2, isEnabled = true,
+                                conditions = new { isMeetingRequest = true }, actions = new { markAsRead = true },
+                            },
+                        },
+                    });
+            }
+
+            if (path.StartsWith("/v1.0/users/anna@contoso.test/messages/", StringComparison.Ordinal) && path.EndsWith("/$value", StringComparison.Ordinal))
+            {
+                var id = path.Split('/')[^2];
+                return Mail.TryGetValue(id, out var mime)
+                    ? new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(Encoding.UTF8.GetBytes(mime)) }
+                    : Json(new { error = new { code = "ErrorItemNotFound" } }, HttpStatusCode.NotFound);
+            }
+
+            return Json(new { error = new { code = "UnknownPath", message = path } }, HttpStatusCode.BadRequest);
+        }
+    }
+
+    [Fact]
+    public async Task A_microsoft_365_person_moves_with_mail_calendar_contacts_and_rules_and_a_second_run_takes_only_what_changed()
+    {
+        var http = stack.Api.Services.GetRequiredService<CloudHttp>();
+        var graph = new FakeGraph();
+        var t = graph.Tag;
+        graph.Mail["m1"] = Mime("m1-" + t, "Thư một " + t);
+        graph.Mail["m2"] = Mime("m2-" + t, "Thư hai " + t);
+        graph.Mail["m3"] = Mime("m1-" + t, "Thư một " + t, "X-Copy: Q4\r\n"); // the same mail filed again in Q4 (other bytes, same Message-ID)
+        graph.Mail["m4"] = Mime("m4-" + t, "Thư đã gửi " + t);
+        graph.Mail["m5"] = Mime("m5-" + t, "Thư Q4 " + t);
+        graph.Mail["m6"] = Mime("m6-" + t, "Thư chưa gửi " + t);
+        http.Handler = graph;
+        http.MaxRetryDelay = TimeSpan.FromMilliseconds(50);
+        try
+        {
+            using var admin = await Admin();
+            var (_, target, mailbox) = await NewTarget("anna");
+            var targetEmail = await Db(db => db.Users.IgnoreQueryFilters().Where(u => u.Id == target).Select(u => u.PrimaryEmail).SingleAsync());
+
+            // The connection: the secret goes in, never out.
+            (await admin.PostAsJsonAsync("/api/v1/admin/migration/connections", new { kind = "M365", name = "x", directoryId = "contoso.onmicrosoft.com", clientId = FakeGraph.App }))
+                .StatusCode.Should().Be(HttpStatusCode.BadRequest, "the directory is a GUID (it becomes a path at Microsoft) and a secret is required");
+            var conn = await Data(await admin.PostAsJsonAsync("/api/v1/admin/migration/connections", new
+            {
+                kind = "M365", name = "Contoso " + t, directoryId = FakeGraph.Directory, clientId = FakeGraph.App, secret = FakeGraph.Secret,
+                secretExpiresAt = "2027-12-01T00:00:00Z",
+            }));
+            var connId = conn.GetProperty("id").GetGuid();
+            conn.GetProperty("hasSecret").GetBoolean().Should().BeTrue();
+            conn.ToString().Should().NotContain(FakeGraph.Secret);
+
+            var check = (await Data(await admin.PostAsJsonAsync($"/api/v1/admin/migration/connections/{connId}/check", new { testAddress = "anna@contoso.test" })))
+                .GetProperty("check");
+            check.GetProperty("signedIn").ValueKind.Should().Be(JsonValueKind.True, check.ToString());
+            (check.GetProperty("signedIn").GetBoolean(), check.GetProperty("canReadUsers").GetBoolean(), check.GetProperty("canReadMail").GetBoolean(),
+                check.GetProperty("canReadCalendar").GetBoolean(), check.GetProperty("canReadContacts").GetBoolean(), check.GetProperty("canReadRules").GetBoolean())
+                .Should().Be((true, true, true, true, true, true));
+
+            // People without a BlueMail mailbox here are refused before anything starts.
+            (await admin.PostAsJsonAsync("/api/v1/admin/migration/batches", new
+            {
+                connectionId = connId, name = "Đợt 1", workloads = new[] { "MAIL" }, users = new[] { new { source = "anna@contoso.test", target = "nobody@bluemail.test" } },
+            })).StatusCode.Should().Be(HttpStatusCode.BadRequest);
+
+            var created = await Data(await admin.PostAsJsonAsync("/api/v1/admin/migration/batches", new
+            {
+                connectionId = connId, name = "Đợt 1 " + t, workloads = new[] { "MAIL", "CALENDAR", "CONTACTS", "RULES", "SIGNATURES" },
+                users = new[] { new { source = "Anna@Contoso.test", target = targetEmail } },
+            }));
+            var batchId = created.GetProperty("batch").GetProperty("id").GetGuid();
+            var done = await WaitBatch(admin, batchId);
+            done.GetProperty("batch").GetProperty("status").GetString().Should().Be("DONE", done + string.Join(" | ", graph.Requests));
+            var person = done.GetProperty("users")[0];
+            person.GetProperty("sourceAddress").GetString().Should().Be("anna@contoso.test");
+            (person.GetProperty("total").GetInt32(), person.GetProperty("imported").GetInt32(), person.GetProperty("failed").GetInt32())
+                .Should().Be((5, 5, 0), "five messages outside the Outbox; the Q4 copy is merged, not stored twice");
+
+            // Mail: one message per Message-ID, with the folders as labels and the read/flag state.
+            var messages = await Db(db => (from m in db.Messages.IgnoreQueryFilters()
+                                           where m.MailboxId == mailbox && m.ExpungedAt == null && m.DeletedAt == null
+                                           select new { m.Id, m.Subject }).ToListAsync());
+            messages.Select(m => m.Subject).Should().BeEquivalentTo(["Thư một " + t, "Thư hai " + t, "Thư đã gửi " + t, "Thư Q4 " + t]);
+            var labels = await Db(db => db.Labels.IgnoreQueryFilters().Where(l => l.MailboxId == mailbox && l.SystemKey == null).Select(l => new { l.Id, l.Name, l.ParentId }).ToListAsync());
+            var q4 = labels.Single(l => l.Name == "Q4");
+            labels.Single(l => l.Id == q4.ParentId).Name.Should().Be("Dự án");
+            labels.Should().NotContain(l => l.Name == "Hidden" || l.Name == "Archive");
+            var first = messages.Single(m => m.Subject == "Thư một " + t).Id;
+            var state = await Db(db => db.MessageLabels.IgnoreQueryFilters().Where(x => x.MessageId == first).Select(x => x.LabelId).ToListAsync());
+            state.Should().Contain(q4.Id, "the copy filed in Q4 gave the message that label");
+
+            // Calendar: the series keeps its rule; the changed occurrence is its own event; changed and removed dates are excluded.
+            var events = await Db(db => db.CalendarItems.IgnoreQueryFilters().Where(e => e.UserId == target).ToListAsync());
+            events.Should().HaveCount(4);
+            var meeting = events.Single(e => e.Uid == "uid-e1-" + t);
+            (meeting.Summary, meeting.Location, meeting.StartAt, meeting.ShowAs, meeting.Private, meeting.MyResponse, meeting.IsOrganizer, meeting.ReminderMinutes, meeting.TimeZone)
+                .Should().Be(("Họp dự án", "Phòng 2", new DateTimeOffset(2026, 12, 10, 2, 0, 0, TimeSpan.Zero), "TENTATIVE", true, "TENTATIVE", false, 15, "Asia/Bangkok"));
+            meeting.Attendees.Should().Contain("binh@contoso.test").And.Contain("ACCEPTED");
+            var series = events.Single(e => e.Uid == "uid-e2-" + t);
+            series.RecurrenceRule.Should().Be("FREQ=WEEKLY;BYDAY=MO;COUNT=4");
+            series.ExceptionDates.Should().BeEquivalentTo([new DateTimeOffset(2026, 12, 14, 2, 0, 0, TimeSpan.Zero), new DateTimeOffset(2026, 12, 21, 2, 0, 0, TimeSpan.Zero)]);
+            var moved = events.Single(e => e.Uid == Invites.SplitUid("uid-e2-" + t, new DateTimeOffset(2026, 12, 14, 2, 0, 0, TimeSpan.Zero)));
+            (moved.Summary, moved.StartAt, moved.RecurrenceRule).Should().Be(("Giao ban (dời giờ)", new DateTimeOffset(2026, 12, 14, 3, 0, 0, TimeSpan.Zero), (string?)null));
+            var leave = events.Single(e => e.Uid == "uid-e3-" + t);
+            (leave.AllDay, leave.StartAt, leave.EndAt, leave.ShowAs).Should().Be((true, new DateTimeOffset(2026, 12, 24, 0, 0, 0, TimeSpan.Zero),
+                new DateTimeOffset(2026, 12, 26, 0, 0, 0, TimeSpan.Zero), "OOF"));
+
+            // Contacts, with the contact folder as a group.
+            var contacts = await Db(db => db.Contacts.IgnoreQueryFilters().Where(c => c.UserId == target).ToListAsync());
+            contacts.Select(c => c.DisplayName).Should().BeEquivalentTo(["Nguyễn Văn Khách", "Trần Đối Tác"]);
+            var khach = contacts.Single(c => c.DisplayName == "Nguyễn Văn Khách");
+            (khach.Org, khach.Title, khach.Birthday).Should().Be(("Contoso", "Giám đốc", "1980-05-17"));
+            khach.Phones.Should().Contain("+84 90 000 0001");
+            var group = await Db(db => db.ContactGroups.IgnoreQueryFilters().SingleAsync(g => g.UserId == target && g.Name == "Đối tác " + t));
+            (await Db(db => db.ContactGroupMembers.IgnoreQueryFilters().CountAsync(m => m.GroupId == group.Id))).Should().Be(1);
+
+            // Rules: the one BlueMail can say is a filter; the other is reported with its reason. Signatures: Graph has no API.
+            var filters = await Db(db => db.Filters.IgnoreQueryFilters().Where(f => f.UserId == target && f.DeletedAt == null).ToListAsync());
+            filters.Should().ContainSingle().Which.Criteria.Should().Be("from:pm@contoso.test");
+            var actions = Application.Features.Rules.FilterActions.Parse(filters[0].Actions);
+            (actions.LabelIds.Single(), actions.SkipInbox, actions.StopProcessing).Should().Be((q4.Id, true, true));
+            var report = person.GetProperty("report");
+            report.GetProperty("unmapped").EnumerateArray().Select(x => (x.GetProperty("workload").GetString(), x.GetProperty("item").GetString(), x.GetProperty("reason").GetString()))
+                .Should().Equal(("RULES", "Lời mời họp", "condition_isMeetingRequest"));
+            var w = report.GetProperty("workloads");
+            (w.GetProperty("CALENDAR").GetProperty("imported").GetInt32(), w.GetProperty("CONTACTS").GetProperty("imported").GetInt32(),
+                w.GetProperty("RULES").GetProperty("imported").GetInt32(), w.GetProperty("SIGNATURES").GetProperty("error").GetString())
+                .Should().Be((4, 2, 1, "signatures_not_available"));
+            graph.Requests.Should().Contain(r => r.EndsWith("fi/messages?page=2", StringComparison.Ordinal), "the next page was followed");
+            graph.Requests.Count(r => r.StartsWith("/v1.0/users/anna@contoso.test/mailFolders/fs/messages", StringComparison.Ordinal)).Should().Be(2, "throttled once, asked again");
+            graph.Requests.Should().NotContain(r => r.Contains("/messages/m6/", StringComparison.Ordinal), "the Outbox is not carried over");
+
+            // A second run: only the new message and the changed meeting come over; nothing is doubled.
+            graph.Mail["m7"] = Mime("m7-" + t, "Thư mới " + t);
+            graph.Inbox2.Add(new { id = "m7", isRead = false, flag = new { flagStatus = "notFlagged" }, receivedDateTime = "2026-12-08T02:00:00Z" });
+            graph.EventChangeKey = "ck2";
+            graph.EventSubject = "Họp dự án (đổi phòng)";
+            var run = await Data(await admin.PostAsync($"/api/v1/admin/migration/batches/{batchId}/run", null));
+            run.GetProperty("started").GetInt32().Should().Be(1);
+            var again = (await WaitBatch(admin, batchId)).GetProperty("users")[0];
+            (again.GetProperty("imported").GetInt32(), again.GetProperty("skipped").GetInt32()).Should().Be((1, 5));
+            var w2 = again.GetProperty("report").GetProperty("workloads");
+            (w2.GetProperty("CALENDAR").GetProperty("updated").GetInt32(), w2.GetProperty("CALENDAR").GetProperty("skipped").GetInt32(),
+                w2.GetProperty("CONTACTS").GetProperty("skipped").GetInt32(), w2.GetProperty("RULES").GetProperty("skipped").GetInt32()).Should().Be((1, 3, 2, 1));
+            (await Db(db => db.Messages.IgnoreQueryFilters().CountAsync(m => m.MailboxId == mailbox && m.ExpungedAt == null))).Should().Be(5);
+            (await Db(db => db.CalendarItems.IgnoreQueryFilters().CountAsync(e => e.UserId == target))).Should().Be(4);
+            (await Db(db => db.CalendarItems.IgnoreQueryFilters().SingleAsync(e => e.Uid == "uid-e1-" + t))).Summary.Should().Be("Họp dự án (đổi phòng)");
+            (await Db(db => db.Contacts.IgnoreQueryFilters().CountAsync(c => c.UserId == target))).Should().Be(2);
+            graph.Requests.Count(r => r.Contains("/messages/m1/", StringComparison.Ordinal)).Should().Be(1, "what was moved is not downloaded again");
+
+            // A contact the person deleted in BlueMail stays deleted, even when it changed at the source.
+            await Db(async db =>
+            {
+                var c = await db.Contacts.IgnoreQueryFilters().SingleAsync(x => x.UserId == target && x.DisplayName == "Nguyễn Văn Khách");
+                c.DeletedAt = DateTimeOffset.UtcNow;
+                return await db.SaveChangesAsync();
+            });
+            graph.ContactChangeKey = "c1v2";
+            await Data(await admin.PostAsync($"/api/v1/admin/migration/batches/{batchId}/run", null));
+            var third = (await WaitBatch(admin, batchId)).GetProperty("users")[0].GetProperty("report").GetProperty("workloads").GetProperty("CONTACTS");
+            (third.GetProperty("imported").GetInt32(), third.GetProperty("updated").GetInt32(), third.GetProperty("skipped").GetInt32()).Should().Be((0, 0, 2));
+            (await Db(db => db.Contacts.IgnoreQueryFilters().CountAsync(c => c.UserId == target && c.DeletedAt == null))).Should().Be(1);
+
+            // Someone not in the source directory: that person fails with the reason; nobody else is touched.
+            var (_, other, _) = await NewTarget("ghost");
+            var otherEmail = await Db(db => db.Users.IgnoreQueryFilters().Where(u => u.Id == other).Select(u => u.PrimaryEmail).SingleAsync());
+            var ghost = await Data(await admin.PostAsJsonAsync("/api/v1/admin/migration/batches", new
+            {
+                connectionId = connId, name = "Đợt 2 " + t, workloads = new[] { "MAIL" }, users = new[] { new { source = "ghost@contoso.test", target = otherEmail } },
+            }));
+            var failed = await WaitBatch(admin, ghost.GetProperty("batch").GetProperty("id").GetGuid());
+            failed.GetProperty("batch").GetProperty("status").GetString().Should().Be("FAILED");
+            failed.GetProperty("users")[0].GetProperty("error").GetString().Should().Be("migration_source_user_not_found");
+
+            // A wrong secret: checked, not stored as working; the batch cannot run without one.
+            await Data(await admin.PutAsJsonAsync($"/api/v1/admin/migration/connections/{connId}", new { secret = "wrong" }));
+            var bad = await Data(await admin.PostAsJsonAsync($"/api/v1/admin/migration/connections/{connId}/check", new { }));
+            (bad.GetProperty("check").GetProperty("signedIn").GetBoolean(), bad.GetProperty("check").GetProperty("signInError").GetString())
+                .Should().Be((false, "migration_app_refused"));
+            await Data(await admin.DeleteAsync($"/api/v1/admin/migration/connections/{connId}/secret"));
+            var noSecret = await admin.PostAsync($"/api/v1/admin/migration/batches/{batchId}/run", null);
+            noSecret.StatusCode.Should().Be(HttpStatusCode.Conflict);
+            (await noSecret.Content.ReadAsStringAsync()).Should().Contain("migration_secret_missing");
+            (await admin.DeleteAsync($"/api/v1/admin/migration/connections/{connId}")).StatusCode.Should().Be(HttpStatusCode.Conflict, "its batches' reports still name it");
+
+            // Audit rows name the changes, never the secret.
+            var audit = await Db(db => db.AuditLogs.IgnoreQueryFilters().Where(a => a.EntityId == connId.ToString() || a.EntityId == batchId.ToString())
+                .Select(a => new { a.Action, a.NewValue }).ToListAsync());
+            audit.Select(a => a.Action).Should().Contain(["migration.connection.create", "migration.connection.update", "migration.connection.secret_delete",
+                "migration.batch.create", "migration.batch.run"]);
+            audit.Should().NotContain(a => a.NewValue != null && (a.NewValue.Contains(FakeGraph.Secret) || a.NewValue.Contains("wrong")));
+            (await Db(db => db.MigrationConnections.IgnoreQueryFilters().Where(c => c.Id == connId).Select(c => c.SecretCipher).SingleAsync())).Should().BeNull();
+        }
+        finally
+        {
+            http.Handler = null;
+            http.MaxRetryDelay = TimeSpan.FromSeconds(60);
+        }
+    }
+
+    /// <summary>
+    /// Google's token endpoint (JWT bearer grant: the assertion's signature is checked with the service account's public key and
+    /// the person in "sub" must be in the Workspace), Gmail (labels, raw messages, filters, send-as signatures), Calendar
+    /// (a daily series with one cancelled and one changed occurrence) and People.
+    /// </summary>
+    private sealed class FakeGoogle(RSA key, string tag) : HttpMessageHandler
+    {
+        public const string ServiceAccount = "mover@bluemail-move.iam.gserviceaccount.com";
+        public List<string> Requests { get; } = [];
+
+        private static HttpResponseMessage Json(object o, HttpStatusCode s = HttpStatusCode.OK) => new(s) { Content = JsonContent.Create(o) };
+
+        private static string B64Url(string s) => Convert.ToBase64String(Encoding.UTF8.GetBytes(s)).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            var uri = request.RequestUri!;
+            var path = Uri.UnescapeDataString(uri.AbsolutePath);
+            if (request.Method == HttpMethod.Post && uri.Host == "oauth2.googleapis.com")
+            {
+                var form = System.Web.HttpUtility.ParseQueryString(await request.Content!.ReadAsStringAsync(ct));
+                var parts = (form["assertion"] ?? "").Split('.');
+                static byte[] Raw(string s) => Convert.FromBase64String(s.Replace('-', '+').Replace('_', '/').PadRight(s.Length + ((4 - (s.Length % 4)) % 4), '='));
+                if (form["grant_type"] != "urn:ietf:params:oauth:grant-type:jwt-bearer" || parts.Length != 3
+                    || !key.VerifyData(Encoding.ASCII.GetBytes(parts[0] + "." + parts[1]), Raw(parts[2]), HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1))
+                {
+                    return Json(new { error = "invalid_grant", error_description = "Invalid JWT Signature." }, HttpStatusCode.BadRequest);
+                }
+
+                using var claims = JsonDocument.Parse(Raw(parts[1]));
+                var sub = claims.RootElement.TryGetProperty("sub", out var s) ? s.GetString() : null;
+                if (claims.RootElement.GetProperty("iss").GetString() != ServiceAccount || (sub is not null && sub != "binh@workspace.test"))
+                {
+                    return Json(new { error = "invalid_grant", error_description = "Invalid email or User ID" }, HttpStatusCode.BadRequest);
+                }
+
+                return Json(new { access_token = "g:" + (sub ?? "sa"), expires_in = 3599, token_type = "Bearer" });
+            }
+
+            request.Method.Should().Be(HttpMethod.Get, "a migration never writes to the source");
+            Requests.Add(uri.Host + path + uri.Query);
+            if (request.Headers.Authorization?.Parameter != "g:binh@workspace.test")
+            {
+                return Json(new { error = new { code = 401 } }, HttpStatusCode.Unauthorized);
+            }
+
+            string Raw822(string id, string subject) => B64Url($"From: a@khach.test\r\nTo: binh@workspace.test\r\nSubject: {subject}\r\nMessage-ID: <{id}-{tag}@gmail.test>\r\n\r\nbody\r\n");
+            return (uri.Host, path) switch
+            {
+                ("www.googleapis.com", "/calendar/v3/calendars/primary") => Json(new { id = "binh@workspace.test", timeZone = "Asia/Ho_Chi_Minh" }),
+                ("gmail.googleapis.com", "/gmail/v1/users/me/profile") => Json(new { emailAddress = "binh@workspace.test", messagesTotal = 2 }),
+                ("gmail.googleapis.com", "/gmail/v1/users/me/labels") => Json(new
+                {
+                    labels = new object[] { new { id = "INBOX", name = "INBOX", type = "system" }, new { id = "Label_1", name = "Khách/VIP", type = "user" } },
+                }),
+                ("gmail.googleapis.com", "/gmail/v1/users/me/messages") when !uri.Query.Contains("pageToken", StringComparison.Ordinal) =>
+                    Json(new { messages = new[] { new { id = "g1", threadId = "t1" } }, nextPageToken = "p2" }),
+                ("gmail.googleapis.com", "/gmail/v1/users/me/messages") => Json(new { messages = new[] { new { id = "g2", threadId = "t2" } } }),
+                ("gmail.googleapis.com", "/gmail/v1/users/me/messages/g1") => Json(new
+                {
+                    id = "g1", labelIds = new[] { "INBOX", "UNREAD", "Label_1", "CATEGORY_UPDATES" }, internalDate = "1796608800000", sizeEstimate = 200,
+                    raw = Raw822("g1", "Gmail một " + tag),
+                }),
+                ("gmail.googleapis.com", "/gmail/v1/users/me/messages/g2") => Json(new
+                {
+                    id = "g2", labelIds = new[] { "SENT", "STARRED" }, internalDate = "1796612400000", sizeEstimate = 200, raw = Raw822("g2", "Gmail hai " + tag),
+                }),
+                ("gmail.googleapis.com", "/gmail/v1/users/me/settings/filters") => Json(new
+                {
+                    filter = new[] { new { id = "fl1", criteria = new { from = "vip@khach.test" }, action = new { addLabelIds = new[] { "Label_1", "IMPORTANT" }, removeLabelIds = new[] { "INBOX" } } } },
+                }),
+                ("gmail.googleapis.com", "/gmail/v1/users/me/settings/sendAs") => Json(new
+                {
+                    sendAs = new[] { new { sendAsEmail = "binh@workspace.test", displayName = "Bình", isPrimary = true, isDefault = true, signature = "<b>Bình</b> - Phòng KD<script>alert(1)</script>" } },
+                }),
+                ("www.googleapis.com", "/calendar/v3/calendars/primary/events") => Json(new
+                {
+                    items = new object[]
+                    {
+                        new { id = "x1_20261209T020000Z", status = "cancelled", recurringEventId = "x1", originalStartTime = new { dateTime = "2026-12-09T09:00:00+07:00", timeZone = "Asia/Ho_Chi_Minh" } },
+                        new
+                        {
+                            id = "x1", iCalUID = "x1-" + tag + "@google.com", etag = "\"1\"", status = "confirmed", summary = "Đứng máy", start = new { dateTime = "2026-12-08T09:00:00+07:00", timeZone = "Asia/Ho_Chi_Minh" },
+                            end = new { dateTime = "2026-12-08T09:15:00+07:00", timeZone = "Asia/Ho_Chi_Minh" }, recurrence = new[] { "RRULE:FREQ=DAILY;COUNT=3" },
+                            organizer = new { email = "binh@workspace.test", self = true }, reminders = new { useDefault = false, overrides = new[] { new { method = "popup", minutes = 10 } } },
+                        },
+                        new
+                        {
+                            id = "x1_20261210T020000Z", iCalUID = "x1-" + tag + "@google.com", status = "confirmed", recurringEventId = "x1", summary = "Đứng máy (muộn)",
+                            originalStartTime = new { dateTime = "2026-12-10T09:00:00+07:00", timeZone = "Asia/Ho_Chi_Minh" },
+                            start = new { dateTime = "2026-12-10T10:00:00+07:00", timeZone = "Asia/Ho_Chi_Minh" }, end = new { dateTime = "2026-12-10T10:15:00+07:00", timeZone = "Asia/Ho_Chi_Minh" },
+                        },
+                    },
+                }),
+                ("people.googleapis.com", "/v1/people/me/connections") => Json(new
+                {
+                    connections = new[]
+                    {
+                        new
+                        {
+                            resourceName = "people/c1", etag = "%E1", names = new[] { new { displayName = "Lê Khách" } },
+                            emailAddresses = new[] { new { value = $"le-{tag}@khach.test", type = "work" } }, phoneNumbers = new[] { new { value = "0900000003", type = "mobile" } },
+                            birthdays = new[] { new { date = new { month = 3, day = 8 } } },
+                        },
+                    },
+                }),
+                _ => Json(new { error = new { code = 404, message = path } }, HttpStatusCode.NotFound),
+            };
+        }
+    }
+
+    [Fact]
+    public async Task A_google_workspace_person_moves_with_labels_filters_signature_calendar_and_contacts()
+    {
+        using var rsa = RSA.Create(2048);
+        var t = Guid.NewGuid().ToString("N")[..8];
+        var google = new FakeGoogle(rsa, t);
+        var http = stack.Api.Services.GetRequiredService<CloudHttp>();
+        http.Handler = google;
+        try
+        {
+            using var admin = await Admin();
+            var (_, target, mailbox) = await NewTarget("binh");
+            var targetEmail = await Db(db => db.Users.IgnoreQueryFilters().Where(u => u.Id == target).Select(u => u.PrimaryEmail).SingleAsync());
+            var keyFile = JsonSerializer.Serialize(new
+            {
+                type = "service_account", project_id = "bluemail-move", private_key_id = "k1", private_key = rsa.ExportPkcs8PrivateKeyPem(),
+                client_email = FakeGoogle.ServiceAccount, client_id = "1234567890",
+            });
+            (await admin.PostAsJsonAsync("/api/v1/admin/migration/connections", new { kind = "GOOGLE", name = "bad " + t, serviceAccountKey = "{\"type\":\"user\"}" }))
+                .StatusCode.Should().Be(HttpStatusCode.BadRequest);
+            var conn = await Data(await admin.PostAsJsonAsync("/api/v1/admin/migration/connections", new { kind = "GOOGLE", name = "Workspace " + t, serviceAccountKey = keyFile }));
+            conn.GetProperty("clientEmail").GetString().Should().Be(FakeGoogle.ServiceAccount);
+            conn.ToString().Should().NotContain("PRIVATE KEY");
+            var connId = conn.GetProperty("id").GetGuid();
+
+            var check = (await Data(await admin.PostAsJsonAsync($"/api/v1/admin/migration/connections/{connId}/check", new { testAddress = "binh@workspace.test" }))).GetProperty("check");
+            (check.GetProperty("canReadMail").GetBoolean(), check.GetProperty("canReadCalendar").GetBoolean(), check.GetProperty("canReadContacts").GetBoolean())
+                .Should().Be((true, true, true));
+            var outsider = (await Data(await admin.PostAsJsonAsync($"/api/v1/admin/migration/connections/{connId}/check", new { testAddress = "ghost@workspace.test" })))
+                .GetProperty("check");
+            outsider.GetProperty("detail").GetString().Should().Be("migration_delegation_refused");
+
+            var created = await Data(await admin.PostAsJsonAsync("/api/v1/admin/migration/batches", new
+            {
+                connectionId = connId, name = "Google " + t, workloads = new[] { "MAIL", "CALENDAR", "CONTACTS", "RULES", "SIGNATURES" },
+                users = new[] { new { source = "binh@workspace.test", target = targetEmail } },
+            }));
+            var done = await WaitBatch(admin, created.GetProperty("batch").GetProperty("id").GetGuid());
+            done.GetProperty("batch").GetProperty("status").GetString().Should().Be("DONE", done.ToString());
+
+            var subjects = await Db(db => db.Messages.IgnoreQueryFilters().Where(m => m.MailboxId == mailbox && m.ExpungedAt == null).Select(m => m.Subject).ToListAsync());
+            subjects.Should().BeEquivalentTo(["Gmail một " + t, "Gmail hai " + t]);
+            var labels = await Db(db => db.Labels.IgnoreQueryFilters().Where(l => l.MailboxId == mailbox && l.SystemKey == null).Select(l => l.Name).ToListAsync());
+            labels.Should().Contain(["Khách", "VIP"]);
+
+            var filter = await Db(db => db.Filters.IgnoreQueryFilters().SingleAsync(f => f.UserId == target && f.DeletedAt == null));
+            filter.Criteria.Should().Be("from:(vip@khach.test)");
+            var actions = Application.Features.Rules.FilterActions.Parse(filter.Actions);
+            (actions.SkipInbox, actions.Important, actions.LabelIds.Count).Should().Be((true, "ALWAYS", 1));
+
+            var signature = await Db(db => db.Signatures.IgnoreQueryFilters().SingleAsync(s => s.UserId == target));
+            signature.Html.Should().Contain("<b>Bình</b>").And.NotContain("script");
+            (signature.IsDefaultNew, signature.FromAddress).Should().Be((true, (string?)null));
+
+            var events = await Db(db => db.CalendarItems.IgnoreQueryFilters().Where(e => e.UserId == target).ToListAsync());
+            var series = events.Single(e => e.RecurrenceRule != null);
+            (series.Uid, series.RecurrenceRule, series.TimeZone, series.ReminderMinutes, series.IsOrganizer)
+                .Should().Be(("x1-" + t + "@google.com", "FREQ=DAILY;COUNT=3", "Asia/Ho_Chi_Minh", 10, true));
+            series.ExceptionDates.Should().BeEquivalentTo([new DateTimeOffset(2026, 12, 9, 2, 0, 0, TimeSpan.Zero), new DateTimeOffset(2026, 12, 10, 2, 0, 0, TimeSpan.Zero)]);
+            events.Single(e => e.RecurrenceRule == null).Summary.Should().Be("Đứng máy (muộn)");
+
+            var contact = await Db(db => db.Contacts.IgnoreQueryFilters().SingleAsync(c => c.UserId == target));
+            (contact.DisplayName, contact.Birthday).Should().Be(("Lê Khách", "--03-08"));
+            google.Requests.Should().Contain(r => r.Contains("pageToken=p2", StringComparison.Ordinal));
+        }
+        finally
+        {
+            http.Handler = null;
+        }
+    }
+
+    [Fact]
+    public async Task Blueadmin_reaches_the_migration_with_its_contract_shape()
+    {
+        var tenant = await Db(db => db.Users.IgnoreQueryFilters().Where(x => x.PrimaryEmail == "lan@bluemail.test").Select(x => x.TenantId).SingleAsync());
+        var sub = Guid.NewGuid().ToString();
+        using var center = stack.BlueIdClient(stack.BlueId.AdminCenterUserToken(sub, tenant.ToString(), $"center-{sub[..6]}@bluemail.test", roles: ["Mail.Admin"]));
+        var name = "Center " + sub[..6];
+        var created = await center.PostAsJsonAsync("/blueadmin/v1/migration/connections", new
+        {
+            kind = "M365", name, directoryId = FakeGraph.Directory, clientId = FakeGraph.App, secret = "s3cret-value",
+        });
+        created.StatusCode.Should().Be(HttpStatusCode.Created, await created.Content.ReadAsStringAsync());
+        var conn = await Data(created);
+        var id = conn.GetProperty("id").GetGuid();
+
+        var list = await Data(await center.GetAsync("/blueadmin/v1/migration/connections"));
+        list.GetProperty("items").EnumerateArray().Should().Contain(c => c.GetProperty("id").GetGuid() == id);
+        list.ToString().Should().NotContain("s3cret-value");
+
+        var noMatch = await center.PatchAsJsonAsync($"/blueadmin/v1/migration/connections/{id}", new { name = name + " 2" });
+        noMatch.StatusCode.Should().Be(HttpStatusCode.PreconditionFailed);
+        (await noMatch.Content.ReadAsStringAsync()).Should().Contain("if_match_required");
+        var one = await center.GetAsync($"/blueadmin/v1/migration/connections/{id}");
+        using var patch = new HttpRequestMessage(HttpMethod.Patch, $"/blueadmin/v1/migration/connections/{id}") { Content = JsonContent.Create(new { name = name + " 2" }) };
+        patch.Headers.TryAddWithoutValidation("If-Match", one.Headers.ETag!.ToString());
+        (await Data(await center.SendAsync(patch))).GetProperty("name").GetString().Should().Be(name + " 2");
+
+        var batches = await Data(await center.GetAsync("/blueadmin/v1/migration/batches"));
+        batches.TryGetProperty("nextCursor", out _).Should().BeTrue();
+        (await center.DeleteAsync($"/blueadmin/v1/migration/connections/{id}")).StatusCode.Should().Be(HttpStatusCode.OK);
+        var audit = await Db(db => db.AuditLogs.IgnoreQueryFilters().Where(a => a.EntityId == id.ToString()).Select(a => a.Action).ToListAsync());
+        audit.Should().Contain(["migration.connection.create", "migration.connection.update", "migration.connection.delete"]);
+    }
+}

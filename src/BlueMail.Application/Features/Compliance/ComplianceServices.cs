@@ -21,6 +21,7 @@ public static class ComplianceServiceRegistration
         services.AddScoped<MailImporter>();
         services.AddSingleton(ImportOptionsFrom(cfg));
         services.AddSingleton<M365AppTokens>();
+        services.AddSingleton<Migration.Cloud.CloudHttp>();
         services.AddSingleton<ImportWorker>();
         services.AddSingleton<ComplianceWorker>();
         return services;
