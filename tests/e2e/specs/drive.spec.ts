@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { expectNoHorizontalScroll, openCompose, signIn, tag } from "./helpers";
+import { expectNoHorizontalScroll, openCompose, Password, signIn, tag } from "./helpers";
 
 // BlueDrive with the real Drive dev (docs/16 D1-D3): save an attachment to Drive, attach a Drive file as a link (granted on send) and as
 // a copy. Needs Drive's API and web running, BlueID's exchange rule api.mail -> api.drive (drive.write), and the API started with
@@ -32,7 +32,26 @@ async function pickFromDrive(page: Page, marker: string): Promise<void> {
   const popupOpened = page.waitForEvent("popup");
   await page.getByRole("button", { name: "Đính kèm từ BlueDrive" }).click();
   const popup = await popupOpened;
-  await popup.getByRole("tab", { name: /gần đây|recent/i }).click({ timeout: 60_000 });
+  // Not signed in to Drive yet: the picker stays on its page and signs in through a window of its own, so it keeps its opener.
+  const recent = popup.getByRole("tab", { name: /gần đây|recent/i });
+  const signInButton = popup.getByRole("button", { name: /^(đăng nhập|sign in)$/i });
+  await expect(recent.or(signInButton)).toBeVisible({ timeout: 60_000 });
+  if (await signInButton.isVisible()) {
+    const signInOpened = popup.waitForEvent("popup");
+    await signInButton.click();
+    const signInWindow = await signInOpened;
+    const signInClosed = signInWindow.waitForEvent("close");
+    // The BlueID session of the BlueMail sign-in usually answers at once; the form shows only when it does not.
+    const user = signInWindow.locator("#UserName");
+    if (await user.isVisible({ timeout: 5_000 }).catch(() => false)) {
+      await user.fill(driveUser);
+      await signInWindow.getByRole("button", { name: /^(Next|Tiếp)/ }).click();
+      await signInWindow.locator("input[type=password]:visible").first().fill(Password);
+      await signInWindow.getByRole("button", { name: /^(Sign in|Đăng nhập)$/ }).click();
+    }
+    await signInClosed;
+  }
+  await recent.click({ timeout: 60_000 });
   await popup.getByRole("checkbox", { name: new RegExp(marker) }).check();
   const closed = popup.waitForEvent("close");
   await popup.getByRole("button", { name: /^(chọn|select)$/i }).click();
@@ -47,13 +66,6 @@ test("attachments go to BlueDrive and Drive files come back as a link or a copy"
   const subject = `Lưu Drive ${t}`;
   const fileName = `drive-${t}.txt`;
   await signIn(page, driveUser);
-  // Signed in to Drive web first: a picker that has to sign in passes through BlueID, whose Cross-Origin-Opener-Policy cuts the popup
-  // off from BlueMail (raised with Drive and BlueID).
-  const drivePage = await page.context().newPage();
-  await drivePage.goto(driveWeb!);
-  await drivePage.waitForURL((u) => u.origin === new URL(driveWeb!).origin && !u.pathname.startsWith("/signin"), { timeout: 60_000 });
-  await drivePage.waitForLoadState("networkidle");
-  await drivePage.close();
   await sendToSelf(page, subject, fileName);
 
   // D1: save the attachment to "Email attachments" in the user's Drive.
