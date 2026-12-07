@@ -43,7 +43,9 @@ const cloudApi = {
 };
 
 /** Why something was not carried over; conditions, actions and folders name the source's own term. */
-function reason(t: TFunction, code: string) {
+export function reason(t: TFunction, code: string) {
+  const exact = t(`cloudMigration.reasons.${code}`, { defaultValue: "" }); // folder_unknown is a code of its own, not a folder name
+  if (exact) return exact;
   for (const prefix of ["condition_", "action_", "folder_", "criteria_"]) {
     if (code.startsWith(prefix)) return t(`cloudMigration.reasons.${prefix.slice(0, -1)}`, { name: code.slice(prefix.length) });
   }
