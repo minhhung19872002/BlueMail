@@ -128,7 +128,7 @@ Tự nghiệm thu (bắt đầu 2026-12-07): mỗi dòng ✅ cần một phép t
 
 | Outlook | BlueMail | Ghi chú |
 |---|---|---|
-| New Contact, Contact Group, Delete | ✅ | |
+| New Contact, Contact Group, Delete | ✅ | Kiểm: e2e `contact-details.spec.ts`, `outlook-extras.spec.ts` › "a contact can be shared…" (liên hệ mới, xoá); nhóm: integration `OrganizeTests.Contact_groups_are_created_renamed_filled_listed_and_deleted_only_by_their_owner` (giao diện nhóm chưa có e2e: đợt sau) |
 | Address Book (danh bạ tổ chức) | ✅ | |
 | Forward Contact (vCard), nhập/xuất | ✅ | vCard 2.1–4.0, CSV Google/Outlook |
 | People Favorites (liên hệ yêu thích) | ✅ | Nút sao trên từng liên hệ, tab "Yêu thích" trong Danh bạ |

@@ -166,6 +166,52 @@ public class OrganizeTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task Contact_groups_are_created_renamed_filled_listed_and_deleted_only_by_their_owner()
+    {
+        // Outlook "New Contact Group" (docs/11): a group of my contacts; the list filters by it; another person cannot touch it.
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        using var api = await Client("thao@bluemail.test");
+        var groupId = (await Data(await api.PostAsJsonAsync("/api/v1/contacts/groups", new { name = $"Đối tác {tag}" }))).GetGuid();
+        (await api.PostAsJsonAsync("/api/v1/contacts/groups", new { name = $"  Đối tác {tag} " })).StatusCode.Should().Be(HttpStatusCode.Conflict, "names are unique per person");
+
+        async Task<Guid> NewContact(string name, Guid[] groups) => (await Data(await api.PostAsJsonAsync("/api/v1/contacts", new
+        {
+            displayName = name, emails = new[] { new { value = $"{name.Replace(' ', '.')}@doitac.test".ToLowerInvariant(), label = (string?)null } },
+            phones = Array.Empty<object>(), groupIds = groups,
+        }))).GetGuid();
+        var inGroup = await NewContact($"An {tag}", [groupId]);
+        await NewContact($"Binh {tag}", []);
+        var leaving = await NewContact($"Chi {tag}", [groupId]);
+
+        var members = await Data(await api.GetAsync($"/api/v1/contacts?groupId={groupId}"));
+        members.GetProperty("items").EnumerateArray().Select(c => c.GetProperty("id").GetGuid()).Should().BeEquivalentTo([inGroup, leaving]);
+        (await Data(await api.PostAsJsonAsync("/api/v1/contacts/delete", new { ids = new[] { leaving } }))).GetInt32().Should().Be(1);
+        var groups = await Data(await api.GetAsync("/api/v1/contacts/groups"));
+        var mine = groups.EnumerateArray().Single(g => g.GetProperty("id").GetGuid() == groupId);
+        mine.GetProperty("members").GetInt32().Should().Be(1, "a deleted contact leaves its groups");
+
+        (await api.PutAsJsonAsync($"/api/v1/contacts/groups/{groupId}", new { name = $"Khách hàng {tag}" })).StatusCode.Should().Be(HttpStatusCode.OK);
+
+        // Someone else sees none of it and cannot rename or delete it, nor put their contact into it.
+        using var other = await Client("kenji@bluemail.test");
+        (await Data(await other.GetAsync("/api/v1/contacts/groups"))).EnumerateArray().Should().NotContain(g => g.GetProperty("id").GetGuid() == groupId);
+        (await other.PutAsJsonAsync($"/api/v1/contacts/groups/{groupId}", new { name = "x" })).StatusCode.Should().Be(HttpStatusCode.NotFound);
+        (await other.DeleteAsync($"/api/v1/contacts/groups/{groupId}")).StatusCode.Should().Be(HttpStatusCode.NotFound);
+        var theirs = (await Data(await other.PostAsJsonAsync("/api/v1/contacts", new
+        {
+            displayName = $"Lạ {tag}", emails = Array.Empty<object>(), phones = Array.Empty<object>(), groupIds = new[] { groupId },
+        }))).GetGuid();
+        (await Data(await api.GetAsync($"/api/v1/contacts?groupId={groupId}"))).GetProperty("items").EnumerateArray()
+            .Select(c => c.GetProperty("id").GetGuid()).Should().NotContain(theirs);
+
+        // Deleted: gone from the list, its name free again; the contacts stay.
+        (await api.DeleteAsync($"/api/v1/contacts/groups/{groupId}")).StatusCode.Should().Be(HttpStatusCode.OK);
+        (await Data(await api.GetAsync("/api/v1/contacts/groups"))).EnumerateArray().Should().NotContain(g => g.GetProperty("id").GetGuid() == groupId);
+        (await api.PostAsJsonAsync("/api/v1/contacts/groups", new { name = $"Khách hàng {tag}" })).StatusCode.Should().Be(HttpStatusCode.OK);
+        (await Data(await api.GetAsync($"/api/v1/contacts?q=An%20{tag}"))).GetProperty("items").EnumerateArray().Should().ContainSingle();
+    }
+
+    [Fact]
     public async Task Contacts_import_export_merge_directory_and_autosave()
     {
         var tag = Guid.NewGuid().ToString("N")[..8];
