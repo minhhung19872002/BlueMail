@@ -1,3 +1,4 @@
+using System.Numerics;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 
@@ -37,7 +38,7 @@ public sealed class TestPki
 
     /// <summary>A person's certificate with its private key, issued by the intermediate.</summary>
     public X509Certificate2 Person(string email, DateTimeOffset? notBefore = null, DateTimeOffset? notAfter = null, bool emailProtection = true,
-        string? subjectEmail = null)
+        string? subjectEmail = null, string? ocspUrl = null, string? crlUrl = null)
     {
         using var key = RSA.Create(2048);
         var req = new CertificateRequest($"CN={email}, O=BlueMail Tests" + (subjectEmail is null ? "" : $", E={subjectEmail}"), key, HashAlgorithmName.SHA256,
@@ -55,10 +56,45 @@ public sealed class TestPki
 
         req.CertificateExtensions.Add(new X509SubjectKeyIdentifierExtension(req.PublicKey, false));
         req.CertificateExtensions.Add(X509AuthorityKeyIdentifierExtension.CreateFromCertificate(Intermediate, true, false));
+        if (ocspUrl is not null)
+        {
+            req.CertificateExtensions.Add(new X509AuthorityInformationAccessExtension([ocspUrl], null));
+        }
+
+        if (crlUrl is not null)
+        {
+            req.CertificateExtensions.Add(CertificateRevocationListBuilder.BuildCrlDistributionPointExtension([crlUrl]));
+        }
+
         using var cert = req.Create(Intermediate, notBefore ?? DateTimeOffset.UtcNow.AddDays(-30), notAfter ?? DateTimeOffset.UtcNow.AddYears(1), Serial());
         // Through PKCS#12, as a user's import would be: the key is usable for CMS on every platform.
         var pfx = cert.CopyWithPrivateKey(key).Export(X509ContentType.Pkcs12, "t");
         return X509CertificateLoader.LoadPkcs12(pfx, "t", X509KeyStorageFlags.Exportable);
+    }
+
+    /// <summary>A delegated OCSP responder of the intermediate (id-kp-OCSPSigning), with its private key.</summary>
+    public X509Certificate2 OcspResponder()
+    {
+        using var key = RSA.Create(2048);
+        var req = new CertificateRequest("CN=OCSP Responder, O=BlueMail Tests", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+        req.CertificateExtensions.Add(new X509BasicConstraintsExtension(false, false, 0, false));
+        req.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.DigitalSignature, true));
+        req.CertificateExtensions.Add(new X509EnhancedKeyUsageExtension([new Oid("1.3.6.1.5.5.7.3.9")], false));
+        using var cert = req.Create(Intermediate, DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(30), Serial());
+        return X509CertificateLoader.LoadPkcs12(cert.CopyWithPrivateKey(key).Export(X509ContentType.Pkcs12, "t"), "t", X509KeyStorageFlags.Exportable);
+    }
+
+    /// <summary>A CRL of the intermediate listing the certificates (DER).</summary>
+    public byte[] Crl(IEnumerable<X509Certificate2> revoked, DateTimeOffset? nextUpdate = null, X509Certificate2? signer = null)
+    {
+        var builder = new CertificateRevocationListBuilder();
+        foreach (var c in revoked)
+        {
+            builder.AddEntry(c, DateTimeOffset.UtcNow.AddHours(-1));
+        }
+
+        return builder.Build(signer ?? Intermediate, BigInteger.One, nextUpdate ?? DateTimeOffset.UtcNow.AddDays(7), HashAlgorithmName.SHA256,
+            RSASignaturePadding.Pkcs1, DateTimeOffset.UtcNow.AddHours(-1));
     }
 
     /// <summary>The PEM of a certificate.</summary>

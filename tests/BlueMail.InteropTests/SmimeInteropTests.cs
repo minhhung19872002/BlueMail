@@ -82,7 +82,34 @@ public sealed class SmimeInteropTests
     }
 
     [Theory]
-    [InlineData("clear", "openssl smime -sign -md sha256 -in {entity} -signer {an} -inkey {ankey} -certfile {inter} -out {out}", false)]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void OpenSSL_answers_BlueMail_s_ocsp_request_and_BlueMail_reads_the_answer(bool delegated)
+    {
+        var good = Pki.Person("here@bluemail.test");
+        var revoked = Pki.Person("gone@bluemail.test");
+        var responder = delegated ? Pki.OcspResponder() : Pki.Intermediate;
+        var tag = delegated ? "d" : "i";
+        Write($"resp-{tag}.pem", TestPki.Pem(responder));
+        Write($"resp-{tag}.key", responder.GetRSAPrivateKey()!.ExportPkcs8PrivateKeyPem());
+        string Line(X509Certificate2 c, bool r) =>
+            $"{(r ? "R" : "V")}\t{c.NotAfter.ToUniversalTime():yyMMddHHmmss}Z\t{(r ? DateTime.UtcNow.AddHours(-1).ToString("yyMMddHHmmss", System.Globalization.CultureInfo.InvariantCulture) + "Z" : "")}\t{c.SerialNumber}\tunknown\t/CN={c.GetNameInfo(X509NameType.SimpleName, false)}\n";
+        Write($"index-{tag}.txt", Line(good, false) + Line(revoked, true));
+
+        foreach (var (cert, expected) in new[] { (good, RevocationResult.Good), (revoked, RevocationResult.Revoked) })
+        {
+            var name = $"ocsp-{tag}-{expected}".ToLowerInvariant();
+            File.WriteAllBytes(Path.Combine(HostDir, name + ".req"), RevocationChecker.OcspRequest(cert, Pki.Intermediate));
+            Sh($"openssl ocsp -index {In($"index-{tag}.txt")} -CA {In("inter.pem")} -rsigner {In($"resp-{tag}.pem")} -rkey {In($"resp-{tag}.key")}"
+               + $" -reqin {In(name + ".req")} -respout {In(name + ".resp")} -ndays 1");
+            RevocationChecker.ReadOcspResponse(Read(name + ".resp"), cert, Pki.Intermediate, DateTimeOffset.UtcNow).Should().Be(expected);
+            RevocationChecker.ReadOcspResponse(Read(name + ".resp"), cert, Pki.Root, DateTimeOffset.UtcNow)
+                .Should().Be(RevocationResult.Unknown, "an answer signed for another issuer is no answer");
+        }
+    }
+
+    [Theory]
+    [InlineData("clear","openssl smime -sign -md sha256 -in {entity} -signer {an} -inkey {ankey} -certfile {inter} -out {out}", false)]
     [InlineData("opaque", "openssl smime -sign -nodetach -md sha256 -in {entity} -signer {an} -inkey {ankey} -certfile {inter} -out {out}", false)]
     [InlineData("cms-clear", "openssl cms -sign -md sha256 -in {entity} -signer {an} -inkey {ankey} -certfile {inter} -out {out}", false)]
     [InlineData("encrypted", "openssl smime -encrypt -aes256 -in {entity} -out {out} {lan}", true)]
