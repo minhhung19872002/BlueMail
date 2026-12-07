@@ -658,6 +658,28 @@ public sealed class CancelMigrationBatchHandler(BlueMailDbContext db, ICurrentUs
     }
 }
 
+public sealed record DeleteMigrationBatchCommand(Guid Id) : IRequest<Unit>;
+
+/// <summary>P-MAIL-14: removes a finished batch and its people list; what was moved stays in the mailboxes, and the import jobs stay in the
+/// imports list. Once a connection has no batches left it can be deleted.</summary>
+public sealed class DeleteMigrationBatchHandler(BlueMailDbContext db, ICurrentUser me, AuditWriter audit) : IRequestHandler<DeleteMigrationBatchCommand, Unit>
+{
+    public async Task<Unit> Handle(DeleteMigrationBatchCommand c, CancellationToken ct)
+    {
+        var batch = await db.MigrationBatches.FirstOrDefaultAsync(b => b.Id == c.Id && b.DeletedAt == null, ct) ?? throw AppException.NotFound("migration_batch_not_found");
+        if (await db.ImportJobs.AnyAsync(j => j.BatchId == batch.Id && (j.Status == JobStatus.Queued || j.Status == JobStatus.Running), ct))
+        {
+            throw AppException.Conflict("migration_batch_running");
+        }
+
+        batch.DeletedAt = DateTimeOffset.UtcNow;
+        await db.SaveChangesAsync(ct);
+        await db.MigrationBatchUsers.Where(u => u.BatchId == batch.Id).ExecuteDeleteAsync(ct); // the people list goes with the batch
+        await MigrationRules.WriteAuditAsync(audit, me, "migration.batch.delete", "migration_batch", batch.Id, new { batch.Name, batch.Runs }, ct);
+        return Unit.Value;
+    }
+}
+
 public sealed record GetMigrationBatchQuery(Guid Id) : IRequest<MigrationBatchDetailDto>;
 
 public sealed class GetMigrationBatchHandler(BlueMailDbContext db) : IRequestHandler<GetMigrationBatchQuery, MigrationBatchDetailDto>

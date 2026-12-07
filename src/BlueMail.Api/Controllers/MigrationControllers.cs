@@ -81,6 +81,14 @@ public sealed class AdminMigrationController(ISender mediator) : ControllerBase
     public async Task<ApiResponse<int>> Cancel(Guid id, CancellationToken ct) =>
         ApiResponses.Ok(await mediator.Send(new CancelMigrationBatchCommand(id), ct));
 
+    [HttpDelete("batches/{id:guid}")]
+    [RequirePermission(Permissions.AdminMigrationEdit)]
+    public async Task<ApiResponse<bool>> DeleteBatch(Guid id, CancellationToken ct)
+    {
+        await mediator.Send(new DeleteMigrationBatchCommand(id), ct);
+        return ApiResponses.Ok(true);
+    }
+
     [HttpGet("batches/{id:guid}/jobs/{jobId:guid}/errors.csv")]
     [RequirePermission(Permissions.AdminMigrationEdit)]
     public async Task<IActionResult> Errors(Guid id, Guid jobId, CancellationToken ct) =>
@@ -171,6 +179,14 @@ public sealed class AdminCenterMigrationController(ISender mediator) : Controlle
     [RequirePermission(Permissions.AdminCenterEdit)]
     public async Task<ApiResponse<int>> Cancel(Guid id, CancellationToken ct) =>
         ApiResponses.Ok(await mediator.Send(new CancelMigrationBatchCommand(id), ct));
+
+    [HttpDelete("batches/{id:guid}")]
+    [RequirePermission(Permissions.AdminCenterEdit)]
+    public async Task<ApiResponse<bool>> DeleteBatch(Guid id, CancellationToken ct)
+    {
+        await mediator.Send(new DeleteMigrationBatchCommand(id), ct);
+        return ApiResponses.Ok(true);
+    }
 
     [HttpGet("batches/{id:guid}/jobs/{jobId:guid}/errors.csv")]
     [RequirePermission(Permissions.AdminCenterView)]

@@ -616,5 +616,7 @@
   "mail.center.audit.migration.connection.delete": "Đã xoá kết nối chuyển dữ liệu",
   "mail.center.audit.migration.batch.create": "Đã tạo đợt chuyển dữ liệu",
   "mail.center.audit.migration.batch.run": "Đã chạy đợt chuyển dữ liệu",
-  "mail.center.audit.migration.batch.cancel": "Đã huỷ đợt chuyển dữ liệu"
+  "mail.center.audit.migration.batch.cancel": "Đã huỷ đợt chuyển dữ liệu",
+  "error.migration_batch_running": "Đợt chuyển vẫn đang chạy: hãy huỷ hoặc chờ chạy xong.",
+  "mail.center.audit.migration.batch.delete": "Đã xoá đợt chuyển dữ liệu"
 }

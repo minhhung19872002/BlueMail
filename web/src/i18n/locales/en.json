@@ -1772,6 +1772,7 @@
     "forget": "Forget secret",
     "forgetConfirm": "Forget the stored secret? Batches cannot run until a new one is given.",
     "deleteConfirm": "Delete this connection?",
+    "deleteBatchConfirm": "Delete this batch? Mail and other items already moved stay; the batch, its people list and its report go. The connection can be deleted once no batch uses it.",
     "m365Hint": "In Microsoft Entra admin center create an app registration with the application permissions Mail.Read, Calendars.Read, Contacts.Read, MailboxSettings.Read and User.Read.All (read only), grant admin consent and create a client secret.",
     "googleHint": "In Google Cloud create a service account and a JSON key; in the Google Admin console give it domain-wide delegation for gmail.readonly, calendar.readonly and contacts.readonly.",
     "directoryId": "Directory (tenant) ID",

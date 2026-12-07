@@ -1772,6 +1772,7 @@
     "forget": "Quên bí mật",
     "forgetConfirm": "Quên bí mật đã lưu? Các đợt chuyển không chạy được cho tới khi có bí mật mới.",
     "deleteConfirm": "Xoá kết nối này?",
+    "deleteBatchConfirm": "Xoá đợt chuyển này? Thư và các mục đã chuyển vẫn giữ; chỉ mất đợt, danh sách người và báo cáo. Khi không còn đợt nào dùng, kết nối mới xoá được.",
     "m365Hint": "Trong Microsoft Entra admin center, tạo một app registration với các quyền ứng dụng Mail.Read, Calendars.Read, Contacts.Read, MailboxSettings.Read và User.Read.All (chỉ đọc), cấp admin consent rồi tạo client secret.",
     "googleHint": "Trong Google Cloud, tạo một service account và khoá JSON; trong Google Admin console, cấp cho nó uỷ quyền toàn miền với gmail.readonly, calendar.readonly và contacts.readonly.",
     "directoryId": "Directory (tenant) ID",

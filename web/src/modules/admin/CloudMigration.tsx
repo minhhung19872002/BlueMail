@@ -39,6 +39,7 @@ const cloudApi = {
     api.post<BatchDetail>("/api/v1/admin/migration/batches", b),
   run: (id: string) => api.post<{ started: number; busy: string[] }>(`/api/v1/admin/migration/batches/${id}/run`, {}),
   cancel: (id: string) => api.post<number>(`/api/v1/admin/migration/batches/${id}/cancel`, {}),
+  removeBatch: (id: string) => api.delete<boolean>(`/api/v1/admin/migration/batches/${id}`),
   errors: (id: string, jobId: string) => api.blob(`/api/v1/admin/migration/batches/${id}/jobs/${jobId}/errors.csv`),
 };
 
@@ -255,6 +256,8 @@ function Batches() {
                   if (r.busy.length > 0) void message.warning(t("cloudMigration.busy", { list: r.busy.join(", ") }));
                   void refresh();
                 }, fail)}>{t("cloudMigration.runAgain")}</Button>}
+              {!busy(b.status) && <Popconfirm title={t("cloudMigration.deleteBatchConfirm")} onConfirm={() => cloudApi.removeBatch(b.id).then(refresh, fail)}>
+                <Button size="small" danger>{t("admin.delete")}</Button></Popconfirm>}
             </Space>) },
         ]} />
       {creating && <BatchModal onClose={(id) => { setCreating(false); void refresh(); if (id) setOpen(id); }} />}

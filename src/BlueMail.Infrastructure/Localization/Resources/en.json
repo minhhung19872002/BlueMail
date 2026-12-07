@@ -616,5 +616,7 @@
   "mail.center.audit.migration.connection.delete": "Deleted a migration connection",
   "mail.center.audit.migration.batch.create": "Created a migration batch",
   "mail.center.audit.migration.batch.run": "Started a migration batch",
-  "mail.center.audit.migration.batch.cancel": "Cancelled a migration batch"
+  "mail.center.audit.migration.batch.cancel": "Cancelled a migration batch",
+  "error.migration_batch_running": "The batch is still running: cancel it or wait until it ends.",
+  "mail.center.audit.migration.batch.delete": "Deleted a migration batch"
 }

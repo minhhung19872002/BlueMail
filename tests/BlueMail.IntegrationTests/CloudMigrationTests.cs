@@ -6,7 +6,9 @@ using System.Text;
 using System.Text.Json;
 using BlueMail.Application.Features.Calendar;
 using BlueMail.Application.Features.Migration.Cloud;
+using BlueMail.Domain.Compliance;
 using BlueMail.Domain.Mail;
+using BlueMail.Domain.Migration;
 using BlueMail.Infrastructure.Persistence;
 using BlueMail.IntegrationTests.Infrastructure;
 using Microsoft.EntityFrameworkCore;
@@ -668,8 +670,39 @@ public sealed class CloudMigrationTests(StackFixture stack)
 
         var batches = await Data(await center.GetAsync("/blueadmin/v1/migration/batches"));
         batches.TryGetProperty("nextCursor", out _).Should().BeTrue();
+
+        // P-MAIL-14: a batch keeps its connection until the batch is deleted, and a running batch cannot be deleted.
+        var newBatch = await center.PostAsJsonAsync("/blueadmin/v1/migration/batches", new
+        {
+            connectionId = id, name = "Center batch " + sub[..6], workloads = new[] { "MAIL" },
+            users = new[] { new { source = "lan@contoso.test", target = "lan@bluemail.test" } }, start = false,
+        });
+        newBatch.StatusCode.Should().Be(HttpStatusCode.Created, await newBatch.Content.ReadAsStringAsync());
+        var batchId = (await Data(newBatch)).GetProperty("batch").GetProperty("id").GetGuid();
+        (await center.DeleteAsync($"/blueadmin/v1/migration/connections/{id}")).StatusCode.Should().Be(HttpStatusCode.Conflict);
+        var lan = await Db(db => db.Users.IgnoreQueryFilters().Where(x => x.PrimaryEmail == "lan@bluemail.test").Select(x => x.Id).SingleAsync());
+        await Db(async db =>
+        {
+            // A job the worker holds (locked for an hour, so the hosted worker leaves it alone).
+            db.ImportJobs.Add(new ImportJob
+            {
+                Id = Guid.NewGuid(), TenantId = tenant, UserId = lan, RequestedBy = lan, BatchId = batchId, Source = ImportSource.M365, ConnectionId = id,
+                Username = "lan@contoso.test", Workloads = ["MAIL"], Status = JobStatus.Running, CreatedAt = DateTimeOffset.UtcNow,
+                StartedAt = DateTimeOffset.UtcNow, LockedUntil = DateTimeOffset.UtcNow.AddHours(1),
+            });
+            return await db.SaveChangesAsync();
+        });
+        var running = await center.DeleteAsync($"/blueadmin/v1/migration/batches/{batchId}");
+        running.StatusCode.Should().Be(HttpStatusCode.Conflict);
+        (await running.Content.ReadAsStringAsync()).Should().Contain("migration_batch_running");
+        (await Data(await center.PostAsync($"/blueadmin/v1/migration/batches/{batchId}/cancel", null))).GetInt32().Should().Be(1);
+        (await center.DeleteAsync($"/blueadmin/v1/migration/batches/{batchId}")).StatusCode.Should().Be(HttpStatusCode.OK);
+        (await center.GetAsync($"/blueadmin/v1/migration/batches/{batchId}")).StatusCode.Should().Be(HttpStatusCode.NotFound);
+        (await Db(db => db.MigrationBatchUsers.CountAsync(u => u.BatchId == batchId))).Should().Be(0);
+        (await Db(db => db.ImportJobs.IgnoreQueryFilters().CountAsync(j => j.BatchId == batchId))).Should().Be(1, "the person's import stays in the imports list");
+
         (await center.DeleteAsync($"/blueadmin/v1/migration/connections/{id}")).StatusCode.Should().Be(HttpStatusCode.OK);
-        var audit = await Db(db => db.AuditLogs.IgnoreQueryFilters().Where(a => a.EntityId == id.ToString()).Select(a => a.Action).ToListAsync());
-        audit.Should().Contain(["migration.connection.create", "migration.connection.update", "migration.connection.delete"]);
+        var audit = await Db(db => db.AuditLogs.IgnoreQueryFilters().Where(a => a.EntityId == id.ToString() || a.EntityId == batchId.ToString()).Select(a => a.Action).ToListAsync());
+        audit.Should().Contain(["migration.connection.create", "migration.connection.update", "migration.connection.delete", "migration.batch.delete"]);
     }
 }
