@@ -76,6 +76,7 @@
   "error.image_blocked": "Địa chỉ hình ảnh này không được phép.",
   "error.image_unavailable": "Không tải được hình ảnh.",
   "error.attachment_not_found": "Không tìm thấy tệp đính kèm.",
+  "error.office_view_unavailable": "Không hiển thị được tệp này bằng BlueOffice.",
   "error.attachment_infected": "Tệp này nguy hiểm, không thể tải về.",
   "error.selection_size": "Hãy chọn từ 1 đến 500 hội thoại.",
   "error.invalid_view": "Danh sách không hợp lệ.",

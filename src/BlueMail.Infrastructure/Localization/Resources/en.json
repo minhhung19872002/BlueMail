@@ -76,6 +76,7 @@
   "error.image_blocked": "This image address is not allowed.",
   "error.image_unavailable": "The image could not be loaded.",
   "error.attachment_not_found": "Attachment not found.",
+  "error.office_view_unavailable": "This file cannot be shown in BlueOffice.",
   "error.attachment_infected": "This file is dangerous and cannot be downloaded.",
   "error.selection_size": "Choose between 1 and 500 conversations.",
   "error.invalid_view": "Unknown list.",
