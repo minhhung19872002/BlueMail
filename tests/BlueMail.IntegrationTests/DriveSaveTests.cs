@@ -30,8 +30,15 @@ public sealed class DriveSaveTests(StackFixture stack)
 
         public string? Refuse { get; set; }
 
+        public bool Down { get; set; }
+
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
+            if (Down)
+            {
+                throw new HttpRequestException("No connection could be made because the target machine actively refused it.");
+            }
+
             var body = request.Content is null ? [] : await request.Content.ReadAsByteArrayAsync(ct);
             var url = request.RequestUri!.AbsoluteUri;
             Calls.Enqueue(new Received(request.Method.Method, url, request.Headers.Authorization?.Parameter ?? "", body,
@@ -164,6 +171,13 @@ public sealed class DriveSaveTests(StackFixture stack)
             var full = await api.PostAsJsonAsync(url, new { parts = new[] { "3" } });
             full.StatusCode.Should().Be(HttpStatusCode.Conflict);
             (await Code(full)).Should().Be("drive_quota_exceeded");
+
+            // Drive not reachable: 502 drive_unavailable, not a server error of BlueMail's.
+            drive.Down = true;
+            var down = await api.PostAsJsonAsync(url, new { parts = new[] { "3" } });
+            down.StatusCode.Should().Be(HttpStatusCode.BadGateway);
+            (await Code(down)).Should().Be("drive_unavailable");
+            drive.Down = false;
 
             // Someone else's message: not found, like every other mail action.
             using var other = OidcLogin.ApiClient(stack, await OidcLogin.LoginAsync(stack, "lan@bluemail.test", StackFixture.UserPassword));

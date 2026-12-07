@@ -41,8 +41,18 @@ public sealed class DriveClient : IDisposable
     /// <summary>The test handler is read on every call (this client is a singleton built before a test sets it).</summary>
     private Task<HttpResponseMessage> SendAsync(HttpRequestMessage req, CancellationToken ct) => SendAsync(req, HttpCompletionOption.ResponseContentRead, ct);
 
-    private Task<HttpResponseMessage> SendAsync(HttpRequestMessage req, HttpCompletionOption option, CancellationToken ct) =>
-        Handler is { } h ? new HttpClient(h, disposeHandler: false).SendAsync(req, option, ct) : shared.SendAsync(req, option, ct);
+    private async Task<HttpResponseMessage> SendAsync(HttpRequestMessage req, HttpCompletionOption option, CancellationToken ct)
+    {
+        try
+        {
+            return await (Handler is { } h ? new HttpClient(h, disposeHandler: false).SendAsync(req, option, ct) : shared.SendAsync(req, option, ct));
+        }
+        catch (Exception ex) when (ex is HttpRequestException || (ex is TaskCanceledException && !ct.IsCancellationRequested))
+        {
+            // Drive down or not answering in time: the same answer as a Drive error without a code, not a server error of BlueMail's.
+            throw new AppException("drive_unavailable", HttpStatusCode.BadGateway);
+        }
+    }
 
     public async Task<(string Id, string WebUrl)> AttachmentsFolderAsync(string api, string token, CancellationToken ct)
     {
