@@ -1015,7 +1015,8 @@
       "forwarding": "Chuyển tiếp",
       "templates": "Chữ ký và mẫu thư",
       "appearance": "Giao diện",
-      "import": "Nhập và xuất"
+      "import": "Nhập và xuất",
+      "security": "Bảo mật thư"
     },
     "name": "Tên hiển thị",
     "language": "Ngôn ngữ",
@@ -1384,7 +1385,9 @@
         "outbound_footer": "Chân thư gửi ra ngoài",
         "offline_mail": "Đọc thư ngoại tuyến",
         "new_mailbox_quota_mb": "Dung lượng hộp thư cho người mới (MB)",
-        "new_mailbox_imap": "Chương trình thư cho người mới"
+        "new_mailbox_imap": "Chương trình thư cho người mới",
+        "smime": "S/MIME (thư ký số và mã hoá)",
+        "smime_trusted_roots": "Tổ chức cấp chứng thư tin cậy (S/MIME)"
       },
       "h": {
         "max_message_size_mb": "Thư lớn hơn sẽ bị từ chối khi gửi hoặc nhận.",
@@ -1396,7 +1399,9 @@
         "outbound_footer": "Được thêm vào thư gửi ra ngoài tổ chức.",
         "offline_mail": "Cho phép lưu thư gần đây trên thiết bị để đọc và soạn khi mất mạng (đã mã hoá, xoá khi đăng xuất).",
         "new_mailbox_quota_mb": "Dung lượng một hộp thư mới nhận được. Hộp thư đã có giữ nguyên.",
-        "new_mailbox_imap": "Hộp thư mới dùng được từ chương trình thư (IMAP và gửi SMTP)."
+        "new_mailbox_imap": "Hộp thư mới dùng được từ chương trình thư (IMAP và gửi SMTP).",
+        "smime": "Cho phép nhập chứng thư số, ký số và mã hoá thư. Tắt: thư đã ký vẫn hiển thị, nhưng không ký hay mã hoá được nữa.",
+        "smime_trusted_roots": "Chứng thư gốc riêng của tổ chức (PEM, một hoặc nhiều), được tin cậy cùng các tổ chức công cộng khi kiểm tra chữ ký."
       }
     },
     "routing": {
@@ -2390,5 +2395,60 @@
     "failedSends": "{count, plural, other {# thư soạn khi ngoại tuyến không gửi được; thư nằm trong Thư nháp.}}",
     "queuedSend": "Bạn đang ngoại tuyến. Thư sẽ được gửi khi có mạng lại.",
     "attachmentNotKept": "Không có khi ngoại tuyến (chỉ lưu tệp đính kèm bạn đã mở)."
+  },
+  "smime": {
+    "intro": "Ký số thư để người nhận biết thư do bạn gửi và không bị sửa, mã hoá thư để chỉ người nhận đọc được (S/MIME, như Outlook).",
+    "disabled": "Tổ chức của bạn đã tắt S/MIME.",
+    "signAll": "Ký số mọi thư tôi gửi",
+    "encryptAll": "Mã hoá mọi thư tôi gửi",
+    "encryptAllHelp": "Chỉ gửi được thư mã hoá cho người đã có chứng thư (lấy từ thư đã ký của họ, hoặc đồng nghiệp đã có chứng thư số).",
+    "needId": "Hãy nhập chứng thư số trước.",
+    "ids": "Chứng thư số của tôi",
+    "noIds": "Chưa có chứng thư số.",
+    "certificate": "Chứng thư",
+    "issuer": "Cấp bởi",
+    "validUntil": "Hiệu lực đến",
+    "default": "Mặc định",
+    "makeDefault": "Dùng để ký",
+    "remove": "Gỡ",
+    "removeConfirm": "Gỡ chứng thư số này?",
+    "removeWarning": "Thư đã mã hoá cho chứng thư này sẽ không mở được ở đây nữa.",
+    "import": "Nhập chứng thư số",
+    "importHelp": "Tệp .pfx hoặc .p12 do tổ chức cấp chứng thư cung cấp, có kèm khoá riêng. Khoá được lưu ở dạng mã hoá.",
+    "chooseFile": "Chọn tệp",
+    "password": "Mật khẩu của tệp",
+    "importButton": "Nhập",
+    "imported": "Đã nhập chứng thư số.",
+    "others": "Chứng thư của người khác",
+    "othersHelp": "Lấy từ thư đã ký bạn từng mở, để mã hoá thư gửi những người này.",
+    "noOthers": "Chưa có.",
+    "address": "Địa chỉ",
+    "removeOtherConfirm": "Gỡ chứng thư này?",
+    "compose": {
+      "sign": "Ký số",
+      "encrypt": "Mã hoá",
+      "signHelp": "Ký số thư này (S/MIME)",
+      "encryptHelp": "Mã hoá thư này (S/MIME)",
+      "noCertificate": "Chưa có chứng thư của: {addresses}. Họ chưa nhận được thư mã hoá."
+    },
+    "read": {
+      "encrypted": "Thư được mã hoá bằng S/MIME.",
+      "details": "Chi tiết",
+      "signer": "Người ký",
+      "signedAt": "Ký lúc",
+      "status": {
+        "Valid": "Thư được {who} ký số. Chữ ký hợp lệ.",
+        "Invalid": "Chữ ký số không hợp lệ: thư đã bị sửa sau khi ký.",
+        "Untrusted": "Thư được {who} ký, nhưng chứng thư không do tổ chức cấp chứng thư mà tổ chức của bạn tin cậy cấp.",
+        "Expired": "Thư được {who} ký bằng chứng thư không còn hiệu lực lúc ký.",
+        "Revoked": "Thư được {who} ký bằng chứng thư đã bị thu hồi.",
+        "AddressMismatch": "Thư được {who} ký, nhưng chứng thư không dùng cho địa chỉ người gửi.",
+        "RevocationUnknown": "Thư được {who} ký số. Chưa kiểm tra được chứng thư có bị thu hồi hay không."
+      },
+      "error": {
+        "no_key": "Thư này đã được mã hoá, và không chứng thư số nào của bạn mở được.",
+        "other": "Thư này dùng dạng S/MIME không mở được."
+      }
+    }
   }
 }

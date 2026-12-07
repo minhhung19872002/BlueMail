@@ -215,6 +215,25 @@ export interface MessageBody {
   zipUrl: string | null;
   /** Outlook "Read all standard mail in plain text": the HTML was not sent; "show as HTML" asks for it. */
   convertedToText?: boolean;
+  /** S/MIME: signature and encryption of the message (null when it has none). */
+  smime?: SmimeSummary | null;
+  /** For S/MIME mail: the attachments inside the opened message (the stored ones are the S/MIME layer). */
+  attachments?: Attachment[] | null;
+}
+
+export type SmimeStatus = "Valid" | "Invalid" | "Untrusted" | "Expired" | "Revoked" | "AddressMismatch" | "RevocationUnknown";
+
+export interface SmimeSummary {
+  isSigned: boolean;
+  isEncrypted: boolean;
+  status: SmimeStatus | null;
+  detail: string | null;
+  signerAddresses: string[];
+  signerSubject: string | null;
+  signerIssuer: string | null;
+  signedAt: string | null;
+  certificateNotAfter: string | null;
+  error: string | null;
 }
 
 export interface Original {

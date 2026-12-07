@@ -79,6 +79,10 @@ export interface MailSettings {
   showLunarDates: boolean;
   /** Outlook Trust Center "Read all standard mail in plain text". */
   readAsPlainText: boolean;
+  /** Outlook Trust Center "Add digital signature to outgoing messages" (S/MIME). */
+  smimeSignAll: boolean;
+  /** Outlook Trust Center "Encrypt contents and attachments for outgoing messages" (S/MIME). */
+  smimeEncryptAll: boolean;
   /** Outlook "Compose messages in this format". */
   composeFormat: "HTML" | "PLAIN";
   /** Outlook "AutoArchive": days after which read Inbox mail is archived; null = off. */

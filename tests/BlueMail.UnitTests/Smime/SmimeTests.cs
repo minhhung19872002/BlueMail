@@ -140,6 +140,19 @@ public sealed class SmimeTests
     }
 
     [Fact]
+    public void The_trusted_roots_policy_takes_only_authority_certificates()
+    {
+        var roots = TestPki.Pem(Pki.Root) + "\n" + TestPki.Pem(Pki.Intermediate) + "\n";
+        BlueMail.Application.Features.SecureMail.SmimeService.ValidOrganisationRoots("").Should().BeTrue();
+        BlueMail.Application.Features.SecureMail.SmimeService.ValidOrganisationRoots(roots).Should().BeTrue();
+        BlueMail.Application.Features.SecureMail.SmimeService.OrganisationRoots(roots).Count.Should().Be(2);
+        BlueMail.Application.Features.SecureMail.SmimeService.ValidOrganisationRoots(TestPki.Pem(An)).Should().BeFalse();
+        BlueMail.Application.Features.SecureMail.SmimeService.ValidOrganisationRoots("not a certificate").Should().BeFalse();
+        BlueMail.Application.Features.SecureMail.SmimeService.ValidOrganisationRoots(roots + "trailing text").Should().BeFalse();
+        BlueMail.Application.Features.SecureMail.SmimeService.ValidOrganisationRoots("-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n").Should().BeFalse();
+    }
+
+    [Fact]
     public void Protecting_a_message_keeps_its_addressing_outside_and_its_content_inside()
     {
         var message = Encoding.ASCII.GetBytes("From: an@bluemail.test\r\nTo: lan@doitac.test,\r\n\tbinh@doitac.test\r\nSubject: x\r\nMIME-Version: 1.0\r\n"

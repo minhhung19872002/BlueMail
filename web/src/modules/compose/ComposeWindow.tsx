@@ -27,6 +27,7 @@ import { MailEditor } from "./LazyMailEditor";
 import { RecipientField, type RecipientFieldName } from "./RecipientField";
 import { CustomChoices, votingPresets, type VotingPreset } from "../mail/Voting";
 import { useCompose, type ComposeWindowState } from "./composeStore";
+import { SmimeButtons, SmimeRecipientsWarning } from "./SmimeCompose";
 
 const linkThreshold = 25 * 1024 * 1024;
 
@@ -343,6 +344,7 @@ export function ComposeWindow({ w }: { w: ComposeWindowState }) {
         <>
           {sendError && <Alert className="bm-compose-alert" type="error" showIcon message={t("compose.notSent")} description={sendError}
             closable onClose={() => setSendError(null)} />}
+          <SmimeRecipientsWarning state={state} />
           <div className="bm-compose-fields">
             {(fromOptions.data?.length ?? 0) > 1 && (
               <div className="bm-rcpt-field">
@@ -452,6 +454,7 @@ export function ComposeWindow({ w }: { w: ComposeWindowState }) {
             }}>
               <Tooltip title={t("compose.signature")}><Button type="text" icon={<SignatureOutlined />} aria-label={t("compose.signature")} /></Tooltip>
             </Dropdown>
+            <SmimeButtons state={state} patch={patch} />
             <ConfidentialButton value={state.confidential ?? null} onChange={(v) => patch({ confidential: v })} />
             <MessageOptions onReplyTo={() => setReplyToOpen(true)} state={state} patch={patch} />
             <span className="bm-header-spacer" />

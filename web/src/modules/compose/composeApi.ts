@@ -47,6 +47,9 @@ export interface DraftState {
   plainText?: boolean;
   /** Outlook "Save Sent Item To": a label the Sent copy also gets. */
   saveSentLabelId?: string | null;
+  /** Outlook "Sign" / "Encrypt" (S/MIME); null = the person's "always" settings. */
+  smimeSign?: boolean | null;
+  smimeEncrypt?: boolean | null;
 }
 
 export const sensitivities = ["normal", "personal", "private", "confidential"] as const;

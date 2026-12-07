@@ -1015,7 +1015,8 @@
       "forwarding": "Forwarding",
       "templates": "Signatures and templates",
       "appearance": "Appearance",
-      "import": "Import and export"
+      "import": "Import and export",
+      "security": "Email security"
     },
     "name": "Name",
     "language": "Language",
@@ -1384,7 +1385,9 @@
         "outbound_footer": "Footer on outgoing mail",
         "offline_mail": "Offline mail",
         "new_mailbox_quota_mb": "Mailbox size for new people (MB)",
-        "new_mailbox_imap": "Mail programs for new people"
+        "new_mailbox_imap": "Mail programs for new people",
+        "smime": "S/MIME (signed and encrypted mail)",
+        "smime_trusted_roots": "Trusted certificate authorities (S/MIME)"
       },
       "h": {
         "max_message_size_mb": "Larger mail is refused when sent or received.",
@@ -1396,7 +1399,9 @@
         "outbound_footer": "Added to mail that leaves the organisation.",
         "offline_mail": "People may keep recent mail on their devices to read and write without a connection (encrypted, wiped on sign-out).",
         "new_mailbox_quota_mb": "Storage a new mailbox gets. Existing mailboxes keep theirs.",
-        "new_mailbox_imap": "New mailboxes may be used from mail programs (IMAP and SMTP sending)."
+        "new_mailbox_imap": "New mailboxes may be used from mail programs (IMAP and SMTP sending).",
+        "smime": "People may import digital IDs, sign and encrypt mail. Off: signed mail is still shown, nothing is signed or encrypted.",
+        "smime_trusted_roots": "Your organisation’s own root certificates (PEM, one or more), trusted besides the public ones when checking signatures."
       }
     },
     "routing": {
@@ -2390,5 +2395,60 @@
     "failedSends": "{count, plural, one {# message written offline could not be sent; it is in Drafts.} other {# messages written offline could not be sent; they are in Drafts.}}",
     "queuedSend": "You are offline. The message will be sent when you are back online.",
     "attachmentNotKept": "Not available offline (only attachments you opened are kept)."
+  },
+  "smime": {
+    "intro": "Sign your messages so recipients know they come from you and were not changed, and encrypt them so only the recipients can read them (S/MIME, as in Outlook).",
+    "disabled": "Your organisation has turned S/MIME off.",
+    "signAll": "Add a digital signature to every message I send",
+    "encryptAll": "Encrypt every message I send",
+    "encryptAllHelp": "Encrypted mail can be sent only to people whose certificate is known (from their signed mail, or colleagues with a digital ID).",
+    "needId": "Import a digital ID first.",
+    "ids": "My digital IDs",
+    "noIds": "No digital ID yet.",
+    "certificate": "Certificate",
+    "issuer": "Issued by",
+    "validUntil": "Valid until",
+    "default": "Default",
+    "makeDefault": "Use for signing",
+    "remove": "Remove",
+    "removeConfirm": "Remove this digital ID?",
+    "removeWarning": "Mail encrypted to it can no longer be opened here.",
+    "import": "Import a digital ID",
+    "importHelp": "A .pfx or .p12 file from your certificate authority, with its private key. The key is stored encrypted.",
+    "chooseFile": "Choose file",
+    "password": "File password",
+    "importButton": "Import",
+    "imported": "Digital ID imported.",
+    "others": "Other people’s certificates",
+    "othersHelp": "Kept from signed mail you have opened, to encrypt mail to these people.",
+    "noOthers": "None yet.",
+    "address": "Address",
+    "removeOtherConfirm": "Remove this certificate?",
+    "compose": {
+      "sign": "Sign",
+      "encrypt": "Encrypt",
+      "signHelp": "Digitally sign this message (S/MIME)",
+      "encryptHelp": "Encrypt this message (S/MIME)",
+      "noCertificate": "No certificate for: {addresses}. They cannot receive encrypted mail yet."
+    },
+    "read": {
+      "encrypted": "Encrypted with S/MIME.",
+      "details": "Details",
+      "signer": "Signer",
+      "signedAt": "Signed at",
+      "status": {
+        "Valid": "Digitally signed by {who}. The signature is valid.",
+        "Invalid": "The digital signature is not valid: the message was changed after it was signed.",
+        "Untrusted": "Signed by {who}, but the certificate is not from an authority your organisation trusts.",
+        "Expired": "Signed by {who} with a certificate that was not valid at the time.",
+        "Revoked": "Signed by {who} with a certificate that has been revoked.",
+        "AddressMismatch": "Signed by {who}, but the certificate is not for the sender’s address.",
+        "RevocationUnknown": "Signed by {who}. Whether the certificate was revoked could not be checked."
+      },
+      "error": {
+        "no_key": "This message is encrypted, and none of your digital IDs can open it.",
+        "other": "This message uses an S/MIME form that cannot be opened."
+      }
+    }
   }
 }

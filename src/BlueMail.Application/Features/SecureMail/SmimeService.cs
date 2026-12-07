@@ -48,7 +48,7 @@ public sealed class SmimeService(BlueMailDbContext db, TenantKeyProvider tenantK
         };
     }
 
-    /// <summary>The certificates of a PEM bundle (bad blocks are skipped; the policy editor checks them when saved).</summary>
+    /// <summary>The certificates of a PEM bundle (bad blocks are skipped; saving the policy checks them, ValidOrganisationRoots).</summary>
     public static X509Certificate2Collection OrganisationRoots(string? pem)
     {
         var roots = new X509Certificate2Collection();
@@ -76,6 +76,30 @@ public sealed class SmimeService(BlueMailDbContext db, TenantKeyProvider tenantK
         }
 
         return roots;
+    }
+
+    /// <summary>
+    /// Whether a value of the trusted-roots policy holds only certificates of certification authorities (PEM), at least one;
+    /// an empty value (no organisation roots) is valid too.
+    /// </summary>
+    public static bool ValidOrganisationRoots(string pem)
+    {
+        if (string.IsNullOrWhiteSpace(pem))
+        {
+            return true;
+        }
+
+        var blocks = 0;
+        var rest = pem.AsSpan();
+        while (PemEncoding.TryFind(rest, out var fields))
+        {
+            blocks++;
+            rest = rest[fields.Location.End..];
+        }
+
+        var roots = OrganisationRoots(pem);
+        return blocks > 0 && roots.Count == blocks && rest.Trim().IsEmpty
+               && roots.All(c => c.Extensions.OfType<X509BasicConstraintsExtension>().Any(b => b.CertificateAuthority));
     }
 
     /// <summary>Every certificate of the person with its private key (old ones too: they still open old mail).</summary>

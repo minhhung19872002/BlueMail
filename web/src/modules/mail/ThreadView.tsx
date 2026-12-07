@@ -25,6 +25,7 @@ import { api, ApiError } from "../../api/client";
 import { authWarnings, avatarColor, domainOf, initials, isExternal, looksLike, senderDetails } from "./mailView";
 const PdfPreview = lazy(() => import("./PdfPreview").then((m) => ({ default: m.PdfPreview })));
 import { SpamReasons } from "./SpamReasons";
+import { SmimeBanner, isSmimePart } from "./SmimeBanner";
 import { useRecall } from "./Recall";
 import { useSettings } from "../settings/settingsApi";
 import { VoteBar, VoteTally } from "./Voting";
@@ -356,8 +357,10 @@ function MessageItem({ m, open, toggle, inSpam, fromHere, onlyOne, onChanged }: 
   const fromDomain = msg.from ? domainOf(msg.from.address) : "";
   const imitated = fromDomain ? looksLike(fromDomain, me.domains) : null;
   const external = me.externalSenderBanner && msg.from ? isExternal(msg.from.address, me.domains) : false;
-  const files = m.attachments.filter((a) => !a.inline);
-  const dangerous = m.attachments.some((a) => a.virusStatus === "INFECTED" || a.virusStatus === "SUSPICIOUS");
+  // S/MIME mail: the attachments are those of the opened message, not the signature or the encrypted layer.
+  const attachments = (body.data?.attachments ?? m.attachments).filter((a) => !isSmimePart(a));
+  const files = attachments.filter((a) => !a.inline);
+  const dangerous = attachments.some((a) => a.virusStatus === "INFECTED" || a.virusStatus === "SUSPICIOUS");
 
   if (!open) {
     return (
@@ -504,6 +507,7 @@ function MessageItem({ m, open, toggle, inSpam, fromHere, onlyOne, onChanged }: 
       </Typography.Text>
 
       <SpamReasons report={msg.spamReport} inSpam={inSpam} />
+      {body.data?.smime && <SmimeBanner s={body.data.smime} />}
       {msg.readReceiptTo && <ReadReceiptBanner m={msg} threadId={msg.threadId} inSpam={inSpam} />}
       {/* Outlook's info bar: "Please treat this as Confidential." and "This message expired on …". */}
       {msg.sensitivity && <Typography.Paragraph className="bm-importance-note" type="warning">{t(`mail.sensitivity.${msg.sensitivity}`)}</Typography.Paragraph>}
@@ -550,7 +554,7 @@ function MessageItem({ m, open, toggle, inSpam, fromHere, onlyOne, onChanged }: 
           </Space>
         } />
       )}
-      {(body.data?.calendar || m.attachments.some((a) => /^(text\/calendar|application\/ics)/i.test(a.contentType) || /\.ics$/i.test(a.fileName ?? ""))) && (
+      {(body.data?.calendar || attachments.some((a) => /^(text\/calendar|application\/ics)/i.test(a.contentType) || /\.ics$/i.test(a.fileName ?? ""))) && (
         <InviteCard messageId={msg.id} />
       )}
       {body.data?.convertedToText && (

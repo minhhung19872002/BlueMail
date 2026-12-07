@@ -89,6 +89,9 @@ public sealed class SetPolicyHandler(BlueMailDbContext db, ICurrentUser me, Audi
             "bool" => v.Value.ValueKind is JsonValueKind.True or JsonValueKind.False,
             "list" => v.Value.ValueKind == JsonValueKind.Array && v.Value.GetArrayLength() <= 1000
                       && v.Value.EnumerateArray().All(x => x.ValueKind == JsonValueKind.String && x.GetString()!.Length is > 0 and <= 320),
+            // The trusted roots are a PEM bundle: room for a few dozen certificates, and only certificates of authorities.
+            "text" when def.Key == PolicyKeys.SmimeTrustedRoots => v.Value.ValueKind == JsonValueKind.String && v.Value.GetString()!.Length <= 200_000
+                                                                   && SecureMail.SmimeService.ValidOrganisationRoots(v.Value.GetString()!),
             "text" => v.Value.ValueKind == JsonValueKind.String && v.Value.GetString()!.Length <= 10_000,
             _ => false,
         };

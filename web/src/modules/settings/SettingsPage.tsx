@@ -17,6 +17,7 @@ import { ForwardingPage } from "./ForwardingPage";
 import { SignaturesPage } from "./SignaturesPage";
 import { ImportExportSettings } from "./importExport";
 import { MailAppsSettings } from "./AppPasswords";
+import { EmailSecurity } from "./EmailSecurity";
 import { OfflineSettings } from "../../offline/OfflineSettings";
 import { hoverActionNames, settingsApi, useSaveSettings, useSettings, textSizes, type Category, type HoverAction, type MailSettings, type Profile, type TextSize } from "./settingsApi";
 
@@ -37,6 +38,7 @@ export function SettingsPage() {
         { key: "forwarding", label: t("settings.tabs.forwarding"), children: <ForwardingPage /> },
         { key: "templates", label: t("settings.tabs.templates"), children: <SignaturesPage /> },
         { key: "appearance", label: t("settings.tabs.appearance"), children: <Appearance /> },
+        { key: "security", label: t("settings.tabs.security"), children: <EmailSecurity /> },
         { key: "import", label: t("settings.tabs.import"), children: <ImportExportSettings /> },
       ]} />
     </section>

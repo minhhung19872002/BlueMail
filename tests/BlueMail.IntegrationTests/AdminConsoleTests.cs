@@ -153,6 +153,8 @@ public class AdminConsoleTests(StackFixture stack)
         list.EnumerateArray().Select(p => p.GetProperty("key").GetString()).Should().Contain(["max_message_size_mb", "outbound_footer"]).And.NotContain("require_2fa", "sign-in policies are BlueID's (docs/13)");
         (await admin.PutAsJsonAsync("/api/v1/admin/policies/max_message_size_mb", new { value = "big" })).StatusCode.Should().Be(HttpStatusCode.BadRequest);
         (await admin.PutAsJsonAsync("/api/v1/admin/policies/no_such_key", new { value = 1 })).StatusCode.Should().Be(HttpStatusCode.NotFound);
+        // The S/MIME trusted roots take certificates of authorities only (PEM).
+        (await admin.PutAsJsonAsync("/api/v1/admin/policies/smime_trusted_roots", new { value = "not a certificate" })).StatusCode.Should().Be(HttpStatusCode.BadRequest);
 
         // Blocked file types stop uploads; the external banner flag reaches the web.
         (await admin.PutAsJsonAsync("/api/v1/admin/policies/blocked_extensions", new { value = new[] { "exe", ".js" } })).EnsureSuccessStatusCode();
