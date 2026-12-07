@@ -55,9 +55,23 @@ public static class CenterOperations
 
     public const int MaxMessage = 10_000;
 
-    public static CenterFieldDto Parameter(string step, (string Key, string Type, object? Value, Dictionary<string, object>? Constraints) p, CultureInfo c) =>
-        new(p.Key, p.Type, $"mail.off.{step}.{p.Key}", CenterText.Of($"mail.off.{step}.{p.Key}", c), null, null, p.Value, true, true, null, p.Constraints, null,
-            null);
+    public static CenterFieldDto Parameter(string step, (string Key, string Type, object? Value, Dictionary<string, object>? Constraints) p, CultureInfo c,
+        object? suggested = null) =>
+        new(p.Key, p.Type, $"mail.off.{step}.{p.Key}", CenterText.Of($"mail.off.{step}.{p.Key}", c), null, null, suggested ?? p.Value, true, true, null,
+            p.Constraints, null, null);
+
+    /// <summary>Who a leaver's mail may go to: someone else of the organisation, active, with a mailbox here that is not locked (named by BlueID sub).</summary>
+    public static async Task<User?> ForwardTargetAsync(BlueMailDbContext db, string sub, User leaver, CancellationToken ct)
+    {
+        var id = BlueMail.Infrastructure.Configuration.BlueIdKeys.Of(sub);
+        if (id == leaver.Id)
+        {
+            return null;
+        }
+
+        var target = await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == id && u.DeletedAt == null && u.Status == UserStatus.Active, ct);
+        return target is not null && await db.Mailboxes.AnyAsync(m => m.OwnerId == id && m.DeletedAt == null && m.LockedAt == null, ct) ? target : null;
+    }
 
     public static string IdOf(CenterRequest r) => "op_" + r.Id.ToString("N");
 
@@ -107,9 +121,13 @@ public sealed class GetCenterOffboardingHandler(BlueMailDbContext db) : IRequest
             throw AppException.NotFound("user_not_found");
         }
 
+        // Contract 6.1: the suggested colleague is the person's manager at BlueID, when mail can go to them.
+        var manager = subject.User.ManagerSub is { } m && await CenterOperations.ForwardTargetAsync(db, m, subject.User, ct) is not null ? m : null;
         return new CenterStepsDto([.. CenterOperations.Steps.Select(s => new CenterStepDto(s.Id, $"mail.off.{s.Id}", CenterText.Of($"mail.off.{s.Id}", q.Culture),
             $"mail.off.{s.Id}.help", CenterText.Of($"mail.off.{s.Id}.help", q.Culture), s.DefaultSelected, false, [], [],
-            CenterOperations.Parameters.TryGetValue(s.Id, out var ps) ? [.. ps.Select(p => CenterOperations.Parameter(s.Id, p, q.Culture))] : []))]);
+            CenterOperations.Parameters.TryGetValue(s.Id, out var ps)
+                ? [.. ps.Select(p => CenterOperations.Parameter(s.Id, p, q.Culture, s.Id == "forwardTo" && p.Key == "address" ? manager : null))]
+                : []))]);
     }
 }
 
@@ -287,7 +305,7 @@ public sealed class RunCenterOffboardingHandler(BlueMailDbContext db, ICurrentUs
                         errors.Add(new FieldError("forwardTo.address", "field_required"));
                     }
                     else if (address.ValueKind != JsonValueKind.String || address.GetString() is not { Length: > 0 and <= 200 } sub
-                             || await ForwardTargetAsync(sub, leaver, ct) is not { } target)
+                             || await CenterOperations.ForwardTargetAsync(db, sub, leaver, ct) is not { } target)
                     {
                         errors.Add(new FieldError("forwardTo.address", "field_invalid"));
                     }
@@ -331,19 +349,6 @@ public sealed class RunCenterOffboardingHandler(BlueMailDbContext db, ICurrentUs
         }
 
         return errors.Count > 0 ? throw new ValidationFailedException(errors) : new StepInput(forwardTo, keepCopy, message);
-    }
-
-    /// <summary>The person mail goes to: someone else of the organisation, active, with a mailbox here (named by BlueID sub).</summary>
-    private async Task<User?> ForwardTargetAsync(string sub, User leaver, CancellationToken ct)
-    {
-        var id = BlueMail.Infrastructure.Configuration.BlueIdKeys.Of(sub);
-        if (id == leaver.Id)
-        {
-            return null;
-        }
-
-        var target = await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == id && u.DeletedAt == null && u.Status == UserStatus.Active, ct);
-        return target is not null && await db.Mailboxes.AnyAsync(m => m.OwnerId == id && m.DeletedAt == null && m.LockedAt == null, ct) ? target : null;
     }
 
     private Task<bool> ForwardingInPlaceAsync(User user, StepInput input, CancellationToken ct) =>

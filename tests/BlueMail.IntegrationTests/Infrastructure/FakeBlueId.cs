@@ -457,7 +457,7 @@ public sealed class FakeBlueId : IAsyncDisposable
     /// <summary>A person or resource account as /directory/v1 shows it.</summary>
     public sealed record DirectoryUser(string Sub, string Tid, string Email, string DisplayName, string[] Licenses, string Status = "ACTIVE",
         string[]? Aliases = null, string AccountType = "MEMBER", string? Locale = null, string? TimeZone = null, DirectoryResource? Resource = null,
-        string? OrgUnitId = null);
+        string? OrgUnitId = null, string? ManagerId = null);
 
     /// <summary>Contract 1.19 section 8.6: the resource part of a resource account.</summary>
     public sealed record DirectoryResource(string Kind, int? Capacity = null, string? Location = null);
@@ -637,7 +637,7 @@ public sealed class FakeBlueId : IAsyncDisposable
                 id = u.Sub, tenantId = u.Tid, userPrincipalName = u.Email, mail = u.Email, displayName = u.DisplayName,
                 addresses = new[] { new { address = u.Email, type = "PRIMARY" } }.Concat((u.Aliases ?? []).Select(a => new { address = a, type = "ALIAS" })),
                 accountType = u.AccountType, status = u.Status, accountEnabled = u.Status == "ACTIVE", licenses = u.Licenses,
-                locale = u.Locale, timeZone = u.TimeZone, orgUnitId = u.OrgUnitId,
+                locale = u.Locale, timeZone = u.TimeZone, orgUnitId = u.OrgUnitId, managerId = u.ManagerId,
                 resource = u.Resource is { } r ? new { kind = r.Kind, capacity = r.Capacity, location = r.Location } : null,
             }
             : new Dictionary<string, object> { ["id"] = c.Key.Sub, ["@removed"] = new { reason = c.Value.Removed } }).ToList();

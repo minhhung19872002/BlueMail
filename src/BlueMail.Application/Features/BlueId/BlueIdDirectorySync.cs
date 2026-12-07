@@ -480,6 +480,7 @@ public sealed class BlueIdDirectorySync(BlueMailDbContext db, BlueIdDirectoryMir
 
         var unitChanged = user.OrgUnitId != unit;
         user.OrgUnitId = unit;
+        user.ManagerSub = Str(u, "managerId") is { Length: > 0 and <= 200 } manager ? manager : null;
         var active = enabled;
         var revoke = false;
         if (active && user.Status != UserStatus.Active)

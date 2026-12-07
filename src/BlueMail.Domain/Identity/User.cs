@@ -49,6 +49,9 @@ public class User : ITenantOwned, IAuditedEntity, ISoftDeletable
     public DateTimeOffset? LastLoginAt { get; set; }
     public Guid? OrgUnitId { get; set; }
 
+    /// <summary>BlueID's <c>managerId</c> (a sub): the colleague BlueAdmin's leaver steps suggest for forwarding (contract 6.1).</summary>
+    public string? ManagerSub { get; set; }
+
     public DateTimeOffset CreatedAt { get; set; }
     public Guid? CreatedBy { get; set; }
     public DateTimeOffset UpdatedAt { get; set; }

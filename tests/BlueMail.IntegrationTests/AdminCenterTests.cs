@@ -827,8 +827,25 @@ public sealed class AdminCenterTests(StackFixture stack)
             (await own.GetAsync("/api/v1/me")).EnsureSuccessStatusCode();
         }
 
-        var steps = (await Body(await center.GetAsync($"/blueadmin/v1/users/{user}/offboarding"))).GetProperty("data").GetProperty("steps");
-        var forward = steps.EnumerateArray().Single(s => s.GetProperty("id").GetString() == "forwardTo").GetProperty("parameters");
+        async Task<JsonElement> ForwardParameters() => (await Body(await center.GetAsync($"/blueadmin/v1/users/{user}/offboarding"))).GetProperty("data").GetProperty("steps")
+            .EnumerateArray().Single(s => s.GetProperty("id").GetString() == "forwardTo").GetProperty("parameters");
+        var forward = await ForwardParameters();
+        forward[0].GetProperty("value").ValueKind.Should().Be(JsonValueKind.Null, "no manager at BlueID");
+
+        // The manager at BlueID is suggested (contract 6.1), only when mail can go to them.
+        async Task SetManager(string? manager)
+        {
+            await using var scope = stack.BlueIdApi.Services.CreateAsyncScope();
+            var db = scope.ServiceProvider.GetRequiredService<BlueMail.Infrastructure.Persistence.BlueMailDbContext>();
+            await Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.ExecuteUpdateAsync(
+                Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.IgnoreQueryFilters(db.Users).Where(u => u.Id == user),
+                s => s.SetProperty(u => u.ManagerSub, manager));
+        }
+
+        await SetManager(colleague);
+        (await ForwardParameters())[0].GetProperty("value").GetString().Should().Be(colleague);
+        await SetManager("gone-" + Guid.NewGuid().ToString("N"));
+        (await ForwardParameters())[0].GetProperty("value").ValueKind.Should().Be(JsonValueKind.Null);
         forward.EnumerateArray().Select(f => (f.GetProperty("key").GetString(), f.GetProperty("type").GetString())).Should().Equal(("address", "user"), ("keepCopy", "bool"));
         forward[0].GetProperty("required").GetBoolean().Should().BeTrue();
 

@@ -638,5 +638,6 @@ BlueID gửi `user.deleted` với `permanent=true` (sau 30 ngày xoá mềm) và
   họ tự đặt, trả lời vắng mặt họ tự đặt và tự từ chối lời mời họp vẫn không chạy (D41). Người tự sửa cài đặt (khi còn hoạt động) → bỏ dấu.
   Chính sách chuyển tiếp ra ngoài vẫn áp dụng.
 - `forwardTo` chỉ tới một người khác của tổ chức, đang hoạt động và có hộp thư không khoá (tham số `address` là `sub` BlueID);
-  `autoReply` trả lời mọi người gửi, không hạn ngày (vẫn một lần mỗi người gửi mỗi khoảng, RFC 3834).
+  `autoReply` trả lời mọi người gửi, không hạn ngày (vẫn một lần mỗi người gửi mỗi khoảng, RFC 3834). Giá trị đề xuất của `address` là
+  quản lý của người đó ở BlueID (`managerId`, đồng bộ vào `identity.users.manager_sub`).
 - Giới hạn: gỡ giấy phép thư thì hộp thư bị khoá và thư đến bị từ chối, nên BlueAdmin phải chạy bước của BlueMail trước khi gỡ giấy phép.

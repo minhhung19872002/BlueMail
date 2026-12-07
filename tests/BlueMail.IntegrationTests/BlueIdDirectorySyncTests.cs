@@ -125,7 +125,9 @@ public sealed class BlueIdDirectorySyncTests(StackFixture stack)
         stack.BlueId.PutOrgUnit(tid, finance, null, "Kế toán");
         stack.BlueId.PutOrgUnit(tid, hanoi, finance, "Kế toán Hà Nội");
         stack.BlueId.PutOrgUnit(tid, sales, null, "Kinh doanh");
-        var lan = Person(tid, "lan", domain, ["mail.standard"]) with { OrgUnitId = hanoi };
+        var boss = Person(tid, "boss", domain, ["mail.standard"]);
+        stack.BlueId.PutUser(boss);
+        var lan = Person(tid, "lan", domain, ["mail.standard"]) with { OrgUnitId = hanoi, ManagerId = boss.Sub };
         stack.BlueId.PutUser(lan);
         (await SyncAsync(tid)).OrgUnits.Should().Be(3);
 
@@ -134,6 +136,7 @@ public sealed class BlueIdDirectorySyncTests(StackFixture stack)
         (await Db(db => db.OrgUnits.IgnoreQueryFilters().Where(o => o.Id == BlueIdKeys.Of(hanoi)).Select(o => new { o.Name, o.ParentId }).SingleAsync()))
             .Should().BeEquivalentTo(new { Name = "Kế toán Hà Nội", ParentId = (Guid?)BlueIdKeys.Of(finance) });
         (await Db(db => db.Users.IgnoreQueryFilters().Where(u => u.Id == userId).Select(u => u.OrgUnitId).SingleAsync())).Should().Be(BlueIdKeys.Of(hanoi));
+        (await Db(db => db.Users.IgnoreQueryFilters().Where(u => u.Id == userId).Select(u => u.ManagerSub).SingleAsync())).Should().Be(boss.Sub, "BlueAdmin's leaver steps suggest the manager");
 
         // A legal hold on the Hanoi office holds Lan's mail; she moves to sales at BlueID and the hold lets go of it.
         var mailbox = await Db(db => db.Mailboxes.IgnoreQueryFilters().Where(m => m.OwnerId == userId).Select(m => m.Id).SingleAsync());
@@ -162,10 +165,11 @@ public sealed class BlueIdDirectorySyncTests(StackFixture stack)
         Task<int> Held() => Db(db => db.Messages.IgnoreQueryFilters().CountAsync(m => m.TenantId == tenantId && m.MailboxId == mailbox && m.LegalHoldCount > 0));
         (await Held()).Should().Be(1);
 
-        stack.BlueId.PutUser(lan with { OrgUnitId = sales });
+        stack.BlueId.PutUser(lan with { OrgUnitId = sales, ManagerId = null });
         stack.BlueId.RemoveOrgUnit(tid, hanoi);
         (await SyncAsync(tid)).OrgUnits.Should().Be(2);
         (await Db(db => db.Users.IgnoreQueryFilters().Where(u => u.Id == userId).Select(u => u.OrgUnitId).SingleAsync())).Should().Be(BlueIdKeys.Of(sales));
+        (await Db(db => db.Users.IgnoreQueryFilters().Where(u => u.Id == userId).Select(u => u.ManagerSub).SingleAsync())).Should().BeNull();
         (await Held()).Should().Be(0, "the hold is on the Hanoi office, which she left");
         (await Db(db => db.OrgUnits.IgnoreQueryFilters().AnyAsync(o => o.Id == BlueIdKeys.Of(hanoi) && o.DeletedAt != null))).Should().BeTrue();
     }

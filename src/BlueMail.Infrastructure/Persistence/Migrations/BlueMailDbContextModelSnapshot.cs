@@ -2057,6 +2057,10 @@ namespace BlueMail.Infrastructure.Persistence.Migrations
                         .HasColumnType("character varying(35)")
                         .HasColumnName("locale");
 
+                    b.Property<string>("ManagerSub")
+                        .HasColumnType("text")
+                        .HasColumnName("manager_sub");
+
                     b.Property<Guid?>("OrgUnitId")
                         .HasColumnType("uuid")
                         .HasColumnName("org_unit_id");
