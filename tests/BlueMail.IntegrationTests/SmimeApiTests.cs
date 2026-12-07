@@ -233,8 +233,11 @@ public class SmimeSendingTests(StackFixture stack)
     [Fact]
     public async Task Signed_and_encrypted_mail_reaches_colleagues_partners_and_the_sent_copy_readable_only_with_keys()
     {
-        const string sender = "thao@bluemail.test", colleague = "anna@bluemail.test", partner = "doitac.smime@doitac.test";
-        var tenant = await Db(db => db.Users.IgnoreQueryFilters().Where(u => u.PrimaryEmail == sender).Select(u => u.TenantId).SingleAsync());
+        // A sender of its own: this test sends mail out, and other tests check that sample people sent nothing (BUG-119).
+        const string colleague = "anna@bluemail.test", partner = "doitac.smime@doitac.test";
+        var sender = "smime-" + Guid.NewGuid().ToString("N")[..8] + "@bluemail.test";
+        var tenant = await Db(db => db.Users.IgnoreQueryFilters().Where(u => u.PrimaryEmail == colleague).Select(u => u.TenantId).SingleAsync());
+        await stack.SignInNewPersonAsync(tenant, sender);
         var senderUser = await Db(db => db.Users.IgnoreQueryFilters().Where(u => u.PrimaryEmail == sender).Select(u => u.Id).SingleAsync());
         var colleagueUser = await Db(db => db.Users.IgnoreQueryFilters().Where(u => u.PrimaryEmail == colleague).Select(u => u.Id).SingleAsync());
         var partnerCert = Pki.Person(partner);
