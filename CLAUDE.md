@@ -148,6 +148,8 @@ Decisions: `docs/00-quyet-dinh-ky-thuat.md`. Bugs (including our own): `docs/08-
   weather (an outside service gets the user's location).
 - S/MIME (D44): `BlueMail.Smime` is the only project that references System.Security.Cryptography.Pkcs (the one exception to BCL-only
   crypto). Its class is `SmimeCms` (a class named `Smime` would be hidden by the namespace). Interop: `SmimeInteropTests` (OpenSSL).
+  The S/MIME layer parts count as inline in `MessageFacts` (no paper clip). Signing/encrypting happens in the dispatcher (outbound
+  container: rebuild it). E2E `smime.spec.ts` needs `BM_OPENSSL` (Git Bash: /mingw64/bin/openssl) and port 5173 (ask the BlueChat session).
 - After delivery of meeting mail (`AwayDecliner.CheckAsync`, called from `MailboxRules` and `SystemMail`): `InviteTracker`
   records it in `mail.invite_messages` and trashes outdated invitations/answers when the user asked. Failures there are logged,
   never thrown: delivery must not depend on them. Bookings in mail (`ReservationImporter`) need DMARC pass and the user's option.

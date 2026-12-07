@@ -108,6 +108,10 @@ body { background: var(--bm-bg); color: var(--bm-text); }
 .bm-msg-collapsed .bm-snippet { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bm-older { display: block; margin-block: 4px; }
 .bm-banner { margin-block-end: 8px; }
+/* S/MIME: the signature details popover stays narrow (antd Descriptions would take the whole width); the pfx password field. */
+.bm-smime-details { width: min(360px, calc(100vw - 48px)); }
+.bm-smime-details .ant-descriptions-item-content { overflow-wrap: anywhere; }
+.bm-smime-password { width: 220px; max-width: 100%; }
 .bm-msg-frame { inline-size: 100%; block-size: min(70vh, 900px); border: 0; background: var(--bm-surface); color-scheme: light; }
 .bm-msg-text { white-space: pre-wrap; overflow-wrap: anywhere; font-family: inherit; margin: 0; }
 .bm-attachments { margin-block: 8px 12px; padding-block-end: 8px; border-block-end: 1px solid var(--bm-border); }

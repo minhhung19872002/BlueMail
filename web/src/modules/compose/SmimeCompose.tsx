@@ -1,5 +1,5 @@
 import { Alert, Button, Tooltip } from "antd";
-import { LockOutlined, SafetyCertificateOutlined } from "@ant-design/icons";
+import { KeyOutlined, SafetyCertificateOutlined } from "@ant-design/icons";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { smimeApi, smimeKey } from "../settings/EmailSecurity";
@@ -31,7 +31,7 @@ export function SmimeButtons({ state, patch }: { state: DraftState; patch: (p: P
           onClick={() => patch({ smimeSign: !sign })} data-testid="smime-sign" />
       </Tooltip>
       <Tooltip title={t("smime.compose.encryptHelp")}>
-        <Button type={encrypt ? "link" : "text"} icon={<LockOutlined />} aria-pressed={encrypt} aria-label={t("smime.compose.encrypt")}
+        <Button type={encrypt ? "link" : "text"} icon={<KeyOutlined />} aria-pressed={encrypt} aria-label={t("smime.compose.encrypt")}
           onClick={() => patch({ smimeEncrypt: !encrypt })} data-testid="smime-encrypt" />
       </Tooltip>
     </>

@@ -22,11 +22,10 @@ export function SmimeBanner({ s }: { s: SmimeSummary }) {
       ...(s.signerIssuer ? [{ key: "issuer", label: t("smime.issuer"), children: commonName(s.signerIssuer) }] : []),
       ...(s.signedAt ? [{ key: "at", label: t("smime.read.signedAt"), children: dateTime(s.signedAt, fmt) }] : []),
       ...(s.certificateNotAfter ? [{ key: "until", label: t("smime.validUntil"), children: dateTime(s.certificateNotAfter, fmt) }] : []),
-      ...(s.detail ? [{ key: "detail", label: "", children: s.detail }] : []),
     ]} />
   );
   const action = details ? (
-    <Popover trigger="click" content={details}><Button size="small" type="link">{t("smime.read.details")}</Button></Popover>
+    <Popover trigger="click" placement="bottomRight" content={details}><Button size="small" type="link">{t("smime.read.details")}</Button></Popover>
   ) : undefined;
   return (
     <div data-testid="smime-banner">

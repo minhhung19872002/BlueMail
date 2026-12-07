@@ -62,7 +62,7 @@ public sealed record MessageFacts(
             if (isFile)
             {
                 attachments.Add(new AttachmentFact(e.PartPath, SearchText.Clean(e.FileName), e.MediaType, e.BodyLength, SearchText.Clean(e.ContentId),
-                    e.IsInline || (e.ContentId is not null && !e.IsAttachment)));
+                    e.IsInline || (e.ContentId is not null && !e.IsAttachment) || IsSmimeLayer(e)));
             }
         }
 
@@ -79,6 +79,15 @@ public sealed record MessageFacts(
             MessageSensitivity.Parse(m.Headers.Text("Sensitivity")), DateParser.Parse(m.Headers.Text("Expires") ?? m.Headers.Text("Expiry-Date")),
             FlagRequestText(m.Headers.Text("X-Message-Flag")), DateParser.Parse(m.Headers.Text("Reply-By")));
     }
+
+    /// <summary>
+    /// The S/MIME signature (smime.p7s) and the signed or encrypted body (smime.p7m) are not files for the reader (Outlook shows
+    /// a lock or a seal instead): kept as parts, they count as inline, so the message has no paper clip and no file chips.
+    /// </summary>
+    private static bool IsSmimeLayer(MimeEntity e) =>
+        e.MediaType is "application/pkcs7-signature" or "application/x-pkcs7-signature" or "application/pkcs7-mime" or "application/x-pkcs7-mime"
+        || (e.MediaType == "application/octet-stream" && e.FileName is { } n
+            && (n.EndsWith(".p7m", StringComparison.OrdinalIgnoreCase) || n.EndsWith(".p7s", StringComparison.OrdinalIgnoreCase)));
 
     /// <summary>
     /// Where the sender wants a read receipt (RFC 8098 2.1): the first Disposition-Notification-To address, never for a

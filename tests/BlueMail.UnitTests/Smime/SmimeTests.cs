@@ -140,6 +140,24 @@ public sealed class SmimeTests
     }
 
     [Fact]
+    public void The_smime_layer_is_not_counted_as_an_attachment()
+    {
+        static BlueMail.MailStore.MessageFacts Facts(byte[] raw)
+        {
+            var stream = new MemoryStream(raw);
+            return BlueMail.MailStore.MessageFacts.Extract(BlueMail.Mime.MimeMessage.Parse(stream), stream);
+        }
+
+        var head = "From: an@bluemail.test\r\nTo: lan@doitac.test\r\nSubject: x\r\nMIME-Version: 1.0\r\n";
+        var signed = Encoding.ASCII.GetBytes(head + Encoding.ASCII.GetString(SmimeCms.Sign(Entity, An, [])));
+        Facts(signed).HasAttachments.Should().BeFalse();
+        var encrypted = Encoding.ASCII.GetBytes(head + Encoding.ASCII.GetString(SmimeCms.Encrypt(Entity, [Lan])));
+        var facts = Facts(encrypted);
+        facts.HasAttachments.Should().BeFalse();
+        facts.Attachments.Should().ContainSingle().Which.Inline.Should().BeTrue();
+    }
+
+    [Fact]
     public void The_trusted_roots_policy_takes_only_authority_certificates()
     {
         var roots = TestPki.Pem(Pki.Root) + "\n" + TestPki.Pem(Pki.Intermediate) + "\n";
