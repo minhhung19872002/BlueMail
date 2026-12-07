@@ -1,0 +1,72 @@
+# 16. Đề xuất hợp đồng: tệp đính kèm với BlueDrive và BlueOffice
+
+Trạng thái: **đề xuất** (2026-12-07), chờ phiên BlueDrive và BlueOffice trả lời. BlueMail chưa có phần nào trong số này
+(docs/11 không có dòng ✅ nào về OneDrive/Office). Không sửa mã của Drive hay Office; mỗi bên làm phần của mình theo hợp đồng
+được chốt.
+
+Mục tiêu: các tính năng tệp đính kèm của Outlook mà người dùng quen:
+
+| Outlook | BlueMail sẽ có | Cần |
+|---|---|---|
+| Lưu tệp đính kèm vào OneDrive ("Save to OneDrive", "Save all to OneDrive") | Lưu một/mọi tệp đính kèm vào thư mục "Tệp đính kèm thư" trong Drive của người dùng | R-MAIL-D1 (Drive) |
+| Đính kèm từ OneDrive dưới dạng liên kết, chọn quyền xem/sửa cho người nhận ("Share link", "Attach as copy") | Chọn tệp trong Drive; gửi dạng liên kết (người nhận được cấp quyền khi gửi) hoặc dạng bản sao | R-MAIL-D2, D3 (Drive) |
+| Xem trước tệp Word/Excel/PowerPoint đính kèm ngay trong trình duyệt; "Edit in browser" | Xem tệp Office đính kèm bằng BlueOffice (chỉ đọc); "Sửa" = lưu vào Drive rồi mở bằng BlueOffice qua Drive | R-MAIL-O1 (Office), D1 |
+
+## 1. Xác thực giữa sản phẩm
+
+BlueMail gọi BlueDrive **thay mặt người dùng** bằng Token Exchange của BlueID (hợp đồng BlueID mục 9, `IBlueIdTokenExchange`):
+`subject_token` = thẻ của người dùng cho BlueMail, `resource` = identifier BlueDrive, phạm vi do Drive định (đề xuất
+`drive.files.readwrite`). Thẻ đổi ≤ 15 phút, không lưu, mỗi thao tác đổi một lần. Cần một **luật đổi thẻ của nền tảng**
+`BlueMail → BlueDrive` (quản trị viên nền tảng cấu hình, `PUT /admin/v1/platform/exchange-rules`). Drive thấy `act.client_id` =
+ứng dụng của BlueMail và ghi nhật ký "qua BlueMail".
+
+BlueOffice không cần thẻ của BlueMail: BlueMail là **máy chủ WOPI** chỉ đọc cho tệp đính kèm (mục 4); thẻ WOPI do BlueMail phát.
+
+## 2. BlueDrive — lưu tệp đính kèm (R-MAIL-D1)
+
+- `POST /api/v1/me/special-folders/email-attachments` → `200 { id, webUrl }`: thư mục "Tệp đính kèm thư" (en "Email attachments")
+  trong Drive cá nhân, tạo khi chưa có, cùng một thư mục cho mọi lần gọi (như thư mục đặc biệt của OneDrive). Tên theo ngôn ngữ người dùng.
+- `PUT /api/v1/folders/{folderId}/content?name=<tên tệp>&conflict=rename` thân là nội dung tệp (`Content-Type` của tệp, ≤ giới hạn
+  tải lên của Drive) → `201 { id, name, size, webUrl }`. Trùng tên → Drive tự đổi tên ("báo cáo (1).docx") như OneDrive.
+- Lỗi BlueMail cần phân biệt: hết dung lượng (`quota_exceeded`, 507), tệp bị chính sách chặn (`file_type_blocked`, 415), người
+  dùng không có giấy phép Drive (403 `drive_not_licensed`). BlueMail hiện các mã này bằng chữ của mình.
+
+## 3. BlueDrive — đính kèm từ Drive (R-MAIL-D2, D3)
+
+- **Hộp chọn tệp** (D2): trang của Drive `GET {drive web}/picker?origin=<gốc web BlueMail>&multi=1&mode=files` mở trong cửa sổ
+  bật lên; chọn xong Drive gửi `postMessage({ type: "bluedrive.picker.picked", items: [{ id, name, size, mimeType, webUrl }] },
+  origin)` **chỉ** tới `origin` nằm trong danh sách gốc của sản phẩm Blue; huỷ → `{ type: "bluedrive.picker.cancelled" }`. Đăng
+  nhập trong hộp chọn là phiên Drive của chính người dùng (BlueID SSO), BlueMail không thấy thẻ Drive.
+- **Cấp quyền khi gửi** (D3): `POST /api/v1/items/{id}/grant` `{ recipients: ["a@x.vn", …], role: "view" | "edit",
+  message: false }` → `200 { url, recipients: [{ address, outcome: "granted" | "link_only" | "refused", reason? }] }`.
+  Người trong tổ chức (hoặc khách đã có) được cấp quyền trực tiếp; người ngoài nhận liên kết dành riêng cho địa chỉ đó nếu chính sách
+  chia sẻ ra ngoài cho phép, không thì `refused` với `external_sharing_disabled`. Drive **không** gửi thư mời (thư đã là lời mời).
+  BlueMail gọi lúc thư rời khỏi hàng đợi gửi (sau thời gian Hoàn tác), không gọi lúc soạn.
+- `GET /api/v1/items/{id}` (thay mặt người dùng): `{ id, name, size, mimeType, webUrl, canShare }` — BlueMail kiểm lại khi gửi
+  (người gửi còn quyền chia sẻ không) và trước khi soạn hiện cảnh báo "người nhận bên ngoài sẽ không mở được" khi `canShare` thiếu.
+- "Đính kèm bản sao": `GET /api/v1/files/{id}/content` (thay mặt người dùng) → BlueMail đính kèm nội dung như tệp thường.
+
+## 4. BlueOffice — xem tệp Office đính kèm (R-MAIL-O1)
+
+BlueMail làm máy chủ WOPI **chỉ đọc** cho phần đính kèm của thư, BlueOffice là WOPI client:
+- BlueMail: `GET /wopi/files/{fileId}` (CheckFileInfo: `BaseFileName`, `Size`, `OwnerId`, `UserId`, `UserFriendlyName`,
+  `Version` = mã thư + phần, `ReadOnly: true`, `UserCanWrite: false`, `DisableExport`/`DisablePrint` theo nhãn bảo mật của thư),
+  `GET /wopi/files/{fileId}/contents`. `fileId` là mã mờ (đã ký) của (thư, phần); `access_token` do BlueMail ký, 10 phút, gắn người
+  dùng và đúng một `fileId`; `access_token_ttl` theo WOPI. Không có PutFile/Lock (chỉ đọc).
+- BlueOffice cần: (a) `GET {office}/hosting/discovery` (WOPI discovery) có action `view` cho docx/xlsx/pptx (và odt/ods/odp nếu có)
+  với `urlsrc`; (b) danh sách máy chủ WOPI được phép (gốc API của BlueMail) cấu hình theo môi trường; (c) chế độ xem nhúng được trong
+  iframe của BlueMail (`frame-ancestors` có gốc web BlueMail), không cần đăng nhập Office (thẻ WOPI là đủ); (d) tuỳ chọn khoá
+  chứng minh WOPI (proof keys) — BlueMail kiểm nếu Office có.
+- "Sửa trong trình duyệt": BlueMail lưu tệp vào Drive (D1) rồi mở `webUrl` của Drive (Drive ↔ Office theo WOPI/BOHP của họ).
+
+## 5. Phần BlueMail tự làm (sau khi chốt)
+
+- Nút "Lưu vào BlueDrive" ở từng tệp và "Lưu tất cả"; nút "Từ BlueDrive" trong cửa sổ soạn; thẻ tệp dạng liên kết với chọn quyền
+  (Xem / Sửa) như Outlook; cảnh báo người nhận ngoài.
+- Ngăn xem tệp Office trong ngăn đọc (iframe BlueOffice), máy chủ WOPI chỉ đọc, chính sách tổ chức tắt được.
+- Phép thử: tích hợp với Drive/Office giả (như `CloudMigrationTests`), e2e với Drive/Office dev khi có.
+
+## 6. Câu hỏi cho các phiên
+
+- Drive: phạm vi thẻ nên đặt tên gì; đã có endpoint tương đương D1–D3 chưa (tránh làm hai lần); giới hạn kích thước tải lên.
+- Office: discovery đã có chưa; Office muốn BlueMail làm WOPI host như trên hay muốn nhận tệp theo cách khác (BOHP).
