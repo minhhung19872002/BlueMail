@@ -155,6 +155,7 @@
     "download": "Tải về",
     "view": "Xem",
     "unnamedFile": "Tệp không tên",
+    "officeViewUnavailable": "BlueOffice chưa hiển thị được tệp này. Hãy tải tệp về.",
     "attachmentInfected": "Đã chặn: tệp này nguy hiểm, không thể tải về.",
     "attachmentSuspicious": "Cẩn thận: tệp này có dấu hiệu bất thường.",
     "previewFailed": "Không xem trước được tệp này. Hãy tải về.",

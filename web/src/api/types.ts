@@ -152,6 +152,8 @@ export interface Attachment {
   virusStatus: VirusStatus;
   downloadUrl: string | null;
   viewUrl: string | null;
+  /** BlueOffice can show it (read-only WOPI, docs/16). */
+  officeView?: boolean;
 }
 
 export interface MessageView {

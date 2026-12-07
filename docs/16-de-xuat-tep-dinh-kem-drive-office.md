@@ -1,6 +1,6 @@
 # 16. Đề xuất hợp đồng: tệp đính kèm với BlueDrive và BlueOffice
 
-Trạng thái: **đề xuất** (2026-12-07). BlueOffice: **đã chốt** mục 4 (4.1). BlueDrive: chờ trả lời. BlueMail chưa có phần nào trong số này
+Trạng thái: **đề xuất** (2026-12-07). BlueOffice: **đã chốt** mục 4 (4.1); phía BlueMail **đã làm** (máy chủ WOPI, nút Xem; phép thử `OfficeViewTests` với Office giả), chờ trang POST của Office để thử e2e. BlueDrive: chờ trả lời. BlueMail chưa có phần nào trong số này
 (docs/11 không có dòng ✅ nào về OneDrive/Office). Không sửa mã của Drive hay Office; mỗi bên làm phần của mình theo hợp đồng
 được chốt.
 

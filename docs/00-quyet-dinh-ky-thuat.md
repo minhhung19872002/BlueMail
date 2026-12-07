@@ -681,3 +681,17 @@ BlueID gửi `user.deleted` với `permanent=true` (sau 30 ngày xoá mềm) và
 - Báo cáo: mỗi người một `report` (số mới/cập nhật/không đổi/lỗi theo phần, tối đa 500 mục không chuyển được) và CSV lỗi thư.
 - Kiểm: chưa có app Entra/Google thật; mọi kiểm tra chạy với máy chủ Graph/Google giả trong `CloudMigrationTests` (docs/06 P10-13..18).
   Không ghi gì lên tenant thật của công ty; dữ liệu mẫu là giả.
+
+## D46. Thẻ BlueMail phát cho sản phẩm khác: ES256, khoá suy ra từ khoá chủ (2026-12-07)
+
+Bối cảnh: BlueOffice xem tệp đính kèm qua WOPI và kiểm thẻ truy cập bằng JWKS của máy chủ WOPI (docs/16 mục 4.1); BlueMail trước đó
+không phát JWT nào (chỉ URL ký HMAC).
+
+Quyết định: `ProductTokens` ký ES256 (BCL `ECDsa`) bằng một khoá P-256 suy ra từ `BM_MASTER_KEY` qua HKDF (mục đích
+`product-token-es256`). Mọi tiến trình API ký cùng một khoá, không thêm bí mật phải lưu hay sao lưu; JWKS ở `/api/v1/wopi/jwks`,
+`kid` = băm khoá công khai. Đổi `BM_MASTER_KEY` thì khoá đổi (thẻ cũ sống tối đa 1 giờ). Mã tệp WOPI là (tenant, người, hộp thư, thư,
+phần) ký HMAC; thẻ chỉ cho đúng một tệp; mỗi lần gọi kiểm thẻ, khoá chứng minh của Office (đọc lại discovery một lần khi Office đổi
+khoá) và quyền vào hộp thư.
+
+Phương án bỏ: lưu khoá riêng trong CSDL (thêm bảng, mã hoá, xoay vòng — thừa khi khoá chủ đã là gốc của mọi khoá khác); thẻ mờ
+(Office cần biết tenant từ thẻ, `TenantFromToken`).

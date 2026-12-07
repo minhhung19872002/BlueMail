@@ -41,6 +41,9 @@ answer `404` (indistinguishable from "does not exist").
 | GET | `/api/v1/mail/threads/{id}` | self | Messages of a conversation with attachments (signed `downloadUrl`/`viewUrl`; none for infected files) and signed `rawUrl` |
 | GET | `/api/v1/mail/messages/{id}/body?showImages=` | self | `htmlDocument` (HtmlSanitizer + CSP document for an iframe sandbox), `text`, remote-image state, `zipUrl` |
 | GET | `/api/v1/mail/messages/{id}/original` | self | Raw headers (first 512 KB) + stored SPF/DKIM/DMARC/ARC results |
+| POST | `/api/v1/mail/messages/{id}/office-view` | self | `{ part }` → `{ actionUrl, accessToken, accessTokenTtl }`: open an Office attachment read-only in BlueOffice (docs/16); 404 `office_view_unavailable` when `BM_OFFICE_URL` is unset, the discovery has no view action for the type or is unreachable. Thread attachments carry `officeView` |
+| GET | `/api/v1/wopi/jwks` | anonymous | BlueMail's public signing keys (ES256) for the tokens it issues to other Blue products |
+| GET | `/api/v1/wopi/files/{fileId}`, `…/contents` | WOPI token + proof | Read-only WOPI host for BlueOffice: CheckFileInfo, GetFile. `access_token` (JWT, `aud=blueoffice`, `fid`) and the `X-WOPI-Proof` of the discovery key are required; mailbox access is checked again; anything else → 401 |
 | POST | `/api/v1/mail/messages/{id}/trust-images` | self | "Always display images from this sender" |
 | GET | `/api/v1/mail/mailboxes` | self | Mailboxes the user can open: own first, then shared ones granted with read; `canSendAs`, `canSendOnBehalf`. The web passes the chosen id as `mailboxId` to every mail endpoint |
 | GET | `/api/v1/mail/messages/{id}/invite?mailboxId=` | self | Meeting invitation in the message (text/calendar alternative or .ics file): summary, start/end (UTC), organizer, attendees (≤ 50 shown + count), `canRespond`, `myResponse`; `null` when there is none |

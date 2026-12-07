@@ -155,6 +155,7 @@
     "download": "Download",
     "view": "View",
     "unnamedFile": "Unnamed file",
+    "officeViewUnavailable": "BlueOffice cannot show this file now. Download it instead.",
     "attachmentInfected": "Blocked: this file is dangerous and cannot be downloaded.",
     "attachmentSuspicious": "Be careful: this file looks unusual.",
     "previewFailed": "This file could not be previewed. Download it instead.",

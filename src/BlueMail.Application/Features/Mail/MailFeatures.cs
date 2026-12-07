@@ -66,7 +66,7 @@ public sealed class ListConversationsHandler(MailboxOpener opener, PgMailStore s
 // ---------- thread ----------
 
 public sealed record AttachmentDto(Guid Id, string PartPath, string? FileName, string ContentType, long Size, bool Inline, VirusStatus VirusStatus,
-    string? DownloadUrl, string? ViewUrl);
+    string? DownloadUrl, string? ViewUrl, bool OfficeView = false);
 
 public sealed record MessageDto(MessageView Message, IReadOnlyList<AttachmentDto> Attachments, string RawUrl);
 
@@ -101,7 +101,8 @@ public sealed class GetThreadHandler(MailboxOpener opener, PgMailStore store, Si
         var view = Viewable.Contains(a.ContentType)
             ? Url(SignedUrls.Grant(SignedKind.Part, access.TenantId, access.ActorUserId, access.MailboxId, messageId, a.PartPath))
             : null;
-        return new AttachmentDto(a.Id, a.PartPath, a.FileName, a.ContentType, a.Size, a.Inline, a.VirusStatus, download, view);
+        return new AttachmentDto(a.Id, a.PartPath, a.FileName, a.ContentType, a.Size, a.Inline, a.VirusStatus, download, view,
+            settings.OfficeUrl is not null && OfficeFiles.IsOfficeFile(a.FileName));
     }
 
     private string Url(SignedGrant g) => settings.WebUrl + "/api/v1/mail/p/" + signer.Sign(g);

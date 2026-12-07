@@ -21,6 +21,7 @@ Ký hiệu: ✅ có · ⚠️ có một phần · ❌ chưa có · — không á
 | Message preview (văn bản xem trước, tệp đính kèm trong danh sách) | ✅ | Hai tuỳ chọn trong Cài đặt; chip tệp "+N" như Outlook |
 | My Day (lịch hôm nay và việc cần làm cạnh thư) | ✅ | Nút ở thanh trên: ngăn bên phải có tab Lịch (chuyển ngày) và Việc cần làm (thêm, xong, quan trọng) |
 | Tệp đính kèm trên đầu thư, "2 attachments (140 KB)", Save all | ✅ | Tải tất cả dạng .zip |
+| Xem tệp Word/Excel/PowerPoint đính kèm trong trình duyệt | ⚠️ | Nút "Xem" mở tệp bằng BlueOffice, chỉ đọc (BlueMail là máy chủ WOPI, docs/16). Phía BlueMail có phép thử `OfficeViewTests` với BlueOffice giả; chờ trang mở tệp của BlueOffice để thử thật. Lưu vào / đính kèm từ BlueDrive: chờ hợp đồng với Drive |
 | Danh sách 3 dòng, ảnh đại diện, nhóm theo ngày | ✅ | Hôm nay / Hôm qua / Tuần này / Tuần trước / tháng… theo múi giờ người dùng |
 | Focused / Other | ✅ | Thẻ Chính / Quảng cáo / Mạng xã hội / Cập nhật / Diễn đàn |
 | Yêu thích ở đầu cột thư mục | ✅ | Ghim mọi thư mục/nhãn |

@@ -57,6 +57,8 @@ public sealed class MeController(ISender mediator) : ControllerBase
     }
 }
 
+public sealed record OfficeViewBody(string? Part);
+
 [ApiController]
 [Route("api/v1/mail")]
 public sealed class MailController(ISender mediator) : ControllerBase
@@ -116,6 +118,12 @@ public sealed class MailController(ISender mediator) : ControllerBase
     [SelfGuarded(Guarded)]
     public async Task<ApiResponse<OriginalDto>> Original(Guid id, [FromQuery] Guid? mailboxId, CancellationToken ct) =>
         ApiResponses.Ok(await mediator.Send(new GetOriginalQuery(mailboxId, id), ct));
+
+    /// <summary>Opens an Office attachment in BlueOffice (read-only WOPI, docs/16): the URL and token the reading pane posts.</summary>
+    [HttpPost("messages/{id:guid}/office-view")]
+    [SelfGuarded(Guarded)]
+    public async Task<ApiResponse<OfficeViewDto>> OfficeView(Guid id, [FromQuery] Guid? mailboxId, [FromBody] OfficeViewBody b, CancellationToken ct) =>
+        ApiResponses.Ok(await mediator.Send(new StartOfficeViewCommand(mailboxId, id, b.Part ?? ""), ct));
 
     [HttpGet("snoozed")]
     [SelfGuarded(Guarded)]

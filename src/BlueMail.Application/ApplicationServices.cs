@@ -31,6 +31,9 @@ public static class ApplicationServices
         services.AddBlueMailApplicationCore();
         services.AddScoped<Features.Mail.MailboxOpener>();
         services.AddScoped<Features.Mail.SignedContent>();
+        services.AddSingleton<Features.Mail.WopiFileIds>();
+        services.AddSingleton<Features.Mail.OfficeDiscovery>();
+        services.AddScoped<Features.Mail.WopiHost>();
         services.AddScoped<Features.Sending.UploadService>();
         services.AddScoped<Features.Sending.LargeFiles>();
         services.AddMediatR(cfg =>

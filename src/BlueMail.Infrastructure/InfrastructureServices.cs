@@ -72,6 +72,7 @@ public static class InfrastructureServices
         services.AddSingleton(KeyService.FromBase64(settings.MasterKeyBase64));
         services.AddSingleton<TenantKeyProvider>();
         services.AddSingleton<SignedUrls>();
+        services.AddSingleton<ProductTokens>();
         services.AddSingleton<Net.SafeHttpFetcher>(_ => new Net.SafeHttpFetcher());
         services.AddScoped<AuditWriter>();
         services.AddScoped<AuditChainVerifier>();

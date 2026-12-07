@@ -27,6 +27,9 @@ public sealed class BmSettings
 
     public string LogDirectory { get; init; } = "logs";
 
+    /// <summary>BlueOffice (WOPI client) base URL, BM_OFFICE_URL: Office attachments open in it; empty = off (docs/16).</summary>
+    public string? OfficeUrl { get; init; }
+
     /// <summary>
     /// BM_DB_MAX_POOL caps this process's connections (Npgsql's default is 100 per process; several processes against
     /// one PostgreSQL could exhaust max_connections when 2,000 IMAP sessions wake at once, BUG-069). An explicit
@@ -71,6 +74,7 @@ public sealed class BmSettings
             TrustedProxies = (config["BM_TRUSTED_PROXIES"] ?? "")
                 .Split([',', ' '], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries),
             LogDirectory = config["BM_LOG_DIR"] ?? "logs",
+            OfficeUrl = string.IsNullOrWhiteSpace(config["BM_OFFICE_URL"]) ? null : config["BM_OFFICE_URL"]!.Trim().TrimEnd('/'),
         };
     }
 }

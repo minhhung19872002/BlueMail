@@ -67,6 +67,11 @@ export const getBody = (id: string, showImages: boolean, showHtml = false) =>
 
 export const getOriginal = (id: string) => api.get<Original>(`/api/v1/mail/messages/${id}/original`);
 
+/** Where BlueOffice shows an Office attachment and the token to post to it (docs/16). */
+export interface OfficeView { actionUrl: string; accessToken: string; accessTokenTtl: number }
+
+export const officeView = (messageId: string, part: string) => api.post<OfficeView>(`/api/v1/mail/messages/${messageId}/office-view`, { part });
+
 export const trustImages = (id: string) => api.post<boolean>(`/api/v1/mail/messages/${id}/trust-images`, {});
 
 export const getChanges = (since: number) => api.get<MailChanges>(`/api/v1/mail/changes?sinceModseq=${since}`);

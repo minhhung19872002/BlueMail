@@ -12,7 +12,7 @@ import { useTranslation } from "react-i18next";
 import type { Attachment, AuthResultsSummary, LabelSummary, ThreadMessage } from "../../api/types";
 import { bytes, dateTime } from "../../format";
 import { useMe, useUserFormat } from "../../session";
-import { act, getBody, getOriginal, getThread, mailKeys, trustImages, unsubscribe, type MailAction } from "./mailApi";
+import { act, getBody, getOriginal, getThread, mailKeys, officeView, trustImages, unsubscribe, type MailAction } from "./mailApi";
 import { SnoozeMenu } from "./SnoozeMenu";
 import { SweepButton } from "./Sweep";
 import { QuickStepsMenu } from "./QuickSteps";
@@ -531,7 +531,7 @@ function MessageItem({ m, open, toggle, inSpam, fromHere, onlyOne, onChanged }: 
         // As Outlook: the files above the text, then "2 attachments (140 KB)" and "Download all".
         <div className="bm-attachments" aria-label={t("mail.attachments")}>
           <Space wrap>
-            {files.map((a) => <AttachmentCard key={a.partPath} a={a} threadId={msg.threadId} />)}
+            {files.map((a) => <AttachmentCard key={a.partPath} a={a} threadId={msg.threadId} messageId={msg.id} />)}
           </Space>
           <div className="bm-att-summary">
             <Typography.Text type="secondary">
@@ -656,10 +656,33 @@ function ScheduledBanner({ messageId }: { messageId: string }) {
   );
 }
 
-function AttachmentCard({ a, threadId }: { a: Attachment; threadId: string }) {
+/** An Office attachment shown read-only by BlueOffice: the form posts the WOPI token into the frame (docs/16). */
+function OfficePreview({ messageId, part, title }: { messageId: string; part: string; title: string }) {
+  const { t } = useTranslation();
+  const form = useRef<HTMLFormElement>(null);
+  const frame = `bm-office-${messageId}-${part}`.replace(/[^\w-]/g, "_");
+  const q = useQuery({ queryKey: ["office-view", messageId, part], queryFn: () => officeView(messageId, part), gcTime: 0, staleTime: 0, retry: false });
+  useEffect(() => {
+    if (q.data) form.current?.submit();
+  }, [q.data]);
+  if (q.isError) return <Alert type="warning" showIcon message={t("mail.officeViewUnavailable")} />;
+  if (!q.data) return <Spin />;
+  return (
+    <>
+      <form ref={form} method="post" action={q.data.actionUrl} target={frame} className="bm-hidden">
+        <input type="hidden" name="access_token" value={q.data.accessToken} />
+        <input type="hidden" name="access_token_ttl" value={String(q.data.accessTokenTtl)} />
+      </form>
+      <iframe name={frame} title={title} className="bm-preview-office" />
+    </>
+  );
+}
+
+function AttachmentCard({ a, threadId, messageId }: { a: Attachment; threadId: string; messageId: string }) {
   const { t } = useTranslation();
   const me = useMe();
   const [preview, setPreview] = useState(false);
+  const [office, setOffice] = useState(false);
   // Offline mail (D32): kept once opened; offline only those links work.
   const links = useAttachmentLinks(a, threadId);
   const infected = a.virusStatus === "INFECTED";
@@ -673,6 +696,9 @@ function AttachmentCard({ a, threadId }: { a: Attachment; threadId: string }) {
         ) : (
           <Space>
             {links.view && <Button size="small" icon={<EyeOutlined />} onClick={() => { links.remember(); setPreview(true); }}>{t("mail.view")}</Button>}
+            {!links.view && a.officeView && navigator.onLine && (
+              <Button size="small" icon={<EyeOutlined />} onClick={() => setOffice(true)}>{t("mail.view")}</Button>
+            )}
             {links.download && <Button size="small" icon={<DownloadOutlined />} href={links.download} download={a.fileName ?? true}
               onClick={links.remember}>{t("mail.download")}</Button>}
             {!links.view && !links.download && <Typography.Text type="secondary">{t("offline.attachmentNotKept")}</Typography.Text>}
@@ -680,6 +706,11 @@ function AttachmentCard({ a, threadId }: { a: Attachment; threadId: string }) {
         )}
         {a.virusStatus === "SUSPICIOUS" && <Typography.Text type="warning">{t("mail.attachmentSuspicious")}</Typography.Text>}
       </Space>
+      {office && (
+        <Modal open title={a.fileName} footer={null} width="min(1200px, 98vw)" onCancel={() => setOffice(false)} destroyOnHidden>
+          <OfficePreview messageId={messageId} part={a.partPath} title={a.fileName ?? ""} />
+        </Modal>
+      )}
       {preview && links.view && (
         <Modal open title={a.fileName} footer={null} width="min(960px, 96vw)" onCancel={() => setPreview(false)} destroyOnHidden>
           {a.contentType.startsWith("image/") && <img className="bm-preview-img" src={links.view} alt={a.fileName ?? ""} />}
