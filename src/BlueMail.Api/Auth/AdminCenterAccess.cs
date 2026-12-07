@@ -119,8 +119,9 @@ internal sealed class AdminCenterScopeGate(RequestDelegate next)
             return;
         }
 
-        // The admin center's own token is for background status reads only (BlueAdmin contract 2.2).
-        if (adminPath && token is { IsApp: true } && !(HttpMethods.IsGet(http.Request.Method) && AppReadable(http.Request.Path)))
+        // The admin center's own token is for background status reads (BlueAdmin contract 2.2) and notification mail (9.1).
+        if (adminPath && token is { IsApp: true } && !(HttpMethods.IsGet(http.Request.Method) && AppReadable(http.Request.Path))
+            && !(HttpMethods.IsPost(http.Request.Method) && http.Request.Path.Equals(AppNotificationPath, StringComparison.OrdinalIgnoreCase)))
         {
             await Problems.WriteAsync(http, HttpStatusCode.Forbidden, "insufficient_scope");
             return;
@@ -136,6 +137,8 @@ internal sealed class AdminCenterScopeGate(RequestDelegate next)
     }
 
     private static readonly string[] AppPaths = ["/blueadmin/v1/health", "/blueadmin/v1/summary", "/blueadmin/v1/reports"];
+
+    private static readonly PathString AppNotificationPath = AdminCenterContract.PathPrefix + "/v1/notifications/mail";
 
     private static bool AppReadable(PathString path) => AppPaths.Any(p => path.StartsWithSegments(p, StringComparison.OrdinalIgnoreCase));
 }

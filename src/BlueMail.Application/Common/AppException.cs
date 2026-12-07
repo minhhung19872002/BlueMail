@@ -21,8 +21,16 @@ public class AppException(string code, HttpStatusCode status, IReadOnlyDictionar
 
 public sealed record FieldError(string Field, string Code, IReadOnlyDictionary<string, object?>? Args = null);
 
-public sealed class ValidationFailedException(IReadOnlyList<FieldError> errors)
-    : AppException("validation_failed", HttpStatusCode.BadRequest)
+public sealed class ValidationFailedException : AppException
 {
-    public IReadOnlyList<FieldError> Errors { get; } = errors;
+    public ValidationFailedException(IReadOnlyList<FieldError> errors)
+        : this(errors, "validation_failed", HttpStatusCode.BadRequest)
+    {
+    }
+
+    /// <summary>A refusal tied to fields with its own code and status (e.g. 422 sender_domain_not_allowed on from.address).</summary>
+    public ValidationFailedException(IReadOnlyList<FieldError> errors, string code, HttpStatusCode status)
+        : base(code, status) => Errors = errors;
+
+    public IReadOnlyList<FieldError> Errors { get; }
 }

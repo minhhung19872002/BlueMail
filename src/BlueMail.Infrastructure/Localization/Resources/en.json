@@ -17,6 +17,7 @@
   "error.password_too_weak": "The password is too weak. Use at least 10 characters.",
   "error.permission_denied": "You do not have permission to do this.",
   "error.platform_admin_outside_platform_tenant": "Platform administrators can only be created in the platform tenant.",
+  "error.sender_domain_not_allowed": "This sender's domain is not one of the organisation's verified domains with a published DKIM key.",
   "error.rate_limited": "Too many requests. Please wait a moment and try again.",
   "error.required": "This field is required.",
   "error.session_not_found": "Session not found.",
@@ -623,5 +624,6 @@
   "mail.center.audit.migration.batch.run": "Started a migration batch",
   "mail.center.audit.migration.batch.cancel": "Cancelled a migration batch",
   "error.migration_batch_running": "The batch is still running: cancel it or wait until it ends.",
+  "mail.center.audit.notification.mail.send": "Sent a notification mail from the organisation's domain",
   "mail.center.audit.migration.batch.delete": "Deleted a migration batch"
 }

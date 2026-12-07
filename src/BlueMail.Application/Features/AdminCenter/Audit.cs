@@ -114,7 +114,9 @@ public sealed class GetCenterAuditHandler(BlueMailDbContext db, ICurrentUser me)
         {
             var actor = a.UserId is { } uid
                 ? new CenterAuditActorDto("user", names.TryGetValue(uid, out var who) ? who.Sub : uid.ToString(), names.TryGetValue(uid, out var n) ? n.Name : a.ActorEmail)
-                : new CenterAuditActorDto("system", null, null);
+                : a.ActorEmail == CenterNotifications.AppActor
+                    ? new CenterAuditActorDto("app", "blueadmin", "BlueAdmin")
+                    : new CenterAuditActorDto("system", null, null);
             CenterAuditTargetDto? target = a.Entity is null && a.EntityId is null
                 ? null
                 : a.Entity == "user" && Guid.TryParse(a.EntityId, out var t) && names.TryGetValue(t, out var person)

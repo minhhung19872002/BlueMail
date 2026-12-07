@@ -55,12 +55,13 @@ internal static class BlueIdApiAuthentication
                     return;
                 }
 
-                // The admin center's own token for one tenant (docs/00 D42): no person, status reads only, never outside /blueadmin.
+                // The admin center's own token for one tenant (docs/00 D42): no person, status reads and notification mail (contract 9.1),
+                // never outside /blueadmin.
                 if (AdminCenterAccess.AppTenant(ctx.Principal) is { } appTid && AdminCenterContract.IsPath(ctx.HttpContext.Request.Path))
                 {
                     var appTenant = BlueIdKeys.Of(appTid);
                     var appState = new SessionState(Guid.Empty, appTenant, "", IsTenantAdmin: false, IsPlatformAdmin: false, null, null, TenantLocale: null,
-                        SessionRejection.None, GrantedPermissions: new HashSet<string>(StringComparer.Ordinal) { Permissions.AdminCenterStatus });
+                        SessionRejection.None, GrantedPermissions: new HashSet<string>(StringComparer.Ordinal) { Permissions.AdminCenterStatus, Permissions.AdminCenterNotify });
                     ctx.HttpContext.RequestServices.GetRequiredService<ITenantContext>().Set(appTenant, null);
                     SessionItem.Set(ctx.HttpContext, appState, Guid.Empty);
                     AdminCenterAccess.Set(ctx.HttpContext, new AdminCenterToken(IsApp: true, HasScope: false, IsSupport: false));

@@ -93,6 +93,12 @@ public sealed class AdminCenterController(ISender mediator) : ControllerBase
         return ApiResponses.Ok(doc);
     }
 
+    /// <summary>Contract 9.1 (P-MAIL-16): a notification mail from the organisation's domain; 202 once queued, BlueMail retries delivery.</summary>
+    [HttpPost("notifications/mail")]
+    [RequirePermission(Permissions.AdminCenterNotify)]
+    public async Task<IActionResult> NotificationMail([FromBody] SendCenterNotificationCommand body, CancellationToken ct) =>
+        StatusCode(StatusCodes.Status202Accepted, ApiResponses.Ok(new CenterNotificationDto(await mediator.Send(body, ct))));
+
     [HttpGet("reports")]
     [RequirePermission(Permissions.AdminCenterStatus)]
     public async Task<ApiResponse<CenterReportListDto>> Reports(CancellationToken ct) =>

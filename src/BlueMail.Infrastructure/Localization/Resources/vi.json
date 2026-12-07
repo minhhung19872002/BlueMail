@@ -17,6 +17,7 @@
   "error.password_too_weak": "Mật khẩu quá yếu. Hãy dùng ít nhất 10 ký tự.",
   "error.permission_denied": "Bạn không có quyền thực hiện thao tác này.",
   "error.platform_admin_outside_platform_tenant": "Chỉ có thể tạo quản trị viên nền tảng trong tổ chức của nền tảng.",
+  "error.sender_domain_not_allowed": "Tên miền người gửi không phải tên miền đã xác minh của tổ chức có khoá DKIM đã công bố.",
   "error.rate_limited": "Bạn thao tác quá nhanh. Vui lòng đợi một lát rồi thử lại.",
   "error.required": "Trường này là bắt buộc.",
   "error.session_not_found": "Không tìm thấy phiên đăng nhập.",
@@ -623,5 +624,6 @@
   "mail.center.audit.migration.batch.run": "Đã chạy đợt chuyển dữ liệu",
   "mail.center.audit.migration.batch.cancel": "Đã huỷ đợt chuyển dữ liệu",
   "error.migration_batch_running": "Đợt chuyển vẫn đang chạy: hãy huỷ hoặc chờ chạy xong.",
+  "mail.center.audit.notification.mail.send": "Gửi thư thông báo từ tên miền của tổ chức",
   "mail.center.audit.migration.batch.delete": "Đã xoá đợt chuyển dữ liệu"
 }

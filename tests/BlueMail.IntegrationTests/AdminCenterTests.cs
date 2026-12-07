@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Http.Json;
 using System.Text.Json;
 using BlueMail.Infrastructure.Health;
 using BlueMail.IntegrationTests.Infrastructure;
@@ -467,6 +468,118 @@ public sealed class AdminCenterTests(StackFixture stack)
         month[0].GetProperty("communication").GetInt32().Should().Be(3);
 
         await ExpectError(await center.GetAsync("/blueadmin/v1/reports/adoption?period=D90"), HttpStatusCode.BadRequest, "period_unsupported");
+    }
+
+    [Fact]
+    public async Task Notification_mail_goes_from_the_organisations_signed_domain_and_only_for_the_admin_centers_app()
+    {
+        // Contract 9.1 (P-MAIL-16): BlueAdmin's application token, a verified domain whose DKIM key is published.
+        var (center, tenant, _, domain, tid) = await TenantWithDomainAsync();
+        using var _c = center;
+        var lanSub = Guid.NewGuid().ToString();
+        using (var lan = stack.BlueIdClient(stack.BlueId.UserToken(lanSub, tid, $"lan@{domain}")))
+        {
+            (await lan.GetAsync("/api/v1/me")).EnsureSuccessStatusCode();
+        }
+
+        await using (var scope = stack.BlueIdApi.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<BlueMail.Infrastructure.Persistence.BlueMailDbContext>();
+            (await scope.ServiceProvider.GetRequiredService<BlueMail.Application.Features.Sending.DkimKeyService>()
+                .GetOrCreateAsync(tenant, domain, CancellationToken.None)).Should().NotBeNull();
+            await Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.ExecuteUpdateAsync(
+                Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.IgnoreQueryFilters(db.Domains).Where(d => d.TenantId == tenant && d.Domain == domain),
+                s => s.SetProperty(d => d.DkimOk, false));
+        }
+
+        using var app = stack.BlueIdClient(stack.BlueId.AdminCenterAppToken(tid));
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        object Mail(string from, object to, string subject = "Giấy phép sắp hết hạn", string text = "Gia hạn trước ngày 31.") =>
+            new { from = new { address = from, name = "Contoso IT" }, to, subject, text };
+
+        // DKIM key not published yet (DNS check failed): refused, the mail would fail DMARC.
+        var unpublished = await app.PostAsJsonAsync("/blueadmin/v1/notifications/mail", Mail($"thongbao@{domain}", new[] { $"lan@{domain}" }));
+        unpublished.StatusCode.Should().Be((HttpStatusCode)422, await unpublished.Content.ReadAsStringAsync());
+        var refused = await Body(unpublished);
+        refused.GetProperty("code").GetString().Should().Be("sender_domain_not_allowed");
+        refused.GetProperty("errors")[0].GetProperty("field").GetString().Should().Be("from.address");
+        await using (var scope = stack.BlueIdApi.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<BlueMail.Infrastructure.Persistence.BlueMailDbContext>();
+            await Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.ExecuteUpdateAsync(
+                Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.IgnoreQueryFilters(db.Domains).Where(d => d.TenantId == tenant && d.Domain == domain),
+                s => s.SetProperty(d => d.DkimOk, true));
+        }
+
+        // Another organisation's domain, or one nobody verified: refused too.
+        (await app.PostAsJsonAsync("/blueadmin/v1/notifications/mail", Mail("it@acme.test", new[] { $"lan@{domain}" }))).StatusCode.Should().Be((HttpStatusCode)422);
+
+        var subject = "Giấy phép sắp hết hạn " + tag;
+        var ok = await app.PostAsJsonAsync("/blueadmin/v1/notifications/mail", Mail($"thongbao@{domain}", new[] { $"lan@{domain}", $"ngoai-{tag}@partner.test" }, subject));
+        ok.StatusCode.Should().Be(HttpStatusCode.Accepted, await ok.Content.ReadAsStringAsync());
+        var id = (await Body(ok)).GetProperty("data").GetProperty("id").GetGuid();
+
+        // lan has it in her Inbox, from the organisation's address, DKIM-signed by its domain and marked automatic.
+        using (var lan = stack.BlueIdClient(stack.BlueId.UserToken(lanSub, tid, $"lan@{domain}")))
+        {
+            var list = (await Body(await lan.GetAsync("/api/v1/mail/conversations?view=all&limit=50"))).GetProperty("data").GetProperty("items");
+            var conv = list.EnumerateArray().Single(x => x.GetProperty("subject").GetString() == subject);
+            var headers = (await Body(await lan.GetAsync($"/api/v1/mail/messages/{conv.GetProperty("latestMessageId").GetGuid()}/original")))
+                .GetProperty("data").GetProperty("headers").GetString()!;
+            headers.Should().Contain($"From: Contoso IT <thongbao@{domain}>").And.Contain("Auto-Submitted: auto-generated").And.Contain($"d={domain};");
+            headers.Should().NotContain($"ngoai-{tag}", "recipients do not see each other");
+        }
+
+        // The outside recipient is queued for delivery (BlueMail retries) with a null sender and the domain's signature.
+        await using (var scope = stack.BlueIdApi.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<BlueMail.Infrastructure.Persistence.BlueMailDbContext>();
+            var queued = await Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.SingleAsync(
+                Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.IgnoreQueryFilters(db.OutboundRecipients), r => r.Rcpt == $"ngoai-{tag}@partner.test");
+            var message = await Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.SingleAsync(
+                Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.IgnoreQueryFilters(db.OutboundMessages), m => m.Id == queued.OutboundMessageId);
+            message.EnvelopeFrom.Should().BeEmpty();
+            message.IsNotification.Should().BeTrue();
+        }
+
+        // In BlueMail's audit, the admin center's application is the actor; nothing of the text is kept.
+        var from = Uri.EscapeDataString(DateTimeOffset.UtcNow.AddMinutes(-5).ToString("O"));
+        var to = Uri.EscapeDataString(DateTimeOffset.UtcNow.AddMinutes(1).ToString("O"));
+        var audit = (await Body(await center.GetAsync($"/blueadmin/v1/audit?from={from}&to={to}&action=notification.mail.send"))).GetProperty("data").GetProperty("items");
+        var row = audit.EnumerateArray().Single(a => a.GetProperty("target").GetProperty("id").GetString() == id.ToString());
+        row.GetProperty("actor").GetProperty("type").GetString().Should().Be("app");
+        row.ToString().Should().NotContain(subject).And.NotContain("Gia hạn");
+
+        // Bad input names its field.
+        async Task Bad(object body, string field)
+        {
+            var r = await app.PostAsJsonAsync("/blueadmin/v1/notifications/mail", body);
+            r.StatusCode.Should().Be(HttpStatusCode.BadRequest, await r.Content.ReadAsStringAsync());
+            (await Body(r)).GetProperty("errors").EnumerateArray().Select(e => e.GetProperty("field").GetString()).Should().Contain(field);
+        }
+
+        await Bad(Mail($"thongbao@{domain}", Enumerable.Range(0, 101).Select(i => $"u{i}@partner.test").ToArray()), "to");
+        await Bad(Mail($"thongbao@{domain}", Array.Empty<string>()), "to");
+        await Bad(Mail($"thongbao@{domain}", new[] { "not an address" }), "to[0]");
+        await Bad(Mail($"thongbao@{domain}", new[] { $"lan@{domain}" }, subject: "Hai\r\nBcc: x@evil.test"), "subject");
+        await Bad(Mail($"thongbao@{domain}", new[] { $"lan@{domain}" }, text: new string('x', 100_001)), "text");
+        await Bad(new { from = new { address = $"thongbao@{domain}", name = new string('n', 65) }, to = new[] { $"lan@{domain}" }, subject = "s", text = "t" }, "from.name");
+
+        // A person (even an administrator through the admin center) cannot send this way.
+        (await center.PostAsJsonAsync("/blueadmin/v1/notifications/mail", Mail($"thongbao@{domain}", new[] { $"lan@{domain}" }))).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+
+        // The tenant's daily limit, counted in recipients.
+        await using (var scope = stack.BlueIdApi.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<BlueMail.Infrastructure.Persistence.BlueMailDbContext>();
+            await Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.ExecuteUpdateAsync(
+                Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.IgnoreQueryFilters(db.Tenants).Where(t => t.Id == tenant),
+                s => s.SetProperty(t => t.OutboundDailyLimit, 3));
+        }
+
+        (await app.PostAsJsonAsync("/blueadmin/v1/notifications/mail", Mail($"thongbao@{domain}", new[] { $"lan@{domain}" }))).StatusCode.Should().Be(HttpStatusCode.Accepted);
+        await ExpectError(await app.PostAsJsonAsync("/blueadmin/v1/notifications/mail", Mail($"thongbao@{domain}", new[] { $"lan@{domain}" })),
+            HttpStatusCode.TooManyRequests, "rate_limited");
     }
 
     [Fact]

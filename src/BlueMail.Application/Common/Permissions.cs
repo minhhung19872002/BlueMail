@@ -32,6 +32,9 @@ public static class Permissions
     public const string AdminCenterEdit = "mail.admin.center.edit";
     public const string AdminCenterAudit = "mail.admin.center.audit";
 
+    /// <summary>Contract 9.1: notification mail from the tenant's domain; only the admin center's application token has it, never a person.</summary>
+    public const string AdminCenterNotify = "mail.admin.center.notify";
+
     /// <summary>What an administrator gets through the admin center (BlueMail administrators and BlueID global administrators).</summary>
     public static readonly IReadOnlyList<string> AdminCenter = [AdminCenterStatus, AdminCenterView, AdminCenterEdit, AdminCenterAudit];
 
