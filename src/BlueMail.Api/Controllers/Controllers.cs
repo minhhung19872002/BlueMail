@@ -59,6 +59,8 @@ public sealed class MeController(ISender mediator) : ControllerBase
 
 public sealed record OfficeViewBody(string? Part);
 
+public sealed record SaveToDriveBody(IReadOnlyList<string>? Parts);
+
 [ApiController]
 [Route("api/v1/mail")]
 public sealed class MailController(ISender mediator) : ControllerBase
@@ -124,6 +126,16 @@ public sealed class MailController(ISender mediator) : ControllerBase
     [SelfGuarded(Guarded)]
     public async Task<ApiResponse<OfficeViewDto>> OfficeView(Guid id, [FromQuery] Guid? mailboxId, [FromBody] OfficeViewBody b, CancellationToken ct) =>
         ApiResponses.Ok(await mediator.Send(new StartOfficeViewCommand(mailboxId, id, b.Part ?? ""), ct));
+
+    /// <summary>Saves attachments to the person's BlueDrive (docs/16 D1) with a token BlueID exchanges for theirs.</summary>
+    [HttpPost("messages/{id:guid}/save-to-drive")]
+    [SelfGuarded(Guarded)]
+    public async Task<ApiResponse<SaveToDriveDto>> SaveToDrive(Guid id, [FromQuery] Guid? mailboxId, [FromBody] SaveToDriveBody b, CancellationToken ct) =>
+        ApiResponses.Ok(await mediator.Send(new SaveToDriveCommand(mailboxId, id, b.Parts ?? [], BearerToken()), ct));
+
+    /// <summary>The person's BlueID access token (the web's BFF puts it on every API call); never logged.</summary>
+    private string BearerToken() =>
+        Request.Headers.Authorization.ToString() is { } h && h.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase) ? h[7..].Trim() : "";
 
     [HttpGet("snoozed")]
     [SelfGuarded(Guarded)]

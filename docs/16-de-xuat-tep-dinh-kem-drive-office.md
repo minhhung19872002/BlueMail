@@ -1,6 +1,6 @@
 # 16. Đề xuất hợp đồng: tệp đính kèm với BlueDrive và BlueOffice
 
-Trạng thái: **đề xuất** (2026-12-07). BlueOffice: **đã chốt** mục 4 (4.1); phía BlueMail **đã làm** (máy chủ WOPI, nút Xem; phép thử `OfficeViewTests` với Office giả), chờ trang POST của Office để thử e2e. BlueDrive: **đã trả lời** (mục 3.1), chưa có lịch làm (chờ chủ sản phẩm). BlueMail chưa có phần nào trong số này
+Trạng thái: **đề xuất** (2026-12-07). BlueOffice: **đã chốt** mục 4 (4.1); phía BlueMail **đã làm** (máy chủ WOPI, nút Xem; phép thử `OfficeViewTests` với Office giả), chờ trang POST của Office để thử e2e. BlueDrive: **đã trả lời** (mục 3.1); D1 Drive đã làm (d9c39bc, `code` 1ae8fad), phía BlueMail **đã làm** (`save-to-drive`, `DriveSaveTests` với Drive giả; cấu hình `BM_DRIVE_API_URL`, `BM_DRIVE_RESOURCE`), chờ luật Token Exchange BlueMail → BlueDrive trên BlueID để thử thật. D2, D3 chưa có lịch. BlueMail chưa có phần nào trong số này
 (docs/11 không có dòng ✅ nào về OneDrive/Office). Không sửa mã của Drive hay Office; mỗi bên làm phần của mình theo hợp đồng
 được chốt.
 

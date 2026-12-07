@@ -34,6 +34,8 @@ x-server-env: &server-env
   BM_PSL_URL: ${BM_PSL_URL:-}
   # BlueOffice for viewing Office attachments (docs/16); empty turns the View button off.
   BM_OFFICE_URL: ${BM_OFFICE_URL:-}
+  BM_DRIVE_API_URL: ${BM_DRIVE_API_URL:-}
+  BM_DRIVE_RESOURCE: ${BM_DRIVE_RESOURCE:-}
 
 # The server image needs the BlueID package from GitHub Packages: GITHUB_PACKAGES_TOKEN in the environment of the build is
 # passed as a build secret (never written to a file or a layer; BlueID docs/11 section 6).

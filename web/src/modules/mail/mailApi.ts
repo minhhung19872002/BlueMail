@@ -70,6 +70,9 @@ export const getOriginal = (id: string) => api.get<Original>(`/api/v1/mail/messa
 /** Where BlueOffice shows an Office attachment and the token to post to it (docs/16). */
 export interface OfficeView { actionUrl: string; accessToken: string; accessTokenTtl: number }
 
+export interface SavedToDrive { folderUrl: string; files: { part: string; fileId: string; name: string }[] }
+/** Save attachments to the person's BlueDrive (docs/16 D1); the server exchanges the person's token at BlueID. */
+export const saveToDrive = (messageId: string, parts: string[]) => api.post<SavedToDrive>(`/api/v1/mail/messages/${messageId}/save-to-drive`, { parts });
 export const officeView = (messageId: string, part: string) => api.post<OfficeView>(`/api/v1/mail/messages/${messageId}/office-view`, { part });
 
 export const trustImages = (id: string) => api.post<boolean>(`/api/v1/mail/messages/${id}/trust-images`, {});

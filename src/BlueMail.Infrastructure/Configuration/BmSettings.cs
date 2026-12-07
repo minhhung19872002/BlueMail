@@ -30,6 +30,12 @@ public sealed class BmSettings
     /// <summary>BlueOffice (WOPI client) base URL, BM_OFFICE_URL: Office attachments open in it; empty = off (docs/16).</summary>
     public string? OfficeUrl { get; init; }
 
+    /// <summary>BlueDrive's API (BM_DRIVE_API_URL, e.g. https://drive.example.com/api/v1): "Save to BlueDrive" for attachments; empty = off (docs/16).</summary>
+    public string? DriveApiUrl { get; init; }
+
+    /// <summary>BlueDrive's identifier at BlueID (BM_DRIVE_RESOURCE), the target of the Token Exchange BlueMail makes for the person.</summary>
+    public string? DriveResource { get; init; }
+
     /// <summary>
     /// BM_DB_MAX_POOL caps this process's connections (Npgsql's default is 100 per process; several processes against
     /// one PostgreSQL could exhaust max_connections when 2,000 IMAP sessions wake at once, BUG-069). An explicit
@@ -75,6 +81,8 @@ public sealed class BmSettings
                 .Split([',', ' '], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries),
             LogDirectory = config["BM_LOG_DIR"] ?? "logs",
             OfficeUrl = string.IsNullOrWhiteSpace(config["BM_OFFICE_URL"]) ? null : config["BM_OFFICE_URL"]!.Trim().TrimEnd('/'),
+            DriveApiUrl = string.IsNullOrWhiteSpace(config["BM_DRIVE_API_URL"]) ? null : config["BM_DRIVE_API_URL"]!.Trim().TrimEnd('/'),
+            DriveResource = string.IsNullOrWhiteSpace(config["BM_DRIVE_RESOURCE"]) ? null : config["BM_DRIVE_RESOURCE"]!.Trim(),
         };
     }
 }

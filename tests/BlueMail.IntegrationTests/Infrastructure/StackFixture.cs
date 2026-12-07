@@ -70,6 +70,8 @@ public sealed class StackFixture : IAsyncLifetime
             ["BM_WEB_URL"] = WebUrl,
             ["BM_MAIL_HOSTNAME"] = "mx.bluemail.test",
             ["BM_OFFICE_URL"] = "https://office.test",
+            ["BM_DRIVE_API_URL"] = "https://drive.test/api/v1",
+            ["BM_DRIVE_RESOURCE"] = "https://api.drive.test",
             ["BM_PSL_URL"] = "off", // tests never download; PublicSuffixFeedTests drive the feed directly
             // Every test reaches the API from the same in-process "client IP": the per-IP limit (600/min in production) would
             // throttle the suite itself once it has enough tests. No test exercises that limit.

@@ -22,9 +22,11 @@ public sealed record MeDto(
     IReadOnlyCollection<string> Permissions,
     string Branding,
     IReadOnlyList<string> Domains,
-    bool ExternalSenderBanner = true);
+    bool ExternalSenderBanner = true,
+    bool DriveSave = false);
 
-public sealed class GetMeHandler(BlueMailDbContext db, ICurrentUser me, Admin.Policies.PolicyService policies) : IRequestHandler<GetMeQuery, MeDto>
+public sealed class GetMeHandler(BlueMailDbContext db, ICurrentUser me, Admin.Policies.PolicyService policies,
+    BlueMail.Infrastructure.Configuration.BmSettings settings) : IRequestHandler<GetMeQuery, MeDto>
 {
     public async Task<MeDto> Handle(GetMeQuery request, CancellationToken ct)
     {
@@ -46,6 +48,7 @@ public sealed class GetMeHandler(BlueMailDbContext db, ICurrentUser me, Admin.Po
             row.Locale ?? row.Tenant.DefaultLocale, row.TimeZone ?? row.Tenant.DefaultTimeZone, row.HourCycle, row.WeekStart,
             row.IsPlatformAdmin, row.IsTenantAdmin,
             me.Permissions.OrderBy(p => p, StringComparer.Ordinal).ToList(), row.Tenant.Branding, domains,
-            await policies.BoolAsync(row.TenantId, await policies.OrgUnitOfAsync(row.Id, ct), Admin.Policies.PolicyKeys.ExternalSenderBanner, ct));
+            await policies.BoolAsync(row.TenantId, await policies.OrgUnitOfAsync(row.Id, ct), Admin.Policies.PolicyKeys.ExternalSenderBanner, ct),
+            settings.DriveApiUrl is not null && settings.DriveResource is not null);
     }
 }

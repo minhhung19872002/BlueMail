@@ -3,7 +3,7 @@ import { useAttachmentLinks } from "../../offline/instance";
 import { useNavigate } from "react-router-dom";
 import { Alert, App, Button, Card, Descriptions, Dropdown, Modal, Popover, Space, Spin, Table, Tag, Tooltip, Typography, type MenuProps } from "antd";
 import {
-  ArrowLeftOutlined, CaretDownOutlined, DeleteOutlined, FlagOutlined, DownloadOutlined, ExclamationCircleOutlined, EyeOutlined, FileZipOutlined, InboxOutlined,
+  ArrowLeftOutlined, CaretDownOutlined, CloudUploadOutlined, DeleteOutlined, FlagOutlined, DownloadOutlined, ExclamationCircleOutlined, EyeOutlined, FileZipOutlined, InboxOutlined,
   MailOutlined, MoreOutlined, PaperClipOutlined, PrinterOutlined, PushpinFilled, PushpinOutlined, RollbackOutlined, ShareAltOutlined, StarFilled, StarOutlined, WarningOutlined,
 } from "@ant-design/icons";
 import DOMPurify from "dompurify";
@@ -12,7 +12,7 @@ import { useTranslation } from "react-i18next";
 import type { Attachment, AuthResultsSummary, LabelSummary, ThreadMessage } from "../../api/types";
 import { bytes, dateTime } from "../../format";
 import { useMe, useUserFormat } from "../../session";
-import { act, getBody, getOriginal, getThread, mailKeys, officeView, trustImages, unsubscribe, type MailAction } from "./mailApi";
+import { act, getBody, getOriginal, getThread, mailKeys, officeView, saveToDrive, trustImages, unsubscribe, type MailAction } from "./mailApi";
 import { SnoozeMenu } from "./SnoozeMenu";
 import { SweepButton } from "./Sweep";
 import { QuickStepsMenu } from "./QuickSteps";
@@ -540,6 +540,8 @@ function MessageItem({ m, open, toggle, inSpam, fromHere, onlyOne, onChanged }: 
             {body.data?.zipUrl && (
               <Button type="link" size="small" icon={<FileZipOutlined />} href={body.data.zipUrl} className="bm-zip">{t("mail.downloadAll")}</Button>
             )}
+            {files.length > 1 && <SaveToDriveButton messageId={msg.id} parts={files.filter((a) => a.virusStatus !== "INFECTED").map((a) => a.partPath)}
+              label={t("mail.saveAllToDrive")} link />}
           </div>
         </div>
       )}
@@ -678,6 +680,29 @@ function OfficePreview({ messageId, part, title }: { messageId: string; part: st
   );
 }
 
+/** "Save to BlueDrive" (docs/16 D1): shown only when the server has BlueDrive and the browser is online. */
+function SaveToDriveButton({ messageId, parts, label, link }: { messageId: string; parts: string[]; label: string; link?: boolean }) {
+  const { t } = useTranslation();
+  const me = useMe();
+  const { message } = App.useApp();
+  const [busy, setBusy] = useState(false);
+  if (!me.driveSave || !navigator.onLine || parts.length === 0) return null;
+  const save = async () => {
+    setBusy(true);
+    try {
+      const r = await saveToDrive(messageId, parts);
+      message.success(<span>{t("mail.savedToDrive", { count: r.files.length })}{" "}
+        <a href={r.folderUrl} target="_blank" rel="noopener noreferrer">{t("mail.openDriveFolder")}</a></span>);
+    } catch (e) {
+      message.error(e instanceof ApiError && e.title ? e.title : t("errors.actionFailed"));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return <Button type={link ? "link" : "default"} size="small" icon={<CloudUploadOutlined />} loading={busy} onClick={() => void save()}
+    className="bm-save-drive">{label}</Button>;
+}
+
 function AttachmentCard({ a, threadId, messageId }: { a: Attachment; threadId: string; messageId: string }) {
   const { t } = useTranslation();
   const me = useMe();
@@ -701,6 +726,7 @@ function AttachmentCard({ a, threadId, messageId }: { a: Attachment; threadId: s
             )}
             {links.download && <Button size="small" icon={<DownloadOutlined />} href={links.download} download={a.fileName ?? true}
               onClick={links.remember}>{t("mail.download")}</Button>}
+            <SaveToDriveButton messageId={messageId} parts={[a.partPath]} label={t("mail.saveToDrive")} />
             {!links.view && !links.download && <Typography.Text type="secondary">{t("offline.attachmentNotKept")}</Typography.Text>}
           </Space>
         )}

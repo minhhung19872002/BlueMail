@@ -17,6 +17,8 @@ export interface Me {
   domains: string[];
   /** Policy external_sender_banner (PROMPT 7.4). */
   externalSenderBanner: boolean;
+  /** "Save to BlueDrive" is available (BM_DRIVE_API_URL, docs/16 D1). */
+  driveSave?: boolean;
   /** Set when a platform administrator is signed in as this user for support (PROMPT 7.6). */
 }
 

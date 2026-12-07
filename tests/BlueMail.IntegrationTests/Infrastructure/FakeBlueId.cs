@@ -278,6 +278,30 @@ public sealed class FakeBlueId : IAsyncDisposable
             return Results.Json(new { access_token = app, token_type = "Bearer", expires_in = 900 });
         }
 
+        if (f["grant_type"] == "urn:ietf:params:oauth:grant-type:token-exchange")
+        {
+            // Contract 9: only along a rule BlueMail -> target, only for a person's token issued for BlueMail.
+            var target = f["resource"].ToString();
+            if (!ExchangeTargets.Contains(target))
+            {
+                return Results.Json(new { error = "invalid_target" }, statusCode: 400);
+            }
+
+            var subject = new JsonWebToken(f["subject_token"].ToString());
+            if (!subject.Audiences.Contains(MailResource) || subject.GetClaim("idtyp").Value != "user" || subject.ValidTo < DateTime.UtcNow)
+            {
+                return Results.Json(new { error = "invalid_grant" }, statusCode: 400);
+            }
+
+            var exchanged = Sign(new Dictionary<string, object>
+            {
+                ["sub"] = subject.Subject, ["tid"] = subject.GetClaim("tid").Value, ["sid"] = subject.GetClaim("sid").Value, ["idtyp"] = "user",
+                ["client_id"] = "bluemail", ["scp"] = f["scope"].ToString(), ["act"] = new Dictionary<string, object> { ["sub"] = "bluemail", ["client_id"] = "bluemail" },
+                ["jti"] = Guid.NewGuid().ToString(), ["ver"] = "1.0",
+            }, target, Issuer, "at+jwt", DateTimeOffset.UtcNow, 900);
+            return Results.Json(new { access_token = exchanged, issued_token_type = "urn:ietf:params:oauth:token-type:access_token", token_type = "Bearer", expires_in = 900 });
+        }
+
         if (f["resource"] != MailResource)
         {
             return Results.Json(new { error = "invalid_target" }, statusCode: 400);
@@ -338,6 +362,9 @@ public sealed class FakeBlueId : IAsyncDisposable
         }, "bluemail", Issuer, "logout+jwt", DateTimeOffset.UtcNow, 120);
 
     // ---------- app passwords (contract 13, /internal/v1/app-passwords/verify) ----------
+
+    /// <summary>Targets of the platform's exchange rules BlueMail -> X (contract 9); others answer invalid_target.</summary>
+    public ConcurrentBag<string> ExchangeTargets { get; } = [];
 
     public IReadOnlyDictionary<string, string> LastTokenRequest { get; private set; } = new Dictionary<string, string>();
 

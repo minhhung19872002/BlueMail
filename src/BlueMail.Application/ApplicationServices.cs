@@ -33,6 +33,7 @@ public static class ApplicationServices
         services.AddScoped<Features.Mail.SignedContent>();
         services.AddSingleton<Features.Mail.WopiFileIds>();
         services.AddSingleton<Features.Mail.OfficeDiscovery>();
+        services.AddSingleton<Features.Mail.DriveClient>();
         services.AddScoped<Features.Mail.WopiHost>();
         services.AddScoped<Features.Sending.UploadService>();
         services.AddScoped<Features.Sending.LargeFiles>();
