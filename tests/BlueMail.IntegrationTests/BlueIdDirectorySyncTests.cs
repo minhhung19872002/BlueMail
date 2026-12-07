@@ -467,5 +467,12 @@ public sealed class BlueIdDirectorySyncTests(StackFixture stack)
                 .CountAsync(k => k.TenantId == tenantId && k.Status == DkimKeyStatus.Active && k.DeletedAt == null
                     && db.Domains.IgnoreQueryFilters().Any(d => d.Id == k.DomainId && d.Domain == domain))))
             .Should().Be(1);
+
+        // A domain mirrored before the fix (no key) gets one at the next sync; a second sync adds nothing.
+        await Db(db => db.DkimKeys.IgnoreQueryFilters().Where(k => k.TenantId == tenantId).ExecuteDeleteAsync());
+        await SyncAsync(tid);
+        await SyncAsync(tid);
+        (await Db(db => db.DkimKeys.IgnoreQueryFilters().CountAsync(k => k.TenantId == tenantId && k.Status == DkimKeyStatus.Active && k.DeletedAt == null)))
+            .Should().Be(1);
     }
 }

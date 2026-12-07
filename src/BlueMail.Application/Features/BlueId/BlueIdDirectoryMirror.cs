@@ -295,6 +295,12 @@ public sealed class BlueIdDirectoryMirror(BlueMailDbContext db, KeyService keys,
                 log.LogInformation("Domain {Domain} of tenant {Tenant}: mail routing {Routing} (BlueID supportedServices)", name, tenantId, routing);
             }
 
+            // Domains mirrored before BUG-123 was fixed get their key at the next sync.
+            if (row.AliasOfDomainId == null && !await db.DkimKeys.IgnoreQueryFilters().AnyAsync(k => k.DomainId == row.Id && k.DeletedAt == null, ct))
+            {
+                (await dkim.GetOrCreateAsync(tenantId, name, ct))?.Rsa.Dispose();
+            }
+
             return false;
         }
 
