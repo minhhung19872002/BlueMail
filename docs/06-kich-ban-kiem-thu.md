@@ -297,6 +297,7 @@ Chạy: `dotnet test tests/BlueMail.UnitTests --filter "Imap|Imports"`, `dotnet 
 | P10-16 | Quy tắc, chữ ký (giả lập) | Quy tắc chuyển thư mục, chuyển tiếp, điều kiện lạ, xoá vĩnh viễn; bộ lọc Gmail; sendAs có `<script>` | Bộ lọc BlueMail; chuyển tiếp và điều kiện lạ ở "Không chuyển được", xoá vĩnh viễn → Thùng rác; chữ ký đã làm sạch; M365 `signatures_not_available` | Như mong đợi (chuyển tiếp, xoá vĩnh viễn: `CloudMappingTests`) | ✅ |
 | P10-17 | Chạy lại (giả lập) | Chạy lại với một thư mới và một sự kiện đổi; xoá một liên hệ trong BlueMail, đổi nó ở nguồn, chạy lại | 1 thư mới, thư cũ không tải lại; 1 sự kiện cập nhật; liên hệ không bị tạo lại | Như mong đợi | ✅ |
 | P10-18 | Tenant thật | App Entra / service account thật trên tenant thử nghiệm | Như P10-13..17 | **Chưa chạy**: chưa có app thật; không chạy trên tenant thật của công ty | ⏳ |
+| P10-19 | Giao diện chuyển từ đám mây (e2e `migration.spec.ts`, 1366 + 375 px) | Directory ID sai; lưu kết nối; dán danh sách người có dòng hỏng; xoá kết nối | 400; bí mật không có trong câu trả lời, "Đã lưu (mã hoá)"; nhận 2 người, chưa chọn kết nối thì không tạo được; dòng biến mất; không cuộn ngang | Như mong đợi | ✅ |
 
 ## Phase 11 — SMTP nộp thư và IMAP
 
