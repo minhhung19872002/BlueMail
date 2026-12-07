@@ -39,7 +39,7 @@
 		reverse_proxy api:8080
 	}
 	handle {
-		header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; frame-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+		header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; frame-src 'self' {$BM_OFFICE_URL}; frame-ancestors 'none'; base-uri 'none'; form-action 'self' {$BM_OFFICE_URL}"
 		reverse_proxy web:8080
 	}
 	handle_errors {

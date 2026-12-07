@@ -32,6 +32,8 @@ x-server-env: &server-env
   BM_TRUSTED_PROXIES: ${BM_TRUSTED_PROXIES:-10.0.0.0/8,172.16.0.0/12,192.168.0.0/16}
   BM_DNS_SERVERS: ${BM_DNS_SERVERS:-}
   BM_PSL_URL: ${BM_PSL_URL:-}
+  # BlueOffice for viewing Office attachments (docs/16); empty turns the View button off.
+  BM_OFFICE_URL: ${BM_OFFICE_URL:-}
 
 # The server image needs the BlueID package from GitHub Packages: GITHUB_PACKAGES_TOKEN in the environment of the build is
 # passed as a build secret (never written to a file or a layer; BlueID docs/11 section 6).
@@ -191,6 +193,8 @@ services:
       BM_MAIL_HOSTNAME: ${BM_MAIL_HOSTNAME}
       BM_PLATFORM_DOMAIN: ${BM_PLATFORM_DOMAIN}
       BM_TLS: ${BM_TLS:?BM_TLS is required ("internal" or the ACME account email)}
+      # The page posts the viewing token into a BlueOffice frame: its origin goes into frame-src and form-action.
+      BM_OFFICE_URL: ${BM_OFFICE_URL:-}
     # BM_HTTPS_PORT other than 443 is for local tests only (host names then carry the port, e.g. mail.x.localhost:8443).
     ports: ["${BM_HTTP_PORT:-80}:80", "${BM_HTTPS_PORT:-443}:${BM_HTTPS_PORT:-443}", "${BM_HTTPS_PORT:-443}:${BM_HTTPS_PORT:-443}/udp"]
     volumes:
