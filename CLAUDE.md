@@ -111,6 +111,10 @@ Decisions: `docs/00-quyet-dinh-ky-thuat.md`. Bugs (including our own): `docs/08-
   Never add another `expunged_at = now()` path; a change of hold scope calls `RecomputeHoldCountsAsync`.
 - Import/export jobs use the lease pattern like FilterJobWorker; workers are singletons (tests call `RunOnceAsync`/`HousekeepingAsync`).
 - Python's mailbox appends to existing files: delete outputs before writing in interop tests.
+- Cloud migration (D45): `Features/Migration/Cloud` (CloudHttp = token + GET-only same-origin client, CloudSources = Graph/Google
+  readers, CloudMapping = pure mapping, CloudRun = the `ImportRun` part for M365/GOOGLE jobs). Non-mail items are idempotent through
+  `migration.migrated_items` (source key + version); never create a second path that skips it. Tests use the fake servers in
+  `CloudMigrationTests` (`CloudHttp.Handler`); no real Entra/Google app exists, never point it at the company tenant.
 
 ## Mail programs (Phase 11)
 - `BlueMail.Submission` (compose `submission`, 10.77.0.27, host ports 55587/55465) and `BlueMail.Imap` (`imap`, 10.77.0.28,

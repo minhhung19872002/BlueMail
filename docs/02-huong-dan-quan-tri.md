@@ -66,6 +66,18 @@ Thư nhận/gửi theo ngày, thư rác bị chặn, dung lượng theo người
   tự dọn.
 - **eDiscovery**: tìm trên nhiều hộp thư, xuất kết quả (mbox + bảng kê), liên kết tải có hạn, ghi kiểm toán.
 - **Chuyển dữ liệu**: nhập hàng loạt từ máy chủ IMAP cũ cho nhiều người.
+- **Chuyển dữ liệu từ Microsoft 365 / Google Workspace** (D45): tab "Từ Microsoft 365 / Google".
+  1. Microsoft 365: trong Microsoft Entra admin center › App registrations › New registration (một tenant). API permissions ›
+     Microsoft Graph › *Application permissions*: `Mail.Read`, `Calendars.Read`, `Contacts.Read`, `MailboxSettings.Read`,
+     `User.Read.All` (chỉ đọc), rồi "Grant admin consent". Certificates & secrets › New client secret. Có thể giới hạn app vào một
+     nhóm hộp thư bằng Exchange Online RBAC for Applications. Nhập Directory (tenant) ID, Application (client) ID, secret, ngày hết hạn.
+  2. Google Workspace: Google Cloud › tạo service account, tạo khoá JSON, bật Gmail API, Calendar API, People API. Google Admin
+     console › Security › API controls › Domain-wide delegation › thêm Client ID của service account với các scope
+     `https://www.googleapis.com/auth/gmail.readonly`, `.../calendar.readonly`, `.../contacts.readonly`. Tải khoá JSON lên.
+  3. "Kiểm tra" với một địa chỉ thử: thấy từng quyền đọc được. Bí mật được mã hoá, không hiện lại; "Quên bí mật" khi xong việc.
+  4. "Đợt chuyển mới": chọn kết nối, phần cần chuyển, danh sách `địa chỉ nguồn,địa chỉ BlueMail` (hoặc CSV). Hộp thư BlueMail
+     phải có trước. Bấm vào đợt để xem báo cáo từng người và những gì không chuyển được; "Chạy lại" chỉ lấy phần mới (nên chạy lần
+     cuối ngay sau khi đổi MX).
 
 ## 9. Hạ tầng gửi thư (quản trị nền tảng)
 

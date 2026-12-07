@@ -657,3 +657,27 @@ BlueID gửi `user.deleted` với `permanent=true` (sau 30 ngày xoá mềm) và
 - Không làm: token USB (PKCS#11, chữ ký số Việt Nam) phía máy chủ, vì khoá không rời token. Hướng sau này: ký phía trình duyệt hoặc
   ứng dụng máy tính (docs/11).
 - Kiểm: `SmimeTests` (đơn vị), `SmimeInteropTests` (OpenSSL `smime`/`cms` hai chiều: ký, mã hoá, ký rồi mã hoá), mẫu MIME corpus, e2e.
+
+## D45. Chuyển dữ liệu từ Microsoft 365 / Google Workspace qua API của nguồn, chỉ đọc (2026-12-07)
+
+- Bối cảnh: khách chuyển sang BlueMail thường đến từ Microsoft 365 hoặc Google Workspace. IMAP (Phase 10) chỉ mang thư, cần mật
+  khẩu từng người và mất lịch, danh bạ, quy tắc. Cần chuyển cả tổ chức một lần, chạy lại được.
+- Chọn: kết nối cấp tổ chức, chỉ đọc. Microsoft 365: Microsoft Graph v1.0, app registration có quyền ứng dụng `Mail.Read`,
+  `Calendars.Read`, `Contacts.Read`, `MailboxSettings.Read`, `User.Read.All`, client credentials. Google: service account với
+  uỷ quyền toàn miền (`gmail.readonly`, `calendar.readonly`, `contacts.readonly`), JWT bearer RFC 7523 ký RS256 bằng BCL. REST qua
+  `HttpClient`, không SDK, không gói mới (docs/09). Chỉ GET; link phân trang phải cùng gốc với API (khác → dừng, `migration_bad_link`).
+- Bí mật (client secret / khoá JSON) mã hoá bằng khoá của tenant (mục đích `migration-secret`, chủ = mã kết nối), không bao giờ
+  trả ra API, không ghi log, không vào nhật ký kiểm toán; "Quên bí mật" xoá nó, đợt chuyển không chạy nữa.
+- Chạy: đợt chuyển (`migration.batches`) = danh sách người nguồn → hộp thư BlueMail + phần cần chuyển. Mỗi người một job nhập
+  (`import_jobs`, nguồn `M365`/`GOOGLE`) theo mẫu lease của Phase 10, nên chỉ một job đang chạy mỗi người (ràng buộc DB), hủy và
+  tiếp tục như nhập IMAP. Thư đi qua `MailImporter` → `IMailStore` (giữ pháp lý vẫn áp dụng), không chạy bộ lọc/trả lời tự động.
+- Chạy lại không trùng: thư theo khoá nguồn (`m365:`/`google:` + id bất biến) và Message-ID (cùng thư ở nhiều thư mục, hoặc đã nhập bằng IMAP
+  trước đó, được gộp nhãn, không thêm bản); lịch, danh bạ, quy tắc, chữ ký theo `migration.migrated_items` (khoá nguồn + phiên bản: changeKey/etag,
+  không có thì băm nội dung). Mục người dùng đã xoá trong BlueMail không được tạo lại.
+- Ánh xạ: thư mục Outlook → nhãn (lồng nhau thành `Cha/Con`, Lưu trữ → bỏ khỏi Hộp thư đến, Hộp thư đi bỏ qua); nhãn Gmail giữ nguyên.
+  Lặp lại của Outlook → RRULE, ngoại lệ thành lần họp tách (`Invites.SplitUid`) và EXDATE. Quy tắc → bộ lọc BlueMail (truy vấn
+  tìm kiếm + hành động); gì không có tương đương (chuyển tiếp cần xác nhận, điều kiện lạ, xoá vĩnh viễn → Thùng rác) vào phần
+  "Không chuyển được" của báo cáo. Chữ ký: Gmail sendAs (đã làm sạch HTML); Graph không có API chữ ký → báo `signatures_not_available`.
+- Báo cáo: mỗi người một `report` (số mới/cập nhật/không đổi/lỗi theo phần, tối đa 500 mục không chuyển được) và CSV lỗi thư.
+- Kiểm: chưa có app Entra/Google thật; mọi kiểm tra chạy với máy chủ Graph/Google giả trong `CloudMigrationTests` (docs/06 P10-13..18).
+  Không ghi gì lên tenant thật của công ty; dữ liệu mẫu là giả.

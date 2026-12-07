@@ -31,6 +31,8 @@ Mọi gói NuGet/npm và image chạy thật phải có trong bảng này trư�
 | Python | 3.12.12 | PSF |
 
 ## NuGet
+Chuyển dữ liệu từ Microsoft 365 / Google Workspace (D45) không thêm gói: Microsoft Graph và API Google gọi bằng `HttpClient`,
+JWT RS256 của service account ký bằng `System.Security.Cryptography`.
 
 | Gói | Phiên bản | Giấy phép | Lý do |
 |---|---|---|---|

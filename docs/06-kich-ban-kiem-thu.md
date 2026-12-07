@@ -291,6 +291,12 @@ Chạy: `dotnet test tests/BlueMail.UnitTests --filter "Imap|Imports"`, `dotnet 
 | P10-10 | eDiscovery xuất | Tìm trên hai hộp thư, xuất mbox | Mỗi hộp thư một mbox + manifest.csv; băm khớp; liên kết chỉ cho người yêu cầu; SHA-256 tệp khớp | Như mong đợi | ✅ |
 | P10-11 | Tải dữ liệu của tôi | Yêu cầu; yêu cầu lần hai | ZIP `mail/INBOX.mbox`, `contacts.vcf`, `settings.json`; 409 | Như mong đợi | ✅ |
 | P10-12 | Nhập thật từ Gmail và Outlook.com | Hộp thư thử nghiệm thật, mật khẩu ứng dụng | Đủ thư, nhãn Gmail; chạy lại không trùng | **Chưa chạy**: cần tài khoản thử nghiệm của chủ sản phẩm (mã đã đối chứng với Dovecot; ánh xạ X-GM-LABELS kiểm đơn vị) | ⏳ |
+| P10-13 | Kết nối M365 / Google (giả lập) | Tạo, sai GUID, khoá JSON hỏng, trùng tên, kiểm tra với địa chỉ thử, bí mật sai, quên bí mật | 201; 400 `field_invalid`; 409; kiểm tra báo từng quyền; `migration_app_refused`; đợt không chạy (`migration_secret_missing`); bí mật không có trong API, log, nhật ký | Như mong đợi (`CloudMigrationTests`, máy chủ Graph/Google giả) | ✅ |
+| P10-14 | Đợt chuyển M365 (giả lập) | Một người; thư nhiều trang, 429 có Retry-After, thư mục lồng nhau, thư mục ẩn, Lưu trữ, Hộp thư đi, cùng thư ở hai thư mục; đợt khác với người không có ở nguồn | Thư đủ, nhãn `Cha/Con`, đã đọc/cờ giữ, Hộp thư đi không tải; thư trùng Message-ID thành một thư hai nhãn; người lạ `migration_source_user_not_found`, đợt `FAILED` | Như mong đợi | ✅ |
+| P10-15 | Lịch, danh bạ (giả lập) | Họp lặp hằng tuần có một lần dời và một lần huỷ, người dự; thư mục danh bạ | RRULE + EXDATE, lần dời thành sự kiện tách; danh bạ + nhóm | Như mong đợi (thêm `CloudMappingTests`: tháng/năm theo thứ, múi giờ Windows) | ✅ |
+| P10-16 | Quy tắc, chữ ký (giả lập) | Quy tắc chuyển thư mục, chuyển tiếp, điều kiện lạ, xoá vĩnh viễn; bộ lọc Gmail; sendAs có `<script>` | Bộ lọc BlueMail; chuyển tiếp và điều kiện lạ ở "Không chuyển được", xoá vĩnh viễn → Thùng rác; chữ ký đã làm sạch; M365 `signatures_not_available` | Như mong đợi (chuyển tiếp, xoá vĩnh viễn: `CloudMappingTests`) | ✅ |
+| P10-17 | Chạy lại (giả lập) | Chạy lại với một thư mới và một sự kiện đổi; xoá một liên hệ trong BlueMail, đổi nó ở nguồn, chạy lại | 1 thư mới, thư cũ không tải lại; 1 sự kiện cập nhật; liên hệ không bị tạo lại | Như mong đợi | ✅ |
+| P10-18 | Tenant thật | App Entra / service account thật trên tenant thử nghiệm | Như P10-13..17 | **Chưa chạy**: chưa có app thật; không chạy trên tenant thật của công ty | ⏳ |
 
 ## Phase 11 — SMTP nộp thư và IMAP
 

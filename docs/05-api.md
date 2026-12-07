@@ -196,6 +196,15 @@ each refresh re-checks the session. CORS only for `BM_WEB_URL`. Pages: `/account
 | POST | `/api/v1/admin/imports` | `mail.admin.migration.edit` | `{ userId, source }` import for another user |
 | POST | `/api/v1/admin/imports/batch` | `mail.admin.migration.edit` | multipart CSV (email, host, port, tls, username, password); all rows checked first, nothing starts while one is wrong |
 | GET | `/api/v1/admin/imports?batchId=` | `mail.admin.migration.edit` | All imports of the tenant |
+| GET / POST | `/api/v1/admin/migration/connections` | `mail.admin.migration.edit` | D45 connections: `{ kind: M365 \| GOOGLE, name, directoryId?, clientId?, secret?, secretExpiresAt?, serviceAccountKey? }`; the answer never contains the secret (`hasSecret`, `secretExpiresAt`, `check`, `etag`). 409 `migration_connection_name_taken`; 400 `field_invalid` (GUIDs, key JSON) |
+| PUT / DELETE | `/api/v1/admin/migration/connections/{id}` | `mail.admin.migration.edit` | Change (empty secret keeps the stored one); delete (409 `migration_connection_in_use` while batches use it) |
+| DELETE | `/api/v1/admin/migration/connections/{id}/secret` | `mail.admin.migration.edit` | Forget the secret |
+| POST | `/api/v1/admin/migration/connections/{id}/check` | `mail.admin.migration.edit` | `{ testAddress? }` signs in and tries to read (users, and with a test address mail/calendar/contacts/rules); copies nothing |
+| GET / POST | `/api/v1/admin/migration/batches` | `mail.admin.migration.edit` | Batches; create `{ connectionId, name, workloads: [MAIL, CALENDAR, CONTACTS, RULES, SIGNATURES], users: [{ source, target }], start? }` (≤ 2000 people; `target` = primary address or alias; field errors `migration_target_not_found`, `duplicate_in_batch`) |
+| GET | `/api/v1/admin/migration/batches/{id}` | `mail.admin.migration.edit` | Batch + per person: job status, counts, `report` (`workloads`, `unmapped`, `unmappedTotal`) |
+| POST | `/api/v1/admin/migration/batches/{id}/run` \| `/cancel` | `mail.admin.migration.edit` | Run again (only what is new/changed; `busy` = people with an import still running) / cancel the running jobs |
+| GET | `/api/v1/admin/migration/batches/{id}/jobs/{jobId}/errors.csv` | `mail.admin.migration.edit` | Mail items that failed for one person |
+| GET / POST / PATCH / DELETE | `/blueadmin/v1/migration/...` | `mail.admin.center.view` / `.edit` | P-MAIL-13: the same set for BlueAdmin (lists `{ items, nextCursor }`, POST → 201, PATCH connection with `If-Match`, audit `migration.*`) |
 | GET / POST | `/api/v1/admin/compliance/holds` | `mail.admin.compliance.view` / `.edit` | Legal holds; create `{ name, scope: USER \| ORG_UNIT \| QUERY, userId?, orgUnitId?, query?, reason? }` (audited) |
 | POST | `/api/v1/admin/compliance/holds/{id}/release` | `mail.admin.compliance.edit` | Release (409 `hold_released`) |
 | GET / POST / PUT / DELETE | `/api/v1/admin/compliance/retention[/{id}]` | view / edit | `{ name, action: DELETE_AFTER \| KEEP_MIN, days, query?, orgUnitId?, isEnabled }` (KEEP_MIN without query) |
