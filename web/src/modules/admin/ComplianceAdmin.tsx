@@ -9,6 +9,7 @@ import { dateTime } from "../../format";
 import { useCan, useUserFormat } from "../../session";
 import { errorText, ExportsTable, ImapImportForm, ImportJobsTable, migrationApi, type DataExport, type M365App } from "../settings/importExport";
 import { AdminPermission, adminApi } from "./adminApi";
+import { CloudMigration } from "./CloudMigration";
 
 // Compliance (PROMPT 7.5): legal holds, retention, eDiscovery and exports; migration (7.7): imports for users.
 
@@ -223,8 +224,21 @@ function Exports() {
   );
 }
 
-/** Imports for users of the organisation: one by one or a CSV batch (PROMPT 7.7). */
+/** Moving the organisation in: from Microsoft 365 / Google Workspace (D45), or IMAP and files (PROMPT 7.7). */
 export function MigrationAdmin() {
+  const { t } = useTranslation();
+  const [view, setView] = useState("cloud");
+  return (
+    <Space direction="vertical" className="bm-full">
+      <Segmented value={view} onChange={(v) => setView(v as string)}
+        options={[{ value: "cloud", label: t("cloudMigration.tab") }, { value: "imap", label: t("cloudMigration.imapTab") }]} />
+      {view === "cloud" ? <CloudMigration /> : <ImapMigration />}
+    </Space>
+  );
+}
+
+/** Imports for users of the organisation: one by one or a CSV batch (PROMPT 7.7). */
+function ImapMigration() {
   const { t } = useTranslation();
   const { message } = App.useApp();
   const qc = useQueryClient();

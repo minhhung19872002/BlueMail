@@ -523,3 +523,7 @@ kbd { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; bor
 .bm-cards.bm-no-avatars .bm-conv { grid-template-columns: auto minmax(0, 1fr); }
 /* Outlook "Show declined events": still there, clearly not happening for me. */
 .bm-cal-declined { opacity: 0.6; text-decoration: line-through; }
+
+/* Cloud migration (D45): rows that open a report, spacing above tables in the report drawer. */
+.bm-clickable { cursor: pointer; }
+.bm-mb { margin-block-end: 12px; }

@@ -134,7 +134,8 @@ export function ImportJobsTable({ queryKey, load, showUser }: { queryKey: string
       locale={{ emptyText: t("import.none") }}
       columns={[
         ...(showUser ? [{ title: t("adminUsers.email"), dataIndex: "userEmail" }] : []),
-        { title: t("import.from"), render: (_, j) => j.source === "IMAP" ? `${j.username} @ ${j.host}` : j.fileName },
+        { title: t("import.from"), render: (_, j) => j.source === "IMAP" ? `${j.username} @ ${j.host}`
+          : j.source === "M365" || j.source === "GOOGLE" ? `${j.username} (${t(`cloudMigration.kind.${j.source}`)})` : j.fileName },
         { title: t("admin.trace.at"), render: (_, j) => dateTime(j.createdAt, fmt) },
         { title: t("admin.trace.status"), render: (_, j) => (
           <Space direction="vertical" size={0}>
