@@ -97,6 +97,10 @@ public sealed class TestPki
             RSASignaturePadding.Pkcs1, DateTimeOffset.UtcNow.AddHours(-1));
     }
 
+    /// <summary>A .pfx as certificate authorities hand them out: the person's certificate and key, with the intermediate.</summary>
+    public byte[] Pfx(X509Certificate2 person, string password) =>
+        new X509Certificate2Collection { person, X509CertificateLoader.LoadCertificate(Intermediate.RawData) }.Export(X509ContentType.Pkcs12, password)!;
+
     /// <summary>The PEM of a certificate.</summary>
     public static string Pem(X509Certificate2 cert) => cert.ExportCertificatePem();
 

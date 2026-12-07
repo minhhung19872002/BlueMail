@@ -67,7 +67,7 @@ public class SmimeApiTests(StackFixture stack)
     private static MultipartFormDataContent Pfx(X509Certificate2 cert, string password)
     {
         var form = new MultipartFormDataContent();
-        var file = new ByteArrayContent(cert.Export(X509ContentType.Pkcs12, password));
+        var file = new ByteArrayContent(Pki.Pfx(cert, password));
         file.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/x-pkcs12");
         form.Add(file, "file", "kenji.pfx");
         form.Add(new StringContent(password), "password");
@@ -166,6 +166,155 @@ public class SmimeApiTests(StackFixture stack)
             var db = scope.ServiceProvider.GetRequiredService<BlueMailDbContext>();
             await db.SmimeIdentities.IgnoreQueryFilters().Where(x => x.UserId == user).ExecuteDeleteAsync();
             await db.SmimeCertificates.IgnoreQueryFilters().Where(x => x.UserId == user).ExecuteDeleteAsync();
+        }
+    }
+}
+
+[Collection(StackCollection.Name)]
+public class SmimeSendingTests(StackFixture stack)
+{
+    private static readonly TestPki Pki = new("Smime Sending");
+
+    private async Task<HttpClient> Client(string email) => OidcLogin.ApiClient(stack, await OidcLogin.LoginAsync(stack, email, StackFixture.UserPassword));
+
+    private static async Task<JsonElement> Data(HttpResponseMessage r)
+    {
+        var body = await r.Content.ReadAsStringAsync();
+        r.IsSuccessStatusCode.Should().BeTrue(body);
+        return JsonDocument.Parse(body).RootElement.GetProperty("data").Clone();
+    }
+
+    private async Task<T> Db<T>(Func<BlueMailDbContext, Task<T>> f)
+    {
+        await using var scope = stack.ApiScope();
+        return await f(scope.ServiceProvider.GetRequiredService<BlueMailDbContext>());
+    }
+
+    private static MultipartFormDataContent Pfx(X509Certificate2 cert)
+    {
+        var form = new MultipartFormDataContent();
+        form.Add(new ByteArrayContent(Pki.Pfx(cert, "pw")), "file", "id.pfx");
+        form.Add(new StringContent("pw"), "password");
+        return form;
+    }
+
+    private async Task<Guid> SendAsync(HttpClient api, object state)
+    {
+        var draftId = (await Data(await api.PostAsJsonAsync("/api/v1/mail/drafts", new { state }))).GetProperty("id").GetGuid();
+        var outgoingId = (await Data(await api.PostAsJsonAsync($"/api/v1/mail/drafts/{draftId}/send", new { undoSeconds = 5 }))).GetProperty("outgoingId").GetGuid();
+        await Db(db => db.Outgoing.IgnoreQueryFilters().Where(o => o.Id == outgoingId).ExecuteUpdateAsync(o => o.SetProperty(x => x.SendAt, DateTimeOffset.UtcNow.AddSeconds(-1))));
+        await stack.Api.Services.GetRequiredService<BlueMail.Application.Features.Sending.OutgoingDispatcher>().RunOnceAsync(default);
+        var row = await Db(db => db.Outgoing.IgnoreQueryFilters().AsNoTracking().SingleAsync(o => o.Id == outgoingId));
+        row.Status.Should().Be(OutgoingStatus.Submitted, row.Error);
+        return outgoingId;
+    }
+
+    private async Task<byte[]> QueuedAsync(Guid outgoingId)
+    {
+        var queued = await Db(db => db.OutboundMessages.IgnoreQueryFilters().SingleAsync(m => m.OutgoingId == outgoingId));
+        await using var scope = stack.ApiScope();
+        var raw = new MemoryStream();
+        await scope.ServiceProvider.GetRequiredService<BlobStore>().ReadAsync(queued.TenantId, queued.BlobSha256, raw);
+        return raw.ToArray();
+    }
+
+    private async Task<Guid> MessageOf(string email, Guid outgoingId, string label)
+    {
+        var rfcId = (await Db(db => db.Outgoing.IgnoreQueryFilters().SingleAsync(o => o.Id == outgoingId))).RfcMessageId.Trim('<', '>');
+        return await Db(db => (from m in db.Messages.IgnoreQueryFilters()
+                               join b in db.Mailboxes.IgnoreQueryFilters() on m.MailboxId equals b.Id
+                               join u in db.Users.IgnoreQueryFilters() on b.OwnerId equals u.Id
+                               join ml in db.MessageLabels.IgnoreQueryFilters() on m.Id equals ml.MessageId
+                               join l in db.Labels.IgnoreQueryFilters() on ml.LabelId equals l.Id
+                               where u.PrimaryEmail == email && m.RfcMessageId == rfcId && l.SystemKey == label
+                               select m.Id).SingleAsync());
+    }
+
+    [Fact]
+    public async Task Signed_and_encrypted_mail_reaches_colleagues_partners_and_the_sent_copy_readable_only_with_keys()
+    {
+        const string sender = "thao@bluemail.test", colleague = "anna@bluemail.test", partner = "doitac.smime@doitac.test";
+        var tenant = await Db(db => db.Users.IgnoreQueryFilters().Where(u => u.PrimaryEmail == sender).Select(u => u.TenantId).SingleAsync());
+        var senderUser = await Db(db => db.Users.IgnoreQueryFilters().Where(u => u.PrimaryEmail == sender).Select(u => u.Id).SingleAsync());
+        var colleagueUser = await Db(db => db.Users.IgnoreQueryFilters().Where(u => u.PrimaryEmail == colleague).Select(u => u.Id).SingleAsync());
+        var partnerCert = Pki.Person(partner);
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        using var api = await Client(sender);
+        using var colleagueApi = await Client(colleague);
+        try
+        {
+            await Db(async db =>
+            {
+                db.Policies.Add(new Policy { TenantId = tenant, Key = PolicyKeys.SmimeTrustedRoots, Value = JsonSerializer.Serialize(TestPki.Pem(Pki.Root)),
+                    CreatedAt = DateTimeOffset.UtcNow, UpdatedAt = DateTimeOffset.UtcNow });
+                return await db.SaveChangesAsync();
+            });
+
+            // No certificate yet: asking to sign is refused before anything is queued.
+            var draft = new { to = new[] { new { address = colleague } }, subject = "Ký " + tag, html = $"<p>Bí mật {tag}</p>", smimeSign = true };
+            var early = await api.PostAsJsonAsync($"/api/v1/mail/drafts/{(await Data(await api.PostAsJsonAsync("/api/v1/mail/drafts", new { state = draft }))).GetProperty("id").GetGuid()}/send",
+                new { undoSeconds = 5 });
+            JsonDocument.Parse(await early.Content.ReadAsStringAsync()).RootElement.GetProperty("code").GetString().Should().Be("smime_no_certificate");
+
+            await Data(await api.PostAsync("/api/v1/smime/identities", Pfx(Pki.Person(sender))));
+            await Data(await colleagueApi.PostAsync("/api/v1/smime/identities", Pfx(Pki.Person(colleague))));
+
+            // Encrypting to a partner whose certificate is unknown is refused, naming them.
+            var both = new
+            {
+                to = new[] { new { address = colleague } }, cc = new[] { new { address = partner } }, subject = "Mật " + tag, html = $"<p>Bí mật {tag}</p>",
+                smimeSign = true, smimeEncrypt = true,
+            };
+            var refused = await api.PostAsJsonAsync($"/api/v1/mail/drafts/{(await Data(await api.PostAsJsonAsync("/api/v1/mail/drafts", new { state = both }))).GetProperty("id").GetGuid()}/send",
+                new { undoSeconds = 5 });
+            var problem = JsonDocument.Parse(await refused.Content.ReadAsStringAsync()).RootElement;
+            problem.GetProperty("code").GetString().Should().Be("smime_recipient_without_certificate");
+            problem.GetProperty("title").GetString().Should().Contain(partner);
+
+            // The partner's certificate came with their signed mail (collected); their program reads AES-CBC only.
+            await Db(async db =>
+            {
+                db.SmimeCertificates.Add(new SmimeCertificate
+                {
+                    TenantId = tenant, UserId = senderUser, Address = partner, Thumbprint = partnerCert.Thumbprint, Subject = partnerCert.Subject,
+                    Issuer = partnerCert.Issuer, NotAfter = partnerCert.NotAfter.ToUniversalTime(), Certificate = partnerCert.RawData,
+                    Capabilities = [SmimeCms.OidAes256Cbc], SeenAt = DateTimeOffset.UtcNow, CreatedAt = DateTimeOffset.UtcNow, UpdatedAt = DateTimeOffset.UtcNow,
+                });
+                return await db.SaveChangesAsync();
+            });
+            var sent = await SendAsync(api, both);
+
+            // The colleague reads it with their key; the signature is the sender's.
+            var inbox = await Data(await colleagueApi.GetAsync($"/api/v1/mail/messages/{await MessageOf(colleague, sent, SystemLabels.Inbox)}/body"));
+            inbox.GetProperty("htmlDocument").GetString().Should().Contain(tag);
+            (inbox.GetProperty("smime").GetProperty("isEncrypted").GetBoolean(), inbox.GetProperty("smime").GetProperty("status").GetString()).Should().Be((true, "Valid"));
+
+            // The Sent copy is encrypted too, and the sender reads it.
+            var copy = await Data(await api.GetAsync($"/api/v1/mail/messages/{await MessageOf(sender, sent, SystemLabels.Sent)}/body"));
+            copy.GetProperty("htmlDocument").GetString().Should().Contain(tag);
+            copy.GetProperty("smime").GetProperty("isEncrypted").GetBoolean().Should().BeTrue();
+
+            // What leaves for the partner: DKIM outside, AES-CBC enveloped inside, opened with the partner's key only.
+            var queued = await QueuedAsync(sent);
+            Encoding.ASCII.GetString(queued).Should().StartWith("DKIM-Signature:").And.Contain("smime-type=enveloped-data").And.NotContain(tag);
+            var opened = await SmimeCms.OpenAsync(queued, [partnerCert], new SmimeTrust { UseSystemRoots = false, OrganisationRoots = [Pki.Root] }, sender);
+            (opened.Error, opened.Encrypted, opened.Signatures.Single().Status).Should().Be(((string?)null, true, SmimeSignatureStatus.Valid));
+            Encoding.UTF8.GetString(opened.Content).Should().Contain("multipart/alternative");
+
+            // "Always sign" from the settings: a plain draft goes out clear-signed, readable by anyone.
+            (await api.PutAsJsonAsync("/api/v1/me/settings", new { smimeSignAll = true })).EnsureSuccessStatusCode();
+            var signedOnly = await SendAsync(api, new { to = new[] { new { address = partner } }, subject = "Chữ ký " + tag, html = $"<p>Công khai {tag}</p>" });
+            var clear = await QueuedAsync(signedOnly);
+            Encoding.UTF8.GetString(clear).Should().Contain("multipart/signed").And.Contain("application/pkcs7-signature").And.Contain(tag);
+            (await SmimeCms.OpenAsync(clear, [], new SmimeTrust { UseSystemRoots = false, OrganisationRoots = [Pki.Root] }, sender)).Signatures.Single().Status
+                .Should().Be(SmimeSignatureStatus.Valid);
+        }
+        finally
+        {
+            (await api.PutAsJsonAsync("/api/v1/me/settings", new { smimeSignAll = false })).EnsureSuccessStatusCode();
+            await Db(db => db.Policies.IgnoreQueryFilters().Where(p => p.TenantId == tenant && p.Key == PolicyKeys.SmimeTrustedRoots).ExecuteDeleteAsync());
+            await Db(db => db.SmimeIdentities.IgnoreQueryFilters().Where(x => x.UserId == senderUser || x.UserId == colleagueUser).ExecuteDeleteAsync());
+            await Db(db => db.SmimeCertificates.IgnoreQueryFilters().Where(x => x.UserId == senderUser || x.UserId == colleagueUser).ExecuteDeleteAsync());
         }
     }
 }

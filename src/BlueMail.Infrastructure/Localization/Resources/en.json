@@ -591,5 +591,8 @@
   "error.smime_address_mismatch": "The certificate does not name any of your email addresses.",
   "error.smime_already_imported": "This certificate is already imported.",
   "error.smime_identity_not_found": "The certificate was not found.",
-  "error.smime_certificate_not_found": "The certificate was not found."
+  "error.smime_certificate_not_found": "The certificate was not found.",
+  "error.smime_no_certificate": "You have no valid S/MIME certificate. Import one in Settings › Email security.",
+  "error.smime_certificate_address": "Your S/MIME certificate is not for {address}.",
+  "error.smime_recipient_without_certificate": "The message cannot be encrypted for {address}: there is no certificate for this address."
 }

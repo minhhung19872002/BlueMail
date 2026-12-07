@@ -124,6 +124,12 @@ public sealed class OutgoingDispatcher(IServiceScopeFactory scopes, BmSettings s
         // Bcc never appears in what recipients get; the Sent copy keeps it (like every mail client).
         var forRecipients = await composer.BuildAsync(access, state with { From = o.FromAddress }, rfcId, date, includeBcc: false, makeLinks: true, ct);
         var forSent = await composer.BuildAsync(access, state with { From = o.FromAddress }, rfcId, date, includeBcc: true, makeLinks: true, ct);
+        if (await sp.GetRequiredService<SecureMail.SmimeSending>().PlanAsync(access, state with { From = o.FromAddress }, ct) is { } smime)
+        {
+            // Signed and/or encrypted (docs/00 D44); the Sent copy too, encrypted also to the sender.
+            forRecipients = SecureMail.SmimeSending.Apply(smime, forRecipients);
+            forSent = SecureMail.SmimeSending.Apply(smime, forSent);
+        }
 
         // 1. Sent copy, threaded with the conversation it answers.
         if (!await HasMessageAsync(db, o.TenantId, o.MailboxId, rfcId, ct))

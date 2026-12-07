@@ -47,6 +47,7 @@ public static class ApplicationServices
     {
         services.AddScoped<Features.Sending.DkimKeyService>();
         services.AddScoped<Features.SecureMail.SmimeService>();
+        services.AddScoped<Features.SecureMail.SmimeSending>();
         services.AddSingleton<Features.SecureMail.SmimeRevocation>();
         services.AddScoped<BlueMail.MailStore.ISmimeOpener, Features.SecureMail.SmimeOpener>();
         services.AddScoped<Features.Sending.MimeComposer>();

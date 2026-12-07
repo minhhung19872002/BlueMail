@@ -591,5 +591,8 @@
   "error.smime_address_mismatch": "Chứng thư không ghi địa chỉ thư nào của bạn.",
   "error.smime_already_imported": "Chứng thư này đã được nhập.",
   "error.smime_identity_not_found": "Không tìm thấy chứng thư.",
-  "error.smime_certificate_not_found": "Không tìm thấy chứng thư."
+  "error.smime_certificate_not_found": "Không tìm thấy chứng thư.",
+  "error.smime_no_certificate": "Bạn chưa có chứng thư S/MIME còn hiệu lực. Hãy nhập chứng thư trong Cài đặt › Bảo mật thư.",
+  "error.smime_certificate_address": "Chứng thư S/MIME của bạn không dùng cho {address}.",
+  "error.smime_recipient_without_certificate": "Không mã hoá được thư cho {address}: chưa có chứng thư của địa chỉ này."
 }

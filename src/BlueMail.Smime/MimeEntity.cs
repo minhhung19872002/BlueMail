@@ -310,6 +310,43 @@ public static class MimeEntity
         return [.. output];
     }
 
+    /// <summary>
+    /// Protects a whole message (RFC 5322, CRLF lines): its Content-* header fields and body form the entity the transform
+    /// signs or encrypts; the other header fields (From, To, Subject, MIME-Version, …) stay outside, in order (RFC 8551 3.1).
+    /// </summary>
+    public static byte[] Protect(ReadOnlySpan<byte> message, Func<byte[], byte[]> transform)
+    {
+        var (header, body) = Split(message.ToArray());
+        var outer = new StringBuilder();
+        var content = new StringBuilder();
+        var text = Encoding.Latin1.GetString(header.Span).Replace("\r\n", "\n", StringComparison.Ordinal);
+        StringBuilder? current = null;
+        foreach (var line in text.Split('\n'))
+        {
+            if (line.Length > 0 && (line[0] == ' ' || line[0] == '\t') && current is not null)
+            {
+                current.Append(line).Append("\r\n"); // a folded continuation stays with its field
+                continue;
+            }
+
+            if (line.Length == 0)
+            {
+                continue;
+            }
+
+            current = line.StartsWith("Content-", StringComparison.OrdinalIgnoreCase) ? content : outer;
+            current.Append(line).Append("\r\n");
+        }
+
+        if (content.Length == 0)
+        {
+            content.Append("Content-Type: text/plain; charset=us-ascii\r\n");
+        }
+
+        var entity = (byte[])[.. Encoding.Latin1.GetBytes(content.Append("\r\n").ToString()), .. body.Span];
+        return [.. Encoding.Latin1.GetBytes(outer.ToString()), .. transform(entity)];
+    }
+
     /// <summary>Base64 in lines of 76 characters with CRLF (RFC 2045 6.8).</summary>
     public static string Base64Lines(ReadOnlySpan<byte> data)
     {

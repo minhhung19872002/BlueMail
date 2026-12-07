@@ -140,6 +140,22 @@ public sealed class SmimeTests
     }
 
     [Fact]
+    public void Protecting_a_message_keeps_its_addressing_outside_and_its_content_inside()
+    {
+        var message = Encoding.ASCII.GetBytes("From: an@bluemail.test\r\nTo: lan@doitac.test,\r\n\tbinh@doitac.test\r\nSubject: x\r\nMIME-Version: 1.0\r\n"
+                                              + "Content-Type: multipart/alternative;\r\n\tboundary=\"b\"\r\nMessage-ID: <1@t>\r\n\r\n--b\r\n\r\nhi\r\n--b--\r\n");
+        byte[]? seen = null;
+        var result = Encoding.ASCII.GetString(MimeEntity.Protect(message, e =>
+        {
+            seen = e;
+            return Encoding.ASCII.GetBytes("Content-Type: application/pkcs7-mime\r\n\r\nX\r\n");
+        }));
+        Encoding.ASCII.GetString(seen!).Should().Be("Content-Type: multipart/alternative;\r\n\tboundary=\"b\"\r\n\r\n--b\r\n\r\nhi\r\n--b--\r\n");
+        result.Should().Be("From: an@bluemail.test\r\nTo: lan@doitac.test,\r\n\tbinh@doitac.test\r\nSubject: x\r\nMIME-Version: 1.0\r\nMessage-ID: <1@t>\r\n"
+                           + "Content-Type: application/pkcs7-mime\r\n\r\nX\r\n");
+    }
+
+    [Fact]
     public void A_certificate_names_its_addresses_and_whether_mail_can_be_encrypted_to_it()
     {
         SmimeCms.Addresses(An).Should().Equal("an@bluemail.test");

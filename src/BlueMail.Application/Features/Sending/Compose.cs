@@ -70,6 +70,12 @@ public sealed record DraftState
     /// <summary>Outlook "Save Sent Item To": a label of the mailbox the Sent copy also gets; null = Sent only.</summary>
     public Guid? SaveSentLabelId { get; init; }
 
+    /// <summary>Outlook "Sign" (S/MIME, docs/00 D44); null = the person's setting "add a digital signature to every message".</summary>
+    public bool? SmimeSign { get; init; }
+
+    /// <summary>Outlook "Encrypt with S/MIME"; null = the person's setting "encrypt every message".</summary>
+    public bool? SmimeEncrypt { get; init; }
+
     public static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
     public IEnumerable<DraftAddress> AllRecipients => To.Concat(Cc).Concat(Bcc);
@@ -480,7 +486,8 @@ public sealed class SenderPolicy(BlueMailDbContext db)
 /// cancel are conditional updates. The unique index ux_outgoing_draft_pending makes "send twice" impossible even
 /// with two windows or two clicks.
 /// </summary>
-public sealed class SendService(BlueMailDbContext db, PgMailStore store, SenderPolicy senders, DraftService drafts, BmSettings settings)
+public sealed class SendService(BlueMailDbContext db, PgMailStore store, SenderPolicy senders, DraftService drafts, BmSettings settings,
+    SecureMail.SmimeSending smime)
 {
     public const int MaxRecipients = 500;
     public static readonly int[] UndoChoices = [5, 10, 20, 30];
@@ -518,6 +525,9 @@ public sealed class SendService(BlueMailDbContext db, PgMailStore store, SenderP
         {
             throw new ComposeException("from_not_allowed");
         }
+
+        // S/MIME problems (no certificate, a recipient without one) are told now, not after the undo window.
+        await smime.PlanAsync(access, s, ct);
 
         var now = DateTimeOffset.UtcNow;
         var scheduled = scheduleAt is { } at && at > now.AddSeconds(30);
