@@ -6,7 +6,7 @@ Giao diện web BlueMail làm theo Outlook trên web.
 
 Ký hiệu: ✅ có · ⚠️ có một phần · ❌ chưa có · — không áp dụng.
 
-Tự nghiệm thu (bắt đầu 2026-12-07): mỗi dòng ✅ cần một phép thử ghi ở cột Ghi chú ("Kiểm: …"): e2e Playwright ở 1366×768 và 375×812, không cuộn ngang; dòng chỉ có phía máy chủ thì integration test. Lỗi tìm ra ghi ở docs/08 (đỏ rồi xanh). Đợt 1: 10 dòng chưa có phép thử nào (`outlook-audit1.spec.ts`), tìm ra BUG-120, BUG-121.
+Tự nghiệm thu (bắt đầu 2026-12-07): mỗi dòng ✅ cần một phép thử ghi ở cột Ghi chú ("Kiểm: …"): e2e Playwright ở 1366×768 và 375×812, không cuộn ngang; dòng chỉ có phía máy chủ thì integration test. Lỗi tìm ra ghi ở docs/08 (đỏ rồi xanh). Đợt 1: 10 dòng chưa có phép thử nào (`outlook-audit1.spec.ts`), tìm ra BUG-120, BUG-121. Đợt 2 (2026-12-08): 29 dòng thư, lịch, danh bạ, việc (`outlook-audit2*.spec.ts`, 35 lượt qua ở hai cỡ màn hình); thêm thử thật với BlueOffice (`office-view.spec.ts`). Còn lại: các dòng ✅ đã có e2e cũ nhưng chưa ghi "Kiểm:" (chạy lại cả bộ cũ ở đợt sau) và vài dòng chưa có phép thử (in/cửa sổ mới, âm báo, nhắc lịch, phòng họp, hộp thư dùng chung).
 
 ## Thư
 
@@ -30,19 +30,19 @@ Tự nghiệm thu (bắt đầu 2026-12-07): mỗi dòng ✅ cần một phép t
 | Focused / Other | ✅ | Thẻ Chính / Quảng cáo / Mạng xã hội / Cập nhật / Diễn đàn |
 | Yêu thích ở đầu cột thư mục | ✅ | Ghim mọi thư mục/nhãn |
 | Thanh ứng dụng Thư / Lịch / Danh bạ / Việc | ✅ | Trên điện thoại nằm trong menu · Kiểm: e2e `outlook-audit1.spec.ts` › "the app bar switches between Mail, Calendar, To Do and Contacts" (1366×768, 375×812) |
-| New Email, Reply, Reply All, Forward | ✅ | |
-| Forward as attachment | ✅ | `.eml` (message/rfc822) |
+| New Email, Reply, Reply All, Forward | ✅ | Kiểm: e2e `outlook-audit2.spec.ts` › "New Email, Reply, Reply All, Forward and Forward as attachment…" |
+| Forward as attachment | ✅ | `.eml` (message/rfc822) · Kiểm: e2e `outlook-audit2.spec.ts` › "New Email, Reply, Reply All, Forward and Forward as attachment…" |
 | Attach Item (đính kèm một thư có sẵn khi soạn) | ✅ | Nút "Đính kèm thư" trong cửa sổ soạn: tìm trong hộp thư của mình, chọn hội thoại để đính kèm thư mới nhất dưới dạng .eml; máy chủ chỉ đọc thư từ hộp thư của người gửi |
-| Delete, Archive, Move, Unread/Read | ✅ | Kèm "Xoá thư này", "Đánh dấu chưa đọc từ đây" |
-| Junk (chặn người gửi, báo thư rác/lừa đảo) | ✅ | Kèm bảng "vì sao vào Thư rác" |
+| Delete, Archive, Move, Unread/Read | ✅ | Kèm "Xoá thư này", "Đánh dấu chưa đọc từ đây" · Kiểm: e2e `outlook-audit2.spec.ts` › "Archive, Move back to the Inbox, Mark unread and Delete" (Di chuyển qua ribbon: máy tính) |
+| Junk (chặn người gửi, báo thư rác/lừa đảo) | ✅ | Kèm bảng "vì sao vào Thư rác" · Kiểm: e2e `outlook-audit2.spec.ts` › "Junk: report a message as junk, then Not junk…" |
 | Junk Email Options › Safe Senders, "Never Block Sender / Sender's Domain" | ✅ | "Không phải thư rác" trong thư hỏi tiếp "Luôn tin thư từ …?" (thêm vào người gửi an toàn) như Outlook "Not Junk".  Cài đặt › Bộ lọc › Người gửi an toàn (địa chỉ hoặc tên miền, tối đa 1000); menu "…" của thư có "Không bao giờ chặn" địa chỉ/tên miền; nút Báo cáo › "Tùy chọn thư rác…". "Also trust email from my Contacts" (mặc định bật) và "Automatically add people I email…" (tin người mình đã gửi thư, mặc định tắt), chỉ khi DMARC pass; người gửi an toàn bị bỏ qua khi DMARC fail (chống giả mạo, như Exchange Online). Chặn và tin cậy loại trừ nhau. "International": danh sách tên miền cấp cao nhất bị chặn (ví dụ .ru) ở tab Địa chỉ bị chặn, thư vào Thư rác trừ người gửi an toàn. "Safe Recipients" (Người nhận an toàn: thư gửi tới nhóm thư/địa chỉ trong danh sách không vào Thư rác, trừ khi DMARC fail). "Blocked Encodings List": chặn theo nhóm bảng mã (Kirin, Trung giản/phồn thể, Nhật, Hàn, Ả Rập…) dựa trên charset các phần văn bản; UTF-8 không bao giờ bị chặn |
-| Sweep | ✅ | Theo hội thoại; tuỳ chọn chặn, chỉ thư cũ hơn 10 ngày |
-| Ignore conversation | ✅ | "Tắt tiếng" |
-| Categorize | ✅ | Nhãn màu, lồng nhau |
+| Sweep | ✅ | Theo hội thoại; tuỳ chọn chặn, chỉ thư cũ hơn 10 ngày · Kiểm: e2e `outlook-audit2.spec.ts` › "Sweep…" (kiểm yêu cầu gửi đi, không chạy trên người dùng dev chung) |
+| Ignore conversation | ✅ | "Tắt tiếng" · Kiểm: e2e `outlook-audit2.spec.ts` › "Ignore conversation (mute) and back" |
+| Categorize | ✅ | Nhãn màu, lồng nhau · Kiểm: e2e `outlook-audit2.spec.ts` › "Categorize: a colour label from the ribbon" (máy tính) |
 | Rules, Create rule từ thư | ✅ | Bộ lọc với ngôn ngữ tìm kiếm; menu chuột phải / "…" của thư → Quy tắc › Tạo quy tắc cho thư từ người gửi / theo tiêu đề (mở bộ lọc đã điền điều kiện), Quản lý quy tắc; "Dừng, không chạy các bộ lọc sau" như "Stop processing more rules" |
 | Filter Email (Unread, Has attachments, Flagged…) | ✅ | Menu "Lọc": Tất cả / Chưa đọc / Gắn sao / Gửi cho tôi / Quan trọng / Có tệp |
 | Follow Up (cờ có hạn: Hôm nay, Ngày mai, Tuần này, Tuần sau, Không hạn, Tuỳ chỉnh có giờ nhắc) | ✅ | Menu "Gắn cờ" trên ribbon (máy tính), nút Theo dõi trên điện thoại: gắn cờ (sao, đồng bộ IMAP `\Flagged`) và tạo việc có hạn liên kết thư; hạn tuần này/tuần sau là thứ Sáu như Outlook |
-| Snooze, Schedule send, Undo send | ✅ | |
+| Snooze, Schedule send, Undo send | ✅ | Kiểm: e2e `outlook-audit2.spec.ts` › "Schedule send…"; `mail.spec.ts` (Hoàn tác, Tạm ẩn) |
 | Pin (ghim lên đầu thư mục) | ✅ | Nút ghim trên thư và khi rê chuột trên danh sách; nhóm "Đã ghim" ở đầu trang đầu; từ khoá IMAP `$Pinned`, tìm bằng `is:pinned` |
 | "Empty my Deleted Items folder when signing out" | ✅ | Cài đặt "Làm trống Thùng rác khi đăng xuất": khi đăng xuất trên web, job nền xoá vĩnh viễn Thùng rác (giữ pháp lý vẫn được tôn trọng) · Kiểm: e2e `outlook-audit1.spec.ts` › "Empty Deleted Items when signing out asks the server to delete Trash forever …" (1366×768, 375×812) |
 | Empty Folder (Deleted Items, Junk) | ✅ | Nút "Làm trống thư mục" trên danh sách Thùng rác / Thư rác, hỏi xác nhận, xoá vĩnh viễn mọi thư (job nền, cả các trang sau); máy chủ chỉ cho xoá vĩnh viễn thư trong Thùng rác hoặc Thư rác, lưu giữ pháp lý vẫn được tôn trọng |
@@ -59,12 +59,12 @@ Tự nghiệm thu (bắt đầu 2026-12-07): mỗi dòng ✅ cần một phép t
 | Message Options: Sensitivity, Expires after | ✅ | Tuỳ chọn thư khi soạn: Bình thường / Cá nhân / Riêng tư / Mật và "Hết hạn sau…"; người nhận thấy dòng "Vui lòng xử lý thư này như thư Mật" và "Thư này đã hết hạn lúc …" |
 | Request a Read Receipt, trả lời yêu cầu | ✅ | `Disposition-Notification-To`; khi nhận: hỏi / luôn gửi / không gửi (cài đặt), MDN RFC 8098, `$MDNSent` dùng chung với IMAP; không gửi cho thư trong Thư rác |
 | Meeting invitation card (Yes / Maybe / No) | ✅ | iMIP, tự vào lịch |
-| Message details (mailed-by, signed-by, TLS) | ✅ | |
+| Message details (mailed-by, signed-by, TLS) | ✅ | Kiểm: e2e `outlook-audit2.spec.ts` › "Message details…, View message source and Save as EML" |
 | Search with scope, gợi ý khi gõ | ✅ | |
 | Hộp thư dùng chung (mở, gửi với tư cách, gửi thay mặt) | ✅ | Chọn hộp thư ở đầu cột thư mục; From/Sender đúng RFC 5322 |
 | Sort by From / Size / Subject | ✅ | Menu "Sắp xếp" trên danh sách; danh sách > 10.000 thư khớp vẫn theo ngày và báo rõ (D30) |
 | Quick Steps | ✅ | Tạo/sửa trong "Quản lý Quick Steps…" (tối đa 20 bước, mỗi bước 5 thao tác có thể hoàn tác); chạy từ thanh công cụ thư |
-| Clean Up (xoá thư lặp trong hội thoại) | ✅ | Menu "…" của hội thoại → Dọn dẹp hội thoại: thư được thư sau trích nguyên văn vào Thùng rác (hoàn tác được); giữ thư có tệp, nháp, thư rất ngắn |
+| Clean Up (xoá thư lặp trong hội thoại) | ✅ | Menu "…" của hội thoại → Dọn dẹp hội thoại: thư được thư sau trích nguyên văn vào Thùng rác (hoàn tác được); giữ thư có tệp, nháp, thư rất ngắn · Kiểm: e2e `outlook-audit2.spec.ts` › "Clean Up conversation…" (trường hợp không có gì để dọn) |
 | Reply with Meeting | ✅ | Menu "…" của hội thoại: mở sự kiện mới với tiêu đề hội thoại và mọi người trong hội thoại làm khách mời · Kiểm: e2e `outlook-audit1.spec.ts` › "Reply with Meeting opens a new event …" (1366×768, 375×812) |
 | Menu "…" của thư: Print (một thư), Open in new window, View message source, Save as EML | ✅ | "In thư này" chỉ in thư đó trong hội thoại; mở hội thoại trong cửa sổ riêng; xem nguồn; tải .eml |
 | Menu chuột phải trên thư trong danh sách | ✅ | Trả lời / Trả lời tất cả / Chuyển tiếp, Xoá, Lưu trữ, Di chuyển ›, Sao chép tới › (gắn nhãn), Đã đọc/Chưa đọc, Ghim, Phân loại ›, Gắn cờ, Tạm ẩn ›, Đặt thao tác nhanh, Báo cáo, Tìm liên quan › (thư từ người gửi, thư trong hội thoại), Xem › Mở trong cửa sổ mới; tác động lên các thư đã tick nếu thư được bấm nằm trong đó |
@@ -95,24 +95,24 @@ Tự nghiệm thu (bắt đầu 2026-12-07): mỗi dòng ✅ cần một phép t
 
 | Outlook | BlueMail | Ghi chú |
 |---|---|---|
-| Ngày / Tuần làm việc / Tuần / Tháng | ✅ | Điện thoại mặc định Ngày |
-| Today, Back/Forward, Go to Date | ✅ | |
+| Ngày / Tuần làm việc / Tuần / Tháng | ✅ | Điện thoại mặc định Ngày · Kiểm: e2e `outlook-audit2-calendar.spec.ts` › "Day, Work week, Week, Month and Schedule views; Today, Back and Forward" |
+| Today, Back/Forward, Go to Date | ✅ | Kiểm: e2e `outlook-audit2-calendar.spec.ts` › "Day, Work week, Week, Month and Schedule views; Today, Back and Forward"; Đến ngày: `calendar.spec.ts` |
 | New Appointment / New Meeting (mời khách) | ✅ | Thư mời iMIP REQUEST; khách trả lời cập nhật trạng thái |
 | Lặp lại (hằng ngày, ngày làm việc, tuần, tháng, năm), hộp thoại Recurrence | ✅ | RRULE, EXDATE; xoá hoặc sửa riêng một lần ("Chỉ lần này": lần đó rời chuỗi và thành sự kiện riêng, khách nhận cập nhật chuỗi và lời mời mới) hoặc cả chuỗi; "Tùy chỉnh…" dùng chung hộp thoại với Việc: mỗi N ngày/tuần/tháng/năm, các thứ trong tuần, "thứ Hai thứ hai của tháng", kết thúc vào ngày / sau N lần. Quy tắc từ lời mời mà hộp thoại không hiển thị được (BYMONTHDAY…) được giữ nguyên |
 | Nhắc (reminder) | ✅ | Trong trang và thông báo máy tính khi BlueMail đang mở |
-| "Send updates only to added or deleted attendees" | ✅ | Khi chỉ danh sách khách thay đổi, hộp thoại hỏi gửi cập nhật cho người được thêm/bị xoá hay cho tất cả |
+| "Send updates only to added or deleted attendees" | ✅ | Khi chỉ danh sách khách thay đổi, hộp thoại hỏi gửi cập nhật cho người được thêm/bị xoá hay cho tất cả · Kiểm: e2e `outlook-audit2-calendar.spec.ts` › "Forward a meeting, Send updates only to added attendees, and Cancel…" (máy tính) |
 | Print calendar | ✅ | Nút "In lịch" trên thanh lịch: in khung ngày/tuần/tháng đang xem với tiêu đề, giữ màu sự kiện, bỏ thanh công cụ · Kiểm: e2e `outlook-audit1.spec.ts` › "Print calendar prints the shown view (BUG-121)" (1366×768, 375×812) |
 | Duplicate event | ✅ | Nút "Nhân bản" trong chi tiết sự kiện: mở sự kiện mới với cùng tiêu đề, giờ, địa điểm, khách, lặp lại, nhắc, màu |
-| Huỷ cuộc họp (thông báo khách) | ✅ | iMIP CANCEL |
+| Huỷ cuộc họp (thông báo khách) | ✅ | iMIP CANCEL · Kiểm: e2e `outlook-audit2-calendar.spec.ts` › "Forward a meeting, … and Cancel the meeting tells the guests" (máy tính) |
 | Next 7 Days, Schedule view | ✅ | Chế độ "Lịch biểu": 7 ngày tới dạng danh sách theo ngày |
 | Scheduling Assistant (rảnh/bận khi mời họp) | ✅ | Người trong tổ chức: rảnh / bận giờ này; ngoài tổ chức: không xem được lịch; chỉ thời gian, không lộ tiêu đề |
-| Share Calendar, Open Calendar, Permissions | ✅ | Chia sẻ cho đồng nghiệp với quyền Được xem / Được sửa; hiện lịch của người khác chồng lên lịch mình; cuộc họp có khách chỉ người tổ chức sửa |
-| Publish Online | ✅ | Đường dẫn ICS bí mật (chỉ giờ bận, hoặc đầy đủ trừ khách mời), tạo lại để thu hồi; iPhone/Google/Outlook đăng ký được |
-| Calendar Groups | ✅ | Lưu các lịch được chia sẻ đang hiện thành nhóm có tên (cài đặt người dùng, tối đa 20 nhóm × 30 lịch), mở lại một lần |
+| Share Calendar, Open Calendar, Permissions | ✅ | Chia sẻ cho đồng nghiệp với quyền Được xem / Được sửa; hiện lịch của người khác chồng lên lịch mình; cuộc họp có khách chỉ người tổ chức sửa · Kiểm: e2e `outlook-audit2-calendar.spec.ts` › "Share my calendar with a colleague who opens it; Calendar groups; Publish online…" |
+| Publish Online | ✅ | Đường dẫn ICS bí mật (chỉ giờ bận, hoặc đầy đủ trừ khách mời), tạo lại để thu hồi; iPhone/Google/Outlook đăng ký được · Kiểm: e2e `outlook-audit2-calendar.spec.ts` › "Share my calendar…; Publish online as an ICS link" |
+| Calendar Groups | ✅ | Lưu các lịch được chia sẻ đang hiện thành nhóm có tên (cài đặt người dùng, tối đa 20 nhóm × 30 lịch), mở lại một lần · Kiểm: e2e `outlook-audit2-calendar.spec.ts` › "Share my calendar…; Calendar groups…" |
 | E-mail Calendar | ✅ | Chọn khoảng ngày (tối đa 30 ngày) và mức chi tiết: thư mới có bảng lịch và tệp calendar.ics |
 | Show As (Free / Working Elsewhere / Tentative / Busy / Out of Office), Private | ✅ | Trong hộp thoại sự kiện; Rảnh và Làm việc nơi khác không tính bận (Scheduling Assistant, ICS công khai); Riêng tư: người xem lịch chia sẻ / ICS đầy đủ chỉ thấy giờ ("Cuộc hẹn riêng tư"); iCalendar TRANSP, CLASS:PRIVATE và X-MICROSOFT-CDO-BUSYSTATUS (đọc cả lời mời từ Outlook); trả lời "Có thể" hiện là Tạm thời |
-| Forward (chuyển tiếp cuộc họp), Meeting Forward Notification | ✅ | Nút "Chuyển tiếp" trong chi tiết sự kiện: người tổ chức thêm khách; khách chuyển tiếp thì người nhận được lời mời (người tổ chức giữ nguyên), người tổ chức nhận "Thông báo chuyển tiếp cuộc họp" và (cùng tổ chức) có thêm người đó trong danh sách để nhận câu trả lời |
-| Trả lời lời mời: Send the response now / Edit the response before sending / Don't send a response | ✅ | Mũi tên cạnh Có / Có thể / Không: gửi ngay, thêm lời nhắn (vào thư trả lời và `COMMENT` của iTIP REPLY), hoặc chỉ lưu không gửi |
+| Forward (chuyển tiếp cuộc họp), Meeting Forward Notification | ✅ | Nút "Chuyển tiếp" trong chi tiết sự kiện: người tổ chức thêm khách; khách chuyển tiếp thì người nhận được lời mời (người tổ chức giữ nguyên), người tổ chức nhận "Thông báo chuyển tiếp cuộc họp" và (cùng tổ chức) có thêm người đó trong danh sách để nhận câu trả lời · Kiểm: e2e `outlook-audit2-calendar.spec.ts` › "Forward a meeting…" (máy tính) |
+| Trả lời lời mời: Send the response now / Edit the response before sending / Don't send a response | ✅ | Mũi tên cạnh Có / Có thể / Không: gửi ngay, thêm lời nhắn (vào thư trả lời và `COMMENT` của iTIP REPLY), hoặc chỉ lưu không gửi · Kiểm: e2e `outlook-audit2-calendar.spec.ts` › "Answer an invitation without sending a response" |
 | Propose New Time, Accept Proposal | ✅ | Thẻ lời mời → Đề xuất giờ mới (Có thể / Từ chối kèm giờ mới, iTIP COUNTER RFC 5546 3.2.7); người tổ chức thấy đề xuất và bấm Chấp nhận đề xuất → cuộc họp chuyển giờ, khách nhận bản cập nhật. Với chuỗi họp, như Outlook, đề xuất cho một buổi: chọn "Buổi họp ngày", COUNTER mang RECURRENCE-ID; chấp nhận thì buổi đó rời chuỗi (EXDATE) thành cuộc họp riêng ở giờ mới, khách nhận chuỗi đã cập nhật và lời mời buổi mới; câu trả lời cho cả chuỗi giữ nguyên |
 | Calendar options: Work time (giờ, ngày làm việc), Time zones (múi giờ thứ hai) | ✅ | Cài đặt → Chung → Lịch: mặc định 08:00–17:00, Thứ 2–6 như Outlook; ngoài giờ tô nền, cuộn tới giờ bắt đầu, "Tuần làm việc" theo ngày đã chọn; múi giờ thứ hai là một cột giờ nữa (lệch nửa giờ hiện phút) |
 | Calendar options: Show week numbers, Default reminders | ✅ | Cài đặt › Lịch: "Hiện số tuần" (ISO 8601, cạnh tiêu đề lịch: "Tuần 49", tháng: "Tuần 44–49") và "Nhắc mặc định cho sự kiện mới" (không nhắc, 0 phút … 1 ngày) |
@@ -131,15 +131,15 @@ Tự nghiệm thu (bắt đầu 2026-12-07): mỗi dòng ✅ cần một phép t
 | Outlook | BlueMail | Ghi chú |
 |---|---|---|
 | New Contact, Contact Group, Delete | ✅ | Kiểm: e2e `contact-details.spec.ts`, `outlook-extras.spec.ts` › "a contact can be shared…" (liên hệ mới, xoá); nhóm: integration `OrganizeTests.Contact_groups_are_created_renamed_filled_listed_and_deleted_only_by_their_owner` (giao diện nhóm chưa có e2e: đợt sau) |
-| Address Book (danh bạ tổ chức) | ✅ | |
-| Forward Contact (vCard), nhập/xuất | ✅ | vCard 2.1–4.0, CSV Google/Outlook |
+| Address Book (danh bạ tổ chức) | ✅ | Kiểm: e2e `outlook-audit2-people.spec.ts` › "Address Book: search the organisation directory and write to a colleague" |
+| Forward Contact (vCard), nhập/xuất | ✅ | vCard 2.1–4.0, CSV Google/Outlook · Kiểm: e2e `outlook-audit2-people.spec.ts` › "vCard import with nickname, manager and anniversary; export; merge duplicates" |
 | People Favorites (liên hệ yêu thích) | ✅ | Nút sao trên từng liên hệ, tab "Yêu thích" trong Danh bạ |
 | Add to Outlook contacts (từ thư) | ✅ | Menu "…" của thư: "Thêm … vào danh bạ" (báo nếu đã có) · Kiểm: e2e `outlook-audit1.spec.ts` › "Add the sender to contacts from the message, and the contact's Emails search" (1366×768, 375×812) |
-| Gộp liên hệ trùng | ✅ | |
+| Gộp liên hệ trùng | ✅ | Kiểm: e2e `outlook-audit2-people.spec.ts` › "vCard import…; merge duplicates" |
 | Share Contacts, Open Shared Contacts | ✅ | Chia sẻ chỉ xem cho đồng nghiệp cùng tổ chức; ô "Danh bạ của" để mở danh bạ được chia sẻ |
-| Mail Merge | ✅ | Từ một nhóm danh bạ: mỗi người một thư riêng ({{name}}, {{fullName}}, {{email}}), gửi qua đường gửi thường, tối đa 100 |
+| Mail Merge | ✅ | Từ một nhóm danh bạ: mỗi người một thư riêng ({{name}}, {{fullName}}, {{email}}), gửi qua đường gửi thường, tối đa 100 · Kiểm: e2e `outlook-audit2-people.spec.ts` › "Mail Merge: one personal message per member of a contact group" |
 | Chi tiết liên hệ: Department, Web page, Birthday, Addresses | ✅ | Phòng ban, Trang web (chỉ http/https), Ngày sinh (có hoặc không rõ năm), tối đa 10 địa chỉ; vCard ORG;unit, URL, BDAY, ADR và cột CSV kiểu Outlook/Google |
-| Chi tiết liên hệ: Nickname, Manager's name, Anniversary | ✅ | Biệt danh, Tên người quản lý, Ngày kỷ niệm; vCard NICKNAME, X-MS-MANAGER (thuộc tính của Outlook), ANNIVERSARY (đọc cả X-ANNIVERSARY); cột CSV "Nickname", "Manager's Name", "Anniversary" như Outlook; gộp liên hệ giữ lại |
+| Chi tiết liên hệ: Nickname, Manager's name, Anniversary | ✅ | Biệt danh, Tên người quản lý, Ngày kỷ niệm; vCard NICKNAME, X-MS-MANAGER (thuộc tính của Outlook), ANNIVERSARY (đọc cả X-ANNIVERSARY); cột CSV "Nickname", "Manager's Name", "Anniversary" như Outlook; gộp liên hệ giữ lại · Kiểm: e2e `outlook-audit2-people.spec.ts` › "vCard import with nickname, manager and anniversary…" |
 | Lịch sinh nhật và ngày kỷ niệm | ✅ | Sinh nhật của liên hệ hiện cả ngày trên lịch của mình mỗi năm (29/2 sang 28/2 năm thường), chỉ xem, "Mở liên hệ"; người xem lịch chia sẻ không thấy Ngày kỷ niệm của liên hệ cũng hiện hằng năm (mục chỉ đọc, "Mở liên hệ"). |
 | Contact card › Emails (thư qua lại với liên hệ) | ✅ | Nút tìm trên từng liên hệ: mọi thư từ hoặc tới bất kỳ địa chỉ nào của người đó · Kiểm: e2e `outlook-audit1.spec.ts` › "Add the sender to contacts from the message, and the contact's Emails search" (1366×768, 375×812) |
 | Meeting / Follow Up từ liên hệ | ✅ | Nút Họp (sự kiện mới mời liên hệ) và Theo dõi (việc cần làm hạn ngày mai) |
@@ -148,11 +148,11 @@ Tự nghiệm thu (bắt đầu 2026-12-07): mỗi dòng ✅ cần một phép t
 
 | Outlook | BlueMail | Ghi chú |
 |---|---|---|
-| New Task, Delete, Mark Complete, Remove from List | ✅ | |
-| To-Do List gồm thư gắn cờ | ✅ | Danh sách "Thư gắn cờ"; xong = bỏ sao; việc "Theo dõi" tạo từ thư khi xong cũng bỏ sao thư, mở lại thì gắn sao lại |
-| Hạn, Quan trọng, ghi chú | ✅ | Danh sách Quan trọng / Có hạn / Đã xong |
-| Việc tạo từ thư, mở lại thư | ✅ | |
-| Categorize task | ✅ | Nhóm màu (cùng bảng màu với Lịch) |
+| New Task, Delete, Mark Complete, Remove from List | ✅ | Kiểm: e2e `outlook-audit2-people.spec.ts` › "Tasks: important, colour category…"; `task-repeat.spec.ts` (hoàn thành, xoá) |
+| To-Do List gồm thư gắn cờ | ✅ | Danh sách "Thư gắn cờ"; xong = bỏ sao; việc "Theo dõi" tạo từ thư khi xong cũng bỏ sao thư, mở lại thì gắn sao lại · Kiểm: e2e `outlook-audit2-people.spec.ts` › "To Do shows flagged mail; completing it there removes the flag" |
+| Hạn, Quan trọng, ghi chú | ✅ | Danh sách Quan trọng / Có hạn / Đã xong · Kiểm: e2e `outlook-audit2-people.spec.ts` › "Tasks: important, … the Important list…"; hạn: `task-repeat.spec.ts` |
+| Việc tạo từ thư, mở lại thư | ✅ | Kiểm: e2e `outlook-audit2-people.spec.ts` › "Tasks: … a task made from a message that opens it again" |
+| Categorize task | ✅ | Nhóm màu (cùng bảng màu với Lịch) · Kiểm: e2e `outlook-audit2-people.spec.ts` › "Tasks: important, colour category…" |
 | Giao việc (Assign task) | ✅ | Trong cùng tổ chức: người nhận có bản riêng trong Việc cần làm; việc của người giao tự xong khi người nhận làm xong (không gửi VTODO ra ngoài) |
 | Lặp lại (Recurrence) | ✅ | Như Outlook mới / To Do: Hằng ngày, Ngày làm việc, Hằng tuần, Hằng tháng, Hằng năm theo ngày hạn; "Tùy chỉnh…" như hộp thoại Task Recurrence: mỗi N (1–99) ngày/tuần/tháng/năm, chọn các thứ trong tuần, phạm vi "Không có ngày kết thúc" / "Kết thúc vào" / "Kết thúc sau N lần" (lưu dạng tập con RRULE, ví dụ `WEEKLY;INTERVAL=2;BYDAY=MO,FR;UNTIL=2026-12-18`, `DAILY;COUNT=5`; mỗi việc kế tiếp mang số lần còn lại); "Tính từ ngày hoàn thành" như "Regenerate new task N … after each task is completed" (`FROM=COMPLETION`, theo múi giờ người dùng). Xong việc thì việc kế tiếp hiện ra (giữ quan trọng, nhóm màu, ghi chú, bước, giờ nhắc dời theo); không tạo sau ngày kết thúc. Hằng tháng "theo thứ trong tháng" như "The second Monday of every N months" (`MONTHLY;BYDAY=2MO`, `-1FR` = thứ Sáu cuối tháng) |
 | Các bước (To Do "Add step") | ✅ | Danh sách bước trong việc: thêm, đánh dấu xong, đổi tên, xoá (tối đa 50), lưu ngay; danh sách việc hiện "1/2"; việc lặp lại mang các bước sang lần sau và bỏ dấu xong |
