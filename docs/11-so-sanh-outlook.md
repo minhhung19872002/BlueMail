@@ -6,7 +6,7 @@ Giao diện web BlueMail làm theo Outlook trên web.
 
 Ký hiệu: ✅ có · ⚠️ có một phần · ❌ chưa có · — không áp dụng.
 
-Tự nghiệm thu (bắt đầu 2026-12-07): mỗi dòng ✅ cần một phép thử ghi ở cột Ghi chú ("Kiểm: …"): e2e Playwright ở 1366×768 và 375×812, không cuộn ngang; dòng chỉ có phía máy chủ thì integration test. Lỗi tìm ra ghi ở docs/08 (đỏ rồi xanh). Đợt 1: 10 dòng chưa có phép thử nào (`outlook-audit1.spec.ts`), tìm ra BUG-120, BUG-121. Đợt 2 (2026-12-08): 29 dòng thư, lịch, danh bạ, việc (`outlook-audit2*.spec.ts`, 34 lượt qua ở hai cỡ màn hình, 2 lượt bỏ qua có lý do); thêm thử thật với BlueOffice (`office-view.spec.ts`). Đợt 3: in một thư, cửa sổ mới, âm báo, nhắc lịch (`outlook-audit3.spec.ts`, 6/6); hộp thư dùng chung và phòng họp: integration. Còn lại: các dòng ✅ đã có e2e cũ nhưng chưa ghi "Kiểm:" (chạy lại cả bộ cũ ở đợt sau).
+Tự nghiệm thu (bắt đầu 2026-12-07): mỗi dòng ✅ cần một phép thử ghi ở cột Ghi chú ("Kiểm: …"): e2e Playwright ở 1366×768 và 375×812, không cuộn ngang; dòng chỉ có phía máy chủ thì integration test. Lỗi tìm ra ghi ở docs/08 (đỏ rồi xanh). Đợt 1: 10 dòng chưa có phép thử nào (`outlook-audit1.spec.ts`), tìm ra BUG-120, BUG-121. Đợt 2 (2026-12-08): 29 dòng thư, lịch, danh bạ, việc (`outlook-audit2*.spec.ts`, 34 lượt qua ở hai cỡ màn hình, 2 lượt bỏ qua có lý do); thêm thử thật với BlueOffice (`office-view.spec.ts`). Đợt 3: in một thư, cửa sổ mới, âm báo, nhắc lịch (`outlook-audit3.spec.ts`, 6/6); hộp thư dùng chung và phòng họp: integration. Đợt 4: danh sách nhóm theo ngày, Yêu thích, gợi ý tìm kiếm, nhắc việc (`outlook-audit4.spec.ts`, 7 lượt qua, 1 bỏ qua có lý do); thẻ hộp thư, chế độ bảo mật, tự lưu trữ: integration. Còn lại: các dòng ✅ đã có e2e cũ nhưng chưa ghi "Kiểm:" (chạy lại cả bộ cũ ở đợt sau).
 
 ## Thư
 
@@ -26,9 +26,9 @@ Tự nghiệm thu (bắt đầu 2026-12-07): mỗi dòng ✅ cần một phép t
 | Xem tệp Word/Excel/PowerPoint đính kèm trong trình duyệt | ✅ | Nút "Xem" mở tệp bằng BlueOffice, chỉ đọc (BlueMail là máy chủ WOPI, docs/16) · Kiểm: integration `OfficeViewTests` (BlueOffice giả); e2e `office-view.spec.ts` với BlueOffice dev thật (2026-12-08, hai cỡ màn hình). Đính kèm từ BlueDrive: xem dòng dưới |
 | Lưu tệp đính kèm vào OneDrive ("Save to OneDrive", "Save all to OneDrive") | ✅ | "Lưu vào BlueDrive" trên từng tệp và "Lưu tất cả vào BlueDrive": vào thư mục "Tệp đính kèm thư" của người dùng, thẻ BlueID đổi cho Drive (docs/16 D1). Kiểm: `DriveSaveTests` với Drive giả (tệp đã giải mã, trùng tên do Drive đổi, lỗi theo `code`, thiếu luật đổi thẻ → không gửi gì, Drive không chạy → 502 `drive_unavailable`); e2e `drive.spec.ts` với Drive dev thật (1366×768 và 375×812, 2026-12-08) |
 | Đính kèm từ OneDrive dạng liên kết hoặc bản sao ("Share link", "Attach as copy", quyền xem/sửa) | ✅ | "Đính kèm từ BlueDrive" mở hộp chọn tệp của Drive; chọn "Chia sẻ liên kết" (xem hoặc sửa: người nhận được cấp quyền khi gửi, người gửi được báo ai không mở được) hoặc "Đính kèm bản sao" (docs/16 D2, D3). Kiểm: `DriveSaveTests` với Drive giả; e2e `drive.spec.ts` với Drive dev thật (liên kết xem + bản sao, người nhận được cấp quyền; 1366×768 và 375×812); người chưa đăng nhập Drive đăng nhập qua cửa sổ riêng của hộp chọn tệp (Drive e5fd0cc) |
-| Danh sách 3 dòng, ảnh đại diện, nhóm theo ngày | ✅ | Hôm nay / Hôm qua / Tuần này / Tuần trước / tháng… theo múi giờ người dùng |
+| Danh sách 3 dòng, ảnh đại diện, nhóm theo ngày | ✅ | Hôm nay / Hôm qua / Tuần này / Tuần trước / tháng… theo múi giờ người dùng · Kiểm: e2e `outlook-audit4.spec.ts` › "Message list: three lines with an avatar, grouped under Today" (ảnh đại diện ở bố cục cạnh ngăn đọc; điện thoại giữ dòng gọn) |
 | Focused / Other | ✅ | Thẻ Chính / Quảng cáo / Mạng xã hội / Cập nhật / Diễn đàn · Kiểm: integration `OrganizeTests.Tabs_and_importance_follow_explainable_rules_and_contacts_win` (2026-12-08) |
-| Yêu thích ở đầu cột thư mục | ✅ | Ghim mọi thư mục/nhãn |
+| Yêu thích ở đầu cột thư mục | ✅ | Ghim mọi thư mục/nhãn · Kiểm: e2e `outlook-audit4.spec.ts` › "Favorites: a star on a folder…" (máy tính) |
 | Thanh ứng dụng Thư / Lịch / Danh bạ / Việc | ✅ | Trên điện thoại nằm trong menu · Kiểm: e2e `outlook-audit1.spec.ts` › "the app bar switches between Mail, Calendar, To Do and Contacts" (1366×768, 375×812) |
 | New Email, Reply, Reply All, Forward | ✅ | Kiểm: e2e `outlook-audit2.spec.ts` › "New Email, Reply, Reply All, Forward and Forward as attachment…" |
 | Forward as attachment | ✅ | `.eml` (message/rfc822) · Kiểm: e2e `outlook-audit2.spec.ts` › "New Email, Reply, Reply All, Forward and Forward as attachment…" |
@@ -60,7 +60,7 @@ Tự nghiệm thu (bắt đầu 2026-12-07): mỗi dòng ✅ cần một phép t
 | Request a Read Receipt, trả lời yêu cầu | ✅ | `Disposition-Notification-To`; khi nhận: hỏi / luôn gửi / không gửi (cài đặt), MDN RFC 8098, `$MDNSent` dùng chung với IMAP; không gửi cho thư trong Thư rác |
 | Meeting invitation card (Yes / Maybe / No) | ✅ | iMIP, tự vào lịch |
 | Message details (mailed-by, signed-by, TLS) | ✅ | Kiểm: e2e `outlook-audit2.spec.ts` › "Message details…, View message source and Save as EML" |
-| Search with scope, gợi ý khi gõ | ✅ | |
+| Search with scope, gợi ý khi gõ | ✅ | · Kiểm: e2e `outlook-audit4.spec.ts` › "Search: suggestions while typing (a contact), and a recent search comes back" |
 | Hộp thư dùng chung (mở, gửi với tư cách, gửi thay mặt) | ✅ | Chọn hộp thư ở đầu cột thư mục; From/Sender đúng RFC 5322 · Kiểm: integration `SendingTests.Shared_mailbox_is_listed_opened_and_sent_from_on_behalf_with_a_sender_header`, `BlueIdDirectorySyncTests.Shared_mailboxes_and_rooms_come_from_blueid_resource_accounts` (2026-12-08); e2e chưa có: BlueID dev chưa có hộp thư dùng chung mẫu |
 | Sort by From / Size / Subject | ✅ | Menu "Sắp xếp" trên danh sách; danh sách > 10.000 thư khớp vẫn theo ngày và báo rõ (D30) |
 | Quick Steps | ✅ | Tạo/sửa trong "Quản lý Quick Steps…" (tối đa 20 bước, mỗi bước 5 thao tác có thể hoàn tác); chạy từ thanh công cụ thư |
@@ -157,7 +157,7 @@ Tự nghiệm thu (bắt đầu 2026-12-07): mỗi dòng ✅ cần một phép t
 | Lặp lại (Recurrence) | ✅ | Như Outlook mới / To Do: Hằng ngày, Ngày làm việc, Hằng tuần, Hằng tháng, Hằng năm theo ngày hạn; "Tùy chỉnh…" như hộp thoại Task Recurrence: mỗi N (1–99) ngày/tuần/tháng/năm, chọn các thứ trong tuần, phạm vi "Không có ngày kết thúc" / "Kết thúc vào" / "Kết thúc sau N lần" (lưu dạng tập con RRULE, ví dụ `WEEKLY;INTERVAL=2;BYDAY=MO,FR;UNTIL=2026-12-18`, `DAILY;COUNT=5`; mỗi việc kế tiếp mang số lần còn lại); "Tính từ ngày hoàn thành" như "Regenerate new task N … after each task is completed" (`FROM=COMPLETION`, theo múi giờ người dùng). Xong việc thì việc kế tiếp hiện ra (giữ quan trọng, nhóm màu, ghi chú, bước, giờ nhắc dời theo); không tạo sau ngày kết thúc. Hằng tháng "theo thứ trong tháng" như "The second Monday of every N months" (`MONTHLY;BYDAY=2MO`, `-1FR` = thứ Sáu cuối tháng) |
 | Các bước (To Do "Add step") | ✅ | Danh sách bước trong việc: thêm, đánh dấu xong, đổi tên, xoá (tối đa 50), lưu ngay; danh sách việc hiện "1/2"; việc lặp lại mang các bước sang lần sau và bỏ dấu xong |
 | Start date, Status, % Complete (Task của Outlook cổ điển) | ✅ | Ngày bắt đầu (không sau hạn, dời theo khi lặp), Trạng thái: Chưa bắt đầu / Đang làm / Đang chờ người khác / Hoãn lại / Đã xong, % hoàn thành (100% là xong; mở lại thì về 0%) |
-| Nhắc cho việc | ✅ | "Nhắc tôi lúc": thông báo trong trang và trên desktop (nếu cho phép) khi web đang mở |
+| Nhắc cho việc | ✅ | "Nhắc tôi lúc": thông báo trong trang và trên desktop (nếu cho phép) khi web đang mở · Kiểm: e2e `outlook-audit4.spec.ts` › "Task reminder: a notice in the page when the reminder time has come" |
 
 ## Việc nên làm tiếp (theo mức dùng thường gặp)
 
