@@ -129,3 +129,23 @@ test("Calendar reminder: a notice in the page when the reminder time comes", asy
     await call(page, "DELETE", `/api/v1/calendar/events/${event.id}`);
   }
 });
+
+test("BUG-125: Esc closes the calendar sharing dialog", async ({ page }) => {
+  await signIn(page, "minh.jensen@bluemail.test", "/calendar");
+  await page.getByRole("button", { name: "Chia sẻ" }).first().click();
+  const dialog = page.getByRole("dialog", { name: "Chia sẻ lịch của tôi" });
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByRole("textbox", { name: "Địa chỉ email của đồng nghiệp" })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+});
+
+test("BUG-126: the contacts Export menu closes after a choice, also on touch screens", async ({ page }) => {
+  await signIn(page, "minh.jensen@bluemail.test", "/contacts");
+  await page.getByRole("button", { name: "Xuất" }).click();
+  const download = page.waitForEvent("download");
+  await page.getByRole("menuitem", { name: "vCard (.vcf)" }).click();
+  await download;
+  await expect(page.locator(".ant-dropdown:visible")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Gộp liên hệ trùng" })).toBeVisible();
+});

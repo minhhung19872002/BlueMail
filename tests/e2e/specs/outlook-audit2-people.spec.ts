@@ -92,9 +92,7 @@ test("vCard import with nickname, manager and anniversary; export; merge duplica
       department: null, website: null, addresses: [], birthday: null, nickname: null, manager: null, anniversary: null });
     expect((await findContacts(page, email)).length).toBe(2);
     const merged = page.waitForResponse((r) => r.url().endsWith("/api/v1/contacts/merge-duplicates"));
-    // On touch screens the Export menu stays open after a choice: close it first.
-    if (await page.locator(".ant-dropdown:visible").count()) await page.getByRole("heading", { name: "Danh bạ", exact: true }).click();
-    await expect(page.locator(".ant-dropdown:visible")).toHaveCount(0);
+    await expect(page.locator(".ant-dropdown:visible")).toHaveCount(0); // the Export menu closes after a choice (BUG-126)
     await page.getByRole("button", { name: "Gộp liên hệ trùng" }).click();
     expect((await merged).ok()).toBeTruthy();
     await expect(page.getByText(/^Đã gộp \d+ liên hệ trùng$/)).toBeVisible();

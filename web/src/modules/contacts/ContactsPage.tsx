@@ -50,6 +50,8 @@ function ContactList({ other, favorites = false }: { other: boolean; favorites?:
   const [group, setGroup] = useState<string | null>(null);
   const [page, setPage] = useState(1);
   const [edit, setEdit] = useState<{ id: string | null; value: ContactInput } | null>(null);
+  // Export menu: closed by hand after a choice (on touch screens it stayed open over the buttons below).
+  const [exportOpen, setExportOpen] = useState(false);
   // Contacts a colleague shared with me (read only), chosen in "Contacts of".
   const [owner, setOwner] = useState<string | null>(null);
   const shares = useQuery({ queryKey: contactKeys.shares, queryFn: contactsApi.shares, enabled: !other });
@@ -127,8 +129,11 @@ function ContactList({ other, favorites = false }: { other: boolean; favorites?:
             <Upload accept=".vcf,.csv,text/vcard,text/csv" showUploadList={false} beforeUpload={(f) => void importFile(f) as unknown as boolean}>
               <Button icon={<UploadOutlined />}>{t("contacts.import")}</Button>
             </Upload>
-            <Dropdown menu={{ items: [{ key: "vcf", label: "vCard (.vcf)" }, { key: "csv", label: "CSV (Google)" }],
-              onClick: ({ key }) => void contactsApi.exportFile(key as "vcf" | "csv", group).then((b) => download(b, `contacts.${key}`), fail) }}>
+            <Dropdown trigger={["click"]} open={exportOpen} onOpenChange={setExportOpen} menu={{ items: [{ key: "vcf", label: "vCard (.vcf)" }, { key: "csv", label: "CSV (Google)" }],
+              onClick: ({ key }) => {
+                setExportOpen(false);
+                void contactsApi.exportFile(key as "vcf" | "csv", group).then((b) => download(b, `contacts.${key}`), fail);
+              } }}>
               <Button icon={<DownloadOutlined />}>{t("contacts.export")}</Button>
             </Dropdown>
             <ContactSharing />
