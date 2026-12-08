@@ -6,7 +6,7 @@ Giao diện web BlueMail làm theo Outlook trên web.
 
 Ký hiệu: ✅ có · ⚠️ có một phần · ❌ chưa có · — không áp dụng.
 
-Tự nghiệm thu (bắt đầu 2026-12-07): mỗi dòng ✅ cần một phép thử ghi ở cột Ghi chú ("Kiểm: …"): e2e Playwright ở 1366×768 và 375×812, không cuộn ngang; dòng chỉ có phía máy chủ thì integration test. Lỗi tìm ra ghi ở docs/08 (đỏ rồi xanh). Đợt 1: 10 dòng chưa có phép thử nào (`outlook-audit1.spec.ts`), tìm ra BUG-120, BUG-121. Đợt 2 (2026-12-08): 29 dòng thư, lịch, danh bạ, việc (`outlook-audit2*.spec.ts`, 35 lượt qua ở hai cỡ màn hình); thêm thử thật với BlueOffice (`office-view.spec.ts`). Còn lại: các dòng ✅ đã có e2e cũ nhưng chưa ghi "Kiểm:" (chạy lại cả bộ cũ ở đợt sau) và vài dòng chưa có phép thử (in/cửa sổ mới, âm báo, nhắc lịch, phòng họp, hộp thư dùng chung).
+Tự nghiệm thu (bắt đầu 2026-12-07): mỗi dòng ✅ cần một phép thử ghi ở cột Ghi chú ("Kiểm: …"): e2e Playwright ở 1366×768 và 375×812, không cuộn ngang; dòng chỉ có phía máy chủ thì integration test. Lỗi tìm ra ghi ở docs/08 (đỏ rồi xanh). Đợt 1: 10 dòng chưa có phép thử nào (`outlook-audit1.spec.ts`), tìm ra BUG-120, BUG-121. Đợt 2 (2026-12-08): 29 dòng thư, lịch, danh bạ, việc (`outlook-audit2*.spec.ts`, 34 lượt qua ở hai cỡ màn hình, 2 lượt bỏ qua có lý do); thêm thử thật với BlueOffice (`office-view.spec.ts`). Còn lại: các dòng ✅ đã có e2e cũ nhưng chưa ghi "Kiểm:" (chạy lại cả bộ cũ ở đợt sau) và vài dòng chưa có phép thử (in/cửa sổ mới, âm báo, nhắc lịch, phòng họp, hộp thư dùng chung).
 
 ## Thư
 
