@@ -21,6 +21,8 @@ export interface Me {
   driveSave?: boolean;
   /** BlueDrive's web: its picker for "Attach from BlueDrive" (docs/16 D2). */
   driveWebUrl?: string | null;
+  /** Help › Send feedback is on (policy user_feedback, docs/00 D47). */
+  feedback?: boolean;
   /** Set when a platform administrator is signed in as this user for support (PROMPT 7.6). */
 }
 

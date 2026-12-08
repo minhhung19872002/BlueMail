@@ -2568,5 +2568,35 @@
         "other": "This message uses an S/MIME form that cannot be opened."
       }
     }
+  },
+  "feedback": {
+    "title": "Send feedback",
+    "intro": "Tell your organisation's administrators what works and what doesn't in BlueMail. They see your name only if you allow them to contact you.",
+    "kind": "Type",
+    "kinds": {
+      "PROBLEM": "Report a problem",
+      "SUGGESTION": "Suggest an idea",
+      "PRAISE": "Something I like"
+    },
+    "rating": "How do you rate BlueMail? (optional)",
+    "area": "About",
+    "areas": {
+      "mail": "Reading mail",
+      "compose": "Writing mail",
+      "calendar": "Calendar",
+      "contacts": "Contacts",
+      "tasks": "To Do",
+      "search": "Search",
+      "attachments": "Attachments",
+      "settings": "Settings",
+      "other": "Other"
+    },
+    "text": "Your feedback",
+    "textHint": "What happened, or what would help you? Please don't include passwords or other secrets.",
+    "textRequired": "Write a few words.",
+    "contact": "My administrators may contact me about this feedback",
+    "contactHelp": "Ticked: your name and address go with the feedback. Not ticked: nothing in it says who sent it.",
+    "send": "Send",
+    "sent": "Thank you. Your feedback was sent to your administrators."
   }
 }

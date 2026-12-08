@@ -5,12 +5,14 @@ import {
   BulbOutlined, CalendarOutlined, CarryOutOutlined, CheckSquareOutlined, CoffeeOutlined, DatabaseOutlined, ContactsOutlined, SettingOutlined, DeleteOutlined, EditOutlined, FilterOutlined, ForwardOutlined, LayoutOutlined, LogoutOutlined,
   MenuOutlined, PlusOutlined, InboxOutlined, ClockCircleOutlined, ExclamationCircleOutlined, SendOutlined, FileTextOutlined, FieldTimeOutlined,
   FolderOutlined, FileSearchOutlined, StopOutlined, SafetyOutlined, SignatureFilled, TeamOutlined, UndoOutlined, UserOutlined, StarOutlined, StarFilled, MailOutlined,
+  CommentOutlined,
 } from "@ant-design/icons";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { api } from "../api/client";
 import type { Labels } from "../api/types";
 import { signOut } from "../auth/auth";
+import { FeedbackDialog, feedbackEvent } from "./FeedbackDialog";
 import { bytes } from "../format";
 import { countFor, labelPalette, systemViews, userLabels } from "../modules/mail/labels";
 import { startBulkJob, act, createLabel, deleteLabel, mailKeys } from "../modules/mail/mailApi";
@@ -317,6 +319,7 @@ export function AppShell() {
         children: (["default", "comfortable", "compact"] as Density[]).map((d) => ({ key: `density:${d}`, label: t(`density.${d}`) })),
       },
       { key: "notify", label: t("mail.enableNotifications"), disabled: !("Notification" in window) || Notification.permission !== "default" },
+      ...(me.feedback !== false ? [{ key: "feedback", icon: <CommentOutlined />, label: t("feedback.title") }] : []),
       { type: "divider" },
       { key: "signout", icon: <LogoutOutlined />, label: t("nav.signOut") },
     ],
@@ -330,6 +333,7 @@ export function AppShell() {
         void empty.then(() => signOut());
       }
       else if (key === "notify") void Notification.requestPermission();
+      else if (key === "feedback") window.dispatchEvent(new Event(feedbackEvent));
       // Quick switches change the account settings (server), which every device follows.
       else if (key.startsWith("theme:")) { setTheme(key.slice(6) as ThemePreference); void saveSettings({ theme: key.slice(6).toUpperCase() as MailSettings["theme"] }); }
       else if (key.startsWith("density:")) { setDensity(key.slice(8) as Density); void saveSettings({ density: key.slice(8).toUpperCase() as MailSettings["density"] }); }
@@ -358,6 +362,7 @@ export function AppShell() {
           <Button type="text" icon={<CarryOutOutlined />} aria-label={t("myDay.title")} aria-pressed={myDay} onClick={() => setMyDay((v) => !v)} />
         </Tooltip>
         <MyDay open={myDay} onClose={() => setMyDay(false)} />
+        {me.feedback !== false && <FeedbackDialog pathname={location.pathname} />}
         <Dropdown menu={accountMenu} trigger={["click"]}>
           <Button type="text" aria-label={narrow ? t("nav.account") : `${me.displayName} · ${t("nav.account")}`}>
             <Avatar size="small" icon={<UserOutlined />} />

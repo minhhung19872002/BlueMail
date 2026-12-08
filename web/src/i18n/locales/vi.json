@@ -2568,5 +2568,35 @@
         "other": "Thư này dùng dạng S/MIME không mở được."
       }
     }
+  },
+  "feedback": {
+    "title": "Gửi góp ý",
+    "intro": "Cho quản trị viên của tổ chức biết điều gì trong BlueMail dùng tốt và điều gì chưa. Họ chỉ thấy tên bạn nếu bạn cho phép liên hệ.",
+    "kind": "Loại",
+    "kinds": {
+      "PROBLEM": "Báo lỗi",
+      "SUGGESTION": "Đề xuất",
+      "PRAISE": "Điều tôi thích"
+    },
+    "rating": "Bạn chấm BlueMail mấy sao? (không bắt buộc)",
+    "area": "Về phần",
+    "areas": {
+      "mail": "Đọc thư",
+      "compose": "Soạn thư",
+      "calendar": "Lịch",
+      "contacts": "Danh bạ",
+      "tasks": "Việc cần làm",
+      "search": "Tìm kiếm",
+      "attachments": "Tệp đính kèm",
+      "settings": "Cài đặt",
+      "other": "Khác"
+    },
+    "text": "Nội dung góp ý",
+    "textHint": "Điều gì đã xảy ra, hay điều gì sẽ giúp bạn? Đừng ghi mật khẩu hay thông tin bí mật.",
+    "textRequired": "Hãy viết vài chữ.",
+    "contact": "Quản trị viên được liên hệ với tôi về góp ý này",
+    "contactHelp": "Có đánh dấu: tên và địa chỉ của bạn đi kèm góp ý. Không đánh dấu: góp ý không cho biết ai gửi.",
+    "send": "Gửi",
+    "sent": "Cảm ơn bạn. Góp ý đã được gửi tới quản trị viên."
   }
 }

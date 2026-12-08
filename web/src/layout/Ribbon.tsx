@@ -8,8 +8,9 @@ import {
   InboxOutlined, LayoutOutlined, MenuOutlined, MailOutlined, MenuFoldOutlined, PrinterOutlined, PushpinFilled, PushpinOutlined, QuestionCircleOutlined,
   ReadOutlined, RollbackOutlined, SettingOutlined, ShareAltOutlined, StopOutlined, TagOutlined, UnorderedListOutlined, UpOutlined,
   CarryOutOutlined, ColumnHeightOutlined, EyeOutlined, UsergroupAddOutlined, UserOutlined, SafetyOutlined, ImportOutlined, CoffeeOutlined,
-  FilterOutlined, SignatureOutlined, ForwardOutlined, InfoCircleOutlined, LogoutOutlined,
+  FilterOutlined, SignatureOutlined, ForwardOutlined, InfoCircleOutlined, LogoutOutlined, CommentOutlined,
 } from "@ant-design/icons";
+import { feedbackEvent } from "./FeedbackDialog";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { api, ApiError } from "../api/client";
@@ -23,7 +24,7 @@ import { useSaveSettings, useSettings, type MailSettings } from "../modules/sett
 import { currentTarget, useMailTargets } from "../store/mailTarget";
 import { followUpDue, taskKeys, tasksApi, type FollowUp } from "../modules/tasks/tasksApi";
 import { FollowUpCustom } from "../modules/tasks/FollowUpCustom";
-import { useUserFormat } from "../session";
+import { useMe, useUserFormat } from "../session";
 import { useUi, type Density, type ReadingPane, type ThemePreference } from "../store/ui";
 
 type Tab = "file" | "home" | "view" | "help";
@@ -58,6 +59,7 @@ function Group({ name, children }: { name: string; children: ReactNode }) {
  */
 export function Ribbon({ onToggleFolders, onToggleMyDay, myDay }: { onToggleFolders: () => void; onToggleMyDay: () => void; myDay: boolean }) {
   const { t } = useTranslation();
+  const me = useMe();
   const { message } = App.useApp();
   const navigate = useNavigate();
   const location = useLocation();
@@ -289,6 +291,7 @@ export function Ribbon({ onToggleFolders, onToggleMyDay, myDay }: { onToggleFold
   const helpTab = (
     <Group name={t("ribbon.group.help")}>
       <Cmd icon={<QuestionCircleOutlined />} label={t("shortcuts.title")} onClick={() => window.dispatchEvent(new Event(helpEvent))} />
+      {me.feedback !== false && <Cmd icon={<CommentOutlined />} label={t("feedback.title")} onClick={() => window.dispatchEvent(new Event(feedbackEvent))} />}
     </Group>
   );
 
