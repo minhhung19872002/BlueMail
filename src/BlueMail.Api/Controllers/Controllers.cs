@@ -28,6 +28,12 @@ public sealed class MeController(ISender mediator) : ControllerBase
     public async Task<ApiResponse<BlueMail.Application.Features.Mail.OfflineAccessDto>> Offline(CancellationToken ct) =>
         ApiResponses.Ok(await mediator.Send(new BlueMail.Application.Features.Mail.GetOfflineAccessQuery(), ct));
 
+    /// <summary>Feedback to the organisation's administrators (P-MAIL-17, BlueAdmin contract 11.1); 403 feedback_disabled when the policy is off.</summary>
+    [HttpPost("feedback")]
+    [SelfGuarded("Sends the caller's own feedback to their own organisation.")]
+    public async Task<ApiResponse<BlueMail.Application.Features.Me.SendFeedbackResult>> Feedback([FromBody] BlueMail.Application.Features.Me.SendFeedbackCommand body,
+        CancellationToken ct) => ApiResponses.Ok(await mediator.Send(body, ct));
+
     /// <summary>The organisation's logo (branding <c>logoUrl</c>), fetched through SafeHttpFetcher: the page may load images only from itself.</summary>
     [HttpGet("brand-logo")]
     [SelfGuarded("The logo of the caller's own organisation only.")]

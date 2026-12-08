@@ -165,6 +165,81 @@ namespace BlueMail.Infrastructure.Persistence.Migrations
                     b.ToTable("mail_log", "admin");
                 });
 
+            modelBuilder.Entity("BlueMail.Domain.Admin.ProductFeedback", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<string>("AppVersion")
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)")
+                        .HasColumnName("app_version");
+
+                    b.Property<string>("Area")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)")
+                        .HasColumnName("area");
+
+                    b.Property<bool>("ContactAllowed")
+                        .HasColumnType("boolean")
+                        .HasColumnName("contact_allowed");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)")
+                        .HasColumnName("kind");
+
+                    b.Property<string>("Platform")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)")
+                        .HasColumnName("platform");
+
+                    b.Property<int?>("Rating")
+                        .HasColumnType("integer")
+                        .HasColumnName("rating");
+
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("tenant_id");
+
+                    b.Property<string>("Text")
+                        .IsRequired()
+                        .HasMaxLength(4000)
+                        .HasColumnType("character varying(4000)")
+                        .HasColumnName("text");
+
+                    b.Property<Guid?>("UserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("user_id");
+
+                    b.HasKey("Id")
+                        .HasName("pk_product_feedback");
+
+                    b.HasIndex("UserId")
+                        .HasDatabaseName("ix_product_feedback_user_id");
+
+                    b.HasIndex("TenantId", "CreatedAt", "Id")
+                        .HasDatabaseName("ix_product_feedback_tenant_id_created_at_id");
+
+                    b.ToTable("product_feedback", "admin", t =>
+                        {
+                            t.HasCheckConstraint("ck_product_feedback_kind", "kind IN ('PRAISE', 'PROBLEM', 'SUGGESTION')");
+
+                            t.HasCheckConstraint("ck_product_feedback_rating", "rating IS NULL OR rating BETWEEN 1 AND 5");
+
+                            t.HasCheckConstraint("ck_product_feedback_sender", "contact_allowed OR user_id IS NULL");
+                        });
+                });
+
             modelBuilder.Entity("BlueMail.Domain.Admin.UserActivityDay", b =>
                 {
                     b.Property<Guid>("UserId")
@@ -7240,6 +7315,15 @@ namespace BlueMail.Infrastructure.Persistence.Migrations
                         .HasDatabaseName("ix_oidc_tokens_application_id_status_subject_type");
 
                     b.ToTable("oidc_tokens", "identity");
+                });
+
+            modelBuilder.Entity("BlueMail.Domain.Admin.ProductFeedback", b =>
+                {
+                    b.HasOne("BlueMail.Domain.Identity.User", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .HasConstraintName("fk_product_feedback_users_user_id");
                 });
 
             modelBuilder.Entity("BlueMail.Domain.Identity.GroupMember", b =>

@@ -3,6 +3,7 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using BlueMail.Infrastructure.Health;
 using BlueMail.IntegrationTests.Infrastructure;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace BlueMail.IntegrationTests;
@@ -1288,5 +1289,78 @@ public sealed class AdminCenterTests(StackFixture stack)
         r.StatusCode.Should().Be(HttpStatusCode.NotFound);
         r.Headers.GetValues("BlueAdmin-Contract").Should().Equal("1.0");
         (await r.Content.ReadAsStringAsync()).Should().NotContain("\"code\"", "contract 3.5: \"not supported\" has no code");
+    }
+
+    [Fact]
+    public async Task Feedback_reaches_BlueAdmin_names_only_consenting_senders_and_stops_when_the_policy_is_off()
+    {
+        var (center, tenant, user, _, tid) = await TenantWithDomainAsync();
+        using var _c = center;
+        using var me = stack.BlueIdClient(stack.BlueId.UserToken(user.ToString(), tid, $"fb-{user.ToString()[..6]}@acme-center.test"));
+        static StringContent Json(string s) => new(s, System.Text.Encoding.UTF8, "application/json");
+        (await Body(await me.GetAsync("/api/v1/me"))).GetProperty("data").GetProperty("feedback").GetBoolean().Should().BeTrue();
+
+        // Anonymous, then with consent; a bad area and an empty text are refused.
+        var anonymous = await me.PostAsync("/api/v1/me/feedback", Json("""{"kind":"PROBLEM","rating":2,"text":"  Tệp lớn không mở được  ","area":"attachments","platform":"web","appVersion":"2026.12.1","contactAllowed":false}"""));
+        anonymous.StatusCode.Should().Be(HttpStatusCode.OK, await anonymous.Content.ReadAsStringAsync());
+        (await me.PostAsync("/api/v1/me/feedback", Json("""{"kind":"PRAISE","rating":null,"text":"Lịch rất tiện","area":"calendar","platform":"web","contactAllowed":true}""")))
+            .StatusCode.Should().Be(HttpStatusCode.OK);
+        (await me.PostAsync("/api/v1/me/feedback", Json("""{"kind":"PRAISE","text":"x","area":"nowhere","platform":"web","contactAllowed":false}""")))
+            .StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await me.PostAsync("/api/v1/me/feedback", Json("""{"kind":"PRAISE","text":"   ","area":"mail","platform":"web","contactAllowed":false}""")))
+            .StatusCode.Should().Be(HttpStatusCode.BadRequest);
+
+        // The anonymous row holds nothing that leads back to the person.
+        await using (var scope = stack.BlueIdApi.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<BlueMail.Infrastructure.Persistence.BlueMailDbContext>();
+            var rows = await db.ProductFeedback.IgnoreQueryFilters().Where(f => f.TenantId == tenant).OrderBy(f => f.CreatedAt).ToListAsync();
+            rows.Should().HaveCount(2);
+            rows[0].UserId.Should().BeNull();
+            rows[0].Text.Should().Be("Tệp lớn không mở được");
+            rows[1].UserId.Should().NotBeNull();
+        }
+
+        var from = Uri.EscapeDataString(DateTimeOffset.UtcNow.AddHours(-1).ToString("O"));
+        var to = Uri.EscapeDataString(DateTimeOffset.UtcNow.AddHours(1).ToString("O"));
+        center.DefaultRequestHeaders.AcceptLanguage.ParseAdd("vi");
+        var first = (await Body(await center.GetAsync($"/blueadmin/v1/feedback?from={from}&to={to}&top=1"))).GetProperty("data");
+        var newest = first.GetProperty("items")[0];
+        newest.GetProperty("kind").GetString().Should().Be("PRAISE");
+        newest.GetProperty("rating").ValueKind.Should().Be(JsonValueKind.Null);
+        newest.GetProperty("areaLabel").GetString().Should().Be("Lịch");
+        newest.GetProperty("contactAllowed").GetBoolean().Should().BeTrue();
+        newest.GetProperty("user").GetProperty("id").GetString().Should().Be(user.ToString());
+        var second = (await Body(await center.GetAsync($"/blueadmin/v1/feedback?from={from}&to={to}&top=1&cursor={Uri.EscapeDataString(first.GetProperty("nextCursor").GetString()!)}")))
+            .GetProperty("data");
+        var older = second.GetProperty("items")[0];
+        older.GetProperty("kind").GetString().Should().Be("PROBLEM");
+        older.GetProperty("rating").GetInt32().Should().Be(2);
+        older.GetProperty("areaLabel").GetString().Should().Be("Tệp đính kèm");
+        older.GetProperty("appVersion").GetString().Should().Be("2026.12.1");
+        older.GetProperty("user").ValueKind.Should().Be(JsonValueKind.Null);
+        second.GetProperty("nextCursor").ValueKind.Should().Be(JsonValueKind.Null);
+        (await Body(await center.GetAsync($"/blueadmin/v1/feedback?from={from}&to={to}&kind=PROBLEM"))).GetProperty("data").GetProperty("items").GetArrayLength().Should().Be(1);
+
+        // The contract's limits: from/to required, at most 90 days, known kinds; another organisation sees none of it.
+        (await center.GetAsync($"/blueadmin/v1/feedback?to={to}")).StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        await ExpectError(await center.GetAsync($"/blueadmin/v1/feedback?from={Uri.EscapeDataString(DateTimeOffset.UtcNow.AddDays(-91).ToString("O"))}&to={to}"),
+            HttpStatusCode.BadRequest, "range_too_large");
+        (await center.GetAsync($"/blueadmin/v1/feedback?from={from}&to={to}&kind=RANT")).StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        var (other, _, _, _, _) = await TenantWithDomainAsync();
+        using (other)
+        {
+            (await Body(await other.GetAsync($"/blueadmin/v1/feedback?from={from}&to={to}"))).GetProperty("data").GetProperty("items").GetArrayLength().Should().Be(0);
+        }
+
+        // The administrator turns feedback off: the web hides it and the server refuses it.
+        var etag = (await Body(await center.GetAsync("/blueadmin/v1/settings"))).GetProperty("data").GetProperty("etag").GetString()!;
+        var patch = new HttpRequestMessage(HttpMethod.Patch, "/blueadmin/v1/settings") { Content = Json("""{"values":{"userFeedback":false}}""") };
+        patch.Headers.TryAddWithoutValidation("If-Match", etag);
+        (await center.SendAsync(patch)).StatusCode.Should().Be(HttpStatusCode.OK);
+        (await Body(await me.GetAsync("/api/v1/me"))).GetProperty("data").GetProperty("feedback").GetBoolean().Should().BeFalse();
+        var refused = await me.PostAsync("/api/v1/me/feedback", Json("""{"kind":"SUGGESTION","text":"Thêm chế độ tối","area":"settings","platform":"web","contactAllowed":false}"""));
+        refused.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        (await refused.Content.ReadAsStringAsync()).Should().Contain("feedback_disabled");
     }
 }

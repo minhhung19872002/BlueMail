@@ -25,6 +25,7 @@ public static class PolicyKeys
     public const string NewMailboxMailPrograms = "new_mailbox_imap";
     public const string Smime = "smime";
     public const string SmimeTrustedRoots = "smime_trusted_roots";
+    public const string UserFeedback = "user_feedback";
 
     public static readonly IReadOnlyList<Definition> All =
     [
@@ -40,6 +41,7 @@ public static class PolicyKeys
         new(NewMailboxMailPrograms, "bool", true),
         new(Smime, "bool", true),
         new(SmimeTrustedRoots, "text", ""),
+        new(UserFeedback, "bool", true),
     ];
 
     public static Definition? Find(string key) => All.FirstOrDefault(d => d.Key == key);

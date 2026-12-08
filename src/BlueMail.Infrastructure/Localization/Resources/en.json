@@ -632,5 +632,17 @@
   "mail.center.audit.migration.batch.cancel": "Cancelled a migration batch",
   "error.migration_batch_running": "The batch is still running: cancel it or wait until it ends.",
   "mail.center.audit.notification.mail.send": "Sent a notification mail from the organisation's domain",
-  "mail.center.audit.migration.batch.delete": "Deleted a migration batch"
+  "mail.center.audit.migration.batch.delete": "Deleted a migration batch",
+  "error.feedback_disabled": "Your organisation has turned off feedback.",
+  "mail.center.set.userFeedback": "Feedback from people",
+  "mail.center.set.userFeedback.help": "People may send feedback about BlueMail to the organisation's administrators (Help > Send feedback).",
+  "mail.center.feedback.area.mail": "Reading mail",
+  "mail.center.feedback.area.compose": "Writing mail",
+  "mail.center.feedback.area.calendar": "Calendar",
+  "mail.center.feedback.area.contacts": "Contacts",
+  "mail.center.feedback.area.tasks": "To Do",
+  "mail.center.feedback.area.search": "Search",
+  "mail.center.feedback.area.attachments": "Attachments",
+  "mail.center.feedback.area.settings": "Settings",
+  "mail.center.feedback.area.other": "Other"
 }

@@ -1405,7 +1405,8 @@
         "new_mailbox_quota_mb": "Dung lượng hộp thư cho người mới (MB)",
         "new_mailbox_imap": "Chương trình thư cho người mới",
         "smime": "S/MIME (thư ký số và mã hoá)",
-        "smime_trusted_roots": "Tổ chức cấp chứng thư tin cậy (S/MIME)"
+        "smime_trusted_roots": "Tổ chức cấp chứng thư tin cậy (S/MIME)",
+        "user_feedback": "Góp ý của người dùng"
       },
       "h": {
         "max_message_size_mb": "Thư lớn hơn sẽ bị từ chối khi gửi hoặc nhận.",
@@ -1419,7 +1420,8 @@
         "new_mailbox_quota_mb": "Dung lượng một hộp thư mới nhận được. Hộp thư đã có giữ nguyên.",
         "new_mailbox_imap": "Hộp thư mới dùng được từ chương trình thư (IMAP và gửi SMTP).",
         "smime": "Cho phép nhập chứng thư số, ký số và mã hoá thư. Tắt: thư đã ký vẫn hiển thị, nhưng không ký hay mã hoá được nữa.",
-        "smime_trusted_roots": "Chứng thư gốc riêng của tổ chức (PEM, một hoặc nhiều), được tin cậy cùng các tổ chức công cộng khi kiểm tra chữ ký."
+        "smime_trusted_roots": "Chứng thư gốc riêng của tổ chức (PEM, một hoặc nhiều), được tin cậy cùng các tổ chức công cộng khi kiểm tra chữ ký.",
+        "user_feedback": "Người dùng được gửi góp ý về BlueMail tới quản trị viên của tổ chức (Trợ giúp > Gửi góp ý)."
       }
     },
     "routing": {

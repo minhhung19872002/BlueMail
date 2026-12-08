@@ -93,6 +93,7 @@ public static class CenterSettings
         ("externalForwarding", "bool", "security", ["security"], PolicyKeys.AllowExternalForwarding, null),
         ("externalSenderBanner", "bool", "security", ["security"], PolicyKeys.ExternalSenderBanner, null),
         ("offlineMail", "bool", "security", ["security"], PolicyKeys.OfflineMail, null),
+        ("userFeedback", "bool", "security", null, PolicyKeys.UserFeedback, null),
         ("maxMessageSizeMb", "int", "limits", null, PolicyKeys.MaxMessageSizeMb, new() { ["min"] = 1, ["max"] = 1000 }),
         ("defaultQuotaBytes", "bytes", "newMailboxes", null, PolicyKeys.NewMailboxQuotaMb, new() { ["min"] = MinQuotaBytes, ["max"] = MaxQuotaBytes }),
         ("mailProgramsForNewUsers", "bool", "newMailboxes", null, PolicyKeys.NewMailboxMailPrograms, null),

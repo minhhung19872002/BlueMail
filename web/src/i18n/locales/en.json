@@ -1405,7 +1405,8 @@
         "new_mailbox_quota_mb": "Mailbox size for new people (MB)",
         "new_mailbox_imap": "Mail programs for new people",
         "smime": "S/MIME (signed and encrypted mail)",
-        "smime_trusted_roots": "Trusted certificate authorities (S/MIME)"
+        "smime_trusted_roots": "Trusted certificate authorities (S/MIME)",
+        "user_feedback": "Feedback from people"
       },
       "h": {
         "max_message_size_mb": "Larger mail is refused when sent or received.",
@@ -1419,7 +1420,8 @@
         "new_mailbox_quota_mb": "Storage a new mailbox gets. Existing mailboxes keep theirs.",
         "new_mailbox_imap": "New mailboxes may be used from mail programs (IMAP and SMTP sending).",
         "smime": "People may import digital IDs, sign and encrypt mail. Off: signed mail is still shown, nothing is signed or encrypted.",
-        "smime_trusted_roots": "Your organisation’s own root certificates (PEM, one or more), trusted besides the public ones when checking signatures."
+        "smime_trusted_roots": "Your organisation’s own root certificates (PEM, one or more), trusted besides the public ones when checking signatures.",
+        "user_feedback": "People may send feedback about BlueMail to the organisation's administrators (Help > Send feedback)."
       }
     },
     "routing": {

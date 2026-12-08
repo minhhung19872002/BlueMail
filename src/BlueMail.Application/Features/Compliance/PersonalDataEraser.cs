@@ -29,6 +29,7 @@ public sealed class PersonalDataEraser(BlueMailDbContext db, PgMailStore store, 
     /// <summary>Tables with the person's own rows: (table, column naming the person). All have tenant_id.</summary>
     internal static readonly (string Table, string Column)[] PersonalTables =
     [
+        ("admin.product_feedback", "user_id"), // only feedback sent with consent to be contacted names the person
         ("cal.calendar_feeds", "user_id"), ("cal.calendar_shares", "owner_user_id"), ("cal.events", "user_id"), ("cal.tasks", "user_id"),
         ("contact.contact_groups", "user_id"), ("contact.contact_shares", "owner_user_id"), ("contact.contacts", "user_id"),
         ("contact.directory_overrides", "user_id"),

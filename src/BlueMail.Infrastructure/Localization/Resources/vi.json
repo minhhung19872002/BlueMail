@@ -632,5 +632,17 @@
   "mail.center.audit.migration.batch.cancel": "Đã huỷ đợt chuyển dữ liệu",
   "error.migration_batch_running": "Đợt chuyển vẫn đang chạy: hãy huỷ hoặc chờ chạy xong.",
   "mail.center.audit.notification.mail.send": "Gửi thư thông báo từ tên miền của tổ chức",
-  "mail.center.audit.migration.batch.delete": "Đã xoá đợt chuyển dữ liệu"
+  "mail.center.audit.migration.batch.delete": "Đã xoá đợt chuyển dữ liệu",
+  "error.feedback_disabled": "Tổ chức của bạn đã tắt góp ý.",
+  "mail.center.set.userFeedback": "Góp ý của người dùng",
+  "mail.center.set.userFeedback.help": "Người dùng được gửi góp ý về BlueMail tới quản trị viên của tổ chức (Trợ giúp > Gửi góp ý).",
+  "mail.center.feedback.area.mail": "Đọc thư",
+  "mail.center.feedback.area.compose": "Soạn thư",
+  "mail.center.feedback.area.calendar": "Lịch",
+  "mail.center.feedback.area.contacts": "Danh bạ",
+  "mail.center.feedback.area.tasks": "Việc cần làm",
+  "mail.center.feedback.area.search": "Tìm kiếm",
+  "mail.center.feedback.area.attachments": "Tệp đính kèm",
+  "mail.center.feedback.area.settings": "Cài đặt",
+  "mail.center.feedback.area.other": "Khác"
 }

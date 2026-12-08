@@ -131,6 +131,14 @@ public sealed class AdminCenterController(ISender mediator) : ControllerBase
         ApiResponses.Ok(await mediator.Send(new GetCenterAuditQuery(from?.ToUniversalTime(), to?.ToUniversalTime(), actor, action, target, q, top, cursor,
             AdminCenterContract.Culture(HttpContext)), ct));
 
+    /// <summary>Contract 11.1: product feedback, newest first, at most 90 days a time.</summary>
+    [HttpGet("feedback")]
+    [RequirePermission(Permissions.AdminCenterStatus)]
+    public async Task<ApiResponse<CenterFeedbackPageDto>> Feedback([FromQuery] DateTimeOffset? from, [FromQuery] DateTimeOffset? to, [FromQuery] string? kind,
+        [FromQuery] int top = 100, [FromQuery] string? cursor = null, CancellationToken ct = default) =>
+        ApiResponses.Ok(await mediator.Send(new GetCenterFeedbackQuery(from?.ToUniversalTime(), to?.ToUniversalTime(), kind, top, cursor,
+            AdminCenterContract.Culture(HttpContext)), ct));
+
     [HttpGet("links")]
     [SelfGuarded("Returns only the pages of BlueMail's console the caller's own permissions open.")]
     public async Task<ApiResponse<CenterLinksDto>> Links(CancellationToken ct) =>

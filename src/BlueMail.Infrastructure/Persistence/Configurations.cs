@@ -1227,6 +1227,27 @@ internal sealed class UserActivityDayConfig : IEntityTypeConfiguration<BlueMail.
     }
 }
 
+internal sealed class ProductFeedbackConfig : IEntityTypeConfiguration<BlueMail.Domain.Admin.ProductFeedback>
+{
+    public void Configure(EntityTypeBuilder<BlueMail.Domain.Admin.ProductFeedback> b)
+    {
+        b.ToTable("product_feedback", "admin", t =>
+        {
+            t.HasCheckConstraint("ck_product_feedback_kind", "kind IN ('PRAISE', 'PROBLEM', 'SUGGESTION')");
+            t.HasCheckConstraint("ck_product_feedback_rating", "rating IS NULL OR rating BETWEEN 1 AND 5");
+            // Without the person's consent the row names nobody (contract 11.1).
+            t.HasCheckConstraint("ck_product_feedback_sender", "contact_allowed OR user_id IS NULL");
+        });
+        b.Property(x => x.Kind).HasMaxLength(16);
+        b.Property(x => x.Text).HasMaxLength(4000);
+        b.Property(x => x.Area).HasMaxLength(32);
+        b.Property(x => x.Platform).HasMaxLength(16);
+        b.Property(x => x.AppVersion).HasMaxLength(40);
+        b.HasIndex(x => new { x.TenantId, x.CreatedAt, x.Id });
+        b.HasOne<BlueMail.Domain.Identity.User>().WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Cascade);
+    }
+}
+
 internal sealed class CenterRequestConfig : IEntityTypeConfiguration<BlueMail.Domain.Admin.CenterRequest>
 {
     public void Configure(EntityTypeBuilder<BlueMail.Domain.Admin.CenterRequest> b)

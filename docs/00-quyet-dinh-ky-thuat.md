@@ -695,3 +695,20 @@ khoá) và quyền vào hộp thư.
 
 Phương án bỏ: lưu khoá riêng trong CSDL (thêm bảng, mã hoá, xoay vòng — thừa khi khoá chủ đã là gốc của mọi khoá khác); thẻ mờ
 (Office cần biết tenant từ thẻ, `TenantFromToken`).
+
+## D47. Góp ý về sản phẩm từ người dùng tới quản trị viên của tổ chức (P-MAIL-17, chủ sản phẩm chọn 2026-12-08)
+
+Bối cảnh: BlueAdmin hỏi góp ý cho trang Tình trạng › Góp ý về sản phẩm (hợp đồng 11.1). Chủ sản phẩm chọn làm như BlueChat P-CHAT-14:
+có mục "Gửi góp ý", bật mặc định, quản trị viên tắt được bằng chính sách.
+
+Quyết định: web có Trợ giúp › "Gửi góp ý" (như Outlook Help › Feedback): loại (khen, báo lỗi, đề xuất), điểm 1–5 tuỳ chọn, phần
+(đọc thư, soạn thư, lịch, danh bạ, việc cần làm, tìm kiếm, tệp đính kèm, cài đặt, khác), nội dung ≤ 4000 ký tự, ô "quản trị viên được
+liên hệ với tôi" (mặc định tắt). `POST /api/v1/me/feedback` ghi `admin.product_feedback`; không đồng ý liên hệ thì hàng không có
+`user_id` (ràng buộc CHECK) và không có dấu tạo/sửa, nên không dẫn về người gửi. Giới hạn 10 góp ý mỗi người mỗi giờ đếm trong Valkey
+(`429 rate_limited`). Chính sách `user_feedback` (mặc định bật; BlueAdmin `userFeedback`): tắt thì `/me` trả `feedback: false`, web ẩn
+mục, máy chủ trả `403 feedback_disabled`. BlueAdmin đọc qua `GET /blueadmin/v1/feedback` (quyền xem tình trạng), mới nhất trước,
+`from`/`to` ≤ 90 ngày, trang bằng `f_<id>`; `user` chỉ có khi người gửi đồng ý. Xoá hẳn người dùng (D40) xoá các góp ý có tên họ; góp ý
+ẩn danh ở lại. Không có ảnh chụp màn hình, tệp hay nhật ký máy.
+
+Phương án bỏ: luôn giữ người gửi rồi chỉ ẩn khi trả cho BlueAdmin (dữ liệu vẫn dẫn về người không đồng ý); gửi góp ý qua thư tới
+quản trị viên (không lọc, không thống kê được, lộ người gửi).
