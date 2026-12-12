@@ -96,8 +96,10 @@ test("S/MIME: import a digital ID, sign and encrypt, read with the signature and
     answer = page.waitForResponse((r) => new URL(r.url()).pathname === "/api/v1/smime/identities" && r.request().method() === "POST");
     await security.getByRole("button", { name: "Nhập", exact: true }).click();
     expect((await answer).status()).toBe(200);
-    await expect(security.getByText("Emma Smith E2E")).toBeVisible();
-    await expect(security.getByText("Mặc định")).toBeVisible();
+    // In the table of digital IDs (the chosen file's name leaves the upload list with an animation).
+    await expect(security.getByRole("table").getByText("Emma Smith E2E")).toBeVisible();
+    await expect(security.getByRole("table").getByText("Mặc định")).toBeVisible();
+    await expect(security.locator(".ant-upload-list-item")).toHaveCount(0);
     await expectNoHorizontalScroll(page);
     await page.screenshot({ path: "out/smime-settings.png" });
 
