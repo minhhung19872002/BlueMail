@@ -80,7 +80,8 @@ API phát lên kênh Valkey mới, `imap`/`submission` đóng kết nối của 
 `XOAUTH2`/`OAUTHBEARER` (RFC 7628): thẻ BlueID kiểm như API (`aud` BlueMail, `scp`).
 
 ### 3.6. Quyền quản trị, giữ pháp lý, tình trạng tenant
-`roles`: `Mail.Admin`, `Mail.ComplianceReader` thay bảng quyền cũ. `PUT /internal/v1/users/{sub}/legal-hold` khi hộp thư vào/ra
+`roles`: `Mail.Admin`, `Mail.ComplianceReader` thay bảng quyền cũ; (BlueID 1.27, D48) vai trò quản trị BlueID `MAIL_ADMIN` trong
+`bid_admin_roles` cũng là quản trị viên thư như `Mail.Admin`. `PUT /internal/v1/users/{sub}/legal-hold` khi hộp thư vào/ra
 hold. `MapBlueIdTenantStatus("/blueid/tenants/{tid}/status")` + `IBlueIdTenantStatusProvider`.
 
 ### 3.7. Dữ liệu (không có bước nhập)

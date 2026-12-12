@@ -18,6 +18,9 @@ namespace BlueMail.Api.Auth;
 internal static class BlueIdApiAuthentication
 {
     public const string AdminRole = "Mail.Admin";
+
+    /// <summary>BlueID's product admin role for mail (claim bid_admin_roles, BlueID contract 1.27).</summary>
+    public const string MailAdminRole = "MAIL_ADMIN";
     public const string ComplianceRole = "Mail.ComplianceReader";
 
     /// <summary>
@@ -145,6 +148,13 @@ internal static class BlueIdApiAuthentication
         }
 
         var roles = p.FindAll("roles").Concat(p.FindAll(ClaimTypes.Role)).Select(c => c.Value).ToHashSet(StringComparer.Ordinal);
+        // BlueID 1.27 (contract 3.1): the tenant-wide BlueID admin role MAIL_ADMIN ("Mail administrator") is BlueMail's tenant
+        // administrator, the same as the application role Mail.Admin (as BlueChat does with CHAT_ADMIN).
+        if (AdminCenterAccess.BlueIdAdminRoles(p).Contains(MailAdminRole))
+        {
+            roles.Add(AdminRole);
+        }
+
         var licenses = p.FindAll("lic").Select(c => c.Value).ToHashSet(StringComparer.Ordinal);
         var person = new BlueIdPerson(sub, tid, email, One("name", ClaimTypes.Name) ?? email, One("locale"), One("zoneinfo"),
             BlueIdDirectoryMirror.MailLicenses.Any(licenses.Contains));

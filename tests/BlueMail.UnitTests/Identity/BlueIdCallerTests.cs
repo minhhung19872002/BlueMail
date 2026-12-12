@@ -59,4 +59,17 @@ public class BlueIdCallerTests
         BlueIdApiAuthentication.PermissionsFor(new HashSet<string> { "Mail.PlatformAdmin" })
             .Should().BeEquivalentTo(Permissions.For(isPlatformAdmin: true, isTenantAdmin: false), "the same as the embedded platform administrator");
     }
+
+    [Fact]
+    public void The_BlueID_admin_role_MAIL_ADMIN_makes_a_mail_administrator()
+    {
+        // BlueID 1.27: product admin roles of the whole tenant in bid_admin_roles; the product decides what they open (contract 3.1).
+        var person = Lan.Where(c => c.Item1 != "roles").ToArray();
+        BlueIdApiAuthentication.Caller(Token(person))!.Roles.Should().NotContain("Mail.Admin");
+        var admin = BlueIdApiAuthentication.Caller(Token([.. person, ("bid_admin_roles", "MAIL_ADMIN")]))!;
+        admin.Roles.Should().Contain("Mail.Admin");
+        BlueIdApiAuthentication.PermissionsFor(admin.Roles).Should().BeEquivalentTo(Permissions.TenantAdmin);
+        BlueIdApiAuthentication.Caller(Token([.. person, ("bid_admin_roles", "CHAT_ADMIN"), ("bid_admin_roles", "USER_ADMIN")]))!
+            .Roles.Should().BeEmpty("another product's admin role or a BlueID role gives nothing in mail");
+    }
 }

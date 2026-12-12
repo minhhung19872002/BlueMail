@@ -85,9 +85,23 @@ public sealed class AdminCenterTests(StackFixture stack)
 
         (await Health(["Mail.Admin"], null)).Should().Be(HttpStatusCode.OK);
         (await Health(null, ["GLOBAL_ADMIN"])).Should().Be(HttpStatusCode.OK, "BlueAdmin contract 2.3: a global administrator of the tenant counts");
+        (await Health(null, ["MAIL_ADMIN"])).Should().Be(HttpStatusCode.OK, "BlueID 1.27: the BlueID admin role MAIL_ADMIN is a mail administrator");
+        (await Health(null, ["CHAT_ADMIN"])).Should().Be(HttpStatusCode.Forbidden, "another product's admin role");
         (await Health(null, null)).Should().Be(HttpStatusCode.Forbidden);
         (await Health(null, ["USER_ADMIN"])).Should().Be(HttpStatusCode.Forbidden, "only the whole tenant's administrator counts");
         (await Health(["Mail.ComplianceReader"], null)).Should().Be(HttpStatusCode.Forbidden, "compliance readers read the audit only");
+    }
+
+    [Fact]
+    public async Task The_BlueID_admin_role_MAIL_ADMIN_opens_BlueMails_own_administration()
+    {
+        // BlueID 1.27 (contract 3.1): bid_admin_roles MAIL_ADMIN on BlueMail's own token, no application role Mail.Admin.
+        var (sub, tid, email) = NewPerson();
+        using var plain = stack.BlueIdClient(stack.BlueId.UserToken(sub, tid, email));
+        (await plain.GetAsync("/api/v1/admin/policies")).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        using var admin = stack.BlueIdClient(stack.BlueId.UserToken(sub, tid, email, tweak: c => c["bid_admin_roles"] = new[] { "MAIL_ADMIN" }));
+        var r = await admin.GetAsync("/api/v1/admin/policies");
+        r.StatusCode.Should().Be(HttpStatusCode.OK, await r.Content.ReadAsStringAsync());
     }
 
     [Fact]

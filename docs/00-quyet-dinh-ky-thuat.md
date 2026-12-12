@@ -712,3 +712,17 @@ mục, máy chủ trả `403 feedback_disabled`. BlueAdmin đọc qua `GET /blue
 
 Phương án bỏ: luôn giữ người gửi rồi chỉ ẩn khi trả cho BlueAdmin (dữ liệu vẫn dẫn về người không đồng ý); gửi góp ý qua thư tới
 quản trị viên (không lọc, không thống kê được, lộ người gửi).
+
+## D48. Vai trò quản trị BlueID `MAIL_ADMIN` là quản trị viên thư (BlueID 1.27, 2026-12-13)
+
+Bối cảnh: từ hợp đồng 1.27, quản trị viên toàn cục gán cho người các vai trò quản trị sản phẩm `MAIL_ADMIN`, `CHAT_ADMIN`,
+`DRIVE_ADMIN`, `OFFICE_ADMIN` (toàn tenant, có trong `bid_admin_roles` của mọi thẻ); BlueID không cho chúng quyền gì, sản phẩm quyết
+định chúng mở gì (hợp đồng mục 3.1). Như Exchange Administrator của Microsoft 365, và như BlueChat với `CHAT_ADMIN`.
+
+Quyết định: `MAIL_ADMIN` trong `bid_admin_roles` = vai trò ứng dụng `Mail.Admin`: quản trị thư của tenant ở BlueMail (`/api/v1/admin`,
+trang Quản trị) và ở hợp đồng BlueAdmin (`/blueadmin/v1`). Không cho quản trị nền tảng (`Mail.PlatformAdmin` vẫn riêng). Vai trò
+quản trị của sản phẩm khác và các vai trò BlueID khác (`USER_ADMIN`…) không cho gì ở BlueMail; `GLOBAL_ADMIN` vẫn chỉ tính ở hợp đồng
+BlueAdmin (D42). Phép thử: unit `BlueIdCallerTests`, integration `AdminCenterTests`.
+
+Phương án bỏ: bỏ qua `MAIL_ADMIN` (quản trị viên gán vai trò ở BlueID mà BlueMail không theo, phải gán thêm `Mail.Admin` ở từng ứng
+dụng).
