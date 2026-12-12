@@ -31,6 +31,24 @@ public sealed class HostStartupTests(StackFixture stack)
         act.Should().NotThrow();
     }
 
+    /// <summary>BUG-077: the requests per client IP and minute come from BM_API_RATE_PER_MINUTE; past them, 429 with Retry-After.</summary>
+    [Fact]
+    public async Task The_request_limit_per_client_is_configurable_and_says_when_to_come_back()
+    {
+        using var factory = new WebApplicationFactory<BlueMail.Api.ApiAssemblyMarker>()
+            .WithWebHostBuilder(b => stack.WithBlueId(b.UseEnvironment("Testing")).UseSetting("BM_API_RATE_PER_MINUTE", "3"));
+        using var client = factory.CreateClient();
+        for (var i = 0; i < 3; i++)
+        {
+            (await client.GetAsync("/health")).StatusCode.Should().Be(System.Net.HttpStatusCode.OK, $"request {i + 1} of 3");
+        }
+
+        using var refused = await client.GetAsync("/health");
+        refused.StatusCode.Should().Be(System.Net.HttpStatusCode.TooManyRequests);
+        refused.Headers.RetryAfter!.Delta!.Value.Should().BeGreaterThan(TimeSpan.Zero).And.BeLessThanOrEqualTo(TimeSpan.FromMinutes(1));
+        (await refused.Content.ReadAsStringAsync()).Should().Contain("rate_limited");
+    }
+
     /// <summary>
     /// The IMAP process registers only the infrastructure, the store and BlueID (no sending core): everything BlueID's
     /// registration brings must resolve from that (BUG-131: the directory mirror needed the DKIM key service and IMAP did not start).
