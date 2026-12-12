@@ -29,6 +29,8 @@ export function RecipientField({ label, field, value, onChange, ourDomains, auto
   const [text, setText] = useState("");
   const [options, setOptions] = useState<Suggestion[]>([]);
   const timer = useRef<number | undefined>(undefined);
+  // The text the latest suggestion request was for: an answer for anything else is stale (BUG-130).
+  const asked = useRef<string | null>(null);
   const ours = ourDomains.map((d) => d.toLowerCase());
 
   useEffect(() => () => window.clearTimeout(timer.current), []);
@@ -40,6 +42,8 @@ export function RecipientField({ label, field, value, onChange, ourDomains, auto
     if (fresh.length) onChange([...value, ...fresh]);
     setText(invalid.join(", "));
     setOptions([]); // suggestions belonged to the text just added (BUG-097)
+    window.clearTimeout(timer.current);
+    asked.current = null; // and so does a request still on its way (BUG-130)
   };
 
   const search = (q: string) => {
@@ -48,12 +52,15 @@ export function RecipientField({ label, field, value, onChange, ourDomains, auto
     // picked by Enter instead of the typed address (BUG-097).
     setOptions((prev) => prev.filter((o) => stillMatches(o, q)));
     window.clearTimeout(timer.current);
+    asked.current = null;
     if (q.trim().length < 2) {
       setOptions([]);
       return;
     }
     timer.current = window.setTimeout(() => {
-      void composeApi.suggest(q).then(setOptions, () => setOptions([]));
+      asked.current = q;
+      const current = () => asked.current === q;
+      void composeApi.suggest(q).then((s) => current() && setOptions(s), () => current() && setOptions([]));
     }, 200);
   };
 
