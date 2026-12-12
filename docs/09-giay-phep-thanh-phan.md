@@ -36,24 +36,25 @@ JWT RS256 của service account ký bằng `System.Security.Cryptography`.
 
 | Gói | Phiên bản | Giấy phép | Lý do |
 |---|---|---|---|
-| Microsoft.EntityFrameworkCore | 10.0.15 | MIT | ORM |
-| Microsoft.EntityFrameworkCore.Design | 10.0.15 | MIT | Công cụ migration (chỉ lúc build) |
-| Microsoft.EntityFrameworkCore.Relational | 10.0.15 | MIT | ORM |
+| Microsoft.EntityFrameworkCore | 10.0.16 | MIT | ORM |
+| Microsoft.EntityFrameworkCore.Design | 10.0.16 | MIT | Công cụ migration (chỉ lúc build) |
+| Microsoft.EntityFrameworkCore.Relational | 10.0.16 | MIT | ORM |
 | Npgsql.EntityFrameworkCore.PostgreSQL | 10.0.4 | PostgreSQL License | Trình cung cấp EF cho PostgreSQL |
 | Npgsql | 10.0.4 | PostgreSQL License | Trình kết nối PostgreSQL (đường nóng SMTP/IMAP) |
 | Hangfire.AspNetCore | 1.8.25 | LGPL-3.0 (dùng như thư viện, không sửa) | Việc nền định kỳ + Dashboard (spec mục 1; docs/00 D35) |
 | Hangfire.PostgreSql | 1.21.1 | LGPL-3.0 | Lưu việc Hangfire trong PostgreSQL, schema `hangfire` |
 | Newtonsoft.Json | 13.0.4 | MIT | Phụ thuộc của Hangfire; ghim bản vá (11.0.1 có GHSA-5crp-9r3c-p9vr) |
+| Microsoft.Bcl.Cryptography | 10.0.16 | MIT (dotnet/runtime) | Phụ thuộc của Microsoft.IdentityModel.Tokens; ghim bản vá (10.0.2 có GHSA-jhxf-6qff-p2jg) |
 | EFCore.NamingConventions | 10.0.1 | Apache-2.0 | Tên bảng/cột snake_case |
-| Microsoft.AspNetCore.Identity.EntityFrameworkCore | 10.0.15 | MIT | ASP.NET Core Identity |
-| Microsoft.AspNetCore.DataProtection.EntityFrameworkCore | 10.0.15 | MIT | Lưu khoá Data Protection trong PostgreSQL |
-| System.Security.Cryptography.Pkcs | 10.0.15 | MIT (dotnet/runtime) | S/MIME: ký và mã hoá CMS (`SignedCms`, `EnvelopedCms`) trong `BlueMail.Smime`; ngoại lệ duy nhất của "chỉ BCL" cho mật mã (docs/00 D44) |
+| Microsoft.AspNetCore.Identity.EntityFrameworkCore | 10.0.16 | MIT | ASP.NET Core Identity |
+| Microsoft.AspNetCore.DataProtection.EntityFrameworkCore | 10.0.16 | MIT | Lưu khoá Data Protection trong PostgreSQL |
+| System.Security.Cryptography.Pkcs | 10.0.16 | MIT (dotnet/runtime) | S/MIME: ký và mã hoá CMS (`SignedCms`, `EnvelopedCms`) trong `BlueMail.Smime`; ngoại lệ duy nhất của "chỉ BCL" cho mật mã (docs/00 D44) |
 | HtmlSanitizer | 11.0.26 | MIT | Lọc HTML thư đến phía máy chủ (PROMPT 1, 6.3); kéo theo AngleSharp 1.10.0 và AngleSharp.Css 1.4.0 (MIT) |
 | OpenIddict.AspNetCore | 7.9.0 | Apache-2.0 | Máy chủ OIDC (BlueID) |
 | OpenIddict.EntityFrameworkCore | 7.9.0 | Apache-2.0 | Lưu ứng dụng/thẻ OIDC |
 | BlueID.AspNetCore | 1.18.1 (GitHub Packages) | Nội bộ bộ Blue (cùng chủ sở hữu, không khai giấy phép trong gói) | Tích hợp BlueID: kiểm thẻ, sự kiện SET, danh bạ có delta, mật khẩu ứng dụng (docs/13) |
-| Microsoft.AspNetCore.Authentication.JwtBearer | 10.0.15 | MIT | API kiểm thẻ truy cập; IMAP/SMTP kiểm thẻ XOAUTH2/OAUTHBEARER (JsonWebTokenHandler) |
-| Microsoft.AspNetCore.Authentication.OpenIdConnect | 10.0.15 | MIT | Web đăng nhập qua BlueID theo mẫu BFF (code + PKCE, private_key_jwt; docs/13 3.3) |
+| Microsoft.AspNetCore.Authentication.JwtBearer | 10.0.16 | MIT | API kiểm thẻ truy cập; IMAP/SMTP kiểm thẻ XOAUTH2/OAUTHBEARER (JsonWebTokenHandler) |
+| Microsoft.AspNetCore.Authentication.OpenIdConnect | 10.0.16 | MIT | Web đăng nhập qua BlueID theo mẫu BFF (code + PKCE, private_key_jwt; docs/13 3.3) |
 | MediatR | 12.5.0 | Apache-2.0 | CQRS (bản Apache cuối, không nâng lên 13+) |
 | FluentValidation | 12.2.0 | Apache-2.0 | Kiểm dữ liệu vào |
 | FluentValidation.DependencyInjectionExtensions | 12.2.0 | Apache-2.0 | Đăng ký validator |
@@ -63,14 +64,14 @@ JWT RS256 của service account ký bằng `System.Security.Cryptography`.
 | StackExchange.Redis | 3.4.35 | MIT | Kết nối Valkey |
 | AWSSDK.S3 | 4.1.2 | Apache-2.0 | Kết nối kho S3 |
 | Swashbuckle.AspNetCore | 10.3.1 | MIT | Swagger |
-| Microsoft.Extensions.Caching.Memory | 10.0.15 | MIT | Đệm trong bộ nhớ |
+| Microsoft.Extensions.Caching.Memory | 10.0.16 | MIT | Đệm trong bộ nhớ |
 | Microsoft.NET.Test.Sdk | 18.12.0 | MIT | Kiểm thử |
 | xunit | 2.9.3 | Apache-2.0 | Kiểm thử |
 | xunit.runner.visualstudio | 3.1.5 | Apache-2.0 | Kiểm thử |
 | FluentAssertions | 7.2.0 | Apache-2.0 | Kiểm thử (bản ≥ 8 là thương mại) |
 | Testcontainers.PostgreSql | 4.17.0 | MIT | Kiểm thử tích hợp |
-| Microsoft.AspNetCore.Mvc.Testing | 10.0.15 | MIT | Kiểm thử tích hợp |
-| Microsoft.AspNetCore.SignalR.Client | 10.0.15 | MIT | Kiểm thử tích hợp: máy khách SignalR thật nối vào hub thư |
+| Microsoft.AspNetCore.Mvc.Testing | 10.0.16 | MIT | Kiểm thử tích hợp |
+| Microsoft.AspNetCore.SignalR.Client | 10.0.16 | MIT | Kiểm thử tích hợp: máy khách SignalR thật nối vào hub thư |
 | SharpFuzz | 2.3.0 | MIT | Fuzzing (libFuzzer/AFL) cho bộ phân tích tự viết |
 
 ## npm
