@@ -8,6 +8,7 @@ using BlueMail.MailStore;
 using FluentValidation;
 using MediatR;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace BlueMail.Application;
 
@@ -51,7 +52,7 @@ public static class ApplicationServices
     /// <summary>Drafts, sending and the dispatcher: used by the API and by BlueMail.Outbound (no ICurrentUser needed).</summary>
     public static IServiceCollection AddBlueMailSendingCore(this IServiceCollection services)
     {
-        services.AddScoped<Features.Sending.DkimKeyService>();
+        services.TryAddScoped<Features.Sending.DkimKeyService>(); // BlueID registration may have added it
         services.AddScoped<Features.SecureMail.SmimeService>();
         services.AddScoped<Features.SecureMail.SmimeSending>();
         services.AddSingleton<Features.SecureMail.SmimeRevocation>();

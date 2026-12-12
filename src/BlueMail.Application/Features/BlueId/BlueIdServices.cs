@@ -1,6 +1,7 @@
 using BlueID.AspNetCore;
 using BlueMail.Infrastructure.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using StackExchange.Redis;
 
 namespace BlueMail.Application.Features.BlueId;
@@ -23,6 +24,8 @@ public static class BlueIdServices
         });
         services.AddMemoryCache();
         services.AddSingleton<BlueIdMailRevocations>();
+        // The mirror gives a domain that arrives its DKIM key (BUG-123); IMAP has no sending core, so bring it here (BUG-131).
+        services.TryAddScoped<Sending.DkimKeyService>();
         services.AddScoped<BlueIdDirectoryMirror>();
         services.AddScoped<BlueIdDirectorySync>();
         services.AddScoped<BlueMail.MailStore.IAddressDirectory, BlueIdAddressDirectory>(); // MX and internal delivery (docs/13 3.5)

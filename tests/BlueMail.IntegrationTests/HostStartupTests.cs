@@ -1,6 +1,11 @@
 using BlueMail.IntegrationTests.Infrastructure;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using BlueMail.Application.Features.BlueId;
+using BlueMail.Infrastructure;
+using BlueMail.Infrastructure.Configuration;
+using BlueMail.MailStore;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace BlueMail.IntegrationTests;
@@ -22,6 +27,35 @@ public sealed class HostStartupTests(StackFixture stack)
         {
             using var scope = factory.Services.CreateScope();
             scope.ServiceProvider.GetRequiredService<BlueMail.Application.Features.Admin.Users.UserProvisioning>();
+        };
+        act.Should().NotThrow();
+    }
+
+    /// <summary>
+    /// The IMAP process registers only the infrastructure, the store and BlueID (no sending core): everything BlueID's
+    /// registration brings must resolve from that (BUG-131: the directory mirror needed the DKIM key service and IMAP did not start).
+    /// </summary>
+    [Fact]
+    public void BlueId_services_resolve_with_only_the_infrastructure_and_the_store_as_in_the_IMAP_process()
+    {
+        _ = stack.Api; // the environment of the stack is set
+        var config = new ConfigurationBuilder().AddEnvironmentVariables().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["BM_BLUEID_ISSUER"] = FakeBlueId.Issuer,
+            ["BM_BLUEID_RESOURCE"] = FakeBlueId.MailResource,
+            ["BM_BLUEID_KEY_FILE"] = FakeBlueId.WriteClientKey(),
+        }).Build();
+        var services = new ServiceCollection();
+        services.AddSingleton<IConfiguration>(config);
+        services.AddLogging();
+        services.AddBlueMailInfrastructure(BmSettings.Load(config));
+        services.AddBlueMailMailStore();
+        services.AddBlueMailBlueId(BlueIdSettings.Load(config));
+        var act = () =>
+        {
+            using var provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateOnBuild = true, ValidateScopes = true });
+            using var scope = provider.CreateScope();
+            scope.ServiceProvider.GetRequiredService<BlueIdDirectorySync>();
         };
         act.Should().NotThrow();
     }
