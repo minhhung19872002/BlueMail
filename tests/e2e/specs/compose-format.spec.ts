@@ -90,8 +90,12 @@ async function insertSignature(page: Page, name: string) {
   await dialog.locator(".ProseMirror").fill(`Phạm Thu Hoa — ${name}`);
   await dialog.getByRole("checkbox", { name: "Mặc định cho thư mới" }).uncheck();
   await dialog.getByRole("checkbox", { name: /Mặc định khi trả lời/ }).uncheck();
+  // Wait for the save itself: the dialog's editor also shows the name, and leaving the page early cancels the POST.
+  const saved = page.waitForResponse((r) => r.url().endsWith("/api/v1/mail/signatures") && r.request().method() === "POST");
   await dialog.getByRole("button", { name: "Đồng ý" }).click();
-  await expect(page.getByText(name).first()).toBeVisible();
+  expect((await saved).ok()).toBeTruthy();
+  await expect(dialog).toBeHidden();
+  await expect(page.getByText(name, { exact: true }).first()).toBeVisible();
 
   await page.goto("/mail/inbox");
   await openCompose(page);
