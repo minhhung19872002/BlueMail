@@ -72,4 +72,21 @@ public class BlueIdCallerTests
         BlueIdApiAuthentication.Caller(Token([.. person, ("bid_admin_roles", "CHAT_ADMIN"), ("bid_admin_roles", "USER_ADMIN")]))!
             .Roles.Should().BeEmpty("another product's admin role or a BlueID role gives nothing in mail");
     }
+
+    [Fact]
+    public void Platform_administration_needs_BlueIDs_platform_operator_who_is_also_a_mail_administrator()
+    {
+        // docs/13 R8, D49: BlueID adds no application role; PLATFORM_ADMIN (platform tenant only) and MAIL_ADMIN in one token.
+        var person = Lan.Where(c => c.Item1 != "roles").ToArray();
+        var both = BlueIdApiAuthentication.Caller(Token([.. person, ("bid_admin_roles", "PLATFORM_ADMIN"), ("bid_admin_roles", "MAIL_ADMIN")]))!;
+        both.Roles.Should().Contain("Mail.PlatformAdmin");
+        BlueIdApiAuthentication.PermissionsFor(both.Roles).Should().BeEquivalentTo(Permissions.For(isPlatformAdmin: true, isTenantAdmin: true));
+
+        BlueIdApiAuthentication.Caller(Token([.. person, ("bid_admin_roles", "PLATFORM_ADMIN")]))!.Roles
+            .Should().BeEmpty("a platform operator without the mail administrator role does not run mail");
+        BlueIdApiAuthentication.Caller(Token([.. person, ("bid_admin_roles", "MAIL_ADMIN")]))!.Roles
+            .Should().NotContain("Mail.PlatformAdmin", "a tenant's mail administrator");
+        BlueIdApiAuthentication.Caller(Token([.. person, ("roles", "Mail.PlatformAdmin")]))!.Roles
+            .Should().NotContain("Mail.PlatformAdmin", "the platform role never comes from the roles claim");
+    }
 }

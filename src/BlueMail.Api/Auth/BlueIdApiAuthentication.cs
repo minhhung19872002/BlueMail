@@ -23,9 +23,13 @@ internal static class BlueIdApiAuthentication
     public const string MailAdminRole = "MAIL_ADMIN";
     public const string ComplianceRole = "Mail.ComplianceReader";
 
+    /// <summary>BlueID's role of the platform operators (claim bid_admin_roles, contract 1.22): only people of the platform tenant have it.</summary>
+    public const string PlatformAdminRole = "PLATFORM_ADMIN";
+
     /// <summary>
-    /// BlueMail's platform administration (tenants, sending IPs, warm-up): a role of BlueMail's resource that only people of the BlueID
-    /// platform tenant are given (docs/13 R8, decided 2026-11-30). Same permissions as the embedded platform administrator.
+    /// BlueMail's platform administration (tenants, sending IPs, warm-up), same permissions as the embedded platform administrator.
+    /// An internal role name only: a token gets it from bid_admin_roles PLATFORM_ADMIN + MAIL_ADMIN (docs/13 R8, docs/00 D49), never
+    /// from its roles claim.
     /// </summary>
     public const string PlatformRole = "Mail.PlatformAdmin";
 
@@ -150,9 +154,18 @@ internal static class BlueIdApiAuthentication
         var roles = p.FindAll("roles").Concat(p.FindAll(ClaimTypes.Role)).Select(c => c.Value).ToHashSet(StringComparer.Ordinal);
         // BlueID 1.27 (contract 3.1): the tenant-wide BlueID admin role MAIL_ADMIN ("Mail administrator") is BlueMail's tenant
         // administrator, the same as the application role Mail.Admin (as BlueChat does with CHAT_ADMIN).
-        if (AdminCenterAccess.BlueIdAdminRoles(p).Contains(MailAdminRole))
+        var blueIdAdminRoles = AdminCenterAccess.BlueIdAdminRoles(p);
+        if (blueIdAdminRoles.Contains(MailAdminRole))
         {
             roles.Add(AdminRole);
+        }
+
+        // docs/13 R8 (BlueID docs/00 D77): BlueID adds no application role for platform operators; the platform administration of
+        // mail needs both PLATFORM_ADMIN (only people of BlueID's platform tenant have it) and MAIL_ADMIN in the same token (D49).
+        roles.Remove(PlatformRole);
+        if (blueIdAdminRoles.Contains(PlatformAdminRole) && blueIdAdminRoles.Contains(MailAdminRole))
+        {
+            roles.Add(PlatformRole);
         }
 
         var licenses = p.FindAll("lic").Select(c => c.Value).ToHashSet(StringComparer.Ordinal);

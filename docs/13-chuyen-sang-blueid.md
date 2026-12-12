@@ -123,7 +123,7 @@ cục bộ ngoài kho, đã gỡ (docs/00 D37).
 mục 13); R2 ◐ → `POST|DELETE /directory/v1/users/{id}/licenses` (thẻ uỷ quyền `directory.readwrite` của quản trị viên); R3 ✅ cho
 ứng dụng của bộ Blue (máy khách công khai), ứng dụng thư của hãng khác vẫn dùng mật khẩu ứng dụng; R4 ✅ `tenantStatusBaseUrl`;
 R5 ✅ (mục 3.4, đã dùng ở B1); R6 ✅ BlueID BUG-122 (BlueMail vẫn dùng `form_post`, cả hai cách đều được); R7 ✅
-`BID_SEED_SAMPLE_LICENSES`; R8 (`Mail.PlatformAdmin`) chưa có trả lời. (2026-12-06) BlueID 1.22/1.23 không thêm vai trò đó, nhưng thẻ của người điều hành nền tảng nay có `PLATFORM_ADMIN` trong `bid_admin_roles` (chỉ gán được cho người của tenant nền tảng) — dùng nó thay `Mail.PlatformAdmin` là việc chủ sản phẩm quyết; BlueMail chưa đổi (D42 chỉ dùng `GLOBAL_ADMIN` cho hợp đồng của BlueAdmin). Gói `BlueID.AspNetCore` 1.19.0 (không đổi API).
+`BID_SEED_SAMPLE_LICENSES`; R8 ✅ 2026-12-13 (BlueID D77, BlueMail D49): `PLATFORM_ADMIN` + `MAIL_ADMIN` trong `bid_admin_roles`. (2026-12-06) BlueID 1.22/1.23 không thêm vai trò đó, nhưng thẻ của người điều hành nền tảng nay có `PLATFORM_ADMIN` trong `bid_admin_roles` (chỉ gán được cho người của tenant nền tảng) — dùng nó thay `Mail.PlatformAdmin` là việc chủ sản phẩm quyết; BlueMail chưa đổi (D42 chỉ dùng `GLOBAL_ADMIN` cho hợp đồng của BlueAdmin). Gói `BlueID.AspNetCore` 1.19.0 (không đổi API).
 
 - **R1. Giữ chỗ địa chỉ cho đối tượng của sản phẩm** (hộp thư dùng chung, phòng họp). Cần: (a) `PUT /internal/v1/addresses/{address}`
   `{ "tid", "kind": "shared_mailbox|room", "objectId", "displayName" }` (phạm vi mới, vd. `internal.addresses.write`, chỉ tài nguyên
@@ -155,10 +155,14 @@ R5 ✅ (mục 3.4, đã dùng ở B1); R6 ✅ BlueID BUG-122 (BlueMail vẫn dù
   vào dữ liệu mẫu, khi có thì bỏ bước này): trên BlueID dev, `admin@blue.test` (mật khẩu đặt lại qua "Forgot your password?" + Mailpit,
   lưu ở tệp cục bộ ngoài kho, không ghi vào kho) → Tổ chức → tenant → "Thêm gói" `mail.standard` (bluemail.test 50 ghế, acme.test
   10100 ghế); `admin@bluemail.test` → Users → Licences gán `mail.standard` cho Alex Admin, Emma Smith, Minh Jensen, Wei Kim, Yara Lê.
-- **R8. Vai trò quản trị nền tảng của BlueMail** (quyết định 2026-11-30): tài nguyên `https://api.mail.blue.test` khai thêm vai trò
+- **R8. Vai trò quản trị nền tảng của BlueMail** (✅ 2026-12-13: BlueID không thêm vai trò ứng dụng; BlueMail dùng `PLATFORM_ADMIN` cùng `MAIL_ADMIN` trong `bid_admin_roles`, D49) (quyết định 2026-11-30): tài nguyên `https://api.mail.blue.test` khai thêm vai trò
   `Mail.PlatformAdmin` (cạnh `Mail.Admin`, `Mail.ComplianceReader`), cho quyền `mail.platform.tenants.*` cùng quyền quản trị tenant
   như quản trị nền tảng nhúng. Cần BlueID: thêm vai trò này vào tài nguyên BlueMail (dev và mẫu) và bảo đảm chỉ gán được cho thành
   viên tenant nền tảng (BlueMail không tự dựa vào tên/mã tenant nền tảng).
+  **Bước tay ở BlueID dev** (dữ liệu mẫu chỉ có `PLATFORM_ADMIN` cho `admin@blue.test`, `e2e-operator@blue.test`; seeder không gán lại
+  tài khoản đã có): người điều hành (có `RolesWrite`) gán `MAIL_ADMIN` toàn tenant cho người cần quản trị nền tảng thư, qua cổng BlueID
+  (Vai trò quản trị) hoặc `POST /admin/v1/admin-role-assignments` (schema `AssignAdminRole`, BlueID docs/openapi/admin-v1.json), rồi
+  đăng nhập lại để thẻ mang cả hai mã trong `bid_admin_roles`.
 - **R9. Tên miền nào có thư ở BlueMail** (phát hiện 2026-11-30; ✅ 2026-12-06: BlueID hợp đồng 1.21 `supportedServices` + sự kiện
   `tenant.domain_updated`, BlueMail dùng làm định tuyến D39 khi tên miền đến / khi BlueID đổi): `/directory/v1/domains` chỉ có `verified`, `isDefault`,
   `federated`; BlueMail đang nhận thư cho mọi tên miền đã xác minh của tenant. BlueID dev gán `doitac.test` (đã xác minh, không

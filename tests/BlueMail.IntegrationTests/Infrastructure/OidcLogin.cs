@@ -21,11 +21,6 @@ public static class OidcLogin
         var db = scope.ServiceProvider.GetRequiredService<BlueMail.Infrastructure.Persistence.BlueMailDbContext>();
         var user = await db.Users.IgnoreQueryFilters().AsNoTracking().SingleAsync(u => u.PrimaryEmail == email.ToLowerInvariant() && u.DeletedAt == null);
         var roles = new List<string>();
-        if (user.IsPlatformAdmin)
-        {
-            roles.Add("Mail.PlatformAdmin");
-        }
-
         if (user.IsTenantAdmin)
         {
             roles.Add("Mail.Admin");
@@ -33,6 +28,12 @@ public static class OidcLogin
 
         return stack.BlueId.UserToken(user.Id.ToString(), user.TenantId.ToString(), user.PrimaryEmail, [.. roles], ["mail.standard"], tweak: c =>
         {
+            if (user.IsPlatformAdmin)
+            {
+                // A platform operator of BlueID who is also its mail administrator (docs/13 R8, docs/00 D49).
+                c["bid_admin_roles"] = new[] { "PLATFORM_ADMIN", "MAIL_ADMIN" };
+            }
+
             c["name"] = user.DisplayName ?? user.PrimaryEmail;
             if (user.Locale is { } locale)
             {

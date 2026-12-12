@@ -726,3 +726,18 @@ BlueAdmin (D42). Phép thử: unit `BlueIdCallerTests`, integration `AdminCenter
 
 Phương án bỏ: bỏ qua `MAIL_ADMIN` (quản trị viên gán vai trò ở BlueID mà BlueMail không theo, phải gán thêm `Mail.Admin` ở từng ứng
 dụng).
+
+## D49. Quản trị nền tảng thư = `PLATFORM_ADMIN` và `MAIL_ADMIN` của BlueID (R8, 2026-12-13)
+
+Bối cảnh: R8 (docs/13) xin BlueID thêm vai trò ứng dụng `Mail.PlatformAdmin`. BlueID trả lời (BlueID docs/05 mục 13.12, docs/00 D77):
+không thêm vai trò ứng dụng; người điều hành nền tảng mang `PLATFORM_ADMIN` trong `bid_admin_roles` (hợp đồng 1.22, ở mọi thẻ), vai
+trò này không gán được qua API hay cổng, chỉ người của tenant nền tảng có, nên BlueMail không cần biết mã tenant nền tảng.
+
+Quyết định: quyền quản trị nền tảng của BlueMail (tenant, IP gửi, làm nóng, bảng job) cần **cả** `PLATFORM_ADMIN` **và** `MAIL_ADMIN`
+(D48) trong cùng một thẻ. `Mail.PlatformAdmin` chỉ còn là tên nội bộ, suy ra từ `bid_admin_roles`; giá trị đó trong claim `roles` bị
+bỏ qua. Lý do: quyền tối thiểu — người điều hành BlueID không tự động điều hành thư; người điều hành tenant nền tảng gán thêm cho mình
+`MAIL_ADMIN` khi cần, giống trước đây phải được gán `Mail.PlatformAdmin`. Phép thử: unit `BlueIdCallerTests`; integration dùng thẻ
+có hai vai trò này cho quản trị nền tảng mẫu (`OidcLogin`).
+
+Phương án bỏ: chỉ `PLATFORM_ADMIN` (mọi người điều hành BlueID thành quản trị nền tảng thư, rộng hơn cần); tự đọc mã tenant nền tảng
+(BlueMail phải biết cấu hình của BlueID).

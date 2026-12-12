@@ -101,7 +101,7 @@ Decisions: `docs/00-quyet-dinh-ky-thuat.md`. Bugs (including our own): `docs/08-
 - Policies: add a key to `PolicyKeys` and read it where it acts (`PolicyService`); `Every_policy_key_has_a_reader` enforces it.
 - Domain records come from `DomainRecordPlanner` (customer domains include `_spf.<platform>`); keep `scripts/dev-gen-zones.py`
   matching it, then `docker restart bluemail-dev-dns-1`. Integration tests use `stack.Dns` (`FakeDomainDns`) for DNS answers.
-- Platform administrators are BlueID people with the role `Mail.PlatformAdmin` (docs/13 R8); in tests the sample platform admin gets it in its token.
+- Platform administrators: BlueID `bid_admin_roles` PLATFORM_ADMIN + MAIL_ADMIN (docs/13 R8, D49; internal role `Mail.PlatformAdmin`); in tests the sample platform admin gets both in its token.
 
 ## Compliance and migration (Phase 10)
 - `BlueMail.Protocols.Imap`: shared reader/parser + import client (Phase 11 adds the server on the same parser). Interop:

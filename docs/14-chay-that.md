@@ -138,7 +138,7 @@ Các bước (phiên này làm, sau khi anh đồng ý; phối hợp phiên Driv
 - Tenant BlueStar: thêm và xác minh tên miền `mail.bluestar.com.vn` với `supportedServices` có `email` (BlueMail nhận làm
   Authoritative, D39). Không thêm `bluestar.com.vn` vào dịch vụ thư ở bước 1 (nếu BlueID đã có `bluestar.com.vn` cho tenant đó,
   để `supportedServices` **không** có `email`, BlueMail coi là Internal relay và không nhận thư cho nó).
-- Giấy phép `mail.standard` cho vài người thử; vai trò `Mail.Admin` cho người quản trị; `Mail.PlatformAdmin` (tenant nền tảng) cho anh.
+- Giấy phép `mail.standard` cho vài người thử; vai trò `Mail.Admin` cho người quản trị; quản trị nền tảng thư cho anh: vai trò `MAIL_ADMIN` cho người điều hành tenant nền tảng (họ đã có `PLATFORM_ADMIN`, D49).
 - Địa chỉ của người thử ở BlueID phải là `@mail.bluestar.com.vn` (địa chỉ chính hoặc bí danh).
 - Bí danh `postmaster@mail.bluestar.com.vn` và `abuse@mail.bluestar.com.vn` cho hộp thư của người quản trị: RFC 5321 bắt buộc có
   `postmaster@`, Google Postmaster/Microsoft SNDS gửi thư xác nhận tới đó; BlueMail không tự tạo (thiếu thì MX trả 550).
