@@ -22,6 +22,16 @@ public sealed class BlueIdMailEvents(BlueMailDbContext db, BlueIdDirectoryMirror
 {
     public const string LicenseRemoved = "license_removed";
 
+    /// <summary>
+    /// Events whose payload says only what changed (contract 7.2): the tenant's directory delta brings the new state. (1.25) a
+    /// deleted group is kept 30 days and may come back with group.restored.
+    /// </summary>
+    public static readonly IReadOnlySet<string> DirectoryEvents = new HashSet<string>(StringComparer.Ordinal)
+    {
+        "user.updated", "user.enabled", "user.restored", "user.converted", "group.created", "group.updated", "group.deleted",
+        "group.restored", "group.membership_changed", "org_unit.created", "org_unit.updated", "org_unit.deleted",
+    };
+
     /// <summary>"urn:blueid:event:user.disabled:v1" or "user.disabled" → "user.disabled".</summary>
     public static string Kind(string type)
     {
@@ -72,9 +82,7 @@ public sealed class BlueIdMailEvents(BlueMailDbContext db, BlueIdDirectoryMirror
             case "tenant.subscription_changed":
                 await SubscriptionAsync(e, ct);
                 break;
-            case "user.updated" or "user.enabled" or "user.restored" or "user.converted" or "group.created" or "group.updated" or "group.deleted" or "group.membership_changed"
-                or "org_unit.created" or "org_unit.updated" or "org_unit.deleted":
-                // The payload says only what changed (contract 7.2): the tenant's directory delta brings the new state.
+            case var kind when DirectoryEvents.Contains(kind):
                 jobs.Enqueue<Jobs.PeriodicJobs>(j => j.SyncBlueIdTenantAsync(e.TenantId, CancellationToken.None));
                 break;
             default:

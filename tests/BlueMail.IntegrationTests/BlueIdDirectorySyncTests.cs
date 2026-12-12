@@ -415,6 +415,42 @@ public sealed class BlueIdDirectorySyncTests(StackFixture stack)
         stack.BlueId.RemoveGroup(tid, sales.Id);
         await SyncAsync(tid);
         (await Db(db => db.Groups.IgnoreQueryFilters().Where(g => g.Id == group.Id).Select(g => g.DeletedAt).SingleAsync())).Should().NotBeNull();
+
+        // BlueID 1.25: restored within 30 days (group.restored), the same group comes back with its address, people and posting rules.
+        stack.BlueId.PutGroup(sales with { DisplayName = "Kinh doanh miền Bắc", Members = [binh.Sub, an.Sub] });
+        await SyncAsync(tid);
+        var back = await Db(db => db.Groups.IgnoreQueryFilters().SingleAsync(g => g.Id == group.Id));
+        back.Should().Match<Group>(g => g.DeletedAt == null && g.Email == $"kinhdoanh@{domain}" && g.WhoCanPost == GroupPostPermission.Anyone && !g.Moderated, "the rules the administrator set last");
+        (await People()).Should().BeEquivalentTo([BlueIdKeys.Of(binh.Sub), BlueIdKeys.Of(an.Sub)]);
+    }
+
+    [Fact]
+    public async Task Syncs_of_one_tenant_side_by_side_take_turns()
+    {
+        // BUG-132: the periodic round and a job a BlueID event queued synced the same tenant at once; both inserted the new domain
+        // (or person, or group) and one failed on the unique index.
+        var tid = Guid.NewGuid().ToString();
+        var domain = $"p{Guid.NewGuid():N}"[..12] + ".bid.test";
+        stack.BlueId.ServeTenant(tid, "Công ty Song Song", domain);
+        foreach (var who in new[] { "an", "binh", "chi" })
+        {
+            stack.BlueId.PutUser(Person(tid, who, domain, ["mail.standard"]));
+        }
+
+        stack.BlueId.PutGroup(new FakeBlueId.DirectoryGroup(Guid.NewGuid().ToString(), tid, "Cả nhà", $"canha@{domain}", []));
+        using var gate = new SemaphoreSlim(0);
+        var tasks = Enumerable.Range(0, 6).Select(_ => Task.Run(async () =>
+        {
+            await gate.WaitAsync();
+            return await SyncAsync(tid);
+        })).ToList();
+        gate.Release(tasks.Count);
+        await Task.WhenAll(tasks); // none fails
+
+        var tenantId = BlueIdKeys.Of(tid);
+        (await Db(db => db.Domains.IgnoreQueryFilters().CountAsync(d => d.TenantId == tenantId && d.DeletedAt == null))).Should().Be(1);
+        (await Db(db => db.Users.IgnoreQueryFilters().CountAsync(u => u.TenantId == tenantId))).Should().Be(3);
+        (await Db(db => db.Groups.IgnoreQueryFilters().CountAsync(g => g.TenantId == tenantId && g.DeletedAt == null))).Should().Be(1);
     }
 
     [Fact]

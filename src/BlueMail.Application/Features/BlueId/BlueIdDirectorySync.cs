@@ -74,7 +74,34 @@ public sealed class BlueIdDirectorySync(BlueMailDbContext db, BlueIdDirectoryMir
         return list;
     }
 
+    /// <summary>
+    /// One tenant's sync. One at a time per tenant across processes: the periodic round and the jobs BlueID events queue would
+    /// otherwise insert the same domain, person or group side by side and read the same delta token (a PostgreSQL session lock,
+    /// released at the end or with the connection).
+    /// </summary>
     public async Task<DirectorySyncResult> SyncTenantAsync(string tid, string? name, CancellationToken ct)
+    {
+        object[] key = ["bluemail.blueid-sync:" + tid];
+        await db.Database.OpenConnectionAsync(ct);
+        try
+        {
+            await db.Database.ExecuteSqlRawAsync("SELECT pg_advisory_lock(hashtextextended({0}, 0))", key, ct);
+            try
+            {
+                return await SyncTenantLockedAsync(tid, name, ct);
+            }
+            finally
+            {
+                await db.Database.ExecuteSqlRawAsync("SELECT pg_advisory_unlock(hashtextextended({0}, 0))", key, CancellationToken.None);
+            }
+        }
+        finally
+        {
+            await db.Database.CloseConnectionAsync();
+        }
+    }
+
+    private async Task<DirectorySyncResult> SyncTenantLockedAsync(string tid, string? name, CancellationToken ct)
     {
         var tenantId = await mirror.EnsureTenantAsync(tid, name, ct);
         await SyncDomainsAsync(tenantId, await TenantTokenAsync(tid, ct), ct);
@@ -335,6 +362,32 @@ public sealed class BlueIdDirectorySync(BlueMailDbContext db, BlueIdDirectoryMir
         }
     }
 
+    /// <summary>
+    /// BlueID 1.25: a deleted group is kept 30 days and may be restored with the same id. BlueMail's group comes back with its own
+    /// settings (posting rules, outside members); the people and nested groups BlueID had come again in membersDelta.added
+    /// (group.membership_changed follows group.restored), so the old ones are dropped first.
+    /// </summary>
+    private async Task<Group?> RestoredGroupAsync(string id, CancellationToken ct)
+    {
+        var group = await db.Groups.IgnoreQueryFilters().Where(x => x.BlueIdGroupId == id && x.DeletedAt != null)
+            .OrderByDescending(x => x.DeletedAt).FirstOrDefaultAsync(ct);
+        if (group is null)
+        {
+            return null;
+        }
+
+        group.DeletedAt = null;
+        group.BlueIdNestedGroups = [];
+        var now = DateTimeOffset.UtcNow;
+        foreach (var m in await db.GroupMembers.IgnoreQueryFilters().Where(m => m.GroupId == group.Id && m.UserId != null && m.DeletedAt == null).ToListAsync(ct))
+        {
+            m.DeletedAt = now;
+        }
+
+        log.LogInformation("BlueID group {Id} restored: BlueMail group {Group} is back", id, group.Id);
+        return group;
+    }
+
     private async Task<bool> ApplyGroupAsync(Guid tenantId, JsonElement g, Dictionary<Guid, HashSet<Guid>>? seen, CancellationToken ct)
     {
         var id = g.GetProperty("id").GetString()!;
@@ -354,6 +407,7 @@ public sealed class BlueIdDirectorySync(BlueMailDbContext db, BlueIdDirectoryMir
 
         if (mail is not null)
         {
+            group ??= await RestoredGroupAsync(id, ct);
             group ??= await db.Groups.IgnoreQueryFilters().FirstOrDefaultAsync(x => x.TenantId == tenantId && x.Email == mail && x.BlueIdGroupId == null && x.DeletedAt == null, ct);
             if (group is null)
             {
