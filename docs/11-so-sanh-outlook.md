@@ -130,7 +130,7 @@ Tự nghiệm thu (bắt đầu 2026-12-07): mỗi dòng ✅ cần một phép t
 
 | Outlook | BlueMail | Ghi chú |
 |---|---|---|
-| New Contact, Contact Group, Delete | ✅ | Kiểm: e2e `contact-details.spec.ts`, `outlook-extras.spec.ts` › "a contact can be shared…" (liên hệ mới, xoá); nhóm: integration `OrganizeTests.Contact_groups_are_created_renamed_filled_listed_and_deleted_only_by_their_owner` (giao diện nhóm chưa có e2e: đợt sau) |
+| New Contact, Contact Group, Delete | ✅ | Kiểm: e2e `contact-details.spec.ts`, `outlook-extras.spec.ts` › "a contact can be shared…" (liên hệ mới, xoá); nhóm: integration `OrganizeTests.Contact_groups_are_created_renamed_filled_listed_and_deleted_only_by_their_owner`; giao diện nhóm: e2e `outlook-audit2-people.spec.ts` › "Contact groups: new group, add a contact to it, filter by it, delete it" (1366×768, 375×812) (2026-12-13) |
 | Address Book (danh bạ tổ chức) | ✅ | Kiểm: e2e `outlook-audit2-people.spec.ts` › "Address Book: search the organisation directory and write to a colleague" |
 | Forward Contact (vCard), nhập/xuất | ✅ | vCard 2.1–4.0, CSV Google/Outlook · Kiểm: e2e `outlook-audit2-people.spec.ts` › "vCard import with nickname, manager and anniversary; export; merge duplicates" |
 | People Favorites (liên hệ yêu thích) | ✅ | Nút sao trên từng liên hệ, tab "Yêu thích" trong Danh bạ · Kiểm: e2e `outlook-batch.spec.ts` › "contact favorites…" (1366×768; điện thoại: cùng giao diện, bỏ qua có lý do trong spec) (2026-12-13) |

@@ -141,6 +141,81 @@ test("Mail Merge: one personal message per member of a contact group", async ({ 
   }
 });
 
+test("Contact groups: new group, add a contact to it, filter by it, delete it", async ({ page }) => {
+  const t = tag();
+  const group = `Nhóm ${t}`;
+  const name = `Thành viên ${t}`;
+  await signIn(page, "minh.jensen@bluemail.test", "/contacts");
+  // Leftovers of a failed run: groups and members named by this test.
+  for (const g of await call<{ id: string; name: string }[]>(page, "GET", "/api/v1/contacts/groups"))
+    if (/^Nhóm [0-9a-z]{1,6}$/.test(g.name)) await call(page, "DELETE", `/api/v1/contacts/groups/${g.id}`);
+  const stale = (await call<{ items: { id: string; displayName: string }[] }>(page, "GET", `/api/v1/contacts?q=${encodeURIComponent("Thành viên")}`)).items
+    .filter((c) => /^Thành viên [0-9a-z]{1,6}$/.test(c.displayName));
+  if (stale.length) await call(page, "POST", "/api/v1/contacts/delete", { ids: stale.map((c) => c.id) });
+  const contactId = await call<string>(page, "POST", "/api/v1/contacts", { displayName: name, emails: [{ value: `nhom-${t}@example.test`, label: null }], phones: [],
+    org: null, title: null, notes: null, groupIds: [], department: null, website: null, addresses: [], birthday: null, nickname: null, manager: null, anniversary: null });
+  const findGroup = async () => (await call<{ id: string; name: string; members: number }[]>(page, "GET", "/api/v1/contacts/groups")).find((g) => g.name === group);
+  try {
+    const loaded = (path: string) => page.waitForResponse((r) => new URL(r.url()).pathname === path && r.request().method() === "GET");
+    const answers = Promise.all([loaded("/api/v1/contacts/shares"), loaded("/api/v1/contacts/groups")]);
+    await page.reload();
+    await answers;
+
+    // New group.
+    await page.getByRole("button", { name: "Nhóm mới" }).click();
+    await page.getByRole("textbox", { name: "Tên nhóm" }).fill(group);
+    const created = page.waitForResponse((r) => new URL(r.url()).pathname === "/api/v1/contacts/groups" && r.request().method() === "POST");
+    await page.getByRole("dialog").getByRole("button", { name: /OK|Đồng ý/ }).last().click();
+    expect((await created).ok()).toBeTruthy();
+    const made = await findGroup();
+    expect(made?.members).toBe(0);
+
+    // Add the contact to it from the contact form.
+    await page.goto(`/contacts?q=${encodeURIComponent(name)}`);
+    await page.locator(".ant-list-item", { hasText: name }).getByRole("button", { name: "Sửa liên hệ" }).click();
+    const dialog = page.getByRole("dialog", { name: "Sửa liên hệ" });
+    const groupSelect = dialog.getByRole("combobox", { name: "Nhóm" });
+    const groupOption = page.locator(".ant-select-dropdown:visible .ant-select-item-option", { hasText: group });
+    await groupSelect.scrollIntoViewIfNeeded();
+    await expect(async () => {
+      if (!(await groupOption.isVisible())) await groupSelect.click({ force: true });
+      await expect(groupOption).toBeVisible({ timeout: 2_000 });
+    }).toPass({ timeout: 20_000 });
+    await groupOption.click();
+    await expectNoHorizontalScroll(page);
+    const saved = page.waitForResponse((r) => new URL(r.url()).pathname === `/api/v1/contacts/${contactId}` && r.request().method() === "PUT");
+    await dialog.locator(".ant-modal-footer .ant-btn-primary").click();
+    expect((await saved).request().postDataJSON().groupIds).toEqual([made!.id]);
+    await expect(dialog).toBeHidden();
+
+    // Filter by the group: only its member, with the group's tag; the option shows the count.
+    await page.goto("/contacts");
+    await page.getByRole("combobox", { name: "Nhóm" }).click({ force: true });
+    const filtered = page.waitForResponse((r) => new URL(r.url()).pathname === "/api/v1/contacts" && new URL(r.url()).searchParams.get("groupId") === made!.id);
+    await page.locator(".ant-select-dropdown:visible .ant-select-item-option", { hasText: `${group} (1)` }).click();
+    await filtered;
+    const rows = page.locator(".ant-list-item");
+    await expect(rows).toHaveCount(1);
+    await expect(rows.first()).toContainText(name);
+    await expect(rows.first().locator(".ant-tag", { hasText: group })).toBeVisible();
+    await expectNoHorizontalScroll(page);
+
+    // Delete the group: the contact stays, without the group.
+    await page.getByRole("button", { name: "Xoá nhóm" }).click();
+    const removed = page.waitForResponse((r) => new URL(r.url()).pathname === `/api/v1/contacts/groups/${made!.id}` && r.request().method() === "DELETE");
+    await page.getByRole("dialog").getByRole("button", { name: /OK|Đồng ý/ }).last().click();
+    expect((await removed).ok()).toBeTruthy();
+    expect(await findGroup()).toBeUndefined();
+    const [left] = (await call<{ items: { id: string; groupIds: string[] }[] }>(page, "GET", `/api/v1/contacts?q=${encodeURIComponent(name)}`)).items;
+    expect(left.id).toBe(contactId);
+    expect(left.groupIds).toEqual([]);
+  } finally {
+    await call(page, "POST", "/api/v1/contacts/delete", { ids: [contactId] });
+    const g = await findGroup();
+    if (g) await call(page, "DELETE", `/api/v1/contacts/groups/${g.id}`);
+  }
+});
+
 test("Tasks: important, colour category, the Important list, and a task made from a message that opens it again", async ({ page }) => {
   const subject = `Việc từ thư ${tag()}`;
   await signIn(page, "minh.jensen@bluemail.test");
