@@ -99,10 +99,11 @@ public sealed class DkimInteropTests
     public async Task We_verify_messages_signed_by_OpenDKIM_through_Postfix()
     {
         var marker = "odk-" + Guid.NewGuid().ToString("N")[..8];
-        var (code, stdout, stderr) = ToolsContainer.Exec("swaks", "--server", "10.77.0.30", "--from", "an@doitac.test", "--to", "lan@bluemail.test",
+        var (code, stdout, stderr) = ToolsContainer.Exec("swaks", "--server", "10.77.0.30", "--from", "an@doitac.test", "--to", "minh.jensen@bluemail.test",
             "--header", "Subject: OpenDKIM " + marker, "--body", "Nội dung kiểm tra\r\n\r\n");
         code.Should().Be(0, stdout + stderr);
 
+        // BUG-134: a BlueID sample person (docs/13 B6) in the database the dev MX uses.
         // Since Phase 3 Postfix relays to BlueMail.Mx, which verifies the OpenDKIM signature with BlueMail.Dkim and
         // stores the result: the check now covers the real receiving path, not only the library.
         string? dkim = null;
@@ -124,7 +125,7 @@ public sealed class DkimInteropTests
     private static string Psql(string sql)
     {
         var psi = new System.Diagnostics.ProcessStartInfo("docker") { RedirectStandardOutput = true, RedirectStandardError = true };
-        foreach (var a in new[] { "exec", Environment.GetEnvironmentVariable("BM_PG_CONTAINER") ?? "bluemail-dev-postgres-1", "psql", "-U", "bluemail", "-d", "bluemail", "-tAc", sql })
+        foreach (var a in new[] { "exec", Environment.GetEnvironmentVariable("BM_PG_CONTAINER") ?? "bluemail-dev-postgres-1", "psql", "-U", "bluemail", "-d", Environment.GetEnvironmentVariable("BM_DEV_DB") ?? "bluemail_blueid", "-tAc", sql })
         {
             psi.ArgumentList.Add(a);
         }
