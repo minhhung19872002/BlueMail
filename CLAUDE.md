@@ -40,6 +40,7 @@ Decisions: `docs/00-quyet-dinh-ky-thuat.md`. Bugs (including our own): `docs/08-
   (`tests/interop/*.py`); outputs go to `tests/interop/out/` (git-ignored).
 - New corpus message: add it to `tests/BlueMail.Corpus/generate.py`, regenerate, run `MimeCorpusTests`; record any
   intended difference with a reason in `python-differences.json`.
+- Interop tests run `docker compose` (ClamAV comparison): export `BM_BLUEID_KEY_FILE`/`BM_BLUEID_CA_FILE` first, as for every compose command (BUG-134).
 - Fuzz finds a crash: keep the saved input (`tests/interop/out/fuzz`), write a red unit test, fix, log in docs/08.
 - Never write EICAR or other AV-test files to the host disk (Windows Defender deletes them); stream them into containers.
 
