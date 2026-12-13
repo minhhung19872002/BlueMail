@@ -32,7 +32,8 @@ async function mailWithTwoFiles(page: Page, subject: string): Promise<void> {
     const chooser = page.waitForEvent("filechooser");
     await page.getByRole("button", { name: "Đính kèm tệp" }).click();
     await (await chooser).setFiles({ name: `tep-${n}.txt`, mimeType: "text/plain", buffer: Buffer.from(`Tệp số ${n}`, "utf8") });
-    await expect(page.locator(".bm-upload-name", { hasText: `tep-${n}.txt` })).toBeVisible();
+    // The uploaded file's chip (BUG-135: the uploading row of a 12-byte file may be gone before it is looked at).
+    await expect(page.locator(".bm-compose-atts .ant-tag", { hasText: `tep-${n}.txt` })).toBeVisible();
   }
   await expect(page.locator(".ant-modal, .bm-compose").getByRole("progressbar")).toHaveCount(0);
   const sent = page.waitForResponse((r) => /\/drafts\/[^/]+\/send$/.test(new URL(r.url()).pathname) && r.request().method() === "POST");
