@@ -517,6 +517,7 @@
   "mail.center.set.accentColor": "Màu nhấn",
   "mail.center.set.accentColor.help": "Màu của biểu tượng ở đầu trang thư web khi không có logo (#rrggbb).",
   "mail.center.audit.settings.update": "Đổi cài đặt thư của tổ chức",
+  "error.icon_not_found": "Ô ứng dụng này không có biểu tượng hoặc không tải được biểu tượng.",
   "error.logo_not_found": "Tổ chức chưa có logo hoặc không tải được logo.",
   "mail.card.title": "Thư",
   "mail.card.state.not_licensed": "Chưa có giấy phép thư",

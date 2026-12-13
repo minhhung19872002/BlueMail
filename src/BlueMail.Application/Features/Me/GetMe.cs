@@ -25,7 +25,8 @@ public sealed record MeDto(
     bool ExternalSenderBanner = true,
     bool DriveSave = false,
     string? DriveWebUrl = null,
-    bool Feedback = true);
+    bool Feedback = true,
+    bool LauncherTiles = false);
 
 public sealed class GetMeHandler(BlueMailDbContext db, ICurrentUser me, Admin.Policies.PolicyService policies,
     BlueMail.Infrastructure.Configuration.BmSettings settings) : IRequestHandler<GetMeQuery, MeDto>
@@ -53,6 +54,7 @@ public sealed class GetMeHandler(BlueMailDbContext db, ICurrentUser me, Admin.Po
             await policies.BoolAsync(row.TenantId, await policies.OrgUnitOfAsync(row.Id, ct), Admin.Policies.PolicyKeys.ExternalSenderBanner, ct),
             settings.DriveApiUrl is not null && settings.DriveResource is not null,
             settings.DriveApiUrl is not null && settings.DriveResource is not null ? settings.DriveWebUrl : null,
-            await FeedbackAreas.AllowedAsync(policies, row.TenantId, row.Id, ct));
+            await FeedbackAreas.AllowedAsync(policies, row.TenantId, row.Id, ct),
+            settings.AdminCenterUrl is not null && settings.AdminCenterResource is not null);
     }
 }

@@ -286,6 +286,15 @@ kbd { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; bor
 .bm-app-rail { display: flex; flex-direction: column; align-items: center; gap: 4px; padding-block: 8px; inline-size: 48px; flex: none;
   background: var(--bm-bg); border-inline-end: 1px solid var(--bm-border); }
 .bm-app-rail .ant-btn[aria-current="page"] { color: var(--bm-primary); background: color-mix(in srgb, var(--bm-primary) 12%, transparent); }
+/* The organisation's own apps (P-MAIL-18): a list of links in the rail's popover and in the phone menu. */
+.bm-org-apps { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; min-inline-size: 220px; max-inline-size: min(320px, 80vw);
+  max-block-size: 60vh; overflow-y: auto; }
+.bm-org-apps a { display: flex; align-items: center; gap: 10px; padding: 6px 8px; border-radius: 6px; color: var(--bm-text); }
+.bm-org-apps a:hover, .bm-org-apps a:focus-visible { background: color-mix(in srgb, var(--bm-primary) 10%, transparent); }
+.bm-org-app-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bm-tile-icon { inline-size: 24px; block-size: 24px; flex: none; border-radius: 4px; object-fit: contain; }
+.bm-tile-initial { display: inline-grid; place-items: center; font-size: 13px; font-weight: 600; color: #fff; background: var(--bm-primary); }
+.ant-menu .bm-tile-icon { inline-size: 18px; block-size: 18px; font-size: 11px; }
 .bm-nav-fav { visibility: hidden; }
 .bm-nav-item:hover .bm-nav-fav, .bm-nav-fav:focus-visible, .bm-nav-fav[aria-pressed="true"] { visibility: visible; }
 .bm-nav-fav[aria-pressed="true"] { color: var(--bm-warning, #b8860b); }

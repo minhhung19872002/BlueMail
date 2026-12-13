@@ -31,6 +31,7 @@ import { Ribbon } from "./Ribbon";
 import { useCompose } from "../modules/compose/composeStore";
 import { useMe } from "../session";
 import { BrandMark } from "./BrandMark";
+import { OrgAppsButton, TileIcon, useOrgApps } from "./OrgApps";
 import { OfflineBar } from "../offline/OfflineBar";
 import { useAdminSections } from "../modules/admin/adminSections";
 import { useUi, type Density, type ReadingPane, type ThemePreference } from "../store/ui";
@@ -80,6 +81,7 @@ export function AppShell() {
   const [newFolder, setNewFolder] = useState(false);
   const searchFolders = useMemo(() => settings?.searchFolders ?? [], [settings?.searchFolders]);
   const folderCounts = useSearchFolderCounts(searchFolders);
+  const orgApps = useOrgApps();
   useMailboxLive();
 
   const inboxUnread = labels.data ? countFor(systemViews[0]!, labels.data.labels) : 0;
@@ -259,6 +261,14 @@ export function AppShell() {
         { key: "/calendar", icon: <CalendarOutlined />, label: t("nav.calendar") },
         { key: "/tasks", icon: <CheckSquareOutlined />, label: t("nav.tasks") },
         { key: "/contacts", icon: <ContactsOutlined />, label: t("nav.contacts") },
+        // The organisation's own apps (P-MAIL-18): links to other sites, opened in a new tab.
+        ...(orgApps.length > 0 ? [{
+          type: "group" as const, key: "org-apps", label: t("nav.orgApps"),
+          children: orgApps.map((a) => ({
+            key: `tile:${a.id}`, icon: <TileIcon tile={a} />,
+            label: <a href={a.url} target="_blank" rel="noopener noreferrer" title={a.description ?? undefined}>{a.name}</a>,
+          })),
+        }] : []),
         { type: "divider" },
       );
     }
@@ -275,7 +285,7 @@ export function AppShell() {
     }
     return items;
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [labels.data, canAdmin, adminSections, t, qc, message, modal, location.pathname, navigate, settings?.favorites, narrow, searchFolders, folderCounts]);
+  }, [labels.data, canAdmin, adminSections, t, qc, message, modal, location.pathname, navigate, settings?.favorites, narrow, searchFolders, folderCounts, orgApps]);
 
   const saveLabel = async () => {
     const name = newLabel?.trim();
@@ -390,6 +400,7 @@ export function AppShell() {
               <Button type="text" icon={<ContactsOutlined />} aria-label={t("nav.contacts")} aria-current={location.pathname.startsWith("/contacts") ? "page" : undefined}
                 onClick={() => navigate("/contacts")} />
             </Tooltip>
+            <OrgAppsButton />
           </nav>
         )}
         <Layout className="bm-work">
@@ -416,7 +427,7 @@ export function AppShell() {
               selectedKeys={location.pathname.startsWith("/admin/") && adminSections[0] ? [`/admin/${adminSections[0].key}`] : [location.pathname, "fav:" + location.pathname]}
               items={navItems}
               onClick={({ key }) => {
-                if (key === "labels-head" || key === "fav-head") return;
+                if (key === "labels-head" || key === "fav-head" || key.startsWith("tile:")) return;
                 navigate(key.startsWith("fav:") ? key.slice(4) : key);
                 if (narrow && !collapsed) toggle();
               }}

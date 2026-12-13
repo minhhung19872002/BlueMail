@@ -44,6 +44,26 @@ public sealed class MeController(ISender mediator) : ControllerBase
         return File(logo.Content, logo.ContentType);
     }
 
+    /// <summary>The organisation's custom app tiles (P-MAIL-18, BlueAdmin contract 2.5); empty when BlueAdmin has none or cannot be reached.</summary>
+    [HttpGet("launcher-tiles")]
+    [SelfGuarded("The tiles of the caller's own organisation, read with the caller's own exchanged token.")]
+    public async Task<ApiResponse<BlueMail.Application.Features.Me.LauncherTilesDto>> LauncherTiles(CancellationToken ct) =>
+        ApiResponses.Ok(await mediator.Send(new BlueMail.Application.Features.Me.GetLauncherTilesQuery(BearerToken()), ct));
+
+    /// <summary>A tile's icon fetched through SafeHttpFetcher: the page may load images only from itself.</summary>
+    [HttpGet("launcher-tiles/{id}/icon")]
+    [SelfGuarded("An icon of a tile of the caller's own organisation only.")]
+    public async Task<IActionResult> LauncherTileIcon(string id, CancellationToken ct)
+    {
+        var icon = await mediator.Send(new BlueMail.Application.Features.Me.GetLauncherTileIconQuery(id, BearerToken()), ct);
+        Response.Headers.CacheControl = "private, max-age=3600";
+        return File(icon.Content, icon.ContentType);
+    }
+
+    /// <summary>The person's BlueID access token (the web's BFF puts it on every API call); never logged.</summary>
+    private string BearerToken() =>
+        Request.Headers.Authorization.ToString() is { } h && h.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase) ? h[7..].Trim() : "";
+
     [HttpGet("settings")]
     [SelfGuarded("The caller's own settings only.")]
     public async Task<ApiResponse<BlueMail.Application.Features.Me.MailSettings>> Settings(CancellationToken ct) =>

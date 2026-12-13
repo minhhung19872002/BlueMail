@@ -37,6 +37,8 @@ public static class ApplicationServices
         services.AddSingleton<Features.Mail.DriveClient>();
         services.AddScoped<Features.Mail.DriveAccess>();
         services.AddScoped<Features.Mail.DriveSharing>();
+        services.AddSingleton<Features.Me.LauncherTileSource>();
+        services.AddScoped<Features.Me.LauncherTiles>();
         services.AddScoped<Features.Mail.WopiHost>();
         services.AddScoped<Features.Sending.UploadService>();
         services.AddScoped<Features.Sending.LargeFiles>();

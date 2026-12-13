@@ -517,6 +517,7 @@
   "mail.center.set.accentColor": "Accent colour",
   "mail.center.set.accentColor.help": "Colour of the mark at the top of the mail web app when there is no logo (#rrggbb).",
   "mail.center.audit.settings.update": "Changed the organisation's mail settings",
+  "error.icon_not_found": "This app tile has no icon, or it cannot be loaded.",
   "error.logo_not_found": "The organisation has no logo, or it cannot be loaded.",
   "mail.card.title": "Mail",
   "mail.card.state.not_licensed": "No mail licence",
