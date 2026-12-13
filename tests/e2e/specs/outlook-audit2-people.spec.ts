@@ -113,7 +113,11 @@ test("Mail Merge: one personal message per member of a contact group", async ({ 
   const contactId = await call<string>(page, "POST", "/api/v1/contacts", { displayName: `Minh ${t}`, emails: [{ value: me.email, label: null }], phones: [], org: null,
     title: null, notes: null, groupIds: [groupId], department: null, website: null, addresses: [], birthday: null, nickname: null, manager: null, anniversary: null });
   try {
+    // BUG-136: a colleague's shared address book adds a select above the group one once the shares arrive; wait for both answers.
+    const loaded = (path: string) => page.waitForResponse((r) => new URL(r.url()).pathname === path && r.request().method() === "GET");
+    const answers = Promise.all([loaded("/api/v1/contacts/shares"), loaded("/api/v1/contacts/groups")]);
     await page.reload();
+    await answers;
     await page.getByRole("combobox", { name: "Nhóm" }).click({ force: true });
     await page.locator(".ant-select-dropdown:visible .ant-select-item-option", { hasText: group }).click();
     await page.getByRole("button", { name: "Trộn thư" }).click();

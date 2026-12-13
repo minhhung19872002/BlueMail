@@ -68,24 +68,37 @@ test("filter To me, the Schedule view and E-mail calendar", async ({ page }) => 
 test("a contact can be shared, and a meeting started from a contact", async ({ page }) => {
   const name = `Đối tác ${tag()}`;
   await signIn(page, "emma.smith@bluemail.test", "/contacts");
-  await page.getByRole("button", { name: "Liên hệ mới" }).click();
-  await page.getByRole("dialog").getByRole("textbox").first().fill(name);
-  await page.getByRole("dialog").locator("input[type=email]").first().fill(`${tag()}@doitac.test`);
-  await page.getByRole("dialog").getByRole("button", { name: "Lưu" }).click();
-  await expect(page.getByText(name)).toBeVisible();
+  try {
+    await page.getByRole("button", { name: "Liên hệ mới" }).click();
+    await page.getByRole("dialog").getByRole("textbox").first().fill(name);
+    await page.getByRole("dialog").locator("input[type=email]").first().fill(`${tag()}@doitac.test`);
+    await page.getByRole("dialog").getByRole("button", { name: "Lưu" }).click();
+    await expect(page.getByText(name)).toBeVisible();
 
-  await page.getByRole("button", { name: "Chia sẻ danh bạ" }).click();
-  const dialog = page.getByRole("dialog", { name: "Chia sẻ danh bạ của tôi" });
-  await dialog.getByRole("textbox", { name: "Địa chỉ email đồng nghiệp" }).fill("minh.jensen@bluemail.test");
-  const shared = page.waitForResponse((r) => r.url().endsWith("/api/v1/contacts/shares") && r.request().method() === "PUT");
-  await dialog.getByRole("button", { name: "Chia sẻ", exact: true }).click();
-  expect((await shared).ok()).toBeTruthy();
-  await expect(dialog.getByText("minh.jensen@bluemail.test")).toBeVisible();
-  await dialog.getByRole("button", { name: "Close" }).click().catch(() => page.keyboard.press("Escape"));
+    await page.getByRole("button", { name: "Chia sẻ danh bạ" }).click();
+    const dialog = page.getByRole("dialog", { name: "Chia sẻ danh bạ của tôi" });
+    await dialog.getByRole("textbox", { name: "Địa chỉ email đồng nghiệp" }).fill("minh.jensen@bluemail.test");
+    const shared = page.waitForResponse((r) => r.url().endsWith("/api/v1/contacts/shares") && r.request().method() === "PUT");
+    await dialog.getByRole("button", { name: "Chia sẻ", exact: true }).click();
+    expect((await shared).ok()).toBeTruthy();
+    await expect(dialog.getByText("minh.jensen@bluemail.test")).toBeVisible();
+    await dialog.getByRole("button", { name: "Close" }).click().catch(() => page.keyboard.press("Escape"));
 
-  await page.getByRole("button", { name: `Họp với ${name}` }).click();
-  await expect(page).toHaveURL(/\/calendar/);
-  await expect(page.getByRole("dialog", { name: "Sự kiện mới" })).toBeVisible();
+    await page.getByRole("button", { name: `Họp với ${name}` }).click();
+    await expect(page).toHaveURL(/\/calendar/);
+    await expect(page.getByRole("dialog", { name: "Sự kiện mới" })).toBeVisible();
+  } finally {
+    // BUG-136: undo the share and this run's contact (and those of failed runs); a shared address book changes Minh's contacts page.
+    await page.evaluate(async () => {
+      const send = (method: string, path: string, body?: unknown) => fetch(path, { method, headers: { "Content-Type": "application/json", "X-BlueMail-Csrf": "1" },
+        body: body === undefined ? undefined : JSON.stringify(body) });
+      await send("PUT", "/api/v1/contacts/shares", { email: "minh.jensen@bluemail.test", shared: false });
+      const found = await (await send("GET", `/api/v1/contacts?page=1&pageSize=50&other=false&q=${encodeURIComponent("Đối tác")}`)).json() as
+        { data: { items: { id: string; displayName: string }[] } };
+      const ours = found.data.items.filter((c) => /^Đối tác [a-z0-9]{1,6}$/.test(c.displayName)).map((c) => c.id);
+      if (ours.length > 0) await send("POST", "/api/v1/contacts/delete", { ids: ours });
+    });
+  }
 });
 
 test("high importance with a read receipt: the reader sees it and the sender gets the receipt", async ({ page, browser }) => {
