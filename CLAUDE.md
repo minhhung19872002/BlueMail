@@ -178,6 +178,10 @@ Decisions: `docs/00-quyet-dinh-ky-thuat.md`. Bugs (including our own): `docs/08-
   `mail.admin`, or app role `AdminCenter.Read` for health/summary/reports); `AdminCenterScopeGate` keeps `mail.admin` tokens out of
   everything else. Texts are server strings `mail.center.*` in the caller's Accept-Language (`AdminCenterContract.Culture`).
 - Track each BlueAdmin request (P-MAIL-xx) in docs/15; a PATCH must have a reader of the value and an audit row (contract 3.4).
+- App tiles (P-MAIL-18): `Features/Me/LauncherTiles.cs` (token exchange for BlueAdmin's `launcher.read`, cache per tenant, empty list on any
+  failure). Dev: `BM_BLUEADMIN_URL=https://localhost:55443`, `BM_BLUEADMIN_RESOURCE=https://api.admin.blue.test`, `BM_BLUEADMIN_CA_FILE` = BlueAdmin's
+  Caddy root (`docker cp blueadmin-caddy-1:/data/caddy/pki/authorities/local/root.crt`, outside the repo); real e2e `BM_E2E_BLUEADMIN=1 … specs/org-apps.spec.ts`.
+  The API keeps tiles up to an hour: restart it after BlueAdmin's tiles change.
 - Service status comes from `ServiceHeartbeat` (each mail process); a new server process registers `AddServiceHeartbeat`.
 
 ## BlueID (docs/13)

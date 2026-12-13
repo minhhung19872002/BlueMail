@@ -45,6 +45,9 @@ public sealed class BmSettings
     /// <summary>BlueAdmin's identifier at BlueID (BM_BLUEADMIN_RESOURCE): BlueMail exchanges the person's token for its launcher.read.</summary>
     public string? AdminCenterResource { get; init; }
 
+    /// <summary>A private root BlueAdmin's certificate ends at (BM_BLUEADMIN_CA_FILE, dev: its Caddy's local authority), trusted besides the system roots.</summary>
+    public string? AdminCenterCaFile { get; init; }
+
     /// <summary>
     /// BM_DB_MAX_POOL caps this process's connections (Npgsql's default is 100 per process; several processes against
     /// one PostgreSQL could exhaust max_connections when 2,000 IMAP sessions wake at once, BUG-069). An explicit
@@ -95,6 +98,7 @@ public sealed class BmSettings
             DriveWebUrl = string.IsNullOrWhiteSpace(config["BM_DRIVE_WEB_URL"]) ? null : config["BM_DRIVE_WEB_URL"]!.Trim().TrimEnd('/'),
             AdminCenterUrl = string.IsNullOrWhiteSpace(config["BM_BLUEADMIN_URL"]) ? null : config["BM_BLUEADMIN_URL"]!.Trim().TrimEnd('/'),
             AdminCenterResource = string.IsNullOrWhiteSpace(config["BM_BLUEADMIN_RESOURCE"]) ? null : config["BM_BLUEADMIN_RESOURCE"]!.Trim(),
+            AdminCenterCaFile = string.IsNullOrWhiteSpace(config["BM_BLUEADMIN_CA_FILE"]) ? null : config["BM_BLUEADMIN_CA_FILE"]!.Trim(),
         };
     }
 }

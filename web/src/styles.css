@@ -294,7 +294,8 @@ kbd { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; bor
 .bm-org-app-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bm-tile-icon { inline-size: 24px; block-size: 24px; flex: none; border-radius: 4px; object-fit: contain; }
 .bm-tile-initial { display: inline-grid; place-items: center; font-size: 13px; font-weight: 600; color: #fff; background: var(--bm-primary); }
-.ant-menu .bm-tile-icon { inline-size: 18px; block-size: 18px; font-size: 11px; }
+.ant-menu .bm-tile-icon { inline-size: 18px; block-size: 18px; }
+.ant-menu .bm-tile-initial.bm-tile-icon { display: inline-block; font-size: 11px; line-height: 18px; text-align: center; color: #fff; }
 .bm-nav-fav { visibility: hidden; }
 .bm-nav-item:hover .bm-nav-fav, .bm-nav-fav:focus-visible, .bm-nav-fav[aria-pressed="true"] { visibility: visible; }
 .bm-nav-fav[aria-pressed="true"] { color: var(--bm-warning, #b8860b); }

@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Http.Headers;
+using System.Security.Cryptography.X509Certificates;
 using System.Text.Json;
 using BlueID.AspNetCore;
 using BlueMail.Application.Common;
@@ -44,7 +45,20 @@ public sealed class LauncherTileSource(BmSettings settings, ILogger<LauncherTile
 
     public static HttpMessageHandler? Handler { get; set; }
 
-    private readonly HttpClient shared = new() { Timeout = System.Threading.Timeout.InfiniteTimeSpan };
+    private readonly HttpClient shared = new(Network(settings)) { Timeout = System.Threading.Timeout.InfiniteTimeSpan };
+
+    /// <summary>System roots, plus BM_BLUEADMIN_CA_FILE when set (certificate checking stays on, as for BlueID).</summary>
+    private static SocketsHttpHandler Network(BmSettings settings)
+    {
+        var handler = new SocketsHttpHandler { PooledConnectionLifetime = TimeSpan.FromMinutes(5) };
+        if (settings.AdminCenterCaFile is { } file)
+        {
+            var ca = X509CertificateLoader.LoadCertificateFromFile(file);
+            handler.SslOptions.RemoteCertificateValidationCallback = (_, cert, chain, errors) => BlueIdHttp.Trusted(ca, cert, chain, errors);
+        }
+
+        return handler;
+    }
 
     private readonly ConcurrentDictionary<Guid, (IReadOnlyList<LauncherTile> Tiles, DateTimeOffset Until)> kept = new();
 
