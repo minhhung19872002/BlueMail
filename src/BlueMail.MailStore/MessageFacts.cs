@@ -17,13 +17,15 @@ public sealed record MessageFacts(
     IReadOnlyList<PartInfo> Parts, IReadOnlyList<AttachmentFact> Attachments, string? ListId, string? ListUnsubscribe, string? ListUnsubscribePost,
     bool AutoSubmitted, bool Bulk, long Size, short Priority = MessagePriority.Normal, string? DispositionNotificationTo = null,
     IReadOnlyList<string>? VotingOptions = null, string? Sensitivity = null, DateTimeOffset? ExpiresAt = null, string? FlagRequest = null,
-    DateTimeOffset? ReplyBy = null)
+    DateTimeOffset? ReplyBy = null, string? ToGroup = null, string? CcGroup = null)
 {
     public static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
     /// <summary>Outlook "Flag for Recipients" (X-Message-Flag): the flag text, trimmed to 100 characters; null when absent.</summary>
     public static string? FlagRequestText(string? header) =>
         SearchText.Clean(header)?.Trim() is { Length: > 0 } f ? (f.Length > 100 ? f[..100] : f) : null;
+
+    private static string? Group(string? name) => SearchText.Clean(name) is { Length: > 0 } g ? (g.Length > 200 ? g[..200] : g) : null;
 
     public static MessageFacts Extract(MimeMessage m, Stream source)
     {
@@ -77,7 +79,8 @@ public sealed record MessageFacts(
             auto is not null && !auto.Equals("no", StringComparison.OrdinalIgnoreCase), precedence is "bulk" or "list" or "junk", m.Length,
             MessagePriority.Of(m.Headers), ReadReceiptAddress(m), Voting.Parse(m.Headers.Text(Voting.Header)),
             MessageSensitivity.Parse(m.Headers.Text("Sensitivity")), DateParser.Parse(m.Headers.Text("Expires") ?? m.Headers.Text("Expiry-Date")),
-            FlagRequestText(m.Headers.Text("X-Message-Flag")), DateParser.Parse(m.Headers.Text("Reply-By")));
+            FlagRequestText(m.Headers.Text("X-Message-Flag")), DateParser.Parse(m.Headers.Text("Reply-By")),
+            Group(m.FirstGroup("To")), Group(m.FirstGroup("Cc")));
     }
 
     /// <summary>

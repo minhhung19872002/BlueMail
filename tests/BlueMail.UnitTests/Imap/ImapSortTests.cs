@@ -65,6 +65,38 @@ public class ImapSortTests
         Sort(display, ("DISPLAYFROM", true)).Should().Equal(5, 1, 4, 3, 2);
     }
 
+    [Theory]
+    [InlineData("a: xx@xx.org, yy@yy.org;", "a")]
+    [InlineData("empty:;", "empty")]
+    [InlineData("\"The Team\" (x): a@b.c;", "The Team")]
+    [InlineData("=?iso-8859-1?q?Gr=FCn?=: a@b.c;", "Gr\u00fcn")]
+    [InlineData("foo bar <a@b.c>, g: x@y.z;", null)]
+    [InlineData("a@b.c", null)]
+    [InlineData("d", null)]
+    [InlineData("", null)]
+    public void The_first_group_name_is_found(string header, string? expected) =>
+        BlueMail.Mime.AddressParser.FirstGroupName(header).Should().Be(expected);
+
+    [Fact]
+    public void A_group_first_sorts_by_its_name()
+    {
+        // imaptest sort-display-to and sort-addresses (Cc "user2: blah@domain1.org;").
+        ImapSort.Item To(int seq, string? addr, string? name = null, string? group = null) =>
+            new(seq, new ImapMessageRow(seq, Guid.NewGuid(), 1, false, false, false, false, false, false, [], DateTimeOffset.UnixEpoch, 1),
+                new ImapSortMeta("", null, null, addr, name, addr, null, group, group));
+        var items = new[]
+        {
+            To(1, "a@b.c", "foo bar"), To(2, "b@c.d"), To(3, "d"), To(4, "e@f.g", "foo aar"), To(5, "f@g.h", "foo car"),
+            To(6, "xx@xx.org", group: "a"), To(7, "aa@aa.org", group: "z"), To(8, null, group: "empty"),
+        };
+        Sort(items, ("DISPLAYTO", false)).Should().Equal(6, 2, 3, 8, 4, 1, 5, 7);
+        Sort(items, ("DISPLAYTO", true)).Should().Equal(7, 5, 1, 4, 8, 3, 2, 6);
+
+        var cc = new[] { To(1, "user2@domain2.org"), To(2, "blah@domain1.org", group: "user2"), To(3, "user1@domain1.org") };
+        Sort(cc, ("CC", false)).Should().Equal(3, 1, 2);
+        Sort(cc, ("TO", true)).Should().Equal(1, 2, 3);
+    }
+
     [Fact]
     public void Date_falls_back_to_the_arrival_time()
     {

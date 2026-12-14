@@ -35,10 +35,11 @@ internal static class ImapSort
         "DATE" => (i.Meta?.SentAt ?? i.Row.ReceivedAt).UtcTicks,
         "SUBJECT" => CaseMap(BaseSubject(i.Meta?.Subject ?? "")),
         "FROM" => CaseMap(Mailbox(i.Meta?.FromAddr)),
-        "TO" => CaseMap(Mailbox(i.Meta?.ToAddr)),
-        "CC" => CaseMap(Mailbox(i.Meta?.CcAddr)),
+        // A group first: its name is the envelope's first "mailbox" (RFC 3501 7.4.2), so it is the key.
+        "TO" => CaseMap(i.Meta?.ToGroup ?? Mailbox(i.Meta?.ToAddr)),
+        "CC" => CaseMap(i.Meta?.CcGroup ?? Mailbox(i.Meta?.CcAddr)),
         "DISPLAYFROM" => CaseMap(Display(i.Meta?.FromName, i.Meta?.FromAddr)),
-        "DISPLAYTO" => CaseMap(Display(i.Meta?.ToName, i.Meta?.ToAddr)),
+        "DISPLAYTO" => CaseMap(i.Meta?.ToGroup ?? Display(i.Meta?.ToName, i.Meta?.ToAddr)),
         _ => 0L,
     };
 

@@ -228,7 +228,7 @@ public sealed partial class PgMailStore
         access.Require(MailboxRights.Read);
         var c = await OpenConnAsync(ct);
         await using var cmd = new NpgsqlCommand("""
-            SELECT id, coalesce(subject, ''), from_addr, from_name, to_addrs->0->>'address', to_addrs->0->>'name', cc_addrs->0->>'address', sent_at
+            SELECT id, coalesce(subject, ''), from_addr, from_name, to_addrs->0->>'address', to_addrs->0->>'name', cc_addrs->0->>'address', sent_at, to_group, cc_group
             FROM mail.messages WHERE tenant_id = @t AND mailbox_id = @mb AND id = ANY(@ids)
             """, c);
         cmd.Parameters.AddWithValue("t", access.TenantId);
@@ -240,7 +240,7 @@ public sealed partial class PgMailStore
         {
             string? Text(int i) => rd.IsDBNull(i) ? null : rd.GetString(i);
             map[rd.GetGuid(0)] = new ImapSortMeta(rd.GetString(1), Text(2), Text(3), Text(4), Text(5), Text(6),
-                rd.IsDBNull(7) ? null : rd.GetFieldValue<DateTimeOffset>(7));
+                rd.IsDBNull(7) ? null : rd.GetFieldValue<DateTimeOffset>(7), Text(8), Text(9));
         }
 
         return map;
@@ -359,6 +359,8 @@ public sealed partial class PgMailStore
 
 public sealed record ImapThreadMeta(string? MessageId, string? InReplyTo, IReadOnlyList<string> References, string Subject, DateTimeOffset? SentAt);
 
-public sealed record ImapSortMeta(string Subject, string? FromAddr, string? FromName, string? ToAddr, string? ToName, string? CcAddr, DateTimeOffset? SentAt);
+/// <param name="ToGroup">The group name when the first To item is a group: it is the sort key then (RFC 5256 3, RFC 5957).</param>
+public sealed record ImapSortMeta(string Subject, string? FromAddr, string? FromName, string? ToAddr, string? ToName, string? CcAddr, DateTimeOffset? SentAt,
+    string? ToGroup = null, string? CcGroup = null);
 
 public sealed record ImapSearchMeta(string From, string To, string Cc, string Bcc, string Subject, DateTimeOffset? SentAt);

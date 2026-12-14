@@ -119,10 +119,10 @@ public sealed partial class PgMailStore
         static string Addrs(IEnumerable<BlueMail.Mime.MailboxAddress> list) => JsonSerializer.Serialize(list.Select(a => new { name = a.Name, address = a.Address }));
         await Exec(c, tx, ct, """
             INSERT INTO mail.messages (tenant_id, id, mailbox_id, blob_sha256, thread_id, rfc_message_id, in_reply_to, "references", subject, normalized_subject,
-                from_addr, from_name, to_addrs, cc_addrs, bcc_addrs, reply_to, sent_at, received_at, size, snippet, has_attachments, mime_structure,
+                from_addr, from_name, to_addrs, cc_addrs, to_group, cc_group, bcc_addrs, reply_to, sent_at, received_at, size, snippet, has_attachments, mime_structure,
                 seen, flagged, answered, forwarded, draft, keywords, spam_score, spam_report, auth_results, list_id, list_unsubscribe, category, is_important, priority, mdn_to, voting_options,
                 sensitivity, expires_at, modseq, legal_hold_count, search_vector, delivered_to, created_at, updated_at)
-            VALUES (@t, @id, @mb, @sha, @thread, @mid, @irt, @refs, @subj, @ns, @from, @fromName, @to::jsonb, @cc::jsonb, @bcc::jsonb, @replyTo::jsonb,
+            VALUES (@t, @id, @mb, @sha, @thread, @mid, @irt, @refs, @subj, @ns, @from, @fromName, @to::jsonb, @cc::jsonb, @toGroup, @ccGroup, @bcc::jsonb, @replyTo::jsonb,
                 @sent, @recv, @size, @snippet, @hasAtt, @mime::jsonb, @seen, @flagged, @answered, @forwarded, @draft, @keywords, @spam, @spamReport::jsonb, @auth::jsonb,
                 @listId, @unsub::jsonb, @category, @important, @priority, @mdnTo, @voting, @sensitivity, @expires, @modseq, compliance.f_mailbox_hold_count(@t, @mb),
                 setweight(to_tsvector('simple', public.f_unaccent(@vSubject)), 'A') ||
@@ -135,7 +135,8 @@ public sealed partial class PgMailStore
             ("mid", (object?)Trunc(f.RfcMessageId, 998) ?? DBNull.Value), ("irt", (object?)Trunc(f.InReplyTo, 998) ?? DBNull.Value),
             ("refs", f.References.Select(x => Trunc(x, 998)!).ToArray()), ("subj", (object?)Trunc(f.Subject, 4000) ?? DBNull.Value),
             ("ns", Trunc(f.NormalizedSubject, 998)), ("from", (object?)Trunc(f.From?.Address, 320) ?? DBNull.Value),
-            ("fromName", (object?)Trunc(f.From?.Name, 400) ?? DBNull.Value), ("to", Addrs(f.To)), ("cc", Addrs(f.Cc)), ("bcc", Addrs(f.Bcc)), ("replyTo", Addrs(f.ReplyTo)),
+            ("fromName", (object?)Trunc(f.From?.Name, 400) ?? DBNull.Value), ("to", Addrs(f.To)), ("cc", Addrs(f.Cc)),
+            ("toGroup", (object?)f.ToGroup ?? DBNull.Value), ("ccGroup", (object?)f.CcGroup ?? DBNull.Value), ("bcc", Addrs(f.Bcc)), ("replyTo", Addrs(f.ReplyTo)),
             ("sent", (object?)f.Date?.ToUniversalTime() ?? DBNull.Value), ("recv", r.ReceivedAt.ToUniversalTime()), ("size", r.Content.Length), ("snippet", f.Snippet),
             ("hasAtt", f.HasAttachments), ("mime", JsonSerializer.Serialize(f.Parts, MessageFacts.Json)), ("seen", target.Seen), ("draft", target.Draft),
             ("flagged", target.SystemLabels.Contains(SystemLabels.Starred)), ("answered", target.Answered), ("forwarded", target.Forwarded),

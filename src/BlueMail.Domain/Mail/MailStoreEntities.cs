@@ -171,6 +171,11 @@ public class Message : TenantEntity
     /// <summary>Disposition-Notification-To (RFC 8098): where the sender asks for a read receipt; null = not asked.</summary>
     public string? MdnTo { get; set; }
 
+    /// <summary>Name of the group that is the first To / Cc item ("Team: a@x;"), for IMAP SORT (RFC 5256 3); null = none.</summary>
+    public string? ToGroup { get; set; }
+
+    public string? CcGroup { get; set; }
+
     /// <summary>Outlook voting buttons offered by the sender (X-BlueMail-Voting); null = none.</summary>
     public List<string>? VotingOptions { get; set; }
 

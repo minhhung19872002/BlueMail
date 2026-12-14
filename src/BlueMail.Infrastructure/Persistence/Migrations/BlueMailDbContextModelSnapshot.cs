@@ -4451,6 +4451,10 @@ namespace BlueMail.Infrastructure.Persistence.Migrations
                         .HasColumnType("jsonb")
                         .HasColumnName("cc_addrs");
 
+                    b.Property<string>("CcGroup")
+                        .HasColumnType("text")
+                        .HasColumnName("cc_group");
+
                     b.Property<DateTimeOffset>("CreatedAt")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("timestamp with time zone")
@@ -4610,6 +4614,10 @@ namespace BlueMail.Infrastructure.Persistence.Migrations
                         .IsRequired()
                         .HasColumnType("jsonb")
                         .HasColumnName("to_addrs");
+
+                    b.Property<string>("ToGroup")
+                        .HasColumnType("text")
+                        .HasColumnName("to_group");
 
                     b.Property<DateTimeOffset>("UpdatedAt")
                         .ValueGeneratedOnAdd()

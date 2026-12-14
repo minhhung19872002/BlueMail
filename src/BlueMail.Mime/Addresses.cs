@@ -41,6 +41,37 @@ public static class AddressParser
 
     public static MailboxAddress? ParseSingle(string? value) => Parse(value).FirstOrDefault();
 
+    /// <summary>
+    /// The display name of a group when it is the first item of the list ("Team: a@x, b@y;" gives "Team", also for an empty
+    /// group), else null. IMAP shows it in the envelope and sorts by it (RFC 3501 7.4.2, RFC 5256 3, RFC 5957).
+    /// </summary>
+    public static string? FirstGroupName(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return null;
+        }
+
+        var tokens = Tokenize(value);
+        var phrase = new List<Token>();
+        foreach (var t in tokens)
+        {
+            if (t.Kind == T.Comment)
+            {
+                continue;
+            }
+
+            if (t.Kind == T.Special && t.Text is "<" or ":" or "," or ";" || t.Text == "@")
+            {
+                return t.Text == ":" && PhraseText(phrase) is { Length: > 0 } name ? name : null;
+            }
+
+            phrase.Add(t);
+        }
+
+        return null;
+    }
+
     private enum T { Atom, Quoted, Special, Comment, Domain }
 
     private readonly record struct Token(T Kind, string Text);

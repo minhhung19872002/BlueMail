@@ -140,6 +140,9 @@ public sealed class MimeMessage
     public IReadOnlyList<MailboxAddress> To => Addresses("To");
     public IReadOnlyList<MailboxAddress> Cc => Addresses("Cc");
     public IReadOnlyList<MailboxAddress> Bcc => Addresses("Bcc");
+
+    /// <summary>The group name when the first To (or Cc) item is a group (<see cref="AddressParser.FirstGroupName"/>).</summary>
+    public string? FirstGroup(string field) => AddressParser.FirstGroupName(Headers[field]?.Value(Fallback));
     public DateTimeOffset? Date => DateParser.Parse(Headers["Date"]?.Value(Fallback));
     public string? MessageId => MessageIds.ParseSingle(Headers["Message-ID"]?.Value(Fallback));
     public string? InReplyTo => MessageIds.ParseList(Headers["In-Reply-To"]?.Value(Fallback)).LastOrDefault();
