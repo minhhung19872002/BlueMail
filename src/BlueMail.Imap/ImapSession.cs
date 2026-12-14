@@ -468,7 +468,19 @@ internal sealed partial class ImapSession(
                 {
                     var name = MailboxName(p);
                     End(p);
-                    var f = await FindFolderAsync(name, ct) ?? throw new ImapNoException("No such mailbox", "NONEXISTENT");
+                    var f = await FindFolderAsync(name, ct);
+                    if (f is null)
+                    {
+                        // A subscription kept after its folder was deleted can still be removed (RFC 3501 6.3.7).
+                        if (cmd == "UNSUBSCRIBE" && await WithStoreAsync(s => s.RemoveOrphanSubscriptionAsync(_access!, name, ct)))
+                        {
+                            Ok(tag, cmd + " completed");
+                            return true;
+                        }
+
+                        throw new ImapNoException("No such mailbox", "NONEXISTENT");
+                    }
+
                     await WithStoreAsync(s => s.SetSubscribedAsync(_access!, f.LabelId, cmd == "SUBSCRIBE", ct));
                     Ok(tag, cmd + " completed");
                     return true;

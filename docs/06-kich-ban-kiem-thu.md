@@ -310,7 +310,7 @@ Chạy: `sh scripts/dev-phase11-check.sh` (Python imaplib/smtplib + imaptest), `
 
 | Mã | Chức năng | Bước | Kết quả mong đợi | Kết quả thực tế | Đạt |
 |---|---|---|---|---|---|
-| P11-01 | IMAP tuân thủ | `imaptest` 74 nhóm kịch bản | Không lỗi ở giao thức cơ bản | 0/460 lệnh cơ bản sai; 1/60 lệnh mở rộng (đăng ký thư mục không tồn tại, `\NonExistent`); 38 nhóm bỏ qua vì mở rộng không cam kết (SORT, THREAD, ESEARCH, BINARY, CATENATE, NOTIFY…). (2026-12-14) Thêm ESEARCH: `esearch`, `esearch-condstore` 0/41; cả bộ 0/460 cơ bản, 1/101 mở rộng (vẫn `\NonExistent`) | ✅ |
+| P11-01 | IMAP tuân thủ | `imaptest` 74 nhóm kịch bản | Không lỗi ở giao thức cơ bản | 0/460 lệnh cơ bản sai; 1/60 lệnh mở rộng (đăng ký thư mục không tồn tại, `\NonExistent`); 38 nhóm bỏ qua vì mở rộng không cam kết (SORT, THREAD, ESEARCH, BINARY, CATENATE, NOTIFY…). (2026-12-14) Thêm ESEARCH: `esearch`, `esearch-condstore` 0/41; cả bộ 0/460 cơ bản, 1/101 mở rộng (vẫn `\NonExistent`); sau BUG-138: 0/460 cơ bản, 0/101 mở rộng | ✅ |
 | P11-02 | IMAP đồng thời | `imaptest` stress 5 client × 40 giây | Không báo lỗi nhất quán | Không lỗi | ✅ |
 | P11-03 | TLS và đăng nhập | 143 trước STARTTLS; sai mật khẩu; mật khẩu ứng dụng; 2FA bật | LOGINDISABLED/PRIVACYREQUIRED; AUTHENTICATIONFAILED; được; chỉ mật khẩu ứng dụng | Như mong đợi | ✅ |
 | P11-04 | Dò mật khẩu | 10 lần sai | Khoá tạm, kể cả mật khẩu đúng | Như mong đợi | ✅ |

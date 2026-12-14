@@ -91,6 +91,18 @@ public class Label : TenantEntity
     public bool ImapSubscribed { get; set; } = true;
 }
 
+/// <summary>
+/// An IMAP subscription to a name that has no folder (any more): a subscribed folder deleted over IMAP stays on the list,
+/// because the server must not drop names from it on its own (RFC 3501 6.3.6); LIST shows it as \NonExistent (RFC 5258).
+/// </summary>
+public class ImapSubscription : ITenantOwned
+{
+    public Guid TenantId { get; set; }
+    public Guid MailboxId { get; set; }
+    public string Name { get; set; } = "";
+    public DateTimeOffset CreatedAt { get; set; }
+}
+
 /// <summary>Raw RFC 5322 content on S3, encrypted with the tenant key, deduplicated per tenant by SHA-256.</summary>
 public class Blob : ITenantOwned
 {

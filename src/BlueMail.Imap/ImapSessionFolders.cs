@@ -184,6 +184,20 @@ internal sealed partial class ImapSession
             }
         }
 
+        // Subscribed names whose folders were deleted (RFC 3501 6.3.6): LSUB shows them \Noselect, LIST (SUBSCRIBED) as
+        // \NonExistent, which implies \NoSelect (RFC 5258 3).
+        if (subscribedOnly && !specialOnly)
+        {
+            var existing = folders.Select(f => f.Name).ToHashSet(StringComparer.Ordinal);
+            foreach (var name in await WithStoreAsync(s => s.OrphanSubscriptionsAsync(_access!, ct)))
+            {
+                if (!existing.Contains(name) && Match(name))
+                {
+                    _w.Raw(lsub ? "* LSUB (\\Noselect) \"/\" " : "* LIST (\\Subscribed \\NonExistent) \"/\" ").Str(ModifiedUtf7.Encode(name)).Raw("\r\n");
+                }
+            }
+        }
+
         Ok(tag, verb + " completed");
     }
 
@@ -527,7 +541,11 @@ internal sealed partial class ImapSession
             parent = await WithStoreAsync(s => s.CreateLabelAsync(_access!, part, p2, null, null, ct));
             ObserveFolder(parent.Value, 0);
             var created = parent.Value;
-            await WithStoreAsync(s => s.SetSubscribedAsync(_access!, created, false, ct));
+
+            // CREATE does not subscribe (RFC 3501 6.3.3), but a name still subscribed from a deleted folder is that folder's again.
+            var keep = path;
+            var wasSubscribed = await WithStoreAsync(s => s.RemoveOrphanSubscriptionAsync(_access!, keep, ct));
+            await WithStoreAsync(s => s.SetSubscribedAsync(_access!, created, wasSubscribed, ct));
         }
 
         Ok(tag, "CREATE completed");
@@ -549,8 +567,15 @@ internal sealed partial class ImapSession
             registry.Unwatch(this);
         }
 
-        // Like Gmail: deleting a label keeps the messages (they stay in their other folders / All Mail).
+        // Like Gmail: deleting a label keeps the messages (they stay in their other folders / All Mail). The folder's sub-folders
+        // go with it; the subscribed names among them stay subscribed (RFC 3501 6.3.6), listed as \NonExistent.
+        var subscribed = (await FoldersAsync(ct)).Where(x => x.SystemKey is null && x.Subscribed
+            && (x.Name == f.Name || x.Name.StartsWith(f.Name + "/", StringComparison.Ordinal))).Select(x => x.Name).ToList();
         await WithStoreAsync(s => s.DeleteLabelAsync(_access!, f.LabelId, ct));
+        if (subscribed.Count > 0)
+        {
+            await WithStoreAsync(s => s.AddOrphanSubscriptionsAsync(_access!, subscribed, ct));
+        }
         Ok(tag, "DELETE completed");
     }
 

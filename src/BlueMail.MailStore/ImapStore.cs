@@ -230,6 +230,42 @@ public sealed partial class PgMailStore
             .ExecuteUpdateAsync(l => l.SetProperty(x => x.ImapSubscribed, subscribed), ct);
     }
 
+    /// <summary>Most names a mailbox keeps subscribed without a folder; past it, the oldest go first.</summary>
+    public const int MaxOrphanSubscriptions = 1000;
+
+    /// <summary>Subscribed names without a folder (RFC 3501 6.3.6), oldest first.</summary>
+    public async Task<IReadOnlyList<string>> OrphanSubscriptionsAsync(MailboxAccess access, CancellationToken ct = default) =>
+        await db.ImapSubscriptions.IgnoreQueryFilters().Where(s => s.MailboxId == access.MailboxId && s.TenantId == access.TenantId)
+            .OrderBy(s => s.CreatedAt).ThenBy(s => s.Name).Select(s => s.Name).ToListAsync(ct);
+
+    /// <summary>Keeps these names subscribed after their folders were deleted.</summary>
+    public async Task AddOrphanSubscriptionsAsync(MailboxAccess access, IEnumerable<string> names, CancellationToken ct = default)
+    {
+        access.Require(MailboxRights.Write);
+        var now = DateTimeOffset.UtcNow;
+        foreach (var name in names.Distinct(StringComparer.Ordinal))
+        {
+            await db.Database.ExecuteSqlInterpolatedAsync(
+                $"INSERT INTO mail.imap_subscriptions (tenant_id, mailbox_id, name, created_at) VALUES ({access.TenantId}, {access.MailboxId}, {name}, {now}) ON CONFLICT DO NOTHING", ct);
+        }
+
+        var excess = await db.ImapSubscriptions.IgnoreQueryFilters().Where(s => s.MailboxId == access.MailboxId && s.TenantId == access.TenantId)
+            .OrderByDescending(s => s.CreatedAt).ThenByDescending(s => s.Name).Skip(MaxOrphanSubscriptions).Select(s => s.Name).ToListAsync(ct);
+        if (excess.Count > 0)
+        {
+            await db.ImapSubscriptions.IgnoreQueryFilters().Where(s => s.MailboxId == access.MailboxId && s.TenantId == access.TenantId && excess.Contains(s.Name))
+                .ExecuteDeleteAsync(ct);
+        }
+    }
+
+    /// <summary>Drops a subscribed name without a folder (UNSUBSCRIBE, or a folder of that name is created again); false if it was not there.</summary>
+    public async Task<bool> RemoveOrphanSubscriptionAsync(MailboxAccess access, string name, CancellationToken ct = default)
+    {
+        access.Require(MailboxRights.Write);
+        return await db.ImapSubscriptions.IgnoreQueryFilters().Where(s => s.MailboxId == access.MailboxId && s.TenantId == access.TenantId && s.Name == name)
+            .ExecuteDeleteAsync(ct) > 0;
+    }
+
     public async Task<IReadOnlySet<Guid>> UnsubscribedAsync(MailboxAccess access, CancellationToken ct = default) =>
         (await db.Labels.IgnoreQueryFilters().Where(l => l.MailboxId == access.MailboxId && l.TenantId == access.TenantId && !l.ImapSubscribed && l.DeletedAt == null)
             .Select(l => l.Id).ToListAsync(ct)).ToHashSet();

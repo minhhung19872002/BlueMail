@@ -120,6 +120,7 @@ public sealed class PersonalDataEraser(BlueMailDbContext db, PgMailStore store, 
             await db.Mailboxes.IgnoreQueryFilters().Where(m => m.Id == mailboxId && m.LockReason != Erased)
                 .ExecuteUpdateAsync(m => m.SetProperty(x => x.LockedAt, DateTimeOffset.UtcNow).SetProperty(x => x.LockReason, Erased), ct);
             var access = PgMailStore.SystemAccess(tenantId, mailboxId);
+            await db.ImapSubscriptions.IgnoreQueryFilters().Where(s => s.TenantId == tenantId && s.MailboxId == mailboxId).ExecuteDeleteAsync(ct);
             while (true)
             {
                 var ids = await db.Messages.IgnoreQueryFilters()

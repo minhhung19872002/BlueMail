@@ -18,7 +18,7 @@ namespace BlueMail.Infrastructure.Persistence.Migrations
         {
 #pragma warning disable 612, 618
             modelBuilder
-                .HasAnnotation("ProductVersion", "10.0.15")
+                .HasAnnotation("ProductVersion", "10.0.16")
                 .HasAnnotation("Relational:MaxIdentifierLength", 63);
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
@@ -3694,6 +3694,31 @@ namespace BlueMail.Infrastructure.Persistence.Migrations
                         .HasDatabaseName("ix_greylist_tenant_id_ip_network_sender_recipient");
 
                     b.ToTable("greylist", "spam");
+                });
+
+            modelBuilder.Entity("BlueMail.Domain.Mail.ImapSubscription", b =>
+                {
+                    b.Property<Guid>("MailboxId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("mailbox_id");
+
+                    b.Property<string>("Name")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)")
+                        .HasColumnName("name");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("tenant_id");
+
+                    b.HasKey("MailboxId", "Name")
+                        .HasName("pk_imap_subscriptions");
+
+                    b.ToTable("imap_subscriptions", "mail");
                 });
 
             modelBuilder.Entity("BlueMail.Domain.Mail.InviteMessage", b =>
@@ -7422,6 +7447,16 @@ namespace BlueMail.Infrastructure.Persistence.Migrations
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired()
                         .HasConstraintName("fk_drafts_mailboxes_mailbox_id");
+                });
+
+            modelBuilder.Entity("BlueMail.Domain.Mail.ImapSubscription", b =>
+                {
+                    b.HasOne("BlueMail.Domain.Mail.Mailbox", null)
+                        .WithMany()
+                        .HasForeignKey("MailboxId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_imap_subscriptions_mailboxes_mailbox_id");
                 });
 
             modelBuilder.Entity("BlueMail.Domain.Mail.Label", b =>

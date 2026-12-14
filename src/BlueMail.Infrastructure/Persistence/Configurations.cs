@@ -876,6 +876,17 @@ internal sealed class BlockedSenderConfig : IEntityTypeConfiguration<BlockedSend
     }
 }
 
+internal sealed class ImapSubscriptionConfig : IEntityTypeConfiguration<ImapSubscription>
+{
+    public void Configure(EntityTypeBuilder<ImapSubscription> b)
+    {
+        b.ToTable("imap_subscriptions", "mail");
+        b.HasKey(x => new { x.MailboxId, x.Name });
+        b.Property(x => x.Name).HasMaxLength(1000);
+        b.HasOne<Mailbox>().WithMany().HasForeignKey(x => x.MailboxId).OnDelete(DeleteBehavior.Cascade);
+    }
+}
+
 internal sealed class SafeSenderConfig : IEntityTypeConfiguration<SafeSender>
 {
     public void Configure(EntityTypeBuilder<SafeSender> b)
