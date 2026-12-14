@@ -205,6 +205,8 @@ public sealed class MessageBuilder
         }
     }
 
+    private static string Size(long bytes) => "; size=" + bytes.ToString(CultureInfo.InvariantCulture);
+
     private static void WriteLeaf(StreamWriter w, Stream output, Leaf leaf)
     {
         var contentType = leaf.ContentType;
@@ -220,7 +222,7 @@ public sealed class MessageBuilder
             if (cte is not null)
             {
                 WriteHeader(w, "Content-Type", "message/rfc822" + (leaf.FileName is null ? "" : "; name=\"" + QuoteParam(EncodedWords.Encode(leaf.FileName)) + "\""));
-                WriteHeader(w, "Content-Disposition", "attachment" + (leaf.FileName is null ? "" : "; " + Rfc2231FileName(leaf.FileName)));
+                WriteHeader(w, "Content-Disposition", "attachment" + (leaf.FileName is null ? "" : "; " + Rfc2231FileName(leaf.FileName)) + Size(raw.Length));
                 WriteHeader(w, "Content-Transfer-Encoding", cte);
                 w.WriteLine();
                 w.Flush();
@@ -243,10 +245,13 @@ public sealed class MessageBuilder
         }
 
         WriteHeader(w, "Content-Type", contentType);
+        using var source = leaf.Open();
         if (leaf.FileName is not null || leaf.Inline)
         {
+            // RFC 2183 2.7: the size, when the source knows it without reading (it is approximate by definition).
             var disposition = leaf.Inline ? "inline" : "attachment";
-            WriteHeader(w, "Content-Disposition", disposition + (leaf.FileName is null ? "" : "; " + Rfc2231FileName(leaf.FileName)));
+            WriteHeader(w, "Content-Disposition", disposition + (leaf.FileName is null ? "" : "; " + Rfc2231FileName(leaf.FileName))
+                                                  + (!leaf.IsText && source.CanSeek ? Size(source.Length) : ""));
         }
 
         if (leaf.ContentId is not null)
@@ -254,7 +259,6 @@ public sealed class MessageBuilder
             WriteHeader(w, "Content-ID", "<" + leaf.ContentId + ">");
         }
 
-        using var source = leaf.Open();
         if (leaf.IsText)
         {
             using var ms = new MemoryStream();

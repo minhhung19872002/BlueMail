@@ -356,6 +356,31 @@ public class BuilderTests
     }
 
     [Fact]
+    public void Attachments_carry_their_size_when_it_is_known_rfc_2183()
+    {
+        var unseekable = new NonSeekable("%PDF-1.4"u8.ToArray());
+        var bytes = new MessageBuilder
+        {
+            From = new MailboxAddress(null, "minh@bluemail.test"), MessageId = "s1@bluemail.test", TextBody = "x",
+            Attachments =
+            [
+                new BuilderAttachment { FileName = "a.pdf", ContentType = "application/pdf", Open = () => new MemoryStream(new byte[1234]) },
+                new BuilderAttachment { FileName = "b.pdf", ContentType = "application/pdf", Open = () => unseekable },
+                new BuilderAttachment { FileName = "c.eml", ContentType = "message/rfc822", Open = () => new MemoryStream("Subject: c\r\n\r\nbody\r\n"u8.ToArray()) },
+            ],
+        }.ToBytes();
+        var parts = MimeMessage.Parse(bytes).Root.Walk().Where(p => p.FileName is not null).ToDictionary(p => p.FileName!);
+        parts["a.pdf"].ContentDisposition!["size"].Should().Be("1234", "the size of the file, not of its base64 form");
+        parts["b.pdf"].ContentDisposition!["size"].Should().BeNull("a stream that cannot say its length is not read twice");
+        parts["c.eml"].ContentDisposition!["size"].Should().Be("20");
+    }
+
+    private sealed class NonSeekable(byte[] data) : MemoryStream(data)
+    {
+        public override bool CanSeek => false;
+    }
+
+    [Fact]
     public void An_attached_message_is_one_file_and_its_insides_are_not_this_messages_files()
     {
         var inner = new MessageBuilder
