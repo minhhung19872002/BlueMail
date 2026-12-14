@@ -157,4 +157,17 @@ public class CloudMappingTests
         CloudMapping.GraphShowAs("workingElsewhere").Should().Be(ShowAs.WorkingElsewhere);
         CloudMapping.GoogleResponse("declined").Should().Be("DECLINED");
     }
+
+    [Fact]
+    public void Outlook_category_and_google_event_colours_map_to_a_blueMail_colour()
+    {
+        // Every Outlook preset (0..24) and Google colorId (1..11) gives one of the calendar's own colours; others give none.
+        var outlook = Enumerable.Range(0, 25).Select(i => CloudMapping.OutlookColor("preset" + i)).ToList();
+        var google = Enumerable.Range(1, 11).Select(i => CloudMapping.GoogleColor(i.ToString(System.Globalization.CultureInfo.InvariantCulture))).ToList();
+        outlook.Concat(google).Should().AllSatisfy(c => BlueMail.Application.Features.Calendar.CalendarLimits.Colors.Should().Contain(c));
+        (CloudMapping.OutlookColor("preset0"), CloudMapping.OutlookColor("preset7"), CloudMapping.OutlookColor("preset4")).Should().Be(("red", "blue", "green"));
+        (CloudMapping.GoogleColor("11"), CloudMapping.GoogleColor("9"), CloudMapping.GoogleColor("7")).Should().Be(("red", "blue", "teal"));
+        new[] { CloudMapping.OutlookColor("none"), CloudMapping.OutlookColor("preset25"), CloudMapping.OutlookColor(null), CloudMapping.GoogleColor("0"), CloudMapping.GoogleColor("12") }
+            .Should().AllSatisfy(c => c.Should().BeNull());
+    }
 }
