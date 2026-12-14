@@ -226,6 +226,66 @@ public sealed class BlueIdDirectorySyncTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task People_a_full_round_no_longer_lists_free_their_address_keep_their_mail_and_come_back()
+    {
+        // docs/13 R11 (contract 8.5): deleted at BlueID while the delta token had expired, so no @removed ever comes.
+        var tid = Guid.NewGuid().ToString();
+        var domain = $"a{Guid.NewGuid():N}"[..12] + ".bid.test";
+        stack.BlueId.ServeTenant(tid, "Vắng Mặt", domain);
+        var old = new FakeBlueId.DirectoryUser(Guid.NewGuid().ToString(), tid, $"thu@{domain}", "Thu", ["mail.standard"]);
+        var stays = new FakeBlueId.DirectoryUser(Guid.NewGuid().ToString(), tid, $"son@{domain}", "Sơn", ["mail.standard"]);
+        stack.BlueId.PutUser(old);
+        stack.BlueId.PutUser(stays);
+        await SyncAsync(tid);
+        var mailbox = await Db(db => db.Mailboxes.IgnoreQueryFilters().Where(m => m.OwnerId == BlueIdKeys.Of(old.Sub)).Select(m => m.Id).SingleAsync());
+
+        stack.BlueId.ForgetUser(tid, old.Sub);
+        (await SyncAsync(tid)).Removed.Should().Be(0, "an incremental round only knows what @removed says");
+        stack.BlueId.ExpireDeltaTokens = true;
+        try
+        {
+            var full = await SyncAsync(tid);
+            full.FullResync.Should().BeTrue();
+            full.Removed.Should().Be(1);
+        }
+        finally
+        {
+            stack.BlueId.ExpireDeltaTokens = false;
+        }
+
+        var gone = await Db(db => db.Users.IgnoreQueryFilters().SingleAsync(u => u.Id == BlueIdKeys.Of(old.Sub)));
+        gone.Should().Match<User>(u => u.DeletedAt != null && u.BlueIdAbsentSince != null && u.Status == UserStatus.Suspended);
+        (await Db(db => db.Users.IgnoreQueryFilters().SingleAsync(u => u.Id == BlueIdKeys.Of(stays.Sub)))).DeletedAt.Should().BeNull();
+        (await Db(db => db.Mailboxes.IgnoreQueryFilters().AnyAsync(m => m.Id == mailbox && m.DeletedAt == null))).Should().BeTrue("the mail stays");
+
+        // Restored at BlueID (same sub): the same copy and mailbox again.
+        stack.BlueId.PutUser(old);
+        await SyncAsync(tid);
+        (await Db(db => db.Users.IgnoreQueryFilters().SingleAsync(u => u.Id == BlueIdKeys.Of(old.Sub))))
+            .Should().Match<User>(u => u.DeletedAt == null && u.BlueIdAbsentSince == null && u.Status == UserStatus.Active);
+        (await Db(db => db.Mailboxes.IgnoreQueryFilters().Where(m => m.OwnerId == BlueIdKeys.Of(old.Sub) && m.DeletedAt == null).Select(m => m.Id).SingleAsync()))
+            .Should().Be(mailbox);
+
+        // Gone for good and the address given to someone new: no clash, the newcomer is copied.
+        stack.BlueId.ForgetUser(tid, old.Sub);
+        stack.BlueId.ExpireDeltaTokens = true;
+        try
+        {
+            await SyncAsync(tid);
+        }
+        finally
+        {
+            stack.BlueId.ExpireDeltaTokens = false;
+        }
+
+        var heir = new FakeBlueId.DirectoryUser(Guid.NewGuid().ToString(), tid, $"thu@{domain}", "Thu (mới)", ["mail.standard"]);
+        stack.BlueId.PutUser(heir);
+        await SyncAsync(tid);
+        (await Db(db => db.Users.IgnoreQueryFilters().SingleAsync(u => u.Id == BlueIdKeys.Of(heir.Sub))))
+            .Should().Match<User>(u => u.PrimaryEmail == $"thu@{domain}" && u.DeletedAt == null);
+    }
+
+    [Fact]
     public async Task A_guest_with_the_home_address_of_a_member_of_another_tenant_is_not_copied()
     {
         // D52: a B2B guest's mail is their home address (contract 4.1); it belongs to the home tenant's member, never to the guest.

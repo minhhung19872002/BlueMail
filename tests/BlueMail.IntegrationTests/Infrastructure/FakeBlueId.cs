@@ -595,6 +595,12 @@ public sealed class FakeBlueId : IAsyncDisposable
         return Envelope(new { items, deltaToken = max.ToString(System.Globalization.CultureInfo.InvariantCulture) });
     }
 
+    /// <summary>
+    /// The person is no longer listed at all, with no @removed: what a first round (no delta token) shows for someone deleted while the
+    /// product's delta token had expired (contract 8.5, docs/13 R11).
+    /// </summary>
+    public void ForgetUser(string tid, string sub) => _users.TryRemove((tid, sub), out _);
+
     public void RemoveUser(string tid, string sub, bool hard = false) =>
         _users[(tid, sub)] = (Interlocked.Increment(ref _changeSeq), null, hard ? "hardDeleted" : "deleted");
 

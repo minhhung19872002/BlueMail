@@ -115,6 +115,7 @@ public sealed class BlueIdDirectorySync(BlueMailDbContext db, BlueIdDirectoryMir
         }
 
         var (people, removed, skipped, full) = (0, 0, 0, state.UsersDeltaToken is null);
+        var listed = new HashSet<Guid>(); // a first round lists every live person (contract 8.5): the others are no longer live (R11)
         var path = "/directory/v1/users/delta" + (state.UsersDeltaToken is null ? "" : "?deltaToken=" + Uri.EscapeDataString(state.UsersDeltaToken));
         while (true)
         {
@@ -139,6 +140,7 @@ public sealed class BlueIdDirectorySync(BlueMailDbContext db, BlueIdDirectoryMir
                 log.LogInformation("Users delta token of BlueID tenant {Tid} expired; full resync", tid);
                 state.UsersDeltaToken = null;
                 full = true;
+                listed.Clear();
                 path = "/directory/v1/users/delta";
                 continue;
             }
@@ -148,6 +150,11 @@ public sealed class BlueIdDirectorySync(BlueMailDbContext db, BlueIdDirectoryMir
                 var data = Data(page.RootElement);
                 foreach (var item in Items(data))
                 {
+                    if (item.TryGetProperty("id", out var listedId) && listedId.GetString() is { } listedSub)
+                    {
+                        listed.Add(BlueIdKeys.Of(listedSub));
+                    }
+
                     switch (await ApplyAsync(tid, tenantId, item, ct))
                     {
                         case Applied.Person: people++; break;
@@ -165,6 +172,11 @@ public sealed class BlueIdDirectorySync(BlueMailDbContext db, BlueIdDirectoryMir
                 state.UsersDeltaToken = Str(data, "deltaToken") ?? state.UsersDeltaToken;
                 break;
             }
+        }
+
+        if (full)
+        {
+            removed += await MarkAbsentAsync(tenantId, listed, ct);
         }
 
         state.Tid = tid;
@@ -482,6 +494,39 @@ public sealed class BlueIdDirectorySync(BlueMailDbContext db, BlueIdDirectoryMir
 
     private enum Applied { Person, Removed, Skipped }
 
+    /// <summary>
+    /// After a complete first round (every page read, up to the delta token): people of the copy BlueID did not list are no longer live
+    /// there (contract 8.5, docs/13 R11). Treated as deleted, so their address is free, and signed out; their mailbox and mail stay under
+    /// the retention rules, and the copy comes back if BlueID lists the same sub again. Not a permanent deletion (that waits for
+    /// <c>user.deleted</c> with <c>permanent</c>, D40). Only people a directory round once listed: a copy made from a sign-in alone is
+    /// never taken away by a listing that did not include it.
+    /// </summary>
+    private async Task<int> MarkAbsentAsync(Guid tenantId, HashSet<Guid> listed, CancellationToken ct)
+    {
+        var gone = await db.Users.IgnoreQueryFilters()
+            .Where(u => u.TenantId == tenantId && u.BlueIdSub != null && u.BlueIdListed && u.DeletedAt == null && !listed.Contains(u.Id))
+            .Select(u => u.Id).ToListAsync(ct);
+        if (gone.Count == 0)
+        {
+            return 0;
+        }
+
+        var now = DateTimeOffset.UtcNow;
+        await db.Users.IgnoreQueryFilters().Where(u => gone.Contains(u.Id))
+            .ExecuteUpdateAsync(x => x.SetProperty(v => v.Status, UserStatus.Suspended)
+                .SetProperty(v => v.SecurityStamp, Guid.NewGuid().ToString("N"))
+                .SetProperty(v => v.DeletedAt, now)
+                .SetProperty(v => v.BlueIdAbsentSince, now), ct);
+        foreach (var id in gone)
+        {
+            mirror.Forget(id); // the copy changed: if BlueID lists them again, the mirror must look at it, not at what it remembered
+            await sessions.InvalidateUserAsync(id);
+        }
+
+        log.LogInformation("BlueID tenant {TenantId}: {Count} people no longer listed in a full round, treated as deleted (data kept)", tenantId, gone.Count);
+        return gone.Count;
+    }
+
     private async Task<Applied> ApplyAsync(string tid, Guid tenantId, JsonElement u, CancellationToken ct)
     {
         var sub = u.GetProperty("id").GetString()!;
@@ -528,6 +573,7 @@ public sealed class BlueIdDirectorySync(BlueMailDbContext db, BlueIdDirectoryMir
         await mirror.EnsureUserAsync(new BlueIdPerson(sub, tid, email, Str(u, "displayName") ?? email, Str(u, "locale"), Str(u, "timeZone"), licensed), ct);
 
         var user = await db.Users.IgnoreQueryFilters().FirstAsync(x => x.Id == userId, ct);
+        user.BlueIdListed = true;
         Guid? unit = Str(u, "orgUnitId") is { } ou ? BlueIdKeys.Of(ou) : null;
         if (unit is { } x && !await db.OrgUnits.IgnoreQueryFilters().AnyAsync(o => o.Id == x && o.TenantId == tenantId && o.DeletedAt == null, ct))
         {

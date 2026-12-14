@@ -199,6 +199,10 @@ R5 ✅ (mục 3.4, đã dùng ở B1); R6 ✅ BlueID BUG-122 (BlueMail vẫn dù
   = không còn sống ở tenant đó: coi như đã xoá, trả địa chỉ, giữ dữ liệu theo quy tắc lưu giữ; nếu khôi phục thì quay lại cùng `sub` (delta
   có lại, sự kiện `user.restored`). Không coi là xoá vĩnh viễn trước `user.deleted` có `permanent=true`. Trường hợp `agnieszka` ở dev
   hoá ra không phải người bị xoá mà là khách B2B mang địa chỉ nhà (docs/00 D52).
+  **✅ Phía BlueMail (2026-12-14):** sau một vòng đầu đầy đủ, người của bản sao mà danh bạ từng liệt kê (`blue_id_listed`) nhưng vòng
+  này không liệt kê thì bị coi là đã xoá: `deleted_at` (trả địa chỉ), tạm khoá, đăng xuất, đánh dấu `blue_id_absent_since`; hộp thư và
+  thư giữ nguyên. BlueID liệt kê lại cùng `sub` thì bản sao, hộp thư và thư quay lại. Người chỉ có từ lần đăng nhập (chưa vòng nào liệt kê)
+  không bị đụng. Phép thử: integration `BlueIdDirectorySyncTests.People_a_full_round_no_longer_lists…` (đỏ khi bỏ bước này).
 
 ## 7. Rủi ro
 - Web dev với BlueID: `web/public/config.json` thêm `"auth": "bff"` (không commit), vite chuyển `/signin*`, `/signout*` tới API.

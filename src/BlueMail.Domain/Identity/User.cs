@@ -40,6 +40,15 @@ public class User : ITenantOwned, IAuditedEntity, ISoftDeletable
     /// <summary>The person's BlueID <c>sub</c> as BlueID wrote it (opaque; the key is derived from it, docs/00 D38). Null for embedded accounts.</summary>
     public string? BlueIdSub { get; set; }
 
+    /// <summary>
+    /// When a complete first round of BlueID's directory no longer listed the person (docs/13 R11): treated as deleted (the address is
+    /// free) but the data stays, and the copy comes back when BlueID lists the same sub again. Null otherwise.
+    /// </summary>
+    public DateTimeOffset? BlueIdAbsentSince { get; set; }
+
+    /// <summary>A directory round of BlueID has listed the person (only such people can be found absent, docs/13 R11).</summary>
+    public bool BlueIdListed { get; set; }
+
     /// <summary>"h12" or "h23" (Intl hourCycle); null = locale default.</summary>
     public string? HourCycle { get; set; }
 

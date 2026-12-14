@@ -2163,6 +2163,14 @@ namespace BlueMail.Infrastructure.Persistence.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("id");
 
+                    b.Property<DateTimeOffset?>("BlueIdAbsentSince")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("blue_id_absent_since");
+
+                    b.Property<bool>("BlueIdListed")
+                        .HasColumnType("boolean")
+                        .HasColumnName("blue_id_listed");
+
                     b.Property<string>("BlueIdSub")
                         .HasMaxLength(255)
                         .HasColumnType("character varying(255)")

@@ -100,6 +100,13 @@ public sealed class BlueIdDirectoryMirror(BlueMailDbContext db, KeyService keys,
             // A sub never moves between tenants (contract 5.3): refuse rather than mix two organisations' data.
             throw new InvalidOperationException($"BlueID user {p.Sub} is already known in another tenant.");
         }
+        else if (user.BlueIdAbsentSince is not null)
+        {
+            // Back after a round that did not list them (restored at BlueID, docs/13 R11): the same copy, mailbox and mail again.
+            user.BlueIdAbsentSince = null;
+            user.DeletedAt = null;
+            user.Status = UserStatus.Active;
+        }
 
         user.BlueIdSub = p.Sub;
         user.PrimaryEmail = email;
