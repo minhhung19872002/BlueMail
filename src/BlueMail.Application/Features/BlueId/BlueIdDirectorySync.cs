@@ -163,6 +163,14 @@ public sealed class BlueIdDirectorySync(BlueMailDbContext db, BlueIdDirectoryMir
                     }
                 }
 
+                // Each person is saved as it is applied; letting the change tracker keep them all made every save of a large first round
+                // slower than the last (Acme dev, 10 000 people: 2 s per page at the start, 17 s at the end). Only the round's state stays.
+                await db.SaveChangesAsync(ct);
+                foreach (var entry in db.ChangeTracker.Entries().Where(e => !ReferenceEquals(e.Entity, state)).ToList())
+                {
+                    entry.State = EntityState.Detached;
+                }
+
                 if (Str(data, "nextCursor") is { } next)
                 {
                     path = "/directory/v1/users/delta?cursor=" + Uri.EscapeDataString(next);
