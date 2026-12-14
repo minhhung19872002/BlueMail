@@ -158,6 +158,83 @@ public class SmtpClientTests
     }
 
     [Fact]
+    public async Task With_pipelining_mail_and_every_rcpt_go_in_one_group_and_replies_match_in_order()
+    {
+        var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var group = new TaskCompletionSource<string[]>();
+        var server = Task.Run(async () =>
+        {
+            // RFC 2920: this server answers nothing until it has read MAIL and both RCPTs (a client waiting per command would hang).
+            using var c = await listener.AcceptTcpClientAsync();
+            var s = c.GetStream();
+            var r = new StreamReader(s, Encoding.UTF8);
+            async Task Say(string l) => await s.WriteAsync(Encoding.UTF8.GetBytes(l + "\r\n"));
+            await Say("220 pipe.test ESMTP");
+            await r.ReadLineAsync();
+            await Say("250-pipe.test");
+            await Say("250 PIPELINING");
+            var lines = new[] { (await r.ReadLineAsync())!, (await r.ReadLineAsync())!, (await r.ReadLineAsync())! };
+            group.SetResult(lines);
+            await Say("250 sender ok");
+            await Say("550 5.1.1 no such user");
+            await Say("250 recipient ok");
+            await r.ReadLineAsync(); // DATA
+            await Say("354 go");
+            while (await r.ReadLineAsync() != ".")
+            {
+            }
+
+            await Say("250 queued");
+            await r.ReadLineAsync();
+            await Say("221 bye");
+            listener.Stop();
+        });
+
+        await using var client = new SmtpClient(new SmtpClientOptions { Helo = "out.test" });
+        await client.ConnectAsync("pipe.test", IPAddress.Loopback, ((IPEndPoint)listener.LocalEndpoint).Port, default);
+        var send = client.SendAsync("a@out.test", ["gone@pipe.test", "here@pipe.test"], Encoding.UTF8.GetBytes("Subject: p\r\n\r\nx\r\n"), false, false, default);
+        (await send.WaitAsync(TimeSpan.FromSeconds(10))).Final!.Code.Should().Be(250);
+        (await group.Task).Should().Equal("MAIL FROM:<a@out.test>", "RCPT TO:<gone@pipe.test>", "RCPT TO:<here@pipe.test>");
+        var (rcpts, _) = await send;
+        rcpts.Select(x => (x.Recipient, x.Response.Code)).Should().Equal(("gone@pipe.test", 550), ("here@pipe.test", 250));
+        await client.QuitAsync(default);
+        await server;
+    }
+
+    [Fact]
+    public async Task With_pipelining_a_refused_sender_still_reads_every_reply_and_fails_the_transaction()
+    {
+        var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var server = Task.Run(async () =>
+        {
+            using var c = await listener.AcceptTcpClientAsync();
+            var s = c.GetStream();
+            var r = new StreamReader(s, Encoding.UTF8);
+            async Task Say(string l) => await s.WriteAsync(Encoding.UTF8.GetBytes(l + "\r\n"));
+            await Say("220 pipe.test ESMTP");
+            await r.ReadLineAsync();
+            await Say("250-pipe.test");
+            await Say("250 PIPELINING");
+            await r.ReadLineAsync();
+            await r.ReadLineAsync();
+            await Say("550 5.7.1 sender refused");
+            await Say("503 5.5.1 no sender");
+            (await r.ReadLineAsync()).Should().Be("RSET", "the next command is read as a command, not as a stray reply");
+            await Say("250 reset");
+            listener.Stop();
+        });
+
+        await using var client = new SmtpClient(new SmtpClientOptions { Helo = "out.test" });
+        await client.ConnectAsync("pipe.test", IPAddress.Loopback, ((IPEndPoint)listener.LocalEndpoint).Port, default);
+        var act = () => client.SendAsync("a@out.test", ["b@pipe.test"], Encoding.UTF8.GetBytes("x\r\n"), false, false, default);
+        (await act.Should().ThrowAsync<SmtpClientException>()).Which.Transient.Should().BeFalse();
+        await client.ResetAsync(default);
+        await server;
+    }
+
+    [Fact]
     public async Task Dot_stuffing_path_without_chunking_round_trips()
     {
         var listener = new TcpListener(IPAddress.Loopback, 0);

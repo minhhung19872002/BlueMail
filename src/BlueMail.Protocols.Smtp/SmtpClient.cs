@@ -53,7 +53,7 @@ public sealed record RecipientResult(string Recipient, SmtpResponse Response);
 
 /// <summary>
 /// SMTP client for delivery to other MTAs (RFC 5321) with ESMTP extensions it uses when offered: STARTTLS (RFC 3207),
-/// SIZE (RFC 1870), 8BITMIME (RFC 6152), SMTPUTF8 (RFC 6531), PIPELINING is not required, CHUNKING/BDAT (RFC 3030).
+/// SIZE (RFC 1870), 8BITMIME (RFC 6152), SMTPUTF8 (RFC 6531), PIPELINING (RFC 2920: MAIL and RCPT in one write), CHUNKING/BDAT (RFC 3030).
 /// One connection may carry several transactions (RSET between them).
 /// </summary>
 public sealed class SmtpClient : IAsyncDisposable
@@ -275,17 +275,43 @@ public sealed class SmtpClient : IAsyncDisposable
             mail.Append(" RET=HDRS");
         }
 
-        var m = await CommandAsync(mail.ToString(), ct);
-        if (!m.IsPositive)
-        {
-            throw new SmtpClientException("MAIL FROM refused", m, !m.IsPermanent);
-        }
-
+        string RcptLine(string rcpt) =>
+            "RCPT TO:<" + rcpt + ">" + (dsn ? " NOTIFY=SUCCESS,FAILURE" + (Ascii.IsValid(rcpt) ? " ORCPT=rfc822;" + XText(rcpt) : "") : "");
         var results = new List<RecipientResult>();
-        foreach (var rcpt in recipients)
+        if (Extensions.Contains("PIPELINING"))
         {
-            var rcptLine = "RCPT TO:<" + rcpt + ">" + (dsn ? " NOTIFY=SUCCESS,FAILURE" + (Ascii.IsValid(rcpt) ? " ORCPT=rfc822;" + XText(rcpt) : "") : "");
-            results.Add(new RecipientResult(rcpt, await CommandAsync(rcptLine, ct)));
+            // RFC 2920 3.1: MAIL and every RCPT go in one write; the replies come back in the same order. A refused MAIL makes the
+            // server answer the RCPTs with errors, which are read and dropped. DATA/BDAT waits, so an all-refused group sends no body.
+            var group = new StringBuilder(mail.ToString()).Append("\r\n");
+            foreach (var rcpt in recipients)
+            {
+                group.Append(RcptLine(rcpt)).Append("\r\n");
+            }
+
+            await WriteAsync(Encoding.UTF8.GetBytes(group.ToString()), ct);
+            var mailReply = await ReadAsync(_options.CommandTimeout, ct);
+            foreach (var rcpt in recipients)
+            {
+                results.Add(new RecipientResult(rcpt, await ReadAsync(_options.CommandTimeout, ct)));
+            }
+
+            if (!mailReply.IsPositive)
+            {
+                throw new SmtpClientException("MAIL FROM refused", mailReply, !mailReply.IsPermanent);
+            }
+        }
+        else
+        {
+            var m = await CommandAsync(mail.ToString(), ct);
+            if (!m.IsPositive)
+            {
+                throw new SmtpClientException("MAIL FROM refused", m, !m.IsPermanent);
+            }
+
+            foreach (var rcpt in recipients)
+            {
+                results.Add(new RecipientResult(rcpt, await CommandAsync(RcptLine(rcpt), ct)));
+            }
         }
 
         if (!results.Any(r => r.Response.IsPositive))
