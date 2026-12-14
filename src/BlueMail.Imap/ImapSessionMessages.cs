@@ -104,7 +104,7 @@ internal sealed partial class ImapSession
 
     private async Task FetchAsync(string tag, bool uid, ImapParser p, CancellationToken ct)
     {
-        var set = SequenceSet(p);
+        var set = SequenceSet(p, uid);
         p.SkipSpaces();
         var items = ParseFetchItems(p.ReadValue(stopAtBracket: false));
         long? changedSince = null;
@@ -343,7 +343,7 @@ internal sealed partial class ImapSession
     private async Task StoreAsync(string tag, bool uid, ImapParser p, CancellationToken ct)
     {
         RequireWritable();
-        var set = SequenceSet(p);
+        var set = SequenceSet(p, uid);
         p.SkipSpaces();
         long? unchangedSince = null;
         if (p.Peek() == '(')
@@ -430,7 +430,7 @@ internal sealed partial class ImapSession
 
     private async Task CopyAsync(string tag, bool uid, bool move, ImapParser p, CancellationToken ct)
     {
-        var set = SequenceSet(p);
+        var set = SequenceSet(p, uid);
         var name = MailboxName(p);
         End(p);
         if (move)

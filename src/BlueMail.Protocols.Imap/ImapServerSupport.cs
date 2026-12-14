@@ -14,6 +14,9 @@ public sealed class ImapSequenceSet
 
     private ImapSequenceSet(List<(long, long)> ranges) => _ranges = ranges;
 
+    /// <summary>A set of exactly these numbers (the saved search result "$", RFC 5182).</summary>
+    public static ImapSequenceSet Of(IEnumerable<long> numbers) => new([.. numbers.Distinct().Order().Select(n => (n, n))]);
+
     /// <summary>Ranges with '*' stored as long.MaxValue.</summary>
     public IReadOnlyList<(long From, long To)> Ranges => _ranges;
 

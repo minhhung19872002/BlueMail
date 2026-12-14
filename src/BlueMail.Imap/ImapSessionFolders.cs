@@ -322,6 +322,7 @@ internal sealed partial class ImapSession
         }
 
         _sel = sel;
+        _saved = []; // "$" belongs to the selected folder (RFC 5182 2.1)
         WriteFlagsLines();
         _w.Line("* " + sel.Rows.Count + " EXISTS");
         _w.Line("* " + sel.Recent.Count + " RECENT");

@@ -244,9 +244,54 @@ public class MailProtocolTests(StackFixture stack)
     }
 
     [Fact]
-    public async Task A_name_without_a_folder_can_be_subscribed_and_a_folder_created_with_it_stays_subscribed()
+    public async Task A_name_without_a_folder_can_be_subscribed_and_a_folder_created_with_it_stays_subscribed() =>
+        await RawImapAsync("tuan@bluemail.test", "tuan tuan tuan tuan", async Run =>
+        {
+            // RFC 3501 6.3.6: SUBSCRIBE does not need the folder to exist.
+            var name = "Plan" + Guid.NewGuid().ToString("N")[..6];
+            (await Run($"SUBSCRIBE {name}"))[^1].Should().Contain(" OK", "a name without a folder may be subscribed");
+            (await Run($"LSUB \"\" {name}")).Should().Contain(l => l.StartsWith("* LSUB (\\Noselect)") && l.Contains($"\"{name}\""));
+            (await Run($"LIST (SUBSCRIBED) \"\" {name}")).Should().Contain(l => l.Contains("\\NonExistent") && l.Contains($"\"{name}\""));
+            (await Run($"CREATE {name}"))[^1].Should().Contain(" OK");
+            (await Run($"LIST (SUBSCRIBED) \"\" {name}")).Should().Contain(l => l.Contains("\\Subscribed") && !l.Contains("\\NonExistent") && l.Contains($"\"{name}\""));
+            (await Run($"DELETE {name}"))[^1].Should().Contain(" OK");
+            (await Run($"UNSUBSCRIBE {name}"))[^1].Should().Contain(" OK");
+            (await Run($"LSUB \"\" {name}")).Should().ContainSingle("only the tagged OK: the name is gone");
+        });
+
+    [Fact]
+    public async Task A_saved_search_result_is_used_as_dollar_by_later_commands() =>
+        await RawImapAsync("tuan@bluemail.test", "tuan tuan tuan tuan", async Run =>
+        {
+            // RFC 5182 SEARCHRES.
+            var box = "Res" + Guid.NewGuid().ToString("N")[..6];
+            (await Run($"CREATE {box}"))[^1].Should().Contain(" OK");
+            foreach (var subject in new[] { "one x", "two y", "three x" })
+            {
+                var msg = $"From: a@doitac.test\r\nSubject: {subject}\r\nMessage-ID: <{Guid.NewGuid()}@t>\r\n\r\n{subject}\r\n";
+                (await Run($"APPEND {box} {{{System.Text.Encoding.UTF8.GetByteCount(msg)}+}}\r\n{msg}"))[^1].Should().Contain(" OK");
+            }
+
+            (await Run($"SELECT {box}"))[^1].Should().Contain(" OK");
+            var uids = (await Run("UID SEARCH ALL")).Single(l => l.StartsWith("* SEARCH", StringComparison.Ordinal)).Split(' ')[2..];
+            var saved = await Run("SEARCH RETURN (SAVE) SUBJECT x");
+            saved.Should().ContainSingle("RETURN (SAVE) alone gives no untagged result").Which.Should().Contain(" OK");
+            (await Run("FETCH $ (FLAGS)")).Where(l => l.StartsWith("* ", StringComparison.Ordinal)).Select(l => l.Split(' ')[1]).Should().Equal("1", "3");
+            (await Run("UID SEARCH UID $")).Should().Contain($"* SEARCH {uids[0]} {uids[2]}");
+            (await Run("SEARCH RETURN (SAVE MAX) SUBJECT x")).Should().Contain(l => l.StartsWith("* ESEARCH", StringComparison.Ordinal) && l.EndsWith("MAX 3"));
+            (await Run("SEARCH $")).Should().Contain("* SEARCH 3", "with MAX only the largest is saved");
+            (await Run("STORE $ +FLAGS.SILENT (\\Deleted)"))[^1].Should().Contain(" OK");
+            (await Run("EXPUNGE"))[^1].Should().Contain(" OK");
+            (await Run("SEARCH $")).Should().Contain("* SEARCH", "the saved message is gone");
+            (await Run("SEARCH RETURN (SAVE) NOSUCHKEY"))[^1].Should().Contain(" BAD");
+            (await Run("SEARCH $")).Should().Contain("* SEARCH", "a failed search leaves $ empty");
+            (await Run("UNSELECT"))[^1].Should().Contain(" OK");
+            (await Run($"DELETE {box}"))[^1].Should().Contain(" OK");
+        });
+
+    /// <summary>An IMAP session in this process over TLS, signed in with an app password; the body sends raw commands.</summary>
+    private async Task RawImapAsync(string email, string appPassword, Func<Func<string, Task<List<string>>>, Task> body)
     {
-        // RFC 3501 6.3.6: SUBSCRIBE does not need the folder to exist.
         var logins = Logins();
         var registry = new ImapSessionRegistry(logins, stack.Api.Services.GetRequiredService<IConnectionMultiplexer>());
         using var rsa = RSA.Create(2048);
@@ -262,7 +307,7 @@ public class MailProtocolTests(StackFixture stack)
             await session.RunAsync(default);
         });
 
-        await AppPasswordAsync("tuan@bluemail.test", "tuan tuan tuan tuan");
+        await AppPasswordAsync(email, appPassword);
         using var tcp = new TcpClient();
         await tcp.ConnectAsync(IPAddress.Loopback, ((IPEndPoint)listener.LocalEndpoint).Port);
         await using var tls = new System.Net.Security.SslStream(tcp.GetStream(), false, (_, c, _, _) => c is not null && c.GetCertHashString() == cert.GetCertHashString());
@@ -288,16 +333,8 @@ public class MailProtocolTests(StackFixture stack)
             return lines;
         }
 
-        var name = "Plan" + Guid.NewGuid().ToString("N")[..6];
-        (await Run("LOGIN tuan@bluemail.test tuantuantuantuan"))[^1].Should().StartWith("t1 OK");
-        (await Run($"SUBSCRIBE {name}"))[^1].Should().StartWith("t2 OK", "a name without a folder may be subscribed");
-        (await Run($"LSUB \"\" {name}")).Should().Contain(l => l.StartsWith("* LSUB (\\Noselect)") && l.Contains($"\"{name}\""));
-        (await Run($"LIST (SUBSCRIBED) \"\" {name}")).Should().Contain(l => l.Contains("\\NonExistent") && l.Contains($"\"{name}\""));
-        (await Run($"CREATE {name}"))[^1].Should().StartWith("t5 OK");
-        (await Run($"LIST (SUBSCRIBED) \"\" {name}")).Should().Contain(l => l.Contains("\\Subscribed") && !l.Contains("\\NonExistent") && l.Contains($"\"{name}\""));
-        (await Run($"DELETE {name}"))[^1].Should().StartWith("t7 OK");
-        (await Run($"UNSUBSCRIBE {name}"))[^1].Should().StartWith("t8 OK");
-        (await Run($"LSUB \"\" {name}")).Should().ContainSingle("only the tagged OK: the name is gone");
+        (await Run($"LOGIN {email} {appPassword.Replace(" ", "", StringComparison.Ordinal)}"))[^1].Should().StartWith("t1 OK");
+        await body(Run);
         await Run("LOGOUT");
         await server;
         listener.Stop();

@@ -37,7 +37,7 @@ internal sealed partial class ImapSession
             foreach (var o in options.Items)
             {
                 var name = (o.AsText() ?? "").ToUpperInvariant();
-                if (name is not ("MIN" or "MAX" or "ALL" or "COUNT"))
+                if (name is not ("MIN" or "MAX" or "ALL" or "COUNT" or "SAVE"))
                 {
                     throw new ImapBadException("Unknown search return option");
                 }
@@ -64,11 +64,29 @@ internal sealed partial class ImapSession
             i += 2;
         }
 
+        var save = returns?.Contains("SAVE") == true;
+        if (save)
+        {
+            _saved = []; // a failed search leaves "$" empty (RFC 5182 2.1)
+        }
+
         var (root, hits) = await MatchAsync(values, i, ct);
         var numbers = hits.Select(h => uid ? h.Row.Uid : h.Seq).ToList();
+        if (save)
+        {
+            // With MIN and/or MAX alone only those messages are saved (RFC 5182 2.4).
+            var only = !returns!.Contains("ALL") && !returns.Contains("COUNT") && (returns.Contains("MIN") || returns.Contains("MAX"));
+            _saved = hits.Count == 0 ? []
+                : only ? [.. new[] { returns.Contains("MIN") ? hits[0].Row.Uid : 0, returns.Contains("MAX") ? hits[^1].Row.Uid : 0 }.Where(u => u > 0).Distinct()]
+                : [.. hits.Select(h => h.Row.Uid)];
+        }
+
         if (returns is not null)
         {
-            _w.Line(Esearch(tag, uid, returns, hits, numbers, ContainsModseq(root)));
+            if (returns.Any(r => r != "SAVE")) // RETURN (SAVE) alone answers with no untagged result
+            {
+                _w.Line(Esearch(tag, uid, returns, hits, numbers, ContainsModseq(root)));
+            }
         }
         else
         {
@@ -303,7 +321,14 @@ internal sealed partial class ImapSession
             case "HEADER": { var name = Arg(ref i); return new Field("HEADER:" + name, Arg(ref i)); }
             case "BODY": return new Text(Arg(ref i), true);
             case "TEXT": return new Text(Arg(ref i), false);
-            case "UID": return ImapSequenceSet.TryParse(Arg(ref i), out var us) ? new Seq(us, true) : throw new ImapBadException("Invalid UID set");
+            case "UID":
+                {
+                    var arg = Arg(ref i);
+                    return arg == "$" ? new Seq(SavedSet(uid: true), true)
+                        : ImapSequenceSet.TryParse(arg, out var us) ? new Seq(us, true) : throw new ImapBadException("Invalid UID set");
+                }
+
+            case "$": return new Seq(SavedSet(uid: true), true);
             case "NOT": return new Not(ParseCrit(v, ref i));
             case "OR": { var a = ParseCrit(v, ref i); return new Or(a, ParseCrit(v, ref i)); }
             case "MODSEQ":

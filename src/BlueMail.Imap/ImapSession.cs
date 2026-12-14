@@ -76,6 +76,9 @@ internal sealed partial class ImapSession(
     private MailLogin? _login;
     private MailboxAccess? _access;
     private Selected? _sel;
+
+    /// <summary>UIDs of the result saved by SEARCH RETURN (SAVE), "$" in later commands (RFC 5182).</summary>
+    private IReadOnlyList<long> _saved = [];
     private bool _condstore;
 
     /// <summary>
@@ -125,7 +128,7 @@ internal sealed partial class ImapSession(
         }
         else
         {
-            caps.AddRange(["UIDPLUS", "MOVE", "SPECIAL-USE", "LIST-EXTENDED", "CONDSTORE", "QRESYNC", "ESEARCH", "SORT", "SORT=DISPLAY"]);
+            caps.AddRange(["UIDPLUS", "MOVE", "SPECIAL-USE", "LIST-EXTENDED", "CONDSTORE", "QRESYNC", "ESEARCH", "SEARCHRES", "SORT", "SORT=DISPLAY"]);
             if (!_w.Compressed)
             {
                 caps.Add("COMPRESS=DEFLATE");
@@ -538,7 +541,7 @@ internal sealed partial class ImapSession(
                     ImapSequenceSet? set = null;
                     if (uid)
                     {
-                        set = SequenceSet(p);
+                        set = SequenceSet(p, uid: true);
                     }
 
                     End(p);
@@ -619,11 +622,24 @@ internal sealed partial class ImapSession(
         return name.Equals("INBOX", StringComparison.OrdinalIgnoreCase) ? "INBOX" : name;
     }
 
-    private static ImapSequenceSet SequenceSet(ImapParser p)
+    private ImapSequenceSet SequenceSet(ImapParser p, bool uid)
     {
         p.SkipSpaces();
         var text = p.ReadAtom(stopAtBracket: false);
+        if (text == "$")
+        {
+            return SavedSet(uid);
+        }
+
         return ImapSequenceSet.TryParse(text, out var set) ? set : throw new ImapBadException("Invalid sequence set");
+    }
+
+    /// <summary>"$" (RFC 5182): the saved search result, as UIDs or as the current sequence numbers of those messages.</summary>
+    private ImapSequenceSet SavedSet(bool uid)
+    {
+        var saved = _saved.ToHashSet();
+        var rows = _sel!.Rows;
+        return ImapSequenceSet.Of(uid ? saved : Enumerable.Range(0, rows.Count).Where(i => saved.Contains(rows[i].Uid)).Select(i => (long)i + 1));
     }
 
     private void RequireWritable()
