@@ -212,6 +212,9 @@ public sealed class RecurrenceTests
     [InlineData("FREQ=YEARLY;BYYEARDAY=366;BYMONTH=1")]
     [InlineData("FREQ=YEARLY;BYWEEKNO=53;BYDAY=MO;BYMONTH=6")]
     [InlineData("FREQ=YEARLY;BYDAY=53MO;BYHOUR=0,12")]
+    [InlineData("FREQ=MINUTELY;BYMONTH=2;BYMONTHDAY=30")]
+    [InlineData("FREQ=MINUTELY")]
+    [InlineData("FREQ=HOURLY;BYMINUTE=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59")]
     public void Rules_from_strangers_that_produce_much_or_nothing_stay_bounded(string rule)
     {
         // An invitation from outside can carry any rule: expanding it over a far window must stay quick and capped.
@@ -220,5 +223,24 @@ public sealed class RecurrenceTests
         var r = Run(rule, start, Hanoi, At(Hanoi, 9000, 1, 1, 0), At(Hanoi, 9998, 1, 1, 0));
         watch.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(5));
         r.Count.Should().BeLessThanOrEqualTo(Recurrence.MaxOccurrences);
+    }
+
+    [Fact]
+    public void Every_15_minutes_and_every_hour_and_a_half_rfc_5545()
+    {
+        var start = At(NewYork, 1997, 9, 2);
+        Local(Run("FREQ=MINUTELY;INTERVAL=15;COUNT=6", start, NewYork, start, start.AddDays(1)), NewYork).Select(d => d.ToString("HH:mm", System.Globalization.CultureInfo.InvariantCulture))
+            .Should().Equal("09:00", "09:15", "09:30", "09:45", "10:00", "10:15");
+        Local(Run("FREQ=MINUTELY;INTERVAL=90;COUNT=4", start, NewYork, start, start.AddDays(1)), NewYork).Select(d => d.ToString("HH:mm", System.Globalization.CultureInfo.InvariantCulture))
+            .Should().Equal("09:00", "10:30", "12:00", "13:30");
+    }
+
+    [Fact]
+    public void Every_20_minutes_from_9_to_16_40_written_as_minutely_rfc_5545()
+    {
+        var start = At(NewYork, 1997, 9, 2);
+        var byDaily = Run("FREQ=DAILY;BYHOUR=9,10,11,12,13,14,15,16;BYMINUTE=0,20,40", start, NewYork, start, At(NewYork, 1997, 9, 5, 0));
+        var byMinutely = Run("FREQ=MINUTELY;INTERVAL=20;BYHOUR=9,10,11,12,13,14,15,16", start, NewYork, start, At(NewYork, 1997, 9, 5, 0));
+        byMinutely.Should().HaveCount(72).And.Equal(byDaily);
     }
 }

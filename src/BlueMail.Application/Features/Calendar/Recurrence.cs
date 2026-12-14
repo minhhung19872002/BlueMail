@@ -27,9 +27,9 @@ public sealed record RecurrenceRule(
     /// <summary>WKST: the first day of the week (Monday by default).</summary>
     public DayOfWeek WeekStart { get; init; } = DayOfWeek.Monday;
 
-    public static readonly string[] Frequencies = ["DAILY", "WEEKLY", "MONTHLY", "YEARLY"];
+    public static readonly string[] Frequencies = ["MINUTELY", "HOURLY", "DAILY", "WEEKLY", "MONTHLY", "YEARLY"];
 
-    /// <summary>Null for rules we cannot expand (HOURLY and finer, BYSECOND, BYWEEKNO outside YEARLY…): such events show their first occurrence only.</summary>
+    /// <summary>Null for rules we cannot expand (SECONDLY, BYSECOND, BYWEEKNO outside YEARLY…): such events show their first occurrence only.</summary>
     public static RecurrenceRule? Parse(string? rule)
     {
         if (string.IsNullOrWhiteSpace(rule) || rule.Length > 500)
@@ -206,8 +206,8 @@ public sealed record RecurrenceRule(
             return null;
         }
 
-        // BYWEEKNO and BYYEARDAY are for YEARLY rules only among the frequencies expanded here (RFC 5545 3.3.10).
-        if ((byWeekNo.Count > 0 || byYearDay.Count > 0) && freq != "YEARLY")
+        // BYWEEKNO is for YEARLY rules only; BYYEARDAY for YEARLY, HOURLY and MINUTELY (RFC 5545 3.3.10 table).
+        if ((byWeekNo.Count > 0 && freq != "YEARLY") || (byYearDay.Count > 0 && freq is "DAILY" or "WEEKLY" or "MONTHLY"))
         {
             return null;
         }
@@ -334,6 +334,8 @@ public static class Recurrence
         var span = (long)r.Interval;
         var maxPeriods = r.Freq switch
         {
+            "MINUTELY" => (9998L - start.Year) * 525_600 / span,
+            "HOURLY" => (9998L - start.Year) * 8760 / span,
             "DAILY" => (9998L - start.Year) * 365 / span,
             "WEEKLY" => (9998L - start.Year) * 52 / span,
             "MONTHLY" => (9998L - start.Year) * 12 / span,
@@ -341,6 +343,34 @@ public static class Recurrence
         };
         for (var period = 0; period < Math.Min(100_000, maxPeriods); period++)
         {
+            if (r.Freq is "HOURLY" or "MINUTELY")
+            {
+                // Every n hours/minutes of wall time; the BYxxx parts above the frequency limit, BYMINUTE expands HOURLY.
+                var at = r.Freq == "HOURLY" ? start.AddHours((double)period * r.Interval) : start.AddMinutes((double)period * r.Interval);
+                if (!Filter([at.Date], r with { ByDay = r.ByDay.Where(b => b.Ordinal == 0).ToList() }).Any()
+                    || (r.ByYearDay.Count > 0 && !r.ByYearDay.Any(n => at.DayOfYear == (n > 0 ? n : (DateTime.IsLeapYear(at.Year) ? 366 : 365) + n + 1)))
+                    || (r.ByHour.Count > 0 && !r.ByHour.Contains(at.Hour))
+                    || (r.Freq == "MINUTELY" && r.ByMinute.Count > 0 && !r.ByMinute.Contains(at.Minute)))
+                {
+                    continue;
+                }
+
+                var instants = r.Freq == "HOURLY" && r.ByMinute.Count > 0
+                    ? r.ByMinute.Distinct().Order().Select(m => at.Date.AddHours(at.Hour).AddMinutes(m).AddSeconds(at.Second)).ToList()
+                    : [at];
+                if (r.BySetPos is { Count: > 0 } pos)
+                {
+                    instants = pos.Select(p => p > 0 ? p - 1 : instants.Count + p).Where(i => i >= 0 && i < instants.Count).Distinct().Order().Select(i => instants[i]).ToList();
+                }
+
+                foreach (var x in instants)
+                {
+                    yield return x;
+                }
+
+                continue;
+            }
+
             IEnumerable<DateTime> days;
             switch (r.Freq)
             {
