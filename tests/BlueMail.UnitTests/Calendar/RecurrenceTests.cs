@@ -206,4 +206,19 @@ public sealed class RecurrenceTests
         Local(Run("FREQ=YEARLY;BYDAY=20MO", start, NewYork, start, At(NewYork, 2000, 1, 1)), NewYork).Select(d => d.Date)
             .Should().Equal(new DateTime(1997, 5, 19), new DateTime(1998, 5, 18), new DateTime(1999, 5, 17));
     }
+
+    [Theory]
+    [InlineData("FREQ=YEARLY;BYWEEKNO=-1,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53;BYDAY=MO,TU,WE,TH,FR,SA,SU;BYHOUR=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23;BYMINUTE=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59")]
+    [InlineData("FREQ=YEARLY;BYYEARDAY=366;BYMONTH=1")]
+    [InlineData("FREQ=YEARLY;BYWEEKNO=53;BYDAY=MO;BYMONTH=6")]
+    [InlineData("FREQ=YEARLY;BYDAY=53MO;BYHOUR=0,12")]
+    public void Rules_from_strangers_that_produce_much_or_nothing_stay_bounded(string rule)
+    {
+        // An invitation from outside can carry any rule: expanding it over a far window must stay quick and capped.
+        var start = At(Hanoi, 2, 1, 1, 0);
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        var r = Run(rule, start, Hanoi, At(Hanoi, 9000, 1, 1, 0), At(Hanoi, 9998, 1, 1, 0));
+        watch.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(5));
+        r.Count.Should().BeLessThanOrEqualTo(Recurrence.MaxOccurrences);
+    }
 }
