@@ -32,6 +32,7 @@ public static class FuzzTargets
         new("imap", Imap, [typeof(BlueMail.Protocols.Imap.ImapProtocolException)]),
         new("auth-results", AuthResults, []),
         new("icalendar", ICalendarEvent, []),
+        new("search", SearchQuery, [typeof(BlueMail.MailStore.Search.SearchSyntaxException)]),
     ];
 
     /// <summary>
@@ -130,6 +131,43 @@ public static class FuzzTargets
             _ = BlueMail.Protocols.Imap.ModifiedUtf7.Decode(r.Text);
             line.Dispose();
         }
+    }
+
+    private static readonly BlueMail.MailStore.Search.SearchMatcher Matcher = new(BlueMail.MailStore.Search.LatinTextFolder.Instance, ["minh@bluemail.test"]);
+
+    private static readonly BlueMail.MailStore.Search.SearchSubject Sample = new()
+    {
+        Subject = "Hợp đồng số 12 - Báo giá",
+        From = new MailboxAddress("Nguyễn Văn An", "an@acme.vn"),
+        To = [new MailboxAddress("Minh", "minh@bluemail.test")],
+        DeliveredTo = ["minh@bluemail.test"],
+        FileNames = ["BaoCao_Q4.xlsx"],
+        HasAttachments = true,
+        ListId = "news.acme.vn",
+        RfcMessageId = "abc@acme.vn",
+        ReceivedAt = new DateTimeOffset(2026, 11, 20, 3, 0, 0, TimeSpan.Zero),
+        Size = 3 << 20,
+        SystemLabels = ["INBOX"],
+        UserLabels = ["Dự án/Q4"],
+        IndexSubject = SearchText.Prepare("Hợp đồng số 12 - Báo giá"),
+        IndexPeople = SearchText.Prepare("Nguyễn Văn An an@acme.vn"),
+        IndexFiles = SearchText.Prepare("BaoCao_Q4.xlsx"),
+        IndexBody = SearchText.Prepare("Kính gửi anh Minh, bên em gửi báo giá. 合同已经签署"),
+    };
+
+    /// <summary>A search box or filter criteria (user input, also stored filters): a query that parses must translate to
+    /// SQL and evaluate against a message without any other exception (the API would answer 500).</summary>
+    private static void SearchQuery(byte[] data)
+    {
+        var node = BlueMail.MailStore.Search.SearchParser.Parse(Encoding.UTF8.GetString(data),
+            new BlueMail.MailStore.Search.SearchContext(TimeZoneInfo.Utc, new DateTimeOffset(2026, 12, 15, 0, 0, 0, TimeSpan.Zero)));
+        if (node is null)
+        {
+            return;
+        }
+
+        _ = BlueMail.MailStore.Search.SearchSql.Translate(node, ["minh@bluemail.test"]);
+        _ = Matcher.Matches(node, Sample);
     }
 
     private static void Text(byte[] data)

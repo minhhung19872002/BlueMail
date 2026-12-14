@@ -112,6 +112,17 @@ public sealed class MutationFuzzTests
                 Encoding.ASCII.GetBytes("Received: x\r\nAuthentication-Results: (c (nested)) \"mx.fuzz.test\" ; dkim=pass\r\n\tfolded\r\nauthentication-results :mx.fuzz.test\n\nbody"),
                 Encoding.ASCII.GetBytes("Authentication-Results: mx.fuzz.test.evil; spf=pass\r\nAuthentication-Results:\r\n\r\n"),
             ],
+            "search" =>
+            [
+                .. new[]
+                {
+                    "from:an@acme.vn subject:(báo giá) has:attachment -in:trash",
+                    "category:primary OR category:social is:unread newer_than:7d larger:2M",
+                    "{to:me cc:me} filename:xlsx label:\"Dự án/Q4\" after:2026/11/01 before:2026-12-31",
+                    "((((a OR b) c) -d) \"exact phrase\") list:news.acme.vn rfc822msgid:abc@acme.vn in:anywhere",
+                    "older_than:1y smaller:10K is:starred is:important is:muted has:userlabels deliveredto:minh@bluemail.test",
+                }.Select(Encoding.UTF8.GetBytes),
+            ],
             "icalendar" =>
             [
                 .. new[]
