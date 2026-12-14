@@ -478,6 +478,15 @@ internal sealed partial class ImapSession(
                             return true;
                         }
 
+                        // A name without a folder may be subscribed too (RFC 3501 6.3.6): kept like the name of a deleted folder,
+                        // shown by LSUB / LIST (SUBSCRIBED) as \NonExistent and taken over by a folder created with that name.
+                        if (cmd == "SUBSCRIBE" && name.Length > 0)
+                        {
+                            await WithStoreAsync(s => s.AddOrphanSubscriptionsAsync(_access!, [name], ct));
+                            Ok(tag, cmd + " completed");
+                            return true;
+                        }
+
                         throw new ImapNoException("No such mailbox", "NONEXISTENT");
                     }
 

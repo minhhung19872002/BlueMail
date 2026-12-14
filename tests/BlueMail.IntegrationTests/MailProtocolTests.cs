@@ -242,4 +242,64 @@ public class MailProtocolTests(StackFixture stack)
         await server;
         listener.Stop();
     }
+
+    [Fact]
+    public async Task A_name_without_a_folder_can_be_subscribed_and_a_folder_created_with_it_stays_subscribed()
+    {
+        // RFC 3501 6.3.6: SUBSCRIBE does not need the folder to exist.
+        var logins = Logins();
+        var registry = new ImapSessionRegistry(logins, stack.Api.Services.GetRequiredService<IConnectionMultiplexer>());
+        using var rsa = RSA.Create(2048);
+        using var self = new CertificateRequest("CN=imap.test", rsa, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1).CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(1));
+        var cert = X509CertificateLoader.LoadPkcs12(self.Export(X509ContentType.Pkcs12), null);
+        var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var server = Task.Run(async () =>
+        {
+            using var accepted = await listener.AcceptTcpClientAsync();
+            var session = new ImapSession(accepted.GetStream(), implicitTls: true, IPAddress.Loopback, stack.Api.Services,
+                new ImapServerOptions { Hostname = "imap.test" }, () => cert, logins, registry, NullLogger.Instance);
+            await session.RunAsync(default);
+        });
+
+        await AppPasswordAsync("tuan@bluemail.test", "tuan tuan tuan tuan");
+        using var tcp = new TcpClient();
+        await tcp.ConnectAsync(IPAddress.Loopback, ((IPEndPoint)listener.LocalEndpoint).Port);
+        await using var tls = new System.Net.Security.SslStream(tcp.GetStream(), false, (_, c, _, _) => c is not null && c.GetCertHashString() == cert.GetCertHashString());
+        await tls.AuthenticateAsClientAsync("imap.test");
+        using var reader = new StreamReader(tls, System.Text.Encoding.UTF8);
+        await reader.ReadLineAsync(); // greeting
+        var n = 0;
+        async Task<List<string>> Run(string command)
+        {
+            var tag = "t" + ++n;
+            await tls.WriteAsync(System.Text.Encoding.UTF8.GetBytes(tag + " " + command + "\r\n"));
+            await tls.FlushAsync();
+            var lines = new List<string>();
+            while (await reader.ReadLineAsync() is { } line)
+            {
+                lines.Add(line);
+                if (line.StartsWith(tag + " ", StringComparison.Ordinal))
+                {
+                    break;
+                }
+            }
+
+            return lines;
+        }
+
+        var name = "Plan" + Guid.NewGuid().ToString("N")[..6];
+        (await Run("LOGIN tuan@bluemail.test tuantuantuantuan"))[^1].Should().StartWith("t1 OK");
+        (await Run($"SUBSCRIBE {name}"))[^1].Should().StartWith("t2 OK", "a name without a folder may be subscribed");
+        (await Run($"LSUB \"\" {name}")).Should().Contain(l => l.StartsWith("* LSUB (\\Noselect)") && l.Contains($"\"{name}\""));
+        (await Run($"LIST (SUBSCRIBED) \"\" {name}")).Should().Contain(l => l.Contains("\\NonExistent") && l.Contains($"\"{name}\""));
+        (await Run($"CREATE {name}"))[^1].Should().StartWith("t5 OK");
+        (await Run($"LIST (SUBSCRIBED) \"\" {name}")).Should().Contain(l => l.Contains("\\Subscribed") && !l.Contains("\\NonExistent") && l.Contains($"\"{name}\""));
+        (await Run($"DELETE {name}"))[^1].Should().StartWith("t7 OK");
+        (await Run($"UNSUBSCRIBE {name}"))[^1].Should().StartWith("t8 OK");
+        (await Run($"LSUB \"\" {name}")).Should().ContainSingle("only the tagged OK: the name is gone");
+        await Run("LOGOUT");
+        await server;
+        listener.Stop();
+    }
 }

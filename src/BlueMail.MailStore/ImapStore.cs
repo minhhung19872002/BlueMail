@@ -262,7 +262,7 @@ public sealed partial class PgMailStore
         await db.ImapSubscriptions.IgnoreQueryFilters().Where(s => s.MailboxId == access.MailboxId && s.TenantId == access.TenantId)
             .OrderBy(s => s.CreatedAt).ThenBy(s => s.Name).Select(s => s.Name).ToListAsync(ct);
 
-    /// <summary>Keeps these names subscribed after their folders were deleted.</summary>
+    /// <summary>Keeps these names subscribed without a folder: deleted folders, or SUBSCRIBE of a name that has none (at most 1000, the oldest go).</summary>
     public async Task AddOrphanSubscriptionsAsync(MailboxAccess access, IEnumerable<string> names, CancellationToken ct = default)
     {
         access.Require(MailboxRights.Write);
