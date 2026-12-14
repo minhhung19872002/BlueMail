@@ -36,7 +36,19 @@ public sealed class DmarcReportSender(IServiceScopeFactory scopes, DnsClient dns
             var targets = new List<string>();
             foreach (var to in await RuaAsync(batch.Key.PolicyDomain, ct))
             {
-                if (await AcceptsAsync(batch.Key.PolicyDomain, to, Txt, ct))
+                bool accepts;
+                try
+                {
+                    accepts = await AcceptsAsync(batch.Key.PolicyDomain, to, Txt, ct);
+                }
+                catch (Exception e) when (!ct.IsCancellationRequested)
+                {
+                    // The address is the domain owner's text: a lookup it breaks skips that address, never the run (BUG-154).
+                    log.LogWarning(e, "DMARC report for {Domain}: could not check {Target}", batch.Key.PolicyDomain, to);
+                    continue;
+                }
+
+                if (accepts)
                 {
                     targets.Add(to);
                 }
@@ -56,7 +68,8 @@ public sealed class DmarcReportSender(IServiceScopeFactory scopes, DnsClient dns
                         await DeliverAsync(scope.ServiceProvider, db, to, batch.Key.PolicyDomain, batch.Key.Day, reportId, xml, ct);
                         sent++;
                     }
-                    catch (Exception e) when (e is InvalidOperationException or DbUpdateException)
+                    // One target's failure never holds back the others (BUG-154).
+                    catch (Exception e) when (!ct.IsCancellationRequested)
                     {
                         log.LogWarning(e, "DMARC report for {Domain} to {Target} failed", batch.Key.PolicyDomain, to);
                     }
@@ -88,7 +101,8 @@ public sealed class DmarcReportSender(IServiceScopeFactory scopes, DnsClient dns
     public static List<string> Targets(IEnumerable<string> rua) =>
         rua.Where(u => u.StartsWith("mailto:", StringComparison.OrdinalIgnoreCase))
             .Select(u => Uri.UnescapeDataString(u[7..].Split('!')[0]).Trim())
-            .Where(a => a.Contains('@', StringComparison.Ordinal) && !a.Any(char.IsControl) && !a.Contains(',', StringComparison.Ordinal))
+            .Where(a => a.LastIndexOf('@') is var at && at > 0 && at < a.Length - 1
+                        && !a.Any(c => char.IsControl(c) || char.IsWhiteSpace(c)) && !a.Contains(',', StringComparison.Ordinal))
             .Distinct(StringComparer.OrdinalIgnoreCase).Take(MaxTargets).ToList();
 
     /// <summary>

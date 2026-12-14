@@ -58,7 +58,8 @@ public sealed class DmarcReportBuildTests
     [Fact]
     public void Only_mailto_targets_count_and_a_size_limit_is_dropped()
     {
-        DmarcReportSender.Targets(["mailto:dmarc@doitac.test!10m", "https://x.test/r", "mailto:Agg%40x@khach.test", "mailto:DMARC@doitac.test", "mailto:a,b@x.test"])
+        DmarcReportSender.Targets(["mailto:dmarc@doitac.test!10m", "https://x.test/r", "mailto:Agg%40x@khach.test", "mailto:DMARC@doitac.test", "mailto:a,b@x.test",
+                "mailto:nobody@", "mailto:@x.test", "mailto:a b@x.test", "mailto:"]) // the domain owner's text: no local part or no domain is no target
             .Should().Equal("dmarc@doitac.test", "Agg@x@khach.test");
     }
 
