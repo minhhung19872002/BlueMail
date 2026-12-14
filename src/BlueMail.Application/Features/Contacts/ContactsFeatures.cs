@@ -31,7 +31,7 @@ public static class ContactMapping
     {
         DisplayName = c.DisplayName, Emails = Values(c.Emails), Phones = Values(c.Phones), Org = c.Org, Title = c.Title, Notes = c.Notes,
         Department = c.Department, Website = c.Website, Addresses = Values(c.Addresses), Birthday = c.Birthday,
-        Nickname = c.Nickname, Manager = c.Manager, Anniversary = c.Anniversary,
+        Nickname = c.Nickname, Manager = c.Manager, Anniversary = c.Anniversary, Favorite = c.IsFavorite,
     };
 
     /// <summary>Writes the card's fields onto the row (and the lower-cased address keys used for lookups).</summary>
@@ -349,12 +349,13 @@ public sealed class ImportContactsHandler(BlueMailDbContext db, ICurrentUser me,
             if (existing is not null)
             {
                 ContactMapping.Apply(existing, ContactMerge.Combine(ContactMapping.ToCard(existing), card));
+                existing.IsFavorite |= card.Favorite;
                 existing.IsAutoSaved = false;
                 merged++;
             }
             else
             {
-                existing = new Contact { TenantId = me.TenantId, UserId = me.UserId };
+                existing = new Contact { TenantId = me.TenantId, UserId = me.UserId, IsFavorite = card.Favorite };
                 ContactMapping.Apply(existing, card);
                 db.Contacts.Add(existing);
                 created++;

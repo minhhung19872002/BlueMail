@@ -232,6 +232,8 @@ public class OrganizeTests(StackFixture stack)
         groups.Keys.Should().BeEquivalentTo($"Gia đình {tag}", $"Đối tác, NCC {tag}");
         groups[$"Gia đình {tag}"].Should().Be((existing, 1), "the group that already existed is used");
         groups[$"Đối tác, NCC {tag}"].Members.Should().Be(2);
+        var chi = (await Data(await api.GetAsync($"/api/v1/contacts?q=Chi%20{tag}"))).GetProperty("items").EnumerateArray().Single();
+        chi.GetProperty("isFavorite").GetBoolean().Should().BeTrue("Google's starred label is a favourite");
 
         var vcard = await (await api.GetAsync($"/api/v1/contacts/export?format=vcf&groupId={groups[$"Đối tác, NCC {tag}"].Id}")).Content.ReadAsStringAsync();
         vcard.Should().Contain($"FN:Bình {tag}").And.Contain($"FN:Chi {tag}");

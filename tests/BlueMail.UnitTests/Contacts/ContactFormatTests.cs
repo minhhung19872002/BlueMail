@@ -97,6 +97,15 @@ public class ContactCsvTests
 
         var written = ContactCsv.Write([new ContactCard { DisplayName = "An", Emails = [new LabeledValue("an@x.test", null)], Categories = ["Bạn bè", "Công ty"] }]);
         ContactCsv.Read(written).Single().Categories.Should().Equal("Bạn bè", "Công ty");
+        ContactCsv.Read(written).Single().Favorite.Should().BeFalse();
+
+        // Google's "starred" is a favourite, both ways.
+        ContactCsv.Read(oldGoogle).Single().Favorite.Should().BeTrue();
+        var star = ContactCsv.Write([new ContactCard { DisplayName = "B", Emails = [new LabeledValue("b@x.test", null)], Favorite = true }]);
+        star.Should().Contain("starred");
+        ContactCsv.Read(star).Single().Should().Match<ContactCard>(c => c.Favorite && c.Categories.Count == 0);
+        var vcf = VCard.Write([new ContactCard { DisplayName = "B", Favorite = true, Categories = ["Đội A"] }]);
+        VCard.Read(vcf).Single().Should().Match<ContactCard>(c => c.Favorite && c.Categories.SequenceEqual(new[] { "Đội A" }));
     }
 
     [Fact]

@@ -26,6 +26,9 @@ public sealed record ContactCard
 
     /// <summary>Group names (vCard CATEGORIES, RFC 6350 6.7.1): import puts the contact in groups of these names, export writes its groups.</summary>
     public IReadOnlyList<string> Categories { get; init; } = [];
+
+    /// <summary>Google's "starred" label: a favourite. Export writes it back the same way.</summary>
+    public bool Favorite { get; init; }
 }
 
 /// <summary>Contact birthdays: "YYYY-MM-DD" or "--MM-DD" (year unknown), as vCard writes them.</summary>
@@ -248,6 +251,7 @@ public static class VCard
             Manager = Text("X-MS-MANAGER") ?? Text("X-MANAGER"),
             Anniversary = Birthdays.Normalize(Text("ANNIVERSARY") ?? Text("X-ANNIVERSARY")),
             Categories = Categories(props.Where(p => p.Name == "CATEGORIES").SelectMany(p => SplitUnescaped(p.Value, ','))),
+            Favorite = IsStarred(props.Where(p => p.Name == "CATEGORIES").SelectMany(p => SplitUnescaped(p.Value, ','))),
         };
     }
 
@@ -256,6 +260,11 @@ public static class VCard
         names.Select(x => x.Replace('\n', ' ').Trim()).Where(x => x.Length is > 0 and <= 200 && !x.Equals("myContacts", StringComparison.OrdinalIgnoreCase)
                                                 && !x.Equals("starred", StringComparison.OrdinalIgnoreCase))
             .Distinct(StringComparer.Ordinal).Take(20).ToList();
+
+    public static bool IsStarred(IEnumerable<string> names) => names.Any(x => x.Trim().TrimStart('*').Trim().Equals("starred", StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>The group names written out, with Google's "starred" for a favourite.</summary>
+    public static IEnumerable<string> Written(ContactCard c) => c.Favorite ? c.Categories.Append("starred") : c.Categories;
 
     public static string Write(IEnumerable<ContactCard> cards)
     {
@@ -326,9 +335,9 @@ public static class VCard
                 Line(sb, "NOTE:" + Escape(c.Notes));
             }
 
-            if (c.Categories.Count > 0)
+            if (Written(c).Any())
             {
-                Line(sb, "CATEGORIES:" + string.Join(',', c.Categories.Select(Escape)));
+                Line(sb, "CATEGORIES:" + string.Join(',', Written(c).Select(Escape)));
             }
 
             if (c.Photo is not null && c.PhotoType is not null)
@@ -629,6 +638,7 @@ public static class ContactCsv
                 // Groups: Google "Labels" / "Group Membership" ("* myContacts ::: Friends"), Outlook "Categories" ("Friends;Work").
                 Categories = VCard.Categories((Col(r, "Labels", "Group Membership") ?? "").Split(":::").Select(x => x.Trim().TrimStart('*'))
                     .Concat((Col(r, "Categories") ?? "").Split(';'))),
+                Favorite = VCard.IsStarred((Col(r, "Labels", "Group Membership") ?? "").Split(":::")),
             });
         }
 
@@ -658,7 +668,7 @@ public static class ContactCsv
             }
 
             cells.AddRange([c.Org, c.Title, c.Notes, c.Department, c.Website, c.Birthday, c.Addresses.FirstOrDefault()?.Value, c.Nickname, c.Manager, c.Anniversary,
-                c.Categories.Count == 0 ? null : string.Join(" ::: ", c.Categories)]);
+                VCard.Written(c).Any() ? string.Join(" ::: ", VCard.Written(c)) : null]);
             sb.Append(string.Join(',', cells.Select(Quote))).Append("\r\n");
         }
 
