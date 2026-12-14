@@ -436,10 +436,12 @@ public sealed class SearchParser
                     throw new SearchSyntaxException("invalid_value", pos, "category:" + value);
                 }
 
-                // Primary, as in Gmail, is also every message in no other category: mail that reached the inbox another way
+                // Primary, as in Gmail, is every message in no other category: mail that reached the inbox another way
                 // (imported, moved back from Spam or Trash, woken from snooze) shows there instead of in no tab at all.
+                // Only "no other tab", not "or labelled Primary": a lone NOT EXISTS becomes an anti-join, so the most opened
+                // list stays one pass (BUG-148: the OR form read each message's labels one by one, 6x slower at 100k).
                 return cat == "CATEGORY_PRIMARY"
-                    ? new OrNode([new InNode(cat), new NotNode(new OrNode(Categories.Values.Where(v => v != cat).Distinct().Select(v => (SearchNode)new InNode(v)).ToList()))])
+                    ? new NotNode(new OrNode(Categories.Values.Where(v => v != cat).Distinct().Select(v => (SearchNode)new InNode(v)).ToList()))
                     : new InNode(cat);
             case "after" or "newer": return new DateNode(true, Date(value, pos));
             case "before" or "older": return new DateNode(false, Date(value, pos));

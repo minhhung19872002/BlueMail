@@ -222,6 +222,7 @@ public class SearchMatcherTests
     [InlineData(new[] { "INBOX" }, true)] // imported or moved back to the inbox: no tab label, so Primary
     [InlineData(new[] { "INBOX", "CATEGORY_SOCIAL" }, false)]
     [InlineData(new[] { "INBOX", "CATEGORY_FORUMS" }, false)]
+    [InlineData(new[] { "INBOX", "CATEGORY_PRIMARY", "CATEGORY_SOCIAL" }, false)] // one tab per message, as Gmail: the other one
     public void Primary_is_also_mail_in_no_other_category(string[] labels, bool expected)
     {
         var query = SearchParser.Parse("category:primary", new SearchContext(TimeZoneInfo.Utc, DateTimeOffset.UtcNow))!;
@@ -233,10 +234,10 @@ public class SearchMatcherTests
     [Fact]
     public void System_labels_joined_by_or_are_one_lookup_in_sql()
     {
-        // The Primary tab is the most opened list: "no other tab" must be one probe of message_labels, not four (BUG-148).
+        // The Primary tab is the most opened list: "no other tab" must be one NOT EXISTS (an anti-join), not a probe per label (BUG-148).
         var (sql, _) = SearchSql.Translate(SearchParser.Parse("category:primary", new SearchContext(TimeZoneInfo.Utc, DateTimeOffset.UtcNow))!, []);
-        System.Text.RegularExpressions.Regex.Count(sql, "EXISTS").Should().Be(2);
-        sql.Should().Contain("IN ('CATEGORY_SOCIAL', 'CATEGORY_PROMOTIONS', 'CATEGORY_UPDATES', 'CATEGORY_FORUMS')");
+        System.Text.RegularExpressions.Regex.Count(sql, "EXISTS").Should().Be(1);
+        sql.Should().StartWith("NOT EXISTS").And.Contain("IN ('CATEGORY_SOCIAL', 'CATEGORY_PROMOTIONS', 'CATEGORY_UPDATES', 'CATEGORY_FORUMS')");
         SearchSql.Translate(SearchParser.Parse("in:inbox OR subject:x", new SearchContext(TimeZoneInfo.Utc, DateTimeOffset.UtcNow))!, []).Sql
             .Should().Contain(" OR ");
     }
