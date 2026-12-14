@@ -40,24 +40,36 @@ public sealed class SafeHttpFetcher : IDisposable
     public SafeHttpFetcher(Func<string, CancellationToken, Task<IPAddress[]>>? resolve = null)
     {
         _resolve = resolve ?? ((host, ct) => Dns.GetHostAddressesAsync(host, ct));
-        var handler = new SocketsHttpHandler
-        {
-            AllowAutoRedirect = false,
-            UseProxy = false,
-            UseCookies = false,
-            AutomaticDecompression = DecompressionMethods.All,
-            ConnectTimeout = TimeSpan.FromSeconds(5),
-            PooledConnectionLifetime = TimeSpan.FromMinutes(2),
-            ConnectCallback = ConnectAsync,
-        };
+        var handler = PublicOnlyHandler(_resolve);
+        handler.AutomaticDecompression = DecompressionMethods.All;
+        handler.PooledConnectionLifetime = TimeSpan.FromMinutes(2);
         _http = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(15), MaxResponseContentBufferSize = MaxBytes };
         _http.DefaultRequestHeaders.UserAgent.ParseAdd("BlueMail-ImageProxy/1.0");
     }
 
-    private async ValueTask<Stream> ConnectAsync(SocketsHttpConnectionContext ctx, CancellationToken ct)
+    /// <summary>
+    /// A handler for requests to addresses that strangers choose (link previews, images, and in the outbound service MTA-STS
+    /// policies and TLS-RPT https reports, whose hosts come from the recipient domain's DNS): it connects to globally routable
+    /// addresses only, checked after resolving, never follows redirects, and uses no proxy or cookies.
+    /// </summary>
+    public static SocketsHttpHandler PublicOnlyHandler(Func<string, CancellationToken, Task<IPAddress[]>>? resolve = null)
+    {
+        var lookup = resolve ?? ((host, ct) => Dns.GetHostAddressesAsync(host, ct));
+        return new SocketsHttpHandler
+        {
+            AllowAutoRedirect = false,
+            UseProxy = false,
+            UseCookies = false,
+            ConnectTimeout = TimeSpan.FromSeconds(5),
+            PooledConnectionLifetime = TimeSpan.FromMinutes(5),
+            ConnectCallback = (ctx, ct) => ConnectPublicAsync(lookup, ctx, ct),
+        };
+    }
+
+    private static async ValueTask<Stream> ConnectPublicAsync(Func<string, CancellationToken, Task<IPAddress[]>> resolve, SocketsHttpConnectionContext ctx, CancellationToken ct)
     {
         var host = ctx.DnsEndPoint.Host;
-        var addresses = IPAddress.TryParse(host, out var literal) ? [literal] : await _resolve(host, ct);
+        var addresses = IPAddress.TryParse(host, out var literal) ? [literal] : await resolve(host, ct);
         var allowed = addresses.Where(IsPublic).ToArray();
         if (allowed.Length == 0)
         {

@@ -41,7 +41,8 @@ builder.Services.AddSingleton<MxResolver>();
 // MTA-STS policies are fetched with certificate validation and without redirects (RFC 8461 3.3).
 builder.Services.AddSingleton(sp =>
 {
-    var http = new HttpClient(new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false, PooledConnectionLifetime = TimeSpan.FromMinutes(5) });
+    // The host comes from the recipient's domain: public addresses only, as every fetch of a stranger's URL (SafeHttpFetcher).
+    var http = new HttpClient(BlueMail.Infrastructure.Net.SafeHttpFetcher.PublicOnlyHandler());
     http.DefaultRequestHeaders.UserAgent.ParseAdd("BlueMail-MTA-STS/1.0");
     return new MtaStsResolver(sp.GetRequiredService<DnsClient>(), http);
 });
@@ -61,7 +62,9 @@ builder.Services.AddSingleton(sp => new DnssecValidator(sp.GetRequiredService<Dn
     ExtraAnchors = DnssecAnchors.Parse(cfg["BM_DNSSEC_ANCHORS"]),
 });
 builder.Services.AddSingleton<SendingIps>();
-builder.Services.AddHttpClient("tlsrpt", c => c.Timeout = TimeSpan.FromSeconds(30));
+// rua=https://… is the recipient domain owner's choice: public addresses only, no redirects (SafeHttpFetcher).
+builder.Services.AddHttpClient("tlsrpt", c => c.Timeout = TimeSpan.FromSeconds(30))
+    .ConfigurePrimaryHttpMessageHandler(() => BlueMail.Infrastructure.Net.SafeHttpFetcher.PublicOnlyHandler());
 builder.Services.AddSingleton<TlsReportSender>();
 builder.Services.AddSingleton<DmarcReportSender>();
 builder.Services.AddSingleton<DeliveryWorker>();

@@ -167,6 +167,18 @@ public class LinkPreviewTests
         p.Description.Should().EndWith("…");
     }
 
+    [Theory]
+    [InlineData("https://mta-sts.evil.example/.well-known/mta-sts.txt")] // a recipient domain whose mta-sts host is internal
+    [InlineData("https://10.77.0.10:5432/report")] // TLS-RPT rua=https://… naming an internal address directly
+    [InlineData("https://[::1]/report")]
+    public async Task The_outbound_handler_for_strangers_urls_refuses_internal_addresses(string url)
+    {
+        using var http = new HttpClient(SafeHttpFetcher.PublicOnlyHandler((_, _) => Task.FromResult(new[] { IPAddress.Parse("10.0.0.5") })));
+        (await http.Awaiting(h => h.PostAsync(url, new StringContent("{}"))).Should().ThrowAsync<HttpRequestException>())
+            .WithInnerException<FetchException>().Which.Reason.Should().Be(FetchFailure.Forbidden);
+        SafeHttpFetcher.PublicOnlyHandler().AllowAutoRedirect.Should().BeFalse("a public host must not bounce the request inside");
+    }
+
     [Fact]
     public async Task Pages_on_internal_addresses_are_refused()
     {
