@@ -128,6 +128,14 @@ public class SafeHttpFetcherTests
 
 public class LinkPreviewTests
 {
+    [Theory]
+    [InlineData(null, "utf-8")]
+    [InlineData("\"iso-8859-1\"", "iso-8859-1")]
+    [InlineData("no-such-charset", "utf-8")]
+    [InlineData("utf-7", "utf-8")] // refused by .NET with NotSupportedException: the preview must not fail
+    public void A_page_charset_that_is_missing_unknown_or_refused_reads_as_utf8(string? charset, string expected) =>
+        SafeHttpFetcher.PageEncoding(charset).WebName.Should().Be(expected);
+
     private static readonly Uri Page = new("https://tin.example.vn/bai-viet/1");
 
     [Fact]

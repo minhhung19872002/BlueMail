@@ -314,6 +314,20 @@ public sealed class SafeHttpFetcher : IDisposable
     /// <summary>The most of a page a link preview reads: its head is near the start.</summary>
     public const int MaxPageBytes = 256 * 1024;
 
+    /// <summary>The page's declared charset, or UTF-8 when it names none, an unknown one, or one .NET refuses (UTF-7
+    /// throws NotSupportedException, which would otherwise end a link preview with an error).</summary>
+    internal static System.Text.Encoding PageEncoding(string? charset)
+    {
+        try
+        {
+            return charset?.Trim('"') is { Length: > 0 } cs ? System.Text.Encoding.GetEncoding(cs) : System.Text.Encoding.UTF8;
+        }
+        catch (Exception x) when (x is ArgumentException or NotSupportedException)
+        {
+            return System.Text.Encoding.UTF8;
+        }
+    }
+
     /// <summary>
     /// The first <see cref="MaxPageBytes"/> of an HTML page, with the same address checks and hand-followed redirects as
     /// images; anything but text/html is refused. Decoded with the charset the server declares (UTF-8 otherwise).
@@ -386,16 +400,7 @@ public sealed class SafeHttpFetcher : IDisposable
                     read += n; // the rest of a long page is not needed
                 }
 
-                System.Text.Encoding encoding;
-                try
-                {
-                    encoding = resp.Content.Headers.ContentType?.CharSet is { Length: > 0 } cs ? System.Text.Encoding.GetEncoding(cs.Trim('"')) : System.Text.Encoding.UTF8;
-                }
-                catch (ArgumentException)
-                {
-                    encoding = System.Text.Encoding.UTF8;
-                }
-
+                var encoding = PageEncoding(resp.Content.Headers.ContentType?.CharSet);
                 var page = new FetchedPage(uri, encoding.GetString(buf, 0, read));
                 _cache.Set("page:" + url, page, new MemoryCacheEntryOptions { Size = (read * 2) + 256, AbsoluteExpirationRelativeToNow = TimeSpan.FromHours(1) });
                 return page;

@@ -33,6 +33,7 @@ public static class FuzzTargets
         new("auth-results", AuthResults, []),
         new("icalendar", ICalendarEvent, []),
         new("search", SearchQuery, [typeof(BlueMail.MailStore.Search.SearchSyntaxException)]),
+        new("contacts", Contacts, []),
     ];
 
     /// <summary>
@@ -168,6 +169,16 @@ public static class FuzzTargets
 
         _ = BlueMail.MailStore.Search.SearchSql.Translate(node, ["minh@bluemail.test"]);
         _ = Matcher.Matches(node, Sample);
+    }
+
+    /// <summary>An uploaded address book (.vcf or .csv, Google/Outlook exports): read, write what was read, read that again.</summary>
+    private static void Contacts(byte[] data)
+    {
+        var text = Encoding.UTF8.GetString(data);
+        var cards = BlueMail.Application.Features.Contacts.VCard.Read(text);
+        var rows = BlueMail.Application.Features.Contacts.ContactCsv.Read(text);
+        _ = BlueMail.Application.Features.Contacts.VCard.Read(BlueMail.Application.Features.Contacts.VCard.Write(cards.Concat(rows)));
+        _ = BlueMail.Application.Features.Contacts.ContactCsv.Read(BlueMail.Application.Features.Contacts.ContactCsv.Write(cards.Concat(rows)));
     }
 
     private static void Text(byte[] data)

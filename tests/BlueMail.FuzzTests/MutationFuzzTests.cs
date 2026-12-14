@@ -123,6 +123,16 @@ public sealed class MutationFuzzTests
                     "older_than:1y smaller:10K is:starred is:important is:muted has:userlabels deliveredto:minh@bluemail.test",
                 }.Select(Encoding.UTF8.GetBytes),
             ],
+            "contacts" =>
+            [
+                .. new[]
+                {
+                    "BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Nguyễn Văn An\r\nN:Nguyễn;An;Văn;;\r\nNICKNAME:An\r\nEMAIL;TYPE=work:an@acme.vn\r\nTEL;TYPE=cell:+84 90 123 4567\r\nADR;TYPE=work:;;1 Lê Lợi;Hà Nội;;100000;VN\r\nORG:Acme;Kinh doanh\r\nBDAY:--0315\r\nANNIVERSARY:20100101\r\nCATEGORIES:Đối tác,starred,myContacts\r\nNOTE:dòng 1\\ndòng 2\\, còn nữa\r\nPHOTO;ENCODING=b;TYPE=JPEG:/9j/4AAQ\r\n =\r\nEND:VCARD\r\n",
+                    "BEGIN:VCARD\nVERSION:2.1\nN;CHARSET=UTF-8;ENCODING=QUOTED-PRINTABLE:=E1=BA=A0n;=\nB=C3=ACnh\nEMAIL;PREF;INTERNET:b@x.vn\nX-MS-MANAGER:Lan\nEND:VCARD\n",
+                    "Name,Given Name,Family Name,E-mail 1 - Value,Phone 1 - Value,Labels,Birthday,Notes\r\n\"Trần, Bình\",Bình,Trần,binh@x.vn,0901,* starred ::: Đối tác ::: myContacts,1990-05-01,\"a \"\"quoted\"\" note\r\nnext line\"\r\n",
+                    "First Name,Last Name,E-mail Address,Mobile Phone,Company,Categories,Anniversary\r\nHoa,Lê,hoa@y.vn,+84 1,Acme,Khách hàng;VIP,2015-06-30\r\n,,,,,,\r\n",
+                }.Select(Encoding.UTF8.GetBytes),
+            ],
             "icalendar" =>
             [
                 .. new[]

@@ -7,6 +7,15 @@ namespace BlueMail.UnitTests.Contacts;
 
 public class VCardTests
 {
+    [Theory]
+    [InlineData("UTF-7")] // .NET refuses it with NotSupportedException, not ArgumentException (fuzz "contacts")
+    [InlineData("no-such-charset")]
+    public void A_quoted_printable_value_in_an_unknown_or_refused_charset_is_read_as_utf8(string charset)
+    {
+        var cards = VCard.Read($"BEGIN:VCARD\r\nVERSION:2.1\r\nN;CHARSET={charset};ENCODING=QUOTED-PRINTABLE:=C4=90=E1=BB=97;Lan;;;\r\nEMAIL:lan@x.vn\r\nEND:VCARD\r\n");
+        cards.Should().ContainSingle().Which.DisplayName.Should().Contain("Đỗ");
+    }
+
     [Fact]
     public void Reads_vcard_4_3_and_2_1_with_folding_escapes_types_and_quoted_printable()
     {

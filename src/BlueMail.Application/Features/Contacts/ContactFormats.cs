@@ -163,9 +163,9 @@ public static class VCard
             {
                 e = ps.TryGetValue("CHARSET", out var cs) ? Encoding.GetEncoding(cs) : Encoding.UTF8;
             }
-            catch (ArgumentException)
+            catch (Exception x) when (x is ArgumentException or NotSupportedException)
             {
-                e = Encoding.UTF8;
+                e = Encoding.UTF8; // unknown, or refused by .NET (UTF-7): read as UTF-8 rather than fail the whole file
             }
 
             return e.GetString(bytes.ToArray());
