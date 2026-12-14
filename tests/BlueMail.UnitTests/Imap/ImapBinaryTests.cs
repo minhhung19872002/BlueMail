@@ -36,6 +36,25 @@ public class ImapBinaryTests
         "--b--",
         ""));
 
+    [Theory]
+    [InlineData("2", "(\"APPLICATION\" \"OCTET-STREAM\" NIL NIL NIL \"BASE64\" 12 NIL NIL NIL NIL)")]
+    [InlineData("1", "(\"TEXT\" \"PLAIN\" NIL NIL NIL \"7BIT\" 11 0 NIL NIL NIL NIL)")]
+    [InlineData("9", null)]
+    [InlineData("1.TEXT", null)]
+    public async Task Bodypartstructure_describes_one_part(string section, string? expected)
+    {
+        // URLFETCH BODYPARTSTRUCTURE (RFC 5524).
+        using var ms = new MemoryStream();
+        var w = new BlueMail.Protocols.Imap.ImapResponseWriter(ms);
+        var found = new ImapMessageFormat(Message).PartStructure(w, section);
+        await w.FlushAsync(CancellationToken.None);
+        found.Should().Be(expected is not null);
+        if (expected is not null)
+        {
+            Encoding.ASCII.GetString(ms.ToArray()).Should().Be(expected);
+        }
+    }
+
     private static byte[]? Binary(string section, out bool unknown) => new ImapMessageFormat(Message).Binary(section, out unknown);
 
     [Fact]

@@ -750,7 +750,7 @@ cần mật khẩu của chủ. RFC để máy chủ tự chọn cơ chế `INTE
 Quyết định: mỗi thư mục có một khoá ngẫu nhiên 32 byte (`mail.urlauth_keys`, tạo lúc GENURLAUTH đầu tiên); token = HMAC-SHA256 của
 phần URL đến hết định danh truy cập, so sánh thời gian hằng. RESETKEY xoá khoá, mọi URL cũ hết giá trị. Chỉ chủ ký URL của chính
 mình; chỉ cấp `user+<địa chỉ>` (đúng người đó) và `authuser` (người đã đăng nhập **cùng tenant**); không cấp `anonymous` và `submit+`
-(Submission của BlueMail chưa có BURL). URLFETCH mọi lỗi đều trả NIL như nhau (không lộ thư nào tồn tại). Không có URLAUTH=BINARY.
+(Submission của BlueMail chưa có BURL). URLFETCH mọi lỗi đều trả NIL như nhau (không lộ thư nào tồn tại). URLAUTH=BINARY (RFC 5524, từ 2026-12-14): BODYPARTSTRUCTURE, BODY, BINARY.
 Phép thử: unit `ImapUrlTests`; integration `MailProtocolTests.Urlauth…` (người khác cùng tổ chức, token giả, RESETKEY).
 
 Phương án bỏ: `anonymous` (URL lọt ra ngoài thì ai cũng đọc được thư); một khoá cho cả hộp thư (RESETKEY một thư mục sẽ huỷ cả

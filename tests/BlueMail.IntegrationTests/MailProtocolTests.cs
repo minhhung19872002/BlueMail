@@ -583,6 +583,17 @@ public class MailProtocolTests(StackFixture stack)
             var fetched = await Run($"URLFETCH \"{mine}\" \"{mine[..^4]}0000\"");
             fetched.Should().Contain("secret body").And.Contain(l => l.EndsWith(" NIL", StringComparison.Ordinal), "a forged token gets nothing");
 
+            // URLAUTH=BINARY (RFC 5524): a part, its structure and its decoded content.
+            var b64 = "From: a@doitac.test\r\nSubject: bin\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\nContent-Type: text/x-mine\r\n"
+                      + "Content-Transfer-Encoding: base64\r\n\r\naGVsbG8gd29ybGQ=\r\n--b--\r\n";
+            var buid = System.Text.RegularExpressions.Regex.Match((await Run($"APPEND {box} {{{b64.Length}+}}\r\n{b64}"))[^1], @"APPENDUID \d+ (\d+)").Groups[1].Value;
+            var part = Signed(await Run($"GENURLAUTH \"imap://tuan@bluemail.test@imap.test/{box}/;uid={buid}/;section=1;urlauth=user+tuan@bluemail.test\" INTERNAL"));
+            var bin = await Run($"URLFETCH (\"{part}\" BINARY BODYPARTSTRUCTURE) (\"{part}\" BODY) (\"{mine[..^4]}0000\" BINARY)");
+            string.Join("\n", bin).Should().Contain("(BODYPARTSTRUCTURE (\"TEXT\" \"X-MINE\" NIL NIL NIL \"7BIT\" 11 0 ", "with BINARY it describes the decoded part").And.Contain("(BINARY {11}\nhello world)")
+                .And.Contain("(BODY {16}\naGVsbG8gd29ybGQ=)");
+            bin.Should().Contain(l => l.EndsWith(" NIL", StringComparison.Ordinal), "a forged token gets nothing here either");
+            (await Run($"URLFETCH (\"{part}\" BODY BINARY)"))[^1].Should().Contain(" BAD");
+
             // Another person of the organisation: only the authuser URL works for them.
             await RawImapAsync("quang@bluemail.test", "qqqq wwww eeee rrrr", async Other =>
             {

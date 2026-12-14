@@ -222,7 +222,7 @@ public sealed class ImapMessageFormat
 
     public void BodyStructure(ImapResponseWriter w, bool extensible) => Structure(w, _message.Root, extensible);
 
-    private void Structure(ImapResponseWriter w, MimeEntity e, bool ext)
+    private void Structure(ImapResponseWriter w, MimeEntity e, bool ext, byte[]? decoded = null)
     {
         if (e.IsMultipart)
         {
@@ -250,7 +250,8 @@ public sealed class ImapMessageFormat
         w.Raw("(").Str(type.ToUpperInvariant()).Raw(" ").Str(sub.ToUpperInvariant()).Raw(" ");
         Params(w, e.ContentType.Parameters);
         w.Raw(" ").Str(e.Headers.Text("Content-ID")).Raw(" ").Str(e.Headers.Text("Content-Description")).Raw(" ")
-            .Str((e.TransferEncoding ?? "7bit").ToUpperInvariant()).Raw(" ").Raw((End(e) - e.BodyOffset).ToString(CultureInfo.InvariantCulture));
+            .Str(decoded is null ? (e.TransferEncoding ?? "7bit").ToUpperInvariant() : DecodedEncoding(decoded)).Raw(" ")
+            .Raw((decoded?.LongLength ?? End(e) - e.BodyOffset).ToString(CultureInfo.InvariantCulture));
         if (e.IsMessage)
         {
             var inner = e.Children[0];
@@ -262,7 +263,7 @@ public sealed class ImapMessageFormat
         }
         else if (type.Equals("text", StringComparison.OrdinalIgnoreCase))
         {
-            w.Raw(" ").Raw(Lines(e).ToString(CultureInfo.InvariantCulture));
+            w.Raw(" ").Raw((decoded is null ? Lines(e) : decoded.AsSpan().Count((byte)'\n')).ToString(CultureInfo.InvariantCulture));
         }
 
         if (ext)
@@ -414,23 +415,14 @@ public sealed class ImapMessageFormat
     public byte[]? Binary(string section, out bool unknownEncoding)
     {
         unknownEncoding = false;
-        var s = section.Trim();
-        if (s.Length == 0)
+        if (section.Trim().Length == 0)
         {
             return raw;
         }
 
-        var entity = _message.Root;
-        var isRoot = true;
-        foreach (var bit in s.Split('.'))
+        if (PartAt(section) is not { } entity)
         {
-            if (!int.TryParse(bit, NumberStyles.None, CultureInfo.InvariantCulture, out var n) || n < 1 || Part(entity, n, isRoot) is not { } next)
-            {
-                return null;
-            }
-
-            entity = next;
-            isRoot = false;
+            return null;
         }
 
         var body = Slice(entity.BodyOffset, End(entity));
@@ -453,6 +445,50 @@ public sealed class ImapMessageFormat
         unknownEncoding = true;
         return null;
     }
+
+    /// <summary>The entity a part-number section names ("" is the message), or null when it is not a part number or not there.</summary>
+    private MimeEntity? PartAt(string section)
+    {
+        var s = section.Trim();
+        var entity = _message.Root;
+        if (s.Length == 0)
+        {
+            return entity;
+        }
+
+        var isRoot = true;
+        foreach (var bit in s.Split('.'))
+        {
+            if (!int.TryParse(bit, NumberStyles.None, CultureInfo.InvariantCulture, out var n) || n < 1 || Part(entity, n, isRoot) is not { } next)
+            {
+                return null;
+            }
+
+            entity = next;
+            isRoot = false;
+        }
+
+        return entity;
+    }
+
+    /// <summary>
+    /// BODYPARTSTRUCTURE (RFC 5524): the extensible body structure of a part; false when the section names no part. With the
+    /// part's <paramref name="decoded"/> content (URLFETCH ... BINARY), encoding, size and lines describe that content.
+    /// </summary>
+    public bool PartStructure(ImapResponseWriter w, string section, byte[]? decoded = null)
+    {
+        if (PartAt(section) is not { } entity)
+        {
+            return false;
+        }
+
+        Structure(w, entity, true, entity.IsMultipart || entity.IsMessage ? null : decoded);
+        return true;
+    }
+
+    /// <summary>The transfer encoding decoded content would need: 7BIT, 8BIT, or BINARY (NUL bytes).</summary>
+    private static string DecodedEncoding(byte[] data) =>
+        data.AsSpan().Contains((byte)0) ? "BINARY" : data.AsSpan().IndexOfAnyInRange((byte)0x80, (byte)0xFF) >= 0 ? "8BIT" : "7BIT";
 
     private static MimeEntity? Part(MimeEntity e, int n, bool isRoot)
     {
