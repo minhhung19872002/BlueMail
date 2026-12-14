@@ -133,6 +133,14 @@ public sealed class MutationFuzzTests
                     "First Name,Last Name,E-mail Address,Mobile Phone,Company,Categories,Anniversary\r\nHoa,Lê,hoa@y.vn,+84 1,Acme,Khách hàng;VIP,2015-06-30\r\n,,,,,,\r\n",
                 }.Select(Encoding.UTF8.GetBytes),
             ],
+            "inbound" =>
+            [
+                .. corpus,
+                Encoding.UTF8.GetBytes("From: noreply-dmarc@google.com\r\nTo: dmarc@bluemail.test\r\nSubject: Report domain: bluemail.test\r\nMIME-Version: 1.0\r\nContent-Type: application/xml; name=r.xml\r\n\r\n<?xml version=\"1.0\"?><feedback><report_metadata><org_name>google.com</org_name><report_id>1</report_id><date_range><begin>1700000000</begin><end>1700086400</end></date_range></report_metadata><policy_published><domain>bluemail.test</domain><p>reject</p></policy_published><record><row><source_ip>192.0.2.1</source_ip><count>3</count><policy_evaluated><disposition>none</disposition><dkim>pass</dkim><spf>fail</spf></policy_evaluated></row><identifiers><header_from>bluemail.test</header_from></identifiers><auth_results><dkim><domain>bluemail.test</domain><result>pass</result></dkim></auth_results></record></feedback>\r\n"),
+                Encoding.UTF8.GetBytes("From: fbl@isp.example\r\nSubject: complaint\r\nMIME-Version: 1.0\r\nContent-Type: multipart/report; report-type=feedback-report; boundary=b\r\n\r\n--b\r\nContent-Type: text/plain\r\n\r\nabuse\r\n--b\r\nContent-Type: message/feedback-report\r\n\r\nFeedback-Type: abuse\r\nUser-Agent: x/1\r\nVersion: 1\r\nOriginal-Rcpt-To: a@isp.example\r\n\r\n--b\r\nContent-Type: message/rfc822-headers\r\n\r\nReturn-Path: <bounce+abc=isp.example@bluemail.test>\r\nMessage-ID: <x@bluemail.test>\r\n--b--\r\n"),
+                Encoding.UTF8.GetBytes("<html><head><title>Đặt phòng</title><meta property=\"og:title\" content=\"Giá vàng\"><meta name=description content=x></head><body><script type=\"application/ld+json\">{\"@context\":\"http://schema.org\",\"@type\":\"FlightReservation\",\"reservationNumber\":\"ABC123\",\"reservationFor\":{\"@type\":\"Flight\",\"flightNumber\":\"VN 245\",\"departureAirport\":{\"iataCode\":\"HAN\"},\"arrivalAirport\":{\"iataCode\":\"SGN\"},\"departureTime\":\"2026-12-20T08:00:00+07:00\",\"arrivalTime\":\"2026-12-20T10:10:00+07:00\"}}</script></body></html>"),
+                Encoding.UTF8.GetBytes("<https://news.example/u?id=1>, <mailto:unsub@news.example?subject=stop&body=x%20y>\nList-Unsubscribe=One-Click"),
+            ],
             "icalendar" =>
             [
                 .. new[]

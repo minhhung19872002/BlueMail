@@ -34,6 +34,7 @@ public static class FuzzTargets
         new("icalendar", ICalendarEvent, []),
         new("search", SearchQuery, [typeof(BlueMail.MailStore.Search.SearchSyntaxException)]),
         new("contacts", Contacts, []),
+        new("inbound", Inbound, []),
     ];
 
     /// <summary>
@@ -179,6 +180,22 @@ public static class FuzzTargets
         var rows = BlueMail.Application.Features.Contacts.ContactCsv.Read(text);
         _ = BlueMail.Application.Features.Contacts.VCard.Read(BlueMail.Application.Features.Contacts.VCard.Write(cards.Concat(rows)));
         _ = BlueMail.Application.Features.Contacts.ContactCsv.Read(BlueMail.Application.Features.Contacts.ContactCsv.Write(cards.Concat(rows)));
+    }
+
+    /// <summary>What strangers send that BlueMail reads beyond the MIME layer: DMARC/TLS-RPT aggregate reports, ARF/DSN
+    /// feedback, booking markup, List-Unsubscribe, and pages behind link previews. Each reader turns bad input into "none".</summary>
+    private static void Inbound(byte[] data)
+    {
+        _ = BlueMail.Application.Features.Sending.AggregateReportParser.Parse(data);
+        _ = BlueMail.Application.Features.Sending.ReportParser.Parse(data);
+        var text = Encoding.UTF8.GetString(data);
+        _ = BlueMail.Application.Features.Calendar.ReservationParser.Parse(text, TimeZoneInfo.Utc);
+        _ = BlueMail.Application.Features.Mail.LinkPreviewParser.Parse(text, new Uri("https://tin.example.vn/bai-viet"));
+        var cut = text.IndexOf('\n', StringComparison.Ordinal);
+        var unsubscribe = BlueMail.Application.Features.Mail.UnsubscribeOptions.Parse(cut < 0 ? text : text[..cut], cut < 0 ? null : text[(cut + 1)..]);
+        // ParseMailto is only given what Parse found (it starts with "mailto:"), as in UnsubscribeHandler.
+        _ = BlueMail.Application.Features.Mail.UnsubscribeHandler.ParseMailto(unsubscribe.Mailto ?? "mailto:");
+        _ = BlueMail.Application.Features.Mail.UnsubscribeHandler.ParseMailto("mailto:" + text);
     }
 
     private static void Text(byte[] data)
