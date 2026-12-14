@@ -16,6 +16,7 @@
     <ProjectReference Include="..\..\src\BlueMail.Smime\BlueMail.Smime.csproj" />
     <ProjectReference Include="..\..\src\BlueMail.Scanner\BlueMail.Scanner.csproj" />
     <ProjectReference Include="..\..\src\BlueMail.Protocols.Imap\BlueMail.Protocols.Imap.csproj" />
+    <ProjectReference Include="..\..\src\BlueMail.Application\BlueMail.Application.csproj" />
   </ItemGroup>
   <ItemGroup>
     <Compile Include="..\BlueMail.UnitTests\Smime\TestPki.cs" Link="Smime\TestPki.cs" />

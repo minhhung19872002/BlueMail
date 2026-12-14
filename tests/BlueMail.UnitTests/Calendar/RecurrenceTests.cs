@@ -91,6 +91,12 @@ public sealed class RecurrenceTests
     [InlineData("FREQ=MONTHLY;BYMONTHDAY=0")]
     [InlineData("COUNT=3")]
     [InlineData("FREQ=DAILY;INTERVAL=0")]
+    [InlineData("FREQ=MONTHLY;BYWEEKNO=20")]
+    [InlineData("FREQ=WEEKLY;BYYEARDAY=100")]
+    [InlineData("FREQ=MONTHLY;BYYEARDAY=100")]
+    [InlineData("FREQ=DAILY;BYHOUR=24")]
+    [InlineData("FREQ=DAILY;BYSECOND=5")]
+    [InlineData("FREQ=WEEKLY;WKST=2MO")]
     public void Rules_we_cannot_expand_parse_to_null(string rule) => RecurrenceRule.Parse(rule).Should().BeNull();
 
     [Fact]
@@ -141,5 +147,55 @@ public sealed class RecurrenceTests
         RecurrenceRule.Parse("FREQ=MONTHLY;BYDAY=MO;BYSETPOS=0").Should().BeNull();
         RecurrenceRule.Parse("FREQ=MONTHLY;BYDAY=MO;BYSETPOS=400").Should().BeNull();
         RecurrenceRule.Parse("FREQ=YEARLY;BYMONTH=3;BYDAY=SU;BYSETPOS=-1")!.BySetPos.Should().Equal(-1);
+    }
+
+    [Fact]
+    public void Monday_of_week_number_20_rfc_5545()
+    {
+        var start = At(NewYork, 1997, 5, 12);
+        var r = Run("FREQ=YEARLY;BYWEEKNO=20;BYDAY=MO", start, NewYork, start, At(NewYork, 2000, 1, 1));
+        Local(r, NewYork).Should().Equal(new DateTime(1997, 5, 12, 9, 0, 0), new DateTime(1998, 5, 11, 9, 0, 0), new DateTime(1999, 5, 17, 9, 0, 0));
+    }
+
+    [Fact]
+    public void Every_third_year_on_days_1_100_and_200_rfc_5545()
+    {
+        var start = At(NewYork, 1997, 1, 1);
+        var r = Run("FREQ=YEARLY;INTERVAL=3;COUNT=10;BYYEARDAY=1,100,200", start, NewYork, start, At(NewYork, 2010, 1, 1));
+        Local(r, NewYork).Select(d => d.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture)).Should().Equal(
+            "1997-01-01", "1997-04-10", "1997-07-19", "2000-01-01", "2000-04-09", "2000-07-18", "2003-01-01", "2003-04-10", "2003-07-19", "2006-01-01");
+    }
+
+    [Fact]
+    public void Every_20_minutes_from_9_to_16_40_rfc_5545()
+    {
+        var start = At(NewYork, 1997, 9, 2);
+        var r = Local(Run("FREQ=DAILY;BYHOUR=9,10,11,12,13,14,15,16;BYMINUTE=0,20,40", start, NewYork, start, At(NewYork, 1997, 9, 4, 0)), NewYork);
+        r.Should().HaveCount(48);
+        r[0].Should().Be(new DateTime(1997, 9, 2, 9, 0, 0));
+        r[1].Should().Be(new DateTime(1997, 9, 2, 9, 20, 0));
+        r[23].Should().Be(new DateTime(1997, 9, 2, 16, 40, 0));
+        r[24].Should().Be(new DateTime(1997, 9, 3, 9, 0, 0));
+    }
+
+    [Fact]
+    public void The_week_start_changes_which_days_a_two_weekly_rule_picks_rfc_5545()
+    {
+        var start = At(NewYork, 1997, 8, 5);
+        Local(Run("FREQ=WEEKLY;INTERVAL=2;COUNT=4;BYDAY=TU,SU;WKST=MO", start, NewYork, start, start.AddYears(1)), NewYork).Select(d => d.Day)
+            .Should().Equal(5, 10, 19, 24);
+        Local(Run("FREQ=WEEKLY;INTERVAL=2;COUNT=4;BYDAY=TU,SU;WKST=SU", start, NewYork, start, start.AddYears(1)), NewYork).Select(d => d.Day)
+            .Should().Equal(5, 17, 19, 31);
+    }
+
+    [Fact]
+    public void The_last_week_of_the_year_and_the_last_day_of_the_year()
+    {
+        // Week 1 of 2026 starts Monday 2025-12-29; 2026 has 53 ISO weeks (it starts on a Thursday), the last from 2026-12-28.
+        var start = At(Hanoi, 2025, 12, 29);
+        Local(Run("FREQ=YEARLY;BYWEEKNO=1,-1;BYDAY=MO", start, Hanoi, start, At(Hanoi, 2027, 1, 1)), Hanoi).Select(d => d.Date)
+            .Should().Equal(new DateTime(2025, 12, 29), new DateTime(2026, 12, 28));
+        Local(Run("FREQ=YEARLY;BYYEARDAY=-1", At(Hanoi, 2024, 12, 31), Hanoi, At(Hanoi, 2024, 1, 1), At(Hanoi, 2026, 1, 1)), Hanoi).Select(d => d.Date)
+            .Should().Equal(new DateTime(2024, 12, 31), new DateTime(2025, 12, 31));
     }
 }

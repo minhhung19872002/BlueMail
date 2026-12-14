@@ -13,9 +13,23 @@ public sealed record RecurrenceRule(
     IReadOnlyList<int> ByMonth,
     IReadOnlyList<int>? BySetPos = null)
 {
+    /// <summary>BYYEARDAY (±1..366): days of the year; YEARLY only (N/A for DAILY, WEEKLY, MONTHLY in RFC 5545 3.3.10).</summary>
+    public IReadOnlyList<int> ByYearDay { get; init; } = [];
+
+    /// <summary>BYWEEKNO (±1..53, weeks as WKST and the 4-day rule of RFC 5545 define them): YEARLY only.</summary>
+    public IReadOnlyList<int> ByWeekNo { get; init; } = [];
+
+    /// <summary>BYHOUR / BYMINUTE: several start times a day (the start's own when absent).</summary>
+    public IReadOnlyList<int> ByHour { get; init; } = [];
+
+    public IReadOnlyList<int> ByMinute { get; init; } = [];
+
+    /// <summary>WKST: the first day of the week (Monday by default).</summary>
+    public DayOfWeek WeekStart { get; init; } = DayOfWeek.Monday;
+
     public static readonly string[] Frequencies = ["DAILY", "WEEKLY", "MONTHLY", "YEARLY"];
 
-    /// <summary>Null for rules we cannot expand (other frequencies, BYHOUR, BYWEEKNO…): such events show their first occurrence only.</summary>
+    /// <summary>Null for rules we cannot expand (HOURLY and finer, BYSECOND, BYWEEKNO outside YEARLY…): such events show their first occurrence only.</summary>
     public static RecurrenceRule? Parse(string? rule)
     {
         if (string.IsNullOrWhiteSpace(rule) || rule.Length > 500)
@@ -31,6 +45,27 @@ public sealed record RecurrenceRule(
         var byMonthDay = new List<int>();
         var byMonth = new List<int>();
         var bySetPos = new List<int>();
+        var byYearDay = new List<int>();
+        var byWeekNo = new List<int>();
+        var byHour = new List<int>();
+        var byMinute = new List<int>();
+        var weekStart = DayOfWeek.Monday;
+        static bool Numbers(string value, int min, int max, bool signed, List<int> into)
+        {
+            foreach (var d in value.Split(','))
+            {
+                if (!int.TryParse(d, signed ? NumberStyles.AllowLeadingSign : NumberStyles.None, CultureInfo.InvariantCulture, out var n)
+                    || (signed && n == 0) || n < (signed ? -max : min) || n > max)
+                {
+                    return false;
+                }
+
+                into.Add(n);
+            }
+
+            return true;
+        }
+
         foreach (var part in rule.Trim().Split(';', StringSplitOptions.RemoveEmptyEntries))
         {
             var eq = part.IndexOf('=');
@@ -123,20 +158,64 @@ public sealed record RecurrenceRule(
                     }
 
                     break;
+                case "BYYEARDAY":
+                    if (!Numbers(value, 1, 366, true, byYearDay))
+                    {
+                        return null;
+                    }
+
+                    break;
+                case "BYWEEKNO":
+                    if (!Numbers(value, 1, 53, true, byWeekNo))
+                    {
+                        return null;
+                    }
+
+                    break;
+                case "BYHOUR":
+                    if (!Numbers(value, 0, 23, false, byHour))
+                    {
+                        return null;
+                    }
+
+                    break;
+                case "BYMINUTE":
+                    if (!Numbers(value, 0, 59, false, byMinute))
+                    {
+                        return null;
+                    }
+
+                    break;
                 case "WKST":
+                    if (ParseDay(value) is not (0, var wkst))
+                    {
+                        return null;
+                    }
+
+                    weekStart = wkst;
                     break;
                 default:
-                    return null; // BYHOUR, BYWEEKNO, BYYEARDAY…: not expanded
+                    return null; // BYSECOND and others: not expanded
             }
         }
 
         // BYSETPOS only narrows another BYxxx rule's set (RFC 5545 3.3.10); alone it means nothing we can expand.
-        if (bySetPos.Count > 0 && byDay.Count == 0 && byMonthDay.Count == 0 && byMonth.Count == 0)
+        if (bySetPos.Count > 0 && byDay.Count == 0 && byMonthDay.Count == 0 && byMonth.Count == 0 && byYearDay.Count == 0 && byWeekNo.Count == 0
+            && byHour.Count == 0 && byMinute.Count == 0)
         {
             return null;
         }
 
-        return freq is null ? null : new RecurrenceRule(freq, interval, count, until, byDay, byMonthDay, byMonth, bySetPos.Count > 0 ? bySetPos : null);
+        // BYWEEKNO and BYYEARDAY are for YEARLY rules only among the frequencies expanded here (RFC 5545 3.3.10).
+        if ((byWeekNo.Count > 0 || byYearDay.Count > 0) && freq != "YEARLY")
+        {
+            return null;
+        }
+
+        return freq is null ? null : new RecurrenceRule(freq, interval, count, until, byDay, byMonthDay, byMonth, bySetPos.Count > 0 ? bySetPos : null)
+        {
+            ByYearDay = byYearDay, ByWeekNo = byWeekNo, ByHour = byHour, ByMinute = byMinute, WeekStart = weekStart,
+        };
     }
 
     private static DateTimeOffset? ParseUntil(string v)
@@ -274,8 +353,8 @@ public static class Recurrence
 
                 case "WEEKLY":
                 {
-                    // Weeks start on Monday (WKST default); BYDAY picks days in the week, else the start's weekday.
-                    var weekStart = start.Date.AddDays(-(((int)start.DayOfWeek + 6) % 7)).AddDays(7.0 * period * r.Interval);
+                    // Weeks start on WKST (Monday by default); BYDAY picks days in the week, else the start's weekday.
+                    var weekStart = start.Date.AddDays(-(((int)start.DayOfWeek - (int)r.WeekStart + 7) % 7)).AddDays(7.0 * period * r.Interval);
                     var wanted = r.ByDay.Count > 0 ? r.ByDay.Select(b => b.Day).ToHashSet() : [start.DayOfWeek];
                     days = Enumerable.Range(0, 7).Select(i => weekStart.AddDays(i)).Where(d => wanted.Contains(d.DayOfWeek));
                     days = Filter(days, r with { ByDay = [] });
@@ -292,6 +371,16 @@ public static class Recurrence
                 default: // YEARLY
                 {
                     var year = start.Year + period * r.Interval;
+                    if (year > 9998)
+                    {
+                        yield break;
+                    }
+
+                    if (r.ByYearDay.Count > 0 || r.ByWeekNo.Count > 0)
+                    {
+                        days = YearDays(year, r, start);
+                        break;
+                    }
 
                     var months = r.ByMonth.Count > 0 ? r.ByMonth : [start.Month];
                     days = months.Order().SelectMany(m => MonthDays(new DateTime(year, m, 1), r with { ByMonth = [] }, start));
@@ -299,7 +388,12 @@ public static class Recurrence
                 }
             }
 
-            var set = days.Distinct().Order().ToList();
+            // Several times a day (BYHOUR × BYMINUTE, the start's hour/minute standing in for a missing one).
+            var hours = r.ByHour.Count > 0 ? r.ByHour : [start.Hour];
+            var minutes = r.ByMinute.Count > 0 ? r.ByMinute : [start.Minute];
+            var times = hours.SelectMany(h => minutes.Select(m => new TimeSpan(h, m, start.Second))).Distinct().Order().ToList();
+            var set = days.Distinct().Order()
+                .SelectMany(d => r.ByHour.Count == 0 && r.ByMinute.Count == 0 ? [d + time] : times.Select(t => d + t)).ToList();
             if (r.BySetPos is { Count: > 0 } positions)
             {
                 // The n-th (or n-th from last) of the period's set.
@@ -308,7 +402,7 @@ public static class Recurrence
 
             foreach (var d in set)
             {
-                yield return d + time;
+                yield return d;
             }
         }
     }
@@ -344,6 +438,49 @@ public static class Recurrence
 
         // BYMONTHDAY with BYDAY ("Friday the 13th"): the listed days that are also those weekdays.
         return Filter(days, r with { ByDay = r.ByMonthDay.Count > 0 ? r.ByDay : [], ByMonthDay = [] });
+    }
+
+    /// <summary>
+    /// YEARLY with BYYEARDAY or BYWEEKNO: the listed days of the year, or the days of the listed weeks (week 1 holds at least four
+    /// days of the year, weeks starting on WKST), narrowed by BYMONTH, BYMONTHDAY and BYDAY (a week without BYDAY: the start's weekday).
+    /// </summary>
+    private static IEnumerable<DateTime> YearDays(int year, RecurrenceRule r, DateTime start)
+    {
+        IEnumerable<DateTime> days;
+        if (r.ByYearDay.Count > 0)
+        {
+            var length = DateTime.IsLeapYear(year) ? 366 : 365;
+            days = r.ByYearDay.Select(n => n > 0 ? n : length + n + 1).Where(n => n >= 1 && n <= length).Select(n => new DateTime(year, 1, 1).AddDays(n - 1));
+            if (r.ByWeekNo.Count > 0)
+            {
+                var weeks = WeekDays(year, r).ToHashSet();
+                days = days.Where(weeks.Contains);
+            }
+        }
+        else
+        {
+            days = WeekDays(year, r);
+            if (r.ByDay.Count == 0 && r.ByMonthDay.Count == 0)
+            {
+                days = days.Where(d => d.DayOfWeek == start.DayOfWeek);
+            }
+        }
+
+        return Filter(days, r with { ByDay = r.ByDay.Where(b => b.Ordinal == 0).ToList() });
+    }
+
+    private static IEnumerable<DateTime> WeekDays(int year, RecurrenceRule r)
+    {
+        DateTime Week1(int y)
+        {
+            var jan4 = new DateTime(y, 1, 4); // the week holding 4 January has at least four days of the year
+            return jan4.AddDays(-(((int)jan4.DayOfWeek - (int)r.WeekStart + 7) % 7));
+        }
+
+        var first = Week1(year);
+        var count = year < 9998 ? (int)((Week1(year + 1) - first).TotalDays / 7) : 52;
+        return r.ByWeekNo.Select(n => n > 0 ? n : count + n + 1).Where(n => n >= 1 && n <= count)
+            .SelectMany(n => Enumerable.Range(0, 7).Select(i => first.AddDays(7 * (n - 1) + i)));
     }
 
     private static IEnumerable<DateTime> Filter(IEnumerable<DateTime> days, RecurrenceRule r) =>
