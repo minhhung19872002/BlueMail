@@ -69,4 +69,50 @@ public class ImportMappingTests
         list[0].SeparatorDate.Should().Be(new DateTimeOffset(2026, 2, 7, 2, 5, 3, TimeSpan.Zero));
         list[1].TooLarge.Should().BeTrue();
     }
+
+    private static async Task<List<MboxEntry>> ReadAll(string text, long max = 1_000_000)
+    {
+        var list = new List<MboxEntry>();
+        await foreach (var e in Mbox.ReadAsync(new MemoryStream(Encoding.UTF8.GetBytes(text)), max))
+        {
+            list.Add(e);
+        }
+
+        return list;
+    }
+
+    [Fact]
+    public async Task Mboxcl2_bodies_follow_content_length_so_unquoted_from_lines_stay_inside()
+    {
+        // mutt's mboxcl2: no quoting; "From " in the body after a blank line would split the message without the count.
+        const string body = "Hi,\n\nFrom here on we agree.\n>From quoted stays as written.\n";
+        var text = $"From a@b Sat Feb  7 02:05:03 2026\nSubject: one\nContent-Length: {Encoding.UTF8.GetByteCount(body)}\n\n{body}\n"
+                   + "From b@c Sun Feb  8 10:00:00 2026\nSubject: two\n\nsecond\n";
+        var list = await ReadAll(text);
+        list.Should().HaveCount(2);
+        Encoding.UTF8.GetString(list[0].Content).Should().Be(
+            $"Subject: one\r\nContent-Length: {Encoding.UTF8.GetByteCount(body)}\r\n\r\nHi,\r\n\r\nFrom here on we agree.\r\n>From quoted stays as written.\r\n");
+        Encoding.UTF8.GetString(list[1].Content).Should().Be("Subject: two\r\n\r\nsecond\r\n");
+
+        // The same with CRLF line ends: the count is of the bytes in the file.
+        var crlfBody = body.Replace("\n", "\r\n");
+        var crlf = $"From a@b Sat Feb  7 02:05:03 2026\r\nContent-Length: {crlfBody.Length}\r\n\r\n{crlfBody}\r\nFrom b@c Sun Feb  8 10:00:00 2026\r\n\r\nx\r\n";
+        (await ReadAll(crlf)).Should().HaveCount(2);
+    }
+
+    [Fact]
+    public async Task A_wrong_content_length_falls_back_to_the_separators()
+    {
+        // Too long: it would swallow the next message; too short: it ends inside a line. Both are ignored.
+        foreach (var length in new[] { 500, 3 })
+        {
+            var text = $"From a@b Sat Feb  7 02:05:03 2026\nSubject: one\nContent-Length: {length}\n\nbody one\n\n"
+                       + "From b@c Sun Feb  8 10:00:00 2026\nSubject: two\n\nbody two\n";
+            var list = await ReadAll(text);
+            list.Should().HaveCount(2, $"Content-Length {length} is wrong");
+            Encoding.ASCII.GetString(list[0].Content).Should().EndWith("\r\n\r\nbody one\r\n");
+            Encoding.ASCII.GetString(list[1].Content).Should().Be("Subject: two\r\n\r\nbody two\r\n");
+            list[1].Offset.Should().Be(text.IndexOf("From b@c", StringComparison.Ordinal), "offsets are the import's keys and must not move");
+        }
+    }
 }

@@ -6,7 +6,8 @@ namespace BlueMail.Mime;
 /// <summary>
 /// mbox files (RFC 4155, "mboxrd" quoting): messages separated by a "From " line; body lines matching <c>^&gt;*From </c>
 /// get one more '&gt;' when written and lose one when read. Files are LF-separated; messages inside BlueMail use CRLF.
-/// Reading also accepts mboxo files (Gmail Takeout, Thunderbird) - the only difference is quoting depth.
+/// Reading also accepts mboxo files (Gmail Takeout, Thunderbird) - the only difference is quoting depth - and mboxcl/mboxcl2
+/// (a Content-Length header gives the body's size, as mutt and Solaris mail write them).
 /// </summary>
 public static class Mbox
 {
@@ -23,12 +24,12 @@ public static class Mbox
         await output.WriteAsync(Encoding.ASCII.GetBytes(Separator(envelopeFrom, date) + "\n"), ct);
         await foreach (var line in Lines(message, ct))
         {
-            if (IsQuotedFrom(line.Span))
+            if (IsQuotedFrom(line.Text.Span))
             {
                 await output.WriteAsync(">"u8.ToArray(), ct);
             }
 
-            await output.WriteAsync(line, ct);
+            await output.WriteAsync(line.Text, ct);
             await output.WriteAsync("\n"u8.ToArray(), ct);
         }
 
@@ -51,11 +52,18 @@ public static class Mbox
         var tooLarge = false;
         var previousBlank = true;
         var pendingBlank = 0;
+        var inHeaders = false;
+        long? contentLength = null;
+        var replay = new Queue<Line>(); // lines read ahead for a Content-Length that turned out wrong, read again normally
+        await using var lines = Lines(input, ct).GetAsyncEnumerator(ct);
 
-        await foreach (var raw in Lines(input, ct))
+        async ValueTask<Line?> NextAsync() => replay.Count > 0 ? replay.Dequeue() : await lines.MoveNextAsync() ? lines.Current : null;
+
+        while (await NextAsync() is { } line)
         {
+            var raw = line.Text;
             var lineOffset = offset;
-            offset += raw.Length + 1;
+            offset += raw.Length + 1; // the import's idempotency key: kept as it always was (LF counted once)
             if (previousBlank && raw.Span.StartsWith("From "u8))
             {
                 if (separator is not null)
@@ -69,6 +77,8 @@ public static class Mbox
                 tooLarge = false;
                 pendingBlank = 0;
                 previousBlank = false;
+                inHeaders = true;
+                contentLength = null;
                 continue;
             }
 
@@ -79,10 +89,73 @@ public static class Mbox
                 continue;
             }
 
+            if (inHeaders && raw.Length > 0 && ContentLength(raw.Span) is { } n)
+            {
+                contentLength = n;
+            }
+
             if (raw.Length == 0)
             {
                 // Blank lines are held back: the one before the next separator belongs to the file format, not the message.
                 pendingBlank++;
+                if (inHeaders)
+                {
+                    inHeaders = false;
+                    if (contentLength is { } length && length <= maxMessageBytes && !tooLarge)
+                    {
+                        // mboxcl/mboxcl2: the body is exactly that many bytes, "From " lines in it included. Trusted only when it ends
+                        // on a line followed by a blank line, a "From " line or the end of the file; otherwise read the lines again.
+                        var counted = new List<Line>();
+                        long taken = 0;
+                        while (taken < length && await NextAsync() is { } b)
+                        {
+                            counted.Add(b);
+                            taken += b.FileLength;
+                        }
+
+                        var after = await NextAsync();
+                        var fits = taken == length && (after is null || after.Text.Length == 0 || after.Text.Span.StartsWith("From "u8));
+                        if (fits)
+                        {
+                            for (; pendingBlank > 0; pendingBlank--)
+                            {
+                                body.Write("\r\n"u8);
+                            }
+
+                            foreach (var b in counted)
+                            {
+                                body.Write(b.Text.Span);
+                                body.Write("\r\n"u8);
+                                offset += b.Text.Length + 1;
+                            }
+
+                            previousBlank = counted.Count == 0 || counted[^1].Text.Length == 0;
+                            if (body.Length > maxMessageBytes)
+                            {
+                                tooLarge = true;
+                                body = new MemoryStream();
+                            }
+
+                            if (after is not null)
+                            {
+                                replay.Enqueue(after);
+                            }
+
+                            continue;
+                        }
+
+                        foreach (var b in counted)
+                        {
+                            replay.Enqueue(b);
+                        }
+
+                        if (after is not null)
+                        {
+                            replay.Enqueue(after);
+                        }
+                    }
+                }
+
                 continue;
             }
 
@@ -111,6 +184,18 @@ public static class Mbox
         }
     }
 
+    /// <summary>The value of a "Content-Length:" header line (mboxcl), or null.</summary>
+    private static long? ContentLength(ReadOnlySpan<byte> line)
+    {
+        const string name = "Content-Length:";
+        if (line.Length <= name.Length || !Encoding.ASCII.GetString(line[..name.Length]).Equals(name, StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        return long.TryParse(Encoding.ASCII.GetString(line[name.Length..]).Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out var n) ? n : null;
+    }
+
     private static MboxEntry Finish(string separator, long offset, MemoryStream body, bool tooLarge) =>
         new(separator, offset, tooLarge ? [] : body.ToArray(), tooLarge);
 
@@ -126,8 +211,11 @@ public static class Mbox
         return line[i..].StartsWith("From "u8);
     }
 
+    /// <summary>A line without its CR/LF, and how many bytes it took in the file (with them).</summary>
+    private sealed record Line(ReadOnlyMemory<byte> Text, int FileLength);
+
     /// <summary>Lines without their CR/LF.</summary>
-    private static async IAsyncEnumerable<ReadOnlyMemory<byte>> Lines(Stream input, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
+    private static async IAsyncEnumerable<Line> Lines(Stream input, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
     {
         var buffer = new byte[64 * 1024];
         var acc = new MemoryStream();
@@ -146,7 +234,7 @@ public static class Mbox
                 start = i + 1;
                 var bytes = acc.ToArray();
                 acc.SetLength(0);
-                yield return bytes.Length > 0 && bytes[^1] == '\r' ? bytes.AsMemory(0, bytes.Length - 1) : bytes;
+                yield return bytes.Length > 0 && bytes[^1] == '\r' ? new Line(bytes.AsMemory(0, bytes.Length - 1), bytes.Length + 1) : new Line(bytes, bytes.Length + 1);
             }
 
             acc.Write(buffer, start, n - start);
@@ -155,7 +243,7 @@ public static class Mbox
         if (acc.Length > 0)
         {
             var bytes = acc.ToArray();
-            yield return bytes.Length > 0 && bytes[^1] == '\r' ? bytes.AsMemory(0, bytes.Length - 1) : bytes;
+            yield return bytes.Length > 0 && bytes[^1] == '\r' ? new Line(bytes.AsMemory(0, bytes.Length - 1), bytes.Length) : new Line(bytes, bytes.Length);
         }
     }
 }
