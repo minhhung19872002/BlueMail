@@ -54,7 +54,8 @@ main() {
 
   labels() {
     sql "select string_agg(coalesce(l.system_key, l.name), ',' order by coalesce(l.system_key, l.name)) from mail.messages m
-         join mail.message_labels ml on ml.message_id = m.id join mail.labels l on l.id = ml.label_id where m.subject = '$1'"
+         join mail.message_labels ml on ml.message_id = m.id join mail.labels l on l.id = ml.label_id
+         where m.subject = '$1' and l.system_key is distinct from 'ALL'"  # All Mail (D51) is on every message outside Trash/Spam
   }
   check "filter: minh's matching mail skipped Inbox, starred" "test \"\$(labels 'Hoa don thang 11 $marker')\" = 'CATEGORY_PRIMARY,STARRED'"
   check "filter: marked read and flagged" "test \"\$(sql \"select seen::text || flagged::text from mail.messages where subject = 'Hoa don thang 11 $marker'\")\" = 'truetrue'"
