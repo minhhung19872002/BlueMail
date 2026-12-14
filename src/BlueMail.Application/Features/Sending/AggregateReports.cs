@@ -161,8 +161,16 @@ public static class AggregateReportParser
         }
 
         return new ParsedAggregateReport(AggregateReportKind.Dmarc, Text(policy, "domain").ToLowerInvariant().TrimEnd('.'), Text(meta, "org_name"), Text(meta, "report_id"),
-            DateTimeOffset.FromUnixTimeSeconds(long.Parse(Text(range, "begin"), CultureInfo.InvariantCulture)),
-            DateTimeOffset.FromUnixTimeSeconds(long.Parse(Text(range, "end"), CultureInfo.InvariantCulture)), rows);
+            UnixTime(Text(range, "begin")), UnixTime(Text(range, "end")), rows);
+    }
+
+    // A sender's number: outside DateTimeOffset's range it is a broken report (InvalidDataException, skipped), not a crash.
+    private static DateTimeOffset UnixTime(string value)
+    {
+        var seconds = long.Parse(value, CultureInfo.InvariantCulture);
+        return seconds >= DateTimeOffset.MinValue.ToUnixTimeSeconds() && seconds <= DateTimeOffset.MaxValue.ToUnixTimeSeconds()
+            ? DateTimeOffset.FromUnixTimeSeconds(seconds)
+            : throw new InvalidDataException("date out of range: " + value);
     }
 
     /// <summary>An SMTP TLS report (RFC 8460 4.4): one result per policy domain in it.</summary>

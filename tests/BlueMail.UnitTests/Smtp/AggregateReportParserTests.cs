@@ -150,4 +150,14 @@ public sealed class AggregateReportParserTests
         AggregateReportParser.Parse(Mail("application/gzip", "r.xml.gz", [0x1f, 0x8b, 1, 2, 3])).Should().BeEmpty();
         AggregateReportParser.Parse(Mail("application/xml", "r.xml", Encoding.UTF8.GetBytes("<feedback><report_metadata/></feedback>"))).Should().BeEmpty();
     }
+
+    [Theory]
+    [InlineData("<begin>99999999999999</begin><end>1795478399</end>")]
+    [InlineData("<begin>1795392000</begin><end>-99999999999999</end>")]
+    public void A_date_range_outside_the_calendar_gives_no_report(string range)
+    {
+        // fuzz "inbound" #7795867: FromUnixTimeSeconds threw ArgumentOutOfRangeException out of Parse.
+        var xml = DmarcXml.Replace("<begin>1795392000</begin><end>1795478399</end>", range, StringComparison.Ordinal);
+        AggregateReportParser.Parse(Mail("application/xml", "r.xml", Encoding.UTF8.GetBytes(xml))).Should().BeEmpty();
+    }
 }
