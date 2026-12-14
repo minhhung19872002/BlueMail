@@ -187,6 +187,14 @@ R5 ✅ (mục 3.4, đã dùng ở B1); R6 ✅ BlueID BUG-122 (BlueMail vẫn dù
   được quyền: thẻ hộp thư dùng chung (P-MAIL-04, `fullAccess`…). Chuyển tiếp/trả lời tự động đã đặt cho người đó thôi chạy (hộp thư dùng
   chung không có).
 
+- **R11. Người bị xoá trong lúc delta token hết hạn** (phát hiện 2026-12-14). Khi `users/delta` trả 410 (token quá 30 ngày), BlueMail đọc
+  lại cả danh sách (hợp đồng 8.5). Người bị xoá ở BlueID trong khoảng đó không có mục `@removed` nào, nên bản sao của BlueMail giữ họ (và
+  địa chỉ của họ); một người được tạo lại cùng địa chỉ thì va chạm `ix_users_primary_email` mãi, sự kiện của họ trả 500 (dev: 
+  `agnieszka.tupou@acme.test`, `sub` cũ `01a210db-…` ở BlueMail, `sub` mới `01a27393-…` ở BlueID). Nhóm đã có cách gỡ thành viên
+  không còn được liệt kê sau vòng đầy đủ; người thì chưa, vì chưa rõ: vòng đầy đủ có liệt kê người đã xoá mềm (còn khôi phục được)
+  không, và một người vắng mặt trong vòng đầy đủ là xoá mềm hay xoá hẳn. Cần BlueID nói rõ; khi có, BlueMail coi người vắng mặt như
+  `@removed` tương ứng. Chưa có thì không tự đoán (một người bị khoá nhầm khó gỡ hơn một lỗi đồng bộ được ghi log).
+
 ## 7. Rủi ro
 - Web dev với BlueID: `web/public/config.json` thêm `"auth": "bff"` (không commit), vite chuyển `/signin*`, `/signout*` tới API.
 - B3 đổi cách đăng nhập của toàn web; B1 đổi xác thực của mọi endpoint/hub/IMAP/SMTP: sau cờ tới B7.
