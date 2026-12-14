@@ -519,12 +519,15 @@ public class ComplianceMigrationTests(StackFixture stack)
 
         // "Download my data".
         await DeliverAsync("minh@bluemail.test", "của tôi " + tag, DateTimeOffset.UtcNow, SystemLabels.Inbox);
+        await DeliverAsync("minh@bluemail.test", "lưu trữ " + tag, DateTimeOffset.UtcNow); // archived: in no folder but All Mail (D51)
         var mine = (await Data(await other.PostAsync("/api/v1/me/export", null))).GetGuid();
         (await other.PostAsync("/api/v1/me/export", null)).StatusCode.Should().Be(HttpStatusCode.Conflict);
         var done = await WaitJob(other, "/api/v1/me/exports", mine);
         done.GetProperty("status").GetString().Should().Be("DONE");
         using var userZip = new ZipArchive(new MemoryStream(await DownloadAsync(other, mine)));
         userZip.Entries.Select(e => e.FullName).Should().Contain(["mail/INBOX.mbox", "contacts.vcf", "settings.json"]);
+        userZip.Entries.Select(e => e.FullName).Should().NotContain("mail/ALL.mbox", "All Mail is not a folder of its own in exports");
+        (await new StreamReader(userZip.GetEntry("mail/Archive.mbox")!.Open()).ReadToEndAsync()).Should().Contain(tag, "archived mail is exported");
         (await new StreamReader(userZip.GetEntry("settings.json")!.Open()).ReadToEndAsync()).Should().Contain("minh@bluemail.test");
         (await stack.Api.CreateClient().GetAsync("/api/v1/exports/d/forged-token")).StatusCode.Should().Be(HttpStatusCode.NotFound);
     }

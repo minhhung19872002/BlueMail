@@ -91,7 +91,10 @@ public sealed class ExportBuilder(BlueMailDbContext db, PgMailStore store, BlobS
 
         var archived = await (from m in db.Messages.IgnoreQueryFilters()
                               where m.TenantId == tenantId && m.MailboxId == mailboxId && m.ExpungedAt == null && m.DeletedAt == null
-                                    && !db.MessageLabels.IgnoreQueryFilters().Any(ml => ml.TenantId == tenantId && ml.MessageId == m.Id)
+                                    && !(from ml in db.MessageLabels.IgnoreQueryFilters()
+                                       join l in db.Labels.IgnoreQueryFilters() on ml.LabelId equals l.Id
+                                       where ml.TenantId == tenantId && ml.MessageId == m.Id && l.SystemKey != SystemLabels.AllMail // D51: not a folder of its own
+                                       select ml).Any()
                               orderby m.ReceivedAt
                               select new Row(m.Id, m.BlobSha256, m.FromAddr, m.ReceivedAt)).ToListAsync(ct);
         if (archived.Count > 0)
