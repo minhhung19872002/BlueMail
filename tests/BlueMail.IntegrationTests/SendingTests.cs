@@ -122,6 +122,58 @@ public class SendingTests(StackFixture stack)
         return await f(scope.ServiceProvider.GetRequiredService<BlueMailDbContext>());
     }
 
+    [Fact]
+    public async Task A_tus_part_with_a_wrong_checksum_is_refused_and_the_upload_resumes_from_where_it_was()
+    {
+        using var api = await Client("lan@bluemail.test");
+        var options = await api.SendAsync(new HttpRequestMessage(HttpMethod.Options, "/api/v1/uploads"));
+        options.Headers.GetValues("Tus-Extension").Single().Split(',').Should().Contain("checksum");
+        options.Headers.GetValues("Tus-Checksum-Algorithm").Single().Split(',').Should().Contain("sha1", "tus requires sha1");
+
+        var create = new HttpRequestMessage(HttpMethod.Post, "/api/v1/uploads");
+        create.Headers.Add("Tus-Resumable", "1.0.0");
+        create.Headers.Add("Upload-Length", "11");
+        create.Headers.Add("Upload-Metadata", "filename " + Convert.ToBase64String("ghi-chu.txt"u8.ToArray()));
+        var id = (await Data(await api.SendAsync(create))).GetProperty("id").GetGuid();
+
+        async Task<HttpResponseMessage> Patch(long offset, byte[] part, string? checksum)
+        {
+            var r = new HttpRequestMessage(HttpMethod.Patch, $"/api/v1/uploads/{id:N}") { Content = new ByteArrayContent(part) };
+            r.Content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/offset+octet-stream");
+            r.Headers.Add("Tus-Resumable", "1.0.0");
+            r.Headers.Add("Upload-Offset", offset.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            if (checksum is not null)
+            {
+                r.Headers.Add("Upload-Checksum", checksum);
+            }
+
+            return await api.SendAsync(r);
+        }
+
+        async Task<long> Offset()
+        {
+            var head = new HttpRequestMessage(HttpMethod.Head, $"/api/v1/uploads/{id:N}");
+            head.Headers.Add("Tus-Resumable", "1.0.0");
+            return long.Parse((await api.SendAsync(head)).Headers.GetValues("Upload-Offset").Single(), System.Globalization.CultureInfo.InvariantCulture);
+        }
+
+        var first = "hello "u8.ToArray();
+#pragma warning disable CA5350 // the tus checksum extension requires servers to accept sha1; an integrity check, not security
+        string Sum(byte[] b) => Convert.ToBase64String(System.Security.Cryptography.SHA1.HashData(b));
+#pragma warning restore CA5350
+        ((int)(await Patch(0, first, "sha1 " + Sum("hellO "u8.ToArray()))).StatusCode).Should().Be(460, "the part was damaged on the way");
+        (await Offset()).Should().Be(0);
+        (await Patch(0, first, "crc32 AAAAAA==")).StatusCode.Should().Be(HttpStatusCode.BadRequest, "an algorithm the server did not offer");
+        (await Patch(0, first, "sha256 " + Sum(first))).StatusCode.Should().Be(HttpStatusCode.BadRequest, "a sha1-sized digest is not a sha256");
+        (await Offset()).Should().Be(0);
+
+        (await Patch(0, first, "sha1 " + Sum(first))).StatusCode.Should().Be(HttpStatusCode.NoContent);
+        var rest = "world"u8.ToArray();
+        (await Patch(6, rest, "SHA256 " + Convert.ToBase64String(System.Security.Cryptography.SHA256.HashData(rest)))).StatusCode.Should().Be(HttpStatusCode.NoContent);
+        (await Offset()).Should().Be(11);
+        (await Data(await api.GetAsync($"/api/v1/uploads/{id}"))).GetProperty("offset").GetInt64().Should().Be(11);
+    }
+
     private Task MakeDue(Guid outgoingId) => Db(db => db.Outgoing.IgnoreQueryFilters().Where(o => o.Id == outgoingId)
         .ExecuteUpdateAsync(o => o.SetProperty(x => x.SendAt, DateTimeOffset.UtcNow.AddSeconds(-1))));
 
@@ -600,6 +652,38 @@ public class SendingTests(StackFixture stack)
         // A message without an invitation has no card; another user cannot read jiwoo's.
         using var david = await Client("david@acme.test");
         (await david.GetAsync($"/api/v1/mail/messages/{messageId}/invite")).StatusCode.Should().Be(HttpStatusCode.NotFound);
+    }
+
+    [Fact]
+    public async Task A_read_receipt_repeats_the_original_recipient_the_mx_recorded()
+    {
+        // As the MX stores it after ORCPT (RFC 8098 2.3): the receipt copies the field (3.2.3).
+        var id = Guid.NewGuid().ToString("N")[..10];
+        var mime = $"Original-Recipient: rfc822;ban-giam-doc@acme.test\r\nFrom: Priya <priya@acme.test>\r\nTo: tomas@acme.test\r\nSubject: Duyệt {id}\r\n" +
+                   $"Message-ID: <{id}@acme.test>\r\nDisposition-Notification-To: <priya@acme.test>\r\nDate: Mon, 14 Dec 2026 09:00:00 +0700\r\nMIME-Version: 1.0\r\n" +
+                   "Content-Type: text/plain; charset=utf-8\r\n\r\nXem giúp\r\n";
+        var messageId = await Db(async db =>
+        {
+            var u = await db.Users.IgnoreQueryFilters().SingleAsync(x => x.PrimaryEmail == "tomas@acme.test");
+            var mb = await db.Mailboxes.IgnoreQueryFilters().Where(m => m.OwnerId == u.Id).Select(m => m.Id).SingleAsync();
+            await using var scope = stack.ApiScope();
+            await OutgoingDispatcher.DeliverRawAsync(scope.ServiceProvider.GetRequiredService<PgMailStore>(), u.TenantId, Encoding.UTF8.GetBytes(mime),
+                new MailboxDelivery(mb, [SystemLabels.Inbox]), default);
+            return await db.Messages.IgnoreQueryFilters().Where(m => m.MailboxId == mb && m.RfcMessageId == id + "@acme.test").Select(m => m.Id).SingleAsync();
+        });
+
+        using var tomas = await Client("tomas@acme.test");
+        (await Data(await tomas.PostAsJsonAsync($"/api/v1/mail/messages/{messageId}/read-receipt", new { send = true }))).GetProperty("outcome").GetString().Should().Be("SENT");
+        var receipt = await Db(db => (from m in db.Messages.IgnoreQueryFilters()
+                                      join b in db.Mailboxes.IgnoreQueryFilters() on m.MailboxId equals b.Id
+                                      join u in db.Users.IgnoreQueryFilters() on b.OwnerId equals u.Id
+                                      where u.PrimaryEmail == "priya@acme.test" && m.InReplyTo == id + "@acme.test"
+                                      select m).AsNoTracking().SingleAsync());
+        await using var read = stack.ApiScope();
+        var bytes = new MemoryStream();
+        await read.ServiceProvider.GetRequiredService<BlobStore>().ReadAsync(receipt.TenantId, receipt.BlobSha256, bytes);
+        var text = Encoding.UTF8.GetString(bytes.ToArray());
+        text.Should().Contain("Original-Recipient: rfc822;ban-giam-doc@acme.test\r\nFinal-Recipient: rfc822;tomas@acme.test");
     }
 
     [Fact]

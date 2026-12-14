@@ -117,7 +117,8 @@ public sealed class ComposeController(ISender mediator) : ControllerBase
 
 /// <summary>
 /// tus 1.0.0 core protocol (creation, HEAD, PATCH) for compose attachments (PROMPT 6.4). Headers per
-/// https://tus.io/protocols/resumable-upload: Tus-Resumable, Upload-Length, Upload-Offset, Upload-Metadata.
+/// https://tus.io/protocols/resumable-upload: Tus-Resumable, Upload-Length, Upload-Offset, Upload-Metadata, and the checksum
+/// extension (Upload-Checksum per PATCH; 460 when the part does not match).
 /// </summary>
 [ApiController]
 [Route("api/v1/uploads")]
@@ -133,7 +134,8 @@ public sealed class UploadsController(UploadService uploads) : ControllerBase
     {
         Tus();
         Response.Headers["Tus-Version"] = "1.0.0";
-        Response.Headers["Tus-Extension"] = "creation,termination";
+        Response.Headers["Tus-Extension"] = "creation,termination,checksum";
+        Response.Headers["Tus-Checksum-Algorithm"] = UploadService.ChecksumAlgorithms;
         Response.Headers["Tus-Max-Size"] = UploadService.MaxFileBytes.ToString(CultureInfo.InvariantCulture);
         return NoContent();
     }
@@ -187,7 +189,8 @@ public sealed class UploadsController(UploadService uploads) : ControllerBase
             return BadRequest();
         }
 
-        var info = await uploads.AppendAsync(id, offset, Request.Body, Request.ContentLength, ct);
+        var checksum = Request.Headers["Upload-Checksum"].ToString();
+        var info = await uploads.AppendAsync(id, offset, Request.Body, Request.ContentLength, ct, checksum.Length == 0 ? null : checksum);
         Response.Headers["Upload-Offset"] = info.Offset.ToString(CultureInfo.InvariantCulture);
         return NoContent();
     }

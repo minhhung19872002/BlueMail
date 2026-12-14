@@ -104,6 +104,8 @@
   "error.too_many_uploads": "Quá nhiều tệp đang tải lên. Hãy gửi hoặc bỏ bớt tệp đính kèm.",
   "error.upload_offset_mismatch": "Tải lên bị lệch vị trí; sẽ tiếp tục từ đúng chỗ.",
   "error.upload_chunk_size": "Phần tải lên có kích thước sai.",
+  "error.upload_checksum_mismatch": "Phần tải lên bị hỏng trên đường truyền; nó sẽ được gửi lại.",
+  "error.upload_checksum_invalid": "Mã kiểm tra của phần tải lên không thuộc loại máy chủ hiểu được.",
   "error.upload_incomplete": "Có tệp đính kèm chưa tải lên xong.",
   "error.upload_not_found": "Không tìm thấy tệp tải lên hoặc đã hết hạn.",
   "error.no_recipients": "Hãy thêm ít nhất một người nhận.",

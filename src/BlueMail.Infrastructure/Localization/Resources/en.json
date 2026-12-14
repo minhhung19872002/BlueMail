@@ -104,6 +104,8 @@
   "error.too_many_uploads": "Too many uploads in progress. Send or remove some attachments first.",
   "error.upload_offset_mismatch": "The upload is out of step; it will resume from the right place.",
   "error.upload_chunk_size": "The upload part has a wrong size.",
+  "error.upload_checksum_mismatch": "The upload part arrived damaged; it will be sent again.",
+  "error.upload_checksum_invalid": "The upload's checksum is not one this server understands.",
   "error.upload_incomplete": "An attachment has not finished uploading.",
   "error.upload_not_found": "Upload not found or expired.",
   "error.no_recipients": "Add at least one recipient.",

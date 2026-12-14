@@ -62,8 +62,16 @@ public sealed class UploadService(BlueMailDbContext db, UploadStore store, IFile
 
     public async Task<UploadInfo> GetAsync(Guid id, CancellationToken ct) => Info(await Find(id, ct));
 
-    public async Task<UploadInfo> AppendAsync(Guid id, long offset, Stream body, long? contentLength, CancellationToken ct)
+    /// <summary>tus checksum extension: algorithms an Upload-Checksum header may name (BCL hashes only).</summary>
+    public const string ChecksumAlgorithms = "sha1,sha256,sha512,md5";
+
+    /// <summary>
+    /// Appends one PATCH body at <paramref name="offset"/>. With <paramref name="checksum"/> (tus Upload-Checksum: "algorithm
+    /// base64-digest") the part is stored only when its digest matches: 460 otherwise, the offset does not move.
+    /// </summary>
+    public async Task<UploadInfo> AppendAsync(Guid id, long offset, Stream body, long? contentLength, CancellationToken ct, string? checksum = null)
     {
+        (Func<byte[], byte[]> Hash, byte[] Digest)? expected = checksum is null ? null : ParseChecksum(checksum);
         var u = await Find(id, ct);
         if (offset != u.Offset)
         {
@@ -91,6 +99,11 @@ public sealed class UploadService(BlueMailDbContext db, UploadStore store, IFile
         }
 
         var chunk = read == max ? buffer : buffer[..read];
+        if (expected is { } want && !System.Security.Cryptography.CryptographicOperations.FixedTimeEquals(want.Hash(chunk), want.Digest))
+        {
+            throw new AppException("upload_checksum_mismatch", (System.Net.HttpStatusCode)460); // tus: 460 Checksum Mismatch
+        }
+
         await store.PutChunkAsync(u.TenantId, u.Id, u.Chunks, chunk, ct);
         // Only this conditional update moves the offset: two racing PATCHes cannot both be accepted.
         var updated = await db.Uploads.Where(x => x.Id == u.Id && x.Offset == offset && x.Chunks == u.Chunks)
@@ -108,6 +121,26 @@ public sealed class UploadService(BlueMailDbContext db, UploadStore store, IFile
         }
 
         return Info(u);
+    }
+
+    private static (Func<byte[], byte[]> Hash, byte[] Digest) ParseChecksum(string header)
+    {
+        var parts = header.Trim().Split(' ', 2, StringSplitOptions.RemoveEmptyEntries);
+        Func<byte[], byte[]>? hash = parts.Length == 2 ? parts[0].ToLowerInvariant() switch
+        {
+            "sha1" => System.Security.Cryptography.SHA1.HashData,
+            "sha256" => System.Security.Cryptography.SHA256.HashData,
+            "sha512" => System.Security.Cryptography.SHA512.HashData,
+            "md5" => System.Security.Cryptography.MD5.HashData,
+            _ => null,
+        } : null;
+        var digest = new byte[64];
+        if (hash is null || !Convert.TryFromBase64String(parts[1].Trim(), digest, out var length) || length != hash([]).Length)
+        {
+            throw AppException.BadRequest("upload_checksum_invalid"); // tus: 400 for an algorithm the server does not support
+        }
+
+        return (hash, digest[..length]);
     }
 
     private async Task FinishAsync(Upload u, CancellationToken ct)
