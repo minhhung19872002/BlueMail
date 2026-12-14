@@ -3241,6 +3241,99 @@ namespace BlueMail.Infrastructure.Persistence.Migrations
                         });
                 });
 
+            modelBuilder.Entity("BlueMail.Domain.Mail.DmarcReportRow", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint")
+                        .HasColumnName("id");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityAlwaysColumn(b.Property<long>("Id"));
+
+                    b.Property<int>("Count")
+                        .HasColumnType("integer")
+                        .HasColumnName("count");
+
+                    b.Property<DateOnly>("Day")
+                        .HasColumnType("date")
+                        .HasColumnName("day");
+
+                    b.Property<string>("Disposition")
+                        .IsRequired()
+                        .HasMaxLength(12)
+                        .HasColumnType("character varying(12)")
+                        .HasColumnName("disposition");
+
+                    b.Property<bool>("DkimAligned")
+                        .HasColumnType("boolean")
+                        .HasColumnName("dkim_aligned");
+
+                    b.Property<string>("DkimResults")
+                        .IsRequired()
+                        .HasMaxLength(1200)
+                        .HasColumnType("character varying(1200)")
+                        .HasColumnName("dkim_results");
+
+                    b.Property<string>("EnvelopeFrom")
+                        .IsRequired()
+                        .HasMaxLength(253)
+                        .HasColumnType("character varying(253)")
+                        .HasColumnName("envelope_from");
+
+                    b.Property<string>("HeaderFrom")
+                        .IsRequired()
+                        .HasMaxLength(253)
+                        .HasColumnType("character varying(253)")
+                        .HasColumnName("header_from");
+
+                    b.Property<string>("Policy")
+                        .IsRequired()
+                        .HasMaxLength(60)
+                        .HasColumnType("character varying(60)")
+                        .HasColumnName("policy");
+
+                    b.Property<string>("PolicyDomain")
+                        .IsRequired()
+                        .HasMaxLength(253)
+                        .HasColumnType("character varying(253)")
+                        .HasColumnName("policy_domain");
+
+                    b.Property<DateTimeOffset?>("ReportedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("reported_at");
+
+                    b.Property<string>("SourceIp")
+                        .IsRequired()
+                        .HasMaxLength(45)
+                        .HasColumnType("character varying(45)")
+                        .HasColumnName("source_ip");
+
+                    b.Property<bool>("SpfAligned")
+                        .HasColumnType("boolean")
+                        .HasColumnName("spf_aligned");
+
+                    b.Property<string>("SpfDomain")
+                        .IsRequired()
+                        .HasMaxLength(253)
+                        .HasColumnType("character varying(253)")
+                        .HasColumnName("spf_domain");
+
+                    b.Property<string>("SpfResult")
+                        .IsRequired()
+                        .HasMaxLength(12)
+                        .HasColumnType("character varying(12)")
+                        .HasColumnName("spf_result");
+
+                    b.HasKey("Id")
+                        .HasName("pk_dmarc_results");
+
+                    b.HasIndex("Day", "PolicyDomain", "HeaderFrom", "SourceIp", "EnvelopeFrom", "Disposition", "DkimAligned", "SpfAligned", "DkimResults", "SpfDomain", "SpfResult")
+                        .IsUnique()
+                        .HasDatabaseName("ix_dmarc_results_day_policy_domain_header_from_source_ip_envel");
+
+                    b.ToTable("dmarc_results", "mta");
+                });
+
             modelBuilder.Entity("BlueMail.Domain.Mail.DnsblSource", b =>
                 {
                     b.Property<int>("Id")

@@ -83,7 +83,8 @@ def doitac_zone() -> str:
     z += f"@ IN MX 10 mail.doitac.test.\n"
     z += f"mail IN A {IP['postfix']}\n"
     z += f"@ IN TXT {txt('v=spf1 ip4:' + IP['postfix'] + ' -all')}\n"
-    z += f"_dmarc IN TXT {txt('v=DMARC1; p=reject; adkim=s; aspf=s')}\n"
+    # rua: BlueMail's MX sends doitac.test aggregate reports there (RFC 7489 7.2; dev-phase12-check.sh reads one back)
+    z += f"_dmarc IN TXT {txt('v=DMARC1; p=reject; adkim=s; aspf=s; rua=mailto:dmarc@doitac.test')}\n"
     z += dkim_record(d)
     # A domain with null MX (RFC 7505) and one without MX (implicit A fallback)
     z += "nullmx IN MX 0 .\n"

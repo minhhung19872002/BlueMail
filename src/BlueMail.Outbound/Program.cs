@@ -63,6 +63,7 @@ builder.Services.AddSingleton(sp => new DnssecValidator(sp.GetRequiredService<Dn
 builder.Services.AddSingleton<SendingIps>();
 builder.Services.AddHttpClient("tlsrpt", c => c.Timeout = TimeSpan.FromSeconds(30));
 builder.Services.AddSingleton<TlsReportSender>();
+builder.Services.AddSingleton<DmarcReportSender>();
 builder.Services.AddSingleton<DeliveryWorker>();
 builder.Services.AddHostedService<OutboundLoop>();
 builder.Services.AddHostedService<SampleMail>(); // only with BM_SEED_SAMPLE_DATA=true
@@ -76,7 +77,8 @@ app.MapHealthChecks("/health/ready", new HealthCheckOptions { Predicate = c => c
 app.Run();
 
 /// <summary>Submits due sends, then delivers due queue entries; sleeps briefly only when there was nothing to do.</summary>
-internal sealed class OutboundLoop(OutgoingDispatcher dispatcher, DeliveryWorker worker, TlsReportSender reports, ILogger<OutboundLoop> log) : BackgroundService
+internal sealed class OutboundLoop(OutgoingDispatcher dispatcher, DeliveryWorker worker, TlsReportSender reports, DmarcReportSender dmarcReports,
+    ILogger<OutboundLoop> log) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -90,8 +92,9 @@ internal sealed class OutboundLoop(OutgoingDispatcher dispatcher, DeliveryWorker
                 busy += await worker.RunOnceAsync(stoppingToken);
                 if (DateTimeOffset.UtcNow >= nextReports)
                 {
-                    nextReports = DateTimeOffset.UtcNow.AddHours(1); // yesterday's TLS reports go out in the first hour of the day
+                    nextReports = DateTimeOffset.UtcNow.AddHours(1); // yesterday's TLS and DMARC reports go out in the first hour of the day
                     await reports.RunOnceAsync(stoppingToken);
+                    await dmarcReports.RunOnceAsync(stoppingToken);
                 }
             }
             catch (Exception e) when (e is not OperationCanceledException)

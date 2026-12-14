@@ -67,11 +67,22 @@ main() {
        update mail.mailboxes set sending_locked_at = null, sending_lock_reason = null where owner_id = (select id from identity.users where primary_email = '$user')" >/dev/null
 
   # 6. TLS-RPT: yesterday's results for doitac.test go to its rua (tlsrpt@doitac.test) as a gzip JSON report.
-  sql "delete from mta.suppressions where address = 'tlsrpt@doitac.test';
+  #    DMARC (RFC 7489 7.2): a message from doitac.test's Postfix is counted by the MX; as yesterday's, it goes to the rua
+  #    of _dmarc.doitac.test (dmarc@doitac.test) as a gzip XML report, read back from the Postfix maildir.
+  MSYS_NO_PATHCONV=1 $compose exec -T tools swaks --server 10.77.0.30 --from an@doitac.test --to minh.jensen@bluemail.test \
+    --header "Subject: p12 dmarc $tag" --body "DMARC report sample" >/dev/null 2>&1 || true
+  check "DMARC outcome counted for doitac.test" "wait_for \"select 1 from mta.dmarc_results where policy_domain = 'doitac.test' and source_ip = '10.77.0.30' and dkim_aligned and spf_aligned and day = current_date\" 60"
+  sql "delete from mta.suppressions where address in ('tlsrpt@doitac.test', 'dmarc@doitac.test');
        delete from mta.tls_results where policy_domain = 'doitac.test' and day < current_date; -- older runs' rows would collide below
-       update mta.tls_results set day = current_date - 1, reported_at = null where policy_domain = 'doitac.test'" >/dev/null
+       update mta.tls_results set day = current_date - 1, reported_at = null where policy_domain = 'doitac.test';
+       delete from mta.dmarc_results where policy_domain = 'doitac.test' and day < current_date;
+       update mta.dmarc_results set day = current_date - 1, reported_at = null where policy_domain = 'doitac.test'" >/dev/null
+  MSYS_NO_PATHCONV=1 $compose exec -T doitac sh -c 'rm -f /var/mail/vhosts/doitac.test/dmarc/new/*' >/dev/null 2>&1 || true
   $compose restart outbound >/dev/null 2>&1
   check "TLS report mailed to the rua" "wait_for \"select 1 from admin.mail_log where rcpt = 'tlsrpt@doitac.test' and status = 'DELIVERED' and occurred_at > now() - interval '5 minutes'\" 150"
+  check "DMARC aggregate report mailed to the rua" "wait_for \"select 1 from admin.mail_log where rcpt = 'dmarc@doitac.test' and status = 'DELIVERED' and occurred_at > now() - interval '5 minutes'\" 60"
+  check "DMARC report reads back (Python email + XML, RFC 7489 Appendix C)" \
+    "sleep 3; MSYS_NO_PATHCONV=1 $compose exec -T doitac sh -c 'cat \"\$(ls -t /var/mail/vhosts/doitac.test/dmarc/new/* | head -1)\"' | MSYS_NO_PATHCONV=1 $compose exec -T tools python /work/tests/interop/dmarc_report_check.py doitac.test 10.77.0.30"
 
   [ "$fail" -eq 0 ] && echo "Phase 12 check: all passed" || { echo "Phase 12 check: FAILED"; exit 1; }
 }

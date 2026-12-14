@@ -597,6 +597,26 @@ internal sealed class TlsResultConfig : IEntityTypeConfiguration<TlsResult>
     }
 }
 
+internal sealed class DmarcReportRowConfig : IEntityTypeConfiguration<DmarcReportRow>
+{
+    public void Configure(EntityTypeBuilder<DmarcReportRow> b)
+    {
+        b.ToTable("dmarc_results", "mta");
+        b.Property(x => x.Id).UseIdentityAlwaysColumn();
+        b.Property(x => x.PolicyDomain).HasMaxLength(253);
+        b.Property(x => x.Policy).HasMaxLength(60);
+        b.Property(x => x.HeaderFrom).HasMaxLength(253);
+        b.Property(x => x.SourceIp).HasMaxLength(45);
+        b.Property(x => x.EnvelopeFrom).HasMaxLength(253);
+        b.Property(x => x.Disposition).HasMaxLength(12);
+        b.Property(x => x.DkimResults).HasMaxLength(1200);
+        b.Property(x => x.SpfDomain).HasMaxLength(253);
+        b.Property(x => x.SpfResult).HasMaxLength(12);
+        b.HasIndex(x => new { x.Day, x.PolicyDomain, x.HeaderFrom, x.SourceIp, x.EnvelopeFrom, x.Disposition, x.DkimAligned, x.SpfAligned, x.DkimResults, x.SpfDomain, x.SpfResult })
+            .IsUnique();
+    }
+}
+
 internal sealed class ConfidentialMessageConfig : IEntityTypeConfiguration<ConfidentialMessage>
 {
     public void Configure(EntityTypeBuilder<ConfidentialMessage> b)

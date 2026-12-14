@@ -98,6 +98,40 @@ public class TlsResult
 }
 
 /// <summary>
+/// Counters for DMARC aggregate reports (RFC 7489 7.2) the MX sends to other domains: per day, policy domain, header
+/// From domain, sending IP and authentication outcome. Recorded only for domains whose DMARC record has a rua.
+/// </summary>
+public class DmarcReportRow
+{
+    public long Id { get; set; }
+    public DateOnly Day { get; set; }
+
+    /// <summary>The domain whose _dmarc record applied (the From domain or its organizational domain).</summary>
+    public string PolicyDomain { get; set; } = "";
+
+    /// <summary>The published policy as reported in policy_published: "p;sp;adkim;aspf;pct", e.g. "reject;none;r;s;100".</summary>
+    public string Policy { get; set; } = "";
+
+    public string HeaderFrom { get; set; } = "";
+    public string SourceIp { get; set; } = "";
+    public string EnvelopeFrom { get; set; } = "";
+
+    /// <summary>Applied disposition: "none", "quarantine" or "reject".</summary>
+    public string Disposition { get; set; } = "";
+
+    public bool DkimAligned { get; set; }
+    public bool SpfAligned { get; set; }
+
+    /// <summary>DKIM signatures seen, one "domain selector result" line each (at most 4).</summary>
+    public string DkimResults { get; set; } = "";
+
+    public string SpfDomain { get; set; } = "";
+    public string SpfResult { get; set; } = "";
+    public int Count { get; set; }
+    public DateTimeOffset? ReportedAt { get; set; }
+}
+
+/// <summary>
 /// Confidential mode (PROMPT 6.4, Phase 12): external recipients get a link to a BlueMail page instead of the
 /// content; the page shows it until <see cref="ExpiresAt"/>, optionally after a one-time code sent by mail, and the
 /// sender can revoke it. Screenshots and copying by the reader cannot be prevented (said in the UI).

@@ -284,6 +284,16 @@ public sealed class MxHandler(
             : null;
         var mailFromDomain = session.From is { IsNull: false } f ? f.Domain : session.Helo;
         var dmarc = await new DmarcEvaluator(dns).EvaluateAsync(fromDomain, spf, mailFromDomain, dkim, ct);
+        try
+        {
+            // Counted for the From domain's aggregate report (RFC 7489 7.2), rejected messages included.
+            await DmarcTally.RecordAsync(scope.ServiceProvider.GetRequiredService<BlueMailDbContext>(), DateOnly.FromDateTime(DateTime.UtcNow), dmarc,
+                MxSpamFilter.Normalize(session.RemoteAddress).ToString(), mailFromDomain, dkim, spf, ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            log.LogWarning(ex, "DMARC report counter for {Domain} not recorded", dmarc.PolicyDomain);
+        }
 
         var auth = new
         {

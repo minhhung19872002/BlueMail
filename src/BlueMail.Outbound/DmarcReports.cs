@@ -1,0 +1,204 @@
+using System.Globalization;
+using System.IO.Compression;
+using System.Text;
+using System.Xml.Linq;
+using BlueMail.Application.Features.Rules;
+using BlueMail.Auth;
+using BlueMail.Dns;
+using BlueMail.Domain.Mail;
+using BlueMail.Domain.Tenants;
+using BlueMail.Infrastructure.Configuration;
+using BlueMail.Infrastructure.Persistence;
+using BlueMail.Mime;
+using Microsoft.EntityFrameworkCore;
+
+namespace BlueMail.Outbound;
+
+/// <summary>
+/// DMARC aggregate reports to other domains (RFC 7489 7.2, Appendix C): once a day, the previous days' counts the MX
+/// kept (mta.dmarc_results) go to the mailto rua of the domain's current _dmarc record as a gzip XML attachment. An
+/// address outside the domain's organizational domain must agree first (7.1: "&lt;domain&gt;._report._dmarc.&lt;rua domain&gt;"),
+/// so the reports cannot be aimed at a third party. Rows are marked reported either way.
+/// </summary>
+public sealed class DmarcReportSender(IServiceScopeFactory scopes, DnsClient dns, OutboundOptions options, ILogger<DmarcReportSender> log)
+{
+    public const int MaxTargets = 5;
+
+    public async Task<int> RunOnceAsync(CancellationToken ct)
+    {
+        await using var scope = scopes.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<BlueMailDbContext>();
+        var today = DateOnly.FromDateTime(options.Clock().UtcDateTime);
+        var pending = await db.DmarcReportRows.Where(r => r.ReportedAt == null && r.Day < today).ToListAsync(ct);
+        var sent = 0;
+        foreach (var batch in pending.GroupBy(r => (r.Day, r.PolicyDomain)))
+        {
+            var targets = new List<string>();
+            foreach (var to in await RuaAsync(batch.Key.PolicyDomain, ct))
+            {
+                if (await AcceptsAsync(batch.Key.PolicyDomain, to, Txt, ct))
+                {
+                    targets.Add(to);
+                }
+                else
+                {
+                    log.LogInformation("DMARC report for {Domain} not sent to {Target}: that domain has not agreed (RFC 7489 7.1)", batch.Key.PolicyDomain, to);
+                }
+            }
+
+            if (targets.Count > 0)
+            {
+                var (xml, reportId) = Build(scope.ServiceProvider.GetRequiredService<BmSettings>(), batch.Key.Day, batch.Key.PolicyDomain, batch.ToList());
+                foreach (var to in targets)
+                {
+                    try
+                    {
+                        await DeliverAsync(scope.ServiceProvider, db, to, batch.Key.PolicyDomain, batch.Key.Day, reportId, xml, ct);
+                        sent++;
+                    }
+                    catch (Exception e) when (e is InvalidOperationException or DbUpdateException)
+                    {
+                        log.LogWarning(e, "DMARC report for {Domain} to {Target} failed", batch.Key.PolicyDomain, to);
+                    }
+                }
+            }
+
+            foreach (var r in batch)
+            {
+                r.ReportedAt = options.Clock();
+            }
+        }
+
+        await db.SaveChangesAsync(ct);
+        return sent;
+    }
+
+    private async Task<IReadOnlyList<string>> Txt(string name, CancellationToken ct) =>
+        (await dns.ResolveAsync(name, DnsType.TXT, ct)).Data<TxtData>().Select(t => t.Text).ToList();
+
+    /// <summary>The mailto addresses of the domain's DMARC record now; a size limit suffix ("!10m", RFC 7489 6.2) is dropped.</summary>
+    private async Task<List<string>> RuaAsync(string domain, CancellationToken ct)
+    {
+        var record = (await Txt("_dmarc." + domain, ct)).Select(DmarcRecord.Parse).FirstOrDefault(r => r is not null);
+        return record is null ? [] : Targets(record.Rua);
+    }
+
+    public static List<string> Targets(IEnumerable<string> rua) =>
+        rua.Where(u => u.StartsWith("mailto:", StringComparison.OrdinalIgnoreCase))
+            .Select(u => Uri.UnescapeDataString(u[7..].Split('!')[0]).Trim())
+            .Where(a => a.Contains('@', StringComparison.Ordinal) && !a.Any(char.IsControl) && !a.Contains(',', StringComparison.Ordinal))
+            .Distinct(StringComparer.OrdinalIgnoreCase).Take(MaxTargets).ToList();
+
+    /// <summary>
+    /// RFC 7489 7.1: a report address in another organizational domain needs a "v=DMARC1" TXT at
+    /// "&lt;policy domain&gt;._report._dmarc.&lt;address domain&gt;".
+    /// </summary>
+    public static async Task<bool> AcceptsAsync(string policyDomain, string address, Func<string, CancellationToken, Task<IReadOnlyList<string>>> txt,
+        CancellationToken ct, PublicSuffixList? psl = null)
+    {
+        psl ??= PublicSuffixList.Default;
+        var target = address[(address.LastIndexOf('@') + 1)..].ToLowerInvariant();
+        var domain = policyDomain.ToLowerInvariant();
+        if (string.Equals(psl.OrganizationalDomain(target) ?? target, psl.OrganizationalDomain(domain) ?? domain, StringComparison.Ordinal))
+        {
+            return true;
+        }
+
+        return (await txt($"{domain}._report._dmarc.{target}", ct)).Any(t => t.TrimStart().StartsWith("v=DMARC1", StringComparison.Ordinal));
+    }
+
+    /// <summary>The aggregate report (RFC 7489 Appendix C) of one day for one policy domain, and its report id.</summary>
+    public static (string Xml, string ReportId) Build(BmSettings settings, DateOnly day, string domain, IReadOnlyList<DmarcReportRow> rows)
+    {
+        var org = settings.MailHostname[(settings.MailHostname.IndexOf('.') + 1)..];
+        var reportId = $"{day:yyyyMMdd}-{domain}@{org}";
+        var begin = new DateTimeOffset(day.ToDateTime(TimeOnly.MinValue), TimeSpan.Zero).ToUnixTimeSeconds();
+        var policy = rows.OrderByDescending(r => r.Id).First().Policy.Split(';');
+        string P(int i) => i < policy.Length ? policy[i] : "";
+
+        var published = new XElement("policy_published", new XElement("domain", domain), new XElement("adkim", P(2)), new XElement("aspf", P(3)),
+            new XElement("p", P(0)));
+        if (P(1).Length > 0)
+        {
+            published.Add(new XElement("sp", P(1)));
+        }
+
+        published.Add(new XElement("pct", P(4)));
+        var feedback = new XElement("feedback",
+            new XElement("report_metadata",
+                new XElement("org_name", org),
+                new XElement("email", "postmaster@" + org),
+                new XElement("report_id", reportId),
+                new XElement("date_range", new XElement("begin", begin), new XElement("end", begin + 86399))),
+            published);
+
+        // One record per visible combination; rows that differ only in what the report does not show are added up.
+        foreach (var g in rows.GroupBy(r => (r.SourceIp, r.HeaderFrom, r.Disposition, r.DkimAligned, r.SpfAligned, r.DkimResults, r.SpfDomain, r.SpfResult))
+                     .OrderByDescending(g => g.Sum(r => r.Count)))
+        {
+            var auth = new XElement("auth_results");
+            foreach (var line in g.Key.DkimResults.Split('\n', StringSplitOptions.RemoveEmptyEntries))
+            {
+                var parts = line.Split(' ');
+                var dkim = new XElement("dkim", new XElement("domain", parts[0]));
+                if (parts.Length > 2 && parts[1].Length > 0)
+                {
+                    dkim.Add(new XElement("selector", parts[1]));
+                }
+
+                dkim.Add(new XElement("result", parts[^1]));
+                auth.Add(dkim);
+            }
+
+            auth.Add(new XElement("spf", new XElement("domain", g.Key.SpfDomain), new XElement("scope", "mfrom"), new XElement("result", g.Key.SpfResult)));
+            feedback.Add(new XElement("record",
+                new XElement("row",
+                    new XElement("source_ip", g.Key.SourceIp),
+                    new XElement("count", g.Sum(r => r.Count)),
+                    new XElement("policy_evaluated",
+                        new XElement("disposition", g.Key.Disposition),
+                        new XElement("dkim", g.Key.DkimAligned ? "pass" : "fail"),
+                        new XElement("spf", g.Key.SpfAligned ? "pass" : "fail"))),
+                new XElement("identifiers", new XElement("header_from", g.Key.HeaderFrom)),
+                auth));
+        }
+
+        var xml = new XDocument(new XDeclaration("1.0", "UTF-8", null), feedback);
+        return (xml.Declaration + "\n" + xml.Root!.ToString(SaveOptions.DisableFormatting), reportId);
+    }
+
+    private static byte[] Gzip(string xml)
+    {
+        var buffer = new MemoryStream();
+        using (var gz = new GZipStream(buffer, CompressionLevel.Optimal, leaveOpen: true))
+        {
+            gz.Write(Encoding.UTF8.GetBytes(xml));
+        }
+
+        return buffer.ToArray();
+    }
+
+    private async Task DeliverAsync(IServiceProvider sp, BlueMailDbContext db, string to, string domain, DateOnly day, string reportId, string xml, CancellationToken ct)
+    {
+        var settings = sp.GetRequiredService<BmSettings>();
+        var org = settings.MailHostname[(settings.MailHostname.IndexOf('.') + 1)..];
+        var gz = Gzip(xml);
+        var begin = new DateTimeOffset(day.ToDateTime(TimeOnly.MinValue), TimeSpan.Zero).ToUnixTimeSeconds();
+        var fileName = $"{org}!{domain}!{begin}!{begin + 86399}.xml.gz"; // RFC 7489 7.2.1.1
+        var tenant = await db.Domains.IgnoreQueryFilters().Where(d => d.Domain == org && d.DeletedAt == null).Select(d => (Guid?)d.TenantId).FirstOrDefaultAsync(ct)
+                     ?? await db.Tenants.IgnoreQueryFilters().Where(t => t.Kind == TenantKind.Platform && t.DeletedAt == null).Select(t => t.Id).FirstAsync(ct);
+        var message = new MessageBuilder
+        {
+            From = new MailboxAddress(null, "dmarc-noreply@" + org),
+            To = [new MailboxAddress(null, to)],
+            Subject = $"Report Domain: {domain} Submitter: {org} Report-ID: <{reportId}>", // RFC 7489 7.2.1.1
+            Date = options.Clock(),
+            MessageId = MessageBuilder.NewMessageId(settings.MailHostname),
+            TextBody = $"This is an aggregate DMARC report from {org} for {domain} (RFC 7489).",
+            Attachments = [new BuilderAttachment { FileName = fileName, ContentType = "application/gzip", Open = () => new MemoryStream(gz, writable: false) }],
+        }.ToBytes();
+        var mail = sp.GetRequiredService<SystemMail>();
+        var signed = await mail.SignAsync(tenant, org, message, ct);
+        await mail.SendAsync(tenant, null, "", to, signed, notification: true, null, null, ct);
+    }
+}
