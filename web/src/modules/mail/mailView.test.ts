@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { authWarnings, avatarColor, avatarPalette, dateGroup, initials, isExternal, jumpQuery, looksLike, parseSpamReport, senderDetails, senderParts } from "./mailView";
+import { authWarnings, avatarColor, avatarPalette, dateGroup, initials, isExternal, jumpQuery, looksLike, messageDocument, parseSpamReport, senderDetails, senderParts } from "./mailView";
 import en from "../../i18n/locales/en.json";
 import vi from "../../i18n/locales/vi.json";
 
@@ -144,5 +144,20 @@ describe("jump to a date", () => {
     expect(jumpQuery("2026-11-30")).toBe("before:2026-12-01");
     expect(jumpQuery("2026-12-31")).toBe("before:2027-01-01");
     expect(jumpQuery("29/11/2026")).toBeNull();
+  });
+});
+
+describe("reading frame document", () => {
+  it("sends mailto links to a compose window of this app and leaves other links alone", () => {
+    const doc = messageDocument(
+      '<html><body><a href="mailto:an@example.com?subject=Ch%C3%A0o">An</a> <a href="https://example.com" target="_blank">web</a><script>x()</script></body></html>',
+      "https://mail.bluemail.test");
+    const body = new DOMParser().parseFromString(doc, "text/html").body;
+    const [mail, web] = [...body.querySelectorAll("a")];
+    expect(mail!.getAttribute("href")).toBe("https://mail.bluemail.test/mail/inbox?mailto=mailto%3Aan%40example.com%3Fsubject%3DCh%25C3%25A0o");
+    expect(mail!.getAttribute("target")).toBe("_blank");
+    expect(mail!.getAttribute("title")).toBe("an@example.com");
+    expect(web!.getAttribute("href")).toBe("https://example.com");
+    expect(body.querySelector("script")).toBeNull();
   });
 });

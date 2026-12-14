@@ -6,7 +6,6 @@ import {
   ArrowLeftOutlined, CaretDownOutlined, CloudUploadOutlined, DeleteOutlined, FlagOutlined, DownloadOutlined, ExclamationCircleOutlined, EyeOutlined, FileZipOutlined, InboxOutlined,
   MailOutlined, MoreOutlined, PaperClipOutlined, PrinterOutlined, PushpinFilled, PushpinOutlined, RollbackOutlined, ShareAltOutlined, StarFilled, StarOutlined, WarningOutlined,
 } from "@ant-design/icons";
-import DOMPurify from "dompurify";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import type { Attachment, AuthResultsSummary, LabelSummary, ThreadMessage } from "../../api/types";
@@ -22,7 +21,7 @@ import { FollowUpCustom } from "../tasks/FollowUpCustom";
 import { useMailTargets } from "../../store/mailTarget";
 import { useShortcuts } from "./ShortcutHost";
 import { api, ApiError } from "../../api/client";
-import { authWarnings, avatarColor, domainOf, initials, isExternal, looksLike, senderDetails } from "./mailView";
+import { authWarnings, avatarColor, domainOf, initials, isExternal, looksLike, messageDocument, senderDetails } from "./mailView";
 const PdfPreview = lazy(() => import("./PdfPreview").then((m) => ({ default: m.PdfPreview })));
 import { SpamReasons } from "./SpamReasons";
 import { SmimeBanner, isSmimePart } from "./SmimeBanner";
@@ -582,12 +581,7 @@ function MessageItem({ m, open, toggle, inSpam, fromHere, onlyOne, onChanged }: 
  * allow-scripts and allow-same-origin (PROMPT 6.3). Links may open new tabs, isolated from BlueMail.
  */
 export function MessageFrame({ html, title }: { html: string; title: string }) {
-  const doc = useMemo(() => {
-    const parsed = new DOMParser().parseFromString(html, "text/html");
-    const meta = [...parsed.head.querySelectorAll("meta, style")].map((e) => e.outerHTML).join("");
-    const clean = DOMPurify.sanitize(parsed.body.innerHTML, { FORBID_TAGS: ["style", "form", "input", "button"], ADD_ATTR: ["target"] });
-    return `<!doctype html><html><head>${meta}</head><body>${clean}</body></html>`;
-  }, [html]);
+  const doc = useMemo(() => messageDocument(html, window.location.origin), [html]);
   return (
     <iframe
       className="bm-msg-frame"

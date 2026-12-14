@@ -190,3 +190,60 @@ export function stillMatches(o: { address: string; name: string | null }, q: str
   const needle = q.trim().toLowerCase();
   return needle.length > 0 && (o.address.toLowerCase().includes(needle) || (o.name ?? "").toLowerCase().includes(needle));
 }
+
+/** What a mailto: URI asks for (RFC 6068): recipients of each field, subject and plain-text body. */
+export interface MailtoRequest {
+  to: Recipient[];
+  cc: Recipient[];
+  bcc: Recipient[];
+  subject: string;
+  body: string;
+}
+
+/**
+ * Reads a mailto: URI (RFC 6068 2): the addresses before "?" and every to/cc/bcc field (comma-separated, percent-encoded,
+ * all kept), subject and body. Other header fields are ignored, as section 3 allows (a link may not set, e.g., From).
+ * Null when it is not a mailto: URI or names nobody and nothing.
+ */
+export function parseMailto(uri: string): MailtoRequest | null {
+  if (!/^mailto:/i.test(uri)) return null;
+  const rest = uri.slice(7);
+  const q = rest.indexOf("?");
+  const decode = (s: string) => {
+    try {
+      return decodeURIComponent(s);
+    } catch {
+      return s;
+    }
+  };
+  const req: MailtoRequest = { to: [], cc: [], bcc: [], subject: "", body: "" };
+  const add = (list: Recipient[], value: string) => {
+    for (const r of parseRecipients(decode(value)).valid) {
+      if (!list.some((x) => x.address.toLowerCase() === r.address.toLowerCase())) list.push(r);
+    }
+  };
+  add(req.to, q < 0 ? rest : rest.slice(0, q));
+  if (q >= 0) {
+    for (const pair of rest.slice(q + 1).split("&")) {
+      const eq = pair.indexOf("=");
+      if (eq <= 0) continue;
+      const name = decode(pair.slice(0, eq)).toLowerCase();
+      const value = pair.slice(eq + 1);
+      if (name === "to" || name === "cc" || name === "bcc") add(req[name], value);
+      else if (name === "subject" && !req.subject) req.subject = decode(value);
+      else if (name === "body" && !req.body) req.body = decode(value).replace(/\r\n/g, "\n");
+    }
+  }
+  return req.to.length + req.cc.length + req.bcc.length > 0 || req.subject || req.body ? req : null;
+}
+
+/** Plain text as editor paragraphs (one per line, characters escaped). */
+export function textToHtml(text: string): string {
+  const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  return text ? text.split("\n").map((l) => `<p>${esc(l)}</p>`).join("") : "";
+}
+
+/** Where a mailto: link in a message opens: this app, which then opens a compose window (the frame cannot run scripts). */
+export function mailtoAppUrl(origin: string, uri: string): string {
+  return `${origin}/mail/inbox?mailto=${encodeURIComponent(uri)}`;
+}

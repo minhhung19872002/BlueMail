@@ -91,4 +91,22 @@ test.describe("mail", () => {
     await page.goto("/settings");
     await expectNoHorizontalScroll(page);
   });
+
+  test("a mailto: link opens a compose window with every recipient, the subject and the body (RFC 6068)", async ({ page }) => {
+    const t = tag();
+    await signIn(page, "minh.jensen@bluemail.test");
+    const uri = `mailto:emma.smith@bluemail.test,admin@bluemail.test?cc=binh@doitac.test&subject=${encodeURIComponent("Hẹn " + t)}&body=${encodeURIComponent("Dòng một\nDòng hai")}`;
+    await page.goto(`/mail/inbox?mailto=${encodeURIComponent(uri)}`);
+    const win = page.locator(".bm-compose, .ant-modal").last();
+    await expect(win.getByPlaceholder("Tiêu đề")).toHaveValue(`Hẹn ${t}`);
+    await expect(win.locator(".bm-rcpt-chips").first()).toContainText(/emma/i);
+    await expect(win.locator(".bm-rcpt-chips").first()).toContainText(/admin/i);
+    await expect(win.locator(".bm-rcpt-chips").filter({ hasText: /binh@doitac\.test/ })).toHaveCount(1);
+    await expect(win.locator(".ProseMirror")).toContainText("Dòng hai");
+    await expect(page).not.toHaveURL(/mailto=/); // opened once: a reload does not open it again
+    await expectNoHorizontalScroll(page);
+    const gone = page.waitForResponse((r) => /\/drafts\/[^/]+$/.test(new URL(r.url()).pathname) && r.request().method() === "DELETE", { timeout: 5_000 }).catch(() => null);
+    await page.getByRole("button", { name: "Huỷ thư nháp" }).last().click();
+    await gone;
+  });
 });

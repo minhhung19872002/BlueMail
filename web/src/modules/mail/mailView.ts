@@ -1,4 +1,6 @@
+import DOMPurify from "dompurify";
 import type { AuthResultsSummary, Participant } from "../../api/types";
+import { mailtoAppUrl } from "../compose/compose";
 
 // View logic of the conversation list and reading pane, kept free of React so it is unit-tested.
 
@@ -201,4 +203,32 @@ export function jumpQuery(day: string): string | null {
   const next = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]) + 1));
   if (Number.isNaN(next.getTime())) return null;
   return `before:${next.toISOString().slice(0, 10)}`;
+}
+
+/**
+ * The document of the reading frame: the server-sanitized HTML (MailHtml) passes DOMPurify again. mailto: links open a compose
+ * window of BlueMail (as in Outlook) in a new tab, since the frame runs no scripts that could open one here.
+ */
+export function messageDocument(html: string, origin: string): string {
+  const parsed = new DOMParser().parseFromString(html, "text/html");
+  const meta = [...parsed.head.querySelectorAll("meta, style")].map((e) => e.outerHTML).join("");
+  const body = document.createElement("div");
+  body.innerHTML = DOMPurify.sanitize(parsed.body.innerHTML, { FORBID_TAGS: ["style", "form", "input", "button"], ADD_ATTR: ["target"] });
+  body.querySelectorAll<HTMLAnchorElement>("a[href]").forEach((a) => {
+    const href = a.getAttribute("href")!.trim();
+    if (!/^mailto:/i.test(href)) return;
+    a.setAttribute("href", mailtoAppUrl(origin, href));
+    a.setAttribute("target", "_blank");
+    a.setAttribute("rel", "noopener noreferrer");
+    a.setAttribute("title", decodeURIComponentSafe(href.slice(7).split("?")[0] ?? "") || href);
+  });
+  return `<!doctype html><html><head>${meta}</head><body>${body.innerHTML}</body></html>`;
+}
+
+function decodeURIComponentSafe(s: string): string {
+  try {
+    return decodeURIComponent(s);
+  } catch {
+    return s;
+  }
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { addMentioned, asGuid, mentionQuery, isValidAddress, parseRecipients, scheduleSuggestions, sendWarnings, toEditorHtml, stillMatches, toStoredHtml, uploadIdsIn, zonedToUtc } from "./compose";
+import { addMentioned, asGuid, mailtoAppUrl, mentionQuery, isValidAddress, parseMailto, parseRecipients, textToHtml, scheduleSuggestions, sendWarnings, toEditorHtml, stillMatches, toStoredHtml, uploadIdsIn, zonedToUtc } from "./compose";
 
 describe("addresses", () => {
   it("accepts international addresses (RFC 6531) and rejects broken ones", () => {
@@ -101,5 +101,30 @@ describe("recipient suggestions", () => {
     expect(stillMatches(minh, "đức")).toBe(true);
     expect(stillMatches(minh, "nguon@doitac.test")).toBe(false);
     expect(stillMatches(minh, " ")).toBe(false);
+  });
+});
+
+describe("mailto links (RFC 6068)", () => {
+  it("keeps every recipient of every field, subject and body", () => {
+    const r = parseMailto("mailto:an@example.com,binh@example.com?cc=chi%40example.com&bcc=dung@example.com,an@example.com&subject=H%E1%BB%8Dp%20tu%E1%BA%A7n&body=D%C3%B2ng%201%0D%0AD%C3%B2ng%202&from=evil@example.com")!;
+    expect(r.to.map((x) => x.address)).toEqual(["an@example.com", "binh@example.com"]);
+    expect(r.cc.map((x) => x.address)).toEqual(["chi@example.com"]);
+    expect(r.bcc.map((x) => x.address)).toEqual(["dung@example.com", "an@example.com"]);
+    expect(r.subject).toBe("Họp tuần");
+    expect(r.body).toBe("Dòng 1\nDòng 2");
+  });
+
+  it("takes to= in the query, ignores bad addresses and refuses what is not a mailto", () => {
+    expect(parseMailto("mailto:?to=an@example.com&to=not-an-address")!.to.map((x) => x.address)).toEqual(["an@example.com"]);
+    expect(parseMailto("mailto:?subject=only")!.subject).toBe("only");
+    expect(parseMailto("mailto:")).toBeNull();
+    expect(parseMailto("https://example.com")).toBeNull();
+    expect(parseMailto("mailto:an@example.com?subject=%E0%A4%A")!.subject).toBe("%E0%A4%A");
+  });
+
+  it("escapes the body and points links at this app", () => {
+    expect(textToHtml("a<b>\nc & d")).toBe("<p>a&lt;b&gt;</p><p>c &amp; d</p>");
+    expect(mailtoAppUrl("https://mail.bluemail.test", "mailto:an@example.com?subject=x y")).toBe(
+      "https://mail.bluemail.test/mail/inbox?mailto=mailto%3Aan%40example.com%3Fsubject%3Dx%20y");
   });
 });

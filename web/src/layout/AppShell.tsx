@@ -29,6 +29,8 @@ import { MailboxSwitcher } from "./MailboxSwitcher";
 import { MyDay } from "./MyDay";
 import { Ribbon } from "./Ribbon";
 import { useCompose } from "../modules/compose/composeStore";
+import { parseMailto, textToHtml } from "../modules/compose/compose";
+import { emptyDraft } from "../modules/compose/composeApi";
 import { useMe } from "../session";
 import { BrandMark } from "./BrandMark";
 import { OrgAppsButton, TileIcon, useOrgApps } from "./OrgApps";
@@ -72,6 +74,16 @@ export function AppShell() {
   const setReadingPane = useUi((s) => s.setReadingPane);
   const setUndoSeconds = useUi((s) => s.setUndoSeconds);
   const openCompose = useCompose((s) => s.open);
+  // A mailto: link (from a message, or the browser's mail handler) arrives as ?mailto=: open it in a compose window once.
+  useEffect(() => {
+    const params = new URLSearchParams(location.search);
+    const uri = params.get("mailto");
+    if (uri === null) return;
+    params.delete("mailto");
+    navigate({ pathname: location.pathname, search: params.toString() ? `?${params}` : "" }, { replace: true });
+    const m = parseMailto(uri);
+    if (m) openCompose({ initial: { ...emptyDraft(), to: m.to, cc: m.cc, bcc: m.bcc, subject: m.subject, html: textToHtml(m.body) } });
+  }, [location.search, location.pathname, navigate, openCompose]);
   const adminSections = useAdminSections();
   const canAdmin = adminSections.length > 0;
   const labels = useQuery({ queryKey: mailKeys.labels, queryFn: () => api.get<Labels>("/api/v1/mail/labels") });
