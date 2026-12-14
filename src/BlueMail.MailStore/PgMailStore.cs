@@ -112,6 +112,7 @@ public sealed partial class PgMailStore(BlueMailDbContext db, BlobStore blobs, I
 
         // Counts come from the same rows as the lists (PROMPT 14.7), computed per request - in one grouped query for
         // every label (one correlated count per label read the whole mailbox once per label: 1.2 s at 100k messages).
+        // All Mail (D51) is left out: it holds nearly every message, nothing shows its count, and it would double the rows read.
         var perLabel = await LabelCountsAsync(access, ct);
         return labels.Select(l => new LabelSummary(l.Id, l.SystemKey, l.Name, l.ParentId, l.ColorBg, l.ColorText, l.ShowInList, l.ShowInMessageList,
                 perLabel.TryGetValue(l.Id, out var c) ? c.Total : 0, perLabel.TryGetValue(l.Id, out var u) ? u.Unread : 0))
@@ -126,7 +127,8 @@ public sealed partial class PgMailStore(BlueMailDbContext db, BlobStore blobs, I
                 SELECT ml.label_id, count(*)::int AS total, (count(*) FILTER (WHERE NOT m.seen))::int AS unread
                 FROM mail.message_labels ml JOIN mail.messages m ON m.tenant_id = ml.tenant_id AND m.id = ml.message_id
                 WHERE ml.tenant_id = {access.TenantId}
-                  AND ml.label_id IN (SELECT l.id FROM mail.labels l WHERE l.tenant_id = {access.TenantId} AND l.mailbox_id = {access.MailboxId})
+                  AND ml.label_id IN (SELECT l.id FROM mail.labels l WHERE l.tenant_id = {access.TenantId} AND l.mailbox_id = {access.MailboxId}
+                                     AND l.system_key IS DISTINCT FROM 'ALL')
                   AND m.mailbox_id = {access.MailboxId} AND m.expunged_at IS NULL AND m.deleted_at IS NULL
                 GROUP BY ml.label_id
                 """).ToListAsync(ct))
