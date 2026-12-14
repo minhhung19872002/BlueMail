@@ -769,3 +769,17 @@ EXPUNGE ở All Mail = chuyển vào Thùng rác (thư chỉ rời All Mail ở 
 
 Phương án bỏ: nhãn ảo tính lúc đọc (không có UID bền, QRESYNC không làm được); chỉ đưa ra thư mục "Archive" (thư không có nhãn nào)
 — thư vừa ở Hộp thư đến vừa có nhãn sẽ không nằm trong đó, khác hẳn cách các chương trình hiểu `\All`.
+
+## D52. Khách B2B của BlueID không có bản sao người dùng hay hộp thư ở tổ chức mời (2026-12-14)
+
+Bối cảnh: khách là người dùng riêng của tổ chức mời (`sub` riêng, `accountType = GUEST` trong danh bạ, `acct = guest` trong thẻ), nhưng
+`mail` của khách luôn là **địa chỉ nhà** (hợp đồng BlueID 4.1). BlueMail chép khách như thành viên: địa chỉ nhà trùng với thành viên ở
+tổ chức gốc (`ix_users_primary_email`), đồng bộ và sự kiện của khách lỗi mãi (dev: `agnieszka.tupou@acme.test`, khách mẫu BlueID BUG-138).
+
+Quyết định: BlueMail chỉ phục vụ thành viên. Khách bị bỏ qua ở đồng bộ danh bạ (`accountType = GUEST`) và sự kiện `user.created`
+(`accountType = guest`); thẻ có `acct = guest` không đăng nhập được (`guest_account`). Thư của khách ở hộp thư tại tổ chức gốc; tổ chức
+mời gửi thư cho họ qua địa chỉ đó như mọi người ngoài. Phép thử: integration `BlueIdDirectorySyncTests.A_guest_with_the_home_address…`
+(đỏ khi bỏ), unit `BlueIdCallerTests.A_guest_token…`.
+
+Phương án bỏ: hộp thư cho khách ở tổ chức mời bằng UPN `…#ext#@…` (không ai gửi thư tới địa chỉ đó; Exchange Online cũng không cấp hộp thư
+cho khách); bỏ chỉ mục duy nhất của địa chỉ trên mọi tenant (một địa chỉ thư chỉ có một hộp thư — MX định tuyến theo địa chỉ).

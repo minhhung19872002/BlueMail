@@ -226,6 +226,28 @@ public sealed class BlueIdDirectorySyncTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task A_guest_with_the_home_address_of_a_member_of_another_tenant_is_not_copied()
+    {
+        // D52: a B2B guest's mail is their home address (contract 4.1); it belongs to the home tenant's member, never to the guest.
+        var (homeTid, hostTid) = (Guid.NewGuid().ToString(), Guid.NewGuid().ToString());
+        var (homeDomain, hostDomain) = ($"h{Guid.NewGuid():N}"[..12] + ".bid.test", $"g{Guid.NewGuid():N}"[..12] + ".bid.test");
+        stack.BlueId.ServeTenant(homeTid, "Nhà", homeDomain);
+        stack.BlueId.ServeTenant(hostTid, "Chủ nhà", hostDomain);
+        var member = new FakeBlueId.DirectoryUser(Guid.NewGuid().ToString(), homeTid, $"an@{homeDomain}", "An", ["mail.standard"]);
+        var guest = new FakeBlueId.DirectoryUser(Guid.NewGuid().ToString(), hostTid, $"an@{homeDomain}", "An (khách)", ["mail.standard"], AccountType: "GUEST");
+        stack.BlueId.PutUser(member);
+        stack.BlueId.PutUser(guest);
+        await SyncAsync(homeTid);
+        var hostRound = await SyncAsync(hostTid);
+
+        hostRound.Skipped.Should().BeGreaterThanOrEqualTo(1, "the guest is skipped, not an error that makes BlueID deliver again");
+        (await Db(db => db.Users.IgnoreQueryFilters().AnyAsync(u => u.Id == BlueIdKeys.Of(guest.Sub)))).Should().BeFalse();
+        (await Db(db => db.Users.IgnoreQueryFilters().SingleAsync(u => u.Id == BlueIdKeys.Of(member.Sub))))
+            .Should().Match<User>(u => u.PrimaryEmail == $"an@{homeDomain}" && u.DeletedAt == null && u.Status == UserStatus.Active);
+        (await Db(db => db.Mailboxes.IgnoreQueryFilters().AnyAsync(m => m.OwnerId == BlueIdKeys.Of(guest.Sub)))).Should().BeFalse("no mailbox for a guest");
+    }
+
+    [Fact]
     public async Task Shared_mailboxes_and_rooms_come_from_blueid_resource_accounts()
     {
         var tid = Guid.NewGuid().ToString();

@@ -19,6 +19,19 @@ public class BlueIdCallerTests
     ];
 
     [Fact]
+    public void A_guest_token_has_no_person_here_and_a_member_token_does()
+    {
+        // D52: a B2B guest (acct = guest, contract 4.1) is served by their home organisation.
+        var guest = Token([.. Lan, ("acct", "guest")]);
+        BlueIdApiAuthentication.IsGuest(guest).Should().BeTrue();
+        BlueIdApiAuthentication.Caller(guest).Should().BeNull();
+        var member = Token([.. Lan, ("acct", "member")]);
+        BlueIdApiAuthentication.IsGuest(member).Should().BeFalse();
+        BlueIdApiAuthentication.Caller(member).Should().NotBeNull();
+        BlueIdApiAuthentication.IsGuest(Token(Lan)).Should().BeFalse("tokens before acct existed are members");
+    }
+
+    [Fact]
     public void A_user_token_gives_the_person_roles_and_licence()
     {
         var c = BlueIdApiAuthentication.Caller(Token(Lan))!;

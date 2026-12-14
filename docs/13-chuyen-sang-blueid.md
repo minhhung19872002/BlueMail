@@ -194,6 +194,11 @@ R5 ✅ (mục 3.4, đã dùng ở B1); R6 ✅ BlueID BUG-122 (BlueMail vẫn dù
   không còn được liệt kê sau vòng đầy đủ; người thì chưa, vì chưa rõ: vòng đầy đủ có liệt kê người đã xoá mềm (còn khôi phục được)
   không, và một người vắng mặt trong vòng đầy đủ là xoá mềm hay xoá hẳn. Cần BlueID nói rõ; khi có, BlueMail coi người vắng mặt như
   `@removed` tương ứng. Chưa có thì không tự đoán (một người bị khoá nhầm khó gỡ hơn một lỗi đồng bộ được ghi log).
+  **Trả lời của BlueID (2026-12-14, hợp đồng 8.5 ghi rõ thêm):** vòng đầu (không deltaToken, cả sau 410) chỉ liệt kê đối tượng còn sống;
+  người đã xoá mềm không có mặt (không `@removed`). Một `sub` vắng mặt trong vòng đầu đầy đủ (đọc hết các trang đến trang có deltaToken)
+  = không còn sống ở tenant đó: coi như đã xoá, trả địa chỉ, giữ dữ liệu theo quy tắc lưu giữ; nếu khôi phục thì quay lại cùng `sub` (delta
+  có lại, sự kiện `user.restored`). Không coi là xoá vĩnh viễn trước `user.deleted` có `permanent=true`. Trường hợp `agnieszka` ở dev
+  hoá ra không phải người bị xoá mà là khách B2B mang địa chỉ nhà (docs/00 D52).
 
 ## 7. Rủi ro
 - Web dev với BlueID: `web/public/config.json` thêm `"auth": "bff"` (không commit), vite chuyển `/signin*`, `/signout*` tới API.

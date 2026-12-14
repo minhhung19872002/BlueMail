@@ -75,6 +75,12 @@ internal static class BlueIdApiAuthentication
                     return;
                 }
 
+                if (IsGuest(ctx.Principal))
+                {
+                    ctx.Fail("guest_account"); // a B2B guest's mail is at their home organisation (D52)
+                    return;
+                }
+
                 if (Caller(ctx.Principal) is not { } caller)
                 {
                     ctx.Fail("token_incomplete");
@@ -133,13 +139,23 @@ internal static class BlueIdApiAuthentication
 
     public sealed record CallerClaims(BlueIdPerson Person, string Sid, IReadOnlySet<string> Roles);
 
-    /// <summary>The claims of a BlueID user access token (contract 5.3); null for app tokens or when a needed claim is missing.</summary>
+    /// <summary>A B2B guest's token (claim <c>acct = guest</c>, contract 4.1, 5.3): BlueMail serves members only (D52).</summary>
+    public static bool IsGuest(ClaimsPrincipal p) => string.Equals(p.FindFirst("acct")?.Value, "guest", StringComparison.Ordinal);
+
+    /// <summary>
+    /// The claims of a BlueID user access token (contract 5.3); null for app tokens, guests' tokens (D52) or when a needed claim is missing.
+    /// </summary>
     public static CallerClaims? Caller(ClaimsPrincipal p)
     {
         string? One(params string[] types) => types.Select(t => p.FindFirst(t)?.Value).FirstOrDefault(v => !string.IsNullOrEmpty(v));
         if (One("idtyp") is { } typ && typ != "user")
         {
             return null; // application tokens have no person and no mailbox
+        }
+
+        if (IsGuest(p))
+        {
+            return null; // a guest's mailbox is at their home organisation (D52)
         }
 
         var sub = One("sub", ClaimTypes.NameIdentifier);

@@ -503,8 +503,9 @@ public sealed class BlueIdDirectorySync(BlueMailDbContext db, BlueIdDirectoryMir
         }
 
         var email = Str(u, "mail") ?? Str(u, "userPrincipalName");
-        if (email is null)
+        if (email is null || Str(u, "accountType") is "GUEST")
         {
+            // A guest's mail is their home address, which belongs to their home organisation (contract 4.1): no copy here (D52).
             return Applied.Skipped;
         }
 

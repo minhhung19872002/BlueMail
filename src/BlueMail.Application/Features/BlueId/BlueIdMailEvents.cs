@@ -99,6 +99,11 @@ public sealed class BlueIdMailEvents(BlueMailDbContext db, BlueIdDirectoryMirror
             return; // a permanently deleted person's old event has no personal fields (contract 7.5a)
         }
 
+        if (string.Equals(Str(e.Payload, "accountType"), "guest", StringComparison.OrdinalIgnoreCase))
+        {
+            return; // guests are served by their home organisation (D52)
+        }
+
         await mirror.EnsureUserAsync(new BlueIdPerson(e.SubjectId, e.TenantId, mail, Str(e.Payload, "displayName") ?? mail, null, null, HasMailLicense: false), ct);
     }
 
