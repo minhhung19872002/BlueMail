@@ -94,7 +94,7 @@ public sealed class SafeHttpFetcher : IDisposable
         && string.IsNullOrEmpty(u.UserInfo) && u.Host.Length > 0 && HasIdnHost(u);
 
     // Uri accepts hosts that have no ASCII form (U+FFFD…); HttpClient then throws UriFormatException when it connects.
-    private static bool HasIdnHost(Uri u)
+    public static bool HasIdnHost(Uri u)
     {
         try
         {

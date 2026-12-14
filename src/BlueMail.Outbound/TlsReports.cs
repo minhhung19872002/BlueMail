@@ -41,7 +41,8 @@ public sealed class TlsReportSender(IServiceScopeFactory scopes, DnsClient dns, 
                         await DeliverAsync(scope.ServiceProvider, db, target, batch.Key.PolicyDomain, batch.Key.Day, reportId, json, ct);
                         sent++;
                     }
-                    catch (Exception e) when (e is HttpRequestException or TaskCanceledException or InvalidOperationException)
+                    // One target's failure (unreachable, refused, a mailto: address that does not parse…) never holds back the others.
+                    catch (Exception e) when (!ct.IsCancellationRequested)
                     {
                         log.LogWarning(e, "TLS report for {Domain} to {Target} failed", batch.Key.PolicyDomain, target);
                     }
@@ -66,16 +67,21 @@ public sealed class TlsReportSender(IServiceScopeFactory scopes, DnsClient dns, 
     {
         var txt = await dns.ResolveAsync("_smtp._tls." + domain, DnsType.TXT, ct);
         var record = txt.Data<TxtData>().Select(t => t.Text).FirstOrDefault(t => t.StartsWith("v=TLSRPTv1", StringComparison.OrdinalIgnoreCase));
-        if (record is null)
-        {
-            return [];
-        }
+        return record is null ? [] : ParseRua(record);
+    }
 
+    /// <summary>The usable rua targets of a TLSRPT record: mailto: and https:// URLs that parse (the record is the recipient
+    /// domain owner's text; one unparsable URL used to throw out of the run and hold every domain's reports back).</summary>
+    public static List<string> ParseRua(string record)
+    {
         var rua = record.Split(';').Select(p => p.Trim()).FirstOrDefault(p => p.StartsWith("rua=", StringComparison.OrdinalIgnoreCase));
         return rua is null
             ? []
             : rua[4..].Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-                .Where(u => u.StartsWith("mailto:", StringComparison.OrdinalIgnoreCase) || u.StartsWith("https://", StringComparison.OrdinalIgnoreCase)).Take(5).ToList();
+                .Where(u => u.StartsWith("mailto:", StringComparison.OrdinalIgnoreCase)
+                            || (u.StartsWith("https://", StringComparison.OrdinalIgnoreCase) && Uri.TryCreate(u, UriKind.Absolute, out var https)
+                                && BlueMail.Infrastructure.Net.SafeHttpFetcher.HasIdnHost(https)))
+                .Take(5).ToList();
     }
 
     public static (string Json, string ReportId) Build(BmSettings settings, DateOnly day, string domain, List<Domain.Mail.TlsResult> rows)

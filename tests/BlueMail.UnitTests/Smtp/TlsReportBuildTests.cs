@@ -9,6 +9,15 @@ namespace BlueMail.UnitTests.Smtp;
 /// <summary>The SMTP TLS report BlueMail sends (RFC 8460 4): one policy entry per applied policy, with its policy-string.</summary>
 public sealed class TlsReportBuildTests
 {
+    [Fact]
+    public void Rua_keeps_mailto_and_https_urls_that_parse_and_drops_the_rest()
+    {
+        // BUG-153: "https://[" passed the prefix check, then new Uri threw out of the run and held every domain's reports back.
+        TlsReportSender.ParseRua("v=TLSRPTv1; rua=mailto:tls@x.test, https://[, https://ok.example\uFFFDbg/r, ftp://x.test/, https://rpt.x.test/v1 ;")
+            .Should().Equal("mailto:tls@x.test", "https://rpt.x.test/v1");
+        TlsReportSender.ParseRua("v=TLSRPTv1;").Should().BeEmpty();
+    }
+
     private static readonly BmSettings Settings = new()
     {
         DbConnection = "x", MasterKeyBase64 = "x", Valkey = "x", S3Endpoint = "x", S3AccessKey = "x", S3SecretKey = "x",
