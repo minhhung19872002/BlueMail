@@ -112,6 +112,24 @@ public sealed class MutationFuzzTests
                 Encoding.ASCII.GetBytes("Received: x\r\nAuthentication-Results: (c (nested)) \"mx.fuzz.test\" ; dkim=pass\r\n\tfolded\r\nauthentication-results :mx.fuzz.test\n\nbody"),
                 Encoding.ASCII.GetBytes("Authentication-Results: mx.fuzz.test.evil; spf=pass\r\nAuthentication-Results:\r\n\r\n"),
             ],
+            "icalendar" =>
+            [
+                .. new[]
+                {
+                    "FREQ=YEARLY;BYWEEKNO=20,-1;BYDAY=MO,FR;WKST=SU",
+                    "FREQ=YEARLY;INTERVAL=3;BYYEARDAY=1,100,-1;BYHOUR=9,17;BYMINUTE=0,30",
+                    "FREQ=MONTHLY;BYDAY=MO,TU,WE,TH,FR;BYSETPOS=-1;UNTIL=20301231T000000Z",
+                    "FREQ=YEARLY;BYDAY=20MO;COUNT=5",
+                    "FREQ=WEEKLY;INTERVAL=2;BYDAY=TU,SU;WKST=SU;COUNT=40",
+                    "FREQ=MONTHLY;BYMONTHDAY=13;BYDAY=FR",
+                }.Select(r => Encoding.UTF8.GetBytes(
+                    "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nMETHOD:REQUEST\r\nBEGIN:VTIMEZONE\r\nTZID:SE Asia Standard Time\r\nBEGIN:STANDARD\r\n"
+                    + "DTSTART:16010101T000000\r\nTZOFFSETFROM:+0700\r\nTZOFFSETTO:+0700\r\nEND:STANDARD\r\nEND:VTIMEZONE\r\nBEGIN:VEVENT\r\n"
+                    + "UID:fuzz-1\r\nSEQUENCE:2\r\nSUMMARY;LANGUAGE=vi:H\u1ECDp \\, tu\u1EA7n\r\nDTSTART;TZID=SE Asia Standard Time:20260105T090000\r\n"
+                    + "DTEND;TZID=SE Asia Standard Time:20260105T100000\r\nRRULE:" + r + "\r\nEXDATE;TZID=SE Asia Standard Time:20260112T090000\r\n"
+                    + "ORGANIZER;CN=\"Lan, Tr\u1EA7n\":mailto:lan@x.test\r\nATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:minh@y.test\r\n"
+                    + "END:VEVENT\r\nEND:VCALENDAR\r\n")),
+            ],
             _ => corpus,
         };
     }

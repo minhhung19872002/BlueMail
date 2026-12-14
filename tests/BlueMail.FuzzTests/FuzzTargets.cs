@@ -31,7 +31,31 @@ public static class FuzzTargets
         new("text", Text, []),
         new("imap", Imap, [typeof(BlueMail.Protocols.Imap.ImapProtocolException)]),
         new("auth-results", AuthResults, []),
+        new("icalendar", ICalendarEvent, []),
     ];
+
+    /// <summary>
+    /// An invitation from outside (RFC 5545): parsed, and its RRULE expanded over 50 years the way the calendar view and the
+    /// free/busy check do. Never throws; expansion stays within its cap.
+    /// </summary>
+    private static void ICalendarEvent(byte[] data)
+    {
+        var e = BlueMail.Application.Features.Calendar.ICalendar.Parse(Encoding.UTF8.GetString(data));
+        if (e?.Start is not { } start)
+        {
+            return;
+        }
+
+        var rule = BlueMail.Application.Features.Calendar.RecurrenceRule.Parse(e.RecurrenceRule);
+        var duration = e.End is { } end && end > start ? end - start : TimeSpan.FromHours(1);
+        var zone = BlueMail.Application.Features.Calendar.CalendarLimits.Zone(e.TimeZone);
+        var to = start.Year < 9900 ? start.AddYears(50) : DateTimeOffset.MaxValue.AddDays(-2);
+        var occurrences = BlueMail.Application.Features.Calendar.Recurrence.Expand(start, duration, rule, zone, start, to, e.ExceptionDates);
+        if (occurrences.Count > BlueMail.Application.Features.Calendar.Recurrence.MaxOccurrences)
+        {
+            throw new InvalidOperationException($"icalendar: {occurrences.Count} occurrences");
+        }
+    }
 
     /// <summary>
     /// The MX's removal of forged Authentication-Results (RFC 8601 5) on arbitrary messages: never throws, never adds bytes,
