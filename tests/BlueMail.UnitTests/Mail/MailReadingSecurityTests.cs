@@ -188,6 +188,15 @@ public class LinkPreviewTests
     }
 
     [Fact]
+    public async Task A_url_whose_host_is_no_valid_idn_is_a_bad_url_not_a_failure()
+    {
+        // Uri.TryCreate accepts the host; HttpClient's IdnHost then threw UriFormatException out of the link preview and image proxy.
+        using var f = new SafeHttpFetcher();
+        (await f.Awaiting(x => x.FetchPageAsync("https://ok.example\uFFFDbg/", default)).Should().ThrowAsync<FetchException>()).Which.Reason.Should().Be(FetchFailure.BadUrl);
+        (await f.Awaiting(x => x.FetchAsync("https://ok.example\uFFFDbg/a.png", default)).Should().ThrowAsync<FetchException>()).Which.Reason.Should().Be(FetchFailure.BadUrl);
+    }
+
+    [Fact]
     public async Task Pages_on_internal_addresses_are_refused()
     {
         using var f = new SafeHttpFetcher((_, _) => Task.FromResult(new[] { IPAddress.Parse("10.0.0.5") }));

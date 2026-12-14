@@ -91,7 +91,20 @@ public sealed class SafeHttpFetcher : IDisposable
 
     public static bool IsAllowedUrl(Uri u) =>
         u.IsAbsoluteUri && (u.Scheme == Uri.UriSchemeHttps || u.Scheme == Uri.UriSchemeHttp) && u.Port is 80 or 443
-        && string.IsNullOrEmpty(u.UserInfo) && u.Host.Length > 0;
+        && string.IsNullOrEmpty(u.UserInfo) && u.Host.Length > 0 && HasIdnHost(u);
+
+    // Uri accepts hosts that have no ASCII form (U+FFFD…); HttpClient then throws UriFormatException when it connects.
+    private static bool HasIdnHost(Uri u)
+    {
+        try
+        {
+            return u.IdnHost.Length > 0;
+        }
+        catch (UriFormatException)
+        {
+            return false;
+        }
+    }
 
     /// <summary>True for globally routable unicast addresses only.</summary>
     public static bool IsPublic(IPAddress ip)
