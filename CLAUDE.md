@@ -159,7 +159,10 @@ Decisions: `docs/00-quyet-dinh-ky-thuat.md`. Bugs (including our own): `docs/08-
   records it in `mail.invite_messages` and trashes outdated invitations/answers when the user asked. Failures there are logged,
   never thrown: delivery must not depend on them. Bookings in mail (`ReservationImporter`) need DMARC pass and the user's option.
 - Fetching outside pages: only `SafeHttpFetcher` (`FetchAsync` images, `FetchPageAsync` HTML heads); it checks every connection
-  and redirect against internal addresses. Never add another HttpClient that follows user-given URLs.
+  and redirect against internal addresses. Never add another HttpClient that follows user-given URLs; a client whose host comes
+  from a stranger's DNS (MTA-STS, TLS-RPT rua) uses `SafeHttpFetcher.PublicOnlyHandler()` (BUG-152).
+- Regexes over strangers' text (HTML, headers, display names): `RegexOptions.NonBacktracking` when the pattern scans to a
+  delimiter (`<x[^>]*…`, `.*?</x>`); check a new one with 1 MB of hostile input (`Security/RegexTimeTests`, BUG-151).
 - Proposals for one meeting of a series: COUNTER with RECURRENCE-ID; accepting splits the occurrence (UID `Invites.SplitUid`).
 - Lunar dates: `LunarCalendar.ToLunar`/`ToSolar` (UTC+7); check new expectations against a new-moon table, not memory.
 - Integration tests share one client IP: `StackFixture` sets `BM_API_RATE_PER_MINUTE` high (BUG-101). The IMAP import tests
