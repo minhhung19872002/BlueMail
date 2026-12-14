@@ -174,6 +174,41 @@ public static class TransferDecoding
                     return n + Carry(buf[i..], ref _carryLen, output, n);
                 }
 
+                // "=" then white space then the line break is a soft line break too: the white space is transport padding
+                // (RFC 2045 6.7 rule 3), e.g. "foo = \t\r\nbar" is "foo bar".
+                var k = i + 1;
+                while (k < buf.Length && buf[k] is (byte)' ' or (byte)'\t')
+                {
+                    k++;
+                }
+
+                if (k > i + 1)
+                {
+                    var crlfCut = k + 1 == buf.Length && buf[k] == '\r';
+                    if ((k == buf.Length || crlfCut) && !final && buf.Length - i <= _carry.Length)
+                    {
+                        return n + Carry(buf[i..], ref _carryLen, output, n);
+                    }
+
+                    if (k == buf.Length)
+                    {
+                        i = k; // "=" and padding at the end of the data
+                        continue;
+                    }
+
+                    if (buf[k] == '\n')
+                    {
+                        i = k + 1;
+                        continue;
+                    }
+
+                    if (k + 1 < buf.Length && buf[k] == '\r' && buf[k + 1] == '\n')
+                    {
+                        i = k + 2;
+                        continue;
+                    }
+                }
+
                 if (remaining >= 2 && buf[i + 1] == '\n')
                 {
                     i += 2; // soft line break with bare LF

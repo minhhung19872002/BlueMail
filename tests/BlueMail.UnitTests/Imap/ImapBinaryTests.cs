@@ -47,6 +47,18 @@ public class ImapBinaryTests
     }
 
     [Fact]
+    public void Appended_parts_with_nul_are_stored_as_base64_and_binary_gives_them_back()
+    {
+        byte[] data = [(byte)' ', (byte)'-', 0xFF, 0, (byte)'\r', (byte)'\n', (byte)'x'];
+        byte[] raw = [.. Encoding.ASCII.GetBytes("From: a@x.test\r\nContent-Type: application/octet-stream\r\nContent-Transfer-Encoding: binary\r\n\r\n"), .. data];
+        var stored = ImapSession.WithoutNul(raw);
+        stored.Should().NotContain(0);
+        Encoding.Latin1.GetString(stored).Should().Contain("Content-Transfer-Encoding: base64\r\n\r\n").And.NotContain("binary");
+        new ImapMessageFormat(stored).Binary("1", out _).Should().Equal(data);
+        ImapSession.WithoutNul(Message).Should().BeSameAs(Message, "messages without NUL stay as they are");
+    }
+
+    [Fact]
     public void Missing_parts_are_null_and_unknown_encodings_are_reported()
     {
         Binary("9", out var unknown).Should().BeNull();

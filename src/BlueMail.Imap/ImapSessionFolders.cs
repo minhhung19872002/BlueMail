@@ -687,9 +687,42 @@ internal sealed partial class ImapSession
         Ok(tag, $"[APPENDUID {validity} {set}] APPEND completed");
     }
 
+    /// <summary>
+    /// A message APPENDed as literal8 may hold NUL, which BODY[] must never send (RFC 3516 4.3, RFC 3501 4.3): every part whose body
+    /// holds NUL is stored base64-encoded instead. BINARY[] still gives the original bytes.
+    /// </summary>
+    internal static byte[] WithoutNul(byte[] raw)
+    {
+        if (!raw.AsSpan().Contains((byte)0))
+        {
+            return raw;
+        }
+
+        var parts = MimeMessage.Parse(raw).Root.Walk()
+            .Where(e => e.IsLeaf && raw.AsSpan((int)e.BodyOffset, (int)e.BodyLength).Contains((byte)0))
+            .OrderByDescending(e => e.HeaderOffset)
+            .ToList();
+        var result = raw;
+        foreach (var e in parts)
+        {
+            var header = Encoding.Latin1.GetString(result, (int)e.HeaderOffset, (int)(e.BodyOffset - e.HeaderOffset));
+            header = Regex.Replace(header, @"^Content-Transfer-Encoding:[^\n]*\n(?:[ \t][^\n]*\n)*", "",
+                RegexOptions.IgnoreCase | RegexOptions.Multiline, TimeSpan.FromSeconds(1));
+            var eol = header.EndsWith("\r\n\r\n", StringComparison.Ordinal) ? "\r\n" : "\n";
+            header = header[..^eol.Length] + "Content-Transfer-Encoding: base64" + eol + eol;
+            var decoded = TransferDecoding.Decode(result.AsSpan((int)e.BodyOffset, (int)e.BodyLength), e.TransferEncoding);
+            var body = TransferDecoding.EncodeBase64Lines(decoded);
+            result = [.. result.AsSpan(0, (int)e.HeaderOffset), .. Encoding.Latin1.GetBytes(header), .. Encoding.ASCII.GetBytes(body),
+                .. result.AsSpan((int)e.BodyEndOffset)];
+        }
+
+        return result;
+    }
+
     /// <summary>Adds one message to the folder; returns its UID, the UIDVALIDITY, and the new message's id (null for Sent's existing copy).</summary>
     private async Task<(long Uid, long Validity, Guid? NewId)> AppendOneAsync(Folder f, List<string> flags, DateTimeOffset? date, byte[] raw, CancellationToken ct)
     {
+        raw = WithoutNul(raw);
         var parsed = MimeMessage.Parse(raw);
         return await WithStoreAsync(async s =>
         {

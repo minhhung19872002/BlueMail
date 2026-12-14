@@ -128,6 +128,10 @@ public class TransferEncodingTests
     [InlineData("a=3Db =ZZ end=", "a=b =ZZ end")]               // invalid escape kept, final '=' dropped
     [InlineData("trailing   \r\nnext", "trailing\r\nnext")]     // transport padding removed
     [InlineData("caf=C3=A9", "café")]
+    [InlineData("foo = \t\r\nbar", "foo bar")]                  // "=" + padding + line break is a soft break
+    [InlineData("foo\t \t= \r\n=62", "foo\t \tb")]
+    [InlineData("a= \nb", "ab")]
+    [InlineData("end= ", "end")]
     public void Quoted_printable(string input, string expected) =>
         Encoding.UTF8.GetString(TransferDecoding.DecodeQuotedPrintable(Encoding.ASCII.GetBytes(input))).Should().Be(expected);
 
