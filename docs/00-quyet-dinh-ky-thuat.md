@@ -778,7 +778,8 @@ tổ chức gốc (`ix_users_primary_email`), đồng bộ và sự kiện của
 
 Quyết định: BlueMail chỉ phục vụ thành viên. Khách bị bỏ qua ở đồng bộ danh bạ (`accountType = GUEST`) và sự kiện `user.created`
 (`accountType = guest`); thẻ có `acct = guest` không đăng nhập được (`guest_account`). Thư của khách ở hộp thư tại tổ chức gốc; tổ chức
-mời gửi thư cho họ qua địa chỉ đó như mọi người ngoài. Phép thử: integration `BlueIdDirectorySyncTests.A_guest_with_the_home_address…`
+mời gửi thư cho họ qua địa chỉ đó như mọi người ngoài. Bản sao khách đã chép trước D52 được gác lại khi danh bạ liệt kê họ là khách (như người
+vắng mặt của docs/13 R11: trả địa chỉ, giữ dữ liệu). Phép thử: integration `BlueIdDirectorySyncTests.A_guest_with_the_home_address…`
 (đỏ khi bỏ), unit `BlueIdCallerTests.A_guest_token…`.
 
 Phương án bỏ: hộp thư cho khách ở tổ chức mời bằng UPN `…#ext#@…` (không ai gửi thư tới địa chỉ đó; Exchange Online cũng không cấp hộp thư

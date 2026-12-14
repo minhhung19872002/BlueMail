@@ -506,6 +506,20 @@ public sealed class BlueIdDirectorySync(BlueMailDbContext db, BlueIdDirectoryMir
         var gone = await db.Users.IgnoreQueryFilters()
             .Where(u => u.TenantId == tenantId && u.BlueIdSub != null && u.BlueIdListed && u.DeletedAt == null && !listed.Contains(u.Id))
             .Select(u => u.Id).ToListAsync(ct);
+        var count = await SetAsideAsync(tenantId, gone, ct);
+        if (count > 0)
+        {
+            log.LogInformation("BlueID tenant {TenantId}: {Count} people no longer listed in a full round, treated as deleted (data kept)", tenantId, count);
+        }
+
+        return count;
+    }
+
+    /// <summary>Treats these people of the copy as deleted, keeping their data (R11, D52); returns how many were still live.</summary>
+    private async Task<int> SetAsideAsync(Guid tenantId, IReadOnlyCollection<Guid> ids, CancellationToken ct)
+    {
+        var gone = await db.Users.IgnoreQueryFilters().Where(u => u.TenantId == tenantId && ids.Contains(u.Id) && u.DeletedAt == null)
+            .Select(u => u.Id).ToListAsync(ct);
         if (gone.Count == 0)
         {
             return 0;
@@ -523,7 +537,6 @@ public sealed class BlueIdDirectorySync(BlueMailDbContext db, BlueIdDirectoryMir
             await sessions.InvalidateUserAsync(id);
         }
 
-        log.LogInformation("BlueID tenant {TenantId}: {Count} people no longer listed in a full round, treated as deleted (data kept)", tenantId, gone.Count);
         return gone.Count;
     }
 
@@ -547,10 +560,17 @@ public sealed class BlueIdDirectorySync(BlueMailDbContext db, BlueIdDirectoryMir
             return Applied.Removed;
         }
 
-        var email = Str(u, "mail") ?? Str(u, "userPrincipalName");
-        if (email is null || Str(u, "accountType") is "GUEST")
+        if (Str(u, "accountType") is "GUEST")
         {
-            // A guest's mail is their home address, which belongs to their home organisation (contract 4.1): no copy here (D52).
+            // A guest's mail is their home address, which belongs to their home organisation (contract 4.1): no copy here (D52). A copy
+            // made before D52 is set aside like an absent person (address free, data kept).
+            await SetAsideAsync(tenantId, [userId], ct);
+            return Applied.Skipped;
+        }
+
+        var email = Str(u, "mail") ?? Str(u, "userPrincipalName");
+        if (email is null)
+        {
             return Applied.Skipped;
         }
 

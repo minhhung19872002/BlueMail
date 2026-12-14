@@ -305,6 +305,16 @@ public sealed class BlueIdDirectorySyncTests(StackFixture stack)
         (await Db(db => db.Users.IgnoreQueryFilters().SingleAsync(u => u.Id == BlueIdKeys.Of(member.Sub))))
             .Should().Match<User>(u => u.PrimaryEmail == $"an@{homeDomain}" && u.DeletedAt == null && u.Status == UserStatus.Active);
         (await Db(db => db.Mailboxes.IgnoreQueryFilters().AnyAsync(m => m.OwnerId == BlueIdKeys.Of(guest.Sub)))).Should().BeFalse("no mailbox for a guest");
+
+        // A guest copied before D52 (here: listed as a member first) is set aside when BlueID lists them as a guest: data kept.
+        var early = new FakeBlueId.DirectoryUser(Guid.NewGuid().ToString(), hostTid, $"binh@{homeDomain}", "Bình", ["mail.standard"]);
+        stack.BlueId.PutUser(early);
+        await SyncAsync(hostTid);
+        stack.BlueId.PutUser(early with { AccountType = "GUEST" });
+        await SyncAsync(hostTid);
+        (await Db(db => db.Users.IgnoreQueryFilters().SingleAsync(u => u.Id == BlueIdKeys.Of(early.Sub))))
+            .Should().Match<User>(u => u.DeletedAt != null && u.BlueIdAbsentSince != null && u.Status == UserStatus.Suspended);
+        (await Db(db => db.Mailboxes.IgnoreQueryFilters().AnyAsync(m => m.OwnerId == BlueIdKeys.Of(early.Sub) && m.DeletedAt == null))).Should().BeTrue();
     }
 
     [Fact]
