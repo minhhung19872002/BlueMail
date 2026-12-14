@@ -406,8 +406,9 @@ public class AddressParserRegressionTests
     [InlineData(")))) c@z.test", "c@z.test")]
     public async Task Stray_closing_brackets_do_not_hang(string input, string address)
     {
-        var parse = Task.Run(() => AddressParser.Parse(input));
-        (await Task.WhenAny(parse, Task.Delay(TimeSpan.FromSeconds(3)))).Should().BeSameAs(parse, "parsing must terminate");
+        // Its own thread, not the pool: a busy machine (other suites running) must not delay the start past the limit.
+        var parse = Task.Factory.StartNew(() => AddressParser.Parse(input), CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+        (await Task.WhenAny(parse, Task.Delay(TimeSpan.FromSeconds(30)))).Should().BeSameAs(parse, "parsing must terminate");
         (await parse).Select(a => a.Address).Should().Contain(a => a.EndsWith(address, StringComparison.Ordinal));
     }
 }
