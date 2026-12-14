@@ -253,6 +253,7 @@ public sealed class CloudMigrationTests(StackFixture stack)
                                 emailAddresses = new[] { new { name = "Khách", address = $"khach-{Tag}@contoso.test" } }, mobilePhone = "+84 90 000 0001",
                                 businessPhones = new[] { "+84 24 0000 0002" }, companyName = "Contoso", jobTitle = "Giám đốc", birthday = "1980-05-17T00:00:00Z",
                                 businessAddress = new { street = "1 Tràng Tiền", city = "Hà Nội", countryOrRegion = "Việt Nam" },
+                                categories = new[] { "VIP " + Tag, "Đối tác " + Tag },
                             },
                         },
                     });
@@ -389,7 +390,9 @@ public sealed class CloudMigrationTests(StackFixture stack)
             (khach.Org, khach.Title, khach.Birthday).Should().Be(("Contoso", "Giám đốc", "1980-05-17"));
             khach.Phones.Should().Contain("+84 90 000 0001");
             var group = await Db(db => db.ContactGroups.IgnoreQueryFilters().SingleAsync(g => g.UserId == target && g.Name == "Đối tác " + t));
-            (await Db(db => db.ContactGroupMembers.IgnoreQueryFilters().CountAsync(m => m.GroupId == group.Id))).Should().Be(1);
+            (await Db(db => db.ContactGroupMembers.IgnoreQueryFilters().CountAsync(m => m.GroupId == group.Id))).Should().Be(2, "the folder's contact, and Khách by its Outlook category");
+            var vip = await Db(db => db.ContactGroups.IgnoreQueryFilters().SingleAsync(g => g.UserId == target && g.Name == "VIP " + t));
+            (await Db(db => db.ContactGroupMembers.IgnoreQueryFilters().SingleAsync(m => m.GroupId == vip.Id))).ContactId.Should().Be(khach.Id);
 
             // Rules: the one BlueMail can say is a filter; the other is reported with its reason. Signatures: Graph has no API.
             var filters = await Db(db => db.Filters.IgnoreQueryFilters().Where(f => f.UserId == target && f.DeletedAt == null).ToListAsync());
@@ -596,7 +599,19 @@ public sealed class CloudMigrationTests(StackFixture stack)
                             resourceName = "people/c1", etag = "%E1", names = new[] { new { displayName = "Lê Khách" } },
                             emailAddresses = new[] { new { value = $"le-{tag}@khach.test", type = "work" } }, phoneNumbers = new[] { new { value = "0900000003", type = "mobile" } },
                             birthdays = new[] { new { date = new { month = 3, day = 8 } } },
+                            memberships = new[] { "contactGroups/myContacts", "contactGroups/starred", "contactGroups/family", "contactGroups/9a1" }
+                                .Select(g => new { contactGroupMembership = new { contactGroupResourceName = g } }).ToArray(),
                         },
+                    },
+                }),
+                ("people.googleapis.com", "/v1/contactGroups") => Json(new
+                {
+                    contactGroups = new object[]
+                    {
+                        new { resourceName = "contactGroups/myContacts", groupType = "SYSTEM_CONTACT_GROUP", name = "myContacts", formattedName = "My Contacts" },
+                        new { resourceName = "contactGroups/starred", groupType = "SYSTEM_CONTACT_GROUP", name = "starred", formattedName = "Starred" },
+                        new { resourceName = "contactGroups/family", groupType = "SYSTEM_CONTACT_GROUP", name = "family", formattedName = "Family" },
+                        new { resourceName = "contactGroups/9a1", groupType = "USER_CONTACT_GROUP", name = "Khách hàng " + tag, formattedName = "Khách hàng " + tag },
                     },
                 }),
                 _ => Json(new { error = new { code = 404, message = path } }, HttpStatusCode.NotFound),
@@ -667,6 +682,10 @@ public sealed class CloudMigrationTests(StackFixture stack)
 
             var contact = await Db(db => db.Contacts.IgnoreQueryFilters().SingleAsync(c => c.UserId == target));
             (contact.DisplayName, contact.Birthday).Should().Be(("Lê Khách", "--03-08"));
+            contact.IsFavorite.Should().BeTrue("the contact is starred in Google");
+            (await Db(db => db.ContactGroupMembers.IgnoreQueryFilters().Where(m => m.ContactId == contact.Id)
+                    .Join(db.ContactGroups.IgnoreQueryFilters(), m => m.GroupId, g => g.Id, (m, g) => g.Name).ToListAsync()))
+                .Should().BeEquivalentTo(["Family", "Khách hàng " + t]);
             google.Requests.Should().Contain(r => r.Contains("pageToken=p2", StringComparison.Ordinal));
         }
         finally

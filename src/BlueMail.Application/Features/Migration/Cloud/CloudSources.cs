@@ -379,6 +379,9 @@ internal sealed class GraphSource : ICloudSource
             DisplayName = name, Emails = emails, Phones = phones, Org = CloudMapping.Str(c, "companyName"), Title = CloudMapping.Str(c, "jobTitle"),
             Department = CloudMapping.Str(c, "department"), Notes = CloudMapping.Str(c, "personalNotes"), Website = CloudMapping.Str(c, "businessHomePage"),
             Addresses = addresses, Birthday = birthday, Nickname = CloudMapping.Str(c, "nickName"), Manager = CloudMapping.Str(c, "manager"),
+            // Outlook categories of the contact become groups, as its contact folder does.
+            Categories = VCard.Categories(c.TryGetProperty("categories", out var cats) && cats.ValueKind == JsonValueKind.Array
+                ? cats.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.String).Select(x => x.GetString()!) : []),
         };
         return new MigratedContact(KeyPrefix + "contact:" + CloudMapping.Str(c, "id"), CloudMapping.Str(c, "changeKey"), card, folder);
     }
@@ -660,7 +663,17 @@ internal sealed class GoogleSource : ICloudSource
 
     public async IAsyncEnumerable<MigratedContact> ContactsAsync([System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
     {
-        const string fields = "names,emailAddresses,phoneNumbers,organizations,biographies,birthdays,urls,addresses,nicknames";
+        const string fields = "names,emailAddresses,phoneNumbers,organizations,biographies,birthdays,urls,addresses,nicknames,memberships";
+        // Group names by resource name: the person's own groups by name, system ones (friends, family…) as Google shows them.
+        var groupNames = new Dictionary<string, string>(StringComparer.Ordinal);
+        await foreach (var g in _api.PagesAsync(_http.PeopleBase + "/contactGroups?pageSize=1000&groupFields=name,groupType", "contactGroups", Next, ct))
+        {
+            if (CloudMapping.Str(g, "resourceName") is { Length: > 0 } rn && (CloudMapping.Str(g, "formattedName") ?? CloudMapping.Str(g, "name")) is { Length: > 0 } gn)
+            {
+                groupNames[rn] = gn;
+            }
+        }
+
         await foreach (var p in _api.PagesAsync(_http.PeopleBase + "/people/me/connections?pageSize=1000&personFields=" + fields, "connections", Next, ct))
         {
             string? First(string list, string field) => p.TryGetProperty(list, out var arr) && arr.ValueKind == JsonValueKind.Array
@@ -689,6 +702,16 @@ internal sealed class GoogleSource : ICloudSource
                 Department = org.ValueKind == JsonValueKind.Object ? CloudMapping.Str(org, "department") : null,
                 Notes = First("biographies", "value"), Website = First("urls", "value"), Addresses = All("addresses", "formattedValue"), Birthday = birthday,
                 Nickname = First("nicknames", "value"),
+            };
+            var memberOf = p.TryGetProperty("memberships", out var ms) && ms.ValueKind == JsonValueKind.Array
+                ? ms.EnumerateArray().Select(m => m.TryGetProperty("contactGroupMembership", out var cg) ? CloudMapping.Str(cg, "contactGroupResourceName") : null)
+                    .OfType<string>().ToList()
+                : [];
+            card = card with
+            {
+                Favorite = memberOf.Contains("contactGroups/starred"),
+                Categories = VCard.Categories(memberOf.Where(r => r is not ("contactGroups/starred" or "contactGroups/myContacts" or "contactGroups/all"))
+                    .Select(r => groupNames.GetValueOrDefault(r)).OfType<string>()),
             };
             yield return new MigratedContact(KeyPrefix + "contact:" + CloudMapping.Str(p, "resourceName"), CloudMapping.Str(p, "etag"), card, null);
         }

@@ -345,21 +345,28 @@ internal sealed partial class ImportRun
                 }
 
                 ContactMapping.Apply(target, c.Card);
+                target.IsFavorite |= c.Card.Favorite;
                 target.UpdatedAt = DateTimeOffset.UtcNow;
                 Remember(known, "CONTACT", c.Key, target.Id, c.Version);
                 await _db.SaveChangesAsync(ct);
-                if (c.Folder is { Length: > 0 } folder && known is null)
+                // The contact folder (first run only) and the source's own groups (categories, Google labels) become groups.
+                var groupNames = (c.Folder is { Length: > 0 } folder && known is null ? [folder] : Enumerable.Empty<string>()).Concat(c.Card.Categories);
+                foreach (var folderOrGroup in groupNames.Distinct(StringComparer.Ordinal))
                 {
-                    if (!groups.TryGetValue(folder, out var groupId))
+                    if (!groups.TryGetValue(folderOrGroup, out var groupId))
                     {
-                        var name = folder.Length > 100 ? folder[..100] : folder;
+                        var name = folderOrGroup.Length > 100 ? folderOrGroup[..100] : folderOrGroup;
                         groupId = await _db.ContactGroups.IgnoreQueryFilters()
                             .Where(g => g.UserId == job.UserId && g.DeletedAt == null && g.Name.ToLower() == name.ToLower()).Select(g => (Guid?)g.Id).FirstOrDefaultAsync(ct)
                             ?? _db.ContactGroups.Add(new ContactGroup { Id = Guid.NewGuid(), TenantId = job.TenantId, UserId = job.UserId, Name = name, CreatedAt = DateTimeOffset.UtcNow }).Entity.Id;
-                        groups[folder] = groupId;
+                        groups[folderOrGroup] = groupId;
                     }
 
-                    _db.ContactGroupMembers.Add(new ContactGroupMember { TenantId = job.TenantId, GroupId = groupId, ContactId = target.Id });
+                    if (!await _db.ContactGroupMembers.AnyAsync(m => m.GroupId == groupId && m.ContactId == target.Id, ct))
+                    {
+                        _db.ContactGroupMembers.Add(new ContactGroupMember { TenantId = job.TenantId, GroupId = groupId, ContactId = target.Id });
+                    }
+
                     await _db.SaveChangesAsync(ct);
                 }
             }
