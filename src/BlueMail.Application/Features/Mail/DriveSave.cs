@@ -279,7 +279,7 @@ public sealed class DriveSharing(DriveAccess access, DriveClient drive, ILogger<
     /// <summary>Valid links that are still in the text (a link the person deleted from the message gives no one access).</summary>
     public static IReadOnlyList<DraftDriveLink> Normalize(IReadOnlyList<DraftDriveLink>? links, string html) =>
         (links ?? [])
-            .Where(l => !string.IsNullOrWhiteSpace(l.Id) && l.Id.Length <= 100 && html.Contains(l.WebUrl ?? " ", StringComparison.Ordinal)
+            .Where(l => !string.IsNullOrWhiteSpace(l.Id) && l.Id.Length <= 100 && html.Contains(l.WebUrl ?? "\0", StringComparison.Ordinal)
                 && Uri.TryCreate(l.WebUrl, UriKind.Absolute, out var u) && (u.Scheme == Uri.UriSchemeHttps || u.Scheme == Uri.UriSchemeHttp))
             .DistinctBy(l => l.Id)
             .Take(MaxLinks)
