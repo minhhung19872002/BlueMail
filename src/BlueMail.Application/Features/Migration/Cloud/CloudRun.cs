@@ -307,6 +307,7 @@ internal sealed partial class ImportRun
         t.ReminderMinutes = e.ReminderMinutes is { } m ? CalendarLimits.Reminders.Where(x => x <= m).DefaultIfEmpty(0).Max() : null;
         t.ShowAs = e.ShowAs;
         t.Private = e.Private;
+        t.Color = e.Color ?? t.Color;
         t.UpdatedAt = DateTimeOffset.UtcNow;
     }
 

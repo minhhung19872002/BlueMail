@@ -191,6 +191,15 @@ public sealed class CloudMigrationTests(StackFixture stack)
                 case u + "/mailFolders/fd/messages" or u + "/mailFolders/ft/messages" or u + "/mailFolders/fj/messages" or u + "/mailFolders/fa/messages"
                     or u + "/mailFolders/fp/messages":
                     return Json(new { value = Array.Empty<object>() });
+                case u + "/outlook/masterCategories":
+                    return Json(new
+                    {
+                        value = new[]
+                        {
+                            new { displayName = "Không màu", color = "none" },
+                            new { displayName = "Dự án X", color = "preset4" },
+                        },
+                    });
                 case u + "/calendar/events":
                     return Json(new
                     {
@@ -212,6 +221,7 @@ public sealed class CloudMigrationTests(StackFixture stack)
                                 id = "e2", iCalUId = "uid-e2-" + Tag, changeKey = "s1", type = "seriesMaster", subject = "Giao ban",
                                 start = new { dateTime = "2026-12-07T02:00:00.0000000", timeZone = "UTC" }, end = new { dateTime = "2026-12-07T02:30:00.0000000", timeZone = "UTC" },
                                 isAllDay = false, originalStartTimeZone = "SE Asia Standard Time", isOrganizer = true, showAs = "busy", isReminderOn = false,
+                                categories = new[] { "Không màu", "Dự án X" },
                                 organizer = new { emailAddress = new { name = "Anna", address = "anna@contoso.test" } },
                                 recurrence = new
                                 {
@@ -382,6 +392,7 @@ public sealed class CloudMigrationTests(StackFixture stack)
             series.ExceptionDates.Should().BeEquivalentTo([new DateTimeOffset(2026, 12, 14, 2, 0, 0, TimeSpan.Zero), new DateTimeOffset(2026, 12, 21, 2, 0, 0, TimeSpan.Zero)]);
             var moved = events.Single(e => e.Uid == Invites.SplitUid("uid-e2-" + t, new DateTimeOffset(2026, 12, 14, 2, 0, 0, TimeSpan.Zero)));
             (moved.Summary, moved.StartAt, moved.RecurrenceRule).Should().Be(("Giao ban (dời giờ)", new DateTimeOffset(2026, 12, 14, 3, 0, 0, TimeSpan.Zero), (string?)null));
+            (series.Color, meeting.Color).Should().Be(("green", (string?)null), "the first category with a colour gives the event its colour");
             var leave = events.Single(e => e.Uid == "uid-e3-" + t);
             (leave.AllDay, leave.StartAt, leave.EndAt, leave.ShowAs).Should().Be((true, new DateTimeOffset(2026, 12, 24, 0, 0, 0, TimeSpan.Zero),
                 new DateTimeOffset(2026, 12, 26, 0, 0, 0, TimeSpan.Zero), "OOF"));
@@ -581,7 +592,7 @@ public sealed class CloudMigrationTests(StackFixture stack)
                         new { id = "x1_20261209T020000Z", status = "cancelled", recurringEventId = "x1", originalStartTime = new { dateTime = "2026-12-09T09:00:00+07:00", timeZone = "Asia/Ho_Chi_Minh" } },
                         new
                         {
-                            id = "x1", iCalUID = "x1-" + tag + "@google.com", etag = "\"1\"", status = "confirmed", summary = "Đứng máy", start = new { dateTime = "2026-12-08T09:00:00+07:00", timeZone = "Asia/Ho_Chi_Minh" },
+                            id = "x1", iCalUID = "x1-" + tag + "@google.com", etag = "\"1\"", status = "confirmed", summary = "Đứng máy", colorId = "7", start = new { dateTime = "2026-12-08T09:00:00+07:00", timeZone = "Asia/Ho_Chi_Minh" },
                             end = new { dateTime = "2026-12-08T09:15:00+07:00", timeZone = "Asia/Ho_Chi_Minh" }, recurrence = new[] { "RRULE:FREQ=DAILY;COUNT=3" },
                             organizer = new { email = "binh@workspace.test", self = true }, reminders = new { useDefault = false, overrides = new[] { new { method = "popup", minutes = 10 } } },
                         },
@@ -682,6 +693,7 @@ public sealed class CloudMigrationTests(StackFixture stack)
                 .Should().Be(("x1-" + t + "@google.com", "FREQ=DAILY;COUNT=3", "Asia/Ho_Chi_Minh", 10, true));
             series.ExceptionDates.Should().BeEquivalentTo([new DateTimeOffset(2026, 12, 9, 2, 0, 0, TimeSpan.Zero), new DateTimeOffset(2026, 12, 10, 2, 0, 0, TimeSpan.Zero)]);
             events.Single(e => e.RecurrenceRule == null).Summary.Should().Be("Đứng máy (muộn)");
+            series.Color.Should().Be("teal", "Google's Peacock colour");
 
             var contact = await Db(db => db.Contacts.IgnoreQueryFilters().SingleAsync(c => c.UserId == target));
             (contact.DisplayName, contact.Birthday).Should().Be(("Lê Khách", "--03-08"));

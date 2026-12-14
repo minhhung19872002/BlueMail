@@ -181,6 +181,15 @@ internal sealed class GraphSource : ICloudSource
 
     public async IAsyncEnumerable<MigratedEvent> EventsAsync(Action<string, string> unmapped, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
     {
+        // An event's colour is its first category's (MailboxSettings.Read, which the connection already needs).
+        await foreach (var c in _api.PagesAsync(U + "/outlook/masterCategories", "value", Next, ct))
+        {
+            if (CloudMapping.Str(c, "displayName") is { Length: > 0 } name && CloudMapping.OutlookColor(CloudMapping.Str(c, "color")) is { } color)
+            {
+                _categoryColors[name] = color;
+            }
+        }
+
         await foreach (var e in _api.PagesAsync(U + "/calendar/events?$top=100", "value", Next, ct))
         {
             var master = Event(e, null);
@@ -295,8 +304,13 @@ internal sealed class GraphSource : ICloudSource
             organizer.ValueKind == JsonValueKind.Object ? CloudMapping.Str(organizer, "name") : null,
             isOrganizer, attendees, isOrganizer ? null : my is "none" or "notResponded" or null ? null : CloudMapping.GraphResponse(my),
             e.TryGetProperty("isCancelled", out var ic) && ic.ValueKind == JsonValueKind.True, reminder,
-            CloudMapping.GraphShowAs(CloudMapping.Str(e, "showAs")), CloudMapping.Str(e, "sensitivity") is "private" or "confidential");
+            CloudMapping.GraphShowAs(CloudMapping.Str(e, "showAs")), CloudMapping.Str(e, "sensitivity") is "private" or "confidential",
+            e.TryGetProperty("categories", out var cats) && cats.ValueKind == JsonValueKind.Array
+                ? cats.EnumerateArray().Select(x => x.ValueKind == JsonValueKind.String ? _categoryColors.GetValueOrDefault(x.GetString()!) : null).FirstOrDefault(x => x is not null)
+                : null);
     }
+
+    private readonly Dictionary<string, string> _categoryColors = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>A Graph dateTimeTimeZone (UTC, as asked in Prefer); all-day events keep their date at midnight UTC.</summary>
     private static DateTimeOffset? Time(JsonElement t, bool allDay)
@@ -620,7 +634,7 @@ internal sealed class GoogleSource : ICloudSource
             organizer.ValueKind == JsonValueKind.Object ? CloudMapping.Str(organizer, "displayName") : null,
             isOrganizer, attendees, isOrganizer ? null : my, CloudMapping.Str(e, "status") == "cancelled", reminder,
             CloudMapping.Str(e, "transparency") == "transparent" ? ShowAs.Free : CloudMapping.Str(e, "eventType") == "outOfOffice" ? ShowAs.OutOfOffice : ShowAs.Busy,
-            CloudMapping.Str(e, "visibility") is "private" or "confidential");
+            CloudMapping.Str(e, "visibility") is "private" or "confidential", CloudMapping.GoogleColor(CloudMapping.Str(e, "colorId")));
     }
 
     /// <summary>A Google EventDateTime: dateTime (RFC 3339) with its zone, or an all-day date (midnight UTC, as BlueMail keeps them).</summary>

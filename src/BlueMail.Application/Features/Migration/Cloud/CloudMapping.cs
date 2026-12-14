@@ -30,7 +30,8 @@ public sealed record MigratedEvent(
     bool Cancelled,
     int? ReminderMinutes,
     string ShowAs,
-    bool Private);
+    bool Private,
+    string? Color = null);
 
 public sealed record MigratedAttendee(string? Name, string Address, string Response);
 
@@ -67,6 +68,32 @@ public static class CloudMapping
     /// RRULE of a Graph patternedRecurrence; null when there is none or it cannot be written (then only the first occurrence
     /// is kept and the caller reports it). An end date becomes UNTIL at the end of that day in <paramref name="zone"/>.
     /// </summary>
+    /// <summary>The BlueMail colour nearest to an Outlook category colour (preset0 red … preset24 dark cranberry); null for "none".</summary>
+    public static string? OutlookColor(string? preset) => preset switch
+    {
+        "preset0" or "preset9" or "preset15" or "preset24" => "red",
+        "preset1" or "preset2" or "preset3" or "preset16" or "preset17" or "preset18" => "orange",
+        "preset4" or "preset6" or "preset19" or "preset21" => "green",
+        "preset5" or "preset20" => "teal",
+        "preset7" or "preset22" => "blue",
+        "preset8" or "preset23" => "purple",
+        "preset10" or "preset11" or "preset12" or "preset13" or "preset14" => "gray",
+        _ => null,
+    };
+
+    /// <summary>The BlueMail colour nearest to a Google Calendar event colorId (1 lavender … 11 tomato).</summary>
+    public static string? GoogleColor(string? colorId) => colorId switch
+    {
+        "1" or "3" => "purple",
+        "2" or "10" => "green",
+        "4" or "11" => "red",
+        "5" or "6" => "orange",
+        "7" => "teal",
+        "8" => "gray",
+        "9" => "blue",
+        _ => null,
+    };
+
     public static string? GraphRecurrence(JsonElement recurrence, TimeZoneInfo zone)
     {
         if (recurrence.ValueKind != JsonValueKind.Object || !recurrence.TryGetProperty("pattern", out var p) || p.ValueKind != JsonValueKind.Object)
