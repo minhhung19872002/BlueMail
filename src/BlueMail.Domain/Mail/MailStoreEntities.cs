@@ -62,10 +62,16 @@ public static class SystemLabels
     public const string CategoryUpdates = "CATEGORY_UPDATES";
     public const string CategoryForums = "CATEGORY_FORUMS";
 
+    /// <summary>
+    /// Every message not in Trash or Spam (docs/00 D51): the store keeps it so (delivery, every change), so IMAP shows "All Mail"
+    /// with UIDs of its own. Hidden on the web, in exports and in storage figures.
+    /// </summary>
+    public const string AllMail = "ALL";
+
     public static readonly IReadOnlyList<string> All =
     [
         Inbox, Sent, Drafts, Spam, Trash, Starred, Important, Snoozed, Scheduled,
-        CategoryPrimary, CategoryPromotions, CategorySocial, CategoryUpdates, CategoryForums,
+        CategoryPrimary, CategoryPromotions, CategorySocial, CategoryUpdates, CategoryForums, AllMail,
     ];
 }
 

@@ -311,6 +311,11 @@ public sealed partial class PgMailStore
                 changedIds.UnionWith(missing);
             }
 
+            if (!change.Expunge && (add.Count > 0 || remove.Count > 0) && target.Length > 0)
+            {
+                changedIds.UnionWith(await SyncAllMailAsync(c, t, access, target, modseq, ct));
+            }
+
             if (change.Expunge)
             {
                 // Gone for the user in every case; really removed only when no legal hold covers it and KEEP_MIN retention
@@ -335,6 +340,81 @@ public sealed partial class PgMailStore
         }
 
         return new ChangeResult(touched, modseq);
+    }
+
+    /// <summary>
+    /// Keeps All Mail (D51) exact for these messages after a label change: in it unless in Trash or Spam. Joining gets a new UID
+    /// (as any label added), leaving is logged REMOVED; both under this change's modseq. Returns the messages it changed.
+    /// </summary>
+    private static async Task<IReadOnlyCollection<Guid>> SyncAllMailAsync(NpgsqlConnection c, NpgsqlTransaction t, MailboxAccess access, Guid[] ids, long modseq,
+        CancellationToken ct)
+    {
+        var all = await Scalar<Guid?>(c, t, ct, "SELECT id FROM mail.labels WHERE tenant_id = @t AND mailbox_id = @mb AND system_key = 'ALL' AND deleted_at IS NULL",
+            ("t", access.TenantId), ("mb", access.MailboxId));
+        if (all is not { } label)
+        {
+            return [];
+        }
+
+        var changed = new HashSet<Guid>();
+        await using (var cmd = new NpgsqlCommand("""
+            WITH gone AS (
+                DELETE FROM mail.message_labels ml WHERE ml.tenant_id = @t AND ml.label_id = @l AND ml.message_id = ANY(@ids)
+                  AND EXISTS (SELECT 1 FROM mail.message_labels x JOIN mail.labels xl ON xl.id = x.label_id
+                              WHERE x.tenant_id = @t AND x.message_id = ml.message_id AND xl.system_key IN ('TRASH', 'SPAM'))
+                RETURNING message_id, imap_uid)
+            , logged AS (
+                INSERT INTO mail.label_changes (tenant_id, label_id, imap_uid, modseq, change, occurred_at)
+                SELECT @t, @l, imap_uid, @modseq, 'REMOVED', now() FROM gone)
+            SELECT message_id FROM gone
+            """, c, t))
+        {
+            cmd.Parameters.AddWithValue("t", access.TenantId);
+            cmd.Parameters.AddWithValue("l", label);
+            cmd.Parameters.AddWithValue("ids", ids);
+            cmd.Parameters.AddWithValue("modseq", modseq);
+            await using var rd = await cmd.ExecuteReaderAsync(ct);
+            while (await rd.ReadAsync(ct))
+            {
+                changed.Add(rd.GetGuid(0));
+            }
+        }
+
+        var joining = new List<Guid>();
+        await using (var cmd = new NpgsqlCommand("""
+            SELECT u.m FROM unnest(@ids) WITH ORDINALITY AS u(m, ord)
+            WHERE NOT EXISTS (SELECT 1 FROM mail.message_labels ml WHERE ml.tenant_id = @t AND ml.message_id = u.m AND ml.label_id = @l)
+              AND NOT EXISTS (SELECT 1 FROM mail.message_labels x JOIN mail.labels xl ON xl.id = x.label_id
+                              WHERE x.tenant_id = @t AND x.message_id = u.m AND xl.system_key IN ('TRASH', 'SPAM'))
+            ORDER BY u.ord
+            """, c, t))
+        {
+            cmd.Parameters.AddWithValue("ids", ids);
+            cmd.Parameters.AddWithValue("t", access.TenantId);
+            cmd.Parameters.AddWithValue("l", label);
+            await using var rd = await cmd.ExecuteReaderAsync(ct);
+            while (await rd.ReadAsync(ct))
+            {
+                joining.Add(rd.GetGuid(0));
+            }
+        }
+
+        if (joining.Count > 0)
+        {
+            var first = await Scalar<long>(c, t, ct, "UPDATE mail.labels SET uid_next = uid_next + @n WHERE id = @l RETURNING uid_next - @n",
+                ("n", (long)joining.Count), ("l", label));
+            await Exec(c, t, ct, """
+                WITH added AS (
+                    INSERT INTO mail.message_labels (tenant_id, message_id, label_id, imap_uid, modseq)
+                    SELECT @t, m.id, @l, @first + m.ord - 1, @modseq FROM unnest(@ids) WITH ORDINALITY AS m(id, ord)
+                    RETURNING imap_uid)
+                INSERT INTO mail.label_changes (tenant_id, label_id, imap_uid, modseq, change, occurred_at)
+                SELECT @t, @l, imap_uid, @modseq, 'ADDED', now() FROM added
+                """, ("t", access.TenantId), ("l", label), ("first", first), ("modseq", modseq), ("ids", joining.ToArray()));
+            changed.UnionWith(joining);
+        }
+
+        return changed;
     }
 
     public async Task SetThreadMutedAsync(MailboxAccess access, IReadOnlyCollection<Guid> threadIds, bool muted, CancellationToken ct = default)

@@ -20,6 +20,7 @@ internal sealed partial class ImapSession
         [SystemLabels.Trash] = ("Trash", "\\Trash"),
         [SystemLabels.Starred] = ("Starred", "\\Flagged"),
         [SystemLabels.Important] = ("Important", "\\Important"),
+        [SystemLabels.AllMail] = ("All Mail", "\\All"),
     };
 
     private async Task<List<Folder>> FoldersAsync(CancellationToken ct, MailboxAccess? access = null)

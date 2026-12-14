@@ -365,6 +365,42 @@ public class MailProtocolTests(StackFixture stack)
         });
 
     [Fact]
+    public async Task All_mail_holds_every_message_outside_trash_and_spam() =>
+        await RawImapAsync("tuan@bluemail.test", "tuan tuan tuan tuan", async Run =>
+        {
+            // RFC 6154 \All (docs/00 D51).
+            (await Run("LIST \"\" \"All Mail\" RETURN (SPECIAL-USE)")).Should().Contain(l => l.Contains("\\All", StringComparison.Ordinal));
+            var id = Guid.NewGuid().ToString("N");
+            var msg = $"From: a@doitac.test\r\nSubject: all {id}\r\nMessage-ID: <{id}@t>\r\n\r\nx\r\n";
+            (await Run($"APPEND INBOX {{{msg.Length}+}}\r\n{msg}"))[^1].Should().Contain(" OK");
+            var find = $"UID SEARCH HEADER Message-ID {id}";
+            (await Run("SELECT \"All Mail\""))[^1].Should().Contain(" OK");
+            var uid = (await Run(find)).Single(l => l.StartsWith("* SEARCH ", StringComparison.Ordinal))["* SEARCH ".Length..];
+
+            // Archived (out of INBOX into a label): still there, same UID.
+            var box = "AllM" + id[..6];
+            (await Run($"CREATE {box}"))[^1].Should().Contain(" OK");
+            (await Run("SELECT INBOX"))[^1].Should().Contain(" OK");
+            (await Run($"UID MOVE {(await Run(find)).Single(l => l.StartsWith("* SEARCH ", StringComparison.Ordinal))["* SEARCH ".Length..]} {box}"))[^1].Should().Contain(" OK");
+            (await Run("SELECT \"All Mail\""))[^1].Should().Contain(" OK");
+            (await Run(find)).Should().Contain($"* SEARCH {uid}");
+
+            // Deleted in All Mail: goes to Trash and leaves All Mail.
+            (await Run($"UID STORE {uid} +FLAGS.SILENT (\\Deleted)"))[^1].Should().Contain(" OK");
+            (await Run("EXPUNGE")).Should().Contain(l => l.EndsWith(" EXPUNGE", StringComparison.Ordinal));
+            (await Run(find)).Should().Contain("* SEARCH");
+            (await Run("SELECT Trash"))[^1].Should().Contain(" OK");
+            var inTrash = (await Run(find)).Single(l => l.StartsWith("* SEARCH ", StringComparison.Ordinal))["* SEARCH ".Length..];
+
+            // Back out of Trash: in All Mail again, with a new UID.
+            (await Run($"UID MOVE {inTrash} INBOX"))[^1].Should().Contain(" OK");
+            (await Run("SELECT \"All Mail\""))[^1].Should().Contain(" OK");
+            var again = (await Run(find)).Single(l => l.StartsWith("* SEARCH ", StringComparison.Ordinal))["* SEARCH ".Length..];
+            long.Parse(again, System.Globalization.CultureInfo.InvariantCulture).Should().BeGreaterThan(long.Parse(uid, System.Globalization.CultureInfo.InvariantCulture));
+            (await Run($"DELETE {box}"))[^1].Should().Contain(" OK");
+        });
+
+    [Fact]
     public async Task Multiappend_adds_several_messages_in_one_command_or_none() =>
         await RawImapAsync("tuan@bluemail.test", "tuan tuan tuan tuan", async Run =>
         {

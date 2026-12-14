@@ -345,7 +345,7 @@ giới hạn vốn có của định dạng). Nghiệm thu với Gmail/Outlook.c
 Như Gmail IMAP: mỗi nhãn là một thư mục, một thư ở nhiều thư mục; `\Seen`, `\Flagged`, `\Answered`, `$Forwarded`, từ khoá
 thuộc về thư (mọi thư mục thấy giống nhau), còn `\Deleted` thuộc về cặp (thư, thư mục) (`mail.message_labels.imap_deleted`).
 EXPUNGE ở Thùng rác/Thư rác là xoá vĩnh viễn (qua câu xoá duy nhất, D22), ở thư mục khác là gỡ nhãn. COPY = thêm nhãn, MOVE =
-thêm nhãn + gỡ nhãn nguồn; Starred/Important là cờ. "Tất cả thư" chưa có thư mục IMAP (cần nhãn ảo có UID riêng — để sau).
+thêm nhãn + gỡ nhãn nguồn; Starred/Important là cờ. "Tất cả thư" là thư mục `All Mail` (`\All`) từ D51.
 `\Recent` (RFC 3501) do tiến trình IMAP nhớ (thư mục → UID cao nhất đã có phiên thấy); khởi động lại thì không thư nào
 "recent" — RFC 9051 đã bỏ cờ này, phần mềm thư hiện nay không dựa vào nó. SEARCH: thư mục tới 5 000 thư thì đọc thư thật
 (chuỗi con trong tiêu đề đã giải mã và các phần văn bản, SENT* theo múi giờ ghi trong Date); lớn hơn dùng cột chỉ mục và chỉ
@@ -755,3 +755,17 @@ Phép thử: unit `ImapUrlTests`; integration `MailProtocolTests.Urlauth…` (ng
 
 Phương án bỏ: `anonymous` (URL lọt ra ngoài thì ai cũng đọc được thư); một khoá cho cả hộp thư (RESETKEY một thư mục sẽ huỷ cả
 URL của thư mục khác); HMAC-SHA1 như ví dụ của RFC (đã có SHA-256 trong BCL).
+
+## D51. Thư mục IMAP "All Mail" (`\All`) = nhãn hệ thống ẩn `ALL` do kho thư giữ đúng (2026-12-14)
+
+Bối cảnh: D24 để "Tất cả thư" ngoài IMAP (cần UID riêng). Chương trình thư (Thunderbird, Apple Mail, Outlook) tìm `\All` để xem
+thư đã lưu trữ — thư không còn nhãn nào thì IMAP không thấy được.
+
+Quyết định: nhãn hệ thống ẩn `ALL` (không hiện trên web, không vào bản xuất, không tính vào dung lượng theo thư mục). Kho thư giữ nó
+đúng trong chính giao dịch thay đổi: `DeliverAsync` gắn khi thư không vào Thùng rác/Thư rác; `ApplyAsync` (`SyncAllMailAsync`) gỡ
+khi thư vào Thùng rác/Thư rác, gắn lại (UID mới, như mọi nhãn) khi ra — cùng modseq, có dòng `label_changes`. Trong IMAP:
+EXPUNGE ở All Mail = chuyển vào Thùng rác (thư chỉ rời All Mail ở đó); COPY/APPEND vào All Mail = thư lưu trữ. Migration
+`ImapAllMailFolder` tạo nhãn cho hộp thư cũ và đánh UID theo thứ tự nhận. Phép thử: `MailProtocolTests.All_mail_holds…`.
+
+Phương án bỏ: nhãn ảo tính lúc đọc (không có UID bền, QRESYNC không làm được); chỉ đưa ra thư mục "Archive" (thư không có nhãn nào)
+— thư vừa ở Hộp thư đến vừa có nhãn sẽ không nằm trong đó, khác hẳn cách các chương trình hiểu `\All`.

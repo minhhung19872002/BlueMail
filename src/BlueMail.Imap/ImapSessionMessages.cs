@@ -545,7 +545,8 @@ internal sealed partial class ImapSession
 
     /// <summary>
     /// Messages marked \Deleted here leave the folder: in Trash and Spam they are deleted for good (the store keeps what
-    /// legal holds and retention keep, docs/00 D22); elsewhere the label is removed, like Gmail's IMAP.
+    /// legal holds and retention keep, docs/00 D22); in All Mail they go to Trash (a message leaves All Mail only there, D51);
+    /// elsewhere the label is removed, like Gmail's IMAP.
     /// </summary>
     private async Task ExpungeCoreAsync(ImapSequenceSet? uidSet, bool report, CancellationToken ct)
     {
@@ -554,7 +555,9 @@ internal sealed partial class ImapSession
         var doomed = sel.Rows.Where(r => r.Deleted && (uidSet is null || uidSet.Contains(r.Uid, max))).Select(r => r.MessageId).ToList();
         if (doomed.Count > 0)
         {
-            var change = sel.Folder.IsTrashOrSpam ? new MessageChange { Expunge = true } : Remove(new MessageChange(), sel.Folder);
+            var change = sel.Folder.IsTrashOrSpam ? new MessageChange { Expunge = true }
+                : sel.Folder.SystemKey == SystemLabels.AllMail ? new MessageChange { AddSystem = [SystemLabels.Trash], RemoveSystem = [SystemLabels.Inbox] }
+                : Remove(new MessageChange(), sel.Folder);
             await WithStoreAsync(s => s.ApplyAsync(_access!, doomed, change, ct));
         }
 

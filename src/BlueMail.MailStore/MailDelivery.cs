@@ -157,7 +157,9 @@ public sealed partial class PgMailStore
         {
             cmd.Parameters.AddWithValue("t", r.TenantId);
             cmd.Parameters.AddWithValue("mb", target.MailboxId);
-            cmd.Parameters.AddWithValue("keys", target.SystemLabels.ToArray());
+            // Not in Trash or Spam: also in All Mail (D51).
+            var keys = target.SystemLabels.Any(k => k is SystemLabels.Trash or SystemLabels.Spam) ? target.SystemLabels : [.. target.SystemLabels, SystemLabels.AllMail];
+            cmd.Parameters.AddWithValue("keys", keys.Distinct().ToArray());
             cmd.Parameters.AddWithValue("ids", (target.ExtraLabelIds ?? []).ToArray());
             await using var rd = await cmd.ExecuteReaderAsync(ct);
             while (await rd.ReadAsync(ct))

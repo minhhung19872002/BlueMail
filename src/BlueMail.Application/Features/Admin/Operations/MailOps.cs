@@ -95,7 +95,7 @@ public sealed class GetTraceDetailHandler(BlueMailDbContext db) : IRequestHandle
                                     m.Id, m.AuthResults, m.SpamScore, m.SpamReport,
                                     Owner = db.Users.Where(u => u.Id == b.OwnerId).Select(u => u.PrimaryEmail).FirstOrDefault()
                                             ?? db.SharedMailboxes.Where(s => s.Id == b.OwnerId).Select(s => s.Email).FirstOrDefault(),
-                                    Labels = (from ml in db.MessageLabels where ml.MessageId == m.Id join lb in db.Labels on ml.LabelId equals lb.Id select lb.SystemKey ?? lb.Name).ToList(),
+                                    Labels = (from ml in db.MessageLabels where ml.MessageId == m.Id join lb in db.Labels on ml.LabelId equals lb.Id where lb.SystemKey != SystemLabels.AllMail select lb.SystemKey ?? lb.Name).ToList(),
                                 }).Take(50).ToListAsync(ct);
             stored.AddRange(copies.Select(c => new StoredCopyDto(c.Owner ?? "", c.Labels, J(c.AuthResults), c.SpamScore, J(c.SpamReport))));
         }

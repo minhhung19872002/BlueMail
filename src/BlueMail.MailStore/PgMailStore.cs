@@ -35,7 +35,7 @@ public sealed partial class PgMailStore(BlueMailDbContext db, BlobStore blobs, I
                 Name = key,
                 UidValidity = uidValidity,
                 UidNext = 1,
-                ShowInList = key.StartsWith("CATEGORY_", StringComparison.Ordinal) ? LabelVisibility.Hide : LabelVisibility.Show,
+                ShowInList = key.StartsWith("CATEGORY_", StringComparison.Ordinal) || key == SystemLabels.AllMail ? LabelVisibility.Hide : LabelVisibility.Show,
             });
         }
 

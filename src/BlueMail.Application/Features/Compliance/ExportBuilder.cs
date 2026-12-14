@@ -74,7 +74,7 @@ public sealed class ExportBuilder(BlueMailDbContext db, PgMailStore store, BlobS
         var access = PgMailStore.SystemAccess(tenantId, mailboxId);
         var labels = await store.GetLabelsAsync(access, ct);
         var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var label in labels.Where(l => l.SystemKey is not (SystemLabels.Snoozed or SystemLabels.Scheduled) && !(l.SystemKey ?? "").StartsWith("CATEGORY_", StringComparison.Ordinal)))
+        foreach (var label in labels.Where(l => l.SystemKey is not (SystemLabels.Snoozed or SystemLabels.Scheduled or SystemLabels.AllMail) && !(l.SystemKey ?? "").StartsWith("CATEGORY_", StringComparison.Ordinal)))
         {
             var ids = await (from ml in db.MessageLabels.IgnoreQueryFilters()
                              join m in db.Messages.IgnoreQueryFilters() on ml.MessageId equals m.Id

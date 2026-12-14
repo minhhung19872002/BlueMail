@@ -1,5 +1,6 @@
 using BlueMail.Application.Common;
 using BlueMail.Infrastructure.Persistence;
+using BlueMail.Domain.Mail;
 using BlueMail.MailStore;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
@@ -33,7 +34,7 @@ public sealed class GetStorageHandler(MailboxOpener opener, PgMailStore store, B
                            where ml.TenantId == access.TenantId
                            group m by ml.LabelId into g
                            select new { LabelId = g.Key, Bytes = g.Sum(x => x.Size), Count = g.Count() }).ToListAsync(ct);
-        var folders = labels.Select(l => (Label: l, Size: sizes.FirstOrDefault(s => s.LabelId == l.Id)))
+        var folders = labels.Where(l => l.SystemKey != SystemLabels.AllMail).Select(l => (Label: l, Size: sizes.FirstOrDefault(s => s.LabelId == l.Id)))
             .Where(x => x.Size is not null)
             .Select(x => new FolderUsageDto(x.Label.Id, x.Label.Name, x.Label.SystemKey, x.Size!.Bytes, x.Size.Count))
             .OrderByDescending(f => f.Bytes).ToList();
