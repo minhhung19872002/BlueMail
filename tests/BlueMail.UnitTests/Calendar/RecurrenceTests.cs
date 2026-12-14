@@ -198,4 +198,12 @@ public sealed class RecurrenceTests
         Local(Run("FREQ=YEARLY;BYYEARDAY=-1", At(Hanoi, 2024, 12, 31), Hanoi, At(Hanoi, 2024, 1, 1), At(Hanoi, 2026, 1, 1)), Hanoi).Select(d => d.Date)
             .Should().Equal(new DateTime(2024, 12, 31), new DateTime(2025, 12, 31));
     }
+
+    [Fact]
+    public void Monday_of_the_20th_week_counted_in_the_year_rfc_5545()
+    {
+        var start = At(NewYork, 1997, 5, 19);
+        Local(Run("FREQ=YEARLY;BYDAY=20MO", start, NewYork, start, At(NewYork, 2000, 1, 1)), NewYork).Select(d => d.Date)
+            .Should().Equal(new DateTime(1997, 5, 19), new DateTime(1998, 5, 18), new DateTime(1999, 5, 17));
+    }
 }

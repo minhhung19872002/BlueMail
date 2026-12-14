@@ -249,7 +249,7 @@ public sealed record RecurrenceRule(
         }
 
         var ord = 0;
-        if (d.Length > 2 && (!int.TryParse(d[..^2], NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out ord) || ord == 0 || ord is < -5 or > 5))
+        if (d.Length > 2 && (!int.TryParse(d[..^2], NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out ord) || ord == 0 || ord is < -53 or > 53))
         {
             return null;
         }
@@ -382,6 +382,13 @@ public static class Recurrence
                         break;
                     }
 
+                    if (r.ByDay.Count > 0 && r.ByMonth.Count == 0 && r.ByMonthDay.Count == 0)
+                    {
+                        // BYDAY within the year (RFC 5545 3.3.10): "20MO" is the 20th Monday of the year, "MO" every Monday.
+                        days = YearWeekdays(year, r.ByDay);
+                        break;
+                    }
+
                     var months = r.ByMonth.Count > 0 ? r.ByMonth : [start.Month];
                     days = months.Order().SelectMany(m => MonthDays(new DateTime(year, m, 1), r with { ByMonth = [] }, start));
                     break;
@@ -467,6 +474,23 @@ public static class Recurrence
         }
 
         return Filter(days, r with { ByDay = r.ByDay.Where(b => b.Ordinal == 0).ToList() });
+    }
+
+    private static IEnumerable<DateTime> YearWeekdays(int year, IReadOnlyList<(int Ordinal, DayOfWeek Day)> byDay)
+    {
+        var first = new DateTime(year, 1, 1);
+        var all = Enumerable.Range(0, DateTime.IsLeapYear(year) ? 366 : 365).Select(i => first.AddDays(i)).ToList();
+        return byDay.SelectMany(b =>
+        {
+            var matching = all.Where(d => d.DayOfWeek == b.Day).ToList();
+            if (b.Ordinal == 0)
+            {
+                return matching;
+            }
+
+            var i = b.Ordinal > 0 ? b.Ordinal - 1 : matching.Count + b.Ordinal;
+            return i >= 0 && i < matching.Count ? [matching[i]] : Enumerable.Empty<DateTime>();
+        });
     }
 
     private static IEnumerable<DateTime> WeekDays(int year, RecurrenceRule r)
