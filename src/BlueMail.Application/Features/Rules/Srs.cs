@@ -10,6 +10,9 @@ namespace BlueMail.Application.Features.Rules;
 /// that address can be returned to the original sender. HHHH is an HMAC (key derived from the master key) over
 /// the rest; TT is the day; addresses older than <see cref="MaxAgeDays"/> or with a wrong hash are refused, so the
 /// scheme cannot be used as an open relay.
+/// A sender that is already an SRS address of another forwarder becomes <c>SRS1=HHHH=first-hop==opaque@our-domain</c>
+/// (the libsrs2 scheme): the address does not grow at each hop, and a bounce goes back to the first forwarder, which
+/// alone can check its own SRS0 hash.
 /// </summary>
 public sealed class Srs
 {
@@ -28,7 +31,8 @@ public sealed class Srs
         _clock = clock;
     }
 
-    public static bool IsSrs(string address) => address.StartsWith("SRS0=", StringComparison.OrdinalIgnoreCase);
+    public static bool IsSrs(string address) =>
+        address.StartsWith("SRS0=", StringComparison.OrdinalIgnoreCase) || address.StartsWith("SRS1=", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>Rewrites <paramref name="original"/> (local@domain) to an address at <paramref name="ourDomain"/>. Null sender stays null.</summary>
     public string Forward(string original, string ourDomain)
@@ -41,17 +45,47 @@ public sealed class Srs
         var at = original.LastIndexOf('@');
         var local = original[..at];
         var domain = original[(at + 1)..].ToLowerInvariant();
+        if (local.Length > 5 && local.StartsWith("SRS0", StringComparison.OrdinalIgnoreCase) && local[4] is '=' or '+' or '-')
+        {
+            // Another forwarder's SRS0: keep its opaque part (with its separator) and name that forwarder.
+            var opaque = local[4..];
+            return $"SRS1={Hash1(domain, opaque)}={domain}={opaque}@{ourDomain.ToLowerInvariant()}";
+        }
+
+        if (local.StartsWith("SRS1=", StringComparison.OrdinalIgnoreCase) && local.Split('=', 4) is [_, _, { Length: > 0 } firstHop, { Length: > 0 } rest])
+        {
+            // Already SRS1: keep the first forwarder, sign again with our key.
+            var hop = firstHop.ToLowerInvariant();
+            return $"SRS1={Hash1(hop, rest)}={hop}={rest}@{ourDomain.ToLowerInvariant()}";
+        }
+
         var tt = Day(_clock());
         return $"SRS0={Hash(tt, domain, local)}={tt}={domain}={local}@{ourDomain.ToLowerInvariant()}";
     }
 
-    /// <summary>The original address of a valid, recent SRS0 address; null otherwise.</summary>
+    /// <summary>
+    /// The original address of a valid, recent SRS0 address; for a valid SRS1 address the first forwarder's SRS0 address
+    /// (SRS1 carries no time: that forwarder checks the age). Null otherwise.
+    /// </summary>
     public string? Reverse(string address)
     {
         var at = address.LastIndexOf('@');
         if (at < 0 || !IsSrs(address))
         {
             return null;
+        }
+
+        if (address.StartsWith("SRS1=", StringComparison.OrdinalIgnoreCase))
+        {
+            if (address[..at].Split('=', 4) is not [_, { Length: 4 } h1, { Length: > 0 } firstHop, { Length: > 1 } opaque] || opaque[0] is not ('=' or '+' or '-'))
+            {
+                return null;
+            }
+
+            var hop = firstHop.ToLowerInvariant();
+            return CryptographicOperations.FixedTimeEquals(Encoding.ASCII.GetBytes(h1.ToLowerInvariant()), Encoding.ASCII.GetBytes(Hash1(hop, opaque)))
+                ? "SRS0" + opaque + "@" + hop
+                : null;
         }
 
         var parts = address[..at].Split('=', 5);
@@ -82,6 +116,9 @@ public sealed class Srs
 
         return sb.ToString();
     }
+
+    /// <summary>The SRS1 hash: over the first forwarder and its opaque part, kept apart from SRS0 hashes by a prefix.</summary>
+    private string Hash1(string hop, string opaque) => Hash("1", hop, opaque);
 
     private static int DayNumber(DateTimeOffset t) => (int)(t.ToUnixTimeSeconds() / 86400 % 1024);
 

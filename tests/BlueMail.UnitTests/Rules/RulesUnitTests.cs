@@ -35,6 +35,32 @@ public class SrsTests
         new Srs(Key, () => now).Reverse("SRS0=abcd=aa=doitac.test@bluemail.test").Should().BeNull("malformed");
         new Srs(Key, () => now).Reverse("lan@bluemail.test").Should().BeNull();
     }
+
+    [Fact]
+    public void A_second_forwarder_writes_srs1_that_bounces_to_the_first_forwarder_and_does_not_grow()
+    {
+        var now = new DateTimeOffset(2026, 11, 23, 8, 0, 0, TimeSpan.Zero);
+        var first = new Srs(Key.Reverse().ToArray(), () => now); // doitac.test's forwarder, another key
+        var ours = new Srs(Key, () => now);
+        var hop1 = first.Forward("an@khach.test", "doitac.test");
+
+        var srs1 = ours.Forward(hop1, "bluemail.test");
+        srs1.Should().MatchRegex("^SRS1=[a-z2-7]{4}=doitac\\.test==[a-z2-7]{4}=[a-z2-7]{2}=khach\\.test=an@bluemail\\.test$");
+        ours.Reverse(srs1).Should().Be(hop1, "the bounce goes to the first forwarder, which alone can check its hash");
+        ours.Reverse(srs1.ToUpperInvariant()[..srs1.LastIndexOf('@')] + "@bluemail.test").Should().Be("SRS0" + hop1[4..hop1.LastIndexOf('@')].ToUpperInvariant() + "@doitac.test");
+        first.Reverse(ours.Reverse(srs1)!).Should().Be("an@khach.test");
+
+        // A third forwarder keeps the first one and only signs again: the address stays the same length.
+        var third = new Srs(Enumerable.Repeat((byte)7, 32).ToArray(), () => now.AddDays(40));
+        var again = third.Forward(srs1.Replace("@bluemail.test", "@relay.test", StringComparison.Ordinal), "chuyentiep.test");
+        again.Length.Should().Be(srs1.Length - "bluemail.test".Length + "chuyentiep.test".Length);
+        third.Reverse(again).Should().Be(hop1, "SRS1 carries no time: the first forwarder checks the age");
+
+        ours.Reverse(srs1.Replace("=an@", "=em@", StringComparison.Ordinal)).Should().BeNull("changed opaque part, same hash");
+        ours.Reverse(srs1.Replace("=doitac.test=", "=evil.test=", StringComparison.Ordinal)).Should().BeNull("changed first hop, same hash");
+        ours.Reverse("SRS1=abcd=doitac.test@bluemail.test").Should().BeNull("malformed");
+        Srs.IsSrs(srs1).Should().BeTrue();
+    }
 }
 
 public class GmailFilterXmlTests
