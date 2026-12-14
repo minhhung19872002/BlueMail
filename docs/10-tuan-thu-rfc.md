@@ -20,7 +20,7 @@ Mỗi RFC: phạm vi đã làm, chưa làm, bằng chứng kiểm thử. Cập n
 | RFC 2047 | `BlueMail.Mime` | B/Q, ghép từ kề nhau theo byte, mã hoá theo grapheme | — | `EncodedWordTests` |
 | RFC 2231 | `BlueMail.Mime` | nối đoạn, bảng mã/ngôn ngữ, ưu tiên tham số mở rộng | — | `ParameterTests`, `Rfc2231_segments_never_split_an_escape` |
 | RFC 2183 / 2392 | `BlueMail.Mime` | inline/attachment, filename, Content-ID; (2026-12-14) `size=` khi gửi tệp mà nguồn biết độ dài (cỡ tệp, không phải cỡ base64) | tham số date (không có ngày tạo/sửa đáng tin của tệp tải lên) | `MimeCorpusTests` |
-| RFC 3676 | `BlueMail.Mime` | giải format=flowed (DelSp, trích dẫn, chữ ký) | mã hoá flowed | `Format_flowed_joins_soft_breaks…` |
+| RFC 3676 | `BlueMail.Mime` | giải format=flowed (DelSp, trích dẫn, chữ ký); (2026-12-14) mã hoá flowed khi gửi: text/plain có dòng quá 78 ký tự thì ngắt mềm sau dấu cách (≤ 72), dòng trích dẫn giữ độ sâu ở mọi đoạn, space-stuffing (`From `, dấu cách đầu dòng), bỏ dấu cách trước ngắt cứng (trừ `-- `), CTE quoted-printable thay 7bit để dấu cách ngắt mềm không mất | delsp=yes khi gửi (không cần: luôn ngắt sau dấu cách); văn bản không có dòng dài gửi như cũ, không có tham số | `Format_flowed_joins_soft_breaks…`, `Long_lines_are_written_flowed_and_read_back…`, `Short_lines_are_not_flowed` |
 | RFC 6532 | `BlueMail.Mime` | tiêu đề UTF-8 thô; báo cần SMTPUTF8 | — | `eai-utf8-headers`, `Smtputf8_needed_only…` |
 | RFC 3464 | `BlueMail.Mime` | đọc message/delivery-status | — | `Delivery_status_is_read` |
 | RFC 1035 / 3596 / 6891 / 7766 / 2308 | `BlueMail.Dns` | xem `src/BlueMail.Dns/README.md` | — (DNSSEC ở Phase 12, xem dòng RFC 4033–4035) | `DnsInteropTests`, `DnsWireTests` |

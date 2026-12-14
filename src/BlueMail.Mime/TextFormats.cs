@@ -6,6 +6,84 @@ namespace BlueMail.Mime;
 /// <summary>RFC 3676 format=flowed: joins soft-broken lines (ending in a space), keeps quote depth, handles space-stuffing.</summary>
 public static class FormatFlowed
 {
+    /// <summary>Longest line written (RFC 3676 4.2: SHOULD be no more than 78 characters, 72 recommended).</summary>
+    private const int Width = 72;
+
+    /// <summary>
+    /// Writes LF-separated <paramref name="text"/> as format=flowed (delsp=no, RFC 3676 4.2): lines longer than 78 characters
+    /// are broken after a space (a soft break: the line ends in the space), quoted lines keep their depth on every piece,
+    /// lines starting with a space or "From " are space-stuffed (4.4) and spaces before a hard break are removed. Decoding
+    /// gives the text back (less those trailing spaces). Null when no line is longer than 78 characters: the text then
+    /// goes as it is, without the parameter.
+    /// </summary>
+    public static string? Encode(string text)
+    {
+        var lines = text.Split('\n');
+        if (lines.All(l => l.Length <= 78))
+        {
+            return null;
+        }
+
+        var sb = new StringBuilder(text.Length + text.Length / Width * 4);
+        for (var n = 0; n < lines.Length; n++)
+        {
+            var raw = lines[n];
+            var depth = 0;
+            while (depth < raw.Length && raw[depth] == '>')
+            {
+                depth++;
+            }
+
+            var content = raw[depth..];
+            if (depth > 0 && content.StartsWith(' '))
+            {
+                content = content[1..]; // "> text": the space belongs to the quote marks
+            }
+
+            if (content != "-- ")
+            {
+                content = content.TrimEnd(' ');
+            }
+
+            var prefix = new string('>', depth);
+            var room = Math.Max(Width - depth - 1, 20);
+            var start = 0;
+            do
+            {
+                var end = content.Length;
+                if (content.Length - start > room)
+                {
+                    // Break after the last space that fits, else after the first space past the room (a long word stays whole).
+                    var at = content.LastIndexOf(' ', start + room - 1, room);
+                    at = at > start ? at : content.IndexOf(' ', start + room);
+                    end = at < 0 ? content.Length : at + 1;
+                }
+
+                var piece = content[start..end];
+                sb.Append(prefix);
+                if ((depth > 0 && piece.Length > 0) || piece.StartsWith(' ') || piece.StartsWith("From ", StringComparison.Ordinal))
+                {
+                    sb.Append(' '); // stuffing (4.4); after quote marks it keeps them apart from the text
+                }
+
+                sb.Append(piece);
+                start = end;
+                if (start < content.Length)
+                {
+                    sb.Append('\n');
+                }
+            }
+            while (start < content.Length);
+
+            if (n < lines.Length - 1)
+            {
+                sb.Append('\n');
+            }
+        }
+
+        return sb.ToString();
+    }
+
     public static string Decode(string text, bool delSp)
     {
         var lines = text.Split('\n');

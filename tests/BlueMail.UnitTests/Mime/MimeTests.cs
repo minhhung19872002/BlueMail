@@ -265,6 +265,48 @@ public class TextFormatTests
     }
 
     [Fact]
+    public void Short_lines_are_not_flowed() => FormatFlowed.Encode("Xin chào\n> trích\n-- \nBinh").Should().BeNull();
+
+    [Fact]
+    public void Long_lines_are_written_flowed_and_read_back_as_they_were_rfc_3676()
+    {
+        var para = string.Join(' ', Enumerable.Range(1, 40).Select(i => "Đồng" + i));
+        var url = "https://example.test/" + new string('a', 120);
+        var text = string.Join('\n',
+            para,
+            "> " + para,
+            ">",
+            ">> ngắn",
+            "From " + para,
+            "  thụt lề hai cách " + para,
+            "dòng có cách cuối   ",
+            "xem " + url + " nhé",
+            "",
+            "-- ",
+            "Binh");
+        var encoded = FormatFlowed.Encode(text)!;
+        var lines = encoded.Split('\n');
+        lines.Where(l => !l.Contains(url, StringComparison.Ordinal)).Should().OnlyContain(l => l.Length <= 78);
+        lines.Should().Contain(l => l.StartsWith(" From ", StringComparison.Ordinal), "a line starting with From is stuffed");
+        lines.Should().Contain(">", "an empty quoted line has no trailing space (it would join the next line)");
+        lines.Where(l => l.StartsWith(">> ", StringComparison.Ordinal)).Should().Equal(">> ngắn");
+        lines.Count(l => l.StartsWith("> Đồng", StringComparison.Ordinal)).Should().BeGreaterThan(1, "every piece of a quoted line keeps its quote marks");
+        lines.Should().Contain("-- ", "the signature separator keeps its space");
+
+        var expected = text.Replace("dòng có cách cuối   ", "dòng có cách cuối", StringComparison.Ordinal);
+        FormatFlowed.Decode(encoded, delSp: false).Should().Be(expected);
+
+        var bytes = new MessageBuilder
+        {
+            From = new MailboxAddress(null, "minh@bluemail.test"), MessageId = "f1@bluemail.test", Subject = "flowed", TextBody = "Hello " + string.Join(' ', Enumerable.Repeat("word", 40)),
+        }.ToBytes();
+        var raw = Encoding.ASCII.GetString(bytes);
+        raw.Should().Contain("format=flowed").And.Contain("Content-Transfer-Encoding: quoted-printable", "soft-break spaces must not be lost in transport");
+        var root = MimeMessage.Parse(bytes).Root;
+        root.ReadText(new MemoryStream(bytes)).TrimEnd('\n').Should().Be("Hello " + string.Join(' ', Enumerable.Repeat("word", 40)));
+    }
+
+    [Fact]
     public void Html_to_text_drops_scripts_and_decodes_entities()
     {
         HtmlToText.Convert("<html><head><style>p{}</style><script>alert(1)</script></head><body><p>Xin&nbsp;chào &amp; <b>tạm biệt</b></p><p>Dòng 2</p><!-- secret --></body></html>")

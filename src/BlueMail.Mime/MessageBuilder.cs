@@ -176,9 +176,11 @@ public sealed class MessageBuilder
 
     private static Leaf TextLeaf(string type, string text)
     {
-        var normalized = text.Replace("\r\n", "\n", StringComparison.Ordinal).Replace("\n", "\r\n", StringComparison.Ordinal);
-        var bytes = Encoding.UTF8.GetBytes(normalized);
-        return new Leaf(type + "; charset=utf-8", () => new MemoryStream(bytes, writable: false), true, null, null, false);
+        var lf = text.Replace("\r\n", "\n", StringComparison.Ordinal);
+        // Plain text with long lines goes as format=flowed (RFC 3676): readers wrap it to their width, not ours.
+        var flowed = type == "text/plain" ? FormatFlowed.Encode(lf) : null;
+        var bytes = Encoding.UTF8.GetBytes((flowed ?? lf).Replace("\n", "\r\n", StringComparison.Ordinal));
+        return new Leaf(type + "; charset=utf-8" + (flowed is null ? "" : "; format=flowed"), () => new MemoryStream(bytes, writable: false), true, null, null, false);
     }
 
     private static void WriteEntity(StreamWriter w, Stream output, Node node)
@@ -265,6 +267,11 @@ public sealed class MessageBuilder
             source.CopyTo(ms);
             var bytes = ms.ToArray();
             var cte = ChooseTextEncoding(bytes);
+            if (cte == "7bit" && leaf.ContentType.EndsWith("; format=flowed", StringComparison.Ordinal))
+            {
+                cte = "quoted-printable"; // the soft-break spaces must survive transport and signing (RFC 3676 4.6)
+            }
+
             WriteHeader(w, "Content-Transfer-Encoding", cte);
             w.WriteLine();
             w.Write(cte switch
