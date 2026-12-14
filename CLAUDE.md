@@ -147,6 +147,9 @@ Decisions: `docs/00-quyet-dinh-ky-thuat.md`. Bugs (including our own): `docs/08-
   choice (open them only when closed); scope list locators to the active `tabpanel`. Specs must undo what they change on the
   shared dev users (and clean leftovers of failed runs), so they can run again.
 - Long fuzz: `BM_FUZZ_SECONDS=240 BM_FUZZ_ITERATIONS=100000000 dotnet test tests/BlueMail.FuzzTests`; replay saved inputs, then a red test.
+  One target: `--filter "DisplayName~dns"` (no quotes in the value: the filter parser rejects them); "mime" also matches
+  mime-headers and smime, so use `"DisplayName~mime&DisplayName!~headers&DisplayName!~smime"`; check with `--list-tests`.
+  `BM_FUZZ_SEED=<n>` gives other mutations than the default seed (it found BUG-159).
 
 ## Outlook parity (after Phase 13)
 - Feature list and gaps: `docs/11-so-sanh-outlook.md` (one row per Outlook option); left open on purpose:
