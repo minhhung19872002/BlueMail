@@ -62,6 +62,42 @@ public partial class DeliverabilityTests(StackFixture stack)
     private static byte[] Crlf(string s) => Encoding.UTF8.GetBytes(s.Replace("\r\n", "\n", StringComparison.Ordinal).Replace("\n", "\r\n", StringComparison.Ordinal));
 
     [Fact]
+    public async Task Report_counters_are_reported_once_and_dropped_after_a_month()
+    {
+        var domain = $"r{Guid.NewGuid():N}"[..12] + ".test";
+        var today = DateOnly.FromDateTime(DateTime.UtcNow);
+        DmarcReportRow Dmarc(int daysAgo, bool reported, string ip) => new()
+        {
+            Day = today.AddDays(-daysAgo), PolicyDomain = domain, Policy = "none;;r;r;100", HeaderFrom = domain, SourceIp = ip, EnvelopeFrom = domain,
+            Disposition = "none", SpfDomain = domain, SpfResult = "pass", Count = 1, ReportedAt = reported ? DateTimeOffset.UtcNow.AddDays(-daysAgo + 1) : null,
+        };
+        TlsResult Tls(int daysAgo, bool reported, string ip) => new()
+        {
+            Day = today.AddDays(-daysAgo), PolicyDomain = domain, PolicyType = "no-policy-found", SendingIp = ip, Count = 1,
+            ReportedAt = reported ? DateTimeOffset.UtcNow.AddDays(-daysAgo + 1) : null,
+        };
+        await Db(async db =>
+        {
+            db.DmarcReportRows.AddRange(Dmarc(40, true, "192.0.2.1"), Dmarc(5, true, "192.0.2.2"), Dmarc(2, false, "192.0.2.3"), Dmarc(0, false, "192.0.2.4"));
+            db.TlsResults.AddRange(Tls(40, true, "192.0.2.1"), Tls(5, true, "192.0.2.2"), Tls(2, false, "192.0.2.3"), Tls(0, false, "192.0.2.4"));
+            return await db.SaveChangesAsync();
+        });
+
+        // No DNS answers here: nothing can be sent, but the rows are settled all the same.
+        var dns = new DnsClient(new DnsClientOptions { Servers = [new IPEndPoint(IPAddress.Loopback, 9)], Timeout = TimeSpan.FromMilliseconds(200), Attempts = 1 });
+        var scopes = stack.Api.Services.GetRequiredService<IServiceScopeFactory>();
+        var options = new OutboundOptions { Helo = "out1.acme.test" };
+        (await new DmarcReportSender(scopes, dns, options, NullLogger<DmarcReportSender>.Instance).RunOnceAsync(default)).Should().Be(0);
+        (await new TlsReportSender(scopes, dns, stack.Api.Services.GetRequiredService<IHttpClientFactory>(), options, NullLogger<TlsReportSender>.Instance)
+            .RunOnceAsync(default)).Should().Be(0);
+
+        var dmarc = await Db(db => db.DmarcReportRows.AsNoTracking().Where(r => r.PolicyDomain == domain).OrderBy(r => r.SourceIp).ToListAsync());
+        dmarc.Select(r => (r.SourceIp, r.ReportedAt != null)).Should().Equal(("192.0.2.2", true), ("192.0.2.3", true), ("192.0.2.4", false));
+        var tls = await Db(db => db.TlsResults.AsNoTracking().Where(r => r.PolicyDomain == domain).OrderBy(r => r.SendingIp).ToListAsync());
+        tls.Select(r => (r.SendingIp, r.ReportedAt != null)).Should().Equal(("192.0.2.2", true), ("192.0.2.3", true), ("192.0.2.4", false));
+    }
+
+    [Fact]
     public async Task Late_bounce_to_the_verp_address_marks_the_recipient_suppresses_and_reaches_the_sender()
     {
         using var api = await Client("fatima@acme.test");

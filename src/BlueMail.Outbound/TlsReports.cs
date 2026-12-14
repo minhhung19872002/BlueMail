@@ -19,6 +19,8 @@ namespace BlueMail.Outbound;
 /// </summary>
 public sealed class TlsReportSender(IServiceScopeFactory scopes, DnsClient dns, IHttpClientFactory http, OutboundOptions options, ILogger<TlsReportSender> log)
 {
+    public const int RetentionDays = 30;
+
     public async Task<int> RunOnceAsync(CancellationToken ct)
     {
         await using var scope = scopes.CreateAsyncScope();
@@ -53,6 +55,9 @@ public sealed class TlsReportSender(IServiceScopeFactory scopes, DnsClient dns, 
         }
 
         await db.SaveChangesAsync(ct);
+        // Reported counters are kept a month for questions about a report, then go (the table would only grow).
+        var keepFrom = today.AddDays(-RetentionDays);
+        await db.TlsResults.Where(r => r.ReportedAt != null && r.Day < keepFrom).ExecuteDeleteAsync(ct);
         return sent;
     }
 

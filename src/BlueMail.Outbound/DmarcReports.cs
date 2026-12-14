@@ -70,6 +70,8 @@ public sealed class DmarcReportSender(IServiceScopeFactory scopes, DnsClient dns
         }
 
         await db.SaveChangesAsync(ct);
+        var keepFrom = today.AddDays(-TlsReportSender.RetentionDays); // reported counters: a month, as for TLS reports
+        await db.DmarcReportRows.Where(r => r.ReportedAt != null && r.Day < keepFrom).ExecuteDeleteAsync(ct);
         return sent;
     }
 
