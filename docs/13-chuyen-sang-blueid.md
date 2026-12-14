@@ -203,6 +203,8 @@ R5 ✅ (mục 3.4, đã dùng ở B1); R6 ✅ BlueID BUG-122 (BlueMail vẫn dù
   này không liệt kê thì bị coi là đã xoá: `deleted_at` (trả địa chỉ), tạm khoá, đăng xuất, đánh dấu `blue_id_absent_since`; hộp thư và
   thư giữ nguyên. BlueID liệt kê lại cùng `sub` thì bản sao, hộp thư và thư quay lại. Người chỉ có từ lần đăng nhập (chưa vòng nào liệt kê)
   không bị đụng. Phép thử: integration `BlueIdDirectorySyncTests.People_a_full_round_no_longer_lists…` (đỏ khi bỏ bước này).
+  Migration `BlueIdFullDirectoryRound` cho mọi tenant chạy lại một vòng đầu (bật `blue_id_listed`, gác bản sao khách cũ). Thử trên BlueID dev
+  (2026-12-14): Acme 10 056 người, 5 bản sao khách được gác lại, không thành viên nào bị đụng; vòng đầu ~100 trang mất 17 phút.
 
 ## 7. Rủi ro
 - Web dev với BlueID: `web/public/config.json` thêm `"auth": "bff"` (không commit), vite chuyển `/signin*`, `/signout*` tới API.
