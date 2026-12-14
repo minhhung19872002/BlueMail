@@ -249,6 +249,15 @@ public sealed class MailController(ISender mediator) : ControllerBase
     public async Task<ApiResponse<BlueMail.Application.Features.Calendar.InviteDto>> AcceptProposal(Guid id, [FromQuery] Guid? mailboxId, CancellationToken ct) =>
         ApiResponses.Ok(await mediator.Send(new BlueMail.Application.Features.Calendar.AcceptProposalCommand(mailboxId, id), ct));
 
+    /// <summary>Outlook "Decline" on a proposal: the meeting stays and the guest gets a DECLINECOUNTER (RFC 5546 3.2.8), with an optional note.</summary>
+    [HttpPost("messages/{id:guid}/invite/decline-proposal")]
+    [SelfGuarded(Guarded)]
+    public async Task<ApiResponse<BlueMail.Application.Features.Calendar.InviteDto>> DeclineProposal(Guid id, [FromQuery] Guid? mailboxId,
+        [FromBody] DeclineProposalBody? body, CancellationToken ct) =>
+        ApiResponses.Ok(await mediator.Send(new BlueMail.Application.Features.Calendar.DeclineProposalCommand(mailboxId, id, body?.Comment), ct));
+
+    public sealed record DeclineProposalBody(string? Comment);
+
     public sealed record ReadReceiptBody(bool Send, bool Automatic = false);
 
     /// <summary>Send or decline the read receipt a message asks for (RFC 8098 MDN; $MDNSent marks it answered).</summary>

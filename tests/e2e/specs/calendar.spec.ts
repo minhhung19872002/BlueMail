@@ -107,6 +107,61 @@ test("propose new time: the guest proposes, the organizer accepts", async ({ pag
   await page.screenshot({ path: `out/proposal-${page.viewportSize()?.width}.png` });
 });
 
+test("propose new time: the organizer declines with a note, the guest is told", async ({ page, browser }) => {
+  const t = tag();
+  const title = `Từ chối đề xuất ${t}`;
+  await signIn(page, "emma.smith@bluemail.test", "/calendar");
+  const dialog = await newEvent(page, title, "2027-02-04 09:00");
+  const guests = dialog.getByRole("combobox", { name: "Khách mời" });
+  await guests.fill("minh.jensen@bluemail.test");
+  await guests.press("Enter");
+  await dialog.getByRole("button", { name: "Lưu" }).click();
+  await expect(page.getByText(/Đã lưu sự kiện/).first()).toBeVisible();
+
+  const minh = await browser.newPage({ viewport: page.viewportSize() ?? undefined, isMobile: isPhone(page), hasTouch: isPhone(page) });
+  await signIn(minh, "minh.jensen@bluemail.test");
+  const openBySubject = async (p: typeof page, subject: string) => {
+    await expect(async () => {
+      await p.goto(`/mail/search?q=${encodeURIComponent(`subject:"${subject}"`)}`);
+      await expect(p.locator(".bm-conv-main").first()).toBeVisible({ timeout: 3_000 });
+    }).toPass({ timeout: 60_000, intervals: [2_000] });
+    await p.locator(".bm-conv-main").first().click();
+  };
+  await openBySubject(minh, title);
+  await minh.getByRole("button", { name: "Đề xuất giờ mới" }).click();
+  const propose = minh.getByRole("dialog", { name: "Đề xuất giờ mới" });
+  const from = propose.getByRole("textbox", { name: "Bắt đầu" });
+  await from.click();
+  await from.fill("2027-02-04 14:00");
+  await from.press("Enter");
+  const sent = minh.waitForResponse((r) => r.url().includes("/invite/respond"));
+  await propose.getByRole("button", { name: "Gửi đề xuất" }).click();
+  expect((await sent).ok()).toBeTruthy();
+
+  // emma declines it with a note: the card says so and offers nothing more.
+  await openBySubject(page, `Đề xuất giờ mới: ${title}`);
+  await expect(page.getByText(/đề xuất giờ mới:/)).toBeVisible();
+  await expectNoHorizontalScroll(page);
+  await page.getByRole("button", { name: "Từ chối", exact: true }).click();
+  const note = page.getByRole("dialog", { name: "Từ chối giờ được đề xuất" });
+  await note.getByRole("textbox").fill("Buổi chiều kín lịch.");
+  const declined = page.waitForResponse((r) => r.url().includes("/decline-proposal"));
+  await note.getByRole("button", { name: "Gửi" }).click();
+  expect((await declined).ok()).toBeTruthy();
+  await expect(page.getByText("Bạn đã từ chối đề xuất này.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Chấp nhận đề xuất" })).toHaveCount(0);
+  await expectNoHorizontalScroll(page);
+  await page.screenshot({ path: `out/proposal-declined-${page.viewportSize()?.width}.png` });
+
+  // minh reads the answer.
+  await openBySubject(minh, `Đề xuất giờ mới bị từ chối: ${title}`);
+  await expect(minh.getByText(/đã từ chối giờ bạn đề xuất/)).toBeVisible();
+  await expect(minh.locator(".bm-invite-title")).toContainText(title); // the meeting as in minh's calendar (the answer names no summary)
+  await expectNoHorizontalScroll(minh);
+  await minh.screenshot({ path: `out/proposal-declined-guest-${minh.viewportSize()?.width}.png` });
+  await minh.close();
+});
+
 test("propose new time for one meeting of a series", async ({ page, browser }) => {
   test.skip(isPhone(page), "same cards on phones");
   const title = `Giao ban tuần ${tag()}`;

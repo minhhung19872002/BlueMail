@@ -187,5 +187,15 @@ public sealed class ICalendarTests
         ICalendar.Parse(counter)!.RecurrenceAt.Should().Be(start.AddDays(1));
         Invites.SplitUid("series@x", start.AddDays(1)).Should().Be("series@x-20270504T233000Z");
         Invites.SplitUid(new string('u', 255), start).Length.Should().Be(255);
+
+        // The organizer turns the proposal down (RFC 5546 3.2.8): same UID and RECURRENCE-ID, the proposer, no times.
+        var parsedCounter = ICalendar.Parse(counter)! with { Organizer = new CalendarPerson("Lan", "lan@bluemail.test", null, null) };
+        var decline = ICalendar.DeclineCounter(parsedCounter, new CalendarPerson("Minh", "minh@bluemail.test", null, null), start, "Chiều; kín lịch");
+        decline.Should().Contain("METHOD:DECLINECOUNTER").And.Contain("RECURRENCE-ID:20270504T233000Z").And.Contain("ATTENDEE;CN=\"Minh\":mailto:minh@bluemail.test")
+            .And.Contain("ORGANIZER;CN=\"Lan\":mailto:lan@bluemail.test").And.Contain("COMMENT:Chiều\\; kín lịch").And.NotContain("DTSTART").And.NotContain("SUMMARY");
+        var back = ICalendar.Parse(decline)!;
+        back.Method.Should().Be("DECLINECOUNTER");
+        back.Uid.Should().Be(parsedCounter.Uid);
+        back.Attendees.Single().Address.Should().Be("minh@bluemail.test");
     }
 }

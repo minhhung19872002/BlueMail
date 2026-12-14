@@ -2042,7 +2042,13 @@
       "accepted": "Meeting moved to this time.",
       "acceptedToast": "Meeting moved; the guests get the update.",
       "meeting": "Meeting on",
-      "receivedOccurrence": "{name} proposes to move the meeting of {meeting} to: {when}"
+      "receivedOccurrence": "{name} proposes to move the meeting of {meeting} to: {when}",
+      "declineProposal": "Decline",
+      "declineTitle": "Decline the proposed time",
+      "declineSend": "Send",
+      "declined": "You declined this proposal.",
+      "declinedToast": "Proposal declined; the guest was told.",
+      "declinedByOrganizer": "{name} declined your proposed time; the meeting stays as it was."
     },
     "notSent": "Answer saved; no response sent.",
     "howToSend": "How to send “{answer}”",

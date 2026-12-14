@@ -305,6 +305,8 @@
   "calendar.holiday.us.christmas": "Christmas Day",
   "invite.counter.subject": "New time proposed: {summary}",
   "invite.counter.body": "{name} proposes a new time for this meeting: {when}.\r\n",
+  "invite.declinecounter.subject": "New time declined: {summary}",
+  "invite.declinecounter.body": "{name} declined your proposed new time; the meeting stays as it was.\r\n",
   "error.invite_cannot_propose_series": "A new time is proposed for one meeting of the series: choose which one.",
   "error.link_preview_url": "This address cannot be previewed.",
   "reservation.flight": "Flight {flight} {from} → {to}",

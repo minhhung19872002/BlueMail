@@ -42,7 +42,8 @@ public sealed record InviteDto(
     DateTimeOffset? RespondedAt,
     InvitePersonDto? ProposedBy = null,
     bool ProposalAccepted = false,
-    DateTimeOffset? Occurrence = null);
+    DateTimeOffset? Occurrence = null,
+    bool ProposalDeclined = false);
 
 public static class InviteResponses
 {
@@ -65,7 +66,7 @@ public sealed class GetInviteHandler(MailboxOpener opener, Invites invites) : IR
 
         // Opening a guest's answer, a cancellation or an update brings the calendar up to date.
         await invites.ApplyToCalendarAsync(access, loaded.Value.Event, ct);
-        return await invites.DtoAsync(access, loaded.Value.Event, loaded.Value.Mine, ct);
+        return await invites.DtoAsync(access, loaded.Value.Event, loaded.Value.Mine, ct, q.MessageId);
     }
 }
 
@@ -102,6 +103,29 @@ public sealed class RespondInviteHandler(MailboxOpener opener, Invites invites) 
         var loaded = await invites.LoadAsync(access, c.MessageId, ct) ?? throw AppException.NotFound("invite_not_found");
         var proposal = c.ProposedStart is { } ps && c.ProposedEnd is { } pe ? (ps.ToUniversalTime(), pe.ToUniversalTime()) : ((DateTimeOffset, DateTimeOffset)?)null;
         return await invites.RespondAsync(access, c.MessageId, loaded.Event, loaded.Mine, c.Response, c.SendReply, ct, proposal, c.Comment, c.OccurrenceDate);
+    }
+}
+
+/// <summary>The organizer turns down a guest's proposed time (iTIP DECLINECOUNTER): the meeting stays, the guest is told.</summary>
+public sealed record DeclineProposalCommand(Guid? MailboxId, Guid MessageId, string? Comment = null) : IRequest<InviteDto>;
+
+public sealed class DeclineProposalValidator : AbstractValidator<DeclineProposalCommand>
+{
+    public DeclineProposalValidator() => RuleFor(x => x.Comment).MaximumLength(2000).WithErrorCode(ValidationCodes.TooLong);
+}
+
+public sealed class DeclineProposalHandler(MailboxOpener opener, Invites invites) : IRequestHandler<DeclineProposalCommand, InviteDto>
+{
+    public async Task<InviteDto> Handle(DeclineProposalCommand c, CancellationToken ct)
+    {
+        var access = await opener.OpenAsync(c.MailboxId, ct);
+        if ((access.Rights & (MailboxRights.Write | MailboxRights.SendAs)) != (MailboxRights.Write | MailboxRights.SendAs))
+        {
+            throw AppException.Forbidden("mailbox_read_only");
+        }
+
+        var loaded = await invites.LoadAsync(access, c.MessageId, ct) ?? throw AppException.NotFound("invite_not_found");
+        return await invites.DeclineProposalAsync(access, c.MessageId, loaded.Event, loaded.Mine, c.Comment, ct);
     }
 }
 
@@ -191,8 +215,24 @@ public sealed class Invites(PgMailStore store, SenderPolicy senders, BlueMailDbC
     public Task ApplyToCalendarAsync(MailboxAccess access, CalendarEvent e, CancellationToken ct) =>
         calendars.ApplyFromMailAsync(access.TenantId, access.ActorUserId, e, ct);
 
-    public async Task<InviteDto> DtoAsync(MailboxAccess access, CalendarEvent e, HashSet<string> mine, CancellationToken ct)
+    /// <summary>Marks a COUNTER the organizer turned down (an IMAP keyword on that message, with \Answered).</summary>
+    public const string ProposalDeclinedKeyword = "$ProposalDeclined";
+
+    public async Task<InviteDto> DtoAsync(MailboxAccess access, CalendarEvent e, HashSet<string> mine, CancellationToken ct, Guid? messageId = null)
     {
+        if (e.Method == "DECLINECOUNTER" && e.Summary is null
+            && await db.CalendarItems.IgnoreQueryFilters().AsNoTracking()
+                .FirstOrDefaultAsync(x => x.TenantId == access.TenantId && x.UserId == access.ActorUserId && x.Uid == e.Uid && x.DeletedAt == null, ct) is { } mineItem)
+        {
+            // A DECLINECOUNTER names only the meeting (RFC 5546 3.2.8): show it as it stands in my calendar, at the meeting I proposed to move.
+            var at = e.RecurrenceAt ?? mineItem.StartAt;
+            e = e with
+            {
+                Summary = mineItem.Summary, Location = mineItem.Location, Start = at, End = at + (mineItem.EndAt - mineItem.StartAt), AllDay = mineItem.AllDay,
+                TimeZone = mineItem.TimeZone,
+            };
+        }
+
         var saved = await db.InviteResponses.IgnoreQueryFilters().AsNoTracking()
             .FirstOrDefaultAsync(r => r.TenantId == access.TenantId && r.MailboxId == access.MailboxId && r.Uid == e.Uid, ct);
         var iAmOrganizer = e.Organizer is { } o && mine.Contains(o.Address);
@@ -214,11 +254,61 @@ public sealed class Invites(PgMailStore store, SenderPolicy senders, BlueMailDbC
             accepted = item is not null && e.Start is { } ps && item.StartAt == ps.ToUniversalTime() && (e.End is null || item.EndAt == e.End.Value.ToUniversalTime());
         }
 
+        var declined = proposedBy is not null && messageId is { } mid && await db.Messages.IgnoreQueryFilters().AsNoTracking()
+            .AnyAsync(m => m.Id == mid && m.TenantId == access.TenantId && m.MailboxId == access.MailboxId && m.Keywords.Contains(ProposalDeclinedKeyword), ct);
+
         return new InviteDto(e.Method, e.Uid, e.Sequence, e.Summary, e.Location, e.Description, e.Start, e.End, e.AllDay, e.TimeZone, e.RecurrenceRule is not null,
             e.Organizer is { } org ? new InvitePersonDto(org.Name, org.Address, null) : null,
             e.Attendees.Take(InviteResponses.MaxShownAttendees).Select(a => new InvitePersonDto(a.Name, a.Address, a.PartStat)).ToList(), e.Attendees.Count,
             cancelled, iAmOrganizer, e.Method == "REQUEST" && !cancelled && !iAmOrganizer && e.Organizer is not null,
-            myResponse, saved is not null && saved.Sequence >= e.Sequence ? saved.RespondedAt : null, proposedBy, accepted, e.RecurrenceAt);
+            myResponse, saved is not null && saved.Sequence >= e.Sequence ? saved.RespondedAt : null, proposedBy, accepted && !declined, e.RecurrenceAt, declined);
+    }
+
+    /// <summary>
+    /// Outlook's "Decline" on a new time proposal: the organizer sends DECLINECOUNTER (RFC 5546 3.2.8) to the guest who proposed it,
+    /// with an optional note; the meeting does not move. The proposal message is marked so the card says it was declined.
+    /// </summary>
+    public async Task<InviteDto> DeclineProposalAsync(MailboxAccess access, Guid messageId, CalendarEvent e, HashSet<string> mine, string? comment, CancellationToken ct)
+    {
+        if (e.Method != "COUNTER" || e.Organizer is not { } o || !mine.Contains(o.Address) || e.Attendees.FirstOrDefault() is not { } guest)
+        {
+            throw AppException.BadRequest("invite_cannot_respond");
+        }
+
+        var m = await store.GetMessageAsync(access, messageId, ct) ?? throw AppException.NotFound("message_not_found");
+        var done = await db.Messages.IgnoreQueryFilters().AsNoTracking()
+            .AnyAsync(x => x.Id == messageId && x.TenantId == access.TenantId && x.MailboxId == access.MailboxId && x.Keywords.Contains(ProposalDeclinedKeyword), ct);
+        if (!done)
+        {
+            var user = await db.Users.IgnoreQueryFilters().AsNoTracking().FirstAsync(u => u.Id == access.ActorUserId, ct);
+            var name = o.Name ?? user.DisplayName;
+            var culture = CultureInfo.GetCultureInfo(user.Locale ?? "en");
+            var args = new Dictionary<string, object?> { ["name"] = name, ["summary"] = e.Summary ?? "" };
+            var now = DateTimeOffset.UtcNow;
+            var bytes = new MessageBuilder
+            {
+                From = new MailboxAddress(name, o.Address),
+                To = [new MailboxAddress(guest.Name, guest.Address)],
+                Subject = JsonStringLocalizerFactory.Format(JsonStringLocalizerFactory.Get("invite.declinecounter.subject", culture), culture, args),
+                MessageId = MessageBuilder.NewMessageId(settings.MailHostname),
+                Date = now,
+                InReplyTo = m.RfcMessageId,
+                References = m.RfcMessageId is null ? [] : [m.RfcMessageId],
+                TextBody = JsonStringLocalizerFactory.Format(JsonStringLocalizerFactory.Get("invite.declinecounter.body", culture), culture, args)
+                           + (string.IsNullOrWhiteSpace(comment) ? "" : "\r\n\r\n" + comment.Trim() + "\r\n"),
+                Calendar = ("DECLINECOUNTER", ICalendar.DeclineCounter(e, new CalendarPerson(guest.Name, guest.Address, null, null), now, comment)),
+            }.ToBytes();
+            var signed = await mail.SignAsync(access.TenantId, o.Address[(o.Address.LastIndexOf('@') + 1)..], bytes, ct);
+            if (!await mail.SendAsync(access.TenantId, access.ActorUserId, o.Address, guest.Address, signed, notification: false, user.Locale, null, ct))
+            {
+                throw AppException.BadRequest("invite_organizer_unreachable");
+            }
+
+            await OutgoingDispatcher.DeliverRawAsync(store, access.TenantId, signed, new MailboxDelivery(access.MailboxId, [SystemLabels.Sent], Seen: true), ct);
+            await store.ApplyAsync(access, [messageId], new MessageChange { Answered = true, AddKeywords = [ProposalDeclinedKeyword] }, ct);
+        }
+
+        return await DtoAsync(access, e, mine, ct, messageId);
     }
 
     public async Task<InviteDto> AcceptProposalAsync(MailboxAccess access, CalendarEvent e, HashSet<string> mine, CancellationToken ct)

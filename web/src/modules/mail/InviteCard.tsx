@@ -43,6 +43,8 @@ export interface Invite {
   proposalAccepted: boolean;
   /** On a COUNTER for one meeting of a series: when that meeting was (RECURRENCE-ID). */
   occurrence: string | null;
+  /** On a COUNTER to my meeting: I declined it (DECLINECOUNTER sent). */
+  proposalDeclined: boolean;
 }
 
 export const inviteApi = {
@@ -53,6 +55,8 @@ export const inviteApi = {
   propose: (messageId: string, response: "TENTATIVE" | "DECLINED", start: string, end: string, occurrenceDate: string | null = null) =>
     api.post<Invite>(`/api/v1/mail/messages/${messageId}/invite/respond`, { response, sendReply: true, proposedStart: start, proposedEnd: end, occurrenceDate }),
   acceptProposal: (messageId: string) => api.post<Invite>(`/api/v1/mail/messages/${messageId}/invite/accept-proposal`, {}),
+  declineProposal: (messageId: string, comment: string | null) =>
+    api.post<Invite>(`/api/v1/mail/messages/${messageId}/invite/decline-proposal`, { comment }),
 };
 
 /**
@@ -110,6 +114,16 @@ export function InviteCard({ messageId }: { messageId: string }) {
     },
     onError: (e) => message.error(e instanceof ApiError ? e.title : t("errors.actionFailed")),
   });
+  const decline = useMutation({
+    mutationFn: (comment: string | null) => inviteApi.declineProposal(messageId, comment),
+    onSuccess: (data) => {
+      qc.setQueryData(key, data);
+      void qc.invalidateQueries({ queryKey: mailKeys.lists });
+      message.success(t("invite.proposal.declinedToast"));
+    },
+    onError: (e) => message.error(e instanceof ApiError ? e.title : t("errors.actionFailed")),
+  });
+  const [declineNote, setDeclineNote] = useState<string | null>(null);
   const [proposing, setProposing] = useState(false);
 
   if (invite.isPending) return <Spin size="small" />;
@@ -179,7 +193,28 @@ export function InviteCard({ messageId }: { messageId: string }) {
             : t("invite.proposal.received", { name: who(inv.proposedBy), when: eventWhen(inv.start, inv.end, inv.allDay, fmt) })}
             action={inv.proposalAccepted
               ? <Typography.Text type="success">{t("invite.proposal.accepted")}</Typography.Text>
-              : <Button size="small" type="primary" loading={accept.isPending} onClick={() => accept.mutate()}>{t("invite.proposal.accept")}</Button>} />
+              : inv.proposalDeclined
+                ? <Typography.Text type="secondary">{t("invite.proposal.declined")}</Typography.Text>
+                : (
+                  <Space wrap>
+                    <Button size="small" type="primary" loading={accept.isPending} disabled={decline.isPending} onClick={() => accept.mutate()}>
+                      {t("invite.proposal.accept")}
+                    </Button>
+                    <Button size="small" loading={decline.isPending} disabled={accept.isPending} onClick={() => setDeclineNote("")}>
+                      {t("invite.proposal.declineProposal")}
+                    </Button>
+                  </Space>
+                )} />
+        )}
+        {declineNote !== null && (
+          <Modal open title={t("invite.proposal.declineTitle")} okText={t("invite.proposal.declineSend")}
+            onCancel={() => setDeclineNote(null)} onOk={() => { decline.mutate(declineNote.trim() || null); setDeclineNote(null); }}>
+            <Input.TextArea autoFocus rows={4} maxLength={2000} value={declineNote} aria-label={t("invite.send.noteLabel")}
+              placeholder={t("invite.send.noteLabel")} onChange={(e) => setDeclineNote(e.target.value)} />
+          </Modal>
+        )}
+        {inv.method === "DECLINECOUNTER" && inv.organizer && (
+          <Alert type="warning" showIcon message={t("invite.proposal.declinedByOrganizer", { name: who(inv.organizer) })} />
         )}
         {inv.myResponse && <Typography.Text type="secondary">{t(`invite.yours.${inv.myResponse}`)}</Typography.Text>}
         {proposing && inv.start && inv.end && (

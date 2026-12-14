@@ -217,6 +217,47 @@ public static class ICalendar
     public static string Counter(CalendarEvent e, CalendarPerson attendee, string partStat, DateTimeOffset start, DateTimeOffset end, DateTimeOffset now) =>
         FromAttendee("COUNTER", e, attendee, partStat, start, end, now);
 
+    /// <summary>
+    /// The organizer turns down a proposed time: iTIP DECLINECOUNTER (RFC 5546 3.2.8) to the attendee who sent the COUNTER, for the
+    /// same UID (and RECURRENCE-ID); the meeting stays as it was. No times or summary: the method carries none.
+    /// </summary>
+    public static string DeclineCounter(CalendarEvent counter, CalendarPerson proposer, DateTimeOffset now, string? comment = null)
+    {
+        var sb = new StringBuilder();
+        void Add(string line) => Fold(sb, line);
+        Add("BEGIN:VCALENDAR");
+        Add("PRODID:-//BlueMail//BlueMail//EN");
+        Add("VERSION:2.0");
+        Add("METHOD:DECLINECOUNTER");
+        Add("BEGIN:VEVENT");
+        Add("UID:" + EscapeText(counter.Uid));
+        Add("DTSTAMP:" + Utc(now));
+        Add("SEQUENCE:" + counter.Sequence.ToString(CultureInfo.InvariantCulture));
+        if (counter.RecurrenceAt is { } at)
+        {
+            Add(counter.AllDay ? "RECURRENCE-ID;VALUE=DATE:" + at.UtcDateTime.ToString("yyyyMMdd", CultureInfo.InvariantCulture) : "RECURRENCE-ID:" + Utc(at));
+        }
+        else if (counter.RecurrenceId is { } rid)
+        {
+            Add("RECURRENCE-ID:" + rid);
+        }
+
+        if (counter.Organizer is { } o)
+        {
+            Add("ORGANIZER" + Cn(o.Name) + ":mailto:" + o.Address);
+        }
+
+        Add("ATTENDEE" + Cn(proposer.Name) + ":mailto:" + proposer.Address);
+        if (!string.IsNullOrWhiteSpace(comment))
+        {
+            Add("COMMENT:" + EscapeText(comment.Trim()));
+        }
+
+        Add("END:VEVENT");
+        Add("END:VCALENDAR");
+        return sb.ToString();
+    }
+
     private static string FromAttendee(string method, CalendarEvent e, CalendarPerson attendee, string partStat, DateTimeOffset? start, DateTimeOffset? end,
         DateTimeOffset now, string? comment = null)
     {

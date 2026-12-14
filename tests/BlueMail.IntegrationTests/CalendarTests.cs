@@ -307,6 +307,49 @@ public class CalendarTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task The_organizer_declines_a_proposed_time_and_the_guest_is_told()
+    {
+        using var lucas = await Client("lucas@acme.test");
+        using var priya = await Client("priya@acme.test");
+        var title = "Roadmap " + Guid.NewGuid().ToString("N")[..6];
+        var start = new DateTimeOffset(2027, 5, 4, 9, 0, 0, TimeSpan.Zero);
+        var created = await Data(await lucas.PostAsJsonAsync("/api/v1/calendar/events", new
+        {
+            summary = title, start, end = start.AddHours(1), allDay = false, timeZone = "UTC",
+            attendees = new[] { new { name = "Priya", address = "priya@acme.test" } },
+        }));
+        var id = created.GetProperty("id").GetGuid();
+        var invite = await LatestMessage(priya, "Invitation: " + title);
+        await Data(await priya.PostAsJsonAsync($"/api/v1/mail/messages/{invite}/invite/respond",
+            new { response = "TENTATIVE", proposedStart = start.AddHours(5), proposedEnd = start.AddHours(6) }));
+        var counter = await LatestMessage(lucas, "New time proposed: " + title);
+
+        // Only the organizer can decline; declining keeps the meeting where it was and marks the proposal.
+        (await priya.PostAsJsonAsync($"/api/v1/mail/messages/{counter}/invite/decline-proposal", new { comment = "x" })).StatusCode.Should().Be(HttpStatusCode.NotFound);
+        (await lucas.PostAsJsonAsync($"/api/v1/mail/messages/{invite}/invite/decline-proposal", new { })).StatusCode.Should().Be(HttpStatusCode.NotFound,
+            "lucas has no copy of priya's invitation");
+        var declined = await Data(await lucas.PostAsJsonAsync($"/api/v1/mail/messages/{counter}/invite/decline-proposal", new { comment = "Buổi chiều kín lịch rồi." }));
+        declined.GetProperty("proposalDeclined").GetBoolean().Should().BeTrue();
+        declined.GetProperty("proposalAccepted").GetBoolean().Should().BeFalse();
+        (await Data(await lucas.GetAsync($"/api/v1/mail/messages/{counter}/invite"))).GetProperty("proposalDeclined").GetBoolean().Should().BeTrue();
+        var his = (await Data(await lucas.GetAsync(Range(start.AddDays(-1), start.AddDays(1))))).EnumerateArray().Single(e => e.GetProperty("id").GetGuid() == id);
+        his.GetProperty("start").GetDateTimeOffset().Should().Be(start);
+
+        // Priya gets one DECLINECOUNTER (declining twice sends nothing more), with Lucas's note.
+        await Data(await lucas.PostAsJsonAsync($"/api/v1/mail/messages/{counter}/invite/decline-proposal", new { }));
+        var list = await Data(await priya.GetAsync("/api/v1/mail/conversations?view=all&limit=100&threads=false"));
+        list.GetProperty("items").EnumerateArray().Count(c => c.GetProperty("subject").GetString() == "New time declined: " + title).Should().Be(1);
+        var answer = await LatestMessage(priya, "New time declined: " + title);
+        var card = await Data(await priya.GetAsync($"/api/v1/mail/messages/{answer}/invite"));
+        card.GetProperty("method").GetString().Should().Be("DECLINECOUNTER");
+        card.GetProperty("summary").GetString().Should().Be(title, "the answer names no summary: the card shows priya's copy of the meeting");
+        card.GetProperty("start").GetDateTimeOffset().Should().Be(start);
+        card.GetProperty("canRespond").GetBoolean().Should().BeFalse();
+        var text = await Data(await priya.GetAsync($"/api/v1/mail/messages/{answer}/body"));
+        text.GetRawText().Should().Contain("Buổi chiều kín lịch rồi.");
+    }
+
+    [Fact]
     public async Task A_guest_proposes_a_new_time_for_one_meeting_of_a_series()
     {
         using var lucas = await Client("lucas@acme.test");

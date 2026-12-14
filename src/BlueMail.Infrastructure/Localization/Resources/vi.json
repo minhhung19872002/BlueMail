@@ -305,6 +305,8 @@
   "calendar.holiday.us.christmas": "Lễ Giáng sinh",
   "invite.counter.subject": "Đề xuất giờ mới: {summary}",
   "invite.counter.body": "{name} đề xuất giờ mới cho cuộc họp này: {when}.\r\n",
+  "invite.declinecounter.subject": "Đề xuất giờ mới bị từ chối: {summary}",
+  "invite.declinecounter.body": "{name} đã từ chối giờ mới bạn đề xuất; cuộc họp giữ nguyên giờ cũ.\r\n",
   "error.invite_cannot_propose_series": "Giờ mới được đề xuất cho một buổi họp trong chuỗi: hãy chọn buổi nào.",
   "error.link_preview_url": "Không xem trước được địa chỉ này.",
   "reservation.flight": "Chuyến bay {flight} {from} → {to}",
