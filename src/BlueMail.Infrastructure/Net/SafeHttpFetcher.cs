@@ -94,6 +94,11 @@ public sealed class SafeHttpFetcher : IDisposable
         && string.IsNullOrEmpty(u.UserInfo) && u.Host.Length > 0 && HasIdnHost(u);
 
     // Uri accepts hosts that have no ASCII form (U+FFFD…); HttpClient then throws UriFormatException when it connects.
+    /// <summary>Where a redirect leads, or null when the stranger's Location cannot be joined to a URL ("//[", "///",
+    /// a port past 65535): new Uri(base, relative) would throw instead (BUG-156).</summary>
+    internal static Uri? RedirectTarget(Uri from, Uri location) =>
+        location.IsAbsoluteUri ? location : Uri.TryCreate(from, location, out var next) ? next : null;
+
     public static bool HasIdnHost(Uri u)
     {
         try
@@ -217,8 +222,8 @@ public sealed class SafeHttpFetcher : IDisposable
             {
                 if ((int)resp.StatusCode is >= 300 and < 400 && resp.Headers.Location is { } loc)
                 {
-                    var next = loc.IsAbsoluteUri ? loc : new Uri(uri, loc);
-                    if (!IsAllowedUrl(next))
+                    var next = RedirectTarget(uri, loc);
+                    if (next is null || !IsAllowedUrl(next))
                     {
                         throw new FetchException(FetchFailure.Forbidden);
                     }
@@ -304,8 +309,8 @@ public sealed class SafeHttpFetcher : IDisposable
                 using var resp = await _http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct);
                 if (body is null && (int)resp.StatusCode is >= 300 and < 400 && resp.Headers.Location is { } loc)
                 {
-                    var next = loc.IsAbsoluteUri ? loc : new Uri(uri, loc);
-                    if (!IsAllowedUrl(next))
+                    var next = RedirectTarget(uri, loc);
+                    if (next is null || !IsAllowedUrl(next))
                     {
                         return null;
                     }
@@ -391,8 +396,8 @@ public sealed class SafeHttpFetcher : IDisposable
             {
                 if ((int)resp.StatusCode is >= 300 and < 400 && resp.Headers.Location is { } loc)
                 {
-                    var next = loc.IsAbsoluteUri ? loc : new Uri(uri, loc);
-                    if (!IsAllowedUrl(next))
+                    var next = RedirectTarget(uri, loc);
+                    if (next is null || !IsAllowedUrl(next))
                     {
                         throw new FetchException(FetchFailure.Forbidden);
                     }

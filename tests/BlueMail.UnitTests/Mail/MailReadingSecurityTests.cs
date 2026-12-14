@@ -176,6 +176,27 @@ public class LinkPreviewTests
     }
 
     [Theory]
+    [InlineData("//[")]
+    [InlineData("//a b")]
+    [InlineData("//x:99999")]
+    [InlineData("//%zz")]
+    [InlineData("///")]
+    public void A_redirect_location_that_joins_to_no_url_leads_nowhere(string location)
+    {
+        // BUG-156: new Uri(base, relative) threw UriFormatException out of the fetch (a 500) instead of refusing the redirect.
+        SafeHttpFetcher.RedirectTarget(new Uri("https://img.example/a/b.png"), new Uri(location, UriKind.RelativeOrAbsolute)).Should().BeNull();
+    }
+
+    [Fact]
+    public void A_relative_or_absolute_redirect_location_is_followed()
+    {
+        var from = new Uri("https://img.example/a/b.png");
+        SafeHttpFetcher.RedirectTarget(from, new Uri("c.png", UriKind.Relative)).Should().Be(new Uri("https://img.example/a/c.png"));
+        SafeHttpFetcher.RedirectTarget(from, new Uri("//cdn.example/x", UriKind.Relative)).Should().Be(new Uri("https://cdn.example/x"));
+        SafeHttpFetcher.RedirectTarget(from, new Uri("https://other.example/y")).Should().Be(new Uri("https://other.example/y"));
+    }
+
+    [Theory]
     [InlineData("https://mta-sts.evil.example/.well-known/mta-sts.txt")] // a recipient domain whose mta-sts host is internal
     [InlineData("https://10.77.0.10:5432/report")] // TLS-RPT rua=https://… naming an internal address directly
     [InlineData("https://[::1]/report")]
