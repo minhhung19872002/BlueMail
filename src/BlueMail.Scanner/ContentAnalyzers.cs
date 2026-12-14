@@ -319,6 +319,6 @@ internal static partial class HtmlAnalyzer
     [GeneratedRegex("[A-Za-z0-9+/]{4000,}={0,2}")]
     private static partial Regex BigBase64Regex();
 
-    [GeneratedRegex("<form\\b[^>]*\\baction\\s*=\\s*[\"']?([^\"'\\s>]+)", RegexOptions.IgnoreCase)]
+    [GeneratedRegex("<form\\b[^>]*\\baction\\s*=\\s*[\"']?([^\"'\\s>]+)", RegexOptions.IgnoreCase | RegexOptions.NonBacktracking)]
     private static partial Regex FormActionRegex();
 }

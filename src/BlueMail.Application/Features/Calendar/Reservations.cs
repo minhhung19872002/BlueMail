@@ -203,7 +203,7 @@ public static partial class ReservationParser
 
     private static string? Cut(string? s, int max) => s is null ? null : (s.Length > max ? s[..max] : s);
 
-    [GeneratedRegex(@"<script[^>]*type\s*=\s*[""']application/ld\+json[""'][^>]*>(.*?)</script>", RegexOptions.IgnoreCase | RegexOptions.Singleline, matchTimeoutMilliseconds: 1000)]
+    [GeneratedRegex(@"<script[^>]*type\s*=\s*[""']application/ld\+json[""'][^>]*>(.*?)</script>", RegexOptions.IgnoreCase | RegexOptions.Singleline | RegexOptions.NonBacktracking, matchTimeoutMilliseconds: 1000)]
     private static partial Regex JsonLd();
 
     [GeneratedRegex(@"[+-]\d{2}:?\d{2}$")]

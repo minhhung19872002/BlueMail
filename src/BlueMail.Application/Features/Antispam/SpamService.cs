@@ -170,13 +170,13 @@ public static partial class SpamInputs
         };
     }
 
-    [GeneratedRegex("<a\\b[^>]*\\bhref\\s*=\\s*[\"']?(?<href>[^\"'\\s>]+)[^>]*>(?<text>.*?)</a>", RegexOptions.IgnoreCase | RegexOptions.Singleline)]
+    [GeneratedRegex("<a\\b[^>]*\\bhref\\s*=\\s*[\"']?(?<href>[^\"'\\s>]+)[^>]*>(?<text>.*?)</a>", RegexOptions.IgnoreCase | RegexOptions.Singleline | RegexOptions.NonBacktracking)]
     private static partial Regex Anchor();
 
     [GeneratedRegex("<img\\b", RegexOptions.IgnoreCase)]
     private static partial Regex Img();
 
-    [GeneratedRegex("<[^>]+>")]
+    [GeneratedRegex("<[^>]+>", RegexOptions.NonBacktracking)]
     private static partial Regex Tag();
 }
 
