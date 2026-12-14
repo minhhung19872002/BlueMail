@@ -222,6 +222,14 @@ public partial class RulesTests(StackFixture stack)
         foreach (var raw in raws)
         {
             var id = await Receive("ngoc@bluemail.test", raw);
+            if (raw.Contains("Łukasz", StringComparison.Ordinal))
+            {
+                // As imported mail or mail moved back to the inbox: in the inbox with no tab label (Primary all the same).
+                using var labelScope = stack.Api.Services.CreateScope();
+                await labelScope.ServiceProvider.GetRequiredService<PgMailStore>()
+                    .ApplyAsync(PgMailStore.SystemAccess(tenant, mailbox), [id], new MessageChange { RemoveSystem = [SystemLabels.CategoryPrimary] });
+            }
+
             var bytes = Encoding.UTF8.GetBytes(raw.ReplaceLineEndings("\r\n"));
             var s = new MemoryStream(bytes);
             var facts = MessageFacts.Extract(MimeMessage.Parse(s), s);
@@ -260,6 +268,9 @@ public partial class RulesTests(StackFixture stack)
 
         // A sanity anchor: the two agree on non-trivial results, not only on "nothing".
         (await store.SearchMessagesAsync(access, SearchParser.Parse("hop dong " + tag, SearchContext.Utc())!, [], null, 10)).Should().ContainSingle();
+        var untabbed = subjects.Single(x => x.Subject.Subject!.StartsWith("Zażółć", StringComparison.Ordinal)).Id;
+        (await store.SearchMessagesAsync(access, SearchParser.Parse("category:primary", SearchContext.Utc())!, [], null, 5000)).Select(x => x.Id)
+            .Should().Contain(untabbed, "inbox mail without a tab label is in Primary");
     }
 
     [Fact]

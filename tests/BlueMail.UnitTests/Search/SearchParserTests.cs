@@ -217,6 +217,19 @@ public class SearchMatcherTests
     [InlineData("smaller:2M", false)]
     public void Operators_match_like_search(string q, bool expected) => Is(q).Should().Be(expected, q);
 
+    [Theory]
+    [InlineData(new[] { "INBOX", "CATEGORY_PRIMARY" }, true)]
+    [InlineData(new[] { "INBOX" }, true)] // imported or moved back to the inbox: no tab label, so Primary
+    [InlineData(new[] { "INBOX", "CATEGORY_SOCIAL" }, false)]
+    [InlineData(new[] { "INBOX", "CATEGORY_FORUMS" }, false)]
+    public void Primary_is_also_mail_in_no_other_category(string[] labels, bool expected)
+    {
+        var query = SearchParser.Parse("category:primary", new SearchContext(TimeZoneInfo.Utc, DateTimeOffset.UtcNow))!;
+        M.Matches(query, Msg() with { SystemLabels = labels }).Should().Be(expected);
+        M.Matches(SearchParser.Parse("category:social", new SearchContext(TimeZoneInfo.Utc, DateTimeOffset.UtcNow))!, Msg() with { SystemLabels = labels })
+            .Should().Be(labels.Contains("CATEGORY_SOCIAL"));
+    }
+
     [Fact]
     public void Latin_folder_removes_vietnamese_marks_but_not_kana_voicing()
     {

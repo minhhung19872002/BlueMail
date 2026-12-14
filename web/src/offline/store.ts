@@ -646,6 +646,11 @@ function matches(e: IndexEntry, term: string, systemLabel: (key: string) => stri
   if (box) {
     const key = box[1] === "category" ? `CATEGORY_${box[2]!.toUpperCase()}` : box[2]!.toUpperCase();
     const id = systemLabel(key);
+    // Primary is also mail in no other category, as on the server (SearchQuery "category").
+    if (key === "CATEGORY_PRIMARY") {
+      const others = ["SOCIAL", "PROMOTIONS", "UPDATES", "FORUMS"].map((c) => systemLabel(`CATEGORY_${c}`)).filter((x): x is string => !!x);
+      return (!!id && s.labelIds.includes(id)) || !others.some((o) => s.labelIds.includes(o));
+    }
     if (id) return s.labelIds.includes(id);
   }
   if (term === "is:unread") return s.unreadCount > 0;

@@ -102,9 +102,14 @@ describe("offline mail", () => {
     expect(await offline.read(`/api/v1/mail/threads/${uuid(1001)}?mailboxId=other`)).toBeUndefined();
 
     // The inbox tabs ask for category:<tab>; in:<system label> works too (SearchQuery).
-    await offline.remember("/api/v1/mail/labels", { mailboxId: "m", usedBytes: 0, quotaBytes: 0, labels: [{ id: INBOX, systemKey: "INBOX" }, { id: TRASH, systemKey: "TRASH" }, { id: PRIMARY, systemKey: "CATEGORY_PRIMARY" }] });
+    const SOCIAL = uuid(9);
+    await offline.remember("/api/v1/mail/labels", { mailboxId: "m", usedBytes: 0, quotaBytes: 0, labels: [{ id: INBOX, systemKey: "INBOX" }, { id: TRASH, systemKey: "TRASH" }, { id: PRIMARY, systemKey: "CATEGORY_PRIMARY" }, { id: SOCIAL, systemKey: "CATEGORY_SOCIAL" }] });
     await offline.write("POST", "/api/v1/mail/actions", { action: "addLabel", labelId: PRIMARY, threadIds: [uuid(1002)] });
+    // Mail in no tab (imported, moved back to the inbox) is in Primary too, as on the server; another tab's mail is not.
+    expect((await list(offline, `/api/v1/mail/conversations?labelId=${INBOX}&q=category%3Aprimary`)).items.map((i) => i.subject)).toEqual(["Hop dong", "Bao cao quy"]);
+    await offline.write("POST", "/api/v1/mail/actions", { action: "addLabel", labelId: SOCIAL, threadIds: [uuid(1001)] });
     expect((await list(offline, `/api/v1/mail/conversations?labelId=${INBOX}&q=category%3Aprimary`)).items.map((i) => i.subject)).toEqual(["Bao cao quy"]);
+    expect((await list(offline, `/api/v1/mail/conversations?labelId=${INBOX}&q=category%3Asocial`)).items.map((i) => i.subject)).toEqual(["Hop dong"]);
     expect((await list(offline, "/api/v1/mail/conversations?view=all&q=in%3Atrash")).total).toBe(0);
 
     const stored = JSON.stringify(await backend.get("threads", uuid(1001)), (_, v: unknown) => (v instanceof ArrayBuffer ? new TextDecoder().decode(v) : v));

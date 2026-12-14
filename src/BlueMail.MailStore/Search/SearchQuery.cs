@@ -431,7 +431,16 @@ public sealed class SearchParser
             case "has":
                 return HasValues.TryGetValue(value, out var what) ? new HasNode(what) : throw new SearchSyntaxException("invalid_value", pos, "has:" + value);
             case "category":
-                return Categories.TryGetValue(value, out var cat) ? new InNode(cat) : throw new SearchSyntaxException("invalid_value", pos, "category:" + value);
+                if (!Categories.TryGetValue(value, out var cat))
+                {
+                    throw new SearchSyntaxException("invalid_value", pos, "category:" + value);
+                }
+
+                // Primary, as in Gmail, is also every message in no other category: mail that reached the inbox another way
+                // (imported, moved back from Spam or Trash, woken from snooze) shows there instead of in no tab at all.
+                return cat == "CATEGORY_PRIMARY"
+                    ? new OrNode([new InNode(cat), new NotNode(new OrNode(Categories.Values.Where(v => v != cat).Distinct().Select(v => (SearchNode)new InNode(v)).ToList()))])
+                    : new InNode(cat);
             case "after" or "newer": return new DateNode(true, Date(value, pos));
             case "before" or "older": return new DateNode(false, Date(value, pos));
             case "newer_than": return new DateNode(true, Period(value, pos));
