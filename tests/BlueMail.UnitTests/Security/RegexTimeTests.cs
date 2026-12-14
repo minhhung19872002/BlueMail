@@ -1,5 +1,7 @@
 using System.Diagnostics;
 using System.Text;
+using System.Net;
+using BlueMail.Antispam;
 using BlueMail.Application.Features.Antispam;
 using BlueMail.Application.Features.Calendar;
 using BlueMail.Application.Features.Mail;
@@ -52,6 +54,31 @@ public sealed class RegexTimeTests
         var watch = Stopwatch.StartNew();
         await scanner.ScanAsync(new MemoryStream(page), "login.html");
         watch.Elapsed.Should().BeLessThan(Limit);
+    }
+
+    [Theory]
+    [InlineData("a")]
+    [InlineData("a.")]
+    public void A_hostile_sender_name_is_scored_quickly(string unit) => Quick(() => SpamRules.Score(new SpamInput
+    {
+        RemoteIp = IPAddress.Parse("203.0.113.10"), Spf = "pass", Dmarc = "pass", FromAddress = "an@partner.example", FromName = Repeat(unit),
+        Date = DateTimeOffset.UtcNow, HasMessageId = true, OurDomains = ["bluemail.test"], OurHostname = "mx.bluemail.test",
+    }, null));
+
+    [Fact]
+    public void A_hostile_style_attribute_is_sanitised_quickly() =>
+        Quick(() => MailHtml.Sanitize("<p style=\"" + Repeat("url(") + "\">x</p>", _ => null, u => u, false));
+
+    [Fact]
+    public void A_display_name_naming_a_domain_is_still_found()
+    {
+        var input = new SpamInput
+        {
+            RemoteIp = IPAddress.Parse("203.0.113.10"), Spf = "pass", Dmarc = "pass", FromAddress = "an@partner.example",
+            FromName = "Hỗ trợ support@bluemail.test", Date = DateTimeOffset.UtcNow, HasMessageId = true, OurDomains = ["bluemail.test"],
+            OurHostname = "mx.bluemail.test",
+        };
+        SpamRules.Score(input, null).Hits.Should().Contain(h => h.Code.StartsWith("FROM_NAME", StringComparison.Ordinal));
     }
 
     [Fact]

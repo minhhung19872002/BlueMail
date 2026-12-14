@@ -428,7 +428,7 @@ public static partial class SpamRules
         _ => 9,
     };
 
-    [GeneratedRegex(@"[\w.+-]+@[\w-]+(\.[\w-]+)+|\b([a-z0-9-]+\.)+(com|net|org|vn|io|co|uk|de|fr|jp|cn|ru|info|biz|bank|gov)\b", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"[\w.+-]+@[\w-]+(\.[\w-]+)+|\b([a-z0-9-]+\.)+(com|net|org|vn|io|co|uk|de|fr|jp|cn|ru|info|biz|bank|gov)\b", RegexOptions.IgnoreCase | RegexOptions.NonBacktracking)]
     private static partial Regex EmailOrDomain();
 
     [GeneratedRegex(@"^(?:https?://)?(?:www\.)?(?<host>(?:[\p{L}\p{N}-]+\.)+[\p{L}]{2,63})(?:[/:?#]\S*)?$", RegexOptions.IgnoreCase)]

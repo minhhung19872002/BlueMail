@@ -175,7 +175,7 @@ public static partial class MailHtml
         + ".bm-link-mismatch{outline:1px dashed #d93025}pre{white-space:pre-wrap}</style></head><body>"
         + body + "</body></html>";
 
-    [GeneratedRegex(@"url\s*\([^)]*\)", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"url\s*\([^)]*\)", RegexOptions.IgnoreCase | RegexOptions.NonBacktracking)]
     private static partial Regex CssUrl();
 
     [GeneratedRegex(@"^(?:https?://)?(?:www\.)?(?<host>(?:[\p{L}\p{N}-]+\.)+[\p{L}]{2,63})(?:[/:?#]\S*)?$", RegexOptions.IgnoreCase)]
