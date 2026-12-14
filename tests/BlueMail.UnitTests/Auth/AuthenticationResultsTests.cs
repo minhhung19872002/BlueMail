@@ -17,6 +17,18 @@ public class AuthenticationResultsTests
         return (Encoding.Latin1.GetString(target.ToArray()), removed);
     }
 
+    [Theory]
+    [InlineData("Received: x\r\nAuthentication-Results: (c (nes\\")] // fuzz auth-results #17901994: the message ends on a backslash inside a comment
+    [InlineData("Authentication-Results: (\\")]
+    [InlineData("Authentication-Results: (\\\r\n\r\nbody\r\n")]
+    public async Task A_field_that_ends_inside_a_comment_is_kept_not_a_crash(string message)
+    {
+        // BUG-159: the quoted-pair skip jumped past the end, and value[p..q] threw out of MX (451, retried forever).
+        var (text, removed) = await CopyAsync(message);
+        removed.Should().Be(0);
+        text.Should().Be(message);
+    }
+
     [Fact]
     public async Task Fields_only_the_receiving_mta_writes_are_removed_on_request()
     {

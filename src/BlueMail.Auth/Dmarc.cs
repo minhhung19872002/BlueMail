@@ -336,6 +336,8 @@ public static class AuthenticationResults
             }
         }
 
+        // A quoted-pair at the very end ("(c \\" as the last bytes, BDAT needs no final CRLF) steps past the end (BUG-159).
+        p = Math.Min(p, value.Length);
         string id;
         if (p < value.Length && value[p] == '"')
         {
