@@ -27,7 +27,8 @@ main() {
   test "$(sql "select count(*) from identity.groups where email in ('kinhdoanh@bluemail.test', 'kythuat@bluemail.test') and blue_id_group_id is not null and deleted_at is null")" = 2     || { echo "FAIL BlueID groups kinhdoanh@/kythuat@ not synced yet (start the API, wait for blueid-directory-sync)"; exit 1; }
 
   # 1. SMTP behaviour (python smtplib / raw sockets as the reference client)
-  MSYS_NO_PATHCONV=1 $tools python /work/tests/interop/mx_checks.py "$marker" || fail=1
+  # With BM_DEV_APP_PASSWORD (admin@'s app password, as for phase 11) the forged Authentication-Results check reads back over IMAP.
+  MSYS_NO_PATHCONV=1 $tools python /work/tests/interop/mx_checks.py "$marker" ${BM_DEV_APP_PASSWORD:+"$BM_DEV_APP_PASSWORD"} || fail=1
 
   # 2. Real MTA path: Postfix of doitac.test (DKIM-signing, SPF-listed) relays to mx.bluemail.test
   $tools swaks --server 10.77.0.30 --from an@doitac.test --to minh.jensen@bluemail.test --header "Subject: postfix $marker" \

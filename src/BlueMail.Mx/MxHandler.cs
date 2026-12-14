@@ -368,16 +368,16 @@ public sealed class MxHandler(
             }
         }
 
-        // Trace headers prepended to the stored copy (RFC 5321 4.4, RFC 8601). Forged Authentication-Results using
-        // our authserv-id are not trusted (they stay in the stored message, but our header is first and the
-        // UI reads only the stored auth_results column).
+        // Trace headers prepended to the stored copy (RFC 5321 4.4, RFC 8601). Authentication-Results fields that
+        // arrive with our authserv-id can only be forged: they are removed (RFC 8601 section 5), so mail programs
+        // reading the stored message over IMAP see only ours. Checks above ran on the message as received.
         var arHeader = AuthenticationResults.Build(options.AuthServId, spf, session.From?.Address, dkim, dmarc, arc);
         var received = BuildReceived(session);
         await using var final = new FileStream(Path.Combine(Path.GetTempPath(), "bm-mx-" + Guid.NewGuid().ToString("N")), FileMode.CreateNew,
             FileAccess.ReadWrite, FileShare.None, 81920, FileOptions.DeleteOnClose | FileOptions.Asynchronous);
         await final.WriteAsync(Encoding.UTF8.GetBytes(arHeader + received), ct);
         message.Position = 0;
-        await message.CopyToAsync(final, ct);
+        await AuthenticationResults.CopyWithoutForgedAsync(message, final, options.AuthServId, ct);
         final.Position = 0;
         var stored = MimeMessage.Parse(final);
         var facts = MessageFacts.Extract(stored, final);

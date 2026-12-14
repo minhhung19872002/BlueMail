@@ -245,6 +245,42 @@ def main():
             r.close()
     check("repeated bad commands close the connection (421)", too_many_errors)
 
+    def forged_auth_results():
+        # RFC 8601 section 5: an Authentication-Results field claiming our authserv-id (BM_MAIL_HOSTNAME) is removed;
+        # one of another server stays. Read back over IMAP with admin@'s app password (argv[2]) when given.
+        subject = f"forged-ar {marker}"
+        m = message(subject)
+        m["Authentication-Results"] = "mx.bluemail.test; spf=pass smtp.mailfrom=bank.test; dkim=pass header.d=bank.test; dmarc=pass"
+        m["Authentication-Results"] = "relay.example.test; spf=none"
+        with smtplib.SMTP(MX, 25, local_hostname="tools.example.test", timeout=30) as s:
+            s.send_message(m, from_addr="tester@example.test", to_addrs=["admin@bluemail.test"])
+        if len(sys.argv) < 3:
+            print("SKIP forged Authentication-Results read back: no app password for admin@ (argv[2])", flush=True)
+            return None
+        import imaplib
+        ctx = ssl.create_default_context(cafile="/work/deploy/dev/tls/cert.pem")
+        for _ in range(30):
+            c = imaplib.IMAP4_SSL("imap.bluemail.test", 993, ssl_context=ctx)
+            try:
+                c.login("admin@bluemail.test", sys.argv[2])
+                c.select("INBOX", readonly=True)
+                _, found = c.uid("SEARCH", None, "SUBJECT", f'"{subject}"')
+                uids = found[0].split()
+                if uids:
+                    _, data = c.uid("FETCH", uids[-1], "(BODY.PEEK[HEADER])")
+                    header = data[0][1].decode("latin-1").replace("\r\n\t", " ").replace("\r\n ", " ")
+                    ours = [l for l in header.split("\r\n") if l.lower().startswith("authentication-results:")
+                            and l.split(":", 1)[1].strip().lower().startswith("mx.bluemail.test")]
+                    other = [l for l in header.split("\r\n") if l.lower().startswith("authentication-results: relay.example.test")]
+                    if len(ours) != 1 or "bank.test" in ours[0]:
+                        return f"our authserv-id fields: {ours}"
+                    return len(other) == 1 or "the other server's field was removed"
+            finally:
+                c.logout()
+            time.sleep(1)
+        return "message not in admin@'s INBOX after 30 s"
+    check("forged Authentication-Results with our authserv-id is removed (RFC 8601 5)", forged_auth_results)
+
     ok = all(r["ok"] for r in results)
     print(json.dumps({"marker": marker, "passed": sum(r["ok"] for r in results), "total": len(results)}))
     sys.exit(0 if ok else 1)

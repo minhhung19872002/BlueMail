@@ -192,4 +192,153 @@ public static class AuthenticationResults
         : "\"" + v.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("\"", "\\\"", StringComparison.Ordinal) + "\"";
 
     private static string Comment(string s) => s.Replace("(", "[", StringComparison.Ordinal).Replace(")", "]", StringComparison.Ordinal);
+
+    /// <summary>Header blocks larger than this are copied as they are (the MX limits header size well below it).</summary>
+    public const int MaxHeaderBytes = 1024 * 1024;
+
+    /// <summary>
+    /// Copies a message from <paramref name="source"/> (its current position) to <paramref name="target"/> without the
+    /// Authentication-Results fields that claim our <paramref name="authServId"/> (RFC 8601 section 5: an MTA must delete
+    /// such fields arriving from outside, they could only be forged). Other fields, their order and the body stay byte for byte.
+    /// Returns how many fields were removed.
+    /// </summary>
+    public static async Task<int> CopyWithoutForgedAsync(Stream source, Stream target, string authServId, CancellationToken ct)
+    {
+        var head = new MemoryStream();
+        var buffer = new byte[8192];
+        var end = -1;
+        while (end < 0 && head.Length < MaxHeaderBytes)
+        {
+            var n = await source.ReadAsync(buffer, ct);
+            if (n == 0)
+            {
+                break;
+            }
+
+            head.Write(buffer, 0, n);
+            end = HeaderEnd(head.GetBuffer().AsSpan(0, (int)head.Length));
+        }
+
+        if (end < 0 && head.Length >= MaxHeaderBytes)
+        {
+            await target.WriteAsync(head.GetBuffer().AsMemory(0, (int)head.Length), ct);
+            await source.CopyToAsync(target, ct);
+            return 0;
+        }
+
+        var headerLength = end < 0 ? (int)head.Length : end;
+        var (kept, removed) = WithoutForged(head.GetBuffer().AsSpan(0, headerLength), authServId);
+        if (removed == 0)
+        {
+            await target.WriteAsync(head.GetBuffer().AsMemory(0, (int)head.Length), ct);
+        }
+        else
+        {
+            await target.WriteAsync(kept, ct);
+            await target.WriteAsync(head.GetBuffer().AsMemory(headerLength, (int)head.Length - headerLength), ct);
+        }
+
+        await source.CopyToAsync(target, ct);
+        return removed;
+    }
+
+    private static (byte[] Kept, int Removed) WithoutForged(ReadOnlySpan<byte> bytes, string authServId)
+    {
+        var headerLength = bytes.Length;
+        var removed = 0;
+        var kept = new MemoryStream(headerLength);
+        var i = 0;
+        while (i < headerLength)
+        {
+            // One field: its first line and every folded line after it.
+            var start = i;
+            do
+            {
+                var lf = bytes[i..headerLength].IndexOf((byte)'\n');
+                i = lf < 0 ? headerLength : i + lf + 1;
+            }
+            while (i < headerLength && bytes[i] is (byte)' ' or (byte)'\t');
+
+            var field = bytes[start..i];
+            if (IsForged(field, authServId))
+            {
+                removed++;
+            }
+            else
+            {
+                kept.Write(field);
+            }
+        }
+
+        return (kept.ToArray(), removed);
+    }
+
+    /// <summary>Index just past the header block's last field line (the empty line starts there), or -1 when not seen yet.</summary>
+    private static int HeaderEnd(ReadOnlySpan<byte> bytes)
+    {
+        if (bytes.StartsWith("\r\n"u8) || bytes.StartsWith("\n"u8))
+        {
+            return 0;
+        }
+
+        var crlf = bytes.IndexOf("\n\r\n"u8);
+        var lf = bytes.IndexOf("\n\n"u8);
+        var at = crlf < 0 ? lf : lf < 0 ? crlf : Math.Min(crlf, lf);
+        return at < 0 ? -1 : at + 1;
+    }
+
+    private static bool IsForged(ReadOnlySpan<byte> field, string authServId)
+    {
+        var colon = field.IndexOf((byte)':');
+        if (colon <= 0 || !Encoding.ASCII.GetString(field[..colon]).TrimEnd(' ', '\t').Equals("Authentication-Results", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        // authserv-id = value, after optional CFWS (RFC 8601 2.2); comments may nest.
+        var value = Encoding.Latin1.GetString(field[(colon + 1)..]);
+        var p = 0;
+        var depth = 0;
+        while (p < value.Length)
+        {
+            var c = value[p];
+            if (depth > 0)
+            {
+                depth += c == '(' ? 1 : c == ')' ? -1 : 0;
+                p += c == '\\' ? 2 : 1;
+            }
+            else if (c == '(')
+            {
+                depth = 1;
+                p++;
+            }
+            else if (c is ' ' or '\t' or '\r' or '\n')
+            {
+                p++;
+            }
+            else
+            {
+                break;
+            }
+        }
+
+        string id;
+        if (p < value.Length && value[p] == '"')
+        {
+            var close = value.IndexOf('"', p + 1);
+            id = close < 0 ? value[(p + 1)..] : value[(p + 1)..close];
+        }
+        else
+        {
+            var q = p;
+            while (q < value.Length && value[q] is not (';' or ' ' or '\t' or '\r' or '\n' or '('))
+            {
+                q++;
+            }
+
+            id = value[p..q];
+        }
+
+        return id.Equals(authServId, StringComparison.OrdinalIgnoreCase);
+    }
 }
