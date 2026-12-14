@@ -505,4 +505,17 @@ public class CharsetRegressionTests
         EncodedWords.Decode("=?utf-7?Q?abc?=").Should().Be("abc");
         Charsets.Decode("Grüße"u8.ToArray(), "UTF-7").Should().Be("Grüße");
     }
+
+    // docs/08 BUG-157: every label a stranger wrote stayed in a process-wide cache for good.
+    [Fact]
+    public void Charset_labels_from_strangers_do_not_grow_the_cache_without_bound()
+    {
+        for (var i = 0; i < 10_000; i++)
+        {
+            EncodedWords.Decode($"=?x-junk-{i}-{Guid.NewGuid():N}?Q?abc?=").Should().Be("abc");
+        }
+
+        Charsets.CachedLabels.Should().BeLessThanOrEqualTo(Charsets.MaxCachedLabels);
+        Charsets.GetEncoding("windows-1251")!.GetString([0xC4]).Should().Be("Д", "a known charset still resolves once the cache is full");
+    }
 }

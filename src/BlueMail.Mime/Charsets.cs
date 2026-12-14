@@ -62,7 +62,21 @@ public static class Charsets
             return null;
         }
 
-        return Cache.GetOrAdd(label.Trim().Trim('"'), static name =>
+        var key = label.Trim().Trim('"');
+        if (Cache.TryGetValue(key, out var hit))
+        {
+            return hit;
+        }
+
+        var resolved = Resolve(key);
+        if (Cache.Count < MaxCachedLabels)
+        {
+            Cache.TryAdd(key, resolved); // labels are the sender's text: a full cache answers without remembering more
+        }
+
+        return resolved;
+
+        static Encoding? Resolve(string name)
         {
             if (Aliases.TryGetValue(name, out var real))
             {
@@ -78,8 +92,13 @@ public static class Charsets
             {
                 return null; // unknown label, or disabled by .NET (UTF-7)
             }
-        });
+        }
     }
+
+    /// <summary>The most labels the process remembers (real charsets are a few dozen; the rest is strangers' junk).</summary>
+    internal const int MaxCachedLabels = 1024;
+
+    internal static int CachedLabels => Cache.Count;
 
     public static bool IsValidUtf8(ReadOnlySpan<byte> bytes) => System.Text.Unicode.Utf8.IsValid(bytes);
 
