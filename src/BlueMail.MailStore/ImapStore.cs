@@ -199,6 +199,30 @@ public sealed partial class PgMailStore
         return map;
     }
 
+    /// <summary>What SORT compares (RFC 5256 3, RFC 5957): decoded subject, the first From / To / Cc address and name, the Date header.</summary>
+    public async Task<IReadOnlyDictionary<Guid, ImapSortMeta>> ImapSortMetaAsync(MailboxAccess access, IReadOnlyCollection<Guid> ids, CancellationToken ct = default)
+    {
+        access.Require(MailboxRights.Read);
+        var c = await OpenConnAsync(ct);
+        await using var cmd = new NpgsqlCommand("""
+            SELECT id, coalesce(subject, ''), from_addr, from_name, to_addrs->0->>'address', to_addrs->0->>'name', cc_addrs->0->>'address', sent_at
+            FROM mail.messages WHERE tenant_id = @t AND mailbox_id = @mb AND id = ANY(@ids)
+            """, c);
+        cmd.Parameters.AddWithValue("t", access.TenantId);
+        cmd.Parameters.AddWithValue("mb", access.MailboxId);
+        cmd.Parameters.AddWithValue("ids", ids.ToArray());
+        var map = new Dictionary<Guid, ImapSortMeta>();
+        await using var rd = await cmd.ExecuteReaderAsync(ct);
+        while (await rd.ReadAsync(ct))
+        {
+            string? Text(int i) => rd.IsDBNull(i) ? null : rd.GetString(i);
+            map[rd.GetGuid(0)] = new ImapSortMeta(rd.GetString(1), Text(2), Text(3), Text(4), Text(5), Text(6),
+                rd.IsDBNull(7) ? null : rd.GetFieldValue<DateTimeOffset>(7));
+        }
+
+        return map;
+    }
+
     /// <summary>Messages whose indexed text (subject, people, file names, body) contains all the words (SEARCH BODY / TEXT).</summary>
     public async Task<IReadOnlySet<Guid>> ImapTextMatchAsync(MailboxAccess access, IReadOnlyCollection<Guid> ids, string text, CancellationToken ct = default)
     {
@@ -270,5 +294,7 @@ public sealed partial class PgMailStore
         (await db.Labels.IgnoreQueryFilters().Where(l => l.MailboxId == access.MailboxId && l.TenantId == access.TenantId && !l.ImapSubscribed && l.DeletedAt == null)
             .Select(l => l.Id).ToListAsync(ct)).ToHashSet();
 }
+
+public sealed record ImapSortMeta(string Subject, string? FromAddr, string? FromName, string? ToAddr, string? ToName, string? CcAddr, DateTimeOffset? SentAt);
 
 public sealed record ImapSearchMeta(string From, string To, string Cc, string Bcc, string Subject, DateTimeOffset? SentAt);

@@ -125,7 +125,7 @@ internal sealed partial class ImapSession(
         }
         else
         {
-            caps.AddRange(["UIDPLUS", "MOVE", "SPECIAL-USE", "LIST-EXTENDED", "CONDSTORE", "QRESYNC", "ESEARCH"]);
+            caps.AddRange(["UIDPLUS", "MOVE", "SPECIAL-USE", "LIST-EXTENDED", "CONDSTORE", "QRESYNC", "ESEARCH", "SORT", "SORT=DISPLAY"]);
             if (!_w.Compressed)
             {
                 caps.Add("COMPRESS=DEFLATE");
@@ -497,7 +497,7 @@ internal sealed partial class ImapSession(
 
         if (_sel is null)
         {
-            throw new ImapBadException(cmd is "FETCH" or "STORE" or "SEARCH" or "COPY" or "MOVE" or "EXPUNGE" or "CLOSE" or "UNSELECT" or "CHECK"
+            throw new ImapBadException(cmd is "FETCH" or "STORE" or "SEARCH" or "SORT" or "COPY" or "MOVE" or "EXPUNGE" or "CLOSE" or "UNSELECT" or "CHECK"
                 ? "No mailbox selected" : "Unknown command " + cmd);
         }
 
@@ -547,6 +547,9 @@ internal sealed partial class ImapSession(
                 return true;
             case "SEARCH":
                 await SearchAsync(tag, uid, p, ct);
+                return true;
+            case "SORT":
+                await SortAsync(tag, uid, p, ct);
                 return true;
             case "COPY" or "MOVE":
                 await CopyAsync(tag, uid, cmd == "MOVE", p, ct);

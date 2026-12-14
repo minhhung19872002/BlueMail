@@ -64,6 +64,25 @@ internal sealed partial class ImapSession
             i += 2;
         }
 
+        var (root, hits) = await MatchAsync(values, i, ct);
+        var numbers = hits.Select(h => uid ? h.Row.Uid : h.Seq).ToList();
+        if (returns is not null)
+        {
+            _w.Line(Esearch(tag, uid, returns, hits, numbers, ContainsModseq(root)));
+        }
+        else
+        {
+            var modseq = ContainsModseq(root) && hits.Count > 0 ? $" (MODSEQ {hits.Max(h => h.Row.Modseq)})" : "";
+            _w.Line("* SEARCH" + string.Concat(numbers.Select(x => " " + x.ToString(CultureInfo.InvariantCulture))) + modseq);
+        }
+
+        await RefreshAsync(allowExpunge: uid, ct);
+        Ok(tag, (uid ? "UID " : "") + "SEARCH completed");
+    }
+
+    /// <summary>The search criteria from <paramref name="i"/> on, and the messages of the selected folder that match them.</summary>
+    private async Task<(Crit Root, List<(int Seq, ImapMessageRow Row)> Hits)> MatchAsync(List<ImapValue> values, int i, CancellationToken ct)
+    {
         var items = new List<Crit>();
         while (i < values.Count)
         {
@@ -87,19 +106,61 @@ internal sealed partial class ImapSession
             }
         }
 
-        var numbers = hits.Select(h => uid ? h.Row.Uid : h.Seq).ToList();
-        if (returns is not null)
+        return (root, hits);
+    }
+
+    // ---- SORT (RFC 5256 3, SORT=DISPLAY RFC 5957) ----
+
+    private static readonly HashSet<string> SortKeys = new(StringComparer.Ordinal) { "ARRIVAL", "CC", "DATE", "FROM", "SIZE", "SUBJECT", "TO", "DISPLAYFROM", "DISPLAYTO" };
+
+    private async Task SortAsync(string tag, bool uid, ImapParser p, CancellationToken ct)
+    {
+        p.SkipSpaces();
+        var values = p.ReadAll();
+        if (values.Count < 3 || values[0] is not ImapList program)
         {
-            _w.Line(Esearch(tag, uid, returns, hits, numbers, ContainsModseq(root)));
-        }
-        else
-        {
-            var modseq = ContainsModseq(root) && hits.Count > 0 ? $" (MODSEQ {hits.Max(h => h.Row.Modseq)})" : "";
-            _w.Line("* SEARCH" + string.Concat(numbers.Select(x => " " + x.ToString(CultureInfo.InvariantCulture))) + modseq);
+            throw new ImapBadException("SORT needs (criteria) charset search-keys");
         }
 
+        var keys = new List<(string Key, bool Reverse)>();
+        var reverse = false;
+        foreach (var v in program.Items)
+        {
+            var k = (v.AsText() ?? "").ToUpperInvariant();
+            if (k == "REVERSE" && !reverse)
+            {
+                reverse = true;
+                continue;
+            }
+
+            if (!SortKeys.Contains(k))
+            {
+                throw new ImapBadException("Unknown sort criterion");
+            }
+
+            keys.Add((k, reverse));
+            reverse = false;
+        }
+
+        if (keys.Count == 0 || reverse)
+        {
+            throw new ImapBadException("Invalid sort criteria");
+        }
+
+        var cs = (values[1].AsText() ?? "").ToUpperInvariant();
+        if (cs is not ("UTF-8" or "US-ASCII"))
+        {
+            throw new ImapNoException("Charset not supported", "BADCHARSET (UTF-8 US-ASCII)");
+        }
+
+        var (_, hits) = await MatchAsync(values, 2, ct);
+        IReadOnlyDictionary<Guid, ImapSortMeta> meta = keys.Any(k => k.Key is not ("ARRIVAL" or "SIZE"))
+            ? await WithStoreAsync(s => s.ImapSortMetaAsync(_access!, hits.Select(h => h.Row.MessageId).ToList(), ct))
+            : new Dictionary<Guid, ImapSortMeta>();
+        var sorted = ImapSort.Order(hits.Select(h => new ImapSort.Item(h.Seq, h.Row, meta.GetValueOrDefault(h.Row.MessageId))).ToList(), keys);
+        _w.Line("* SORT" + string.Concat(sorted.Select(x => " " + (uid ? x.Row.Uid : x.Seq).ToString(CultureInfo.InvariantCulture))));
         await RefreshAsync(allowExpunge: uid, ct);
-        Ok(tag, (uid ? "UID " : "") + "SEARCH completed");
+        Ok(tag, (uid ? "UID " : "") + "SORT completed");
     }
 
     /// <summary>
