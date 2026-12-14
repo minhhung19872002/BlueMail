@@ -128,7 +128,7 @@ internal sealed partial class ImapSession(
         }
         else
         {
-            caps.AddRange(["UIDPLUS", "MOVE", "SPECIAL-USE", "LIST-EXTENDED", "CONDSTORE", "QRESYNC", "ESEARCH", "SEARCHRES", "SORT", "SORT=DISPLAY", "ESORT", "THREAD=ORDEREDSUBJECT", "THREAD=REFERENCES", "MULTIAPPEND", "BINARY", "CATENATE", "CONTEXT=SEARCH", "CONTEXT=SORT", "PARTIAL", "UIDBATCHES", "NOTIFY"]);
+            caps.AddRange(["UIDPLUS", "MOVE", "SPECIAL-USE", "LIST-EXTENDED", "CONDSTORE", "QRESYNC", "ESEARCH", "SEARCHRES", "SORT", "SORT=DISPLAY", "ESORT", "THREAD=ORDEREDSUBJECT", "THREAD=REFERENCES", "MULTIAPPEND", "BINARY", "CATENATE", "CONTEXT=SEARCH", "CONTEXT=SORT", "PARTIAL", "UIDBATCHES", "NOTIFY", "URLAUTH"]);
             if (!_w.Compressed)
             {
                 caps.Add("COMPRESS=DEFLATE");
@@ -457,6 +457,15 @@ internal sealed partial class ImapSession(
                 return true;
             case "NOTIFY":
                 await NotifyAsync(tag, p, ct);
+                return true;
+            case "GENURLAUTH":
+                await GenUrlAuthAsync(tag, p, ct);
+                return true;
+            case "URLFETCH":
+                await UrlFetchCommandAsync(tag, p, ct);
+                return true;
+            case "RESETKEY":
+                await ResetKeyAsync(tag, p, ct);
                 return true;
             case "SELECT" or "EXAMINE":
                 await SelectAsync(tag, cmd == "EXAMINE", p, ct);

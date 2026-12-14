@@ -741,3 +741,17 @@ có hai vai trò này cho quản trị nền tảng mẫu (`OidcLogin`).
 
 Phương án bỏ: chỉ `PLATFORM_ADMIN` (mọi người điều hành BlueID thành quản trị nền tảng thư, rộng hơn cần); tự đọc mã tenant nền tảng
 (BlueMail phải biết cấu hình của BlueID).
+
+## D50. URLAUTH của IMAP: khoá theo thư mục, HMAC-SHA256, chỉ `user+` và `authuser` cùng tổ chức (2026-12-14)
+
+Bối cảnh: RFC 4467 (URLAUTH) cho chủ thư ký một URL IMAP để người khác (hoặc máy chủ gửi, BURL) đọc đúng phần thư đó mà không
+cần mật khẩu của chủ. RFC để máy chủ tự chọn cơ chế `INTERNAL` và tự quyết định cấp những định danh truy cập nào.
+
+Quyết định: mỗi thư mục có một khoá ngẫu nhiên 32 byte (`mail.urlauth_keys`, tạo lúc GENURLAUTH đầu tiên); token = HMAC-SHA256 của
+phần URL đến hết định danh truy cập, so sánh thời gian hằng. RESETKEY xoá khoá, mọi URL cũ hết giá trị. Chỉ chủ ký URL của chính
+mình; chỉ cấp `user+<địa chỉ>` (đúng người đó) và `authuser` (người đã đăng nhập **cùng tenant**); không cấp `anonymous` và `submit+`
+(Submission của BlueMail chưa có BURL). URLFETCH mọi lỗi đều trả NIL như nhau (không lộ thư nào tồn tại). Không có URLAUTH=BINARY.
+Phép thử: unit `ImapUrlTests`; integration `MailProtocolTests.Urlauth…` (người khác cùng tổ chức, token giả, RESETKEY).
+
+Phương án bỏ: `anonymous` (URL lọt ra ngoài thì ai cũng đọc được thư); một khoá cho cả hộp thư (RESETKEY một thư mục sẽ huỷ cả
+URL của thư mục khác); HMAC-SHA1 như ví dụ của RFC (đã có SHA-256 trong BCL).

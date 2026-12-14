@@ -5838,6 +5838,39 @@ namespace BlueMail.Infrastructure.Persistence.Migrations
                     b.ToTable("uploads", "mail");
                 });
 
+            modelBuilder.Entity("BlueMail.Domain.Mail.UrlAuthKey", b =>
+                {
+                    b.Property<Guid>("MailboxId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("mailbox_id");
+
+                    b.Property<Guid>("LabelId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("label_id");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<byte[]>("Key")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("bytea")
+                        .HasColumnName("key");
+
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("tenant_id");
+
+                    b.HasKey("MailboxId", "LabelId")
+                        .HasName("pk_urlauth_keys");
+
+                    b.HasIndex("LabelId")
+                        .HasDatabaseName("ix_urlauth_keys_label_id");
+
+                    b.ToTable("urlauth_keys", "mail");
+                });
+
             modelBuilder.Entity("BlueMail.Domain.Mail.UserSettings", b =>
                 {
                     b.Property<Guid>("UserId")
@@ -7533,6 +7566,23 @@ namespace BlueMail.Infrastructure.Persistence.Migrations
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired()
                         .HasConstraintName("fk_trusted_image_senders_mailboxes_mailbox_id");
+                });
+
+            modelBuilder.Entity("BlueMail.Domain.Mail.UrlAuthKey", b =>
+                {
+                    b.HasOne("BlueMail.Domain.Mail.Label", null)
+                        .WithMany()
+                        .HasForeignKey("LabelId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_urlauth_keys_labels_label_id");
+
+                    b.HasOne("BlueMail.Domain.Mail.Mailbox", null)
+                        .WithMany()
+                        .HasForeignKey("MailboxId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_urlauth_keys_mailboxes_mailbox_id");
                 });
 
             modelBuilder.Entity("BlueMail.Domain.Tenants.DkimKey", b =>

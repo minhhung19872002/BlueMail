@@ -525,6 +525,41 @@ public class MailProtocolTests(StackFixture stack)
             (await Run($"DELETE {box}"))[^1].Should().Contain(" OK");
         });
 
+    [Fact]
+    public async Task Urlauth_lets_the_owner_sign_urls_that_others_fetch_until_resetkey() =>
+        await RawImapAsync("tuan@bluemail.test", "tuan tuan tuan tuan", async Run =>
+        {
+            // RFC 4467.
+            var box = "Url" + Guid.NewGuid().ToString("N")[..6];
+            var msg = "From: a@doitac.test\r\nSubject: url\r\n\r\nsecret body\r\n";
+            (await Run($"CREATE {box}"))[^1].Should().Contain(" OK");
+            var uid = System.Text.RegularExpressions.Regex.Match((await Run($"APPEND {box} {{{msg.Length}+}}\r\n{msg}"))[^1], @"APPENDUID \d+ (\d+)").Groups[1].Value;
+            var url = $"imap://tuan@bluemail.test@imap.test/{box}/;uid={uid}/;section=text";
+            string Signed(List<string> lines) => lines[0].Split(' ', 3)[2].Trim('"');
+
+            var mine = Signed(await Run($"GENURLAUTH \"{url};urlauth=user+tuan@bluemail.test\" INTERNAL"));
+            mine.Should().MatchRegex(@";urlauth=user\+tuan@bluemail\.test:internal:[0-9a-f]{64}$");
+            var anyone = Signed(await Run($"GENURLAUTH \"{url};urlauth=authuser\" INTERNAL"));
+            (await Run($"GENURLAUTH \"{url};urlauth=anonymous\" INTERNAL"))[^1].Should().Contain("NO [BADURL");
+            (await Run($"GENURLAUTH \"imap://quang@bluemail.test@imap.test/INBOX/;uid=1;urlauth=authuser\" INTERNAL"))[^1].Should().Contain("NO [BADURL",
+                "only the owner signs");
+
+            var fetched = await Run($"URLFETCH \"{mine}\" \"{mine[..^4]}0000\"");
+            fetched.Should().Contain("secret body").And.Contain(l => l.EndsWith(" NIL", StringComparison.Ordinal), "a forged token gets nothing");
+
+            // Another person of the organisation: only the authuser URL works for them.
+            await RawImapAsync("quang@bluemail.test", "qqqq wwww eeee rrrr", async Other =>
+            {
+                var theirs = await Other($"URLFETCH \"{anyone}\" \"{mine}\"");
+                theirs.Should().Contain("secret body");
+                theirs.Should().Contain(l => l.EndsWith(" NIL", StringComparison.Ordinal), "user+tuan is for tuan only");
+            });
+
+            (await Run($"RESETKEY {box} INTERNAL"))[^1].Should().Contain(" OK");
+            (await Run($"URLFETCH \"{mine}\""))[0].Should().EndWith(" NIL", "RESETKEY made the old URLs worthless");
+            (await Run($"DELETE {box}"))[^1].Should().Contain(" OK");
+        });
+
     /// <summary>An IMAP session in this process over TLS, signed in with an app password; the body sends raw commands.</summary>
     private Task RawImapAsync(string email, string appPassword, Func<Func<string, Task<List<string>>>, Task> body) =>
         RawImapAsync(email, appPassword, (run, _) => body(run));

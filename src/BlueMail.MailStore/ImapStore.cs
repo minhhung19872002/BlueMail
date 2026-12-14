@@ -305,6 +305,45 @@ public sealed partial class PgMailStore
         }
     }
 
+    /// <summary>
+    /// The URLAUTH (RFC 4467) key of a folder: a fresh random one is made when <paramref name="create"/> (GENURLAUTH); null when there
+    /// is none (URLFETCH after RESETKEY: every URL signed with the old key is worthless).
+    /// </summary>
+    public async Task<byte[]?> ImapUrlKeyAsync(MailboxAccess access, Guid labelId, bool create, CancellationToken ct = default)
+    {
+        access.Require(MailboxRights.Read);
+        if (create)
+        {
+            var key = System.Security.Cryptography.RandomNumberGenerator.GetBytes(32);
+            var now = DateTimeOffset.UtcNow;
+            await db.Database.ExecuteSqlInterpolatedAsync($"""
+                INSERT INTO mail.urlauth_keys (tenant_id, mailbox_id, label_id, key, created_at)
+                SELECT {access.TenantId}, {access.MailboxId}, l.id, {key}, {now} FROM mail.labels l
+                WHERE l.id = {labelId} AND l.tenant_id = {access.TenantId} AND l.mailbox_id = {access.MailboxId}
+                ON CONFLICT DO NOTHING
+                """, ct);
+        }
+
+        return await db.UrlAuthKeys.IgnoreQueryFilters()
+            .Where(k => k.TenantId == access.TenantId && k.MailboxId == access.MailboxId && k.LabelId == labelId).Select(k => k.Key).FirstOrDefaultAsync(ct);
+    }
+
+    /// <summary>The person of the tenant whose address this is (the owner named in an IMAP URL), or null.</summary>
+    public async Task<Guid?> ImapUserByEmailAsync(Guid tenantId, string email, CancellationToken ct = default)
+    {
+        var lower = email.ToLowerInvariant();
+        return await db.Users.IgnoreQueryFilters().Where(u => u.TenantId == tenantId && u.PrimaryEmail.ToLower() == lower && u.DeletedAt == null)
+            .Select(u => (Guid?)u.Id).FirstOrDefaultAsync(ct);
+    }
+
+    /// <summary>RESETKEY (RFC 4467 6.1): drops the URLAUTH key of one folder, or of every folder of the mailbox.</summary>
+    public async Task ImapResetUrlKeysAsync(MailboxAccess access, Guid? labelId, CancellationToken ct = default)
+    {
+        access.Require(MailboxRights.Read);
+        await db.UrlAuthKeys.IgnoreQueryFilters()
+            .Where(k => k.TenantId == access.TenantId && k.MailboxId == access.MailboxId && (labelId == null || k.LabelId == labelId)).ExecuteDeleteAsync(ct);
+    }
+
     /// <summary>Drops a subscribed name without a folder (UNSUBSCRIBE, or a folder of that name is created again); false if it was not there.</summary>
     public async Task<bool> RemoveOrphanSubscriptionAsync(MailboxAccess access, string name, CancellationToken ct = default)
     {

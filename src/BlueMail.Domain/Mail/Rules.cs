@@ -182,3 +182,16 @@ public class InviteResponse : ITenantOwned
 
     public DateTimeOffset RespondedAt { get; set; }
 }
+
+/// <summary>
+/// URLAUTH (RFC 4467) access key of one folder: the secret the INTERNAL mechanism signs IMAP URLs with. RESETKEY deletes it,
+/// which makes every URL signed with it worthless.
+/// </summary>
+public class UrlAuthKey : ITenantOwned
+{
+    public Guid TenantId { get; set; }
+    public Guid MailboxId { get; set; }
+    public Guid LabelId { get; set; }
+    public byte[] Key { get; set; } = [];
+    public DateTimeOffset CreatedAt { get; set; }
+}

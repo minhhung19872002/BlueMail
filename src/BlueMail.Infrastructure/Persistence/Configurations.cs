@@ -842,6 +842,18 @@ internal sealed class CalendarFeedConfig : IEntityTypeConfiguration<BlueMail.Dom
     }
 }
 
+internal sealed class UrlAuthKeyConfig : IEntityTypeConfiguration<UrlAuthKey>
+{
+    public void Configure(EntityTypeBuilder<UrlAuthKey> b)
+    {
+        b.ToTable("urlauth_keys", "mail");
+        b.HasKey(x => new { x.MailboxId, x.LabelId });
+        b.Property(x => x.Key).HasMaxLength(32);
+        b.HasOne<Mailbox>().WithMany().HasForeignKey(x => x.MailboxId).OnDelete(DeleteBehavior.Cascade);
+        b.HasOne<Label>().WithMany().HasForeignKey(x => x.LabelId).OnDelete(DeleteBehavior.Cascade);
+    }
+}
+
 internal sealed class InviteMessageConfig : IEntityTypeConfiguration<InviteMessage>
 {
     public void Configure(EntityTypeBuilder<InviteMessage> b)

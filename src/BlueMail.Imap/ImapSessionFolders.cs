@@ -22,9 +22,10 @@ internal sealed partial class ImapSession
         [SystemLabels.Important] = ("Important", "\\Important"),
     };
 
-    private async Task<List<Folder>> FoldersAsync(CancellationToken ct)
+    private async Task<List<Folder>> FoldersAsync(CancellationToken ct, MailboxAccess? access = null)
     {
-        var (labels, unsubscribed) = await WithStoreAsync(async s => (await s.GetLabelsAsync(_access!, ct), await s.UnsubscribedAsync(_access!, ct)));
+        access ??= _access!;
+        var (labels, unsubscribed) = await WithStoreAsync(async s => (await s.GetLabelsAsync(access, ct), await s.UnsubscribedAsync(access, ct)));
         var byId = labels.ToDictionary(l => l.Id);
         string Path(LabelSummary l)
         {
@@ -742,100 +743,23 @@ internal sealed partial class ImapSession
     }
 
     /// <summary>
-    /// The bytes an IMAP URL (RFC 5092) names in this mailbox: "/folder[;UIDVALIDITY=n]/;UID=n[/;SECTION=s][/;PARTIAL=o[.l]]",
-    /// optionally after "imap://authority". Anything else, or anything that is not here, is NO [BADURL url] (RFC 4469).
+    /// The bytes a CATENATE URL names (RFC 4469): a URL of this mailbox, or a URLAUTH-authorized one read as URLFETCH reads it.
+    /// Anything else, or anything that is not there, is NO [BADURL url].
     /// </summary>
     private async Task<byte[]> ResolveUrlAsync(string url, CancellationToken ct)
     {
-        var bad = () => new ImapNoException("Bad URL", "BADURL " + url);
-        var path = url;
-        if (path.StartsWith("imap://", StringComparison.OrdinalIgnoreCase))
+        var parsed = ImapUrl.TryParse(url);
+        byte[]? data = null;
+        if (parsed is { Token: not null })
         {
-            var slash = path.IndexOf('/', 7);
-            path = slash < 0 ? "" : path[slash..];
+            data = await UrlFetchAsync(parsed, ct);
+        }
+        else if (parsed is { Access: null } && await UrlFolderAsync(_access!, parsed, ct) is { } folder)
+        {
+            data = await ReadUrlAsync(_access!, folder, parsed, ct);
         }
 
-        if (!path.StartsWith('/'))
-        {
-            throw bad();
-        }
-
-        var segments = path[1..].Split("/;");
-        var box = segments[0].TrimEnd('/');
-        long? validity = null;
-        var semi = box.IndexOf(";uidvalidity=", StringComparison.OrdinalIgnoreCase);
-        if (semi >= 0)
-        {
-            validity = long.TryParse(box[(semi + 13)..], NumberStyles.None, CultureInfo.InvariantCulture, out var v) ? v : throw bad();
-            box = box[..semi];
-        }
-
-        long? uid = null;
-        string section = "";
-        long partialFrom = 0;
-        long? partialLength = null;
-        foreach (var seg in segments.Skip(1).Select(x => x.TrimEnd('/')))
-        {
-            var eq = seg.IndexOf('=', StringComparison.Ordinal);
-            var (key, value) = eq < 0 ? (seg, "") : (seg[..eq].ToUpperInvariant(), Uri.UnescapeDataString(seg[(eq + 1)..]));
-            switch (key)
-            {
-                case "UID" when long.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var u) && u > 0:
-                    uid = u;
-                    break;
-                case "SECTION":
-                    section = value;
-                    break;
-                case "PARTIAL":
-                    var bits = value.Split('.');
-                    if (bits.Length > 2 || !long.TryParse(bits[0], NumberStyles.None, CultureInfo.InvariantCulture, out partialFrom))
-                    {
-                        throw bad();
-                    }
-
-                    if (bits.Length == 2)
-                    {
-                        partialLength = long.TryParse(bits[1], NumberStyles.None, CultureInfo.InvariantCulture, out var l) && l > 0 ? l : throw bad();
-                    }
-
-                    break;
-                default:
-                    throw bad();
-            }
-        }
-
-        var name = Uri.UnescapeDataString(box);
-        name = name.Equals("INBOX", StringComparison.OrdinalIgnoreCase) ? "INBOX" : name;
-        if (uid is null || await FindFolderAsync(name, ct) is not { } folder)
-        {
-            throw bad();
-        }
-
-        var bytes = await WithStoreAsync(async s =>
-        {
-            if (validity is { } want && (await s.ImapStatusAsync(_access!, folder.LabelId, ct)).UidValidity != want)
-            {
-                return null;
-            }
-
-            var rows = await s.ImapRowsAsync(_access!, folder.LabelId, [uid.Value], ct);
-            if (rows.Count == 0)
-            {
-                return null;
-            }
-
-            using var ms = new MemoryStream();
-            return await s.CopyRawAsync(_access!, rows[0].MessageId, ms, ct) ? ms.ToArray() : null;
-        });
-        var data = bytes is null ? null : new ImapMessageFormat(bytes).Section(section);
-        if (data is null)
-        {
-            throw bad();
-        }
-
-        var from = (int)Math.Min(partialFrom, data.LongLength);
-        var len = (int)Math.Min(partialLength ?? long.MaxValue, data.LongLength - from);
-        return data.AsSpan(from, len).ToArray();
+        return data ?? throw new ImapNoException("Bad URL", "BADURL " + url);
     }
 
     /// <summary>
