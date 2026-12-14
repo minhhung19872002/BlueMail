@@ -289,7 +289,7 @@ public sealed class ExportBuilder(BlueMailDbContext db, PgMailStore store, BlobS
 
     internal static string Csv(string v)
     {
-        if (v.Length > 0 && v[0] is '=' or '+' or '-' or '@')
+        if (v.Length > 0 && v[0] is '=' or '+' or '-' or '@' or '\t' or '\r') // OWASP CSV injection: tab and CR start one too
         {
             v = "'" + v;
         }

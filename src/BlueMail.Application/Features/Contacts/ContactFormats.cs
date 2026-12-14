@@ -675,7 +675,7 @@ public static class ContactCsv
         return sb.ToString();
     }
 
-    /// <summary>Quotes as RFC 4180; a leading = + - @ is prefixed so spreadsheets do not run it as a formula.</summary>
+    /// <summary>Quotes as RFC 4180; a leading = + - @ tab CR is prefixed so spreadsheets do not run it as a formula (OWASP).</summary>
     private static string Quote(string? v)
     {
         if (string.IsNullOrEmpty(v))
@@ -684,7 +684,7 @@ public static class ContactCsv
         }
 
         // "+84 912…" stays a phone number; "=HYPERLINK(…)" or "+cmd" does not stay a formula.
-        if (v[0] is '=' or '@' || (v[0] is '+' or '-' && (v.Length == 1 || !char.IsAsciiDigit(v[1]))))
+        if (v[0] is '=' or '@' or '\t' or '\r' || (v[0] is '+' or '-' && (v.Length == 1 || !char.IsAsciiDigit(v[1]))))
         {
             v = "'" + v;
         }

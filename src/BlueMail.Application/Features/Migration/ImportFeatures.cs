@@ -420,7 +420,7 @@ public sealed class ImportErrorsCsvHandler(BlueMailDbContext db, ICurrentUser me
     /// <summary>CSV cell; formulas are neutralised (a spreadsheet must not run text from an import as a formula).</summary>
     private static string Csv(string v)
     {
-        if (v.Length > 0 && v[0] is '=' or '+' or '-' or '@')
+        if (v.Length > 0 && v[0] is '=' or '+' or '-' or '@' or '\t' or '\r') // OWASP CSV injection: tab and CR start one too
         {
             v = "'" + v;
         }

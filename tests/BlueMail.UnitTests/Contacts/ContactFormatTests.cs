@@ -117,6 +117,15 @@ public class ContactCsvTests
         VCard.Read(vcf).Single().Should().Match<ContactCard>(c => c.Favorite && c.Categories.SequenceEqual(new[] { "Đội A" }));
     }
 
+    [Theory]
+    [InlineData("\t=1+1")]
+    [InlineData("\r=1+1")]
+    public void Export_neutralises_a_formula_behind_a_leading_tab_or_carriage_return(string name)
+    {
+        ContactCsv.Write([new ContactCard { DisplayName = name, Emails = [new LabeledValue("a@b.vn", "work")] }]).Should().Contain("'" + name);
+        BlueMail.Application.Features.Compliance.ExportBuilder.Csv(name).Should().Be("\"'" + name + "\"");
+    }
+
     [Fact]
     public void Export_round_trips_and_neutralises_spreadsheet_formulas_but_not_phone_numbers()
     {
