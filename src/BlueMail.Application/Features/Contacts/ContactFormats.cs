@@ -23,6 +23,9 @@ public sealed record ContactCard
     public string? Nickname { get; init; }
     public string? Manager { get; init; }
     public string? Anniversary { get; init; }
+
+    /// <summary>Group names (vCard CATEGORIES, RFC 6350 6.7.1): import puts the contact in groups of these names, export writes its groups.</summary>
+    public IReadOnlyList<string> Categories { get; init; } = [];
 }
 
 /// <summary>Contact birthdays: "YYYY-MM-DD" or "--MM-DD" (year unknown), as vCard writes them.</summary>
@@ -244,8 +247,15 @@ public static class VCard
             Nickname = Text("NICKNAME"),
             Manager = Text("X-MS-MANAGER") ?? Text("X-MANAGER"),
             Anniversary = Birthdays.Normalize(Text("ANNIVERSARY") ?? Text("X-ANNIVERSARY")),
+            Categories = Categories(props.Where(p => p.Name == "CATEGORIES").SelectMany(p => SplitUnescaped(p.Value, ','))),
         };
     }
+
+    /// <summary>Group names a card may bring: trimmed, at most 200 characters, 20 per card; Google's "myContacts"/"starred" are not groups.</summary>
+    public static IReadOnlyList<string> Categories(IEnumerable<string> names) =>
+        names.Select(x => x.Replace('\n', ' ').Trim()).Where(x => x.Length is > 0 and <= 200 && !x.Equals("myContacts", StringComparison.OrdinalIgnoreCase)
+                                                && !x.Equals("starred", StringComparison.OrdinalIgnoreCase))
+            .Distinct(StringComparer.Ordinal).Take(20).ToList();
 
     public static string Write(IEnumerable<ContactCard> cards)
     {
@@ -314,6 +324,11 @@ public static class VCard
             if (c.Notes is not null)
             {
                 Line(sb, "NOTE:" + Escape(c.Notes));
+            }
+
+            if (c.Categories.Count > 0)
+            {
+                Line(sb, "CATEGORIES:" + string.Join(',', c.Categories.Select(Escape)));
             }
 
             if (c.Photo is not null && c.PhotoType is not null)

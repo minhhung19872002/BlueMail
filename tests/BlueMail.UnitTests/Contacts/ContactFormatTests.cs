@@ -346,5 +346,15 @@ public class ContactDetailsTests
         (outlook.Nickname, outlook.Manager, outlook.Anniversary).Should().Be(("Bin", "Mr Lâm", "--10-20"));
         VCard.Read("BEGIN:VCARD\r\nVERSION:3.0\r\nFN:X\r\nX-ANNIVERSARY:2001-02-03\r\nEND:VCARD\r\n").Single().Anniversary.Should().Be("2001-02-03");
     }
-}
 
+    [Fact]
+    public void Categories_are_read_without_googles_system_groups_and_written_back_rfc_6350()
+    {
+        var cards = VCard.Read("BEGIN:VCARD\r\nVERSION:4.0\r\nFN:A\r\nCATEGORIES:myContacts,Friends,Work\\, Hanoi\r\nCATEGORIES: Friends ,starred,\r\nEND:VCARD\r\n");
+        cards.Single().Categories.Should().Equal("Friends", "Work, Hanoi");
+        var again = VCard.Read(VCard.Write(cards)).Single();
+        again.Categories.Should().Equal("Friends", "Work, Hanoi");
+        VCard.Write([new ContactCard { DisplayName = "B" }]).Should().NotContain("CATEGORIES");
+        VCard.Categories(Enumerable.Range(0, 30).Select(i => "g" + i).Append(new string('x', 201))).Should().HaveCount(20);
+    }
+}

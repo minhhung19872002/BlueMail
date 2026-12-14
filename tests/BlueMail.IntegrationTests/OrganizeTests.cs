@@ -212,6 +212,39 @@ public class OrganizeTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task Groups_named_in_vcard_categories_are_made_once_and_exported_again_rfc_6350()
+    {
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        using var api = await Client("thao@bluemail.test");
+        var existing = (await Data(await api.PostAsJsonAsync("/api/v1/contacts/groups", new { name = $"Gia đình {tag}" }))).GetGuid();
+        var vcf = $"BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Bình {tag}\r\nEMAIL:binh.{tag}@x.test\r\nCATEGORIES:myContacts,Gia đình {tag},Đối tác\\, NCC {tag}\r\nEND:VCARD\r\n"
+                  + $"BEGIN:VCARD\r\nVERSION:4.0\r\nFN:Chi {tag}\r\nEMAIL:chi.{tag}@x.test\r\nCATEGORIES:Đối tác\\, NCC {tag}\r\nCATEGORIES:starred\r\nEND:VCARD\r\n";
+        for (var round = 0; round < 2; round++)
+        {
+            // A second import of the same file adds no groups and no second membership.
+            using var form = new MultipartFormDataContent { { new ByteArrayContent(Encoding.UTF8.GetBytes(vcf)), "file", "c.vcf" } };
+            (await api.PostAsync("/api/v1/contacts/import", form)).StatusCode.Should().Be(HttpStatusCode.OK);
+        }
+
+        var groups = (await Data(await api.GetAsync("/api/v1/contacts/groups"))).EnumerateArray()
+            .Where(g => g.GetProperty("name").GetString()!.Contains(tag, StringComparison.Ordinal))
+            .ToDictionary(g => g.GetProperty("name").GetString()!, g => (Id: g.GetProperty("id").GetGuid(), Members: g.GetProperty("members").GetInt32()));
+        groups.Keys.Should().BeEquivalentTo($"Gia đình {tag}", $"Đối tác, NCC {tag}");
+        groups[$"Gia đình {tag}"].Should().Be((existing, 1), "the group that already existed is used");
+        groups[$"Đối tác, NCC {tag}"].Members.Should().Be(2);
+
+        var vcard = await (await api.GetAsync($"/api/v1/contacts/export?format=vcf&groupId={groups[$"Đối tác, NCC {tag}"].Id}")).Content.ReadAsStringAsync();
+        vcard.Should().Contain($"FN:Bình {tag}").And.Contain($"FN:Chi {tag}");
+        ContactFormatsCheck.Categories(vcard, $"Bình {tag}").Should().BeEquivalentTo($"Gia đình {tag}", $"Đối tác, NCC {tag}");
+    }
+
+    private static class ContactFormatsCheck
+    {
+        public static IReadOnlyList<string> Categories(string vcf, string name) =>
+            BlueMail.Application.Features.Contacts.VCard.Read(vcf).Single(c => c.DisplayName == name).Categories;
+    }
+
+    [Fact]
     public async Task Contacts_import_export_merge_directory_and_autosave()
     {
         var tag = Guid.NewGuid().ToString("N")[..8];

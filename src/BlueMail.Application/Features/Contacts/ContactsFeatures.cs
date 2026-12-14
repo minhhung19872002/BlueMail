@@ -334,6 +334,7 @@ public sealed class ImportContactsHandler(BlueMailDbContext db, ICurrentUser me,
         }
 
         var (created, merged, skipped) = (0, 0, 0);
+        var groupIds = new Dictionary<string, Guid>(StringComparer.Ordinal);
         foreach (var card in cards.Take(SaveContactHandler.MaxContacts))
         {
             if (string.IsNullOrWhiteSpace(card.DisplayName) && card.Emails.Count == 0)
@@ -376,9 +377,46 @@ public sealed class ImportContactsHandler(BlueMailDbContext db, ICurrentUser me,
                 db.ContactGroupMembers.Add(new ContactGroupMember { TenantId = me.TenantId, GroupId = g, ContactId = existing.Id });
                 await db.SaveChangesAsync(ct);
             }
+
+            // CATEGORIES: the groups of those names, made when missing (as Outlook and Google export their groups).
+            foreach (var name in card.Categories)
+            {
+                if (!groupIds.TryGetValue(name, out var groupId))
+                {
+                    groupId = await GroupAsync(name, ct);
+                    groupIds[name] = groupId;
+                }
+
+                if (!await db.ContactGroupMembers.AnyAsync(m => m.GroupId == groupId && m.ContactId == existing.Id, ct))
+                {
+                    db.ContactGroupMembers.Add(new ContactGroupMember { TenantId = me.TenantId, GroupId = groupId, ContactId = existing.Id });
+                    await db.SaveChangesAsync(ct);
+                }
+            }
         }
 
         return new ImportContactsResult(created, merged, skipped);
+    }
+
+    private async Task<Guid> GroupAsync(string name, CancellationToken ct)
+    {
+        if (await db.ContactGroups.Where(g => g.UserId == me.UserId && g.Name == name).Select(g => (Guid?)g.Id).FirstOrDefaultAsync(ct) is { } id)
+        {
+            return id;
+        }
+
+        var row = db.ContactGroups.Add(new ContactGroup { TenantId = me.TenantId, UserId = me.UserId, Name = name }).Entity;
+        try
+        {
+            await db.SaveChangesAsync(ct);
+            return row.Id;
+        }
+        catch (DbUpdateException)
+        {
+            // Made at the same moment by another request (unique name): use that one.
+            db.Entry(row).State = EntityState.Detached;
+            return await db.ContactGroups.Where(g => g.UserId == me.UserId && g.Name == name).Select(g => g.Id).FirstAsync(ct);
+        }
     }
 }
 
@@ -421,10 +459,15 @@ public sealed class ExportContactsHandler(BlueMailDbContext db, ICurrentUser me,
             return (Encoding.UTF8.GetPreamble().Concat(Encoding.UTF8.GetBytes(ContactCsv.Write(rows.Select(ContactMapping.ToCard)))).ToArray(), "text/csv", "contacts.csv");
         }
 
+        var ids = rows.Select(r => r.Id).ToList();
+        var groupNames = (await db.ContactGroupMembers.AsNoTracking().Where(m => ids.Contains(m.ContactId))
+                .Join(db.ContactGroups.Where(g => g.UserId == me.UserId), m => m.GroupId, g => g.Id, (m, g) => new { m.ContactId, g.Name })
+                .ToListAsync(ct))
+            .ToLookup(x => x.ContactId, x => x.Name);
         var cards = new List<ContactCard>();
         foreach (var r in rows)
         {
-            var card = ContactMapping.ToCard(r);
+            var card = ContactMapping.ToCard(r) with { Categories = groupNames[r.Id].Order(StringComparer.Ordinal).ToList() };
             if (r.PhotoSha256 is not null)
             {
                 var ms = new MemoryStream();
