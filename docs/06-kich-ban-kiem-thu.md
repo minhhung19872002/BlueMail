@@ -118,6 +118,7 @@ swaks, Python `smtplib` và socket thô (`tests/interop/mx_checks.py`).
 | P3-17 | Tìm kiếm đa ngôn ngữ | "hop dong" / "HỢP ĐỒNG" / "签署" | Khớp không dấu, không phân biệt hoa thường, chuỗi con CJK | Như mong đợi | ✅ |
 | P3-18 | Sự kiện thay đổi | Theo dõi kênh Valkey `bm:mbx:<id>` | Nhận `message.added`; giao vào hộp của tenant khác → từ chối | Như mong đợi | ✅ |
 | P3-19 | Fuzz | Đích `smtp` (khung dòng, DATA, BDAT, máy trạng thái) và `text` × 100 000 × 3 hạt giống | Không ngoại lệ, không treo | Sạch sau khi sửa BUG-020 (fuzz `text` tìm ra phi ký tự Unicode làm hỏng giao thư) | ✅ |
+| P3-20 | Fuzz A-R giả mạo | Đích `auth-results` (MX xoá Authentication-Results mang authserv-id của mình, RFC 8601 5) trên kho thư mẫu + hạt giống riêng, 2 phút | Không ngoại lệ; không thêm byte; không xoá gì thì giữ nguyên từng byte | Sạch (2026-12-14) | ✅ |
 
 ## Phase 4 — web đọc thư
 

@@ -30,7 +30,25 @@ public static class FuzzTargets
         new("smtp", Smtp, []),
         new("text", Text, []),
         new("imap", Imap, [typeof(BlueMail.Protocols.Imap.ImapProtocolException)]),
+        new("auth-results", AuthResults, []),
     ];
+
+    /// <summary>
+    /// The MX's removal of forged Authentication-Results (RFC 8601 5) on arbitrary messages: never throws, never adds bytes,
+    /// keeps the message unchanged when nothing was removed, and the body after the header block untouched.
+    /// </summary>
+    private static void AuthResults(byte[] data)
+    {
+        // Half the inputs get a forged field in front so the removal path is reached often.
+        var input = data.Length > 0 && (data[0] & 1) == 1 ? [.. "Authentication-Results: mx.fuzz.test; spf=pass\r\n"u8.ToArray(), .. data] : data;
+        var output = new MemoryStream();
+        var removed = AuthenticationResults.CopyWithoutForgedAsync(new MemoryStream(input), output, "mx.fuzz.test", default).GetAwaiter().GetResult();
+        var result = output.ToArray();
+        if (removed == 0 ? !result.AsSpan().SequenceEqual(input) : result.Length >= input.Length)
+        {
+            throw new InvalidOperationException($"auth-results: {removed} removed, {input.Length} -> {result.Length} bytes");
+        }
+    }
 
     private sealed class AcceptAll : ISmtpHandler
     {

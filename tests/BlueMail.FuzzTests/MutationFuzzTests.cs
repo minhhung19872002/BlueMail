@@ -106,6 +106,12 @@ public sealed class MutationFuzzTests
                 Encoding.UTF8.GetBytes("MAIL FROM:<@a,@b:x@y.test> SIZE=1 SIZE=1"),
                 Encoding.UTF8.GetBytes("สวัสดี 合同已经签署 👨‍👩‍👧 \0 �"),
             ],
+            "auth-results" =>
+            [
+                .. corpus,
+                Encoding.ASCII.GetBytes("Received: x\r\nAuthentication-Results: (c (nested)) \"mx.fuzz.test\" ; dkim=pass\r\n\tfolded\r\nauthentication-results :mx.fuzz.test\n\nbody"),
+                Encoding.ASCII.GetBytes("Authentication-Results: mx.fuzz.test.evil; spf=pass\r\nAuthentication-Results:\r\n\r\n"),
+            ],
             _ => corpus,
         };
     }
