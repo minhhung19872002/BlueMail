@@ -200,9 +200,11 @@ public static class AuthenticationResults
     /// Copies a message from <paramref name="source"/> (its current position) to <paramref name="target"/> without the
     /// Authentication-Results fields that claim our <paramref name="authServId"/> (RFC 8601 section 5: an MTA must delete
     /// such fields arriving from outside, they could only be forged). Other fields, their order and the body stay byte for byte.
-    /// Returns how many fields were removed.
+    /// Fields named in <paramref name="alsoRemove"/> go too (fields only the receiving MTA may write, such as
+    /// Original-Recipient, RFC 8098 2.3). Returns how many fields were removed.
     /// </summary>
-    public static async Task<int> CopyWithoutForgedAsync(Stream source, Stream target, string authServId, CancellationToken ct)
+    public static async Task<int> CopyWithoutForgedAsync(Stream source, Stream target, string authServId, CancellationToken ct,
+        IReadOnlyCollection<string>? alsoRemove = null)
     {
         var head = new MemoryStream();
         var buffer = new byte[8192];
@@ -227,7 +229,7 @@ public static class AuthenticationResults
         }
 
         var headerLength = end < 0 ? (int)head.Length : end;
-        var (kept, removed) = WithoutForged(head.GetBuffer().AsSpan(0, headerLength), authServId);
+        var (kept, removed) = WithoutForged(head.GetBuffer().AsSpan(0, headerLength), authServId, alsoRemove ?? []);
         if (removed == 0)
         {
             await target.WriteAsync(head.GetBuffer().AsMemory(0, (int)head.Length), ct);
@@ -242,7 +244,7 @@ public static class AuthenticationResults
         return removed;
     }
 
-    private static (byte[] Kept, int Removed) WithoutForged(ReadOnlySpan<byte> bytes, string authServId)
+    private static (byte[] Kept, int Removed) WithoutForged(ReadOnlySpan<byte> bytes, string authServId, IReadOnlyCollection<string> alsoRemove)
     {
         var headerLength = bytes.Length;
         var removed = 0;
@@ -260,7 +262,7 @@ public static class AuthenticationResults
             while (i < headerLength && bytes[i] is (byte)' ' or (byte)'\t');
 
             var field = bytes[start..i];
-            if (IsForged(field, authServId))
+            if (IsForged(field, authServId) || Named(field, alsoRemove))
             {
                 removed++;
             }
@@ -285,6 +287,18 @@ public static class AuthenticationResults
         var lf = bytes.IndexOf("\n\n"u8);
         var at = crlf < 0 ? lf : lf < 0 ? crlf : Math.Min(crlf, lf);
         return at < 0 ? -1 : at + 1;
+    }
+
+    private static bool Named(ReadOnlySpan<byte> field, IReadOnlyCollection<string> names)
+    {
+        var colon = field.IndexOf((byte)':');
+        if (names.Count == 0 || colon <= 0)
+        {
+            return false;
+        }
+
+        var name = Encoding.ASCII.GetString(field[..colon]).TrimEnd(' ', '\t');
+        return names.Any(n => n.Equals(name, StringComparison.OrdinalIgnoreCase));
     }
 
     private static bool IsForged(ReadOnlySpan<byte> field, string authServId)

@@ -86,6 +86,19 @@ public class DsnTests
         status.Single().Status.Should().Be("5.1.1");
         m.Root.Children[2].MediaType.Should().Be("text/rfc822-headers");
     }
+
+    [Fact]
+    public void A_delivered_dsn_carries_the_envelope_id_and_the_original_recipient()
+    {
+        var raw = DsnBuilder.Build("mx.bluemail.test", "an@doitac.test", null, "Hợp đồng", "h1@doitac.test", "Subject: x",
+            [new DsnRecipient("admin@bluemail.test", DsnAction.Delivered, "2.0.0", "mx.bluemail.test", "250 2.0.0 delivered to the mailbox",
+                DateTimeOffset.UtcNow, "rfc822;sales@bluemail.test")], DateTimeOffset.UtcNow, "dsn-2@mx.bluemail.test", DateTimeOffset.UtcNow, "envid-7");
+        var m = MimeMessage.Parse(raw);
+        var text = m.Root.Children[1].ReadText(new MemoryStream(raw)).Replace("\r\n", "\n", StringComparison.Ordinal);
+        text.Should().Contain("Reporting-MTA: dns; mx.bluemail.test\nOriginal-Envelope-Id: envid-7\n")
+            .And.Contain("\nOriginal-Recipient: rfc822;sales@bluemail.test\nFinal-Recipient: rfc822; admin@bluemail.test\nAction: delivered\n");
+        DeliveryStatus.Parse(text).Single().Action.Should().Be("delivered");
+    }
 }
 
 public class SmtpClientTests

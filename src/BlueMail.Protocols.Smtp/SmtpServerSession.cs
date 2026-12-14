@@ -12,6 +12,9 @@ public sealed record SmtpServerOptions
     public int MaxErrors { get; init; } = 10;
     public bool StartTlsAvailable { get; init; }
 
+    /// <summary>Offer DSN (RFC 3461): the handler then honours NOTIFY=SUCCESS for what it delivers (MX).</summary>
+    public bool OfferDsn { get; init; }
+
     /// <summary>Submission (RFC 6409): MAIL is refused before authentication; AUTH offered only over TLS.</summary>
     public bool RequireAuthentication { get; init; }
 
@@ -235,6 +238,11 @@ public sealed class SmtpServerSession(SmtpServerOptions options, ISmtpHandler ha
         if (options.StartTlsAvailable && !envelope.Tls)
         {
             lines.Add("STARTTLS");
+        }
+
+        if (options.OfferDsn)
+        {
+            lines.Add("DSN");
         }
 
         if (options.Authenticate is not null && envelope.Tls)

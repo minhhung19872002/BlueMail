@@ -78,7 +78,7 @@ public sealed class AnswerReadReceiptHandler(MailboxOpener opener, PgMailStore s
         var user = await db.Users.IgnoreQueryFilters().AsNoTracking().FirstAsync(u => u.Id == access.ActorUserId, ct);
         var bytes = MdnBuilder.Build(new MdnInput(new MailboxAddress(user.DisplayName, from), to, m.Subject ?? "", m.RfcMessageId, m.SentAt,
             m.To.Select(a => a.Address).ToList(), DateTimeOffset.UtcNow, c.Automatic, settings.MailHostname,
-            CultureInfo.GetCultureInfo(user.Locale ?? "en"), CalendarLimits.Zone(user.TimeZone)));
+            CultureInfo.GetCultureInfo(user.Locale ?? "en"), CalendarLimits.Zone(user.TimeZone), await OriginalRecipientAsync(access, m.Id, ct)));
         var signed = await mail.SignAsync(access.TenantId, from[(from.LastIndexOf('@') + 1)..], bytes, ct);
         // RFC 8098 2.1 / 3: the MDN goes with a null envelope sender, so nothing (no DSN, no MDN) comes back for it.
         if (!await mail.SendAsync(access.TenantId, access.ActorUserId, "", to, signed, notification: true, user.Locale, null, ct))
@@ -87,6 +87,20 @@ public sealed class AnswerReadReceiptHandler(MailboxOpener opener, PgMailStore s
         }
 
         return new ReadReceiptResult("SENT");
+    }
+
+    /// <summary>The Original-Recipient field our MX wrote from the ORCPT parameter (RFC 8098 2.3), for the report.</summary>
+    private async Task<string?> OriginalRecipientAsync(MailboxAccess access, Guid messageId, CancellationToken ct)
+    {
+        using var raw = new MemoryStream();
+        if (!await store.CopyRawAsync(access, messageId, raw, ct))
+        {
+            return null;
+        }
+
+        raw.Position = 0;
+        var value = MimeMessage.Parse(raw).Headers["Original-Recipient"]?.Value()?.Trim();
+        return value is { Length: > 2 } && value.IndexOf(';', StringComparison.Ordinal) > 0 && !value.Any(char.IsControl) ? value : null;
     }
 }
 
@@ -101,7 +115,8 @@ public sealed record MdnInput(
     bool Automatic,
     string ReportingHost,
     CultureInfo Culture,
-    TimeZoneInfo Zone);
+    TimeZoneInfo Zone,
+    string? OriginalRecipient = null);
 
 /// <summary>
 /// Message Disposition Notification (RFC 8098) in a multipart/report (RFC 6522): a readable part in the reader's
@@ -124,6 +139,11 @@ public static class MdnBuilder
 
         var report = new StringBuilder();
         report.Append("Reporting-UA: ").Append(i.ReportingHost).Append("; BlueMail\r\n");
+        if (i.OriginalRecipient is { } original)
+        {
+            report.Append("Original-Recipient: ").Append(original).Append("\r\n"); // RFC 8098 3.2.3: copied as delivered
+        }
+
         report.Append("Final-Recipient: rfc822;").Append(i.From.Address).Append("\r\n");
         if (i.OriginalMessageId is { } id)
         {

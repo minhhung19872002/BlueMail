@@ -245,17 +245,10 @@ def main():
             r.close()
     check("repeated bad commands close the connection (421)", too_many_errors)
 
-    def forged_auth_results():
-        # RFC 8601 section 5: an Authentication-Results field claiming our authserv-id (BM_MAIL_HOSTNAME) is removed;
-        # one of another server stays. Read back over IMAP with admin@'s app password (argv[2]) when given.
-        subject = f"forged-ar {marker}"
-        m = message(subject)
-        m["Authentication-Results"] = "mx.bluemail.test; spf=pass smtp.mailfrom=bank.test; dkim=pass header.d=bank.test; dmarc=pass"
-        m["Authentication-Results"] = "relay.example.test; spf=none"
-        with smtplib.SMTP(MX, 25, local_hostname="tools.example.test", timeout=30) as s:
-            s.send_message(m, from_addr="tester@example.test", to_addrs=["admin@bluemail.test"])
+    def admin_header(subject, what):
+        # The unfolded header of the newest message with this subject in admin@'s INBOX (IMAP, app password argv[2]).
         if len(sys.argv) < 3:
-            print("SKIP forged Authentication-Results read back: no app password for admin@ (argv[2])", flush=True)
+            print(f"SKIP {what} read back: no app password for admin@ (argv[2])", flush=True)
             return None
         import imaplib
         ctx = ssl.create_default_context(cafile="/work/deploy/dev/tls/cert.pem")
@@ -268,18 +261,79 @@ def main():
                 uids = found[0].split()
                 if uids:
                     _, data = c.uid("FETCH", uids[-1], "(BODY.PEEK[HEADER])")
-                    header = data[0][1].decode("latin-1").replace("\r\n\t", " ").replace("\r\n ", " ")
-                    ours = [l for l in header.split("\r\n") if l.lower().startswith("authentication-results:")
-                            and l.split(":", 1)[1].strip().lower().startswith("mx.bluemail.test")]
-                    other = [l for l in header.split("\r\n") if l.lower().startswith("authentication-results: relay.example.test")]
-                    if len(ours) != 1 or "bank.test" in ours[0]:
-                        return f"our authserv-id fields: {ours}"
-                    return len(other) == 1 or "the other server's field was removed"
+                    return data[0][1].decode("latin-1").replace("\r\n\t", " ").replace("\r\n ", " ")
             finally:
                 c.logout()
             time.sleep(1)
         return "message not in admin@'s INBOX after 30 s"
+
+    def forged_auth_results():
+        # RFC 8601 section 5: an Authentication-Results field claiming our authserv-id (BM_MAIL_HOSTNAME) is removed;
+        # one of another server stays. Read back over IMAP with admin@'s app password (argv[2]) when given.
+        subject = f"forged-ar {marker}"
+        m = message(subject)
+        m["Authentication-Results"] = "mx.bluemail.test; spf=pass smtp.mailfrom=bank.test; dkim=pass header.d=bank.test; dmarc=pass"
+        m["Authentication-Results"] = "relay.example.test; spf=none"
+        with smtplib.SMTP(MX, 25, local_hostname="tools.example.test", timeout=30) as s:
+            s.send_message(m, from_addr="tester@example.test", to_addrs=["admin@bluemail.test"])
+        header = admin_header(subject, "forged Authentication-Results")
+        if header is None or header.startswith("message not"):
+            return header
+        ours = [l for l in header.split("\r\n") if l.lower().startswith("authentication-results:")
+                and l.split(":", 1)[1].strip().lower().startswith("mx.bluemail.test")]
+        other = [l for l in header.split("\r\n") if l.lower().startswith("authentication-results: relay.example.test")]
+        if len(ours) != 1 or "bank.test" in ours[0]:
+            return f"our authserv-id fields: {ours}"
+        return len(other) == 1 or "the other server's field was removed"
     check("forged Authentication-Results with our authserv-id is removed (RFC 8601 5)", forged_auth_results)
+
+    def original_recipient():
+        # RFC 8098 2.3: the MX writes Original-Recipient from ORCPT (xtext decoded) and drops one that came with the message.
+        subject = f"orcpt {marker}"
+        m = message(subject)
+        m["Original-Recipient"] = "rfc822;forged@bank.test"
+        with smtplib.SMTP(MX, 25, local_hostname="tools.example.test", timeout=30) as s:
+            s.ehlo()
+            if not s.has_extn("dsn"):
+                return "DSN not offered"
+            s.send_message(m, from_addr="tester@example.test", to_addrs=["admin@bluemail.test"],
+                           rcpt_options=["NOTIFY=NEVER", "ORCPT=rfc822;sales+2Bquotes@bluemail.test"])
+        header = admin_header(subject, "Original-Recipient")
+        if header is None or header.startswith("message not"):
+            return header
+        fields = [l for l in header.split("\r\n") if l.lower().startswith("original-recipient:")]
+        return fields == ["Original-Recipient: rfc822;sales+quotes@bluemail.test"] or f"Original-Recipient fields: {fields}"
+    check("ORCPT becomes the Original-Recipient field, a forged one is dropped (RFC 8098 2.3)", original_recipient)
+
+    def dsn_success():
+        # RFC 3461: doitac.test's Postfix (SPF/DMARC pass) relays NOTIFY=SUCCESS with ORCPT; the MX reports "delivered" back
+        # to the sender, with Original-Recipient and Original-Envelope-Id, and nguon@doitac.test reads it on the dev Dovecot.
+        subject = f"dsn {marker}"
+        m = message(subject, sender="nguon@doitac.test")
+        with smtplib.SMTP("10.77.0.30", 25, local_hostname="tools.example.test", timeout=30) as s:
+            s.send_message(m, from_addr="nguon@doitac.test", to_addrs=["admin@bluemail.test"],
+                           mail_options=[f"ENVID=envid-{marker}"], rcpt_options=["NOTIFY=SUCCESS"])
+        import imaplib
+        ctx = ssl.create_default_context(cafile="/work/deploy/dev/postfix/tls/cert.pem")
+        for _ in range(60):
+            c = imaplib.IMAP4_SSL("mail.doitac.test", 993, ssl_context=ctx)
+            try:
+                c.login("nguon@doitac.test", "Doitac-Imap-Dev-1")
+                c.select("INBOX", readonly=True)
+                _, found = c.uid("SEARCH", None, "BODY", f"envid-{marker}")
+                uids = found[0].split()
+                if uids:
+                    _, data = c.uid("FETCH", uids[-1], "(BODY.PEEK[])")
+                    text = data[0][1].decode("utf-8", "replace")
+                    want = ["Action: delivered", "Original-Recipient: rfc822;admin@bluemail.test", f"Original-Envelope-Id: envid-{marker}",
+                            "Final-Recipient: rfc822; admin@bluemail.test"]
+                    missing = [w for w in want if w not in text]
+                    return not missing or f"DSN lacks {missing}"
+            finally:
+                c.logout()
+            time.sleep(1)
+        return "no DSN in nguon@doitac.test's INBOX after 60 s"
+    check("NOTIFY=SUCCESS from a verified sender gets a delivered DSN with ORCPT and ENVID (RFC 3461)", dsn_success)
 
     ok = all(r["ok"] for r in results)
     print(json.dumps({"marker": marker, "passed": sum(r["ok"] for r in results), "total": len(results)}))

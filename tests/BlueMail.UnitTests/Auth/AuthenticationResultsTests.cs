@@ -18,6 +18,17 @@ public class AuthenticationResultsTests
     }
 
     [Fact]
+    public async Task Fields_only_the_receiving_mta_writes_are_removed_on_request()
+    {
+        var message = "Original-Recipient: rfc822;boss@bluemail.test\r\nFrom: a@x.test\r\noriginal-recipient :\r\n rfc822;x@y\r\nSubject: Original-Recipient: stays\r\n\r\nOriginal-Recipient: body stays\r\n";
+        var target = new MemoryStream();
+        var removed = await AuthenticationResults.CopyWithoutForgedAsync(new MemoryStream(Encoding.ASCII.GetBytes(message)), target, Us, CancellationToken.None,
+            ["Original-Recipient"]);
+        removed.Should().Be(2);
+        Encoding.ASCII.GetString(target.ToArray()).Should().Be("From: a@x.test\r\nSubject: Original-Recipient: stays\r\n\r\nOriginal-Recipient: body stays\r\n");
+    }
+
+    [Fact]
     public async Task Forged_fields_with_our_id_go_others_stay_byte_for_byte()
     {
         var message =

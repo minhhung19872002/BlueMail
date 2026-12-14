@@ -52,6 +52,7 @@ public sealed class SmtpConnectionHandler(
                 MaxMessageBytes = mx.MaxMessageBytes,
                 MaxRecipients = mx.MaxRecipients,
                 StartTlsAvailable = true,
+                OfferDsn = true,
             }, handler, new SmtpEnvelope { RemoteAddress = ip });
             var transport = new SmtpTransport(stream, session, new SmtpTransportOptions
             {

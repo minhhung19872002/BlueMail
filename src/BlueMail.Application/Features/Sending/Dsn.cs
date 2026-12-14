@@ -7,7 +7,8 @@ namespace BlueMail.Application.Features.Sending;
 
 public enum DsnAction { Failed, Delayed, Delivered }
 
-public sealed record DsnRecipient(string Address, DsnAction Action, string Status, string? RemoteMta, string DiagnosticCode, DateTimeOffset? LastAttempt);
+public sealed record DsnRecipient(string Address, DsnAction Action, string Status, string? RemoteMta, string DiagnosticCode, DateTimeOffset? LastAttempt,
+    string? OriginalRecipient = null);
 
 /// <summary>
 /// Delivery status notifications (RFC 3464, RFC 6522 multipart/report): a readable part in English and, when
@@ -17,7 +18,8 @@ public sealed record DsnRecipient(string Address, DsnAction Action, string Statu
 public static class DsnBuilder
 {
     public static byte[] Build(string reportingMta, string to, string? senderLocale, string originalSubject, string? originalMessageId,
-        string originalHeaders, IReadOnlyList<DsnRecipient> recipients, DateTimeOffset arrival, string messageId, DateTimeOffset now)
+        string originalHeaders, IReadOnlyList<DsnRecipient> recipients, DateTimeOffset arrival, string messageId, DateTimeOffset now,
+        string? envelopeId = null)
     {
         var delayed = recipients.All(r => r.Action == DsnAction.Delayed);
         var delivered = recipients.All(r => r.Action == DsnAction.Delivered);
@@ -53,10 +55,20 @@ public static class DsnBuilder
 
         var status = new StringBuilder();
         status.Append("Reporting-MTA: dns; ").Append(reportingMta).Append("\r\n");
+        if (envelopeId is not null)
+        {
+            status.Append("Original-Envelope-Id: ").Append(OneLine(envelopeId)).Append("\r\n"); // RFC 3464 2.2.1
+        }
+
         status.Append("Arrival-Date: ").Append(Rfc5322Date(arrival)).Append("\r\n");
         foreach (var r in recipients)
         {
             status.Append("\r\n");
+            if (r.OriginalRecipient is { } original)
+            {
+                status.Append("Original-Recipient: ").Append(OneLine(original)).Append("\r\n"); // RFC 3464 2.3.1, from ORCPT
+            }
+
             status.Append("Final-Recipient: rfc822; ").Append(r.Address).Append("\r\n");
             status.Append("Action: ").Append(r.Action switch { DsnAction.Failed => "failed", DsnAction.Delivered => "delivered", _ => "delayed" }).Append("\r\n");
             status.Append("Status: ").Append(r.Status).Append("\r\n");

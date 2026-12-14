@@ -52,6 +52,58 @@ public sealed record SmtpPath(string Address, IReadOnlyDictionary<string, string
     public string Domain => Address.Contains('@', StringComparison.Ordinal) ? Address[(Address.LastIndexOf('@') + 1)..] : "";
 
     public string LocalPart => Address.Contains('@', StringComparison.Ordinal) ? Address[..Address.LastIndexOf('@')] : Address;
+
+    /// <summary>
+    /// The ORCPT parameter (RFC 3461 4.2) as "addr-type;address" with its xtext decoded, as the Original-Recipient field
+    /// carries it (RFC 8098 2.3); null when absent or malformed (bad xtext, no type, control characters).
+    /// </summary>
+    public string? OriginalRecipient
+    {
+        get
+        {
+            var value = DecodeXText(Parameter("ORCPT"));
+            var semi = value?.IndexOf(';', StringComparison.Ordinal) ?? -1;
+            return value is null || semi <= 0 || semi == value.Length - 1 ? null : value;
+        }
+    }
+
+    /// <summary>The ENVID parameter of MAIL (RFC 3461 4.4), xtext decoded; null when absent or malformed.</summary>
+    public string? EnvelopeId => DecodeXText(Parameter("ENVID"));
+
+    /// <summary>NOTIFY (RFC 3461 4.1) asks for a DSN on successful delivery.</summary>
+    public bool NotifySuccess => Parameter("NOTIFY")?.Split(',').Any(v => v.Trim().Equals("SUCCESS", StringComparison.OrdinalIgnoreCase)) == true;
+
+    private string? Parameter(string name) => Parameters.FirstOrDefault(p => p.Key.Equals(name, StringComparison.OrdinalIgnoreCase)).Value;
+
+    /// <summary>RFC 3461 4 xtext: "+XX" (upper-case hex) for a byte; null when malformed or holding control characters.</summary>
+    public static string? DecodeXText(string? raw)
+    {
+        if (raw is null)
+        {
+            return null;
+        }
+
+        var sb = new System.Text.StringBuilder(raw.Length);
+        for (var i = 0; i < raw.Length; i++)
+        {
+            if (raw[i] != '+')
+            {
+                sb.Append(raw[i]);
+                continue;
+            }
+
+            if (i + 2 >= raw.Length || !Uri.IsHexDigit(raw[i + 1]) || !Uri.IsHexDigit(raw[i + 2]) || char.IsLower(raw[i + 1]) || char.IsLower(raw[i + 2]))
+            {
+                return null;
+            }
+
+            sb.Append((char)Convert.ToInt32(raw.Substring(i + 1, 2), 16));
+            i += 2;
+        }
+
+        var value = sb.ToString();
+        return value.Any(char.IsControl) ? null : value;
+    }
 }
 
 public enum SmtpVerb { Unknown, Helo, Ehlo, Mail, Rcpt, Data, Bdat, Rset, Noop, Quit, Vrfy, Expn, Help, StartTls, Auth }

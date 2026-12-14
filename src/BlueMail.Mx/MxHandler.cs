@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json;
 using BlueMail.Antispam;
 using BlueMail.Application.Features.Rules;
+using BlueMail.Application.Features.Sending;
 using BlueMail.Auth;
 using BlueMail.Dkim;
 using BlueMail.Dns;
@@ -375,9 +376,13 @@ public sealed class MxHandler(
         var received = BuildReceived(session);
         await using var final = new FileStream(Path.Combine(Path.GetTempPath(), "bm-mx-" + Guid.NewGuid().ToString("N")), FileMode.CreateNew,
             FileAccess.ReadWrite, FileShare.None, 81920, FileOptions.DeleteOnClose | FileOptions.Asynchronous);
-        await final.WriteAsync(Encoding.UTF8.GetBytes(arHeader + received), ct);
+        // Original-Recipient (RFC 8098 2.3) from the ORCPT parameter: one stored copy serves every recipient of the
+        // transaction, so it is written only when there is one; one arriving in the message is never kept.
+        var orcpt = session.Recipients.Count == 1 ? session.Recipients[0].OriginalRecipient : null;
+        var originalRecipient = orcpt is null ? "" : "Original-Recipient: " + orcpt + "\r\n";
+        await final.WriteAsync(Encoding.UTF8.GetBytes(arHeader + received + originalRecipient), ct);
         message.Position = 0;
-        await AuthenticationResults.CopyWithoutForgedAsync(message, final, options.AuthServId, ct);
+        await AuthenticationResults.CopyWithoutForgedAsync(message, final, options.AuthServId, ct, ["Original-Recipient"]);
         final.Position = 0;
         var stored = MimeMessage.Parse(final);
         var facts = MessageFacts.Extract(stored, final);
@@ -588,7 +593,51 @@ public sealed class MxHandler(
                 new { auth, spam = verdicts.Select(v => v.Decision.ToString().ToUpperInvariant()) }, ct);
         }
 
+        await SuccessDsnAsync(scope, session, spf.Result == SpfResult.Pass || dmarc.Result == DmarcResult.Pass, parsed.Subject, parsed.MessageId, raw.Value,
+            plan, receivedAt, ct);
         return ok;
+    }
+
+    /// <summary>
+    /// DSN "delivered" (RFC 3461 4.1, RFC 3464) for recipients that asked NOTIFY=SUCCESS and reached a mailbox (spam
+    /// folder included; quarantine is not delivery yet). Only for a sender SPF or DMARC vouched for: a forged sender would
+    /// turn the report into backscatter. A failure here is logged; the message is already delivered.
+    /// </summary>
+    private async Task SuccessDsnAsync(IServiceScope scope, SmtpEnvelope session, bool senderVerified, string? subject, string? messageId, byte[] raw,
+        List<(Guid Tenant, MailboxVerdict Verdict)> plan, DateTimeOffset arrival, CancellationToken ct)
+    {
+        if (session.From is not { IsNull: false } from || !senderVerified)
+        {
+            return;
+        }
+
+        var asked = new List<(Guid Tenant, DsnRecipient Recipient)>();
+        foreach (var r in session.Recipients.Where(r => r.NotifySuccess))
+        {
+            var res = _recipients.GetValueOrDefault(r.Address);
+            var verdicts = res is null ? [] : plan.Where(p => res.MailboxIds.Contains(p.Verdict.MailboxId)).Select(p => p.Verdict).ToList();
+            if (res is null || verdicts.Count == 0 || verdicts.Any(v => v.Decision is SpamDecision.Reject or SpamDecision.Quarantine))
+            {
+                continue;
+            }
+
+            asked.Add((res.TenantId, new DsnRecipient(r.Address, DsnAction.Delivered, "2.0.0", options.Hostname, "250 2.0.0 delivered to the mailbox",
+                DateTimeOffset.UtcNow, r.OriginalRecipient)));
+        }
+
+        foreach (var tenant in asked.GroupBy(a => a.Tenant))
+        {
+            try
+            {
+                var dsn = DsnBuilder.Build(options.Hostname, from.Address, null, subject ?? "", messageId, DsnBuilder.HeadersOf(raw),
+                    tenant.Select(t => t.Recipient).ToList(), arrival, $"dsn-{Guid.NewGuid():N}@{options.Hostname}", DateTimeOffset.UtcNow, from.EnvelopeId);
+                await scope.ServiceProvider.GetRequiredService<SystemMail>().SendAsync(tenant.Key, null, "", from.Address, dsn, notification: true, null, null, ct);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                log.LogWarning(ex, "Delivery status notification to {Sender} failed", from.Address);
+            }
+        }
     }
 
     /// <summary>Held for the tenant's administrators (PROMPT 6.9, 7.6): the content goes to S3, the recipients wait.</summary>

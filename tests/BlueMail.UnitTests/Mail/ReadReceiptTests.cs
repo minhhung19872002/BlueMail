@@ -120,7 +120,17 @@ public class ReadReceiptTests
         fields.Should().Contain("Reporting-UA: mail.bluemail.test; BlueMail\r\n")
             .And.Contain("Final-Recipient: rfc822;minh@bluemail.test\r\n")
             .And.Contain("Original-Message-ID: <orig-1@doitac.test>\r\n")
-            .And.Contain("Disposition: manual-action/MDN-sent-manually; displayed\r\n");
+            .And.Contain("Disposition: manual-action/MDN-sent-manually; displayed\r\n")
+            .And.NotContain("Original-Recipient");
+    }
+
+    [Fact]
+    public void Mdn_repeats_the_original_recipient_the_mx_recorded()
+    {
+        var bytes = MdnBuilder.Build(Input() with { OriginalRecipient = "rfc822;sales@bluemail.test" });
+        var msg = MimeMessage.Parse(bytes);
+        var fields = Encoding.ASCII.GetString(msg.Root.Children[1].ReadDecodedBody(new MemoryStream(bytes)));
+        fields.Should().Contain("Reporting-UA: mail.bluemail.test; BlueMail\r\nOriginal-Recipient: rfc822;sales@bluemail.test\r\nFinal-Recipient: rfc822;minh@bluemail.test\r\n");
     }
 
     [Fact]

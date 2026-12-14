@@ -95,6 +95,17 @@ public class SmtpSessionTests
     }
 
     [Fact]
+    public async Task Dsn_is_offered_only_when_the_handler_honours_it()
+    {
+        (await New(new FakeHandler()).HandleLineAsync("EHLO c.test", false, default)).Replies[0].Lines.Should().NotContain("DSN");
+        var mx = new SmtpServerSession(new SmtpServerOptions { Hostname = "mx.bluemail.test", OfferDsn = true }, new FakeHandler(),
+            new SmtpEnvelope { RemoteAddress = IPAddress.Loopback });
+        (await mx.HandleLineAsync("EHLO c.test", false, default)).Replies[0].Lines.Should().Contain("DSN");
+        (await Code(mx, "MAIL FROM:<a@x.test> RET=HDRS ENVID=QQ+2B314159")).Should().Be(250);
+        (await Code(mx, "RCPT TO:<minh@bluemail.test> NOTIFY=SUCCESS,FAILURE ORCPT=rfc822;sales@bluemail.test")).Should().Be(250);
+    }
+
+    [Fact]
     public async Task Bdat_rules()
     {
         var h = new FakeHandler();
@@ -255,5 +266,39 @@ public class SmtpTransportTests
         (await Converse(tls, "MAIL FROM:<a@x.test>\r\n", 1)).Should().StartWith("250", "state was reset by TLS, not polluted by the injected MAIL");
         await Converse(tls, "QUIT\r\n", 1);
         await server;
+    }
+}
+
+public class OriginalRecipientTests
+{
+    [Theory]
+    [InlineData("rfc822;an+2Bsales@doitac.test", "rfc822;an+sales@doitac.test")]
+    [InlineData("RFC822;minh@bluemail.test", "RFC822;minh@bluemail.test")]
+    [InlineData(null, null)]
+    [InlineData("minh@bluemail.test", null)] // no address type
+    [InlineData("rfc822;", null)]
+    [InlineData("rfc822;a+2bb@x.test", null)] // xtext hex is upper case (RFC 3461 4)
+    [InlineData("rfc822;a+0D+0ABcc:x@x.test", null)] // no header injection through xtext
+    public void Orcpt_is_decoded_for_the_original_recipient_field(string? orcpt, string? expected)
+    {
+        var parameters = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase) { ["NOTIFY"] = "NEVER" };
+        if (orcpt is not null)
+        {
+            parameters["orcpt"] = orcpt;
+        }
+
+        new SmtpPath("minh@bluemail.test", parameters).OriginalRecipient.Should().Be(expected);
+    }
+
+    [Fact]
+    public void Notify_and_envid_are_read_as_rfc_3461_says()
+    {
+        SmtpPath P(string k, string v) => new("a@x.test", new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase) { [k] = v });
+        P("NOTIFY", "FAILURE,success").NotifySuccess.Should().BeTrue();
+        P("NOTIFY", "NEVER").NotifySuccess.Should().BeFalse();
+        P("NOTIFY", "FAILURE,DELAY").NotifySuccess.Should().BeFalse();
+        new SmtpPath("a@x.test", new Dictionary<string, string?>()).NotifySuccess.Should().BeFalse("no NOTIFY: failures only (RFC 3461 4.1)");
+        P("ENVID", "QQ+2B314159").EnvelopeId.Should().Be("QQ+314159");
+        P("ENVID", "x+0Ay").EnvelopeId.Should().BeNull();
     }
 }
