@@ -223,7 +223,8 @@ public static class FuzzTargets
                 var value = a.Value.Trim().ToLowerInvariant();
                 var url = a.Name is "href" or "src" or "srcset" or "action" or "formaction" or "xlink:href" or "background" or "poster" or "data" or "cite";
                 // Browsers drop whitespace and control characters inside a scheme ("java\tscript:"); a fragment "#javascript:" is no scheme.
-                var schemes = url ? value.Split(',').Select(u => new string([.. u.Where(c => c > ' ')])) : [];
+                // Only srcset is a comma-separated list; elsewhere a comma is part of the URL ("data:…;base64,…").
+                var schemes = !url ? [] : (a.Name == "srcset" ? value.Split(',') : [value]).Select(u => new string([.. u.Where(c => c > ' ')]));
                 if (a.Name.StartsWith("on", StringComparison.OrdinalIgnoreCase) || schemes.Any(u => u.StartsWith("javascript:", StringComparison.Ordinal)
                     || u.StartsWith("vbscript:", StringComparison.Ordinal)) || (a.Name == "style" && (value.Contains("url(", StringComparison.Ordinal) || value.Contains("expression(", StringComparison.Ordinal))))
                 {
