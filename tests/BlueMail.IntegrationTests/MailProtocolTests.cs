@@ -466,6 +466,29 @@ public class MailProtocolTests(StackFixture stack)
             (await Run($"DELETE {box}"))[^1].Should().Contain(" OK");
         });
 
+    [Fact]
+    public async Task Uidbatches_splits_the_folder_newest_first() =>
+        await RawImapAsync("tuan@bluemail.test", "tuan tuan tuan tuan", async Run =>
+        {
+            var box = "Bat" + Guid.NewGuid().ToString("N")[..6];
+            (await Run($"CREATE {box}"))[^1].Should().Contain(" OK");
+            (await Run($"SELECT {box}"))[^1].Should().Contain(" OK");
+            (await Run("UIDBATCHES 1000"))[0].Should().Be($"* UIDBATCHES (TAG \"t4\")");
+            for (var n = 1; n <= 3; n++)
+            {
+                var msg = $"From: a@doitac.test\r\nSubject: b{n}\r\n\r\nx\r\n";
+                (await Run($"APPEND {box} {{{msg.Length}+}}\r\n{msg}"))[^1].Should().Contain(" OK");
+            }
+
+            (await Run("NOOP"))[^1].Should().Contain(" OK");
+            (await Run("UIDBATCHES 1000"))[0].Should().MatchRegex(@"^\* UIDBATCHES \(TAG ""t\d+""\) (\d+):(\d+)$");
+            (await Run("UIDBATCHES 2 2:2"))[0].Should().MatchRegex(@"^\* UIDBATCHES \(TAG ""t\d+""\) \d+$", "batch 2 of 2 is the oldest message");
+            (await Run("UIDBATCHES 100"))[^1].Should().Contain("NO [TOOFEW]");
+            (await Run("UIDBATCHES 1000 4:1"))[^1].Should().Contain(" BAD");
+            (await Run("UNSELECT"))[^1].Should().Contain(" OK");
+            (await Run($"DELETE {box}"))[^1].Should().Contain(" OK");
+        });
+
     /// <summary>An IMAP session in this process over TLS, signed in with an app password; the body sends raw commands.</summary>
     private async Task RawImapAsync(string email, string appPassword, Func<Func<string, Task<List<string>>>, Task> body)
     {

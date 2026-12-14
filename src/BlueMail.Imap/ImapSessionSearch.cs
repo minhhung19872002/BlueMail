@@ -339,6 +339,59 @@ internal sealed partial class ImapSession
         Ok(tag, (uid ? "UID " : "") + "SORT completed");
     }
 
+    // ---- UIDBATCHES (draft-ietf-mailmaint-imap-uidbatches): UID ranges of batch-size messages, newest first ----
+
+    internal const int MinUidBatch = 500;
+
+    private void UidBatches(string tag, ImapParser p)
+    {
+        var args = p.ReadAll().Select(v => v.AsText() ?? "").ToList();
+        if (args.Count is < 1 or > 2 || !int.TryParse(args[0], NumberStyles.None, CultureInfo.InvariantCulture, out var size) || size < 1)
+        {
+            throw new ImapBadException("UIDBATCHES batch-size [first:last]");
+        }
+
+        if (size < MinUidBatch && args.Count == 1) // a batch range bounds the answer, so small batches are fine there
+        {
+            throw new ImapNoException("Batch size must be at least " + MinUidBatch.ToString(CultureInfo.InvariantCulture), "TOOFEW");
+        }
+
+        int first = 1, last = int.MaxValue;
+        if (args.Count == 2)
+        {
+            var bits = args[1].Split(':');
+            if (bits.Length != 2 || !int.TryParse(bits[0], NumberStyles.None, CultureInfo.InvariantCulture, out first)
+                || !int.TryParse(bits[1], NumberStyles.None, CultureInfo.InvariantCulture, out last) || first < 1 || last < first)
+            {
+                throw new ImapBadException("Invalid batch range");
+            }
+        }
+
+        _w.Line(UidBatchLine(tag, _sel!.Rows.Select(r => r.Uid).ToList(), size, first, last));
+        Ok(tag, "UIDBATCHES completed");
+    }
+
+    /// <summary>"* UIDBATCHES (TAG "t") hi:lo,hi:lo": batches first..last (1-based) of the UIDs, highest UID first.</summary>
+    internal static string UidBatchLine(string tag, IReadOnlyList<long> ascendingUids, int size, int first, int last)
+    {
+        var ranges = new List<string>();
+        for (var batch = first; batch <= last; batch++)
+        {
+            var top = ascendingUids.Count - 1 - ((long)(batch - 1) * size);
+            if (top < 0)
+            {
+                break;
+            }
+
+            var bottom = Math.Max(0, top - size + 1);
+            var (hi, lo) = (ascendingUids[(int)top], ascendingUids[(int)bottom]);
+            ranges.Add(hi == lo ? hi.ToString(CultureInfo.InvariantCulture)
+                : hi.ToString(CultureInfo.InvariantCulture) + ":" + lo.ToString(CultureInfo.InvariantCulture));
+        }
+
+        return "* UIDBATCHES (TAG " + (ImapArgs.TryQuote(tag) ?? "\"\"") + ")" + (ranges.Count > 0 ? " " + string.Join(',', ranges) : "");
+    }
+
     // ---- THREAD (RFC 5256 3, 4) ----
 
     private async Task ThreadAsync(string tag, bool uid, ImapParser p, CancellationToken ct)
