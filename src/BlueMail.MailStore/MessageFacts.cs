@@ -94,7 +94,9 @@ public sealed record MessageFacts(
 
     /// <summary>
     /// Where the sender wants a read receipt (RFC 8098 2.1): the first Disposition-Notification-To address, never for a
-    /// message that is itself a disposition notification (no MDN about an MDN).
+    /// message that is itself a disposition notification (no MDN about an MDN). A request with a "required"
+    /// Disposition-Notification-Options parameter is not offered: none is understood here, and RFC 8098 2.2 then allows
+    /// only a "failed" MDN, which tells the sender nothing useful.
     /// </summary>
     private static string? ReadReceiptAddress(MimeMessage m)
     {
@@ -104,9 +106,19 @@ public sealed record MessageFacts(
             return null;
         }
 
+        if (m.Headers["Disposition-Notification-Options"]?.Value() is { } options && RequiresUnknownOption(options))
+        {
+            return null;
+        }
+
         var to = AddressParser.Parse(m.Headers["Disposition-Notification-To"]?.Value()).FirstOrDefault()?.Address;
         return to is null || to.Length > 320 || !to.Contains('@', StringComparison.Ordinal) ? null : SearchText.Clean(to);
     }
+
+    /// <summary>"attr=importance, value…; …" (RFC 8098 2.2): true when any parameter's importance is "required".</summary>
+    public static bool RequiresUnknownOption(string options) =>
+        options.Split(';').Select(p => p.Split('=', 2)).Where(kv => kv.Length == 2)
+            .Any(kv => kv[1].Split(',')[0].Trim().Equals("required", StringComparison.OrdinalIgnoreCase));
 
     private static MailboxAddress Clean(MailboxAddress a) => new(SearchText.Clean(a.Name), SearchText.Clean(a.Address)!);
 }

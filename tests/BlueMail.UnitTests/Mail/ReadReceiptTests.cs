@@ -86,6 +86,14 @@ public class ReadReceiptTests
         f.Priority.Should().Be(MessagePriority.High);
     }
 
+    [Theory]
+    [InlineData("signed-receipt-protocol=optional,pkcs7-signature; signed-receipt-micalg=optional,sha1", "an@doitac.test")]
+    [InlineData("signed-receipt-protocol=required,pkcs7-signature", null)]
+    [InlineData("x-vendor=optional, a; x-other = Required , b", null)]
+    public void A_required_option_we_do_not_understand_withdraws_the_request(string options, string? expected) =>
+        Facts($"From: an@doitac.test\r\nDisposition-Notification-To: an@doitac.test\r\nDisposition-Notification-Options: {options}\r\nSubject: x\r\n\r\nbody\r\n")
+            .DispositionNotificationTo.Should().Be(expected);
+
     [Fact]
     public void Facts_without_a_request_have_no_address() =>
         Facts("From: an@doitac.test\r\nSubject: x\r\n\r\nbody\r\n").DispositionNotificationTo.Should().BeNull();
