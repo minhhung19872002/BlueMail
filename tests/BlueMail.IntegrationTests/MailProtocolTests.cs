@@ -385,6 +385,28 @@ public class MailProtocolTests(StackFixture stack)
             (await Run($"DELETE {box}"))[^1].Should().Contain(" OK");
         });
 
+    [Fact]
+    public async Task Fetch_binary_decodes_parts_and_sends_nul_as_literal8() =>
+        await RawImapAsync("tuan@bluemail.test", "tuan tuan tuan tuan", async Run =>
+        {
+            // RFC 3516.
+            var box = "Bin" + Guid.NewGuid().ToString("N")[..6];
+            var msg = "From: a@doitac.test\r\nSubject: bin\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\n"
+                + "Content-Type: text/plain\r\n\r\nhi\r\n--b\r\nContent-Type: application/octet-stream\r\nContent-Transfer-Encoding: base64\r\n\r\n"
+                + "AGFiYwBkZWY=\r\n--b--\r\n";
+            (await Run($"CREATE {box}"))[^1].Should().Contain(" OK");
+            (await Run($"APPEND {box} {{{msg.Length}+}}\r\n{msg}"))[^1].Should().Contain(" OK");
+            (await Run($"SELECT {box}"))[^1].Should().Contain(" OK");
+            var fetch = await Run("FETCH 1 (BINARY.SIZE[2] BINARY.PEEK[2] BINARY.PEEK[1])");
+            fetch[0].Should().StartWith("* 1 FETCH (BINARY.SIZE[2] 8 BINARY[2] ~{8}");
+            string.Join("\n", fetch).Should().Contain("BINARY[1] {2}");
+            (await Run("FETCH 1 (FLAGS)")).Should().Contain(l => l.StartsWith("* 1 FETCH (FLAGS", StringComparison.Ordinal) && !l.Contains("\\Seen", StringComparison.Ordinal),
+                "PEEK leaves the message unread");
+            (await Run("FETCH 1 (BINARY[1.HEADER])"))[^1].Should().Contain(" BAD");
+            (await Run("UNSELECT"))[^1].Should().Contain(" OK");
+            (await Run($"DELETE {box}"))[^1].Should().Contain(" OK");
+        });
+
     /// <summary>An IMAP session in this process over TLS, signed in with an app password; the body sends raw commands.</summary>
     private async Task RawImapAsync(string email, string appPassword, Func<Func<string, Task<List<string>>>, Task> body)
     {

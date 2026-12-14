@@ -128,6 +128,10 @@ public sealed class ImapResponseWriter(Stream stream) : IDisposable
     public ImapResponseWriter Literal(ReadOnlySpan<byte> bytes) =>
         Raw("{" + bytes.Length.ToString(CultureInfo.InvariantCulture) + "}\r\n").Bytes(bytes);
 
+    /// <summary>literal8 "~{n}" (RFC 3516): binary data that may hold NUL.</summary>
+    public ImapResponseWriter Literal8(ReadOnlySpan<byte> bytes) =>
+        Raw("~{" + bytes.Length.ToString(CultureInfo.InvariantCulture) + "}\r\n").Bytes(bytes);
+
     public int Pending => (int)_buffer.Length;
 
     public async Task FlushAsync(CancellationToken ct)

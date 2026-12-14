@@ -59,18 +59,36 @@ internal sealed partial class ImapSession
                     continue;
             }
 
-            if (atom.StartsWith("BODY[", StringComparison.Ordinal) || atom.StartsWith("BODY.PEEK[", StringComparison.Ordinal) || atom.StartsWith("BINARY", StringComparison.Ordinal))
+            var binary = atom.StartsWith("BINARY[", StringComparison.Ordinal) || atom.StartsWith("BINARY.PEEK[", StringComparison.Ordinal);
+            var binarySize = atom.StartsWith("BINARY.SIZE[", StringComparison.Ordinal);
+            if (atom.StartsWith("BODY[", StringComparison.Ordinal) || atom.StartsWith("BODY.PEEK[", StringComparison.Ordinal) || binary || binarySize)
             {
-                var peek = atom.StartsWith("BODY.PEEK", StringComparison.Ordinal);
+                var peek = atom.StartsWith("BODY.PEEK", StringComparison.Ordinal) || atom.StartsWith("BINARY.PEEK", StringComparison.Ordinal);
                 var original = x.AsText()!;
                 var open = original.IndexOf('[', StringComparison.Ordinal);
                 var close = original.LastIndexOf(']');
-                if (close < open || atom.StartsWith("BINARY", StringComparison.Ordinal))
+                if (close < open)
                 {
                     throw new ImapBadException("Invalid section");
                 }
 
                 var section = original[(open + 1)..close];
+                if ((binary || binarySize) && !System.Text.RegularExpressions.Regex.IsMatch(section, @"^(\d+(\.\d+)*)?$", System.Text.RegularExpressions.RegexOptions.None, TimeSpan.FromMilliseconds(100)))
+                {
+                    throw new ImapBadException("BINARY takes part numbers only"); // RFC 3516 section-binary
+                }
+
+                if (binarySize)
+                {
+                    if (original.Length > close + 1)
+                    {
+                        throw new ImapBadException("Invalid BINARY.SIZE");
+                    }
+
+                    items.Add(new FetchItem("BINARY.SIZE", section));
+                    continue;
+                }
+
                 long? start = null, length = null;
                 var partial = original[(close + 1)..];
                 if (partial.Length > 0)
@@ -85,7 +103,7 @@ internal sealed partial class ImapSession
                     length = long.Parse(m.Groups[2].Value, CultureInfo.InvariantCulture);
                 }
 
-                items.Add(new FetchItem("BODY", section, start, length, peek));
+                items.Add(new FetchItem(binary ? "BINARY" : "BODY", section, start, length, peek));
                 continue;
             }
 
@@ -164,8 +182,8 @@ internal sealed partial class ImapSession
         }
 
         var targets = Targets(set, uid).Where(t => changedSince is null || t.Row.Modseq > changedSince).ToList();
-        var needsBody = items.Any(i => i.Name is "ENVELOPE" or "BODY" or "BODYSTRUCTURE" or "RFC822" or "RFC822.HEADER" or "RFC822.TEXT");
-        var markSeen = !_sel!.ReadOnly && items.Any(i => (i.Name == "BODY" && i.Section is not null && !i.Peek) || i.Name is "RFC822" or "RFC822.TEXT");
+        var needsBody = items.Any(i => i.Name is "ENVELOPE" or "BODY" or "BODYSTRUCTURE" or "RFC822" or "RFC822.HEADER" or "RFC822.TEXT" or "BINARY" or "BINARY.SIZE");
+        var markSeen = !_sel!.ReadOnly && items.Any(i => (i.Name is "BODY" or "BINARY" && i.Section is not null && !i.Peek) || i.Name is "RFC822" or "RFC822.TEXT");
         if (markSeen)
         {
             var unseen = targets.Where(t => !t.Row.Seen).Select(t => t.Row.MessageId).ToList();
@@ -191,6 +209,7 @@ internal sealed partial class ImapSession
 
         AnnounceKeywords(targets.Select(t => t.Row));
         var unreadable = 0;
+        var unknownCte = 0;
         var lastSent = System.Diagnostics.Stopwatch.GetTimestamp();
         foreach (var (seq, row) in targets)
         {
@@ -225,6 +244,12 @@ internal sealed partial class ImapSession
                 }
 
                 msg = new ImapMessageFormat(ms.ToArray());
+                if (items.Any(i => i.Name is "BINARY" or "BINARY.SIZE" && msg.Binary(i.Section!, out var unknown) is null && unknown))
+                {
+                    // Nothing of it written yet: leave it out and end with NO [UNKNOWN-CTE] (RFC 3516 4.2).
+                    unknownCte++;
+                    continue;
+                }
             }
 
             _w.Raw($"* {seq} FETCH (");
@@ -252,6 +277,12 @@ internal sealed partial class ImapSession
         else
         {
             await RefreshAsync(allowExpunge: true, ct);
+        }
+
+        if (unknownCte > 0)
+        {
+            _w.Line(tag + " NO [UNKNOWN-CTE] " + unknownCte.ToString(CultureInfo.InvariantCulture) + " message(s) use a Content-Transfer-Encoding the server cannot decode");
+            return;
         }
 
         if (unreadable > 0)
@@ -306,10 +337,14 @@ internal sealed partial class ImapSession
             case "RFC822.TEXT":
                 _w.Raw("RFC822.TEXT ").Literal(msg!.Section("TEXT") ?? []);
                 return;
+            case "BINARY.SIZE":
+                _w.Raw("BINARY.SIZE[" + item.Section + "] " + (msg!.Binary(item.Section!, out _)?.LongLength ?? 0).ToString(CultureInfo.InvariantCulture));
+                return;
             default:
                 {
-                    var data = msg!.Section(item.Section!) ?? [];
-                    var name = "BODY[" + NormalizeSection(item.Section!) + "]";
+                    var isBinary = item.Name == "BINARY";
+                    var data = (isBinary ? msg!.Binary(item.Section!, out _) : msg!.Section(item.Section!)) ?? [];
+                    var name = (isBinary ? "BINARY[" + item.Section : "BODY[" + NormalizeSection(item.Section!)) + "]";
                     if (item.PartialStart is { } start)
                     {
                         name += "<" + start.ToString(CultureInfo.InvariantCulture) + ">";
@@ -318,7 +353,15 @@ internal sealed partial class ImapSession
                         data = data.AsSpan(from, len).ToArray();
                     }
 
-                    _w.Raw(name + " ").Literal(data);
+                    if (isBinary && data.AsSpan().Contains((byte)0))
+                    {
+                        _w.Raw(name + " ").Literal8(data); // NUL needs literal8 (RFC 3516 4.2)
+                    }
+                    else
+                    {
+                        _w.Raw(name + " ").Literal(data);
+                    }
+
                     return;
                 }
         }

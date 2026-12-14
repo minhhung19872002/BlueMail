@@ -407,6 +407,53 @@ public sealed class ImapMessageFormat
         return null;
     }
 
+    /// <summary>
+    /// BINARY[section] (RFC 3516): the part's body with its Content-Transfer-Encoding undone ("" is the whole message), or null when
+    /// the part does not exist. <paramref name="unknownEncoding"/> is set for an encoding that cannot be undone (NO [UNKNOWN-CTE]).
+    /// </summary>
+    public byte[]? Binary(string section, out bool unknownEncoding)
+    {
+        unknownEncoding = false;
+        var s = section.Trim();
+        if (s.Length == 0)
+        {
+            return raw;
+        }
+
+        var entity = _message.Root;
+        var isRoot = true;
+        foreach (var bit in s.Split('.'))
+        {
+            if (!int.TryParse(bit, NumberStyles.None, CultureInfo.InvariantCulture, out var n) || n < 1 || Part(entity, n, isRoot) is not { } next)
+            {
+                return null;
+            }
+
+            entity = next;
+            isRoot = false;
+        }
+
+        var body = Slice(entity.BodyOffset, End(entity));
+        if (entity.IsMultipart || entity.IsMessage)
+        {
+            return body;
+        }
+
+        var cte = (entity.TransferEncoding ?? "").Trim().ToLowerInvariant();
+        if (cte is "" or "7bit" or "8bit" or "binary")
+        {
+            return body;
+        }
+
+        if (cte is "base64" or "quoted-printable")
+        {
+            return TransferDecoding.Decode(body, cte);
+        }
+
+        unknownEncoding = true;
+        return null;
+    }
+
     private static MimeEntity? Part(MimeEntity e, int n, bool isRoot)
     {
         if (e.IsMultipart)
