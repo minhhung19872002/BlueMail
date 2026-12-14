@@ -101,4 +101,45 @@ public sealed class RecurrenceTests
         Run("FREQ=DAILY", start, Hanoi, start, start.AddYears(10)).Should().HaveCount(Recurrence.MaxOccurrences);
         Run("FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=30", start, Hanoi, start, start.AddYears(5)).Should().BeEmpty();
     }
+
+    [Fact]
+    public void The_third_tuesday_wednesday_or_thursday_of_the_month_by_setpos()
+    {
+        // RFC 5545: "The third instance into the month of one of Tuesday, Wednesday, or Thursday, for the next 3 months".
+        var start = At(NewYork, 1997, 9, 4);
+        var r = Run("FREQ=MONTHLY;COUNT=3;BYDAY=TU,WE,TH;BYSETPOS=3", start, NewYork, start, start.AddYears(1));
+        Local(r, NewYork).Should().Equal(new DateTime(1997, 9, 4, 9, 0, 0), new DateTime(1997, 10, 7, 9, 0, 0), new DateTime(1997, 11, 6, 9, 0, 0));
+    }
+
+    [Fact]
+    public void The_second_to_last_weekday_of_the_month_by_setpos()
+    {
+        // RFC 5545: "The second-to-last weekday of the month" (Outlook's "last weekday" is the same with BYSETPOS=-1).
+        var start = At(NewYork, 1997, 9, 29);
+        var r = Run("FREQ=MONTHLY;BYDAY=MO,TU,WE,TH,FR;BYSETPOS=-2", start, NewYork, start, At(NewYork, 1998, 4, 1));
+        Local(r, NewYork).Select(d => d.Date).Should().Equal(
+            new DateTime(1997, 9, 29), new DateTime(1997, 10, 30), new DateTime(1997, 11, 27), new DateTime(1997, 12, 30),
+            new DateTime(1998, 1, 29), new DateTime(1998, 2, 26), new DateTime(1998, 3, 30));
+        Local(Run("FREQ=MONTHLY;BYDAY=MO,TU,WE,TH,FR;BYSETPOS=-1", At(Hanoi, 2027, 1, 29), Hanoi, At(Hanoi, 2027, 1, 1), At(Hanoi, 2027, 5, 1)), Hanoi)
+            .Select(d => d.Date).Should().Equal(new DateTime(2027, 1, 29), new DateTime(2027, 2, 26), new DateTime(2027, 3, 31), new DateTime(2027, 4, 30));
+    }
+
+    [Fact]
+    public void Every_friday_the_13th_needs_both_the_day_of_month_and_the_weekday()
+    {
+        // RFC 5545: "Every Friday the 13th" (the start itself is excluded there with EXDATE; here the range starts after it).
+        var start = At(NewYork, 1997, 9, 2);
+        var r = Run("FREQ=MONTHLY;BYDAY=FR;BYMONTHDAY=13", start, NewYork, start.AddDays(1), At(NewYork, 2000, 12, 31));
+        Local(r, NewYork).Select(d => d.Date).Should().Equal(
+            new DateTime(1998, 2, 13), new DateTime(1998, 3, 13), new DateTime(1998, 11, 13), new DateTime(1999, 8, 13), new DateTime(2000, 10, 13));
+    }
+
+    [Fact]
+    public void Bysetpos_alone_or_out_of_range_is_not_expanded()
+    {
+        RecurrenceRule.Parse("FREQ=MONTHLY;BYSETPOS=1").Should().BeNull();
+        RecurrenceRule.Parse("FREQ=MONTHLY;BYDAY=MO;BYSETPOS=0").Should().BeNull();
+        RecurrenceRule.Parse("FREQ=MONTHLY;BYDAY=MO;BYSETPOS=400").Should().BeNull();
+        RecurrenceRule.Parse("FREQ=YEARLY;BYMONTH=3;BYDAY=SU;BYSETPOS=-1")!.BySetPos.Should().Equal(-1);
+    }
 }

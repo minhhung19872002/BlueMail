@@ -10,11 +10,12 @@ public sealed record RecurrenceRule(
     DateTimeOffset? Until,
     IReadOnlyList<(int Ordinal, DayOfWeek Day)> ByDay,
     IReadOnlyList<int> ByMonthDay,
-    IReadOnlyList<int> ByMonth)
+    IReadOnlyList<int> ByMonth,
+    IReadOnlyList<int>? BySetPos = null)
 {
     public static readonly string[] Frequencies = ["DAILY", "WEEKLY", "MONTHLY", "YEARLY"];
 
-    /// <summary>Null for rules we cannot expand (other frequencies, BYSETPOS, BYHOUR…): such events show their first occurrence only.</summary>
+    /// <summary>Null for rules we cannot expand (other frequencies, BYHOUR, BYWEEKNO…): such events show their first occurrence only.</summary>
     public static RecurrenceRule? Parse(string? rule)
     {
         if (string.IsNullOrWhiteSpace(rule) || rule.Length > 500)
@@ -29,6 +30,7 @@ public sealed record RecurrenceRule(
         var byDay = new List<(int, DayOfWeek)>();
         var byMonthDay = new List<int>();
         var byMonth = new List<int>();
+        var bySetPos = new List<int>();
         foreach (var part in rule.Trim().Split(';', StringSplitOptions.RemoveEmptyEntries))
         {
             var eq = part.IndexOf('=');
@@ -108,14 +110,33 @@ public sealed record RecurrenceRule(
                     }
 
                     break;
+                case "BYSETPOS":
+                    // Outlook/Google "the last weekday of the month": BYDAY=MO,TU,WE,TH,FR;BYSETPOS=-1 (RFC 5545 3.3.10).
+                    foreach (var d in value.Split(','))
+                    {
+                        if (!int.TryParse(d, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var n) || n == 0 || n is < -366 or > 366)
+                        {
+                            return null;
+                        }
+
+                        bySetPos.Add(n);
+                    }
+
+                    break;
                 case "WKST":
                     break;
                 default:
-                    return null; // BYSETPOS, BYHOUR, BYWEEKNO…: not expanded
+                    return null; // BYHOUR, BYWEEKNO, BYYEARDAY…: not expanded
             }
         }
 
-        return freq is null ? null : new RecurrenceRule(freq, interval, count, until, byDay, byMonthDay, byMonth);
+        // BYSETPOS only narrows another BYxxx rule's set (RFC 5545 3.3.10); alone it means nothing we can expand.
+        if (bySetPos.Count > 0 && byDay.Count == 0 && byMonthDay.Count == 0 && byMonth.Count == 0)
+        {
+            return null;
+        }
+
+        return freq is null ? null : new RecurrenceRule(freq, interval, count, until, byDay, byMonthDay, byMonth, bySetPos.Count > 0 ? bySetPos : null);
     }
 
     private static DateTimeOffset? ParseUntil(string v)
@@ -278,7 +299,14 @@ public static class Recurrence
                 }
             }
 
-            foreach (var d in days.Distinct().Order())
+            var set = days.Distinct().Order().ToList();
+            if (r.BySetPos is { Count: > 0 } positions)
+            {
+                // The n-th (or n-th from last) of the period's set.
+                set = positions.Select(p => p > 0 ? p - 1 : set.Count + p).Where(i => i >= 0 && i < set.Count).Distinct().Order().Select(i => set[i]).ToList();
+            }
+
+            foreach (var d in set)
             {
                 yield return d + time;
             }
@@ -314,7 +342,8 @@ public static class Recurrence
             days = start.Day <= length ? [month.AddDays(start.Day - 1)] : [];
         }
 
-        return Filter(days, r with { ByDay = [], ByMonthDay = [] });
+        // BYMONTHDAY with BYDAY ("Friday the 13th"): the listed days that are also those weekdays.
+        return Filter(days, r with { ByDay = r.ByMonthDay.Count > 0 ? r.ByDay : [], ByMonthDay = [] });
     }
 
     private static IEnumerable<DateTime> Filter(IEnumerable<DateTime> days, RecurrenceRule r) =>
