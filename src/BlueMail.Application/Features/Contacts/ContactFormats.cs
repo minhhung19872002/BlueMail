@@ -626,6 +626,9 @@ public static class ContactCsv
                 Anniversary = Birthdays.Normalize(Col(r, "Anniversary")),
                 Addresses = new[] { ("Address 1 - Formatted", (string?)null), ("Business Address", "work"), ("Home Address", "home") }
                     .Select(x => Col(r, x.Item1) is { } v ? new LabeledValue(v, x.Item2) : null).OfType<LabeledValue>().ToList(),
+                // Groups: Google "Labels" / "Group Membership" ("* myContacts ::: Friends"), Outlook "Categories" ("Friends;Work").
+                Categories = VCard.Categories((Col(r, "Labels", "Group Membership") ?? "").Split(":::").Select(x => x.Trim().TrimStart('*'))
+                    .Concat((Col(r, "Categories") ?? "").Split(';'))),
             });
         }
 
@@ -637,7 +640,7 @@ public static class ContactCsv
         var sb = new StringBuilder();
         string[] header = ["Name", "E-mail 1 - Type", "E-mail 1 - Value", "E-mail 2 - Type", "E-mail 2 - Value", "E-mail 3 - Type", "E-mail 3 - Value",
             "Phone 1 - Type", "Phone 1 - Value", "Phone 2 - Type", "Phone 2 - Value", "Organization Name", "Organization Title", "Notes",
-            "Organization 1 - Department", "Website 1 - Value", "Birthday", "Address 1 - Formatted", "Nickname", "Manager's Name", "Anniversary"];
+            "Organization 1 - Department", "Website 1 - Value", "Birthday", "Address 1 - Formatted", "Nickname", "Manager's Name", "Anniversary", "Labels"];
         sb.Append(string.Join(',', header)).Append("\r\n");
         foreach (var c in cards)
         {
@@ -654,7 +657,8 @@ public static class ContactCsv
                 cells.Add(c.Phones.ElementAtOrDefault(i)?.Value);
             }
 
-            cells.AddRange([c.Org, c.Title, c.Notes, c.Department, c.Website, c.Birthday, c.Addresses.FirstOrDefault()?.Value, c.Nickname, c.Manager, c.Anniversary]);
+            cells.AddRange([c.Org, c.Title, c.Notes, c.Department, c.Website, c.Birthday, c.Addresses.FirstOrDefault()?.Value, c.Nickname, c.Manager, c.Anniversary,
+                c.Categories.Count == 0 ? null : string.Join(" ::: ", c.Categories)]);
             sb.Append(string.Join(',', cells.Select(Quote))).Append("\r\n");
         }
 

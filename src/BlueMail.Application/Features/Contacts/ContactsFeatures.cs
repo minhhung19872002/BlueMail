@@ -454,16 +454,17 @@ public sealed class ExportContactsHandler(BlueMailDbContext db, ICurrentUser me,
         }
 
         var rows = await query.OrderBy(c => c.DisplayName).ToListAsync(ct);
-        if (q.Format == "csv")
-        {
-            return (Encoding.UTF8.GetPreamble().Concat(Encoding.UTF8.GetBytes(ContactCsv.Write(rows.Select(ContactMapping.ToCard)))).ToArray(), "text/csv", "contacts.csv");
-        }
-
         var ids = rows.Select(r => r.Id).ToList();
         var groupNames = (await db.ContactGroupMembers.AsNoTracking().Where(m => ids.Contains(m.ContactId))
                 .Join(db.ContactGroups.Where(g => g.UserId == me.UserId), m => m.GroupId, g => g.Id, (m, g) => new { m.ContactId, g.Name })
                 .ToListAsync(ct))
             .ToLookup(x => x.ContactId, x => x.Name);
+        if (q.Format == "csv")
+        {
+            var csvCards = rows.Select(r => ContactMapping.ToCard(r) with { Categories = groupNames[r.Id].Order(StringComparer.Ordinal).ToList() });
+            return (Encoding.UTF8.GetPreamble().Concat(Encoding.UTF8.GetBytes(ContactCsv.Write(csvCards))).ToArray(), "text/csv", "contacts.csv");
+        }
+
         var cards = new List<ContactCard>();
         foreach (var r in rows)
         {

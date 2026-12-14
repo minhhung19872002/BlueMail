@@ -236,6 +236,8 @@ public class OrganizeTests(StackFixture stack)
         var vcard = await (await api.GetAsync($"/api/v1/contacts/export?format=vcf&groupId={groups[$"Đối tác, NCC {tag}"].Id}")).Content.ReadAsStringAsync();
         vcard.Should().Contain($"FN:Bình {tag}").And.Contain($"FN:Chi {tag}");
         ContactFormatsCheck.Categories(vcard, $"Bình {tag}").Should().BeEquivalentTo($"Gia đình {tag}", $"Đối tác, NCC {tag}");
+        var csv = await (await api.GetAsync("/api/v1/contacts/export?format=csv")).Content.ReadAsStringAsync();
+        BlueMail.Application.Features.Contacts.ContactCsv.Read(csv).Single(c => c.DisplayName == $"Chi {tag}").Categories.Should().Equal($"Đối tác, NCC {tag}");
     }
 
     private static class ContactFormatsCheck

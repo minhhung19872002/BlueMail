@@ -86,6 +86,20 @@ public class ContactCsvTests
     }
 
     [Fact]
+    public void Groups_come_from_google_labels_and_outlook_categories_and_go_back_as_labels()
+    {
+        var google = "Name,E-mail 1 - Value,Labels\r\nAn,an@x.test,* myContacts ::: Bạn bè ::: Công ty\r\n";
+        ContactCsv.Read(google).Single().Categories.Should().Equal("Bạn bè", "Công ty");
+        var oldGoogle = "Name,E-mail 1 - Value,Group Membership\r\nAn,an@x.test,* starred ::: Đội A\r\n";
+        ContactCsv.Read(oldGoogle).Single().Categories.Should().Equal("Đội A");
+        var outlook = "First Name,Last Name,E-mail Address,Categories\r\nJohn,Smith,john@contoso.com,Clients;VIP\r\n";
+        ContactCsv.Read(outlook).Single().Categories.Should().Equal("Clients", "VIP");
+
+        var written = ContactCsv.Write([new ContactCard { DisplayName = "An", Emails = [new LabeledValue("an@x.test", null)], Categories = ["Bạn bè", "Công ty"] }]);
+        ContactCsv.Read(written).Single().Categories.Should().Equal("Bạn bè", "Công ty");
+    }
+
+    [Fact]
     public void Export_round_trips_and_neutralises_spreadsheet_formulas_but_not_phone_numbers()
     {
         var csv = ContactCsv.Write([new ContactCard
