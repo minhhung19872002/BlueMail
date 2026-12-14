@@ -22,6 +22,7 @@ Mọi gói NuGet/npm và image chạy thật phải có trong bảng này trư�
 | ClamAV | 1.5.5 | GPL-2.0 |
 | Dovecot imaptest | digest `sha256:34e3a7…` | MIT |
 | swaks | 20201014 | GPL-2.0 |
+| 7-Zip (`7zz`, gói Debian `7zip`, chỉ container tools) | 26.02 | LGPL-2.1+ / BSD-3-Clause (unRAR bị loại) |
 | dkimpy | 1.1.8 | BSD-like (zlib) |
 | authheaders / authres | 0.16.3 / 1.2.0 | MIT / Apache-2.0 |
 | checkdmarc | 6.0.4 | Apache-2.0 |

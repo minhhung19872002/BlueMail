@@ -133,7 +133,7 @@ public sealed class BlueMailScanner(ScannerPolicy? policy = null) : IFileScanner
                 }
                 else
                 {
-                    ctx.Add(ScanCodes.ArchiveUnlistable, ctx.Policy.UnlistableArchives, path, "7z directory is LZMA-compressed");
+                    ctx.Add(ScanCodes.ArchiveUnlistable, ctx.Policy.UnlistableArchives, path, "7z directory is encrypted or uses a coder not read here");
                 }
 
                 break;

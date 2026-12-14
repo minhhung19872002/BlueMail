@@ -185,6 +185,11 @@ public static class ScannerSamples
         return [.. Ascii("Rar!\x1A\x07\x01\x00"), .. main, .. file, .. "DATA"u8, .. end];
     }
 
+    /// <summary>"Hồ sơ/setup.exe" (text inside) packed by 7-Zip 26.02: LZMA2 data, the directory LZMA-compressed (kEncodedHeader).</summary>
+    private static readonly byte[] SevenZipReal = Convert.FromBase64String(
+        "N3q8ryccAATLAKunagAAAAAAAAAgAAAAAAAAAIzHzVIBAAxub3QgYSBwcm9ncmFtAAAAgTMHrg/PBHGMB8hDf0Gx+v3dg6g6MSb8H44bE33bXfXFPfl2jpf17nl1kK/ccVTQwzNJ6ipHJqVmlDN8q0Db6Lrd4ycmXgsQrZw5zI/WWGJlDHDWubkAFwYRAQlZAAcLAQABIwMBAQVdABAAAAxqCgHx/gatAAA=");
+
+    /// <summary>A start header pointing at a kEncodedHeader that describes nothing readable.</summary>
     private static byte[] SevenZipEncodedHeader()
     {
         var b = new byte[64];
@@ -239,6 +244,7 @@ public static class ScannerSamples
         new("update.gz", Gzip("update.exe", FakePe()), ScanStatus.Malicious, ScanCodes.BlockedType),
         new("files.rar", Rar5("Hồ sơ/install.msi"), ScanStatus.Malicious, ScanCodes.BlockedType),
         new("files.7z", SevenZipEncodedHeader(), ScanStatus.Suspicious, ScanCodes.ArchiveUnlistable),
+        new("ho-so.7z", SevenZipReal, ScanStatus.Malicious, ScanCodes.BlockedType),
         new("eicar.com", Ascii(Eicar), ScanStatus.Malicious, ScanCodes.BlockedType),
         new("eicar.txt", Ascii(Eicar), ScanStatus.Malicious, ScanCodes.PatternRule), // byte-pattern rules (layer 8)
         new("image.png", Pdf("1 0 obj<</Type/Catalog>>endobj"), ScanStatus.Suspicious, ScanCodes.ExtensionMismatch),

@@ -389,9 +389,9 @@ internal static class ArchiveListing
     }
 
     /// <summary>
-    /// 7z: the directory is in the "next header". 7-Zip compresses it with LZMA by default (kEncodedHeader),
-    /// which cannot be read without an LZMA decoder - not available in the BCL. Returns false in that case.
-    /// For an uncompressed header (kHeader) the names are read from the FilesInfo kName property.
+    /// 7z: the directory is in the "next header". 7-Zip compresses it with LZMA by default (kEncodedHeader): one folder of one
+    /// LZMA or LZMA2 coder is decoded here (<see cref="Lzma"/>); an encrypted directory (7z -mhe) or another coder returns false.
+    /// From the plain header (kHeader) the names are read from the FilesInfo kName property.
     /// </summary>
     public static bool SevenZip(Stream s, out List<ArchiveEntry> entries)
     {
@@ -411,9 +411,26 @@ internal static class ArchiveListing
 
         s.Position = 32 + offset;
         var header = new byte[size];
-        if (!ReadExact(s, header) || header[0] != 0x01)
+        if (!ReadExact(s, header))
         {
-            return false; // 0x17 = kEncodedHeader (LZMA-compressed directory)
+            return false;
+        }
+
+        if (header[0] == 0x17)
+        {
+            try
+            {
+                header = SevenZipDecodeHeader(s, header);
+            }
+            catch (Exception e) when (e is IndexOutOfRangeException or ArgumentOutOfRangeException)
+            {
+                return false; // the encoded header's description ends early
+            }
+        }
+
+        if (header is not { Length: > 0 } || header[0] != 0x01)
+        {
+            return false;
         }
 
         // Find FilesInfo (0x05) followed by a kName (0x11) property; names are NUL-terminated UTF-16LE.
@@ -425,8 +442,8 @@ internal static class ArchiveListing
             }
 
             var p = i + 1;
-            var len = SevenZipNumber(header, ref p);
-            if (len is null || p + (long)len > header.Length || p >= header.Length || header[p] != 0)
+            // A size of at least the "external" byte and within the header (BUG-147: 0 or a huge size cast to a negative length).
+            if (SevenZipNumber(header, ref p) is not { } len || len == 0 || p >= header.Length || len > (ulong)(header.Length - p) || header[p] != 0)
             {
                 continue;
             }
@@ -441,6 +458,100 @@ internal static class ArchiveListing
         }
 
         return false;
+    }
+
+    /// <summary>
+    /// kEncodedHeader (7zFormat.txt): StreamsInfo with one pack stream and one folder of one coder, LZMA (03 01 01) or LZMA2 (21);
+    /// the packed directory is read from the archive and decoded. Null for anything else (AES 06 F1 07 01, filters, several coders).
+    /// </summary>
+    private static byte[]? SevenZipDecodeHeader(Stream s, byte[] h)
+    {
+        const long limit = 16 * 1024 * 1024;
+        var p = 1;
+        ulong? Number() => SevenZipNumber(h, ref p);
+        if (h[p++] != 0x06 || Number() is not { } packPos || Number() != 1)
+        {
+            return null; // PackInfo with one pack stream
+        }
+
+        ulong? packSize = null;
+        for (var id = h[p++]; id != 0x00; id = h[p++])
+        {
+            if (id == 0x09)
+            {
+                packSize = Number();
+            }
+            else if (id == 0x0A)
+            {
+                SkipDigests(h, ref p, 1);
+            }
+            else
+            {
+                return null;
+            }
+        }
+
+        if (h[p++] != 0x07 || h[p++] != 0x0B || Number() != 1 || h[p++] != 0x00 || Number() != 1)
+        {
+            return null; // UnpackInfo, one folder, not external, one coder
+        }
+
+        var flags = h[p++];
+        if ((flags & 0x90) != 0)
+        {
+            return null; // complex coder or alternative methods: not for a directory
+        }
+
+        var codec = h.AsSpan(p, flags & 0x0F).ToArray();
+        p += codec.Length;
+        byte[] properties = [];
+        if ((flags & 0x20) != 0 && Number() is { } n && n <= 64)
+        {
+            properties = h.AsSpan(p, (int)n).ToArray();
+            p += (int)n;
+        }
+        else if ((flags & 0x20) != 0)
+        {
+            return null;
+        }
+
+        if (h[p++] != 0x0C || Number() is not { } unpackSize || packSize is not { } packed
+            || unpackSize is 0 or > limit || packed is 0 or > limit || 32 + packPos + packed > (ulong)s.Length)
+        {
+            return null;
+        }
+
+        s.Position = 32 + (long)packPos;
+        var data = new byte[packed];
+        if (!ReadExact(s, data))
+        {
+            return null;
+        }
+
+        return codec switch
+        {
+            [0x03, 0x01, 0x01] => Lzma.Decode(data, properties, (int)unpackSize),
+            [0x21] => Lzma.DecodeLzma2(data, (int)unpackSize),
+            _ => null,
+        };
+    }
+
+    /// <summary>Digests (7zFormat.txt): AllAreDefined, else a bit vector, then a CRC32 per defined item.</summary>
+    private static void SkipDigests(byte[] h, ref int p, int items)
+    {
+        var defined = items;
+        if (h[p++] == 0)
+        {
+            defined = 0;
+            for (var i = 0; i < items; i++)
+            {
+                defined += (h[p + i / 8] >> (7 - i % 8)) & 1;
+            }
+
+            p += (items + 7) / 8;
+        }
+
+        p += 4 * defined;
     }
 
     private static ulong? SevenZipNumber(byte[] b, ref int p)
