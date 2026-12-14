@@ -77,6 +77,24 @@ internal sealed partial class ImapSession(
     private MailboxAccess? _access;
     private Selected? _sel;
     private bool _condstore;
+
+    /// <summary>
+    /// A CONDSTORE enabling command (RFC 7162 3.1: FETCH/SEARCH with MODSEQ, CHANGEDSINCE, UNCHANGEDSINCE): from now on FETCH
+    /// responses carry MODSEQ; the first one with a mailbox selected also reports its HIGHESTMODSEQ.
+    /// </summary>
+    private void EnableCondstore()
+    {
+        if (_condstore)
+        {
+            return;
+        }
+
+        _condstore = true;
+        if (_sel is not null)
+        {
+            _w.Line($"* OK [HIGHESTMODSEQ {_sel.Modseq.ToString(System.Globalization.CultureInfo.InvariantCulture)}] Highest");
+        }
+    }
     private bool _qresync;
     private int _bad;
     private volatile bool _revoked;
@@ -107,7 +125,7 @@ internal sealed partial class ImapSession(
         }
         else
         {
-            caps.AddRange(["UIDPLUS", "MOVE", "SPECIAL-USE", "LIST-EXTENDED", "CONDSTORE", "QRESYNC"]);
+            caps.AddRange(["UIDPLUS", "MOVE", "SPECIAL-USE", "LIST-EXTENDED", "CONDSTORE", "QRESYNC", "ESEARCH"]);
             if (!_w.Compressed)
             {
                 caps.Add("COMPRESS=DEFLATE");

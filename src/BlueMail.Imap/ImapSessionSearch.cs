@@ -28,15 +28,40 @@ internal sealed partial class ImapSession
         p.SkipSpaces();
         var values = p.ReadAll();
         var i = 0;
-        if (values.Count > 1 && (values[0].AsText() ?? "").Equals("CHARSET", StringComparison.OrdinalIgnoreCase))
+
+        // ESEARCH (RFC 4731): SEARCH RETURN (MIN MAX ALL COUNT) answers with one untagged ESEARCH instead of SEARCH.
+        HashSet<string>? returns = null;
+        if (values.Count > 1 && values[0] is ImapAtom r && r.Is("RETURN") && values[1] is ImapList options)
         {
-            var cs = (values[1].AsText() ?? "").ToUpperInvariant();
+            returns = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var o in options.Items)
+            {
+                var name = (o.AsText() ?? "").ToUpperInvariant();
+                if (name is not ("MIN" or "MAX" or "ALL" or "COUNT"))
+                {
+                    throw new ImapBadException("Unknown search return option");
+                }
+
+                returns.Add(name);
+            }
+
+            if (returns.Count == 0)
+            {
+                returns.Add("ALL"); // RETURN () means ALL (RFC 4731 3.1)
+            }
+
+            i = 2;
+        }
+
+        if (values.Count > i + 1 && (values[i].AsText() ?? "").Equals("CHARSET", StringComparison.OrdinalIgnoreCase))
+        {
+            var cs = (values[i + 1].AsText() ?? "").ToUpperInvariant();
             if (cs is not ("UTF-8" or "US-ASCII"))
             {
                 throw new ImapNoException("Charset not supported", "BADCHARSET (UTF-8 US-ASCII)");
             }
 
-            i = 2;
+            i += 2;
         }
 
         var items = new List<Crit>();
@@ -63,10 +88,91 @@ internal sealed partial class ImapSession
         }
 
         var numbers = hits.Select(h => uid ? h.Row.Uid : h.Seq).ToList();
-        var modseq = ContainsModseq(root) && hits.Count > 0 ? $" (MODSEQ {hits.Max(h => h.Row.Modseq)})" : "";
-        _w.Line("* SEARCH" + string.Concat(numbers.Select(x => " " + x.ToString(CultureInfo.InvariantCulture))) + modseq);
+        if (returns is not null)
+        {
+            _w.Line(Esearch(tag, uid, returns, hits, numbers, ContainsModseq(root)));
+        }
+        else
+        {
+            var modseq = ContainsModseq(root) && hits.Count > 0 ? $" (MODSEQ {hits.Max(h => h.Row.Modseq)})" : "";
+            _w.Line("* SEARCH" + string.Concat(numbers.Select(x => " " + x.ToString(CultureInfo.InvariantCulture))) + modseq);
+        }
+
         await RefreshAsync(allowExpunge: uid, ct);
         Ok(tag, (uid ? "UID " : "") + "SEARCH completed");
+    }
+
+    /// <summary>
+    /// "* ESEARCH (TAG "t") [UID] [MIN n] [MAX n] [ALL set] [COUNT n] [MODSEQ m]" (RFC 4731 3.1). Nothing found: only COUNT 0.
+    /// With a MODSEQ criterion (RFC 7162 3.1.5) MODSEQ is the highest of the messages returned: all hits for ALL/COUNT,
+    /// else those named by MIN/MAX.
+    /// </summary>
+    internal static string Esearch(string tag, bool uid, IReadOnlySet<string> returns, IReadOnlyList<(int Seq, ImapMessageRow Row)> hits,
+        IReadOnlyList<long> numbers, bool withModseq)
+    {
+        var sb = new StringBuilder("* ESEARCH (TAG ").Append(ImapArgs.TryQuote(tag) ?? "\"\"").Append(')');
+        if (uid)
+        {
+            sb.Append(" UID");
+        }
+
+        if (hits.Count > 0)
+        {
+            if (returns.Contains("MIN"))
+            {
+                sb.Append(" MIN ").Append(numbers.Min().ToString(CultureInfo.InvariantCulture));
+            }
+
+            if (returns.Contains("MAX"))
+            {
+                sb.Append(" MAX ").Append(numbers.Max().ToString(CultureInfo.InvariantCulture));
+            }
+
+            if (returns.Contains("ALL"))
+            {
+                sb.Append(" ALL ").Append(NumberSet(numbers));
+            }
+        }
+
+        if (returns.Contains("COUNT"))
+        {
+            sb.Append(" COUNT ").Append(hits.Count.ToString(CultureInfo.InvariantCulture));
+        }
+
+        if (withModseq && hits.Count > 0)
+        {
+            var named = returns.Contains("ALL") || returns.Contains("COUNT")
+                ? hits
+                : hits.Where((_, k) => numbers[k] == numbers.Min() && returns.Contains("MIN") || numbers[k] == numbers.Max() && returns.Contains("MAX")).ToList();
+            sb.Append(" MODSEQ ").Append(named.Max(h => h.Row.Modseq).ToString(CultureInfo.InvariantCulture));
+        }
+
+        return sb.ToString();
+    }
+
+    /// <summary>A sequence-set "1:5,9" (RFC 3501 9), shortest form.</summary>
+    private static string NumberSet(IEnumerable<long> values)
+    {
+        var sorted = values.Distinct().Order().ToList();
+        var sb = new StringBuilder();
+        for (var a = 0; a < sorted.Count;)
+        {
+            var b = a;
+            while (b + 1 < sorted.Count && sorted[b + 1] == sorted[b] + 1)
+            {
+                b++;
+            }
+
+            sb.Append(sb.Length > 0 ? "," : "").Append(sorted[a].ToString(CultureInfo.InvariantCulture));
+            if (b > a)
+            {
+                sb.Append(':').Append(sorted[b].ToString(CultureInfo.InvariantCulture));
+            }
+
+            a = b + 1;
+        }
+
+        return sb.ToString();
     }
 
     private static bool ContainsModseq(Crit c) => c switch
@@ -149,7 +255,7 @@ internal sealed partial class ImapSession
                         ms = long.Parse(Arg(ref i), NumberStyles.None, CultureInfo.InvariantCulture);
                     }
 
-                    _condstore = true;
+                    EnableCondstore();
                     return new Modseq(ms);
                 }
 

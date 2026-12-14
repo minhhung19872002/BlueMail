@@ -119,7 +119,7 @@ internal sealed partial class ImapSession
                 {
                     case "CHANGEDSINCE" when i + 1 < mods.Count:
                         changedSince = mods[++i].AsNumber() ?? throw new ImapBadException("Invalid CHANGEDSINCE");
-                        _condstore = true;
+                        EnableCondstore();
                         break;
                     case "VANISHED" when uid && _qresync:
                         vanished = true;
@@ -139,6 +139,11 @@ internal sealed partial class ImapSession
         if (uid && items.All(i => i.Name != "UID"))
         {
             items.Insert(0, new FetchItem("UID"));
+        }
+
+        if (items.Any(i => i.Name == "MODSEQ"))
+        {
+            EnableCondstore();
         }
 
         if ((_condstore || changedSince is not null) && items.All(i => i.Name != "MODSEQ"))
@@ -350,7 +355,7 @@ internal sealed partial class ImapSession
             }
 
             unchangedSince = us;
-            _condstore = true;
+            EnableCondstore();
         }
 
         p.SkipSpaces();
