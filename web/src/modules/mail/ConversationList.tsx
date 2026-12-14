@@ -343,6 +343,7 @@ export function ConversationList({ scope, systemKey, labels, title, openThreadId
       )}
       <span className="bm-header-spacer" />
       {page.data && (scope.sort ?? "date") !== page.data.sort && <Typography.Text type="secondary" className="bm-sort-note">{t("mail.sort.tooBig")}</Typography.Text>}
+      <span className="bm-pager">
       {page.data && page.data.total > 0 && (
         <Typography.Text type="secondary" className="bm-range">
           {page.data.totalExact
@@ -354,6 +355,7 @@ export function ConversationList({ scope, systemKey, labels, title, openThreadId
         onClick={() => { setCursors((c) => c.slice(0, -1)); setSelected(new Set()); }} />
       <Button type="text" icon={<RightOutlined className="bm-flip-rtl" />} aria-label={t("mail.older")} disabled={!page.data?.nextCursor}
         onClick={() => { setCursors((c) => [...c, page.data!.nextCursor]); setSelected(new Set()); }} />
+      </span>
     </div>
   );
 

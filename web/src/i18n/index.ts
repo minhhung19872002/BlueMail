@@ -14,7 +14,8 @@ void i18n
   .use(initReactI18next)
   .init({
     resources,
-    lng: pickLanguage(navigator.languages),
+    // English until the signed-in person's own language is known (App.tsx): the browser's language is not a choice.
+    lng: "en",
     fallbackLng: "en",
     interpolation: { escapeValue: false },
     returnNull: false,

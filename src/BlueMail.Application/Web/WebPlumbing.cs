@@ -190,7 +190,7 @@ public sealed class SecurityHeadersMiddleware(RequestDelegate next, string conte
     }
 }
 
-/// <summary>Culture of a request: user setting, then tenant default (from the validated session), then Accept-Language.</summary>
+/// <summary>Culture of a request: user setting, then tenant default (from the validated session), then English.</summary>
 public sealed class SessionCultureProvider(Func<HttpContext, (string? UserLocale, string? TenantLocale)?> read) : RequestCultureProvider
 {
     public override Task<ProviderCultureResult?> DetermineProviderCultureResult(HttpContext httpContext)

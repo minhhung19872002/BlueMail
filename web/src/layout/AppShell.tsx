@@ -63,8 +63,10 @@ export function AppShell() {
   const [mobileOpen, setMobileOpen] = useState(false);
   const storedCollapsed = useUi((s) => s.sidebarCollapsed);
   const toggleStored = useUi((s) => s.toggleSidebar);
-  const collapsed = narrow ? !mobileOpen : storedCollapsed;
-  const toggle = narrow ? () => setMobileOpen((o) => !o) : toggleStored;
+  // Tablets (md..lg): the label column is a rail of icons; opened, it floats over the list instead of squeezing it.
+  const tablet = !narrow && screens.lg === false;
+  const collapsed = narrow || tablet ? !mobileOpen : storedCollapsed;
+  const toggle = narrow || tablet ? () => setMobileOpen((o) => !o) : toggleStored;
   const setTheme = useUi((s) => s.setTheme);
   const setDensity = useUi((s) => s.setDensity);
   const setReadingPane = useUi((s) => s.setReadingPane);
@@ -407,7 +409,7 @@ export function AppShell() {
         {showRibbon && <Ribbon onToggleFolders={toggle} onToggleMyDay={() => setMyDay((v) => !v)} myDay={myDay} />}
         <Layout hasSider className="bm-work-main">
         {!(/^\/(calendar|tasks)(\/|$)/.test(location.pathname) && !narrow) && <Sider
-          className={narrow ? "bm-sider bm-sider-overlay" : "bm-sider"}
+          className={narrow ? "bm-sider bm-sider-overlay" : tablet ? "bm-sider bm-sider-float" : "bm-sider"}
           width={256}
           collapsedWidth={narrow ? 0 : 72}
           collapsed={collapsed}
@@ -429,7 +431,7 @@ export function AppShell() {
               onClick={({ key }) => {
                 if (key === "labels-head" || key === "fav-head" || key.startsWith("tile:")) return;
                 navigate(key.startsWith("fav:") ? key.slice(4) : key);
-                if (narrow && !collapsed) toggle();
+                if ((narrow || tablet) && !collapsed) toggle();
               }}
             />
           </nav>

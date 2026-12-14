@@ -154,6 +154,11 @@ app.UseRequestLocalization(o =>
     o.FallBackToParentCultures = true;
     o.RequestCultureProviders.Insert(0, new SessionCultureProvider(http =>
         SessionItem.Get(http) is { } s ? (s.State.Locale, s.State.TenantLocale) : null));
+    // English unless the person (or the organisation) chose otherwise: the browser's language is not a choice.
+    foreach (var accept in o.RequestCultureProviders.OfType<Microsoft.AspNetCore.Localization.AcceptLanguageHeaderRequestCultureProvider>().ToList())
+    {
+        o.RequestCultureProviders.Remove(accept);
+    }
 });
 app.UseAuthorization();
 
