@@ -131,18 +131,33 @@ public sealed class SmimeService(BlueMailDbContext db, TenantKeyProvider tenantK
         return (await WithKeyAsync(row, ct), OrganisationRoots(row.ChainPem).Cast<X509Certificate2>().ToList());
     }
 
+    private static X509Certificate2 WithRsa(X509Certificate2 cert, byte[] pkcs8)
+    {
+        using var rsa = RSA.Create();
+        rsa.ImportPkcs8PrivateKey(pkcs8, out _);
+        return cert.CopyWithPrivateKey(rsa);
+    }
+
+    private static X509Certificate2 WithEc(X509Certificate2 cert, byte[] pkcs8)
+    {
+        using var ec = ECDsa.Create();
+        ec.ImportPkcs8PrivateKey(pkcs8, out _);
+        return cert.CopyWithPrivateKey(ec);
+    }
+
     private async Task<X509Certificate2> WithKeyAsync(SmimeIdentity row, CancellationToken ct)
     {
         var pkcs8 = await tenantKeys.DecryptAsync(row.TenantId, KeyPurpose, row.Id, row.PrivateKeyEncrypted, ct);
         try
         {
             using var cert = X509CertificateLoader.LoadCertificate(row.Certificate);
-            using var rsa = RSA.Create();
-            rsa.ImportPkcs8PrivateKey(pkcs8, out _);
-            using var withKey = cert.CopyWithPrivateKey(rsa);
-            // Through PKCS#12 with an ephemeral key: a key CMS can use on every platform, never written to a key store.
+            var ec = Recipients.IsEc(cert);
+            using var withKey = ec ? WithEc(cert, pkcs8) : WithRsa(cert, pkcs8);
+            // Through PKCS#12 with an ephemeral key: a key CMS can use on every platform, never written to a key store. An EC key
+            // stays exportable: where the platform keeps it as a signing key, ECDH takes its parameters (Recipients.PrivateKey).
             var pfx = withKey.Export(X509ContentType.Pkcs12, (string?)null);
-            return X509CertificateLoader.LoadPkcs12(pfx, null, OperatingSystem.IsMacOS() ? X509KeyStorageFlags.DefaultKeySet : X509KeyStorageFlags.EphemeralKeySet);
+            var flags = OperatingSystem.IsMacOS() ? X509KeyStorageFlags.DefaultKeySet : X509KeyStorageFlags.EphemeralKeySet;
+            return X509CertificateLoader.LoadPkcs12(pfx, null, ec ? flags | X509KeyStorageFlags.Exportable : flags);
         }
         finally
         {

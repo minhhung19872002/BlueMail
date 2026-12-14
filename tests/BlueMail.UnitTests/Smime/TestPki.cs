@@ -72,6 +72,26 @@ public sealed class TestPki
         return X509CertificateLoader.LoadPkcs12(pfx, "t", X509KeyStorageFlags.Exportable);
     }
 
+    /// <summary>A person's elliptic-curve certificate (ECDSA signing and ECDH key agreement on one key), with its private key.</summary>
+    public X509Certificate2 PersonEc(string email, ECCurve curve, X509KeyUsageFlags usage = X509KeyUsageFlags.DigitalSignature | X509KeyUsageFlags.KeyAgreement)
+    {
+        using var key = ECDsa.Create(curve);
+        var req = new CertificateRequest($"CN={email}, O=BlueMail Tests", key, HashAlgorithmName.SHA256);
+        req.CertificateExtensions.Add(new X509BasicConstraintsExtension(false, false, 0, false));
+        req.CertificateExtensions.Add(new X509KeyUsageExtension(usage, true));
+        req.CertificateExtensions.Add(new X509EnhancedKeyUsageExtension([new Oid("1.3.6.1.5.5.7.3.4")], false));
+        var san = new SubjectAlternativeNameBuilder();
+        san.AddEmailAddress(email);
+        req.CertificateExtensions.Add(san.Build());
+        req.CertificateExtensions.Add(new X509SubjectKeyIdentifierExtension(req.PublicKey, false));
+        req.CertificateExtensions.Add(X509AuthorityKeyIdentifierExtension.CreateFromCertificate(Intermediate, true, false));
+        using var issuerKey = Intermediate.GetRSAPrivateKey()!;
+        using var cert = req.Create(Intermediate.SubjectName, X509SignatureGenerator.CreateForRSA(issuerKey, RSASignaturePadding.Pkcs1),
+            DateTimeOffset.UtcNow.AddDays(-30), DateTimeOffset.UtcNow.AddYears(1), Serial());
+        var pfx = cert.CopyWithPrivateKey(key).Export(X509ContentType.Pkcs12, "t");
+        return X509CertificateLoader.LoadPkcs12(pfx, "t", X509KeyStorageFlags.Exportable);
+    }
+
     /// <summary>A delegated OCSP responder of the intermediate (id-kp-OCSPSigning), with its private key.</summary>
     public X509Certificate2 OcspResponder()
     {
@@ -105,5 +125,6 @@ public sealed class TestPki
     public static string Pem(X509Certificate2 cert) => cert.ExportCertificatePem();
 
     /// <summary>The PEM of a private key (PKCS#8, unencrypted; tests only).</summary>
-    public static string KeyPem(X509Certificate2 cert) => cert.GetRSAPrivateKey()!.ExportPkcs8PrivateKeyPem();
+    public static string KeyPem(X509Certificate2 cert) =>
+        ((System.Security.Cryptography.AsymmetricAlgorithm?)cert.GetRSAPrivateKey() ?? cert.GetECDsaPrivateKey())!.ExportPkcs8PrivateKeyPem();
 }

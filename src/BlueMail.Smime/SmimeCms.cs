@@ -149,7 +149,7 @@ public static class SmimeCms
     }
 
     /// <summary>
-    /// Encrypts an entity for the recipients (RSA certificates; include the sender's own to read the Sent copy) and returns the
+    /// Encrypts an entity for the recipients (RSA or EC certificates; include the sender's own to read the Sent copy) and returns the
     /// application/pkcs7-mime entity that replaces it. Gcm: authEnveloped-data with AES-256-GCM (only when every recipient reads it).
     /// </summary>
     public static byte[] Encrypt(ReadOnlySpan<byte> entity, IReadOnlyCollection<X509Certificate2> recipients, bool gcm = false)
@@ -159,10 +159,10 @@ public static class SmimeCms
             throw new ArgumentException("At least one recipient certificate is needed.", nameof(recipients));
         }
 
-        var unusable = recipients.FirstOrDefault(c => c.GetRSAPublicKey() is null);
+        var unusable = recipients.FirstOrDefault(c => !Recipients.IsSupportedKey(c));
         if (unusable is not null)
         {
-            throw new NotSupportedException($"Only RSA recipient certificates can be encrypted to ({unusable.Subject}).");
+            throw new NotSupportedException($"Only RSA and EC (P-256, P-384, P-521) recipient certificates can be encrypted to ({unusable.Subject}).");
         }
 
         if (gcm)
@@ -171,6 +171,15 @@ public static class SmimeCms
                                            + "Content-Transfer-Encoding: base64\r\n"
                                            + "Content-Disposition: attachment; filename=\"smime.p7m\"\r\n\r\n"
                                            + MimeEntity.Base64Lines(AuthEnveloped.Encrypt(MimeEntity.Canonical(entity), recipients)));
+        }
+
+        if (recipients.Any(Recipients.IsEc))
+        {
+            // Key agreement recipients: EnvelopedCms writes them only on some platforms.
+            return Encoding.ASCII.GetBytes("Content-Type: application/pkcs7-mime; smime-type=enveloped-data; name=\"smime.p7m\"\r\n"
+                                           + "Content-Transfer-Encoding: base64\r\n"
+                                           + "Content-Disposition: attachment; filename=\"smime.p7m\"\r\n\r\n"
+                                           + MimeEntity.Base64Lines(Enveloped.Encrypt(MimeEntity.Canonical(entity), recipients)));
         }
 
         var env = new EnvelopedCms(new ContentInfo(MimeEntity.Canonical(entity)), new AlgorithmIdentifier(new Oid(OidAes256Cbc), 256));
@@ -234,13 +243,21 @@ public static class SmimeCms
                 var type = ContentType(der);
                 if (type == OidEnvelopedData)
                 {
+                    // Ours first (AES-CBC, RSA and EC recipients alike on every platform), EnvelopedCms for older algorithms.
+                    if (Enveloped.Decrypt(der, keys) is { } plain)
+                    {
+                        encrypted = true;
+                        current = plain;
+                        continue;
+                    }
+
                     var env = new EnvelopedCms();
                     env.Decode(der);
                     try
                     {
                         env.Decrypt(keys);
                     }
-                    catch (CryptographicException)
+                    catch (Exception e) when (e is CryptographicException or PlatformNotSupportedException)
                     {
                         return new SmimeOpened(current.ToArray(), true, signatures, certificates, "no_key");
                     }
@@ -508,17 +525,20 @@ public static class SmimeCms
         return result.Distinct().ToList();
     }
 
-    /// <summary>Whether a certificate may encrypt mail to its holder: RSA, within its validity, key usage allowing key encipherment.</summary>
+    /// <summary>
+    /// Whether a certificate may encrypt mail to its holder: an RSA key with key usage allowing key encipherment, or an EC key
+    /// (P-256/384/521) allowing key agreement (RFC 8550 4.4.2), within its validity, for email protection.
+    /// </summary>
     public static bool CanEncryptTo(X509Certificate2 cert, DateTimeOffset now)
     {
-        if (cert.GetRSAPublicKey() is null || now < cert.NotBefore.ToUniversalTime() || now > cert.NotAfter.ToUniversalTime())
+        if (!Recipients.IsSupportedKey(cert) || now < cert.NotBefore.ToUniversalTime() || now > cert.NotAfter.ToUniversalTime())
         {
             return false;
         }
 
         var ku = cert.Extensions.OfType<X509KeyUsageExtension>().FirstOrDefault();
         var eku = cert.Extensions.OfType<X509EnhancedKeyUsageExtension>().FirstOrDefault();
-        return (ku is null || ku.KeyUsages.HasFlag(X509KeyUsageFlags.KeyEncipherment))
+        return (ku is null || ku.KeyUsages.HasFlag(Recipients.IsEc(cert) ? X509KeyUsageFlags.KeyAgreement : X509KeyUsageFlags.KeyEncipherment))
                && (eku is null || eku.EnhancedKeyUsages.Cast<Oid>().Any(o => o.Value is OidEmailProtection or "2.5.29.37.0"));
     }
 }

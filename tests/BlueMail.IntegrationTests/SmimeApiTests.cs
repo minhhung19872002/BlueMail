@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Text.Json;
@@ -315,6 +316,61 @@ public class SmimeSendingTests(StackFixture stack)
         finally
         {
             (await api.PutAsJsonAsync("/api/v1/me/settings", new { smimeSignAll = false })).EnsureSuccessStatusCode();
+            await Db(db => db.Policies.IgnoreQueryFilters().Where(p => p.TenantId == tenant && p.Key == PolicyKeys.SmimeTrustedRoots).ExecuteDeleteAsync());
+            await Db(db => db.SmimeIdentities.IgnoreQueryFilters().Where(x => x.UserId == senderUser || x.UserId == colleagueUser).ExecuteDeleteAsync());
+            await Db(db => db.SmimeCertificates.IgnoreQueryFilters().Where(x => x.UserId == senderUser || x.UserId == colleagueUser).ExecuteDeleteAsync());
+        }
+    }
+    [Fact]
+    public async Task Elliptic_curve_identities_sign_and_encrypt_and_every_recipient_reads_the_mail()
+    {
+        const string colleague = "anna@bluemail.test", partner = "ec.smime@doitac.test";
+        var sender = "smime-ec-" + Guid.NewGuid().ToString("N")[..8] + "@bluemail.test";
+        var tenant = await Db(db => db.Users.IgnoreQueryFilters().Where(u => u.PrimaryEmail == colleague).Select(u => u.TenantId).SingleAsync());
+        await stack.SignInNewPersonAsync(tenant, sender);
+        var senderUser = await Db(db => db.Users.IgnoreQueryFilters().Where(u => u.PrimaryEmail == sender).Select(u => u.Id).SingleAsync());
+        var colleagueUser = await Db(db => db.Users.IgnoreQueryFilters().Where(u => u.PrimaryEmail == colleague).Select(u => u.Id).SingleAsync());
+        var partnerCert = Pki.PersonEc(partner, ECCurve.NamedCurves.nistP384);
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        using var api = await Client(sender);
+        using var colleagueApi = await Client(colleague);
+        try
+        {
+            await Db(async db =>
+            {
+                db.Policies.Add(new Policy { TenantId = tenant, Key = PolicyKeys.SmimeTrustedRoots, Value = JsonSerializer.Serialize(TestPki.Pem(Pki.Root)),
+                    CreatedAt = DateTimeOffset.UtcNow, UpdatedAt = DateTimeOffset.UtcNow });
+                db.SmimeCertificates.Add(new SmimeCertificate
+                {
+                    TenantId = tenant, UserId = senderUser, Address = partner, Thumbprint = partnerCert.Thumbprint, Subject = partnerCert.Subject,
+                    Issuer = partnerCert.Issuer, NotAfter = partnerCert.NotAfter.ToUniversalTime(), Certificate = partnerCert.RawData,
+                    Capabilities = [SmimeCms.OidAes256Cbc], SeenAt = DateTimeOffset.UtcNow, CreatedAt = DateTimeOffset.UtcNow, UpdatedAt = DateTimeOffset.UtcNow,
+                });
+                return await db.SaveChangesAsync();
+            });
+            await Data(await api.PostAsync("/api/v1/smime/identities", Pfx(Pki.PersonEc(sender, ECCurve.NamedCurves.nistP256))));
+            await Data(await colleagueApi.PostAsync("/api/v1/smime/identities", Pfx(Pki.PersonEc(colleague, ECCurve.NamedCurves.nistP256))));
+
+            var sent = await SendAsync(api, new
+            {
+                to = new[] { new { address = colleague } }, cc = new[] { new { address = partner } }, subject = "EC", html = $"<p>Bí mật {tag}</p>",
+                smimeSign = true, smimeEncrypt = true,
+            });
+
+            var inbox = await Data(await colleagueApi.GetAsync($"/api/v1/mail/messages/{await MessageOf(colleague, sent, SystemLabels.Inbox)}/body"));
+            inbox.GetProperty("htmlDocument").GetString().Should().Contain(tag, "the colleague's EC key opens it (ECDH)");
+            (inbox.GetProperty("smime").GetProperty("isEncrypted").GetBoolean(), inbox.GetProperty("smime").GetProperty("status").GetString()).Should().Be((true, "Valid"));
+
+            var copy = await Data(await api.GetAsync($"/api/v1/mail/messages/{await MessageOf(sender, sent, SystemLabels.Sent)}/body"));
+            copy.GetProperty("htmlDocument").GetString().Should().Contain(tag, "the sender reads the Sent copy with their own EC key");
+
+            var queued = await QueuedAsync(sent);
+            Encoding.ASCII.GetString(queued).Should().Contain("smime-type=enveloped-data").And.NotContain(tag);
+            var opened = await SmimeCms.OpenAsync(queued, [partnerCert], new SmimeTrust { UseSystemRoots = false, OrganisationRoots = [Pki.Root] }, sender);
+            (opened.Error, opened.Encrypted, opened.Signatures.Single().Status).Should().Be(((string?)null, true, SmimeSignatureStatus.Valid));
+        }
+        finally
+        {
             await Db(db => db.Policies.IgnoreQueryFilters().Where(p => p.TenantId == tenant && p.Key == PolicyKeys.SmimeTrustedRoots).ExecuteDeleteAsync());
             await Db(db => db.SmimeIdentities.IgnoreQueryFilters().Where(x => x.UserId == senderUser || x.UserId == colleagueUser).ExecuteDeleteAsync());
             await Db(db => db.SmimeCertificates.IgnoreQueryFilters().Where(x => x.UserId == senderUser || x.UserId == colleagueUser).ExecuteDeleteAsync());

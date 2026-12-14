@@ -71,7 +71,10 @@ public sealed class ImportSmimeIdentityHandler(BlueMailDbContext db, ICurrentUse
         }
 
         var cert = all.FirstOrDefault(x => x.HasPrivateKey) ?? throw AppException.BadRequest("smime_no_private_key");
-        using var rsa = cert.GetRSAPrivateKey() ?? throw AppException.BadRequest("smime_key_unsupported");
+        // RSA, or an EC key on a curve mail can be encrypted to (P-256/384/521): the one key signs (ECDSA) and decrypts (ECDH).
+        using AsymmetricAlgorithm key = (AsymmetricAlgorithm?)cert.GetRSAPrivateKey()
+                                        ?? (Recipients.IsSupportedKey(cert) ? cert.GetECDsaPrivateKey() : null)
+                                        ?? throw AppException.BadRequest("smime_key_unsupported");
         var now = DateTimeOffset.UtcNow;
         if (now < cert.NotBefore.ToUniversalTime() || now > cert.NotAfter.ToUniversalTime())
         {
@@ -100,7 +103,7 @@ public sealed class ImportSmimeIdentityHandler(BlueMailDbContext db, ICurrentUse
         byte[] pkcs8;
         try
         {
-            pkcs8 = rsa.ExportPkcs8PrivateKey();
+            pkcs8 = key.ExportPkcs8PrivateKey();
         }
         catch (CryptographicException)
         {

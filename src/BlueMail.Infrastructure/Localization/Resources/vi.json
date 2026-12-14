@@ -603,7 +603,7 @@
   "error.smime_disabled": "Tổ chức của bạn đã tắt S/MIME.",
   "error.smime_file_unreadable": "Không đọc được tệp. Hãy kiểm tra tệp là .pfx hoặc .p12 và mật khẩu đúng.",
   "error.smime_no_private_key": "Tệp không có khoá riêng. Hãy xuất chứng thư kèm khoá riêng.",
-  "error.smime_key_unsupported": "Chỉ hỗ trợ chứng thư RSA có khoá riêng xuất được.",
+  "error.smime_key_unsupported": "Chỉ hỗ trợ chứng thư RSA và chứng thư EC (P-256, P-384, P-521) có khoá riêng xuất được.",
   "error.smime_expired": "Chứng thư hiện không còn hiệu lực.",
   "error.smime_not_for_email": "Chứng thư không dùng để bảo vệ thư điện tử.",
   "error.smime_address_mismatch": "Chứng thư không ghi địa chỉ thư nào của bạn.",

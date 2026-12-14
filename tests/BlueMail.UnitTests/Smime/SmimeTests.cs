@@ -21,6 +21,58 @@ public sealed class SmimeTests
         [.. Encoding.ASCII.GetBytes("From: an@bluemail.test\r\nTo: lan@doitac.test\r\nSubject: x\r\nMIME-Version: 1.0\r\n"), .. smimeEntity];
 
     [Fact]
+    public void Aes_key_wrap_matches_rfc_3394_vectors()
+    {
+        // RFC 3394 4.1 (128-bit KEK, 128-bit key) and 4.6 (256-bit KEK, 256-bit key).
+        var kek = Convert.FromHexString("000102030405060708090A0B0C0D0E0F");
+        var key = Convert.FromHexString("00112233445566778899AABBCCDDEEFF");
+        var wrapped = AesKeyWrap.Wrap(kek, key);
+        Convert.ToHexString(wrapped).Should().Be("1FA68B0A8112B447AEF34BD8FB5A7B829D3E862371D2CFE5");
+        AesKeyWrap.Unwrap(kek, wrapped).Should().Equal(key);
+
+        var kek256 = Convert.FromHexString("000102030405060708090A0B0C0D0E0F101112131415161718191A1B1C1D1E1F");
+        var key256 = Convert.FromHexString("00112233445566778899AABBCCDDEEFF000102030405060708090A0B0C0D0E0F");
+        Convert.ToHexString(AesKeyWrap.Wrap(kek256, key256)).Should().Be("28C9F404C4B810F4CBCCB35CFB87F8263F5786E2D80ED326CBC7F0E71A99F43BFB988B9B7A02DD21");
+
+        wrapped[5] ^= 1;
+        FluentActions.Invoking(() => AesKeyWrap.Unwrap(kek, wrapped)).Should().Throw<System.Security.Cryptography.CryptographicException>();
+    }
+
+    [Theory]
+    [InlineData("nistP256", false)]
+    [InlineData("nistP384", false)]
+    [InlineData("nistP521", true)]
+    [InlineData("nistP256", true)]
+    public async Task Mail_is_encrypted_to_an_elliptic_curve_certificate_by_key_agreement_rfc_5753(string curveName, bool gcm)
+    {
+        var curve = System.Security.Cryptography.ECCurve.CreateFromFriendlyName(curveName);
+        var ec = Pki.PersonEc("binh@doitac.test", curve);
+        var encrypted = SmimeCms.Encrypt(Entity, [ec, An], gcm);
+        var der = Convert.FromBase64String(Encoding.ASCII.GetString(encrypted).Split("\r\n\r\n", 2)[1]);
+        var plain = gcm ? AuthEnveloped.Decrypt(der, [ec]) : Enveloped.Decrypt(der, [ec]);
+        plain.Should().Equal(Entity, "our own reader opens it, whatever the platform's EnvelopedCms does");
+
+        foreach (var reader in new[] { ec, An })
+        {
+            var opened = await SmimeCms.OpenAsync(Message(encrypted), [reader], Trust(), null);
+            (opened.Error, opened.Encrypted).Should().Be((null, true));
+            opened.Content.Should().Equal(Entity, "the EC and the RSA recipient of one message both read it");
+        }
+
+        (await SmimeCms.OpenAsync(Message(encrypted), [Pki.PersonEc("binh@doitac.test", curve)], Trust(), null)).Error.Should().Be("no_key");
+    }
+
+    [Fact]
+    public void An_ec_certificate_is_encrypted_to_only_when_it_allows_key_agreement()
+    {
+        var now = DateTimeOffset.UtcNow;
+        SmimeCms.CanEncryptTo(Pki.PersonEc("binh@doitac.test", System.Security.Cryptography.ECCurve.NamedCurves.nistP256), now).Should().BeTrue();
+        SmimeCms.CanEncryptTo(Pki.PersonEc("binh@doitac.test", System.Security.Cryptography.ECCurve.NamedCurves.nistP256,
+            X509KeyUsageFlags.DigitalSignature), now).Should().BeFalse("a signing-only EC key is not for key agreement (RFC 8550 4.4.2)");
+        SmimeCms.CanEncryptTo(An, now).Should().BeTrue();
+    }
+
+    [Fact]
     public async Task A_signed_message_verifies_to_its_content_and_signer()
     {
         var signed = SmimeCms.Sign(Entity, An, [Pki.Intermediate, Pki.Root]);
