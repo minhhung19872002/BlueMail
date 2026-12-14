@@ -36,7 +36,42 @@ public static class FuzzTargets
         new("contacts", Contacts, []),
         new("inbound", Inbound, []),
         new("html", Html, []),
+        new("records", Records, []),
     ];
+
+    /// <summary>
+    /// DNS text a stranger publishes: SPF (evaluated through a resolver whose every TXT answer is the input, so includes,
+    /// redirects, macros and the lookup limit are all reached), DMARC, a DKIM key, an MTA-STS policy, TLS-RPT and DMARC rua lists.
+    /// </summary>
+    private static void Records(byte[] data)
+    {
+        var text = Encoding.UTF8.GetString(data);
+        if (DmarcRecord.Parse(text) is { } dmarc)
+        {
+            _ = BlueMail.Outbound.DmarcReportSender.Targets(dmarc.Rua);
+        }
+
+        _ = DkimKey.Parse(text);
+        _ = BlueMail.Outbound.StsPolicy.Parse(text, "fuzz");
+        _ = BlueMail.Outbound.TlsReportSender.ParseRua(text);
+        var spf = text.StartsWith("v=spf1", StringComparison.OrdinalIgnoreCase) ? text : "v=spf1 " + text;
+        _ = new SpfEvaluator(new EchoSpfDns(spf)).CheckAsync(IPAddress.Parse("192.0.2.7"), "an@fuzz.test", "mail.fuzz.test").GetAwaiter().GetResult();
+    }
+
+    private sealed class EchoSpfDns(string txt) : ISpfDns
+    {
+        public Task<(DnsStatus Status, IReadOnlyList<string> Records)> TxtAsync(string name, CancellationToken ct) =>
+            Task.FromResult((DnsStatus.Ok, (IReadOnlyList<string>)[txt]));
+
+        public Task<(DnsStatus Status, IReadOnlyList<IPAddress> Addresses)> AddressesAsync(string name, System.Net.Sockets.AddressFamily family, CancellationToken ct) =>
+            Task.FromResult((DnsStatus.Ok, (IReadOnlyList<IPAddress>)[family == System.Net.Sockets.AddressFamily.InterNetworkV6 ? IPAddress.IPv6Loopback : IPAddress.Parse("192.0.2.1")]));
+
+        public Task<(DnsStatus Status, IReadOnlyList<string> Hosts)> MxAsync(string name, CancellationToken ct) =>
+            Task.FromResult((DnsStatus.Ok, (IReadOnlyList<string>)["mx." + name]));
+
+        public Task<(DnsStatus Status, IReadOnlyList<string> Names)> PtrAsync(IPAddress address, CancellationToken ct) =>
+            Task.FromResult((DnsStatus.Ok, (IReadOnlyList<string>)["mail.fuzz.test", "x." + txt.Length + ".fuzz.test"]));
+    }
 
     /// <summary>
     /// An invitation from outside (RFC 5545): parsed, and its RRULE expanded over 50 years the way the calendar view and the

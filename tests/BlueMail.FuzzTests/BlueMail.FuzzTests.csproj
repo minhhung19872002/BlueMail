@@ -25,6 +25,7 @@
     <ProjectReference Include="..\..\src\BlueMail.Auth\BlueMail.Auth.csproj" />
     <ProjectReference Include="..\..\src\BlueMail.MailStore\BlueMail.MailStore.csproj" />
     <ProjectReference Include="..\..\src\BlueMail.Application\BlueMail.Application.csproj" />
+    <ProjectReference Include="..\..\src\BlueMail.Outbound\BlueMail.Outbound.csproj" />
   </ItemGroup>
   <ItemGroup>
     <Compile Include="..\BlueMail.InteropTests\ScannerSamples.cs" Link="ScannerSamples.cs" />

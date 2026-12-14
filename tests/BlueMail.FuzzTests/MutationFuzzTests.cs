@@ -112,6 +112,18 @@ public sealed class MutationFuzzTests
                 Encoding.ASCII.GetBytes("Received: x\r\nAuthentication-Results: (c (nested)) \"mx.fuzz.test\" ; dkim=pass\r\n\tfolded\r\nauthentication-results :mx.fuzz.test\n\nbody"),
                 Encoding.ASCII.GetBytes("Authentication-Results: mx.fuzz.test.evil; spf=pass\r\nAuthentication-Results:\r\n\r\n"),
             ],
+            "records" =>
+            [
+                .. new[]
+                {
+                    "v=spf1 ip4:192.0.2.0/24 ip6:2001:db8::/32 a:%{d} mx/24 ptr include:_spf.%{o} exists:%{i}.%{l}.%{d2}._spf.x.test -all",
+                    "v=spf1 redirect=_spf.%{d} exp=explain.%{d}",
+                    "v=DMARC1; p=reject; sp=quarantine; pct=50; adkim=s; aspf=r; rua=mailto:dmarc@x.test!10m,mailto:%40@y.test; ruf=mailto:f@x.test",
+                    "v=DKIM1; k=rsa; h=sha256; t=y:s; s=email; p=MIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQDBX5",
+                    "version: STSv1\r\nmode: enforce\r\nmx: *.x.test\r\nmx: mail.x.test\r\nmax_age: 604800\r\n",
+                    "v=TLSRPTv1; rua=mailto:tls@x.test,https://rpt.x.test/v1",
+                }.Select(Encoding.UTF8.GetBytes),
+            ],
             "search" =>
             [
                 .. new[]
