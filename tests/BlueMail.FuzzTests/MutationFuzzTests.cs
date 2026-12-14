@@ -141,6 +141,18 @@ public sealed class MutationFuzzTests
                 Encoding.UTF8.GetBytes("<html><head><title>Đặt phòng</title><meta property=\"og:title\" content=\"Giá vàng\"><meta name=description content=x></head><body><script type=\"application/ld+json\">{\"@context\":\"http://schema.org\",\"@type\":\"FlightReservation\",\"reservationNumber\":\"ABC123\",\"reservationFor\":{\"@type\":\"Flight\",\"flightNumber\":\"VN 245\",\"departureAirport\":{\"iataCode\":\"HAN\"},\"arrivalAirport\":{\"iataCode\":\"SGN\"},\"departureTime\":\"2026-12-20T08:00:00+07:00\",\"arrivalTime\":\"2026-12-20T10:10:00+07:00\"}}</script></body></html>"),
                 Encoding.UTF8.GetBytes("<https://news.example/u?id=1>, <mailto:unsub@news.example?subject=stop&body=x%20y>\nList-Unsubscribe=One-Click"),
             ],
+            "html" =>
+            [
+                .. new[]
+                {
+                    "<p style=\"color:red;background:url(https://t.example/p.gif)\">Xin chào <b>anh</b></p><img src=\"https://t.example/open.gif\" width=1 height=1><img src=\"cid:logo@x\">",
+                    "<table background=\"https://t.example/bg.png\"><tr><td bgcolor=#fff><a href=\"javascript:alert(1)\">x</a><a href=\"https://ok.example/\">ok</a></td></tr></table>",
+                    "<svg><script>alert(1)</script></svg><math><mi xlink:href=\"javascript:x\">y</mi></math><img src=x onerror=alert(1)><iframe src=//evil></iframe>",
+                    "<style>@import url(https://t.example/a.css); p{background-image:url('https://t.example/b')}</style><div style=\"behavior:url(x.htc);width:expression(alert(1))\">z</div>",
+                    "<picture><source srcset=\"https://t.example/1.webp 1x\"><img srcset=\"https://t.example/2.png 2x\" src=data:image/png;base64,AAAA></picture><video poster=https://t.example/v.jpg></video>",
+                    "<form action=https://evil.example><input type=password name=p></form><base href=https://evil.example/><meta http-equiv=refresh content=\"0;url=https://evil.example\">",
+                }.Select(Encoding.UTF8.GetBytes),
+            ],
             "icalendar" =>
             [
                 .. new[]

@@ -35,6 +35,7 @@ public static class FuzzTargets
         new("search", SearchQuery, [typeof(BlueMail.MailStore.Search.SearchSyntaxException)]),
         new("contacts", Contacts, []),
         new("inbound", Inbound, []),
+        new("html", Html, []),
     ];
 
     /// <summary>
@@ -196,6 +197,52 @@ public static class FuzzTargets
         // ParseMailto is only given what Parse found (it starts with "mailto:"), as in UnsubscribeHandler.
         _ = BlueMail.Application.Features.Mail.UnsubscribeHandler.ParseMailto(unsubscribe.Mailto ?? "mailto:");
         _ = BlueMail.Application.Features.Mail.UnsubscribeHandler.ParseMailto("mailto:" + text);
+    }
+
+    /// <summary>
+    /// A stranger's HTML as the reading pane gets it (remote content not allowed): no script, event handler or javascript:
+    /// URL may survive, and nothing may load from outside except through the image proxy (no tracking pixel, no CSS url());
+    /// data: URLs are inside the message and load nothing.
+    /// A violation throws InvalidOperationException, which this target does not expect.
+    /// </summary>
+    private static void Html(byte[] data)
+    {
+        const string Proxy = "https://mail.test/api/v1/mail/img/";
+        const string Cid = "https://mail.test/api/v1/mail/p/T";
+        var result = BlueMail.Application.Features.Mail.MailHtml.Sanitize(Encoding.UTF8.GetString(data), _ => Cid, u => Proxy + u.Length, false);
+        var doc = new AngleSharp.Html.Parser.HtmlParser().ParseDocument(result.Html);
+        foreach (var el in doc.All)
+        {
+            if (el.LocalName is "script" or "iframe" or "object" or "embed" or "base" or "link" or "meta" or "form")
+            {
+                throw new InvalidOperationException("element survived: " + el.LocalName);
+            }
+
+            foreach (var a in el.Attributes)
+            {
+                var value = a.Value.Trim().ToLowerInvariant();
+                var url = a.Name is "href" or "src" or "srcset" or "action" or "formaction" or "xlink:href" or "background" or "poster" or "data" or "cite";
+                // Browsers drop whitespace and control characters inside a scheme ("java\tscript:"); a fragment "#javascript:" is no scheme.
+                var schemes = url ? value.Split(',').Select(u => new string([.. u.Where(c => c > ' ')])) : [];
+                if (a.Name.StartsWith("on", StringComparison.OrdinalIgnoreCase) || schemes.Any(u => u.StartsWith("javascript:", StringComparison.Ordinal)
+                    || u.StartsWith("vbscript:", StringComparison.Ordinal)) || (a.Name == "style" && (value.Contains("url(", StringComparison.Ordinal) || value.Contains("expression(", StringComparison.Ordinal))))
+                {
+                    throw new InvalidOperationException($"attribute survived: {a.Name}={a.Value}");
+                }
+
+                // Only elements that load their src/poster matter (a <table src> loads nothing); background is always a load.
+                var loads = el.LocalName is "img" or "video" or "audio" or "source" or "track" or "input" or "image" or "embed" or "frame";
+                if ((a.Name is "background" || (loads && a.Name is "src" or "srcset" or "poster")) && !(a.Value.StartsWith(Proxy, StringComparison.Ordinal) || a.Value == Cid || value.StartsWith("data:", StringComparison.Ordinal)))
+                {
+                    throw new InvalidOperationException($"remote load survived: <{el.LocalName} {a.Name}={a.Value}>");
+                }
+            }
+
+            if (el.LocalName == "style" && el.TextContent.Contains("url(", StringComparison.OrdinalIgnoreCase))
+            {
+                throw new InvalidOperationException("style element with url()");
+            }
+        }
     }
 
     private static void Text(byte[] data)

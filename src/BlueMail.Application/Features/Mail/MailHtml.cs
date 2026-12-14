@@ -151,7 +151,16 @@ public static partial class MailHtml
         }
 
         var shown = m.Groups["host"].Value.TrimEnd('.').ToLowerInvariant();
-        var real = target.IdnHost.ToLowerInvariant();
+        string real;
+        try
+        {
+            real = target.IdnHost.ToLowerInvariant();
+        }
+        catch (UriFormatException)
+        {
+            return true; // a host no browser can resolve as written, under text naming another: mark it, never fail the message
+        }
+
         var shownAscii = shown;
         try
         {

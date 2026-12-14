@@ -69,6 +69,14 @@ public class MailHtmlTests
     }
 
     [Fact]
+    public void A_link_to_a_host_that_is_no_valid_idn_is_marked_instead_of_failing_the_message()
+    {
+        // fuzz "html" #42904: Uri.IdnHost throws UriFormatException for a host with U+FFFD, which ended the whole reading pane.
+        MailHtml.LooksDeceptive("https://evil.example/", "https://ok.example\uFFFDbg.png").Should().BeTrue();
+        Clean("<a href=\"https://ok.example\uFFFDbg.png\">https://evil.example/</a>").Html.Should().Contain("bm-link-mismatch");
+    }
+
+    [Fact]
     public void Document_has_strict_csp()
     {
         var doc = MailHtml.Document("<p>x</p>", "https://mail.test", rtl: false);
