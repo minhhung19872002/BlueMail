@@ -407,6 +407,30 @@ public class MailProtocolTests(StackFixture stack)
             (await Run($"DELETE {box}"))[^1].Should().Contain(" OK");
         });
 
+    [Fact]
+    public async Task Catenate_builds_a_message_from_text_and_parts_of_messages_already_here() =>
+        await RawImapAsync("tuan@bluemail.test", "tuan tuan tuan tuan", async Run =>
+        {
+            // RFC 4469 with RFC 5092 URLs.
+            var box = "Cat" + Guid.NewGuid().ToString("N")[..6];
+            string Lit(string text) => $"{{{System.Text.Encoding.UTF8.GetByteCount(text)}+}}\r\n{text}";
+            (await Run($"CREATE {box}"))[^1].Should().Contain(" OK");
+            (await Run($"APPEND {box} {Lit("From: a@doitac.test\r\nSubject: first\r\n\r\nHello body\r\n")}"))[^1].Should().Contain(" OK");
+            var validity = System.Text.RegularExpressions.Regex.Match((await Run($"STATUS {box} (UIDVALIDITY)"))[0], @"UIDVALIDITY (\d+)").Groups[1].Value;
+            var made = await Run($"APPEND {box} CATENATE (URL \"/{box};UIDVALIDITY={validity}/;UID=1/;SECTION=HEADER\" TEXT {Lit("new body\r\n")}) "
+                + $"CATENATE (TEXT {Lit("X: y\r\n\r\n")} URL \"/{box}/;UID=1/;SECTION=TEXT/;PARTIAL=0.5\")");
+            made[^1].Should().MatchRegex(@" OK \[APPENDUID \d+ 2,3\]");
+            (await Run($"SELECT {box}"))[^1].Should().Contain(" OK");
+            var fetched = string.Join("\n", await Run("FETCH 2:3 BODY.PEEK[]"));
+            fetched.Should().Contain("From: a@doitac.test\nSubject: first\n\nnew body").And.Contain("X: y\n\nHello)");
+            var bad = await Run($"APPEND {box} CATENATE (TEXT {Lit("X: 1\r\n\r\n")} URL \"/{box};UIDVALIDITY=1{validity}/;UID=1\")");
+            bad[^1].Should().Contain(" NO [BADURL");
+            (await Run($"APPEND {box}nope CATENATE (URL \"/{box}/;UID=1\")"))[^1].Should().Contain("NO [TRYCREATE]");
+            (await Run($"STATUS {box} (MESSAGES)")).Should().Contain(l => l.EndsWith("(MESSAGES 3)", StringComparison.Ordinal));
+            (await Run("UNSELECT"))[^1].Should().Contain(" OK");
+            (await Run($"DELETE {box}"))[^1].Should().Contain(" OK");
+        });
+
     /// <summary>An IMAP session in this process over TLS, signed in with an app password; the body sends raw commands.</summary>
     private async Task RawImapAsync(string email, string appPassword, Func<Func<string, Task<List<string>>>, Task> body)
     {

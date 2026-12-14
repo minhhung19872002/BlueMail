@@ -616,9 +616,10 @@ internal sealed partial class ImapSession
 
     private async Task AppendAsync(string tag, ImapParser p, CancellationToken ct)
     {
-        // MULTIAPPEND (RFC 3502): several messages in one command, all or none.
+        // MULTIAPPEND (RFC 3502): several messages in one command, all or none. CATENATE (RFC 4469): a message made of text parts
+        // and IMAP URLs of parts of messages already here.
         var name = MailboxName(p);
-        var messages = new List<(List<string> Flags, DateTimeOffset? Date, ImapString Literal)>();
+        var messages = new List<(List<string> Flags, DateTimeOffset? Date, List<ImapValue> Parts)>();
         while (true)
         {
             p.SkipSpaces();
@@ -642,12 +643,43 @@ internal sealed partial class ImapSession
                 p.SkipSpaces();
             }
 
-            if (p.ReadValue(stopAtBracket: false) is not ImapString { IsLiteral: true } literal)
+            var data = p.ReadValue(stopAtBracket: false);
+            if (data is ImapString { IsLiteral: true })
+            {
+                messages.Add((flags, date, [data]));
+                continue;
+            }
+
+            if (!string.Equals(data.AsText(), "CATENATE", StringComparison.OrdinalIgnoreCase))
             {
                 throw new ImapBadException("Message literal expected");
             }
 
-            messages.Add((flags, date, literal));
+            p.SkipSpaces();
+            if (p.Peek() != '(')
+            {
+                throw new ImapBadException("CATENATE needs a list of parts");
+            }
+
+            var cat = p.ReadValue(stopAtBracket: false).AsList();
+            var parts = new List<ImapValue>();
+            for (var i = 0; i + 1 < cat.Count; i += 2)
+            {
+                var kind = cat[i].AsText()?.ToUpperInvariant();
+                parts.Add(kind switch
+                {
+                    "TEXT" when cat[i + 1] is ImapString { IsLiteral: true } => cat[i + 1],
+                    "URL" when cat[i + 1] is ImapString { IsLiteral: false } => cat[i + 1],
+                    _ => throw new ImapBadException("CATENATE part must be TEXT literal or URL string"),
+                });
+            }
+
+            if (parts.Count == 0 || cat.Count % 2 != 0)
+            {
+                throw new ImapBadException("Invalid CATENATE list");
+            }
+
+            messages.Add((flags, date, parts));
         }
 
         var f = await FindFolderAsync(name, ct) ?? throw new ImapNoException("No such mailbox", "TRYCREATE");
@@ -655,14 +687,33 @@ internal sealed partial class ImapSession
         var uids = new List<long>();
         var added = new List<Guid>();
         long validity = 0;
+        // Every message is put together first: a bad URL adds nothing (RFC 4469 5).
+        var raws = new List<byte[]>();
+        foreach (var (_, _, parts) in messages)
+        {
+            using var whole = new MemoryStream();
+            foreach (var part in parts)
+            {
+                if (part is ImapString { IsLiteral: true } literal)
+                {
+                    await using var content = literal.OpenRead();
+                    await content.CopyToAsync(whole, ct);
+                }
+                else
+                {
+                    whole.Write(await ResolveUrlAsync(part.AsText()!, ct));
+                }
+            }
+
+            raws.Add(whole.ToArray());
+        }
+
         try
         {
-            foreach (var (flags, date, literal) in messages)
+            for (var n = 0; n < messages.Count; n++)
             {
-                await using var content = literal.OpenRead();
-                var raw = new byte[content.Length];
-                await content.ReadExactlyAsync(raw, ct);
-                var (uid, v, newId) = await AppendOneAsync(f, flags, date, raw, ct);
+                var (flags, date, _) = messages[n];
+                var (uid, v, newId) = await AppendOneAsync(f, flags, date, raws[n], ct);
                 uids.Add(uid);
                 validity = v;
                 if (newId is { } id)
@@ -685,6 +736,103 @@ internal sealed partial class ImapSession
 
         var set = string.Join(',', uids.Select(u => u.ToString(CultureInfo.InvariantCulture)));
         Ok(tag, $"[APPENDUID {validity} {set}] APPEND completed");
+    }
+
+    /// <summary>
+    /// The bytes an IMAP URL (RFC 5092) names in this mailbox: "/folder[;UIDVALIDITY=n]/;UID=n[/;SECTION=s][/;PARTIAL=o[.l]]",
+    /// optionally after "imap://authority". Anything else, or anything that is not here, is NO [BADURL url] (RFC 4469).
+    /// </summary>
+    private async Task<byte[]> ResolveUrlAsync(string url, CancellationToken ct)
+    {
+        var bad = () => new ImapNoException("Bad URL", "BADURL " + url);
+        var path = url;
+        if (path.StartsWith("imap://", StringComparison.OrdinalIgnoreCase))
+        {
+            var slash = path.IndexOf('/', 7);
+            path = slash < 0 ? "" : path[slash..];
+        }
+
+        if (!path.StartsWith('/'))
+        {
+            throw bad();
+        }
+
+        var segments = path[1..].Split("/;");
+        var box = segments[0].TrimEnd('/');
+        long? validity = null;
+        var semi = box.IndexOf(";uidvalidity=", StringComparison.OrdinalIgnoreCase);
+        if (semi >= 0)
+        {
+            validity = long.TryParse(box[(semi + 13)..], NumberStyles.None, CultureInfo.InvariantCulture, out var v) ? v : throw bad();
+            box = box[..semi];
+        }
+
+        long? uid = null;
+        string section = "";
+        long partialFrom = 0;
+        long? partialLength = null;
+        foreach (var seg in segments.Skip(1).Select(x => x.TrimEnd('/')))
+        {
+            var eq = seg.IndexOf('=', StringComparison.Ordinal);
+            var (key, value) = eq < 0 ? (seg, "") : (seg[..eq].ToUpperInvariant(), Uri.UnescapeDataString(seg[(eq + 1)..]));
+            switch (key)
+            {
+                case "UID" when long.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var u) && u > 0:
+                    uid = u;
+                    break;
+                case "SECTION":
+                    section = value;
+                    break;
+                case "PARTIAL":
+                    var bits = value.Split('.');
+                    if (bits.Length > 2 || !long.TryParse(bits[0], NumberStyles.None, CultureInfo.InvariantCulture, out partialFrom))
+                    {
+                        throw bad();
+                    }
+
+                    if (bits.Length == 2)
+                    {
+                        partialLength = long.TryParse(bits[1], NumberStyles.None, CultureInfo.InvariantCulture, out var l) && l > 0 ? l : throw bad();
+                    }
+
+                    break;
+                default:
+                    throw bad();
+            }
+        }
+
+        var name = Uri.UnescapeDataString(box);
+        name = name.Equals("INBOX", StringComparison.OrdinalIgnoreCase) ? "INBOX" : name;
+        if (uid is null || await FindFolderAsync(name, ct) is not { } folder)
+        {
+            throw bad();
+        }
+
+        var bytes = await WithStoreAsync(async s =>
+        {
+            if (validity is { } want && (await s.ImapStatusAsync(_access!, folder.LabelId, ct)).UidValidity != want)
+            {
+                return null;
+            }
+
+            var rows = await s.ImapRowsAsync(_access!, folder.LabelId, [uid.Value], ct);
+            if (rows.Count == 0)
+            {
+                return null;
+            }
+
+            using var ms = new MemoryStream();
+            return await s.CopyRawAsync(_access!, rows[0].MessageId, ms, ct) ? ms.ToArray() : null;
+        });
+        var data = bytes is null ? null : new ImapMessageFormat(bytes).Section(section);
+        if (data is null)
+        {
+            throw bad();
+        }
+
+        var from = (int)Math.Min(partialFrom, data.LongLength);
+        var len = (int)Math.Min(partialLength ?? long.MaxValue, data.LongLength - from);
+        return data.AsSpan(from, len).ToArray();
     }
 
     /// <summary>
