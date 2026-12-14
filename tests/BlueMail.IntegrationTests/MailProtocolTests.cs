@@ -340,6 +340,30 @@ public class MailProtocolTests(StackFixture stack)
             (await Run($"DELETE {box}"))[^1].Should().Contain(" OK");
         });
 
+    [Fact]
+    public async Task Append_adds_a_message_with_a_known_message_id_except_to_sent() =>
+        await RawImapAsync("tuan@bluemail.test", "tuan tuan tuan tuan", async Run =>
+        {
+            // BUG-141: APPEND always adds (RFC 3501 6.3.11); only Sent keeps one copy of what SMTP submission already put there.
+            var box = "Dup" + Guid.NewGuid().ToString("N")[..6];
+            var msg = $"From: tuan@bluemail.test\r\nSubject: twice\r\nMessage-ID: <{Guid.NewGuid():N}@t>\r\n\r\nbody\r\n";
+            var literal = $"{{{System.Text.Encoding.UTF8.GetByteCount(msg)}+}}\r\n{msg}";
+            (await Run($"CREATE {box}"))[^1].Should().Contain(" OK");
+            for (var k = 0; k < 2; k++)
+            {
+                (await Run($"APPEND {box} {literal}"))[^1].Should().Contain(" OK");
+                (await Run($"APPEND Sent {literal}"))[^1].Should().Contain(" OK");
+            }
+
+            (await Run($"STATUS {box} (MESSAGES)")).Should().Contain(l => l.EndsWith("(MESSAGES 2)", StringComparison.Ordinal));
+            (await Run("SELECT Sent"))[^1].Should().Contain(" OK");
+            var mid = msg.Split("Message-ID: ")[1].Split("\r\n")[0];
+            (await Run($"SEARCH HEADER Message-ID \"{mid}\"")).Single(l => l.StartsWith("* SEARCH", StringComparison.Ordinal))
+                .Split(' ').Length.Should().Be(3, "one copy in Sent");
+            (await Run("UNSELECT"))[^1].Should().Contain(" OK");
+            (await Run($"DELETE {box}"))[^1].Should().Contain(" OK");
+        });
+
     /// <summary>An IMAP session in this process over TLS, signed in with an app password; the body sends raw commands.</summary>
     private async Task RawImapAsync(string email, string appPassword, Func<Func<string, Task<List<string>>>, Task> body)
     {

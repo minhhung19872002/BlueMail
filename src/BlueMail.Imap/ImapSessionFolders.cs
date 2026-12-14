@@ -647,12 +647,14 @@ internal sealed partial class ImapSession
         var parsed = MimeMessage.Parse(raw);
         var (uid, validity) = await WithStoreAsync(async s =>
         {
-            // A mail program that sent through SMTP submission also APPENDs to Sent: same Message-ID, no second copy.
+            // A mail program that sent through SMTP submission also APPENDs to Sent: same Message-ID, no second copy. Only in Sent:
+            // anywhere else APPEND adds a message even when one with that Message-ID is there (RFC 3501 6.3.11; BUG-141).
             var ms = new MemoryStream(raw, writable: false);
             var facts = MessageFacts.Extract(parsed, ms);
             ms.Position = 0;
-            var existing = parsed.MessageId is { } mid ? await s.ImapFindByMessageIdAsync(_access!, f.LabelId, mid, ct) : null;
-            if (existing is null && f.SystemKey == SystemLabels.Sent && facts.Date is { } sent)
+            var toSent = f.SystemKey == SystemLabels.Sent;
+            var existing = toSent && parsed.MessageId is { } mid ? await s.ImapFindByMessageIdAsync(_access!, f.LabelId, mid, ct) : null;
+            if (existing is null && toSent && facts.Date is { } sent)
             {
                 // Outlook's copy for Sent carries a new Message-ID (BUG-080): recognise it by its contents instead.
                 existing = await s.ImapFindSentTwinAsync(_access!, f.LabelId, facts.From?.Address, facts.Subject, sent,
