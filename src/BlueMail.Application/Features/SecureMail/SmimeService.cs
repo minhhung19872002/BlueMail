@@ -99,7 +99,7 @@ public sealed class SmimeService(BlueMailDbContext db, TenantKeyProvider tenantK
 
         var roots = OrganisationRoots(pem);
         return blocks > 0 && roots.Count == blocks && rest.Trim().IsEmpty
-               && roots.All(c => c.Extensions.OfType<X509BasicConstraintsExtension>().Any(b => b.CertificateAuthority));
+               && roots.All(c => SmimeCms.ExtensionsOf(c)?.OfType<X509BasicConstraintsExtension>().Any(b => b.CertificateAuthority) == true);
     }
 
     /// <summary>Every certificate of the person with its private key (old ones too: they still open old mail).</summary>

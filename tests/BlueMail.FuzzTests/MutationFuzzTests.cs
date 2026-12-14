@@ -112,6 +112,7 @@ public sealed class MutationFuzzTests
                 Encoding.ASCII.GetBytes("Received: x\r\nAuthentication-Results: (c (nested)) \"mx.fuzz.test\" ; dkim=pass\r\n\tfolded\r\nauthentication-results :mx.fuzz.test\n\nbody"),
                 Encoding.ASCII.GetBytes("Authentication-Results: mx.fuzz.test.evil; spf=pass\r\nAuthentication-Results:\r\n\r\n"),
             ],
+            "smime" => FuzzTargets.SmimeSeeds(),
             "records" =>
             [
                 .. new[]

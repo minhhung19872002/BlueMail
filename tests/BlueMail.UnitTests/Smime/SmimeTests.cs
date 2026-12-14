@@ -20,6 +20,29 @@ public sealed class SmimeTests
     private static byte[] Message(byte[] smimeEntity) =>
         [.. Encoding.ASCII.GetBytes("From: an@bluemail.test\r\nTo: lan@doitac.test\r\nSubject: x\r\nMIME-Version: 1.0\r\n"), .. smimeEntity];
 
+    // fuzz "smime" #809403: a sender's certificate with an extension whose OID is empty. .NET throws ArgumentException
+    // while listing cert.Extensions; opening the message threw out of the mail view instead of marking the signature (BUG-158).
+    private const string CertWithEmptyExtensionOid =
+        "MIIDlDCCAnygAwIBAgIMDwUz0SV9IMrUSByWMA0GCSqGSIb3DQEBCwUAMDwxFzAVBgNVBAoTDkJsdWVNYWlsIFRlc3RzMSEwHwYDVQQDExhCbHVlTWFpbCBG"
+        + "dXp6IElzc3VpbmcgQ0EwHhcNMjYxMTE0MjEyNTUzWhcNMjcxMjE0MjEyNTUzWjBCMRcwFQYDVQQKEw5CbHVlTWFpbCBUZXN0czEnMCUGA1UEAx4eAGwAYQBu"
+        + "AEAAZABvAGkAdABhAGMALgB0AGUAcwB0MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA2Ig7XL95KFkDTxaZJqPa8pdBK2cxoLbzPWrBulVe+9wY"
+        + "82QTuRna5gpKGC3zqgaCmCvGg6S9gS35psDRtfhS6prCgYLp7XclOu7QRRkOZbYCT/cKOmyXT2r9mlbYH2cw2LwXPiUE39OH0cc21/cYqoVoOoS0ntuj49c6"
+        + "3ASyUuUKd5vMaBPQ7CbD0M3BZmFNRlIe6WkzvyFyWjFeEJhp4qHkxmgahdRQW3sC8hnoTiBMp/IaVpSmnZzLJRFaX4d75VrVNrE/IbRcsOPrpT93NGcD+eiA"
+        + "oXGYorOT6X7BqnRJwni/Eg+duk5O7oYCmPNrXlFabkadq1G/KJ876VA5NQIDAQABo4GPMIGMMAkGA1UdEwQCMAAwDgYDVR0PAQH/BAQDAgWgMBMGA1UdJQQM"
+        + "MAoGCCsGAQUFBwMEMBoGA1UdEQQTMBGBD2xhbkBkb2l0YWMudGVzdDAdBgNVHQ4EFgQUBDCsA0lpQmZ+OishQDQDgi/aPzYwHwYDVR2jBBgwFoAUOCYxQkS2"
+        + "B/fwXqsfMgI/vBG8ZxwwDQYJKoZIhvcNAQELBQADggEBAIa2h4/bBiC4PjHcIoeHK+rL0SUoU0L/vWiND0DZDE/RFVBz3BNmzSitOO6TH2GyNrMxXewjUVY/"
+        + "navZb/hVClJiS8sroDO162lsXnpAZwfBxFxin2bLNEWI1K1X3hNXQkv8OgsMCdemHxoCpachF0C9ygKk2Zm0K0QoLHtMwRkYgnxQyOgjIszpqX8O1ybCLRgC"
+        + "Zq8Mf89IEiu+qYP2lgJQ0pcMsUXFIY2r38i9L6woNfukEuVYni83fc7okiIB82NtMa+in6yzjcZepXbhyBNe8DQ6dCC0oTzQ5FpZo29P2FYRWX0SKiNvqEBc"
+        + "1iTkZzBed1a5X4MfQ0yU2Pyfccw=";
+
+    [Fact]
+    public void A_certificate_whose_extensions_cannot_be_read_names_no_address()
+    {
+        using var cert = X509CertificateLoader.LoadCertificate(Convert.FromBase64String(CertWithEmptyExtensionOid));
+        SmimeCms.Addresses(cert).Should().BeEmpty();
+        SmimeCms.CanEncryptTo(cert, DateTimeOffset.UtcNow).Should().BeFalse();
+    }
+
     [Fact]
     public void Aes_key_wrap_matches_rfc_3394_vectors()
     {

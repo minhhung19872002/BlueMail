@@ -309,7 +309,15 @@ public static class SmimeCms
 
         foreach (var si in cms.SignerInfos)
         {
-            signatures.Add(await VerifySignerAsync(si, cms.Certificates, trust, sender, ct));
+            try
+            {
+                signatures.Add(await VerifySignerAsync(si, cms.Certificates, trust, sender, ct));
+            }
+            catch (Exception e) when (e is ArgumentException or CryptographicException)
+            {
+                // A sender's certificate (or one carried for the chain) that .NET cannot read is a bad signature, not a broken message.
+                signatures.Add(new SmimeSignature(SmimeSignatureStatus.Invalid, null, null, [], "certificate_unreadable"));
+            }
         }
     }
 
@@ -324,6 +332,11 @@ public static class SmimeCms
         if (signer is null)
         {
             return new SmimeSignature(SmimeSignatureStatus.Untrusted, null, signedAt, [], "signer_certificate_missing");
+        }
+
+        if (ExtensionsOf(signer) is null)
+        {
+            return new SmimeSignature(SmimeSignatureStatus.Invalid, signer, signedAt, [], "certificate_unreadable");
         }
 
         var addresses = Addresses(signer);
@@ -483,11 +496,33 @@ public static class SmimeCms
     public static bool ReadsGcm(IEnumerable<string>? capabilities) =>
         capabilities?.Any(c => c is AuthEnveloped.OidAes256Gcm or AuthEnveloped.OidAes128Gcm) == true;
 
+    /// <summary>
+    /// The certificate's extensions, or null when .NET cannot list them (an extension with an empty OID throws
+    /// ArgumentException). Such a certificate is used for nothing: reading it as "no extensions" would drop its key and
+    /// extended key usage limits (BUG-158).
+    /// </summary>
+    public static IReadOnlyList<X509Extension>? ExtensionsOf(X509Certificate2 cert)
+    {
+        try
+        {
+            return cert.Extensions.Cast<X509Extension>().ToList();
+        }
+        catch (Exception e) when (e is ArgumentException or CryptographicException)
+        {
+            return null;
+        }
+    }
+
     /// <summary>The email addresses a certificate is for: subjectAltName rfc822Name, else the subject's emailAddress (RFC 8550 3).</summary>
     public static IReadOnlyList<string> Addresses(X509Certificate2 cert)
     {
         var result = new List<string>();
-        foreach (var ext in cert.Extensions)
+        if (ExtensionsOf(cert) is not { } extensions)
+        {
+            return result;
+        }
+
+        foreach (var ext in extensions)
         {
             if (ext.Oid?.Value != "2.5.29.17")
             {
@@ -536,8 +571,13 @@ public static class SmimeCms
             return false;
         }
 
-        var ku = cert.Extensions.OfType<X509KeyUsageExtension>().FirstOrDefault();
-        var eku = cert.Extensions.OfType<X509EnhancedKeyUsageExtension>().FirstOrDefault();
+        if (ExtensionsOf(cert) is not { } extensions)
+        {
+            return false;
+        }
+
+        var ku = extensions.OfType<X509KeyUsageExtension>().FirstOrDefault();
+        var eku = extensions.OfType<X509EnhancedKeyUsageExtension>().FirstOrDefault();
         return (ku is null || ku.KeyUsages.HasFlag(Recipients.IsEc(cert) ? X509KeyUsageFlags.KeyAgreement : X509KeyUsageFlags.KeyEncipherment))
                && (eku is null || eku.EnhancedKeyUsages.Cast<Oid>().Any(o => o.Value is OidEmailProtection or "2.5.29.37.0"));
     }

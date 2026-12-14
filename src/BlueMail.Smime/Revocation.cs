@@ -56,7 +56,7 @@ public sealed class RevocationChecker(RevocationChecker.Fetch fetch, TimeProvide
     }
 
     public static IReadOnlyList<Uri> OcspUrls(X509Certificate2 cert) =>
-        cert.Extensions.OfType<X509AuthorityInformationAccessExtension>()
+        (SmimeCms.ExtensionsOf(cert) ?? []).OfType<X509AuthorityInformationAccessExtension>()
             .SelectMany(e => e.EnumerateUris(OidOcsp))
             .Select(u => Uri.TryCreate(u, UriKind.Absolute, out var x) ? x : null)
             .Where(u => u is { Scheme: "http" or "https" }).Cast<Uri>().ToList();
@@ -64,7 +64,7 @@ public sealed class RevocationChecker(RevocationChecker.Fetch fetch, TimeProvide
     public static IReadOnlyList<Uri> CrlUrls(X509Certificate2 cert)
     {
         var result = new List<Uri>();
-        var ext = cert.Extensions[OidCrlDistributionPoints];
+        var ext = SmimeCms.ExtensionsOf(cert)?.FirstOrDefault(e => e.Oid?.Value == OidCrlDistributionPoints);
         if (ext is null)
         {
             return result;
@@ -261,7 +261,7 @@ public sealed class RevocationChecker(RevocationChecker.Fetch fetch, TimeProvide
             return false;
         }
 
-        var eku = responder.Extensions.OfType<X509EnhancedKeyUsageExtension>().FirstOrDefault();
+        var eku = SmimeCms.ExtensionsOf(responder)?.OfType<X509EnhancedKeyUsageExtension>().FirstOrDefault();
         if (eku is null || !eku.EnhancedKeyUsages.Cast<Oid>().Any(o => o.Value == OidOcspSigning))
         {
             return false;

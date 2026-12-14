@@ -81,7 +81,12 @@ public sealed class ImportSmimeIdentityHandler(BlueMailDbContext db, ICurrentUse
             throw AppException.BadRequest("smime_expired");
         }
 
-        var eku = cert.Extensions.OfType<X509EnhancedKeyUsageExtension>().FirstOrDefault();
+        if (SmimeCms.ExtensionsOf(cert) is not { } extensions)
+        {
+            throw AppException.BadRequest("smime_not_for_email");
+        }
+
+        var eku = extensions.OfType<X509EnhancedKeyUsageExtension>().FirstOrDefault();
         if (eku is not null && !eku.EnhancedKeyUsages.Cast<Oid>().Any(o => o.Value is SmimeCms.OidEmailProtection or "2.5.29.37.0"))
         {
             throw AppException.BadRequest("smime_not_for_email");

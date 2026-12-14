@@ -38,7 +38,52 @@ public static class FuzzTargets
         new("html", Html, []),
         new("records", Records, []),
         new("spam", Spam, []),
+        new("smime", Smime, []),
     ];
+
+    private static readonly Lazy<(BlueMail.UnitTests.SecureMail.TestPki Pki, System.Security.Cryptography.X509Certificates.X509Certificate2 Reader)> SmimePki =
+        new(() =>
+        {
+            var pki = new BlueMail.UnitTests.SecureMail.TestPki("BlueMail Fuzz");
+            return (pki, pki.Person("an@bluemail.test"));
+        });
+
+    /// <summary>Signed, encrypted (CBC and GCM), signed-then-encrypted messages and a CRL, made with a fresh test PKI.</summary>
+    internal static List<byte[]> SmimeSeeds()
+    {
+        var (pki, an) = SmimePki.Value;
+        var lan = pki.Person("lan@doitac.test");
+        var entity = Encoding.UTF8.GetBytes("Content-Type: text/plain; charset=utf-8\r\n\r\nKính gửi anh An, báo giá đính kèm.\r\n");
+        byte[] Message(byte[] e) => [.. "From: lan@doitac.test\r\nTo: an@bluemail.test\r\nSubject: x\r\nMIME-Version: 1.0\r\n"u8.ToArray(), .. e];
+        var signed = BlueMail.Smime.SmimeCms.Sign(entity, lan, [pki.Intermediate, pki.Root]);
+        return
+        [
+            Message(signed),
+            Message(BlueMail.Smime.SmimeCms.Encrypt(entity, [an], gcm: false)),
+            Message(BlueMail.Smime.SmimeCms.Encrypt(entity, [an], gcm: true)),
+            Message(BlueMail.Smime.SmimeCms.Encrypt(signed, [an, lan], gcm: false)),
+            pki.Crl([lan]),
+        ];
+    }
+
+    /// <summary>
+    /// S/MIME from outside (D44): open the message (decrypt with the reader's key, verify signatures and the chain), and read the
+    /// input as a CRL and as an OCSP answer (both come from the sender's revocation servers). Errors are results, never exceptions.
+    /// </summary>
+    private static void Smime(byte[] data)
+    {
+        var (pki, an) = SmimePki.Value;
+        var trust = new BlueMail.Smime.SmimeTrust
+        {
+            UseSystemRoots = false,
+            OrganisationRoots = [pki.Root],
+            Revocation = (_, _, _) => Task.FromResult(BlueMail.Smime.RevocationResult.Good),
+            Now = new DateTimeOffset(2026, 12, 15, 0, 0, 0, TimeSpan.Zero),
+        };
+        _ = BlueMail.Smime.SmimeCms.OpenAsync(data, [an], trust, "lan@doitac.test").GetAwaiter().GetResult();
+        _ = BlueMail.Smime.RevocationChecker.ReadCrl(data, an, pki.Intermediate, DateTimeOffset.UtcNow);
+        _ = BlueMail.Smime.RevocationChecker.ReadOcspResponse(data, an, pki.Intermediate, DateTimeOffset.UtcNow);
+    }
 
     private static readonly BlueMail.Antispam.InMemoryBayesModel SpamModel = TrainedModel();
 
