@@ -520,6 +520,11 @@ public class ComplianceMigrationTests(StackFixture stack)
         // "Download my data".
         await DeliverAsync("minh@bluemail.test", "của tôi " + tag, DateTimeOffset.UtcNow, SystemLabels.Inbox);
         await DeliverAsync("minh@bluemail.test", "lưu trữ " + tag, DateTimeOffset.UtcNow); // archived: in no folder but All Mail (D51)
+        var groupId = (await Data(await other.PostAsJsonAsync("/api/v1/contacts/groups", new { name = "Nhóm " + tag }))).GetGuid();
+        await Data(await other.PostAsJsonAsync("/api/v1/contacts", new
+        {
+            displayName = "Bạn " + tag, emails = new[] { new { value = $"ban.{tag}@x.test" } }, phones = Array.Empty<object>(), groupIds = new[] { groupId },
+        }));
         var mine = (await Data(await other.PostAsync("/api/v1/me/export", null))).GetGuid();
         (await other.PostAsync("/api/v1/me/export", null)).StatusCode.Should().Be(HttpStatusCode.Conflict);
         var done = await WaitJob(other, "/api/v1/me/exports", mine);
@@ -529,6 +534,8 @@ public class ComplianceMigrationTests(StackFixture stack)
         userZip.Entries.Select(e => e.FullName).Should().NotContain("mail/ALL.mbox", "All Mail is not a folder of its own in exports");
         (await new StreamReader(userZip.GetEntry("mail/Archive.mbox")!.Open()).ReadToEndAsync()).Should().Contain(tag, "archived mail is exported");
         (await new StreamReader(userZip.GetEntry("settings.json")!.Open()).ReadToEndAsync()).Should().Contain("minh@bluemail.test");
+        var exported = BlueMail.Application.Features.Contacts.VCard.Read(await new StreamReader(userZip.GetEntry("contacts.vcf")!.Open()).ReadToEndAsync());
+        exported.Single(c => c.DisplayName == "Bạn " + tag).Categories.Should().Equal("Nhóm " + tag);
         (await stack.Api.CreateClient().GetAsync("/api/v1/exports/d/forged-token")).StatusCode.Should().Be(HttpStatusCode.NotFound);
     }
 }

@@ -38,10 +38,15 @@ public sealed class ExportBuilder(BlueMailDbContext db, PgMailStore store, BlobS
         // Contacts (vCard 4.0) and settings: what the user set up, in formats other programs read.
         var contacts = await db.Contacts.IgnoreQueryFilters().AsNoTracking()
             .Where(c => c.TenantId == tenantId && c.UserId == userId && c.DeletedAt == null && !c.IsAutoSaved).OrderBy(c => c.DisplayName).ToListAsync(ct);
+        var contactIds = contacts.Select(c => c.Id).ToList();
+        var groupNames = (await db.ContactGroupMembers.IgnoreQueryFilters().AsNoTracking().Where(m => contactIds.Contains(m.ContactId))
+                .Join(db.ContactGroups.IgnoreQueryFilters().Where(g => g.UserId == userId && g.DeletedAt == null), m => m.GroupId, g => g.Id, (m, g) => new { m.ContactId, g.Name })
+                .ToListAsync(ct))
+            .ToLookup(x => x.ContactId, x => x.Name);
         var cards = new List<ContactCard>();
         foreach (var c in contacts)
         {
-            var card = ContactMapping.ToCard(c);
+            var card = ContactMapping.ToCard(c) with { Categories = groupNames[c.Id].Order(StringComparer.Ordinal).ToList() };
             if (c.PhotoSha256 is not null)
             {
                 using var ms = new MemoryStream();
