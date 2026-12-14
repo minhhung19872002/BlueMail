@@ -692,6 +692,9 @@ public sealed class GetMigrationBatchHandler(BlueMailDbContext db) : IRequestHan
     public async Task<MigrationBatchDetailDto> Handle(GetMigrationBatchQuery q, CancellationToken ct)
     {
         var batch = await db.MigrationBatches.AsNoTracking().FirstOrDefaultAsync(b => b.Id == q.Id && b.DeletedAt == null, ct) ?? throw AppException.NotFound("migration_batch_not_found");
+        // The status first, the people after (BUG-146): jobs only move forward, so a finished status comes with finished counts
+        // and errors; read the other way round, a job ending in between showed "FAILED" next to a person without the error.
+        var summary = await MigrationRules.BatchDtoAsync(db, batch, ct);
         var rows = await (from u in db.MigrationBatchUsers.AsNoTracking()
                           where u.BatchId == batch.Id
                           join p in db.Users.IgnoreQueryFilters().AsNoTracking() on u.UserId equals p.Id
@@ -702,6 +705,6 @@ public sealed class GetMigrationBatchHandler(BlueMailDbContext db) : IRequestHan
         var users = rows.Select(r => new MigrationUserDto(r.SourceAddress, r.UserId, r.PrimaryEmail, r.Job?.Id,
             r.Job is null ? "NOT_STARTED" : EnumNames.ToUpperSnake(r.Job.Status.ToString()), r.Job?.Total ?? 0, r.Job?.Imported ?? 0, r.Job?.Skipped ?? 0, r.Job?.Failed ?? 0,
             r.Job?.Error, r.Job?.Status == JobStatus.Running ? r.Job.CurrentFolder : null, CloudReport.Parse(r.Job?.Report), r.Job?.StartedAt, r.Job?.FinishedAt)).ToList();
-        return new MigrationBatchDetailDto(await MigrationRules.BatchDtoAsync(db, batch, ct), users);
+        return new MigrationBatchDetailDto(summary, users);
     }
 }
