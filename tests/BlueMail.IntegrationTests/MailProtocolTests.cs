@@ -481,16 +481,56 @@ public class MailProtocolTests(StackFixture stack)
             }
 
             (await Run("NOOP"))[^1].Should().Contain(" OK");
-            (await Run("UIDBATCHES 1000"))[0].Should().MatchRegex(@"^\* UIDBATCHES \(TAG ""t\d+""\) (\d+):(\d+)$");
-            (await Run("UIDBATCHES 2 2:2"))[0].Should().MatchRegex(@"^\* UIDBATCHES \(TAG ""t\d+""\) \d+$", "batch 2 of 2 is the oldest message");
+            (await Run("UIDBATCHES 1000"))[0].Should().MatchRegex(@"^\* UIDBATCHES \(TAG ""t\d+""\) (\d+):(\d+)$", "one batch, highest UID first");
+            (await Run("UIDBATCHES 1000 2:3"))[0].Should().MatchRegex(@"^\* UIDBATCHES \(TAG ""t\d+""\)$", "there is only one batch");
             (await Run("UIDBATCHES 100"))[^1].Should().Contain("NO [TOOFEW]");
-            (await Run("UIDBATCHES 1000 4:1"))[^1].Should().Contain(" BAD");
+            (await Run("UIDBATCHES 100 1:1"))[^1].Should().Contain("NO [TOOFEW]");
+            (await Run("UIDBATCHES 1000 4:1"))[^1].Should().Contain(" BAD [CLIENTBUG]");
+            (await Run("UIDBATCHES 1000 1:101"))[^1].Should().Contain("NO [TOOMANY]");
             (await Run("UNSELECT"))[^1].Should().Contain(" OK");
             (await Run($"DELETE {box}"))[^1].Should().Contain(" OK");
         });
 
+    [Fact]
+    public async Task Notify_tells_about_other_folders_without_being_asked() =>
+        await RawImapAsync("tuan@bluemail.test", "tuan tuan tuan tuan", async (Run, Unsolicited) =>
+        {
+            // RFC 5465.
+            var box = "Ntf" + Guid.NewGuid().ToString("N")[..6];
+            var msg = "From: a@doitac.test\r\nSubject: n\r\n\r\nx\r\n";
+            (await Run($"CREATE {box}"))[^1].Should().Contain(" OK");
+            (await Run($"APPEND {box} {{{msg.Length}+}}\r\n{msg}"))[^1].Should().Contain(" OK");
+            var set = await Run($"NOTIFY SET STATUS (MAILBOXES {box} (MessageNew MessageExpunge FlagChange)) (PERSONAL (MailboxName))");
+            set[^1].Should().Contain(" OK");
+            set.Should().Contain(l => l.StartsWith("* STATUS ", StringComparison.Ordinal) && l.Contains("MESSAGES 1 ", StringComparison.Ordinal)
+                && l.Contains("HIGHESTMODSEQ", StringComparison.Ordinal));
+            (await Run("NOTIFY SET (PERSONAL (AnnotationChange))"))[^1].Should().Contain("NO [BADEVENT");
+            (await Run($"NOTIFY SET (MAILBOXES {box} (MessageNew FlagChange))"))[^1].Should().Contain(" BAD");
+            (await Run($"NOTIFY SET (MAILBOXES {box} (MessageNew MessageExpunge FlagChange)) (PERSONAL (MailboxName))"))[^1].Should().Contain(" OK");
+
+            // Another connection adds a message and a folder; this one hears of both without sending a command.
+            await RawImapAsync("tuan@bluemail.test", "tuan tuan tuan tuan", async Other =>
+            {
+                (await Other($"APPEND {box} {{{msg.Length}+}}\r\n{msg}"))[^1].Should().Contain(" OK");
+                (await Other($"CREATE {box}x"))[^1].Should().Contain(" OK");
+            });
+            var heard = new List<string>();
+            while (!(heard.Any(l => l.Contains("MESSAGES 2 ", StringComparison.Ordinal)) && heard.Any(l => l.StartsWith("* LIST () ", StringComparison.Ordinal))))
+            {
+                heard.Add((await Unsolicited(TimeSpan.FromSeconds(15)))!);
+            }
+
+            (await Run("NOTIFY NONE"))[^1].Should().Contain(" OK");
+            (await Run($"DELETE {box}x"))[^1].Should().Contain(" OK");
+            (await Run($"DELETE {box}"))[^1].Should().Contain(" OK");
+        });
+
     /// <summary>An IMAP session in this process over TLS, signed in with an app password; the body sends raw commands.</summary>
-    private async Task RawImapAsync(string email, string appPassword, Func<Func<string, Task<List<string>>>, Task> body)
+    private Task RawImapAsync(string email, string appPassword, Func<Func<string, Task<List<string>>>, Task> body) =>
+        RawImapAsync(email, appPassword, (run, _) => body(run));
+
+    /// <summary>As above; the body can also wait for a line the server sends on its own (null when none came in time).</summary>
+    private async Task RawImapAsync(string email, string appPassword, Func<Func<string, Task<List<string>>>, Func<TimeSpan, Task<string?>>, Task> body)
     {
         var logins = Logins();
         var registry = new ImapSessionRegistry(logins, stack.Api.Services.GetRequiredService<IConnectionMultiplexer>());
@@ -533,8 +573,19 @@ public class MailProtocolTests(StackFixture stack)
             return lines;
         }
 
+        async Task<string?> Unsolicited(TimeSpan wait)
+        {
+            var next = reader.ReadLineAsync();
+            if (await Task.WhenAny(next, Task.Delay(wait)) != next)
+            {
+                throw new TimeoutException("No line from the server within " + wait);
+            }
+
+            return await next;
+        }
+
         (await Run($"LOGIN {email} {appPassword.Replace(" ", "", StringComparison.Ordinal)}"))[^1].Should().StartWith("t1 OK");
-        await body(Run);
+        await body(Run, Unsolicited);
         await Run("LOGOUT");
         await server;
         listener.Stop();

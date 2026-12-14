@@ -339,9 +339,10 @@ internal sealed partial class ImapSession
         Ok(tag, (uid ? "UID " : "") + "SORT completed");
     }
 
-    // ---- UIDBATCHES (draft-ietf-mailmaint-imap-uidbatches): UID ranges of batch-size messages, newest first ----
+    // ---- UIDBATCHES (RFC 10022): UID ranges of batch-size messages, highest UIDs first ----
 
     internal const int MinUidBatch = 500;
+    internal const int MaxUidBatchMessages = 100_000;
 
     private void UidBatches(string tag, ImapParser p)
     {
@@ -351,9 +352,9 @@ internal sealed partial class ImapSession
             throw new ImapBadException("UIDBATCHES batch-size [first:last]");
         }
 
-        if (size < MinUidBatch && args.Count == 1) // a batch range bounds the answer, so small batches are fine there
+        if (size < MinUidBatch)
         {
-            throw new ImapNoException("Batch size must be at least " + MinUidBatch.ToString(CultureInfo.InvariantCulture), "TOOFEW");
+            throw new ImapNoException("Minimum batch size is " + MinUidBatch.ToString(CultureInfo.InvariantCulture), "TOOFEW");
         }
 
         int first = 1, last = int.MaxValue;
@@ -363,15 +364,27 @@ internal sealed partial class ImapSession
             if (bits.Length != 2 || !int.TryParse(bits[0], NumberStyles.None, CultureInfo.InvariantCulture, out first)
                 || !int.TryParse(bits[1], NumberStyles.None, CultureInfo.InvariantCulture, out last) || first < 1 || last < first)
             {
-                throw new ImapBadException("Invalid batch range");
+                throw new ImapBadException("[CLIENTBUG] Invalid batch range"); // RFC 10022 3.1.5
             }
+
+            if ((long)(last - first + 1) * size > MaxUidBatchMessages)
+            {
+                throw new ImapNoException("Too many messages", "TOOMANY");
+            }
+        }
+        else if (_sel!.Rows.Count > MaxUidBatchMessages)
+        {
+            throw new ImapNoException("Too many messages in mailbox", "TOOMANY"); // RFC 10022 3.1.7
         }
 
         _w.Line(UidBatchLine(tag, _sel!.Rows.Select(r => r.Uid).ToList(), size, first, last));
         Ok(tag, "UIDBATCHES completed");
     }
 
-    /// <summary>"* UIDBATCHES (TAG "t") hi:lo,hi:lo": batches first..last (1-based) of the UIDs, highest UID first.</summary>
+    /// <summary>
+    /// "* UIDBATCHES (TAG "t") hi:lo,hi:lo": batches first..last (1-based); batch 1 holds the highest UIDs, each range is written
+    /// high:low and the ranges come in descending order (RFC 10022 3.1).
+    /// </summary>
     internal static string UidBatchLine(string tag, IReadOnlyList<long> ascendingUids, int size, int first, int last)
     {
         var ranges = new List<string>();

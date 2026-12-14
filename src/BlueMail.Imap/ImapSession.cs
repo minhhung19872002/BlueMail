@@ -128,7 +128,7 @@ internal sealed partial class ImapSession(
         }
         else
         {
-            caps.AddRange(["UIDPLUS", "MOVE", "SPECIAL-USE", "LIST-EXTENDED", "CONDSTORE", "QRESYNC", "ESEARCH", "SEARCHRES", "SORT", "SORT=DISPLAY", "ESORT", "THREAD=ORDEREDSUBJECT", "THREAD=REFERENCES", "MULTIAPPEND", "BINARY", "CATENATE", "CONTEXT=SEARCH", "CONTEXT=SORT", "PARTIAL", "UIDBATCHES"]);
+            caps.AddRange(["UIDPLUS", "MOVE", "SPECIAL-USE", "LIST-EXTENDED", "CONDSTORE", "QRESYNC", "ESEARCH", "SEARCHRES", "SORT", "SORT=DISPLAY", "ESORT", "THREAD=ORDEREDSUBJECT", "THREAD=REFERENCES", "MULTIAPPEND", "BINARY", "CATENATE", "CONTEXT=SEARCH", "CONTEXT=SORT", "PARTIAL", "UIDBATCHES", "NOTIFY"]);
             if (!_w.Compressed)
             {
                 caps.Add("COMPRESS=DEFLATE");
@@ -162,7 +162,7 @@ internal sealed partial class ImapSession(
 
                 using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
                 timeout.CancelAfter(_login is null ? options.AuthTimeout : options.CommandTimeout);
-                using var line = await _reader.ReadLineAsync(BeforeLiteralAsync, timeout.Token);
+                using var line = await ReadCommandAsync(timeout.Token, ct);
                 if (line is null)
                 {
                     return;
@@ -455,6 +455,9 @@ internal sealed partial class ImapSession(
             case "STATUS":
                 await StatusAsync(tag, p, ct);
                 return true;
+            case "NOTIFY":
+                await NotifyAsync(tag, p, ct);
+                return true;
             case "SELECT" or "EXAMINE":
                 await SelectAsync(tag, cmd == "EXAMINE", p, ct);
                 return true;
@@ -528,7 +531,7 @@ internal sealed partial class ImapSession(
                 }
 
                 _sel = null;
-                registry.Unwatch(this);
+                StopWatching();
                 if (_qresync)
                 {
                     _w.Line("* OK [CLOSED] Previous mailbox closed"); // RFC 7162 3.2.11

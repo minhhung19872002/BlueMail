@@ -291,7 +291,7 @@ internal sealed partial class ImapSession
         End(p);
         var hadSelection = _sel is not null;
         _sel = null;
-        registry.Unwatch(this);
+        StopWatching();
         if (hadSelection && _qresync)
         {
             _w.Line("* OK [CLOSED] Previous mailbox closed");
@@ -568,7 +568,7 @@ internal sealed partial class ImapSession
         if (_sel?.Folder.LabelId == f.LabelId)
         {
             _sel = null;
-            registry.Unwatch(this);
+            StopWatching();
         }
 
         // Like Gmail: deleting a label keeps the messages (they stay in their other folders / All Mail). The folder's sub-folders

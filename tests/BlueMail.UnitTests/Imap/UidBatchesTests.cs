@@ -3,7 +3,7 @@ using FluentAssertions;
 
 namespace BlueMail.UnitTests.Imap;
 
-/// <summary>UIDBATCHES (draft-ietf-mailmaint-imap-uidbatches): ranges of batch-size messages, highest UIDs first.</summary>
+/// <summary>UIDBATCHES (RFC 10022): ranges of batch-size messages, highest UIDs first.</summary>
 public class UidBatchesTests
 {
     private static readonly long[] Uids = [3, 4, 7, 8, 9, 15, 20];
