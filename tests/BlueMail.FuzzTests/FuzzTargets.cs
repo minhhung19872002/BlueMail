@@ -37,7 +37,64 @@ public static class FuzzTargets
         new("inbound", Inbound, []),
         new("html", Html, []),
         new("records", Records, []),
+        new("spam", Spam, []),
     ];
+
+    private static readonly BlueMail.Antispam.InMemoryBayesModel SpamModel = TrainedModel();
+
+    private static BlueMail.Antispam.InMemoryBayesModel TrainedModel()
+    {
+        var m = new BlueMail.Antispam.InMemoryBayesModel(BlueMail.Antispam.BayesScope.Global);
+        for (var i = 0; i < 300; i++)
+        {
+            m.Learn(BlueMail.Antispam.Tokenizer.Tokens($"free money now click here winner prize {i % 7} khuyến mãi trúng thưởng"), spam: true);
+            m.Learn(BlueMail.Antispam.Tokenizer.Tokens($"meeting agenda report quarter budget {i % 5} họp báo cáo ngân sách"), spam: false);
+        }
+
+        return m;
+    }
+
+    /// <summary>
+    /// What MX does with every incoming message before delivery: parse, pull the HTML facts, tokenize, classify with Bayes,
+    /// score with the rules. A stranger's message must never throw here (MX would answer 451 and the sender retry forever).
+    /// </summary>
+    private static void Spam(byte[] data)
+    {
+        using var s = new MemoryStream(data);
+        var m = MimeMessage.Parse(s, MimeLimits.Default with { MaxDepth = 20, MaxParts = 500 });
+        var facts = MessageFacts.Extract(m, s);
+        var htmlPart = m.Root.Walk().FirstOrDefault(p => p.IsLeaf && !p.IsAttachment && p.MediaType == "text/html");
+        var html = htmlPart is not null && htmlPart.BodyLength < 1_000_000 ? htmlPart.ReadText(s) : null;
+        var (links, images) = BlueMail.Application.Features.Antispam.SpamInputs.HtmlFacts(html);
+        var input = new BlueMail.Antispam.SpamInput
+        {
+            RemoteIp = IPAddress.Parse("192.0.2.7"),
+            Helo = "mail.fuzz.test",
+            Spf = "softfail",
+            Dkim = [("fail", "fuzz.test")],
+            FromAddress = m.From.FirstOrDefault()?.Address,
+            FromName = m.From.FirstOrDefault()?.Name,
+            ReplyTo = m.ReplyTo.FirstOrDefault()?.Address,
+            Subject = m.Subject,
+            Date = m.Date,
+            HasMessageId = m.MessageId is not null,
+            TextBody = facts.BodyText,
+            HtmlBody = html,
+            Images = images,
+            Links = links,
+            OurDomains = ["bluemail.test"],
+            OurHostname = "mx.bluemail.test",
+            SenderDomainFirstSeen = true,
+            Now = new DateTimeOffset(2026, 12, 15, 0, 0, 0, TimeSpan.Zero),
+        };
+        var tokens = BlueMail.Antispam.SpamTokens.Of(input).ToList();
+        var bayes = BlueMail.Antispam.Bayes.Classify(tokens, [SpamModel]);
+        var verdict = BlueMail.Antispam.SpamRules.Score(input, bayes);
+        if (double.IsNaN(verdict.Score) || double.IsInfinity(verdict.Score))
+        {
+            throw new InvalidOperationException("spam: score " + verdict.Score);
+        }
+    }
 
     /// <summary>
     /// DNS text a stranger publishes: SPF (evaluated through a resolver whose every TXT answer is the input, so includes,
