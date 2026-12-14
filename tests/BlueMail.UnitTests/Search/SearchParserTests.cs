@@ -231,6 +231,17 @@ public class SearchMatcherTests
     }
 
     [Fact]
+    public void System_labels_joined_by_or_are_one_lookup_in_sql()
+    {
+        // The Primary tab is the most opened list: "no other tab" must be one probe of message_labels, not four (BUG-148).
+        var (sql, _) = SearchSql.Translate(SearchParser.Parse("category:primary", new SearchContext(TimeZoneInfo.Utc, DateTimeOffset.UtcNow))!, []);
+        System.Text.RegularExpressions.Regex.Count(sql, "EXISTS").Should().Be(2);
+        sql.Should().Contain("IN ('CATEGORY_SOCIAL', 'CATEGORY_PROMOTIONS', 'CATEGORY_UPDATES', 'CATEGORY_FORUMS')");
+        SearchSql.Translate(SearchParser.Parse("in:inbox OR subject:x", new SearchContext(TimeZoneInfo.Utc, DateTimeOffset.UtcNow))!, []).Sql
+            .Should().Contain(" OR ");
+    }
+
+    [Fact]
     public void Latin_folder_removes_vietnamese_marks_but_not_kana_voicing()
     {
         LatinTextFolder.Instance.Fold("Đường Hợp Đồng").Should().Be("duong hop dong");

@@ -35,12 +35,16 @@ public sealed class SearchSql
     public static string EscapeLike(string s) => s.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("%", "\\%", StringComparison.Ordinal)
         .Replace("_", "\\_", StringComparison.Ordinal);
 
-    private static string SystemLabel(string key) =>
-        $"EXISTS (SELECT 1 FROM mail.message_labels ml JOIN mail.labels l ON l.id = ml.label_id WHERE ml.tenant_id = m.tenant_id AND ml.message_id = m.id AND l.system_key = '{key}')";
+    private static string SystemLabel(string key) => SystemLabels([key]);
+
+    // One look-up for several system labels: "in any of" (category:primary's "no other tab") costs one probe, not one per label.
+    private static string SystemLabels(IReadOnlyList<string> keys) =>
+        $"EXISTS (SELECT 1 FROM mail.message_labels ml JOIN mail.labels l ON l.id = ml.label_id WHERE ml.tenant_id = m.tenant_id AND ml.message_id = m.id AND l.system_key IN ({string.Join(", ", keys.Select(k => $"'{k}'"))}))";
 
     private string Node(SearchNode node) => node switch
     {
         AndNode a => "(" + string.Join(" AND ", a.Items.Select(Node)) + ")",
+        OrNode o when o.Items.Count > 1 && o.Items.All(i => i is InNode { Where: not InNode.Anywhere }) => SystemLabels(o.Items.Select(i => ((InNode)i).Where).ToList()),
         OrNode o => "(" + string.Join(" OR ", o.Items.Select(Node)) + ")",
         NotNode n => "NOT " + Node(n.Item),
         TextNode t => Text(t),
