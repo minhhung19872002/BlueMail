@@ -592,6 +592,7 @@ internal sealed class TlsResultConfig : IEntityTypeConfiguration<TlsResult>
         b.Property(x => x.ReceivingIp).HasMaxLength(45);
         b.Property(x => x.SendingIp).HasMaxLength(45);
         b.Property(x => x.FailureType).HasMaxLength(60);
+        b.Property(x => x.PolicyString).HasMaxLength(4000);
         b.HasIndex(x => new { x.Day, x.PolicyDomain, x.PolicyType, x.MxHost, x.ReceivingIp, x.SendingIp, x.FailureType }).IsUnique().AreNullsDistinct(false);
     }
 }

@@ -38,6 +38,7 @@ main() {
                   where m.rfc_message_id = '$good' and r.status in ('DELIVERED','BOUNCED','DEFERRED')" 60 || true)
   check "DANE host verified, delivered over TLS" "[ '$row' = 'DELIVERED|true' ]"
   check "TLS result recorded as tlsa success" "[ -n \"\$(sql \"select 1 from mta.tls_results where policy_domain = 'doitac.test' and policy_type = 'tlsa' and failure_type is null and day = current_date\")\" ]"
+  check "TLS result keeps the TLSA records as policy-string (RFC 8460 4.4)" "[ -n \"\$(sql \"select 1 from mta.tls_results where policy_domain = 'doitac.test' and policy_type = 'tlsa' and policy_string like '3 1 1 %' and day = current_date\")\" ]"
 
   # 2. A TLSA record that matches nothing: never delivered, deferred.
   bad=$(py send "$user" "$pass" "x@dane-bad.doitac.test" "p12 dane-bad $tag")

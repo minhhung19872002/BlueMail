@@ -5681,6 +5681,11 @@ namespace BlueMail.Infrastructure.Persistence.Migrations
                         .HasColumnType("character varying(253)")
                         .HasColumnName("policy_domain");
 
+                    b.Property<string>("PolicyString")
+                        .HasMaxLength(4000)
+                        .HasColumnType("character varying(4000)")
+                        .HasColumnName("policy_string");
+
                     b.Property<string>("PolicyType")
                         .IsRequired()
                         .HasMaxLength(20)

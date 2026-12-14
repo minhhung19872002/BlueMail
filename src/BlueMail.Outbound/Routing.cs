@@ -57,6 +57,19 @@ public enum StsMode { None, Testing, Enforce }
 
 public sealed record StsPolicy(StsMode Mode, IReadOnlyList<string> Mx, TimeSpan MaxAge, string Id)
 {
+    /// <summary>The policy as its lines (RFC 8461 3.2), for the TLS report's <c>policy-string</c> (RFC 8460 4.4).</summary>
+    public IEnumerable<string> Lines()
+    {
+        yield return "version: STSv1";
+        yield return "mode: " + Mode.ToString().ToLowerInvariant();
+        foreach (var mx in Mx)
+        {
+            yield return "mx: " + mx;
+        }
+
+        yield return "max_age: " + ((long)MaxAge.TotalSeconds).ToString(System.Globalization.CultureInfo.InvariantCulture);
+    }
+
     /// <summary>RFC 8461 4.1: "*.example.com" matches exactly one extra leftmost label.</summary>
     public bool Matches(string host)
     {

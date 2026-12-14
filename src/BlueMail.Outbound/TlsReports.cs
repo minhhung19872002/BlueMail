@@ -79,10 +79,11 @@ public sealed class TlsReportSender(IServiceScopeFactory scopes, DnsClient dns, 
         var reportId = $"{day:yyyyMMdd}-{domain}@{org}";
         var start = day.ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc);
         var policies = new JsonArray();
-        foreach (var p in rows.GroupBy(r => r.PolicyType))
+        // One entry per applied policy (RFC 8460 4.4): a TLSA policy is per MX host, so two hosts with other records are two entries.
+        foreach (var p in rows.GroupBy(r => (r.PolicyType, r.PolicyString)).Select(g => (Key: g.Key.PolicyType, Text: g.Key.PolicyString, Rows: g)))
         {
             var failures = new JsonArray();
-            foreach (var f in p.Where(r => r.FailureType is not null).GroupBy(r => (r.FailureType, r.SendingIp, r.MxHost, r.ReceivingIp)))
+            foreach (var f in p.Rows.Where(r => r.FailureType is not null).GroupBy(r => (r.FailureType, r.SendingIp, r.MxHost, r.ReceivingIp)))
             {
                 var d = new JsonObject { ["result-type"] = f.Key.FailureType, ["failed-session-count"] = f.Sum(r => r.Count) };
                 if (f.Key.SendingIp.Length > 0)
@@ -103,18 +104,21 @@ public sealed class TlsReportSender(IServiceScopeFactory scopes, DnsClient dns, 
                 failures.Add(d);
             }
 
+            var policy = new JsonObject { ["policy-type"] = p.Key };
+            if (p.Text is { Length: > 0 })
+            {
+                policy["policy-string"] = new JsonArray(p.Text.Split('\n').Select(l => (JsonNode)l!).ToArray());
+            }
+
+            policy["policy-domain"] = domain;
+            policy["mx-host"] = new JsonArray(p.Rows.Select(r => r.MxHost).Where(m => m.Length > 0).Distinct().Select(m => (JsonNode)m!).ToArray());
             policies.Add(new JsonObject
             {
-                ["policy"] = new JsonObject
-                {
-                    ["policy-type"] = p.Key,
-                    ["policy-domain"] = domain,
-                    ["mx-host"] = new JsonArray(p.Select(r => r.MxHost).Where(m => m.Length > 0).Distinct().Select(m => (JsonNode)m!).ToArray()),
-                },
+                ["policy"] = policy,
                 ["summary"] = new JsonObject
                 {
-                    ["total-successful-session-count"] = p.Where(r => r.FailureType is null).Sum(r => r.Count),
-                    ["total-failure-session-count"] = p.Where(r => r.FailureType is not null).Sum(r => r.Count),
+                    ["total-successful-session-count"] = p.Rows.Where(r => r.FailureType is null).Sum(r => r.Count),
+                    ["total-failure-session-count"] = p.Rows.Where(r => r.FailureType is not null).Sum(r => r.Count),
                 },
                 ["failure-details"] = failures,
             });

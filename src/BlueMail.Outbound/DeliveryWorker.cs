@@ -306,6 +306,7 @@ public sealed class DeliveryWorker(
         var useDane = dane is { State: DaneState.Required };
         var stsRequired = !useDane && policy is { Mode: StsMode.Enforce };
         var policyType = useDane ? "tlsa" : policy is not null ? "sts" : "no-policy-found";
+        var policyString = useDane ? TlsaLines(dane!.Records) : policy is not null ? string.Join('\n', policy.Lines()) : null;
         await using var client = new SmtpClient(new SmtpClientOptions
         {
             Helo = source.Helo,
@@ -321,7 +322,7 @@ public sealed class DeliveryWorker(
         {
             await client.ConnectAsync(host, ip, port, ct);
             greeted = true;
-            await TlsResultAsync(domain, policyType, host, ipText, source, client.TlsActive ? null : TlsFailures.StartTlsNotSupported, ct);
+            await TlsResultAsync(domain, policyType, host, ipText, source, client.TlsActive ? null : TlsFailures.StartTlsNotSupported, ct, policyString);
             var (perRcpt, final) = await client.SendAsync(ReturnPath(msg), rcpts, content, msg.SmtpUtf8, msg.EightBit, ct, msg.NotifySuccess);
             await client.QuitAsync(ct);
             var results = new Dictionary<string, Outcome>(StringComparer.OrdinalIgnoreCase);
@@ -361,7 +362,7 @@ public sealed class DeliveryWorker(
                 var failure = e.Message.Contains("STARTTLS", StringComparison.Ordinal) ? TlsFailures.StartTlsNotSupported
                     : useDane ? TlsFailures.TlsaInvalid
                     : TlsFailures.ValidationFailure;
-                await TlsResultAsync(domain, policyType, host, ipText, source, failure, ct);
+                await TlsResultAsync(domain, policyType, host, ipText, source, failure, ct, policyString);
             }
 
             var text = e.Response?.ToString() ?? "451 4.4.2 " + e.Message;
@@ -391,17 +392,26 @@ public sealed class DeliveryWorker(
     }
 
     /// <summary>One TLS outcome for SMTP TLS reporting (RFC 8460), counted per day, domain, policy, MX and addresses.</summary>
-    private async Task TlsResultAsync(string domain, string policyType, string mx, string receivingIp, SourceIp source, string? failure, CancellationToken ct)
+    private async Task TlsResultAsync(string domain, string policyType, string mx, string receivingIp, SourceIp source, string? failure, CancellationToken ct,
+        string? policyString = null)
     {
         await using var scope = scopes.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<BlueMailDbContext>();
         var day = DateOnly.FromDateTime(options.Clock().UtcDateTime);
         var sending = source.Address?.ToString() ?? "";
         await db.Database.ExecuteSqlInterpolatedAsync($"""
-            INSERT INTO mta.tls_results (day, policy_domain, policy_type, mx_host, receiving_ip, sending_ip, failure_type, count)
-            VALUES ({day}, {domain.ToLowerInvariant()}, {policyType}, {mx.ToLowerInvariant()}, {receivingIp}, {sending}, {failure}, 1)
-            ON CONFLICT (day, policy_domain, policy_type, mx_host, receiving_ip, sending_ip, failure_type) DO UPDATE SET count = mta.tls_results.count + 1
+            INSERT INTO mta.tls_results (day, policy_domain, policy_type, mx_host, receiving_ip, sending_ip, failure_type, policy_string, count)
+            VALUES ({day}, {domain.ToLowerInvariant()}, {policyType}, {mx.ToLowerInvariant()}, {receivingIp}, {sending}, {failure}, {policyString}, 1)
+            ON CONFLICT (day, policy_domain, policy_type, mx_host, receiving_ip, sending_ip, failure_type)
+            DO UPDATE SET count = mta.tls_results.count + 1, policy_string = coalesce(EXCLUDED.policy_string, mta.tls_results.policy_string)
             """, ct);
+    }
+
+    /// <summary>TLSA records in presentation form ("3 1 1 ab12…", RFC 6698 2.2) for the report's policy-string; at most 4000 characters.</summary>
+    internal static string? TlsaLines(IReadOnlyList<Dns.TlsaData> records)
+    {
+        var text = string.Join('\n', records.Select(r => $"{r.Usage} {r.Selector} {r.MatchingType} {Convert.ToHexStringLower(r.Certificate)}"));
+        return text.Length is 0 or > 4000 ? null : text;
     }
 
     private async Task RecordAsync(IServiceProvider sp, OutboundMessage msg, List<(Claimed Rcpt, Outcome Outcome)> outcomes, CancellationToken ct)

@@ -84,6 +84,12 @@ public class TlsResult
     public string ReceivingIp { get; set; } = "";
     public string SendingIp { get; set; } = "";
 
+    /// <summary>
+    /// The applied policy, one line per <c>policy-string</c> entry (RFC 8460 4.4): the MTA-STS policy's lines or the TLSA records in
+    /// presentation form. Null when no policy was found or none could be read (the last one seen that day wins).
+    /// </summary>
+    public string? PolicyString { get; set; }
+
     /// <summary>Null = success; otherwise an RFC 8460 4.3 result type (e.g. "certificate-host-mismatch", "starttls-not-supported").</summary>
     public string? FailureType { get; set; }
 
