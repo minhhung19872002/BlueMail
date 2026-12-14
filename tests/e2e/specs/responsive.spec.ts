@@ -92,12 +92,14 @@ async function layoutProblems(page: Page): Promise<string[]> {
   });
 }
 
-for (const scheme of ["light", "dark"] as const) {
-  test(`No screen breaks its layout at 375/768/1366/1920 (${scheme})`, async ({ page }) => {
+// Vietnamese (longer words) in both schemes, English (the default language) in light.
+for (const [scheme, lang] of [["light", "vi"], ["dark", "vi"], ["light", "en"]] as const) {
+  test(`No screen breaks its layout at 375/768/1366/1920 (${scheme}, ${lang})`, async ({ page }) => {
     test.skip(isPhone(page), "the sizes are set here; the desktop project runs it once");
     test.setTimeout(900_000);
     await page.emulateMedia({ colorScheme: scheme });
-    await signIn(page, "admin@bluemail.test");
+    // Other specs read the Vietnamese interface; their sign-in switches admin@ back.
+    await signIn(page, "admin@bluemail.test", "/mail/inbox", lang);
     // The layout follows the device's light/dark choice only when the account says SYSTEM.
     const theme = await page.evaluate(async () => (await (await fetch("/api/v1/me/settings")).json()).data?.theme);
     expect(theme ?? "SYSTEM", "admin@'s theme setting").toBe("SYSTEM");
@@ -112,8 +114,8 @@ for (const scheme of ["light", "dark"] as const) {
         await page.waitForTimeout(500);
         if (screen.ready) await screen.ready(page);
         const problems = await layoutProblems(page);
-        await page.screenshot({ path: `out/responsive/${size.name}-${scheme}-${screen.name}.png` });
-        for (const p of problems) failures.push(`${size.name} ${scheme} ${screen.name}: ${p}`);
+        await page.screenshot({ path: `out/responsive/${size.name}-${scheme}-${lang}-${screen.name}.png` });
+        for (const p of problems) failures.push(`${size.name} ${scheme} ${lang} ${screen.name}: ${p}`);
       }
     }
     expect(failures, failures.join("\n")).toEqual([]);
