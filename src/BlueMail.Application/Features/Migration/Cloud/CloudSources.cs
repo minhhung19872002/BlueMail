@@ -144,7 +144,7 @@ internal sealed class GraphSource : ICloudSource
                 continue; // not sent yet at the source: not carried over
             }
 
-            var url = U + "/mailFolders/" + Uri.EscapeDataString(folderId) + "/messages?$select=id,isRead,flag,receivedDateTime,isDraft&$top=100" + filter;
+            var url = U + "/mailFolders/" + Uri.EscapeDataString(folderId) + "/messages?$select=id,isRead,flag,receivedDateTime,isDraft,categories&$top=100" + filter;
             await foreach (var m in _api.PagesAsync(url, "value", Next, ct))
             {
                 var id = CloudMapping.Str(m, "id") ?? "";
@@ -162,7 +162,12 @@ internal sealed class GraphSource : ICloudSource
                     labels.Add(SystemLabels.Starred);
                 }
 
-                IReadOnlyList<IReadOnlyList<string>> user = path is { Count: > 0 } ? [path] : [];
+                // The folder, and each Outlook category as a label of that name (as rules' "assign category" are mapped).
+                var categories = m.TryGetProperty("categories", out var cats) && cats.ValueKind == JsonValueKind.Array
+                    ? cats.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.String).Select(x => x.GetString()!.Trim()).Where(x => x.Length is > 0 and <= 200)
+                        .Distinct(StringComparer.Ordinal).Take(20).Select(x => (IReadOnlyList<string>)[x])
+                    : [];
+                IReadOnlyList<IReadOnlyList<string>> user = [.. (path is { Count: > 0 } ? [path] : Enumerable.Empty<IReadOnlyList<string>>()), .. categories];
                 yield return new CloudMailRef(KeyPrefix + id, name, async c =>
                 {
                     var file = await _api.DownloadAsync(U + "/messages/" + Uri.EscapeDataString(id) + "/$value", MailImporter.MaxMessageBytes, c);

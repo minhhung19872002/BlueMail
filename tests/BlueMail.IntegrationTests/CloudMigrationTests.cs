@@ -89,9 +89,10 @@ public sealed class CloudMigrationTests(StackFixture stack)
 
         private static HttpResponseMessage Json(object o, HttpStatusCode s = HttpStatusCode.OK) => new(s) { Content = JsonContent.Create(o) };
 
-        private static object Msg(string id, bool read, bool flagged = false) => new
+        private static object Msg(string id, bool read, bool flagged = false, string[]? categories = null) => new
         {
             id, isRead = read, flag = new { flagStatus = flagged ? "flagged" : "notFlagged" }, receivedDateTime = "2026-11-01T02:00:00Z", isDraft = false,
+            categories = categories ?? [],
         };
 
         /// <summary>Graph's $filter=receivedDateTime ge …: the listed messages received at or after that moment.</summary>
@@ -167,7 +168,7 @@ public sealed class CloudMigrationTests(StackFixture stack)
                 case u + "/mailFolders/fi/messages" when !uri.Query.Contains("page=2", StringComparison.Ordinal):
                     return Json(new Dictionary<string, object>
                     {
-                        ["value"] = Since(uri, Msg("m1", read: true, flagged: true)),
+                        ["value"] = Since(uri, Msg("m1", read: true, flagged: true, categories: ["Khách hàng " + Tag, " "])),
                         // Like Graph, the next link keeps the query (and so the filter).
                         ["@odata.nextLink"] = "https://graph.microsoft.com/v1.0/users/anna@contoso.test/mailFolders/fi/messages" + uri.Query + "&page=2",
                     });
@@ -366,6 +367,8 @@ public sealed class CloudMigrationTests(StackFixture stack)
             var first = messages.Single(m => m.Subject == "Thư một " + t).Id;
             var state = await Db(db => db.MessageLabels.IgnoreQueryFilters().Where(x => x.MessageId == first).Select(x => x.LabelId).ToListAsync());
             state.Should().Contain(q4.Id, "the copy filed in Q4 gave the message that label");
+            var category = labels.Single(l => l.Name == "Khách hàng " + t);
+            (category.ParentId, state.Contains(category.Id)).Should().Be((null, true), "an Outlook category is a label of that name");
 
             // Calendar: the series keeps its rule; the changed occurrence is its own event; changed and removed dates are excluded.
             var events = await Db(db => db.CalendarItems.IgnoreQueryFilters().Where(e => e.UserId == target).ToListAsync());
