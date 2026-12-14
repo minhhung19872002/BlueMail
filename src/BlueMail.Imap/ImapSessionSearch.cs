@@ -135,6 +135,31 @@ internal sealed partial class ImapSession
     {
         p.SkipSpaces();
         var values = p.ReadAll();
+
+        // ESORT (RFC 5267 3): SORT RETURN (MIN MAX ALL COUNT) answers with ESEARCH; ALL keeps the sort order.
+        HashSet<string>? returns = null;
+        if (values.Count > 1 && values[0] is ImapAtom r && r.Is("RETURN") && values[1] is ImapList options)
+        {
+            returns = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var o in options.Items)
+            {
+                var option = (o.AsText() ?? "").ToUpperInvariant();
+                if (option is not ("MIN" or "MAX" or "ALL" or "COUNT"))
+                {
+                    throw new ImapBadException("Unknown sort return option");
+                }
+
+                returns.Add(option);
+            }
+
+            if (returns.Count == 0)
+            {
+                returns.Add("ALL");
+            }
+
+            values = values[2..];
+        }
+
         if (values.Count < 3 || values[0] is not ImapList program)
         {
             throw new ImapBadException("SORT needs (criteria) charset search-keys");
@@ -176,7 +201,15 @@ internal sealed partial class ImapSession
             ? await WithStoreAsync(s => s.ImapSortMetaAsync(_access!, hits.Select(h => h.Row.MessageId).ToList(), ct))
             : new Dictionary<Guid, ImapSortMeta>();
         var sorted = ImapSort.Order(hits.Select(h => new ImapSort.Item(h.Seq, h.Row, meta.GetValueOrDefault(h.Row.MessageId))).ToList(), keys);
-        _w.Line("* SORT" + string.Concat(sorted.Select(x => " " + (uid ? x.Row.Uid : x.Seq).ToString(CultureInfo.InvariantCulture))));
+        var numbers = sorted.Select(x => uid ? x.Row.Uid : x.Seq).ToList();
+        if (returns is not null)
+        {
+            _w.Line(Esearch(tag, uid, returns, [.. sorted.Select(x => (x.Seq, x.Row))], numbers, withModseq: false, ordered: true));
+        }
+        else
+        {
+            _w.Line("* SORT" + string.Concat(numbers.Select(x => " " + x.ToString(CultureInfo.InvariantCulture))));
+        }
         await RefreshAsync(allowExpunge: uid, ct);
         Ok(tag, (uid ? "UID " : "") + "SORT completed");
     }
@@ -187,7 +220,7 @@ internal sealed partial class ImapSession
     /// else those named by MIN/MAX.
     /// </summary>
     internal static string Esearch(string tag, bool uid, IReadOnlySet<string> returns, IReadOnlyList<(int Seq, ImapMessageRow Row)> hits,
-        IReadOnlyList<long> numbers, bool withModseq)
+        IReadOnlyList<long> numbers, bool withModseq, bool ordered = false)
     {
         var sb = new StringBuilder("* ESEARCH (TAG ").Append(ImapArgs.TryQuote(tag) ?? "\"\"").Append(')');
         if (uid)
@@ -209,7 +242,7 @@ internal sealed partial class ImapSession
 
             if (returns.Contains("ALL"))
             {
-                sb.Append(" ALL ").Append(NumberSet(numbers));
+                sb.Append(" ALL ").Append(NumberSet(numbers, ordered));
             }
         }
 
@@ -230,9 +263,10 @@ internal sealed partial class ImapSession
     }
 
     /// <summary>A sequence-set "1:5,9" (RFC 3501 9), shortest form.</summary>
-    private static string NumberSet(IEnumerable<long> values)
+    /// <summary>A sequence-set of the numbers; <paramref name="ordered"/> keeps their order (ESORT ALL) and joins only ascending runs.</summary>
+    private static string NumberSet(IEnumerable<long> values, bool ordered = false)
     {
-        var sorted = values.Distinct().Order().ToList();
+        var sorted = ordered ? values.ToList() : values.Distinct().Order().ToList();
         var sb = new StringBuilder();
         for (var a = 0; a < sorted.Count;)
         {

@@ -30,6 +30,16 @@ public class EsearchTests
     }
 
     [Fact]
+    public void Esort_all_keeps_the_sort_order_and_joins_only_ascending_runs()
+    {
+        // RFC 5267 3.1: SORT RETURN (ALL) lists the messages in the sort order.
+        List<(int Seq, ImapMessageRow Row)> sorted = [(5, Row(30, 5)), (1, Row(10, 7)), (2, Row(11, 3)), (3, Row(12, 9))];
+        var numbers = sorted.Select(h => (long)h.Seq).ToList();
+        ImapSession.Esearch("A1", false, new HashSet<string> { "MIN", "MAX", "ALL", "COUNT" }, sorted, numbers, false, ordered: true)
+            .Should().Be("* ESEARCH (TAG \"A1\") MIN 1 MAX 5 ALL 5,1:3 COUNT 4");
+    }
+
+    [Fact]
     public void Nothing_found_gives_only_the_count()
     {
         Run(false, ["MIN", "MAX", "ALL"], hits: []).Should().Be("* ESEARCH (TAG \"A1\")");

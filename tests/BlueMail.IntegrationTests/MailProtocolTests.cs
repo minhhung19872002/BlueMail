@@ -289,6 +289,28 @@ public class MailProtocolTests(StackFixture stack)
             (await Run($"DELETE {box}"))[^1].Should().Contain(" OK");
         });
 
+    [Fact]
+    public async Task Sort_return_answers_with_esearch_in_the_sort_order() =>
+        await RawImapAsync("tuan@bluemail.test", "tuan tuan tuan tuan", async Run =>
+        {
+            // RFC 5267 ESORT.
+            var box = "Srt" + Guid.NewGuid().ToString("N")[..6];
+            (await Run($"CREATE {box}"))[^1].Should().Contain(" OK");
+            foreach (var subject in new[] { "b", "c", "a" })
+            {
+                var msg = $"From: a@doitac.test\r\nSubject: {subject}\r\nMessage-ID: <{Guid.NewGuid()}@t>\r\n\r\n{subject}\r\n";
+                (await Run($"APPEND {box} {{{System.Text.Encoding.UTF8.GetByteCount(msg)}+}}\r\n{msg}"))[^1].Should().Contain(" OK");
+            }
+
+            (await Run($"SELECT {box}"))[^1].Should().Contain(" OK");
+            (await Run("SORT (SUBJECT) UTF-8 ALL")).Should().Contain("* SORT 3 1 2");
+            (await Run("SORT RETURN (MIN MAX ALL COUNT) (SUBJECT) UTF-8 ALL"))
+                .Should().Contain(l => l.StartsWith("* ESEARCH", StringComparison.Ordinal) && l.EndsWith("MIN 1 MAX 3 ALL 3,1:2 COUNT 3"));
+            (await Run("SORT RETURN (BOGUS) (SUBJECT) UTF-8 ALL"))[^1].Should().Contain(" BAD");
+            (await Run("UNSELECT"))[^1].Should().Contain(" OK");
+            (await Run($"DELETE {box}"))[^1].Should().Contain(" OK");
+        });
+
     /// <summary>An IMAP session in this process over TLS, signed in with an app password; the body sends raw commands.</summary>
     private async Task RawImapAsync(string email, string appPassword, Func<Func<string, Task<List<string>>>, Task> body)
     {
