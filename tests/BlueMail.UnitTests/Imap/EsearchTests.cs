@@ -39,6 +39,29 @@ public class EsearchTests
             .Should().Be("* ESEARCH (TAG \"A1\") MIN 1 MAX 5 ALL 5,1:3 COUNT 4");
     }
 
+    [Theory]
+    [InlineData("1:1", "1:1 1")]
+    [InlineData("4:2", "2:4 2:3,5")]   // reversed range is normalised
+    [InlineData("2:10", "2:10 2:3,5")]
+    [InlineData("5:6", "5:6 NIL")]
+    [InlineData("-1:-2", "-1:-2 3,5")] // counted from the end (RFC 9394)
+    [InlineData("-3:-1", "-1:-3 2:3,5")]
+    public void Partial_returns_the_messages_at_those_positions(string range, string expected)
+    {
+        var numbers = Hits.Select(h => (long)h.Seq).ToList();
+        ImapSession.Esearch("A1", false, new HashSet<string>(), Hits, numbers, false, partial: ImapSession.Partial.Parse(range))
+            .Should().Be($"* ESEARCH (TAG \"A1\") PARTIAL ({expected})");
+    }
+
+    [Theory]
+    [InlineData("1")]
+    [InlineData("1:*")]
+    [InlineData("*:1")]
+    [InlineData("0:3")]
+    [InlineData("-1:3")]
+    public void Bad_partial_ranges_are_rejected(string range) =>
+        FluentActions.Invoking(() => ImapSession.Partial.Parse(range)).Should().Throw<ImapBadException>();
+
     [Fact]
     public void Nothing_found_gives_only_the_count()
     {

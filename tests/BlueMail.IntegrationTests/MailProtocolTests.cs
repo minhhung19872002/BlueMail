@@ -431,6 +431,41 @@ public class MailProtocolTests(StackFixture stack)
             (await Run($"DELETE {box}"))[^1].Should().Contain(" OK");
         });
 
+    [Fact]
+    public async Task Search_contexts_give_partial_results_and_stay_up_to_date() =>
+        await RawImapAsync("tuan@bluemail.test", "tuan tuan tuan tuan", async Run =>
+        {
+            // RFC 5267 4 (CONTEXT=SEARCH/SORT) and RFC 9394 (PARTIAL).
+            var box = "Ctx" + Guid.NewGuid().ToString("N")[..6];
+            (await Run($"CREATE {box}"))[^1].Should().Contain(" OK");
+            for (var n = 1; n <= 5; n++)
+            {
+                var msg = $"From: a@doitac.test\r\nSubject: s{n}\r\n\r\nbody {n}\r\n";
+                (await Run($"APPEND {box} {{{msg.Length}+}}\r\n{msg}"))[^1].Should().Contain(" OK");
+            }
+
+            (await Run($"SELECT {box}"))[^1].Should().Contain(" OK");
+            (await Run("SEARCH RETURN (PARTIAL 4:2) ALL"))[0].Should().EndWith(" PARTIAL (2:4 2:4)");
+            (await Run("SEARCH RETURN (PARTIAL -1:-2) ALL"))[0].Should().EndWith(" PARTIAL (-1:-2 4:5)");
+            (await Run("SORT RETURN (PARTIAL 1:2) (REVERSE ARRIVAL) US-ASCII ALL"))[0].Should().EndWith(" PARTIAL (1:2 5,4)");
+            (await Run("SEARCH RETURN (PARTIAL 1:*) ALL"))[^1].Should().Contain(" BAD");
+
+            (await Run("STORE 1,2 +FLAGS.SILENT (\\Seen)"))[^1].Should().Contain(" OK");
+            var live = await Run("SEARCH RETURN (UPDATE ALL) SEEN");
+            live[0].Should().EndWith(" ALL 1:2");
+            var tag = live[^1].Split(' ')[0];
+            (await Run("STORE 4:5 +FLAGS.SILENT (\\Seen)")).Should().Contain($"* ESEARCH (TAG \"{tag}\") ADDTO (3 4:5)");
+            (await Run("STORE 1 -FLAGS.SILENT (\\Seen)")).Should().Contain($"* ESEARCH (TAG \"{tag}\") REMOVEFROM (1 1)");
+            (await Run("STORE 4 +FLAGS.SILENT (\\Deleted)"))[^1].Should().Contain(" OK");
+            var expunge = await Run("EXPUNGE");
+            var removed = expunge.FindIndex(l => l == $"* ESEARCH (TAG \"{tag}\") REMOVEFROM (2 4)");
+            removed.Should().BeGreaterThan(-1).And.BeLessThan(expunge.IndexOf("* 4 EXPUNGE"), "numbered as the client knew them, before EXPUNGE");
+            (await Run($"CANCELUPDATE \"{tag}\""))[^1].Should().Contain(" OK");
+            (await Run("STORE 3 +FLAGS.SILENT (\\Seen)")).Should().NotContain(l => l.Contains("ESEARCH", StringComparison.Ordinal));
+            (await Run("UNSELECT"))[^1].Should().Contain(" OK");
+            (await Run($"DELETE {box}"))[^1].Should().Contain(" OK");
+        });
+
     /// <summary>An IMAP session in this process over TLS, signed in with an app password; the body sends raw commands.</summary>
     private async Task RawImapAsync(string email, string appPassword, Func<Func<string, Task<List<string>>>, Task> body)
     {

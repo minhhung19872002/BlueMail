@@ -376,6 +376,7 @@ internal sealed partial class ImapSession
         var highest = await WithStoreAsync(s => s.HighestModseqAsync(_access!, ct));
         if (highest == _sel.Modseq)
         {
+            await UpdateLiveAsync(highest, ct);
             return;
         }
 
@@ -384,6 +385,7 @@ internal sealed partial class ImapSession
         var rows = _sel.Rows;
         if (allowExpunge)
         {
+            LiveExpunged(freshByUid);
             var gone = new List<uint>();
             for (var i = rows.Count - 1; i >= 0; i--)
             {
@@ -440,6 +442,7 @@ internal sealed partial class ImapSession
         }
 
         _sel.Modseq = allowExpunge || rows.Count == fresh.Count ? highest : _sel.Modseq;
+        await UpdateLiveAsync(highest, ct);
     }
 
     /// <summary>Flags of a row of the selected folder, with this session's \Recent.</summary>

@@ -31,25 +31,10 @@ internal sealed partial class ImapSession
 
         // ESEARCH (RFC 4731): SEARCH RETURN (MIN MAX ALL COUNT) answers with one untagged ESEARCH instead of SEARCH.
         HashSet<string>? returns = null;
+        Partial? partial = null;
         if (values.Count > 1 && values[0] is ImapAtom r && r.Is("RETURN") && values[1] is ImapList options)
         {
-            returns = new HashSet<string>(StringComparer.Ordinal);
-            foreach (var o in options.Items)
-            {
-                var name = (o.AsText() ?? "").ToUpperInvariant();
-                if (name is not ("MIN" or "MAX" or "ALL" or "COUNT" or "SAVE"))
-                {
-                    throw new ImapBadException("Unknown search return option");
-                }
-
-                returns.Add(name);
-            }
-
-            if (returns.Count == 0)
-            {
-                returns.Add("ALL"); // RETURN () means ALL (RFC 4731 3.1)
-            }
-
+            (returns, partial) = SearchReturnOptions(options, "MIN", "MAX", "ALL", "COUNT", "SAVE", "UPDATE");
             i = 2;
         }
 
@@ -77,15 +62,21 @@ internal sealed partial class ImapSession
             // With MIN and/or MAX alone only those messages are saved (RFC 5182 2.4).
             var only = !returns!.Contains("ALL") && !returns.Contains("COUNT") && (returns.Contains("MIN") || returns.Contains("MAX"));
             _saved = hits.Count == 0 ? []
+                : partial is { } part ? [.. part.Slice(hits).Select(h => h.Row.Uid)] // only what PARTIAL returns (RFC 9394 3.1)
                 : only ? [.. new[] { returns.Contains("MIN") ? hits[0].Row.Uid : 0, returns.Contains("MAX") ? hits[^1].Row.Uid : 0 }.Where(u => u > 0).Distinct()]
                 : [.. hits.Select(h => h.Row.Uid)];
         }
 
+        if (returns?.Contains("UPDATE") == true)
+        {
+            StartLive(tag, uid, root, null, hits.Select(h => h.Row.Uid).ToList());
+        }
+
         if (returns is not null)
         {
-            if (returns.Any(r => r != "SAVE")) // RETURN (SAVE) alone answers with no untagged result
+            if (returns.Any(r => r != "SAVE") || partial is not null) // RETURN (SAVE) alone answers with no untagged result
             {
-                _w.Line(Esearch(tag, uid, returns, hits, numbers, ContainsModseq(root)));
+                _w.Line(Esearch(tag, uid, returns, hits, numbers, ContainsModseq(root), partial: partial));
             }
         }
         else
@@ -113,6 +104,12 @@ internal sealed partial class ImapSession
         }
 
         var root = new And(items);
+        return (root, await EvalAsync(root, ct));
+    }
+
+    /// <summary>The messages of the selected folder that match, in sequence order.</summary>
+    private async Task<List<(int Seq, ImapMessageRow Row)>> EvalAsync(Crit root, CancellationToken ct)
+    {
         var rows = _sel!.Rows;
         var ctx = new SearchContext(this, rows, ct);
         var hits = new List<(int Seq, ImapMessageRow Row)>();
@@ -124,7 +121,148 @@ internal sealed partial class ImapSession
             }
         }
 
-        return (root, hits);
+        return hits;
+    }
+
+    private async Task<IReadOnlyList<ImapSort.Item>> SortHitsAsync(List<(int Seq, ImapMessageRow Row)> hits, List<(string Key, bool Reverse)> keys,
+        CancellationToken ct)
+    {
+        IReadOnlyDictionary<Guid, ImapSortMeta> meta = keys.Any(k => k.Key is not ("ARRIVAL" or "SIZE"))
+            ? await WithStoreAsync(s => s.ImapSortMetaAsync(_access!, hits.Select(h => h.Row.MessageId).ToList(), ct))
+            : new Dictionary<Guid, ImapSortMeta>();
+        return ImapSort.Order(hits.Select(h => new ImapSort.Item(h.Seq, h.Row, meta.GetValueOrDefault(h.Row.MessageId))).ToList(), keys);
+    }
+
+    // ---- CONTEXT=SEARCH / CONTEXT=SORT (RFC 5267 4): RETURN (UPDATE) keeps a result up to date with ADDTO / REMOVEFROM ----
+
+    private sealed class LiveSearch(string tag, bool uid, Crit root, List<(string Key, bool Reverse)>? keys, List<long> uids)
+    {
+        public string Tag { get; } = tag;
+        public bool Uid { get; } = uid;
+        public Crit Root { get; } = root;
+        public List<(string Key, bool Reverse)>? Keys { get; } = keys;
+        public List<long> Uids { get; set; } = uids;
+    }
+
+    private const int MaxLiveSearches = 10;
+    private Selected? _liveSel;
+    private List<LiveSearch> _liveList = [];
+    private long _liveModseq = -1;
+
+    /// <summary>The live searches of the current selection; a new selection starts with none.</summary>
+    private List<LiveSearch> Live
+    {
+        get
+        {
+            if (!ReferenceEquals(_liveSel, _sel))
+            {
+                _liveSel = _sel;
+                _liveList = [];
+            }
+
+            return _liveList;
+        }
+    }
+
+    private void StartLive(string tag, bool uid, Crit root, List<(string Key, bool Reverse)>? keys, List<long> uids)
+    {
+        Live.RemoveAll(l => l.Tag == tag);
+        if (Live.Count >= MaxLiveSearches)
+        {
+            throw new ImapNoException("Too many searches kept up to date", "NOUPDATE " + (ImapArgs.TryQuote(tag) ?? "\"\""));
+        }
+
+        Live.Add(new LiveSearch(tag, uid, root, keys, uids));
+        _liveModseq = _sel!.Modseq;
+    }
+
+    private void CancelUpdate(string tag, ImapParser p)
+    {
+        var tags = p.ReadAll().Select(v => v.AsText() ?? "").ToList();
+        if (tags.Count == 0)
+        {
+            throw new ImapBadException("CANCELUPDATE needs a tag");
+        }
+
+        Live.RemoveAll(l => tags.Contains(l.Tag));
+        Ok(tag, "CANCELUPDATE completed");
+    }
+
+    /// <summary>Before EXPUNGE responses: REMOVEFROM for expunged messages, numbered as the client still knows them.</summary>
+    private void LiveExpunged(IReadOnlyDictionary<long, ImapMessageRow> fresh)
+    {
+        if (Live.Count == 0)
+        {
+            return;
+        }
+
+        var seqOf = SeqOfUid();
+        foreach (var l in Live)
+        {
+            var gone = l.Uids.Select((u, k) => (Pos: k + 1, Uid: u)).Where(x => !fresh.ContainsKey(x.Uid)).ToList();
+            if (gone.Count > 0)
+            {
+                LiveLine(l, "REMOVEFROM", gone.Select(x => (x.Pos, l.Uid ? x.Uid : seqOf[x.Uid])).Reverse().ToList());
+                l.Uids = l.Uids.Where(fresh.ContainsKey).ToList();
+            }
+        }
+    }
+
+    /// <summary>After a refresh: runs each live search again and reports what left (REMOVEFROM) and what joined (ADDTO).</summary>
+    private async Task UpdateLiveAsync(long highest, CancellationToken ct)
+    {
+        if (Live.Count == 0 || highest == _liveModseq)
+        {
+            return;
+        }
+
+        _liveModseq = highest;
+        var seqOf = SeqOfUid();
+        foreach (var l in Live)
+        {
+            var hits = await EvalAsync(l.Root, ct);
+            var now = l.Keys is null ? hits.Select(h => h.Row.Uid).ToList() : (await SortHitsAsync(hits, l.Keys, ct)).Select(x => x.Row.Uid).ToList();
+            var nowSet = now.ToHashSet();
+            var before = l.Uids.ToHashSet();
+            var removed = l.Uids.Select((u, k) => (Pos: k + 1, Uid: u)).Where(x => !nowSet.Contains(x.Uid)).ToList();
+            if (removed.Count > 0)
+            {
+                LiveLine(l, "REMOVEFROM", removed.Select(x => (x.Pos, l.Uid ? x.Uid : seqOf.GetValueOrDefault(x.Uid))).Reverse().ToList());
+            }
+
+            var added = now.Select((u, k) => (Pos: k + 1, Uid: u)).Where(x => !before.Contains(x.Uid)).ToList();
+            if (added.Count > 0)
+            {
+                LiveLine(l, "ADDTO", added.Select(x => (x.Pos, l.Uid ? x.Uid : seqOf[x.Uid])).ToList());
+            }
+
+            l.Uids = now;
+        }
+    }
+
+    private Dictionary<long, long> SeqOfUid() => _sel!.Rows.Select((r, k) => (r.Uid, Seq: (long)k + 1)).ToDictionary(x => x.Uid, x => x.Seq);
+
+    /// <summary>"* ESEARCH (TAG "t") [UID] ADDTO (pos set ...)" (RFC 5267 4.3).</summary>
+    private void LiveLine(LiveSearch l, string kind, List<(int Pos, long Number)> items)
+    {
+        var pairs = new List<string>();
+        for (var a = 0; a < items.Count;)
+        {
+            var b = a;
+            // SEARCH results have no order of their own: one pair, at the first position. SORT: one pair per run.
+            while (b + 1 < items.Count && (l.Keys is null || Math.Abs(items[b + 1].Pos - items[b].Pos) == 1))
+            {
+                b++;
+            }
+
+            var run = items.Skip(a).Take(b - a + 1).ToList();
+            var first = run.Min(x => x.Pos);
+            var numbers = run.OrderBy(x => x.Pos).Select(x => x.Number);
+            pairs.Add(first.ToString(CultureInfo.InvariantCulture) + " " + NumberSet(numbers, ordered: l.Keys is not null));
+            a = b + 1;
+        }
+
+        _w.Line("* ESEARCH (TAG " + (ImapArgs.TryQuote(l.Tag) ?? "\"\"") + ")" + (l.Uid ? " UID" : "") + " " + kind + " (" + string.Join(' ', pairs) + ")");
     }
 
     // ---- SORT (RFC 5256 3, SORT=DISPLAY RFC 5957) ----
@@ -138,25 +276,10 @@ internal sealed partial class ImapSession
 
         // ESORT (RFC 5267 3): SORT RETURN (MIN MAX ALL COUNT) answers with ESEARCH; ALL keeps the sort order.
         HashSet<string>? returns = null;
+        Partial? partial = null;
         if (values.Count > 1 && values[0] is ImapAtom r && r.Is("RETURN") && values[1] is ImapList options)
         {
-            returns = new HashSet<string>(StringComparer.Ordinal);
-            foreach (var o in options.Items)
-            {
-                var option = (o.AsText() ?? "").ToUpperInvariant();
-                if (option is not ("MIN" or "MAX" or "ALL" or "COUNT"))
-                {
-                    throw new ImapBadException("Unknown sort return option");
-                }
-
-                returns.Add(option);
-            }
-
-            if (returns.Count == 0)
-            {
-                returns.Add("ALL");
-            }
-
+            (returns, partial) = SearchReturnOptions(options, "MIN", "MAX", "ALL", "COUNT", "UPDATE");
             values = values[2..];
         }
 
@@ -196,15 +319,17 @@ internal sealed partial class ImapSession
             throw new ImapNoException("Charset not supported", "BADCHARSET (UTF-8 US-ASCII)");
         }
 
-        var (_, hits) = await MatchAsync(values, 2, ct);
-        IReadOnlyDictionary<Guid, ImapSortMeta> meta = keys.Any(k => k.Key is not ("ARRIVAL" or "SIZE"))
-            ? await WithStoreAsync(s => s.ImapSortMetaAsync(_access!, hits.Select(h => h.Row.MessageId).ToList(), ct))
-            : new Dictionary<Guid, ImapSortMeta>();
-        var sorted = ImapSort.Order(hits.Select(h => new ImapSort.Item(h.Seq, h.Row, meta.GetValueOrDefault(h.Row.MessageId))).ToList(), keys);
+        var (root, hits) = await MatchAsync(values, 2, ct);
+        var sorted = await SortHitsAsync(hits, keys, ct);
+        if (returns?.Contains("UPDATE") == true)
+        {
+            StartLive(tag, uid, root, keys, sorted.Select(x => x.Row.Uid).ToList());
+        }
+
         var numbers = sorted.Select(x => uid ? x.Row.Uid : x.Seq).ToList();
         if (returns is not null)
         {
-            _w.Line(Esearch(tag, uid, returns, [.. sorted.Select(x => (x.Seq, x.Row))], numbers, withModseq: false, ordered: true));
+            _w.Line(Esearch(tag, uid, returns, [.. sorted.Select(x => (x.Seq, x.Row))], numbers, withModseq: false, ordered: true, partial: partial));
         }
         else
         {
@@ -257,7 +382,7 @@ internal sealed partial class ImapSession
     /// else those named by MIN/MAX.
     /// </summary>
     internal static string Esearch(string tag, bool uid, IReadOnlySet<string> returns, IReadOnlyList<(int Seq, ImapMessageRow Row)> hits,
-        IReadOnlyList<long> numbers, bool withModseq, bool ordered = false)
+        IReadOnlyList<long> numbers, bool withModseq, bool ordered = false, Partial? partial = null)
     {
         var sb = new StringBuilder("* ESEARCH (TAG ").Append(ImapArgs.TryQuote(tag) ?? "\"\"").Append(')');
         if (uid)
@@ -283,6 +408,13 @@ internal sealed partial class ImapSession
             }
         }
 
+        if (partial is { } part)
+        {
+            // PARTIAL (RFC 9394 / RFC 5267 4.4): the range asked for and the messages at those positions of the result, or NIL.
+            var slice = part.Slice(numbers);
+            sb.Append(" PARTIAL (").Append(part).Append(' ').Append(slice.Count == 0 ? "NIL" : NumberSet(slice, ordered)).Append(')');
+        }
+
         if (returns.Contains("COUNT"))
         {
             sb.Append(" COUNT ").Append(hits.Count.ToString(CultureInfo.InvariantCulture));
@@ -297,6 +429,72 @@ internal sealed partial class ImapSession
         }
 
         return sb.ToString();
+    }
+
+    /// <summary>
+    /// A PARTIAL range of result positions (RFC 9394): both 1-based ("1:100"), or both negative, counted from the end ("-1:-100").
+    /// </summary>
+    internal readonly record struct Partial(long Lo, long Hi)
+    {
+        public static Partial Parse(string text)
+        {
+            var colon = text.IndexOf(':', StringComparison.Ordinal);
+            if (colon < 0 || !long.TryParse(text[..colon], NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var a)
+                || !long.TryParse(text[(colon + 1)..], NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var b)
+                || a == 0 || b == 0 || (a < 0) != (b < 0))
+            {
+                throw new ImapBadException("Invalid PARTIAL range");
+            }
+
+            return Math.Abs(a) <= Math.Abs(b) ? new(a, b) : new(b, a);
+        }
+
+        public List<T> Slice<T>(IReadOnlyList<T> all)
+        {
+            var (first, last) = Lo > 0 ? (Lo - 1, Hi - 1) : (all.Count + Hi, all.Count + Lo); // 0-based, inclusive
+            first = Math.Max(first, 0);
+            last = Math.Min(last, all.Count - 1);
+            return first > last ? [] : [.. all.Skip((int)first).Take((int)(last - first + 1))];
+        }
+
+        public override string ToString() =>
+            Lo.ToString(CultureInfo.InvariantCulture) + ":" + Hi.ToString(CultureInfo.InvariantCulture);
+    }
+
+    /// <summary>RETURN options of SEARCH/SORT; PARTIAL takes a range. RETURN () means ALL (RFC 4731 3.1).</summary>
+    private static (HashSet<string> Returns, Partial? Partial) SearchReturnOptions(ImapList options, params string[] allowed)
+    {
+        var returns = new HashSet<string>(StringComparer.Ordinal);
+        Partial? partial = null;
+        var items = options.Items;
+        for (var k = 0; k < items.Count; k++)
+        {
+            var name = (items[k].AsText() ?? "").ToUpperInvariant();
+            if (name == "PARTIAL")
+            {
+                if (partial is not null || k + 1 >= items.Count)
+                {
+                    throw new ImapBadException("Invalid PARTIAL");
+                }
+
+                partial = Partial.Parse(items[++k].AsText() ?? "");
+                continue;
+            }
+
+            if (!allowed.Contains(name))
+            {
+                throw new ImapBadException("Unknown return option");
+            }
+
+            returns.Add(name);
+        }
+
+        if (returns.Count == 0 && partial is null)
+        {
+            returns.Add("ALL");
+        }
+
+        return (returns, partial);
     }
 
     /// <summary>A sequence-set "1:5,9" (RFC 3501 9), shortest form.</summary>
