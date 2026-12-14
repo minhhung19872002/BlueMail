@@ -364,6 +364,27 @@ public class MailProtocolTests(StackFixture stack)
             (await Run($"DELETE {box}"))[^1].Should().Contain(" OK");
         });
 
+    [Fact]
+    public async Task Multiappend_adds_several_messages_in_one_command_or_none() =>
+        await RawImapAsync("tuan@bluemail.test", "tuan tuan tuan tuan", async Run =>
+        {
+            // RFC 3502.
+            var box = "Multi" + Guid.NewGuid().ToString("N")[..6];
+            string Literal(string subject)
+            {
+                var msg = $"From: a@doitac.test\r\nSubject: {subject}\r\nMessage-ID: <{Guid.NewGuid():N}@t>\r\n\r\n{subject}\r\n";
+                return $"{{{System.Text.Encoding.UTF8.GetByteCount(msg)}+}}\r\n{msg}";
+            }
+
+            (await Run($"CREATE {box}"))[^1].Should().Contain(" OK");
+            var three = await Run($"APPEND {box} (\\Seen) {Literal("one")} {Literal("two")} \"07-Dec-2026 10:00:00 +0000\" {Literal("three")}");
+            three[^1].Should().MatchRegex(@" OK \[APPENDUID \d+ \d+,\d+,\d+\]");
+            (await Run($"STATUS {box} (MESSAGES UNSEEN)")).Should().Contain(l => l.EndsWith("(MESSAGES 3 UNSEEN 2)", StringComparison.Ordinal));
+            (await Run($"APPEND {box} {Literal("four")} (\\Seen) \"not a date\" {Literal("five")}"))[^1].Should().Contain(" BAD");
+            (await Run($"STATUS {box} (MESSAGES)")).Should().Contain(l => l.EndsWith("(MESSAGES 3)", StringComparison.Ordinal), "a bad message adds none");
+            (await Run($"DELETE {box}"))[^1].Should().Contain(" OK");
+        });
+
     /// <summary>An IMAP session in this process over TLS, signed in with an app password; the body sends raw commands.</summary>
     private async Task RawImapAsync(string email, string appPassword, Func<Func<string, Task<List<string>>>, Task> body)
     {

@@ -616,36 +616,82 @@ internal sealed partial class ImapSession
 
     private async Task AppendAsync(string tag, ImapParser p, CancellationToken ct)
     {
+        // MULTIAPPEND (RFC 3502): several messages in one command, all or none.
         var name = MailboxName(p);
-        var flags = new List<string>();
-        DateTimeOffset? date = null;
-        p.SkipSpaces();
-        if (p.Peek() == '(')
+        var messages = new List<(List<string> Flags, DateTimeOffset? Date, ImapString Literal)>();
+        while (true)
         {
-            flags.AddRange(p.ReadValue(stopAtBracket: false).AsList().Select(v => v is ImapNil ? "NIL" : v.AsText() ?? ""));
             p.SkipSpaces();
+            if (messages.Count > 0 && p.AtEnd)
+            {
+                break;
+            }
+
+            var flags = new List<string>();
+            DateTimeOffset? date = null;
+            if (p.Peek() == '(')
+            {
+                flags.AddRange(p.ReadValue(stopAtBracket: false).AsList().Select(v => v is ImapNil ? "NIL" : v.AsText() ?? ""));
+                p.SkipSpaces();
+            }
+
+            if (p.Peek() == '"')
+            {
+                var text = AString(p);
+                date = ImapArgs.TryParseInternalDate(text, out var d) ? d : throw new ImapBadException("Invalid date-time");
+                p.SkipSpaces();
+            }
+
+            if (p.ReadValue(stopAtBracket: false) is not ImapString { IsLiteral: true } literal)
+            {
+                throw new ImapBadException("Message literal expected");
+            }
+
+            messages.Add((flags, date, literal));
         }
 
-        if (p.Peek() == '"')
-        {
-            var text = AString(p);
-            date = ImapArgs.TryParseInternalDate(text, out var d) ? d : throw new ImapBadException("Invalid date-time");
-            p.SkipSpaces();
-        }
-
-        if (p.ReadValue(stopAtBracket: false) is not ImapString { IsLiteral: true } literal)
-        {
-            throw new ImapBadException("Message literal expected");
-        }
-
-        End(p);
         var f = await FindFolderAsync(name, ct) ?? throw new ImapNoException("No such mailbox", "TRYCREATE");
         ObserveFolder(f.LabelId, (await WithStoreAsync(s => s.ImapStatusAsync(_access!, f.LabelId, ct))).UidNext - 1);
-        await using var content = literal.OpenRead();
-        var raw = new byte[content.Length];
-        await content.ReadExactlyAsync(raw, ct);
+        var uids = new List<long>();
+        var added = new List<Guid>();
+        long validity = 0;
+        try
+        {
+            foreach (var (flags, date, literal) in messages)
+            {
+                await using var content = literal.OpenRead();
+                var raw = new byte[content.Length];
+                await content.ReadExactlyAsync(raw, ct);
+                var (uid, v, newId) = await AppendOneAsync(f, flags, date, raw, ct);
+                uids.Add(uid);
+                validity = v;
+                if (newId is { } id)
+                {
+                    added.Add(id);
+                }
+            }
+        }
+        catch when (added.Count > 0)
+        {
+            // All or none: the messages this command already added go again.
+            await WithStoreAsync(s => s.ApplyAsync(_access!, added, new MessageChange { Expunge = true }, CancellationToken.None));
+            throw;
+        }
+
+        if (_sel?.Folder.LabelId == f.LabelId)
+        {
+            await RefreshAsync(allowExpunge: false, ct);
+        }
+
+        var set = string.Join(',', uids.Select(u => u.ToString(CultureInfo.InvariantCulture)));
+        Ok(tag, $"[APPENDUID {validity} {set}] APPEND completed");
+    }
+
+    /// <summary>Adds one message to the folder; returns its UID, the UIDVALIDITY, and the new message's id (null for Sent's existing copy).</summary>
+    private async Task<(long Uid, long Validity, Guid? NewId)> AppendOneAsync(Folder f, List<string> flags, DateTimeOffset? date, byte[] raw, CancellationToken ct)
+    {
         var parsed = MimeMessage.Parse(raw);
-        var (uid, validity) = await WithStoreAsync(async s =>
+        return await WithStoreAsync(async s =>
         {
             // A mail program that sent through SMTP submission also APPENDs to Sent: same Message-ID, no second copy. Only in Sent:
             // anywhere else APPEND adds a message even when one with that Message-ID is there (RFC 3501 6.3.11; BUG-141).
@@ -664,7 +710,7 @@ internal sealed partial class ImapSession
             if (existing is { } twin)
             {
                 var u = (await s.ImapUidsOfAsync(_access!, f.LabelId, [twin], ct))[twin];
-                return (u, (await s.ImapStatusAsync(_access!, f.LabelId, ct)).UidValidity);
+                return (u, (await s.ImapStatusAsync(_access!, f.LabelId, ct)).UidValidity, (Guid?)null);
             }
 
             var system = new List<string>();
@@ -684,7 +730,7 @@ internal sealed partial class ImapSession
                 system.Add(SystemLabels.Starred);
             }
 
-            var delivered =await s.DeliverAsync(new DeliveryRequest(_access!.TenantId, ms, facts,
+            var delivered = await s.DeliverAsync(new DeliveryRequest(_access!.TenantId, ms, facts,
                 [
                     new MailboxDelivery(_access.MailboxId, system, Seen: has("\\Seen"), ExtraLabelIds: extra, Draft: has("\\Draft"))
                     {
@@ -693,14 +739,8 @@ internal sealed partial class ImapSession
                     },
                 ], date ?? DateTimeOffset.UtcNow), ct);
             var id = delivered[0].MessageId;
-            return ((await s.ImapUidsOfAsync(_access, f.LabelId, [id], ct))[id], (await s.ImapStatusAsync(_access, f.LabelId, ct)).UidValidity);
+            return ((await s.ImapUidsOfAsync(_access, f.LabelId, [id], ct))[id], (await s.ImapStatusAsync(_access, f.LabelId, ct)).UidValidity, (Guid?)id);
         });
-        if (_sel?.Folder.LabelId == f.LabelId)
-        {
-            await RefreshAsync(allowExpunge: false, ct);
-        }
-
-        Ok(tag, $"[APPENDUID {validity} {uid}] APPEND completed");
     }
 
     // ---- IDLE (RFC 2177) ----
