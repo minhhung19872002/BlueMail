@@ -13,7 +13,8 @@ namespace BlueMail.Application.Features.Rules;
 /// period gets a "No" sent to the organizer. Runs after delivery, from the mailbox rules (mail from outside) and from
 /// system mail (invitations inside the organisation).
 /// </summary>
-public sealed class AwayDecliner(BlueMailDbContext db, PgMailStore store, Calendar.Invites invites, InviteTracker tracker, ILogger<AwayDecliner> log)
+public sealed class AwayDecliner(BlueMailDbContext db, PgMailStore store, Calendar.Invites invites, InviteTracker tracker, Calendar.Calendars calendars,
+    ILogger<AwayDecliner> log)
 {
     public async Task CheckAsync(Guid tenant, Guid mailboxId, Guid messageId, CancellationToken ct)
     {
@@ -49,6 +50,20 @@ public sealed class AwayDecliner(BlueMailDbContext db, PgMailStore store, Calend
         if (await db.Users.IgnoreQueryFilters().AnyAsync(u => u.Id == mailbox.OwnerId && u.Status != BlueMail.Domain.Identity.UserStatus.Active, ct))
         {
             return; // turned off at BlueID: no automatic answers in their name (docs/00 D41)
+        }
+
+        if (meeting.Event.Method == "REFRESH")
+        {
+            try
+            {
+                await calendars.AnswerRefreshAsync(tenant, mailbox.OwnerId, meeting.Event, ct);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                log.LogError(ex, "Answering the meeting refresh {Message} of mailbox {Mailbox} failed", messageId, mailboxId);
+            }
+
+            return;
         }
 
         if (v is not { Enabled: true, DeclineInvitations: true, StartAt: { } from, EndAt: { } until } || DateTimeOffset.UtcNow >= until)

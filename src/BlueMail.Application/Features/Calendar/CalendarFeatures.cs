@@ -491,6 +491,31 @@ public sealed class Calendars(BlueMailDbContext db, SystemMail mail, BmSettings 
         await db.SaveChangesAsync(ct);
     }
 
+    /// <summary>
+    /// iTIP REFRESH (RFC 5546 3.2.6): a guest asks the organizer for the meeting as it stands. My meeting goes again as REQUEST
+    /// (CANCEL when it was cancelled or deleted), to that guest only and only when they are invited: nobody else learns anything from it.
+    /// </summary>
+    public async Task<bool> AnswerRefreshAsync(Guid tenantId, Guid userId, CalendarEvent e, CancellationToken ct)
+    {
+        if (e.Method != "REFRESH" || e.Attendees.FirstOrDefault() is not { } asker)
+        {
+            return false;
+        }
+
+        // A deleted meeting still answers, with its cancellation (the newest copy of that UID).
+        var item = await db.CalendarItems.IgnoreQueryFilters().Where(x => x.TenantId == tenantId && x.UserId == userId && x.Uid == e.Uid && x.IsOrganizer)
+            .OrderBy(x => x.DeletedAt != null).ThenByDescending(x => x.DeletedAt).FirstOrDefaultAsync(ct);
+        var guest = item is null ? null : People(item.Attendees).FirstOrDefault(p => p.Address.Equals(asker.Address, StringComparison.OrdinalIgnoreCase));
+        var user = await db.Users.IgnoreQueryFilters().FirstOrDefaultAsync(u => u.Id == userId && u.TenantId == tenantId, ct);
+        if (item is null || guest is null || user is null)
+        {
+            return false;
+        }
+
+        await SendAsync(user, item, item.Status == "CANCELLED" || item.DeletedAt is not null ? "CANCEL" : "REQUEST", [guest], ct);
+        return true;
+    }
+
     /// <summary>The organizer's copy follows a guest's REPLY; a CANCEL marks an attendee's copy cancelled.</summary>
     public async Task ApplyFromMailAsync(Guid tenantId, Guid userId, CalendarEvent e, CancellationToken ct)
     {

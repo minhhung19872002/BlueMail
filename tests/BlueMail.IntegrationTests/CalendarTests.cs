@@ -2,6 +2,8 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using BlueMail.IntegrationTests.Infrastructure;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace BlueMail.IntegrationTests;
 
@@ -441,6 +443,64 @@ public class CalendarTests(StackFixture stack)
         {
             (await priya.PutAsJsonAsync("/api/v1/me/settings", new { showDeclinedEvents = false })).EnsureSuccessStatusCode();
         }
+    }
+
+    [Fact]
+    public async Task A_guest_asking_for_the_latest_version_gets_the_invitation_again_and_nobody_else_does()
+    {
+        using var lucas = await Client("lucas@acme.test");
+        using var priya = await Client("priya@acme.test");
+        using var david = await Client("david@acme.test");
+        var title = "Refresh " + Guid.NewGuid().ToString("N")[..6];
+        var start = new DateTimeOffset(2027, 8, 3, 9, 0, 0, TimeSpan.Zero);
+        var id = (await Data(await lucas.PostAsJsonAsync("/api/v1/calendar/events", new
+        {
+            summary = title, start, end = start.AddHours(1), allDay = false, timeZone = "UTC",
+            attendees = new[] { new { name = "Priya", address = "priya@acme.test" } },
+        }))).GetProperty("id").GetGuid();
+        var uid = (await Data(await priya.GetAsync($"/api/v1/mail/messages/{await LatestMessage(priya, "Invitation: " + title)}/invite"))).GetProperty("uid").GetString()!;
+
+        async Task<int> Invitations(HttpClient c) => (await Data(await c.GetAsync("/api/v1/mail/conversations?view=all&limit=100&threads=false")))
+            .GetProperty("items").EnumerateArray().Count(x => x.GetProperty("subject").GetString() == "Invitation: " + title);
+
+        async Task RefreshFrom(string address)
+        {
+            // iTIP REFRESH (RFC 5546 3.2.6) as a calendar program writes it: UID, ORGANIZER and the asking ATTENDEE, no times.
+            var ics = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Test//EN\r\nMETHOD:REFRESH\r\nBEGIN:VEVENT\r\n" +
+                      $"UID:{uid}\r\nDTSTAMP:20270801T000000Z\r\nORGANIZER:mailto:lucas@acme.test\r\nATTENDEE:mailto:{address}\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+            var bytes = new BlueMail.Mime.MessageBuilder
+            {
+                From = new BlueMail.Mime.MailboxAddress(null, address), To = [new BlueMail.Mime.MailboxAddress(null, "lucas@acme.test")],
+                Subject = "Refresh: " + title, MessageId = BlueMail.Mime.MessageBuilder.NewMessageId("acme.test"), Date = DateTimeOffset.UtcNow,
+                TextBody = "Please send the latest version.", Calendar = ("REFRESH", ics),
+            }.ToBytes();
+            await using var scope = stack.ApiScope();
+            var tenant = await scope.ServiceProvider.GetRequiredService<BlueMail.Infrastructure.Persistence.BlueMailDbContext>().Users.IgnoreQueryFilters()
+                .Where(u => u.PrimaryEmail == "lucas@acme.test").Select(u => u.TenantId).SingleAsync();
+            (await scope.ServiceProvider.GetRequiredService<BlueMail.Application.Features.Rules.SystemMail>()
+                .SendAsync(tenant, null, address, "lucas@acme.test", bytes, notification: false, null, null, default)).Should().BeTrue();
+        }
+
+        (await Invitations(priya)).Should().Be(1);
+        await RefreshFrom("priya@acme.test");
+        (await Invitations(priya)).Should().Be(2, "the invited guest gets the meeting as it stands");
+        var again = await Data(await priya.GetAsync($"/api/v1/mail/messages/{await LatestMessage(priya, "Invitation: " + title)}/invite"));
+        (again.GetProperty("method").GetString(), again.GetProperty("uid").GetString()).Should().Be(("REQUEST", uid));
+
+        await RefreshFrom("david@acme.test");
+        (await Invitations(david)).Should().Be(0, "someone not invited learns nothing by asking");
+        (await Invitations(priya)).Should().Be(2);
+
+        // A cancelled meeting answers with its cancellation.
+        async Task<int> Cancellations() => (await Data(await priya.GetAsync("/api/v1/mail/conversations?view=all&limit=100&threads=false")))
+            .GetProperty("items").EnumerateArray().Count(x => x.GetProperty("subject").GetString() is { } t && t.EndsWith(title, StringComparison.Ordinal)
+                                                             && !t.StartsWith("Invitation", StringComparison.Ordinal));
+        (await lucas.DeleteAsync($"/api/v1/calendar/events/{id}")).IsSuccessStatusCode.Should().BeTrue();
+        var before = await Cancellations();
+        before.Should().Be(1, "deleting the meeting told Priya");
+        await RefreshFrom("priya@acme.test");
+        (await Cancellations()).Should().Be(2, "asking again gets the cancellation");
+        (await Invitations(priya)).Should().Be(2);
     }
 
     [Fact]
