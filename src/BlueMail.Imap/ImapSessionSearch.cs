@@ -214,6 +214,43 @@ internal sealed partial class ImapSession
         Ok(tag, (uid ? "UID " : "") + "SORT completed");
     }
 
+    // ---- THREAD (RFC 5256 3, 4) ----
+
+    private async Task ThreadAsync(string tag, bool uid, ImapParser p, CancellationToken ct)
+    {
+        p.SkipSpaces();
+        var values = p.ReadAll();
+        if (values.Count < 3)
+        {
+            throw new ImapBadException("THREAD needs algorithm charset search-keys");
+        }
+
+        var algorithm = (values[0].AsText() ?? "").ToUpperInvariant();
+        if (algorithm is not ("ORDEREDSUBJECT" or "REFERENCES"))
+        {
+            throw new ImapBadException("Unknown threading algorithm");
+        }
+
+        var cs = (values[1].AsText() ?? "").ToUpperInvariant();
+        if (cs is not ("UTF-8" or "US-ASCII"))
+        {
+            throw new ImapNoException("Charset not supported", "BADCHARSET (UTF-8 US-ASCII)");
+        }
+
+        var (_, hits) = await MatchAsync(values, 2, ct);
+        var meta = await WithStoreAsync(s => s.ImapThreadMetaAsync(_access!, hits.Select(h => h.Row.MessageId).ToList(), ct));
+        var messages = hits.Select(h =>
+        {
+            var m = meta.GetValueOrDefault(h.Row.MessageId);
+            return new ImapThread.Message(h.Seq, uid ? h.Row.Uid : h.Seq, m?.MessageId, m?.InReplyTo, m?.References ?? [], m?.Subject ?? "",
+                m?.SentAt ?? h.Row.ReceivedAt);
+        }).ToList();
+        var list = algorithm == "REFERENCES" ? ImapThread.References(messages) : ImapThread.OrderedSubject(messages);
+        _w.Line("* THREAD" + (list.Length > 0 ? " " + list : ""));
+        await RefreshAsync(allowExpunge: uid, ct);
+        Ok(tag, (uid ? "UID " : "") + "THREAD completed");
+    }
+
     /// <summary>
     /// "* ESEARCH (TAG "t") [UID] [MIN n] [MAX n] [ALL set] [COUNT n] [MODSEQ m]" (RFC 4731 3.1). Nothing found: only COUNT 0.
     /// With a MODSEQ criterion (RFC 7162 3.1.5) MODSEQ is the highest of the messages returned: all hits for ALL/COUNT,

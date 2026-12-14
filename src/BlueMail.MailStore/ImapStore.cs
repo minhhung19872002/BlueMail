@@ -199,6 +199,29 @@ public sealed partial class PgMailStore
         return map;
     }
 
+    /// <summary>What THREAD links by (RFC 5256 4): Message-ID, In-Reply-To, References, decoded subject, the Date header.</summary>
+    public async Task<IReadOnlyDictionary<Guid, ImapThreadMeta>> ImapThreadMetaAsync(MailboxAccess access, IReadOnlyCollection<Guid> ids, CancellationToken ct = default)
+    {
+        access.Require(MailboxRights.Read);
+        var c = await OpenConnAsync(ct);
+        await using var cmd = new NpgsqlCommand("""
+            SELECT id, rfc_message_id, in_reply_to, "references", coalesce(subject, ''), sent_at
+            FROM mail.messages WHERE tenant_id = @t AND mailbox_id = @mb AND id = ANY(@ids)
+            """, c);
+        cmd.Parameters.AddWithValue("t", access.TenantId);
+        cmd.Parameters.AddWithValue("mb", access.MailboxId);
+        cmd.Parameters.AddWithValue("ids", ids.ToArray());
+        var map = new Dictionary<Guid, ImapThreadMeta>();
+        await using var rd = await cmd.ExecuteReaderAsync(ct);
+        while (await rd.ReadAsync(ct))
+        {
+            map[rd.GetGuid(0)] = new ImapThreadMeta(rd.IsDBNull(1) ? null : rd.GetString(1), rd.IsDBNull(2) ? null : rd.GetString(2),
+                rd.IsDBNull(3) ? [] : rd.GetFieldValue<string[]>(3), rd.GetString(4), rd.IsDBNull(5) ? null : rd.GetFieldValue<DateTimeOffset>(5));
+        }
+
+        return map;
+    }
+
     /// <summary>What SORT compares (RFC 5256 3, RFC 5957): decoded subject, the first From / To / Cc address and name, the Date header.</summary>
     public async Task<IReadOnlyDictionary<Guid, ImapSortMeta>> ImapSortMetaAsync(MailboxAccess access, IReadOnlyCollection<Guid> ids, CancellationToken ct = default)
     {
@@ -294,6 +317,8 @@ public sealed partial class PgMailStore
         (await db.Labels.IgnoreQueryFilters().Where(l => l.MailboxId == access.MailboxId && l.TenantId == access.TenantId && !l.ImapSubscribed && l.DeletedAt == null)
             .Select(l => l.Id).ToListAsync(ct)).ToHashSet();
 }
+
+public sealed record ImapThreadMeta(string? MessageId, string? InReplyTo, IReadOnlyList<string> References, string Subject, DateTimeOffset? SentAt);
 
 public sealed record ImapSortMeta(string Subject, string? FromAddr, string? FromName, string? ToAddr, string? ToName, string? CcAddr, DateTimeOffset? SentAt);
 

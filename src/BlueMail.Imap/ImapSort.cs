@@ -69,8 +69,15 @@ internal static class ImapSort
     internal static string Display(string? name, string? address) => !string.IsNullOrWhiteSpace(name) ? name.Trim() : address ?? "";
 
     /// <summary>Base subject (RFC 5256 2.1) of an already decoded subject.</summary>
-    internal static string BaseSubject(string subject)
+    internal static string BaseSubject(string subject) => BaseSubject(subject, out _);
+
+    /// <summary>
+    /// Base subject; <paramref name="replyOrForward"/> tells whether a reply/forward marker was removed on the way ("Re:", "Fwd:",
+    /// "(fwd)", "[fwd: …]"), which THREAD=REFERENCES uses when it gathers threads by subject (RFC 5256 4, step 5).
+    /// </summary>
+    internal static string BaseSubject(string subject, out bool replyOrForward)
     {
+        replyOrForward = false;
         // (1) runs of white space become one space.
         var sb = new StringBuilder(subject.Length);
         foreach (var c in subject)
@@ -94,6 +101,7 @@ internal static class ImapSort
                 if (t.EndsWith("(fwd)", StringComparison.OrdinalIgnoreCase))
                 {
                     t = t[..^5];
+                    replyOrForward = true;
                 }
 
                 if (t == s)
@@ -108,7 +116,7 @@ internal static class ImapSort
             while (true)
             {
                 var before = s;
-                s = StripLeaders(s);
+                s = StripLeaders(s, ref replyOrForward);
                 var blob = BlobLength(s, 0);
                 if (blob > 0 && s.Length > blob)
                 {
@@ -125,6 +133,7 @@ internal static class ImapSort
             if (s.StartsWith("[fwd:", StringComparison.OrdinalIgnoreCase) && s.EndsWith(']'))
             {
                 s = s[5..^1];
+                replyOrForward = true;
                 continue;
             }
 
@@ -132,7 +141,7 @@ internal static class ImapSort
         }
     }
 
-    private static string StripLeaders(string s)
+    private static string StripLeaders(string s, ref bool replyOrForward)
     {
         while (true)
         {
@@ -157,6 +166,7 @@ internal static class ImapSort
             }
 
             s = s[(i + refwd)..];
+            replyOrForward = true;
         }
     }
 

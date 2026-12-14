@@ -311,6 +311,35 @@ public class MailProtocolTests(StackFixture stack)
             (await Run($"DELETE {box}"))[^1].Should().Contain(" OK");
         });
 
+    [Fact]
+    public async Task Thread_references_and_orderedsubject_follow_the_stored_headers() =>
+        await RawImapAsync("tuan@bluemail.test", "tuan tuan tuan tuan", async Run =>
+        {
+            // RFC 5256: Message-ID / In-Reply-To / References as the store keeps them.
+            var box = "Thr" + Guid.NewGuid().ToString("N")[..6];
+            var root = $"{Guid.NewGuid():N}@t";
+            (await Run($"CREATE {box}"))[^1].Should().Contain(" OK");
+            foreach (var (id, extra, subject, date) in new[]
+            {
+                (root, "", "plan", "Mon, 7 Dec 2026 10:00:00 +0000"),
+                ($"{Guid.NewGuid():N}@t", "", "lunch", "Mon, 7 Dec 2026 10:01:00 +0000"),
+                ($"{Guid.NewGuid():N}@t", $"In-Reply-To: <{root}>\r\nReferences: <{root}>\r\n", "Re: plan", "Mon, 7 Dec 2026 10:02:00 +0000"),
+            })
+            {
+                var msg = $"From: a@doitac.test\r\nSubject: {subject}\r\nDate: {date}\r\nMessage-ID: <{id}>\r\n{extra}\r\n{subject}\r\n";
+                (await Run($"APPEND {box} {{{System.Text.Encoding.UTF8.GetByteCount(msg)}+}}\r\n{msg}"))[^1].Should().Contain(" OK");
+            }
+
+            (await Run($"SELECT {box}"))[^1].Should().Contain(" OK");
+            (await Run("THREAD REFERENCES UTF-8 ALL")).Should().Contain("* THREAD (1 3)(2)");
+            (await Run("THREAD ORDEREDSUBJECT UTF-8 ALL")).Should().Contain("* THREAD (1 3)(2)");
+            var uids = (await Run("UID SEARCH ALL")).Single(l => l.StartsWith("* SEARCH", StringComparison.Ordinal)).Split(' ')[2..];
+            (await Run("UID THREAD REFERENCES UTF-8 SUBJECT plan")).Should().Contain($"* THREAD ({uids[0]} {uids[2]})");
+            (await Run("THREAD NOSUCH UTF-8 ALL"))[^1].Should().Contain(" BAD");
+            (await Run("UNSELECT"))[^1].Should().Contain(" OK");
+            (await Run($"DELETE {box}"))[^1].Should().Contain(" OK");
+        });
+
     /// <summary>An IMAP session in this process over TLS, signed in with an app password; the body sends raw commands.</summary>
     private async Task RawImapAsync(string email, string appPassword, Func<Func<string, Task<List<string>>>, Task> body)
     {
