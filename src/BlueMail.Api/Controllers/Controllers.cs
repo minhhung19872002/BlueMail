@@ -357,7 +357,8 @@ public sealed class MailContentController(SignedContent content) : ControllerBas
         var c = await content.ServeAsync(token, kind, ct);
         // Our origin serves untrusted bytes: never sniff, never run anything, keep private.
         Response.Headers.ContentSecurityPolicy = "default-src 'none'; sandbox; style-src 'unsafe-inline'";
-        Response.Headers.CacheControl = "private, max-age=3600";
+        // Mail content is never kept by the browser: a cached copy would outlive the sign-in (BUG-218). Proxied outside images are public.
+        Response.Headers.CacheControl = kind == BlueMail.Infrastructure.Security.SignedKind.Image ? "private, max-age=3600" : "no-store";
         var cd = new Microsoft.Net.Http.Headers.ContentDispositionHeaderValue(c.Download ? "attachment" : "inline");
         if (c.FileName is not null)
         {

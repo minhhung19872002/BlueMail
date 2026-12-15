@@ -390,6 +390,7 @@ public class MailReadingApiTests(StackFixture stack)
         (await file.Content.ReadAsStringAsync()).Should().Contain("nội dung tệp");
         file.Content.Headers.ContentDisposition!.DispositionType.Should().Be("attachment");
         file.Headers.GetValues("X-Content-Type-Options").Should().Contain("nosniff");
+        file.Headers.CacheControl!.NoStore.Should().BeTrue("a cached copy would outlive the sign-in (BUG-218)");
 
         var rawEml = await anon.GetAsync(Path(thread.GetProperty("messages")[0].GetProperty("rawUrl").GetString()!));
         (await rawEml.Content.ReadAsStringAsync()).Should().Contain($"Subject: files {tag}");
