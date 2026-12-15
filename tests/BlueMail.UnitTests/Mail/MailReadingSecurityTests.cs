@@ -25,6 +25,9 @@ public class MailHtmlTests
     [InlineData("<div style=\"width: expression(alert(1))\">x</div>", "expression")]
     [InlineData("<div style=\"background:url(https://track.test/p.gif)\">x</div>", "track.test")]
     [InlineData("<table background=\"https://track.test/bg.gif\"><tr><td>x</td></tr></table>", "track.test")]
+    [InlineData("<div style=\"background-image:image-set('https://track.test/p.gif' 1x)\">x</div>", "track.test")] // a string, not url() (BUG-183)
+    [InlineData("<div style=\"background-image:-webkit-image-set('https://track.test/p.gif' 1x)\">x</div>", "track.test")]
+    [InlineData("<div style=\"background-image:image-set(url(https://track.test/a.gif) 1x, 'https://track.test/b.gif' 2x)\">x</div>", "track.test")]
     [InlineData("<iframe src=\"https://evil.test\"></iframe>", "<iframe")]
     [InlineData("<svg><script>alert(1)</script></svg>", "<svg")]
     [InlineData("<object data=\"x.swf\"></object>", "<object")]

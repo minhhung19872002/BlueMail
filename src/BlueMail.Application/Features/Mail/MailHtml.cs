@@ -1,4 +1,5 @@
 using System.Net;
+using System.Text;
 using System.Text.RegularExpressions;
 using AngleSharp.Dom;
 using Ganss.Xss;
@@ -110,9 +111,10 @@ public static partial class MailHtml
             }
 
             el.RemoveAttribute("background");
-            if (el.GetAttribute("style") is { } style && style.Contains("url(", StringComparison.OrdinalIgnoreCase))
+            if (el.GetAttribute("style") is { } style
+                && (style.Contains("url(", StringComparison.OrdinalIgnoreCase) || style.Contains("image-set", StringComparison.OrdinalIgnoreCase)))
             {
-                el.SetAttribute("style", CssUrl().Replace(style, ""));
+                el.SetAttribute("style", CssUrl().Replace(WithoutImageSets(style), ""));
             }
 
             switch (el.LocalName)
@@ -236,6 +238,52 @@ public static partial class MailHtml
         + "img{max-width:100%;height:auto}.bm-blocked-image{display:inline-block;min-width:16px;min-height:16px;background:#e8eaed}"
         + ".bm-link-mismatch{outline:1px dashed #d93025}pre{white-space:pre-wrap}</style></head><body>"
         + body + "</body></html>";
+
+    /// <summary>
+    /// Removes image-set(...) and -webkit-image-set(...) whole: they load images named by plain strings, not only url() (BUG-183).
+    /// Parentheses inside are counted; an unclosed one runs to the end.
+    /// </summary>
+    internal static string WithoutImageSets(string css)
+    {
+        var sb = new StringBuilder(css.Length);
+        var i = 0;
+        while (i < css.Length)
+        {
+            var at = css.IndexOf("image-set", i, StringComparison.OrdinalIgnoreCase);
+            var open = at < 0 ? -1 : at + 9;
+            while (open >= 0 && open < css.Length && char.IsWhiteSpace(css[open]))
+            {
+                open++; // only spaces may stand between the name and "(": no scan to the end per name
+            }
+
+            if (at < 0 || open >= css.Length || css[open] != '(')
+            {
+                sb.Append(css, i, (at < 0 ? css.Length : at + 9) - i);
+                i = at < 0 ? css.Length : at + 9;
+                continue;
+            }
+
+            sb.Append(css, i, at - i);
+            var depth = 0;
+            var j = open;
+            for (; j < css.Length; j++)
+            {
+                if (css[j] == '(')
+                {
+                    depth++;
+                }
+                else if (css[j] == ')' && --depth == 0)
+                {
+                    j++;
+                    break;
+                }
+            }
+
+            i = j;
+        }
+
+        return sb.ToString();
+    }
 
     [GeneratedRegex(@"url\s*\([^)]*\)", RegexOptions.IgnoreCase | RegexOptions.NonBacktracking)]
     private static partial Regex CssUrl();
