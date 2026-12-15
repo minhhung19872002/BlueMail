@@ -906,6 +906,24 @@ public class SendingTests(StackFixture stack)
         var raw = await anon.GetStringAsync(new Uri(msg.GetProperty("rawUrl").GetString()!, UriKind.RelativeOrAbsolute) is { IsAbsoluteUri: true } u ? u.PathAndQuery : msg.GetProperty("rawUrl").GetString()!);
         raw.Should().Contain("Sender: ").And.Contain("tomas@acme.test");
 
+        // Unsubscribing the shared mailbox from a list: tomas may not send as it, so no mail goes out, and never one from tomas's
+        // own address (that would tell the list who reads the shared mailbox, BUG-205); the page is offered instead.
+        DeliveredMessage news;
+        await using (var scope = stack.ApiScope())
+        {
+            var sharedTenant = await Db(db => db.Mailboxes.IgnoreQueryFilters().Where(b => b.Id == sharedId).Select(b => b.TenantId).SingleAsync());
+            var bytes = Encoding.UTF8.GetBytes($"From: news@shop.test\r\nTo: {address}\r\nList-Unsubscribe: <mailto:leave.{tag}@shop.test?subject=stop>, <https://shop.test/u>\r\nSubject: n {tag}\r\nMessage-ID: <n{tag}@shop.test>\r\n\r\nx\r\n");
+            var ms = new MemoryStream(bytes);
+            var facts = MessageFacts.Extract(BlueMail.Mime.MimeMessage.Parse(ms), ms);
+            ms.Position = 0;
+            news = (await scope.ServiceProvider.GetRequiredService<PgMailStore>().DeliverAsync(
+                new DeliveryRequest(sharedTenant, ms, facts, [new MailboxDelivery(sharedId, [SystemLabels.Inbox])], DateTimeOffset.UtcNow)))[0];
+        }
+
+        var unsubscribed = await Data(await tomas.PostAsync($"/api/v1/mail/messages/{news.MessageId}/unsubscribe?mailboxId={sharedId}", null));
+        unsubscribed.GetProperty("outcome").GetString().Should().Be("OPEN_URL");
+        (await Db(db => db.OutboundRecipients.IgnoreQueryFilters().AnyAsync(x => x.Rcpt == $"leave.{tag}@shop.test"))).Should().BeFalse();
+
         // Someone without a grant cannot open it.
         (await jonas.GetAsync($"/api/v1/mail/conversations?mailboxId={sharedId}&limit=10")).IsSuccessStatusCode.Should().BeFalse();
         (await Data(await jonas.GetAsync("/api/v1/mail/mailboxes"))).GetArrayLength().Should().Be(1);

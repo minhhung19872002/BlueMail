@@ -76,26 +76,52 @@ public sealed class UnsubscribeHandler(MailboxOpener opener, PgMailStore store, 
             }
         }
 
-        if (options.Mailto is { } mailto && ParseMailto(mailto) is ({ } to, var query))
+        if (options.Mailto is { } mailto && ParseMailto(mailto) is ({ } to, var query) && await SubscriberAsync(access, ct) is { } subscriber)
         {
             var user = await db.Users.AsNoTracking().FirstAsync(u => u.Id == access.ActorUserId, ct);
             var bytes = new MessageBuilder
             {
-                From = new MailboxAddress(user.DisplayName, user.PrimaryEmail),
+                From = new MailboxAddress(subscriber.Name, subscriber.Email),
                 To = [new MailboxAddress(null, to)],
                 Subject = query["subject"] ?? "unsubscribe",
                 MessageId = MessageBuilder.NewMessageId(settings.MailHostname),
                 Date = DateTimeOffset.UtcNow,
                 TextBody = query["body"] ?? "unsubscribe",
             }.ToBytes();
-            var domain = user.PrimaryEmail[(user.PrimaryEmail.LastIndexOf('@') + 1)..];
-            if (await mail.SendAsync(access.TenantId, user.Id, user.PrimaryEmail, to, await mail.SignAsync(access.TenantId, domain, bytes, ct), false, user.Locale, null, ct))
+            var domain = subscriber.Email[(subscriber.Email.LastIndexOf('@') + 1)..];
+            if (await mail.SendAsync(access.TenantId, user.Id, subscriber.Email, to, await mail.SignAsync(access.TenantId, domain, bytes, ct), false, user.Locale, null, ct))
             {
                 return new UnsubscribeResult("DONE", null);
             }
         }
 
         return options.Https is not null ? new UnsubscribeResult("OPEN_URL", options.Https) : throw AppException.BadRequest("no_unsubscribe");
+    }
+
+    /// <summary>
+    /// Who unsubscribes by mail: the mailbox the list writes to. A shared mailbox's member sends as the shared mailbox, and only
+    /// with "send as"; never from the member's own address, which would tell a stranger's list who reads the shared mailbox and
+    /// leave the shared mailbox subscribed (BUG-205).
+    /// </summary>
+    private async Task<(string Name, string Email)?> SubscriberAsync(MailboxAccess access, CancellationToken ct)
+    {
+        var box = await db.Mailboxes.IgnoreQueryFilters().AsNoTracking().Where(b => b.TenantId == access.TenantId && b.Id == access.MailboxId)
+            .Select(b => new { b.OwnerId, b.OwnerKind }).FirstAsync(ct);
+        if (box.OwnerKind == Domain.Mail.MailboxOwnerKind.User)
+        {
+            var user = await db.Users.IgnoreQueryFilters().AsNoTracking().Where(u => u.TenantId == access.TenantId && u.Id == box.OwnerId)
+                .Select(u => new { u.DisplayName, u.PrimaryEmail }).FirstAsync(ct);
+            return (user.DisplayName, user.PrimaryEmail);
+        }
+
+        if ((access.Rights & MailboxRights.SendAs) == 0)
+        {
+            return null;
+        }
+
+        var shared = await db.SharedMailboxes.IgnoreQueryFilters().AsNoTracking()
+            .Where(s => s.TenantId == access.TenantId && s.Id == box.OwnerId && s.DeletedAt == null).Select(s => new { s.Name, s.Email }).FirstOrDefaultAsync(ct);
+        return shared is null ? null : (shared.Name, shared.Email);
     }
 
     /// <summary>mailto: URI (RFC 6068): address and the subject/body fields.</summary>
