@@ -218,7 +218,11 @@ public sealed class Invites(PgMailStore store, SenderPolicy senders, BlueMailDbC
             return null;
         }
 
-        var mine = (await senders.OptionsAsync(access, ct)).Select(o => o.Address).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        // In a shared mailbox "me" is the shared mailbox: an answer never goes out from the member's own address (BUG-205).
+        var identity = await Mail.MailboxIdentity.OfAsync(db, access, ct);
+        var mine = identity.Shared
+            ? new HashSet<string>([identity.Email], StringComparer.OrdinalIgnoreCase)
+            : (await senders.OptionsAsync(access, ct)).Select(o => o.Address).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var sender = await VerifiedSenderAsync(access.TenantId, m.From?.Address, m.AuthResults, ct);
         if (e.Method is "REPLY" or "COUNTER" or "REFRESH")
         {

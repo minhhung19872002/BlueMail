@@ -954,6 +954,34 @@ public class SendingTests(StackFixture stack)
         var mdnFrom = BlueMail.Mime.MimeMessage.Parse(mdnBytes.ToArray()).Headers.Text("From");
         mdnFrom.Should().Contain(address).And.NotContain("tomas@acme.test");
 
+        // So does an answer to a meeting invitation the shared mailbox got through a list.
+        DeliveredMessage invitation;
+        await using (var scope = stack.ApiScope())
+        {
+            var sharedTenant = await Db(db => db.Mailboxes.IgnoreQueryFilters().Where(b => b.Id == sharedId).Select(b => b.TenantId).SingleAsync());
+            var ics = $"BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//x//x//EN\r\nMETHOD:REQUEST\r\nBEGIN:VEVENT\r\nUID:inv-{tag}@shop.test\r\nDTSTAMP:20261201T000000Z\r\n"
+                      + $"DTSTART:20270110T030000Z\r\nDTEND:20270110T040000Z\r\nSUMMARY:Meet {tag}\r\nORGANIZER:mailto:org.{tag}@shop.test\r\n"
+                      + $"ATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:list.{tag}@shop.test\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+            var bytes = new BlueMail.Mime.MessageBuilder
+            {
+                From = new BlueMail.Mime.MailboxAddress(null, $"org.{tag}@shop.test"), To = [new BlueMail.Mime.MailboxAddress(null, $"list.{tag}@shop.test")],
+                Subject = "Meet " + tag, MessageId = $"<inv{tag}@shop.test>", Date = DateTimeOffset.UtcNow, TextBody = "Meet", Calendar = ("REQUEST", ics),
+            }.ToBytes();
+            var ms = new MemoryStream(bytes);
+            var facts = MessageFacts.Extract(BlueMail.Mime.MimeMessage.Parse(ms), ms);
+            ms.Position = 0;
+            invitation = (await scope.ServiceProvider.GetRequiredService<PgMailStore>().DeliverAsync(
+                new DeliveryRequest(sharedTenant, ms, facts, [new MailboxDelivery(sharedId, [SystemLabels.Inbox])], DateTimeOffset.UtcNow)))[0];
+        }
+
+        (await tomas.PostAsJsonAsync($"/api/v1/mail/messages/{invitation.MessageId}/invite/respond?mailboxId={sharedId}", new { response = "ACCEPTED" }))
+            .EnsureSuccessStatusCode();
+        var rsvp = await Db(db => (from r in db.OutboundRecipients.IgnoreQueryFilters()
+                                   join o in db.OutboundMessages.IgnoreQueryFilters() on r.OutboundMessageId equals o.Id
+                                   where r.Rcpt == $"org.{tag}@shop.test"
+                                   select o).AsNoTracking().SingleAsync());
+        rsvp.EnvelopeFrom.Should().Be(address);
+
         // Someone without a grant cannot open it.
         (await jonas.GetAsync($"/api/v1/mail/conversations?mailboxId={sharedId}&limit=10")).IsSuccessStatusCode.Should().BeFalse();
         (await Data(await jonas.GetAsync("/api/v1/mail/mailboxes"))).GetArrayLength().Should().Be(1);

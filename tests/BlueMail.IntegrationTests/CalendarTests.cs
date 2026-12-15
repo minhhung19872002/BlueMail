@@ -81,7 +81,6 @@ public class CalendarTests(StackFixture stack)
             .Should().NotContain(e => e.GetProperty("summary").GetString() == title);
     }
 
-    /// <summary>Meeting mail as one of the guests could write it: a raw iTIP message from <paramref name="from"/> (BUG-184).</summary>
     /// <summary>Meeting mail that arrives over the MX and is scored spam: delivered into Spam by the mailbox rules.</summary>
     private async Task ReceiveMeetingSpam(string from, string to, string method, string subject, string vevent)
     {
@@ -108,6 +107,7 @@ public class CalendarTests(StackFixture stack)
         await rules.AfterDeliveryAsync(user.TenantId, mailbox, plan, incoming, default, copy.ThreadId, copy.MessageId);
     }
 
+    /// <summary>Meeting mail as one of the guests could write it: a raw iTIP message from <paramref name="from"/> (BUG-184).</summary>
     private async Task SendMeetingMail(string from, string to, string method, string subject, string vevent)
     {
         var ics = $"BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//x//x//EN\r\nMETHOD:{method}\r\nBEGIN:VEVENT\r\n{vevent}DTSTAMP:20261201T000000Z\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
