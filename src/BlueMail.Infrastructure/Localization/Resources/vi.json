@@ -102,6 +102,7 @@
   "error.template_exists": "Đã có mẫu thư trùng tên.",
   "error.upload_too_large": "Tệp quá lớn (tối đa 2 GB).",
   "error.too_many_uploads": "Quá nhiều tệp đang tải lên. Hãy gửi hoặc bỏ bớt tệp đính kèm.",
+  "error.uploads_too_large": "Các tệp đang tải lên và tệp lớn đã chia sẻ chiếm quá nhiều dung lượng (tối đa 20 GB). Hãy bỏ bớt trước.",
   "error.upload_offset_mismatch": "Tải lên bị lệch vị trí; sẽ tiếp tục từ đúng chỗ.",
   "error.upload_chunk_size": "Phần tải lên có kích thước sai.",
   "error.upload_checksum_mismatch": "Phần tải lên bị hỏng trên đường truyền; nó sẽ được gửi lại.",

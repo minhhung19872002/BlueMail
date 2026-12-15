@@ -157,6 +157,44 @@ public class SendingTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task Uploads_kept_by_one_person_are_bounded_in_bytes()
+    {
+        // BUG-225: 200 uploads of 2 GB (31 days when shared as large files) stayed in storage outside every quota.
+        var tag = "cap-" + Guid.NewGuid().ToString("N")[..8];
+        var who = await Db(db => db.Users.IgnoreQueryFilters().Where(u => u.PrimaryEmail == "tuan@bluemail.test").Select(u => new { u.Id, u.TenantId }).SingleAsync());
+        try
+        {
+            await Db(async db =>
+            {
+                var held = await db.Uploads.IgnoreQueryFilters().Where(u => u.UserId == who.Id && u.DeletedAt == null && u.ExpiresAt > DateTimeOffset.UtcNow)
+                    .SumAsync(u => (long?)u.Length) ?? 0;
+                var left = UploadService.MaxOpenBytes - held;
+                for (var i = 0; left > 0; i++)
+                {
+                    var n = Math.Min(left, UploadService.MaxFileBytes);
+                    db.Uploads.Add(new Upload { TenantId = who.TenantId, UserId = who.Id, FileName = $"{tag}-{i}", Length = n, ExpiresAt = DateTimeOffset.UtcNow.AddDays(1) });
+                    left -= n;
+                }
+
+                return await db.SaveChangesAsync();
+            });
+
+            using var api = await Client("tuan@bluemail.test");
+            var create = new HttpRequestMessage(HttpMethod.Post, "/api/v1/uploads");
+            create.Headers.Add("Tus-Resumable", "1.0.0");
+            create.Headers.Add("Upload-Length", "11");
+            create.Headers.Add("Upload-Metadata", "filename " + Convert.ToBase64String("x.txt"u8.ToArray()));
+            var refused = await api.SendAsync(create);
+            refused.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+            (await refused.Content.ReadAsStringAsync()).Should().Contain("uploads_too_large");
+        }
+        finally
+        {
+            await Db(db => db.Uploads.IgnoreQueryFilters().Where(u => u.UserId == who.Id && u.FileName.StartsWith(tag)).ExecuteDeleteAsync());
+        }
+    }
+
+    [Fact]
     public async Task A_tus_part_with_a_wrong_checksum_is_refused_and_the_upload_resumes_from_where_it_was()
     {
         using var api = await Client("lan@bluemail.test");

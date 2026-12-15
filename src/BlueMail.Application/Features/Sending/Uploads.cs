@@ -19,6 +19,12 @@ public sealed class UploadService(BlueMailDbContext db, UploadStore store, IFile
 {
     public const long MaxFileBytes = 2L * 1024 * 1024 * 1024;
     public const int MaxOpenUploads = 200;
+
+    /// <summary>
+    /// Bytes one person keeps in uploads not yet expired (large-file links keep theirs 31 days). Without it, 200 x 2 GB stayed in
+    /// storage outside every quota (BUG-225).
+    /// </summary>
+    public const long MaxOpenBytes = 10 * MaxFileBytes;
     public static readonly TimeSpan Lifetime = TimeSpan.FromDays(2);
 
     public async Task<UploadInfo> CreateAsync(string fileName, string? contentType, long length, CancellationToken ct)
@@ -32,6 +38,12 @@ public sealed class UploadService(BlueMailDbContext db, UploadStore store, IFile
         if (open >= MaxOpenUploads)
         {
             throw AppException.BadRequest("too_many_uploads");
+        }
+
+        var held = await db.Uploads.Where(u => u.UserId == me.UserId && u.ExpiresAt > DateTimeOffset.UtcNow).SumAsync(u => (long?)u.Length, ct) ?? 0;
+        if (held + length > MaxOpenBytes)
+        {
+            throw AppException.BadRequest("uploads_too_large");
         }
 
         var name = SignedContent.SafeFileName(string.IsNullOrWhiteSpace(fileName) ? "file" : fileName);

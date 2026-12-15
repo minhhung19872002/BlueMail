@@ -102,6 +102,7 @@
   "error.template_exists": "A template with this name already exists.",
   "error.upload_too_large": "The file is too large (at most 2 GB).",
   "error.too_many_uploads": "Too many uploads in progress. Send or remove some attachments first.",
+  "error.uploads_too_large": "Your uploads and shared large files take too much space (at most 20 GB). Remove some first.",
   "error.upload_offset_mismatch": "The upload is out of step; it will resume from the right place.",
   "error.upload_chunk_size": "The upload part has a wrong size.",
   "error.upload_checksum_mismatch": "The upload part arrived damaged; it will be sent again.",
