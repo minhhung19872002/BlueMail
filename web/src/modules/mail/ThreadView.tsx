@@ -279,7 +279,7 @@ export function ThreadView({ threadId, labels, systemKey, onClose }: Props) {
       {systemKey === "SCHEDULED" && msgs.length > 0 && <ScheduledBanner messageId={msgs[msgs.length - 1]!.message.id} />}
       {voteRequest && systemKey !== "SPAM" && (voteRequest.message.from?.address.toLowerCase() === me.email.toLowerCase()
         // Outlook voting: the sender sees the tally, a recipient the buttons, above the conversation.
-        ? <VoteTally request={voteRequest} messages={msgs} myAddress={me.email} />
+        ? <VoteTally request={voteRequest} messages={msgs} myAddress={me.email} ours={me.domains} />
         : <VoteBar request={voteRequest} messages={msgs} myAddress={me.email} />)}
       {(newestFirst ? msgs.map((m, i) => ({ m, i })).reverse() : msgs.map((m, i) => ({ m, i }))).map(({ m, i }) => {
         // Outlook "Newest on top" shows the conversation upside down; the folded older messages stay one button.

@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 import type { ThreadMessage } from "../../api/types";
 import { composeApi } from "../compose/composeApi";
 import { mailKeys } from "./mailApi";
+import { authWarnings, domainOf, isExternal } from "./mailView";
 
 // Outlook "Use voting buttons": the sender offers choices, a vote is a reply whose subject starts with "Choice:".
 
@@ -42,18 +43,28 @@ export interface Tally {
   voters: string[];
 }
 
-/** Outlook's "Tracking": who answered what, from the replies in the conversation after the request. */
-export function tally(request: ThreadMessage, messages: ThreadMessage[], myAddress: string): Tally[] {
+/**
+ * Outlook's "Tracking": who answered what, from the replies in the conversation after the request. A reply whose From is not
+ * the sender's own does not vote in that name: DMARC failed, or one of our addresses came from outside unproven (BUG-200).
+ */
+export function tally(request: ThreadMessage, messages: ThreadMessage[], myAddress: string, ours: string[] = []): Tally[] {
   const options = request.message.votingOptions ?? [];
   const latest = new Map<string, string>();
   const after = messages.filter((m) => m.message.receivedAt >= request.message.receivedAt && m.message.id !== request.message.id);
   for (const m of after) {
     const from = m.message.from?.address.toLowerCase();
-    if (!from || from === myAddress.toLowerCase()) continue;
+    if (!from || from === myAddress.toLowerCase() || !fromIsSender(from, m.message.authResults, ours)) continue;
     const v = voteOf(m.message.subject, options);
     if (v) latest.set(from, v); // a later vote replaces an earlier one, as Outlook
   }
   return options.map((option) => ({ option, voters: [...latest.entries()].filter(([, v]) => v === option).map(([a]) => a).sort() }));
+}
+
+function fromIsSender(from: string, authResults: string | null, ours: string[]): boolean {
+  if (authWarnings(authResults).includes("dmarc")) return false;
+  const domain = domainOf(from);
+  const mine = ours.some((o) => domain === o.toLowerCase() || domain.endsWith("." + o.toLowerCase()));
+  return !mine || !isExternal(from, ours, authResults);
 }
 
 /** My own vote in the conversation, if I answered already. */
@@ -109,9 +120,9 @@ export function VoteBar({ request, messages, myAddress }: { request: ThreadMessa
 }
 
 /** Sender side: the tally of answers in the conversation. */
-export function VoteTally({ request, messages, myAddress }: { request: ThreadMessage; messages: ThreadMessage[]; myAddress: string }) {
+export function VoteTally({ request, messages, myAddress, ours }: { request: ThreadMessage; messages: ThreadMessage[]; myAddress: string; ours: string[] }) {
   const { t } = useTranslation();
-  const rows = tally(request, messages, myAddress);
+  const rows = tally(request, messages, myAddress, ours);
   const total = rows.reduce((n, r) => n + r.voters.length, 0);
   return (
     <div className="bm-vote" role="region" aria-label={t("vote.tracking")}>

@@ -2,8 +2,8 @@ import { describe, expect, it } from "vitest";
 import type { ThreadMessage } from "../../api/types";
 import { myVote, normalizeOptions, tally, voteOf, voteSubject } from "./Voting";
 
-const msg = (id: string, from: string, subject: string, at: string, votingOptions: string[] | null = null) =>
-  ({ message: { id, from: { name: null, address: from }, subject, receivedAt: at, votingOptions }, attachments: [], rawUrl: "" }) as unknown as ThreadMessage;
+const msg = (id: string, from: string, subject: string, at: string, votingOptions: string[] | null = null, authResults: string | null = null) =>
+  ({ message: { id, from: { name: null, address: from }, subject, receivedAt: at, votingOptions, authResults }, attachments: [], rawUrl: "" }) as unknown as ThreadMessage;
 
 describe("voting buttons", () => {
   it("normalise choices like the server", () => {
@@ -33,5 +33,20 @@ describe("voting buttons", () => {
     ]);
     expect(myVote(request, all, "an@x.test")).toBe("Đồng ý");
     expect(myVote(request, all, "chi@x.test")).toBeNull();
+  });
+
+  it("do not count a vote in someone else's name (BUG-200)", () => {
+    const request = msg("r", "me@x.test", "Ngân sách", "2026-11-29T10:00:00Z", ["Đồng ý", "Từ chối"]);
+    const all = [
+      request,
+      msg("1", "an@partner.test", "Từ chối: Ngân sách", "2026-11-29T10:05:00Z", null, JSON.stringify({ dmarc: "fail" })),
+      msg("2", "binh@x.test", "Từ chối: Ngân sách", "2026-11-29T10:06:00Z", null, JSON.stringify({ dmarc: "none" })),
+      msg("3", "chi@partner.test", "Đồng ý: Ngân sách", "2026-11-29T10:07:00Z", null, JSON.stringify({ dmarc: "none" })),
+      msg("4", "dung@x.test", "Đồng ý: Ngân sách", "2026-11-29T10:08:00Z"),
+    ];
+    expect(tally(request, all, "me@x.test", ["x.test"])).toEqual([
+      { option: "Đồng ý", voters: ["chi@partner.test", "dung@x.test"] },
+      { option: "Từ chối", voters: [] },
+    ]);
   });
 });
