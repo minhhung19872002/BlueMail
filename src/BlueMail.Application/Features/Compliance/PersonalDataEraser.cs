@@ -35,7 +35,9 @@ public sealed class PersonalDataEraser(BlueMailDbContext db, PgMailStore store, 
         ("contact.directory_overrides", "user_id"),
         ("identity.group_members", "user_id"), // gone from every group, as Exchange does for a deleted person (D40)
         ("identity.shared_mailbox_members", "user_id"), ("identity.user_aliases", "user_id"),
-        ("mail.blocked_senders", "user_id"), ("mail.bulk_jobs", "user_id"), ("mail.center_requests", "subject_user_id"), ("mail.drafts", "user_id"), ("mail.filter_jobs", "user_id"),
+        ("mail.blocked_senders", "user_id"), ("mail.bulk_jobs", "user_id"),
+        // What anyone with a link could open (BUG-213): confidential mail they sent (its recipients' links go with it) and shared large files.
+        ("mail.confidential_messages", "sender_user_id"), ("mail.large_attachments", "user_id"), ("mail.center_requests", "subject_user_id"), ("mail.drafts", "user_id"), ("mail.filter_jobs", "user_id"),
         ("mail.filters", "user_id"), ("mail.forwarding", "user_id"), ("mail.outgoing", "user_id"), ("mail.safe_senders", "user_id"),
         ("mail.signatures", "user_id"), ("mail.smime_certificates", "user_id"), ("mail.smime_identities", "user_id"), ("mail.snoozes", "user_id"), ("mail.templates", "user_id"), ("mail.user_activity_days", "user_id"), ("mail.user_settings", "user_id"),
         ("mail.vacation", "user_id"), ("mail.vacation_replies", "user_id"), ("migration.batch_users", "user_id"), ("migration.import_jobs", "user_id"),
@@ -69,6 +71,11 @@ public sealed class PersonalDataEraser(BlueMailDbContext db, PgMailStore store, 
         {
             rows += await db.Database.ExecuteSqlRawAsync(sql, [new NpgsqlParameter("t", tenantId), new NpgsqlParameter("u", userId)], ct);
         }
+
+        // Uploaded files expire now: the collection of expired uploads removes their stored chunks (a deleted row would leave them).
+        var now = DateTimeOffset.UtcNow;
+        rows += await db.Uploads.IgnoreQueryFilters().Where(u => u.TenantId == tenantId && u.UserId == userId && u.DeletedAt == null && u.ExpiresAt > now)
+            .ExecuteUpdateAsync(u => u.SetProperty(x => x.ExpiresAt, now), ct);
 
         // The row stays as the key of the audit log and holds; what describes the person goes.
         await db.Users.IgnoreQueryFilters().Where(u => u.Id == userId)

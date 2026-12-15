@@ -83,6 +83,24 @@ public sealed class BlueIdErasureTests(StackFixture stack)
             db.Groups.Add(group);
             db.GroupMembers.Add(new BlueMail.Domain.Identity.GroupMember { Id = Guid.NewGuid(), TenantId = tenant, GroupId = group.Id, UserId = user });
             db.UserSettings.Add(new UserSettings { TenantId = tenant, UserId = user, Settings = "{}", UpdatedAt = DateTimeOffset.UtcNow });
+            // What anyone with a link can open: a confidential message they sent and a large file they shared (BUG-213).
+            var confidential = new ConfidentialMessage
+            {
+                Id = Guid.NewGuid(), TenantId = tenant, SenderUserId = user, RfcMessageId = Guid.NewGuid().ToString("N") + "@t", Subject = "riêng",
+                FromAddress = $"er-{sub[..6]}@acme-bid.test", BlobSha256 = new byte[32], ExpiresAt = DateTimeOffset.UtcNow.AddDays(365),
+            };
+            db.ConfidentialMessages.Add(confidential);
+            db.ConfidentialRecipients.Add(new ConfidentialRecipient
+            {
+                Id = Guid.NewGuid(), TenantId = tenant, ConfidentialMessageId = confidential.Id, Address = "an@doitac.test", TokenHash = Guid.NewGuid().ToString("N"),
+            });
+            var upload = new Upload { Id = Guid.NewGuid(), TenantId = tenant, UserId = user, FileName = "hop-dong.pdf", Length = 1, Offset = 1, ExpiresAt = DateTimeOffset.UtcNow.AddDays(31) };
+            db.Uploads.Add(upload);
+            db.LargeAttachments.Add(new LargeAttachment
+            {
+                Id = Guid.NewGuid(), TenantId = tenant, UserId = user, ObjectKey = $"{tenant:N}/uploads/{upload.Id:N}", FileName = "hop-dong.pdf", Size = 1,
+                Sha256 = new byte[32], TokenHash = Guid.NewGuid().ToString("N"), ExpiresAt = DateTimeOffset.UtcNow.AddDays(30),
+            });
             await db.SaveChangesAsync();
             // A hold on one message (as compliance.f_recompute_hold_counts would set it).
             await db.Database.ExecuteSqlAsync($"UPDATE mail.messages SET legal_hold_count = 1 WHERE tenant_id = {tenant} AND id = {ids[0]}");
@@ -113,6 +131,10 @@ public sealed class BlueIdErasureTests(StackFixture stack)
         messages.Where(m => m.Id != held).Should().OnlyContain(m => m.ExpungedAt != null);
         (await Db(db => db.UserSettings.IgnoreQueryFilters().CountAsync(s => s.UserId == user))).Should().Be(0);
         (await Db(db => db.GroupMembers.IgnoreQueryFilters().CountAsync(g => g.UserId == user))).Should().Be(0, "out of every group (D40)");
+        (await Db(db => db.ConfidentialMessages.IgnoreQueryFilters().CountAsync(c => c.SenderUserId == user))).Should().Be(0, "their confidential links open nothing (BUG-213)");
+        (await Db(db => db.LargeAttachments.IgnoreQueryFilters().CountAsync(l => l.UserId == user))).Should().Be(0, "their shared files are not served any more");
+        (await Db(db => db.Uploads.IgnoreQueryFilters().Where(u => u.UserId == user).AllAsync(u => u.ExpiresAt <= DateTimeOffset.UtcNow)))
+            .Should().BeTrue("their uploaded files go with the next collection of expired uploads");
         (await Db(db => db.Mailboxes.IgnoreQueryFilters().Where(m => m.Id == mailbox).Select(m => m.LockReason).SingleAsync()))
             .Should().Be(PersonalDataEraser.Erased);
 
