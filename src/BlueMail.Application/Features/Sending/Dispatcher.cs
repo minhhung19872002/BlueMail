@@ -175,6 +175,24 @@ public sealed class OutgoingDispatcher(IServiceScopeFactory scopes, BmSettings s
                 case RecipientStatus.NotOurDomain:
                     external.Add(rcpt);
                     break;
+                case RecipientStatus.Ok when r.GroupId is { } gid
+                                              && await sp.GetRequiredService<Admin.Directory.GroupPosting>().CheckAsync(r.TenantId, gid, o.FromAddress, ct) is var posting
+                                              && posting != Admin.Directory.PostingDecision.Allow:
+                    // A group's posting rules hold for mail from inside too (BUG-190): refused, or held for its moderator.
+                    if (posting == Admin.Directory.PostingDecision.Refuse)
+                    {
+                        const string refused = "550 5.7.1 You are not allowed to post to this group";
+                        failed.Add(new DsnRecipient(rcpt, DsnAction.Failed, "5.7.1", settings.MailHostname, refused, DateTimeOffset.UtcNow));
+                        await LogAsync(db, o, rcpt, forRecipients.Length, MailDirection.Internal, MailLogStatus.Bounced, refused, ct);
+                    }
+                    else
+                    {
+                        await sp.GetRequiredService<Admin.Directory.GroupPosting>().HoldAsync(r.TenantId, forRecipients, o.FromAddress, o.FromAddress, state.Subject,
+                            r.MailboxIds.ToList(), ct);
+                        await LogAsync(db, o, rcpt, forRecipients.Length, MailDirection.Internal, MailLogStatus.Quarantined, "250 2.0.0 held for the group's moderator", ct);
+                    }
+
+                    break;
                 case RecipientStatus.Ok:
                     foreach (var mb in r.MailboxIds)
                     {

@@ -1,5 +1,8 @@
+using System.Text.Json;
 using BlueMail.Domain.Identity;
+using BlueMail.Domain.Mail;
 using BlueMail.Infrastructure.Persistence;
+using BlueMail.MailStore;
 using Microsoft.EntityFrameworkCore;
 
 namespace BlueMail.Application.Features.Admin.Directory;
@@ -8,10 +11,37 @@ public enum PostingDecision { Allow, Moderate, Refuse }
 
 /// <summary>
 /// Who may send to a group (PROMPT 7.3): anyone, the organisation, members, or managers; outsiders only when the group
-/// allows external senders; in a moderated group everyone but managers waits for a moderator.
+/// allows external senders; in a moderated group everyone but managers waits for a moderator. The MX, the web's sending
+/// and SMTP submission all ask it: mail from inside the organisation follows the same rules (BUG-190).
 /// </summary>
-public sealed class GroupPosting(BlueMailDbContext db)
+public sealed class GroupPosting(BlueMailDbContext db, BlobStore blobs)
 {
+    /// <summary>The reason a message waiting for a group's moderator has in the quarantine.</summary>
+    public const string ModerationReason = "group_moderation";
+
+    /// <summary>
+    /// Holds a message for the moderator (the administrators' quarantine; releasing it delivers to <paramref name="mailboxes"/>).
+    /// Once per message and set of mailboxes: a retried send does not hold it twice.
+    /// </summary>
+    public async Task HoldAsync(Guid tenant, byte[] raw, string? envelopeFrom, string? fromAddress, string? subject, IReadOnlyCollection<Guid> mailboxes,
+        CancellationToken ct)
+    {
+        var sha = System.Security.Cryptography.SHA256.HashData(raw);
+        var recipients = JsonSerializer.Serialize(mailboxes.Order());
+        if (await db.Quarantine.IgnoreQueryFilters().AnyAsync(q => q.TenantId == tenant && q.BlobSha256 == sha && q.Recipients == recipients, ct))
+        {
+            return;
+        }
+
+        await BlobRefs.EnsureAsync(db, blobs, tenant, sha, new MemoryStream(raw, writable: false), ct);
+        db.Quarantine.Add(new QuarantinedMessage
+        {
+            TenantId = tenant, BlobSha256 = sha, Size = raw.LongLength, EnvelopeFrom = envelopeFrom, Recipients = recipients,
+            Subject = subject is { Length: > 998 } s ? s[..998] : subject, FromAddress = fromAddress, Reason = ModerationReason, Status = QuarantineStatus.Held,
+        });
+        await db.SaveChangesAsync(ct);
+    }
+
     public async Task<PostingDecision> CheckAsync(Guid tenant, Guid groupId, string? sender, CancellationToken ct)
     {
         var g = await db.Groups.IgnoreQueryFilters().AsNoTracking().FirstOrDefaultAsync(x => x.Id == groupId && x.TenantId == tenant, ct);

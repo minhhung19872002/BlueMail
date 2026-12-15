@@ -67,6 +67,10 @@ public sealed class MxHandler(
 
     /// <summary>Group recipients whose message waits for a moderator (held in quarantine).</summary>
     private readonly HashSet<string> _moderated = new(StringComparer.OrdinalIgnoreCase);
+
+    // Groups whose posting rules let the envelope sender in while that sender was not authenticated (no SPF pass): decided
+    // again after DATA with an identity that is (BUG-190).
+    private readonly Dictionary<string, (Guid Tenant, Guid Group)> _postingUnverified = new(StringComparer.OrdinalIgnoreCase);
     private string? _ptr;
     private SpfOutcome? _spf;
 
@@ -101,6 +105,7 @@ public sealed class MxHandler(
         _reports.Clear();
         _maxBytes.Clear();
         _moderated.Clear();
+        _postingUnverified.Clear();
         var spf = new SpfEvaluator(new DnsClientSpfDns(dns));
         _spf = await spf.CheckAsync(session.RemoteAddress, from.Address, session.Helo, ct);
         if (_spf.Result == SpfResult.Fail)
@@ -200,6 +205,12 @@ public sealed class MxHandler(
             else if (posting == Application.Features.Admin.Directory.PostingDecision.Moderate)
             {
                 _moderated.Add(recipient.Address);
+            }
+
+            if (reply is null && _spf?.Result != SpfResult.Pass && session.From is { IsNull: false })
+            {
+                // Anyone can write any MAIL FROM: an address the rules let in counts only once it is authenticated (BUG-190).
+                _postingUnverified[recipient.Address] = (r.TenantId, groupId);
             }
         }
 
@@ -315,6 +326,18 @@ public sealed class MxHandler(
             var bad = new SmtpReply(550, "5.7.1", "Message must have exactly one well-formed From address (RFC 5322 3.6)");
             await LogAllAsync(scope, session, msgId, message.Length, MailLogStatus.Rejected, bad, null, auth, ct);
             return bad;
+        }
+
+        // Group posting rules let an unauthenticated envelope sender in at RCPT: now only an authenticated identity counts,
+        // the From address when DMARC passed, else nobody. Not allowed then: the members' copies wait for a moderator (BUG-190).
+        foreach (var (address, group) in _postingUnverified)
+        {
+            var who = dmarc.Result == DmarcResult.Pass ? parsed.SingleFrom.Address : null;
+            var again = await scope.ServiceProvider.GetRequiredService<Application.Features.Admin.Directory.GroupPosting>().CheckAsync(group.Tenant, group.Group, who, ct);
+            if (again != Application.Features.Admin.Directory.PostingDecision.Allow)
+            {
+                _moderated.Add(address);
+            }
         }
 
         // DMARC reject policy: refuse in session. A valid ARC chain from a forwarder does not override it here;

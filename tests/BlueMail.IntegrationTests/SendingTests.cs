@@ -223,6 +223,54 @@ public class SendingTests(StackFixture stack)
          select m.Id).CountAsync());
 
     [Fact]
+    public async Task A_groups_posting_rules_hold_for_mail_from_inside_too()
+    {
+        // BUG-190: only the MX asked who may post; the web and mail programs reached a managers-only or moderated group's members.
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        using var admin = await Client("lan@bluemail.test");
+        var address = $"quanly-{tag}@bluemail.test";
+        var gid = (await Data(await admin.PostAsJsonAsync("/api/v1/admin/groups", new
+        {
+            email = address, name = "Quản lý", description = (string?)null, whoCanPost = "MANAGERS", allowExternal = false, moderated = false,
+        }))).GetGuid();
+        (await admin.PostAsJsonAsync($"/api/v1/admin/groups/{gid}/members", new { email = "tuan@bluemail.test", role = "MANAGER" })).EnsureSuccessStatusCode();
+        (await admin.PostAsJsonAsync($"/api/v1/admin/groups/{gid}/members", new { email = "mei@bluemail.test", role = "MEMBER" })).EnsureSuccessStatusCode();
+
+        // The web: refused (a delivery report), nothing reaches the members.
+        using var ngoc = await Client("ngoc@bluemail.test");
+        async Task<string> WebSend(string subject)
+        {
+            var draftId = await SaveDraft(ngoc, new { to = new[] { new { name = (string?)null, address } }, subject, html = "<p>x</p>" });
+            var outgoingId = (await Data(await ngoc.PostAsJsonAsync($"/api/v1/mail/drafts/{draftId}/send", new { undoSeconds = 0 }))).GetProperty("outgoingId").GetGuid();
+            await MakeDue(outgoingId);
+            await Dispatcher.RunOnceAsync(default);
+            return (await Db(db => db.Outgoing.IgnoreQueryFilters().AsNoTracking().SingleAsync(o => o.Id == outgoingId))).RfcMessageId.Trim('<', '>');
+        }
+
+        var refused = await WebSend("Managers only " + tag);
+        (await CountMessages("mei@bluemail.test", refused, SystemLabels.Inbox)).Should().Be(0, "only managers post to this group");
+        (await CountMessages("tuan@bluemail.test", refused, SystemLabels.Inbox)).Should().Be(0);
+
+        // A mail program: refused before anything is stored.
+        var ngocUser = await Db(db => db.Users.IgnoreQueryFilters().SingleAsync(u => u.PrimaryEmail == "ngoc@bluemail.test"));
+        await using (var scope = stack.BlueIdApi.Services.CreateAsyncScope())
+        {
+            var submit = ActivatorUtilities.CreateInstance<RawSubmission>(scope.ServiceProvider);
+            var login = new BlueMail.Application.Features.MailAccess.MailLogin(ngocUser.Id, ngocUser.TenantId, ngocUser.PrimaryEmail, "", null, null);
+            var reply = await submit.SubmitAsync(login, [address], new MemoryStream(Encoding.ASCII.GetBytes(
+                $"From: ngoc@bluemail.test\r\nTo: {address}\r\nSubject: program {tag}\r\nMessage-ID: <{Guid.NewGuid():N}@bluemail.test>\r\n\r\nx\r\n")), CancellationToken.None);
+            reply.Code.Should().Be(550, reply.Text);
+        }
+
+        // A moderated group: the members' copies wait for a moderator.
+        (await admin.PutAsJsonAsync($"/api/v1/admin/groups/{gid}", new { email = "", name = "Quản lý", description = (string?)null, whoCanPost = "ANYONE", allowExternal = false, moderated = true }))
+            .EnsureSuccessStatusCode();
+        var held = await WebSend("Moderated " + tag);
+        (await CountMessages("mei@bluemail.test", held, SystemLabels.Inbox)).Should().Be(0, "a moderator lets it through first");
+        (await Db(db => db.Quarantine.IgnoreQueryFilters().CountAsync(q => q.Subject == "Moderated " + tag && q.Reason == "group_moderation"))).Should().Be(1);
+    }
+
+    [Fact]
     public async Task Mail_to_myself_arrives_in_my_inbox_as_well_as_sent_once_even_when_dispatched_again()
     {
         // BUG-120: the Sent copy has the same Message-ID, so the inbox copy was taken for an earlier delivery and skipped.

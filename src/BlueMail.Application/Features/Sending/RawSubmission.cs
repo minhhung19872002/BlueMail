@@ -110,6 +110,24 @@ public sealed class RawSubmission(IServiceProvider sp, BlueMailDbContext db, PgM
         var forSent = extra.Length == 0 ? raw : [.. Encoding.ASCII.GetBytes(extra.ToString()), .. raw];
         var forRecipients = WithoutHeader(forSent, "Bcc");
 
+        // A group's posting rules hold for mail from inside too (BUG-190): a refused group refuses the message, before anything is stored.
+        var posting = sp.GetRequiredService<Admin.Directory.GroupPosting>();
+        var moderated = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var rcpt in recipients.Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            if (await resolver.ResolveAsync(rcpt, raw.Length, ct) is { Status: RecipientStatus.Ok, GroupId: { } gid } group)
+            {
+                switch (await posting.CheckAsync(group.TenantId, gid, from, ct))
+                {
+                    case Admin.Directory.PostingDecision.Refuse:
+                        return new SubmissionReply(550, "5.7.1", "Not allowed to post to " + rcpt);
+                    case Admin.Directory.PostingDecision.Moderate:
+                        moderated.Add(rcpt);
+                        break;
+                }
+            }
+        }
+
         // 1. Sent copy (once: a retried submission or the client's own IMAP APPEND to Sent does not duplicate it).
         if (!await OutgoingDispatcher.HasMessageAsync(db, login.TenantId, access.MailboxId, rfcId, ct))
         {
@@ -139,6 +157,14 @@ public sealed class RawSubmission(IServiceProvider sp, BlueMailDbContext db, PgM
             if (r.Status != RecipientStatus.Ok)
             {
                 continue; // refused at RCPT already; a race (user deleted meanwhile) loses only this copy
+            }
+
+            if (moderated.Contains(rcpt))
+            {
+                await posting.HoldAsync(r.TenantId, forRecipients, from, from, parsed.Subject, r.MailboxIds.ToList(), ct);
+                await OutgoingDispatcher.LogAsync(db, login.TenantId, rfcId, from, rcpt, forRecipients.Length, MailDirection.Internal, MailLogStatus.Quarantined,
+                    "250 2.0.0 held for the group's moderator", ct);
+                continue;
             }
 
             foreach (var mb in r.MailboxIds.Where(mb => mb != access.MailboxId))

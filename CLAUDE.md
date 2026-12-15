@@ -126,6 +126,7 @@ Decisions: `docs/00-quyet-dinh-ky-thuat.md`. Bugs (including our own): `docs/08-
   `ApplyAsync`/`DeliverAsync`. After IMAP changes run `sh scripts/dev-phase11-check.sh` (imaptest must stay 0/460).
 - SMTP AUTH lives in `SmtpServerSession` (pending SASL line state); MX passes no Authenticate and offers no AUTH.
 - Limits per client (connections, guesses, API rate) key by `ClientNetwork.Of(ip)` (IPv6 /64, BUG-178); logs keep the real address.
+- Group posting rules (`GroupPosting`) are asked by every way in: MX (with an authenticated identity), the dispatcher and submission (BUG-190).
 
 ## Sending at scale (Phase 12)
 - DNSSEC: `BlueMail.Dns/Dnssec.cs` (validator), `Dane.cs`; outbound uses them unless `BM_DANE=off`. Dev zone doitac.test is

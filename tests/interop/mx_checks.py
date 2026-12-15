@@ -240,6 +240,17 @@ def main():
             s.send_message(message(f"group {marker}", to="kinhdoanh@bluemail.test"), to_addrs=["kinhdoanh@bluemail.test", "minh.jensen@bluemail.test", "sales@bluemail.test"])
     check("group + member + alias in one transaction is accepted", group_and_alias)
 
+    def forged_group_sender():
+        # BUG-190: kythuat@ takes posts from the organisation only; an outside host names an inside MAIL FROM (no SPF pass)
+        # and its own From. Accepted, but the members' copies wait for a moderator (checked in dev-phase3-check.sh).
+        raw = (f"From: tester@example.test\r\nTo: kythuat@bluemail.test\r\nSubject: forged group {marker}\r\n"
+               f"Message-ID: <forged-group-{marker}@example.test>\r\n\r\nx\r\n").encode()
+        with smtplib.SMTP(MX, 25, local_hostname="tools.example.test", timeout=30) as s:
+            s.ehlo()
+            refused = s.sendmail("admin@bluemail.test", ["kythuat@bluemail.test"], raw)
+            return not refused or f"refused {refused}"
+    check("a forged inside MAIL FROM to an internal-only group is accepted for moderation", forged_group_sender)
+
     def too_many_errors():
         r = Raw()
         codes = []
