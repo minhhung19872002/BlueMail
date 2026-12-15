@@ -14,7 +14,9 @@ namespace BlueMail.UnitTests.Security;
 /// HTML from strangers is read with regular expressions in the MX spam filter, booking import, link preview and the
 /// attachment scanner. A tag that never closes made each of them scan to the end of the text from every start: quadratic,
 /// minutes for one 1 MB message (docs/08 BUG-151). They run without backtracking now: linear in the input.
+/// The timings run alone (<see cref="TimingCollection"/>): beside the other test classes a 0.7 s case once took over 3 s.
 /// </summary>
+[Collection(TimingCollection.Name)]
 public sealed class RegexTimeTests
 {
     private const int Size = 1 << 20;
@@ -140,4 +142,11 @@ public sealed class RegexTimeTests
         links.Should().Equal(("https://x.example/a?b=1&c=2", "Bấm  đây"), ("http://y.test", "y"));
         images.Should().Be(1);
     }
+}
+
+/// <summary>Tests that measure time: run after the parallel ones, with no other test competing for the processor.</summary>
+[CollectionDefinition(Name, DisableParallelization = true)]
+public sealed class TimingCollection
+{
+    public const string Name = "timing";
 }
