@@ -322,7 +322,10 @@ public partial class DeliverabilityTests(StackFixture stack)
         meta.GetProperty("requireCode").GetBoolean().Should().BeTrue();
         meta.GetProperty("recipient").GetString().Should().Be("re•••@partner.test");
         (await anon.PostAsJsonAsync($"/api/v1/confidential/{token}/open", new { code = "000000" })).StatusCode.Should().Be(HttpStatusCode.Forbidden);
-        await Data(await anon.PostAsync($"/api/v1/confidential/{token}/code", null));
+        // BUG-182: requests sent all at once all saw "no code yet" and each sent a code mail to the reader.
+        var asks = await Task.WhenAll(Enumerable.Range(0, 20).Select(_ => stack.Api.CreateClient().PostAsync($"/api/v1/confidential/{token}/code", null)));
+        asks.Count(a => a.IsSuccessStatusCode).Should().Be(1, "one code mail a minute, however the requests arrive");
+        asks.Where(a => !a.IsSuccessStatusCode).Should().OnlyContain(a => a.StatusCode == HttpStatusCode.Conflict);
         (await anon.PostAsync($"/api/v1/confidential/{token}/code", null)).StatusCode.Should().Be(HttpStatusCode.Conflict, "one code a minute");
         var codeMail = await QueuedText(reader, t => t.Contains("10 minutes", StringComparison.Ordinal) || t.Contains("10 ph", StringComparison.Ordinal));
         var code = CodePattern().Match(codeMail[codeMail.IndexOf("\r\n\r\n", StringComparison.Ordinal)..]).Groups[1].Value;

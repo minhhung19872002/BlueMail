@@ -575,6 +575,8 @@ public sealed class AddForwardingHandler(BlueMailDbContext db, ICurrentUser me, 
     Admin.Policies.PolicyService policies) : IRequestHandler<AddForwardingCommand, Guid>
 {
     public const int MaxAddresses = 20;
+    public const int MaxNewPerDay = 10;
+    private static readonly TimeSpan CodeLifetime = TimeSpan.FromHours(24);
 
     public async Task<Guid> Handle(AddForwardingCommand c, CancellationToken ct)
     {
@@ -593,27 +595,47 @@ public sealed class AddForwardingHandler(BlueMailDbContext db, ICurrentUser me, 
             throw AppException.Forbidden("external_forwarding_disabled");
         }
 
-        var row = await db.ForwardingAddresses.FirstOrDefaultAsync(f => f.UserId == me.UserId && f.TargetEmail == target, ct);
+        // Every code is a mail to an outside address: at most one a minute per address, and a few new addresses a day, also
+        // when they are deleted and added again; claimed in the database, as requests may arrive all at once (BUG-182).
+        var now = DateTimeOffset.UtcNow;
+        var code = RandomNumberGenerator.GetInt32(0, 1_000_000).ToString("D6", CultureInfo.InvariantCulture);
+        var row = await db.ForwardingAddresses.AsNoTracking().FirstOrDefaultAsync(f => f.UserId == me.UserId && f.TargetEmail == target, ct);
         if (row is null)
         {
-            if (await db.ForwardingAddresses.CountAsync(f => f.UserId == me.UserId, ct) >= MaxAddresses)
+            if (await db.ForwardingAddresses.CountAsync(f => f.UserId == me.UserId, ct) >= MaxAddresses
+                || await db.ForwardingAddresses.IgnoreQueryFilters().CountAsync(f => f.TenantId == me.TenantId && f.UserId == me.UserId && f.CreatedAt > now.AddDays(-1), ct) >= MaxNewPerDay)
             {
                 throw AppException.BadRequest("too_many_forwarding_addresses");
             }
 
-            row = new ForwardingAddress { TenantId = me.TenantId, UserId = me.UserId, TargetEmail = target };
+            row = new ForwardingAddress { Id = Guid.NewGuid(), TenantId = me.TenantId, UserId = me.UserId, TargetEmail = target, CodeExpiresAt = now + CodeLifetime };
+            row.VerificationCodeHash = CodeHash(row.Id, code);
             db.ForwardingAddresses.Add(row);
+            try
+            {
+                await db.SaveChangesAsync(ct);
+            }
+            catch (DbUpdateException ex) when (ex.InnerException is Npgsql.PostgresException { SqlState: Npgsql.PostgresErrorCodes.UniqueViolation })
+            {
+                throw AppException.Conflict("forwarding_code_wait"); // the same address, added at the same moment
+            }
         }
         else if (row.VerifiedAt is not null)
         {
             return row.Id;
         }
-
-        var code = RandomNumberGenerator.GetInt32(0, 1_000_000).ToString("D6", CultureInfo.InvariantCulture);
-        row.VerificationCodeHash = CodeHash(row.Id == Guid.Empty ? (row.Id = Guid.NewGuid()) : row.Id, code);
-        row.CodeExpiresAt = DateTimeOffset.UtcNow.AddHours(24);
-        row.FailedAttempts = 0;
-        await db.SaveChangesAsync(ct);
+        else
+        {
+            var id = row.Id;
+            var codeHash = CodeHash(id, code);
+            var replaceable = now + CodeLifetime - TimeSpan.FromMinutes(1);
+            if (await db.ForwardingAddresses.Where(f => f.Id == id && f.VerifiedAt == null && (f.CodeExpiresAt == null || f.CodeExpiresAt <= replaceable))
+                    .ExecuteUpdateAsync(s => s.SetProperty(f => f.VerificationCodeHash, codeHash).SetProperty(f => f.CodeExpiresAt, now + CodeLifetime)
+                        .SetProperty(f => f.FailedAttempts, 0), ct) == 0)
+            {
+                throw AppException.Conflict("forwarding_code_wait");
+            }
+        }
 
         var culture = CultureInfo.GetCultureInfo(user.Locale ?? "en");
         var args = new Dictionary<string, object?> { ["user"] = user.PrimaryEmail, ["code"] = code };

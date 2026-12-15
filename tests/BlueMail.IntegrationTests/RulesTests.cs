@@ -661,6 +661,40 @@ public partial class RulesTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task Forwarding_codes_go_out_once_a_minute_and_a_few_new_addresses_a_day()
+    {
+        // BUG-182: every add of an unverified address mailed a new code, with no wait and in parallel; deleting and adding
+        // again opened new addresses without end. Each code is a mail to an outside address.
+        Guid tenant;
+        await using (var scope = stack.ApiScope())
+        {
+            tenant = await scope.ServiceProvider.GetRequiredService<BlueMailDbContext>().Users.IgnoreQueryFilters()
+                .Where(x => x.PrimaryEmail == "lan@bluemail.test").Select(x => x.TenantId).SingleAsync();
+        }
+
+        var sub = Guid.NewGuid();
+        using var api = stack.BlueIdClient(stack.BlueId.UserToken(sub.ToString(), tenant.ToString(), $"fw-{sub.ToString("N")[..8]}@bluemail.test",
+            licenses: ["mail.standard"]));
+        (await api.GetAsync("/api/v1/me")).EnsureSuccessStatusCode();
+        var target = $"fw.{sub:N}@partner.test";
+        var adds = await Task.WhenAll(Enumerable.Range(0, 10).Select(_ => api.PostAsJsonAsync("/api/v1/mail/forwarding", new { targetEmail = target })));
+        adds.Count(a => a.IsSuccessStatusCode).Should().Be(1, "one code mail, however the requests arrive");
+        adds.Where(a => !a.IsSuccessStatusCode).Should().OnlyContain(a => a.StatusCode == HttpStatusCode.Conflict);
+        (await api.PostAsJsonAsync("/api/v1/mail/forwarding", new { targetEmail = target })).StatusCode.Should().Be(HttpStatusCode.Conflict, "a new code after a minute");
+
+        var id = (await Data(adds.Single(a => a.IsSuccessStatusCode))).GetGuid();
+        (await api.DeleteAsync($"/api/v1/mail/forwarding/{id}")).EnsureSuccessStatusCode();
+        for (var i = 1; i < AddForwardingHandler.MaxNewPerDay; i++)
+        {
+            var other = (await Data(await api.PostAsJsonAsync("/api/v1/mail/forwarding", new { targetEmail = $"fw{i}.{sub:N}@partner.test" }))).GetGuid();
+            (await api.DeleteAsync($"/api/v1/mail/forwarding/{other}")).EnsureSuccessStatusCode();
+        }
+
+        (await api.PostAsJsonAsync("/api/v1/mail/forwarding", new { targetEmail = $"one-more.{sub:N}@partner.test" })).StatusCode
+            .Should().Be(HttpStatusCode.BadRequest, "deleting does not open new addresses without end");
+    }
+
+    [Fact]
     public async Task Forwarding_codes_guessed_all_at_once_still_count_one_by_one()
     {
         // BUG-167: read-compare-save let parallel guesses all see the same count of failed attempts.

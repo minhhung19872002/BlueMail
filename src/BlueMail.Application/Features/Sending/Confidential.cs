@@ -156,16 +156,18 @@ public sealed class ConfidentialService(IServiceProvider sp, BlueMailDbContext d
             return;
         }
 
-        if (rcpt.CodeExpiresAt is { } exp && exp - CodeLifetime > DateTimeOffset.UtcNow.AddMinutes(-1))
+        // One code a minute, claimed in the database: read-check-save let requests sent all at once each mail a code (BUG-182).
+        var code = RandomNumberGenerator.GetInt32(0, 1_000_000).ToString("D6", CultureInfo.InvariantCulture);
+        var codeHash = Hash(token + ":" + code);
+        var now = DateTimeOffset.UtcNow;
+        var replaceable = now + CodeLifetime - TimeSpan.FromMinutes(1); // a code made over a minute ago may be replaced
+        var claimed = await db.ConfidentialRecipients.IgnoreQueryFilters()
+            .Where(r => r.Id == rcpt.Id && (r.CodeExpiresAt == null || r.CodeExpiresAt <= replaceable))
+            .ExecuteUpdateAsync(s => s.SetProperty(r => r.CodeHash, codeHash).SetProperty(r => r.CodeExpiresAt, now + CodeLifetime).SetProperty(r => r.CodeAttempts, 0), ct);
+        if (claimed == 0)
         {
             throw AppException.Conflict("confidential_code_wait");
         }
-
-        var code = RandomNumberGenerator.GetInt32(0, 1_000_000).ToString("D6", CultureInfo.InvariantCulture);
-        rcpt.CodeHash = Hash(token + ":" + code);
-        rcpt.CodeExpiresAt = DateTimeOffset.UtcNow + CodeLifetime;
-        rcpt.CodeAttempts = 0;
-        await db.SaveChangesAsync(ct);
 
         var locale = await db.Users.IgnoreQueryFilters().Where(u => u.Id == msg.SenderUserId).Select(u => u.Locale).FirstOrDefaultAsync(ct);
         var (subject, body) = Texts("confidential.code", locale, new Dictionary<string, object?> { ["code"] = code });
