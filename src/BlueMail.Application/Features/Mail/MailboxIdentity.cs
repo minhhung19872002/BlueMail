@@ -1,0 +1,32 @@
+using BlueMail.Domain.Mail;
+using BlueMail.Infrastructure.Persistence;
+using BlueMail.MailStore;
+using Microsoft.EntityFrameworkCore;
+
+namespace BlueMail.Application.Features.Mail;
+
+/// <summary>
+/// Who a mailbox is when the system writes for it (an unsubscribe mail, a read receipt): its owner for a personal mailbox, the
+/// shared mailbox itself for a shared one. A member's own address never answers for a shared mailbox: that tells a stranger
+/// who reads it (BUG-205).
+/// </summary>
+public static class MailboxIdentity
+{
+    public sealed record Identity(string Name, string Email, bool Shared);
+
+    public static async Task<Identity> OfAsync(BlueMailDbContext db, MailboxAccess access, CancellationToken ct)
+    {
+        var box = await db.Mailboxes.IgnoreQueryFilters().AsNoTracking().Where(b => b.TenantId == access.TenantId && b.Id == access.MailboxId)
+            .Select(b => new { b.OwnerId, b.OwnerKind }).FirstAsync(ct);
+        if (box.OwnerKind == MailboxOwnerKind.User)
+        {
+            var user = await db.Users.IgnoreQueryFilters().AsNoTracking().Where(u => u.TenantId == access.TenantId && u.Id == box.OwnerId)
+                .Select(u => new { u.DisplayName, u.PrimaryEmail }).FirstAsync(ct);
+            return new Identity(user.DisplayName, user.PrimaryEmail, false);
+        }
+
+        var shared = await db.SharedMailboxes.IgnoreQueryFilters().AsNoTracking().Where(s => s.TenantId == access.TenantId && s.Id == box.OwnerId)
+            .Select(s => new { s.Name, s.Email }).FirstAsync(ct);
+        return new Identity(shared.Name, shared.Email, true);
+    }
+}

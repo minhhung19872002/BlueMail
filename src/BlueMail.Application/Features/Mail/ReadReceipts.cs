@@ -82,9 +82,12 @@ public sealed class AnswerReadReceiptHandler(MailboxOpener opener, PgMailStore s
         }
 
         // As the address the mail came to, when it is one of mine (like an invitation answer).
-        var from = m.To.Concat(m.Cc).Select(a => a.Address).FirstOrDefault(a => mine.Contains(a, StringComparer.OrdinalIgnoreCase)) ?? mine[0];
+        // A shared mailbox answers as itself, never from the member's own address (BUG-205).
+        var identity = await MailboxIdentity.OfAsync(db, access, ct);
+        var from = identity.Shared ? identity.Email
+            : m.To.Concat(m.Cc).Select(a => a.Address).FirstOrDefault(a => mine.Contains(a, StringComparer.OrdinalIgnoreCase)) ?? mine[0];
         var user = await db.Users.IgnoreQueryFilters().AsNoTracking().FirstAsync(u => u.Id == access.ActorUserId, ct);
-        var bytes = MdnBuilder.Build(new MdnInput(new MailboxAddress(user.DisplayName, from), to, m.Subject ?? "", m.RfcMessageId, m.SentAt,
+        var bytes = MdnBuilder.Build(new MdnInput(new MailboxAddress(identity.Shared ? identity.Name : user.DisplayName, from), to, m.Subject ?? "", m.RfcMessageId, m.SentAt,
             m.To.Select(a => a.Address).ToList(), DateTimeOffset.UtcNow, c.Automatic, settings.MailHostname,
             CultureInfo.GetCultureInfo(user.Locale ?? "en"), CalendarLimits.Zone(user.TimeZone), await OriginalRecipientAsync(access, m.Id, ct)));
         var signed = await mail.SignAsync(access.TenantId, from[(from.LastIndexOf('@') + 1)..], bytes, ct);

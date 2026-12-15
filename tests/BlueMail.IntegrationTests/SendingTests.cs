@@ -924,6 +924,36 @@ public class SendingTests(StackFixture stack)
         unsubscribed.GetProperty("outcome").GetString().Should().Be("OPEN_URL");
         (await Db(db => db.OutboundRecipients.IgnoreQueryFilters().AnyAsync(x => x.Rcpt == $"leave.{tag}@shop.test"))).Should().BeFalse();
 
+        // With "send as", a read receipt for mail the shared mailbox got by Bcc answers as the shared mailbox, not as tomas.
+        (await olivia.PutAsJsonAsync($"/api/v1/admin/shared-mailboxes/{sid}/members", new { userId = tomasId, canRead = true, canSendAs = true, canSendOnBehalf = false }))
+            .EnsureSuccessStatusCode();
+        DeliveredMessage asked;
+        await using (var scope = stack.ApiScope())
+        {
+            var sharedTenant = await Db(db => db.Mailboxes.IgnoreQueryFilters().Where(b => b.Id == sharedId).Select(b => b.TenantId).SingleAsync());
+            var bytes = Encoding.UTF8.GetBytes($"From: news.{tag}@shop.test\r\nTo: list.{tag}@shop.test\r\nDisposition-Notification-To: news.{tag}@shop.test\r\nSubject: r {tag}\r\nMessage-ID: <r{tag}@shop.test>\r\n\r\nx\r\n");
+            var ms = new MemoryStream(bytes);
+            var facts = MessageFacts.Extract(BlueMail.Mime.MimeMessage.Parse(ms), ms);
+            ms.Position = 0;
+            asked = (await scope.ServiceProvider.GetRequiredService<PgMailStore>().DeliverAsync(
+                new DeliveryRequest(sharedTenant, ms, facts, [new MailboxDelivery(sharedId, [SystemLabels.Inbox])], DateTimeOffset.UtcNow)))[0];
+        }
+
+        (await Data(await tomas.PostAsJsonAsync($"/api/v1/mail/messages/{asked.MessageId}/read-receipt?mailboxId={sharedId}", new { send = true })))
+            .GetProperty("outcome").GetString().Should().Be("SENT");
+        var mdn = await Db(db => (from r in db.OutboundRecipients.IgnoreQueryFilters()
+                                  join o in db.OutboundMessages.IgnoreQueryFilters() on r.OutboundMessageId equals o.Id
+                                  where r.Rcpt == $"news.{tag}@shop.test"
+                                  select o).AsNoTracking().SingleAsync());
+        var mdnBytes = new MemoryStream();
+        await using (var scope = stack.ApiScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<BlobStore>().ReadAsync(mdn.TenantId, mdn.BlobSha256, mdnBytes);
+        }
+
+        var mdnFrom = BlueMail.Mime.MimeMessage.Parse(mdnBytes.ToArray()).Headers.Text("From");
+        mdnFrom.Should().Contain(address).And.NotContain("tomas@acme.test");
+
         // Someone without a grant cannot open it.
         (await jonas.GetAsync($"/api/v1/mail/conversations?mailboxId={sharedId}&limit=10")).IsSuccessStatusCode.Should().BeFalse();
         (await Data(await jonas.GetAsync("/api/v1/mail/mailboxes"))).GetArrayLength().Should().Be(1);
