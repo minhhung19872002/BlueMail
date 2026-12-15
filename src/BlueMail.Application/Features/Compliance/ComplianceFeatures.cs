@@ -413,7 +413,9 @@ public sealed class ListExportsHandler(BlueMailDbContext db, ICurrentUser me) : 
 {
     public async Task<IReadOnlyList<DataExportDto>> Handle(ListExportsQuery q, CancellationToken ct)
     {
-        var query = db.DataExports.IgnoreQueryFilters().AsNoTracking().Where(e => e.RequestedBy == me.UserId);
+        // "Download my data": one's own data only; what one asked for as an administrator is listed on the admin page (BUG-210).
+        var query = db.DataExports.IgnoreQueryFilters().AsNoTracking()
+            .Where(e => e.RequestedBy == me.UserId && e.Kind == ExportKind.UserData && e.SubjectUserId == me.UserId);
         if (q.Admin)
         {
             me.Require(Permissions.AdminComplianceView);

@@ -529,6 +529,7 @@ public class ComplianceMigrationTests(StackFixture stack)
         using (var demoted = stack.BlueIdClient(stack.BlueId.UserToken(lan.BlueIdSub!, lan.TenantId.ToString(), lan.PrimaryEmail, licenses: ["mail.standard"])))
         {
             (await demoted.GetAsync("/api/v1/admin/compliance/exports")).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+            (await Data(await demoted.GetAsync("/api/v1/me/exports"))).EnumerateArray().Should().NotContain(x => x.GetProperty("id").GetGuid() == id);
             (await demoted.PostAsync($"/api/v1/exports/{id}/link", null)).StatusCode.Should().Be(HttpStatusCode.Forbidden);
         }
 
