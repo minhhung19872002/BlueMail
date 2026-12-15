@@ -166,4 +166,9 @@ describe("reading frame document", () => {
     expect(web!.getAttribute("href")).toBe("https://example.com");
     expect(body.querySelector("script")).toBeNull();
   });
+
+  it("keeps images for the frame", () => {
+    const doc = messageDocument('<html><body><p>x</p><img src="/api/v1/mail/p/t" alt="a"></body></html>', "https://mail.bluemail.test");
+    expect(new DOMParser().parseFromString(doc, "text/html").body.querySelector("img")!.getAttribute("src")).toBe("/api/v1/mail/p/t");
+  });
 });

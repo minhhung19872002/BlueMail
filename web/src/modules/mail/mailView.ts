@@ -224,9 +224,10 @@ export function jumpQuery(day: string): string | null {
 export function messageDocument(html: string, origin: string): string {
   const parsed = new DOMParser().parseFromString(html, "text/html");
   const meta = [...parsed.head.querySelectorAll("meta, style")].map((e) => e.outerHTML).join("");
-  const body = document.createElement("div");
+  // A <template> keeps the content inert: nothing in it loads or runs in this page, only in the sandboxed frame.
+  const body = document.createElement("template");
   body.innerHTML = DOMPurify.sanitize(parsed.body.innerHTML, { FORBID_TAGS: ["style", "form", "input", "button"], ADD_ATTR: ["target"] });
-  body.querySelectorAll<HTMLAnchorElement>("a[href]").forEach((a) => {
+  body.content.querySelectorAll<HTMLAnchorElement>("a[href]").forEach((a) => {
     const href = a.getAttribute("href")!.trim();
     if (!/^mailto:/i.test(href)) return;
     a.setAttribute("href", mailtoAppUrl(origin, href));
