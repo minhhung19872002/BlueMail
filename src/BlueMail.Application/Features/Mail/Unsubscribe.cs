@@ -22,7 +22,8 @@ public sealed record UnsubscribeOptions(string? Https, string? Mailto, bool OneC
             return new(null, null, false);
         }
 
-        var uris = Regex.Matches(header, "<([^>]+)>", RegexOptions.None, TimeSpan.FromSeconds(1)).Select(m => m.Groups[1].Value.Trim()).ToList();
+        // A stranger's header: without backtracking, linear even when no ">" follows (BUG-165).
+        var uris = Regex.Matches(header, "<([^>]+)>", RegexOptions.NonBacktracking).Select(m => m.Groups[1].Value.Trim()).ToList();
         var https = uris.FirstOrDefault(u => u.StartsWith("https://", StringComparison.OrdinalIgnoreCase));
         var mailto = uris.FirstOrDefault(u => u.StartsWith("mailto:", StringComparison.OrdinalIgnoreCase));
         var oneClick = https is not null && post is not null && post.Replace(" ", "", StringComparison.Ordinal)

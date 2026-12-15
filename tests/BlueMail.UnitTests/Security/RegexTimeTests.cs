@@ -46,6 +46,27 @@ public sealed class RegexTimeTests
     public void Link_preview_of_a_hostile_page_is_quick(string unit) =>
         Quick(() => LinkPreviewParser.Parse(Repeat(unit), new Uri("https://tin.example.vn/")));
 
+    [Theory]
+    [InlineData("<")]
+    [InlineData("<a")]
+    public void A_hostile_list_unsubscribe_header_is_read_quickly(string unit)
+    {
+        // BUG-165: "<([^>]+)>" with a 1 s timeout threw on a long header without ">", so unsubscribing answered 500.
+        Quick(() => UnsubscribeOptions.Parse(Repeat(unit), null).Any.Should().BeFalse());
+    }
+
+    [Fact]
+    public void A_meta_tag_with_one_long_word_is_read_quickly() =>
+        Quick(() => LinkPreviewParser.Parse("<meta " + new string('a', 256 * 1024) + ">", new Uri("https://tin.example.vn/")));
+
+    [Fact]
+    public void A_list_pattern_of_many_wildcards_is_matched_quickly()
+    {
+        // BUG-165: "*a*a*…" became ".*a.*a…": backtracking with a 200 ms timeout whose exception ended the session.
+        var pattern = string.Concat(Enumerable.Repeat("*a", 40)) + "*b";
+        Quick(() => BlueMail.Imap.ImapSession.Matches(pattern, new string('a', 200)).Should().BeFalse());
+    }
+
     [Fact]
     public async Task Scanning_a_hostile_password_page_is_quick()
     {

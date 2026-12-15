@@ -212,8 +212,9 @@ internal sealed partial class ImapSession
             '%' => "[^/]*",
             _ => Regex.Escape(c.ToString()),
         })) + "$";
-        var options = RegexOptions.CultureInvariant | (name == "INBOX" ? RegexOptions.IgnoreCase : RegexOptions.None);
-        return Regex.IsMatch(name, rx, options, TimeSpan.FromMilliseconds(200));
+        // The client writes the pattern: "*a*a*…" backtracked until the timeout, whose exception ended the session (BUG-165).
+        var options = RegexOptions.CultureInvariant | RegexOptions.NonBacktracking | (name == "INBOX" ? RegexOptions.IgnoreCase : RegexOptions.None);
+        return Regex.IsMatch(name, rx, options);
     }
 
     // ---- STATUS ----
