@@ -452,6 +452,19 @@ public sealed class MessageBuilder
     /// <summary>Writes "Name: value" folded at whitespace to keep lines short (RFC 5322 2.2.3).</summary>
     private static void WriteHeader(StreamWriter w, string name, string value)
     {
+        // Values carry user and stranger text (flag text, voting options, display names, file names, Message-IDs of the mail
+        // replied to): a CR or LF in them would add headers or end the header block (BUG-162). Folding below is ours only.
+        if (value.AsSpan().IndexOfAny('\r', '\n', '\0') >= 0)
+        {
+            value = string.Create(value.Length, value, static (span, v) =>
+            {
+                for (var i = 0; i < v.Length; i++)
+                {
+                    span[i] = v[i] is '\r' or '\n' or '\0' ? ' ' : v[i];
+                }
+            });
+        }
+
         var line = new StringBuilder(name).Append(": ");
         var lineLength = line.Length;
         var first = true;

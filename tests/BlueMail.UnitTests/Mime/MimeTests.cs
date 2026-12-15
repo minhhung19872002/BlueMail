@@ -380,6 +380,29 @@ public class BuilderTests
         MessageBuilder.EmbeddedMessageEncoding(Encoding.ASCII.GetBytes("Subject: a\r\n\r\n" + new string('x', 999) + "\r\n")).Should().BeNull();
 
     [Fact]
+    public void Line_breaks_in_header_values_cannot_add_headers_or_end_the_header_block()
+    {
+        // BUG-162: the recipient flag text (X-Message-Flag), voting options, an ASCII subject or display name went into the
+        // header raw: "Follow up\r\nBcc: x" added a Bcc, and "Yes\r\n\r\n" ended the headers and started a body.
+        const string Evil = "Follow up\r\nBcc: evil@attacker.test\r\n\r\nInjected body";
+        var bytes = new MessageBuilder
+        {
+            From = new MailboxAddress("Minh\r\nBcc: evil@attacker.test", "minh@bluemail.test"), To = [new MailboxAddress(null, "lan@bluemail.test")],
+            MessageId = "inj@bluemail.test", InReplyTo = "a@b\r\nBcc: evil@attacker.test", Subject = Evil, TextBody = "Real body",
+            ExtraHeaders = [("X-Message-Flag", Evil), ("X-BlueMail-Voting", "Yes;No\n\nInjected")],
+            Attachments = [new BuilderAttachment { FileName = "a\r\nBcc: evil@attacker.test.txt", ContentType = "text/plain", Open = () => new MemoryStream("x"u8.ToArray()) }],
+        }.ToBytes();
+
+        var raw = Encoding.UTF8.GetString(bytes);
+        raw.Should().NotContain("\r\nBcc:").And.NotContain("\nBcc:");
+        var msg = MimeMessage.Parse(bytes);
+        msg.Headers.Text("Bcc").Should().BeNull();
+        msg.Headers.Text("X-Message-Flag").Should().Contain("Injected body", "the text stays in its own header");
+        msg.Headers.Text("MIME-Version").Should().Be("1.0", "the header block was not ended early");
+        msg.Root.Walk().First(p => p.IsLeaf).ReadText(new MemoryStream(bytes)).Should().Contain("Real body");
+    }
+
+    [Fact]
     public void Forward_as_attachment_writes_the_original_as_message_rfc822_unencoded()
     {
         var original = "From: An <an@doitac.test>\r\nSubject: Báo giá\r\nMessage-ID: <o1@doitac.test>\r\n\r\nNội dung gốc\r\n";

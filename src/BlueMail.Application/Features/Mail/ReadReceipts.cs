@@ -141,13 +141,14 @@ public static class MdnBuilder
         report.Append("Reporting-UA: ").Append(i.ReportingHost).Append("; BlueMail\r\n");
         if (i.OriginalRecipient is { } original)
         {
-            report.Append("Original-Recipient: ").Append(original).Append("\r\n"); // RFC 8098 3.2.3: copied as delivered
+            // RFC 8098 3.2.3: copied as delivered, on one line (a decoded encoded-word may hold a line break, BUG-162).
+            report.Append("Original-Recipient: ").Append(original.ReplaceLineEndings(" ")).Append("\r\n");
         }
 
         report.Append("Final-Recipient: rfc822;").Append(i.From.Address).Append("\r\n");
         if (i.OriginalMessageId is { } id)
         {
-            report.Append("Original-Message-ID: <").Append(id).Append(">\r\n");
+            report.Append("Original-Message-ID: <").Append(id.ReplaceLineEndings(" ")).Append(">\r\n");
         }
 
         report.Append("Disposition: ").Append(i.Automatic ? "automatic-action/MDN-sent-automatically" : "manual-action/MDN-sent-manually")
