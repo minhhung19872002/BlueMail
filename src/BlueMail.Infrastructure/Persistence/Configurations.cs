@@ -453,6 +453,7 @@ internal sealed class OutboundMessageConfig : IEntityTypeConfiguration<OutboundM
         b.Property(x => x.CreatedAt).HasDefaultValueSql("now()");
         // A submission retried after a crash cannot queue the same message twice.
         b.HasIndex(x => x.OutgoingId).IsUnique().HasFilter("outgoing_id IS NOT NULL");
+        b.HasIndex(x => x.CreatedAt); // retention (D53)
     }
 }
 

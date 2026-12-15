@@ -230,9 +230,32 @@ public sealed class PeriodicJobs(IServiceScopeFactory scopes, ILogger<PeriodicJo
             while (n > 0 && !ct.IsCancellationRequested);
         }
 
+        // The outbound queue says who every message went to and what the remote server answered: kept like the mail log, unless a
+        // recipient is still waiting (BUG-217). Recipients go with their message (cascade); late reports find nothing and are logged.
+        do
+        {
+            n = await db.Database.ExecuteSqlAsync($"""
+                DELETE FROM mta.outbound_messages WHERE id IN (
+                  SELECT o.id FROM mta.outbound_messages o WHERE o.created_at < {mail}
+                    AND NOT EXISTS (SELECT 1 FROM mta.outbound_recipients r WHERE r.outbound_message_id = o.id AND r.status IN ('QUEUED', 'DEFERRED'))
+                  LIMIT 1000)
+                """, ct);
+            deleted += n;
+        }
+        while (n > 0 && !ct.IsCancellationRequested);
+
+        do
+        {
+            n = await db.Database.ExecuteSqlAsync($"""
+                DELETE FROM mta.feedback_events WHERE id IN (SELECT id FROM mta.feedback_events WHERE received_at < {mail} LIMIT 5000)
+                """, ct);
+            deleted += n;
+        }
+        while (n > 0 && !ct.IsCancellationRequested);
+
         if (deleted > 0)
         {
-            log.LogInformation("Deleted {Count} sign-in and mail log rows past their retention", deleted);
+            log.LogInformation("Deleted {Count} sign-in, mail log and outbound rows past their retention", deleted);
         }
     }
 

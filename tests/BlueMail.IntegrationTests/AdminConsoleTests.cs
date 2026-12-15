@@ -390,6 +390,19 @@ public class AdminConsoleTests(StackFixture stack)
             db.Greylist.Add(new BlueMail.Domain.Mail.GreylistEntry { TenantId = tenant, IpNetwork = "203.0.113.0/24", Sender = tag + "-new@x.test", Recipient = "lan@bluemail.test", FirstSeen = now.AddHours(-1) });
             db.Greylist.Add(new BlueMail.Domain.Mail.GreylistEntry { TenantId = tenant, IpNetwork = "203.0.113.0/24", Sender = tag + "-ok@x.test", Recipient = "lan@bluemail.test", FirstSeen = now.AddDays(-30), PassedAt = now.AddDays(-30) });
 
+            // The outbound queue keeps who every message went to and the remote answer: like the mail log, then gone (BUG-217).
+            void Outbound(string name, int days, BlueMail.Domain.Mail.RecipientDeliveryStatus status)
+            {
+                var id = Guid.NewGuid();
+                db.OutboundMessages.Add(new BlueMail.Domain.Mail.OutboundMessage { Id = id, TenantId = tenant, BlobSha256 = new byte[32], EnvelopeFrom = $"{tag}-{name}@bluemail.test", CreatedAt = now.AddDays(-days) });
+                db.OutboundRecipients.Add(new BlueMail.Domain.Mail.OutboundRecipient { TenantId = tenant, OutboundMessageId = id, Rcpt = "someone@doitac.test", Domain = "doitac.test", Status = status, NextAttemptAt = now });
+                db.FeedbackEvents.Add(new BlueMail.Domain.Mail.FeedbackEvent { TenantId = tenant, OutboundMessageId = id, Kind = BlueMail.Domain.Mail.FeedbackKind.AsyncBounce, Rcpt = $"{tag}-{name}@doitac.test", ReceivedAt = now.AddDays(-days) });
+            }
+
+            Outbound("old", Application.Jobs.PeriodicJobs.MailLogDays + 1, BlueMail.Domain.Mail.RecipientDeliveryStatus.Delivered);
+            Outbound("pending", Application.Jobs.PeriodicJobs.MailLogDays + 1, BlueMail.Domain.Mail.RecipientDeliveryStatus.Deferred);
+            Outbound("recent", Application.Jobs.PeriodicJobs.MailLogDays - 1, BlueMail.Domain.Mail.RecipientDeliveryStatus.Bounced);
+
             await db.SaveChangesAsync();
         }
 
@@ -401,6 +414,10 @@ public class AdminConsoleTests(StackFixture stack)
         Application.Jobs.PeriodicJobs.MailLogDays.Should().BeGreaterThan(180);
         (await Db(db => db.Greylist.IgnoreQueryFilters().Where(g => g.Sender.StartsWith(tag)).Select(g => g.Sender).OrderBy(s => s).ToListAsync()))
             .Should().Equal([tag + "-new@x.test", tag + "-ok@x.test"]);
+        (await Db(db => db.OutboundMessages.IgnoreQueryFilters().Where(m => m.EnvelopeFrom.StartsWith(tag)).Select(m => m.EnvelopeFrom).OrderBy(s => s).ToListAsync()))
+            .Should().Equal([tag + "-pending@bluemail.test", tag + "-recent@bluemail.test"], "a recipient still waiting keeps its message");
+        (await Db(db => db.FeedbackEvents.IgnoreQueryFilters().Where(e => e.Rcpt.StartsWith(tag)).Select(e => e.Rcpt).ToListAsync()))
+            .Should().Equal([tag + "-recent@doitac.test"]);
     }
 
     [Fact]

@@ -4875,6 +4875,9 @@ namespace BlueMail.Infrastructure.Persistence.Migrations
                     b.HasKey("Id")
                         .HasName("pk_outbound_messages");
 
+                    b.HasIndex("CreatedAt")
+                        .HasDatabaseName("ix_outbound_messages_created_at");
+
                     b.HasIndex("OutgoingId")
                         .IsUnique()
                         .HasDatabaseName("ix_outbound_messages_outgoing_id")
