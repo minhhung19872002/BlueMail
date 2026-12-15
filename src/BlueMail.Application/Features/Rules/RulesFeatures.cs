@@ -576,6 +576,9 @@ public sealed class AddForwardingHandler(BlueMailDbContext db, ICurrentUser me, 
 {
     public const int MaxAddresses = 20;
     public const int MaxNewPerDay = 10;
+
+    /// <summary>Codes mailed for one address a day, the first included (BUG-189).</summary>
+    public const int MaxCodesPerDay = 5;
     private static readonly TimeSpan CodeLifetime = TimeSpan.FromHours(24);
 
     public async Task<Guid> Handle(AddForwardingCommand c, CancellationToken ct)
@@ -608,7 +611,10 @@ public sealed class AddForwardingHandler(BlueMailDbContext db, ICurrentUser me, 
                 throw AppException.BadRequest("too_many_forwarding_addresses");
             }
 
-            row = new ForwardingAddress { Id = Guid.NewGuid(), TenantId = me.TenantId, UserId = me.UserId, TargetEmail = target, CodeExpiresAt = now + CodeLifetime };
+            row = new ForwardingAddress
+            {
+                Id = Guid.NewGuid(), TenantId = me.TenantId, UserId = me.UserId, TargetEmail = target, CodeExpiresAt = now + CodeLifetime, CodesSent = 1, CodesWindowStart = now,
+            };
             row.VerificationCodeHash = CodeHash(row.Id, code);
             db.ForwardingAddresses.Add(row);
             try
@@ -629,11 +635,17 @@ public sealed class AddForwardingHandler(BlueMailDbContext db, ICurrentUser me, 
             var id = row.Id;
             var codeHash = CodeHash(id, code);
             var replaceable = now + CodeLifetime - TimeSpan.FromMinutes(1);
-            if (await db.ForwardingAddresses.Where(f => f.Id == id && f.VerifiedAt == null && (f.CodeExpiresAt == null || f.CodeExpiresAt <= replaceable))
+            // A new code resets the guesses: at most MaxCodesPerDay a day, claimed with the code (BUG-189).
+            var dayAgo = now.AddDays(-1);
+            if (await db.ForwardingAddresses.Where(f => f.Id == id && f.VerifiedAt == null && (f.CodeExpiresAt == null || f.CodeExpiresAt <= replaceable)
+                                                    && (f.CodesWindowStart == null || f.CodesWindowStart <= dayAgo || f.CodesSent < MaxCodesPerDay))
                     .ExecuteUpdateAsync(s => s.SetProperty(f => f.VerificationCodeHash, codeHash).SetProperty(f => f.CodeExpiresAt, now + CodeLifetime)
-                        .SetProperty(f => f.FailedAttempts, 0), ct) == 0)
+                        .SetProperty(f => f.FailedAttempts, 0)
+                        .SetProperty(f => f.CodesSent, f => f.CodesWindowStart == null || f.CodesWindowStart <= dayAgo ? 1 : f.CodesSent + 1)
+                        .SetProperty(f => f.CodesWindowStart, f => f.CodesWindowStart == null || f.CodesWindowStart <= dayAgo ? now : f.CodesWindowStart), ct) == 0)
             {
-                throw AppException.Conflict("forwarding_code_wait");
+                var limited = await db.ForwardingAddresses.AnyAsync(f => f.Id == id && f.CodesWindowStart > dayAgo && f.CodesSent >= MaxCodesPerDay, ct);
+                throw AppException.Conflict(limited ? "forwarding_code_limit" : "forwarding_code_wait");
             }
         }
 

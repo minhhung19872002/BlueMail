@@ -151,6 +151,7 @@
   "error.filter_no_action": "Hãy chọn việc bộ lọc sẽ làm.",
   "error.filter_not_found": "Không tìm thấy bộ lọc.",
   "error.too_many_labels": "Bạn đã đạt số nhãn tối đa, hoặc lồng nhãn quá sâu.",
+  "error.forwarding_code_limit": "Hôm nay không thể gửi thêm mã tới địa chỉ này. Hãy thử lại vào ngày mai.",
   "error.forwarding_code_wait": "Vừa gửi mã tới địa chỉ này. Hãy đợi một phút rồi mới yêu cầu mã khác.",
   "error.too_many_filters": "Bạn đã đạt số bộ lọc tối đa.",
   "error.forward_not_verified": "Chỉ chuyển tiếp được tới địa chỉ đã xác minh.",

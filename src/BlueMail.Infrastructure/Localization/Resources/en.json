@@ -151,6 +151,7 @@
   "error.filter_no_action": "Choose what the filter should do.",
   "error.filter_not_found": "Filter not found.",
   "error.too_many_labels": "You have reached the maximum number of labels, or nested them too deep.",
+  "error.forwarding_code_limit": "No more codes can be sent to this address today. Try again tomorrow.",
   "error.forwarding_code_wait": "A code was sent to this address a moment ago. Wait a minute before asking for another.",
   "error.too_many_filters": "You have reached the maximum number of filters.",
   "error.forward_not_verified": "Forwarding is only possible to a verified address.",

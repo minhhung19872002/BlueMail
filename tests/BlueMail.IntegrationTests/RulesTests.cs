@@ -710,6 +710,27 @@ public partial class RulesTests(StackFixture stack)
         (await api.PostAsJsonAsync("/api/v1/mail/forwarding", new { targetEmail = target })).StatusCode.Should().Be(HttpStatusCode.Conflict, "a new code after a minute");
 
         var id = (await Data(adds.Single(a => a.IsSuccessStatusCode))).GetGuid();
+
+        // BUG-189: every new code reset the guesses, so a code a minute bought thousands of guesses a day at someone else's
+        // address (and mailed them a code a minute). A few codes a day, then none.
+        var sent = 1;
+        for (; sent < AddForwardingHandler.MaxCodesPerDay + 2; sent++)
+        {
+            await using (var scope = stack.ApiScope())
+            {
+                await scope.ServiceProvider.GetRequiredService<BlueMailDbContext>().ForwardingAddresses.IgnoreQueryFilters().Where(f => f.Id == id)
+                    .ExecuteUpdateAsync(s => s.SetProperty(f => f.CodeExpiresAt, DateTimeOffset.UtcNow.AddMinutes(-1))); // the minute has passed
+            }
+
+            var again = await api.PostAsJsonAsync("/api/v1/mail/forwarding", new { targetEmail = target });
+            if (!again.IsSuccessStatusCode)
+            {
+                (await again.Content.ReadAsStringAsync()).Should().Contain("forwarding_code_limit");
+                break;
+            }
+        }
+
+        sent.Should().Be(AddForwardingHandler.MaxCodesPerDay, "codes stop at the day's limit");
         (await api.DeleteAsync($"/api/v1/mail/forwarding/{id}")).EnsureSuccessStatusCode();
         for (var i = 1; i < AddForwardingHandler.MaxNewPerDay; i++)
         {

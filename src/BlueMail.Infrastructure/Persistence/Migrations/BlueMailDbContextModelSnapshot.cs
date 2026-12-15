@@ -3679,6 +3679,14 @@ namespace BlueMail.Infrastructure.Persistence.Migrations
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("code_expires_at");
 
+                    b.Property<int>("CodesSent")
+                        .HasColumnType("integer")
+                        .HasColumnName("codes_sent");
+
+                    b.Property<DateTimeOffset?>("CodesWindowStart")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("codes_window_start");
+
                     b.Property<DateTimeOffset>("CreatedAt")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("timestamp with time zone")

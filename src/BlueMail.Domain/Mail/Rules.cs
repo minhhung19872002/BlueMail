@@ -133,6 +133,11 @@ public class ForwardingAddress : TenantEntity
     public byte[]? VerificationCodeHash { get; set; }
     public DateTimeOffset? CodeExpiresAt { get; set; }
     public int FailedAttempts { get; set; }
+
+    /// <summary>Codes mailed since <see cref="CodesWindowStart"/> (a day): each resets the guesses, so they are bounded (BUG-189).</summary>
+    public int CodesSent { get; set; }
+
+    public DateTimeOffset? CodesWindowStart { get; set; }
     public bool IsActive { get; set; }
 
     /// <summary>Keep BlueMail's copy in the Inbox; otherwise it goes to Trash after forwarding.</summary>
