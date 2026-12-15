@@ -259,6 +259,17 @@ public sealed class PeriodicJobs(IServiceScopeFactory scopes, ILogger<PeriodicJo
         }
         while (n > 0 && !ct.IsCancellationRequested);
 
+        // Aggregate reports received about our domains: kept for a while, by arrival (BUG-228). Rows go with them (cascade).
+        var reports = DateTimeOffset.UtcNow.AddDays(-BlueMail.Application.Features.Sending.AggregateReportProcessor.RetentionDays);
+        do
+        {
+            n = await db.Database.ExecuteSqlAsync($"""
+                DELETE FROM mta.aggregate_reports WHERE id IN (SELECT id FROM mta.aggregate_reports WHERE received_at < {reports} LIMIT 1000)
+                """, ct);
+            deleted += n;
+        }
+        while (n > 0 && !ct.IsCancellationRequested);
+
         var drafts = DateTimeOffset.UtcNow.AddDays(-FinishedDraftDays);
         do
         {

@@ -66,7 +66,14 @@ public sealed class PersonalDataEraser(BlueMailDbContext db, PgMailStore store, 
             .Where(m => m.TenantId == tenantId && m.OwnerId == userId && m.OwnerKind == MailboxOwnerKind.User).Select(m => m.Id).ToListAsync(ct);
         var (messages, kept) = await EraseMailboxesAsync(tenantId, mailboxes, ct);
 
-        var rows = 0;
+        // Their meetings give the rooms back (BUG-227): deleting cal.events below would leave the bookings holding the rooms.
+        var rows = await db.RoomBookings.IgnoreQueryFilters()
+            .Where(b => b.TenantId == tenantId && db.CalendarItems.IgnoreQueryFilters().Any(e => e.Id == b.EventId && e.TenantId == tenantId && e.UserId == userId))
+            .ExecuteDeleteAsync(ct);
+        // Errors of their imports name their folders; the jobs go below and the errors have no key to follow them (BUG-226).
+        rows += await db.ImportErrors.IgnoreQueryFilters()
+            .Where(x => x.TenantId == tenantId && db.ImportJobs.IgnoreQueryFilters().Any(j => j.Id == x.JobId && j.TenantId == tenantId && j.UserId == userId))
+            .ExecuteDeleteAsync(ct);
         foreach (var sql in DeleteSql)
         {
             rows += await db.Database.ExecuteSqlRawAsync(sql, [new NpgsqlParameter("t", tenantId), new NpgsqlParameter("u", userId)], ct);
@@ -128,6 +135,12 @@ public sealed class PersonalDataEraser(BlueMailDbContext db, PgMailStore store, 
                 .ExecuteUpdateAsync(m => m.SetProperty(x => x.LockedAt, DateTimeOffset.UtcNow).SetProperty(x => x.LockReason, Erased), ct);
             var access = PgMailStore.SystemAccess(tenantId, mailboxId);
             await db.ImapSubscriptions.IgnoreQueryFilters().Where(s => s.TenantId == tenantId && s.MailboxId == mailboxId).ExecuteDeleteAsync(ct);
+            // Rows of the mailbox that name other people or hold keys (BUG-226): trusted image senders, meeting mail tracking, URLAUTH keys.
+            await db.TrustedImageSenders.IgnoreQueryFilters().Where(s => s.TenantId == tenantId && s.MailboxId == mailboxId).ExecuteDeleteAsync(ct);
+            await db.InviteMessages.IgnoreQueryFilters().Where(s => s.TenantId == tenantId && s.MailboxId == mailboxId).ExecuteDeleteAsync(ct);
+            await db.InviteResponses.IgnoreQueryFilters().Where(s => s.TenantId == tenantId && s.MailboxId == mailboxId).ExecuteDeleteAsync(ct);
+            await db.UrlAuthKeys.IgnoreQueryFilters().Where(s => s.TenantId == tenantId && s.MailboxId == mailboxId).ExecuteDeleteAsync(ct);
+            await db.ImportedMessages.IgnoreQueryFilters().Where(s => s.TenantId == tenantId && s.MailboxId == mailboxId).ExecuteDeleteAsync(ct);
             while (true)
             {
                 var ids = await db.Messages.IgnoreQueryFilters()

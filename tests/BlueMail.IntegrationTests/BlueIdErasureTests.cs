@@ -69,6 +69,7 @@ public sealed class BlueIdErasureTests(StackFixture stack)
                 {
                     From = new MailboxAddress(null, "an@doitac.test"), To = [new MailboxAddress(null, $"er-{sub[..6]}@acme-bid.test")],
                     Subject = $"Erasure {i}", MessageId = Guid.NewGuid().ToString("N") + "@doitac.test", TextBody = "personal " + Guid.NewGuid(),
+                    Attachments = [new BuilderAttachment { FileName = $"ho-so-rieng-{i}.txt", ContentType = "text/plain", Open = () => new MemoryStream("x"u8.ToArray()) }],
                 }.ToBytes();
                 var s = new MemoryStream(raw, writable: false);
                 var facts = MessageFacts.Extract(MimeMessage.Parse(s), s);
@@ -101,6 +102,19 @@ public sealed class BlueIdErasureTests(StackFixture stack)
                 Id = Guid.NewGuid(), TenantId = tenant, UserId = user, ObjectKey = $"{tenant:N}/uploads/{upload.Id:N}", FileName = "hop-dong.pdf", Size = 1,
                 Sha256 = new byte[32], TokenHash = Guid.NewGuid().ToString("N"), ExpiresAt = DateTimeOffset.UtcNow.AddDays(30),
             });
+            // Rows of the mailbox that name other people (BUG-226).
+            db.TrustedImageSenders.Add(new TrustedImageSender { TenantId = tenant, MailboxId = mailbox, Address = "an@doitac.test" });
+            db.InviteMessages.Add(new InviteMessage { Id = Guid.NewGuid(), TenantId = tenant, MailboxId = mailbox, MessageId = ids[1], Uid = "hop@doitac.test", Method = "REQUEST" });
+            // A meeting of theirs that booked a room (BUG-227).
+            var room = new BlueMail.Domain.Calendar.Room { Id = Guid.NewGuid(), TenantId = tenant, Name = "Phòng A", Email = $"phong-{user:N}@acme-bid.test" };
+            db.Rooms.Add(room);
+            var meeting = new BlueMail.Domain.Calendar.CalendarItem
+            {
+                Id = Guid.NewGuid(), TenantId = tenant, UserId = user, Uid = Guid.NewGuid().ToString("N"), Summary = "Họp", IsOrganizer = true,
+                StartAt = DateTimeOffset.UtcNow.AddDays(3), EndAt = DateTimeOffset.UtcNow.AddDays(3).AddHours(1),
+            };
+            db.CalendarItems.Add(meeting);
+            db.RoomBookings.Add(new BlueMail.Domain.Calendar.RoomBooking { TenantId = tenant, RoomId = room.Id, EventId = meeting.Id, StartAt = meeting.StartAt, EndAt = meeting.EndAt });
             await db.SaveChangesAsync();
             // A hold on one message (as compliance.f_recompute_hold_counts would set it).
             await db.Database.ExecuteSqlAsync($"UPDATE mail.messages SET legal_hold_count = 1 WHERE tenant_id = {tenant} AND id = {ids[0]}");
@@ -129,6 +143,21 @@ public sealed class BlueIdErasureTests(StackFixture stack)
         messages.Should().HaveCount(3).And.OnlyContain(m => m.DeletedAt != null, "nothing stays visible");
         messages.Single(m => m.Id == held).ExpungedAt.Should().BeNull("the legal hold keeps it");
         messages.Where(m => m.Id != held).Should().OnlyContain(m => m.ExpungedAt != null);
+        // Deleted for good is gone from the database too, not only from S3 (BUG-226): what is left serves IMAP and sync only.
+        var gone = messages.Where(m => m.Id != held).Select(m => m.Id).ToList();
+        var left = await Db(db => db.Database.SqlQuery<string>($"""
+            SELECT concat_ws('|', subject, normalized_subject, from_addr, snippet, search_vector::text, to_addrs::text, mime_structure::text) AS "Value"
+            FROM mail.messages WHERE tenant_id = {tenant} AND id = ANY({gone.ToArray()})
+            """).ToListAsync());
+        left.Should().HaveCount(2).And.OnlyContain(v => v == "[]|{}", "no subject, sender, snippet, words or file names stay");
+        (await Db(db => db.Attachments.IgnoreQueryFilters().CountAsync(a => gone.Contains(a.MessageId)))).Should().Be(0, "attachment rows name the files");
+        (await Db(db => db.Attachments.IgnoreQueryFilters().CountAsync(a => a.MessageId == held))).Should().Be(1, "the held message keeps everything");
+        (await Db(db => db.Messages.IgnoreQueryFilters().Where(m => m.Id == held).Select(m => m.Subject).SingleAsync())).Should().Be("Erasure 0");
+        (await Db(db => db.Threads.IgnoreQueryFilters().Where(t => t.MailboxId == mailbox && t.NormalizedSubject != null)
+            .Select(t => t.NormalizedSubject).ToListAsync())).Should().HaveCount(1, "only the held message's thread keeps a subject");
+        (await Db(db => db.TrustedImageSenders.IgnoreQueryFilters().CountAsync(t => t.MailboxId == mailbox))).Should().Be(0);
+        (await Db(db => db.RoomBookings.IgnoreQueryFilters().CountAsync(b => b.TenantId == tenant))).Should().Be(0, "their meetings give the rooms back (BUG-227)");
+        (await Db(db => db.InviteMessages.IgnoreQueryFilters().CountAsync(t => t.MailboxId == mailbox))).Should().Be(0);
         (await Db(db => db.UserSettings.IgnoreQueryFilters().CountAsync(s => s.UserId == user))).Should().Be(0);
         (await Db(db => db.GroupMembers.IgnoreQueryFilters().CountAsync(g => g.UserId == user))).Should().Be(0, "out of every group (D40)");
         (await Db(db => db.ConfidentialMessages.IgnoreQueryFilters().CountAsync(c => c.SenderUserId == user))).Should().Be(0, "their confidential links open nothing (BUG-213)");

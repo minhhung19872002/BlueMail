@@ -221,6 +221,17 @@ public static class AggregateReportParser
 /// </summary>
 public sealed class AggregateReportProcessor(BlueMailDbContext db, ILogger<AggregateReportProcessor> log)
 {
+    /// <summary>
+    /// Reports and their rows one tenant takes in a day. Anybody can mail the report address: without a bound, made-up reports
+    /// (up to <see cref="AggregateReportParser.MaxRows"/> rows each) filled the database and the admin reports (BUG-228).
+    /// </summary>
+    public const int MaxReportsPerTenantPerDay = 100;
+
+    public const int MaxRowsPerTenantPerDay = 100_000;
+
+    /// <summary>Days a received report is kept (by the day it arrived; its own dates are the sender's word).</summary>
+    public const int RetentionDays = 400;
+
     public async Task<int> HandleAsync(byte[] raw, CancellationToken ct)
     {
         var stored = 0;
@@ -238,6 +249,15 @@ public sealed class AggregateReportProcessor(BlueMailDbContext db, ILogger<Aggre
                 && r.ReportId == Cut(report.ReportId, 255) && r.Domain == report.Domain, ct);
             if (exists)
             {
+                continue;
+            }
+
+            var since = DateTimeOffset.UtcNow.AddDays(-1);
+            var recent = await db.AggregateReports.IgnoreQueryFilters().Where(r => r.TenantId == tenantId && r.ReceivedAt > since).Select(r => r.Id).ToListAsync(ct);
+            if (recent.Count >= MaxReportsPerTenantPerDay
+                || await db.AggregateReportRows.IgnoreQueryFilters().CountAsync(x => recent.Contains(x.ReportId), ct) + report.Rows.Count > MaxRowsPerTenantPerDay)
+            {
+                log.LogWarning("{Kind} report from {Org} about {Domain} dropped: the tenant had its reports for the day", report.Kind, report.OrgName, report.Domain);
                 continue;
             }
 

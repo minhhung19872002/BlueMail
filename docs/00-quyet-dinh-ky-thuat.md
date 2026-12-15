@@ -590,6 +590,8 @@ BlueID gửi `user.deleted` với `permanent=true` (sau 30 ngày xoá mềm) và
 - Thư: mọi thư của hộp thư người đó đi qua `ExpungeSql` (D22) — biến khỏi mọi giao diện; thư đang bị giữ hoặc chưa qua KEEP_MIN
   còn lưu và được `ExpungeReleasedAsync` xoá khi hết giữ; đối tượng S3 do bộ gom blob xoá (D34). Hộp thư khoá với lý do `erased`
   (đồng bộ giấy phép không mở lại).
+  Thư đã expunge chỉ còn khoá, UID, modseq, cỡ và ngày (trigger `ScrubExpungedMessages`, BUG-226): tiêu đề, địa chỉ, đoạn trích,
+  chỉ mục toàn văn, dòng đính kèm và tiêu đề luồng đã rỗng bị xoá ngay khi đặt `expunged_at`, ở mọi đường xoá.
 - Dữ liệu riêng khác của người đó (danh bạ, lịch, việc, cài đặt, bộ lọc, chữ ký, mẫu, tự trả lời, chuyển tiếp, thư nháp, hàng gửi,
   bí danh, huấn luyện lọc rác…): xoá hẳn (`PersonalTables`; bảng mới có dữ liệu riêng của người dùng phải thêm vào đó).
 - Tư cách thành viên nhóm (`identity.group_members`): xoá, như Exchange gỡ người bị xoá khỏi mọi nhóm phân phối.

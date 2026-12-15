@@ -363,6 +363,62 @@ public class AdminConsoleTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task Received_aggregate_reports_are_bounded_per_day_and_kept_for_a_limited_time()
+    {
+        // BUG-228: anybody can mail the report address; made-up reports about our domains were stored without bound and kept for ever.
+        var tenant = (await Resolve("lan@bluemail.test")).TenantId;
+        var tag = "cap-" + Guid.NewGuid().ToString("N")[..8];
+        var begin = DateTimeOffset.UtcNow.AddDays(-1).ToUnixTimeSeconds();
+        byte[] Report(string id) => System.Text.Encoding.ASCII.GetBytes(
+            "From: reports@reporter.test\r\nTo: dmarc-reports@bluemail.test\r\nSubject: report\r\nMIME-Version: 1.0\r\nContent-Type: application/xml; name=\"r.xml\"\r\n\r\n" +
+            $"<feedback><report_metadata><org_name>{tag}</org_name><report_id>{id}</report_id><date_range><begin>{begin}</begin><end>{begin + 86399}</end></date_range></report_metadata>" +
+            "<policy_published><domain>bluemail.test</domain><p>none</p></policy_published>" +
+            "<record><row><source_ip>198.51.100.8</source_ip><count>1</count><policy_evaluated><disposition>none</disposition><dkim>pass</dkim><spf>pass</spf></policy_evaluated></row>" +
+            "<identifiers><header_from>bluemail.test</header_from></identifiers></record></feedback>\r\n");
+
+        async Task<int> Handle(byte[] raw)
+        {
+            await using var scope = stack.ApiScope();
+            return await scope.ServiceProvider.GetRequiredService<Application.Features.Sending.AggregateReportProcessor>().HandleAsync(raw, default);
+        }
+
+        try
+        {
+            (await Handle(Report(tag + "-first"))).Should().Be(1);
+            await Db(async db =>
+            {
+                var have = await db.AggregateReports.IgnoreQueryFilters().CountAsync(r => r.TenantId == tenant && r.ReceivedAt > DateTimeOffset.UtcNow.AddDays(-1));
+                for (var i = have; i < Application.Features.Sending.AggregateReportProcessor.MaxReportsPerTenantPerDay; i++)
+                {
+                    db.AggregateReports.Add(new BlueMail.Domain.Mail.AggregateReport
+                    {
+                        TenantId = tenant, Kind = BlueMail.Domain.Mail.AggregateReportKind.Dmarc, Domain = "bluemail.test", OrgName = tag, ReportId = $"{tag}-{i}",
+                        BeginAt = DateTimeOffset.UtcNow.AddDays(-1), EndAt = DateTimeOffset.UtcNow, ReceivedAt = DateTimeOffset.UtcNow,
+                    });
+                }
+
+                // One received long ago.
+                db.AggregateReports.Add(new BlueMail.Domain.Mail.AggregateReport
+                {
+                    TenantId = tenant, Kind = BlueMail.Domain.Mail.AggregateReportKind.Dmarc, Domain = "bluemail.test", OrgName = tag, ReportId = $"{tag}-old",
+                    BeginAt = DateTimeOffset.UtcNow.AddYears(5), EndAt = DateTimeOffset.UtcNow.AddYears(5),
+                    ReceivedAt = DateTimeOffset.UtcNow.AddDays(-Application.Features.Sending.AggregateReportProcessor.RetentionDays - 1),
+                });
+                return await db.SaveChangesAsync();
+            });
+
+            (await Handle(Report(tag + "-over"))).Should().Be(0, "the tenant had its reports for the day");
+            await stack.Api.Services.GetRequiredService<Application.Jobs.PeriodicJobs>().PruneLogsAsync(default);
+            (await Db(db => db.AggregateReports.IgnoreQueryFilters().AnyAsync(r => r.ReportId == tag + "-old"))).Should().BeFalse("kept by the day it arrived, whatever dates it claims");
+            (await Db(db => db.AggregateReports.IgnoreQueryFilters().AnyAsync(r => r.ReportId == tag + "-first"))).Should().BeTrue();
+        }
+        finally
+        {
+            await Db(db => db.AggregateReports.IgnoreQueryFilters().Where(r => r.OrgName == tag).ExecuteDeleteAsync());
+        }
+    }
+
+    [Fact]
     public async Task Sign_in_and_mail_logs_are_kept_for_a_limited_time()
     {
         // Every IMAP/SMTP sign-in writes a row with the address it came from, every message one per recipient (BUG-214).
