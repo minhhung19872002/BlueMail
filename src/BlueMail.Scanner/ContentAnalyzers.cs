@@ -287,7 +287,7 @@ internal static partial class HtmlAnalyzer
         }
 
         // HTML smuggling: a large embedded payload assembled into a Blob/data URL and handed to the user as a download.
-        var bigBlob = BigBase64Regex().IsMatch(text);
+        var bigBlob = HasLongBase64Run(text);
         var assembles = lower.Contains("atob(", StringComparison.Ordinal) || lower.Contains("new blob", StringComparison.Ordinal) || lower.Contains("uint8array", StringComparison.Ordinal);
         var delivers = lower.Contains(".download", StringComparison.Ordinal) || lower.Contains("download=", StringComparison.Ordinal) || lower.Contains("mssaveoropenblob", StringComparison.Ordinal)
                        || lower.Contains("createobjecturl", StringComparison.Ordinal);
@@ -317,8 +317,24 @@ internal static partial class HtmlAnalyzer
     [GeneratedRegex("\\son[a-z]{3,20}\\s*=", RegexOptions.IgnoreCase)]
     private static partial Regex EventHandlerRegex();
 
-    [GeneratedRegex("[A-Za-z0-9+/]{4000,}={0,2}")]
-    private static partial Regex BigBase64Regex();
+    /// <summary>
+    /// A run of at least 4000 base64 characters (was "[A-Za-z0-9+/]{4000,}={0,2}"): one pass instead of about 0.3 s per MB of
+    /// near-miss runs, on parts of up to 32 MB (BUG-166).
+    /// </summary>
+    internal static bool HasLongBase64Run(string text)
+    {
+        var run = 0;
+        foreach (var c in text)
+        {
+            run = char.IsAsciiLetterOrDigit(c) || c is '+' or '/' ? run + 1 : 0;
+            if (run >= 4000)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 
 
     [GeneratedRegex("<form\\b[^>]*\\baction\\s*=\\s*[\"']?([^\"'\\s>]+)", RegexOptions.IgnoreCase | RegexOptions.NonBacktracking)]

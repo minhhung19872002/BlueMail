@@ -81,8 +81,10 @@ public sealed class RegexTimeTests
     [Fact]
     public void Html_with_many_base64_runs_just_short_of_the_limit_is_read_quickly()
     {
-        // The generated "[A-Za-z0-9+/]{4000,}" skips past a failed run (an interpreted copy took 12 s per MB): keep it that way.
-        Quick(() => HtmlAnalyzer.Analyze("a.html", string.Concat(Enumerable.Repeat(Repeat(new string('A', 3999) + "!"), 4)), isSvg: false));
+        // BUG-166: "[A-Za-z0-9+/]{4000,}" took about 0.3 s per MB of near-miss runs; one pass now.
+        Quick(() => HtmlAnalyzer.HasLongBase64Run(string.Concat(Enumerable.Repeat(Repeat(new string('A', 3999) + "!"), 32))).Should().BeFalse());
+        HtmlAnalyzer.HasLongBase64Run("x" + new string('A', 4000) + "=").Should().BeTrue();
+        HtmlAnalyzer.HasLongBase64Run(new string('A', 3999) + "!" + new string('A', 3999)).Should().BeFalse();
     }
 
     [Fact]
