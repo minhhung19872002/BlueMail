@@ -90,6 +90,37 @@ public class MailProtocolTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task Guesses_from_elsewhere_do_not_lock_a_person_out_of_their_usual_network()
+    {
+        // BUG-187: ten wrong passwords from anywhere locked the account everywhere, so anyone could keep someone's mail
+        // programs out. The usual network of a person (a sign-in that worked) keeps its own count.
+        var logins = Logins();
+        await AppPasswordAsync("thao@bluemail.test", "thao thao thao thao");
+        var valkey = stack.Api.Services.GetRequiredService<IConnectionMultiplexer>().GetDatabase();
+        await valkey.KeyDeleteAsync("bm:authfail:u:thao@bluemail.test");
+        var home = IPAddress.Parse("192.0.2." + RandomNumberGenerator.GetInt32(1, 250));
+        (await logins.AuthenticateAsync("thao@bluemail.test", "thaothaothaothao", false, LoginProtocol.Imap, home, default)).Login.Should().NotBeNull();
+
+        var guess = IPAddress.Parse("203.0.113." + RandomNumberGenerator.GetInt32(1, 250));
+        for (var i = 0; i < MailLoginService.MaxFailuresPerAccount; i++)
+        {
+            await logins.AuthenticateAsync("thao@bluemail.test", "wrong-" + i, false, LoginProtocol.Imap, guess, default);
+        }
+
+        try
+        {
+            (await logins.AuthenticateAsync("thao@bluemail.test", "thaothaothaothao", false, LoginProtocol.Imap, home, default)).Login
+                .Should().NotBeNull("her usual network is not locked by someone else's guesses");
+            (await logins.AuthenticateAsync("thao@bluemail.test", "thaothaothaothao", false, LoginProtocol.Imap, IPAddress.Parse("198.18.0." + RandomNumberGenerator.GetInt32(1, 250)), default))
+                .Failure.Should().Be(MailLoginFailure.Locked, "a network she never used is still held by the account's lock");
+        }
+        finally
+        {
+            await valkey.KeyDeleteAsync("bm:authfail:u:thao@bluemail.test");
+        }
+    }
+
+    [Fact]
     public async Task App_passwords_and_brute_force()
     {
         var logins = Logins();

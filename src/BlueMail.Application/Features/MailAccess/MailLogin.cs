@@ -37,6 +37,9 @@ public sealed class MailLoginService(IServiceScopeFactory scopes, IConnectionMul
     public const int MaxFailuresPerIp = 30;
     public static readonly TimeSpan FailureWindow = TimeSpan.FromMinutes(15);
 
+    /// <summary>How long a network where the person signed in stays theirs (its own failure count, BUG-187).</summary>
+    public static readonly TimeSpan FamiliarFor = TimeSpan.FromDays(30);
+
     public async Task<(MailLogin? Login, MailLoginFailure Failure)> AuthenticateAsync(string user, string secret, bool bearer, LoginProtocol protocol, IPAddress ip,
         CancellationToken ct)
     {
@@ -76,6 +79,7 @@ public sealed class MailLoginService(IServiceScopeFactory scopes, IConnectionMul
 
         if (valkey is not null)
         {
+            await valkey.GetDatabase().StringSetAsync(FamiliarKey(name, ip), 1, FamiliarFor);
             await ActivatorUtilities.CreateInstance<AdminCenter.ActivityRecorder>(scope.ServiceProvider, valkey).RecordAsync(login.TenantId, login.UserId, ct);
         }
 
@@ -238,10 +242,20 @@ public sealed class MailLoginService(IServiceScopeFactory scopes, IConnectionMul
         }
 
         var db = valkey.GetDatabase();
-        var a = await db.StringGetAsync("bm:authfail:u:" + name);
         var i = await db.StringGetAsync("bm:authfail:ip:" + ClientNetwork.Of(ip)); // a /64 guesses as one client (BUG-178)
-        return (a.TryParse(out long na) && na >= MaxFailuresPerAccount) || (i.TryParse(out long ni) && ni >= MaxFailuresPerIp);
+        if (i.TryParse(out long ni) && ni >= MaxFailuresPerIp)
+        {
+            return true;
+        }
+
+        // The account's count holds every network but the person's own: there it has a count of its own, so guesses from
+        // elsewhere cannot keep them out (BUG-187), and guesses from there still stop at the same number.
+        var familiar = await db.KeyExistsAsync(FamiliarKey(name, ip));
+        var a = await db.StringGetAsync(familiar ? "bm:authfail:u:" + name + ":" + ClientNetwork.Of(ip) : "bm:authfail:u:" + name);
+        return a.TryParse(out long na) && na >= MaxFailuresPerAccount;
     }
+
+    private static string FamiliarKey(string name, IPAddress ip) => "bm:authok:" + name + ":" + ClientNetwork.Of(ip);
 
     private async Task CountFailureAsync(string name, IPAddress ip)
     {
@@ -251,7 +265,7 @@ public sealed class MailLoginService(IServiceScopeFactory scopes, IConnectionMul
         }
 
         var db = valkey.GetDatabase();
-        foreach (var key in new[] { "bm:authfail:u:" + name, "bm:authfail:ip:" + ClientNetwork.Of(ip) })
+        foreach (var key in new[] { "bm:authfail:u:" + name, "bm:authfail:u:" + name + ":" + ClientNetwork.Of(ip), "bm:authfail:ip:" + ClientNetwork.Of(ip) })
         {
             if (await db.StringIncrementAsync(key) == 1)
             {
