@@ -729,6 +729,13 @@ internal sealed partial class ImapSession
             raws.Add(whole.ToArray());
         }
 
+        // The quota counts for mail programs too (BUG-220): RFC 9208 OVERQUOTA.
+        var adding = raws.Sum(r => (long)r.Length);
+        if (await WithStoreAsync(s => s.WouldExceedQuotaAsync(_access!, adding, ct)))
+        {
+            throw new ImapNoException("Mailbox is full", "OVERQUOTA");
+        }
+
         try
         {
             for (var n = 0; n < messages.Count; n++)

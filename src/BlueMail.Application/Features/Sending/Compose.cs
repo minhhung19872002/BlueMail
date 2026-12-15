@@ -394,6 +394,15 @@ public sealed class DraftService(BlueMailDbContext db, PgMailStore store, MimeCo
         }
 
         var bytes = await composer.BuildAsync(access, state, MessageBuilder.NewMessageId(settings.MailHostname), DateTimeOffset.UtcNow, includeBcc: true, makeLinks: false, ct);
+        // A new draft is a new message: it does not go past the quota (BUG-220). Saving one already there stays possible.
+        if (db.Entry(draft).State == EntityState.Added)
+        {
+            if (await store.WouldExceedQuotaAsync(access, bytes.Length, ct))
+            {
+                throw new ComposeException("mailbox_full");
+            }
+        }
+
         var stream = new MemoryStream(bytes, writable: false);
         var facts = MessageFacts.Extract(MimeMessage.Parse(stream), stream);
         stream.Position = 0;
@@ -574,6 +583,12 @@ public sealed class SendService(BlueMailDbContext db, PgMailStore store, SenderP
 
         // S/MIME problems (no certificate, a recipient without one) are told now, not after the undo window.
         await smime.PlanAsync(access, s, ct);
+
+        // A full mailbox does not send (PROMPT 2.5: the quota is checked when sending; the Sent copy would go past it, BUG-220).
+        if (await store.WouldExceedQuotaAsync(access, 0, ct))
+        {
+            throw new ComposeException("mailbox_full");
+        }
 
         // The organisation's daily sending limit (BUG-122: set by the platform, never applied). Counted when the send is accepted.
         if (!await sendingLimit.TryReserveAsync(access.TenantId, recipients.Count, 0, ct))

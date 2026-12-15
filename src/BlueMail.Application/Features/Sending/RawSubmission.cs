@@ -50,6 +50,11 @@ public sealed class RawSubmission(IServiceProvider sp, BlueMailDbContext db, PgM
             return new SubmissionReply(550, "5.7.1", "No mailbox for this account");
         }
 
+        if (await store.WouldExceedQuotaAsync(access, raw.Length, ct))
+        {
+            return new SubmissionReply(552, "5.2.2", "Mailbox full: the Sent copy does not fit; delete some mail"); // BUG-220
+        }
+
         var options = await senders.OptionsAsync(access, ct);
         var fromOption = options.FirstOrDefault(o => o.Address.Equals(from, StringComparison.OrdinalIgnoreCase));
         if (fromOption is null)

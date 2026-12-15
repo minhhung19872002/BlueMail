@@ -35,6 +35,12 @@ public sealed class PeriodicJobs(IServiceScopeFactory scopes, ILogger<PeriodicJo
     /// <summary>A greylisted triple that never came back is forgotten after this many days (D53).</summary>
     public const int GreylistDays = 2;
 
+    /// <summary>
+    /// A sent or discarded draft row (its whole composed state) goes after this many days (BUG-223). The dispatcher reads it again only
+    /// while its send is pending; the Sent copy is the mail.
+    /// </summary>
+    public const int FinishedDraftDays = 7;
+
     /// <summary>Every tenant's directory from BlueID (docs/13 B1): users delta, domains, licences.</summary>
     [DisableConcurrentExecution(timeoutInSeconds: 1800)]
     [AutomaticRetry(Attempts = 1)]
@@ -248,6 +254,32 @@ public sealed class PeriodicJobs(IServiceScopeFactory scopes, ILogger<PeriodicJo
         {
             n = await db.Database.ExecuteSqlAsync($"""
                 DELETE FROM mta.feedback_events WHERE id IN (SELECT id FROM mta.feedback_events WHERE received_at < {mail} LIMIT 5000)
+                """, ct);
+            deleted += n;
+        }
+        while (n > 0 && !ct.IsCancellationRequested);
+
+        var drafts = DateTimeOffset.UtcNow.AddDays(-FinishedDraftDays);
+        do
+        {
+            n = await db.Database.ExecuteSqlAsync($"""
+                DELETE FROM mail.drafts WHERE id IN (
+                  SELECT d.id FROM mail.drafts d
+                  WHERE d.deleted_at < {drafts}
+                    AND NOT EXISTS (SELECT 1 FROM mail.outgoing o WHERE o.draft_id = d.id AND o.status IN ('UNDO_WINDOW', 'SCHEDULED', 'SUBMITTING'))
+                  LIMIT 1000)
+                """, ct);
+            deleted += n;
+        }
+        while (n > 0 && !ct.IsCancellationRequested);
+
+        // Who got an auto reply: past VacationInterval a row changes nothing (the next mail is answered either way), it only keeps a
+        // stranger's address (BUG-223).
+        var replied = DateTimeOffset.UtcNow - Features.Rules.MailboxRules.VacationInterval;
+        do
+        {
+            n = await db.Database.ExecuteSqlAsync($"""
+                DELETE FROM mail.vacation_replies WHERE id IN (SELECT id FROM mail.vacation_replies WHERE last_replied_at < {replied} LIMIT 5000)
                 """, ct);
             deleted += n;
         }

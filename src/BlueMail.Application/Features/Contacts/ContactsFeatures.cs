@@ -188,7 +188,8 @@ public sealed class DeleteContactsHandler(BlueMailDbContext db, ICurrentUser me)
     public async Task<int> Handle(DeleteContactsCommand c, CancellationToken ct)
     {
         await db.ContactGroupMembers.Where(m => c.Ids.Contains(m.ContactId) && db.Contacts.Any(x => x.Id == m.ContactId && x.UserId == me.UserId)).ExecuteDeleteAsync(ct);
-        return await db.Contacts.Where(x => c.Ids.Contains(x.Id) && x.UserId == me.UserId).ExecuteUpdateAsync(x => x.SetProperty(y => y.DeletedAt, DateTimeOffset.UtcNow), ct);
+        // Removed for good (BUG-222): a soft-deleted contact kept other people's details, and its photo in storage, for ever.
+        return await db.Contacts.Where(x => c.Ids.Contains(x.Id) && x.UserId == me.UserId).ExecuteDeleteAsync(ct);
     }
 }
 
@@ -335,6 +336,8 @@ public sealed class ImportContactsHandler(BlueMailDbContext db, ICurrentUser me,
 
         var (created, merged, skipped) = (0, 0, 0);
         var groupIds = new Dictionary<string, Guid>(StringComparer.Ordinal);
+        // The bound is for all of a person's contacts, not each file (BUG-224): new ones stop at MaxContacts, merges go on.
+        var room = SaveContactHandler.MaxContacts - await db.Contacts.CountAsync(x => x.UserId == me.UserId, ct);
         foreach (var card in cards.Take(SaveContactHandler.MaxContacts))
         {
             if (string.IsNullOrWhiteSpace(card.DisplayName) && card.Emails.Count == 0)
@@ -353,8 +356,14 @@ public sealed class ImportContactsHandler(BlueMailDbContext db, ICurrentUser me,
                 existing.IsAutoSaved = false;
                 merged++;
             }
+            else if (room <= 0)
+            {
+                skipped++;
+                continue;
+            }
             else
             {
+                room--;
                 existing = new Contact { TenantId = me.TenantId, UserId = me.UserId, IsFavorite = card.Favorite };
                 ContactMapping.Apply(existing, card);
                 db.Contacts.Add(existing);
@@ -602,6 +611,12 @@ public sealed class ContactRecorder(BlueMailDbContext db)
                 .ExecuteUpdateAsync(c => c.SetProperty(x => x.ContactCount, x => x.ContactCount + 1).SetProperty(x => x.LastContactedAt, now), ct);
             if (updated == 0)
             {
+                if (await db.Contacts.IgnoreQueryFilters().CountAsync(c => c.TenantId == tenant && c.UserId == userId && c.DeletedAt == null, ct)
+                    >= SaveContactHandler.MaxContacts)
+                {
+                    continue; // BUG-224: auto-saved addresses stop at the bound too
+                }
+
                 var c = new Contact { TenantId = tenant, UserId = userId, IsAutoSaved = true, ContactCount = 1, LastContactedAt = now };
                 ContactMapping.Apply(c, new ContactCard { DisplayName = string.IsNullOrWhiteSpace(r.Name) ? r.Address : r.Name!, Emails = [new LabeledValue(r.Address, null)] });
                 db.Contacts.Add(c);

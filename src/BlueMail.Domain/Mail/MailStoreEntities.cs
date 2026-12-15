@@ -13,7 +13,10 @@ public class Mailbox : TenantEntity
     public MailboxOwnerKind OwnerKind { get; set; } = MailboxOwnerKind.User;
     public long HighestModseq { get; set; }
 
-    /// <summary>Recomputed from message sizes by query; never incremented by hand (PROMPT 2.5).</summary>
+    /// <summary>
+    /// Not maintained: usage is recomputed from message sizes by query (PROMPT 2.5, <c>MailboxQuota</c>). Never read it (BUG-221).
+    /// </summary>
+    [Obsolete("Usage is summed from mail.messages sizes; this column is never written (BUG-221).")]
     public long UsedBytes { get; set; }
 
     /// <summary>

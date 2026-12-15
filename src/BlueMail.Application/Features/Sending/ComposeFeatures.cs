@@ -438,8 +438,16 @@ public sealed class SaveSignatureValidator : AbstractValidator<SaveSignatureComm
 
 public sealed class SaveSignatureHandler(BlueMailDbContext db, ICurrentUser me) : IRequestHandler<SaveSignatureCommand, Guid>
 {
+    /// <summary>Signatures one person keeps (each up to 100 KB): without a bound, one account could fill the database (BUG-219).</summary>
+    public const int MaxSignatures = 100;
+
     public async Task<Guid> Handle(SaveSignatureCommand c, CancellationToken ct)
     {
+        if (c.Id is null && await db.Signatures.CountAsync(x => x.UserId == me.UserId, ct) >= MaxSignatures)
+        {
+            throw AppException.BadRequest("too_many_signatures");
+        }
+
         var s = c.Id is { } id
             ? await db.Signatures.FirstOrDefaultAsync(x => x.Id == id && x.UserId == me.UserId, ct) ?? throw AppException.NotFound("signature_not_found")
             : db.Signatures.Add(new Signature { TenantId = me.TenantId, UserId = me.UserId }).Entity;
@@ -477,7 +485,8 @@ public sealed class DeleteSignatureHandler(BlueMailDbContext db, ICurrentUser me
 {
     public async Task<Unit> Handle(DeleteSignatureCommand c, CancellationToken ct)
     {
-        var n = await db.Signatures.Where(x => x.Id == c.Id && x.UserId == me.UserId).ExecuteUpdateAsync(x => x.SetProperty(y => y.DeletedAt, DateTimeOffset.UtcNow), ct);
+        // Removed for good: a soft-deleted row kept its HTML for ever and let create-and-delete pass MaxSignatures (BUG-219).
+        var n = await db.Signatures.Where(x => x.Id == c.Id && x.UserId == me.UserId).ExecuteDeleteAsync(ct);
         return n == 0 ? throw AppException.NotFound("signature_not_found") : Unit.Value;
     }
 }
@@ -507,8 +516,16 @@ public sealed class SaveTemplateValidator : AbstractValidator<SaveTemplateComman
 
 public sealed class SaveTemplateHandler(BlueMailDbContext db, ICurrentUser me) : IRequestHandler<SaveTemplateCommand, Guid>
 {
+    /// <summary>Templates one person keeps (each up to 2 MB of HTML): bounded like signatures (BUG-219).</summary>
+    public const int MaxTemplates = 200;
+
     public async Task<Guid> Handle(SaveTemplateCommand c, CancellationToken ct)
     {
+        if (c.Id is null && await db.Templates.CountAsync(x => x.UserId == me.UserId, ct) >= MaxTemplates)
+        {
+            throw AppException.BadRequest("too_many_templates");
+        }
+
         var t = c.Id is { } id
             ? await db.Templates.FirstOrDefaultAsync(x => x.Id == id && x.UserId == me.UserId, ct) ?? throw AppException.NotFound("template_not_found")
             : db.Templates.Add(new MailTemplate { TenantId = me.TenantId, UserId = me.UserId }).Entity;
@@ -534,7 +551,7 @@ public sealed class DeleteTemplateHandler(BlueMailDbContext db, ICurrentUser me)
 {
     public async Task<Unit> Handle(DeleteTemplateCommand c, CancellationToken ct)
     {
-        var n = await db.Templates.Where(x => x.Id == c.Id && x.UserId == me.UserId).ExecuteUpdateAsync(x => x.SetProperty(y => y.DeletedAt, DateTimeOffset.UtcNow), ct);
+        var n = await db.Templates.Where(x => x.Id == c.Id && x.UserId == me.UserId).ExecuteDeleteAsync(ct); // BUG-219, as signatures
         return n == 0 ? throw AppException.NotFound("template_not_found") : Unit.Value;
     }
 }

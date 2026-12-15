@@ -160,10 +160,11 @@ public sealed class GetCenterReportHandler(BlueMailDbContext db) : IRequestHandl
                 var page = await (from u in db.Users.AsNoTracking()
                                   join m in db.Mailboxes.AsNoTracking() on u.Id equals m.OwnerId
                                   where u.DeletedAt == null && m.OwnerKind == MailboxOwnerKind.User && m.DeletedAt == null
-                                  orderby m.UsedBytes descending, u.Id
+                                  let used = db.Messages.Where(x => x.MailboxId == m.Id && x.ExpungedAt == null && x.DeletedAt == null).Sum(x => (long?)x.Size) ?? 0
+                                  orderby used descending, u.Id
                                   select new
                                   {
-                                      u.Id, u.BlueIdSub, u.DisplayName, u.PrimaryEmail, m.UsedBytes, m.QuotaBytes,
+                                      u.Id, u.BlueIdSub, u.DisplayName, u.PrimaryEmail, UsedBytes = used, m.QuotaBytes,
                                       Messages = db.Messages.Count(x => x.MailboxId == m.Id && x.ExpungedAt == null && x.DeletedAt == null),
                                       Last = db.UserActivityDays.Where(a => a.UserId == u.Id).Max(a => (DateOnly?)a.Day),
                                   }).Skip(offset).Take(take + 1).ToListAsync(ct);

@@ -256,9 +256,11 @@ public sealed class AdminCenterTests(StackFixture stack)
         await using (var scope = stack.BlueIdApi.Services.CreateAsyncScope())
         {
             var db = scope.ServiceProvider.GetRequiredService<BlueMail.Infrastructure.Persistence.BlueMailDbContext>();
+            // BUG-221: real mail fills 95 % of the quota (used_bytes was never written, so the test set it by hand).
+            var size = await PutMailAsync(scope.ServiceProvider, tenant, user);
             await Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.ExecuteUpdateAsync(
                 Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.IgnoreQueryFilters(db.Mailboxes).Where(m => m.TenantId == tenant && m.OwnerId == user),
-                s => s.SetProperty(m => m.UsedBytes, m => m.QuotaBytes / 100 * 95));
+                s => s.SetProperty(m => m.QuotaBytes, size * 100 / 95));
             db.ForwardingAddresses.Add(new BlueMail.Domain.Mail.ForwardingAddress
             {
                 TenantId = tenant, UserId = user, TargetEmail = "me@outside.example", VerifiedAt = DateTimeOffset.UtcNow, IsActive = true,
@@ -352,6 +354,7 @@ public sealed class AdminCenterTests(StackFixture stack)
         using var _c = center;
         var today = DateOnly.FromDateTime(DateTime.UtcNow);
         var yesterday = today.AddDays(-1);
+        long storedBytes;
         await using (var scope = stack.BlueIdApi.Services.CreateAsyncScope())
         {
             var db = scope.ServiceProvider.GetRequiredService<BlueMail.Infrastructure.Persistence.BlueMailDbContext>();
@@ -376,9 +379,7 @@ public sealed class AdminCenterTests(StackFixture stack)
             }
 
             await db.SaveChangesAsync();
-            await Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.ExecuteUpdateAsync(
-                Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.IgnoreQueryFilters(db.Mailboxes).Where(m => m.TenantId == tenant && m.OwnerId == user),
-                s => s.SetProperty(m => m.UsedBytes, 12345L));
+            storedBytes = await PutMailAsync(scope.ServiceProvider, tenant, user); // BUG-221: usage is the mail's size
         }
 
         center.DefaultRequestHeaders.AcceptLanguage.ParseAdd("vi");
@@ -404,7 +405,7 @@ public sealed class AdminCenterTests(StackFixture stack)
         var usage = (await Body(await center.GetAsync("/blueadmin/v1/reports/mailboxUsage?top=1"))).GetProperty("data");
         var row = usage.GetProperty("rows")[0];
         row.GetProperty("user").GetProperty("id").GetString().Should().Be(user.ToString());
-        row.GetProperty("storageUsed").GetInt64().Should().Be(12345);
+        row.GetProperty("storageUsed").GetInt64().Should().Be(storedBytes);
         row.GetProperty("lastActivity").GetString().Should().Be(today.ToString("yyyy-MM-dd"));
 
         using var csvRequest = new HttpRequestMessage(HttpMethod.Get, "/blueadmin/v1/reports/mailActivity?period=D7");
@@ -1376,5 +1377,22 @@ public sealed class AdminCenterTests(StackFixture stack)
         var refused = await me.PostAsync("/api/v1/me/feedback", Json("""{"kind":"SUGGESTION","text":"Thêm chế độ tối","area":"settings","platform":"web","contactAllowed":false}"""));
         refused.StatusCode.Should().Be(HttpStatusCode.Forbidden);
         (await refused.Content.ReadAsStringAsync()).Should().Contain("feedback_disabled");
+    }
+
+    /// <summary>Delivers one real message to the person's mailbox and returns its stored size.</summary>
+    internal static async Task<long> PutMailAsync(IServiceProvider sp, Guid tenant, Guid user)
+    {
+        var db = sp.GetRequiredService<BlueMail.Infrastructure.Persistence.BlueMailDbContext>();
+        var store = sp.GetRequiredService<BlueMail.MailStore.PgMailStore>();
+        var mailbox = await Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.SingleAsync(
+            Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.IgnoreQueryFilters(db.Mailboxes), m => m.OwnerId == user && m.TenantId == tenant);
+        var s = new MemoryStream(System.Text.Encoding.UTF8.GetBytes(
+            $"From: a@partner.test\r\nTo: b@center.test\r\nSubject: size\r\nMessage-ID: <{Guid.NewGuid():N}@partner.test>\r\n\r\n{new string('x', 4000)}\r\n"));
+        var facts = BlueMail.MailStore.MessageFacts.Extract(BlueMail.Mime.MimeMessage.Parse(s), s);
+        s.Position = 0;
+        var id = (await store.DeliverAsync(new BlueMail.MailStore.DeliveryRequest(tenant, s, facts,
+            [new BlueMail.MailStore.MailboxDelivery(mailbox.Id, [BlueMail.Domain.Mail.SystemLabels.Inbox], Seen: true, Draft: false)], DateTimeOffset.UtcNow)))[0].MessageId;
+        return await Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.SingleAsync(
+            Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.IgnoreQueryFilters(db.Messages).Where(m => m.Id == id).Select(m => m.Size));
     }
 }

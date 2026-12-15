@@ -337,6 +337,12 @@ internal sealed partial class ImportRun
 
                 if (target is null)
                 {
+                    if (await _db.Contacts.IgnoreQueryFilters().CountAsync(x => x.UserId == job.UserId && x.DeletedAt == null, ct) >= SaveContactHandler.MaxContacts)
+                    {
+                        counts.Skipped++; // BUG-224, as the web
+                        continue;
+                    }
+
                     target = _db.Contacts.Add(new Contact { Id = Guid.NewGuid(), TenantId = job.TenantId, UserId = job.UserId, CreatedAt = DateTimeOffset.UtcNow }).Entity;
                     counts.Imported++;
                 }
@@ -498,6 +504,12 @@ internal sealed partial class ImportRun
                 if (target is null)
                 {
                     var names = await _db.Signatures.IgnoreQueryFilters().Where(x => x.UserId == job.UserId && x.DeletedAt == null).Select(x => x.Name).ToListAsync(ct);
+                    if (names.Count >= Sending.SaveSignatureHandler.MaxSignatures)
+                    {
+                        counts.Skipped++; // the same bound as the web (BUG-219)
+                        continue;
+                    }
+
                     var name = s.Name.Length > 90 ? s.Name[..90] : s.Name;
                     for (var n = 2; names.Contains(name, StringComparer.OrdinalIgnoreCase); n++)
                     {

@@ -387,6 +387,33 @@ public class ComplianceMigrationTests(StackFixture stack)
             .ToListAsync()).Should().Contain($"takeout-{tag}", "a file without labels goes under a label named after it");
     }
 
+    [Fact]
+    public async Task An_import_does_not_go_past_the_quota()
+    {
+        // BUG-220: imports added mail past the quota, which only incoming mail checked.
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        using var file = new MemoryStream();
+        var body = $"From: a@x.test\r\nSubject: full {tag}\r\nMessage-ID: <f{tag}@x>\r\n\r\nHello\r\n";
+        await Mbox.WriteMessageAsync(file, "a@x.test", DateTimeOffset.UtcNow, new MemoryStream(Encoding.UTF8.GetBytes(body)), default);
+        using var api = await Client("ngoc@bluemail.test");
+        var upload = await UploadAsync("ngoc@bluemail.test", $"full-{tag}.mbox", file.ToArray());
+        var (_, _, mailbox) = await Who("ngoc@bluemail.test");
+        var quota = await Db(db => db.Mailboxes.IgnoreQueryFilters().Where(m => m.Id == mailbox).Select(m => m.QuotaBytes).SingleAsync());
+        try
+        {
+            await Db(db => db.Mailboxes.IgnoreQueryFilters().Where(m => m.Id == mailbox).ExecuteUpdateAsync(x => x.SetProperty(m => m.QuotaBytes, 1L)));
+            var id = (await Data(await api.PostAsJsonAsync("/api/v1/me/imports/file", new { uploadId = upload }))).GetGuid();
+            var job = await WaitJob(api, "/api/v1/me/imports", id);
+            job.GetProperty("imported").GetInt32().Should().Be(0);
+            (await Db(db => db.ImportErrors.IgnoreQueryFilters().Where(e => e.JobId == id).Select(e => e.Code).ToListAsync())).Should().Equal("mailbox_full");
+            (await Db(db => db.Messages.IgnoreQueryFilters().AnyAsync(m => m.MailboxId == mailbox && m.Subject == "full " + tag))).Should().BeFalse();
+        }
+        finally
+        {
+            await Db(db => db.Mailboxes.IgnoreQueryFilters().Where(m => m.Id == mailbox).ExecuteUpdateAsync(x => x.SetProperty(m => m.QuotaBytes, quota)));
+        }
+    }
+
     private async Task<Guid> DeliverAsync(string email, string subject, DateTimeOffset received, params string[] labels)
     {
         var (tenant, _, mailbox) = await Who(email);

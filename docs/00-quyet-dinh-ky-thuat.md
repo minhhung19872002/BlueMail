@@ -795,7 +795,7 @@ cho mỗi người nhận của mỗi thư. Không có gì xoá chúng: bảng l
 Quyết định: job Hangfire `logs-retention` (03:25 UTC mỗi ngày, `PeriodicJobs.PruneLogsAsync`) xoá theo lô 5000 dòng: nhật ký đăng nhập quá
 90 ngày (`LoginEventDays`, như nhật ký đăng nhập của Entra ID bản trả phí), nhật ký thư quá 182 ngày (`MailLogDays`, dài hơn kỳ báo cáo dài
 nhất D180 của docs/15), bộ ba greylist chưa bao giờ qua sau 2 ngày (`GreylistDays`; bộ ba đã qua được giữ để người gửi thật không bị hoãn lại), hàng đợi gửi ra ngoài `mta.outbound_*` và
-`mta.feedback_events` theo hạn của nhật ký thư (182 ngày; thư còn người nhận QUEUED/DEFERRED được giữ, BUG-217). Chỉ mục mới `ix_login_events_occurred_at`; nhật ký thư xoá theo từng tenant dọc chỉ mục `(tenant_id, occurred_at)`.
+`mta.feedback_events` theo hạn của nhật ký thư (182 ngày; thư còn người nhận QUEUED/DEFERRED được giữ, BUG-217). Nháp đã gửi hoặc đã bỏ (`mail.drafts` có `deleted_at`, giữ toàn bộ nội dung soạn) quá 7 ngày (`FinishedDraftDays`) trừ khi còn lượt gửi đang chờ, và `mail.vacation_replies` quá `VacationInterval` (BUG-223). Chỉ mục mới `ix_login_events_occurred_at`; nhật ký thư xoá theo từng tenant dọc chỉ mục `(tenant_id, occurred_at)`.
 Nhật ký kiểm toán (`audit.audit_logs`) không đổi: chỉ ghi thêm, trigger chặn xoá. Phép thử: integration
 `AdminConsoleTests.Sign_in_and_mail_logs_are_kept_for_a_limited_time` (đỏ khi bỏ).
 

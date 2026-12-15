@@ -1435,5 +1435,95 @@ public class SendingTests(StackFixture stack)
         refused.StatusCode.Should().Be(HttpStatusCode.BadRequest);
         (await refused.Content.ReadAsStringAsync()).Should().Contain("resend_not_mine");
     }
-}
 
+    [Fact]
+    public async Task Signatures_and_templates_are_bounded_per_person()
+    {
+        // BUG-219: each may hold 100 KB / 2 MB of HTML, and there was no limit on how many; one account could fill the database.
+        var tag = "cap-" + Guid.NewGuid().ToString("N")[..8];
+        Guid user, tenant;
+        await using (var scope = stack.ApiScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<BlueMailDbContext>();
+            var u = await db.Users.IgnoreQueryFilters().SingleAsync(x => x.PrimaryEmail == "tuan@bluemail.test");
+            (user, tenant) = (u.Id, u.TenantId);
+            var haveSig = await db.Signatures.IgnoreQueryFilters().CountAsync(x => x.UserId == user && x.DeletedAt == null);
+            var haveTpl = await db.Templates.IgnoreQueryFilters().CountAsync(x => x.UserId == user && x.DeletedAt == null);
+            for (var i = haveSig; i < SaveSignatureHandler.MaxSignatures; i++)
+            {
+                db.Signatures.Add(new Signature { TenantId = tenant, UserId = user, Name = $"{tag}-{i}", Html = "<p>x</p>" });
+            }
+
+            for (var i = haveTpl; i < SaveTemplateHandler.MaxTemplates; i++)
+            {
+                db.Templates.Add(new MailTemplate { TenantId = tenant, UserId = user, Name = $"{tag}-{i}", Subject = "s", Html = "<p>x</p>" });
+            }
+
+            await db.SaveChangesAsync();
+        }
+
+        try
+        {
+            using var api = await Client("tuan@bluemail.test");
+            var sig = await api.PostAsJsonAsync("/api/v1/mail/signatures", new { name = tag + "-one-more", html = "<p>x</p>", isDefaultNew = false, isDefaultReply = false });
+            sig.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+            (await sig.Content.ReadAsStringAsync()).Should().Contain("too_many_signatures");
+            var tpl = await api.PostAsJsonAsync("/api/v1/mail/templates", new { name = tag + "-one-more", subject = "s", html = "<p>x</p>" });
+            tpl.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+            (await tpl.Content.ReadAsStringAsync()).Should().Contain("too_many_templates");
+
+            // Changing one that exists still works.
+            Guid existing;
+            await using (var scope = stack.ApiScope())
+            {
+                existing = await scope.ServiceProvider.GetRequiredService<BlueMailDbContext>().Signatures.IgnoreQueryFilters()
+                    .Where(x => x.UserId == user && x.Name == tag + "-1").Select(x => x.Id).SingleAsync();
+            }
+
+            (await api.PostAsJsonAsync("/api/v1/mail/signatures", new { id = existing, name = tag + "-renamed", html = "<p>y</p>", isDefaultNew = false, isDefaultReply = false }))
+                .StatusCode.Should().Be(HttpStatusCode.OK);
+
+            // Deleting removes the row: nothing is kept, and the freed place can be used again.
+            (await api.DeleteAsync($"/api/v1/mail/signatures/{existing}")).StatusCode.Should().Be(HttpStatusCode.OK);
+            await using (var scope = stack.ApiScope())
+            {
+                (await scope.ServiceProvider.GetRequiredService<BlueMailDbContext>().Signatures.IgnoreQueryFilters().AnyAsync(x => x.Id == existing))
+                    .Should().BeFalse();
+            }
+
+            (await api.PostAsJsonAsync("/api/v1/mail/signatures", new { name = tag + "-again", html = "<p>x</p>", isDefaultNew = false, isDefaultReply = false }))
+                .StatusCode.Should().Be(HttpStatusCode.OK);
+        }
+        finally
+        {
+            await using var scope = stack.ApiScope();
+            var db = scope.ServiceProvider.GetRequiredService<BlueMailDbContext>();
+            await db.Signatures.IgnoreQueryFilters().Where(x => x.UserId == user && x.Name.StartsWith(tag)).ExecuteDeleteAsync();
+            await db.Templates.IgnoreQueryFilters().Where(x => x.UserId == user && x.Name.StartsWith(tag)).ExecuteDeleteAsync();
+        }
+    }
+
+    [Fact]
+    public async Task A_full_mailbox_does_not_send()
+    {
+        // BUG-220: PROMPT 2.5 checks the quota when sending too; the Sent copy went past it.
+        using var priya = await Client("priya@acme.test");
+        var draftId = await SaveDraft(priya, new { to = new[] { new { name = (string?)null, address = "partner1@partner.test" } }, subject = "full " + Guid.NewGuid().ToString("N")[..8], html = "<p>x</p>" });
+        var mailbox = await Db(db => db.Mailboxes.IgnoreQueryFilters().Where(m => m.OwnerKind == MailboxOwnerKind.User && m.DeletedAt == null
+            && db.Users.IgnoreQueryFilters().Any(u => u.Id == m.OwnerId && u.PrimaryEmail == "priya@acme.test")).Select(m => new { m.Id, m.QuotaBytes }).FirstAsync());
+        try
+        {
+            await Db(db => db.Mailboxes.IgnoreQueryFilters().Where(m => m.Id == mailbox.Id).ExecuteUpdateAsync(s => s.SetProperty(m => m.QuotaBytes, 1L)));
+            var refused = await priya.PostAsJsonAsync($"/api/v1/mail/drafts/{draftId}/send", new { undoSeconds = 5 });
+            refused.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+            (await refused.Content.ReadAsStringAsync()).Should().Contain("mailbox_full");
+            var newDraft = await priya.PostAsJsonAsync("/api/v1/mail/drafts", new { state = new { subject = "another", html = "<p>y</p>" } });
+            newDraft.StatusCode.Should().Be(HttpStatusCode.BadRequest, "a new draft is a new message");
+            (await newDraft.Content.ReadAsStringAsync()).Should().Contain("mailbox_full");
+        }
+        finally
+        {
+            await Db(db => db.Mailboxes.IgnoreQueryFilters().Where(m => m.Id == mailbox.Id).ExecuteUpdateAsync(s => s.SetProperty(m => m.QuotaBytes, mailbox.QuotaBytes)));
+        }
+    }
+}

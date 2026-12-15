@@ -47,6 +47,12 @@ public sealed class MailImporter(BlueMailDbContext db, PgMailStore store, IFileS
             return (ImportOutcome.Failed, "too_large");
         }
 
+        // The quota holds for imports too (BUG-220): the administrator raises it first when a larger mailbox moves here.
+        if (await store.WouldExceedQuotaAsync(access, item.Content.Length, ct))
+        {
+            return (ImportOutcome.Failed, "mailbox_full");
+        }
+
         item.Content.Position = 0;
         var sha = await SHA256.HashDataAsync(item.Content, ct);
         item.Content.Position = 0;

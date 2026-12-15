@@ -154,7 +154,12 @@ internal sealed class CardBuilder(BlueMailDbContext db, string web, CultureInfo 
         }
 
         var box = await db.Mailboxes.AsNoTracking().Where(m => m.OwnerId == s.Id && m.DeletedAt == null)
-            .Select(m => new { m.QuotaBytes, m.UsedBytes, m.ImapEnabled }).FirstOrDefaultAsync(ct);
+            .Select(m => new
+            {
+                m.QuotaBytes,
+                UsedBytes = db.Messages.Where(x => x.MailboxId == m.Id && x.ExpungedAt == null && x.DeletedAt == null).Sum(x => (long?)x.Size) ?? 0,
+                m.ImapEnabled,
+            }).FirstOrDefaultAsync(ct);
         var quotaLimits = new Dictionary<string, object> { ["min"] = CardData.MinQuota, ["max"] = CardData.MaxQuota };
 
         if (s.User is { } user)

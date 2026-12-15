@@ -250,7 +250,8 @@ public sealed class BlueIdMailTenantStatus(BlueMailDbContext db) : IBlueIdTenant
 
         var mailboxes = db.Mailboxes.IgnoreQueryFilters().Where(m => m.TenantId == id && m.DeletedAt == null);
         var active = await mailboxes.CountAsync(m => m.OwnerKind == MailboxOwnerKind.User && m.LockedAt == null, ct);
-        var bytes = await mailboxes.SumAsync(m => (long?)m.UsedBytes, ct) ?? 0;
+        var bytes = await db.Messages.IgnoreQueryFilters().Where(x => x.TenantId == id && x.ExpungedAt == null && x.DeletedAt == null
+            && mailboxes.Any(m => m.Id == x.MailboxId)).SumAsync(x => (long?)x.Size, ct) ?? 0; // BUG-221
         return new BlueIdTenantStatus(true, active, bytes);
     }
 }

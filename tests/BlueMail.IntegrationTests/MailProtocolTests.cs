@@ -780,4 +780,25 @@ public class MailProtocolTests(StackFixture stack)
         await server;
         listener.Stop();
     }
+
+    [Fact]
+    public async Task Append_to_a_full_mailbox_answers_overquota() =>
+        await RawImapAsync("tuan@bluemail.test", "tuan tuan tuan tuan", async Run =>
+        {
+            // BUG-220: mail programs added mail past the quota, which only incoming mail checked.
+            await using var scope = stack.ApiScope();
+            var db = scope.ServiceProvider.GetRequiredService<BlueMailDbContext>();
+            var mailbox = await db.Mailboxes.IgnoreQueryFilters().Where(m => m.OwnerKind == BlueMail.Domain.Mail.MailboxOwnerKind.User && m.DeletedAt == null
+                && db.Users.IgnoreQueryFilters().Any(u => u.Id == m.OwnerId && u.PrimaryEmail == "tuan@bluemail.test")).Select(m => new { m.Id, m.QuotaBytes }).FirstAsync();
+            var msg = $"From: a@doitac.test\r\nSubject: full\r\nMessage-ID: <{Guid.NewGuid()}@t>\r\n\r\nfull\r\n";
+            try
+            {
+                await db.Mailboxes.IgnoreQueryFilters().Where(m => m.Id == mailbox.Id).ExecuteUpdateAsync(s => s.SetProperty(m => m.QuotaBytes, 1L));
+                (await Run($"APPEND INBOX {{{System.Text.Encoding.UTF8.GetByteCount(msg)}+}}\r\n{msg}"))[^1].Should().Contain(" NO [OVERQUOTA]");
+            }
+            finally
+            {
+                await db.Mailboxes.IgnoreQueryFilters().Where(m => m.Id == mailbox.Id).ExecuteUpdateAsync(s => s.SetProperty(m => m.QuotaBytes, mailbox.QuotaBytes));
+            }
+        });
 }

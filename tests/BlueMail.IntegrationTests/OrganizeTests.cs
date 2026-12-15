@@ -193,6 +193,7 @@ public class OrganizeTests(StackFixture stack)
         var members = await Data(await api.GetAsync($"/api/v1/contacts?groupId={groupId}"));
         members.GetProperty("items").EnumerateArray().Select(c => c.GetProperty("id").GetGuid()).Should().BeEquivalentTo([inGroup, leaving]);
         (await Data(await api.PostAsJsonAsync("/api/v1/contacts/delete", new { ids = new[] { leaving } }))).GetInt32().Should().Be(1);
+        (await Db(db => db.Contacts.IgnoreQueryFilters().AnyAsync(x => x.Id == leaving))).Should().BeFalse("a deleted contact is gone, not hidden (BUG-222)");
         var groups = await Data(await api.GetAsync("/api/v1/contacts/groups"));
         var mine = groups.EnumerateArray().Single(g => g.GetProperty("id").GetGuid() == groupId);
         mine.GetProperty("members").GetInt32().Should().Be(1, "a deleted contact leaves its groups");
@@ -253,6 +254,34 @@ public class OrganizeTests(StackFixture stack)
     {
         public static IReadOnlyList<string> Categories(string vcf, string name) =>
             BlueMail.Application.Features.Contacts.VCard.Read(vcf).Single(c => c.DisplayName == name).Categories;
+    }
+
+    [Fact]
+    public async Task Importing_contacts_stops_at_the_bound_for_all_of_them()
+    {
+        // BUG-224: MaxContacts was applied to each file, so importing again and again had no limit.
+        var tag = "cap" + Guid.NewGuid().ToString("N")[..8];
+        var who = await Db(db => db.Users.IgnoreQueryFilters().Where(u => u.PrimaryEmail == "thao@bluemail.test").Select(u => new { u.Id, u.TenantId }).SingleAsync());
+        try
+        {
+            await Db(async db =>
+            {
+                var have = await db.Contacts.IgnoreQueryFilters().CountAsync(x => x.UserId == who.Id && x.DeletedAt == null);
+                db.Contacts.AddRange(Enumerable.Range(0, BlueMail.Application.Features.Contacts.SaveContactHandler.MaxContacts - have).Select(i =>
+                    new BlueMail.Domain.Contacts.Contact { TenantId = who.TenantId, UserId = who.Id, DisplayName = $"{tag} {i}" }));
+                return await db.SaveChangesAsync();
+            });
+
+            using var api = await Client("thao@bluemail.test");
+            var vcf = $"BEGIN:VCARD\r\nVERSION:3.0\r\nFN:{tag} new\r\nEMAIL:{tag}@acme.test\r\nEND:VCARD\r\n";
+            using var form = new MultipartFormDataContent { { new ByteArrayContent(Encoding.UTF8.GetBytes(vcf)), "file", "c.vcf" } };
+            var r = await Data(await api.PostAsync("/api/v1/contacts/import", form));
+            (r.GetProperty("created").GetInt32(), r.GetProperty("skipped").GetInt32()).Should().Be((0, 1));
+        }
+        finally
+        {
+            await Db(db => db.Contacts.IgnoreQueryFilters().Where(x => x.UserId == who.Id && x.DisplayName.StartsWith(tag)).ExecuteDeleteAsync());
+        }
     }
 
     [Fact]

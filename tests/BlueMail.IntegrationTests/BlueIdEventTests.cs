@@ -186,7 +186,14 @@ public sealed class BlueIdEventTests(StackFixture stack)
     [Fact]
     public async Task Tenant_status_answers_blueid_only()
     {
-        var (_, tid, _) = await KnownPersonAsync(licensed: true);
+        var (_, tid, email) = await KnownPersonAsync(licensed: true);
+        long stored;
+        await using (var scope = stack.BlueIdApi.Services.CreateAsyncScope())
+        {
+            var person = await scope.ServiceProvider.GetRequiredService<BlueMailDbContext>().Users.IgnoreQueryFilters().SingleAsync(u => u.PrimaryEmail == email);
+            stored = await AdminCenterTests.PutMailAsync(scope.ServiceProvider, person.TenantId, person.Id);
+        }
+
         using var c = stack.BlueIdApi.CreateClient();
         (await c.GetAsync($"/blueid/tenants/{tid}/status")).StatusCode.Should().Be(HttpStatusCode.Unauthorized);
 
@@ -197,6 +204,7 @@ public sealed class BlueIdEventTests(StackFixture stack)
         var json = JsonDocument.Parse(body).RootElement;
         json.GetProperty("provisioned").GetBoolean().Should().BeTrue();
         json.GetProperty("activeUsers").GetInt64().Should().Be(1);
+        json.GetProperty("storageBytes").GetInt64().Should().Be(stored, "usage is the mail's size (BUG-221)");
 
         c.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", stack.BlueId.StatusToken(Guid.NewGuid().ToString()));
         (await c.GetAsync($"/blueid/tenants/{tid}/status")).StatusCode.Should().Be(HttpStatusCode.Unauthorized, "the token is for another tenant");

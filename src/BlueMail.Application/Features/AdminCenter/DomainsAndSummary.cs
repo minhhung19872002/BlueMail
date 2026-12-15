@@ -120,7 +120,10 @@ public sealed class GetCenterSummaryHandler(BlueMailDbContext db, ICurrentUser m
             new(key, "mail.center.summary." + key, CenterText.Of("mail.center.summary." + key, c), value, unit, limit);
 
         var mailboxes = await db.Mailboxes.AsNoTracking().Where(m => m.DeletedAt == null)
-            .GroupBy(m => m.OwnerKind).Select(g => new { Kind = g.Key, Count = g.Count(), Used = g.Sum(m => m.UsedBytes) }).ToListAsync(ct);
+            .GroupBy(m => m.OwnerKind).Select(g => new { Kind = g.Key, Count = g.Count() }).ToListAsync(ct);
+        // Usage is recomputed from message sizes (PROMPT 2.5); mailboxes.used_bytes was never written (BUG-221).
+        var storageUsed = await db.Messages.AsNoTracking().Where(x => x.ExpungedAt == null && x.DeletedAt == null)
+            .Where(x => db.Mailboxes.Any(m => m.Id == x.MailboxId && m.DeletedAt == null)).SumAsync(x => (long?)x.Size, ct) ?? 0;
         var rooms = await db.Rooms.AsNoTracking().CountAsync(r => r.DeletedAt == null && !r.Disabled, ct);
         var tenantQuota = await db.Tenants.AsNoTracking().Where(t => t.Id == me.TenantId).Select(t => t.StorageQuotaBytes).FirstOrDefaultAsync(ct);
         var metrics = new List<CenterMetricDto>
@@ -128,7 +131,7 @@ public sealed class GetCenterSummaryHandler(BlueMailDbContext db, ICurrentUser m
             Metric("mailboxes", mailboxes.Where(m => m.Kind == MailboxOwnerKind.User).Sum(m => m.Count), "count"),
             Metric("sharedMailboxes", mailboxes.Where(m => m.Kind == MailboxOwnerKind.Shared).Sum(m => m.Count), "count"),
             Metric("rooms", rooms, "count"),
-            Metric("storageUsed", mailboxes.Sum(m => m.Used), "bytes", tenantQuota > 0 ? tenantQuota : null),
+            Metric("storageUsed", storageUsed, "bytes", tenantQuota > 0 ? tenantQuota : null),
         };
 
         var actions = new List<CenterActionDto>();
@@ -172,7 +175,8 @@ public sealed class GetCenterSummaryHandler(BlueMailDbContext db, ICurrentUser m
             }
         }
 
-        var nearlyFull = await db.Mailboxes.AsNoTracking().CountAsync(m => m.DeletedAt == null && m.QuotaBytes > 0 && m.UsedBytes * 10 > m.QuotaBytes * 9, ct);
+        var nearlyFull = await db.Mailboxes.AsNoTracking().CountAsync(m => m.DeletedAt == null && m.QuotaBytes > 0
+            && (db.Messages.Where(x => x.MailboxId == m.Id && x.ExpungedAt == null && x.DeletedAt == null).Sum(x => (long?)x.Size) ?? 0) * 10 > m.QuotaBytes * 9, ct);
         if (nearlyFull > 0)
         {
             Act("MAIL_MAILBOX_NEARLY_FULL", "WARNING", "nearlyFull", nearlyFull, web + "/admin/users", new CenterTargetDto("tenant", me.TenantId.ToString()),

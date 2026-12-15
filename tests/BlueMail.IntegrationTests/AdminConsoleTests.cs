@@ -369,6 +369,7 @@ public class AdminConsoleTests(StackFixture stack)
         var tenant = (await Resolve("lan@bluemail.test")).TenantId;
         var tag = Guid.NewGuid().ToString("N")[..8];
         var now = DateTimeOffset.UtcNow;
+        List<Guid> drafts;
         await using (var scope = stack.ApiScope())
         {
             var db = scope.ServiceProvider.GetRequiredService<BlueMailDbContext>();
@@ -403,6 +404,32 @@ public class AdminConsoleTests(StackFixture stack)
             Outbound("pending", Application.Jobs.PeriodicJobs.MailLogDays + 1, BlueMail.Domain.Mail.RecipientDeliveryStatus.Deferred);
             Outbound("recent", Application.Jobs.PeriodicJobs.MailLogDays - 1, BlueMail.Domain.Mail.RecipientDeliveryStatus.Bounced);
 
+            // A sent or discarded draft kept its whole composed text (BUG-223); one whose send is still pending stays.
+            var mailbox = (await Resolve("lan@bluemail.test")).MailboxIds[0];
+            var lan = await db.Mailboxes.IgnoreQueryFilters().Where(m => m.Id == mailbox).Select(m => m.OwnerId).SingleAsync();
+            Guid Draft(string name, int? deletedDaysAgo)
+            {
+                var id = Guid.NewGuid();
+                db.Drafts.Add(new BlueMail.Domain.Mail.Draft
+                {
+                    Id = id, TenantId = tenant, MailboxId = mailbox, UserId = lan, State = $$"""{"subject":"{{tag}}-{{name}}"}""",
+                    DeletedAt = deletedDaysAgo is { } d ? now.AddDays(-d) : null,
+                });
+                return id;
+            }
+
+            var gone = Draft("sent-long-ago", Application.Jobs.PeriodicJobs.FinishedDraftDays + 1);
+            drafts = [gone, Draft("sent-lately", 1), Draft("open", null)];
+            var scheduled = Draft("scheduled", Application.Jobs.PeriodicJobs.FinishedDraftDays + 1);
+            drafts.Add(scheduled);
+            db.VacationReplies.Add(new BlueMail.Domain.Mail.VacationReply { TenantId = tenant, UserId = lan, Sender = tag + "-old@x.test", LastRepliedAt = now.AddDays(-5) });
+            db.VacationReplies.Add(new BlueMail.Domain.Mail.VacationReply { TenantId = tenant, UserId = lan, Sender = tag + "-new@x.test", LastRepliedAt = now.AddDays(-1) });
+            db.Outgoing.Add(new BlueMail.Domain.Mail.Outgoing
+            {
+                TenantId = tenant, UserId = lan, MailboxId = mailbox, DraftId = scheduled, FromAddress = "lan@bluemail.test",
+                Status = BlueMail.Domain.Mail.OutgoingStatus.Scheduled, SendAt = now.AddDays(30), RfcMessageId = $"<{tag}@bluemail.test>",
+            });
+
             await db.SaveChangesAsync();
         }
 
@@ -418,6 +445,13 @@ public class AdminConsoleTests(StackFixture stack)
             .Should().Equal([tag + "-pending@bluemail.test", tag + "-recent@bluemail.test"], "a recipient still waiting keeps its message");
         (await Db(db => db.FeedbackEvents.IgnoreQueryFilters().Where(e => e.Rcpt.StartsWith(tag)).Select(e => e.Rcpt).ToListAsync()))
             .Should().Equal([tag + "-recent@doitac.test"]);
+        (await Db(db => db.Drafts.IgnoreQueryFilters().Where(d => drafts.Contains(d.Id)).Select(d => d.Id).ToListAsync()))
+            .Should().BeEquivalentTo(drafts.Skip(1), "only the draft sent long ago, with no send pending, goes");
+        await Db(db => db.Outgoing.IgnoreQueryFilters().Where(o => o.RfcMessageId == $"<{tag}@bluemail.test>").ExecuteDeleteAsync());
+        await Db(db => db.Drafts.IgnoreQueryFilters().Where(d => drafts.Contains(d.Id)).ExecuteDeleteAsync());
+        (await Db(db => db.VacationReplies.IgnoreQueryFilters().Where(v => v.Sender.StartsWith(tag)).Select(v => v.Sender).ToListAsync()))
+            .Should().Equal([tag + "-new@x.test"], "past the interval a row only keeps a stranger's address");
+        await Db(db => db.VacationReplies.IgnoreQueryFilters().Where(v => v.Sender.StartsWith(tag)).ExecuteDeleteAsync());
     }
 
     [Fact]

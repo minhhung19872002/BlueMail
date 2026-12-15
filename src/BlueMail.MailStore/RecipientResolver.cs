@@ -207,17 +207,6 @@ public sealed class RecipientResolver(BlueMailDbContext db, IAddressDirectory? d
             return r;
         }
 
-        var mb = r.MailboxIds[0];
-        var quota = await db.Mailboxes.IgnoreQueryFilters().AsNoTracking().Where(m => m.Id == mb)
-            .Select(m => m.QuotaBytes).FirstOrDefaultAsync(ct);
-        if (quota <= 0)
-        {
-            return r;
-        }
-
-        var used = await db.Messages.IgnoreQueryFilters().AsNoTracking()
-            .Where(m => m.TenantId == r.TenantId && m.MailboxId == mb && m.ExpungedAt == null && m.DeletedAt == null)
-            .SumAsync(m => (long?)m.Size, ct) ?? 0;
-        return used + Math.Max(0, declaredSize) > quota ? r with { Status = RecipientStatus.OverQuota } : r;
+        return await MailboxQuota.WouldExceedAsync(db, r.TenantId, r.MailboxIds[0], declaredSize, ct) ? r with { Status = RecipientStatus.OverQuota } : r;
     }
 }
