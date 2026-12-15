@@ -312,7 +312,7 @@ public sealed class MxHandler(
         // A message without From, or with several, cannot be evaluated by DMARC and is a common spoofing vector.
         if (parsed.SingleFrom is null) // a second From line too: DMARC checks one, a mail program may show the other (BUG-179)
         {
-            var bad = new SmtpReply(550, "5.7.1", "Message must have exactly one From address (RFC 5322 3.6)");
+            var bad = new SmtpReply(550, "5.7.1", "Message must have exactly one well-formed From address (RFC 5322 3.6)");
             await LogAllAsync(scope, session, msgId, message.Length, MailLogStatus.Rejected, bad, null, auth, ct);
             return bad;
         }

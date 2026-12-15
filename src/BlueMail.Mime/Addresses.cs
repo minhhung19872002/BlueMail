@@ -7,6 +7,57 @@ namespace BlueMail.Mime;
 public sealed record MailboxAddress(string? Name, string Address)
 {
     public override string ToString() => string.IsNullOrEmpty(Name) ? Address : $"{Name} <{Address}>";
+
+    /// <summary>
+    /// An addr-spec that every reader takes the same way (RFC 5322 3.4.1, RFC 6532 UTF-8): a local part (dot-atom or a quoted
+    /// string without control characters), one "@", a domain of letters, digits, hyphens and dots or an address literal. The
+    /// parser keeps what it can of broken input ("a@x\0@y", "a@x>b@y", an encoded-word); where the domain DMARC checks could
+    /// differ from what a program shows, the address is not well-formed (BUG-179).
+    /// </summary>
+    public static bool IsWellFormed(string address)
+    {
+        if (address.Length is 0 or > 320 || address.Any(char.IsControl))
+        {
+            return false;
+        }
+
+        string local, domain;
+        if (address[0] == '"')
+        {
+            var close = address.IndexOf("\"@", 1, StringComparison.Ordinal);
+            if (close < 1 || address.AsSpan(1, close - 1).ContainsAny(['"', '\\']))
+            {
+                return false;
+            }
+
+            local = address[..(close + 1)];
+            domain = address[(close + 2)..];
+        }
+        else
+        {
+            var at = address.IndexOf('@', StringComparison.Ordinal);
+            if (at <= 0 || address.IndexOf('@', at + 1) >= 0)
+            {
+                return false;
+            }
+
+            local = address[..at];
+            domain = address[(at + 1)..];
+            if (local.StartsWith('.') || local.EndsWith('.') || local.Contains("..", StringComparison.Ordinal) || local.Contains("=?", StringComparison.Ordinal)
+                || !local.All(c => char.IsLetterOrDigit(c) || c > 127 || "!#$%&'*+-/=?^_`{|}~.".Contains(c, StringComparison.Ordinal)))
+            {
+                return false;
+            }
+        }
+
+        if (domain.Length > 2 && domain[0] == '[' && domain[^1] == ']')
+        {
+            return domain[1..^1].All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or ':');
+        }
+
+        return domain.Length > 0 && !domain.StartsWith('.') && !domain.EndsWith('.') && !domain.Contains("..", StringComparison.Ordinal)
+               && domain.All(c => char.IsLetterOrDigit(c) || c is '-' or '.' || c > 127);
+    }
 }
 
 /// <summary>

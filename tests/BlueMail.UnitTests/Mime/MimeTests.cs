@@ -23,10 +23,18 @@ public class EncodedWordTests
     [InlineData("from: a@x.test\r\nFROM: boss@y.test\r\n", null)]
     [InlineData("From: a@x.test, b@x.test\r\n", null)]
     [InlineData("", null)]
+    [InlineData("From: boss@bank.test\0@attacker.test\r\n", null)]
+    [InlineData("From: boss@bank.test>x@attacker.test\r\n", null)]
+    [InlineData("From: =?utf-8?b?Ym9zc0BiYW5rLnRlc3Q=?=\r\n", null)]
+    [InlineData("From: =?utf-8?b?Ym9zcw==?=@attacker.test\r\n", null)]
+    [InlineData("From: Boss <boss@bank..test>\r\n", null)]
+    [InlineData("From: \"a@attacker.test\"@bank.test\r\n", "\"a@attacker.test\"@bank.test")]
+    [InlineData("From: Nguyễn <nguyễn@công-ty.việt>\r\n", "nguyễn@công-ty.việt")]
+    [InlineData("From: a+tag@[192.0.2.1]\r\n", "a+tag@[192.0.2.1]")]
     public void The_author_is_known_only_with_exactly_one_from_line_of_one_address(string from, string? author)
     {
         // BUG-179: From reads the first field; a second one went unchecked by DMARC and submission.
-        var m = MimeMessage.Parse(new MemoryStream(Encoding.ASCII.GetBytes(from + "To: c@x.test\r\nSubject: s\r\n\r\nbody\r\n")));
+        var m = MimeMessage.Parse(new MemoryStream(Encoding.UTF8.GetBytes(from + "To: c@x.test\r\nSubject: s\r\n\r\nbody\r\n")));
         m.SingleFrom?.Address.Should().Be(author);
     }
 
