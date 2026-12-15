@@ -547,6 +547,31 @@ public sealed class SendService(BlueMailDbContext db, PgMailStore store, SenderP
             throw new ComposeException("attachment_type_blocked");
         }
 
+        // The files inside an attached message count too, as at the MX and the submission port (BUG-211).
+        if (blocked.Count > 0)
+        {
+            foreach (var a in s.Attachments)
+            {
+                byte[]? inner = null;
+                if (a.Kind == "message" && a.MessageId is { } fwd)
+                {
+                    using var raw = new MemoryStream();
+                    inner = await store.CopyRawAsync(access, fwd, raw, ct) ? raw.ToArray() : null;
+                }
+                else if (a.Kind == "part" && a.MessageId is { } mid && a.PartPath is { } path
+                         && await store.GetPartAsync(access, mid, path, ct) is { } part && part.Info.ContentType.Equals("message/rfc822", StringComparison.OrdinalIgnoreCase))
+                {
+                    inner = part.Content;
+                }
+
+                if (inner is not null && MimeMessage.Parse(inner).Root.Walk()
+                        .Any(p => p.FileName is { } name && Admin.Policies.PolicyService.ExtensionBlocked(blocked, name)))
+                {
+                    throw new ComposeException("attachment_type_blocked");
+                }
+            }
+        }
+
         // S/MIME problems (no certificate, a recipient without one) are told now, not after the undo window.
         await smime.PlanAsync(access, s, ct);
 

@@ -196,6 +196,33 @@ public class AdminConsoleTests(StackFixture stack)
             send.StatusCode.Should().Be(HttpStatusCode.BadRequest);
             (await send.Content.ReadAsStringAsync()).Should().Contain("attachment_type_blocked");
             (await user.DeleteAsync($"/api/v1/mail/drafts/{draftId}")).EnsureSuccessStatusCode();
+
+            // A blocked file inside a message forwarded as an attachment is a blocked file too (BUG-211): the MX and the
+            // submission port look into attached messages, so sending from the web does as well.
+            var ngoc = await Resolve("ngoc@bluemail.test");
+            var raw = Encoding.ASCII.GetBytes(
+                "From: x@doitac.test\r\nTo: ngoc@bluemail.test\r\nSubject: tool\r\nMessage-ID: <" + Guid.NewGuid().ToString("N") + "@t>\r\nMIME-Version: 1.0\r\n" +
+                "Content-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\nContent-Type: text/plain\r\n\r\nsee file\r\n--b\r\n" +
+                "Content-Type: application/octet-stream\r\nContent-Disposition: attachment; filename=setup.exe\r\nContent-Transfer-Encoding: base64\r\n\r\nTVqQAAMAAAAEAAAA\r\n--b--\r\n");
+            Guid held;
+            await using (var scope = stack.ApiScope())
+            {
+                var facts = BlueMail.MailStore.MessageFacts.Extract(BlueMail.Mime.MimeMessage.Parse(raw), new MemoryStream(raw));
+                held = (await scope.ServiceProvider.GetRequiredService<PgMailStore>().DeliverAsync(new DeliveryRequest(ngoc.TenantId, new MemoryStream(raw), facts,
+                    [new MailboxDelivery(ngoc.MailboxIds[0], [BlueMail.Domain.Mail.SystemLabels.Inbox])], DateTimeOffset.UtcNow)))[0].MessageId;
+            }
+
+            var forwardId = (await Data(await user.PostAsJsonAsync("/api/v1/mail/drafts", new
+            {
+                state = new
+                {
+                    to = new[] { new { name = (string?)null, address = "tuan@bluemail.test" } }, subject = "fwd", html = "<p>x</p>",
+                    attachments = new[] { new { kind = "message", messageId = held, fileName = "tool.eml", contentType = "message/rfc822", size = (long)raw.Length } },
+                },
+            }))).GetProperty("id").GetGuid();
+            var forward = await user.PostAsJsonAsync($"/api/v1/mail/drafts/{forwardId}/send", new { undoSeconds = 0 });
+            (await forward.Content.ReadAsStringAsync()).Should().Contain("attachment_type_blocked");
+            (await user.DeleteAsync($"/api/v1/mail/drafts/{forwardId}")).EnsureSuccessStatusCode();
             (await Data(await user.GetAsync("/api/v1/me"))).GetProperty("externalSenderBanner").GetBoolean().Should().BeFalse();
         }
         finally
