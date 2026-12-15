@@ -170,6 +170,21 @@ public class SmtpClientTests
         h.Messages.Single().Should().Equal(message);
     }
 
+    [Theory]
+    [InlineData("a@out.test\r\nRSET", "b@x.test")]
+    [InlineData("a@out.test", "b@x.test>\r\nDATA")]
+    [InlineData("a@out.test", "b@x.test\n")]
+    [InlineData("a b@out.test", "b@x.test")]
+    [InlineData("a@out.test", "<b@x.test")]
+    public async Task A_path_that_would_break_the_command_line_is_refused_before_anything_is_sent(string from, string rcpt)
+    {
+        // BUG-163: MAIL FROM/RCPT TO took the address as given; a line break would add SMTP commands. Every caller checks its
+        // addresses today; the client refuses on its own so a new path cannot reopen it.
+        await using var client = new SmtpClient(new SmtpClientOptions { Helo = "out.test" });
+        var send = () => client.SendAsync(from, [rcpt], "Subject: x\r\n\r\nx\r\n"u8.ToArray(), false, false, default);
+        (await send.Should().ThrowAsync<SmtpClientException>()).Which.Transient.Should().BeFalse();
+    }
+
     [Fact]
     public async Task With_pipelining_mail_and_every_rcpt_go_in_one_group_and_replies_match_in_order()
     {

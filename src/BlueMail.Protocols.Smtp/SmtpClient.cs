@@ -217,6 +217,9 @@ public sealed class SmtpClient : IAsyncDisposable
     }
 
     /// <summary>RFC 3461 4.2 xtext: "+", "=" and characters outside "!".."~" as "+XX".</summary>
+    private static bool BreaksPath(string address) =>
+        address.Any(c => char.IsControl(c) || char.IsWhiteSpace(c) || c is '<' or '>');
+
     public static string XText(string s)
     {
         var sb = new StringBuilder(s.Length);
@@ -242,6 +245,13 @@ public sealed class SmtpClient : IAsyncDisposable
     public async Task<(IReadOnlyList<RecipientResult> Rcpts, SmtpResponse? Final)> SendAsync(string from, IReadOnlyList<string> recipients, byte[] message,
         bool smtpUtf8, bool eightBit, CancellationToken ct, bool notifySuccess = false)
     {
+        // The addresses go into command lines as given: one that could end the line or the path is refused here, whatever the
+        // caller checked (BUG-163). "" is the null reverse-path of bounces.
+        if (BreaksPath(from) || recipients.Any(r => r.Length == 0 || BreaksPath(r)))
+        {
+            throw new SmtpClientException("address not usable in an SMTP command", transient: false);
+        }
+
         // RFC 3461: ask for success and failure notices only where the server offers DSN; headers only, never the content.
         var dsn = notifySuccess && Extensions.Contains("DSN");
         if (smtpUtf8 && !Extensions.Contains("SMTPUTF8"))
