@@ -169,11 +169,22 @@ public sealed record ApplyFilterCommand(Guid FilterId) : IRequest<FilterJobDto>;
 
 public sealed class ApplyFilterHandler(MailboxOpener opener, BlueMailDbContext db) : IRequestHandler<ApplyFilterCommand, FilterJobDto>
 {
+    public const int MaxActivePerUser = 3;
+
     public async Task<FilterJobDto> Handle(ApplyFilterCommand c, CancellationToken ct)
     {
         var access = await opener.OpenAsync(null, ct);
         _ = await db.Filters.AsNoTracking().FirstOrDefaultAsync(f => f.Id == c.FilterId && f.MailboxId == access.MailboxId && f.UserId == access.ActorUserId, ct)
             ?? throw AppException.NotFound("filter_not_found");
+
+        // One queue serves every tenant in order: a person keeps only a few jobs in it (BUG-177), as with bulk mail jobs.
+        var active = await db.FilterJobs.CountAsync(j => j.UserId == access.ActorUserId
+            && (j.Status == FilterJobStatus.Queued || j.Status == FilterJobStatus.Running), ct);
+        if (active >= MaxActivePerUser)
+        {
+            throw AppException.BadRequest("too_many_jobs");
+        }
+
         var job = new FilterJob
         {
             Id = Guid.NewGuid(), TenantId = access.TenantId, UserId = access.ActorUserId, MailboxId = access.MailboxId, FilterId = c.FilterId,

@@ -174,6 +174,48 @@ public partial class RulesTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task A_person_keeps_only_a_few_filter_jobs_in_the_shared_queue()
+    {
+        // BUG-177: every "apply to existing mail" queued a job, without end, in the one queue all tenants wait in.
+        Guid tenant;
+        await using (var scope = stack.ApiScope())
+        {
+            tenant = await scope.ServiceProvider.GetRequiredService<BlueMailDbContext>().Users.IgnoreQueryFilters()
+                .Where(x => x.PrimaryEmail == "lan@bluemail.test").Select(x => x.TenantId).SingleAsync();
+        }
+
+        var sub = Guid.NewGuid();
+        using var api = stack.BlueIdClient(stack.BlueId.UserToken(sub.ToString(), tenant.ToString(), $"loc-{sub.ToString("N")[..8]}@bluemail.test",
+            licenses: ["mail.standard"]));
+        (await api.GetAsync("/api/v1/me")).EnsureSuccessStatusCode();
+        var filterId = (await Data(await api.PostAsJsonAsync("/api/v1/mail/filters", new { criteria = "from:ai@x.test", actions = new { markRead = true } }))).GetGuid();
+
+        // Jobs another worker holds: the API's own worker leaves them alone while their lease lasts.
+        await using (var scope = stack.ApiScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<BlueMailDbContext>();
+            var mailbox = await db.Mailboxes.IgnoreQueryFilters().Where(m => m.OwnerId == sub).Select(m => m.Id).SingleAsync();
+            db.FilterJobs.AddRange(Enumerable.Range(0, ApplyFilterHandler.MaxActivePerUser).Select(_ => new FilterJob
+            {
+                Id = Guid.NewGuid(), TenantId = tenant, UserId = sub, MailboxId = mailbox, FilterId = filterId, Status = FilterJobStatus.Running,
+                CreatedAt = DateTimeOffset.UtcNow, StartedAt = DateTimeOffset.UtcNow, LockedUntil = DateTimeOffset.UtcNow.AddHours(1),
+            }));
+            await db.SaveChangesAsync();
+        }
+
+        var more = await api.PostAsync($"/api/v1/mail/filters/{filterId}/apply", null);
+        more.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await more.Content.ReadAsStringAsync()).Should().Contain("too_many_jobs");
+
+        await using (var scope = stack.ApiScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<BlueMailDbContext>().FilterJobs.IgnoreQueryFilters().Where(j => j.UserId == sub).ExecuteDeleteAsync();
+        }
+
+        (await api.PostAsync($"/api/v1/mail/filters/{filterId}/apply", null)).StatusCode.Should().Be(HttpStatusCode.OK, "a person with no job running may start one");
+    }
+
+    [Fact]
     public async Task The_blocked_senders_list_has_the_same_limit_as_the_safe_list()
     {
         // BUG-176: the safe list stopped at 1000 entries, the blocked list grew without end.
