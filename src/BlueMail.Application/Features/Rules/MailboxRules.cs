@@ -292,7 +292,9 @@ public sealed class MailboxRules(BlueMailDbContext db, PgMailStore store, System
             }
         }
 
-        if (messageId is { } mid && !plan.Blocked && m.Facts.Parts.Any(p => p.Type == "text/calendar"))
+        // Meeting mail in Spam is left alone: no automatic answer (it tells the sender the address is read and the person away),
+        // no tidying of other invitations (BUG-197).
+        if (messageId is { } mid && !plan.Blocked && !plan.Delivery.SystemLabels.Contains(SystemLabels.Spam) && m.Facts.Parts.Any(p => p.Type == "text/calendar"))
         {
             try
             {

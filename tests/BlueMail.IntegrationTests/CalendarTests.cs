@@ -82,6 +82,32 @@ public class CalendarTests(StackFixture stack)
     }
 
     /// <summary>Meeting mail as one of the guests could write it: a raw iTIP message from <paramref name="from"/> (BUG-184).</summary>
+    /// <summary>Meeting mail that arrives over the MX and is scored spam: delivered into Spam by the mailbox rules.</summary>
+    private async Task ReceiveMeetingSpam(string from, string to, string method, string subject, string vevent)
+    {
+        var ics = $"BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//x//x//EN\r\nMETHOD:{method}\r\nBEGIN:VEVENT\r\n{vevent}DTSTAMP:20261201T000000Z\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+        var bytes = new BlueMail.Mime.MessageBuilder
+        {
+            From = new BlueMail.Mime.MailboxAddress(null, from), To = [new BlueMail.Mime.MailboxAddress(null, to)],
+            Subject = subject, MessageId = BlueMail.Mime.MessageBuilder.NewMessageId("acme.test"), Date = DateTimeOffset.UtcNow,
+            TextBody = subject, Calendar = (method, ics),
+        }.ToBytes();
+        await using var scope = stack.ApiScope();
+        var db = scope.ServiceProvider.GetRequiredService<BlueMail.Infrastructure.Persistence.BlueMailDbContext>();
+        var user = await db.Users.IgnoreQueryFilters().Where(u => u.PrimaryEmail == to).SingleAsync();
+        var mailbox = await db.Mailboxes.IgnoreQueryFilters().Where(m => m.OwnerId == user.Id).Select(m => m.Id).SingleAsync();
+        var s = new MemoryStream(bytes);
+        var facts = BlueMail.MailStore.MessageFacts.Extract(BlueMail.Mime.MimeMessage.Parse(s), s);
+        var rules = scope.ServiceProvider.GetRequiredService<BlueMail.Application.Features.Rules.MailboxRules>();
+        var incoming = new BlueMail.Application.Features.Rules.IncomingMessage(facts, bytes, from, DateTimeOffset.UtcNow, IsSpam: true, SpamIsFinal: false,
+            "mx.bluemail.test", "mx.bluemail.test; spf=pass smtp.mailfrom=acme.test; dmarc=pass header.from=acme.test", BlueMail.Dkim.ArcStatus.None);
+        var plan = await rules.PlanAsync(user.TenantId, mailbox, [to], incoming, default);
+        s.Position = 0;
+        var copy = (await scope.ServiceProvider.GetRequiredService<BlueMail.MailStore.PgMailStore>()
+            .DeliverAsync(new BlueMail.MailStore.DeliveryRequest(user.TenantId, s, facts, [plan.Delivery], incoming.ReceivedAt)))[0];
+        await rules.AfterDeliveryAsync(user.TenantId, mailbox, plan, incoming, default, copy.ThreadId, copy.MessageId);
+    }
+
     private async Task SendMeetingMail(string from, string to, string method, string subject, string vevent)
     {
         var ics = $"BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//x//x//EN\r\nMETHOD:{method}\r\nBEGIN:VEVENT\r\n{vevent}DTSTAMP:20261201T000000Z\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
@@ -822,12 +848,20 @@ public class CalendarTests(StackFixture stack)
                 + $"DTSTART:{at:yyyyMMdd'T'HHmmss'Z'}\r\nDTEND:{at.AddHours(1):yyyyMMdd'T'HHmmss'Z'}\r\nSUMMARY:Named {tag}\r\n");
             await LatestMessage(olivia, "Named " + tag);
 
+            // Spam gets no answer: it would tell the sender the address is read and the person away (BUG-197).
+            var spamAt = away.AddDays(3).AddHours(9);
+            await ReceiveMeetingSpam("lucas@acme.test", "olivia@acme.test", "REQUEST", "Spam " + tag,
+                $"UID:spam-{tag}\r\nSEQUENCE:0\r\nORGANIZER:mailto:lucas@acme.test\r\nATTENDEE;RSVP=TRUE:mailto:olivia@acme.test\r\n"
+                + $"DTSTART:{spamAt:yyyyMMdd'T'HHmmss'Z'}\r\nDTEND:{spamAt.AddHours(1):yyyyMMdd'T'HHmmss'Z'}\r\nSUMMARY:Spam {tag}\r\n");
+
             // A meeting after the period is left for her to answer.
             await Invite("After " + tag, new DateTimeOffset(away.AddDays(8).AddHours(9), TimeSpan.Zero));
             var invite = await LatestMessage(olivia, "Invitation: After " + tag);
             (await Data(await olivia.GetAsync($"/api/v1/mail/messages/{invite}/invite"))).GetProperty("myResponse").ValueKind.Should().Be(JsonValueKind.Null);
             (await Data(await lucas.GetAsync("/api/v1/mail/conversations?view=all&limit=100"))).GetProperty("items").EnumerateArray()
                 .Should().NotContain(c => c.GetProperty("subject").GetString()!.Contains("Named " + tag), "the answer goes only to an organizer who sent the invitation");
+            (await Data(await lucas.GetAsync("/api/v1/mail/conversations?view=all&limit=100"))).GetProperty("items").EnumerateArray()
+                .Should().NotContain(c => c.GetProperty("subject").GetString()!.Contains("Spam " + tag), "spam is not answered");
         }
         finally
         {
