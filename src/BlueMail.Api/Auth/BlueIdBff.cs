@@ -145,9 +145,13 @@ internal static class BlueIdBff
         app.MapPost("/blueid/backchannel-logout", BackchannelLogoutAsync).AllowAnonymous().DisableAntiforgery();
     }
 
-    /// <summary>Only paths of this site, never another origin (no open redirect).</summary>
+    /// <summary>
+    /// Only paths of this site, never another origin (no open redirect): a path or "/". Browsers drop tabs and line breaks from a URL and read a backslash as "/", so a value with control
+    /// characters is refused whole: "/\t/evil.test" would be read as "//evil.test" (BUG-164).
+    /// </summary>
     public static string LocalPath(string? returnTo) =>
         returnTo is { Length: > 0 and < 2048 } r && r.StartsWith('/') && !r.StartsWith("//", StringComparison.Ordinal) && !r.StartsWith("/\\", StringComparison.Ordinal)
+        && !r.Any(char.IsControl)
             ? r
             : "/";
 
