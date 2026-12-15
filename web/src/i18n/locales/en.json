@@ -593,6 +593,7 @@
       "too_many_recipients": "Too many recipients (at most 500).",
       "invalid_recipient": "One of the addresses is not valid.",
       "attachment_infected": "An attachment is dangerous and cannot be sent.",
+      "attachment_type_blocked": "Your organisation does not allow sending one of the attached file types.",
       "upload_incomplete": "An attachment has not finished uploading.",
       "no_recipients": "Add at least one recipient."
     },

@@ -496,7 +496,7 @@ public sealed class SenderPolicy(BlueMailDbContext db)
 /// with two windows or two clicks.
 /// </summary>
 public sealed class SendService(BlueMailDbContext db, PgMailStore store, SenderPolicy senders, DraftService drafts, BmSettings settings,
-    SecureMail.SmimeSending smime, TenantSendingLimit sendingLimit)
+    SecureMail.SmimeSending smime, TenantSendingLimit sendingLimit, Admin.Policies.PolicyService policies)
 {
     public const int MaxRecipients = 500;
     public static readonly int[] UndoChoices = [5, 10, 20, 30];
@@ -537,6 +537,14 @@ public sealed class SendService(BlueMailDbContext db, PgMailStore store, SenderP
         if (s.From is null || !await senders.MayUseAsync(access, s.From, ct))
         {
             throw new ComposeException("from_not_allowed");
+        }
+
+        // The names the message will carry, whatever their source: an upload checked under another name, a renamed one, or a
+        // part of another message (BUG-193). The policy as it is now, not when the file was uploaded.
+        var blocked = await policies.ListAsync(access.TenantId, await policies.OrgUnitOfAsync(access.ActorUserId, ct), Admin.Policies.PolicyKeys.BlockedExtensions, ct);
+        if (s.Attachments.Any(a => a.Kind != "message" && Admin.Policies.PolicyService.ExtensionBlocked(blocked, a.FileName)))
+        {
+            throw new ComposeException("attachment_type_blocked");
         }
 
         // S/MIME problems (no certificate, a recipient without one) are told now, not after the undo window.

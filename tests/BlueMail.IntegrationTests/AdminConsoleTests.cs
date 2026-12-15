@@ -167,6 +167,35 @@ public class AdminConsoleTests(StackFixture stack)
             upload.Headers.Add("Upload-Length", "10");
             upload.Headers.Add("Upload-Metadata", "filename " + Convert.ToBase64String("setup.EXE"u8.ToArray()));
             (await user.SendAsync(upload)).StatusCode.Should().Be(HttpStatusCode.BadRequest);
+            var dotted = new HttpRequestMessage(HttpMethod.Post, "/api/v1/uploads");
+            dotted.Headers.Add("Tus-Resumable", "1.0.0");
+            dotted.Headers.Add("Upload-Length", "10");
+            dotted.Headers.Add("Upload-Metadata", "filename " + Convert.ToBase64String("setup.exe. "u8.ToArray()));
+            (await user.SendAsync(dotted)).StatusCode.Should().Be(HttpStatusCode.BadRequest, "Windows saves it as setup.exe (BUG-193)");
+
+            // BUG-193: a file checked under one name and renamed in the draft is checked again when sent.
+            var allowed = new HttpRequestMessage(HttpMethod.Post, "/api/v1/uploads");
+            allowed.Headers.Add("Tus-Resumable", "1.0.0");
+            allowed.Headers.Add("Upload-Length", "10");
+            allowed.Headers.Add("Upload-Metadata", "filename " + Convert.ToBase64String("bao-cao.pdf"u8.ToArray()));
+            var uploadId = (await Data(await user.SendAsync(allowed))).GetProperty("id").GetGuid();
+            var patch = new HttpRequestMessage(HttpMethod.Patch, $"/api/v1/uploads/{uploadId:N}") { Content = new ByteArrayContent("0123456789"u8.ToArray()) };
+            patch.Content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/offset+octet-stream");
+            patch.Headers.Add("Tus-Resumable", "1.0.0");
+            patch.Headers.Add("Upload-Offset", "0");
+            (await user.SendAsync(patch)).StatusCode.Should().Be(HttpStatusCode.NoContent);
+            var draftId = (await Data(await user.PostAsJsonAsync("/api/v1/mail/drafts", new
+            {
+                state = new
+                {
+                    to = new[] { new { name = (string?)null, address = "tuan@bluemail.test" } }, subject = "renamed", html = "<p>x</p>",
+                    attachments = new[] { new { kind = "upload", uploadId, fileName = "bao-cao.pdf.exe", contentType = "application/octet-stream", size = 10L } },
+                },
+            }))).GetProperty("id").GetGuid();
+            var send = await user.PostAsJsonAsync($"/api/v1/mail/drafts/{draftId}/send", new { undoSeconds = 0 });
+            send.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+            (await send.Content.ReadAsStringAsync()).Should().Contain("attachment_type_blocked");
+            (await user.DeleteAsync($"/api/v1/mail/drafts/{draftId}")).EnsureSuccessStatusCode();
             (await Data(await user.GetAsync("/api/v1/me"))).GetProperty("externalSenderBanner").GetBoolean().Should().BeFalse();
         }
         finally

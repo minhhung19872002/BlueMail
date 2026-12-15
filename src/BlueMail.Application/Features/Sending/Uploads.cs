@@ -36,7 +36,7 @@ public sealed class UploadService(BlueMailDbContext db, UploadStore store, IFile
 
         var name = SignedContent.SafeFileName(string.IsNullOrWhiteSpace(fileName) ? "file" : fileName);
         var blocked = await policies.ListAsync(me.TenantId, await policies.OrgUnitOfAsync(me.UserId, ct), Admin.Policies.PolicyKeys.BlockedExtensions, ct);
-        if (blocked.Any(b => name.EndsWith("." + b.TrimStart('.'), StringComparison.OrdinalIgnoreCase)))
+        if (Admin.Policies.PolicyService.ExtensionBlocked(blocked, name))
         {
             throw AppException.BadRequest("attachment_type_blocked"); // policy blocked_extensions (PROMPT 7.4)
         }

@@ -121,6 +121,24 @@ public class PolicyAndRoutingTests
         PolicyKeys.All.Select(k => k.Key).Should().OnlyHaveUniqueItems();
     }
 
+    [Theory]
+    [InlineData("setup.exe", true)]
+    [InlineData("SETUP.EXE", true)]
+    [InlineData("setup.exe.", true)]
+    [InlineData("setup.exe . .", true)]
+    [InlineData("setup.exe\t", true)]
+    [InlineData("setup.exe\u200B", true)]
+    [InlineData("setup.exe\u00A0", true)]
+    [InlineData("run.js", true)]
+    [InlineData("setup.exe.pdf", false)]
+    [InlineData("readme.txt", false)]
+    [InlineData("exe", false)]
+    [InlineData("...", false)]
+    [InlineData(null, false)]
+    public void Blocked_extensions_are_not_hidden_by_trailing_dots_or_spaces(string? name, bool blocked) =>
+        // BUG-193: Windows drops trailing dots and spaces when saving, so "setup.exe." is setup.exe.
+        PolicyService.ExtensionBlocked(["exe", ".js", " "], name).Should().Be(blocked);
+
     [Fact]
     public void Routing_conditions()
     {

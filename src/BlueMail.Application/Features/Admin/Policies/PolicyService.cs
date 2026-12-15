@@ -85,6 +85,29 @@ public sealed class PolicyService(BlueMailDbContext db)
     public Task<Guid?> OrgUnitOfAsync(Guid userId, CancellationToken ct) =>
         db.Users.IgnoreQueryFilters().AsNoTracking().Where(u => u.Id == userId).Select(u => u.OrgUnitId).FirstOrDefaultAsync(ct);
 
+    /// <summary>
+    /// Whether a file name has an extension of the blocked_extensions policy. Trailing dots, spaces and control characters do
+    /// not hide it: Windows drops them when the file is saved, so "setup.exe." runs as setup.exe (BUG-193).
+    /// </summary>
+    public static bool ExtensionBlocked(IReadOnlyList<string> blocked, string? fileName)
+    {
+        if (fileName is null || blocked.Count == 0)
+        {
+            return false;
+        }
+
+        var end = fileName.Length;
+        while (end > 0 && (char.IsControl(fileName[end - 1]) || char.IsWhiteSpace(fileName[end - 1]) || fileName[end - 1] == '.'
+                           || char.GetUnicodeCategory(fileName[end - 1]) == System.Globalization.UnicodeCategory.Format))
+        {
+            end--;
+        }
+
+        var name = fileName[..end];
+
+        return blocked.Select(b => b.Trim().TrimStart('.')).Where(b => b.Length > 0).Any(b => name.EndsWith("." + b, StringComparison.OrdinalIgnoreCase));
+    }
+
     /// <summary>"address or domain" lists (org allow/block): exact address, the domain, or "@domain".</summary>
     public static bool ListMatches(IReadOnlyList<string> list, string? address)
     {

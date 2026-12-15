@@ -364,7 +364,7 @@ public sealed class MxHandler(
             {
                 var blocked = await policies.ListAsync(t, null, BlueMail.Application.Features.Admin.Policies.PolicyKeys.BlockedExtensions, ct);
                 var names = parsed.Root.Walk().Where(p => p.FileName is not null).Select(p => p.FileName!).ToList();
-                if (blocked.Count > 0 && names.Any(n => blocked.Any(b => n.EndsWith("." + b.TrimStart('.'), StringComparison.OrdinalIgnoreCase))))
+                if (names.Any(n => BlueMail.Application.Features.Admin.Policies.PolicyService.ExtensionBlocked(blocked, n)))
                 {
                     var refused = new SmtpReply(554, "5.7.1", "Attachment type not accepted by the recipient's organisation");
                     await LogAllAsync(scope, session, msgId, message.Length, MailLogStatus.Rejected, refused, null, auth, ct);

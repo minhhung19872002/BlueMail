@@ -88,7 +88,7 @@ public sealed class RawSubmission(IServiceProvider sp, BlueMailDbContext db, PgM
 
         var blocked = await policies.ListAsync(login.TenantId, unit, PolicyKeys.BlockedExtensions, ct);
         var names = parsed.Root.Walk().Where(p => p.FileName is not null).Select(p => p.FileName!);
-        if (names.Any(n => blocked.Any(b => n.EndsWith("." + b.TrimStart('.'), StringComparison.OrdinalIgnoreCase))))
+        if (names.Any(n => PolicyService.ExtensionBlocked(blocked, n)))
         {
             return new SubmissionReply(550, "5.7.1", "Attachment type not allowed by the organisation");
         }
