@@ -377,6 +377,7 @@ bằng `cleanup.sql`); đo qua HTTP thật: `tests/perf/api_latency.py` (hoặc 
 | P13-23 | Fuzz S/MIME từ ngoài | Đích `smime`: `SmimeCms.OpenAsync` (giải mã bằng khoá người đọc, kiểm chữ ký và chuỗi tới gốc tổ chức), rồi cùng đầu vào qua `RevocationChecker.ReadCrl` và `ReadOcspResponse`; hạt giống sinh bằng `TestPki`: thư ký, mã hoá CBC, GCM, ký rồi mã hoá, một CRL | Lỗi là kết quả (chữ ký `Invalid`, `no_key`…), không ngoại lệ, không treo | Tìm ra BUG-158 (chứng chỉ có extension OID rỗng) sau 6 phút; sau sửa 15 phút sạch (2026-12-15) ✅ |
 | P13-24 | Fuzz lại các đích mới với seed khác | `BM_FUZZ_SEED=7`, 10 phút mỗi đích: search, contacts, inbound, html, records, spam, smime (chuỗi đột biến khác hẳn seed mặc định) | Không ngoại lệ, không treo | 7/7 sạch (2026-12-15) ✅ |
 | P13-25 | Fuzz lại các đích cũ với seed khác | `BM_FUZZ_SEED=7`, 5 phút mỗi đích: mime, mime-headers, dns, dkim, scanner, smtp, text, imap, auth-results, icalendar | Không ngoại lệ, không treo | auth-results tìm ra BUG-159 (`\` cuối dữ liệu trong comment, qua BDAT tới MX); sau sửa auth-results 5 phút sạch; 9 đích còn lại sạch (2026-12-15) ✅ |
+| P13-26 | Fuzz cả 17 đích với seed thứ ba, sau các bản sửa BUG-163…173 | `BM_FUZZ_SEED=13`: imap, scanner 4 phút; html, records, icalendar, contacts, spam, smime, search, inbound, dns, dkim, smtp, text, mime, mime-headers, auth-results 3 phút | Không ngoại lệ, không treo | 17/17 sạch (2026-12-15) ✅ |
 
 ## Giống Outlook trên web (yêu cầu thêm của chủ sản phẩm, 2026-11-24)
 
