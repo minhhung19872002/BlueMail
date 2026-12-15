@@ -53,7 +53,10 @@ public sealed class MailImporter(BlueMailDbContext db, PgMailStore store, IFileS
         var labelIds = new List<Guid>();
         foreach (var path in item.UserLabels)
         {
-            labelIds.Add(await labels.ResolveAsync(path, ct));
+            if (await labels.ResolveAsync(path, ct) is { } labelId)
+            {
+                labelIds.Add(labelId);
+            }
         }
 
         var existing = await (from x in db.ImportedMessages.IgnoreQueryFilters()
@@ -165,7 +168,8 @@ public sealed class ImportLabels(PgMailStore store, MailboxAccess access)
 {
     private Dictionary<(Guid? Parent, string Name), Guid>? _known;
 
-    public async Task<Guid> ResolveAsync(IReadOnlyList<string> path, CancellationToken ct)
+    /// <summary>The label of the path; when the mailbox has the most labels it may have, the deepest one that exists (null: none).</summary>
+    public async Task<Guid?> ResolveAsync(IReadOnlyList<string> path, CancellationToken ct)
     {
         _known ??= (await store.GetLabelsAsync(access, ct)).Where(l => l.SystemKey is null)
             .GroupBy(l => (l.ParentId, l.Name.ToLowerInvariant())).ToDictionary(g => g.Key, g => g.First().Id);
@@ -185,6 +189,10 @@ public sealed class ImportLabels(PgMailStore store, MailboxAccess access)
                 try
                 {
                     id = await store.CreateLabelAsync(access, name, parent, null, null, ct);
+                }
+                catch (LabelLimitException)
+                {
+                    return parent; // the message is still imported, with the labels it can have
                 }
                 catch (LabelConflictException)
                 {

@@ -267,7 +267,14 @@ public sealed class ImportFiltersHandler(MailboxOpener opener, BlueMailDbContext
             var labelIds = new List<Guid>();
             foreach (var name in f.LabelNames)
             {
-                labelIds.Add(await LabelIdAsync(access, name, ct));
+                try
+                {
+                    labelIds.Add(await LabelIdAsync(access, name, ct));
+                }
+                catch (LabelLimitException)
+                {
+                    problems.Add(new ImportProblemDto(i + 1, "too_many_labels", name));
+                }
             }
 
             actions = actions with { LabelIds = labelIds };

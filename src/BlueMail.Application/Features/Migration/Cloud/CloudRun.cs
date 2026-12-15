@@ -425,7 +425,10 @@ internal sealed partial class ImportRun
                 var labelIds = new List<Guid>();
                 foreach (var path in r.LabelPaths)
                 {
-                    labelIds.Add(await labels.ResolveAsync(path, ct));
+                    if (await labels.ResolveAsync(path, ct) is { } labelId)
+                    {
+                        labelIds.Add(labelId);
+                    }
                 }
 
                 foreach (var reason in r.Dropped)

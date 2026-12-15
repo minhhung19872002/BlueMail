@@ -150,6 +150,7 @@
   "error.filter_no_criteria": "A filter needs at least one condition.",
   "error.filter_no_action": "Choose what the filter should do.",
   "error.filter_not_found": "Filter not found.",
+  "error.too_many_labels": "You have reached the maximum number of labels, or nested them too deep.",
   "error.too_many_filters": "You have reached the maximum number of filters.",
   "error.forward_not_verified": "Forwarding is only possible to a verified address.",
   "error.job_not_found": "This task no longer exists.",

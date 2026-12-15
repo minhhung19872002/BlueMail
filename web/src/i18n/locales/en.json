@@ -808,6 +808,7 @@
       "no_criteria": "no condition",
       "no_action": "no action",
       "unknown_property": "unsupported settings ignored:",
+      "too_many_labels": "label not added, the most labels are reached:",
       "forward_not_verified": "forwarding dropped, address not verified:"
     },
     "moveUp": "Move up",

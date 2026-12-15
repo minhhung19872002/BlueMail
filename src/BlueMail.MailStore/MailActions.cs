@@ -37,6 +37,9 @@ public sealed class LabelNotFoundException() : Exception("Label not found in thi
 
 public sealed class LabelConflictException() : Exception("A label with this name already exists here.");
 
+/// <summary>The mailbox has <see cref="PgMailStore.MaxLabels"/> labels, or the new one would nest deeper than <see cref="PgMailStore.MaxLabelDepth"/>.</summary>
+public sealed class LabelLimitException() : Exception("This mailbox cannot have more labels, or labels nested this deep.");
+
 public sealed partial class PgMailStore
 {
     internal const string ExpungeSql = """
@@ -440,12 +443,34 @@ public sealed partial class PgMailStore
     }
 
     /// <summary>Creates a user label (nested with "/" semantics through <paramref name="parentId"/>).</summary>
+    /// <summary>User labels one mailbox may have (Gmail's number).</summary>
+    public const int MaxLabels = 10_000;
+
+    /// <summary>How deep user labels nest; IMAP folder paths are built this many levels up.</summary>
+    public const int MaxLabelDepth = 32;
+
     public async Task<Guid> CreateLabelAsync(MailboxAccess access, string name, Guid? parentId, string? colorBg, string? colorText, CancellationToken ct = default)
     {
         access.Require(MailboxRights.Write);
         if (parentId is { } p && !await db.Labels.IgnoreQueryFilters().AnyAsync(l => l.Id == p && l.MailboxId == access.MailboxId && l.TenantId == access.TenantId && l.DeletedAt == null, ct))
         {
             throw new LabelNotFoundException();
+        }
+
+        // Every IMAP command lists the labels and every web page loads them: their number is bounded (BUG-175).
+        var tree = await db.Labels.IgnoreQueryFilters().AsNoTracking()
+            .Where(l => l.TenantId == access.TenantId && l.MailboxId == access.MailboxId && l.SystemKey == null && l.DeletedAt == null)
+            .Select(l => new { l.Id, l.ParentId }).ToListAsync(ct);
+        var parents = tree.ToDictionary(l => l.Id, l => l.ParentId);
+        var depth = 1;
+        for (var at = parentId; at is { } a && depth <= MaxLabelDepth && parents.TryGetValue(a, out var up); at = up)
+        {
+            depth++;
+        }
+
+        if (tree.Count >= MaxLabels || depth > MaxLabelDepth)
+        {
+            throw new LabelLimitException();
         }
 
         var label = new Label

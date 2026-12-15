@@ -150,6 +150,7 @@
   "error.filter_no_criteria": "Bộ lọc cần ít nhất một điều kiện.",
   "error.filter_no_action": "Hãy chọn việc bộ lọc sẽ làm.",
   "error.filter_not_found": "Không tìm thấy bộ lọc.",
+  "error.too_many_labels": "Bạn đã đạt số nhãn tối đa, hoặc lồng nhãn quá sâu.",
   "error.too_many_filters": "Bạn đã đạt số bộ lọc tối đa.",
   "error.forward_not_verified": "Chỉ chuyển tiếp được tới địa chỉ đã xác minh.",
   "error.job_not_found": "Tác vụ này không còn nữa.",

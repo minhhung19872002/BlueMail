@@ -39,6 +39,52 @@ public class MailReadingApiTests(StackFixture stack)
 
     private async Task<HttpClient> Client(string email) => OidcLogin.ApiClient(stack, await OidcLogin.LoginAsync(stack, email, StackFixture.UserPassword));
 
+    [Fact]
+    public async Task A_mailbox_has_a_bounded_number_of_labels_nested_a_bounded_depth()
+    {
+        // BUG-175: labels had no limit, and every IMAP command lists them all.
+        Guid tenant, mailbox;
+        await using (var scope = stack.ApiScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<BlueMailDbContext>();
+            tenant = await db.Users.IgnoreQueryFilters().Where(x => x.PrimaryEmail == "lan@bluemail.test").Select(x => x.TenantId).SingleAsync();
+        }
+
+        var sub = Guid.NewGuid();
+        var email = $"nhan-{sub.ToString("N")[..8]}@bluemail.test";
+        using var api = stack.BlueIdClient(stack.BlueId.UserToken(sub.ToString(), tenant.ToString(), email, licenses: ["mail.standard"]));
+        (await api.GetAsync("/api/v1/me")).EnsureSuccessStatusCode();
+
+        // Nesting: 32 levels are fine, the 33rd is refused.
+        Guid? parent = null;
+        for (var i = 1; i <= PgMailStore.MaxLabelDepth; i++)
+        {
+            parent = (await Data(await api.PostAsJsonAsync("/api/v1/mail/labels", new { name = "L" + i, parentId = parent }))).GetGuid();
+        }
+
+        var deep = await api.PostAsJsonAsync("/api/v1/mail/labels", new { name = "L33", parentId = parent });
+        deep.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await deep.Content.ReadAsStringAsync()).Should().Contain("too_many_labels");
+
+        // Count: fill the mailbox up to the limit, then one more is refused.
+        await using (var scope = stack.ApiScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<BlueMailDbContext>();
+            mailbox = await db.Mailboxes.IgnoreQueryFilters().Where(m => m.OwnerId == sub).Select(m => m.Id).SingleAsync();
+            db.Labels.AddRange(Enumerable.Range(0, PgMailStore.MaxLabels - PgMailStore.MaxLabelDepth).Select(i => new Label
+            {
+                TenantId = tenant, MailboxId = mailbox, Name = "Đầy " + i, UidValidity = 1_000_000 + i,
+            }));
+            await db.SaveChangesAsync();
+        }
+
+        var full = await api.PostAsJsonAsync("/api/v1/mail/labels", new { name = "Một nữa" });
+        full.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await full.Content.ReadAsStringAsync()).Should().Contain("too_many_labels");
+        (await Data(await api.GetAsync("/api/v1/mail/labels"))).GetProperty("labels").EnumerateArray()
+            .Count(l => l.GetProperty("systemKey").ValueKind == JsonValueKind.Null).Should().Be(PgMailStore.MaxLabels);
+    }
+
     private static async Task<JsonElement> Data(HttpResponseMessage r)
     {
         var body = await r.Content.ReadAsStringAsync();

@@ -32,7 +32,7 @@ internal sealed partial class ImapSession
         {
             var parts = new List<string> { l.Name };
             var parent = l.ParentId;
-            for (var guard = 0; parent is { } p && byId.TryGetValue(p, out var pl) && guard < 32; guard++)
+            for (var guard = 0; parent is { } p && byId.TryGetValue(p, out var pl) && guard < PgMailStore.MaxLabelDepth; guard++)
             {
                 parts.Insert(0, pl.Name);
                 parent = pl.ParentId;
@@ -41,6 +41,7 @@ internal sealed partial class ImapSession
             return string.Join('/', parts);
         }
 
+        var withChildren = labels.Where(l => l.ParentId is not null).Select(l => l.ParentId!.Value).ToHashSet(); // not a scan per label (BUG-175)
         var folders = new List<Folder>();
         foreach (var l in labels)
         {
@@ -54,7 +55,7 @@ internal sealed partial class ImapSession
                 continue;
             }
 
-            folders.Add(new Folder(l.Id, null, Path(l), null, !unsubscribed.Contains(l.Id), labels.Any(c => c.ParentId == l.Id)));
+            folders.Add(new Folder(l.Id, null, Path(l), null, !unsubscribed.Contains(l.Id), withChildren.Contains(l.Id)));
         }
 
         return folders;
@@ -545,7 +546,15 @@ internal sealed partial class ImapSession
             }
 
             var p2 = parent;
-            parent = await WithStoreAsync(s => s.CreateLabelAsync(_access!, part, p2, null, null, ct));
+            try
+            {
+                parent = await WithStoreAsync(s => s.CreateLabelAsync(_access!, part, p2, null, null, ct));
+            }
+            catch (LabelLimitException)
+            {
+                throw new ImapNoException("Too many mailboxes, or nested too deep", "LIMIT"); // RFC 5530
+            }
+
             ObserveFolder(parent.Value, 0);
             var created = parent.Value;
 

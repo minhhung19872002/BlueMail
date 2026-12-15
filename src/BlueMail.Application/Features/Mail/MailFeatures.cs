@@ -381,6 +381,10 @@ public sealed class SaveLabelHandler(MailboxOpener opener, PgMailStore store) : 
         {
             throw AppException.Conflict("label_exists");
         }
+        catch (LabelLimitException)
+        {
+            throw AppException.BadRequest("too_many_labels");
+        }
     }
 }
 

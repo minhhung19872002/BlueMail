@@ -58,6 +58,7 @@ Decisions: `docs/00-quyet-dinh-ky-thuat.md`. Bugs (including our own): `docs/08-
 ## Web reading (Phase 4)
 - Store reads/actions in `PgMailStore` (MailReading.cs, MailActions.cs): one modseq per action, new UIDs for added
   labels, label_changes rows for every (label, UID) - keep this when adding actions (IMAP depends on it).
+  User labels are bounded (`MaxLabels`, `MaxLabelDepth`, BUG-175): a new path that creates labels handles `LabelLimitException`.
 - Content the browser loads without the bearer token goes through `SignedUrls` (`/api/v1/mail/p|img/{token}`).
 - Hub calls have no ICurrentUser: validate the session from `Context.User` (BUG-022).
 - Sample mail: `scripts/dev-seed-mail.py`; doitac.test senders must go via its Postfix (DMARC p=reject).
