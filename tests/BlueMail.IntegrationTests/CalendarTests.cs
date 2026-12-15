@@ -539,14 +539,14 @@ public class CalendarTests(StackFixture stack)
         async Task<int> Invitations(HttpClient c) => (await Data(await c.GetAsync("/api/v1/mail/conversations?view=all&limit=100&threads=false")))
             .GetProperty("items").EnumerateArray().Count(x => x.GetProperty("subject").GetString() == "Invitation: " + title);
 
-        async Task RefreshFrom(string address)
+        async Task RefreshFrom(string address, string? sender = null)
         {
             // iTIP REFRESH (RFC 5546 3.2.6) as a calendar program writes it: UID, ORGANIZER and the asking ATTENDEE, no times.
             var ics = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Test//EN\r\nMETHOD:REFRESH\r\nBEGIN:VEVENT\r\n" +
                       $"UID:{uid}\r\nDTSTAMP:20270801T000000Z\r\nORGANIZER:mailto:lucas@acme.test\r\nATTENDEE:mailto:{address}\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
             var bytes = new BlueMail.Mime.MessageBuilder
             {
-                From = new BlueMail.Mime.MailboxAddress(null, address), To = [new BlueMail.Mime.MailboxAddress(null, "lucas@acme.test")],
+                From = new BlueMail.Mime.MailboxAddress(null, sender ?? address), To = [new BlueMail.Mime.MailboxAddress(null, "lucas@acme.test")],
                 Subject = "Refresh: " + title, MessageId = BlueMail.Mime.MessageBuilder.NewMessageId("acme.test"), Date = DateTimeOffset.UtcNow,
                 TextBody = "Please send the latest version.", Calendar = ("REFRESH", ics),
             }.ToBytes();
@@ -554,10 +554,13 @@ public class CalendarTests(StackFixture stack)
             var tenant = await scope.ServiceProvider.GetRequiredService<BlueMail.Infrastructure.Persistence.BlueMailDbContext>().Users.IgnoreQueryFilters()
                 .Where(u => u.PrimaryEmail == "lucas@acme.test").Select(u => u.TenantId).SingleAsync();
             (await scope.ServiceProvider.GetRequiredService<BlueMail.Application.Features.Rules.SystemMail>()
-                .SendAsync(tenant, null, address, "lucas@acme.test", bytes, notification: false, null, null, default)).Should().BeTrue();
+                .SendAsync(tenant, null, sender ?? address, "lucas@acme.test", bytes, notification: false, null, null, default)).Should().BeTrue();
         }
 
         (await Invitations(priya)).Should().Be(1);
+        // Someone else asking in Priya's name sends her nothing: any number of such mails would flood her from Lucas (BUG-184).
+        await RefreshFrom("priya@acme.test", sender: "david@acme.test");
+        (await Invitations(priya)).Should().Be(1, "only the guest asks for their own copy");
         await RefreshFrom("priya@acme.test");
         (await Invitations(priya)).Should().Be(2, "the invited guest gets the meeting as it stands");
         var again = await Data(await priya.GetAsync($"/api/v1/mail/messages/{await LatestMessage(priya, "Invitation: " + title)}/invite"));

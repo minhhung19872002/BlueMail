@@ -213,9 +213,10 @@ public sealed class Invites(PgMailStore store, SenderPolicy senders, BlueMailDbC
 
         var mine = (await senders.OptionsAsync(access, ct)).Select(o => o.Address).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var sender = Rules.MailboxRules.Dmarc(m.AuthResults) == "fail" ? null : m.From?.Address;
-        if (e.Method is "REPLY" or "COUNTER")
+        if (e.Method is "REPLY" or "COUNTER" or "REFRESH")
         {
-            // An answer or a proposal speaks for its sender only: a guest cannot propose a time in another guest's name (BUG-184).
+            // An answer, a proposal or a request for the latest version speaks for its sender only: nobody proposes a time in a
+            // guest's name, or has the organizer mail a guest again and again (BUG-184).
             e = e with { Attendees = [.. e.Attendees.Where(a => sender is not null && a.Address.Equals(sender, StringComparison.OrdinalIgnoreCase))] };
         }
 
