@@ -373,7 +373,9 @@ với bộ kiểm dựng trên dnspython (`tests/interop/dnssec_check.py`) trên
 
 ## D27. VERP, thư trả lại muộn, ARF và tự khoá gửi
 
-`MAIL FROM` thư của người dùng = `bounces+<id hàng đợi>.<12 hex HMAC>@<tên miền người gửi>` (khoá dẫn xuất từ khoá chủ,
+`MAIL FROM` thư của người dùng = `bounces+<id hàng đợi>.<12 hex HMAC>.<8 hex thẻ tên miền người nhận>@<tên miền người gửi>`
+(thẻ thêm từ BUG-185: báo cáo tới địa chỉ đó chỉ được tính cho người nhận thuộc tên miền ấy; địa chỉ cũ không thẻ chỉ được
+tính khi thư gửi tới đúng một tên miền) (khoá dẫn xuất từ khoá chủ,
 khác khoá SRS): SPF vẫn căn chỉnh DMARC vì cùng tên miền, MX chỉ nhận VERP có mã kiểm đúng (không thành chỗ chuyển tiếp
 mở). Thư hệ thống (DSN, chuyển tiếp SRS) giữ địa chỉ cũ. Báo cáo trả lại muộn / ARF được xử lý trong MX (không lưu như
 thư thường); mỗi (thư, người nhận, loại) ghi một lần (ràng buộc duy nhất). Ngưỡng tự khoá (24 giờ, ≥ 20 người nhận:

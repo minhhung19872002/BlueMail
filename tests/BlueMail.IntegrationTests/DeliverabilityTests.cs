@@ -108,12 +108,12 @@ public partial class DeliverabilityTests(StackFixture stack)
 
         var queued = await Db(db => db.OutboundMessages.IgnoreQueryFilters().AsNoTracking().SingleAsync(m => m.OutgoingId == o.Id));
         var verp = stack.Api.Services.GetRequiredService<Verp>();
-        mx.MailFrom.Should().Contain(verp.Encode(queued.Id, "acme.test"), "mail to other servers leaves with a VERP return path");
+        mx.MailFrom.Should().Contain(verp.Encode(queued.Id, "acme.test", "partner.test"), "mail to other servers leaves with a VERP return path");
 
         // Days later the receiving system bounces one recipient to that return path.
         var dsn = Crlf($"""
             From: MAILER-DAEMON@mx.partner.test
-            To: {verp.Encode(queued.Id, "acme.test")}
+            To: {verp.Encode(queued.Id, "acme.test", "partner.test")}
             Subject: Undelivered Mail Returned to Sender
             Message-ID: <late-{tag}@mx.partner.test>
             MIME-Version: 1.0
@@ -137,8 +137,8 @@ public partial class DeliverabilityTests(StackFixture stack)
         await using (var scope = stack.ApiScope())
         {
             var processor = scope.ServiceProvider.GetRequiredService<FeedbackProcessor>();
-            (await processor.HandleAsync(dsn, verp.Decode(verp.Encode(queued.Id, "acme.test")), default)).Should().Be(1);
-            (await processor.HandleAsync(dsn, queued.Id, default)).Should().Be(0, "the same bounce twice is recorded once");
+            (await processor.HandleAsync(dsn, verp.DecodeTarget(verp.Encode(queued.Id, "acme.test", "partner.test")), default)).Should().Be(1);
+            (await processor.HandleAsync(dsn, new VerpTarget(queued.Id, null), default)).Should().Be(0, "the same bounce twice is recorded once");
         }
 
         var rcpts = await Db(db => db.OutboundRecipients.IgnoreQueryFilters().AsNoTracking().Where(r => r.OutboundMessageId == queued.Id).ToListAsync());
@@ -148,6 +148,96 @@ public partial class DeliverabilityTests(StackFixture stack)
             .Should().BeTrue();
         (await Db(db => db.Messages.IgnoreQueryFilters().AnyAsync(m => m.RfcMessageId == $"late-{tag}@mx.partner.test" && m.TenantId == queued.TenantId)))
             .Should().BeTrue("the sender sees the bounce in the Inbox");
+    }
+
+    [Fact]
+    public async Task A_complaint_counts_only_for_a_recipient_of_the_message()
+    {
+        // BUG-185: a recipient knows the VERP return path of the mail; an ARF to it naming any address suppressed that address
+        // for the whole organisation and counted against the sender, as often as the reporter liked.
+        using var api = await Client("fatima@acme.test");
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        var o = await SendAsync(api, new { to = new[] { new { address = $"reader-{tag}@partner.test" } }, subject = "Arf " + tag, html = "<p>x</p>" });
+        await using var mx = new FakeMx();
+        (await Worker(mx).RunOnceAsync(default)).Should().BeGreaterThan(0);
+        var queued = await Db(db => db.OutboundMessages.IgnoreQueryFilters().AsNoTracking().SingleAsync(m => m.OutgoingId == o.Id));
+        byte[] Arf(string rcpt) => Crlf($"""
+            From: reader-{tag}@partner.test
+            To: x@acme.test
+            Subject: complaint
+            MIME-Version: 1.0
+            Content-Type: multipart/report; report-type=feedback-report; boundary="b2"
+
+            --b2
+            Content-Type: text/plain
+
+            This is an email abuse report.
+            --b2
+            Content-Type: message/feedback-report
+
+            Feedback-Type: abuse
+            User-Agent: x/1.0
+            Version: 1
+            Original-Rcpt-To: <{rcpt}>
+            Reporting-MTA: dns; mail.partner.test
+            --b2--
+            """);
+
+        await using (var scope = stack.ApiScope())
+        {
+            var processor = scope.ServiceProvider.GetRequiredService<FeedbackProcessor>();
+            for (var i = 0; i < 3; i++)
+            {
+                (await processor.HandleAsync(Arf($"partner-{i}-{tag}@bigclient.test"), new VerpTarget(queued.Id, null), default)).Should().Be(0, "the message never went to that address");
+            }
+
+            (await processor.HandleAsync(Arf($"reader-{tag}@partner.test"), new VerpTarget(queued.Id, null), default)).Should().Be(1, "its recipient may complain");
+        }
+
+        (await Db(db => db.Suppressions.IgnoreQueryFilters().AnyAsync(s => s.Address.EndsWith($"-{tag}@bigclient.test")))).Should().BeFalse();
+        (await Db(db => db.FeedbackEvents.IgnoreQueryFilters().CountAsync(f => f.OutboundMessageId == queued.Id))).Should().Be(1);
+    }
+
+    [Fact]
+    public async Task A_return_path_speaks_only_for_the_recipients_of_its_domain()
+    {
+        // BUG-185: one message to two domains leaves with one return path per domain; the reader at one domain cannot bounce the other.
+        using var api = await Client("fatima@acme.test");
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        var o = await SendAsync(api, new { to = new[] { new { address = $"a-{tag}@partner.test" }, new { address = $"b-{tag}@other.test" } }, subject = "Two " + tag, html = "<p>x</p>" });
+        await using var mx = new FakeMx();
+        (await Worker(mx).RunOnceAsync(default)).Should().BeGreaterThan(0);
+        var queued = await Db(db => db.OutboundMessages.IgnoreQueryFilters().AsNoTracking().SingleAsync(m => m.OutgoingId == o.Id));
+        var verp = stack.Api.Services.GetRequiredService<Verp>();
+        mx.MailFrom.Should().Contain(verp.Encode(queued.Id, "acme.test", "partner.test")).And.Contain(verp.Encode(queued.Id, "acme.test", "other.test"));
+
+        byte[] Bounce(string rcpt) => Crlf($"""
+            From: MAILER-DAEMON@mx.partner.test
+            To: x@acme.test
+            Subject: Undelivered
+            MIME-Version: 1.0
+            Content-Type: multipart/report; report-type=delivery-status; boundary="b"
+
+            --b
+            Content-Type: message/delivery-status
+
+            Reporting-MTA: dns; mx.partner.test
+
+            Final-Recipient: rfc822; {rcpt}
+            Action: failed
+            Status: 5.1.1
+            --b--
+            """);
+        await using (var scope = stack.ApiScope())
+        {
+            var processor = scope.ServiceProvider.GetRequiredService<FeedbackProcessor>();
+            var partnerPath = verp.DecodeTarget(verp.Encode(queued.Id, "acme.test", "partner.test"));
+            (await processor.HandleAsync(Bounce($"b-{tag}@other.test"), partnerPath, default)).Should().Be(0, "partner.test's return path does not speak for other.test");
+            (await processor.HandleAsync(Bounce($"b-{tag}@other.test"), new VerpTarget(queued.Id, null), default)).Should().Be(0, "an untagged path of a message to two domains speaks for nobody");
+            (await processor.HandleAsync(Bounce($"a-{tag}@partner.test"), partnerPath, default)).Should().Be(1);
+        }
+
+        (await Db(db => db.Suppressions.IgnoreQueryFilters().AnyAsync(s => s.Address == $"b-{tag}@other.test"))).Should().BeFalse();
     }
 
     [Fact]
@@ -163,7 +253,7 @@ public partial class DeliverabilityTests(StackFixture stack)
         var verp = stack.Api.Services.GetRequiredService<Verp>();
         var dsn = Crlf($"""
             From: MAILER-DAEMON@mx.partner.test
-            To: {verp.Encode(queued.Id, "acme.test")}
+            To: {verp.Encode(queued.Id, "acme.test", "partner.test")}
             Subject: Undelivered Mail Returned to Sender
             Message-ID: <locked-{tag}@mx.partner.test>
             MIME-Version: 1.0
@@ -189,7 +279,7 @@ public partial class DeliverabilityTests(StackFixture stack)
         {
             await using (var scope = stack.ApiScope())
             {
-                (await scope.ServiceProvider.GetRequiredService<FeedbackProcessor>().HandleAsync(dsn, queued.Id, default)).Should().Be(1, "the bounce itself is recorded");
+                (await scope.ServiceProvider.GetRequiredService<FeedbackProcessor>().HandleAsync(dsn, new VerpTarget(queued.Id, null), default)).Should().Be(1, "the bounce itself is recorded");
             }
 
             (await Db(db => db.Messages.IgnoreQueryFilters().AnyAsync(m => m.RfcMessageId == $"locked-{tag}@mx.partner.test"))).Should().BeFalse();

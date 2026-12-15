@@ -14,7 +14,8 @@ Outlook, Yahoo… và xử lý khi có sự cố. Thiết kế chi tiết: `docs
    - chọn **IP gửi** theo dải của tổ chức (mục 3) — chưa tới trần làm ấm, PTR khớp HELO;
    - tra MX (RFC 5321 §5, MX rỗng RFC 7505 → trả lại ngay);
    - kiểm **DNSSEC** của MX và **TLSA** (DANE, RFC 7672); không có DANE thì xét **MTA-STS** (RFC 8461);
-   - gửi với `MAIL FROM` là địa chỉ **VERP** `bounces+<mã thư>.<mã kiểm>@<tên miền người gửi>`;
+   - gửi với `MAIL FROM` là địa chỉ **VERP** `bounces+<mã thư>.<mã kiểm>.<thẻ tên miền người nhận>@<tên miền người gửi>`
+     (mỗi tên miền người nhận một địa chỉ: người nhận ở tên miền này không báo trả lại thay người nhận ở tên miền khác);
    - ghi kết quả từng người nhận, ghi `admin.mail_log`, ghi kết quả TLS cho TLS-RPT.
 4. Lỗi tạm (`4xx`, mất kết nối, DNS tạm lỗi, TLSA không tra được): thử lại 5 ph, 15 ph, 30 ph, 1 g, 2 g, 4 g… tới
    **5 ngày**; sau 4 giờ người gửi nhận thư báo trễ; hết hạn thì DSN (RFC 3464, tiếng Anh + ngôn ngữ người gửi).

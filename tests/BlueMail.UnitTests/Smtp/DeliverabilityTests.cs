@@ -16,14 +16,25 @@ public sealed class DeliverabilityTests
     {
         var verp = new Verp(MasterKey);
         var id = Guid.NewGuid();
-        var address = verp.Encode(id, "Acme.Test");
+        var address = verp.Encode(id, "Acme.Test", "Partner.Test");
         address.Should().StartWith("bounces+").And.EndWith("@acme.test");
+        address.IndexOf('@', StringComparison.Ordinal).Should().BeLessThanOrEqualTo(64, "a local part has at most 64 octets");
         verp.Decode(address).Should().Be(id);
         verp.Decode(address.ToUpperInvariant()).Should().Be(id, "local parts may come back in another case");
+        var target = verp.DecodeTarget(address.ToUpperInvariant())!;
+        verp.TagMatches(id, "partner.test", target.DomainTag!).Should().BeTrue();
+        verp.TagMatches(id, "other.test", target.DomainTag!).Should().BeFalse("the tag names the recipients' domain (BUG-185)");
+        verp.TagMatches(Guid.NewGuid(), "partner.test", target.DomainTag!).Should().BeFalse();
+        var legacy = address[..address.LastIndexOf('.', address.IndexOf('@', StringComparison.Ordinal))] + "@acme.test";
+        verp.DecodeTarget(legacy).Should().Be(new VerpTarget(id, null), "return paths made before the tag still name their message");
+        verp.Decode(address.Replace("@", "x@", StringComparison.Ordinal)).Should().BeNull("a tag is eight hex digits");
 
-        var at = address.IndexOf('@', StringComparison.Ordinal);
-        var tampered = address[..(at - 1)] + (address[at - 1] == 'a' ? 'b' : 'a') + address[at..];
+        var macEnd = address.LastIndexOf('.', address.IndexOf('@', StringComparison.Ordinal));
+        var tampered = address[..(macEnd - 1)] + (address[macEnd - 1] == 'a' ? 'b' : 'a') + address[macEnd..];
         verp.Decode(tampered).Should().BeNull();
+        var at = address.IndexOf('@', StringComparison.Ordinal);
+        var otherTag = verp.DecodeTarget(address[..(at - 1)] + (address[at - 1] == 'a' ? 'b' : 'a') + address[at..])!;
+        verp.TagMatches(id, "partner.test", otherTag.DomainTag!).Should().BeFalse("a changed tag speaks for no recipient");
         verp.Decode($"bounces+{Guid.NewGuid():N}.000000000000@acme.test").Should().BeNull();
         new Verp(new byte[32]).Decode(address).Should().BeNull("another installation's key");
         verp.Decode("someone@acme.test").Should().BeNull();

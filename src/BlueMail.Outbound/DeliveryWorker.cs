@@ -323,7 +323,7 @@ public sealed class DeliveryWorker(
             await client.ConnectAsync(host, ip, port, ct);
             greeted = true;
             await TlsResultAsync(domain, policyType, host, ipText, source, client.TlsActive ? null : TlsFailures.StartTlsNotSupported, ct, policyString);
-            var (perRcpt, final) = await client.SendAsync(ReturnPath(msg), rcpts, content, msg.SmtpUtf8, msg.EightBit, ct, msg.NotifySuccess);
+            var (perRcpt, final) = await client.SendAsync(ReturnPath(msg, rcpts[0]), rcpts, content, msg.SmtpUtf8, msg.EightBit, ct, msg.NotifySuccess);
             await client.QuitAsync(ct);
             var results = new Dictionary<string, Outcome>(StringComparer.OrdinalIgnoreCase);
             foreach (var r in perRcpt)
@@ -380,15 +380,18 @@ public sealed class DeliveryWorker(
         }
     }
 
-    /// <summary>MAIL FROM: a VERP address for our users' mail (late bounces find the message); SRS and null senders unchanged.</summary>
-    private string ReturnPath(OutboundMessage msg)
+    /// <summary>
+    /// MAIL FROM: a VERP address for our users' mail (late bounces find the message), made for the recipients' domain (one
+    /// transaction has recipients of one domain); SRS and null senders unchanged.
+    /// </summary>
+    private string ReturnPath(OutboundMessage msg, string recipient)
     {
         if (msg.IsNotification || string.IsNullOrEmpty(msg.EnvelopeFrom) || Application.Features.Rules.Srs.IsSrs(msg.EnvelopeFrom) || msg.SenderUserId is null)
         {
             return msg.EnvelopeFrom;
         }
 
-        return verp.Encode(msg.Id, msg.EnvelopeFrom[(msg.EnvelopeFrom.LastIndexOf('@') + 1)..]);
+        return verp.Encode(msg.Id, msg.EnvelopeFrom[(msg.EnvelopeFrom.LastIndexOf('@') + 1)..], Verp.DomainOf(recipient));
     }
 
     /// <summary>One TLS outcome for SMTP TLS reporting (RFC 8460), counted per day, domain, policy, MX and addresses.</summary>

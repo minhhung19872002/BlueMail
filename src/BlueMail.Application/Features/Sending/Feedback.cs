@@ -17,8 +17,12 @@ namespace BlueMail.Application.Features.Sending;
 /// Variable envelope return path (PROMPT 2.4): mail to other servers leaves with MAIL FROM
 /// <c>bounces+&lt;message&gt;.&lt;mac&gt;@&lt;sender domain&gt;</c>, so a bounce that arrives days later names the queued
 /// message it belongs to. The MAC (HMAC-SHA-256 with a key derived from the master key) stops forged addresses; the
-/// domain stays the sender's, so SPF remains aligned for DMARC.
+/// domain stays the sender's, so SPF remains aligned for DMARC. Since BUG-185 the address also carries a tag of the
+/// recipient domain it went to (<c>bounces+&lt;message&gt;.&lt;mac&gt;.&lt;tag&gt;@…</c>): every recipient sees the return
+/// path, and a report to it counts only for that domain's recipients, so one recipient cannot report the others.
 /// </summary>
+public sealed record VerpTarget(Guid MessageId, string? DomainTag);
+
 public sealed class Verp
 {
     public const string Prefix = "bounces+";
@@ -32,10 +36,18 @@ public sealed class Verp
 
     public static bool IsVerp(string address) => address.StartsWith(Prefix, StringComparison.OrdinalIgnoreCase);
 
-    public string Encode(Guid outboundMessageId, string domain) => $"{Prefix}{outboundMessageId:N}.{Mac(outboundMessageId)}@{domain.ToLowerInvariant()}";
+    /// <summary>The return path of a queued message for its recipients in <paramref name="recipientDomain"/> (62 characters before the @).</summary>
+    public string Encode(Guid outboundMessageId, string domain, string recipientDomain) =>
+        $"{Prefix}{outboundMessageId:N}.{Mac(outboundMessageId)}.{DomainTag(outboundMessageId, recipientDomain)}@{domain.ToLowerInvariant()}";
 
     /// <summary>The queued message a return path names, or null when it is not one of ours.</summary>
-    public Guid? Decode(string address)
+    public Guid? Decode(string address) => DecodeTarget(address)?.MessageId;
+
+    /// <summary>
+    /// The queued message and recipient-domain tag a return path names, or null when it is not one of ours. Addresses made
+    /// before BUG-185 have no tag (null).
+    /// </summary>
+    public VerpTarget? DecodeTarget(string address)
     {
         var at = address.LastIndexOf('@');
         if (at < 0 || !IsVerp(address))
@@ -43,16 +55,29 @@ public sealed class Verp
             return null;
         }
 
-        var parts = address[Prefix.Length..at].Split('.');
-        if (parts.Length != 2 || !Guid.TryParseExact(parts[0], "N", out var id))
+        var parts = address[Prefix.Length..at].ToLowerInvariant().Split('.');
+        if (parts.Length is not (2 or 3) || !Guid.TryParseExact(parts[0], "N", out var id)
+            || (parts.Length == 3 && (parts[2].Length != 8 || !parts[2].All(char.IsAsciiHexDigitLower))))
         {
             return null;
         }
 
-        return CryptographicOperations.FixedTimeEquals(Encoding.ASCII.GetBytes(parts[1].ToLowerInvariant()), Encoding.ASCII.GetBytes(Mac(id))) ? id : null;
+        return CryptographicOperations.FixedTimeEquals(Encoding.ASCII.GetBytes(parts[1]), Encoding.ASCII.GetBytes(Mac(id)))
+            ? new VerpTarget(id, parts.Length == 3 ? parts[2] : null)
+            : null;
     }
 
+    /// <summary>True when <paramref name="tag"/> is the tag of <paramref name="recipientDomain"/> for this message.</summary>
+    public bool TagMatches(Guid outboundMessageId, string recipientDomain, string tag) =>
+        CryptographicOperations.FixedTimeEquals(Encoding.ASCII.GetBytes(DomainTag(outboundMessageId, recipientDomain)), Encoding.ASCII.GetBytes(tag));
+
     private string Mac(Guid id) => Convert.ToHexStringLower(HMACSHA256.HashData(_key, id.ToByteArray()))[..12];
+
+    private string DomainTag(Guid id, string recipientDomain) =>
+        Convert.ToHexStringLower(HMACSHA256.HashData(_key, (byte[])[.. id.ToByteArray(), 0, .. Encoding.UTF8.GetBytes(recipientDomain.Trim().ToLowerInvariant())]))[..8];
+
+    /// <summary>The domain of an address (after the last @), lower case.</summary>
+    public static string DomainOf(string address) => address[(address.LastIndexOf('@') + 1)..].ToLowerInvariant();
 }
 
 public enum ReportKind { None, DeliveryStatus, Feedback }
@@ -257,13 +282,14 @@ public sealed class SenderReputation(BlueMailDbContext db, AuditWriter audit, Ab
 /// recipient bounced, suppress hard-bounced or complaining addresses, count against the sender, and give the
 /// sender the bounce in the Inbox.
 /// </summary>
-public sealed class FeedbackProcessor(IServiceProvider sp, BlueMailDbContext db, SenderReputation reputation, ILogger<FeedbackProcessor> log)
+public sealed class FeedbackProcessor(IServiceProvider sp, BlueMailDbContext db, SenderReputation reputation, Verp verp, ILogger<FeedbackProcessor> log)
 {
-    /// <summary>Handles one report. <paramref name="verpMessage"/>: the queued message a VERP return path named. Returns what was recorded.</summary>
-    public async Task<int> HandleAsync(byte[] raw, Guid? verpMessage, CancellationToken ct)
+    /// <summary>Handles one report. <paramref name="target"/>: what a VERP return path named (null: the feedback address). Returns what was recorded.</summary>
+    public async Task<int> HandleAsync(byte[] raw, VerpTarget? target, CancellationToken ct)
     {
         var report = ReportParser.Parse(raw);
         OutboundMessage? msg = null;
+        var verpMessage = target?.MessageId;
         if (verpMessage is { } id)
         {
             msg = await db.OutboundMessages.IgnoreQueryFilters().AsNoTracking().FirstOrDefaultAsync(m => m.Id == id, ct);
@@ -282,10 +308,24 @@ public sealed class FeedbackProcessor(IServiceProvider sp, BlueMailDbContext db,
             return 0;
         }
 
+        // Who a report may speak for (BUG-185): only recipients of the message, and through a VERP return path only those of the
+        // domain it was made for. Every recipient sees the return path; without this, one could suppress any address for the
+        // organisation, or the other recipients, and count it all against the sender. Untagged (older) return paths count
+        // only when the message went to one domain.
+        var recipients = await db.OutboundRecipients.IgnoreQueryFilters().Where(r => r.OutboundMessageId == msg.Id).Select(r => r.Rcpt).ToListAsync(ct);
+        var allowed = target switch
+        {
+            { DomainTag: { } tag } => recipients.Where(r => verp.TagMatches(msg.Id, Verp.DomainOf(r), tag)).ToHashSet(StringComparer.OrdinalIgnoreCase),
+            not null when recipients.Select(Verp.DomainOf).Distinct().Count() == 1 => recipients.ToHashSet(StringComparer.OrdinalIgnoreCase),
+            not null => new HashSet<string>(StringComparer.OrdinalIgnoreCase),
+            null => recipients.ToHashSet(StringComparer.OrdinalIgnoreCase),
+        };
+
         var recorded = 0;
         if (report.Kind == ReportKind.Feedback)
         {
-            var rcpt = report.OriginalRcpt ?? await db.OutboundRecipients.IgnoreQueryFilters().Where(r => r.OutboundMessageId == msg.Id).Select(r => r.Rcpt).FirstOrDefaultAsync(ct);
+            var named = report.OriginalRcpt?.Trim();
+            var rcpt = allowed.FirstOrDefault(r => named == null || r.Equals(named, StringComparison.OrdinalIgnoreCase));
             if (rcpt is not null && report.FeedbackType is null or "abuse" or "fraud" or "virus")
             {
                 recorded += await RecordAsync(msg, FeedbackKind.Complaint, rcpt, report.FeedbackType ?? "abuse", "complaint", report.ReportingMta, ct);
@@ -294,7 +334,7 @@ public sealed class FeedbackProcessor(IServiceProvider sp, BlueMailDbContext db,
         }
         else
         {
-            foreach (var r in report.Recipients.Where(r => r.Action == "failed" && r.Status.StartsWith('5')))
+            foreach (var r in report.Recipients.Where(r => r.Action == "failed" && r.Status.StartsWith('5') && allowed.Contains(r.Address)))
             {
                 var row = await db.OutboundRecipients.IgnoreQueryFilters()
                     .FirstOrDefaultAsync(x => x.OutboundMessageId == msg.Id && x.Rcpt.ToLower() == r.Address.ToLowerInvariant(), ct);

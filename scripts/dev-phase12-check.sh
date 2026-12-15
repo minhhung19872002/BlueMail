@@ -47,7 +47,7 @@ main() {
   check "TLSA mismatch is deferred, not sent" "echo '$row' | grep -q '^DEFERRED|'"
   check "TLS result recorded as tlsa-invalid" "[ -n \"\$(sql \"select 1 from mta.tls_results where policy_domain = 'dane-bad.doitac.test' and failure_type = 'tlsa-invalid'\")\" ]"
 
-  # 3. VERP: the delivered message left with bounces+<id>.<mac>@bluemail.test (Postfix logged the return path).
+  # 3. VERP: the delivered message left with bounces+<id>.<mac>.<domain tag>@bluemail.test (Postfix logged the return path).
   msg=$(sql "select id from mta.outbound_messages where rfc_message_id = '$good'")
   verp=$(docker logs bluemail-dev-doitac-1 2>&1 | grep -o 'from=<bounces+[^>]*>' | grep "$(echo "$msg" | tr -d '-')" | head -1 | sed 's/from=<//; s/>//')
   check "VERP return path used" "[ -n '$verp' ]"

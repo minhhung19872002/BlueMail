@@ -59,7 +59,7 @@ public sealed class MxHandler(
     private readonly Dictionary<string, (string Original, Guid Tenant)> _srsBounces = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>Late bounces / complaints: VERP return paths (-> queued message) and the feedback-loop address (null).</summary>
-    private readonly Dictionary<string, Guid?> _feedback = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, Application.Features.Sending.VerpTarget?> _feedback = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _reports = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>Per-recipient size limit from the tenant policy (checked again on the real size after DATA).</summary>
@@ -130,7 +130,7 @@ public sealed class MxHandler(
         if (Application.Features.Sending.Verp.IsVerp(recipient.Address))
         {
             // Return path of our outgoing mail: only addresses we made (valid MAC) are accepted.
-            var queued = scope.ServiceProvider.GetRequiredService<Application.Features.Sending.Verp>().Decode(recipient.Address);
+            var queued = scope.ServiceProvider.GetRequiredService<Application.Features.Sending.Verp>().DecodeTarget(recipient.Address);
             if (queued is not null)
             {
                 _feedback[recipient.Address] = queued;
