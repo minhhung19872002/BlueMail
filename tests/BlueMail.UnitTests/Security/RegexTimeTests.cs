@@ -88,6 +88,17 @@ public sealed class RegexTimeTests
     }
 
     [Fact]
+    public void Html_nested_a_hundred_thousand_deep_is_shown_quickly_as_text()
+    {
+        // BUG-171: the sanitizer's parser is quadratic in nesting depth: 100 000 <div> (600 KB) took two minutes per opening.
+        var html = string.Concat(Enumerable.Repeat("<div>", 100_000)) + "the text";
+        Quick(() => MailHtml.Sanitize(html, _ => null, u => u, showRemote: false).Html.Should().Contain("the text").And.NotContain("<div><div>"));
+        var normal = string.Concat(Enumerable.Repeat("<div>", 50)) + "<p>a<p>b<br><img src=\"https://x.example/a.png\"><table><tr><td>c<td>d</table>";
+        MailHtml.Sanitize(normal, _ => null, u => u, showRemote: true).Html.Should().Contain("<div><div>", "ordinary nesting stays HTML");
+        MailHtml.EstimatedDepth(string.Concat(Enumerable.Repeat("<!--[if mso]><p>x<br><!-- y -->", 5000)) + "<div></div>").Should().Be(1);
+    }
+
+    [Fact]
     public async Task Scanning_a_hostile_password_page_is_quick()
     {
         var scanner = BlueMailScanners.Create(new MalwareHashList(), new PatternRuleScanner());

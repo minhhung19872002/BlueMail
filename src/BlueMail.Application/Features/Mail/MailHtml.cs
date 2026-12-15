@@ -45,8 +45,61 @@ public static partial class MailHtml
         return s;
     }
 
+    /// <summary>Deeper HTML is shown as text: the parser is quadratic in depth (100 000 levels took two minutes, BUG-171).</summary>
+    public const int MaxNesting = 2000;
+
+    private static readonly HashSet<string> NoDepth = new(StringComparer.OrdinalIgnoreCase)
+    {
+        // Void elements, and elements whose next sibling closes them (an unclosed <p> or <td> is not one level deeper).
+        "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr",
+        "p", "li", "td", "th", "tr", "option", "dt", "dd",
+    };
+
+    /// <summary>An upper estimate of the tag nesting, in one pass.</summary>
+    internal static int EstimatedDepth(string html)
+    {
+        int depth = 0, max = 0;
+        for (var i = html.IndexOf('<'); i >= 0 && i < html.Length - 1; i = html.IndexOf('<', i + 1))
+        {
+            if (html[i + 1] is '!' or '?')
+            {
+                continue; // comments, <!doctype>, <?xml>: no level
+            }
+
+            var closing = html[i + 1] == '/';
+            var start = closing ? i + 2 : i + 1;
+            var end = start;
+            while (end < html.Length && char.IsAsciiLetterOrDigit(html[end]))
+            {
+                end++;
+            }
+
+            if (end == start || NoDepth.Contains(html[start..end]))
+            {
+                continue;
+            }
+
+            var gt = html.IndexOf('>', end);
+            if (closing)
+            {
+                depth = Math.Max(0, depth - 1);
+            }
+            else if (gt < 0 || html[gt - 1] != '/')
+            {
+                max = Math.Max(max, ++depth);
+            }
+        }
+
+        return max;
+    }
+
     public static SanitizedHtml Sanitize(string html, Func<string, string?> cidUrl, Func<string, string> proxyUrl, bool showRemote)
     {
+        if (EstimatedDepth(html) > MaxNesting)
+        {
+            html = "<pre>" + WebUtility.HtmlEncode(BlueMail.Mime.HtmlToText.Convert(html)) + "</pre>";
+        }
+
         var sanitizer = Create();
         var hasRemote = false;
         sanitizer.PostProcessNode += (_, e) =>
