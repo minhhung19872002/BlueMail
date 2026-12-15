@@ -626,14 +626,17 @@ public sealed class MxHandler(
                 new { auth, spam = verdicts.Select(v => v.Decision.ToString().ToUpperInvariant()) }, ct);
         }
 
-        await SuccessDsnAsync(scope, session, spf.Result == SpfResult.Pass || dmarc.Result == DmarcResult.Pass, parsed.Subject, parsed.MessageId, raw.Value,
+        // DMARC vouches for the From domain, not for MAIL FROM: only when both are the same domain (BUG-198).
+        var envelopeDomain = session.From is { IsNull: false } ed ? ed.Domain.ToLowerInvariant() : null;
+        await SuccessDsnAsync(scope, session, spf.Result == SpfResult.Pass || (dmarc.Result == DmarcResult.Pass && envelopeDomain is not null && envelopeDomain == fromDomain),
+            parsed.Subject, parsed.MessageId, raw.Value,
             plan, receivedAt, ct);
         return ok;
     }
 
     /// <summary>
     /// DSN "delivered" (RFC 3461 4.1, RFC 3464) for recipients that asked NOTIFY=SUCCESS and reached a mailbox (spam
-    /// folder included; quarantine is not delivery yet). Only for a sender SPF or DMARC vouched for: a forged sender would
+    /// folder included; quarantine is not delivery yet). Only for a MAIL FROM that SPF, or DMARC for the same domain, vouched for: a forged sender would
     /// turn the report into backscatter. A failure here is logged; the message is already delivered.
     /// </summary>
     private async Task SuccessDsnAsync(IServiceScope scope, SmtpEnvelope session, bool senderVerified, string? subject, string? messageId, byte[] raw,
