@@ -7,6 +7,9 @@ public static class Paging
 {
     public const int MaxPageSize = 200;
 
+    /// <summary>The highest page whose offset, (page - 1) * MaxPageSize, still fits an int (BUG-161).</summary>
+    public const int MaxPage = (int.MaxValue / MaxPageSize) + 1;
+
     public static (int Page, int Size) Clamp(int page, int pageSize) =>
-        (Math.Max(1, page), Math.Clamp(pageSize, 1, MaxPageSize));
+        (Math.Clamp(page, 1, MaxPage), Math.Clamp(pageSize, 1, MaxPageSize));
 }
