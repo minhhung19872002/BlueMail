@@ -96,7 +96,8 @@ public abstract class SubmissionConnectionHandler(IServiceProvider services, Sub
 
         await using var stream = new DuplexPipeStream(connection.Transport);
         var total = Interlocked.Increment(ref _active);
-        var mine = PerIp.AddOrUpdate(ip, 1, (_, n) => n + 1);
+        var net = ClientNetwork.Of(ip); // an IPv6 /64 counts as one client (BUG-178)
+        var mine = PerIp.AddOrUpdate(net, 1, (_, n) => n + 1);
         try
         {
             if (total > options.MaxConnections || mine > options.MaxConnectionsPerIp)
@@ -130,8 +131,8 @@ public abstract class SubmissionConnectionHandler(IServiceProvider services, Sub
         finally
         {
             Interlocked.Decrement(ref _active);
-            PerIp.AddOrUpdate(ip, 0, (_, n) => n - 1);
-            PerIp.TryRemove(new KeyValuePair<IPAddress, int>(ip, 0));
+            PerIp.AddOrUpdate(net, 0, (_, n) => n - 1);
+            PerIp.TryRemove(new KeyValuePair<IPAddress, int>(net, 0));
         }
     }
 }

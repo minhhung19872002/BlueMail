@@ -66,6 +66,30 @@ public class MailProtocolTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task Guesses_from_many_addresses_of_one_ipv6_network_count_together()
+    {
+        // BUG-178: the per-address lock counted full IPv6 addresses; a /64 holder took a new address for every guess.
+        var logins = Logins();
+        var prefix = $"2001:db8:{RandomNumberGenerator.GetInt32(1, 0xffff):x}:{RandomNumberGenerator.GetInt32(1, 0xffff):x}";
+        await AppPasswordAsync("anna@bluemail.test", "abcd efgh ijkl mnop");
+        for (var i = 1; i <= MailLoginService.MaxFailuresPerIp; i++)
+        {
+            // A different account each time: only the network lock can stop this (password spraying).
+            await logins.AuthenticateAsync($"ai-{i}@bluemail.test", "wrong", false, LoginProtocol.Imap, IPAddress.Parse($"{prefix}::{i:x}"), default);
+        }
+
+        try
+        {
+            (await logins.AuthenticateAsync("anna@bluemail.test", "abcdefghijklmnop", false, LoginProtocol.Imap, IPAddress.Parse($"{prefix}:1:2:3:4"), default))
+                .Failure.Should().Be(MailLoginFailure.Locked);
+        }
+        finally
+        {
+            await stack.Api.Services.GetRequiredService<IConnectionMultiplexer>().GetDatabase().KeyDeleteAsync($"bm:authfail:ip:{prefix}::");
+        }
+    }
+
+    [Fact]
     public async Task App_passwords_and_brute_force()
     {
         var logins = Logins();

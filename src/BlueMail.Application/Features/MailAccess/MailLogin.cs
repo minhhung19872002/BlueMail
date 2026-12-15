@@ -5,6 +5,7 @@ using BlueMail.Domain.Identity;
 using BlueMail.Domain.Mail;
 using BlueMail.Domain.Tenants;
 using BlueMail.Infrastructure.Configuration;
+using BlueMail.Infrastructure.Net;
 using BlueMail.Infrastructure.Persistence;
 using BlueMail.Infrastructure.Security;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
@@ -238,7 +239,7 @@ public sealed class MailLoginService(IServiceScopeFactory scopes, IConnectionMul
 
         var db = valkey.GetDatabase();
         var a = await db.StringGetAsync("bm:authfail:u:" + name);
-        var i = await db.StringGetAsync("bm:authfail:ip:" + ip);
+        var i = await db.StringGetAsync("bm:authfail:ip:" + ClientNetwork.Of(ip)); // a /64 guesses as one client (BUG-178)
         return (a.TryParse(out long na) && na >= MaxFailuresPerAccount) || (i.TryParse(out long ni) && ni >= MaxFailuresPerIp);
     }
 
@@ -250,7 +251,7 @@ public sealed class MailLoginService(IServiceScopeFactory scopes, IConnectionMul
         }
 
         var db = valkey.GetDatabase();
-        foreach (var key in new[] { "bm:authfail:u:" + name, "bm:authfail:ip:" + ip })
+        foreach (var key in new[] { "bm:authfail:u:" + name, "bm:authfail:ip:" + ClientNetwork.Of(ip) })
         {
             if (await db.StringIncrementAsync(key) == 1)
             {

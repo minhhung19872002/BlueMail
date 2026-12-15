@@ -103,7 +103,7 @@ var perMinute = int.TryParse(builder.Configuration["BM_API_RATE_PER_MINUTE"], ou
 builder.Services.AddRateLimiter(o =>
 {
     o.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, string>(http =>
-        RateLimitPartition.GetFixedWindowLimiter(http.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+        RateLimitPartition.GetFixedWindowLimiter(http.Connection.RemoteIpAddress is { } ip ? BlueMail.Infrastructure.Net.ClientNetwork.Of(ip).ToString() : "unknown", // IPv6 per /64 (BUG-178)
             _ => new FixedWindowRateLimiterOptions { PermitLimit = perMinute, Window = TimeSpan.FromMinutes(1) }));
     o.OnRejected = (ctx, _) =>
     {
