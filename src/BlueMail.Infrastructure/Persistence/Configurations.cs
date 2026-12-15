@@ -698,6 +698,7 @@ internal sealed class SpamTrainingConfig : IEntityTypeConfiguration<SpamTraining
     {
         b.ToTable("training", "spam");
         b.HasKey(x => new { x.TenantId, x.UserId, x.MessageId });
+        b.Property(x => x.TenantLearned).HasDefaultValue(true).HasSentinel(true); // an inserted false must be sent, not left to the default
     }
 }
 

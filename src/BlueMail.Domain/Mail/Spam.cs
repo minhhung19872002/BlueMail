@@ -63,6 +63,9 @@ public class SpamTraining : ITenantOwned
     public Guid MessageId { get; set; }
     public bool Spam { get; set; }
     public DateTimeOffset LearnedAt { get; set; }
+
+    /// <summary>The lesson went into the organisation's model too (each person adds a bounded number a day, BUG-195).</summary>
+    public bool TenantLearned { get; set; } = true;
 }
 
 /// <summary>Greylisting triplet (optional per tenant, off by default).</summary>

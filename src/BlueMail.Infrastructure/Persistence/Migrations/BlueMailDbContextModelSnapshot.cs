@@ -5700,6 +5700,12 @@ namespace BlueMail.Infrastructure.Persistence.Migrations
                         .HasColumnType("boolean")
                         .HasColumnName("spam");
 
+                    b.Property<bool>("TenantLearned")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(true)
+                        .HasColumnName("tenant_learned");
+
                     b.HasKey("TenantId", "UserId", "MessageId")
                         .HasName("pk_training");
 

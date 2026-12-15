@@ -90,6 +90,46 @@ public class AntispamTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task One_person_teaches_the_organisations_model_only_a_bounded_number_of_lessons_a_day()
+    {
+        // BUG-195: every report also trained the organisation's model, without end: one account could make a sender spam for all.
+        var (tenant, _, _) = await MailboxOf("yen@bluemail.test");
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        var email = $"bayes-{tag}@bluemail.test";
+        var user = await stack.SignInNewPersonAsync(tenant, email);
+        using var api = stack.BlueIdClient(stack.BlueId.UserToken(user.ToString(), tenant.ToString(), email, licenses: ["mail.standard"]));
+        var ids = new List<Guid>();
+        for (var i = 0; i < 3; i++)
+        {
+            ids.Add(await Deliver(email, $"From: shop@d{tag}.test\nSubject: Offer {i}\nMessage-ID: <b{i}-{tag}@t>\n\nOffer {i}\n"));
+        }
+
+        // 99 lessons of today already went to the organisation's model.
+        await Db(async db =>
+        {
+            db.SpamTrainings.AddRange(Enumerable.Range(0, SpamLearning.MaxTenantLessonsPerDay - 1).Select(_ => new BlueMail.Domain.Mail.SpamTraining
+            {
+                TenantId = tenant, UserId = user, MessageId = Guid.NewGuid(), Spam = true, LearnedAt = DateTimeOffset.UtcNow,
+            }));
+            return await db.SaveChangesAsync();
+        });
+        (await api.PostAsJsonAsync("/api/v1/mail/actions", new { action = "spam", messageIds = ids })).EnsureSuccessStatusCode();
+
+        var token = Tokenizer.Id($"from:d{tag}.test");
+        Task<(int Spam, int Ham)> Count(BayesScope scope, Guid id) => Db(async db =>
+            await db.BayesTokens.AsNoTracking().Where(t => t.Scope == (short)scope && t.ScopeId == id && t.Token == token).Select(t => new { t.Spam, t.Ham })
+                .FirstOrDefaultAsync() is { } c ? (c.Spam, c.Ham) : (0, 0));
+        (await Count(BayesScope.User, user)).Should().Be((3, 0), "the person's own model learns everything");
+        (await Count(BayesScope.Tenant, tenant)).Should().Be((1, 0), "the organisation's model only up to the day's lessons");
+        (await Db(db => db.SpamTrainings.IgnoreQueryFilters().AsNoTracking().CountAsync(t => t.UserId == user && !t.TenantLearned))).Should().Be(2);
+
+        // Changing one's mind takes back only what went in.
+        (await api.PostAsJsonAsync("/api/v1/mail/actions", new { action = "notSpam", messageIds = ids })).EnsureSuccessStatusCode();
+        (await Count(BayesScope.User, user)).Should().Be((0, 3));
+        (await Count(BayesScope.Tenant, tenant)).Should().Be((0, 0));
+    }
+
+    [Fact]
     public async Task Phishing_report_goes_to_spam_and_reaches_the_security_mailbox_settings_are_admin_only()
     {
         using var admin = await Client("lan@bluemail.test");
