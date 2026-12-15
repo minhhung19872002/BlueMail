@@ -173,6 +173,36 @@ public partial class RulesTests(StackFixture stack)
         }
     }
 
+    [Fact]
+    public async Task The_blocked_senders_list_has_the_same_limit_as_the_safe_list()
+    {
+        // BUG-176: the safe list stopped at 1000 entries, the blocked list grew without end.
+        Guid tenant;
+        await using (var scope = stack.ApiScope())
+        {
+            tenant = await scope.ServiceProvider.GetRequiredService<BlueMailDbContext>().Users.IgnoreQueryFilters()
+                .Where(x => x.PrimaryEmail == "lan@bluemail.test").Select(x => x.TenantId).SingleAsync();
+        }
+
+        var sub = Guid.NewGuid();
+        using var api = stack.BlueIdClient(stack.BlueId.UserToken(sub.ToString(), tenant.ToString(), $"chan-{sub.ToString("N")[..8]}@bluemail.test",
+            licenses: ["mail.standard"]));
+        (await api.GetAsync("/api/v1/me")).EnsureSuccessStatusCode();
+        await Data(await api.PostAsJsonAsync("/api/v1/mail/blocked", new { addressOrDomain = "first@spam-1.test" }));
+        await using (var scope = stack.ApiScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<BlueMailDbContext>();
+            db.BlockedSenders.AddRange(Enumerable.Range(1, AddSafeSenderHandler.Max - 1)
+                .Select(i => new BlockedSender { TenantId = tenant, UserId = sub, AddressOrDomain = $"spam-{i}.test" }));
+            await db.SaveChangesAsync();
+        }
+
+        var more = await api.PostAsJsonAsync("/api/v1/mail/blocked", new { addressOrDomain = "one-more.test" });
+        more.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await more.Content.ReadAsStringAsync()).Should().Contain("too_many");
+        (await Data(await api.PostAsJsonAsync("/api/v1/mail/blocked", new { addressOrDomain = "spam-7.test" }))).GetGuid().Should().NotBeEmpty("blocking again what is blocked still answers");
+    }
+
     private static async Task<JsonElement> Data(HttpResponseMessage r)
     {
         var body = await r.Content.ReadAsStringAsync();

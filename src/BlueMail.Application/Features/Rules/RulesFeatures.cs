@@ -344,6 +344,11 @@ public sealed class BlockSenderHandler(BlueMailDbContext db, ICurrentUser me) : 
             return existing.Id;
         }
 
+        if (await db.BlockedSenders.CountAsync(b => b.UserId == me.UserId, ct) >= AddSafeSenderHandler.Max) // as the safe list (BUG-176)
+        {
+            throw AppException.BadRequest(ValidationCodes.TooMany);
+        }
+
         await db.SafeSenders.Where(b => b.UserId == me.UserId && b.AddressOrDomain == value)
             .ExecuteUpdateAsync(b => b.SetProperty(x => x.DeletedAt, DateTimeOffset.UtcNow), ct);
         var row = new BlockedSender { TenantId = me.TenantId, UserId = me.UserId, AddressOrDomain = value };
