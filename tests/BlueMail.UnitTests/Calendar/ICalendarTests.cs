@@ -38,6 +38,19 @@ public sealed class ICalendarTests
     }
 
     [Fact]
+    public void Percent_encoded_line_breaks_in_an_address_cannot_add_lines_to_our_answer()
+    {
+        // BUG-172: the address was percent-decoded and only spaces were refused; it is written back as "mailto:<address>".
+        const string text = "BEGIN:VCALENDAR\nMETHOD:REQUEST\nBEGIN:VEVENT\nUID:u1\nDTSTART:20261201T013000Z\nDTEND:20261201T023000Z\n" +
+                            "ORGANIZER:mailto:boss@x.test%0D%0AATTENDEE:mailto:evil@x.test\n" +
+                            "ATTENDEE;CN=Me:mailto:me@bluemail.test%0AX-EVIL:1\nEND:VEVENT\nEND:VCALENDAR\n";
+        var e = ICalendar.Parse(text)!;
+        new[] { e.Organizer!.Address }.Concat(e.Attendees.Select(a => a.Address)).Should().OnlyContain(a => !a.Any(char.IsControl));
+        var reply = ICalendar.Reply(e, new CalendarPerson("Me", "me@bluemail.test", null, null), "ACCEPTED", DateTimeOffset.UtcNow);
+        reply.Should().NotContain("evil@x.test").And.NotContain("X-EVIL");
+    }
+
+    [Fact]
     public void An_unknown_zone_falls_back_to_its_vtimezone_offset()
     {
         var text = OutlookRequest.Replace("SE Asia Standard Time", "Custom Zone 42", StringComparison.Ordinal);

@@ -592,7 +592,8 @@ public static class ICalendar
         var v = l.Value.Trim();
         var address = v.StartsWith("mailto:", StringComparison.OrdinalIgnoreCase) ? v[7..] : v.Contains('@', StringComparison.Ordinal) ? v : "";
         address = Uri.UnescapeDataString(address).Trim();
-        if (address.Length > 254 || address.Contains(' ', StringComparison.Ordinal))
+        // Percent-decoded: "%0D%0A" would end the line we write it into (BUG-172).
+        if (address.Length > 254 || address.Any(c => char.IsWhiteSpace(c) || char.IsControl(c)))
         {
             address = "";
         }
