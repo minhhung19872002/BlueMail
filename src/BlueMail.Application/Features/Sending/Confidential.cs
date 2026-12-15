@@ -41,6 +41,9 @@ public sealed record ConfidentialStatusDto(Guid Id, DateTimeOffset ExpiresAt, bo
 public sealed class ConfidentialService(IServiceProvider sp, BlueMailDbContext db, BlobStore blobs, SystemMail systemMail, BmSettings settings)
 {
     public const int MaxCodeAttempts = 5;
+
+    /// <summary>Codes mailed to one recipient a day: with <see cref="MaxCodeAttempts"/> each, the guesses a link buys (BUG-188).</summary>
+    public const int MaxCodesPerDay = 10;
     private static readonly TimeSpan CodeLifetime = TimeSpan.FromMinutes(10);
     private static readonly TimeSpan FileLinkLifetime = TimeSpan.FromMinutes(30);
     private readonly byte[] _key = HKDF.DeriveKey(HashAlgorithmName.SHA256, Convert.FromBase64String(settings.MasterKeyBase64), 32,
@@ -161,12 +164,20 @@ public sealed class ConfidentialService(IServiceProvider sp, BlueMailDbContext d
         var codeHash = Hash(token + ":" + code);
         var now = DateTimeOffset.UtcNow;
         var replaceable = now + CodeLifetime - TimeSpan.FromMinutes(1); // a code made over a minute ago may be replaced
+        // And at most MaxCodesPerDay a day (BUG-188): every new code resets the guesses, so the link alone would buy guesses
+        // without end and mail the reader a code a minute. The day is a window from the first code, claimed with the code.
+        var dayAgo = now.AddDays(-1);
         var claimed = await db.ConfidentialRecipients.IgnoreQueryFilters()
-            .Where(r => r.Id == rcpt.Id && (r.CodeExpiresAt == null || r.CodeExpiresAt <= replaceable))
-            .ExecuteUpdateAsync(s => s.SetProperty(r => r.CodeHash, codeHash).SetProperty(r => r.CodeExpiresAt, now + CodeLifetime).SetProperty(r => r.CodeAttempts, 0), ct);
+            .Where(r => r.Id == rcpt.Id && (r.CodeExpiresAt == null || r.CodeExpiresAt <= replaceable)
+                        && (r.CodesWindowStart == null || r.CodesWindowStart <= dayAgo || r.CodesSent < MaxCodesPerDay))
+            .ExecuteUpdateAsync(s => s.SetProperty(r => r.CodeHash, codeHash).SetProperty(r => r.CodeExpiresAt, now + CodeLifetime).SetProperty(r => r.CodeAttempts, 0)
+                .SetProperty(r => r.CodesSent, r => r.CodesWindowStart == null || r.CodesWindowStart <= dayAgo ? 1 : r.CodesSent + 1)
+                .SetProperty(r => r.CodesWindowStart, r => r.CodesWindowStart == null || r.CodesWindowStart <= dayAgo ? now : r.CodesWindowStart), ct);
         if (claimed == 0)
         {
-            throw AppException.Conflict("confidential_code_wait");
+            var limited = await db.ConfidentialRecipients.IgnoreQueryFilters()
+                .AnyAsync(r => r.Id == rcpt.Id && r.CodesWindowStart > dayAgo && r.CodesSent >= MaxCodesPerDay, ct);
+            throw AppException.Conflict(limited ? "confidential_code_limit" : "confidential_code_wait");
         }
 
         var locale = await db.Users.IgnoreQueryFilters().Where(u => u.Id == msg.SenderUserId).Select(u => u.Locale).FirstOrDefaultAsync(ct);

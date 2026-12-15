@@ -160,6 +160,11 @@ public class ConfidentialRecipient : TenantEntity
     public string? CodeHash { get; set; }
     public DateTimeOffset? CodeExpiresAt { get; set; }
     public int CodeAttempts { get; set; }
+
+    /// <summary>Codes mailed since <see cref="CodesWindowStart"/> (a day): bounded so the link alone cannot buy guesses (BUG-188).</summary>
+    public int CodesSent { get; set; }
+
+    public DateTimeOffset? CodesWindowStart { get; set; }
     public DateTimeOffset? FirstOpenedAt { get; set; }
     public int Opens { get; set; }
 }

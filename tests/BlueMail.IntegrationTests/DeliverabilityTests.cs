@@ -446,6 +446,23 @@ public partial class DeliverabilityTests(StackFixture stack)
 
         checkedGuesses.Should().BeLessThanOrEqualTo(ConfidentialService.MaxCodeAttempts - 1, "one wrong code was tried before");
         (await anon.PostAsJsonAsync($"/api/v1/confidential/{token}/open", new { code })).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+
+        // BUG-188: a new code every minute reset the guesses, so the link alone bought thousands of guesses a day (and mailed
+        // the reader as many codes). A few codes a day, then none.
+        var sent = 1;
+        for (; sent < ConfidentialService.MaxCodesPerDay + 2; sent++)
+        {
+            await Db(db => db.ConfidentialRecipients.IgnoreQueryFilters().Where(r => r.Address == reader)
+                .ExecuteUpdateAsync(s => s.SetProperty(r => r.CodeExpiresAt, DateTimeOffset.UtcNow.AddMinutes(-1)))); // the minute has passed
+            var ask = await anon.PostAsync($"/api/v1/confidential/{token}/code", null);
+            if (!ask.IsSuccessStatusCode)
+            {
+                (await ask.Content.ReadAsStringAsync()).Should().Contain("confidential_code_limit");
+                break;
+            }
+        }
+
+        sent.Should().Be(ConfidentialService.MaxCodesPerDay, "codes stop at the day's limit");
         await Data(await api.PutAsJsonAsync($"/api/v1/mail/confidential/{id}/revoked", new { revoked = true }));
         (await anon.GetAsync($"/api/v1/confidential/{token}")).StatusCode.Should().Be(HttpStatusCode.Forbidden);
 

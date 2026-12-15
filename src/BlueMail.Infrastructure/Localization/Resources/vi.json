@@ -218,6 +218,7 @@
   "error.confidential_revoked": "Người gửi đã thu hồi quyền xem thư này.",
   "error.confidential_expired": "Thư này đã hết hạn.",
   "error.confidential_code_wait": "Mã vừa được gửi chưa đầy một phút. Hãy xem hộp thư rồi thử lại.",
+  "error.confidential_code_limit": "Hôm nay không thể gửi thêm mã cho đường dẫn này. Hãy thử lại vào ngày mai.",
   "error.confidential_code_expired": "Hãy lấy mã mới: mã trước đã hết hạn hoặc nhập sai quá nhiều lần.",
   "error.confidential_code_wrong": "Mã không đúng.",
   "error.confidential_link_expired": "Liên kết tải đã hết hạn. Hãy mở lại thư.",

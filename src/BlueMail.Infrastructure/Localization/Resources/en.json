@@ -218,6 +218,7 @@
   "error.confidential_revoked": "The sender has withdrawn access to this message.",
   "error.confidential_expired": "This message has expired.",
   "error.confidential_code_wait": "A code was sent less than a minute ago. Check your mailbox, then try again.",
+  "error.confidential_code_limit": "No more codes can be sent for this link today. Try again tomorrow.",
   "error.confidential_code_expired": "Ask for a new code: the last one expired or was entered wrongly too many times.",
   "error.confidential_code_wrong": "That code is not right.",
   "error.confidential_link_expired": "This download link has expired. Open the message again.",

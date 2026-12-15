@@ -3110,6 +3110,14 @@ namespace BlueMail.Infrastructure.Persistence.Migrations
                         .HasColumnType("character varying(64)")
                         .HasColumnName("code_hash");
 
+                    b.Property<int>("CodesSent")
+                        .HasColumnType("integer")
+                        .HasColumnName("codes_sent");
+
+                    b.Property<DateTimeOffset?>("CodesWindowStart")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("codes_window_start");
+
                     b.Property<Guid>("ConfidentialMessageId")
                         .HasColumnType("uuid")
                         .HasColumnName("confidential_message_id");
