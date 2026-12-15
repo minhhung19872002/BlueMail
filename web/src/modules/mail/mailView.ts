@@ -101,7 +101,7 @@ export function isExternal(senderAddress: string, ours: string[], authResults: s
   if (!authResults) return false;
   try {
     const a = JSON.parse(authResults) as AuthResultsSummary;
-    return a.dmarc !== "pass" && a.arc !== "pass";
+    return a.dmarc !== "pass"; // not ARC: anyone can seal a valid chain with their own domain (BUG-202)
   } catch {
     return true;
   }

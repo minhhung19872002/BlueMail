@@ -129,7 +129,7 @@ public class SpamRuleTests
     [InlineData("giamdoc@bluemail.test", "none", "none", true)]
     [InlineData("giamdoc@hn.bluemail.test", "fail", "none", true)]
     [InlineData("giamdoc@bluemail.test", "pass", "none", false)]
-    [InlineData("giamdoc@bluemail.test", "fail", "pass", false)]
+    [InlineData("giamdoc@bluemail.test", "fail", "pass", true)] // anyone can seal an ARC chain with their own domain (BUG-202)
     [InlineData("an@partner.example", "none", "none", false)]
     public void Our_own_domain_from_outside_must_prove_itself(string from, string dmarc, string arc, bool flagged)
     {

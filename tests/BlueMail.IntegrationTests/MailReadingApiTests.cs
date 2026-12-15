@@ -196,6 +196,38 @@ public class MailReadingApiTests(StackFixture stack)
         var refused = await Data(await api.GetAsync($"/api/v1/mail/messages/{forged.MessageId}/body"));
         refused.GetProperty("senderTrusted").GetBoolean().Should().BeFalse();
         refused.GetProperty("remoteImagesShown").GetBoolean().Should().BeFalse();
+
+        // A colleague trusted for images; the same address from outside with only a valid ARC chain is not them (BUG-202).
+        var colleague = $"colleague.{tag}@bluemail.test";
+        var inside = await Deliver("kenji@bluemail.test", $"""
+            From: {colleague}
+            To: kenji@bluemail.test
+            Subject: inside {tag}
+            Message-ID: <i{tag}@bluemail.test>
+            MIME-Version: 1.0
+            Content-Type: text/html; charset=utf-8
+
+            <p>Plan</p><img src="https://img.shop.test/i.gif">
+            """);
+        (await api.PostAsync($"/api/v1/mail/messages/{inside.MessageId}/trust-images", null)).EnsureSuccessStatusCode();
+        var sealedOutside = await Deliver("kenji@bluemail.test", $"""
+            From: {colleague}
+            To: kenji@bluemail.test
+            Subject: sealed {tag}
+            Message-ID: <s{tag}@attacker.test>
+            MIME-Version: 1.0
+            Content-Type: text/html; charset=utf-8
+
+            <p>Plan</p><img src="https://track.attacker.test/s.gif">
+            """);
+        await using (var scope = stack.ApiScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<BlueMail.Infrastructure.Persistence.BlueMailDbContext>().Messages.IgnoreQueryFilters()
+                .Where(m => m.Id == sealedOutside.MessageId).ExecuteUpdateAsync(m => m.SetProperty(x => x.AuthResults, "{\"spf\":\"none\",\"dmarc\":\"none\",\"arc\":\"pass\"}"));
+        }
+
+        (await Data(await api.GetAsync($"/api/v1/mail/messages/{inside.MessageId}/body"))).GetProperty("senderTrusted").GetBoolean().Should().BeTrue();
+        (await Data(await api.GetAsync($"/api/v1/mail/messages/{sealedOutside.MessageId}/body"))).GetProperty("senderTrusted").GetBoolean().Should().BeFalse();
     }
 
     [Fact]

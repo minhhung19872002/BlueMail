@@ -46,7 +46,8 @@ describe("lookalike domains", () => {
     expect(isExternal("a@bluemail.test", ours, JSON.stringify({ spf: "none", dmarc: "none" }))).toBe(true);
     expect(isExternal("a@bluemail.test", ours, JSON.stringify({ dmarc: "fail", arc: "none" }))).toBe(true);
     expect(isExternal("a@bluemail.test", ours, JSON.stringify({ dmarc: "pass" }))).toBe(false);
-    expect(isExternal("a@bluemail.test", ours, JSON.stringify({ dmarc: "fail", arc: "pass" }))).toBe(false);
+    // A valid ARC chain proves who sealed it, not who wrote the From (BUG-202).
+    expect(isExternal("a@bluemail.test", ours, JSON.stringify({ dmarc: "fail", arc: "pass" }))).toBe(true);
   });
 });
 

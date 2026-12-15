@@ -146,7 +146,7 @@ public sealed class GetMessageBodyHandler(MailboxOpener opener, PgMailStore stor
 
         // A sender trusted for images is trusted only when the From is theirs: not when DMARC failed, nor for an address of our own
         // domains that came from outside without passing it (a forged trusted sender would load a tracking image, BUG-201).
-        var trusted = message.From is { } f && await store.IsImageSenderTrustedAsync(access, f.Address, ct) && await FromProvenAsync(access.TenantId, f.Address, message.AuthResults, ct);
+        var trusted = message.From is { } f && await store.IsImageSenderTrustedAsync(access, f.Address, ct) && await SenderProof.FromProvenAsync(db, access.TenantId, f.Address, message.AuthResults, ct);
         // Setting "external images: always show" (PROMPT 6.11), never for mail the filter considered spam.
         if (!trusted && message.SpamScore is null or < 5)
         {
@@ -154,22 +154,6 @@ public sealed class GetMessageBodyHandler(MailboxOpener opener, PgMailStore stor
         }
         string Sign(SignedGrant g) => signer.Sign(g);
         string? html = null;
-        async Task<bool> FromProvenAsync(Guid tenant, string from, string? authResults, CancellationToken token)
-        {
-            var dmarc = Rules.MailboxRules.Dmarc(authResults);
-            if (dmarc == "fail")
-            {
-                return false;
-            }
-
-            if (authResults is null || dmarc == "pass" || Rules.MailboxRules.AuthResult(authResults, "arc") == "pass")
-            {
-                return true;
-            }
-
-            var domain = from[(from.LastIndexOf('@') + 1)..].ToLowerInvariant();
-            return !await db.Domains.IgnoreQueryFilters().AnyAsync(d => d.TenantId == tenant && d.DeletedAt == null && d.Domain == domain, token);
-        }
 
         bool hasRemote = false, shown = false;
         if (content.Html is { } raw)

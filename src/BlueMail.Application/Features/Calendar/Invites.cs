@@ -194,22 +194,8 @@ public sealed class Invites(PgMailStore store, SenderPolicy senders, BlueMailDbC
     /// The From address when it can be believed: not when DMARC failed, and an address of our own domains only when the message
     /// came from inside (no MX results) or passed DMARC: from outside, anyone can write it (BUG-191, BUG-192).
     /// </summary>
-    private async Task<string?> VerifiedSenderAsync(Guid tenant, string? from, string? authResults, CancellationToken ct)
-    {
-        var dmarc = Rules.MailboxRules.Dmarc(authResults);
-        if (from is null || dmarc == "fail")
-        {
-            return null;
-        }
-
-        if (authResults is null || dmarc == "pass")
-        {
-            return from;
-        }
-
-        var domain = from[(from.LastIndexOf('@') + 1)..].ToLowerInvariant();
-        return await db.Domains.IgnoreQueryFilters().AnyAsync(d => d.TenantId == tenant && d.DeletedAt == null && d.Domain == domain, ct) ? null : from;
-    }
+    private async Task<string?> VerifiedSenderAsync(Guid tenant, string? from, string? authResults, CancellationToken ct) =>
+        await Mail.SenderProof.FromProvenAsync(db, tenant, from, authResults, ct) ? from : null;
 
     /// <summary>
     /// The meeting a message carries, the addresses I send from, and who sent it: the From address, or null when DMARC failed

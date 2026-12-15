@@ -188,8 +188,9 @@ public static partial class SpamRules
         }
 
         // Mail of our own domains comes from inside, not over the MX: from outside it must prove itself (DMARC), else it is
-        // the classic "the director writes" fraud. A forwarder with a valid ARC chain is spared (BUG-191).
-        if (fromDomain is not null && i.Dmarc != "pass" && i.Arc != "pass"
+        // the classic "the director writes" fraud (BUG-191). A valid ARC chain does not spare it: anyone can seal one with their
+        // own domain, and no sealer is trusted here (BUG-202).
+        if (fromDomain is not null && i.Dmarc != "pass"
             && i.OurDomains.Any(d => fromDomain == d.ToLowerInvariant() || fromDomain.EndsWith("." + d.ToLowerInvariant(), StringComparison.Ordinal)))
         {
             Hit("FROM_OWN_DOMAIN_UNVERIFIED", 3.0, fromDomain);
