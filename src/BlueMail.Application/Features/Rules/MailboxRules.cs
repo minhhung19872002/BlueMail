@@ -417,11 +417,31 @@ public sealed class MailboxRules(BlueMailDbContext db, PgMailStore store, System
     }
 
     /// <summary>The dmarc= result in our Authentication-Results value ("pass", "fail", "none"…), or null without one.</summary>
+    /// <summary>
+    /// The DMARC result of a message: from the Authentication-Results value the MX hands to delivery ("dmarc=pass …"), or from
+    /// the JSON a stored message keeps (mail.messages.auth_results, {"dmarc":"pass",…}). Reading only the first form left every
+    /// check on stored mail without a result (BUG-192).
+    /// </summary>
     public static string? Dmarc(string? authResults)
     {
         if (authResults is null)
         {
             return null;
+        }
+
+        if (authResults.TrimStart().StartsWith('{'))
+        {
+            try
+            {
+                using var json = JsonDocument.Parse(authResults);
+                return json.RootElement.ValueKind == JsonValueKind.Object && json.RootElement.TryGetProperty("dmarc", out var d) && d.ValueKind == JsonValueKind.String
+                    ? d.GetString()!.ToLowerInvariant()
+                    : null;
+            }
+            catch (JsonException)
+            {
+                return null;
+            }
         }
 
         var i = authResults.IndexOf("dmarc=", StringComparison.OrdinalIgnoreCase);

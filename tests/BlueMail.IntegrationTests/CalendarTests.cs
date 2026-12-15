@@ -123,6 +123,21 @@ public class CalendarTests(StackFixture stack)
         await SendMeetingMail("priya@acme.test", "lucas@acme.test", "REPLY", "Answer B: " + title,
             $"UID:{uid}\r\nORGANIZER:mailto:lucas@acme.test\r\nATTENDEE;PARTSTAT=DECLINED:mailto:sofia@acme.test\r\n");
         await Data(await lucas.GetAsync($"/api/v1/mail/messages/{await LatestMessage(lucas, "Answer B: " + title)}/invite"));
+        // Priya's address from outside (stored MX results): failing DMARC, or our own domain without passing it, speaks for nobody (BUG-191/192).
+        foreach (var (tag, auth) in new[] { ("C", """{"spf":"fail","dkim":[],"dmarc":"fail","dmarcPolicy":"none"}"""), ("D", """{"spf":"softfail","dkim":[],"dmarc":"none"}""") })
+        {
+            await SendMeetingMail("priya@acme.test", "lucas@acme.test", "REPLY", $"Answer {tag}: " + title,
+                $"UID:{uid}\r\nORGANIZER:mailto:lucas@acme.test\r\nATTENDEE;PARTSTAT=DECLINED:mailto:priya@acme.test\r\n");
+            var forged = await LatestMessage(lucas, $"Answer {tag}: " + title);
+            await using (var scope = stack.ApiScope())
+            {
+                await scope.ServiceProvider.GetRequiredService<BlueMail.Infrastructure.Persistence.BlueMailDbContext>().Messages.IgnoreQueryFilters()
+                    .Where(m => m.Id == forged).ExecuteUpdateAsync(m => m.SetProperty(x => x.AuthResults, auth));
+            }
+
+            await Data(await lucas.GetAsync($"/api/v1/mail/messages/{forged}/invite"));
+        }
+
         var his = (await Data(await lucas.GetAsync(Range(start, start.AddDays(1))))).EnumerateArray().Single(e => e.GetProperty("id").GetGuid() == id);
         string? Response(string address) => his.GetProperty("attendees").EnumerateArray()
             .Single(a => a.GetProperty("address").GetString() == address).TryGetProperty("response", out var r) && r.ValueKind == JsonValueKind.String ? r.GetString() : null;

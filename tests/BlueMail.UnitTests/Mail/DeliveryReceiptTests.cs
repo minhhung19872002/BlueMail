@@ -82,6 +82,13 @@ public class DmarcResultTests
     [InlineData("mx; DMARC=None", "none")]
     [InlineData("mx; spf=pass", null)]
     [InlineData(null, null)]
+    // A stored message keeps the MX results as JSON (BUG-192).
+    [InlineData("{\"spf\":\"fail\",\"dkim\":[],\"dmarc\":\"fail\",\"dmarcPolicy\":\"none\"}", "fail")]
+    [InlineData("{\"spf\":\"pass\",\"dmarc\":\"PASS\"}", "pass")]
+    [InlineData("{\"spf\":\"pass\"}", null)]
+    [InlineData("{\"dmarc\":1}", null)]
+    [InlineData("{not json", null)]
+    [InlineData("[]", null)]
     public void The_dmarc_result_is_read_from_authentication_results(string? header, string? expected) =>
         BlueMail.Application.Features.Rules.MailboxRules.Dmarc(header).Should().Be(expected);
 }

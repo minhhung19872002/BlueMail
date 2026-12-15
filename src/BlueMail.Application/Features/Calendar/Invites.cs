@@ -191,6 +191,27 @@ public sealed class Invites(PgMailStore store, SenderPolicy senders, BlueMailDbC
     }
 
     /// <summary>
+    /// The From address when it can be believed: not when DMARC failed, and an address of our own domains only when the message
+    /// came from inside (no MX results) or passed DMARC: from outside, anyone can write it (BUG-191, BUG-192).
+    /// </summary>
+    private async Task<string?> VerifiedSenderAsync(Guid tenant, string? from, string? authResults, CancellationToken ct)
+    {
+        var dmarc = Rules.MailboxRules.Dmarc(authResults);
+        if (from is null || dmarc == "fail")
+        {
+            return null;
+        }
+
+        if (authResults is null || dmarc == "pass")
+        {
+            return from;
+        }
+
+        var domain = from[(from.LastIndexOf('@') + 1)..].ToLowerInvariant();
+        return await db.Domains.IgnoreQueryFilters().AnyAsync(d => d.TenantId == tenant && d.DeletedAt == null && d.Domain == domain, ct) ? null : from;
+    }
+
+    /// <summary>
     /// The meeting a message carries, the addresses I send from, and who sent it: the From address, or null when DMARC failed
     /// (a sender that cannot be believed changes nothing in a calendar, BUG-184).
     /// </summary>
@@ -212,7 +233,7 @@ public sealed class Invites(PgMailStore store, SenderPolicy senders, BlueMailDbC
         }
 
         var mine = (await senders.OptionsAsync(access, ct)).Select(o => o.Address).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var sender = Rules.MailboxRules.Dmarc(m.AuthResults) == "fail" ? null : m.From?.Address;
+        var sender = await VerifiedSenderAsync(access.TenantId, m.From?.Address, m.AuthResults, ct);
         if (e.Method is "REPLY" or "COUNTER" or "REFRESH")
         {
             // An answer, a proposal or a request for the latest version speaks for its sender only: nobody proposes a time in a
