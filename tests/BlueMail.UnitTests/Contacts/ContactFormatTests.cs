@@ -128,10 +128,12 @@ public class ContactCsvTests
     [Theory]
     [InlineData("\t=1+1")]
     [InlineData("\r=1+1")]
+    [InlineData("+1+cmd|' /C calc'!A0")] // a digit after + or - kept a formula alive (BUG-207)
+    [InlineData("-2+3+HYPERLINK(\"http://evil\")")]
     public void Export_neutralises_a_formula_behind_a_leading_tab_or_carriage_return(string name)
     {
-        ContactCsv.Write([new ContactCard { DisplayName = name, Emails = [new LabeledValue("a@b.vn", "work")] }]).Should().Contain("'" + name);
-        BlueMail.Application.Features.Compliance.ExportBuilder.Csv(name).Should().Be("\"'" + name + "\"");
+        ContactCsv.Write([new ContactCard { DisplayName = name, Emails = [new LabeledValue("a@b.vn", "work")] }]).Should().Contain("'" + name.Replace("\"", "\"\"", StringComparison.Ordinal));
+        BlueMail.Application.Features.Compliance.ExportBuilder.Csv(name).Should().Be("\"'" + name.Replace("\"", "\"\"", StringComparison.Ordinal) + "\"");
     }
 
     [Fact]
@@ -142,6 +144,7 @@ public class ContactCsvTests
             DisplayName = "=HYPERLINK(\"http://evil\")", Emails = [new LabeledValue("a@b.vn", "work")], Phones = [new LabeledValue("+84 912", "mobile")], Notes = "x, \"y\"",
         }]);
         csv.Should().Contain("'=HYPERLINK").And.Contain(",+84 912,");
+        ContactCsv.Write([new ContactCard { DisplayName = "P", Phones = [new LabeledValue("+84 (24) 3825-1234", "work")] }]).Should().Contain(",+84 (24) 3825-1234,");
         var back = ContactCsv.Read(csv).Single();
         back.Emails.Single().Value.Should().Be("a@b.vn");
         back.Notes.Should().Be("x, \"y\"");

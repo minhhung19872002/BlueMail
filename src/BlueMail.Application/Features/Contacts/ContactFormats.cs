@@ -684,12 +684,18 @@ public static class ContactCsv
             return "";
         }
 
-        // "+84 912…" stays a phone number; "=HYPERLINK(…)" or "+cmd" does not stay a formula.
-        if (v[0] is '=' or '@' or '\t' or '\r' || (v[0] is '+' or '-' && (v.Length == 1 || !char.IsAsciiDigit(v[1]))))
+        // "+84 (24) 3825-1234" stays a phone number; "=HYPERLINK(…)", "+cmd" or "+1+cmd|…" does not stay a formula: after a
+        // leading + or - only what a phone number holds passes (BUG-207).
+        if (v[0] is '=' or '@' or '\t' or '\r' || (v[0] is '+' or '-' && !PhoneLike(v)))
         {
             v = "'" + v;
         }
 
         return v.IndexOfAny([',', '"', '\r', '\n']) >= 0 ? "\"" + v.Replace("\"", "\"\"", StringComparison.Ordinal) + "\"" : v;
     }
+
+    private static readonly System.Buffers.SearchValues<char> PhoneChars = System.Buffers.SearchValues.Create("0123456789 ().-/");
+
+    private static bool PhoneLike(string v) =>
+        v.Length > 1 && v.AsSpan(1).IndexOfAnyExcept(PhoneChars) < 0 && v.AsSpan(1).IndexOfAnyInRange('0', '9') >= 0;
 }
