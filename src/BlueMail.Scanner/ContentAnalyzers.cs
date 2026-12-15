@@ -135,14 +135,15 @@ internal static partial class OfficeOpenXml
         return m.Success ? m.Groups[1].Value : null;
     }
 
-    [GeneratedRegex("<Relationship\\b[^>]*>", RegexOptions.IgnoreCase)]
+    // Parts of up to 32 MB from strangers: without backtracking, linear when a tag never closes (BUG-166).
+    [GeneratedRegex("<Relationship\\b[^>]*>", RegexOptions.IgnoreCase | RegexOptions.NonBacktracking)]
     private static partial Regex RelationshipRegex();
 
     [GeneratedRegex("Target=\"([^\"]*)\"", RegexOptions.IgnoreCase)]
     private static partial Regex TargetRegex();
 
     // DDE / DDEAUTO field codes in Word (w:instrText or fldSimple w:instr) - also split across runs after tag stripping.
-    [GeneratedRegex("(?:instr(?:Text)?[^>]*>|w:instr=\")\\s*DDE(?:AUTO)?\\b", RegexOptions.IgnoreCase)]
+    [GeneratedRegex("(?:instr(?:Text)?[^>]*>|w:instr=\")\\s*DDE(?:AUTO)?\\b", RegexOptions.IgnoreCase | RegexOptions.NonBacktracking)]
     private static partial Regex DdeRegex();
 }
 
@@ -318,6 +319,7 @@ internal static partial class HtmlAnalyzer
 
     [GeneratedRegex("[A-Za-z0-9+/]{4000,}={0,2}")]
     private static partial Regex BigBase64Regex();
+
 
     [GeneratedRegex("<form\\b[^>]*\\baction\\s*=\\s*[\"']?([^\"'\\s>]+)", RegexOptions.IgnoreCase | RegexOptions.NonBacktracking)]
     private static partial Regex FormActionRegex();

@@ -67,6 +67,24 @@ public sealed class RegexTimeTests
         Quick(() => BlueMail.Imap.ImapSession.Matches(pattern, new string('a', 200)).Should().BeFalse());
     }
 
+    [Theory]
+    [InlineData("<Relationship ")]
+    [InlineData("instr")]
+    public void Office_parts_that_never_close_a_tag_are_read_quickly(string unit)
+    {
+        // BUG-166: the attachment scanner reads up to 32 MB per part; these two backtracked over every start (1.4 s and 3.7 s per MB).
+        var xml = string.Concat(Enumerable.Repeat(Repeat(unit), 4));
+        Quick(() => OfficeOpenXml.AnalyzeRelationships("r.xml.rels", xml).ToList().Should().BeEmpty());
+        Quick(() => OfficeOpenXml.AnalyzeDocumentPart("document.xml", xml).ToList().Should().BeEmpty());
+    }
+
+    [Fact]
+    public void Html_with_many_base64_runs_just_short_of_the_limit_is_read_quickly()
+    {
+        // The generated "[A-Za-z0-9+/]{4000,}" skips past a failed run (an interpreted copy took 12 s per MB): keep it that way.
+        Quick(() => HtmlAnalyzer.Analyze("a.html", string.Concat(Enumerable.Repeat(Repeat(new string('A', 3999) + "!"), 4)), isSvg: false));
+    }
+
     [Fact]
     public async Task Scanning_a_hostile_password_page_is_quick()
     {
