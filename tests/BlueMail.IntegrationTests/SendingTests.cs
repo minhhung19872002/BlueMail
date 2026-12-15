@@ -906,6 +906,21 @@ public class SendingTests(StackFixture stack)
         var raw = await anon.GetStringAsync(new Uri(msg.GetProperty("rawUrl").GetString()!, UriKind.RelativeOrAbsolute) is { IsAbsoluteUri: true } u ? u.PathAndQuery : msg.GetProperty("rawUrl").GetString()!);
         raw.Should().Contain("Sender: ").And.Contain("tomas@acme.test");
 
+        // A mail program may send on behalf too, but only saying so: tomas's own address in Sender (BUG-206).
+        var tomasUser = await Db(db => db.Users.IgnoreQueryFilters().SingleAsync(u => u.Id == tomasId));
+        await using (var scope = stack.BlueIdApi.Services.CreateAsyncScope())
+        {
+            var submit = ActivatorUtilities.CreateInstance<RawSubmission>(scope.ServiceProvider);
+            var login = new BlueMail.Application.Features.MailAccess.MailLogin(tomasUser.Id, tomasUser.TenantId, tomasUser.PrimaryEmail, "", null, null);
+            Task<SubmissionReply> Submit(string headers) => submit.SubmitAsync(login, ["amara@acme.test"], new MemoryStream(Encoding.ASCII.GetBytes(
+                headers + $"To: amara@acme.test\r\nSubject: program {tag}\r\nMessage-ID: <{Guid.NewGuid():N}@acme.test>\r\n\r\nx\r\n")), CancellationToken.None);
+            var asShared = await Submit($"From: {address}\r\n");
+            asShared.Code.Should().Be(550, asShared.Text);
+            (await Submit($"From: {address}\r\nSender: {address}\r\n")).Code.Should().Be(550);
+            var onBehalf = await Submit($"From: {address}\r\nSender: tomas@acme.test\r\n");
+            onBehalf.Code.Should().Be(250, onBehalf.Text);
+        }
+
         // Unsubscribing the shared mailbox from a list: tomas may not send as it, so no mail goes out, and never one from tomas's
         // own address (that would tell the list who reads the shared mailbox, BUG-205); the page is offered instead.
         DeliveredMessage news;

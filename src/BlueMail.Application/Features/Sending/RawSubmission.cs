@@ -50,16 +50,27 @@ public sealed class RawSubmission(IServiceProvider sp, BlueMailDbContext db, PgM
             return new SubmissionReply(550, "5.7.1", "No mailbox for this account");
         }
 
-        if (!await senders.MayUseAsync(access, from, ct))
+        var options = await senders.OptionsAsync(access, ct);
+        var fromOption = options.FirstOrDefault(o => o.Address.Equals(from, StringComparison.OrdinalIgnoreCase));
+        if (fromOption is null)
         {
             return new SubmissionReply(550, "5.7.1", "Not allowed to send as " + from);
         }
 
         // Sender is shown as "<Sender> on behalf of <From>": it must be an address the user may use as well (BUG-179).
         var senderLines = parsed.Headers.All("Sender").Count();
-        if (senderLines > 1 || (senderLines == 1 && (parsed.Sender.Count != 1 || !await senders.MayUseAsync(access, parsed.Sender[0].Address.Trim(), ct))))
+        if (senderLines > 1 || (senderLines == 1 && (parsed.Sender.Count != 1
+                                                     || !options.Any(o => o.Address.Equals(parsed.Sender[0].Address.Trim(), StringComparison.OrdinalIgnoreCase)))))
         {
             return new SubmissionReply(550, "5.7.1", "Not allowed to name this Sender");
+        }
+
+        // "Send on behalf" only: the mail says who sent it, the user's own address in Sender, as the web does. Without it a
+        // member allowed only on behalf would send as the shared mailbox (BUG-206).
+        if (fromOption.Kind == "onBehalf"
+            && (senderLines != 1 || !options.Any(o => o.Kind is "primary" or "alias" && o.Address.Equals(parsed.Sender[0].Address.Trim(), StringComparison.OrdinalIgnoreCase))))
+        {
+            return new SubmissionReply(550, "5.7.1", "Sending on behalf of " + from + " needs your own address in Sender");
         }
 
         if (await db.Tenants.IgnoreQueryFilters().AnyAsync(t => t.Id == login.TenantId && t.Status == BlueMail.Domain.Tenants.TenantStatus.Suspended, ct))
