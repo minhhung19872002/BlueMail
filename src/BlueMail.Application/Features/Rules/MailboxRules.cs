@@ -602,8 +602,24 @@ public sealed class MailboxRules(BlueMailDbContext db, PgMailStore store, System
         message = m.AuthResults is not null
             ? await mail.ArcSealAsync(tenant, ourDomain, message, m.AuthServId ?? settings.MailHostname, m.AuthResults, m.ArcChain, ct)
             : await mail.SignAsync(tenant, ourDomain, message, ct); // internal mail has no signature of its own yet
-        await mail.SendAsync(tenant, userId, envelope, target, message, notification: string.IsNullOrEmpty(envelope), null, m.Facts.RfcMessageId, ct);
+        await mail.SendAsync(tenant, userId, envelope, target, message, notification: string.IsNullOrEmpty(envelope), null, m.Facts.RfcMessageId, ct,
+            m.AuthResults is null ? null : AuthJson(m.AuthResults));
     }
+
+    /// <summary>
+    /// Authentication results as a stored message keeps them (mail.messages.auth_results) from the Authentication-Results value the
+    /// MX hands to delivery; a JSON value is kept as it is.
+    /// </summary>
+    public static string AuthJson(string authResults) =>
+        authResults.TrimStart().StartsWith('{')
+            ? authResults
+            : JsonSerializer.Serialize(new
+            {
+                spf = AuthResult(authResults, "spf") ?? "none",
+                dkim = AuthResult(authResults, "dkim") is { } d ? new[] { new { result = d } } : [],
+                dmarc = AuthResult(authResults, "dmarc") ?? "none",
+                arc = AuthResult(authResults, "arc") ?? "none",
+            });
 
     // ---------- vacation (RFC 3834) ----------
 

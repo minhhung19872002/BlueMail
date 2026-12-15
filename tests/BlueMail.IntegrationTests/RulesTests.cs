@@ -471,6 +471,27 @@ public partial class RulesTests(StackFixture stack)
         var spam = await Plan(spam: true);
         spam.Delivery.SystemLabels.Should().Contain(SystemLabels.Spam);
         spam.ForwardTo.Should().BeEmpty("spam stays here");
+
+        // Forwarded inside the organisation, the copy keeps what the MX found: with no results it would pass for mail from inside,
+        // a forged sender made a colleague by one forward (BUG-209).
+        await using (var scope = stack.ApiScope())
+        {
+            var bytes = Encoding.UTF8.GetBytes($"From: boss@bluemail.test\r\nTo: {email}\r\nSubject: {tag} forged\r\nMessage-ID: <f{tag}@t>\r\n\r\nx\r\n");
+            var s = new MemoryStream(bytes);
+            var facts = MessageFacts.Extract(MimeMessage.Parse(s), s);
+            var incoming = new IncomingMessage(facts, bytes, "x@partner.test", DateTimeOffset.UtcNow, false, false, "mx.bluemail.test",
+                "mx.bluemail.test; spf=fail smtp.mailfrom=partner.test; dkim=none; dmarc=fail header.from=bluemail.test", BlueMail.Dkim.ArcStatus.None);
+            var rules = scope.ServiceProvider.GetRequiredService<MailboxRules>();
+            var plan = await rules.PlanAsync(tenant, mailbox, [email], incoming, default);
+            plan.ForwardTo.Should().Equal("tuan@bluemail.test");
+            s.Position = 0;
+            var copy = (await scope.ServiceProvider.GetRequiredService<PgMailStore>().DeliverAsync(new DeliveryRequest(tenant, s, facts, [plan.Delivery], incoming.ReceivedAt)))[0];
+            await rules.AfterDeliveryAsync(tenant, mailbox, plan, incoming, default, copy.ThreadId, copy.MessageId);
+        }
+
+        var (_, tuanMailbox, _) = await MailboxOf("tuan@bluemail.test");
+        var forwarded = await Db(db => db.Messages.IgnoreQueryFilters().Where(m => m.MailboxId == tuanMailbox && m.Subject == tag + " forged").Select(m => m.AuthResults).SingleAsync());
+        MailboxRules.Dmarc(forwarded).Should().Be("fail");
     }
 
     [Fact]

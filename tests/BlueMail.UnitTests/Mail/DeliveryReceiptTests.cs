@@ -100,4 +100,16 @@ public class DmarcResultTests
     public void Other_methods_are_read_where_a_result_starts(string header, string? expected) =>
         // BUG-198: "spf=" inside a property value is not the SPF result.
         BlueMail.Application.Features.Rules.MailboxRules.AuthResult(header, "spf").Should().Be(expected);
+
+    [Fact]
+    public void A_forwarded_copy_stores_the_results_the_mx_handed_over()
+    {
+        // BUG-209: the JSON a stored message keeps, read back like one the MX stored.
+        var json = BlueMail.Application.Features.Rules.MailboxRules.AuthJson("mx.test; spf=fail smtp.mailfrom=p.test; dkim=pass header.d=p.test; dmarc=fail header.from=x.test");
+        BlueMail.Application.Features.Rules.MailboxRules.Dmarc(json).Should().Be("fail");
+        BlueMail.Application.Features.Rules.MailboxRules.AuthResult(json, "spf").Should().Be("fail");
+        BlueMail.Application.Features.Rules.MailboxRules.AuthResult(json, "arc").Should().Be("none");
+        json.Should().Contain("\"dkim\":[{\"result\":\"pass\"}]");
+        BlueMail.Application.Features.Rules.MailboxRules.AuthJson("{\"dmarc\":\"pass\"}").Should().Be("{\"dmarc\":\"pass\"}");
+    }
 }

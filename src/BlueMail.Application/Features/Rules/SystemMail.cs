@@ -50,8 +50,10 @@ public sealed class SystemMail(BlueMailDbContext db, PgMailStore store, BlobStor
     /// Sends <paramref name="message"/> to <paramref name="rcpt"/>. <paramref name="envelopeFrom"/> empty = null sender
     /// (no bounce comes back). Returns false when the recipient is internal but cannot receive.
     /// </summary>
+    /// <param name="authResultsJson">For a message from outside passed on inside (a forward): what the MX found, so the copy does
+    /// not pass for mail from inside (BUG-209). Null for mail the system or a user here writes.</param>
     public async Task<bool> SendAsync(Guid tenant, Guid? senderUserId, string envelopeFrom, string rcpt, byte[] message, bool notification, string? locale,
-        string? rfcMessageId, CancellationToken ct)
+        string? rfcMessageId, CancellationToken ct, string? authResultsJson = null)
     {
         var r = await resolver.ResolveAsync(rcpt, message.Length, ct);
         if (r.Status == RecipientStatus.Ok)
@@ -59,7 +61,7 @@ public sealed class SystemMail(BlueMailDbContext db, PgMailStore store, BlobStor
             foreach (var mb in r.MailboxIds)
             {
                 var stored = await OutgoingDispatcher.DeliverRawAsync(store, r.TenantId, message, new MailboxDelivery(mb, [SystemLabels.Inbox, SystemLabels.CategoryPrimary],
-                    DeliveredTo: [rcpt]), ct);
+                    DeliveredTo: [rcpt]), ct, authResultsJson);
                 if (!notification && System.Text.Encoding.ASCII.GetString(message).Contains("text/calendar", StringComparison.OrdinalIgnoreCase))
                 {
                     // An invitation inside the organisation: a guest who is away may decline it at once (resolved here: it sends mail itself).
