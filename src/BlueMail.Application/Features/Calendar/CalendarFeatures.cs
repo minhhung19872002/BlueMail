@@ -240,7 +240,8 @@ public sealed class SaveEventHandler(BlueMailDbContext db, ICurrentUser me, Cale
         if (c.Id is { } seriesId && c.Occurrence is { } occurrence)
         {
             // Outlook "Open this occurrence": that time leaves the series (EXDATE) and the edited copy becomes an event of its own.
-            var series = await db.CalendarItems.FirstOrDefaultAsync(x => x.Id == seriesId && x.UserId == owner, ct) ?? throw AppException.NotFound("event_not_found");
+            var series = await db.CalendarItems.FirstOrDefaultAsync(x => x.Id == seriesId && x.UserId == owner && !(delegated && x.Private), ct)
+                         ?? throw AppException.NotFound("event_not_found");
             if (series.RecurrenceRule is null || !series.IsOrganizer)
             {
                 throw AppException.BadRequest("event_not_recurring");
@@ -263,7 +264,8 @@ public sealed class SaveEventHandler(BlueMailDbContext db, ICurrentUser me, Cale
 
         if (c.Id is { } id)
         {
-            e = await db.CalendarItems.FirstOrDefaultAsync(x => x.Id == id && x.UserId == owner, ct) ?? throw AppException.NotFound("event_not_found");
+            // A private event of the owner is not the delegate's to change: they see only its time (BUG-194).
+            e = await db.CalendarItems.FirstOrDefaultAsync(x => x.Id == id && x.UserId == owner && !(delegated && x.Private), ct) ?? throw AppException.NotFound("event_not_found");
             if (delegated && Calendars.People(e.Attendees).Count > 0)
             {
                 throw AppException.BadRequest("shared_calendar_no_guests");
@@ -351,7 +353,8 @@ public sealed class DeleteEventHandler(BlueMailDbContext db, ICurrentUser me, Ca
     public async Task<bool> Handle(DeleteEventCommand c, CancellationToken ct)
     {
         var owner = await CalendarPermissions.ResolveAsync(db, me, c.Owner, CalendarPermissions.Edit, ct);
-        var e = await db.CalendarItems.FirstOrDefaultAsync(x => x.Id == c.Id && x.UserId == owner, ct) ?? throw AppException.NotFound("event_not_found");
+        var e = await db.CalendarItems.FirstOrDefaultAsync(x => x.Id == c.Id && x.UserId == owner && !(owner != me.UserId && x.Private), ct)
+                ?? throw AppException.NotFound("event_not_found");
         if (owner != me.UserId && Calendars.People(e.Attendees).Count > 0)
         {
             throw AppException.BadRequest("shared_calendar_no_guests");

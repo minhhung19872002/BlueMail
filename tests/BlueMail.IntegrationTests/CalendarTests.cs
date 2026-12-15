@@ -254,6 +254,16 @@ public class CalendarTests(StackFixture stack)
             attendees = new[] { new { address = "jonas@acme.test" } } })).StatusCode.Should().Be(HttpStatusCode.BadRequest);
         (await Data(await tomas.DeleteAsync($"/api/v1/calendar/events/{added.GetProperty("id").GetGuid()}?owner={sofiaId}"))).GetBoolean().Should().BeTrue();
 
+        // A private event of Sofia's: Tomas sees only the time, so he neither changes nor deletes it (BUG-194).
+        var secret = (await Data(await sofia.PostAsJsonAsync("/api/v1/calendar/events", new
+        {
+            summary = "Private " + title, start = day.AddHours(17), end = day.AddHours(18), allDay = false, timeZone = "UTC", @private = true,
+        }))).GetProperty("id").GetGuid();
+        (await tomas.PutAsJsonAsync($"/api/v1/calendar/events/{secret}?owner={sofiaId}", new { summary = "Moved", start = day.AddHours(7), end = day.AddHours(8), allDay = false, timeZone = "UTC" }))
+            .StatusCode.Should().Be(HttpStatusCode.NotFound);
+        (await tomas.DeleteAsync($"/api/v1/calendar/events/{secret}?owner={sofiaId}")).StatusCode.Should().Be(HttpStatusCode.NotFound);
+        (await Data(await sofia.GetAsync(range))).EnumerateArray().Should().ContainSingle(e => e.GetProperty("id").GetGuid() == secret && e.GetProperty("summary").GetString() == "Private " + title);
+
         // Stop sharing: closed again; nobody outside the organisation can be given access.
         await Data(await sofia.PutAsJsonAsync("/api/v1/calendar/shares", new { email = "tomas@acme.test", permission = "NONE" }));
         (await tomas.GetAsync(range + $"&owner={sofiaId}")).StatusCode.Should().Be(HttpStatusCode.NotFound);
