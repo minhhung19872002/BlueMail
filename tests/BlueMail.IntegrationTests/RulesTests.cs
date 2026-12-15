@@ -614,6 +614,14 @@ public partial class RulesTests(StackFixture stack)
         // never spam does rescue a message the scorer put in Spam.
         var scored = await Receive("tuan@bluemail.test", $"From: y@other-{tag}.test\nTo: tuan@bluemail.test\nSubject: spammy {tag}\nMessage-ID: <c{tag}@t>\n\nx\n", spam: true);
         (await Labels(scored)).Should().Contain(SystemLabels.Inbox).And.NotContain(SystemLabels.Spam);
+
+        // ...but not when the From is forged (DMARC failed), nor our own domain from outside without DMARC (BUG-204).
+        var forged = await Receive("tuan@bluemail.test", $"From: y@other-{tag}.test\nTo: tuan@bluemail.test\nSubject: spammy {tag}\nMessage-ID: <d{tag}@t>\n\nx\n",
+            spam: true, auth: "spf=fail dmarc=fail header.from=other.test");
+        (await Labels(forged)).Should().Contain(SystemLabels.Spam).And.NotContain(SystemLabels.Inbox);
+        var colleague = await Receive("tuan@bluemail.test", $"From: boss@bluemail.test\nTo: tuan@bluemail.test\nSubject: spammy {tag}\nMessage-ID: <e{tag}@t>\n\nx\n",
+            spam: true, auth: "spf=none dmarc=none header.from=bluemail.test");
+        (await Labels(colleague)).Should().Contain(SystemLabels.Spam).And.NotContain(SystemLabels.Inbox);
     }
 
     [Fact]

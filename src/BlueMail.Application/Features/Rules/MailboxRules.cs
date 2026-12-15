@@ -151,6 +151,7 @@ public sealed class MailboxRules(BlueMailDbContext db, PgMailStore store, System
             var subject = SearchSubject.FromFacts(m.Facts, m.ReceivedAt, m.Raw.LongLength, deliveredTo, labels);
             var folder = await PgTextFolder.CreateAsync(await OpenAsync(ct), SearchMatcher.TextsToFold(subject, parsed.Select(p => p.Node)), ct);
             var matcher = new SearchMatcher(folder, owner.Addresses);
+            bool? rescuable = null;
             foreach (var (f, node) in parsed)
             {
                 if (!matcher.Matches(node, subject))
@@ -160,7 +161,9 @@ public sealed class MailboxRules(BlueMailDbContext db, PgMailStore store, System
 
                 matched.Add(f.Id);
                 var a = FilterActions.Parse(f.Actions);
-                if (a.NeverSpam && labels.Contains(SystemLabels.Spam) && !m.SpamIsFinal)
+                // "Never send it to Spam" does not rescue a From that is not its sender's, as a safe sender does not (BUG-204).
+                if (a.NeverSpam && labels.Contains(SystemLabels.Spam) && !m.SpamIsFinal
+                    && (rescuable ??= m.AuthResults is null || await Mail.SenderProof.FromProvenAsync(db, tenant, from, m.AuthResults, ct)))
                 {
                     labels.Remove(SystemLabels.Spam);
                     labels.AddRange([SystemLabels.Inbox, org?.Category ?? SystemLabels.CategoryPrimary]);
