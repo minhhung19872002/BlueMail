@@ -154,7 +154,7 @@ public sealed class ExportsController(ISender mediator, ExportDownloads download
     public async Task<ApiResponse<IReadOnlyList<DataExportDto>>> Mine(CancellationToken ct) => ApiResponses.Ok(await mediator.Send(new ListExportsQuery(false), ct));
 
     [HttpPost("exports/{id:guid}/link")]
-    [SelfGuarded("Only the requester of the export gets a link (checked in the handler).")]
+    [SelfGuarded("Only the requester of the export, still holding the role the export needed, gets a link (checked in the handler).")]
     public async Task<ApiResponse<string>> Link(Guid id, CancellationToken ct) => ApiResponses.Ok(await mediator.Send(new ExportLinkQuery(id), ct));
 
     [HttpPost("admin/tenants/{id:guid}/export")]
