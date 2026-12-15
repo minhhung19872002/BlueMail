@@ -442,6 +442,38 @@ public partial class RulesTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task A_filter_does_not_forward_mail_that_stays_in_spam()
+    {
+        // BUG-196: automatic forwarding skipped spam, a filter's "forward to" did not: phishing went on to the address.
+        var (tenant, _, _) = await MailboxOf("quang@bluemail.test");
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        var email = $"fwd-{tag}@bluemail.test";
+        var user = await stack.SignInNewPersonAsync(tenant, email);
+        using var api = stack.BlueIdClient(stack.BlueId.UserToken(user.ToString(), tenant.ToString(), email, licenses: ["mail.standard"]));
+        await Db(async db =>
+        {
+            db.ForwardingAddresses.Add(new BlueMail.Domain.Mail.ForwardingAddress { TenantId = tenant, UserId = user, TargetEmail = "tuan@bluemail.test", VerifiedAt = DateTimeOffset.UtcNow });
+            return await db.SaveChangesAsync();
+        });
+        await Data(await api.PostAsJsonAsync("/api/v1/mail/filters", new { criteria = "subject:" + tag, actions = new { forwardTo = "tuan@bluemail.test" } }));
+        var mailbox = await Db(db => db.Mailboxes.IgnoreQueryFilters().Where(m => m.OwnerId == user).Select(m => m.Id).SingleAsync());
+
+        async Task<MailboxPlan> Plan(bool spam, string? actions = null)
+        {
+            await using var scope = stack.ApiScope();
+            var bytes = Encoding.UTF8.GetBytes($"From: x@partner.test\r\nTo: {email}\r\nSubject: {tag}\r\nMessage-ID: <{Guid.NewGuid():N}@t>\r\n\r\nx\r\n");
+            var s = new MemoryStream(bytes);
+            var incoming = new IncomingMessage(MessageFacts.Extract(MimeMessage.Parse(s), s), bytes, "x@partner.test", DateTimeOffset.UtcNow, spam, false);
+            return await scope.ServiceProvider.GetRequiredService<MailboxRules>().PlanAsync(tenant, mailbox, [email], incoming, default);
+        }
+
+        (await Plan(spam: false)).ForwardTo.Should().Equal("tuan@bluemail.test");
+        var spam = await Plan(spam: true);
+        spam.Delivery.SystemLabels.Should().Contain(SystemLabels.Spam);
+        spam.ForwardTo.Should().BeEmpty("spam stays here");
+    }
+
+    [Fact]
     public async Task Stop_processing_more_rules_keeps_later_filters_from_running()
     {
         var tag = Guid.NewGuid().ToString("N")[..8];

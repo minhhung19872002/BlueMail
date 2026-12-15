@@ -209,8 +209,9 @@ public sealed class MailboxRules(BlueMailDbContext db, PgMailStore store, System
         // mail then stays in the Inbox), no automatic replies (docs/00 D41). Only what an administrator set (card, leaver steps)
         // goes on: the forward and the automatic reply (docs/00 D43); the person's own filters do not forward.
         var turnedOff = userId is { } person && await IsTurnedOffAsync(person, ct);
-        if (turnedOff)
+        if (turnedOff || spam)
         {
+            // Spam is never passed on, by a filter either (BUG-196): a filter that says "not spam" has taken it out of Spam above.
             forwards.Clear();
         }
 
