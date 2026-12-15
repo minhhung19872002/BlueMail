@@ -13,12 +13,32 @@ public sealed record ServedContent(byte[] Content, string ContentType, string? F
 /// Serves what a signed URL grants. The signature proves BlueMail issued it; access to the mailbox is checked
 /// again (a revoked shared-mailbox grant stops working before the URL expires).
 /// </summary>
-public sealed class SignedContent(SignedUrls signer, IMailStore stores, PgMailStore store, SafeHttpFetcher fetcher)
+public sealed class SignedContent(SignedUrls signer, IMailStore stores, PgMailStore store, SafeHttpFetcher fetcher, BlueMail.Infrastructure.Persistence.BlueMailDbContext db,
+    BlueId.BlueIdMailRevocations marks)
 {
+    /// <summary>
+    /// The sign-in the link was made in still holds (BUG-218), as for IMAP (MailLoginService.StillValidAsync): the person is active, their
+    /// security stamp unchanged (disabled, deleted, every session or the password ended) and the session not ended (sign-out, revocation).
+    /// </summary>
+    public static async Task<bool> StillSignedInAsync(BlueMail.Infrastructure.Persistence.BlueMailDbContext db, BlueId.BlueIdMailRevocations marks, SignedGrant g,
+        CancellationToken ct)
+    {
+        if (g.Stamp is null || g.Session == Guid.Empty)
+        {
+            return false;
+        }
+
+        var user = await Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.FirstOrDefaultAsync(
+            Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.IgnoreQueryFilters(db.Users).Where(u => u.Id == g.UserId && u.TenantId == g.TenantId)
+                .Select(u => new { u.SecurityStamp, u.Status, u.DeletedAt }), ct);
+        return user is { DeletedAt: null, Status: BlueMail.Domain.Identity.UserStatus.Active } && user.SecurityStamp == g.Stamp
+               && !await marks.IsSessionRevokedAsync(g.Session);
+    }
+
     public async Task<ServedContent> ServeAsync(string token, SignedKind expected, CancellationToken ct)
     {
         var g = signer.Verify(token);
-        if (g is null || (g.Kind == SignedKind.Image) != (expected == SignedKind.Image))
+        if (g is null || (g.Kind == SignedKind.Image) != (expected == SignedKind.Image) || !await StillSignedInAsync(db, marks, g, ct))
         {
             throw AppException.NotFound("link_expired");
         }

@@ -463,12 +463,12 @@ public sealed class ExportLinkHandler(BlueMailDbContext db, ICurrentUser me, Sig
 }
 
 /// <summary>Streams a finished export for a valid link (anonymous endpoint: the signed token is the credential).</summary>
-public sealed class ExportDownloads(BlueMailDbContext db, SignedUrls signer, ExportStore exports)
+public sealed class ExportDownloads(BlueMailDbContext db, SignedUrls signer, ExportStore exports, BlueId.BlueIdMailRevocations marks)
 {
     public async Task<(string FileName, long Size, Func<Stream, CancellationToken, Task> Write)?> OpenAsync(string token, CancellationToken ct)
     {
         var g = signer.Verify(token);
-        if (g is null || g.Kind != SignedKind.Export)
+        if (g is null || g.Kind != SignedKind.Export || !await Mail.SignedContent.StillSignedInAsync(db, marks, g, ct))
         {
             return null;
         }

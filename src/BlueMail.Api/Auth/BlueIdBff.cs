@@ -213,6 +213,8 @@ internal static class BlueIdBff
         }
 
         await revocations.RevokeSessionsAsync([sid], DateTimeOffset.UtcNow, "backchannel_logout", http.RequestAborted);
+        // Also BlueMail's own mark, which outlives the content links made in the session (BUG-218) and ends IMAP sessions signed in with its tokens.
+        await http.RequestServices.GetRequiredService<BlueMail.Application.Features.BlueId.BlueIdMailRevocations>().RevokeSessionsAsync([BlueIdKeys.Of(sid)]);
         return Results.Ok();
     }
 

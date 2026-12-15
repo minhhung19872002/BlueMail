@@ -37,6 +37,12 @@ public class MailReadingApiTests(StackFixture stack)
             AttachmentStatus: status)))[0];
     }
 
+    private async Task<T> Db<T>(Func<BlueMailDbContext, Task<T>> query)
+    {
+        await using var scope = stack.ApiScope();
+        return await query(scope.ServiceProvider.GetRequiredService<BlueMailDbContext>());
+    }
+
     private async Task<HttpClient> Client(string email) => OidcLogin.ApiClient(stack, await OidcLogin.LoginAsync(stack, email, StackFixture.UserPassword));
 
     [Fact]
@@ -391,6 +397,28 @@ public class MailReadingApiTests(StackFixture stack)
         var token = new Uri(note.GetProperty("downloadUrl").GetString()!).Segments[^1];
         (await anon.GetAsync("/api/v1/mail/p/" + token[..^3] + "AAA")).StatusCode.Should().Be(HttpStatusCode.NotFound, "tampered signature");
         (await anon.GetAsync("/api/v1/mail/img/" + token)).StatusCode.Should().Be(HttpStatusCode.NotFound, "a part token is not an image-proxy token");
+
+        // BUG-218: a link ends with the sign-in it was made in (a URL left in a shared computer's history after signing out).
+        var grant = JsonDocument.Parse(System.Buffers.Text.Base64Url.DecodeFromChars(token.AsSpan(0, token.IndexOf('.')))).RootElement;
+        grant.GetProperty("Stamp").GetString().Should().NotBeNullOrEmpty();
+        await stack.Api.Services.GetRequiredService<BlueMail.Application.Features.BlueId.BlueIdMailRevocations>().RevokeSessionsAsync([grant.GetProperty("Session").GetGuid()]);
+        (await anon.GetAsync(Path(note.GetProperty("downloadUrl").GetString()!))).StatusCode.Should().Be(HttpStatusCode.NotFound, "the session was ended");
+
+        using var again = await Client("tuan@bluemail.test");
+        var fresh = (await Data(await again.GetAsync($"/api/v1/mail/threads/{d.ThreadId}"))).GetProperty("messages")[0].GetProperty("attachments").EnumerateArray()
+            .Single(a => a.GetProperty("fileName").GetString() == "ghi-chú.txt").GetProperty("downloadUrl").GetString()!;
+        (await anon.GetAsync(Path(fresh))).StatusCode.Should().Be(HttpStatusCode.OK, "a new sign-in makes working links");
+        var stamp = await Db(db => db.Users.IgnoreQueryFilters().Where(u => u.PrimaryEmail == "tuan@bluemail.test").Select(u => u.SecurityStamp).SingleAsync());
+        try
+        {
+            // What BlueID's user.disabled / sessions_revoked (all) / password change does to the copy here.
+            await Db(db => db.Users.IgnoreQueryFilters().Where(u => u.PrimaryEmail == "tuan@bluemail.test").ExecuteUpdateAsync(s => s.SetProperty(u => u.SecurityStamp, "changed")));
+            (await anon.GetAsync(Path(fresh))).StatusCode.Should().Be(HttpStatusCode.NotFound, "every session of the person was ended");
+        }
+        finally
+        {
+            await Db(db => db.Users.IgnoreQueryFilters().Where(u => u.PrimaryEmail == "tuan@bluemail.test").ExecuteUpdateAsync(s => s.SetProperty(u => u.SecurityStamp, stamp)));
+        }
     }
 
     [Fact]

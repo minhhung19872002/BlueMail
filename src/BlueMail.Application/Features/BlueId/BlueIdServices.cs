@@ -43,8 +43,8 @@ public sealed class BlueIdMailRevocations(IConnectionMultiplexer? valkey = null)
     /// <summary>Longer than any mail connection lasts; a new sign-in with a revoked app password is refused by BlueID itself.</summary>
     public static readonly TimeSpan AppPasswordMark = TimeSpan.FromDays(30);
 
-    /// <summary>Contract 7.5: at least the longest access token lifetime (60 minutes).</summary>
-    public static readonly TimeSpan SessionMark = TimeSpan.FromMinutes(70);
+    /// <summary>Contract 7.5: at least the longest access token lifetime (60 minutes); here longer than a signed content link lives (BUG-218).</summary>
+    public static readonly TimeSpan SessionMark = BlueMail.Infrastructure.Security.SignedUrls.Lifetime + TimeSpan.FromMinutes(10);
 
     private static RedisKey AppKey(Guid id) => "bm:bid:app-revoked:" + id.ToString("N");
 

@@ -2,6 +2,7 @@ using System.Net;
 using System.Text.Json;
 using BlueMail.IntegrationTests.Infrastructure;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace BlueMail.IntegrationTests;
 
@@ -157,6 +158,9 @@ public sealed class BlueIdWebSessionTests(StackFixture stack)
             });
             (await blueIdCalls.PostAsync("/blueid/backchannel-logout", form)).StatusCode.Should().Be(HttpStatusCode.OK);
             (await web.GetAsync("/api/v1/me")).StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+            // BlueMail's own mark too: it ends the content links made in the session (BUG-218).
+            (await stack.Api.Services.GetRequiredService<BlueMail.Application.Features.BlueId.BlueIdMailRevocations>()
+                .IsSessionRevokedAsync(BlueMail.Infrastructure.Configuration.BlueIdKeys.Of(stack.BlueId.LastSid!))).Should().BeTrue();
 
             using var forged = new FormUrlEncodedContent(new Dictionary<string, string> { ["logout_token"] = "not.a.token" });
             (await blueIdCalls.PostAsync("/blueid/backchannel-logout", forged)).StatusCode.Should().Be(HttpStatusCode.BadRequest);

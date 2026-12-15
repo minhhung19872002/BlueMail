@@ -1,13 +1,30 @@
 using System.Buffers.Text;
 using System.Security.Cryptography;
 using System.Text.Json;
+using Microsoft.AspNetCore.Http;
 
 namespace BlueMail.Infrastructure.Security;
 
 public enum SignedKind { Part, Zip, Raw, Image, Export }
 
-/// <summary>What a signed URL grants. Short-lived; bound to the user and mailbox that were authorised.</summary>
-public sealed record SignedGrant(SignedKind Kind, Guid TenantId, Guid UserId, Guid MailboxId, Guid MessageId, string? Part, string? Url, bool Download, long Expires);
+/// <summary>
+/// What a signed URL grants. Short-lived; bound to the user and mailbox that were authorised, and to the sign-in it was made in
+/// (session and the user's security stamp): signing out, or BlueID ending the person's sessions, ends the links too (BUG-218).
+/// </summary>
+public sealed record SignedGrant(SignedKind Kind, Guid TenantId, Guid UserId, Guid MailboxId, Guid MessageId, string? Part, string? Url, bool Download, long Expires,
+    Guid Session = default, string? Stamp = null);
+
+/// <summary>The sign-in of the current request, for the links made while answering it (set by the API's authentication).</summary>
+public static class SignedLinkBinding
+{
+    private const string Key = "bm.signed-link";
+
+    /// <summary><paramref name="stamp"/> is read at most once per request, and only when a link is made.</summary>
+    public static void Set(HttpContext http, Guid session, Func<string?> stamp) => http.Items[Key] = (session, new Lazy<string?>(stamp));
+
+    public static (Guid Session, string? Stamp)? Get(HttpContext http) =>
+        http.Items.TryGetValue(Key, out var v) && v is (Guid session, Lazy<string?> stamp) ? (session, stamp.Value) : null;
+}
 
 /// <summary>
 /// Capability URLs for content that the browser fetches without the bearer token: inline images inside the
@@ -15,13 +32,18 @@ public sealed record SignedGrant(SignedKind Kind, Guid TenantId, Guid UserId, Gu
 /// base64url(json) "." base64url(HMAC-SHA256). The image proxy only fetches URLs that BlueMail itself signed,
 /// so it can never be used as an open proxy.
 /// </summary>
-public sealed class SignedUrls(KeyService keys)
+public sealed class SignedUrls(KeyService keys, IHttpContextAccessor? http = null)
 {
     public static readonly TimeSpan Lifetime = TimeSpan.FromHours(2);
     private readonly byte[] _key = keys.DeriveKey("signed-url");
 
     public string Sign(SignedGrant grant)
     {
+        if (grant.Stamp is null && http?.HttpContext is { } context && SignedLinkBinding.Get(context) is { Stamp: not null } sign)
+        {
+            grant = grant with { Session = sign.Session, Stamp = sign.Stamp };
+        }
+
         var payload = JsonSerializer.SerializeToUtf8Bytes(grant);
         return Base64Url.EncodeToString(payload) + "." + Base64Url.EncodeToString(HMACSHA256.HashData(_key, payload));
     }

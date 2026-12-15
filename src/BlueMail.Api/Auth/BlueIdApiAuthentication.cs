@@ -8,6 +8,8 @@ using BlueMail.Infrastructure.Security;
 using BlueMail.Infrastructure.Tenancy;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 
+using Microsoft.EntityFrameworkCore;
+
 namespace BlueMail.Api.Auth;
 
 /// <summary>
@@ -102,6 +104,10 @@ internal static class BlueIdApiAuthentication
                     locale, timeZone, TenantLocale: null, SessionRejection.None, GrantedPermissions: granted);
                 ctx.HttpContext.RequestServices.GetRequiredService<ITenantContext>().Set(tenantId, userId);
                 SessionItem.Set(ctx.HttpContext, state, BlueIdKeys.Of(caller.Sid));
+                // Links made for this request end with this sign-in (BUG-218): the stamp is read only when one is made.
+                var services = ctx.HttpContext.RequestServices;
+                SignedLinkBinding.Set(ctx.HttpContext, BlueIdKeys.Of(caller.Sid), () => services.GetRequiredService<BlueMail.Infrastructure.Persistence.BlueMailDbContext>()
+                    .Users.IgnoreQueryFilters().Where(u => u.Id == userId).Select(u => u.SecurityStamp).FirstOrDefault());
                 if (!token.HasScope)
                 {
                     // The person used their mail today (usage reports); the admin center acting for them is not their use.
