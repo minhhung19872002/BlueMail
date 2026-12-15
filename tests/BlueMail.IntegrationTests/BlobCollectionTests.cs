@@ -48,7 +48,7 @@ public class BlobCollectionTests(StackFixture stack)
         var blobs = sp.GetRequiredService<BlobStore>();
         var (tenant, mailbox) = await Mailbox(db, "sofia@acme.test");
         var shas = new Dictionary<string, byte[]>();
-        foreach (var name in new[] { "sent-long-ago", "still-retrying", "sent-yesterday", "quarantine-deleted", "quarantine-held" })
+        foreach (var name in new[] { "sent-long-ago", "still-retrying", "sent-yesterday", "quarantine-deleted", "quarantine-held", "confidential-expired", "confidential-revoked" })
         {
             var raw = Raw(name);
             var m = await Deliver(store, tenant, mailbox, raw);
@@ -70,6 +70,11 @@ public class BlobCollectionTests(StackFixture stack)
         Outbound("sent-yesterday", now.AddDays(-1), RecipientDeliveryStatus.Delivered);
         db.Quarantine.Add(new QuarantinedMessage { Id = Guid.NewGuid(), TenantId = tenant, BlobSha256 = shas["quarantine-deleted"], Reason = "spam", Status = QuarantineStatus.Deleted, DecidedAt = now.AddDays(-8) });
         db.Quarantine.Add(new QuarantinedMessage { Id = Guid.NewGuid(), TenantId = tenant, BlobSha256 = shas["quarantine-held"], Reason = "spam", Status = QuarantineStatus.Held });
+        // Confidential mail nobody can open any more (expired) lets its content go; a revoked one may be given back (Gmail's "renew access").
+        db.ConfidentialMessages.Add(new ConfidentialMessage { Id = Guid.NewGuid(), TenantId = tenant, SenderUserId = Guid.NewGuid(), RfcMessageId = Guid.NewGuid().ToString("N"),
+            BlobSha256 = shas["confidential-expired"], ExpiresAt = now.AddDays(-1) });
+        db.ConfidentialMessages.Add(new ConfidentialMessage { Id = Guid.NewGuid(), TenantId = tenant, SenderUserId = Guid.NewGuid(), RfcMessageId = Guid.NewGuid().ToString("N"),
+            BlobSha256 = shas["confidential-revoked"], ExpiresAt = now.AddDays(5), RevokedAt = now.AddDays(-10) });
         await db.SaveChangesAsync();
 
         while (await BlobRefs.CollectAsync(db, blobs, BlobRefs.Grace, 1000, NullLogger.Instance, default) > 0)
@@ -81,6 +86,8 @@ public class BlobCollectionTests(StackFixture stack)
         (await blobs.ExistsAsync(tenant, shas["sent-yesterday"], default)).Should().BeTrue("a week of grace after the last delivery");
         (await blobs.ExistsAsync(tenant, shas["quarantine-deleted"], default)).Should().BeFalse("deleted by an administrator over a week ago");
         (await blobs.ExistsAsync(tenant, shas["quarantine-held"], default)).Should().BeTrue("waiting for a decision");
+        (await blobs.ExistsAsync(tenant, shas["confidential-expired"], default)).Should().BeFalse("expired: its link opens nothing any more");
+        (await blobs.ExistsAsync(tenant, shas["confidential-revoked"], default)).Should().BeTrue("the sender may give access back");
     }
 
     [Fact]

@@ -43,7 +43,7 @@ public static class BlobRefs
 
     /// <summary>
     /// What still needs a blob: live messages, outbound mail a recipient still waits for (or sent less than a week ago), quarantine
-    /// waiting for a decision (or decided less than a week ago), confidential mail, contact photos. Finished outbound rows and decided
+    /// waiting for a decision (or decided less than a week ago), confidential mail that can still be opened (revoked: it can be given back), contact photos. Finished outbound rows and decided
     /// quarantine stay as records (VERP, reports) without their content (BUG-215).
     /// </summary>
     internal const string Unreferenced = """
@@ -54,7 +54,8 @@ public static class BlobRefs
                                         AND r.status IN ('QUEUED', 'DEFERRED'))))
         AND NOT EXISTS (SELECT 1 FROM admin.quarantine q WHERE q.tenant_id = b.tenant_id AND q.blob_sha256 = b.sha256
                         AND (q.status = 'HELD' OR q.decided_at IS NULL OR q.decided_at > now() - interval '7 days'))
-        AND NOT EXISTS (SELECT 1 FROM mail.confidential_messages c WHERE c.tenant_id = b.tenant_id AND c.blob_sha256 = b.sha256)
+        AND NOT EXISTS (SELECT 1 FROM mail.confidential_messages c WHERE c.tenant_id = b.tenant_id AND c.blob_sha256 = b.sha256
+                        AND c.deleted_at IS NULL AND c.expires_at > now())
         AND NOT EXISTS (SELECT 1 FROM contact.contacts p WHERE p.tenant_id = b.tenant_id AND p.photo_sha256 = b.sha256)
         """;
 
