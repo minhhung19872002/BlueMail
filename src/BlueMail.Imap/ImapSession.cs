@@ -145,7 +145,12 @@ internal sealed partial class ImapSession(
             _stream = await TlsAsync(_stream, ct);
         }
 
-        _reader = new ImapReader(_stream, new ImapReaderOptions { MaxLiteralLength = options.MaxAppendBytes, SpoolThreshold = 1024 * 1024 });
+        // Before sign-in a line carries a user name and a password at most, also inside AUTHENTICATE and IDLE, which read lines
+        // without the per-literal check below (BUG-169).
+        _reader = new ImapReader(_stream, new ImapReaderOptions { MaxLiteralLength = options.MaxAppendBytes, SpoolThreshold = 1024 * 1024 })
+        {
+            MaxLineLiteralBytes = PreLoginLineLiteralBytes,
+        };
         _w = new ImapResponseWriter(_stream);
         try
         {
@@ -231,6 +236,11 @@ internal sealed partial class ImapSession(
             // gone already
         }
     }
+
+    private const long PreLoginLineLiteralBytes = 128 * 1024;
+
+    /// <summary>One command (MULTIAPPEND, CATENATE) may carry several messages; their literals together stay within this.</summary>
+    private long SignedInLineLiteralBytes => 4 * options.MaxAppendBytes;
 
     private async ValueTask BeforeLiteralAsync(long size, bool nonSync)
     {
@@ -762,6 +772,7 @@ internal sealed partial class ImapSession(
 
         _access = await WithStoreAsync(s => s.OpenAsync(login.TenantId, login.UserId, null, ct));
         _login = login;
+        _reader.MaxLineLiteralBytes = SignedInLineLiteralBytes;
         registry.Add(this, login.UserId);
         _w.Line(tag + " OK [CAPABILITY " + Capabilities() + "] Logged in");
     }

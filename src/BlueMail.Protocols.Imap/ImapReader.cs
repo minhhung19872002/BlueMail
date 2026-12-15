@@ -46,6 +46,9 @@ public sealed record ImapReaderOptions
     public long SpoolThreshold { get; init; } = 1024 * 1024;
 
     public long MaxLiteralLength { get; init; } = 200L * 1024 * 1024;
+
+    /// <summary>Literal bytes one line may hold in memory; later small literals of the same line go to disk too.</summary>
+    public long MaxLineMemoryBytes { get; init; } = 8L * 1024 * 1024;
 }
 
 /// <summary>Reads logical lines from an IMAP connection; used by the client and (Phase 11) the server.</summary>
@@ -58,6 +61,12 @@ public sealed class ImapReader(Stream stream, ImapReaderOptions? options = null)
 
     public Stream Stream { get; set; } = stream;
 
+    /// <summary>
+    /// Total literal bytes of one line (all its literals together). A server lowers it before sign-in: each literal was checked
+    /// alone, so one line could carry any number of them (BUG-169).
+    /// </summary>
+    public long MaxLineLiteralBytes { get; set; } = long.MaxValue;
+
     /// <summary>True when bytes beyond the last line are buffered (checked before a TLS upgrade).</summary>
     public bool HasBufferedData => _start < _end;
 
@@ -69,6 +78,7 @@ public sealed class ImapReader(Stream stream, ImapReaderOptions? options = null)
     public async Task<ImapLine?> ReadLineAsync(Func<long, bool, ValueTask>? beforeLiteral, CancellationToken ct)
     {
         var line = new ImapLine();
+        long total = 0, inMemory = 0;
         try
         {
             while (true)
@@ -86,17 +96,21 @@ public sealed class ImapReader(Stream stream, ImapReaderOptions? options = null)
                     return line;
                 }
 
-                if (size > _options.MaxLiteralLength)
+                if (size > _options.MaxLiteralLength || size > MaxLineLiteralBytes - total)
                 {
                     throw new ImapProtocolException("Literal too large.");
                 }
+
+                total += size;
+                var keepInMemory = size <= _options.SpoolThreshold && size <= _options.MaxLineMemoryBytes - inMemory;
+                inMemory += keepInMemory ? size : 0;
 
                 if (beforeLiteral is not null)
                 {
                     await beforeLiteral(size, nonSync);
                 }
 
-                line.Literals.Add(await ReadLiteralAsync(size, ct));
+                line.Literals.Add(await ReadLiteralAsync(size, keepInMemory, ct));
             }
         }
         catch
@@ -183,9 +197,9 @@ public sealed class ImapReader(Stream stream, ImapReaderOptions? options = null)
         }
     }
 
-    private async Task<ImapLiteralData> ReadLiteralAsync(long size, CancellationToken ct)
+    private async Task<ImapLiteralData> ReadLiteralAsync(long size, bool keepInMemory, CancellationToken ct)
     {
-        if (size <= _options.SpoolThreshold)
+        if (keepInMemory)
         {
             var bytes = new byte[size];
             await FillAsync(bytes, ct);

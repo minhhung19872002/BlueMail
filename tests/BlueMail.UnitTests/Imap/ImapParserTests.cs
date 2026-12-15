@@ -17,6 +17,41 @@ public class ImapParserTests
         return list;
     }
 
+    private static MemoryStream ManyLiterals(int count, int size)
+    {
+        var ms = new MemoryStream();
+        var head = Encoding.ASCII.GetBytes("a1 LOGIN");
+        ms.Write(head);
+        for (var i = 0; i < count; i++)
+        {
+            ms.Write(Encoding.ASCII.GetBytes($" {{{size}+}}\r\n"));
+            ms.Write(new byte[size]);
+        }
+
+        ms.Write("\r\n"u8);
+        ms.Position = 0;
+        return ms;
+    }
+
+    [Fact]
+    public async Task One_line_cannot_carry_more_literal_bytes_than_the_reader_allows()
+    {
+        // BUG-169: each literal was checked alone, so one line could carry any number of them (before sign-in too).
+        var reader = new ImapReader(ManyLiterals(40, 64 * 1024)) { MaxLineLiteralBytes = 128 * 1024 };
+        var read = () => reader.ReadLineAsync(null, default);
+        await read.Should().ThrowAsync<ImapProtocolException>();
+    }
+
+    [Fact]
+    public async Task Small_literals_past_the_memory_budget_of_a_line_go_to_disk()
+    {
+        var reader = new ImapReader(ManyLiterals(12, 1024 * 1024), new ImapReaderOptions { MaxLineMemoryBytes = 4 * 1024 * 1024 });
+        using var line = (await reader.ReadLineAsync(null, default))!;
+        line.Literals.Should().HaveCount(12);
+        line.Literals.Count(l => l.Inline is not null).Should().Be(4);
+        line.Literals.Sum(l => l.Length).Should().Be(12L * 1024 * 1024);
+    }
+
     [Fact]
     public async Task Status_responses_with_codes_rfc3501_examples()
     {
