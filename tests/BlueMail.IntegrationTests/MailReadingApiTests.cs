@@ -378,7 +378,9 @@ public class MailReadingApiTests(StackFixture stack)
             """;
         var d = await Deliver("tuan@bluemail.test", raw, new Dictionary<string, VirusStatus> { ["2"] = VirusStatus.Clean, ["3"] = VirusStatus.Infected });
         using var api = await Client("tuan@bluemail.test");
-        var thread = await Data(await api.GetAsync($"/api/v1/mail/threads/{d.ThreadId}"));
+        var threadResponse = await api.GetAsync($"/api/v1/mail/threads/{d.ThreadId}");
+        threadResponse.Headers.CacheControl!.NoStore.Should().BeTrue("API answers carry mail (BUG-218)");
+        var thread = await Data(threadResponse);
         var atts = thread.GetProperty("messages")[0].GetProperty("attachments").EnumerateArray().ToList();
         var note = atts.Single(a => a.GetProperty("fileName").GetString() == "ghi-chú.txt");
         var bad = atts.Single(a => a.GetProperty("fileName").GetString() == "bad.bin");

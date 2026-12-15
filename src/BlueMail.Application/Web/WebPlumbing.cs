@@ -181,6 +181,20 @@ public sealed class SecurityHeadersMiddleware(RequestDelegate next, string conte
         h["Referrer-Policy"] = "no-referrer";
         h["Content-Security-Policy"] = contentSecurityPolicy;
         h["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()";
+        if (http.Request.Path.StartsWithSegments("/api"))
+        {
+            // API answers carry mail and settings: the browser keeps none on disk, unless an endpoint says otherwise (BUG-218).
+            http.Response.OnStarting(() =>
+            {
+                if (!http.Response.Headers.ContainsKey("Cache-Control"))
+                {
+                    http.Response.Headers.CacheControl = "no-store";
+                }
+
+                return Task.CompletedTask;
+            });
+        }
+
         if (http.Request.IsHttps)
         {
             h["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains";
