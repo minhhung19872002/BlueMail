@@ -1858,6 +1858,9 @@ namespace BlueMail.Infrastructure.Persistence.Migrations
                     b.HasKey("Id")
                         .HasName("pk_login_events");
 
+                    b.HasIndex("OccurredAt")
+                        .HasDatabaseName("ix_login_events_occurred_at");
+
                     b.HasIndex("Ip", "OccurredAt")
                         .HasDatabaseName("ix_login_events_ip_occurred_at");
 

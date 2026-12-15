@@ -786,3 +786,17 @@ vắng mặt của docs/13 R11: trả địa chỉ, giữ dữ liệu). Phép th
 
 Phương án bỏ: hộp thư cho khách ở tổ chức mời bằng UPN `…#ext#@…` (không ai gửi thư tới địa chỉ đó; Exchange Online cũng không cấp hộp thư
 cho khách); bỏ chỉ mục duy nhất của địa chỉ trên mọi tenant (một địa chỉ thư chỉ có một hộp thư — MX định tuyến theo địa chỉ).
+
+## D53. Thời hạn giữ nhật ký đăng nhập và nhật ký thư (2026-12-15)
+
+Bối cảnh: `identity.login_events` ghi mọi lần đăng nhập IMAP/SMTP (thành công lẫn thất bại, kèm IP và user agent), `admin.mail_log` một dòng
+cho mỗi người nhận của mỗi thư. Không có gì xoá chúng: bảng lớn mãi và giữ địa chỉ của người ta vô thời hạn, kể cả sau khi họ bị xoá vĩnh viễn (BUG-214).
+
+Quyết định: job Hangfire `logs-retention` (03:25 UTC mỗi ngày, `PeriodicJobs.PruneLogsAsync`) xoá theo lô 5000 dòng: nhật ký đăng nhập quá
+90 ngày (`LoginEventDays`, như nhật ký đăng nhập của Entra ID bản trả phí), nhật ký thư quá 182 ngày (`MailLogDays`, dài hơn kỳ báo cáo dài
+nhất D180 của docs/15). Chỉ mục mới `ix_login_events_occurred_at`; nhật ký thư xoá theo từng tenant dọc chỉ mục `(tenant_id, occurred_at)`.
+Nhật ký kiểm toán (`audit.audit_logs`) không đổi: chỉ ghi thêm, trigger chặn xoá. Phép thử: integration
+`AdminConsoleTests.Sign_in_and_mail_logs_are_kept_for_a_limited_time` (đỏ khi bỏ).
+
+Phương án bỏ: phân vùng theo tháng rồi bỏ phân vùng cũ (nhanh hơn nhưng cần sửa bảng đang có dữ liệu, chưa cần ở quy mô hiện tại);
+xoá nhật ký đăng nhập cùng người bị xoá vĩnh viễn (nhật ký bảo mật được giữ có hạn là đủ; 90 ngày sau chúng tự hết).

@@ -363,6 +363,40 @@ public class AdminConsoleTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task Sign_in_and_mail_logs_are_kept_for_a_limited_time()
+    {
+        // Every IMAP/SMTP sign-in writes a row with the address it came from, every message one per recipient (BUG-214).
+        var tenant = (await Resolve("lan@bluemail.test")).TenantId;
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        var now = DateTimeOffset.UtcNow;
+        await using (var scope = stack.ApiScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<BlueMailDbContext>();
+            foreach (var days in new[] { 1, Application.Jobs.PeriodicJobs.LoginEventDays + 1 })
+            {
+                db.LoginEvents.Add(new BlueMail.Domain.Identity.LoginEvent
+                {
+                    Id = Guid.NewGuid(), TenantId = tenant, Ip = "203.0.113.9", UserAgent = tag + days, OccurredAt = now.AddDays(-days),
+                });
+            }
+
+            foreach (var days in new[] { Application.Jobs.PeriodicJobs.MailLogDays - 1, Application.Jobs.PeriodicJobs.MailLogDays + 1 })
+            {
+                db.MailLog.Add(new MailLogEntry { TenantId = tenant, Rcpt = $"{tag}-{days}@bluemail.test", OccurredAt = now.AddDays(-days) });
+            }
+
+            await db.SaveChangesAsync();
+        }
+
+        await stack.Api.Services.GetRequiredService<Application.Jobs.PeriodicJobs>().PruneLogsAsync(default);
+        (await Db(db => db.LoginEvents.IgnoreQueryFilters().Where(e => e.UserAgent!.StartsWith(tag)).Select(e => e.UserAgent).ToListAsync()))
+            .Should().Equal([tag + 1], "sign-ins older than the retention go");
+        (await Db(db => db.MailLog.IgnoreQueryFilters().Where(e => e.Rcpt.StartsWith(tag)).Select(e => e.Rcpt).ToListAsync()))
+            .Should().Equal([$"{tag}-{Application.Jobs.PeriodicJobs.MailLogDays - 1}@bluemail.test"], "the longest report (180 days) still has its days");
+        Application.Jobs.PeriodicJobs.MailLogDays.Should().BeGreaterThan(180);
+    }
+
+    [Fact]
     public async Task Jobs_run_on_hangfire_and_only_platform_admins_open_the_dashboard()
     {
         // The periodic jobs are registered in Hangfire's PostgreSQL storage.

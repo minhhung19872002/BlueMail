@@ -24,6 +24,13 @@ public sealed class PeriodicJobs(IServiceScopeFactory scopes, ILogger<PeriodicJo
     public const string AutoArchiveId = "mail-auto-archive";
     public const string BlueIdDirectoryId = "blueid-directory-sync";
     public const string UploadsId = "mail-collect-uploads";
+    public const string LogsId = "logs-retention";
+
+    /// <summary>Sign-ins (IMAP/SMTP, with the address they came from) are kept this long (docs/00 D53).</summary>
+    public const int LoginEventDays = 90;
+
+    /// <summary>The mail log (message trace, reports) is kept this long: longer than the longest report period, 180 days (D53).</summary>
+    public const int MailLogDays = 182;
 
     /// <summary>Every tenant's directory from BlueID (docs/13 B1): users delta, domains, licences.</summary>
     [DisableConcurrentExecution(timeoutInSeconds: 1800)]
@@ -174,6 +181,47 @@ public sealed class PeriodicJobs(IServiceScopeFactory scopes, ILogger<PeriodicJo
 
     private sealed record ExpiredUpload(Guid Id, Guid TenantId, int Chunks);
 
+    /// <summary>
+    /// Sign-in rows past <see cref="LoginEventDays"/> and mail log rows past <see cref="MailLogDays"/> go, in batches (BUG-214: both grew for
+    /// ever and kept people's addresses). The mail log goes tenant by tenant, along its (tenant_id, occurred_at) index.
+    /// </summary>
+    [DisableConcurrentExecution(timeoutInSeconds: 1800)]
+    [AutomaticRetry(Attempts = 2)]
+    public async Task PruneLogsAsync(CancellationToken ct)
+    {
+        await using var scope = scopes.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<BlueMailDbContext>();
+        var signIns = DateTimeOffset.UtcNow.AddDays(-LoginEventDays);
+        var mail = DateTimeOffset.UtcNow.AddDays(-MailLogDays);
+        long deleted = 0;
+        int n;
+        do
+        {
+            n = await db.Database.ExecuteSqlAsync($"""
+                DELETE FROM identity.login_events WHERE id IN (SELECT id FROM identity.login_events WHERE occurred_at < {signIns} LIMIT 5000)
+                """, ct);
+            deleted += n;
+        }
+        while (n > 0 && !ct.IsCancellationRequested);
+
+        foreach (var tenant in await db.Tenants.IgnoreQueryFilters().AsNoTracking().Select(t => t.Id).ToListAsync(ct))
+        {
+            do
+            {
+                n = await db.Database.ExecuteSqlAsync($"""
+                    DELETE FROM admin.mail_log WHERE id IN (SELECT id FROM admin.mail_log WHERE tenant_id = {tenant} AND occurred_at < {mail} LIMIT 5000)
+                    """, ct);
+                deleted += n;
+            }
+            while (n > 0 && !ct.IsCancellationRequested);
+        }
+
+        if (deleted > 0)
+        {
+            log.LogInformation("Deleted {Count} sign-in and mail log rows past their retention", deleted);
+        }
+    }
+
     /// <summary>DNS of every domain not checked for <see cref="DomainWatchWorker.Interval"/> (PROMPT 7.2).</summary>
     [DisableConcurrentExecution(timeoutInSeconds: 1800)]
     [AutomaticRetry(Attempts = 1)]
@@ -217,6 +265,7 @@ public static class JobsRegistration
         jobs.AddOrUpdate<PeriodicJobs>(PeriodicJobs.PurgeId, j => j.PurgeTrashAndSpamAsync(CancellationToken.None), "5 * * * *");
         jobs.AddOrUpdate<PeriodicJobs>(PeriodicJobs.BlobsId, j => j.CollectBlobsAsync(CancellationToken.None), "35 * * * *");
         jobs.AddOrUpdate<PeriodicJobs>(PeriodicJobs.UploadsId, j => j.CollectUploadsAsync(CancellationToken.None), "45 * * * *");
+        jobs.AddOrUpdate<PeriodicJobs>(PeriodicJobs.LogsId, j => j.PruneLogsAsync(CancellationToken.None), "25 3 * * *");
         jobs.AddOrUpdate<PeriodicJobs>(PeriodicJobs.DomainsId, j => j.CheckDomainsAsync(CancellationToken.None), "*/30 * * * *");
         jobs.AddOrUpdate<PeriodicJobs>(PeriodicJobs.AutoArchiveId, j => j.AutoArchiveAsync(CancellationToken.None), "15 * * * *");
         jobs.AddOrUpdate<PeriodicJobs>(PeriodicJobs.BlueIdDirectoryId, j => j.SyncBlueIdDirectoryAsync(CancellationToken.None), "*/5 * * * *");

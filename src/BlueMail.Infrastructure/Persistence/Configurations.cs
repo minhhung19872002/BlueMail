@@ -202,6 +202,7 @@ internal sealed class SecurityTablesConfig : IEntityTypeConfiguration<LoginEvent
         b.Property(x => x.Reason).HasMaxLength(64);
         b.HasIndex(x => new { x.UserId, x.OccurredAt });
         b.HasIndex(x => new { x.Ip, x.OccurredAt });
+        b.HasIndex(x => x.OccurredAt); // retention (PeriodicJobs.PruneLogsAsync)
     }
 }
 
