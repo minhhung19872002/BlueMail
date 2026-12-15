@@ -401,6 +401,7 @@ public static class FuzzTargets
         var m = MimeMessage.Parse(s, MimeLimits.Default with { MaxDepth = 20, MaxParts = 500 });
         _ = m.Subject;
         _ = m.From;
+        _ = m.SingleFrom;
         _ = m.To;
         _ = m.Date;
         _ = m.References;
