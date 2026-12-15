@@ -437,6 +437,19 @@ public sealed class ExportLinkHandler(BlueMailDbContext db, ICurrentUser me, Sig
     {
         var e = await db.DataExports.IgnoreQueryFilters().FirstOrDefaultAsync(x => x.Id == q.Id && x.RequestedBy == me.UserId, ct)
                 ?? throw AppException.NotFound("export_not_found");
+        // Asked for as an administrator, downloaded as one still: a requester who lost the role gets nothing of other people's
+        // mail (BUG-210). One's own data needs nothing more.
+        switch (e.Kind)
+        {
+            case ExportKind.Tenant:
+                me.Require(Permissions.PlatformTenantsEdit);
+                break;
+            case ExportKind.EDiscovery:
+            case ExportKind.UserData when e.SubjectUserId != me.UserId:
+                me.Require(Permissions.AdminComplianceEdit);
+                break;
+        }
+
         if (e.Status != JobStatus.Done || e.ExpiresAt < DateTimeOffset.UtcNow)
         {
             throw AppException.Conflict("export_not_ready");

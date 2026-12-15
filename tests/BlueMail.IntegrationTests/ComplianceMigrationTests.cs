@@ -516,6 +516,13 @@ public class ComplianceMigrationTests(StackFixture stack)
         (await admin.PostAsync($"/api/v1/exports/{id}/link", null)).IsSuccessStatusCode.Should().BeTrue();
         using var other = await Client("minh@bluemail.test");
         (await other.PostAsync($"/api/v1/exports/{id}/link", null)).StatusCode.Should().Be(HttpStatusCode.NotFound, "links are for the requester only");
+        // The requester who is no longer a compliance administrator gets no link to other people's mail (BUG-210).
+        var lan = await Db(db => db.Users.IgnoreQueryFilters().AsNoTracking().SingleAsync(u => u.PrimaryEmail == "lan@bluemail.test"));
+        using (var demoted = stack.BlueIdClient(stack.BlueId.UserToken(lan.BlueIdSub!, lan.TenantId.ToString(), lan.PrimaryEmail, licenses: ["mail.standard"])))
+        {
+            (await demoted.GetAsync("/api/v1/admin/compliance/exports")).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+            (await demoted.PostAsync($"/api/v1/exports/{id}/link", null)).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        }
 
         // "Download my data".
         await DeliverAsync("minh@bluemail.test", "của tôi " + tag, DateTimeOffset.UtcNow, SystemLabels.Inbox);
