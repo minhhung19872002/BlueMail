@@ -137,6 +137,11 @@ public sealed class AcceptProposalHandler(MailboxOpener opener, Invites invites)
     public async Task<InviteDto> Handle(AcceptProposalCommand c, CancellationToken ct)
     {
         var access = await opener.OpenAsync(c.MailboxId, ct);
+        if ((access.Rights & (MailboxRights.Write | MailboxRights.SendAs)) != (MailboxRights.Write | MailboxRights.SendAs))
+        {
+            throw AppException.Forbidden("mailbox_read_only"); // it moves the meeting and mails every guest, like the other answers
+        }
+
         var loaded = await invites.LoadAsync(access, c.MessageId, ct) ?? throw AppException.NotFound("invite_not_found");
         return await invites.AcceptProposalAsync(access, loaded.Event, loaded.Mine, ct);
     }
@@ -208,6 +213,12 @@ public sealed class Invites(PgMailStore store, SenderPolicy senders, BlueMailDbC
 
         var mine = (await senders.OptionsAsync(access, ct)).Select(o => o.Address).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var sender = Rules.MailboxRules.Dmarc(m.AuthResults) == "fail" ? null : m.From?.Address;
+        if (e.Method is "REPLY" or "COUNTER")
+        {
+            // An answer or a proposal speaks for its sender only: a guest cannot propose a time in another guest's name (BUG-184).
+            e = e with { Attendees = [.. e.Attendees.Where(a => sender is not null && a.Address.Equals(sender, StringComparison.OrdinalIgnoreCase))] };
+        }
+
         return (e, mine, sender);
     }
 
@@ -326,6 +337,12 @@ public sealed class Invites(PgMailStore store, SenderPolicy senders, BlueMailDbC
         var item = await db.CalendarItems.IgnoreQueryFilters()
             .FirstOrDefaultAsync(x => x.TenantId == access.TenantId && x.UserId == access.ActorUserId && x.Uid == e.Uid && x.IsOrganizer && x.DeletedAt == null, ct)
             ?? throw AppException.NotFound("event_not_found");
+        if (e.Attendees.FirstOrDefault() is not { } proposer
+            || !Calendars.People(item.Attendees).Any(p => p.Address.Equals(proposer.Address, StringComparison.OrdinalIgnoreCase)))
+        {
+            throw AppException.BadRequest("invite_cannot_respond"); // only a guest of the meeting, writing for themselves, proposes (BUG-184)
+        }
+
         if (item.RecurrenceRule is not null)
         {
             // A proposal for the whole series is not accepted from mail (Outlook never sends one); one occurrence is split off.

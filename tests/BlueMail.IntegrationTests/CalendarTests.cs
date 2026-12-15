@@ -129,6 +129,15 @@ public class CalendarTests(StackFixture stack)
         Response("priya@acme.test").Should().Be("TENTATIVE");
         Response("sofia@acme.test").Should().NotBe("DECLINED", "Sofia has not answered; another guest cannot answer for her");
 
+        // Priya proposes a new time in Sofia's name: no proposal to show or accept.
+        await SendMeetingMail("priya@acme.test", "lucas@acme.test", "COUNTER", "Proposal: " + title,
+            $"UID:{uid}\r\nORGANIZER:mailto:lucas@acme.test\r\nATTENDEE;PARTSTAT=TENTATIVE:mailto:sofia@acme.test\r\nDTSTART:20270203T150000Z\r\nDTEND:20270203T160000Z\r\nSUMMARY:{title}\r\n");
+        var proposal = await LatestMessage(lucas, "Proposal: " + title);
+        var card = await Data(await lucas.GetAsync($"/api/v1/mail/messages/{proposal}/invite"));
+        card.TryGetProperty("proposedBy", out var by).Should().BeTrue();
+        by.ValueKind.Should().Be(JsonValueKind.Null);
+        (await lucas.PostAsync($"/api/v1/mail/messages/{proposal}/invite/accept-proposal", null)).StatusCode.Should().Be(HttpStatusCode.BadRequest);
+
         // Sofia, a guest who knows the meeting's UID, cannot cancel or move it in Priya's calendar.
         await SendMeetingMail("sofia@acme.test", "priya@acme.test", "CANCEL", "Called off: " + title,
             $"UID:{uid}\r\nSEQUENCE:50\r\nSTATUS:CANCELLED\r\nORGANIZER:mailto:lucas@acme.test\r\nATTENDEE:mailto:priya@acme.test\r\nDTSTART:20270203T100000Z\r\nDTEND:20270203T110000Z\r\nSUMMARY:{title}\r\n");
