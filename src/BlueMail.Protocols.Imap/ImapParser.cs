@@ -11,6 +11,13 @@ public sealed class ImapParser
     private readonly ImapLine _line;
     private int _segment;
     private int _pos;
+    private int _depth;
+
+    /// <summary>
+    /// Deepest list nesting read (a BODYSTRUCTURE of nested multiparts stays far below). Each level is a call: 10 000 "(" from a
+    /// client before sign-in, or from a source server during an import, overflowed the stack and ended the process (BUG-170).
+    /// </summary>
+    public const int MaxNesting = 100;
 
     public ImapParser(ImapLine line) => _line = line;
 
@@ -93,6 +100,11 @@ public sealed class ImapParser
                 throw new ImapProtocolException("Value expected.");
             case '(':
                 {
+                    if (++_depth > MaxNesting)
+                    {
+                        throw new ImapProtocolException("Lists nested too deeply.");
+                    }
+
                     _pos++;
                     var items = new List<ImapValue>();
                     while (true)
@@ -100,6 +112,7 @@ public sealed class ImapParser
                         SkipSpaces();
                         if (TrySkip((byte)')'))
                         {
+                            _depth--;
                             return new ImapList(items);
                         }
 

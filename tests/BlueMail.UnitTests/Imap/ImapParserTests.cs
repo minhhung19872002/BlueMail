@@ -34,6 +34,31 @@ public class ImapParserTests
     }
 
     [Fact]
+    public async Task Lists_nested_past_the_limit_are_refused_without_overflowing_the_stack()
+    {
+        // BUG-170: one level per call; 10 000 "(" ended the process. Run on a 256 KB stack so a regression fails here, not later.
+        Exception? caught = null;
+        var deep = "a LOGIN " + new string('(', 60_000) + "\r\n";
+        var ok = "* 1 FETCH (BODYSTRUCTURE " + new string('(', ImapParser.MaxNesting - 1) + new string(')', ImapParser.MaxNesting - 1) + ")\r\n";
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                using var line = new ImapReader(new MemoryStream(Encoding.ASCII.GetBytes(deep))).ReadLineAsync(null, default).GetAwaiter().GetResult()!;
+                new ImapParser(line).ReadAll();
+            }
+            catch (Exception e)
+            {
+                caught = e;
+            }
+        }, 256 * 1024);
+        thread.Start();
+        thread.Join();
+        caught.Should().BeOfType<ImapProtocolException>();
+        (await Parse(ok)).Should().ContainSingle();
+    }
+
+    [Fact]
     public async Task One_line_cannot_carry_more_literal_bytes_than_the_reader_allows()
     {
         // BUG-169: each literal was checked alone, so one line could carry any number of them (before sign-in too).

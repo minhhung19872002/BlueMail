@@ -598,8 +598,16 @@ internal sealed partial class ImapSession
         _ => false,
     };
 
-    private Crit ParseCrit(List<ImapValue> v, ref int i)
+    /// <summary>"NOT NOT …" in one 64 KB line was 16 000 nested calls: deeper criteria are refused (BUG-170).</summary>
+    private const int MaxSearchDepth = 100;
+
+    private Crit ParseCrit(List<ImapValue> v, ref int i, int depth = 0)
     {
+        if (depth > MaxSearchDepth)
+        {
+            throw new ImapBadException("Search criteria nested too deeply");
+        }
+
         if (i >= v.Count)
         {
             throw new ImapBadException("Incomplete search");
@@ -613,7 +621,7 @@ internal sealed partial class ImapSession
             var items = list.Items.ToList();
             while (j < items.Count)
             {
-                inner.Add(ParseCrit(items, ref j));
+                inner.Add(ParseCrit(items, ref j, depth + 1));
             }
 
             return new And(inner);
@@ -667,8 +675,8 @@ internal sealed partial class ImapSession
                 }
 
             case "$": return new Seq(SavedSet(uid: true), true);
-            case "NOT": return new Not(ParseCrit(v, ref i));
-            case "OR": { var a = ParseCrit(v, ref i); return new Or(a, ParseCrit(v, ref i)); }
+            case "NOT": return new Not(ParseCrit(v, ref i, depth + 1));
+            case "OR": { var a = ParseCrit(v, ref i, depth + 1); return new Or(a, ParseCrit(v, ref i, depth + 1)); }
             case "MODSEQ":
                 {
                     // MODSEQ ["entry" type] value (RFC 7162 3.1.5): entry names are accepted and ignored.

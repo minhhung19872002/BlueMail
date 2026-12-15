@@ -274,6 +274,10 @@ public class MailProtocolTests(StackFixture stack)
                 (await Run(command))[^1].Should().Contain(" BAD", command);
                 (await Run("NOOP"))[^1].Should().Contain(" OK", "the session is still there after " + command);
             }
+
+            // BUG-170: "NOT NOT …" was one nested call per word.
+            (await Run("SEARCH " + string.Concat(Enumerable.Repeat("NOT ", 15_000)) + "ALL"))[^1].Should().Contain(" BAD");
+            (await Run("NOOP"))[^1].Should().Contain(" OK");
         });
 
     [Fact]
