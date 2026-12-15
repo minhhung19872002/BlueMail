@@ -38,12 +38,12 @@ public sealed class MyImportsController(ISender mediator) : ControllerBase
     public async Task<ApiResponse<IReadOnlyList<ImportJobDto>>> List(CancellationToken ct) => ApiResponses.Ok(await mediator.Send(new ListImportsQuery(false, null), ct));
 
     [HttpGet("{id:guid}/errors.csv")]
-    [SelfGuarded("The job's owner, its requester or a migration administrator (checked in the handler).")]
+    [SelfGuarded("The job's owner or a migration administrator (checked in the handler).")]
     public async Task<IActionResult> Errors(Guid id, CancellationToken ct) =>
         File(await mediator.Send(new ImportErrorsCsvQuery(id), ct), "text/csv; charset=utf-8", $"import-{id:N}-errors.csv");
 
     [HttpPost("{id:guid}/cancel")]
-    [SelfGuarded("The job's owner, its requester or a migration administrator (checked in the handler).")]
+    [SelfGuarded("The job's owner or a migration administrator (checked in the handler).")]
     public async Task<ApiResponse<bool>> Cancel(Guid id, CancellationToken ct)
     {
         await mediator.Send(new CancelImportCommand(id), ct);

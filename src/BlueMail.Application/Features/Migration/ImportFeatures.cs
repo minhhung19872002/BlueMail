@@ -376,11 +376,14 @@ public sealed class ListImportsHandler(BlueMailDbContext db, ICurrentUser me) : 
 
 internal static class ImportAccess
 {
-    /// <summary>The job if the caller may see it: its owner, who started it, or a migration administrator.</summary>
+    /// <summary>
+    /// The job if the caller may see it: its owner or a migration administrator. Who started an import for someone else did so
+    /// as an administrator and sees it only while still one (BUG-210).
+    /// </summary>
     public static async Task<ImportJob> FindAsync(BlueMailDbContext db, ICurrentUser me, Guid id, CancellationToken ct)
     {
         var job = await db.ImportJobs.FirstOrDefaultAsync(j => j.Id == id, ct) ?? throw AppException.NotFound("import_not_found");
-        if (job.UserId != me.UserId && job.RequestedBy != me.UserId && !me.Permissions.Contains(Permissions.AdminMigrationEdit))
+        if (job.UserId != me.UserId && !me.Permissions.Contains(Permissions.AdminMigrationEdit))
         {
             throw AppException.NotFound("import_not_found");
         }

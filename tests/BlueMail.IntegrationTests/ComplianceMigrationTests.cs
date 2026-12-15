@@ -262,6 +262,14 @@ public class ComplianceMigrationTests(StackFixture stack)
             identity.Requests.Count.Should().Be(4, "the wrong secret, the test, and one token for each of the job's two connections");
             (await Db(db => db.ImportErrors.IgnoreQueryFilters().Where(e => e.JobId == id).Select(e => e.Code).ToListAsync()))
                 .Should().Equal(["source_unreadable", "source_unreadable"], "the two messages the source could not give are reported");
+            (await admin.GetAsync($"/api/v1/me/imports/{id}/errors.csv")).IsSuccessStatusCode.Should().BeTrue();
+            // Who started an import for someone else sees it only while a migration administrator (BUG-210).
+            var lan = await Db(db => db.Users.IgnoreQueryFilters().AsNoTracking().SingleAsync(u => u.PrimaryEmail == "lan@bluemail.test"));
+            using (var demoted = stack.BlueIdClient(stack.BlueId.UserToken(lan.BlueIdSub!, lan.TenantId.ToString(), lan.PrimaryEmail, licenses: ["mail.standard"])))
+            {
+                (await demoted.GetAsync($"/api/v1/me/imports/{id}/errors.csv")).StatusCode.Should().Be(HttpStatusCode.NotFound);
+                (await demoted.PostAsync($"/api/v1/me/imports/{id}/cancel", null)).StatusCode.Should().Be(HttpStatusCode.NotFound);
+            }
             (await Db(db => db.Messages.IgnoreQueryFilters().AnyAsync(m => m.MailboxId == targetMailbox && m.Subject == subject && m.ExpungedAt == null)))
                 .Should().BeTrue("the Microsoft 365 mail arrived in anna's mailbox");
             (await Db(db => db.ImportJobs.IgnoreQueryFilters().Where(j => j.Id == id).Select(j => new { j.PasswordCipher, j.OAuthClientId }).SingleAsync()))
