@@ -385,6 +385,11 @@ public class AdminConsoleTests(StackFixture stack)
                 db.MailLog.Add(new MailLogEntry { TenantId = tenant, Rcpt = $"{tag}-{days}@bluemail.test", OccurredAt = now.AddDays(-days) });
             }
 
+            // Greylisting: a triple that never came back (a spammer's) goes; one that passed stays, so the sender is not delayed again.
+            db.Greylist.Add(new BlueMail.Domain.Mail.GreylistEntry { TenantId = tenant, IpNetwork = "203.0.113.0/24", Sender = tag + "-spam@x.test", Recipient = "lan@bluemail.test", FirstSeen = now.AddDays(-3) });
+            db.Greylist.Add(new BlueMail.Domain.Mail.GreylistEntry { TenantId = tenant, IpNetwork = "203.0.113.0/24", Sender = tag + "-new@x.test", Recipient = "lan@bluemail.test", FirstSeen = now.AddHours(-1) });
+            db.Greylist.Add(new BlueMail.Domain.Mail.GreylistEntry { TenantId = tenant, IpNetwork = "203.0.113.0/24", Sender = tag + "-ok@x.test", Recipient = "lan@bluemail.test", FirstSeen = now.AddDays(-30), PassedAt = now.AddDays(-30) });
+
             await db.SaveChangesAsync();
         }
 
@@ -394,6 +399,8 @@ public class AdminConsoleTests(StackFixture stack)
         (await Db(db => db.MailLog.IgnoreQueryFilters().Where(e => e.Rcpt.StartsWith(tag)).Select(e => e.Rcpt).ToListAsync()))
             .Should().Equal([$"{tag}-{Application.Jobs.PeriodicJobs.MailLogDays - 1}@bluemail.test"], "the longest report (180 days) still has its days");
         Application.Jobs.PeriodicJobs.MailLogDays.Should().BeGreaterThan(180);
+        (await Db(db => db.Greylist.IgnoreQueryFilters().Where(g => g.Sender.StartsWith(tag)).Select(g => g.Sender).OrderBy(s => s).ToListAsync()))
+            .Should().Equal([tag + "-new@x.test", tag + "-ok@x.test"]);
     }
 
     [Fact]

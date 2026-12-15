@@ -32,6 +32,9 @@ public sealed class PeriodicJobs(IServiceScopeFactory scopes, ILogger<PeriodicJo
     /// <summary>The mail log (message trace, reports) is kept this long: longer than the longest report period, 180 days (D53).</summary>
     public const int MailLogDays = 182;
 
+    /// <summary>A greylisted triple that never came back is forgotten after this many days (D53).</summary>
+    public const int GreylistDays = 2;
+
     /// <summary>Every tenant's directory from BlueID (docs/13 B1): users delta, domains, licences.</summary>
     [DisableConcurrentExecution(timeoutInSeconds: 1800)]
     [AutomaticRetry(Attempts = 1)]
@@ -199,6 +202,17 @@ public sealed class PeriodicJobs(IServiceScopeFactory scopes, ILogger<PeriodicJo
         {
             n = await db.Database.ExecuteSqlAsync($"""
                 DELETE FROM identity.login_events WHERE id IN (SELECT id FROM identity.login_events WHERE occurred_at < {signIns} LIMIT 5000)
+                """, ct);
+            deleted += n;
+        }
+        while (n > 0 && !ct.IsCancellationRequested);
+
+        // Greylisting: a triple that never came back within GreylistDays was not a mail server retrying.
+        var unpassed = DateTimeOffset.UtcNow.AddDays(-GreylistDays);
+        do
+        {
+            n = await db.Database.ExecuteSqlAsync($"""
+                DELETE FROM spam.greylist WHERE id IN (SELECT id FROM spam.greylist WHERE passed_at IS NULL AND first_seen < {unpassed} LIMIT 5000)
                 """, ct);
             deleted += n;
         }
