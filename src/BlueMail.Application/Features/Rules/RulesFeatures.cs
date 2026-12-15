@@ -633,10 +633,17 @@ public sealed class VerifyForwardingHandler(BlueMailDbContext db, ICurrentUser m
             throw AppException.BadRequest("code_expired");
         }
 
+        // Take one attempt in the database before comparing: read-compare-save let parallel guesses all see the same count
+        // (35 of 40 were checked, BUG-167).
+        var taken = await db.ForwardingAddresses.Where(f => f.Id == row.Id && f.VerifiedAt == null && f.FailedAttempts < MaxAttempts)
+            .ExecuteUpdateAsync(s => s.SetProperty(f => f.FailedAttempts, f => f.FailedAttempts + 1), ct);
+        if (taken == 0)
+        {
+            throw AppException.BadRequest("code_expired");
+        }
+
         if (!CryptographicOperations.FixedTimeEquals(row.VerificationCodeHash, AddForwardingHandler.CodeHash(row.Id, c.Code.Trim())))
         {
-            row.FailedAttempts++;
-            await db.SaveChangesAsync(ct);
             throw AppException.BadRequest("code_invalid");
         }
 

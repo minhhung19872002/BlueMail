@@ -195,13 +195,25 @@ public sealed class ConfidentialService(IServiceProvider sp, BlueMailDbContext d
                 throw AppException.Forbidden("confidential_code_expired");
             }
 
-            var ok = code is { Length: 6 } && CryptographicOperations.FixedTimeEquals(Encoding.ASCII.GetBytes(Hash(token + ":" + code)), Encoding.ASCII.GetBytes(rcpt.CodeHash));
+            // Take one attempt in the database before comparing: read-compare-save let parallel guesses all see the same count
+            // (39 of 40 were checked, BUG-167). A right code gives its attempt back, so the reader can open it again.
+            var codeHash = rcpt.CodeHash;
+            var taken = await db.ConfidentialRecipients.IgnoreQueryFilters()
+                .Where(r => r.Id == rcpt.Id && r.CodeHash == codeHash && r.CodeAttempts < MaxCodeAttempts)
+                .ExecuteUpdateAsync(s => s.SetProperty(r => r.CodeAttempts, r => r.CodeAttempts + 1), ct);
+            if (taken == 0)
+            {
+                throw AppException.Forbidden("confidential_code_expired");
+            }
+
+            var ok = code is { Length: 6 } && CryptographicOperations.FixedTimeEquals(Encoding.ASCII.GetBytes(Hash(token + ":" + code)), Encoding.ASCII.GetBytes(codeHash));
             if (!ok)
             {
-                rcpt.CodeAttempts++;
-                await db.SaveChangesAsync(ct);
                 throw AppException.Forbidden("confidential_code_wrong");
             }
+
+            await db.ConfidentialRecipients.IgnoreQueryFilters().Where(r => r.Id == rcpt.Id && r.CodeAttempts > 0)
+                .ExecuteUpdateAsync(s => s.SetProperty(r => r.CodeAttempts, r => r.CodeAttempts - 1), ct);
         }
 
         rcpt.Opens++;

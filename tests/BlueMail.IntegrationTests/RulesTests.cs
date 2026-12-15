@@ -589,6 +589,24 @@ public partial class RulesTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task Forwarding_codes_guessed_all_at_once_still_count_one_by_one()
+    {
+        // BUG-167: read-compare-save let parallel guesses all see the same count of failed attempts.
+        var target = $"guess.{Guid.NewGuid():N}@partner.test";
+        using var api = await Client("thao@bluemail.test");
+        var id = (await Data(await api.PostAsJsonAsync("/api/v1/mail/forwarding", new { targetEmail = target }))).GetGuid();
+        var answers = await Task.WhenAll(Enumerable.Range(0, 40).Select(i =>
+            api.PostAsJsonAsync($"/api/v1/mail/forwarding/{id}/verify", new { code = (900000 + i).ToString(System.Globalization.CultureInfo.InvariantCulture) })));
+        var checkedGuesses = 0;
+        foreach (var a in answers)
+        {
+            checkedGuesses += (await a.Content.ReadAsStringAsync()).Contains("code_invalid", StringComparison.Ordinal) ? 1 : 0;
+        }
+
+        checkedGuesses.Should().BeLessThanOrEqualTo(VerifyForwardingHandler.MaxAttempts);
+    }
+
+    [Fact]
     public async Task Forwarding_needs_a_code_uses_srs_arc_and_stops_loops_and_admins_can_forbid_external()
     {
         var tag = Guid.NewGuid().ToString("N")[..8];

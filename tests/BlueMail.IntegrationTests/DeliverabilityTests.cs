@@ -336,6 +336,20 @@ public partial class DeliverabilityTests(StackFixture stack)
         var status = await Data(await api.GetAsync($"/api/v1/mail/confidential?rfcMessageId={Uri.EscapeDataString(rfcId)}"));
         status.GetProperty("recipients").EnumerateArray().Single().GetProperty("opens").GetInt32().Should().Be(1);
         var id = status.GetProperty("id").GetGuid();
+
+        // Guesses sent all at once still count one by one: after the limit even the right code is refused (BUG-167).
+        var guesses = Enumerable.Range(0, 40).Select(i => (i * 7919 % 1_000_000).ToString("D6", System.Globalization.CultureInfo.InvariantCulture))
+            .Where(g => g != code).Select(g => stack.Api.CreateClient().PostAsJsonAsync($"/api/v1/confidential/{token}/open", new { code = g }));
+        var answers = await Task.WhenAll(guesses);
+        answers.Should().OnlyContain(r => r.StatusCode == HttpStatusCode.Forbidden);
+        var checkedGuesses = 0;
+        foreach (var a in answers)
+        {
+            checkedGuesses += (await a.Content.ReadAsStringAsync()).Contains("confidential_code_wrong", StringComparison.Ordinal) ? 1 : 0;
+        }
+
+        checkedGuesses.Should().BeLessThanOrEqualTo(ConfidentialService.MaxCodeAttempts - 1, "one wrong code was tried before");
+        (await anon.PostAsJsonAsync($"/api/v1/confidential/{token}/open", new { code })).StatusCode.Should().Be(HttpStatusCode.Forbidden);
         await Data(await api.PutAsJsonAsync($"/api/v1/mail/confidential/{id}/revoked", new { revoked = true }));
         (await anon.GetAsync($"/api/v1/confidential/{token}")).StatusCode.Should().Be(HttpStatusCode.Forbidden);
 
