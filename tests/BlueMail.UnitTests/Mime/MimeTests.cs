@@ -16,6 +16,20 @@ public class EncodedWordTests
     [InlineData("plain text", "plain text")]
     public void Decodes(string input, string expected) => EncodedWords.Decode(input).Should().Be(expected);
 
+    [Theory]
+    [InlineData("From: a@x.test\r\n", "a@x.test")]
+    [InlineData("From: A <a@x.test>\r\nSender: b@x.test\r\n", "a@x.test")]
+    [InlineData("From: a@x.test\r\nFrom: boss@y.test\r\n", null)]
+    [InlineData("from: a@x.test\r\nFROM: boss@y.test\r\n", null)]
+    [InlineData("From: a@x.test, b@x.test\r\n", null)]
+    [InlineData("", null)]
+    public void The_author_is_known_only_with_exactly_one_from_line_of_one_address(string from, string? author)
+    {
+        // BUG-179: From reads the first field; a second one went unchecked by DMARC and submission.
+        var m = MimeMessage.Parse(new MemoryStream(Encoding.ASCII.GetBytes(from + "To: c@x.test\r\nSubject: s\r\n\r\nbody\r\n")));
+        m.SingleFrom?.Address.Should().Be(author);
+    }
+
     [Fact]
     public void Joins_bytes_split_inside_a_multibyte_character()
     {

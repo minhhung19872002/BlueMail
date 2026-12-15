@@ -207,6 +207,19 @@ def main():
                 return (e.smtp_code == 550 and b"DMARC" in e.smtp_error) or f"{e.smtp_code} {e.smtp_error!r}"
     check("DMARC p=reject spoof is refused in session (550 5.7.1)", dmarc_reject)
 
+    def two_from_lines():
+        # BUG-179: DMARC checks the first From, some mail programs show the second.
+        raw = (f"From: tester@example.test\r\nFrom: an@doitac.test\r\nTo: admin@bluemail.test\r\nSubject: two from {marker}\r\n"
+               f"Message-ID: <twofrom-{marker}@example.test>\r\n\r\nx\r\n").encode()
+        with smtplib.SMTP(MX, 25, local_hostname="tools.example.test", timeout=30) as s:
+            s.ehlo()
+            try:
+                s.sendmail("tester@example.test", ["admin@bluemail.test"], raw)
+                return "a message with two From lines was accepted"
+            except smtplib.SMTPDataError as e:
+                return e.smtp_code == 550 or f"{e.smtp_code} {e.smtp_error!r}"
+    check("a message with two From lines is refused (550 5.7.1)", two_from_lines)
+
     def malware():
         m = message(f"malware {marker}")
         # A Windows executable disguised as a PDF (PE header): blocked by scanner layer 1/2.

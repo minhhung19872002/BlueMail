@@ -34,7 +34,7 @@ public sealed class RawSubmission(IServiceProvider sp, BlueMailDbContext db, PgM
         var raw = new byte[message.Length];
         await message.ReadExactlyAsync(raw, ct);
         var parsed = MimeMessage.Parse(raw);
-        if (parsed.From.Count != 1 || parsed.Headers.All("From").Count() != 1) // a second From line would go out unchecked (BUG-179)
+        if (parsed.SingleFrom is null) // a second From line would go out unchecked (BUG-179)
         {
             return new SubmissionReply(550, "5.6.0", "The message needs exactly one From address");
         }

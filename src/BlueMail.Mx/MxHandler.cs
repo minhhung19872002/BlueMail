@@ -279,8 +279,8 @@ public sealed class MxHandler(
         var dkim = await new DkimVerifier(keys).VerifyAsync(message, ct);
         message.Position = 0;
         var arc = await new ArcVerifier(keys).VerifyAsync(message, ct);
-        var fromDomain = parsed.From.Count == 1 && parsed.From[0].Address.Contains('@', StringComparison.Ordinal)
-            ? parsed.From[0].Address[(parsed.From[0].Address.LastIndexOf('@') + 1)..].ToLowerInvariant()
+        var fromDomain = parsed.SingleFrom is { } author && author.Address.Contains('@', StringComparison.Ordinal)
+            ? author.Address[(author.Address.LastIndexOf('@') + 1)..].ToLowerInvariant()
             : null;
         var mailFromDomain = session.From is { IsNull: false } f ? f.Domain : session.Helo;
         var dmarc = await new DmarcEvaluator(dns).EvaluateAsync(fromDomain, spf, mailFromDomain, dkim, ct);
@@ -310,7 +310,7 @@ public sealed class MxHandler(
         var msgId = SearchText.Clean(parsed.MessageId);
 
         // A message without From, or with several, cannot be evaluated by DMARC and is a common spoofing vector.
-        if (parsed.From.Count != 1)
+        if (parsed.SingleFrom is null) // a second From line too: DMARC checks one, a mail program may show the other (BUG-179)
         {
             var bad = new SmtpReply(550, "5.7.1", "Message must have exactly one From address (RFC 5322 3.6)");
             await LogAllAsync(scope, session, msgId, message.Length, MailLogStatus.Rejected, bad, null, auth, ct);

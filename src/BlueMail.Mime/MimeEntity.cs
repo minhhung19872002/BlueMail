@@ -136,6 +136,12 @@ public sealed class MimeMessage
     public string? Subject => Headers.Text("Subject", Fallback);
     public IReadOnlyList<MailboxAddress> From => AddressParser.Parse(Headers["From"]?.Value(Fallback));
     public IReadOnlyList<MailboxAddress> Sender => AddressParser.Parse(Headers["Sender"]?.Value(Fallback));
+
+    /// <summary>
+    /// The author when the header has exactly one From field holding exactly one address (RFC 5322 3.6); null otherwise.
+    /// <see cref="From"/> reads the first field only, and some programs show a later one (BUG-179).
+    /// </summary>
+    public MailboxAddress? SingleFrom => Headers.All("From").Take(2).Count() == 1 && From is [var only] ? only : null;
     public IReadOnlyList<MailboxAddress> ReplyTo => AddressParser.Parse(Headers["Reply-To"]?.Value(Fallback));
     public IReadOnlyList<MailboxAddress> To => Addresses("To");
     public IReadOnlyList<MailboxAddress> Cc => Addresses("Cc");
