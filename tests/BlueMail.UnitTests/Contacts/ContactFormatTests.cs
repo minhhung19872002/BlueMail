@@ -17,6 +17,14 @@ public class VCardTests
     }
 
     [Fact]
+    public void A_lone_carriage_return_in_a_value_cannot_start_a_line_of_the_export()
+    {
+        // BUG-173: Escape turned CRLF and LF into \n but left a lone CR, which some readers end a line at.
+        var written = VCard.Write([new ContactCard { DisplayName = "An\rEMAIL:evil@x.test", Notes = "a\rb", Title = "t\r" }]);
+        written.Replace("\r\n", "\n", StringComparison.Ordinal).Should().NotContain("\r");
+    }
+
+    [Fact]
     public void Reads_vcard_4_3_and_2_1_with_folding_escapes_types_and_quoted_printable()
     {
         var text = "BEGIN:VCARD\r\nVERSION:4.0\r\nFN:Nguyễn Văn An\r\nEMAIL;TYPE=work:an@acme.vn\r\nEMAIL;TYPE=home,pref:an.nguyen@\r\n gmail.com\r\n" +
