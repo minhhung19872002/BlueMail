@@ -26,7 +26,7 @@ public class OrganizeTests(StackFixture stack)
         return (user.TenantId, await db.Mailboxes.IgnoreQueryFilters().Where(m => m.OwnerId == user.Id).Select(m => m.Id).SingleAsync(), user.Id);
     }
 
-    private async Task<(Guid Message, Guid Thread)> Receive(string to, string raw)
+    private async Task<(Guid Message, Guid Thread)> Receive(string to, string raw, string? authResults = null)
     {
         var (tenant, mailbox, _) = await MailboxOf(to);
         await using var scope = stack.ApiScope();
@@ -34,7 +34,7 @@ public class OrganizeTests(StackFixture stack)
         var s = new MemoryStream(bytes);
         var facts = MessageFacts.Extract(MimeMessage.Parse(s), s);
         var rules = scope.ServiceProvider.GetRequiredService<MailboxRules>();
-        var incoming = new IncomingMessage(facts, bytes, facts.From?.Address, DateTimeOffset.UtcNow, false, false);
+        var incoming = new IncomingMessage(facts, bytes, facts.From?.Address, DateTimeOffset.UtcNow, false, false, AuthResults: authResults);
         var plan = await rules.PlanAsync(tenant, mailbox, [to], incoming, default);
         s.Position = 0;
         var d = (await scope.ServiceProvider.GetRequiredService<PgMailStore>().DeliverAsync(new DeliveryRequest(tenant, s, facts, [plan.Delivery], incoming.ReceivedAt)))[0];
@@ -78,6 +78,13 @@ public class OrganizeTests(StackFixture stack)
         // A colleague writing directly to me: Primary and important.
         var colleague = await Labels((await Receive(to, $"From: tuan@bluemail.test\nTo: {to}\nSubject: c {tag}\nMessage-ID: <c{tag}@t>\n\nx\n")).Message);
         colleague.Should().Contain([SystemLabels.CategoryPrimary, SystemLabels.Important]);
+        // The same From over the MX without DMARC is anyone's (BUG-191): not a colleague, not important.
+        var forged = await Labels((await Receive(to, $"From: tuan@bluemail.test\nTo: {to}\nSubject: g {tag}\nMessage-ID: <g{tag}@t>\n\nx\n",
+            "mx.bluemail.test; spf=softfail smtp.mailfrom=bluemail.test; dmarc=none header.from=bluemail.test")).Message);
+        forged.Should().NotContain(SystemLabels.Important);
+        var proven = await Labels((await Receive(to, $"From: tuan@bluemail.test\nTo: {to}\nSubject: v {tag}\nMessage-ID: <v{tag}@t>\n\nx\n",
+            "mx.bluemail.test; spf=pass smtp.mailfrom=bluemail.test; dmarc=pass header.from=bluemail.test")).Message);
+        proven.Should().Contain(SystemLabels.Important);
 
         // Someone I write to often is in my contacts: always Primary, important.
         using var api = await Client(to);

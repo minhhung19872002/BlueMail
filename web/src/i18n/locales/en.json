@@ -717,6 +717,7 @@
       "FROM_NAME_SPOOFS_DOMAIN": "The sender's name shows another domain ({detail}).",
       "REPLYTO_FREEMAIL": "Replies go to a free mailbox ({detail}), not to the sender's company.",
       "FROM_LOOKALIKE_DOMAIN": "The sender's domain imitates {detail}.",
+      "FROM_OWN_DOMAIN_UNVERIFIED": "Sent from outside in the name of your organisation's domain {detail}, without proof that it is real (DMARC).",
       "FROM_MIXED_SCRIPT_DOMAIN": "The sender's domain mixes alphabets to look like another one.",
       "SUBJ_ALL_CAPS": "The subject is written in capitals.",
       "SUBJ_EXCLAIM": "The subject has many exclamation marks.",

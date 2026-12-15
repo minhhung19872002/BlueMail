@@ -187,6 +187,14 @@ public static partial class SpamRules
             Hit("REPLYTO_FREEMAIL", 1.5, replyDomain);
         }
 
+        // Mail of our own domains comes from inside, not over the MX: from outside it must prove itself (DMARC), else it is
+        // the classic "the director writes" fraud. A forwarder with a valid ARC chain is spared (BUG-191).
+        if (fromDomain is not null && i.Dmarc != "pass" && i.Arc != "pass"
+            && i.OurDomains.Any(d => fromDomain == d.ToLowerInvariant() || fromDomain.EndsWith("." + d.ToLowerInvariant(), StringComparison.Ordinal)))
+        {
+            Hit("FROM_OWN_DOMAIN_UNVERIFIED", 3.0, fromDomain);
+        }
+
         if (fromDomain is not null && i.OurDomains.Count > 0 && LooksLike(fromDomain, i.OurDomains) is { } imitated)
         {
             Hit("FROM_LOOKALIKE_DOMAIN", 3.5, imitated);

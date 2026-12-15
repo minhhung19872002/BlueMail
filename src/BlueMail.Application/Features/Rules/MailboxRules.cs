@@ -112,7 +112,7 @@ public sealed class MailboxRules(BlueMailDbContext db, PgMailStore store, System
         Organization? org = null;
         if (!m.IsSpam)
         {
-            org = await organizer.OrganizeAsync(tenant, mailboxId, userId, me, m.Facts, ct);
+            org = await organizer.OrganizeAsync(tenant, mailboxId, userId, me, m.Facts, ct, fromVerified: m.AuthResults is null || Dmarc(m.AuthResults) == "pass");
             labels.Remove(SystemLabels.CategoryPrimary);
             labels.Add(org.Category);
             if (org.MutedThread && !org.Personal)

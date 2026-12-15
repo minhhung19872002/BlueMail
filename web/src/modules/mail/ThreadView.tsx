@@ -355,7 +355,7 @@ function MessageItem({ m, open, toggle, inSpam, fromHere, onlyOne, onChanged }: 
   const warnings = authWarnings(msg.authResults);
   const fromDomain = msg.from ? domainOf(msg.from.address) : "";
   const imitated = fromDomain ? looksLike(fromDomain, me.domains) : null;
-  const external = me.externalSenderBanner && msg.from ? isExternal(msg.from.address, me.domains) : false;
+  const external = me.externalSenderBanner && msg.from ? isExternal(msg.from.address, me.domains, msg.authResults) : false;
   // S/MIME mail: the attachments are those of the opened message, not the signature or the encrypted layer.
   const attachments = (body.data?.attachments ?? m.attachments).filter((a) => !isSmimePart(a));
   const files = attachments.filter((a) => !a.inline);

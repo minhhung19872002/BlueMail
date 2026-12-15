@@ -21,7 +21,10 @@ public sealed class InboxOrganizer(BlueMailDbContext db)
 
     private sealed record Match(string? FromDomain, string? ListId);
 
-    public async Task<Organization> OrganizeAsync(Guid tenant, Guid mailboxId, Guid? userId, IReadOnlyCollection<string> myAddresses, MessageFacts f, CancellationToken ct)
+    /// <param name="fromVerified">The From address is the sender's: internal delivery, or DMARC passed. Only then does an address
+    /// of the organisation make a "colleague" (BUG-191).</param>
+    public async Task<Organization> OrganizeAsync(Guid tenant, Guid mailboxId, Guid? userId, IReadOnlyCollection<string> myAddresses, MessageFacts f, CancellationToken ct,
+        bool fromVerified = true)
     {
         var from = f.From?.Address.ToLowerInvariant();
         var domain = from is not null && from.Contains('@', StringComparison.Ordinal) ? from[(from.LastIndexOf('@') + 1)..] : null;
@@ -41,7 +44,7 @@ public sealed class InboxOrganizer(BlueMailDbContext db)
         {
             importantReason = "frequent_contact";
         }
-        else if (!bulk && personal && f.To.Any(a => myAddresses.Contains(a.Address.ToLowerInvariant())) && domain is not null
+        else if (!bulk && fromVerified && personal && f.To.Any(a => myAddresses.Contains(a.Address.ToLowerInvariant())) && domain is not null
                  && await db.Domains.IgnoreQueryFilters().AnyAsync(d => d.TenantId == tenant && d.Domain == domain && d.DeletedAt == null, ct))
         {
             importantReason = "colleague_direct";

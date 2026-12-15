@@ -42,6 +42,11 @@ describe("lookalike domains", () => {
   it("external senders", () => {
     expect(isExternal("a@doitac.test", ours)).toBe(true);
     expect(isExternal("a@BlueMail.test", ours)).toBe(false);
+    // Our domain from outside: ours only with proof (BUG-191).
+    expect(isExternal("a@bluemail.test", ours, JSON.stringify({ spf: "none", dmarc: "none" }))).toBe(true);
+    expect(isExternal("a@bluemail.test", ours, JSON.stringify({ dmarc: "fail", arc: "none" }))).toBe(true);
+    expect(isExternal("a@bluemail.test", ours, JSON.stringify({ dmarc: "pass" }))).toBe(false);
+    expect(isExternal("a@bluemail.test", ours, JSON.stringify({ dmarc: "fail", arc: "pass" }))).toBe(false);
   });
 });
 

@@ -90,9 +90,21 @@ export function looksLike(senderDomain: string, ours: string[]): string | null {
   return null;
 }
 
-export function isExternal(senderAddress: string, ours: string[]): boolean {
+/**
+ * Mail from outside the organisation. A From in one of our domains counts as ours only when the message was delivered
+ * internally (no MX checks recorded) or proved itself at the MX (DMARC or a valid ARC chain): anyone can write our domain
+ * into From (BUG-191).
+ */
+export function isExternal(senderAddress: string, ours: string[], authResults: string | null = null): boolean {
   const d = domainOf(senderAddress);
-  return !ours.some((o) => d === o.toLowerCase() || d.endsWith("." + o.toLowerCase()));
+  if (!ours.some((o) => d === o.toLowerCase() || d.endsWith("." + o.toLowerCase()))) return true;
+  if (!authResults) return false;
+  try {
+    const a = JSON.parse(authResults) as AuthResultsSummary;
+    return a.dmarc !== "pass" && a.arc !== "pass";
+  } catch {
+    return true;
+  }
 }
 
 export interface SpamHit {

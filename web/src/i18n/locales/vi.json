@@ -717,6 +717,7 @@
       "FROM_NAME_SPOOFS_DOMAIN": "Tên người gửi hiển thị một tên miền khác ({detail}).",
       "REPLYTO_FREEMAIL": "Thư trả lời sẽ đến hộp thư miễn phí ({detail}), không phải công ty người gửi.",
       "FROM_LOOKALIKE_DOMAIN": "Tên miền người gửi giả dạng {detail}.",
+      "FROM_OWN_DOMAIN_UNVERIFIED": "Gửi từ bên ngoài dưới tên miền {detail} của tổ chức bạn mà không chứng minh được là thật (DMARC).",
       "FROM_MIXED_SCRIPT_DOMAIN": "Tên miền người gửi trộn nhiều bảng chữ cái để trông giống tên miền khác.",
       "SUBJ_ALL_CAPS": "Tiêu đề viết toàn chữ hoa.",
       "SUBJ_EXCLAIM": "Tiêu đề có nhiều dấu chấm than.",

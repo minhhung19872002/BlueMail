@@ -125,6 +125,26 @@ public class SpamRuleTests
         hits.Should().Contain(["FROM_LOOKALIKE_DOMAIN", "FROM_NAME_SPOOFS_DOMAIN", "REPLYTO_FREEMAIL", "LINK_TEXT_MISMATCH", "URL_IP_LITERAL", "PHISHING_PHRASE"]);
     }
 
+    [Theory]
+    [InlineData("giamdoc@bluemail.test", "none", "none", true)]
+    [InlineData("giamdoc@hn.bluemail.test", "fail", "none", true)]
+    [InlineData("giamdoc@bluemail.test", "pass", "none", false)]
+    [InlineData("giamdoc@bluemail.test", "fail", "pass", false)]
+    [InlineData("an@partner.example", "none", "none", false)]
+    public void Our_own_domain_from_outside_must_prove_itself(string from, string dmarc, string arc, bool flagged)
+    {
+        // BUG-191: "the director writes" from outside, in the name of a domain hosted here, without DMARC.
+        var hits = SpamRules.Score(Clean() with { FromAddress = from, Dmarc = dmarc, Arc = arc, OurDomains = ["BlueMail.test"] }, null).Hits.Select(h => h.Code);
+        if (flagged)
+        {
+            hits.Should().Contain("FROM_OWN_DOMAIN_UNVERIFIED");
+        }
+        else
+        {
+            hits.Should().NotContain("FROM_OWN_DOMAIN_UNVERIFIED");
+        }
+    }
+
     [Fact]
     public void Known_correspondent_gets_reputation_and_first_seen_domain_gets_no_auth_discount()
     {
