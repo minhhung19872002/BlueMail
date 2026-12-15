@@ -51,6 +51,33 @@ public partial class RulesTests(StackFixture stack)
     private async Task<HttpClient> Client(string email) => OidcLogin.ApiClient(stack, await OidcLogin.LoginAsync(stack, email, StackFixture.UserPassword));
 
     [Fact]
+    public async Task Bookings_from_mail_fill_a_calendar_only_a_few_a_day()
+    {
+        // BUG-186: any domain with DMARC can send booking mail; each could add ten events, with no end.
+        var tenant = (await MailboxOf("quang@bluemail.test")).Tenant;
+        var tag = Guid.NewGuid().ToString("N")[..6];
+        var email = $"booker-{tag}@bluemail.test";
+        var userId = await stack.SignInNewPersonAsync(tenant, email);
+        using var api = stack.BlueIdClient(stack.BlueId.UserToken(userId.ToString(), tenant.ToString(), email, licenses: ["mail.standard"]));
+        (await api.PutAsJsonAsync("/api/v1/me/settings", new { eventsFromEmail = true })).EnsureSuccessStatusCode();
+        string Event(int n) =>
+            "{\"@context\":\"http://schema.org\",\"@type\":\"EventReservation\",\"reservationNumber\":\"R" + n + "-" + tag + "\","
+            + "\"reservationFor\":{\"@type\":\"Event\",\"name\":\"Show " + n + "\",\"startDate\":\"2027-09-" + ((n % 28) + 1).ToString("00") + "T19:00:00+07:00\","
+            + "\"location\":{\"@type\":\"Place\",\"name\":\"Hall\"}}}";
+        for (var i = 0; i < 4; i++)
+        {
+            var blocks = "<script type=\"application/ld+json\">[" + string.Join(",", Enumerable.Range(i * 10, 10).Select(Event)) + "]</script>";
+            await Receive(email, $"From: Tickets <t@tickets-{tag}.test>\nTo: {email}\nSubject: Tickets {i}\nMessage-ID: <t{i}{tag}@t>\nMIME-Version: 1.0\n"
+                + $"Content-Type: text/html; charset=utf-8\n\n<html><body>{blocks}</body></html>\n", auth: "spf=pass dkim=pass dmarc=pass header.from=tickets.test");
+        }
+
+        await using var scope = stack.ApiScope();
+        var count = await scope.ServiceProvider.GetRequiredService<BlueMailDbContext>().CalendarItems.IgnoreQueryFilters()
+            .CountAsync(x => x.UserId == userId && x.Uid.StartsWith("reservation-") && x.DeletedAt == null);
+        count.Should().Be(BlueMail.Application.Features.Calendar.ReservationImporter.MaxPerDay);
+    }
+
+    [Fact]
     public async Task Bookings_in_authenticated_mail_go_on_the_calendar_when_asked()
     {
         var tag = Guid.NewGuid().ToString("N")[..6];

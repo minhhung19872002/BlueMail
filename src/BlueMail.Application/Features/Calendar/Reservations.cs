@@ -213,6 +213,12 @@ public static partial class ReservationParser
 /// <summary>Puts the bookings of a delivered message on the owner's calendar (once per message).</summary>
 public sealed class ReservationImporter(BlueMailDbContext db, PgMailStore store)
 {
+    /// <summary>
+    /// Events added from mail per person in 24 hours: any domain with DMARC can send booking mail, and without a bound it
+    /// could fill a calendar (BUG-186). Real trips and tickets stay far below it.
+    /// </summary>
+    public const int MaxPerDay = 20;
+
     public async Task<int> ImportAsync(MailboxAccess access, Guid messageId, CancellationToken ct)
     {
         var content = await store.GetContentAsync(access, messageId, ct);
@@ -226,9 +232,22 @@ public sealed class ReservationImporter(BlueMailDbContext db, PgMailStore store)
         var zoneId = user.TimeZone ?? tenantZone ?? "UTC";
         var culture = CultureInfo.GetCultureInfo(user.Locale ?? "en");
         var found = ReservationParser.Parse(html, CalendarLimits.Zone(zoneId));
+        if (found.Count == 0)
+        {
+            return 0;
+        }
+
+        var since = DateTimeOffset.UtcNow.AddDays(-1);
+        var room = MaxPerDay - await db.CalendarItems.IgnoreQueryFilters()
+            .CountAsync(x => x.UserId == access.ActorUserId && x.Uid.StartsWith("reservation-") && x.CreatedAt > since, ct);
         var added = 0;
         foreach (var r in found)
         {
+            if (added >= room)
+            {
+                break;
+            }
+
             // The same booking sent again (a resent confirmation) is the same event: the UID comes from what it is, not the mail.
             var key = $"{r.Kind}|{r.Number ?? string.Join("|", r.Args.Values)}|{r.Start:O}";
             var uid = "reservation-" + Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(key)))[..32] + "@bluemail";
