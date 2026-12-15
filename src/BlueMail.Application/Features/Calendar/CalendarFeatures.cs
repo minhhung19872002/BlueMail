@@ -516,9 +516,18 @@ public sealed class Calendars(BlueMailDbContext db, SystemMail mail, BmSettings 
         return true;
     }
 
-    /// <summary>The organizer's copy follows a guest's REPLY; a CANCEL marks an attendee's copy cancelled.</summary>
-    public async Task ApplyFromMailAsync(Guid tenantId, Guid userId, CalendarEvent e, CancellationToken ct)
+    /// <summary>
+    /// The organizer's copy follows a guest's REPLY; a CANCEL marks an attendee's copy cancelled. A guest answers only for
+    /// themselves (the attendee whose address sent the mail), and only the organizer's address cancels or changes a meeting:
+    /// every guest knows the UID (BUG-184).
+    /// </summary>
+    public async Task ApplyFromMailAsync(Guid tenantId, Guid userId, CalendarEvent e, string? sender, CancellationToken ct)
     {
+        if (string.IsNullOrWhiteSpace(sender))
+        {
+            return;
+        }
+
         var item = await db.CalendarItems.IgnoreQueryFilters()
             .FirstOrDefaultAsync(x => x.TenantId == tenantId && x.UserId == userId && x.Uid == e.Uid && x.DeletedAt == null, ct);
         if (item is null)
@@ -530,7 +539,8 @@ public sealed class Calendars(BlueMailDbContext db, SystemMail mail, BmSettings 
         {
             var people = People(item.Attendees);
             var changed = false;
-            foreach (var r in e.Attendees.Where(r => r.PartStat is "ACCEPTED" or "TENTATIVE" or "DECLINED"))
+            foreach (var r in e.Attendees.Where(r => r.PartStat is "ACCEPTED" or "TENTATIVE" or "DECLINED"
+                                                     && r.Address.Equals(sender, StringComparison.OrdinalIgnoreCase)))
             {
                 var i = people.FindIndex(p => p.Address.Equals(r.Address, StringComparison.OrdinalIgnoreCase));
                 if (i >= 0 && people[i].Response != r.PartStat)
@@ -546,12 +556,17 @@ public sealed class Calendars(BlueMailDbContext db, SystemMail mail, BmSettings 
                 await db.SaveChangesAsync(ct);
             }
         }
+        else if (!item.IsOrganizer && !sender.Equals(item.OrganizerEmail, StringComparison.OrdinalIgnoreCase))
+        {
+            // Not from the organizer: nothing to take from it.
+        }
         else if (e.Method == "CANCEL" && !item.IsOrganizer && e.Sequence >= item.Sequence)
         {
             item.Status = "CANCELLED";
             await db.SaveChangesAsync(ct);
         }
-        else if (e.Method == "REQUEST" && !item.IsOrganizer && e.Sequence > item.Sequence)
+        else if (e.Method == "REQUEST" && !item.IsOrganizer && e.Sequence > item.Sequence
+                 && (e.Organizer?.Address ?? "").Equals(item.OrganizerEmail, StringComparison.OrdinalIgnoreCase))
         {
             Apply(item, e); // an update of an event I already answered
             await db.SaveChangesAsync(ct);

@@ -64,8 +64,8 @@ public sealed class GetInviteHandler(MailboxOpener opener, Invites invites) : IR
             return null;
         }
 
-        // Opening a guest's answer, a cancellation or an update brings the calendar up to date.
-        await invites.ApplyToCalendarAsync(access, loaded.Value.Event, ct);
+        // Opening a guest's answer, a cancellation or an update brings the calendar up to date (as far as its sender may change it).
+        await invites.ApplyToCalendarAsync(access, loaded.Value.Event, loaded.Value.Sender, ct);
         return await invites.DtoAsync(access, loaded.Value.Event, loaded.Value.Mine, ct, q.MessageId);
     }
 }
@@ -185,7 +185,11 @@ public sealed class Invites(PgMailStore store, SenderPolicy senders, BlueMailDbC
         return (seriesUid.Length + suffix.Length > 255 ? seriesUid[..(255 - suffix.Length)] : seriesUid) + suffix;
     }
 
-    public async Task<(CalendarEvent Event, HashSet<string> Mine)?> LoadAsync(MailboxAccess access, Guid messageId, CancellationToken ct)
+    /// <summary>
+    /// The meeting a message carries, the addresses I send from, and who sent it: the From address, or null when DMARC failed
+    /// (a sender that cannot be believed changes nothing in a calendar, BUG-184).
+    /// </summary>
+    public async Task<(CalendarEvent Event, HashSet<string> Mine, string? Sender)?> LoadAsync(MailboxAccess access, Guid messageId, CancellationToken ct)
     {
         var m = await store.GetMessageAsync(access, messageId, ct) ?? throw AppException.NotFound("message_not_found");
         var content = await store.GetContentAsync(access, messageId, ct);
@@ -203,7 +207,8 @@ public sealed class Invites(PgMailStore store, SenderPolicy senders, BlueMailDbC
         }
 
         var mine = (await senders.OptionsAsync(access, ct)).Select(o => o.Address).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        return (e, mine);
+        var sender = Rules.MailboxRules.Dmarc(m.AuthResults) == "fail" ? null : m.From?.Address;
+        return (e, mine, sender);
     }
 
     /// <summary>An attachment that holds an iCalendar object (by type or by the .ics name), not infected.</summary>
@@ -212,8 +217,8 @@ public sealed class Invites(PgMailStore store, SenderPolicy senders, BlueMailDbC
         && (a.ContentType.StartsWith("text/calendar", StringComparison.OrdinalIgnoreCase) || a.ContentType.Equals("application/ics", StringComparison.OrdinalIgnoreCase)
             || (a.FileName?.EndsWith(".ics", StringComparison.OrdinalIgnoreCase) ?? false));
 
-    public Task ApplyToCalendarAsync(MailboxAccess access, CalendarEvent e, CancellationToken ct) =>
-        calendars.ApplyFromMailAsync(access.TenantId, access.ActorUserId, e, ct);
+    public Task ApplyToCalendarAsync(MailboxAccess access, CalendarEvent e, string? sender, CancellationToken ct) =>
+        calendars.ApplyFromMailAsync(access.TenantId, access.ActorUserId, e, sender, ct);
 
     /// <summary>Marks a COUNTER the organizer turned down (an IMAP keyword on that message, with \Answered).</summary>
     public const string ProposalDeclinedKeyword = "$ProposalDeclined";

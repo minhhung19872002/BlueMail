@@ -25,13 +25,13 @@ public sealed class AwayDecliner(BlueMailDbContext db, PgMailStore store, Calend
         }
 
         var access = await store.OpenAsync(tenant, mailbox.OwnerId, mailboxId, ct);
-        (Calendar.CalendarEvent Event, HashSet<string> Mine)? loaded;
+        (Calendar.CalendarEvent Event, HashSet<string> Mine, string? Sender)? loaded;
         try
         {
             loaded = await invites.LoadAsync(access, messageId, ct);
             if (loaded is { } l)
             {
-                await tracker.TrackAsync(access, messageId, l.Event, ct);
+                await tracker.TrackAsync(access, messageId, l.Event, l.Sender, ct);
             }
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
@@ -74,6 +74,11 @@ public sealed class AwayDecliner(BlueMailDbContext db, PgMailStore store, Calend
         if (meeting.Event.Method != "REQUEST" || meeting.Event.Status == "CANCELLED" || meeting.Event.Start >= until || meeting.Event.Start < from)
         {
             return;
+        }
+
+        if (meeting.Sender is null || !meeting.Sender.Equals(meeting.Event.Organizer?.Address, StringComparison.OrdinalIgnoreCase))
+        {
+            return; // the answer goes to the organizer: never to an address the sender only named (BUG-184)
         }
 
         if (await db.InviteResponses.IgnoreQueryFilters().AnyAsync(r => r.MailboxId == mailboxId && r.Uid == meeting.Event.Uid, ct))

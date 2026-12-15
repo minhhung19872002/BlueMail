@@ -16,7 +16,8 @@ public sealed class InviteTracker(BlueMailDbContext db, PgMailStore store)
     private static readonly string[] Invitations = ["REQUEST", "CANCEL"];
     private static readonly string[] Answers = ["REPLY", "COUNTER"];
 
-    public async Task TrackAsync(MailboxAccess access, Guid messageId, Calendar.CalendarEvent e, CancellationToken ct)
+    /// <param name="sender">The From address of the mail, null when DMARC failed.</param>
+    public async Task TrackAsync(MailboxAccess access, Guid messageId, Calendar.CalendarEvent e, string? sender, CancellationToken ct)
     {
         var method = e.Method.ToUpperInvariant();
         if ((!Invitations.Contains(method) && !Answers.Contains(method)) || e.RecurrenceAt is not null || e.RecurrenceId is not null)
@@ -42,8 +43,18 @@ public sealed class InviteTracker(BlueMailDbContext db, PgMailStore store)
             return;
         }
 
+        // Only the organizer replaces invitations and only the guest replaces their answer, and only mail from that same
+        // address is moved: another guest knows the UID too and must not clear the real invitation away (BUG-184).
+        var from = sender?.Trim().ToLowerInvariant() ?? "";
+        var entitled = Invitations.Contains(method) ? e.Organizer?.Address.Trim().ToLowerInvariant() : attendee;
+        if (from.Length == 0 || from != entitled)
+        {
+            return;
+        }
+
         var older = db.InviteMessages.IgnoreQueryFilters().AsNoTracking()
-            .Where(x => x.MailboxId == access.MailboxId && x.Uid == e.Uid && x.MessageId != messageId && x.Sequence <= e.Sequence);
+            .Where(x => x.MailboxId == access.MailboxId && x.Uid == e.Uid && x.MessageId != messageId && x.Sequence <= e.Sequence
+                        && db.Messages.IgnoreQueryFilters().Any(m => m.Id == x.MessageId && m.MailboxId == access.MailboxId && m.FromAddr!.ToLower() == from));
         older = Invitations.Contains(method)
             ? older.Where(x => Invitations.Contains(x.Method))
             : older.Where(x => Answers.Contains(x.Method) && x.Attendee == attendee);

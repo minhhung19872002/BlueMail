@@ -81,6 +81,73 @@ public class CalendarTests(StackFixture stack)
             .Should().NotContain(e => e.GetProperty("summary").GetString() == title);
     }
 
+    /// <summary>Meeting mail as one of the guests could write it: a raw iTIP message from <paramref name="from"/> (BUG-184).</summary>
+    private async Task SendMeetingMail(string from, string to, string method, string subject, string vevent)
+    {
+        var ics = $"BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//x//x//EN\r\nMETHOD:{method}\r\nBEGIN:VEVENT\r\n{vevent}DTSTAMP:20261201T000000Z\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+        var bytes = new BlueMail.Mime.MessageBuilder
+        {
+            From = new BlueMail.Mime.MailboxAddress(null, from), To = [new BlueMail.Mime.MailboxAddress(null, to)],
+            Subject = subject, MessageId = BlueMail.Mime.MessageBuilder.NewMessageId("acme.test"), Date = DateTimeOffset.UtcNow,
+            TextBody = subject, Calendar = (method, ics),
+        }.ToBytes();
+        await using var scope = stack.ApiScope();
+        var tenant = await scope.ServiceProvider.GetRequiredService<BlueMail.Infrastructure.Persistence.BlueMailDbContext>().Users.IgnoreQueryFilters()
+            .Where(u => u.PrimaryEmail == to).Select(u => u.TenantId).SingleAsync();
+        (await scope.ServiceProvider.GetRequiredService<BlueMail.Application.Features.Rules.SystemMail>()
+            .SendAsync(tenant, null, from, to, bytes, notification: false, null, null, default)).Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task A_guest_answers_only_for_themselves_and_only_the_organizer_cancels_or_moves_a_meeting()
+    {
+        using var lucas = await Client("lucas@acme.test");
+        using var priya = await Client("priya@acme.test");
+        var title = "Budget review " + Guid.NewGuid().ToString("N")[..6];
+        var start = new DateTimeOffset(2027, 2, 3, 10, 0, 0, TimeSpan.Zero);
+        var created = await Data(await lucas.PostAsJsonAsync("/api/v1/calendar/events", new
+        {
+            summary = title, start, end = start.AddHours(1), allDay = false, timeZone = "UTC",
+            attendees = new[] { new { name = "Priya", address = "priya@acme.test" }, new { name = "Sofia", address = "sofia@acme.test" } },
+        }));
+        var id = created.GetProperty("id").GetGuid();
+        var invite = await LatestMessage(priya, "Invitation: " + title);
+        var uid = (await Data(await priya.GetAsync($"/api/v1/mail/messages/{invite}/invite"))).GetProperty("uid").GetString()!;
+        await Data(await priya.PostAsJsonAsync($"/api/v1/mail/messages/{invite}/invite/respond", new { response = "ACCEPTED", sendReply = false }));
+
+        // Priya, a guest, writes a REPLY that also answers for Sofia: opening it changes Priya's answer only.
+        await SendMeetingMail("priya@acme.test", "lucas@acme.test", "REPLY", "Answer A: " + title,
+            $"UID:{uid}\r\nORGANIZER:mailto:lucas@acme.test\r\nATTENDEE;PARTSTAT=TENTATIVE:mailto:priya@acme.test\r\nATTENDEE;PARTSTAT=DECLINED:mailto:sofia@acme.test\r\n");
+        await Data(await lucas.GetAsync($"/api/v1/mail/messages/{await LatestMessage(lucas, "Answer A: " + title)}/invite"));
+        // A REPLY from Priya's address naming only Sofia changes nothing.
+        await SendMeetingMail("priya@acme.test", "lucas@acme.test", "REPLY", "Answer B: " + title,
+            $"UID:{uid}\r\nORGANIZER:mailto:lucas@acme.test\r\nATTENDEE;PARTSTAT=DECLINED:mailto:sofia@acme.test\r\n");
+        await Data(await lucas.GetAsync($"/api/v1/mail/messages/{await LatestMessage(lucas, "Answer B: " + title)}/invite"));
+        var his = (await Data(await lucas.GetAsync(Range(start, start.AddDays(1))))).EnumerateArray().Single(e => e.GetProperty("id").GetGuid() == id);
+        string? Response(string address) => his.GetProperty("attendees").EnumerateArray()
+            .Single(a => a.GetProperty("address").GetString() == address).TryGetProperty("response", out var r) && r.ValueKind == JsonValueKind.String ? r.GetString() : null;
+        Response("priya@acme.test").Should().Be("TENTATIVE");
+        Response("sofia@acme.test").Should().NotBe("DECLINED", "Sofia has not answered; another guest cannot answer for her");
+
+        // Sofia, a guest who knows the meeting's UID, cannot cancel or move it in Priya's calendar.
+        await SendMeetingMail("sofia@acme.test", "priya@acme.test", "CANCEL", "Called off: " + title,
+            $"UID:{uid}\r\nSEQUENCE:50\r\nSTATUS:CANCELLED\r\nORGANIZER:mailto:lucas@acme.test\r\nATTENDEE:mailto:priya@acme.test\r\nDTSTART:20270203T100000Z\r\nDTEND:20270203T110000Z\r\nSUMMARY:{title}\r\n");
+        await Data(await priya.GetAsync($"/api/v1/mail/messages/{await LatestMessage(priya, "Called off: " + title)}/invite"));
+        await SendMeetingMail("sofia@acme.test", "priya@acme.test", "REQUEST", "Moved: " + title,
+            $"UID:{uid}\r\nSEQUENCE:60\r\nORGANIZER:mailto:sofia@acme.test\r\nATTENDEE:mailto:priya@acme.test\r\nDTSTART:20270203T030000Z\r\nDTEND:20270203T040000Z\r\nSUMMARY:{title}\r\n");
+        await Data(await priya.GetAsync($"/api/v1/mail/messages/{await LatestMessage(priya, "Moved: " + title)}/invite"));
+        var hers = (await Data(await priya.GetAsync(Range(start.AddDays(-1), start.AddDays(1))))).EnumerateArray()
+            .Where(e => e.GetProperty("summary").GetString() == title).ToList();
+        hers.Should().ContainSingle("only the organizer cancels the meeting (a cancelled one leaves the list)");
+        hers[0].GetProperty("start").GetDateTimeOffset().Should().Be(start, "only the organizer moves the meeting");
+
+        // The organizer's own cancellation still works.
+        await Data(await lucas.DeleteAsync($"/api/v1/calendar/events/{id}"));
+        await Data(await priya.GetAsync($"/api/v1/mail/messages/{await LatestMessage(priya, "Cancelled: " + title)}/invite"));
+        (await Data(await priya.GetAsync(Range(start.AddDays(-1), start.AddDays(1))))).EnumerateArray()
+            .Should().NotContain(e => e.GetProperty("summary").GetString() == title);
+    }
+
     [Fact]
     public async Task Validation_ownership_and_all_day_events()
     {
@@ -710,10 +777,20 @@ public class CalendarTests(StackFixture stack)
             await Invite("During " + tag, new DateTimeOffset(away.AddDays(1).AddHours(9), TimeSpan.Zero));
             await LatestMessage(lucas, "Declined: During " + tag);
 
+            // An invitation that names Lucas as organizer but comes from Priya gets no answer: it would go to Lucas,
+            // who never sent it (BUG-184).
+            var at = away.AddDays(2).AddHours(9);
+            await SendMeetingMail("priya@acme.test", "olivia@acme.test", "REQUEST", "Named " + tag,
+                $"UID:named-{tag}\r\nSEQUENCE:0\r\nORGANIZER:mailto:lucas@acme.test\r\nATTENDEE;RSVP=TRUE:mailto:olivia@acme.test\r\n"
+                + $"DTSTART:{at:yyyyMMdd'T'HHmmss'Z'}\r\nDTEND:{at.AddHours(1):yyyyMMdd'T'HHmmss'Z'}\r\nSUMMARY:Named {tag}\r\n");
+            await LatestMessage(olivia, "Named " + tag);
+
             // A meeting after the period is left for her to answer.
             await Invite("After " + tag, new DateTimeOffset(away.AddDays(8).AddHours(9), TimeSpan.Zero));
             var invite = await LatestMessage(olivia, "Invitation: After " + tag);
             (await Data(await olivia.GetAsync($"/api/v1/mail/messages/{invite}/invite"))).GetProperty("myResponse").ValueKind.Should().Be(JsonValueKind.Null);
+            (await Data(await lucas.GetAsync("/api/v1/mail/conversations?view=all&limit=100"))).GetProperty("items").EnumerateArray()
+                .Should().NotContain(c => c.GetProperty("subject").GetString()!.Contains("Named " + tag), "the answer goes only to an organizer who sent the invitation");
         }
         finally
         {
