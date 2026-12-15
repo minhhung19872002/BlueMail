@@ -38,6 +38,52 @@ public class BlobCollectionTests(StackFixture stack)
         $"UPDATE mail.blobs SET last_used_at = now() - interval '3 days' WHERE sha256 = {sha}");
 
     [Fact]
+    public async Task Finished_outbound_mail_and_decided_quarantine_do_not_keep_their_content_for_ever()
+    {
+        // BUG-215: every message that went out, and every quarantined one an administrator deleted, kept its content in S3 for ever.
+        await using var scope = stack.ApiScope();
+        var sp = scope.ServiceProvider;
+        var db = sp.GetRequiredService<BlueMailDbContext>();
+        var store = sp.GetRequiredService<PgMailStore>();
+        var blobs = sp.GetRequiredService<BlobStore>();
+        var (tenant, mailbox) = await Mailbox(db, "sofia@acme.test");
+        var shas = new Dictionary<string, byte[]>();
+        foreach (var name in new[] { "sent-long-ago", "still-retrying", "sent-yesterday", "quarantine-deleted", "quarantine-held" })
+        {
+            var raw = Raw(name);
+            var m = await Deliver(store, tenant, mailbox, raw);
+            await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE mail.messages SET deleted_at = now(), expunged_at = now() WHERE tenant_id = {tenant} AND id = {m.MessageId}");
+            shas[name] = await BlobStore.HashAsync(new MemoryStream(raw), default);
+            await Age(db, shas[name]);
+        }
+
+        var now = DateTimeOffset.UtcNow;
+        void Outbound(string name, DateTimeOffset created, RecipientDeliveryStatus status)
+        {
+            var id = Guid.NewGuid();
+            db.OutboundMessages.Add(new OutboundMessage { Id = id, TenantId = tenant, BlobSha256 = shas[name], EnvelopeFrom = "sofia@acme.test", CreatedAt = created });
+            db.OutboundRecipients.Add(new OutboundRecipient { TenantId = tenant, OutboundMessageId = id, Rcpt = name + "@doitac.test", Domain = "doitac.test", Status = status, NextAttemptAt = now });
+        }
+
+        Outbound("sent-long-ago", now.AddDays(-8), RecipientDeliveryStatus.Delivered);
+        Outbound("still-retrying", now.AddDays(-8), RecipientDeliveryStatus.Deferred);
+        Outbound("sent-yesterday", now.AddDays(-1), RecipientDeliveryStatus.Delivered);
+        db.Quarantine.Add(new QuarantinedMessage { Id = Guid.NewGuid(), TenantId = tenant, BlobSha256 = shas["quarantine-deleted"], Reason = "spam", Status = QuarantineStatus.Deleted, DecidedAt = now.AddDays(-8) });
+        db.Quarantine.Add(new QuarantinedMessage { Id = Guid.NewGuid(), TenantId = tenant, BlobSha256 = shas["quarantine-held"], Reason = "spam", Status = QuarantineStatus.Held });
+        await db.SaveChangesAsync();
+
+        while (await BlobRefs.CollectAsync(db, blobs, BlobRefs.Grace, 1000, NullLogger.Instance, default) > 0)
+        {
+        }
+
+        (await blobs.ExistsAsync(tenant, shas["sent-long-ago"], default)).Should().BeFalse("delivered to everyone over a week ago");
+        (await blobs.ExistsAsync(tenant, shas["still-retrying"], default)).Should().BeTrue("a recipient is still waiting for it");
+        (await blobs.ExistsAsync(tenant, shas["sent-yesterday"], default)).Should().BeTrue("a week of grace after the last delivery");
+        (await blobs.ExistsAsync(tenant, shas["quarantine-deleted"], default)).Should().BeFalse("deleted by an administrator over a week ago");
+        (await blobs.ExistsAsync(tenant, shas["quarantine-held"], default)).Should().BeTrue("waiting for a decision");
+    }
+
+    [Fact]
     public async Task Unreferenced_old_blobs_go_live_and_recent_ones_stay_and_content_can_come_back()
     {
         await using var scope = stack.ApiScope();

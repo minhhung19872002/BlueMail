@@ -41,11 +41,19 @@ public static class BlobRefs
             """, ct);
     }
 
-    /// <summary>What still needs a blob: live messages, the outbound queue, quarantine, confidential mail, contact photos.</summary>
+    /// <summary>
+    /// What still needs a blob: live messages, outbound mail a recipient still waits for (or sent less than a week ago), quarantine
+    /// waiting for a decision (or decided less than a week ago), confidential mail, contact photos. Finished outbound rows and decided
+    /// quarantine stay as records (VERP, reports) without their content (BUG-215).
+    /// </summary>
     internal const string Unreferenced = """
         NOT EXISTS (SELECT 1 FROM mail.messages m WHERE m.tenant_id = b.tenant_id AND m.blob_sha256 = b.sha256 AND m.expunged_at IS NULL)
-        AND NOT EXISTS (SELECT 1 FROM mta.outbound_messages o WHERE o.tenant_id = b.tenant_id AND o.blob_sha256 = b.sha256)
-        AND NOT EXISTS (SELECT 1 FROM admin.quarantine q WHERE q.tenant_id = b.tenant_id AND q.blob_sha256 = b.sha256)
+        AND NOT EXISTS (SELECT 1 FROM mta.outbound_messages o WHERE o.tenant_id = b.tenant_id AND o.blob_sha256 = b.sha256
+                        AND (o.created_at > now() - interval '7 days'
+                             OR EXISTS (SELECT 1 FROM mta.outbound_recipients r WHERE r.tenant_id = o.tenant_id AND r.outbound_message_id = o.id
+                                        AND r.status IN ('QUEUED', 'DEFERRED'))))
+        AND NOT EXISTS (SELECT 1 FROM admin.quarantine q WHERE q.tenant_id = b.tenant_id AND q.blob_sha256 = b.sha256
+                        AND (q.status = 'HELD' OR q.decided_at IS NULL OR q.decided_at > now() - interval '7 days'))
         AND NOT EXISTS (SELECT 1 FROM mail.confidential_messages c WHERE c.tenant_id = b.tenant_id AND c.blob_sha256 = b.sha256)
         AND NOT EXISTS (SELECT 1 FROM contact.contacts p WHERE p.tenant_id = b.tenant_id AND p.photo_sha256 = b.sha256)
         """;

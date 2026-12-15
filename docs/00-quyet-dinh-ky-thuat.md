@@ -465,8 +465,8 @@ cách ly, thư bảo mật, ảnh danh bạ. Trước đây không bao giờ xo�
 - Mọi nơi ghi gọi `BlobRefs.EnsureAsync`: cập nhật `mail.blobs.last_used_at` (UPDATE trước, nên chờ nếu bộ dọn đang
   giữ khoá dòng), kiểm tra object còn trên S3, thiếu thì PUT lại, rồi mới ghi tham chiếu của mình.
 - `BlobRefs.CollectAsync` (chạy mỗi giờ trong `MailMaintenanceWorker`, tối đa 1.000 blob/lượt): chọn blob không có
-  tham chiếu nào (thư chưa expunge, `mta.outbound_messages`, `admin.quarantine`, `mail.confidential_messages`, ảnh
-  `contact.contacts`) và không dùng trong 2 ngày, `FOR UPDATE SKIP LOCKED`, **xoá object S3 khi còn giữ khoá dòng**,
+  tham chiếu nào (thư chưa expunge, `mta.outbound_messages` còn người nhận chờ gửi hoặc tạo chưa quá 7 ngày, `admin.quarantine`
+  còn chờ quyết định hoặc quyết định chưa quá 7 ngày (BUG-215), `mail.confidential_messages`, ảnh `contact.contacts`) và không dùng trong 2 ngày, `FOR UPDATE SKIP LOCKED`, **xoá object S3 khi còn giữ khoá dòng**,
   đánh dấu `collected_at` rồi mới commit. Dòng `mail.blobs` được giữ vì thư đã expunge vẫn trỏ tới (khoá ngoại).
 - An toàn khi chạy đồng thời: người ghi đã đánh dấu trước thì được bảo vệ bởi thời gian chờ 2 ngày; người ghi đến
   sau phải chờ khoá, rồi thấy object đã mất và PUT lại. Nếu bộ dọn xoá object nhưng commit thất bại, lần ghi sau cũng
