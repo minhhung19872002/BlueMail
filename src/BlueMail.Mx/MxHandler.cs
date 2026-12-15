@@ -528,13 +528,46 @@ public sealed class MxHandler(
             }
         }
 
+        // External members of groups get the message through the outbound queue, with an SRS return path (PROMPT 7.3).
+        foreach (var g in accepted.Where(a => a.ExternalMembers is { Count: > 0 } && !_moderated.Contains(a.Address)))
+        {
+            foreach (var member in g.ExternalMembers!.Distinct(StringComparer.OrdinalIgnoreCase))
+            {
+                externalBcc.Add((g.TenantId, member));
+            }
+        }
+
+        // Copies passed on to outside addresses leave from our addresses: only what the organisation would put in an inbox, as a
+        // person's forward never passes on spam (BUG-196). A group with only outside members has no mailbox verdict at all (BUG-216).
+        var outside = externalBcc.Count > 0;
+        MailboxVerdict? relayVerdict = null;
+        if (outside)
+        {
+            var relayable = new HashSet<Guid>();
+            foreach (var tenant in externalBcc.Select(x => x.Tenant).Distinct().ToList())
+            {
+                var relay = (await filter.ScoreAsync(tenant, [Guid.Empty], spamInput, [.. findings.Cast<object>()], ct))[0];
+                relayVerdict = relayVerdict is null || relay.Score > relayVerdict.Score ? relay : relayVerdict;
+                var allow = await scope.ServiceProvider.GetRequiredService<BlueMail.Application.Features.Admin.Policies.PolicyService>().ListAsync(tenant, null, BlueMail.Application.Features.Admin.Policies.PolicyKeys.OrgAllowList, ct);
+                var allowed = !relay.Final && relay.Decision != SpamDecision.Reject && dmarc.Result == DmarcResult.Pass
+                    && BlueMail.Application.Features.Admin.Policies.PolicyService.ListMatches(allow, parsed.From[0].Address);
+                if (relay.Decision == SpamDecision.Inbox || allowed)
+                {
+                    relayable.Add(tenant);
+                }
+            }
+
+            externalBcc.RemoveAll(x => !relayable.Contains(x.Tenant));
+        }
+
         // Spam above the reject threshold for every recipient is refused in session (PROMPT 2.3): the sender learns
         // it, nothing is stored. With mixed verdicts the message is accepted and the rejecting copies are quarantined.
-        if (plan.Count > 0 && plan.All(p => p.Verdict.Decision == SpamDecision.Reject))
+        // Nothing to deliver here and nothing to pass on (outside-only groups with spam) is refused the same way.
+        if (externalBcc.Count == 0 && plan.All(p => p.Verdict.Decision == SpamDecision.Reject) && (plan.Count > 0 || outside))
         {
             var reject = new SmtpReply(550, "5.7.1", "Message rejected as spam");
-            await LogAllAsync(scope, session, msgId, message.Length, MailLogStatus.Rejected, reject, plan.Max(p => p.Verdict.Score),
-                new { auth, report = JsonDocument.Parse(plan[0].Verdict.ReportJson).RootElement }, ct);
+            await LogAllAsync(scope, session, msgId, message.Length, MailLogStatus.Rejected, reject, plan.Count > 0 ? plan.Max(p => p.Verdict.Score) : relayVerdict!.Score,
+                new { auth, report = JsonDocument.Parse(plan.Count > 0 ? plan[0].Verdict.ReportJson : relayVerdict!.ReportJson).RootElement }, ct);
             return reject;
         }
 
@@ -591,15 +624,6 @@ public sealed class MxHandler(
             var temp = new SmtpReply(451, "4.3.0", "Temporary storage failure, try again later");
             await LogAllAsync(scope, session, msgId, message.Length, MailLogStatus.Deferred, temp, null, auth, ct);
             return temp;
-        }
-
-        // External members of groups get the message through the outbound queue, with an SRS return path (PROMPT 7.3).
-        foreach (var g in accepted.Where(a => a.ExternalMembers is { Count: > 0 } && !_moderated.Contains(a.Address)))
-        {
-            foreach (var member in g.ExternalMembers!.Distinct(StringComparer.OrdinalIgnoreCase))
-            {
-                externalBcc.Add((g.TenantId, member));
-            }
         }
 
         foreach (var (bccTenant, bccTarget) in externalBcc.Distinct())

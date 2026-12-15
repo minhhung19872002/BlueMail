@@ -43,9 +43,11 @@ public sealed class MxSpamFilter(BlueMailDbContext db, BayesStore bayes, DnsblCh
         var result = new List<MailboxVerdict>();
         foreach (var mb in mailboxes)
         {
-            var owner = await db.Mailboxes.IgnoreQueryFilters().AsNoTracking().Where(m => m.Id == mb).Select(m => new { m.OwnerId, m.OwnerKind }).FirstAsync(ct);
-            var models = await bayes.LoadAsync(tenant, owner.OwnerKind == MailboxOwnerKind.User ? owner.OwnerId : null, tokens, ct);
-            var known = input.FromAddress is { } from && await WroteToAsync(tenant, mb, from, ct);
+            // Guid.Empty: the copy passed on to outside addresses (external group members, archive BCC): the organisation's model, nobody knows the sender.
+            var owner = mb == Guid.Empty ? null
+                : await db.Mailboxes.IgnoreQueryFilters().AsNoTracking().Where(m => m.Id == mb).Select(m => new { m.OwnerId, m.OwnerKind }).FirstAsync(ct);
+            var models = await bayes.LoadAsync(tenant, owner is { OwnerKind: MailboxOwnerKind.User } ? owner.OwnerId : null, tokens, ct);
+            var known = owner is not null && input.FromAddress is { } from && await WroteToAsync(tenant, mb, from, ct);
             var verdict = SpamRules.Score(input with { SenderKnown = known }, Bayes.Classify(tokens, models));
             var hasSuspiciousFile = input.SuspiciousAttachmentCodes.Count > 0;
             var decision = verdict.Score >= settings.RejectThreshold ? SpamDecision.Reject

@@ -12,7 +12,7 @@ from email.message import EmailMessage
 from email.utils import formatdate, make_msgid
 
 MX = "10.77.0.25"
-marker = sys.argv[1] if len(sys.argv) > 1 else "p6"
+marker = sys.argv[1] if len(sys.argv) > 1 and not sys.argv[1].startswith("--") else "p6"
 results = []
 
 
@@ -27,11 +27,11 @@ def check(name, fn):
     print(("PASS " if r["ok"] else "FAIL ") + name + ("" if r["ok"] else ": " + r["detail"]), flush=True)
 
 
-def send(helo, mail_from, msg):
+def send(helo, mail_from, msg, to="minh.jensen@bluemail.test"):
     with smtplib.SMTP(MX, 25, local_hostname=helo, timeout=30) as s:
         s.ehlo(helo)
         try:
-            s.send_message(msg, from_addr=mail_from, to_addrs=["minh.jensen@bluemail.test"])
+            s.send_message(msg, from_addr=mail_from, to_addrs=[to])
             return 250, ""
         except smtplib.SMTPDataError as e:
             return e.smtp_code, e.smtp_error.decode(errors="replace")
@@ -83,8 +83,50 @@ def extreme():
     return True if code == 550 and "spam" in text.lower() else f"expected 550 spam, got {code} {text}"
 
 
+def to_group(build):
+    """The same message to kinhdoanh@ (the check script gives it an outside member): only the ordinary one may go out (BUG-216)."""
+    def run():
+        m = build()
+        del m["To"]
+        m["To"] = "kinhdoanh@bluemail.test"
+        subject = m["Subject"]
+        del m["Subject"]
+        m["Subject"] = "Group copy " + subject
+        code, text = send("mail.example.test", m["From"].addresses[0].addr_spec, m, to="kinhdoanh@bluemail.test")
+        return True if code == 250 else f"{code} {text}"
+    return run
+
+
+def ordinary_msg():
+    m = EmailMessage()
+    m["From"] = "Chị Hạnh <hanh@nhacungcap.test>"
+    m["Subject"] = f"Lịch giao hàng tuần sau {marker}"
+    m["Date"] = formatdate(localtime=True)
+    m["Message-ID"] = make_msgid(domain="nhacungcap.test")
+    m.set_content("Chào cả nhóm,\n\nBên em dự kiến giao 40 thùng vào thứ Ba. Nhờ mọi người xác nhận giúp em nhé.\n\nCảm ơn.\n")
+    return m
+
+
+def phishing_msg():
+    m = EmailMessage()
+    m["From"] = "\"bluemail.test IT Helpdesk\" <helpdesk@bluemaiI-support.test>"
+    m["Reply-To"] = "bluemail.helpdesk@gmail.com"
+    m["Subject"] = f"Your password expires today - verify your account {marker}"
+    m["Date"] = formatdate(localtime=True)
+    m["Message-ID"] = make_msgid(domain="bluemaiI-support.test")
+    m.set_content("Your mailbox will be suspended. Verify your account now.")
+    m.add_alternative(
+        "<p>Your mailbox will be <b>suspended</b>. "
+        "<a href=\"http://bluemaii-support.test/owa/login.php\">https://mail.bluemail.test/owa</a> to verify your account now.</p>",
+        subtype="html")
+    return m
+
+
 check("ordinary mail from an unknown sender is accepted", ordinary)
 check("phishing look-alike is accepted (to be filed in Spam)", phishing)
 check("score above the reject threshold is refused in session (550)", extreme)
+if "--group" in sys.argv:
+    check("ordinary mail to a group with an outside member is accepted", to_group(ordinary_msg))
+    check("phishing to a group with an outside member is accepted (members get it in Spam)", to_group(phishing_msg))
 print(json.dumps({"marker": marker, "passed": sum(r["ok"] for r in results), "total": len(results)}))
 sys.exit(0 if all(r["ok"] for r in results) else 1)
