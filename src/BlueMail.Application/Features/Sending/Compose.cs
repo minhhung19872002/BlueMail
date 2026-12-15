@@ -437,6 +437,8 @@ public sealed class DraftService(BlueMailDbContext db, PgMailStore store, MimeCo
 
     public async Task DiscardAsync(MailboxAccess access, Guid draftId, CancellationToken ct)
     {
+        // Before anything changes: the store's own check came after the draft was marked deleted (BUG-168).
+        access.Require(MailboxRights.Write);
         var d = await db.Drafts.IgnoreQueryFilters()
             .FirstOrDefaultAsync(x => x.Id == draftId && x.TenantId == access.TenantId && x.MailboxId == access.MailboxId && x.UserId == access.ActorUserId && x.DeletedAt == null, ct)
             ?? throw new ComposeException("draft_not_found");

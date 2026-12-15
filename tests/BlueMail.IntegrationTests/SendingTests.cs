@@ -123,6 +123,22 @@ public class SendingTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task Without_write_access_a_draft_is_not_discarded_at_all()
+    {
+        // BUG-168: DiscardAsync marked the draft deleted first and only then hit the write check of the store, leaving its
+        // message in Drafts with no draft behind it.
+        using var api = await Client("lan@bluemail.test");
+        var draftId = await SaveDraft(api, new { subject = "read only " + Guid.NewGuid().ToString("N")[..6], html = "<p>x</p>" });
+        var draft = await Db(db => db.Drafts.IgnoreQueryFilters().SingleAsync(d => d.Id == draftId));
+        await using var scope = stack.ApiScope();
+        var readOnly = new MailboxAccess(draft.TenantId, draft.MailboxId, draft.UserId, MailboxRights.Read);
+        var discard = () => scope.ServiceProvider.GetRequiredService<DraftService>().DiscardAsync(readOnly, draftId, default);
+        await discard.Should().ThrowAsync<MailboxAccessDeniedException>();
+        (await Db(db => db.Drafts.IgnoreQueryFilters().AnyAsync(d => d.Id == draftId && d.DeletedAt == null))).Should().BeTrue();
+        (await api.DeleteAsync($"/api/v1/mail/drafts/{draftId}")).EnsureSuccessStatusCode();
+    }
+
+    [Fact]
     public async Task A_tus_part_with_a_wrong_checksum_is_refused_and_the_upload_resumes_from_where_it_was()
     {
         using var api = await Client("lan@bluemail.test");
