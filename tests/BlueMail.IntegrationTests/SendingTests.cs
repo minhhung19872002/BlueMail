@@ -123,6 +123,24 @@ public class SendingTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task A_mail_program_cannot_name_someone_else_as_sender_or_add_a_second_from()
+    {
+        // BUG-179: only the first From was checked; Sender (Outlook shows "Sender on behalf of From") was not checked at all.
+        var lan = await Db(db => db.Users.IgnoreQueryFilters().SingleAsync(u => u.PrimaryEmail == "lan@bluemail.test"));
+        await using var scope = stack.BlueIdApi.Services.CreateAsyncScope();
+        var submit = ActivatorUtilities.CreateInstance<RawSubmission>(scope.ServiceProvider);
+        var login = new BlueMail.Application.Features.MailAccess.MailLogin(lan.Id, lan.TenantId, lan.PrimaryEmail, "", null, null);
+        Task<SubmissionReply> Send(string headers) => submit.SubmitAsync(login, ["quang@bluemail.test"], new MemoryStream(Encoding.ASCII.GetBytes(
+            headers + $"To: quang@bluemail.test\r\nSubject: sender\r\nMessage-ID: <{Guid.NewGuid():N}@bluemail.test>\r\n\r\nx\r\n")), CancellationToken.None);
+
+        var asBoss = await Send("From: lan@bluemail.test\r\nSender: hoa@bluemail.test\r\n");
+        asBoss.Code.Should().Be(550, asBoss.Text);
+        (await Send("From: lan@bluemail.test\r\nFrom: hoa@bluemail.test\r\n")).Code.Should().Be(550);
+        (await Send("From: lan@bluemail.test\r\nSender: lan@bluemail.test\r\nSender: hoa@bluemail.test\r\n")).Code.Should().Be(550);
+        (await Send("From: lan@bluemail.test\r\nSender: Lan <lan@bluemail.test>\r\n")).Code.Should().Be(250, "naming oneself is fine");
+    }
+
+    [Fact]
     public async Task Without_write_access_a_draft_is_not_discarded_at_all()
     {
         // BUG-168: DiscardAsync marked the draft deleted first and only then hit the write check of the store, leaving its

@@ -34,7 +34,7 @@ public sealed class RawSubmission(IServiceProvider sp, BlueMailDbContext db, PgM
         var raw = new byte[message.Length];
         await message.ReadExactlyAsync(raw, ct);
         var parsed = MimeMessage.Parse(raw);
-        if (parsed.From.Count != 1)
+        if (parsed.From.Count != 1 || parsed.Headers.All("From").Count() != 1) // a second From line would go out unchecked (BUG-179)
         {
             return new SubmissionReply(550, "5.6.0", "The message needs exactly one From address");
         }
@@ -53,6 +53,13 @@ public sealed class RawSubmission(IServiceProvider sp, BlueMailDbContext db, PgM
         if (!await senders.MayUseAsync(access, from, ct))
         {
             return new SubmissionReply(550, "5.7.1", "Not allowed to send as " + from);
+        }
+
+        // Sender is shown as "<Sender> on behalf of <From>": it must be an address the user may use as well (BUG-179).
+        var senderLines = parsed.Headers.All("Sender").Count();
+        if (senderLines > 1 || (senderLines == 1 && (parsed.Sender.Count != 1 || !await senders.MayUseAsync(access, parsed.Sender[0].Address.Trim(), ct))))
+        {
+            return new SubmissionReply(550, "5.7.1", "Not allowed to name this Sender");
         }
 
         if (await db.Tenants.IgnoreQueryFilters().AnyAsync(t => t.Id == login.TenantId && t.Status == BlueMail.Domain.Tenants.TenantStatus.Suspended, ct))
