@@ -523,7 +523,7 @@ internal sealed class GoogleSource : ICloudSource
                 var ids = root.TryGetProperty("labelIds", out var li) && li.ValueKind == JsonValueKind.Array ? li.EnumerateArray().Select(x => x.GetString() ?? "").ToList() : [];
                 var (system, user, seen) = CloudMapping.GmailLabels(ids, x => labels.GetValueOrDefault(x));
                 var date = long.TryParse(CloudMapping.Str(root, "internalDate"), NumberStyles.None, CultureInfo.InvariantCulture, out var ms)
-                    ? DateTimeOffset.FromUnixTimeMilliseconds(ms) : (DateTimeOffset?)null;
+                    && ms <= 253_402_300_799_999 ? DateTimeOffset.FromUnixTimeMilliseconds(ms) : (DateTimeOffset?)null;
                 return new CloudMessage(new MemoryStream(bytes, writable: false), system, user, seen, date);
             });
         }

@@ -273,7 +273,7 @@ public sealed class ConfidentialService(IServiceProvider sp, BlueMailDbContext d
     /// <summary>A file of the message, through a link handed out by <see cref="OpenAsync"/> (valid 30 minutes).</summary>
     public async Task<(string Name, string ContentType, byte[] Content)> FileAsync(string token, string part, string exp, string sig, CancellationToken ct)
     {
-        if (!long.TryParse(exp, NumberStyles.None, CultureInfo.InvariantCulture, out var e) || DateTimeOffset.FromUnixTimeSeconds(e) < DateTimeOffset.UtcNow
+        if (!long.TryParse(exp, NumberStyles.None, CultureInfo.InvariantCulture, out var e) || e < DateTimeOffset.UtcNow.ToUnixTimeSeconds() // compared as numbers: past year 9999 threw (BUG-174)
             || !CryptographicOperations.FixedTimeEquals(Encoding.ASCII.GetBytes(FileSig(token, part, exp)), Encoding.ASCII.GetBytes(sig)))
         {
             throw AppException.Forbidden("confidential_link_expired");

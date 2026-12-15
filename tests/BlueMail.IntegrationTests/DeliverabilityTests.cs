@@ -337,6 +337,9 @@ public partial class DeliverabilityTests(StackFixture stack)
         status.GetProperty("recipients").EnumerateArray().Single().GetProperty("opens").GetInt32().Should().Be(1);
         var id = status.GetProperty("id").GetGuid();
 
+        // BUG-174: an expiry past year 9999 threw before the signature was checked (500 instead of 403).
+        (await anon.GetAsync($"/api/v1/confidential/{token}/files/1?e=99999999999999&s=00")).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+
         // Guesses sent all at once still count one by one: after the limit even the right code is refused (BUG-167).
         var guesses = Enumerable.Range(0, 40).Select(i => (i * 7919 % 1_000_000).ToString("D6", System.Globalization.CultureInfo.InvariantCulture))
             .Where(g => g != code).Select(g => stack.Api.CreateClient().PostAsJsonAsync($"/api/v1/confidential/{token}/open", new { code = g }));
