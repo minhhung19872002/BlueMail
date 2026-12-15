@@ -37,6 +37,18 @@ public class SrsTests
     }
 
     [Fact]
+    public void The_hash_cannot_be_guessed_through_rcpt_probes()
+    {
+        // MX answers every RCPT, so a short hash can be found by trying: 4 base32 characters were 2^20 tries for an address
+        // that relays bounces to anyone for 21 days (BUG-212). 8 characters are 2^40.
+        var now = new DateTimeOffset(2026, 11, 23, 8, 0, 0, TimeSpan.Zero);
+        var srs = new Srs(Key, () => now);
+        srs.Forward("x@doitac.test", "bluemail.test").Should().MatchRegex("^SRS0=[a-z2-7]{8}=[a-z2-7]{2}=doitac\\.test=x@bluemail\\.test$");
+        var a = srs.Forward("x@doitac.test", "bluemail.test");
+        srs.Reverse("SRS0=" + a[5..9] + a[13..]).Should().BeNull("a shortened hash is not accepted");
+    }
+
+    [Fact]
     public void A_second_forwarder_writes_srs1_that_bounces_to_the_first_forwarder_and_does_not_grow()
     {
         var now = new DateTimeOffset(2026, 11, 23, 8, 0, 0, TimeSpan.Zero);
@@ -45,7 +57,7 @@ public class SrsTests
         var hop1 = first.Forward("an@khach.test", "doitac.test");
 
         var srs1 = ours.Forward(hop1, "bluemail.test");
-        srs1.Should().MatchRegex("^SRS1=[a-z2-7]{4}=doitac\\.test==[a-z2-7]{4}=[a-z2-7]{2}=khach\\.test=an@bluemail\\.test$");
+        srs1.Should().MatchRegex("^SRS1=[a-z2-7]{8}=doitac\\.test==[a-z2-7]{8}=[a-z2-7]{2}=khach\\.test=an@bluemail\\.test$");
         ours.Reverse(srs1).Should().Be(hop1, "the bounce goes to the first forwarder, which alone can check its hash");
         ours.Reverse(srs1.ToUpperInvariant()[..srs1.LastIndexOf('@')] + "@bluemail.test").Should().Be("SRS0" + hop1[4..hop1.LastIndexOf('@')].ToUpperInvariant() + "@doitac.test");
         first.Reverse(ours.Reverse(srs1)!).Should().Be("an@khach.test");

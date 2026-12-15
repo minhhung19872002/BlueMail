@@ -6,17 +6,18 @@ namespace BlueMail.Application.Features.Rules;
 
 /// <summary>
 /// Sender Rewriting Scheme (PROMPT 6.8): a forwarded message leaves with MAIL FROM
-/// <c>SRS0=HHHH=TT=orig-domain=orig-local@our-domain</c>, so SPF of the next hop checks our server, and a bounce to
-/// that address can be returned to the original sender. HHHH is an HMAC (key derived from the master key) over
-/// the rest; TT is the day; addresses older than <see cref="MaxAgeDays"/> or with a wrong hash are refused, so the
+/// <c>SRS0=HHHHHHHH=TT=orig-domain=orig-local@our-domain</c>, so SPF of the next hop checks our server, and a bounce to
+/// that address can be returned to the original sender. HHHHHHHH is an HMAC (key derived from the master key) over
+/// the rest, 40 bits: the MX answers every RCPT, so a shorter one could be found by trying (BUG-212); TT is the day; addresses older than <see cref="MaxAgeDays"/> or with a wrong hash are refused, so the
 /// scheme cannot be used as an open relay.
-/// A sender that is already an SRS address of another forwarder becomes <c>SRS1=HHHH=first-hop==opaque@our-domain</c>
+/// A sender that is already an SRS address of another forwarder becomes <c>SRS1=HHHHHHHH=first-hop==opaque@our-domain</c>
 /// (the libsrs2 scheme): the address does not grow at each hop, and a bounce goes back to the first forwarder, which
 /// alone can check its own SRS0 hash.
 /// </summary>
 public sealed class Srs
 {
     public const int MaxAgeDays = 21;
+    public const int HashLength = 8;
     private const string Base32 = "abcdefghijklmnopqrstuvwxyz234567";
     private readonly byte[] _key;
     private readonly Func<DateTimeOffset> _clock;
@@ -77,7 +78,7 @@ public sealed class Srs
 
         if (address.StartsWith("SRS1=", StringComparison.OrdinalIgnoreCase))
         {
-            if (address[..at].Split('=', 4) is not [_, { Length: 4 } h1, { Length: > 0 } firstHop, { Length: > 1 } opaque] || opaque[0] is not ('=' or '+' or '-'))
+            if (address[..at].Split('=', 4) is not [_, { Length: HashLength } h1, { Length: > 0 } firstHop, { Length: > 1 } opaque] || opaque[0] is not ('=' or '+' or '-'))
             {
                 return null;
             }
@@ -89,7 +90,7 @@ public sealed class Srs
         }
 
         var parts = address[..at].Split('=', 5);
-        if (parts.Length != 5 || parts[1].Length != 4 || parts[2].Length != 2 || parts[3].Length == 0 || parts[4].Length == 0)
+        if (parts.Length != 5 || parts[1].Length != HashLength || parts[2].Length != 2 || parts[3].Length == 0 || parts[4].Length == 0)
         {
             return null;
         }
@@ -108,8 +109,8 @@ public sealed class Srs
     private string Hash(string tt, string domain, string local)
     {
         var mac = HMACSHA256.HashData(_key, Encoding.UTF8.GetBytes(tt + "=" + domain + "=" + local.ToLowerInvariant()));
-        var sb = new StringBuilder(4);
-        for (var i = 0; i < 4; i++)
+        var sb = new StringBuilder(HashLength);
+        for (var i = 0; i < HashLength; i++)
         {
             sb.Append(Base32[mac[i] & 31]);
         }
