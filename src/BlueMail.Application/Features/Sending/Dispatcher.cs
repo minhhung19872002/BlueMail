@@ -287,12 +287,13 @@ public sealed class OutgoingDispatcher(IServiceScopeFactory scopes, BmSettings s
         db.Messages.IgnoreQueryFilters().CountAsync(m => m.TenantId == tenant && m.MailboxId == mailbox && m.RfcMessageId == rfcId && m.ExpungedAt == null && m.DeletedAt == null, ct);
 
     /// <returns>The id of the stored message.</returns>
-    public static async Task<Guid> DeliverRawAsync(PgMailStore store, Guid tenant, byte[] raw, MailboxDelivery target, CancellationToken ct)
+    public static async Task<Guid> DeliverRawAsync(PgMailStore store, Guid tenant, byte[] raw, MailboxDelivery target, CancellationToken ct,
+        string? authResultsJson = null)
     {
         var s = new MemoryStream(raw, writable: false);
         var facts = MessageFacts.Extract(MimeMessage.Parse(s), s);
         s.Position = 0;
-        return (await store.DeliverAsync(new DeliveryRequest(tenant, s, facts, [target], DateTimeOffset.UtcNow), ct))[0].MessageId;
+        return (await store.DeliverAsync(new DeliveryRequest(tenant, s, facts, [target], DateTimeOffset.UtcNow, authResultsJson), ct))[0].MessageId;
     }
 
     private static async Task<string?> LocaleAsync(BlueMailDbContext db, Guid user, CancellationToken ct) =>

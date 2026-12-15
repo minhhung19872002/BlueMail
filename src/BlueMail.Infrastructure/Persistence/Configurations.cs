@@ -722,6 +722,7 @@ internal sealed class QuarantineConfig : IEntityTypeConfiguration<QuarantinedMes
     {
         b.ToTable("quarantine", "admin");
         b.Property(x => x.EnvelopeFrom).HasMaxLength(320);
+        b.Property(x => x.AuthResults).HasColumnType("jsonb");
         b.Property(x => x.Recipients).HasColumnType("jsonb");
         b.Property(x => x.Subject).HasMaxLength(998);
         b.Property(x => x.FromAddress).HasMaxLength(320);

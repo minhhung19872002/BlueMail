@@ -92,6 +92,10 @@ public class QuarantinedMessage : TenantEntity
     public string? Subject { get; set; }
     public string? FromAddress { get; set; }
     public string Reason { get; set; } = "";
+
+    /// <summary>The MX's authentication results (as mail.messages.auth_results); null for mail from inside (BUG-208).</summary>
+    public string? AuthResults { get; set; }
+
     public double? SpamScore { get; set; }
     public string? Report { get; set; }
     public QuarantineStatus Status { get; set; }

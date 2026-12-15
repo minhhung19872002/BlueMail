@@ -181,6 +181,7 @@ public class AntispamTests(StackFixture stack)
             {
                 TenantId = tenant, BlobSha256 = sha, Size = raw.Length, Recipients = JsonSerializer.Serialize(new[] { mailbox, locked }), Subject = "held " + tag,
                 FromAddress = "a@partner.test", Reason = "suspicious_attachment", Status = QuarantineStatus.Held,
+                AuthResults = "{\"spf\":\"fail\",\"dmarc\":\"fail\"}",
             });
             await db.SaveChangesAsync();
         }
@@ -198,6 +199,9 @@ public class AntispamTests(StackFixture stack)
             var results = await Task.WhenAll(admin.PostAsync($"/api/v1/admin/quarantine/{itemId}/release", null), admin.PostAsync($"/api/v1/admin/quarantine/{itemId}/release", null));
             results.Count(r => r.IsSuccessStatusCode).Should().Be(1, "two administrators releasing at once deliver once");
             (await Db(db => db.Messages.IgnoreQueryFilters().CountAsync(m => m.MailboxId == mailbox && m.Subject == "held " + tag))).Should().Be(1);
+            // It came over the MX: released, it is not internal mail (null results would make it so, BUG-208).
+            (await Db(db => db.Messages.IgnoreQueryFilters().Where(m => m.MailboxId == mailbox && m.Subject == "held " + tag).Select(m => m.AuthResults).SingleAsync()))
+                .Should().Contain("fail");
             (await Db(db => db.Messages.IgnoreQueryFilters().CountAsync(m => m.MailboxId == locked && m.Subject == "held " + tag))).Should().Be(0, "a locked mailbox receives nothing");
         }
         finally

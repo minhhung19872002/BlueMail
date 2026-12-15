@@ -210,12 +210,15 @@ public sealed class DecideQuarantineHandler(BlueMailDbContext db, PgMailStore st
             await blobs.ReadAsync(item.TenantId, item.BlobSha256, raw, ct: ct);
             var bytes = raw.ToArray();
             var wanted = JsonSerializer.Deserialize<List<Guid>>(item.Recipients) ?? [];
+            // Released mail keeps what the MX found: with no results it would pass for mail from inside (BUG-208). Rows from before
+            // the column: only a moderated post can have come from inside; anything else came over the MX ("{}": nothing proven).
+            var auth = item.AuthResults ?? (item.Reason == Admin.Directory.GroupPosting.ModerationReason ? null : "{}");
             // A mailbox locked since the message was held receives nothing (docs/13 3.4, BUG-110).
             var open = await db.Mailboxes.IgnoreQueryFilters().AsNoTracking()
                 .Where(m => m.TenantId == item.TenantId && wanted.Contains(m.Id) && m.DeletedAt == null && m.LockedAt == null).Select(m => m.Id).ToListAsync(ct);
             foreach (var mb in wanted.Where(open.Contains))
             {
-                await OutgoingDispatcher.DeliverRawAsync(store, item.TenantId, bytes, new MailboxDelivery(mb, [SystemLabels.Inbox]), ct);
+                await OutgoingDispatcher.DeliverRawAsync(store, item.TenantId, bytes, new MailboxDelivery(mb, [SystemLabels.Inbox]), ct, auth);
             }
         }
 

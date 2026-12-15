@@ -558,7 +558,7 @@ public sealed class MxHandler(
             {
                 if (group.Key.Kind)
                 {
-                    await QuarantineAsync(scope, session, group.Key.Tenant, final, facts, group.Select(g => g.Verdict).ToList(), ct);
+                    await QuarantineAsync(scope, session, group.Key.Tenant, final, facts, group.Select(g => g.Verdict).ToList(), authJson, heldMailboxes, ct);
                     final.Position = 0;
                     continue;
                 }
@@ -678,7 +678,7 @@ public sealed class MxHandler(
 
     /// <summary>Held for the tenant's administrators (PROMPT 6.9, 7.6): the content goes to S3, the recipients wait.</summary>
     private static async Task QuarantineAsync(IServiceScope scope, SmtpEnvelope session, Guid tenant, Stream content, MessageFacts facts,
-        IReadOnlyList<MailboxVerdict> verdicts, CancellationToken ct)
+        IReadOnlyList<MailboxVerdict> verdicts, string authJson, IReadOnlySet<Guid> moderated, CancellationToken ct)
     {
         var blobs = scope.ServiceProvider.GetRequiredService<BlobStore>();
         var db = scope.ServiceProvider.GetRequiredService<BlueMailDbContext>();
@@ -695,7 +695,11 @@ public sealed class MxHandler(
             Recipients = JsonSerializer.Serialize(verdicts.Select(v => v.MailboxId)),
             Subject = facts.Subject is { Length: > 998 } s ? s[..998] : facts.Subject,
             FromAddress = facts.From?.Address,
-            Reason = top.Decision == SpamDecision.Reject ? "spam_score" : "suspicious_attachment",
+            // A post held only for a group's moderator says so, not "suspicious attachment".
+            Reason = top.Decision == SpamDecision.Reject ? "spam_score"
+                : verdicts.All(v => moderated.Contains(v.MailboxId)) ? BlueMail.Application.Features.Admin.Directory.GroupPosting.ModerationReason
+                : "suspicious_attachment",
+            AuthResults = authJson,
             SpamScore = top.Score,
             Report = top.ReportJson,
             Status = QuarantineStatus.Held,

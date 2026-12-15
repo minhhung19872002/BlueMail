@@ -5083,6 +5083,10 @@ namespace BlueMail.Infrastructure.Persistence.Migrations
                         .HasColumnName("id")
                         .HasDefaultValueSql("gen_random_uuid()");
 
+                    b.Property<string>("AuthResults")
+                        .HasColumnType("jsonb")
+                        .HasColumnName("auth_results");
+
                     b.Property<byte[]>("BlobSha256")
                         .IsRequired()
                         .HasColumnType("bytea")
