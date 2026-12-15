@@ -320,7 +320,7 @@ internal sealed partial class ImapSession
             RecentSeen.AddOrUpdate(f.LabelId, sel.Rows[^1].Uid, (_, old) => Math.Max(old, sel.Rows[^1].Uid));
         }
 
-        foreach (var k in sel.Rows.SelectMany(r => r.Keywords))
+        foreach (var k in sel.Rows.SelectMany(r => r.Keywords).Where(ImapFlags.IsKeyword))
         {
             sel.Keywords.Add(k);
         }
@@ -468,7 +468,7 @@ internal sealed partial class ImapSession
     private void AnnounceKeywords(IEnumerable<ImapMessageRow> rows)
     {
         var added = false;
-        foreach (var k in rows.SelectMany(r => r.Keywords))
+        foreach (var k in rows.SelectMany(r => r.Keywords).Where(ImapFlags.IsKeyword))
         {
             added |= _sel!.Keywords.Add(k);
         }
@@ -512,7 +512,7 @@ internal sealed partial class ImapSession
             f.Add("$Forwarded");
         }
 
-        f.AddRange(r.Keywords);
+        f.AddRange(r.Keywords.Where(ImapFlags.IsKeyword)); // one stored before BUG-181 is not written out
         return string.Join(' ', f);
     }
 
@@ -648,6 +648,12 @@ internal sealed partial class ImapSession
             if (p.Peek() == '(')
             {
                 flags.AddRange(p.ReadValue(stopAtBracket: false).AsList().Select(v => v is ImapNil ? "NIL" : v.AsText() ?? ""));
+                if (flags.Any(f => f.StartsWith('\\') ? f.Equals("\\Recent", StringComparison.OrdinalIgnoreCase) : !ImapFlags.IsKeyword(f))
+                    || flags.Count > ImapFlags.MaxKeywordsPerMessage)
+                {
+                    throw new ImapBadException("Invalid flag"); // keywords go back out unquoted (BUG-181)
+                }
+
                 p.SkipSpaces();
             }
 

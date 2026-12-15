@@ -145,7 +145,7 @@ public static class ImportMapping
                 case "\\DELETED": deleted = true; break;
                 case "\\RECENT" or "\\DRAFT": break;
                 default:
-                    if (!f.StartsWith('\\') && f.Length <= 64 && keywords.Count < 20)
+                    if (BlueMail.Protocols.Imap.ImapFlags.IsKeyword(f) && keywords.Count < 20)
                     {
                         keywords.Add(f);
                     }

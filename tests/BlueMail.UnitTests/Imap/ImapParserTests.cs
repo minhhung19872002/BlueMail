@@ -33,6 +33,22 @@ public class ImapParserTests
         return ms;
     }
 
+    [Theory]
+    [InlineData("$Label1", true)]
+    [InlineData("Work-2024", true)]
+    [InlineData("$Forwarded", true)]
+    [InlineData("\\Seen", false)]
+    [InlineData("two words", false)]
+    [InlineData("a]b", false)]
+    [InlineData("a(b", false)]
+    [InlineData("a\"b", false)]
+    [InlineData("a*", false)]
+    [InlineData("x\r\n* OK [ALERT] fake", false)]
+    [InlineData("việc", false)]
+    [InlineData("", false)]
+    public void A_keyword_is_an_atom_that_can_be_written_back_unquoted(string flag, bool keyword) =>
+        ImapFlags.IsKeyword(flag).Should().Be(keyword); // BUG-181
+
     [Fact]
     public async Task Lists_nested_past_the_limit_are_refused_without_overflowing_the_stack()
     {

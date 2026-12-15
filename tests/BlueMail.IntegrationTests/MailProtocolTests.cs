@@ -305,6 +305,38 @@ public class MailProtocolTests(StackFixture stack)
         });
 
     [Fact]
+    public async Task A_keyword_must_be_an_atom_it_cannot_carry_lines_into_other_responses() =>
+        await RawImapAsync("tuan@bluemail.test", "tuan tuan tuan tuan", async Run =>
+        {
+            // BUG-181: keywords were taken from strings and literals and written back unquoted in FLAGS and FETCH.
+            var box = "Kw" + Guid.NewGuid().ToString("N")[..6];
+            (await Run($"CREATE {box}"))[^1].Should().Contain(" OK");
+            var msg = $"From: a@doitac.test\r\nSubject: kw\r\nMessage-ID: <{Guid.NewGuid()}@t>\r\n\r\nkw\r\n";
+            (await Run($"APPEND {box} {{{System.Text.Encoding.UTF8.GetByteCount(msg)}+}}\r\n{msg}"))[^1].Should().Contain(" OK");
+            (await Run($"SELECT {box}"))[^1].Should().Contain(" OK");
+            const string injected = "x\r\n* 1 EXPUNGE\r\n* OK [ALERT] fake";
+            foreach (var command in new[]
+                     {
+                         $"STORE 1 +FLAGS ({{{injected.Length}+}}\r\n{injected})", "STORE 1 +FLAGS (\"two words\")", "STORE 1 +FLAGS (a]b)",
+                         "STORE 1 +FLAGS (\"a(b\")", $"STORE 1 +FLAGS ({new string('k', 300)})",
+                     })
+            {
+                (await Run(command))[^1].Should().Contain(" BAD", command);
+            }
+
+            (await Run("STORE 1 +FLAGS ($Label1 Work-2024)"))[^1].Should().Contain(" OK", "atoms are keywords");
+            string Many(string prefix) => string.Join(' ', Enumerable.Range(0, 30).Select(i => prefix + i));
+            (await Run($"STORE 1 +FLAGS ({Many("a")})"))[^1].Should().Contain(" OK");
+            (await Run($"STORE 1 +FLAGS ({Many("b")})"))[^1].Should().Contain(" NO [LIMIT]", "a message carries at most 50 keywords");
+            (await Run($"STORE 1 -FLAGS ({Many("a")})"))[^1].Should().Contain(" OK");
+            (await Run("UNSELECT"))[^1].Should().Contain(" OK");
+            var again = await Run($"SELECT {box}");
+            again.Should().NotContain(l => l.Contains("EXPUNGE") || l.Contains("ALERT") || l.Contains("two words"));
+            again.Should().Contain(l => l.StartsWith("* FLAGS", StringComparison.Ordinal) && l.Contains("$Label1") && l.Contains("Work-2024"));
+            (await Run($"DELETE {box}"))[^1].Should().Contain(" OK");
+        });
+
+    [Fact]
     public async Task A_saved_search_result_is_used_as_dollar_by_later_commands() =>
         await RawImapAsync("tuan@bluemail.test", "tuan tuan tuan tuan", async Run =>
         {

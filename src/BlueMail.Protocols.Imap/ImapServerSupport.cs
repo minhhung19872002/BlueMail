@@ -4,6 +4,22 @@ using System.Text;
 
 namespace BlueMail.Protocols.Imap;
 
+/// <summary>Message flags (RFC 3501 2.3.2).</summary>
+public static class ImapFlags
+{
+    public const int MaxKeywordLength = 64;
+
+    /// <summary>Keywords one message may carry.</summary>
+    public const int MaxKeywordsPerMessage = 50;
+
+    /// <summary>
+    /// A keyword is an atom (flag-keyword, RFC 3501 9): ASCII without "(){ %*\"]", controls or spaces. Keywords are written back
+    /// unquoted in FLAGS and FETCH responses, so anything else could add lines or break other clients' parsing (BUG-181).
+    /// </summary>
+    public static bool IsKeyword(string flag) =>
+        flag.Length is > 0 and <= MaxKeywordLength && flag[0] != '\\' && flag.All(c => c is > ' ' and < (char)127 && "(){%*\"\\]".IndexOf(c) < 0);
+}
+
 /// <summary>
 /// sequence-set (RFC 3501 9): "1:4,7,9:*". '*' is the largest number in use; ranges may be written backwards ("5:2").
 /// Also the RFC 5182 "$" (last search result) is not supported (SEARCHRES is not advertised).

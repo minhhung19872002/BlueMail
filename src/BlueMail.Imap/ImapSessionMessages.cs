@@ -414,7 +414,8 @@ internal sealed partial class ImapSession
         var value = p.ReadValue(stopAtBracket: false);
         var flags = (value is ImapList l ? l.Items : [value, .. p.ReadAll()]).Select(v => v is ImapNil ? "NIL" : v.AsText() ?? "").Where(f => f.Length > 0).ToList();
         End(p);
-        if (flags.Any(f => f.Equals("\\Recent", StringComparison.OrdinalIgnoreCase) || (f.StartsWith('\\') && !KnownFlags.Contains(f))))
+        if (flags.Any(f => f.Equals("\\Recent", StringComparison.OrdinalIgnoreCase) || (f.StartsWith('\\') ? !KnownFlags.Contains(f) : !ImapFlags.IsKeyword(f)))
+            || flags.Count > ImapFlags.MaxKeywordsPerMessage)
         {
             throw new ImapBadException("Invalid flag");
         }
@@ -426,6 +427,11 @@ internal sealed partial class ImapSession
         {
             var has = (string f) => flags.Any(x => x.Equals(f, StringComparison.OrdinalIgnoreCase));
             var keywords = flags.Where(f => !f.StartsWith('\\') && !f.Equals("$Forwarded", StringComparison.OrdinalIgnoreCase)).ToList();
+            if (op != "-FLAGS" && targets.Any(t => (op == "FLAGS" ? keywords : t.Row.Keywords.Union(keywords)).Distinct().Count() > ImapFlags.MaxKeywordsPerMessage))
+            {
+                throw new ImapNoException("Too many keywords on a message", "LIMIT");
+            }
+
             bool? Set(string f) => op switch { "+FLAGS" => has(f) ? true : null, "-FLAGS" => has(f) ? false : null, _ => has(f) };
             var change = new MessageChange
             {
