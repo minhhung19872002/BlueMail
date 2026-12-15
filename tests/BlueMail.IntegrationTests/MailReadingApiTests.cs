@@ -175,6 +175,27 @@ public class MailReadingApiTests(StackFixture stack)
         var again = await Data(await api.GetAsync($"/api/v1/mail/messages/{d.MessageId}/body"));
         again.GetProperty("senderTrusted").GetBoolean().Should().BeTrue();
         again.GetProperty("htmlDocument").GetString().Should().Contain("/api/v1/mail/img/", "images now go through the proxy");
+
+        // The same From with DMARC failed is not the trusted sender: no images without asking (BUG-201).
+        var forged = await Deliver("kenji@bluemail.test", $"""
+            From: news@shop.test
+            To: kenji@bluemail.test
+            Subject: forged {tag}
+            Message-ID: <f{tag}@shop.test>
+            MIME-Version: 1.0
+            Content-Type: text/html; charset=utf-8
+
+            <p>Sale</p><img src="https://track.shop.test/f.gif">
+            """);
+        await using (var scope = stack.ApiScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<BlueMail.Infrastructure.Persistence.BlueMailDbContext>().Messages.IgnoreQueryFilters()
+                .Where(m => m.Id == forged.MessageId).ExecuteUpdateAsync(m => m.SetProperty(x => x.AuthResults, "{\"spf\":\"fail\",\"dmarc\":\"fail\"}"));
+        }
+
+        var refused = await Data(await api.GetAsync($"/api/v1/mail/messages/{forged.MessageId}/body"));
+        refused.GetProperty("senderTrusted").GetBoolean().Should().BeFalse();
+        refused.GetProperty("remoteImagesShown").GetBoolean().Should().BeFalse();
     }
 
     [Fact]
