@@ -891,6 +891,17 @@ public partial class RulesTests(StackFixture stack)
         (await Queued(list)).Should().BeEmpty();
         (await Queued(auto)).Should().BeEmpty();
 
+        // A MAIL FROM nobody vouched for gets no reply: it would go to whoever was named (backscatter, BUG-198)...
+        var named = $"victim.{tag}@elsewhere.test";
+        await Receive("somchai@bluemail.test", $"From: {named}\nTo: somchai@bluemail.test\nSubject: Forged {tag}\nMessage-ID: <v7{tag}@t>\n\nx\n", named,
+            auth: "spf=softfail smtp.mailfrom=elsewhere.test; dmarc=none header.from=elsewhere.test");
+        (await Queued(named)).Should().BeEmpty();
+        // ...but DMARC for a From of the same domain vouches for it (DKIM without SPF).
+        var signed = $"signed.{tag}@partner.test";
+        await Receive("somchai@bluemail.test", $"From: {signed}\nTo: somchai@bluemail.test\nSubject: Signed {tag}\nMessage-ID: <v8{tag}@t>\n\nx\n", signed,
+            auth: "spf=none smtp.mailfrom=partner.test; dkim=pass header.d=partner.test; dmarc=pass header.from=partner.test");
+        (await Queued(signed)).Should().ContainSingle();
+
         // Turned off at BlueID (a leaver): the mail still arrives, no automatic reply goes out in their name (docs/00 D41).
         var other = $"other.{tag}@partner.test";
         await Db(db => db.Users.IgnoreQueryFilters().Where(u => u.PrimaryEmail == "somchai@bluemail.test")

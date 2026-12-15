@@ -91,4 +91,13 @@ public class DmarcResultTests
     [InlineData("[]", null)]
     public void The_dmarc_result_is_read_from_authentication_results(string? header, string? expected) =>
         BlueMail.Application.Features.Rules.MailboxRules.Dmarc(header).Should().Be(expected);
+
+    [Theory]
+    [InlineData("spf=pass smtp.mailfrom=a.test", "pass")]
+    [InlineData("mx; dkim=pass header.i=@x-spf=fail.test; spf=softfail smtp.mailfrom=a.test", "softfail")]
+    [InlineData("mx; dkim=pass header.s=nospf=pass", null)]
+    [InlineData("{\"spf\":\"neutral\"}", "neutral")]
+    public void Other_methods_are_read_where_a_result_starts(string header, string? expected) =>
+        // BUG-198: "spf=" inside a property value is not the SPF result.
+        BlueMail.Application.Features.Rules.MailboxRules.AuthResult(header, "spf").Should().Be(expected);
 }

@@ -419,13 +419,15 @@ public sealed class MailboxRules(BlueMailDbContext db, PgMailStore store, System
             settings.BlockedEncodings);
     }
 
-    /// <summary>The dmarc= result in our Authentication-Results value ("pass", "fail", "none"…), or null without one.</summary>
     /// <summary>
-    /// The DMARC result of a message: from the Authentication-Results value the MX hands to delivery ("dmarc=pass …"), or from
+    /// The DMARC result of a message ("pass", "fail", "none"…, null without one): from the Authentication-Results value the MX hands to delivery ("dmarc=pass …"), or from
     /// the JSON a stored message keeps (mail.messages.auth_results, {"dmarc":"pass",…}). Reading only the first form left every
     /// check on stored mail without a result (BUG-192).
     /// </summary>
-    public static string? Dmarc(string? authResults)
+    public static string? Dmarc(string? authResults) => AuthResult(authResults, "dmarc");
+
+    /// <summary>The result of one method ("spf", "dmarc") in either form <see cref="Dmarc"/> reads; null without one.</summary>
+    public static string? AuthResult(string? authResults, string method)
     {
         if (authResults is null)
         {
@@ -437,7 +439,7 @@ public sealed class MailboxRules(BlueMailDbContext db, PgMailStore store, System
             try
             {
                 using var json = JsonDocument.Parse(authResults);
-                return json.RootElement.ValueKind == JsonValueKind.Object && json.RootElement.TryGetProperty("dmarc", out var d) && d.ValueKind == JsonValueKind.String
+                return json.RootElement.ValueKind == JsonValueKind.Object && json.RootElement.TryGetProperty(method, out var d) && d.ValueKind == JsonValueKind.String
                     ? d.GetString()!.ToLowerInvariant()
                     : null;
             }
@@ -447,15 +449,44 @@ public sealed class MailboxRules(BlueMailDbContext db, PgMailStore store, System
             }
         }
 
-        var i = authResults.IndexOf("dmarc=", StringComparison.OrdinalIgnoreCase);
-        if (i < 0)
+        // "method=" where a resinfo starts (after ';' or white space, or at the start), never inside a property value.
+        var key = method + "=";
+        for (var i = authResults.IndexOf(key, StringComparison.OrdinalIgnoreCase); i >= 0; i = authResults.IndexOf(key, i + 1, StringComparison.OrdinalIgnoreCase))
         {
-            return null;
+            if (i > 0 && authResults[i - 1] is not (';' or ' ' or '\t' or '\r' or '\n'))
+            {
+                continue;
+            }
+
+            var rest = authResults[(i + key.Length)..];
+            var end = rest.IndexOfAny([' ', ';', '\t', '\r', '\n', '(']);
+            return (end < 0 ? rest : rest[..end]).ToLowerInvariant();
         }
 
-        var rest = authResults[(i + 6)..];
-        var end = rest.IndexOfAny([' ', ';', '\t', '\r', '\n', '(']);
-        return (end < 0 ? rest : rest[..end]).ToLowerInvariant();
+        return null;
+    }
+
+    /// <summary>
+    /// The envelope sender of a message is its sender's (an automatic reply may go there): internal delivery, SPF passed for it,
+    /// or DMARC passed for a From in the same domain. Anyone can write any MAIL FROM; replying to a forged one sends mail to a
+    /// stranger (backscatter, BUG-198).
+    /// </summary>
+    public static bool EnvelopeVouched(IncomingMessage m)
+    {
+        if (m.AuthResults is null)
+        {
+            return true;
+        }
+
+        if (AuthResult(m.AuthResults, "spf") == "pass")
+        {
+            return true;
+        }
+
+        var envelope = m.EnvelopeFrom?.ToLowerInvariant();
+        var from = m.Facts.From?.Address.ToLowerInvariant();
+        return Dmarc(m.AuthResults) == "pass" && envelope is not null && from is not null
+               && envelope[(envelope.LastIndexOf('@') + 1)..] == from[(from.LastIndexOf('@') + 1)..];
     }
 
     /// <summary>
@@ -603,7 +634,7 @@ public sealed class MailboxRules(BlueMailDbContext db, PgMailStore store, System
         var addresses = await db.UserAliases.IgnoreQueryFilters().AsNoTracking().Where(a => a.UserId == userId && a.DeletedAt == null)
             .Select(a => a.Email.ToLower()).ToListAsync(ct);
         addresses.Add(userEmail.ToLowerInvariant());
-        if (!MayAutoReply(m.Facts, m.EnvelopeFrom, addresses, deliveredTo))
+        if (!MayAutoReply(m.Facts, m.EnvelopeFrom, addresses, deliveredTo) || !EnvelopeVouched(m))
         {
             return;
         }
