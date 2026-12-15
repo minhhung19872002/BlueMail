@@ -629,6 +629,13 @@ public partial class RulesTests(StackFixture stack)
         (await Labels(await Receive("tuan@bluemail.test", Mail($"a@trusted-{tag}.test", "s2"), spam: true, auth: "spf=fail dmarc=fail header.from=x")))
             .Should().Contain(SystemLabels.Spam);
 
+        // A colleague as safe sender: from inside it is them; over the MX without DMARC it is anyone (BUG-203).
+        var colleague = $"boss.{tag}@bluemail.test";
+        await Data(await api.PostAsJsonAsync("/api/v1/mail/safe-senders", new { addressOrDomain = colleague }));
+        (await Labels(await Receive("tuan@bluemail.test", Mail(colleague, "k1"), spam: true))).Should().Contain(SystemLabels.Inbox);
+        (await Labels(await Receive("tuan@bluemail.test", Mail(colleague, "k2"), spam: true, auth: "spf=none dmarc=none header.from=bluemail.test")))
+            .Should().Contain(SystemLabels.Spam).And.NotContain(SystemLabels.Inbox);
+
         // People in the contacts: trusted only when DMARC passed.
         await Data(await api.PostAsJsonAsync("/api/v1/contacts", new { displayName = "Bạn " + tag, emails = new[] { new { value = $"ban@contact-{tag}.test" } }, phones = Array.Empty<object>() }));
         (await Labels(await Receive("tuan@bluemail.test", Mail($"ban@contact-{tag}.test", "c1"), spam: true, auth: "spf=pass dmarc=pass header.from=contact.test")))

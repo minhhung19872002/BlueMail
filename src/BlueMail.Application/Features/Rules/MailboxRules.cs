@@ -491,7 +491,8 @@ public sealed class MailboxRules(BlueMailDbContext db, PgMailStore store, System
 
     /// <summary>
     /// A safe sender of the user (address, domain or "@domain"), honoured unless DMARC failed (a forged From cannot use it, as
-    /// Exchange Online does), or an address in the user's own contacts when DMARC passed.
+    /// Exchange Online does) or the address is of our own domains and came from outside without DMARC, or an address in the
+    /// user's own contacts when DMARC passed.
     /// </summary>
     public async Task<bool> IsSafeAsync(Guid tenant, Guid userId, string from, string? dmarc, CancellationToken ct)
     {
@@ -501,6 +502,15 @@ public sealed class MailboxRules(BlueMailDbContext db, PgMailStore store, System
         }
 
         var domain = from.Contains('@', StringComparison.Ordinal) ? from[(from.LastIndexOf('@') + 1)..] : from;
+        // An address of our own domains that came over the MX without DMARC is not the colleague the user trusts: that is the
+        // forged "the director writes" mail (BUG-191), and a safe sender entry must not take it out of Spam (BUG-203).
+        var lower = domain.ToLowerInvariant();
+        if (dmarc is not null && dmarc != "pass"
+            && await db.Domains.IgnoreQueryFilters().AnyAsync(d => d.TenantId == tenant && d.DeletedAt == null && d.Domain == lower, ct))
+        {
+            return false;
+        }
+
         var candidates = new[] { from, domain, "@" + domain };
         if (await db.SafeSenders.IgnoreQueryFilters().AnyAsync(s => s.TenantId == tenant && s.UserId == userId && s.DeletedAt == null
                                                                     && candidates.Contains(s.AddressOrDomain), ct))
