@@ -812,6 +812,14 @@ public class SendingTests(StackFixture stack)
             parsed.Headers.Text("Disposition-Notification-To").Should().Be("<priya@acme.test>");
         }
 
+        // Sent without asking only to a From that is proven: here it came from inside. As if it had come over the MX without DMARC,
+        // the automatic receipt is refused and nothing is claimed (BUG-199).
+        await Db(db => db.Messages.IgnoreQueryFilters().Where(m => m.Id == messageId).ExecuteUpdateAsync(m => m.SetProperty(x => x.AuthResults, "{\"dmarc\":\"none\"}")));
+        var automatic = await tomas.PostAsJsonAsync($"/api/v1/mail/messages/{messageId}/read-receipt", new { send = true, automatic = true });
+        automatic.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await automatic.Content.ReadAsStringAsync()).Should().Contain("read_receipt_ask");
+        await Db(db => db.Messages.IgnoreQueryFilters().Where(m => m.Id == messageId).ExecuteUpdateAsync(m => m.SetProperty(x => x.AuthResults, (string?)null)));
+
         // Two clicks at once (two windows): one receipt.
         var answers = await Task.WhenAll(Enumerable.Range(0, 4).Select(_ =>
             tomas.PostAsJsonAsync($"/api/v1/mail/messages/{messageId}/read-receipt", new { send = true })));

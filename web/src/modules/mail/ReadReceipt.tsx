@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Alert, App, Button, Space } from "antd";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import type { MessageView } from "../../api/types";
+import type { AuthResultsSummary, MessageView } from "../../api/types";
 import { ApiError } from "../../api/client";
 import { useSettings, type MailSettings } from "../settings/settingsApi";
 import { composeApi } from "../compose/composeApi";
@@ -15,12 +15,22 @@ export type ReadReceiptPrompt = "ask" | "auto" | null;
  * mail program), the mail is in Spam, it is our own, or the user never sends; send without asking only with ALWAYS and when
  * the receipt goes back to the sender (RFC 8098 2.1: a different address is asked about).
  */
-export function readReceiptPrompt(m: Pick<MessageView, "readReceiptTo" | "readReceiptSent" | "from" | "draft">, setting: MailSettings["readReceipts"],
-  myAddresses: string[], inSpam: boolean): ReadReceiptPrompt {
+export function readReceiptPrompt(m: Pick<MessageView, "readReceiptTo" | "readReceiptSent" | "from" | "draft" | "authResults">,
+  setting: MailSettings["readReceipts"], myAddresses: string[], inSpam: boolean): ReadReceiptPrompt {
   const to = m.readReceiptTo?.toLowerCase();
   if (!to || m.readReceiptSent || m.draft || inSpam || setting === "NEVER") return null;
   if (myAddresses.some((a) => a.toLowerCase() === to)) return null;
-  return setting === "ALWAYS" && m.from?.address.toLowerCase() === to ? "auto" : "ask";
+  // Automatic only to a From that came from inside or passed DMARC: a forged From would get the receipt (BUG-199).
+  return setting === "ALWAYS" && m.from?.address.toLowerCase() === to && fromProven(m.authResults) ? "auto" : "ask";
+}
+
+function fromProven(authResults: string | null): boolean {
+  if (!authResults) return true;
+  try {
+    return (JSON.parse(authResults) as AuthResultsSummary).dmarc === "pass";
+  } catch {
+    return false;
+  }
 }
 
 /** "The sender has requested a read receipt. Send / Don't send" above an open message. */

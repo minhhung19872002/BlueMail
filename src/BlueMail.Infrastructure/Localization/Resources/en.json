@@ -381,6 +381,7 @@
   "mdn.body": "Your message\r\n\r\n  To: {to}\r\n  Subject: {subject}\r\n  Sent: {sent}\r\n\r\nwas read on {read}.\r\n",
   "error.read_receipt_not_requested": "This message does not ask for a read receipt.",
   "error.read_receipt_spam": "No read receipt is sent for mail in Spam.",
+  "error.read_receipt_ask": "This read receipt is sent only when you choose to send it.",
   "error.read_receipt_unreachable": "The read receipt could not be delivered to the sender.",
   "error.unauthorized": "Please sign in.",
   "error.insufficient_scope": "This token cannot be used here.",

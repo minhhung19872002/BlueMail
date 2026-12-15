@@ -381,6 +381,7 @@
   "mdn.body": "Thư của bạn\r\n\r\n  Đến: {to}\r\n  Chủ đề: {subject}\r\n  Gửi lúc: {sent}\r\n\r\nđã được đọc lúc {read}.\r\n",
   "error.read_receipt_not_requested": "Thư này không yêu cầu xác nhận đã đọc.",
   "error.read_receipt_spam": "Không gửi xác nhận đã đọc cho thư trong Thư rác.",
+  "error.read_receipt_ask": "Xác nhận đã đọc này chỉ được gửi khi bạn chọn gửi.",
   "error.read_receipt_unreachable": "Không gửi được xác nhận đã đọc tới người gửi.",
   "error.unauthorized": "Vui lòng đăng nhập.",
   "error.insufficient_scope": "Không dùng được thẻ này ở đây.",

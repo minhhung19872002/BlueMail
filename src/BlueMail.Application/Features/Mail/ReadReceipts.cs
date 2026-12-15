@@ -61,6 +61,14 @@ public sealed class AnswerReadReceiptHandler(MailboxOpener opener, PgMailStore s
             throw AppException.BadRequest("read_receipt_not_requested"); // our own request: nothing to confirm
         }
 
+        // Without asking only to a sender who is who they say (RFC 8098 2.1): the receipt goes back to the From address, and that
+        // address came from inside or passed DMARC. Anyone can put a stranger's address in From (BUG-199).
+        if (c.Send && c.Automatic && (!to.Equals(m.From?.Address, StringComparison.OrdinalIgnoreCase)
+                                      || !(m.AuthResults is null || Rules.MailboxRules.Dmarc(m.AuthResults) == "pass")))
+        {
+            throw AppException.BadRequest("read_receipt_ask");
+        }
+
         // $MDNSent first (RFC 3503): only the one request that sets it sends, so two windows or two clicks send one receipt.
         var claimed = await store.ApplyAsync(access, [m.Id], new MessageChange { AddKeywords = [ReadReceipts.SentKeyword] }, ct);
         if (claimed.Messages == 0)

@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { readReceiptPrompt } from "./ReadReceipt";
 
-const asked = { readReceiptTo: "an@doitac.test", readReceiptSent: false, from: { name: "An", address: "An@doitac.test" }, draft: false };
+const asked = { readReceiptTo: "an@doitac.test", readReceiptSent: false, from: { name: "An", address: "An@doitac.test" }, draft: false,
+  authResults: JSON.stringify({ spf: "pass", dmarc: "pass" }) };
 const mine = ["minh@bluemail.test", "sales@bluemail.test"];
 
 describe("read receipt prompt", () => {
@@ -13,6 +14,12 @@ describe("read receipt prompt", () => {
 
   it("asks even with ALWAYS when the receipt would go to someone other than the sender", () => {
     expect(readReceiptPrompt({ ...asked, readReceiptTo: "tracker@elsewhere.test" }, "ALWAYS", mine, false)).toBe("ask");
+  });
+
+  it("asks even with ALWAYS when the From is not proven (BUG-199)", () => {
+    expect(readReceiptPrompt({ ...asked, authResults: JSON.stringify({ dmarc: "none" }) }, "ALWAYS", mine, false)).toBe("ask");
+    expect(readReceiptPrompt({ ...asked, authResults: JSON.stringify({ dmarc: "fail" }) }, "ALWAYS", mine, false)).toBe("ask");
+    expect(readReceiptPrompt({ ...asked, authResults: null }, "ALWAYS", mine, false)).toBe("auto");
   });
 
   it("stays quiet when nothing is asked, it was answered, it is in Spam, a draft, or my own request", () => {
