@@ -260,6 +260,23 @@ public class MailProtocolTests(StackFixture stack)
         });
 
     [Fact]
+    public async Task A_number_that_is_not_one_gets_bad_and_the_session_goes_on() =>
+        await RawImapAsync("tuan@bluemail.test", "tuan tuan tuan tuan", async Run =>
+        {
+            // BUG-160: long.Parse threw FormatException/OverflowException out of the session (dropped without an answer).
+            (await Run("SELECT INBOX"))[^1].Should().Contain(" OK");
+            foreach (var command in new[]
+                     {
+                         "SEARCH LARGER abc", "SEARCH SMALLER 99999999999999999999999", "SEARCH MODSEQ \"/flags/\\\\Seen\" all 1x",
+                         "FETCH 1 BODY.PEEK[]<99999999999999999999.1>",
+                     })
+            {
+                (await Run(command))[^1].Should().Contain(" BAD", command);
+                (await Run("NOOP"))[^1].Should().Contain(" OK", "the session is still there after " + command);
+            }
+        });
+
+    [Fact]
     public async Task A_saved_search_result_is_used_as_dollar_by_later_commands() =>
         await RawImapAsync("tuan@bluemail.test", "tuan tuan tuan tuan", async Run =>
         {

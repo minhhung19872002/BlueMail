@@ -623,6 +623,9 @@ internal sealed partial class ImapSession
         string Arg(ref int k) => k < v.Count
             ? v[k++] switch { ImapNil => "NIL", ImapList => throw new ImapBadException("Invalid argument"), var a => a.AsText() ?? throw new ImapBadException("Argument too large") }
             : throw new ImapBadException("Missing argument");
+        // The client's digits: not a number (or past long) is BAD, not an exception that drops the session (BUG-160).
+        static long Number(string t) =>
+            long.TryParse(t, NumberStyles.None, CultureInfo.InvariantCulture, out var n) ? n : throw new ImapBadException("Invalid number");
         DateOnly Day(ref int k)
         {
             var t = Arg(ref k);
@@ -648,8 +651,8 @@ internal sealed partial class ImapSession
             case "RECENT": return new RecentCrit();
             case "KEYWORD": return new Keyword(Arg(ref i), true);
             case "UNKEYWORD": return new Keyword(Arg(ref i), false);
-            case "LARGER": return new Size(long.Parse(Arg(ref i), NumberStyles.None, CultureInfo.InvariantCulture), true);
-            case "SMALLER": return new Size(long.Parse(Arg(ref i), NumberStyles.None, CultureInfo.InvariantCulture), false);
+            case "LARGER": return new Size(Number(Arg(ref i)), true);
+            case "SMALLER": return new Size(Number(Arg(ref i)), false);
             case "BEFORE" or "ON" or "SINCE": return new Date(Day(ref i), key, false);
             case "SENTBEFORE" or "SENTON" or "SENTSINCE": return new Date(Day(ref i), key[4..], true);
             case "FROM" or "TO" or "CC" or "BCC" or "SUBJECT": return new Field(key, Arg(ref i));
@@ -673,7 +676,7 @@ internal sealed partial class ImapSession
                     if (!long.TryParse(first, NumberStyles.None, CultureInfo.InvariantCulture, out var ms))
                     {
                         _ = Arg(ref i);
-                        ms = long.Parse(Arg(ref i), NumberStyles.None, CultureInfo.InvariantCulture);
+                        ms = Number(Arg(ref i));
                     }
 
                     EnableCondstore();

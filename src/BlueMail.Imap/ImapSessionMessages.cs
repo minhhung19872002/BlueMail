@@ -99,8 +99,8 @@ internal sealed partial class ImapSession
                         throw new ImapBadException("Invalid partial");
                     }
 
-                    start = long.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture);
-                    length = long.Parse(m.Groups[2].Value, CultureInfo.InvariantCulture);
+                    start = long.TryParse(m.Groups[1].Value, NumberStyles.None, CultureInfo.InvariantCulture, out var from) ? from : throw new ImapBadException("Invalid partial");
+                    length = long.TryParse(m.Groups[2].Value, NumberStyles.None, CultureInfo.InvariantCulture, out var count) ? count : throw new ImapBadException("Invalid partial");
                 }
 
                 items.Add(new FetchItem(binary ? "BINARY" : "BODY", section, start, length, peek));
