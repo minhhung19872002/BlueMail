@@ -197,6 +197,20 @@ public sealed class OfficeViewTests(StackFixture stack)
             (await anon.SendAsync(Wopi(filePath, forged, proofKey))).StatusCode.Should().Be(HttpStatusCode.Unauthorized);
             (await anon.GetAsync(filePath)).StatusCode.Should().Be(HttpStatusCode.Unauthorized);
 
+            // BUG-218: whoever holds the token can post it to BlueOffice; it ends with the sign-in it was made in.
+            var stamp = await Db(db => db.Users.IgnoreQueryFilters().Where(u => u.PrimaryEmail == "hoa@bluemail.test").Select(u => u.SecurityStamp).SingleAsync());
+            try
+            {
+                await Db(db => db.Users.IgnoreQueryFilters().Where(u => u.PrimaryEmail == "hoa@bluemail.test").ExecuteUpdateAsync(s => s.SetProperty(u => u.SecurityStamp, "changed")));
+                (await anon.SendAsync(Wopi(filePath, token, proofKey))).StatusCode.Should().Be(HttpStatusCode.Unauthorized, "every session of the person was ended");
+            }
+            finally
+            {
+                await Db(db => db.Users.IgnoreQueryFilters().Where(u => u.PrimaryEmail == "hoa@bluemail.test").ExecuteUpdateAsync(s => s.SetProperty(u => u.SecurityStamp, stamp)));
+            }
+
+            (await anon.SendAsync(Wopi(filePath, token, proofKey))).StatusCode.Should().Be(HttpStatusCode.OK, "the same sign-in again");
+
             // Someone else cannot start a view of this message.
             using var stranger = OidcLogin.ApiClient(stack, await OidcLogin.LoginAsync(stack, "kenji@bluemail.test", StackFixture.UserPassword));
             (await stranger.PostAsJsonAsync($"/api/v1/mail/messages/{d.MessageId}/office-view", new { part = report.GetProperty("partPath").GetString() }))

@@ -250,7 +250,7 @@ public sealed record OfficeViewDto(string ActionUrl, string AccessToken, long Ac
 public sealed record StartOfficeViewCommand(Guid? MailboxId, Guid MessageId, string Part) : IRequest<OfficeViewDto>;
 
 public sealed class StartOfficeViewHandler(MailboxOpener opener, PgMailStore store, OfficeDiscovery discovery, WopiFileIds ids, ProductTokens tokens,
-    BmSettings settings, BlueMailDbContext db) : IRequestHandler<StartOfficeViewCommand, OfficeViewDto>
+    BmSettings settings, BlueMailDbContext db, ICurrentUser me) : IRequestHandler<StartOfficeViewCommand, OfficeViewDto>
 {
     public async Task<OfficeViewDto> Handle(StartOfficeViewCommand c, CancellationToken ct)
     {
@@ -270,7 +270,7 @@ public sealed class StartOfficeViewHandler(MailboxOpener opener, PgMailStore sto
         }
 
         var user = await db.Users.IgnoreQueryFilters().AsNoTracking().Where(u => u.Id == access.ActorUserId)
-            .Select(u => new { u.BlueIdSub, u.DisplayName, u.PrimaryEmail, u.Locale }).FirstAsync(ct);
+            .Select(u => new { u.BlueIdSub, u.DisplayName, u.PrimaryEmail, u.Locale, u.SecurityStamp }).FirstAsync(ct);
         var fileId = ids.Encode(new WopiFileIds.FileRef(access.TenantId, access.ActorUserId, access.MailboxId, message.Id, attachment.PartPath));
         var exp = DateTimeOffset.UtcNow.Add(OfficeFiles.TokenLifetime);
         var token = tokens.Sign(new JsonObject
@@ -282,6 +282,9 @@ public sealed class StartOfficeViewHandler(MailboxOpener opener, PgMailStore sto
             ["tid"] = access.TenantId.ToString("D"),
             ["fid"] = fileId,
             ["exp"] = exp.ToUnixTimeSeconds(),
+            // The token ends with this sign-in, like the content links (BUG-218): it can be posted to BlueOffice by whoever holds it.
+            ["bm_sid"] = me.SessionId.ToString("D"),
+            ["bm_stamp"] = user.SecurityStamp,
         });
         var ui = (user.Locale ?? "en").StartsWith("vi", StringComparison.OrdinalIgnoreCase) ? "vi-VN" : "en-US";
         return new OfficeViewDto(OfficeDiscovery.ActionUrl(urlsrc, OfficeFiles.WopiBase(settings) + fileId, ui), token, exp.ToUnixTimeMilliseconds());
@@ -291,7 +294,8 @@ public sealed class StartOfficeViewHandler(MailboxOpener opener, PgMailStore sto
 public sealed record WopiFile(string FileName, byte[] Content, string Version, string OwnerId, string UserId, string UserName);
 
 /// <summary>The two WOPI calls of a read-only host. Anything wrong answers 401 (WOPI: invalid token) or 404.</summary>
-public sealed class WopiHost(WopiFileIds ids, ProductTokens tokens, OfficeDiscovery discovery, IMailStore stores, PgMailStore store, ILogger<WopiHost> log)
+public sealed class WopiHost(WopiFileIds ids, ProductTokens tokens, OfficeDiscovery discovery, IMailStore stores, PgMailStore store, ILogger<WopiHost> log,
+    BlueMailDbContext db, BlueId.BlueIdMailRevocations marks)
 {
     public sealed class WopiUnauthorizedException : Exception;
 
@@ -299,7 +303,9 @@ public sealed class WopiHost(WopiFileIds ids, ProductTokens tokens, OfficeDiscov
     {
         var claims = tokens.Verify(accessToken, OfficeFiles.Audience);
         var file = ids.Decode(fileId);
-        if (claims is null || file is null || claims["fid"]?.GetValue<string>() != fileId)
+        if (claims is null || file is null || claims["fid"]?.GetValue<string>() != fileId
+            || !Guid.TryParse(claims["bm_sid"]?.GetValue<string>(), out var session)
+            || !await SignedContent.StillSignedInAsync(db, marks, file.TenantId, file.UserId, session, claims["bm_stamp"]?.GetValue<string>(), ct))
         {
             throw new WopiUnauthorizedException();
         }

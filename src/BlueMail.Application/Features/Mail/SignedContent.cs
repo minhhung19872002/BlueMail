@@ -20,19 +20,23 @@ public sealed class SignedContent(SignedUrls signer, IMailStore stores, PgMailSt
     /// The sign-in the link was made in still holds (BUG-218), as for IMAP (MailLoginService.StillValidAsync): the person is active, their
     /// security stamp unchanged (disabled, deleted, every session or the password ended) and the session not ended (sign-out, revocation).
     /// </summary>
-    public static async Task<bool> StillSignedInAsync(BlueMail.Infrastructure.Persistence.BlueMailDbContext db, BlueId.BlueIdMailRevocations marks, SignedGrant g,
-        CancellationToken ct)
+    public static Task<bool> StillSignedInAsync(BlueMail.Infrastructure.Persistence.BlueMailDbContext db, BlueId.BlueIdMailRevocations marks, SignedGrant g,
+        CancellationToken ct) => StillSignedInAsync(db, marks, g.TenantId, g.UserId, g.Session, g.Stamp, ct);
+
+    /// <inheritdoc cref="StillSignedInAsync(BlueMail.Infrastructure.Persistence.BlueMailDbContext, BlueId.BlueIdMailRevocations, SignedGrant, CancellationToken)"/>
+    public static async Task<bool> StillSignedInAsync(BlueMail.Infrastructure.Persistence.BlueMailDbContext db, BlueId.BlueIdMailRevocations marks, Guid tenant,
+        Guid userId, Guid session, string? stamp, CancellationToken ct)
     {
-        if (g.Stamp is null || g.Session == Guid.Empty)
+        if (stamp is null || session == Guid.Empty)
         {
             return false;
         }
 
         var user = await Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.FirstOrDefaultAsync(
-            Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.IgnoreQueryFilters(db.Users).Where(u => u.Id == g.UserId && u.TenantId == g.TenantId)
+            Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.IgnoreQueryFilters(db.Users).Where(u => u.Id == userId && u.TenantId == tenant)
                 .Select(u => new { u.SecurityStamp, u.Status, u.DeletedAt }), ct);
-        return user is { DeletedAt: null, Status: BlueMail.Domain.Identity.UserStatus.Active } && user.SecurityStamp == g.Stamp
-               && !await marks.IsSessionRevokedAsync(g.Session);
+        return user is { DeletedAt: null, Status: BlueMail.Domain.Identity.UserStatus.Active } && user.SecurityStamp == stamp
+               && !await marks.IsSessionRevokedAsync(session);
     }
 
     public async Task<ServedContent> ServeAsync(string token, SignedKind expected, CancellationToken ct)
