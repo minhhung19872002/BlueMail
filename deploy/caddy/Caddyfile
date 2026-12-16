@@ -4,6 +4,10 @@
 	servers {
 		trusted_proxies static private_ranges
 	}
+	# Certificates on demand only for names the API allows: the helper hosts of verified customer domains.
+	on_demand_tls {
+		ask http://api:8080/tls/ask
+	}
 }
 
 (security_headers) {
@@ -53,6 +57,20 @@
 # The platform domain's MTA-STS policy host and mail program set-up hosts (DomainRecordPlanner): answered by the API.
 mta-sts.{$BM_PLATFORM_DOMAIN}, autoconfig.{$BM_PLATFORM_DOMAIN}, autodiscover.{$BM_PLATFORM_DOMAIN} {
 	tls {$BM_TLS}
+	import security_headers
+	@served path /.well-known/mta-sts.txt /.well-known/autoconfig/mail/config-v1.1.xml /mail/config-v1.1.xml /autodiscover/autodiscover.xml /Autodiscover/Autodiscover.xml
+	handle @served {
+		reverse_proxy api:8080
+	}
+	respond 404
+}
+
+# Customer domains' helper hosts (mta-sts./autoconfig./autodiscover.<domain>, CNAMEs to the platform's, DomainRecordPlanner):
+# their certificate is obtained on the first visit, after the API's /tls/ask said yes.
+https:// {
+	tls {
+		on_demand
+	}
 	import security_headers
 	@served path /.well-known/mta-sts.txt /.well-known/autoconfig/mail/config-v1.1.xml /mail/config-v1.1.xml /autodiscover/autodiscover.xml /Autodiscover/Autodiscover.xml
 	handle @served {

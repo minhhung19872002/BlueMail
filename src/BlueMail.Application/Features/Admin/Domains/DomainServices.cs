@@ -56,4 +56,24 @@ public sealed class MtaStsPolicy(BlueMailDbContext db, BmSettings settings)
         var mode = d.MxOk && d.MtaStsOk ? "enforce" : "testing";
         return $"version: STSv1\r\nmode: {mode}\r\nmx: {settings.MailHostname}\r\nmax_age: 86400\r\n";
     }
+
+    /// <summary>The helper host names a customer domain points at us (DomainRecordPlanner: CNAMEs).</summary>
+    public static readonly string[] HelperPrefixes = ["mta-sts.", "autoconfig.", "autodiscover."];
+
+    /// <summary>
+    /// Asked by the proxy before it obtains a certificate on demand (Caddy <c>on_demand_tls ask</c>): only the helper hosts of a
+    /// verified domain here, so nobody can make the proxy request certificates for names that merely point at it.
+    /// </summary>
+    public async Task<bool> AllowsCertificateAsync(string? host, CancellationToken ct)
+    {
+        host = host?.Trim().TrimEnd('.').ToLowerInvariant();
+        if (string.IsNullOrEmpty(host) || host.Length > 253 || HelperPrefixes.FirstOrDefault(p => host.StartsWith(p, StringComparison.Ordinal)) is not { } prefix)
+        {
+            return false;
+        }
+
+        var domain = host[prefix.Length..];
+        return domain.Length > 0 && await db.Domains.IgnoreQueryFilters().AsNoTracking()
+            .AnyAsync(x => x.Domain == domain && x.DeletedAt == null && x.VerifiedAt != null, ct);
+    }
 }

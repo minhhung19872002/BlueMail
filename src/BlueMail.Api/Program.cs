@@ -168,6 +168,10 @@ app.MapHealthChecks("/health/ready", new HealthCheckOptions { Predicate = c => c
 // MTA-STS policy (RFC 8461) of every verified customer domain, by Host header (mta-sts.<domain> is a CNAME to us).
 app.MapGet("/.well-known/mta-sts.txt", async (HttpContext http, BlueMail.Application.Features.Admin.Domains.MtaStsPolicy policy, CancellationToken ct) =>
     await policy.ForHostAsync(http.Request.Host.Host, ct) is { } text ? Results.Text(text, "text/plain") : Results.NotFound()).AllowAnonymous();
+// On-demand certificates for customers' helper hosts (mta-sts./autoconfig./autodiscover.<domain>, CNAMEs to us): the proxy asks
+// here first (Caddy on_demand_tls ask, docs/14); not routed from outside.
+app.MapGet("/tls/ask", async (string? domain, BlueMail.Application.Features.Admin.Domains.MtaStsPolicy policy, CancellationToken ct) =>
+    await policy.AllowsCertificateAsync(domain, ct) ? Results.Ok() : Results.NotFound()).AllowAnonymous();
 
 // Mail program set-up (Thunderbird autoconfig, Outlook autodiscover): public settings, no account data.
 var clientConfig = new BlueMail.Application.Features.MailAccess.MailClientConfig(app.Services.GetRequiredService<BmSettings>());

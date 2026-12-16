@@ -84,6 +84,18 @@ public class AdminConsoleTests(StackFixture stack)
         var policy = await stack.Api.CreateClient().SendAsync(new HttpRequestMessage(HttpMethod.Get, "/.well-known/mta-sts.txt") { Headers = { Host = "mta-sts." + domain } });
         (await policy.Content.ReadAsStringAsync()).Should().Contain("version: STSv1").And.Contain("mx: mx.bluemail.test");
 
+        // The proxy may get certificates on demand for the verified domain's helper hosts only (CNAMEs to us, docs/14).
+        using var proxy = stack.Api.CreateClient();
+        foreach (var host in new[] { "mta-sts." + domain, "autoconfig." + domain, "AUTODISCOVER." + domain + "." })
+        {
+            (await proxy.GetAsync($"/tls/ask?domain={Uri.EscapeDataString(host)}")).StatusCode.Should().Be(HttpStatusCode.OK, host);
+        }
+
+        foreach (var host in new[] { domain, "www." + domain, "mta-sts.not-here.test", "mta-sts.", "", "mta-sts." + domain + ".evil.test" })
+        {
+            (await proxy.GetAsync($"/tls/ask?domain={Uri.EscapeDataString(host)}")).StatusCode.Should().Be(HttpStatusCode.NotFound, host);
+        }
+
         // Domain alias and catch-all.
         var alias = $"alias-{tag}.test";
         var aliasId = (await Data(await admin.PostAsJsonAsync("/api/v1/admin/domains", new { domain = alias, aliasOfDomainId = id }))).GetGuid();

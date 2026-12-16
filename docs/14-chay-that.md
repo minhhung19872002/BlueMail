@@ -192,6 +192,8 @@ Trạng thái 2026-12-16: `deploy/vm/bluemail.sh backup` chạy được (15 gi�
 
 Kiểm 2026-12-16 (bản 6a1263f): header bảo mật đủ (HSTS, CSP, nosniff, frame DENY). `mta-sts.mail.bluestar.com.vn` trả 404 cho tới khi tên miền `mail.bluestar.com.vn` được BlueID xác minh (TXT) và đồng bộ sang — đúng thiết kế. Đồng bộ BlueID đã đưa sang hai tenant mẫu (`acme.test` 40 người, `bluemail.test` 45 người, 22 hộp thư) từ BlueID bản thật. BlueID đã tắt dữ liệu mẫu, treo hai tenant (BlueMail nhận `tenant.suspended`: SUSPENDED) và hẹn xoá sau 7 ngày; `tenant.deleted` tới khoảng 2026-12-23 10:00 UTC thì BlueMail tự xoá bản sao.
 
+**Khi khách đầu tiên chuyển MX sang BlueMail** (BUG-242): host phụ `mta-sts.`/`autoconfig.`/`autodiscover.<tên miền khách>` cần chứng chỉ theo yêu cầu. Caddy dùng chung chỉ nhập `sites/*.caddy`, nên phải thêm vào **đầu** `~/proxy/Caddyfile` (sao lưu trước; các app khác không bị ảnh hưởng vì chỉ site có `on_demand` dùng nó): `{ on_demand_tls { ask http://bluemail-api-1:8080/tls/ask } }`, và vào `sites/bluemail.caddy` một site `https://` có `tls { on_demand }` như `deploy/caddy/Caddyfile` (đổi `api:8080` thành `bluemail-api-1:8080`). `caddy validate` rồi `caddy reload`. Hiện `bluestar.com.vn` vẫn nhận thư ở Microsoft 365 nên chưa cần.
+
 **Giám sát**: Docker healthcheck có sẵn (`/health/ready` mỗi dịch vụ); thêm một dịch vụ kiểm từ ngoài (anh chọn: UptimeRobot hoặc
 tương tự) gọi `https://mail.bluestar.com.vn/health` và TCP 25/993 mỗi 5 phút, báo về email/Zalo ngoài BlueMail. Trong BlueMail:
 Quản trị → Khả năng gửi thư (tỉ lệ trả về, khiếu nại, tự khoá gửi), hàng đợi gửi; báo cáo DMARC/TLS-RPT đến `dmarc-reports@`/`tls-reports@`.
