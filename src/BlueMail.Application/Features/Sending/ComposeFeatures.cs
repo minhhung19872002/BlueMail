@@ -401,7 +401,8 @@ public sealed class SuggestRecipientsHandler(MailboxOpener opener, BlueMailDbCon
         var orgContacts = await db.OrgContacts.AsNoTracking().Where(c => c.TenantId == access.TenantId && !c.HiddenFromDirectory &&
                 (EF.Functions.ILike(c.Email, like) || EF.Functions.ILike(EF.Functions.Unaccent(c.DisplayName), EF.Functions.Unaccent(like))))
             .OrderBy(c => c.DisplayName).Take(4).Select(c => new SuggestedAddress(c.DisplayName, c.Email, "orgContact")).ToListAsync(ct);
-        var people = await db.Messages.IgnoreQueryFilters().AsNoTracking()
+        // Who wrote to the mailbox is its mail: only for those who may read it (a member with "send as" only may not, BUG-234).
+        var people = (access.Rights & MailboxRights.Read) == 0 ? [] : await db.Messages.IgnoreQueryFilters().AsNoTracking()
             .Where(m => m.TenantId == access.TenantId && m.MailboxId == access.MailboxId && m.FromAddr != null && m.ExpungedAt == null &&
                         (EF.Functions.ILike(m.FromAddr!, like) || EF.Functions.ILike(m.FromName ?? "", like)))
             .GroupBy(m => m.FromAddr!)

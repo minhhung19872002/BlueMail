@@ -1035,6 +1035,15 @@ public class SendingTests(StackFixture stack)
                                    select o).AsNoTracking().SingleAsync());
         rsvp.EnvelopeFrom.Should().Be(address);
 
+        // Allowed to send as it but not to read it: compose suggestions and the snoozed list do not show what the mail says (BUG-234).
+        (await Data(await tomas.GetAsync($"/api/v1/mail/compose/suggest?q=news.{tag}&mailboxId={sharedId}"))).EnumerateArray()
+            .Should().Contain(s => s.GetProperty("kind").GetString() == "recent", "the shared mailbox's correspondents are suggested to a reader");
+        (await olivia.PutAsJsonAsync($"/api/v1/admin/shared-mailboxes/{sid}/members", new { userId = tomasId, canRead = false, canSendAs = true, canSendOnBehalf = false }))
+            .EnsureSuccessStatusCode();
+        (await Data(await tomas.GetAsync($"/api/v1/mail/compose/suggest?q=news.{tag}&mailboxId={sharedId}"))).EnumerateArray()
+            .Should().NotContain(s => s.GetProperty("kind").GetString() == "recent", "who writes to the shared mailbox is its mail");
+        (await tomas.GetAsync($"/api/v1/mail/snoozed?mailboxId={sharedId}")).IsSuccessStatusCode.Should().BeFalse();
+
         // Someone without a grant cannot open it.
         (await jonas.GetAsync($"/api/v1/mail/conversations?mailboxId={sharedId}&limit=10")).IsSuccessStatusCode.Should().BeFalse();
         (await Data(await jonas.GetAsync("/api/v1/mail/mailboxes"))).GetArrayLength().Should().Be(1);

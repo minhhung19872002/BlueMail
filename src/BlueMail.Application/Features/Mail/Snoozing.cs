@@ -152,6 +152,7 @@ public sealed class ListSnoozedHandler(MailboxOpener opener, BlueMailDbContext d
     public async Task<IReadOnlyList<SnoozedDto>> Handle(ListSnoozedQuery q, CancellationToken ct)
     {
         var access = await opener.OpenAsync(q.MailboxId, ct);
+        access.Require(MailboxRights.Read); // a member with "send as" only does not see the mailbox's threads (BUG-234)
         return await db.Snoozes.IgnoreQueryFilters().AsNoTracking().Where(s => s.MailboxId == access.MailboxId && s.Status == SnoozeStatus.Active)
             .OrderBy(s => s.UntilAt).Take(1000).Select(s => new SnoozedDto(s.ThreadId, s.UntilAt)).ToListAsync(ct);
     }
