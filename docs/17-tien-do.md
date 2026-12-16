@@ -15,6 +15,15 @@
 - Đã build, 1354 unit test xanh. **Chưa** chạy test tích hợp, **chưa** kiểm đỏ (Docker Desktop không khởi động được sau khi ổ C: đầy).
   Migration chỉ vào `main` sau khi chạy xanh (không sửa migration đã commit).
 
+**Phát hiện sau khi tạm dừng (chưa sửa):**
+- BUG-229: xoá hẳn người không xoá mô hình Bayes riêng của họ (`spam.bayes_tokens`/`bayes_totals`, scope User = user id; băm từ
+  trong thư, dò lại được bằng từ điển); xoá tenant không xoá mô hình scope Tenant. Sửa: `PersonalDataEraser` xoá hai bảng theo
+  scope/scope_id ở `EraseUserAsync` và `EraseTenantAsync`; test trong `BlueIdErasureTests` (seed một token + total mỗi scope).
+- BUG-230 (cần cân nhắc): nhãn người dùng tự đặt (`mail.labels`, tên có thể là thông tin riêng) còn lại sau khi xoá hẳn người.
+  Chỉ xoá được nhãn không còn thư chưa expunge (thư bị giữ theo hold vẫn mang nhãn).
+- Đã rà, không phải lỗi: `identity.login_events` (IP, user agent) giữ theo hạn của `PruneLogsAsync` như nhật ký bảo mật;
+  chia sẻ lịch/danh bạ cấp cho người đã xoá chỉ còn id.
+
 **Việc tiếp theo:**
 1. Docker chạy (`docker ps` thành công) và RAM trống ≥ 4 GB → `git checkout wip/bug-226-228`.
 2. Chạy `BlueIdErasure` và `Received_aggregate_reports`, kiểm đỏ từng lỗi (bỏ phần sửa → test đỏ → trả lại).
