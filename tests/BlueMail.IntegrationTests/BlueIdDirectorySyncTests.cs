@@ -196,14 +196,16 @@ public sealed class BlueIdDirectorySyncTests(StackFixture stack)
 
         var userId = BlueIdKeys.Of(mai.Sub);
         var deadline = DateTime.UtcNow.AddSeconds(60);
-        while (await Db(db => db.Users.IgnoreQueryFilters().Where(u => u.Id == userId).Select(u => u.DisplayName).SingleAsync()) != "Trần Thị Mai")
+        // The round saves the name first and the aliases after it: wait for both, not only the first (it raced once under load).
+        async Task<bool> Done() =>
+            await Db(db => db.Users.IgnoreQueryFilters().Where(u => u.Id == userId).Select(u => u.DisplayName).SingleAsync()) == "Trần Thị Mai"
+            && (await Db(db => db.UserAliases.IgnoreQueryFilters().Where(a => a.UserId == userId && a.DeletedAt == null).Select(a => a.Email).ToListAsync()))
+                .SequenceEqual([$"mai.tran@{domain}"]);
+        while (!await Done())
         {
             DateTime.UtcNow.Should().BeBefore(deadline, "the event starts a directory round for the tenant (a background job)");
             await Task.Delay(250);
         }
-
-        (await Db(db => db.UserAliases.IgnoreQueryFilters().Where(a => a.UserId == userId && a.DeletedAt == null).Select(a => a.Email).ToListAsync()))
-            .Should().Equal($"mai.tran@{domain}");
     }
 
     [Fact]
