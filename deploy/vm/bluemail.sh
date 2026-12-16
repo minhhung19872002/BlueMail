@@ -3,6 +3,8 @@
 # the web and obtains the mail certificates. Run from the repository checkout on the VM.
 #   deploy/vm/bluemail.sh up <commit>   pull that version, start it, check /health, go back to the previous one if unhealthy
 #   deploy/vm/bluemail.sh init          once, after the first `up` of postgres/valkey/s3: Garage layout, buckets, key
+#   deploy/vm/bluemail.sh backup [dir]   database + buckets into dir (default ~/bluemail-backups/nightly, newest 7 kept);
+#                                        nightly from cron (docs/14 section 7); copy them off the VM as well
 #   deploy/vm/bluemail.sh ps | logs [service] | down
 # Needs deploy/.env (BM_IMAGE_REPO=ghcr.io/minhhung19872002 and the values of docs/14 section 5).
 set -eu
@@ -55,6 +57,7 @@ main() {
       compose up -d --no-build postgres valkey s3
       sh scripts/s3-init.sh deploy/docker-compose.yml "$env_file"
       ;;
+    backup) sh scripts/backup.sh "$env_file" "${2:-$HOME/bluemail-backups/nightly}" ;;
     ps) compose ps ;;
     logs) shift; compose logs --tail 200 "$@" ;;
     down) compose down ;;
