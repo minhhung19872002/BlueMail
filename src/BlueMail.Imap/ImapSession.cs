@@ -142,7 +142,16 @@ internal sealed partial class ImapSession(
     {
         if (_tls)
         {
-            _stream = await TlsAsync(_stream, ct);
+            try
+            {
+                _stream = await TlsAsync(_stream, ct);
+            }
+            catch (Exception e) when (e is IOException or AuthenticationException or ObjectDisposedException or OperationCanceledException)
+            {
+                // Silent past the time limit, or gone during the handshake: the client left, not a server fault (BUG-238).
+                log.LogDebug(e, "IMAP TLS handshake from {Ip} did not complete", ip);
+                return;
+            }
         }
 
         // Before sign-in a line carries a user name and a password at most, also inside AUTHENTICATE and IDLE, which read lines
@@ -258,12 +267,15 @@ internal sealed partial class ImapSession(
 
     private async Task<Stream> TlsAsync(Stream inner, CancellationToken ct)
     {
+        // The handshake has the sign-in time limit: a client that sends nothing must not keep its connection slot (BUG-238).
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        limit.CancelAfter(options.AuthTimeout);
         var ssl = new SslStream(inner, leaveInnerStreamOpen: false);
         await ssl.AuthenticateAsServerAsync(new SslServerAuthenticationOptions
         {
             ServerCertificate = certificate(),
             EnabledSslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13,
-        }, ct);
+        }, limit.Token);
         return ssl;
     }
 

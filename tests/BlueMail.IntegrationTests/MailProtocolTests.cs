@@ -190,6 +190,50 @@ public class MailProtocolTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task An_implicit_tls_connection_that_never_finishes_the_handshake_ends_quietly()
+    {
+        // BUG-238: on port 993 the TLS handshake ran before the session's time limits and error handling: a client that sent
+        // nothing kept its connection slot for ever, and one that left during the handshake was logged as an unhandled error.
+        var logins = Logins();
+        var registry = new ImapSessionRegistry(logins, stack.Api.Services.GetRequiredService<IConnectionMultiplexer>());
+        using var rsa = RSA.Create(2048);
+        using var self = new CertificateRequest("CN=imap.test", rsa, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1).CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(1));
+        var cert = X509CertificateLoader.LoadPkcs12(self.Export(X509ContentType.Pkcs12), null);
+        var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        async Task Serve()
+        {
+            using var tcp = await listener.AcceptTcpClientAsync();
+            var session = new ImapSession(tcp.GetStream(), implicitTls: true, IPAddress.Loopback, stack.Api.Services,
+                new ImapServerOptions { Hostname = "imap.test", AuthTimeout = TimeSpan.FromSeconds(2) }, () => cert, logins, registry, NullLogger.Instance);
+            await session.RunAsync(default);
+        }
+
+        // Silent: the handshake has the sign-in time limit, then the session ends without an exception.
+        var silentServer = Serve();
+        using (var silent = new TcpClient())
+        {
+            await silent.ConnectAsync(IPAddress.Loopback, port);
+            (await Task.WhenAny(silentServer, Task.Delay(TimeSpan.FromSeconds(15)))).Should().Be(silentServer, "the handshake times out");
+            await silentServer; // no exception
+        }
+
+        // Half a ClientHello, then gone: the client went away, not a server error.
+        var leftServer = Serve();
+        using (var left = new TcpClient())
+        {
+            await left.ConnectAsync(IPAddress.Loopback, port);
+            await left.GetStream().WriteAsync(new byte[] { 0x16, 0x03, 0x01, 0x02, 0x00, 0x01 });
+            left.Close();
+        }
+
+        (await Task.WhenAny(leftServer, Task.Delay(TimeSpan.FromSeconds(15)))).Should().Be(leftServer);
+        await leftServer; // no exception
+        listener.Stop();
+    }
+
+    [Fact]
     public async Task The_import_client_signs_in_with_an_oauth_token_and_a_bad_token_is_refused_without_hanging()
     {
         // docs/14 section 9: Microsoft 365 takes only XOAUTH2 for IMAP. BlueMail's own IMAP server speaks the same mechanism
