@@ -11,6 +11,7 @@
 
 - BUG-230: nhãn đã xoá không còn tên/màu (migration `20261216090000_ScrubDeletedLabels`), xoá hẳn người xoá mọi nhãn của họ;
   kiểm đỏ, nhóm 2/4/5 và 1354 unit test xanh.
+- BUG-231: thư bảo mật và tệp lớn hết hạn quá 30 ngày bị xoá dòng; nhóm 1 xanh.
 - Fuzz `icalendar` 2 × 4 phút (seed mới + mặc định) sạch (docs/06 P13-27).
 
 **Ghi chú:**

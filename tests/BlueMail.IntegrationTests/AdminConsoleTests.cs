@@ -478,6 +478,26 @@ public class AdminConsoleTests(StackFixture stack)
             drafts = [gone, Draft("sent-lately", 1), Draft("open", null)];
             var scheduled = Draft("scheduled", Application.Jobs.PeriodicJobs.FinishedDraftDays + 1);
             drafts.Add(scheduled);
+            // Expired confidential mail and shared large files kept their subject, file name and recipients (BUG-231).
+            foreach (var days in new[] { 1, Application.Jobs.PeriodicJobs.ExpiredLinkDays + 1 })
+            {
+                var c = new BlueMail.Domain.Mail.ConfidentialMessage
+                {
+                    Id = Guid.NewGuid(), TenantId = tenant, SenderUserId = lan, RfcMessageId = $"{tag}-{days}@t", Subject = $"{tag}-{days}",
+                    FromAddress = "lan@bluemail.test", BlobSha256 = new byte[32], ExpiresAt = now.AddDays(-days),
+                };
+                db.ConfidentialMessages.Add(c);
+                db.ConfidentialRecipients.Add(new BlueMail.Domain.Mail.ConfidentialRecipient
+                {
+                    Id = Guid.NewGuid(), TenantId = tenant, ConfidentialMessageId = c.Id, Address = $"{tag}-{days}@doitac.test", TokenHash = Guid.NewGuid().ToString("N"),
+                });
+                db.LargeAttachments.Add(new BlueMail.Domain.Mail.LargeAttachment
+                {
+                    Id = Guid.NewGuid(), TenantId = tenant, UserId = lan, ObjectKey = $"{tenant:N}/uploads/{Guid.NewGuid():N}", FileName = $"{tag}-{days}.pdf",
+                    Size = 1, Sha256 = new byte[32], TokenHash = Guid.NewGuid().ToString("N"), ExpiresAt = now.AddDays(-days),
+                });
+            }
+
             db.VacationReplies.Add(new BlueMail.Domain.Mail.VacationReply { TenantId = tenant, UserId = lan, Sender = tag + "-old@x.test", LastRepliedAt = now.AddDays(-5) });
             db.VacationReplies.Add(new BlueMail.Domain.Mail.VacationReply { TenantId = tenant, UserId = lan, Sender = tag + "-new@x.test", LastRepliedAt = now.AddDays(-1) });
             db.Outgoing.Add(new BlueMail.Domain.Mail.Outgoing
@@ -508,6 +528,15 @@ public class AdminConsoleTests(StackFixture stack)
         (await Db(db => db.VacationReplies.IgnoreQueryFilters().Where(v => v.Sender.StartsWith(tag)).Select(v => v.Sender).ToListAsync()))
             .Should().Equal([tag + "-new@x.test"], "past the interval a row only keeps a stranger's address");
         await Db(db => db.VacationReplies.IgnoreQueryFilters().Where(v => v.Sender.StartsWith(tag)).ExecuteDeleteAsync());
+        var kept = $"{tag}-1";
+        (await Db(db => db.ConfidentialMessages.IgnoreQueryFilters().Where(c => c.Subject.StartsWith(tag)).Select(c => c.Subject).ToListAsync()))
+            .Should().Equal([kept], "expired confidential mail keeps its row only a while, so a late visitor reads \"expired\" (BUG-231)");
+        (await Db(db => db.ConfidentialRecipients.IgnoreQueryFilters().Where(r => r.Address.StartsWith(tag)).Select(r => r.Address).ToListAsync()))
+            .Should().Equal([kept + "@doitac.test"]);
+        (await Db(db => db.LargeAttachments.IgnoreQueryFilters().Where(f => f.FileName.StartsWith(tag)).Select(f => f.FileName).ToListAsync()))
+            .Should().Equal([kept + ".pdf"]);
+        await Db(db => db.ConfidentialMessages.IgnoreQueryFilters().Where(c => c.Subject.StartsWith(tag)).ExecuteDeleteAsync());
+        await Db(db => db.LargeAttachments.IgnoreQueryFilters().Where(f => f.FileName.StartsWith(tag)).ExecuteDeleteAsync());
     }
 
     [Fact]

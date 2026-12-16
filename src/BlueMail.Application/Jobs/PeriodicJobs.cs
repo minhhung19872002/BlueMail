@@ -41,6 +41,12 @@ public sealed class PeriodicJobs(IServiceScopeFactory scopes, ILogger<PeriodicJo
     /// </summary>
     public const int FinishedDraftDays = 7;
 
+    /// <summary>
+    /// Confidential mail and shared large files are gone from S3 once expired; their rows (subject, file name, recipients' addresses)
+    /// go this many days later (BUG-231). Until then a late visitor reads "expired" rather than "not found".
+    /// </summary>
+    public const int ExpiredLinkDays = 30;
+
     /// <summary>Every tenant's directory from BlueID (docs/13 B1): users delta, domains, licences.</summary>
     [DisableConcurrentExecution(timeoutInSeconds: 1800)]
     [AutomaticRetry(Attempts = 1)]
@@ -279,6 +285,20 @@ public sealed class PeriodicJobs(IServiceScopeFactory scopes, ILogger<PeriodicJo
                   WHERE d.deleted_at < {drafts}
                     AND NOT EXISTS (SELECT 1 FROM mail.outgoing o WHERE o.draft_id = d.id AND o.status IN ('UNDO_WINDOW', 'SCHEDULED', 'SUBMITTING'))
                   LIMIT 1000)
+                """, ct);
+            deleted += n;
+        }
+        while (n > 0 && !ct.IsCancellationRequested);
+
+        // Expired confidential mail (recipients go with it, cascade) and shared large files (BUG-231).
+        var links = DateTimeOffset.UtcNow.AddDays(-ExpiredLinkDays);
+        do
+        {
+            n = await db.Database.ExecuteSqlAsync($"""
+                DELETE FROM mail.confidential_messages WHERE id IN (SELECT id FROM mail.confidential_messages WHERE expires_at < {links} LIMIT 1000)
+                """, ct);
+            n += await db.Database.ExecuteSqlAsync($"""
+                DELETE FROM mail.large_attachments WHERE id IN (SELECT id FROM mail.large_attachments WHERE expires_at < {links} LIMIT 1000)
                 """, ct);
             deleted += n;
         }
