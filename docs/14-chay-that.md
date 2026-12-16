@@ -7,6 +7,11 @@
   container chạy uid 10001 nên khoá mode 600 của `hung` không đọc được; đổi chủ qua một container tạm (không có sudo). JWKS: `bluemail.jwks.json` cạnh đó.
 - Site Caddy `~/proxy/sites/bluemail.caddy` (bản cũ `.bak-bm-20261216`); Let's Encrypt cấp đủ 7 tên của mục 1.
 - Còn chờ: PTR (N1), cổng vào 25/465/587/993 (N2, N3), DKIM và `_mta-sts.mail` (Quản trị → Tên miền), các việc ở BlueID mục 6.
+- `preflight.py` 2026-12-16 sau triển khai: 15 OK, 5 FAIL (PTR; cổng 25/465/587/993 hết thời gian chờ từ ngoài), 2 WAIT. Trên VM cả ba
+  dịch vụ trả lời với chứng chỉ Let's Encrypt đúng tên (`mx.` qua STARTTLS 25, `smtp.` 465, `imap.` 993): còn lại là tường lửa VNPT.
+- BlueID (phiên BlueID, 2026-12-16): ứng dụng `bluemail` đã đăng ký; tenant nền tảng có tên miền `mail.bluestar.com.vn` (dịch vụ email,
+  **chưa xác minh**: cần TXT `mail` = `blueid-verify=…`, giá trị ở trang Tên miền của BlueID), 10 chỗ `mail.standard`, `admin@bluestar.com.vn` có Mail.Admin + MAIL_ADMIN.
+- Cập nhật lên `a6f96ff` (BUG-237) cùng ngày bằng `bluemail.sh up`.
 
 Kế hoạch chuẩn bị (2026-12-06). Chủ sản phẩm chọn hai bước:
 
