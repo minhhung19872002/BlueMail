@@ -419,6 +419,48 @@ public class AdminConsoleTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task The_domain_watch_checks_the_longest_unchecked_domains_first()
+    {
+        // The watch took 200 due domains in no order (an EF warning on the VM); past 200, domains whose check never lands
+        // could be taken again and again. Now: never checked first, then the oldest check. A red check depends on the heap order.
+        var watch = stack.Api.Services.GetRequiredService<BlueMail.Application.Features.Admin.Domains.DomainWatchWorker>();
+        var cutoff = new DateTimeOffset(1995, 1, 1, 0, 0, 0, TimeSpan.Zero);
+        // Domains of other tests never checked yet would come first: let the watch take them before this test's domains exist.
+        while (await Db(db => db.Domains.IgnoreQueryFilters().AnyAsync(d => d.DeletedAt == null && d.LastCheckedAt == null)))
+        {
+            await watch.RunOnceAsync(cutoff, default);
+        }
+
+        var tenant = await Db(db => db.Tenants.Select(t => t.Id).FirstAsync());
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        var start = new DateTimeOffset(1990, 1, 1, 0, 0, 0, TimeSpan.Zero);
+        // The five checked longest ago are written last, so the table's own order puts them behind the 200 newer ones.
+        foreach (var range in new[] { Enumerable.Range(5, 200), Enumerable.Range(0, 5) })
+        {
+            await Db(async db =>
+            {
+                db.Domains.AddRange(range.Select(i => new BlueMail.Domain.Tenants.TenantDomain
+                {
+                    TenantId = tenant, Domain = $"w{i:D3}-{tag}.watch.test", VerificationToken = "x", LastCheckedAt = start.AddDays(i),
+                }));
+                return await db.SaveChangesAsync();
+            });
+        }
+
+        try
+        {
+            await watch.RunOnceAsync(cutoff, default);
+            (await Db(db => db.Domains.IgnoreQueryFilters().Where(d => d.Domain.EndsWith($"-{tag}.watch.test") && d.LastCheckedAt < cutoff)
+                    .Select(d => d.Domain).OrderBy(d => d).ToListAsync()))
+                .Should().Equal(Enumerable.Range(200, 5).Select(i => $"w{i:D3}-{tag}.watch.test"), "the 200 checked longest ago go first");
+        }
+        finally
+        {
+            await Db(db => db.Domains.IgnoreQueryFilters().Where(d => d.Domain.EndsWith($"-{tag}.watch.test")).ExecuteDeleteAsync());
+        }
+    }
+
+    [Fact]
     public async Task Sign_in_and_mail_logs_are_kept_for_a_limited_time()
     {
         // Every IMAP/SMTP sign-in writes a row with the address it came from, every message one per recipient (BUG-214).

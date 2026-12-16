@@ -344,7 +344,9 @@ public sealed class DomainWatchWorker(IServiceScopeFactory scopes, ILogger<Domai
         await using var scope = scopes.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<BlueMailDbContext>();
         var service = scope.ServiceProvider.GetRequiredService<DomainService>();
-        var due = await db.Domains.IgnoreQueryFilters().Where(d => d.DeletedAt == null && (d.LastCheckedAt == null || d.LastCheckedAt < olderThan)).Take(200).ToListAsync(ct);
+        var due = await db.Domains.IgnoreQueryFilters().Where(d => d.DeletedAt == null && (d.LastCheckedAt == null || d.LastCheckedAt < olderThan))
+            .OrderBy(d => d.LastCheckedAt != null).ThenBy(d => d.LastCheckedAt).ThenBy(d => d.Id) // never checked, then oldest: domains that never get an answer cannot hold the batch
+            .Take(200).ToListAsync(ct);
         var broke = 0;
         foreach (var d in due)
         {
