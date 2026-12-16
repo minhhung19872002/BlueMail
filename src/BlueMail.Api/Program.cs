@@ -33,7 +33,8 @@ builder.Services.AddScoped<BlueMail.Application.Features.Admin.Domains.MtaStsPol
 BlueMail.Application.Jobs.JobsRegistration.AddBlueMailHangfire(builder.Services, settings.DbConnection, runServer: runJobs);
 
 // One key ring with BlueID (signed dashboard cookies must read in every API instance).
-builder.Services.AddDataProtection().SetApplicationName("bluemail").PersistKeysToDbContext<BlueMail.Infrastructure.Persistence.BlueMailDbContext>();
+builder.Services.AddDataProtection().SetApplicationName("bluemail").PersistKeysToDbContext<BlueMail.Infrastructure.Persistence.BlueMailDbContext>()
+    .ProtectKeysWithMasterKey(settings); // sealed at rest: a copy of the database alone opens nothing (BUG-239)
 var blueId = BlueIdSettings.Load(builder.Configuration);
 builder.Services.AddSingleton(blueId);
 builder.Services.AddApiAuthentication(settings, blueId);

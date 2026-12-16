@@ -6,6 +6,7 @@ using BlueMail.Domain.Admin;
 using BlueMail.Infrastructure.Persistence;
 using BlueMail.IntegrationTests.Infrastructure;
 using BlueMail.MailStore;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -416,6 +417,32 @@ public class AdminConsoleTests(StackFixture stack)
         {
             await Db(db => db.AggregateReports.IgnoreQueryFilters().Where(r => r.OrgName == tag).ExecuteDeleteAsync());
         }
+    }
+
+    [Fact]
+    public async Task Data_protection_keys_are_sealed_in_the_database()
+    {
+        // BUG-239: the key ring was stored in the clear, so a copy of the database alone could make a jobs dashboard ticket.
+        var dp = stack.Api.Services.GetRequiredService<Microsoft.AspNetCore.DataProtection.IDataProtectionProvider>().CreateProtector("test.bug239");
+        dp.Unprotect(dp.Protect("x")).Should().Be("x");
+        var rows = await Db(db => db.DataProtectionKeys.Select(k => k.Xml!).ToListAsync());
+        rows.Should().NotBeEmpty();
+        rows.Should().NotContain(x => x.Contains("<masterKey", StringComparison.Ordinal), "the key's secret is sealed with the master key");
+        rows.Should().Contain(x => x.Contains("<sealedKey", StringComparison.Ordinal));
+
+        // A key stored before the change goes at start; a revocation (no secret) stays.
+        const string unsealed = "<key id=\"00000000-0000-0000-0000-000000000239\" version=\"1\"><descriptor><descriptor><masterKey><value>AAAA</value></masterKey></descriptor></descriptor></key>";
+        const string revocation = "<revocation version=\"1\"><key id=\"00000000-0000-0000-0000-000000000240\" /><reason>test</reason></revocation>";
+        await Db(async db =>
+        {
+            db.DataProtectionKeys.AddRange(new() { FriendlyName = "bug239-unsealed", Xml = unsealed }, new() { FriendlyName = "bug239-revocation", Xml = revocation });
+            return await db.SaveChangesAsync();
+        });
+        (await Db(db => BlueMail.Infrastructure.Security.DataProtectionAtRest.DropUnsealedKeysAsync(db, default))).Should().Be(1);
+        (await Db(db => db.DataProtectionKeys.Where(k => k.FriendlyName!.StartsWith("bug239-")).Select(k => k.FriendlyName).ToListAsync()))
+            .Should().Equal("bug239-revocation");
+        await Db(db => db.DataProtectionKeys.Where(k => k.FriendlyName!.StartsWith("bug239-")).ExecuteDeleteAsync());
+        dp.Unprotect(dp.Protect("y")).Should().Be("y", "the sealed key still opens");
     }
 
     [Fact]

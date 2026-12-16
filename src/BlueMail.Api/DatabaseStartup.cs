@@ -26,6 +26,12 @@ internal static class DatabaseStartup
             db.Database.SetCommandTimeout(null);
         }
 
+        // Data Protection keys stored before they were sealed with the master key go (BUG-239): people sign in again once.
+        if (await BlueMail.Infrastructure.Security.DataProtectionAtRest.DropUnsealedKeysAsync(db, CancellationToken.None) is > 0 and var dropped)
+        {
+            log.LogWarning("Removed {Count} Data Protection key(s) stored unsealed; open web sessions must sign in again", dropped);
+        }
+
         var seeder = sp.GetRequiredService<SampleDataSeeder>();
         // The platform tenant's own domain. BM_PLATFORM_DOMAIN also names the mail host names (smtp./imap./mta-sts.), whose domain is
         // often a customer's mail domain too (docs/14: users at @mail.bluestar.com.vn): then the tenant needs another one, as domains
