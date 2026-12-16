@@ -74,7 +74,7 @@ public class ComplianceMigrationTests(StackFixture stack)
         return (p.ExitCode, output);
     }
 
-    private static readonly object Imap = new { host = "127.0.0.1", port = 55993, tls = "IMPLICIT", username = "nguon@doitac.test", password = "Doitac-Imap-Dev-1" };
+    private static readonly object Imap = new { host = "127.0.0.1", port = StackFixture.DoitacImapPort, tls = "IMPLICIT", username = "nguon@doitac.test", password = "Doitac-Imap-Dev-1" };
 
     [Fact]
     public async Task Imap_import_keeps_folders_flags_dates_and_never_imports_twice()
@@ -86,7 +86,7 @@ public class ComplianceMigrationTests(StackFixture stack)
         var test = await Data(await api.PostAsJsonAsync("/api/v1/me/imports/test", Imap));
         test.GetProperty("ok").GetBoolean().Should().BeTrue(test.ToString());
         test.GetProperty("messages").GetInt64().Should().Be(9);
-        var wrong = await Data(await api.PostAsJsonAsync("/api/v1/me/imports/test", new { host = "127.0.0.1", port = 55993, tls = "IMPLICIT", username = "nguon@doitac.test", password = "x" }));
+        var wrong = await Data(await api.PostAsJsonAsync("/api/v1/me/imports/test", new { host = "127.0.0.1", port = StackFixture.DoitacImapPort, tls = "IMPLICIT", username = "nguon@doitac.test", password = "x" }));
         wrong.GetProperty("error").GetString().Should().Be("import_auth_failed");
         (await api.PostAsJsonAsync("/api/v1/me/imports", new { host = "127.0.0.1", port = 25, tls = "IMPLICIT", username = "a", password = "b" }))
             .StatusCode.Should().Be(HttpStatusCode.BadRequest, "only IMAP ports (anti-SSRF)");

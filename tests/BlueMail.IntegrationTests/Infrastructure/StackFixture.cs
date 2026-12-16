@@ -103,7 +103,7 @@ public sealed class StackFixture : IAsyncLifetime
             ["BM_DNS_SERVERS"] = "127.0.0.1:9", // nothing answers: the domain wizard uses FakeDomainDns below
             // Import tests read the dev Dovecot of doitac.test (deploy/docker-compose.dev.yml, 127.0.0.1:55993).
             ["BM_IMPORT_ALLOW_PRIVATE"] = "true",
-            ["BM_IMPORT_PORTS"] = $"993,55993,{ImapSourcePort}",
+            ["BM_IMPORT_PORTS"] = $"993,{DoitacImapPort},{ImapSourcePort}",
             ["BM_IMPORT_TRUSTED_CERTS"] = Path.Combine(RepoRoot(), "deploy", "dev", "postfix", "tls", "cert.pem"),
         };
         foreach (var (k, v) in env)
@@ -184,6 +184,10 @@ public sealed class StackFixture : IAsyncLifetime
     }
 
     public AsyncServiceScope ApiScope() => Api.Services.CreateAsyncScope();
+
+    /// <summary>The dev Dovecot of doitac.test on the host: 55993, or BM_TEST_DOITAC_IMAP_PORT where Windows reserves that port.</summary>
+    public static int DoitacImapPort { get; } =
+        int.TryParse(Environment.GetEnvironmentVariable("BM_TEST_DOITAC_IMAP_PORT"), out var p) ? p : 55993;
 
     private FakeBlueId? _blueId;
     private WebApplicationFactory<BlueMail.Api.ApiAssemblyMarker>? _blueIdApi;

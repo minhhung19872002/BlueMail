@@ -174,6 +174,8 @@ Decisions: `docs/00-quyet-dinh-ky-thuat.md`. Bugs (including our own): `docs/08-
 - Lunar dates: `LunarCalendar.ToLunar`/`ToSolar` (UTC+7); check new expectations against a new-moon table, not memory.
 - Integration tests share one client IP: `StackFixture` sets `BM_API_RATE_PER_MINUTE` high (BUG-101). The IMAP import tests
   need the dev `doitac` and `tools` containers running (they get killed when the machine runs out of memory).
+  When Windows reserves 55993 (`netsh int ipv4 show excludedportrange protocol=tcp`), forward another loopback port to
+  10.77.0.30:993 and set `BM_TEST_DOITAC_IMAP_PORT` to it.
 - New user setting: add it to `MailSettings` (+ `Normalize` for enums/lists, a unit test), `settingsApi.ts`, the settings page,
   en/vi strings; e2e specs restore the setting in `finally`.
 
