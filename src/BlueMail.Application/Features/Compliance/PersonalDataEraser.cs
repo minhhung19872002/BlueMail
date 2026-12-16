@@ -79,6 +79,10 @@ public sealed class PersonalDataEraser(BlueMailDbContext db, PgMailStore store, 
             rows += await db.Database.ExecuteSqlRawAsync(sql, [new NpgsqlParameter("t", tenantId), new NpgsqlParameter("u", userId)], ct);
         }
 
+        // The person's own spam model was learned from their mail (word hashes a dictionary turns back into words): it goes (BUG-229).
+        rows += await db.BayesTokens.Where(b => b.Scope == (short)BlueMail.Antispam.BayesScope.User && b.ScopeId == userId).ExecuteDeleteAsync(ct);
+        rows += await db.BayesTotals.Where(b => b.Scope == (short)BlueMail.Antispam.BayesScope.User && b.ScopeId == userId).ExecuteDeleteAsync(ct);
+
         // Uploaded files expire now: the collection of expired uploads removes their stored chunks (a deleted row would leave them).
         var now = DateTimeOffset.UtcNow;
         rows += await db.Uploads.IgnoreQueryFilters().Where(u => u.TenantId == tenantId && u.UserId == userId && u.DeletedAt == null && u.ExpiresAt > now)
@@ -114,6 +118,10 @@ public sealed class PersonalDataEraser(BlueMailDbContext db, PgMailStore store, 
 
         // The organisation's mail contacts are outside people's names and numbers: they go too.
         await db.OrgContacts.IgnoreQueryFilters().Where(c => c.TenantId == tenantId).ExecuteDeleteAsync(ct);
+
+        // The organisation's spam model, learned from its people's mail (BUG-229).
+        await db.BayesTokens.Where(b => b.Scope == (short)BlueMail.Antispam.BayesScope.Tenant && b.ScopeId == tenantId).ExecuteDeleteAsync(ct);
+        await db.BayesTotals.Where(b => b.Scope == (short)BlueMail.Antispam.BayesScope.Tenant && b.ScopeId == tenantId).ExecuteDeleteAsync(ct);
 
         // Migration batches and connections (with their encrypted secrets).
         await db.MigrationBatches.IgnoreQueryFilters().Where(b => b.TenantId == tenantId).ExecuteDeleteAsync(ct);

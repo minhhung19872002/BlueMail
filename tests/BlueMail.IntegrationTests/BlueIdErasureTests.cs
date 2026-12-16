@@ -115,6 +115,13 @@ public sealed class BlueIdErasureTests(StackFixture stack)
             };
             db.CalendarItems.Add(meeting);
             db.RoomBookings.Add(new BlueMail.Domain.Calendar.RoomBooking { TenantId = tenant, RoomId = room.Id, EventId = meeting.Id, StartAt = meeting.StartAt, EndAt = meeting.EndAt });
+            // Spam models learned from their mail and from the organisation's (BUG-229).
+            foreach (var (bayesScope, id) in new[] { ((short)BlueMail.Antispam.BayesScope.User, user), ((short)BlueMail.Antispam.BayesScope.Tenant, tenant) })
+            {
+                db.BayesTokens.Add(new BayesToken { Scope = bayesScope, ScopeId = id, Token = BlueMail.Antispam.Tokenizer.Id("hopdongrieng"), Spam = 0, Ham = 1 });
+                db.BayesTotals.Add(new BayesTotal { Scope = bayesScope, ScopeId = id, SpamMessages = 0, HamMessages = 1 });
+            }
+
             await db.SaveChangesAsync();
             // A hold on one message (as compliance.f_recompute_hold_counts would set it).
             await db.Database.ExecuteSqlAsync($"UPDATE mail.messages SET legal_hold_count = 1 WHERE tenant_id = {tenant} AND id = {ids[0]}");
@@ -158,6 +165,9 @@ public sealed class BlueIdErasureTests(StackFixture stack)
         (await Db(db => db.TrustedImageSenders.IgnoreQueryFilters().CountAsync(t => t.MailboxId == mailbox))).Should().Be(0);
         (await Db(db => db.RoomBookings.IgnoreQueryFilters().CountAsync(b => b.TenantId == tenant))).Should().Be(0, "their meetings give the rooms back (BUG-227)");
         (await Db(db => db.InviteMessages.IgnoreQueryFilters().CountAsync(t => t.MailboxId == mailbox))).Should().Be(0);
+        (await Db(db => db.BayesTokens.CountAsync(t => t.ScopeId == user))).Should().Be(0, "their own spam model was learned from their mail (BUG-229)");
+        (await Db(db => db.BayesTotals.CountAsync(t => t.ScopeId == user))).Should().Be(0);
+        (await Db(db => db.BayesTokens.CountAsync(t => t.ScopeId == tenant))).Should().Be(1, "the organisation's model stays while the organisation does");
         (await Db(db => db.UserSettings.IgnoreQueryFilters().CountAsync(s => s.UserId == user))).Should().Be(0);
         (await Db(db => db.GroupMembers.IgnoreQueryFilters().CountAsync(g => g.UserId == user))).Should().Be(0, "out of every group (D40)");
         (await Db(db => db.ConfidentialMessages.IgnoreQueryFilters().CountAsync(c => c.SenderUserId == user))).Should().Be(0, "their confidential links open nothing (BUG-213)");
@@ -186,6 +196,8 @@ public sealed class BlueIdErasureTests(StackFixture stack)
         await Until(async () => await Db(db => db.Messages.IgnoreQueryFilters().CountAsync(m => m.TenantId == tenant && m.MailboxId == mailbox && m.ExpungedAt == null)) == 1,
             "only the held message stays");
         (await Db(db => db.Messages.IgnoreQueryFilters().AnyAsync(m => m.Id == held && m.ExpungedAt == null))).Should().BeTrue();
+        await Until(async () => await Db(db => db.BayesTokens.CountAsync(t => t.ScopeId == tenant || t.ScopeId == user)) == 0
+            && await Db(db => db.BayesTotals.CountAsync(t => t.ScopeId == tenant || t.ScopeId == user)) == 0, "the spam models learned from its mail go (BUG-229)");
 
         // tenant.deleted is final: a late tenant.resumed does not bring it back.
         (await Push(stack.BlueId.Set("tenant.resumed", "tenant", tid, tid, new { }))).Should().Be(HttpStatusCode.Accepted);
