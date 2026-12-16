@@ -2,6 +2,8 @@
 
 ## 2026-12-16
 
+**Tạm dừng (anh yêu cầu, 2026-12-16 ~10:45 UTC):** BUG-239..243 đã commit, đã lên VM (bản `43d2c89`, health 200); cây làm việc sạch. Việc tiếp theo: (1) sao lưu hằng đêm — chờ anh cho sửa crontab của `hung` (dòng cron trong docs/14 mục 7); (2) P10-18 — chờ "thử lại phạm vi" (chạy `D:\Source\_dev\tmp-bluemail\run-scope2.ps1` trong cửa sổ hiện); (3) TXT `blueid-verify` cho `mail.bluestar.com.vn` ở PA Vietnam, rồi nhắn phiên BlueID xác minh; (4) VNPT: PTR + mở 25/465/587/993; (5) on-demand TLS trên Caddy dùng chung khi khách đầu tiên chuyển MX (docs/14); (6) rà gói phụ thuộc có lỗ hổng (`dotnet list package --vulnerable`, `npm audit`) — chưa chạy xong.
+
 **Đã xong (trên `main`):**
 - `cd85bab` BUG-219..224, `3e65542` BUG-225.
 - BUG-226 (thư đã expunge không còn nội dung trong PostgreSQL; migration `20261215120000_ScrubExpungedMessages`), BUG-227 (đặt phòng
