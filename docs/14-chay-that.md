@@ -190,7 +190,7 @@ Các bước (phiên này làm, sau khi anh đồng ý; phối hợp phiên Driv
 một lần trên máy khác trong tuần đầu.
 Trạng thái 2026-12-16: `deploy/vm/bluemail.sh backup` chạy được (15 giây, dump 146 bảng đọc lại được, vào `~/bluemail-backups/nightly`, giữ 7 bản). **Chưa có dòng cron**: cần anh cho phép sửa crontab của `hung` để thêm `40 19 * * * cd /home/hung/BlueMail && flock -n /tmp/bluemail-backup.lock sh deploy/vm/bluemail.sh backup >> /home/hung/bluemail-backups/nightly.log 2>&1` (02:40 giờ VN). Chưa có bản ngoài VM.
 
-Kiểm 2026-12-16 (bản 6a1263f): header bảo mật đủ (HSTS, CSP, nosniff, frame DENY). `mta-sts.mail.bluestar.com.vn` trả 404 cho tới khi tên miền `mail.bluestar.com.vn` được BlueID xác minh (TXT) và đồng bộ sang — đúng thiết kế. Đồng bộ BlueID đã đưa sang hai tenant mẫu (`acme.test` 40 người, `bluemail.test` 45 người, 22 hộp thư) từ BlueID bản thật: đã hỏi phiên BlueID; dọn ở BlueID (tenant.deleted) thì BlueMail tự xoá bản sao.
+Kiểm 2026-12-16 (bản 6a1263f): header bảo mật đủ (HSTS, CSP, nosniff, frame DENY). `mta-sts.mail.bluestar.com.vn` trả 404 cho tới khi tên miền `mail.bluestar.com.vn` được BlueID xác minh (TXT) và đồng bộ sang — đúng thiết kế. Đồng bộ BlueID đã đưa sang hai tenant mẫu (`acme.test` 40 người, `bluemail.test` 45 người, 22 hộp thư) từ BlueID bản thật. BlueID đã tắt dữ liệu mẫu, treo hai tenant (BlueMail nhận `tenant.suspended`: SUSPENDED) và hẹn xoá sau 7 ngày; `tenant.deleted` tới khoảng 2026-12-23 10:00 UTC thì BlueMail tự xoá bản sao.
 
 **Giám sát**: Docker healthcheck có sẵn (`/health/ready` mỗi dịch vụ); thêm một dịch vụ kiểm từ ngoài (anh chọn: UptimeRobot hoặc
 tương tự) gọi `https://mail.bluestar.com.vn/health` và TCP 25/993 mỗi 5 phút, báo về email/Zalo ngoài BlueMail. Trong BlueMail:
