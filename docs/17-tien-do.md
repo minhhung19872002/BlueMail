@@ -15,6 +15,7 @@
 - BUG-232: chi tiết lỗi nhập từ nguồn được cắt cho vừa cột; nhóm 3 xanh trừ hai test vướng cổng.
 - BUG-233: `disposition` của báo cáo DMARC nhận về được cắt cho vừa cột; 1355 unit test xanh.
 - BUG-234: quyền chỉ gửi trên hộp thư dùng chung không còn thấy người gửi gần đây và danh sách tạm ẩn; rà 137 endpoint `[SelfGuarded]` không thấy lỗi nặng hơn. Nhóm 5, 6 xanh.
+- BUG-240: thiếu quyền trên hộp thư đã mở trả 403 thay vì 500.
 - BUG-239: khoá Data Protection niêm phong bằng khoá chủ trong CSDL; bản sao CSDL một mình không còn làm được vé bảng điều khiển job.
 - BUG-238: bắt tay TLS của IMAP 993 có giới hạn thời gian; khách bỏ đi giữa chừng không còn ghi thành lỗi.
 - BUG-237: nhóm liên hệ tối đa 500 mỗi người, cả khi tạo tay, nhập vCard và di chuyển từ đám mây.

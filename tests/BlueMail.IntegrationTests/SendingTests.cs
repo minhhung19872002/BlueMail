@@ -1042,7 +1042,7 @@ public class SendingTests(StackFixture stack)
             .EnsureSuccessStatusCode();
         (await Data(await tomas.GetAsync($"/api/v1/mail/compose/suggest?q=news.{tag}&mailboxId={sharedId}"))).EnumerateArray()
             .Should().NotContain(s => s.GetProperty("kind").GetString() == "recent", "who writes to the shared mailbox is its mail");
-        (await tomas.GetAsync($"/api/v1/mail/snoozed?mailboxId={sharedId}")).IsSuccessStatusCode.Should().BeFalse();
+        (await tomas.GetAsync($"/api/v1/mail/snoozed?mailboxId={sharedId}")).StatusCode.Should().Be(HttpStatusCode.Forbidden, "a refusal, not a server fault (BUG-240)");
 
         // Someone without a grant cannot open it.
         (await jonas.GetAsync($"/api/v1/mail/conversations?mailboxId={sharedId}&limit=10")).IsSuccessStatusCode.Should().BeFalse();

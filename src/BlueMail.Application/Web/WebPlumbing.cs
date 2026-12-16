@@ -134,6 +134,11 @@ public sealed class ErrorHandlingMiddleware(RequestDelegate next, ILogger<ErrorH
         {
             await Problems.WriteAsync(http, ex.Status, ex.Code, ex.Args);
         }
+        catch (BlueMail.MailStore.MailboxAccessDeniedException) when (!http.Response.HasStarted)
+        {
+            // A right the caller does not hold on an opened mailbox (send-as only, read only): a refusal, never a 500 (BUG-240).
+            await Problems.WriteAsync(http, HttpStatusCode.Forbidden, "forbidden");
+        }
         catch (BadHttpRequestException ex) when (!http.Response.HasStarted)
         {
             await Problems.WriteAsync(http, (HttpStatusCode)ex.StatusCode, "bad_request");
