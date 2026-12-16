@@ -21,8 +21,9 @@ mail.bluestar.com.vn {
 	handle /hangfire* {
 		reverse_proxy bluemail-api-1:8080
 	}
-	# Sign-in through BlueID, done by the API as a backend-for-frontend (docs/13 3.3), and BlueID's calls to BlueMail.
-	@blueid path /signin /signout /signin-oidc /signout-callback-oidc /blueid/*
+	# Sign-in through BlueID, done by the API as a backend-for-frontend (docs/13 3.3), BlueID's calls to BlueMail, and the
+	# admin center contract (/blueadmin/v1, docs/15).
+	@blueid path /signin /signout /signin-oidc /signout-callback-oidc /blueid/* /blueadmin/*
 	handle @blueid {
 		reverse_proxy bluemail-api-1:8080
 	}
