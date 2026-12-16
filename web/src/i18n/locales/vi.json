@@ -812,6 +812,7 @@
       "no_action": "không có hành động",
       "unknown_property": "bỏ qua thiết lập không hỗ trợ:",
       "too_many_labels": "không thêm nhãn vì đã đạt số nhãn tối đa:",
+      "too_many_filters": "không nhập vì đã đạt số bộ lọc tối đa:",
       "forward_not_verified": "bỏ chuyển tiếp vì địa chỉ chưa xác minh:"
     },
     "moveUp": "Chuyển lên",

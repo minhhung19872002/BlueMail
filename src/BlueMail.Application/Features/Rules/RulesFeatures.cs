@@ -254,10 +254,18 @@ public sealed class ImportFiltersHandler(MailboxOpener opener, BlueMailDbContext
         var owner = await contexts.ForMailboxAsync(access.TenantId, access.MailboxId, access.ActorUserId, ct);
         var verified = await db.ForwardingAddresses.AsNoTracking().Where(x => x.UserId == access.ActorUserId && x.VerifiedAt != null).Select(x => x.TargetEmail).ToListAsync(ct);
         var next = await db.Filters.Where(f => f.MailboxId == access.MailboxId).MaxAsync(f => (int?)f.SortOrder, ct) ?? 0;
+        // The same limit as one at a time: every filter runs on every incoming message (BUG-236).
+        var room = FilterRules.MaxFilters - await db.Filters.CountAsync(f => f.MailboxId == access.MailboxId, ct);
         var imported = 0;
         for (var i = 0; i < filters.Count; i++)
         {
             var f = filters[i];
+            if (imported >= room)
+            {
+                problems.Add(new ImportProblemDto(i + 1, "too_many_filters", f.Criteria));
+                continue;
+            }
+
             try
             {
                 SearchContexts.Parse(f.Criteria, owner);

@@ -439,6 +439,21 @@ public partial class RulesTests(StackFixture stack)
         imported.GetProperty("imported").GetInt32().Should().BeGreaterThan(0);
         var all = await Data(await api.GetAsync("/api/v1/mail/filters"));
         all.EnumerateArray().Count(f => f.GetProperty("criteria").GetString()!.Contains(tag, StringComparison.Ordinal)).Should().Be(2);
+
+        // An import keeps to the limit of filters made one at a time: every filter runs on every incoming message (BUG-236).
+        var have = all.GetArrayLength();
+        var many = new StringBuilder("<?xml version='1.0' encoding='UTF-8'?><feed xmlns='http://www.w3.org/2005/Atom' xmlns:apps='http://schemas.google.com/apps/2006'>");
+        for (var i = 0; i < BlueMail.Application.Features.Rules.FilterRules.MaxFilters - have + 3; i++)
+        {
+            many.Append($"<entry><category term='filter'/><apps:property name='hasTheWord' value='{tag}n{i}'/><apps:property name='shouldStar' value='true'/></entry>");
+        }
+
+        using var bulk = new MultipartFormDataContent { { new ByteArrayContent(Encoding.UTF8.GetBytes(many.Append("</feed>").ToString())), "file", "mailFilters.xml" } };
+        var capped = await Data(await api.PostAsync("/api/v1/mail/filters/import", bulk));
+        capped.GetProperty("imported").GetInt32().Should().Be(BlueMail.Application.Features.Rules.FilterRules.MaxFilters - have);
+        capped.GetProperty("problems").EnumerateArray().Count(p => p.GetProperty("code").GetString() == "too_many_filters").Should().Be(3);
+        (await Data(await api.GetAsync("/api/v1/mail/filters"))).GetArrayLength().Should().Be(BlueMail.Application.Features.Rules.FilterRules.MaxFilters);
+        await Db(db => db.Filters.IgnoreQueryFilters().Where(f => f.Criteria.Contains(tag + "n")).ExecuteDeleteAsync());
     }
 
     [Fact]
