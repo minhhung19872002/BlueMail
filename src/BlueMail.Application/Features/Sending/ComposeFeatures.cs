@@ -393,10 +393,10 @@ public sealed class SuggestRecipientsHandler(MailboxOpener opener, BlueMailDbCon
             .OrderBy(u => u.DisplayName).Take(8).Select(u => new SuggestedAddress(u.DisplayName, u.PrimaryEmail, "user")).ToListAsync(ct);
         var groups = await db.Groups.AsNoTracking().Where(g => g.TenantId == access.TenantId && g.DeletedAt == null &&
                 (EF.Functions.ILike(g.Email, like) || EF.Functions.ILike(g.Name, like)))
-            .Take(4).Select(g => new SuggestedAddress(g.Name, g.Email, "group")).ToListAsync(ct);
+            .OrderBy(g => g.Name).ThenBy(g => g.Email).Take(4).Select(g => new SuggestedAddress(g.Name, g.Email, "group")).ToListAsync(ct);
         var shared = await db.SharedMailboxes.AsNoTracking().Where(s => s.TenantId == access.TenantId && s.DeletedAt == null &&
                 (EF.Functions.ILike(s.Email, like) || EF.Functions.ILike(s.Name, like)))
-            .Take(4).Select(s => new SuggestedAddress(s.Name, s.Email, "shared")).ToListAsync(ct);
+            .OrderBy(s => s.Name).ThenBy(s => s.Email).Take(4).Select(s => new SuggestedAddress(s.Name, s.Email, "shared")).ToListAsync(ct);
         // The organisation's mail contacts (P-MAIL-12) are in the address book like Outlook's GAL contacts.
         var orgContacts = await db.OrgContacts.AsNoTracking().Where(c => c.TenantId == access.TenantId && !c.HiddenFromDirectory &&
                 (EF.Functions.ILike(c.Email, like) || EF.Functions.ILike(EF.Functions.Unaccent(c.DisplayName), EF.Functions.Unaccent(like))))

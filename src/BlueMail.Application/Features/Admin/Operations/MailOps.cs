@@ -90,6 +90,7 @@ public sealed class GetTraceDetailHandler(BlueMailDbContext db) : IRequestHandle
             var copies = await (from m in db.Messages.AsNoTracking()
                                 join b in db.Mailboxes.AsNoTracking() on m.MailboxId equals b.Id
                                 where m.RfcMessageId == mid
+                                orderby m.Id
                                 select new
                                 {
                                     m.Id, m.AuthResults, m.SpamScore, m.SpamReport,
@@ -104,6 +105,7 @@ public sealed class GetTraceDetailHandler(BlueMailDbContext db) : IRequestHandle
             ? await (from r in db.OutboundRecipients.AsNoTracking()
                      join m in db.OutboundMessages.AsNoTracking() on r.OutboundMessageId equals m.Id
                      where m.RfcMessageId == rid
+                     orderby r.Id
                      select new QueueItemDto(r.Id, r.Rcpt, r.Domain, r.Status.ToString().ToUpper(), r.Attempts, r.NextAttemptAt, r.LastResponse, r.LastMx, m.EnvelopeFrom,
                          m.RfcMessageId, m.CreatedAt)).Take(100).ToListAsync(ct)
             : [];

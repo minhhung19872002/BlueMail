@@ -107,7 +107,7 @@ public sealed partial class ListEventsHandler(BlueMailDbContext db, ICurrentUser
     private async Task<IEnumerable<EventOccurrenceDto>> BirthdaysAsync(DateTimeOffset from, DateTimeOffset to, CancellationToken ct)
     {
         var people = await db.Contacts.AsNoTracking().Where(c => c.UserId == me.UserId && !c.IsAutoSaved && (c.Birthday != null || c.Anniversary != null))
-            .Select(c => new { c.Id, c.DisplayName, c.Birthday, c.Anniversary }).Take(25_000).ToListAsync(ct);
+            .OrderBy(c => c.Id).Select(c => new { c.Id, c.DisplayName, c.Birthday, c.Anniversary }).Take(25_000).ToListAsync(ct);
         var culture = CultureInfo.CurrentUICulture;
         var list = new List<EventOccurrenceDto>();
         // Outlook shows contacts' anniversaries the same way as their birthdays.
@@ -640,12 +640,12 @@ public sealed class FreeBusyHandler(BlueMailDbContext db) : IRequestHandler<Free
         var items = await db.CalendarItems.AsNoTracking()
             .Where(e => ids.Contains(e.UserId) && e.Status != "CANCELLED" && e.MyResponse != "DECLINED" && !ShowAs.Available.Contains(e.ShowAs) && e.StartAt < to
                         && (e.RecurrenceRule != null || e.EndAt > from))
-            .Take(10_000).ToListAsync(ct);
+            .OrderBy(e => e.StartAt).ThenBy(e => e.Id).Take(10_000).ToListAsync(ct);
         // Rooms of the organisation: busy when booked (Room Finder).
         var rooms = await db.Rooms.AsNoTracking().Where(r => wanted.Contains(r.Email) && !r.Disabled).Select(r => new { r.Id, r.Email }).ToListAsync(ct);
         var roomIds = rooms.Select(r => r.Id).ToList();
         var bookings = roomIds.Count == 0 ? []
-            : await db.RoomBookings.AsNoTracking().Where(b => roomIds.Contains(b.RoomId) && b.StartAt < to && b.EndAt > from).Take(10_000).ToListAsync(ct);
+            : await db.RoomBookings.AsNoTracking().Where(b => roomIds.Contains(b.RoomId) && b.StartAt < to && b.EndAt > from).OrderBy(b => b.StartAt).ThenBy(b => b.Id).Take(10_000).ToListAsync(ct);
         var result = new List<FreeBusyDto>();
         foreach (var address in wanted)
         {

@@ -67,7 +67,15 @@ public static class InfrastructureServices
         services.AddDbContext<BlueMailDbContext>(o => o
             .UseNpgsql(settings.DbConnection, npg => npg.MigrationsHistoryTable("__ef_migrations", "public"))
             .UseSnakeCaseNamingConvention()
-            .UseOpenIddict<Guid>());
+            .UseOpenIddict<Guid>()
+            // Tests make EF's warning about Take without OrderBy an error: an unordered batch can take the same rows for ever.
+            .ConfigureWarnings(w =>
+            {
+                if (Environment.GetEnvironmentVariable("BM_EF_STRICT") == "true")
+                {
+                    w.Throw(Microsoft.EntityFrameworkCore.Diagnostics.CoreEventId.RowLimitingOperationWithoutOrderByWarning);
+                }
+            }));
 
         services.AddSingleton(KeyService.FromBase64(settings.MasterKeyBase64));
         services.AddSingleton<TenantKeyProvider>();

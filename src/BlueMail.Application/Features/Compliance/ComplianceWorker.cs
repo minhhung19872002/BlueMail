@@ -197,7 +197,7 @@ public sealed class ComplianceWorker(IServiceScopeFactory scopes, ILogger<Compli
 
         var exports = sp.GetRequiredService<ExportStore>();
         foreach (var e in await db.DataExports.IgnoreQueryFilters().Where(e => e.Status == JobStatus.Done && e.ExpiresAt < DateTimeOffset.UtcNow && e.Chunks > 0)
-                     .Take(100).ToListAsync(ct))
+                     .OrderBy(e => e.ExpiresAt).Take(100).ToListAsync(ct))
         {
             await exports.DeleteAsync(e.TenantId, e.Id, e.Chunks, ct);
             e.Chunks = 0;

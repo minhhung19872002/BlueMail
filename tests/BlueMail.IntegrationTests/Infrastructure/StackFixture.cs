@@ -93,6 +93,7 @@ public sealed class StackFixture : IAsyncLifetime
             // Every test reaches the API from the same in-process "client IP": the per-IP limit (600/min in production) would
             // throttle the suite itself once it has enough tests. No test exercises that limit.
             ["BM_API_RATE_PER_MINUTE"] = "100000",
+            ["BM_EF_STRICT"] = "true",
             ["BM_LOG_DIR"] = Path.Combine(Path.GetTempPath(), "bluemail-tests-" + Guid.NewGuid().ToString("N")),
             ["BM_PLATFORM_ADMIN_EMAIL"] = PlatformAdmin,
             ["BM_PLATFORM_ADMIN_PASSWORD"] = PlatformAdminPassword,
