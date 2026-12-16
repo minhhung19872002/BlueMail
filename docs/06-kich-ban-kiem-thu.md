@@ -378,6 +378,7 @@ bằng `cleanup.sql`); đo qua HTTP thật: `tests/perf/api_latency.py` (hoặc 
 | P13-24 | Fuzz lại các đích mới với seed khác | `BM_FUZZ_SEED=7`, 10 phút mỗi đích: search, contacts, inbound, html, records, spam, smime (chuỗi đột biến khác hẳn seed mặc định) | Không ngoại lệ, không treo | 7/7 sạch (2026-12-15) ✅ |
 | P13-25 | Fuzz lại các đích cũ với seed khác | `BM_FUZZ_SEED=7`, 5 phút mỗi đích: mime, mime-headers, dns, dkim, scanner, smtp, text, imap, auth-results, icalendar | Không ngoại lệ, không treo | auth-results tìm ra BUG-159 (`\` cuối dữ liệu trong comment, qua BDAT tới MX); sau sửa auth-results 5 phút sạch; 9 đích còn lại sạch (2026-12-15) ✅ |
 | P13-26 | Fuzz cả 17 đích với seed thứ ba, sau các bản sửa BUG-163…173 | `BM_FUZZ_SEED=13`: imap, scanner 4 phút; html, records, icalendar, contacts, spam, smime, search, inbound, dns, dkim, smtp, text, mime, mime-headers, auth-results 3 phút | Không ngoại lệ, không treo | 17/17 sạch (2026-12-15) ✅ |
+| P13-27 | Fuzz lại `icalendar` sau khi máy khởi động lại | 4 phút `BM_FUZZ_SEED=20261216` + 4 phút seed mặc định (`BM_FUZZ_ITERATIONS=100000000`) | Không ngoại lệ, không treo, không vượt bộ nhớ | 2/2 sạch (2026-12-16) ✅ |
 
 ## Giống Outlook trên web (yêu cầu thêm của chủ sản phẩm, 2026-11-24)
 
