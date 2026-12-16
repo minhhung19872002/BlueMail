@@ -316,7 +316,7 @@ internal sealed partial class ImportRun
     private async Task CloudContactsAsync(ICloudSource source, WorkloadCounts counts, CancellationToken ct)
     {
         _folder = "Contacts";
-        var groups = new Dictionary<string, Guid>(StringComparer.OrdinalIgnoreCase);
+        var groups = new Dictionary<string, Guid?>(StringComparer.OrdinalIgnoreCase);
         await foreach (var c in source.ContactsAsync(ct))
         {
             try
@@ -360,13 +360,23 @@ internal sealed partial class ImportRun
                 var groupNames = (c.Folder is { Length: > 0 } folder && known is null ? [folder] : Enumerable.Empty<string>()).Concat(c.Card.Categories);
                 foreach (var folderOrGroup in groupNames.Distinct(StringComparer.Ordinal))
                 {
-                    if (!groups.TryGetValue(folderOrGroup, out var groupId))
+                    if (!groups.TryGetValue(folderOrGroup, out var found))
                     {
                         var name = folderOrGroup.Length > 100 ? folderOrGroup[..100] : folderOrGroup;
-                        groupId = await _db.ContactGroups.IgnoreQueryFilters()
-                            .Where(g => g.UserId == job.UserId && g.DeletedAt == null && g.Name.ToLower() == name.ToLower()).Select(g => (Guid?)g.Id).FirstOrDefaultAsync(ct)
-                            ?? _db.ContactGroups.Add(new ContactGroup { Id = Guid.NewGuid(), TenantId = job.TenantId, UserId = job.UserId, Name = name, CreatedAt = DateTimeOffset.UtcNow }).Entity.Id;
-                        groups[folderOrGroup] = groupId;
+                        found = await _db.ContactGroups.IgnoreQueryFilters()
+                            .Where(g => g.UserId == job.UserId && g.DeletedAt == null && g.Name.ToLower() == name.ToLower()).Select(g => (Guid?)g.Id).FirstOrDefaultAsync(ct);
+                        if (found is null && await _db.ContactGroups.IgnoreQueryFilters().CountAsync(g => g.UserId == job.UserId && g.DeletedAt == null, ct)
+                                < SaveContactGroupHandler.MaxGroups)
+                        {
+                            found = _db.ContactGroups.Add(new ContactGroup { Id = Guid.NewGuid(), TenantId = job.TenantId, UserId = job.UserId, Name = name, CreatedAt = DateTimeOffset.UtcNow }).Entity.Id;
+                        }
+
+                        groups[folderOrGroup] = found;
+                    }
+
+                    if (found is not { } groupId)
+                    {
+                        continue; // at the most groups (BUG-237): the contact comes without this one
                     }
 
                     if (!await _db.ContactGroupMembers.AnyAsync(m => m.GroupId == groupId && m.ContactId == target.Id, ct))

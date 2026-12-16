@@ -182,6 +182,7 @@
   "error.contact_empty": "Enter a name or an email address.",
   "error.contact_not_found": "Contact not found.",
   "error.too_many_contacts": "You have reached the maximum number of contacts.",
+  "error.too_many_groups": "You have reached the maximum number of contact groups.",
   "error.too_many_signatures": "You have reached the maximum number of signatures.",
   "error.too_many_templates": "You have reached the maximum number of templates.",
   "error.photo_not_image": "The photo must be a JPEG or PNG image.",

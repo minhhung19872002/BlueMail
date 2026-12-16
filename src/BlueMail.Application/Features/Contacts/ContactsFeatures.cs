@@ -274,9 +274,17 @@ public sealed class SaveContactGroupValidator : AbstractValidator<SaveContactGro
 
 public sealed class SaveContactGroupHandler(BlueMailDbContext db, ICurrentUser me) : IRequestHandler<SaveContactGroupCommand, Guid>
 {
+    /// <summary>Groups per person, by any way they are made (by hand, a file's categories, a migration; BUG-237).</summary>
+    public const int MaxGroups = 500;
+
     public async Task<Guid> Handle(SaveContactGroupCommand c, CancellationToken ct)
     {
         var name = c.Name.Trim();
+        if (c.Id is null && await db.ContactGroups.CountAsync(g => g.UserId == me.UserId, ct) >= MaxGroups)
+        {
+            throw AppException.BadRequest("too_many_groups");
+        }
+
         if (await db.ContactGroups.AnyAsync(g => g.UserId == me.UserId && g.Name == name && g.Id != (c.Id ?? Guid.Empty), ct))
         {
             throw AppException.Conflict("group_exists");
@@ -335,7 +343,7 @@ public sealed class ImportContactsHandler(BlueMailDbContext db, ICurrentUser me,
         }
 
         var (created, merged, skipped) = (0, 0, 0);
-        var groupIds = new Dictionary<string, Guid>(StringComparer.Ordinal);
+        var groupIds = new Dictionary<string, Guid?>(StringComparer.Ordinal);
         // The bound is for all of a person's contacts, not each file (BUG-224): new ones stop at MaxContacts, merges go on.
         var room = SaveContactHandler.MaxContacts - await db.Contacts.CountAsync(x => x.UserId == me.UserId, ct);
         foreach (var card in cards.Take(SaveContactHandler.MaxContacts))
@@ -391,10 +399,15 @@ public sealed class ImportContactsHandler(BlueMailDbContext db, ICurrentUser me,
             // CATEGORIES: the groups of those names, made when missing (as Outlook and Google export their groups).
             foreach (var name in card.Categories)
             {
-                if (!groupIds.TryGetValue(name, out var groupId))
+                if (!groupIds.TryGetValue(name, out var found))
                 {
-                    groupId = await GroupAsync(name, ct);
-                    groupIds[name] = groupId;
+                    found = await GroupAsync(name, ct);
+                    groupIds[name] = found;
+                }
+
+                if (found is not { } groupId)
+                {
+                    continue; // at the most groups: the contact comes without this one
                 }
 
                 if (!await db.ContactGroupMembers.AnyAsync(m => m.GroupId == groupId && m.ContactId == existing.Id, ct))
@@ -408,11 +421,16 @@ public sealed class ImportContactsHandler(BlueMailDbContext db, ICurrentUser me,
         return new ImportContactsResult(created, merged, skipped);
     }
 
-    private async Task<Guid> GroupAsync(string name, CancellationToken ct)
+    private async Task<Guid?> GroupAsync(string name, CancellationToken ct)
     {
         if (await db.ContactGroups.Where(g => g.UserId == me.UserId && g.Name == name).Select(g => (Guid?)g.Id).FirstOrDefaultAsync(ct) is { } id)
         {
             return id;
+        }
+
+        if (await db.ContactGroups.CountAsync(g => g.UserId == me.UserId, ct) >= SaveContactGroupHandler.MaxGroups)
+        {
+            return null;
         }
 
         var row = db.ContactGroups.Add(new ContactGroup { TenantId = me.TenantId, UserId = me.UserId, Name = name }).Entity;

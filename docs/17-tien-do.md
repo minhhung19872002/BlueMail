@@ -15,6 +15,7 @@
 - BUG-232: chi tiết lỗi nhập từ nguồn được cắt cho vừa cột; nhóm 3 xanh trừ hai test vướng cổng.
 - BUG-233: `disposition` của báo cáo DMARC nhận về được cắt cho vừa cột; 1355 unit test xanh.
 - BUG-234: quyền chỉ gửi trên hộp thư dùng chung không còn thấy người gửi gần đây và danh sách tạm ẩn; rà 137 endpoint `[SelfGuarded]` không thấy lỗi nặng hơn. Nhóm 5, 6 xanh.
+- BUG-237: nhóm liên hệ tối đa 500 mỗi người, cả khi tạo tay, nhập vCard và di chuyển từ đám mây.
 - BUG-236: nhập bộ lọc Gmail giữ giới hạn 1000 bộ lọc như khi tạo từng cái.
 - BUG-235: ngày hoạt động của từng người chỉ giữ 182 ngày (cộng ngày mới nhất); nhóm 1 xanh.
 - Fuzz `icalendar` 2 × 4 phút (seed mới + mặc định) sạch (docs/06 P13-27); 16 đích còn lại 2 phút mỗi đích với seed mới sạch (P13-28).

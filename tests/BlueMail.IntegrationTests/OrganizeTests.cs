@@ -333,6 +333,35 @@ public class OrganizeTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task Contact_groups_are_bounded_however_they_are_made()
+    {
+        // BUG-237: groups had no limit by hand, and a file's CATEGORIES made one per name, any number of times.
+        var (tenant, _, _) = await MailboxOf("hoa@bluemail.test");
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        var email = $"groups-{tag}@bluemail.test";
+        var user = await stack.SignInNewPersonAsync(tenant, email);
+        using var api = stack.BlueIdClient(stack.BlueId.UserToken(user.ToString(), tenant.ToString(), email, licenses: ["mail.standard"]));
+        const int max = BlueMail.Application.Features.Contacts.SaveContactGroupHandler.MaxGroups;
+        await Db(async db =>
+        {
+            db.ContactGroups.AddRange(Enumerable.Range(0, max - 1).Select(i => new BlueMail.Domain.Contacts.ContactGroup { TenantId = tenant, UserId = user, Name = $"g{i}" }));
+            return await db.SaveChangesAsync();
+        });
+
+        await Data(await api.PostAsJsonAsync("/api/v1/contacts/groups", new { name = "the last one" }));
+        var over = await api.PostAsJsonAsync("/api/v1/contacts/groups", new { name = "one too many" });
+        over.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await over.Content.ReadAsStringAsync()).Should().Contain("too_many_groups");
+
+        var vcf = $"BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Ba {tag}\r\nEMAIL:ba.{tag}@partner.test\r\nCATEGORIES:the last one,new from a file\r\nEND:VCARD\r\n";
+        using var form = new MultipartFormDataContent { { new ByteArrayContent(Encoding.UTF8.GetBytes(vcf)), "file", "contacts.vcf" } };
+        (await Data(await api.PostAsync("/api/v1/contacts/import", form))).GetProperty("created").GetInt32().Should().Be(1, "the contact still comes");
+        (await Db(db => db.ContactGroups.IgnoreQueryFilters().CountAsync(g => g.UserId == user))).Should().Be(max);
+        (await Db(db => (from m in db.ContactGroupMembers.IgnoreQueryFilters() join g in db.ContactGroups.IgnoreQueryFilters() on m.GroupId equals g.Id
+                         where g.UserId == user select g.Name).ToListAsync())).Should().Equal("the last one");
+    }
+
+    [Fact]
     public async Task People_I_write_to_become_other_contacts_counted_once_per_send()
     {
         var tag = Guid.NewGuid().ToString("N")[..8];

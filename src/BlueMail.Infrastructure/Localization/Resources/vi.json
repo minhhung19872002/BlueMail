@@ -182,6 +182,7 @@
   "error.contact_empty": "Hãy nhập tên hoặc địa chỉ thư.",
   "error.contact_not_found": "Không tìm thấy liên hệ.",
   "error.too_many_contacts": "Bạn đã đạt số liên hệ tối đa.",
+  "error.too_many_groups": "Bạn đã đạt số nhóm liên hệ tối đa.",
   "error.too_many_signatures": "Bạn đã đạt số chữ ký tối đa.",
   "error.too_many_templates": "Bạn đã đạt số mẫu thư tối đa.",
   "error.photo_not_image": "Ảnh phải là JPEG hoặc PNG.",
