@@ -150,6 +150,28 @@ public class SmtpClientTests
     }
 
     [Fact]
+    public async Task An_implicit_tls_client_that_never_finishes_the_handshake_ends_quietly()
+    {
+        // BUG-243: port 465 (and STARTTLS) gave up the handshake after its time limit with an OperationCanceledException that
+        // left RunAsync as an unhandled connection error, like BUG-238 on IMAP.
+        using var cert = Cert();
+        var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        using var silent = new TcpClient();
+        await silent.ConnectAsync(IPAddress.Loopback, port);
+        using var accepted = await listener.AcceptTcpClientAsync();
+        listener.Stop();
+        var session = new SmtpServerSession(new SmtpServerOptions { Hostname = "smtp.test", MaxMessageBytes = 1_000_000 }, new Capture(),
+            new SmtpEnvelope { RemoteAddress = IPAddress.Loopback });
+        var run = new SmtpTransport(accepted.GetStream(), session,
+            new SmtpTransportOptions { Certificate = () => cert, ImplicitTls = true, TlsHandshakeTimeout = TimeSpan.FromSeconds(1) }, NullLogger.Instance).RunAsync(default);
+        var done = await Task.WhenAny(run, Task.Delay(TimeSpan.FromSeconds(20)));
+        done.Should().BeSameAs(run, "the handshake has a time limit");
+        await run; // no exception: a client that left is not a server fault
+    }
+
+    [Fact]
     public async Task Our_client_and_server_agree_byte_for_byte_with_tls_bdat_and_per_recipient_results()
     {
         using var cert = Cert();

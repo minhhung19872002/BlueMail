@@ -15,6 +15,7 @@ public sealed record SmtpTransportOptions
     public TimeSpan PreGreetDelay { get; init; } = TimeSpan.Zero;
     public Func<X509Certificate2?>? Certificate { get; init; }
     public bool ImplicitTls { get; init; }
+    public TimeSpan TlsHandshakeTimeout { get; init; } = TimeSpan.FromSeconds(30);
 }
 
 /// <summary>
@@ -94,6 +95,11 @@ public sealed class SmtpTransport(Stream stream, SmtpServerSession session, Smtp
         {
             logger.LogDebug(ex, "SMTP connection from {Ip} ended", session.Envelope.RemoteAddress);
         }
+        catch (OperationCanceledException ex) when (!ct.IsCancellationRequested)
+        {
+            // The TLS handshake's time limit: the client went silent, not a server fault (BUG-243).
+            logger.LogDebug(ex, "SMTP TLS handshake from {Ip} did not complete", session.Envelope.RemoteAddress);
+        }
         finally
         {
             await _reader.CompleteAsync();
@@ -134,7 +140,7 @@ public sealed class SmtpTransport(Stream stream, SmtpServerSession session, Smtp
         await _reader.CompleteAsync();
         var ssl = new SslStream(_stream, leaveInnerStreamOpen: false);
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        cts.CancelAfter(TimeSpan.FromSeconds(30));
+        cts.CancelAfter(options.TlsHandshakeTimeout);
         await ssl.AuthenticateAsServerAsync(new SslServerAuthenticationOptions
         {
             ServerCertificate = cert,
