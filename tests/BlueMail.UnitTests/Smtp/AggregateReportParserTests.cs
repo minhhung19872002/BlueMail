@@ -127,6 +127,15 @@ public sealed class AggregateReportParserTests
     }
 
     [Fact]
+    public void A_disposition_longer_than_its_column_is_cut()
+    {
+        // Anyone can send a report; a value too long for disposition (20) made the whole message fail at saving (BUG-233).
+        var odd = DmarcXml.Replace("<disposition>none</disposition>", "<disposition>" + new string('Q', 5000) + "</disposition>", StringComparison.Ordinal);
+        var rows = AggregateReportParser.Parse(Mail("application/xml", "r.xml", Encoding.UTF8.GetBytes(odd))).Should().ContainSingle().Subject.Rows;
+        rows.Should().OnlyContain(r => r.Disposition == new string('q', 20));
+    }
+
+    [Fact]
     public void A_report_that_inflates_past_the_limit_is_dropped()
     {
         using var ms = new MemoryStream();

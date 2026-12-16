@@ -153,7 +153,8 @@ public static class AggregateReportParser
                 Text(row, "source_ip"),
                 long.Parse(Text(row, "count"), CultureInfo.InvariantCulture),
                 0,
-                Optional(evaluated, "disposition")?.ToLowerInvariant(),
+                // none / quarantine / reject; the column holds 20 and anyone can send a report (BUG-233).
+                Optional(evaluated, "disposition") is { } disposition ? disposition[..Math.Min(disposition.Length, 20)].ToLowerInvariant() : null,
                 Optional(evaluated, "dkim") is { } dk ? dk.Equals("pass", StringComparison.OrdinalIgnoreCase) : null,
                 Optional(evaluated, "spf") is { } sp ? sp.Equals("pass", StringComparison.OrdinalIgnoreCase) : null,
                 record.Elements().FirstOrDefault(e => e.Name.LocalName == "identifiers") is { } ids ? Optional(ids, "header_from")?.ToLowerInvariant() : null,
