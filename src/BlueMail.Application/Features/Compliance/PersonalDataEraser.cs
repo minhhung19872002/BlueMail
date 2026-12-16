@@ -133,6 +133,18 @@ public sealed class PersonalDataEraser(BlueMailDbContext db, PgMailStore store, 
         return new ErasureResult(total.Messages + messages, kept, total.Rows);
     }
 
+    /// <summary>
+    /// The user's own labels go with their mail (BUG-230). Expunging takes every label off a message, a held one too, so none is
+    /// still in use; deleting a label clears its name and colours (trigger <c>trg_labels_scrub_deleted</c>).
+    /// </summary>
+    private Task<int> EraseLabelsAsync(Guid tenantId, Guid mailboxId, CancellationToken ct)
+    {
+        var now = DateTimeOffset.UtcNow;
+        return db.Labels.IgnoreQueryFilters()
+            .Where(l => l.TenantId == tenantId && l.MailboxId == mailboxId && l.SystemKey == null && l.DeletedAt == null)
+            .ExecuteUpdateAsync(l => l.SetProperty(x => x.DeletedAt, now), ct);
+    }
+
     /// <summary>Expunges every message of the mailboxes and locks them; returns (deleted for good, kept hidden by a hold or KEEP_MIN).</summary>
     private async Task<(int Messages, int Kept)> EraseMailboxesAsync(Guid tenantId, IReadOnlyList<Guid> mailboxIds, CancellationToken ct)
     {
@@ -161,6 +173,8 @@ public sealed class PersonalDataEraser(BlueMailDbContext db, PgMailStore store, 
 
                 messages += (await store.ApplyAsync(access, ids, new MessageChange { Expunge = true }, ct)).Messages;
             }
+
+            await EraseLabelsAsync(tenantId, mailboxId, ct);
         }
 
         var kept = mailboxIds.Count == 0 ? 0 : await db.Messages.IgnoreQueryFilters()

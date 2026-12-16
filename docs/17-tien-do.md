@@ -9,9 +9,11 @@
   bị xoá hẳn). Mỗi lỗi kiểm đỏ (bỏ phần sửa → test đỏ đúng chỗ). Test tích hợp: nhóm 1 (53), 2 (40), 4 (47), 5 (48), 6 (50, cả S/MIME)
   xanh; nhóm 3: 45/47, hai test nhập IMAP/M365 lỗi do môi trường (xem dưới).
 
-**Còn mở:**
-- BUG-230 (cần cân nhắc): nhãn người dùng tự đặt (`mail.labels`) còn lại sau khi xoá hẳn người. Chỉ xoá được nhãn không còn thư
-  chưa expunge (thư bị giữ theo hold vẫn mang nhãn).
+- BUG-230: nhãn đã xoá không còn tên/màu (migration `20261216090000_ScrubDeletedLabels`), xoá hẳn người xoá mọi nhãn của họ;
+  kiểm đỏ, nhóm 2/4/5 và 1354 unit test xanh.
+- Fuzz `icalendar` 2 × 4 phút (seed mới + mặc định) sạch (docs/06 P13-27).
+
+**Ghi chú:**
 - Đã rà, không phải lỗi: `identity.login_events` giữ theo hạn của `PruneLogsAsync` như nhật ký bảo mật; chia sẻ lịch/danh bạ cấp cho
   người đã xoá chỉ còn id.
 

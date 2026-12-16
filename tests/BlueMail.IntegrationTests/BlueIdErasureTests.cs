@@ -78,6 +78,15 @@ public sealed class BlueIdErasureTests(StackFixture stack)
                     DateTimeOffset.UtcNow)))[0].MessageId);
             }
 
+            // Their own labels (BUG-230): one on mail that goes, a path "Dự án / Hợp đồng" on the message a hold keeps, one they deleted.
+            var own = PgMailStore.SystemAccess(tenant, mailbox);
+            var secret = await store.CreateLabelAsync(own, "Kiện tụng riêng", null, "#d32f2f", null);
+            var project = await store.CreateLabelAsync(own, "Dự án", null, null, null);
+            var contract = await store.CreateLabelAsync(own, "Hợp đồng", project, null, null);
+            await store.DeleteLabelAsync(own, await store.CreateLabelAsync(own, "Bỏ đi riêng", null, "#1976d2", null));
+            await store.ApplyAsync(own, [ids[1]], new MessageChange { AddLabels = [secret] });
+            await store.ApplyAsync(own, [ids[0]], new MessageChange { AddLabels = [contract] });
+
             var db = scope.ServiceProvider.GetRequiredService<BlueMailDbContext>();
             db.Contacts.Add(new Contact { TenantId = tenant, UserId = user, DisplayName = "Bạn của tôi" });
             var group = new BlueMail.Domain.Identity.Group { Id = Guid.NewGuid(), TenantId = tenant, Email = $"nhom-{user:N}@erase.test", Name = "Nhóm" };
@@ -168,6 +177,10 @@ public sealed class BlueIdErasureTests(StackFixture stack)
         (await Db(db => db.BayesTokens.CountAsync(t => t.ScopeId == user))).Should().Be(0, "their own spam model was learned from their mail (BUG-229)");
         (await Db(db => db.BayesTotals.CountAsync(t => t.ScopeId == user))).Should().Be(0);
         (await Db(db => db.BayesTokens.CountAsync(t => t.ScopeId == tenant))).Should().Be(1, "the organisation's model stays while the organisation does");
+        var labels = await Db(db => db.Labels.IgnoreQueryFilters().Where(l => l.MailboxId == mailbox && l.SystemKey == null)
+            .Select(l => new { l.Name, l.ColorBg, Deleted = l.DeletedAt != null }).ToListAsync());
+        labels.Should().HaveCount(4).And.OnlyContain(l => l.Deleted && l.Name == "" && l.ColorBg == null,
+            "their labels go, those of the message a hold keeps too (expunging took them off it), and a deleted label keeps no name (BUG-230)");
         (await Db(db => db.UserSettings.IgnoreQueryFilters().CountAsync(s => s.UserId == user))).Should().Be(0);
         (await Db(db => db.GroupMembers.IgnoreQueryFilters().CountAsync(g => g.UserId == user))).Should().Be(0, "out of every group (D40)");
         (await Db(db => db.ConfidentialMessages.IgnoreQueryFilters().CountAsync(c => c.SenderUserId == user))).Should().Be(0, "their confidential links open nothing (BUG-213)");
