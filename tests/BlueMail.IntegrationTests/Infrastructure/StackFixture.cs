@@ -190,18 +190,36 @@ public sealed class StackFixture : IAsyncLifetime
     private string? _blueIdClientKey;
 
     /// <summary>The test-only BlueID (docs/13 3.8).</summary>
-    public FakeBlueId BlueId => _blueId ??= new FakeBlueId();
+    /// <remarks>Made under a lock: two first callers at once (a host starting, a test) made two fakes with two signing keys, and
+    /// sign-in then failed now and then with a signature error.</remarks>
+    public FakeBlueId BlueId
+    {
+        get
+        {
+            lock (_blueIdGate)
+            {
+                return _blueId ??= new FakeBlueId();
+            }
+        }
+    }
+
+    private readonly object _blueIdGate = new();
 
     /// <summary>The API in BM_IDENTITY=blueid mode against <see cref="BlueId"/>, same database and stores as <see cref="Api"/>.</summary>
     public WebApplicationFactory<BlueMail.Api.ApiAssemblyMarker> BlueIdApi
     {
         get
         {
-            if (_blueIdApi is not null)
+            lock (_blueIdGate)
             {
-                return _blueIdApi;
+                return _blueIdApi ?? StartBlueIdApi();
             }
+        }
+    }
 
+    private WebApplicationFactory<BlueMail.Api.ApiAssemblyMarker> StartBlueIdApi()
+    {
+        {
             _blueIdClientKey = FakeBlueId.WriteClientKey();
             var fake = BlueId;
             _blueIdApi = new WebApplicationFactory<BlueMail.Api.ApiAssemblyMarker>().WithWebHostBuilder(b => b.UseEnvironment("Testing")
