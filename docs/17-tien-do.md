@@ -13,6 +13,7 @@
   kiểm đỏ, nhóm 2/4/5 và 1354 unit test xanh.
 - BUG-231: thư bảo mật và tệp lớn hết hạn quá 30 ngày bị xoá dòng; nhóm 1 xanh.
 - BUG-232: chi tiết lỗi nhập từ nguồn được cắt cho vừa cột; nhóm 3 xanh trừ hai test vướng cổng.
+- BUG-233: `disposition` của báo cáo DMARC nhận về được cắt cho vừa cột; 1355 unit test xanh.
 - Fuzz `icalendar` 2 × 4 phút (seed mới + mặc định) sạch (docs/06 P13-27).
 
 **Ghi chú:**
