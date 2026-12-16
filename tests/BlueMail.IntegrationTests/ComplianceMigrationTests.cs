@@ -195,7 +195,7 @@ public class ComplianceMigrationTests(StackFixture stack)
         var cert = System.Security.Cryptography.X509Certificates.X509CertificateLoader.LoadPkcs12(pem.Export(System.Security.Cryptography.X509Certificates.X509ContentType.Pkcs12), null);
         var logins = ActivatorUtilities.CreateInstance<BlueMail.Application.Features.MailAccess.MailLoginService>(stack.Api.Services);
         var registry = new BlueMail.Imap.ImapSessionRegistry(logins, stack.Api.Services.GetRequiredService<StackExchange.Redis.IConnectionMultiplexer>());
-        var listener = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 55996);
+        var listener = new System.Net.Sockets.TcpListener(IPAddress.Loopback, StackFixture.ImapSourcePort);
         listener.Start();
         using var stop = new CancellationTokenSource();
         System.Net.Sockets.TcpClient? latest = null;
@@ -228,13 +228,13 @@ public class ComplianceMigrationTests(StackFixture stack)
             const string clientId = "6f1d2c3b-0000-4000-8000-00000000a365";
             object Source(string secret) => new
             {
-                host = "127.0.0.1", port = 55996, tls = "IMPLICIT", username = sourceEmail, password = "",
+                host = "127.0.0.1", port = StackFixture.ImapSourcePort, tls = "IMPLICIT", username = sourceEmail, password = "",
                 m365 = new { tenantId = "contoso.onmicrosoft.com", clientId, clientSecret = secret },
             };
 
             var wrong = await Data(await admin.PostAsJsonAsync("/api/v1/me/imports/test", Source("not-the-secret")));
             wrong.GetProperty("error").GetString().Should().Be("import_app_refused");
-            (await admin.PostAsJsonAsync("/api/v1/admin/imports", new { userId = target, source = new { host = "127.0.0.1", port = 55996, tls = "IMPLICIT",
+            (await admin.PostAsJsonAsync("/api/v1/admin/imports", new { userId = target, source = new { host = "127.0.0.1", port = StackFixture.ImapSourcePort, tls = "IMPLICIT",
                 username = sourceEmail, password = "", m365 = new { tenantId = "../evil", clientId, clientSecret = "x" } } }))
                 .StatusCode.Should().Be(HttpStatusCode.BadRequest, "the tenant becomes a path segment at Microsoft: only a GUID or a domain name");
 

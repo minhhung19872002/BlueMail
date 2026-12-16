@@ -20,6 +20,21 @@ public sealed class StackFixture : IAsyncLifetime
     public const string PlatformAdminPassword = "Platform-Admin-2026!";
     public const string UserPassword = "Sample-User-2026!";
 
+    /// <summary>
+    /// A free loopback port for the IMAP source an import test runs itself: chosen at start, not fixed, because Windows reserves
+    /// ranges of ports after a restart (winnat, `netsh interface ipv4 show excludedportrange`) and a fixed one may fall inside.
+    /// </summary>
+    public static int ImapSourcePort { get; } = FreeLoopbackPort();
+
+    private static int FreeLoopbackPort()
+    {
+        var probe = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+        probe.Start();
+        var port = ((System.Net.IPEndPoint)probe.LocalEndpoint).Port;
+        probe.Stop();
+        return port;
+    }
+
     private readonly PostgreSqlContainer _pg = new PostgreSqlBuilder("postgres:16.16-alpine")
         .WithDatabase("bluemail")
         .WithUsername("bluemail")
@@ -87,7 +102,7 @@ public sealed class StackFixture : IAsyncLifetime
             ["BM_DNS_SERVERS"] = "127.0.0.1:9", // nothing answers: the domain wizard uses FakeDomainDns below
             // Import tests read the dev Dovecot of doitac.test (deploy/docker-compose.dev.yml, 127.0.0.1:55993).
             ["BM_IMPORT_ALLOW_PRIVATE"] = "true",
-            ["BM_IMPORT_PORTS"] = "993,55993,55996",
+            ["BM_IMPORT_PORTS"] = $"993,55993,{ImapSourcePort}",
             ["BM_IMPORT_TRUSTED_CERTS"] = Path.Combine(RepoRoot(), "deploy", "dev", "postfix", "tls", "cert.pem"),
         };
         foreach (var (k, v) in env)
