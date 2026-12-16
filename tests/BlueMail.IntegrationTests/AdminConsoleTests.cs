@@ -426,6 +426,7 @@ public class AdminConsoleTests(StackFixture stack)
         var tag = Guid.NewGuid().ToString("N")[..8];
         var now = DateTimeOffset.UtcNow;
         List<Guid> drafts;
+        var (activeA, activeB, today) = (Guid.NewGuid(), Guid.NewGuid(), DateOnly.FromDateTime(now.UtcDateTime));
         await using (var scope = stack.ApiScope())
         {
             var db = scope.ServiceProvider.GetRequiredService<BlueMailDbContext>();
@@ -478,6 +479,13 @@ public class AdminConsoleTests(StackFixture stack)
             drafts = [gone, Draft("sent-lately", 1), Draft("open", null)];
             var scheduled = Draft("scheduled", Application.Jobs.PeriodicJobs.FinishedDraftDays + 1);
             drafts.Add(scheduled);
+            // Every day each person used mail (BUG-235): old days go, but each person's latest stays for "last active".
+            foreach (var (who, days) in new[] { (activeA, 1), (activeA, Application.Jobs.PeriodicJobs.MailLogDays + 1), (activeA, Application.Jobs.PeriodicJobs.MailLogDays + 9),
+                                                 (activeB, Application.Jobs.PeriodicJobs.MailLogDays + 9) })
+            {
+                db.UserActivityDays.Add(new BlueMail.Domain.Admin.UserActivityDay { TenantId = tenant, UserId = who, Day = today.AddDays(-days) });
+            }
+
             // Expired confidential mail and shared large files kept their subject, file name and recipients (BUG-231).
             foreach (var days in new[] { 1, Application.Jobs.PeriodicJobs.ExpiredLinkDays + 1 })
             {
@@ -528,6 +536,10 @@ public class AdminConsoleTests(StackFixture stack)
         (await Db(db => db.VacationReplies.IgnoreQueryFilters().Where(v => v.Sender.StartsWith(tag)).Select(v => v.Sender).ToListAsync()))
             .Should().Equal([tag + "-new@x.test"], "past the interval a row only keeps a stranger's address");
         await Db(db => db.VacationReplies.IgnoreQueryFilters().Where(v => v.Sender.StartsWith(tag)).ExecuteDeleteAsync());
+        (await Db(db => db.UserActivityDays.IgnoreQueryFilters().Where(a => a.UserId == activeA || a.UserId == activeB).ToListAsync()))
+            .Select(a => (a.UserId == activeA ? "A" : "B") + (today.DayNumber - a.Day.DayNumber)).Order()
+            .Should().Equal(["A1", $"B{Application.Jobs.PeriodicJobs.MailLogDays + 9}"], "old days go, each person's latest day stays (BUG-235)");
+        await Db(db => db.UserActivityDays.IgnoreQueryFilters().Where(a => a.UserId == activeA || a.UserId == activeB).ExecuteDeleteAsync());
         var kept = $"{tag}-1";
         (await Db(db => db.ConfidentialMessages.IgnoreQueryFilters().Where(c => c.Subject.StartsWith(tag)).Select(c => c.Subject).ToListAsync()))
             .Should().Equal([kept], "expired confidential mail keeps its row only a while, so a late visitor reads \"expired\" (BUG-231)");

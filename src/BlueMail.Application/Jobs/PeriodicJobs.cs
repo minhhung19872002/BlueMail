@@ -290,6 +290,20 @@ public sealed class PeriodicJobs(IServiceScopeFactory scopes, ILogger<PeriodicJo
         }
         while (n > 0 && !ct.IsCancellationRequested);
 
+        // Which days each person used mail: the reports go back 180 days, "last active" needs only the latest day (BUG-235).
+        var activity = DateOnly.FromDateTime(mail.UtcDateTime);
+        do
+        {
+            n = await db.Database.ExecuteSqlAsync($"""
+                DELETE FROM mail.user_activity_days WHERE ctid IN (
+                  SELECT a.ctid FROM mail.user_activity_days a WHERE a.day < {activity}
+                    AND EXISTS (SELECT 1 FROM mail.user_activity_days b WHERE b.user_id = a.user_id AND b.day > a.day)
+                  LIMIT 5000)
+                """, ct);
+            deleted += n;
+        }
+        while (n > 0 && !ct.IsCancellationRequested);
+
         // Expired confidential mail (recipients go with it, cascade) and shared large files (BUG-231).
         var links = DateTimeOffset.UtcNow.AddDays(-ExpiredLinkDays);
         do
