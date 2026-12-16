@@ -1,6 +1,14 @@
 # 14 — Chạy thật: mail.bluestar.com.vn
 
-Kế hoạch chuẩn bị, **chưa triển khai** (2026-12-06). Chủ sản phẩm chọn hai bước:
+**Đã triển khai bước 1 (2026-12-16)**, commit `6c7c0df`, trên VM 14.225.83.93 (project `bluemail`, `deploy/vm/bluemail.sh`):
+- Bản thử `bm` đã gỡ (sao lưu `~/bluemail-backups/bm-final-20261216`: pg_dumpall, volume S3, `.env` cũ); bản ghi DNS `bm.*` anh xoá ở PA Vietnam.
+- `deploy/.env` mới sinh trên VM (mode 600), bản sao `~/bluemail-keys/env.prod-20261216`: **chép ra ngoài VM** (có `BM_MASTER_KEY`).
+- Khoá ứng dụng BlueID riêng cho bản thật: `~/bluemail-keys/bluemail.key.pem`, chủ uid 10001 (người dùng `bluemail` trong ảnh), mode 400 — 
+  container chạy uid 10001 nên khoá mode 600 của `hung` không đọc được; đổi chủ qua một container tạm (không có sudo). JWKS: `bluemail.jwks.json` cạnh đó.
+- Site Caddy `~/proxy/sites/bluemail.caddy` (bản cũ `.bak-bm-20261216`); Let's Encrypt cấp đủ 7 tên của mục 1.
+- Còn chờ: PTR (N1), cổng vào 25/465/587/993 (N2, N3), DKIM và `_mta-sts.mail` (Quản trị → Tên miền), các việc ở BlueID mục 6.
+
+Kế hoạch chuẩn bị (2026-12-06). Chủ sản phẩm chọn hai bước:
 
 1. **Bây giờ**: BlueMail chạy thật trên tên miền con `mail.bluestar.com.vn`. BlueID (`id.bluestar.com.vn`) gửi thư hệ thống qua
    BlueMail (người gửi `noreply@mail.bluestar.com.vn`); vài tài khoản nội bộ dùng hộp thư `@mail.bluestar.com.vn` hằng ngày.
