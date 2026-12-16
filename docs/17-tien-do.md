@@ -24,7 +24,7 @@
 
 **Chờ người dùng:**
 - Sau khi máy khởi động lại, Windows giữ riêng dải cổng TCP 55991–56090 (`netsh interface ipv4 show excludedportrange protocol=tcp`):
-  container `doitac` không mở được 55993 và test M365 không bind được 55996. Cần quyền admin: `net stop winnat` rồi `net start winnat`,
+  container `doitac` không mở được 55993 (test nhập IMAP lỗi; test M365 nay dùng cổng trống chọn lúc chạy, `3b9121c`, đã xanh). Cần quyền admin: `net stop winnat` rồi `net start winnat`,
   sau đó khởi động lại `bluemail-dev-doitac-1`.
 - Build lại container mx, outbound, imap, submission (bị chặn quyền ở phiên này; cần cho BUG-190, 198, 206, 208, 212, 216, phần SMTP 552
   của BUG-220):
