@@ -648,6 +648,8 @@ public class AdminConsoleTests(StackFixture stack)
         issued.StatusCode.Should().Be(HttpStatusCode.OK);
         var cookie = issued.Headers.GetValues("Set-Cookie").Single(c => c.StartsWith("bm_jobs=", StringComparison.Ordinal));
         cookie.Should().Contain("httponly").And.Contain("path=/hangfire").And.Contain("samesite=strict");
+        int.Parse(System.Text.RegularExpressions.Regex.Match(cookie, "max-age=([0-9]+)").Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture)
+            .Should().BeLessThanOrEqualTo(900, "the ticket ends with the access token that carried the platform role (BUG-241)");
         using var browser = stack.Api.CreateClient();
         browser.DefaultRequestHeaders.Add("Cookie", cookie.Split(';')[0]);
         var page = await browser.GetAsync("/hangfire/recurring");

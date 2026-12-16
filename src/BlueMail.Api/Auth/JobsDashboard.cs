@@ -17,7 +17,9 @@ public sealed class JobsDashboard : IDashboardAsyncAuthorizationFilter
     public const string Path = "/hangfire";
     public const string CookieName = "bm_jobs";
     public const string Purpose = "BlueMail.JobsDashboard.v1";
-    public static readonly TimeSpan Lifetime = TimeSpan.FromHours(1);
+    // No longer than a BlueID access token (15 min): the platform role is only in the token, and BlueID sends no event when it is
+    // taken away, so a longer ticket outlived the role (BUG-241). The web asks for a new one each time the dashboard is opened.
+    public static readonly TimeSpan Lifetime = TimeSpan.FromMinutes(15);
 
     public static string Issue(IDataProtectionProvider dp, Guid userId, Guid sessionId, string stamp, DateTimeOffset now) =>
         dp.CreateProtector(Purpose).Protect(string.Join('|', userId.ToString("N"), sessionId.ToString("N"), stamp,
