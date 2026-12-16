@@ -444,7 +444,9 @@ internal sealed partial class ImportRun(IServiceProvider sp, ImportJob job)
         _failed++;
         _db.ImportErrors.Add(new ImportError
         {
-            TenantId = job.TenantId, JobId = job.Id, Folder = folder?.Length > 1000 ? folder[..1000] : folder, Uid = uid, Code = code, Detail = detail,
+            // Both come from the source (an IMAP answer up to 64 KB, a Graph id): cut to the columns, or the row is not saved (BUG-232).
+            TenantId = job.TenantId, JobId = job.Id, Folder = folder?.Length > 1000 ? folder[..1000] : folder, Uid = uid, Code = code,
+            Detail = detail?.Length > 2000 ? detail[..2000] : detail,
             OccurredAt = DateTimeOffset.UtcNow,
         });
         await _db.SaveChangesAsync(ct);

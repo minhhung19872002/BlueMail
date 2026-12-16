@@ -427,12 +427,18 @@ public sealed class CloudMigrationTests(StackFixture stack)
             // A second run: only the new message and the changed meeting come over; nothing is doubled.
             graph.Mail["m7"] = Mime("m7-" + t, "Thư mới " + t);
             graph.Inbox2.Add(new { id = "m7", isRead = false, flag = new { flagStatus = "notFlagged" }, receivedDateTime = "2026-11-20T02:00:00Z" });
+            // One the source cannot hand over, with an id longer than an error row keeps (BUG-232): reported, the rest still comes.
+            var unreadable = new { id = "u" + new string('x', 2999), isRead = false, flag = new { flagStatus = "notFlagged" }, receivedDateTime = "2026-11-20T02:00:00Z" };
+            graph.Inbox2.Add(unreadable);
             graph.EventChangeKey = "ck2";
             graph.EventSubject = "Họp dự án (đổi phòng)";
             var run = await Data(await admin.PostAsync($"/api/v1/admin/migration/batches/{batchId}/run", null));
             run.GetProperty("started").GetInt32().Should().Be(1);
             var again = (await WaitBatch(admin, batchId)).GetProperty("users")[0];
-            (again.GetProperty("imported").GetInt32(), again.GetProperty("skipped").GetInt32()).Should().Be((1, 5));
+            (again.GetProperty("imported").GetInt32(), again.GetProperty("skipped").GetInt32(), again.GetProperty("failed").GetInt32()).Should().Be((1, 5, 1), again.ToString());
+            (await Db(db => db.ImportErrors.IgnoreQueryFilters().Where(e => e.Code == "source_unreadable" && e.Detail!.StartsWith("uxxx")).Select(e => e.Detail!.Length).ToListAsync()))
+                .Should().Equal([2000], "the source's id is kept cut to the column");
+            graph.Inbox2.Remove(unreadable);
             var w2 = again.GetProperty("report").GetProperty("workloads");
             (w2.GetProperty("CALENDAR").GetProperty("updated").GetInt32(), w2.GetProperty("CALENDAR").GetProperty("skipped").GetInt32(),
                 w2.GetProperty("CONTACTS").GetProperty("skipped").GetInt32(), w2.GetProperty("RULES").GetProperty("skipped").GetInt32()).Should().Be((1, 3, 2, 1));
