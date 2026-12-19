@@ -102,7 +102,7 @@ JWT RS256 của service account ký bằng `System.Security.Cryptography`.
 | react | 18.3.1 | MIT | UI |
 | react-dom | 18.3.1 | MIT | UI |
 | react-i18next | 18.0.3 | MIT | Đa ngôn ngữ cho React |
-| react-router-dom | 6.30.6 | MIT | Định tuyến |
+| react-router-dom | 7.18.7 | MIT | Định tuyến |
 | zustand | 5.1.0 | MIT | Trạng thái giao diện |
 | @testing-library/react | 16.3.3 | MIT | Kiểm thử |
 | @types/node | 24.19.2 | MIT | Kiểu cho phép thử quét |
@@ -119,7 +119,6 @@ JWT RS256 của service account ký bằng `System.Security.Cryptography`.
 
 | Gói | Cảnh báo | Đánh giá | Việc tiếp |
 |---|---|---|---|
-| react-router-dom 6.30.6 | GHSA-wrjc-x8rr-h8h6 (chuyển hướng mở qua `\` trong `<Link>`/`useNavigate`), GHSA-337j-9hxr-rhxg (SSR hydration) | Không khai thác được: web chỉ điều hướng tới đường dẫn nội bộ dựng từ id; không dùng SSR. Bản sửa là react-router 7 (đổi API) | Nâng lên 7 ở Phase 13 (hoàn thiện), chạy lại toàn bộ kiểm thử web |
 
 | dkimpy-milter (gói Debian, chỉ container đối chứng doitac.test) | 1.2.3 | BSD-2-Clause / Zlib | Kiểm DKIM thư đến Postfix đối chứng (BUG-027); không có trong image chạy thật |
 
