@@ -24,6 +24,16 @@ pull() {
   rm -rf "$cfg"
 }
 
+# Our own older images only, this version and the previous one stay (for going back): every up pulled two more, and 78 of
+# them (about 18 GB) were filling the disk of the shared VM (BUG-275).
+prune() {
+  repo=$(grep '^BM_IMAGE_REPO=' "$env_file" | cut -d= -f2-)
+  docker images --format '{{.Repository}}:{{.Tag}}' \
+    | grep -E "^$repo/bluemail-(server|web):[0-9a-f]+\$" \
+    | grep -v -e ":$1\$" -e ":${2:-none}\$" \
+    | xargs -r docker image rm >/dev/null 2>&1 || true
+}
+
 # Up = the API answers /health and every service runs, healthy where it has a check. The API alone said "up" while the web
 # server was restarting in a loop and the site answered 502 (BUG-268).
 healthy() {
@@ -61,6 +71,7 @@ main() {
         fi
         exit 1
       fi
+      prune "$version" "$previous"
       echo "BlueMail $version is up (previous: ${previous:-none})."
       ;;
     init)
