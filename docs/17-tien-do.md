@@ -18,6 +18,7 @@
 - BUG-233: `disposition` của báo cáo DMARC nhận về được cắt cho vừa cột; 1355 unit test xanh.
 - BUG-234: quyền chỉ gửi trên hộp thư dùng chung không còn thấy người gửi gần đây và danh sách tạm ẩn; rà 137 endpoint `[SelfGuarded]` không thấy lỗi nặng hơn. Nhóm 5, 6 xanh.
 - Fuzz 17 đích × 30 giây với seed 20261220 sạch (2026-12-20); e2e đủ bộ (trừ org-apps, migration-real) xanh ở 1366/375 px sau react-router 7.
+- BUG-252: MX từ chối thư quá 50 hop (vòng lặp giữa nhóm của hai tenant).
 - BUG-251: chữ ký DKIM không bảo chứng thư có thêm bản thứ hai (chưa ký) của Subject/To/Date/From.
 - BUG-250: chặn SMTP smuggling: chỉ CRLF "." CRLF kết thúc DATA ở MX và submission.
 - BUG-249: Caddy dùng chung chỉ còn tới được api và web (mạng `bluemail_edge`), không còn thấy PostgreSQL/Valkey/S3.

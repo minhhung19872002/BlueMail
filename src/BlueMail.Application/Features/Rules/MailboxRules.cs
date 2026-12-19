@@ -69,6 +69,14 @@ public sealed class MailboxRules(BlueMailDbContext db, PgMailStore store, System
     ILogger<MailboxRules> log, AwayDecliner away, Calendar.ReservationImporter reservations)
 {
     public const int MaxReceivedForForwarding = 25;
+
+    /// <summary>
+    /// Received fields beyond which an arriving message is a loop (RFC 5321 6.3; Postfix's hopcount_limit is 50): groups of two
+    /// organisations with each other as outside members, or an outside forward back to us, would pass it round for ever (BUG-252).
+    /// </summary>
+    public const int MaxHops = 50;
+
+    public static bool TooManyHops(BlueMail.Mime.MimeMessage m) => m.Headers.All("Received").Skip(MaxHops).Any();
     public static readonly TimeSpan VacationInterval = TimeSpan.FromDays(4);
     public const string LoopHeader = "X-BlueMail-Loop";
 

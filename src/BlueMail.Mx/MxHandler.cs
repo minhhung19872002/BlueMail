@@ -254,6 +254,14 @@ public sealed class MxHandler(
             return bad;
         }
 
+        if (Application.Features.Rules.MailboxRules.TooManyHops(parsed))
+        {
+            // A loop (BUG-252): refused for good, so the sender's server gives up instead of passing it round again.
+            var loop = new SmtpReply(554, "5.4.6", "Too many hops, mail loop");
+            await LogAllAsync(scope, session, null, message.Length, MailLogStatus.Rejected, loop, null, new { hops = parsed.Headers.All("Received").Count() }, ct);
+            return loop;
+        }
+
         if (_feedback.Count > 0)
         {
             // Bounces and complaints about our own outgoing mail (PROMPT 2.4): recorded, not stored as ordinary mail.

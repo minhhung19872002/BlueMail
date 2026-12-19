@@ -187,3 +187,19 @@ public class VacationRuleTests
         FilterJobWorker.ChangeOf(new FilterActions { Trash = true })[0].AddSystem.Should().Equal(SystemLabels.Trash);
     }
 }
+
+public class MailLoopTests
+{
+    private static MimeMessage WithHops(int hops) => MimeMessage.Parse(new MemoryStream(Encoding.ASCII.GetBytes(
+        string.Concat(Enumerable.Range(0, hops).Select(i => $"Received: from relay{i}.test by mx.bluemail.test; Mon, 23 Nov 2026 10:00:00 +0000\r\n"))
+        + "From: a@x.test\r\nTo: g@bluemail.test\r\nSubject: s\r\n\r\nbody\r\n")));
+
+    [Fact]
+    public void A_message_that_went_round_too_many_hops_is_a_loop()
+    {
+        // Two organisations' groups with each other as outside members pass a message round for ever (BUG-252); RFC 5321 6.3.
+        MailboxRules.TooManyHops(WithHops(MailboxRules.MaxHops)).Should().BeFalse();
+        MailboxRules.TooManyHops(WithHops(MailboxRules.MaxHops + 1)).Should().BeTrue();
+        MailboxRules.TooManyHops(WithHops(0)).Should().BeFalse();
+    }
+}
