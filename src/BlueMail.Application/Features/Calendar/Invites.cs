@@ -151,7 +151,7 @@ public sealed class AcceptProposalHandler(MailboxOpener opener, Invites invites)
 /// Meeting invitations in mail (iMIP, RFC 6047): reads the event of a message, records the user's answer per event UID
 /// and sends the iTIP REPLY (RFC 5546 3.2.3) to the organizer, with a copy in Sent.
 /// </summary>
-public sealed class Invites(PgMailStore store, SenderPolicy senders, BlueMailDbContext db, SystemMail mail, BmSettings settings, Calendars calendars, RoomBooker rooms)
+public sealed class Invites(PgMailStore store, BlueMailDbContext db, SystemMail mail, BmSettings settings, Calendars calendars, RoomBooker rooms)
 {
     /// <summary>
     /// The start of the series' occurrence on <paramref name="date"/> as the reader sees it (a date in <paramref name="readerZone"/>,
@@ -219,10 +219,7 @@ public sealed class Invites(PgMailStore store, SenderPolicy senders, BlueMailDbC
         }
 
         // In a shared mailbox "me" is the shared mailbox: an answer never goes out from the member's own address (BUG-205).
-        var identity = await Mail.MailboxIdentity.OfAsync(db, access, ct);
-        var mine = identity.Shared
-            ? new HashSet<string>([identity.Email], StringComparer.OrdinalIgnoreCase)
-            : (await senders.OptionsAsync(access, ct)).Select(o => o.Address).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var mine = (await Mail.MailboxIdentity.OwnAddressesAsync(db, access, ct)).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var sender = await VerifiedSenderAsync(access.TenantId, m.From?.Address, m.AuthResults, ct);
         if (e.Method is "REPLY" or "COUNTER" or "REFRESH")
         {

@@ -409,6 +409,28 @@ public class MailProtocolTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task Appended_mail_from_someone_else_does_not_pass_for_mail_from_inside()
+    {
+        // BUG-269: APPEND stored no authentication results, so a message "From" a colleague (or the CEO) put into a mailbox by a mail
+        // program showed no "external" banner and could change a meeting as its organizer; only the mailbox's own addresses are trusted.
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        string Message(string from, string subject) => $"From: {from}\r\nSubject: {subject}\r\nMessage-ID: <{Guid.NewGuid():N}@t>\r\n\r\nhi\r\n";
+        await RawImapAsync("tuan@bluemail.test", "tuan tuan tuan tuan", async Run =>
+        {
+            foreach (var (from, subject) in new[] { ("lan@bluemail.test", "forged " + tag), ("tuan@bluemail.test", "own " + tag) })
+            {
+                var msg = Message(from, subject);
+                (await Run($"APPEND INBOX {{{System.Text.Encoding.UTF8.GetByteCount(msg)}+}}\r\n{msg}"))[^1].Should().Contain(" OK");
+            }
+        });
+
+        await using var scope = stack.ApiScope();
+        var db = scope.ServiceProvider.GetRequiredService<BlueMail.Infrastructure.Persistence.BlueMailDbContext>();
+        (await db.Messages.IgnoreQueryFilters().Where(m => m.Subject == "forged " + tag).Select(m => m.AuthResults).SingleAsync()).Should().Be("{}");
+        (await db.Messages.IgnoreQueryFilters().Where(m => m.Subject == "own " + tag).Select(m => m.AuthResults).SingleAsync()).Should().BeNull();
+    }
+
+    [Fact]
     public async Task A_keyword_must_be_an_atom_it_cannot_carry_lines_into_other_responses() =>
         await RawImapAsync("tuan@bluemail.test", "tuan tuan tuan tuan", async Run =>
         {

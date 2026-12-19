@@ -29,4 +29,16 @@ public static class MailboxIdentity
             .Select(s => new { s.Name, s.Email }).FirstAsync(ct);
         return new Identity(shared.Name, shared.Email, true);
     }
+
+    /// <summary>
+    /// The addresses this mailbox writes as: a shared mailbox's own, or every address its owner may send from. Mail with another
+    /// From that a mail program puts in (IMAP APPEND) proves nothing about its sender (BUG-269).
+    /// </summary>
+    public static async Task<IReadOnlySet<string>> OwnAddressesAsync(BlueMailDbContext db, MailboxAccess access, CancellationToken ct)
+    {
+        var identity = await OfAsync(db, access, ct);
+        return identity.Shared
+            ? new HashSet<string>([identity.Email], StringComparer.OrdinalIgnoreCase)
+            : (await new Sending.SenderPolicy(db).OptionsAsync(access, ct)).Select(o => o.Address).ToHashSet(StringComparer.OrdinalIgnoreCase);
+    }
 }

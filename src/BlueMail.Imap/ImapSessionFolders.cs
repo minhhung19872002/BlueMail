@@ -835,6 +835,20 @@ internal sealed partial class ImapSession
     }
 
     /// <summary>Adds one message to the folder; returns its UID, the UIDVALIDITY, and the new message's id (null for Sent's existing copy).</summary>
+    private IReadOnlySet<string>? _ownAddresses;
+
+    private async Task<IReadOnlySet<string>> OwnAddressesAsync(CancellationToken ct)
+    {
+        if (_ownAddresses is null)
+        {
+            await using var scope = services.CreateAsyncScope();
+            _ownAddresses = await BlueMail.Application.Features.Mail.MailboxIdentity.OwnAddressesAsync(
+                scope.ServiceProvider.GetRequiredService<BlueMail.Infrastructure.Persistence.BlueMailDbContext>(), _access!, ct);
+        }
+
+        return _ownAddresses;
+    }
+
     private async Task<(long Uid, long Validity, Guid? NewId)> AppendOneAsync(Folder f, List<string> flags, DateTimeOffset? date, byte[] raw,
         IReadOnlyDictionary<string, VirusStatus> statuses, CancellationToken ct)
     {
@@ -879,6 +893,9 @@ internal sealed partial class ImapSession
                 system.Add(SystemLabels.Starred);
             }
 
+            // A From that is not this mailbox's own proves nothing (BUG-269): with no results it would pass for mail from inside (no
+            // "external" banner, a meeting change taken from it), e.g. a forged colleague in a shared mailbox others read.
+            var authResults = facts.From?.Address is { } fromAddress && (await OwnAddressesAsync(ct)).Contains(fromAddress) ? null : "{}";
             var delivered = await s.DeliverAsync(new DeliveryRequest(_access!.TenantId, ms, facts,
                 [
                     new MailboxDelivery(_access.MailboxId, system, Seen: has("\\Seen"), ExtraLabelIds: extra, Draft: has("\\Draft"))
@@ -886,7 +903,7 @@ internal sealed partial class ImapSession
                         Answered = has("\\Answered"), Forwarded = has("$Forwarded"),
                         Keywords = flags.Where(x => !x.StartsWith('\\') && !x.Equals("$Forwarded", StringComparison.OrdinalIgnoreCase)).ToList(),
                     },
-                ], date ?? DateTimeOffset.UtcNow, AttachmentStatus: statuses), ct);
+                ], date ?? DateTimeOffset.UtcNow, authResults, AttachmentStatus: statuses), ct);
             var id = delivered[0].MessageId;
             return ((await s.ImapUidsOfAsync(_access, f.LabelId, [id], ct))[id], (await s.ImapStatusAsync(_access, f.LabelId, ct)).UidValidity, (Guid?)id);
         });
