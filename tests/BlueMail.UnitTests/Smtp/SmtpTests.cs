@@ -208,6 +208,27 @@ public class SmtpTransportTests
         Encoding.ASCII.GetString(h.Messages.Single()).Should().Be("Subject: t\r\n\r\n.leading dot\r\n");
     }
 
+    [Theory]
+    [InlineData("\n.\n")]
+    [InlineData("\n.\r\n")]
+    [InlineData("\r\n.\n")]
+    public async Task Only_crlf_dot_crlf_ends_the_data_so_no_second_message_can_be_smuggled(string fakeEnd)
+    {
+        // SMTP smuggling (CVE-2023-51766 and the like): a relay that passes these sequences on unchanged must not let its
+        // sender start a second, forged transaction at our MX on the relay's connection (and with its SPF).
+        var (client, server, h) = await Start();
+        var s = client.GetStream();
+        (await Converse(s, "", 1)).Should().StartWith("220");
+        (await Converse(s, "EHLO c.test\r\nMAIL FROM:<a@x.test>\r\nRCPT TO:<lan@bluemail.test>\r\nDATA\r\n", 4)).Should().Contain("354");
+        var done = await Converse(s, "Subject: real\r\n\r\nhello" + fakeEnd
+            + "MAIL FROM:<ceo@bank.test>\r\nRCPT TO:<lan@bluemail.test>\r\nDATA\r\nSubject: smuggled\r\n\r\nx\r\n.\r\n", 1);
+        done.Should().Contain("250 2.0.0 Queued");
+        await Converse(s, "QUIT\r\n", 1);
+        await server;
+        h.Messages.Should().ContainSingle("the forged commands are text of the first message");
+        Encoding.ASCII.GetString(h.Messages.Single()).Should().StartWith("Subject: real\r\n").And.Contain("Subject: smuggled");
+    }
+
     [Fact]
     public async Task Bdat_chunks_are_joined_without_dot_processing()
     {

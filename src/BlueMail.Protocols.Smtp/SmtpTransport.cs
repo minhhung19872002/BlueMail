@@ -209,12 +209,15 @@ public sealed class SmtpTransport(Stream stream, SmtpServerSession session, Smtp
     private FileStream? _bdatFile;
     private bool _bdatTooBig;
 
-    /// <summary>DATA: lines until "." alone; dot-unstuffing (RFC 5321 4.5.2); bare LF normalised to CRLF.</summary>
+    /// <summary>DATA: lines until CRLF "." CRLF; dot-unstuffing (RFC 5321 4.5.2); bare LF normalised to CRLF.</summary>
     private async Task<SmtpStep> ReadDataAsync(CancellationToken ct)
     {
         await using var file = NewTempFile();
         var max = session.Options.MaxMessageBytes;
         var tooBig = false;
+        // The end is CRLF "." CRLF only (RFC 5321 4.1.1.4): a "." line after or before a bare LF is text, else a relay that
+        // passes such sequences on would let its sender smuggle a second, forged message in (CVE-2023-51766 and the like).
+        var afterCrlf = true;
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         while (true)
         {
@@ -235,8 +238,11 @@ public sealed class SmtpTransport(Stream stream, SmtpServerSession session, Smtp
                 var line = buffer.Slice(0, pos);
                 buffer = buffer.Slice(buffer.GetPosition(1, pos));
                 var bytes = line.ToArray();
-                var len = bytes.Length > 0 && bytes[^1] == '\r' ? bytes.Length - 1 : bytes.Length;
-                if (len == 1 && bytes[0] == '.')
+                var crlf = bytes.Length > 0 && bytes[^1] == '\r';
+                var len = crlf ? bytes.Length - 1 : bytes.Length;
+                var wasAfterCrlf = afterCrlf;
+                afterCrlf = crlf;
+                if (len == 1 && bytes[0] == '.' && crlf && wasAfterCrlf)
                 {
                     _reader.AdvanceTo(buffer.Start);
                     return await session.CompleteMessageAsync(file, tooBig, ct);

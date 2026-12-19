@@ -18,6 +18,7 @@
 - BUG-233: `disposition` của báo cáo DMARC nhận về được cắt cho vừa cột; 1355 unit test xanh.
 - BUG-234: quyền chỉ gửi trên hộp thư dùng chung không còn thấy người gửi gần đây và danh sách tạm ẩn; rà 137 endpoint `[SelfGuarded]` không thấy lỗi nặng hơn. Nhóm 5, 6 xanh.
 - Fuzz 17 đích × 30 giây với seed 20261220 sạch (2026-12-20); e2e đủ bộ (trừ org-apps, migration-real) xanh ở 1366/375 px sau react-router 7.
+- BUG-250: chặn SMTP smuggling: chỉ CRLF "." CRLF kết thúc DATA ở MX và submission.
 - BUG-249: Caddy dùng chung chỉ còn tới được api và web (mạng `bluemail_edge`), không còn thấy PostgreSQL/Valkey/S3.
 - BUG-248: bản sao lưu chỉ chủ đọc được (umask 077, thư mục 700).
 - BUG-247: nhật ký không còn ghi token của link tự mang quyền (lịch, tệp lớn, thư bảo mật, nội dung, bản xuất).
