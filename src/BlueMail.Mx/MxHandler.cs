@@ -497,6 +497,7 @@ public sealed class MxHandler(
         var routing = scope.ServiceProvider.GetRequiredService<BlueMail.Application.Features.Admin.Policies.RoutingEngine>();
         var routingResolver = scope.ServiceProvider.GetRequiredService<RecipientResolver>();
         var externalBcc = new List<(Guid Tenant, string Address)>();
+        var heldByRule = new HashSet<Guid>();
         foreach (var tenant in plan.Select(p => p.Tenant).Distinct().ToList())
         {
             var routed = new BlueMail.Application.Features.Admin.Policies.RoutedMessage(parsed.From[0].Address, accepted.Where(a => a.TenantId == tenant).Select(a => a.Address).ToList(), parsed.Subject,
@@ -507,9 +508,11 @@ public sealed class MxHandler(
                 switch (action.Type)
                 {
                     case "REJECT":
+                        heldByRule.Add(tenant);
                         plan = plan.Select(p => p.Tenant == tenant ? (p.Tenant, p.Verdict with { Decision = SpamDecision.Reject }) : p).ToList();
                         break;
                     case "QUARANTINE":
+                        heldByRule.Add(tenant);
                         plan = plan.Select(p => p.Tenant == tenant && p.Verdict.Decision != SpamDecision.Reject
                             ? (p.Tenant, p.Verdict with { Decision = SpamDecision.Quarantine }) : p).ToList();
                         break;
@@ -573,7 +576,10 @@ public sealed class MxHandler(
         // Nothing to deliver here and nothing to pass on (outside-only groups with spam) is refused the same way.
         if (externalBcc.Count == 0 && plan.All(p => p.Verdict.Decision == SpamDecision.Reject) && (plan.Count > 0 || outside))
         {
-            var reject = new SmtpReply(550, "5.7.1", "Message rejected as spam");
+            // An administrator's rule says so, not "spam" (BUG-263).
+            var reject = plan.Count > 0 && plan.All(p => heldByRule.Contains(p.Tenant))
+                ? new SmtpReply(550, "5.7.1", "Rejected by the recipient's organisation")
+                : new SmtpReply(550, "5.7.1", "Message rejected as spam");
             await LogAllAsync(scope, session, msgId, message.Length, MailLogStatus.Rejected, reject, plan.Count > 0 ? plan.Max(p => p.Verdict.Score) : relayVerdict!.Score,
                 new { auth, report = JsonDocument.Parse(plan.Count > 0 ? plan[0].Verdict.ReportJson : relayVerdict!.ReportJson).RootElement }, ct);
             return reject;
@@ -599,7 +605,8 @@ public sealed class MxHandler(
             {
                 if (group.Key.Kind)
                 {
-                    await QuarantineAsync(scope, session, group.Key.Tenant, final, facts, group.Select(g => g.Verdict).ToList(), authJson, heldMailboxes, ct);
+                    await QuarantineAsync(scope, session, group.Key.Tenant, final, facts, group.Select(g => g.Verdict).ToList(), authJson, heldMailboxes,
+                        heldByRule.Contains(group.Key.Tenant), ct);
                     final.Position = 0;
                     continue;
                 }
@@ -710,7 +717,7 @@ public sealed class MxHandler(
 
     /// <summary>Held for the tenant's administrators (PROMPT 6.9, 7.6): the content goes to S3, the recipients wait.</summary>
     private static async Task QuarantineAsync(IServiceScope scope, SmtpEnvelope session, Guid tenant, Stream content, MessageFacts facts,
-        IReadOnlyList<MailboxVerdict> verdicts, string authJson, IReadOnlySet<Guid> moderated, CancellationToken ct)
+        IReadOnlyList<MailboxVerdict> verdicts, string authJson, IReadOnlySet<Guid> moderated, bool byRoutingRule, CancellationToken ct)
     {
         var blobs = scope.ServiceProvider.GetRequiredService<BlobStore>();
         var db = scope.ServiceProvider.GetRequiredService<BlueMailDbContext>();
@@ -728,9 +735,8 @@ public sealed class MxHandler(
             Subject = facts.Subject is { Length: > 998 } s ? s[..998] : facts.Subject,
             FromAddress = facts.From?.Address,
             // A post held only for a group's moderator says so, not "suspicious attachment".
-            Reason = top.Decision == SpamDecision.Reject ? "spam_score"
-                : verdicts.All(v => moderated.Contains(v.MailboxId)) ? BlueMail.Application.Features.Admin.Directory.GroupPosting.ModerationReason
-                : "suspicious_attachment",
+            Reason = BlueMail.Application.Features.Antispam.QuarantineReasons.Of(byRoutingRule, top.Decision == SpamDecision.Reject,
+                verdicts.All(v => moderated.Contains(v.MailboxId))),
             AuthResults = authJson,
             SpamScore = top.Score,
             Report = top.ReportJson,

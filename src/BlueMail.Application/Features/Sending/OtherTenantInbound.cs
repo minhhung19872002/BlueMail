@@ -20,7 +20,7 @@ public sealed record OtherTenantVerdict(string? Refusal, bool Quarantine, IReadO
 public sealed class OtherTenantInbound(PolicyService policies, RoutingEngine routing, RecipientResolver resolver)
 {
     /// <summary>Quarantine reason of a message an inbound routing rule held.</summary>
-    public const string RoutingReason = "routing_rule";
+    public const string RoutingReason = Antispam.QuarantineReasons.RoutingRule;
 
     public async Task<OtherTenantVerdict> CheckAsync(Guid senderTenant, ResolvedRecipient r, MimeMessage parsed, long size, CancellationToken ct)
     {
