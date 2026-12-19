@@ -47,6 +47,12 @@ public sealed class PeriodicJobs(IServiceScopeFactory scopes, ILogger<PeriodicJo
     /// </summary>
     public const int ExpiredLinkDays = 30;
 
+    /// <summary>
+    /// Warnings and errors of the processes in logs.app_logs (addresses, IPs): a month, longer than the 14 days of the log files
+    /// beside them, enough to look back on an incident (BUG-259).
+    /// </summary>
+    public const int AppLogDays = 30;
+
     /// <summary>Every tenant's directory from BlueID (docs/13 B1): users delta, domains, licences.</summary>
     [DisableConcurrentExecution(timeoutInSeconds: 1800)]
     [AutomaticRetry(Attempts = 1)]
@@ -303,6 +309,20 @@ public sealed class PeriodicJobs(IServiceScopeFactory scopes, ILogger<PeriodicJo
             deleted += n;
         }
         while (n > 0 && !ct.IsCancellationRequested);
+
+        // Warnings and errors of the processes (BUG-259). Serilog's sink makes the table on its first write: none yet, nothing to do.
+        if ((await db.Database.SqlQuery<bool>($"SELECT to_regclass('logs.app_logs') IS NOT NULL AS value").ToListAsync(ct))[0])
+        {
+            var appLogs = DateTimeOffset.UtcNow.AddDays(-AppLogDays);
+            do
+            {
+                n = await db.Database.ExecuteSqlAsync($"""
+                    DELETE FROM logs.app_logs WHERE ctid IN (SELECT ctid FROM logs.app_logs WHERE occurred_at < {appLogs} LIMIT 5000)
+                    """, ct);
+                deleted += n;
+            }
+            while (n > 0 && !ct.IsCancellationRequested);
+        }
 
         // Expired confidential mail (recipients go with it, cascade) and shared large files (BUG-231).
         var links = DateTimeOffset.UtcNow.AddDays(-ExpiredLinkDays);

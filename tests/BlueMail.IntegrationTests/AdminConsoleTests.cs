@@ -596,9 +596,23 @@ public class AdminConsoleTests(StackFixture stack)
             });
 
             await db.SaveChangesAsync();
+
+            // Warnings and errors of every process (Serilog's table, made by the sink on its first write): addresses and IPs in
+            // their text, kept for ever while the log files beside them go after 14 days (BUG-259).
+            await db.Database.ExecuteSqlRawAsync("""
+                CREATE SCHEMA IF NOT EXISTS logs;
+                CREATE TABLE IF NOT EXISTS logs.app_logs (occurred_at timestamptz, level varchar(50), message text, exception text, properties jsonb)
+                """);
+            foreach (var days in new[] { 1, Application.Jobs.PeriodicJobs.AppLogDays + 1 })
+            {
+                await db.Database.ExecuteSqlAsync($"INSERT INTO logs.app_logs (occurred_at, level, message) VALUES ({now.AddDays(-days)}, 'Warning', {tag + "-" + days})");
+            }
         }
 
         await stack.Api.Services.GetRequiredService<Application.Jobs.PeriodicJobs>().PruneLogsAsync(default);
+        (await Db(db => db.Database.SqlQuery<string>($"SELECT message AS value FROM logs.app_logs WHERE message LIKE {tag + "%"}").ToListAsync()))
+            .Should().Equal([tag + "-1"], "process logs in the database go after a while too (BUG-259)");
+        await Db(db => db.Database.ExecuteSqlAsync($"DELETE FROM logs.app_logs WHERE message LIKE {tag + "%"}"));
         (await Db(db => db.LoginEvents.IgnoreQueryFilters().Where(e => e.UserAgent!.StartsWith(tag)).Select(e => e.UserAgent).ToListAsync()))
             .Should().Equal([tag + 1], "sign-ins older than the retention go");
         (await Db(db => db.MailLog.IgnoreQueryFilters().Where(e => e.Rcpt.StartsWith(tag)).Select(e => e.Rcpt).ToListAsync()))
