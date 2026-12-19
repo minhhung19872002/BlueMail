@@ -4,6 +4,8 @@
 # - No Caddy of our own: the shared proxy serves the web host names (deploy/vm/bluemail.caddy) and obtains the mail
 #   certificates, which mx/submission/imap read from its data volume (read-only).
 # - Memory limits sized for a 4 vCPU / ~4 GB free host; Postgres buffers reduced accordingly.
+# - The shared proxy joins only the network "bluemail_edge" (api, web): it also sits in a dozen other apps' networks, so it
+#   must not reach Postgres, Valkey or S3 on the default network (BUG-249). Once: docker network connect bluemail_edge proxy-caddy.
 
 services:
   caddy:
@@ -24,6 +26,7 @@ services:
 
   api:
     image: ${BM_IMAGE_REPO:?BM_IMAGE_REPO is required}/bluemail-server:${BM_VERSION}
+    networks: [default, edge]
     deploy: { resources: { limits: { memory: 512m, cpus: "2" } } }
 
   worker:
@@ -51,7 +54,12 @@ services:
 
   web:
     image: ${BM_IMAGE_REPO}/bluemail-web:${BM_VERSION}
+    networks: [default, edge]
     deploy: { resources: { limits: { memory: 64m } } }
+
+networks:
+  edge:
+    name: bluemail_edge
 
 volumes:
   # The shared proxy's certificate volume (name on the BlueStar VM). Read-only here; never recreated by this stack.
