@@ -63,6 +63,28 @@ public class SmtpSessionTests
         (await Code(s, "RCPT TO:<lan2@bluemail.test>")).Should().Be(452, "recipient limit (RFC 5321 4.5.3.1.10)");
     }
 
+    [Fact]
+    public async Task Probing_for_addresses_ends_the_connection_after_too_many_unknown_recipients()
+    {
+        // Directory harvesting (BUG-254): RCPT after RCPT (and RSET) told a stranger which addresses exist, without end.
+        var s = New(new FakeHandler());
+        await Code(s, "EHLO c.test");
+        for (var i = 0; i < SmtpServerOptions.DefaultMaxRefusedRecipients; i++)
+        {
+            if (i % 2 == 0)
+            {
+                await Code(s, "RSET");
+                await Code(s, "MAIL FROM:<a@x.test>");
+            }
+
+            (await Code(s, $"RCPT TO:<guess{i}@bluemail.test>")).Should().Be(550);
+        }
+
+        var last = await s.HandleLineAsync("RCPT TO:<guess-last@bluemail.test>", false, default);
+        last.Action.Should().Be(SmtpAction.Close);
+        last.Replies[^1].Code.Should().Be(421);
+    }
+
     [Theory]
     [InlineData("MAIL FROM:<a@x.test> SIZE=5000", 552)]
     [InlineData("MAIL FROM:<a@x.test> BODY=WEIRD", 555)]
