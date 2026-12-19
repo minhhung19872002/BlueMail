@@ -45,4 +45,16 @@ public class DeployImageTests
         File.ReadAllText(Path.Combine(Repo.Root, "scripts", "install.sh")).Should().Contain("BM_VALKEY_PASSWORD=$(rand_hex");
         File.ReadAllText(Path.Combine(Repo.Root, "deploy", ".env.example")).Should().Contain("BM_VALKEY_PASSWORD=");
     }
+
+    [Fact]
+    public void The_vm_web_server_sits_only_on_the_edge_network()
+    {
+        // The SPA's static server needs nobody but the shared proxy: on the default network a flaw in it reached Postgres,
+        // Valkey and S3 (BUG-257). Its service block in the VM overlay names the edge network alone.
+        var lines = File.ReadAllLines(Path.Combine(Repo.Root, "deploy", "vm", "docker-compose.vm.yml"));
+        var start = Array.FindIndex(lines, l => l == "  web:");
+        start.Should().BeGreaterThan(0);
+        var block = lines.Skip(start + 1).TakeWhile(l => l.Length == 0 || l.StartsWith("    ", StringComparison.Ordinal)).ToList();
+        block.Select(l => l.Split('#')[0].Trim()).Should().Contain("networks: !override [edge]");
+    }
 }

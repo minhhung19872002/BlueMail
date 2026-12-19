@@ -6,6 +6,7 @@
 # - Memory limits sized for a 4 vCPU / ~4 GB free host; Postgres buffers reduced accordingly.
 # - The shared proxy joins only the network "bluemail_edge" (api, web): it also sits in a dozen other apps' networks, so it
 #   must not reach Postgres, Valkey or S3 on the default network (BUG-249). Once: docker network connect bluemail_edge proxy-caddy.
+#   The web server is on bluemail_edge alone: it serves static files and needs nothing else (BUG-257).
 
 services:
   caddy:
@@ -55,7 +56,7 @@ services:
 
   web:
     image: ${BM_IMAGE_REPO}/bluemail-web:${BM_VERSION}
-    networks: [default, edge]
+    networks: !override [edge]   # static files only: no way to Postgres, Valkey or S3 (BUG-257)
     deploy: { resources: { limits: { memory: 64m } } }
 
 networks:
