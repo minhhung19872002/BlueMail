@@ -309,6 +309,60 @@ public class SendingTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task Our_recipients_copies_carry_the_scan_of_their_files()
+    {
+        // BUG-267: a copy delivered directly to someone here had every file UNSCANNED (a "suspicious" warning was lost).
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        var ngocUser = await Db(db => db.Users.IgnoreQueryFilters().SingleAsync(u => u.PrimaryEmail == "ngoc@bluemail.test"));
+        Task<List<VirusStatus>> StatusesOf(string subject) => Db(db => (from m in db.Messages.IgnoreQueryFilters()
+                                                                         join a in db.Attachments.IgnoreQueryFilters() on m.Id equals a.MessageId
+                                                                         where m.Subject == subject && m.TenantId == ngocUser.TenantId
+                                                                         select a.VirusStatus).ToListAsync());
+
+        // The web: an uploaded file.
+        var file = Encoding.ASCII.GetBytes("an ordinary report " + tag);
+        var upload = new BlueMail.Domain.Mail.Upload
+        {
+            Id = Guid.NewGuid(), TenantId = ngocUser.TenantId, UserId = ngocUser.Id, FileName = "report.txt", Length = file.Length, Offset = file.Length, Chunks = 1,
+            ExpiresAt = DateTimeOffset.UtcNow.AddDays(1), ScanStatus = "Clean",
+        };
+        await using (var scope = stack.ApiScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<BlueMail.MailStore.UploadStore>().PutChunkAsync(upload.TenantId, upload.Id, 0, file, default);
+            var db = scope.ServiceProvider.GetRequiredService<BlueMailDbContext>();
+            db.Uploads.Add(upload);
+            await db.SaveChangesAsync();
+        }
+
+        using var ngoc = await Client("ngoc@bluemail.test");
+        var web = "web " + tag;
+        var draftId = await SaveDraft(ngoc, new
+        {
+            to = new[] { new { name = (string?)null, address = "mei@bluemail.test" } }, subject = web, html = "<p>x</p>",
+            attachments = new[] { new { kind = "upload", uploadId = upload.Id, fileName = "report.txt", contentType = "text/plain", size = file.Length, inline = false } },
+        });
+        var outgoingId = (await Data(await ngoc.PostAsJsonAsync($"/api/v1/mail/drafts/{draftId}/send", new { undoSeconds = 0 }))).GetProperty("outgoingId").GetGuid();
+        await MakeDue(outgoingId);
+        await Dispatcher.RunOnceAsync(default);
+        (await StatusesOf(web)).Should().Equal([VirusStatus.Clean, VirusStatus.Clean], "the Sent copy and mei's copy");
+
+        // A mail program.
+        await using (var scope = stack.BlueIdApi.Services.CreateAsyncScope())
+        {
+            var submit = ActivatorUtilities.CreateInstance<RawSubmission>(scope.ServiceProvider);
+            var login = new BlueMail.Application.Features.MailAccess.MailLogin(ngocUser.Id, ngocUser.TenantId, ngocUser.PrimaryEmail, "", null, null);
+            var reply = await submit.SubmitAsync(login, ["mei@bluemail.test"], new MemoryStream(Encoding.ASCII.GetBytes(
+                $"From: ngoc@bluemail.test\r\nTo: mei@bluemail.test\r\nSubject: program {tag}\r\nMessage-ID: <{Guid.NewGuid():N}@bluemail.test>\r\nMIME-Version: 1.0\r\n" +
+                "Content-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\nContent-Type: text/plain\r\n\r\nx\r\n--b\r\nContent-Type: application/pdf\r\n" +
+                "Content-Disposition: attachment; filename=\"r.pdf\"\r\nContent-Transfer-Encoding: base64\r\n\r\n" + Convert.ToBase64String(file) + "\r\n--b--\r\n")),
+                CancellationToken.None);
+            reply.Code.Should().Be(250, reply.Text);
+        }
+
+        (await StatusesOf("program " + tag)).Should().Contain(VirusStatus.Clean).And.NotContain(VirusStatus.Unscanned);
+    }
+
+    [Fact]
     public async Task A_mail_program_cannot_send_known_malware_to_anyone()
     {
         // BUG-264: the web scans uploads and the MX every message, but mail from a mail program reached our own people directly

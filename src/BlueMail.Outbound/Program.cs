@@ -22,6 +22,7 @@ builder.Services.AddBlueMailInfrastructure(settings);
 builder.Services.AddServiceHeartbeat(BlueMail.Infrastructure.Health.MailComponents.Delivery); // status for the admin center (docs/00 D42)
 builder.Services.AddBlueMailMailStore();      // not ApplicationCore: provisioning needs ASP.NET Identity (BUG-002)
 builder.Services.AddBlueMailSendingCore();
+BlueMail.Application.Scanning.MessageScan.AddBlueMailScanner(builder.Services); // the dispatcher scans what it delivers here (BUG-267)
 
 var dnsServers = (cfg["BM_DNS_SERVERS"] ?? "")
     .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)

@@ -189,7 +189,7 @@ public sealed class ListQuarantineHandler(BlueMailDbContext db) : IRequestHandle
 public sealed record DecideQuarantineCommand(Guid Id, bool Release) : IRequest<Unit>;
 
 /// <summary>Release delivers the held copy to its recipients' Inbox; delete discards it. Both are audited.</summary>
-public sealed class DecideQuarantineHandler(BlueMailDbContext db, PgMailStore store, BlobStore blobs, ICurrentUser me, AuditWriter audit)
+public sealed class DecideQuarantineHandler(BlueMailDbContext db, PgMailStore store, BlobStore blobs, ICurrentUser me, AuditWriter audit, IServiceProvider services)
     : IRequestHandler<DecideQuarantineCommand, Unit>
 {
     public async Task<Unit> Handle(DecideQuarantineCommand c, CancellationToken ct)
@@ -216,9 +216,11 @@ public sealed class DecideQuarantineHandler(BlueMailDbContext db, PgMailStore st
             // A mailbox locked since the message was held receives nothing (docs/13 3.4, BUG-110).
             var open = await db.Mailboxes.IgnoreQueryFilters().AsNoTracking()
                 .Where(m => m.TenantId == item.TenantId && wanted.Contains(m.Id) && m.DeletedAt == null && m.LockedAt == null).Select(m => m.Id).ToListAsync(ct);
+            // A file held as suspicious still says so once released (BUG-267).
+            var statuses = await Scanning.MessageScan.StatusesAsync(services, bytes, ct);
             foreach (var mb in wanted.Where(open.Contains))
             {
-                await OutgoingDispatcher.DeliverRawAsync(store, item.TenantId, bytes, new MailboxDelivery(mb, [SystemLabels.Inbox]), ct, auth);
+                await OutgoingDispatcher.DeliverRawAsync(store, item.TenantId, bytes, new MailboxDelivery(mb, [SystemLabels.Inbox]), ct, auth, statuses);
             }
         }
 

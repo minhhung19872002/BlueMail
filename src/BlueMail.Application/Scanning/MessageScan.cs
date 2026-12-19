@@ -37,6 +37,13 @@ public static class MessageScan
         return new MessageScanResult(statuses, null);
     }
 
+    /// <summary>
+    /// The statuses for a copy delivered here without the MX (a forward, released quarantine), or null in a process with no
+    /// scanner (its files are then UNSCANNED, as before).
+    /// </summary>
+    public static async Task<IReadOnlyDictionary<string, VirusStatus>?> StatusesAsync(IServiceProvider services, byte[] raw, CancellationToken ct) =>
+        services.GetService<IFileScanner>() is { } scanner ? (await ScanAsync(scanner, MimeMessage.Parse(raw), raw, ct)).Statuses : null;
+
     /// <summary>The scanner of a process that takes mail in: all layers, with the hash list and rule files kept current.</summary>
     public static IServiceCollection AddBlueMailScanner(this IServiceCollection services)
     {

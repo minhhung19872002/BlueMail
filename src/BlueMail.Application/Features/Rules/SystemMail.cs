@@ -58,10 +58,12 @@ public sealed class SystemMail(BlueMailDbContext db, PgMailStore store, BlobStor
         var r = await resolver.ResolveAsync(rcpt, message.Length, ct);
         if (r.Status == RecipientStatus.Ok)
         {
+            // A forwarded message's files keep their scan (BUG-267).
+            var statuses = notification ? null : await Scanning.MessageScan.StatusesAsync(services, message, ct);
             foreach (var mb in r.MailboxIds)
             {
                 var stored = await OutgoingDispatcher.DeliverRawAsync(store, r.TenantId, message, new MailboxDelivery(mb, [SystemLabels.Inbox, SystemLabels.CategoryPrimary],
-                    DeliveredTo: [rcpt]), ct, authResultsJson);
+                    DeliveredTo: [rcpt]), ct, authResultsJson, statuses);
                 if (!notification && System.Text.Encoding.ASCII.GetString(message).Contains("text/calendar", StringComparison.OrdinalIgnoreCase))
                 {
                     // An invitation inside the organisation: a guest who is away may decline it at once (resolved here: it sends mail itself).

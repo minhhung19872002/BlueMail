@@ -131,11 +131,20 @@ public sealed class OutgoingDispatcher(IServiceScopeFactory scopes, BmSettings s
             forSent = SecureMail.SmimeSending.Apply(smime, forSent);
         }
 
+        // Every copy stored here carries the scan of its files (BUG-267): unscanned they lost a "suspicious" warning, and a file the
+        // known-malware list has named since its upload would reach our recipients. The Sent copy has the same parts.
+        var scan = await Scanning.MessageScan.ScanAsync(sp.GetRequiredService<BlueMail.Scanner.IFileScanner>(),
+            MimeMessage.Parse(new MemoryStream(forRecipients, writable: false)), forRecipients, ct);
+        if (scan.Malicious is not null)
+        {
+            throw new ComposeException("attachment_infected");
+        }
+
         // 1. Sent copy, threaded with the conversation it answers.
         if (!await HasMessageAsync(db, o.TenantId, o.MailboxId, rfcId, ct))
         {
             await DeliverRawAsync(store, o.TenantId, forSent, new MailboxDelivery(o.MailboxId, [SystemLabels.Sent], Seen: true,
-                ExtraLabelIds: state.SaveSentLabelId is { } saveTo ? [saveTo] : null), ct);
+                ExtraLabelIds: state.SaveSentLabelId is { } saveTo ? [saveTo] : null), ct, attachmentStatus: scan.Statuses);
             // Recipients go to "Other contacts" once per send (inside the Sent-copy step, so a retried dispatch does not count twice).
             await sp.GetRequiredService<Contacts.ContactRecorder>().RecordSentAsync(o.TenantId, o.UserId,
                 state.AllRecipients.Select(r => new MailboxAddress(r.Name, r.Address.Trim())), ct);
@@ -227,7 +236,7 @@ public sealed class OutgoingDispatcher(IServiceScopeFactory scopes, BmSettings s
                             var incoming = new Rules.IncomingMessage(facts, forRecipients, o.FromAddress, DateTimeOffset.UtcNow, IsSpam: false, SpamIsFinal: false);
                             var plan = await rules.PlanAsync(r.TenantId, mb, [rcpt], incoming, ct);
                             s.Position = 0;
-                            var stored = await store.DeliverAsync(new DeliveryRequest(r.TenantId, s, facts, [plan.Delivery], incoming.ReceivedAt), ct);
+                            var stored = await store.DeliverAsync(new DeliveryRequest(r.TenantId, s, facts, [plan.Delivery], incoming.ReceivedAt, AttachmentStatus: scan.Statuses), ct);
                             await rules.AfterDeliveryAsync(r.TenantId, mb, plan, incoming, ct, stored[0].ThreadId, stored[0].MessageId);
                         }
                     }
@@ -308,12 +317,12 @@ public sealed class OutgoingDispatcher(IServiceScopeFactory scopes, BmSettings s
 
     /// <returns>The id of the stored message.</returns>
     public static async Task<Guid> DeliverRawAsync(PgMailStore store, Guid tenant, byte[] raw, MailboxDelivery target, CancellationToken ct,
-        string? authResultsJson = null)
+        string? authResultsJson = null, IReadOnlyDictionary<string, VirusStatus>? attachmentStatus = null)
     {
         var s = new MemoryStream(raw, writable: false);
         var facts = MessageFacts.Extract(MimeMessage.Parse(s), s);
         s.Position = 0;
-        return (await store.DeliverAsync(new DeliveryRequest(tenant, s, facts, [target], DateTimeOffset.UtcNow, authResultsJson), ct))[0].MessageId;
+        return (await store.DeliverAsync(new DeliveryRequest(tenant, s, facts, [target], DateTimeOffset.UtcNow, authResultsJson, AttachmentStatus: attachmentStatus), ct))[0].MessageId;
     }
 
     private static async Task<string?> LocaleAsync(BlueMailDbContext db, Guid user, CancellationToken ct) =>

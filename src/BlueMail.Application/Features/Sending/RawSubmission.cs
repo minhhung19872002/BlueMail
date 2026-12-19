@@ -170,7 +170,8 @@ public sealed class RawSubmission(IServiceProvider sp, BlueMailDbContext db, PgM
         // 1. Sent copy (once: a retried submission or the client's own IMAP APPEND to Sent does not duplicate it).
         if (!await OutgoingDispatcher.HasMessageAsync(db, login.TenantId, access.MailboxId, rfcId, ct))
         {
-            await OutgoingDispatcher.DeliverRawAsync(store, login.TenantId, forSent, new MailboxDelivery(access.MailboxId, [SystemLabels.Sent], Seen: true), ct);
+            await OutgoingDispatcher.DeliverRawAsync(store, login.TenantId, forSent, new MailboxDelivery(access.MailboxId, [SystemLabels.Sent], Seen: true), ct,
+                attachmentStatus: scan.Statuses);
             await sp.GetRequiredService<Contacts.ContactRecorder>().RecordSentAsync(login.TenantId, login.UserId,
                 parsed.To.Concat(parsed.Cc).Concat(parsed.Bcc).Select(a => new MailboxAddress(a.Name, a.Address)), ct);
         }
@@ -229,7 +230,7 @@ public sealed class RawSubmission(IServiceProvider sp, BlueMailDbContext db, PgM
                 var incoming = new Rules.IncomingMessage(facts, forRecipients, from, DateTimeOffset.UtcNow, IsSpam: false, SpamIsFinal: false);
                 var plan = await rules.PlanAsync(r.TenantId, mb, [rcpt], incoming, ct);
                 s.Position = 0;
-                var stored = await store.DeliverAsync(new DeliveryRequest(r.TenantId, s, facts, [plan.Delivery], incoming.ReceivedAt), ct);
+                var stored = await store.DeliverAsync(new DeliveryRequest(r.TenantId, s, facts, [plan.Delivery], incoming.ReceivedAt, AttachmentStatus: scan.Statuses), ct);
                 await rules.AfterDeliveryAsync(r.TenantId, mb, plan, incoming, ct, stored[0].ThreadId, stored[0].MessageId);
             }
 
