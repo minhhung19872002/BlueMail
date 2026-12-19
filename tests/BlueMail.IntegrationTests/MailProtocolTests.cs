@@ -380,6 +380,35 @@ public class MailProtocolTests(StackFixture stack)
         });
 
     [Fact]
+    public async Task Append_refuses_known_malware_and_records_the_scan_of_other_files()
+    {
+        // BUG-266: APPEND stored files unscanned ("UNSCANNED", downloadable on the web), and in a shared mailbox other people read them.
+        // A harmless file stands in for malware: its hash goes into the known-malware list.
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        var bad = System.Text.Encoding.ASCII.GetBytes("bluemail imap test file " + tag);
+        stack.Api.Services.GetRequiredService<BlueMail.Scanner.MalwareHashList>()
+            .Add([BlueMail.Scanner.Sha256Value.From(SHA256.HashData(bad))]);
+        string Message(string subject, byte[] file) =>
+            $"From: a@doitac.test\r\nSubject: {subject}\r\nMessage-ID: <{Guid.NewGuid():N}@t>\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n" +
+            "--b\r\nContent-Type: text/plain\r\n\r\nsee file\r\n--b\r\nContent-Type: application/octet-stream\r\nContent-Disposition: attachment; filename=\"a.pdf\"\r\n" +
+            "Content-Transfer-Encoding: base64\r\n\r\n" + Convert.ToBase64String(file) + "\r\n--b--\r\n";
+        await RawImapAsync("tuan@bluemail.test", "tuan tuan tuan tuan", async Run =>
+        {
+            var infected = Message("bad " + tag, bad);
+            (await Run($"APPEND INBOX {{{System.Text.Encoding.UTF8.GetByteCount(infected)}+}}\r\n{infected}"))[^1].Should().Contain(" NO [CANNOT]");
+            var clean = Message("good " + tag, System.Text.Encoding.ASCII.GetBytes("an ordinary file " + tag));
+            (await Run($"APPEND INBOX {{{System.Text.Encoding.UTF8.GetByteCount(clean)}+}}\r\n{clean}"))[^1].Should().Contain(" OK");
+        });
+
+        await using var scope = stack.ApiScope();
+        var db = scope.ServiceProvider.GetRequiredService<BlueMail.Infrastructure.Persistence.BlueMailDbContext>();
+        (await db.Messages.IgnoreQueryFilters().CountAsync(m => m.Subject == "bad " + tag)).Should().Be(0, "nothing of a refused APPEND is stored");
+        var good = await db.Messages.IgnoreQueryFilters().Where(m => m.Subject == "good " + tag).Select(m => m.Id).SingleAsync();
+        (await db.Attachments.IgnoreQueryFilters().Where(a => a.MessageId == good).Select(a => a.VirusStatus).ToListAsync())
+            .Should().Equal([BlueMail.Domain.Mail.VirusStatus.Clean]);
+    }
+
+    [Fact]
     public async Task A_keyword_must_be_an_atom_it_cannot_carry_lines_into_other_responses() =>
         await RawImapAsync("tuan@bluemail.test", "tuan tuan tuan tuan", async Run =>
         {

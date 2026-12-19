@@ -27,6 +27,8 @@ builder.Services.AddBlueMailBlueId(BlueIdSettings.Load(cfg)); // app passwords a
 
 builder.Services.AddSingleton<MailLoginService>();
 builder.Services.AddSingleton<ImapSessionRegistry>();
+// APPENDed mail is scanned (BUG-266): in a shared mailbox other people read it.
+BlueMail.Application.Scanning.MessageScan.AddBlueMailScanner(builder.Services);
 var hostname = cfg["BM_IMAP_HOSTNAME"] ?? "imap." + settings.MailHostname[(settings.MailHostname.IndexOf('.', StringComparison.Ordinal) + 1)..];
 builder.Services.AddSingleton(sp => new ServerCertificate(cfg, hostname, sp.GetRequiredService<ILogger<ServerCertificate>>()));
 builder.Services.AddSingleton(new ImapServerOptions

@@ -28,11 +28,7 @@ builder.Services.AddBlueMailMailStore();
 builder.Services.AddBlueMailSendingCore();
 builder.Services.AddScoped<RawSubmission>();
 // Attachments of submitted mail are scanned as the MX scans (BUG-264): a mail program's mail reaches our own people directly.
-builder.Services.AddSingleton<BlueMail.Scanner.MalwareHashList>();
-builder.Services.AddSingleton<BlueMail.Scanner.PatternRuleScanner>();
-builder.Services.AddHostedService<BlueMail.Application.Scanning.ScannerFeeds>();
-builder.Services.AddSingleton<BlueMail.Scanner.IFileScanner>(sp => BlueMail.Scanner.BlueMailScanners.Create(sp.GetRequiredService<BlueMail.Scanner.MalwareHashList>(),
-    sp.GetRequiredService<BlueMail.Scanner.PatternRuleScanner>()));
+BlueMail.Application.Scanning.MessageScan.AddBlueMailScanner(builder.Services);
 builder.Services.AddBlueMailBlueId(BlueIdSettings.Load(cfg)); // app passwords and tokens are BlueID's (docs/13 3.5)
 
 builder.Services.AddSingleton<MailLoginService>();

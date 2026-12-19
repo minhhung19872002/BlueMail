@@ -736,12 +736,28 @@ internal sealed partial class ImapSession
             throw new ImapNoException("Mailbox is full", "OVERQUOTA");
         }
 
+        // Dangerous content (BUG-266): APPEND is a way in without the MX, and a shared mailbox's other members read what it adds.
+        // A malicious file refuses the command (nothing is added, RFC 5530 CANNOT); the other parts keep their scan status.
+        var scanner = services.GetRequiredService<BlueMail.Scanner.IFileScanner>();
+        var statuses = new List<IReadOnlyDictionary<string, VirusStatus>>();
+        foreach (var r in raws)
+        {
+            var clean = WithoutNul(r);
+            var scan = await BlueMail.Application.Scanning.MessageScan.ScanAsync(scanner, MimeMessage.Parse(clean), clean, ct);
+            if (scan.Malicious is { } finding)
+            {
+                throw new ImapNoException("Message contains dangerous content (" + finding.Code + ")", "CANNOT");
+            }
+
+            statuses.Add(scan.Statuses);
+        }
+
         try
         {
             for (var n = 0; n < messages.Count; n++)
             {
                 var (flags, date, _) = messages[n];
-                var (uid, v, newId) = await AppendOneAsync(f, flags, date, raws[n], ct);
+                var (uid, v, newId) = await AppendOneAsync(f, flags, date, raws[n], statuses[n], ct);
                 uids.Add(uid);
                 validity = v;
                 if (newId is { } id)
@@ -819,7 +835,8 @@ internal sealed partial class ImapSession
     }
 
     /// <summary>Adds one message to the folder; returns its UID, the UIDVALIDITY, and the new message's id (null for Sent's existing copy).</summary>
-    private async Task<(long Uid, long Validity, Guid? NewId)> AppendOneAsync(Folder f, List<string> flags, DateTimeOffset? date, byte[] raw, CancellationToken ct)
+    private async Task<(long Uid, long Validity, Guid? NewId)> AppendOneAsync(Folder f, List<string> flags, DateTimeOffset? date, byte[] raw,
+        IReadOnlyDictionary<string, VirusStatus> statuses, CancellationToken ct)
     {
         raw = WithoutNul(raw);
         var parsed = MimeMessage.Parse(raw);
@@ -869,7 +886,7 @@ internal sealed partial class ImapSession
                         Answered = has("\\Answered"), Forwarded = has("$Forwarded"),
                         Keywords = flags.Where(x => !x.StartsWith('\\') && !x.Equals("$Forwarded", StringComparison.OrdinalIgnoreCase)).ToList(),
                     },
-                ], date ?? DateTimeOffset.UtcNow), ct);
+                ], date ?? DateTimeOffset.UtcNow, AttachmentStatus: statuses), ct);
             var id = delivered[0].MessageId;
             return ((await s.ImapUidsOfAsync(_access, f.LabelId, [id], ct))[id], (await s.ImapStatusAsync(_access, f.LabelId, ct)).UidValidity, (Guid?)id);
         });

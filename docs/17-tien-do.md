@@ -19,6 +19,7 @@
 - BUG-234: quyền chỉ gửi trên hộp thư dùng chung không còn thấy người gửi gần đây và danh sách tạm ẩn; rà 137 endpoint `[SelfGuarded]` không thấy lỗi nặng hơn. Nhóm 5, 6 xanh.
 - Sau BUG-250..258: fuzz `smtp` 60 giây (seed 20261221), `imap` và `dkim` 90 giây (seed 20261222) sạch; interop DKIM với dkimpy 10/10.
 - Fuzz 17 đích × 30 giây với seed 20261220 sạch (2026-12-20); e2e đủ bộ (trừ org-apps, migration-real) xanh ở 1366/375 px sau react-router 7.
+- BUG-266: IMAP APPEND quét tệp đính kèm; tệp độc bị từ chối.
 - BUG-265: lớp mã băm mã độc và luật của người vận hành giờ thấy cả tệp đính kèm mã hoá base64/QP (trước đó thấy tệp rỗng).
 - BUG-264: thư nộp qua SMTP được quét mã độc như ở MX.
 - BUG-263: thư bị luật routing của quản trị giữ lại/từ chối được ghi đúng lý do `routing_rule`.
