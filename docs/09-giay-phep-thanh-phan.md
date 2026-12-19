@@ -119,7 +119,6 @@ JWT RS256 của service account ký bằng `System.Security.Cryptography`.
 
 | Gói | Cảnh báo | Đánh giá | Việc tiếp |
 |---|---|---|---|
-
 | dkimpy-milter (gói Debian, chỉ container đối chứng doitac.test) | 1.2.3 | BSD-2-Clause / Zlib | Kiểm DKIM thư đến Postfix đối chứng (BUG-027); không có trong image chạy thật |
 
 | rclone/rclone (image) | 1.71.2 | MIT | Chỉ trong `scripts/backup.sh` / `restore.sh` (chép bucket S3), không trong tiến trình chạy |
