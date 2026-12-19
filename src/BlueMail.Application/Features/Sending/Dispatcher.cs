@@ -167,6 +167,7 @@ public sealed class OutgoingDispatcher(IServiceScopeFactory scopes, BmSettings s
         var external = new List<string>();
         var failed = new List<DsnRecipient>();
         var delivered = new List<DsnRecipient>();
+        MimeMessage? parsedForRecipients = null;
         foreach (var rcpt in state.AllRecipients.Select(r => r.Address.Trim()).Concat(archive).Distinct(StringComparer.OrdinalIgnoreCase))
         {
             var r = await resolver.ResolveAsync(rcpt, forRecipients.Length, ct);
@@ -194,7 +195,26 @@ public sealed class OutgoingDispatcher(IServiceScopeFactory scopes, BmSettings s
 
                     break;
                 case RecipientStatus.Ok:
-                    foreach (var mb in r.MailboxIds)
+                    // Another organisation here applies its own inbound policies (BUG-262).
+                    var verdict = await sp.GetRequiredService<OtherTenantInbound>().CheckAsync(o.TenantId, r,
+                        parsedForRecipients ??= MimeMessage.Parse(new MemoryStream(forRecipients, writable: false)), forRecipients.Length, ct);
+                    if (verdict.Refusal is { } refusal)
+                    {
+                        failed.Add(new DsnRecipient(rcpt, DsnAction.Failed, refusal[4..9], settings.MailHostname, refusal, DateTimeOffset.UtcNow));
+                        await LogAsync(db, o, rcpt, forRecipients.Length, MailDirection.Internal, MailLogStatus.Bounced, refusal, ct);
+                        break;
+                    }
+
+                    external.AddRange(verdict.ExternalCopies.Where(x => !external.Contains(x, StringComparer.OrdinalIgnoreCase)));
+                    if (verdict.Quarantine)
+                    {
+                        await sp.GetRequiredService<Admin.Directory.GroupPosting>().HoldAsync(r.TenantId, forRecipients, o.FromAddress, o.FromAddress, state.Subject,
+                            verdict.Mailboxes.ToList(), ct, reason: OtherTenantInbound.RoutingReason);
+                        await LogAsync(db, o, rcpt, forRecipients.Length, MailDirection.Internal, MailLogStatus.Quarantined, "250 2.0.0 held by the recipient's organisation", ct);
+                        break;
+                    }
+
+                    foreach (var mb in verdict.Mailboxes)
                     {
                         // Mail to myself: my mailbox already holds the Sent copy with this Message-ID; the inbox copy is a
                         // second message (Outlook: one in Sent Items, one in the Inbox), so two copies mean "delivered" (BUG-120).

@@ -129,9 +129,24 @@ public sealed class RawSubmission(IServiceProvider sp, BlueMailDbContext db, PgM
         // A group's posting rules hold for mail from inside too (BUG-190): a refused group refuses the message, before anything is stored.
         var posting = sp.GetRequiredService<Admin.Directory.GroupPosting>();
         var moderated = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        // Another organisation here applies its own inbound policies (BUG-262); a refusal refuses the message, as its MX would.
+        var otherTenant = sp.GetRequiredService<OtherTenantInbound>();
+        var verdicts = new Dictionary<string, OtherTenantVerdict>(StringComparer.OrdinalIgnoreCase);
         foreach (var rcpt in recipients.Distinct(StringComparer.OrdinalIgnoreCase))
         {
-            if (await resolver.ResolveAsync(rcpt, raw.Length, ct) is { Status: RecipientStatus.Ok, GroupId: { } gid } group)
+            var resolved = await resolver.ResolveAsync(rcpt, raw.Length, ct);
+            if (resolved.Status == RecipientStatus.Ok)
+            {
+                var verdict = await otherTenant.CheckAsync(login.TenantId, resolved, parsed, raw.Length, ct);
+                if (verdict.Refusal is { } refusal)
+                {
+                    return new SubmissionReply(int.Parse(refusal[..3], CultureInfo.InvariantCulture), refusal[4..9], refusal[10..] + ": " + rcpt);
+                }
+
+                verdicts[rcpt] = verdict;
+            }
+
+            if (resolved is { Status: RecipientStatus.Ok, GroupId: { } gid } group)
             {
                 switch (await posting.CheckAsync(group.TenantId, gid, from, ct))
                 {
@@ -175,6 +190,16 @@ public sealed class RawSubmission(IServiceProvider sp, BlueMailDbContext db, PgM
                 continue; // refused at RCPT already; a race (user deleted meanwhile) loses only this copy
             }
 
+            var verdict = verdicts.GetValueOrDefault(rcpt) ?? new OtherTenantVerdict(null, false, r.MailboxIds, []); // a routing BCC: no other tenant's rule
+            external.AddRange(verdict.ExternalCopies.Where(x => !external.Contains(x, StringComparer.OrdinalIgnoreCase)));
+            if (verdict.Quarantine)
+            {
+                await posting.HoldAsync(r.TenantId, forRecipients, from, from, parsed.Subject, verdict.Mailboxes.ToList(), ct, reason: OtherTenantInbound.RoutingReason);
+                await OutgoingDispatcher.LogAsync(db, login.TenantId, rfcId, from, rcpt, forRecipients.Length, MailDirection.Internal, MailLogStatus.Quarantined,
+                    "250 2.0.0 held by the recipient's organisation", ct);
+                continue;
+            }
+
             if (moderated.Contains(rcpt))
             {
                 await posting.HoldAsync(r.TenantId, forRecipients, from, from, parsed.Subject, r.MailboxIds.ToList(), ct);
@@ -183,7 +208,7 @@ public sealed class RawSubmission(IServiceProvider sp, BlueMailDbContext db, PgM
                 continue;
             }
 
-            foreach (var mb in r.MailboxIds.Where(mb => mb != access.MailboxId))
+            foreach (var mb in verdict.Mailboxes.Where(mb => mb != access.MailboxId))
             {
                 if (await OutgoingDispatcher.HasMessageAsync(db, r.TenantId, mb, rfcId, ct))
                 {

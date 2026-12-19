@@ -309,6 +309,59 @@ public class SendingTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task Mail_from_another_organisation_here_meets_the_recipients_inbound_rules()
+    {
+        // BUG-262: mail between two organisations of the platform is delivered directly, and skipped the recipient organisation's
+        // inbound routing rules, blocked file types and sender block list that its MX applies to everyone else.
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        using var admin = await Client("lan@bluemail.test");
+        async Task<Guid> Rule(string subject, string type) => (await Data(await admin.PostAsJsonAsync("/api/v1/admin/routing-rules", new
+        {
+            name = type + " " + tag, direction = "INBOUND", condition = new { subjectContains = subject }, action = new { type }, isEnabled = true,
+        }))).GetGuid();
+        var rules = new[] { await Rule("reject-" + tag, "REJECT"), await Rule("hold-" + tag, "QUARANTINE") };
+        try
+        {
+            using var tomas = await Client("tomas@acme.test");
+            async Task<string> WebSend(HttpClient from, string subject)
+            {
+                var draftId = await SaveDraft(from, new { to = new[] { new { name = (string?)null, address = "mei@bluemail.test" } }, subject, html = "<p>x</p>" });
+                var outgoingId = (await Data(await from.PostAsJsonAsync($"/api/v1/mail/drafts/{draftId}/send", new { undoSeconds = 0 }))).GetProperty("outgoingId").GetGuid();
+                await MakeDue(outgoingId);
+                await Dispatcher.RunOnceAsync(default);
+                return (await Db(db => db.Outgoing.IgnoreQueryFilters().AsNoTracking().SingleAsync(o => o.Id == outgoingId))).RfcMessageId.Trim('<', '>');
+            }
+
+            (await CountMessages("mei@bluemail.test", await WebSend(tomas, "ok-" + tag), SystemLabels.Inbox)).Should().Be(1, "no rule matches");
+            (await CountMessages("mei@bluemail.test", await WebSend(tomas, "reject-" + tag), SystemLabels.Inbox)).Should().Be(0, "the organisation rejects it");
+            (await CountMessages("mei@bluemail.test", await WebSend(tomas, "hold-" + tag), SystemLabels.Inbox)).Should().Be(0, "the organisation holds it");
+            (await Db(db => db.Quarantine.IgnoreQueryFilters().CountAsync(q => q.Subject == "hold-" + tag && q.Reason == "routing_rule"))).Should().Be(1);
+
+            // Inside one organisation the rules are not inbound.
+            using var ngoc = await Client("ngoc@bluemail.test");
+            (await CountMessages("mei@bluemail.test", await WebSend(ngoc, "reject-" + tag), SystemLabels.Inbox)).Should().Be(1);
+
+            // A mail program of the other organisation: refused before anything is stored.
+            var tomasUser = await Db(db => db.Users.IgnoreQueryFilters().SingleAsync(u => u.PrimaryEmail == "tomas@acme.test"));
+            await using var scope = stack.BlueIdApi.Services.CreateAsyncScope();
+            var submit = ActivatorUtilities.CreateInstance<RawSubmission>(scope.ServiceProvider);
+            var login = new BlueMail.Application.Features.MailAccess.MailLogin(tomasUser.Id, tomasUser.TenantId, tomasUser.PrimaryEmail, "", null, null);
+            var reply = await submit.SubmitAsync(login, ["mei@bluemail.test"], new MemoryStream(Encoding.ASCII.GetBytes(
+                $"From: tomas@acme.test\r\nTo: mei@bluemail.test\r\nSubject: reject-{tag} program\r\nMessage-ID: <{Guid.NewGuid():N}@acme.test>\r\n\r\nx\r\n")), CancellationToken.None);
+            reply.Code.Should().Be(550, reply.Text);
+        }
+        finally
+        {
+            foreach (var id in rules)
+            {
+                await admin.DeleteAsync($"/api/v1/admin/routing-rules/{id}");
+            }
+
+            await Db(db => db.Quarantine.IgnoreQueryFilters().Where(q => q.Subject == "hold-" + tag).ExecuteDeleteAsync());
+        }
+    }
+
+    [Fact]
     public async Task Mail_to_myself_arrives_in_my_inbox_as_well_as_sent_once_even_when_dispatched_again()
     {
         // BUG-120: the Sent copy has the same Message-ID, so the inbox copy was taken for an earlier delivery and skipped.

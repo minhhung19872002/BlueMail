@@ -86,6 +86,7 @@ public static class ApplicationServices
         services.AddScoped<Features.Admin.Policies.PolicyService>();
         services.AddScoped<Features.Admin.Policies.RoutingEngine>();
         services.AddScoped<Features.Admin.Directory.GroupPosting>();
+        services.AddScoped<Features.Sending.OtherTenantInbound>();
         services.AddScoped<Features.Contacts.ContactRecorder>();
         services.AddScoped<Features.Rules.FilterRules>();
         services.AddScoped<Features.Antispam.BayesStore>();

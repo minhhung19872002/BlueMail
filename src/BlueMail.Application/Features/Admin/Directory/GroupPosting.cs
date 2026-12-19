@@ -24,7 +24,7 @@ public sealed class GroupPosting(BlueMailDbContext db, BlobStore blobs)
     /// Once per message and set of mailboxes: a retried send does not hold it twice.
     /// </summary>
     public async Task HoldAsync(Guid tenant, byte[] raw, string? envelopeFrom, string? fromAddress, string? subject, IReadOnlyCollection<Guid> mailboxes,
-        CancellationToken ct, string? authResults = null)
+        CancellationToken ct, string? authResults = null, string reason = ModerationReason)
     {
         var sha = System.Security.Cryptography.SHA256.HashData(raw);
         var recipients = JsonSerializer.Serialize(mailboxes.Order());
@@ -37,7 +37,7 @@ public sealed class GroupPosting(BlueMailDbContext db, BlobStore blobs)
         db.Quarantine.Add(new QuarantinedMessage
         {
             TenantId = tenant, BlobSha256 = sha, Size = raw.LongLength, EnvelopeFrom = envelopeFrom, Recipients = recipients,
-            Subject = subject is { Length: > 998 } s ? s[..998] : subject, FromAddress = fromAddress, Reason = ModerationReason, Status = QuarantineStatus.Held,
+            Subject = subject is { Length: > 998 } s ? s[..998] : subject, FromAddress = fromAddress, Reason = reason, Status = QuarantineStatus.Held,
             AuthResults = authResults,
         });
         await db.SaveChangesAsync(ct);

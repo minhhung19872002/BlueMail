@@ -19,6 +19,7 @@
 - BUG-234: quyền chỉ gửi trên hộp thư dùng chung không còn thấy người gửi gần đây và danh sách tạm ẩn; rà 137 endpoint `[SelfGuarded]` không thấy lỗi nặng hơn. Nhóm 5, 6 xanh.
 - Sau BUG-250..258: fuzz `smtp` 60 giây (seed 20261221), `imap` và `dkim` 90 giây (seed 20261222) sạch; interop DKIM với dkimpy 10/10.
 - Fuzz 17 đích × 30 giây với seed 20261220 sạch (2026-12-20); e2e đủ bộ (trừ org-apps, migration-real) xanh ở 1366/375 px sau react-router 7.
+- BUG-262: thư từ tổ chức khác cùng nền tảng chịu luật chiều vào, đuôi tệp bị chặn và danh sách chặn của tổ chức nhận.
 - BUG-261: container của BlueMail bỏ mọi capability và bật no-new-privileges.
 - BUG-260: thư cách ly không ai quyết bị xoá sau 30 ngày; dòng đã quyết xoá sau 182 ngày.
 - BUG-259: log tiến trình trong Postgres (`logs.app_logs`) chỉ giữ 30 ngày.
