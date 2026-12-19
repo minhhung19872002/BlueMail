@@ -17,6 +17,7 @@
 - BUG-232: chi tiết lỗi nhập từ nguồn được cắt cho vừa cột; nhóm 3 xanh trừ hai test vướng cổng.
 - BUG-233: `disposition` của báo cáo DMARC nhận về được cắt cho vừa cột; 1355 unit test xanh.
 - BUG-234: quyền chỉ gửi trên hộp thư dùng chung không còn thấy người gửi gần đây và danh sách tạm ẩn; rà 137 endpoint `[SelfGuarded]` không thấy lỗi nặng hơn. Nhóm 5, 6 xanh.
+- BUG-247: nhật ký không còn ghi token của link tự mang quyền (lịch, tệp lớn, thư bảo mật, nội dung, bản xuất).
 - BUG-246: tenant dùng thử dùng được IMAP/SMTP; chỉ tenant tạm ngưng bị khoá.
 - BUG-245: tenant tạm ngưng không còn phục vụ lịch công khai, link tệp lớn, thư bảo mật; mở lại thì chạy tiếp.
 - BUG-244: web giải phóng thân phản hồi không đọc (kiểm phiên, 401, lỗi tải tệp); trang lại "rảnh mạng".

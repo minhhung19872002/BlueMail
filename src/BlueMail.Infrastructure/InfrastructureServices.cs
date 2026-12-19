@@ -51,6 +51,7 @@ public static class InfrastructureServices
             .MinimumLevel.Override("Microsoft.AspNetCore", Serilog.Events.LogEventLevel.Warning)
             .MinimumLevel.Override("Microsoft.EntityFrameworkCore", Serilog.Events.LogEventLevel.Warning)
             .Enrich.FromLogContext()
+            .Enrich.With(new BlueMail.Infrastructure.Logging.LinkTokenRedactor())
             .Enrich.WithProperty("process", processName)
             .WriteTo.Console(new CompactJsonFormatter())
             .WriteTo.File(new CompactJsonFormatter(), Path.Combine(settings.LogDirectory, processName + "-.json"),
