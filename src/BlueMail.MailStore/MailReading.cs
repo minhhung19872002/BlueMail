@@ -570,7 +570,11 @@ public sealed partial class PgMailStore
             .Select(l => (Guid?)l.Id).FirstOrDefaultAsync(ct);
 
     /// <summary>Raw RFC 5322 bytes of a message (decrypted) into <paramref name="output"/>; false if not in the mailbox.</summary>
-    public async Task<bool> CopyRawAsync(MailboxAccess access, Guid messageId, Stream output, CancellationToken ct = default)
+    public Task<bool> CopyRawAsync(MailboxAccess access, Guid messageId, Stream output, CancellationToken ct = default) =>
+        CopyRawAsync(access, messageId, output, null, ct);
+
+    /// <summary>The first <paramref name="length"/> bytes of the raw message (all when null); false if not in the mailbox.</summary>
+    public async Task<bool> CopyRawAsync(MailboxAccess access, Guid messageId, Stream output, long? length, CancellationToken ct = default)
     {
         access.Require(MailboxRights.Read);
         var m = await FindMessageAsync(access, messageId, ct);
@@ -579,14 +583,17 @@ public sealed partial class PgMailStore
             return false;
         }
 
-        await blobs.ReadAsync(access.TenantId, m.BlobSha256, output, ct: ct);
+        await blobs.ReadAsync(access.TenantId, m.BlobSha256, output, length: length, ct: ct);
         return true;
     }
+
+    /// <summary>Messages up to this size are read into memory; larger ones into a temporary file.</summary>
+    public const long MemoryLimit = 1024 * 1024;
 
     /// <summary>Upper bound for loading a message into memory to render it; larger ones show the text part only from the raw stream.</summary>
     public const long MaxRenderBytes = 64L * 1024 * 1024;
 
-    private async Task<(Message Row, MemoryStream Raw, MimeMessage Parsed)?> LoadAsync(MailboxAccess access, Guid messageId, CancellationToken ct)
+    private async Task<(Message Row, Stream Raw, MimeMessage Parsed)?> LoadAsync(MailboxAccess access, Guid messageId, CancellationToken ct)
     {
         var m = await FindMessageAsync(access, messageId, ct);
         if (m is null || m.Size > MaxRenderBytes)
@@ -594,7 +601,9 @@ public sealed partial class PgMailStore
             return null;
         }
 
-        var raw = new MemoryStream();
+        // A large message is read from a temporary file: in memory, a few people opening one 50 MB message (or downloading its
+        // files) at once ran the API out of memory (BUG-274). The parser keeps offsets, not the bytes.
+        Stream raw = m.Size > MemoryLimit ? BlobStore.TempFile() : new MemoryStream(m.Size > 0 ? (int)m.Size : 0);
         await blobs.ReadAsync(access.TenantId, m.BlobSha256, raw, ct: ct);
         raw.Position = 0;
         return (m, raw, MimeMessage.Parse(raw));

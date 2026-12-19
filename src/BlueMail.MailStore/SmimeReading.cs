@@ -48,7 +48,7 @@ public sealed partial class PgMailStore
     /// The message as the reader sees it: for opaque S/MIME the opened inner entity replaces the stored one (its part paths are
     /// the inner ones), for clear-signed mail the stored tree stays and only the summary is added.
     /// </summary>
-    private async Task<(Domain.Mail.Message Row, MemoryStream Raw, BlueMail.Mime.MimeMessage Parsed, SmimeSummary? Smime, bool Inner)?> LoadViewAsync(
+    private async Task<(Domain.Mail.Message Row, Stream Raw, BlueMail.Mime.MimeMessage Parsed, SmimeSummary? Smime, bool Inner)?> LoadViewAsync(
         MailboxAccess access, Guid messageId, bool verify, CancellationToken ct)
     {
         var loaded = await LoadAsync(access, messageId, ct);
@@ -64,7 +64,10 @@ public sealed partial class PgMailStore
             return (row, raw, parsed, null, false);
         }
 
-        var outcome = await opener.OpenAsync(access, raw.ToArray(), row.FromAddr, verify, ct);
+        var bytes = new byte[raw.Length];
+        raw.Position = 0;
+        await raw.ReadExactlyAsync(bytes, ct);
+        var outcome = await opener.OpenAsync(access, bytes, row.FromAddr, verify, ct);
         if (outcome is null)
         {
             return (row, raw, parsed, null, false);

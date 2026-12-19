@@ -46,6 +46,38 @@ public class MailReadingApiTests(StackFixture stack)
     private async Task<HttpClient> Client(string email) => OidcLogin.ApiClient(stack, await OidcLogin.LoginAsync(stack, email, StackFixture.UserPassword));
 
     [Fact]
+    public async Task Opening_a_large_message_does_not_read_it_into_memory()
+    {
+        // BUG-274: the body, the original and every download read the whole message into memory (a 50 MB one about 114 MB a
+        // request): a few people opening one large message at once ran the API (512 MiB) out of memory.
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        var file = System.Security.Cryptography.RandomNumberGenerator.GetBytes(22 * 1024 * 1024);
+        var raw = $"From: a@doitac.test\r\nTo: thao@bluemail.test\r\nSubject: large {tag}\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n"
+                  + $"--b\r\nContent-Type: text/plain\r\n\r\nthe body {tag}\r\n--b\r\nContent-Type: application/octet-stream\r\n"
+                  + "Content-Disposition: attachment; filename=\"big.bin\"\r\nContent-Transfer-Encoding: base64\r\n\r\n"
+                  + Convert.ToBase64String(file, Base64FormattingOptions.InsertLineBreaks) + "\r\n--b--\r\n";
+        var d = await Deliver("thao@bluemail.test", raw);
+        using var api = await Client("thao@bluemail.test");
+        static async Task<long> Allocated(Func<Task> action)
+        {
+            GC.Collect();
+            var before = GC.GetTotalAllocatedBytes(precise: true);
+            await action();
+            return GC.GetTotalAllocatedBytes(precise: true) - before;
+        }
+
+        // Once first: the first request of a client also signs in and compiles code.
+        await Data(await api.GetAsync($"/api/v1/mail/messages/{d.MessageId}/original"));
+        await Data(await api.GetAsync($"/api/v1/mail/messages/{d.MessageId}/body"));
+        const long Limit = 24L * 1024 * 1024; // less than the message (30 MB), which a request had about four times
+        JsonElement original = default, body = default;
+        (await Allocated(async () => original = await Data(await api.GetAsync($"/api/v1/mail/messages/{d.MessageId}/original")))).Should().BeLessThan(Limit);
+        original.GetProperty("headers").GetString().Should().StartWith("From: a@doitac.test").And.HaveLength(BlueMail.Application.Features.Mail.GetOriginalHandler.MaxShownBytes);
+        (await Allocated(async () => body = await Data(await api.GetAsync($"/api/v1/mail/messages/{d.MessageId}/body")))).Should().BeLessThan(Limit);
+        body.GetRawText().Should().Contain("the body " + tag);
+    }
+
+    [Fact]
     public async Task A_mailbox_has_a_bounded_number_of_labels_nested_a_bounded_depth()
     {
         // BUG-175: labels had no limit, and every IMAP command lists them all.

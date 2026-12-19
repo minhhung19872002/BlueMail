@@ -7,7 +7,8 @@ using BlueMail.MailStore;
 
 namespace BlueMail.Application.Features.Mail;
 
-public sealed record ServedContent(byte[] Content, string ContentType, string? FileName, bool Download);
+/// <summary>What a signed URL serves; the response disposes <see cref="Content"/> (a temporary file for large ones, BUG-274).</summary>
+public sealed record ServedContent(Stream Content, string ContentType, string? FileName, bool Download);
 
 /// <summary>
 /// Serves what a signed URL grants. The signature proves BlueMail issued it; access to the mailbox is checked
@@ -65,7 +66,7 @@ public sealed class SignedContent(SignedUrls signer, IMailStore stores, PgMailSt
                 try
                 {
                     var img = await fetcher.FetchAsync(g.Url ?? "", ct);
-                    return new ServedContent(img.Content, img.ContentType, null, false);
+                    return new ServedContent(new MemoryStream(img.Content, writable: false), img.ContentType, null, false);
                 }
                 catch (FetchException e)
                 {
@@ -74,14 +75,23 @@ public sealed class SignedContent(SignedUrls signer, IMailStore stores, PgMailSt
 
             case SignedKind.Raw:
             {
-                using var ms = new MemoryStream();
-                if (!await store.CopyRawAsync(access, g.MessageId, ms, ct))
+                var file = BlobStore.TempFile();
+                try
                 {
-                    throw AppException.NotFound("message_not_found");
-                }
+                    if (!await store.CopyRawAsync(access, g.MessageId, file, ct))
+                    {
+                        throw AppException.NotFound("message_not_found");
+                    }
 
-                var m = await store.GetMessageAsync(access, g.MessageId, ct);
-                return new ServedContent(ms.ToArray(), "message/rfc822", FileNameFor(m?.Subject, ".eml"), true);
+                    file.Position = 0;
+                    var m = await store.GetMessageAsync(access, g.MessageId, ct);
+                    return new ServedContent(file, "message/rfc822", FileNameFor(m?.Subject, ".eml"), true);
+                }
+                catch
+                {
+                    await file.DisposeAsync();
+                    throw;
+                }
             }
 
             case SignedKind.Part:
@@ -94,14 +104,14 @@ public sealed class SignedContent(SignedUrls signer, IMailStore stores, PgMailSt
 
                 var type = GetThreadHandler.Viewable.Contains(part.Info.ContentType) ? part.Info.ContentType.ToLowerInvariant() : "application/octet-stream";
                 var download = g.Download || type == "application/octet-stream";
-                return new ServedContent(part.Content, type == "text/plain" ? "text/plain; charset=utf-8" : type,
+                return new ServedContent(new MemoryStream(part.Content, writable: false), type == "text/plain" ? "text/plain; charset=utf-8" : type,
                     SafeFileName(part.Info.FileName ?? "attachment"), download);
             }
 
             case SignedKind.Zip:
             {
                 var m = await store.GetMessageAsync(access, g.MessageId, ct) ?? throw AppException.NotFound("message_not_found");
-                using var zipStream = new MemoryStream();
+                var zipStream = BlobStore.TempFile();
                 using (var zip = new ZipArchive(zipStream, ZipArchiveMode.Create, leaveOpen: true))
                 {
                     var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -120,7 +130,8 @@ public sealed class SignedContent(SignedUrls signer, IMailStore stores, PgMailSt
                     }
                 }
 
-                return new ServedContent(zipStream.ToArray(), "application/zip", FileNameFor(m.Subject, ".zip"), true);
+                zipStream.Position = 0;
+                return new ServedContent(zipStream, "application/zip", FileNameFor(m.Subject, ".zip"), true);
             }
 
             default:

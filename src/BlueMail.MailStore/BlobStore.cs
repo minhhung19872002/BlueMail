@@ -23,6 +23,11 @@ public sealed class BlobStore(IAmazonS3 s3, TenantKeyProvider keys)
         return hash;
     }
 
+    /// <summary>A temporary file, deleted when closed: large messages are held on disk, not in the process's memory (BUG-274).</summary>
+    public static FileStream TempFile() =>
+        new(Path.Combine(Path.GetTempPath(), "bm-tmp-" + Guid.NewGuid().ToString("N")), FileMode.CreateNew, FileAccess.ReadWrite,
+            FileShare.None, 81920, FileOptions.DeleteOnClose | FileOptions.Asynchronous);
+
     /// <summary>Encrypts and uploads <paramref name="content"/> (seekable). Returns when S3 has acknowledged the write.</summary>
     public async Task PutAsync(Guid tenantId, byte[] sha256, Stream content, CancellationToken ct)
     {

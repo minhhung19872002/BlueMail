@@ -438,8 +438,9 @@ public sealed class GetOriginalHandler(MailboxOpener opener, PgMailStore store, 
     {
         var access = await opener.OpenAsync(q.MailboxId, ct);
         var m = await store.GetMessageAsync(access, q.MessageId, ct) ?? throw AppException.NotFound("message_not_found");
+        // Only what is shown is read (BUG-274): the whole of a 50 MB message was read for its first 512 KB.
         using var raw = new MemoryStream();
-        await store.CopyRawAsync(access, q.MessageId, raw, ct);
+        await store.CopyRawAsync(access, q.MessageId, raw, MaxShownBytes, ct);
         var bytes = raw.ToArray();
         var shown = bytes.AsSpan(0, Math.Min(bytes.Length, MaxShownBytes));
         var text = System.Text.Unicode.Utf8.IsValid(shown) ? System.Text.Encoding.UTF8.GetString(shown) : System.Text.Encoding.Latin1.GetString(shown);
