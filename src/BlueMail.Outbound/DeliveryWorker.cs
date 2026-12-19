@@ -161,9 +161,16 @@ public sealed class DeliveryWorker(
         await slot.WaitAsync(ct);
         try
         {
-            var raw = new MemoryStream();
-            await sp.GetRequiredService<BlobStore>().ReadAsync(msg.TenantId, msg.BlobSha256, raw, ct: ct);
-            var results = await AttemptAsync(domain, msg, raw.ToArray(), rcpts.Select(r => r.Rcpt).ToList(), source, ct);
+            // Up to MaxParallelDomains copies of one large message at once ran the container out of memory, and after the restart the
+            // same batch did it again: nothing went out (BUG-273). Three times the size: the stream's buffer and the array.
+            Dictionary<string, Outcome> results;
+            using (await Application.Scanning.MessageMemory.ReserveAsync(msg.Size * 3, ct))
+            {
+                var raw = new MemoryStream();
+                await sp.GetRequiredService<BlobStore>().ReadAsync(msg.TenantId, msg.BlobSha256, raw, ct: ct);
+                results = await AttemptAsync(domain, msg, raw.ToArray(), rcpts.Select(r => r.Rcpt).ToList(), source, ct);
+            }
+
             await RecordAsync(sp, msg, rcpts.Select(r => (r, results[r.Rcpt])).ToList(), ct);
             var handedOver = results.Values.Count(o => o.Status == RecipientDeliveryStatus.Delivered);
             if (source.Id is { } ipId && handedOver > 0)
@@ -522,6 +529,7 @@ public sealed class DeliveryWorker(
     /// </summary>
     private async Task NotifyAsync(IServiceProvider sp, OutboundMessage msg, List<DsnRecipient> rcpts, CancellationToken ct)
     {
+        using var memory = await Application.Scanning.MessageMemory.ReserveAsync(msg.Size * 3, ct); // the original is read in (BUG-273)
         var db = sp.GetRequiredService<BlueMailDbContext>();
         if (Application.Features.Rules.Srs.IsSrs(msg.EnvelopeFrom))
         {

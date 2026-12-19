@@ -615,10 +615,40 @@ public class SendingTests(StackFixture stack)
         (await api.PostAsJsonAsync($"/api/v1/mail/drafts/{draftId}/send", new { })).StatusCode.Should().Be(HttpStatusCode.Forbidden);
     }
 
-    private async Task<(Guid MessageId, string RfcId)> QueueExternal(string sender, params string[] rcpts)
+    [Fact]
+    public async Task Large_outgoing_messages_wait_for_the_memory_budget()
+    {
+        // BUG-273: every domain of a large message read it in at once (32 in parallel), past the outbound container's memory.
+        await using var mx = new FakeMx();
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        await Db(db => db.OutboundRecipients.IgnoreQueryFilters().Where(r => r.Status == RecipientDeliveryStatus.Queued)
+            .ExecuteUpdateAsync(r => r.SetProperty(x => x.NextAttemptAt, DateTimeOffset.UtcNow.AddDays(1))));
+        var (msgId, _) = await QueueExternalHtml("lucas@acme.test", "<p>" + new string('x', 1_200_000) + "</p>", $"big-{tag}@partner.test");
+        var held = await BlueMail.Application.Scanning.MessageMemory.ReserveAsync(long.MaxValue, default);
+        Task<int> run;
+        try
+        {
+            var now = DateTimeOffset.UtcNow;
+            run = Worker(mx, () => now).RunOnceAsync(default);
+            await Task.Delay(1500);
+            run.IsCompleted.Should().BeFalse("the budget is held");
+            mx.Received.Should().BeEmpty();
+        }
+        finally
+        {
+            held.Dispose();
+        }
+
+        await run.WaitAsync(TimeSpan.FromSeconds(60));
+        (await Recipients(msgId)).Single().Status.Should().Be(RecipientDeliveryStatus.Delivered);
+    }
+
+    private Task<(Guid MessageId, string RfcId)> QueueExternal(string sender, params string[] rcpts) => QueueExternalHtml(sender, "<p>hi</p>", rcpts);
+
+    private async Task<(Guid MessageId, string RfcId)> QueueExternalHtml(string sender, string html, params string[] rcpts)
     {
         using var api = await Client(sender);
-        var draftId = await SaveDraft(api, new { to = rcpts.Select(r => new { address = r }).ToArray(), subject = "Ra ngoài " + Guid.NewGuid().ToString("N")[..6], html = "<p>hi</p>" });
+        var draftId = await SaveDraft(api, new { to = rcpts.Select(r => new { address = r }).ToArray(), subject = "Ra ngoài " + Guid.NewGuid().ToString("N")[..6], html });
         var s = await Data(await api.PostAsJsonAsync($"/api/v1/mail/drafts/{draftId}/send", new { }));
         var outgoingId = s.GetProperty("outgoingId").GetGuid();
         await MakeDue(outgoingId);
