@@ -239,6 +239,8 @@ public sealed class MxHandler(
 
     public async ValueTask<SmtpReply> OnMessageAsync(SmtpEnvelope session, Stream message, CancellationToken ct)
     {
+        // The delivery holds the message (and parts of it) in memory: twice its size, within the process's budget (BUG-272).
+        using var memory = await BlueMail.Application.Scanning.MessageMemory.ReserveAsync(message.Length * 2, ct);
         using var scope = scopes.CreateScope();
         var spf = _spf ?? new SpfOutcome(SpfResult.None, session.Helo);
         MimeMessage parsed;

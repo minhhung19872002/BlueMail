@@ -309,6 +309,33 @@ public class SendingTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task A_large_message_from_a_mail_program_waits_for_the_memory_budget()
+    {
+        // BUG-272: every large message was taken in at once; twenty at a time ran the submission container (256 MiB) out of memory.
+        var ngocUser = await Db(db => db.Users.IgnoreQueryFilters().SingleAsync(u => u.PrimaryEmail == "ngoc@bluemail.test"));
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        var raw = Encoding.ASCII.GetBytes($"From: ngoc@bluemail.test\r\nTo: mei@bluemail.test\r\nSubject: large {tag}\r\nMessage-ID: <{Guid.NewGuid():N}@bluemail.test>\r\n\r\n"
+                                          + string.Concat(Enumerable.Repeat(new string('x', 998) + "\r\n", 1100)));
+        var held = await BlueMail.Application.Scanning.MessageMemory.ReserveAsync(long.MaxValue, default); // the whole budget
+        Task<SubmissionReply> sending;
+        await using var scope = stack.BlueIdApi.Services.CreateAsyncScope();
+        try
+        {
+            var submit = ActivatorUtilities.CreateInstance<RawSubmission>(scope.ServiceProvider);
+            var login = new BlueMail.Application.Features.MailAccess.MailLogin(ngocUser.Id, ngocUser.TenantId, ngocUser.PrimaryEmail, "", null, null);
+            sending = submit.SubmitAsync(login, ["mei@bluemail.test"], new MemoryStream(raw), CancellationToken.None);
+            await Task.Delay(1500);
+            sending.IsCompleted.Should().BeFalse("the budget is held");
+        }
+        finally
+        {
+            held.Dispose();
+        }
+
+        (await sending.WaitAsync(TimeSpan.FromSeconds(60))).Code.Should().Be(250);
+    }
+
+    [Fact]
     public async Task Our_recipients_copies_carry_the_scan_of_their_files()
     {
         // BUG-267: a copy delivered directly to someone here had every file UNSCANNED (a "suspicious" warning was lost).

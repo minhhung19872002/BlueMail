@@ -18,6 +18,8 @@ var settings = BmSettings.Load(builder.Configuration);
 var cfg = builder.Configuration;
 
 int Int(string name, int fallback) => int.TryParse(cfg[name], NumberStyles.None, CultureInfo.InvariantCulture, out var v) ? v : fallback;
+// Large messages at once share this much memory (BUG-272).
+BlueMail.Application.Scanning.MessageMemory.BudgetMb = Int("BM_MESSAGE_MEMORY_MB", 128);
 
 builder.AddBlueMailLogging(settings, "mx");
 builder.Services.AddBlueMailInfrastructure(settings);

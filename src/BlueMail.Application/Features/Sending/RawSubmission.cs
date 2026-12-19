@@ -30,6 +30,8 @@ public sealed class RawSubmission(IServiceProvider sp, BlueMailDbContext db, PgM
 {
     public async Task<SubmissionReply> SubmitAsync(MailLogin login, IReadOnlyList<string> recipients, Stream message, CancellationToken ct)
     {
+        // The message, the recipients' copy, the signed copy and the Sent copy are in memory at once (BUG-272).
+        using var memory = await Scanning.MessageMemory.ReserveAsync(message.Length * 4, ct);
         message.Position = 0;
         var raw = new byte[message.Length];
         await message.ReadExactlyAsync(raw, ct);
