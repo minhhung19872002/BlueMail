@@ -17,6 +17,7 @@
 - BUG-232: chi tiết lỗi nhập từ nguồn được cắt cho vừa cột; nhóm 3 xanh trừ hai test vướng cổng.
 - BUG-233: `disposition` của báo cáo DMARC nhận về được cắt cho vừa cột; 1355 unit test xanh.
 - BUG-234: quyền chỉ gửi trên hộp thư dùng chung không còn thấy người gửi gần đây và danh sách tạm ẩn; rà 137 endpoint `[SelfGuarded]` không thấy lỗi nặng hơn. Nhóm 5, 6 xanh.
+- Sau BUG-250..258: fuzz `smtp` 60 giây (seed 20261221), `imap` và `dkim` 90 giây (seed 20261222) sạch; interop DKIM với dkimpy 10/10.
 - Fuzz 17 đích × 30 giây với seed 20261220 sạch (2026-12-20); e2e đủ bộ (trừ org-apps, migration-real) xanh ở 1366/375 px sau react-router 7.
 - BUG-258: client IMAP (nhập thư) giới hạn tổng literal mỗi dòng.
 - BUG-257: trên VM, `web` chỉ còn trong mạng `bluemail_edge`.
