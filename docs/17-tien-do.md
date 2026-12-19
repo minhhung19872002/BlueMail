@@ -18,6 +18,7 @@
 - BUG-233: `disposition` của báo cáo DMARC nhận về được cắt cho vừa cột; 1355 unit test xanh.
 - BUG-234: quyền chỉ gửi trên hộp thư dùng chung không còn thấy người gửi gần đây và danh sách tạm ẩn; rà 137 endpoint `[SelfGuarded]` không thấy lỗi nặng hơn. Nhóm 5, 6 xanh.
 - Fuzz 17 đích × 30 giây với seed 20261220 sạch (2026-12-20); e2e đủ bộ (trừ org-apps, migration-real) xanh ở 1366/375 px sau react-router 7.
+- BUG-258: client IMAP (nhập thư) giới hạn tổng literal mỗi dòng.
 - BUG-257: trên VM, `web` chỉ còn trong mạng `bluemail_edge`.
 - BUG-256: Valkey đẩy khoá gần hết hạn trước (volatile-ttl), không đẩy dấu thu hồi phiên.
 - BUG-255: Valkey production đòi mật khẩu (dấu thu hồi phiên, bộ đếm đăng nhập sai).

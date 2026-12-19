@@ -84,6 +84,19 @@ public class ImapParserTests
     }
 
     [Fact]
+    public async Task A_client_reader_limits_the_literal_bytes_of_one_line_too()
+    {
+        // BUG-258: the import client read a source server's line with any number of 200 MB literals, each spooled to a temporary
+        // file: a server a user names could fill the host's disk. Without a setting, a line holds two literals' worth at most.
+        var options = new ImapReaderOptions { MaxLiteralLength = 64 * 1024, SpoolThreshold = 1024 };
+        var reader = new ImapReader(ManyLiterals(3, 64 * 1024), options);
+        var read = () => reader.ReadLineAsync(null, default);
+        await read.Should().ThrowAsync<ImapProtocolException>();
+        using var two = (await new ImapReader(ManyLiterals(2, 64 * 1024), options).ReadLineAsync(null, default))!;
+        two.Literals.Should().HaveCount(2, "a message and its headers fit");
+    }
+
+    [Fact]
     public async Task Small_literals_past_the_memory_budget_of_a_line_go_to_disk()
     {
         var reader = new ImapReader(ManyLiterals(12, 1024 * 1024), new ImapReaderOptions { MaxLineMemoryBytes = 4 * 1024 * 1024 });

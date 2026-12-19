@@ -63,9 +63,10 @@ public sealed class ImapReader(Stream stream, ImapReaderOptions? options = null)
 
     /// <summary>
     /// Total literal bytes of one line (all its literals together). A server lowers it before sign-in: each literal was checked
-    /// alone, so one line could carry any number of them (BUG-169).
+    /// alone, so one line could carry any number of them (BUG-169). By default two literals' worth: a client reading a stranger's
+    /// server (import) spooled any number of them to temporary files and could fill the disk (BUG-258).
     /// </summary>
-    public long MaxLineLiteralBytes { get; set; } = long.MaxValue;
+    public long MaxLineLiteralBytes { get; set; } = 2 * (options ?? new ImapReaderOptions()).MaxLiteralLength;
 
     /// <summary>True when bytes beyond the last line are buffered (checked before a TLS upgrade).</summary>
     public bool HasBufferedData => _start < _end;
