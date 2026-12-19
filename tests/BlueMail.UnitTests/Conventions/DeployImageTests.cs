@@ -26,6 +26,9 @@ public class DeployImageTests
         // container of the stack (the web server too) could clear them (BUG-255).
         var compose = File.ReadAllText(Path.Combine(Repo.Root, "deploy", "docker-compose.yml"));
         compose.Should().Contain("\"--requirepass\", \"${BM_VALKEY_PASSWORD:?");
+        // Full memory evicts the keys nearest their end first (15-minute counters), not the least read: a revoked-session mark is
+        // read only when that session comes back, so under LRU a flood of new keys pushed it out first (BUG-256).
+        compose.Should().Contain("\"--maxmemory-policy\", \"volatile-ttl\"");
         compose.Should().Contain("BM_VALKEY: \"valkey:6379,password=${BM_VALKEY_PASSWORD:?");
         // An overlay that sets Valkey's command again must keep the password (the VM's does).
         foreach (var overlay in Directory.EnumerateFiles(Path.Combine(Repo.Root, "deploy"), "docker-compose.*.yml", SearchOption.AllDirectories)
@@ -35,6 +38,7 @@ public class DeployImageTests
             if (text.Contains("\"valkey-server\"", StringComparison.Ordinal))
             {
                 text.Should().Contain("\"--requirepass\", \"${BM_VALKEY_PASSWORD:?", "{0} drops the password", Path.GetFileName(overlay));
+                text.Should().Contain("\"--maxmemory-policy\", \"volatile-ttl\"", "{0}: revoked-session marks must outlive short counters (BUG-256)", Path.GetFileName(overlay));
             }
         }
 
