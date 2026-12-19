@@ -7,6 +7,8 @@
 # (docs/00 D22), so every object a dumped row refers to is still there when the buckets are copied.
 # BM_MASTER_KEY is NOT in the backup: keep a copy of deploy/.env offline, without it no mail can be decrypted.
 set -eu
+# The dump holds mail metadata and contacts in clear: only the owner reads it, wherever the target is (shared servers, BUG-248).
+umask 077
 
 RCLONE_IMAGE="rclone/rclone:1.71.2"
 BUCKETS="bm-messages bm-attachments-large bm-exports"
@@ -22,6 +24,7 @@ main() {
   stamp=$(date -u +%Y%m%dT%H%M%SZ)
   dir="$root/$stamp"
   mkdir -p "$dir/s3"
+  chmod 700 "$root" "$dir"
   started=$(date +%s)
 
   echo "1/3 PostgreSQL -> $dir/bluemail.dump"
