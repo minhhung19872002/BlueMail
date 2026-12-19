@@ -629,6 +629,34 @@ internal sealed partial class ImapSession
 
     // ---- APPEND (RFC 3501 6.3.11, UIDPLUS APPENDUID) ----
 
+    /// <summary>Commands larger than this (or with CATENATE URLs) wait for <see cref="AppendGate"/>.</summary>
+    internal const long LargeAppendBytes = 1024 * 1024;
+
+    /// <summary>One large APPEND in memory at a time per process (BUG-271).</summary>
+    internal static class AppendGate
+    {
+        private static readonly SemaphoreSlim Gate = new(1, 1);
+
+        public static async Task<IDisposable> EnterAsync(CancellationToken ct)
+        {
+            await Gate.WaitAsync(ct);
+            return new Release();
+        }
+
+        private sealed class Release : IDisposable
+        {
+            private int _done;
+
+            public void Dispose()
+            {
+                if (Interlocked.Exchange(ref _done, 1) == 0)
+                {
+                    Gate.Release();
+                }
+            }
+        }
+    }
+
     private async Task AppendAsync(string tag, ImapParser p, CancellationToken ct)
     {
         // MULTIAPPEND (RFC 3502): several messages in one command, all or none. CATENATE (RFC 4469): a message made of text parts
@@ -708,8 +736,22 @@ internal sealed partial class ImapSession
         var uids = new List<long>();
         var added = new List<Guid>();
         long validity = 0;
+        // The command is put together in memory: at most one message's size in all (CATENATE URLs included), and one large
+        // command at a time in the process. Unbounded, URLs to one big message or four 50 MB literals ran the container out of
+        // memory, which ended every IMAP session (BUG-271). RFC 4469 / 7889: NO [TOOBIG].
+        var literalBytes = messages.Sum(m => m.Parts.Sum(x => x is ImapString { IsLiteral: true } l ? l.Length : 0));
+        if (literalBytes > options.MaxAppendBytes)
+        {
+            throw new ImapNoException("Message too big", "TOOBIG");
+        }
+
+        using var gate = literalBytes > LargeAppendBytes || messages.Any(m => m.Parts.Any(x => x is not ImapString { IsLiteral: true }))
+            ? await AppendGate.EnterAsync(ct)
+            : null;
+
         // Every message is put together first: a bad URL adds nothing (RFC 4469 5).
         var raws = new List<byte[]>();
+        long assembled = 0;
         foreach (var (_, _, parts) in messages)
         {
             using var whole = new MemoryStream();
@@ -719,10 +761,18 @@ internal sealed partial class ImapSession
                 {
                     await using var content = literal.OpenRead();
                     await content.CopyToAsync(whole, ct);
+                    assembled += literal.Length;
                 }
                 else
                 {
-                    whole.Write(await ResolveUrlAsync(part.AsText()!, ct));
+                    var data = await ResolveUrlAsync(part.AsText()!, ct);
+                    assembled += data.Length;
+                    if (assembled > options.MaxAppendBytes)
+                    {
+                        throw new ImapNoException("Message too big", "TOOBIG");
+                    }
+
+                    whole.Write(data);
                 }
             }
 

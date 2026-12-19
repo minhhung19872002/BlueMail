@@ -647,6 +647,24 @@ public class MailProtocolTests(StackFixture stack)
         });
 
     [Fact]
+    public async Task Catenate_cannot_put_together_more_than_one_message_may_hold() =>
+        await RawImapAsync("tuan@bluemail.test", "tuan tuan tuan tuan", async Run =>
+        {
+            // BUG-271: URLs were not counted, and the whole command was put together in memory: 55 URLs of a 1 MB message made
+            // 55 MB (past the 50 MB a message may have), and more URLs ran the IMAP container out of memory.
+            var box = "Big" + Guid.NewGuid().ToString("N")[..6];
+            (await Run($"CREATE {box}"))[^1].Should().Contain(" OK");
+            var line = new string('x', 998) + "\r\n";
+            var big = "From: a@doitac.test\r\nSubject: big\r\n\r\n" + string.Concat(Enumerable.Repeat(line, 1050));
+            (await Run($"APPEND {box} {{{System.Text.Encoding.UTF8.GetByteCount(big)}+}}\r\n{big}"))[^1].Should().Contain(" OK");
+            var urls = string.Join(" ", Enumerable.Repeat($"URL \"/{box}/;UID=1\"", 55));
+            (await Run($"APPEND {box} CATENATE ({urls})"))[^1].Should().Contain(" NO [TOOBIG]");
+            (await Run($"STATUS {box} (MESSAGES)")).Should().Contain(l => l.EndsWith("(MESSAGES 1)", StringComparison.Ordinal));
+            (await Run($"APPEND {box} CATENATE ({string.Join(" ", Enumerable.Repeat($"URL \"/{box}/;UID=1\"", 3))})"))[^1].Should().Contain(" OK");
+            (await Run($"DELETE {box}"))[^1].Should().Contain(" OK");
+        });
+
+    [Fact]
     public async Task Catenate_builds_a_message_from_text_and_parts_of_messages_already_here() =>
         await RawImapAsync("tuan@bluemail.test", "tuan tuan tuan tuan", async Run =>
         {

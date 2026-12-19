@@ -19,6 +19,7 @@
 - BUG-234: quyền chỉ gửi trên hộp thư dùng chung không còn thấy người gửi gần đây và danh sách tạm ẩn; rà 137 endpoint `[SelfGuarded]` không thấy lỗi nặng hơn. Nhóm 5, 6 xanh.
 - Sau BUG-250..258: fuzz `smtp` 60 giây (seed 20261221), `imap` và `dkim` 90 giây (seed 20261222) sạch; interop DKIM với dkimpy 10/10.
 - Fuzz 17 đích × 30 giây với seed 20261220 sạch (2026-12-20); e2e đủ bộ (trừ org-apps, migration-real) xanh ở 1366/375 px sau react-router 7.
+- BUG-271: IMAP APPEND/CATENATE giới hạn kích thước thư ghép và bộ nhớ (không làm sập IMAP).
 - BUG-270: hub thời gian thực chỉ nhận kết nối từ chính web BlueMail (chặn trang của app khác cùng tên miền).
 - BUG-269: thư IMAP APPEND From người khác không còn được coi là thư từ bên trong.
 - BUG-268: script deploy VM đợi mọi service chạy (không chỉ API) và chỉ nhận mã commit.
