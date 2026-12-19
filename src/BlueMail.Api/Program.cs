@@ -208,6 +208,21 @@ if (runJobs)
     BlueMail.Application.Jobs.JobsRegistration.RegisterRecurring(app.Services.GetRequiredService<IRecurringJobManager>());
 }
 
+// The hub opens as a WebSocket without the negotiate POST (and its CSRF header), and the session cookie (SameSite=Lax) goes
+// along from every *.<company domain> site: a page of another app there could listen to the user's mail (BUG-270). A browser
+// always sends Origin; only the web app's own is taken.
+var webOrigin = new Uri(settings.WebUrl).GetLeftPart(UriPartial.Authority);
+app.Use((http, next) =>
+{
+    if (http.Request.Path.StartsWithSegments("/hubs") && http.Request.Headers.Origin is [{ } origin]
+        && !string.Equals(origin.TrimEnd('/'), webOrigin, StringComparison.OrdinalIgnoreCase))
+    {
+        http.Response.StatusCode = StatusCodes.Status403Forbidden;
+        return Task.CompletedTask;
+    }
+
+    return next(http);
+});
 app.MapHub<BlueMail.Api.Realtime.MailHub>("/hubs/mail");
 // BlueID's security events (RFC 8935) and the tenant status question (contract 7.7). Not behind a BlueMail sign-in: the
 // package checks BlueID's signature on the SET and on the status token itself.

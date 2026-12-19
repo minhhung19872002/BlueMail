@@ -81,6 +81,14 @@ public sealed class BlueIdWebSessionTests(StackFixture stack)
             negotiate.Headers.Add("X-BlueMail-Csrf", "1");
             var r = await web.SendAsync(negotiate);
             r.StatusCode.Should().Be(HttpStatusCode.OK, await r.Content.ReadAsStringAsync());
+
+            // BUG-270: a WebSocket needs no negotiate; the cookie also comes along from other sites of the same domain.
+            using var foreign = new HttpRequestMessage(HttpMethod.Get, "/hubs/mail");
+            foreign.Headers.Add("Origin", "https://shop.bluemail.test");
+            (await web.SendAsync(foreign)).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+            using var own = new HttpRequestMessage(HttpMethod.Get, "/hubs/mail");
+            own.Headers.Add("Origin", StackFixture.WebUrl);
+            (await web.SendAsync(own)).StatusCode.Should().NotBe(HttpStatusCode.Forbidden);
         }
     }
 
