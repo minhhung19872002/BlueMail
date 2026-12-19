@@ -24,13 +24,18 @@ pull() {
   rm -rf "$cfg"
 }
 
+# Up = the API answers /health and every service runs, healthy where it has a check. The API alone said "up" while the web
+# server was restarting in a loop and the site answered 502 (BUG-268).
 healthy() {
-  for _ in $(seq 1 60); do
-    if compose exec -T api /usr/local/bin/bluemail healthcheck >/dev/null 2>&1; then
+  for _ in $(seq 1 "${BM_HEALTH_TRIES:-90}"); do
+    states=$(compose ps -a --format '{{.Service}} {{.State}} {{.Health}}')
+    if compose exec -T api /usr/local/bin/bluemail healthcheck >/dev/null 2>&1 \
+       && [ -n "$states" ] && ! printf '%s\n' "$states" | grep -Evq '^[a-z0-9_-]+ running( healthy)? *$'; then
       return 0
     fi
     sleep 2
   done
+  printf '%s\n' "$states" >&2
   return 1
 }
 
@@ -39,6 +44,11 @@ main() {
   case "${1:-}" in
     up)
       version="${2:?usage: $0 up <commit>}"
+      # A commit id only: it goes into an image tag and a sed expression on deploy/.env (BUG-268).
+      case "$version" in
+        *[!0-9a-f]*|"") echo "not a commit id: $version" >&2; exit 2 ;;
+      esac
+      [ "${#version}" -ge 7 ] && [ "${#version}" -le 40 ] || { echo "not a commit id: $version" >&2; exit 2; }
       previous=$(grep '^BM_VERSION=' "$env_file" | cut -d= -f2-)
       pull "$version"
       sed -i "s/^BM_VERSION=.*/BM_VERSION=$version/" "$env_file"
