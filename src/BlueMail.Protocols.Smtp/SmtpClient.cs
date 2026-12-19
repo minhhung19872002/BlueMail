@@ -353,7 +353,7 @@ public sealed class SmtpClient : IAsyncDisposable
         return (results, final);
     }
 
-    /// <summary>RFC 5321 4.5.2: a leading "." gets doubled; the message ends with CRLF.CRLF. Bare LF becomes CRLF.</summary>
+    /// <summary>RFC 5321 4.5.2: a leading "." gets doubled; the message ends with CRLF.CRLF. Bare LF and lone CR become CRLF.</summary>
     private async Task WriteDotStuffedAsync(byte[] message, CancellationToken ct)
     {
         using var ms = new MemoryStream(message.Length + 1024);
@@ -369,6 +369,14 @@ public sealed class SmtpClient : IAsyncDisposable
             if (b == (byte)'\n' && (i == 0 || message[i - 1] != (byte)'\r'))
             {
                 ms.WriteByte((byte)'\r');
+            }
+
+            if (b == (byte)'\r' && (i + 1 == message.Length || message[i + 1] != (byte)'\n'))
+            {
+                // A lone CR becomes a line end too: some receivers end DATA at <CR>.<CR> (SMTP smuggling, BUG-250).
+                ms.Write("\r\n"u8);
+                lineStart = true;
+                continue;
             }
 
             ms.WriteByte(b);

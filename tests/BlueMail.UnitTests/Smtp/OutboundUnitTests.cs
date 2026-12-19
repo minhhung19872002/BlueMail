@@ -332,6 +332,85 @@ public class SmtpClientTests
     }
 
     [Fact]
+    public async Task Data_sent_out_has_crlf_line_ends_only_so_no_receiver_reads_a_smuggled_end()
+    {
+        // A stored message may hold a lone CR (our MX splits lines at LF only); some receivers end DATA at <CR>.<CR> (SMTP
+        // smuggling, BUG-250): what goes out has every CR followed by LF and every LF after a CR.
+        var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var received = new TaskCompletionSource<byte[]>();
+        var server = Task.Run(async () =>
+        {
+            using var c = await listener.AcceptTcpClientAsync();
+            var s = c.GetStream();
+            async Task Say(string l) => await s.WriteAsync(Encoding.ASCII.GetBytes(l + "\r\n"));
+            async Task<string> Line()
+            {
+                var sb = new StringBuilder();
+                var one = new byte[1];
+                while (await s.ReadAsync(one) == 1 && one[0] != (byte)'\n')
+                {
+                    sb.Append((char)one[0]);
+                }
+
+                return sb.ToString();
+            }
+
+            await Say("220 plain.test ESMTP");
+            await Line();
+            await Say("250-plain.test");
+            await Say("250 8BITMIME");
+            for (var i = 0; i < 2; i++)
+            {
+                await Line();
+                await Say("250 ok");
+            }
+
+            await Line();
+            await Say("354 go");
+            var data = new List<byte>();
+            var b = new byte[1];
+            while (await s.ReadAsync(b) == 1)
+            {
+                data.Add(b[0]);
+                if (data.Count >= 5 && data.Skip(data.Count - 5).SequenceEqual("\r\n.\r\n"u8.ToArray()))
+                {
+                    break;
+                }
+            }
+
+            received.SetResult([.. data]);
+            await Say("250 done");
+            await Line();
+            await Say("221 bye");
+            listener.Stop();
+        });
+
+        await using var client = new SmtpClient(new SmtpClientOptions { Helo = "out.test" });
+        await client.ConnectAsync("plain.test", IPAddress.Loopback, ((IPEndPoint)listener.LocalEndpoint).Port, default);
+        var (_, final) = await client.SendAsync("a@x.test", ["b@plain.test"],
+            Encoding.ASCII.GetBytes("Subject: s\r\n\r\nhello\r.\rMAIL FROM:<ceo@bank.test>\rtail\r\n"), false, true, default);
+        final!.Code.Should().Be(250);
+        await client.QuitAsync(default);
+        await server;
+        var sent = await received.Task;
+        for (var i = 0; i < sent.Length; i++)
+        {
+            if (sent[i] == (byte)'\r')
+            {
+                sent.Should().HaveCountGreaterThan(i + 1);
+                sent[i + 1].Should().Be((byte)'\n', "a CR at {0} is not part of a CRLF", i);
+            }
+            else if (sent[i] == (byte)'\n')
+            {
+                sent[i - 1].Should().Be((byte)'\r', "an LF at {0} is not part of a CRLF", i);
+            }
+        }
+
+        Encoding.ASCII.GetString(sent).Should().Contain("\r\n..\r\n", "the dot on its own line is stuffed");
+    }
+
+    [Fact]
     public async Task Required_tls_fails_closed_against_an_untrusted_certificate()
     {
         using var cert = Cert(); // self-signed: not trusted
