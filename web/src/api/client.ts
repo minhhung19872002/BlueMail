@@ -67,7 +67,8 @@ async function request<T>(method: string, path: string, body?: unknown, network 
   if (!network) offlineMail.setOffline(false);
 
   if (res.status === 401) {
-    // The session ended (signed out elsewhere, revoked at BlueID): the offline copy goes with it.
+    // The session ended (signed out elsewhere, revoked at BlueID): the offline copy goes with it. The body is not needed: release it.
+    await res.body?.cancel().catch(() => undefined);
     await offlineMail.wipe();
     // A revoked token (contract 7.6) sends the person back to BlueID with what the API demands.
     await signIn(undefined, claimsDemand(res.headers.get("WWW-Authenticate")));
@@ -88,14 +89,20 @@ async function request<T>(method: string, path: string, body?: unknown, network 
 /** Binary content with the bearer token (e.g. preview of an uploaded inline image). */
 async function blob(path: string): Promise<Blob> {
   const res = await fetch(config().apiBase + path, { headers: await requestHeaders("GET") });
-  if (!res.ok) throw new ApiError(res.status, "http_" + res.status, res.statusText);
+  if (!res.ok) {
+    await res.body?.cancel().catch(() => undefined);
+    throw new ApiError(res.status, "http_" + res.status, res.statusText);
+  }
   return res.blob();
 }
 
 /** A signed content link (attachment view/download): the token in the URL is the permission, no header needed. */
 export async function signedBlob(url: string): Promise<Blob> {
   const res = await fetch(url);
-  if (!res.ok) throw new ApiError(res.status, "http_" + res.status, res.statusText);
+  if (!res.ok) {
+    await res.body?.cancel().catch(() => undefined);
+    throw new ApiError(res.status, "http_" + res.status, res.statusText);
+  }
   return res.blob();
 }
 
