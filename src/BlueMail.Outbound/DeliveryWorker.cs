@@ -162,13 +162,11 @@ public sealed class DeliveryWorker(
         try
         {
             // Up to MaxParallelDomains copies of one large message at once ran the container out of memory, and after the restart the
-            // same batch did it again: nothing went out (BUG-273). Three times the size: the stream's buffer and the array.
+            // same batch did it again: nothing went out (BUG-273).
             Dictionary<string, Outcome> results;
-            using (await Application.Scanning.MessageMemory.ReserveAsync(msg.Size * 3, ct))
+            using (await Application.Scanning.MessageMemory.ReserveAsync(msg.Size * 2, ct))
             {
-                var raw = new MemoryStream();
-                await sp.GetRequiredService<BlobStore>().ReadAsync(msg.TenantId, msg.BlobSha256, raw, ct: ct);
-                results = await AttemptAsync(domain, msg, raw.ToArray(), rcpts.Select(r => r.Rcpt).ToList(), source, ct);
+                results = await AttemptAsync(domain, msg, await ReadMessageAsync(sp, msg, ct), rcpts.Select(r => r.Rcpt).ToList(), source, ct);
             }
 
             await RecordAsync(sp, msg, rcpts.Select(r => (r, results[r.Rcpt])).ToList(), ct);
@@ -512,6 +510,16 @@ public sealed class DeliveryWorker(
         }
     }
 
+    /// <summary>The message in one array: the blob is <see cref="OutboundMessage.Size"/> bytes (no stream buffer plus a copy, BUG-273).</summary>
+    private static async Task<byte[]> ReadMessageAsync(IServiceProvider sp, OutboundMessage msg, CancellationToken ct)
+    {
+        var raw = new MemoryStream(msg.Size is > 0 and < int.MaxValue ? (int)msg.Size : 0);
+        await sp.GetRequiredService<BlobStore>().ReadAsync(msg.TenantId, msg.BlobSha256, raw, ct: ct);
+        return raw.Length == raw.Capacity && raw.TryGetBuffer(out var whole) && whole.Offset == 0 && whole.Count == whole.Array!.Length
+            ? whole.Array
+            : raw.ToArray();
+    }
+
     private static string StatusCode(string response, RecipientDeliveryStatus status)
     {
         var parts = response.Split(' ');
@@ -529,7 +537,7 @@ public sealed class DeliveryWorker(
     /// </summary>
     private async Task NotifyAsync(IServiceProvider sp, OutboundMessage msg, List<DsnRecipient> rcpts, CancellationToken ct)
     {
-        using var memory = await Application.Scanning.MessageMemory.ReserveAsync(msg.Size * 3, ct); // the original is read in (BUG-273)
+        using var memory = await Application.Scanning.MessageMemory.ReserveAsync(msg.Size * 2, ct); // the original is read in (BUG-273)
         var db = sp.GetRequiredService<BlueMailDbContext>();
         if (Application.Features.Rules.Srs.IsSrs(msg.EnvelopeFrom))
         {
@@ -539,9 +547,7 @@ public sealed class DeliveryWorker(
                 return;
             }
 
-            var raw0 = new MemoryStream();
-            await sp.GetRequiredService<BlobStore>().ReadAsync(msg.TenantId, msg.BlobSha256, raw0, ct: ct);
-            var forwarded = raw0.ToArray();
+            var forwarded = await ReadMessageAsync(sp, msg, ct);
             var dsnId = $"dsn-{Guid.NewGuid():N}@{options.Helo}";
             var bounce = DsnBuilder.Build(options.Helo, originalSender, null, MimeSubject(forwarded), msg.RfcMessageId, DsnBuilder.HeadersOf(forwarded), rcpts, msg.CreatedAt,
                 dsnId, options.Clock());
@@ -561,9 +567,7 @@ public sealed class DeliveryWorker(
             return;
         }
 
-        var raw = new MemoryStream();
-        await sp.GetRequiredService<BlobStore>().ReadAsync(msg.TenantId, msg.BlobSha256, raw, ct: ct);
-        var original = raw.ToArray();
+        var original = await ReadMessageAsync(sp, msg, ct);
         var subject = MimeSubject(original);
         var delayed = rcpts.All(r => r.Action == DsnAction.Delayed);
         var id = $"dsn-{(delayed ? "d" : "f")}-{Guid.NewGuid():N}@{options.Helo}";

@@ -121,6 +121,10 @@ public sealed class OutgoingDispatcher(IServiceScopeFactory scopes, BmSettings s
 
         var date = o.ClaimedAt ?? o.SendAt;
         var rfcId = o.RfcMessageId.Trim('<', '>');
+        // The recipients' copy, the Sent copy and the signed copy are in memory at once, next to the delivery worker's in the same
+        // process (BUG-273): files grow by a third in base64.
+        using var memory = await Scanning.MessageMemory.ReserveAsync(
+            (state.Html.Length * 2L + state.Attachments.Sum(a => a.Size) * 4 / 3) * 3, ct);
         // Bcc never appears in what recipients get; the Sent copy keeps it (like every mail client).
         var forRecipients = await composer.BuildAsync(access, state with { From = o.FromAddress }, rfcId, date, includeBcc: false, makeLinks: true, ct);
         var forSent = await composer.BuildAsync(access, state with { From = o.FromAddress }, rfcId, date, includeBcc: true, makeLinks: true, ct);
