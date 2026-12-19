@@ -33,6 +33,9 @@ public class DeployImageTests
         {
             s.Should().Contain("<<: [*logging, *hardened]", "{0} must be hardened", s[..s.IndexOf(':', StringComparison.Ordinal)]);
         }
+
+        // The web image's caddy came with a file capability: without capabilities exec failed and the site was down (BUG-261).
+        File.ReadAllText(Path.Combine(Repo.Root, "deploy", "docker", "web.Dockerfile")).Should().Contain("cp /usr/bin/caddy /tmp/caddy && mv /tmp/caddy /usr/bin/caddy");
     }
 
     [Fact]
