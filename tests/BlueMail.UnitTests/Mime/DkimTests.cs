@@ -122,6 +122,28 @@ public class DkimVerifierTests
         (await Verify(ed, Record(Key))).Status.Should().Be(DkimStatus.Neutral);
     }
 
+    [Theory]
+    [InlineData("Subject: Urgent: pay to account 123\r\n")]
+    [InlineData("To: victim@y.test\r\n")]
+    [InlineData("Date: Tue, 1 Dec 2026 09:00:00 +0000\r\n")]
+    public async Task An_unsigned_second_copy_of_a_single_header_fails(string added)
+    {
+        // DKIM replay: a genuine signed message, resent with a new Subject on top. The signature covers the bottom copy
+        // (RFC 6376 5.4.2), a mail program shows the top one: the signature must not vouch for that message (BUG-251).
+        // As many senders sign: each name once, no oversigning (BlueMail's own signer oversigns).
+        var headers = RawMessage.ReadHeaders(new MemoryStream(Msg));
+        var bh = Convert.ToBase64String(BodyHasher.Compute(new MemoryStream("body\r\n"u8.ToArray()), Canon.Relaxed, HashAlgorithmName.SHA256));
+        var unsigned = Encoding.ASCII.GetBytes($"DKIM-Signature: v=1; a=rsa-sha256; c=relaxed/relaxed; d=x.test; s=s1; h=from:to:subject:date; bh={bh}; b=");
+        var data = DkimSigner.SignedData(headers, ["from", "to", "subject", "date"], Canon.Relaxed, unsigned);
+        var b = Convert.ToBase64String(Key.SignData(data, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1));
+        var signed = unsigned.Concat(Encoding.ASCII.GetBytes(b + "\r\n")).Concat(Msg).ToArray();
+        (await Verify(signed, Record(Key))).Status.Should().Be(DkimStatus.Pass);
+        var forged = Encoding.ASCII.GetBytes(added).Concat(signed).ToArray();
+        var r = await Verify(forged, Record(Key));
+        r.Status.Should().Be(DkimStatus.Fail);
+        r.Reason.Should().StartWith("unsigned second");
+    }
+
     [Fact]
     public async Task Body_appended_after_l_prefix_fails_because_l_is_ignored()
     {

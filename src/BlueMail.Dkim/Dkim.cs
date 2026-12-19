@@ -504,8 +504,33 @@ public sealed class DkimVerifier(IDkimKeyResolver keys)
 
         var data = DkimSigner.SignedData(headers, sig.SignedHeaders, hc, sig.HeaderWithoutSignature());
         var ok = key.Rsa.VerifyData(data, signature, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+        if (ok && UnsignedSecondCopy(headers, sig.SignedHeaders) is { } extra)
+        {
+            // The signature covers the bottom copy (5.4.2), a mail program shows the top one: a replayed message with a new
+            // Subject/To/Date on top would pass (BUG-251). Fields RFC 5322 3.6 allows once only must all be signed.
+            return new DkimResult(DkimStatus.Fail, sig.Domain, sig.Selector, identity, "unsigned second " + extra + " header", bits);
+        }
+
         return ok
             ? new DkimResult(DkimStatus.Pass, sig.Domain, sig.Selector, identity, key.TestMode ? "pass (test mode key)" : "pass", bits)
             : new DkimResult(DkimStatus.Fail, sig.Domain, sig.Selector, identity, "signature mismatch", bits);
+    }
+
+    /// <summary>RFC 5322 3.6: fields a message has at most once.</summary>
+    private static readonly string[] SingleFields = ["from", "sender", "reply-to", "to", "cc", "bcc", "date", "subject", "message-id", "in-reply-to", "references"];
+
+    /// <summary>A field allowed once whose name h= lists, present more times than listed (so one copy is not signed); else null.</summary>
+    internal static string? UnsignedSecondCopy(List<RawHeader> headers, IReadOnlyList<string> signedNames)
+    {
+        foreach (var name in SingleFields)
+        {
+            var listed = signedNames.Count(n => n.Equals(name, StringComparison.OrdinalIgnoreCase));
+            if (listed > 0 && headers.Count(h => h.Name.Equals(name, StringComparison.OrdinalIgnoreCase)) > listed)
+            {
+                return name;
+            }
+        }
+
+        return null;
     }
 }

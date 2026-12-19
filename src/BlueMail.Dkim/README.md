@@ -10,5 +10,7 @@ DKIM signing and verification, and ARC. Cryptography only from `System.Security.
 | RFC 8617 (ARC) | chain structure (contiguous instances, one AS/AMS/AAR each, cv rules), verification of the newest AMS and every AS, sealing a new hop with cv none/pass/fail | — |
 
 `l=` is ignored when verifying: the whole body is hashed, so text appended after a signed prefix fails.
+A signature fails when a field RFC 5322 allows once (From, To, Subject, Date, Message-ID...) appears more times than `h=` lists
+it: the signed bottom copy is not the one a mail program shows (BUG-251).
 Verification: `DkimInteropTests` (dkimpy verifies our signatures in three canonicalisations and detects tampering and
 an added From; we verify dkimpy and OpenDKIM signatures) and `ArcInteropTests` (both directions, two hops).
