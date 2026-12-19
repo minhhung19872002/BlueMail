@@ -131,7 +131,7 @@ Các bước (phiên này làm, sau khi anh đồng ý; phối hợp phiên Driv
    (project `bluemail`, base + overlay VM, kéo ảnh bằng cấu hình docker trống như docs/04):
    `deploy/vm/bluemail.sh init` (lần đầu: postgres/valkey/s3 + khởi tạo Garage), rồi `deploy/vm/bluemail.sh up <commit>` (kéo ảnh
    của commit đó, chạy, đợi `healthcheck` của api, không lành thì quay về `BM_VERSION` trước). Thay cho `~/BlueMail/bm.sh` cũ.
-4. Chép `deploy/vm/bluemail.caddy` vào `~/proxy/sites/`, `docker network connect bluemail_default proxy-caddy`, `caddy validate`,
+4. Chép `deploy/vm/bluemail.caddy` vào `~/proxy/sites/`, `docker network connect bluemail_edge proxy-caddy` (chỉ mạng edge: api, web; không bao giờ `bluemail_default`, BUG-249), `caddy validate`,
    `caddy reload` (không tạo lại container Caddy chung). Caddy chung xin chứng chỉ Let's Encrypt cho mọi host ở mục 1.
    mx/submission/imap đọc chứng chỉ từ volume `bluedental_caddy_data` của nó (kiểm 2026-12-06: có thật, chỉ có thư mục
    `acme-v02.api.letsencrypt.org-directory`, khớp mặc định). Nếu Caddy phải dùng ZeroSSL cho `smtp.`/`imap.`/`mx.` thì đặt

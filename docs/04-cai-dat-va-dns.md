@@ -99,11 +99,11 @@ Danh sách đầy đủ có chú thích trong `deploy/.env.example`. Thiếu bi�
 - Gói GHCR công khai; trên VM kéo bằng cấu hình docker trống (`docker --config "$(mktemp -d)" pull …`), vì `~/.docker` của VM giữ thông tin đăng nhập ghcr cũ làm truy vấn manifest thất bại (đã kiểm 2026-11-24).
 - Overlay `deploy/vm/docker-compose.vm.yml`: tắt Caddy riêng; mx/submission/imap đọc chứng chỉ từ volume của Caddy chung
   (`bluedental_caddy_data`, chỉ đọc); giới hạn RAM tổng ~4 GB, Postgres `shared_buffers=256MB`.
-- Caddy chung: chép `deploy/vm/bluemail.caddy` vào `~/proxy/sites/`, `docker network connect bluemail_default proxy-caddy`,
+- Caddy chung: chép `deploy/vm/bluemail.caddy` vào `~/proxy/sites/`, `docker network connect bluemail_edge proxy-caddy` (chỉ mạng edge: api, web; không bao giờ `bluemail_default`, BUG-249),
   `caddy validate` rồi `caddy reload` (không tạo lại container caddy).
 - Điều kiện trước khi gửi thử: PTR 14.225.83.93 → `mail.bm.bluestar.com.vn` (VNPT) và các bản ghi DNS ở docs/06 P12-12,
   thêm A cho `bm`, `id.bm`, `smtp.bm`, `imap.bm` → 14.225.83.93.
-- Trên VM (đã chạy 2026-11-24): `~/BlueMail/bm.sh` gói lệnh compose (base + `vm` overlay + `deploy/vm/local.yml` cục bộ, không trong git: submission/imap dùng chứng chỉ `mail.bm` khi `smtp.bm`/`imap.bm` chưa có DNS). `~/proxy/sites/bluemail.caddy` hiện chỉ có `mail.bm`; khi đủ DNS thay bằng `deploy/vm/bluemail.caddy` và `docker network connect bluemail_default proxy-caddy`. Mật khẩu quản trị đầu tiên nằm trong `deploy/.env` trên VM.
+- Trên VM (đã chạy 2026-11-24): `~/BlueMail/bm.sh` gói lệnh compose (base + `vm` overlay + `deploy/vm/local.yml` cục bộ, không trong git: submission/imap dùng chứng chỉ `mail.bm` khi `smtp.bm`/`imap.bm` chưa có DNS). `~/proxy/sites/bluemail.caddy` hiện chỉ có `mail.bm`; khi đủ DNS thay bằng `deploy/vm/bluemail.caddy` và `docker network connect bluemail_edge proxy-caddy` (chỉ mạng edge: api, web; không bao giờ `bluemail_default`, BUG-249). Mật khẩu quản trị đầu tiên nằm trong `deploy/.env` trên VM.
 
 ## Môi trường dev với BlueID (2026-11-30, docs/13)
 
