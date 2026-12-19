@@ -164,7 +164,10 @@ test("Archive, Move back to the Inbox, Mark unread and Delete", async ({ page, b
   await expect(row).toHaveCount(1);
 
   await row.locator(".bm-conv-main").click();
+  // Wait for the action: going to another page right after the click can cancel the request.
+  const trashed = page.waitForResponse((r) => r.url().endsWith("/api/v1/mail/actions") && (r.request().postData() ?? "").includes("\"trash\""));
   await command(page, "Xoá", "Xoá").click();
+  expect((await trashed).ok()).toBeTruthy();
   await page.goto("/mail/inbox");
   await expect(row).toHaveCount(0);
   await waitForRow(page, subject, "/mail/trash");
