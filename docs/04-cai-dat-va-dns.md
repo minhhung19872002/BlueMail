@@ -76,6 +76,10 @@ chạy và bản trước, xoá cũ hơn. Migration CSDL chạy khi `api` khởi
 bảng thư lớn có thể mất nhiều phút và chặn ghi thư trong lúc đó (thư đến được bên gửi thử lại); hạn mỗi lệnh 60 phút
 (`BM_DB_MIGRATE_TIMEOUT_MINUTES`). Nâng cấp vào giờ thấp điểm.
 
+Bản cài trước BUG-255 (2026-12-20): thêm mật khẩu Valkey vào `deploy/.env` trước khi nâng cấp, không thì compose từ chối chạy:
+`grep -q ^BM_VALKEY_PASSWORD= deploy/.env || echo "BM_VALKEY_PASSWORD=$(openssl rand -hex 24)" >> deploy/.env`.
+Valkey không lưu ra đĩa, nên khởi động lại thì mất bộ đếm đăng nhập sai và dấu thu hồi phiên (thu hồi trong ~2 giờ gần nhất); nâng cấp lúc vắng.
+
 ## 6. Kiểm tra sau cài
 
 - `https://<web>` đăng nhập được; Quản trị → Tên miền: mọi bản ghi xanh.

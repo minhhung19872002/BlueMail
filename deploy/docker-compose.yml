@@ -13,7 +13,8 @@ x-logging: &logging
 x-server-env: &server-env
   BM_DB_CONNECTION: "Host=postgres;Port=5432;Database=bluemail;Username=${BM_DB_USER:?BM_DB_USER is required};Password=${BM_DB_PASSWORD:?BM_DB_PASSWORD is required}"
   BM_MASTER_KEY: ${BM_MASTER_KEY:?BM_MASTER_KEY is required - see .env.example}
-  BM_VALKEY: valkey:6379
+  # Valkey holds revoked-session marks and sign-in counters: no container without the password may change them (BUG-255).
+  BM_VALKEY: "valkey:6379,password=${BM_VALKEY_PASSWORD:?BM_VALKEY_PASSWORD is required}"
   BM_S3_ENDPOINT: http://s3:3900
   BM_S3_REGION: garage
   BM_S3_ACCESS_KEY: ${BM_S3_ACCESS_KEY:?BM_S3_ACCESS_KEY is required}
@@ -71,7 +72,8 @@ services:
 
   valkey:
     image: valkey/valkey:8.1.12-alpine3.24
-    command: ["valkey-server", "--save", "", "--appendonly", "no", "--maxmemory", "512mb", "--maxmemory-policy", "allkeys-lru"]
+    command: ["valkey-server", "--save", "", "--appendonly", "no", "--maxmemory", "512mb", "--maxmemory-policy", "allkeys-lru",
+      "--requirepass", "${BM_VALKEY_PASSWORD:?BM_VALKEY_PASSWORD is required}"]
     deploy: { resources: { limits: { memory: 768m } } }
     restart: unless-stopped
     <<: *logging

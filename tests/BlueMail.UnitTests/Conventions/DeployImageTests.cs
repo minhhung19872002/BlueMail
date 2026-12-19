@@ -18,4 +18,27 @@ public class DeployImageTests
             new[] { "root", "0" }.Should().NotContain(user![5..].Trim().Split(':')[0], "{0} runs as root", Path.GetFileName(file));
         }
     }
+
+    [Fact]
+    public void Production_valkey_needs_a_password()
+    {
+        // Valkey holds the revoked-session and app-password marks and the sign-in failure counters: without a password any
+        // container of the stack (the web server too) could clear them (BUG-255).
+        var compose = File.ReadAllText(Path.Combine(Repo.Root, "deploy", "docker-compose.yml"));
+        compose.Should().Contain("\"--requirepass\", \"${BM_VALKEY_PASSWORD:?");
+        compose.Should().Contain("BM_VALKEY: \"valkey:6379,password=${BM_VALKEY_PASSWORD:?");
+        // An overlay that sets Valkey's command again must keep the password (the VM's does).
+        foreach (var overlay in Directory.EnumerateFiles(Path.Combine(Repo.Root, "deploy"), "docker-compose.*.yml", SearchOption.AllDirectories)
+                     .Where(f => !f.EndsWith("docker-compose.dev.yml", StringComparison.Ordinal)))
+        {
+            var text = File.ReadAllText(overlay);
+            if (text.Contains("\"valkey-server\"", StringComparison.Ordinal))
+            {
+                text.Should().Contain("\"--requirepass\", \"${BM_VALKEY_PASSWORD:?", "{0} drops the password", Path.GetFileName(overlay));
+            }
+        }
+
+        File.ReadAllText(Path.Combine(Repo.Root, "scripts", "install.sh")).Should().Contain("BM_VALKEY_PASSWORD=$(rand_hex");
+        File.ReadAllText(Path.Combine(Repo.Root, "deploy", ".env.example")).Should().Contain("BM_VALKEY_PASSWORD=");
+    }
 }
