@@ -73,7 +73,8 @@ public static class InfrastructureServices
             {
                 if (Environment.GetEnvironmentVariable("BM_EF_STRICT") == "true")
                 {
-                    w.Throw(Microsoft.EntityFrameworkCore.Diagnostics.CoreEventId.RowLimitingOperationWithoutOrderByWarning);
+                    w.Throw(Microsoft.EntityFrameworkCore.Diagnostics.CoreEventId.RowLimitingOperationWithoutOrderByWarning,
+                        Microsoft.EntityFrameworkCore.Diagnostics.CoreEventId.FirstWithoutOrderByAndFilterWarning);
                 }
             }));
 
