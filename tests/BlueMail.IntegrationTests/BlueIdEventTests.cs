@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Headers;
+using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
 using BlueMail.Domain.Mail;
@@ -164,12 +165,59 @@ public sealed class BlueIdEventTests(StackFixture stack)
     [Fact]
     public async Task A_suspended_tenant_is_marked_and_resumed()
     {
-        var (_, tid, _) = await KnownPersonAsync(licensed: true);
+        var (sub, tid, email) = await KnownPersonAsync(licensed: true);
         var tenantId = BlueIdKeys.Of(tid);
+        var userId = BlueIdKeys.Of(sub);
+
+        // Links that carry their own credential: a published calendar, a large file, a confidential message.
+        string feed;
+        using (var api = stack.BlueIdClient(stack.BlueId.UserToken(sub, tid, email, licenses: ["mail.standard"])))
+        {
+            var res = await api.PutAsJsonAsync("/api/v1/calendar/feed", new { detail = "BUSY" });
+            res.StatusCode.Should().Be(HttpStatusCode.OK);
+            feed = new Uri(JsonDocument.Parse(await res.Content.ReadAsStringAsync()).RootElement.GetProperty("data").GetProperty("url").GetString()!).PathAndQuery;
+        }
+
+        var fileToken = Guid.NewGuid().ToString("N");
+        var readerToken = Guid.NewGuid().ToString("N");
+        static string Sha(string s) => Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(s)));
+        await using (var scope = stack.BlueIdApi.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<BlueMailDbContext>();
+            var upload = Guid.NewGuid();
+            db.Uploads.Add(new Upload { Id = upload, TenantId = tenantId, UserId = userId, FileName = "plan.pdf", Length = 1, ExpiresAt = DateTimeOffset.UtcNow.AddDays(1) });
+            db.LargeAttachments.Add(new LargeAttachment
+            {
+                TenantId = tenantId, UserId = userId, ObjectKey = $"{tenantId:N}/uploads/{upload:N}", FileName = "plan.pdf", Size = 1, Sha256 = new byte[32],
+                TokenHash = Sha(fileToken), ExpiresAt = DateTimeOffset.UtcNow.AddDays(1),
+            });
+            var c = new ConfidentialMessage
+            {
+                Id = Guid.NewGuid(), TenantId = tenantId, SenderUserId = userId, RfcMessageId = $"{readerToken}@t", Subject = "Mật", FromAddress = email,
+                BlobSha256 = new byte[32], ExpiresAt = DateTimeOffset.UtcNow.AddDays(1),
+            };
+            db.ConfidentialMessages.Add(c);
+            db.ConfidentialRecipients.Add(new ConfidentialRecipient { TenantId = tenantId, ConfidentialMessageId = c.Id, Address = "reader@doitac.test", TokenHash = Sha(readerToken) });
+            await db.SaveChangesAsync();
+        }
+
+        async Task<(HttpStatusCode Feed, bool File, HttpStatusCode Confidential)> Links()
+        {
+            using var anon = stack.BlueIdApi.CreateClient();
+            await using var scope = stack.BlueIdApi.Services.CreateAsyncScope();
+            var file = await scope.ServiceProvider.GetRequiredService<BlueMail.Application.Features.Sending.LargeFiles>().OpenAsync(fileToken, default);
+            return ((await anon.GetAsync(feed)).StatusCode, file is not null, (await anon.GetAsync($"/api/v1/confidential/{readerToken}")).StatusCode);
+        }
+
+        (await Links()).Should().Be((HttpStatusCode.OK, true, HttpStatusCode.OK));
+
         (await Push(stack.BlueId.Set("tenant.suspended", "tenant", tid, tid, new { reason = "admin_action" }))).Should().Be(HttpStatusCode.Accepted);
         (await Db(db => db.Tenants.IgnoreQueryFilters().Where(t => t.Id == tenantId).Select(t => t.Status).SingleAsync())).Should().Be(TenantStatus.Suspended);
+        (await Links()).Should().Be((HttpStatusCode.NotFound, false, HttpStatusCode.NotFound), "a suspended tenant serves nothing, by link either (BUG-245)");
+
         (await Push(stack.BlueId.Set("tenant.resumed", "tenant", tid, tid, new { }))).Should().Be(HttpStatusCode.Accepted);
         (await Db(db => db.Tenants.IgnoreQueryFilters().Where(t => t.Id == tenantId).Select(t => t.Status).SingleAsync())).Should().Be(TenantStatus.Active);
+        (await Links()).Should().Be((HttpStatusCode.OK, true, HttpStatusCode.OK), "the links work again");
     }
 
     [Fact]

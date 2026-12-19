@@ -213,7 +213,7 @@ public sealed class LargeFiles(BlueMailDbContext db, UploadStore store)
 
         var hash = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.ASCII.GetBytes(token)));
         var f = await db.LargeAttachments.IgnoreQueryFilters().FirstOrDefaultAsync(x => x.TokenHash == hash && x.DeletedAt == null && x.ExpiresAt > DateTimeOffset.UtcNow, ct);
-        if (f is null)
+        if (f is null || await Admin.Tenants.TenantState.IsSuspendedAsync(db, f.TenantId, ct))
         {
             return null;
         }

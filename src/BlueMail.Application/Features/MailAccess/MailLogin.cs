@@ -195,7 +195,8 @@ public sealed class MailLoginService(IServiceScopeFactory scopes, IConnectionMul
         }
 
         var tenant = await db.Tenants.IgnoreQueryFilters().Where(t => t.Id == user.TenantId).Select(t => t.Status).FirstAsync(ct);
-        return tenant == TenantStatus.Active ? null : "disabled";
+        // Only a suspended tenant is closed; a trial one works as on the web, for sending and for receiving (BUG-246).
+        return tenant == TenantStatus.Suspended ? "disabled" : null;
     }
 
     /// <summary>

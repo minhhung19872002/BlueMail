@@ -123,6 +123,11 @@ public sealed class ConfidentialService(IServiceProvider sp, BlueMailDbContext d
         var hash = Hash(token);
         var rcpt = await db.ConfidentialRecipients.IgnoreQueryFilters().FirstOrDefaultAsync(r => r.TokenHash == hash && r.DeletedAt == null, ct)
                    ?? throw AppException.NotFound("confidential_not_found");
+        if (await Admin.Tenants.TenantState.IsSuspendedAsync(db, rcpt.TenantId, ct))
+        {
+            throw AppException.NotFound("confidential_not_found");
+        }
+
         var msg = await db.ConfidentialMessages.IgnoreQueryFilters().FirstAsync(m => m.Id == rcpt.ConfidentialMessageId, ct);
         if (msg.DeletedAt is not null || msg.RevokedAt is not null)
         {

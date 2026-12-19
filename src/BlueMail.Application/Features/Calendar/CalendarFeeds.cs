@@ -83,7 +83,7 @@ public sealed class CalendarFeedIcsHandler(BlueMailDbContext db) : IRequestHandl
         var hash = CalendarFeedRules.Hash(q.Token);
         // No signed-in user here: every query names the tenant and user of the feed explicitly.
         var feed = await db.CalendarFeeds.IgnoreQueryFilters().AsNoTracking().FirstOrDefaultAsync(f => f.TokenHash == hash && f.DeletedAt == null, ct);
-        if (feed is null)
+        if (feed is null || await Admin.Tenants.TenantState.IsSuspendedAsync(db, feed.TenantId, ct))
         {
             return null;
         }

@@ -3,8 +3,11 @@ using System.Net.Http.Headers;
 using System.Text;
 using BlueMail.Application.Features.MailAccess;
 using BlueMail.Domain.Identity;
+using BlueMail.Domain.Tenants;
+using BlueMail.Infrastructure.Persistence;
 using BlueMail.Infrastructure.Configuration;
 using BlueMail.IntegrationTests.Infrastructure;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace BlueMail.IntegrationTests;
@@ -81,6 +84,26 @@ public sealed class BlueIdMailProgramTests(StackFixture stack)
             .Should().Be(HttpStatusCode.Accepted);
         (await logins.StillValidAsync(login2!, default)).Should().BeFalse("the mailbox is locked");
         (await logins.AuthenticateAsync(who2.Email, secret2, false, LoginProtocol.Imap, Client, default)).Failure.Should().Be(MailLoginFailure.Disabled);
+    }
+
+    [Fact]
+    public async Task A_trial_tenant_uses_mail_programs_and_a_suspended_one_does_not()
+    {
+        var who = await PersonAsync();
+        var (_, secret) = stack.BlueId.AddAppPassword(who);
+        var tenant = BlueIdKeys.Of(who.Tid);
+        await using (var scope = stack.BlueIdApi.Services.CreateAsyncScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<BlueMailDbContext>().Tenants.IgnoreQueryFilters().Where(t => t.Id == tenant)
+                .ExecuteUpdateAsync(u => u.SetProperty(t => t.Status, TenantStatus.Trial));
+        }
+
+        var logins = Logins();
+        (await logins.AuthenticateAsync(who.Email, secret, false, LoginProtocol.Imap, Client, default)).Failure
+            .Should().Be(MailLoginFailure.None, "a trial tenant reads and sends mail on the web too (BUG-246)");
+
+        (await Push(stack.BlueId.Set("tenant.suspended", "tenant", who.Tid, who.Tid, new { reason = "admin_action" }))).Should().Be(HttpStatusCode.Accepted);
+        (await logins.AuthenticateAsync(who.Email, secret, false, LoginProtocol.Imap, Client, default)).Failure.Should().Be(MailLoginFailure.Disabled);
     }
 
     [Fact]
