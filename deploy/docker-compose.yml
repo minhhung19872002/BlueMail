@@ -5,6 +5,12 @@
 # imap. Sign-in is the shared BlueID's (docs/13); the API migrates the database at start. Mail certificates come from Caddy, which also serves the mail host names (docs/04).
 name: bluemail
 
+# Our own processes run as a user without root (BUG-253) and need no Linux capability: none is kept, and nothing inside can
+# gain more through a setuid program (BUG-261). Ports below 1024 need none (Docker sets ip_unprivileged_port_start=0).
+x-hardened: &hardened
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+
 x-logging: &logging
   logging:
     driver: json-file
@@ -102,7 +108,7 @@ services:
     depends_on: { postgres: { condition: service_healthy }, valkey: { condition: service_started }, s3: { condition: service_started } }
     deploy: { resources: { limits: { memory: 2g } } }
     restart: unless-stopped
-    <<: *logging
+    <<: [*logging, *hardened]
 
   worker:
     image: bluemail/server:${BM_VERSION}
@@ -114,7 +120,7 @@ services:
     depends_on: { api: { condition: service_healthy } }
     deploy: { resources: { limits: { memory: 2g } } }
     restart: unless-stopped
-    <<: *logging
+    <<: [*logging, *hardened]
 
   mx:
     image: bluemail/server:${BM_VERSION}
@@ -131,7 +137,7 @@ services:
     deploy: { resources: { limits: { memory: 2g } } }
     stop_grace_period: 60s
     restart: unless-stopped
-    <<: *logging
+    <<: [*logging, *hardened]
 
   submission:
     image: bluemail/server:${BM_VERSION}
@@ -148,7 +154,7 @@ services:
     deploy: { resources: { limits: { memory: 1g } } }
     stop_grace_period: 60s
     restart: unless-stopped
-    <<: *logging
+    <<: [*logging, *hardened]
 
   imap:
     image: bluemail/server:${BM_VERSION}
@@ -164,7 +170,7 @@ services:
     depends_on: { api: { condition: service_healthy } }
     deploy: { resources: { limits: { memory: 2g } } }
     restart: unless-stopped
-    <<: *logging
+    <<: [*logging, *hardened]
 
   # Sending: the source address is the host's (or BM_SMARTHOST). Several public IPs: IP pools in the admin console
   # and a host network setup where every pool address exists on the host (docs/04, section "Outbound IPs").
@@ -182,7 +188,7 @@ services:
     deploy: { resources: { limits: { memory: 1g } } }
     stop_grace_period: 60s
     restart: unless-stopped
-    <<: *logging
+    <<: [*logging, *hardened]
 
   web:
     image: bluemail/web:${BM_VERSION}
@@ -191,7 +197,7 @@ services:
       BM_BLUEID_PORTAL: ${BM_BLUEID_PORTAL:?BM_BLUEID_PORTAL is required (the BlueID portal URL)}
     deploy: { resources: { limits: { memory: 128m } } }
     restart: unless-stopped
-    <<: *logging
+    <<: [*logging, *hardened]
 
   caddy:
     image: caddy:2.10.2-alpine

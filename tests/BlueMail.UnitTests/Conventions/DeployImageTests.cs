@@ -20,6 +20,22 @@ public class DeployImageTests
     }
 
     [Fact]
+    public void Our_production_containers_keep_no_capability_and_gain_no_privilege()
+    {
+        // Running as a user (BUG-253) still left Docker's default capabilities in the bounding set and setuid programs of the base
+        // image usable: each BlueMail service drops every capability and sets no-new-privileges (BUG-261).
+        var compose = File.ReadAllText(Path.Combine(Repo.Root, "deploy", "docker-compose.yml")).Replace("\r\n", "\n", StringComparison.Ordinal);
+        compose.Should().Contain("x-hardened: &hardened\n  cap_drop: [ALL]\n  security_opt: [\"no-new-privileges:true\"]\n");
+        var services = System.Text.RegularExpressions.Regex.Split(compose[compose.IndexOf("\nservices:\n", StringComparison.Ordinal)..], "\n  (?=[a-z])").Skip(1)
+            .Where(s => s.Contains("image: bluemail/", StringComparison.Ordinal)).ToList();
+        services.Select(s => s[..s.IndexOf(':', StringComparison.Ordinal)]).Should().BeEquivalentTo(["api", "worker", "mx", "submission", "imap", "outbound", "web"]);
+        foreach (var s in services)
+        {
+            s.Should().Contain("<<: [*logging, *hardened]", "{0} must be hardened", s[..s.IndexOf(':', StringComparison.Ordinal)]);
+        }
+    }
+
+    [Fact]
     public void Production_valkey_needs_a_password()
     {
         // Valkey holds the revoked-session and app-password marks and the sign-in failure counters: without a password any
