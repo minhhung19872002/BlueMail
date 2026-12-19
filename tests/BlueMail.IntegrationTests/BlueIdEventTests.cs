@@ -201,23 +201,29 @@ public sealed class BlueIdEventTests(StackFixture stack)
             await db.SaveChangesAsync();
         }
 
-        async Task<(HttpStatusCode Feed, bool File, HttpStatusCode Confidential)> Links()
+        // Content links and BlueOffice tokens made in a session (2 h / 1 h) are checked against the person, the session and now the tenant.
+        await Db(db => db.Users.IgnoreQueryFilters().Where(u => u.Id == userId).ExecuteUpdateAsync(u => u.SetProperty(x => x.SecurityStamp, "stamp-1")));
+        var session = Guid.NewGuid();
+
+        async Task<(HttpStatusCode Feed, bool File, HttpStatusCode Confidential, bool Content)> Links()
         {
             using var anon = stack.BlueIdApi.CreateClient();
             await using var scope = stack.BlueIdApi.Services.CreateAsyncScope();
             var file = await scope.ServiceProvider.GetRequiredService<BlueMail.Application.Features.Sending.LargeFiles>().OpenAsync(fileToken, default);
-            return ((await anon.GetAsync(feed)).StatusCode, file is not null, (await anon.GetAsync($"/api/v1/confidential/{readerToken}")).StatusCode);
+            var content = await BlueMail.Application.Features.Mail.SignedContent.StillSignedInAsync(scope.ServiceProvider.GetRequiredService<BlueMailDbContext>(),
+                scope.ServiceProvider.GetRequiredService<BlueMail.Application.Features.BlueId.BlueIdMailRevocations>(), tenantId, userId, session, "stamp-1", default);
+            return ((await anon.GetAsync(feed)).StatusCode, file is not null, (await anon.GetAsync($"/api/v1/confidential/{readerToken}")).StatusCode, content);
         }
 
-        (await Links()).Should().Be((HttpStatusCode.OK, true, HttpStatusCode.OK));
+        (await Links()).Should().Be((HttpStatusCode.OK, true, HttpStatusCode.OK, true));
 
         (await Push(stack.BlueId.Set("tenant.suspended", "tenant", tid, tid, new { reason = "admin_action" }))).Should().Be(HttpStatusCode.Accepted);
         (await Db(db => db.Tenants.IgnoreQueryFilters().Where(t => t.Id == tenantId).Select(t => t.Status).SingleAsync())).Should().Be(TenantStatus.Suspended);
-        (await Links()).Should().Be((HttpStatusCode.NotFound, false, HttpStatusCode.NotFound), "a suspended tenant serves nothing, by link either (BUG-245)");
+        (await Links()).Should().Be((HttpStatusCode.NotFound, false, HttpStatusCode.NotFound, false), "a suspended tenant serves nothing, by link either (BUG-245)");
 
         (await Push(stack.BlueId.Set("tenant.resumed", "tenant", tid, tid, new { }))).Should().Be(HttpStatusCode.Accepted);
         (await Db(db => db.Tenants.IgnoreQueryFilters().Where(t => t.Id == tenantId).Select(t => t.Status).SingleAsync())).Should().Be(TenantStatus.Active);
-        (await Links()).Should().Be((HttpStatusCode.OK, true, HttpStatusCode.OK), "the links work again");
+        (await Links()).Should().Be((HttpStatusCode.OK, true, HttpStatusCode.OK, true), "the links work again");
     }
 
     [Fact]

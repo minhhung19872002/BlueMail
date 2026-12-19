@@ -145,6 +145,21 @@ public sealed class BlueIdWebSessionTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task A_suspended_tenant_ends_the_web_session()
+    {
+        var (web, who) = await SignInAsync();
+        using (web)
+        {
+            (await web.GetAsync("/api/v1/me")).StatusCode.Should().Be(HttpStatusCode.OK);
+            using var blueIdCalls = stack.BlueIdApi.CreateClient();
+            using var body = new StringContent(stack.BlueId.Set("tenant.suspended", "tenant", who.Tid, who.Tid, new { reason = "admin_action" }), System.Text.Encoding.ASCII);
+            body.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/secevent+jwt");
+            (await blueIdCalls.PostAsync("/blueid/events", body)).StatusCode.Should().Be(HttpStatusCode.Accepted);
+            (await web.GetAsync("/api/v1/me")).StatusCode.Should().Be(HttpStatusCode.Unauthorized, "sign-in is blocked while the tenant is suspended (PROMPT 7.1)");
+        }
+    }
+
+    [Fact]
     public async Task Back_channel_logout_ends_the_web_session()
     {
         var (web, who) = await SignInAsync();

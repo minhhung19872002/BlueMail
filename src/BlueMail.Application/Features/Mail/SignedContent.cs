@@ -36,7 +36,9 @@ public sealed class SignedContent(SignedUrls signer, IMailStore stores, PgMailSt
             Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.IgnoreQueryFilters(db.Users).Where(u => u.Id == userId && u.TenantId == tenant)
                 .Select(u => new { u.SecurityStamp, u.Status, u.DeletedAt }), ct);
         return user is { DeletedAt: null, Status: BlueMail.Domain.Identity.UserStatus.Active } && user.SecurityStamp == stamp
-               && !await marks.IsSessionRevokedAsync(session);
+               && !await marks.IsSessionRevokedAsync(session)
+               // Suspending a tenant ends its web sessions at BlueID; links made before end with them (BUG-245).
+               && !await Admin.Tenants.TenantState.IsSuspendedAsync(db, tenant, ct);
     }
 
     public async Task<ServedContent> ServeAsync(string token, SignedKind expected, CancellationToken ct)
