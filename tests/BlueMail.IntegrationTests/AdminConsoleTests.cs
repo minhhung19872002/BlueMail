@@ -607,12 +607,36 @@ public class AdminConsoleTests(StackFixture stack)
             {
                 await db.Database.ExecuteSqlAsync($"INSERT INTO logs.app_logs (occurred_at, level, message) VALUES ({now.AddDays(-days)}, 'Warning', {tag + "-" + days})");
             }
+
+            // Quarantine (BUG-260): held mail nobody decided on stayed for ever, content included; decided rows kept a stranger's
+            // subject, address and the recipients for ever.
+            foreach (var (name, status, ageDays, decidedDays) in new (string, BlueMail.Domain.Mail.QuarantineStatus, int, int?)[]
+                     {
+                         ("held-new", BlueMail.Domain.Mail.QuarantineStatus.Held, 1, null),
+                         ("held-old", BlueMail.Domain.Mail.QuarantineStatus.Held, Application.Jobs.PeriodicJobs.QuarantineDays + 1, null),
+                         ("decided-new", BlueMail.Domain.Mail.QuarantineStatus.Released, 3, 2),
+                         ("decided-old", BlueMail.Domain.Mail.QuarantineStatus.Deleted, Application.Jobs.PeriodicJobs.MailLogDays + 2, Application.Jobs.PeriodicJobs.MailLogDays + 1),
+                     })
+            {
+                var q = new BlueMail.Domain.Mail.QuarantinedMessage
+                {
+                    TenantId = tenant, BlobSha256 = new byte[32], Subject = $"{tag}-{name}", FromAddress = "x@spam.test", Reason = "SPAM", Status = status,
+                    DecidedAt = decidedDays is { } d ? now.AddDays(-d) : null,
+                };
+                db.Quarantine.Add(q);
+                await db.SaveChangesAsync();
+                await db.Quarantine.IgnoreQueryFilters().Where(x => x.Id == q.Id).ExecuteUpdateAsync(x => x.SetProperty(y => y.CreatedAt, now.AddDays(-ageDays)));
+            }
         }
 
         await stack.Api.Services.GetRequiredService<Application.Jobs.PeriodicJobs>().PruneLogsAsync(default);
         (await Db(db => db.Database.SqlQuery<string>($"SELECT message AS value FROM logs.app_logs WHERE message LIKE {tag + "%"}").ToListAsync()))
             .Should().Equal([tag + "-1"], "process logs in the database go after a while too (BUG-259)");
         await Db(db => db.Database.ExecuteSqlAsync($"DELETE FROM logs.app_logs WHERE message LIKE {tag + "%"}"));
+        (await Db(db => db.Quarantine.IgnoreQueryFilters().Where(q => q.Subject!.StartsWith(tag)).OrderBy(q => q.Subject).Select(q => q.Subject + ":" + q.Status).ToListAsync()))
+            .Should().Equal([$"{tag}-decided-new:RELEASED", $"{tag}-held-new:HELD", $"{tag}-held-old:DELETED"],
+                "held mail nobody decided on is deleted after a while (its content then goes, BlobRefs); old decided rows go (BUG-260)");
+        await Db(db => db.Quarantine.IgnoreQueryFilters().Where(q => q.Subject!.StartsWith(tag)).ExecuteDeleteAsync());
         (await Db(db => db.LoginEvents.IgnoreQueryFilters().Where(e => e.UserAgent!.StartsWith(tag)).Select(e => e.UserAgent).ToListAsync()))
             .Should().Equal([tag + 1], "sign-ins older than the retention go");
         (await Db(db => db.MailLog.IgnoreQueryFilters().Where(e => e.Rcpt.StartsWith(tag)).Select(e => e.Rcpt).ToListAsync()))

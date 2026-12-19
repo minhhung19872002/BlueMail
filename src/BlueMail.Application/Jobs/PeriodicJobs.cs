@@ -53,6 +53,12 @@ public sealed class PeriodicJobs(IServiceScopeFactory scopes, ILogger<PeriodicJo
     /// </summary>
     public const int AppLogDays = 30;
 
+    /// <summary>
+    /// Quarantined mail nobody decided on is deleted after this many days, as Exchange Online's quarantine does (BUG-260); its content
+    /// goes a week later (BlobRefs), the decided row with the mail log.
+    /// </summary>
+    public const int QuarantineDays = 30;
+
     /// <summary>Every tenant's directory from BlueID (docs/13 B1): users delta, domains, licences.</summary>
     [DisableConcurrentExecution(timeoutInSeconds: 1800)]
     [AutomaticRetry(Attempts = 1)]
@@ -305,6 +311,20 @@ public sealed class PeriodicJobs(IServiceScopeFactory scopes, ILogger<PeriodicJo
                   SELECT a.ctid FROM mail.user_activity_days a WHERE a.day < {activity}
                     AND EXISTS (SELECT 1 FROM mail.user_activity_days b WHERE b.user_id = a.user_id AND b.day > a.day)
                   LIMIT 5000)
+                """, ct);
+            deleted += n;
+        }
+        while (n > 0 && !ct.IsCancellationRequested);
+
+        // Quarantine (BUG-260): mail nobody decided on is deleted after QuarantineDays, its content collected a week later (BlobRefs);
+        // a decided row (a stranger's subject and address, the recipients) goes with the mail log.
+        var undecided = DateTimeOffset.UtcNow.AddDays(-QuarantineDays);
+        deleted += await db.Quarantine.IgnoreQueryFilters().Where(q => q.Status == BlueMail.Domain.Mail.QuarantineStatus.Held && q.CreatedAt < undecided)
+            .ExecuteUpdateAsync(q => q.SetProperty(x => x.Status, BlueMail.Domain.Mail.QuarantineStatus.Deleted).SetProperty(x => x.DecidedAt, DateTimeOffset.UtcNow), ct);
+        do
+        {
+            n = await db.Database.ExecuteSqlAsync($"""
+                DELETE FROM admin.quarantine WHERE id IN (SELECT id FROM admin.quarantine WHERE status <> 'HELD' AND decided_at < {mail} LIMIT 1000)
                 """, ct);
             deleted += n;
         }
