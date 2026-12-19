@@ -109,6 +109,19 @@ public sealed class RawSubmission(IServiceProvider sp, BlueMailDbContext db, PgM
             return new SubmissionReply(550, "5.7.1", "Attachment type not allowed by the organisation");
         }
 
+        // Dangerous content (BUG-264): the web scans every upload, the MX every message; mail from a mail program reached our own
+        // people (and other organisations here) directly without either. Same parts and same refusal as the MX.
+        var scanner = sp.GetRequiredService<BlueMail.Scanner.IFileScanner>();
+        foreach (var part in parsed.Root.Walk().Where(p => p.IsLeaf && (p.IsAttachment || p.FileName is not null || !p.MediaType.StartsWith("text/", StringComparison.Ordinal))))
+        {
+            await using var body = part.OpenDecodedBody(new MemoryStream(raw, writable: false));
+            var result = await scanner.ScanAsync(body, part.FileName, ct);
+            if (result.Status == BlueMail.Scanner.ScanStatus.Malicious)
+            {
+                return new SubmissionReply(554, "5.7.1", "Message contains dangerous content (" + result.Findings.FirstOrDefault()?.Code + ")");
+            }
+        }
+
         // Message-ID and Date (RFC 6409 8.3): added by the MSA when missing.
         var rfcId = parsed.MessageId?.Trim('<', '>');
         var extra = new StringBuilder();

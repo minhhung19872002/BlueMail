@@ -309,6 +309,30 @@ public class SendingTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task A_mail_program_cannot_send_known_malware_to_anyone()
+    {
+        // BUG-264: the web scans uploads and the MX every message, but mail from a mail program reached our own people directly
+        // without a scan. A harmless file stands in for malware: its hash goes into the known-malware list.
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        var file = Encoding.ASCII.GetBytes("bluemail test file " + tag + " " + Guid.NewGuid());
+        stack.BlueIdApi.Services.GetRequiredService<BlueMail.Scanner.MalwareHashList>()
+            .Add([BlueMail.Scanner.Sha256Value.From(System.Security.Cryptography.SHA256.HashData(file))]);
+        var ngocUser = await Db(db => db.Users.IgnoreQueryFilters().SingleAsync(u => u.PrimaryEmail == "ngoc@bluemail.test"));
+        await using var scope = stack.BlueIdApi.Services.CreateAsyncScope();
+        var submit = ActivatorUtilities.CreateInstance<RawSubmission>(scope.ServiceProvider);
+        var login = new BlueMail.Application.Features.MailAccess.MailLogin(ngocUser.Id, ngocUser.TenantId, ngocUser.PrimaryEmail, "", null, null);
+        var id = $"{Guid.NewGuid():N}@bluemail.test";
+        var reply = await submit.SubmitAsync(login, ["mei@bluemail.test"], new MemoryStream(Encoding.ASCII.GetBytes(
+            $"From: ngoc@bluemail.test\r\nTo: mei@bluemail.test\r\nSubject: invoice {tag}\r\nMessage-ID: <{id}>\r\nMIME-Version: 1.0\r\n" +
+            $"Content-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\nContent-Type: text/plain\r\n\r\nsee file\r\n--b\r\n" +
+            $"Content-Type: application/octet-stream\r\nContent-Disposition: attachment; filename=\"invoice.pdf\"\r\nContent-Transfer-Encoding: base64\r\n\r\n" +
+            Convert.ToBase64String(file) + "\r\n--b--\r\n")), CancellationToken.None);
+        reply.Code.Should().Be(554, reply.Text);
+        (await CountMessages("mei@bluemail.test", id, SystemLabels.Inbox)).Should().Be(0);
+        (await CountMessages("ngoc@bluemail.test", id, SystemLabels.Sent)).Should().Be(0, "refused before anything is stored");
+    }
+
+    [Fact]
     public async Task Mail_from_another_organisation_here_meets_the_recipients_inbound_rules()
     {
         // BUG-262: mail between two organisations of the platform is delivered directly, and skipped the recipient organisation's

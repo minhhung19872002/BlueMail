@@ -139,3 +139,37 @@ public class KnownHashTests
         r.Findings.Should().Contain(f => f.Code == ScanCodes.PatternRule && f.Detail == "eicar_test_file");
     }
 }
+
+public class CompositeScannerStreamTests
+{
+    private sealed class OneWay(Stream inner) : Stream
+    {
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public override int Read(byte[] buffer, int offset, int count) => inner.Read(buffer, offset, count);
+        public override void Flush() { }
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+    }
+
+    [Fact]
+    public async Task Every_layer_sees_the_whole_file_of_a_stream_read_once()
+    {
+        // BUG-265: an attachment's decoded body (base64, quoted-printable) is read once. The first layer read it all and the
+        // known-malware hashes (layer 7) and the operators' rules (layer 8) saw an empty file: they never matched at the MX.
+        var file = Encoding.ASCII.GetBytes("bluemail composite test " + Guid.NewGuid());
+        var list = new MalwareHashList();
+        list.Add([Sha256Value.From(SHA256.HashData(file))]);
+        var scanner = BlueMailScanners.Create(list);
+        (await scanner.ScanAsync(new OneWay(new MemoryStream(file)), "invoice.pdf")).Status.Should().Be(ScanStatus.Malicious, "layer 7");
+
+        var eicar = Convert.FromHexString(
+            "58354F2150254041505B345C505A58353428505E2937434329377D2445494341522D5354414E444152442D414E544956495255532D544553542D46494C452124482B482A");
+        (await BlueMailScanners.Create().ScanAsync(new OneWay(new MemoryStream(eicar)), "note.txt")).Findings.Should()
+            .Contain(f => f.Code == ScanCodes.PatternRule, "layer 8");
+    }
+}

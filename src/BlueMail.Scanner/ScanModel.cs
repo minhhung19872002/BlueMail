@@ -51,15 +51,22 @@ public sealed class CompositeScanner(IEnumerable<IFileScanner> scanners) : IFile
 {
     public async Task<ScanResult> ScanAsync(Stream content, string? fileName, CancellationToken ct = default)
     {
+        // Every layer reads the whole file from its start. A stream read once (an attachment's decoded body) is spooled to a
+        // temporary file first: the first layer would read it all and the next ones saw an empty file (BUG-265).
+        await using var spooled = content.CanSeek ? null
+            : new FileStream(Path.GetTempFileName(), FileMode.Create, FileAccess.ReadWrite, FileShare.None, 81920, FileOptions.DeleteOnClose | FileOptions.Asynchronous);
+        if (spooled is not null)
+        {
+            await content.CopyToAsync(spooled, ct);
+            content = spooled;
+        }
+
         var findings = new List<ScanFinding>();
         var status = ScanStatus.Clean;
         var type = "unknown";
         foreach (var s in scanners)
         {
-            if (content.CanSeek)
-            {
-                content.Position = 0;
-            }
+            content.Position = 0;
 
             var r = await s.ScanAsync(content, fileName, ct);
             findings.AddRange(r.Findings);
