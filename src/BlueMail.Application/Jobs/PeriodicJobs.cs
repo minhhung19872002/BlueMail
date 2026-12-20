@@ -148,6 +148,20 @@ public sealed class PeriodicJobs(IServiceScopeFactory scopes, ILogger<PeriodicJo
         {
             log.LogInformation("Deleted {Count} messages kept over 30 days in Trash or Spam", total);
         }
+
+        // The change log of labels, past what IMAP and the Trash/Spam purge read (BUG-324). After the purge: it reads ADDED rows.
+        var pruned = 0;
+        do
+        {
+            n = await store.PruneLabelChangesAsync(PgMailStore.ChangeRowAge, PgMailStore.RemovalAge, PgMailStore.KeptRemovals, 5000, ct);
+            pruned += n;
+        }
+        while (n >= 5000 && !ct.IsCancellationRequested);
+
+        if (pruned > 0)
+        {
+            log.LogInformation("Deleted {Count} label change rows past their use", pruned);
+        }
     }
 
     /// <summary>S3 objects nothing refers to any more (docs/00 D34).</summary>

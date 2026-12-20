@@ -39,6 +39,104 @@ internal sealed partial class ImapSession
 
     private sealed record FetchItem(string Name, string? Section = null, long? PartialStart = null, long? PartialLength = null, bool Peek = false);
 
+    /// <summary>
+    /// UIDs to name in VANISHED (EARLIER), as ascending ranges: the removed UIDs the history gives or, when it does not reach back
+    /// (<paramref name="removed"/> null: pruned or too long, BUG-324), every UID up to <paramref name="top"/> that is not in the
+    /// folder now (RFC 7162 lets a server name UIDs the client never had). Only those in <paramref name="within"/> when given,
+    /// with '*' read as <paramref name="star"/>.
+    /// </summary>
+    internal static List<(long From, long To)> VanishedRanges(IReadOnlyList<long>? removed, IReadOnlyList<ImapMessageRow> rows, long top,
+        ImapSequenceSet? within, long star)
+    {
+        var ranges = new List<(long From, long To)>();
+        if (removed is not null)
+        {
+            var present = rows.Select(r => r.Uid).ToHashSet();
+            foreach (var uid in removed)
+            {
+                if (present.Contains(uid) || (within is not null && !within.Contains(uid, star)))
+                {
+                    continue;
+                }
+
+                if (ranges.Count > 0 && ranges[^1].To == uid - 1)
+                {
+                    ranges[^1] = (ranges[^1].From, uid);
+                }
+                else
+                {
+                    ranges.Add((uid, uid));
+                }
+            }
+
+            return ranges;
+        }
+
+        long next = 1;
+        foreach (var r in rows) // in UID order
+        {
+            if (r.Uid > next && next <= top)
+            {
+                ranges.Add((next, Math.Min(r.Uid - 1, top)));
+            }
+
+            next = Math.Max(next, r.Uid + 1);
+        }
+
+        if (next <= top)
+        {
+            ranges.Add((next, top));
+        }
+
+        if (within is null)
+        {
+            return ranges;
+        }
+
+        // The client's set, normalised, sorted and merged, then walked alongside.
+        var wanted = new List<(long From, long To)>();
+        foreach (var (from, to) in within.Ranges
+                     .Select(x => (F: x.From == long.MaxValue ? star : x.From, T: x.To == long.MaxValue ? star : x.To))
+                     .Select(x => x.F <= x.T ? (x.F, x.T) : (x.T, x.F)).OrderBy(x => x.Item1))
+        {
+            if (wanted.Count > 0 && from <= wanted[^1].To + 1)
+            {
+                wanted[^1] = (wanted[^1].From, Math.Max(wanted[^1].To, to));
+            }
+            else
+            {
+                wanted.Add((from, to));
+            }
+        }
+
+        var result = new List<(long From, long To)>();
+        for (int i = 0, j = 0; i < ranges.Count && j < wanted.Count;)
+        {
+            var lo = Math.Max(ranges[i].From, wanted[j].From);
+            var hi = Math.Min(ranges[i].To, wanted[j].To);
+            if (lo <= hi)
+            {
+                result.Add((lo, hi));
+            }
+
+            if (ranges[i].To < wanted[j].To)
+            {
+                i++;
+            }
+            else
+            {
+                j++;
+            }
+        }
+
+        return result;
+    }
+
+    internal static string RangeSet(IEnumerable<(long From, long To)> ranges) =>
+        string.Join(',', ranges.Select(r => r.From == r.To
+            ? r.From.ToString(CultureInfo.InvariantCulture)
+            : r.From.ToString(CultureInfo.InvariantCulture) + ":" + r.To.ToString(CultureInfo.InvariantCulture)));
+
     private static List<FetchItem> ParseFetchItems(ImapValue v)
     {
         var values = v is ImapList l ? l.Items : [v];
@@ -171,13 +269,12 @@ internal sealed partial class ImapSession
 
         if (vanished && changedSince is { } cs)
         {
-            var changes = await WithStoreAsync(s => s.ImapChangesAsync(_access!, _sel!.Folder.LabelId, cs, ct));
-            var present = _sel!.Rows.Select(r => r.Uid).ToHashSet();
-            var max = _sel.Rows.Count == 0 ? 0 : _sel.Rows[^1].Uid;
-            var gone = changes.Where(c => c.Change == "REMOVED" && !present.Contains(c.Uid) && set.Contains(c.Uid, Math.Max(max, c.Uid))).Select(c => (uint)c.Uid).Distinct().ToList();
+            var removed = await WithStoreAsync(s => s.ImapVanishedAsync(_access!, _sel!.Folder.LabelId, cs, ct));
+            var top = _sel!.UidNext - 1;
+            var gone = VanishedRanges(removed, _sel.Rows, top, set, top);
             if (gone.Count > 0)
             {
-                _w.Line("* VANISHED (EARLIER) " + ImapArgs.UidSet(gone));
+                _w.Line("* VANISHED (EARLIER) " + RangeSet(gone));
             }
         }
 

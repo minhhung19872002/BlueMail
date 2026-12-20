@@ -7,9 +7,6 @@ namespace BlueMail.MailStore;
 public sealed record ImapMessageRow(long Uid, Guid MessageId, long Modseq, bool Seen, bool Flagged, bool Answered, bool Forwarded, bool Draft, bool Deleted,
     string[] Keywords, DateTimeOffset ReceivedAt, long Size);
 
-/// <summary>A change in a folder since a modseq (from mail.label_changes): ADDED, REMOVED or FLAGS of a UID.</summary>
-public sealed record ImapChange(long Uid, string Change, long Modseq);
-
 public sealed record ImapFolderStatus(long Messages, long Unseen, long UidNext, long UidValidity, long HighestModseq, long Size);
 
 /// <summary>Reads for the IMAP server (Phase 11). Every write still goes through <see cref="ApplyAsync"/> / DeliverAsync.</summary>
@@ -56,29 +53,53 @@ public sealed partial class PgMailStore
         return list;
     }
 
-    /// <summary>Changes of a folder after <paramref name="sinceModseq"/> (QRESYNC / CONDSTORE / IDLE notifications).</summary>
-    public async Task<IReadOnlyList<ImapChange>> ImapChangesAsync(MailboxAccess access, Guid labelId, long sinceModseq, CancellationToken ct = default)
+    /// <summary>Removals one answer reads at most; past it the caller names every UID not in the folder (BUG-324).</summary>
+    public const int MaxVanished = 50_000;
+
+    /// <summary>
+    /// UIDs removed from a folder after <paramref name="sinceModseq"/> (QRESYNC VANISHED). Null when the history does not reach
+    /// back that far (pruned, <see cref="PruneLabelChangesAsync"/>) or holds more than <see cref="MaxVanished"/>: the caller then
+    /// names every UID below UIDNEXT that is not in the folder, which RFC 7162 3.2.5.1 allows (a client ignores UIDs it never
+    /// had). Every change was read into memory before, and a client asking from modseq 1 read the folder's whole history.
+    /// </summary>
+    public async Task<IReadOnlyList<long>?> ImapVanishedAsync(MailboxAccess access, Guid labelId, long sinceModseq, CancellationToken ct = default)
     {
         access.Require(MailboxRights.Read);
         var c = await OpenConnAsync(ct);
-        await using var cmd = new NpgsqlCommand("""
-            SELECT lc.imap_uid, lc.change, lc.modseq FROM mail.label_changes lc
+        await using (var mark = new NpgsqlCommand("""
+            SELECT coalesce(max(lc.modseq), 0) FROM mail.label_changes lc
             JOIN mail.labels l ON l.id = lc.label_id AND l.mailbox_id = @mb
-            WHERE lc.tenant_id = @t AND lc.label_id = @l AND lc.modseq > @since
-            ORDER BY lc.modseq, lc.imap_uid
+            WHERE lc.tenant_id = @t AND lc.label_id = @l AND lc.change = 'PRUNED'
+            """, c))
+        {
+            mark.Parameters.AddWithValue("t", access.TenantId);
+            mark.Parameters.AddWithValue("mb", access.MailboxId);
+            mark.Parameters.AddWithValue("l", labelId);
+            if (sinceModseq < (long)(await mark.ExecuteScalarAsync(ct))!)
+            {
+                return null;
+            }
+        }
+
+        await using var cmd = new NpgsqlCommand("""
+            SELECT DISTINCT lc.imap_uid FROM mail.label_changes lc
+            JOIN mail.labels l ON l.id = lc.label_id AND l.mailbox_id = @mb
+            WHERE lc.tenant_id = @t AND lc.label_id = @l AND lc.change = 'REMOVED' AND lc.modseq > @since
+            ORDER BY lc.imap_uid LIMIT @lim
             """, c);
         cmd.Parameters.AddWithValue("t", access.TenantId);
         cmd.Parameters.AddWithValue("mb", access.MailboxId);
         cmd.Parameters.AddWithValue("l", labelId);
         cmd.Parameters.AddWithValue("since", sinceModseq);
-        var list = new List<ImapChange>();
+        cmd.Parameters.AddWithValue("lim", MaxVanished + 1);
+        var list = new List<long>();
         await using var rd = await cmd.ExecuteReaderAsync(ct);
         while (await rd.ReadAsync(ct))
         {
-            list.Add(new ImapChange(rd.GetInt64(0), rd.GetString(1), rd.GetInt64(2)));
+            list.Add(rd.GetInt64(0));
         }
 
-        return list;
+        return list.Count > MaxVanished ? null : list;
     }
 
     public async Task<long> HighestModseqAsync(MailboxAccess access, CancellationToken ct = default)

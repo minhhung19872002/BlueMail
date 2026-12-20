@@ -232,7 +232,8 @@ public class Attachment : TenantEntity
     public byte[] Sha256 { get; set; } = [];
 }
 
-public enum LabelChangeKind { Added, Removed, Flags }
+/// <summary>Pruned: a mark (UID 0) that the history of the label before its modseq was deleted (BUG-324).</summary>
+public enum LabelChangeKind { Added, Removed, Flags, Pruned }
 
 /// <summary>Change log used by IMAP QRESYNC/VANISHED and incremental web sync.</summary>
 public class LabelChange : ITenantOwned

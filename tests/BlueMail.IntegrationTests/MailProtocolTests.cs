@@ -867,6 +867,53 @@ public class MailProtocolTests(StackFixture stack)
         });
 
     [Fact]
+    public async Task The_label_change_log_is_pruned_and_qresync_still_names_what_vanished() =>
+        await RawImapAsync("tuan@bluemail.test", "tuan tuan tuan tuan", async Run =>
+        {
+            // BUG-324: mail.label_changes kept every row forever and IMAP read a folder's whole history into memory.
+            var box = "Prune" + Guid.NewGuid().ToString("N")[..6];
+            string Lit(string text) => $"{{{System.Text.Encoding.UTF8.GetByteCount(text)}+}}\r\n{text}";
+            (await Run($"CREATE {box}"))[^1].Should().Contain(" OK");
+            for (var i = 1; i <= 3; i++)
+            {
+                (await Run($"APPEND {box} {Lit($"From: a@doitac.test\r\nSubject: prune {i}\r\n\r\nbody {i}\r\n")}"))[^1].Should().Contain(" OK");
+            }
+
+            (await Run("ENABLE QRESYNC"))[^1].Should().Contain(" OK");
+            var first = await Run($"SELECT {box}");
+            var validity = System.Text.RegularExpressions.Regex.Match(string.Join("\n", first), @"UIDVALIDITY (\d+)").Groups[1].Value;
+            var modseq = System.Text.RegularExpressions.Regex.Match(string.Join("\n", first), @"HIGHESTMODSEQ (\d+)").Groups[1].Value;
+            (await Run("UID STORE 2 +FLAGS (\\Deleted)"))[^1].Should().Contain(" OK");
+            (await Run("EXPUNGE"))[^1].Should().Contain(" OK");
+            (await Run("UID STORE 1 +FLAGS (\\Seen)"))[^1].Should().Contain(" OK");
+            (await Run("UNSELECT"))[^1].Should().Contain(" OK");
+
+            async Task Vanished(string why)
+            {
+                var again = await Run($"SELECT {box} (QRESYNC ({validity} {modseq}))");
+                again.Should().Contain("* VANISHED (EARLIER) 2", why);
+                (await Run("UNSELECT"))[^1].Should().Contain(" OK");
+                (await Run($"SELECT {box}"))[^1].Should().Contain(" OK");
+                var fetched = await Run($"UID FETCH 1:* (FLAGS) (CHANGEDSINCE {modseq} VANISHED)");
+                fetched.Should().Contain("* VANISHED (EARLIER) 2", why);
+                fetched.Should().Contain(l => l.Contains("UID 1 ") && l.Contains("\\Seen"), why);
+                (await Run("UNSELECT"))[^1].Should().Contain(" OK");
+            }
+
+            await Vanished("the history names the expunged UID");
+            var label = await Db(db => db.Labels.IgnoreQueryFilters().Where(l => l.Name == box).Select(l => l.Id).SingleAsync());
+            await using (var scope = stack.ApiScope())
+            {
+                await scope.ServiceProvider.GetRequiredService<BlueMail.MailStore.PgMailStore>().PruneLabelChangesAsync(TimeSpan.Zero, TimeSpan.Zero, 0, 100_000);
+            }
+
+            var left = await Db(db => db.LabelChanges.IgnoreQueryFilters().Where(c => c.LabelId == label).Select(c => c.Change).ToListAsync());
+            left.Should().Equal([BlueMail.Domain.Mail.LabelChangeKind.Pruned], "FLAGS, ADDED and REMOVED rows past their use are gone; one mark stays");
+            await Vanished("past the pruned history every UID not in the folder is named");
+            (await Run($"DELETE {box}"))[^1].Should().Contain(" OK");
+        });
+
+    [Fact]
     public async Task Catenate_builds_a_message_from_text_and_parts_of_messages_already_here() =>
         await RawImapAsync("tuan@bluemail.test", "tuan tuan tuan tuan", async Run =>
         {

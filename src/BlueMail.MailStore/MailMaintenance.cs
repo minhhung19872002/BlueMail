@@ -117,4 +117,78 @@ public sealed partial class PgMailStore
 
     /// <summary>Access of the system to a mailbox, for background work on behalf of its owner (snooze wake-up).</summary>
     public static MailboxAccess SystemAccess(Guid tenantId, Guid mailboxId) => new(tenantId, mailboxId, Guid.Empty, MailboxRights.Owner);
+
+    /// <summary>How long FLAGS rows, and ADDED rows nothing reads, stay in mail.label_changes (BUG-324).</summary>
+    public static readonly TimeSpan ChangeRowAge = TimeSpan.FromHours(1);
+
+    /// <summary>How long REMOVED rows stay, and how many of the newest a folder keeps at most (BUG-324).</summary>
+    public static readonly TimeSpan RemovalAge = TimeSpan.FromDays(30);
+
+    public const int KeptRemovals = 20_000;
+
+    /// <summary>
+    /// One batch of mail.label_changes past its use; the caller repeats while it returns <paramref name="batch"/>. The table had no
+    /// end: every action writes a row per (label, UID) it touches, and a person marking 500 messages read and unread in a loop
+    /// added millions of rows an hour to the shared database (BUG-324). What reads it: IMAP VANISHED (REMOVED rows) and the
+    /// 30 days of Trash and Spam (the ADDED row of a message still there). FLAGS rows and other ADDED rows go after
+    /// <paramref name="otherAge"/>; REMOVED rows after <paramref name="removalAge"/> or past the newest <paramref name="keptRemovals"/>
+    /// of their folder, leaving a PRUNED mark at the highest modseq removed so IMAP knows its history stops there.
+    /// </summary>
+    public async Task<int> PruneLabelChangesAsync(TimeSpan otherAge, TimeSpan removalAge, int keptRemovals, int batch, CancellationToken ct = default)
+    {
+        var c = await OpenConnAsync(ct);
+        var deleted = 0;
+        await using (var cmd = new NpgsqlCommand("""
+            DELETE FROM mail.label_changes WHERE id IN (
+              SELECT lc.id FROM mail.label_changes lc JOIN mail.labels l ON l.id = lc.label_id
+              WHERE lc.occurred_at < now() - @other
+                AND (lc.change = 'FLAGS'
+                     OR (lc.change = 'ADDED' AND (l.system_key IS NULL OR l.system_key NOT IN ('TRASH', 'SPAM')
+                         OR NOT EXISTS (SELECT 1 FROM mail.message_labels ml
+                                        WHERE ml.tenant_id = lc.tenant_id AND ml.label_id = lc.label_id AND ml.imap_uid = lc.imap_uid))))
+              LIMIT @batch)
+            """, c))
+        {
+            cmd.Parameters.AddWithValue("other", otherAge);
+            cmd.Parameters.AddWithValue("batch", batch);
+            deleted += await cmd.ExecuteNonQueryAsync(ct);
+        }
+
+        await using (var cmd = new NpgsqlCommand("""
+            WITH old AS (
+              SELECT id FROM mail.label_changes WHERE change = 'REMOVED' AND occurred_at < now() - @age
+              UNION
+              SELECT id FROM (
+                SELECT lc.id, row_number() OVER (PARTITION BY lc.label_id ORDER BY lc.modseq DESC, lc.id DESC) AS n
+                FROM mail.label_changes lc
+                WHERE lc.change = 'REMOVED'
+                  AND lc.label_id IN (SELECT label_id FROM mail.label_changes WHERE change = 'REMOVED' GROUP BY label_id HAVING count(*) > @kept)) r
+              WHERE r.n > @kept),
+            gone AS (
+              DELETE FROM mail.label_changes WHERE id IN (SELECT id FROM old LIMIT @batch)
+              RETURNING tenant_id, label_id, modseq),
+            marks AS (
+              INSERT INTO mail.label_changes (tenant_id, label_id, imap_uid, modseq, change, occurred_at)
+              SELECT tenant_id, label_id, 0, max(modseq), 'PRUNED', now() FROM gone GROUP BY tenant_id, label_id
+              RETURNING 1)
+            SELECT count(*)::int FROM gone
+            """, c))
+        {
+            cmd.Parameters.AddWithValue("age", removalAge);
+            cmd.Parameters.AddWithValue("kept", keptRemovals);
+            cmd.Parameters.AddWithValue("batch", batch);
+            deleted += (int)(await cmd.ExecuteScalarAsync(ct))!;
+        }
+
+        // Only the highest mark of a label says anything.
+        await using (var cmd = new NpgsqlCommand("""
+            DELETE FROM mail.label_changes p WHERE p.change = 'PRUNED'
+              AND EXISTS (SELECT 1 FROM mail.label_changes q WHERE q.label_id = p.label_id AND q.change = 'PRUNED' AND (q.modseq, q.id) > (p.modseq, p.id))
+            """, c))
+        {
+            await cmd.ExecuteNonQueryAsync(ct);
+        }
+
+        return deleted;
+    }
 }

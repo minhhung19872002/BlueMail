@@ -359,14 +359,12 @@ internal sealed partial class ImapSession
         if (qValidity == sel.UidValidity && qModseq is { } since)
         {
             // RFC 7162 3.2.5: what disappeared and what changed since the client's last state.
-            var changes = await WithStoreAsync(s => s.ImapChangesAsync(_access!, f.LabelId, since, ct));
-            var present = sel.Rows.Select(r => r.Uid).ToHashSet();
+            var removed = await WithStoreAsync(s => s.ImapVanishedAsync(_access!, f.LabelId, since, ct));
             var max = sel.Rows.Count == 0 ? 0 : sel.Rows[^1].Uid;
-            var vanished = changes.Where(c => c.Change == "REMOVED" && !present.Contains(c.Uid) && (qKnown is null || qKnown.Contains(c.Uid, max))).Select(c => (uint)c.Uid)
-                .Distinct().ToList();
+            var vanished = VanishedRanges(removed, sel.Rows, sel.UidNext - 1, qKnown, max);
             if (vanished.Count > 0)
             {
-                _w.Line("* VANISHED (EARLIER) " + ImapArgs.UidSet(vanished));
+                _w.Line("* VANISHED (EARLIER) " + RangeSet(vanished));
             }
 
             for (var i = 0; i < sel.Rows.Count; i++)
