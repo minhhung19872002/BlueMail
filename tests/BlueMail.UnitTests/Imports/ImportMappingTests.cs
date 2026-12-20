@@ -70,6 +70,94 @@ public class ImportMappingTests
         list[1].TooLarge.Should().BeTrue();
     }
 
+    [Fact]
+    public async Task Mbox_messages_can_be_written_to_streams_of_the_caller()
+    {
+        var text = "From a@b Sat Feb  7 02:05:03 2026\nSubject: one\n\nbody\n\nFrom b@c Sun Feb  8 10:00:00 2026\nSubject: two\n\n" + new string('x', 5000) + "\n";
+        var inMemory = await ReadAll(text, 1000);
+        var streams = new List<MemoryStream>();
+        var streamed = new List<MboxEntry>();
+        await foreach (var e in Mbox.ReadAsync(new MemoryStream(Encoding.UTF8.GetBytes(text)), 1000, () => { var m = new MemoryStream(); streams.Add(m); return m; }))
+        {
+            streamed.Add(e);
+        }
+
+        streamed.Select(e => (e.Offset, e.TooLarge, e.Separator)).Should().Equal(inMemory.Select(e => (e.Offset, e.TooLarge, e.Separator)));
+        streamed[0].Content.Should().BeEmpty();
+        streamed[0].Body!.Position.Should().Be(0);
+        ((MemoryStream)streamed[0].Body!).ToArray().Should().Equal(inMemory[0].Content);
+        streamed[1].Body.Should().BeNull("too large: nothing to read");
+        streams.Where(m => m != streamed[0].Body).Should().OnlyContain(m => !m.CanRead, "the reader disposed every stream it did not hand over");
+    }
+
+    [Fact]
+    public async Task Spooled_import_messages_stop_at_the_limit_and_get_crlf()
+    {
+        // BUG-281: a zip entry's declared size and a single .eml upload were not limits: both were copied into memory whole.
+        await using (var huge = new Generated([], MailImporter.MaxMessageBytes + 1, []))
+        {
+            (await ImportRun.SpoolAsync(huge, leaveOpen: false, default)).Should().BeNull();
+        }
+
+        await using var lf = await ImportRun.SpoolAsync(new MemoryStream("Subject: x\n\nline\n"u8.ToArray()), leaveOpen: false, default);
+        using (var r = new StreamReader(lf!))
+        {
+            (await r.ReadToEndAsync()).Should().Be("Subject: x\r\n\r\nline\r\n");
+        }
+
+        await using var mixed = await ImportRun.SpoolAsync(new MemoryStream("Subject: x\r\n\r\nbare\nlf\r\n"u8.ToArray()), leaveOpen: false, default);
+        using (var r = new StreamReader(mixed!))
+        {
+            (await r.ReadToEndAsync()).Should().Be("Subject: x\r\n\r\nbare\nlf\r\n", "a message with CRLF is kept as it is");
+        }
+    }
+
+    /// <summary>head, then <c>fill</c> bytes of 'x' without a line end, then tail: generated, never held.</summary>
+    internal sealed class Generated(byte[] head, long fill, byte[] tail) : Stream
+    {
+        private long _at;
+        private long Total => head.Length + fill + tail.Length;
+
+        public override int Read(byte[] buffer, int offset, int count)
+        {
+            var n = 0;
+            while (n < count && _at < Total)
+            {
+                if (_at < head.Length)
+                {
+                    buffer[offset + n] = head[_at];
+                    n++;
+                    _at++;
+                }
+                else if (_at < head.Length + fill)
+                {
+                    var run = (int)Math.Min(count - n, head.Length + fill - _at);
+                    buffer.AsSpan(offset + n, run).Fill((byte)'x');
+                    n += run;
+                    _at += run;
+                }
+                else
+                {
+                    buffer[offset + n] = tail[_at - head.Length - fill];
+                    n++;
+                    _at++;
+                }
+            }
+
+            return n;
+        }
+
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => Total;
+        public override long Position { get => _at; set => throw new NotSupportedException(); }
+        public override void Flush() { }
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+    }
+
     private static async Task<List<MboxEntry>> ReadAll(string text, long max = 1_000_000)
     {
         var list = new List<MboxEntry>();
@@ -114,5 +202,31 @@ public class ImportMappingTests
             Encoding.ASCII.GetString(list[1].Content).Should().Be("Subject: two\r\n\r\nbody two\r\n");
             list[1].Offset.Should().Be(text.IndexOf("From b@c", StringComparison.Ordinal), "offsets are the import's keys and must not move");
         }
+    }
+}
+
+/// <summary>Measures allocations: with no other test running at the same time.</summary>
+[Collection(BlueMail.UnitTests.Security.TimingCollection.Name)]
+public class MboxMemoryTests
+{
+    [Fact]
+    public async Task An_mbox_line_longer_than_a_message_is_not_held_in_memory()
+    {
+        // BUG-281: lines were collected whatever their length: one line of a few hundred MB without LF ran the worker out of memory.
+        var head = Encoding.ASCII.GetBytes("From a@b Sat Feb  7 02:05:03 2026\nSubject: one\n\n");
+        var tail = Encoding.ASCII.GetBytes("\n\nFrom b@c Sun Feb  8 10:00:00 2026\nSubject: two\n\nsecond\n");
+        await using var input = new ImportMappingTests.Generated(head, 100L * 1024 * 1024, tail);
+        var before = GC.GetTotalAllocatedBytes(precise: true);
+        var list = new List<MboxEntry>();
+        await foreach (var e in Mbox.ReadAsync(input, 1_000_000))
+        {
+            list.Add(e);
+        }
+
+        (GC.GetTotalAllocatedBytes(precise: true) - before).Should().BeLessThan(20L * 1024 * 1024);
+        list.Should().HaveCount(2);
+        list[0].TooLarge.Should().BeTrue();
+        Encoding.ASCII.GetString(list[1].Content).Should().Be("Subject: two\r\n\r\nsecond\r\n");
+        list[1].Offset.Should().Be(head.Length + 100L * 1024 * 1024 + 2, "offsets count every byte of the long line");
     }
 }

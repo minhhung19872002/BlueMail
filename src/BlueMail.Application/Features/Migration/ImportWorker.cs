@@ -327,7 +327,8 @@ internal sealed partial class ImportRun(IServiceProvider sp, ImportJob job)
             await using var input = File.OpenRead(path);
             if (job.Source == ImportSource.Mbox)
             {
-                await foreach (var entry in Mbox.ReadAsync(input, MailImporter.MaxMessageBytes, ct))
+                // Each message in a temporary file, never in memory: up to MaxMessageBytes in a worker of a few hundred MB (BUG-281).
+                await foreach (var entry in Mbox.ReadAsync(input, MailImporter.MaxMessageBytes, BlobStore.TempFile, ct))
                 {
                     _total++;
                     if (entry.TooLarge)
@@ -336,7 +337,8 @@ internal sealed partial class ImportRun(IServiceProvider sp, ImportJob job)
                         continue;
                     }
 
-                    await ImportBytesAsync(access, labels, fileKey + entry.Offset, entry.Content, entry.SeparatorDate, fileLabel, entry.Offset, ct);
+                    await using var body = entry.Body!;
+                    await ImportStreamAsync(access, labels, fileKey + entry.Offset, body, entry.SeparatorDate, fileLabel, entry.Offset, ct);
                 }
             }
             else if (IsZip(input))
@@ -345,27 +347,30 @@ internal sealed partial class ImportRun(IServiceProvider sp, ImportJob job)
                 foreach (var e in zip.Entries.Where(e => e.FullName.EndsWith(".eml", StringComparison.OrdinalIgnoreCase)))
                 {
                     _total++;
-                    if (e.Length > MailImporter.MaxMessageBytes)
+                    // The size a zip entry declares is the sender's word: the copy itself stops at the limit (a zip bomb).
+                    await using var body = e.Length > MailImporter.MaxMessageBytes ? null : await SpoolAsync(e.Open(), leaveOpen: false, ct);
+                    if (body is null)
                     {
                         await ErrorAsync(e.FullName, null, "too_large", null, ct);
                         continue;
                     }
 
-                    using var ms = new MemoryStream();
-                    await using (var s = e.Open())
-                    {
-                        await s.CopyToAsync(ms, ct);
-                    }
-
-                    await ImportBytesAsync(access, labels, fileKey + e.FullName, ms.ToArray(), null, fileLabel, null, ct);
+                    await ImportStreamAsync(access, labels, fileKey + e.FullName, body, null, fileLabel, null, ct);
                 }
             }
             else
             {
                 _total = 1;
-                using var ms = new MemoryStream();
-                await input.CopyToAsync(ms, ct);
-                await ImportBytesAsync(access, labels, fileKey + "0", ms.ToArray(), null, fileLabel, null, ct);
+                input.Position = 0;
+                await using var body = await SpoolAsync(input, leaveOpen: true, ct);
+                if (body is null)
+                {
+                    await ErrorAsync(job.FileName, null, "too_large", null, ct); // the whole upload was read into memory (BUG-281)
+                }
+                else
+                {
+                    await ImportStreamAsync(access, labels, fileKey + "0", body, null, fileLabel, null, ct);
+                }
             }
         }
         finally
@@ -382,15 +387,92 @@ internal sealed partial class ImportRun(IServiceProvider sp, ImportJob job)
         return n == 4 && head[0] == 'P' && head[1] == 'K' && head[2] == 3 && head[3] == 4;
     }
 
-    private async Task ImportBytesAsync(MailboxAccess access, ImportLabels labels, string key, byte[] raw, DateTimeOffset? separatorDate,
+    /// <summary>
+    /// One message of an import file in a temporary file, at most <see cref="MailImporter.MaxMessageBytes"/> (null when larger);
+    /// LF line ends become CRLF when the message has no CRLF at all (files saved on Unix). Disposes <paramref name="source"/>
+    /// unless <paramref name="leaveOpen"/>.
+    /// </summary>
+    internal static async Task<Stream?> SpoolAsync(Stream source, bool leaveOpen, CancellationToken ct)
+    {
+        var copy = BlobStore.TempFile();
+        var crlf = false;
+        var lf = false;
+        try
+        {
+            var buffer = new byte[81920];
+            long total = 0;
+            var lastCr = false;
+            int n;
+            while ((n = await source.ReadAsync(buffer, ct)) > 0)
+            {
+                total += n;
+                if (total > MailImporter.MaxMessageBytes)
+                {
+                    await copy.DisposeAsync();
+                    return null;
+                }
+
+                var span = buffer.AsSpan(0, n);
+                if (!crlf)
+                {
+                    crlf = (lastCr && span[0] == '\n') || span.IndexOf("\r\n"u8) >= 0;
+                    lf |= span.IndexOf((byte)'\n') >= 0;
+                }
+
+                lastCr = span[^1] == '\r';
+                await copy.WriteAsync(buffer.AsMemory(0, n), ct);
+            }
+        }
+        finally
+        {
+            if (!leaveOpen)
+            {
+                await source.DisposeAsync();
+            }
+        }
+
+        copy.Position = 0;
+        if (crlf || !lf)
+        {
+            return copy;
+        }
+
+        // mbox files use LF; stored mail uses CRLF.
+        await using (copy)
+        {
+            var converted = BlobStore.TempFile();
+            var buffer = new byte[81920];
+            var output = new byte[2 * buffer.Length];
+            int n;
+            while ((n = await copy.ReadAsync(buffer, ct)) > 0)
+            {
+                var o = 0;
+                foreach (var b in buffer.AsSpan(0, n))
+                {
+                    if (b == '\n')
+                    {
+                        output[o++] = (byte)'\r';
+                    }
+
+                    output[o++] = b;
+                }
+
+                await converted.WriteAsync(output.AsMemory(0, o), ct);
+            }
+
+            converted.Position = 0;
+            return converted;
+        }
+    }
+
+    private async Task ImportStreamAsync(MailboxAccess access, ImportLabels labels, string key, Stream content, DateTimeOffset? separatorDate,
         IReadOnlyList<string> fileLabel, long? position, CancellationToken ct)
     {
-        // mbox files use LF; stored mail uses CRLF (the reader already converted mbox lines).
-        var bytes = raw.AsSpan().IndexOf("\r\n"u8) < 0 ? Encoding.Latin1.GetBytes(Encoding.Latin1.GetString(raw).Replace("\n", "\r\n", StringComparison.Ordinal)) : raw;
         MimeMessage parsed;
         try
         {
-            parsed = MimeMessage.Parse(bytes);
+            parsed = MimeMessage.Parse(content);
+            content.Position = 0;
         }
         catch (Exception e) when (e is FormatException or InvalidDataException or ArgumentException)
         {
@@ -405,7 +487,6 @@ internal sealed partial class ImportRun(IServiceProvider sp, ImportJob job)
             user.Add(fileLabel); // no labels in the file: everything under a label named after it
         }
 
-        using var content = new MemoryStream(bytes, writable: false);
         await ImportOneAsync(access, labels, job.FileName, position, new ImportItem(key, content, separatorDate ?? parsed.Date, state.System, user,
             state.Seen, state.Answered, state.Forwarded), ct);
         await BeatAsync(force: false, ct);

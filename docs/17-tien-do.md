@@ -19,6 +19,7 @@
 - BUG-234: quyền chỉ gửi trên hộp thư dùng chung không còn thấy người gửi gần đây và danh sách tạm ẩn; rà 137 endpoint `[SelfGuarded]` không thấy lỗi nặng hơn. Nhóm 5, 6 xanh.
 - Sau BUG-250..258: fuzz `smtp` 60 giây (seed 20261221), `imap` và `dkim` 90 giây (seed 20261222) sạch; interop DKIM với dkimpy 10/10.
 - Fuzz 17 đích × 30 giây với seed 20261220 sạch (2026-12-20); e2e đủ bộ (trừ org-apps, migration-real) xanh ở 1366/375 px sau react-router 7.
+- BUG-281: nhập thư từ file mbox/eml/zip qua tệp tạm, không giữ thư trong RAM worker (tệp lớn hoặc zip bomb không làm sập việc nền).
 - BUG-280: proxy ảnh ngoài tải tối đa 4 ảnh cùng lúc, cache 32 MB (thư nhiều ảnh lớn không làm sập API).
 - BUG-279: gói thư offline có giới hạn dung lượng thân thư mỗi thread.
 - BUG-278: client IMAP ngừng đọc không còn giữ phiên và bộ nhớ mãi (timeout ghi theo tiến triển).

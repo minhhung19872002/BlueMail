@@ -22,7 +22,7 @@ public static class Mbox
     public static async Task WriteMessageAsync(Stream output, string? envelopeFrom, DateTimeOffset date, Stream message, CancellationToken ct)
     {
         await output.WriteAsync(Encoding.ASCII.GetBytes(Separator(envelopeFrom, date) + "\n"), ct);
-        await foreach (var line in Lines(message, ct))
+        await foreach (var line in Lines(message, long.MaxValue, ct))
         {
             if (IsQuotedFrom(line.Text.Span))
             {
@@ -40,149 +40,191 @@ public static class Mbox
     /// <summary>
     /// Reads the messages of an mbox file one by one, with their separator line. Each message is returned with CRLF
     /// line ends and quoting removed. A message larger than <paramref name="maxMessageBytes"/> is returned as too large
-    /// (Content empty) so the caller can report it and go on.
+    /// (Content empty) so the caller can report it and go on. With <paramref name="newBody"/> each message is written to a
+    /// stream it gives (a temporary file) and returned as <see cref="MboxEntry.Body"/>, which the caller disposes: a message is
+    /// then never held in memory (BUG-281).
     /// </summary>
-    public static async IAsyncEnumerable<MboxEntry> ReadAsync(Stream input, long maxMessageBytes,
+    public static IAsyncEnumerable<MboxEntry> ReadAsync(Stream input, long maxMessageBytes, CancellationToken ct = default) =>
+        ReadAsync(input, maxMessageBytes, null, ct);
+
+    /// <inheritdoc cref="ReadAsync(Stream, long, CancellationToken)"/>
+    public static async IAsyncEnumerable<MboxEntry> ReadAsync(Stream input, long maxMessageBytes, Func<Stream>? newBody,
         [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct = default)
     {
         string? separator = null;
         long offset = 0;
         long entryOffset = 0;
-        var body = new MemoryStream();
-        var tooLarge = false;
-        var previousBlank = true;
-        var pendingBlank = 0;
-        var inHeaders = false;
-        long? contentLength = null;
-        var replay = new Queue<Line>(); // lines read ahead for a Content-Length that turned out wrong, read again normally
-        await using var lines = Lines(input, ct).GetAsyncEnumerator(ct);
-
-        async ValueTask<Line?> NextAsync() => replay.Count > 0 ? replay.Dequeue() : await lines.MoveNextAsync() ? lines.Current : null;
-
-        while (await NextAsync() is { } line)
+        Stream NewBody() => newBody?.Invoke() ?? new MemoryStream();
+        var body = NewBody();
+        Stream? handed = null;
+        try
         {
-            var raw = line.Text;
-            var lineOffset = offset;
-            offset += raw.Length + 1; // the import's idempotency key: kept as it always was (LF counted once)
-            if (previousBlank && raw.Span.StartsWith("From "u8))
+            var tooLarge = false;
+            var previousBlank = true;
+            var pendingBlank = 0;
+            var inHeaders = false;
+            long? contentLength = null;
+            var replay = new Queue<Line>(); // lines read ahead for a Content-Length that turned out wrong, read again normally
+            await using var lines = Lines(input, maxMessageBytes, ct).GetAsyncEnumerator(ct);
+
+            async ValueTask<Line?> NextAsync() => replay.Count > 0 ? replay.Dequeue() : await lines.MoveNextAsync() ? lines.Current : null;
+
+            while (await NextAsync() is { } line)
             {
-                if (separator is not null)
+                var raw = line.Text;
+                var lineOffset = offset;
+                offset += line.TooLong ? line.FileLength : raw.Length + 1; // the import's idempotency key: kept as it always was (LF counted once)
+                if (previousBlank && raw.Span.StartsWith("From "u8))
                 {
-                    yield return Finish(separator, entryOffset, body, tooLarge);
-                    body = new MemoryStream();
+                    if (separator is not null)
+                    {
+                        handed = body;
+                        yield return Finish(separator, entryOffset, body, tooLarge, newBody is not null);
+                        body = NewBody();
+                    }
+
+                    separator = Encoding.UTF8.GetString(raw.Span);
+                    entryOffset = lineOffset;
+                    tooLarge = false;
+                    pendingBlank = 0;
+                    previousBlank = false;
+                    inHeaders = true;
+                    contentLength = null;
+                    continue;
                 }
 
-                separator = Encoding.UTF8.GetString(raw.Span);
-                entryOffset = lineOffset;
-                tooLarge = false;
-                pendingBlank = 0;
-                previousBlank = false;
-                inHeaders = true;
-                contentLength = null;
-                continue;
-            }
-
-            previousBlank = raw.Length == 0;
-            if (separator is null)
-            {
-                // Text before the first "From " line is not part of any message.
-                continue;
-            }
-
-            if (inHeaders && raw.Length > 0 && ContentLength(raw.Span) is { } n)
-            {
-                contentLength = n;
-            }
-
-            if (raw.Length == 0)
-            {
-                // Blank lines are held back: the one before the next separator belongs to the file format, not the message.
-                pendingBlank++;
-                if (inHeaders)
+                previousBlank = raw.Length == 0 && !line.TooLong;
+                if (separator is null)
                 {
-                    inHeaders = false;
-                    if (contentLength is { } length && length <= maxMessageBytes && !tooLarge)
-                    {
-                        // mboxcl/mboxcl2: the body is exactly that many bytes, "From " lines in it included. Trusted only when it ends
-                        // on a line followed by a blank line, a "From " line or the end of the file; otherwise read the lines again.
-                        var counted = new List<Line>();
-                        long taken = 0;
-                        while (taken < length && await NextAsync() is { } b)
-                        {
-                            counted.Add(b);
-                            taken += b.FileLength;
-                        }
+                    // Text before the first "From " line is not part of any message.
+                    continue;
+                }
 
-                        var after = await NextAsync();
-                        var fits = taken == length && (after is null || after.Text.Length == 0 || after.Text.Span.StartsWith("From "u8));
-                        if (fits)
+                if (line.TooLong)
+                {
+                    // One line longer than a whole message may be (it was read into memory whatever its length).
+                    if (!tooLarge)
+                    {
+                        tooLarge = true;
+                        body.Dispose();
+                        body = NewBody();
+                    }
+
+                    pendingBlank = 0;
+                    continue;
+                }
+
+                if (inHeaders && raw.Length > 0 && ContentLength(raw.Span) is { } n)
+                {
+                    contentLength = n;
+                }
+
+                if (raw.Length == 0)
+                {
+                    // Blank lines are held back: the one before the next separator belongs to the file format, not the message.
+                    pendingBlank++;
+                    if (inHeaders)
+                    {
+                        inHeaders = false;
+                        // The counted lines are held until they are known to fit: only for lengths that may be held (BUG-281); a
+                        // longer body is read line by line like any other.
+                        if (contentLength is { } length && length <= Math.Min(maxMessageBytes, MaxCountedBytes) && !tooLarge)
                         {
-                            for (; pendingBlank > 0; pendingBlank--)
+                            // mboxcl/mboxcl2: the body is exactly that many bytes, "From " lines in it included. Trusted only when it ends
+                            // on a line followed by a blank line, a "From " line or the end of the file; otherwise read the lines again.
+                            var counted = new List<Line>();
+                            long taken = 0;
+                            while (taken < length && await NextAsync() is { } b)
                             {
-                                body.Write("\r\n"u8);
+                                counted.Add(b);
+                                taken += b.FileLength;
+                            }
+
+                            var after = await NextAsync();
+                            var fits = taken == length && (after is null || after.Text.Length == 0 || after.Text.Span.StartsWith("From "u8))
+                                       && counted.TrueForAll(c => !c.TooLong);
+                            if (fits)
+                            {
+                                for (; pendingBlank > 0; pendingBlank--)
+                                {
+                                    body.Write("\r\n"u8);
+                                }
+
+                                foreach (var b in counted)
+                                {
+                                    body.Write(b.Text.Span);
+                                    body.Write("\r\n"u8);
+                                    offset += b.Text.Length + 1;
+                                }
+
+                                previousBlank = counted.Count == 0 || counted[^1].Text.Length == 0;
+                                if (body.Length > maxMessageBytes)
+                                {
+                                    tooLarge = true;
+                                    body.Dispose();
+                                    body = NewBody();
+                                }
+
+                                if (after is not null)
+                                {
+                                    replay.Enqueue(after);
+                                }
+
+                                continue;
                             }
 
                             foreach (var b in counted)
                             {
-                                body.Write(b.Text.Span);
-                                body.Write("\r\n"u8);
-                                offset += b.Text.Length + 1;
-                            }
-
-                            previousBlank = counted.Count == 0 || counted[^1].Text.Length == 0;
-                            if (body.Length > maxMessageBytes)
-                            {
-                                tooLarge = true;
-                                body = new MemoryStream();
+                                replay.Enqueue(b);
                             }
 
                             if (after is not null)
                             {
                                 replay.Enqueue(after);
                             }
-
-                            continue;
-                        }
-
-                        foreach (var b in counted)
-                        {
-                            replay.Enqueue(b);
-                        }
-
-                        if (after is not null)
-                        {
-                            replay.Enqueue(after);
                         }
                     }
+
+                    continue;
                 }
 
-                continue;
-            }
+                if (tooLarge)
+                {
+                    continue;
+                }
 
-            if (tooLarge)
-            {
-                continue;
-            }
+                for (; pendingBlank > 0; pendingBlank--)
+                {
+                    body.Write("\r\n"u8);
+                }
 
-            for (; pendingBlank > 0; pendingBlank--)
-            {
+                body.Write(IsQuotedFrom(raw.Span) && raw.Span[0] == '>' ? raw.Span[1..] : raw.Span);
                 body.Write("\r\n"u8);
+                if (body.Length > maxMessageBytes)
+                {
+                    tooLarge = true;
+                    body.Dispose();
+                    body = NewBody();
+                }
             }
 
-            body.Write(IsQuotedFrom(raw.Span) && raw.Span[0] == '>' ? raw.Span[1..] : raw.Span);
-            body.Write("\r\n"u8);
-            if (body.Length > maxMessageBytes)
+            if (separator is not null)
             {
-                tooLarge = true;
-                body = new MemoryStream();
+                handed = body;
+                yield return Finish(separator, entryOffset, body, tooLarge, newBody is not null);
             }
         }
-
-        if (separator is not null)
+        finally
         {
-            yield return Finish(separator, entryOffset, body, tooLarge);
+            if (!ReferenceEquals(body, handed))
+            {
+                body.Dispose(); // not given to the caller: the reading stopped before this message was complete
+            }
         }
     }
+
+    /// <summary>The longest mboxcl body (Content-Length) held while checking that the length is right.</summary>
+    public const long MaxCountedBytes = 16L * 1024 * 1024;
 
     /// <summary>The value of a "Content-Length:" header line (mboxcl), or null.</summary>
     private static long? ContentLength(ReadOnlySpan<byte> line)
@@ -196,8 +238,24 @@ public static class Mbox
         return long.TryParse(Encoding.ASCII.GetString(line[name.Length..]).Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out var n) ? n : null;
     }
 
-    private static MboxEntry Finish(string separator, long offset, MemoryStream body, bool tooLarge) =>
-        new(separator, offset, tooLarge ? [] : body.ToArray(), tooLarge);
+    private static MboxEntry Finish(string separator, long offset, Stream body, bool tooLarge, bool streamed)
+    {
+        if (!streamed)
+        {
+            var bytes = tooLarge ? [] : ((MemoryStream)body).ToArray();
+            body.Dispose();
+            return new MboxEntry(separator, offset, bytes, tooLarge);
+        }
+
+        if (tooLarge)
+        {
+            body.Dispose();
+            return new MboxEntry(separator, offset, [], true);
+        }
+
+        body.Position = 0;
+        return new MboxEntry(separator, offset, [], false) { Body = body };
+    }
 
     /// <summary>"From " possibly preceded by '&gt;' characters (mboxrd).</summary>
     private static bool IsQuotedFrom(ReadOnlySpan<byte> line)
@@ -211,15 +269,31 @@ public static class Mbox
         return line[i..].StartsWith("From "u8);
     }
 
-    /// <summary>A line without its CR/LF, and how many bytes it took in the file (with them).</summary>
-    private sealed record Line(ReadOnlyMemory<byte> Text, int FileLength);
+    /// <summary>
+    /// A line without its CR/LF, and how many bytes it took in the file (with them). A line longer than <c>maxLine</c> comes
+    /// without its text (<see cref="TooLong"/>).
+    /// </summary>
+    private sealed record Line(ReadOnlyMemory<byte> Text, long FileLength, bool TooLong = false);
 
-    /// <summary>Lines without their CR/LF.</summary>
-    private static async IAsyncEnumerable<Line> Lines(Stream input, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
+    /// <summary>Lines without their CR/LF; none is held longer than <paramref name="maxLine"/> bytes (BUG-281).</summary>
+    private static async IAsyncEnumerable<Line> Lines(Stream input, long maxLine, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
     {
         var buffer = new byte[64 * 1024];
         var acc = new MemoryStream();
+        long skipped = 0; // bytes of an over-long line, not kept
         int n;
+        void Keep(int from, int count)
+        {
+            if (skipped == 0 && acc.Length + count <= maxLine)
+            {
+                acc.Write(buffer, from, count);
+                return;
+            }
+
+            skipped += acc.Length + count;
+            acc.SetLength(0);
+        }
+
         while ((n = await input.ReadAsync(buffer, ct)) > 0)
         {
             var start = 0;
@@ -230,17 +304,28 @@ public static class Mbox
                     continue;
                 }
 
-                acc.Write(buffer, start, i - start);
+                Keep(start, i - start);
                 start = i + 1;
+                if (skipped > 0)
+                {
+                    yield return new Line(ReadOnlyMemory<byte>.Empty, skipped + 1, TooLong: true);
+                    skipped = 0;
+                    continue;
+                }
+
                 var bytes = acc.ToArray();
                 acc.SetLength(0);
                 yield return bytes.Length > 0 && bytes[^1] == '\r' ? new Line(bytes.AsMemory(0, bytes.Length - 1), bytes.Length + 1) : new Line(bytes, bytes.Length + 1);
             }
 
-            acc.Write(buffer, start, n - start);
+            Keep(start, n - start);
         }
 
-        if (acc.Length > 0)
+        if (skipped > 0)
+        {
+            yield return new Line(ReadOnlyMemory<byte>.Empty, skipped, TooLong: true);
+        }
+        else if (acc.Length > 0)
         {
             var bytes = acc.ToArray();
             yield return bytes.Length > 0 && bytes[^1] == '\r' ? new Line(bytes.AsMemory(0, bytes.Length - 1), bytes.Length) : new Line(bytes, bytes.Length);
@@ -251,6 +336,9 @@ public static class Mbox
 /// <summary>One message of an mbox file: its separator line, byte offset in the file, content (CRLF).</summary>
 public sealed record MboxEntry(string Separator, long Offset, byte[] Content, bool TooLarge)
 {
+    /// <summary>The content in the caller's stream (positioned at its start) when the reader was given one; Content is then empty.</summary>
+    public Stream? Body { get; init; }
+
     /// <summary>The date of the separator line, if it parses (asctime, RFC 4155).</summary>
     public DateTimeOffset? SeparatorDate
     {
