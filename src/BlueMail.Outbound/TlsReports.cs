@@ -175,7 +175,9 @@ public sealed class TlsReportSender(IServiceScopeFactory scopes, DnsClient dns, 
             using var client = http.CreateClient("tlsrpt");
             using var content = new ByteArrayContent(gz);
             content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/tlsrpt+gzip");
-            using var response = await client.PostAsync(new Uri(target), content, ct);
+            // Only the status is read: PostAsync read the whole answer of the domain's server into memory (up to 2 GB, BUG-302).
+            using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(target)) { Content = content };
+            using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
             response.EnsureSuccessStatusCode();
             return;
         }

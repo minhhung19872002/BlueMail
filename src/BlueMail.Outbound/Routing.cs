@@ -149,6 +149,35 @@ public sealed class MtaStsResolver(DnsClient dns, HttpClient http)
 {
     private sealed record Cached(StsPolicy Policy, DateTimeOffset FetchedAt);
 
+    /// <summary>The largest policy file (RFC 8461 3.2); the rest of a longer answer is not read.</summary>
+    public const int MaxPolicyBytes = 64 * 1024;
+
+    /// <summary>The policy file of a domain (RFC 8461 3.3), or null when it is not a valid policy with this id.</summary>
+    internal static async Task<StsPolicy?> FetchPolicyAsync(HttpClient http, string domain, string id, CancellationToken ct)
+    {
+        using var req = new HttpRequestMessage(HttpMethod.Get, $"https://mta-sts.{domain}/.well-known/mta-sts.txt");
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        cts.CancelAfter(TimeSpan.FromSeconds(20));
+        using var resp = await http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, cts.Token);
+        if (!resp.IsSuccessStatusCode || resp.Content.Headers.ContentType?.MediaType != "text/plain" || resp.Content.Headers.ContentLength is > MaxPolicyBytes)
+        {
+            return null;
+        }
+
+        // At most the 64 KB a policy may have (RFC 8461 3.2), read by hand: without a Content-Length the whole answer was read (the
+        // client allows 2 GB), so the server of any domain we send to, a bounce's included, could fill the process (BUG-302).
+        await using var stream = await resp.Content.ReadAsStreamAsync(cts.Token);
+        var buffer = new byte[MaxPolicyBytes];
+        var length = 0;
+        int n;
+        while (length < buffer.Length && (n = await stream.ReadAsync(buffer.AsMemory(length), cts.Token)) > 0)
+        {
+            length += n;
+        }
+
+        return StsPolicy.Parse(System.Text.Encoding.UTF8.GetString(buffer, 0, length), id);
+    }
+
     private readonly ConcurrentDictionary<string, Cached> _cache = new(StringComparer.OrdinalIgnoreCase);
 
     public async Task<StsPolicy?> GetAsync(string domain, CancellationToken ct)
@@ -171,18 +200,10 @@ public sealed class MtaStsResolver(DnsClient dns, HttpClient http)
 
         try
         {
-            using var req = new HttpRequestMessage(HttpMethod.Get, $"https://mta-sts.{domain}/.well-known/mta-sts.txt");
-            using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            cts.CancelAfter(TimeSpan.FromSeconds(20));
-            using var resp = await http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, cts.Token);
-            if (resp.IsSuccessStatusCode && resp.Content.Headers.ContentType?.MediaType == "text/plain" && resp.Content.Headers.ContentLength is null or <= 65536)
+            if (await FetchPolicyAsync(http, domain, id, ct) is { } policy)
             {
-                var body = await resp.Content.ReadAsStringAsync(cts.Token);
-                if (StsPolicy.Parse(body.Length > 65536 ? body[..65536] : body, id) is { } policy)
-                {
-                    _cache[domain] = new Cached(policy, DateTimeOffset.UtcNow);
-                    return policy;
-                }
+                _cache[domain] = new Cached(policy, DateTimeOffset.UtcNow);
+                return policy;
             }
         }
         catch (Exception e) when (e is HttpRequestException or TaskCanceledException or System.Security.Authentication.AuthenticationException)

@@ -45,7 +45,7 @@ builder.Services.AddSingleton<MxResolver>();
 builder.Services.AddSingleton(sp =>
 {
     // The host comes from the recipient's domain: public addresses only, as every fetch of a stranger's URL (SafeHttpFetcher).
-    var http = new HttpClient(BlueMail.Infrastructure.Net.SafeHttpFetcher.PublicOnlyHandler());
+    var http = new HttpClient(BlueMail.Infrastructure.Net.SafeHttpFetcher.PublicOnlyHandler()) { MaxResponseContentBufferSize = MtaStsResolver.MaxPolicyBytes };
     http.DefaultRequestHeaders.UserAgent.ParseAdd("BlueMail-MTA-STS/1.0");
     return new MtaStsResolver(sp.GetRequiredService<DnsClient>(), http);
 });
@@ -66,7 +66,11 @@ builder.Services.AddSingleton(sp => new DnssecValidator(sp.GetRequiredService<Dn
 });
 builder.Services.AddSingleton<SendingIps>();
 // rua=https://… is the recipient domain owner's choice: public addresses only, no redirects (SafeHttpFetcher).
-builder.Services.AddHttpClient("tlsrpt", c => c.Timeout = TimeSpan.FromSeconds(30))
+builder.Services.AddHttpClient("tlsrpt", c =>
+    {
+        c.Timeout = TimeSpan.FromSeconds(30);
+        c.MaxResponseContentBufferSize = 64 * 1024; // the answer is not needed; never buffer much of it (BUG-302)
+    })
     .ConfigurePrimaryHttpMessageHandler(() => BlueMail.Infrastructure.Net.SafeHttpFetcher.PublicOnlyHandler());
 builder.Services.AddSingleton<TlsReportSender>();
 builder.Services.AddSingleton<DmarcReportSender>();
