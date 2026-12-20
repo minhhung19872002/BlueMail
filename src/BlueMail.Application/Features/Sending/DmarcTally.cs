@@ -12,6 +12,15 @@ namespace BlueMail.Application.Features.Sending;
 /// </summary>
 public static class DmarcTally
 {
+    /// <summary>
+    /// Rows one policy domain gets a day, and all domains together. Every outcome a sender varies (its address, the connecting IP)
+    /// was a new row, so one sender with a reporting domain wrote as many rows as messages, and the report sender read them all
+    /// at once (BUG-325). Past a bound existing rows still count; new outcomes are left out of that day's report.
+    /// </summary>
+    public const int MaxRowsPerDomainDay = 500;
+
+    public const int MaxRowsPerDay = 50_000;
+
     /// <summary>policy_published as stored: "p;sp;adkim;aspf;pct" (sp empty when the record has none).</summary>
     public static string Policy(DmarcRecord r) => string.Join(';', Name(r.Policy), r.SubdomainPolicy is { } sp ? Name(sp) : "", r.StrictDkim ? "s" : "r",
         r.StrictSpf ? "s" : "r", r.Percent.ToString(CultureInfo.InvariantCulture));
@@ -38,6 +47,26 @@ public static class DmarcTally
         var spfDomain = spf.Domain.ToLowerInvariant();
         var spfResult = spf.AuthResultsValue;
         var policy = Policy(record);
+        var counted = await db.Database.ExecuteSqlInterpolatedAsync($"""
+            UPDATE mta.dmarc_results SET count = count + 1, policy = {policy}
+            WHERE day = {day} AND policy_domain = {policyDomain} AND header_from = {headerFrom} AND source_ip = {sourceIp}
+              AND envelope_from = {envelope} AND disposition = {disposition} AND dkim_aligned = {dmarc.DkimAligned} AND spf_aligned = {dmarc.SpfAligned}
+              AND dkim_results = {dkimLines} AND spf_domain = {spfDomain} AND spf_result = {spfResult}
+            """, ct);
+        if (counted > 0)
+        {
+            return;
+        }
+
+        var full = (await db.Database.SqlQuery<bool>($"""
+            SELECT (SELECT count(*) FROM (SELECT 1 FROM mta.dmarc_results WHERE day = {day} AND policy_domain = {policyDomain} LIMIT {MaxRowsPerDomainDay}) d) >= {MaxRowsPerDomainDay}
+                OR (SELECT count(*) FROM (SELECT 1 FROM mta.dmarc_results WHERE day = {day} LIMIT {MaxRowsPerDay}) a) >= {MaxRowsPerDay} AS value
+            """).ToListAsync(ct))[0];
+        if (full)
+        {
+            return;
+        }
+
         await db.Database.ExecuteSqlInterpolatedAsync($"""
             INSERT INTO mta.dmarc_results (day, policy_domain, policy, header_from, source_ip, envelope_from, disposition, dkim_aligned, spf_aligned,
                                            dkim_results, spf_domain, spf_result, count)

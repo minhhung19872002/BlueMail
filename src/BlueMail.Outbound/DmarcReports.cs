@@ -29,10 +29,20 @@ public sealed class DmarcReportSender(IServiceScopeFactory scopes, DnsClient dns
         await using var scope = scopes.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<BlueMailDbContext>();
         var today = DateOnly.FromDateTime(options.Clock().UtcDateTime);
-        var pending = await db.DmarcReportRows.Where(r => r.ReportedAt == null && r.Day < today).ToListAsync(ct);
+        // One report (day, domain) in memory at a time: every pending row was read at once (BUG-325).
+        var keys = await db.DmarcReportRows.Where(r => r.ReportedAt == null && r.Day < today).Select(r => new { r.Day, r.PolicyDomain }).Distinct()
+            .OrderBy(k => k.Day).ThenBy(k => k.PolicyDomain).ToListAsync(ct);
         var sent = 0;
-        foreach (var batch in pending.GroupBy(r => (r.Day, r.PolicyDomain)))
+        foreach (var key in keys)
         {
+            var rows = await db.DmarcReportRows.AsNoTracking().Where(r => r.ReportedAt == null && r.Day == key.Day && r.PolicyDomain == key.PolicyDomain)
+                .OrderBy(r => r.Id).Take(Application.Features.Sending.DmarcTally.MaxRowsPerDomainDay).ToListAsync(ct);
+            if (rows.Count == 0)
+            {
+                continue;
+            }
+
+            var batch = rows.GroupBy(r => (r.Day, r.PolicyDomain)).Single();
             var targets = new List<string>();
             foreach (var to in await RuaAsync(batch.Key.PolicyDomain, ct))
             {
@@ -76,13 +86,11 @@ public sealed class DmarcReportSender(IServiceScopeFactory scopes, DnsClient dns
                 }
             }
 
-            foreach (var r in batch)
-            {
-                r.ReportedAt = options.Clock();
-            }
+            var at = options.Clock();
+            await db.DmarcReportRows.Where(r => r.ReportedAt == null && r.Day == key.Day && r.PolicyDomain == key.PolicyDomain)
+                .ExecuteUpdateAsync(s => s.SetProperty(r => r.ReportedAt, at), ct);
         }
 
-        await db.SaveChangesAsync(ct);
         var keepFrom = today.AddDays(-TlsReportSender.RetentionDays); // reported counters: a month, as for TLS reports
         await db.DmarcReportRows.Where(r => r.ReportedAt != null && r.Day < keepFrom).ExecuteDeleteAsync(ct);
         return sent;

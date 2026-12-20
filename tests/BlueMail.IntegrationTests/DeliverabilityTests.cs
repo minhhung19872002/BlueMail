@@ -98,6 +98,34 @@ public partial class DeliverabilityTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task Report_counters_of_one_domain_and_day_are_bounded()
+    {
+        // BUG-325: every new (source IP, envelope sender, ...) made a row: one sender varying them wrote a row per message.
+        var domain = $"c{Guid.NewGuid():N}"[..12] + ".test";
+        var today = DateOnly.FromDateTime(DateTime.UtcNow);
+        var record = BlueMail.Auth.DmarcRecord.Parse($"v=DMARC1; p=none; rua=mailto:dmarc@{domain}")!;
+        var outcome = new BlueMail.Auth.DmarcOutcome(BlueMail.Auth.DmarcResult.Pass, domain, BlueMail.Auth.DmarcPolicy.None, record, domain, true, false, "aligned");
+        var spf = new BlueMail.Auth.SpfOutcome(BlueMail.Auth.SpfResult.Pass, domain);
+        var max = DmarcTally.MaxRowsPerDomainDay;
+        await using (var scope = stack.ApiScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<BlueMailDbContext>();
+            for (var i = 0; i < max + 20; i++)
+            {
+                await DmarcTally.RecordAsync(db, today, outcome, $"198.51.{i / 250}.{i % 250}", $"s{i}.{domain}", [], spf, default);
+            }
+
+            // An outcome already counted still counts past the bound.
+            await DmarcTally.RecordAsync(db, today, outcome, "198.51.0.0", $"s0.{domain}", [], spf, default);
+        }
+
+        var rows = await Db(db => db.DmarcReportRows.AsNoTracking().Where(r => r.PolicyDomain == domain && r.Day == today).ToListAsync());
+        rows.Should().HaveCount(max);
+        rows.Single(r => r.SourceIp == "198.51.0.0").Count.Should().Be(2);
+        await Db(db => db.DmarcReportRows.Where(r => r.PolicyDomain == domain).ExecuteDeleteAsync());
+    }
+
+    [Fact]
     public async Task Late_bounce_to_the_verp_address_marks_the_recipient_suppresses_and_reaches_the_sender()
     {
         using var api = await Client("fatima@acme.test");
