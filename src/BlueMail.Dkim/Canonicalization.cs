@@ -160,10 +160,16 @@ public static class Canonicalizer
 /// </summary>
 public sealed class BodyHasher : IDisposable
 {
+    // Streamed byte by byte: a line is never held. A body of one 50 MB line (BDAT has no line limit) was kept as the line, its
+    // relaxed copy and an array of it, about five times its size at once in the MX and the outbound signer (BUG-300).
     private readonly Canon _canon;
     private readonly IncrementalHash _hash;
-    private readonly List<byte> _line = new(1024);
+    private readonly byte[] _out = new byte[8192];
+    private int _outLength;
     private int _pendingEmptyLines;
+    private bool _pendingCr;   // a CR whose meaning (line end or content) the next byte decides
+    private bool _pendingWsp;  // relaxed: whitespace seen since the last content byte of the line
+    private bool _lineContent; // the current line has content (relaxed: a byte other than SP and HTAB)
     private long _hashed;
     private bool _anyContent;
 
@@ -181,64 +187,86 @@ public sealed class BodyHasher : IDisposable
         {
             if (b == '\n')
             {
-                if (_line.Count > 0 && _line[^1] == '\r')
-                {
-                    _line.RemoveAt(_line.Count - 1);
-                }
-
+                _pendingCr = false; // CRLF (or a bare LF) ends the line; the CR is not content
                 EndLine();
                 continue;
             }
 
-            _line.Add(b);
+            if (_pendingCr)
+            {
+                _pendingCr = false;
+                Content((byte)'\r');
+            }
+
+            if (b == '\r')
+            {
+                _pendingCr = true;
+                continue;
+            }
+
+            Content(b);
         }
+    }
+
+    private void Content(byte b)
+    {
+        if (_canon == Canon.Relaxed && b is (byte)' ' or (byte)'\t')
+        {
+            _pendingWsp = true; // a run becomes one SP if content follows on the line; trailing whitespace is dropped
+            return;
+        }
+
+        if (!_lineContent)
+        {
+            for (; _pendingEmptyLines > 0; _pendingEmptyLines--)
+            {
+                Emit((byte)'\r');
+                Emit((byte)'\n');
+            }
+
+            _lineContent = true;
+        }
+
+        if (_pendingWsp)
+        {
+            _pendingWsp = false;
+            Emit((byte)' ');
+        }
+
+        Emit(b);
     }
 
     private void EndLine()
     {
-        var content = _canon == Canon.Relaxed ? Relax(_line) : _line;
-        if (content.Count == 0)
+        if (_lineContent)
         {
-            _pendingEmptyLines++;
+            Emit((byte)'\r');
+            Emit((byte)'\n');
+            _anyContent = true;
         }
         else
         {
-            for (var i = 0; i < _pendingEmptyLines; i++)
-            {
-                Write("\r\n"u8);
-            }
-
-            _pendingEmptyLines = 0;
-            Write(content.ToArray());
-            Write("\r\n"u8);
-            _anyContent = true;
+            _pendingEmptyLines++;
         }
 
-        _line.Clear();
+        _lineContent = false;
+        _pendingWsp = false;
     }
 
-    private static List<byte> Relax(List<byte> line)
+    private void Emit(byte b)
     {
-        var r = new List<byte>(line.Count);
-        var ws = false;
-        foreach (var b in line)
+        if (_outLength == _out.Length)
         {
-            if (b is (byte)' ' or (byte)'\t')
-            {
-                ws = true;
-                continue;
-            }
-
-            if (ws)
-            {
-                r.Add((byte)' ');
-            }
-
-            ws = false;
-            r.Add(b);
+            Flush();
         }
 
-        return r; // trailing WSP dropped (ws pending at end is discarded)
+        _out[_outLength++] = b;
+    }
+
+    private void Flush()
+    {
+        Write(_out.AsSpan(0, _outLength));
+        _outLength = 0;
     }
 
     private void Write(ReadOnlySpan<byte> s)
@@ -258,20 +286,35 @@ public sealed class BodyHasher : IDisposable
         _hashed += s.Length;
     }
 
-    public long HashedLength => _hashed;
+    public long HashedLength
+    {
+        get
+        {
+            Flush();
+            return _hashed;
+        }
+    }
 
     public byte[] Finish()
     {
-        if (_line.Count > 0)
+        if (_pendingCr)
+        {
+            _pendingCr = false;
+            Content((byte)'\r'); // a CR at the very end is content
+        }
+
+        if (_lineContent)
         {
             EndLine(); // last line without CRLF gets one
         }
 
         if (!_anyContent && _canon == Canon.Simple)
         {
-            Write("\r\n"u8); // simple: an empty body is one CRLF; relaxed: empty
+            Emit((byte)'\r'); // simple: an empty body is one CRLF; relaxed: empty
+            Emit((byte)'\n');
         }
 
+        Flush();
         return _hash.GetHashAndReset();
     }
 

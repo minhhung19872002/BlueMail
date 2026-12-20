@@ -19,6 +19,7 @@
 - BUG-234: quyền chỉ gửi trên hộp thư dùng chung không còn thấy người gửi gần đây và danh sách tạm ẩn; rà 137 endpoint `[SelfGuarded]` không thấy lỗi nặng hơn. Nhóm 5, 6 xanh.
 - Sau BUG-250..258: fuzz `smtp` 60 giây (seed 20261221), `imap` và `dkim` 90 giây (seed 20261222) sạch; interop DKIM với dkimpy 10/10.
 - Fuzz 17 đích × 30 giây với seed 20261220 sạch (2026-12-20); e2e đủ bộ (trừ org-apps, migration-real) xanh ở 1366/375 px sau react-router 7.
+- BUG-300: băm thân thư DKIM theo luồng (thư một dòng 30 MB từng chiếm 98 MB+).
 - BUG-299: IMAP mặc định 1500 kết nối (đo 20–140 KB mỗi kết nối chưa đăng nhập; 5000 có thể vượt 384 MiB).
 - BUG-298: xuất danh bạ ghi từng thẻ ra file tạm (40 liên hệ có ảnh từng chiếm 322 MB RAM của API).
 - BUG-297: IMAP URLFETCH/GENURLAUTH giữ chỗ bộ nhớ như FETCH; xác nhận đã đọc chỉ đọc phần đầu thư.
