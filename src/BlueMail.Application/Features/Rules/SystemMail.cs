@@ -81,6 +81,15 @@ public sealed class SystemMail(BlueMailDbContext db, PgMailStore store, BlobStor
             return false;
         }
 
+        // People's mail sent on their behalf (meeting invitations and answers, forwards, forwarded meetings) counts against the
+        // organisation's daily limit like the mail they write: an event of 500 outside guests, changed again and again, sent
+        // without end past it (BUG-319). Notifications (bounces, receipts) are the system's own.
+        if (!notification && !await services.GetRequiredService<TenantSendingLimit>().TryReserveAsync(tenant, 1, 0, ct))
+        {
+            log.LogWarning("Mail of tenant {Tenant} to {Rcpt} not sent: the daily sending limit is reached", tenant, rcpt);
+            throw new Common.AppException("daily_send_limit", System.Net.HttpStatusCode.TooManyRequests);
+        }
+
         var stream = new MemoryStream(message, writable: false);
         var sha = await BlobStore.HashAsync(stream, ct);
         await BlobRefs.EnsureAsync(db, blobs, tenant, sha, stream, ct);

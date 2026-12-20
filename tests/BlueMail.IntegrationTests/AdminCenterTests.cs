@@ -650,6 +650,22 @@ public sealed class AdminCenterTests(StackFixture stack)
             (await scope.ServiceProvider.GetRequiredService<BlueMail.Application.Features.Sending.TenantSendingLimit>()
                 .TryReserveAsync(tenant, 1, 0, CancellationToken.None)).Should().BeFalse("the day's 3 recipients are used");
         }
+
+        // BUG-319: meeting invitations to outside guests went out past the limit (an event of 500 guests, changed again and again).
+        var start = DateTimeOffset.UtcNow.AddDays(3);
+        var invite = await lan.PostAsJsonAsync("/api/v1/calendar/events", new
+        {
+            summary = "Hạn mức họp", start, end = start.AddMinutes(30), allDay = false, timeZone = "UTC",
+            attendees = new[] { new { name = "G", address = "guest-limit@partner.test" } },
+        });
+        invite.StatusCode.Should().Be(HttpStatusCode.TooManyRequests, await invite.Content.ReadAsStringAsync());
+        (await Body(invite)).GetProperty("code").GetString().Should().Be("daily_send_limit");
+        await using (var scope = stack.BlueIdApi.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<BlueMail.Infrastructure.Persistence.BlueMailDbContext>();
+            (await db.Database.SqlQuery<int>($"SELECT count(*)::int AS \"Value\" FROM mta.outbound_recipients WHERE tenant_id = {tenant} AND rcpt = 'guest-limit@partner.test'")
+                .SingleAsync()).Should().Be(0);
+        }
     }
 
     [Fact]
