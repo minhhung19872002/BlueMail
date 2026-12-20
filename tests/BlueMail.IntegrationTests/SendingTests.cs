@@ -157,6 +157,31 @@ public class SendingTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task A_large_json_body_waits_for_the_memory_budget_before_it_is_read()
+    {
+        // BUG-304: a JSON body is read and parsed whole before validation (87 MB more for 30 MB); a few at once of one signed-in
+        // person ran the API out of memory. Large ones now wait for a share of their own budget.
+        using var api = await Client("lan@bluemail.test");
+        var budget = stack.Api.Services.GetRequiredService<BlueMail.Application.Web.JsonBodyBudget>();
+        var held = await budget.ReserveAsync(long.MaxValue, default);
+        Task<HttpResponseMessage> answer;
+        try
+        {
+            answer = api.PostAsJsonAsync("/api/v1/mail/drafts", new { state = new { subject = "big " + Guid.NewGuid().ToString("N")[..6], html = "<p>" + new string('x', 2_000_000) + "</p>" } });
+            await Task.Delay(1500);
+            answer.IsCompleted.Should().BeFalse("the draft waits while the budget is held");
+        }
+        finally
+        {
+            held.Dispose();
+        }
+
+        var draftId = (await Data(await answer)).GetProperty("id").GetGuid();
+        (await api.DeleteAsync($"/api/v1/mail/drafts/{draftId}")).EnsureSuccessStatusCode();
+        budget.InUseMb.Should().Be(0);
+    }
+
+    [Fact]
     public async Task Uploads_kept_by_one_person_are_bounded_in_bytes()
     {
         // BUG-225: 200 uploads of 2 GB (31 days when shared as large files) stayed in storage outside every quota.

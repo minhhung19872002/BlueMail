@@ -103,6 +103,9 @@ builder.Services.Configure<ForwardedHeadersOptions>(o =>
 var perMinute = int.TryParse(builder.Configuration["BM_API_RATE_PER_MINUTE"], out var rpm) && rpm > 0 ? rpm : 600;
 // Messages and upload chunks held in memory at once (BUG-272, BUG-284), as in the mail processes.
 BlueMail.Application.Scanning.MessageMemory.BudgetMb = int.TryParse(builder.Configuration["BM_MESSAGE_MEMORY_MB"], out var budget) && budget > 0 ? budget : 128;
+// Large JSON bodies being parsed at once (BUG-304).
+builder.Services.AddSingleton(new BlueMail.Application.Web.JsonBodyBudget(
+    int.TryParse(builder.Configuration["BM_JSON_BODY_MEMORY_MB"], out var jsonBudget) && jsonBudget > 0 ? jsonBudget : 96));
 builder.Services.AddRateLimiter(o =>
 {
     o.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, string>(http =>
@@ -149,6 +152,7 @@ app.UseMiddleware<BffTokenRelay>(); // the web session's cookie becomes the Blue
 app.UseAuthentication();
 app.UseMiddleware<BlueMail.Api.Auth.AdminCenterScopeGate>(); // mail.admin tokens open /blueadmin only, and only they do (docs/00 D42)
 app.UseMiddleware<MailboxLockGate>();
+app.UseMiddleware<BlueMail.Application.Web.JsonBodyBudgetMiddleware>(); // large JSON bodies of signed-in callers wait for memory (BUG-304)
 app.UseRequestLocalization(o =>
 {
     o.SetDefaultCulture("en");
