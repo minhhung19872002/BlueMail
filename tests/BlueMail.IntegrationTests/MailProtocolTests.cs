@@ -647,6 +647,114 @@ public class MailProtocolTests(StackFixture stack)
         });
 
     [Fact]
+    public async Task One_account_holds_only_a_bounded_number_of_signed_in_connections()
+    {
+        // BUG-313: the only limits were per process and per address: one account from many addresses took every connection.
+        const string email = "tuan@bluemail.test", password = "tuan tuan tuan tuan";
+        var logins = Logins();
+        var registry = new ImapSessionRegistry(logins, stack.Api.Services.GetRequiredService<IConnectionMultiplexer>());
+        using var rsa = RSA.Create(2048);
+        using var self = new CertificateRequest("CN=imap.test", rsa, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1).CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(1));
+        var cert = X509CertificateLoader.LoadPkcs12(self.Export(X509ContentType.Pkcs12), null);
+        var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        using var stop = new CancellationTokenSource();
+        var sessions = new List<Task>();
+        var accept = Task.Run(async () =>
+        {
+            while (!stop.IsCancellationRequested)
+            {
+                TcpClient accepted;
+                try
+                {
+                    accepted = await listener.AcceptTcpClientAsync(stop.Token);
+                }
+                catch (OperationCanceledException)
+                {
+                    return;
+                }
+
+                lock (sessions)
+                {
+                    sessions.Add(Task.Run(async () =>
+                    {
+                        using (accepted)
+                        {
+                            var session = new ImapSession(accepted.GetStream(), implicitTls: true, IPAddress.Loopback, stack.Api.Services,
+                                new ImapServerOptions { Hostname = "imap.test", MaxConnectionsPerUser = 2 }, () => cert, logins, registry, NullLogger.Instance);
+                            await session.RunAsync(default);
+                        }
+                    }));
+                }
+            }
+        });
+
+        await AppPasswordAsync(email, password);
+        async Task<(TcpClient Tcp, System.Net.Security.SslStream Tls, StreamReader Reader, string Login)> Connect()
+        {
+            var tcp = new TcpClient();
+            await tcp.ConnectAsync(IPAddress.Loopback, ((IPEndPoint)listener.LocalEndpoint).Port);
+            var tls = new System.Net.Security.SslStream(tcp.GetStream(), false, (_, c, _, _) => c is not null && c.GetCertHashString() == cert.GetCertHashString());
+            await tls.AuthenticateAsClientAsync("imap.test");
+            var reader = new StreamReader(tls, System.Text.Encoding.UTF8);
+            await reader.ReadLineAsync(); // greeting
+            await tls.WriteAsync(System.Text.Encoding.UTF8.GetBytes($"a LOGIN {email} {password.Replace(" ", "", StringComparison.Ordinal)}\r\n"));
+            await tls.FlushAsync();
+            string? line;
+            while ((line = await reader.ReadLineAsync()) is not null && !line.StartsWith("a ", StringComparison.Ordinal))
+            {
+            }
+
+            return (tcp, tls, reader, line ?? "");
+        }
+
+        var open = new List<(TcpClient Tcp, System.Net.Security.SslStream Tls, StreamReader Reader, string Login)>();
+        try
+        {
+            for (var i = 0; i < 3; i++)
+            {
+                open.Add(await Connect());
+            }
+
+            open.Select(c => c.Login).Should().SatisfyRespectively(
+                a => a.Should().StartWith("a OK"), b => b.Should().StartWith("a OK"), c => c.Should().StartWith("a NO [LIMIT]"));
+
+            // One mail program closes a connection: the account may sign in again.
+            open[0].Tcp.Dispose();
+            var deadline = DateTime.UtcNow.AddSeconds(10);
+            var user = (await Db(db => db.Users.IgnoreQueryFilters().SingleAsync(u => u.PrimaryEmail == email))).Id;
+            while (registry.CountOf(user) > 1 && DateTime.UtcNow < deadline)
+            {
+                await Task.Delay(50);
+            }
+
+            var again = await Connect();
+            open.Add(again);
+            again.Login.Should().StartWith("a OK");
+        }
+        finally
+        {
+            foreach (var c in open)
+            {
+                c.Reader.Dispose();
+                await c.Tls.DisposeAsync();
+                c.Tcp.Dispose();
+            }
+
+            await stop.CancelAsync();
+            listener.Stop();
+            await accept;
+            Task[] all;
+            lock (sessions)
+            {
+                all = [.. sessions];
+            }
+
+            await Task.WhenAll(all).WaitAsync(TimeSpan.FromSeconds(30));
+        }
+    }
+
+    [Fact]
     public async Task A_select_takes_its_share_of_the_selected_rows_and_gives_it_back() =>
         await RawImapAsync("tuan@bluemail.test", "tuan tuan tuan tuan", async Run =>
         {

@@ -40,7 +40,28 @@ public sealed class ImapSessionRegistry
         });
     }
 
-    internal void Add(ImapSession s, Guid user) => _byUser[s] = user;
+    private readonly object _sync = new();
+
+    /// <summary>
+    /// Registers a signed-in session unless the account has <paramref name="maxPerUser"/> already: one account signing in from
+    /// many addresses (50 each) took every connection of the process from everyone else (BUG-313).
+    /// </summary>
+    internal bool TryAdd(ImapSession s, Guid user, int maxPerUser)
+    {
+        lock (_sync)
+        {
+            if (_byUser.Count(kv => kv.Value == user && kv.Key != s) >= maxPerUser)
+            {
+                return false;
+            }
+
+            _byUser[s] = user;
+            return true;
+        }
+    }
+
+    /// <summary>Signed-in sessions of one account (tests).</summary>
+    public int CountOf(Guid user) => _byUser.Count(kv => kv.Value == user);
 
     internal void Watch(ImapSession s, Guid mailbox) => _watching[s] = mailbox;
 

@@ -26,6 +26,9 @@ public sealed record ImapServerOptions
     public TimeSpan WriteTimeout { get; init; } = TimeSpan.FromMinutes(2);
     public int MaxBadCommands { get; init; } = 20;
 
+    /// <summary>Signed-in connections one account may hold in this process (Gmail allows 15; BUG-313).</summary>
+    public int MaxConnectionsPerUser { get; init; } = 30;
+
     /// <summary>Messages selected folders may hold in memory at once (BUG-308).</summary>
     public SelectedRows SelectedRows { get; init; } = SelectedRows.Default;
 
@@ -790,10 +793,14 @@ internal sealed partial class ImapSession(
             };
         }
 
+        if (!registry.TryAdd(this, login.UserId, options.MaxConnectionsPerUser))
+        {
+            throw new ImapNoException("Too many connections for this account: close one in another mail program", "LIMIT");
+        }
+
         _access = await WithStoreAsync(s => s.OpenAsync(login.TenantId, login.UserId, null, ct));
         _login = login;
         _reader.MaxLineLiteralBytes = SignedInLineLiteralBytes;
-        registry.Add(this, login.UserId);
         _w.Line(tag + " OK [CAPABILITY " + Capabilities() + "] Logged in");
     }
 
