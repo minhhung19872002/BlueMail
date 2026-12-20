@@ -116,7 +116,8 @@ public sealed class ExportBuilder(BlueMailDbContext db, PgMailStore store, BlobS
         await using var output = entry.Open();
         foreach (var r in rows)
         {
-            using var raw = new MemoryStream();
+            // A temporary file, not memory: imported messages go up to 150 MB, the worker has a few hundred (BUG-282).
+            await using var raw = BlobStore.TempFile();
             await blobs.ReadAsync(tenantId, r.Sha, raw, ct: ct);
             raw.Position = 0;
             await Mbox.WriteMessageAsync(output, r.From, r.ReceivedAt, raw, ct);
@@ -158,9 +159,10 @@ public sealed class ExportBuilder(BlueMailDbContext db, PgMailStore store, BlobS
                         continue;
                     }
 
-                    using var raw = new MemoryStream();
+                    await using var raw = BlobStore.TempFile();
                     await blobs.ReadAsync(export.TenantId, m.BlobSha256, raw, ct: ct);
-                    var sha = Convert.ToHexStringLower(SHA256.HashData(raw.ToArray()));
+                    raw.Position = 0;
+                    var sha = Convert.ToHexStringLower(await SHA256.HashDataAsync(raw, ct));
                     raw.Position = 0;
                     if (mbox is not null)
                     {

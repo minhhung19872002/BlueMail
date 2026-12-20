@@ -522,6 +522,33 @@ public class ComplianceMigrationTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task Exporting_a_large_message_does_not_read_it_into_memory()
+    {
+        // BUG-282: each exported message was read into a MemoryStream and copied once more for its hash (3 copies of messages of up
+        // to 150 MB, in a worker of 384 MB).
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        using var admin = await Client("lan@bluemail.test");
+        var (tenant, _, mailbox) = await Who("hoa@bluemail.test");
+        await using (var scope = stack.ApiScope())
+        {
+            var line = new string('x', 998) + "\r\n";
+            var raw = Encoding.ASCII.GetBytes($"From: x@doitac.test\r\nTo: hoa@bluemail.test\r\nSubject: lớn {tag}\r\nMessage-ID: <{Guid.NewGuid():N}@t>\r\n\r\n"
+                                              + string.Concat(Enumerable.Repeat(line, 30_000)));
+            var facts = MessageFacts.Extract(MimeMessage.Parse(raw), new MemoryStream(raw));
+            await scope.ServiceProvider.GetRequiredService<PgMailStore>()
+                .DeliverAsync(new DeliveryRequest(tenant, new MemoryStream(raw), facts, [new MailboxDelivery(mailbox, [SystemLabels.Inbox])], DateTimeOffset.UtcNow));
+        }
+
+        GC.Collect();
+        var before = GC.GetTotalAllocatedBytes(precise: true);
+        var id = (await Data(await admin.PostAsJsonAsync("/api/v1/admin/compliance/ediscovery/export", new { query = "subject:" + tag, format = "EML" }))).GetGuid();
+        var job = await WaitJob(admin, "/api/v1/admin/compliance/exports", id);
+        var allocated = GC.GetTotalAllocatedBytes(precise: true) - before;
+        job.GetProperty("status").GetString().Should().Be("DONE", job.ToString());
+        allocated.Should().BeLessThan(50L * 1024 * 1024, "the 30 MB message goes through a temporary file");
+    }
+
+    [Fact]
     public async Task EDiscovery_export_has_a_manifest_and_user_export_has_mail_contacts_settings()
     {
         var tag = Guid.NewGuid().ToString("N")[..8];
