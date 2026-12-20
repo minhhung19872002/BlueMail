@@ -37,7 +37,9 @@ internal sealed partial class ImapSession
                 throw new ImapNoException("Mechanism not supported", "BADURL " + text);
             }
 
-            // Only the owner signs, only URLs of the owner's own mail, and only for access identifiers this server grants.
+            // Only the owner signs, only URLs of the owner's own mail, and only for access identifiers this server grants. Checking
+            // that the data is there reads the whole message: within the budget for large messages, as FETCH (BUG-297).
+            using var memory = await BlueMail.Application.Scanning.MessageMemory.ReserveAsync(UrlMessageBytes, ct);
             if (ImapUrl.TryParse(text) is not { Access: { } access, Token: null, User: { } owner } url
                 || !url.Names(owner, _login!.Email) || !Grantable(access)
                 || url.Expire is { } e && e <= DateTimeOffset.UtcNow
@@ -60,6 +62,9 @@ internal sealed partial class ImapSession
         _w.Raw("\r\n");
         Ok(tag, "GENURLAUTH completed");
     }
+
+    /// <summary>Memory a URL's message may need (its size is known only once it is read): read, section, written.</summary>
+    private long UrlMessageBytes => 3 * options.MaxAppendBytes;
 
     private static bool Grantable(string access) =>
         access.Equals("authuser", StringComparison.OrdinalIgnoreCase) || (access.StartsWith("user+", StringComparison.OrdinalIgnoreCase) && access.Length > 5);
@@ -110,6 +115,9 @@ internal sealed partial class ImapSession
 
         foreach (var (text, plain, structure, wanted) in requests)
         {
+            // The whole message is read for each URL, and its data written from memory: unbounded, ten connections fetching a 50 MB
+            // message each ran the container out of memory, which ends every IMAP session (BUG-297).
+            using var memory = await BlueMail.Application.Scanning.MessageMemory.ReserveAsync(UrlMessageBytes, ct);
             var url = ImapUrl.TryParse(text);
             var raw = url is null ? null : await UrlMessageAsync(url, ct);
             _w.Raw("* URLFETCH ").Str(text);

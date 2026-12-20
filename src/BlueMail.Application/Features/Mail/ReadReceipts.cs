@@ -103,8 +103,9 @@ public sealed class AnswerReadReceiptHandler(MailboxOpener opener, PgMailStore s
     /// <summary>The Original-Recipient field our MX wrote from the ORCPT parameter (RFC 8098 2.3), for the report.</summary>
     private async Task<string?> OriginalRecipientAsync(MailboxAccess access, Guid messageId, CancellationToken ct)
     {
+        // Our MX puts it among the first headers: the beginning is enough, not the whole message in memory (BUG-297).
         using var raw = new MemoryStream();
-        if (!await store.CopyRawAsync(access, messageId, raw, ct))
+        if (!await store.CopyRawAsync(access, messageId, raw, 64 * 1024, ct))
         {
             return null;
         }

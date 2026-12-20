@@ -834,6 +834,25 @@ public class MailProtocolTests(StackFixture stack)
             (await Run($"GENURLAUTH \"imap://quang@bluemail.test@imap.test/INBOX/;uid=1;urlauth=authuser\" INTERNAL"))[^1].Should().Contain("NO [BADURL",
                 "only the owner signs");
 
+            // URLFETCH and GENURLAUTH read the whole message: they wait while the budget for large messages is held (BUG-297).
+            foreach (var command in new[] { $"URLFETCH \"{mine}\"", $"GENURLAUTH \"{url};urlauth=authuser\" INTERNAL" })
+            {
+                var held = await BlueMail.Application.Scanning.MessageMemory.ReserveAsync(long.MaxValue, default);
+                Task<List<string>> answer;
+                try
+                {
+                    answer = Run(command);
+                    await Task.Delay(1500);
+                    answer.IsCompleted.Should().BeFalse(command + " waits while the budget is held");
+                }
+                finally
+                {
+                    held.Dispose();
+                }
+
+                (await answer.WaitAsync(TimeSpan.FromSeconds(60)))[^1].Should().Contain(" OK");
+            }
+
             var fetched = await Run($"URLFETCH \"{mine}\" \"{mine[..^4]}0000\"");
             fetched.Should().Contain("secret body").And.Contain(l => l.EndsWith(" NIL", StringComparison.Ordinal), "a forged token gets nothing");
 
