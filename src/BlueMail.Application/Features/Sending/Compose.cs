@@ -621,22 +621,44 @@ public sealed class SendService(BlueMailDbContext db, PgMailStore store, SenderP
         {
             foreach (var a in s.Attachments)
             {
-                byte[]? inner = null;
-                if (a.Kind == "message" && a.MessageId is { } fwd)
+                // Read from temporary files: up to 100 attached messages of 50 MB each were read whole into the API's memory, and
+                // every attached part decoded whole only to see whether it is a message (BUG-292).
+                Stream? inner = null;
+                try
                 {
-                    using var raw = new MemoryStream();
-                    inner = await store.CopyRawAsync(access, fwd, raw, ct) ? raw.ToArray() : null;
-                }
-                else if (a.Kind == "part" && a.MessageId is { } mid && a.PartPath is { } path
-                         && await store.GetPartAsync(access, mid, path, ct) is { } part && part.Info.ContentType.Equals("message/rfc822", StringComparison.OrdinalIgnoreCase))
-                {
-                    inner = part.Content;
-                }
+                    if (a.Kind == "message" && a.MessageId is { } fwd)
+                    {
+                        inner = BlobStore.TempFile();
+                        if (!await store.CopyRawAsync(access, fwd, inner, ct))
+                        {
+                            continue;
+                        }
+                    }
+                    else if (a.Kind == "part" && a.MessageId is { } mid && a.PartPath is { } path && await store.OpenPartAsync(access, mid, path, ct) is { } part)
+                    {
+                        inner = part.Content;
+                        if (!part.Info.ContentType.Equals("message/rfc822", StringComparison.OrdinalIgnoreCase))
+                        {
+                            continue;
+                        }
+                    }
+                    else
+                    {
+                        continue;
+                    }
 
-                if (inner is not null && MimeMessage.Parse(inner).Root.Walk()
-                        .Any(p => p.FileName is { } name && Admin.Policies.PolicyService.ExtensionBlocked(blocked, name)))
+                    inner.Position = 0;
+                    if (MimeMessage.Parse(inner).Root.Walk().Any(p => p.FileName is { } name && Admin.Policies.PolicyService.ExtensionBlocked(blocked, name)))
+                    {
+                        throw new ComposeException("attachment_type_blocked");
+                    }
+                }
+                finally
                 {
-                    throw new ComposeException("attachment_type_blocked");
+                    if (inner is not null)
+                    {
+                        await inner.DisposeAsync();
+                    }
                 }
             }
         }

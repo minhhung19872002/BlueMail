@@ -236,6 +236,35 @@ public class AdminConsoleTests(StackFixture stack)
             var forward = await user.PostAsJsonAsync($"/api/v1/mail/drafts/{forwardId}/send", new { undoSeconds = 0 });
             (await forward.Content.ReadAsStringAsync()).Should().Contain("attachment_type_blocked");
             (await user.DeleteAsync($"/api/v1/mail/drafts/{forwardId}")).EnsureSuccessStatusCode();
+
+            // BUG-292: the check read each attached message whole into memory (up to 100 of 50 MB in the API); now from a file.
+            var bigRaw = Encoding.ASCII.GetBytes(
+                "From: x@doitac.test\r\nTo: ngoc@bluemail.test\r\nSubject: big\r\nMessage-ID: <" + Guid.NewGuid().ToString("N") + "@t>\r\nMIME-Version: 1.0\r\n" +
+                "Content-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\nContent-Type: text/plain\r\n\r\nsee file\r\n--b\r\n" +
+                "Content-Type: application/pdf\r\nContent-Disposition: attachment; filename=report.pdf\r\nContent-Transfer-Encoding: base64\r\n\r\n" +
+                Convert.ToBase64String(new byte[16 * 1024 * 1024], Base64FormattingOptions.InsertLineBreaks) + "\r\n--b--\r\n");
+            Guid big;
+            await using (var scope = stack.ApiScope())
+            {
+                var facts = BlueMail.MailStore.MessageFacts.Extract(BlueMail.Mime.MimeMessage.Parse(bigRaw), new MemoryStream(bigRaw));
+                big = (await scope.ServiceProvider.GetRequiredService<PgMailStore>().DeliverAsync(new DeliveryRequest(ngoc.TenantId, new MemoryStream(bigRaw), facts,
+                    [new MailboxDelivery(ngoc.MailboxIds[0], [BlueMail.Domain.Mail.SystemLabels.Inbox])], DateTimeOffset.UtcNow)))[0].MessageId;
+            }
+
+            var bigDraft = (await Data(await user.PostAsJsonAsync("/api/v1/mail/drafts", new
+            {
+                state = new
+                {
+                    to = new[] { new { name = (string?)null, address = "tuan@bluemail.test" } }, subject = "fwd big", html = "<p>x</p>",
+                    attachments = new[] { new { kind = "message", messageId = big, fileName = "big.eml", contentType = "message/rfc822", size = (long)bigRaw.Length } },
+                },
+            }))).GetProperty("id").GetGuid();
+            GC.Collect();
+            var before = GC.GetTotalAllocatedBytes(precise: true);
+            var sent = await Data(await user.PostAsJsonAsync($"/api/v1/mail/drafts/{bigDraft}/send", new { undoSeconds = 30 }));
+            (GC.GetTotalAllocatedBytes(precise: true) - before).Should().BeLessThan(bigRaw.Length / 2, "the attached message is checked from a file");
+            (await user.PostAsync($"/api/v1/mail/outgoing/{sent.GetProperty("outgoingId").GetGuid()}/cancel", null)).EnsureSuccessStatusCode();
+            await user.DeleteAsync($"/api/v1/mail/drafts/{bigDraft}");
             (await Data(await user.GetAsync("/api/v1/me"))).GetProperty("externalSenderBanner").GetBoolean().Should().BeFalse();
         }
         finally
