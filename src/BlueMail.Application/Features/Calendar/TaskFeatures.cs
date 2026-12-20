@@ -336,6 +336,8 @@ public sealed class SaveTaskHandler(BlueMailDbContext db, ICurrentUser me, Mailb
     public async Task<TaskDto> Handle(SaveTaskCommand c, CancellationToken ct)
     {
         TaskItem t;
+        // Open tasks are counted and added under the person's lock, also by those who assign them tasks (BUG-312).
+        await using var tx = c.Id is null ? await Common.PersonLock.BeginAsync(db, "tasks", me.UserId, ct) : null;
         if (c.Id is { } id)
         {
             t = await db.Tasks.FirstOrDefaultAsync(x => x.Id == id && x.UserId == me.UserId, ct) ?? throw AppException.NotFound("task_not_found");
@@ -432,6 +434,11 @@ public sealed class SaveTaskHandler(BlueMailDbContext db, ICurrentUser me, Mailb
             await db.SaveChangesAsync(ct);
         }
 
+        if (tx is not null)
+        {
+            await tx.CommitAsync(ct);
+        }
+
         // Outlook: the follow-up of a flagged message is that flag; completing the task completes the flag (and reopening flags it
         // again), unless the next occurrence of a repeating task still follows the message.
         if ((completing && next is null) || reopening)
@@ -505,6 +512,7 @@ public sealed class AssignTaskHandler(BlueMailDbContext db, ICurrentUser me) : I
             throw AppException.BadRequest("cannot_assign_to_self");
         }
 
+        await using var tx = await Common.PersonLock.BeginAsync(db, "tasks", assignee, ct); // the assignee's bound (BUG-312)
         if (await db.Tasks.CountAsync(x => x.UserId == assignee && x.CompletedAt == null, ct) >= TaskViews.MaxOpen)
         {
             throw AppException.BadRequest("too_many_tasks");
@@ -517,6 +525,7 @@ public sealed class AssignTaskHandler(BlueMailDbContext db, ICurrentUser me) : I
         });
         t.AssignedToId = assignee;
         await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
         return TaskViews.Dto(t, await TaskViews.NamesAsync(db, [t], ct));
     }
 }

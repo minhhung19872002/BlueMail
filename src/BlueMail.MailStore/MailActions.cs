@@ -452,6 +452,10 @@ public sealed partial class PgMailStore
     public async Task<Guid> CreateLabelAsync(MailboxAccess access, string name, Guid? parentId, string? colorBg, string? colorText, CancellationToken ct = default)
     {
         access.Require(MailboxRights.Write);
+        // The labels are counted and the new one added under the mailbox's lock: requests at once each counted the same
+        // number (BUG-312). Within a caller's transaction the lock is taken in it.
+        await using var own = db.Database.CurrentTransaction is null ? await db.Database.BeginTransactionAsync(ct) : null;
+        await db.Database.ExecuteSqlRawAsync("SELECT pg_advisory_xact_lock(hashtextextended({0}, 0))", ["labels:" + access.MailboxId.ToString("N")], ct);
         if (parentId is { } p && !await db.Labels.IgnoreQueryFilters().AnyAsync(l => l.Id == p && l.MailboxId == access.MailboxId && l.TenantId == access.TenantId && l.DeletedAt == null, ct))
         {
             throw new LabelNotFoundException();
@@ -487,6 +491,11 @@ public sealed partial class PgMailStore
         {
             db.ChangeTracker.Clear();
             throw new LabelConflictException();
+        }
+
+        if (own is not null)
+        {
+            await own.CommitAsync(ct);
         }
 
         var modseq = await NextModseqAsync(access, ct);

@@ -90,6 +90,8 @@ public sealed class SaveFilterHandler(MailboxOpener opener, BlueMailDbContext db
         var actions = c.Actions with { ForwardTo = c.Actions.ForwardTo?.Trim().ToLowerInvariant() is { Length: > 0 } f ? f : null };
         await rules.CheckAsync(access, actions, ct);
         MailFilter? row;
+        // Every message delivered runs the mailbox's filters: their number is counted and added under the mailbox's lock (BUG-312).
+        await using var tx = c.Id is null ? await Common.PersonLock.BeginAsync(db, "filters", access.MailboxId, ct) : null;
         if (c.Id is { } id)
         {
             row = await db.Filters.FirstOrDefaultAsync(f => f.Id == id && f.MailboxId == access.MailboxId && f.UserId == access.ActorUserId, ct)
@@ -111,6 +113,11 @@ public sealed class SaveFilterHandler(MailboxOpener opener, BlueMailDbContext db
         row.Actions = actions.ToJson();
         row.IsEnabled = c.IsEnabled;
         await db.SaveChangesAsync(ct);
+        if (tx is not null)
+        {
+            await tx.CommitAsync(ct);
+        }
+
         return row.Id;
     }
 }
@@ -372,6 +379,7 @@ public sealed class BlockSenderHandler(BlueMailDbContext db, ICurrentUser me) : 
     public async Task<Guid> Handle(BlockSenderCommand c, CancellationToken ct)
     {
         var value = Normalize(c.AddressOrDomain);
+        await using var tx = await Common.PersonLock.BeginAsync(db, "blocked-senders", me.UserId, ct); // the bound holds for requests at once (BUG-312)
         var existing = await db.BlockedSenders.FirstOrDefaultAsync(b => b.UserId == me.UserId && b.AddressOrDomain == value, ct);
         if (existing is not null)
         {
@@ -388,6 +396,7 @@ public sealed class BlockSenderHandler(BlueMailDbContext db, ICurrentUser me) : 
         var row = new BlockedSender { TenantId = me.TenantId, UserId = me.UserId, AddressOrDomain = value };
         db.BlockedSenders.Add(row);
         await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
         return row.Id;
     }
 }

@@ -240,6 +240,59 @@ public partial class RulesTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task Filters_blocked_senders_and_labels_added_at_once_stay_within_their_bounds()
+    {
+        // BUG-312: filters (run on every delivered message), blocked senders and labels were counted, then one added: requests
+        // at once with one place left each took it.
+        Guid tenant;
+        await using (var scope = stack.ApiScope())
+        {
+            tenant = await scope.ServiceProvider.GetRequiredService<BlueMailDbContext>().Users.IgnoreQueryFilters()
+                .Where(x => x.PrimaryEmail == "lan@bluemail.test").Select(x => x.TenantId).SingleAsync();
+        }
+
+        var sub = Guid.NewGuid();
+        var tag = sub.ToString("N")[..8];
+        using var api = stack.BlueIdClient(stack.BlueId.UserToken(sub.ToString(), tenant.ToString(), $"bound-{tag}@bluemail.test", licenses: ["mail.standard"]));
+        (await api.GetAsync("/api/v1/me")).EnsureSuccessStatusCode();
+        var mailbox = await Db(db => db.Mailboxes.IgnoreQueryFilters().Where(m => m.OwnerId == sub).Select(m => m.Id).SingleAsync());
+        var systemLabels = await Db(db => db.Labels.IgnoreQueryFilters().CountAsync(l => l.MailboxId == mailbox && l.SystemKey != null));
+        await Db(async db =>
+        {
+            db.Filters.AddRange(Enumerable.Range(0, FilterRules.MaxFilters - 1).Select(i => new BlueMail.Domain.Mail.MailFilter
+            {
+                TenantId = tenant, UserId = sub, MailboxId = mailbox, SortOrder = i, Criteria = $"from:f{i}@x.test", Actions = "{\"markRead\":true}", IsEnabled = false,
+            }));
+            db.BlockedSenders.AddRange(Enumerable.Range(0, AddSafeSenderHandler.Max - 1).Select(i => new BlueMail.Domain.Mail.BlockedSender
+            {
+                TenantId = tenant, UserId = sub, AddressOrDomain = $"b{i}.x.test",
+            }));
+            db.Labels.AddRange(Enumerable.Range(0, BlueMail.MailStore.PgMailStore.MaxLabels - 1).Select(i => new BlueMail.Domain.Mail.Label
+            {
+                TenantId = tenant, MailboxId = mailbox, Name = $"L{i}", UidValidity = i + 1, UidNext = 1,
+            }));
+            return await db.SaveChangesAsync();
+        });
+
+        using var go = new SemaphoreSlim(0);
+        Task<HttpResponseMessage> At(Func<Task<HttpResponseMessage>> send) => Task.Run(async () => { await go.WaitAsync(); return await send(); });
+        var calls = Enumerable.Range(0, 12).SelectMany(i => new[]
+        {
+            At(() => api.PostAsJsonAsync("/api/v1/mail/filters", new { criteria = $"from:new{i}@x.test", actions = new { markRead = true } })),
+            At(() => api.PostAsJsonAsync("/api/v1/mail/blocked", new { addressOrDomain = $"new{i}.x.test" })),
+            At(() => api.PostAsJsonAsync("/api/v1/mail/labels", new { name = $"New{i}" })),
+        }).ToList();
+        go.Release(calls.Count);
+        var answers = await Task.WhenAll(calls);
+        answers.Should().OnlyContain(r => r.StatusCode == HttpStatusCode.OK || r.StatusCode == HttpStatusCode.BadRequest);
+        (await Db(db => db.Filters.IgnoreQueryFilters().CountAsync(f => f.MailboxId == mailbox))).Should().Be(FilterRules.MaxFilters);
+        (await Db(db => db.BlockedSenders.IgnoreQueryFilters().CountAsync(b => b.UserId == sub))).Should().Be(AddSafeSenderHandler.Max);
+        (await Db(db => db.Labels.IgnoreQueryFilters().CountAsync(l => l.MailboxId == mailbox && l.SystemKey == null && l.DeletedAt == null)))
+            .Should().Be(BlueMail.MailStore.PgMailStore.MaxLabels);
+        systemLabels.Should().BePositive();
+    }
+
+    [Fact]
     public async Task A_person_keeps_only_a_few_filter_jobs_in_the_shared_queue()
     {
         // BUG-177: every "apply to existing mail" queued a job, without end, in the one queue all tenants wait in.

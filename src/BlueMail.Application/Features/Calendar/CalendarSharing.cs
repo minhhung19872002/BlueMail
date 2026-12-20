@@ -93,12 +93,16 @@ public sealed class SetCalendarShareHandler(BlueMailDbContext db, ICurrentUser m
         }
         else if (row is null)
         {
+            // Counted and added under the person's lock (BUG-312, as BUG-307).
+            await using var tx = await Common.PersonLock.BeginAsync(db, "calendar-shares", me.UserId, ct);
             if (await db.CalendarShares.CountAsync(s => s.OwnerUserId == me.UserId, ct) >= CalendarPermissions.MaxShares)
             {
                 throw AppException.BadRequest("too_many_shares");
             }
 
             db.CalendarShares.Add(new CalendarShare { Id = Guid.NewGuid(), TenantId = me.TenantId, OwnerUserId = me.UserId, GranteeUserId = grantee, Permission = c.Permission });
+            await db.SaveChangesAsync(ct);
+            await tx.CommitAsync(ct);
         }
         else
         {

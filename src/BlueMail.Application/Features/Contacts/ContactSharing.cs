@@ -82,12 +82,16 @@ public sealed class SetContactShareHandler(BlueMailDbContext db, ICurrentUser me
         }
         else if (row is null)
         {
+            // Counted and added under the person's lock (BUG-312, as BUG-307).
+            await using var tx = await Common.PersonLock.BeginAsync(db, "contact-shares", me.UserId, ct);
             if (await db.ContactShares.CountAsync(s => s.OwnerUserId == me.UserId, ct) >= ContactShares.MaxShares)
             {
                 throw AppException.BadRequest("too_many_shares");
             }
 
             db.ContactShares.Add(new ContactShare { Id = Guid.NewGuid(), TenantId = me.TenantId, OwnerUserId = me.UserId, GranteeUserId = grantee });
+            await db.SaveChangesAsync(ct);
+            await tx.CommitAsync(ct);
         }
 
         await db.SaveChangesAsync(ct);
