@@ -63,13 +63,13 @@ public sealed class DriveClient : IDisposable
         return (doc.GetProperty("id").ToString(), doc.GetProperty("webUrl").GetString() ?? "");
     }
 
-    public async Task<(string FileId, string Name)> UploadAsync(string api, string token, string folderId, string name, string contentType, byte[] content,
+    public async Task<(string FileId, string Name)> UploadAsync(string api, string token, string folderId, string name, string contentType, Stream content,
         CancellationToken ct)
     {
         var url = $"{api}/folders/{Uri.EscapeDataString(folderId)}/content?name={Uri.EscapeDataString(name)}&conflict=rename";
-        using var req = new HttpRequestMessage(HttpMethod.Put, url) { Content = new ByteArrayContent(content) };
+        using var req = new HttpRequestMessage(HttpMethod.Put, url) { Content = new StreamContent(content) };
         req.Content.Headers.ContentType = MediaTypeHeaderValue.TryParse(contentType, out var ctype) ? ctype : new MediaTypeHeaderValue("application/octet-stream");
-        req.Content.Headers.ContentLength = content.LongLength;
+        req.Content.Headers.ContentLength = content.Length;
         req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
         using var res = await SendAsync(req, ct);
         var doc = await ReadAsync(res, ct);
@@ -192,13 +192,14 @@ public sealed class SaveToDriveHandler(IMailStore stores, PgMailStore store, ICu
         var files = new List<(string Part, AttachmentInfo Info)>();
         foreach (var p in parts)
         {
-            var part = await store.GetPartAsync(access, c.MessageId, p, ct) ?? throw AppException.NotFound("attachment_not_found");
+            var part = await store.OpenPartAsync(access, c.MessageId, p, ct) ?? throw AppException.NotFound("attachment_not_found");
+            await using var check = part.Content;
             if (part.Info.VirusStatus == VirusStatus.Infected)
             {
                 throw AppException.Forbidden("attachment_infected");
             }
 
-            if (part.Content.LongLength > DriveClient.MaxUploadBytes)
+            if (check.Length > DriveClient.MaxUploadBytes)
             {
                 throw AppException.BadRequest("drive_file_too_large");
             }
@@ -212,7 +213,8 @@ public sealed class SaveToDriveHandler(IMailStore stores, PgMailStore store, ICu
         var saved = new List<SavedToDriveDto>();
         foreach (var (p, info) in files)
         {
-            var content = (await store.GetPartAsync(access, c.MessageId, p, ct) ?? throw AppException.NotFound("attachment_not_found")).Content;
+            // Streamed from a temporary file (BUG-286): files go up to the message size.
+            await using var content = (await store.OpenPartAsync(access, c.MessageId, p, ct) ?? throw AppException.NotFound("attachment_not_found")).Content;
             var (fileId, name) = await drive.UploadAsync(api, token, folder.Id, SignedContent.SafeFileName(info.FileName ?? "attachment"),
                 info.ContentType ?? "application/octet-stream", content, ct);
             saved.Add(new SavedToDriveDto(p, fileId, name));
