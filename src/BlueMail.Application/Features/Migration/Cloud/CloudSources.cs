@@ -496,6 +496,112 @@ internal sealed class GoogleSource : ICloudSource
         return _labels = result;
     }
 
+    /// <summary>
+    /// The message of a Gmail <c>format=raw</c> answer (JSON with the base64url string "raw"), decoded into a temporary file
+    /// piece by piece: never the whole string in memory (BUG-283).
+    /// </summary>
+    internal static async Task<FileStream> RawMessageAsync(Stream json, CancellationToken ct)
+    {
+        var output = CloudApi.Temp();
+        try
+        {
+            var buffer = new byte[81920];
+            var head = new List<byte>();
+            var pending = new byte[buffer.Length + 4];
+            var pendingLength = 0;
+            var decoded = new byte[pending.Length];
+            var inValue = false;
+            int n;
+            while ((n = await json.ReadAsync(buffer, ct)) > 0)
+            {
+                for (var i = 0; i < n; i++)
+                {
+                    var b = buffer[i];
+                    if (!inValue)
+                    {
+                        // Before the value: find "raw" : " (the answer is small up to there).
+                        head.Add(b);
+                        if (head.Count > 64 * 1024)
+                        {
+                            throw new FormatException("No raw message in the answer");
+                        }
+
+                        inValue = b == '"' && RawValueStarts(head);
+                        continue;
+                    }
+
+                    if (b == '"')
+                    {
+                        while (pendingLength % 4 != 0)
+                        {
+                            pending[pendingLength++] = (byte)'=';
+                        }
+
+                        await DecodeAsync(true);
+                        output.Position = 0;
+                        return output;
+                    }
+
+                    pending[pendingLength++] = b switch
+                    {
+                        (byte)'-' => (byte)'+',
+                        (byte)'_' => (byte)'/',
+                        (byte)'=' or (>= (byte)'A' and <= (byte)'Z') or (>= (byte)'a' and <= (byte)'z') or (>= (byte)'0' and <= (byte)'9') => b,
+                        _ => throw new FormatException("Not base64url"),
+                    };
+                    if (pendingLength == buffer.Length)
+                    {
+                        await DecodeAsync(false);
+                    }
+                }
+            }
+
+            throw new FormatException("The raw message ends early");
+
+            async Task DecodeAsync(bool final)
+            {
+                var whole = final ? pendingLength : Math.Max(0, pendingLength - (pendingLength % 4) - 4); // the last quad may hold padding
+                var status = System.Buffers.Text.Base64.DecodeFromUtf8(pending.AsSpan(0, whole), decoded, out var consumed, out var written, final);
+                if (status is not (System.Buffers.OperationStatus.Done or System.Buffers.OperationStatus.NeedMoreData))
+                {
+                    throw new FormatException("Not base64url");
+                }
+
+                await output.WriteAsync(decoded.AsMemory(0, written), ct);
+                pending.AsSpan(consumed, pendingLength - consumed).CopyTo(pending);
+                pendingLength -= consumed;
+            }
+        }
+        catch
+        {
+            await output.DisposeAsync();
+            throw;
+        }
+    }
+
+    /// <summary>Whether the bytes end with the start of the raw value: "raw", spaces, ':', spaces, '"'.</summary>
+    private static bool RawValueStarts(List<byte> head)
+    {
+        var i = head.Count - 2;
+        while (i >= 0 && head[i] is (byte)' ' or (byte)'\t' or (byte)'\r' or (byte)'\n')
+        {
+            i--;
+        }
+
+        if (i < 0 || head[i] != ':')
+        {
+            return false;
+        }
+
+        i--;
+        while (i >= 0 && head[i] is (byte)' ' or (byte)'\t' or (byte)'\r' or (byte)'\n')
+        {
+            i--;
+        }
+
+        return i >= 4 && head[i] == '"' && head[i - 1] == 'w' && head[i - 2] == 'a' && head[i - 3] == 'r' && head[i - 4] == '"';
+    }
+
     public async IAsyncEnumerable<CloudMailRef> MailAsync(DateTimeOffset? since, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
     {
         var labels = await LabelsAsync(ct);
@@ -506,7 +612,10 @@ internal sealed class GoogleSource : ICloudSource
             var id = CloudMapping.Str(m, "id") ?? "";
             yield return new CloudMailRef(KeyPrefix + id, "Gmail", async c =>
             {
-                using var doc = await _api.JsonAsync(G + "/messages/" + Uri.EscapeDataString(id) + "?format=raw", c);
+                // The size, labels and date first (format=minimal): the raw message comes as one base64 JSON string, which was read
+                // whole into memory several times before its size was known (a 50 MB message took about 800 MB, BUG-283).
+                var url = G + "/messages/" + Uri.EscapeDataString(id);
+                using var doc = await _api.JsonAsync(url + "?format=minimal", c);
                 if (doc is null)
                 {
                     return null;
@@ -518,13 +627,17 @@ internal sealed class GoogleSource : ICloudSource
                     throw new CloudTooLargeException();
                 }
 
-                var raw = CloudMapping.Str(root, "raw") ?? "";
-                var bytes = Convert.FromBase64String(raw.Replace('-', '+').Replace('_', '/').PadRight(raw.Length + ((4 - (raw.Length % 4)) % 4), '='));
                 var ids = root.TryGetProperty("labelIds", out var li) && li.ValueKind == JsonValueKind.Array ? li.EnumerateArray().Select(x => x.GetString() ?? "").ToList() : [];
                 var (system, user, seen) = CloudMapping.GmailLabels(ids, x => labels.GetValueOrDefault(x));
                 var date = long.TryParse(CloudMapping.Str(root, "internalDate"), NumberStyles.None, CultureInfo.InvariantCulture, out var ms)
                     && ms <= 253_402_300_799_999 ? DateTimeOffset.FromUnixTimeMilliseconds(ms) : (DateTimeOffset?)null;
-                return new CloudMessage(new MemoryStream(bytes, writable: false), system, user, seen, date);
+                await using var json = await _api.DownloadAsync(url + "?format=raw&fields=raw", MailImporter.MaxMessageBytes / 3 * 4 + 64 * 1024, c);
+                if (json is null)
+                {
+                    return null;
+                }
+
+                return new CloudMessage(await RawMessageAsync(json, c), system, user, seen, date);
             });
         }
     }
