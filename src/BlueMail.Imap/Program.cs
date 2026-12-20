@@ -38,6 +38,8 @@ builder.Services.AddSingleton(new ImapServerOptions
     Hostname = hostname,
     MaxAppendBytes = Int("BM_MAX_MESSAGE_MB", 50) * 1024L * 1024,
     Trace = cfg["BM_IMAP_TRACE"] is "1" or "true",
+    // Messages selected folders hold in memory at once, and one person's part (BUG-308).
+    SelectedRows = new SelectedRows(Int("BM_IMAP_SELECTED_ROWS", 1_500_000), Int("BM_IMAP_SELECTED_ROWS_PER_USER", 500_000)),
 });
 // A connection not yet signed in holds 20-140 KB (TLS, reader, pipes; measured on the dev container): at the upper end 5000 of them,
 // from a hundred addresses, need more than the 384 MiB container (BUG-299). 1500 fit beside the message budget; raise both together.

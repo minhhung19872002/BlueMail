@@ -647,6 +647,41 @@ public class MailProtocolTests(StackFixture stack)
         });
 
     [Fact]
+    public async Task A_select_takes_its_share_of_the_selected_rows_and_gives_it_back() =>
+        await RawImapAsync("tuan@bluemail.test", "tuan tuan tuan tuan", async Run =>
+        {
+            // BUG-308: every selected folder holds all its messages in memory; one person selecting a large folder in many sessions
+            // filled the container. A SELECT past the person's part of the budget is refused with [LIMIT], and gives it back.
+            Guid tuan;
+            await using (var scope = stack.ApiScope())
+            {
+                tuan = await scope.ServiceProvider.GetRequiredService<BlueMail.Infrastructure.Persistence.BlueMailDbContext>().Users.IgnoreQueryFilters()
+                    .Where(u => u.PrimaryEmail == "tuan@bluemail.test").Select(u => u.Id).SingleAsync();
+            }
+
+            var budget = SelectedRows.Default;
+            var box = "Rows" + Guid.NewGuid().ToString("N")[..6];
+            (await Run($"CREATE {box}"))[^1].Should().Contain(" OK");
+            const string msg = "From: a@doitac.test\r\nSubject: rows\r\n\r\nx\r\n";
+            (await Run($"APPEND {box} {{{msg.Length}+}}\r\n{msg}"))[^1].Should().Contain(" OK");
+            using (var held = budget.TryTake(tuan, budget.MaxRowsPerUser))
+            {
+                held.Should().NotBeNull();
+                (await Run($"SELECT {box}"))[^1].Should().Contain(" NO [LIMIT]", "the person's part is held");
+            }
+
+            (await Run($"SELECT {box}"))[^1].Should().Contain(" OK");
+            budget.TryTake(tuan, budget.MaxRowsPerUser).Should().BeNull("the selected folder holds its share");
+            (await Run("UNSELECT"))[^1].Should().Contain(" OK");
+            using (var again = budget.TryTake(tuan, budget.MaxRowsPerUser))
+            {
+                again.Should().NotBeNull("UNSELECT gave the share back");
+            }
+
+            (await Run($"DELETE {box}"))[^1].Should().Contain(" OK");
+        });
+
+    [Fact]
     public async Task Search_and_fetch_of_large_messages_wait_for_the_memory_budget() =>
         await RawImapAsync("tuan@bluemail.test", "tuan tuan tuan tuan", async Run =>
         {

@@ -294,7 +294,7 @@ internal sealed partial class ImapSession
 
         End(p);
         var hadSelection = _sel is not null;
-        _sel = null;
+        Unselect();
         StopWatching();
         if (hadSelection && _qresync)
         {
@@ -303,7 +303,23 @@ internal sealed partial class ImapSession
 
         var f = await FindFolderAsync(name, ct) ?? throw new ImapNoException("No such mailbox", "NONEXISTENT");
         var sel = new Selected(f, readOnly);
-        var (rows, st) = await WithStoreAsync(async s => (await s.ImapListAsync(_access!, f.LabelId, ct), await s.ImapStatusAsync(_access!, f.LabelId, ct)));
+        // Its share of the rows selected folders hold, before they are read (BUG-308).
+        var count = (await WithStoreAsync(s => s.ImapStatusAsync(_access!, f.LabelId, ct))).Messages;
+        var share = options.SelectedRows.TryTake(_login!.UserId, count)
+                    ?? throw new ImapNoException("Too many messages are selected at once: close a folder or try again later", "LIMIT");
+        IReadOnlyList<MailStore.ImapMessageRow> rows;
+        MailStore.ImapFolderStatus st;
+        try
+        {
+            (rows, st) = await WithStoreAsync(async s => (await s.ImapListAsync(_access!, f.LabelId, ct), await s.ImapStatusAsync(_access!, f.LabelId, ct)));
+        }
+        catch
+        {
+            share.Dispose();
+            throw;
+        }
+
+        _selShare = share;
         sel.Rows = rows.ToList();
         sel.UidValidity = st.UidValidity;
         sel.UidNext = st.UidNext;
@@ -579,7 +595,7 @@ internal sealed partial class ImapSession
 
         if (_sel?.Folder.LabelId == f.LabelId)
         {
-            _sel = null;
+            Unselect();
             StopWatching();
         }
 

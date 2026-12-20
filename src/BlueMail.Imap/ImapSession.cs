@@ -26,6 +26,9 @@ public sealed record ImapServerOptions
     public TimeSpan WriteTimeout { get; init; } = TimeSpan.FromMinutes(2);
     public int MaxBadCommands { get; init; } = 20;
 
+    /// <summary>Messages selected folders may hold in memory at once (BUG-308).</summary>
+    public SelectedRows SelectedRows { get; init; } = SelectedRows.Default;
+
     /// <summary>
     /// Protocol trace (BM_IMAP_TRACE=1): logs every command (credentials of LOGIN/AUTHENTICATE replaced) and every
     /// BAD/NO answer, to diagnose a mail program. Off in normal operation: it shows what users do.
@@ -79,6 +82,7 @@ internal sealed partial class ImapSession(
     private MailLogin? _login;
     private MailboxAccess? _access;
     private Selected? _sel;
+    private IDisposable? _selShare; // the selected folder's part of options.SelectedRows (BUG-308)
 
     /// <summary>UIDs of the result saved by SEARCH RETURN (SAVE), "$" in later commands (RFC 5182).</summary>
     private IReadOnlyList<long> _saved = [];
@@ -232,6 +236,7 @@ internal sealed partial class ImapSession(
 
     public void Dispose()
     {
+        Unselect();
         _w?.Dispose();
         _mailboxChanged.Dispose();
     }
@@ -564,7 +569,7 @@ internal sealed partial class ImapSession(
                     await ExpungeCoreAsync(null, report: false, ct); // RFC 3501 6.4.2: silent expunge
                 }
 
-                _sel = null;
+                Unselect();
                 StopWatching();
                 if (_qresync)
                 {

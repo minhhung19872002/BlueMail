@@ -21,6 +21,14 @@ internal sealed partial class ImapSession
     private Dictionary<Guid, (string Name, bool Subscribed, bool Inbox)> _notifyFolders = [];
 
     /// <summary>Stops change signals for this session unless NOTIFY still wants them.</summary>
+    /// <summary>No folder selected any more: its rows and their share of the budget are given back (BUG-308).</summary>
+    private void Unselect()
+    {
+        _sel = null;
+        _selShare?.Dispose();
+        _selShare = null;
+    }
+
     private void StopWatching()
     {
         if (_notify is null)
