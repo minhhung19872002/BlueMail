@@ -638,6 +638,42 @@ public class MailReadingApiTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task Hub_subscriptions_of_one_person_are_bounded_per_minute()
+    {
+        // BUG-323: hub calls travel inside the connection, past the per-minute request limit; each Subscribe reads the database.
+        var (tenant, _) = await MailboxOf("hoa@bluemail.test");
+        var email = $"subs-{Guid.NewGuid().ToString("N")[..8]}@bluemail.test";
+        var user = await stack.SignInNewPersonAsync(tenant, email);
+        var token = stack.BlueId.UserToken(user.ToString(), tenant.ToString(), email, licenses: ["mail.standard"]);
+        await using var hub = new Microsoft.AspNetCore.SignalR.Client.HubConnectionBuilder()
+            .WithUrl(new Uri(stack.Api.Server.BaseAddress, "/hubs/mail"), o =>
+            {
+                o.HttpMessageHandlerFactory = _ => stack.Api.Server.CreateHandler();
+                o.Transports = Microsoft.AspNetCore.Http.Connections.HttpTransportType.LongPolling;
+                o.AccessTokenProvider = () => Task.FromResult<string?>(token);
+            })
+            .Build();
+        await hub.StartAsync();
+        var accepted = 0;
+        string? refused = null;
+        for (var i = 0; i <= 2 * BlueMail.Api.Realtime.MailHub.MaxSubscribesPerMinute && refused is null; i++)
+        {
+            try
+            {
+                await hub.InvokeAsync<Guid>("Subscribe", (Guid?)null);
+                accepted++;
+            }
+            catch (Microsoft.AspNetCore.SignalR.HubException e)
+            {
+                refused = e.Message;
+            }
+        }
+
+        refused.Should().NotBeNull("a loop of subscriptions is stopped").And.Contain("rate_limited");
+        accepted.Should().BeGreaterThanOrEqualTo(BlueMail.Api.Realtime.MailHub.MaxSubscribesPerMinute, "a page subscribes freely");
+    }
+
+    [Fact]
     public async Task One_person_holds_only_a_bounded_number_of_hub_connections()
     {
         // BUG-315: hub connections stay; the per-minute rate limit let one address hold thousands of them in the API's memory.

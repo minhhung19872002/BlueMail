@@ -32,6 +32,36 @@ public sealed class MailHub(IMailStore store, IServiceProvider services) : Hub
     /// <summary>Connections of one person now (tests).</summary>
     public static int ConnectionsOf(Guid userId) => PerUser.GetValueOrDefault(userId);
 
+    /// <summary>
+    /// Subscriptions one person may ask for in a minute, over all their connections. Hub calls travel inside the WebSocket,
+    /// past the API's per-minute request limit, and each one checks the token and reads the database: a client calling
+    /// Subscribe in a loop sent thousands of queries a second (BUG-323). A page subscribes when it opens or changes mailbox.
+    /// </summary>
+    public const int MaxSubscribesPerMinute = 60;
+
+    private sealed class Window
+    {
+        public long Minute;
+        public int Count;
+    }
+
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<Guid, Window> Subscribes = new();
+
+    private static bool TakeSubscribe(Guid userId)
+    {
+        var w = Subscribes.GetOrAdd(userId, _ => new Window());
+        var minute = Environment.TickCount64 / 60_000;
+        lock (w)
+        {
+            if (w.Minute != minute)
+            {
+                (w.Minute, w.Count) = (minute, 0);
+            }
+
+            return ++w.Count <= MaxSubscribesPerMinute;
+        }
+    }
+
     public override async Task OnConnectedAsync()
     {
         if (Context.User is not { } p || BlueIdApiAuthentication.Caller(p) is not { } caller)
@@ -68,6 +98,7 @@ public sealed class MailHub(IMailStore store, IServiceProvider services) : Hub
         if (PerUser.AddOrUpdate(userId, 0, (_, n) => n - 1) <= 0)
         {
             PerUser.TryRemove(new KeyValuePair<Guid, int>(userId, 0));
+            Subscribes.TryRemove(userId, out _); // a reconnect within the minute starts a new count: bounded by the connection limit
         }
     }
 
@@ -77,6 +108,11 @@ public sealed class MailHub(IMailStore store, IServiceProvider services) : Hub
     /// </summary>
     public async Task<Guid> Subscribe(Guid? mailboxId)
     {
+        if (Context.Items.TryGetValue(CountedKey, out var counted) && counted is Guid person && !TakeSubscribe(person))
+        {
+            throw new HubException("rate_limited");
+        }
+
         var (tenantId, userId) = await BlueIdCallerAsync();
         try
         {
