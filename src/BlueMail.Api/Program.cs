@@ -101,6 +101,8 @@ builder.Services.Configure<ForwardedHeadersOptions>(o =>
 
 // Requests per client IP and minute (PROMPT 8.1). Configurable: offices behind one NAT address, load tests (docs/06 P13-05).
 var perMinute = int.TryParse(builder.Configuration["BM_API_RATE_PER_MINUTE"], out var rpm) && rpm > 0 ? rpm : 600;
+// Messages and upload chunks held in memory at once (BUG-272, BUG-284), as in the mail processes.
+BlueMail.Application.Scanning.MessageMemory.BudgetMb = int.TryParse(builder.Configuration["BM_MESSAGE_MEMORY_MB"], out var budget) && budget > 0 ? budget : 128;
 builder.Services.AddRateLimiter(o =>
 {
     o.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, string>(http =>

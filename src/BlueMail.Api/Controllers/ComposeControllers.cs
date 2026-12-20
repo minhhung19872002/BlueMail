@@ -209,10 +209,12 @@ public sealed class UploadsController(UploadService uploads) : ControllerBase
     [SelfGuarded(Self)]
     public async Task<IActionResult> Content(Guid id, CancellationToken ct)
     {
-        var (info, content) = await uploads.ReadAsync(id, ct);
+        var (info, writeTo) = await uploads.OpenAsync(id, ct);
         Response.Headers.ContentSecurityPolicy = "default-src 'none'; sandbox";
-        var safe = info.ContentType is "image/png" or "image/jpeg" or "image/gif" or "image/webp" ? info.ContentType : "application/octet-stream";
-        return File(content, safe);
+        Response.ContentType = info.ContentType is "image/png" or "image/jpeg" or "image/gif" or "image/webp" ? info.ContentType : "application/octet-stream";
+        Response.ContentLength = info.Length;
+        await writeTo(Response.Body, ct); // streamed: never the whole upload in memory (BUG-284)
+        return new EmptyResult();
     }
 
     /// <summary>tus Upload-Metadata: comma-separated "key base64(value)" pairs.</summary>

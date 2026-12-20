@@ -97,6 +97,9 @@ public sealed class UploadService(BlueMailDbContext db, UploadStore store, IFile
             throw AppException.BadRequest("upload_chunk_size");
         }
 
+        // A chunk is in memory a few times (read, encrypted, sent; read back to scan at the end): within the process's budget,
+        // so that many uploads at once wait instead of running the API out of memory (BUG-284).
+        using var memory = await Scanning.MessageMemory.ReserveAsync(4L * max, ct);
         var buffer = new byte[max];
         var read = 0;
         int n;
@@ -173,7 +176,11 @@ public sealed class UploadService(BlueMailDbContext db, UploadStore store, IFile
         u.ScanStatus = status;
     }
 
-    public async Task<(UploadInfo Info, byte[] Content)> ReadAsync(Guid id, CancellationToken ct)
+    /// <summary>
+    /// A finished upload and how to write its content (decrypted chunk by chunk): uploads go up to 2 GB, and reading one whole
+    /// into memory ran the API out of it (BUG-284).
+    /// </summary>
+    public async Task<(UploadInfo Info, Func<Stream, CancellationToken, Task> WriteTo)> OpenAsync(Guid id, CancellationToken ct)
     {
         var u = await Find(id, ct);
         if (u.Offset != u.Length)
@@ -181,7 +188,7 @@ public sealed class UploadService(BlueMailDbContext db, UploadStore store, IFile
             throw AppException.BadRequest("upload_incomplete");
         }
 
-        return (Info(u), await store.ReadAllAsync(u.TenantId, u.Id, u.Chunks, ct));
+        return (Info(u), (output, t) => store.CopyToAsync(u.TenantId, u.Id, u.Chunks, output, t));
     }
 
     public async Task DeleteAsync(Guid id, CancellationToken ct)

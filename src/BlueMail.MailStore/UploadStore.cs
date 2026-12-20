@@ -61,7 +61,7 @@ public abstract class ChunkedObjectStore(IAmazonS3 s3, TenantKeyProvider keys, s
     public async Task PutChunkAsync(Guid tenantId, Guid uploadId, int index, byte[] data, CancellationToken ct)
     {
         var key = await keys.GetAsync(tenantId, ct);
-        using var cipher = new MemoryStream();
+        using var cipher = new MemoryStream((int)ChunkedAead.CiphertextLength(data.Length)); // its size: no doubling while it grows
         await ChunkedAead.EncryptAsync(new MemoryStream(data), data.Length, cipher, key, tenantId, Binding(uploadId, index), ct);
         cipher.Position = 0;
         await s3.PutObjectAsync(new PutObjectRequest
@@ -77,11 +77,11 @@ public abstract class ChunkedObjectStore(IAmazonS3 s3, TenantKeyProvider keys, s
         for (var i = 0; i < chunks; i++)
         {
             using var obj = await s3.GetObjectAsync(bucket, Key(tenantId, uploadId, i), ct);
-            using var ms = new MemoryStream();
+            using var ms = new MemoryStream(obj.ContentLength is > 0 and <= int.MaxValue ? (int)obj.ContentLength : 0);
             await obj.ResponseStream.CopyToAsync(ms, ct);
-            var bytes = ms.ToArray();
+            var bytes = ms.GetBuffer(); // the chunk once, not copied again (BUG-284)
             var h = ChunkedAead.ReadHeader(bytes);
-            var body = new MemoryStream(bytes, ChunkedAead.HeaderSize, bytes.Length - ChunkedAead.HeaderSize);
+            var body = new MemoryStream(bytes, ChunkedAead.HeaderSize, (int)ms.Length - ChunkedAead.HeaderSize);
             await ChunkedAead.DecryptAsync(body, h, 0, h.Chunks - 1, output, key, tenantId, Binding(uploadId, i), 0, h.PlaintextLength, ct);
         }
     }

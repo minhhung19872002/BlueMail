@@ -77,7 +77,8 @@ public sealed class DriveClient : IDisposable
     }
 
     /// <summary>A file's content (<c>GET files/{id}/content</c>: a redirect to a short-lived signed URL, followed without the token).</summary>
-    public async Task<(string ContentType, byte[] Content)> DownloadAsync(string api, string token, string fileId, long maxBytes, CancellationToken ct)
+    /// The content goes to a temporary file (the caller disposes it): copies go up to 150 MB, the API has a few hundred (BUG-284).
+    public async Task<(string ContentType, FileStream Content)> DownloadAsync(string api, string token, string fileId, long maxBytes, CancellationToken ct)
     {
         using var req = new HttpRequestMessage(HttpMethod.Get, $"{api}/files/{Uri.EscapeDataString(fileId)}/content");
         req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
@@ -93,20 +94,29 @@ public sealed class DriveClient : IDisposable
         }
 
         await using var body = await res.Content.ReadAsStreamAsync(ct);
-        using var copy = new MemoryStream();
-        var buffer = new byte[81920];
-        int n;
-        while ((n = await body.ReadAsync(buffer, ct)) > 0)
+        var copy = BlueMail.MailStore.BlobStore.TempFile();
+        try
         {
-            if (copy.Length + n > maxBytes)
+            var buffer = new byte[81920];
+            int n;
+            while ((n = await body.ReadAsync(buffer, ct)) > 0)
             {
-                throw AppException.BadRequest("drive_file_too_large");
+                if (copy.Length + n > maxBytes)
+                {
+                    throw AppException.BadRequest("drive_file_too_large");
+                }
+
+                await copy.WriteAsync(buffer.AsMemory(0, n), ct);
             }
 
-            copy.Write(buffer, 0, n);
+            copy.Position = 0;
+            return (res.Content.Headers.ContentType?.MediaType ?? "application/octet-stream", copy);
         }
-
-        return (res.Content.Headers.ContentType?.MediaType ?? "application/octet-stream", copy.ToArray());
+        catch
+        {
+            await copy.DisposeAsync();
+            throw;
+        }
     }
 
     /// <summary>Gives recipients access to an item without any mail from Drive (<c>POST items/{id}/grant</c>, at most 50 a call).</summary>
@@ -178,7 +188,8 @@ public sealed class SaveToDriveHandler(IMailStore stores, PgMailStore store, ICu
 
         // Read every file first: nothing reaches Drive when one of them cannot go (gone, dangerous, too big).
         var access = await stores.OpenAsync(me.TenantId, me.UserId, c.MailboxId, ct);
-        var files = new List<(string Part, AttachmentInfo Info, byte[] Content)>();
+        // Checked one by one and uploaded one by one: never every file of the message in memory at once (BUG-284).
+        var files = new List<(string Part, AttachmentInfo Info)>();
         foreach (var p in parts)
         {
             var part = await store.GetPartAsync(access, c.MessageId, p, ct) ?? throw AppException.NotFound("attachment_not_found");
@@ -192,15 +203,16 @@ public sealed class SaveToDriveHandler(IMailStore stores, PgMailStore store, ICu
                 throw AppException.BadRequest("drive_file_too_large");
             }
 
-            files.Add((p, part.Info, part.Content));
+            files.Add((p, part.Info));
         }
 
         var token = await driveAccess.TokenAsync(c.UserAccessToken, ct);
         var api = driveAccess.Api;
         var folder = await drive.AttachmentsFolderAsync(api, token, ct);
         var saved = new List<SavedToDriveDto>();
-        foreach (var (p, info, content) in files)
+        foreach (var (p, info) in files)
         {
+            var content = (await store.GetPartAsync(access, c.MessageId, p, ct) ?? throw AppException.NotFound("attachment_not_found")).Content;
             var (fileId, name) = await drive.UploadAsync(api, token, folder.Id, SignedContent.SafeFileName(info.FileName ?? "attachment"),
                 info.ContentType ?? "application/octet-stream", content, ct);
             saved.Add(new SavedToDriveDto(p, fileId, name));
@@ -254,12 +266,15 @@ public sealed class UploadFromDriveHandler(DriveAccess access, DriveClient drive
         }
 
         var token = await access.TokenAsync(c.UserAccessToken, ct);
-        var (contentType, content) = await drive.DownloadAsync(access.Api, token, c.FileId.Trim(), MaxCopyBytes, ct);
-        var info = await uploads.CreateAsync(string.IsNullOrWhiteSpace(c.Name) ? "file" : c.Name, contentType, content.LongLength, ct);
-        for (var offset = 0L; offset < content.LongLength;)
+        var (contentType, file) = await drive.DownloadAsync(access.Api, token, c.FileId.Trim(), MaxCopyBytes, ct);
+        await using var content = file;
+        var info = await uploads.CreateAsync(string.IsNullOrWhiteSpace(c.Name) ? "file" : c.Name, contentType, content.Length, ct);
+        var buffer = new byte[(int)Math.Min(UploadStore.MaxChunkBytes, Math.Max(1, content.Length))];
+        for (var offset = 0L; offset < content.Length;)
         {
-            var size = (int)Math.Min(UploadStore.MaxChunkBytes, content.LongLength - offset);
-            using var chunk = new MemoryStream(content, (int)offset, size, writable: false);
+            var size = (int)Math.Min(buffer.Length, content.Length - offset);
+            await content.ReadExactlyAsync(buffer.AsMemory(0, size), ct);
+            using var chunk = new MemoryStream(buffer, 0, size, writable: false);
             info = await uploads.AppendAsync(info.Id, offset, chunk, size, ct);
             offset += size;
         }
