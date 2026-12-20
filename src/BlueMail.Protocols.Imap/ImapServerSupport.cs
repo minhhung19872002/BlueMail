@@ -150,6 +150,15 @@ public sealed class ImapResponseWriter(Stream stream) : IDisposable
 
     public int Pending => (int)_buffer.Length;
 
+    /// <summary>
+    /// How long the peer may take to accept the next 64 KB (infinite by default). A client that stops reading in the middle
+    /// of a large response would otherwise keep its session, and what the session holds, for ever (BUG-278): the flush then
+    /// fails with an <see cref="IOException"/>, like a lost connection.
+    /// </summary>
+    public TimeSpan WriteTimeout { get; set; } = Timeout.InfiniteTimeSpan;
+
+    private const int WriteChunk = 64 * 1024;
+
     public async Task FlushAsync(CancellationToken ct)
     {
         if (_buffer.Length == 0)
@@ -158,10 +167,26 @@ public sealed class ImapResponseWriter(Stream stream) : IDisposable
         }
 
         var target = (Stream?)_deflate ?? _stream;
-        _buffer.Position = 0;
-        await _buffer.CopyToAsync(target, ct);
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        try
+        {
+            var data = _buffer.GetBuffer();
+            var length = (int)_buffer.Length;
+            for (var at = 0; at < length; at += WriteChunk)
+            {
+                limit.CancelAfter(WriteTimeout); // restarts for every piece: progress, not the whole response, is timed
+                await target.WriteAsync(data.AsMemory(at, Math.Min(WriteChunk, length - at)), limit.Token);
+            }
+
+            limit.CancelAfter(WriteTimeout);
+            await target.FlushAsync(limit.Token); // DeflateStream.Flush is a sync flush: the client can decode everything sent
+        }
+        catch (OperationCanceledException e) when (!ct.IsCancellationRequested)
+        {
+            throw new IOException("The client did not accept data for " + WriteTimeout, e);
+        }
+
         _buffer.SetLength(0);
-        await target.FlushAsync(ct); // DeflateStream.Flush is a sync flush: the client can decode everything sent
     }
 
     /// <summary>After "OK DEFLATE active": everything written from now on is compressed (RFC 4978).</summary>

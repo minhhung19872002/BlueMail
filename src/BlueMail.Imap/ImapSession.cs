@@ -21,6 +21,9 @@ public sealed record ImapServerOptions
     public TimeSpan IdleTimeout { get; init; } = TimeSpan.FromMinutes(30);
     public TimeSpan AuthTimeout { get; init; } = TimeSpan.FromMinutes(1);
     public TimeSpan CommandTimeout { get; init; } = TimeSpan.FromMinutes(30);
+
+    /// <summary>The longest a client may go without accepting the next part of a response (BUG-278).</summary>
+    public TimeSpan WriteTimeout { get; init; } = TimeSpan.FromMinutes(2);
     public int MaxBadCommands { get; init; } = 20;
 
     /// <summary>
@@ -160,7 +163,7 @@ internal sealed partial class ImapSession(
         {
             MaxLineLiteralBytes = PreLoginLineLiteralBytes,
         };
-        _w = new ImapResponseWriter(_stream);
+        _w = new ImapResponseWriter(_stream) { WriteTimeout = options.WriteTimeout };
         try
         {
             _w.Line("* OK [CAPABILITY " + Capabilities() + "] " + options.Hostname + " BlueMail IMAP ready");

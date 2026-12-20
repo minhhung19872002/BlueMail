@@ -94,4 +94,65 @@ public class ImapServerUnitTests
         text.Should().Contain("((NIL NIL \"team\" NIL)(NIL NIL \"a\" \"x.test\")(NIL NIL \"b\" \"x.test\")(NIL NIL NIL NIL)(NIL NIL \"c\" \"y.test\"))");
         text.Should().Contain("((\"Lan\" NIL \"lan\" \"bluemail.test\"))");
     }
+
+    [Fact]
+    public async Task A_client_that_stops_reading_ends_the_session_instead_of_holding_it()
+    {
+        // BUG-278: a FETCH to a client that never reads waited for ever, keeping the session and its share of the memory budget.
+        new ImapServerOptions { Hostname = "imap.test" }.WriteTimeout.Should().BeLessThan(TimeSpan.FromMinutes(10));
+        await using var stalled = new StalledStream(acceptBytes: 100_000);
+        using var w = new ImapResponseWriter(stalled) { WriteTimeout = TimeSpan.FromMilliseconds(300) };
+        w.Literal(new byte[1_000_000]);
+        var flush = w.FlushAsync(default);
+        var ended = await Task.WhenAny(flush, Task.Delay(TimeSpan.FromSeconds(10)));
+        ended.Should().BeSameAs(flush, "the flush gives up when the client accepts nothing more");
+        await flush.Invoking(f => f).Should().ThrowAsync<IOException>();
+        stalled.Accepted.Should().BeGreaterThan(0, "what the client took before stalling went out");
+    }
+
+    [Fact]
+    public async Task A_slow_client_that_keeps_reading_gets_the_whole_response()
+    {
+        await using var slow = new StalledStream(acceptBytes: long.MaxValue, delayPerWrite: TimeSpan.FromMilliseconds(40));
+        using var w = new ImapResponseWriter(slow) { WriteTimeout = TimeSpan.FromMilliseconds(300) };
+        w.Literal(new byte[1_000_000]);
+        await w.FlushAsync(default);
+        slow.Accepted.Should().BeGreaterThan(1_000_000, "timed per piece: the whole response takes longer than the timeout");
+    }
+
+    /// <summary>A peer that accepts some bytes and then nothing (each write waits until cancelled), or a slow one.</summary>
+    private sealed class StalledStream(long acceptBytes, TimeSpan delayPerWrite = default) : Stream
+    {
+        public long Accepted { get; private set; }
+
+        public override async ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            if (Accepted + buffer.Length > acceptBytes)
+            {
+                await Task.Delay(Timeout.Infinite, cancellationToken);
+            }
+
+            if (delayPerWrite > TimeSpan.Zero)
+            {
+                await Task.Delay(delayPerWrite, cancellationToken);
+            }
+
+            Accepted += buffer.Length;
+        }
+
+        public override Task WriteAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) =>
+            WriteAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
+
+        public override Task FlushAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+        public override void Flush() { }
+        public override bool CanRead => false;
+        public override bool CanSeek => false;
+        public override bool CanWrite => true;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+    }
 }
