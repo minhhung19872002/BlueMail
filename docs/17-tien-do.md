@@ -19,6 +19,7 @@
 - BUG-234: quyền chỉ gửi trên hộp thư dùng chung không còn thấy người gửi gần đây và danh sách tạm ẩn; rà 137 endpoint `[SelfGuarded]` không thấy lỗi nặng hơn. Nhóm 5, 6 xanh.
 - Sau BUG-250..258: fuzz `smtp` 60 giây (seed 20261221), `imap` và `dkim` 90 giây (seed 20261222) sạch; interop DKIM với dkimpy 10/10.
 - Fuzz 17 đích × 30 giây với seed 20261220 sạch (2026-12-20); e2e đủ bộ (trừ org-apps, migration-real) xanh ở 1366/375 px sau react-router 7.
+- BUG-303: Nhập danh bạ lớn giữ chỗ trong ngân sách bộ nhớ trước khi đọc (nhiều lần nhập cùng lúc không còn làm API hết RAM).
 - BUG-302: Outbound chỉ đọc 64 KB chính sách MTA-STS và không đọc câu trả lời TLS-RPT (máy chủ lạ không còn làm đầy bộ nhớ).
 - BUG-301: SMTP DATA không còn giữ cả dòng dài trong RAM (DATA không xuống dòng từng làm MX tăng bộ nhớ vô hạn).
 - BUG-300: băm thân thư DKIM theo luồng (thư một dòng 30 MB từng chiếm 98 MB+).

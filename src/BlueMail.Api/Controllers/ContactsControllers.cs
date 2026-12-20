@@ -115,6 +115,9 @@ public sealed class ContactsController(ISender mediator) : ControllerBase
     [RequestSizeLimit(20_000_000)]
     public async Task<ApiResponse<ImportContactsResult>> Import(IFormFile file, [FromQuery] Guid? groupId, CancellationToken ct)
     {
+        // The text (two bytes a character), its unfolded lines and decoded photos: about ten times the file (measured 190 MB for
+        // 25 MB). Large imports take a share of the budget for large messages first, so a few at once wait instead (BUG-303).
+        using var memory = await BlueMail.Application.Scanning.MessageMemory.ReserveAsync(file.Length * 10, ct);
         using var reader = new StreamReader(file.OpenReadStream(), Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
         return ApiResponses.Ok(await mediator.Send(new ImportContactsCommand(file.FileName, await reader.ReadToEndAsync(ct), groupId), ct));
     }

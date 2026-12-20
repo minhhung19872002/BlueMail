@@ -338,6 +338,39 @@ public class OrganizeTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task A_large_contacts_import_waits_for_the_memory_budget()
+    {
+        // BUG-303: an import holds about ten times its file in memory (the text, unfolded lines, decoded photos); a few large ones at
+        // once ran the API out of memory. They now take a share of the budget for large messages first.
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        using var api = await Client("thao@bluemail.test");
+        var vcf = $"BEGIN:VCARD\r\nVERSION:3.0\r\nFN:{tag} big\r\nEMAIL:{tag}@acme.test\r\nNOTE:{new string('n', 300_000)}\r\nEND:VCARD\r\n";
+        var held = await BlueMail.Application.Scanning.MessageMemory.ReserveAsync(long.MaxValue, default);
+        Task<HttpResponseMessage> answer;
+        using var form = new MultipartFormDataContent { { new ByteArrayContent(Encoding.UTF8.GetBytes(vcf)), "file", "c.vcf" } };
+        try
+        {
+            answer = api.PostAsync("/api/v1/contacts/import", form);
+            await Task.Delay(1500);
+            answer.IsCompleted.Should().BeFalse("the import waits while the budget is held");
+        }
+        finally
+        {
+            held.Dispose();
+        }
+
+        try
+        {
+            (await answer).StatusCode.Should().Be(HttpStatusCode.OK);
+        }
+        finally
+        {
+            var who = await Db(db => db.Users.IgnoreQueryFilters().FirstAsync(u => u.PrimaryEmail == "thao@bluemail.test"));
+            await Db(db => db.Contacts.IgnoreQueryFilters().Where(x => x.UserId == who.Id && x.DisplayName.StartsWith(tag)).ExecuteDeleteAsync());
+        }
+    }
+
+    [Fact]
     public async Task Contacts_import_export_merge_directory_and_autosave()
     {
         var tag = Guid.NewGuid().ToString("N")[..8];
