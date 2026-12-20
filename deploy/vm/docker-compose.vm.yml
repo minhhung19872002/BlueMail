@@ -40,10 +40,11 @@ services:
     volumes: !override ["shared_caddy_data:/caddy:ro"]
     deploy: { resources: { limits: { memory: 384m, cpus: "1" } } }
 
+  # Submission and outbound scan files too: the message budget (128 MB) and the scan budget (96 MB, BUG-295) both fit.
   submission:
     image: ${BM_IMAGE_REPO}/bluemail-server:${BM_VERSION}
     volumes: !override ["shared_caddy_data:/caddy:ro"]
-    deploy: { resources: { limits: { memory: 256m, cpus: "1" } } }
+    deploy: { resources: { limits: { memory: 384m, cpus: "1" } } }
 
   imap:
     image: ${BM_IMAGE_REPO}/bluemail-server:${BM_VERSION}
@@ -52,7 +53,7 @@ services:
 
   outbound:
     image: ${BM_IMAGE_REPO}/bluemail-server:${BM_VERSION}
-    deploy: { resources: { limits: { memory: 256m, cpus: "1" } } }
+    deploy: { resources: { limits: { memory: 384m, cpus: "1" } } }
 
   web:
     image: ${BM_IMAGE_REPO}/bluemail-web:${BM_VERSION}
