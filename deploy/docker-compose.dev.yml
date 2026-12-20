@@ -214,6 +214,7 @@ services:
       BM_S3_ENDPOINT: http://10.77.0.11:3900
       BM_DNS_SERVERS: 10.77.0.53
       BM_OUTBOUND_HELO: out1.bluemail.test
+      BM_OUTBOUND_PRIVATE_MX: allow # dev MX hosts live on 10.77.0.0/24 (BUG-309)
       # Private DNSSEC anchor of the dev doitac.test zone (signed by CoreDNS) for DANE (scripts/dev-gen-dnssec.py).
       BM_DNSSEC_ANCHORS: "doitac.test 61090 13 2 2C2F21A49C4FB05B0CE60C0D6688D2043E095B5C5EF3DAB36CD4A60A98CA5EAE"
       ASPNETCORE_ENVIRONMENT: Development

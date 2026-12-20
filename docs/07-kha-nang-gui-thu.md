@@ -65,6 +65,7 @@ Với IP gửi: **PTR** của mỗi IP phải trả về đúng tên HELO của 
 - Máy phân giải **không trả dữ liệu DNSSEC cho gốc** (ví dụ mạng nội bộ không ra Internet) → coi như "không có
   DNSSEC", DANE không áp dụng và log ghi rõ; khi đó chỉ MTA-STS bảo vệ. Cấu hình `BM_DNS_SERVERS` trỏ tới máy phân
   giải đệ quy chuyển tiếp được bản ghi DNSSEC (Unbound, BIND, 1.1.1.1 …). Tắt hẳn DANE: `BM_DANE=off`.
+- Mỗi lần gửi xem tối đa 10 MX và nối tối đa 5 địa chỉ; MX ở địa chỉ không công khai bị bỏ qua, trừ khi `BM_OUTBOUND_PRIVATE_MX=allow` (chỉ cho mạng dev, BUG-309).
 - **TLS-RPT** (RFC 8460): mỗi kết nối được đếm vào `mta.tls_results` (theo ngày, tên miền, chính sách
   `tlsa`/`sts`/`no-policy-found`, MX, IP; lỗi theo mã RFC 8460 §4.3: `starttls-not-supported`, `tlsa-invalid`,
   `dnssec-invalid`, `validation-failure`…). Giờ đầu mỗi ngày, báo cáo JSON nén gzip của hôm trước được gửi tới `rua`

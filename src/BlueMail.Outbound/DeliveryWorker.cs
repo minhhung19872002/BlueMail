@@ -27,6 +27,12 @@ public sealed record OutboundOptions
     /// <summary>DANE for SMTP (RFC 7672): validate DNSSEC and use TLSA records of MX hosts. Env BM_DANE (default on).</summary>
     public bool Dane { get; init; } = true;
 
+    /// <summary>
+    /// MX hosts that resolve to private, loopback or other non-public addresses may be used (dev and test networks only).
+    /// Env BM_OUTBOUND_PRIVATE_MX=allow; off by default (BUG-309).
+    /// </summary>
+    public bool AllowPrivateMx { get; init; }
+
     /// <summary>Test hook: time source.</summary>
     public Func<DateTimeOffset> Clock { get; init; } = () => DateTimeOffset.UtcNow;
 }
@@ -252,8 +258,17 @@ public sealed class DeliveryWorker(
         }
 
         Dictionary<string, Outcome>? last = null;
-        foreach (var host in hosts)
+        // A stranger's domain decides how many MX hosts and addresses it lists: 100 MX hosts that never answer held a delivery
+        // slot and the message's memory share for hours (every address waits ConnectTimeout). Like Postfix (smtp_mx_address_limit)
+        // only the first few are tried, and only public addresses: the MX of a domain on the internet is never one of ours (BUG-309).
+        var tried = 0;
+        foreach (var host in options.Smarthost is null ? hosts.Take(MaxMxHosts) : hosts)
         {
+            if (tried >= MaxAddresses)
+            {
+                break;
+            }
+
             List<IPAddress> ips;
             if (IPAddress.TryParse(host.Host, out var literal))
             {
@@ -274,6 +289,11 @@ public sealed class DeliveryWorker(
                 }
             }
 
+            if (options.Smarthost is null && !options.AllowPrivateMx)
+            {
+                ips = ips.Where(Infrastructure.Net.SafeHttpFetcher.IsPublic).ToList();
+            }
+
             DanePolicy? dane = null;
             if (options.Dane && options.Smarthost is null && ips.Count > 0)
             {
@@ -287,8 +307,9 @@ public sealed class DeliveryWorker(
                 }
             }
 
-            foreach (var ip in ips.Take(3))
+            foreach (var ip in ips.Take(Math.Min(3, MaxAddresses - tried)))
             {
+                tried++;
                 var r = await TryHostAsync(domain, host.Host, ip, port, msg, content, rcpts, policy, dane, source, ct);
                 if (r.Definite)
                 {
@@ -301,6 +322,12 @@ public sealed class DeliveryWorker(
 
         return last ?? All(Outcome.Deferred("451 4.4.4 No reachable MX host for " + domain, null, null, null));
     }
+
+    /// <summary>MX hosts of one domain looked at per attempt (BUG-309).</summary>
+    internal const int MaxMxHosts = 10;
+
+    /// <summary>Addresses connected to per attempt, over all MX hosts (Postfix smtp_mx_address_limit, BUG-309).</summary>
+    internal const int MaxAddresses = 5;
 
     private sealed record HostAttempt(bool Definite, Dictionary<string, Outcome> Results);
 

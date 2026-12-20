@@ -805,6 +805,81 @@ public class SendingTests(StackFixture stack)
         (await Recipients(msgId)).Single().Status.Should().Be(RecipientDeliveryStatus.Delivered);
     }
 
+    [Fact]
+    public async Task A_domain_with_many_mx_hosts_gets_only_a_few_connections_and_none_to_private_addresses()
+    {
+        // BUG-309: every MX host and address of a stranger's domain was tried, each waiting for its connection time limit, and
+        // MX hosts on private or loopback addresses were connected to.
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        var domain = $"many-{tag}.test";
+        await using var fakeDns = new FakeUdpDns();
+        fakeDns.Mx[domain] = [.. Enumerable.Range(0, 40).Select(i => ((ushort)10, $"mx{i}.{domain}"))];
+        for (var i = 0; i < 40; i++)
+        {
+            fakeDns.A[$"mx{i}.{domain}"] = [IPAddress.Loopback];
+        }
+
+        var listener = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var connections = 0;
+        using var stop = new CancellationTokenSource();
+        var accept = Task.Run(async () =>
+        {
+            while (!stop.IsCancellationRequested)
+            {
+                try
+                {
+                    using var c = await listener.AcceptTcpClientAsync(stop.Token);
+                    Interlocked.Increment(ref connections);
+                    await c.GetStream().WriteAsync("421 4.3.2 Busy\r\n"u8.ToArray(), stop.Token);
+                }
+                catch (OperationCanceledException)
+                {
+                    return;
+                }
+            }
+        });
+
+        await Db(db => db.OutboundRecipients.IgnoreQueryFilters().Where(r => r.Status == RecipientDeliveryStatus.Queued || r.Status == RecipientDeliveryStatus.Deferred)
+            .ExecuteUpdateAsync(r => r.SetProperty(x => x.NextAttemptAt, DateTimeOffset.UtcNow.AddDays(1))));
+        var (msgId, _) = await QueueExternal("lucas@acme.test", $"x@{domain}");
+        var dns = new DnsClient(new DnsClientOptions { Servers = [fakeDns.EndPoint], Timeout = TimeSpan.FromSeconds(2), Attempts = 1 });
+        var scopes = stack.Api.Services.GetRequiredService<IServiceScopeFactory>();
+        async Task RunAsync(bool allowPrivate)
+        {
+            var options = new OutboundOptions
+            {
+                Helo = "out1.acme.test", SmtpPort = ((IPEndPoint)listener.LocalEndpoint).Port, Dane = false, AllowPrivateMx = allowPrivate,
+            };
+            var worker = new DeliveryWorker(scopes, new MxResolver(dns), new MtaStsResolver(dns, new HttpClient()), dns, options,
+                new SendingIps(scopes, dns, options, NullLogger<SendingIps>.Instance), stack.Api.Services.GetRequiredService<Verp>(), new DnssecValidator(dns),
+                NullLogger<DeliveryWorker>.Instance);
+            (await worker.RunOnceAsync(default)).Should().Be(1);
+            await Db(db => db.OutboundRecipients.IgnoreQueryFilters().Where(r => r.OutboundMessageId == msgId)
+                .ExecuteUpdateAsync(r => r.SetProperty(x => x.NextAttemptAt, DateTimeOffset.UtcNow.AddMinutes(-1)).SetProperty(x => x.LockedUntil, (DateTimeOffset?)null)));
+        }
+
+        try
+        {
+            await RunAsync(allowPrivate: true);
+            connections.Should().BeInRange(1, 5, "only the first few addresses are tried");
+            (await Recipients(msgId)).Single().Status.Should().Be(RecipientDeliveryStatus.Deferred);
+
+            Interlocked.Exchange(ref connections, 0);
+            await RunAsync(allowPrivate: false);
+            connections.Should().Be(0, "a loopback MX of a stranger's domain is not one to connect to");
+            (await Recipients(msgId)).Single().LastResponse.Should().Contain("No reachable MX host");
+        }
+        finally
+        {
+            await stop.CancelAsync();
+            listener.Stop();
+            await accept;
+            await Db(db => db.OutboundRecipients.IgnoreQueryFilters().Where(r => r.OutboundMessageId == msgId)
+                .ExecuteUpdateAsync(r => r.SetProperty(x => x.NextAttemptAt, DateTimeOffset.UtcNow.AddDays(30))));
+        }
+    }
+
     private Task<(Guid MessageId, string RfcId)> QueueExternal(string sender, params string[] rcpts) => QueueExternalHtml(sender, "<p>hi</p>", rcpts);
 
     private async Task<(Guid MessageId, string RfcId)> QueueExternalHtml(string sender, string html, params string[] rcpts)

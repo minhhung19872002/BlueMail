@@ -58,6 +58,7 @@ builder.Services.AddSingleton(new OutboundOptions
     UseIpv6 = cfg["BM_OUTBOUND_IPV6"] == "true",
     Smarthost = string.IsNullOrWhiteSpace(cfg["BM_SMARTHOST"]) ? null : cfg["BM_SMARTHOST"],
     Dane = cfg["BM_DANE"] != "off",
+    AllowPrivateMx = cfg["BM_OUTBOUND_PRIVATE_MX"] == "allow", // dev networks only (BUG-309)
 });
 // Extra DNSSEC trust anchors (privately signed zones, e.g. the dev doitac.test): "zone keytag alg digesttype hex; ...".
 builder.Services.AddSingleton(sp => new DnssecValidator(sp.GetRequiredService<DnsClient>())
