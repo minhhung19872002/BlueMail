@@ -39,6 +39,44 @@ public class AntispamTests(StackFixture stack)
 
     private async Task<HttpClient> Client(string email) => OidcLogin.ApiClient(stack, await OidcLogin.LoginAsync(stack, email, StackFixture.UserPassword));
 
+    [Fact]
+    public async Task A_persons_model_keeps_a_bounded_number_of_tokens()
+    {
+        // BUG-326: every lesson added its message's new tokens (up to 3000), so stored random words grew the table without end.
+        var person = Guid.NewGuid();
+        var max = BayesStore.MaxUserTokens;
+        await using var scope = stack.ApiScope();
+        var db = scope.ServiceProvider.GetRequiredService<BlueMailDbContext>();
+        var bayes = scope.ServiceProvider.GetRequiredService<BayesStore>();
+        long Rows() => db.BayesTokens.AsNoTracking().LongCount(t => t.Scope == (short)BayesScope.User && t.ScopeId == person);
+        try
+        {
+            await bayes.ApplyAsync(BayesScope.User, person, ["known", "taken"], spam: true, 1, default);
+            await db.Database.ExecuteSqlInterpolatedAsync($"""
+                INSERT INTO spam.bayes_tokens (scope, scope_id, token, spam, ham)
+                SELECT {(short)BayesScope.User}, {person}, -g, 1, 0 FROM generate_series(1, {max - 2}) g
+                """);
+            Rows().Should().Be(max);
+
+            var fresh = Enumerable.Range(0, 50).Select(i => $"fresh{i}").Append("known").ToList();
+            await bayes.ApplyAsync(BayesScope.User, person, fresh, spam: true, 1, default);
+            Rows().Should().Be(max, "a full model adds no tokens");
+            var known = Tokenizer.Id("known");
+            db.BayesTokens.AsNoTracking().Single(t => t.Scope == (short)BayesScope.User && t.ScopeId == person && t.Token == known).Spam
+                .Should().Be(2, "the tokens it knows still count");
+
+            await bayes.ApplyAsync(BayesScope.User, person, ["taken"], spam: true, -1, default);
+            Rows().Should().Be(max - 1, "a token nothing counts any more is dropped");
+            await bayes.ApplyAsync(BayesScope.User, person, ["new"], spam: false, 1, default);
+            Rows().Should().Be(max, "room made is used");
+        }
+        finally
+        {
+            await db.BayesTokens.Where(t => t.Scope == (short)BayesScope.User && t.ScopeId == person).ExecuteDeleteAsync();
+            await db.BayesTotals.Where(t => t.Scope == (short)BayesScope.User && t.ScopeId == person).ExecuteDeleteAsync();
+        }
+    }
+
     private static async Task<JsonElement> Data(HttpResponseMessage r)
     {
         var body = await r.Content.ReadAsStringAsync();

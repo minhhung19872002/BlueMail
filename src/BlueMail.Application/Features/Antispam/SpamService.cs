@@ -14,6 +14,22 @@ namespace BlueMail.Application.Features.Antispam;
 /// <summary>Bayes models in PostgreSQL (spam.bayes_tokens / bayes_totals): global, per tenant, per user.</summary>
 public sealed class BayesStore(BlueMailDbContext db)
 {
+    /// <summary>
+    /// Tokens a person's and an organisation's model keep at most (SpamAssassin's bayes_expiry_max_db_size is 150 000). A person
+    /// who stored messages of random words and reported them as spam added 3000 rows a message, outside the mailbox quota
+    /// (BUG-326). Past the bound a lesson still counts the tokens the model knows and adds no new ones.
+    /// </summary>
+    public const int MaxUserTokens = 150_000;
+
+    public const int MaxTenantTokens = 1_000_000;
+
+    public static int? MaxTokens(BayesScope scope) => scope switch
+    {
+        BayesScope.User => MaxUserTokens,
+        BayesScope.Tenant => MaxTenantTokens,
+        _ => null,
+    };
+
     public async Task<IReadOnlyList<IBayesModel>> LoadAsync(Guid tenantId, Guid? userId, IReadOnlyList<string> tokens, CancellationToken ct)
     {
         var ids = tokens.Select(Tokenizer.Id).Distinct().ToArray();
@@ -57,12 +73,29 @@ public sealed class BayesStore(BlueMailDbContext db)
             await db.Database.OpenConnectionAsync(ct);
         }
 
-        await using (var cmd = new NpgsqlCommand("""
-            INSERT INTO spam.bayes_tokens (scope, scope_id, token, spam, ham)
-            SELECT @s, @id, t, GREATEST(@ds, 0), GREATEST(@dh, 0) FROM unnest(@ids) AS t
-            ON CONFLICT (scope, scope_id, token) DO UPDATE
-              SET spam = GREATEST(spam.bayes_tokens.spam + @ds, 0), ham = GREATEST(spam.bayes_tokens.ham + @dh, 0)
-            """, c))
+        var full = false;
+        if (delta > 0 && MaxTokens(scope) is { } max)
+        {
+            await using var count = new NpgsqlCommand(
+                "SELECT count(*) FROM (SELECT 1 FROM spam.bayes_tokens WHERE scope = @s AND scope_id = @id LIMIT @max) k", c);
+            count.Parameters.AddWithValue("s", s);
+            count.Parameters.AddWithValue("id", scopeId);
+            count.Parameters.AddWithValue("max", max);
+            full = (long)(await count.ExecuteScalarAsync(ct))! + ids.Length > max;
+        }
+
+        // A full model counts only tokens it has; a lesson taken back drops the tokens nothing counts any more.
+        await using (var cmd = new NpgsqlCommand(full || delta < 0
+            ? """
+              UPDATE spam.bayes_tokens SET spam = GREATEST(spam + @ds, 0), ham = GREATEST(ham + @dh, 0)
+              WHERE scope = @s AND scope_id = @id AND token = ANY(@ids)
+              """
+            : """
+              INSERT INTO spam.bayes_tokens (scope, scope_id, token, spam, ham)
+              SELECT @s, @id, t, GREATEST(@ds, 0), GREATEST(@dh, 0) FROM unnest(@ids) AS t
+              ON CONFLICT (scope, scope_id, token) DO UPDATE
+                SET spam = GREATEST(spam.bayes_tokens.spam + @ds, 0), ham = GREATEST(spam.bayes_tokens.ham + @dh, 0)
+              """, c))
         {
             cmd.Parameters.AddWithValue("s", s);
             cmd.Parameters.AddWithValue("id", scopeId);
@@ -70,6 +103,16 @@ public sealed class BayesStore(BlueMailDbContext db)
             cmd.Parameters.AddWithValue("dh", dh);
             cmd.Parameters.AddWithValue("ids", ids);
             await cmd.ExecuteNonQueryAsync(ct);
+        }
+
+        if (delta < 0)
+        {
+            await using var drop = new NpgsqlCommand(
+                "DELETE FROM spam.bayes_tokens WHERE scope = @s AND scope_id = @id AND token = ANY(@ids) AND spam = 0 AND ham = 0", c);
+            drop.Parameters.AddWithValue("s", s);
+            drop.Parameters.AddWithValue("id", scopeId);
+            drop.Parameters.AddWithValue("ids", ids);
+            await drop.ExecuteNonQueryAsync(ct);
         }
 
         await using (var cmd = new NpgsqlCommand("""
