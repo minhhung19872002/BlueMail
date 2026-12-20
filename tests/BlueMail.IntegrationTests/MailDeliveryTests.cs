@@ -233,6 +233,34 @@ public class MailDeliveryTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task A_full_thread_takes_no_more_messages_and_the_next_starts_a_new_one()
+    {
+        // BUG-279: anyone could keep adding to a thread of someone's mailbox (a reference), and every reader loads all of it.
+        var (tenant, minh) = await MailboxOf("minh@bluemail.test");
+        var id = Guid.NewGuid().ToString("N");
+        var first = await Deliver(tenant, Raw($"From: a@doitac.test\nTo: minh@bluemail.test\nSubject: Spam {id}\nMessage-ID: <{id}@doitac.test>\n\nx\n"),
+            new MailboxDelivery(minh, [SystemLabels.Inbox]));
+        var thread = first[0].ThreadId;
+        Guid? last = null;
+        for (var i = 1; i <= PgMailStore.MaxThreadMessages; i++)
+        {
+            var d = await Deliver(tenant, Raw($"From: a@doitac.test\nTo: minh@bluemail.test\nSubject: Re: Spam {id}\nMessage-ID: <{i}.{id}@doitac.test>\n"
+                                              + $"In-Reply-To: <{id}@doitac.test>\nReferences: <{id}@doitac.test>\n\nx\n"), new MailboxDelivery(minh, [SystemLabels.Inbox]));
+            if (i < PgMailStore.MaxThreadMessages)
+            {
+                d[0].ThreadId.Should().Be(thread);
+            }
+            else
+            {
+                last = d[0].ThreadId;
+            }
+        }
+
+        last.Should().NotBe(thread, "the thread already holds its maximum");
+        (await Scalar<long>("select count(*) from mail.messages where thread_id = @t and deleted_at is null", ("t", thread))).Should().Be(PgMailStore.MaxThreadMessages);
+    }
+
+    [Fact]
     public async Task Parallel_deliveries_get_unique_increasing_uids_and_modseqs()
     {
         var (tenant, mailbox) = await MailboxOf("ngoc@bluemail.test");

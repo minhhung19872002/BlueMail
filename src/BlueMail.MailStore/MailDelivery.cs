@@ -54,6 +54,12 @@ public sealed partial class PgMailStore
     public static readonly TimeSpan SubjectThreadWindow = TimeSpan.FromDays(14);
 
     /// <summary>
+    /// A full thread takes no more messages: the next starts a new one (as Gmail does at 100). Anyone can add to a thread of
+    /// someone else's mailbox (a reference, the same subject), and every reader of a thread loads all of it (BUG-279).
+    /// </summary>
+    public const int MaxThreadMessages = 100;
+
+    /// <summary>
     /// Delivers one message to every target mailbox atomically (PROMPT 2.1 step 8). The content is stored on S3 first,
     /// then all rows commit in one transaction; only after this returns may the SMTP layer answer 250.
     /// </summary>
@@ -194,6 +200,20 @@ public sealed partial class PgMailStore
 
     /// <summary>Threading within one mailbox (PROMPT 2.5): References/In-Reply-To, replies that arrived first, then subject.</summary>
     private static async Task<Guid?> FindThreadAsync(NpgsqlConnection c, NpgsqlTransaction tx, DeliveryRequest r, Guid mailbox, CancellationToken ct)
+    {
+        var found = await FindAnyThreadAsync(c, tx, r, mailbox, ct);
+        if (found is null)
+        {
+            return null;
+        }
+
+        var held = await Scalar<long>(c, tx, ct, """
+            SELECT count(*) FROM (SELECT 1 FROM mail.messages WHERE tenant_id = @t AND thread_id = @th AND deleted_at IS NULL AND expunged_at IS NULL LIMIT @max) x
+            """, ("t", r.TenantId), ("th", found.Value), ("max", MaxThreadMessages));
+        return held < MaxThreadMessages ? found : null;
+    }
+
+    private static async Task<Guid?> FindAnyThreadAsync(NpgsqlConnection c, NpgsqlTransaction tx, DeliveryRequest r, Guid mailbox, CancellationToken ct)
     {
         var f = r.Facts;
         var ids = f.References.Concat(f.InReplyTo is null ? [] : new[] { f.InReplyTo }).Distinct().ToArray();
