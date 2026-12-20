@@ -10,82 +10,14 @@ public static class SearchGate
 {
     public const int PerPerson = 2;
 
+    private static readonly PersonGate Gate = new(PerPerson);
+
     public static TimeSpan Timeout { get; set; } = TimeSpan.FromSeconds(15);
 
-    private sealed class Slot : IDisposable
-    {
-        public readonly SemaphoreSlim Places = new(PerPerson);
-        public int Holders;
-
-        public void Dispose() => Places.Dispose();
-    }
-
-    private static readonly Dictionary<Guid, Slot> Slots = [];
-
     /// <summary>Searches of <paramref name="person"/> waiting or running (tests).</summary>
-    public static int HoldersOf(Guid person)
-    {
-        lock (Slots)
-        {
-            return Slots.TryGetValue(person, out var s) ? s.Holders : 0;
-        }
-    }
+    public static int HoldersOf(Guid person) => Gate.HoldersOf(person);
 
-    public static async Task<IDisposable> EnterAsync(Guid person, CancellationToken ct)
-    {
-        Slot slot;
-        lock (Slots)
-        {
-            if (!Slots.TryGetValue(person, out slot!))
-            {
-                Slots[person] = slot = new Slot();
-            }
-
-            slot.Holders++;
-        }
-
-        try
-        {
-            await slot.Places.WaitAsync(ct);
-        }
-        catch
-        {
-            Leave(person, slot, release: false);
-            throw;
-        }
-
-        return new Lease(person, slot);
-    }
-
-    private static void Leave(Guid person, Slot slot, bool release)
-    {
-        if (release)
-        {
-            slot.Places.Release();
-        }
-
-        lock (Slots)
-        {
-            if (--slot.Holders == 0)
-            {
-                Slots.Remove(person);
-                slot.Dispose();
-            }
-        }
-    }
-
-    private sealed class Lease(Guid person, Slot slot) : IDisposable
-    {
-        private int _done;
-
-        public void Dispose()
-        {
-            if (Interlocked.Exchange(ref _done, 1) == 0)
-            {
-                Leave(person, slot, release: true);
-            }
-        }
-    }
+    public static Task<IDisposable> EnterAsync(Guid person, CancellationToken ct) => Gate.EnterAsync(person, ct);
 
     /// <summary>True for the database command time limit (Npgsql cancels the statement on the server).</summary>
     public static bool IsTimeout(Exception e) => e is Npgsql.NpgsqlException { InnerException: TimeoutException };

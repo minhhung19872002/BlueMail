@@ -51,6 +51,15 @@ public static class OfflineMail
     /// </summary>
     public const long MaxThreadBodyChars = 640 * 1024;
 
+    /// <summary>
+    /// Bodies of one thread in a package, newest first. Each body is read from storage, decrypted and parsed: 25 threads of 100
+    /// short messages made one request read 2500 messages, and a person could send many such requests at once (BUG-320).
+    /// </summary>
+    public const int MaxThreadBodies = 10;
+
+    /// <summary>Packages one person builds at once in a process; the others wait (BUG-320).</summary>
+    public static readonly MailStore.PersonGate Packages = new(1);
+
     public static async Task<bool> AllowedAsync(ICurrentUser me, PolicyService policies, CancellationToken ct) =>
         await policies.BoolAsync(me.TenantId, await policies.OrgUnitOfAsync(me.UserId, ct), PolicyKeys.OfflineMail, ct);
 }
@@ -90,6 +99,7 @@ public sealed class GetOfflinePackageHandler(ICurrentUser me, PolicyService poli
         }
 
         var access = await opener.OpenAsync(q.MailboxId, ct);
+        using var place = await OfflineMail.Packages.EnterAsync(me.UserId, ct);
         var highest = (await store.GetChangesAsync(access, long.MaxValue - 1, ct)).HighestModseq;
         IReadOnlyList<ConversationSummary> summaries;
         string? next = null;
@@ -120,7 +130,7 @@ public sealed class GetOfflinePackageHandler(ICurrentUser me, PolicyService poli
 
             var bodies = new Dictionary<Guid, MessageBodyDto>();
             long chars = 0;
-            foreach (var m in Enumerable.Reverse(thread.Messages)) // the newest first: those are the ones read
+            foreach (var m in Enumerable.Reverse(thread.Messages).Take(OfflineMail.MaxThreadBodies)) // the newest first: those are the ones read
             {
                 try
                 {
