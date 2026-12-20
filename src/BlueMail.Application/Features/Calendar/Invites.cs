@@ -207,7 +207,8 @@ public sealed class Invites(PgMailStore store, BlueMailDbContext db, SystemMail 
         var content = await store.GetContentAsync(access, messageId, ct);
         var text = content?.Calendar;
         // Some senders attach the invitation as an .ics file instead of a text/calendar alternative; read that too.
-        if (text is null && m.Attachments.FirstOrDefault(IsCalendarFile) is { } file
+        // The stored size first: a stranger's ".ics" of 50 MB was decoded whole each time the card was shown.
+        if (text is null && m.Attachments.FirstOrDefault(IsCalendarFile) is { } file && file.Size <= ICalendar.MaxLength
             && await store.GetPartAsync(access, messageId, file.PartPath, ct) is { } part && part.Content.Length <= ICalendar.MaxLength)
         {
             text = System.Text.Encoding.UTF8.GetString(part.Content);
