@@ -19,6 +19,7 @@
 - BUG-234: quyền chỉ gửi trên hộp thư dùng chung không còn thấy người gửi gần đây và danh sách tạm ẩn; rà 137 endpoint `[SelfGuarded]` không thấy lỗi nặng hơn. Nhóm 5, 6 xanh.
 - Sau BUG-250..258: fuzz `smtp` 60 giây (seed 20261221), `imap` và `dkim` 90 giây (seed 20261222) sạch; interop DKIM với dkimpy 10/10.
 - Fuzz 17 đích × 30 giây với seed 20261220 sạch (2026-12-20); e2e đủ bộ (trừ org-apps, migration-real) xanh ở 1366/375 px sau react-router 7.
+- BUG-289: upload và link tải tệp lớn giải mã thẳng từ S3 theo luồng (64 KB), không giữ khúc 8 MB.
 - BUG-288: báo cáo lừa đảo và phát hành thư cách ly giữ chỗ trong ngân sách bộ nhớ của API.
 - BUG-287: dispatcher giữ chỗ bộ nhớ theo kích thước tệp thật, không theo số client khai trong nháp.
 - BUG-286: tải tệp đính kèm và zip giải mã qua tệp tạm, không giữ cả tệp trong RAM.

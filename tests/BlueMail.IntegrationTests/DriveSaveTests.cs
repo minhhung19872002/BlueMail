@@ -259,7 +259,7 @@ public sealed class DriveSaveTests(StackFixture stack)
 
             allocated = GC.GetTotalAllocatedBytes(precise: true) - before;
             total.Should().Be(drive.BigLength);
-            allocated.Should().BeLessThan(80L * 1024 * 1024, "read back chunk by chunk");
+            allocated.Should().BeLessThan(16L * 1024 * 1024, "decrypted as it arrives, not a chunk of 8 MB at a time (BUG-289)");
         }
         finally
         {

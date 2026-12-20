@@ -76,13 +76,13 @@ public abstract class ChunkedObjectStore(IAmazonS3 s3, TenantKeyProvider keys, s
         var key = await keys.GetAsync(tenantId, ct);
         for (var i = 0; i < chunks; i++)
         {
+            // Decrypted as it arrives (64 KB at a time): a chunk of 8 MB read whole for each download of a public large-file link let
+            // a few slow downloads hold hundreds of MB of the API (BUG-289).
             using var obj = await s3.GetObjectAsync(bucket, Key(tenantId, uploadId, i), ct);
-            using var ms = new MemoryStream(obj.ContentLength is > 0 and <= int.MaxValue ? (int)obj.ContentLength : 0);
-            await obj.ResponseStream.CopyToAsync(ms, ct);
-            var bytes = ms.GetBuffer(); // the chunk once, not copied again (BUG-284)
-            var h = ChunkedAead.ReadHeader(bytes);
-            var body = new MemoryStream(bytes, ChunkedAead.HeaderSize, (int)ms.Length - ChunkedAead.HeaderSize);
-            await ChunkedAead.DecryptAsync(body, h, 0, h.Chunks - 1, output, key, tenantId, Binding(uploadId, i), 0, h.PlaintextLength, ct);
+            var header = new byte[ChunkedAead.HeaderSize];
+            await obj.ResponseStream.ReadExactlyAsync(header, ct);
+            var h = ChunkedAead.ReadHeader(header);
+            await ChunkedAead.DecryptAsync(obj.ResponseStream, h, 0, h.Chunks - 1, output, key, tenantId, Binding(uploadId, i), 0, h.PlaintextLength, ct);
         }
     }
 
