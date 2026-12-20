@@ -27,6 +27,17 @@ public sealed class SafeHttpFetcher : IDisposable
     public const long MaxBytes = 10L * 1024 * 1024;
     public const int MaxRedirects = 5;
 
+    /// <summary>
+    /// Images downloaded at once by the process, and how long a request waits for its turn. One message can name hundreds of
+    /// images of up to <see cref="MaxBytes"/>, which a browser asks for at once over HTTP/2: each was held in memory twice, so a
+    /// few dozen ran the API (512 MB on the VM) out of memory for everyone (BUG-280).
+    /// </summary>
+    public const int MaxDownloads = 4;
+    public static readonly TimeSpan TurnWait = TimeSpan.FromSeconds(20);
+
+    /// <summary>The cache of fetched images (it was 200 MB, more than the API has to spare).</summary>
+    public const long CacheBytes = 32L * 1024 * 1024;
+
     private static readonly HashSet<string> ImageTypes = new(StringComparer.OrdinalIgnoreCase)
     {
         // No SVG: it is a document format that can carry script if opened directly.
@@ -34,7 +45,8 @@ public sealed class SafeHttpFetcher : IDisposable
     };
 
     private readonly HttpClient _http;
-    private readonly MemoryCache _cache = new(new MemoryCacheOptions { SizeLimit = 200L * 1024 * 1024 });
+    private readonly MemoryCache _cache = new(new MemoryCacheOptions { SizeLimit = CacheBytes });
+    private readonly SemaphoreSlim _downloads = new(MaxDownloads, MaxDownloads);
     private readonly Func<string, CancellationToken, Task<IPAddress[]>> _resolve;
 
     public SafeHttpFetcher(Func<string, CancellationToken, Task<IPAddress[]>>? resolve = null)
@@ -45,6 +57,13 @@ public sealed class SafeHttpFetcher : IDisposable
         handler.PooledConnectionLifetime = TimeSpan.FromMinutes(2);
         _http = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(15), MaxResponseContentBufferSize = MaxBytes };
         _http.DefaultRequestHeaders.UserAgent.ParseAdd("BlueMail-ImageProxy/1.0");
+    }
+
+    /// <summary>Tests: another handler in place of the public-only one (the address checks are then the handler's).</summary>
+    internal SafeHttpFetcher(HttpMessageHandler handler)
+    {
+        _resolve = (host, ct) => Dns.GetHostAddressesAsync(host, ct);
+        _http = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(15), MaxResponseContentBufferSize = MaxBytes };
     }
 
     /// <summary>
@@ -200,6 +219,23 @@ public sealed class SafeHttpFetcher : IDisposable
             throw new FetchException(FetchFailure.BadUrl);
         }
 
+        if (!await _downloads.WaitAsync(TurnWait, ct))
+        {
+            throw new FetchException(FetchFailure.Upstream); // busy: the browser shows a broken image, the page stays
+        }
+
+        try
+        {
+            return await DownloadAsync(url, uri, ct);
+        }
+        finally
+        {
+            _downloads.Release();
+        }
+    }
+
+    private async Task<FetchedImage> DownloadAsync(string url, Uri uri, CancellationToken ct)
+    {
         for (var hop = 0; hop <= MaxRedirects; hop++)
         {
             using var req = new HttpRequestMessage(HttpMethod.Get, uri);
@@ -254,7 +290,7 @@ public sealed class SafeHttpFetcher : IDisposable
                 }
 
                 await using var body = await resp.Content.ReadAsStreamAsync(ct);
-                using var ms = new MemoryStream();
+                using var ms = new MemoryStream(resp.Content.Headers.ContentLength is { } known and > 0 ? (int)known : 0);
                 var buf = new byte[81920];
                 int n;
                 while ((n = await body.ReadAsync(buf, ct)) > 0)
@@ -267,7 +303,7 @@ public sealed class SafeHttpFetcher : IDisposable
                     ms.Write(buf, 0, n);
                 }
 
-                var image = new FetchedImage(ms.ToArray(), type.ToLowerInvariant());
+                var image = new FetchedImage(ms.Length == ms.Capacity ? ms.GetBuffer() : ms.ToArray(), type.ToLowerInvariant());
                 _cache.Set(url, image, new MemoryCacheEntryOptions { Size = image.Content.Length + 256, AbsoluteExpirationRelativeToNow = TimeSpan.FromHours(6) });
                 return image;
             }
@@ -444,5 +480,6 @@ public sealed class SafeHttpFetcher : IDisposable
     {
         _http.Dispose();
         _cache.Dispose();
+        _downloads.Dispose();
     }
 }

@@ -129,6 +129,52 @@ public class SafeHttpFetcherTests
     }
 
     [Fact]
+    public async Task Only_a_few_images_are_downloaded_at_once()
+    {
+        // BUG-280: every image of a message downloaded at once (up to 10 MB each, held twice): a few dozen ran the API out of memory.
+        SafeHttpFetcher.CacheBytes.Should().BeLessThanOrEqualTo(32L * 1024 * 1024);
+        var gate = new SlowImages();
+        using var f = new SafeHttpFetcher(gate);
+        var all = Enumerable.Range(0, 20).Select(i => f.FetchAsync($"https://images.example/{i}.png", default)).ToList();
+        await Task.Delay(500);
+        gate.Release();
+        await Task.WhenAll(all);
+        gate.MostAtOnce.Should().BeLessThanOrEqualTo(SafeHttpFetcher.MaxDownloads);
+        all.Should().OnlyContain(t => t.Result.Content.Length == 1000);
+    }
+
+    private sealed class SlowImages : HttpMessageHandler
+    {
+        private readonly TaskCompletionSource _go = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private int _now;
+
+        public int MostAtOnce { get; private set; }
+
+        public void Release() => _go.TrySetResult();
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var now = Interlocked.Increment(ref _now);
+            lock (_go)
+            {
+                MostAtOnce = Math.Max(MostAtOnce, now);
+            }
+
+            try
+            {
+                await _go.Task.WaitAsync(cancellationToken);
+                var content = new ByteArrayContent(new byte[1000]);
+                content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("image/png");
+                return new HttpResponseMessage(HttpStatusCode.OK) { Content = content };
+            }
+            finally
+            {
+                Interlocked.Decrement(ref _now);
+            }
+        }
+    }
+
+    [Fact]
     public async Task Literal_metadata_address_is_refused()
     {
         using var f = new SafeHttpFetcher();
