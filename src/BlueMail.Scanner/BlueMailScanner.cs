@@ -295,7 +295,7 @@ public sealed class BlueMailScanner(ScannerPolicy? policy = null) : IFileScanner
                 {
                     if (isOoxml && e.FullName.EndsWith(".rels", StringComparison.OrdinalIgnoreCase))
                     {
-                        foreach (var f in OfficeOpenXml.AnalyzeRelationships(entryPath, DecodeText(inner.ToArray())))
+                        foreach (var f in OfficeOpenXml.AnalyzeRelationships(entryPath, DecodeText(ReadUpTo(inner, Policy.MaxInspectBytes))))
                         {
                             ctx.Add(f.Code, f.Severity, f.Path, f.Detail);
                         }
@@ -305,7 +305,7 @@ public sealed class BlueMailScanner(ScannerPolicy? policy = null) : IFileScanner
 
                     if (isOoxml && e.FullName.EndsWith(".xml", StringComparison.OrdinalIgnoreCase))
                     {
-                        foreach (var f in OfficeOpenXml.AnalyzeDocumentPart(entryPath, DecodeText(inner.ToArray())))
+                        foreach (var f in OfficeOpenXml.AnalyzeDocumentPart(entryPath, DecodeText(ReadUpTo(inner, Policy.MaxInspectBytes))))
                         {
                             ctx.Add(f.Code, f.Severity, f.Path, f.Detail);
                         }
@@ -323,9 +323,9 @@ public sealed class BlueMailScanner(ScannerPolicy? policy = null) : IFileScanner
     }
 
     /// <summary>Decompresses one entry, counting real output bytes against the budget (headers can lie).</summary>
-    private MemoryStream? Extract(Context ctx, ZipArchiveEntry e, string entryPath)
+    private Stream? Extract(Context ctx, ZipArchiveEntry e, string entryPath)
     {
-        var ms = new MemoryStream();
+        Stream ms = new MemoryStream();
         try
         {
             using var src = e.Open();
@@ -344,7 +344,7 @@ public sealed class BlueMailScanner(ScannerPolicy? policy = null) : IFileScanner
 
                 if (ms.Length < Policy.MaxInspectBytes)
                 {
-                    ms.Write(buf, 0, (int)Math.Min(n, Policy.MaxInspectBytes - ms.Length));
+                    ms = Spool(ms, buf, (int)Math.Min(n, Policy.MaxInspectBytes - ms.Length));
                 }
             }
         }
@@ -394,7 +394,7 @@ public sealed class BlueMailScanner(ScannerPolicy? policy = null) : IFileScanner
             return;
         }
 
-        var ms = new MemoryStream();
+        Stream ms = new MemoryStream();
         try
         {
             using var gz = new GZipStream(s, CompressionMode.Decompress, leaveOpen: true);
@@ -406,18 +406,20 @@ public sealed class BlueMailScanner(ScannerPolicy? policy = null) : IFileScanner
                 if (ctx.Decompressed > Policy.MaxUncompressedBytes)
                 {
                     ctx.Add(ScanCodes.ArchiveBomb, ScanStatus.Malicious, path, "gzip expands beyond the limit");
+                    ms.Dispose();
                     return;
                 }
 
                 if (ms.Length < Policy.MaxInspectBytes)
                 {
-                    ms.Write(buf, 0, (int)Math.Min(n, Policy.MaxInspectBytes - ms.Length));
+                    ms = Spool(ms, buf, (int)Math.Min(n, Policy.MaxInspectBytes - ms.Length));
                 }
             }
         }
         catch (Exception ex) when (ex is InvalidDataException or IOException) // ZLibException is an IOException (BUG-073)
         {
             ctx.Add(ScanCodes.ArchiveUnreadable, ScanStatus.Suspicious, path);
+            ms.Dispose();
             return;
         }
 
@@ -426,6 +428,37 @@ public sealed class BlueMailScanner(ScannerPolicy? policy = null) : IFileScanner
             ms.Position = 0;
             Scan(ctx, ms, innerName, path + "/" + (innerName.Length > 0 ? innerName : "(gzip content)"), depth + 1);
         }
+    }
+
+    /// <summary>In memory up to this size; larger extracted members go to a temporary file.</summary>
+    internal const int SpoolMemoryBytes = 1024 * 1024;
+
+    /// <summary>
+    /// Appends to an extracted member. Nested archives hold one member per level while the next is read: kept in memory, a
+    /// 1.8 MB zip of stored zips made the MX (384 MiB) hold 240 MB for one stranger's message (BUG-294).
+    /// </summary>
+    private static Stream Spool(Stream dest, byte[] buf, int n)
+    {
+        if (dest is MemoryStream ms && ms.Length + n > SpoolMemoryBytes)
+        {
+            var file = new FileStream(Path.GetTempFileName(), FileMode.Create, FileAccess.ReadWrite, FileShare.None, 81920, FileOptions.DeleteOnClose);
+            try
+            {
+                ms.Position = 0;
+                ms.CopyTo(file);
+            }
+            catch
+            {
+                file.Dispose();
+                throw;
+            }
+
+            ms.Dispose();
+            dest = file;
+        }
+
+        dest.Write(buf, 0, n);
+        return dest;
     }
 
     private static byte[] ReadUpTo(Stream s, int max)
