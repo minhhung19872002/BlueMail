@@ -271,7 +271,11 @@ public partial class RulesTests(StackFixture stack)
             {
                 TenantId = tenant, MailboxId = mailbox, Name = $"L{i}", UidValidity = i + 1, UidNext = 1,
             }));
-            return await db.SaveChangesAsync();
+            var saved = await db.SaveChangesAsync();
+            // Made over days: MaxLabels is the bound under test, not MaxNewLabelsPerDay (BUG-329).
+            await db.Labels.IgnoreQueryFilters().Where(l => l.MailboxId == mailbox && l.SystemKey == null)
+                .ExecuteUpdateAsync(l => l.SetProperty(x => x.CreatedAt, DateTimeOffset.UtcNow.AddDays(-2)));
+            return saved;
         });
 
         using var go = new SemaphoreSlim(0);

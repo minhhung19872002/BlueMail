@@ -247,6 +247,7 @@ internal sealed class LabelConfig : IEntityTypeConfiguration<Label>
         b.Property(x => x.ColorText).HasMaxLength(16);
         b.HasIndex(x => new { x.MailboxId, x.ParentId, x.Name }).IsUnique().HasFilter(Sql.NotDeleted).AreNullsDistinct(false);
         b.HasIndex(x => new { x.MailboxId, x.SystemKey }).IsUnique().HasFilter("system_key IS NOT NULL AND deleted_at IS NULL");
+        b.HasIndex(x => new { x.MailboxId, x.CreatedAt }); // labels made in a day, deleted ones too (BUG-329)
         b.HasOne<Mailbox>().WithMany().HasForeignKey(x => x.MailboxId).OnDelete(DeleteBehavior.Cascade);
         b.HasOne<Label>().WithMany().HasForeignKey(x => x.ParentId).OnDelete(DeleteBehavior.Restrict);
     }

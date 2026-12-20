@@ -449,6 +449,13 @@ public sealed partial class PgMailStore
     /// <summary>How deep user labels nest; IMAP folder paths are built this many levels up.</summary>
     public const int MaxLabelDepth = 32;
 
+    /// <summary>
+    /// User labels one mailbox makes in a day, deleted ones included (BUG-329). A deleted label stays (UIDVALIDITY must keep
+    /// growing past it, and removing one costs a scan of every message_labels partition), and <see cref="MaxLabels"/> counts
+    /// the live ones only: creating and deleting labels in a loop grew mail.labels without end.
+    /// </summary>
+    public const int MaxNewLabelsPerDay = 2000;
+
     public async Task<Guid> CreateLabelAsync(MailboxAccess access, string name, Guid? parentId, string? colorBg, string? colorText, CancellationToken ct = default)
     {
         access.Require(MailboxRights.Write);
@@ -473,6 +480,13 @@ public sealed partial class PgMailStore
         }
 
         if (tree.Count >= MaxLabels || depth > MaxLabelDepth)
+        {
+            throw new LabelLimitException();
+        }
+
+        var since = DateTimeOffset.UtcNow.AddDays(-1);
+        if (await db.Labels.IgnoreQueryFilters().Where(l => l.MailboxId == access.MailboxId && l.SystemKey == null && l.CreatedAt > since)
+                .OrderBy(l => l.CreatedAt).Take(MaxNewLabelsPerDay).CountAsync(ct) >= MaxNewLabelsPerDay)
         {
             throw new LabelLimitException();
         }

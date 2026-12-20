@@ -19,6 +19,7 @@
 - BUG-234: quyền chỉ gửi trên hộp thư dùng chung không còn thấy người gửi gần đây và danh sách tạm ẩn; rà 137 endpoint `[SelfGuarded]` không thấy lỗi nặng hơn. Nhóm 5, 6 xanh.
 - Sau BUG-250..258: fuzz `smtp` 60 giây (seed 20261221), `imap` và `dkim` 90 giây (seed 20261222) sạch; interop DKIM với dkimpy 10/10.
 - Fuzz 17 đích × 30 giây với seed 20261220 sạch (2026-12-20); e2e đủ bộ (trừ org-apps, migration-real) xanh ở 1366/375 px sau react-router 7.
+- BUG-329: Mỗi hộp thư tạo tối đa 2000 nhãn một ngày, tính cả nhãn đã xóa.
 - BUG-328: Dòng người dùng tự xóa (bộ lọc, danh sách chặn/an toàn, nhóm, chia sẻ, công việc…) được xóa hẳn sau 90 ngày; gộp danh bạ xóa hẳn bản trùng.
 - BUG-327: Lịch mỗi người tối đa 50 000 mục; mục đã xóa được dọn sau 90 ngày.
 - BUG-326: Mô hình Bayes của người dùng/tổ chức có trần số token; rút lại bài học xóa token không còn đếm.

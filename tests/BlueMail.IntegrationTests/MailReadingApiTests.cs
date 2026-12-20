@@ -241,6 +241,9 @@ public class MailReadingApiTests(StackFixture stack)
                 TenantId = tenant, MailboxId = mailbox, Name = "Đầy " + i, UidValidity = 1_000_000 + i,
             }));
             await db.SaveChangesAsync();
+            // Made over days, so that only MaxLabels refuses the next one (not MaxNewLabelsPerDay, BUG-329).
+            await db.Labels.IgnoreQueryFilters().Where(l => l.MailboxId == mailbox && l.SystemKey == null)
+                .ExecuteUpdateAsync(l => l.SetProperty(x => x.CreatedAt, DateTimeOffset.UtcNow.AddDays(-2)));
         }
 
         var full = await api.PostAsJsonAsync("/api/v1/mail/labels", new { name = "Một nữa" });
@@ -248,6 +251,49 @@ public class MailReadingApiTests(StackFixture stack)
         (await full.Content.ReadAsStringAsync()).Should().Contain("too_many_labels");
         (await Data(await api.GetAsync("/api/v1/mail/labels"))).GetProperty("labels").EnumerateArray()
             .Count(l => l.GetProperty("systemKey").ValueKind == JsonValueKind.Null).Should().Be(PgMailStore.MaxLabels);
+    }
+
+    [Fact]
+    public async Task A_mailbox_makes_a_bounded_number_of_labels_a_day_deleted_ones_included()
+    {
+        // BUG-329: MaxLabels counts live labels and deleted ones stay, so creating and deleting in a loop grew mail.labels for ever.
+        Guid tenant, mailbox;
+        await using (var scope = stack.ApiScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<BlueMailDbContext>();
+            tenant = await db.Users.IgnoreQueryFilters().Where(x => x.PrimaryEmail == "lan@bluemail.test").Select(x => x.TenantId).SingleAsync();
+        }
+
+        var sub = Guid.NewGuid();
+        var email = $"nhan-{sub.ToString("N")[..8]}@bluemail.test";
+        using var api = stack.BlueIdClient(stack.BlueId.UserToken(sub.ToString(), tenant.ToString(), email, licenses: ["mail.standard"]));
+        (await api.GetAsync("/api/v1/me")).EnsureSuccessStatusCode();
+        var made = (await Data(await api.PostAsJsonAsync("/api/v1/mail/labels", new { name = "Made" }))).GetGuid();
+        (await api.DeleteAsync($"/api/v1/mail/labels/{made}")).IsSuccessStatusCode.Should().BeTrue();
+        await using (var scope = stack.ApiScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<BlueMailDbContext>();
+            mailbox = await db.Mailboxes.IgnoreQueryFilters().Where(m => m.OwnerId == sub).Select(m => m.Id).SingleAsync();
+            db.Labels.AddRange(Enumerable.Range(0, PgMailStore.MaxNewLabelsPerDay - 2).Select(i => new Label
+            {
+                TenantId = tenant, MailboxId = mailbox, Name = "Gone " + i, UidValidity = 2_000_000 + i, DeletedAt = DateTimeOffset.UtcNow,
+            }));
+            await db.SaveChangesAsync();
+        }
+
+        (await api.PostAsJsonAsync("/api/v1/mail/labels", new { name = "Last of the day" })).IsSuccessStatusCode.Should().BeTrue();
+        var refused = await api.PostAsJsonAsync("/api/v1/mail/labels", new { name = "One more" });
+        refused.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await refused.Content.ReadAsStringAsync()).Should().Contain("too_many_labels");
+
+        await using (var scope = stack.ApiScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<BlueMailDbContext>();
+            await db.Labels.IgnoreQueryFilters().Where(l => l.MailboxId == mailbox && l.SystemKey == null)
+                .ExecuteUpdateAsync(l => l.SetProperty(x => x.CreatedAt, DateTimeOffset.UtcNow.AddDays(-2)));
+        }
+
+        (await api.PostAsJsonAsync("/api/v1/mail/labels", new { name = "Next day" })).IsSuccessStatusCode.Should().BeTrue();
     }
 
     private static async Task<JsonElement> Data(HttpResponseMessage r)

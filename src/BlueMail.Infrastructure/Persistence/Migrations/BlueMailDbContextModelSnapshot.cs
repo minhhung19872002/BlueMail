@@ -4079,6 +4079,9 @@ namespace BlueMail.Infrastructure.Persistence.Migrations
                     b.HasIndex("ParentId")
                         .HasDatabaseName("ix_labels_parent_id");
 
+                    b.HasIndex("MailboxId", "CreatedAt")
+                        .HasDatabaseName("ix_labels_mailbox_id_created_at");
+
                     b.HasIndex("MailboxId", "SystemKey")
                         .IsUnique()
                         .HasDatabaseName("ix_labels_mailbox_id_system_key")
