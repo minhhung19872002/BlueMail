@@ -279,6 +279,42 @@ public class CalendarTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task Ended_snoozes_and_finished_jobs_leave_the_database_after_a_while()
+    {
+        // BUG-330: every snooze and every filter or bulk job added a row for good.
+        await using var scope = stack.ApiScope();
+        var db = scope.ServiceProvider.GetRequiredService<BlueMail.Infrastructure.Persistence.BlueMailDbContext>();
+        var (user, tenant) = await db.Users.IgnoreQueryFilters().Where(u => u.PrimaryEmail == "sofia@acme.test").Select(u => new ValueTuple<Guid, Guid>(u.Id, u.TenantId)).SingleAsync();
+        var mailbox = await db.Mailboxes.IgnoreQueryFilters().Where(m => m.OwnerId == user).Select(m => m.Id).FirstAsync();
+        var old = DateTimeOffset.UtcNow - Application.Jobs.PeriodicJobs.HistoryKept - TimeSpan.FromDays(1);
+        var ids = Enumerable.Range(0, 5).Select(_ => Guid.NewGuid()).ToArray();
+        await db.Database.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO mail.snoozes (id, tenant_id, user_id, mailbox_id, thread_id, until_at, status, created_at, woken_at) VALUES
+              ({ids[0]}, {tenant}, {user}, {mailbox}, {Guid.NewGuid()}, {old}, 'CANCELLED', {old}, NULL),
+              ({ids[1]}, {tenant}, {user}, {mailbox}, {Guid.NewGuid()}, {old}, 'WOKEN', {old}, now()),
+              ({ids[2]}, {tenant}, {user}, {mailbox}, {Guid.NewGuid()}, {DateTimeOffset.UtcNow.AddDays(400)}, 'ACTIVE', {old}, NULL)
+            """);
+        await db.Database.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO mail.bulk_jobs (id, tenant_id, user_id, mailbox_id, action, status, total, done, created_at, finished_at) VALUES
+              ({ids[3]}, {tenant}, {user}, {mailbox}, 'archive', 'DONE', 1, 1, {old}, {old}),
+              ({ids[4]}, {tenant}, {user}, {mailbox}, 'archive', 'DONE', 1, 1, {old}, now())
+            """);
+        try
+        {
+            await stack.Api.Services.GetRequiredService<Application.Jobs.PeriodicJobs>().PurgeTrashAndSpamAsync(default);
+            var snoozes = await db.Snoozes.IgnoreQueryFilters().Where(x => ids.Contains(x.Id)).Select(x => x.Id).ToListAsync();
+            snoozes.Should().BeEquivalentTo([ids[1], ids[2]], "an old cancelled snooze goes; one woken lately and an active one stay");
+            var jobs = await db.BulkMailJobs.IgnoreQueryFilters().Where(x => ids.Contains(x.Id)).Select(x => x.Id).ToListAsync();
+            jobs.Should().BeEquivalentTo([ids[4]], "a job finished long ago goes");
+        }
+        finally
+        {
+            await db.Snoozes.IgnoreQueryFilters().Where(x => ids.Contains(x.Id)).ExecuteDeleteAsync();
+            await db.BulkMailJobs.IgnoreQueryFilters().Where(x => ids.Contains(x.Id)).ExecuteDeleteAsync();
+        }
+    }
+
+    [Fact]
     public async Task Validation_ownership_and_all_day_events()
     {
         using var sofia = await Client("sofia@acme.test");

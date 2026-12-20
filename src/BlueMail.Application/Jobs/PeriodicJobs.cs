@@ -210,7 +210,34 @@ public sealed class PeriodicJobs(IServiceScopeFactory scopes, ILogger<PeriodicJo
         {
             log.LogInformation("Deleted {Count} filters, lists, shares, groups and tasks deleted over 90 days ago", rows);
         }
+
+        // History nothing reads (BUG-330): snoozes that ended (snoozing a conversation again ends the earlier one) and finished
+        // filter and bulk jobs (their progress is read while they run). Each snooze or job added a row for good.
+        var history = 0;
+        var ended = DateTimeOffset.UtcNow - HistoryKept;
+        foreach (var sql in new[]
+                 {
+                     "DELETE FROM mail.snoozes WHERE id IN (SELECT id FROM mail.snoozes WHERE status <> 'ACTIVE' AND coalesce(woken_at, created_at) < @before LIMIT 1000)",
+                     "DELETE FROM mail.filter_jobs WHERE id IN (SELECT id FROM mail.filter_jobs WHERE finished_at < @before LIMIT 1000)",
+                     "DELETE FROM mail.bulk_jobs WHERE id IN (SELECT id FROM mail.bulk_jobs WHERE finished_at < @before LIMIT 1000)",
+                 })
+        {
+            do
+            {
+                n = await db.Database.ExecuteSqlRawAsync(sql, [new Npgsql.NpgsqlParameter("before", ended)], ct);
+                history += n;
+            }
+            while (n == 1000 && !ct.IsCancellationRequested);
+        }
+
+        if (history > 0)
+        {
+            log.LogInformation("Deleted {Count} ended snoozes and finished jobs", history);
+        }
     }
+
+    /// <summary>How long ended snoozes and finished filter/bulk jobs stay (BUG-330).</summary>
+    public static readonly TimeSpan HistoryKept = TimeSpan.FromDays(30);
 
     /// <summary>
     /// What people add and delete themselves, deleted by setting deleted_at: the bounds on each (MaxFilters, MaxShares, …) count
