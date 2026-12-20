@@ -199,6 +199,49 @@ public class CalendarTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task A_calendar_holds_a_bounded_number_of_items_and_deleted_ones_go_after_a_while()
+    {
+        // BUG-327: nothing bounded a person's calendar items, and deleted ones were kept forever.
+        using var sofia = await Client("sofia@acme.test");
+        await using var scope = stack.ApiScope();
+        var db = scope.ServiceProvider.GetRequiredService<BlueMail.Infrastructure.Persistence.BlueMailDbContext>();
+        var (user, tenant) = await db.Users.IgnoreQueryFilters().Where(u => u.PrimaryEmail == "sofia@acme.test").Select(u => new ValueTuple<Guid, Guid>(u.Id, u.TenantId)).SingleAsync();
+        var live = await db.CalendarItems.IgnoreQueryFilters().CountAsync(x => x.UserId == user && x.DeletedAt == null);
+        var fill = Application.Features.Calendar.CalendarLimits.MaxItems - live;
+        var day = new DateTimeOffset(2027, 3, 1, 9, 0, 0, TimeSpan.Zero);
+        object Event(string summary) => new { summary, start = day, end = day.AddHours(1), allDay = false };
+        try
+        {
+            await db.Database.ExecuteSqlInterpolatedAsync($"""
+                INSERT INTO cal.events (tenant_id, user_id, uid, sequence, summary, start_at, end_at, all_day, time_zone, exception_dates, is_organizer, attendees, status)
+                SELECT {tenant}, {user}, 'bug327-' || g, 0, 'filler', {day}, {day.AddHours(1)}, false, 'UTC', ARRAY[]::timestamptz[], true, '[]', 'CONFIRMED'
+                FROM generate_series(1, {fill}) g
+                """);
+            var refused = await sofia.PostAsJsonAsync("/api/v1/calendar/events", Event("one too many"));
+            refused.StatusCode.Should().Be(HttpStatusCode.BadRequest, await refused.Content.ReadAsStringAsync());
+            (await refused.Content.ReadAsStringAsync()).Should().Contain("too_many_events");
+
+            // A deleted item frees its place at once and leaves the database after DeletedKept.
+            var oldest = await db.CalendarItems.IgnoreQueryFilters().Where(x => x.UserId == user && x.Uid == "bug327-1").Select(x => x.Id).SingleAsync();
+            (await sofia.DeleteAsync($"/api/v1/calendar/events/{oldest}")).IsSuccessStatusCode.Should().BeTrue();
+            var created = await sofia.PostAsJsonAsync("/api/v1/calendar/events", Event("fits again"));
+            created.IsSuccessStatusCode.Should().BeTrue(await created.Content.ReadAsStringAsync());
+
+            await db.CalendarItems.IgnoreQueryFilters().Where(x => x.Id == oldest)
+                .ExecuteUpdateAsync(x => x.SetProperty(e => e.DeletedAt, DateTimeOffset.UtcNow - Application.Features.Calendar.CalendarLimits.DeletedKept - TimeSpan.FromDays(1)));
+            var recent = await db.CalendarItems.IgnoreQueryFilters().Where(x => x.UserId == user && x.Uid == "bug327-2").Select(x => x.Id).SingleAsync();
+            await db.CalendarItems.IgnoreQueryFilters().Where(x => x.Id == recent).ExecuteUpdateAsync(x => x.SetProperty(e => e.DeletedAt, DateTimeOffset.UtcNow.AddDays(-1)));
+            await stack.Api.Services.GetRequiredService<Application.Jobs.PeriodicJobs>().PurgeTrashAndSpamAsync(default);
+            (await db.CalendarItems.IgnoreQueryFilters().AnyAsync(x => x.Id == oldest)).Should().BeFalse("deleted over DeletedKept ago");
+            (await db.CalendarItems.IgnoreQueryFilters().AnyAsync(x => x.Id == recent)).Should().BeTrue("deleted a day ago");
+        }
+        finally
+        {
+            await db.CalendarItems.IgnoreQueryFilters().Where(x => x.UserId == user && (x.Uid.StartsWith("bug327-") || x.Summary == "fits again")).ExecuteDeleteAsync();
+        }
+    }
+
+    [Fact]
     public async Task Validation_ownership_and_all_day_events()
     {
         using var sofia = await Client("sofia@acme.test");

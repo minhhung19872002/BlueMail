@@ -258,6 +258,12 @@ internal sealed partial class ImportRun
                         continue;
                     }
 
+                    if (!await CalendarLimits.HasRoomAsync(_db, job.UserId, ct))
+                    {
+                        counts.Skipped++; // BUG-327, as the web
+                        continue;
+                    }
+
                     target = _db.CalendarItems.Add(new CalendarItem { Id = Guid.NewGuid(), TenantId = job.TenantId, UserId = job.UserId, Uid = uid, CreatedAt = DateTimeOffset.UtcNow }).Entity;
                     counts.Imported++;
                 }

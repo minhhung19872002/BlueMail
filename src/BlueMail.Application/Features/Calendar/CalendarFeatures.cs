@@ -43,6 +43,18 @@ public sealed record EventOccurrenceDto(
 
 public static class CalendarLimits
 {
+    /// <summary>
+    /// Items one calendar holds (BUG-327). Nothing bounded them and they are outside the mailbox quota: a loop of creates,
+    /// invitations answered or bookings found in mail grew a person's calendar, and every view of it, without end.
+    /// </summary>
+    public const int MaxItems = 50_000;
+
+    /// <summary>How long a deleted item stays (a REFRESH of a deleted meeting is answered with its cancellation, BUG-327).</summary>
+    public static readonly TimeSpan DeletedKept = TimeSpan.FromDays(90);
+
+    public static async Task<bool> HasRoomAsync(BlueMailDbContext db, Guid userId, CancellationToken ct) =>
+        await db.CalendarItems.IgnoreQueryFilters().Where(x => x.UserId == userId && x.DeletedAt == null).OrderBy(x => x.Id).Take(MaxItems).CountAsync(ct) < MaxItems;
+
     public static readonly TimeSpan MaxWindow = TimeSpan.FromDays(400);
     public const int MaxAttendees = 100;
     public static readonly string[] Colors = ["blue", "green", "red", "purple", "orange", "teal", "gray"];
@@ -289,6 +301,11 @@ public sealed class SaveEventHandler(BlueMailDbContext db, ICurrentUser me, Cale
         }
         else
         {
+            if (!await CalendarLimits.HasRoomAsync(db, owner, ct))
+            {
+                throw AppException.BadRequest("too_many_events");
+            }
+
             e = new CalendarItem
             {
                 Id = Guid.NewGuid(), TenantId = me.TenantId, UserId = owner, Uid = Guid.NewGuid().ToString("N") + "@bluemail",
@@ -480,6 +497,11 @@ public sealed class Calendars(BlueMailDbContext db, SystemMail mail, BmSettings 
             .FirstOrDefaultAsync(x => x.TenantId == tenantId && x.UserId == userId && x.Uid == e.Uid && x.DeletedAt == null, ct);
         if (item is null)
         {
+            if (!await CalendarLimits.HasRoomAsync(db, userId, ct))
+            {
+                throw AppException.BadRequest("too_many_events");
+            }
+
             item = new CalendarItem { Id = Guid.NewGuid(), TenantId = tenantId, UserId = userId, Uid = e.Uid };
             db.CalendarItems.Add(item);
         }

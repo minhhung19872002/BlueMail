@@ -256,6 +256,11 @@ public sealed class ReservationImporter(BlueMailDbContext db, PgMailStore store)
                 continue; // already on the calendar
             }
 
+            if (!await CalendarLimits.HasRoomAsync(db, access.ActorUserId, ct))
+            {
+                break; // a full calendar takes no more (BUG-327)
+            }
+
             var summary = JsonStringLocalizerFactory.Format(JsonStringLocalizerFactory.Get("reservation." + r.Kind, culture), culture, r.Args).Trim();
             var number = r.Number is null ? "" : JsonStringLocalizerFactory.Format(JsonStringLocalizerFactory.Get("reservation.number", culture), culture,
                 new Dictionary<string, object?> { ["number"] = r.Number }) + "\n";

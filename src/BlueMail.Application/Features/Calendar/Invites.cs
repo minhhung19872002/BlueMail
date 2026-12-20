@@ -402,6 +402,11 @@ public sealed class Invites(PgMailStore store, BlueMailDbContext db, SystemMail 
                 throw AppException.BadRequest("invite_no_occurrence");
             }
 
+            if (!await CalendarLimits.HasRoomAsync(db, series.UserId, ct))
+            {
+                throw AppException.BadRequest("too_many_events");
+            }
+
             series.ExceptionDates = [.. series.ExceptionDates, occurrence];
             series.Sequence++;
             split = new CalendarItem

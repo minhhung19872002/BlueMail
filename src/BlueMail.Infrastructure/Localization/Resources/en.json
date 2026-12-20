@@ -372,6 +372,7 @@
   "error.event_cancelled": "This meeting was cancelled.",
   "error.invalid_address": "This is not a valid email address.",
   "error.task_not_found": "This task no longer exists.",
+  "error.too_many_events": "Your calendar has too many items; delete some first.",
   "error.too_many_tasks": "You have too many open tasks; complete or delete some first.",
   "error.invalid_date": "This date is not valid.",
   "error.calendar_not_shared": "This calendar is not shared with you.",

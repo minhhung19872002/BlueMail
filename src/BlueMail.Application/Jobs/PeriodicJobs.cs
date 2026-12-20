@@ -162,6 +162,27 @@ public sealed class PeriodicJobs(IServiceScopeFactory scopes, ILogger<PeriodicJo
         {
             log.LogInformation("Deleted {Count} label change rows past their use", pruned);
         }
+
+        // Deleted calendar items, kept for a while (a REFRESH of a deleted meeting gets its cancellation), then gone (BUG-327).
+        var db = scope.ServiceProvider.GetRequiredService<BlueMailDbContext>();
+        var calendar = 0;
+        var before = DateTimeOffset.UtcNow - Features.Calendar.CalendarLimits.DeletedKept;
+        do
+        {
+            n = (await db.Database.SqlQuery<int>($"""
+                WITH gone AS (
+                  DELETE FROM cal.events WHERE id IN (SELECT id FROM cal.events WHERE deleted_at < {before} LIMIT 1000) RETURNING id),
+                bookings AS (DELETE FROM cal.room_bookings WHERE event_id IN (SELECT id FROM gone) RETURNING 1)
+                SELECT count(*)::int AS value FROM gone
+                """).ToListAsync(ct))[0];
+            calendar += n;
+        }
+        while (n == 1000 && !ct.IsCancellationRequested);
+
+        if (calendar > 0)
+        {
+            log.LogInformation("Deleted {Count} calendar items deleted over 90 days ago", calendar);
+        }
     }
 
     /// <summary>S3 objects nothing refers to any more (docs/00 D34).</summary>
