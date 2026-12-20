@@ -60,6 +60,7 @@ public sealed class BlueIdErasureTests(StackFixture stack)
         var (tenant, user) = (BlueIdKeys.Of(tid), BlueIdKeys.Of(sub));
         var mailbox = await Db(db => db.Mailboxes.IgnoreQueryFilters().Where(m => m.OwnerId == user).Select(m => m.Id).SingleAsync());
         var ids = new List<Guid>();
+        var (ownDone, ownQueued, byAdmin) = (Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
         await using (var scope = stack.BlueIdApi.Services.CreateAsyncScope())
         {
             var store = scope.ServiceProvider.GetRequiredService<PgMailStore>();
@@ -111,6 +112,23 @@ public sealed class BlueIdErasureTests(StackFixture stack)
                 Id = Guid.NewGuid(), TenantId = tenant, UserId = user, ObjectKey = $"{tenant:N}/uploads/{upload.Id:N}", FileName = "hop-dong.pdf", Size = 1,
                 Sha256 = new byte[32], TokenHash = Guid.NewGuid().ToString("N"), ExpiresAt = DateTimeOffset.UtcNow.AddDays(30),
             });
+            // Their own exports, and an administrator's offboarding export of them (BUG-276).
+            db.DataExports.AddRange(
+                new BlueMail.Domain.Compliance.DataExport
+                {
+                    Id = ownDone, TenantId = tenant, Kind = BlueMail.Domain.Compliance.ExportKind.UserData, RequestedBy = user, SubjectUserId = user,
+                    Status = BlueMail.Domain.Compliance.JobStatus.Done, Chunks = 1, CreatedAt = DateTimeOffset.UtcNow, ExpiresAt = DateTimeOffset.UtcNow.AddDays(7),
+                },
+                new BlueMail.Domain.Compliance.DataExport
+                {
+                    Id = ownQueued, TenantId = tenant, Kind = BlueMail.Domain.Compliance.ExportKind.UserData, RequestedBy = user, SubjectUserId = user,
+                    Status = BlueMail.Domain.Compliance.JobStatus.Queued, CreatedAt = DateTimeOffset.UtcNow,
+                },
+                new BlueMail.Domain.Compliance.DataExport
+                {
+                    Id = byAdmin, TenantId = tenant, Kind = BlueMail.Domain.Compliance.ExportKind.UserData, RequestedBy = Guid.NewGuid(), SubjectUserId = user,
+                    Status = BlueMail.Domain.Compliance.JobStatus.Done, Chunks = 1, CreatedAt = DateTimeOffset.UtcNow, ExpiresAt = DateTimeOffset.UtcNow.AddDays(7),
+                });
             // Rows of the mailbox that name other people (BUG-226).
             db.TrustedImageSenders.Add(new TrustedImageSender { TenantId = tenant, MailboxId = mailbox, Address = "an@doitac.test" });
             db.InviteMessages.Add(new InviteMessage { Id = Guid.NewGuid(), TenantId = tenant, MailboxId = mailbox, MessageId = ids[1], Uid = "hop@doitac.test", Method = "REQUEST" });
@@ -187,6 +205,11 @@ public sealed class BlueIdErasureTests(StackFixture stack)
         (await Db(db => db.LargeAttachments.IgnoreQueryFilters().CountAsync(l => l.UserId == user))).Should().Be(0, "their shared files are not served any more");
         (await Db(db => db.Uploads.IgnoreQueryFilters().Where(u => u.UserId == user).AllAsync(u => u.ExpiresAt <= DateTimeOffset.UtcNow)))
             .Should().BeTrue("their uploaded files go with the next collection of expired uploads");
+        var exports = await Db(db => db.DataExports.IgnoreQueryFilters().Where(e => e.SubjectUserId == user).ToListAsync());
+        exports.Single(e => e.RequestedBy == user && e.Chunks > 0).ExpiresAt.Should()
+            .BeOnOrBefore(DateTimeOffset.UtcNow, "a copy of their mailbox goes with the next collection of expired exports");
+        exports.Single(e => e.RequestedBy == user && e.Chunks == 0).Status.Should().Be(BlueMail.Domain.Compliance.JobStatus.Cancelled);
+        exports.Single(e => e.RequestedBy != user).ExpiresAt.Should().BeAfter(DateTimeOffset.UtcNow.AddDays(6), "an administrator's offboarding export stays theirs");
         (await Db(db => db.Mailboxes.IgnoreQueryFilters().Where(m => m.Id == mailbox).Select(m => m.LockReason).SingleAsync()))
             .Should().Be(PersonalDataEraser.Erased);
 

@@ -82,10 +82,15 @@ public sealed class ComplianceWorker(IServiceScopeFactory scopes, ILogger<Compli
             }
 
             var size = new FileInfo(path).Length;
-            await db.DataExports.IgnoreQueryFilters().Where(e => e.Id == export.Id).ExecuteUpdateAsync(e => e
+            // Only a job still running is done: one cancelled meanwhile (its person erased, BUG-276) keeps no files.
+            var finished = await db.DataExports.IgnoreQueryFilters().Where(e => e.Id == export.Id && e.Status == JobStatus.Running).ExecuteUpdateAsync(e => e
                 .SetProperty(x => x.Status, JobStatus.Done).SetProperty(x => x.Chunks, chunks).SetProperty(x => x.SizeBytes, size).SetProperty(x => x.Sha256, sha)
                 .SetProperty(x => x.FinishedAt, DateTimeOffset.UtcNow).SetProperty(x => x.ExpiresAt, DateTimeOffset.UtcNow + ExportLifetime)
                 .SetProperty(x => x.LockedUntil, (DateTimeOffset?)null), ct);
+            if (finished == 0)
+            {
+                await exports.DeleteAsync(export.TenantId, export.Id, chunks, ct);
+            }
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {

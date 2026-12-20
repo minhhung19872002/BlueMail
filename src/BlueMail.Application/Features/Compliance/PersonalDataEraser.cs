@@ -88,6 +88,17 @@ public sealed class PersonalDataEraser(BlueMailDbContext db, PgMailStore store, 
         rows += await db.Uploads.IgnoreQueryFilters().Where(u => u.TenantId == tenantId && u.UserId == userId && u.DeletedAt == null && u.ExpiresAt > now)
             .ExecuteUpdateAsync(u => u.SetProperty(x => x.ExpiresAt, now), ct);
 
+        // The person's own "download my data" exports are a copy of the whole mailbox: a finished one expires now (the worker removes
+        // its files), one not built yet is not built (BUG-276). Exports an administrator made of the person (offboarding) stay theirs.
+        rows += await db.DataExports.IgnoreQueryFilters()
+            .Where(e => e.TenantId == tenantId && e.Kind == Domain.Compliance.ExportKind.UserData && e.RequestedBy == userId && e.SubjectUserId == userId
+                        && e.Status == Domain.Compliance.JobStatus.Done && e.ExpiresAt > now)
+            .ExecuteUpdateAsync(e => e.SetProperty(x => x.ExpiresAt, now), ct);
+        rows += await db.DataExports.IgnoreQueryFilters()
+            .Where(e => e.TenantId == tenantId && e.Kind == Domain.Compliance.ExportKind.UserData && e.RequestedBy == userId && e.SubjectUserId == userId
+                        && (e.Status == Domain.Compliance.JobStatus.Queued || e.Status == Domain.Compliance.JobStatus.Running))
+            .ExecuteUpdateAsync(e => e.SetProperty(x => x.Status, Domain.Compliance.JobStatus.Cancelled).SetProperty(x => x.LockedUntil, (DateTimeOffset?)null), ct);
+
         // The row stays as the key of the audit log and holds; what describes the person goes.
         await db.Users.IgnoreQueryFilters().Where(u => u.Id == userId)
             .ExecuteUpdateAsync(u => u.SetProperty(x => x.DisplayName, "").SetProperty(x => x.Locale, (string?)null)
