@@ -105,6 +105,43 @@ public sealed class OfflineMailTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task A_package_does_not_build_unbounded_bodies_in_memory()
+    {
+        // BUG-279: anyone can add messages to a thread; the bodies of 25 threads of any size were built at once.
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        await using (var scope = stack.ApiScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<BlueMailDbContext>();
+            var (user, tenant) = await Who();
+            var mailbox = await db.Mailboxes.IgnoreQueryFilters().Where(m => m.OwnerId == user).Select(m => m.Id).SingleAsync();
+            var first = Guid.NewGuid().ToString("N") + "@doitac.test";
+            var big = string.Concat(Enumerable.Repeat(new string('x', 70) + "\r\n", 200_000 / 72));
+            for (var i = 0; i < 5; i++)
+            {
+                var raw = new MessageBuilder
+                {
+                    From = new MailboxAddress("An", "an@doitac.test"), To = [new MailboxAddress(null, Email)], Subject = "big thread " + tag,
+                    MessageId = i == 0 ? first : Guid.NewGuid().ToString("N") + "@doitac.test", InReplyTo = i == 0 ? null : first,
+                    References = i == 0 ? [] : [first], TextBody = big, Date = DateTimeOffset.UtcNow.AddMinutes(i - 10),
+                }.ToBytes();
+                var s = new MemoryStream(raw, writable: false);
+                var facts = MessageFacts.Extract(MimeMessage.Parse(s), s);
+                s.Position = 0;
+                await scope.ServiceProvider.GetRequiredService<PgMailStore>()
+                    .DeliverAsync(new DeliveryRequest(tenant, s, facts, [new MailboxDelivery(mailbox, [SystemLabels.Inbox])], DateTimeOffset.UtcNow.AddMinutes(i - 10)));
+            }
+        }
+
+        using var api = await Session("offline-big-" + tag);
+        var item = (await Package(api, 7)).Single(i => i.GetProperty("summary").GetProperty("subject").GetString() == "big thread " + tag);
+        var messages = item.GetProperty("thread").GetProperty("messages").EnumerateArray().ToList();
+        messages.Should().HaveCount(5, "the thread itself is all there");
+        var bodies = item.GetProperty("bodies").EnumerateObject().Select(b => b.Name).ToList();
+        bodies.Count.Should().BeLessThan(5, "past the thread's share the bodies are read online");
+        bodies.Should().Contain(messages[^1].GetProperty("message").GetProperty("id").GetString(), "the newest are kept first");
+    }
+
+    [Fact]
     public async Task The_organisation_can_turn_offline_mail_off()
     {
         using var admin = OidcLogin.ApiClient(stack, await OidcLogin.LoginAsync(stack, "lan@bluemail.test", StackFixture.UserPassword));

@@ -43,6 +43,14 @@ public static class OfflineMail
     /// <summary>Threads per package page: each brings every message's body, so pages stay small.</summary>
     public const int MaxPage = 25;
 
+    /// <summary>
+    /// The bodies of one thread in a package, in characters (the newest messages first). Threads have no size limit and anyone
+    /// can add to one (same subject, a reference): 25 threads of hundreds of large HTML messages were built in the API's memory
+    /// at once (BUG-279). A share per thread keeps one huge thread from taking the bodies of the others; what does not fit is
+    /// read online.
+    /// </summary>
+    public const long MaxThreadBodyChars = 640 * 1024;
+
     public static async Task<bool> AllowedAsync(ICurrentUser me, PolicyService policies, CancellationToken ct) =>
         await policies.BoolAsync(me.TenantId, await policies.OrgUnitOfAsync(me.UserId, ct), PolicyKeys.OfflineMail, ct);
 }
@@ -111,11 +119,19 @@ public sealed class GetOfflinePackageHandler(ICurrentUser me, PolicyService poli
             }
 
             var bodies = new Dictionary<Guid, MessageBodyDto>();
-            foreach (var m in thread.Messages)
+            long chars = 0;
+            foreach (var m in Enumerable.Reverse(thread.Messages)) // the newest first: those are the ones read
             {
                 try
                 {
-                    bodies[m.Message.Id] = await mediator.Send(new GetMessageBodyQuery(q.MailboxId, m.Message.Id, false), ct);
+                    var body = await mediator.Send(new GetMessageBodyQuery(q.MailboxId, m.Message.Id, false), ct);
+                    chars += (body.HtmlDocument?.Length ?? 0) + (body.Text?.Length ?? 0);
+                    if (chars > OfflineMail.MaxThreadBodyChars)
+                    {
+                        break;
+                    }
+
+                    bodies[m.Message.Id] = body;
                 }
                 catch (AppException e) when (e.Status == System.Net.HttpStatusCode.NotFound)
                 {
