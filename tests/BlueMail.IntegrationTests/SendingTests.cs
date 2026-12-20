@@ -254,6 +254,45 @@ public class SendingTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task A_whole_upload_whose_scan_was_cut_off_is_not_sent_until_it_is_scanned()
+    {
+        // BUG-318: the offset reached the length before the scan; a request that went away during the scan left a file that was
+        // never scanned, and compose sent it (as an attachment or a public link) because only "Infected" was refused.
+        var lan = await Db(db => db.Users.IgnoreQueryFilters().SingleAsync(u => u.PrimaryEmail == "lan@bluemail.test"));
+        var file = Encoding.ASCII.GetBytes("an unscanned file " + Guid.NewGuid());
+        var upload = new Upload
+        {
+            Id = Guid.NewGuid(), TenantId = lan.TenantId, UserId = lan.Id, FileName = "cut.txt", Length = file.Length, Offset = file.Length, Chunks = 1,
+            ExpiresAt = DateTimeOffset.UtcNow.AddDays(1), ScanStatus = null,
+        };
+        await using (var scope = stack.ApiScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<UploadStore>().PutChunkAsync(upload.TenantId, upload.Id, 0, file, default);
+            var db = scope.ServiceProvider.GetRequiredService<BlueMailDbContext>();
+            db.Uploads.Add(upload);
+            await db.SaveChangesAsync();
+        }
+
+        using var api = await Client("lan@bluemail.test");
+        object State() => new
+        {
+            to = new[] { new { name = (string?)null, address = "mei@bluemail.test" } }, subject = "cut scan", html = "<p>x</p>",
+            attachments = new[] { new { kind = "upload", uploadId = upload.Id, fileName = "cut.txt", contentType = "text/plain", size = file.Length, inline = false } },
+        };
+        var refused = await api.PostAsJsonAsync("/api/v1/mail/drafts", new { state = State() });
+        refused.StatusCode.Should().Be(HttpStatusCode.BadRequest, "a file that was never scanned is not finished");
+        (await refused.Content.ReadAsStringAsync()).Should().Contain("upload_incomplete");
+
+        var head = new HttpRequestMessage(HttpMethod.Head, $"/api/v1/uploads/{upload.Id:N}");
+        head.Headers.Add("Tus-Resumable", "1.0.0");
+        (await api.SendAsync(head)).EnsureSuccessStatusCode();
+        (await Db(db => db.Uploads.IgnoreQueryFilters().Where(u => u.Id == upload.Id).Select(u => u.ScanStatus).SingleAsync())).Should().Be("Clean");
+
+        var draftId = await SaveDraft(api, State());
+        (await api.DeleteAsync($"/api/v1/mail/drafts/{draftId}")).EnsureSuccessStatusCode();
+    }
+
+    [Fact]
     public async Task A_tus_part_with_a_wrong_checksum_is_refused_and_the_upload_resumes_from_where_it_was()
     {
         using var api = await Client("lan@bluemail.test");

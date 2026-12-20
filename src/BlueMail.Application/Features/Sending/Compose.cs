@@ -194,9 +194,9 @@ public sealed partial class MimeComposer(UploadStore uploads, PgMailStore store,
                 var up = await db.Uploads.IgnoreQueryFilters().AsNoTracking()
                     .FirstOrDefaultAsync(u => u.Id == uid && u.TenantId == access.TenantId && u.UserId == access.ActorUserId && u.DeletedAt == null, ct)
                     ?? throw new ComposeException("attachment_missing");
-                if (up.Offset != up.Length)
+                if (up.Offset != up.Length || up.ScanStatus is null)
                 {
-                    throw new ComposeException("upload_incomplete");
+                    throw new ComposeException("upload_incomplete"); // not scanned yet is not finished (BUG-318)
                 }
 
                 if (up.ScanStatus == nameof(VirusStatus.Infected))

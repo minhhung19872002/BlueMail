@@ -75,7 +75,22 @@ public sealed class UploadService(BlueMailDbContext db, UploadStore store, IFile
         return Info(u);
     }
 
-    public async Task<UploadInfo> GetAsync(Guid id, CancellationToken ct) => Info(await Find(id, ct));
+    public async Task<UploadInfo> GetAsync(Guid id, CancellationToken ct) => Info(await ScannedAsync(await Find(id, ct), ct));
+
+    /// <summary>
+    /// The offset reaches the length before the scan runs: a request that went away (or a scanner that failed) during the scan
+    /// left a whole file that was never scanned, and it was sent as an attachment or a public link all the same (BUG-318). Such
+    /// an upload is scanned when it is next asked for (tus HEAD, a last PATCH, opening it); compose refuses it until then.
+    /// </summary>
+    private async Task<Upload> ScannedAsync(Upload u, CancellationToken ct)
+    {
+        if (u.Offset == u.Length && u.ScanStatus is null)
+        {
+            await FinishAsync(u, ct);
+        }
+
+        return u;
+    }
 
     /// <summary>tus checksum extension: algorithms an Upload-Checksum header may name (BCL hashes only).</summary>
     public const string ChecksumAlgorithms = "sha1,sha256,sha512,md5";
@@ -88,6 +103,11 @@ public sealed class UploadService(BlueMailDbContext db, UploadStore store, IFile
     {
         (Func<byte[], byte[]> Hash, byte[] Digest)? expected = checksum is null ? null : ParseChecksum(checksum);
         var u = await Find(id, ct);
+        if (offset == u.Length && u.Offset == u.Length && u.ScanStatus is null)
+        {
+            return Info(await ScannedAsync(u, ct)); // the last PATCH again, after its scan was cut off (BUG-318)
+        }
+
         if (offset != u.Offset)
         {
             throw AppException.Conflict("upload_offset_mismatch", new Dictionary<string, object?> { ["offset"] = u.Offset });
@@ -190,6 +210,8 @@ public sealed class UploadService(BlueMailDbContext db, UploadStore store, IFile
         {
             throw AppException.BadRequest("upload_incomplete");
         }
+
+        await ScannedAsync(u, ct);
 
         return (Info(u), (output, t) => store.CopyToAsync(u.TenantId, u.Id, u.Chunks, output, t));
     }
