@@ -390,6 +390,85 @@ public class SendingTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task A_message_carries_attachments_up_to_a_bound_and_the_rest_go_as_links()
+    {
+        // BUG-285: every attachment was built into the message in memory, in the API (draft saves) and twice in the outbound
+        // process (sends): 100 attachments of 25 MB, or one upload of 2 GB in a draft, ran them out of memory. The uploads here
+        // declare their sizes; their stored content is small.
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        var ngocUser = await Db(db => db.Users.IgnoreQueryFilters().SingleAsync(u => u.PrimaryEmail == "ngoc@bluemail.test"));
+        async Task<Guid> Upload(string name, long declared)
+        {
+            var bytes = Encoding.ASCII.GetBytes(name + " " + tag);
+            var u = new Upload
+            {
+                Id = Guid.NewGuid(), TenantId = ngocUser.TenantId, UserId = ngocUser.Id, FileName = name, Length = declared, Offset = declared, Chunks = 1,
+                ExpiresAt = DateTimeOffset.UtcNow.AddDays(1), ScanStatus = "Clean",
+            };
+            await using var scope = stack.ApiScope();
+            await scope.ServiceProvider.GetRequiredService<UploadStore>().PutChunkAsync(u.TenantId, u.Id, 0, bytes, default);
+            var db = scope.ServiceProvider.GetRequiredService<BlueMailDbContext>();
+            db.Uploads.Add(u);
+            await db.SaveChangesAsync();
+            return u.Id;
+        }
+
+        const long Mb = 1024 * 1024;
+        object File(Guid id, string name, long size, bool inline = false) =>
+            new { kind = "upload", uploadId = id, fileName = name, contentType = "application/octet-stream", size, inline };
+        Task<List<string?>> FilesOf(Guid messageId) => Db(db => db.Attachments.IgnoreQueryFilters().Where(a => a.MessageId == messageId)
+            .OrderBy(a => a.FileName).Select(a => a.FileName).ToListAsync());
+
+        using var ngoc = await Client("ngoc@bluemail.test");
+
+        // A draft keeps a file of 2 GB in its state; its copy in Drafts names it instead of carrying it.
+        var huge = await Upload("huge.bin", 2L * 1024 * Mb);
+        var small = await Upload("small.txt", 1 * Mb);
+        var draftId = await SaveDraft(ngoc, new
+        {
+            to = new[] { new { name = (string?)null, address = "mei@bluemail.test" } }, subject = "draft " + tag, html = "<p>x</p>",
+            attachments = new[] { File(small, "small.txt", 1 * Mb), File(huge, "huge.bin", 2L * 1024 * Mb) },
+        });
+        var draftMessage = await Db(db => db.Drafts.IgnoreQueryFilters().Where(d => d.Id == draftId).Select(d => d.MessageId!.Value).SingleAsync());
+        (await FilesOf(draftMessage)).Should().Equal("small.txt");
+
+        // Sent: files go as links once the message would pass 25 MB with them.
+        var a = await Upload("a.bin", 12 * Mb);
+        var b = await Upload("b.bin", 12 * Mb);
+        var c = await Upload("c.bin", 12 * Mb);
+        var subject = "links " + tag;
+        var sendId = await SaveDraft(ngoc, new
+        {
+            to = new[] { new { name = (string?)null, address = "mei@bluemail.test" } }, subject, html = "<p>x</p>",
+            attachments = new[] { File(a, "a.bin", 12 * Mb), File(b, "b.bin", 12 * Mb), File(c, "c.bin", 12 * Mb) },
+        });
+        var outgoingId = (await Data(await ngoc.PostAsJsonAsync($"/api/v1/mail/drafts/{sendId}/send", new { undoSeconds = 0 }))).GetProperty("outgoingId").GetGuid();
+        await MakeDue(outgoingId);
+        await Dispatcher.RunOnceAsync(default);
+        var received = await Db(db => (from m in db.Messages.IgnoreQueryFilters()
+                                       join bx in db.Mailboxes.IgnoreQueryFilters() on m.MailboxId equals bx.Id
+                                       join u in db.Users.IgnoreQueryFilters() on bx.OwnerId equals u.Id
+                                       where m.Subject == subject && u.PrimaryEmail == "mei@bluemail.test"
+                                       select m.Id).SingleAsync());
+        (await FilesOf(received)).Should().Equal("a.bin", "b.bin");
+        (await Db(db => db.LargeAttachments.IgnoreQueryFilters().CountAsync(x => x.UserId == ngocUser.Id && x.FileName == "c.bin"))).Should().BeGreaterThan(0);
+
+        // What cannot become a link (inline images) has a bound: the draft is refused with a code.
+        var i1 = await Upload("i1.png", 30 * Mb);
+        var i2 = await Upload("i2.png", 30 * Mb);
+        var refused = await ngoc.PostAsJsonAsync("/api/v1/mail/drafts", new
+        {
+            state = new
+            {
+                to = new[] { new { name = (string?)null, address = "mei@bluemail.test" } }, subject = "inline " + tag, html = "<p>x</p>",
+                attachments = new[] { File(i1, "i1.png", 30 * Mb, inline: true), File(i2, "i2.png", 30 * Mb, inline: true) },
+            },
+        });
+        refused.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await refused.Content.ReadAsStringAsync()).Should().Contain("message_too_large");
+    }
+
+    [Fact]
     public async Task A_mail_program_cannot_send_known_malware_to_anyone()
     {
         // BUG-264: the web scans uploads and the MX every message, but mail from a mail program reached our own people directly

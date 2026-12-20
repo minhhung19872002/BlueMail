@@ -595,6 +595,7 @@
       "invalid_recipient": "One of the addresses is not valid.",
       "attachment_infected": "An attachment is dangerous and cannot be sent.",
       "attachment_type_blocked": "Your organisation does not allow sending one of the attached file types.",
+      "message_too_large": "The message is too large: inline images and attached messages may add up to 50 MB.",
       "upload_incomplete": "An attachment has not finished uploading.",
       "no_recipients": "Add at least one recipient."
     },

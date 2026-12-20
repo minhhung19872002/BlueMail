@@ -112,6 +112,13 @@ public sealed class ComposeException(string code) : Exception(code)
 public sealed partial class MimeComposer(UploadStore uploads, PgMailStore store, BlueMailDbContext db, BmSettings settings)
 {
     public const long LinkThresholdBytes = 25L * 1024 * 1024;
+
+    /// <summary>
+    /// Most a composed message carries inside it (attachments that cannot become links: inline images, forwarded parts and
+    /// messages). The message is built in memory, twice when sent: without a bound, 100 attachments of a draft (or one upload
+    /// of 2 GB in a draft) ran the API and the outbound process out of memory (BUG-285).
+    /// </summary>
+    public const long MaxEmbeddedBytes = 50L * 1024 * 1024;
     public static readonly TimeSpan LinkLifetime = TimeSpan.FromDays(30);
 
     public static MailboxAddress Addr(DraftAddress a) => new(string.IsNullOrWhiteSpace(a.Name) ? null : a.Name.Trim(), a.Address.Trim());
@@ -148,10 +155,12 @@ public sealed partial class MimeComposer(UploadStore uploads, PgMailStore store,
     {
         var html = s.Html;
         var atts = new List<BuilderAttachment>();
-        var links = new List<(string Name, long Size, string Url)>();
+        var links = new List<(string Name, long Size, string? Url)>();
+        long embedded = 0;
         foreach (var a in s.Attachments)
         {
             byte[]? content = null;
+            long? declared = null;
             if (a.Kind == "upload" && a.UploadId is { } uid)
             {
                 var up = await db.Uploads.IgnoreQueryFilters().AsNoTracking()
@@ -167,12 +176,20 @@ public sealed partial class MimeComposer(UploadStore uploads, PgMailStore store,
                     throw new ComposeException("attachment_infected");
                 }
 
-                if (makeLinks && !a.Inline && up.Length > LinkThresholdBytes)
+                // Files go as links once the message would pass the link size with them (as Gmail does). A draft keeps such a file
+                // in its state only: the copy in Drafts names it (no link is made before the message is sent).
+                if (!a.Inline && (up.Length > LinkThresholdBytes || embedded + up.Length > LinkThresholdBytes))
                 {
-                    links.Add((a.FileName, up.Length, await CreateLinkAsync(access, up, ct)));
+                    links.Add((a.FileName, up.Length, makeLinks ? await CreateLinkAsync(access, up, ct) : null));
                     continue;
                 }
 
+                if (embedded + up.Length > MaxEmbeddedBytes)
+                {
+                    throw new ComposeException("message_too_large");
+                }
+
+                declared = up.Length;
                 content = await uploads.ReadAllAsync(access.TenantId, uid, up.Chunks, ct);
             }
             else if (a.Kind == "part" && a.MessageId is { } mid && a.PartPath is { } path)
@@ -202,6 +219,12 @@ public sealed partial class MimeComposer(UploadStore uploads, PgMailStore store,
                 continue;
             }
 
+            embedded += Math.Max(declared ?? 0, content.LongLength);
+            if (embedded > MaxEmbeddedBytes)
+            {
+                throw new ComposeException("message_too_large");
+            }
+
             var bytes = content;
             atts.Add(new BuilderAttachment
             {
@@ -217,8 +240,15 @@ public sealed partial class MimeComposer(UploadStore uploads, PgMailStore store,
             var sb = new StringBuilder(html).Append("<div style=\"margin-top:16px\">");
             foreach (var (name, size, url) in links)
             {
+                var mb = Math.Round(size / 1048576.0, 1).ToString(System.Globalization.CultureInfo.InvariantCulture);
+                if (url is null)
+                {
+                    sb.Append("<p>📎 ").Append(System.Net.WebUtility.HtmlEncode(name)).Append(" (").Append(mb).Append(" MB)</p>");
+                    continue;
+                }
+
                 sb.Append("<p>📎 <a href=\"").Append(System.Net.WebUtility.HtmlEncode(url)).Append("\">").Append(System.Net.WebUtility.HtmlEncode(name))
-                  .Append("</a> (").Append(Math.Round(size / 1048576.0, 1).ToString(System.Globalization.CultureInfo.InvariantCulture)).Append(" MB)</p>");
+                  .Append("</a> (").Append(mb).Append(" MB)</p>");
             }
 
             html = sb.Append("</div>").ToString();

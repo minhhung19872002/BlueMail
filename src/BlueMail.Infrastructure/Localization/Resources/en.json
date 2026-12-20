@@ -107,6 +107,7 @@
   "error.upload_chunk_size": "The upload part has a wrong size.",
   "error.upload_checksum_mismatch": "The upload part arrived damaged; it will be sent again.",
   "error.upload_checksum_invalid": "The upload's checksum is not one this server understands.",
+  "error.message_too_large": "The message is too large: inline images and attached messages may add up to 50 MB.",
   "error.upload_incomplete": "An attachment has not finished uploading.",
   "error.upload_not_found": "Upload not found or expired.",
   "error.no_recipients": "Add at least one recipient.",

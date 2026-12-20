@@ -107,6 +107,7 @@
   "error.upload_chunk_size": "Phần tải lên có kích thước sai.",
   "error.upload_checksum_mismatch": "Phần tải lên bị hỏng trên đường truyền; nó sẽ được gửi lại.",
   "error.upload_checksum_invalid": "Mã kiểm tra của phần tải lên không thuộc loại máy chủ hiểu được.",
+  "error.message_too_large": "Thư quá lớn: ảnh chèn trong thư và thư đính kèm cộng lại tối đa 50 MB.",
   "error.upload_incomplete": "Có tệp đính kèm chưa tải lên xong.",
   "error.upload_not_found": "Không tìm thấy tệp tải lên hoặc đã hết hạn.",
   "error.no_recipients": "Hãy thêm ít nhất một người nhận.",

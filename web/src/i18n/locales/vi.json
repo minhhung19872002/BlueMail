@@ -595,6 +595,7 @@
       "invalid_recipient": "Có địa chỉ người nhận không hợp lệ.",
       "attachment_infected": "Có tệp đính kèm nguy hiểm, không thể gửi.",
       "attachment_type_blocked": "Tổ chức của bạn không cho gửi một loại tệp đang đính kèm.",
+      "message_too_large": "Thư quá lớn: ảnh chèn trong thư và thư đính kèm cộng lại tối đa 50 MB.",
       "upload_incomplete": "Có tệp đính kèm chưa tải lên xong.",
       "no_recipients": "Hãy thêm ít nhất một người nhận."
     },
