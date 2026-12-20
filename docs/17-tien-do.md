@@ -19,6 +19,7 @@
 - BUG-234: quyền chỉ gửi trên hộp thư dùng chung không còn thấy người gửi gần đây và danh sách tạm ẩn; rà 137 endpoint `[SelfGuarded]` không thấy lỗi nặng hơn. Nhóm 5, 6 xanh.
 - Sau BUG-250..258: fuzz `smtp` 60 giây (seed 20261221), `imap` và `dkim` 90 giây (seed 20261222) sạch; interop DKIM với dkimpy 10/10.
 - Fuzz 17 đích × 30 giây với seed 20261220 sạch (2026-12-20); e2e đủ bộ (trừ org-apps, migration-real) xanh ở 1366/375 px sau react-router 7.
+- BUG-322: Nháp có nhiều tệp chuyển tiếp từ một thư chỉ đọc thư đó một lần mỗi lần lưu.
 - BUG-321: Tải mọi tệp của thư thành ZIP và Lưu vào Drive chỉ đọc thư một lần thay vì một lần cho mỗi tệp.
 - BUG-320: Gói thư ngoại tuyến chỉ mang thân 10 thư mới nhất mỗi hội thoại; mỗi người dựng một gói tại một lúc.
 - BUG-319: Thư mời họp và thư chuyển tiếp gửi ra ngoài cũng bị tính vào hạn mức gửi mỗi ngày của tổ chức.

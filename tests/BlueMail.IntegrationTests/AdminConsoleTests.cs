@@ -237,6 +237,37 @@ public class AdminConsoleTests(StackFixture stack)
             (await forward.Content.ReadAsStringAsync()).Should().Contain("attachment_type_blocked");
             (await user.DeleteAsync($"/api/v1/mail/drafts/{forwardId}")).EnsureSuccessStatusCode();
 
+            // The same message attached inside another one, forwarded as a file of that one (a part): looked into as well (BUG-322
+            // reads it once with the other files of its message).
+            var outer = Encoding.ASCII.GetBytes(
+                "From: y@doitac.test\r\nTo: ngoc@bluemail.test\r\nSubject: outer\r\nMessage-ID: <" + Guid.NewGuid().ToString("N") + "@t>\r\nMIME-Version: 1.0\r\n" +
+                "Content-Type: multipart/mixed; boundary=o\r\n\r\n--o\r\nContent-Type: text/plain\r\n\r\nsee mail\r\n--o\r\n" +
+                "Content-Type: text/plain\r\nContent-Disposition: attachment; filename=note.txt\r\n\r\nnote\r\n--o\r\n" +
+                "Content-Type: message/rfc822\r\nContent-Disposition: attachment; filename=tool.eml\r\n\r\n" + Encoding.ASCII.GetString(raw) + "\r\n--o--\r\n");
+            Guid outerId;
+            await using (var scope = stack.ApiScope())
+            {
+                var facts = BlueMail.MailStore.MessageFacts.Extract(BlueMail.Mime.MimeMessage.Parse(outer), new MemoryStream(outer));
+                outerId = (await scope.ServiceProvider.GetRequiredService<PgMailStore>().DeliverAsync(new DeliveryRequest(ngoc.TenantId, new MemoryStream(outer), facts,
+                    [new MailboxDelivery(ngoc.MailboxIds[0], [BlueMail.Domain.Mail.SystemLabels.Inbox])], DateTimeOffset.UtcNow)))[0].MessageId;
+            }
+
+            var partFwdId = (await Data(await user.PostAsJsonAsync("/api/v1/mail/drafts", new
+            {
+                state = new
+                {
+                    to = new[] { new { name = (string?)null, address = "tuan@bluemail.test" } }, subject = "fwd part", html = "<p>x</p>",
+                    attachments = new[]
+                    {
+                        new { kind = "part", messageId = outerId, partPath = "2", fileName = "note.txt", contentType = "text/plain", size = 4L },
+                        new { kind = "part", messageId = outerId, partPath = "3", fileName = "tool.eml", contentType = "message/rfc822", size = (long)raw.Length },
+                    },
+                },
+            }))).GetProperty("id").GetGuid();
+            var partForward = await user.PostAsJsonAsync($"/api/v1/mail/drafts/{partFwdId}/send", new { undoSeconds = 0 });
+            (await partForward.Content.ReadAsStringAsync()).Should().Contain("attachment_type_blocked");
+            (await user.DeleteAsync($"/api/v1/mail/drafts/{partFwdId}")).EnsureSuccessStatusCode();
+
             // BUG-291: the check read each attached message whole into memory (up to 100 of 50 MB in the API); now from a file.
             var bigRaw = Encoding.ASCII.GetBytes(
                 "From: x@doitac.test\r\nTo: ngoc@bluemail.test\r\nSubject: big\r\nMessage-ID: <" + Guid.NewGuid().ToString("N") + "@t>\r\nMIME-Version: 1.0\r\n" +

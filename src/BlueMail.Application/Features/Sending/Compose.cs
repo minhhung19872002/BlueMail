@@ -178,6 +178,35 @@ public sealed partial class MimeComposer(UploadStore uploads, PgMailStore store,
         return total;
     }
 
+    /// <summary>
+    /// The files a draft takes from other messages (forwarded files), each message read once: once per file read the whole
+    /// message again, and a draft of 100 small files of one 50 MB message read 5 GB at every save (BUG-322).
+    /// </summary>
+    private async Task<Dictionary<(Guid Message, string Part), (AttachmentInfo Info, byte[] Content)>> PartsOfOtherMessagesAsync(MailboxAccess access,
+        DraftState s, CancellationToken ct)
+    {
+        var found = new Dictionary<(Guid, string), (AttachmentInfo, byte[])>();
+        long total = 0;
+        foreach (var group in s.Attachments.Where(a => a is { Kind: "part", MessageId: not null, PartPath: not null }).GroupBy(a => a.MessageId!.Value))
+        {
+            var source = group.Key;
+            await store.ForEachPartAsync(access, source, [.. group.Select(a => a.PartPath!).Distinct(StringComparer.Ordinal)], async (info, content, t) =>
+            {
+                using var copy = new MemoryStream();
+                await content.CopyToAsync(copy, t);
+                total += copy.Length;
+                if (total > MaxEmbeddedBytes)
+                {
+                    throw new ComposeException("message_too_large");
+                }
+
+                found[(source, info.PartPath)] = (info, copy.ToArray());
+            }, ct);
+        }
+
+        return found;
+    }
+
     public async Task<byte[]> BuildAsync(MailboxAccess access, DraftState s, string messageId, DateTimeOffset date, bool includeBcc, bool makeLinks,
         CancellationToken ct)
     {
@@ -185,6 +214,7 @@ public sealed partial class MimeComposer(UploadStore uploads, PgMailStore store,
         var atts = new List<BuilderAttachment>();
         var links = new List<(string Name, long Size, string? Url)>();
         long embedded = 0;
+        var fromMessages = await PartsOfOtherMessagesAsync(access, s, ct);
         foreach (var a in s.Attachments)
         {
             byte[]? content = null;
@@ -222,7 +252,11 @@ public sealed partial class MimeComposer(UploadStore uploads, PgMailStore store,
             }
             else if (a.Kind == "part" && a.MessageId is { } mid && a.PartPath is { } path)
             {
-                var part = await store.GetPartAsync(access, mid, path, ct) ?? throw new ComposeException("attachment_missing");
+                if (!fromMessages.TryGetValue((mid, path), out var part))
+                {
+                    throw new ComposeException("attachment_missing");
+                }
+
                 if (part.Info.VirusStatus == VirusStatus.Infected)
                 {
                     throw new ComposeException("attachment_infected");
@@ -619,6 +653,26 @@ public sealed class SendService(BlueMailDbContext db, PgMailStore store, SenderP
         // The files inside an attached message count too, as at the MX and the submission port (BUG-211).
         if (blocked.Count > 0)
         {
+            // Files taken from other messages: each message read once, and only its attached messages looked into (BUG-322).
+            foreach (var group in s.Attachments.Where(a => a is { Kind: "part", MessageId: not null, PartPath: not null }).GroupBy(a => a.MessageId!.Value))
+            {
+                await store.ForEachPartAsync(access, group.Key, [.. group.Select(a => a.PartPath!).Distinct(StringComparer.Ordinal)], async (info, content, t) =>
+                {
+                    if (!info.ContentType.Equals("message/rfc822", StringComparison.OrdinalIgnoreCase))
+                    {
+                        return;
+                    }
+
+                    await using var inner = BlobStore.TempFile();
+                    await content.CopyToAsync(inner, t);
+                    inner.Position = 0;
+                    if (MimeMessage.Parse(inner).Root.Walk().Any(p => p.FileName is { } name && Admin.Policies.PolicyService.ExtensionBlocked(blocked, name)))
+                    {
+                        throw new ComposeException("attachment_type_blocked");
+                    }
+                }, ct);
+            }
+
             foreach (var a in s.Attachments)
             {
                 // Read from temporary files: up to 100 attached messages of 50 MB each were read whole into the API's memory, and
@@ -630,14 +684,6 @@ public sealed class SendService(BlueMailDbContext db, PgMailStore store, SenderP
                     {
                         inner = BlobStore.TempFile();
                         if (!await store.CopyRawAsync(access, fwd, inner, ct))
-                        {
-                            continue;
-                        }
-                    }
-                    else if (a.Kind == "part" && a.MessageId is { } mid && a.PartPath is { } path && await store.OpenPartAsync(access, mid, path, ct) is { } part)
-                    {
-                        inner = part.Content;
-                        if (!part.Info.ContentType.Equals("message/rfc822", StringComparison.OrdinalIgnoreCase))
                         {
                             continue;
                         }

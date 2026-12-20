@@ -151,6 +151,36 @@ public class MailReadingApiTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task A_draft_of_many_files_of_one_message_reads_that_message_once()
+    {
+        // BUG-322: every forwarded file read its whole message again; 100 small files of one large message at every draft save.
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        var sb = new StringBuilder($"From: a@doitac.test\r\nTo: thao@bluemail.test\r\nSubject: fwd many {tag}\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n");
+        sb.Append("--b\r\nContent-Type: text/plain\r\n\r\n").Append(string.Concat(Enumerable.Repeat(new string('x', 76) + "\r\n", 6_000_000 / 78))).Append("\r\n");
+        for (var i = 0; i < 100; i++)
+        {
+            sb.Append($"--b\r\nContent-Type: text/plain\r\nContent-Disposition: attachment; filename=\"f{i}.txt\"\r\n\r\nfile {i}\r\n");
+        }
+
+        sb.Append("--b--\r\n");
+        var d = await Deliver("thao@bluemail.test", sb.ToString());
+        var parts = await Db(db => db.Attachments.IgnoreQueryFilters().Where(a => a.MessageId == d.MessageId && !a.IsInline)
+            .Select(a => new { a.PartPath, a.FileName }).ToListAsync());
+        parts.Should().HaveCount(100);
+        using var api = await Client("thao@bluemail.test");
+        var state = new
+        {
+            to = new[] { new { address = "lan@bluemail.test" } }, subject = "Fwd: many " + tag, html = "<p>x</p>",
+            attachments = parts.Select(p => new { kind = "part", messageId = d.MessageId, partPath = p.PartPath, fileName = p.FileName, contentType = "text/plain", size = 8, inline = false }).ToArray(),
+        };
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        var saved = await Data(await api.PostAsJsonAsync("/api/v1/mail/drafts", new { state }));
+        sw.Stop();
+        sw.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(8), "the message of 6 MB is read once, not 100 times");
+        (await api.DeleteAsync($"/api/v1/mail/drafts/{saved.GetProperty("id").GetGuid()}")).EnsureSuccessStatusCode();
+    }
+
+    [Fact]
     public async Task Every_file_of_a_message_comes_in_one_zip()
     {
         var tag = Guid.NewGuid().ToString("N")[..8];
