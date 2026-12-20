@@ -622,7 +622,7 @@ public sealed class SendService(BlueMailDbContext db, PgMailStore store, SenderP
             foreach (var a in s.Attachments)
             {
                 // Read from temporary files: up to 100 attached messages of 50 MB each were read whole into the API's memory, and
-                // every attached part decoded whole only to see whether it is a message (BUG-292).
+                // every attached part decoded whole only to see whether it is a message (BUG-291).
                 Stream? inner = null;
                 try
                 {

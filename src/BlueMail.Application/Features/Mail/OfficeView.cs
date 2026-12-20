@@ -291,7 +291,7 @@ public sealed class StartOfficeViewHandler(MailboxOpener opener, PgMailStore sto
     }
 }
 
-/// <summary>A file for BlueOffice: <see cref="Content"/> is a temporary file the caller disposes (BUG-291).</summary>
+/// <summary>A file for BlueOffice: <see cref="Content"/> is a temporary file the caller disposes (BUG-286).</summary>
 public sealed record WopiFile(string FileName, Stream Content, string Version, string OwnerId, string UserId, string UserName);
 
 /// <summary>The two WOPI calls of a read-only host. Anything wrong answers 401 (WOPI: invalid token) or 404.</summary>
@@ -334,7 +334,7 @@ public sealed class WopiHost(WopiFileIds ids, ProductTokens tokens, OfficeDiscov
             throw new WopiUnauthorizedException();
         }
 
-        // Every CheckFileInfo and GetFile decoded the whole file into memory, the first only for its size (BUG-291).
+        // Every CheckFileInfo and GetFile decoded the whole file into memory, the first only for its size (BUG-286).
         var part = await store.OpenPartAsync(access, file.MessageId, file.Part, ct) ?? throw AppException.NotFound("attachment_not_found");
         if (part.Info.VirusStatus == VirusStatus.Infected)
         {

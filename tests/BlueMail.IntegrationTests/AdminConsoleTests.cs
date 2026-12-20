@@ -237,7 +237,7 @@ public class AdminConsoleTests(StackFixture stack)
             (await forward.Content.ReadAsStringAsync()).Should().Contain("attachment_type_blocked");
             (await user.DeleteAsync($"/api/v1/mail/drafts/{forwardId}")).EnsureSuccessStatusCode();
 
-            // BUG-292: the check read each attached message whole into memory (up to 100 of 50 MB in the API); now from a file.
+            // BUG-291: the check read each attached message whole into memory (up to 100 of 50 MB in the API); now from a file.
             var bigRaw = Encoding.ASCII.GetBytes(
                 "From: x@doitac.test\r\nTo: ngoc@bluemail.test\r\nSubject: big\r\nMessage-ID: <" + Guid.NewGuid().ToString("N") + "@t>\r\nMIME-Version: 1.0\r\n" +
                 "Content-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\nContent-Type: text/plain\r\n\r\nsee file\r\n--b\r\n" +
