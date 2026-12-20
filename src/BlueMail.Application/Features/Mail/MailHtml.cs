@@ -94,6 +94,31 @@ public static partial class MailHtml
         return max;
     }
 
+    /// <summary>
+    /// The beginning of <paramref name="text"/> up to <paramref name="max"/> characters, cut before the last tag that would be split
+    /// (the cleaner closes open elements); whether anything was cut.
+    /// </summary>
+    public static (string? Text, bool Clipped) Clip(string? text, int max)
+    {
+        if (text is null || text.Length <= max)
+        {
+            return (text, false);
+        }
+
+        var cut = text.LastIndexOf('<', max - 1);
+        if (cut <= max / 2 || text.IndexOf('>', cut) is var close && close >= 0 && close < max)
+        {
+            cut = max; // no tag open at the end (or none near it): cut at the limit
+        }
+
+        if (char.IsHighSurrogate(text[cut - 1]))
+        {
+            cut--;
+        }
+
+        return (text[..cut], true);
+    }
+
     public static SanitizedHtml Sanitize(string html, Func<string, string?> cidUrl, Func<string, string> proxyUrl, bool showRemote)
     {
         if (EstimatedDepth(html) > MaxNesting)

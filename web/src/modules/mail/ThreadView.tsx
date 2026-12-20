@@ -563,6 +563,11 @@ function MessageItem({ m, open, toggle, inSpam, fromHere, onlyOne, onChanged }: 
         <Alert type="info" showIcon className="bm-mt-8" message={t("mail.plainRead.note")}
           action={<Button size="small" onClick={() => setShowHtml(true)}>{t("mail.plainRead.showHtml")}</Button>} />
       )}
+      {body.data?.clipped && (
+        // Gmail "[Message clipped] View entire message": the rest is in the original.
+        <Alert type="info" showIcon className="bm-mt-8" message={t("mail.clipped")}
+          action={<Button size="small" href={m.rawUrl} download>{t("mail.downloadEml")}</Button>} />
+      )}
       {body.data?.htmlDocument ? (
         <MessageFrame html={body.data.htmlDocument} title={t("mail.messageBody")} />
       ) : (

@@ -273,7 +273,7 @@ public sealed class ConfidentialService(IServiceProvider sp, BlueMailDbContext d
         if (html is not null)
         {
             // Remote images stay blocked: the reader has no account to allow them with.
-            var clean = MailHtml.Sanitize(html.ReadText(raw), cid => cids.GetValueOrDefault(cid), _ => "", showRemote: false);
+            var clean = MailHtml.Sanitize(MailHtml.Clip(html.ReadText(raw), GetMessageBodyHandler.MaxHtmlChars).Text!, cid => cids.GetValueOrDefault(cid), _ => "", showRemote: false);
             document = MailHtml.Document(clean.Html, settings.WebUrl, rtl: false);
         }
 

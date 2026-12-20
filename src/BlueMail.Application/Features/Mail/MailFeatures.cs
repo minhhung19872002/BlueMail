@@ -112,13 +112,23 @@ public sealed class GetThreadHandler(MailboxOpener opener, PgMailStore store, Si
 
 /// <summary>Smime: the S/MIME status (null: not S/MIME). Attachments: those inside encrypted or opaque-signed mail (they replace the stored list).</summary>
 public sealed record MessageBodyDto(string? HtmlDocument, string? Text, bool HasRemoteImages, bool RemoteImagesShown, bool SenderTrusted, string? Calendar,
-    string? ZipUrl, bool ConvertedToText = false, SmimeSummary? Smime = null, IReadOnlyList<AttachmentDto>? Attachments = null);
+    string? ZipUrl, bool ConvertedToText = false, SmimeSummary? Smime = null, IReadOnlyList<AttachmentDto>? Attachments = null)
+{
+    /// <summary>Only the beginning of a very long body is shown (as Gmail clips): the whole message is in the original.</summary>
+    public bool Clipped { get; init; }
+}
 
 public sealed record GetMessageBodyQuery(Guid? MailboxId, Guid MessageId, bool ShowImages, bool ShowHtml = false) : IRequest<MessageBodyDto>;
 
 public sealed class GetMessageBodyHandler(MailboxOpener opener, PgMailStore store, SignedUrls signer, BmSettings settings, BlueMailDbContext db)
     : IRequestHandler<GetMessageBodyQuery, MessageBodyDto>
 {
+    /// <summary>HTML shown of one body (characters); newsletters are well below. Gmail clips at about 100 KB.</summary>
+    public const int MaxHtmlChars = 256 * 1024;
+
+    /// <summary>Plain text shown of one body (characters).</summary>
+    public const int MaxTextChars = 1024 * 1024;
+
     public async Task<MessageBodyDto> Handle(GetMessageBodyQuery q, CancellationToken ct)
     {
         var access = await opener.OpenAsync(q.MailboxId, ct);
@@ -129,6 +139,14 @@ public sealed class GetMessageBodyHandler(MailboxOpener opener, PgMailStore stor
             return new MessageBodyDto(null, message.Snippet, false, false, false, null, null);
         }
 
+        // A stranger's body of 10 MB of HTML took 2 GB of allocations and 48 s to clean, at every opening (BUG-292): only the
+        // beginning is cleaned and shown, within the API's memory budget.
+        var (clippedHtml, htmlClipped) = MailHtml.Clip(content.Html, MaxHtmlChars);
+        var (clippedText, textClipped) = MailHtml.Clip(content.Text, MaxTextChars);
+        content = content with { Html = clippedHtml, Text = clippedText };
+        var clipped = htmlClipped || textClipped;
+        using var memory = await Scanning.MessageMemory.ReserveAsync((content.Html?.Length ?? 0) * 100L, ct);
+
         var inner = content.Attachments?.Select(a => InnerAttachment(access, message.Id, a)).ToList();
         var mine = Me.MailSettings.Parse(await db.UserSettings.AsNoTracking().Where(s => s.UserId == access.ActorUserId).Select(s => s.Settings).FirstOrDefaultAsync(ct));
         // Outlook "Read all standard mail in plain text": the HTML is not sent to the browser at all, unless asked for this message.
@@ -138,6 +156,7 @@ public sealed class GetMessageBodyHandler(MailboxOpener opener, PgMailStore stor
             return new MessageBodyDto(null, content.Text ?? BlueMail.Mime.HtmlToText.Convert(htmlOnly), false, false, false, content.Calendar, null, ConvertedToText: true,
                 Smime: content.Smime, Attachments: inner)
             {
+                Clipped = clipped,
                 ZipUrl = files0 > 1 && inner is null
                     ? settings.WebUrl + "/api/v1/mail/p/" + signer.Sign(SignedUrls.Grant(SignedKind.Zip, access.TenantId, access.ActorUserId, access.MailboxId, message.Id, download: true))
                     : null,
@@ -174,7 +193,7 @@ public sealed class GetMessageBodyHandler(MailboxOpener opener, PgMailStore stor
         var zip = files > 1 && inner is null
             ? settings.WebUrl + "/api/v1/mail/p/" + Sign(SignedUrls.Grant(SignedKind.Zip, access.TenantId, access.ActorUserId, access.MailboxId, message.Id, download: true))
             : null;
-        return new MessageBodyDto(html, content.Text, hasRemote, shown, trusted, content.Calendar, zip, Smime: content.Smime, Attachments: inner);
+        return new MessageBodyDto(html, content.Text, hasRemote, shown, trusted, content.Calendar, zip, Smime: content.Smime, Attachments: inner) { Clipped = clipped };
     }
 
     /// <summary>A part inside opened S/MIME mail: served by its inner path (GetPartAsync opens the message again).</summary>

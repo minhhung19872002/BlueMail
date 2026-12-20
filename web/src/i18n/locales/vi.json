@@ -402,6 +402,7 @@
       "note": "Thư này đã được chuyển sang văn bản thuần.",
       "showHtml": "Hiện dạng HTML"
     },
+    "clipped": "Thư này rất dài: chỉ hiện phần đầu. Tải thư về để xem toàn bộ.",
     "addContact": "Thêm {address} vào danh bạ",
     "contactAdded": "Đã thêm {address} vào danh bạ.",
     "contactExists": "{address} đã có trong danh bạ."

@@ -682,7 +682,6 @@ public sealed partial class PgMailStore
         }
     }
 
-    /// <summary>Decoded content of one MIME part (attachment or inline image). Null when the part does not exist.</summary>
     /// <summary>
     /// A part decoded into a stream the caller disposes (a temporary file above <see cref="MemoryLimit"/>), for downloads:
     /// <see cref="GetPartAsync"/> holds the file in memory, twice while it is decoded (BUG-286).
@@ -735,6 +734,7 @@ public sealed partial class PgMailStore
             : new AttachmentInfo(att.Id, att.PartPath, att.FileName, att.ContentType, att.Size, att.ContentId, att.IsInline, att.VirusStatus);
     }
 
+    /// <summary>Decoded content of one MIME part (attachment or inline image). Null when the part does not exist.</summary>
     public async Task<(AttachmentInfo Info, byte[] Content)?> GetPartAsync(MailboxAccess access, Guid messageId, string partPath, CancellationToken ct = default)
     {
         access.Require(MailboxRights.Read);

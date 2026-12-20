@@ -225,6 +225,8 @@ export interface MessageBody {
   zipUrl: string | null;
   /** Outlook "Read all standard mail in plain text": the HTML was not sent; "show as HTML" asks for it. */
   convertedToText?: boolean;
+  /** Only the beginning of a very long body is shown; the whole message is in the download. */
+  clipped?: boolean;
   /** S/MIME: signature and encryption of the message (null when it has none). */
   smime?: SmimeSummary | null;
   /** For S/MIME mail: the attachments inside the opened message (the stored ones are the S/MIME layer). */

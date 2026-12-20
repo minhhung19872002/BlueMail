@@ -11,6 +11,17 @@ public class MailHtmlTests
     private static SanitizedHtml Clean(string html, bool show = false) =>
         MailHtml.Sanitize(html, cid => cid == "logo@x" ? "https://mail.test/api/v1/mail/p/T" : null, url => "https://mail.test/api/v1/mail/img/" + url.Length, show);
 
+    [Theory]
+    [InlineData("short", 10, "short", false)]
+    [InlineData("<p>aaaa</p><p>bbbb</p>", 13, "<p>aaaa</p>", true)] // the tag that would be split is left out
+    [InlineData("<p>aaaa</p>bbbbbbbbbbbb", 16, "<p>aaaa</p>bbbbb", true)] // no tag open at the end: cut at the limit
+    public void A_long_body_is_clipped_before_a_split_tag(string text, int max, string expected, bool clipped) =>
+        MailHtml.Clip(text, max).Should().Be((expected, clipped));
+
+    [Fact]
+    public void Clipping_never_splits_a_surrogate_pair() =>
+        MailHtml.Clip("ab\U0001F600cd", 3).Text.Should().Be("ab");
+
     [Fact]
     public void Superscript_and_subscript_from_the_editor_are_kept() =>
         Clean("<p>H<sub>2</sub>O, m<sup>2</sup></p>").Html.Should().Contain("<sub>2</sub>").And.Contain("<sup>2</sup>");

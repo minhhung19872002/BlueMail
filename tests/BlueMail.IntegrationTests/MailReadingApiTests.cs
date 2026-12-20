@@ -97,6 +97,30 @@ public class MailReadingApiTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task A_very_long_body_is_clipped_instead_of_cleaned_whole()
+    {
+        // BUG-292: a stranger's body of 10 MB of HTML took 2 GB of allocations and 48 s at every opening (and at every reply).
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        var html = "<p>start " + tag + "</p>" + string.Concat(Enumerable.Repeat("<div class=\"c\"><p>row <b>bold</b> <a href=\"https://example.com/x\">link</a></p></div>\r\n", 120_000));
+        var raw = $"From: a@doitac.test\r\nTo: thao@bluemail.test\r\nSubject: html {tag}\r\nMIME-Version: 1.0\r\nContent-Type: text/html; charset=utf-8\r\n\r\n" + html;
+        var d = await Deliver("thao@bluemail.test", raw);
+        using var api = await Client("thao@bluemail.test");
+        GC.Collect();
+        var before = GC.GetTotalAllocatedBytes(precise: true);
+        var body = await Data(await api.GetAsync($"/api/v1/mail/messages/{d.MessageId}/body"));
+        (GC.GetTotalAllocatedBytes(precise: true) - before).Should().BeLessThan(300L * 1024 * 1024);
+        body.GetProperty("clipped").GetBoolean().Should().BeTrue();
+        body.GetProperty("htmlDocument").GetString().Should().Contain("start " + tag);
+        body.GetProperty("htmlDocument").GetString()!.Length.Should().BeLessThan(1024 * 1024);
+
+        // Replying quotes the same beginning.
+        GC.Collect();
+        before = GC.GetTotalAllocatedBytes(precise: true);
+        (await Data(await api.GetAsync($"/api/v1/mail/compose/from-message/{d.MessageId}?mode=reply"))).GetRawText().Should().Contain("start " + tag);
+        (GC.GetTotalAllocatedBytes(precise: true) - before).Should().BeLessThan(300L * 1024 * 1024);
+    }
+
+    [Fact]
     public async Task Every_file_of_a_message_comes_in_one_zip()
     {
         var tag = Guid.NewGuid().ToString("N")[..8];

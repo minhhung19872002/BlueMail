@@ -402,6 +402,7 @@
       "note": "This message was converted to plain text.",
       "showHtml": "Show as HTML"
     },
+    "clipped": "This message is very long: only its beginning is shown. Download it to see all of it.",
     "addContact": "Add {address} to contacts",
     "contactAdded": "{address} was added to your contacts.",
     "contactExists": "{address} is already in your contacts."

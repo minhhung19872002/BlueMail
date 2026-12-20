@@ -281,7 +281,8 @@ public sealed class ComposeFromMessageHandler(MailboxOpener opener, PgMailStore 
             .Where(x => x.Id == m.Id && x.TenantId == access.TenantId && x.MailboxId == access.MailboxId).Select(x => x.BccAddrs).FirstOrDefaultAsync(ct) ?? "[]";
         static List<DraftAddress> Addresses(IEnumerable<AddressDto> list) => list.Select(a => new DraftAddress(a.Name, a.Address)).ToList();
         var bcc = System.Text.Json.JsonSerializer.Deserialize<List<AddressDto>>(bccJson, DraftState.Json) ?? [];
-        var html = content?.Html is { } h
+        // Only the beginning of a very long body is quoted, as it is shown (BUG-292).
+        var html = MailHtml.Clip(content?.Html, Mail.GetMessageBodyHandler.MaxHtmlChars).Text is { } h
             ? MailHtml.Sanitize(h, _ => null, u => u, showRemote: false).Html
             : "<p>" + WebUtility.HtmlEncode(content?.Text ?? m.Snippet ?? "").Replace("\n", "<br>", StringComparison.Ordinal) + "</p>";
         return new DraftState
@@ -353,7 +354,7 @@ public sealed class ComposeFromMessageHandler(MailboxOpener opener, PgMailStore 
 
     private static string Quote(MessageView m, MessageContent? content, System.Globalization.CultureInfo culture, TimeZoneInfo zone)
     {
-        var body = content?.Html is { } html
+        var body = MailHtml.Clip(content?.Html, Mail.GetMessageBodyHandler.MaxHtmlChars).Text is { } html // BUG-292
             ? MailHtml.Sanitize(html, _ => null, u => u, showRemote: false).Html
             : "<pre>" + WebUtility.HtmlEncode(content?.Text ?? m.Snippet ?? "") + "</pre>";
         var sb = new StringBuilder();
@@ -532,7 +533,11 @@ public sealed class SaveTemplateHandler(BlueMailDbContext db, ICurrentUser me) :
             : db.Templates.Add(new MailTemplate { TenantId = me.TenantId, UserId = me.UserId }).Entity;
         t.Name = c.Name.Trim();
         t.Subject = c.Subject;
-        t.Html = MailHtml.Sanitize(c.Html, _ => null, u => u, showRemote: true).Html;
+        // Up to 2 million characters: cleaning that takes a few hundred MB, so saves wait within the API's budget (BUG-292).
+        using (await Scanning.MessageMemory.ReserveAsync(c.Html.Length * 100L, ct))
+        {
+            t.Html = MailHtml.Sanitize(c.Html, _ => null, u => u, showRemote: true).Html;
+        }
         try
         {
             await db.SaveChangesAsync(ct);
