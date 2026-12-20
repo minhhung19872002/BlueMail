@@ -148,6 +148,7 @@
   "error.search_nothing_to_negate": "Sau dấu “-” phải là điều cần loại trừ.",
   "error.search_operator_inside_operator": "Không dùng “{detail}:” bên trong toán tử khác.",
   "error.search_too_deep": "Quá nhiều lớp ngoặc lồng nhau.",
+  "error.search_too_slow": "Tìm kiếm chạy quá lâu. Hãy thu hẹp lại (ít từ hơn, thêm ngày hoặc thư mục) rồi thử lại.",
   "error.search_query_too_long": "Câu tìm quá dài.",
   "error.search_unknown_operator": "Toán tử “{detail}” không tồn tại.",
   "error.filter_no_criteria": "Bộ lọc cần ít nhất một điều kiện.",

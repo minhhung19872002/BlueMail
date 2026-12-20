@@ -130,6 +130,25 @@ public sealed partial class PgMailStore
 
     public async Task<ConversationPage> ListConversationsAsync(MailboxAccess access, ConversationQuery q, CancellationToken ct = default)
     {
+        if (q.Search is null)
+        {
+            return await ListConversationsCoreAsync(access, q, ct);
+        }
+
+        // A search takes one of its person's places and runs at most SearchGate.Timeout (BUG-316).
+        using var place = await Search.SearchGate.EnterAsync(access.ActorUserId, ct);
+        try
+        {
+            return await ListConversationsCoreAsync(access, q, ct);
+        }
+        catch (Exception e) when (Search.SearchGate.IsTimeout(e))
+        {
+            throw new Search.SearchTooSlowException(e);
+        }
+    }
+
+    private async Task<ConversationPage> ListConversationsCoreAsync(MailboxAccess access, ConversationQuery q, CancellationToken ct)
+    {
         access.Require(MailboxRights.Read);
         var limit = Math.Clamp(q.Limit, 1, MaxPageSize);
         var c = await OpenConnAsync(ct);
@@ -147,6 +166,11 @@ public sealed partial class PgMailStore
 
         void Bind(NpgsqlCommand cmd)
         {
+            if (q.Search is not null)
+            {
+                cmd.CommandTimeout = (int)Math.Ceiling(Search.SearchGate.Timeout.TotalSeconds);
+            }
+
             cmd.Parameters.AddWithValue("t", access.TenantId);
             cmd.Parameters.AddWithValue("mb", access.MailboxId);
             cmd.Parameters.AddWithValue("label", q.LabelId ?? Guid.Empty);
@@ -345,6 +369,20 @@ public sealed partial class PgMailStore
     public async Task<IReadOnlyList<(Guid Id, DateTimeOffset At)>> SearchMessagesAsync(MailboxAccess access, Search.SearchNode node, IReadOnlyList<string> me,
         (DateTimeOffset At, Guid Id)? before, int limit, CancellationToken ct = default)
     {
+        using var place = await Search.SearchGate.EnterAsync(access.ActorUserId, ct); // BUG-316
+        try
+        {
+            return await SearchMessagesCoreAsync(access, node, me, before, limit, ct);
+        }
+        catch (Exception e) when (Search.SearchGate.IsTimeout(e))
+        {
+            throw new Search.SearchTooSlowException(e);
+        }
+    }
+
+    private async Task<IReadOnlyList<(Guid Id, DateTimeOffset At)>> SearchMessagesCoreAsync(MailboxAccess access, Search.SearchNode node, IReadOnlyList<string> me,
+        (DateTimeOffset At, Guid Id)? before, int limit, CancellationToken ct)
+    {
         access.Require(MailboxRights.Read);
         var c = await OpenConnAsync(ct);
         var (where, ps) = Search.SearchSql.Translate(node, me);
@@ -358,6 +396,7 @@ public sealed partial class PgMailStore
               AND (@bAt IS NULL OR (m.received_at, m.id) < (@bAt, @bId))
             ORDER BY m.received_at DESC, m.id DESC LIMIT @lim
             """, c);
+        cmd.CommandTimeout = (int)Math.Ceiling(Search.SearchGate.Timeout.TotalSeconds);
         cmd.Parameters.AddWithValue("t", access.TenantId);
         cmd.Parameters.AddWithValue("mb", access.MailboxId);
         cmd.Parameters.AddWithValue("hidden", HiddenFromAllMail);

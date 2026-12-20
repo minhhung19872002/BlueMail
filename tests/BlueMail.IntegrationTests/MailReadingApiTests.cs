@@ -541,6 +541,41 @@ public class MailReadingApiTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task A_search_that_runs_too_long_is_stopped_and_answered()
+    {
+        // BUG-316: a search of many to: conditions ran for minutes in the shared database; it is stopped at its time limit.
+        var (tenant, _) = await MailboxOf("hoa@bluemail.test");
+        var email = $"slow-{Guid.NewGuid().ToString("N")[..8]}@bluemail.test";
+        var user = await stack.SignInNewPersonAsync(tenant, email);
+        using var api = stack.BlueIdClient(stack.BlueId.UserToken(user.ToString(), tenant.ToString(), email, licenses: ["mail.standard"]));
+        var to = string.Join(", ", Enumerable.Range(0, 5).Select(i => $"Person {i} <p{i}@doitac.test>"));
+        for (var i = 0; i < 300; i++)
+        {
+            await Deliver(email, $"From: x@doitac.test\nTo: {to}\nSubject: wide {i}\nMessage-ID: <wide{i}-{user:N}@t>\n\nx\n");
+        }
+
+        var q = string.Join(" OR ", Enumerable.Range(0, 150).Select(i => $"to:zq{i}"));
+        var before = BlueMail.MailStore.Search.SearchGate.Timeout;
+        BlueMail.MailStore.Search.SearchGate.Timeout = TimeSpan.FromSeconds(1);
+        try
+        {
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            var r = await api.GetAsync($"/api/v1/mail/conversations?view=all&q={Uri.EscapeDataString(q)}");
+            sw.Stop();
+            r.StatusCode.Should().Be(HttpStatusCode.BadRequest, await r.Content.ReadAsStringAsync());
+            (await r.Content.ReadAsStringAsync()).Should().Contain("search_too_slow");
+            sw.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(10), "the database is not kept busy");
+            BlueMail.MailStore.Search.SearchGate.HoldersOf(user).Should().Be(0, "the place is given back");
+        }
+        finally
+        {
+            BlueMail.MailStore.Search.SearchGate.Timeout = before;
+        }
+
+        (await api.GetAsync($"/api/v1/mail/conversations?view=all&q={Uri.EscapeDataString("subject:wide")}")).EnsureSuccessStatusCode();
+    }
+
+    [Fact]
     public async Task One_person_holds_only_a_bounded_number_of_hub_connections()
     {
         // BUG-315: hub connections stay; the per-minute rate limit let one address hold thousands of them in the API's memory.

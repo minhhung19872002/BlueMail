@@ -148,6 +148,7 @@
   "error.search_nothing_to_negate": "“-” must be followed by what to exclude.",
   "error.search_operator_inside_operator": "“{detail}:” cannot be used inside another operator.",
   "error.search_too_deep": "Too many nested parentheses.",
+  "error.search_too_slow": "The search took too long. Narrow it down (fewer words, a date or a folder) and try again.",
   "error.search_query_too_long": "The search is too long.",
   "error.search_unknown_operator": "Unknown operator “{detail}”.",
   "error.filter_no_criteria": "A filter needs at least one condition.",

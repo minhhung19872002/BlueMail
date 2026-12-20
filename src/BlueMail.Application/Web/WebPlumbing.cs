@@ -134,6 +134,11 @@ public sealed class ErrorHandlingMiddleware(RequestDelegate next, ILogger<ErrorH
         {
             await Problems.WriteAsync(http, ex.Status, ex.Code, ex.Args);
         }
+        catch (BlueMail.MailStore.Search.SearchTooSlowException) when (!http.Response.HasStarted)
+        {
+            // Stopped at its time limit (BUG-316): the person narrows the search, the database is not held.
+            await Problems.WriteAsync(http, HttpStatusCode.BadRequest, "search_too_slow");
+        }
         catch (BlueMail.MailStore.MailboxAccessDeniedException) when (!http.Response.HasStarted)
         {
             // A right the caller does not hold on an opened mailbox (send-as only, read only): a refusal, never a 500 (BUG-240).
