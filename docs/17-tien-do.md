@@ -19,6 +19,7 @@
 - BUG-234: quyền chỉ gửi trên hộp thư dùng chung không còn thấy người gửi gần đây và danh sách tạm ẩn; rà 137 endpoint `[SelfGuarded]` không thấy lỗi nặng hơn. Nhóm 5, 6 xanh.
 - Sau BUG-250..258: fuzz `smtp` 60 giây (seed 20261221), `imap` và `dkim` 90 giây (seed 20261222) sạch; interop DKIM với dkimpy 10/10.
 - Fuzz 17 đích × 30 giây với seed 20261220 sạch (2026-12-20); e2e đủ bộ (trừ org-apps, migration-real) xanh ở 1366/375 px sau react-router 7.
+- BUG-295: bộ quét file có ngân sách bộ nhớ riêng (96 MB/tiến trình); lần quét lớn chờ nhau thay vì làm MX hết RAM.
 - BUG-294: bộ quét đưa thành phần zip/gzip lớn ra file tạm (zip lồng 1,8 MB từng chiếm 240 MB RAM của MX).
 - BUG-293: MX/API chỉ đọc phần đầu thân thư cho chỉ mục, spam và hiển thị (thư HTML 40 MB từng làm MX tăng 320 MB).
 - BUG-292: thư HTML rất dài chỉ hiện phần đầu (256 K ký tự, như Gmail), có nút tải bản gốc; trước: 2 GB/48 s cho thư 10 MB.

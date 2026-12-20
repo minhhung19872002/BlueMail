@@ -67,7 +67,7 @@ builder.Services.AddSingleton<PatternRuleScanner>();
 builder.Services.AddHostedService<BlueMail.Application.Scanning.ScannerFeeds>();
 builder.Services.AddSingleton<BlueMail.Application.Scanning.PublicSuffixFeed>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<BlueMail.Application.Scanning.PublicSuffixFeed>());
-builder.Services.AddSingleton<IFileScanner>(sp => BlueMailScanners.Create(sp.GetRequiredService<MalwareHashList>(), sp.GetRequiredService<PatternRuleScanner>()));
+builder.Services.AddSingleton<IFileScanner>(sp => new BlueMail.Application.Scanning.BudgetedScanner(BlueMailScanners.Create(sp.GetRequiredService<MalwareHashList>(), sp.GetRequiredService<PatternRuleScanner>())));
 
 var smtpPort = Int("BM_MX_PORT", 25);
 var healthPort = Int("BM_HEALTH_PORT", 8080);

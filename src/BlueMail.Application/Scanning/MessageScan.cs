@@ -50,7 +50,7 @@ public static class MessageScan
         services.AddSingleton<MalwareHashList>();
         services.AddSingleton<PatternRuleScanner>();
         services.AddHostedService<ScannerFeeds>();
-        services.AddSingleton<IFileScanner>(sp => BlueMailScanners.Create(sp.GetRequiredService<MalwareHashList>(), sp.GetRequiredService<PatternRuleScanner>()));
+        services.AddSingleton<IFileScanner>(sp => new BudgetedScanner(BlueMailScanners.Create(sp.GetRequiredService<MalwareHashList>(), sp.GetRequiredService<PatternRuleScanner>())));
         return services;
     }
 }
