@@ -166,6 +166,7 @@ public class SmtpSessionTests
     }
 }
 
+[Collection(BlueMail.UnitTests.Security.TimingCollection.Name)] // one test measures memory (BUG-301)
 public class SmtpTransportTests
 {
     [Fact]
@@ -310,6 +311,48 @@ public class SmtpTransportTests
         await server;
         h.Messages.Should().ContainSingle("the forged commands are text of the first message");
         Encoding.ASCII.GetString(h.Messages.Single()).Should().StartWith("Subject: real\r\n").And.Contain("Subject: smuggled");
+    }
+
+    [Fact]
+    public async Task Long_data_lines_are_stored_in_pieces_and_end_as_before()
+    {
+        // BUG-301: a line was kept until its LF; lines longer than the piece size are stored as they come, with the same bytes.
+        var (client, server, h) = await Start(maxBytes: 10_000_000);
+        var s = client.GetStream();
+        await Converse(s, "", 1);
+        await Converse(s, "EHLO c.test\r\nMAIL FROM:<a@x.test>\r\nRCPT TO:<lan@bluemail.test>\r\nDATA\r\n", 4);
+        var longLine = "." + new string('y', 300_000) + "\r";
+        var body = "Subject: t\r\n\r\n" + longLine + "\r\n.." + new string('z', 200_000) + ".\r\nend\r\n";
+        (await Converse(s, body + ".\r\n", 1)).Should().Contain("Queued");
+        await Converse(s, "QUIT\r\n", 1);
+        await server;
+        Encoding.ASCII.GetString(h.Messages.Single()).Should().Be("Subject: t\r\n\r\n" + longLine[1..] + "\r\n." + new string('z', 200_000) + ".\r\nend\r\n",
+            "dot-stuffing is undone only at the start of a line, and a CR inside a line is text");
+    }
+
+    [Fact]
+    public async Task Data_without_line_ends_is_not_held_in_memory()
+    {
+        // BUG-301: DATA without LF grew the pipe without bound (any sender, to any local address at the MX).
+        var (client, server, h) = await Start(maxBytes: 1000);
+        var s = client.GetStream();
+        await Converse(s, "", 1);
+        await Converse(s, "EHLO c.test\r\nMAIL FROM:<a@x.test>\r\nRCPT TO:<lan@bluemail.test>\r\nDATA\r\n", 4);
+        var chunk = new byte[1024 * 1024];
+        Array.Fill(chunk, (byte)'x');
+        GC.Collect();
+        var baseLive = GC.GetTotalMemory(true);
+        for (var i = 0; i < 64; i++)
+        {
+            await s.WriteAsync(chunk);
+        }
+
+        await Task.Delay(500);
+        (GC.GetTotalMemory(false) - baseLive).Should().BeLessThan(32L * 1024 * 1024, "64 MB without a LF are not kept");
+        (await Converse(s, "\r\n.\r\n", 1)).Should().Contain("552");
+        await Converse(s, "QUIT\r\n", 1);
+        await server;
+        h.Messages.Should().BeEmpty();
     }
 
     [Fact]

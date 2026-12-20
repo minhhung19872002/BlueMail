@@ -224,6 +224,7 @@ public sealed class SmtpTransport(Stream stream, SmtpServerSession session, Smtp
         // The end is CRLF "." CRLF only (RFC 5321 4.1.1.4): a "." line after or before a bare LF is text, else a relay that
         // passes such sequences on would let its sender smuggle a second, forged message in (CVE-2023-51766 and the like).
         var afterCrlf = true;
+        var lineStart = true; // false while the rest of a line longer than LongLinePiece comes in
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         while (true)
         {
@@ -248,25 +249,28 @@ public sealed class SmtpTransport(Stream stream, SmtpServerSession session, Smtp
                 var len = crlf ? bytes.Length - 1 : bytes.Length;
                 var wasAfterCrlf = afterCrlf;
                 afterCrlf = crlf;
-                if (len == 1 && bytes[0] == '.' && crlf && wasAfterCrlf)
+                if (lineStart && len == 1 && bytes[0] == '.' && crlf && wasAfterCrlf)
                 {
                     _reader.AdvanceTo(buffer.Start);
                     return await session.CompleteMessageAsync(file, tooBig, ct);
                 }
 
-                var start = len > 0 && bytes[0] == '.' ? 1 : 0;
-                if (!tooBig)
-                {
-                    if (file.Length + (len - start) + 2 > max)
-                    {
-                        tooBig = true; // keep reading to the terminator, store nothing more
-                    }
-                    else
-                    {
-                        await file.WriteAsync(bytes.AsMemory(start, len - start), ct);
-                        await file.WriteAsync("\r\n"u8.ToArray(), ct);
-                    }
-                }
+                var start = lineStart && len > 0 && bytes[0] == '.' ? 1 : 0;
+                tooBig = await StoreAsync(file, bytes.AsMemory(start, len - start), lineEnd: true, max, tooBig, ct);
+                lineStart = true;
+            }
+
+            if (buffer.Length > LongLinePiece)
+            {
+                // A line without LF yet is not kept whole (BUG-301): the pipe held every byte until a LF came, so DATA without one
+                // grew the process without bound, past the message size limit. Its beginning is stored now; a last CR waits, since
+                // it may start the CRLF that ends the line.
+                var keep = buffer.Slice(buffer.Length - 1).FirstSpan[0] == '\r' ? 1 : 0;
+                var piece = buffer.Slice(0, buffer.Length - keep).ToArray();
+                var start = lineStart && piece[0] == '.' ? 1 : 0;
+                tooBig = await StoreAsync(file, piece.AsMemory(start), lineEnd: false, max, tooBig, ct);
+                lineStart = false;
+                buffer = buffer.Slice(buffer.Length - keep);
             }
 
             if (result.IsCompleted)
@@ -276,6 +280,31 @@ public sealed class SmtpTransport(Stream stream, SmtpServerSession session, Smtp
 
             _reader.AdvanceTo(buffer.Start, buffer.End);
         }
+    }
+
+    /// <summary>Bytes of a DATA line kept in memory before they are stored without the rest of their line.</summary>
+    internal const int LongLinePiece = 64 * 1024;
+
+    /// <summary>Stores data of a line (and its CRLF when the line ends there) unless the message is already too big; true when it is.</summary>
+    private static async Task<bool> StoreAsync(FileStream file, ReadOnlyMemory<byte> data, bool lineEnd, long max, bool tooBig, CancellationToken ct)
+    {
+        if (tooBig)
+        {
+            return true; // keep reading to the terminator, store nothing more
+        }
+
+        if (file.Length + data.Length + (lineEnd ? 2 : 0) > max)
+        {
+            return true;
+        }
+
+        await file.WriteAsync(data, ct);
+        if (lineEnd)
+        {
+            await file.WriteAsync("\r\n"u8.ToArray(), ct);
+        }
+
+        return false;
     }
 
     /// <summary>BDAT: exactly <paramref name="size"/> octets, no dot-stuffing (RFC 3030).</summary>
