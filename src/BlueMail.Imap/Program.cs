@@ -39,7 +39,9 @@ builder.Services.AddSingleton(new ImapServerOptions
     MaxAppendBytes = Int("BM_MAX_MESSAGE_MB", 50) * 1024L * 1024,
     Trace = cfg["BM_IMAP_TRACE"] is "1" or "true",
 });
-builder.Services.AddSingleton(new ImapLimits(Int("BM_IMAP_MAX_CONNECTIONS", 5000), Int("BM_IMAP_MAX_CONNECTIONS_PER_IP", 50)));
+// A connection not yet signed in holds about 115 KB (TLS, reader, pipes; measured on the dev container): 5000 of them, from a hundred
+// addresses, needed 575 MB of a 384 MiB container (BUG-299). 1500 fit beside the message budget; raise both with the limit.
+builder.Services.AddSingleton(new ImapLimits(Int("BM_IMAP_MAX_CONNECTIONS", 1500), Int("BM_IMAP_MAX_CONNECTIONS_PER_IP", 50)));
 
 builder.WebHost.ConfigureKestrel(k =>
 {
