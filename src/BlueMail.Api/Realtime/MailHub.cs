@@ -21,6 +21,57 @@ public sealed class MailHub(IMailStore store, IServiceProvider services) : Hub
     public static string Group(Guid mailboxId) => "mbx:" + mailboxId.ToString("N");
 
     /// <summary>
+    /// Connections one person may hold to this API instance (tabs and devices). The rate limit counts requests, not
+    /// connections that stay: one address held thousands of them in the API's memory (BUG-315).
+    /// </summary>
+    public const int MaxConnectionsPerUser = 20;
+
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<Guid, int> PerUser = new();
+    private const string CountedKey = "bm.counted-user";
+
+    /// <summary>Connections of one person now (tests).</summary>
+    public static int ConnectionsOf(Guid userId) => PerUser.GetValueOrDefault(userId);
+
+    public override async Task OnConnectedAsync()
+    {
+        if (Context.User is not { } p || BlueIdApiAuthentication.Caller(p) is not { } caller)
+        {
+            Context.Abort();
+            return;
+        }
+
+        var userId = BlueIdKeys.Of(caller.Person.Sub);
+        if (PerUser.AddOrUpdate(userId, 1, (_, n) => n + 1) > MaxConnectionsPerUser)
+        {
+            Release(userId);
+            Context.Abort();
+            return;
+        }
+
+        Context.Items[CountedKey] = userId;
+        await base.OnConnectedAsync();
+    }
+
+    public override Task OnDisconnectedAsync(Exception? exception)
+    {
+        if (Context.Items.TryGetValue(CountedKey, out var counted) && counted is Guid userId)
+        {
+            Context.Items.Remove(CountedKey);
+            Release(userId);
+        }
+
+        return base.OnDisconnectedAsync(exception);
+    }
+
+    private static void Release(Guid userId)
+    {
+        if (PerUser.AddOrUpdate(userId, 0, (_, n) => n - 1) <= 0)
+        {
+            PerUser.TryRemove(new KeyValuePair<Guid, int>(userId, 0));
+        }
+    }
+
+    /// <summary>
     /// Hub calls run outside the HTTP request pipeline (no ICurrentUser), and a connection lives for hours: the
     /// session behind the token is validated again on every subscription, so a revoked session cannot subscribe.
     /// </summary>

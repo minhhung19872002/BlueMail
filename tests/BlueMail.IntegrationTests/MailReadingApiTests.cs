@@ -541,6 +541,74 @@ public class MailReadingApiTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task One_person_holds_only_a_bounded_number_of_hub_connections()
+    {
+        // BUG-315: hub connections stay; the per-minute rate limit let one address hold thousands of them in the API's memory.
+        var (tenant, _) = await MailboxOf("hoa@bluemail.test");
+        var email = $"hub-{Guid.NewGuid().ToString("N")[..8]}@bluemail.test";
+        var user = await stack.SignInNewPersonAsync(tenant, email);
+        var token = stack.BlueId.UserToken(user.ToString(), tenant.ToString(), email, licenses: ["mail.standard"]);
+        Microsoft.AspNetCore.SignalR.Client.HubConnection Hub() => new Microsoft.AspNetCore.SignalR.Client.HubConnectionBuilder()
+            .WithUrl(new Uri(stack.Api.Server.BaseAddress, "/hubs/mail"), o =>
+            {
+                o.HttpMessageHandlerFactory = _ => stack.Api.Server.CreateHandler();
+                o.Transports = Microsoft.AspNetCore.Http.Connections.HttpTransportType.LongPolling;
+                o.AccessTokenProvider = () => Task.FromResult<string?>(token);
+            })
+            .Build();
+
+        var hubs = new List<Microsoft.AspNetCore.SignalR.Client.HubConnection>();
+        try
+        {
+            for (var i = 0; i < BlueMail.Api.Realtime.MailHub.MaxConnectionsPerUser; i++)
+            {
+                var h = Hub();
+                hubs.Add(h);
+                await h.StartAsync();
+                (await h.InvokeAsync<Guid>("Subscribe", (Guid?)null)).Should().NotBeEmpty();
+            }
+
+            var extra = Hub();
+            hubs.Add(extra);
+            var closed = new TaskCompletionSource();
+            extra.Closed += _ => { closed.TrySetResult(); return Task.CompletedTask; };
+            try
+            {
+                await extra.StartAsync();
+                await extra.InvokeAsync<Guid>("Subscribe", (Guid?)null).WaitAsync(TimeSpan.FromSeconds(15));
+                await closed.Task.WaitAsync(TimeSpan.FromSeconds(15));
+            }
+            catch (Exception e) when (e is not TimeoutException)
+            {
+                // refused during the start or the call: that is the point
+            }
+
+            extra.State.Should().Be(Microsoft.AspNetCore.SignalR.Client.HubConnectionState.Disconnected, "one more connection than allowed is closed");
+            BlueMail.Api.Realtime.MailHub.ConnectionsOf(user).Should().Be(BlueMail.Api.Realtime.MailHub.MaxConnectionsPerUser);
+
+            // A tab closes: another may connect.
+            await hubs[0].DisposeAsync();
+            var deadline = DateTime.UtcNow.AddSeconds(15);
+            while (BlueMail.Api.Realtime.MailHub.ConnectionsOf(user) >= BlueMail.Api.Realtime.MailHub.MaxConnectionsPerUser && DateTime.UtcNow < deadline)
+            {
+                await Task.Delay(100);
+            }
+
+            var again = Hub();
+            hubs.Add(again);
+            await again.StartAsync();
+            (await again.InvokeAsync<Guid>("Subscribe", (Guid?)null)).Should().NotBeEmpty();
+        }
+        finally
+        {
+            foreach (var h in hubs)
+            {
+                await h.DisposeAsync();
+            }
+        }
+    }
+
+    [Fact]
     public async Task Hub_pushes_a_change_when_mail_arrives_and_refuses_foreign_mailboxes()
     {
         var token = await OidcLogin.LoginAsync(stack, "hoa@bluemail.test", StackFixture.UserPassword);
