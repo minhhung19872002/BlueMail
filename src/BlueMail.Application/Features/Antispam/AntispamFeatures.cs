@@ -41,6 +41,8 @@ public sealed class PhishingReports(BlueMailDbContext db, PgMailStore store, Rec
         foreach (var id in messageIds.Take(50))
         {
             var original = await store.GetMessageAsync(access, id, ct);
+            // Up to 50 messages of up to 50 MB each, read and wrapped into a report one by one: within the API's budget (BUG-288).
+            using var memory = await Scanning.MessageMemory.ReserveAsync((original?.Size ?? 0) * 4, ct);
             using var raw = new MemoryStream();
             if (original is null || !await store.CopyRawAsync(access, id, raw, ct))
             {
@@ -206,7 +208,8 @@ public sealed class DecideQuarantineHandler(BlueMailDbContext db, PgMailStore st
 
         if (c.Release)
         {
-            using var raw = new MemoryStream();
+            using var memory = await Scanning.MessageMemory.ReserveAsync(item.Size * 4, ct); // BUG-288
+            using var raw = new MemoryStream(item.Size is > 0 and < int.MaxValue ? (int)item.Size : 0);
             await blobs.ReadAsync(item.TenantId, item.BlobSha256, raw, ct: ct);
             var bytes = raw.ToArray();
             var wanted = JsonSerializer.Deserialize<List<Guid>>(item.Recipients) ?? [];

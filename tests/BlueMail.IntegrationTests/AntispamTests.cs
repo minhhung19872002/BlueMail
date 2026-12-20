@@ -150,8 +150,22 @@ public class AntispamTests(StackFixture stack)
         settings.GetProperty("lists").EnumerateArray().Should().OnlyContain(l => !l.GetProperty("enabled").GetBoolean(), "block lists are off by default");
 
         var tag = Guid.NewGuid().ToString("N")[..8];
-        var id = await Deliver("ngoc@bluemail.test", $"From: \"IT Support\" <it@bluemaiI.test>\nSubject: Verify your account {tag}\nMessage-ID: <{tag}@t>\n\nYour password expires today\n");
-        (await user.PostAsJsonAsync("/api/v1/mail/actions", new { action = "reportPhishing", messageIds = new[] { id } })).EnsureSuccessStatusCode();
+        var id = await Deliver("ngoc@bluemail.test", $"From: \"IT Support\" <it@bluemaiI.test>\nSubject: Verify your account {tag}\nMessage-ID: <{tag}@t>\n\nYour password expires today\n" + string.Concat(Enumerable.Repeat(new string('x', 998) + "\n", 1100)));
+        // BUG-288: up to 50 reported messages are read and wrapped one by one; each waits for the API's memory budget.
+        var held = await BlueMail.Application.Scanning.MessageMemory.ReserveAsync(long.MaxValue, default);
+        Task<HttpResponseMessage> report;
+        try
+        {
+            report = user.PostAsJsonAsync("/api/v1/mail/actions", new { action = "reportPhishing", messageIds = new[] { id } });
+            await Task.Delay(1500);
+            report.IsCompleted.Should().BeFalse("the report waits while the budget is held");
+        }
+        finally
+        {
+            held.Dispose();
+        }
+
+        (await report.WaitAsync(TimeSpan.FromSeconds(60))).EnsureSuccessStatusCode();
 
         var labels = await Db(db => (from ml in db.MessageLabels.IgnoreQueryFilters() join l in db.Labels.IgnoreQueryFilters() on ml.LabelId equals l.Id
                                      where ml.MessageId == id select l.SystemKey).ToListAsync());
