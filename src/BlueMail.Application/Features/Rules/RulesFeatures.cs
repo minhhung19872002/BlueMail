@@ -130,6 +130,18 @@ public sealed class DeleteFilterHandler(MailboxOpener opener, BlueMailDbContext 
 
 public sealed record ReorderFiltersCommand(IReadOnlyList<Guid> Ids) : IRequest<Unit>;
 
+public sealed class ReorderFiltersValidator : AbstractValidator<ReorderFiltersCommand>
+{
+    public ReorderFiltersValidator()
+    {
+        // An id twice ended in a 500 (ToDictionary), and the list had no bound (BUG-296).
+        RuleFor(x => x.Ids).NotNull().WithErrorCode(ValidationCodes.Required);
+        RuleFor(x => x.Ids.Count).LessThanOrEqualTo(FilterRules.MaxFilters).WithErrorCode(ValidationCodes.TooMany).When(x => x.Ids is not null);
+        RuleFor(x => x.Ids).Must(ids => ids.Distinct().Count() == ids.Count).WithErrorCode(ValidationCodes.InvalidFormat)
+            .When(x => x.Ids is not null && x.Ids.Count <= FilterRules.MaxFilters);
+    }
+}
+
 public sealed class ReorderFiltersHandler(MailboxOpener opener, BlueMailDbContext db) : IRequestHandler<ReorderFiltersCommand, Unit>
 {
     public async Task<Unit> Handle(ReorderFiltersCommand c, CancellationToken ct)

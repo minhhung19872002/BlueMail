@@ -401,6 +401,10 @@ public partial class RulesTests(StackFixture stack)
         var labelId = (await Data(await api.PostAsJsonAsync("/api/v1/mail/labels", new { name = "Hoá đơn " + tag }))).GetGuid();
 
         (await api.PostAsJsonAsync("/api/v1/mail/filters", new { criteria = "from:(", actions = new { markRead = true } })).StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        var twice = Guid.NewGuid();
+        (await api.PutAsJsonAsync("/api/v1/mail/filters/order", new { ids = new[] { twice, twice } })).StatusCode.Should().Be(HttpStatusCode.BadRequest, "an id twice (BUG-296)");
+        (await api.PutAsJsonAsync("/api/v1/mail/filters/order", new { ids = Enumerable.Range(0, 1001).Select(_ => Guid.NewGuid()) })).StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await api.PostAsJsonAsync("/api/v1/contacts/delete", new { ids = Enumerable.Range(0, 1001).Select(_ => Guid.NewGuid()) })).StatusCode.Should().Be(HttpStatusCode.BadRequest);
         (await api.PostAsJsonAsync("/api/v1/mail/filters", new { criteria = "from:x", actions = new { forwardTo = "nobody@doitac.test" } }))
             .StatusCode.Should().Be(HttpStatusCode.BadRequest, "forwarding needs a verified address");
         var filterId = await Data(await api.PostAsJsonAsync("/api/v1/mail/filters", new

@@ -183,6 +183,17 @@ public sealed class SaveContactHandler(BlueMailDbContext db, ICurrentUser me) : 
 
 public sealed record DeleteContactsCommand(IReadOnlyList<Guid> Ids) : IRequest<int>;
 
+public sealed class DeleteContactsValidator : AbstractValidator<DeleteContactsCommand>
+{
+    public const int MaxIds = 1000;
+
+    public DeleteContactsValidator()
+    {
+        RuleFor(x => x.Ids).NotNull().WithErrorCode(ValidationCodes.Required);
+        RuleFor(x => x.Ids.Count).LessThanOrEqualTo(MaxIds).WithErrorCode(ValidationCodes.TooMany).When(x => x.Ids is not null); // BUG-296
+    }
+}
+
 public sealed class DeleteContactsHandler(BlueMailDbContext db, ICurrentUser me) : IRequestHandler<DeleteContactsCommand, int>
 {
     public async Task<int> Handle(DeleteContactsCommand c, CancellationToken ct)
