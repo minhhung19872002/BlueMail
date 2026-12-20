@@ -285,6 +285,8 @@ internal sealed partial class ImapSession
                 continue;
             }
 
+            // Between commands (no other share of this session is held): in the process's memory budget like FETCH (BUG-277).
+            using var memory = needsBody ? await BlueMail.Application.Scanning.MessageMemory.ReserveAsync(row.Size * 3, ct) : null;
             ImapMessageFormat? msg = null;
             if (needsBody)
             {
