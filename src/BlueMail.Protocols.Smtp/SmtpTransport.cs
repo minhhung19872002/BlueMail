@@ -16,6 +16,12 @@ public sealed record SmtpTransportOptions
     public Func<X509Certificate2?>? Certificate { get; init; }
     public bool ImplicitTls { get; init; }
     public TimeSpan TlsHandshakeTimeout { get; init; } = TimeSpan.FromSeconds(30);
+
+    /// <summary>
+    /// How long the client may take to accept our replies. One that pipelines commands and never reads the answers would
+    /// otherwise keep its connection (and its slot of the per-address limit) for ever (BUG-278).
+    /// </summary>
+    public TimeSpan WriteTimeout { get; init; } = TimeSpan.FromMinutes(5);
 }
 
 /// <summary>
@@ -343,22 +349,33 @@ public sealed class SmtpTransport(Stream stream, SmtpServerSession session, Smtp
             return;
         }
 
-        foreach (var r in replies)
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        limit.CancelAfter(options.WriteTimeout);
+        try
         {
-            await _stream.WriteAsync(r.ToBytes(enhancedCodes: session.Envelope.Esmtp), ct);
-        }
+            foreach (var r in replies)
+            {
+                await _stream.WriteAsync(r.ToBytes(enhancedCodes: session.Envelope.Esmtp), limit.Token);
+            }
 
-        await _stream.FlushAsync(ct);
+            await _stream.FlushAsync(limit.Token);
+        }
+        catch (OperationCanceledException e) when (!ct.IsCancellationRequested)
+        {
+            throw new IOException("The client did not read its replies for " + options.WriteTimeout, e);
+        }
     }
 
     private async Task TryWriteAsync(SmtpReply reply)
     {
+        // The last words to a client that may not read them: never wait long for it (BUG-278).
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         try
         {
-            await _stream.WriteAsync(reply.ToBytes(session.Envelope.Esmtp));
-            await _stream.FlushAsync();
+            await _stream.WriteAsync(reply.ToBytes(session.Envelope.Esmtp), limit.Token);
+            await _stream.FlushAsync(limit.Token);
         }
-        catch (Exception ex) when (ex is IOException or ObjectDisposedException or InvalidOperationException)
+        catch (Exception ex) when (ex is IOException or ObjectDisposedException or InvalidOperationException or OperationCanceledException)
         {
             // connection already gone
         }

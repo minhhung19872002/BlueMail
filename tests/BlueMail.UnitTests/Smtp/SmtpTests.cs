@@ -168,6 +168,67 @@ public class SmtpSessionTests
 
 public class SmtpTransportTests
 {
+    [Fact]
+    public async Task A_client_that_never_reads_its_replies_does_not_keep_the_connection()
+    {
+        // BUG-278: a client pipelining NOOPs without reading the answers blocked the reply write for ever.
+        new SmtpTransportOptions().WriteTimeout.Should().BeLessThan(TimeSpan.FromMinutes(10));
+        var session = new SmtpServerSession(new SmtpServerOptions { Hostname = "mx.bluemail.test" }, new FakeHandler(),
+            new SmtpEnvelope { RemoteAddress = IPAddress.Loopback });
+        await using var peer = new NeverReadingPeer();
+        var run = new SmtpTransport(peer, session, new SmtpTransportOptions { WriteTimeout = TimeSpan.FromMilliseconds(300) }, NullLogger.Instance)
+            .RunAsync(default);
+        var done = await Task.WhenAny(run, Task.Delay(TimeSpan.FromSeconds(20)));
+        done.Should().BeSameAs(run, "replies the client does not take end the connection");
+        await run;
+    }
+
+    /// <summary>Sends NOOP lines for ever and takes 2000 bytes of replies, then nothing (each write waits until cancelled).</summary>
+    private sealed class NeverReadingPeer : Stream
+    {
+        private static readonly byte[] Noop = "NOOP\r\n"u8.ToArray();
+        private long _accepted;
+
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            var n = Math.Min(buffer.Length / Noop.Length, 50) * Noop.Length;
+            for (var at = 0; at < n; at += Noop.Length)
+            {
+                Noop.CopyTo(buffer[at..]);
+            }
+
+            return ValueTask.FromResult(n);
+        }
+
+        public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) =>
+            ReadAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
+
+        public override async ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            if (_accepted + buffer.Length > 2000)
+            {
+                await Task.Delay(Timeout.Infinite, cancellationToken);
+            }
+
+            _accepted += buffer.Length;
+        }
+
+        public override Task WriteAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) =>
+            WriteAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
+
+        public override Task FlushAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+        public override void Flush() { }
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => true;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+    }
+
     private static X509Certificate2 SelfSigned()
     {
         using var rsa = RSA.Create(2048);
