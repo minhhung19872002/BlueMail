@@ -480,11 +480,12 @@ public static class ContactMerge
     };
 }
 
-public sealed record ExportContactsQuery(string Format, Guid? GroupId) : IRequest<(byte[] Content, string ContentType, string FileName)>;
+/// <summary>The export as a stream the caller disposes (a temporary file for vCard, whose cards carry photos).</summary>
+public sealed record ExportContactsQuery(string Format, Guid? GroupId) : IRequest<(Stream Content, string ContentType, string FileName)>;
 
-public sealed class ExportContactsHandler(BlueMailDbContext db, ICurrentUser me, BlobStore blobs) : IRequestHandler<ExportContactsQuery, (byte[] Content, string ContentType, string FileName)>
+public sealed class ExportContactsHandler(BlueMailDbContext db, ICurrentUser me, BlobStore blobs) : IRequestHandler<ExportContactsQuery, (Stream Content, string ContentType, string FileName)>
 {
-    public async Task<(byte[] Content, string ContentType, string FileName)> Handle(ExportContactsQuery q, CancellationToken ct)
+    public async Task<(Stream Content, string ContentType, string FileName)> Handle(ExportContactsQuery q, CancellationToken ct)
     {
         var query = db.Contacts.AsNoTracking().Where(c => c.UserId == me.UserId && !c.IsAutoSaved);
         if (q.GroupId is { } g)
@@ -501,24 +502,46 @@ public sealed class ExportContactsHandler(BlueMailDbContext db, ICurrentUser me,
         if (q.Format == "csv")
         {
             var csvCards = rows.Select(r => ContactMapping.ToCard(r) with { Categories = groupNames[r.Id].Order(StringComparer.Ordinal).ToList() });
-            return (Encoding.UTF8.GetPreamble().Concat(Encoding.UTF8.GetBytes(ContactCsv.Write(csvCards))).ToArray(), "text/csv", "contacts.csv");
+            return (new MemoryStream(Encoding.UTF8.GetPreamble().Concat(Encoding.UTF8.GetBytes(ContactCsv.Write(csvCards))).ToArray()), "text/csv", "contacts.csv");
         }
 
-        var cards = new List<ContactCard>();
+        var file = BlobStore.TempFile();
+        try
+        {
+            await using (var writer = new StreamWriter(file, new UTF8Encoding(false), 65536, leaveOpen: true))
+            {
+                await VCard.WriteAsync(writer, ContactExport.CardsAsync(rows, groupNames, blobs, me.TenantId, ct), ct);
+            }
+
+            file.Position = 0;
+            return (file, "text/vcard", "contacts.vcf");
+        }
+        catch
+        {
+            await file.DisposeAsync();
+            throw;
+        }
+    }
+}
+
+/// <summary>Contacts as cards, each with its photo read when the card is reached (one photo in memory at a time, BUG-298).</summary>
+public static class ContactExport
+{
+    public static async IAsyncEnumerable<ContactCard> CardsAsync(IEnumerable<Contact> rows, ILookup<Guid, string> groupNames, BlobStore blobs, Guid tenantId,
+        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
+    {
         foreach (var r in rows)
         {
             var card = ContactMapping.ToCard(r) with { Categories = groupNames[r.Id].Order(StringComparer.Ordinal).ToList() };
             if (r.PhotoSha256 is not null)
             {
-                var ms = new MemoryStream();
-                await blobs.ReadAsync(me.TenantId, r.PhotoSha256, ms, ct: ct);
+                using var ms = new MemoryStream();
+                await blobs.ReadAsync(tenantId, r.PhotoSha256, ms, ct: ct);
                 card = card with { Photo = ms.ToArray(), PhotoType = r.PhotoContentType };
             }
 
-            cards.Add(card);
+            yield return card;
         }
-
-        return (Encoding.UTF8.GetBytes(VCard.Write(cards)), "text/vcard", "contacts.vcf");
     }
 }
 

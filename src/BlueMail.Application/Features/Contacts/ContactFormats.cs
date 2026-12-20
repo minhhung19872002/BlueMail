@@ -266,6 +266,20 @@ public static class VCard
     /// <summary>The group names written out, with Google's "starred" for a favourite.</summary>
     public static IEnumerable<string> Written(ContactCard c) => c.Favorite ? c.Categories.Append("starred") : c.Categories;
 
+    /// <summary>
+    /// Writes cards one at a time, each read only when it is written: a card holds its photo (up to <see cref="MaxPhotoBytes"/>),
+    /// and every card in one string ran the API out of memory for a few hundred contacts with photos (BUG-298).
+    /// </summary>
+    public static async Task WriteAsync(TextWriter output, IAsyncEnumerable<ContactCard> cards, CancellationToken ct)
+    {
+        await foreach (var c in cards.WithCancellation(ct))
+        {
+            await output.WriteAsync(Write([c]).AsMemory(), ct);
+        }
+
+        await output.FlushAsync(ct);
+    }
+
     public static string Write(IEnumerable<ContactCard> cards)
     {
         var sb = new StringBuilder();
@@ -358,6 +372,7 @@ public static class VCard
     {
         var bytes = 0;
         var first = true;
+        Span<char> chars = stackalloc char[2];
         foreach (var rune in line.EnumerateRunes())
         {
             var n = rune.Utf8SequenceLength;
@@ -368,7 +383,7 @@ public static class VCard
                 first = false;
             }
 
-            sb.Append(rune.ToString());
+            sb.Append(chars[..rune.EncodeToUtf16(chars)]); // not a string per character: a photo line has a million (BUG-298)
             bytes += n;
         }
 

@@ -43,21 +43,11 @@ public sealed class ExportBuilder(BlueMailDbContext db, PgMailStore store, BlobS
                 .Join(db.ContactGroups.IgnoreQueryFilters().Where(g => g.UserId == userId && g.DeletedAt == null), m => m.GroupId, g => g.Id, (m, g) => new { m.ContactId, g.Name })
                 .ToListAsync(ct))
             .ToLookup(x => x.ContactId, x => x.Name);
-        var cards = new List<ContactCard>();
-        foreach (var c in contacts)
+        await using (var entry = zip.CreateEntry(prefix + "contacts.vcf", CompressionLevel.Optimal).Open())
+        await using (var writer = new StreamWriter(entry, new UTF8Encoding(false), 65536))
         {
-            var card = ContactMapping.ToCard(c) with { Categories = groupNames[c.Id].Order(StringComparer.Ordinal).ToList() };
-            if (c.PhotoSha256 is not null)
-            {
-                using var ms = new MemoryStream();
-                await blobs.ReadAsync(tenantId, c.PhotoSha256, ms, ct: ct);
-                card = card with { Photo = ms.ToArray(), PhotoType = c.PhotoContentType };
-            }
-
-            cards.Add(card);
+            await VCard.WriteAsync(writer, ContactExport.CardsAsync(contacts, groupNames, blobs, tenantId, ct), ct);
         }
-
-        await TextAsync(zip, prefix + "contacts.vcf", VCard.Write(cards), ct);
         var user = await db.Users.IgnoreQueryFilters().AsNoTracking().FirstAsync(u => u.Id == userId, ct);
         var settings = await db.UserSettings.IgnoreQueryFilters().AsNoTracking().Where(s => s.UserId == userId).Select(s => s.Settings).FirstOrDefaultAsync(ct);
         var filters = await db.Filters.IgnoreQueryFilters().AsNoTracking().Where(f => f.UserId == userId && f.DeletedAt == null)

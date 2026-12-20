@@ -124,7 +124,7 @@ public sealed class ContactsController(ISender mediator) : ControllerBase
     public async Task<IActionResult> Export([FromQuery] string format = "vcf", [FromQuery] Guid? groupId = null, CancellationToken ct = default)
     {
         var (content, type, name) = await mediator.Send(new ExportContactsQuery(format == "csv" ? "csv" : "vcf", groupId), ct);
-        return File(content, type, name);
+        return File(content, type, name); // FileStreamResult disposes the stream (a temporary file for vCard)
     }
 
     [HttpPost("merge-duplicates")]

@@ -18,6 +18,59 @@ namespace BlueMail.IntegrationTests;
 [Collection(StackCollection.Name)]
 public class OrganizeTests(StackFixture stack)
 {
+    [Fact]
+    public async Task Contacts_with_photos_are_exported_one_card_at_a_time()
+    {
+        // BUG-298: every card with its photo went into one string: 40 contacts with 900 KB photos took about 300 MB at once.
+        var (tenant, _, _) = await MailboxOf("yen@bluemail.test");
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        var email = $"photos-{tag}@bluemail.test";
+        var user = await stack.SignInNewPersonAsync(tenant, email);
+        using var api = stack.BlueIdClient(stack.BlueId.UserToken(user.ToString(), tenant.ToString(), email, licenses: ["mail.standard"]));
+        const int count = 40;
+        for (var i = 0; i < count; i++)
+        {
+            var id = (await Data(await api.PostAsJsonAsync("/api/v1/contacts",
+                new { displayName = $"Photo {i} {tag}", emails = new[] { new { value = $"p{i}.{tag}@doitac.test" } }, phones = Array.Empty<object>() }))).GetGuid();
+            var photo = new byte[900 * 1024];
+            Random.Shared.NextBytes(photo);
+            photo[0] = 0xFF;
+            photo[1] = 0xD8;
+            photo[2] = 0xFF;
+            using var form = new MultipartFormDataContent { { new ByteArrayContent(photo), "file", "p.jpg" } };
+            (await api.PutAsync($"/api/v1/contacts/{id}/photo", form)).EnsureSuccessStatusCode();
+        }
+
+        GC.Collect();
+        var baseLive = GC.GetTotalMemory(true);
+        long peak = 0;
+        var done = false;
+        var sampler = Task.Run(async () =>
+        {
+            while (!Volatile.Read(ref done))
+            {
+                peak = Math.Max(peak, GC.GetTotalMemory(false));
+                await Task.Delay(2);
+            }
+        });
+        using var response = await api.GetAsync("/api/v1/contacts/export?format=vcf", HttpCompletionOption.ResponseHeadersRead);
+        response.EnsureSuccessStatusCode();
+        await using var body = await response.Content.ReadAsStreamAsync();
+        using var reader = new StreamReader(body);
+        var cards = 0;
+        var photos = 0;
+        while (await reader.ReadLineAsync() is { } line)
+        {
+            cards += line == "BEGIN:VCARD" ? 1 : 0;
+            photos += line.StartsWith("PHOTO", StringComparison.Ordinal) ? 1 : 0;
+        }
+
+        Volatile.Write(ref done, true);
+        await sampler;
+        (cards, photos).Should().Be((count, count));
+        (peak - baseLive).Should().BeLessThan(100L * 1024 * 1024, "one card at a time, not all photos at once");
+    }
+
     private async Task<(Guid Tenant, Guid Mailbox, Guid User)> MailboxOf(string email)
     {
         await using var scope = stack.ApiScope();
