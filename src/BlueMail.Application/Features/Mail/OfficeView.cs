@@ -291,7 +291,8 @@ public sealed class StartOfficeViewHandler(MailboxOpener opener, PgMailStore sto
     }
 }
 
-public sealed record WopiFile(string FileName, byte[] Content, string Version, string OwnerId, string UserId, string UserName);
+/// <summary>A file for BlueOffice: <see cref="Content"/> is a temporary file the caller disposes (BUG-291).</summary>
+public sealed record WopiFile(string FileName, Stream Content, string Version, string OwnerId, string UserId, string UserName);
 
 /// <summary>The two WOPI calls of a read-only host. Anything wrong answers 401 (WOPI: invalid token) or 404.</summary>
 public sealed class WopiHost(WopiFileIds ids, ProductTokens tokens, OfficeDiscovery discovery, IMailStore stores, PgMailStore store, ILogger<WopiHost> log,
@@ -333,9 +334,11 @@ public sealed class WopiHost(WopiFileIds ids, ProductTokens tokens, OfficeDiscov
             throw new WopiUnauthorizedException();
         }
 
-        var part = await store.GetPartAsync(access, file.MessageId, file.Part, ct) ?? throw AppException.NotFound("attachment_not_found");
+        // Every CheckFileInfo and GetFile decoded the whole file into memory, the first only for its size (BUG-291).
+        var part = await store.OpenPartAsync(access, file.MessageId, file.Part, ct) ?? throw AppException.NotFound("attachment_not_found");
         if (part.Info.VirusStatus == VirusStatus.Infected)
         {
+            await part.Content.DisposeAsync();
             throw AppException.NotFound("attachment_not_found");
         }
 
@@ -347,7 +350,7 @@ public sealed class WopiHost(WopiFileIds ids, ProductTokens tokens, OfficeDiscov
     public static object CheckFileInfo(WopiFile f) => new Dictionary<string, object>
     {
         ["BaseFileName"] = f.FileName,
-        ["Size"] = f.Content.LongLength,
+        ["Size"] = f.Content.Length,
         ["OwnerId"] = f.OwnerId,
         ["UserId"] = f.UserId,
         ["UserFriendlyName"] = f.UserName,

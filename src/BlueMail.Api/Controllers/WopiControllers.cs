@@ -28,7 +28,15 @@ public sealed class WopiController(WopiHost host, ProductTokens tokens, BmSettin
     public async Task<IActionResult> CheckFileInfo(string fileId, [FromQuery(Name = "access_token")] string? accessToken, CancellationToken ct)
     {
         var file = await ReadAsync(fileId, accessToken, ct);
-        return file is null ? Unauthorized() : new JsonResult(WopiHost.CheckFileInfo(file));
+        if (file is null)
+        {
+            return Unauthorized();
+        }
+
+        await using (file.Content)
+        {
+            return new JsonResult(WopiHost.CheckFileInfo(file));
+        }
     }
 
     [HttpGet("files/{fileId}/contents")]
