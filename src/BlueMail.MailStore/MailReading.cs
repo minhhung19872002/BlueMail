@@ -766,14 +766,65 @@ public sealed partial class PgMailStore
         }
     }
 
+    /// <summary>
+    /// The decoded content of several parts of one message, read and parsed once, handed to <paramref name="each"/> in the order
+    /// asked (parts that do not exist are skipped). The zip of a message's files opened the whole message again for every file,
+    /// and a message of 50 MB may hold 10 000 parts (BUG-321). False when the message is not there.
+    /// </summary>
+    public async Task<bool> ForEachPartAsync(MailboxAccess access, Guid messageId, IReadOnlyList<string> partPaths,
+        Func<AttachmentInfo, Stream, CancellationToken, Task> each, CancellationToken ct = default)
+    {
+        access.Require(MailboxRights.Read);
+        var loaded = await LoadViewAsync(access, messageId, verify: false, ct);
+        if (loaded is null)
+        {
+            return false;
+        }
+
+        var (row, raw, parsed, _, opened) = loaded.Value;
+        await using (raw)
+        {
+            var parts = new Dictionary<string, MimeEntity>(StringComparer.Ordinal);
+            foreach (var e in parsed.Root.Walk().Where(e => e.IsLeaf || e.IsAttachedMessage))
+            {
+                parts.TryAdd(e.PartPath, e);
+            }
+
+            var rows = new Dictionary<string, Attachment>(StringComparer.Ordinal);
+            if (!opened)
+            {
+                foreach (var a in await db.Attachments.IgnoreQueryFilters().AsNoTracking()
+                             .Where(a => a.TenantId == access.TenantId && a.MessageId == row.Id && a.DeletedAt == null).ToListAsync(ct))
+                {
+                    rows.TryAdd(a.PartPath, a);
+                }
+            }
+
+            foreach (var path in partPaths)
+            {
+                if (!parts.TryGetValue(path, out var part))
+                {
+                    continue;
+                }
+
+                await using var decoded = part.OpenDecodedBody(raw);
+                await each(InfoOf(part, path, rows.GetValueOrDefault(path)), decoded, ct);
+            }
+        }
+
+        return true;
+    }
+
+    private static AttachmentInfo InfoOf(MimeEntity part, string partPath, Attachment? att) => att is null
+        ? new AttachmentInfo(Guid.Empty, partPath, part.FileName, part.MediaType, part.BodyLength, part.ContentId, part.IsInline, VirusStatus.Unscanned)
+        : new AttachmentInfo(att.Id, att.PartPath, att.FileName, att.ContentType, att.Size, att.ContentId, att.IsInline, att.VirusStatus);
+
     private async Task<AttachmentInfo> PartInfoAsync(MailboxAccess access, Message row, MimeEntity part, string partPath, bool opened, CancellationToken ct)
     {
         // Parts of opened S/MIME mail have no row (they were encrypted when the message was stored and scanned).
         var att = opened ? null : await db.Attachments.IgnoreQueryFilters().AsNoTracking()
             .FirstOrDefaultAsync(a => a.TenantId == access.TenantId && a.MessageId == row.Id && a.PartPath == partPath && a.DeletedAt == null, ct);
-        return att is null
-            ? new AttachmentInfo(Guid.Empty, partPath, part.FileName, part.MediaType, part.BodyLength, part.ContentId, part.IsInline, VirusStatus.Unscanned)
-            : new AttachmentInfo(att.Id, att.PartPath, att.FileName, att.ContentType, att.Size, att.ContentId, att.IsInline, att.VirusStatus);
+        return InfoOf(part, partPath, att);
     }
 
     /// <summary>Decoded content of one MIME part (attachment or inline image). Null when the part does not exist.</summary>

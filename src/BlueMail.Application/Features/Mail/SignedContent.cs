@@ -115,21 +115,16 @@ public sealed class SignedContent(SignedUrls signer, IMailStore stores, PgMailSt
                 var zipStream = BlobStore.TempFile();
                 using (var zip = new ZipArchive(zipStream, ZipArchiveMode.Create, leaveOpen: true))
                 {
+                    // The message is read once for all its files (BUG-321: once per file, and a message may hold 10 000).
                     var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                    foreach (var a in m.Attachments.Where(a => !a.Inline && a.VirusStatus != VirusStatus.Infected))
+                    var files = m.Attachments.Where(a => !a.Inline && a.VirusStatus != VirusStatus.Infected).DistinctBy(a => a.PartPath).ToDictionary(a => a.PartPath, StringComparer.Ordinal);
+                    await store.ForEachPartAsync(access, m.Id, [.. files.Keys], async (info, content, t) =>
                     {
-                        var part = await store.OpenPartAsync(access, m.Id, a.PartPath, ct);
-                        if (part is null)
-                        {
-                            continue;
-                        }
-
-                        await using var content = part.Value.Content;
-                        var name = Unique(SafeFileName(a.FileName ?? "attachment"), used);
+                        var name = Unique(SafeFileName(files[info.PartPath].FileName ?? "attachment"), used);
                         var entry = zip.CreateEntry(name, CompressionLevel.Fastest);
-                        await using var es = await entry.OpenAsync(ct);
-                        await content.CopyToAsync(es, ct);
-                    }
+                        await using var es = await entry.OpenAsync(t);
+                        await content.CopyToAsync(es, t);
+                    }, ct);
                 }
 
                 zipStream.Position = 0;

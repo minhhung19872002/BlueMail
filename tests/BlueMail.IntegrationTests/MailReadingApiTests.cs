@@ -121,6 +121,36 @@ public class MailReadingApiTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task The_zip_of_a_message_of_many_files_reads_the_message_once()
+    {
+        // BUG-321: the zip opened (read, decrypted, parsed) the whole message again for every file; a stranger's message of
+        // 50 MB may hold 10 000 parts.
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        var sb = new StringBuilder($"From: a@doitac.test\r\nTo: thao@bluemail.test\r\nSubject: many {tag}\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n");
+        sb.Append("--b\r\nContent-Type: text/plain\r\n\r\n").Append(string.Concat(Enumerable.Repeat(new string('x', 76) + "\r\n", 3_000_000 / 78))).Append("\r\n");
+        for (var i = 0; i < 400; i++)
+        {
+            sb.Append($"--b\r\nContent-Type: text/plain\r\nContent-Disposition: attachment; filename=\"f{i}.txt\"\r\n\r\nfile {i}\r\n");
+        }
+
+        sb.Append("--b--\r\n");
+        var d = await Deliver("thao@bluemail.test", sb.ToString());
+        using var api = await Client("thao@bluemail.test");
+        var zipUrl = (await Data(await api.GetAsync($"/api/v1/mail/messages/{d.MessageId}/body"))).GetProperty("zipUrl").GetString();
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        var bytes = await api.GetByteArrayAsync(new Uri(zipUrl!).PathAndQuery);
+        sw.Stop();
+        using var zip = new System.IO.Compression.ZipArchive(new MemoryStream(bytes));
+        zip.Entries.Should().HaveCount(400);
+        using (var r = new StreamReader(zip.GetEntry("f399.txt")!.Open()))
+        {
+            r.ReadToEnd().Should().Be("file 399");
+        }
+
+        sw.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(8), "the message of 3 MB is read once, not 400 times");
+    }
+
+    [Fact]
     public async Task Every_file_of_a_message_comes_in_one_zip()
     {
         var tag = Guid.NewGuid().ToString("N")[..8];
@@ -544,24 +574,26 @@ public class MailReadingApiTests(StackFixture stack)
     public async Task A_search_that_runs_too_long_is_stopped_and_answered()
     {
         // BUG-316: a search of many to: conditions ran for minutes in the shared database; it is stopped at its time limit.
+        // The table is held by another transaction while the search runs, so the search is slow on every machine.
         var (tenant, _) = await MailboxOf("hoa@bluemail.test");
         var email = $"slow-{Guid.NewGuid().ToString("N")[..8]}@bluemail.test";
         var user = await stack.SignInNewPersonAsync(tenant, email);
         using var api = stack.BlueIdClient(stack.BlueId.UserToken(user.ToString(), tenant.ToString(), email, licenses: ["mail.standard"]));
-        var to = string.Join(", ", Enumerable.Range(0, 5).Select(i => $"Person {i} <p{i}@doitac.test>"));
-        for (var i = 0; i < 300; i++)
-        {
-            await Deliver(email, $"From: x@doitac.test\nTo: {to}\nSubject: wide {i}\nMessage-ID: <wide{i}-{user:N}@t>\n\nx\n");
-        }
+        await Deliver(email, $"From: x@doitac.test\nTo: p@doitac.test\nSubject: wide\nMessage-ID: <wide-{user:N}@t>\n\nx\n");
 
-        var q = string.Join(" OR ", Enumerable.Range(0, 150).Select(i => $"to:zq{i}"));
+        var q = string.Join(" OR ", Enumerable.Range(0, 20).Select(i => $"to:zq{i}"));
         var before = BlueMail.MailStore.Search.SearchGate.Timeout;
         BlueMail.MailStore.Search.SearchGate.Timeout = TimeSpan.FromSeconds(1);
+        await using var scope = stack.ApiScope();
+        var lockDb = scope.ServiceProvider.GetRequiredService<BlueMailDbContext>();
+        await using var held = await lockDb.Database.BeginTransactionAsync();
         try
         {
+            await lockDb.Database.ExecuteSqlRawAsync("LOCK TABLE mail.messages IN ACCESS EXCLUSIVE MODE");
             var sw = System.Diagnostics.Stopwatch.StartNew();
-            var r = await api.GetAsync($"/api/v1/mail/conversations?view=all&q={Uri.EscapeDataString(q)}");
+            var r = await api.GetAsync($"/api/v1/mail/conversations?view=all&q={Uri.EscapeDataString(q)}").WaitAsync(TimeSpan.FromSeconds(60));
             sw.Stop();
+            await held.RollbackAsync();
             r.StatusCode.Should().Be(HttpStatusCode.BadRequest, await r.Content.ReadAsStringAsync());
             (await r.Content.ReadAsStringAsync()).Should().Contain("search_too_slow");
             sw.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(10), "the database is not kept busy");

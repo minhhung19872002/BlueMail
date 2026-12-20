@@ -189,36 +189,48 @@ public sealed class SaveToDriveHandler(IMailStore stores, PgMailStore store, ICu
         // Read every file first: nothing reaches Drive when one of them cannot go (gone, dangerous, too big).
         var access = await stores.OpenAsync(me.TenantId, me.UserId, c.MailboxId, ct);
         // Checked one by one and uploaded one by one: never every file of the message in memory at once (BUG-284).
-        var files = new List<(string Part, AttachmentInfo Info)>();
-        foreach (var p in parts)
+        // The message is read once for the checks and once for the uploads, not twice per file (BUG-321).
+        var found = new Dictionary<string, AttachmentInfo>(StringComparer.Ordinal);
+        await store.ForEachPartAsync(access, c.MessageId, parts, async (info, content, t) =>
         {
-            var part = await store.OpenPartAsync(access, c.MessageId, p, ct) ?? throw AppException.NotFound("attachment_not_found");
-            await using var check = part.Content;
-            if (part.Info.VirusStatus == VirusStatus.Infected)
+            if (info.VirusStatus == VirusStatus.Infected)
             {
                 throw AppException.Forbidden("attachment_infected");
             }
 
-            if (check.Length > DriveClient.MaxUploadBytes)
+            long length = 0;
+            var buffer = new byte[81920];
+            int n;
+            while ((n = await content.ReadAsync(buffer, t)) > 0)
             {
-                throw AppException.BadRequest("drive_file_too_large");
+                length += n;
+                if (length > DriveClient.MaxUploadBytes)
+                {
+                    throw AppException.BadRequest("drive_file_too_large");
+                }
             }
 
-            files.Add((p, part.Info));
+            found[info.PartPath] = info;
+        }, ct);
+        if (parts.Any(p => !found.ContainsKey(p)))
+        {
+            throw AppException.NotFound("attachment_not_found");
         }
 
         var token = await driveAccess.TokenAsync(c.UserAccessToken, ct);
         var api = driveAccess.Api;
         var folder = await drive.AttachmentsFolderAsync(api, token, ct);
         var saved = new List<SavedToDriveDto>();
-        foreach (var (p, info) in files)
+        await store.ForEachPartAsync(access, c.MessageId, parts, async (info, content, t) =>
         {
-            // Streamed from a temporary file (BUG-286): files go up to the message size.
-            await using var content = (await store.OpenPartAsync(access, c.MessageId, p, ct) ?? throw AppException.NotFound("attachment_not_found")).Content;
+            // Through a temporary file (BUG-286): files go up to the message size, and the upload states its length.
+            await using var file = MailStore.BlobStore.TempFile();
+            await content.CopyToAsync(file, t);
+            file.Position = 0;
             var (fileId, name) = await drive.UploadAsync(api, token, folder.Id, SignedContent.SafeFileName(info.FileName ?? "attachment"),
-                info.ContentType ?? "application/octet-stream", content, ct);
-            saved.Add(new SavedToDriveDto(p, fileId, name));
-        }
+                info.ContentType ?? "application/octet-stream", file, t);
+            saved.Add(new SavedToDriveDto(info.PartPath, fileId, name));
+        }, ct);
 
         return new SaveToDriveDto(folder.WebUrl, saved);
     }
