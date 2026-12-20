@@ -142,6 +142,7 @@ internal static class BlueIdBff
             return Results.Challenge(props, [OidcScheme]);
         }).AllowAnonymous();
         app.MapGet("/signout", () => Results.SignOut(new AuthenticationProperties { RedirectUri = "/" }, [CookieScheme, OidcScheme])).AllowAnonymous();
+        // A logout token is a few KB; the form of anyone calling here is not read past that (BUG-290).
         app.MapPost("/blueid/backchannel-logout", BackchannelLogoutAsync).AllowAnonymous().DisableAntiforgery();
     }
 
@@ -184,10 +185,18 @@ internal static class BlueIdBff
         return JsonSerializer.Serialize(new { access_token = accessToken });
     }
 
+    /// <summary>A logout token is a few KB: the form of anyone calling the logout endpoint is not read past this (BUG-290).</summary>
+    public const long MaxLogoutBody = 64 * 1024;
+
     /// <summary>OIDC Back-Channel Logout 1.0 section 2.6: BlueID ends this session; it is revoked for the cookie and for its tokens.</summary>
     private static async Task<IResult> BackchannelLogoutAsync(HttpContext http, IBlueIdRevocations revocations, IOptionsMonitor<OpenIdConnectOptions> oidc,
         ILogger<BffSessions> log)
     {
+        if (!Controllers.SmallBodyAttribute.Apply(http, MaxLogoutBody))
+        {
+            return Results.StatusCode(StatusCodes.Status413PayloadTooLarge);
+        }
+
         if (!http.Request.HasFormContentType)
         {
             return Results.BadRequest();

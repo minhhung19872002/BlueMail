@@ -187,6 +187,9 @@ public sealed class BlueIdWebSessionTests(StackFixture stack)
 
             using var forged = new FormUrlEncodedContent(new Dictionary<string, string> { ["logout_token"] = "not.a.token" });
             (await blueIdCalls.PostAsync("/blueid/backchannel-logout", forged)).StatusCode.Should().Be(HttpStatusCode.BadRequest);
+            // BUG-290: anyone may post here; a form of 30 MB was read in full.
+            using var huge = new FormUrlEncodedContent(new Dictionary<string, string> { ["logout_token"] = new string('a', 200_000) });
+            (await blueIdCalls.PostAsync("/blueid/backchannel-logout", huge)).StatusCode.Should().Be(HttpStatusCode.RequestEntityTooLarge);
         }
     }
 }

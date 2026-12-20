@@ -373,12 +373,28 @@ public partial class DeliverabilityTests(StackFixture stack)
         using var api = await Client("ivan@acme.test");
         var tag = Guid.NewGuid().ToString("N")[..8];
         var reader = $"reader-{tag}@partner.test";
+        var ivan = await Db(db => db.Users.IgnoreQueryFilters().SingleAsync(u => u.PrimaryEmail == "ivan@acme.test"));
+        var fileBytes = Encoding.ASCII.GetBytes("the contract itself " + tag + new string('.', 2 * 1024 * 1024));
+        var upload = new Upload
+        {
+            Id = Guid.NewGuid(), TenantId = ivan.TenantId, UserId = ivan.Id, FileName = "hop-dong.txt", Length = fileBytes.Length, Offset = fileBytes.Length, Chunks = 1,
+            ExpiresAt = DateTimeOffset.UtcNow.AddDays(1), ScanStatus = "Clean",
+        };
+        await using (var scope = stack.ApiScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<UploadStore>().PutChunkAsync(upload.TenantId, upload.Id, 0, fileBytes, default);
+            var db = scope.ServiceProvider.GetRequiredService<BlueMailDbContext>();
+            db.Uploads.Add(upload);
+            await db.SaveChangesAsync();
+        }
+
         var o = await SendAsync(api, new
         {
             to = new[] { new { address = reader }, new { address = "jonas@acme.test" } },
             subject = "Hợp đồng mật " + tag,
             html = "<p>Nội dung <b>bí mật</b> " + tag + "</p>",
             confidential = new { expiresDays = 7, requireCode = true },
+            attachments = new[] { new { kind = "upload", uploadId = upload.Id, fileName = "hop-dong.txt", contentType = "text/plain", size = (long)fileBytes.Length, inline = false } },
         });
         o.Status.Should().Be(OutgoingStatus.Submitted);
         var rfcId = o.RfcMessageId.Trim('<', '>');
@@ -412,6 +428,9 @@ public partial class DeliverabilityTests(StackFixture stack)
         meta.GetProperty("requireCode").GetBoolean().Should().BeTrue();
         meta.GetProperty("recipient").GetString().Should().Be("re•••@partner.test");
         (await anon.PostAsJsonAsync($"/api/v1/confidential/{token}/open", new { code = "000000" })).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        // BUG-290: anyone may call this page's endpoints; a body of 30 MB (Kestrel's default) was read in full.
+        (await anon.PostAsync($"/api/v1/confidential/{token}/open", new StringContent("{\"code\":\"" + new string('1', 100_000) + "\"}", Encoding.UTF8, "application/json"))).StatusCode
+            .Should().Be(HttpStatusCode.RequestEntityTooLarge);
         // BUG-182: requests sent all at once all saw "no code yet" and each sent a code mail to the reader.
         var asks = await Task.WhenAll(Enumerable.Range(0, 20).Select(_ => stack.Api.CreateClient().PostAsync($"/api/v1/confidential/{token}/code", null)));
         asks.Count(a => a.IsSuccessStatusCode).Should().Be(1, "one code mail a minute, however the requests arrive");
@@ -424,6 +443,9 @@ public partial class DeliverabilityTests(StackFixture stack)
         (await anon.PostAsJsonAsync($"/api/v1/confidential/{token}/open", new { code = wrong })).StatusCode.Should().Be(HttpStatusCode.Forbidden);
         var content = await Data(await anon.PostAsJsonAsync($"/api/v1/confidential/{token}/open", new { code }));
         content.GetProperty("htmlDocument").GetString().Should().Contain("bí mật").And.Contain("Content-Security-Policy");
+        // The file, decoded through a temporary file (BUG-290).
+        var fileUrl = content.GetProperty("files").EnumerateArray().Single().GetProperty("url").GetString()!;
+        (await anon.GetByteArrayAsync(fileUrl.StartsWith('/') ? fileUrl : new Uri(fileUrl).PathAndQuery)).Should().Equal(fileBytes);
 
         // The sender sees who opened it and withdraws access.
         var status = await Data(await api.GetAsync($"/api/v1/mail/confidential?rfcMessageId={Uri.EscapeDataString(rfcId)}"));

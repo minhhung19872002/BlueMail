@@ -21,6 +21,7 @@ public sealed class ConfidentialViewController(ConfidentialService confidential)
 
     [HttpPost("code")]
     [AllowAnonymous]
+    [SmallBody(4096)] // anyone can call these: no body of 30 MB (Kestrel's default) to read (BUG-290)
     public async Task<ApiResponse<bool>> Code(string token, CancellationToken ct)
     {
         await confidential.SendCodeAsync(token, ct);
@@ -31,6 +32,7 @@ public sealed class ConfidentialViewController(ConfidentialService confidential)
 
     [HttpPost("open")]
     [AllowAnonymous]
+    [SmallBody(4096)]
     public async Task<ApiResponse<ConfidentialContentDto>> Open(string token, [FromBody] OpenBody body, CancellationToken ct)
     {
         Response.Headers.CacheControl = "no-store";

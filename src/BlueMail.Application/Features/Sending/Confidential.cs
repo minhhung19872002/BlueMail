@@ -238,7 +238,8 @@ public sealed class ConfidentialService(IServiceProvider sp, BlueMailDbContext d
         rcpt.FirstOpenedAt ??= DateTimeOffset.UtcNow;
         await db.SaveChangesAsync(ct);
 
-        var raw = new MemoryStream();
+        // Opened by people outside without an account: the message is read from a temporary file, not into memory (BUG-290).
+        await using var raw = BlobStore.TempFile();
         await blobs.ReadAsync(msg.TenantId, msg.BlobSha256, raw, ct: ct);
         raw.Position = 0;
         var parsed = MimeMessage.Parse(raw);
@@ -289,7 +290,8 @@ public sealed class ConfidentialService(IServiceProvider sp, BlueMailDbContext d
         Convert.ToHexStringLower(HMACSHA256.HashData(_key, Encoding.UTF8.GetBytes(token + "|" + part + "|" + exp)))[..32];
 
     /// <summary>A file of the message, through a link handed out by <see cref="OpenAsync"/> (valid 30 minutes).</summary>
-    public async Task<(string Name, string ContentType, byte[] Content)> FileAsync(string token, string part, string exp, string sig, CancellationToken ct)
+    /// <summary>A file of a confidential message, decoded into a temporary file the caller disposes (BUG-290).</summary>
+    public async Task<(string Name, string ContentType, Stream Content)> FileAsync(string token, string part, string exp, string sig, CancellationToken ct)
     {
         if (!long.TryParse(exp, NumberStyles.None, CultureInfo.InvariantCulture, out var e) || e < DateTimeOffset.UtcNow.ToUnixTimeSeconds() // compared as numbers: past year 9999 threw (BUG-174)
             || !CryptographicOperations.FixedTimeEquals(Encoding.ASCII.GetBytes(FileSig(token, part, exp)), Encoding.ASCII.GetBytes(sig)))
@@ -298,11 +300,26 @@ public sealed class ConfidentialService(IServiceProvider sp, BlueMailDbContext d
         }
 
         var (msg, _) = await FindAsync(token, ct);
-        var raw = new MemoryStream();
+        await using var raw = BlobStore.TempFile();
         await blobs.ReadAsync(msg.TenantId, msg.BlobSha256, raw, ct: ct);
         raw.Position = 0;
         var entity = MimeMessage.Parse(raw).Root.Walk().FirstOrDefault(x => x.IsLeaf && x.PartPath == part) ?? throw AppException.NotFound();
-        return (entity.FileName ?? "file", entity.MediaType, entity.ReadDecodedBody(raw));
+        var file = BlobStore.TempFile();
+        try
+        {
+            await using (var decoded = entity.OpenDecodedBody(raw))
+            {
+                await decoded.CopyToAsync(file, ct);
+            }
+
+            file.Position = 0;
+            return (entity.FileName ?? "file", entity.MediaType, file);
+        }
+        catch
+        {
+            await file.DisposeAsync();
+            throw;
+        }
     }
 
     // ---------- sender side ----------
