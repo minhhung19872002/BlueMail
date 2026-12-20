@@ -469,6 +469,30 @@ public class SendingTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task The_memory_a_send_needs_comes_from_the_stored_files_not_the_sizes_in_the_draft()
+    {
+        // BUG-287: the sending process reserved memory by the sizes the client wrote into the draft; a draft that said 0 took
+        // 50 MB past the budget (256 MiB outbound in production).
+        var ngocUser = await Db(db => db.Users.IgnoreQueryFilters().SingleAsync(u => u.PrimaryEmail == "ngoc@bluemail.test"));
+        var upload = new Upload
+        {
+            Id = Guid.NewGuid(), TenantId = ngocUser.TenantId, UserId = ngocUser.Id, FileName = "said-nothing.bin", Length = 12L * 1024 * 1024,
+            Offset = 12L * 1024 * 1024, Chunks = 1, ExpiresAt = DateTimeOffset.UtcNow.AddDays(1), ScanStatus = "Clean",
+        };
+        await Db(async db =>
+        {
+            db.Uploads.Add(upload);
+            return await db.SaveChangesAsync();
+        });
+        var state = new DraftState { Attachments = [new DraftAttachment("upload", upload.Id, null, null, "said-nothing.bin", "application/octet-stream", 0)] };
+        state.Attachments.Sum(a => a.Size).Should().Be(0, "what the client says");
+        await using var scope = stack.ApiScope();
+        var access = PgMailStore.SystemAccess(ngocUser.TenantId, await Db(db => db.Mailboxes.IgnoreQueryFilters()
+            .Where(m => m.OwnerId == ngocUser.Id).Select(m => m.Id).FirstAsync()));
+        (await scope.ServiceProvider.GetRequiredService<MimeComposer>().EmbeddedBytesAsync(access, state, default)).Should().Be(12L * 1024 * 1024);
+    }
+
+    [Fact]
     public async Task A_mail_program_cannot_send_known_malware_to_anyone()
     {
         // BUG-264: the web scans uploads and the MX every message, but mail from a mail program reached our own people directly

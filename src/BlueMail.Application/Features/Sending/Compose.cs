@@ -150,6 +150,34 @@ public sealed partial class MimeComposer(UploadStore uploads, PgMailStore store,
         return style.Length == 0 ? html : $"<div style=\"{style}\">{html}</div>";
     }
 
+    /// <summary>
+    /// At most how many bytes of files a message built from the draft carries, from the stored files: the sizes in the draft are
+    /// the client's, and a draft that said 0 got through the memory budget of the sending process with 50 MB (BUG-287).
+    /// </summary>
+    public async Task<long> EmbeddedBytesAsync(MailboxAccess access, DraftState s, CancellationToken ct)
+    {
+        long total = 0;
+        foreach (var a in s.Attachments)
+        {
+            total += a switch
+            {
+                { Kind: "upload", UploadId: { } u } => await db.Uploads.IgnoreQueryFilters().AsNoTracking()
+                    .Where(x => x.Id == u && x.TenantId == access.TenantId).Select(x => (long?)x.Length).FirstOrDefaultAsync(ct) ?? 0,
+                { Kind: "part", MessageId: { } m } => await db.Messages.IgnoreQueryFilters().AsNoTracking()
+                    .Where(x => x.Id == m && x.TenantId == access.TenantId).Select(x => (long?)x.Size).FirstOrDefaultAsync(ct) ?? 0,
+                { Kind: "message", MessageId: { } m } => await db.Messages.IgnoreQueryFilters().AsNoTracking()
+                    .Where(x => x.Id == m && x.TenantId == access.TenantId).Select(x => (long?)x.Size).FirstOrDefaultAsync(ct) ?? 0,
+                _ => 0,
+            };
+            if (total >= MaxEmbeddedBytes)
+            {
+                return MaxEmbeddedBytes; // more is refused or goes as links
+            }
+        }
+
+        return total;
+    }
+
     public async Task<byte[]> BuildAsync(MailboxAccess access, DraftState s, string messageId, DateTimeOffset date, bool includeBcc, bool makeLinks,
         CancellationToken ct)
     {
