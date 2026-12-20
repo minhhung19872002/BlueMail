@@ -101,13 +101,10 @@ public sealed class SpamLearning(BlueMailDbContext db, PgMailStore store, BayesS
     public async Task LearnAsync(MailboxAccess access, IReadOnlyCollection<Guid> messageIds, bool spam, CancellationToken ct)
     {
         var since = DateTimeOffset.UtcNow.AddDays(-1);
-        var budget = MaxTenantLessonsPerDay - await db.SpamTrainings.IgnoreQueryFilters()
-            .CountAsync(t => t.TenantId == access.TenantId && t.UserId == access.ActorUserId && t.TenantLearned && t.LearnedAt > since, ct);
         foreach (var id in messageIds.Take(500))
         {
-            var previous = await db.SpamTrainings.IgnoreQueryFilters()
-                .FirstOrDefaultAsync(t => t.TenantId == access.TenantId && t.UserId == access.ActorUserId && t.MessageId == id, ct);
-            if (previous?.Spam == spam)
+            if (await db.SpamTrainings.IgnoreQueryFilters().AsNoTracking()
+                    .AnyAsync(t => t.TenantId == access.TenantId && t.UserId == access.ActorUserId && t.MessageId == id && t.Spam == spam, ct))
             {
                 continue;
             }
@@ -119,7 +116,19 @@ public sealed class SpamLearning(BlueMailDbContext db, PgMailStore store, BayesS
             }
 
             var tokens = SpamTokens.Of(input).ToList();
-            var toTenant = budget-- > 0;
+            // The day's lessons are counted and added under the person's lock: reports sent at once each counted the same
+            // number and together taught the organisation's model far more than a day's lessons (BUG-311).
+            await using var tx = await Common.PersonLock.BeginAsync(db, "spam-lessons", access.ActorUserId, ct);
+            var previous = await db.SpamTrainings.IgnoreQueryFilters()
+                .FirstOrDefaultAsync(t => t.TenantId == access.TenantId && t.UserId == access.ActorUserId && t.MessageId == id, ct);
+            if (previous?.Spam == spam)
+            {
+                continue;
+            }
+
+            var toTenant = await db.SpamTrainings.IgnoreQueryFilters()
+                .CountAsync(t => t.TenantId == access.TenantId && t.UserId == access.ActorUserId && t.MessageId != id && t.TenantLearned && t.LearnedAt > since, ct)
+                < MaxTenantLessonsPerDay;
             if (previous is not null)
             {
                 await bayes.ApplyAsync(BayesScope.User, access.ActorUserId, tokens, previous.Spam, -1, ct);
@@ -147,6 +156,7 @@ public sealed class SpamLearning(BlueMailDbContext db, PgMailStore store, BayesS
             }
 
             await db.SaveChangesAsync(ct);
+            await tx.CommitAsync(ct);
         }
     }
 }

@@ -123,10 +123,55 @@ public class AntispamTests(StackFixture stack)
         (await Count(BayesScope.Tenant, tenant)).Should().Be((1, 0), "the organisation's model only up to the day's lessons");
         (await Db(db => db.SpamTrainings.IgnoreQueryFilters().AsNoTracking().CountAsync(t => t.UserId == user && !t.TenantLearned))).Should().Be(2);
 
-        // Changing one's mind takes back only what went in.
+        // Changing one's mind takes back only what went in; the corrected lesson of the one message the organisation learned takes
+        // its place (BUG-311), the two others still find no room.
         (await api.PostAsJsonAsync("/api/v1/mail/actions", new { action = "notSpam", messageIds = ids })).EnsureSuccessStatusCode();
         (await Count(BayesScope.User, user)).Should().Be((0, 3));
-        (await Count(BayesScope.Tenant, tenant)).Should().Be((0, 0));
+        (await Count(BayesScope.Tenant, tenant)).Should().Be((0, 1));
+        (await Db(db => db.SpamTrainings.IgnoreQueryFilters().AsNoTracking().CountAsync(t => t.UserId == user && t.TenantLearned)))
+            .Should().Be(SpamLearning.MaxTenantLessonsPerDay);
+    }
+
+    [Fact]
+    public async Task Reports_sent_at_once_still_teach_the_organisation_only_the_days_lessons()
+    {
+        // BUG-311: each report counted the day's lessons once at its start; reports sent all at once each saw the same room.
+        var (tenant, _, _) = await MailboxOf("yen@bluemail.test");
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        var email = $"bayes-{tag}@bluemail.test";
+        var user = await stack.SignInNewPersonAsync(tenant, email);
+        var ids = new List<Guid>();
+        for (var i = 0; i < 16; i++)
+        {
+            ids.Add(await Deliver(email, $"From: shop@d{tag}.test\nSubject: Offer {i}\nMessage-ID: <p{i}-{tag}@t>\n\nOffer {i}\n"));
+        }
+
+        const int left = 4;
+        await Db(async db =>
+        {
+            db.SpamTrainings.AddRange(Enumerable.Range(0, SpamLearning.MaxTenantLessonsPerDay - left).Select(_ => new BlueMail.Domain.Mail.SpamTraining
+            {
+                TenantId = tenant, UserId = user, MessageId = Guid.NewGuid(), Spam = true, LearnedAt = DateTimeOffset.UtcNow,
+            }));
+            return await db.SaveChangesAsync();
+        });
+        var clients = ids.Select(_ => stack.BlueIdClient(stack.BlueId.UserToken(user.ToString(), tenant.ToString(), email, licenses: ["mail.standard"]))).ToList();
+        try
+        {
+            var answers = await Task.WhenAll(ids.Select((id, i) => clients[i].PostAsJsonAsync("/api/v1/mail/actions", new { action = "spam", messageIds = new[] { id } })));
+            answers.Should().OnlyContain(a => a.IsSuccessStatusCode);
+        }
+        finally
+        {
+            clients.ForEach(c => c.Dispose());
+        }
+
+        var token = Tokenizer.Id($"from:d{tag}.test");
+        var tenantSpam = await Db(async db => await db.BayesTokens.AsNoTracking()
+            .Where(t => t.Scope == (short)BayesScope.Tenant && t.ScopeId == tenant && t.Token == token).Select(t => (int?)t.Spam).FirstOrDefaultAsync() ?? 0);
+        tenantSpam.Should().Be(left, "only the day's remaining lessons reach the organisation's model");
+        (await Db(db => db.SpamTrainings.IgnoreQueryFilters().AsNoTracking().CountAsync(t => t.UserId == user && t.TenantLearned)))
+            .Should().Be(SpamLearning.MaxTenantLessonsPerDay);
     }
 
     [Fact]
