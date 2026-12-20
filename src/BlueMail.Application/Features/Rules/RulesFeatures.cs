@@ -191,8 +191,7 @@ public sealed class ApplyFilterHandler(MailboxOpener opener, BlueMailDbContext d
 
         // One queue serves every tenant in order: a person keeps only a few jobs in it (BUG-177), as with bulk mail jobs. Counted
         // and added under a lock of that person: requests at once all counted the same jobs and each added one (BUG-306).
-        await using var tx = await db.Database.BeginTransactionAsync(ct);
-        await JobQueueLock.TakeAsync(db, "filter-jobs", access.ActorUserId, ct);
+        await using var tx = await Common.PersonLock.BeginAsync(db, "filter-jobs", access.ActorUserId, ct);
         var active = await db.FilterJobs.CountAsync(j => j.UserId == access.ActorUserId
             && (j.Status == FilterJobStatus.Queued || j.Status == FilterJobStatus.Running), ct);
         if (active >= MaxActivePerUser)
@@ -210,13 +209,6 @@ public sealed class ApplyFilterHandler(MailboxOpener opener, BlueMailDbContext d
         await tx.CommitAsync(ct);
         return new FilterJobDto(job.Id, "QUEUED", 0, 0);
     }
-}
-
-/// <summary>A transaction lock of one person's jobs of one kind, so that counting them and adding one is a single step (BUG-306).</summary>
-public static class JobQueueLock
-{
-    public static Task TakeAsync(BlueMailDbContext db, string kind, Guid userId, CancellationToken ct) =>
-        db.Database.ExecuteSqlRawAsync("SELECT pg_advisory_xact_lock(hashtextextended({0}, 0))", [kind + ":" + userId.ToString("N")], ct);
 }
 
 public sealed record GetFilterJobQuery(Guid Id) : IRequest<FilterJobDto>;
@@ -443,6 +435,7 @@ public sealed class AddSafeSenderHandler(BlueMailDbContext db, ICurrentUser me) 
             return existing.Id;
         }
 
+        await using var tx = await Common.PersonLock.BeginAsync(db, "safe-senders", me.UserId, ct); // the bound holds for requests at once (BUG-307)
         if (await db.SafeSenders.CountAsync(b => b.UserId == me.UserId, ct) >= Max)
         {
             throw AppException.BadRequest(ValidationCodes.TooMany);
@@ -454,6 +447,7 @@ public sealed class AddSafeSenderHandler(BlueMailDbContext db, ICurrentUser me) 
         var row = new SafeSender { TenantId = me.TenantId, UserId = me.UserId, AddressOrDomain = value };
         db.SafeSenders.Add(row);
         await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
         return row.Id;
     }
 }
@@ -636,6 +630,8 @@ public sealed class AddForwardingHandler(BlueMailDbContext db, ICurrentUser me, 
         var row = await db.ForwardingAddresses.AsNoTracking().FirstOrDefaultAsync(f => f.UserId == me.UserId && f.TargetEmail == target, ct);
         if (row is null)
         {
+            // Each new address is a mail to it: the bounds hold for requests at once, to as many addresses (BUG-307).
+            await using var tx = await Common.PersonLock.BeginAsync(db, "forwarding", me.UserId, ct);
             if (await db.ForwardingAddresses.CountAsync(f => f.UserId == me.UserId, ct) >= MaxAddresses
                 || await db.ForwardingAddresses.IgnoreQueryFilters().CountAsync(f => f.TenantId == me.TenantId && f.UserId == me.UserId && f.CreatedAt > now.AddDays(-1), ct) >= MaxNewPerDay)
             {
@@ -656,6 +652,8 @@ public sealed class AddForwardingHandler(BlueMailDbContext db, ICurrentUser me, 
             {
                 throw AppException.Conflict("forwarding_code_wait"); // the same address, added at the same moment
             }
+
+            await tx.CommitAsync(ct);
         }
         else if (row.VerifiedAt is not null)
         {

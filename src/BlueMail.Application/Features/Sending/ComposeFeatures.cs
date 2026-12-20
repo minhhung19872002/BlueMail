@@ -445,6 +445,7 @@ public sealed class SaveSignatureHandler(BlueMailDbContext db, ICurrentUser me) 
 
     public async Task<Guid> Handle(SaveSignatureCommand c, CancellationToken ct)
     {
+        await using var tx = c.Id is null ? await Common.PersonLock.BeginAsync(db, "signatures", me.UserId, ct) : null; // BUG-307
         if (c.Id is null && await db.Signatures.CountAsync(x => x.UserId == me.UserId, ct) >= MaxSignatures)
         {
             throw AppException.BadRequest("too_many_signatures");
@@ -475,6 +476,11 @@ public sealed class SaveSignatureHandler(BlueMailDbContext db, ICurrentUser me) 
         catch (DbUpdateException)
         {
             throw AppException.Conflict("signature_exists");
+        }
+
+        if (tx is not null)
+        {
+            await tx.CommitAsync(ct);
         }
 
         return s.Id;
@@ -523,6 +529,7 @@ public sealed class SaveTemplateHandler(BlueMailDbContext db, ICurrentUser me) :
 
     public async Task<Guid> Handle(SaveTemplateCommand c, CancellationToken ct)
     {
+        await using var tx = c.Id is null ? await Common.PersonLock.BeginAsync(db, "templates", me.UserId, ct) : null; // BUG-307
         if (c.Id is null && await db.Templates.CountAsync(x => x.UserId == me.UserId, ct) >= MaxTemplates)
         {
             throw AppException.BadRequest("too_many_templates");
@@ -545,6 +552,11 @@ public sealed class SaveTemplateHandler(BlueMailDbContext db, ICurrentUser me) :
         catch (DbUpdateException)
         {
             throw AppException.Conflict("template_exists");
+        }
+
+        if (tx is not null)
+        {
+            await tx.CommitAsync(ct);
         }
 
         return t.Id;

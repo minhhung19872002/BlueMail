@@ -34,6 +34,8 @@ public sealed class UploadService(BlueMailDbContext db, UploadStore store, IFile
             throw AppException.BadRequest("upload_too_large");
         }
 
+        // Counted and added under a lock of the person: requests at once each saw nothing held and each took 2 GB (BUG-307).
+        await using var tx = await Common.PersonLock.BeginAsync(db, "uploads", me.UserId, ct);
         var open = await db.Uploads.CountAsync(u => u.UserId == me.UserId && u.ExpiresAt > DateTimeOffset.UtcNow, ct);
         if (open >= MaxOpenUploads)
         {
@@ -64,6 +66,7 @@ public sealed class UploadService(BlueMailDbContext db, UploadStore store, IFile
         };
         db.Uploads.Add(u);
         await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
         if (length == 0)
         {
             await FinishAsync(u, ct);

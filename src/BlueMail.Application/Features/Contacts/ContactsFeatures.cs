@@ -146,6 +146,8 @@ public sealed class SaveContactHandler(BlueMailDbContext db, ICurrentUser me) : 
     public async Task<Guid> Handle(SaveContactCommand c, CancellationToken ct)
     {
         Contact row;
+        // A new contact is counted and added under a lock of the person: the bound holds for requests at once (BUG-307).
+        await using var tx = c.Id is null ? await Common.PersonLock.BeginAsync(db, "contacts", me.UserId, ct) : null;
         if (c.Id is { } id)
         {
             row = await db.Contacts.FirstOrDefaultAsync(x => x.Id == id && x.UserId == me.UserId, ct) ?? throw AppException.NotFound("contact_not_found");
@@ -177,6 +179,11 @@ public sealed class SaveContactHandler(BlueMailDbContext db, ICurrentUser me) : 
         }
 
         await db.SaveChangesAsync(ct);
+        if (tx is not null)
+        {
+            await tx.CommitAsync(ct);
+        }
+
         return row.Id;
     }
 }
@@ -291,6 +298,7 @@ public sealed class SaveContactGroupHandler(BlueMailDbContext db, ICurrentUser m
     public async Task<Guid> Handle(SaveContactGroupCommand c, CancellationToken ct)
     {
         var name = c.Name.Trim();
+        await using var tx = c.Id is null ? await Common.PersonLock.BeginAsync(db, "contact-groups", me.UserId, ct) : null; // BUG-307
         if (c.Id is null && await db.ContactGroups.CountAsync(g => g.UserId == me.UserId, ct) >= MaxGroups)
         {
             throw AppException.BadRequest("too_many_groups");
@@ -312,6 +320,11 @@ public sealed class SaveContactGroupHandler(BlueMailDbContext db, ICurrentUser m
         catch (DbUpdateException)
         {
             throw AppException.Conflict("group_exists"); // parallel create with the same name (unique index)
+        }
+
+        if (tx is not null)
+        {
+            await tx.CommitAsync(ct);
         }
 
         return row.Id;
@@ -355,7 +368,9 @@ public sealed class ImportContactsHandler(BlueMailDbContext db, ICurrentUser me,
 
         var (created, merged, skipped) = (0, 0, 0);
         var groupIds = new Dictionary<string, Guid?>(StringComparer.Ordinal);
-        // The bound is for all of a person's contacts, not each file (BUG-224): new ones stop at MaxContacts, merges go on.
+        // The bound is for all of a person's contacts, not each file (BUG-224): new ones stop at MaxContacts, merges go on. Imports
+        // at once each counted the same room (BUG-307): under the same lock as adding one contact.
+        await using var tx = await Common.PersonLock.BeginAsync(db, "contacts", me.UserId, ct);
         var room = SaveContactHandler.MaxContacts - await db.Contacts.CountAsync(x => x.UserId == me.UserId, ct);
         foreach (var card in cards.Take(SaveContactHandler.MaxContacts))
         {
@@ -429,6 +444,7 @@ public sealed class ImportContactsHandler(BlueMailDbContext db, ICurrentUser me,
             }
         }
 
+        await tx.CommitAsync(ct);
         return new ImportContactsResult(created, merged, skipped);
     }
 

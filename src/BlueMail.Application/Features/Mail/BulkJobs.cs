@@ -48,8 +48,7 @@ public sealed class StartBulkJobHandler(MailboxOpener opener, BlueMailDbContext 
         }
 
         // Counted and added under a lock of that person: requests at once all counted the same jobs (BUG-306).
-        await using var tx = await db.Database.BeginTransactionAsync(ct);
-        await Rules.JobQueueLock.TakeAsync(db, "bulk-jobs", access.ActorUserId, ct);
+        await using var tx = await PersonLock.BeginAsync(db, "bulk-jobs", access.ActorUserId, ct);
         var active = await db.BulkMailJobs.CountAsync(j => j.UserId == access.ActorUserId
             && (j.Status == FilterJobStatus.Queued || j.Status == FilterJobStatus.Running), ct);
         if (active >= MaxActivePerUser)

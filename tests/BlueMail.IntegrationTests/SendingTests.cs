@@ -182,6 +182,40 @@ public class SendingTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task Uploads_started_at_once_stay_within_the_bytes_bound()
+    {
+        // BUG-307: each upload counted what the person held, then was added: uploads started at once all saw nothing held, and
+        // every one of them took 2 GB of the 20 GB bound.
+        var sub = Guid.NewGuid();
+        var tenant = await Db(db => db.Users.IgnoreQueryFilters().Where(u => u.PrimaryEmail == "lan@bluemail.test").Select(u => u.TenantId).SingleAsync());
+        using var api = stack.BlueIdClient(stack.BlueId.UserToken(sub.ToString(), tenant.ToString(), $"up-{sub.ToString("N")[..8]}@bluemail.test",
+            licenses: ["mail.standard"]));
+        (await api.GetAsync("/api/v1/me")).EnsureSuccessStatusCode();
+        try
+        {
+            using var go = new SemaphoreSlim(0);
+            var starts = Enumerable.Range(0, 16).Select(async i =>
+            {
+                await go.WaitAsync();
+                using var create = new HttpRequestMessage(HttpMethod.Post, "/api/v1/uploads");
+                create.Headers.Add("Tus-Resumable", "1.0.0");
+                create.Headers.Add("Upload-Length", UploadService.MaxFileBytes.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                create.Headers.Add("Upload-Metadata", "filename " + Convert.ToBase64String(Encoding.UTF8.GetBytes($"big-{i}.bin")));
+                return (await api.SendAsync(create)).StatusCode;
+            }).ToList();
+            go.Release(16);
+            var codes = await Task.WhenAll(starts);
+            codes.Should().OnlyContain(c => c == HttpStatusCode.Created || c == HttpStatusCode.BadRequest);
+            ((await Db(db => db.Uploads.IgnoreQueryFilters().Where(u => u.UserId == sub).SumAsync(u => (long?)u.Length))) ?? 0)
+                .Should().BeLessThanOrEqualTo(UploadService.MaxOpenBytes);
+        }
+        finally
+        {
+            await Db(db => db.Uploads.IgnoreQueryFilters().Where(u => u.UserId == sub).ExecuteDeleteAsync());
+        }
+    }
+
+    [Fact]
     public async Task Uploads_kept_by_one_person_are_bounded_in_bytes()
     {
         // BUG-225: 200 uploads of 2 GB (31 days when shared as large files) stayed in storage outside every quota.
