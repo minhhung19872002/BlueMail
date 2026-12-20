@@ -111,7 +111,7 @@ internal sealed partial class ImapSession
     private async Task<List<(int Seq, ImapMessageRow Row)>> EvalAsync(Crit root, CancellationToken ct)
     {
         var rows = _sel!.Rows;
-        var ctx = new SearchContext(this, rows, ct);
+        using var ctx = new SearchContext(this, rows, ct);
         var hits = new List<(int Seq, ImapMessageRow Row)>();
         for (var n = 0; n < rows.Count; n++)
         {
@@ -701,13 +701,20 @@ internal sealed partial class ImapSession
     /// match substrings of decoded header fields and text parts (RFC 3501 6.4.4), and SENT* use the Date header in its own
     /// time zone. Larger folders use the indexed columns and the word index (docs/00 D24).
     /// </summary>
-    private sealed class SearchContext(ImapSession s, List<ImapMessageRow> rows, CancellationToken ct)
+    private sealed class SearchContext(ImapSession s, List<ImapMessageRow> rows, CancellationToken ct) : IDisposable
     {
         public const int ExactLimit = 5000;
         private readonly bool _exact = rows.Count <= ExactLimit;
         private IReadOnlyDictionary<Guid, ImapSearchMeta>? _meta;
         private readonly Dictionary<string, IReadOnlySet<Guid>> _text = [];
-        private readonly Dictionary<Guid, (MimeMessage Message, byte[] Raw, string? Body)> _messages = [];
+        // Only the message being evaluated (messages are evaluated one after the other): every message read was kept until the end of
+        // the command, so a text search of a folder of 5000 messages held all of them in memory and the IMAP container ran out of
+        // it (BUG-277). Its share of the process's memory budget goes with it.
+        private (Guid Id, MimeMessage Message, byte[] Raw, string? Body)? _current;
+        private IDisposable? _memory;
+        private Dictionary<Guid, long>? _sizes;
+
+        public void Dispose() => _memory?.Dispose();
 
         public async Task<bool> EvalAsync(Crit c, int n)
         {
@@ -847,7 +854,24 @@ internal sealed partial class ImapSession
 
         private async Task<(MimeMessage Message, byte[] Raw, string? Body)> MessageAsync(Guid id)
         {
-            if (!_messages.TryGetValue(id, out var e))
+            if (_current is { } current && current.Id == id)
+            {
+                return (current.Message, current.Raw, current.Body);
+            }
+
+            _current = null;
+            _memory?.Dispose();
+            if (_sizes is null)
+            {
+                _sizes = [];
+                foreach (var r in rows)
+                {
+                    _sizes.TryAdd(r.MessageId, r.Size);
+                }
+            }
+
+            _memory = await BlueMail.Application.Scanning.MessageMemory.ReserveAsync(3 * _sizes.GetValueOrDefault(id), ct);
+            (MimeMessage Message, byte[] Raw, string? Body) e;
             {
                 using var ms = new MemoryStream();
                 byte[] raw;
@@ -878,7 +902,7 @@ internal sealed partial class ImapSession
                 }
 
                 e = (m, raw, body.ToString());
-                _messages[id] = e;
+                _current = (id, e.Message, e.Raw, e.Body);
             }
 
             return e;

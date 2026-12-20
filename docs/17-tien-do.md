@@ -19,6 +19,7 @@
 - BUG-234: quyền chỉ gửi trên hộp thư dùng chung không còn thấy người gửi gần đây và danh sách tạm ẩn; rà 137 endpoint `[SelfGuarded]` không thấy lỗi nặng hơn. Nhóm 5, 6 xanh.
 - Sau BUG-250..258: fuzz `smtp` 60 giây (seed 20261221), `imap` và `dkim` 90 giây (seed 20261222) sạch; interop DKIM với dkimpy 10/10.
 - Fuzz 17 đích × 30 giây với seed 20261220 sạch (2026-12-20); e2e đủ bộ (trừ org-apps, migration-real) xanh ở 1366/375 px sau react-router 7.
+- BUG-277: IMAP SEARCH/FETCH không giữ nhiều thư lớn trong RAM (tìm kiếm cả INBOX không làm sập IMAP).
 - BUG-276: xoá vĩnh viễn một người cũng xoá bản xuất dữ liệu của chính họ.
 - BUG-275: script deploy VM xoá image BlueMail cũ (giữ bản hiện tại và bản trước).
 - BUG-274: API đọc thư lớn qua tệp tạm (mở hoặc tải thư lớn không làm API hết RAM).

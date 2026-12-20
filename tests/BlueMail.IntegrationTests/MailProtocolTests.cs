@@ -647,6 +647,39 @@ public class MailProtocolTests(StackFixture stack)
         });
 
     [Fact]
+    public async Task Search_and_fetch_of_large_messages_wait_for_the_memory_budget() =>
+        await RawImapAsync("tuan@bluemail.test", "tuan tuan tuan tuan", async Run =>
+        {
+            // BUG-277: a text search kept every message it read in memory until its end, and fetches of large messages were outside
+            // the budget: a search of a 5000-message folder or twenty sessions fetching large mail ran the container out of memory.
+            var box = "Mem" + Guid.NewGuid().ToString("N")[..6];
+            (await Run($"CREATE {box}"))[^1].Should().Contain(" OK");
+            var big = "From: a@doitac.test\r\nSubject: big\r\n\r\n" + string.Concat(Enumerable.Repeat(new string('x', 998) + "\r\n", 1100)) + "needle\r\n";
+            (await Run($"APPEND {box} {{{System.Text.Encoding.UTF8.GetByteCount(big)}+}}\r\n{big}"))[^1].Should().Contain(" OK");
+            (await Run($"SELECT {box}"))[^1].Should().Contain(" OK");
+            foreach (var command in new[] { "SEARCH TEXT needle", "FETCH 1 BODY.PEEK[]" })
+            {
+                var held = await BlueMail.Application.Scanning.MessageMemory.ReserveAsync(long.MaxValue, default);
+                Task<List<string>> answer;
+                try
+                {
+                    answer = Run(command);
+                    await Task.Delay(1500);
+                    answer.IsCompleted.Should().BeFalse(command + " waits while the budget is held");
+                }
+                finally
+                {
+                    held.Dispose();
+                }
+
+                (await answer.WaitAsync(TimeSpan.FromSeconds(60)))[^1].Should().Contain(" OK");
+            }
+
+            (await Run("UNSELECT"))[^1].Should().Contain(" OK");
+            (await Run($"DELETE {box}"))[^1].Should().Contain(" OK");
+        });
+
+    [Fact]
     public async Task Catenate_cannot_put_together_more_than_one_message_may_hold() =>
         await RawImapAsync("tuan@bluemail.test", "tuan tuan tuan tuan", async Run =>
         {

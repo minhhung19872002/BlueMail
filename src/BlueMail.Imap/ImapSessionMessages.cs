@@ -226,6 +226,9 @@ internal sealed partial class ImapSession
                 lastSent = System.Diagnostics.Stopwatch.GetTimestamp();
             }
 
+            // The message is in memory until it is written: within the process's budget, so that twenty sessions fetching large
+            // messages wait instead of running the container out of memory (BUG-277).
+            using var memory = needsBody ? await BlueMail.Application.Scanning.MessageMemory.ReserveAsync(row.Size * 3, ct) : null;
             ImapMessageFormat? msg = null;
             if (needsBody)
             {
