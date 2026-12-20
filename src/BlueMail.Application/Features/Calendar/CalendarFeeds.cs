@@ -145,9 +145,10 @@ public sealed class ExportCalendarHandler(BlueMailDbContext db, ICurrentUser me)
             .Where(e => e.UserId == me.UserId && e.Status != "CANCELLED" && e.MyResponse != "DECLINED"
                         && e.StartAt < to && (e.RecurrenceRule != null || e.EndAt > from))
             .OrderBy(e => e.StartAt).Take(2000).ToListAsync(ct);
-        // A series goes in only when one of its occurrences falls on the chosen days.
+        // A series goes in only when one of its occurrences falls on the chosen days (one expansion budget for the request, BUG-310).
+        var budget = new ExpansionBudget(ExpansionBudget.PerRequest);
         items = items.Where(e => e.RecurrenceRule is null
-                                 || Recurrence.Expand(e.StartAt, e.EndAt - e.StartAt, RecurrenceRule.Parse(e.RecurrenceRule), CalendarLimits.Zone(e.TimeZone), from, to, e.ExceptionDates).Count > 0)
+                                 || Recurrence.Expand(e.StartAt, e.EndAt - e.StartAt, RecurrenceRule.Parse(e.RecurrenceRule), CalendarLimits.Zone(e.TimeZone), from, to, e.ExceptionDates, budget).Count > 0)
             .ToList();
         var full = q.Detail == CalendarFeedRules.Full;
         var events = items.Select(e => (Calendars.ToEvent(e, "PUBLISH", []) with

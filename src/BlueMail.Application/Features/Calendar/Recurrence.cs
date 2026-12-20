@@ -259,6 +259,29 @@ public sealed record RecurrenceRule(
 }
 
 /// <summary>
+/// Work an expansion may do: one unit per period stepped, per day looked at and per candidate time built. A rule that never
+/// matches (FEBRUARY 30th, with every hour and minute) stepped 100 000 periods of 1440 times for nothing: 1-2 s of CPU per
+/// event, and a calendar view or free/busy expands thousands of events (BUG-310). One budget can be shared by every event a
+/// request expands; when it is spent the remaining occurrences are left out.
+/// </summary>
+public sealed class ExpansionBudget(long units)
+{
+    /// <summary>One request (a calendar view, a free/busy answer).</summary>
+    public const long PerRequest = 1_500_000;
+
+    /// <summary>One event.</summary>
+    public const long PerEvent = 200_000;
+
+    public long Left { get; private set; } = units;
+
+    public bool Take(long units)
+    {
+        Left -= units;
+        return Left >= 0;
+    }
+}
+
+/// <summary>
 /// Occurrences of a recurring event in a window. Dates are stepped in the event's own wall time (<paramref name="zone"/>),
 /// so a 09:00 weekly meeting stays at 09:00 across daylight-saving changes. Expansion is capped (<see cref="MaxOccurrences"/>).
 /// </summary>
@@ -268,7 +291,7 @@ public static class Recurrence
 
     /// <summary>Start times of the occurrences that overlap [from, to); <paramref name="duration"/> is the event length.</summary>
     public static IReadOnlyList<DateTimeOffset> Expand(DateTimeOffset start, TimeSpan duration, RecurrenceRule? rule, TimeZoneInfo zone,
-        DateTimeOffset from, DateTimeOffset to, IReadOnlyCollection<DateTimeOffset>? exceptions = null)
+        DateTimeOffset from, DateTimeOffset to, IReadOnlyCollection<DateTimeOffset>? exceptions = null, ExpansionBudget? shared = null)
     {
         var result = new List<DateTimeOffset>();
         if (rule is null)
@@ -284,7 +307,9 @@ public static class Recurrence
         var local = TimeZoneInfo.ConvertTime(start, zone).DateTime;
         var produced = 0;
         var steps = 0;
-        foreach (var candidate in Candidates(local, rule))
+        var budget = new ExpansionBudget(Math.Min(ExpansionBudget.PerEvent, shared?.Left ?? ExpansionBudget.PerEvent));
+        var before = budget.Left;
+        foreach (var candidate in Candidates(local, rule, budget))
         {
             if (++steps > 200_000)
             {
@@ -323,12 +348,17 @@ public static class Recurrence
             }
         }
 
+        shared?.Take(before - Math.Max(0, budget.Left));
         return result;
     }
 
     /// <summary>Candidate local start times in order, period by period.</summary>
-    private static IEnumerable<DateTime> Candidates(DateTime start, RecurrenceRule r)
+    private static IEnumerable<DateTime> Candidates(DateTime start, RecurrenceRule r, ExpansionBudget budget)
     {
+        // Several times a day (BYHOUR × BYMINUTE, the start's hour/minute standing in for a missing one): the same every period.
+        var hours = r.ByHour.Count > 0 ? r.ByHour : [start.Hour];
+        var minutes = r.ByMinute.Count > 0 ? r.ByMinute : [start.Minute];
+        var times = hours.SelectMany(h => minutes.Select(m => new TimeSpan(h, m, start.Second))).Distinct().Order().ToList();
         var time = start.TimeOfDay;
         // Periods that stay before year 9999 (DateTime's range).
         var span = (long)r.Interval;
@@ -343,6 +373,11 @@ public static class Recurrence
         };
         for (var period = 0; period < Math.Min(100_000, maxPeriods); period++)
         {
+            if (!budget.Take(1))
+            {
+                yield break;
+            }
+
             if (r.Freq is "HOURLY" or "MINUTELY")
             {
                 // Every n hours/minutes of wall time; the BYxxx parts above the frequency limit, BYMINUTE expands HOURLY.
@@ -425,12 +460,14 @@ public static class Recurrence
                 }
             }
 
-            // Several times a day (BYHOUR × BYMINUTE, the start's hour/minute standing in for a missing one).
-            var hours = r.ByHour.Count > 0 ? r.ByHour : [start.Hour];
-            var minutes = r.ByMinute.Count > 0 ? r.ByMinute : [start.Minute];
-            var times = hours.SelectMany(h => minutes.Select(m => new TimeSpan(h, m, start.Second))).Distinct().Order().ToList();
-            var set = days.Distinct().Order()
-                .SelectMany(d => r.ByHour.Count == 0 && r.ByMinute.Count == 0 ? [d + time] : times.Select(t => d + t)).ToList();
+            var dayList = days.Distinct().Order().ToList();
+            var perDay = r.ByHour.Count == 0 && r.ByMinute.Count == 0 ? 1 : times.Count;
+            if (!budget.Take(dayList.Count * (1L + perDay)))
+            {
+                yield break;
+            }
+
+            var set = dayList.SelectMany(d => r.ByHour.Count == 0 && r.ByMinute.Count == 0 ? [d + time] : times.Select(t => d + t)).ToList();
             if (r.BySetPos is { Count: > 0 } positions)
             {
                 // The n-th (or n-th from last) of the period's set.

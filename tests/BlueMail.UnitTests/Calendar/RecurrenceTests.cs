@@ -244,3 +244,45 @@ public sealed class RecurrenceTests
         byMinutely.Should().HaveCount(72).And.Equal(byDaily);
     }
 }
+
+/// <summary>BUG-310: rules that never match cost a bounded amount of work, alone and across one request's events.</summary>
+[Collection(BlueMail.UnitTests.Security.TimingCollection.Name)]
+public sealed class RecurrenceBudgetTests
+{
+    private const string Hourly30Feb = "FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=30;BYHOUR=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23;"
+        + "BYMINUTE=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59";
+
+    private static readonly DateTimeOffset Start = new(1970, 1, 1, 9, 0, 0, TimeSpan.Zero);
+    private static readonly DateTimeOffset From = new(2026, 12, 1, 0, 0, 0, TimeSpan.Zero);
+    private static readonly DateTimeOffset To = new(2027, 1, 1, 0, 0, 0, TimeSpan.Zero);
+
+    [Fact]
+    public void Events_that_never_match_share_one_request_budget()
+    {
+        var budget = new ExpansionBudget(ExpansionBudget.PerRequest);
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        for (var i = 0; i < 200; i++)
+        {
+            foreach (var rule in new[] { Hourly30Feb, "FREQ=DAILY;BYMONTH=2;BYMONTHDAY=30" })
+            {
+                Recurrence.Expand(Start, TimeSpan.FromHours(1), RecurrenceRule.Parse(rule), TimeZoneInfo.Utc, From, To, null, budget).Should().BeEmpty();
+            }
+        }
+
+        sw.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(10), "400 such events once took minutes");
+        budget.Left.Should().BeLessThanOrEqualTo(0);
+    }
+
+    [Fact]
+    public void A_long_running_daily_series_still_expands_within_the_budget()
+    {
+        var budget = new ExpansionBudget(ExpansionBudget.PerRequest);
+        for (var i = 0; i < 20; i++)
+        {
+            Recurrence.Expand(new DateTimeOffset(1990, 1, 1, 9, 0, 0, TimeSpan.Zero), TimeSpan.FromHours(1), RecurrenceRule.Parse("FREQ=DAILY"),
+                TimeZoneInfo.Utc, From, To, null, budget).Should().HaveCount(31);
+        }
+
+        budget.Left.Should().BePositive();
+    }
+}

@@ -79,11 +79,12 @@ public sealed partial class ListEventsHandler(BlueMailDbContext db, ICurrentUser
                         && (e.RecurrenceRule != null || e.EndAt > from))
             .OrderBy(e => e.StartAt).Take(5000).ToListAsync(ct);
         var result = new List<EventOccurrenceDto>();
+        var budget = new ExpansionBudget(ExpansionBudget.PerRequest); // BUG-310
         foreach (var e in items)
         {
             var duration = e.EndAt - e.StartAt;
             var rule = RecurrenceRule.Parse(e.RecurrenceRule);
-            foreach (var start in Recurrence.Expand(e.StartAt, duration, rule, CalendarLimits.Zone(e.TimeZone), q.From, q.To, e.ExceptionDates))
+            foreach (var start in Recurrence.Expand(e.StartAt, duration, rule, CalendarLimits.Zone(e.TimeZone), q.From, q.To, e.ExceptionDates, budget))
             {
                 var dto = Calendars.Dto(e, start, start + duration);
                 // Outlook "Private": someone viewing a shared calendar sees the time, never the details.
@@ -663,10 +664,12 @@ public sealed class FreeBusyHandler(BlueMailDbContext db) : IRequestHandler<Free
             }
 
             var busy = new List<BusyInterval>();
+            // A share of one request's expansion work per person: one calendar cannot take the others' (BUG-310).
+            var budget = new ExpansionBudget(ExpansionBudget.PerRequest / wanted.Count);
             foreach (var e in items.Where(i => i.UserId == user.Id))
             {
                 var duration = e.EndAt - e.StartAt;
-                foreach (var start in Recurrence.Expand(e.StartAt, duration, RecurrenceRule.Parse(e.RecurrenceRule), CalendarLimits.Zone(e.TimeZone), from, to, e.ExceptionDates))
+                foreach (var start in Recurrence.Expand(e.StartAt, duration, RecurrenceRule.Parse(e.RecurrenceRule), CalendarLimits.Zone(e.TimeZone), from, to, e.ExceptionDates, budget))
                 {
                     busy.Add(new BusyInterval(start, start + duration));
                 }
