@@ -199,6 +199,54 @@ public partial class DeliverabilityTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task A_complaint_to_the_feedback_address_speaks_only_for_the_domains_it_is_authenticated_for()
+    {
+        // BUG-305: a complaint to the feedback address was matched by Message-ID alone, which every recipient sees; one of them
+        // could have another recipient's address suppressed for the organisation and count it against the sender.
+        using var api = await Client("fatima@acme.test");
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        var o = await SendAsync(api, new { to = new[] { new { address = $"a-{tag}@partner.test" }, new { address = $"b-{tag}@other.test" } }, subject = "Fbl " + tag, html = "<p>x</p>" });
+        await using var mx = new FakeMx();
+        (await Worker(mx).RunOnceAsync(default)).Should().BeGreaterThan(0);
+        var queued = await Db(db => db.OutboundMessages.IgnoreQueryFilters().AsNoTracking().SingleAsync(m => m.OutgoingId == o.Id));
+        var arf = Crlf($"""
+            From: a-{tag}@partner.test
+            To: fbl@bluemail.test
+            Subject: complaint
+            MIME-Version: 1.0
+            Content-Type: multipart/report; report-type=feedback-report; boundary="b3"
+
+            --b3
+            Content-Type: text/plain
+
+            This is an email abuse report.
+            --b3
+            Content-Type: message/feedback-report
+
+            Feedback-Type: abuse
+            User-Agent: x/1.0
+            Version: 1
+            Original-Rcpt-To: <b-{tag}@other.test>
+            Reporting-MTA: dns; mail.partner.test
+            --b3
+            Content-Type: text/rfc822-headers
+
+            Message-ID: <{queued.RfcMessageId}>
+            --b3--
+            """);
+        await using (var scope = stack.ApiScope())
+        {
+            var processor = scope.ServiceProvider.GetRequiredService<FeedbackProcessor>();
+            (await processor.HandleAsync(arf, null, [], default)).Should().Be(0, "an unauthenticated report speaks for nobody");
+            (await processor.HandleAsync(arf, null, ["partner.test"], default)).Should().Be(0, "partner.test does not speak for other.test");
+            (await Db(db => db.Suppressions.IgnoreQueryFilters().AnyAsync(s => s.Address == $"b-{tag}@other.test"))).Should().BeFalse();
+            (await processor.HandleAsync(arf, null, ["fbl.mail.other.test"], default)).Should().Be(1, "the recipient's own provider may complain");
+        }
+
+        (await Db(db => db.Suppressions.IgnoreQueryFilters().AnyAsync(s => s.Address == $"b-{tag}@other.test"))).Should().BeTrue();
+    }
+
+    [Fact]
     public async Task A_return_path_speaks_only_for_the_recipients_of_its_domain()
     {
         // BUG-185: one message to two domains leaves with one return path per domain; the reader at one domain cannot bounce the other.

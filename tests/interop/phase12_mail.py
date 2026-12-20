@@ -3,7 +3,7 @@
 
   phase12_mail.py send USER PASSWORD TO SUBJECT       submit through smtp.bluemail.test:587, print the Message-ID
   phase12_mail.py dsn VERP_ADDRESS RCPT ORIG_MSGID    a late bounce (RFC 3464) from the null sender to mx.bluemail.test
-  phase12_mail.py arf FBL_ADDRESS RCPT ORIG_MSGID     a complaint (ARF, RFC 5965) to the feedback-loop address
+  phase12_mail.py arf FBL_ADDRESS RCPT ORIG_MSGID     a complaint (ARF, RFC 5965) to the feedback-loop address, via doitac.test's Postfix
 """
 import email.utils
 import smtplib
@@ -43,7 +43,9 @@ def dsn(verp, rcpt, orig):
 
 
 def arf(fbl, rcpt, orig):
-    report(fbl, (
+    # Through doitac.test's own Postfix (DKIM-signed for doitac.test): a report to the feedback address speaks only for
+    # recipients of the domains it is authenticated for (BUG-305).
+    relay(fbl, (
         f"From: fbl@doitac.test\r\nTo: {fbl}\r\nSubject: Abuse report\r\nMessage-ID: <{uuid.uuid4().hex}@doitac.test>\r\n"
         f"Date: {email.utils.formatdate()}\r\nMIME-Version: 1.0\r\n"
         "Content-Type: multipart/report; report-type=feedback-report; boundary=\"f\"\r\n\r\n"
@@ -51,6 +53,12 @@ def arf(fbl, rcpt, orig):
         "--f\r\nContent-Type: message/feedback-report\r\n\r\nFeedback-Type: abuse\r\nUser-Agent: doitac-fbl/1.0\r\nVersion: 1\r\n"
         f"Original-Rcpt-To: <{rcpt}>\r\nReporting-MTA: dns; mail.doitac.test\r\n"
         f"--f\r\nContent-Type: text/rfc822-headers\r\n\r\nMessage-ID: <{orig}>\r\nSubject: check\r\n--f--\r\n"))
+
+
+def relay(to, content):
+    with smtplib.SMTP("10.77.0.30", 25, timeout=30, local_hostname="tools.doitac.test") as s:
+        s.sendmail("fbl@doitac.test", [to], content.encode())
+    print("sent")
 
 
 if __name__ == "__main__":

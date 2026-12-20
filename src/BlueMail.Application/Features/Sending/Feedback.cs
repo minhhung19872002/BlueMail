@@ -285,7 +285,13 @@ public sealed class SenderReputation(BlueMailDbContext db, AuditWriter audit, Ab
 public sealed class FeedbackProcessor(IServiceProvider sp, BlueMailDbContext db, SenderReputation reputation, Verp verp, ILogger<FeedbackProcessor> log)
 {
     /// <summary>Handles one report. <paramref name="target"/>: what a VERP return path named (null: the feedback address). Returns what was recorded.</summary>
-    public async Task<int> HandleAsync(byte[] raw, VerpTarget? target, CancellationToken ct)
+    public Task<int> HandleAsync(byte[] raw, VerpTarget? target, CancellationToken ct) => HandleAsync(raw, target, [], ct);
+
+    /// <summary>
+    /// As above; <paramref name="authenticatedDomains"/>: the domains the report message itself is authenticated for (DKIM pass,
+    /// SPF pass of the envelope sender). A report to the feedback address speaks only for recipients of those domains.
+    /// </summary>
+    public async Task<int> HandleAsync(byte[] raw, VerpTarget? target, IReadOnlyCollection<string> authenticatedDomains, CancellationToken ct)
     {
         var report = ReportParser.Parse(raw);
         OutboundMessage? msg = null;
@@ -318,7 +324,10 @@ public sealed class FeedbackProcessor(IServiceProvider sp, BlueMailDbContext db,
             { DomainTag: { } tag } => recipients.Where(r => verp.TagMatches(msg.Id, Verp.DomainOf(r), tag)).ToHashSet(StringComparer.OrdinalIgnoreCase),
             not null when recipients.Select(Verp.DomainOf).Distinct().Count() == 1 => recipients.ToHashSet(StringComparer.OrdinalIgnoreCase),
             not null => new HashSet<string>(StringComparer.OrdinalIgnoreCase),
-            null => recipients.ToHashSet(StringComparer.OrdinalIgnoreCase),
+            // The feedback address has no return path to tie a report to a domain: anyone who saw the message (its Message-ID) could
+            // send one naming another recipient and have that address suppressed (BUG-305). It speaks for the recipients of the
+            // organisational domains the report is authenticated for, as a provider's feedback loop is.
+            null => recipients.Where(r => SpeaksFor(authenticatedDomains, Verp.DomainOf(r))).ToHashSet(StringComparer.OrdinalIgnoreCase),
         };
 
         var recorded = 0;
@@ -383,6 +392,14 @@ public sealed class FeedbackProcessor(IServiceProvider sp, BlueMailDbContext db,
         }
 
         return recorded;
+    }
+
+    /// <summary>True when one of <paramref name="authenticated"/> is in the organisational domain of <paramref name="recipientDomain"/>.</summary>
+    internal static bool SpeaksFor(IReadOnlyCollection<string> authenticated, string recipientDomain)
+    {
+        var psl = BlueMail.Auth.PublicSuffixList.Default;
+        var org = psl.OrganizationalDomain(recipientDomain) ?? recipientDomain;
+        return authenticated.Any(d => string.Equals(psl.OrganizationalDomain(d.ToLowerInvariant()) ?? d.ToLowerInvariant(), org, StringComparison.Ordinal));
     }
 
     private async Task<int> RecordAsync(OutboundMessage msg, FeedbackKind kind, string rcpt, string? status, string? detail, string? reporter, CancellationToken ct) =>

@@ -270,10 +270,23 @@ public sealed class MxHandler(
             message.Position = 0;
             var report = new byte[message.Length];
             await message.ReadExactlyAsync(report, ct);
+            // Who sent the report, for the feedback address (BUG-305): the domains it is signed for, and its SPF-checked sender.
+            var authenticated = new List<string>();
+            if (_feedback.ContainsValue(null))
+            {
+                message.Position = 0;
+                authenticated.AddRange((await new DkimVerifier(new DnsDkimKeyResolver(dns)).VerifyAsync(message, ct))
+                    .Where(d => d.Status == DkimStatus.Pass && d.Domain is not null).Select(d => d.Domain!));
+                if (spf.Result == SpfResult.Pass && session.From is { IsNull: false } sender)
+                {
+                    authenticated.Add(sender.Domain);
+                }
+            }
+
             var processor = scope.ServiceProvider.GetRequiredService<Application.Features.Sending.FeedbackProcessor>();
             foreach (var queued in _feedback.Values.Distinct())
             {
-                await processor.HandleAsync(report, queued, ct);
+                await processor.HandleAsync(report, queued, authenticated, ct);
             }
         }
 
