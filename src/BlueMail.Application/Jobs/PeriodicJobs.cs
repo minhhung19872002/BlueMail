@@ -183,7 +183,45 @@ public sealed class PeriodicJobs(IServiceScopeFactory scopes, ILogger<PeriodicJo
         {
             log.LogInformation("Deleted {Count} calendar items deleted over 90 days ago", calendar);
         }
+
+        var rows = 0;
+        foreach (var table in SoftDeletedTables)
+        {
+            do
+            {
+                // Group memberships of a contact or a group go with it.
+                var member = table switch { "contact.contacts" => "contact_id", "contact.contact_groups" => "group_id", _ => null };
+                var members = member is null ? "" : $"members AS (DELETE FROM contact.contact_group_members WHERE {member} IN (SELECT id FROM gone) RETURNING 1),";
+                // Table names come from SoftDeletedTables only (constants), never from input.
+                var sql = $"""
+                    WITH gone AS (
+                      DELETE FROM {table} WHERE id IN (SELECT id FROM {table} WHERE deleted_at < @before LIMIT 1000) RETURNING id),
+                    {members}
+                    done AS (SELECT count(*)::int AS value FROM gone)
+                    SELECT value FROM done
+                    """;
+                n = (await db.Database.SqlQueryRaw<int>(sql, new Npgsql.NpgsqlParameter("before", before)).ToListAsync(ct))[0];
+                rows += n;
+            }
+            while (n == 1000 && !ct.IsCancellationRequested);
+        }
+
+        if (rows > 0)
+        {
+            log.LogInformation("Deleted {Count} filters, lists, shares, groups and tasks deleted over 90 days ago", rows);
+        }
     }
+
+    /// <summary>
+    /// What people add and delete themselves, deleted by setting deleted_at: the bounds on each (MaxFilters, MaxShares, …) count
+    /// the live rows only, so adding and deleting in a loop grew these tables without end (BUG-328). Nothing reads a deleted
+    /// row of them (cloud migration takes a missing target as a deleted one); they go after <see cref="Features.Calendar.CalendarLimits.DeletedKept"/>.
+    /// </summary>
+    public static readonly string[] SoftDeletedTables =
+    [
+        "mail.filters", "mail.blocked_senders", "mail.safe_senders", "mail.forwarding", "contact.contacts", "contact.contact_groups",
+        "contact.contact_shares", "cal.calendar_shares", "cal.calendar_feeds", "cal.tasks",
+    ];
 
     /// <summary>S3 objects nothing refers to any more (docs/00 D34).</summary>
     [DisableConcurrentExecution(timeoutInSeconds: 600)]

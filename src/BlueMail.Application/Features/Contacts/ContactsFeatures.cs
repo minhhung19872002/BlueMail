@@ -599,7 +599,8 @@ public sealed class MergeDuplicatesHandler(BlueMailDbContext db, ICurrentUser me
             var already = await db.ContactGroupMembers.Where(m => m.ContactId == keep.Id).Select(m => m.GroupId).ToListAsync(ct);
             db.ContactGroupMembers.AddRange(groups.Except(already).Select(g => new ContactGroupMember { TenantId = me.TenantId, GroupId = g, ContactId = keep.Id }));
             await db.ContactGroupMembers.Where(m => m.ContactId == contact.Id).ExecuteDeleteAsync(ct);
-            contact.DeletedAt = DateTimeOffset.UtcNow;
+            // Gone for good, as a deleted contact (BUG-222): a merged copy kept its details, hidden, for ever (BUG-328).
+            db.Contacts.Remove(contact);
             removed++;
         }
 

@@ -242,6 +242,43 @@ public class CalendarTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task Deleted_lists_groups_and_merged_contacts_leave_the_database()
+    {
+        // BUG-328: rows people add and delete themselves were only marked deleted, so a loop of add and delete grew them for ever,
+        // and a merged duplicate contact kept its details, hidden, for ever.
+        using var sofia = await Client("sofia@acme.test");
+        var tag = Guid.NewGuid().ToString("N")[..6];
+        await using var scope = stack.ApiScope();
+        var db = scope.ServiceProvider.GetRequiredService<BlueMail.Infrastructure.Persistence.BlueMailDbContext>();
+
+        var contact = new { emails = new[] { new { value = $"dup-{tag}@example.test", label = "work" } }, phones = Array.Empty<object>() };
+        foreach (var name in new[] { "Dup " + tag, "Dup copy " + tag })
+        {
+            (await sofia.PostAsJsonAsync("/api/v1/contacts", new { displayName = name, contact.emails, contact.phones })).IsSuccessStatusCode.Should().BeTrue();
+        }
+
+        (await sofia.PostAsync("/api/v1/contacts/merge-duplicates", null)).IsSuccessStatusCode.Should().BeTrue();
+        (await db.Contacts.IgnoreQueryFilters().CountAsync(c => c.DisplayName.Contains(tag))).Should().Be(1, "the merged copy is removed, not hidden");
+
+        var blocked = await Data(await sofia.PostAsJsonAsync("/api/v1/mail/blocked", new { addressOrDomain = $"b{tag}.example.test" }));
+        var group = await Data(await sofia.PostAsJsonAsync("/api/v1/contacts/groups", new { name = "G " + tag }));
+        var other = await Data(await sofia.PostAsJsonAsync("/api/v1/contacts/groups", new { name = "H " + tag }));
+        (await sofia.DeleteAsync($"/api/v1/mail/blocked/{blocked.GetGuid()}")).IsSuccessStatusCode.Should().BeTrue();
+        (await sofia.DeleteAsync($"/api/v1/contacts/groups/{group.GetGuid()}")).IsSuccessStatusCode.Should().BeTrue();
+        (await sofia.DeleteAsync($"/api/v1/contacts/groups/{other.GetGuid()}")).IsSuccessStatusCode.Should().BeTrue();
+        var old = DateTimeOffset.UtcNow - Application.Features.Calendar.CalendarLimits.DeletedKept - TimeSpan.FromDays(1);
+        await db.BlockedSenders.IgnoreQueryFilters().Where(b => b.Id == blocked.GetGuid()).ExecuteUpdateAsync(b => b.SetProperty(x => x.DeletedAt, old));
+        await db.ContactGroups.IgnoreQueryFilters().Where(g => g.Id == group.GetGuid()).ExecuteUpdateAsync(g => g.SetProperty(x => x.DeletedAt, old));
+
+        await stack.Api.Services.GetRequiredService<Application.Jobs.PeriodicJobs>().PurgeTrashAndSpamAsync(default);
+        (await db.BlockedSenders.IgnoreQueryFilters().AnyAsync(b => b.Id == blocked.GetGuid())).Should().BeFalse();
+        (await db.ContactGroups.IgnoreQueryFilters().AnyAsync(g => g.Id == group.GetGuid())).Should().BeFalse();
+        (await db.ContactGroups.IgnoreQueryFilters().AnyAsync(g => g.Id == other.GetGuid())).Should().BeTrue("deleted just now");
+        await db.Contacts.IgnoreQueryFilters().Where(c => c.DisplayName.Contains(tag)).ExecuteDeleteAsync();
+        await db.ContactGroups.IgnoreQueryFilters().Where(g => g.Id == other.GetGuid()).ExecuteDeleteAsync();
+    }
+
+    [Fact]
     public async Task Validation_ownership_and_all_day_events()
     {
         using var sofia = await Client("sofia@acme.test");
