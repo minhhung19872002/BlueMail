@@ -103,9 +103,29 @@ public sealed class MimeEntity
     /// Text of a text/* part: transfer-decoded, charset-decoded with controlled guessing, format=flowed
     /// (RFC 3676) reflowed, line endings normalised to LF.
     /// </summary>
-    public string ReadText(Stream source)
+    public string ReadText(Stream source) => ReadText(source, long.MaxValue);
+
+    /// <summary>
+    /// Like <see cref="ReadText(Stream)"/>, from at most <paramref name="maxBytes"/> of the decoded body: what only needs the
+    /// beginning (search, spam checks, what is shown) does not hold a body of 40 MB a few times over.
+    /// </summary>
+    public string ReadText(Stream source, long maxBytes)
     {
-        var text = Charsets.Decode(ReadDecodedBody(source), Charset);
+        byte[] bytes;
+        using (var s = OpenDecodedBody(source))
+        using (var ms = new MemoryStream())
+        {
+            var buffer = new byte[81920];
+            int n;
+            while (ms.Length < maxBytes && (n = s.Read(buffer, 0, (int)Math.Min(buffer.Length, maxBytes - ms.Length))) > 0)
+            {
+                ms.Write(buffer, 0, n);
+            }
+
+            bytes = ms.ToArray();
+        }
+
+        var text = Charsets.Decode(bytes, Charset);
         text = text.Replace("\r\n", "\n", StringComparison.Ordinal);
         if (string.Equals(ContentType["format"], "flowed", StringComparison.OrdinalIgnoreCase))
         {
@@ -164,16 +184,19 @@ public sealed class MimeMessage
     public static MimeMessage Parse(byte[] data, MimeLimits? limits = null) => Parse(new MemoryStream(data, writable: false), limits);
 
     /// <summary>Best body text: text/plain if present, else text/html converted to text.</summary>
-    public string BodyText(Stream source)
+    public string BodyText(Stream source) => BodyText(source, long.MaxValue);
+
+    /// <summary>The body as text, from at most <paramref name="maxBytes"/> of its decoded part.</summary>
+    public string BodyText(Stream source, long maxBytes)
     {
         var plain = Root.Walk().FirstOrDefault(e => e.IsLeaf && e.MediaType == "text/plain" && !e.IsAttachment);
         if (plain is not null)
         {
-            return plain.ReadText(source);
+            return plain.ReadText(source, maxBytes);
         }
 
         var html = Root.Walk().FirstOrDefault(e => e.IsLeaf && e.MediaType == "text/html" && !e.IsAttachment);
-        return html is null ? "" : HtmlToText.Convert(html.ReadText(source));
+        return html is null ? "" : HtmlToText.Convert(html.ReadText(source, maxBytes));
     }
 }
 

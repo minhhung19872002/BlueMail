@@ -27,6 +27,9 @@ public sealed record MessageFacts(
 
     private static string? Group(string? name) => SearchText.Clean(name) is { Length: > 0 } g ? (g.Length > 200 ? g[..200] : g) : null;
 
+    /// <summary>Decoded bytes of the body read for its text: enough for the indexed characters, also from HTML.</summary>
+    public const long MaxBodyTextBytes = 2L * 1024 * 1024;
+
     public static MessageFacts Extract(MimeMessage m, Stream source)
     {
         var subject = SearchText.Clean(m.Subject);
@@ -34,7 +37,9 @@ public sealed record MessageFacts(
         string body;
         try
         {
-            body = m.BodyText(source);
+            // Only the beginning is indexed (SearchText.MaxBodyChars): a body of 40 MB of HTML was decoded and converted whole, about
+            // 320 MB at once in the MX (384 MiB) for one stranger's message (BUG-293).
+            body = m.BodyText(source, MaxBodyTextBytes);
         }
         catch (Exception ex) when (ex is IOException or InvalidDataException or System.Text.DecoderFallbackException)
         {

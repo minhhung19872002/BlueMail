@@ -440,7 +440,7 @@ public sealed class MxHandler(
         {
             try
             {
-                html = htmlPart.ReadText(message);
+                html = htmlPart.ReadText(message, MessageFacts.MaxBodyTextBytes); // the links and images of its beginning (BUG-293)
             }
             catch (Exception ex) when (ex is InvalidDataException or IOException or DecoderFallbackException)
             {

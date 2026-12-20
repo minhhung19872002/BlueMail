@@ -593,6 +593,9 @@ public sealed partial class PgMailStore
     /// <summary>Upper bound for loading a message into memory to render it; larger ones show the text part only from the raw stream.</summary>
     public const long MaxRenderBytes = 64L * 1024 * 1024;
 
+    /// <summary>Decoded bytes read of a body part for showing it: more than the web shows (256 K characters of HTML, 1 M of text).</summary>
+    public const long MaxContentTextBytes = 4L * 1024 * 1024;
+
     private async Task<(Message Row, Stream Raw, MimeMessage Parsed)?> LoadAsync(MailboxAccess access, Guid messageId, CancellationToken ct)
     {
         var m = await FindMessageAsync(access, messageId, ct);
@@ -658,7 +661,7 @@ public sealed partial class PgMailStore
 
                 try
                 {
-                    return SearchText.Clean(e.ReadText(raw));
+                    return SearchText.Clean(e.ReadText(raw, MaxContentTextBytes)); // only the beginning is shown (BUG-292, BUG-293)
                 }
                 catch (Exception ex) when (ex is InvalidDataException or IOException or DecoderFallbackException)
                 {
@@ -677,7 +680,7 @@ public sealed partial class PgMailStore
                     .Select(e => new AttachmentInfo(Guid.Empty, e.PartPath, e.FileName, e.MediaType, e.BodyLength, e.ContentId, !e.IsAttachment || e.IsInline,
                         VirusStatus.Unscanned)).ToList()
                 : null;
-            return new MessageContent(Read(html), plain ?? (html is null ? SearchText.Clean(parsed.BodyText(raw)) : null), cids, Read(calendar), smime,
+            return new MessageContent(Read(html), plain ?? (html is null ? SearchText.Clean(parsed.BodyText(raw, MaxContentTextBytes)) : null), cids, Read(calendar), smime,
                 innerAttachments);
         }
     }
