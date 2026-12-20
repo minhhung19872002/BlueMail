@@ -755,6 +755,32 @@ public class MailProtocolTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task Imap_searches_wait_for_one_of_the_persons_search_places() =>
+        await RawImapAsync("tuan@bluemail.test", "tuan tuan tuan tuan", async Run =>
+        {
+            // BUG-317: every session's text search read the whole folder at once; they share the person's two search places.
+            var tuan = (await Db(db => db.Users.IgnoreQueryFilters().SingleAsync(u => u.PrimaryEmail == "tuan@bluemail.test"))).Id;
+            (await Run("SELECT INBOX"))[^1].Should().Contain(" OK");
+            var a = await BlueMail.MailStore.Search.SearchGate.EnterAsync(tuan, default);
+            var b = await BlueMail.MailStore.Search.SearchGate.EnterAsync(tuan, default);
+            Task<List<string>> search;
+            try
+            {
+                search = Run("SEARCH TEXT nothing-like-this");
+                await Task.Delay(1000);
+                search.IsCompleted.Should().BeFalse("both of the person's search places are taken");
+            }
+            finally
+            {
+                a.Dispose();
+                b.Dispose();
+            }
+
+            (await search.WaitAsync(TimeSpan.FromSeconds(30)))[^1].Should().Contain(" OK");
+            (await Run("UNSELECT"))[^1].Should().Contain(" OK");
+        });
+
+    [Fact]
     public async Task A_select_takes_its_share_of_the_selected_rows_and_gives_it_back() =>
         await RawImapAsync("tuan@bluemail.test", "tuan tuan tuan tuan", async Run =>
         {

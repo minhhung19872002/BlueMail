@@ -110,6 +110,9 @@ internal sealed partial class ImapSession
     /// <summary>The messages of the selected folder that match, in sequence order.</summary>
     private async Task<List<(int Seq, ImapMessageRow Row)>> EvalAsync(Crit root, CancellationToken ct)
     {
+        // A text search of a folder reads every message: one person's searches in this process (all their sessions) run two at a time,
+        // the others wait (BUG-317; thirty sessions searching at once each read the whole folder).
+        using var place = await MailStore.Search.SearchGate.EnterAsync(_login!.UserId, ct);
         var rows = _sel!.Rows;
         using var ctx = new SearchContext(this, rows, ct);
         var hits = new List<(int Seq, ImapMessageRow Row)>();
