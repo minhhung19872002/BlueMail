@@ -189,7 +189,10 @@ public sealed class ApplyFilterHandler(MailboxOpener opener, BlueMailDbContext d
         _ = await db.Filters.AsNoTracking().FirstOrDefaultAsync(f => f.Id == c.FilterId && f.MailboxId == access.MailboxId && f.UserId == access.ActorUserId, ct)
             ?? throw AppException.NotFound("filter_not_found");
 
-        // One queue serves every tenant in order: a person keeps only a few jobs in it (BUG-177), as with bulk mail jobs.
+        // One queue serves every tenant in order: a person keeps only a few jobs in it (BUG-177), as with bulk mail jobs. Counted
+        // and added under a lock of that person: requests at once all counted the same jobs and each added one (BUG-306).
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        await JobQueueLock.TakeAsync(db, "filter-jobs", access.ActorUserId, ct);
         var active = await db.FilterJobs.CountAsync(j => j.UserId == access.ActorUserId
             && (j.Status == FilterJobStatus.Queued || j.Status == FilterJobStatus.Running), ct);
         if (active >= MaxActivePerUser)
@@ -204,8 +207,16 @@ public sealed class ApplyFilterHandler(MailboxOpener opener, BlueMailDbContext d
         };
         db.FilterJobs.Add(job);
         await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
         return new FilterJobDto(job.Id, "QUEUED", 0, 0);
     }
+}
+
+/// <summary>A transaction lock of one person's jobs of one kind, so that counting them and adding one is a single step (BUG-306).</summary>
+public static class JobQueueLock
+{
+    public static Task TakeAsync(BlueMailDbContext db, string kind, Guid userId, CancellationToken ct) =>
+        db.Database.ExecuteSqlRawAsync("SELECT pg_advisory_xact_lock(hashtextextended({0}, 0))", [kind + ":" + userId.ToString("N")], ct);
 }
 
 public sealed record GetFilterJobQuery(Guid Id) : IRequest<FilterJobDto>;

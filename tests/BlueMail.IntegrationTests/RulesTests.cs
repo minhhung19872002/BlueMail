@@ -201,6 +201,45 @@ public partial class RulesTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task Requests_at_once_still_start_only_a_few_jobs()
+    {
+        // BUG-306: the jobs were counted, then one added: requests at once all saw none and each queued one.
+        Guid tenant;
+        await using (var scope = stack.ApiScope())
+        {
+            tenant = await scope.ServiceProvider.GetRequiredService<BlueMailDbContext>().Users.IgnoreQueryFilters()
+                .Where(x => x.PrimaryEmail == "lan@bluemail.test").Select(x => x.TenantId).SingleAsync();
+        }
+
+        var sub = Guid.NewGuid();
+        using var api = stack.BlueIdClient(stack.BlueId.UserToken(sub.ToString(), tenant.ToString(), $"par-{sub.ToString("N")[..8]}@bluemail.test",
+            licenses: ["mail.standard"]));
+        (await api.GetAsync("/api/v1/me")).EnsureSuccessStatusCode();
+        var filterId = (await Data(await api.PostAsJsonAsync("/api/v1/mail/filters", new { criteria = "from:ai@x.test", actions = new { markRead = true } }))).GetGuid();
+        try
+        {
+            using var go = new SemaphoreSlim(0);
+            var filters = Enumerable.Range(0, 16).Select(async _ => { await go.WaitAsync(); return await api.PostAsync($"/api/v1/mail/filters/{filterId}/apply", null); }).ToList();
+            var bulk = Enumerable.Range(0, 16).Select(async _ =>
+            {
+                await go.WaitAsync();
+                return await api.PostAsJsonAsync("/api/v1/mail/bulk-jobs", new { action = "markRead", query = "subject:nothing-" + sub.ToString("N") });
+            }).ToList();
+            go.Release(32);
+            var answers = await Task.WhenAll(filters.Concat(bulk));
+            answers.Should().OnlyContain(r => r.StatusCode == HttpStatusCode.OK || r.StatusCode == HttpStatusCode.BadRequest);
+            (await Db(db => db.FilterJobs.IgnoreQueryFilters().CountAsync(j => j.UserId == sub))).Should().BeLessThanOrEqualTo(ApplyFilterHandler.MaxActivePerUser);
+            (await Db(db => db.BulkMailJobs.IgnoreQueryFilters().CountAsync(j => j.UserId == sub)))
+                .Should().BeLessThanOrEqualTo(Application.Features.Mail.StartBulkJobHandler.MaxActivePerUser);
+        }
+        finally
+        {
+            await Db(db => db.FilterJobs.IgnoreQueryFilters().Where(j => j.UserId == sub).ExecuteDeleteAsync());
+            await Db(db => db.BulkMailJobs.IgnoreQueryFilters().Where(j => j.UserId == sub).ExecuteDeleteAsync());
+        }
+    }
+
+    [Fact]
     public async Task A_person_keeps_only_a_few_filter_jobs_in_the_shared_queue()
     {
         // BUG-177: every "apply to existing mail" queued a job, without end, in the one queue all tenants wait in.

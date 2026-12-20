@@ -19,6 +19,7 @@
 - BUG-234: quyền chỉ gửi trên hộp thư dùng chung không còn thấy người gửi gần đây và danh sách tạm ẩn; rà 137 endpoint `[SelfGuarded]` không thấy lỗi nặng hơn. Nhóm 5, 6 xanh.
 - Sau BUG-250..258: fuzz `smtp` 60 giây (seed 20261221), `imap` và `dkim` 90 giây (seed 20261222) sạch; interop DKIM với dkimpy 10/10.
 - Fuzz 17 đích × 30 giây với seed 20261220 sạch (2026-12-20); e2e đủ bộ (trừ org-apps, migration-real) xanh ở 1366/375 px sau react-router 7.
+- BUG-306: Giới hạn 3 job mỗi người giữ được cả khi gửi nhiều request cùng lúc (khóa theo người khi đếm và thêm).
 - BUG-305: Khiếu nại ARF tới địa chỉ feedback chỉ được tính cho người nhận thuộc tên miền mà thư báo cáo được xác thực (người nhận khác không còn làm chặn được địa chỉ của nhau).
 - BUG-304: Thân JSON lớn của API chờ phần bộ nhớ trước khi được đọc (vài request 30 MB cùng lúc không còn làm API hết RAM).
 - BUG-303: Nhập danh bạ lớn giữ chỗ trong ngân sách bộ nhớ trước khi đọc (nhiều lần nhập cùng lúc không còn làm API hết RAM).
