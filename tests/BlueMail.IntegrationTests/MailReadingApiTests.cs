@@ -75,6 +75,49 @@ public class MailReadingApiTests(StackFixture stack)
         original.GetProperty("headers").GetString().Should().StartWith("From: a@doitac.test").And.HaveLength(BlueMail.Application.Features.Mail.GetOriginalHandler.MaxShownBytes);
         (await Allocated(async () => body = await Data(await api.GetAsync($"/api/v1/mail/messages/{d.MessageId}/body")))).Should().BeLessThan(Limit);
         body.GetRawText().Should().Contain("the body " + tag);
+
+        // BUG-286: a file was decoded into memory whole (and copied once more) for each download, and so was every file of the zip.
+        var thread = await (await api.GetAsync($"/api/v1/mail/threads/{d.ThreadId}")).Content.ReadAsStringAsync();
+        var link = new Uri(System.Text.RegularExpressions.Regex.Matches(thread, "https?://[^\"]+/api/v1/mail/p/[^\"]+").Select(m => m.Value).First()).PathAndQuery;
+        await (await api.GetAsync(link)).Content.ReadAsByteArrayAsync();
+        long received = 0;
+        (await Allocated(async () =>
+        {
+            using var res = await api.GetAsync(link, HttpCompletionOption.ResponseHeadersRead);
+            res.EnsureSuccessStatusCode();
+            await using var s = await res.Content.ReadAsStreamAsync();
+            var buffer = new byte[81920];
+            int n;
+            while ((n = await s.ReadAsync(buffer)) > 0)
+            {
+                received += n;
+            }
+        })).Should().BeLessThan(Limit);
+        received.Should().Be(file.Length);
+    }
+
+    [Fact]
+    public async Task Every_file_of_a_message_comes_in_one_zip()
+    {
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        var raw = $"From: a@doitac.test\r\nTo: thao@bluemail.test\r\nSubject: zip {tag}\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n"
+                  + "--b\r\nContent-Type: text/plain\r\n\r\nbody\r\n"
+                  + "--b\r\nContent-Type: text/plain\r\nContent-Disposition: attachment; filename=\"a.txt\"\r\n\r\nfirst " + tag + "\r\n"
+                  + "--b\r\nContent-Type: application/octet-stream\r\nContent-Disposition: attachment; filename=\"b.bin\"\r\nContent-Transfer-Encoding: base64\r\n\r\n"
+                  + Convert.ToBase64String(Encoding.ASCII.GetBytes("second " + tag)) + "\r\n--b--\r\n";
+        var d = await Deliver("thao@bluemail.test", raw);
+        using var api = await Client("thao@bluemail.test");
+        var zipUrl = (await Data(await api.GetAsync($"/api/v1/mail/messages/{d.MessageId}/body"))).GetProperty("zipUrl").GetString();
+        using var zip = new System.IO.Compression.ZipArchive(new MemoryStream(await api.GetByteArrayAsync(new Uri(zipUrl!).PathAndQuery)));
+        zip.Entries.Select(e => e.FullName).Should().BeEquivalentTo("a.txt", "b.bin");
+        string Text(string name)
+        {
+            using var r = new StreamReader(zip.GetEntry(name)!.Open());
+            return r.ReadToEnd();
+        }
+
+        Text("a.txt").Should().Be("first " + tag);
+        Text("b.bin").Should().Be("second " + tag);
     }
 
     [Fact]

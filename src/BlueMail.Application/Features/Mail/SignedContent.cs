@@ -96,15 +96,16 @@ public sealed class SignedContent(SignedUrls signer, IMailStore stores, PgMailSt
 
             case SignedKind.Part:
             {
-                var part = await store.GetPartAsync(access, g.MessageId, g.Part ?? "", ct) ?? throw AppException.NotFound("attachment_not_found");
+                var part = await store.OpenPartAsync(access, g.MessageId, g.Part ?? "", ct) ?? throw AppException.NotFound("attachment_not_found");
                 if (part.Info.VirusStatus == VirusStatus.Infected)
                 {
+                    await part.Content.DisposeAsync();
                     throw AppException.Forbidden("attachment_infected");
                 }
 
                 var type = GetThreadHandler.Viewable.Contains(part.Info.ContentType) ? part.Info.ContentType.ToLowerInvariant() : "application/octet-stream";
                 var download = g.Download || type == "application/octet-stream";
-                return new ServedContent(new MemoryStream(part.Content, writable: false), type == "text/plain" ? "text/plain; charset=utf-8" : type,
+                return new ServedContent(part.Content, type == "text/plain" ? "text/plain; charset=utf-8" : type,
                     SafeFileName(part.Info.FileName ?? "attachment"), download);
             }
 
@@ -117,16 +118,17 @@ public sealed class SignedContent(SignedUrls signer, IMailStore stores, PgMailSt
                     var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                     foreach (var a in m.Attachments.Where(a => !a.Inline && a.VirusStatus != VirusStatus.Infected))
                     {
-                        var part = await store.GetPartAsync(access, m.Id, a.PartPath, ct);
+                        var part = await store.OpenPartAsync(access, m.Id, a.PartPath, ct);
                         if (part is null)
                         {
                             continue;
                         }
 
+                        await using var content = part.Value.Content;
                         var name = Unique(SafeFileName(a.FileName ?? "attachment"), used);
                         var entry = zip.CreateEntry(name, CompressionLevel.Fastest);
                         await using var es = await entry.OpenAsync(ct);
-                        await es.WriteAsync(part.Value.Content, ct);
+                        await content.CopyToAsync(es, ct);
                     }
                 }
 

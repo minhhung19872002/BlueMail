@@ -683,6 +683,58 @@ public sealed partial class PgMailStore
     }
 
     /// <summary>Decoded content of one MIME part (attachment or inline image). Null when the part does not exist.</summary>
+    /// <summary>
+    /// A part decoded into a stream the caller disposes (a temporary file above <see cref="MemoryLimit"/>), for downloads:
+    /// <see cref="GetPartAsync"/> holds the file in memory, twice while it is decoded (BUG-286).
+    /// </summary>
+    public async Task<(AttachmentInfo Info, Stream Content)?> OpenPartAsync(MailboxAccess access, Guid messageId, string partPath, CancellationToken ct = default)
+    {
+        access.Require(MailboxRights.Read);
+        var loaded = await LoadViewAsync(access, messageId, verify: false, ct);
+        if (loaded is null)
+        {
+            return null;
+        }
+
+        var (row, raw, parsed, _, opened) = loaded.Value;
+        await using (raw)
+        {
+            var part = parsed.Root.Walk().FirstOrDefault(e => (e.IsLeaf || e.IsAttachedMessage) && e.PartPath == partPath);
+            if (part is null)
+            {
+                return null;
+            }
+
+            var info = await PartInfoAsync(access, row, part, partPath, opened, ct);
+            Stream content = part.BodyLength > MemoryLimit ? BlobStore.TempFile() : new MemoryStream((int)part.BodyLength);
+            try
+            {
+                await using (var decoded = part.OpenDecodedBody(raw))
+                {
+                    await decoded.CopyToAsync(content, ct);
+                }
+
+                content.Position = 0;
+                return (info, content);
+            }
+            catch
+            {
+                await content.DisposeAsync();
+                throw;
+            }
+        }
+    }
+
+    private async Task<AttachmentInfo> PartInfoAsync(MailboxAccess access, Message row, MimeEntity part, string partPath, bool opened, CancellationToken ct)
+    {
+        // Parts of opened S/MIME mail have no row (they were encrypted when the message was stored and scanned).
+        var att = opened ? null : await db.Attachments.IgnoreQueryFilters().AsNoTracking()
+            .FirstOrDefaultAsync(a => a.TenantId == access.TenantId && a.MessageId == row.Id && a.PartPath == partPath && a.DeletedAt == null, ct);
+        return att is null
+            ? new AttachmentInfo(Guid.Empty, partPath, part.FileName, part.MediaType, part.BodyLength, part.ContentId, part.IsInline, VirusStatus.Unscanned)
+            : new AttachmentInfo(att.Id, att.PartPath, att.FileName, att.ContentType, att.Size, att.ContentId, att.IsInline, att.VirusStatus);
+    }
+
     public async Task<(AttachmentInfo Info, byte[] Content)?> GetPartAsync(MailboxAccess access, Guid messageId, string partPath, CancellationToken ct = default)
     {
         access.Require(MailboxRights.Read);
@@ -701,13 +753,7 @@ public sealed partial class PgMailStore
                 return null;
             }
 
-            // Parts of opened S/MIME mail have no row (they were encrypted when the message was stored and scanned).
-            var att = opened ? null : await db.Attachments.IgnoreQueryFilters().AsNoTracking()
-                .FirstOrDefaultAsync(a => a.TenantId == access.TenantId && a.MessageId == row.Id && a.PartPath == partPath && a.DeletedAt == null, ct);
-            var info = att is null
-                ? new AttachmentInfo(Guid.Empty, partPath, part.FileName, part.MediaType, part.BodyLength, part.ContentId, part.IsInline, VirusStatus.Unscanned)
-                : new AttachmentInfo(att.Id, att.PartPath, att.FileName, att.ContentType, att.Size, att.ContentId, att.IsInline, att.VirusStatus);
-            return (info, part.ReadDecodedBody(raw));
+            return (await PartInfoAsync(access, row, part, partPath, opened, ct), part.ReadDecodedBody(raw));
         }
     }
 

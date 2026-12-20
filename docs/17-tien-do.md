@@ -19,6 +19,7 @@
 - BUG-234: quyền chỉ gửi trên hộp thư dùng chung không còn thấy người gửi gần đây và danh sách tạm ẩn; rà 137 endpoint `[SelfGuarded]` không thấy lỗi nặng hơn. Nhóm 5, 6 xanh.
 - Sau BUG-250..258: fuzz `smtp` 60 giây (seed 20261221), `imap` và `dkim` 90 giây (seed 20261222) sạch; interop DKIM với dkimpy 10/10.
 - Fuzz 17 đích × 30 giây với seed 20261220 sạch (2026-12-20); e2e đủ bộ (trừ org-apps, migration-real) xanh ở 1366/375 px sau react-router 7.
+- BUG-286: tải tệp đính kèm và zip giải mã qua tệp tạm, không giữ cả tệp trong RAM.
 - BUG-285: thư soạn có trần dung lượng nhúng (tệp thành link khi tổng vượt 25 MB, nháp không mang tệp lớn, inline tối đa 50 MB).
 - BUG-284: upload và BlueDrive không giữ cả tệp trong RAM (tệp tạm, từng khúc, ngân sách bộ nhớ cho khúc tus).
 - BUG-283: di chuyển từ Gmail kiểm kích thước trước khi tải, giải mã thư theo luồng ra tệp tạm.
