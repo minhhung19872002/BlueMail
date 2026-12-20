@@ -451,6 +451,8 @@ public sealed class DraftService(BlueMailDbContext db, PgMailStore store, MimeCo
             db.Drafts.Add(draft);
         }
 
+        // Every save builds the message with its files (up to 50 MB): saves of many people at once wait within the API's budget.
+        using var memory = await Scanning.MessageMemory.ReserveAsync((state.Html.Length * 2L + await composer.EmbeddedBytesAsync(access, state, ct) * 4 / 3) * 2, ct);
         var bytes = await composer.BuildAsync(access, state, MessageBuilder.NewMessageId(settings.MailHostname), DateTimeOffset.UtcNow, includeBcc: true, makeLinks: false, ct);
         // A new draft is a new message: it does not go past the quota (BUG-220). Saving one already there stays possible.
         if (db.Entry(draft).State == EntityState.Added)
