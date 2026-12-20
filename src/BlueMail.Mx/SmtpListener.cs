@@ -60,6 +60,7 @@ public sealed class SmtpConnectionHandler(
             {
                 Certificate = certificates.Get,
                 PreGreetDelay = limits.PreGreetDelay,
+                UnderStress = () => Volatile.Read(ref _active) > limits.MaxConnections * 3 / 4, // BUG-314
             }, log);
             await transport.RunAsync(connection.ConnectionClosed);
         }

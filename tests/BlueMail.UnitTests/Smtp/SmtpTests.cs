@@ -170,6 +170,66 @@ public class SmtpSessionTests
 public class SmtpTransportTests
 {
     [Fact]
+    public async Task A_quiet_client_is_let_go_soon_while_the_server_is_short_of_connections()
+    {
+        // BUG-314: clients sending a NOOP every few minutes held all of the MX's connections; under stress commands are awaited briefly.
+        foreach (var stressed in new[] { true, false })
+        {
+            var session = new SmtpServerSession(new SmtpServerOptions { Hostname = "mx.bluemail.test" }, new FakeHandler(),
+                new SmtpEnvelope { RemoteAddress = IPAddress.Loopback });
+            await using var peer = new QuietPeer();
+            using var stop = new CancellationTokenSource();
+            var run = new SmtpTransport(peer, session, new SmtpTransportOptions
+            {
+                CommandTimeout = TimeSpan.FromMinutes(5), StressCommandTimeout = TimeSpan.FromMilliseconds(200), UnderStress = () => stressed,
+            }, NullLogger.Instance).RunAsync(stop.Token);
+            var done = await Task.WhenAny(run, Task.Delay(TimeSpan.FromSeconds(3)));
+            if (stressed)
+            {
+                done.Should().BeSameAs(run, "under stress a silent client is not waited for for minutes");
+                Encoding.ASCII.GetString(peer.Written.ToArray()).Should().Contain("421 mx.bluemail.test timeout");
+            }
+            else
+            {
+                done.Should().NotBeSameAs(run, "without stress the RFC 5321 command time limit applies");
+                await stop.CancelAsync();
+            }
+
+            await run;
+        }
+    }
+
+    private sealed class QuietPeer : Stream
+    {
+        public MemoryStream Written { get; } = new();
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => true;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public override void Flush() { }
+        public override Task FlushAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            await Task.Delay(Timeout.Infinite, cancellationToken);
+            return 0;
+        }
+
+        public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) => ReadAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => Written.Write(buffer, offset, count);
+
+        public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            Written.Write(buffer.Span);
+            return ValueTask.CompletedTask;
+        }
+    }
+
+    [Fact]
     public async Task A_client_that_never_reads_its_replies_does_not_keep_the_connection()
     {
         // BUG-278: a client pipelining NOOPs without reading the answers blocked the reply write for ever.

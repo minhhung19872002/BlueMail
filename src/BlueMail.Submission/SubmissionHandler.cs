@@ -125,6 +125,7 @@ public abstract class SubmissionConnectionHandler(IServiceProvider services, Sub
             {
                 Certificate = certificate.Get,
                 ImplicitTls = implicitTls,
+                UnderStress = () => Volatile.Read(ref _active) > options.MaxConnections * 3 / 4, // BUG-314
             }, log);
             await transport.RunAsync(connection.ConnectionClosed);
         }

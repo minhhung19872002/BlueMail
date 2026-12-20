@@ -22,6 +22,15 @@ public sealed record SmtpTransportOptions
     /// otherwise keep its connection (and its slot of the per-address limit) for ever (BUG-278).
     /// </summary>
     public TimeSpan WriteTimeout { get; init; } = TimeSpan.FromMinutes(5);
+
+    /// <summary>
+    /// True while the server is short of connections. A command is then awaited only <see cref="StressCommandTimeout"/>:
+    /// clients sending a NOOP every few minutes otherwise held every connection of the MX for as long as they liked, and no
+    /// mail came in (BUG-314; Postfix smtpd_timeout ${stress?10}{300}).
+    /// </summary>
+    public Func<bool>? UnderStress { get; init; }
+
+    public TimeSpan StressCommandTimeout { get; init; } = TimeSpan.FromSeconds(10);
 }
 
 /// <summary>
@@ -80,7 +89,7 @@ public sealed class SmtpTransport(Stream stream, SmtpServerSession session, Smtp
                         continue;
                 }
 
-                var (line, tooLong, eof) = await ReadLineAsync(options.CommandTimeout, ct);
+                var (line, tooLong, eof) = await ReadLineAsync(options.UnderStress?.Invoke() == true ? options.StressCommandTimeout : options.CommandTimeout, ct);
                 if (eof)
                 {
                     return;
