@@ -71,7 +71,11 @@ public class AdminConsoleTests(StackFixture stack)
         (await Resolve($"giam.doc@{domain}")).Status.Should().Be(RecipientStatus.Ok);
 
         // DKIM rotation: a pending key becomes active once its record is in DNS; the old key retires.
-        var pending = await Data(await admin.PostAsync($"/api/v1/admin/domains/{id}/dkim/rotate", null));
+        // Asked at once (a double click): one rotation, the others are told one is under way, not a server error (BUG-351).
+        var rotations = await Task.WhenAll(Enumerable.Range(0, 6).Select(_ => Task.Run(() => admin.PostAsync($"/api/v1/admin/domains/{id}/dkim/rotate", null))));
+        rotations.Count(r => r.StatusCode == HttpStatusCode.OK).Should().Be(1, string.Join(",", rotations.Select(r => (int)r.StatusCode)));
+        rotations.Count(r => r.StatusCode == HttpStatusCode.Conflict).Should().Be(5, string.Join(",", rotations.Select(r => (int)r.StatusCode)));
+        var pending = await Data(rotations.Single(r => r.StatusCode == HttpStatusCode.OK));
         (await admin.PostAsync($"/api/v1/admin/domains/{id}/dkim/rotate", null)).StatusCode.Should().Be(HttpStatusCode.Conflict);
         var after = await Data(await admin.GetAsync($"/api/v1/admin/domains/{id}/records"));
         var newRecord = after.GetProperty("records").EnumerateArray().First(r => r.GetProperty("name").GetString()!.StartsWith(pending.GetProperty("selector").GetString()!, StringComparison.Ordinal));

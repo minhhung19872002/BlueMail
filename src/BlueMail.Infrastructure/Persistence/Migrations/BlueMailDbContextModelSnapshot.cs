@@ -6769,15 +6769,20 @@ namespace BlueMail.Infrastructure.Persistence.Migrations
                     b.HasKey("Id")
                         .HasName("pk_dkim_keys");
 
-                    b.HasIndex("DomainId")
-                        .IsUnique()
-                        .HasDatabaseName("ux_dkim_keys_one_active_per_domain")
-                        .HasFilter("status = 'ACTIVE' AND deleted_at IS NULL");
-
                     b.HasIndex("DomainId", "Selector")
                         .IsUnique()
                         .HasDatabaseName("ix_dkim_keys_domain_id_selector")
                         .HasFilter("deleted_at IS NULL");
+
+                    b.HasIndex(new[] { "DomainId" }, "ux_dkim_keys_one_active_per_domain")
+                        .IsUnique()
+                        .HasDatabaseName("ux_dkim_keys_one_active_per_domain")
+                        .HasFilter("status = 'ACTIVE' AND deleted_at IS NULL");
+
+                    b.HasIndex(new[] { "DomainId" }, "ux_dkim_keys_one_pending_per_domain")
+                        .IsUnique()
+                        .HasDatabaseName("ux_dkim_keys_one_pending_per_domain")
+                        .HasFilter("status = 'PENDING' AND deleted_at IS NULL");
 
                     b.ToTable("dkim_keys", "tenant");
                 });

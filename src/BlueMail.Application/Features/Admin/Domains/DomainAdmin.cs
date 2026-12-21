@@ -305,7 +305,17 @@ public sealed class RotateDkimHandler(BlueMailDbContext db, ICurrentUser me, Dom
             throw AppException.Conflict("rotation_in_progress");
         }
 
-        var key = await domains.CreatePendingKeyAsync(d, ct);
+        DkimKey key;
+        try
+        {
+            key = await domains.CreatePendingKeyAsync(d, ct);
+        }
+        catch (DbUpdateException e) when (e.InnerException is Npgsql.PostgresException { SqlState: Npgsql.PostgresErrorCodes.UniqueViolation })
+        {
+            db.ChangeTracker.Clear();
+            throw AppException.Conflict("rotation_in_progress"); // asked at once: the check above saw none of the others (DB rule, BUG-351)
+        }
+
         await audit.WriteAsync(new AuditEntry("dkim.rotate", AuditResult.Success, me.TenantId, me.UserId, me.Email, me.Ip, me.UserAgent, "domain", d.Domain,
             NewValueJson: JsonSerializer.Serialize(new { key.Selector })), ct);
         return new DkimKeyDto(key.Id, key.Selector, "PENDING", null, null);

@@ -56,8 +56,12 @@ internal sealed class DkimKeyConfig : IEntityTypeConfiguration<DkimKey>
         b.ToTable("dkim_keys", "tenant");
         b.Property(x => x.Selector).HasMaxLength(63);
         b.HasIndex(x => new { x.DomainId, x.Selector }).IsUnique().HasFilter(Sql.NotDeleted);
-        b.HasIndex(x => x.DomainId).IsUnique().HasFilter("status = 'ACTIVE' AND deleted_at IS NULL")
+        // Named: two indexes on the same column (EF would otherwise take them for one).
+        b.HasIndex(x => x.DomainId, "ux_dkim_keys_one_active_per_domain").IsUnique().HasFilter("status = 'ACTIVE' AND deleted_at IS NULL")
             .HasDatabaseName("ux_dkim_keys_one_active_per_domain");
+        // One rotation at a time per domain (BUG-351).
+        b.HasIndex(x => x.DomainId, "ux_dkim_keys_one_pending_per_domain").IsUnique().HasFilter("status = 'PENDING' AND deleted_at IS NULL")
+            .HasDatabaseName("ux_dkim_keys_one_pending_per_domain");
         b.HasOne<TenantDomain>().WithMany().HasForeignKey(x => x.DomainId).OnDelete(DeleteBehavior.Restrict);
     }
 }
