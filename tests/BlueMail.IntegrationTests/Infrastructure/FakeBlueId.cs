@@ -199,6 +199,11 @@ public sealed class FakeBlueId : IAsyncDisposable
 
     public int Refreshes => _refreshes;
 
+    /// <summary>App-password checks asked of BlueID.</summary>
+    public int AppPasswordChecks => _appPasswordChecks;
+
+    private int _appPasswordChecks;
+
     /// <summary>form_post answer of the last authorize request, and where it goes.</summary>
     public IReadOnlyDictionary<string, string> LastFormPost { get; private set; } = new Dictionary<string, string>();
 
@@ -403,6 +408,7 @@ public sealed class FakeBlueId : IAsyncDisposable
 
     private async Task<IResult> VerifyAppPasswordAsync(HttpRequest r)
     {
+        Interlocked.Increment(ref _appPasswordChecks);
         if (AppPasswordsDown)
         {
             return Results.Json(new { code = "unavailable" }, statusCode: 503);

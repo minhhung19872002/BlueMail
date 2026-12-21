@@ -37,6 +37,13 @@ public sealed class MailLoginService(IServiceScopeFactory scopes, IConnectionMul
     public const int MaxFailuresPerIp = 30;
     public static readonly TimeSpan FailureWindow = TimeSpan.FromMinutes(15);
 
+    /// <summary>
+    /// The longest name that can be an account (an address, RFC 5321 4.5.3.1.3). A longer one is refused unasked and counted for
+    /// the network only: every failure wrote two Valkey keys holding the whole name, so a guesser sending names of kilobytes
+    /// filled the shared Valkey (512 MB, volatile-ttl), and then the shortest-lived keys, the failure counters, were evicted (BUG-331).
+    /// </summary>
+    public const int MaxNameLength = 254;
+
     /// <summary>How long a network where the person signed in stays theirs (its own failure count, BUG-187).</summary>
     public static readonly TimeSpan FamiliarFor = TimeSpan.FromDays(30);
 
@@ -44,6 +51,17 @@ public sealed class MailLoginService(IServiceScopeFactory scopes, IConnectionMul
         CancellationToken ct)
     {
         var name = user.Trim().ToLowerInvariant();
+        if (name.Length > MaxNameLength)
+        {
+            if (await LockedAsync("", ip))
+            {
+                return (null, MailLoginFailure.Locked);
+            }
+
+            await CountFailureAsync("", ip);
+            return (null, MailLoginFailure.Wrong);
+        }
+
         if (await LockedAsync(name, ip))
         {
             return (null, MailLoginFailure.Locked); // not even checked: no oracle for a password guesser
@@ -249,6 +267,11 @@ public sealed class MailLoginService(IServiceScopeFactory scopes, IConnectionMul
             return true;
         }
 
+        if (name.Length == 0)
+        {
+            return false; // no account (BUG-331)
+        }
+
         // The account's count holds every network but the person's own: there it has a count of its own, so guesses from
         // elsewhere cannot keep them out (BUG-187), and guesses from there still stop at the same number.
         var familiar = await db.KeyExistsAsync(FamiliarKey(name, ip));
@@ -266,7 +289,10 @@ public sealed class MailLoginService(IServiceScopeFactory scopes, IConnectionMul
         }
 
         var db = valkey.GetDatabase();
-        foreach (var key in new[] { "bm:authfail:u:" + name, "bm:authfail:u:" + name + ":" + ClientNetwork.Of(ip), "bm:authfail:ip:" + ClientNetwork.Of(ip) })
+        string[] keys = name.Length == 0
+            ? ["bm:authfail:ip:" + ClientNetwork.Of(ip)]
+            : ["bm:authfail:u:" + name, "bm:authfail:u:" + name + ":" + ClientNetwork.Of(ip), "bm:authfail:ip:" + ClientNetwork.Of(ip)];
+        foreach (var key in keys)
         {
             if (await db.StringIncrementAsync(key) == 1)
             {

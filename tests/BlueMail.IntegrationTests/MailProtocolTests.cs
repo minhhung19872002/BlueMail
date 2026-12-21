@@ -66,6 +66,30 @@ public class MailProtocolTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task A_name_too_long_for_an_account_is_refused_and_counted_for_the_network_only()
+    {
+        // BUG-331: each failure wrote Valkey keys holding the whole name; names of kilobytes filled the shared Valkey.
+        var logins = Logins();
+        var ip = IPAddress.Parse("198.51.100." + RandomNumberGenerator.GetInt32(1, 250));
+        var redis = stack.Api.Services.GetRequiredService<IConnectionMultiplexer>().GetDatabase();
+        var network = "bm:authfail:ip:" + BlueMail.Infrastructure.Net.ClientNetwork.Of(ip);
+        await redis.KeyDeleteAsync(network);
+        var name = new string('a', 4000) + "@bluemail.test";
+        var asked = stack.BlueId.AppPasswordChecks;
+        (await logins.AuthenticateAsync(name, "whatever", false, LoginProtocol.Imap, ip, default)).Failure.Should().Be(MailLoginFailure.Wrong);
+        stack.BlueId.AppPasswordChecks.Should().Be(asked, "a name no account can have is not sent to BlueID");
+        (await redis.KeyExistsAsync("bm:authfail:u:" + name)).Should().BeFalse("no key holds the name");
+        ((long)await redis.StringGetAsync(network)).Should().Be(1, "the guess still counts for the network");
+        for (var i = 1; i < MailLoginService.MaxFailuresPerIp; i++)
+        {
+            await logins.AuthenticateAsync(name, "whatever", false, LoginProtocol.Imap, ip, default);
+        }
+
+        (await logins.AuthenticateAsync(name, "whatever", false, LoginProtocol.Imap, ip, default)).Failure.Should().Be(MailLoginFailure.Locked);
+        await redis.KeyDeleteAsync(network);
+    }
+
+    [Fact]
     public async Task Guesses_from_many_addresses_of_one_ipv6_network_count_together()
     {
         // BUG-178: the per-address lock counted full IPv6 addresses; a /64 holder took a new address for every guess.
