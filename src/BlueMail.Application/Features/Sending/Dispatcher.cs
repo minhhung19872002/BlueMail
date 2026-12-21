@@ -90,6 +90,13 @@ public sealed class OutgoingDispatcher(IServiceScopeFactory scopes, BmSettings s
             throw new ComposeException("mailbox_gone");
         }
 
+        // The send reads the draft of this mailbox, stores the Sent copy and removes the draft: a member who kept only "send as" since
+        // it was queued failed half way with an access error, and the row came back after every lease for ever (BUG-412).
+        if ((access.Rights & (MailboxRights.Read | MailboxRights.Write)) != (MailboxRights.Read | MailboxRights.Write))
+        {
+            throw new ComposeException("mailbox_access_reduced");
+        }
+
         if (await db.Tenants.IgnoreQueryFilters().AnyAsync(t => t.Id == o.TenantId && t.Status == BlueMail.Domain.Tenants.TenantStatus.Suspended, ct))
         {
             throw new ComposeException("tenant_suspended"); // a suspended tenant stops sending (PROMPT 7.1)

@@ -124,6 +124,7 @@
   "error.invalid_recipient": "Địa chỉ không hợp lệ: {address}",
   "error.attachment_missing": "Một tệp đính kèm không còn nữa. Hãy bỏ ra và đính kèm lại.",
   "error.mailbox_gone": "Hộp thư của lần gửi này không còn tồn tại.",
+  "error.mailbox_access_reduced": "Bạn không còn toàn quyền với hộp thư của lần gửi này.",
   "error.spam_threshold_range": "Ngưỡng thư rác phải từ 1 đến 30.",
   "error.reject_threshold_above_spam": "Ngưỡng từ chối phải cao hơn ngưỡng thư rác.",
   "error.invalid_option": "Lựa chọn không hợp lệ.",

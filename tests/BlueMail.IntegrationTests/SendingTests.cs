@@ -1477,6 +1477,48 @@ public class SendingTests(StackFixture stack)
         (await Db(db => db.Messages.IgnoreQueryFilters().CountAsync(m => m.Subject!.EndsWith(": " + subject + " (2)")))).Should().Be(0, "declined: nothing sent");
     }
 
+    /// <summary>
+    /// BUG-412: a draft of the shared mailbox queued by a full member, who then keeps only "send as": the dispatcher could not touch the
+    /// mailbox's draft, threw an access error that is not a send problem, and retried the row after every lease for ever.
+    /// </summary>
+    [Fact]
+    public async Task A_queued_send_of_a_member_who_lost_access_fails_instead_of_retrying_for_ever()
+    {
+        using var olivia = await Client("olivia@acme.test");
+        var tag = Guid.NewGuid().ToString("N")[..6];
+        var address = $"queue-{tag}@acme.test";
+        var sid = await stack.AddResourceAccountAsync((await Data(await olivia.GetAsync("/api/v1/me"))).GetProperty("tenantId").GetGuid(), "SHARED_MAILBOX", address, "Queue");
+        var tomasId = await Db(db => db.Users.IgnoreQueryFilters().Where(u => u.PrimaryEmail == "tomas@acme.test").Select(u => u.Id).SingleAsync());
+        (await olivia.PutAsJsonAsync($"/api/v1/admin/shared-mailboxes/{sid}/members", new { userId = tomasId, canRead = true, canSendAs = true, canSendOnBehalf = false }))
+            .EnsureSuccessStatusCode();
+
+        using var tomas = await Client("tomas@acme.test");
+        var sharedId = (await Data(await tomas.GetAsync("/api/v1/mail/mailboxes"))).EnumerateArray().Single(b => b.GetProperty("email").GetString() == address).GetProperty("id").GetGuid();
+        var d = await Data(await tomas.PostAsJsonAsync($"/api/v1/mail/drafts?mailboxId={sharedId}", new
+        {
+            state = new { from = address, to = new[] { new { address = "amara@acme.test" } }, subject = "Queued " + tag, html = "<p>x</p>", attachments = Array.Empty<object>() },
+        }));
+        var s = await Data(await tomas.PostAsJsonAsync($"/api/v1/mail/drafts/{d.GetProperty("id").GetGuid()}/send?mailboxId={sharedId}",
+            new { scheduleAt = DateTimeOffset.UtcNow.AddHours(1) }));
+        var outgoingId = s.GetProperty("outgoingId").GetGuid();
+
+        (await olivia.PutAsJsonAsync($"/api/v1/admin/shared-mailboxes/{sid}/members", new { userId = tomasId, canRead = false, canSendAs = true, canSendOnBehalf = false }))
+            .EnsureSuccessStatusCode();
+        await MakeDue(outgoingId);
+        try
+        {
+            await Dispatcher.RunOnceAsync(default);
+        }
+        catch (BlueMail.MailStore.MailboxAccessDeniedException)
+        {
+            // what the old dispatcher let out: the row stays SUBMITTING and comes back after the lease
+        }
+
+        var row = await Db(db => db.Outgoing.IgnoreQueryFilters().AsNoTracking().SingleAsync(o => o.Id == outgoingId));
+        row.Status.Should().Be(OutgoingStatus.Failed, "the sender is told instead of a retry after every lease");
+        (await Db(db => db.Messages.IgnoreQueryFilters().CountAsync(m => m.Subject == "Queued " + tag && m.MailboxId != sharedId))).Should().Be(0, "nothing went out");
+    }
+
     [Fact]
     public async Task Shared_mailbox_is_listed_opened_and_sent_from_on_behalf_with_a_sender_header()
     {
