@@ -107,6 +107,41 @@ public sealed class BlueIdMailProgramTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task A_password_change_refuses_the_blueid_tokens_issued_before_it_in_every_mail_program()
+    {
+        // BUG-357: a password change (or "sign out everywhere") refuses the person's tokens issued at or before it (contract 7.5).
+        // Only the API process kept that, in its memory: IMAP and SMTP submission took a token from before for 15 minutes more,
+        // and a restart of the API (every deployment) forgot it.
+        var who = await PersonAsync();
+        var before = stack.BlueId.UserToken(who.Sub, who.Tid, who.Email);
+        var logins = Logins();
+        (await logins.AuthenticateAsync(who.Email, before, true, LoginProtocol.Imap, Client, default)).Failure.Should().Be(MailLoginFailure.None);
+
+        await Task.Delay(TimeSpan.FromSeconds(1.1));
+        (await Push(stack.BlueId.Set("user.credentials_changed", "user", who.Sub, who.Tid, new { kind = "password" }))).Should().Be(HttpStatusCode.Accepted);
+        foreach (var protocol in new[] { LoginProtocol.Imap, LoginProtocol.Smtp })
+        {
+            (await logins.AuthenticateAsync(who.Email, before, true, protocol, Client, default)).Failure.Should().Be(MailLoginFailure.Wrong, protocol.ToString());
+        }
+
+        using (var api = stack.BlueIdClient(before))
+        {
+            (await api.GetAsync("/api/v1/me")).StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+        }
+
+        // Another process, or the API after a restart: a new instance of the store still knows it.
+        var sp = stack.BlueIdApi.Services;
+        var fresh = (BlueID.AspNetCore.IBlueIdRevocations)ActivatorUtilities.CreateInstance(sp, sp.GetRequiredService<BlueID.AspNetCore.IBlueIdRevocations>().GetType());
+        var principal = new System.Security.Claims.ClaimsPrincipal(new System.Security.Claims.ClaimsIdentity(
+            new Microsoft.IdentityModel.JsonWebTokens.JsonWebToken(before).Claims, "test"));
+        (await fresh.CheckAsync(principal, default)).Should().NotBeNull("the revocation is shared, not kept in one process's memory");
+
+        await Task.Delay(TimeSpan.FromSeconds(1.1));
+        (await logins.AuthenticateAsync(who.Email, stack.BlueId.UserToken(who.Sub, who.Tid, who.Email), true, LoginProtocol.Imap, Client, default))
+            .Failure.Should().Be(MailLoginFailure.None, "a token issued after the change works");
+    }
+
+    [Fact]
     public async Task Xoauth2_takes_blueid_tokens_for_blueMail_only()
     {
         var who = await PersonAsync();

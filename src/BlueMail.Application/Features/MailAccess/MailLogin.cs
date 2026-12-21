@@ -177,8 +177,13 @@ public sealed class MailLoginService(IServiceScopeFactory scopes, IConnectionMul
             return (null, "token_user_mismatch");
         }
 
-        // Signed in before the person's last revocation (the stamp changed after the token was issued)? The API's revocation list
-        // lives in the API process; here the stamp and the session marks decide (contract 7.5).
+        // Issued before the person's last revocation (password change, every session ended), its session's, or the tenant's? The
+        // revocations the API checks, shared in Valkey (contract 7.5): open connections end on the stamp, new sign-ins here (BUG-357).
+        if (await sp.GetRequiredService<BlueID.AspNetCore.IBlueIdRevocations>().CheckAsync(new System.Security.Claims.ClaimsPrincipal(result.ClaimsIdentity), ct) is not null)
+        {
+            return (null, "token_revoked");
+        }
+
         var sid = jwt.TryGetPayloadValue<string>("sid", out var s) ? BlueIdKeys.Of(s) : (Guid?)null;
         if (sid is { } id && await sp.GetRequiredService<BlueIdMailRevocations>().IsSessionRevokedAsync(id))
         {

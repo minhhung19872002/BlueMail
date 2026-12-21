@@ -12,6 +12,8 @@ public static class BlueIdServices
     public static IServiceCollection AddBlueMailBlueId(this IServiceCollection services, BlueIdSettings blueId)
     {
         services.AddSingleton(blueId);
+        // Before AddBlueId (it adds its in-memory store only when none is there): every process reads the same revocations (BUG-357).
+        services.AddSingleton<IBlueIdRevocations, SharedBlueIdRevocations>();
         services.AddBlueId(o =>
         {
             o.Issuer = blueId.Issuer;
@@ -68,4 +70,150 @@ public sealed class BlueIdMailRevocations(IConnectionMultiplexer? valkey = null)
     public async Task<bool> IsAppPasswordRevokedAsync(Guid id) => valkey is not null && await valkey.GetDatabase().KeyExistsAsync(AppKey(id));
 
     public async Task<bool> IsSessionRevokedAsync(Guid id) => valkey is not null && await valkey.GetDatabase().KeyExistsAsync(SidKey(id));
+}
+
+/// <summary>
+/// The package's revocations (contract 7.5: a user's tokens issued at or before an event, a session's, a suspended tenant's) kept in
+/// Valkey instead of one process's memory: the API process receives the events, IMAP and SMTP submission check bearer sign-ins
+/// against them, and a restart of the API (every deployment) forgets nothing (BUG-357). Without Valkey (unit tests): in memory.
+/// </summary>
+public sealed class SharedBlueIdRevocations(Microsoft.Extensions.Options.IOptions<BlueIdOptions> options, IConnectionMultiplexer? valkey = null) : IBlueIdRevocations
+{
+    private readonly InMemoryRevocations _local = new(options, TimeProvider.System);
+
+    /// <summary>At least an hour: BlueID's access tokens live 15 minutes, its longest 60 (contract 7.5).</summary>
+    private TimeSpan Retention => options.Value.RevocationRetention > TimeSpan.FromHours(1) ? options.Value.RevocationRetention : TimeSpan.FromHours(1);
+
+    private static RedisKey UserKey(string sub) => "bm:bid:rev:user:" + sub;
+
+    private static RedisKey SessionKey(string sid) => "bm:bid:rev:sid:" + sid;
+
+    private static RedisKey TenantKey(string tid) => "bm:bid:rev:tenant:" + tid;
+
+    // A user revocation never weakens: an older event does not replace a newer one.
+    private const string KeepNewest = """
+        local old = redis.call('GET', KEYS[1])
+        if old and tonumber(string.match(old, '^%-?%d+')) >= tonumber(ARGV[1]) then return 0 end
+        redis.call('SET', KEYS[1], ARGV[1] .. ':' .. ARGV[2], 'EX', ARGV[3])
+        return 1
+        """;
+
+    private static string Value(DateTimeOffset toe, string reason) => toe.ToUnixTimeSeconds().ToString(System.Globalization.CultureInfo.InvariantCulture) + ":" + reason;
+
+    private static Revocation? Parse(RedisValue v)
+    {
+        if (v.IsNullOrEmpty)
+        {
+            return null;
+        }
+
+        var text = v.ToString();
+        var colon = text.IndexOf(':', StringComparison.Ordinal);
+        return colon > 0 && long.TryParse(text.AsSpan(0, colon), System.Globalization.NumberStyles.AllowLeadingSign, System.Globalization.CultureInfo.InvariantCulture, out var toe)
+            ? new Revocation(text[(colon + 1)..], DateTimeOffset.FromUnixTimeSeconds(toe))
+            : null;
+    }
+
+    public async Task RevokeUserAsync(string tid, string sub, DateTimeOffset toe, string reason, CancellationToken ct)
+    {
+        if (valkey is null)
+        {
+            await _local.RevokeUserAsync(tid, sub, toe, reason, ct);
+            return;
+        }
+
+        await valkey.GetDatabase().ScriptEvaluateAsync(KeepNewest, [UserKey(sub)],
+            [toe.ToUnixTimeSeconds(), reason, (long)Retention.TotalSeconds]);
+    }
+
+    public async Task RevokeSessionsAsync(IEnumerable<string> sids, DateTimeOffset toe, string reason, CancellationToken ct)
+    {
+        if (valkey is null)
+        {
+            await _local.RevokeSessionsAsync(sids, toe, reason, ct);
+            return;
+        }
+
+        var db = valkey.GetDatabase();
+        foreach (var sid in sids)
+        {
+            await db.StringSetAsync(SessionKey(sid), Value(toe, reason), Retention);
+        }
+    }
+
+    public async Task SuspendTenantAsync(string tid, DateTimeOffset toe, CancellationToken ct)
+    {
+        if (valkey is null)
+        {
+            await _local.SuspendTenantAsync(tid, toe, ct);
+            return;
+        }
+
+        await valkey.GetDatabase().StringSetAsync(TenantKey(tid), Value(toe, "tenant_suspended")); // kept until resumed
+    }
+
+    public async Task ResumeTenantAsync(string tid, CancellationToken ct)
+    {
+        if (valkey is null)
+        {
+            await _local.ResumeTenantAsync(tid, ct);
+            return;
+        }
+
+        await valkey.GetDatabase().KeyDeleteAsync(TenantKey(tid));
+    }
+
+    public async Task<Revocation?> CheckAsync(System.Security.Claims.ClaimsPrincipal token, CancellationToken ct)
+    {
+        if (valkey is null)
+        {
+            return await _local.CheckAsync(token, ct);
+        }
+
+        var tid = token.FindFirst("tid")?.Value;
+        var sid = token.FindFirst("sid")?.Value;
+        var sub = token.FindFirst("sub")?.Value;
+        var list = new List<RedisKey>(3);
+        if (tid is not null)
+        {
+            list.Add(TenantKey(tid));
+        }
+
+        if (sid is not null)
+        {
+            list.Add(SessionKey(sid));
+        }
+
+        if (sub is not null)
+        {
+            list.Add(UserKey(sub));
+        }
+
+        var keys = list.ToArray();
+        if (keys.Length == 0)
+        {
+            return null;
+        }
+
+        var values = await valkey.GetDatabase().StringGetAsync(keys);
+        var i = 0;
+        var tenant = tid is null ? null : Parse(values[i++]);
+        var session = sid is null ? null : Parse(values[i++]);
+        var user = sub is null ? null : Parse(values[i]);
+        if (tenant is not null)
+        {
+            return tenant;
+        }
+
+        if (session is not null)
+        {
+            return session;
+        }
+
+        // Tokens issued at or before the event's time are refused (contract 7.5).
+        return user is not null && long.TryParse(token.FindFirst("iat")?.Value, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var iat)
+               && DateTimeOffset.FromUnixTimeSeconds(iat) <= user.Toe
+            ? user
+            : null;
+    }
 }
