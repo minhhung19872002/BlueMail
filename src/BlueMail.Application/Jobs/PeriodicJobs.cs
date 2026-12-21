@@ -289,7 +289,7 @@ public sealed class PeriodicJobs(IServiceScopeFactory scopes, ILogger<PeriodicJo
             var due = await db.Database.SqlQuery<ExpiredUpload>($"""
                 SELECT u.id, u.tenant_id, u.chunks FROM mail.uploads u
                 WHERE u.expires_at < now() AND u.deleted_at IS NULL
-                  AND NOT EXISTS (SELECT 1 FROM mail.drafts d WHERE d.tenant_id = u.tenant_id AND d.deleted_at IS NULL
+                  AND NOT EXISTS (SELECT 1 FROM mail.drafts d WHERE d.tenant_id = u.tenant_id AND d.user_id = u.user_id AND d.deleted_at IS NULL
                                   AND d.state -> 'attachments' @> jsonb_build_array(jsonb_build_object('uploadId', u.id::text)))
                   AND NOT EXISTS (SELECT 1 FROM migration.import_jobs j WHERE j.tenant_id = u.tenant_id AND j.upload_id = u.id
                                   AND j.status IN ('QUEUED', 'RUNNING'))

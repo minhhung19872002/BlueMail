@@ -385,9 +385,17 @@ public class ComplianceMigrationTests(StackFixture stack)
         var inDraft = await UploadAsync("lan@bluemail.test", "nhap.txt", "draft"u8.ToArray());
         var importing = await UploadAsync("lan@bluemail.test", "nhap.mbox", "mbox"u8.ToArray());
         var fresh = await UploadAsync("lan@bluemail.test", "moi.txt", "new"u8.ToArray());
+        // BUG-400: a draft of anyone in the tenant naming the upload kept it: someone else's draft kept Lan's file past its expiry.
+        var othersDraft = await UploadAsync("lan@bluemail.test", "khac.txt", "other"u8.ToArray());
+        var (_, other, otherMailbox) = await Who("tuan@bluemail.test");
         await Db(async db =>
         {
-            await db.Uploads.IgnoreQueryFilters().Where(u => u.Id == stale || u.Id == inDraft || u.Id == importing)
+            db.Drafts.Add(new Draft
+            {
+                TenantId = tenant, MailboxId = otherMailbox, UserId = other,
+                State = JsonSerializer.Serialize(new { subject = "x", attachments = new[] { new { kind = "upload", uploadId = othersDraft.ToString(), fileName = "khac.txt" } } }),
+            });
+            await db.Uploads.IgnoreQueryFilters().Where(u => u.Id == stale || u.Id == inDraft || u.Id == importing || u.Id == othersDraft)
                 .ExecuteUpdateAsync(u => u.SetProperty(x => x.ExpiresAt, DateTimeOffset.UtcNow.AddDays(-1)));
             db.Drafts.Add(new Draft
             {
@@ -418,6 +426,7 @@ public class ComplianceMigrationTests(StackFixture stack)
         }
 
         (await Stored(stale)).Should().BeFalse();
+        (await Stored(othersDraft)).Should().BeFalse("only the owner's drafts keep an upload");
         (await Db(db => db.Uploads.IgnoreQueryFilters().Where(u => u.Id == stale).Select(u => u.DeletedAt).SingleAsync())).Should().NotBeNull();
         (await Stored(inDraft)).Should().BeTrue("a draft still names it");
         (await Stored(importing)).Should().BeTrue("the import has not read it yet");

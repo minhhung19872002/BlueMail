@@ -162,7 +162,7 @@ public sealed partial class MimeComposer(UploadStore uploads, PgMailStore store,
             total += a switch
             {
                 { Kind: "upload", UploadId: { } u } => await db.Uploads.IgnoreQueryFilters().AsNoTracking()
-                    .Where(x => x.Id == u && x.TenantId == access.TenantId).Select(x => (long?)x.Length).FirstOrDefaultAsync(ct) ?? 0,
+                    .Where(x => x.Id == u && x.TenantId == access.TenantId && x.UserId == access.ActorUserId).Select(x => (long?)x.Length).FirstOrDefaultAsync(ct) ?? 0,
                 { Kind: "part", MessageId: { } m } => await db.Messages.IgnoreQueryFilters().AsNoTracking()
                     .Where(x => x.Id == m && x.TenantId == access.TenantId).Select(x => (long?)x.Size).FirstOrDefaultAsync(ct) ?? 0,
                 { Kind: "message", MessageId: { } m } => await db.Messages.IgnoreQueryFilters().AsNoTracking()

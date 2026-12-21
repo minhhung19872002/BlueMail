@@ -585,9 +585,12 @@ public class SendingTests(StackFixture stack)
         var state = new DraftState { Attachments = [new DraftAttachment("upload", upload.Id, null, null, "said-nothing.bin", "application/octet-stream", 0)] };
         state.Attachments.Sum(a => a.Size).Should().Be(0, "what the client says");
         await using var scope = stack.ApiScope();
-        var access = PgMailStore.SystemAccess(ngocUser.TenantId, await Db(db => db.Mailboxes.IgnoreQueryFilters()
-            .Where(m => m.OwnerId == ngocUser.Id).Select(m => m.Id).FirstAsync()));
+        var mailboxId = await Db(db => db.Mailboxes.IgnoreQueryFilters().Where(m => m.OwnerId == ngocUser.Id).Select(m => m.Id).FirstAsync());
+        var access = await scope.ServiceProvider.GetRequiredService<PgMailStore>().OpenAsync(ngocUser.TenantId, ngocUser.Id, mailboxId, default);
         (await scope.ServiceProvider.GetRequiredService<MimeComposer>().EmbeddedBytesAsync(access, state, default)).Should().Be(12L * 1024 * 1024);
+        // BUG-400: another person's upload id says nothing about its size (the send could not read it either).
+        var other = PgMailStore.SystemAccess(ngocUser.TenantId, mailboxId);
+        (await scope.ServiceProvider.GetRequiredService<MimeComposer>().EmbeddedBytesAsync(other, state, default)).Should().Be(0);
     }
 
     [Fact]
