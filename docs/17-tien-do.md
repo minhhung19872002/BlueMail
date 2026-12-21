@@ -20,6 +20,8 @@
 - Sau BUG-250..258: fuzz `smtp` 60 giây (seed 20261221), `imap` và `dkim` 90 giây (seed 20261222) sạch; interop DKIM với dkimpy 10/10.
 - Fuzz 17 đích × 240 giây với seed 20261221 sạch (2026-12-21, sau BUG-360..366, gồm MX đổi thứ tự feedback).
 - Fuzz 17 đích × 30 giây với seed 20261220 sạch (2026-12-20); e2e đủ bộ (trừ org-apps, migration-real) xanh ở 1366/375 px sau react-router 7.
+- BUG-394: Trần sự kiện từ thư đặt chỗ giữ đúng khi nhiều thư đến cùng lúc.
+- BUG-393: Trần từ chối lời mời tự động giữ đúng khi nhiều lời mời đến cùng lúc.
 - BUG-392: Trần báo cáo tổng hợp mỗi ngày giữ đúng khi nhiều báo cáo đến cùng lúc.
 - BUG-391: Trả lời lời mời của người lạ trùng UID không chiếm được cuộc họp đã có trong lịch.
 - Fuzz 2026-12-22 seed 20261222: smtp, dns 180 s mỗi đích, sạch (sau BUG-388/390/380).

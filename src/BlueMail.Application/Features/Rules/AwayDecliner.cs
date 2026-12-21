@@ -89,6 +89,36 @@ public sealed class AwayDecliner(BlueMailDbContext db, PgMailStore store, Calend
             return; // an update of a meeting already answered
         }
 
+        // Counted and answered under the mailbox's lock (a session lock: the answer runs transactions of its own): invitations
+        // delivered at once all saw a decline left (BUG-393).
+        object[] key = ["bluemail.away-declines:" + mailboxId.ToString("N")];
+        await db.Database.OpenConnectionAsync(ct);
+        try
+        {
+            await db.Database.ExecuteSqlRawAsync("SELECT pg_advisory_lock(hashtextextended({0}, 0))", key, ct);
+            try
+            {
+                await DeclineLockedAsync(access, mailboxId, messageId, meeting.Event, meeting.Mine, ct);
+            }
+            finally
+            {
+                await db.Database.ExecuteSqlRawAsync("SELECT pg_advisory_unlock(hashtextextended({0}, 0))", key, CancellationToken.None);
+            }
+        }
+        finally
+        {
+            await db.Database.CloseConnectionAsync();
+        }
+    }
+
+    private async Task DeclineLockedAsync(MailboxAccess access, Guid mailboxId, Guid messageId, Calendar.CalendarEvent e, HashSet<string> mine,
+        CancellationToken ct)
+    {
+        if (await db.InviteResponses.IgnoreQueryFilters().AnyAsync(r => r.MailboxId == mailboxId && r.Uid == e.Uid, ct))
+        {
+            return; // answered meanwhile (the same invitation delivered twice at once)
+        }
+
         // Every new UID from a domain with DMARC was declined, each answer against the organisation's daily sending limit: a stranger
         // used up everyone's sending (BUG-336). The invitations past the bound stay for the person to answer.
         var dayAgo = DateTimeOffset.UtcNow.AddDays(-1);
@@ -98,6 +128,6 @@ public sealed class AwayDecliner(BlueMailDbContext db, PgMailStore store, Calend
             return;
         }
 
-        await invites.RespondAsync(access, messageId, meeting.Event, meeting.Mine, "DECLINED", sendReply: true, ct);
+        await invites.RespondAsync(access, messageId, e, mine, "DECLINED", sendReply: true, ct);
     }
 }

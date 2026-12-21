@@ -64,12 +64,13 @@ public partial class RulesTests(StackFixture stack)
             "{\"@context\":\"http://schema.org\",\"@type\":\"EventReservation\",\"reservationNumber\":\"R" + n + "-" + tag + "\","
             + "\"reservationFor\":{\"@type\":\"Event\",\"name\":\"Show " + n + "\",\"startDate\":\"2027-09-" + ((n % 28) + 1).ToString("00") + "T19:00:00+07:00\","
             + "\"location\":{\"@type\":\"Place\",\"name\":\"Hall\"}}}";
-        for (var i = 0; i < 4; i++)
+        // BUG-394: the room left was counted, then filled without a lock: messages delivered at once each saw the whole day's room.
+        await Task.WhenAll(Enumerable.Range(0, 4).Select(i => Task.Run(async () =>
         {
             var blocks = "<script type=\"application/ld+json\">[" + string.Join(",", Enumerable.Range(i * 10, 10).Select(Event)) + "]</script>";
             await Receive(email, $"From: Tickets <t@tickets-{tag}.test>\nTo: {email}\nSubject: Tickets {i}\nMessage-ID: <t{i}{tag}@t>\nMIME-Version: 1.0\n"
                 + $"Content-Type: text/html; charset=utf-8\n\n<html><body>{blocks}</body></html>\n", auth: "spf=pass dkim=pass dmarc=pass header.from=tickets.test");
-        }
+        })));
 
         await using var scope = stack.ApiScope();
         var count = await scope.ServiceProvider.GetRequiredService<BlueMailDbContext>().CalendarItems.IgnoreQueryFilters()

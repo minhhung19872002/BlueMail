@@ -237,6 +237,8 @@ public sealed class ReservationImporter(BlueMailDbContext db, PgMailStore store)
             return 0;
         }
 
+        // The day's room is counted and filled under the person's lock: messages delivered at once each saw all of it (BUG-394).
+        await using var tx = await Common.PersonLock.BeginAsync(db, "reservations", access.ActorUserId, ct);
         var since = DateTimeOffset.UtcNow.AddDays(-1);
         var room = MaxPerDay - await db.CalendarItems.IgnoreQueryFilters()
             .CountAsync(x => x.UserId == access.ActorUserId && x.Uid.StartsWith("reservation-") && x.CreatedAt > since, ct);
@@ -280,6 +282,7 @@ public sealed class ReservationImporter(BlueMailDbContext db, PgMailStore store)
             await db.SaveChangesAsync(ct);
         }
 
+        await tx.CommitAsync(ct);
         return added;
     }
 }

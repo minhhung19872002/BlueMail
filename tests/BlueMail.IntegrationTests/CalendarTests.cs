@@ -1222,6 +1222,52 @@ public class CalendarTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task The_daily_bound_of_away_declines_holds_for_invitations_arriving_at_once()
+    {
+        // BUG-393: counted, then answered without a lock: invitations delivered at once all saw a decline left and all were declined.
+        using var olivia = await Client("olivia@acme.test");
+        var tag = Guid.NewGuid().ToString("N")[..6];
+        var away = DateTimeOffset.UtcNow.Date.AddDays(20);
+        Guid mailbox;
+        await using (var scope = stack.ApiScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<BlueMail.Infrastructure.Persistence.BlueMailDbContext>();
+            var user = await db.Users.IgnoreQueryFilters().SingleAsync(u => u.PrimaryEmail == "olivia@acme.test");
+            mailbox = await db.Mailboxes.IgnoreQueryFilters().Where(m => m.OwnerId == user.Id).Select(m => m.Id).SingleAsync();
+            var have = await db.InviteResponses.IgnoreQueryFilters().CountAsync(r => r.MailboxId == mailbox && r.RespondedAt > DateTimeOffset.UtcNow.AddDays(-1));
+            db.InviteResponses.AddRange(Enumerable.Range(0, Math.Max(0, BlueMail.Application.Features.Rules.AwayDecliner.MaxDeclinesPerDay - 1 - have)).Select(i => new BlueMail.Domain.Mail.InviteResponse
+            {
+                Id = Guid.NewGuid(), TenantId = user.TenantId, MailboxId = mailbox, Uid = $"filler-{i}-{tag}", Response = "DECLINED", RespondedAt = DateTimeOffset.UtcNow,
+            }));
+            await db.SaveChangesAsync();
+        }
+
+        (await olivia.PutAsJsonAsync("/api/v1/mail/vacation", new
+        {
+            enabled = true, startAt = new DateTimeOffset(away, TimeSpan.Zero), endAt = new DateTimeOffset(away.AddDays(5), TimeSpan.Zero), subject = "Away",
+            html = "<p>Away</p>", onlyContacts = false, onlyOrganization = false, declineInvitations = true,
+        })).EnsureSuccessStatusCode();
+        try
+        {
+            var at = new DateTimeOffset(away.AddDays(1).AddHours(9), TimeSpan.Zero);
+            await Task.WhenAll(Enumerable.Range(0, 10).Select(i => Task.Run(() => SendMeetingMail("lucas@acme.test", "olivia@acme.test", "REQUEST", $"At once {i} {tag}",
+                $"UID:once-{i}-{tag}\r\nSEQUENCE:0\r\nORGANIZER:mailto:lucas@acme.test\r\nATTENDEE;RSVP=TRUE:mailto:olivia@acme.test\r\n"
+                + $"DTSTART:{at:yyyyMMdd'T'HHmmss'Z'}\r\nDTEND:{at.AddHours(1):yyyyMMdd'T'HHmmss'Z'}\r\nSUMMARY:At once {i} {tag}\r\n"))));
+            await using var scope = stack.ApiScope();
+            var db = scope.ServiceProvider.GetRequiredService<BlueMail.Infrastructure.Persistence.BlueMailDbContext>();
+            (await db.InviteResponses.IgnoreQueryFilters().CountAsync(r => r.MailboxId == mailbox && r.Uid.StartsWith("once-") && r.Uid.EndsWith(tag)))
+                .Should().BeLessThanOrEqualTo(1, "one decline was left for the day");
+        }
+        finally
+        {
+            await olivia.PutAsJsonAsync("/api/v1/mail/vacation", new { enabled = false, subject = "", html = "", onlyContacts = false, onlyOrganization = false, declineInvitations = false });
+            await using var scope = stack.ApiScope();
+            await scope.ServiceProvider.GetRequiredService<BlueMail.Infrastructure.Persistence.BlueMailDbContext>().InviteResponses.IgnoreQueryFilters()
+                .Where(r => r.MailboxId == mailbox && r.Uid.EndsWith(tag)).ExecuteDeleteAsync();
+        }
+    }
+
+    [Fact]
     public async Task Away_declines_stop_after_a_bounded_number_a_day()
     {
         // BUG-336: every new meeting UID from a domain with DMARC was declined, each answer against the organisation's sending limit.
