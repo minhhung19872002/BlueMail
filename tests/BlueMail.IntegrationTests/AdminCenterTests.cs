@@ -931,6 +931,42 @@ public sealed class AdminCenterTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task Turning_off_mail_programs_on_a_card_closes_the_persons_open_sessions_after_the_change_is_saved()
+    {
+        // BUG-382: the card turned IMAP/SMTP off without telling the person's open IMAP sessions (they keep what they opened until
+        // asked to check again), and told shared mailbox members before the change was committed (a check then saw the old rows).
+        var (center, tenant, user, domain, tid) = await TenantWithDomainAsync();
+        using var _c = center;
+        var sub = user.ToString();
+        var etag = (await Body(await center.GetAsync($"/blueadmin/v1/users/{sub}/card"))).GetProperty("data").GetProperty("etag").GetString()!;
+        var told = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var valkey = stack.BlueIdApi.Services.GetRequiredService<StackExchange.Redis.IConnectionMultiplexer>();
+        var channel = StackExchange.Redis.RedisChannel.Literal(BlueMail.Infrastructure.Security.SessionValidator.Channel);
+        var subscriber = valkey.GetSubscriber();
+        await subscriber.SubscribeAsync(channel, (_, message) =>
+        {
+            if (message == user.ToString("D"))
+            {
+                // What a session checking now would read: the committed rows.
+                using var scope = stack.BlueIdApi.Services.CreateScope();
+                var db = scope.ServiceProvider.GetRequiredService<BlueMail.Infrastructure.Persistence.BlueMailDbContext>();
+                told.TrySetResult(db.Mailboxes.IgnoreQueryFilters().Single(m => m.OwnerId == user).ImapEnabled);
+            }
+        });
+        try
+        {
+            (await center.SendAsync(PatchCard(sub, """{"values":{"mailPrograms":false}}""", etag))).StatusCode.Should().Be(HttpStatusCode.OK);
+            var finished = await Task.WhenAny(told.Task, Task.Delay(TimeSpan.FromSeconds(10)));
+            finished.Should().Be(told.Task, "the person's sessions are told to check again");
+            (await told.Task).Should().BeFalse("they are told after the change is committed");
+        }
+        finally
+        {
+            await subscriber.UnsubscribeAsync(channel);
+        }
+    }
+
+    [Fact]
     public async Task A_persons_card_shows_and_changes_their_mailbox_forwarding_and_automatic_replies()
     {
         var (center, tenant, user, domain, tid) = await TenantWithDomainAsync();

@@ -269,6 +269,9 @@ public sealed record PatchCenterCardCommand(string Sub, string? IfMatch, JsonEle
 public sealed class PatchCenterCardHandler(BlueMailDbContext db, ICurrentUser me, AuditWriter audit, ISessionValidator sessions, BmSettings settings)
     : IRequestHandler<PatchCenterCardCommand, CenterCardDto>
 {
+    /// <summary>People whose sessions check again, told after the commit: before it, a check still read the old rows (BUG-382).</summary>
+    private readonly HashSet<Guid> _invalidate = [];
+
     public async Task<CenterCardDto> Handle(PatchCenterCardCommand c, CancellationToken ct)
     {
         var subject = await CardData.FindAsync(db, c.Sub, ct) ?? throw AppException.NotFound("user_not_found");
@@ -328,6 +331,11 @@ public sealed class PatchCenterCardHandler(BlueMailDbContext db, ICurrentUser me
         }
 
         await tx.CommitAsync(ct);
+        foreach (var person in _invalidate)
+        {
+            await sessions.InvalidateUserAsync(person);
+        }
+
         db.ChangeTracker.Clear();
         subject = await CardData.FindAsync(db, c.Sub, ct) ?? throw AppException.NotFound("user_not_found");
         return (await builder.BuildAsync(subject, true, ct)).Card;
@@ -426,6 +434,10 @@ public sealed class PatchCenterCardHandler(BlueMailDbContext db, ICurrentUser me
         if (box is not null && changes.TryGetValue("mailPrograms", out var programs))
         {
             box.ImapEnabled = (bool)programs!;
+            if (s.User is not null)
+            {
+                _invalidate.Add(s.Id); // open IMAP sessions of the person stop (BUG-382)
+            }
         }
 
         if (s.User is { } user)
@@ -479,10 +491,7 @@ public sealed class PatchCenterCardHandler(BlueMailDbContext db, ICurrentUser me
         }
 
         await db.SaveChangesAsync(ct);
-        foreach (var person in touched)
-        {
-            await sessions.InvalidateUserAsync(person); // what a session may open was decided at sign-in (as SetSharedMemberHandler)
-        }
+        _invalidate.UnionWith(touched); // what a session may open was decided at sign-in (as SetSharedMemberHandler)
     }
 
     /// <summary>An administrator's forward needs no code (Exchange's ForwardingSmtpAddress); only one is active (a database rule).</summary>
