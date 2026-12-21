@@ -25,6 +25,9 @@ public sealed class SmimeService(BlueMailDbContext db, TenantKeyProvider tenantK
     public const string KeyPurpose = "smime";
     public const int MaxFileBytes = 256 * 1024;
 
+    /// <summary>Digital IDs a person keeps: an import does not check the issuer, so anyone can make one for their address (BUG-363).</summary>
+    public const int MaxIdentities = 20;
+
     public async Task<bool> EnabledAsync(Guid tenant, Guid user, CancellationToken ct) =>
         await policies.BoolAsync(tenant, await policies.OrgUnitOfAsync(user, ct), PolicyKeys.Smime, ct);
 

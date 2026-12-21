@@ -88,6 +88,32 @@ public class SmimeApiTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task A_person_keeps_a_bounded_number_of_digital_ids()
+    {
+        // BUG-363: an import checks the address and the key, not who issued it: anyone can make a certificate for their own address,
+        // and each import kept up to 256 KB in the database with no bound on how many.
+        var (tenant, _, _) = await MailboxOf(Me);
+        var me = "smime-" + Guid.NewGuid().ToString("N")[..8] + "@bluemail.test";
+        var sub = await stack.SignInNewPersonAsync(tenant, me);
+        using var api = stack.BlueIdClient(stack.BlueId.UserToken(sub.ToString(), tenant.ToString(), me, licenses: ["mail.standard"]));
+        var (_, user, _) = await MailboxOf(me);
+        try
+        {
+            for (var i = 0; i < BlueMail.Application.Features.SecureMail.SmimeService.MaxIdentities; i++)
+            {
+                await Data(await api.PostAsync("/api/v1/smime/identities", Pfx(Pki.Person(me), "pw")));
+            }
+
+            (await Error(await api.PostAsync("/api/v1/smime/identities", Pfx(Pki.Person(me), "pw")))).Should().Be("too_many_smime_identities");
+        }
+        finally
+        {
+            await using var scope = stack.ApiScope();
+            await scope.ServiceProvider.GetRequiredService<BlueMailDbContext>().SmimeIdentities.IgnoreQueryFilters().Where(x => x.UserId == user).ExecuteDeleteAsync();
+        }
+    }
+
+    [Fact]
     public async Task A_digital_id_opens_encrypted_mail_signed_mail_is_checked_and_the_sender_s_certificate_is_kept()
     {
         var (tenant, user, _) = await MailboxOf(Me);

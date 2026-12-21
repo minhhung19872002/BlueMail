@@ -100,9 +100,16 @@ public sealed class ImportSmimeIdentityHandler(BlueMailDbContext db, ICurrentUse
             throw AppException.BadRequest("smime_address_mismatch");
         }
 
+        // Counted and added under the person's lock (as BUG-307): imports at once each saw room for one more.
+        await using var tx = await Common.PersonLock.BeginAsync(db, "smime-identities", me.UserId, ct);
         if (await db.SmimeIdentities.AnyAsync(x => x.UserId == me.UserId && x.Thumbprint == cert.Thumbprint, ct))
         {
             throw AppException.Conflict("smime_already_imported");
+        }
+
+        if (await db.SmimeIdentities.CountAsync(x => x.UserId == me.UserId, ct) >= SmimeService.MaxIdentities)
+        {
+            throw AppException.BadRequest("too_many_smime_identities");
         }
 
         byte[] pkcs8;
@@ -128,6 +135,7 @@ public sealed class ImportSmimeIdentityHandler(BlueMailDbContext db, ICurrentUse
         CryptographicOperations.ZeroMemory(pkcs8);
         db.SmimeIdentities.Add(row);
         await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
         await audit.WriteAsync(new AuditEntry("smime.import", AuditResult.Success, me.TenantId, me.UserId, me.Email, me.Ip, me.UserAgent, "smime_identity",
             row.Thumbprint), ct);
         return SmimeDtos.Of(row);

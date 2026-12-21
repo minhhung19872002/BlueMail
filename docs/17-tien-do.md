@@ -19,6 +19,7 @@
 - BUG-234: quyền chỉ gửi trên hộp thư dùng chung không còn thấy người gửi gần đây và danh sách tạm ẩn; rà 137 endpoint `[SelfGuarded]` không thấy lỗi nặng hơn. Nhóm 5, 6 xanh.
 - Sau BUG-250..258: fuzz `smtp` 60 giây (seed 20261221), `imap` và `dkim` 90 giây (seed 20261222) sạch; interop DKIM với dkimpy 10/10.
 - Fuzz 17 đích × 30 giây với seed 20261220 sạch (2026-12-20); e2e đủ bộ (trừ org-apps, migration-real) xanh ở 1366/375 px sau react-router 7.
+- BUG-363: Mỗi người giữ tối đa 20 chứng thư số S/MIME.
 - BUG-362: Bounce và biên nhận từ ngoài vào Inbox người gửi được kiểm, quét virus và gắn nhãn như thư bên ngoài; biên nhận một lần cho mỗi người nhận.
 - BUG-361: Valkey ngừng không còn làm API trả 500 (lỗi của bản sửa BUG-357): thu hồi giữ cả trong bộ nhớ tiến trình.
 - BUG-360: Lời mời họp và thư chuyển tiếp tới đồng nghiệp được tính vào hạn mức gửi hằng ngày như thư soạn trên web.
