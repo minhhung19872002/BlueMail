@@ -732,6 +732,9 @@ public class CalendarTests(StackFixture stack)
         (await Invitations(priya)).Should().Be(2, "the invited guest gets the meeting as it stands");
         var again = await Data(await priya.GetAsync($"/api/v1/mail/messages/{await LatestMessage(priya, "Invitation: " + title)}/invite"));
         (again.GetProperty("method").GetString(), again.GetProperty("uid").GetString()).Should().Be(("REQUEST", uid));
+        // BUG-339: every REFRESH was answered, each against the organisation's sending limit; the same version goes once an hour.
+        await RefreshFrom("priya@acme.test");
+        (await Invitations(priya)).Should().Be(2, "the same version again within the hour is not sent again");
 
         await RefreshFrom("david@acme.test");
         (await Invitations(david)).Should().Be(0, "someone not invited learns nothing by asking");

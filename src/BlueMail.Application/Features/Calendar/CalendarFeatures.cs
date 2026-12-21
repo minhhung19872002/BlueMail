@@ -408,7 +408,7 @@ public sealed class DeleteEventHandler(BlueMailDbContext db, ICurrentUser me, Ca
 }
 
 /// <summary>Calendar storage helpers and the iMIP mail an organizer sends (RFC 6047).</summary>
-public sealed class Calendars(BlueMailDbContext db, SystemMail mail, BmSettings settings)
+public sealed class Calendars(BlueMailDbContext db, SystemMail mail, BmSettings settings, StackExchange.Redis.IConnectionMultiplexer valkey)
 {
     public static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
@@ -538,9 +538,21 @@ public sealed class Calendars(BlueMailDbContext db, SystemMail mail, BmSettings 
             return false;
         }
 
-        await SendAsync(user, item, item.Status == "CANCELLED" || item.DeletedAt is not null ? "CANCEL" : "REQUEST", [guest], ct);
+        // The guest's every REFRESH was answered, each answer against the organisation's daily sending limit: one guest used it up
+        // (BUG-339). One answer per version of the meeting a guest asks for in RefreshInterval; a change or a cancellation answers again.
+        var method = item.Status == "CANCELLED" || item.DeletedAt is not null ? "CANCEL" : "REQUEST";
+        var key = $"bm:refresh:{item.Id:N}:{item.Sequence}:{method}:{guest.Address.ToLowerInvariant()}";
+        if (!await valkey.GetDatabase().StringSetAsync(key, "1", RefreshInterval, StackExchange.Redis.When.NotExists))
+        {
+            return false;
+        }
+
+        await SendAsync(user, item, method, [guest], ct);
         return true;
     }
+
+    /// <summary>How long one guest's REFRESH of one version of a meeting is answered only once (BUG-339).</summary>
+    public static readonly TimeSpan RefreshInterval = TimeSpan.FromHours(1);
 
     /// <summary>
     /// The organizer's copy follows a guest's REPLY; a CANCEL marks an attendee's copy cancelled. A guest answers only for
