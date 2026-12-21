@@ -13,12 +13,17 @@ public sealed record SmtpServerOptions
 
     public const int DefaultMaxRefusedRecipients = 20;
 
+    /// <summary>Temporary RCPT refusals one connection gets before it is closed: they were not counted (BUG-388).</summary>
+    public const int DefaultMaxTemporaryRefusals = 100;
+
     /// <summary>
     /// Recipients refused for good (5xx) in one connection before it is closed with 421: else a stranger learns, guess after
     /// guess, which addresses exist (directory harvesting, BUG-254). Postfix's smtpd_hard_error_limit is 20 as well.
     /// Signed-in clients (submission) are not counted: they are no strangers.
     /// </summary>
     public int MaxRefusedRecipients { get; init; } = DefaultMaxRefusedRecipients;
+
+    public int MaxTemporaryRefusals { get; init; } = DefaultMaxTemporaryRefusals;
     public bool StartTlsAvailable { get; init; }
 
     /// <summary>Offer DSN (RFC 3461): the handler then honours NOTIFY=SUCCESS for what it delivers (MX).</summary>
@@ -108,6 +113,7 @@ public sealed class SmtpServerSession(SmtpServerOptions options, ISmtpHandler ha
     private State _state = State.New;
     private int _errors;
     private int _refusedRecipients; // for the whole connection: RSET does not reset it
+    private int _temporaryRefusals; // also for the whole connection (BUG-388)
     private bool _bdatFailed;
     private SmtpReply? _bdatError;
     private long _bdatBytes;
@@ -377,6 +383,11 @@ public sealed class SmtpServerSession(SmtpServerOptions options, ISmtpHandler ha
             if (refusal.Code >= 500 && envelope.AuthenticatedUser is null && ++_refusedRecipients > options.MaxRefusedRecipients)
             {
                 return new SmtpStep(SmtpAction.Close, [new SmtpReply(421, "4.7.0", options.Hostname + " too many unknown recipients, closing connection")]);
+            }
+
+            if (refusal.Code is >= 400 and < 500 and not 421 && envelope.AuthenticatedUser is null && ++_temporaryRefusals > options.MaxTemporaryRefusals)
+            {
+                return new SmtpStep(SmtpAction.Close, [new SmtpReply(421, "4.7.0", options.Hostname + " too many deferred recipients, try again later")]);
             }
 
             return RefusalStep(refusal);

@@ -18,8 +18,12 @@ internal sealed class FakeHandler : ISmtpHandler
 
     public ValueTask<SmtpReply?> OnMailFromAsync(SmtpEnvelope s, SmtpPath from, CancellationToken ct) => ValueTask.FromResult<SmtpReply?>(null);
 
+    /// <summary>Unknown recipients get 451 (greylisting, directory away) instead of 550.</summary>
+    public bool Temporary { get; init; }
+
     public ValueTask<SmtpReply?> OnRecipientAsync(SmtpEnvelope s, SmtpPath r, CancellationToken ct) =>
-        ValueTask.FromResult(Known.Contains(r.Address) ? null : (SmtpReply?)new SmtpReply(550, "5.1.1", "No such user"));
+        ValueTask.FromResult(Known.Contains(r.Address) ? null
+            : Temporary ? new SmtpReply(451, "4.7.1", "Try again later") : (SmtpReply?)new SmtpReply(550, "5.1.1", "No such user"));
 
     public ValueTask<SmtpReply> OnMessageAsync(SmtpEnvelope s, Stream message, CancellationToken ct)
     {
@@ -81,6 +85,24 @@ public class SmtpSessionTests
         }
 
         var last = await s.HandleLineAsync("RCPT TO:<guess-last@bluemail.test>", false, default);
+        last.Action.Should().Be(SmtpAction.Close);
+        last.Replies[^1].Code.Should().Be(421);
+    }
+
+    [Fact]
+    public async Task Temporary_refusals_also_end_the_connection_after_a_bound()
+    {
+        // BUG-388: only 5xx refusals counted; each 451 (greylisting a new triple, BlueID away) wrote a greylist row and a mail log
+        // row, without end on one connection.
+        var s = New(new FakeHandler { Temporary = true });
+        await Code(s, "EHLO c.test");
+        await Code(s, "MAIL FROM:<a@x.test>");
+        for (var i = 0; i < SmtpServerOptions.DefaultMaxTemporaryRefusals; i++)
+        {
+            (await Code(s, $"RCPT TO:<new{i}@bluemail.test>")).Should().Be(451);
+        }
+
+        var last = await s.HandleLineAsync("RCPT TO:<new-last@bluemail.test>", false, default);
         last.Action.Should().Be(SmtpAction.Close);
         last.Replies[^1].Code.Should().Be(421);
     }
