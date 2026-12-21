@@ -382,6 +382,7 @@
   "error.cannot_share_with_self": "This is your own calendar.",
   "error.too_many_smime_identities": "You can keep at most 20 digital IDs. Delete one you no longer use.",
   "error.too_many_assigned_tasks": "This person already has 100 open tasks from you.",
+  "error.signatures_too_large": "Your signatures are too large together. Delete or shorten one first.",
   "error.templates_too_large": "Your templates are too large together. Delete or shorten one first.",
   "error.too_many_shares": "You can share with at most 50 people.",
   "error.invalid_permission": "Choose view, edit or stop sharing.",

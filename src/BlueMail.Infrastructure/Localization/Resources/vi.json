@@ -382,6 +382,7 @@
   "error.cannot_share_with_self": "Đây là lịch của chính bạn.",
   "error.too_many_smime_identities": "Chỉ giữ được tối đa 20 chứng thư số. Hãy xóa một chứng thư không còn dùng.",
   "error.too_many_assigned_tasks": "Người này đã có 100 việc chưa xong do bạn giao.",
+  "error.signatures_too_large": "Các chữ ký của bạn cộng lại quá lớn. Hãy xóa hoặc rút gọn một chữ ký trước.",
   "error.templates_too_large": "Các mẫu thư của bạn cộng lại quá lớn. Hãy xóa hoặc rút gọn một mẫu trước.",
   "error.too_many_shares": "Chỉ chia sẻ được với tối đa 50 người.",
   "error.invalid_permission": "Chọn xem, sửa hoặc ngừng chia sẻ.",

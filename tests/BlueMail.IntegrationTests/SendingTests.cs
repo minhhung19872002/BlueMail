@@ -2022,6 +2022,41 @@ public class SendingTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task A_persons_signatures_are_bounded_in_total_size()
+    {
+        // BUG-378: 100 signatures of 100 KB each were sent whole by every answer of the signature list.
+        Guid tenant;
+        await using (var scope = stack.ApiScope())
+        {
+            tenant = await scope.ServiceProvider.GetRequiredService<BlueMailDbContext>().Users.IgnoreQueryFilters()
+                .Where(u => u.PrimaryEmail == "tuan@bluemail.test").Select(u => u.TenantId).SingleAsync();
+        }
+
+        var email = "sig-" + Guid.NewGuid().ToString("N")[..8] + "@bluemail.test";
+        var sub = await stack.SignInNewPersonAsync(tenant, email);
+        using var api = stack.BlueIdClient(stack.BlueId.UserToken(sub.ToString(), tenant.ToString(), email, licenses: ["mail.standard"]));
+        (await api.GetAsync("/api/v1/me")).EnsureSuccessStatusCode();
+        await using (var scope = stack.ApiScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<BlueMailDbContext>();
+            var user = await db.Users.IgnoreQueryFilters().Where(u => u.PrimaryEmail == email).Select(u => u.Id).SingleAsync();
+            var html = "<p>" + new string('s', SaveSignatureHandler.MaxTotalChars / 20 - 17) + "</p>";
+            for (var i = 0; i < 20; i++)
+            {
+                db.Signatures.Add(new Signature { TenantId = tenant, UserId = user, Name = "big-" + i, Html = html });
+            }
+
+            await db.SaveChangesAsync();
+        }
+
+        var more = await api.PostAsJsonAsync("/api/v1/mail/signatures", new { name = "one more", html = "<p>" + new string('m', 5000) + "</p>", isDefaultNew = false, isDefaultReply = false });
+        more.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await more.Content.ReadAsStringAsync()).Should().Contain("signatures_too_large");
+        (await api.PostAsJsonAsync("/api/v1/mail/signatures", new { name = "small", html = "<p>x</p>", isDefaultNew = false, isDefaultReply = false }))
+            .StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
+    [Fact]
     public async Task Signatures_and_templates_are_bounded_per_person()
     {
         // BUG-219: each may hold 100 KB / 2 MB of HTML, and there was no limit on how many; one account could fill the database.

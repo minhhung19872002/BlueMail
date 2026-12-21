@@ -445,9 +445,13 @@ public sealed class SaveSignatureHandler(BlueMailDbContext db, ICurrentUser me) 
     /// <summary>Signatures one person keeps (each up to 100 KB): without a bound, one account could fill the database (BUG-219).</summary>
     public const int MaxSignatures = 100;
 
+    /// <summary>HTML of all of one person's signatures together: the list sends them all at once (BUG-378).</summary>
+    public const int MaxTotalChars = 2_000_000;
+
     public async Task<Guid> Handle(SaveSignatureCommand c, CancellationToken ct)
     {
-        await using var tx = c.Id is null ? await Common.PersonLock.BeginAsync(db, "signatures", me.UserId, ct) : null; // BUG-307
+        // Under the person's lock for changes too: the total size counts every signature (BUG-307, BUG-378).
+        await using var tx = await Common.PersonLock.BeginAsync(db, "signatures", me.UserId, ct);
         if (c.Id is null && await db.Signatures.CountAsync(x => x.UserId == me.UserId, ct) >= MaxSignatures)
         {
             throw AppException.BadRequest("too_many_signatures");
@@ -459,6 +463,12 @@ public sealed class SaveSignatureHandler(BlueMailDbContext db, ICurrentUser me) 
         s.Name = c.Name.Trim();
         // Stored sanitized: signatures are inserted into outgoing HTML and shown in the editor.
         s.Html = MailHtml.Sanitize(c.Html, _ => null, u => u, showRemote: true).Html;
+        var others = await db.Signatures.AsNoTracking().Where(x => x.UserId == me.UserId && x.Id != s.Id).SumAsync(x => (long)x.Html.Length, ct);
+        if (others + s.Html.Length > MaxTotalChars)
+        {
+            throw AppException.BadRequest("signatures_too_large");
+        }
+
         s.IsDefaultNew = c.IsDefaultNew;
         s.IsDefaultReply = c.IsDefaultReply;
         s.FromAddress = c.FromAddress?.ToLowerInvariant();
@@ -480,11 +490,7 @@ public sealed class SaveSignatureHandler(BlueMailDbContext db, ICurrentUser me) 
             throw AppException.Conflict("signature_exists");
         }
 
-        if (tx is not null)
-        {
-            await tx.CommitAsync(ct);
-        }
-
+        await tx.CommitAsync(ct);
         return s.Id;
     }
 }
