@@ -344,7 +344,7 @@ public sealed class OutgoingDispatcher(IServiceScopeFactory scopes, BmSettings s
     internal static async Task<byte[]> SignAsync(IServiceProvider sp, Guid tenant, string from, byte[] message, CancellationToken ct)
     {
         var domain = from[(from.LastIndexOf('@') + 1)..].ToLowerInvariant();
-        var key = await sp.GetRequiredService<DkimKeyService>().GetOrCreateAsync(tenant, domain, ct);
+        var key = await sp.GetRequiredService<DkimKeyService>().SigningKeyAsync(tenant, domain, ct);
         if (key is null)
         {
             return message; // not a domain of the tenant (cannot happen for permitted From addresses)

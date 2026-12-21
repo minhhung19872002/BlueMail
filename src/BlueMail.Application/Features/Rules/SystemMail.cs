@@ -19,7 +19,7 @@ public sealed class SystemMail(BlueMailDbContext db, PgMailStore store, BlobStor
     /// <summary>Adds a DKIM signature of <paramref name="domain"/> when the tenant has a key for it.</summary>
     public async Task<byte[]> SignAsync(Guid tenant, string domain, byte[] message, CancellationToken ct)
     {
-        var key = await dkim.GetOrCreateAsync(tenant, domain.ToLowerInvariant(), ct);
+        var key = await dkim.SigningKeyAsync(tenant, domain.ToLowerInvariant(), ct);
         if (key is null)
         {
             return message;
@@ -34,7 +34,7 @@ public sealed class SystemMail(BlueMailDbContext db, PgMailStore store, BlobStor
     /// <summary>ARC set (RFC 8617) of <paramref name="domain"/> over a message we pass on, recording what we verified.</summary>
     public async Task<byte[]> ArcSealAsync(Guid tenant, string domain, byte[] message, string authServId, string authResults, ArcStatus chain, CancellationToken ct)
     {
-        var key = await dkim.GetOrCreateAsync(tenant, domain.ToLowerInvariant(), ct);
+        var key = await dkim.SigningKeyAsync(tenant, domain.ToLowerInvariant(), ct);
         if (key is null || chain == ArcStatus.Fail)
         {
             return message; // a broken chain is not extended (RFC 8617 5.1.2)

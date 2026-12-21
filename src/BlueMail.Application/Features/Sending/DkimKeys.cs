@@ -23,6 +23,15 @@ public sealed class DkimKeyService(BlueMailDbContext db, TenantKeyProvider tenan
 
     public static string NewSelector(DateTimeOffset now) => "bm" + now.ToString("yyyyMM", CultureInfo.InvariantCulture);
 
+    /// <summary>
+    /// The key to sign with: only for a verified domain. Any free domain can be added without proof, and its key exists at once for the
+    /// record to publish: mail signed d=someone-else.example with it went out from our addresses (BUG-403).
+    /// </summary>
+    public async Task<SigningKey?> SigningKeyAsync(Guid tenantId, string domain, CancellationToken ct) =>
+        await db.Domains.IgnoreQueryFilters().AnyAsync(x => x.TenantId == tenantId && x.Domain == domain && x.DeletedAt == null && x.VerifiedAt != null, ct)
+            ? await GetOrCreateAsync(tenantId, domain, ct)
+            : null;
+
     /// <summary>The active key of a domain of the tenant; creates one when the domain has none.</summary>
     public async Task<SigningKey?> GetOrCreateAsync(Guid tenantId, string domain, CancellationToken ct)
     {

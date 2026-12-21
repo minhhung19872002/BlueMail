@@ -175,6 +175,39 @@ public sealed class BlueIdEventTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task Mail_is_signed_only_for_verified_domains()
+    {
+        // BUG-403: a domain added without proof got a DKIM key at once (to show its record), and mail was signed with it.
+        var tenant = await Db(db => db.Users.IgnoreQueryFilters().Where(u => u.PrimaryEmail == "lan@bluemail.test").Select(u => u.TenantId).SingleAsync());
+        var unproven = $"u{Guid.NewGuid():N}"[..12] + ".bid.test";
+        await Db(async db =>
+        {
+            db.Domains.Add(new TenantDomain { TenantId = tenant, Domain = unproven, VerificationToken = "bm-verify=z" });
+            return await db.SaveChangesAsync();
+        });
+        try
+        {
+            await using var scope = stack.ApiScope();
+            var keys = scope.ServiceProvider.GetRequiredService<BlueMail.Application.Features.Sending.DkimKeyService>();
+            (await keys.GetOrCreateAsync(tenant, unproven, default)).Should().NotBeNull("the record to publish exists before the proof");
+            (await keys.SigningKeyAsync(tenant, unproven, default)).Should().BeNull();
+            var mail = System.Text.Encoding.ASCII.GetBytes($"From: ceo@{unproven}\r\nTo: x@partner.test\r\nSubject: s\r\n\r\nx\r\n");
+            var system = scope.ServiceProvider.GetRequiredService<BlueMail.Application.Features.Rules.SystemMail>();
+            (await system.SignAsync(tenant, unproven, mail, default)).Should().Equal(mail, "no signature for a domain nobody proved");
+            using var signed = await keys.SigningKeyAsync(tenant, "bluemail.test", default) is { } k ? k.Rsa : null;
+            signed.Should().NotBeNull("a verified domain signs");
+        }
+        finally
+        {
+            await Db(async db =>
+            {
+                await db.DkimKeys.IgnoreQueryFilters().Where(k => db.Domains.IgnoreQueryFilters().Any(d => d.Id == k.DomainId && d.Domain == unproven)).ExecuteDeleteAsync();
+                return await db.Domains.IgnoreQueryFilters().Where(d => d.Domain == unproven).ExecuteDeleteAsync();
+            });
+        }
+    }
+
+    [Fact]
     public async Task A_domain_without_mail_at_bluemail_sends_unknown_addresses_on()
     {
         // docs/13 R9, contract 1.21: supportedServices says whether BlueMail holds the domain's mail (docs/00 D39 routing).
