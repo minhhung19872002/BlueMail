@@ -264,50 +264,6 @@ public sealed class MxHandler(
             return loop;
         }
 
-        if (_feedback.Count > 0)
-        {
-            // Bounces and complaints about our own outgoing mail (PROMPT 2.4): recorded, not stored as ordinary mail.
-            message.Position = 0;
-            var report = new byte[message.Length];
-            await message.ReadExactlyAsync(report, ct);
-            // Who sent the report, for the feedback address (BUG-305): the domains it is signed for, and its SPF-checked sender.
-            var authenticated = new List<string>();
-            if (_feedback.ContainsValue(null))
-            {
-                message.Position = 0;
-                authenticated.AddRange((await new DkimVerifier(new DnsDkimKeyResolver(dns)).VerifyAsync(message, ct))
-                    .Where(d => d.Status == DkimStatus.Pass && d.Domain is not null).Select(d => d.Domain!));
-                if (spf.Result == SpfResult.Pass && session.From is { IsNull: false } sender)
-                {
-                    authenticated.Add(sender.Domain);
-                }
-            }
-
-            var processor = scope.ServiceProvider.GetRequiredService<Application.Features.Sending.FeedbackProcessor>();
-            foreach (var queued in _feedback.Values.Distinct())
-            {
-                await processor.HandleAsync(report, queued, authenticated, ct);
-            }
-        }
-
-        if (_reports.Count > 0)
-        {
-            // DMARC and TLS aggregate reports about our domains (PROMPT 7.6): read into admin reports, not stored as mail.
-            message.Position = 0;
-            var reportBytes = new byte[message.Length];
-            await message.ReadExactlyAsync(reportBytes, ct);
-            var reportsStored = await scope.ServiceProvider.GetRequiredService<Application.Features.Sending.AggregateReportProcessor>().HandleAsync(reportBytes, ct);
-            log.LogInformation("Aggregate report message from {From}: {Stored} report(s) stored", session.From?.Address, reportsStored);
-        }
-
-        if (_feedback.Count + _reports.Count > 0 && session.Recipients.All(rc => _feedback.ContainsKey(rc.Address) || _reports.Contains(rc.Address)))
-        {
-            var reportAccepted = new SmtpReply(250, "2.0.0", "Report received");
-            await LogAllAsync(scope, session, null, message.Length, MailLogStatus.Delivered, reportAccepted, null,
-                new { feedback = _feedback.Count, reports = _reports.Count }, ct);
-            return reportAccepted;
-        }
-
         var keys = new DnsDkimKeyResolver(dns);
         message.Position = 0;
         var dkim = await new DkimVerifier(keys).VerifyAsync(message, ct);
@@ -423,6 +379,52 @@ public sealed class MxHandler(
                 await LogAllAsync(scope, session, msgId, message.Length, MailLogStatus.Rejected, reject, null, new { auth, findings }, ct);
                 return reject;
             }
+        }
+
+        if (_feedback.Count > 0)
+        {
+            // Bounces and complaints about our own outgoing mail (PROMPT 2.4): recorded, not stored as ordinary mail. Only now: a
+            // bounce the sender sees in the Inbox is mail from outside, checked (one From, DMARC, policies, scanner) and labelled as
+            // such; anyone who got the mail knows its return path (BUG-362).
+            message.Position = 0;
+            var report = new byte[message.Length];
+            await message.ReadExactlyAsync(report, ct);
+            // Who sent the report, for the feedback address (BUG-305): the domains it is signed for, and its SPF-checked sender.
+            var authenticated = new List<string>();
+            if (_feedback.ContainsValue(null))
+            {
+                message.Position = 0;
+                authenticated.AddRange((await new DkimVerifier(new DnsDkimKeyResolver(dns)).VerifyAsync(message, ct))
+                    .Where(d => d.Status == DkimStatus.Pass && d.Domain is not null).Select(d => d.Domain!));
+                if (spf.Result == SpfResult.Pass && session.From is { IsNull: false } sender)
+                {
+                    authenticated.Add(sender.Domain);
+                }
+            }
+
+            var processor = scope.ServiceProvider.GetRequiredService<Application.Features.Sending.FeedbackProcessor>();
+            foreach (var queued in _feedback.Values.Distinct())
+            {
+                await processor.HandleAsync(report, queued, authenticated, ct, JsonSerializer.Serialize(auth), statuses);
+            }
+        }
+
+        if (_reports.Count > 0)
+        {
+            // DMARC and TLS aggregate reports about our domains (PROMPT 7.6): read into admin reports, not stored as mail.
+            message.Position = 0;
+            var reportBytes = new byte[message.Length];
+            await message.ReadExactlyAsync(reportBytes, ct);
+            var reportsStored = await scope.ServiceProvider.GetRequiredService<Application.Features.Sending.AggregateReportProcessor>().HandleAsync(reportBytes, ct);
+            log.LogInformation("Aggregate report message from {From}: {Stored} report(s) stored", session.From?.Address, reportsStored);
+        }
+
+        if (_feedback.Count + _reports.Count > 0 && session.Recipients.All(rc => _feedback.ContainsKey(rc.Address) || _reports.Contains(rc.Address)))
+        {
+            var reportAccepted = new SmtpReply(250, "2.0.0", "Report received");
+            await LogAllAsync(scope, session, null, message.Length, MailLogStatus.Delivered, reportAccepted, null,
+                new { feedback = _feedback.Count, reports = _reports.Count }, ct);
+            return reportAccepted;
         }
 
         // Trace headers prepended to the stored copy (RFC 5321 4.4, RFC 8601). Authentication-Results fields that

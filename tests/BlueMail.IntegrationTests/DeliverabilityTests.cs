@@ -179,6 +179,71 @@ public partial class DeliverabilityTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task A_bounce_from_outside_reaches_the_sender_as_mail_from_outside()
+    {
+        // BUG-362: every recipient sees the VERP return path of the mail. A "bounce" to it naming their own address, with any content
+        // (a From of the organisation, a link, a file), was put in the sender's Inbox without authentication results, which reads as
+        // mail from inside (no outside label, sender proven), and before the MX had checked DMARC or scanned it. A delivery receipt
+        // went in as often as one was sent.
+        using var api = await Client("fatima@acme.test");
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        var o = await SendAsync(api, new { to = new[] { new { address = $"bad-{tag}@partner.test" } }, subject = "Forged " + tag, html = "<p>x</p>" });
+        await using var mx = new FakeMx();
+        (await Worker(mx).RunOnceAsync(default)).Should().BeGreaterThan(0);
+        var queued = await Db(db => db.OutboundMessages.IgnoreQueryFilters().AsNoTracking().SingleAsync(m => m.OutgoingId == o.Id));
+        var verp = stack.Api.Services.GetRequiredService<Verp>();
+        var target = verp.DecodeTarget(verp.Encode(queued.Id, "acme.test", "partner.test"));
+        byte[] Report(string id, string action, string status, string rcpt) => Crlf($"""
+            From: IT Helpdesk <it@acme.test>
+            To: {verp.Encode(queued.Id, "acme.test", "partner.test")}
+            Subject: Password expires {tag}
+            Message-ID: <{id}-{tag}@partner.test>
+            MIME-Version: 1.0
+            Content-Type: multipart/report; report-type=delivery-status; boundary="b"
+
+            --b
+            Content-Type: text/plain
+
+            Sign in again at the link.
+            --b
+            Content-Type: message/delivery-status
+
+            Reporting-MTA: dns; mx.partner.test
+
+            Final-Recipient: rfc822; {rcpt}
+            Action: {action}
+            Status: {status}
+            --b--
+            """);
+
+        await using (var scope = stack.ApiScope())
+        {
+            var processor = scope.ServiceProvider.GetRequiredService<FeedbackProcessor>();
+            (await processor.HandleAsync(Report("forged", "failed", "5.1.1", $"bad-{tag}@partner.test"), target, default)).Should().Be(1);
+        }
+
+        var copy = await Db(db => db.Messages.IgnoreQueryFilters().AsNoTracking().SingleAsync(m => m.RfcMessageId == $"forged-{tag}@partner.test" && m.TenantId == queued.TenantId));
+        copy.AuthResults.Should().NotBeNull("a report from outside is not mail from inside");
+        BlueMail.Application.Features.Rules.MailboxRules.Dmarc(copy.AuthResults).Should().NotBe("pass");
+
+        // A delivery receipt the sender asked for: once per recipient of the message, never for someone else.
+        await Db(db => db.OutboundMessages.IgnoreQueryFilters().Where(m => m.Id == queued.Id).ExecuteUpdateAsync(m => m.SetProperty(x => x.NotifySuccess, true)));
+        await using (var scope = stack.ApiScope())
+        {
+            var processor = scope.ServiceProvider.GetRequiredService<FeedbackProcessor>();
+            await processor.HandleAsync(Report("other", "delivered", "2.0.0", $"someone-{tag}@partner.test"), target, default);
+            for (var i = 0; i < 3; i++)
+            {
+                await processor.HandleAsync(Report("ok" + i, "delivered", "2.0.0", $"bad-{tag}@partner.test"), target, default);
+            }
+        }
+
+        (await Db(db => db.Messages.IgnoreQueryFilters().CountAsync(m => m.TenantId == queued.TenantId && m.RfcMessageId != null
+                && (m.RfcMessageId == $"other-{tag}@partner.test" || m.RfcMessageId.StartsWith("ok") && m.RfcMessageId.EndsWith($"-{tag}@partner.test")))))
+            .Should().Be(1, "one receipt for the one recipient");
+    }
+
+    [Fact]
     public async Task A_complaint_counts_only_for_a_recipient_of_the_message()
     {
         // BUG-185: a recipient knows the VERP return path of the mail; an ARF to it naming any address suppressed that address

@@ -291,7 +291,8 @@ public sealed class FeedbackProcessor(IServiceProvider sp, BlueMailDbContext db,
     /// As above; <paramref name="authenticatedDomains"/>: the domains the report message itself is authenticated for (DKIM pass,
     /// SPF pass of the envelope sender). A report to the feedback address speaks only for recipients of those domains.
     /// </summary>
-    public async Task<int> HandleAsync(byte[] raw, VerpTarget? target, IReadOnlyCollection<string> authenticatedDomains, CancellationToken ct)
+    public async Task<int> HandleAsync(byte[] raw, VerpTarget? target, IReadOnlyCollection<string> authenticatedDomains, CancellationToken ct,
+        string? authResultsJson = null, IReadOnlyDictionary<string, BlueMail.Domain.Mail.VirusStatus>? attachmentStatus = null)
     {
         var report = ReportParser.Parse(raw);
         OutboundMessage? msg = null;
@@ -376,12 +377,14 @@ public sealed class FeedbackProcessor(IServiceProvider sp, BlueMailDbContext db,
 
             if (recorded > 0)
             {
-                await DeliverToSenderAsync(msg, raw, ct);
+                await DeliverToSenderAsync(msg, raw, authResultsJson, attachmentStatus, ct);
             }
-            else if (msg.NotifySuccess && report.Recipients.Any(r => r.Action is "delivered" or "relayed" or "expanded"))
+            else if (msg.NotifySuccess && await FirstReceiptAsync(msg, report.Recipients
+                         .Where(r => r.Action is "delivered" or "relayed" or "expanded" && allowed.Contains(r.Address)).Select(r => r.Address), ct))
             {
-                // Outlook "Request a delivery receipt": the remote server's success notice is the receipt (RFC 3464).
-                await DeliverToSenderAsync(msg, raw, ct);
+                // Outlook "Request a delivery receipt": the remote server's success notice is the receipt (RFC 3464), once for each
+                // recipient it may speak for (BUG-362: any number of them went to the Inbox).
+                await DeliverToSenderAsync(msg, raw, authResultsJson, attachmentStatus, ct);
                 return 1;
             }
         }
@@ -420,8 +423,27 @@ public sealed class FeedbackProcessor(IServiceProvider sp, BlueMailDbContext db,
             """, ct);
     }
 
-    /// <summary>The remote server's own bounce goes to the sender's Inbox, so they see why (once per message).</summary>
-    private async Task DeliverToSenderAsync(OutboundMessage msg, byte[] raw, CancellationToken ct)
+    /// <summary>Whether a success notice names a recipient not reported delivered before (kept 30 days).</summary>
+    private async Task<bool> FirstReceiptAsync(OutboundMessage msg, IEnumerable<string> delivered, CancellationToken ct)
+    {
+        var valkey = sp.GetService<StackExchange.Redis.IConnectionMultiplexer>();
+        var first = false;
+        foreach (var rcpt in delivered.Select(r => r.ToLowerInvariant()).Distinct())
+        {
+            ct.ThrowIfCancellationRequested();
+            first |= valkey is null || await valkey.GetDatabase().StringSetAsync($"bm:dsnok:{msg.Id:N}:{rcpt}", "1", TimeSpan.FromDays(30),
+                StackExchange.Redis.When.NotExists);
+        }
+
+        return first;
+    }
+
+    /// <summary>
+    /// The remote server's own bounce goes to the sender's Inbox, so they see why (once per message). It is mail from outside: it
+    /// keeps what the MX found ("{}" = nothing proven when there is nothing), never the "from inside" of no results (BUG-362).
+    /// </summary>
+    private async Task DeliverToSenderAsync(OutboundMessage msg, byte[] raw, string? authResultsJson,
+        IReadOnlyDictionary<string, BlueMail.Domain.Mail.VirusStatus>? attachmentStatus, CancellationToken ct)
     {
         if (msg.SenderUserId is not { } user || msg.IsNotification)
         {
@@ -436,7 +458,7 @@ public sealed class FeedbackProcessor(IServiceProvider sp, BlueMailDbContext db,
         }
 
         await OutgoingDispatcher.DeliverRawAsync(sp.GetRequiredService<PgMailStore>(), msg.TenantId, raw,
-            new MailboxDelivery(mailbox.Value, [SystemLabels.Inbox, SystemLabels.CategoryUpdates]), ct);
+            new MailboxDelivery(mailbox.Value, [SystemLabels.Inbox, SystemLabels.CategoryUpdates]), ct, authResultsJson ?? "{}", attachmentStatus);
     }
 
     private static string? Truncate(string? s, int max) => s is null ? null : s.Length > max ? s[..max] : s;
