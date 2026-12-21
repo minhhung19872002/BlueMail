@@ -871,6 +871,44 @@ public partial class RulesTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task Flagged_mail_fills_at_most_half_of_a_persons_open_tasks()
+    {
+        // BUG-335: any domain with DMARC could flag mail, and each flag was an open task, past the person's own bound.
+        var tenant = (await MailboxOf("quang@bluemail.test")).Tenant;
+        var tag = Guid.NewGuid().ToString("N")[..6];
+        var email = $"flagged-{tag}@bluemail.test";
+        var userId = await stack.SignInNewPersonAsync(tenant, email);
+        using var api = stack.BlueIdClient(stack.BlueId.UserToken(userId.ToString(), tenant.ToString(), email, licenses: ["mail.standard"]));
+        (await api.GetAsync("/api/v1/me")).EnsureSuccessStatusCode();
+        await using (var scope = stack.ApiScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<BlueMailDbContext>();
+            db.Tasks.AddRange(Enumerable.Range(0, MailboxRules.MaxOpenTasksFromMail - 1).Select(i => new BlueMail.Domain.Calendar.TaskItem
+            {
+                Id = Guid.NewGuid(), TenantId = tenant, UserId = userId, Title = $"filler {i}",
+            }));
+            await db.SaveChangesAsync();
+        }
+
+        string Flagged(int i) => $"From: boss@flag-{tag}.test\nTo: {email}\nSubject: flag {i} {tag}\nMessage-ID: <f{i}{tag}@t>\nX-Message-Flag: Reply\n\nx\n";
+        var last = Guid.Empty;
+        for (var i = 0; i < 3; i++)
+        {
+            last = await Receive(email, Flagged(i), auth: "spf=pass dmarc=pass header.from=flag.test");
+        }
+
+        await using (var scope = stack.ApiScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<BlueMailDbContext>();
+            (await db.Tasks.IgnoreQueryFilters().CountAsync(t => t.UserId == userId && t.CompletedAt == null))
+                .Should().Be(MailboxRules.MaxOpenTasksFromMail, "flagged mail stops at half of the bound");
+        }
+
+        (await Labels(last)).Should().Contain(SystemLabels.Starred, "the message keeps its flag");
+        (await api.PostAsJsonAsync("/api/v1/tasks", new { title = "mine " + tag })).StatusCode.Should().Be(HttpStatusCode.OK, "the person still adds their own");
+    }
+
+    [Fact]
     public async Task Forwarding_codes_go_out_once_a_minute_and_a_few_new_addresses_a_day()
     {
         // BUG-182: every add of an unverified address mailed a new code, with no wait and in parallel; deleting and adding

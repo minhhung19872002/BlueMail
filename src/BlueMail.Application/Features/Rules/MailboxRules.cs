@@ -370,13 +370,26 @@ public sealed class MailboxRules(BlueMailDbContext db, PgMailStore store, System
             ? DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(by, Calendar.CalendarLimits.Zone(zone)).DateTime)
             : null;
         var subject = string.IsNullOrWhiteSpace(m.Facts.Subject) ? "(?)" : m.Facts.Subject!.Trim();
+        // Any domain with DMARC can flag mail: each made an open task, past the bound the person's own tasks have, and then the
+        // person could add none (BUG-335). Mail fills at most half of the bound; the message keeps its flag either way.
+        await using var tx = await Common.PersonLock.BeginAsync(db, "tasks", mailbox.OwnerId, ct);
+        if (await db.Tasks.IgnoreQueryFilters().CountAsync(x => x.UserId == mailbox.OwnerId && x.CompletedAt == null && x.DeletedAt == null, ct)
+            >= MaxOpenTasksFromMail)
+        {
+            return;
+        }
+
         db.Tasks.Add(new Domain.Calendar.TaskItem
         {
             Id = Guid.NewGuid(), TenantId = tenant, UserId = mailbox.OwnerId, Title = subject.Length > 500 ? subject[..500] : subject,
             Notes = m.Facts.FlagRequest, DueDate = due, MessageId = messageId, ThreadId = threadId,
         });
         await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
     }
+
+    /// <summary>Open tasks below which flagged mail still adds a follow-up task (half of what the person may have open, BUG-335).</summary>
+    public const int MaxOpenTasksFromMail = Calendar.TaskViews.MaxOpen / 2;
 
     // ---------- blocked senders ----------
 
