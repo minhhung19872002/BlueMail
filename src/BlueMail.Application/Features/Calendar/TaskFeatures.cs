@@ -256,6 +256,9 @@ public static class TaskViews
     public static readonly string[] All = ["my", "important", "planned", "completed"];
     public const int MaxOpen = 2000;
 
+    /// <summary>Text of the tasks one list answer carries (titles, notes, steps); later tasks are left out (BUG-376).</summary>
+    public const int MaxListChars = 4_000_000;
+
     /// <summary>Open tasks one person has assigned to one other: assigned tasks count for the assignee's <see cref="MaxOpen"/> (BUG-365).</summary>
     public const int MaxAssignedByOne = 100;
 
@@ -300,6 +303,8 @@ public sealed class ListTasksHandler(BlueMailDbContext db, ICurrentUser me) : IR
             _ => await mine.Where(t => t.CompletedAt == null).OrderByDescending(t => t.Important).ThenBy(t => t.DueDate == null).ThenBy(t => t.DueDate)
                 .ThenByDescending(t => t.CreatedAt).Take(TaskViews.MaxOpen).ToListAsync(ct),
         };
+        var budget = (long)TaskViews.MaxListChars; // BUG-376
+        rows = rows.TakeWhile(t => (budget -= 200 + t.Title.Length + (t.Notes?.Length ?? 0) + t.Steps.Length) >= 0).ToList();
         var names = await TaskViews.NamesAsync(db, rows, ct);
         return rows.Select(t => TaskViews.Dto(t, names)).ToList();
     }

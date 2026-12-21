@@ -24,6 +24,38 @@ public class TaskTests(StackFixture stack)
         (await Data(await api.GetAsync($"/api/v1/tasks?view={view}"))).EnumerateArray().Select(t => t.GetProperty("title").GetString()!).ToList();
 
     [Fact]
+    public async Task A_task_list_carries_a_bounded_amount_of_text()
+    {
+        // BUG-376: a list answer held up to 2000 tasks with 8000-character notes and 50 steps each (about 90 MB in memory).
+        Guid tenant;
+        await using (var scope = stack.ApiScope())
+        {
+            tenant = await scope.ServiceProvider.GetRequiredService<BlueMail.Infrastructure.Persistence.BlueMailDbContext>().Users.IgnoreQueryFilters()
+                .Where(u => u.PrimaryEmail == "joao@acme.test").Select(u => u.TenantId).SingleAsync();
+        }
+
+        var email = $"notes-{Guid.NewGuid():N}"[..14] + "@acme.test";
+        using var api = stack.BlueIdClient(stack.BlueId.UserToken((await stack.SignInNewPersonAsync(tenant, email)).ToString(), tenant.ToString(), email, licenses: ["mail.standard"]));
+        (await api.GetAsync("/api/v1/me")).EnsureSuccessStatusCode();
+        var max = BlueMail.Application.Features.Calendar.TaskViews.MaxListChars;
+        var notes = new string('n', 8000);
+        await using (var scope = stack.ApiScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<BlueMail.Infrastructure.Persistence.BlueMailDbContext>();
+            var user = await db.Users.IgnoreQueryFilters().Where(u => u.PrimaryEmail == email).Select(u => u.Id).SingleAsync();
+            db.Tasks.AddRange(Enumerable.Range(0, max / notes.Length + 100).Select(i => new BlueMail.Domain.Calendar.TaskItem
+            {
+                Id = Guid.NewGuid(), TenantId = tenant, UserId = user, Title = "Task " + i, Notes = notes,
+            }));
+            await db.SaveChangesAsync();
+        }
+
+        var list = (await Data(await api.GetAsync("/api/v1/tasks?view=my"))).EnumerateArray().ToList();
+        list.Should().NotBeEmpty();
+        list.Sum(t => t.GetProperty("notes").GetString()?.Length ?? 0).Should().BeLessThanOrEqualTo(max);
+    }
+
+    [Fact]
     public async Task One_person_assigns_another_a_bounded_number_of_open_tasks()
     {
         // BUG-365: assigned tasks go straight into the assignee's list and count for its bound (2000 open): one colleague filled it, and
