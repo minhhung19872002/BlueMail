@@ -607,6 +607,8 @@ public class AdminConsoleTests(StackFixture stack)
             db.Greylist.Add(new BlueMail.Domain.Mail.GreylistEntry { TenantId = tenant, IpNetwork = "203.0.113.0/24", Sender = tag + "-spam@x.test", Recipient = "lan@bluemail.test", FirstSeen = now.AddDays(-3) });
             db.Greylist.Add(new BlueMail.Domain.Mail.GreylistEntry { TenantId = tenant, IpNetwork = "203.0.113.0/24", Sender = tag + "-new@x.test", Recipient = "lan@bluemail.test", FirstSeen = now.AddHours(-1) });
             db.Greylist.Add(new BlueMail.Domain.Mail.GreylistEntry { TenantId = tenant, IpNetwork = "203.0.113.0/24", Sender = tag + "-ok@x.test", Recipient = "lan@bluemail.test", FirstSeen = now.AddDays(-30), PassedAt = now.AddDays(-30) });
+            // BUG-387: a passed triple was kept for ever; one not seen again for GreylistPassedDays goes (any client could add them).
+            db.Greylist.Add(new BlueMail.Domain.Mail.GreylistEntry { TenantId = tenant, IpNetwork = "203.0.113.0/24", Sender = tag + "-stale@x.test", Recipient = "lan@bluemail.test", FirstSeen = now.AddDays(-40), PassedAt = now.AddDays(-36) });
 
             // The outbound queue keeps who every message went to and the remote answer: like the mail log, then gone (BUG-217).
             void Outbound(string name, int days, BlueMail.Domain.Mail.RecipientDeliveryStatus status)

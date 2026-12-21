@@ -378,5 +378,12 @@ public class AntispamTests(StackFixture stack)
         (await grey.PassAsync(tenant, ip, sender, "hoa@bluemail.test", default)).Should().BeTrue("retried after the delay");
         (await grey.PassAsync(tenant, IPAddress.Parse(ip.ToString()[..ip.ToString().LastIndexOf('.')] + ".7"), sender, "hoa@bluemail.test", default))
             .Should().BeTrue("same /24 network");
+
+        // BUG-387: passed triples go after GreylistPassedDays unseen; a pass refreshes the row, so a sender who keeps writing stays.
+        await db.Greylist.Where(g => g.Sender == sender).ExecuteUpdateAsync(g => g.SetProperty(x => x.PassedAt, DateTimeOffset.UtcNow.AddDays(-10)));
+        db.ChangeTracker.Clear();
+        (await grey.PassAsync(tenant, ip, sender, "hoa@bluemail.test", default)).Should().BeTrue();
+        (await db.Greylist.AsNoTracking().Where(g => g.Sender == sender).Select(g => g.PassedAt).SingleAsync())
+            .Should().BeCloseTo(DateTimeOffset.UtcNow, TimeSpan.FromMinutes(1));
     }
 }

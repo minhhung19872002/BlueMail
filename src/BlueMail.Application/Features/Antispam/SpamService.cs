@@ -351,8 +351,14 @@ public sealed class Greylisting(BlueMailDbContext db)
             return false;
         }
 
-        if (e.PassedAt is not null)
+        if (e.PassedAt is { } passed)
         {
+            if (now - passed > TimeSpan.FromDays(1))
+            {
+                e.PassedAt = now; // last seen: a sender still writing is not greylisted again (BUG-387)
+                await db.SaveChangesAsync(ct);
+            }
+
             return true;
         }
 

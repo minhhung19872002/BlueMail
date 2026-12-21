@@ -36,6 +36,12 @@ public sealed class PeriodicJobs(IServiceScopeFactory scopes, ILogger<PeriodicJo
     public const int GreylistDays = 2;
 
     /// <summary>
+    /// A triple that passed but was not seen again for this many days goes (as postgrey's max-age): kept for ever, any client could
+    /// add rows without sending a message (BUG-387). A pass refreshes it once a day.
+    /// </summary>
+    public const int GreylistPassedDays = 35;
+
+    /// <summary>
     /// A sent or discarded draft row (its whole composed state) goes after this many days (BUG-223). The dispatcher reads it again only
     /// while its send is pending; the Sent copy is the mail.
     /// </summary>
@@ -333,10 +339,11 @@ public sealed class PeriodicJobs(IServiceScopeFactory scopes, ILogger<PeriodicJo
 
         // Greylisting: a triple that never came back within GreylistDays was not a mail server retrying.
         var unpassed = DateTimeOffset.UtcNow.AddDays(-GreylistDays);
+        var stale = DateTimeOffset.UtcNow.AddDays(-GreylistPassedDays);
         do
         {
             n = await db.Database.ExecuteSqlAsync($"""
-                DELETE FROM spam.greylist WHERE id IN (SELECT id FROM spam.greylist WHERE passed_at IS NULL AND first_seen < {unpassed} LIMIT 5000)
+                DELETE FROM spam.greylist WHERE id IN (SELECT id FROM spam.greylist WHERE (passed_at IS NULL AND first_seen < {unpassed}) OR passed_at < {stale} LIMIT 5000)
                 """, ct);
             deleted += n;
         }
