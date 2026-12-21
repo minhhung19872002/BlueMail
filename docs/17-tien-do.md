@@ -20,6 +20,7 @@
 - Sau BUG-250..258: fuzz `smtp` 60 giây (seed 20261221), `imap` và `dkim` 90 giây (seed 20261222) sạch; interop DKIM với dkimpy 10/10.
 - Fuzz 17 đích × 240 giây với seed 20261221 sạch (2026-12-21, sau BUG-360..366, gồm MX đổi thứ tự feedback).
 - Fuzz 17 đích × 30 giây với seed 20261220 sạch (2026-12-20); e2e đủ bộ (trừ org-apps, migration-real) xanh ở 1366/375 px sau react-router 7.
+- BUG-409: Ngân sách đọc theo giờ cho mỗi link thư mật.
 - BUG-408: Link ký và token WOPI không còn mang security stamp thô.
 - BUG-407: Chủ đề thư mật chỉ hiện sau khi nhập mã. Ghi lại: payload signed URL đọc được (chứa security stamp), mở lại link thư mật không có ngân sách theo token.
 - BUG-406: Dọn tệp tạm dạng rõ còn lại sau crash lúc khởi động. Ghi lại để quyết (thiết kế): khóa bản ngoại tuyến nằm cạnh dữ liệu trong IndexedDB và không đổi khi phiên bị thu hồi (D32); tên object S3 lộ SHA-256 của thư (xác nhận được tenant giữ một thư đã biết); siêu dữ liệu thư (chủ đề, người nhận, đoạn trích, chỉ mục tìm kiếm) ở dạng rõ trong DB nên bản pg_dump không có master key vẫn lộ nhiều; chưa có phiên bản khóa/xoay khóa.

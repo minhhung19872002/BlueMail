@@ -204,9 +204,19 @@ public sealed class ConfidentialService(IServiceProvider sp, BlueMailDbContext d
             notification: false, locale, id, ct);
     }
 
+    /// <summary>
+    /// Opens and file downloads of one link in an hour: each reads, decrypts and parses the whole message, and only the per-network
+    /// limit stood before it (BUG-409). A reader opening it now and then never gets near.
+    /// </summary>
+    public const int MaxReadsPerHour = 120;
+
+    private Task TakeReadAsync(ConfidentialRecipient rcpt) =>
+        Common.HourlyBudget.TakeAsync(Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions.GetRequiredService<StackExchange.Redis.IConnectionMultiplexer>(sp), "confidential-read", rcpt.TenantId, rcpt.Id, MaxReadsPerHour);
+
     public async Task<ConfidentialContentDto> OpenAsync(string token, string? code, CancellationToken ct)
     {
         var (msg, rcpt) = await FindAsync(token, ct);
+        await TakeReadAsync(rcpt);
         if (msg.RequireCode)
         {
             if (rcpt.CodeHash is null || rcpt.CodeExpiresAt is null || rcpt.CodeExpiresAt <= DateTimeOffset.UtcNow || rcpt.CodeAttempts >= MaxCodeAttempts)
@@ -300,7 +310,8 @@ public sealed class ConfidentialService(IServiceProvider sp, BlueMailDbContext d
             throw AppException.Forbidden("confidential_link_expired");
         }
 
-        var (msg, _) = await FindAsync(token, ct);
+        var (msg, rcpt) = await FindAsync(token, ct);
+        await TakeReadAsync(rcpt);
         await using var raw = BlobStore.TempFile();
         await blobs.ReadAsync(msg.TenantId, msg.BlobSha256, raw, ct: ct);
         raw.Position = 0;

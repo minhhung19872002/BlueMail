@@ -590,6 +590,22 @@ public partial class DeliverabilityTests(StackFixture stack)
         var fileUrl = content.GetProperty("files").EnumerateArray().Single().GetProperty("url").GetString()!;
         (await anon.GetByteArrayAsync(fileUrl.StartsWith('/') ? fileUrl : new Uri(fileUrl).PathAndQuery)).Should().Equal(fileBytes);
 
+        // BUG-409: every open and file of a valid link reads and parses the whole message; one link has a budget an hour.
+        var (rcptTenant, rcptId) = await Db(async db => await db.ConfidentialRecipients.IgnoreQueryFilters().Where(r => r.Address == reader)
+            .Select(r => new ValueTuple<Guid, Guid>(r.TenantId, r.Id)).SingleAsync());
+        var budget = $"bm:budget:confidential-read:{rcptTenant:N}:{rcptId:N}:{DateTimeOffset.UtcNow:yyyyMMddHH}";
+        var valkeyDb = stack.Api.Services.GetRequiredService<StackExchange.Redis.IConnectionMultiplexer>().GetDatabase();
+        await valkeyDb.StringSetAsync(budget, ConfidentialService.MaxReadsPerHour, TimeSpan.FromHours(2));
+        try
+        {
+            (await anon.GetAsync(fileUrl.StartsWith('/') ? fileUrl : new Uri(fileUrl).PathAndQuery)).StatusCode.Should().Be(HttpStatusCode.TooManyRequests);
+            (await anon.PostAsJsonAsync($"/api/v1/confidential/{token}/open", new { code })).StatusCode.Should().Be(HttpStatusCode.TooManyRequests);
+        }
+        finally
+        {
+            await valkeyDb.KeyDeleteAsync(budget);
+        }
+
         // The sender sees who opened it and withdraws access.
         var status = await Data(await api.GetAsync($"/api/v1/mail/confidential?rfcMessageId={Uri.EscapeDataString(rfcId)}"));
         status.GetProperty("recipients").EnumerateArray().Single().GetProperty("opens").GetInt32().Should().Be(1);
