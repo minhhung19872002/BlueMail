@@ -220,6 +220,14 @@ public sealed class BlueIdEventTests(StackFixture stack)
         (await Push(stack.BlueId.Set("tenant.suspended", "tenant", tid, tid, new { reason = "admin_action" }))).Should().Be(HttpStatusCode.Accepted);
         (await Db(db => db.Tenants.IgnoreQueryFilters().Where(t => t.Id == tenantId).Select(t => t.Status).SingleAsync())).Should().Be(TenantStatus.Suspended);
         (await Links()).Should().Be((HttpStatusCode.NotFound, false, HttpStatusCode.NotFound, false), "a suspended tenant serves nothing, by link either (BUG-245)");
+        // Nor to an access token BlueID gave before the suspension (it lives up to 15 minutes): every API, not only the mailbox.
+        using (var api = stack.BlueIdClient(stack.BlueId.UserToken(sub, tid, email, licenses: ["mail.standard"])))
+        {
+            foreach (var path in new[] { "/api/v1/mail/labels", "/api/v1/contacts", "/api/v1/calendar/feed", "/api/v1/me/settings", "/api/v1/tasks" })
+            {
+                (await api.GetAsync(path)).StatusCode.Should().BeOneOf([HttpStatusCode.Unauthorized, HttpStatusCode.Forbidden], path);
+            }
+        }
 
         (await Push(stack.BlueId.Set("tenant.resumed", "tenant", tid, tid, new { }))).Should().Be(HttpStatusCode.Accepted);
         (await Db(db => db.Tenants.IgnoreQueryFilters().Where(t => t.Id == tenantId).Select(t => t.Status).SingleAsync())).Should().Be(TenantStatus.Active);
