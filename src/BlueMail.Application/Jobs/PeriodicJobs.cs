@@ -470,6 +470,19 @@ public sealed class PeriodicJobs(IServiceScopeFactory scopes, ILogger<PeriodicJo
         }
         while (n > 0 && !ct.IsCancellationRequested);
 
+        // Meeting mail the person deleted for good: its row (UID, a guest's address) stayed after the message itself (BUG-337).
+        do
+        {
+            n = await db.Database.ExecuteSqlAsync($"""
+                DELETE FROM mail.invite_messages WHERE id IN (
+                  SELECT im.id FROM mail.invite_messages im
+                  JOIN mail.messages m ON m.tenant_id = im.tenant_id AND m.id = im.message_id
+                  WHERE m.expunged_at IS NOT NULL LIMIT 5000)
+                """, ct);
+            deleted += n;
+        }
+        while (n > 0 && !ct.IsCancellationRequested);
+
         if (deleted > 0)
         {
             log.LogInformation("Deleted {Count} sign-in, mail log and outbound rows past their retention", deleted);

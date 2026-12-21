@@ -986,6 +986,30 @@ public class CalendarTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task The_record_of_meeting_mail_goes_with_the_message_deleted_for_good()
+    {
+        // BUG-337: mail.invite_messages kept the UID and a guest's address of meeting mail long after the message was expunged.
+        using var olivia = await Client("olivia@acme.test");
+        var tag = Guid.NewGuid().ToString("N")[..6];
+        var at = new DateTimeOffset(2027, 3, 2, 9, 0, 0, TimeSpan.Zero);
+        string Event(string uid) => $"UID:{uid}-{tag}\r\nSEQUENCE:0\r\nORGANIZER:mailto:lucas@acme.test\r\nATTENDEE;RSVP=TRUE:mailto:olivia@acme.test\r\n"
+            + $"DTSTART:{at:yyyyMMdd'T'HHmmss'Z'}\r\nDTEND:{at.AddHours(1):yyyyMMdd'T'HHmmss'Z'}\r\nSUMMARY:Record {uid} {tag}\r\n";
+        await SendMeetingMail("lucas@acme.test", "olivia@acme.test", "REQUEST", "Record gone " + tag, Event("gone"));
+        await SendMeetingMail("lucas@acme.test", "olivia@acme.test", "REQUEST", "Record kept " + tag, Event("kept"));
+        var gone = await LatestMessage(olivia, "Record gone " + tag);
+        var kept = await LatestMessage(olivia, "Record kept " + tag);
+
+        await using var scope = stack.ApiScope();
+        var db = scope.ServiceProvider.GetRequiredService<BlueMail.Infrastructure.Persistence.BlueMailDbContext>();
+        (await db.InviteMessages.IgnoreQueryFilters().CountAsync(x => x.MessageId == gone || x.MessageId == kept)).Should().Be(2);
+        await db.Messages.IgnoreQueryFilters().Where(m => m.Id == gone).ExecuteUpdateAsync(m => m.SetProperty(x => x.ExpungedAt, DateTimeOffset.UtcNow));
+
+        await stack.Api.Services.GetRequiredService<BlueMail.Application.Jobs.PeriodicJobs>().PruneLogsAsync(default);
+        (await db.InviteMessages.IgnoreQueryFilters().Where(x => x.MessageId == gone || x.MessageId == kept).Select(x => x.MessageId).ToListAsync())
+            .Should().Equal([kept], "only the row of the message deleted for good goes");
+    }
+
+    [Fact]
     public async Task Away_declines_stop_after_a_bounded_number_a_day()
     {
         // BUG-336: every new meeting UID from a domain with DMARC was declined, each answer against the organisation's sending limit.
