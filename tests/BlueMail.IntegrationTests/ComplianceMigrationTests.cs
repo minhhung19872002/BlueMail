@@ -488,6 +488,37 @@ public class ComplianceMigrationTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task An_import_keeps_a_bounded_number_of_error_rows_but_counts_every_failure()
+    {
+        // BUG-368: one row per failed message, without end: a source (or a full mailbox) failing every message filled the table.
+        var max = BlueMail.Application.Features.Migration.ImportLimits.MaxStoredErrors;
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        using var file = new MemoryStream();
+        for (var i = 0; i <= max + 4; i++)
+        {
+            await Mbox.WriteMessageAsync(file, "a@x.test", DateTimeOffset.UtcNow,
+                new MemoryStream(Encoding.UTF8.GetBytes($"From: a@x.test\r\nSubject: many {tag} {i}\r\nMessage-ID: <n{i}.{tag}@x>\r\n\r\nHello\r\n")), default);
+        }
+
+        using var api = await Client("ngoc@bluemail.test");
+        var upload = await UploadAsync("ngoc@bluemail.test", $"many-{tag}.mbox", file.ToArray());
+        var (_, _, mailbox) = await Who("ngoc@bluemail.test");
+        var quota = await Db(db => db.Mailboxes.IgnoreQueryFilters().Where(m => m.Id == mailbox).Select(m => m.QuotaBytes).SingleAsync());
+        try
+        {
+            await Db(db => db.Mailboxes.IgnoreQueryFilters().Where(m => m.Id == mailbox).ExecuteUpdateAsync(x => x.SetProperty(m => m.QuotaBytes, 1L)));
+            var id = (await Data(await api.PostAsJsonAsync("/api/v1/me/imports/file", new { uploadId = upload }))).GetGuid();
+            var job = await WaitJob(api, "/api/v1/me/imports", id);
+            job.GetProperty("failed").GetInt32().Should().Be(max + 5, "the count stays exact");
+            (await Db(db => db.ImportErrors.IgnoreQueryFilters().CountAsync(e => e.JobId == id))).Should().Be(max);
+        }
+        finally
+        {
+            await Db(db => db.Mailboxes.IgnoreQueryFilters().Where(m => m.Id == mailbox).ExecuteUpdateAsync(x => x.SetProperty(m => m.QuotaBytes, quota)));
+        }
+    }
+
+    [Fact]
     public async Task File_imports_count_against_the_persons_hourly_import_tries()
     {
         // BUG-367: only IMAP imports took a try; one small upload started import jobs (and audit rows) without end.

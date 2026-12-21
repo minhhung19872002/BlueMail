@@ -117,6 +117,7 @@ internal sealed partial class ImportRun(IServiceProvider sp, ImportJob job)
     private int _imported;
     private int _skipped;
     private int _failed;
+    private int? _storedErrors;
     private int _total;
     /// <summary>Source keys this job imported, skipped or reported, so a new connection neither repeats nor recounts them.</summary>
     private readonly HashSet<string> _settled = new(StringComparer.Ordinal);
@@ -523,6 +524,14 @@ internal sealed partial class ImportRun(IServiceProvider sp, ImportJob job)
     private async Task ErrorAsync(string? folder, long? uid, string code, string? detail, CancellationToken ct)
     {
         _failed++;
+        // Rows of an earlier run of this job count too (a lost lease starts a new run).
+        _storedErrors ??= await _db.ImportErrors.IgnoreQueryFilters().CountAsync(e => e.JobId == job.Id, ct);
+        if (_storedErrors >= ImportLimits.MaxStoredErrors)
+        {
+            return;
+        }
+
+        _storedErrors++;
         _db.ImportErrors.Add(new ImportError
         {
             // Both come from the source (an IMAP answer up to 64 KB, a Graph id): cut to the columns, or the row is not saved (BUG-232).

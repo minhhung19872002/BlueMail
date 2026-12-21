@@ -93,6 +93,12 @@ public static class ImportTries
         HourlyBudget.TakeAsync(valkey, "imaptry", tenantId, userId, MaxPerHour);
 }
 
+public static class ImportLimits
+{
+    /// <summary>Error rows kept for one job; later failures are only counted (BUG-368: a source failing every message filled the table).</summary>
+    public const int MaxStoredErrors = 1000;
+}
+
 public sealed record ImapTestResult(bool Ok, string? Error, int Folders, long Messages, bool Gmail);
 
 public sealed class TestImapSourceValidator : AbstractValidator<TestImapSourceCommand>
