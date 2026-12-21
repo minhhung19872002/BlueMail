@@ -454,11 +454,17 @@ public sealed class ListExportsHandler(BlueMailDbContext db, ICurrentUser me) : 
     }
 }
 
-/// <summary>A download link for a finished export: signed, for the requester only, valid two hours (PROMPT 7.7 "liên kết có hạn").</summary>
+/// <summary>A download link for a finished export: signed, for the requester only, valid five minutes (PROMPT 7.7 "liên kết có hạn", BUG-384).</summary>
 public sealed record ExportLinkQuery(Guid Id) : IRequest<string>;
 
 public sealed class ExportLinkHandler(BlueMailDbContext db, ICurrentUser me, SignedUrls signer, AuditWriter audit) : IRequestHandler<ExportLinkQuery, string>
 {
+    /// <summary>
+    /// The web opens the link at once. The download cannot see roles (they come with BlueID's token), so a long link kept an
+    /// administrator who lost the role within reach of other people's mail (BUG-384). A started download runs to its end.
+    /// </summary>
+    public static readonly TimeSpan Lifetime = TimeSpan.FromMinutes(5);
+
     public async Task<string> Handle(ExportLinkQuery q, CancellationToken ct)
     {
         var e = await db.DataExports.IgnoreQueryFilters().FirstOrDefaultAsync(x => x.Id == q.Id && x.RequestedBy == me.UserId, ct)
@@ -482,7 +488,7 @@ public sealed class ExportLinkHandler(BlueMailDbContext db, ICurrentUser me, Sig
         }
 
         await audit.WriteAsync(new AuditEntry("export.download", AuditResult.Success, e.TenantId, me.UserId, me.Email, me.Ip, me.UserAgent, "export", e.Id.ToString()), ct);
-        return "/api/v1/exports/d/" + signer.Sign(SignedUrls.Grant(SignedKind.Export, e.TenantId, me.UserId, Guid.Empty, e.Id, download: true));
+        return "/api/v1/exports/d/" + signer.Sign(SignedUrls.Grant(SignedKind.Export, e.TenantId, me.UserId, Guid.Empty, e.Id, download: true, lifetime: Lifetime));
     }
 }
 

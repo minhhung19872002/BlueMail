@@ -728,7 +728,14 @@ public class ComplianceMigrationTests(StackFixture stack)
             manifest.Should().Contain(Convert.ToHexStringLower(SHA256.HashData(entries[0].Content)), "the manifest hash is of the exported message bytes");
         }
 
-        (await admin.PostAsync($"/api/v1/exports/{id}/link", null)).IsSuccessStatusCode.Should().BeTrue();
+        var adminLink = (await Data(await admin.PostAsync($"/api/v1/exports/{id}/link", null))).GetString()!;
+        // BUG-384: the link is used at once; it lasted 2 hours, and the download cannot see roles (they are in BlueID's token), so an
+        // administrator who lost the role kept other people's mail within reach that long.
+        var signer = stack.Api.Services.GetRequiredService<BlueMail.Infrastructure.Security.SignedUrls>();
+        var token = adminLink[(adminLink.LastIndexOf('/') + 1)..];
+        signer.Verify(token).Should().NotBeNull();
+        signer.Verify(token, DateTimeOffset.UtcNow.Add(ExportLinkHandler.Lifetime).AddSeconds(30)).Should().BeNull("an export link is short-lived");
+        ExportLinkHandler.Lifetime.Should().BeLessThanOrEqualTo(TimeSpan.FromMinutes(5));
         using var other = await Client("minh@bluemail.test");
         (await other.PostAsync($"/api/v1/exports/{id}/link", null)).StatusCode.Should().Be(HttpStatusCode.NotFound, "links are for the requester only");
         // The requester who is no longer a compliance administrator gets no link to other people's mail (BUG-210).

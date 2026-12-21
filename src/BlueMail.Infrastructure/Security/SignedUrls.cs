@@ -48,8 +48,9 @@ public sealed class SignedUrls(KeyService keys, IHttpContextAccessor? http = nul
         return Base64Url.EncodeToString(payload) + "." + Base64Url.EncodeToString(HMACSHA256.HashData(_key, payload));
     }
 
-    public static SignedGrant Grant(SignedKind kind, Guid tenant, Guid user, Guid mailbox, Guid message, string? part = null, string? url = null, bool download = false) =>
-        new(kind, tenant, user, mailbox, message, part, url, download, DateTimeOffset.UtcNow.Add(Lifetime).ToUnixTimeSeconds());
+    public static SignedGrant Grant(SignedKind kind, Guid tenant, Guid user, Guid mailbox, Guid message, string? part = null, string? url = null, bool download = false,
+        TimeSpan? lifetime = null) =>
+        new(kind, tenant, user, mailbox, message, part, url, download, DateTimeOffset.UtcNow.Add(lifetime ?? Lifetime).ToUnixTimeSeconds());
 
     /// <summary>Null when malformed, tampered with or expired.</summary>
     public SignedGrant? Verify(string token, DateTimeOffset? now = null)
