@@ -25,10 +25,30 @@ public sealed class JobsDashboard : IDashboardAsyncAuthorizationFilter
         dp.CreateProtector(Purpose).Protect(string.Join('|', userId.ToString("N"), sessionId.ToString("N"), stamp,
             (now + Lifetime).ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture)));
 
+    /// <summary>
+    /// A change (retry, delete, trigger) only from the dashboard's own pages: the ticket is SameSite=Strict, which a page of another app
+    /// on the same site (*.company domain) still sends with its form (BUG-404). Reading stays open to the ticket alone.
+    /// </summary>
+    public static bool SameOriginOrRead(HttpRequest request)
+    {
+        if (HttpMethods.IsGet(request.Method) || HttpMethods.IsHead(request.Method))
+        {
+            return true;
+        }
+
+        if (request.Headers["Sec-Fetch-Site"] is [{ } site] && site != "same-origin")
+        {
+            return false;
+        }
+
+        return request.Headers.Origin is not [{ } origin]
+               || string.Equals(origin.TrimEnd('/'), request.Scheme + "://" + request.Host.Value, StringComparison.OrdinalIgnoreCase);
+    }
+
     public async Task<bool> AuthorizeAsync(DashboardContext context)
     {
         var http = context.GetHttpContext();
-        if (http.Request.Cookies[CookieName] is not { Length: > 0 } cookie)
+        if (!SameOriginOrRead(http.Request) || http.Request.Cookies[CookieName] is not { Length: > 0 } cookie)
         {
             return false;
         }
