@@ -16,7 +16,7 @@ namespace BlueMail.Api.Realtime;
 /// access with IMailStore.OpenAsync. Payloads carry only mailbox id, modseq and kind - the client then calls
 /// GET /mail/changes, so nothing private travels through the hub and a missed event is never a missed change.
 /// </summary>
-public sealed class MailHub(IMailStore store, IServiceProvider services) : Hub
+public sealed class MailHub(IMailStore store, IServiceProvider services, MailHubConnections connections) : Hub
 {
     public static string Group(Guid mailboxId) => "mbx:" + mailboxId.ToString("N");
 
@@ -79,11 +79,13 @@ public sealed class MailHub(IMailStore store, IServiceProvider services) : Hub
         }
 
         Context.Items[CountedKey] = userId;
+        connections.Opened(Context, BlueIdKeys.Of(caller.Person.Tid), userId);
         await base.OnConnectedAsync();
     }
 
     public override Task OnDisconnectedAsync(Exception? exception)
     {
+        connections.Closed(Context.ConnectionId);
         if (Context.Items.TryGetValue(CountedKey, out var counted) && counted is Guid userId)
         {
             Context.Items.Remove(CountedKey);
@@ -117,7 +119,9 @@ public sealed class MailHub(IMailStore store, IServiceProvider services) : Hub
         try
         {
             var access = await store.OpenAsync(tenantId, userId, mailboxId, Context.ConnectionAborted);
+            access.Require(MailboxRights.Read); // a send-only member follows nothing of the mailbox (BUG-399)
             await Groups.AddToGroupAsync(Context.ConnectionId, Group(access.MailboxId), Context.ConnectionAborted);
+            connections.Subscribed(Context.ConnectionId, access.MailboxId);
             return access.MailboxId;
         }
         catch (MailboxAccessDeniedException)
@@ -150,7 +154,11 @@ public sealed class MailHub(IMailStore store, IServiceProvider services) : Hub
         return (tenantId, userId);
     }
 
-    public Task Unsubscribe(Guid mailboxId) => Groups.RemoveFromGroupAsync(Context.ConnectionId, Group(mailboxId));
+    public Task Unsubscribe(Guid mailboxId)
+    {
+        connections.Unsubscribed(Context.ConnectionId, mailboxId);
+        return Groups.RemoveFromGroupAsync(Context.ConnectionId, Group(mailboxId));
+    }
 }
 
 /// <summary>

@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
+using Microsoft.AspNetCore.SignalR.Client;
 using BlueMail.Domain.Admin;
 using BlueMail.Infrastructure.Persistence;
 using BlueMail.IntegrationTests.Infrastructure;
@@ -452,6 +453,85 @@ public class AdminConsoleTests(StackFixture stack)
         using var other = await Client("olivia@acme.test");
         var theirs = await Data(await other.GetAsync("/api/v1/admin/reports/dmarc_reports"));
         theirs.GetProperty("rows").EnumerateArray().Should().NotContain(r => r[cols.IndexOf("source_ip")].GetString() == "198.51.100.7");
+    }
+
+    [Fact]
+    public async Task Open_hub_connections_stop_following_a_mailbox_when_access_ends()
+    {
+        // BUG-399: access was checked only when a hub connection subscribed: a member removed from a shared mailbox (or left with
+        // send rights only) kept its change stream, and a locked account kept its connection, for as long as the WebSocket lived.
+        using var admin = await Client("lan@bluemail.test");
+        var tenant = (await Data(await admin.GetAsync("/api/v1/me"))).GetProperty("tenantId").GetGuid();
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        var sid = await stack.AddResourceAccountAsync(tenant, "SHARED_MAILBOX", $"rt-{tag}@bluemail.test", "RT");
+        var email = $"rt-member-{tag}@bluemail.test";
+        var userId = await stack.SignInNewPersonAsync(tenant, email);
+        var token = stack.BlueId.UserToken(userId.ToString(), tenant.ToString(), email, licenses: ["mail.standard"]);
+        (await admin.PutAsJsonAsync($"/api/v1/admin/shared-mailboxes/{sid}/members", new { userId, canRead = true, canSendAs = false, canSendOnBehalf = false }))
+            .EnsureSuccessStatusCode();
+        var shared = await Db(db => db.Mailboxes.IgnoreQueryFilters().Where(m => m.OwnerId == sid).Select(m => m.Id).SingleAsync());
+
+        await using var hub = new Microsoft.AspNetCore.SignalR.Client.HubConnectionBuilder()
+            .WithUrl(new Uri(stack.Api.Server.BaseAddress, "/hubs/mail"), o =>
+            {
+                o.HttpMessageHandlerFactory = _ => stack.Api.Server.CreateHandler();
+                o.Transports = Microsoft.AspNetCore.Http.Connections.HttpTransportType.LongPolling;
+                o.AccessTokenProvider = () => Task.FromResult<string?>(token);
+            })
+            .Build();
+        var seen = new System.Collections.Concurrent.ConcurrentQueue<Guid>();
+        hub.On<JsonElement>("mailboxChanged", e => seen.Enqueue(e.GetProperty("mailboxId").GetGuid()));
+        var closed = new TaskCompletionSource();
+        hub.Closed += _ =>
+        {
+            closed.TrySetResult();
+            return Task.CompletedTask;
+        };
+        await hub.StartAsync();
+        var own = await hub.InvokeAsync<Guid>("Subscribe", (Guid?)null);
+        (await hub.InvokeAsync<Guid>("Subscribe", (Guid?)shared)).Should().Be(shared);
+        var events = stack.Api.Services.GetRequiredService<BlueMail.MailStore.IMailEvents>();
+        async Task<bool> Hears(Guid mailbox)
+        {
+            for (var i = 0; i < 3; i++)
+            {
+                seen.Clear();
+                await events.PublishAsync(tenant, mailbox, 1, "message.added");
+                await Task.Delay(1000);
+                if (seen.Contains(mailbox))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        (await Hears(shared)).Should().BeTrue();
+        (await admin.PutAsJsonAsync($"/api/v1/admin/shared-mailboxes/{sid}/members", new { userId, canRead = false, canSendAs = true, canSendOnBehalf = false }))
+            .EnsureSuccessStatusCode();
+        var stopped = false;
+        for (var i = 0; i < 5 && !stopped; i++)
+        {
+            stopped = !await Hears(shared);
+        }
+
+        stopped.Should().BeTrue("without the right to read, the open connection stops following the shared mailbox");
+        Func<Task> again = () => hub.InvokeAsync<Guid>("Subscribe", (Guid?)shared);
+        await again.Should().ThrowAsync<Microsoft.AspNetCore.SignalR.HubException>("send rights alone follow nothing");
+        (await Hears(own)).Should().BeTrue("the person's own mailbox is still followed");
+
+        await Db(db => db.Mailboxes.IgnoreQueryFilters().Where(m => m.Id == own).ExecuteUpdateAsync(m => m.SetProperty(x => x.LockedAt, DateTimeOffset.UtcNow)));
+        try
+        {
+            await stack.Api.Services.GetRequiredService<StackExchange.Redis.IConnectionMultiplexer>().GetSubscriber()
+                .PublishAsync(StackExchange.Redis.RedisChannel.Literal(BlueMail.Infrastructure.Security.SessionValidator.Channel), userId.ToString());
+            await closed.Task.WaitAsync(TimeSpan.FromSeconds(20));
+        }
+        finally
+        {
+            await Db(db => db.Mailboxes.IgnoreQueryFilters().Where(m => m.Id == own).ExecuteUpdateAsync(m => m.SetProperty(x => x.LockedAt, (DateTimeOffset?)null)));
+        }
     }
 
     [Fact]

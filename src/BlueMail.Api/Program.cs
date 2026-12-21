@@ -54,6 +54,8 @@ builder.Services.AddHostedService(sp => sp.GetRequiredService<BlueMail.Applicati
 builder.Services.AddSingleton<BlueMail.Scanner.IFileScanner>(sp => new BlueMail.Application.Scanning.BudgetedScanner(BlueMail.Scanner.BlueMailScanners.Create(sp.GetRequiredService<BlueMail.Scanner.MalwareHashList>(), sp.GetRequiredService<BlueMail.Scanner.PatternRuleScanner>())));
 builder.Services.AddSignalR().AddJsonProtocol(o => WebJson.Configure(o.PayloadSerializerOptions));
 builder.Services.AddHostedService<BlueMail.Api.Realtime.MailEventRelay>();
+builder.Services.AddSingleton<BlueMail.Api.Realtime.MailHubConnections>();
+builder.Services.AddHostedService<BlueMail.Api.Realtime.MailHubRecheckService>();
 builder.Services.AddSingleton<BlueMail.Application.Features.Rules.FilterJobWorker>();
 if (runJobs)
 {
