@@ -480,7 +480,7 @@ public class AdminConsoleTests(StackFixture stack)
             await Db(async db =>
             {
                 var have = await db.AggregateReports.IgnoreQueryFilters().CountAsync(r => r.TenantId == tenant && r.ReceivedAt > DateTimeOffset.UtcNow.AddDays(-1));
-                for (var i = have; i < Application.Features.Sending.AggregateReportProcessor.MaxReportsPerTenantPerDay; i++)
+                for (var i = have; i < Application.Features.Sending.AggregateReportProcessor.MaxReportsPerTenantPerDay - 1; i++)
                 {
                     db.AggregateReports.Add(new BlueMail.Domain.Mail.AggregateReport
                     {
@@ -499,6 +499,9 @@ public class AdminConsoleTests(StackFixture stack)
                 return await db.SaveChangesAsync();
             });
 
+            // BUG-392: counted, then stored without a lock: reports arriving at once all saw the room left and all were kept.
+            var parallel = await Task.WhenAll(Enumerable.Range(0, 20).Select(i => Task.Run(() => Handle(Report($"{tag}-p{i}")))));
+            parallel.Sum().Should().Be(1, "one place was left for the day");
             (await Handle(Report(tag + "-over"))).Should().Be(0, "the tenant had its reports for the day");
             await stack.Api.Services.GetRequiredService<Application.Jobs.PeriodicJobs>().PruneLogsAsync(default);
             (await Db(db => db.AggregateReports.IgnoreQueryFilters().AnyAsync(r => r.ReportId == tag + "-old"))).Should().BeFalse("kept by the day it arrived, whatever dates it claims");

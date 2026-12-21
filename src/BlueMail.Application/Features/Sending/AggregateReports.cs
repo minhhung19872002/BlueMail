@@ -246,6 +246,8 @@ public sealed class AggregateReportProcessor(BlueMailDbContext db, ILogger<Aggre
                 continue;
             }
 
+            // The day's bound is counted and filled under the tenant's lock: reports arriving at once all saw the room left (BUG-392).
+            await using var tx = await Common.PersonLock.BeginAsync(db, "aggregate-reports", tenantId, ct);
             var exists = await db.AggregateReports.IgnoreQueryFilters().AnyAsync(r => r.Kind == report.Kind && r.OrgName == Cut(report.OrgName, 255)
                 && r.ReportId == Cut(report.ReportId, 255) && r.Domain == report.Domain, ct);
             if (exists)
@@ -284,6 +286,7 @@ public sealed class AggregateReportProcessor(BlueMailDbContext db, ILogger<Aggre
                 DkimPass = x.DkimPass, SpfPass = x.SpfPass, HeaderFrom = x.HeaderFrom is null ? null : Cut(x.HeaderFrom, 253), Detail = x.Detail,
             }));
             await db.SaveChangesAsync(ct);
+            await tx.CommitAsync(ct);
             db.ChangeTracker.Clear();
             stored++;
         }
