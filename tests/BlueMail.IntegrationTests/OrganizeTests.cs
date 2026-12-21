@@ -221,6 +221,33 @@ public class OrganizeTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task One_click_unsubscribes_are_bounded_per_person()
+    {
+        // BUG-354: every one-click unsubscribe is a POST from BlueMail to the sender's URL; asked again and again it was one each time.
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        var (tenant, _, _) = await MailboxOf("somchai@bluemail.test");
+        var me = "unsub-" + tag + "@bluemail.test";
+        var sub = await stack.SignInNewPersonAsync(tenant, me);
+        using var api = stack.BlueIdClient(stack.BlueId.UserToken(sub.ToString(), tenant.ToString(), me, licenses: ["mail.standard"]));
+        const string signed = "{\"spf\":\"pass\",\"spfDomain\":\"shop.test\",\"dkim\":[{\"domain\":\"shop.test\",\"result\":\"pass\"}],\"dmarc\":\"pass\",\"fromDomain\":\"shop.test\"}";
+        var m = await Receive(me, $"From: news@shop.test\nTo: {me}\nList-Unsubscribe: <https://127.0.0.1/u{tag}>\nList-Unsubscribe-Post: List-Unsubscribe=One-Click\nSubject: oc {tag}\nMessage-ID: <oc{tag}@t>\n\nx\n",
+            signed);
+        (await api.PostAsync($"/api/v1/mail/messages/{m.Message}/unsubscribe", null)).StatusCode.Should().Be(HttpStatusCode.OK, "a blocked address: the page is offered");
+
+        var (_, _, user) = await MailboxOf(me);
+        await using (var scope = stack.ApiScope())
+        {
+            var valkey = scope.ServiceProvider.GetRequiredService<StackExchange.Redis.IConnectionMultiplexer>();
+            for (var i = 0; i < BlueMail.Application.Features.Mail.UnsubscribeHandler.MaxOneClickPerHour; i++)
+            {
+                await BlueMail.Application.Common.HourlyBudget.TakeAsync(valkey, "unsubscribe", tenant, user, int.MaxValue);
+            }
+        }
+
+        (await api.PostAsync($"/api/v1/mail/messages/{m.Message}/unsubscribe", null)).StatusCode.Should().Be(HttpStatusCode.TooManyRequests);
+    }
+
+    [Fact]
     public async Task Unsubscribe_by_mailto_sends_mail_and_explains_when_impossible()
     {
         var tag = Guid.NewGuid().ToString("N")[..8];

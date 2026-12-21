@@ -43,9 +43,13 @@ public sealed record UnsubscribeCommand(Guid MessageId, Guid? MailboxId) : IRequ
 /// "Unsubscribe" (PROMPT 6.8 phase 8): one-click POST when the sender supports RFC 8058 (DKIM-signed header, as
 /// RFC 8058 requires), else a mail to the mailto: address from the user, else the https page for the user to open.
 /// </summary>
-public sealed class UnsubscribeHandler(MailboxOpener opener, PgMailStore store, BlueMailDbContext db, SafeHttpFetcher http, SystemMail mail, BmSettings settings)
-    : IRequestHandler<UnsubscribeCommand, UnsubscribeResult>
+public sealed class UnsubscribeHandler(MailboxOpener opener, PgMailStore store, BlueMailDbContext db, SafeHttpFetcher http, SystemMail mail, BmSettings settings,
+    StackExchange.Redis.IConnectionMultiplexer valkey) : IRequestHandler<UnsubscribeCommand, UnsubscribeResult>
 {
+    /// <summary>One-click POSTs one person has BlueMail send in an hour: the URL is the sender's, and a message one sent oneself from a
+    /// domain one signs for names any page; asked again and again, BlueMail POSTed to it at the API's rate (BUG-354).</summary>
+    public const int MaxOneClickPerHour = 60;
+
     public async Task<UnsubscribeResult> Handle(UnsubscribeCommand c, CancellationToken ct)
     {
         var access = await opener.OpenAsync(c.MailboxId, ct);
@@ -63,6 +67,7 @@ public sealed class UnsubscribeHandler(MailboxOpener opener, PgMailStore store, 
         var dkimPass = vouching.Dkim;
         if (options.OneClick && dkimPass)
         {
+            await Common.HourlyBudget.TakeAsync(valkey, "unsubscribe", access.TenantId, access.ActorUserId, MaxOneClickPerHour);
             try
             {
                 if (await http.PostOneClickUnsubscribeAsync(options.Https!, ct))
