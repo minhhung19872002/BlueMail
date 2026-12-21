@@ -382,6 +382,8 @@
   "error.too_many_shares": "You can share with at most 50 people.",
   "error.invalid_permission": "Choose view, edit or stop sharing.",
   "error.invalid_detail": "Choose times only or full details.",
+  "error.calendar_publishing_off": "Your organisation does not let calendars be published.",
+  "error.calendar_publishing_details_off": "Your organisation lets a published calendar show only when you are busy.",
   "error.invalid_sort": "Unknown sort order.",
   "error.task_not_assignable": "This task is already assigned or completed.",
   "error.cannot_assign_to_self": "This task is already yours.",

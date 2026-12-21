@@ -592,6 +592,8 @@
       "already_sending": "Thư này đang được gửi.",
       "daily_send_limit": "Tổ chức của bạn đã gửi hết giới hạn trong ngày. Hãy gửi lại vào ngày mai.",
       "personal_daily_send_limit": "Bạn đã gửi hết giới hạn trong ngày. Hãy gửi lại vào ngày mai.",
+      "calendar_publishing_off": "Tổ chức của bạn không cho phép công khai lịch.",
+      "calendar_publishing_details_off": "Tổ chức của bạn chỉ cho lịch công khai hiện thời gian bận.",
       "mailbox_full": "Hộp thư của bạn đã đầy. Hãy xoá bớt thư để gửi tiếp.",
       "too_many_recipients": "Quá nhiều người nhận (tối đa 500).",
       "invalid_recipient": "Có địa chỉ người nhận không hợp lệ.",
@@ -1415,7 +1417,9 @@
         "new_mailbox_imap": "Chương trình thư cho người mới",
         "smime": "S/MIME (thư ký số và mã hoá)",
         "smime_trusted_roots": "Tổ chức cấp chứng thư tin cậy (S/MIME)",
-        "user_feedback": "Góp ý của người dùng"
+        "user_feedback": "Góp ý của người dùng",
+        "calendar_publishing": "Công khai lịch",
+        "calendar_publishing_details": "Chi tiết trong lịch công khai"
       },
       "h": {
         "max_message_size_mb": "Thư lớn hơn sẽ bị từ chối khi gửi hoặc nhận.",
@@ -1430,7 +1434,9 @@
         "new_mailbox_imap": "Hộp thư mới dùng được từ chương trình thư (IMAP và gửi SMTP).",
         "smime": "Cho phép nhập chứng thư số, ký số và mã hoá thư. Tắt: thư đã ký vẫn hiển thị, nhưng không ký hay mã hoá được nữa.",
         "smime_trusted_roots": "Chứng thư gốc riêng của tổ chức (PEM, một hoặc nhiều), được tin cậy cùng các tổ chức công cộng khi kiểm tra chữ ký.",
-        "user_feedback": "Người dùng được gửi góp ý về BlueMail tới quản trị viên của tổ chức (Trợ giúp > Gửi góp ý)."
+        "user_feedback": "Người dùng được gửi góp ý về BlueMail tới quản trị viên của tổ chức (Trợ giúp > Gửi góp ý).",
+        "calendar_publishing": "Cho phép tạo liên kết bí mật tới lịch để ứng dụng lịch khác theo dõi. Tắt: các liên kết đã có ngừng hoạt động.",
+        "calendar_publishing_details": "Lịch công khai được hiện tiêu đề, địa điểm và ghi chú. Tắt: chỉ hiện thời gian bận, kể cả với liên kết đã có."
       }
     },
     "routing": {

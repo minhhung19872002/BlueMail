@@ -26,6 +26,8 @@ public static class PolicyKeys
     public const string Smime = "smime";
     public const string SmimeTrustedRoots = "smime_trusted_roots";
     public const string UserFeedback = "user_feedback";
+    public const string CalendarPublishing = "calendar_publishing";
+    public const string CalendarPublishingDetails = "calendar_publishing_details";
 
     public static readonly IReadOnlyList<Definition> All =
     [
@@ -42,6 +44,9 @@ public static class PolicyKeys
         new(Smime, "bool", true),
         new(SmimeTrustedRoots, "text", ""),
         new(UserFeedback, "bool", true),
+        // Publishing a calendar to anyone with the link: free/busy only unless the organisation allows details (as Microsoft 365, BUG-345).
+        new(CalendarPublishing, "bool", true),
+        new(CalendarPublishingDetails, "bool", false),
     ];
 
     public static Definition? Find(string key) => All.FirstOrDefault(d => d.Key == key);

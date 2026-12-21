@@ -60,6 +60,8 @@ export interface CalendarFeed {
   createdAt: string | null;
   /** Only in the answer that made the link. */
   url: string | null;
+  /** What the organisation lets this person publish (policies calendar_publishing and calendar_publishing_details). */
+  allowed: ("BUSY" | "FULL")[];
 }
 
 export interface EventInput {

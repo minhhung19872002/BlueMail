@@ -10,7 +10,8 @@ using Microsoft.EntityFrameworkCore;
 
 namespace BlueMail.Application.Features.Calendar;
 
-public sealed record CalendarFeedDto(bool Active, string? Detail, DateTimeOffset? CreatedAt, string? Url);
+/// <param name="Allowed">The details the organisation lets this person publish (none, BUSY, or BUSY and FULL).</param>
+public sealed record CalendarFeedDto(bool Active, string? Detail, DateTimeOffset? CreatedAt, string? Url, IReadOnlyList<string> Allowed);
 
 public static class CalendarFeedRules
 {
@@ -21,6 +22,18 @@ public static class CalendarFeedRules
     public static string Hash(string token) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(token)));
 
     public static string Url(BmSettings settings, string token) => settings.WebUrl + "/api/v1/calendar/feed/" + token + ".ics";
+
+    /// <summary>The details the policies let the user publish now (read at publishing and at every fetch of the link, BUG-345).</summary>
+    public static async Task<IReadOnlyList<string>> AllowedAsync(Admin.Policies.PolicyService policies, Guid tenant, Guid user, CancellationToken ct)
+    {
+        var unit = await policies.OrgUnitOfAsync(user, ct);
+        if (!await policies.BoolAsync(tenant, unit, Admin.Policies.PolicyKeys.CalendarPublishing, ct))
+        {
+            return [];
+        }
+
+        return await policies.BoolAsync(tenant, unit, Admin.Policies.PolicyKeys.CalendarPublishingDetails, ct) ? [Busy, Full] : [Busy];
+    }
 }
 
 public sealed record GetCalendarFeedQuery : IRequest<CalendarFeedDto>;
@@ -30,8 +43,9 @@ public sealed class GetCalendarFeedHandler(BlueMailDbContext db, ICurrentUser me
     public async Task<CalendarFeedDto> Handle(GetCalendarFeedQuery q, CancellationToken ct)
     {
         var f = await db.CalendarFeeds.AsNoTracking().FirstOrDefaultAsync(x => x.UserId == me.UserId, ct);
+        var allowed = await CalendarFeedRules.AllowedAsync(new Admin.Policies.PolicyService(db), me.TenantId, me.UserId, ct);
         // The link itself is shown once, when made (only its hash is kept).
-        return f is null ? new CalendarFeedDto(false, null, null, null) : new CalendarFeedDto(true, f.Detail, f.CreatedAt, null);
+        return f is null ? new CalendarFeedDto(false, null, null, null, allowed) : new CalendarFeedDto(true, f.Detail, f.CreatedAt, null, allowed);
     }
 }
 
@@ -48,6 +62,12 @@ public sealed class PublishCalendarHandler(BlueMailDbContext db, ICurrentUser me
 {
     public async Task<CalendarFeedDto> Handle(PublishCalendarCommand c, CancellationToken ct)
     {
+        var allowed = await CalendarFeedRules.AllowedAsync(new Admin.Policies.PolicyService(db), me.TenantId, me.UserId, ct);
+        if (c.Detail is not null && !allowed.Contains(c.Detail))
+        {
+            throw AppException.Forbidden(allowed.Count == 0 ? "calendar_publishing_off" : "calendar_publishing_details_off");
+        }
+
         var old = await db.CalendarFeeds.FirstOrDefaultAsync(x => x.UserId == me.UserId, ct);
         if (old is not null)
         {
@@ -57,14 +77,14 @@ public sealed class PublishCalendarHandler(BlueMailDbContext db, ICurrentUser me
 
         if (c.Detail is null)
         {
-            return new CalendarFeedDto(false, null, null, null);
+            return new CalendarFeedDto(false, null, null, null, allowed);
         }
 
         var token = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)).TrimEnd('=').Replace('+', '-').Replace('/', '_');
         var feed = new CalendarFeed { Id = Guid.NewGuid(), TenantId = me.TenantId, UserId = me.UserId, TokenHash = CalendarFeedRules.Hash(token), Detail = c.Detail };
         db.CalendarFeeds.Add(feed);
         await db.SaveChangesAsync(ct);
-        return new CalendarFeedDto(true, feed.Detail, feed.CreatedAt, CalendarFeedRules.Url(settings, token));
+        return new CalendarFeedDto(true, feed.Detail, feed.CreatedAt, CalendarFeedRules.Url(settings, token), allowed);
     }
 }
 
@@ -90,7 +110,9 @@ public sealed class CalendarFeedIcsHandler(BlueMailDbContext db) : IRequestHandl
 
         var user = await db.Users.IgnoreQueryFilters().AsNoTracking()
             .FirstOrDefaultAsync(u => u.Id == feed.UserId && u.TenantId == feed.TenantId && u.DeletedAt == null && u.Status == Domain.Identity.UserStatus.Active, ct);
-        if (user is null)
+        // A link made before the organisation narrowed publishing follows the policy of now: off serves nothing, details off serves busy only.
+        IReadOnlyList<string> allowed = user is null ? [] : await CalendarFeedRules.AllowedAsync(new Admin.Policies.PolicyService(db), feed.TenantId, feed.UserId, ct);
+        if (user is null || allowed.Count == 0)
         {
             return null;
         }
@@ -102,7 +124,7 @@ public sealed class CalendarFeedIcsHandler(BlueMailDbContext db) : IRequestHandl
             .Where(e => e.TenantId == feed.TenantId && e.UserId == feed.UserId && e.DeletedAt == null && e.Status != "CANCELLED" && e.MyResponse != "DECLINED" && !ShowAs.Available.Contains(e.ShowAs)
                         && e.StartAt < to && (e.RecurrenceRule != null || e.EndAt > from))
             .OrderBy(e => e.StartAt).Take(5000).ToListAsync(ct);
-        var full = feed.Detail == CalendarFeedRules.Full;
+        var full = feed.Detail == CalendarFeedRules.Full && allowed.Contains(CalendarFeedRules.Full);
         var events = items.Select(e =>
         {
             var ev = Calendars.ToEvent(e, "PUBLISH", []) with

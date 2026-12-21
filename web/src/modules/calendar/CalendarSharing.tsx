@@ -62,17 +62,20 @@ export function CalendarSharing() {
                 <List.Item.Meta title={s.name} description={s.email} />
               </List.Item>
             )} />
+          {(feed.data?.allowed.length ?? 0) > 0 && <>
           <Divider />
           <Typography.Title level={5}>{t("calendar.publish.title")}</Typography.Title>
           <Typography.Paragraph type="secondary">{t("calendar.publish.intro")}</Typography.Paragraph>
           <Space wrap>
             <Select value={detail} onChange={setDetail} aria-label={t("calendar.publish.detail")} style={{ minInlineSize: 200 }}
-              options={[{ value: "BUSY", label: t("calendar.publish.busy") }, { value: "FULL", label: t("calendar.publish.full") }]} />
+              options={[{ value: "BUSY", label: t("calendar.publish.busy") }, { value: "FULL", label: t("calendar.publish.full") }]
+                .filter((o) => feed.data?.allowed.includes(o.value as "BUSY" | "FULL"))} />
             <Button onClick={() => void publish(detail)}>{feed.data?.active ? t("calendar.publish.renew") : t("calendar.publish.make")}</Button>
             {feed.data?.active && <Button danger type="link" onClick={() => void publish(null)}>{t("calendar.publish.remove")}</Button>}
           </Space>
           {link && <Typography.Paragraph copyable={{ text: link }} className="bm-break-all" style={{ marginBlockStart: 8 }}>{link}</Typography.Paragraph>}
-          {!link && feed.data?.active && <Typography.Paragraph type="secondary" style={{ marginBlockStart: 8 }}>{t("calendar.publish.active", { detail: t(feed.data.detail === "FULL" ? "calendar.publish.full" : "calendar.publish.busy") })}</Typography.Paragraph>}
+          {!link && feed.data?.active && <Typography.Paragraph type="secondary" style={{ marginBlockStart: 8 }}>{t("calendar.publish.active", { detail: t(feed.data.detail === "FULL" && feed.data.allowed.includes("FULL") ? "calendar.publish.full" : "calendar.publish.busy") })}</Typography.Paragraph>}
+          </>}
         </Modal>
       )}
     </>

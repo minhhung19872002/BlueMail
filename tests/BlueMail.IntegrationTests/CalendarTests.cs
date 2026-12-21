@@ -434,15 +434,61 @@ public class CalendarTests(StackFixture stack)
         ics.Should().Contain("METHOD:PUBLISH").And.Contain("SUMMARY:Busy").And.Contain("RRULE:FREQ=WEEKLY;COUNT=3").And.Contain("TZID:Asia/Kolkata")
             .And.NotContain(title).And.NotContain("Room 9").And.NotContain("ATTENDEE");
 
-        // A FULL link replaces the old one; the old one stops working.
-        var full = await Data(await priya.PutAsJsonAsync("/api/v1/calendar/feed", new { detail = "FULL" }));
-        (await anon.GetAsync(busyUrl.PathAndQuery)).StatusCode.Should().Be(HttpStatusCode.NotFound);
-        var fullIcs = await anon.GetStringAsync(new Uri(full.GetProperty("url").GetString()!).PathAndQuery);
-        fullIcs.Should().Contain("SUMMARY:" + title).And.Contain("LOCATION:Room 9");
-        BlueMail.Application.Features.Calendar.ICalendar.Parse(fullIcs)!.Summary.Should().Be(title);
+        // BUG-345: details go out only when the organisation allows them (free/busy by default, as Microsoft 365).
+        static IEnumerable<string?> Allowed(JsonElement f) => f.GetProperty("allowed").EnumerateArray().Select(x => x.GetString());
+        Allowed(await Data(await priya.GetAsync("/api/v1/calendar/feed"))).Should().Equal("BUSY");
+        (await priya.PutAsJsonAsync("/api/v1/calendar/feed", new { detail = "FULL" })).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        (await anon.GetAsync(busyUrl.PathAndQuery)).StatusCode.Should().Be(HttpStatusCode.OK, "a refused publish leaves the link as it was");
+        Guid tenant;
+        await using (var scope = stack.ApiScope())
+        {
+            tenant = await scope.ServiceProvider.GetRequiredService<BlueMail.Infrastructure.Persistence.BlueMailDbContext>().Users.IgnoreQueryFilters()
+                .Where(u => u.PrimaryEmail == "priya@acme.test").Select(u => u.TenantId).SingleAsync();
+        }
 
+        async Task Policy(string key, string? value)
+        {
+            await using var scope = stack.ApiScope();
+            var db = scope.ServiceProvider.GetRequiredService<BlueMail.Infrastructure.Persistence.BlueMailDbContext>();
+            await db.Policies.IgnoreQueryFilters().Where(p => p.TenantId == tenant && p.OrgUnitId == null && p.Key == key).ExecuteDeleteAsync();
+            if (value is not null)
+            {
+                db.Policies.Add(new BlueMail.Domain.Tenants.Policy { TenantId = tenant, Key = key, Value = value });
+                await db.SaveChangesAsync();
+            }
+        }
+
+        await Policy("calendar_publishing_details", "true");
+        try
+        {
+            // A FULL link replaces the old one; the old one stops working.
+            var full = await Data(await priya.PutAsJsonAsync("/api/v1/calendar/feed", new { detail = "FULL" }));
+            Allowed(full).Should().Equal("BUSY", "FULL");
+            (await anon.GetAsync(busyUrl.PathAndQuery)).StatusCode.Should().Be(HttpStatusCode.NotFound);
+            var fullPath = new Uri(full.GetProperty("url").GetString()!).PathAndQuery;
+            var fullIcs = await anon.GetStringAsync(fullPath);
+            fullIcs.Should().Contain("SUMMARY:" + title).And.Contain("LOCATION:Room 9");
+            BlueMail.Application.Features.Calendar.ICalendar.Parse(fullIcs)!.Summary.Should().Be(title);
+
+            // The organisation narrows it later: the link made before follows the policy of now.
+            await Policy("calendar_publishing_details", "false");
+            (await anon.GetStringAsync(fullPath)).Should().Contain("SUMMARY:Busy").And.NotContain(title).And.NotContain("Room 9");
+            await Policy("calendar_publishing", "false");
+            (await anon.GetAsync(fullPath)).StatusCode.Should().Be(HttpStatusCode.NotFound);
+            Allowed(await Data(await priya.GetAsync("/api/v1/calendar/feed"))).Should().BeEmpty();
+            (await priya.PutAsJsonAsync("/api/v1/calendar/feed", new { detail = "BUSY" })).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+            await Policy("calendar_publishing", null);
+            (await anon.GetAsync(fullPath)).StatusCode.Should().Be(HttpStatusCode.OK);
+        }
+        finally
+        {
+            await Policy("calendar_publishing_details", null);
+            await Policy("calendar_publishing", null);
+        }
+
+        var last = await Data(await priya.PutAsJsonAsync("/api/v1/calendar/feed", new { detail = "BUSY" }));
         await Data(await priya.PutAsJsonAsync("/api/v1/calendar/feed", new { detail = (string?)null }));
-        (await anon.GetAsync(new Uri(full.GetProperty("url").GetString()!).PathAndQuery)).StatusCode.Should().Be(HttpStatusCode.NotFound);
+        (await anon.GetAsync(new Uri(last.GetProperty("url").GetString()!).PathAndQuery)).StatusCode.Should().Be(HttpStatusCode.NotFound);
         (await anon.GetAsync("/api/v1/calendar/feed/not-a-real-token-at-all-xxxxxxxx.ics")).StatusCode.Should().Be(HttpStatusCode.NotFound);
 
         // "E-mail Calendar": the signed-in user's days as a file (busy only or full), limited range, never anonymous.
