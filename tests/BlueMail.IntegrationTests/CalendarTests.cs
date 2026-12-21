@@ -457,6 +457,58 @@ public class CalendarTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task A_published_calendar_serves_a_bounded_amount_of_text()
+    {
+        // BUG-372: a feed served up to 5000 events with 8000-character notes (about 48 MB, held twice in memory) to anyone with
+        // the link, 600 times a minute: a few calls at once took the API past its memory.
+        Guid tenant;
+        await using (var scope = stack.ApiScope())
+        {
+            tenant = await scope.ServiceProvider.GetRequiredService<BlueMail.Infrastructure.Persistence.BlueMailDbContext>().Users.IgnoreQueryFilters()
+                .Where(u => u.PrimaryEmail == "priya@acme.test").Select(u => u.TenantId).SingleAsync();
+        }
+
+        var email = "feed-" + Guid.NewGuid().ToString("N")[..8] + "@acme.test";
+        var sub = await stack.SignInNewPersonAsync(tenant, email);
+        using var api = stack.BlueIdClient(stack.BlueId.UserToken(sub.ToString(), tenant.ToString(), email, licenses: ["mail.standard"]));
+        (await api.GetAsync("/api/v1/me")).EnsureSuccessStatusCode();
+        var max = BlueMail.Application.Features.Calendar.CalendarFeedRules.MaxFeedChars;
+        var notes = new string('n', 7900);
+        var count = max / notes.Length + 50;
+        await using (var scope = stack.ApiScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<BlueMail.Infrastructure.Persistence.BlueMailDbContext>();
+            var user = await db.Users.IgnoreQueryFilters().Where(u => u.PrimaryEmail == email).Select(u => u.Id).SingleAsync();
+            var start = new DateTimeOffset(DateTime.UtcNow.Date.AddDays(1), TimeSpan.Zero);
+            db.CalendarItems.AddRange(Enumerable.Range(0, count).Select(i => new BlueMail.Domain.Calendar.CalendarItem
+            {
+                Id = Guid.NewGuid(), TenantId = tenant, UserId = user, Uid = $"{Guid.NewGuid():N}@feed.test", Summary = "Event " + i,
+                Description = notes, StartAt = start.AddHours(i), EndAt = start.AddHours(i).AddMinutes(30), TimeZone = "UTC",
+            }));
+            await db.SaveChangesAsync();
+            await db.Policies.IgnoreQueryFilters().Where(p => p.TenantId == tenant && p.OrgUnitId == null && p.Key == "calendar_publishing_details").ExecuteDeleteAsync();
+            db.Policies.Add(new BlueMail.Domain.Tenants.Policy { TenantId = tenant, Key = "calendar_publishing_details", Value = "true" });
+            await db.SaveChangesAsync();
+        }
+
+        try
+        {
+            var full = await Data(await api.PutAsJsonAsync("/api/v1/calendar/feed", new { detail = "FULL" }));
+            using var anon = stack.Api.CreateClient();
+            var ics = await anon.GetStringAsync(new Uri(full.GetProperty("url").GetString()!).PathAndQuery);
+            ics.Should().Contain("SUMMARY:Event 0", "the first events are served");
+            ics.Length.Should().BeLessThan(max + max / 4, "the text of the events is bounded");
+            ics.Should().NotContain($"SUMMARY:Event {count - 1}\r\n");
+        }
+        finally
+        {
+            await using var scope = stack.ApiScope();
+            await scope.ServiceProvider.GetRequiredService<BlueMail.Infrastructure.Persistence.BlueMailDbContext>().Policies.IgnoreQueryFilters()
+                .Where(p => p.TenantId == tenant && p.OrgUnitId == null && p.Key == "calendar_publishing_details").ExecuteDeleteAsync();
+        }
+    }
+
+    [Fact]
     public async Task Published_calendar_link_serves_ics_and_can_be_replaced_or_removed()
     {
         using var priya = await Client("priya@acme.test");

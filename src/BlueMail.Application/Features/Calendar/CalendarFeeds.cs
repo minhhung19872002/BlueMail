@@ -19,6 +19,9 @@ public static class CalendarFeedRules
     public static readonly TimeSpan Back = TimeSpan.FromDays(30);
     public static readonly TimeSpan Ahead = TimeSpan.FromDays(366);
 
+    /// <summary>Text of the events one feed serves (titles, places, notes); later events are left out (BUG-372).</summary>
+    public const int MaxFeedChars = 2_000_000;
+
     public static string Hash(string token) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(token)));
 
     public static string Url(BmSettings settings, string token) => settings.WebUrl + "/api/v1/calendar/feed/" + token + ".ics";
@@ -117,6 +120,26 @@ public sealed class CalendarFeedIcsHandler(BlueMailDbContext db) : IRequestHandl
             return null;
         }
 
+        // Feeds are built in memory: a few at once per process, the others try again (BUG-372).
+        if (!await Gate.WaitAsync(TimeSpan.FromSeconds(10), ct))
+        {
+            throw new Common.AppException("rate_limited", System.Net.HttpStatusCode.TooManyRequests);
+        }
+
+        try
+        {
+            return await BuildAsync(feed, user.DisplayName, allowed, ct);
+        }
+        finally
+        {
+            Gate.Release();
+        }
+    }
+
+    private static readonly SemaphoreSlim Gate = new(2);
+
+    private async Task<string> BuildAsync(Domain.Calendar.CalendarFeed feed, string displayName, IReadOnlyList<string> allowed, CancellationToken ct)
+    {
         var now = DateTimeOffset.UtcNow;
         var from = now - CalendarFeedRules.Back;
         var to = now + CalendarFeedRules.Ahead;
@@ -125,7 +148,8 @@ public sealed class CalendarFeedIcsHandler(BlueMailDbContext db) : IRequestHandl
                         && e.StartAt < to && (e.RecurrenceRule != null || e.EndAt > from))
             .OrderBy(e => e.StartAt).Take(5000).ToListAsync(ct);
         var full = feed.Detail == CalendarFeedRules.Full && allowed.Contains(CalendarFeedRules.Full);
-        var events = items.Select(e =>
+        var budget = (long)CalendarFeedRules.MaxFeedChars;
+        var events = items.TakeWhile(e => (budget -= 200 + (full && !e.Private ? e.Summary.Length + (e.Location?.Length ?? 0) + (e.Description?.Length ?? 0) : 0)) >= 0).Select(e =>
         {
             var ev = Calendars.ToEvent(e, "PUBLISH", []) with
             {
@@ -136,7 +160,7 @@ public sealed class CalendarFeedIcsHandler(BlueMailDbContext db) : IRequestHandl
             };
             return (ev, CalendarLimits.Zone(e.TimeZone));
         });
-        return ICalendar.Publish(user.DisplayName, events, now);
+        return ICalendar.Publish(displayName, events, now);
     }
 }
 
