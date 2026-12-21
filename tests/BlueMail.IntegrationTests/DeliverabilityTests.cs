@@ -568,6 +568,8 @@ public partial class DeliverabilityTests(StackFixture stack)
         var meta = await Data(await anon.GetAsync($"/api/v1/confidential/{token}"));
         meta.GetProperty("requireCode").GetBoolean().Should().BeTrue();
         meta.GetProperty("recipient").GetString().Should().Be("re•••@partner.test");
+        // BUG-407: a forwarded or leaked link showed the subject before the code was checked.
+        meta.GetProperty("subject").ValueKind.Should().Be(System.Text.Json.JsonValueKind.Null, "the subject waits for the code");
         (await anon.PostAsJsonAsync($"/api/v1/confidential/{token}/open", new { code = "000000" })).StatusCode.Should().Be(HttpStatusCode.Forbidden);
         // BUG-290: anyone may call this page's endpoints; a body of 30 MB (Kestrel's default) was read in full.
         (await anon.PostAsync($"/api/v1/confidential/{token}/open", new StringContent("{\"code\":\"" + new string('1', 100_000) + "\"}", Encoding.UTF8, "application/json"))).StatusCode

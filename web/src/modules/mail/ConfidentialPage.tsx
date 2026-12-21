@@ -43,7 +43,7 @@ export function ConfidentialPage() {
     <main className="bm-confidential">
       <Card>
         <Space direction="vertical" size="middle" style={{ width: "100%" }}>
-          <Typography.Title level={4}><LockOutlined /> {content?.subject ?? m.subject}</Typography.Title>
+          <Typography.Title level={4}><LockOutlined /> {content?.subject ?? m.subject ?? t("confidential.title")}</Typography.Title>
           <Typography.Text type="secondary">
             {t("confidential.from", { from: content?.from ?? m.from })} · {t("confidential.expires", { when: when(content?.expiresAt ?? m.expiresAt) })}
           </Typography.Text>

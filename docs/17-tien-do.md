@@ -20,6 +20,7 @@
 - Sau BUG-250..258: fuzz `smtp` 60 giây (seed 20261221), `imap` và `dkim` 90 giây (seed 20261222) sạch; interop DKIM với dkimpy 10/10.
 - Fuzz 17 đích × 240 giây với seed 20261221 sạch (2026-12-21, sau BUG-360..366, gồm MX đổi thứ tự feedback).
 - Fuzz 17 đích × 30 giây với seed 20261220 sạch (2026-12-20); e2e đủ bộ (trừ org-apps, migration-real) xanh ở 1366/375 px sau react-router 7.
+- BUG-407: Chủ đề thư mật chỉ hiện sau khi nhập mã. Ghi lại: payload signed URL đọc được (chứa security stamp), mở lại link thư mật không có ngân sách theo token.
 - BUG-406: Dọn tệp tạm dạng rõ còn lại sau crash lúc khởi động. Ghi lại để quyết (thiết kế): khóa bản ngoại tuyến nằm cạnh dữ liệu trong IndexedDB và không đổi khi phiên bị thu hồi (D32); tên object S3 lộ SHA-256 của thư (xác nhận được tenant giữ một thư đã biết); siêu dữ liệu thư (chủ đề, người nhận, đoạn trích, chỉ mục tìm kiếm) ở dạng rõ trong DB nên bản pg_dump không có master key vẫn lộ nhiều; chưa có phiên bản khóa/xoay khóa.
 - BUG-405: Nhật ký kiểm toán cho vé Hangfire, miền bị BlueID lấy lại, xuất bản lịch. Còn mở: ghi kiểm toán sau commit ở nhiều handler; không ghi lần bị từ chối; chuỗi băm không khóa (người ghi được DB viết lại được).
 - BUG-404: Thao tác trên bảng Hangfire chỉ nhận từ chính trang của nó. Ghi lại: GET records?check=true có ghi (chỉ chạy lại kiểm DNS, vô hại); giá trị CSRF cố định "1" an toàn chừng nào chưa có CORS kèm credentials.

@@ -20,7 +20,7 @@ public sealed record DraftConfidential(int ExpiresDays, bool RequireCode)
     public static readonly int[] AllowedDays = [1, 7, 30, 90, 365];
 }
 
-public sealed record ConfidentialMetaDto(string Subject, string From, DateTimeOffset ExpiresAt, bool RequireCode, string Recipient);
+public sealed record ConfidentialMetaDto(string? Subject, string From, DateTimeOffset ExpiresAt, bool RequireCode, string Recipient);
 
 public sealed record ConfidentialFileDto(string Name, string ContentType, long Size, string Url);
 
@@ -145,7 +145,8 @@ public sealed class ConfidentialService(IServiceProvider sp, BlueMailDbContext d
     public async Task<ConfidentialMetaDto> MetaAsync(string token, CancellationToken ct)
     {
         var (msg, rcpt) = await FindAsync(token, ct);
-        return new ConfidentialMetaDto(msg.Subject, msg.FromAddress, msg.ExpiresAt, msg.RequireCode, Mask(rcpt.Address));
+        // The subject is part of what the code protects: a forwarded or leaked link shows only who sent it (BUG-407).
+        return new ConfidentialMetaDto(msg.RequireCode ? null : msg.Subject, msg.FromAddress, msg.ExpiresAt, msg.RequireCode, Mask(rcpt.Address));
     }
 
     /// <summary>"lan.nguyen@example.com" -> "la•••@example.com": enough for the reader to recognise the address.</summary>

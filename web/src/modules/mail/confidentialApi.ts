@@ -3,7 +3,8 @@ import { api } from "../../api/client";
 // Confidential mode (Phase 12): the recipient's page (no account) and the sender's status/revoke calls.
 
 export interface ConfidentialMeta {
-  subject: string;
+  /** Null until the code is checked (BUG-407). */
+  subject: string | null;
   from: string;
   expiresAt: string;
   requireCode: boolean;
