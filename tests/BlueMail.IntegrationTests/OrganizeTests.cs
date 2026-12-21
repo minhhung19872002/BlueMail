@@ -441,6 +441,27 @@ public class OrganizeTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task Compose_suggests_correspondents_the_mailbox_answered_not_any_stranger()
+    {
+        // BUG-342: every From the mailbox ever got was a suggestion: a phishing mail named like a colleague sat next to the real one.
+        var (tenant, _, _) = await MailboxOf("hoa@bluemail.test");
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        var email = $"suggest-{tag}@bluemail.test";
+        var user = await stack.SignInNewPersonAsync(tenant, email);
+        using var api = stack.BlueIdClient(stack.BlueId.UserToken(user.ToString(), tenant.ToString(), email, licenses: ["mail.standard"]));
+        (await api.GetAsync("/api/v1/me")).EnsureSuccessStatusCode();
+        var fake = await Receive(email, $"From: \"Hoa {tag}\" <hoa.{tag}@lookalike.test>\nTo: {email}\nSubject: invoice {tag}\nMessage-ID: <p{tag}@t>\n\nx\n");
+        var real = await Receive(email, $"From: \"Partner {tag}\" <partner.{tag}@shop.test>\nTo: {email}\nSubject: hello {tag}\nMessage-ID: <h{tag}@t>\n\nx\n");
+        await Db(db => db.Messages.IgnoreQueryFilters().Where(m => m.Id == real.Message).ExecuteUpdateAsync(m => m.SetProperty(x => x.Answered, true)));
+
+        async Task<List<string?>> Suggested(string q) => (await Data(await api.GetAsync($"/api/v1/mail/compose/suggest?q={q}"))).EnumerateArray()
+            .Where(x => x.GetProperty("kind").GetString() == "recent").Select(x => x.GetProperty("address").GetString()).ToList();
+        (await Suggested($"hoa.{tag}")).Should().BeEmpty("a stranger the person never wrote to is not suggested");
+        (await Suggested($"partner.{tag}")).Should().Equal($"partner.{tag}@shop.test");
+        fake.Message.Should().NotBeEmpty();
+    }
+
+    [Fact]
     public async Task Contact_groups_are_bounded_however_they_are_made()
     {
         // BUG-237: groups had no limit by hand, and a file's CATEGORIES made one per name, any number of times.

@@ -1500,6 +1500,8 @@ public class SendingTests(StackFixture stack)
         rsvp.EnvelopeFrom.Should().Be(address);
 
         // Allowed to send as it but not to read it: compose suggestions and the snoozed list do not show what the mail says (BUG-234).
+        // Suggested are those the mailbox answered (BUG-342).
+        await Db(db => db.Messages.IgnoreQueryFilters().Where(m => m.Id == asked.MessageId).ExecuteUpdateAsync(m => m.SetProperty(x => x.Answered, true)));
         (await Data(await tomas.GetAsync($"/api/v1/mail/compose/suggest?q=news.{tag}&mailboxId={sharedId}"))).EnumerateArray()
             .Should().Contain(s => s.GetProperty("kind").GetString() == "recent", "the shared mailbox's correspondents are suggested to a reader");
         (await olivia.PutAsJsonAsync($"/api/v1/admin/shared-mailboxes/{sid}/members", new { userId = tomasId, canRead = false, canSendAs = true, canSendOnBehalf = false }))
