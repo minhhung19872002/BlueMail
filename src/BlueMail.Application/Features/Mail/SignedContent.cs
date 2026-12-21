@@ -4,6 +4,7 @@ using BlueMail.Domain.Mail;
 using BlueMail.Infrastructure.Net;
 using BlueMail.Infrastructure.Security;
 using BlueMail.MailStore;
+using StackExchange.Redis;
 
 namespace BlueMail.Application.Features.Mail;
 
@@ -15,8 +16,15 @@ public sealed record ServedContent(Stream Content, string ContentType, string? F
 /// again (a revoked shared-mailbox grant stops working before the URL expires).
 /// </summary>
 public sealed class SignedContent(SignedUrls signer, IMailStore stores, PgMailStore store, SafeHttpFetcher fetcher, BlueMail.Infrastructure.Persistence.BlueMailDbContext db,
-    BlueId.BlueIdMailRevocations marks)
+    BlueId.BlueIdMailRevocations marks, IConnectionMultiplexer valkey)
 {
+    /// <summary>
+    /// Outside images one person has BlueMail fetch in an hour. Browsers keep each for an hour (Cache-Control), so this counts
+    /// different images; without it one image link of a message sent to oneself, asked for again and again, had BlueMail send a
+    /// GET to its site at the API's rate (BUG-349).
+    /// </summary>
+    public const int MaxImagesPerHour = 2000;
+
     /// <summary>
     /// The sign-in the link was made in still holds (BUG-218), as for IMAP (MailLoginService.StillValidAsync): the person is active, their
     /// security stamp unchanged (disabled, deleted, every session or the password ended) and the session not ended (sign-out, revocation).
@@ -63,6 +71,7 @@ public sealed class SignedContent(SignedUrls signer, IMailStore stores, PgMailSt
         switch (g.Kind)
         {
             case SignedKind.Image:
+                await HourlyBudget.TakeAsync(valkey, "image", g.TenantId, g.UserId, MaxImagesPerHour);
                 try
                 {
                     var img = await fetcher.FetchAsync(g.Url ?? "", ct);

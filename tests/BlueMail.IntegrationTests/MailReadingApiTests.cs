@@ -391,6 +391,45 @@ public class MailReadingApiTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task Outside_images_are_fetched_a_bounded_number_of_times_per_person()
+    {
+        // BUG-349: an image link of a message one sent oneself, asked for again and again, was a GET from BlueMail each time.
+        var (tenant, _) = await MailboxOf("kenji@bluemail.test");
+        var email = "images-" + Guid.NewGuid().ToString("N")[..8] + "@bluemail.test";
+        var sub = await stack.SignInNewPersonAsync(tenant, email);
+        using var api = stack.BlueIdClient(stack.BlueId.UserToken(sub.ToString(), tenant.ToString(), email, licenses: ["mail.standard"]));
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        var d = await Deliver(email, $"""
+            From: news@shop.test
+            To: {email}
+            Subject: images {tag}
+            Message-ID: <{tag}@shop.test>
+            MIME-Version: 1.0
+            Content-Type: text/html; charset=utf-8
+
+            <p>Sale</p><img src="https://127.0.0.1/o.gif">
+            """);
+        (await api.PostAsync($"/api/v1/mail/messages/{d.MessageId}/trust-images", null)).EnsureSuccessStatusCode();
+        var html = (await Data(await api.GetAsync($"/api/v1/mail/messages/{d.MessageId}/body"))).GetProperty("htmlDocument").GetString()!;
+        var img = System.Text.RegularExpressions.Regex.Match(html, "/api/v1/mail/img/[A-Za-z0-9_.~-]+").Value;
+        img.Should().NotBeEmpty(html);
+        using var anon = stack.Api.CreateClient(); // signed URLs need no bearer token
+        (await anon.GetAsync(img)).StatusCode.Should().Be(HttpStatusCode.Forbidden, "a loopback image is blocked, and counted");
+
+        var userId = await Db(db => db.Users.IgnoreQueryFilters().Where(u => u.PrimaryEmail == email).Select(u => u.Id).SingleAsync());
+        await using (var scope = stack.ApiScope())
+        {
+            var valkey = scope.ServiceProvider.GetRequiredService<StackExchange.Redis.IConnectionMultiplexer>();
+            for (var i = 1; i < BlueMail.Application.Features.Mail.SignedContent.MaxImagesPerHour; i++)
+            {
+                await BlueMail.Application.Common.HourlyBudget.TakeAsync(valkey, "image", tenant, userId, int.MaxValue);
+            }
+        }
+
+        (await anon.GetAsync(img)).StatusCode.Should().Be(HttpStatusCode.TooManyRequests, "the hour's images are used up");
+    }
+
+    [Fact]
     public async Task Html_body_is_sanitized_and_remote_images_follow_the_trust_choice()
     {
         var tag = Guid.NewGuid().ToString("N")[..8];
