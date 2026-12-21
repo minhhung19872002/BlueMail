@@ -11,6 +11,49 @@ namespace BlueMail.Application.Features.Sending;
 /// </summary>
 public sealed class TenantSendingLimit(BlueMailDbContext db, IConnectionMultiplexer valkey)
 {
+    /// <summary>
+    /// Recipients one person sends to in a day, whatever the organisation's limit (Exchange Online's recipient rate limit): with
+    /// no organisation limit set, a stolen app password sent without end until bounces or complaints locked it (BUG-341).
+    /// </summary>
+    public const int MaxRecipientsPerPersonPerDay = 10_000;
+
+    /// <summary>
+    /// Reserves <paramref name="recipients"/> of the person's and the organisation's allowance for today. Null when reserved, else the
+    /// error code: <c>personal_daily_send_limit</c> or <c>daily_send_limit</c> (nothing is reserved then).
+    /// </summary>
+    public async Task<string?> ReserveAsync(Guid tenant, Guid? person, int recipients, int whenUnset, CancellationToken ct)
+    {
+        string? personKey = null;
+        var redis = valkey.GetDatabase();
+        if (person is { } p)
+        {
+            personKey = $"bm:sendlimit:person:{DateTime.UtcNow:yyyyMMdd}:{p:N}";
+            var mine = await redis.StringIncrementAsync(personKey, recipients);
+            if (mine == recipients)
+            {
+                await redis.KeyExpireAsync(personKey, TimeSpan.FromHours(48));
+            }
+
+            if (mine > MaxRecipientsPerPersonPerDay)
+            {
+                await redis.StringDecrementAsync(personKey, recipients);
+                return "personal_daily_send_limit";
+            }
+        }
+
+        if (!await TryReserveAsync(tenant, recipients, whenUnset, ct))
+        {
+            if (personKey is not null)
+            {
+                await redis.StringDecrementAsync(personKey, recipients);
+            }
+
+            return "daily_send_limit";
+        }
+
+        return null;
+    }
+
     /// <summary>Reserves <paramref name="recipients"/> of today's allowance; false (nothing reserved) when that would pass the limit.</summary>
     /// <param name="whenUnset">The limit to apply when the platform set none (0 = unlimited).</param>
     public async Task<bool> TryReserveAsync(Guid tenant, int recipients, int whenUnset, CancellationToken ct)

@@ -91,9 +91,11 @@ public sealed class RawSubmission(IServiceProvider sp, BlueMailDbContext db, PgM
         }
 
         // The organisation's daily sending limit (BUG-122), in recipients, shared with the web.
-        if (!await sp.GetRequiredService<TenantSendingLimit>().TryReserveAsync(login.TenantId, recipients.Count, 0, ct))
+        if (await sp.GetRequiredService<TenantSendingLimit>().ReserveAsync(login.TenantId, login.UserId, recipients.Count, 0, ct) is { } limited)
         {
-            return new SubmissionReply(550, "5.7.1", "The organisation's daily sending limit is reached; try again tomorrow");
+            return new SubmissionReply(550, "5.7.1", limited == "personal_daily_send_limit"
+                ? "This account's daily sending limit is reached; try again tomorrow"
+                : "The organisation's daily sending limit is reached; try again tomorrow");
         }
 
         // Tenant policies (PROMPT 7.4): message size, blocked file types.

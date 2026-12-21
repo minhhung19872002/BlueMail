@@ -599,6 +599,57 @@ public sealed class AdminCenterTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task One_person_sends_to_a_bounded_number_of_recipients_a_day_without_an_organisation_limit()
+    {
+        // BUG-341: with no organisation limit set, a stolen app password sent without end until bounces or complaints locked it.
+        var (center, tenant, _, domain, tid) = await TenantWithDomainAsync();
+        using var _c = center;
+        var sub = Guid.NewGuid().ToString();
+        var email = $"lan@{domain}";
+        using var lan = stack.BlueIdClient(stack.BlueId.UserToken(sub, tid, email));
+        (await lan.GetAsync("/api/v1/me")).EnsureSuccessStatusCode();
+        Guid userId;
+        await using (var scope = stack.BlueIdApi.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<BlueMail.Infrastructure.Persistence.BlueMailDbContext>();
+            userId = await Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.SingleAsync(
+                Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.IgnoreQueryFilters(db.Users).Where(u => u.PrimaryEmail == email).Select(u => u.Id));
+        }
+
+        var redis = stack.BlueIdApi.Services.GetRequiredService<StackExchange.Redis.IConnectionMultiplexer>().GetDatabase();
+        var key = $"bm:sendlimit:person:{DateTime.UtcNow:yyyyMMdd}:{userId:N}";
+        await redis.StringSetAsync(key, BlueMail.Application.Features.Sending.TenantSendingLimit.MaxRecipientsPerPersonPerDay - 1, TimeSpan.FromHours(1));
+        try
+        {
+            async Task<HttpResponseMessage> Send(params string[] to)
+            {
+                var draft = await lan.PostAsJsonAsync("/api/v1/mail/drafts", new
+                {
+                    state = new { from = email, to = to.Select(a => new { address = a }).ToArray(), subject = "Hạn mức", html = "<p>x</p>" },
+                });
+                draft.EnsureSuccessStatusCode();
+                var draftId = (await Body(draft)).GetProperty("data").GetProperty("id").GetGuid();
+                return await lan.PostAsJsonAsync($"/api/v1/mail/drafts/{draftId}/send", new { undoSeconds = 0 });
+            }
+
+            var over = await Send("a@partner.test", "b@partner.test");
+            over.StatusCode.Should().Be(HttpStatusCode.TooManyRequests, await over.Content.ReadAsStringAsync());
+            (await Body(over)).GetProperty("code").GetString().Should().Be("personal_daily_send_limit");
+            (await Send("c@partner.test")).StatusCode.Should().Be(HttpStatusCode.OK, "the last recipient of the day's bound");
+
+            // A mail program counts for the same person.
+            await using var scope = stack.BlueIdApi.Services.CreateAsyncScope();
+            var allowance = scope.ServiceProvider.GetRequiredService<BlueMail.Application.Features.Sending.TenantSendingLimit>();
+            (await allowance.ReserveAsync(tenant, userId, 1, 0, default)).Should().Be("personal_daily_send_limit");
+            (await allowance.ReserveAsync(tenant, null, 1, 0, default)).Should().BeNull("the organisation itself has no limit");
+        }
+        finally
+        {
+            await redis.KeyDeleteAsync(key);
+        }
+    }
+
+    [Fact]
     public async Task The_organisations_daily_sending_limit_counts_recipients_from_the_web_mail_programs_and_notifications()
     {
         // BUG-122: tenants.outbound_daily_limit was set by the platform (docs/02 "giới hạn gửi/ngày") and never applied.

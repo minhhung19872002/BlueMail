@@ -112,6 +112,7 @@
   "error.upload_not_found": "Không tìm thấy tệp tải lên hoặc đã hết hạn.",
   "error.no_recipients": "Hãy thêm ít nhất một người nhận.",
   "error.daily_send_limit": "Tổ chức đã gửi hết giới hạn trong ngày. Hãy thử lại vào ngày mai.",
+  "error.personal_daily_send_limit": "Bạn đã gửi hết giới hạn trong ngày. Hãy thử lại vào ngày mai.",
   "error.mailbox_full": "Hộp thư của bạn đã đầy. Hãy xoá bớt thư để gửi tiếp.",
   "error.drive_unavailable": "Hiện không kết nối được BlueDrive. Hãy thử lại sau.",
   "error.drive_quota_exceeded": "BlueDrive của bạn đã đầy.",

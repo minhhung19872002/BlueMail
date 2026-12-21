@@ -719,9 +719,9 @@ public sealed class SendService(BlueMailDbContext db, PgMailStore store, SenderP
         }
 
         // The organisation's daily sending limit (BUG-122: set by the platform, never applied). Counted when the send is accepted.
-        if (!await sendingLimit.TryReserveAsync(access.TenantId, recipients.Count, 0, ct))
+        if (await sendingLimit.ReserveAsync(access.TenantId, access.ActorUserId, recipients.Count, 0, ct) is { } limited)
         {
-            throw new ComposeException("daily_send_limit");
+            throw new ComposeException(limited);
         }
 
         var now = DateTimeOffset.UtcNow;

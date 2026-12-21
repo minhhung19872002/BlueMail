@@ -112,6 +112,7 @@
   "error.upload_not_found": "Upload not found or expired.",
   "error.no_recipients": "Add at least one recipient.",
   "error.daily_send_limit": "The organisation's daily sending limit is reached. Try again tomorrow.",
+  "error.personal_daily_send_limit": "Your daily sending limit is reached. Try again tomorrow.",
   "error.mailbox_full": "Your mailbox is full. Delete some mail to send again.",
   "error.drive_unavailable": "BlueDrive cannot be reached right now. Try again later.",
   "error.drive_quota_exceeded": "Your BlueDrive is full.",

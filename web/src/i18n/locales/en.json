@@ -591,6 +591,7 @@
       "from_not_allowed": "You cannot send from this address.",
       "already_sending": "This message is already being sent.",
       "daily_send_limit": "Your organisation's daily sending limit is reached. Try again tomorrow.",
+      "personal_daily_send_limit": "Your daily sending limit is reached. Try again tomorrow.",
       "mailbox_full": "Your mailbox is full. Delete some mail to send again.",
       "too_many_recipients": "Too many recipients (at most 500).",
       "invalid_recipient": "One of the addresses is not valid.",
