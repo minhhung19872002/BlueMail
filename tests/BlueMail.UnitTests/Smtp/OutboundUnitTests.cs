@@ -460,4 +460,27 @@ public class SmtpClientTests
         BlueMail.Dns.CacheBound.MakeRoom(cache, "new", 10, v => v <= now, v => v);
         cache.Should().HaveCount(9).And.NotContainKey("k3", "nothing expired: the oldest tenth goes");
     }
+
+    // docs/08 BUG-334: the delivery worker tracked every domain it ever sent to, for good.
+    [Fact]
+    public void The_delivery_worker_forgets_idle_domains_past_its_bound()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var backoff = new System.Collections.Concurrent.ConcurrentDictionary<string, DateTimeOffset>(
+            Enumerable.Range(0, 10).ToDictionary(i => $"d{i}", i => i < 8 ? now.AddMinutes(-1) : now.AddMinutes(5)));
+        var rate = new System.Collections.Concurrent.ConcurrentDictionary<string, Queue<DateTimeOffset>>(
+            Enumerable.Range(0, 10).ToDictionary(i => $"d{i}", i => new Queue<DateTimeOffset>([i < 8 ? now.AddMinutes(-2) : now])));
+        var slots = new System.Collections.Concurrent.ConcurrentDictionary<string, SemaphoreSlim>(
+            Enumerable.Range(0, 10).ToDictionary(i => $"d{i}", _ => new SemaphoreSlim(2)));
+        slots["d9"].Wait(); // one connection open there
+
+        DeliveryWorker.ForgetIdleDomains(backoff, rate, slots, _ => 2, now, max: 10);
+        backoff.Keys.Should().BeEquivalentTo(["d8", "d9"], "a backoff still running stays");
+        rate.Keys.Should().BeEquivalentTo(["d8", "d9"], "a domain sent to in the last minute stays");
+        slots.Keys.Should().BeEquivalentTo(["d9"], "a slot in use stays");
+
+        var few = new System.Collections.Concurrent.ConcurrentDictionary<string, DateTimeOffset>(new Dictionary<string, DateTimeOffset> { ["old"] = now.AddDays(-1) });
+        DeliveryWorker.ForgetIdleDomains(few, new(), new(), _ => 2, now, max: 10);
+        few.Should().ContainKey("old", "below the bound nothing is scanned");
+    }
 }

@@ -111,6 +111,52 @@ public sealed class DeliveryWorker(
                ?? new DestinationLimit { DomainPattern = "*", MaxConnections = 10, MaxMessagesPerMinute = 600 };
     }
 
+    /// <summary>
+    /// Domains tracked at once (connection slots, rate, backoff). Entries were never dropped, and strangers choose domains this
+    /// process sends to (out-of-office replies): past the bound the idle ones are forgotten (BUG-334).
+    /// </summary>
+    internal const int MaxTrackedDomains = 10_000;
+
+    internal static void ForgetIdleDomains(ConcurrentDictionary<string, DateTimeOffset> backoff, ConcurrentDictionary<string, Queue<DateTimeOffset>> rate,
+        ConcurrentDictionary<string, SemaphoreSlim> slots, Func<string, int> maxConnections, DateTimeOffset now, int max = MaxTrackedDomains)
+    {
+        if (backoff.Count >= max)
+        {
+            foreach (var (d, until) in backoff)
+            {
+                if (until <= now)
+                {
+                    backoff.TryRemove(d, out _);
+                }
+            }
+        }
+
+        if (rate.Count >= max)
+        {
+            foreach (var (d, q) in rate)
+            {
+                lock (q)
+                {
+                    if (q.Count == 0 || q.Last() < now.AddMinutes(-1))
+                    {
+                        rate.TryRemove(d, out _);
+                    }
+                }
+            }
+        }
+
+        if (slots.Count >= max)
+        {
+            foreach (var (d, slot) in slots)
+            {
+                if (slot.CurrentCount >= maxConnections(d))
+                {
+                    slots.TryRemove(d, out _); // nobody holds it
+                }
+            }
+        }
+    }
+
     private bool RateAllows(string domain, int perMinute)
     {
         var q = _domainRate.GetOrAdd(domain, _ => new Queue<DateTimeOffset>());
@@ -145,6 +191,7 @@ public sealed class DeliveryWorker(
             return;
         }
 
+        ForgetIdleDomains(_domainBackoff, _domainRate, _domainSlots, d => Math.Max(1, LimitFor(d).MaxConnections), options.Clock());
         var limit = LimitFor(domain);
         if (!RateAllows(domain, Math.Max(1, limit.MaxMessagesPerMinute)))
         {
