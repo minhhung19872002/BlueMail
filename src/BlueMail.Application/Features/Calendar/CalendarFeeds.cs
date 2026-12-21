@@ -22,6 +22,33 @@ public static class CalendarFeedRules
     /// <summary>Text of the events one feed serves (titles, places, notes); later events are left out (BUG-372).</summary>
     public const int MaxFeedChars = 2_000_000;
 
+    /// <summary>The events that fit in <see cref="MaxFeedChars"/>, in order; the rest are left out.</summary>
+    public static IEnumerable<Domain.Calendar.CalendarItem> WithinBudget(IEnumerable<Domain.Calendar.CalendarItem> items, bool full)
+    {
+        var budget = (long)MaxFeedChars;
+        return items.TakeWhile(e => (budget -= 200 + (full && !e.Private ? e.Summary.Length + (e.Location?.Length ?? 0) + (e.Description?.Length ?? 0) : 0)) >= 0);
+    }
+
+    /// <summary>Calendar files are built in memory: a few at once per process, the others wait or try again (BUG-372, BUG-373).</summary>
+    public static async Task<T> GatedAsync<T>(Func<Task<T>> build, CancellationToken ct)
+    {
+        if (!await Gate.WaitAsync(TimeSpan.FromSeconds(10), ct))
+        {
+            throw new Common.AppException("rate_limited", System.Net.HttpStatusCode.TooManyRequests);
+        }
+
+        try
+        {
+            return await build();
+        }
+        finally
+        {
+            Gate.Release();
+        }
+    }
+
+    private static readonly SemaphoreSlim Gate = new(2);
+
     public static string Hash(string token) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(token)));
 
     public static string Url(BmSettings settings, string token) => settings.WebUrl + "/api/v1/calendar/feed/" + token + ".ics";
@@ -120,23 +147,8 @@ public sealed class CalendarFeedIcsHandler(BlueMailDbContext db) : IRequestHandl
             return null;
         }
 
-        // Feeds are built in memory: a few at once per process, the others try again (BUG-372).
-        if (!await Gate.WaitAsync(TimeSpan.FromSeconds(10), ct))
-        {
-            throw new Common.AppException("rate_limited", System.Net.HttpStatusCode.TooManyRequests);
-        }
-
-        try
-        {
-            return await BuildAsync(feed, user.DisplayName, allowed, ct);
-        }
-        finally
-        {
-            Gate.Release();
-        }
+        return await CalendarFeedRules.GatedAsync(() => BuildAsync(feed, user.DisplayName, allowed, ct), ct);
     }
-
-    private static readonly SemaphoreSlim Gate = new(2);
 
     private async Task<string> BuildAsync(Domain.Calendar.CalendarFeed feed, string displayName, IReadOnlyList<string> allowed, CancellationToken ct)
     {
@@ -148,8 +160,7 @@ public sealed class CalendarFeedIcsHandler(BlueMailDbContext db) : IRequestHandl
                         && e.StartAt < to && (e.RecurrenceRule != null || e.EndAt > from))
             .OrderBy(e => e.StartAt).Take(5000).ToListAsync(ct);
         var full = feed.Detail == CalendarFeedRules.Full && allowed.Contains(CalendarFeedRules.Full);
-        var budget = (long)CalendarFeedRules.MaxFeedChars;
-        var events = items.TakeWhile(e => (budget -= 200 + (full && !e.Private ? e.Summary.Length + (e.Location?.Length ?? 0) + (e.Description?.Length ?? 0) : 0)) >= 0).Select(e =>
+        var events = CalendarFeedRules.WithinBudget(items, full).Select(e =>
         {
             var ev = Calendars.ToEvent(e, "PUBLISH", []) with
             {
@@ -183,7 +194,9 @@ public sealed class ExportCalendarValidator : AbstractValidator<ExportCalendarQu
 
 public sealed class ExportCalendarHandler(BlueMailDbContext db, ICurrentUser me) : IRequestHandler<ExportCalendarQuery, string>
 {
-    public async Task<string> Handle(ExportCalendarQuery q, CancellationToken ct)
+    public Task<string> Handle(ExportCalendarQuery q, CancellationToken ct) => CalendarFeedRules.GatedAsync(() => BuildAsync(q, ct), ct);
+
+    private async Task<string> BuildAsync(ExportCalendarQuery q, CancellationToken ct)
     {
         var (from, to) = (q.From.ToUniversalTime(), q.To.ToUniversalTime());
         var user = await db.Users.AsNoTracking().Where(u => u.Id == me.UserId).Select(u => u.DisplayName).FirstAsync(ct);
@@ -197,7 +210,7 @@ public sealed class ExportCalendarHandler(BlueMailDbContext db, ICurrentUser me)
                                  || Recurrence.Expand(e.StartAt, e.EndAt - e.StartAt, RecurrenceRule.Parse(e.RecurrenceRule), CalendarLimits.Zone(e.TimeZone), from, to, e.ExceptionDates, budget).Count > 0)
             .ToList();
         var full = q.Detail == CalendarFeedRules.Full;
-        var events = items.Select(e => (Calendars.ToEvent(e, "PUBLISH", []) with
+        var events = CalendarFeedRules.WithinBudget(items, full).Select(e => (Calendars.ToEvent(e, "PUBLISH", []) with
         {
             Organizer = null,
             Summary = full && !e.Private ? e.Summary : "Busy",

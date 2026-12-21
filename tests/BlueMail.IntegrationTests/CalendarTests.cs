@@ -499,6 +499,13 @@ public class CalendarTests(StackFixture stack)
             ics.Should().Contain("SUMMARY:Event 0", "the first events are served");
             ics.Length.Should().BeLessThan(max + max / 4, "the text of the events is bounded");
             ics.Should().NotContain($"SUMMARY:Event {count - 1}\r\n");
+
+            // BUG-373: "E-mail Calendar" built the same file (up to 2000 events) for the signed-in person, as often as asked.
+            var from = Uri.EscapeDataString(DateTimeOffset.UtcNow.ToString("O"));
+            var to = Uri.EscapeDataString(DateTimeOffset.UtcNow.AddDays(60).ToString("O"));
+            var exported = await (await api.GetAsync($"/api/v1/calendar/export.ics?from={from}&to={to}&detail=FULL")).Content.ReadAsStringAsync();
+            exported.Should().Contain("SUMMARY:Event 0");
+            exported.Length.Should().BeLessThan(max + max / 4, "the text of the events is bounded");
         }
         finally
         {

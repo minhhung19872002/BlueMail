@@ -20,6 +20,7 @@
 - Sau BUG-250..258: fuzz `smtp` 60 giây (seed 20261221), `imap` và `dkim` 90 giây (seed 20261222) sạch; interop DKIM với dkimpy 10/10.
 - Fuzz 17 đích × 240 giây với seed 20261221 sạch (2026-12-21, sau BUG-360..366, gồm MX đổi thứ tự feedback).
 - Fuzz 17 đích × 30 giây với seed 20261220 sạch (2026-12-20); e2e đủ bộ (trừ org-apps, migration-real) xanh ở 1366/375 px sau react-router 7.
+- BUG-373: Xuất lịch thành tệp dùng chung trần và cổng với lịch công khai.
 - BUG-372: Lịch công khai có trần 2 triệu ký tự và tối đa 2 lượt dựng cùng lúc mỗi tiến trình.
 - BUG-371: Bắt tay TLS (SMTP ra ngoài, IMAP nhập), ghi SMTP và lời chào IMAP có hạn; việc nhập quá hạn thành FAILED.
 - BUG-370: Một hộp thư tin tối đa 2000 người gửi ảnh, quên người cũ nhất.
