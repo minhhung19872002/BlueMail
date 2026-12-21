@@ -2,6 +2,7 @@ using BlueID.AspNetCore;
 using BlueMail.Infrastructure.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging;
 using StackExchange.Redis;
 
 namespace BlueMail.Application.Features.BlueId;
@@ -74,10 +75,12 @@ public sealed class BlueIdMailRevocations(IConnectionMultiplexer? valkey = null)
 
 /// <summary>
 /// The package's revocations (contract 7.5: a user's tokens issued at or before an event, a session's, a suspended tenant's) kept in
-/// Valkey instead of one process's memory: the API process receives the events, IMAP and SMTP submission check bearer sign-ins
-/// against them, and a restart of the API (every deployment) forgets nothing (BUG-357). Without Valkey (unit tests): in memory.
+/// Valkey as well as this process's memory: the API process receives the events, IMAP and SMTP submission check bearer sign-ins
+/// against them, and a restart of the API (every deployment) forgets nothing (BUG-357). When Valkey cannot be reached, this process's
+/// own memory answers, as before: the API keeps working (it is built to, see ActivityRecorder) and refuses what it was told itself.
 /// </summary>
-public sealed class SharedBlueIdRevocations(Microsoft.Extensions.Options.IOptions<BlueIdOptions> options, IConnectionMultiplexer? valkey = null) : IBlueIdRevocations
+public sealed class SharedBlueIdRevocations(Microsoft.Extensions.Options.IOptions<BlueIdOptions> options,
+    Microsoft.Extensions.Logging.ILogger<SharedBlueIdRevocations>? log = null, IConnectionMultiplexer? valkey = null) : IBlueIdRevocations
 {
     private readonly InMemoryRevocations _local = new(options, TimeProvider.System);
 
@@ -114,60 +117,65 @@ public sealed class SharedBlueIdRevocations(Microsoft.Extensions.Options.IOption
             : null;
     }
 
-    public async Task RevokeUserAsync(string tid, string sub, DateTimeOffset toe, string reason, CancellationToken ct)
+    /// <summary>Writes to Valkey; a failure is logged (this process still knows it, other processes learn the stamp change).</summary>
+    private async Task ShareAsync(Func<IDatabase, Task> write)
     {
         if (valkey is null)
         {
-            await _local.RevokeUserAsync(tid, sub, toe, reason, ct);
             return;
         }
 
-        await valkey.GetDatabase().ScriptEvaluateAsync(KeepNewest, [UserKey(sub)],
-            [toe.ToUnixTimeSeconds(), reason, (long)Retention.TotalSeconds]);
+        try
+        {
+            await write(valkey.GetDatabase());
+        }
+        catch (RedisException e)
+        {
+            log?.LogError(e, "A BlueID revocation could not be shared through Valkey; this process keeps it");
+        }
+    }
+
+    public async Task RevokeUserAsync(string tid, string sub, DateTimeOffset toe, string reason, CancellationToken ct)
+    {
+        await _local.RevokeUserAsync(tid, sub, toe, reason, ct);
+        await ShareAsync(db => db.ScriptEvaluateAsync(KeepNewest, [UserKey(sub)], [toe.ToUnixTimeSeconds(), reason, (long)Retention.TotalSeconds]));
     }
 
     public async Task RevokeSessionsAsync(IEnumerable<string> sids, DateTimeOffset toe, string reason, CancellationToken ct)
     {
-        if (valkey is null)
+        var list = sids.ToList();
+        await _local.RevokeSessionsAsync(list, toe, reason, ct);
+        await ShareAsync(async db =>
         {
-            await _local.RevokeSessionsAsync(sids, toe, reason, ct);
-            return;
-        }
-
-        var db = valkey.GetDatabase();
-        foreach (var sid in sids)
-        {
-            await db.StringSetAsync(SessionKey(sid), Value(toe, reason), Retention);
-        }
+            foreach (var sid in list)
+            {
+                await db.StringSetAsync(SessionKey(sid), Value(toe, reason), Retention);
+            }
+        });
     }
 
     public async Task SuspendTenantAsync(string tid, DateTimeOffset toe, CancellationToken ct)
     {
-        if (valkey is null)
-        {
-            await _local.SuspendTenantAsync(tid, toe, ct);
-            return;
-        }
-
-        await valkey.GetDatabase().StringSetAsync(TenantKey(tid), Value(toe, "tenant_suspended")); // kept until resumed
+        await _local.SuspendTenantAsync(tid, toe, ct);
+        await ShareAsync(db => db.StringSetAsync(TenantKey(tid), Value(toe, "tenant_suspended"))); // kept until resumed
     }
 
     public async Task ResumeTenantAsync(string tid, CancellationToken ct)
     {
-        if (valkey is null)
-        {
-            await _local.ResumeTenantAsync(tid, ct);
-            return;
-        }
-
-        await valkey.GetDatabase().KeyDeleteAsync(TenantKey(tid));
+        await _local.ResumeTenantAsync(tid, ct);
+        await ShareAsync(db => db.KeyDeleteAsync(TenantKey(tid)));
     }
 
     public async Task<Revocation?> CheckAsync(System.Security.Claims.ClaimsPrincipal token, CancellationToken ct)
     {
+        if (await _local.CheckAsync(token, ct) is { } here)
+        {
+            return here;
+        }
+
         if (valkey is null)
         {
-            return await _local.CheckAsync(token, ct);
+            return null;
         }
 
         var tid = token.FindFirst("tid")?.Value;
@@ -189,13 +197,22 @@ public sealed class SharedBlueIdRevocations(Microsoft.Extensions.Options.IOption
             list.Add(UserKey(sub));
         }
 
-        var keys = list.ToArray();
-        if (keys.Length == 0)
+        if (list.Count == 0)
         {
             return null;
         }
 
-        var values = await valkey.GetDatabase().StringGetAsync(keys);
+        RedisValue[] values;
+        try
+        {
+            values = await valkey.GetDatabase().StringGetAsync(list.ToArray());
+        }
+        catch (RedisException e)
+        {
+            log?.LogWarning(e, "BlueID revocations in Valkey cannot be read now; this process's own are used");
+            return null;
+        }
+
         var i = 0;
         var tenant = tid is null ? null : Parse(values[i++]);
         var session = sid is null ? null : Parse(values[i++]);
