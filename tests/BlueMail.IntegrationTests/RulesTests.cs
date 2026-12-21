@@ -634,6 +634,33 @@ public partial class RulesTests(StackFixture stack)
             .ExecuteUpdateAsync(f => f.SetProperty(x => x.TargetEmail, "tuan@bluemail.test")));
         var forwarded = await Receive(email, $"From: x@partner.test\nTo: {email}\nSubject: gone {tag}\nMessage-ID: <g{tag}@t>\n\nx\n", "x@partner.test");
         (await Labels(forwarded)).Should().Contain(SystemLabels.Trash, "a forward that went keeps \"don't keep a copy\"");
+
+        // BUG-401: the forward was dropped by the policy only after the mail had gone to Trash, where nothing brought it back; and a
+        // domain added to the tenant but never verified counted as inside for that policy (mail is not routed to it as ours).
+        var unverified = $"unverified-{tag}.test";
+        await Db(async db =>
+        {
+            db.Domains.Add(new BlueMail.Domain.Tenants.TenantDomain { TenantId = tenant, Domain = unverified });
+            return await db.SaveChangesAsync();
+        });
+        using var admin = await Client("lan@bluemail.test");
+        (await admin.PutAsJsonAsync("/api/v1/admin/policies/allow_external_forwarding", new { value = false })).EnsureSuccessStatusCode();
+        try
+        {
+            foreach (var (target, n) in new[] { ("out@partner.test", "a"), ($"out@{unverified}", "b") })
+            {
+                await Db(db => db.ForwardingAddresses.IgnoreQueryFilters().Where(f => f.UserId == user)
+                    .ExecuteUpdateAsync(f => f.SetProperty(x => x.TargetEmail, target)));
+                var kept = await Receive(email, $"From: x@partner.test\nTo: {email}\nSubject: kept {n} {tag}\nMessage-ID: <k{n}{tag}@t>\n\nx\n", "x@partner.test");
+                (await Labels(kept)).Should().Contain(SystemLabels.Inbox, $"forwarding to {target} is not allowed: the mail stays in sight")
+                    .And.NotContain(SystemLabels.Trash);
+            }
+        }
+        finally
+        {
+            (await admin.PutAsJsonAsync("/api/v1/admin/policies/allow_external_forwarding", new { value = (bool?)null })).EnsureSuccessStatusCode();
+            await Db(db => db.Domains.IgnoreQueryFilters().Where(d => d.Domain == unverified).ExecuteDeleteAsync());
+        }
     }
 
     [Fact]

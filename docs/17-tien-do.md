@@ -20,6 +20,7 @@
 - Sau BUG-250..258: fuzz `smtp` 60 giây (seed 20261221), `imap` và `dkim` 90 giây (seed 20261222) sạch; interop DKIM với dkimpy 10/10.
 - Fuzz 17 đích × 240 giây với seed 20261221 sạch (2026-12-21, sau BUG-360..366, gồm MX đổi thứ tự feedback).
 - Fuzz 17 đích × 30 giây với seed 20261220 sạch (2026-12-20); e2e đủ bộ (trừ org-apps, migration-real) xanh ở 1366/375 px sau react-router 7.
+- BUG-401: Chuyển tiếp bị chính sách chặn không còn để thư trong Thùng rác; miền chưa xác minh không tính là nội bộ.
 - BUG-400: Tệp tải lên chỉ được giữ bởi bản nháp của chính chủ; ước lượng cỡ khi gửi chỉ xem tệp của mình. Fuzz icalendar, contacts 150 s (seed 20261223) sạch sau BUG-398.
 - BUG-399: Kết nối hub đang mở được kiểm lại khi mất quyền/thu hồi phiên (như IMAP); thành viên chỉ quyền gửi không theo dõi được.
 - BUG-398: Tham số PARTSTAT/ROLE, RECURRENCE-ID và địa chỉ trong lời mời của người lạ không chèn được vào iCalendar mình gửi.

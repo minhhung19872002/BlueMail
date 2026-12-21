@@ -628,7 +628,7 @@ public sealed class AddForwardingHandler(BlueMailDbContext db, ICurrentUser me, 
         }
 
         var domain = target[(target.LastIndexOf('@') + 1)..];
-        var internalDomain = await db.Domains.AnyAsync(d => d.Domain == domain, ct);
+        var internalDomain = await db.Domains.AnyAsync(d => d.Domain == domain && d.VerifiedAt != null, ct); // BUG-401
         var allowed = await policies.BoolAsync(me.TenantId, await policies.OrgUnitOfAsync(me.UserId, ct), Admin.Policies.PolicyKeys.AllowExternalForwarding, ct);
         if (!internalDomain && !allowed)
         {

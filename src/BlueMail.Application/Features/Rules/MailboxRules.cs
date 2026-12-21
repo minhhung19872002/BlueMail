@@ -234,6 +234,7 @@ public sealed class MailboxRules(BlueMailDbContext db, PgMailStore store, System
         }
 
         // 4. Automatic forwarding (never for spam, as Gmail).
+        string? instead = null;
         if (userId is { } owner2 && !spam)
         {
             var active = await db.ForwardingAddresses.IgnoreQueryFilters().AsNoTracking()
@@ -244,14 +245,21 @@ public sealed class MailboxRules(BlueMailDbContext db, PgMailStore store, System
                 forwards.Add(active.TargetEmail);
                 if (!active.KeepCopy && !labels.Contains(SystemLabels.Trash))
                 {
-                    labels.RemoveAll(l => l is SystemLabels.Inbox);
-                    labels.Add(SystemLabels.Trash);
-                    forwardedInstead = active.TargetEmail;
+                    instead = active.TargetEmail;
                 }
             }
         }
 
         var verified = forwards.Count == 0 || userId is null ? [] : await VerifiedTargetsAsync(tenant, userId.Value, forwards, ct);
+        // "Don't keep a copy" only for a forward that is allowed to go: one the policy dropped left the mail in Trash, where nothing
+        // brought it back (BUG-401).
+        if (instead is not null && verified.Contains(instead, StringComparer.OrdinalIgnoreCase))
+        {
+            labels.RemoveAll(l => l is SystemLabels.Inbox);
+            labels.Add(SystemLabels.Trash);
+            forwardedInstead = instead;
+        }
+
         var vacation = userId is { } owner3 && !spam && !labels.Contains(SystemLabels.Trash)
                        && (!turnedOff || await db.Vacations.IgnoreQueryFilters().AnyAsync(v => v.UserId == owner3 && v.TenantId == tenant && v.AdminSetAt != null, ct));
         var isImportant = important ?? (!spam && (org?.Important ?? false));
@@ -621,7 +629,9 @@ public sealed class MailboxRules(BlueMailDbContext db, PgMailStore store, System
             return ok;
         }
 
-        var domains = await db.Domains.IgnoreQueryFilters().AsNoTracking().Where(d => d.TenantId == tenant && d.DeletedAt == null).Select(d => d.Domain).ToListAsync(ct);
+        // Only verified domains are inside: mail is routed as ours only to them (RecipientResolver), an added one is not yet (BUG-401).
+        var domains = await db.Domains.IgnoreQueryFilters().AsNoTracking().Where(d => d.TenantId == tenant && d.DeletedAt == null && d.VerifiedAt != null)
+            .Select(d => d.Domain).ToListAsync(ct);
         return ok.Where(t => domains.Contains(t[(t.LastIndexOf('@') + 1)..])).ToList();
     }
 

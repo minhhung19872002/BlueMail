@@ -384,7 +384,7 @@ public sealed class PatchCenterCardHandler(BlueMailDbContext db, ICurrentUser me
 
                 // An address outside the organisation only when its policy allows forwarding out (as the user's own settings).
                 var domain = address[(address.IndexOf('@') + 1)..];
-                var own = await db.Domains.AnyAsync(d => d.Domain == domain, ct);
+                var own = await db.Domains.AnyAsync(d => d.Domain == domain && d.VerifiedAt != null, ct); // BUG-401
                 if (!own && !await new PolicyService(db).BoolAsync(s.User!.TenantId, s.User.OrgUnitId, PolicyKeys.AllowExternalForwarding, ct))
                 {
                     return null;
