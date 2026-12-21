@@ -1049,6 +1049,13 @@ namespace BlueMail.Infrastructure.Persistence.Migrations
                     b.HasIndex("TenantId", "RequestedBy")
                         .HasDatabaseName("ix_data_exports_tenant_id_requested_by");
 
+                    b.HasIndex("TenantId", "RequestedBy", "Kind", "SubjectUserId")
+                        .IsUnique()
+                        .HasDatabaseName("ux_data_exports_one_active")
+                        .HasFilter("status IN ('QUEUED', 'RUNNING')");
+
+                    NpgsqlIndexBuilderExtensions.AreNullsDistinct(b.HasIndex("TenantId", "RequestedBy", "Kind", "SubjectUserId"), false);
+
                     b.ToTable("data_exports", "compliance");
                 });
 

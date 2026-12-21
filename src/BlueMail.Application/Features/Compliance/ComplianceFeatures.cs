@@ -321,7 +321,16 @@ internal static class Exports
         }
 
         db.DataExports.Add(e);
-        await db.SaveChangesAsync(ct);
+        try
+        {
+            await db.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateException x) when (x.InnerException is Npgsql.PostgresException { SqlState: Npgsql.PostgresErrorCodes.UniqueViolation })
+        {
+            db.ChangeTracker.Clear();
+            throw AppException.Conflict("export_running"); // asked at once: the check above saw none of the others (DB rule, BUG-350)
+        }
+
         return e.Id;
     }
 }

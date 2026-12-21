@@ -77,6 +77,21 @@ public class ComplianceMigrationTests(StackFixture stack)
     private static readonly object Imap = new { host = "127.0.0.1", port = StackFixture.DoitacImapPort, tls = "IMPLICIT", username = "nguon@doitac.test", password = "Doitac-Imap-Dev-1" };
 
     [Fact]
+    public async Task Download_my_data_runs_once_at_a_time_even_when_asked_in_parallel()
+    {
+        // BUG-350: the "one export at a time" check read and then inserted; requests at once each queued a copy of the whole mailbox.
+        var (tenant, _, _) = await Who("thao@bluemail.test");
+        var email = "export-" + Guid.NewGuid().ToString("N")[..8] + "@bluemail.test";
+        var sub = await stack.SignInNewPersonAsync(tenant, email);
+        using var api = stack.BlueIdClient(stack.BlueId.UserToken(sub.ToString(), tenant.ToString(), email, licenses: ["mail.standard"]));
+        var answers = await Task.WhenAll(Enumerable.Range(0, 8).Select(_ => Task.Run(() => api.PostAsync("/api/v1/me/export", null))));
+        answers.Count(r => r.StatusCode == HttpStatusCode.OK).Should().Be(1, string.Join(",", answers.Select(r => (int)r.StatusCode)));
+        answers.Count(r => r.StatusCode == HttpStatusCode.Conflict).Should().Be(7);
+        var userId = await Db(db => db.Users.IgnoreQueryFilters().Where(u => u.PrimaryEmail == email).Select(u => u.Id).SingleAsync());
+        (await Db(db => db.DataExports.IgnoreQueryFilters().CountAsync(x => x.RequestedBy == userId))).Should().Be(1);
+    }
+
+    [Fact]
     public async Task Trying_a_mail_server_sign_in_is_limited_per_person_so_BlueMail_is_no_password_guesser()
     {
         // BUG-347: every try signs in to a server of the caller's choice; without a bound one person could guess passwords there

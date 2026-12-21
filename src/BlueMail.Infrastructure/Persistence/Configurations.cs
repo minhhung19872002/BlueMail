@@ -1172,6 +1172,9 @@ internal sealed class DataExportConfig : IEntityTypeConfiguration<BlueMail.Domai
         b.Property(x => x.Sha256).HasMaxLength(64);
         b.HasIndex(x => new { x.Status, x.CreatedAt });
         b.HasIndex(x => new { x.TenantId, x.RequestedBy });
+        // One export of a kind and subject at a time per requester (BUG-350); eDiscovery and tenant exports have no subject.
+        b.HasIndex(x => new { x.TenantId, x.RequestedBy, x.Kind, x.SubjectUserId }).IsUnique().AreNullsDistinct(false)
+            .HasFilter("status IN ('QUEUED', 'RUNNING')").HasDatabaseName("ux_data_exports_one_active");
     }
 }
 
