@@ -77,6 +77,34 @@ public class ComplianceMigrationTests(StackFixture stack)
     private static readonly object Imap = new { host = "127.0.0.1", port = StackFixture.DoitacImapPort, tls = "IMPLICIT", username = "nguon@doitac.test", password = "Doitac-Imap-Dev-1" };
 
     [Fact]
+    public async Task Trying_a_mail_server_sign_in_is_limited_per_person_so_BlueMail_is_no_password_guesser()
+    {
+        // BUG-347: every try signs in to a server of the caller's choice; without a bound one person could guess passwords there
+        // at the API's rate (600 a minute) from BlueMail's address.
+        var (tenant, _, _) = await Who("thao@bluemail.test");
+        async Task<HttpClient> Fresh()
+        {
+            var email = "imaptry-" + Guid.NewGuid().ToString("N")[..8] + "@bluemail.test";
+            var sub = await stack.SignInNewPersonAsync(tenant, email);
+            return stack.BlueIdClient(stack.BlueId.UserToken(sub.ToString(), tenant.ToString(), email, licenses: ["mail.standard"]));
+        }
+
+        var source = new { host = "127.0.0.1", port = 25, tls = "IMPLICIT", username = "someone@doitac.test", password = "guess" };
+        using var api = await Fresh();
+        for (var i = 0; i < 20; i++)
+        {
+            var r = await api.PostAsJsonAsync("/api/v1/me/imports/test", source);
+            r.StatusCode.Should().Be(HttpStatusCode.OK, $"try {i + 1} of the hour");
+        }
+
+        var over = await api.PostAsJsonAsync("/api/v1/me/imports/test", source);
+        over.StatusCode.Should().Be(HttpStatusCode.TooManyRequests, await over.Content.ReadAsStringAsync());
+        (await api.PostAsJsonAsync("/api/v1/me/imports", source)).StatusCode.Should().Be(HttpStatusCode.TooManyRequests, "starting an import tries too");
+        using var other = await Fresh();
+        (await other.PostAsJsonAsync("/api/v1/me/imports/test", source)).StatusCode.Should().Be(HttpStatusCode.OK, "the bound is per person");
+    }
+
+    [Fact]
     public async Task Imap_import_keeps_folders_flags_dates_and_never_imports_twice()
     {
         Tools("python", "/work/tests/interop/imap_source.py", "populate").Code.Should().Be(0, "the dev compose (doitac + tools) must be running");

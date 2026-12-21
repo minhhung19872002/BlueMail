@@ -14,6 +14,7 @@ using FluentValidation;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
+using StackExchange.Redis;
 
 namespace BlueMail.Application.Features.Migration;
 
@@ -79,6 +80,32 @@ public sealed class ImapSourceValidator : AbstractValidator<ImapSourceDto>
 
 public sealed record TestImapSourceCommand(ImapSourceDto Source) : IRequest<ImapTestResult>;
 
+/// <summary>
+/// Sign-ins one person makes BlueMail try on a mail server of their choice (a test, or an import into their own mailbox): counted
+/// per hour in Valkey. Each answer says whether the password was right, so without a bound BlueMail's address would guess
+/// passwords for anyone at the API's rate (BUG-347).
+/// </summary>
+public static class ImportTries
+{
+    public const int MaxPerHour = 20;
+
+    public static async Task CountAsync(IConnectionMultiplexer valkey, Guid tenantId, Guid userId)
+    {
+        var key = $"bm:imaptry:{tenantId:N}:{userId:N}:{DateTimeOffset.UtcNow:yyyyMMddHH}";
+        var store = valkey.GetDatabase();
+        var count = await store.StringIncrementAsync(key);
+        if (count == 1)
+        {
+            await store.KeyExpireAsync(key, TimeSpan.FromHours(2));
+        }
+
+        if (count > MaxPerHour)
+        {
+            throw new AppException("rate_limited", System.Net.HttpStatusCode.TooManyRequests);
+        }
+    }
+}
+
 public sealed record ImapTestResult(bool Ok, string? Error, int Folders, long Messages, bool Gmail);
 
 public sealed class TestImapSourceValidator : AbstractValidator<TestImapSourceCommand>
@@ -86,10 +113,12 @@ public sealed class TestImapSourceValidator : AbstractValidator<TestImapSourceCo
     public TestImapSourceValidator() => RuleFor(x => x.Source).SetValidator(new ImapSourceValidator());
 }
 
-public sealed class TestImapSourceHandler(ImportOptions options, M365AppTokens tokens) : IRequestHandler<TestImapSourceCommand, ImapTestResult>
+public sealed class TestImapSourceHandler(ImportOptions options, M365AppTokens tokens, ICurrentUser me, IConnectionMultiplexer valkey)
+    : IRequestHandler<TestImapSourceCommand, ImapTestResult>
 {
     public async Task<ImapTestResult> Handle(TestImapSourceCommand c, CancellationToken ct)
     {
+        await ImportTries.CountAsync(valkey, me.TenantId, me.UserId);
         var s = c.Source;
         var (address, error) = await options.CheckAsync(s.Host.Trim(), s.Port, ct);
         if (address is null)
@@ -143,12 +172,17 @@ public sealed class StartImapImportValidator : AbstractValidator<StartImapImport
     public StartImapImportValidator() => RuleFor(x => x.Source).SetValidator(new ImapSourceValidator());
 }
 
-public sealed class StartImapImportHandler(BlueMailDbContext db, ICurrentUser me, ImportOptions options, TenantKeyProvider keys, AuditWriter audit)
-    : IRequestHandler<StartImapImportCommand, Guid>
+public sealed class StartImapImportHandler(BlueMailDbContext db, ICurrentUser me, ImportOptions options, TenantKeyProvider keys, AuditWriter audit,
+    IConnectionMultiplexer valkey) : IRequestHandler<StartImapImportCommand, Guid>
 {
     public async Task<Guid> Handle(StartImapImportCommand c, CancellationToken ct)
     {
         var user = await ImportTarget.ResolveAsync(db, me, c.UserId, ct);
+        if (user.Id == me.UserId)
+        {
+            await ImportTries.CountAsync(valkey, me.TenantId, me.UserId); // a migration administrator moving many mailboxes is not bounded here
+        }
+
         var s = c.Source;
         if ((await options.CheckAsync(s.Host.Trim(), s.Port, ct)).Error is { } error)
         {

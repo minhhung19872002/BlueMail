@@ -19,6 +19,7 @@
 - BUG-234: quyền chỉ gửi trên hộp thư dùng chung không còn thấy người gửi gần đây và danh sách tạm ẩn; rà 137 endpoint `[SelfGuarded]` không thấy lỗi nặng hơn. Nhóm 5, 6 xanh.
 - Sau BUG-250..258: fuzz `smtp` 60 giây (seed 20261221), `imap` và `dkim` 90 giây (seed 20261222) sạch; interop DKIM với dkimpy 10/10.
 - Fuzz 17 đích × 30 giây với seed 20261220 sạch (2026-12-20); e2e đủ bộ (trừ org-apps, migration-real) xanh ở 1366/375 px sau react-router 7.
+- BUG-347: Thử đăng nhập máy chủ IMAP để nhập thư bị giới hạn 20 lần mỗi giờ mỗi người (BlueMail không còn bị dùng để dò mật khẩu máy chủ khác).
 - BUG-346: Khoá làm mới token theo phiên BlueID được gỡ khi không còn ai dùng (bộ nhớ API không tăng mãi theo số lần đăng nhập).
 - BUG-345: Quản trị viên quyết định việc công khai lịch (chính sách `calendar_publishing`, `calendar_publishing_details`; mặc định chỉ giờ bận), áp cả cho liên kết đã tạo.
 - BUG-344: Danh bạ chỉ đưa thư vào tab Chính và đánh dấu quan trọng khi From được xác nhận (DMARC, hoặc DKIM/SPF của chính miền From).
