@@ -327,6 +327,41 @@ public class SendingTests(StackFixture stack)
         }
     }
 
+    /// <summary>
+    /// BUG-411: uploads past their two days were not counted, though a draft naming them keeps them stored (the collector leaves
+    /// them): 20 GB more every two days, outside every quota.
+    /// </summary>
+    [Fact]
+    public async Task Uploads_kept_by_a_draft_after_they_expire_still_count_toward_the_limit()
+    {
+        using var api = await Client("ngoc@bluemail.test");
+        async Task<HttpResponseMessage> Create(long length)
+        {
+            var create = new HttpRequestMessage(HttpMethod.Post, "/api/v1/uploads");
+            create.Headers.Add("Tus-Resumable", "1.0.0");
+            create.Headers.Add("Upload-Length", length.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            create.Headers.Add("Upload-Metadata", "filename " + Convert.ToBase64String("kept.bin"u8.ToArray()));
+            return await api.SendAsync(create);
+        }
+
+        var first = await Create(1);
+        first.IsSuccessStatusCode.Should().BeTrue();
+        var id = (await Data(first)).GetProperty("id").GetGuid();
+        try
+        {
+            // What two days and a draft naming it leave: expired, still stored, as big as the limit.
+            await Db(db => db.Uploads.IgnoreQueryFilters().Where(u => u.Id == id).ExecuteUpdateAsync(s => s
+                .SetProperty(u => u.ExpiresAt, DateTimeOffset.UtcNow.AddDays(-1)).SetProperty(u => u.Length, BlueMail.Application.Features.Sending.UploadService.MaxOpenBytes)));
+            var more = await Create(1);
+            more.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+            (await more.Content.ReadAsStringAsync()).Should().Contain("uploads_too_large");
+        }
+        finally
+        {
+            await Db(db => db.Uploads.IgnoreQueryFilters().Where(u => u.Id == id).ExecuteUpdateAsync(s => s.SetProperty(u => u.DeletedAt, DateTimeOffset.UtcNow)));
+        }
+    }
+
     [Fact]
     public async Task A_tus_part_with_a_wrong_checksum_is_refused_and_the_upload_resumes_from_where_it_was()
     {

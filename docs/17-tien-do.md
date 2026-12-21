@@ -20,6 +20,7 @@
 - Sau BUG-250..258: fuzz `smtp` 60 giây (seed 20261221), `imap` và `dkim` 90 giây (seed 20261222) sạch; interop DKIM với dkimpy 10/10.
 - Fuzz 17 đích × 240 giây với seed 20261221 sạch (2026-12-21, sau BUG-360..366, gồm MX đổi thứ tự feedback).
 - Fuzz 17 đích × 30 giây với seed 20261220 sạch (2026-12-20); e2e đủ bộ (trừ org-apps, migration-real) xanh ở 1366/375 px sau react-router 7.
+- BUG-411: Upload quá hạn mà bản nháp giữ vẫn tính vào giới hạn.
 - BUG-410: PATCH tus thua cuộc đua không còn ghi đè phần đã quét. Còn: upload quá hạn bản nháp giữ lại không bị giới hạn.
 - BUG-409: Ngân sách đọc theo giờ cho mỗi link thư mật.
 - BUG-408: Link ký và token WOPI không còn mang security stamp thô.

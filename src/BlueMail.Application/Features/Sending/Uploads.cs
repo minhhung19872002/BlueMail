@@ -36,13 +36,15 @@ public sealed class UploadService(BlueMailDbContext db, UploadStore store, IFile
 
         // Counted and added under a lock of the person: requests at once each saw nothing held and each took 2 GB (BUG-307).
         await using var tx = await Common.PersonLock.BeginAsync(db, "uploads", me.UserId, ct);
-        var open = await db.Uploads.CountAsync(u => u.UserId == me.UserId && u.ExpiresAt > DateTimeOffset.UtcNow, ct);
+        // Everything still stored counts, expired or not: a draft naming an upload keeps it past its two days (the collector leaves it),
+        // and counting only the unexpired let a person keep 20 GB more every two days (BUG-411).
+        var open = await db.Uploads.CountAsync(u => u.UserId == me.UserId && u.DeletedAt == null, ct);
         if (open >= MaxOpenUploads)
         {
             throw AppException.BadRequest("too_many_uploads");
         }
 
-        var held = await db.Uploads.Where(u => u.UserId == me.UserId && u.ExpiresAt > DateTimeOffset.UtcNow).SumAsync(u => (long?)u.Length, ct) ?? 0;
+        var held = await db.Uploads.Where(u => u.UserId == me.UserId && u.DeletedAt == null).SumAsync(u => (long?)u.Length, ct) ?? 0;
         if (held + length > MaxOpenBytes)
         {
             throw AppException.BadRequest("uploads_too_large");
