@@ -140,7 +140,12 @@ internal static class BlueIdBff
 
             return Results.Challenge(props, [OidcScheme]);
         }).AllowAnonymous();
-        app.MapGet("/signout", () => Results.SignOut(new AuthenticationProperties { RedirectUri = "/" }, [CookieScheme, OidcScheme])).AllowAnonymous();
+        // A GET (the app navigates to it) with a SameSite=Lax cookie: a page of another site, or of another app of the same site, that
+        // sent the browser here ended the session and BlueID's (BUG-355). Browsers say where a navigation came from; only the app's
+        // own pages ("same-origin") and an address typed in ("none", or an old browser without the header) sign out.
+        app.MapGet("/signout", (HttpContext http) => http.Request.Headers["Sec-Fetch-Site"].ToString() is "cross-site" or "same-site"
+            ? Results.Redirect("/")
+            : Results.SignOut(new AuthenticationProperties { RedirectUri = "/" }, [CookieScheme, OidcScheme])).AllowAnonymous();
         // A logout token is a few KB; the form of anyone calling here is not read past that (BUG-290).
         app.MapPost("/blueid/backchannel-logout", BackchannelLogoutAsync).AllowAnonymous().DisableAntiforgery();
     }

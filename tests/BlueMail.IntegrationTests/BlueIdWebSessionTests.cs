@@ -71,6 +71,31 @@ public sealed class BlueIdWebSessionTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task Another_site_cannot_sign_the_person_out()
+    {
+        // BUG-355: /signout is a GET and the cookie is SameSite=Lax, so a page anywhere that sent the browser to it ended the
+        // person's BlueMail session (and asked BlueID to end theirs). Browsers say where a navigation came from (Sec-Fetch-Site).
+        var (web, _) = await SignInAsync();
+        using (web)
+        {
+            foreach (var from in new[] { "cross-site", "same-site" })
+            {
+                using var forged = new HttpRequestMessage(HttpMethod.Get, "/signout");
+                forged.Headers.Add("Sec-Fetch-Site", from);
+                var r = await web.SendAsync(forged);
+                r.StatusCode.Should().Be(HttpStatusCode.Redirect, from);
+                r.Headers.Location!.OriginalString.Should().Be("/", from);
+                (await web.GetAsync("/api/v1/me")).StatusCode.Should().Be(HttpStatusCode.OK, $"a {from} page did not end the session");
+            }
+
+            using var own = new HttpRequestMessage(HttpMethod.Get, "/signout");
+            own.Headers.Add("Sec-Fetch-Site", "same-origin");
+            await web.SendAsync(own);
+            (await web.GetAsync("/api/v1/me")).StatusCode.Should().Be(HttpStatusCode.Unauthorized, "the app's own sign-out ends it");
+        }
+    }
+
+    [Fact]
     public async Task The_mail_hub_uses_the_same_session()
     {
         var (web, _) = await SignInAsync();
