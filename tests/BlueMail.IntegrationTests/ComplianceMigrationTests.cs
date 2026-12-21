@@ -519,6 +519,30 @@ public class ComplianceMigrationTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task Copies_of_one_message_record_a_bounded_number_of_source_keys()
+    {
+        // BUG-369: a copy of a message already imported is merged (no quota) yet recorded under its own source key: a source
+        // offering one message at any number of positions or UIDs grew migration.imported_messages without end.
+        var max = BlueMail.Application.Features.Migration.ImportLimits.MaxKeysPerMessage;
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        using var file = new MemoryStream();
+        for (var i = 0; i < max + 10; i++)
+        {
+            await Mbox.WriteMessageAsync(file, "a@x.test", DateTimeOffset.UtcNow,
+                new MemoryStream(Encoding.UTF8.GetBytes($"From: a@x.test\r\nSubject: copies {tag}\r\nMessage-ID: <c{tag}@x>\r\n\r\nHello\r\n")), default);
+        }
+
+        using var api = await Client("ngoc@bluemail.test");
+        var upload = await UploadAsync("ngoc@bluemail.test", $"copies-{tag}.mbox", file.ToArray());
+        var id = (await Data(await api.PostAsJsonAsync("/api/v1/me/imports/file", new { uploadId = upload }))).GetGuid();
+        var job = await WaitJob(api, "/api/v1/me/imports", id);
+        (job.GetProperty("status").GetString(), job.GetProperty("failed").GetInt32()).Should().Be(("DONE", 0));
+        var (_, _, mailbox) = await Who("ngoc@bluemail.test");
+        var message = await Db(db => db.Messages.IgnoreQueryFilters().Where(m => m.MailboxId == mailbox && m.Subject == "copies " + tag).Select(m => m.Id).SingleAsync());
+        (await Db(db => db.ImportedMessages.IgnoreQueryFilters().CountAsync(x => x.MessageId == message))).Should().Be(max);
+    }
+
+    [Fact]
     public async Task File_imports_count_against_the_persons_hourly_import_tries()
     {
         // BUG-367: only IMAP imports took a try; one small upload started import jobs (and audit rows) without end.

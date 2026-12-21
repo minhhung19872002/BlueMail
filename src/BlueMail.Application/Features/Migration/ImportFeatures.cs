@@ -97,6 +97,9 @@ public static class ImportLimits
 {
     /// <summary>Error rows kept for one job; later failures are only counted (BUG-368: a source failing every message filled the table).</summary>
     public const int MaxStoredErrors = 1000;
+
+    /// <summary>Source keys recorded for one content (the same mail in several folders); more copies are merged without a row (BUG-369).</summary>
+    public const int MaxKeysPerMessage = 50;
 }
 
 public sealed record ImapTestResult(bool Ok, string? Error, int Folders, long Messages, bool Gmail);

@@ -145,7 +145,12 @@ public sealed class MailImporter(BlueMailDbContext db, PgMailStore store, IFileS
             Starred = item.SystemLabels.Contains(SystemLabels.Starred) ? true : null,
             Important = item.SystemLabels.Contains(SystemLabels.Important) ? true : null,
         }, ct);
-        await RecordAsync(access, item.SourceKey, sha, messageId, ct);
+        // A copy costs no quota: past a few keys for one content it is merged again on a later run instead of recorded (BUG-369).
+        if (await db.ImportedMessages.IgnoreQueryFilters().CountAsync(x => x.TenantId == access.TenantId && x.MailboxId == access.MailboxId && x.ContentSha256 == sha, ct)
+            < ImportLimits.MaxKeysPerMessage)
+        {
+            await RecordAsync(access, item.SourceKey, sha, messageId, ct);
+        }
     }
 
     private async Task RecordAsync(MailboxAccess access, string sourceKey, byte[] sha, Guid messageId, CancellationToken ct)
