@@ -90,6 +90,12 @@ public sealed class ImportWorker(IServiceScopeFactory scopes, ILogger<ImportWork
         {
             error = ex.Code;
         }
+        catch (OperationCanceledException ex) when (!ct.IsCancellationRequested)
+        {
+            // A command of the source timed out: the job fails, it is not taken again and again until it times out again (BUG-371).
+            log.LogWarning(ex, "Import {Job}: the source stopped answering", job.Id);
+            error = "import_connection_failed";
+        }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             log.LogError(ex, "Import {Job} failed", job.Id);

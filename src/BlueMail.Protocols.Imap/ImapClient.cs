@@ -92,7 +92,22 @@ public sealed class ImapClient(ImapClientOptions options) : IAsyncDisposable
         }
 
         _reader = new ImapReader(_stream, options.Reader);
-        using var greeting = await ReadResponseAsync(ct);
+        // Timed like a command (BUG-371): a source that accepts and says nothing held the import worker for good.
+        ImapResponse first;
+        using (var wait = CancellationTokenSource.CreateLinkedTokenSource(ct))
+        {
+            wait.CancelAfter(options.CommandTimeout);
+            try
+            {
+                first = await ReadResponseAsync(wait.Token);
+            }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+            {
+                throw new ImapProtocolException("The server sent no greeting in time.");
+            }
+        }
+
+        using var greeting = first;
         if (greeting.Status is ImapStatus.Bye or null)
         {
             throw new ImapProtocolException("Server refused the connection: " + greeting.Text);
@@ -132,11 +147,21 @@ public sealed class ImapClient(ImapClientOptions options) : IAsyncDisposable
     private async Task StartTlsOnStreamAsync(string host, CancellationToken ct)
     {
         var ssl = new SslStream(_stream, leaveInnerStreamOpen: false, options.CertificateValidation);
-        await ssl.AuthenticateAsClientAsync(new SslClientAuthenticationOptions
+        using var wait = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        wait.CancelAfter(options.CommandTimeout); // BUG-371: a source that never answers the handshake
+        try
         {
-            TargetHost = host,
-            EnabledSslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13,
-        }, ct);
+            await ssl.AuthenticateAsClientAsync(new SslClientAuthenticationOptions
+            {
+                TargetHost = host,
+                EnabledSslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13,
+            }, wait.Token);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            throw new ImapProtocolException("The server did not finish the TLS handshake in time.");
+        }
+
         _stream = ssl;
         TlsActive = true;
     }

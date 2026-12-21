@@ -196,17 +196,24 @@ public sealed class SmtpClient : IAsyncDisposable
             var c2 = cert as X509Certificate2 ?? X509CertificateLoader.LoadCertificate(cert.GetRawCertData());
             return names.Count == 0 ? errors == SslPolicyErrors.None : names.Any(n => c2.MatchesHostname(n));
         });
+        // A server that says "220 go" and then nothing held the sender for good (BUG-371): the handshake is timed like a reply.
+        using var handshake = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        handshake.CancelAfter(_options.CommandTimeout);
         try
         {
             await ssl.AuthenticateAsClientAsync(new SslClientAuthenticationOptions
             {
                 TargetHost = host,
                 EnabledSslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13,
-            }, ct);
+            }, handshake.Token);
         }
         catch (AuthenticationException e)
         {
             throw new SmtpClientException("TLS handshake failed: " + e.Message);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            throw new SmtpClientException("timeout in the TLS handshake");
         }
 
         _stream = ssl;
@@ -334,8 +341,7 @@ public sealed class SmtpClient : IAsyncDisposable
         if (Extensions.Contains("CHUNKING"))
         {
             await WriteAsync(Encoding.ASCII.GetBytes("BDAT " + message.LongLength.ToString(CultureInfo.InvariantCulture) + " LAST\r\n"), ct);
-            await _stream.WriteAsync(message, ct);
-            await _stream.FlushAsync(ct);
+            await WriteAsync(message, _options.DataTimeout, ct);
             final = await ReadAsync(_options.DataTimeout, ct);
         }
         else
@@ -389,8 +395,7 @@ public sealed class SmtpClient : IAsyncDisposable
         }
 
         ms.Write(".\r\n"u8);
-        await _stream.WriteAsync(ms.GetBuffer().AsMemory(0, (int)ms.Length), ct);
-        await _stream.FlushAsync(ct);
+        await WriteAsync(ms.GetBuffer().AsMemory(0, (int)ms.Length), _options.DataTimeout, ct);
     }
 
     public async Task ResetAsync(CancellationToken ct) => await CommandAsync("RSET", ct);
@@ -413,16 +418,25 @@ public sealed class SmtpClient : IAsyncDisposable
         return await ReadAsync(_options.CommandTimeout, ct);
     }
 
-    private async Task WriteAsync(byte[] data, CancellationToken ct)
+    private Task WriteAsync(byte[] data, CancellationToken ct) => WriteAsync(data, _options.CommandTimeout, ct);
+
+    /// <summary>Writes are timed too (BUG-371): a server that stops reading would otherwise hold the sender for good.</summary>
+    private async Task WriteAsync(ReadOnlyMemory<byte> data, TimeSpan timeout, CancellationToken ct)
     {
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        cts.CancelAfter(timeout);
         try
         {
-            await _stream.WriteAsync(data, ct);
-            await _stream.FlushAsync(ct);
+            await _stream.WriteAsync(data, cts.Token);
+            await _stream.FlushAsync(cts.Token);
         }
         catch (IOException e)
         {
             throw new SmtpClientException("connection lost: " + e.Message);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            throw new SmtpClientException("timeout sending to the server");
         }
     }
 

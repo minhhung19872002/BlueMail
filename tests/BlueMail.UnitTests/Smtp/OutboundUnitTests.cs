@@ -208,6 +208,37 @@ public class SmtpClientTests
     }
 
     [Fact]
+    public async Task A_server_silent_after_starttls_times_out_instead_of_holding_the_sender()
+    {
+        // BUG-371: the TLS handshake had no time limit: a stranger's MX that says "220 go" and then nothing held a delivery
+        // slot (and the delivery worker's whole pass, so everyone's mail) for good.
+        var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var done = new TaskCompletionSource();
+        var server = Task.Run(async () =>
+        {
+            using var c = await listener.AcceptTcpClientAsync();
+            var s = c.GetStream();
+            var r = new StreamReader(s, Encoding.ASCII);
+            async Task Say(string l) => await s.WriteAsync(Encoding.ASCII.GetBytes(l + "\r\n"));
+            await Say("220 slow.test ESMTP");
+            await r.ReadLineAsync();
+            await Say("250-slow.test");
+            await Say("250 STARTTLS");
+            await r.ReadLineAsync();
+            await Say("220 go ahead");
+            await done.Task; // never a ServerHello
+            listener.Stop();
+        });
+
+        await using var client = new SmtpClient(new SmtpClientOptions { Helo = "out.test", CommandTimeout = TimeSpan.FromSeconds(1) });
+        var connect = () => client.ConnectAsync("slow.test", IPAddress.Loopback, ((IPEndPoint)listener.LocalEndpoint).Port, default).WaitAsync(TimeSpan.FromSeconds(20));
+        await connect.Should().ThrowAsync<SmtpClientException>();
+        done.SetResult();
+        await server;
+    }
+
+    [Fact]
     public async Task With_pipelining_mail_and_every_rcpt_go_in_one_group_and_replies_match_in_order()
     {
         var listener = new TcpListener(IPAddress.Loopback, 0);
