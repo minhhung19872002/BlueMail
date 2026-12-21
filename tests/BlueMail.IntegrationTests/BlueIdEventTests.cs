@@ -158,6 +158,8 @@ public sealed class BlueIdEventTests(StackFixture stack)
         (await Push(stack.BlueId.Set("tenant.domain_verified", "tenant", tid, tid, new { domain }))).Should().Be(HttpStatusCode.Accepted);
         var rows = await Db(db => db.Domains.IgnoreQueryFilters().Where(d => d.Domain == domain && d.DeletedAt == null).ToListAsync());
         rows.Should().ContainSingle().Which.Should().Match<TenantDomain>(d => d.TenantId == BlueIdKeys.Of(tid) && d.VerifiedAt != null);
+        (await Db(async db => { var released = (await db.Domains.IgnoreQueryFilters().SingleAsync(d => d.Domain == domain && d.TenantId == squatter)).Id.ToString(); return await db.AuditLogs.AnyAsync(a => a.TenantId == squatter && a.Action == "domain.released" && a.EntityId == released); }))
+            .Should().BeTrue("the tenant that lost the claim sees it in its trail (BUG-405)");
 
         // Added here first, verified at BlueID afterwards: the same row becomes verified.
         var own = $"o{Guid.NewGuid():N}"[..12] + ".bid.test";

@@ -23,7 +23,7 @@ public sealed record BlueIdPerson(string Sub, string Tid, string Email, string D
 /// A person with a mail licence gets a mailbox (keyed by the derived sub). Safe to call concurrently and repeatedly.
 /// </summary>
 public sealed class BlueIdDirectoryMirror(BlueMailDbContext db, KeyService keys, PgMailStore store, IMemoryCache cache, ISessionValidator sessions,
-    Sending.DkimKeyService dkim, ILogger<BlueIdDirectoryMirror> log)
+    Sending.DkimKeyService dkim, ILogger<BlueIdDirectoryMirror> log, BlueMail.Infrastructure.Audit.AuditWriter audit)
 {
     public static readonly string[] MailLicenses = ["mail.standard", "mail.premium"];
     private static readonly TimeSpan Remember = TimeSpan.FromMinutes(5);
@@ -306,6 +306,9 @@ public sealed class BlueIdDirectoryMirror(BlueMailDbContext db, KeyService keys,
                 await db.DkimKeys.IgnoreQueryFilters().Where(k => k.DomainId == other.Id && k.DeletedAt == null)
                     .ExecuteUpdateAsync(k => k.SetProperty(x => x.DeletedAt, now), ct);
                 await db.SaveChangesAsync(ct);
+                // In the trail of the tenant that loses it (BUG-405): its administrators see where their domain went.
+                await audit.WriteAsync(new BlueMail.Infrastructure.Audit.AuditEntry("domain.released", BlueMail.Domain.Audit.AuditResult.Success, other.TenantId,
+                    Entity: "domain", EntityId: other.Id.ToString(), OldValueJson: System.Text.Json.JsonSerializer.Serialize(new { domain = name, verifiedForTenant = tenantId })), ct);
                 log.LogWarning("Domain {Domain} verified at BlueID for tenant {Tenant}: the unproven claim of tenant {Other} is released", name, tenantId, other.TenantId);
             }
         }

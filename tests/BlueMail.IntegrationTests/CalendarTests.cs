@@ -150,6 +150,12 @@ public class CalendarTests(StackFixture stack)
         await rules.AfterDeliveryAsync(user.TenantId, mailbox, plan, incoming, default, copy.ThreadId, copy.MessageId);
     }
 
+    private async Task<int> CountAudit(string action)
+    {
+        await using var scope = stack.ApiScope();
+        return await scope.ServiceProvider.GetRequiredService<BlueMail.Infrastructure.Persistence.BlueMailDbContext>().AuditLogs.CountAsync(a => a.Action == action);
+    }
+
     /// <summary>Meeting mail as one of the guests could write it: a raw iTIP message from <paramref name="from"/> (BUG-184).</summary>
     private async Task SendMeetingMail(string from, string to, string method, string subject, string vevent)
     {
@@ -554,7 +560,9 @@ public class CalendarTests(StackFixture stack)
 
         try
         {
+            var published = await CountAudit("calendar.publish");
             var full = await Data(await api.PutAsJsonAsync("/api/v1/calendar/feed", new { detail = "FULL" }));
+            (await CountAudit("calendar.publish")).Should().Be(published + 1, "a link anyone can read with is recorded (BUG-405)");
             using var anon = stack.Api.CreateClient();
             var ics = await anon.GetStringAsync(new Uri(full.GetProperty("url").GetString()!).PathAndQuery);
             ics.Should().Contain("SUMMARY:Event 0", "the first events are served");

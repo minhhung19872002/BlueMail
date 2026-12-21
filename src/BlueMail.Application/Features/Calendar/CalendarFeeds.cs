@@ -88,7 +88,8 @@ public sealed class PublishCalendarValidator : AbstractValidator<PublishCalendar
         RuleFor(x => x.Detail).Must(d => d is null or CalendarFeedRules.Busy or CalendarFeedRules.Full).WithErrorCode("invalid_detail");
 }
 
-public sealed class PublishCalendarHandler(BlueMailDbContext db, ICurrentUser me, BmSettings settings) : IRequestHandler<PublishCalendarCommand, CalendarFeedDto>
+public sealed class PublishCalendarHandler(BlueMailDbContext db, ICurrentUser me, BmSettings settings, BlueMail.Infrastructure.Audit.AuditWriter audit)
+    : IRequestHandler<PublishCalendarCommand, CalendarFeedDto>
 {
     public async Task<CalendarFeedDto> Handle(PublishCalendarCommand c, CancellationToken ct)
     {
@@ -107,6 +108,11 @@ public sealed class PublishCalendarHandler(BlueMailDbContext db, ICurrentUser me
 
         if (c.Detail is null)
         {
+            if (old is not null)
+            {
+                await Audit("calendar.unpublish", null, ct);
+            }
+
             return new CalendarFeedDto(false, null, null, null, allowed);
         }
 
@@ -114,8 +120,14 @@ public sealed class PublishCalendarHandler(BlueMailDbContext db, ICurrentUser me
         var feed = new CalendarFeed { Id = Guid.NewGuid(), TenantId = me.TenantId, UserId = me.UserId, TokenHash = CalendarFeedRules.Hash(token), Detail = c.Detail };
         db.CalendarFeeds.Add(feed);
         await db.SaveChangesAsync(ct);
+        // A link anyone can read with: recorded, as the other ways a person's data leaves (BUG-405).
+        await Audit("calendar.publish", feed.Detail, ct);
         return new CalendarFeedDto(true, feed.Detail, feed.CreatedAt, CalendarFeedRules.Url(settings, token), allowed);
     }
+
+    private Task Audit(string action, string? detail, CancellationToken ct) =>
+        audit.WriteAsync(new BlueMail.Infrastructure.Audit.AuditEntry(action, BlueMail.Domain.Audit.AuditResult.Success, me.TenantId, me.UserId, me.Email, me.Ip,
+            me.UserAgent, "calendar", me.UserId.ToString(), NewValueJson: detail is null ? null : System.Text.Json.JsonSerializer.Serialize(new { detail })), ct);
 }
 
 /// <summary>The ICS of a published calendar (anonymous: the secret token is the credential). Null for an unknown token.</summary>

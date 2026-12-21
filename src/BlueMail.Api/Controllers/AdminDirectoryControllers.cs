@@ -224,7 +224,8 @@ public sealed class PlatformJobsController(ICurrentUser me, Microsoft.AspNetCore
     /// <summary>Sets the short-lived cookie that opens /hangfire in this browser (bound to the current session).</summary>
     [HttpPost("jobs-dashboard")]
     [RequirePermission(Permissions.PlatformTenantsView)]
-    public async Task<ApiResponse<string>> JobsDashboard([FromServices] BlueMail.Infrastructure.Persistence.BlueMailDbContext db, CancellationToken ct)
+    public async Task<ApiResponse<string>> JobsDashboard([FromServices] BlueMail.Infrastructure.Persistence.BlueMailDbContext db,
+        [FromServices] BlueMail.Infrastructure.Audit.AuditWriter audit, CancellationToken ct)
     {
         // The ticket is bound to the person's security stamp in BlueMail's copy (it changes with every BlueID revocation, docs/13).
         var stamp = await Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.FirstOrDefaultAsync(
@@ -234,6 +235,9 @@ public sealed class PlatformJobsController(ICurrentUser me, Microsoft.AspNetCore
             throw AppException.Forbidden("forbidden");
         }
 
+        // Who opened the platform's job controls, and when (BUG-405).
+        await audit.WriteAsync(new BlueMail.Infrastructure.Audit.AuditEntry("platform.jobs_dashboard", BlueMail.Domain.Audit.AuditResult.Success,
+            me.TenantId, me.UserId, me.Email, me.Ip, me.UserAgent, "jobs", null), ct);
         Response.Cookies.Append(Auth.JobsDashboard.CookieName, Auth.JobsDashboard.Issue(dp, me.UserId, me.SessionId, stamp, DateTimeOffset.UtcNow),
             new Microsoft.AspNetCore.Http.CookieOptions
             {

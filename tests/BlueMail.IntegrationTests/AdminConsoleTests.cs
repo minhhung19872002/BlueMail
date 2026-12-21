@@ -899,8 +899,10 @@ public class AdminConsoleTests(StackFixture stack)
 
         // A platform administrator gets a cookie bound to the session; the dashboard opens with it.
         using var platform = await Client(StackFixture.PlatformAdmin, StackFixture.PlatformAdminPassword);
+        var openedBefore = await Db(db => db.AuditLogs.CountAsync(a => a.Action == "platform.jobs_dashboard"));
         var issued = await platform.PostAsync("/api/v1/admin/platform/jobs-dashboard", null);
         issued.StatusCode.Should().Be(HttpStatusCode.OK);
+        (await Db(db => db.AuditLogs.CountAsync(a => a.Action == "platform.jobs_dashboard"))).Should().Be(openedBefore + 1, "who opened the job controls is recorded (BUG-405)");
         var cookie = issued.Headers.GetValues("Set-Cookie").Single(c => c.StartsWith("bm_jobs=", StringComparison.Ordinal));
         cookie.Should().Contain("httponly").And.Contain("path=/hangfire").And.Contain("samesite=strict");
         int.Parse(System.Text.RegularExpressions.Regex.Match(cookie, "max-age=([0-9]+)").Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture)

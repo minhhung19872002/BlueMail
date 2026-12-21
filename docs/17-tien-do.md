@@ -20,6 +20,7 @@
 - Sau BUG-250..258: fuzz `smtp` 60 giây (seed 20261221), `imap` và `dkim` 90 giây (seed 20261222) sạch; interop DKIM với dkimpy 10/10.
 - Fuzz 17 đích × 240 giây với seed 20261221 sạch (2026-12-21, sau BUG-360..366, gồm MX đổi thứ tự feedback).
 - Fuzz 17 đích × 30 giây với seed 20261220 sạch (2026-12-20); e2e đủ bộ (trừ org-apps, migration-real) xanh ở 1366/375 px sau react-router 7.
+- BUG-405: Nhật ký kiểm toán cho vé Hangfire, miền bị BlueID lấy lại, xuất bản lịch. Còn mở: ghi kiểm toán sau commit ở nhiều handler; không ghi lần bị từ chối; chuỗi băm không khóa (người ghi được DB viết lại được).
 - BUG-404: Thao tác trên bảng Hangfire chỉ nhận từ chính trang của nó. Ghi lại: GET records?check=true có ghi (chỉ chạy lại kiểm DNS, vô hại); giá trị CSRF cố định "1" an toàn chừng nào chưa có CORS kèm credentials.
 - BUG-403: Chỉ ký DKIM cho miền đã xác minh. Còn ghi lại (chỉ ảnh hưởng tenant tự nhận miền): quyết định "bên trong" theo miền chưa xác minh ở GroupPosting, trả lời vắng mặt, danh sách miền của web; báo cáo DMARC về miền chưa xác minh.
 - BUG-402: Miền BlueID xác minh lấy lại lời nhận chưa chứng minh của tenant khác; đồng bộ không còn hỏng vì miền bị chiếm.
