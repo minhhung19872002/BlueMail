@@ -74,6 +74,41 @@ public sealed class ImapSessionRegistry
     }
 
     public int Count => _byUser.Count;
+
+    /// <summary>
+    /// Every signed-in session checks its access again, one after the other (a few queries each). Run every few minutes besides
+    /// the Valkey message: a missed message left a client that keeps talking with access it no longer has (BUG-383).
+    /// </summary>
+    public async Task RecheckAllAsync()
+    {
+        foreach (var s in _byUser.Keys.ToList())
+        {
+            await s.RecheckAsync();
+        }
+    }
+}
+
+/// <summary>Runs <see cref="ImapSessionRegistry.RecheckAllAsync"/> every five minutes (BUG-383).</summary>
+public sealed class ImapRecheckService(ImapSessionRegistry registry, Microsoft.Extensions.Logging.ILogger<ImapRecheckService> log)
+    : Microsoft.Extensions.Hosting.BackgroundService
+{
+    public static readonly TimeSpan Interval = TimeSpan.FromMinutes(5);
+
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        using var timer = new PeriodicTimer(Interval);
+        while (await timer.WaitForNextTickAsync(stoppingToken))
+        {
+            try
+            {
+                await registry.RecheckAllAsync();
+            }
+            catch (Exception e) when (e is not OperationCanceledException)
+            {
+                log.LogWarning(e, "Checking open IMAP sessions again failed");
+            }
+        }
+    }
 }
 
 public sealed record ImapLimits(int MaxConnections, int MaxPerIp);

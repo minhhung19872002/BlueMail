@@ -176,6 +176,52 @@ public class MailProtocolTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task Open_imap_connections_are_checked_again_even_when_no_change_was_announced()
+    {
+        // BUG-383: sessions checked their access again only when a Valkey message said so; one missed (Valkey reconnecting, the
+        // IMAP process restarting) left a client that keeps talking with full access after IMAP was turned off for it.
+        var logins = Logins();
+        var registry = new ImapSessionRegistry(logins, stack.Api.Services.GetRequiredService<IConnectionMultiplexer>());
+        using var rsa = RSA.Create(2048);
+        using var self = new CertificateRequest("CN=imap.test", rsa, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1).CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(1));
+        var cert = X509CertificateLoader.LoadPkcs12(self.Export(X509ContentType.Pkcs12), null);
+        var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        var server = Task.Run(async () =>
+        {
+            using var tcp = await listener.AcceptTcpClientAsync();
+            var session = new ImapSession(tcp.GetStream(), implicitTls: true, IPAddress.Loopback, stack.Api.Services,
+                new ImapServerOptions { Hostname = "imap.test" }, () => cert, logins, registry, NullLogger.Instance);
+            await session.RunAsync(default);
+        });
+
+        await AppPasswordAsync("yen@bluemail.test", "mnop qrst uvwx yzab");
+        await using var client = new ImapClient(new ImapClientOptions { CertificateValidation = ImapCertificates.WithPinned([cert]) });
+        await client.ConnectAsync("127.0.0.1", port, default);
+        await client.LoginAsync("yen@bluemail.test", "mnopqrstuvwxyzab", default);
+        var (yen, _) = await UserAsync("yen@bluemail.test");
+        await using (var scope = stack.ApiScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<BlueMailDbContext>().Mailboxes.IgnoreQueryFilters().Where(m => m.OwnerId == yen)
+                .ExecuteUpdateAsync(m => m.SetProperty(x => x.ImapEnabled, false));
+        }
+
+        try
+        {
+            await registry.RecheckAllAsync();
+            (await Task.WhenAny(server, Task.Delay(TimeSpan.FromSeconds(10)))).Should().Be(server, "the periodic check closes the session");
+        }
+        finally
+        {
+            await using var scope = stack.ApiScope();
+            await scope.ServiceProvider.GetRequiredService<BlueMailDbContext>().Mailboxes.IgnoreQueryFilters().Where(m => m.OwnerId == yen)
+                .ExecuteUpdateAsync(m => m.SetProperty(x => x.ImapEnabled, true));
+            listener.Stop();
+        }
+    }
+
+    [Fact]
     public async Task Revoking_an_app_password_closes_the_open_imap_connection()
     {
         var logins = Logins();
