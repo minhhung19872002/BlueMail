@@ -160,6 +160,21 @@ public class AdminConsoleTests(StackFixture stack)
         using var meiApi = await Client("mei@bluemail.test");
         var from = await Data(await meiApi.GetAsync("/api/v1/mail/compose/from-options"));
         from.EnumerateArray().Should().Contain(f => f.GetProperty("address").GetString() == $"hotro-{tag}@bluemail.test");
+
+        // BUG-385: a shared mailbox whose resource BlueID turned off is locked (it receives nothing) but stayed usable as From,
+        // as itself and on its behalf, from the web, scheduled mail and mail programs.
+        await Db(db => db.Mailboxes.IgnoreQueryFilters().Where(m => m.OwnerId == sid).ExecuteUpdateAsync(m => m.SetProperty(x => x.LockedAt, DateTimeOffset.UtcNow)
+            .SetProperty(x => x.LockReason, BlueMail.Application.Features.BlueId.BlueIdDirectoryMirror.ResourceDisabled)));
+        from = await Data(await meiApi.GetAsync("/api/v1/mail/compose/from-options"));
+        from.EnumerateArray().Should().NotContain(f => f.GetProperty("address").GetString() == $"hotro-{tag}@bluemail.test");
+        (await admin.PutAsJsonAsync($"/api/v1/admin/shared-mailboxes/{sid}/members", new { userId = mei, canRead = true, canSendAs = false, canSendOnBehalf = true }))
+            .EnsureSuccessStatusCode();
+        from = await Data(await meiApi.GetAsync("/api/v1/mail/compose/from-options"));
+        from.EnumerateArray().Should().NotContain(f => f.GetProperty("address").GetString() == $"hotro-{tag}@bluemail.test", "not on its behalf either");
+        await Db(db => db.Mailboxes.IgnoreQueryFilters().Where(m => m.OwnerId == sid).ExecuteUpdateAsync(m => m.SetProperty(x => x.LockedAt, (DateTimeOffset?)null)
+            .SetProperty(x => x.LockReason, (string?)null)));
+        from = await Data(await meiApi.GetAsync("/api/v1/mail/compose/from-options"));
+        from.EnumerateArray().Should().Contain(f => f.GetProperty("address").GetString() == $"hotro-{tag}@bluemail.test", "usable again once turned on");
     }
 
     [Fact]

@@ -386,6 +386,7 @@ public sealed partial class MimeComposer(UploadStore uploads, PgMailStore store,
                               join sm in db.SharedMailboxes.IgnoreQueryFilters() on m.SharedMailboxId equals sm.Id
                               where m.TenantId == access.TenantId && m.UserId == access.ActorUserId && sm.Email == address
                                     && m.CanSendOnBehalf && !m.CanSendAs && m.DeletedAt == null && sm.DeletedAt == null
+                                    && !db.Mailboxes.IgnoreQueryFilters().Any(b => b.TenantId == access.TenantId && b.OwnerId == sm.Id && b.OwnerKind == MailboxOwnerKind.Shared && b.LockedAt != null && b.DeletedAt == null) // BUG-385
                               select sm.Id).AnyAsync(ct);
         if (!onBehalf)
         {
@@ -575,6 +576,8 @@ public sealed class SenderPolicy(BlueMailDbContext db)
         list.AddRange(await (from m in db.SharedMailboxMembers.IgnoreQueryFilters()
                              join s in db.SharedMailboxes.IgnoreQueryFilters() on m.SharedMailboxId equals s.Id
                              where m.TenantId == access.TenantId && m.UserId == access.ActorUserId && m.CanSendAs && m.DeletedAt == null && s.DeletedAt == null
+                                   // A shared mailbox whose resource BlueID turned off (locked) is not a From (BUG-385).
+                                   && !db.Mailboxes.IgnoreQueryFilters().Any(b => b.TenantId == access.TenantId && b.OwnerId == s.Id && b.OwnerKind == MailboxOwnerKind.Shared && b.LockedAt != null && b.DeletedAt == null)
                              orderby s.Email
                              select new FromOption(s.Email, s.Name, "shared")).AsNoTracking().ToListAsync(ct));
         // "Send on behalf" (PROMPT 7.3): From is the shared mailbox, Sender is the user (RFC 5322 3.6.2).
@@ -582,6 +585,7 @@ public sealed class SenderPolicy(BlueMailDbContext db)
                              join s in db.SharedMailboxes.IgnoreQueryFilters() on m.SharedMailboxId equals s.Id
                              where m.TenantId == access.TenantId && m.UserId == access.ActorUserId && m.CanSendOnBehalf && !m.CanSendAs
                                    && m.DeletedAt == null && s.DeletedAt == null
+                                   && !db.Mailboxes.IgnoreQueryFilters().Any(b => b.TenantId == access.TenantId && b.OwnerId == s.Id && b.OwnerKind == MailboxOwnerKind.Shared && b.LockedAt != null && b.DeletedAt == null)
                              orderby s.Email
                              select new FromOption(s.Email, s.Name, "onBehalf")).AsNoTracking().ToListAsync(ct));
         return list;

@@ -20,6 +20,7 @@
 - Sau BUG-250..258: fuzz `smtp` 60 giây (seed 20261221), `imap` và `dkim` 90 giây (seed 20261222) sạch; interop DKIM với dkimpy 10/10.
 - Fuzz 17 đích × 240 giây với seed 20261221 sạch (2026-12-21, sau BUG-360..366, gồm MX đổi thứ tự feedback).
 - Fuzz 17 đích × 30 giây với seed 20261220 sạch (2026-12-20); e2e đủ bộ (trừ org-apps, migration-real) xanh ở 1366/375 px sau react-router 7.
+- BUG-385: Hộp thư chung bị khóa không còn dùng làm From.
 - BUG-384: Link tải bản xuất chỉ sống 5 phút.
 - BUG-383: Phiên IMAP kiểm lại quyền 5 phút một lần, không chỉ khi có tin Valkey.
 - BUG-382: Tắt IMAP/SMTP trên thẻ BlueAdmin đóng phiên đang mở, báo sau khi commit.
