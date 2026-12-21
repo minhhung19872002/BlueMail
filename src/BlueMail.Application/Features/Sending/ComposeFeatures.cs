@@ -529,9 +529,13 @@ public sealed class SaveTemplateHandler(BlueMailDbContext db, ICurrentUser me) :
     /// <summary>Templates one person keeps (each up to 2 MB of HTML): bounded like signatures (BUG-219).</summary>
     public const int MaxTemplates = 200;
 
+    /// <summary>HTML of all of one person's templates together: the list sends them all at once (BUG-375).</summary>
+    public const int MaxTotalChars = 10_000_000;
+
     public async Task<Guid> Handle(SaveTemplateCommand c, CancellationToken ct)
     {
-        await using var tx = c.Id is null ? await Common.PersonLock.BeginAsync(db, "templates", me.UserId, ct) : null; // BUG-307
+        // Under the person's lock for changes too: the total size counts every template (BUG-307, BUG-375).
+        await using var tx = await Common.PersonLock.BeginAsync(db, "templates", me.UserId, ct);
         if (c.Id is null && await db.Templates.CountAsync(x => x.UserId == me.UserId, ct) >= MaxTemplates)
         {
             throw AppException.BadRequest("too_many_templates");
@@ -547,6 +551,13 @@ public sealed class SaveTemplateHandler(BlueMailDbContext db, ICurrentUser me) :
         {
             t.Html = MailHtml.Sanitize(c.Html, _ => null, u => u, showRemote: true).Html;
         }
+
+        var others = await db.Templates.AsNoTracking().Where(x => x.UserId == me.UserId && x.Id != t.Id).SumAsync(x => (long)x.Html.Length, ct);
+        if (others + t.Html.Length > MaxTotalChars)
+        {
+            throw AppException.BadRequest("templates_too_large");
+        }
+
         try
         {
             await db.SaveChangesAsync(ct);
@@ -556,11 +567,7 @@ public sealed class SaveTemplateHandler(BlueMailDbContext db, ICurrentUser me) :
             throw AppException.Conflict("template_exists");
         }
 
-        if (tx is not null)
-        {
-            await tx.CommitAsync(ct);
-        }
-
+        await tx.CommitAsync(ct);
         return t.Id;
     }
 }

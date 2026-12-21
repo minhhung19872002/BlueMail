@@ -1987,6 +1987,41 @@ public class SendingTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task A_persons_templates_are_bounded_in_total_size()
+    {
+        // BUG-375: 200 templates of 2 MB each were 400 million characters, all of them in every answer of the template list.
+        Guid tenant;
+        await using (var scope = stack.ApiScope())
+        {
+            tenant = await scope.ServiceProvider.GetRequiredService<BlueMailDbContext>().Users.IgnoreQueryFilters()
+                .Where(u => u.PrimaryEmail == "tuan@bluemail.test").Select(u => u.TenantId).SingleAsync();
+        }
+
+        var email = "tpl-" + Guid.NewGuid().ToString("N")[..8] + "@bluemail.test";
+        var sub = await stack.SignInNewPersonAsync(tenant, email);
+        using var api = stack.BlueIdClient(stack.BlueId.UserToken(sub.ToString(), tenant.ToString(), email, licenses: ["mail.standard"]));
+        (await api.GetAsync("/api/v1/me")).EnsureSuccessStatusCode();
+        var max = SaveTemplateHandler.MaxTotalChars;
+        await using (var scope = stack.ApiScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<BlueMailDbContext>();
+            var user = await db.Users.IgnoreQueryFilters().Where(u => u.PrimaryEmail == email).Select(u => u.Id).SingleAsync();
+            var html = "<p>" + new string('t', 1_000_000) + "</p>";
+            for (var i = 0; i < max / html.Length; i++)
+            {
+                db.Templates.Add(new MailTemplate { TenantId = tenant, UserId = user, Name = "big-" + i, Subject = "s", Html = html });
+            }
+
+            await db.SaveChangesAsync();
+        }
+
+        var more = await api.PostAsJsonAsync("/api/v1/mail/templates", new { name = "one more", subject = "s", html = "<p>" + new string('m', 1_100_000) + "</p>" });
+        more.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await more.Content.ReadAsStringAsync()).Should().Contain("templates_too_large");
+        (await api.PostAsJsonAsync("/api/v1/mail/templates", new { name = "small", subject = "s", html = "<p>x</p>" })).StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
+    [Fact]
     public async Task Signatures_and_templates_are_bounded_per_person()
     {
         // BUG-219: each may hold 100 KB / 2 MB of HTML, and there was no limit on how many; one account could fill the database.
