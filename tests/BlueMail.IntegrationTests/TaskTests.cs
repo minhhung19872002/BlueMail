@@ -1,3 +1,5 @@
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.EntityFrameworkCore;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
@@ -20,6 +22,40 @@ public class TaskTests(StackFixture stack)
 
     private static async Task<List<string>> Titles(HttpClient api, string view) =>
         (await Data(await api.GetAsync($"/api/v1/tasks?view={view}"))).EnumerateArray().Select(t => t.GetProperty("title").GetString()!).ToList();
+
+    [Fact]
+    public async Task One_person_assigns_another_a_bounded_number_of_open_tasks()
+    {
+        // BUG-365: assigned tasks go straight into the assignee's list and count for its bound (2000 open): one colleague filled it, and
+        // the assignee could add no task of their own.
+        Guid tenant;
+        await using (var scope = stack.ApiScope())
+        {
+            tenant = await scope.ServiceProvider.GetRequiredService<BlueMail.Infrastructure.Persistence.BlueMailDbContext>().Users.IgnoreQueryFilters()
+                .Where(u => u.PrimaryEmail == "joao@acme.test").Select(u => u.TenantId).SingleAsync();
+        }
+
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        async Task<HttpClient> Person(string email) =>
+            stack.BlueIdClient(stack.BlueId.UserToken((await stack.SignInNewPersonAsync(tenant, email)).ToString(), tenant.ToString(), email, licenses: ["mail.standard"]));
+        using var boss = await Person($"boss-{tag}@acme.test");
+        using var worker = await Person($"worker-{tag}@acme.test");
+        async Task<HttpResponseMessage> AssignNew(int i)
+        {
+            var id = (await Data(await boss.PostAsJsonAsync("/api/v1/tasks", new { title = $"Job {i} {tag}" }))).GetProperty("id").GetGuid();
+            return await boss.PostAsJsonAsync($"/api/v1/tasks/{id}/assign", new { email = $"worker-{tag}@acme.test" });
+        }
+
+        for (var i = 0; i < BlueMail.Application.Features.Calendar.TaskViews.MaxAssignedByOne; i++)
+        {
+            await Data(await AssignNew(i));
+        }
+
+        var refused = await AssignNew(-1);
+        refused.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await refused.Content.ReadAsStringAsync()).Should().Contain("too_many_assigned_tasks");
+        await Data(await worker.PostAsJsonAsync("/api/v1/tasks", new { title = "Mine " + tag }));
+    }
 
     [Fact]
     public async Task Smart_lists_completion_from_a_message_and_ownership()

@@ -256,6 +256,9 @@ public static class TaskViews
     public static readonly string[] All = ["my", "important", "planned", "completed"];
     public const int MaxOpen = 2000;
 
+    /// <summary>Open tasks one person has assigned to one other: assigned tasks count for the assignee's <see cref="MaxOpen"/> (BUG-365).</summary>
+    public const int MaxAssignedByOne = 100;
+
     public static TaskDto Dto(TaskItem t, IReadOnlyDictionary<Guid, string>? names = null) =>
         new(t.Id, t.Title, t.Notes, t.DueDate, t.Important, t.CompletedAt, t.MessageId, t.ThreadId, t.CreatedAt, t.Category,
             t.AssignedToId is { } to ? names?.GetValueOrDefault(to) : null, t.AssignedById is { } by ? names?.GetValueOrDefault(by) : null, t.ReminderAt, t.Recurrence, TaskSteps.Read(t.Steps),
@@ -516,6 +519,11 @@ public sealed class AssignTaskHandler(BlueMailDbContext db, ICurrentUser me) : I
         if (await db.Tasks.CountAsync(x => x.UserId == assignee && x.CompletedAt == null, ct) >= TaskViews.MaxOpen)
         {
             throw AppException.BadRequest("too_many_tasks");
+        }
+
+        if (await db.Tasks.CountAsync(x => x.UserId == assignee && x.AssignedById == me.UserId && x.CompletedAt == null, ct) >= TaskViews.MaxAssignedByOne)
+        {
+            throw AppException.BadRequest("too_many_assigned_tasks");
         }
 
         db.Tasks.Add(new TaskItem
