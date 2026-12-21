@@ -191,6 +191,19 @@ public class OrganizeTests(StackFixture stack)
         await Receive(me, $"From: d@partner.test\nTo: {me}\nSubject: Re: soon {tag}\nMessage-ID: <t2{tag}@t>\nIn-Reply-To: <t1{tag}@t>\n\nx\n");
         (await Labels(t.Message)).Should().Contain(SystemLabels.Inbox).And.NotContain(SystemLabels.Snoozed);
         (await Db(db => db.Snoozes.IgnoreQueryFilters().AnyAsync(x => x.ThreadId == t.Thread && x.Status == SnoozeStatus.Active))).Should().BeFalse();
+
+        // BUG-386: every snooze added a row kept for ever, also for conversation IDs not in the mailbox: 500 made-up IDs a request
+        // from one account filled the table. One row per conversation of the mailbox, replaced when snoozed again.
+        var made = Enumerable.Range(0, 50).Select(_ => Guid.NewGuid()).ToArray();
+        (await api.PostAsJsonAsync("/api/v1/mail/actions", new { action = "snooze", threadIds = made, snoozeUntil = DateTimeOffset.UtcNow.AddDays(1) })).EnsureSuccessStatusCode();
+        (await Db(db => db.Snoozes.IgnoreQueryFilters().CountAsync(x => made.Contains(x.ThreadId)))).Should().Be(0, "no such conversations here");
+        for (var i = 0; i < 4; i++)
+        {
+            (await api.PostAsJsonAsync("/api/v1/mail/actions", new { action = "snooze", threadIds = new[] { s.Thread }, snoozeUntil = DateTimeOffset.UtcNow.AddDays(1) })).EnsureSuccessStatusCode();
+            (await api.PostAsJsonAsync("/api/v1/mail/actions", new { action = "unsnooze", threadIds = new[] { s.Thread } })).EnsureSuccessStatusCode();
+        }
+
+        (await Db(db => db.Snoozes.IgnoreQueryFilters().CountAsync(x => x.ThreadId == s.Thread))).Should().Be(1, "snoozing again replaces the old row");
     }
 
     [Fact]

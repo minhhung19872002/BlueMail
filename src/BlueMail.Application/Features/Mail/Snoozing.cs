@@ -16,11 +16,16 @@ public sealed class SnoozeService(BlueMailDbContext db, PgMailStore store)
 {
     public async Task SnoozeAsync(MailboxAccess access, IReadOnlyCollection<Guid> threadIds, DateTimeOffset until, CancellationToken ct)
     {
-        foreach (var thread in threadIds.Distinct().Take(500))
+        // Conversations of this mailbox only, one row each: a row was added for any ID and kept for ever, so made-up IDs (500 a
+        // request) or snoozing the same conversation again and again filled the table (BUG-386).
+        var wanted = threadIds.Distinct().Take(500).ToList();
+        var threads = await db.Messages.IgnoreQueryFilters().AsNoTracking()
+            .Where(m => m.TenantId == access.TenantId && m.MailboxId == access.MailboxId && wanted.Contains(m.ThreadId) && m.ExpungedAt == null)
+            .Select(m => m.ThreadId).Distinct().ToListAsync(ct);
+        foreach (var thread in threads)
         {
             await using var tx = await db.Database.BeginTransactionAsync(ct);
-            await db.Snoozes.IgnoreQueryFilters().Where(s => s.ThreadId == thread && s.UserId == access.ActorUserId && s.Status == SnoozeStatus.Active)
-                .ExecuteUpdateAsync(s => s.SetProperty(x => x.Status, SnoozeStatus.Cancelled), ct);
+            await db.Snoozes.IgnoreQueryFilters().Where(s => s.ThreadId == thread && s.UserId == access.ActorUserId).ExecuteDeleteAsync(ct);
             db.Snoozes.Add(new Snooze
             {
                 Id = Guid.NewGuid(), TenantId = access.TenantId, UserId = access.ActorUserId, MailboxId = access.MailboxId, ThreadId = thread, UntilAt = until,
