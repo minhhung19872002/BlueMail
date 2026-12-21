@@ -77,7 +77,12 @@ public sealed class DmarcEvaluator(DnsClient dns, PublicSuffixList? psl = null)
             return new DmarcOutcome(DmarcResult.PermError, "", DmarcPolicy.None, null, null, false, false, "no single From domain");
         }
 
-        var from = fromDomain.ToLowerInvariant().TrimEnd('.');
+        // Looked up and compared in its ASCII form: "côngty.vn" went to DNS as "c?ngty.vn", so no policy ever held (BUG-379).
+        if (AsciiName(fromDomain) is not { } from)
+        {
+            return new DmarcOutcome(DmarcResult.PermError, fromDomain, DmarcPolicy.None, null, null, false, false, "From domain is not a valid name");
+        }
+
         var org = _psl.OrganizationalDomain(from) ?? from;
         var (lookup, record, policyDomain) = await DiscoverAsync(from, org, ct);
         if (lookup == DnsStatus.TempFail)
@@ -107,9 +112,28 @@ public sealed class DmarcEvaluator(DnsClient dns, PublicSuffixList? psl = null)
         return new DmarcOutcome(DmarcResult.Fail, from, policy, record, policyDomain, false, false, "not aligned");
     }
 
+    private static readonly System.Globalization.IdnMapping Idn = new() { UseStd3AsciiRules = true };
+
+    /// <summary>The domain in lower-case A-labels (xn--) without a final dot, or null when it is not a valid host name.</summary>
+    public static string? AsciiName(string domain)
+    {
+        try
+        {
+            return Idn.GetAscii(domain.Trim().TrimEnd('.').Normalize(System.Text.NormalizationForm.FormC)).ToLowerInvariant();
+        }
+        catch (ArgumentException)
+        {
+            return null;
+        }
+    }
+
     private bool Aligned(string identifier, string from, bool strict)
     {
-        var id = identifier.ToLowerInvariant().TrimEnd('.');
+        if (AsciiName(identifier) is not { } id)
+        {
+            return false;
+        }
+
         if (strict)
         {
             return id == from;

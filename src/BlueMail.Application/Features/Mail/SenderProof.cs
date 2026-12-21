@@ -26,7 +26,8 @@ public static class SenderProof
             return true;
         }
 
-        var domain = from[(from.LastIndexOf('@') + 1)..].ToLowerInvariant();
+        // In its stored (xn--) form: an own IDN domain written in Unicode was not recognised as ours (BUG-379).
+        var domain = BlueMail.Domain.Common.EmailAddress.NormalizeDomainOrSelf(from[(from.LastIndexOf('@') + 1)..]);
         return !await db.Domains.IgnoreQueryFilters().AnyAsync(d => d.TenantId == tenant && d.DeletedAt == null && d.Domain == domain, ct);
     }
 }

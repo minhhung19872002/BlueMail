@@ -371,7 +371,7 @@ public sealed class BlockSenderValidator : AbstractValidator<BlockSenderCommand>
 
 public sealed class BlockSenderHandler(BlueMailDbContext db, ICurrentUser me) : IRequestHandler<BlockSenderCommand, Guid>
 {
-    public static string Normalize(string v) => v.Trim().ToLowerInvariant() is var s && s.StartsWith('@') ? s[1..] : v.Trim().ToLowerInvariant();
+    public static string Normalize(string v) => MailboxRules.ListForm(v) is var s && s.StartsWith('@') ? s[1..] : s; // BUG-379
 
     public static bool IsValid(string v)
     {

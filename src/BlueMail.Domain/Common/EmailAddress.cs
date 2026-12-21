@@ -74,4 +74,17 @@ public readonly record struct EmailAddress(string LocalPart, string Domain)
         TryParse(input, out var a) ? a.Value : throw new FormatException("Invalid email address.");
 
     public static string NormalizeDomain(string domain) => Idn.GetAscii(domain.Trim().TrimEnd('.').Normalize(NormalizationForm.FormC)).ToLowerInvariant();
+
+    /// <summary>As <see cref="NormalizeDomain"/>, or the input lower-cased when it is not a valid name (it then matches no stored domain).</summary>
+    public static string NormalizeDomainOrSelf(string domain)
+    {
+        try
+        {
+            return NormalizeDomain(domain);
+        }
+        catch (ArgumentException)
+        {
+            return domain.Trim().ToLowerInvariant();
+        }
+    }
 }

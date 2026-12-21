@@ -121,8 +121,8 @@ public sealed class PolicyService(BlueMailDbContext db)
             return false;
         }
 
-        var a = address.ToLowerInvariant();
+        var a = Rules.MailboxRules.ListForm(address); // both sides with the domain in xn-- form (BUG-379)
         var domain = a.Contains('@', StringComparison.Ordinal) ? a[(a.LastIndexOf('@') + 1)..] : a;
-        return list.Select(x => x.Trim().ToLowerInvariant()).Any(x => x == a || x == domain || x == "@" + domain || (x.StartsWith("*.", StringComparison.Ordinal) && domain.EndsWith(x[1..], StringComparison.Ordinal)));
+        return list.Select(Rules.MailboxRules.ListForm).Any(x => x == a || x == domain || x == "@" + domain || (x.StartsWith("*.", StringComparison.Ordinal) && domain.EndsWith(x[1..], StringComparison.Ordinal)));
     }
 }

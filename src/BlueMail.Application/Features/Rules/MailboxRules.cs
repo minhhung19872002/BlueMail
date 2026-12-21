@@ -422,8 +422,24 @@ public sealed class MailboxRules(BlueMailDbContext db, PgMailStore store, System
     public Task<bool> IsTurnedOffAsync(Guid userId, CancellationToken ct) =>
         db.Users.IgnoreQueryFilters().AnyAsync(u => u.Id == userId && u.Status != BlueMail.Domain.Identity.UserStatus.Active, ct);
 
+    /// <summary>
+    /// An address, domain or "@domain" as the sender lists keep and compare it: lower-case, the domain in A-labels (xn--)
+    /// without a final dot. Compared as written, "côngty.vn" on a list did not stop "x@xn--cngty-6ta.vn" (BUG-379).
+    /// </summary>
+    public static string ListForm(string value)
+    {
+        var v = value.Trim().ToLowerInvariant();
+        var at = v.LastIndexOf('@');
+        var domain = v[(at + 1)..];
+        var ascii = domain.StartsWith("*.", StringComparison.Ordinal)
+            ? "*." + BlueMail.Domain.Common.EmailAddress.NormalizeDomainOrSelf(domain[2..])
+            : BlueMail.Domain.Common.EmailAddress.NormalizeDomainOrSelf(domain);
+        return v[..(at + 1)] + ascii;
+    }
+
     public async Task<bool> IsBlockedAsync(Guid tenant, Guid userId, string from, CancellationToken ct)
     {
+        from = ListForm(from);
         var domain = from.Contains('@', StringComparison.Ordinal) ? from[(from.LastIndexOf('@') + 1)..] : from;
         var candidates = new[] { from, domain, "@" + domain };
         return await db.BlockedSenders.IgnoreQueryFilters().AnyAsync(b => b.TenantId == tenant && b.UserId == userId && b.DeletedAt == null
@@ -446,7 +462,7 @@ public sealed class MailboxRules(BlueMailDbContext db, PgMailStore store, System
         }
 
         var safe = settings.SafeRecipients.ToHashSet(StringComparer.OrdinalIgnoreCase);
-        return m.Facts.To.Concat(m.Facts.Cc).Select(a => a.Address.ToLowerInvariant())
+        return m.Facts.To.Concat(m.Facts.Cc).Select(a => ListForm(a.Address))
             .Any(a => safe.Contains(a) || (a.LastIndexOf('@') is var at and >= 0 && safe.Contains(a[(at + 1)..])));
     }
 
@@ -555,10 +571,11 @@ public sealed class MailboxRules(BlueMailDbContext db, PgMailStore store, System
             return false;
         }
 
+        from = ListForm(from); // BUG-379
         var domain = from.Contains('@', StringComparison.Ordinal) ? from[(from.LastIndexOf('@') + 1)..] : from;
         // An address of our own domains that came over the MX without DMARC is not the colleague the user trusts: that is the
         // forged "the director writes" mail (BUG-191), and a safe sender entry must not take it out of Spam (BUG-203).
-        var lower = domain.ToLowerInvariant();
+        var lower = domain;
         if (dmarc is not null && dmarc != "pass"
             && await db.Domains.IgnoreQueryFilters().AnyAsync(d => d.TenantId == tenant && d.DeletedAt == null && d.Domain == lower, ct))
         {
