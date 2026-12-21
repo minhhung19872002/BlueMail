@@ -563,4 +563,16 @@ public class CharsetRegressionTests
         Charsets.CachedLabels.Should().BeLessThanOrEqualTo(Charsets.MaxCachedLabels);
         Charsets.GetEncoding("windows-1251")!.GetString([0xC4]).Should().Be("Д", "a known charset still resolves once the cache is full");
     }
+
+    // docs/08 BUG-332: the count was bounded, the length was not (a Content-Type charset parameter has none).
+    [Fact]
+    public void Charset_labels_longer_than_any_charset_name_are_not_looked_up_or_remembered()
+    {
+        Charsets.GetEncoding("extended_unix_code_packed_format_for_japanese").Should().NotBeNull("the longest name .NET knows still resolves");
+        var huge = "x" + new string('a', 20_000);
+        var before = Charsets.CachedLabels;
+        Charsets.GetEncoding(huge).Should().BeNull();
+        Charsets.CachedLabels.Should().BeLessThanOrEqualTo(before, "a label no charset has is not remembered");
+        Charsets.Decode("hello"u8.ToArray(), huge).Should().Be("hello", "text under such a label is still read");
+    }
 }

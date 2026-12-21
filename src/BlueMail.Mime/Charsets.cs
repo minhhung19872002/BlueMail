@@ -63,6 +63,11 @@ public static class Charsets
         }
 
         var key = label.Trim().Trim('"');
+        if (key.Length > MaxLabelLength)
+        {
+            return null; // no charset has such a name; never remembered (BUG-332)
+        }
+
         if (Cache.TryGetValue(key, out var hit))
         {
             return hit;
@@ -97,6 +102,12 @@ public static class Charsets
 
     /// <summary>The most labels the process remembers (real charsets are a few dozen; the rest is strangers' junk).</summary>
     internal const int MaxCachedLabels = 1024;
+
+    /// <summary>
+    /// The longest label looked up. The longest name .NET knows has 45 characters; a Content-Type charset parameter has no length
+    /// of its own, so 1024 cached labels of a stranger's kilobytes each stayed in the MX process for good (BUG-332).
+    /// </summary>
+    internal const int MaxLabelLength = 64;
 
     internal static int CachedLabels => Cache.Count;
 

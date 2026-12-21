@@ -19,6 +19,7 @@
 - BUG-234: quyền chỉ gửi trên hộp thư dùng chung không còn thấy người gửi gần đây và danh sách tạm ẩn; rà 137 endpoint `[SelfGuarded]` không thấy lỗi nặng hơn. Nhóm 5, 6 xanh.
 - Sau BUG-250..258: fuzz `smtp` 60 giây (seed 20261221), `imap` và `dkim` 90 giây (seed 20261222) sạch; interop DKIM với dkimpy 10/10.
 - Fuzz 17 đích × 30 giây với seed 20261220 sạch (2026-12-20); e2e đủ bộ (trừ org-apps, migration-real) xanh ở 1366/375 px sau react-router 7.
+- BUG-332: Nhãn charset dài quá 64 ký tự không được tra và không vào cache.
 - BUG-331: Tên đăng nhập IMAP/SMTP dài quá 254 ký tự bị từ chối ngay, chỉ tính cho mạng, không ghi khóa Valkey chứa tên.
 - BUG-330: Snooze đã kết thúc và job lọc/hàng loạt đã xong được dọn sau 30 ngày.
 - BUG-329: Mỗi hộp thư tạo tối đa 2000 nhãn một ngày, tính cả nhãn đã xóa.
