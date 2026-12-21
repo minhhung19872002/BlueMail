@@ -142,6 +142,44 @@ public sealed class BlueIdMailProgramTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task A_blueid_support_session_reads_but_changes_nothing_and_opens_no_mail_program()
+    {
+        // BUG-358: a BlueID operator signed in as the person (support session, contract 5.3 act.bid_support) had all of the person's
+        // rights: send mail as them, set forwarding, export their data, sign in to IMAP/SMTP. It is read only, as under /blueadmin.
+        var who = await PersonAsync();
+        static void Support(Dictionary<string, object> c)
+        {
+            c["act"] = new Dictionary<string, object> { ["sub"] = Guid.NewGuid().ToString(), ["bid_support"] = true };
+            c["amr"] = new[] { "support" };
+        }
+
+        var token = stack.BlueId.UserToken(who.Sub, who.Tid, who.Email, tweak: Support);
+        using (var api = stack.BlueIdClient(token))
+        {
+            (await api.GetAsync("/api/v1/me")).StatusCode.Should().Be(HttpStatusCode.OK, "reading is what support is for");
+            (await api.GetAsync("/api/v1/me/settings")).StatusCode.Should().Be(HttpStatusCode.OK);
+            using var settings = new StringContent("{}", Encoding.UTF8, "application/json");
+            var put = await api.PutAsync("/api/v1/me/settings", settings);
+            put.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+            (await put.Content.ReadAsStringAsync()).Should().Contain("support_session_read_only");
+            using var action = new StringContent("{\"action\":\"trash\",\"threadIds\":[\"" + Guid.NewGuid() + "\"]}", Encoding.UTF8, "application/json");
+            (await api.PostAsync("/api/v1/mail/actions", action)).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        }
+
+        var logins = Logins();
+        foreach (var protocol in new[] { LoginProtocol.Imap, LoginProtocol.Smtp })
+        {
+            (await logins.AuthenticateAsync(who.Email, token, true, protocol, Client, default)).Failure.Should().Be(MailLoginFailure.Wrong, protocol.ToString());
+        }
+
+        using (var own = stack.BlueIdClient(stack.BlueId.UserToken(who.Sub, who.Tid, who.Email)))
+        {
+            using var settings = new StringContent("{}", Encoding.UTF8, "application/json");
+            (await own.PutAsync("/api/v1/me/settings", settings)).StatusCode.Should().NotBe(HttpStatusCode.Forbidden, "the person's own sign-in writes");
+        }
+    }
+
+    [Fact]
     public async Task Xoauth2_takes_blueid_tokens_for_blueMail_only()
     {
         var who = await PersonAsync();

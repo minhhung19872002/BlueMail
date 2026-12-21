@@ -622,7 +622,7 @@ BlueID gửi `user.deleted` với `permanent=true` (sau 30 ngày xoá mềm) và
 - **Quyền** (hợp đồng 2.3, sản phẩm tự quyết): `Mail.Admin`, `Mail.PlatformAdmin` hoặc `GLOBAL_ADMIN` trong `bid_admin_roles` → mọi quyền
   `mail.admin.center.*`; `Mail.ComplianceReader` → chỉ nhật ký (`audit`); thẻ ứng dụng → chỉ `GET health|summary|reports`. Quyền
   quản trị toàn cục của BlueID **chỉ** tính trong hợp đồng này; trang quản trị riêng của BlueMail vẫn theo vai trò của BlueMail (mở rộng
-  sang đó là quyết định riêng của chủ sản phẩm). Phiên hỗ trợ (`act.bid_support`) chỉ đọc (`support_session_read_only`).
+  sang đó là quyết định riêng của chủ sản phẩm). Phiên hỗ trợ (`act.bid_support`) chỉ đọc (`support_session_read_only`) — từ BUG-358 ở mọi API (web, thư, cài đặt), không chỉ `/blueadmin`; IMAP/SMTP không nhận thẻ của phiên hỗ trợ. Cho phép nhiều hơn (vd. sửa cài đặt giúp người dùng) là quyết định của chủ sản phẩm.
 - Mọi trả lời dưới `/blueadmin` mang `BlueAdmin-Contract: 1.0`; lỗi theo khuôn của hợp đồng (`message` theo `Accept-Language`,
   `errors[].code`, `unauthenticated` → `unauthorized`, `permission_denied` → `forbidden`); endpoint chưa có → 404 không mã.
 - Tình trạng dịch vụ (`/health`): mỗi tiến trình MX, submission, outbound, IMAP ghi nhịp sống vào Valkey mỗi 20 giây (`ServiceHeartbeat`,

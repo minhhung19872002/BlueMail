@@ -161,6 +161,11 @@ public sealed class MailLoginService(IServiceScopeFactory scopes, IConnectionMul
             return (null, "invalid_token");
         }
 
+        if (BlueId.BlueIdSupportSessions.Is(new System.Security.Claims.ClaimsPrincipal(result.ClaimsIdentity)))
+        {
+            return (null, "support_session"); // an operator signed in as the person reads on the web only (BUG-358)
+        }
+
         var scopes = jwt.TryGetPayloadValue<string>("scp", out var scp) ? scp.Split(' ') : [];
         if (!scopes.Contains(protocol == LoginProtocol.Imap ? "mail.read" : "mail.send"))
         {

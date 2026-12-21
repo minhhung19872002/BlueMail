@@ -59,23 +59,7 @@ public static class AdminCenterAccess
         p.FindAll("roles").Concat(p.FindAll(ClaimTypes.Role)).Select(c => c.Value).ToHashSet(StringComparer.Ordinal);
 
     /// <summary>BlueID contract 5.3: a support session's token carries <c>act</c> with <c>bid_support = true</c>.</summary>
-    private static bool IsSupportSession(ClaimsPrincipal p)
-    {
-        if (p.FindFirst("act")?.Value is not { Length: > 0 } act)
-        {
-            return false;
-        }
-
-        try
-        {
-            using var doc = JsonDocument.Parse(act);
-            return doc.RootElement.ValueKind == JsonValueKind.Object && doc.RootElement.TryGetProperty("bid_support", out var s) && s.ValueKind == JsonValueKind.True;
-        }
-        catch (JsonException)
-        {
-            return true; // an act claim we cannot read: someone acts for the person, so no writes
-        }
-    }
+    private static bool IsSupportSession(ClaimsPrincipal p) => BlueMail.Application.Features.BlueId.BlueIdSupportSessions.Is(p);
 }
 
 /// <summary>Every answer under /blueadmin, errors included, names the contract version BlueMail implements (BlueAdmin contract 1).</summary>
@@ -127,7 +111,11 @@ internal sealed class AdminCenterScopeGate(RequestDelegate next)
             return;
         }
 
-        if (adminPath && token is { IsSupport: true } && !HttpMethods.IsGet(http.Request.Method) && !HttpMethods.IsHead(http.Request.Method))
+        // A support session (a BlueID operator signed in as the person) reads only, here and everywhere else: it sent mail as the
+        // person, set forwarding, exported their data (BUG-358). Contract 5.3 lets a product refuse sensitive actions. The hub only
+        // listens (its negotiate is a POST).
+        if (token is { IsSupport: true } && !HttpMethods.IsGet(http.Request.Method) && !HttpMethods.IsHead(http.Request.Method)
+            && !http.Request.Path.StartsWithSegments("/hubs"))
         {
             await Problems.WriteAsync(http, HttpStatusCode.Forbidden, "support_session_read_only");
             return;

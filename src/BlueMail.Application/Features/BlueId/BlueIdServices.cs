@@ -217,3 +217,26 @@ public sealed class SharedBlueIdRevocations(Microsoft.Extensions.Options.IOption
             : null;
     }
 }
+
+/// <summary>BlueID contract 5.3: a support session's token (an operator signed in as the person) carries <c>act</c> with <c>bid_support = true</c>.</summary>
+public static class BlueIdSupportSessions
+{
+    public static bool Is(System.Security.Claims.ClaimsPrincipal p)
+    {
+        if (p.FindFirst("act")?.Value is not { Length: > 0 } act)
+        {
+            return false;
+        }
+
+        try
+        {
+            using var doc = System.Text.Json.JsonDocument.Parse(act);
+            return doc.RootElement.ValueKind == System.Text.Json.JsonValueKind.Object && doc.RootElement.TryGetProperty("bid_support", out var s)
+                   && s.ValueKind == System.Text.Json.JsonValueKind.True;
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            return true; // unreadable: treated as the more limited kind
+        }
+    }
+}
