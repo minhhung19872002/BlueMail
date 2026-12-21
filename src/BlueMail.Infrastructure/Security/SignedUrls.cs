@@ -41,12 +41,19 @@ public sealed class SignedUrls(KeyService keys, IHttpContextAccessor? http = nul
     {
         if (grant.Stamp is null && http?.HttpContext is { } context && SignedLinkBinding.Get(context) is { Stamp: not null } sign)
         {
-            grant = grant with { Session = sign.Session, Stamp = sign.Stamp };
+            grant = grant with { Session = sign.Session, Stamp = StampTag(sign.Stamp) };
         }
 
         var payload = JsonSerializer.SerializeToUtf8Bytes(grant);
         return Base64Url.EncodeToString(payload) + "." + Base64Url.EncodeToString(HMACSHA256.HashData(_key, payload));
     }
+
+    /// <summary>
+    /// What a link carries of the security stamp: the payload is signed, not encrypted, and a pasted or forwarded link must not show the
+    /// stamp itself (BUG-408). A change of the stamp still changes the tag, which is all the check needs.
+    /// </summary>
+    public static string StampTag(string stamp) =>
+        Base64Url.EncodeToString(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes("bluemail.link-stamp\0" + stamp)));
 
     public static SignedGrant Grant(SignedKind kind, Guid tenant, Guid user, Guid mailbox, Guid message, string? part = null, string? url = null, bool download = false,
         TimeSpan? lifetime = null) =>

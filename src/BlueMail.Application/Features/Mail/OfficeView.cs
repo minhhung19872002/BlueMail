@@ -284,7 +284,7 @@ public sealed class StartOfficeViewHandler(MailboxOpener opener, PgMailStore sto
             ["exp"] = exp.ToUnixTimeSeconds(),
             // The token ends with this sign-in, like the content links (BUG-218): it can be posted to BlueOffice by whoever holds it.
             ["bm_sid"] = me.SessionId.ToString("D"),
-            ["bm_stamp"] = user.SecurityStamp,
+            ["bm_stamp"] = user.SecurityStamp is { } current ? BlueMail.Infrastructure.Security.SignedUrls.StampTag(current) : null,
         });
         var ui = (user.Locale ?? "en").StartsWith("vi", StringComparison.OrdinalIgnoreCase) ? "vi-VN" : "en-US";
         return new OfficeViewDto(OfficeDiscovery.ActionUrl(urlsrc, OfficeFiles.WopiBase(settings) + fileId, ui), token, exp.ToUnixTimeMilliseconds());

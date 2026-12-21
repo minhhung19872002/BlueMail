@@ -743,6 +743,9 @@ public class MailReadingApiTests(StackFixture stack)
             .Single(a => a.GetProperty("fileName").GetString() == "ghi-chú.txt").GetProperty("downloadUrl").GetString()!;
         (await anon.GetAsync(Path(fresh))).StatusCode.Should().Be(HttpStatusCode.OK, "a new sign-in makes working links");
         var stamp = await Db(db => db.Users.IgnoreQueryFilters().Where(u => u.PrimaryEmail == "tuan@bluemail.test").Select(u => u.SecurityStamp).SingleAsync());
+        // BUG-408: the payload is signed, not encrypted; a pasted or forwarded link must not carry the person's security stamp itself.
+        var freshGrant = JsonDocument.Parse(System.Buffers.Text.Base64Url.DecodeFromChars(new Uri(fresh).Segments[^1].AsSpan(0, new Uri(fresh).Segments[^1].IndexOf('.')))).RootElement;
+        freshGrant.GetProperty("Stamp").GetString().Should().NotBe(stamp).And.NotContain(stamp!);
         try
         {
             // What BlueID's user.disabled / sessions_revoked (all) / password change does to the copy here.
