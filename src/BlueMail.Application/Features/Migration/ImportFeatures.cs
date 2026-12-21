@@ -89,21 +89,8 @@ public static class ImportTries
 {
     public const int MaxPerHour = 20;
 
-    public static async Task CountAsync(IConnectionMultiplexer valkey, Guid tenantId, Guid userId)
-    {
-        var key = $"bm:imaptry:{tenantId:N}:{userId:N}:{DateTimeOffset.UtcNow:yyyyMMddHH}";
-        var store = valkey.GetDatabase();
-        var count = await store.StringIncrementAsync(key);
-        if (count == 1)
-        {
-            await store.KeyExpireAsync(key, TimeSpan.FromHours(2));
-        }
-
-        if (count > MaxPerHour)
-        {
-            throw new AppException("rate_limited", System.Net.HttpStatusCode.TooManyRequests);
-        }
-    }
+    public static Task CountAsync(IConnectionMultiplexer valkey, Guid tenantId, Guid userId) =>
+        HourlyBudget.TakeAsync(valkey, "imaptry", tenantId, userId, MaxPerHour);
 }
 
 public sealed record ImapTestResult(bool Ok, string? Error, int Folders, long Messages, bool Gmail);

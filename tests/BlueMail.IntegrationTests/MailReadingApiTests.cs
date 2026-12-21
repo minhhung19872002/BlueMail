@@ -330,6 +330,36 @@ public class MailReadingApiTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task Link_previews_are_limited_per_person_so_BlueMail_sends_no_stream_of_requests_for_anyone()
+    {
+        // BUG-348: each preview is a GET from BlueMail to a site the caller names; previews are made when a link is pasted.
+        Guid tenant;
+        await using (var scope = stack.ApiScope())
+        {
+            tenant = await scope.ServiceProvider.GetRequiredService<BlueMailDbContext>().Users.IgnoreQueryFilters()
+                .Where(u => u.PrimaryEmail == "thao@bluemail.test").Select(u => u.TenantId).SingleAsync();
+        }
+
+        async Task<HttpClient> Fresh()
+        {
+            var email = "preview-" + Guid.NewGuid().ToString("N")[..8] + "@bluemail.test";
+            var sub = await stack.SignInNewPersonAsync(tenant, email);
+            return stack.BlueIdClient(stack.BlueId.UserToken(sub.ToString(), tenant.ToString(), email, licenses: ["mail.standard"]));
+        }
+
+        const string url = "/api/v1/mail/link-preview?url=http%3A%2F%2F127.0.0.1%2F"; // blocked by the fetcher at once: no request leaves
+        using var api = await Fresh();
+        for (var i = 0; i < BlueMail.Application.Features.Mail.LinkPreviewHandler.MaxPerHour; i++)
+        {
+            (await api.GetAsync(url)).StatusCode.Should().Be(HttpStatusCode.OK, $"preview {i + 1} of the hour");
+        }
+
+        (await api.GetAsync(url)).StatusCode.Should().Be(HttpStatusCode.TooManyRequests);
+        using var other = await Fresh();
+        (await other.GetAsync(url)).StatusCode.Should().Be(HttpStatusCode.OK, "the bound is per person");
+    }
+
+    [Fact]
     public async Task Inbox_list_thread_body_and_cursor_paging()
     {
         var tag = Guid.NewGuid().ToString("N")[..8];

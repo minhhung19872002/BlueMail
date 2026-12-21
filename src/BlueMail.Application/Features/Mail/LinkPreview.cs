@@ -1,8 +1,10 @@
 using System.Net;
 using System.Text.RegularExpressions;
+using BlueMail.Application.Common;
 using BlueMail.Infrastructure.Net;
 using FluentValidation;
 using MediatR;
+using StackExchange.Redis;
 
 namespace BlueMail.Application.Features.Mail;
 
@@ -103,10 +105,15 @@ public sealed class LinkPreviewValidator : AbstractValidator<LinkPreviewQuery>
             .Must(u => Uri.TryCreate(u, UriKind.Absolute, out var uri) && SafeHttpFetcher.IsAllowedUrl(uri)).WithErrorCode("link_preview_url");
 }
 
-public sealed class LinkPreviewHandler(SafeHttpFetcher fetcher) : IRequestHandler<LinkPreviewQuery, LinkPreviewDto?>
+public sealed class LinkPreviewHandler(SafeHttpFetcher fetcher, ICurrentUser me, IConnectionMultiplexer valkey) : IRequestHandler<LinkPreviewQuery, LinkPreviewDto?>
 {
+    /// <summary>Pages one person has BlueMail fetch in an hour: a preview is made when a link is pasted while writing, so far fewer
+    /// are needed; without a bound anyone signed in could have BlueMail send GETs to any site at the API's rate (BUG-348).</summary>
+    public const int MaxPerHour = 60;
+
     public async Task<LinkPreviewDto?> Handle(LinkPreviewQuery q, CancellationToken ct)
     {
+        await HourlyBudget.TakeAsync(valkey, "linkpreview", me.TenantId, me.UserId, MaxPerHour);
         try
         {
             var page = await fetcher.FetchPageAsync(q.Url, ct);
