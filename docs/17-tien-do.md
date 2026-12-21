@@ -20,6 +20,7 @@
 - Sau BUG-250..258: fuzz `smtp` 60 giây (seed 20261221), `imap` và `dkim` 90 giây (seed 20261222) sạch; interop DKIM với dkimpy 10/10.
 - Fuzz 17 đích × 240 giây với seed 20261221 sạch (2026-12-21, sau BUG-360..366, gồm MX đổi thứ tự feedback).
 - Fuzz 17 đích × 30 giây với seed 20261220 sạch (2026-12-20); e2e đủ bộ (trừ org-apps, migration-real) xanh ở 1366/375 px sau react-router 7.
+- BUG-367: Nhập thư từ tệp lấy lượt nhập theo giờ như nhập từ IMAP.
 - BUG-366: Thu hồi thư của hộp thư dùng chung cần quyền gửi từ hộp thư đó.
 - BUG-365: Một người giao cho một đồng nghiệp tối đa 100 việc đang mở.
 - BUG-364: Bounce gửi về qua địa chỉ SRS: tối đa 10 mỗi ngày cho một người gửi gốc.

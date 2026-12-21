@@ -192,11 +192,17 @@ public sealed class StartImapImportHandler(BlueMailDbContext db, ICurrentUser me
 
 public sealed record StartFileImportCommand(Guid? UserId, Guid UploadId) : IRequest<Guid>;
 
-public sealed class StartFileImportHandler(BlueMailDbContext db, ICurrentUser me, AuditWriter audit) : IRequestHandler<StartFileImportCommand, Guid>
+public sealed class StartFileImportHandler(BlueMailDbContext db, ICurrentUser me, AuditWriter audit, IConnectionMultiplexer valkey)
+    : IRequestHandler<StartFileImportCommand, Guid>
 {
     public async Task<Guid> Handle(StartFileImportCommand c, CancellationToken ct)
     {
         var user = await ImportTarget.ResolveAsync(db, me, c.UserId, ct);
+        if (user.Id == me.UserId)
+        {
+            await ImportTries.CountAsync(valkey, me.TenantId, me.UserId); // as an IMAP import: one upload started jobs without end (BUG-367)
+        }
+
         // The file is the caller's own upload, complete.
         var up = await db.Uploads.FirstOrDefaultAsync(u => u.Id == c.UploadId && u.UserId == me.UserId && u.DeletedAt == null, ct)
                  ?? throw AppException.NotFound("upload_not_found");

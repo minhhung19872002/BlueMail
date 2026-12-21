@@ -487,6 +487,31 @@ public class ComplianceMigrationTests(StackFixture stack)
         }
     }
 
+    [Fact]
+    public async Task File_imports_count_against_the_persons_hourly_import_tries()
+    {
+        // BUG-367: only IMAP imports took a try; one small upload started import jobs (and audit rows) without end.
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        using var file = new MemoryStream();
+        await Mbox.WriteMessageAsync(file, "a@x.test", DateTimeOffset.UtcNow,
+            new MemoryStream(Encoding.UTF8.GetBytes($"From: a@x.test\r\nSubject: tries {tag}\r\nMessage-ID: <t{tag}@x>\r\n\r\nHello\r\n")), default);
+        using var api = await Client("ngoc@bluemail.test");
+        var upload = await UploadAsync("ngoc@bluemail.test", $"tries-{tag}.mbox", file.ToArray());
+        var (tenant, user, _) = await Who("ngoc@bluemail.test");
+        var valkey = stack.Api.Services.GetRequiredService<StackExchange.Redis.IConnectionMultiplexer>().GetDatabase();
+        var key = $"bm:budget:imaptry:{tenant:N}:{user:N}:{DateTimeOffset.UtcNow:yyyyMMddHH}";
+        try
+        {
+            await valkey.StringSetAsync(key, BlueMail.Application.Features.Migration.ImportTries.MaxPerHour, TimeSpan.FromHours(2));
+            (await api.PostAsJsonAsync("/api/v1/me/imports/file", new { uploadId = upload })).StatusCode.Should().Be(HttpStatusCode.TooManyRequests);
+            (await Db(db => db.ImportJobs.IgnoreQueryFilters().AnyAsync(j => j.UploadId == upload))).Should().BeFalse();
+        }
+        finally
+        {
+            await valkey.KeyDeleteAsync(key);
+        }
+    }
+
     private async Task<Guid> DeliverAsync(string email, string subject, DateTimeOffset received, params string[] labels)
     {
         var (tenant, _, mailbox) = await Who(email);
