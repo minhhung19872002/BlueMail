@@ -86,6 +86,7 @@ public static class InfrastructureServices
         services.AddSingleton<Net.SafeHttpFetcher>(_ => new Net.SafeHttpFetcher());
         services.AddScoped<AuditWriter>();
         services.AddScoped<AuditChainVerifier>();
+        services.AddHostedService<Storage.StaleTempFiles>(); // plaintext left by a crashed run (BUG-406)
 
         services.AddMemoryCache();
         services.AddSingleton<IConnectionMultiplexer>(_ =>
