@@ -986,6 +986,55 @@ public class CalendarTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task Away_declines_stop_after_a_bounded_number_a_day()
+    {
+        // BUG-336: every new meeting UID from a domain with DMARC was declined, each answer against the organisation's sending limit.
+        using var lucas = await Client("lucas@acme.test");
+        using var olivia = await Client("olivia@acme.test");
+        var tag = Guid.NewGuid().ToString("N")[..6];
+        var away = DateTimeOffset.UtcNow.Date.AddDays(10);
+        Guid mailbox;
+        await using (var scope = stack.ApiScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<BlueMail.Infrastructure.Persistence.BlueMailDbContext>();
+            var user = await db.Users.IgnoreQueryFilters().SingleAsync(u => u.PrimaryEmail == "olivia@acme.test");
+            mailbox = await db.Mailboxes.IgnoreQueryFilters().Where(m => m.OwnerId == user.Id).Select(m => m.Id).SingleAsync();
+            db.InviteResponses.AddRange(Enumerable.Range(0, BlueMail.Application.Features.Rules.AwayDecliner.MaxDeclinesPerDay).Select(i => new BlueMail.Domain.Mail.InviteResponse
+            {
+                Id = Guid.NewGuid(), TenantId = user.TenantId, MailboxId = mailbox, Uid = $"filler-{i}-{tag}", Response = "DECLINED", RespondedAt = DateTimeOffset.UtcNow,
+            }));
+            await db.SaveChangesAsync();
+        }
+
+        (await olivia.PutAsJsonAsync("/api/v1/mail/vacation", new
+        {
+            enabled = true, startAt = new DateTimeOffset(away, TimeSpan.Zero), endAt = new DateTimeOffset(away.AddDays(5), TimeSpan.Zero), subject = "Away",
+            html = "<p>Away</p>", onlyContacts = false, onlyOrganization = false, declineInvitations = true,
+        })).EnsureSuccessStatusCode();
+        try
+        {
+            var start = new DateTimeOffset(away.AddDays(1).AddHours(9), TimeSpan.Zero);
+            await Data(await lucas.PostAsJsonAsync("/api/v1/calendar/events", new
+            {
+                summary = "Bound " + tag, start, end = start.AddHours(1), allDay = false, timeZone = "UTC",
+                attendees = new[] { new { name = "Olivia", address = "olivia@acme.test" } }, reminderMinutes = (int?)null,
+            }));
+            var invite = await LatestMessage(olivia, "Invitation: Bound " + tag);
+            (await Data(await olivia.GetAsync($"/api/v1/mail/messages/{invite}/invite"))).GetProperty("myResponse").ValueKind
+                .Should().Be(JsonValueKind.Null, "past the day's answers the invitation waits for her");
+            (await Data(await lucas.GetAsync("/api/v1/mail/conversations?view=all&limit=100"))).GetProperty("items").EnumerateArray()
+                .Should().NotContain(c => c.GetProperty("subject").GetString()!.Contains("Declined: Bound " + tag));
+        }
+        finally
+        {
+            await olivia.PutAsJsonAsync("/api/v1/mail/vacation", new { enabled = false, subject = "", html = "" });
+            await using var scope = stack.ApiScope();
+            await scope.ServiceProvider.GetRequiredService<BlueMail.Infrastructure.Persistence.BlueMailDbContext>().InviteResponses.IgnoreQueryFilters()
+                .Where(r => r.MailboxId == mailbox && r.Uid.EndsWith("-" + tag)).ExecuteDeleteAsync();
+        }
+    }
+
+    [Fact]
     public async Task An_answer_can_carry_a_note_or_go_unsent()
     {
         using var lucas = await Client("lucas@acme.test");

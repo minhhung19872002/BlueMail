@@ -901,6 +901,7 @@ internal sealed class InviteResponseConfig : IEntityTypeConfiguration<InviteResp
         b.Property(x => x.Uid).HasMaxLength(255);
         b.Property(x => x.Response).HasMaxLength(16);
         b.HasIndex(x => new { x.MailboxId, x.Uid }).IsUnique();
+        b.HasIndex(x => new { x.MailboxId, x.RespondedAt }); // answers of a day (AwayDecliner, BUG-336)
     }
 }
 

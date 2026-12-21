@@ -78,6 +78,9 @@ public sealed class MailboxRules(BlueMailDbContext db, PgMailStore store, System
 
     public static bool TooManyHops(BlueMail.Mime.MimeMessage m) => m.Headers.All("Received").Skip(MaxHops).Any();
     public static readonly TimeSpan VacationInterval = TimeSpan.FromDays(4);
+
+    /// <summary>Senders one person's away message answers in a day (BUG-336).</summary>
+    public const int MaxVacationRepliesPerDay = 500;
     public const string LoopHeader = "X-BlueMail-Loop";
 
     private static readonly Dictionary<string, string> Categories = new(StringComparer.OrdinalIgnoreCase)
@@ -706,10 +709,13 @@ public sealed class MailboxRules(BlueMailDbContext db, PgMailStore store, System
             return;
         }
 
-        // Once per sender per interval; atomic so two parallel deliveries reply once.
+        // Once per sender per interval; atomic so two parallel deliveries reply once. A domain with DMARC has addresses without end,
+        // and each was answered: at most MaxVacationRepliesPerDay senders a day (BUG-336).
         var c = await OpenAsync(ct);
         await using (var cmd = new NpgsqlCommand("""
-            INSERT INTO mail.vacation_replies (tenant_id, user_id, sender, last_replied_at) VALUES (@t, @u, @s, now())
+            INSERT INTO mail.vacation_replies (tenant_id, user_id, sender, last_replied_at)
+            SELECT @t, @u, @s, now()
+            WHERE (SELECT count(*) FROM (SELECT 1 FROM mail.vacation_replies WHERE user_id = @u AND last_replied_at > now() - interval '1 day' LIMIT @max) d) < @max
             ON CONFLICT (user_id, sender) DO UPDATE SET last_replied_at = now()
               WHERE mail.vacation_replies.last_replied_at < now() - @interval
             RETURNING id
@@ -719,6 +725,7 @@ public sealed class MailboxRules(BlueMailDbContext db, PgMailStore store, System
             cmd.Parameters.AddWithValue("u", userId);
             cmd.Parameters.AddWithValue("s", sender);
             cmd.Parameters.AddWithValue("interval", VacationInterval);
+            cmd.Parameters.AddWithValue("max", MaxVacationRepliesPerDay);
             if (await cmd.ExecuteScalarAsync(ct) is null)
             {
                 return;

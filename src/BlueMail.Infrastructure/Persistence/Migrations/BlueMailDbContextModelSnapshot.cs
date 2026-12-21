@@ -3937,6 +3937,9 @@ namespace BlueMail.Infrastructure.Persistence.Migrations
                     b.HasKey("Id")
                         .HasName("pk_invite_responses");
 
+                    b.HasIndex("MailboxId", "RespondedAt")
+                        .HasDatabaseName("ix_invite_responses_mailbox_id_responded_at");
+
                     b.HasIndex("MailboxId", "Uid")
                         .IsUnique()
                         .HasDatabaseName("ix_invite_responses_mailbox_id_uid");

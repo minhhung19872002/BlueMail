@@ -16,6 +16,9 @@ namespace BlueMail.Application.Features.Rules;
 public sealed class AwayDecliner(BlueMailDbContext db, PgMailStore store, Calendar.Invites invites, InviteTracker tracker, Calendar.Calendars calendars,
     ILogger<AwayDecliner> log)
 {
+    /// <summary>Invitations one mailbox answers (declines while away included) in a day before declining stops (BUG-336).</summary>
+    public const int MaxDeclinesPerDay = 100;
+
     public async Task CheckAsync(Guid tenant, Guid mailboxId, Guid messageId, CancellationToken ct)
     {
         var mailbox = await db.Mailboxes.IgnoreQueryFilters().AsNoTracking().FirstAsync(x => x.Id == mailboxId, ct);
@@ -84,6 +87,15 @@ public sealed class AwayDecliner(BlueMailDbContext db, PgMailStore store, Calend
         if (await db.InviteResponses.IgnoreQueryFilters().AnyAsync(r => r.MailboxId == mailboxId && r.Uid == meeting.Event.Uid, ct))
         {
             return; // an update of a meeting already answered
+        }
+
+        // Every new UID from a domain with DMARC was declined, each answer against the organisation's daily sending limit: a stranger
+        // used up everyone's sending (BUG-336). The invitations past the bound stay for the person to answer.
+        var dayAgo = DateTimeOffset.UtcNow.AddDays(-1);
+        if (await db.InviteResponses.IgnoreQueryFilters().Where(r => r.MailboxId == mailboxId && r.RespondedAt > dayAgo)
+                .OrderBy(r => r.RespondedAt).Take(MaxDeclinesPerDay).CountAsync(ct) >= MaxDeclinesPerDay)
+        {
+            return;
         }
 
         await invites.RespondAsync(access, messageId, meeting.Event, meeting.Mine, "DECLINED", sendReply: true, ct);

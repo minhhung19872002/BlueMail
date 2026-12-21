@@ -1057,6 +1057,33 @@ public partial class RulesTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task An_away_message_answers_a_bounded_number_of_senders_a_day()
+    {
+        // BUG-336: a domain with DMARC has addresses without end, and each got the away message.
+        var tenant = (await MailboxOf("quang@bluemail.test")).Tenant;
+        var tag = Guid.NewGuid().ToString("N")[..6];
+        var email = $"away-{tag}@bluemail.test";
+        var userId = await stack.SignInNewPersonAsync(tenant, email);
+        using var api = stack.BlueIdClient(stack.BlueId.UserToken(userId.ToString(), tenant.ToString(), email, licenses: ["mail.standard"]));
+        (await api.PutAsJsonAsync("/api/v1/mail/vacation", new { enabled = true, subject = "Away", html = "<p>Away</p>" })).EnsureSuccessStatusCode();
+        await Db(async db =>
+        {
+            db.VacationReplies.AddRange(Enumerable.Range(0, MailboxRules.MaxVacationRepliesPerDay - 1).Select(i => new BlueMail.Domain.Mail.VacationReply
+            {
+                TenantId = tenant, UserId = userId, Sender = $"s{i}.{tag}@partner.test", LastRepliedAt = DateTimeOffset.UtcNow,
+            }));
+            return await db.SaveChangesAsync();
+        });
+
+        var last = $"last.{tag}@partner.test";
+        var over = $"over.{tag}@partner.test";
+        await Receive(email, $"From: {last}\nTo: {email}\nSubject: Hi {tag}\nMessage-ID: <a1{tag}@t>\n\nx\n", last);
+        await Receive(email, $"From: {over}\nTo: {email}\nSubject: Hi {tag}\nMessage-ID: <a2{tag}@t>\n\nx\n", over);
+        (await Queued(last)).Should().ContainSingle("the last sender of the day's bound is answered");
+        (await Queued(over)).Should().BeEmpty("past the bound nobody else is answered that day");
+    }
+
+    [Fact]
     public async Task Vacation_replies_once_per_sender_and_never_to_lists_or_automatic_mail()
     {
         var tag = Guid.NewGuid().ToString("N")[..8];
