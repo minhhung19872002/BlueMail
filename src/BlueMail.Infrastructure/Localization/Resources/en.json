@@ -341,6 +341,7 @@
   "invite.reply.declined.body": "{name} has declined this meeting.\r\n",
   "error.invalid_response": "Choose Yes, Maybe or No.",
   "error.invite_not_found": "This message has no meeting invitation.",
+  "error.invite_not_from_organizer": "This invitation is not from the organizer of the meeting already in your calendar, or it is an older version.",
   "error.invite_cannot_respond": "This invitation cannot be answered (it is not a request, or you organised it).",
   "error.invite_cancelled": "This meeting has been cancelled.",
   "error.invite_organizer_unreachable": "The organiser's address cannot receive mail.",

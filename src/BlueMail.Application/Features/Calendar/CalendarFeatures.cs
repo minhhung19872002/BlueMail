@@ -525,6 +525,12 @@ public sealed class Calendars(BlueMailDbContext db, SystemMail mail, BmSettings 
         {
             return; // my own event
         }
+        else if (!string.Equals(item.OrganizerEmail, e.Organizer?.Address, StringComparison.OrdinalIgnoreCase) || e.Sequence < item.Sequence)
+        {
+            // Another organizer's (or an older) version of a meeting already in the calendar: answering it took the meeting over,
+            // time, place and organizer, for whoever knew its UID (BUG-391).
+            throw AppException.BadRequest("invite_not_from_organizer");
+        }
 
         Apply(item, e);
         item.MyResponse = response;

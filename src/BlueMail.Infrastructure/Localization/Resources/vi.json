@@ -341,6 +341,7 @@
   "invite.reply.declined.body": "{name} đã từ chối cuộc họp này.\r\n",
   "error.invalid_response": "Chọn Có, Có thể hoặc Không.",
   "error.invite_not_found": "Thư này không có lời mời họp.",
+  "error.invite_not_from_organizer": "Lời mời này không phải của người tổ chức cuộc họp đã có trong lịch của bạn, hoặc là bản cũ hơn.",
   "error.invite_cannot_respond": "Không thể trả lời lời mời này (không phải lời mời, hoặc bạn là người tổ chức).",
   "error.invite_cancelled": "Cuộc họp này đã bị huỷ.",
   "error.invite_organizer_unreachable": "Địa chỉ của người tổ chức không nhận được thư.",

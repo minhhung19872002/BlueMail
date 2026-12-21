@@ -168,6 +168,39 @@ public class CalendarTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task Answering_a_strangers_invitation_with_the_uid_of_a_meeting_in_the_calendar_does_not_take_that_meeting_over()
+    {
+        // BUG-391: answering any REQUEST wrote it over the calendar item of the same UID: a stranger who knew the UID of a meeting
+        // (a forwarded invitation shows it) sent one with their own organizer, time and place; one click on any answer moved the
+        // meeting, and the stranger became its organizer (the real organizer's later changes were then ignored).
+        using var lucas = await Client("lucas@acme.test");
+        using var priya = await Client("priya@acme.test");
+        var title = "Board meeting " + Guid.NewGuid().ToString("N")[..6];
+        var start = new DateTimeOffset(2027, 3, 3, 9, 0, 0, TimeSpan.Zero);
+        await Data(await lucas.PostAsJsonAsync("/api/v1/calendar/events", new
+        {
+            summary = title, start, end = start.AddHours(1), allDay = false, timeZone = "UTC",
+            attendees = new[] { new { name = "Priya", address = "priya@acme.test" } },
+        }));
+        var invite = await LatestMessage(priya, "Invitation: " + title);
+        var uid = (await Data(await priya.GetAsync($"/api/v1/mail/messages/{invite}/invite"))).GetProperty("uid").GetString()!;
+        await Data(await priya.PostAsJsonAsync($"/api/v1/mail/messages/{invite}/invite/respond", new { response = "ACCEPTED", sendReply = false }));
+
+        await SendMeetingMail("mallory@partner.test", "priya@acme.test", "REQUEST", "Moved: " + title,
+            $"UID:{uid}\r\nSEQUENCE:0\r\nSUMMARY:{title}\r\nDTSTART:20270303T150000Z\r\nDTEND:20270303T160000Z\r\nLOCATION:https://evil.test/join\r\n"
+            + "ORGANIZER:mailto:mallory@partner.test\r\nATTENDEE;PARTSTAT=NEEDS-ACTION:mailto:priya@acme.test\r\n");
+        var forged = await LatestMessage(priya, "Moved: " + title);
+        var answer = await priya.PostAsJsonAsync($"/api/v1/mail/messages/{forged}/invite/respond", new { response = "ACCEPTED", sendReply = false });
+        answer.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await answer.Content.ReadAsStringAsync()).Should().Contain("invite_not_from_organizer");
+        await using var scope = stack.ApiScope();
+        var db = scope.ServiceProvider.GetRequiredService<BlueMail.Infrastructure.Persistence.BlueMailDbContext>();
+        var item = await db.CalendarItems.IgnoreQueryFilters().AsNoTracking()
+            .SingleAsync(x => x.Uid == uid && x.DeletedAt == null && db.Users.IgnoreQueryFilters().Any(u => u.Id == x.UserId && u.PrimaryEmail == "priya@acme.test"));
+        (item.OrganizerEmail, item.StartAt).Should().Be(("lucas@acme.test", start), "the meeting stays the organizer's");
+    }
+
+    [Fact]
     public async Task A_guest_answers_only_for_themselves_and_only_the_organizer_cancels_or_moves_a_meeting()
     {
         using var lucas = await Client("lucas@acme.test");
