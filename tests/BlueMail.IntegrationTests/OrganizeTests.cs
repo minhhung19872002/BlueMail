@@ -441,6 +441,60 @@ public class OrganizeTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task Duplicates_are_merged_in_batches_across_a_large_address_book()
+    {
+        // BUG-397: merging loaded every contact of the person (up to 50 000) as tracked entities at once; now only sets sharing an
+        // address are loaded, a batch at a time. Pairs across several batches, a set of three, and singles that stay.
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        Guid tenant;
+        await using (var first = stack.ApiScope()) { tenant = await first.ServiceProvider.GetRequiredService<BlueMailDbContext>().Users.IgnoreQueryFilters().Where(u => u.PrimaryEmail == "thao@bluemail.test").Select(u => u.TenantId).SingleAsync(); }
+        var email = $"merger-{tag}@bluemail.test";
+        var userId = await stack.SignInNewPersonAsync(tenant, email);
+        using var api = stack.BlueIdClient(stack.BlueId.UserToken(userId.ToString(), tenant.ToString(), email, licenses: ["mail.standard"]));
+        var pairs = Application.Features.Contacts.MergeDuplicatesHandler.BatchSize + 300;
+        Guid group;
+        await using (var scope = stack.ApiScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<BlueMailDbContext>();
+            BlueMail.Domain.Contacts.Contact New(string name, params string[] emails)
+            {
+                var c = new BlueMail.Domain.Contacts.Contact { Id = Guid.NewGuid(), TenantId = tenant, UserId = userId };
+                Application.Features.Contacts.ContactMapping.Apply(c, new Application.Features.Contacts.ContactCard
+                {
+                    DisplayName = name, Emails = emails.Select(e => new Application.Features.Contacts.LabeledValue(e, null)).ToList(),
+                });
+                return c;
+            }
+
+            var copies = new List<BlueMail.Domain.Contacts.Contact>();
+            for (var i = 0; i < pairs; i++)
+            {
+                db.Contacts.Add(New($"P{i}", $"p{i}@x.test"));
+                copies.Add(New($"P{i} copy", $"P{i}@x.test"));
+            }
+
+            db.Contacts.AddRange(New("T1", "t1@x.test"), New("T2", "t2@x.test"));
+            db.Contacts.AddRange(Enumerable.Range(0, 10).Select(i => New($"S{i}", $"s{i}@x.test")));
+            await db.SaveChangesAsync();
+            db.Contacts.AddRange(copies.Append(New("T3", "t1@x.test", "t2@x.test"))); // saved later: T1 is the older one it merges into
+            group = Guid.NewGuid();
+            db.ContactGroups.Add(new BlueMail.Domain.Contacts.ContactGroup { Id = group, TenantId = tenant, UserId = userId, Name = "G" + tag });
+            await db.SaveChangesAsync();
+            db.ContactGroupMembers.Add(new BlueMail.Domain.Contacts.ContactGroupMember { TenantId = tenant, GroupId = group, ContactId = copies[^1].Id });
+            await db.SaveChangesAsync();
+        }
+
+        (await Data(await api.PostAsync("/api/v1/contacts/merge-duplicates", null))).GetInt32().Should().Be(pairs + 1, "each copy, and T3 into T1");
+        await using (var scope = stack.ApiScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<BlueMailDbContext>();
+            (await db.Contacts.IgnoreQueryFilters().CountAsync(c => c.UserId == userId)).Should().Be(pairs + 2 + 10);
+            var member = await db.ContactGroupMembers.IgnoreQueryFilters().Where(m => m.GroupId == group).Select(m => m.ContactId).SingleAsync();
+            (await db.Contacts.IgnoreQueryFilters().Where(c => c.Id == member).Select(c => c.DisplayName).SingleAsync()).Should().Be($"P{pairs - 1}");
+        }
+    }
+
+    [Fact]
     public async Task Contacts_import_export_merge_directory_and_autosave()
     {
         var tag = Guid.NewGuid().ToString("N")[..8];

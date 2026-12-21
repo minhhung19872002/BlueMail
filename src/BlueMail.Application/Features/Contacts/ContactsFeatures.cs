@@ -573,9 +573,65 @@ public sealed record MergeDuplicatesCommand : IRequest<int>;
 /// <summary>Contacts sharing an address become one (the oldest keeps its id, groups are carried over).</summary>
 public sealed class MergeDuplicatesHandler(BlueMailDbContext db, ICurrentUser me) : IRequestHandler<MergeDuplicatesCommand, int>
 {
+    /// <summary>Contacts loaded at once: all of a person's 50 000 were tracked in memory together (BUG-397).</summary>
+    public const int BatchSize = 1000;
+
     public async Task<int> Handle(MergeDuplicatesCommand c, CancellationToken ct)
     {
-        var all = await db.Contacts.Where(x => x.UserId == me.UserId).OrderBy(x => x.CreatedAt).ToListAsync(ct);
+        // Only the addresses first, to find the contacts that share one (a set merges only within itself), then those sets in batches.
+        var light = await db.Contacts.AsNoTracking().Where(x => x.UserId == me.UserId).OrderBy(x => x.CreatedAt).ThenBy(x => x.Id)
+            .Select(x => new { x.Id, x.EmailKeys }).ToListAsync(ct);
+        var parent = Enumerable.Range(0, light.Count).ToArray();
+        int Find(int i)
+        {
+            while (parent[i] != i)
+            {
+                i = parent[i] = parent[parent[i]];
+            }
+
+            return i;
+        }
+
+        var firstWithKey = new Dictionary<string, int>(StringComparer.Ordinal);
+        for (var i = 0; i < light.Count; i++)
+        {
+            foreach (var k in light[i].EmailKeys)
+            {
+                if (firstWithKey.TryGetValue(k, out var j))
+                {
+                    parent[Find(i)] = Find(j);
+                }
+                else
+                {
+                    firstWithKey[k] = i;
+                }
+            }
+        }
+
+        var sets = Enumerable.Range(0, light.Count).GroupBy(Find).Where(g => g.Count() > 1).Select(g => g.Select(i => light[i].Id).ToList()).ToList();
+        var removed = 0;
+        var batch = new List<Guid>();
+        foreach (var set in sets)
+        {
+            batch.AddRange(set);
+            if (batch.Count >= BatchSize)
+            {
+                removed += await MergeAsync(batch, ct);
+                batch.Clear();
+            }
+        }
+
+        if (batch.Count > 0)
+        {
+            removed += await MergeAsync(batch, ct);
+        }
+
+        return removed;
+    }
+
+    private async Task<int> MergeAsync(List<Guid> ids, CancellationToken ct)
+    {
+        var all = await db.Contacts.Where(x => x.UserId == me.UserId && ids.Contains(x.Id)).OrderBy(x => x.CreatedAt).ThenBy(x => x.Id).ToListAsync(ct);
         var removed = 0;
         var owner = new Dictionary<string, Contact>(StringComparer.Ordinal);
         foreach (var contact in all)
@@ -612,6 +668,7 @@ public sealed class MergeDuplicatesHandler(BlueMailDbContext db, ICurrentUser me
         }
 
         await db.SaveChangesAsync(ct);
+        db.ChangeTracker.Clear();
         return removed;
     }
 }

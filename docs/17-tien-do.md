@@ -20,6 +20,7 @@
 - Sau BUG-250..258: fuzz `smtp` 60 giây (seed 20261221), `imap` và `dkim` 90 giây (seed 20261222) sạch; interop DKIM với dkimpy 10/10.
 - Fuzz 17 đích × 240 giây với seed 20261221 sạch (2026-12-21, sau BUG-360..366, gồm MX đổi thứ tự feedback).
 - Fuzz 17 đích × 30 giây với seed 20261220 sạch (2026-12-20); e2e đủ bộ (trừ org-apps, migration-real) xanh ở 1366/375 px sau react-router 7.
+- BUG-397: Gộp danh bạ trùng chỉ nạp các tập trùng, theo lô 1000.
 - BUG-396: Tổng hợp TLS-RPT cộng trong SQL thay vì đọc mọi dòng.
 - BUG-395: Xuất danh bạ CSV ghi từng thẻ ra tệp tạm, đọc dòng dạng luồng.
 - Còn mở (cần quyết, gắn với quyết định storage_quota): hạn dung lượng hộp thư chỉ kiểm lúc RCPT/APPEND rồi mới ghi; nhiều kết nối MX cùng lúc tới một hộp thư vượt được khoảng (số kết nối × 50 MB) một lần (20/IP, 2000 tổng). Sửa đúng cần kiểm nguyên tử trong transaction giao thư và chọn cách xử lý thư đã nhận ở RCPT (trả 452/552 cuối DATA hay thư báo lỗi).

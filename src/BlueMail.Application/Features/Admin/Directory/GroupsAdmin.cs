@@ -32,8 +32,9 @@ public sealed class ListGroupsHandler(BlueMailDbContext db) : IRequestHandler<Li
                              from u in us.DefaultIfEmpty()
                              select new { m.Id, m.GroupId, m.UserId, Email = u != null ? u.PrimaryEmail : m.ExternalEmail!, Name = u != null ? u.DisplayName : null, m.Role })
             .ToListAsync(ct);
+        var byGroup = members.ToLookup(m => m.GroupId); // one pass, not every member once per group
         return groups.Select(g => new GroupDto(g.Id, g.Email, g.Name, g.Description, EnumNames.ToUpperSnake(g.WhoCanPost.ToString()), g.AllowExternal, g.Moderated,
-            members.Where(m => m.GroupId == g.Id).OrderBy(m => m.Email)
+            byGroup[g.Id].OrderBy(m => m.Email)
                 .Select(m => new GroupMemberDto(m.Id, m.UserId, m.Email, m.Name, EnumNames.ToUpperSnake(m.Role.ToString()))).ToList(),
             g.BlueIdGroupId != null)).ToList();
     }
@@ -189,7 +190,8 @@ public sealed class ListSharedMailboxesHandler(BlueMailDbContext db) : IRequestH
         var boxes = await db.SharedMailboxes.AsNoTracking().OrderBy(s => s.Name).ToListAsync(ct);
         var members = await (from m in db.SharedMailboxMembers.AsNoTracking() join u in db.Users.AsNoTracking() on m.UserId equals u.Id
                              select new { m.SharedMailboxId, m.UserId, u.PrimaryEmail, m.CanRead, m.CanSendAs, m.CanSendOnBehalf }).ToListAsync(ct);
-        return boxes.Select(b => new SharedMailboxDto(b.Id, b.Email, b.Name, members.Where(m => m.SharedMailboxId == b.Id)
+        var byBox = members.ToLookup(m => m.SharedMailboxId);
+        return boxes.Select(b => new SharedMailboxDto(b.Id, b.Email, b.Name, byBox[b.Id]
             .Select(m => new SharedMemberDto(m.UserId, m.PrimaryEmail, m.CanRead, m.CanSendAs, m.CanSendOnBehalf)).ToList())).ToList();
     }
 }
