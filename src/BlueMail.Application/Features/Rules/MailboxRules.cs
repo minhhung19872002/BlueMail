@@ -57,8 +57,9 @@ public sealed record IncomingMessage(
     ArcStatus ArcChain = ArcStatus.None);
 
 /// <summary>Where one copy goes and what happens after it is stored.</summary>
+/// <param name="ForwardedInstead">The forwarding address for which the copy went to Trash ("don't keep a copy"), or null.</param>
 public sealed record MailboxPlan(MailboxDelivery Delivery, IReadOnlyList<string> ForwardTo, bool Vacation, IReadOnlyList<Guid> MatchedFilters, bool Blocked,
-    Organization? Organization = null);
+    Organization? Organization = null, string? ForwardedInstead = null);
 
 /// <summary>
 /// Server-side mailbox rules, run in the delivery path (PROMPT 2.1 step 8, 6.8) for mail from the Internet and
@@ -140,6 +141,7 @@ public sealed class MailboxRules(BlueMailDbContext db, PgMailStore store, System
         bool? important = null;
         var extra = new List<Guid>();
         var forwards = new List<string>();
+        string? forwardedInstead = null;
         var matched = new List<Guid>();
         if (filters.Count > 0)
         {
@@ -238,10 +240,11 @@ public sealed class MailboxRules(BlueMailDbContext db, PgMailStore store, System
             if (active is not null)
             {
                 forwards.Add(active.TargetEmail);
-                if (!active.KeepCopy)
+                if (!active.KeepCopy && !labels.Contains(SystemLabels.Trash))
                 {
                     labels.RemoveAll(l => l is SystemLabels.Inbox);
                     labels.Add(SystemLabels.Trash);
+                    forwardedInstead = active.TargetEmail;
                 }
             }
         }
@@ -262,7 +265,8 @@ public sealed class MailboxRules(BlueMailDbContext db, PgMailStore store, System
 
         var category = labels.FirstOrDefault(l => l.StartsWith("CATEGORY_", StringComparison.Ordinal))?["CATEGORY_".Length..];
         var delivery = new MailboxDelivery(mailboxId, labels.Distinct().ToList(), seen, category, isImportant, extra.Distinct().ToList(), DeliveredTo: deliveredTo);
-        return new MailboxPlan(delivery, verified, vacation, matched, false, org);
+        return new MailboxPlan(delivery, verified, vacation, matched, false, org,
+            forwardedInstead is not null && verified.Contains(forwardedInstead, StringComparer.OrdinalIgnoreCase) ? forwardedInstead : null);
     }
 
     /// <summary>After the copy is stored: forwards and the vacation reply. Failures are logged, never fail the delivery.</summary>
@@ -329,13 +333,29 @@ public sealed class MailboxRules(BlueMailDbContext db, PgMailStore store, System
         var user = await db.Users.IgnoreQueryFilters().AsNoTracking().FirstAsync(u => u.Id == mailbox.OwnerId, ct);
         foreach (var target in plan.ForwardTo)
         {
+            var sent = false;
             try
             {
-                await ForwardAsync(tenant, user.Id, user.PrimaryEmail, mailboxId, target, m, ct);
+                sent = await ForwardAsync(tenant, user.Id, user.PrimaryEmail, mailboxId, target, m, ct);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 log.LogError(ex, "Forwarding to {Target} failed for mailbox {Mailbox}", target, mailboxId);
+            }
+
+            // "Don't keep a copy" put the mail in Trash for the forward: a forward that did not go (the daily limit, a loop, an unknown
+            // address here) left it there unseen until Trash was emptied (BUG-340). It comes back to the Inbox.
+            if (!sent && messageId is { } kept && string.Equals(target, plan.ForwardedInstead, StringComparison.OrdinalIgnoreCase))
+            {
+                try
+                {
+                    await store.ApplyAsync(await store.OpenAsync(tenant, user.Id, mailboxId, ct), [kept],
+                        new MessageChange { AddSystem = [SystemLabels.Inbox], RemoveSystem = [SystemLabels.Trash] }, ct);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    log.LogError(ex, "Putting back mail whose forward failed did not work for mailbox {Mailbox}", mailboxId);
+                }
             }
         }
 
@@ -611,13 +631,14 @@ public sealed class MailboxRules(BlueMailDbContext db, PgMailStore store, System
         return head.Split("\r\n").Any(l => l.StartsWith(name + ":", StringComparison.OrdinalIgnoreCase) && l.Contains(value, StringComparison.OrdinalIgnoreCase));
     }
 
-    private async Task ForwardAsync(Guid tenant, Guid userId, string userEmail, Guid mailboxId, string target, IncomingMessage m, CancellationToken ct)
+    /// <summary>True when the forward went out (or was delivered here).</summary>
+    private async Task<bool> ForwardAsync(Guid tenant, Guid userId, string userEmail, Guid mailboxId, string target, IncomingMessage m, CancellationToken ct)
     {
         var token = LoopToken(mailboxId);
         if (CountHeader(m.Raw, "Received") > MaxReceivedForForwarding || HeaderContains(m.Raw, LoopHeader, token))
         {
             log.LogWarning("Forwarding loop detected for mailbox {Mailbox}; not forwarding to {Target}", mailboxId, target);
-            return;
+            return false;
         }
 
         var ourDomain = userEmail[(userEmail.LastIndexOf('@') + 1)..];
@@ -626,7 +647,7 @@ public sealed class MailboxRules(BlueMailDbContext db, PgMailStore store, System
         message = m.AuthResults is not null
             ? await mail.ArcSealAsync(tenant, ourDomain, message, m.AuthServId ?? settings.MailHostname, m.AuthResults, m.ArcChain, ct)
             : await mail.SignAsync(tenant, ourDomain, message, ct); // internal mail has no signature of its own yet
-        await mail.SendAsync(tenant, userId, envelope, target, message, notification: string.IsNullOrEmpty(envelope), null, m.Facts.RfcMessageId, ct,
+        return await mail.SendAsync(tenant, userId, envelope, target, message, notification: string.IsNullOrEmpty(envelope), null, m.Facts.RfcMessageId, ct,
             m.AuthResults is null ? null : AuthJson(m.AuthResults));
     }
 

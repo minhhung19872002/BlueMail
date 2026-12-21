@@ -19,6 +19,7 @@
 - BUG-234: quyền chỉ gửi trên hộp thư dùng chung không còn thấy người gửi gần đây và danh sách tạm ẩn; rà 137 endpoint `[SelfGuarded]` không thấy lỗi nặng hơn. Nhóm 5, 6 xanh.
 - Sau BUG-250..258: fuzz `smtp` 60 giây (seed 20261221), `imap` và `dkim` 90 giây (seed 20261222) sạch; interop DKIM với dkimpy 10/10.
 - Fuzz 17 đích × 30 giây với seed 20261220 sạch (2026-12-20); e2e đủ bộ (trừ org-apps, migration-real) xanh ở 1366/375 px sau react-router 7.
+- BUG-340: Thư chuyển tiếp không đi được (không giữ bản sao) quay về Inbox thay vì nằm mãi trong Trash.
 - BUG-339: REFRESH của khách mời được trả lời một lần mỗi giờ cho mỗi phiên bản cuộc họp.
 - BUG-338: Hủy đăng ký bằng mailto chỉ gửi tới miền đã xác thực thư, với nội dung cố định.
 - BUG-337: Dòng ghi thư họp bị xóa theo khi thư bị xóa hẳn.

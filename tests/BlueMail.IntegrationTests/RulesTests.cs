@@ -557,6 +557,36 @@ public partial class RulesTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task Mail_whose_forward_did_not_go_comes_back_to_the_inbox()
+    {
+        // BUG-340: with "don't keep a copy" the mail went to Trash for the forward; a forward that did not go (the daily limit, a loop,
+        // an address nobody has here) left it there unseen until Trash was emptied.
+        var (tenant, _, _) = await MailboxOf("quang@bluemail.test");
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        var email = $"fwd-back-{tag}@bluemail.test";
+        var user = await stack.SignInNewPersonAsync(tenant, email);
+        using var api = stack.BlueIdClient(stack.BlueId.UserToken(user.ToString(), tenant.ToString(), email, licenses: ["mail.standard"]));
+        (await api.GetAsync("/api/v1/me")).EnsureSuccessStatusCode();
+        var nobody = $"nobody-{tag}@bluemail.test";
+        await Db(async db =>
+        {
+            db.ForwardingAddresses.Add(new BlueMail.Domain.Mail.ForwardingAddress
+            {
+                TenantId = tenant, UserId = user, TargetEmail = nobody, VerifiedAt = DateTimeOffset.UtcNow, IsActive = true, KeepCopy = false,
+            });
+            return await db.SaveChangesAsync();
+        });
+
+        var lost = await Receive(email, $"From: x@partner.test\nTo: {email}\nSubject: lost {tag}\nMessage-ID: <l{tag}@t>\n\nx\n", "x@partner.test");
+        (await Labels(lost)).Should().Contain(SystemLabels.Inbox).And.NotContain(SystemLabels.Trash, "the forward did not go: the mail stays in sight");
+
+        await Db(db => db.ForwardingAddresses.IgnoreQueryFilters().Where(f => f.UserId == user)
+            .ExecuteUpdateAsync(f => f.SetProperty(x => x.TargetEmail, "tuan@bluemail.test")));
+        var forwarded = await Receive(email, $"From: x@partner.test\nTo: {email}\nSubject: gone {tag}\nMessage-ID: <g{tag}@t>\n\nx\n", "x@partner.test");
+        (await Labels(forwarded)).Should().Contain(SystemLabels.Trash, "a forward that went keeps \"don't keep a copy\"");
+    }
+
+    [Fact]
     public async Task A_filter_does_not_forward_mail_that_stays_in_spam()
     {
         // BUG-196: automatic forwarding skipped spam, a filter's "forward to" did not: phishing went on to the address.
