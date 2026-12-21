@@ -557,6 +557,32 @@ public partial class RulesTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task Filter_imports_at_once_keep_to_the_limit_of_filters()
+    {
+        // BUG-352: an import counted the room once and added without the mailbox's lock (BUG-312 took it for one filter at a time):
+        // imports sent at once each filled the same room.
+        var (tenant, _, _) = await MailboxOf("quang@bluemail.test");
+        var email = "filters-" + Guid.NewGuid().ToString("N")[..8] + "@bluemail.test";
+        var sub = await stack.SignInNewPersonAsync(tenant, email);
+        using var api = stack.BlueIdClient(stack.BlueId.UserToken(sub.ToString(), tenant.ToString(), email, licenses: ["mail.standard"]));
+        var (_, mailbox, _) = await MailboxOf(email);
+        var xml = new StringBuilder("<?xml version='1.0' encoding='UTF-8'?><feed xmlns='http://www.w3.org/2005/Atom' xmlns:apps='http://schemas.google.com/apps/2006'>");
+        for (var i = 0; i < 400; i++)
+        {
+            xml.Append($"<entry><category term='filter'/><apps:property name='hasTheWord' value='w{i}'/><apps:property name='shouldStar' value='true'/></entry>");
+        }
+
+        var bytes = Encoding.UTF8.GetBytes(xml.Append("</feed>").ToString());
+        var answers = await Task.WhenAll(Enumerable.Range(0, 4).Select(_ => Task.Run(async () =>
+        {
+            using var form = new MultipartFormDataContent { { new ByteArrayContent(bytes), "file", "mailFilters.xml" } };
+            return await api.PostAsync("/api/v1/mail/filters/import", form);
+        })));
+        answers.Should().OnlyContain(r => r.IsSuccessStatusCode);
+        (await Db(db => db.Filters.IgnoreQueryFilters().CountAsync(f => f.MailboxId == mailbox))).Should().Be(BlueMail.Application.Features.Rules.FilterRules.MaxFilters);
+    }
+
+    [Fact]
     public async Task Mail_whose_forward_did_not_go_comes_back_to_the_inbox()
     {
         // BUG-340: with "don't keep a copy" the mail went to Trash for the forward; a forward that did not go (the daily limit, a loop,

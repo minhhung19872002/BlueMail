@@ -275,8 +275,10 @@ public sealed class ImportFiltersHandler(MailboxOpener opener, BlueMailDbContext
 
         var owner = await contexts.ForMailboxAsync(access.TenantId, access.MailboxId, access.ActorUserId, ct);
         var verified = await db.ForwardingAddresses.AsNoTracking().Where(x => x.UserId == access.ActorUserId && x.VerifiedAt != null).Select(x => x.TargetEmail).ToListAsync(ct);
+        // The same limit as one at a time: every filter runs on every incoming message (BUG-236). Counted and added under the
+        // mailbox's lock, as one at a time is (BUG-312): imports sent at once each filled the same room (BUG-352).
+        await using var tx = await Common.PersonLock.BeginAsync(db, "filters", access.MailboxId, ct);
         var next = await db.Filters.Where(f => f.MailboxId == access.MailboxId).MaxAsync(f => (int?)f.SortOrder, ct) ?? 0;
-        // The same limit as one at a time: every filter runs on every incoming message (BUG-236).
         var room = FilterRules.MaxFilters - await db.Filters.CountAsync(f => f.MailboxId == access.MailboxId, ct);
         var imported = 0;
         for (var i = 0; i < filters.Count; i++)
@@ -333,6 +335,7 @@ public sealed class ImportFiltersHandler(MailboxOpener opener, BlueMailDbContext
         }
 
         await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
         return new ImportResultDto(imported, problems);
     }
 
