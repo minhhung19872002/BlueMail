@@ -179,7 +179,10 @@ public sealed class TlsSummaryHandler(BlueMailDbContext db) : IRequestHandler<Tl
     public async Task<IReadOnlyList<TlsSummaryDto>> Handle(TlsSummaryQuery q, CancellationToken ct)
     {
         var since = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(-Math.Clamp(q.Days, 1, 90)));
-        var rows = await db.TlsResults.AsNoTracking().Where(r => r.Day >= since).ToListAsync(ct);
+        // Summed in the database: every row of 90 days (each with its policy text) was read into the API's memory first (BUG-396).
+        var rows = await db.TlsResults.AsNoTracking().Where(r => r.Day >= since)
+            .GroupBy(r => new { r.PolicyDomain, r.PolicyType, r.FailureType })
+            .Select(g => new { g.Key.PolicyDomain, g.Key.PolicyType, g.Key.FailureType, Count = g.Sum(r => r.Count) }).ToListAsync(ct);
         return rows.GroupBy(r => (r.PolicyDomain, r.PolicyType))
             .Select(g => new TlsSummaryDto(g.Key.PolicyDomain, g.Key.PolicyType, g.Where(r => r.FailureType == null).Sum(r => r.Count),
                 g.Where(r => r.FailureType != null).Sum(r => r.Count), g.Where(r => r.FailureType != null).Select(r => r.FailureType!).Distinct().Order().ToList()))

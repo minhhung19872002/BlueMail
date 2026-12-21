@@ -409,4 +409,25 @@ public class ContactDetailsTests
         VCard.Write([new ContactCard { DisplayName = "B" }]).Should().NotContain("CATEGORIES");
         VCard.Categories(Enumerable.Range(0, 30).Select(i => "g" + i).Append(new string('x', 201))).Should().HaveCount(20);
     }
+
+    [Fact]
+    public async Task Csv_export_is_written_card_by_card()
+    {
+        // BUG-395: the CSV export built the whole file as one string (and two copies of its bytes) for up to 50 000 contacts.
+        var output = new StringWriter();
+        var writtenBeforeSecond = -1;
+        async IAsyncEnumerable<ContactCard> Cards()
+        {
+            yield return new ContactCard { DisplayName = "First", Emails = [new LabeledValue("a@x.test", null)] };
+            await Task.Yield();
+            writtenBeforeSecond = output.ToString().Length;
+            yield return new ContactCard { DisplayName = "Second", Emails = [new LabeledValue("b@x.test", null)] };
+        }
+
+        await ContactCsv.WriteAsync(output, Cards(), default);
+        output.ToString().Should().Be(ContactCsv.Write([
+            new ContactCard { DisplayName = "First", Emails = [new LabeledValue("a@x.test", null)] },
+            new ContactCard { DisplayName = "Second", Emails = [new LabeledValue("b@x.test", null)] }]));
+        output.ToString()[..writtenBeforeSecond].Should().Contain("First", "the first card is out before the second is read");
+    }
 }

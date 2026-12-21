@@ -455,6 +455,38 @@ public class AdminConsoleTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task The_tls_summary_is_summed_per_domain_and_policy()
+    {
+        // BUG-396: the summary read every row of up to 90 days into memory before grouping; it is now summed in the database.
+        var domain = "tls-" + Guid.NewGuid().ToString("N")[..8] + ".test";
+        var day = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(-1));
+        BlueMail.Domain.Mail.TlsResult Row(string mx, string? failure, int count) => new()
+        {
+            Day = day, PolicyDomain = domain, PolicyType = "sts", MxHost = mx, ReceivingIp = "192.0.2.1", SendingIp = "198.51.100.1",
+            PolicyString = new string('x', 3000), FailureType = failure, Count = count,
+        };
+        await Db(async db =>
+        {
+            db.TlsResults.AddRange(Row("mx1." + domain, null, 900_000_000), Row("mx2." + domain, null, 5), Row("mx1." + domain, "certificate-expired", 700_000_000),
+                Row("mx2." + domain, "certificate-expired", 3), Row("mx2." + domain, "starttls-not-supported", 2));
+            return await db.SaveChangesAsync();
+        });
+        try
+        {
+            await using var scope = stack.ApiScope();
+            var summary = await new Application.Features.Admin.Operations.TlsSummaryHandler(scope.ServiceProvider.GetRequiredService<BlueMailDbContext>())
+                .Handle(new Application.Features.Admin.Operations.TlsSummaryQuery(7), default);
+            var mine = summary.Single(x => x.Domain == domain);
+            (mine.PolicyType, mine.Successful, mine.Failed).Should().Be(("sts", 900_000_005, 700_000_005));
+            mine.FailureTypes.Should().Equal("certificate-expired", "starttls-not-supported");
+        }
+        finally
+        {
+            await Db(db => db.TlsResults.Where(r => r.PolicyDomain == domain).ExecuteDeleteAsync());
+        }
+    }
+
+    [Fact]
     public async Task Received_aggregate_reports_are_bounded_per_day_and_kept_for_a_limited_time()
     {
         // BUG-228: anybody can mail the report address; made-up reports about our domains were stored without bound and kept for ever.

@@ -661,14 +661,35 @@ public static class ContactCsv
         return cards;
     }
 
+    private static readonly string Header = string.Join(',', (string[])["Name", "E-mail 1 - Type", "E-mail 1 - Value", "E-mail 2 - Type", "E-mail 2 - Value",
+        "E-mail 3 - Type", "E-mail 3 - Value", "Phone 1 - Type", "Phone 1 - Value", "Phone 2 - Type", "Phone 2 - Value", "Organization Name", "Organization Title",
+        "Notes", "Organization 1 - Department", "Website 1 - Value", "Birthday", "Address 1 - Formatted", "Nickname", "Manager's Name", "Anniversary", "Labels"]) + "\r\n";
+
     public static string Write(IEnumerable<ContactCard> cards)
     {
-        var sb = new StringBuilder();
-        string[] header = ["Name", "E-mail 1 - Type", "E-mail 1 - Value", "E-mail 2 - Type", "E-mail 2 - Value", "E-mail 3 - Type", "E-mail 3 - Value",
-            "Phone 1 - Type", "Phone 1 - Value", "Phone 2 - Type", "Phone 2 - Value", "Organization Name", "Organization Title", "Notes",
-            "Organization 1 - Department", "Website 1 - Value", "Birthday", "Address 1 - Formatted", "Nickname", "Manager's Name", "Anniversary", "Labels"];
-        sb.Append(string.Join(',', header)).Append("\r\n");
+        var sb = new StringBuilder(Header);
         foreach (var c in cards)
+        {
+            sb.Append(Row(c));
+        }
+
+        return sb.ToString();
+    }
+
+    /// <summary>The file written card by card: a person's 50 000 contacts were one string, its bytes and a copy of them (BUG-395).</summary>
+    public static async Task WriteAsync(TextWriter output, IAsyncEnumerable<ContactCard> cards, CancellationToken ct)
+    {
+        await output.WriteAsync(Header.AsMemory(), ct);
+        await foreach (var c in cards.WithCancellation(ct))
+        {
+            await output.WriteAsync(Row(c).AsMemory(), ct);
+        }
+
+        await output.FlushAsync(ct);
+    }
+
+    private static string Row(ContactCard c)
+    {
         {
             var cells = new List<string?> { c.DisplayName };
             for (var i = 0; i < 3; i++)
@@ -685,10 +706,8 @@ public static class ContactCsv
 
             cells.AddRange([c.Org, c.Title, c.Notes, c.Department, c.Website, c.Birthday, c.Addresses.FirstOrDefault()?.Value, c.Nickname, c.Manager, c.Anniversary,
                 VCard.Written(c).Any() ? string.Join(" ::: ", VCard.Written(c)) : null]);
-            sb.Append(string.Join(',', cells.Select(Quote))).Append("\r\n");
+            return string.Join(',', cells.Select(Quote)) + "\r\n";
         }
-
-        return sb.ToString();
     }
 
     /// <summary>Quotes as RFC 4180; a leading = + - @ tab CR is prefixed so spreadsheets do not run it as a formula (OWASP).</summary>

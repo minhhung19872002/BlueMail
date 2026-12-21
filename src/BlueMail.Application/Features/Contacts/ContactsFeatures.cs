@@ -509,28 +509,31 @@ public sealed class ExportContactsHandler(BlueMailDbContext db, ICurrentUser me,
             query = query.Where(c => db.ContactGroupMembers.Any(m => m.GroupId == g && m.ContactId == c.Id));
         }
 
-        var rows = await query.OrderBy(c => c.DisplayName).ToListAsync(ct);
-        var ids = rows.Select(r => r.Id).ToList();
-        var groupNames = (await db.ContactGroupMembers.AsNoTracking().Where(m => ids.Contains(m.ContactId))
+        // The person's group names first (bounded by their groups' members), then the contacts streamed into a temporary file:
+        // all 50 000 rows and the file in memory at once could take the API past its memory (BUG-395).
+        var groupNames = (await db.ContactGroupMembers.AsNoTracking()
                 .Join(db.ContactGroups.Where(g => g.UserId == me.UserId), m => m.GroupId, g => g.Id, (m, g) => new { m.ContactId, g.Name })
                 .ToListAsync(ct))
             .ToLookup(x => x.ContactId, x => x.Name);
-        if (q.Format == "csv")
-        {
-            var csvCards = rows.Select(r => ContactMapping.ToCard(r) with { Categories = groupNames[r.Id].Order(StringComparer.Ordinal).ToList() });
-            return (new MemoryStream(Encoding.UTF8.GetPreamble().Concat(Encoding.UTF8.GetBytes(ContactCsv.Write(csvCards))).ToArray()), "text/csv", "contacts.csv");
-        }
-
+        var rows = query.OrderBy(c => c.DisplayName).ThenBy(c => c.Id).AsAsyncEnumerable();
+        var csv = q.Format == "csv";
         var file = BlobStore.TempFile();
         try
         {
-            await using (var writer = new StreamWriter(file, new UTF8Encoding(false), 65536, leaveOpen: true))
+            await using (var writer = new StreamWriter(file, new UTF8Encoding(csv), 65536, leaveOpen: true))
             {
-                await VCard.WriteAsync(writer, ContactExport.CardsAsync(rows, groupNames, blobs, me.TenantId, ct), ct);
+                if (csv)
+                {
+                    await ContactCsv.WriteAsync(writer, ContactExport.CardsAsync(rows, groupNames, null, me.TenantId, ct), ct);
+                }
+                else
+                {
+                    await VCard.WriteAsync(writer, ContactExport.CardsAsync(rows, groupNames, blobs, me.TenantId, ct), ct);
+                }
             }
 
             file.Position = 0;
-            return (file, "text/vcard", "contacts.vcf");
+            return csv ? (file, "text/csv", "contacts.csv") : (file, "text/vcard", "contacts.vcf");
         }
         catch
         {
@@ -543,13 +546,17 @@ public sealed class ExportContactsHandler(BlueMailDbContext db, ICurrentUser me,
 /// <summary>Contacts as cards, each with its photo read when the card is reached (one photo in memory at a time, BUG-298).</summary>
 public static class ContactExport
 {
-    public static async IAsyncEnumerable<ContactCard> CardsAsync(IEnumerable<Contact> rows, ILookup<Guid, string> groupNames, BlobStore blobs, Guid tenantId,
+    public static IAsyncEnumerable<ContactCard> CardsAsync(IEnumerable<Contact> rows, ILookup<Guid, string> groupNames, BlobStore blobs, Guid tenantId,
+        CancellationToken ct) => CardsAsync(rows.ToAsyncEnumerable(), groupNames, blobs, tenantId, ct);
+
+    /// <summary>Without <paramref name="blobs"/> no photos are read (CSV has no column for them).</summary>
+    public static async IAsyncEnumerable<ContactCard> CardsAsync(IAsyncEnumerable<Contact> rows, ILookup<Guid, string> groupNames, BlobStore? blobs, Guid tenantId,
         [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
     {
-        foreach (var r in rows)
+        await foreach (var r in rows.WithCancellation(ct))
         {
             var card = ContactMapping.ToCard(r) with { Categories = groupNames[r.Id].Order(StringComparer.Ordinal).ToList() };
-            if (r.PhotoSha256 is not null)
+            if (r.PhotoSha256 is not null && blobs is not null)
             {
                 using var ms = new MemoryStream();
                 await blobs.ReadAsync(tenantId, r.PhotoSha256, ms, ct: ct);
