@@ -420,4 +420,44 @@ public class SmtpClientTests
         await act.Should().ThrowAsync<SmtpClientException>("MTA-STS enforce never falls back to an unauthenticated or plaintext session");
         await Task.WhenAny(server, Task.Delay(3000));
     }
+
+    // docs/08 BUG-333: a stranger's domains filled the outbound process with policies of thousands of mx lines, kept up to a year.
+    [Fact]
+    public void Mta_sts_policies_keep_a_bounded_number_of_mx_lines_and_domains()
+    {
+        var text = "version: STSv1\nmode: enforce\nmax_age: 31557600\n" + string.Concat(Enumerable.Range(0, 5000).Select(i => $"mx: mx{i}.evil.test\n"));
+        var policy = StsPolicy.Parse(text, "1")!;
+        policy.Mx.Should().HaveCount(StsPolicy.MaxMx);
+        policy.Mx[0].Should().Be("mx0.evil.test", "the first lines are the ones kept");
+
+        var resolver = new MtaStsResolver(new BlueMail.Dns.DnsClient(new BlueMail.Dns.DnsClientOptions { Servers = [new System.Net.IPEndPoint(System.Net.IPAddress.Loopback, 9)] }), new HttpClient());
+        for (var i = 0; i < MtaStsResolver.MaxCachedPolicies + 50; i++)
+        {
+            resolver.Keep($"d{i}.evil.test", policy);
+        }
+
+        resolver.CachedPolicies.Should().BeLessThanOrEqualTo(MtaStsResolver.MaxCachedPolicies);
+    }
+
+    [Fact]
+    public void A_full_stranger_keyed_cache_drops_expired_entries_first_then_the_oldest()
+    {
+        var cache = new System.Collections.Concurrent.ConcurrentDictionary<string, DateTimeOffset>();
+        var now = DateTimeOffset.UtcNow;
+        for (var i = 0; i < 10; i++)
+        {
+            cache[$"k{i}"] = i < 3 ? now.AddMinutes(-1) : now.AddMinutes(i); // three expired
+        }
+
+        BlueMail.Dns.CacheBound.MakeRoom(cache, "new", 10, v => v <= now, v => v);
+        cache.Keys.Should().NotContain(["k0", "k1", "k2"]).And.HaveCount(7, "the expired ones made room");
+
+        for (var i = 3; i < 6; i++)
+        {
+            cache[$"x{i}"] = now.AddHours(1);
+        }
+
+        BlueMail.Dns.CacheBound.MakeRoom(cache, "new", 10, v => v <= now, v => v);
+        cache.Should().HaveCount(9).And.NotContainKey("k3", "nothing expired: the oldest tenth goes");
+    }
 }

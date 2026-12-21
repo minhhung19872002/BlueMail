@@ -57,6 +57,9 @@ public enum StsMode { None, Testing, Enforce }
 
 public sealed record StsPolicy(StsMode Mode, IReadOnlyList<string> Mx, TimeSpan MaxAge, string Id)
 {
+    /// <summary>The mx lines one policy keeps (real ones have a few; 64 KB of them were kept whole, BUG-333).</summary>
+    public const int MaxMx = 64;
+
     /// <summary>The policy as its lines (RFC 8461 3.2), for the TLS report's <c>policy-string</c> (RFC 8460 4.4).</summary>
     public IEnumerable<string> Lines()
     {
@@ -120,7 +123,7 @@ public sealed record StsPolicy(StsMode Mode, IReadOnlyList<string> Mx, TimeSpan 
                     modeSeen = true;
                     mode = value switch { "enforce" => StsMode.Enforce, "testing" => StsMode.Testing, "none" => StsMode.None, _ => (StsMode)(-1) };
                     break;
-                case "mx": mx.Add(value); break;
+                case "mx" when mx.Count < StsPolicy.MaxMx: mx.Add(value); break;
                 case "max_age":
                     if (!long.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out maxAge))
                     {
@@ -180,6 +183,21 @@ public sealed class MtaStsResolver(DnsClient dns, HttpClient http)
 
     private readonly ConcurrentDictionary<string, Cached> _cache = new(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>
+    /// Domains whose policy is kept. A stranger chooses domains we send to (an out-of-office reply goes to every sender), and each
+    /// kept a policy for up to a year: with no bound, a thousand domains of large policies filled the outbound process (BUG-333).
+    /// </summary>
+    public const int MaxCachedPolicies = 10_000;
+
+    internal int CachedPolicies => _cache.Count;
+
+    internal void Keep(string domain, StsPolicy policy)
+    {
+        var now = DateTimeOffset.UtcNow;
+        CacheBound.MakeRoom(_cache, domain, MaxCachedPolicies, v => v.FetchedAt + v.Policy.MaxAge <= now, v => v.FetchedAt);
+        _cache[domain] = new Cached(policy, now);
+    }
+
     public async Task<StsPolicy?> GetAsync(string domain, CancellationToken ct)
     {
         _cache.TryGetValue(domain, out var cached);
@@ -202,7 +220,7 @@ public sealed class MtaStsResolver(DnsClient dns, HttpClient http)
         {
             if (await FetchPolicyAsync(http, domain, id, ct) is { } policy)
             {
-                _cache[domain] = new Cached(policy, DateTimeOffset.UtcNow);
+                Keep(domain, policy);
                 return policy;
             }
         }

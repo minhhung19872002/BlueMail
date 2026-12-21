@@ -30,6 +30,18 @@ public sealed class DnssecValidator(DnsClient client, Func<DateTimeOffset>? cloc
     private readonly Func<DateTimeOffset> _clock = clock ?? (() => DateTimeOffset.UtcNow);
     private readonly ConcurrentDictionary<string, (DateTimeOffset Until, Zone Zone)> _zones = new(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>Zones kept; expired ones were never dropped, and the names come from the domains mail is sent to (BUG-333).</summary>
+    public const int MaxZones = 10_000;
+
+    internal int CachedZones => _zones.Count;
+
+    private void Keep(string name, (DateTimeOffset Until, Zone Zone) entry)
+    {
+        var now = _clock();
+        CacheBound.MakeRoom(_zones, name, MaxZones, v => v.Until <= now, v => v.Until);
+        _zones[name] = entry;
+    }
+
     /// <summary>Anchors used instead of the root (tests with a privately signed zone).</summary>
     public IReadOnlyDictionary<string, IReadOnlyList<DsData>> ExtraAnchors { get; init; } = new Dictionary<string, IReadOnlyList<DsData>>(StringComparer.OrdinalIgnoreCase);
 
@@ -166,12 +178,12 @@ public sealed class DnssecValidator(DnsClient client, Func<DateTimeOffset>? cloc
             }
             else
             {
-                _zones[child] = (_clock().AddMinutes(30), parent);
+                Keep(child, (_clock().AddMinutes(30), parent));
                 return parent;
             }
         }
 
-        _zones[child] = (_clock().AddMinutes(result.Status == DnssecStatus.Secure ? 60 : 5), result);
+        Keep(child, (_clock().AddMinutes(result.Status == DnssecStatus.Secure ? 60 : 5), result));
         return result;
     }
 
@@ -183,7 +195,7 @@ public sealed class DnssecValidator(DnsClient client, Func<DateTimeOffset>? cloc
         }
 
         var z = await load();
-        _zones[name] = (_clock().AddMinutes(z.Status == DnssecStatus.Secure ? 60 : 5), z);
+        Keep(name, (_clock().AddMinutes(z.Status == DnssecStatus.Secure ? 60 : 5), z));
         return z;
     }
 
