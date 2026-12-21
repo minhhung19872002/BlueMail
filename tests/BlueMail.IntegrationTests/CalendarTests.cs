@@ -30,6 +30,49 @@ public class CalendarTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task Invitations_to_colleagues_count_against_the_persons_daily_recipients()
+    {
+        // BUG-360: invitations to people of the organisation were delivered without counting (only outside guests were, BUG-319),
+        // while mail written on the web counts every recipient: an event of 100 colleagues, changed again and again, filled their
+        // inboxes past the person's 10 000 recipients a day.
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        Guid tenant, colleagueMailbox;
+        await using (var scope = stack.ApiScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<BlueMail.Infrastructure.Persistence.BlueMailDbContext>();
+            var somchai = await db.Users.IgnoreQueryFilters().AsNoTracking().SingleAsync(u => u.PrimaryEmail == "somchai@bluemail.test");
+            tenant = somchai.TenantId;
+            colleagueMailbox = await db.Mailboxes.IgnoreQueryFilters().Where(m => m.OwnerId == somchai.Id).Select(m => m.Id).SingleAsync();
+        }
+
+        var me = "inv-" + tag + "@bluemail.test";
+        var sub = await stack.SignInNewPersonAsync(tenant, me);
+        using var api = stack.BlueIdClient(stack.BlueId.UserToken(sub.ToString(), tenant.ToString(), me, licenses: ["mail.standard"]));
+        await using (var scope = stack.ApiScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<BlueMail.Infrastructure.Persistence.BlueMailDbContext>();
+            var person = await db.Users.IgnoreQueryFilters().Where(u => u.PrimaryEmail == me).Select(u => u.Id).SingleAsync();
+            var valkey = scope.ServiceProvider.GetRequiredService<StackExchange.Redis.IConnectionMultiplexer>();
+            await valkey.GetDatabase().StringSetAsync($"bm:sendlimit:person:{DateTime.UtcNow:yyyyMMdd}:{person:N}",
+                BlueMail.Application.Features.Sending.TenantSendingLimit.MaxRecipientsPerPersonPerDay, TimeSpan.FromHours(1));
+        }
+
+        var start = DateTimeOffset.UtcNow.AddDays(4);
+        var invite = await api.PostAsJsonAsync("/api/v1/calendar/events", new
+        {
+            summary = "Họp " + tag, start, end = start.AddMinutes(30), allDay = false, timeZone = "UTC",
+            attendees = new[] { new { name = "Somchai", address = "somchai@bluemail.test" } },
+        });
+        invite.StatusCode.Should().Be(HttpStatusCode.TooManyRequests, await invite.Content.ReadAsStringAsync());
+        await using (var scope = stack.ApiScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<BlueMail.Infrastructure.Persistence.BlueMailDbContext>();
+            (await db.Messages.IgnoreQueryFilters().CountAsync(m => m.MailboxId == colleagueMailbox && m.Subject != null && m.Subject.Contains(tag)))
+                .Should().Be(0, "the colleague gets nothing past the person's day");
+        }
+    }
+
+    [Fact]
     public async Task Weekly_meeting_invite_answer_skip_one_and_cancel()
     {
         using var lucas = await Client("lucas@acme.test");

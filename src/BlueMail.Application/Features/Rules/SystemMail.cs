@@ -58,6 +58,14 @@ public sealed class SystemMail(BlueMailDbContext db, PgMailStore store, BlobStor
         var r = await resolver.ResolveAsync(rcpt, message.Length, ct);
         if (r.Status == RecipientStatus.Ok)
         {
+            // People's mail to colleagues counts as the mail they write on the web does (every recipient): invitations of an event of
+            // 100 colleagues, changed again and again, were delivered past the person's day (BUG-360, as BUG-319 outside).
+            if (!notification && await services.GetRequiredService<TenantSendingLimit>().ReserveAsync(tenant, senderUserId, 1, 0, ct) is { } limitedInside)
+            {
+                log.LogWarning("Mail of tenant {Tenant} to {Rcpt} not delivered: {Limit}", tenant, rcpt, limitedInside);
+                throw new Common.AppException(limitedInside, System.Net.HttpStatusCode.TooManyRequests);
+            }
+
             // A forwarded message's files keep their scan (BUG-267).
             var statuses = notification ? null : await Scanning.MessageScan.StatusesAsync(services, message, ct);
             foreach (var mb in r.MailboxIds)
