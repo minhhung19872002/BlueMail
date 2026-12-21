@@ -191,7 +191,8 @@ public static class ICalendar
             allDay,
             tz,
             Prop("RRULE") is { } rr ? Cut(rr, 500) : null,
-            Prop("RECURRENCE-ID"),
+            // Written back raw when it is not a time we read: only a short value without line ends (BUG-398).
+            Prop("RECURRENCE-ID") is { Length: <= 64 } rid && !rid.Any(char.IsControl) ? rid.Trim() : null,
             PropLine("ORGANIZER") is { } o ? Person(o) : null,
             chosen.Where(x => x.Name == "ATTENDEE").Take(MaxAttendees).Select(Person).Where(p => p.Address.Length > 0).ToList(),
             Prop("STATUS")?.Trim().ToUpperInvariant())
@@ -593,14 +594,22 @@ public static class ICalendar
         var address = v.StartsWith("mailto:", StringComparison.OrdinalIgnoreCase) ? v[7..] : v.Contains('@', StringComparison.Ordinal) ? v : "";
         address = Uri.UnescapeDataString(address).Trim();
         // Percent-decoded: "%0D%0A" would end the line we write it into (BUG-172).
-        if (address.Length > 254 || address.Any(c => char.IsWhiteSpace(c) || char.IsControl(c)))
+        // One well-formed address: "a@x>,b@y" became two in a To header (BUG-398).
+        if (address.Length > 254 || address.Any(c => char.IsWhiteSpace(c) || char.IsControl(c)) || !BlueMail.Mime.MailboxAddress.IsWellFormed(address))
         {
             address = "";
         }
 
+        // Only the values RFC 5545 names: they are written back into what we send, and a quoted one held ";" and line ends (BUG-398).
         return new CalendarPerson(l.Params.GetValueOrDefault("CN") is { Length: > 0 } cn ? Cut(cn, 200) : null, address,
-            l.Params.GetValueOrDefault("PARTSTAT")?.ToUpperInvariant(), l.Params.GetValueOrDefault("ROLE")?.ToUpperInvariant());
+            Known(l.Params.GetValueOrDefault("PARTSTAT"), PartStats), Known(l.Params.GetValueOrDefault("ROLE"), Roles));
     }
+
+    private static readonly HashSet<string> PartStats = ["NEEDS-ACTION", "ACCEPTED", "DECLINED", "TENTATIVE", "DELEGATED", "COMPLETED", "IN-PROCESS"];
+    private static readonly HashSet<string> Roles = ["CHAIR", "REQ-PARTICIPANT", "OPT-PARTICIPANT", "NON-PARTICIPANT"];
+
+    private static string? Known(string? value, HashSet<string> known) =>
+        value?.Trim().ToUpperInvariant() is { } v && known.Contains(v) ? v : null;
 
     private static bool IsDate(Line l) => l.Params.GetValueOrDefault("VALUE")?.Equals("DATE", StringComparison.OrdinalIgnoreCase) == true || l.Value.Trim().Length == 8;
 

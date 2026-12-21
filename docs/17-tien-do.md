@@ -20,6 +20,7 @@
 - Sau BUG-250..258: fuzz `smtp` 60 giây (seed 20261221), `imap` và `dkim` 90 giây (seed 20261222) sạch; interop DKIM với dkimpy 10/10.
 - Fuzz 17 đích × 240 giây với seed 20261221 sạch (2026-12-21, sau BUG-360..366, gồm MX đổi thứ tự feedback).
 - Fuzz 17 đích × 30 giây với seed 20261220 sạch (2026-12-20); e2e đủ bộ (trừ org-apps, migration-real) xanh ở 1366/375 px sau react-router 7.
+- BUG-398: Tham số PARTSTAT/ROLE, RECURRENCE-ID và địa chỉ trong lời mời của người lạ không chèn được vào iCalendar mình gửi.
 - BUG-397: Gộp danh bạ trùng chỉ nạp các tập trùng, theo lô 1000.
 - BUG-396: Tổng hợp TLS-RPT cộng trong SQL thay vì đọc mọi dòng.
 - BUG-395: Xuất danh bạ CSV ghi từng thẻ ra tệp tạm, đọc dòng dạng luồng.

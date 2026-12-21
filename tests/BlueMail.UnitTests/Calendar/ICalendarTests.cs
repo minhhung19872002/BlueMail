@@ -20,6 +20,30 @@ public sealed class ICalendarTests
         "BEGIN:VALARM\r\nACTION:DISPLAY\r\nTRIGGER:-PT15M\r\nEND:VALARM\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
 
     [Fact]
+    public void A_strangers_parameters_and_recurrence_id_never_reach_what_we_write()
+    {
+        // BUG-398: PARTSTAT/ROLE were kept as sent (a quoted value may hold ";" and a bare CR) and written back unescaped into a meeting
+        // the user forwards; a RECURRENCE-ID that is not a time was copied raw into our REPLY/COUNTER; an organizer "a@x>,b@y" was
+        // kept as one address and became two in a To header.
+        var ics = "BEGIN:VCALENDAR\r\nMETHOD:REQUEST\r\nBEGIN:VEVENT\r\nUID:inj-1\r\nSEQUENCE:0\r\nDTSTART:20270301T090000Z\r\nDTEND:20270301T100000Z\r\n"
+            + "RECURRENCE-ID:x\rATTENDEE;PARTSTAT=ACCEPTED:mailto:other@corp.test\r\n"
+            + "ORGANIZER:mailto:org@evil.test\r\n"
+            + "ATTENDEE;ROLE=\"CHAIR;X-R=1\";PARTSTAT=\"ACCEPTED;SENT-BY=mailto:boss@corp.test;X-A=1\rATTENDEE;CN=CEO:mailto:ceo@corp.test\rX-B=\":mailto:me@bluemail.test\r\n"
+            + "ATTENDEE;PARTSTAT=TENTATIVE:mailto:a@x.test>,b@y.test\r\n"
+            + "END:VEVENT\r\nEND:VCALENDAR\r\n";
+        var e = ICalendar.Parse(ics)!;
+        var me = e.Attendees.Single(a => a.Address == "me@bluemail.test");
+        (me.PartStat, me.Role).Should().Be(((string?)null, (string?)null), "only the values RFC 5545 names are kept");
+        e.Attendees.Should().NotContain(a => a.Address.Contains('>'), "an address that is not one address is dropped");
+        e.RecurrenceId.Should().BeNull("a RECURRENCE-ID with a line end in it is not kept");
+
+        var written = ICalendar.Organizer("REQUEST", e, TimeZoneInfo.Utc, DateTimeOffset.UtcNow) + ICalendar.Reply(e, me, "ACCEPTED", DateTimeOffset.UtcNow);
+        var lines = written.Split('\r', '\n');
+        lines.Should().NotContain(l => l.Contains("SENT-BY", StringComparison.Ordinal) || l.Contains("X-A=", StringComparison.Ordinal) || l.Contains("X-R=", StringComparison.Ordinal));
+        lines.Should().NotContain(l => l.Contains("ceo@corp.test", StringComparison.Ordinal) || l.Contains("other@corp.test", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public void Outlook_request_reads_people_times_and_text()
     {
         var e = ICalendar.Parse(OutlookRequest)!;
