@@ -32,6 +32,12 @@ public sealed class RecallMessageHandler(MailboxOpener opener, PgMailStore store
     {
         var access = await opener.OpenAsync(c.MailboxId, ct);
         access.Require(MailboxRights.Write);
+        // It takes back mail from colleagues' mailboxes in the mailbox's name: only who may send from it (BUG-366).
+        if ((access.Rights & (MailboxRights.SendAs | MailboxRights.SendOnBehalf)) == 0)
+        {
+            throw new MailboxAccessDeniedException();
+        }
+
         var sent = await db.Messages.IgnoreQueryFilters().AsNoTracking()
             .Where(m => m.Id == c.MessageId && m.TenantId == access.TenantId && m.MailboxId == access.MailboxId && m.DeletedAt == null && m.ExpungedAt == null)
             .Select(m => new { m.RfcMessageId, m.FromAddr, m.ToAddrs, m.CcAddrs, m.BccAddrs })

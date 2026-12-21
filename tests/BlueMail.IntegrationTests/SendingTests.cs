@@ -1612,6 +1612,43 @@ public class SendingTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task Only_a_member_who_may_send_from_a_shared_mailbox_recalls_its_mail()
+    {
+        // BUG-366: recall removes copies from colleagues' mailboxes, in the name of the mailbox that sent them; it asked only for the
+        // right to change the shared mailbox, so a member who may read it but not send from it could take back what others sent.
+        using var olivia = await Client("olivia@acme.test");
+        var tag = Guid.NewGuid().ToString("N")[..6];
+        var address = $"desk-{tag}@acme.test";
+        var sid = await stack.AddResourceAccountAsync((await Data(await olivia.GetAsync("/api/v1/me"))).GetProperty("tenantId").GetGuid(), "SHARED_MAILBOX", address, "Desk");
+        var tomasId = await Db(db => db.Users.IgnoreQueryFilters().Where(u => u.PrimaryEmail == "tomas@acme.test").Select(u => u.Id).SingleAsync());
+        var amaraId = await Db(db => db.Users.IgnoreQueryFilters().Where(u => u.PrimaryEmail == "amara@acme.test").Select(u => u.Id).SingleAsync());
+        (await olivia.PutAsJsonAsync($"/api/v1/admin/shared-mailboxes/{sid}/members", new { userId = tomasId, canRead = true, canSendAs = true, canSendOnBehalf = false }))
+            .EnsureSuccessStatusCode();
+        (await olivia.PutAsJsonAsync($"/api/v1/admin/shared-mailboxes/{sid}/members", new { userId = amaraId, canRead = true, canSendAs = false, canSendOnBehalf = false }))
+            .EnsureSuccessStatusCode();
+
+        using var tomas = await Client("tomas@acme.test");
+        var sharedId = (await Data(await tomas.GetAsync("/api/v1/mail/mailboxes"))).EnumerateArray().Single(b => b.GetProperty("email").GetString() == address)
+            .GetProperty("id").GetGuid();
+        var d = (await Data(await tomas.PostAsJsonAsync($"/api/v1/mail/drafts?mailboxId={sharedId}", new
+        {
+            state = new { from = address, to = new[] { new { address = "priya@acme.test" } }, subject = "Desk " + tag, html = "<p>x</p>", attachments = Array.Empty<object>() },
+        }))).GetProperty("id").GetGuid();
+        var s = await Data(await tomas.PostAsJsonAsync($"/api/v1/mail/drafts/{d}/send?mailboxId={sharedId}", new { }));
+        var outgoingId = s.GetProperty("outgoingId").GetGuid();
+        await MakeDue(outgoingId);
+        await Dispatcher.RunOnceAsync(default);
+        var rfcId = (await Db(db => db.Outgoing.IgnoreQueryFilters().AsNoTracking().SingleAsync(o => o.Id == outgoingId))).RfcMessageId.Trim('<', '>');
+        var sent = await Db(db => db.Messages.IgnoreQueryFilters().Where(m => m.MailboxId == sharedId && m.RfcMessageId == rfcId).Select(m => m.Id).SingleAsync());
+
+        using var amara = await Client("amara@acme.test");
+        (await amara.PostAsync($"/api/v1/mail/messages/{sent}/recall?mailboxId={sharedId}", null)).IsSuccessStatusCode.Should().BeFalse();
+        (await CountMessages("priya@acme.test", rfcId, SystemLabels.Inbox)).Should().Be(1, "a reader of the shared mailbox takes nothing back");
+        await Data(await tomas.PostAsync($"/api/v1/mail/messages/{sent}/recall?mailboxId={sharedId}", null));
+        (await CountMessages("priya@acme.test", rfcId, SystemLabels.Inbox)).Should().Be(0);
+    }
+
+    [Fact]
     public async Task Recall_removes_unread_internal_copies_and_reports_each_recipient()
     {
         using var priya = await Client("priya@acme.test");
