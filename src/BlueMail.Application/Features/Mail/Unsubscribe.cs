@@ -59,8 +59,8 @@ public sealed class UnsubscribeHandler(MailboxOpener opener, PgMailStore store, 
         }
 
         // RFC 8058 4: one-click only when the List-Unsubscribe(-Post) headers are covered by a valid DKIM signature.
-        var dkimPass = m.AuthResults is not null && JsonDocument.Parse(m.AuthResults).RootElement.TryGetProperty("dkim", out var d)
-                       && d.ValueKind == JsonValueKind.Array && d.EnumerateArray().Any(x => x.GetProperty("result").GetString() == "pass");
+        var vouching = Vouching(m.AuthResults);
+        var dkimPass = vouching.Dkim;
         if (options.OneClick && dkimPass)
         {
             try
@@ -76,17 +76,21 @@ public sealed class UnsubscribeHandler(MailboxOpener opener, PgMailStore store, 
             }
         }
 
-        if (options.Mailto is { } mailto && ParseMailto(mailto) is ({ } to, var query) && await SubscriberAsync(access, ct) is { } subscriber)
+        // The mail goes from the person's own address, signed with their domain's key: only to a domain that vouched for this message,
+        // and with no text of the sender's. A stranger's header named a colleague or the boss and wrote the body (BUG-338).
+        if (options.Mailto is { } mailto && ParseMailto(mailto) is ({ } to, var query)
+            && Sending.FeedbackProcessor.SpeaksFor(vouching.Domains, to[(to.LastIndexOf('@') + 1)..].ToLowerInvariant())
+            && await SubscriberAsync(access, ct) is { } subscriber)
         {
             var user = await db.Users.AsNoTracking().FirstAsync(u => u.Id == access.ActorUserId, ct);
             var bytes = new MessageBuilder
             {
                 From = new MailboxAddress(subscriber.Name, subscriber.Email),
                 To = [new MailboxAddress(null, to)],
-                Subject = query["subject"] ?? "unsubscribe",
+                Subject = query["subject"] is { Length: > 0 and <= MaxSubjectLength } subject && !subject.Any(char.IsControl) ? subject : "unsubscribe",
                 MessageId = MessageBuilder.NewMessageId(settings.MailHostname),
                 Date = DateTimeOffset.UtcNow,
-                TextBody = query["body"] ?? "unsubscribe",
+                TextBody = "unsubscribe",
             }.ToBytes();
             var domain = subscriber.Email[(subscriber.Email.LastIndexOf('@') + 1)..];
             if (await mail.SendAsync(access.TenantId, user.Id, subscriber.Email, to, await mail.SignAsync(access.TenantId, domain, bytes, ct), false, user.Locale, null, ct))
@@ -106,6 +110,46 @@ public sealed class UnsubscribeHandler(MailboxOpener opener, PgMailStore store, 
     {
         var identity = await MailboxIdentity.OfAsync(db, access, ct);
         return identity.Shared && (access.Rights & MailboxRights.SendAs) == 0 ? null : identity;
+    }
+
+    /// <summary>The longest subject of a mailto: URI used (lists put a token there); a longer one is replaced (BUG-338).</summary>
+    public const int MaxSubjectLength = 200;
+
+    /// <summary>Domains that vouched for the message (DKIM pass, DMARC pass for the From, SPF pass for MAIL FROM) and whether DKIM passed.</summary>
+    internal static (bool Dkim, IReadOnlyCollection<string> Domains) Vouching(string? authResults)
+    {
+        if (authResults is null)
+        {
+            return (false, []);
+        }
+
+        var root = JsonDocument.Parse(authResults).RootElement;
+        var domains = new List<string>();
+        var dkim = false;
+        if (root.TryGetProperty("dkim", out var d) && d.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var x in d.EnumerateArray().Where(x => x.TryGetProperty("result", out var r) && r.GetString() == "pass"))
+            {
+                dkim = true;
+                if (x.TryGetProperty("domain", out var dd) && dd.GetString() is { Length: > 0 } domain)
+                {
+                    domains.Add(domain);
+                }
+            }
+        }
+
+        string? Text(string name) => root.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
+        if (Text("dmarc") == "pass" && Text("fromDomain") is { Length: > 0 } from)
+        {
+            domains.Add(from);
+        }
+
+        if (Text("spf") == "pass" && Text("spfDomain") is { Length: > 0 } spf)
+        {
+            domains.Add(spf);
+        }
+
+        return (dkim, domains);
     }
 
     /// <summary>mailto: URI (RFC 6068): address and the subject/body fields.</summary>

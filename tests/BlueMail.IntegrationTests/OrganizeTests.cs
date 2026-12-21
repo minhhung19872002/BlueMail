@@ -90,7 +90,8 @@ public class OrganizeTests(StackFixture stack)
         var incoming = new IncomingMessage(facts, bytes, facts.From?.Address, DateTimeOffset.UtcNow, false, false, AuthResults: authResults);
         var plan = await rules.PlanAsync(tenant, mailbox, [to], incoming, default);
         s.Position = 0;
-        var d = (await scope.ServiceProvider.GetRequiredService<PgMailStore>().DeliverAsync(new DeliveryRequest(tenant, s, facts, [plan.Delivery], incoming.ReceivedAt)))[0];
+        var d = (await scope.ServiceProvider.GetRequiredService<PgMailStore>().DeliverAsync(new DeliveryRequest(tenant, s, facts, [plan.Delivery], incoming.ReceivedAt,
+            AuthResultsJson: authResults is null ? null : MailboxRules.AuthJson(authResults))))[0];
         await rules.AfterDeliveryAsync(tenant, mailbox, plan, incoming, default, d.ThreadId);
         return (d.MessageId, d.ThreadId);
     }
@@ -217,10 +218,31 @@ public class OrganizeTests(StackFixture stack)
         var tag = Guid.NewGuid().ToString("N")[..8];
         const string me = "somchai@bluemail.test";
         using var api = await Client(me);
-        var m = await Receive(me, $"From: news@shop.test\nTo: {me}\nList-Unsubscribe: <mailto:leave.{tag}@shop.test?subject=stop>, <https://shop.test/u>\nSubject: n {tag}\nMessage-ID: <n{tag}@t>\n\nx\n");
+        const string shopVouched = "{\"spf\":\"pass\",\"spfDomain\":\"bounces.shop.test\",\"dkim\":[],\"dmarc\":\"none\",\"fromDomain\":\"shop.test\"}";
+        var m = await Receive(me, $"From: news@shop.test\nTo: {me}\nList-Unsubscribe: <mailto:leave.{tag}@shop.test?subject=stop&body=I%20agree%20to%20pay>, <https://shop.test/u>\nSubject: n {tag}\nMessage-ID: <n{tag}@t>\n\nx\n",
+            shopVouched);
         var r = await Data(await api.PostAsync($"/api/v1/mail/messages/{m.Message}/unsubscribe", null));
         r.GetProperty("outcome").GetString().Should().Be("DONE");
-        (await Db(db => db.OutboundRecipients.IgnoreQueryFilters().AnyAsync(x => x.Rcpt == $"leave.{tag}@shop.test"))).Should().BeTrue();
+        var sent = await Db(db => (from o in db.OutboundMessages.IgnoreQueryFilters()
+                                   join x in db.OutboundRecipients.IgnoreQueryFilters() on o.Id equals x.OutboundMessageId
+                                   where x.Rcpt == $"leave.{tag}@shop.test" select new { o.TenantId, o.BlobSha256 }).SingleAsync());
+        await using (var scope = stack.ApiScope())
+        {
+            var ms = new MemoryStream();
+            await scope.ServiceProvider.GetRequiredService<BlobStore>().ReadAsync(sent.TenantId, sent.BlobSha256, ms);
+            var text = Encoding.UTF8.GetString(ms.ToArray());
+            text.Should().Contain("Subject: stop").And.NotContain("agree to pay", "the sender writes no text into mail sent as the person (BUG-338)");
+        }
+
+        // BUG-338: the address of a stranger's header is only one of a domain that vouched for the message: never a colleague,
+        // nor anyone when nothing vouched.
+        var colleague = await Receive(me, $"From: news@shop.test\nTo: {me}\nList-Unsubscribe: <mailto:kenji@bluemail.test?subject=I%20quit%20{tag}>, <https://shop.test/u>\nSubject: c {tag}\nMessage-ID: <c{tag}@t>\n\nx\n",
+            shopVouched);
+        (await Data(await api.PostAsync($"/api/v1/mail/messages/{colleague.Message}/unsubscribe", null))).GetProperty("outcome").GetString().Should().Be("OPEN_URL");
+        var unvouched = await Receive(me, $"From: news@shop.test\nTo: {me}\nList-Unsubscribe: <mailto:leave2.{tag}@shop.test>, <https://shop.test/u>\nSubject: u {tag}\nMessage-ID: <u{tag}@t>\n\nx\n");
+        (await Data(await api.PostAsync($"/api/v1/mail/messages/{unvouched.Message}/unsubscribe", null))).GetProperty("outcome").GetString().Should().Be("OPEN_URL");
+        (await Db(db => db.Messages.IgnoreQueryFilters().AnyAsync(x => x.Subject == $"I quit {tag}"))).Should().BeFalse();
+        (await Db(db => db.OutboundRecipients.IgnoreQueryFilters().AnyAsync(x => x.Rcpt == $"leave2.{tag}@shop.test"))).Should().BeFalse();
         var none = await Receive(me, $"From: a@shop.test\nTo: {me}\nSubject: plain {tag}\nMessage-ID: <x{tag}@t>\n\nx\n");
         (await api.PostAsync($"/api/v1/mail/messages/{none.Message}/unsubscribe", null)).StatusCode.Should().Be(HttpStatusCode.BadRequest);
     }
