@@ -20,8 +20,17 @@ namespace BlueMail.Application.Features.Antispam;
 /// message/rfc822 attachment) is delivered to the organisation's security mailbox when one is configured.
 /// The address must be a mailbox of the tenant: reports never leave the organisation.
 /// </summary>
-public sealed class PhishingReports(BlueMailDbContext db, PgMailStore store, RecipientResolver resolver, BmSettings settings, ILogger<PhishingReports> log)
+public sealed class PhishingReports(BlueMailDbContext db, PgMailStore store, RecipientResolver resolver, BmSettings settings, ILogger<PhishingReports> log,
+    StackExchange.Redis.IConnectionMultiplexer valkey)
 {
+    /// <summary>Copies a person sends to the security mailbox in an hour: one full selection (BUG-359).</summary>
+    public const int MaxPerHour = 50;
+
+    public const string BudgetKind = "phishreport";
+
+    /// <summary>How long a reported message is remembered, so reporting it again sends no second copy.</summary>
+    public static readonly TimeSpan Remember = TimeSpan.FromDays(30);
+
     public async Task ForwardAsync(MailboxAccess access, IReadOnlyCollection<Guid> messageIds, CancellationToken ct)
     {
         var address = await db.SpamSettings.IgnoreQueryFilters().Where(s => s.TenantId == access.TenantId).Select(s => s.PhishingReportAddress).FirstOrDefaultAsync(ct);
@@ -38,8 +47,28 @@ public sealed class PhishingReports(BlueMailDbContext db, PgMailStore store, Rec
         }
 
         var reporter = await db.Users.IgnoreQueryFilters().AsNoTracking().Where(u => u.Id == access.ActorUserId).Select(u => u.PrimaryEmail).FirstAsync(ct);
+        var cache = valkey.GetDatabase();
         foreach (var id in messageIds.Take(50))
         {
+            // Each message once per reporter, and a bounded number of copies an hour: reports of the same 50 large messages
+            // again and again filled the security mailbox until real reports bounced (BUG-359). The move to Spam still happens.
+            var sent = (StackExchange.Redis.RedisKey)("bm:phish:" + access.ActorUserId.ToString("N") + ":" + id.ToString("N"));
+            if (await cache.KeyExistsAsync(sent))
+            {
+                continue;
+            }
+
+            try
+            {
+                await HourlyBudget.TakeAsync(valkey, BudgetKind, access.TenantId, access.ActorUserId, MaxPerHour);
+            }
+            catch (AppException)
+            {
+                log.LogWarning("Phishing reports of user {User} past {Max} this hour: no more copies to the security mailbox", access.ActorUserId, MaxPerHour);
+                return;
+            }
+
+            await cache.StringSetAsync(sent, "1", Remember);
             var original = await store.GetMessageAsync(access, id, ct);
             // Up to 50 messages of up to 50 MB each, read and wrapped into a report one by one: within the API's budget (BUG-288).
             using var memory = await Scanning.MessageMemory.ReserveAsync((original?.Size ?? 0) * 4, ct);

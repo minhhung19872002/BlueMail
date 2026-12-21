@@ -19,6 +19,7 @@
 - BUG-234: quyền chỉ gửi trên hộp thư dùng chung không còn thấy người gửi gần đây và danh sách tạm ẩn; rà 137 endpoint `[SelfGuarded]` không thấy lỗi nặng hơn. Nhóm 5, 6 xanh.
 - Sau BUG-250..258: fuzz `smtp` 60 giây (seed 20261221), `imap` và `dkim` 90 giây (seed 20261222) sạch; interop DKIM với dkimpy 10/10.
 - Fuzz 17 đích × 30 giây với seed 20261220 sạch (2026-12-20); e2e đủ bộ (trừ org-apps, migration-real) xanh ở 1366/375 px sau react-router 7.
+- BUG-359: Báo lừa đảo chuyển mỗi thư một lần và tối đa 50 bản/giờ mỗi người vào hộp thư bảo mật.
 - BUG-358: Phiên hỗ trợ của BlueID chỉ đọc ở mọi API, không đăng nhập IMAP/SMTP (trước đó gửi thư, đặt chuyển tiếp, xuất dữ liệu thay người dùng được).
 - BUG-357: Thu hồi của BlueID (đổi mật khẩu, đăng xuất mọi nơi) dùng chung qua Valkey: IMAP/SMTP từ chối token cũ, API không quên khi khởi động lại.
 - BUG-356: Service worker không còn lưu trang của máy chủ (bảng điều khiển job, đăng nhập) làm vỏ ứng dụng; cache cũ được xoá.

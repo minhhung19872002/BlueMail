@@ -262,6 +262,61 @@ public class AntispamTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task A_message_is_reported_as_phishing_once_and_a_person_sends_a_bounded_number_of_reports()
+    {
+        // BUG-359: every "report phishing" delivered copies of up to 50 messages (50 MB each) to the security mailbox, again for
+        // the same messages and without end: one person filled the security team's mailbox until real reports bounced.
+        using var admin = await Client("lan@bluemail.test");
+        using var user = await Client("ngoc@bluemail.test");
+        (await admin.PutAsJsonAsync("/api/v1/admin/spam/settings",
+            new { spamThreshold = 5.0, rejectThreshold = 15.0, greylisting = false, suspiciousAttachments = "SPAM", phishingReportAddress = "tuan@bluemail.test" }))
+            .EnsureSuccessStatusCode();
+        try
+        {
+            var (_, socMailbox, _) = await MailboxOf("tuan@bluemail.test");
+            var (tenant, _, ngoc) = await MailboxOf("ngoc@bluemail.test");
+            Task<int> Reports(string tag) => Db(db => db.Messages.IgnoreQueryFilters().CountAsync(m => m.MailboxId == socMailbox && m.Subject == "[Phishing report] Lure " + tag));
+            async Task Report(params Guid[] ids) =>
+                (await user.PostAsJsonAsync("/api/v1/mail/actions", new { action = "reportPhishing", messageIds = ids })).EnsureSuccessStatusCode();
+
+            var tag = Guid.NewGuid().ToString("N")[..8];
+            var id = await Deliver("ngoc@bluemail.test", $"From: it@lure{tag}.test\nSubject: Lure {tag}\nMessage-ID: <{tag}@t>\n\nclick\n");
+            for (var i = 0; i < 3; i++)
+            {
+                await Report(id);
+            }
+
+            (await Reports(tag)).Should().Be(1, "the same message reaches the security mailbox once");
+
+            // The rest of the hour's reports spent: later ones still go to Spam, without a copy.
+            var valkey = stack.Api.Services.GetRequiredService<StackExchange.Redis.IConnectionMultiplexer>();
+            for (var i = 0; i < PhishingReports.MaxPerHour; i++) // other tests report as ngoc too: spend whatever is left
+            {
+                try
+                {
+                    await BlueMail.Application.Common.HourlyBudget.TakeAsync(valkey, PhishingReports.BudgetKind, tenant, ngoc, PhishingReports.MaxPerHour);
+                }
+                catch (BlueMail.Application.Common.AppException)
+                {
+                    break;
+                }
+            }
+
+            var late = Guid.NewGuid().ToString("N")[..8];
+            var lateId = await Deliver("ngoc@bluemail.test", $"From: it@lure{late}.test\nSubject: Lure {late}\nMessage-ID: <{late}@t>\n\nclick\n");
+            await Report(lateId);
+            (await Reports(late)).Should().Be(0, "past the hour's reports nothing more is copied");
+            (await Db(db => (from ml in db.MessageLabels.IgnoreQueryFilters() join l in db.Labels.IgnoreQueryFilters() on ml.LabelId equals l.Id
+                             where ml.MessageId == lateId select l.SystemKey).ToListAsync())).Should().Contain(SystemLabels.Spam);
+        }
+        finally
+        {
+            await admin.PutAsJsonAsync("/api/v1/admin/spam/settings",
+                new { spamThreshold = 5.0, rejectThreshold = 15.0, greylisting = false, suspiciousAttachments = "SPAM", phishingReportAddress = (string?)null });
+        }
+    }
+
+    [Fact]
     public async Task Quarantined_message_is_released_once_to_its_recipients()
     {
         var (tenant, mailbox, _) = await MailboxOf("mei@bluemail.test");
