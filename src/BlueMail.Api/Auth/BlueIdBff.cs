@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using System.Globalization;
 using System.Net;
 using System.Security.Claims;
@@ -252,11 +251,82 @@ internal static class BlueIdBff
 /// </summary>
 internal sealed class BffSessions(IMemoryCache cache)
 {
-    private readonly ConcurrentDictionary<string, SemaphoreSlim> _locks = new(StringComparer.Ordinal);
+    // A lock lives while someone holds or waits for it: one per session ever seen stayed until the process ended (BUG-346).
+    private readonly Dictionary<string, Gate> _gates = new(StringComparer.Ordinal);
+
+    private sealed class Gate : IDisposable
+    {
+        public readonly SemaphoreSlim Semaphore = new(1, 1);
+        public int Users;
+
+        public void Dispose() => Semaphore.Dispose();
+    }
 
     public sealed record Tokens(string AccessToken, string? RefreshToken, DateTimeOffset ExpiresAt);
 
-    public SemaphoreSlim Lock(string sid) => _locks.GetOrAdd(sid, _ => new SemaphoreSlim(1, 1));
+    /// <summary>Waits for the session's refresh lock; disposing the result releases it.</summary>
+    public async Task<IDisposable> EnterAsync(string sid, CancellationToken ct)
+    {
+        Gate gate;
+        lock (_gates)
+        {
+            if (!_gates.TryGetValue(sid, out gate!))
+            {
+                _gates[sid] = gate = new Gate();
+            }
+
+            gate.Users++;
+        }
+
+        try
+        {
+            await gate.Semaphore.WaitAsync(ct);
+        }
+        catch
+        {
+            Leave(sid, gate);
+            throw;
+        }
+
+        return new Held(this, sid, gate);
+    }
+
+    internal int Tracked
+    {
+        get
+        {
+            lock (_gates)
+            {
+                return _gates.Count;
+            }
+        }
+    }
+
+    private void Leave(string sid, Gate gate)
+    {
+        lock (_gates)
+        {
+            if (--gate.Users == 0)
+            {
+                _gates.Remove(sid);
+                gate.Dispose(); // nobody holds or waits for it any more
+            }
+        }
+    }
+
+    private sealed class Held(BffSessions owner, string sid, Gate gate) : IDisposable
+    {
+        private int _done;
+
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref _done, 1) == 0)
+            {
+                gate.Semaphore.Release();
+                owner.Leave(sid, gate);
+            }
+        }
+    }
 
     public Tokens? Newest(string sid) => cache.TryGetValue(("bff", sid), out Tokens? t) ? t : null;
 
@@ -299,8 +369,7 @@ internal sealed class BffTokenRelay(RequestDelegate next)
         var tokens = Current(auth.Properties, sessions.Newest(sid));
         if (tokens is not null && tokens.ExpiresAt <= DateTimeOffset.UtcNow.AddSeconds(60) && tokens.RefreshToken is not null)
         {
-            var gate = sessions.Lock(sid);
-            await gate.WaitAsync(http.RequestAborted);
+            var gate = await sessions.EnterAsync(sid, http.RequestAborted);
             try
             {
                 tokens = Current(auth.Properties, sessions.Newest(sid))!; // another request may have refreshed meanwhile
@@ -342,7 +411,7 @@ internal sealed class BffTokenRelay(RequestDelegate next)
             }
             finally
             {
-                gate.Release();
+                gate.Dispose();
             }
         }
 
