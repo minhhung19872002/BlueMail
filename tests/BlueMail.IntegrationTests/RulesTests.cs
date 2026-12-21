@@ -375,6 +375,29 @@ public partial class RulesTests(StackFixture stack)
         return JsonDocument.Parse(body).RootElement.GetProperty("data").Clone();
     }
 
+    [Fact]
+    public async Task Bounces_to_a_forwarding_address_go_back_to_the_original_sender_a_bounded_number_of_times()
+    {
+        // BUG-364: whoever receives forwarded mail sees its SRS return path, valid for 21 days. Every message from the null sender
+        // to it was sent on, unchanged, to the original sender outside: any content, as often as they liked, from our servers.
+        var tenant = await Db(db => db.Users.IgnoreQueryFilters().Where(u => u.PrimaryEmail == "somchai@bluemail.test").Select(u => u.TenantId).SingleAsync());
+        var original = "orig-" + Guid.NewGuid().ToString("N")[..8] + "@partner.test";
+        var raw = Encoding.ASCII.GetBytes("From: MAILER-DAEMON@mx.partner.test\r\nTo: x@partner.test\r\nSubject: Undelivered\r\n"
+                                          + "Message-ID: <srs-bounce@mx.partner.test>\r\n\r\nMailbox full.\r\n");
+        var relayed = 0;
+        await using (var scope = stack.ApiScope())
+        {
+            var bounces = scope.ServiceProvider.GetRequiredService<SrsBounces>();
+            for (var i = 0; i < SrsBounces.MaxPerDay + 5; i++)
+            {
+                relayed += await bounces.RelayAsync(tenant, original, raw, null, default) ? 1 : 0;
+            }
+        }
+
+        relayed.Should().Be(SrsBounces.MaxPerDay);
+        (await Db(db => db.OutboundRecipients.IgnoreQueryFilters().CountAsync(r => r.Rcpt == original))).Should().Be(SrsBounces.MaxPerDay);
+    }
+
     private async Task<T> Db<T>(Func<BlueMailDbContext, Task<T>> f)
     {
         await using var scope = stack.ApiScope();

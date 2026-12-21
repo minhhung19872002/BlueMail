@@ -644,9 +644,8 @@ public sealed class MxHandler(
 
             foreach (var (srsRcpt, (original, srsTenant)) in _srsBounces.Where(b => session.Recipients.Any(r => r.Address.Equals(b.Key, StringComparison.OrdinalIgnoreCase))))
             {
-                // The bounce goes back to the original sender, unchanged, from the null sender.
-                await scope.ServiceProvider.GetRequiredService<Application.Features.Rules.SystemMail>()
-                    .SendAsync(srsTenant, null, "", original, raw.Value, notification: true, null, msgId, ct);
+                // The bounce goes back to the original sender, unchanged, from the null sender, a bounded number a day (BUG-364).
+                await scope.ServiceProvider.GetRequiredService<Application.Features.Rules.SrsBounces>().RelayAsync(srsTenant, original, raw.Value, msgId, ct);
             }
         }
         catch (Exception ex) when (ex is not OperationCanceledException)

@@ -136,3 +136,32 @@ public sealed class Srs
         return hi < 0 || lo < 0 ? -1 : (hi << 5) | lo;
     }
 }
+
+/// <summary>
+/// Bounces to an SRS address go back to the original sender, unchanged (PROMPT 6.8). Whoever receives the forwarded mail sees that
+/// address for <see cref="Srs.MaxAgeDays"/> days: without a bound, any message from the null sender to it was sent on from our
+/// servers, as often as they liked (BUG-364). A day's bounces to one original sender stop at <see cref="MaxPerDay"/>.
+/// </summary>
+public sealed class SrsBounces(SystemMail mail, StackExchange.Redis.IConnectionMultiplexer valkey, Microsoft.Extensions.Logging.ILogger<SrsBounces> log)
+{
+    public const int MaxPerDay = 10;
+
+    public async Task<bool> RelayAsync(Guid tenant, string original, byte[] raw, string? rfcMessageId, CancellationToken ct)
+    {
+        var key = $"bm:srsbounce:{DateTime.UtcNow:yyyyMMdd}:{Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(original.ToLowerInvariant())))}";
+        var db = valkey.GetDatabase();
+        var n = await db.StringIncrementAsync(key);
+        if (n == 1)
+        {
+            await db.KeyExpireAsync(key, TimeSpan.FromDays(2));
+        }
+
+        if (n > MaxPerDay)
+        {
+            Microsoft.Extensions.Logging.LoggerExtensions.LogWarning(log, "Bounce to {Original} not sent on: {Max} today already", original, MaxPerDay);
+            return false;
+        }
+
+        return await mail.SendAsync(tenant, null, "", original, raw, notification: true, null, rfcMessageId, ct);
+    }
+}
