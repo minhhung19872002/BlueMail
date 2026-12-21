@@ -50,6 +50,8 @@ builder.Services.AddSingleton(new MxListenerOptions
     PreGreetDelay = TimeSpan.FromMilliseconds(Int("BM_MX_PREGREET_MS", 2000)),
 });
 builder.Services.AddSingleton<TlsCertificateSource>();
+// Refused recipients per client network and hour, across connections: each one is a mail log row (BUG-390).
+builder.Services.AddSingleton(new BlueMail.Protocols.Smtp.RefusalBudget(Int("BM_MX_REFUSALS_PER_HOUR", 2000)));
 
 // Recursive resolvers: BM_DNS_SERVERS ("10.77.0.53,1.1.1.1"), otherwise the system's.
 var dnsServers = (cfg["BM_DNS_SERVERS"] ?? "")

@@ -24,6 +24,11 @@ public sealed record SmtpServerOptions
     public int MaxRefusedRecipients { get; init; } = DefaultMaxRefusedRecipients;
 
     public int MaxTemporaryRefusals { get; init; } = DefaultMaxTemporaryRefusals;
+
+    /// <summary>Refusals of the client's network across connections (MX), and that network (BUG-390).</summary>
+    public RefusalBudget? Refusals { get; init; }
+
+    public System.Net.IPAddress? ClientNetwork { get; init; }
     public bool StartTlsAvailable { get; init; }
 
     /// <summary>Offer DSN (RFC 3461): the handler then honours NOTIFY=SUCCESS for what it delivers (MX).</summary>
@@ -377,9 +382,20 @@ public sealed class SmtpServerSession(SmtpServerOptions options, ISmtpHandler ha
             return SmtpStep.Reply(new SmtpReply(250, "2.1.5", "Recipient OK (duplicate)"));
         }
 
+        var counted = envelope.AuthenticatedUser is null && options is { Refusals: not null, ClientNetwork: not null };
+        if (counted && options.Refusals!.Exhausted(options.ClientNetwork!))
+        {
+            // Before the handler: no lookup and no mail log row for a network that used its hour up (BUG-390).
+            return new SmtpStep(SmtpAction.Close, [new SmtpReply(421, "4.7.0", options.Hostname + " too many refused recipients from your network, try later")]);
+        }
+
         var refusal = await handler.OnRecipientAsync(envelope, path, ct);
         if (refusal is not null)
         {
+            if (counted)
+            {
+                options.Refusals!.Count(options.ClientNetwork!);
+            }
             if (refusal.Code >= 500 && envelope.AuthenticatedUser is null && ++_refusedRecipients > options.MaxRefusedRecipients)
             {
                 return new SmtpStep(SmtpAction.Close, [new SmtpReply(421, "4.7.0", options.Hostname + " too many unknown recipients, closing connection")]);

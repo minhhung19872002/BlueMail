@@ -531,3 +531,49 @@ public class OriginalRecipientTests
         P("ENVID", "x+0Ay").EnvelopeId.Should().BeNull();
     }
 }
+
+public sealed class RefusalBudgetTests
+{
+    [Fact]
+    public async Task A_session_turns_away_a_network_whose_refusals_used_the_hour_up_before_asking_the_handler()
+    {
+        var budget = new RefusalBudget(5);
+        var net = System.Net.IPAddress.Parse("203.0.113.0");
+        var handler = new FakeHandler();
+        SmtpServerSession Connect() => new(new SmtpServerOptions { Hostname = "mx.test", Refusals = budget, ClientNetwork = net }, handler,
+            new SmtpEnvelope { RemoteAddress = System.Net.IPAddress.Parse("203.0.113.9") });
+        for (var i = 0; i < 5; i++)
+        {
+            var s = Connect(); // a new connection each time: the per-connection limits start again
+            await s.HandleLineAsync("EHLO c.test", false, default);
+            await s.HandleLineAsync("MAIL FROM:<a@x.test>", false, default);
+            (await s.HandleLineAsync($"RCPT TO:<guess{i}@bluemail.test>", false, default)).Replies[^1].Code.Should().Be(550);
+        }
+
+        var next = Connect();
+        await next.HandleLineAsync("EHLO c.test", false, default);
+        await next.HandleLineAsync("MAIL FROM:<a@x.test>", false, default);
+        var step = await next.HandleLineAsync("RCPT TO:<lan@bluemail.test>", false, default);
+        step.Action.Should().Be(SmtpAction.Close);
+        step.Replies[^1].Code.Should().Be(421);
+    }
+
+    [Fact]
+    public void A_network_with_too_many_refusals_in_an_hour_is_turned_away_until_the_next_hour()
+    {
+        // BUG-390: refusals were limited per connection only; reconnecting started again from zero.
+        var now = new DateTimeOffset(2026, 12, 22, 10, 5, 0, TimeSpan.Zero);
+        var budget = new RefusalBudget(3, () => now);
+        var net = System.Net.IPAddress.Parse("203.0.113.0");
+        for (var i = 0; i < 3; i++)
+        {
+            budget.Exhausted(net).Should().BeFalse();
+            budget.Count(net);
+        }
+
+        budget.Exhausted(net).Should().BeTrue();
+        budget.Exhausted(System.Net.IPAddress.Parse("198.51.100.0")).Should().BeFalse("another network");
+        now = now.AddHours(1);
+        budget.Exhausted(net).Should().BeFalse("a new hour");
+    }
+}

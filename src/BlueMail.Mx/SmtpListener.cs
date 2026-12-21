@@ -21,6 +21,7 @@ public sealed class SmtpConnectionHandler(
     MxOptions mx,
     MxListenerOptions limits,
     TlsCertificateSource certificates,
+    RefusalBudget refusals,
     ILogger<SmtpConnectionHandler> log) : ConnectionHandler
 {
     private static int _active;
@@ -55,6 +56,8 @@ public sealed class SmtpConnectionHandler(
                 MaxRecipients = mx.MaxRecipients,
                 StartTlsAvailable = true,
                 OfferDsn = true,
+                Refusals = refusals, // across connections of the network (BUG-390)
+                ClientNetwork = net,
             }, handler, new SmtpEnvelope { RemoteAddress = ip });
             var transport = new SmtpTransport(stream, session, new SmtpTransportOptions
             {
