@@ -148,6 +148,14 @@ public class OrganizeTests(StackFixture stack)
         friend.Should().Contain(SystemLabels.CategoryPrimary).And.NotContain(SystemLabels.Important, "bulk headers never make mail important");
         var friend2 = await Labels((await Receive(to, $"From: friend.{tag}@shop.test\nTo: {to}\nSubject: hi2 {tag}\nMessage-ID: <h2{tag}@t>\n\nx\n")).Message);
         friend2.Should().Contain([SystemLabels.CategoryPrimary, SystemLabels.Important]);
+        // BUG-344: anyone can write a contact's address in From; over the MX without proof it is not the contact's mail.
+        var forgedFriend = await Labels((await Receive(to, $"From: friend.{tag}@shop.test\nTo: {to}\nSubject: hi3 {tag}\nMessage-ID: <h3{tag}@t>\n\nx\n",
+            "mx.bluemail.test; spf=fail smtp.mailfrom=shop.test; dmarc=none header.from=shop.test")).Message);
+        forgedFriend.Should().NotContain(SystemLabels.Important);
+        // A domain without DMARC whose SPF passes for the From domain is the contact's.
+        var spfFriend = await Labels((await Receive(to, $"From: friend.{tag}@shop.test\nTo: {to}\nSubject: hi4 {tag}\nMessage-ID: <h4{tag}@t>\n\nx\n",
+            $$"""{"spf":"pass","spfDomain":"mail.shop.test","dkim":[],"dmarc":"none","fromDomain":"shop.test","arc":"none"}""")).Message);
+        spfFriend.Should().Contain([SystemLabels.CategoryPrimary, SystemLabels.Important]);
     }
 
     [Fact]

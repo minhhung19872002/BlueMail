@@ -23,14 +23,16 @@ public sealed class InboxOrganizer(BlueMailDbContext db)
 
     /// <param name="fromVerified">The From address is the sender's: internal delivery, or DMARC passed. Only then does an address
     /// of the organisation make a "colleague" (BUG-191).</param>
+    /// <param name="fromVouched">DMARC passed, or a DKIM signature or SPF pass of the From domain: only then does the From address
+    /// being one of the person's contacts put the mail in Primary and make it important (BUG-344).</param>
     public async Task<Organization> OrganizeAsync(Guid tenant, Guid mailboxId, Guid? userId, IReadOnlyCollection<string> myAddresses, MessageFacts f, CancellationToken ct,
-        bool fromVerified = true)
+        bool fromVerified = true, bool fromVouched = true)
     {
         var from = f.From?.Address.ToLowerInvariant();
         var domain = from is not null && from.Contains('@', StringComparison.Ordinal) ? from[(from.LastIndexOf('@') + 1)..] : null;
         var personal = f.To.Concat(f.Cc).Any(a => myAddresses.Contains(a.Address.ToLowerInvariant()));
         var contactCount = -1;
-        if (userId is { } uid && from is not null)
+        if (userId is { } uid && from is not null && fromVouched)
         {
             contactCount = await db.Contacts.IgnoreQueryFilters().AsNoTracking()
                 .Where(c => c.TenantId == tenant && c.UserId == uid && c.DeletedAt == null && c.EmailKeys.Contains(from))

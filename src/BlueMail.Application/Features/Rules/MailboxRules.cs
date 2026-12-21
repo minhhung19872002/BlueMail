@@ -124,7 +124,9 @@ public sealed class MailboxRules(BlueMailDbContext db, PgMailStore store, System
         Organization? org = null;
         if (!m.IsSpam)
         {
-            org = await organizer.OrganizeAsync(tenant, mailboxId, userId, me, m.Facts, ct, fromVerified: m.AuthResults is null || Dmarc(m.AuthResults) == "pass");
+            var dmarcPass = m.AuthResults is null || Dmarc(m.AuthResults) == "pass";
+            org = await organizer.OrganizeAsync(tenant, mailboxId, userId, me, m.Facts, ct, fromVerified: dmarcPass,
+                fromVouched: dmarcPass || FromVouched(m.AuthResults!, m.Facts.From?.Address));
             labels.Remove(SystemLabels.CategoryPrimary);
             labels.Add(org.Category);
             if (org.MutedThread && !org.Personal)
@@ -472,6 +474,11 @@ public sealed class MailboxRules(BlueMailDbContext db, PgMailStore store, System
     /// check on stored mail without a result (BUG-192).
     /// </summary>
     public static string? Dmarc(string? authResults) => AuthResult(authResults, "dmarc");
+
+    /// <summary>A DKIM signature or SPF pass of the From address's own (organisational) domain vouches for it, with or without DMARC.</summary>
+    internal static bool FromVouched(string authResults, string? from) =>
+        from?.LastIndexOf('@') is int at and > 0
+        && Sending.FeedbackProcessor.SpeaksFor(Mail.UnsubscribeHandler.Vouching(AuthJson(authResults)).Domains, from[(at + 1)..].ToLowerInvariant());
 
     /// <summary>The result of one method ("spf", "dmarc") in either form <see cref="Dmarc"/> reads; null without one.</summary>
     public static string? AuthResult(string? authResults, string method)
