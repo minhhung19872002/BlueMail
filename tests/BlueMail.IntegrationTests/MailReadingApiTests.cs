@@ -391,6 +391,40 @@ public class MailReadingApiTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task A_mailbox_trusts_a_bounded_number_of_image_senders_and_forgets_the_oldest()
+    {
+        // BUG-370: every "always show images from this sender" added a row for good (no way to take one back): appending a
+        // message with a new From, trusting it and deleting it grew the table without end.
+        var (tenant, _) = await MailboxOf("kenji@bluemail.test");
+        var email = "trusted-" + Guid.NewGuid().ToString("N")[..8] + "@bluemail.test";
+        var sub = await stack.SignInNewPersonAsync(tenant, email);
+        using var api = stack.BlueIdClient(stack.BlueId.UserToken(sub.ToString(), tenant.ToString(), email, licenses: ["mail.standard"]));
+        (await api.GetAsync("/api/v1/me")).EnsureSuccessStatusCode();
+        var (_, mailbox) = await MailboxOf(email);
+        var max = PgMailStore.MaxTrustedImageSenders;
+        await using (var scope = stack.ApiScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<BlueMailDbContext>();
+            var old = DateTimeOffset.UtcNow.AddDays(-30);
+            db.TrustedImageSenders.AddRange(Enumerable.Range(0, max).Select(i => new TrustedImageSender
+            {
+                Id = Guid.NewGuid(), TenantId = tenant, MailboxId = mailbox, Address = $"s{i}@old.test", CreatedAt = old.AddMinutes(i),
+            }));
+            await db.SaveChangesAsync();
+            await db.TrustedImageSenders.IgnoreQueryFilters().Where(x => x.MailboxId == mailbox && x.Address == "s0@old.test")
+                .ExecuteUpdateAsync(x => x.SetProperty(t => t.CreatedAt, old));
+        }
+
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        var d = await Deliver(email, $"From: news@shop.test\r\nTo: {email}\r\nSubject: trust {tag}\r\nMessage-ID: <{tag}@shop.test>\r\n\r\nHi\r\n");
+        (await api.PostAsync($"/api/v1/mail/messages/{d.MessageId}/trust-images", null)).EnsureSuccessStatusCode();
+        await using var check = stack.ApiScope();
+        var rows = await check.ServiceProvider.GetRequiredService<BlueMailDbContext>().TrustedImageSenders.IgnoreQueryFilters()
+            .Where(x => x.MailboxId == mailbox).Select(x => x.Address).ToListAsync();
+        rows.Should().HaveCount(max).And.Contain("news@shop.test").And.NotContain("s0@old.test");
+    }
+
+    [Fact]
     public async Task Outside_images_are_fetched_a_bounded_number_of_times_per_person()
     {
         // BUG-349: an image link of a message one sent oneself, asked for again and again, was a GET from BlueMail each time.

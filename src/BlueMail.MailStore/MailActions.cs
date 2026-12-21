@@ -585,12 +585,22 @@ public sealed partial class PgMailStore
         return db.TrustedImageSenders.IgnoreQueryFilters().AnyAsync(x => x.TenantId == access.TenantId && x.MailboxId == access.MailboxId && x.Address == a && x.DeletedAt == null, ct);
     }
 
+    /// <summary>Senders whose outside images a mailbox always shows; a new one past this forgets the oldest (BUG-370).</summary>
+    public const int MaxTrustedImageSenders = 2000;
+
     public async Task TrustImageSenderAsync(MailboxAccess access, string address, CancellationToken ct = default)
     {
         access.Require(MailboxRights.Write);
         if (await IsImageSenderTrustedAsync(access, address, ct))
         {
             return;
+        }
+
+        var rows = db.TrustedImageSenders.IgnoreQueryFilters().Where(x => x.TenantId == access.TenantId && x.MailboxId == access.MailboxId);
+        var extra = await rows.CountAsync(ct) - (MaxTrustedImageSenders - 1);
+        if (extra > 0)
+        {
+            await rows.OrderBy(x => x.CreatedAt).Take(extra).ExecuteDeleteAsync(ct);
         }
 
         db.TrustedImageSenders.Add(new TrustedImageSender { TenantId = access.TenantId, MailboxId = access.MailboxId, Address = address.ToLowerInvariant() });
