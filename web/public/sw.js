@@ -4,8 +4,13 @@
 // - /assets/* are content-hashed by Vite: cache first, kept until a new version replaces the cache.
 // - navigations and /config.json (public settings, the same for everyone): network first, the cached copy when offline.
 // - everything else (API, hubs, identity, signed links): straight to the network.
-const VERSION = "bm-shell-v1";
+// v2: v1 kept any page navigated to as the shell, also pages the server makes (BUG-356); a new version drops that cache.
+const VERSION = "bm-shell-v2";
 const SHELL = ["/", "/manifest.webmanifest", "/icons/icon-192.png", "/icons/icon-512.png"];
+// Pages of the API on this origin (deploy/vm/bluemail.caddy): never the shell. The jobs dashboard lists jobs and their data;
+// kept as "/", it stayed on the device after sign-out and was shown offline in place of the app (BUG-356).
+const SERVER = ["/api/", "/auth/", "/hubs/", "/hangfire", "/signin", "/signout", "/blueid/", "/blueadmin/", "/.well-known/", "/autodiscover/",
+  "/Autodiscover/", "/mail/config-v1.1.xml"];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(caches.open(VERSION).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
@@ -53,7 +58,7 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  if (req.mode === "navigate" && !url.pathname.startsWith("/api/") && !url.pathname.startsWith("/auth/")) {
+  if (req.mode === "navigate" && !SERVER.some((p) => url.pathname.startsWith(p))) {
     event.respondWith(
       fetch(req)
         .then((res) => {

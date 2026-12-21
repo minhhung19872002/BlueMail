@@ -19,6 +19,7 @@
 - BUG-234: quyền chỉ gửi trên hộp thư dùng chung không còn thấy người gửi gần đây và danh sách tạm ẩn; rà 137 endpoint `[SelfGuarded]` không thấy lỗi nặng hơn. Nhóm 5, 6 xanh.
 - Sau BUG-250..258: fuzz `smtp` 60 giây (seed 20261221), `imap` và `dkim` 90 giây (seed 20261222) sạch; interop DKIM với dkimpy 10/10.
 - Fuzz 17 đích × 30 giây với seed 20261220 sạch (2026-12-20); e2e đủ bộ (trừ org-apps, migration-real) xanh ở 1366/375 px sau react-router 7.
+- BUG-356: Service worker không còn lưu trang của máy chủ (bảng điều khiển job, đăng nhập) làm vỏ ứng dụng; cache cũ được xoá.
 - BUG-355: Trang của site khác không còn đăng xuất được người dùng qua `/signout` (kiểm `Sec-Fetch-Site`).
 - BUG-354: Huỷ đăng ký một chạm gửi tối đa 60 POST mỗi giờ mỗi người.
 - BUG-353: "Download my data" giữ tối đa 3 bản còn hạn mỗi người (không còn chất bản sao hộp thư lên kho lưu trữ).
