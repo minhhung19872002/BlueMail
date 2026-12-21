@@ -391,6 +391,29 @@ public class MailReadingApiTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task A_thread_view_lists_a_bounded_number_of_attachments_per_message()
+    {
+        // BUG-377: every attachment row of every message was loaded and listed: a stranger's message of 10 000 tiny parts, in a
+        // thread of 100 such messages, was a million rows in one answer.
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        var max = PgMailStore.MaxAttachmentsShown;
+        var sb = new StringBuilder();
+        sb.Append($"From: many@x.test\r\nTo: kenji@bluemail.test\r\nSubject: parts {tag}\r\nMessage-ID: <{tag}@x.test>\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n");
+        for (var i = 0; i < max + 20; i++)
+        {
+            sb.Append($"--b\r\nContent-Type: application/octet-stream\r\nContent-Disposition: attachment; filename=\"f{i:D4}.bin\"\r\n\r\nx\r\n");
+        }
+
+        sb.Append("--b--\r\n");
+        var d = await Deliver("kenji@bluemail.test", sb.ToString());
+        using var api = await Client("kenji@bluemail.test");
+        var thread = await Data(await api.GetAsync($"/api/v1/mail/threads/{d.ThreadId}"));
+        var atts = thread.GetProperty("messages")[0].GetProperty("attachments").EnumerateArray().ToList();
+        atts.Should().HaveCount(max);
+        atts[0].GetProperty("fileName").GetString().Should().Be("f0000.bin", "the first parts are listed");
+    }
+
+    [Fact]
     public async Task A_mailbox_trusts_a_bounded_number_of_image_senders_and_forgets_the_oldest()
     {
         // BUG-370: every "always show images from this sender" added a row for good (no way to take one back): appending a

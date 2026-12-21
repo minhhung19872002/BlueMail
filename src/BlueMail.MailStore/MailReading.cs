@@ -562,6 +562,9 @@ public sealed partial class PgMailStore
         db.Messages.IgnoreQueryFilters().AsNoTracking()
             .FirstOrDefaultAsync(m => m.TenantId == access.TenantId && m.MailboxId == access.MailboxId && m.Id == messageId && m.DeletedAt == null && m.ExpungedAt == null, ct);
 
+    /// <summary>Attachments listed per message in a view; a message of 10 000 tiny parts in a thread of 100 was a million rows (BUG-377).</summary>
+    public const int MaxAttachmentsShown = 500;
+
     private async Task<List<MessageView>> ViewsAsync(MailboxAccess access, List<Message> messages, CancellationToken ct)
     {
         var ids = messages.Select(m => m.Id).ToList();
@@ -569,9 +572,14 @@ public sealed partial class PgMailStore
             .Where(ml => ml.TenantId == access.TenantId && ids.Contains(ml.MessageId))
             .Select(ml => new { ml.MessageId, ml.LabelId }).ToListAsync(ct);
         var starred = await SystemLabelIdAsync(access, SystemLabels.Starred, ct);
-        var attachments = await db.Attachments.IgnoreQueryFilters().AsNoTracking()
-            .Where(a => a.TenantId == access.TenantId && ids.Contains(a.MessageId) && a.DeletedAt == null)
-            .OrderBy(a => a.PartPath).ToListAsync(ct);
+        var rows = db.Attachments.IgnoreQueryFilters().AsNoTracking().Where(a => a.TenantId == access.TenantId && a.DeletedAt == null);
+        var heavy = await rows.Where(a => ids.Contains(a.MessageId)).GroupBy(a => a.MessageId).Where(g => g.Count() > MaxAttachmentsShown)
+            .Select(g => g.Key).ToListAsync(ct);
+        var attachments = await rows.Where(a => ids.Contains(a.MessageId) && !heavy.Contains(a.MessageId)).OrderBy(a => a.PartPath).ToListAsync(ct);
+        foreach (var id in heavy)
+        {
+            attachments.AddRange(await rows.Where(a => a.MessageId == id).OrderBy(a => a.PartPath).Take(MaxAttachmentsShown).ToListAsync(ct));
+        }
         return messages.Select(m =>
         {
             var lids = labels.Where(l => l.MessageId == m.Id).Select(l => l.LabelId).ToList();
