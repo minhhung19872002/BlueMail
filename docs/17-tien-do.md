@@ -22,7 +22,7 @@
 - Fuzz 17 đích × 30 giây với seed 20261220 sạch (2026-12-20); e2e đủ bộ (trừ org-apps, migration-real) xanh ở 1366/375 px sau react-router 7.
 - Giới hạn chấp nhận (không phải lỗi): quy tắc đăng bài nhóm cho thành viên bên ngoài tin địa chỉ người gửi khi SPF/DMARC đạt, mà SPF/DKIM/DMARC chỉ chứng minh tên miền: bob@partner.com gửi qua máy chủ của partner.com có thể đăng như alice@partner.com. Mọi hệ thư đều vậy; nhóm cần chặt hơn thì để "chỉ thành viên nội bộ" hoặc kiểm duyệt.
 - BUG-390: MX giới hạn số người nhận bị từ chối theo mạng mỗi giờ, qua mọi kết nối.
-- Rà 2026-12-22 không thấy lỗi: cách ly tenant/người dùng (521 chỗ IgnoreQueryFilters, đường từ yêu cầu), bí mật và dữ liệu cá nhân trong log/lỗi trả về/audit (prod: URI của HttpClient đã che query `?*`).
+- Rà 2026-12-22 không thấy lỗi: web client (không có HTML thô ngoài DOMPurify, link chỉ https/mailto, postMessage kiểm origin; thêm `ViewableTypesTests` giữ danh sách kiểu tệp được hiển thị, vì bản ngoại tuyến mở tệp từ blob: cùng origin), cách ly tenant/người dùng (521 chỗ IgnoreQueryFilters, đường từ yêu cầu), bí mật và dữ liệu cá nhân trong log/lỗi trả về/audit (prod: URI của HttpClient đã che query `?*`).
 - BUG-389: Câu trả lời lời mời họp được dọn 30 ngày sau khi lời mời rời hộp thư.
 - BUG-388: SMTP đóng kết nối sau 100 từ chối tạm.
 - BUG-387: Bộ ba greylisting đã qua bị xóa sau 35 ngày không thấy lại.
