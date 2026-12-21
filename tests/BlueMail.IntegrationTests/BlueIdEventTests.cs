@@ -142,6 +142,39 @@ public sealed class BlueIdEventTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task A_domain_verified_at_blueid_takes_over_an_unproven_claim_of_another_tenant()
+    {
+        // BUG-402: a tenant administrator could add any free domain without proof, and the claim never ended: the real owner,
+        // verified at BlueID, could not get it (the mirror's insert hit the unique index and its whole directory sync failed);
+        // a domain added here before BlueID verified it stayed unverified (its mail refused).
+        var squatter = await Db(db => db.Users.IgnoreQueryFilters().Where(u => u.PrimaryEmail == "lan@bluemail.test").Select(u => u.TenantId).SingleAsync());
+        var domain = $"q{Guid.NewGuid():N}"[..12] + ".bid.test";
+        await Db(async db =>
+        {
+            db.Domains.Add(new TenantDomain { TenantId = squatter, Domain = domain, VerificationToken = "bm-verify=x" });
+            return await db.SaveChangesAsync();
+        });
+        var tid = Guid.NewGuid().ToString();
+        (await Push(stack.BlueId.Set("tenant.domain_verified", "tenant", tid, tid, new { domain }))).Should().Be(HttpStatusCode.Accepted);
+        var rows = await Db(db => db.Domains.IgnoreQueryFilters().Where(d => d.Domain == domain && d.DeletedAt == null).ToListAsync());
+        rows.Should().ContainSingle().Which.Should().Match<TenantDomain>(d => d.TenantId == BlueIdKeys.Of(tid) && d.VerifiedAt != null);
+
+        // Added here first, verified at BlueID afterwards: the same row becomes verified.
+        var own = $"o{Guid.NewGuid():N}"[..12] + ".bid.test";
+        var ownTid = Guid.NewGuid().ToString();
+        (await Push(stack.BlueId.Set("tenant.domain_verified", "tenant", ownTid, ownTid, new { domain = $"p{Guid.NewGuid():N}"[..12] + ".bid.test" })))
+            .Should().Be(HttpStatusCode.Accepted);
+        await Db(async db =>
+        {
+            db.Domains.Add(new TenantDomain { TenantId = BlueIdKeys.Of(ownTid), Domain = own, VerificationToken = "bm-verify=y" });
+            return await db.SaveChangesAsync();
+        });
+        (await Push(stack.BlueId.Set("tenant.domain_verified", "tenant", ownTid, ownTid, new { domain = own }))).Should().Be(HttpStatusCode.Accepted);
+        (await Db(db => db.Domains.IgnoreQueryFilters().Where(d => d.Domain == own && d.DeletedAt == null).Select(d => d.VerifiedAt).SingleAsync()))
+            .Should().NotBeNull();
+    }
+
+    [Fact]
     public async Task A_domain_without_mail_at_bluemail_sends_unknown_addresses_on()
     {
         // docs/13 R9, contract 1.21: supportedServices says whether BlueMail holds the domain's mail (docs/00 D39 routing).

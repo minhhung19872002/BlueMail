@@ -287,8 +287,38 @@ public sealed class BlueIdDirectoryMirror(BlueMailDbContext db, KeyService keys,
     {
         var name = domain.Trim().TrimEnd('.').ToLowerInvariant();
         var row = await db.Domains.IgnoreQueryFilters().FirstOrDefaultAsync(d => d.TenantId == tenantId && d.Domain == name && d.DeletedAt == null, ct);
+        if (row is null)
+        {
+            // BlueID proved the domain for this tenant. A claim of another tenant without proof (an administrator can add any free
+            // domain) blocked it for ever: the insert hit the unique index and the whole directory sync failed (BUG-402). It ends;
+            // a domain another tenant proved stays theirs, and this one is skipped without stopping the sync.
+            var other = await db.Domains.IgnoreQueryFilters().FirstOrDefaultAsync(d => d.TenantId != tenantId && d.Domain == name && d.DeletedAt == null, ct);
+            if (other is { VerifiedAt: not null })
+            {
+                log.LogWarning("Domain {Domain} verified at BlueID for tenant {Tenant} is verified for tenant {Other} here: not taken over", name, tenantId, other.TenantId);
+                return false;
+            }
+
+            if (other is not null)
+            {
+                var now = DateTimeOffset.UtcNow;
+                other.DeletedAt = now;
+                await db.DkimKeys.IgnoreQueryFilters().Where(k => k.DomainId == other.Id && k.DeletedAt == null)
+                    .ExecuteUpdateAsync(k => k.SetProperty(x => x.DeletedAt, now), ct);
+                await db.SaveChangesAsync(ct);
+                log.LogWarning("Domain {Domain} verified at BlueID for tenant {Tenant}: the unproven claim of tenant {Other} is released", name, tenantId, other.TenantId);
+            }
+        }
+
         if (row is not null)
         {
+            if (row.VerifiedAt is null)
+            {
+                // Added here before BlueID verified it: BlueID's proof counts (it stayed unverified, its mail refused, BUG-402).
+                row.VerifiedAt = verifiedAt;
+                await db.SaveChangesAsync(ct);
+            }
+
             var routing = (email, changed) switch
             {
                 (false, true) => DomainMailRouting.InternalRelay,
