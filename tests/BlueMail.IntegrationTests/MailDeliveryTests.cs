@@ -221,10 +221,16 @@ public class MailDeliveryTests(StackFixture stack)
         var d2 = await Deliver(tenant, reply, new MailboxDelivery(minh, [SystemLabels.Inbox]));
         d2[0].ThreadId.Should().Be(d1.Single(x => x.MailboxId == minh).ThreadId);
 
-        // Without headers, "Re:/TL:" + the same normalized subject within the window joins too.
+        // Without headers, "Re:/TL:" + the same normalized subject within the window joins too, from a domain already in it.
         var bySubject = Raw($"From: c@doitac.test\nTo: minh@bluemail.test\nSubject: TL: Re: Báo giá {id}\nMessage-ID: <s{id}@doitac.test>\n\nok\n");
         var d3 = await Deliver(tenant, bySubject, new MailboxDelivery(minh, [SystemLabels.Inbox]));
         d3[0].ThreadId.Should().Be(d2[0].ThreadId);
+        // A colleague of the mailbox (its own domain is in the conversation: the mail came to it) does.
+        var colleague = Raw($"From: tuan@bluemail.test\nTo: minh@bluemail.test\nSubject: Re: Báo giá {id}\nMessage-ID: <t{id}@bluemail.test>\n\nseen\n");
+        (await Deliver(tenant, colleague, new MailboxDelivery(minh, [SystemLabels.Inbox])))[0].ThreadId.Should().Be(d2[0].ThreadId);
+        // BUG-343: a stranger's "Re:" with the same subject does not join the conversation with the supplier.
+        var stranger = Raw($"From: billing@lookalike.test\nTo: minh@bluemail.test\nSubject: Re: Báo giá {id}\nMessage-ID: <x{id}@lookalike.test>\n\npay here\n");
+        (await Deliver(tenant, stranger, new MailboxDelivery(minh, [SystemLabels.Inbox])))[0].ThreadId.Should().NotBe(d2[0].ThreadId);
 
         // A new message with the same subject but no prefix starts a new conversation.
         var fresh = Raw($"From: c@doitac.test\nTo: minh@bluemail.test\nSubject: Báo giá {id}\nMessage-ID: <n{id}@doitac.test>\n\nnew\n");
