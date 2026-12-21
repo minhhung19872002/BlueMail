@@ -766,6 +766,46 @@ public class SendingTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task Scheduled_mail_with_a_file_type_blocked_since_does_not_go_out()
+    {
+        // BUG-381: blocked file types were checked when the send was queued only: a file type the organisation blocked during the
+        // week a mail waited for its time still went out, inside and to the Internet.
+        using var api = await Client("ngoc@bluemail.test");
+        using var admin = await Client("lan@bluemail.test");
+        var create = new HttpRequestMessage(HttpMethod.Post, "/api/v1/uploads");
+        create.Headers.Add("Tus-Resumable", "1.0.0");
+        create.Headers.Add("Upload-Length", "10");
+        create.Headers.Add("Upload-Metadata", "filename " + Convert.ToBase64String("bang.csv"u8.ToArray()));
+        var uploadId = (await Data(await api.SendAsync(create))).GetProperty("id").GetGuid();
+        var patch = new HttpRequestMessage(HttpMethod.Patch, $"/api/v1/uploads/{uploadId:N}") { Content = new ByteArrayContent("0123456789"u8.ToArray()) };
+        patch.Content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/offset+octet-stream");
+        patch.Headers.Add("Tus-Resumable", "1.0.0");
+        patch.Headers.Add("Upload-Offset", "0");
+        (await api.SendAsync(patch)).StatusCode.Should().Be(HttpStatusCode.NoContent);
+        var draftId = await SaveDraft(api, new
+        {
+            to = new[] { new { address = "tuan@bluemail.test" } }, subject = "Hẹn giờ có tệp", html = "<p>x</p>",
+            attachments = new[] { new { kind = "upload", uploadId, fileName = "bang.csv", contentType = "text/csv", size = 10L } },
+        });
+        var id = (await Data(await api.PostAsJsonAsync($"/api/v1/mail/drafts/{draftId}/send", new { scheduleAt = DateTimeOffset.UtcNow.AddHours(1) })))
+            .GetProperty("outgoingId").GetGuid();
+        (await admin.PutAsJsonAsync("/api/v1/admin/policies/blocked_extensions", new { value = new[] { ".csv" } })).EnsureSuccessStatusCode();
+        try
+        {
+            await MakeDue(id);
+            await Dispatcher.RunOnceAsync(default);
+            var row = await Db(db => db.Outgoing.IgnoreQueryFilters().Where(o => o.Id == id).Select(o => new { o.Status, o.Error }).SingleAsync());
+            row.Status.Should().Be(OutgoingStatus.Failed);
+            row.Error.Should().Be("attachment_type_blocked");
+        }
+        finally
+        {
+            await admin.PutAsJsonAsync("/api/v1/admin/policies/blocked_extensions", new { value = (string?)null });
+            await api.DeleteAsync($"/api/v1/mail/drafts/{draftId}");
+        }
+    }
+
+    [Fact]
     public async Task Scheduled_mail_of_someone_turned_off_or_unlicensed_since_does_not_go_out()
     {
         // An employee who leaves must not keep sending through mail scheduled before (BlueID user.disabled, licence removed).

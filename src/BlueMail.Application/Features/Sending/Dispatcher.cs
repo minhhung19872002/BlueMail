@@ -128,6 +128,16 @@ public sealed class OutgoingDispatcher(IServiceScopeFactory scopes, BmSettings s
         // Bcc never appears in what recipients get; the Sent copy keeps it (like every mail client).
         var forRecipients = await composer.BuildAsync(access, state with { From = o.FromAddress }, rfcId, date, includeBcc: false, makeLinks: true, ct);
         var forSent = await composer.BuildAsync(access, state with { From = o.FromAddress }, rfcId, date, includeBcc: true, makeLinks: true, ct);
+        // Blocked file types as the policy is now, not when the send was queued (BUG-381): scheduled mail waits for days. Every
+        // file of the message, inside attached messages too, as on the submission port; before S/MIME hides the names.
+        var policies = sp.GetRequiredService<Admin.Policies.PolicyService>();
+        var blocked = await policies.ListAsync(o.TenantId, await policies.OrgUnitOfAsync(o.UserId, ct), Admin.Policies.PolicyKeys.BlockedExtensions, ct);
+        if (blocked.Count > 0 && MimeMessage.Parse(new MemoryStream(forRecipients, writable: false)).Root.Walk()
+                .Any(p => p.FileName is { } name && Admin.Policies.PolicyService.ExtensionBlocked(blocked, name)))
+        {
+            throw new ComposeException("attachment_type_blocked");
+        }
+
         if (await sp.GetRequiredService<SecureMail.SmimeSending>().PlanAsync(access, state with { From = o.FromAddress }, ct) is { } smime)
         {
             // Signed and/or encrypted (docs/00 D44); the Sent copy too, encrypted also to the sender.
@@ -272,7 +282,6 @@ public sealed class OutgoingDispatcher(IServiceScopeFactory scopes, BmSettings s
         else if (external.Count > 0 && !await db.OutboundMessages.IgnoreQueryFilters().AnyAsync(m => m.OutgoingId == o.Id, ct))
         {
             // Mandatory footer for mail leaving the organisation (policy outbound_footer, PROMPT 7.4); internal copies stay as written.
-            var policies = sp.GetRequiredService<BlueMail.Application.Features.Admin.Policies.PolicyService>();
             var footer = await policies.TextAsync(o.TenantId, await policies.OrgUnitOfAsync(o.UserId, ct), BlueMail.Application.Features.Admin.Policies.PolicyKeys.OutboundFooter, ct);
             var forExternal = string.IsNullOrWhiteSpace(footer)
                 ? forRecipients
