@@ -142,13 +142,20 @@ public sealed class UploadService(BlueMailDbContext db, UploadStore store, IFile
             throw new AppException("upload_checksum_mismatch", (System.Net.HttpStatusCode)460); // tus: 460 Checksum Mismatch
         }
 
-        await store.PutChunkAsync(u.TenantId, u.Id, u.Chunks, chunk, ct);
-        // Only this conditional update moves the offset: two racing PATCHes cannot both be accepted.
-        var updated = await db.Uploads.Where(x => x.Id == u.Id && x.Offset == offset && x.Chunks == u.Chunks)
-            .ExecuteUpdateAsync(x => x.SetProperty(y => y.Offset, offset + read).SetProperty(y => y.Chunks, u.Chunks + 1).SetProperty(y => y.UpdatedAt, DateTimeOffset.UtcNow), ct);
-        if (updated == 0)
+        // The part is stored only by the PATCH that holds the offset: storing first let the one that lost the race overwrite the part
+        // the winner stored and had scanned (BUG-410). The body was read before the lock, so a slow client holds nothing.
+        await using (var tx = await Common.PersonLock.BeginAsync(db, "upload", u.Id, ct))
         {
-            throw AppException.Conflict("upload_offset_mismatch");
+            var now = await db.Uploads.AsNoTracking().Where(x => x.Id == u.Id).Select(x => new { x.Offset, x.Chunks }).FirstAsync(ct);
+            if (now.Offset != offset || now.Chunks != u.Chunks)
+            {
+                throw AppException.Conflict("upload_offset_mismatch", new Dictionary<string, object?> { ["offset"] = now.Offset });
+            }
+
+            await store.PutChunkAsync(u.TenantId, u.Id, u.Chunks, chunk, ct);
+            await db.Uploads.Where(x => x.Id == u.Id)
+                .ExecuteUpdateAsync(x => x.SetProperty(y => y.Offset, offset + read).SetProperty(y => y.Chunks, u.Chunks + 1).SetProperty(y => y.UpdatedAt, DateTimeOffset.UtcNow), ct);
+            await tx.CommitAsync(ct);
         }
 
         u.Offset = offset + read;

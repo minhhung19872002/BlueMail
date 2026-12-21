@@ -292,6 +292,41 @@ public class SendingTests(StackFixture stack)
         (await api.DeleteAsync($"/api/v1/mail/drafts/{draftId}")).EnsureSuccessStatusCode();
     }
 
+    /// <summary>
+    /// BUG-410: the part went to storage before the offset was claimed, so the PATCH that lost the race still overwrote the part the
+    /// winner had stored (and that was scanned): a clean upload could hold other bytes, served by a large-file link without a scan.
+    /// </summary>
+    [Fact]
+    public async Task Two_patches_at_the_same_offset_leave_the_bytes_of_the_one_accepted()
+    {
+        using var api = await Client("lan@bluemail.test");
+        for (var trial = 0; trial < 12; trial++)
+        {
+            var create = new HttpRequestMessage(HttpMethod.Post, "/api/v1/uploads");
+            create.Headers.Add("Tus-Resumable", "1.0.0");
+            create.Headers.Add("Upload-Length", "5");
+            create.Headers.Add("Upload-Metadata", "filename " + Convert.ToBase64String("race.txt"u8.ToArray()));
+            var id = (await Data(await api.SendAsync(create))).GetProperty("id").GetGuid();
+
+            Task<HttpResponseMessage> Patch(string text)
+            {
+                var r = new HttpRequestMessage(HttpMethod.Patch, $"/api/v1/uploads/{id:N}") { Content = new ByteArrayContent(Encoding.ASCII.GetBytes(text)) };
+                r.Content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/offset+octet-stream");
+                r.Headers.Add("Tus-Resumable", "1.0.0");
+                r.Headers.Add("Upload-Offset", "0");
+                return api.SendAsync(r);
+            }
+
+            var a = Patch("AAAAA");
+            var b = Patch("BBBBB");
+            var both = await Task.WhenAll(a, b);
+            var accepted = new[] { (both[0], "AAAAA"), (both[1], "BBBBB") }.Where(x => x.Item1.StatusCode == HttpStatusCode.NoContent).Select(x => x.Item2).ToList();
+            accepted.Should().ContainSingle("only one PATCH can take the offset");
+            (await api.GetStringAsync($"/api/v1/uploads/{id}/content")).Should().Be(accepted[0], "what was scanned is what is stored");
+            (await api.DeleteAsync($"/api/v1/uploads/{id:N}")).IsSuccessStatusCode.Should().BeTrue();
+        }
+    }
+
     [Fact]
     public async Task A_tus_part_with_a_wrong_checksum_is_refused_and_the_upload_resumes_from_where_it_was()
     {
