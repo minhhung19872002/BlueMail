@@ -61,3 +61,25 @@ public sealed class SenderListIdnTests
     public void A_sender_is_compared_in_list_form(string from, string form) =>
         BlueMail.Application.Features.Rules.MailboxRules.ListForm(from).Should().Be(form);
 }
+
+/// <summary>BUG-380: a name with non-ASCII letters went on the wire with '?' in their place (another name than asked).</summary>
+public sealed class DnsIdnNameTests
+{
+    [Fact]
+    public void A_unicode_name_is_sent_as_its_a_labels() =>
+        DnsWire.EncodeQuery(1, "_dmarc.côngty.vn", DnsType.TXT, 1232, false)
+            .Should().Equal(DnsWire.EncodeQuery(1, "_dmarc.xn--cngty-6ta.vn", DnsType.TXT, 1232, false));
+
+    [Fact]
+    public void A_name_that_has_no_a_label_form_is_refused()
+    {
+        var act = () => DnsWire.EncodeQuery(1, "a\u0080b.vn", DnsType.A, 1232, false);
+        act.Should().Throw<ArgumentException>();
+    }
+
+    [Theory]
+    [InlineData("CôngTy.VN.", "xn--cngty-6ta.vn.")]
+    [InlineData("_dmarc.Example.COM", "_dmarc.example.com.")]
+    public void The_client_asks_and_caches_by_the_ascii_name(string name, string expected) =>
+        DnsClient.QueryName(name).Should().Be(expected);
+}

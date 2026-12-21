@@ -67,7 +67,7 @@ public sealed class DnsClient(DnsClientOptions options)
 
     public async Task<DnsResult> ResolveAsync(string name, DnsType type, CancellationToken ct = default)
     {
-        var qname = Normalize(name);
+        var qname = QueryName(name);
         var chain = new List<DnsRecord>();
         var current = qname;
         for (var hop = 0; hop <= options.MaxCnameChain; hop++)
@@ -285,7 +285,7 @@ public sealed class DnsClient(DnsClientOptions options)
     /// </summary>
     public async Task<DnsMessage?> QueryDnssecAsync(string name, DnsType type, CancellationToken ct = default)
     {
-        var qname = Normalize(name);
+        var qname = QueryName(name);
         for (var attempt = 0; attempt < options.Attempts; attempt++)
         {
             foreach (var server in options.Servers)
@@ -313,7 +313,20 @@ public sealed class DnsClient(DnsClientOptions options)
 
     internal static bool NameEq(string a, string b) => string.Equals(a.TrimEnd('.'), b.TrimEnd('.'), StringComparison.OrdinalIgnoreCase);
 
-    private static string Normalize(string name) => name.Trim().TrimEnd('.').ToLowerInvariant() + ".";
+    /// <summary>The name asked and cached: lower-case A-labels with a final dot (BUG-380); one without an A-label form is kept, and the encoder refuses it.</summary>
+    internal static string QueryName(string name)
+    {
+        var n = name.Trim().TrimEnd('.');
+        try
+        {
+            n = DnsWire.AsciiName(n);
+        }
+        catch (ArgumentException)
+        {
+        }
+
+        return n.ToLowerInvariant() + ".";
+    }
 
     // ---------------- typed helpers ----------------
 

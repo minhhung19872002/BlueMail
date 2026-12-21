@@ -126,9 +126,17 @@ public static class DnsWire
         return [.. buf];
     }
 
+    private static readonly System.Globalization.IdnMapping Idn = new() { AllowUnassigned = false, UseStd3AsciiRules = false };
+
+    /// <summary>
+    /// The name in A-labels (xn--): ASCII encoding put '?' in place of other letters, so "côngty.vn" was asked as "c?ngty.vn"
+    /// (BUG-380). A name without an A-label form throws <see cref="ArgumentException"/>.
+    /// </summary>
+    internal static string AsciiName(string name) => name.All(char.IsAscii) ? name : Idn.GetAscii(name);
+
     private static void WriteName(List<byte> buf, string name)
     {
-        var n = name.TrimEnd('.');
+        var n = AsciiName(name.TrimEnd('.'));
         if (n.Length > 0)
         {
             foreach (var label in n.Split('.'))

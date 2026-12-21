@@ -20,6 +20,7 @@
 - Sau BUG-250..258: fuzz `smtp` 60 giây (seed 20261221), `imap` và `dkim` 90 giây (seed 20261222) sạch; interop DKIM với dkimpy 10/10.
 - Fuzz 17 đích × 240 giây với seed 20261221 sạch (2026-12-21, sau BUG-360..366, gồm MX đổi thứ tự feedback).
 - Fuzz 17 đích × 30 giây với seed 20261220 sạch (2026-12-20); e2e đủ bộ (trừ org-apps, migration-real) xanh ở 1366/375 px sau react-router 7.
+- BUG-380: Thư viện DNS hỏi tên Unicode bằng dạng xn-- thay vì thay chữ bằng `?`.
 - BUG-379: Tên miền IDN dạng Unicode không còn lách DMARC, kiểm tên miền của mình và danh sách chặn/an toàn.
 - BUG-378: Tổng HTML chữ ký của một người tối đa 2 triệu ký tự.
 - BUG-377: Xem thư liệt kê tối đa 500 tệp đính kèm mỗi thư.
