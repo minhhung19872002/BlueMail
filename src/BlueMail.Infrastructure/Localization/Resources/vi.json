@@ -266,6 +266,7 @@
   "error.export_not_found": "Không tìm thấy bản xuất.",
   "error.export_not_ready": "Bản xuất chưa xong hoặc đã hết hạn.",
   "error.export_running": "Một bản xuất cùng loại đang được chuẩn bị.",
+  "error.too_many_exports": "Bạn đã có 3 bản dữ liệu đang chờ tải. Hãy tải chúng về hoặc đợi chúng hết hạn rồi mới yêu cầu bản mới.",
   "error.hold_not_found": "Không tìm thấy lệnh giữ pháp lý.",
   "error.hold_released": "Lệnh giữ pháp lý đã được gỡ.",
   "error.import_app_refused": "Microsoft 365 từ chối ứng dụng: kiểm tra tenant, mã ứng dụng (client ID), bí mật và sự đồng ý của quản trị cho IMAP.AccessAsApp.",

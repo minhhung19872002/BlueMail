@@ -77,6 +77,36 @@ public class ComplianceMigrationTests(StackFixture stack)
     private static readonly object Imap = new { host = "127.0.0.1", port = StackFixture.DoitacImapPort, tls = "IMPLICIT", username = "nguon@doitac.test", password = "Doitac-Imap-Dev-1" };
 
     [Fact]
+    public async Task Download_my_data_keeps_a_few_copies_at_most()
+    {
+        // BUG-353: each finished export is a copy of the whole mailbox, kept 7 days; asked again as soon as one was done, a person
+        // filled the store with copies.
+        var (tenant, _, _) = await Who("thao@bluemail.test");
+        var email = "copies-" + Guid.NewGuid().ToString("N")[..8] + "@bluemail.test";
+        var sub = await stack.SignInNewPersonAsync(tenant, email);
+        using var api = stack.BlueIdClient(stack.BlueId.UserToken(sub.ToString(), tenant.ToString(), email, licenses: ["mail.standard"]));
+        var userId = await Db(db => db.Users.IgnoreQueryFilters().Where(u => u.PrimaryEmail == email).Select(u => u.Id).SingleAsync());
+        var done = Enumerable.Range(0, BlueMail.Application.Features.Compliance.RequestUserExportHandler.MaxKeptOwn).Select(_ => new DataExport
+        {
+            Id = Guid.NewGuid(), TenantId = tenant, Kind = ExportKind.UserData, RequestedBy = userId, SubjectUserId = userId, Format = "MBOX",
+            Status = JobStatus.Done, CreatedAt = DateTimeOffset.UtcNow, FinishedAt = DateTimeOffset.UtcNow, ExpiresAt = DateTimeOffset.UtcNow.AddDays(7),
+        }).ToList();
+        await Db(async db =>
+        {
+            db.DataExports.AddRange(done);
+            return await db.SaveChangesAsync();
+        });
+
+        var over = await api.PostAsync("/api/v1/me/export", null);
+        over.StatusCode.Should().Be(HttpStatusCode.Conflict, await over.Content.ReadAsStringAsync());
+        (await over.Content.ReadAsStringAsync()).Should().Contain("too_many_exports");
+
+        // One of them expires: there is room again.
+        await Db(db => db.DataExports.IgnoreQueryFilters().Where(x => x.Id == done[0].Id).ExecuteUpdateAsync(x => x.SetProperty(e => e.ExpiresAt, DateTimeOffset.UtcNow.AddMinutes(-1))));
+        (await api.PostAsync("/api/v1/me/export", null)).StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
+    [Fact]
     public async Task Download_my_data_runs_once_at_a_time_even_when_asked_in_parallel()
     {
         // BUG-350: the "one export at a time" check read and then inserted; requests at once each queued a copy of the whole mailbox.

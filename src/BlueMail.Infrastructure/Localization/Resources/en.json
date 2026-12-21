@@ -266,6 +266,7 @@
   "error.export_not_found": "The export was not found.",
   "error.export_not_ready": "The export is not ready or has expired.",
   "error.export_running": "An export of this kind is already being prepared.",
+  "error.too_many_exports": "You already have 3 copies of your data ready. Download them, or wait until they expire, before asking for another.",
   "error.hold_not_found": "The legal hold was not found.",
   "error.hold_released": "The legal hold has already been released.",
   "error.import_app_refused": "Microsoft 365 refused the application: check the tenant, the application (client) ID, the secret and the admin consent for IMAP.AccessAsApp.",

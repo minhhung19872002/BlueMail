@@ -340,12 +340,27 @@ public sealed record RequestUserExportCommand(Guid? UserId) : IRequest<Guid>;
 
 public sealed class RequestUserExportHandler(BlueMailDbContext db, ICurrentUser me, AuditWriter audit) : IRequestHandler<RequestUserExportCommand, Guid>
 {
+    /// <summary>
+    /// Finished copies of their own data one person keeps at a time (each is the whole mailbox, kept 7 days): asked again as soon
+    /// as one was done, the copies filled the store (BUG-353). One runs at a time already (BUG-350), so this count cannot race.
+    /// </summary>
+    public const int MaxKeptOwn = 3;
+
     public async Task<Guid> Handle(RequestUserExportCommand c, CancellationToken ct)
     {
         var subject = c.UserId ?? me.UserId;
         if (subject != me.UserId)
         {
             me.Require(Permissions.AdminComplianceEdit);
+        }
+        else
+        {
+            var now = DateTimeOffset.UtcNow;
+            if (await db.DataExports.CountAsync(x => x.RequestedBy == me.UserId && x.Kind == ExportKind.UserData && x.SubjectUserId == me.UserId
+                                                     && x.Status == JobStatus.Done && x.ExpiresAt > now, ct) >= MaxKeptOwn)
+            {
+                throw AppException.Conflict("too_many_exports");
+            }
         }
 
         if (!await db.Users.AnyAsync(u => u.Id == subject && u.DeletedAt == null, ct))
