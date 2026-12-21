@@ -41,6 +41,9 @@ public sealed class PeriodicJobs(IServiceScopeFactory scopes, ILogger<PeriodicJo
     /// </summary>
     public const int GreylistPassedDays = 35;
 
+    /// <summary>An answer to an invitation no longer in the mailbox is kept this long (BUG-389).</summary>
+    public const int InviteResponseDays = 30;
+
     /// <summary>
     /// A sent or discarded draft row (its whole composed state) goes after this many days (BUG-223). The dispatcher reads it again only
     /// while its send is pending; the Sent copy is the mail.
@@ -485,6 +488,22 @@ public sealed class PeriodicJobs(IServiceScopeFactory scopes, ILogger<PeriodicJo
                   SELECT im.id FROM mail.invite_messages im
                   JOIN mail.messages m ON m.tenant_id = im.tenant_id AND m.id = im.message_id
                   WHERE m.expunged_at IS NOT NULL LIMIT 5000)
+                """, ct);
+            deleted += n;
+        }
+        while (n > 0 && !ct.IsCancellationRequested);
+
+        // Answers to invitations (also the away declines a stranger's invitations cause) were kept for ever (BUG-389): one goes
+        // when it is older than InviteResponseDays and its invitation has left the mailbox.
+        var answered = DateTimeOffset.UtcNow.AddDays(-InviteResponseDays);
+        do
+        {
+            n = await db.Database.ExecuteSqlAsync($"""
+                DELETE FROM mail.invite_responses WHERE id IN (
+                  SELECT ir.id FROM mail.invite_responses ir
+                  WHERE ir.responded_at < {answered} AND NOT EXISTS (
+                    SELECT 1 FROM mail.invite_messages im WHERE im.mailbox_id = ir.mailbox_id AND im.uid = ir.uid)
+                  LIMIT 5000)
                 """, ct);
             deleted += n;
         }

@@ -607,6 +607,13 @@ public class AdminConsoleTests(StackFixture stack)
             db.Greylist.Add(new BlueMail.Domain.Mail.GreylistEntry { TenantId = tenant, IpNetwork = "203.0.113.0/24", Sender = tag + "-spam@x.test", Recipient = "lan@bluemail.test", FirstSeen = now.AddDays(-3) });
             db.Greylist.Add(new BlueMail.Domain.Mail.GreylistEntry { TenantId = tenant, IpNetwork = "203.0.113.0/24", Sender = tag + "-new@x.test", Recipient = "lan@bluemail.test", FirstSeen = now.AddHours(-1) });
             db.Greylist.Add(new BlueMail.Domain.Mail.GreylistEntry { TenantId = tenant, IpNetwork = "203.0.113.0/24", Sender = tag + "-ok@x.test", Recipient = "lan@bluemail.test", FirstSeen = now.AddDays(-30), PassedAt = now.AddDays(-30) });
+            // BUG-389: answers to invitations (also the away declines strangers' invitations cause) were kept for ever: one goes
+            // when it is old and its invitation has left the mailbox.
+            var box = Guid.NewGuid();
+            db.InviteResponses.Add(new BlueMail.Domain.Mail.InviteResponse { TenantId = tenant, MailboxId = box, Uid = tag + "-gone", Response = "DECLINED", RespondedAt = now.AddDays(-40) });
+            db.InviteResponses.Add(new BlueMail.Domain.Mail.InviteResponse { TenantId = tenant, MailboxId = box, Uid = tag + "-kept", Response = "ACCEPTED", RespondedAt = now.AddDays(-40) });
+            db.InviteResponses.Add(new BlueMail.Domain.Mail.InviteResponse { TenantId = tenant, MailboxId = box, Uid = tag + "-recent", Response = "DECLINED", RespondedAt = now.AddDays(-1) });
+            db.InviteMessages.Add(new BlueMail.Domain.Mail.InviteMessage { TenantId = tenant, MailboxId = box, MessageId = Guid.NewGuid(), Uid = tag + "-kept", Method = "REQUEST" });
             // BUG-387: a passed triple was kept for ever; one not seen again for GreylistPassedDays goes (any client could add them).
             db.Greylist.Add(new BlueMail.Domain.Mail.GreylistEntry { TenantId = tenant, IpNetwork = "203.0.113.0/24", Sender = tag + "-stale@x.test", Recipient = "lan@bluemail.test", FirstSeen = now.AddDays(-40), PassedAt = now.AddDays(-36) });
 
@@ -725,6 +732,8 @@ public class AdminConsoleTests(StackFixture stack)
         Application.Jobs.PeriodicJobs.MailLogDays.Should().BeGreaterThan(180);
         (await Db(db => db.Greylist.IgnoreQueryFilters().Where(g => g.Sender.StartsWith(tag)).Select(g => g.Sender).OrderBy(s => s).ToListAsync()))
             .Should().Equal([tag + "-new@x.test", tag + "-ok@x.test"]);
+        (await Db(db => db.InviteResponses.IgnoreQueryFilters().Where(r => r.Uid.StartsWith(tag)).Select(r => r.Uid).OrderBy(u => u).ToListAsync()))
+            .Should().Equal([tag + "-kept", tag + "-recent"], "an answer stays while its invitation is in the mailbox, and for a while after");
         (await Db(db => db.OutboundMessages.IgnoreQueryFilters().Where(m => m.EnvelopeFrom.StartsWith(tag)).Select(m => m.EnvelopeFrom).OrderBy(s => s).ToListAsync()))
             .Should().Equal([tag + "-pending@bluemail.test", tag + "-recent@bluemail.test"], "a recipient still waiting keeps its message");
         (await Db(db => db.FeedbackEvents.IgnoreQueryFilters().Where(e => e.Rcpt.StartsWith(tag)).Select(e => e.Rcpt).ToListAsync()))
