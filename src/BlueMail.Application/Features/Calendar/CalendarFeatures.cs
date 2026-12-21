@@ -49,6 +49,11 @@ public static class CalendarLimits
     /// </summary>
     public const int MaxItems = 50_000;
 
+    /// <summary>Occurrences and text of one calendar view; later ones are left out (BUG-374).</summary>
+    public const int MaxViewOccurrences = 5000;
+
+    public const int MaxViewChars = 4_000_000;
+
     /// <summary>How long a deleted item stays (a REFRESH of a deleted meeting is answered with its cancellation, BUG-327).</summary>
     public static readonly TimeSpan DeletedKept = TimeSpan.FromDays(90);
 
@@ -92,8 +97,14 @@ public sealed partial class ListEventsHandler(BlueMailDbContext db, ICurrentUser
             .OrderBy(e => e.StartAt).Take(5000).ToListAsync(ct);
         var result = new List<EventOccurrenceDto>();
         var budget = new ExpansionBudget(ExpansionBudget.PerRequest); // BUG-310
+        var chars = (long)CalendarLimits.MaxViewChars; // and the answer itself (BUG-374)
         foreach (var e in items)
         {
+            if (result.Count >= CalendarLimits.MaxViewOccurrences || chars <= 0)
+            {
+                break;
+            }
+
             var duration = e.EndAt - e.StartAt;
             var rule = RecurrenceRule.Parse(e.RecurrenceRule);
             foreach (var start in Recurrence.Expand(e.StartAt, duration, rule, CalendarLimits.Zone(e.TimeZone), q.From, q.To, e.ExceptionDates, budget))
@@ -101,6 +112,11 @@ public sealed partial class ListEventsHandler(BlueMailDbContext db, ICurrentUser
                 var dto = Calendars.Dto(e, start, start + duration);
                 // Outlook "Private": someone viewing a shared calendar sees the time, never the details.
                 result.Add(e.Private && owner != me.UserId ? Calendars.Masked(dto) : dto);
+                chars -= 200 + e.Summary.Length + (e.Location?.Length ?? 0) + (e.Description?.Length ?? 0) + e.Attendees.Length;
+                if (result.Count >= CalendarLimits.MaxViewOccurrences || chars <= 0)
+                {
+                    break;
+                }
             }
         }
 

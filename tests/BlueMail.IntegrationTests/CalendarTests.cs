@@ -457,6 +457,34 @@ public class CalendarTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task A_calendar_view_returns_a_bounded_number_of_occurrences_and_text()
+    {
+        // BUG-374: a view expanded every series without a total: each series up to 1000 occurrences with its notes, 5000 series
+        // made one answer of millions of occurrences.
+        Guid tenant;
+        await using (var scope = stack.ApiScope())
+        {
+            tenant = await scope.ServiceProvider.GetRequiredService<BlueMail.Infrastructure.Persistence.BlueMailDbContext>().Users.IgnoreQueryFilters()
+                .Where(u => u.PrimaryEmail == "priya@acme.test").Select(u => u.TenantId).SingleAsync();
+        }
+
+        var email = "view-" + Guid.NewGuid().ToString("N")[..8] + "@acme.test";
+        var sub = await stack.SignInNewPersonAsync(tenant, email);
+        using var api = stack.BlueIdClient(stack.BlueId.UserToken(sub.ToString(), tenant.ToString(), email, licenses: ["mail.standard"]));
+        var start = new DateTimeOffset(DateTime.UtcNow.Date.AddDays(1), TimeSpan.Zero);
+        for (var i = 0; i < 6; i++) // a series expands to at most 1000 occurrences; six of them pass the view's bounds
+        await Data(await api.PostAsJsonAsync("/api/v1/calendar/events", new
+        {
+            summary = "Hourly", description = new string('d', 1000), start, end = start.AddMinutes(30), allDay = false, timeZone = "UTC", recurrenceRule = "FREQ=HOURLY",
+        }));
+
+        var view = (await Data(await api.GetAsync(Range(start, start.AddDays(300))))).EnumerateArray().ToList();
+        view.Should().HaveCountLessThanOrEqualTo(BlueMail.Application.Features.Calendar.CalendarLimits.MaxViewOccurrences).And.NotBeEmpty();
+        view.Sum(o => o.GetProperty("description").GetString()?.Length ?? 0).Should().BeLessThanOrEqualTo(BlueMail.Application.Features.Calendar.CalendarLimits.MaxViewChars);
+        view[0].GetProperty("start").GetDateTimeOffset().Should().Be(start, "the earliest occurrences are kept");
+    }
+
+    [Fact]
     public async Task A_published_calendar_serves_a_bounded_amount_of_text()
     {
         // BUG-372: a feed served up to 5000 events with 8000-character notes (about 48 MB, held twice in memory) to anyone with
