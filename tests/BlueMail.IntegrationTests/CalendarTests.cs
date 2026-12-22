@@ -478,6 +478,19 @@ public class CalendarTests(StackFixture stack)
             attendees = new[] { new { address = "jonas@acme.test" } } })).StatusCode.Should().Be(HttpStatusCode.BadRequest);
         (await Data(await tomas.DeleteAsync($"/api/v1/calendar/events/{added.GetProperty("id").GetGuid()}?owner={sofiaId}"))).GetBoolean().Should().BeTrue();
 
+        // BUG-415: "Open this occurrence" of Sofia's weekly meeting sent a new invitation from her to every guest, as often as asked.
+        var meeting = (await Data(await sofia.PostAsJsonAsync("/api/v1/calendar/events", new
+        {
+            summary = "Weekly " + title, start = day.AddHours(13), end = day.AddHours(14), allDay = false, timeZone = "UTC", recurrenceRule = "FREQ=WEEKLY;COUNT=4",
+            attendees = new[] { new { address = "jonas@acme.test" } },
+        }))).GetProperty("id").GetGuid();
+        var at = Uri.EscapeDataString(day.AddDays(7).AddHours(13).ToString("O"));
+        (await tomas.PutAsJsonAsync($"/api/v1/calendar/events/{meeting}?owner={sofiaId}&occurrence={at}", new
+        {
+            summary = "Moved", start = day.AddDays(7).AddHours(15), end = day.AddDays(7).AddHours(16), allDay = false, timeZone = "UTC",
+        })).StatusCode.Should().Be(HttpStatusCode.BadRequest, "a meeting with guests stays with its organizer");
+        (await Data(await sofia.DeleteAsync($"/api/v1/calendar/events/{meeting}"))).GetBoolean().Should().BeTrue();
+
         // A private event of Sofia's: Tomas sees only the time, so he neither changes nor deletes it (BUG-194).
         var secret = (await Data(await sofia.PostAsJsonAsync("/api/v1/calendar/events", new
         {

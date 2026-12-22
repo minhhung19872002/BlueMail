@@ -276,6 +276,13 @@ public sealed class SaveEventHandler(BlueMailDbContext db, ICurrentUser me, Cale
                 throw AppException.BadRequest("event_not_recurring");
             }
 
+            // Like changing or deleting it: a meeting with guests stays with its organizer. This way sent an invitation from the owner to
+            // every guest each time a delegate asked (BUG-415).
+            if (delegated && Calendars.People(series.Attendees).Count > 0)
+            {
+                throw AppException.BadRequest("shared_calendar_no_guests");
+            }
+
             series.ExceptionDates = [.. series.ExceptionDates, occurrence.ToUniversalTime()];
             series.Sequence++;
             await db.SaveChangesAsync(ct);
