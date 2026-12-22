@@ -92,7 +92,7 @@ public sealed class ComplianceWorker(IServiceScopeFactory scopes, ILogger<Compli
                 await exports.DeleteAsync(export.TenantId, export.Id, chunks, ct);
             }
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
             log.LogError(ex, "Export {Export} failed", export.Id);
             await db.DataExports.IgnoreQueryFilters().Where(e => e.Id == export.Id).ExecuteUpdateAsync(e => e

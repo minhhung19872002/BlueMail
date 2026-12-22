@@ -138,7 +138,7 @@ public sealed class BulkMailJobWorker(IServiceScopeFactory scopes, ILogger<BulkM
         {
             await RunAsync(scope.ServiceProvider, job, ct);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
             log.LogError(ex, "Bulk job {Job} failed", job.Id);
             var code = ex is AppException app ? app.Code : ex.GetType().Name;

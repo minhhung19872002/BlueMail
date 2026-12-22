@@ -108,7 +108,7 @@ internal sealed class OutboundLoop(OutgoingDispatcher dispatcher, DeliveryWorker
                     await dmarcReports.RunOnceAsync(stoppingToken);
                 }
             }
-            catch (Exception e) when (e is not OperationCanceledException)
+            catch (Exception e) when (e is not OperationCanceledException || !stoppingToken.IsCancellationRequested)
             {
                 log.LogError(e, "Outbound loop iteration failed; retrying");
             }

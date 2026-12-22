@@ -296,7 +296,7 @@ public sealed class MailboxRules(BlueMailDbContext db, PgMailStore store, System
             {
                 await FollowUpTaskAsync(tenant, mailboxId, flagged, threadId, m, ct);
             }
-            catch (Exception ex) when (ex is not OperationCanceledException)
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
             {
                 log.LogError(ex, "The follow-up task of a flagged message failed for mailbox {Mailbox}", mailboxId);
             }
@@ -315,7 +315,7 @@ public sealed class MailboxRules(BlueMailDbContext db, PgMailStore store, System
                     await reservations.ImportAsync(await store.OpenAsync(tenant, userId, mailboxId, ct), booking, ct);
                 }
             }
-            catch (Exception ex) when (ex is not OperationCanceledException)
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
             {
                 log.LogError(ex, "Adding the bookings of a message to the calendar failed for mailbox {Mailbox}", mailboxId);
             }
@@ -329,7 +329,7 @@ public sealed class MailboxRules(BlueMailDbContext db, PgMailStore store, System
             {
                 await away.CheckAsync(tenant, mailboxId, mid, ct);
             }
-            catch (Exception ex) when (ex is not OperationCanceledException)
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
             {
                 log.LogError(ex, "Declining an invitation while away failed for mailbox {Mailbox}", mailboxId);
             }
@@ -349,7 +349,7 @@ public sealed class MailboxRules(BlueMailDbContext db, PgMailStore store, System
             {
                 sent = await ForwardAsync(tenant, user.Id, user.PrimaryEmail, mailboxId, target, m, ct);
             }
-            catch (Exception ex) when (ex is not OperationCanceledException)
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
             {
                 log.LogError(ex, "Forwarding to {Target} failed for mailbox {Mailbox}", target, mailboxId);
             }
@@ -363,7 +363,7 @@ public sealed class MailboxRules(BlueMailDbContext db, PgMailStore store, System
                     await store.ApplyAsync(await store.OpenAsync(tenant, user.Id, mailboxId, ct), [kept],
                         new MessageChange { AddSystem = [SystemLabels.Inbox], RemoveSystem = [SystemLabels.Trash] }, ct);
                 }
-                catch (Exception ex) when (ex is not OperationCanceledException)
+                catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
                 {
                     log.LogError(ex, "Putting back mail whose forward failed did not work for mailbox {Mailbox}", mailboxId);
                 }
@@ -376,7 +376,7 @@ public sealed class MailboxRules(BlueMailDbContext db, PgMailStore store, System
             {
                 await VacationAsync(tenant, user.Id, user.PrimaryEmail, user.Locale, plan.Delivery.DeliveredTo ?? [], m, ct);
             }
-            catch (Exception ex) when (ex is not OperationCanceledException)
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
             {
                 log.LogError(ex, "Vacation reply failed for mailbox {Mailbox}", mailboxId);
             }

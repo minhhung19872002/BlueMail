@@ -60,7 +60,7 @@ public sealed class ScannerFeeds(MalwareHashList hashes, PatternRuleScanner patt
             hashes.Replace(set);
             log.LogInformation("Scanner layer 7: loaded {Count} known-malware hashes from the S3 copy", set.Count);
         }
-        catch (Exception e) when (e is AmazonS3Exception or HttpRequestException or InvalidDataException)
+        catch (Exception e) when (e is not OperationCanceledException || !ct.IsCancellationRequested)
         {
             log.LogInformation("Scanner layer 7: no S3 copy of the hash list yet ({Reason})", e.Message);
         }
@@ -100,7 +100,7 @@ public sealed class ScannerFeeds(MalwareHashList hashes, PatternRuleScanner patt
             log.LogInformation("Scanner layer 7: {Count} known-malware hashes loaded ({Rejected} malformed lines skipped)", set.Count, rejected);
             return true;
         }
-        catch (Exception e) when (e is HttpRequestException or TaskCanceledException or InvalidDataException or AmazonS3Exception)
+        catch (Exception e) when (e is not OperationCanceledException || !ct.IsCancellationRequested)
         {
             log.LogWarning(e, "Scanner layer 7: download failed; keeping the current list ({Count} hashes)", hashes.Count);
             return false;
@@ -130,7 +130,7 @@ public sealed class ScannerFeeds(MalwareHashList hashes, PatternRuleScanner patt
             {
                 merged = merged.Merge(PatternRuleSet.Parse(File.ReadAllText(f), Path.GetFileName(f)));
             }
-            catch (FormatException e)
+            catch (Exception e) when (e is FormatException or IOException or UnauthorizedAccessException)
             {
                 log.LogError("Scanner layer 8: {File} rejected: {Error}", Path.GetFileName(f), e.Message);
             }

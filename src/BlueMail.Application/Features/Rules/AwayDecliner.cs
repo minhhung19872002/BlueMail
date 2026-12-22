@@ -37,7 +37,7 @@ public sealed class AwayDecliner(BlueMailDbContext db, PgMailStore store, Calend
                 await tracker.TrackAsync(access, messageId, l.Event, l.Sender, ct);
             }
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
             // Delivery is done; a meeting mail that cannot be read or tracked only misses this housekeeping.
             log.LogError(ex, "Reading the meeting mail {Message} of mailbox {Mailbox} after delivery failed", messageId, mailboxId);
@@ -61,7 +61,7 @@ public sealed class AwayDecliner(BlueMailDbContext db, PgMailStore store, Calend
             {
                 await calendars.AnswerRefreshAsync(tenant, mailbox.OwnerId, meeting.Event, ct);
             }
-            catch (Exception ex) when (ex is not OperationCanceledException)
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
             {
                 log.LogError(ex, "Answering the meeting refresh {Message} of mailbox {Mailbox} failed", messageId, mailboxId);
             }

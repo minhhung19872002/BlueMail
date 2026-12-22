@@ -208,7 +208,7 @@ public sealed class SharedBlueIdRevocations(Microsoft.Extensions.Options.IOption
         {
             values = await valkey.GetDatabase().StringGetAsync(list.ToArray());
         }
-        catch (RedisException e)
+        catch (Exception e) when (e is RedisException or TimeoutException)
         {
             log?.LogWarning(e, "BlueID revocations in Valkey cannot be read now; this process's own are used");
             return null;

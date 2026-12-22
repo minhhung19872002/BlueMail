@@ -92,7 +92,7 @@ public sealed class DeliveryWorker(
                 {
                     await DeliverGroupAsync(g.Key.MessageId, g.Key.Domain, g.ToList(), token);
                 }
-                catch (Exception e) when (e is not OperationCanceledException)
+                catch (Exception e) when (e is not OperationCanceledException || !token.IsCancellationRequested)
                 {
                     // Unexpected failure (e.g. S3 unreachable): leave the lease to expire and try again later.
                     log.LogError(e, "Delivery of {Message} to {Domain} failed unexpectedly", g.Key.MessageId, g.Key.Domain);

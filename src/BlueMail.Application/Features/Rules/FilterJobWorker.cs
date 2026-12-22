@@ -65,7 +65,7 @@ public sealed class FilterJobWorker(IServiceScopeFactory scopes, ILogger<FilterJ
         {
             await RunAsync(scope.ServiceProvider, job, ct);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
             log.LogError(ex, "Filter job {Job} failed", job.Id);
             await db.FilterJobs.IgnoreQueryFilters().Where(j => j.Id == job.Id).ExecuteUpdateAsync(j => j

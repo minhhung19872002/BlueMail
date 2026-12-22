@@ -339,7 +339,7 @@ public sealed class DomainWatchWorker(IServiceScopeFactory scopes, ILogger<Domai
             {
                 await RunOnceAsync(DateTimeOffset.UtcNow - Interval, stoppingToken);
             }
-            catch (Exception ex) when (ex is not OperationCanceledException)
+            catch (Exception ex) when (ex is not OperationCanceledException || !stoppingToken.IsCancellationRequested)
             {
                 log.LogError(ex, "Domain check round failed");
             }

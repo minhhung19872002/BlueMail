@@ -15,7 +15,7 @@ public sealed class PostgresHealthCheck(BlueMailDbContext db) : IHealthCheck
             await db.Database.ExecuteSqlRawAsync("SELECT 1", cancellationToken);
             return HealthCheckResult.Healthy();
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
             return HealthCheckResult.Unhealthy("PostgreSQL unreachable", ex);
         }

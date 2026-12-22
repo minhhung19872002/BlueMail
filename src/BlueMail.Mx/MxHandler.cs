@@ -283,7 +283,7 @@ public sealed class MxHandler(
             await DmarcTally.RecordAsync(scope.ServiceProvider.GetRequiredService<BlueMailDbContext>(), DateOnly.FromDateTime(DateTime.UtcNow), dmarc,
                 MxSpamFilter.Normalize(session.RemoteAddress).ToString(), mailFromDomain, dkim, spf, ct);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
             log.LogWarning(ex, "DMARC report counter for {Domain} not recorded", dmarc.PolicyDomain);
         }
@@ -657,7 +657,7 @@ public sealed class MxHandler(
                 await scope.ServiceProvider.GetRequiredService<Application.Features.Rules.SrsBounces>().RelayAsync(srsTenant, original, raw.Value, msgId, ct);
             }
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
             // Nothing was acknowledged: the client keeps the message and retries (4xx), so nothing is lost.
             log.LogError(ex, "Delivery failed for message {MessageId}", msgId);
@@ -733,7 +733,7 @@ public sealed class MxHandler(
                     tenant.Select(t => t.Recipient).ToList(), arrival, $"dsn-{Guid.NewGuid():N}@{options.Hostname}", DateTimeOffset.UtcNow, from.EnvelopeId);
                 await scope.ServiceProvider.GetRequiredService<SystemMail>().SendAsync(tenant.Key, null, "", from.Address, dsn, notification: true, null, null, ct);
             }
-            catch (Exception ex) when (ex is not OperationCanceledException)
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
             {
                 log.LogWarning(ex, "Delivery status notification to {Sender} failed", from.Address);
             }

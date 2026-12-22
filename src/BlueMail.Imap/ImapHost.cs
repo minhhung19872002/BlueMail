@@ -81,9 +81,22 @@ public sealed class ImapSessionRegistry
     /// </summary>
     public async Task RecheckAllAsync()
     {
+        Exception? failure = null;
         foreach (var s in _byUser.Keys.ToList())
         {
-            await s.RecheckAsync();
+            try
+            {
+                await s.RecheckAsync();
+            }
+            catch (Exception e)
+            {
+                failure = e; // the others are still asked: one may belong to someone whose access was taken away
+            }
+        }
+
+        if (failure is not null)
+        {
+            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(failure);
         }
     }
 }
@@ -103,7 +116,7 @@ public sealed class ImapRecheckService(ImapSessionRegistry registry, Microsoft.E
             {
                 await registry.RecheckAllAsync();
             }
-            catch (Exception e) when (e is not OperationCanceledException)
+            catch (Exception e)
             {
                 log.LogWarning(e, "Checking open IMAP sessions again failed");
             }

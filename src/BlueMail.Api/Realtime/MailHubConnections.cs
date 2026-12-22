@@ -60,7 +60,7 @@ public sealed class MailHubConnections(IServiceProvider services, IHubContext<Ma
             {
                 await RecheckAsync(e);
             }
-            catch (Exception ex) when (ex is not OperationCanceledException)
+            catch (Exception ex)
             {
                 log.LogWarning(ex, "Checking the hub connection {Connection} again failed", e.Context.ConnectionId);
             }
@@ -124,7 +124,7 @@ public sealed class MailHubRecheckService(MailHubConnections connections, IConne
                 {
                     await connections.RecheckAllAsync();
                 }
-                catch (Exception e) when (e is not OperationCanceledException)
+                catch (Exception e)
                 {
                     log.LogWarning(e, "Checking open hub connections again failed");
                 }

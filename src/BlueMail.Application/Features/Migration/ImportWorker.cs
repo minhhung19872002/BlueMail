@@ -123,7 +123,7 @@ public sealed class ImportWorker(IServiceScopeFactory scopes, ILogger<ImportWork
             log.LogWarning(ex, "Import {Job}: the source stopped answering, or the time for one run is up", job.Id);
             error = "import_connection_failed";
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
             log.LogError(ex, "Import {Job} failed", job.Id);
             error = "import_failed";

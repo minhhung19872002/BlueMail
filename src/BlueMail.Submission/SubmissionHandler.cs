@@ -71,7 +71,7 @@ public sealed class SubmissionHandler(IServiceProvider services, MailLoginServic
                 .SubmitAsync(Login, session.Recipients.Select(p => p.Address).ToList(), message, ct);
             return new SmtpReply(r.Code, r.Enhanced, r.Text);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
             log.LogError(ex, "Submission from {User} failed", Login.Email);
             return SmtpReply.TemporaryFailure; // nothing was promised: the program retries

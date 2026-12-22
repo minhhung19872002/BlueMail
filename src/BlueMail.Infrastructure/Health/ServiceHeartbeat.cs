@@ -52,8 +52,9 @@ public sealed class ServiceHeartbeat(string component, IConnectionMultiplexer va
             {
                 await BeatAsync();
             }
-            catch (RedisException e)
+            catch (Exception e) when (e is RedisException or TimeoutException)
             {
+                // RedisTimeoutException is a TimeoutException, no RedisException: Valkey slow for one beat stopped every mail process (BUG-466).
                 log.LogWarning(e, "Heartbeat of {Component} not written", component);
             }
         }
@@ -68,7 +69,7 @@ public sealed class ServiceHeartbeat(string component, IConnectionMultiplexer va
         {
             await valkey.GetDatabase().SortedSetRemoveAsync(Key(component), _instance);
         }
-        catch (RedisException e)
+        catch (Exception e) when (e is RedisException or TimeoutException)
         {
             log.LogWarning(e, "Heartbeat of {Component} not removed", component);
         }

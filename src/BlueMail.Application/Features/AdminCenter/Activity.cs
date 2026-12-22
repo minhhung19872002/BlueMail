@@ -27,7 +27,7 @@ public sealed class ActivityRecorder(BlueMailDbContext db, IConnectionMultiplexe
                 return;
             }
         }
-        catch (RedisException e)
+        catch (Exception e) when (e is RedisException or TimeoutException)
         {
             log.LogDebug(e, "Activity of {User} not recorded (Valkey)", userId);
             return; // a report missing a day is better than a database write on every request

@@ -23,6 +23,9 @@ public sealed class PublicSuffixFeed(IAmazonS3 s3, IConfiguration config, ILogge
 
     private DateTimeOffset? _lastModified;
 
+    /// <summary>Answers instead of the network (tests).</summary>
+    internal HttpMessageHandler? Handler { get; init; }
+
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         var url = config["BM_PSL_URL"] is { Length: > 0 } u ? u : DefaultUrl;
@@ -37,9 +40,9 @@ public sealed class PublicSuffixFeed(IAmazonS3 s3, IConfiguration config, ILogge
         {
             try
             {
-                await UpdateAsync(url, stoppingToken);
+                await UpdateAsync(url, stoppingToken, Handler);
             }
-            catch (Exception e) when (e is not OperationCanceledException)
+            catch (Exception e) when (e is not OperationCanceledException || !stoppingToken.IsCancellationRequested)
             {
                 log.LogWarning(e, "Public Suffix List download failed; keeping the current list");
             }
@@ -118,7 +121,7 @@ public sealed class PublicSuffixFeed(IAmazonS3 s3, IConfiguration config, ILogge
         {
             // No download yet: the embedded list is used.
         }
-        catch (Exception e) when (e is AmazonS3Exception or IOException or HttpRequestException)
+        catch (Exception e) when (e is AmazonS3Exception or IOException or HttpRequestException or TimeoutException || (e is OperationCanceledException && !ct.IsCancellationRequested))
         {
             log.LogWarning(e, "Could not read the saved Public Suffix List; using the embedded one");
         }

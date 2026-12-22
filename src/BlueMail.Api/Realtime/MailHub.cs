@@ -192,8 +192,9 @@ public sealed class MailEventRelay(IConnectionMultiplexer valkey, IHubContext<Ma
                 var kind = doc.RootElement.GetProperty("kind").GetString();
                 await hub.Clients.Group(MailHub.Group(mailbox)).SendAsync("mailboxChanged", new { mailboxId = mailbox, modseq, kind }, stoppingToken);
             }
-            catch (Exception ex) when (ex is JsonException or KeyNotFoundException or InvalidOperationException or FormatException)
+            catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
             {
+                // One event that cannot be passed on must not stop the relay, and with it the API.
                 log.LogWarning(ex, "Ignoring malformed mailbox event on {Channel}", (string?)msg.Channel);
             }
         }
