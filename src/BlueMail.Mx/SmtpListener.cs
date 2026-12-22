@@ -107,6 +107,12 @@ public sealed class TlsCertificateSource(IConfiguration config, MxOptions mx, IL
                 return _cert;
             }
 
+            if (_cert is null && !string.IsNullOrEmpty(certPath))
+            {
+                // Set but not readable (a folder of root's, BUG-420): said as such, not as "not set".
+                log.LogError("TLS certificate {Cert} or key {Key} cannot be read: falling back to a self-signed certificate", certPath, keyPath);
+            }
+
             if (_cert is null)
             {
                 using var rsa = RSA.Create(2048);

@@ -2,7 +2,7 @@
 #   docker compose --env-file deploy/.env -f deploy/docker-compose.yml -f deploy/vm/docker-compose.vm.yml up -d --no-build
 # - Images come from GHCR (.github/workflows/images.yml): BM_IMAGE_REPO=ghcr.io/minhhung19872002, never built here.
 # - No Caddy of our own: the shared proxy serves the web host names (deploy/vm/bluemail.caddy) and obtains the mail
-#   certificates, which mx/submission/imap read from its data volume (read-only).
+#   certificates; certsync copies only the mail ones from its data volume for mx/submission/imap (BUG-420).
 # - Memory limits sized for a 4 vCPU / ~4 GB free host; Postgres buffers reduced accordingly.
 # - The shared proxy joins only the network "bluemail_edge" (api, web): it also sits in a dozen other apps' networks, so it
 #   must not reach Postgres, Valkey or S3 on the default network (BUG-249). Once: docker network connect bluemail_edge proxy-caddy.
@@ -35,20 +35,59 @@ services:
     image: ${BM_IMAGE_REPO}/bluemail-server:${BM_VERSION}
     deploy: { resources: { limits: { memory: 384m, cpus: "1" } } }
 
+  # The shared proxy keeps every site's private keys in caddy/certificates (700 root): our processes (uid 10001) could not read
+  # their own, so mx, submission and imap served self-signed certificates; and mounting the whole volume put every app's keys
+  # one parser bug away from the internet (BUG-420). This copies only the mail host names' pairs into a volume of ours, hourly
+  # (renewals: the services reload a certificate when its file changes; the key is written first).
+  certsync:
+    image: ${BM_IMAGE_REPO}/bluemail-server:${BM_VERSION}
+    user: "0:0"
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        set -eu
+        src=/src/caddy/certificates/$$ISSUER; dst=/dst/caddy/certificates/$$ISSUER
+        while :; do
+          for h in $$HOSTS; do
+            if [ -f "$$src/$$h/$$h.crt" ] && [ -f "$$src/$$h/$$h.key" ] && ! cmp -s "$$src/$$h/$$h.crt" "$$dst/$$h/$$h.crt" 2>/dev/null; then
+              install -d -m 0755 "$$dst/$$h"
+              install -m 0640 -o 0 -g 10001 "$$src/$$h/$$h.key" "$$dst/$$h/.$$h.key" && mv -f "$$dst/$$h/.$$h.key" "$$dst/$$h/$$h.key"
+              install -m 0644 -o 0 -g 0 "$$src/$$h/$$h.crt" "$$dst/$$h/.$$h.crt" && mv -f "$$dst/$$h/.$$h.crt" "$$dst/$$h/$$h.crt"
+              echo "copied $$h"
+            fi
+          done
+          touch /dst/.synced
+          sleep 3600
+        done
+    environment:
+      ISSUER: ${BM_CERT_ISSUER:-acme-v02.api.letsencrypt.org-directory}
+      HOSTS: "${BM_MAIL_HOSTNAME} smtp.${BM_PLATFORM_DOMAIN} imap.${BM_PLATFORM_DOMAIN}"
+    volumes: ["shared_caddy_data:/src:ro", "mail_certs:/dst"]
+    network_mode: none
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE]
+    security_opt: ["no-new-privileges:true"]
+    healthcheck: { test: ["CMD", "test", "-f", "/dst/.synced"], interval: 5s, retries: 24 }
+    restart: unless-stopped
+    deploy: { resources: { limits: { memory: 32m } } }
+
   mx:
     image: ${BM_IMAGE_REPO}/bluemail-server:${BM_VERSION}
-    volumes: !override ["shared_caddy_data:/caddy:ro"]
+    volumes: !override ["mail_certs:/caddy:ro"]   # only our three certificates (BUG-420)
+    depends_on: { certsync: { condition: service_healthy } }
     deploy: { resources: { limits: { memory: 384m, cpus: "1" } } }
 
   # Submission and outbound scan files too: the message budget (128 MB) and the scan budget (96 MB, BUG-295) both fit.
   submission:
     image: ${BM_IMAGE_REPO}/bluemail-server:${BM_VERSION}
-    volumes: !override ["shared_caddy_data:/caddy:ro"]
+    volumes: !override ["mail_certs:/caddy:ro"]   # only our three certificates (BUG-420)
+    depends_on: { certsync: { condition: service_healthy } }
     deploy: { resources: { limits: { memory: 384m, cpus: "1" } } }
 
   imap:
     image: ${BM_IMAGE_REPO}/bluemail-server:${BM_VERSION}
-    volumes: !override ["shared_caddy_data:/caddy:ro"]
+    volumes: !override ["mail_certs:/caddy:ro"]   # only our three certificates (BUG-420)
+    depends_on: { certsync: { condition: service_healthy } }
     deploy: { resources: { limits: { memory: 384m, cpus: "1" } } }
 
   outbound:
@@ -65,7 +104,9 @@ networks:
     name: bluemail_edge
 
 volumes:
-  # The shared proxy's certificate volume (name on the BlueStar VM). Read-only here; never recreated by this stack.
+  # Copies of the mail certificates only, made by certsync (BUG-420).
+  mail_certs:
+  # The shared proxy's certificate volume (name on the BlueStar VM). Read-only here, read by certsync only; never recreated by this stack.
   shared_caddy_data:
     external: true
     name: ${BM_SHARED_CADDY_VOLUME:-bluedental_caddy_data}
