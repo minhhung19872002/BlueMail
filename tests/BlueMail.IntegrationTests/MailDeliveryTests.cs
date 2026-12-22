@@ -70,6 +70,34 @@ public class MailDeliveryTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task A_message_with_every_value_too_long_and_a_deeply_nested_file_is_stored()
+    {
+        // A value longer than its column fails the delivery, and the sender is told to try again for days. The path of a file in the
+        // 33rd multipart or deeper was such a value (BUG-493).
+        var (tenant, mailbox) = await MailboxOf("tuan@bluemail.test");
+        static string Long(int n = 5000) => new('q', n);
+        var id = Guid.NewGuid().ToString("N");
+        var sb = new StringBuilder($"From: \"{Long()}\" <{Long()}@{Long()}.test>\r\nTo: {Long()}: x@y.test;\r\nSubject: {Long(20_000)}\r\nMessage-ID: <{id}{Long()}@x.test>\r\n" +
+                                   $"In-Reply-To: <{Long()}@x.test>\r\nReferences: <{Long()}@x.test> <b@{Long()}>\r\nList-Id: <{Long()}>\r\nList-Unsubscribe: <https://a.test/{Long()}>\r\n" +
+                                   $"X-Message-Flag: {Long()}\r\nSensitivity: {Long()}\r\nImportance: {Long()}\r\nDisposition-Notification-To: <{Long()}@x.test>\r\n" +
+                                   $"X-BlueMail-Voting: {Long()};{Long()}\r\nMIME-Version: 1.0\r\n");
+        const int depth = 45;
+        for (var i = 0; i < depth; i++)
+        {
+            sb.Append($"Content-Type: multipart/mixed; boundary=\"b{i:00}x\"\r\n\r\n--b{i:00}x\r\n");
+        }
+
+        sb.Append($"Content-Type: application/{Long()}; name=\"{Long()}.bin\"\r\nContent-Disposition: attachment\r\nContent-ID: <{Long()}@x>\r\nContent-Transfer-Encoding: base64\r\n\r\nAQID\r\n");
+        for (var i = depth - 1; i >= 0; i--)
+        {
+            sb.Append($"--b{i:00}x--\r\n");
+        }
+
+        var stored = (await Deliver(tenant, new MemoryStream(Encoding.UTF8.GetBytes(sb.ToString())), new MailboxDelivery(mailbox, [SystemLabels.Inbox]))).Single();
+        (await Scalar<string>("SELECT part_path FROM mail.attachments WHERE message_id = @m", ("m", stored.MessageId))).Should().Be(string.Join('.', Enumerable.Repeat("1", depth)));
+    }
+
+    [Fact]
     public async Task Content_is_encrypted_on_s3_and_reads_back_whole_and_by_range()
     {
         var (tenant, mailbox) = await MailboxOf("hoa@bluemail.test");

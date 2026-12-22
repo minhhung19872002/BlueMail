@@ -20,6 +20,7 @@
 - Sau BUG-250..258: fuzz `smtp` 60 giây (seed 20261221), `imap` và `dkim` 90 giây (seed 20261222) sạch; interop DKIM với dkimpy 10/10.
 - Fuzz 17 đích × 240 giây với seed 20261221 sạch (2026-12-21, sau BUG-360..366, gồm MX đổi thứ tự feedback).
 - Fuzz 17 đích × 30 giây với seed 20261220 sạch (2026-12-20); e2e đủ bộ (trừ org-apps, migration-real) xanh ở 1366/375 px sau react-router 7.
+- BUG-493: thư có tệp nằm rất sâu (từ tầng multipart thứ 33) lưu được. Đã so chiều dài mọi cột của hộp thư, lịch và gửi thư với giá trị từ thư của người lạ: đây là chỗ duy nhất còn sót.
 - BUG-486..492: chữ của người ngoài không còn làm hỏng việc ghi vào cơ sở dữ liệu. Nặng nhất: máy chủ nhận trả lời có ký tự U+0000 thì thư bị gửi lại mãi (488), và tên miền có chính sách MTA-STS dài thì không nhận được thư nào (492). Tìm bằng cách gửi lại 775 yêu cầu có thật với khoảng 11.000 biến thể qua API: chỉ một chỗ trả lỗi 500 (487); phần còn lại tìm được khi đọc các cửa không đi qua JSON.
 - BUG-484..485: quét PDF nhiều tên tệp và lấy cấu trúc thư lồng nhiều tầng nhanh trở lại. Đã đo khoảng 10.000 đầu vào lặp lại (đơn, theo cặp, nhiều tiêu đề, nhiều phần) qua các bộ đọc: không còn chỗ nào tăng theo bình phương.
 - BUG-483: tệp PDF dựng sẵn không còn giữ CPU của cổng nhận thư hàng phút. Fuzz SMTP trước đây không vào được phần DATA/BDAT vì hạt giống viết sai (`\x01DA`); đã sửa, chạy ba lượt sạch.

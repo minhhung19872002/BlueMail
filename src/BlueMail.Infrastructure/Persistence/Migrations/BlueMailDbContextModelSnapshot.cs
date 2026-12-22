@@ -2544,8 +2544,8 @@ namespace BlueMail.Infrastructure.Persistence.Migrations
 
                     b.Property<string>("PartPath")
                         .IsRequired()
-                        .HasMaxLength(64)
-                        .HasColumnType("character varying(64)")
+                        .HasMaxLength(400)
+                        .HasColumnType("character varying(400)")
                         .HasColumnName("part_path");
 
                     b.Property<byte[]>("Sha256")

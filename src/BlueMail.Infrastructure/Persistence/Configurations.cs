@@ -319,7 +319,7 @@ internal sealed class AttachmentConfig : IEntityTypeConfiguration<Attachment>
     public void Configure(EntityTypeBuilder<Attachment> b)
     {
         b.ToTable("attachments", "mail");
-        b.Property(x => x.PartPath).HasMaxLength(64);
+        b.Property(x => x.PartPath).HasMaxLength(400); // 50 levels of up to 10,000 parts (BUG-493)
         b.Property(x => x.FileName).HasMaxLength(1024);
         b.Property(x => x.ContentType).HasMaxLength(255);
         b.Property(x => x.ContentId).HasMaxLength(998);
