@@ -1,6 +1,7 @@
 using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text;
+using BlueMail.Domain.Common;
 using BlueMail.Domain.Compliance;
 using BlueMail.Domain.Mail;
 using BlueMail.Domain.Migration;
@@ -605,8 +606,8 @@ internal sealed partial class ImportRun(IServiceProvider sp, ImportJob job)
         _db.ImportErrors.Add(new ImportError
         {
             // Both come from the source (an IMAP answer up to 64 KB, a Graph id): cut to the columns, or the row is not saved (BUG-232).
-            TenantId = job.TenantId, JobId = job.Id, Folder = folder?.Length > 1000 ? folder[..1000] : folder, Uid = uid, Code = code,
-            Detail = detail?.Length > 2000 ? detail[..2000] : detail,
+            TenantId = job.TenantId, JobId = job.Id, Folder = TextCut.At(folder, 1000), Uid = uid, Code = code,
+            Detail = TextCut.At(detail, 2000),
             OccurredAt = DateTimeOffset.UtcNow,
         });
         await _db.SaveChangesAsync(ct);

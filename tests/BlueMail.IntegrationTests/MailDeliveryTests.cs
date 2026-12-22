@@ -49,6 +49,26 @@ public class MailDeliveryTests(StackFixture stack)
         return (T)(await cmd.ExecuteScalarAsync())!;
     }
 
+    [Theory]
+    [InlineData("subject", 3999)]
+    [InlineData("subject", 997)]
+    [InlineData("from", 399)]
+    [InlineData("han", 0)]
+    [InlineData("id", 0)]
+    public async Task Long_headers_in_any_script_are_delivered(string field, int before)
+    {
+        // Half an emoji at the cut is no text to PostgreSQL, and an index entry has at most 2704 bytes: 998 Han characters have 2994.
+        var (tenant, mailbox) = await MailboxOf("hoa@bluemail.test");
+        var random = new Random(7);
+        var han = string.Concat(Enumerable.Range(0, 990).Select(_ => (char)random.Next(0x4E00, 0x9FFF)));
+        var emoji = new string('x', before) + "\U0001F600 end";
+        var subject = field switch { "subject" => emoji, "han" => han, _ => "s" };
+        var name = field == "from" ? emoji : "X";
+        var id = field == "id" ? han : Guid.NewGuid().ToString();
+        var raw = Raw($"From: \"{name}\" <x@doitac.test>\nTo: hoa@bluemail.test\nSubject: {subject}\nMessage-ID: <{id}@t>\n\nbody\n");
+        (await Deliver(tenant, raw, new MailboxDelivery(mailbox, [SystemLabels.Inbox]))).Should().ContainSingle();
+    }
+
     [Fact]
     public async Task Content_is_encrypted_on_s3_and_reads_back_whole_and_by_range()
     {

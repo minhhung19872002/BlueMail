@@ -312,7 +312,7 @@ public sealed class DriveSharing(DriveAccess access, DriveClient drive, ILogger<
                 && Uri.TryCreate(l.WebUrl, UriKind.Absolute, out var u) && (u.Scheme == Uri.UriSchemeHttps || u.Scheme == Uri.UriSchemeHttp))
             .DistinctBy(l => l.Id)
             .Take(MaxLinks)
-            .Select(l => l with { Name = (l.Name ?? "").Length > 255 ? l.Name![..255] : l.Name ?? "", Role = l.Role == "edit" ? "edit" : "view" })
+            .Select(l => l with { Name = BlueMail.Domain.Common.TextCut.At(l.Name ?? "", 255), Role = l.Role == "edit" ? "edit" : "view" })
             .ToList();
 
     public async Task<IReadOnlyList<DriveShareResult>> GrantAsync(string userAccessToken, IReadOnlyList<DraftDriveLink> links,

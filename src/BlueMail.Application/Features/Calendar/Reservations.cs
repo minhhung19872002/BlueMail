@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using BlueMail.Domain.Calendar;
+using BlueMail.Domain.Common;
 using BlueMail.Infrastructure.Localization;
 using BlueMail.Infrastructure.Persistence;
 using BlueMail.MailStore;
@@ -201,7 +202,7 @@ public static partial class ReservationParser
             ? s.Trim()
             : null;
 
-    private static string? Cut(string? s, int max) => s is null ? null : (s.Length > max ? s[..max] : s);
+    private static string? Cut(string? s, int max) => TextCut.At(s, max);
 
     [GeneratedRegex(@"<script[^>]*type\s*=\s*[""']application/ld\+json[""'][^>]*>(.*?)</script>", RegexOptions.IgnoreCase | RegexOptions.Singleline | RegexOptions.NonBacktracking, matchTimeoutMilliseconds: 1000)]
     private static partial Regex JsonLd();
@@ -270,7 +271,7 @@ public sealed class ReservationImporter(BlueMailDbContext db, PgMailStore store)
             {
                 Id = Guid.NewGuid(), TenantId = access.TenantId, UserId = access.ActorUserId, Uid = uid, IsOrganizer = true,
                 OrganizerEmail = user.PrimaryEmail, OrganizerName = user.DisplayName,
-                Summary = summary.Length > 500 ? summary[..500] : summary, Location = r.Location,
+                Summary = TextCut.At(summary, 500), Location = r.Location,
                 Description = number + JsonStringLocalizerFactory.Get("reservation.fromMail", culture),
                 StartAt = r.Start, EndAt = r.End, TimeZone = zoneId, ShowAs = ShowAs.Busy, Private = true, ReminderMinutes = null,
             });

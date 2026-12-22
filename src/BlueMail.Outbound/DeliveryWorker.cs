@@ -4,6 +4,7 @@ using System.Net;
 using BlueMail.Application.Features.Sending;
 using BlueMail.Dns;
 using BlueMail.Domain.Admin;
+using BlueMail.Domain.Common;
 using BlueMail.Domain.Mail;
 using BlueMail.Infrastructure.Persistence;
 using BlueMail.MailStore;
@@ -521,7 +522,7 @@ public sealed class DeliveryWorker(
             row.LastMx = o.Mx;
             row.LastIp = o.Ip;
             row.LastTls = o.Tls;
-            row.LastResponse = o.Response.Length > 1000 ? o.Response[..1000] : o.Response;
+            row.LastResponse = TextCut.At(o.Response, 1000);
             if (status == RecipientDeliveryStatus.Delivered)
             {
                 row.DeliveredAt = now;

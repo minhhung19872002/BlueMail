@@ -1,4 +1,5 @@
 using System.Security.Cryptography;
+using BlueMail.Domain.Common;
 using BlueMail.Domain.Mail;
 using BlueMail.Domain.Migration;
 using BlueMail.Infrastructure.Persistence;
@@ -193,7 +194,7 @@ public sealed class ImportLabels(PgMailStore store, MailboxAccess access)
                 continue;
             }
 
-            name = name.Length > 100 ? name[..100] : name;
+            name = TextCut.At(name, 100);
             var key = (parent, name.ToLowerInvariant());
             if (!_known.TryGetValue(key, out var id))
             {

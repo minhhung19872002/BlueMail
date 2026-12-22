@@ -7,6 +7,7 @@ using BlueMail.Application.Features.Mail;
 using BlueMail.Application.Features.Migration.Cloud;
 using BlueMail.Application.Features.Rules;
 using BlueMail.Domain.Calendar;
+using BlueMail.Domain.Common;
 using BlueMail.Domain.Contacts;
 using BlueMail.Domain.Mail;
 using BlueMail.Domain.Migration;
@@ -78,7 +79,7 @@ internal sealed partial class ImportRun
         _report.UnmappedTotal++;
         if (_report.Unmapped.Count < CloudReport.MaxUnmapped)
         {
-            _report.Unmapped.Add(new UnmappedItem(workload, item.Length > 200 ? item[..200] : item, reason));
+            _report.Unmapped.Add(new UnmappedItem(workload, TextCut.At(item, 200), reason));
         }
     }
 
@@ -207,19 +208,19 @@ internal sealed partial class ImportRun
         {
             _db.MigratedItems.Add(new MigratedItem
             {
-                TenantId = job.TenantId, UserId = job.UserId, Kind = kind, SourceKey = key.Length > 1500 ? key[..1500] : key, TargetId = target,
-                Version = version?.Length > 512 ? version[..512] : version, CreatedAt = now, UpdatedAt = now,
+                TenantId = job.TenantId, UserId = job.UserId, Kind = kind, SourceKey = TextCut.ForIndex(key, 1500), TargetId = target,
+                Version = TextCut.At(version, 512), CreatedAt = now, UpdatedAt = now,
             });
         }
         else
         {
             item.TargetId = target;
-            item.Version = version?.Length > 512 ? version[..512] : version;
+            item.Version = TextCut.At(version, 512);
             item.UpdatedAt = now;
         }
     }
 
-    private static string? Clip(string? s, int max) => string.IsNullOrEmpty(s) ? null : s.Length <= max ? s : s[..max];
+    private static string? Clip(string? s, int max) => string.IsNullOrEmpty(s) ? null : TextCut.At(s, max);
 
     // ---------- calendar ----------
 
@@ -244,7 +245,7 @@ internal sealed partial class ImportRun
                     continue;
                 }
 
-                var uid = e.Uid.Length > 255 ? e.Uid[..255] : e.Uid;
+                var uid = TextCut.At(e.Uid, 255);
                 if (target is null)
                 {
                     var same = await _db.CalendarItems.IgnoreQueryFilters().FirstOrDefaultAsync(x => x.UserId == job.UserId && x.Uid == uid && x.DeletedAt == null, ct);
@@ -368,7 +369,7 @@ internal sealed partial class ImportRun
                 {
                     if (!groups.TryGetValue(folderOrGroup, out var found))
                     {
-                        var name = folderOrGroup.Length > 100 ? folderOrGroup[..100] : folderOrGroup;
+                        var name = TextCut.At(folderOrGroup, 100);
                         found = await _db.ContactGroups.IgnoreQueryFilters()
                             .Where(g => g.UserId == job.UserId && g.DeletedAt == null && g.Name.ToLower() == name.ToLower()).Select(g => (Guid?)g.Id).FirstOrDefaultAsync(ct);
                         if (found is null && await _db.ContactGroups.IgnoreQueryFilters().CountAsync(g => g.UserId == job.UserId && g.DeletedAt == null, ct)
@@ -532,10 +533,10 @@ internal sealed partial class ImportRun
                         continue;
                     }
 
-                    var name = s.Name.Length > 90 ? s.Name[..90] : s.Name;
+                    var name = TextCut.At(s.Name, 90);
                     for (var n = 2; names.Contains(name, StringComparer.OrdinalIgnoreCase); n++)
                     {
-                        name = (s.Name.Length > 90 ? s.Name[..90] : s.Name) + " (" + n + ")";
+                        name = TextCut.At(s.Name, 90) + " (" + n + ")";
                     }
 
                     var hasDefault = await _db.Signatures.IgnoreQueryFilters().AnyAsync(x => x.UserId == job.UserId && x.DeletedAt == null && (x.IsDefaultNew || x.IsDefaultReply), ct);

@@ -4,6 +4,7 @@ using System.Text;
 using BlueMail.Application.Common;
 using BlueMail.Application.Features.Mail;
 using BlueMail.Application.Features.Rules;
+using BlueMail.Domain.Common;
 using BlueMail.Domain.Mail;
 using BlueMail.Infrastructure.Configuration;
 using BlueMail.Infrastructure.Localization;
@@ -385,5 +386,5 @@ public sealed class ConfidentialService(IServiceProvider sp, BlueMailDbContext d
         return (subject, body);
     }
 
-    private static string Truncate(string s, int max) => s.Length > max ? s[..max] : s;
+    private static string Truncate(string s, int max) => TextCut.At(s, max);
 }

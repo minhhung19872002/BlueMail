@@ -1,4 +1,5 @@
 using System.Text.Json;
+using BlueMail.Domain.Common;
 using BlueMail.Mime;
 
 namespace BlueMail.MailStore;
@@ -23,9 +24,9 @@ public sealed record MessageFacts(
 
     /// <summary>Outlook "Flag for Recipients" (X-Message-Flag): the flag text, trimmed to 100 characters; null when absent.</summary>
     public static string? FlagRequestText(string? header) =>
-        SearchText.Clean(header)?.Trim() is { Length: > 0 } f ? (f.Length > 100 ? f[..100] : f) : null;
+        SearchText.Clean(header)?.Trim() is { Length: > 0 } f ? TextCut.At(f, 100) : null;
 
-    private static string? Group(string? name) => SearchText.Clean(name) is { Length: > 0 } g ? (g.Length > 200 ? g[..200] : g) : null;
+    private static string? Group(string? name) => SearchText.Clean(name) is { Length: > 0 } g ? TextCut.At(g, 200) : null;
 
     /// <summary>Decoded bytes of the body read for its text: enough for the indexed characters, also from HTML.</summary>
     public const long MaxBodyTextBytes = 2L * 1024 * 1024;
@@ -147,7 +148,7 @@ public static class Voting
     public static IReadOnlyList<string>? Normalize(IEnumerable<string?>? options)
     {
         var list = (options ?? []).Select(o => (o ?? "").Replace(";", "", StringComparison.Ordinal).Replace(":", "", StringComparison.Ordinal).Trim())
-            .Where(o => o.Length > 0).Select(o => o.Length > MaxLength ? o[..MaxLength].Trim() : o)
+            .Where(o => o.Length > 0).Select(o => TextCut.At(o, MaxLength).Trim())
             .Distinct(StringComparer.OrdinalIgnoreCase).Take(MaxOptions).ToList();
         return list.Count >= 2 ? list : null;
     }

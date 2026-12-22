@@ -1,4 +1,5 @@
 using System.Text.Json;
+using BlueMail.Domain.Common;
 using BlueMail.Domain.Identity;
 using BlueMail.Domain.Mail;
 using BlueMail.Infrastructure.Persistence;
@@ -37,7 +38,7 @@ public sealed class GroupPosting(BlueMailDbContext db, BlobStore blobs)
         db.Quarantine.Add(new QuarantinedMessage
         {
             TenantId = tenant, BlobSha256 = sha, Size = raw.LongLength, EnvelopeFrom = envelopeFrom, Recipients = recipients,
-            Subject = subject is { Length: > 998 } s ? s[..998] : subject, FromAddress = fromAddress, Reason = reason, Status = QuarantineStatus.Held,
+            Subject = TextCut.At(subject, 998), FromAddress = fromAddress, Reason = reason, Status = QuarantineStatus.Held,
             AuthResults = authResults,
         });
         await db.SaveChangesAsync(ct);

@@ -38,6 +38,21 @@ public sealed class RegexTimeTests
     public void Spam_link_facts_of_hostile_html_are_quick(string unit) => Quick(() => SpamInputs.HtmlFacts(Repeat(unit)));
 
     [Theory]
+    [InlineData("a", " ", "b")]
+    [InlineData("", "re:", "b")]
+    [InlineData("", "[a] ", "b")]
+    [InlineData("a[1]", " ", "b")]
+    public void A_hostile_subject_is_normalised_quickly(string start, string unit, string end) =>
+        Quick(() => BlueMail.MailStore.SubjectNormalizer.Normalize(start + Repeat(unit)[..(256 * 1024)] + end, out _));
+
+    [Fact]
+    public void Spam_tokens_of_a_text_cut_inside_an_emoji_are_read()
+    {
+        Tokenizer.Tokens(new string(' ', 199_990) + "hello    \U0001F600").Should().Equal("hello");
+        Tokenizer.Tokens("a\uD800b hello").Should().Contain("hello");
+    }
+
+    [Theory]
     [InlineData("<script ")]
     [InlineData("<script type=\"application/ld+json\">")]
     public void Booking_markup_of_hostile_html_is_quick(string unit) => Quick(() => ReservationParser.Parse(Repeat(unit), TimeZoneInfo.Utc));

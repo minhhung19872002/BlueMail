@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using BlueMail.Application.Common;
 using BlueMail.Application.Features.Admin.Policies;
+using BlueMail.Domain.Common;
 using BlueMail.Domain.Mail;
 using BlueMail.Infrastructure.Net;
 using BlueMail.Infrastructure.Persistence;
@@ -244,7 +245,7 @@ public sealed class SmimeService(BlueMailDbContext db, TenantKeyProvider tenantK
         }
     }
 
-    internal static string Cut(string s) => s.Length <= 1000 ? s : s[..1000];
+    internal static string Cut(string s) => TextCut.At(s, 1000);
 }
 
 /// <summary>Revocation answers through SafeHttpFetcher, kept an hour (not known: five minutes).</summary>

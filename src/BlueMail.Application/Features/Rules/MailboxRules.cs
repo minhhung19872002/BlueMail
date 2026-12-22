@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using BlueMail.Dkim;
+using BlueMail.Domain.Common;
 using BlueMail.Domain.Mail;
 using BlueMail.Infrastructure.Configuration;
 using BlueMail.Infrastructure.Persistence;
@@ -414,7 +415,7 @@ public sealed class MailboxRules(BlueMailDbContext db, PgMailStore store, System
 
         db.Tasks.Add(new Domain.Calendar.TaskItem
         {
-            Id = Guid.NewGuid(), TenantId = tenant, UserId = mailbox.OwnerId, Title = subject.Length > 500 ? subject[..500] : subject,
+            Id = Guid.NewGuid(), TenantId = tenant, UserId = mailbox.OwnerId, Title = TextCut.At(subject, 500),
             Notes = m.Facts.FlagRequest, DueDate = due, MessageId = messageId, ThreadId = threadId,
         });
         await db.SaveChangesAsync(ct);

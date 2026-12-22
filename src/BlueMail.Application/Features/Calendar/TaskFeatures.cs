@@ -1,6 +1,7 @@
 using BlueMail.Application.Common;
 using BlueMail.Application.Features.Mail;
 using BlueMail.Domain.Calendar;
+using BlueMail.Domain.Common;
 using BlueMail.Infrastructure.Persistence;
 using BlueMail.MailStore;
 using FluentValidation;
@@ -32,7 +33,7 @@ public static class TaskSteps
     /// <summary>Trimmed titles (at most 255), empty ones dropped, ids kept or made, at most 50.</summary>
     public static IReadOnlyList<TaskStep> Normalize(IEnumerable<TaskStep?>? steps) =>
         (steps ?? []).Where(s => s is not null && !string.IsNullOrWhiteSpace(s.Title))
-            .Select(s => new TaskStep(s!.Id is { Length: > 0 and <= 40 } id ? id : Guid.NewGuid().ToString("N"), s.Title.Trim().Length > 255 ? s.Title.Trim()[..255] : s.Title.Trim(), s.Done))
+            .Select(s => new TaskStep(s!.Id is { Length: > 0 and <= 40 } id ? id : Guid.NewGuid().ToString("N"), TextCut.At(s.Title.Trim(), 255), s.Done))
             .DistinctBy(s => s.Id).Take(Max).ToList();
 }
 
@@ -377,7 +378,7 @@ public sealed class SaveTaskHandler(BlueMailDbContext db, ICurrentUser me, Mailb
             t.Title = c.Title.Trim();
         }
 
-        t.Title = t.Title.Length > 500 ? t.Title[..500] : t.Title;
+        t.Title = TextCut.At(t.Title, 500);
         t.Notes = string.IsNullOrWhiteSpace(c.Notes) ? null : c.Notes.Trim();
         t.DueDate = c.DueDate;
         t.Important = c.Important;

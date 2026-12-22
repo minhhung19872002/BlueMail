@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Text.Json;
 using BlueID.AspNetCore;
+using BlueMail.Domain.Common;
 using BlueMail.Domain.Identity;
 using BlueMail.Domain.Mail;
 using BlueMail.Infrastructure.Configuration;
@@ -790,5 +791,5 @@ public sealed class BlueIdDirectorySync(BlueMailDbContext db, BlueIdDirectoryMir
     private static string? Str(JsonElement e, string name) =>
         e.ValueKind == JsonValueKind.Object && e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String && v.GetString() is { Length: > 0 } s ? s : null;
 
-    private static string Trim(string s) => s.Length <= 300 ? s : s[..300];
+    private static string Trim(string s) => TextCut.At(s, 300);
 }

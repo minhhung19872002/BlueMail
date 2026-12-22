@@ -2,6 +2,7 @@ using System.Net;
 using System.Text;
 using BlueMail.Application.Common;
 using BlueMail.Application.Features.Mail;
+using BlueMail.Domain.Common;
 using BlueMail.Domain.Mail;
 using BlueMail.Infrastructure.Localization;
 using BlueMail.Infrastructure.Persistence;
@@ -211,7 +212,7 @@ public sealed class ComposeFromMessageHandler(MailboxOpener opener, PgMailStore 
                 References = refs,
                 ReplyToMessageId = m.Id,
                 Mode = "forward",
-                Attachments = [new DraftAttachment("message", null, m.Id, null, (name.Length > 120 ? name[..120] : name) + ".eml", "message/rfc822", m.Size)],
+                Attachments = [new DraftAttachment("message", null, m.Id, null, TextCut.At(name, 120) + ".eml", "message/rfc822", m.Size)],
             };
         }
 

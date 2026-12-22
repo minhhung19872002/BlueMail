@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using BlueMail.Domain.Audit;
+using BlueMail.Domain.Common;
 using BlueMail.Domain.Mail;
 using BlueMail.Infrastructure.Audit;
 using BlueMail.Infrastructure.Configuration;
@@ -470,5 +471,5 @@ public sealed class FeedbackProcessor(IServiceProvider sp, BlueMailDbContext db,
             new MailboxDelivery(mailbox.Value, [SystemLabels.Inbox, SystemLabels.CategoryUpdates]), ct, authResultsJson ?? "{}", attachmentStatus);
     }
 
-    private static string? Truncate(string? s, int max) => s is null ? null : s.Length > max ? s[..max] : s;
+    private static string? Truncate(string? s, int max) => TextCut.At(s, max);
 }

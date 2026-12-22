@@ -2,6 +2,7 @@ using System.Net.Mail;
 using System.Text;
 using System.Text.Json;
 using BlueMail.Application.Common;
+using BlueMail.Domain.Common;
 using BlueMail.Domain.Contacts;
 using BlueMail.Domain.Identity;
 using BlueMail.Infrastructure.Persistence;
@@ -61,7 +62,7 @@ public static class ContactMapping
         c.Anniversary = Birthdays.Normalize(card.Anniversary);
     }
 
-    private static string? Clip(string? s, int max) => string.IsNullOrEmpty(s) ? null : s.Length <= max ? s : s[..max];
+    private static string? Clip(string? s, int max) => string.IsNullOrEmpty(s) ? null : TextCut.At(s, max);
 }
 
 // ---------- list / get / save / delete ----------

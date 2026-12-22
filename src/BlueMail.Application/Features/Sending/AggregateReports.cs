@@ -3,6 +3,7 @@ using System.IO.Compression;
 using System.Text.Json;
 using System.Xml;
 using System.Xml.Linq;
+using BlueMail.Domain.Common;
 using BlueMail.Domain.Mail;
 using BlueMail.Infrastructure.Persistence;
 using BlueMail.Mime;
@@ -294,5 +295,5 @@ public sealed class AggregateReportProcessor(BlueMailDbContext db, ILogger<Aggre
         return stored;
     }
 
-    private static string Cut(string s, int max) => s.Length <= max ? s : s[..max];
+    private static string Cut(string s, int max) => TextCut.At(s, max);
 }

@@ -23,7 +23,7 @@ public static class Tokenizer
         }
 
         var s = text.Length > 200_000 ? text[..200_000] : text;
-        s = s.Normalize(NormalizationForm.FormC).ToLowerInvariant();
+        s = WholeRunes(s).Normalize(NormalizationForm.FormC).ToLowerInvariant();
         var word = new StringBuilder();
         var run = new StringBuilder();
         var count = 0;
@@ -74,6 +74,33 @@ public static class Tokenizer
         {
             yield return t;
         }
+    }
+
+    /// <summary>
+    /// The text without half surrogate pairs: the cut at the limit may go through an emoji, and Normalize throws on such text
+    /// (the message then failed in the MX, BUG-454).
+    /// </summary>
+    private static string WholeRunes(string s)
+    {
+        if (!s.Any(char.IsSurrogate))
+        {
+            return s;
+        }
+
+        var sb = new StringBuilder(s.Length);
+        for (var i = 0; i < s.Length; i++)
+        {
+            if (!char.IsSurrogate(s[i]))
+            {
+                sb.Append(s[i]);
+            }
+            else if (i + 1 < s.Length && char.IsSurrogatePair(s[i], s[i + 1]))
+            {
+                sb.Append(s, i++, 2);
+            }
+        }
+
+        return sb.ToString();
     }
 
     private static IEnumerable<string> Flush(StringBuilder word, string prefix)

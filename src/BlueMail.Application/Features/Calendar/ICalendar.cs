@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using BlueMail.Domain.Common;
 
 namespace BlueMail.Application.Features.Calendar;
 
@@ -760,5 +761,5 @@ public static class ICalendar
         return s.Length == 0 ? null : Cut(s, max);
     }
 
-    private static string Cut(string s, int max) => s.Length <= max ? s : s[..max];
+    private static string Cut(string s, int max) => TextCut.At(s, max);
 }

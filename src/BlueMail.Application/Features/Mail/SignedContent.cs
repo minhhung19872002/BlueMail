@@ -1,5 +1,6 @@
 using System.IO.Compression;
 using BlueMail.Application.Common;
+using BlueMail.Domain.Common;
 using BlueMail.Domain.Mail;
 using BlueMail.Infrastructure.Net;
 using BlueMail.Infrastructure.Security;
@@ -182,6 +183,6 @@ public sealed class SignedContent(SignedUrls signer, IMailStore stores, PgMailSt
     private static string FileNameFor(string? subject, string ext)
     {
         var s = SafeFileName(string.IsNullOrWhiteSpace(subject) ? "message" : subject);
-        return (s.Length > 80 ? s[..80] : s) + ext;
+        return TextCut.At(s, 80) + ext;
     }
 }

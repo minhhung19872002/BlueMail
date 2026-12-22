@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using BlueMail.Application.Common;
 using BlueMail.Domain.Audit;
+using BlueMail.Domain.Common;
 using BlueMail.Infrastructure.Persistence;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
@@ -162,7 +163,7 @@ public sealed class GetCenterAuditHandler(BlueMailDbContext db, ICurrentUser me)
                 };
                 if (value is not null)
                 {
-                    result[p.Name] = value.Length > 200 ? value[..200] : value;
+                    result[p.Name] = TextCut.At(value, 200);
                 }
             }
         }

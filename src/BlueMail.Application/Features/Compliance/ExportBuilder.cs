@@ -4,6 +4,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using BlueMail.Application.Features.Contacts;
+using BlueMail.Domain.Common;
 using BlueMail.Domain.Compliance;
 using BlueMail.Domain.Mail;
 using BlueMail.Infrastructure.Persistence;
@@ -265,7 +266,7 @@ public sealed class ExportBuilder(BlueMailDbContext db, PgMailStore store, BlobS
     {
         var bad = Path.GetInvalidFileNameChars().Concat(['/', '\\', ':', '*', '?', '"', '<', '>', '|']).ToHashSet();
         var s = new string(name.Select(c => bad.Contains(c) || char.IsControl(c) ? '_' : c).ToArray()).Trim().TrimEnd('.');
-        return s.Length == 0 ? "_" : s.Length > 120 ? s[..120] : s;
+        return s.Length == 0 ? "_" : TextCut.At(s, 120);
     }
 
     private static string Unique(HashSet<string> used, string name)

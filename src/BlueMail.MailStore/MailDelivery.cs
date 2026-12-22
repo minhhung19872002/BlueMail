@@ -1,4 +1,5 @@
 using System.Text.Json;
+using BlueMail.Domain.Common;
 using BlueMail.Domain.Mail;
 using BlueMail.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
@@ -111,7 +112,7 @@ public sealed partial class PgMailStore
             await Exec(c, tx, ct, """
                 INSERT INTO mail.threads (id, tenant_id, mailbox_id, normalized_subject, last_message_at, muted, created_at, updated_at)
                 VALUES (@id, @t, @mb, @ns, @at, false, now(), now())
-                """, ("id", threadId.Value), ("t", r.TenantId), ("mb", target.MailboxId), ("ns", Trunc(f.NormalizedSubject, 998)), ("at", r.ReceivedAt));
+                """, ("id", threadId.Value), ("t", r.TenantId), ("mb", target.MailboxId), ("ns", TextCut.ForIndex(f.NormalizedSubject, 998)), ("at", r.ReceivedAt));
         }
         else
         {
@@ -138,9 +139,9 @@ public sealed partial class PgMailStore
                 @deliveredTo, now(), now())
             """,
             ("t", r.TenantId), ("id", messageId), ("mb", target.MailboxId), ("sha", sha), ("thread", threadId.Value),
-            ("mid", (object?)Trunc(f.RfcMessageId, 998) ?? DBNull.Value), ("irt", (object?)Trunc(f.InReplyTo, 998) ?? DBNull.Value),
+            ("mid", (object?)TextCut.ForIndex(f.RfcMessageId, 998) ?? DBNull.Value), ("irt", (object?)Trunc(f.InReplyTo, 998) ?? DBNull.Value),
             ("refs", f.References.Select(x => Trunc(x, 998)!).ToArray()), ("subj", (object?)Trunc(f.Subject, 4000) ?? DBNull.Value),
-            ("ns", Trunc(f.NormalizedSubject, 998)), ("from", (object?)Trunc(f.From?.Address, 320) ?? DBNull.Value),
+            ("ns", TextCut.ForIndex(f.NormalizedSubject, 998)), ("from", (object?)Trunc(f.From?.Address, 320) ?? DBNull.Value),
             ("fromName", (object?)Trunc(f.From?.Name, 400) ?? DBNull.Value), ("to", Addrs(f.To)), ("cc", Addrs(f.Cc)),
             ("toGroup", (object?)f.ToGroup ?? DBNull.Value), ("ccGroup", (object?)f.CcGroup ?? DBNull.Value), ("bcc", Addrs(f.Bcc)), ("replyTo", Addrs(f.ReplyTo)),
             ("sent", (object?)f.Date?.ToUniversalTime() ?? DBNull.Value), ("recv", r.ReceivedAt.ToUniversalTime()), ("size", r.Content.Length), ("snippet", f.Snippet),
@@ -252,14 +253,14 @@ public sealed partial class PgMailStore
                               AND (lower(split_part(m.from_addr, '@', 2)) = @dom
                                    OR EXISTS (SELECT 1 FROM jsonb_array_elements(m.to_addrs || m.cc_addrs) a WHERE lower(split_part(a->>'address', '@', 2)) = @dom)))
                 ORDER BY th.last_message_at DESC LIMIT 1
-                """, ("t", r.TenantId), ("mb", mailbox), ("ns", Trunc(f.NormalizedSubject, 998)), ("since", r.ReceivedAt - SubjectThreadWindow),
+                """, ("t", r.TenantId), ("mb", mailbox), ("ns", TextCut.ForIndex(f.NormalizedSubject, 998)), ("since", r.ReceivedAt - SubjectThreadWindow),
                 ("dom", from[(at + 1)..].ToLowerInvariant()));
         }
 
         return null;
     }
 
-    private static string? Trunc(string? s, int max) => s is null ? null : s.Length <= max ? s : s[..max];
+    private static string? Trunc(string? s, int max) => TextCut.At(s, max);
 
 #pragma warning disable CA1068 // params must come last; the token precedes the SQL for readability
     private static async Task Exec(NpgsqlConnection c, NpgsqlTransaction tx, CancellationToken ct, string sql, params (string Name, object? Value)[] ps)

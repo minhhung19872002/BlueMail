@@ -9,6 +9,7 @@ using BlueMail.Auth;
 using BlueMail.Dkim;
 using BlueMail.Dns;
 using BlueMail.Domain.Admin;
+using BlueMail.Domain.Common;
 using BlueMail.Domain.Mail;
 using BlueMail.Infrastructure.Persistence;
 using BlueMail.MailStore;
@@ -756,7 +757,7 @@ public sealed class MxHandler(
             Size = content.Length,
             EnvelopeFrom = session.From?.Address,
             Recipients = JsonSerializer.Serialize(verdicts.Select(v => v.MailboxId)),
-            Subject = facts.Subject is { Length: > 998 } s ? s[..998] : facts.Subject,
+            Subject = TextCut.At(facts.Subject, 998),
             FromAddress = facts.From?.Address,
             // A post held only for a group's moderator says so, not "suspicious attachment".
             Reason = BlueMail.Application.Features.Antispam.QuarantineReasons.Of(byRoutingRule, top.Decision == SpamDecision.Reject,
@@ -835,5 +836,5 @@ public sealed class MxHandler(
         }
     }
 
-    private static string? Trunc(string? v, int max) => v is null ? null : v.Length <= max ? v : v[..max];
+    private static string? Trunc(string? v, int max) => TextCut.At(v, max);
 }

@@ -27,35 +27,38 @@ public static partial class SubjectNormalizer
             return "";
         }
 
-        var s = SearchText.Clean(subject)!.Normalize(NormalizationForm.FormC).Trim();
+        // Runs of white space first, and a position instead of a shorter copy for each prefix: a subject of 40,000 spaces kept the
+        // prefix pattern busy for three minutes, one of the longest header for hours (BUG-453).
+        var s = Whitespace().Replace(SearchText.Clean(subject)!.Normalize(NormalizationForm.FormC), " ").Trim();
+        var at = 0;
         var changed = true;
-        while (changed && s.Length > 0)
+        while (changed && at < s.Length)
         {
             changed = false;
-            var tag = ListTag().Match(s);
+            var tag = ListTag().Match(s, at);
             if (tag.Success)
             {
-                s = s[tag.Length..].TrimStart();
+                at += tag.Length;
                 changed = true;
             }
 
-            var m = PrefixPattern().Match(s);
+            var m = PrefixPattern().Match(s, at);
             if (m.Success && Prefixes.Contains(m.Groups["p"].Value.Trim()))
             {
-                s = s[m.Length..].TrimStart();
+                at += m.Length;
                 hadPrefix = true;
                 changed = true;
             }
         }
 
-        return Whitespace().Replace(s, " ").Trim().ToLowerInvariant();
+        return s[at..].Trim().ToLowerInvariant();
     }
 
-    [GeneratedRegex(@"^\[[^\]]{1,40}\]\s*")]
+    [GeneratedRegex(@"\G\[[^\]]{1,40}\]\s*")]
     private static partial Regex ListTag();
 
     // "Re:", "RE[3]:", "Re -", "Trả lời:", "回复：" (full-width colon)
-    [GeneratedRegex(@"^(?<p>[\p{L} ]{1,20}?)\s*(\[\d+\]|\(\d+\))?\s*[:：]\s*")]
+    [GeneratedRegex(@"\G(?<p>[\p{L} ]{1,20}?)\s*(\[\d+\]|\(\d+\))?\s*[:：]\s*")]
     private static partial Regex PrefixPattern();
 
     [GeneratedRegex(@"\s+")]

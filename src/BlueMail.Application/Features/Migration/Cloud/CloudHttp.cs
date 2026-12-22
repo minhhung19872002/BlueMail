@@ -5,6 +5,7 @@ using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using BlueMail.Domain.Common;
 using Microsoft.Extensions.Configuration;
 
 namespace BlueMail.Application.Features.Migration.Cloud;
@@ -200,7 +201,7 @@ internal sealed class CloudApi(CloudHttp http, Func<CancellationToken, Task<(str
                 case HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden:
                     var detail = await response.Content.ReadAsStringAsync(ct);
                     response.Dispose();
-                    throw new CloudAccessDeniedException(detail.Length > 500 ? detail[..500] : detail);
+                    throw new CloudAccessDeniedException(TextCut.At(detail, 500));
                 case HttpStatusCode.TooManyRequests or HttpStatusCode.ServiceUnavailable or HttpStatusCode.BadGateway or HttpStatusCode.GatewayTimeout
                     or HttpStatusCode.InternalServerError when attempt < CloudHttp.MaxAttempts:
                     var wait = response.Headers.RetryAfter?.Delta

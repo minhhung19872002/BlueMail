@@ -1,5 +1,6 @@
 using System.Text.Json;
 using BlueMail.Application.Common;
+using BlueMail.Domain.Common;
 using BlueMail.Infrastructure.Localization;
 using BlueMail.Infrastructure.Persistence;
 using BlueMail.Infrastructure.Security;
@@ -206,7 +207,7 @@ public sealed record MailSettings
 
     public static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
-    private static string Cut(string s, int max) => s.Length > max ? s[..max] : s;
+    private static string Cut(string s, int max) => TextCut.At(s, max);
 
     public static MailSettings Parse(string? json)
     {
@@ -282,7 +283,7 @@ public sealed record MailSettings
                 .Distinct(StringComparer.Ordinal).Take(MaxFavorites).ToList(),
             QuickSteps = (s.QuickSteps ?? []).Where(q => q is not null && !string.IsNullOrWhiteSpace(q.Name))
                 .Select(q => new QuickStep(q.Id is { Length: > 0 and <= 40 } id ? id : Guid.NewGuid().ToString("N"),
-                    q.Name.Trim().Length > 40 ? q.Name.Trim()[..40] : q.Name.Trim(),
+                    TextCut.At(q.Name.Trim(), 40),
                     (q.Actions ?? []).Where(a => a is not null && QuickStepActions.Contains(a.Action)
                                                  && (a.Action is not ("addLabel" or "removeLabel" or "moveTo") || a.LabelId is not null))
                         .Select(a => new QuickStepAction(a.Action, a.Action is "addLabel" or "removeLabel" or "moveTo" ? a.LabelId : null))
@@ -291,13 +292,13 @@ public sealed record MailSettings
             // Members are user ids; who may be seen is checked when the calendar is read (CalendarPermissions).
             CalendarGroups = (s.CalendarGroups ?? []).Where(g => g is not null && !string.IsNullOrWhiteSpace(g.Name))
                 .Select(g => new CalendarGroup(g.Id is { Length: > 0 and <= 40 } id ? id : Guid.NewGuid().ToString("N"),
-                    g.Name.Trim().Length > 40 ? g.Name.Trim()[..40] : g.Name.Trim(),
+                    TextCut.At(g.Name.Trim(), 40),
                     (g.Members ?? []).Where(m => m != Guid.Empty).Distinct().Take(MaxCalendarGroupMembers).ToList()))
                 .Where(g => g.Members.Count > 0).DistinctBy(g => g.Id).Take(MaxCalendarGroups).ToList(),
             // A query that does not parse is dropped: the folder could never be opened.
             SearchFolders = (s.SearchFolders ?? []).Where(f => f is not null && !string.IsNullOrWhiteSpace(f.Name) && ParsesAsSearch(f.Query))
                 .Select(f => new SearchFolder(f.Id is { Length: > 0 and <= 40 } id ? id : Guid.NewGuid().ToString("N"),
-                    f.Name.Trim().Length > 40 ? f.Name.Trim()[..40] : f.Name.Trim(), f.Query.Trim()))
+                    TextCut.At(f.Name.Trim(), 40), f.Query.Trim()))
                 .DistinctBy(f => f.Id).Take(MaxSearchFolders).ToList(),
             // A rule needs a known field, some text to look for and one of the event colours.
             CalendarFormatting = (s.CalendarFormatting ?? []).Where(r => r is not null && !string.IsNullOrWhiteSpace(r.Contains)
