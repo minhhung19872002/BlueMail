@@ -500,6 +500,8 @@ public class CalendarTests(StackFixture stack)
             .StatusCode.Should().Be(HttpStatusCode.NotFound);
         (await tomas.DeleteAsync($"/api/v1/calendar/events/{secret}?owner={sofiaId}")).StatusCode.Should().Be(HttpStatusCode.NotFound);
         (await Data(await sofia.GetAsync(range))).EnumerateArray().Should().ContainSingle(e => e.GetProperty("id").GetGuid() == secret && e.GetProperty("summary").GetString() == "Private " + title);
+        (await Data(await tomas.GetAsync(range + $"&owner={sofiaId}"))).EnumerateArray().Single(e => e.GetProperty("id").GetGuid() == secret)
+            .GetProperty("uid").GetString().Should().BeEmpty("the time only: not the meeting's UID either (BUG-416)");
 
         // Stop sharing: closed again; nobody outside the organisation can be given access.
         await Data(await sofia.PutAsJsonAsync("/api/v1/calendar/shares", new { email = "tomas@acme.test", permission = "NONE" }));
@@ -603,8 +605,8 @@ public class CalendarTests(StackFixture stack)
         using var priya = await Client("priya@acme.test");
         var day = DateTimeOffset.UtcNow.Date.AddDays(3);
         var title = "Board prep " + Guid.NewGuid().ToString("N")[..5];
-        await Data(await priya.PostAsJsonAsync("/api/v1/calendar/events", new { summary = title, location = "Room 9", start = new DateTimeOffset(day.AddHours(9), TimeSpan.Zero),
-            end = new DateTimeOffset(day.AddHours(10), TimeSpan.Zero), allDay = false, timeZone = "Asia/Kolkata", recurrenceRule = "FREQ=WEEKLY;COUNT=3" }));
+        var boardUid = (await Data(await priya.PostAsJsonAsync("/api/v1/calendar/events", new { summary = title, location = "Room 9", start = new DateTimeOffset(day.AddHours(9), TimeSpan.Zero),
+            end = new DateTimeOffset(day.AddHours(10), TimeSpan.Zero), allDay = false, timeZone = "Asia/Kolkata", recurrenceRule = "FREQ=WEEKLY;COUNT=3" }))).GetProperty("uid").GetString()!;
 
         var busy = await Data(await priya.PutAsJsonAsync("/api/v1/calendar/feed", new { detail = "BUSY" }));
         var busyUrl = new Uri(busy.GetProperty("url").GetString()!);
@@ -617,6 +619,7 @@ public class CalendarTests(StackFixture stack)
         var ics = await res.Content.ReadAsStringAsync();
         ics.Should().Contain("METHOD:PUBLISH").And.Contain("SUMMARY:Busy").And.Contain("RRULE:FREQ=WEEKLY;COUNT=3").And.Contain("TZID:Asia/Kolkata")
             .And.NotContain(title).And.NotContain("Room 9").And.NotContain("ATTENDEE");
+        ics.Should().NotContain(boardUid, "a busy time carries no handle on the meeting (BUG-416)");
 
         // BUG-345: details go out only when the organisation allows them (free/busy by default, as Microsoft 365).
         static IEnumerable<string?> Allowed(JsonElement f) => f.GetProperty("allowed").EnumerateArray().Select(x => x.GetString());

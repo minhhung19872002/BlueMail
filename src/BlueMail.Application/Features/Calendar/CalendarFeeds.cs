@@ -16,6 +16,9 @@ public sealed record CalendarFeedDto(bool Active, string? Detail, DateTimeOffset
 public static class CalendarFeedRules
 {
     public const string Busy = "BUSY", Full = "FULL";
+
+    /// <summary>The UID of a busy time in a feed or export: stable per event, unrelated to the meeting's own (BUG-416).</summary>
+    public static string BusyUid(Guid id) => id.ToString("N") + "@busy.invalid";
     public static readonly TimeSpan Back = TimeSpan.FromDays(30);
     public static readonly TimeSpan Ahead = TimeSpan.FromDays(366);
 
@@ -177,6 +180,7 @@ public sealed class CalendarFeedIcsHandler(BlueMailDbContext db) : IRequestHandl
             var ev = Calendars.ToEvent(e, "PUBLISH", []) with
             {
                 Organizer = null,
+                Uid = full && !e.Private ? e.Uid : CalendarFeedRules.BusyUid(e.Id),
                 Summary = full && !e.Private ? e.Summary : "Busy",
                 Location = full && !e.Private ? e.Location : null,
                 Description = full && !e.Private ? e.Description : null,
@@ -225,6 +229,8 @@ public sealed class ExportCalendarHandler(BlueMailDbContext db, ICurrentUser me)
         var events = CalendarFeedRules.WithinBudget(items, full).Select(e => (Calendars.ToEvent(e, "PUBLISH", []) with
         {
             Organizer = null,
+            // A busy time carries no handle on the real meeting: its UID let a reader forge a copy (BUG-416).
+            Uid = full && !e.Private ? e.Uid : CalendarFeedRules.BusyUid(e.Id),
             Summary = full && !e.Private ? e.Summary : "Busy",
             Location = full && !e.Private ? e.Location : null,
             Description = full && !e.Private ? e.Description : null,

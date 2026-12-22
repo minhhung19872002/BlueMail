@@ -455,6 +455,8 @@ public sealed class Calendars(BlueMailDbContext db, SystemMail mail, BmSettings 
     public static EventOccurrenceDto Masked(EventOccurrenceDto d) => d with
     {
         Summary = "", Location = null, Description = null, Attendees = [], OrganizerEmail = null, OrganizerName = null, MyResponse = null, Color = null,
+        // The meeting's UID let someone who sees only the time forge a copy of it (BUG-414, BUG-416).
+        Uid = "",
     };
 
     public static CalendarEvent ToEvent(CalendarItem e, string method, IReadOnlyList<AttendeeDto> attendees) => new(
