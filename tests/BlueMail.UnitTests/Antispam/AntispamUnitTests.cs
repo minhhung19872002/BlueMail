@@ -145,6 +145,21 @@ public class SpamRuleTests
         }
     }
 
+    /// <summary>
+    /// BUG-418: "the recipient wrote to this address" is about the address, which anyone can put in From: a forged colleague (own domain,
+    /// DMARC fail) got -3 that undid the own-domain penalty and reached the inbox. Only a proven From earns the reputation.
+    /// </summary>
+    [Theory]
+    [InlineData("pass", "none", null, true)]
+    [InlineData("none", "pass", "partner.example", true)]   // no DMARC record, DKIM of the From's own domain
+    [InlineData("none", "pass", "mail.partner.example", false)] // a subdomain's signature does not prove the parent
+    [InlineData("none", "pass", "other.example", false)]
+    [InlineData("none", "none", null, false)]
+    [InlineData("fail", "pass", "partner.example", false)]
+    public void Reputation_goes_only_to_a_proven_sender(string dmarc, string dkim, string? dkimDomain, bool rewarded) =>
+        SpamRules.Score(Clean() with { SenderKnown = true, Dmarc = dmarc, Dkim = dkimDomain is null ? [] : [(dkim, dkimDomain)] }, null)
+            .Hits.Any(h => h.Code == "SENDER_KNOWN").Should().Be(rewarded);
+
     [Fact]
     public void Known_correspondent_gets_reputation_and_first_seen_domain_gets_no_auth_discount()
     {

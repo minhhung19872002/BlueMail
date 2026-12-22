@@ -20,6 +20,7 @@
 - Sau BUG-250..258: fuzz `smtp` 60 giây (seed 20261221), `imap` và `dkim` 90 giây (seed 20261222) sạch; interop DKIM với dkimpy 10/10.
 - Fuzz 17 đích × 240 giây với seed 20261221 sạch (2026-12-21, sau BUG-360..366, gồm MX đổi thứ tự feedback).
 - Fuzz 17 đích × 30 giây với seed 20261220 sạch (2026-12-20); e2e đủ bộ (trừ org-apps, migration-real) xanh ở 1366/375 px sau react-router 7.
+- BUG-418: Điểm uy tín "người quen" chỉ cho From đã chứng minh.
 - BUG-417: Kết quả DMARC không còn bị giả qua local part trong ngoặc kép của MAIL FROM.
 - BUG-416: UID thật của cuộc họp không còn lộ qua chia sẻ VIEW (riêng tư) và feed/xuất mức bận.
 - BUG-415: Người được ủy quyền không còn tách lần lặp của cuộc họp có khách.

@@ -268,7 +268,9 @@ public static partial class SpamRules
         }
 
         // --- reputation ---
-        if (i.SenderKnown)
+        // The address is known, not the sender: anyone can write a known address in From, so only a proven one counts (BUG-418).
+        if (i.SenderKnown && (i.Dmarc == "pass"
+                              || (i.Dmarc == "none" && fromDomain is not null && i.Dkim.Any(d => d.Result == "pass" && string.Equals(d.Domain, fromDomain, StringComparison.OrdinalIgnoreCase)))))
         {
             Hit("SENDER_KNOWN", -3.0);
         }
