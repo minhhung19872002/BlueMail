@@ -291,6 +291,19 @@ public sealed class DeliveryWorker(
                 }
 
                 mxSecure = signedMx.Status == DnssecStatus.Secure;
+                if (mxSecure)
+                {
+                    var secured = MxResolver.Secured(domain, signedMx);
+                    switch (secured.Error)
+                    {
+                        case RouteError.NullMx:
+                            return All(Outcome.Bounced("556 5.1.10 Recipient domain accepts no mail (null MX)", null, null, null));
+                        case RouteError.Temporary:
+                            return All(Outcome.Deferred("451 4.7.5 DNSSEC: " + secured.Detail, null, null, null));
+                    }
+
+                    hosts = secured.Hosts;
+                }
             }
 
             policy = await sts.GetAsync(domain, ct);

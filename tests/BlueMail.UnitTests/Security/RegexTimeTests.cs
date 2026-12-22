@@ -46,6 +46,25 @@ public sealed class RegexTimeTests
         Quick(() => BlueMail.MailStore.SubjectNormalizer.Normalize(start + Repeat(unit)[..(256 * 1024)] + end, out _));
 
     [Fact]
+    public void Quoted_printable_with_long_runs_of_spaces_is_decoded_quickly()
+    {
+        var text = Encoding.ASCII.GetBytes(new string(' ', Size) + "a \r\nb");
+        byte[] decoded = [];
+        Quick(() => decoded = BlueMail.Mime.TransferDecoding.DecodeQuotedPrintable(text));
+        Encoding.ASCII.GetString(decoded).Should().Be(new string(' ', Size) + "a\r\nb");
+    }
+
+    [Fact]
+    public void A_report_folded_into_very_many_lines_is_read_quickly()
+    {
+        var raw = Encoding.ASCII.GetBytes("Content-Type: multipart/report; boundary=b\r\n\r\n--b\r\nContent-Type: message/delivery-status\r\n\r\nReporting-MTA: dns; mx.test\r\n\r\n"
+                                          + "Final-Recipient: rfc822; a@b.test\r\nAction: failed\r\nDiagnostic-Code: smtp; 550\r\n" + Repeat(" abc\r\n") + "\r\n--b--\r\n");
+        var report = BlueMail.Application.Features.Sending.ParsedReport.None;
+        Quick(() => report = BlueMail.Application.Features.Sending.ReportParser.Parse(raw));
+        report.Recipients.Should().ContainSingle().Which.Diagnostic.Should().StartWith("smtp; 550 abc abc");
+    }
+
+    [Fact]
     public void Spam_tokens_of_a_text_cut_inside_an_emoji_are_read()
     {
         Tokenizer.Tokens(new string(' ', 199_990) + "hello    \U0001F600").Should().Equal("hello");

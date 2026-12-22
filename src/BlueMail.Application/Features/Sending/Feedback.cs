@@ -153,6 +153,9 @@ public static class ReportParser
 
     private static string? Value(Dictionary<string, string> g, string name) => g.TryGetValue(name, out var v) ? v : null;
 
+    /// <summary>Length from which further folded lines of a field are ignored; the longest one used is a diagnostic text.</summary>
+    private const int MaxFieldLength = 8 * 1024;
+
     /// <summary>Field groups separated by blank lines (RFC 3464 2.1), with folded lines joined; the first value of a field wins.</summary>
     private static List<Dictionary<string, string>> Groups(string text)
     {
@@ -175,7 +178,11 @@ public static class ReportParser
 
             if (line[0] is ' ' or '\t' && last is not null)
             {
-                current[last] += " " + line.Trim();
+                if (current[last].Length < MaxFieldLength)
+                {
+                    current[last] += " " + line.Trim(); // a copy each time: without a limit, minutes for a report folded into short lines (BUG-458)
+                }
+
                 continue;
             }
 

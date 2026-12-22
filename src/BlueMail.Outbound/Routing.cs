@@ -24,6 +24,16 @@ public sealed class MxResolver(DnsClient dns)
         return Select(domain, status, mx);
     }
 
+    /// <summary>
+    /// The route from a DNSSEC-secure MX answer. DANE rests on it: the hosts of the ordinary lookup, whose answer nobody signs, were
+    /// used with the "secure" of the other one, so a forged MX led to a stranger's host with TLSA records of its own (BUG-456).
+    /// </summary>
+    public static Route Secured(string domain, DnssecResult mx) => mx.Records.Count > 0
+        ? Select(domain, DnsStatus.Ok, mx.Records.Select(r => r.Data).OfType<MxData>().ToList())
+        : mx.RCode == DnsRCode.NxDomain
+            ? new Route(RouteError.Temporary, [], "the signed zone says the domain does not exist, the resolver gave an MX")
+            : Select(domain, DnsStatus.NoData, []);
+
     public static Route Select(string domain, DnsStatus status, IReadOnlyList<MxData> mx)
     {
         switch (status)

@@ -26,6 +26,19 @@ public class RoutingTests
     }
 
     [Fact]
+    public void The_route_of_a_signed_domain_comes_from_the_signed_answer()
+    {
+        static DnssecResult Mx(DnsRCode code, params MxData[] mx) =>
+            new(DnssecStatus.Secure, code, mx.Select(m => new DnsRecord("x.test.", DnsType.MX, 1, 300, m)).ToList());
+
+        MxResolver.Secured("x.test", Mx(DnsRCode.NoError, new MxData(20, "b.x.test."), new MxData(10, "a.x.test."))).Hosts.Select(h => h.Host)
+            .Should().Equal("a.x.test", "b.x.test");
+        MxResolver.Secured("x.test", Mx(DnsRCode.NoError)).Hosts.Single().Host.Should().Be("x.test", "no MX is proven: the domain itself");
+        MxResolver.Secured("x.test", Mx(DnsRCode.NoError, new MxData(0, "."))).Error.Should().Be(RouteError.NullMx);
+        MxResolver.Secured("x.test", Mx(DnsRCode.NxDomain)).Error.Should().Be(RouteError.Temporary);
+    }
+
+    [Fact]
     public void Mta_sts_policy_parse_and_match()
     {
         var p = StsPolicy.Parse("version: STSv1\r\nmode: enforce\r\nmx: mail.example.com\r\nmx: *.example.net\r\nmax_age: 604800\r\n", "abc")!;

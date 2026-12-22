@@ -161,6 +161,12 @@ public static class TransferDecoding
                             i = j;
                             continue;
                         }
+
+                        // The whole run is text: looking at the rest of it again from each space took minutes (BUG-458).
+                        buf[i..j].CopyTo(output[n..]);
+                        n += j - i;
+                        i = j;
+                        continue;
                     }
 
                     output[n++] = b;

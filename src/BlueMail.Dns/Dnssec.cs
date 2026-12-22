@@ -18,8 +18,21 @@ public sealed record DnssecResult(DnssecStatus Status, DnsRCode RCode, IReadOnly
 /// Used for DANE (RFC 7672) when sending.
 /// </summary>
 [System.Diagnostics.CodeAnalysis.SuppressMessage("Security", "CA5350", Justification = "SHA-1 is required by RFC 4034 (DS digest type 1) and RFC 5155 (NSEC3 hash); it is not used for signatures.")]
-public sealed class DnssecValidator(DnsClient client, Func<DateTimeOffset>? clock = null)
+public sealed class DnssecValidator
 {
+    private readonly Func<string, DnsType, CancellationToken, Task<DnsMessage?>> _query;
+
+    public DnssecValidator(DnsClient client, Func<DateTimeOffset>? clock = null)
+        : this((name, type, ct) => client.QueryDnssecAsync(name, type, ct), clock)
+    {
+    }
+
+    internal DnssecValidator(Func<string, DnsType, CancellationToken, Task<DnsMessage?>> query, Func<DateTimeOffset>? clock = null)
+    {
+        _query = query;
+        _clock = clock ?? (() => DateTimeOffset.UtcNow);
+    }
+
     /// <summary>Root zone trust anchors (IANA root-anchors.xml): KSK-2017 and KSK-2024, SHA-256 DS digests.</summary>
     public static readonly IReadOnlyList<DsData> RootAnchors =
     [
@@ -27,7 +40,7 @@ public sealed class DnssecValidator(DnsClient client, Func<DateTimeOffset>? cloc
         new(38696, 8, 2, Convert.FromHexString("683D2D0ACB8C9B712A1948B27F741219298D0A450D612C483AF444A4C0FB2B16")),
     ];
 
-    private readonly Func<DateTimeOffset> _clock = clock ?? (() => DateTimeOffset.UtcNow);
+    private readonly Func<DateTimeOffset> _clock;
     private readonly ConcurrentDictionary<string, (DateTimeOffset Until, Zone Zone)> _zones = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>Zones kept; expired ones were never dropped, and the names come from the domains mail is sent to (BUG-333).</summary>
@@ -47,50 +60,93 @@ public sealed class DnssecValidator(DnsClient client, Func<DateTimeOffset>? cloc
 
     private sealed record Zone(string Name, DnssecStatus Status, IReadOnlyList<DnsRecord> Keys, string? Reason = null);
 
+    /// <summary>Aliases followed for one question.</summary>
+    private const int MaxAliases = 8;
+
+    // Work a hostile zone can ask for (BUG-457): signatures times keys with one tag (KeyTrap, CVE-2023-50387) and hash rounds
+    // of NSEC3 (CVE-2023-50868; RFC 9276 3.2 lets a validator treat such zones as insecure). Real zones need far less.
+    private const int MaxSignatures = 8;
+    private const int MaxKeysPerSignature = 4;
+    private const int MaxZoneKeys = 64;
+    private const int MaxDenialRecords = 16;
+    private const int MaxNsec3Iterations = 150;
+
     public async Task<DnssecResult> ResolveAsync(string name, DnsType type, CancellationToken ct = default)
     {
-        var qname = Norm(name);
+        try
+        {
+            return await ResolveAsync(Norm(name), type, MaxAliases, ct);
+        }
+        catch (ArgumentException e)
+        {
+            return new DnssecResult(DnssecStatus.Bogus, DnsRCode.ServFail, [], "unusable name in the answer: " + e.Message);
+        }
+    }
+
+    /// <summary>
+    /// Only records of the name asked count, or of the name its signed aliases lead to. Every signed record in the answer used to:
+    /// someone between us and the zone could answer with the TLSA records of a zone of their own, or with any other signed record
+    /// of the zone, which passed as "no TLSA" (BUG-456).
+    /// </summary>
+    private async Task<DnssecResult> ResolveAsync(string qname, DnsType type, int aliases, CancellationToken ct)
+    {
         var zone = await ZoneOfAsync(qname, ct);
         if (zone.Status != DnssecStatus.Secure)
         {
-            var plain = await client.QueryDnssecAsync(qname, type, ct);
+            var plain = await _query(qname, type, ct);
             return new DnssecResult(zone.Status, plain?.RCode ?? DnsRCode.ServFail, plain?.Answers.Where(r => r.Type == type).ToList() ?? [], zone.Reason);
         }
 
-        var msg = await client.QueryDnssecAsync(qname, type, ct);
+        var msg = await _query(qname, type, ct);
         if (msg is null)
         {
             return new DnssecResult(DnssecStatus.Indeterminate, DnsRCode.ServFail, [], "no answer");
         }
 
-        var records = msg.Answers.Where(r => r.Type == type).ToList();
-        if (msg.RCode == DnsRCode.NoError && msg.Answers.Any(r => r.Type != DnsType.RRSIG))
+        var current = qname;
+        while (true)
         {
-            // Every RRset of the answer (CNAME chain included) must verify with the keys of its own zone.
-            foreach (var set in msg.Answers.Where(r => r.Type != DnsType.RRSIG).GroupBy(r => (Norm(r.Name), r.Type)))
+            var records = msg.Answers.Where(r => r.Type == type && NameEq(r.Name, current)).ToList();
+            if (records.Count > 0)
             {
-                var owner = set.Key.Item1;
-                var z = NameEq(owner, qname) ? zone : await ZoneOfAsync(owner, ct);
-                if (z.Status == DnssecStatus.Insecure)
-                {
-                    return new DnssecResult(DnssecStatus.Insecure, msg.RCode, records, "CNAME into an insecure zone");
-                }
-
-                string? why = z.Reason;
-                if (z.Status != DnssecStatus.Secure || !Verify(set.ToList(), Sigs(msg.Answers, owner, set.Key.Type), z, out why))
-                {
-                    return new DnssecResult(DnssecStatus.Bogus, msg.RCode, records, $"{owner} {set.Key.Type}: {why}");
-                }
+                return Verify(records, Sigs(msg.Answers, current, type), zone, out var why)
+                    ? new DnssecResult(DnssecStatus.Secure, msg.RCode, records)
+                    : new DnssecResult(DnssecStatus.Bogus, msg.RCode, records, $"{current} {type}: {why}");
             }
 
-            return new DnssecResult(DnssecStatus.Secure, msg.RCode, records);
+            var alias = msg.Answers.Where(r => r.Type == DnsType.CNAME && NameEq(r.Name, current)).ToList();
+            if (alias.Count == 0)
+            {
+                break;
+            }
+
+            if (!Verify(alias, Sigs(msg.Answers, current, DnsType.CNAME), zone, out var whyNot))
+            {
+                return new DnssecResult(DnssecStatus.Bogus, msg.RCode, [], $"{current} CNAME: {whyNot}");
+            }
+
+            if (aliases-- == 0)
+            {
+                return new DnssecResult(DnssecStatus.Bogus, msg.RCode, [], "too many aliases from " + qname);
+            }
+
+            current = Norm((string)alias[0].Data);
+            zone = await ZoneOfAsync(current, ct);
+            if (zone.Status != DnssecStatus.Secure)
+            {
+                return new DnssecResult(zone.Status, msg.RCode, msg.Answers.Where(r => r.Type == type && NameEq(r.Name, current)).ToList(),
+                    zone.Reason ?? "CNAME into an insecure zone");
+            }
+        }
+
+        if (current != qname)
+        {
+            return await ResolveAsync(current, type, aliases, ct); // the answer stops at an alias: ask for its target
         }
 
         // No data: the denial must be proven by the zone (RFC 4035 5.4, RFC 5155 8).
-        var proof = Denial(msg, qname, type, zone);
-        return proof is null
-            ? new DnssecResult(DnssecStatus.Secure, msg.RCode, [])
-            : new DnssecResult(DnssecStatus.Bogus, msg.RCode, [], proof);
+        var (status, reason) = Denial(msg, qname, type, zone);
+        return new DnssecResult(status, msg.RCode, [], reason);
     }
 
     // ---------------- chain of trust ----------------
@@ -145,7 +201,7 @@ public sealed class DnssecValidator(DnsClient client, Func<DateTimeOffset>? cloc
             return hit.Zone.Name == child || hit.Zone.Status != DnssecStatus.Secure ? hit.Zone : parent;
         }
 
-        var msg = await client.QueryDnssecAsync(child, DnsType.DS, ct);
+        var msg = await _query(child, DnsType.DS, ct);
         if (msg is null)
         {
             return new Zone(child, DnssecStatus.Indeterminate, [], "no answer for DS " + child);
@@ -202,13 +258,13 @@ public sealed class DnssecValidator(DnsClient client, Func<DateTimeOffset>? cloc
     /// <summary>DNSKEY of a zone, authenticated by one of the DS digests; the key set must be signed by a key the DS names.</summary>
     private async Task<Zone> KeysAsync(string zone, IReadOnlyList<DsData> ds, CancellationToken ct)
     {
-        var usable = ds.Where(d => SupportedAlgorithm(d.Algorithm) && d.DigestType is 1 or 2 or 4).ToList();
+        var usable = ds.Where(d => SupportedAlgorithm(d.Algorithm) && d.DigestType is 1 or 2 or 4).Take(MaxSignatures).ToList();
         if (usable.Count == 0)
         {
             return new Zone(zone, DnssecStatus.Insecure, [], "no supported algorithm in DS of " + zone); // RFC 4035 5.2
         }
 
-        var msg = await client.QueryDnssecAsync(zone, DnsType.DNSKEY, ct);
+        var msg = await _query(zone, DnsType.DNSKEY, ct);
         var keys = msg?.Answers.Where(r => r.Type == DnsType.DNSKEY && NameEq(r.Name, zone)).ToList() ?? [];
         if (keys.Count == 0)
         {
@@ -216,6 +272,11 @@ public sealed class DnssecValidator(DnsClient client, Func<DateTimeOffset>? cloc
             return zone == "."
                 ? new Zone(zone, DnssecStatus.Indeterminate, [], "the resolver returns no DNSSEC data for the root")
                 : new Zone(zone, DnssecStatus.Bogus, [], "no DNSKEY for " + zone);
+        }
+
+        if (keys.Count > MaxZoneKeys)
+        {
+            return new Zone(zone, DnssecStatus.Bogus, [], "too many DNSKEY records in " + zone);
         }
 
         var entry = keys.Where(k => usable.Any(d => Matches(d, zone, k))).ToList();
@@ -255,6 +316,11 @@ public sealed class DnssecValidator(DnsClient client, Func<DateTimeOffset>? cloc
         var nsec3 = msg.Authority.Where(r => r.Type == DnsType.NSEC3).ToList();
         if (nsec3.Count > 0)
         {
+            if (nsec3.Count > MaxDenialRecords)
+            {
+                return (false, false, false, "too many NSEC3 records");
+            }
+
             foreach (var n in nsec3)
             {
                 if (!Verify([n], Sigs(msg.Authority, Norm(n.Name), DnsType.NSEC3), parent, out var why))
@@ -264,6 +330,11 @@ public sealed class DnssecValidator(DnsClient client, Func<DateTimeOffset>? cloc
             }
 
             var p = (Nsec3Data)nsec3[0].Data;
+            if (p.Iterations > MaxNsec3Iterations)
+            {
+                return (true, false, true, null); // insecure below, like an unsigned delegation (RFC 9276 3.2)
+            }
+
             var h = Nsec3Hash(child, p.Salt, p.Iterations);
             foreach (var n in nsec3)
             {
@@ -297,8 +368,28 @@ public sealed class DnssecValidator(DnsClient client, Func<DateTimeOffset>? cloc
     private static bool IsCut(IReadOnlySet<DnsType> types) =>
         types.Contains(DnsType.NS) && !types.Contains(DnsType.SOA) && types.All(t => t is DnsType.NS or DnsType.DS or DnsType.NSEC or DnsType.RRSIG);
 
+    /// <summary>Whether the zone proves the NODATA / NXDOMAIN answer: secure, or bogus with the reason, or insecure for costly NSEC3.</summary>
+    private (DnssecStatus Status, string? Reason) Denial(DnsMessage msg, string qname, DnsType type, Zone zone)
+    {
+        var nsec3 = msg.Authority.Where(r => r.Type == DnsType.NSEC3).ToList();
+        if (msg.Authority.Count(r => r.Type is DnsType.NSEC or DnsType.NSEC3) > MaxDenialRecords)
+        {
+            return (DnssecStatus.Bogus, "too many NSEC/NSEC3 records");
+        }
+
+        if (nsec3.Count > 0 && ((Nsec3Data)nsec3[0].Data).Iterations > MaxNsec3Iterations)
+        {
+            return Verify([nsec3[0]], Sigs(msg.Authority, Norm(nsec3[0].Name), DnsType.NSEC3), zone, out var unsigned)
+                ? (DnssecStatus.Insecure, "NSEC3 with too many iterations (RFC 9276)")
+                : (DnssecStatus.Bogus, unsigned);
+        }
+
+        var problem = DenialProblem(msg, qname, type, zone);
+        return (problem is null ? DnssecStatus.Secure : DnssecStatus.Bogus, problem);
+    }
+
     /// <summary>Null when the NODATA / NXDOMAIN answer is proven, otherwise why not.</summary>
-    private string? Denial(DnsMessage msg, string qname, DnsType type, Zone zone)
+    private string? DenialProblem(DnsMessage msg, string qname, DnsType type, Zone zone)
     {
         var auth = msg.Authority;
         foreach (var set in auth.Where(r => r.Type is DnsType.NSEC or DnsType.NSEC3).GroupBy(r => (Norm(r.Name), r.Type)))
@@ -335,7 +426,8 @@ public sealed class DnssecValidator(DnsClient client, Func<DateTimeOffset>? cloc
         }
 
         var p = (Nsec3Data)nsec3[0].Data;
-        byte[] H(string n) => Nsec3Hash(n, p.Salt, p.Iterations);
+        var hashes = new Dictionary<string, byte[]>(StringComparer.Ordinal);
+        byte[] H(string n) => hashes.TryGetValue(n, out var known) ? known : hashes[n] = Nsec3Hash(n, p.Salt, p.Iterations);
         if (msg.RCode == DnsRCode.NoError)
         {
             var match = nsec3.FirstOrDefault(n => OwnerHash(n).SequenceEqual(H(qname)));
@@ -381,7 +473,7 @@ public sealed class DnssecValidator(DnsClient client, Func<DateTimeOffset>? cloc
     {
         why = sigs.Count == 0 ? "unsigned" : "no valid signature";
         var now = (uint)_clock().ToUnixTimeSeconds();
-        foreach (var sig in sigs)
+        foreach (var sig in sigs.Take(MaxSignatures))
         {
             if (!NameEq(sig.SignerName, zone.Name))
             {
@@ -395,7 +487,7 @@ public sealed class DnssecValidator(DnsClient client, Func<DateTimeOffset>? cloc
                 continue;
             }
 
-            foreach (var key in zone.Keys.Where(k => k.Data is DnskeyData d && d.Algorithm == sig.Algorithm && d.IsZoneKey && KeyTag(k) == sig.KeyTag))
+            foreach (var key in zone.Keys.Where(k => k.Data is DnskeyData d && d.Algorithm == sig.Algorithm && d.IsZoneKey && KeyTag(k) == sig.KeyTag).Take(MaxKeysPerSignature))
             {
                 if (Check(rrset, sig, (DnskeyData)key.Data))
                 {
@@ -453,8 +545,13 @@ public sealed class DnssecValidator(DnsClient client, Func<DateTimeOffset>? cloc
             {
                 case 8:
                     {
+                        if (RsaKey(key.PublicKey) is not { } parameters)
+                        {
+                            return false;
+                        }
+
                         using var rsa = RSA.Create();
-                        rsa.ImportParameters(RsaKey(key.PublicKey));
+                        rsa.ImportParameters(parameters);
                         return rsa.VerifyData(signed, sig.Signature, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
                     }
 
@@ -485,9 +582,14 @@ public sealed class DnssecValidator(DnsClient client, Func<DateTimeOffset>? cloc
         }
     }
 
-    /// <summary>RSA public key in DNSKEY format (RFC 3110 2).</summary>
-    private static RSAParameters RsaKey(byte[] k)
+    /// <summary>RSA public key in DNSKEY format (RFC 3110 2); null when broken or outside 1024 to 4096 bits (RFC 5702 2.1), an exponent over 8 bytes included.</summary>
+    private static RSAParameters? RsaKey(byte[] k)
     {
+        if (k.Length < 3)
+        {
+            return null; // read past its end: an exception ended the delivery attempt (BUG-457)
+        }
+
         int expLen, off;
         if (k[0] == 0)
         {
@@ -498,6 +600,11 @@ public sealed class DnssecValidator(DnsClient client, Func<DateTimeOffset>? cloc
         {
             expLen = k[0];
             off = 1;
+        }
+
+        if (expLen is 0 or > 8 || k.Length - off - expLen is < 128 or > 513)
+        {
+            return null;
         }
 
         return new RSAParameters { Exponent = k[off..(off + expLen)], Modulus = k[(off + expLen)..] };
