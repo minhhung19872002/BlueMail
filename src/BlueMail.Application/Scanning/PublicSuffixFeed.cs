@@ -56,6 +56,8 @@ public sealed class PublicSuffixFeed(IAmazonS3 s3, IConfiguration config, ILogge
     {
         using var client = handler is null ? new HttpClient() : new HttpClient(handler, disposeHandler: false);
         client.Timeout = TimeSpan.FromSeconds(60);
+        // The whole body is read by SendAsync: within the time above and this size, also when the answer names no length (BUG-475).
+        client.MaxResponseContentBufferSize = PublicSuffixList.MaxBytes;
         using var req = new HttpRequestMessage(HttpMethod.Get, url);
         req.Headers.UserAgent.ParseAdd("BlueMail-PSL/1.0");
         if (_lastModified is { } since)
@@ -63,19 +65,13 @@ public sealed class PublicSuffixFeed(IAmazonS3 s3, IConfiguration config, ILogge
             req.Headers.IfModifiedSince = since;
         }
 
-        using var res = await client.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct);
+        using var res = await client.SendAsync(req, ct);
         if (res.StatusCode == HttpStatusCode.NotModified)
         {
             return false;
         }
 
         res.EnsureSuccessStatusCode();
-        if (res.Content.Headers.ContentLength > PublicSuffixList.MaxBytes)
-        {
-            log.LogWarning("Public Suffix List download refused: {Bytes} bytes is too large", res.Content.Headers.ContentLength);
-            return false;
-        }
-
         var text = await res.Content.ReadAsStringAsync(ct);
         if (PublicSuffixList.TryParseDownloaded(text) is not { } list)
         {
