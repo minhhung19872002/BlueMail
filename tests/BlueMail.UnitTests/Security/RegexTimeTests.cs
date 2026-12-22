@@ -54,6 +54,24 @@ public sealed class RegexTimeTests
         Encoding.ASCII.GetString(decoded).Should().Be(new string(' ', Size) + "a\r\nb");
     }
 
+    /// <summary>Encoded words that never end were each looked at to the end of the field; a message has many such fields (BUG-480).</summary>
+    [Theory]
+    [InlineData("=?a?B?x", "")]
+    [InlineData("=?a?Q?x", " ?=")]
+    [InlineData("=?a", "")]
+    [InlineData("=?a?Q?x ", "?=")]
+    public void Encoded_words_without_an_end_are_read_quickly(string unit, string end)
+    {
+        var field = Repeat(unit)[..(250 * 1024 / unit.Length * unit.Length)] + end;
+        Quick(() =>
+        {
+            for (var i = 0; i < 20; i++)
+            {
+                BlueMail.Mime.EncodedWords.Decode(field).Should().HaveLength(field.Length);
+            }
+        });
+    }
+
     [Fact]
     public void A_report_folded_into_very_many_lines_is_read_quickly()
     {

@@ -7,5 +7,6 @@
   <ItemGroup>
     <InternalsVisibleTo Include="BlueMail.IntegrationTests" />
     <InternalsVisibleTo Include="BlueMail.UnitTests" />
+    <InternalsVisibleTo Include="BlueMail.FuzzTests" />
   </ItemGroup>
 </Project>

@@ -26,6 +26,7 @@ public static class EncodedWords
         string? pendingCharset = null;
         var pendingWhitespace = new StringBuilder();
         var i = 0;
+        var ahead = new Ahead();
 
         void Flush()
         {
@@ -39,7 +40,7 @@ public static class EncodedWords
 
         while (i < text.Length)
         {
-            if (TryReadWord(text, i, out var end, out var charset, out var bytes))
+            if (TryReadWord(text, i, ref ahead, out var end, out var charset, out var bytes))
             {
                 if (pendingCharset is not null && !string.Equals(pendingCharset, charset, StringComparison.OrdinalIgnoreCase))
                 {
@@ -82,7 +83,43 @@ public static class EncodedWords
         return sb.ToString();
     }
 
-    private static bool TryReadWord(string s, int start, out int end, out string charset, out byte[] bytes)
+    /// <summary>
+    /// The next "?=" and the next blank from a place on, looked for once: words that never end were each followed to the end of
+    /// the field, seconds for one field of a stranger's message (BUG-480).
+    /// </summary>
+    private struct Ahead
+    {
+        private int _close = -1;
+        private int _blank = -1;
+
+        public Ahead()
+        {
+        }
+
+        public int Close(string s, int from)
+        {
+            if (_close < from)
+            {
+                var at = s.IndexOf("?=", from, StringComparison.Ordinal);
+                _close = at < 0 ? int.MaxValue : at;
+            }
+
+            return _close;
+        }
+
+        public int Blank(string s, int from)
+        {
+            if (_blank < from)
+            {
+                var at = s.AsSpan(from).IndexOfAny(' ', '\t');
+                _blank = at < 0 ? int.MaxValue : from + at;
+            }
+
+            return _blank;
+        }
+    }
+
+    private static bool TryReadWord(string s, int start, ref Ahead ahead, out int end, out string charset, out byte[] bytes)
     {
         end = start;
         charset = "";
@@ -104,17 +141,13 @@ public static class EncodedWords
             return false;
         }
 
-        var close = s.IndexOf("?=", q1 + 3, StringComparison.Ordinal);
-        if (close < 0)
+        var close = ahead.Close(s, q1 + 3);
+        if (close == int.MaxValue || ahead.Blank(s, q1 + 3) < close)
         {
             return false;
         }
 
         var payload = s.AsSpan(q1 + 3, close - q1 - 3);
-        if (payload.IndexOfAny(' ', '\t') >= 0)
-        {
-            return false;
-        }
 
         charset = s[(start + 2)..q1];
         var star = charset.IndexOf('*', StringComparison.Ordinal); // RFC 2231 language suffix: =?utf-8*vi?B?...?=

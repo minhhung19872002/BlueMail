@@ -113,6 +113,13 @@ public sealed class MutationFuzzTests
                 Encoding.ASCII.GetBytes("Authentication-Results: mx.fuzz.test.evil; spf=pass\r\nAuthentication-Results:\r\n\r\n"),
             ],
             "smime" => FuzzTargets.SmimeSeeds(),
+            "fetch" =>
+            [
+                .. corpus,
+                Encoding.ASCII.GetBytes("From: a@x.test\r\nContent-Type: multipart/mixed; boundary=a\r\n\r\n--a\r\nContent-Type: multipart/alternative; boundary=b\r\n\r\n--b\r\n\r\none\r\n--b--\r\n--a\r\nContent-Type: message/rfc822\r\n\r\nSubject: in\r\nContent-Type: multipart/mixed; boundary=a\r\n\r\n--a\r\n\r\ntwo\r\n--a--\r\n--a--\r\n"),
+                Encoding.ASCII.GetBytes("/INBOX;UIDVALIDITY=385759045/;UID=20/;SECTION=1.2/;PARTIAL=0.1024"),
+            ],
+            "mbox" => [.. corpus.Select(m => (byte[])[.. "From an@x.test Mon Nov  2 09:15:00 2026\r\n"u8, .. m, .. "\n>From x\n\nFrom b@y.test Tue Nov  3 09:15:00 2026\n"u8, .. m])],
             "records" =>
             [
                 .. new[]

@@ -39,7 +39,65 @@ public static class FuzzTargets
         new("records", Records, []),
         new("spam", Spam, []),
         new("smime", Smime, []),
+        new("fetch", Fetch, []),
+        new("mbox", MboxFile, []),
     ];
+
+    /// <summary>
+    /// What IMAP FETCH and URLFETCH build from a stored message of a stranger: envelope, body structures, and every section a
+    /// program may ask for. A throw here would make the message (and the whole FETCH) unreadable in the mail program.
+    /// </summary>
+    private static void Fetch(byte[] data)
+    {
+        var f = new BlueMail.Imap.ImapMessageFormat(data);
+        using var w = new BlueMail.Protocols.Imap.ImapResponseWriter(Stream.Null);
+        f.Envelope(w);
+        f.BodyStructure(w, false);
+        f.BodyStructure(w, true);
+        foreach (var part in (string[])["", "1", "2", "3", "1.1", "1.2", "2.1", "2.2", "1.1.1", "2.1.1"])
+        {
+            var dot = part.Length == 0 ? "" : part + ".";
+            foreach (var section in (string[])[part, dot + "HEADER", dot + "TEXT", dot + "MIME", dot + "HEADER.FIELDS (FROM SUBJECT)", dot + "HEADER.FIELDS.NOT (FROM)"])
+            {
+                if (f.Section(section) is { } bytes && bytes.Length > data.Length + 4)
+                {
+                    throw new InvalidOperationException($"fetch: section '{section}' has {bytes.Length} of {data.Length} bytes");
+                }
+            }
+
+            var decoded = f.Binary(part, out _);
+            _ = f.PartStructure(w, part);
+            _ = f.PartStructure(w, part, decoded);
+        }
+
+        if (data.Length < 4096)
+        {
+            var text = Encoding.UTF8.GetString(data);
+            _ = BlueMail.Imap.ImapUrl.TryParse(text);
+            _ = BlueMail.Imap.ImapUrl.TryParse("imap://an@bluemail.test/INBOX;UIDVALIDITY=1/;UID=7/;SECTION=1.2/;PARTIAL=0.10;EXPIRE=2026-12-31T00:00:00Z;URLAUTH=" + text);
+        }
+    }
+
+    /// <summary>An uploaded mbox file: every entry stays within the limit and the reader always ends.</summary>
+    private static void MboxFile(byte[] data)
+    {
+        const int Max = 64 * 1024;
+        Read().GetAwaiter().GetResult();
+        async Task Read()
+        {
+            long last = -1;
+            await foreach (var entry in Mbox.ReadAsync(new MemoryStream(data), Max, () => new MemoryStream(), default))
+            {
+                await using var body = entry.Body;
+                if (entry.Offset < last || (!entry.TooLarge && body is { Length: > Max + 2 }))
+                {
+                    throw new InvalidOperationException($"mbox: entry at {entry.Offset} after {last}, {body?.Length} bytes");
+                }
+
+                last = entry.Offset;
+            }
+        }
+    }
 
     private static readonly Lazy<(BlueMail.UnitTests.SecureMail.TestPki Pki, System.Security.Cryptography.X509Certificates.X509Certificate2 Reader)> SmimePki =
         new(() =>

@@ -20,6 +20,7 @@
 - Sau BUG-250..258: fuzz `smtp` 60 giây (seed 20261221), `imap` và `dkim` 90 giây (seed 20261222) sạch; interop DKIM với dkimpy 10/10.
 - Fuzz 17 đích × 240 giây với seed 20261221 sạch (2026-12-21, sau BUG-360..366, gồm MX đổi thứ tự feedback).
 - Fuzz 17 đích × 30 giây với seed 20261220 sạch (2026-12-20); e2e đủ bộ (trừ org-apps, migration-real) xanh ở 1366/375 px sau react-router 7.
+- BUG-479..480: một thư có ranh giới lồng nhau giống nhau không còn làm ngắt kết nối IMAP; thư nhiều phần và tiêu đề có nhiều đoạn mã hóa dở dang được đọc nhanh. Thêm fuzz `fetch` và `mbox`.
 - BUG-476..478: thư có phần tiêu đề quá lớn bị từ chối hẳn thay vì gửi lại mãi; câu trả lời OCSP không ghi hạn chỉ dùng trong một ngày; hỏi trạng thái tệp đang quét không còn lỗi 500.
 - BUG-475: tải danh sách tên miền công cộng có giới hạn dung lượng và thời gian thật. Đã rà các chỗ đọc cả tệp hay cả câu trả lời vào bộ nhớ: IMAP, mbox và tải lên đều có giới hạn.
 - BUG-474: lời mời họp có ngày giờ ngoài phạm vi vẫn mở được; `UNTIL=99991231` được hiểu là lặp không có ngày kết thúc.

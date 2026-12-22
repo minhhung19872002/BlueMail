@@ -77,6 +77,40 @@ public class ImapBinaryTests
         ImapSession.WithoutNul(Message).Should().BeSameAs(Message, "messages without NUL stay as they are");
     }
 
+    /// <summary>A stranger's message whose inner boundary starts like the outer closing line ended the connection at every FETCH (BUG-479).</summary>
+    [Theory]
+    [InlineData("a", "a--x")]
+    [InlineData("a", "a--")]
+    [InlineData("a", "a")]
+    [InlineData("a", "ab")]
+    public void Boundaries_that_look_alike_keep_every_part_readable(string outer, string inner)
+    {
+        var raw = Encoding.ASCII.GetBytes($"From: a@x.test\r\nContent-Type: multipart/mixed; boundary=\"{outer}\"\r\n\r\n--{outer}\r\nContent-Type: multipart/mixed; boundary=\"{inner}\"\r\n\r\npreamble\r\n"
+            + $"--{inner}\r\nContent-Type: multipart/mixed; boundary=\"c\"\r\n\r\n--c\r\n\r\none\r\n--c\r\n\r\ntwo\r\n--c--\r\n--{inner}--\r\n--{outer}--\r\n");
+        var f = new ImapMessageFormat(raw);
+        using var w = new BlueMail.Protocols.Imap.ImapResponseWriter(Stream.Null);
+        f.BodyStructure(w, true);
+        Encoding.ASCII.GetString(f.Section("1.1.1")!).Should().Be("one");
+        Encoding.ASCII.GetString(f.Section("1.1.2")!).Should().Be("two");
+    }
+
+    /// <summary>Boundary lines after a bare LF were searched for from the start of the message for each part: minutes of CPU (BUG-479).</summary>
+    [Fact]
+    public void Many_parts_after_bare_line_feeds_do_not_take_minutes()
+    {
+        var sb = new StringBuilder("From: a@x.test\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n");
+        for (var i = 0; i < 9_000; i++)
+        {
+            sb.Append("--b\n\n").Append('-', 4_000).Append('\n');
+        }
+
+        var raw = Encoding.ASCII.GetBytes(sb.Append("--b--\n").ToString());
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        var f = new ImapMessageFormat(raw);
+        watch.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(3));
+        f.Section("2")!.Length.Should().Be(4_000);
+    }
+
     [Fact]
     public void Missing_parts_are_null_and_unknown_encodings_are_reported()
     {

@@ -39,15 +39,17 @@ public sealed class ImapMessageFormat
                 long childEnd;
                 if (i + 1 < e.Children.Count)
                 {
-                    var next = e.Children[i + 1].HeaderOffset;
-                    var at = raw.AsSpan(0, (int)Math.Min(next, raw.LongLength)).LastIndexOf(delimiter);
-                    childEnd = at >= 0 ? at : e.Children[i].BodyEndOffset;
+                    var from = SearchStart(e.Children[i]);
+                    var next = (int)Math.Min(e.Children[i + 1].HeaderOffset, raw.LongLength);
+                    var at = next > from ? raw.AsSpan(from, next - from).LastIndexOf(delimiter) : -1;
+                    childEnd = at >= 0 ? from + at : e.Children[i].BodyEndOffset;
                 }
                 else
                 {
-                    var from = (int)Math.Min(e.Children[i].BodyOffset, raw.LongLength);
+                    var from = SearchStart(e.Children[i]);
+                    var limit = (int)Math.Min(end, raw.LongLength);
                     var close = Encoding.ASCII.GetBytes("\r\n--" + boundary + "--");
-                    var at = raw.AsSpan(from, (int)(Math.Min(end, raw.LongLength) - from)).IndexOf(close);
+                    var at = limit > from ? raw.AsSpan(from, limit - from).IndexOf(close) : -1;
                     childEnd = at >= 0 ? from + at : e.Children[i].BodyEndOffset;
                 }
 
@@ -59,6 +61,13 @@ public sealed class ImapMessageFormat
             Assign(e.Children[0], end);
         }
     }
+
+    /// <summary>
+    /// Where the boundary line after a part can be at the earliest: the line break before the place the parser stopped. Looking in
+    /// the part itself took a nested boundary that starts alike for the end (a negative length, and every FETCH of the message
+    /// ended the connection), and looking from the start of the message for each part cost minutes (BUG-479).
+    /// </summary>
+    private int SearchStart(MimeEntity e) => (int)Math.Clamp(e.BodyEndOffset - 2, 0, raw.LongLength);
 
     private long End(MimeEntity e) => _ends.TryGetValue(e, out var v) ? v : e.BodyEndOffset;
 
