@@ -73,6 +73,103 @@ public class CalendarTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task Invitations_meet_the_posting_rules_of_groups_the_other_organisations_policies_and_blocked_senders()
+    {
+        // BUG-422: invitations go out by SystemMail, which delivered straight to the mailboxes: past a group closed to outsiders or
+        // moderated, past the recipient organisation's inbound rules, and into the Inbox of someone who blocked the sender.
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        using var admin = await Client("lan@bluemail.test");
+        using var mei = await Client("mei@bluemail.test");
+        using var tomas = await Client("tomas@acme.test");
+        using var ngoc = await Client("ngoc@bluemail.test");
+        var address = $"kin-{tag}@bluemail.test";
+        object Group(bool moderated) => new { email = address, name = "Kín " + tag, description = (string?)null, whoCanPost = "ANYONE", allowExternal = false, moderated };
+        var gid = (await Data(await admin.PostAsJsonAsync("/api/v1/admin/groups", Group(false)))).GetGuid();
+        (await admin.PostAsJsonAsync($"/api/v1/admin/groups/{gid}/members", new { email = "mei@bluemail.test", role = "MEMBER" })).EnsureSuccessStatusCode();
+        var rule = (await Data(await admin.PostAsJsonAsync("/api/v1/admin/routing-rules", new
+        {
+            name = "REJECT " + tag, direction = "INBOUND", condition = new { subjectContains = "reject-" + tag }, action = new { type = "REJECT" }, isEnabled = true,
+        }))).GetGuid();
+
+        async Task Invite(HttpClient from, string summary, string guest)
+        {
+            var start = DateTimeOffset.UtcNow.AddDays(6);
+            (await from.PostAsJsonAsync("/api/v1/calendar/events", new
+            {
+                summary, start, end = start.AddMinutes(30), allDay = false, timeZone = "UTC", attendees = new[] { new { name = (string?)null, address = guest } },
+            })).EnsureSuccessStatusCode();
+        }
+
+        async Task<List<string?>> LabelsOf(string text)
+        {
+            await using var scope = stack.ApiScope();
+            var db = scope.ServiceProvider.GetRequiredService<BlueMail.Infrastructure.Persistence.BlueMailDbContext>();
+            return await (from m in db.Messages.IgnoreQueryFilters()
+                          join b in db.Mailboxes.IgnoreQueryFilters() on m.MailboxId equals b.Id
+                          join u in db.Users.IgnoreQueryFilters() on b.OwnerId equals u.Id
+                          join ml in db.MessageLabels.IgnoreQueryFilters() on m.Id equals ml.MessageId
+                          join l in db.Labels.IgnoreQueryFilters() on ml.LabelId equals l.Id
+                          where u.PrimaryEmail == "mei@bluemail.test" && m.Subject != null && m.Subject!.Contains(text)
+                          select l.SystemKey).ToListAsync();
+        }
+
+        try
+        {
+            var began = DateTimeOffset.UtcNow;
+            await Invite(tomas, "direct-" + tag, "mei@bluemail.test");
+            (await LabelsOf("direct-" + tag)).Should().Contain("INBOX", "nothing stands against it");
+            await Invite(ngoc, "inside-" + tag, address);
+            (await LabelsOf("inside-" + tag)).Should().Contain("INBOX", "colleagues may post to the group");
+
+            await Invite(tomas, "closed-" + tag, address);
+            (await LabelsOf("closed-" + tag)).Should().BeEmpty("the group is closed to outsiders");
+            await Invite(tomas, "reject-" + tag, "mei@bluemail.test");
+            (await LabelsOf("reject-" + tag)).Should().BeEmpty("the organisation rejects it");
+            await using (var scope = stack.ApiScope())
+            {
+                var db = scope.ServiceProvider.GetRequiredService<BlueMail.Infrastructure.Persistence.BlueMailDbContext>();
+                (await db.MailLog.IgnoreQueryFilters().AnyAsync(l => l.EnvelopeFrom == "tomas@acme.test" && l.Rcpt == "mei@bluemail.test" && l.OccurredAt >= began
+                        && l.Status == BlueMail.Domain.Admin.MailLogStatus.Bounced && l.SmtpResponse!.StartsWith("550 5.7.1 Rejected")))
+                    .Should().BeTrue("the sender's organisation sees why it did not arrive");
+
+                // A forward posts as the person whose rule forwards it, not as the From, which its writer chose.
+                var mail = scope.ServiceProvider.GetRequiredService<BlueMail.Application.Features.Rules.SystemMail>();
+                var tenant = await db.Users.IgnoreQueryFilters().Where(u => u.PrimaryEmail == "tomas@acme.test").Select(u => u.TenantId).SingleAsync();
+                Task<bool> Forward(string by, string subject) => mail.SendAsync(tenant, null, "srs@acme.test", address, System.Text.Encoding.ASCII.GetBytes(
+                    $"From: ngoc@bluemail.test\r\nTo: tomas@acme.test\r\nSubject: {subject}\r\nMessage-ID: <{Guid.NewGuid():N}@acme.test>\r\n\r\nx\r\n"),
+                    notification: false, null, null, default, postedBy: by);
+                (await Forward("tomas@acme.test", "forged-" + tag)).Should().BeFalse("tomas may not post to the group");
+                (await LabelsOf("forged-" + tag)).Should().BeEmpty();
+                (await Forward("ngoc@bluemail.test", "passed-" + tag)).Should().BeTrue();
+                (await LabelsOf("passed-" + tag)).Should().Contain("INBOX");
+            }
+
+
+            (await admin.PutAsJsonAsync($"/api/v1/admin/groups/{gid}", Group(true))).EnsureSuccessStatusCode();
+            await Invite(ngoc, "moderated-" + tag, address);
+            (await LabelsOf("moderated-" + tag)).Should().BeEmpty("a moderator lets it through first");
+            await using (var scope = stack.ApiScope())
+            {
+                var db = scope.ServiceProvider.GetRequiredService<BlueMail.Infrastructure.Persistence.BlueMailDbContext>();
+                (await db.Quarantine.IgnoreQueryFilters().CountAsync(q => q.Subject != null && q.Subject.Contains("moderated-" + tag) && q.Reason == "group_moderation")).Should().Be(1);
+            }
+
+            await Data(await mei.PostAsJsonAsync("/api/v1/mail/blocked", new { addressOrDomain = "tomas@acme.test" }));
+            await Invite(tomas, "blocked-" + tag, "mei@bluemail.test");
+            (await LabelsOf("blocked-" + tag)).Should().Contain("SPAM").And.NotContain("INBOX", "mei blocked the sender");
+        }
+        finally
+        {
+            await using var scope = stack.ApiScope();
+            var db = scope.ServiceProvider.GetRequiredService<BlueMail.Infrastructure.Persistence.BlueMailDbContext>();
+            await db.BlockedSenders.IgnoreQueryFilters().Where(b => b.AddressOrDomain == "tomas@acme.test").ExecuteDeleteAsync();
+            await db.Quarantine.IgnoreQueryFilters().Where(q => q.Subject != null && q.Subject.Contains(tag)).ExecuteDeleteAsync();
+            await admin.DeleteAsync($"/api/v1/admin/routing-rules/{rule}");
+            await admin.DeleteAsync($"/api/v1/admin/groups/{gid}");
+        }
+    }
+
+    [Fact]
     public async Task Weekly_meeting_invite_answer_skip_one_and_cancel()
     {
         using var lucas = await Client("lucas@acme.test");

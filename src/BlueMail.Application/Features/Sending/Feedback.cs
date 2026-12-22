@@ -304,9 +304,18 @@ public sealed class FeedbackProcessor(IServiceProvider sp, BlueMailDbContext db,
         else if (report.OriginalMessageId is { } rfcId)
         {
             var rcpt = report.OriginalRcpt?.ToLowerInvariant();
-            msg = await db.OutboundMessages.IgnoreQueryFilters().AsNoTracking()
-                .Where(m => m.RfcMessageId == rfcId && (rcpt == null || db.OutboundRecipients.IgnoreQueryFilters().Any(r => r.OutboundMessageId == m.Id && r.Rcpt.ToLower() == rcpt)))
-                .OrderByDescending(m => m.CreatedAt).FirstOrDefaultAsync(ct);
+            var matches = db.OutboundMessages.IgnoreQueryFilters().AsNoTracking()
+                .Where(m => m.RfcMessageId == rfcId && (rcpt == null || db.OutboundRecipients.IgnoreQueryFilters().Any(r => r.OutboundMessageId == m.Id && r.Rcpt.ToLower() == rcpt)));
+            // The sender chooses the Message-ID, so two organisations may have used the same one: the newest was blamed, whoever sent the
+            // message complained about (BUG-424). Our return path in the report names the message itself; without it, one organisation only.
+            if (report.OriginalMailFrom is { } returnPath && verp.Decode(returnPath.Trim('<', '>', ' ')) is { } sent)
+            {
+                msg = await matches.FirstOrDefaultAsync(m => m.Id == sent, ct);
+            }
+            else if (await matches.Select(m => m.TenantId).Distinct().CountAsync(ct) == 1)
+            {
+                msg = await matches.OrderByDescending(m => m.CreatedAt).FirstOrDefaultAsync(ct);
+            }
         }
 
         if (msg is null || report.Kind == ReportKind.None)

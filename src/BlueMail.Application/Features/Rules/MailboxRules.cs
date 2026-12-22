@@ -729,7 +729,7 @@ public sealed class MailboxRules(BlueMailDbContext db, PgMailStore store, System
             ? await mail.ArcSealAsync(tenant, ourDomain, message, m.AuthServId ?? settings.MailHostname, m.AuthResults, m.ArcChain, ct)
             : await mail.SignAsync(tenant, ourDomain, message, ct); // internal mail has no signature of its own yet
         return await mail.SendAsync(tenant, userId, envelope, target, message, notification: string.IsNullOrEmpty(envelope), null, m.Facts.RfcMessageId, ct,
-            m.AuthResults is null ? null : AuthJson(m.AuthResults));
+            m.AuthResults is null ? null : AuthJson(m.AuthResults), postedBy: userEmail);
     }
 
     /// <summary>

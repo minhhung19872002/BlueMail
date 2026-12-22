@@ -568,14 +568,14 @@ public sealed class MxHandler(
         // Copies passed on to outside addresses leave from our addresses: only what the organisation would put in an inbox, as a
         // person's forward never passes on spam (BUG-196). A group with only outside members has no mailbox verdict at all (BUG-216).
         var outside = externalBcc.Count > 0;
-        MailboxVerdict? relayVerdict = null;
+        var relayVerdicts = new Dictionary<Guid, MailboxVerdict>();
         if (outside)
         {
             var relayable = new HashSet<Guid>();
             foreach (var tenant in externalBcc.Select(x => x.Tenant).Distinct().ToList())
             {
                 var relay = (await filter.ScoreAsync(tenant, [Guid.Empty], spamInput, [.. findings.Cast<object>()], ct))[0];
-                relayVerdict = relayVerdict is null || relay.Score > relayVerdict.Score ? relay : relayVerdict;
+                relayVerdicts[tenant] = relay;
                 var allow = await scope.ServiceProvider.GetRequiredService<BlueMail.Application.Features.Admin.Policies.PolicyService>().ListAsync(tenant, null, BlueMail.Application.Features.Admin.Policies.PolicyKeys.OrgAllowList, ct);
                 var allowed = !relay.Final && relay.Decision != SpamDecision.Reject && dmarc.Result == DmarcResult.Pass
                     && BlueMail.Application.Features.Admin.Policies.PolicyService.ListMatches(allow, parsed.From[0].Address);
@@ -597,8 +597,14 @@ public sealed class MxHandler(
             var reject = plan.Count > 0 && plan.All(p => heldByRule.Contains(p.Tenant))
                 ? new SmtpReply(550, "5.7.1", "Rejected by the recipient's organisation")
                 : new SmtpReply(550, "5.7.1", "Message rejected as spam");
-            await LogAllAsync(scope, session, msgId, message.Length, MailLogStatus.Rejected, reject, plan.Count > 0 ? plan.Max(p => p.Verdict.Score) : relayVerdict!.Score,
-                new { auth, report = JsonDocument.Parse(plan.Count > 0 ? plan[0].Verdict.ReportJson : relayVerdict!.ReportJson).RootElement }, ct);
+            foreach (var r in session.Recipients)
+            {
+                var tenant = _recipients.GetValueOrDefault(r.Address)?.TenantId ?? Guid.Empty;
+                var own = VerdictOf(tenant, plan, relayVerdicts);
+                await LogAsync(scope, session, tenant, r.Address, msgId, message.Length, MailLogStatus.Rejected, reject, own?.Score,
+                    own is null ? (object)new { auth } : new { auth, report = JsonDocument.Parse(own.ReportJson).RootElement }, ct);
+            }
+
             return reject;
         }
 
@@ -774,6 +780,13 @@ public sealed class MxHandler(
 
     private static string Sanitize(string helo) =>
         new(helo.Where(c => c > 32 && c < 127 && c is not '(' and not ')' and not ';').Take(255).ToArray());
+
+    /// <summary>
+    /// The verdict the trace of one organisation shows: its own worst one, never another organisation's, whose rules and score are
+    /// not for its administrators (BUG-423). Null when it has none.
+    /// </summary>
+    public static MailboxVerdict? VerdictOf(Guid tenant, IEnumerable<(Guid Tenant, MailboxVerdict Verdict)> plan, IReadOnlyDictionary<Guid, MailboxVerdict> relayed) =>
+        plan.Where(p => p.Tenant == tenant).Select(p => p.Verdict).MaxBy(v => v.Score) ?? relayed.GetValueOrDefault(tenant);
 
     private async Task LogAllAsync(IServiceScope scope, SmtpEnvelope s, string? msgId, long size, MailLogStatus status, SmtpReply reply, double? spam, object? details,
         CancellationToken ct)

@@ -340,6 +340,71 @@ public partial class DeliverabilityTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task A_complaint_is_not_charged_to_another_organisation_that_used_the_same_message_id()
+    {
+        // BUG-424: the Message-ID is the sender's choice; the newest message with it was blamed, whichever organisation sent it.
+        // Priya sends: complaints add up per person, and one more locks the sender the other tests here share.
+        using var api = await Client("priya@acme.test");
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        var rcpt = $"r-{tag}@partner.test";
+        var o = await SendAsync(api, new { to = new[] { new { address = rcpt } }, subject = "Same id " + tag, html = "<p>x</p>" });
+        await using var mx = new FakeMx();
+        (await Worker(mx).RunOnceAsync(default)).Should().BeGreaterThan(0);
+        var queued = await Db(db => db.OutboundMessages.IgnoreQueryFilters().AsNoTracking().SingleAsync(m => m.OutgoingId == o.Id));
+        var otherTenant = await Db(db => db.Users.IgnoreQueryFilters().Where(u => u.PrimaryEmail == "mei@bluemail.test").Select(u => u.TenantId).SingleAsync());
+        var other = Guid.NewGuid();
+        await Db(db => db.Database.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO mta.outbound_messages (id, tenant_id, blob_sha256, size, envelope_from, rfc_message_id, smtp_utf8, eight_bit, priority, is_notification, created_at)
+            VALUES ({other}, {otherTenant}, {queued.BlobSha256}, {1L}, {"mei@bluemail.test"}, {queued.RfcMessageId}, {false}, {true}, {0}, {false}, now() + interval '1 minute')
+            """));
+        await Db(db => db.Database.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO mta.outbound_recipients (tenant_id, outbound_message_id, rcpt, domain, status, attempts, next_attempt_at)
+            VALUES ({otherTenant}, {other}, {rcpt}, {"partner.test"}, {"DELIVERED"}, {1}, now())
+            """));
+        try
+        {
+            byte[] Arf(string? mailFrom) => Crlf($"""
+                From: fbl@partner.test
+                To: fbl@bluemail.test
+                Subject: complaint
+                MIME-Version: 1.0
+                Content-Type: multipart/report; report-type=feedback-report; boundary="b4"
+
+                --b4
+                Content-Type: text/plain
+
+                This is an email abuse report.
+                --b4
+                Content-Type: message/feedback-report
+
+                Feedback-Type: abuse
+                User-Agent: x/1.0
+                Version: 1
+                Original-Rcpt-To: <{rcpt}>
+                {(mailFrom is null ? "Reporting-MTA: dns; mail.partner.test" : $"Original-Mail-From: <{mailFrom}>")}
+                --b4
+                Content-Type: text/rfc822-headers
+
+                Message-ID: <{queued.RfcMessageId}>
+                --b4--
+                """);
+            await using var scope = stack.ApiScope();
+            var processor = scope.ServiceProvider.GetRequiredService<FeedbackProcessor>();
+            var verp = scope.ServiceProvider.GetRequiredService<Verp>();
+            (await processor.HandleAsync(Arf(null), null, ["partner.test"], default)).Should().Be(0, "nothing says which organisation sent it");
+            (await processor.HandleAsync(Arf(verp.Encode(queued.Id, "acme.test", "partner.test")), null, ["partner.test"], default)).Should().Be(1, "our return path names the message");
+            (await Db(db => db.FeedbackEvents.IgnoreQueryFilters().CountAsync(f => f.OutboundMessageId == queued.Id))).Should().Be(1);
+            (await Db(db => db.FeedbackEvents.IgnoreQueryFilters().CountAsync(f => f.OutboundMessageId == other))).Should().Be(0);
+            (await Db(db => db.Suppressions.IgnoreQueryFilters().AnyAsync(s => s.TenantId == otherTenant && s.Address == rcpt))).Should().BeFalse();
+        }
+        finally
+        {
+            await Db(db => db.OutboundRecipients.IgnoreQueryFilters().Where(r => r.OutboundMessageId == other).ExecuteDeleteAsync());
+            await Db(db => db.OutboundMessages.IgnoreQueryFilters().Where(m => m.Id == other).ExecuteDeleteAsync());
+        }
+    }
+
+    [Fact]
     public async Task A_return_path_speaks_only_for_the_recipients_of_its_domain()
     {
         // BUG-185: one message to two domains leaves with one return path per domain; the reader at one domain cannot bounce the other.

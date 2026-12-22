@@ -1,6 +1,7 @@
 using Microsoft.Extensions.DependencyInjection;
 using BlueMail.Application.Features.Sending;
 using BlueMail.Dkim;
+using BlueMail.Domain.Admin;
 using BlueMail.Domain.Mail;
 using BlueMail.Infrastructure.Persistence;
 using BlueMail.MailStore;
@@ -52,8 +53,10 @@ public sealed class SystemMail(BlueMailDbContext db, PgMailStore store, BlobStor
     /// </summary>
     /// <param name="authResultsJson">For a message from outside passed on inside (a forward): what the MX found, so the copy does
     /// not pass for mail from inside (BUG-209). Null for mail the system or a user here writes.</param>
+    /// <param name="postedBy">Who posts it when that is not the envelope sender: the person whose rule forwards it (the envelope is
+    /// rewritten, and the From of a forwarded message is a stranger's to choose).</param>
     public async Task<bool> SendAsync(Guid tenant, Guid? senderUserId, string envelopeFrom, string rcpt, byte[] message, bool notification, string? locale,
-        string? rfcMessageId, CancellationToken ct, string? authResultsJson = null)
+        string? rfcMessageId, CancellationToken ct, string? authResultsJson = null, string? postedBy = null)
     {
         var r = await resolver.ResolveAsync(rcpt, message.Length, ct);
         if (r.Status == RecipientStatus.Ok)
@@ -68,11 +71,37 @@ public sealed class SystemMail(BlueMailDbContext db, PgMailStore store, BlobStor
 
             // A forwarded message's files keep their scan (BUG-267).
             var statuses = notification ? null : await Scanning.MessageScan.StatusesAsync(services, message, ct);
-            foreach (var mb in r.MailboxIds)
+            var mailboxes = r.MailboxIds;
+            var fromAddress = envelopeFrom;
+            if (!notification || postedBy is not null)
             {
-                var stored = await OutgoingDispatcher.DeliverRawAsync(store, r.TenantId, message, new MailboxDelivery(mb, [SystemLabels.Inbox, SystemLabels.CategoryPrimary],
-                    DeliveredTo: [rcpt]), ct, authResultsJson, statuses);
-                if (!notification && System.Text.Encoding.ASCII.GetString(message).Contains("text/calendar", StringComparison.OrdinalIgnoreCase))
+                // People's mail meets what the mail they write on the web meets: an invitation reached a group closed to them, another
+                // organisation past its inbound rules, and the Inbox of someone who blocked them (BUG-422).
+                var parsed = BlueMail.Mime.MimeMessage.Parse(new MemoryStream(message, writable: false));
+                fromAddress = parsed.From.FirstOrDefault()?.Address ?? envelopeFrom;
+                if (await AdmitAsync(tenant, r, rcpt, postedBy ?? envelopeFrom, fromAddress, parsed, message, rfcMessageId, authResultsJson, ct) is not { } admitted)
+                {
+                    return false;
+                }
+
+                if (admitted.Held)
+                {
+                    return true;
+                }
+
+                mailboxes = admitted.Mailboxes;
+                foreach (var copy in admitted.ExternalCopies)
+                {
+                    await SendAsync(tenant, senderUserId, envelopeFrom, copy, message, notification, locale, rfcMessageId, ct, authResultsJson);
+                }
+            }
+
+            foreach (var mb in mailboxes)
+            {
+                var blocked = !notification && await BlockedAsync(r.TenantId, mb, fromAddress, ct);
+                var stored = await OutgoingDispatcher.DeliverRawAsync(store, r.TenantId, message, new MailboxDelivery(mb,
+                    blocked ? [SystemLabels.Spam] : [SystemLabels.Inbox, SystemLabels.CategoryPrimary], DeliveredTo: [rcpt]), ct, authResultsJson, statuses);
+                if (!notification && !blocked && System.Text.Encoding.ASCII.GetString(message).Contains("text/calendar", StringComparison.OrdinalIgnoreCase))
                 {
                     // An invitation inside the organisation: a guest who is away may decline it at once (resolved here: it sends mail itself).
                     await services.GetRequiredService<AwayDecliner>().CheckAsync(r.TenantId, mb, stored, ct);
@@ -121,5 +150,52 @@ public sealed class SystemMail(BlueMailDbContext db, PgMailStore store, BlobStor
             """, ct);
         await tx.CommitAsync(ct);
         return true;
+    }
+
+    private sealed record Admitted(IReadOnlyList<Guid> Mailboxes, IReadOnlyList<string> ExternalCopies, bool Held);
+
+    /// <summary>
+    /// The posting rules of a group and the inbound policies of another organisation, as the dispatcher asks them (BUG-190, BUG-262).
+    /// Null: refused. The trace of the sender's organisation says what happened.
+    /// </summary>
+    private async Task<Admitted?> AdmitAsync(Guid tenant, ResolvedRecipient r, string rcpt, string postedBy, string fromAddress, BlueMail.Mime.MimeMessage parsed,
+        byte[] message, string? rfcMessageId, string? authResultsJson, CancellationToken ct)
+    {
+        var posting = services.GetRequiredService<Admin.Directory.GroupPosting>();
+        Task Trace(MailLogStatus status, string reply) => OutgoingDispatcher.LogAsync(db, tenant, rfcMessageId ?? parsed.MessageId ?? "", postedBy, rcpt, message.LongLength,
+            MailDirection.Internal, status, reply, ct);
+
+        var decision = r.GroupId is { } group ? await posting.CheckAsync(r.TenantId, group, postedBy, ct) : Admin.Directory.PostingDecision.Allow;
+        if (decision == Admin.Directory.PostingDecision.Refuse)
+        {
+            await Trace(MailLogStatus.Bounced, "550 5.7.1 You are not allowed to post to this group");
+            return null;
+        }
+
+        // Before a moderator sees it: what the organisation refuses is refused.
+        var verdict = await services.GetRequiredService<OtherTenantInbound>().CheckAsync(tenant, r, parsed, message.LongLength, ct);
+        if (verdict.Refusal is { } refusal)
+        {
+            await Trace(MailLogStatus.Bounced, refusal);
+            return null;
+        }
+
+        if (verdict.Quarantine || decision == Admin.Directory.PostingDecision.Moderate)
+        {
+            await posting.HoldAsync(r.TenantId, message, postedBy, fromAddress, parsed.Subject, verdict.Mailboxes.ToList(), ct, authResultsJson,
+                verdict.Quarantine ? OtherTenantInbound.RoutingReason : Admin.Directory.GroupPosting.ModerationReason);
+            await Trace(MailLogStatus.Quarantined, verdict.Quarantine ? "250 2.0.0 held by the recipient's organisation" : "250 2.0.0 held for the group's moderator");
+            return new Admitted([], [], Held: true);
+        }
+
+        return new Admitted(verdict.Mailboxes, verdict.ExternalCopies, Held: false);
+    }
+
+    /// <summary>The mailbox's owner blocked this sender (Spam, as <see cref="MailboxRules.PlanAsync"/> does).</summary>
+    private async Task<bool> BlockedAsync(Guid tenant, Guid mailbox, string from, CancellationToken ct)
+    {
+        var owner = await db.Mailboxes.IgnoreQueryFilters().AsNoTracking()
+            .Where(m => m.Id == mailbox && m.TenantId == tenant && m.OwnerKind == MailboxOwnerKind.User).Select(m => (Guid?)m.OwnerId).FirstOrDefaultAsync(ct);
+        return owner is { } user && await services.GetRequiredService<MailboxRules>().IsBlockedAsync(tenant, user, from.ToLowerInvariant(), ct);
     }
 }
