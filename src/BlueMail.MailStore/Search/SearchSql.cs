@@ -30,10 +30,11 @@ public sealed class SearchSql
     }
 
     private string Contains(string column, string value) =>
-        $"public.f_unaccent(lower(coalesce({column}, ''))) LIKE '%' || public.f_unaccent(lower({P(EscapeLike(value))})) || '%'";
+        $"public.f_unaccent(lower(coalesce({column}, ''))) LIKE '%' || {EscapeLike($"public.f_unaccent(lower({P(value)}))")} || '%'";
 
-    public static string EscapeLike(string s) => s.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("%", "\\%", StringComparison.Ordinal)
-        .Replace("_", "\\_", StringComparison.Ordinal);
+    // Escaped after f_unaccent, which turns the full-width ％ ＿ ＼ into the plain ones: escaped before, they became wildcards, and a
+    // retention rule for "％" matched every message (BUG-427).
+    private static string EscapeLike(string sql) => $@"replace(replace(replace({sql}, '\', '\\'), '%', '\%'), '_', '\_')";
 
     private static string SystemLabel(string key) => SystemLabels([key]);
 

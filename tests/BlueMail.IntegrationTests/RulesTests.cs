@@ -466,6 +466,7 @@ public partial class RulesTests(StackFixture stack)
             "filename:pdf", "filename:baocao_q4", "has:attachment", "-has:attachment", "list:shop", "rfc822msgid:a" + tag + "@t",
             "in:inbox", "category:primary", "is:unread", "larger:1", "smaller:1K", "lukasz OR tanaka", "strasse cafe naive", "deliveredto:me",
             "newer_than:1d", "older_than:1d", "is:pinned", "-is:pinned",
+            "subject:％", "subject:＿", "subject:%", "filename:baocao_q4", "filename:baocao＿q4", "from:\\", "subject:＼", // BUG-427: full-width signs are no wildcards
         };
         var ids = subjects.Select(x => x.Id).ToHashSet();
         await using var scope = stack.ApiScope();

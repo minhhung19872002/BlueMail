@@ -178,6 +178,10 @@ public sealed class SmimeService(BlueMailDbContext db, TenantKeyProvider tenantK
         var now = DateTimeOffset.UtcNow;
         var colleague = await db.SmimeIdentities.IgnoreQueryFilters().AsNoTracking()
             .Where(x => x.TenantId == tenant && x.DeletedAt == null && x.IsDefault && x.Addresses.Contains(a) && x.NotAfter > now)
+            // The certificate of the person whose address it is: a certificate names whatever addresses its maker wrote, so a colleague's
+            // own one also naming the director's address took the director's encrypted mail (BUG-426).
+            .Where(x => db.Users.IgnoreQueryFilters().Any(u => u.Id == x.UserId && u.TenantId == tenant && u.DeletedAt == null && u.PrimaryEmail.ToLower() == a)
+                        || db.UserAliases.IgnoreQueryFilters().Any(l => l.UserId == x.UserId && l.TenantId == tenant && l.DeletedAt == null && l.Email.ToLower() == a))
             .OrderByDescending(x => x.NotAfter).Select(x => x.Certificate).FirstOrDefaultAsync(ct);
         if (colleague is not null)
         {
@@ -286,6 +290,6 @@ public sealed class SmimeOpener(SmimeService smime) : ISmimeOpener
 
         var summary = new SmimeSummary(first is not null, opened.Encrypted, first?.Status.ToString(), first?.Detail, first?.SignerAddresses ?? [],
             first?.Signer?.Subject, first?.Signer?.Issuer, first?.SignedAt, first?.Signer?.NotAfter.ToUniversalTime(), opened.Error);
-        return new SmimeOutcome(opened.Error is null ? opened.Content : null, summary);
+        return new SmimeOutcome(opened.Error is null ? opened.Content : null, summary, opened.ClearSigned);
     }
 }

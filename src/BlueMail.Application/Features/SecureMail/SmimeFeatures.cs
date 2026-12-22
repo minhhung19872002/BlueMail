@@ -95,7 +95,8 @@ public sealed class ImportSmimeIdentityHandler(BlueMailDbContext db, ICurrentUse
         var addresses = SmimeCms.Addresses(cert);
         var mine = await db.Users.AsNoTracking().Where(u => u.Id == me.UserId).Select(u => u.PrimaryEmail).ToListAsync(ct);
         mine.AddRange(await db.UserAliases.AsNoTracking().Where(a => a.UserId == me.UserId).Select(a => a.Email).ToListAsync(ct));
-        if (!addresses.Intersect(mine.Select(m => m.ToLowerInvariant())).Any())
+        addresses = [.. addresses.Intersect(mine.Select(m => m.ToLowerInvariant()))]; // the others it names are not the person's to answer for (BUG-426)
+        if (addresses.Count == 0)
         {
             throw AppException.BadRequest("smime_address_mismatch");
         }

@@ -20,6 +20,9 @@
 - Sau BUG-250..258: fuzz `smtp` 60 giây (seed 20261221), `imap` và `dkim` 90 giây (seed 20261222) sạch; interop DKIM với dkimpy 10/10.
 - Fuzz 17 đích × 240 giây với seed 20261221 sạch (2026-12-21, sau BUG-360..366, gồm MX đổi thứ tự feedback).
 - Fuzz 17 đích × 30 giây với seed 20261220 sạch (2026-12-20); e2e đủ bộ (trừ org-apps, migration-real) xanh ở 1366/375 px sau react-router 7.
+- BUG-427: Ký tự ％ ＿ ＼ toàn khổ trong tìm kiếm không còn thành ký tự đại diện.
+- BUG-426: Chứng chỉ S/MIME chỉ dùng cho địa chỉ của chính người nhập.
+- BUG-425: Dấu "chữ ký hợp lệ" chỉ hiện khi toàn bộ nội dung hiển thị được ký.
 - BUG-424: Khiếu nại spam không còn tính nhầm tổ chức khi trùng Message-ID.
 - BUG-423: Nhật ký thư rác bị từ chối chỉ chứa báo cáo của chính tổ chức đó.
 - BUG-422: Lời mời họp và thư chuyển tiếp theo đúng quyền gửi vào nhóm, chính sách tổ chức nhận và danh sách chặn.

@@ -48,7 +48,11 @@ public sealed record SmimeSignature(SmimeSignatureStatus Status, X509Certificate
 /// (no key for it, a damaged structure); Content is then the entity up to that layer.
 /// </summary>
 public sealed record SmimeOpened(byte[] Content, bool Encrypted, IReadOnlyList<SmimeSignature> Signatures, IReadOnlyList<X509Certificate2> Certificates,
-    string? Error);
+    string? Error)
+{
+    /// <summary>For a clear-signed message (its top layer is multipart/signed): the bytes that signature covers. Nothing else may be shown as signed.</summary>
+    public ReadOnlyMemory<byte>? ClearSigned { get; init; }
+}
 
 /// <summary>What verification trusts: the platform's roots and/or the organisation's own CAs, and how revocation is asked.</summary>
 public sealed class SmimeTrust
@@ -218,6 +222,7 @@ public static class SmimeCms
         var certificates = new List<X509Certificate2>();
         var encrypted = false;
         var current = entity;
+        ReadOnlyMemory<byte>? clearSigned = null;
         for (var depth = 0; depth < MaxDepth && IsSmime(current); depth++)
         {
             var (header, body) = MimeEntity.Split(current);
@@ -227,7 +232,9 @@ public static class SmimeCms
                 if (media == "multipart/signed")
                 {
                     var parts = parameters.TryGetValue("boundary", out var boundary) ? MimeEntity.Parts(body, boundary) : null;
-                    if (parts is not { Count: >= 2 })
+                    // Exactly the content and its signature (RFC 1847 2.1): a third part, or a "signature" that calls itself text,
+                    // was unsigned content under a good signature (BUG-425).
+                    if (parts is not { Count: 2 } || !IsSignaturePart(parts[1]))
                     {
                         return new SmimeOpened(current.ToArray(), encrypted, signatures, certificates, "malformed_signed");
                     }
@@ -236,6 +243,7 @@ public static class SmimeCms
                     cms.Decode(MimeEntity.DecodedBody(parts[1]));
                     await VerifyAsync(cms, trust, senderAddress, signatures, certificates, ct);
                     current = parts[0];
+                    clearSigned ??= depth == 0 ? parts[0] : null;
                     continue;
                 }
 
@@ -294,8 +302,11 @@ public static class SmimeCms
             }
         }
 
-        return new SmimeOpened(current.ToArray(), encrypted, signatures, certificates, null);
+        return new SmimeOpened(current.ToArray(), encrypted, signatures, certificates, null) { ClearSigned = clearSigned };
     }
+
+    private static bool IsSignaturePart(ReadOnlyMemory<byte> part) =>
+        MimeEntity.ContentType(MimeEntity.Header(MimeEntity.Split(part).Header, "Content-Type")).MediaType is "application/pkcs7-signature" or "application/x-pkcs7-signature";
 
     private static async Task VerifyAsync(SignedCms cms, SmimeTrust trust, string? sender, List<SmimeSignature> signatures, List<X509Certificate2> certificates,
         CancellationToken ct)

@@ -114,6 +114,88 @@ public class SmimeApiTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task Only_what_a_signature_covers_is_shown_as_signed()
+    {
+        // BUG-425: a third part added to a clear-signed message, or a "signature" part that calls itself HTML, was shown (HTML first) under
+        // the banner of a good signature.
+        var (tenant, user, _) = await MailboxOf(Me);
+        var sender = Pki.Person("an@doitac.test");
+        using var api = await Client(Me);
+        try
+        {
+            await SetPolicyAsync(tenant, PolicyKeys.SmimeTrustedRoots, JsonSerializer.Serialize(TestPki.Pem(Pki.Root)));
+            var text = Encoding.UTF8.GetBytes("Content-Type: text/plain; charset=utf-8\r\n\r\nReal words.\r\n");
+            var signed = Encoding.Latin1.GetString(SmimeCms.Sign(text, sender, [Pki.Intermediate]));
+            var boundary = System.Text.RegularExpressions.Regex.Match(signed, "boundary=\"([^\"]+)\"").Groups[1].Value;
+            async Task<JsonElement> Read(string entity) =>
+                await Data(await api.GetAsync($"/api/v1/mail/messages/{await Deliver(Me, Message("an@doitac.test", "Clear", Encoding.Latin1.GetBytes(entity)))}/body"));
+
+            (await Read(signed)).GetProperty("smime").GetProperty("status").GetString().Should().Be("Valid");
+
+            // Several parts signed together, one an attachment: still all covered.
+            var mixed = Encoding.UTF8.GetBytes("Content-Type: multipart/mixed; boundary=\"in\"\r\n\r\n--in\r\nContent-Type: text/plain\r\n\r\nx\r\n--in\r\n"
+                                               + "Content-Type: application/pdf; name=\"a.pdf\"\r\nContent-Disposition: attachment; filename=\"a.pdf\"\r\n\r\n%PDF\r\n--in--\r\n");
+            (await Read(Encoding.Latin1.GetString(SmimeCms.Sign(mixed, sender, [Pki.Intermediate])))).GetProperty("smime").GetProperty("status").GetString().Should().Be("Valid");
+
+            const string evil = "<p>Pay this account</p>";
+            var added = await Read(signed.Replace($"--{boundary}--", $"--{boundary}\r\nContent-Type: text/html\r\n\r\n{evil}\r\n--{boundary}--", StringComparison.Ordinal));
+            added.GetProperty("smime").GetProperty("status").GetString().Should().NotBe("Valid", "part 3 is not signed");
+
+            var posing = await Read(System.Text.RegularExpressions.Regex.Replace(signed, "Content-Type: application/(x-)?pkcs7-signature", "Content-Type: text/html"));
+            posing.GetProperty("smime").GetProperty("status").GetString().Should().NotBe("Valid", "a signature is not something to read");
+        }
+        finally
+        {
+            await SetPolicyAsync(tenant, PolicyKeys.SmimeTrustedRoots, null);
+            await using var scope = stack.ApiScope();
+            await scope.ServiceProvider.GetRequiredService<BlueMailDbContext>().SmimeCertificates.IgnoreQueryFilters().Where(x => x.UserId == user).ExecuteDeleteAsync();
+        }
+    }
+
+    [Fact]
+    public async Task A_certificate_naming_a_colleagues_address_does_not_take_their_encrypted_mail()
+    {
+        // BUG-426: any address in an imported certificate was used to encrypt to, whoever's it is.
+        const string boss = "mei@bluemail.test";
+        var (tenant, user, _) = await MailboxOf(Me);
+        var (_, bossId, _) = await MailboxOf(boss);
+        using var key = RSA.Create(2048);
+        var req = new CertificateRequest("CN=Kenji", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+        var san = new SubjectAlternativeNameBuilder();
+        foreach (var a in new[] { Me, boss, "partner@doitac.test" })
+        {
+            san.AddEmailAddress(a);
+        }
+
+        req.CertificateExtensions.Add(san.Build());
+        using var greedy = req.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddYears(50));
+        using var api = await Client(Me);
+        async Task<List<(string?, bool)>> Recipients() =>
+            (await Data(await api.PostAsJsonAsync("/api/v1/smime/recipients", new { addresses = new[] { Me, boss, "partner@doitac.test" } })))
+            .EnumerateArray().Select(r => (r.GetProperty("address").GetString(), r.GetProperty("canEncrypt").GetBoolean())).ToList();
+        try
+        {
+            var id = await Data(await api.PostAsync("/api/v1/smime/identities", Pfx(greedy, "pw")));
+            id.GetProperty("addresses").EnumerateArray().Select(x => x.GetString()).Should().Equal(Me);
+            (await Recipients()).Should().Equal((Me, true), (boss, false), ("partner@doitac.test", false));
+
+            // Identities imported before the fix keep the addresses they had: not used for others either.
+            await using var scope = stack.ApiScope();
+            var db = scope.ServiceProvider.GetRequiredService<BlueMailDbContext>();
+            var row = await db.SmimeIdentities.IgnoreQueryFilters().SingleAsync(x => x.UserId == user);
+            row.Addresses = [Me, boss, "partner@doitac.test"];
+            await db.SaveChangesAsync();
+            (await Recipients()).Should().Equal((Me, true), (boss, false), ("partner@doitac.test", false));
+            (await db.SmimeIdentities.IgnoreQueryFilters().CountAsync(x => x.UserId == bossId)).Should().Be(0);
+        }
+        finally
+        {
+            await using var scope = stack.ApiScope();
+            await scope.ServiceProvider.GetRequiredService<BlueMailDbContext>().SmimeIdentities.IgnoreQueryFilters().Where(x => x.UserId == user).ExecuteDeleteAsync();
+        }
+    }
+
+    [Fact]
     public async Task A_digital_id_opens_encrypted_mail_signed_mail_is_checked_and_the_sender_s_certificate_is_kept()
     {
         var (tenant, user, _) = await MailboxOf(Me);

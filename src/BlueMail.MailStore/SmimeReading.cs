@@ -13,8 +13,11 @@ public interface ISmimeOpener
     Task<SmimeOutcome?> OpenAsync(MailboxAccess access, byte[] raw, string? from, bool verify, CancellationToken ct);
 }
 
-/// <summary>Inner: the opened entity to show instead of the stored one (opaque signed or encrypted mail); null: show the stored one.</summary>
-public sealed record SmimeOutcome(byte[]? Inner, SmimeSummary Summary);
+/// <summary>
+/// Inner: the opened entity to show instead of the stored one (opaque signed or encrypted mail); null: show the stored one.
+/// ClearSigned: the bytes the signature of a clear-signed message covers.
+/// </summary>
+public sealed record SmimeOutcome(byte[]? Inner, SmimeSummary Summary, ReadOnlyMemory<byte>? ClearSigned = null);
 
 /// <summary>
 /// What the reader is told (Outlook's signature and encryption banners). Status: the SmimeSignatureStatus name of the first
@@ -42,6 +45,26 @@ public sealed partial class PgMailStore
                  || (type == "application/octet-stream" && root.FileName?.EndsWith(".p7m", StringComparison.OrdinalIgnoreCase) == true);
         return opaque || (type == "multipart/signed"
                           && root.ContentType["protocol"]?.ToLowerInvariant() is "application/pkcs7-signature" or "application/x-pkcs7-signature");
+    }
+
+    /// <summary>
+    /// Whether all the reader shows of a clear-signed message is what its signature covers. The signature is checked over bytes found
+    /// by one parser and the message is shown from the tree of another: where they disagree, or a part stands beside the two, a good
+    /// signature would vouch for content nobody signed (BUG-425).
+    /// </summary>
+    internal static bool ShowsOnlySigned(BlueMail.Mime.MimeEntity root, ReadOnlySpan<byte> raw, ReadOnlyMemory<byte>? signed)
+    {
+        if (signed is not { } covered || root.Children.Count != 2 || !root.Children[1].IsLeaf
+            || root.Children[1].MediaType.ToLowerInvariant() is not ("application/pkcs7-signature" or "application/x-pkcs7-signature"))
+        {
+            return false;
+        }
+
+        var start = root.Children[0].HeaderOffset;
+        var end = start + covered.Length;
+        return end <= raw.Length && raw[(int)start..(int)end].SequenceEqual(covered.Span)
+               // A tree may count the line break before the delimiter as the part's.
+               && root.Children[0].Walk().All(e => e.HeaderOffset >= start && e.BodyEndOffset <= end + 2);
     }
 
     /// <summary>
@@ -76,7 +99,13 @@ public sealed partial class PgMailStore
         if (!opaque || outcome.Inner is null)
         {
             raw.Position = 0;
-            return (row, raw, parsed, outcome.Summary, false);
+            var summary = outcome.Summary;
+            if (!opaque && summary.IsSigned && !ShowsOnlySigned(parsed.Root, bytes, outcome.ClearSigned))
+            {
+                summary = summary with { Status = "Invalid", Detail = "content_outside_signature" };
+            }
+
+            return (row, raw, parsed, summary, false);
         }
 
         await raw.DisposeAsync();
