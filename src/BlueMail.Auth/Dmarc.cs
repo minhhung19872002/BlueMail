@@ -211,11 +211,14 @@ public static class AuthenticationResults
         return sb.Append("\r\n").ToString();
     }
 
+    // Tags of a stranger's signature end up in this header: a lone CR or another control character must not (BUG-451).
+    private static string Clean(string s) => string.Concat(s.Select(c => char.IsControl(c) ? ' ' : c));
+
     private static string Value(string v) => v.All(c => c > 32 && c < 127 && !"()<>@,;:\\\"/[]?=".Contains(c) || c is '@' or '.' or '-' or '_' or '+')
         ? v
-        : "\"" + v.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("\"", "\\\"", StringComparison.Ordinal) + "\"";
+        : "\"" + Clean(v).Replace("\\", "\\\\", StringComparison.Ordinal).Replace("\"", "\\\"", StringComparison.Ordinal) + "\"";
 
-    private static string Comment(string s) => s.Replace("(", "[", StringComparison.Ordinal).Replace(")", "]", StringComparison.Ordinal);
+    private static string Comment(string s) => Clean(s).Replace("\\", "/", StringComparison.Ordinal).Replace("(", "[", StringComparison.Ordinal).Replace(")", "]", StringComparison.Ordinal);
 
     /// <summary>Header blocks larger than this are copied as they are (the MX limits header size well below it).</summary>
     public const int MaxHeaderBytes = 1024 * 1024;

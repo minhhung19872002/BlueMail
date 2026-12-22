@@ -162,7 +162,7 @@ internal sealed class MimeParser
 
     private Ending SkipUntilBoundary(List<string> stack, bool currentLineIsFirst)
     {
-        if (currentLineIsFirst && MatchBoundary(_reader.LastLine, stack) is { } m0)
+        if (currentLineIsFirst && AtBoundary(stack) is { } m0)
         {
             return m0;
         }
@@ -170,7 +170,7 @@ internal sealed class MimeParser
         while (_reader.ReadLine())
         {
             NoteLineEnding();
-            if (MatchBoundary(_reader.LastLine, stack) is { } m)
+            if (AtBoundary(stack) is { } m)
             {
                 return m;
             }
@@ -184,7 +184,7 @@ internal sealed class MimeParser
         var lastContentEnd = e.BodyOffset;
         if (bodyAlreadyStarted)
         {
-            if (MatchBoundary(_reader.LastLine, boundaries) is { } m0)
+            if (AtBoundary(boundaries) is { } m0)
             {
                 e.BodyEndOffset = e.BodyOffset;
                 return m0;
@@ -197,7 +197,7 @@ internal sealed class MimeParser
         while (_reader.ReadLine())
         {
             NoteLineEnding();
-            if (boundaries.Count > 0 && MatchBoundary(_reader.LastLine, boundaries) is { } m)
+            if (boundaries.Count > 0 && AtBoundary(boundaries) is { } m)
             {
                 // The line break before a boundary belongs to the boundary (RFC 2046 5.1.1).
                 e.BodyEndOffset = any ? lastContentEnd : e.BodyOffset;
@@ -211,6 +211,9 @@ internal sealed class MimeParser
         e.BodyEndOffset = _reader.Position;
         return new Ending(End.Eof, -1);
     }
+
+    /// <summary>The boundary the current line is; a boundary starts at the start of a line, never inside a long one.</summary>
+    private Ending? AtBoundary(List<string> boundaries) => _reader.ContinuesLine ? null : MatchBoundary(_reader.LastLine, boundaries);
 
     private static Ending? MatchBoundary(ReadOnlySpan<byte> line, List<string> boundaries)
     {
@@ -275,13 +278,34 @@ internal sealed class MimeParser
         {
             NoteLineEnding();
             var line = _reader.LastLine;
+            if (_reader.ContinuesLine)
+            {
+                // The rest of a line longer than MaxLineBytes belongs to its field. Read as a line of its own, "Subject: ..." in it
+                // was a header the DKIM check (one long field) did not see: a replayed message passed with a forged subject (BUG-448).
+                blockBytes += line.Length;
+                if (blockBytes > _limits.MaxHeaderBlockBytes)
+                {
+                    Commit();
+                    _defects.Add(new MimeDefect(MimeDefectKind.HeaderBlockTooLarge, _reader.LastLineStart));
+                    bodyAlreadyStarted = true;
+                    return null;
+                }
+
+                if (name is not null)
+                {
+                    value!.AddRange(line);
+                }
+
+                continue;
+            }
+
             if (line.Length == 0)
             {
                 Commit();
                 return null; // blank line: body follows
             }
 
-            if (boundaries.Count > 0 && MatchBoundary(line, boundaries) is { } m)
+            if (boundaries.Count > 0 && AtBoundary(boundaries) is { } m)
             {
                 Commit();
                 return m;
@@ -408,6 +432,9 @@ internal sealed class LineReader(Stream stream, int maxLine)
 
     public bool LastLineHadBareLf { get; private set; }
     public bool LastLineWasSplit { get; private set; }
+
+    /// <summary>The last "line" is a further piece of a line longer than the limit.</summary>
+    public bool ContinuesLine { get; private set; }
     public ReadOnlySpan<byte> LastLine => _line.AsSpan(0, _lineLen);
 
     public bool ReadLine()
@@ -415,6 +442,7 @@ internal sealed class LineReader(Stream stream, int maxLine)
         _lineLen = 0;
         LastLineStart = Position;
         LastLineHadBareLf = false;
+        ContinuesLine = LastLineWasSplit;
         LastLineWasSplit = false;
         while (true)
         {

@@ -57,6 +57,9 @@ public sealed class SpfEvaluator(ISpfDns dns)
     public string? DefaultExplanation { get; init; }
     public Func<DateTimeOffset> Clock { get; init; } = () => DateTimeOffset.UtcNow;
 
+    /// <summary>Longest check of one sender (RFC 7208 4.6.4: at least 20 seconds, then temperror): its name servers may answer slowly on purpose.</summary>
+    public TimeSpan MaxTime { get; init; } = TimeSpan.FromSeconds(20);
+
     private sealed class State
     {
         public int DnsMechanisms;
@@ -85,7 +88,9 @@ public sealed class SpfEvaluator(ISpfDns dns)
 
         var sender = string.IsNullOrEmpty(mailFrom) ? "postmaster@" + helo : mailFrom.Contains('@', StringComparison.Ordinal) ? mailFrom : "postmaster@" + mailFrom;
         var domain = sender[(sender.LastIndexOf('@') + 1)..];
-        var state = new State { Ip = ip, Sender = sender, Helo = helo, Ct = ct };
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        limit.CancelAfter(MaxTime);
+        var state = new State { Ip = ip, Sender = sender, Helo = helo, Ct = limit.Token };
         try
         {
             var (result, exp) = await CheckHostAsync(state, domain, top: true);
@@ -98,6 +103,10 @@ public sealed class SpfEvaluator(ISpfDns dns)
         catch (SpfTempError e)
         {
             return new SpfOutcome(SpfResult.TempError, domain, Problem: e.Message);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            return new SpfOutcome(SpfResult.TempError, domain, Problem: "the check took too long");
         }
     }
 
@@ -285,7 +294,7 @@ public sealed class SpfEvaluator(ISpfDns dns)
                     }
 
                     if (!IPAddress.TryParse(ipText, out var addr) || (mech == "ip4") != (addr.AddressFamily == AddressFamily.InterNetwork)
-                        || (mech == "ip4" && ipText.Count(c => c == '.') != 3))
+                        || !(mech == "ip4" ? IsIp4(ipText) : ipText.All(c => char.IsAsciiHexDigit(c) || c is ':' or '.')))
                     {
                         throw new SpfPermError("invalid " + mech + " address");
                     }
@@ -301,6 +310,13 @@ public sealed class SpfEvaluator(ISpfDns dns)
     }
 
     private static bool IsName(string n) => n.Length > 0 && char.IsAsciiLetter(n[0]) && n.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_' or '.');
+
+    /// <summary>ip4-network (RFC 7208 5.6): four decimal numbers. The .NET parser also reads octal and hex ("010" is 8 to it).</summary>
+    private static bool IsIp4(string s) =>
+        s.Split('.') is { Length: 4 } parts && parts.All(p => p.Length is > 0 and <= 3 && p.All(char.IsAsciiDigit) && (p.Length == 1 || p[0] != '0'));
+
+    /// <summary>The number of labels a macro keeps; one too large for an int keeps all (it threw, BUG-450).</summary>
+    private static int MacroCount(string digits) => int.TryParse(digits, NumberStyles.None, CultureInfo.InvariantCulture, out var n) ? n : int.MaxValue;
 
     private static int ParseCidr(string s, int max)
     {
@@ -430,7 +446,7 @@ public sealed class SpfEvaluator(ISpfDns dns)
                 j++;
             }
 
-            if (j > 1 && int.Parse(body[1..j], CultureInfo.InvariantCulture) == 0)
+            if (j > 1 && MacroCount(body[1..j]) == 0)
             {
                 throw new SpfPermError("zero transformer");
             }
@@ -675,7 +691,7 @@ public sealed class SpfEvaluator(ISpfDns dns)
                 j++;
             }
 
-            var keep = j > 1 ? int.Parse(body[1..j], CultureInfo.InvariantCulture) : int.MaxValue;
+            var keep = j > 1 ? MacroCount(body[1..j]) : int.MaxValue;
             var reverse = j < body.Length && body[j] is 'r' or 'R';
             var delims = body[(reverse ? j + 1 : j)..];
             var parts = value.Split(delims.Length == 0 ? ['.'] : delims.ToCharArray()).ToList();

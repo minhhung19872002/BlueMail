@@ -78,6 +78,37 @@ public sealed class DnsDkimKeyResolver(DnsClient dns) : IDkimKeyResolver
         dns.LookupTxtAsync($"{selector}._domainkey.{domain}", ct);
 }
 
+/// <summary>
+/// Key lookups of one message with a common time limit: the domains are the sender's choice, and their name servers may answer
+/// slowly on purpose while the receiver holds the message (BUG-452). After the limit every lookup fails for now.
+/// </summary>
+internal sealed class TimeLimitedKeys : IDkimKeyResolver, IDisposable
+{
+    private readonly IDkimKeyResolver _keys;
+    private readonly CancellationTokenSource _limit;
+
+    public TimeLimitedKeys(IDkimKeyResolver keys, TimeSpan maxTime, CancellationToken ct)
+    {
+        _keys = keys;
+        _limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        _limit.CancelAfter(maxTime);
+    }
+
+    public async Task<(DnsStatus Status, IReadOnlyList<string> Records)> LookupAsync(string selector, string domain, CancellationToken ct)
+    {
+        try
+        {
+            return await _keys.LookupAsync(selector, domain, _limit.Token);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            return (DnsStatus.TempFail, []);
+        }
+    }
+
+    public void Dispose() => _limit.Dispose();
+}
+
 /// <summary>Parsed DKIM key record (RFC 6376 3.6.1).</summary>
 public sealed record DkimKey(RSA? Rsa, string KeyType, bool Revoked, bool TestMode, bool StrictIdentity, IReadOnlyList<string>? HashAlgorithms, bool EmailService)
 {
@@ -318,19 +349,25 @@ public sealed class DkimSigner
     /// </summary>
     internal static byte[] SignedData(List<RawHeader> headers, IReadOnlyList<string> signedNames, Canon canon, byte[] signatureHeaderWithoutB)
     {
-        var used = new HashSet<RawHeader>(ReferenceEqualityComparer.Instance);
+        // Fields by name with the bottom one on top of the stack: a search through all fields for each name took minutes
+        // for a long h= over many fields, which a stranger chooses (BUG-449).
+        var unused = new Dictionary<string, Stack<RawHeader>>(StringComparer.OrdinalIgnoreCase);
+        foreach (var h in headers)
+        {
+            if (!unused.TryGetValue(h.Name, out var fields))
+            {
+                unused[h.Name] = fields = new Stack<RawHeader>();
+            }
+
+            fields.Push(h);
+        }
+
         using var ms = new MemoryStream();
         foreach (var name in signedNames)
         {
-            for (var i = headers.Count - 1; i >= 0; i--)
+            if (unused.TryGetValue(name, out var fields) && fields.TryPop(out var h))
             {
-                var h = headers[i];
-                if (!used.Contains(h) && string.Equals(h.Name, name, StringComparison.OrdinalIgnoreCase))
-                {
-                    used.Add(h);
-                    ms.Write(Canonicalizer.Header(h, canon));
-                    break;
-                }
+                ms.Write(Canonicalizer.Header(h, canon));
             }
         }
 
@@ -347,6 +384,9 @@ public sealed class DkimVerifier(IDkimKeyResolver keys)
 
     public Func<DateTimeOffset> Clock { get; init; } = () => DateTimeOffset.UtcNow;
 
+    /// <summary>Longest wait for all keys of one message; the message is held in memory meanwhile.</summary>
+    public TimeSpan MaxTime { get; init; } = TimeSpan.FromSeconds(30);
+
     /// <summary>Verifies every DKIM-Signature of a message read from a seekable stream.</summary>
     public async Task<IReadOnlyList<DkimResult>> VerifyAsync(Stream message, CancellationToken ct = default)
     {
@@ -356,16 +396,17 @@ public sealed class DkimVerifier(IDkimKeyResolver keys)
         var sigHeaders = headers.Where(h => h.Name.Equals("DKIM-Signature", StringComparison.OrdinalIgnoreCase)).Take(MaxSignatures).ToList();
         var results = new List<DkimResult>();
         var bodyHashes = new Dictionary<(Canon, string), byte[]>();
+        using var limited = new TimeLimitedKeys(keys, MaxTime, ct);
         foreach (var sh in sigHeaders)
         {
-            results.Add(await VerifyOneAsync(sh, headers, message, bodyStart, bodyHashes, ct));
+            results.Add(await VerifyOneAsync(sh, headers, message, bodyStart, bodyHashes, limited, ct));
         }
 
         return results;
     }
 
     private async Task<DkimResult> VerifyOneAsync(RawHeader sh, List<RawHeader> headers, Stream message, long bodyStart,
-        Dictionary<(Canon, string), byte[]> bodyHashes, CancellationToken ct)
+        Dictionary<(Canon, string), byte[]> bodyHashes, IDkimKeyResolver limited, CancellationToken ct)
     {
         var tags = TagList.Parse(sh.Value);
         if (tags is null)
@@ -440,7 +481,7 @@ public sealed class DkimVerifier(IDkimKeyResolver keys)
             return new DkimResult(DkimStatus.PermError, sig.Domain, sig.Selector, identity, "invalid base64");
         }
 
-        var (lookupStatus, records) = await keys.LookupAsync(sig.Selector, sig.Domain, ct);
+        var (lookupStatus, records) = await limited.LookupAsync(sig.Selector, sig.Domain, ct);
         if (lookupStatus == DnsStatus.TempFail)
         {
             return new DkimResult(DkimStatus.TempError, sig.Domain, sig.Selector, identity, "key lookup failed");

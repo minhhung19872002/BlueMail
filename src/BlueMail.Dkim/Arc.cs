@@ -21,6 +21,9 @@ public sealed class ArcVerifier(IDkimKeyResolver keys)
 {
     public const int MaxInstances = 50;
 
+    /// <summary>Longest wait for all keys of one chain; see <see cref="DkimVerifier.MaxTime"/>.</summary>
+    public TimeSpan MaxTime { get; init; } = TimeSpan.FromSeconds(30);
+
     public async Task<ArcResult> VerifyAsync(Stream message, CancellationToken ct = default)
     {
         message.Position = 0;
@@ -53,9 +56,11 @@ public sealed class ArcVerifier(IDkimKeyResolver keys)
             }
         }
 
+        using var limited = new TimeLimitedKeys(keys, MaxTime, ct);
+
         // Newest AMS: a DKIM signature without v=, keyed by its own d=/s=.
         var ams = sets[n];
-        var amsOk = await VerifyAmsAsync(ams, headers, message, bodyStart, ct);
+        var amsOk = await VerifyAmsAsync(ams, headers, message, bodyStart, limited, ct);
         if (amsOk is not null)
         {
             return new ArcResult(ArcStatus.Fail, n, "AMS " + n + ": " + amsOk);
@@ -64,7 +69,7 @@ public sealed class ArcVerifier(IDkimKeyResolver keys)
         string? oldestPass = null;
         for (var i = n; i >= 1; i--)
         {
-            var err = await VerifySealAsync(sets, i, ct);
+            var err = await VerifySealAsync(sets, i, limited, ct);
             if (err is not null)
             {
                 return new ArcResult(ArcStatus.Fail, n, "AS " + i + ": " + err);
@@ -76,7 +81,7 @@ public sealed class ArcVerifier(IDkimKeyResolver keys)
         return new ArcResult(ArcStatus.Pass, n, "pass", oldestPass);
     }
 
-    private async Task<string?> VerifyAmsAsync(ArcSet set, List<RawHeader> headers, Stream message, long bodyStart, CancellationToken ct)
+    private static async Task<string?> VerifyAmsAsync(ArcSet set, List<RawHeader> headers, Stream message, long bodyStart, IDkimKeyResolver limited, CancellationToken ct)
     {
         var tags = set.AmsTags;
         if (tags.GetValueOrDefault("a", "").ToLowerInvariant() != "rsa-sha256")
@@ -90,7 +95,18 @@ public sealed class ArcVerifier(IDkimKeyResolver keys)
             return "AMS must not sign ARC-Seal";
         }
 
-        var key = await LoadKeyAsync(sig.Selector, sig.Domain, ct);
+        byte[] signature, bodyHash;
+        try
+        {
+            signature = sig.Signature;
+            bodyHash = sig.BodyHash;
+        }
+        catch (FormatException)
+        {
+            return "invalid base64"; // threw out of the check: the connection ended without a reply (BUG-450)
+        }
+
+        var key = await LoadKeyAsync(limited, sig.Selector, sig.Domain, ct);
         if (key.Error is not null)
         {
             return key.Error;
@@ -99,16 +115,16 @@ public sealed class ArcVerifier(IDkimKeyResolver keys)
         var (hc, bc) = sig.Canonicalization;
         message.Position = bodyStart;
         var bh = BodyHasher.Compute(message, bc, HashAlgorithmName.SHA256);
-        if (!CryptographicOperations.FixedTimeEquals(bh, sig.BodyHash))
+        if (!CryptographicOperations.FixedTimeEquals(bh, bodyHash))
         {
             return "body hash mismatch";
         }
 
         var data = DkimSigner.SignedData(headers, sig.SignedHeaders, hc, sig.HeaderWithoutSignature());
-        return key.Rsa!.VerifyData(data, sig.Signature, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1) ? null : "signature mismatch";
+        return key.Rsa!.VerifyData(data, signature, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1) ? null : "signature mismatch";
     }
 
-    private async Task<string?> VerifySealAsync(SortedDictionary<int, ArcSet> sets, int instance, CancellationToken ct)
+    private static async Task<string?> VerifySealAsync(SortedDictionary<int, ArcSet> sets, int instance, IDkimKeyResolver limited, CancellationToken ct)
     {
         var seal = sets[instance];
         var tags = seal.SealTags;
@@ -122,7 +138,7 @@ public sealed class ArcVerifier(IDkimKeyResolver keys)
             return "ARC-Seal must not have h=";
         }
 
-        var key = await LoadKeyAsync(tags.GetValueOrDefault("s", ""), tags.GetValueOrDefault("d", "").ToLowerInvariant(), ct);
+        var key = await LoadKeyAsync(limited, tags.GetValueOrDefault("s", ""), tags.GetValueOrDefault("d", "").ToLowerInvariant(), ct);
         if (key.Error is not null)
         {
             return key.Error;
@@ -142,9 +158,9 @@ public sealed class ArcVerifier(IDkimKeyResolver keys)
         return key.Rsa!.VerifyData(data, b, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1) ? null : "signature mismatch";
     }
 
-    private async Task<(RSA? Rsa, string? Error)> LoadKeyAsync(string selector, string domain, CancellationToken ct)
+    private static async Task<(RSA? Rsa, string? Error)> LoadKeyAsync(IDkimKeyResolver limited, string selector, string domain, CancellationToken ct)
     {
-        var (status, records) = await keys.LookupAsync(selector, domain, ct);
+        var (status, records) = await limited.LookupAsync(selector, domain, ct);
         if (status != DnsStatus.Ok || records.Count != 1)
         {
             return (null, status == DnsStatus.TempFail ? "key lookup failed" : "no key record");

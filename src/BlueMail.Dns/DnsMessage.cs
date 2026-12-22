@@ -134,6 +134,13 @@ public static class DnsWire
     /// </summary>
     internal static string AsciiName(string name) => name.All(char.IsAscii) ? name : Idn.GetAscii(name);
 
+    /// <summary>Whether a name fits a query: ASCII, labels of 1 to 63 octets, 255 octets in all (RFC 1035 2.3.4).</summary>
+    internal static bool CanEncode(string name)
+    {
+        var n = name.EndsWith('.') ? name[..^1] : name;
+        return n.Length == 0 || (n.Length <= 253 && n.All(char.IsAscii) && n.Split('.').All(l => l.Length is > 0 and <= 63));
+    }
+
     private static void WriteName(List<byte> buf, string name)
     {
         var n = AsciiName(name.TrimEnd('.'));

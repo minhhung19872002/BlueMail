@@ -68,6 +68,13 @@ public sealed class DnsClient(DnsClientOptions options)
     public async Task<DnsResult> ResolveAsync(string name, DnsType type, CancellationToken ct = default)
     {
         var qname = QueryName(name);
+        if (!DnsWire.CanEncode(qname))
+        {
+            // No such name can exist ("s..x._domainkey.a.test" from a signature, a label over 63 octets). The encoder's exception
+            // ended the connection without a reply, so the sender tried for days (BUG-450).
+            return new DnsResult(DnsStatus.NxDomain, [], qname, false);
+        }
+
         var chain = new List<DnsRecord>();
         var current = qname;
         for (var hop = 0; hop <= options.MaxCnameChain; hop++)
@@ -112,6 +119,11 @@ public sealed class DnsClient(DnsClientOptions options)
             if (NameEq(target, current))
             {
                 return new DnsResult(DnsStatus.NoData, [], current, r.FromCache);
+            }
+
+            if (!DnsWire.CanEncode(target))
+            {
+                return new DnsResult(DnsStatus.NxDomain, chain, target, r.FromCache);
             }
 
             current = target;
@@ -286,6 +298,11 @@ public sealed class DnsClient(DnsClientOptions options)
     public async Task<DnsMessage?> QueryDnssecAsync(string name, DnsType type, CancellationToken ct = default)
     {
         var qname = QueryName(name);
+        if (!DnsWire.CanEncode(qname))
+        {
+            return null;
+        }
+
         for (var attempt = 0; attempt < options.Attempts; attempt++)
         {
             foreach (var server in options.Servers)

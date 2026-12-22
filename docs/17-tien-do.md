@@ -20,6 +20,7 @@
 - Sau BUG-250..258: fuzz `smtp` 60 giây (seed 20261221), `imap` và `dkim` 90 giây (seed 20261222) sạch; interop DKIM với dkimpy 10/10.
 - Fuzz 17 đích × 240 giây với seed 20261221 sạch (2026-12-21, sau BUG-360..366, gồm MX đổi thứ tự feedback).
 - Fuzz 17 đích × 30 giây với seed 20261220 sạch (2026-12-20); e2e đủ bộ (trừ org-apps, migration-real) xanh ở 1366/375 px sau react-router 7.
+- BUG-448..452: Kiểm tra người gửi (SPF, DKIM, ARC). Thư thật phát lại với tiêu đề hay địa chỉ trả lời giả không còn được DKIM xác nhận kèm nội dung giả; một lá thư nhỏ không còn chiếm CPU nhiều phút; chữ ký hỏng không còn làm rớt kết nối; DNS chậm có giới hạn thời gian. Chưa có test riêng cho câu trả lời 554 khi header quá 512 KB và cho giới hạn thời gian của ARC.
 - BUG-447: Lưu nháp có danh sách người nhận là `null` không còn trả lỗi 500.
 - BUG-446: Yêu cầu có `null` trong danh sách trả 400 thay vì lỗi 500.
 - BUG-445: Nguồn Microsoft 365/Google ngừng gửi giữa chừng không còn giữ việc nhập tới 24 giờ.

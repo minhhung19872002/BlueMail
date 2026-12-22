@@ -244,10 +244,17 @@ public sealed class MxHandler(
         using var scope = scopes.CreateScope();
         var spf = _spf ?? new SpfOutcome(SpfResult.None, session.Helo);
         MimeMessage parsed;
+        IReadOnlyList<DkimResult> dkim;
+        ArcResult arc;
         try
         {
             message.Position = 0;
             parsed = MimeMessage.Parse(message);
+
+            // Inside the try: a header block too large for the signature checks is refused, not a dropped connection (BUG-450).
+            var keys = new DnsDkimKeyResolver(dns);
+            dkim = await new DkimVerifier(keys).VerifyAsync(message, ct);
+            arc = await new ArcVerifier(keys).VerifyAsync(message, ct);
         }
         catch (InvalidDataException ex)
         {
@@ -264,11 +271,6 @@ public sealed class MxHandler(
             return loop;
         }
 
-        var keys = new DnsDkimKeyResolver(dns);
-        message.Position = 0;
-        var dkim = await new DkimVerifier(keys).VerifyAsync(message, ct);
-        message.Position = 0;
-        var arc = await new ArcVerifier(keys).VerifyAsync(message, ct);
         var fromDomain = parsed.SingleFrom is { } author && author.Address.Contains('@', StringComparison.Ordinal)
             ? author.Address[(author.Address.LastIndexOf('@') + 1)..].ToLowerInvariant()
             : null;
