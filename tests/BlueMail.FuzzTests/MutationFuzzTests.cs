@@ -94,8 +94,8 @@ public sealed class MutationFuzzTests
             ],
             "smtp" =>
             [
-                Encoding.ASCII.GetBytes("\x01DATA\r\nSubject: x\r\n\r\n..dot\r\n.\r\nQUIT\r\n"),
-                Encoding.ASCII.GetBytes("\x01BDAT 5\r\nabcdeBDAT 3 LAST\r\nxyzRSET\r\nBDAT 2\r\nhi"),
+                Encoding.ASCII.GetBytes("\u0001DATA\r\nSubject: x\r\n\r\n..dot\r\n.\r\nQUIT\r\n"),
+                Encoding.ASCII.GetBytes("\u0001BDAT 5\r\nabcdeBDAT 3 LAST\r\nxyzRSET\r\nBDAT 2\r\nhi"),
                 Encoding.UTF8.GetBytes("EHLO a\r\nMAIL FROM:<ân@ví.test> SMTPUTF8 SIZE=10 BODY=8BITMIME\r\nRCPT TO:<b@c> NOTIFY=NEVER\r\nDATA\r\nx\n.\nVRFY x\r\nSTARTTLS\r\n"),
                 Encoding.ASCII.GetBytes("HELO\r\nMAIL FROM:<>\r\nRCPT TO:<\"q uo\\\"te\"@[192.0.2.1]>\r\nBDAT 99999999999999999999\r\nNOOP\r\n"),
             ],

@@ -28,6 +28,29 @@ public sealed class FuzzRegressionTests
         await act.Should().NotThrowAsync();
     }
 
+    /// <summary>
+    /// Each "stream" word had the text before it read again, and with a hex or base-85 filter the whole rest of the file, which the
+    /// allowed work did not count: a small file held the MX for minutes to hours (BUG-483).
+    /// </summary>
+    [Theory]
+    [InlineData("", 4_000_000)]
+    [InlineData("/AHx ", 40_000)]
+    [InlineData("/A85 ", 40_000)]
+    public async Task Pdf_with_very_many_stream_words_is_scanned_in_bounded_time(string filter, int words)
+    {
+        var unit = filter + string.Concat(Enumerable.Repeat("stream ", 500));
+        var text = new System.Text.StringBuilder("%PDF-1.7\n");
+        while (text.Length < words)
+        {
+            text.Append(unit);
+        }
+
+        text.Append(' ', 4_000_000).Append("\n%%EOF");
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        await new BlueMailScanner(ScannerPolicy.Default).ScanAsync(new MemoryStream(System.Text.Encoding.ASCII.GetBytes(text.ToString())), "a.pdf");
+        watch.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(2.5));
+    }
+
     [Fact]
     public async Task Pdf_with_broken_deflate_is_scanned_without_failing()
     {

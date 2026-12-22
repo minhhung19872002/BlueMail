@@ -306,8 +306,8 @@ public static class FuzzTargets
 
     private static void Smtp(byte[] data)
     {
-        // Half the inputs start inside a transaction so DATA/BDAT paths are reached often.
-        var input = data.Length > 0 && (data[0] & 1) == 1 ? [.. SmtpPrefix, .. data] : data;
+        // Half the inputs start inside a transaction so DATA/BDAT paths are reached often; the byte that says so is not sent.
+        var input = data.Length > 0 && (data[0] & 1) == 1 ? [.. SmtpPrefix, .. data[1..]] : data;
         var session = new SmtpServerSession(new SmtpServerOptions { Hostname = "mx.fuzz.test", MaxMessageBytes = 1024 * 1024, MaxCommandLineBytes = 1024 },
             new AcceptAll(), new SmtpEnvelope { RemoteAddress = IPAddress.Loopback });
         new SmtpTransport(new ScriptStream(input), session, new SmtpTransportOptions { CommandTimeout = TimeSpan.FromSeconds(5), DataTimeout = TimeSpan.FromSeconds(5) },

@@ -353,18 +353,20 @@ internal static partial class PdfAnalyzer
 
             var from = Math.Max(end, s - 4096);
             var dict = NormalizeNames(Encoding.Latin1.GetString(pdf, from, s - from));
+            // All that is read counts, not only what it gives: a file of "stream" words held the MX for minutes to hours (BUG-483).
+            input -= s - from;
             var body = (Data: pdf, Start: start, Length: pdf.Length - start);
             if (dict.Contains("ASCIIHexDecode", StringComparison.Ordinal) || dict.Contains("/AHx", StringComparison.Ordinal))
             {
-                var plain = Hex(pdf.AsSpan(start), maxInflate);
+                var plain = Hex(pdf.AsSpan(start), maxInflate, out var read);
                 body = (plain, 0, plain.Length);
-                input -= 2L * plain.Length;
+                input -= read + plain.Length;
             }
             else if (dict.Contains("ASCII85Decode", StringComparison.Ordinal) || dict.Contains("/A85", StringComparison.Ordinal))
             {
-                var plain = Ascii85(pdf.AsSpan(start), maxInflate);
+                var plain = Ascii85(pdf.AsSpan(start), maxInflate, out var read);
                 body = (plain, 0, plain.Length);
-                input -= 2L * plain.Length;
+                input -= read + plain.Length;
             }
 
             if (!ReferenceEquals(body.Data, pdf) && body.Length > 0)
@@ -433,9 +435,10 @@ internal static partial class PdfAnalyzer
         }
     }
 
-    private static byte[] Hex(ReadOnlySpan<byte> s, int max)
+    private static byte[] Hex(ReadOnlySpan<byte> s, int max, out int read)
     {
         var result = new List<byte>();
+        read = 0;
         var high = -1;
         foreach (var c in s)
         {
@@ -444,12 +447,14 @@ internal static partial class PdfAnalyzer
                 break;
             }
 
+            read++;
+
             if (!char.IsAsciiHexDigit((char)c))
             {
                 continue;
             }
 
-            var v = Convert.ToInt32(((char)c).ToString(), 16);
+            var v = Uri.FromHex((char)c);
             if (high < 0)
             {
                 high = v;
@@ -464,9 +469,10 @@ internal static partial class PdfAnalyzer
         return [.. result];
     }
 
-    private static byte[] Ascii85(ReadOnlySpan<byte> s, int max)
+    private static byte[] Ascii85(ReadOnlySpan<byte> s, int max, out int read)
     {
         var result = new List<byte>();
+        read = 0;
         var (count, value) = (0, 0L);
         foreach (var c in s)
         {
@@ -474,6 +480,8 @@ internal static partial class PdfAnalyzer
             {
                 break;
             }
+
+            read++;
 
             if (c == 'z' && count == 0)
             {
