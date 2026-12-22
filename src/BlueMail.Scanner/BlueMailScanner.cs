@@ -78,6 +78,12 @@ public sealed class BlueMailScanner(ScannerPolicy? policy = null) : IFileScanner
             zipBased = true;
         }
 
+        if (type is FileTypes.Text or FileTypes.Unknown && FileTypes.Extensions(name) is [var page, ..])
+        {
+            // A browser opens these by their name, however far down the first tag stands (BUG-438).
+            type = page is "htm" or "html" or "xhtml" or "xht" or "shtml" ? FileTypes.Html : page == "svg" ? FileTypes.Svg : type;
+        }
+
         if (zipBased)
         {
             type = ScanZip(ctx, s, path, depth);
@@ -316,7 +322,7 @@ public sealed class BlueMailScanner(ScannerPolicy? policy = null) : IFileScanner
                 {
                     if (isOoxml && e.FullName.EndsWith(".rels", StringComparison.OrdinalIgnoreCase))
                     {
-                        foreach (var f in OfficeOpenXml.AnalyzeRelationships(entryPath, DecodeText(ReadUpTo(inner, Policy.MaxInspectBytes))))
+                        foreach (var f in OfficeOpenXml.AnalyzeRelationships(entryPath, ReadUpTo(inner, Policy.MaxInspectBytes)))
                         {
                             ctx.Add(f.Code, f.Severity, f.Path, f.Detail);
                         }
@@ -326,7 +332,7 @@ public sealed class BlueMailScanner(ScannerPolicy? policy = null) : IFileScanner
 
                     if (isOoxml && e.FullName.EndsWith(".xml", StringComparison.OrdinalIgnoreCase))
                     {
-                        foreach (var f in OfficeOpenXml.AnalyzeDocumentPart(entryPath, DecodeText(ReadUpTo(inner, Policy.MaxInspectBytes))))
+                        foreach (var f in OfficeOpenXml.AnalyzeDocumentPart(entryPath, ReadUpTo(inner, Policy.MaxInspectBytes)))
                         {
                             ctx.Add(f.Code, f.Severity, f.Path, f.Detail);
                         }
@@ -500,11 +506,6 @@ public sealed class BlueMailScanner(ScannerPolicy? policy = null) : IFileScanner
 
     private static string DecodeText(byte[] bytes)
     {
-        if (bytes.Length >= 2 && bytes[0] == 0xFF && bytes[1] == 0xFE)
-        {
-            return Encoding.Unicode.GetString(bytes);
-        }
-
-        return Encoding.UTF8.GetString(bytes);
+        return FileTypes.TextEncoding(bytes).GetString(bytes);
     }
 }

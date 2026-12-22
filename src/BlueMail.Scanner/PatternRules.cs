@@ -553,14 +553,20 @@ public sealed class PatternRuleScanner : IFileScanner
                 try
                 {
                     using var zip = new ZipArchive(s, ZipArchiveMode.Read, leaveOpen: true);
-                    foreach (var e in zip.Entries.Take(10_000).Where(e => e.Length > 0))
+                    var budget = ScannerPolicy.Default.MaxUncompressedBytes;
+                    foreach (var e in zip.Entries.Take(10_000).Where(e => e.Length > 0 && !e.IsEncrypted))
                     {
+                        if ((budget -= Math.Min(e.Length, PatternRuleSet.MaxScanBytes)) < 0)
+                        {
+                            break;
+                        }
+
                         ct.ThrowIfCancellationRequested();
                         await using var es = await e.OpenAsync(ct);
                         Match(await Head(es, e.Length, ct), e.Length, (fileName ?? "") + "/" + e.FullName, findings);
                     }
                 }
-                catch (Exception ex) when (ex is InvalidDataException or IOException) // ZLibException is an IOException (BUG-073)
+                catch (Exception ex) when (ex is InvalidDataException or IOException or NotSupportedException) // ZLibException is an IOException (BUG-073)
                 {
                     // layer 3 reports unreadable archives
                 }

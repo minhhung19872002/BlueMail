@@ -79,6 +79,11 @@ public sealed class CompositeScanner(IEnumerable<IFileScanner> scanners) : IFile
             {
                 type = r.DetectedType;
             }
+
+            if (status == ScanStatus.Malicious)
+            {
+                break; // the verdict stands; the next layers would unpack the bomb this one stopped at (BUG-439)
+            }
         }
 
         return new ScanResult(status, findings, type);

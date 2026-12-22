@@ -20,6 +20,9 @@
 - Sau BUG-250..258: fuzz `smtp` 60 giây (seed 20261221), `imap` và `dkim` 90 giây (seed 20261222) sạch; interop DKIM với dkimpy 10/10.
 - Fuzz 17 đích × 240 giây với seed 20261221 sạch (2026-12-21, sau BUG-360..366, gồm MX đổi thứ tự feedback).
 - Fuzz 17 đích × 30 giây với seed 20261220 sạch (2026-12-20); e2e đủ bộ (trừ org-apps, migration-real) xanh ở 1366/375 px sau react-router 7.
+- BUG-439: Bom zip đã bị chặn không còn được các lớp quét sau giải nén lại.
+- BUG-438: Script trong PDF, Office, HTML viết theo cách lạ không còn lọt bộ quét.
+- BUG-437: PDF scan lớn không còn bị từ chối nhầm (trước đây 9/20 tệp 20 MB thử nghiệm bị trả lại).
 - BUG-436: Nhập danh bạ CSV có rất nhiều cột không còn treo máy chủ.
 - BUG-435: Bộ quét đọc cả các tên bị che trong rar, tar, 7z, gzip và zip, nên tệp bị chặn không lọt qua nữa.
 - BUG-434: Tệp RAR 4 bị cắt không còn làm bộ quét báo lỗi.

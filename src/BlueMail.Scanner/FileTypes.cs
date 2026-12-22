@@ -157,7 +157,7 @@ public static class FileTypes
         var text = LooksLikeText(head);
         if (text)
         {
-            var sample = Encoding.UTF8.GetString(head[..Math.Min(head.Length, 4096)]).TrimStart('﻿', ' ', '\t', '\r', '\n').ToLowerInvariant();
+            var sample = TextEncoding(head).GetString(head[..Math.Min(head.Length, 4096)]).TrimStart('﻿', ' ', '\t', '\r', '\n').ToLowerInvariant();
             if (sample.Contains("<svg", StringComparison.Ordinal))
             {
                 return Svg;
@@ -174,6 +174,10 @@ public static class FileTypes
 
         return ArchiveListing.IsTarHeader(head) ? Tar : Unknown;
     }
+
+    /// <summary>By its byte order mark, as browsers read it; UTF-8 without one.</summary>
+    internal static Encoding TextEncoding(ReadOnlySpan<byte> bytes) =>
+        Starts(bytes, [0xFF, 0xFE]) ? Encoding.Unicode : Starts(bytes, [0xFE, 0xFF]) ? Encoding.BigEndianUnicode : Encoding.UTF8;
 
     private static bool Starts(ReadOnlySpan<byte> head, ReadOnlySpan<byte> signature) => head.StartsWith(signature);
 

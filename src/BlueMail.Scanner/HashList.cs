@@ -147,8 +147,14 @@ public sealed class KnownHashScanner(MalwareHashList list) : IFileScanner
             try
             {
                 using var zip = new ZipArchive(seekable, ZipArchiveMode.Read, leaveOpen: true);
-                foreach (var e in zip.Entries.Take(10_000).Where(e => e.Length is > 0 and <= MaxEntryBytes))
+                var budget = ScannerPolicy.Default.MaxUncompressedBytes;
+                foreach (var e in zip.Entries.Take(10_000).Where(e => e.Length is > 0 and <= MaxEntryBytes && !e.IsEncrypted))
                 {
+                    if ((budget -= e.Length) < 0)
+                    {
+                        break;
+                    }
+
                     ct.ThrowIfCancellationRequested();
                     await using var s = await e.OpenAsync(ct);
                     var h = Sha256Value.From(await SHA256.HashDataAsync(s, ct));
@@ -158,7 +164,7 @@ public sealed class KnownHashScanner(MalwareHashList list) : IFileScanner
                     }
                 }
             }
-            catch (InvalidDataException)
+            catch (Exception ex) when (ex is InvalidDataException or IOException or NotSupportedException) // ZLibException is an IOException (BUG-439)
             {
                 // unreadable archives are reported by layer 3
             }
