@@ -95,7 +95,7 @@ internal static class ImapThread
         }
 
         // (2)-(3) Root set, without empty dummies; a dummy's children move up unless that would put several of them at the root.
-        var roots = Prune([.. all.Where(n => n.Parent is null)], atRoot: true);
+        var roots = Prune([.. all.Where(n => n.Parent is null)]);
 
         // (4) Top level by date; a dummy sorts by its first child.
         foreach (var r in roots.Where(r => r.Msg is null))
@@ -189,6 +189,11 @@ internal static class ImapThread
     /// <summary>Whether <paramref name="ancestor"/> is <paramref name="node"/> or above it.</summary>
     private static bool IsAncestor(Node ancestor, Node node)
     {
+        if (ancestor.Children.Count == 0)
+        {
+            return ancestor == node; // most references are new: no walk to the top of a long thread for each
+        }
+
         for (var n = node; n is not null; n = n.Parent)
         {
             if (n == ancestor)
@@ -200,34 +205,52 @@ internal static class ImapThread
         return false;
     }
 
-    private static List<Node> Prune(List<Node> siblings, bool atRoot)
+    /// <summary>
+    /// The nodes of these trees, each before the ones below it. The senders' References fields decide how deep a tree is, so nothing
+    /// here calls itself for each level: some hundred messages could fill the stack, which ends every IMAP session (BUG-460).
+    /// </summary>
+    private static List<Node> TopDown(List<Node> roots)
     {
-        var result = new List<Node>();
-        foreach (var n in siblings)
+        var all = new List<Node>(roots);
+        for (var i = 0; i < all.Count; i++)
         {
-            n.Children = Prune(n.Children, atRoot: false);
+            all.AddRange(all[i].Children);
+        }
+
+        return all;
+    }
+
+    private static List<Node> Prune(List<Node> roots)
+    {
+        var all = TopDown(roots);
+        for (var i = all.Count - 1; i >= 0; i--)
+        {
+            var n = all[i];
+            n.Children = WithoutDummies(n.Children, atRoot: false);
             foreach (var c in n.Children)
             {
                 c.Parent = n;
             }
+        }
 
-            if (n.Msg is null)
+        return WithoutDummies(roots, atRoot: true);
+    }
+
+    /// <summary>Siblings whose own children are pruned already: empty dummies go, the children of others take their place.</summary>
+    private static List<Node> WithoutDummies(List<Node> siblings, bool atRoot)
+    {
+        var result = new List<Node>(siblings.Count);
+        foreach (var n in siblings)
+        {
+            if (n.Msg is null && (n.Children.Count < 2 || !atRoot))
             {
-                if (n.Children.Count == 0)
+                foreach (var c in n.Children)
                 {
-                    continue;
+                    c.Parent = null; // the caller sets it below the root
                 }
 
-                if (!atRoot || n.Children.Count == 1)
-                {
-                    foreach (var c in n.Children)
-                    {
-                        c.Parent = atRoot ? null : n.Parent;
-                    }
-
-                    result.AddRange(n.Children);
-                    continue;
-                }
+                result.AddRange(n.Children);
+                continue;
             }
 
             result.Add(n);
@@ -236,7 +259,15 @@ internal static class ImapThread
         return result;
     }
 
-    private static Message? First(Node n) => n.Msg ?? (n.Children.Count > 0 ? First(n.Children[0]) : null);
+    private static Message? First(Node n)
+    {
+        while (n.Msg is null && n.Children.Count > 0)
+        {
+            n = n.Children[0];
+        }
+
+        return n.Msg;
+    }
 
     private static int ByDate(Node a, Node b)
     {
@@ -250,14 +281,15 @@ internal static class ImapThread
         return c != 0 ? c : x.Seq.CompareTo(y.Seq);
     }
 
-    private static void SortTree(List<Node> siblings)
+    private static void SortTree(List<Node> roots)
     {
-        foreach (var n in siblings)
+        var all = TopDown(roots);
+        for (var i = all.Count - 1; i >= 0; i--)
         {
-            SortTree(n.Children);
+            all[i].Children.Sort(ByDate);
         }
 
-        siblings.Sort(ByDate);
+        roots.Sort(ByDate);
     }
 
     private static string Subject(Node n, out bool reply)
@@ -281,34 +313,39 @@ internal static class ImapThread
     }
 
     /// <summary>thread-members / thread-nested (RFC 5256 5): "1 2 (3)(4)" for a message, "(3)(4)" for a dummy.</summary>
-    private static void Members(StringBuilder sb, Node n)
+    private static void Members(StringBuilder sb, Node root)
     {
-        if (n.Msg is not null)
+        var next = new Stack<(Node? Node, char Mark)>();
+        next.Push((root, ' '));
+        while (next.TryPop(out var item))
         {
-            sb.Append(n.Msg.Number.ToString(CultureInfo.InvariantCulture));
+            if (item.Node is not { } n)
+            {
+                sb.Append(item.Mark);
+                continue;
+            }
+
+            if (n.Msg is not null)
+            {
+                sb.Append(n.Msg.Number.ToString(CultureInfo.InvariantCulture));
+                if (n.Children.Count > 0)
+                {
+                    sb.Append(' ');
+                }
+            }
+
             if (n.Children.Count == 1)
             {
-                sb.Append(' ');
-                Members(sb, n.Children[0]);
-                return;
+                next.Push((n.Children[0], ' '));
+                continue;
             }
 
-            if (n.Children.Count > 1)
+            for (var i = n.Children.Count - 1; i >= 0; i--)
             {
-                sb.Append(' ');
+                next.Push((null, ')'));
+                next.Push((n.Children[i], ' '));
+                next.Push((null, '('));
             }
-        }
-        else if (n.Children.Count == 1)
-        {
-            Members(sb, n.Children[0]);
-            return;
-        }
-
-        foreach (var c in n.Children)
-        {
-            sb.Append('(');
-            Members(sb, c);
-            sb.Append(')');
         }
     }
 }

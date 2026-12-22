@@ -153,21 +153,9 @@ public static class AddressParser
 
         if (i < tokens.Count && tokens[i].Text == ":")
         {
-            i++; // group: parse members until ';'
-            while (i < tokens.Count && tokens[i].Text != ";")
-            {
-                ParseAddress(tokens, ref i, output);
-                if (i < tokens.Count && tokens[i].Text == ",")
-                {
-                    i++;
-                }
-            }
-
-            if (i < tokens.Count && tokens[i].Text == ";")
-            {
-                i++;
-            }
-
+            // A group: its name goes, its members follow as items of the flat list, and the caller skips the ';'. Reading them here
+            // called this method again for each ':': 3 KB of "a:a:a:…" in a To field ended the process that read it (BUG-459).
+            i++;
             return;
         }
 

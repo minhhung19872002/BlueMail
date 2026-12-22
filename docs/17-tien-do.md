@@ -20,6 +20,7 @@
 - Sau BUG-250..258: fuzz `smtp` 60 giây (seed 20261221), `imap` và `dkim` 90 giây (seed 20261222) sạch; interop DKIM với dkimpy 10/10.
 - Fuzz 17 đích × 240 giây với seed 20261221 sạch (2026-12-21, sau BUG-360..366, gồm MX đổi thứ tự feedback).
 - Fuzz 17 đích × 30 giây với seed 20261220 sạch (2026-12-20); e2e đủ bộ (trừ org-apps, migration-real) xanh ở 1366/375 px sau react-router 7.
+- BUG-459..460: hai chỗ đọc đệ quy không giới hạn độ sâu làm sập cả tiến trình (MX chỉ cần một thư của người lạ). Đã rà mọi hàm tự gọi lại chính nó trong `src`: các chỗ còn lại nhận dữ liệu người lạ đều có giới hạn.
 - BUG-456..458: DANE khi gửi thư ra không còn bị qua mặt bằng câu trả lời DNS giả; tên miền nhận không còn chiếm CPU qua DNSSEC; hai kiểu thư làm giải mã chậm đã hết. Chưa làm: bằng chứng cho bản ghi sinh từ ký tự đại diện (RFC 4035 5.3.4); so sánh với dnspython cần container `tools`.
 - BUG-453..455: Tiêu đề toàn dấu cách không còn chiếm CPU hàng phút tới hàng giờ; thư có emoji nằm đúng chỗ cắt, hoặc tiêu đề rất dài bằng chữ Hán, nay giao được.
 - BUG-448..452: Kiểm tra người gửi (SPF, DKIM, ARC). Thư thật phát lại với tiêu đề hay địa chỉ trả lời giả không còn được DKIM xác nhận kèm nội dung giả; một lá thư nhỏ không còn chiếm CPU nhiều phút; chữ ký hỏng không còn làm rớt kết nối; DNS chậm có giới hạn thời gian. Chưa có test riêng cho câu trả lời 554 khi header quá 512 KB và cho giới hạn thời gian của ARC.
