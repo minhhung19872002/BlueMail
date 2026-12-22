@@ -23,6 +23,7 @@ public sealed class MailboxCountCache
         }
 
         var key = (mailbox, kind);
+        Lazy<Task<object>>? mine = null;
         while (true)
         {
             if (_entries.TryGetValue(key, out var hit) && hit.Modseq == modseq)
@@ -31,6 +32,12 @@ public sealed class MailboxCountCache
                 {
                     return (T)await hit.Value.Value;
                 }
+                catch (OperationCanceledException) when (hit.Value != mine)
+                {
+                    // The request that counts was given up (a page reloaded, a tab closed): the ones that wait count themselves (BUG-470).
+                    _entries.TryRemove(new KeyValuePair<(Guid, string), (long, Lazy<Task<object>>)>(key, hit));
+                    continue;
+                }
                 catch
                 {
                     _entries.TryRemove(new KeyValuePair<(Guid, string), (long, Lazy<Task<object>>)>(key, hit));
@@ -38,7 +45,8 @@ public sealed class MailboxCountCache
                 }
             }
 
-            var fresh = (modseq, new Lazy<Task<object>>(async () => await compute()));
+            mine = new Lazy<Task<object>>(async () => await compute());
+            var fresh = (modseq, mine);
             if (hit.Value is null ? _entries.TryAdd(key, fresh) : hit.Modseq < modseq && _entries.TryUpdate(key, fresh, hit))
             {
                 continue; // read it back through the shared Lazy
