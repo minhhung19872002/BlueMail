@@ -527,18 +527,66 @@ public sealed class MailboxRules(BlueMailDbContext db, PgMailStore store, System
             }
         }
 
-        // "method=" where a resinfo starts (after ';' or white space, or at the start), never inside a property value.
+        // "method=" where a resinfo starts (after ';' or white space, or at the start), never inside a property value, a quoted string
+        // or a comment (RFC 8601): the MAIL FROM's local part is quoted text the sender chose, and `"a dmarc=pass b"@evil` read as a
+        // DMARC pass for a forged From (BUG-417). An unclosed quote or comment ends the search.
         var key = method + "=";
-        for (var i = authResults.IndexOf(key, StringComparison.OrdinalIgnoreCase); i >= 0; i = authResults.IndexOf(key, i + 1, StringComparison.OrdinalIgnoreCase))
+        var quoted = false;
+        var depth = 0;
+        for (var i = 0; i < authResults.Length; i++)
         {
-            if (i > 0 && authResults[i - 1] is not (';' or ' ' or '\t' or '\r' or '\n'))
+            var c = authResults[i];
+            if (quoted)
             {
+                if (c == '\\')
+                {
+                    i++;
+                }
+                else if (c == '"')
+                {
+                    quoted = false;
+                }
+
                 continue;
             }
 
-            var rest = authResults[(i + key.Length)..];
-            var end = rest.IndexOfAny([' ', ';', '\t', '\r', '\n', '(']);
-            return (end < 0 ? rest : rest[..end]).ToLowerInvariant();
+            if (depth > 0)
+            {
+                if (c == '\\')
+                {
+                    i++;
+                }
+                else if (c == '(')
+                {
+                    depth++;
+                }
+                else if (c == ')')
+                {
+                    depth--;
+                }
+
+                continue;
+            }
+
+            if (c == '"')
+            {
+                quoted = true;
+                continue;
+            }
+
+            if (c == '(')
+            {
+                depth = 1;
+                continue;
+            }
+
+            if ((i == 0 || authResults[i - 1] is ';' or ' ' or '\t' or '\r' or '\n')
+                && string.Compare(authResults, i, key, 0, key.Length, StringComparison.OrdinalIgnoreCase) == 0)
+            {
+                var rest = authResults[(i + key.Length)..];
+                var end = rest.IndexOfAny([' ', ';', '\t', '\r', '\n', '(', '"']);
+                return (end < 0 ? rest : rest[..end]).ToLowerInvariant();
+            }
         }
 
         return null;

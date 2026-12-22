@@ -89,6 +89,12 @@ public class DmarcResultTests
     [InlineData("{\"dmarc\":1}", null)]
     [InlineData("{not json", null)]
     [InlineData("[]", null)]
+    // BUG-417: a quoted MAIL FROM local part (any text, spaces included) or a comment is not a result.
+    [InlineData("mx.test; spf=pass smtp.mailfrom=\"a dmarc=pass b\"@evil.test; dkim=none; dmarc=fail header.from=x.test", "fail")]
+    [InlineData("mx.test; spf=pass smtp.mailfrom=\"x;dmarc=pass\"@evil.test; dmarc=none header.from=x.test", "none")]
+    [InlineData("mx.test; spf=pass smtp.mailfrom=\"q\\\" dmarc=pass\"@evil.test; dmarc=fail", "fail")]
+    [InlineData("mx.test; spf=pass (sender dmarc=pass) smtp.mailfrom=a.test; dmarc=fail", "fail")]
+    [InlineData("mx.test; spf=pass smtp.mailfrom=\"a dmarc=pass", null)]
     public void The_dmarc_result_is_read_from_authentication_results(string? header, string? expected) =>
         BlueMail.Application.Features.Rules.MailboxRules.Dmarc(header).Should().Be(expected);
 
