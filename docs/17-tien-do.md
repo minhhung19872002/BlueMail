@@ -20,6 +20,7 @@
 - Sau BUG-250..258: fuzz `smtp` 60 giây (seed 20261221), `imap` và `dkim` 90 giây (seed 20261222) sạch; interop DKIM với dkimpy 10/10.
 - Fuzz 17 đích × 240 giây với seed 20261221 sạch (2026-12-21, sau BUG-360..366, gồm MX đổi thứ tự feedback).
 - Fuzz 17 đích × 30 giây với seed 20261220 sạch (2026-12-20); e2e đủ bộ (trừ org-apps, migration-real) xanh ở 1366/375 px sau react-router 7.
+- BUG-476..478: thư có phần tiêu đề quá lớn bị từ chối hẳn thay vì gửi lại mãi; câu trả lời OCSP không ghi hạn chỉ dùng trong một ngày; hỏi trạng thái tệp đang quét không còn lỗi 500.
 - BUG-475: tải danh sách tên miền công cộng có giới hạn dung lượng và thời gian thật. Đã rà các chỗ đọc cả tệp hay cả câu trả lời vào bộ nhớ: IMAP, mbox và tải lên đều có giới hạn.
 - BUG-474: lời mời họp có ngày giờ ngoài phạm vi vẫn mở được; `UNTIL=99991231` được hiểu là lặp không có ngày kết thúc.
 - BUG-471..473: đã rà các đường vào không cần đăng nhập và các chỗ đọc JSON; JSON sai kiểu hoặc chữ hỏng không còn gây lỗi 500, một đặt chỗ hỏng không làm mất các đặt chỗ khác.
@@ -27,7 +28,7 @@
 - BUG-468..469: tải ảnh, trang xem trước và danh sách thu hồi có thời hạn tính cả nội dung và giới hạn dung lượng thật; số địa chỉ thu hồi được hỏi có giới hạn.
 - BUG-466..467: Valkey chậm hoặc một lần hết giờ HTTP/S3 không còn làm cả tiến trình tự dừng. Có test chặn viết lại kiểu bộ lọc cũ.
 - BUG-464..465: bản ghi DNS sai độ dài là gói hỏng, không còn làm dừng lượt giao; âm lịch và ngày lễ có giới hạn năm. Đã đọc hết danh sách file mà docs/08 chưa từng nhắc tới. Bộ tích hợp 393/394 (thiếu ca cần container `tools`).
-- BUG-461..463: danh sách thu hồi chứng thư phải đúng là của chứng thư đó; điều kiện định tuyến để trống không còn khớp mọi thư; bản xuất eDiscovery bị cắt thì nói rõ. Chưa làm: câu trả lời OCSP không ghi hạn (`nextUpdate`) vẫn được nhận dù cũ.
+- BUG-461..463: danh sách thu hồi chứng thư phải đúng là của chứng thư đó; điều kiện định tuyến để trống không còn khớp mọi thư; bản xuất eDiscovery bị cắt thì nói rõ.
 - BUG-459..460: hai chỗ đọc đệ quy không giới hạn độ sâu làm sập cả tiến trình (MX chỉ cần một thư của người lạ). Đã rà mọi hàm tự gọi lại chính nó trong `src`: các chỗ còn lại nhận dữ liệu người lạ đều có giới hạn.
 - BUG-456..458: DANE khi gửi thư ra không còn bị qua mặt bằng câu trả lời DNS giả; tên miền nhận không còn chiếm CPU qua DNSSEC; hai kiểu thư làm giải mã chậm đã hết. Chưa làm: bằng chứng cho bản ghi sinh từ ký tự đại diện (RFC 4035 5.3.4); so sánh với dnspython cần container `tools`.
 - BUG-453..455: Tiêu đề toàn dấu cách không còn chiếm CPU hàng phút tới hàng giờ; thư có emoji nằm đúng chỗ cắt, hoặc tiêu đề rất dài bằng chữ Hán, nay giao được.

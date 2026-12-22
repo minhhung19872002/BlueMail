@@ -25,6 +25,12 @@ public sealed class RevocationChecker(RevocationChecker.Fetch fetch, TimeProvide
     private const string OidDeltaCrl = "2.5.29.27";
     private static readonly TimeSpan Skew = TimeSpan.FromMinutes(5);
 
+    /// <summary>
+    /// How long "good" holds when the responder does not say (RFC 6960 4.2.2.1: such a responder always has newer information). Without
+    /// it an answer from before the revocation could be played back for ever, as OCSP goes over plain http (BUG-477).
+    /// </summary>
+    public static readonly TimeSpan MaxAgeWithoutEnd = TimeSpan.FromDays(1);
+
     /// <summary>OCSP addresses, and CRL addresses, of one certificate that are asked.</summary>
     public const int MaxAddresses = 3;
 
@@ -286,7 +292,7 @@ public sealed class RevocationChecker(RevocationChecker.Fetch fetch, TimeProvide
 
                 return status.TagClass != TagClass.ContextSpecific ? RevocationResult.Unknown : status.TagValue switch
                 {
-                    0 => RevocationResult.Good,
+                    0 => nextUpdate is null && thisUpdate + MaxAgeWithoutEnd < now ? RevocationResult.Unknown : RevocationResult.Good,
                     1 => RevocationResult.Revoked,
                     _ => RevocationResult.Unknown,
                 };

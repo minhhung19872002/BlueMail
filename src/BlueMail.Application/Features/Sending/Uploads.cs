@@ -190,7 +190,29 @@ public sealed class UploadService(BlueMailDbContext db, UploadStore store, IFile
         return (hash, digest[..length]);
     }
 
+    // One scan of an upload at a time (uploads are served by the API process only): a second request during the scan failed on the
+    // temporary file, with a 500, and a copy for each would fill the disk (BUG-478). Uploads that share a gate only wait.
+    private static readonly SemaphoreSlim[] ScanGates = [.. Enumerable.Range(0, 64).Select(_ => new SemaphoreSlim(1, 1))];
+
     private async Task FinishAsync(Upload u, CancellationToken ct)
+    {
+        var gate = ScanGates[(uint)u.Id.GetHashCode() % ScanGates.Length];
+        await gate.WaitAsync(ct);
+        try
+        {
+            u.ScanStatus = await db.Uploads.AsNoTracking().Where(x => x.Id == u.Id).Select(x => x.ScanStatus).FirstOrDefaultAsync(ct);
+            if (u.ScanStatus is null)
+            {
+                await ScanAsync(u, ct);
+            }
+        }
+        finally
+        {
+            gate.Release();
+        }
+    }
+
+    private async Task ScanAsync(Upload u, CancellationToken ct)
     {
         // Up to 2 GB (an mbox import): scanned from a temporary file, never held in memory (BUG-051).
         await using var content = new FileStream(Path.Combine(Path.GetTempPath(), "bm-upload-" + u.Id.ToString("N")), FileMode.Create, FileAccess.ReadWrite,

@@ -117,6 +117,22 @@ public sealed class RevocationTests
     }
 
     [Fact]
+    public void An_ocsp_answer_without_an_end_is_good_for_a_day_only()
+    {
+        // OCSP goes over plain http: someone on the way can play back what the issuer said before the certificate was revoked.
+        var cert = Pki.Person("x@bluemail.test");
+        var now = DateTimeOffset.UtcNow;
+        RevocationResult Read(bool revoked, TimeSpan age, TimeSpan? validFor) =>
+            RevocationChecker.ReadOcspResponse(Pki.Ocsp(cert, revoked, now - age, validFor is { } v ? now - age + v : null), cert, Pki.Intermediate, now);
+
+        Read(false, TimeSpan.FromMinutes(1), null).Should().Be(RevocationResult.Good, "an answer made for the question");
+        Read(false, TimeSpan.FromDays(30), null).Should().Be(RevocationResult.Unknown);
+        Read(true, TimeSpan.FromDays(30), null).Should().Be(RevocationResult.Revoked, "what is revoked stays so");
+        Read(false, TimeSpan.FromDays(5), TimeSpan.FromDays(7)).Should().Be(RevocationResult.Good, "the issuer says how long");
+        Read(false, TimeSpan.FromDays(8), TimeSpan.FromDays(7)).Should().Be(RevocationResult.Unknown);
+    }
+
+    [Fact]
     public void An_unusable_ocsp_answer_tells_nothing()
     {
         var cert = Pki.Person("x@bluemail.test");

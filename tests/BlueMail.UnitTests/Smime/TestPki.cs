@@ -110,6 +110,77 @@ public sealed class TestPki
         return X509CertificateLoader.LoadPkcs12(cert.CopyWithPrivateKey(key).Export(X509ContentType.Pkcs12, "t"), "t", X509KeyStorageFlags.Exportable);
     }
 
+    /// <summary>An OCSP answer signed by the intermediate itself (DER).</summary>
+    public byte[] Ocsp(X509Certificate2 cert, bool revoked, DateTimeOffset thisUpdate, DateTimeOffset? nextUpdate)
+    {
+        var id = new AsnReader(BlueMail.Smime.RevocationChecker.OcspRequest(cert, Intermediate), AsnEncodingRules.DER)
+            .ReadSequence().ReadSequence().ReadSequence().ReadSequence().ReadEncodedValue();
+        var explicit0 = new Asn1Tag(TagClass.ContextSpecific, 0, true);
+        var tbs = new AsnWriter(AsnEncodingRules.DER);
+        using (tbs.PushSequence())
+        {
+            using (tbs.PushSequence(new Asn1Tag(TagClass.ContextSpecific, 1, true)))
+            {
+                tbs.WriteEncodedValue(Intermediate.SubjectName.RawData);
+            }
+
+            tbs.WriteGeneralizedTime(thisUpdate, omitFractionalSeconds: true);
+            using (tbs.PushSequence())
+            using (tbs.PushSequence())
+            {
+                tbs.WriteEncodedValue(id.Span);
+                if (revoked)
+                {
+                    using (tbs.PushSequence(new Asn1Tag(TagClass.ContextSpecific, 1, true)))
+                    {
+                        tbs.WriteGeneralizedTime(thisUpdate, omitFractionalSeconds: true);
+                    }
+                }
+                else
+                {
+                    tbs.WriteNull(new Asn1Tag(TagClass.ContextSpecific, 0));
+                }
+
+                tbs.WriteGeneralizedTime(thisUpdate, omitFractionalSeconds: true);
+                if (nextUpdate is { } n)
+                {
+                    using (tbs.PushSequence(explicit0))
+                    {
+                        tbs.WriteGeneralizedTime(n, omitFractionalSeconds: true);
+                    }
+                }
+            }
+        }
+
+        using var key = Intermediate.GetRSAPrivateKey()!;
+        var basic = new AsnWriter(AsnEncodingRules.DER);
+        using (basic.PushSequence())
+        {
+            basic.WriteEncodedValue(tbs.Encode());
+            using (basic.PushSequence())
+            {
+                basic.WriteObjectIdentifier("1.2.840.113549.1.1.11");
+                basic.WriteNull();
+            }
+
+            basic.WriteBitString(key.SignData(tbs.Encode(), HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1));
+        }
+
+        var w = new AsnWriter(AsnEncodingRules.DER);
+        using (w.PushSequence())
+        {
+            w.WriteEncodedValue([0x0a, 0x01, 0x00]); // successful
+            using (w.PushSequence(explicit0))
+            using (w.PushSequence())
+            {
+                w.WriteObjectIdentifier("1.3.6.1.5.5.7.48.1.1");
+                w.WriteOctetString(basic.Encode());
+            }
+        }
+
+        return w.Encode();
+    }
+
     /// <summary>A CRL of the intermediate listing the certificates (DER).</summary>
     public byte[] Crl(IEnumerable<X509Certificate2> revoked, DateTimeOffset? nextUpdate = null, X509Certificate2? signer = null)
     {

@@ -28,6 +28,12 @@ public sealed record SubmissionReply(int Code, string Enhanced, string Text)
 public sealed class RawSubmission(IServiceProvider sp, BlueMailDbContext db, PgMailStore store, IMailStore stores, SenderPolicy senders, PolicyService policies,
     RecipientResolver resolver, BmSettings settings)
 {
+    /// <summary>
+    /// The largest header taken: what DKIM signing reads, less room for the fields added on the way. A larger one failed while signing
+    /// and was answered "try again later", which the mail program did for ever (BUG-476).
+    /// </summary>
+    public const int MaxHeaderBytes = BlueMail.Dkim.RawMessage.MaxHeaderBytes - (64 * 1024);
+
     public async Task<SubmissionReply> SubmitAsync(MailLogin login, IReadOnlyList<string> recipients, Stream message, CancellationToken ct)
     {
         // The message, the recipients' copy, the signed copy and the Sent copy are in memory at once (BUG-272).
@@ -35,6 +41,12 @@ public sealed class RawSubmission(IServiceProvider sp, BlueMailDbContext db, PgM
         message.Position = 0;
         var raw = new byte[message.Length];
         await message.ReadExactlyAsync(raw, ct);
+        var headerEnd = raw.AsSpan().IndexOf("\r\n\r\n"u8);
+        if ((headerEnd < 0 ? raw.Length : headerEnd) > MaxHeaderBytes)
+        {
+            return new SubmissionReply(552, "5.3.4", "The message header is too large");
+        }
+
         var parsed = MimeMessage.Parse(raw);
         if (parsed.SingleFrom is null) // a second From line would go out unchecked (BUG-179)
         {

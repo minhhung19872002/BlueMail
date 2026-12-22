@@ -141,6 +141,20 @@ public class SendingTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task A_header_too_large_to_sign_is_refused_for_good()
+    {
+        // Signing it failed, and the mail program was told to try again later: it did, for ever.
+        var lan = await Db(db => db.Users.IgnoreQueryFilters().SingleAsync(u => u.PrimaryEmail == "lan@bluemail.test"));
+        await using var scope = stack.BlueIdApi.Services.CreateAsyncScope();
+        var submit = ActivatorUtilities.CreateInstance<RawSubmission>(scope.ServiceProvider);
+        var login = new BlueMail.Application.Features.MailAccess.MailLogin(lan.Id, lan.TenantId, lan.PrimaryEmail, "", null, null);
+        var filler = string.Concat(Enumerable.Range(0, 600).Select(i => $"X-Filler-{i}: {new string('x', 900)}\r\n"));
+        var reply = await submit.SubmitAsync(login, ["someone@outside.example"], new MemoryStream(Encoding.ASCII.GetBytes(
+            $"From: lan@bluemail.test\r\nTo: someone@outside.example\r\nSubject: big\r\nMessage-ID: <{Guid.NewGuid():N}@bluemail.test>\r\n{filler}\r\nx\r\n")), CancellationToken.None);
+        reply.Code.Should().Be(552, reply.Text);
+    }
+
+    [Fact]
     public async Task Without_write_access_a_draft_is_not_discarded_at_all()
     {
         // BUG-168: DiscardAsync marked the draft deleted first and only then hit the write check of the store, leaving its
@@ -283,9 +297,14 @@ public class SendingTests(StackFixture stack)
         refused.StatusCode.Should().Be(HttpStatusCode.BadRequest, "a file that was never scanned is not finished");
         (await refused.Content.ReadAsStringAsync()).Should().Contain("upload_incomplete");
 
-        var head = new HttpRequestMessage(HttpMethod.Head, $"/api/v1/uploads/{upload.Id:N}");
-        head.Headers.Add("Tus-Resumable", "1.0.0");
-        (await api.SendAsync(head)).EnsureSuccessStatusCode();
+        // Asked for several times while it is scanned (a browser that waited too long asks again): each gets its answer.
+        var heads = await Task.WhenAll(Enumerable.Range(0, 12).Select(_ =>
+        {
+            var head = new HttpRequestMessage(HttpMethod.Head, $"/api/v1/uploads/{upload.Id:N}");
+            head.Headers.Add("Tus-Resumable", "1.0.0");
+            return api.SendAsync(head);
+        }));
+        heads.Select(h => h.StatusCode).Should().OnlyContain(s => (int)s < 300);
         (await Db(db => db.Uploads.IgnoreQueryFilters().Where(u => u.Id == upload.Id).Select(u => u.ScanStatus).SingleAsync())).Should().Be("Clean");
 
         var draftId = await SaveDraft(api, State());
