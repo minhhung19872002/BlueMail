@@ -119,6 +119,21 @@ public sealed class AggregateReportParserTests
     }
 
     [Fact]
+    public void A_nul_in_a_report_is_dropped_and_a_cut_leaves_whole_characters()
+    {
+        // PostgreSQL text holds neither U+0000 nor half a character: storing failed and the sender was told to try again, for days (BUG-486).
+        var odd = TlsJson.Replace("5065427c-", "5065427c\\u0000-", StringComparison.Ordinal)
+            .Replace("starttls-not-supported", new string('a', 1000 - "certificate-expired:100, ".Length - 1) + "\U0001F600", StringComparison.Ordinal);
+        var r = AggregateReportParser.Parse(Mail("application/tlsrpt+json", "r.json", Encoding.UTF8.GetBytes(odd))).Should().ContainSingle().Subject;
+        r.ReportId.Should().Be("5065427c-23d3-47ca-b6e0-946ea0e8c4be");
+        r.Rows.Should().ContainSingle().Which.Detail.Should().EndWith("a").And.HaveLength(999);
+
+        var dmarc = DmarcXml.Replace("<disposition>none</disposition>", "<disposition>" + new string('q', 19) + "\U0001F600</disposition>", StringComparison.Ordinal);
+        AggregateReportParser.Parse(Mail("application/xml", "r.xml", Encoding.UTF8.GetBytes(dmarc))).Should().ContainSingle().Subject.Rows
+            .Should().OnlyContain(x => x.Disposition == new string('q', 19));
+    }
+
+    [Fact]
     public void A_dtd_is_refused_so_no_external_entity_is_read()
     {
         var evil = "<?xml version=\"1.0\"?><!DOCTYPE feedback [<!ENTITY x SYSTEM \"file:///etc/passwd\">]>" + DmarcXml[DmarcXml.IndexOf("<feedback>", StringComparison.Ordinal)..]

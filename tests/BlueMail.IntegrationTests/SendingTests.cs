@@ -30,6 +30,9 @@ internal sealed class FakeMx : IAsyncDisposable
     /// <summary>When set, the final reply to DATA/BDAT waits for it (to simulate a worker killed mid-transaction).</summary>
     public TaskCompletionSource? HoldFinalReply { get; set; }
 
+    /// <summary>The words of the reply to an accepted message.</summary>
+    public string FinalText { get; set; } = "queued as fake";
+
     public int Port => ((IPEndPoint)_listener.LocalEndpoint).Port;
 
     public FakeMx()
@@ -86,7 +89,7 @@ internal sealed class FakeMx : IAsyncDisposable
             }
 
             mx.Received.Add((s.Recipients.Select(r => r.Address).ToArray(), ms.ToArray()));
-            return new SmtpReply(250, "2.0.0", "queued as fake");
+            return new SmtpReply(250, "2.0.0", mx.FinalText);
         }
     }
 
@@ -946,6 +949,46 @@ public class SendingTests(StackFixture stack)
         using var api = await Client("david@acme.test");
         var draftId = await SaveDraft(api, new { from = "olivia@acme.test", to = new[] { new { address = "x@partner.test" } }, subject = "spoof", html = "x" });
         (await api.PostAsJsonAsync($"/api/v1/mail/drafts/{draftId}/send", new { })).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+    }
+
+    [Fact]
+    public async Task An_odd_answer_of_the_receiving_server_does_not_send_the_message_again()
+    {
+        // PostgreSQL cannot store U+0000: "250 ... \0" failed the save of "delivered", so the message went out again at every lease (BUG-488).
+        await using var mx = new FakeMx { FinalText = "queued\0as\u0001odd" };
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        mx.Rcpt[$"no-{tag}@partner.test"] = () => new SmtpReply(550, "5.1.1", "no\0body");
+        var (msgId, _) = await QueueExternal("lucas@acme.test", $"yes-{tag}@partner.test", $"no-{tag}@partner.test");
+        await Worker(mx, () => DateTimeOffset.UtcNow).RunOnceAsync(default);
+
+        var rows = await Recipients(msgId);
+        rows.Single(r => r.Rcpt.StartsWith("yes", StringComparison.Ordinal)).Should().Match<OutboundRecipient>(r =>
+            r.Status == RecipientDeliveryStatus.Delivered && r.LastResponse == "250 2.0.0 queued as odd");
+        rows.Single(r => r.Rcpt.StartsWith("no", StringComparison.Ordinal)).Should().Match<OutboundRecipient>(r =>
+            r.Status == RecipientDeliveryStatus.Bounced && r.LastResponse == "550 5.1.1 no body");
+    }
+
+    [Fact]
+    public async Task A_long_mta_sts_policy_does_not_stop_the_mail_to_its_domain()
+    {
+        // The policy is kept for the TLS report in 4000 characters: a longer one failed that insert, before each delivery (BUG-492).
+        var domain = $"sts-{Guid.NewGuid().ToString("N")[..8]}.test";
+        await using var mx = new FakeMx();
+        await using var fakeDns = new FakeUdpDns();
+        fakeDns.Mx[domain] = [((ushort)10, "mx." + domain)];
+        fakeDns.A["mx." + domain] = [IPAddress.Loopback];
+        var dns = new DnsClient(new DnsClientOptions { Servers = [fakeDns.EndPoint], Timeout = TimeSpan.FromSeconds(2), Attempts = 1 });
+        var sts = new MtaStsResolver(dns, new HttpClient());
+        sts.Keep(domain, new StsPolicy(StsMode.Testing, [.. Enumerable.Range(0, StsPolicy.MaxMx).Select(i => $"mx{i}.{new string('a', 60)}.{domain}")], TimeSpan.FromDays(1), "1"));
+        var scopes = stack.Api.Services.GetRequiredService<IServiceScopeFactory>();
+        var options = new OutboundOptions { Helo = "out1.acme.test", SmtpPort = mx.Port, Dane = false, AllowPrivateMx = true };
+        var (msgId, _) = await QueueExternal("lucas@acme.test", "x@" + domain);
+        await new DeliveryWorker(scopes, new MxResolver(dns), sts, dns, options, new SendingIps(scopes, dns, options, NullLogger<SendingIps>.Instance),
+            stack.Api.Services.GetRequiredService<Verp>(), new DnssecValidator(dns), NullLogger<DeliveryWorker>.Instance).RunOnceAsync(default);
+
+        var row = (await Recipients(msgId)).Single();
+        row.Status.Should().Be(RecipientDeliveryStatus.Delivered, row.LastResponse);
+        (await Db(db => db.TlsResults.SingleAsync(t => t.PolicyDomain == domain))).PolicyString.Should().BeNull("too long to keep; the result counts all the same");
     }
 
     [Fact]

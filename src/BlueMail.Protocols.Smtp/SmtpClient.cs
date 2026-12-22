@@ -499,7 +499,7 @@ public sealed class SmtpClient : IAsyncDisposable
                 {
                     sb.Append(Encoding.UTF8.GetString(_buffer, _start, i - _start));
                     _start = i + 1;
-                    return sb.ToString().TrimEnd('\r');
+                    return Printable(sb.ToString().TrimEnd('\r'));
                 }
             }
 
@@ -529,7 +529,21 @@ public sealed class SmtpClient : IAsyncDisposable
         }
     }
 
-    private static string Truncate(string s) => s.Length > 200 ? s[..200] : s;
+    /// <summary>
+    /// The words are a stranger's and are stored with the outcome: a U+0000, which PostgreSQL refuses, lost the "delivered" of a message
+    /// taken by its server, and it was sent again at every lease (BUG-488). Control characters become spaces.
+    /// </summary>
+    private static string Printable(string s) =>
+        s.Any(char.IsControl) ? string.Create(s.Length, s, static (span, v) =>
+        {
+            for (var i = 0; i < v.Length; i++)
+            {
+                span[i] = char.IsControl(v[i]) ? ' ' : v[i];
+            }
+        }) : s;
+
+    // Never half a surrogate pair: that cannot be stored either.
+    private static string Truncate(string s) => s.Length > 200 ? s[..(char.IsHighSurrogate(s[199]) ? 199 : 200)] : s;
 
     public async ValueTask DisposeAsync()
     {

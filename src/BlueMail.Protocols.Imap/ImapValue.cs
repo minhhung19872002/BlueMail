@@ -62,8 +62,11 @@ public sealed record ImapString : ImapValue
 
     public Stream OpenRead() => Bytes is { } b ? new MemoryStream(b, writable: false) : Data!.OpenRead();
 
-    /// <summary>Decoded as UTF-8 (RFC 6855 / 9051 allow UTF-8 strings; plain US-ASCII is a subset).</summary>
-    public override string? AsText() => Bytes is { } b ? Encoding.UTF8.GetString(b) : null;
+    /// <summary>
+    /// Decoded as UTF-8 (RFC 6855 / 9051 allow UTF-8 strings; plain US-ASCII is a subset), without U+0000: no string but a literal8
+    /// may hold it (RFC 9051 9), and PostgreSQL cannot store or compare it (BUG-490).
+    /// </summary>
+    public override string? AsText() => Bytes is { } b ? Encoding.UTF8.GetString(b).Replace("\0", "", StringComparison.Ordinal) : null;
 
     public override string ToString() => IsLiteral ? $"{{{Length}}}" : "\"" + AsText() + "\"";
 }

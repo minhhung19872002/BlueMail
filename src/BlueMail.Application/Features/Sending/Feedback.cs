@@ -162,7 +162,8 @@ public static class ReportParser
         var groups = new List<Dictionary<string, string>>();
         var current = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         string? last = null;
-        foreach (var line in text.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n'))
+        // U+0000 cannot be stored: the report was refused for now and sent again for days (BUG-489).
+        foreach (var line in text.Replace("\r\n", "\n", StringComparison.Ordinal).Replace("\0", "", StringComparison.Ordinal).Split('\n'))
         {
             if (line.Length == 0)
             {
@@ -382,7 +383,7 @@ public sealed class FeedbackProcessor(IServiceProvider sp, BlueMailDbContext db,
                 db.MailLog.Add(new Domain.Admin.MailLogEntry
                 {
                     TenantId = msg.TenantId, Direction = Domain.Admin.MailDirection.Outbound, RfcMessageId = msg.RfcMessageId, EnvelopeFrom = msg.EnvelopeFrom,
-                    Rcpt = row.Rcpt, Size = msg.Size, Status = Domain.Admin.MailLogStatus.Bounced, SmtpResponse = row.LastResponse, RemoteHost = report.ReportingMta,
+                    Rcpt = row.Rcpt, Size = msg.Size, Status = Domain.Admin.MailLogStatus.Bounced, SmtpResponse = row.LastResponse, RemoteHost = Truncate(report.ReportingMta, 253),
                     OccurredAt = DateTimeOffset.UtcNow,
                 });
                 await db.SaveChangesAsync(ct);

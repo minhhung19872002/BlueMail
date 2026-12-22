@@ -208,13 +208,14 @@ public partial class DeliverabilityTests(StackFixture stack)
             --b
             Content-Type: message/delivery-status
 
-            Reporting-MTA: dns; mx.partner.test
+            Reporting-MTA: dns; mx{"\0" + new string('m', 300)}.partner.test
 
             Final-Recipient: rfc822; {rcpt}
             Action: {action}
             Status: {status}
+            Diagnostic-Code: smtp; 550 no{"\0"}body
             --b--
-            """);
+            """); // text PostgreSQL cannot store, and a name longer than its column, failed the whole report (BUG-489)
 
         await using (var scope = stack.ApiScope())
         {

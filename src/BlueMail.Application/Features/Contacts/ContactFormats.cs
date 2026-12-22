@@ -96,7 +96,8 @@ public static class VCard
     {
         var cards = new List<ContactCard>();
         List<(string Name, Dictionary<string, string> Params, string Value)>? props = null;
-        foreach (var line in Unfold(text))
+        // A file does not pass the JSON reader that drops U+0000, which PostgreSQL cannot store: the import failed (BUG-486).
+        foreach (var line in Unfold(text.Replace("\0", "", StringComparison.Ordinal)))
         {
             if (line.Length == 0)
             {
@@ -168,7 +169,7 @@ public static class VCard
                 e = Encoding.UTF8; // unknown, or refused by .NET (UTF-7): read as UTF-8 rather than fail the whole file
             }
 
-            return e.GetString(bytes.ToArray());
+            return e.GetString(bytes.ToArray()).Replace("\0", "", StringComparison.Ordinal);
         }
 
         return value;
@@ -499,6 +500,7 @@ public static class ContactCsv
 {
     public static IReadOnlyList<IReadOnlyList<string>> Parse(string text)
     {
+        text = text.Replace("\0", "", StringComparison.Ordinal); // as in a vCard file (BUG-486)
         var rows = new List<IReadOnlyList<string>>();
         var row = new List<string>();
         var field = new StringBuilder();

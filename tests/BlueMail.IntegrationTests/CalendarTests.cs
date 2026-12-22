@@ -540,6 +540,8 @@ public class CalendarTests(StackFixture stack)
         list.Single(x => x.GetProperty("address").GetString() == "someone@doitac.test").GetProperty("known").GetBoolean().Should().BeFalse();
         list.Single(x => x.GetProperty("address").GetString() == "minh@bluemail.test").GetProperty("known").GetBoolean().Should().BeFalse("another organisation");
 
+        // An address left empty is bound as null: it was a 500 (BUG-487).
+        (await lucas.GetAsync(url + "&address=%20&address=")).StatusCode.Should().Be(HttpStatusCode.OK);
         (await lucas.GetAsync($"/api/v1/calendar/freebusy?address=joao@acme.test&from={Uri.EscapeDataString(day.ToString("O"))}&to={Uri.EscapeDataString(day.AddDays(40).ToString("O"))}"))
             .StatusCode.Should().Be(HttpStatusCode.BadRequest);
     }

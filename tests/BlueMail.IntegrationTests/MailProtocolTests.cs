@@ -65,16 +65,19 @@ public class MailProtocolTests(StackFixture stack)
             .Should().Be(MailLoginFailure.None, "back at once when BlueID answers again, not locked out");
     }
 
-    [Fact]
-    public async Task A_name_too_long_for_an_account_is_refused_and_counted_for_the_network_only()
+    [Theory]
+    [InlineData(4000, "")]
+    [InlineData(4, "\0")]
+    public async Task A_name_no_account_can_have_is_refused_and_counted_for_the_network_only(int length, string end)
     {
         // BUG-331: each failure wrote Valkey keys holding the whole name; names of kilobytes filled the shared Valkey.
+        // BUG-491: a U+0000 in the name failed in PostgreSQL after BlueID had checked the password and before the guess was counted.
         var logins = Logins();
         var ip = IPAddress.Parse("198.51.100." + RandomNumberGenerator.GetInt32(1, 250));
         var redis = stack.Api.Services.GetRequiredService<IConnectionMultiplexer>().GetDatabase();
         var network = "bm:authfail:ip:" + BlueMail.Infrastructure.Net.ClientNetwork.Of(ip);
         await redis.KeyDeleteAsync(network);
-        var name = new string('a', 4000) + "@bluemail.test";
+        var name = new string('a', length) + "@bluemail.test" + end;
         var asked = stack.BlueId.AppPasswordChecks;
         (await logins.AuthenticateAsync(name, "whatever", false, LoginProtocol.Imap, ip, default)).Failure.Should().Be(MailLoginFailure.Wrong);
         stack.BlueId.AppPasswordChecks.Should().Be(asked, "a name no account can have is not sent to BlueID");
@@ -426,6 +429,20 @@ public class MailProtocolTests(StackFixture stack)
             (await Run($"DELETE {name}"))[^1].Should().Contain(" OK");
             (await Run($"UNSUBSCRIBE {name}"))[^1].Should().Contain(" OK");
             (await Run($"LSUB \"\" {name}")).Should().ContainSingle("only the tagged OK: the name is gone");
+        });
+
+    [Fact]
+    public async Task A_nul_in_an_argument_does_not_end_the_session() =>
+        await RawImapAsync("tuan@bluemail.test", "tuan tuan tuan tuan", async Run =>
+        {
+            // PostgreSQL cannot store or compare U+0000: the command failed as a server error and the connection was closed (BUG-490).
+            var name = "nul-" + Guid.NewGuid().ToString("N")[..8];
+            (await Run($"CREATE \"{name}\0\""))[^1].Should().Contain(" OK");
+            (await Run($"STATUS \"{name}\" (MESSAGES)"))[^1].Should().Contain(" OK");
+            (await Run("SELECT INBOX"))[^1].Should().Contain(" OK");
+            (await Run("SEARCH SUBJECT \"a\0b\""))[^1].Should().Contain(" OK");
+            (await Run("SEARCH HEADER Message-ID \"a\0b\""))[^1].Should().Contain(" OK");
+            (await Run($"DELETE \"{name}\""))[^1].Should().Contain(" OK");
         });
 
     [Fact]

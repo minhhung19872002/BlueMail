@@ -494,6 +494,34 @@ public class OrganizeTests(StackFixture stack)
         }
     }
 
+    /// <summary>
+    /// PostgreSQL text cannot hold U+0000. JSON bodies lose it at the door; a file and the headers of an upload do not pass there, and
+    /// one in them was a 500 (BUG-486).
+    /// </summary>
+    [Fact]
+    public async Task A_nul_in_a_file_or_an_upload_header_is_no_server_error()
+    {
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        using var api = await Client("thao@bluemail.test");
+        var vcf = $"BEGIN:VCARD\r\nVERSION:2.1\r\nFN;ENCODING=QUOTED-PRINTABLE:Nul=00 {tag}\r\nEMAIL:nul.{tag}@acme.test\r\nNOTE:a\u0000b\r\nEND:VCARD\r\n";
+        using (var form = new MultipartFormDataContent { { new ByteArrayContent(Encoding.UTF8.GetBytes(vcf)), "file", "c.vcf" } })
+        {
+            (await Data(await api.PostAsync("/api/v1/contacts/import", form))).GetProperty("created").GetInt32().Should().Be(1);
+        }
+
+        (await Data(await api.GetAsync($"/api/v1/contacts?q={tag}"))).GetProperty("items").EnumerateArray().Single()
+            .GetProperty("displayName").GetString().Should().Be($"Nul {tag}");
+
+        foreach (var type in new[] { "text/pl\u0000ain", "text/plain\r\nX-Added: 1", "văn bản" })
+        {
+            using var upload = new HttpRequestMessage(HttpMethod.Post, "/api/v1/uploads");
+            upload.Headers.Add("Tus-Resumable", "1.0.0");
+            upload.Headers.Add("Upload-Length", "10");
+            upload.Headers.Add("Upload-Metadata", "filename " + Convert.ToBase64String("a\u0000.txt"u8.ToArray()) + ",filetype " + Convert.ToBase64String(Encoding.UTF8.GetBytes(type)));
+            (await Data(await api.SendAsync(upload))).GetProperty("contentType").GetString().Should().Be("application/octet-stream");
+        }
+    }
+
     [Fact]
     public async Task Contacts_import_export_merge_directory_and_autosave()
     {

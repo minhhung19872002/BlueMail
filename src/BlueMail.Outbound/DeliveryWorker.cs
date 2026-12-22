@@ -399,7 +399,7 @@ public sealed class DeliveryWorker(
         var useDane = dane is { State: DaneState.Required };
         var stsRequired = !useDane && policy is { Mode: StsMode.Enforce };
         var policyType = useDane ? "tlsa" : policy is not null ? "sts" : "no-policy-found";
-        var policyString = useDane ? TlsaLines(dane!.Records) : policy is not null ? string.Join('\n', policy.Lines()) : null;
+        var policyString = useDane ? TlsaLines(dane!.Records) : policy is not null ? PolicyText(policy.Lines()) : null;
         await using var client = new SmtpClient(new SmtpClientOptions
         {
             Helo = source.Helo,
@@ -495,18 +495,31 @@ public sealed class DeliveryWorker(
         var db = scope.ServiceProvider.GetRequiredService<BlueMailDbContext>();
         var day = DateOnly.FromDateTime(options.Clock().UtcDateTime);
         var sending = source.Address?.ToString() ?? "";
-        await db.Database.ExecuteSqlInterpolatedAsync($"""
-            INSERT INTO mta.tls_results (day, policy_domain, policy_type, mx_host, receiving_ip, sending_ip, failure_type, policy_string, count)
-            VALUES ({day}, {domain.ToLowerInvariant()}, {policyType}, {mx.ToLowerInvariant()}, {receivingIp}, {sending}, {failure}, {policyString}, 1)
-            ON CONFLICT (day, policy_domain, policy_type, mx_host, receiving_ip, sending_ip, failure_type)
-            DO UPDATE SET count = mta.tls_results.count + 1, policy_string = coalesce(EXCLUDED.policy_string, mta.tls_results.policy_string)
-            """, ct);
+        try
+        {
+            await db.Database.ExecuteSqlInterpolatedAsync($"""
+                INSERT INTO mta.tls_results (day, policy_domain, policy_type, mx_host, receiving_ip, sending_ip, failure_type, policy_string, count)
+                VALUES ({day}, {domain.ToLowerInvariant()}, {policyType}, {mx.ToLowerInvariant()}, {receivingIp}, {sending}, {failure}, {policyString}, 1)
+                ON CONFLICT (day, policy_domain, policy_type, mx_host, receiving_ip, sending_ip, failure_type)
+                DO UPDATE SET count = mta.tls_results.count + 1, policy_string = coalesce(EXCLUDED.policy_string, mta.tls_results.policy_string)
+                """, ct);
+        }
+        catch (Exception e) when (e is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            log.LogWarning(e, "TLS report counter for {Domain} not recorded", domain); // a statistic: the mail goes out all the same
+        }
     }
 
     /// <summary>TLSA records in presentation form ("3 1 1 ab12…", RFC 6698 2.2) for the report's policy-string; at most 4000 characters.</summary>
     internal static string? TlsaLines(IReadOnlyList<Dns.TlsaData> records)
     {
-        var text = string.Join('\n', records.Select(r => $"{r.Usage} {r.Selector} {r.MatchingType} {Convert.ToHexStringLower(r.Certificate)}"));
+        return PolicyText(records.Select(r => $"{r.Usage} {r.Selector} {r.MatchingType} {Convert.ToHexStringLower(r.Certificate)}"));
+    }
+
+    // Longer than its column, the insert failed and with it every delivery to the domain (BUG-492).
+    private static string? PolicyText(IEnumerable<string> lines)
+    {
+        var text = string.Join('\n', lines);
         return text.Length is 0 or > 4000 ? null : text;
     }
 

@@ -155,7 +155,7 @@ public static class AggregateReportParser
                 long.Parse(Text(row, "count"), CultureInfo.InvariantCulture),
                 0,
                 // none / quarantine / reject; the column holds 20 and anyone can send a report (BUG-233).
-                Optional(evaluated, "disposition") is { } disposition ? disposition[..Math.Min(disposition.Length, 20)].ToLowerInvariant() : null,
+                Optional(evaluated, "disposition") is { } disposition ? TextCut.At(disposition, 20).ToLowerInvariant() : null,
                 Optional(evaluated, "dkim") is { } dk ? dk.Equals("pass", StringComparison.OrdinalIgnoreCase) : null,
                 Optional(evaluated, "spf") is { } sp ? sp.Equals("pass", StringComparison.OrdinalIgnoreCase) : null,
                 record.Elements().FirstOrDefault(e => e.Name.LocalName == "identifiers") is { } ids ? Optional(ids, "header_from")?.ToLowerInvariant() : null,
@@ -180,8 +180,10 @@ public static class AggregateReportParser
     {
         using var doc = JsonDocument.Parse(json, new JsonDocumentOptions { MaxDepth = 16 });
         var r = doc.RootElement;
-        var org = r.GetProperty("organization-name").GetString() ?? "";
-        var id = r.GetProperty("report-id").GetString() ?? "";
+        // PostgreSQL text holds neither U+0000 (\u0000 in JSON) nor half a character: storing failed, and the sender tried again for days (BUG-486).
+        static string Str(JsonElement e) => (e.GetString() ?? "").Replace("\0", "", StringComparison.Ordinal);
+        var org = Str(r.GetProperty("organization-name"));
+        var id = Str(r.GetProperty("report-id"));
         var range = r.GetProperty("date-range");
         var begin = DateTimeOffset.Parse(range.GetProperty("start-datetime").GetString()!, CultureInfo.InvariantCulture);
         var end = DateTimeOffset.Parse(range.GetProperty("end-datetime").GetString()!, CultureInfo.InvariantCulture);
@@ -189,11 +191,11 @@ public static class AggregateReportParser
         foreach (var p in r.GetProperty("policies").EnumerateArray().Take(MaxRows))
         {
             var policy = p.GetProperty("policy");
-            var domain = (policy.GetProperty("policy-domain").GetString() ?? "").ToLowerInvariant().TrimEnd('.');
+            var domain = Str(policy.GetProperty("policy-domain")).ToLowerInvariant().TrimEnd('.');
             var summary = p.GetProperty("summary");
             var failures = p.TryGetProperty("failure-details", out var fd) && fd.ValueKind == JsonValueKind.Array
                 ? string.Join(", ", fd.EnumerateArray().Take(20).Select(f =>
-                    (f.TryGetProperty("result-type", out var t) ? t.GetString() : "?") + ":" +
+                    (f.TryGetProperty("result-type", out var t) ? Str(t) : "?") + ":" +
                     (f.TryGetProperty("failed-session-count", out var c) ? c.GetInt64().ToString(CultureInfo.InvariantCulture) : "?")))
                 : null;
             if (!byDomain.TryGetValue(domain, out var rows))
@@ -201,9 +203,9 @@ public static class AggregateReportParser
                 byDomain[domain] = rows = [];
             }
 
-            rows.Add(new ParsedAggregateRow(policy.GetProperty("policy-type").GetString() ?? "",
+            rows.Add(new ParsedAggregateRow(Str(policy.GetProperty("policy-type")),
                 summary.GetProperty("total-successful-session-count").GetInt64(), summary.GetProperty("total-failure-session-count").GetInt64(),
-                null, null, null, null, string.IsNullOrEmpty(failures) ? null : failures[..Math.Min(failures.Length, 1000)]));
+                null, null, null, null, string.IsNullOrEmpty(failures) ? null : TextCut.At(failures, 1000)));
         }
 
         return byDomain.Select(kv => new ParsedAggregateReport(AggregateReportKind.TlsRpt, kv.Key, org, id, begin, end, kv.Value)).ToList();

@@ -698,7 +698,7 @@ public sealed class FreeBusyHandler(BlueMailDbContext db) : IRequestHandler<Free
     {
         var from = q.From.ToUniversalTime();
         var to = q.To.ToUniversalTime();
-        var wanted = q.Addresses.Select(a => a.Trim().ToLowerInvariant()).Distinct().ToList();
+        var wanted = q.Addresses.Where(a => !string.IsNullOrWhiteSpace(a)).Select(a => a.Trim().ToLowerInvariant()).Distinct().ToList();
         // Same tenant only (the query filter scopes Users to the caller's tenant).
         var users = await db.Users.AsNoTracking().Where(u => wanted.Contains(u.PrimaryEmail) && u.DeletedAt == null)
             .Select(u => new { u.Id, u.PrimaryEmail }).ToListAsync(ct);

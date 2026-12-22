@@ -20,6 +20,14 @@ public sealed class ICalendarTests
         "BEGIN:VALARM\r\nACTION:DISPLAY\r\nTRIGGER:-PT15M\r\nEND:VALARM\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
 
     [Fact]
+    public void A_nul_in_an_invitation_is_dropped()
+    {
+        // PostgreSQL text cannot hold U+0000: answering such an invitation gave a 500 (BUG-486).
+        var e = ICalendar.Parse(OutlookRequest.Replace("SUMMARY", "LOCATION:Phòng\u0000 1\r\nSUMMARY", StringComparison.Ordinal))!;
+        e.Location.Should().Be("Phòng 1");
+    }
+
+    [Fact]
     public void A_strangers_parameters_and_recurrence_id_never_reach_what_we_write()
     {
         // BUG-398: PARTSTAT/ROLE were kept as sent (a quoted value may hold ";" and a bare CR) and written back unescaped into a meeting

@@ -62,7 +62,9 @@ public sealed class UploadService(BlueMailDbContext db, UploadStore store, IFile
             TenantId = me.TenantId,
             UserId = me.UserId,
             FileName = name,
-            ContentType = string.IsNullOrWhiteSpace(contentType) || contentType.Length > 255 ? "application/octet-stream" : contentType,
+            // From a header, which loses no U+0000 at the door as JSON does: printable ASCII or nothing (BUG-486).
+            ContentType = string.IsNullOrWhiteSpace(contentType) || contentType.Length > 255 || contentType.Any(c => c is < ' ' or > '~')
+                ? "application/octet-stream" : contentType,
             Length = length,
             ExpiresAt = DateTimeOffset.UtcNow.Add(Lifetime),
         };

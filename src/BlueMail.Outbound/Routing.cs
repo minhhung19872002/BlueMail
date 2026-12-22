@@ -53,7 +53,8 @@ public sealed class MxResolver(DnsClient dns)
             return new Route(RouteError.NullMx, [], "domain accepts no mail (null MX, RFC 7505)");
         }
 
-        var hosts = mx.Where(m => m.Exchange is not ("." or ""))
+        // A name with other bytes ("\ddd") is no host name (RFC 1123 2.1), and written that way it can pass the 253 characters stored (BUG-492).
+        var hosts = mx.Where(m => m.Exchange is not ("." or "") && m.Exchange.Length <= 254 && !m.Exchange.Contains('\\', StringComparison.Ordinal))
             .GroupBy(m => m.Preference)
             .OrderBy(g => g.Key)
             .SelectMany(g => g.OrderBy(_ => Random.Shared.Next()))

@@ -178,7 +178,7 @@ public static partial class ReservationParser
 
         if (a.ValueKind == JsonValueKind.String)
         {
-            return a.GetString();
+            return Text(a);
         }
 
         var parts = new[] { Str(a, "streetAddress"), Str(a, "addressLocality"), Str(a, "addressCountry") }.Where(p => !string.IsNullOrWhiteSpace(p));
@@ -214,9 +214,12 @@ public static partial class ReservationParser
     private static bool HasOffset(string v) => v.EndsWith('Z') || OffsetSuffix().IsMatch(v);
 
     private static string? Str(JsonElement e, string name) =>
-        e.ValueKind == JsonValueKind.Object && e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String && v.GetString() is { Length: > 0 } s
+        e.ValueKind == JsonValueKind.Object && e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String && Text(v) is { Length: > 0 } s
             ? s.Trim()
             : null;
+
+    // U+0000 (written \u0000 in JSON) cannot be stored in PostgreSQL (BUG-486).
+    private static string Text(JsonElement v) => v.GetString()!.Replace("\0", "", StringComparison.Ordinal);
 
     private static string? Cut(string? s, int max) => TextCut.At(s, max);
 

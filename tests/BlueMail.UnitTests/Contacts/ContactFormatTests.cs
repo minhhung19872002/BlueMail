@@ -7,6 +7,15 @@ namespace BlueMail.UnitTests.Contacts;
 
 public class VCardTests
 {
+    /// <summary>PostgreSQL text cannot hold U+0000: one in a file failed the whole import with a 500 (BUG-486).</summary>
+    [Fact]
+    public void A_nul_in_a_file_is_dropped()
+    {
+        var card = VCard.Read("BEGIN:VCARD\r\nVERSION:2.1\r\nFN;ENCODING=QUOTED-PRINTABLE:An=00 Le\r\nORG:A\u0000CME\r\nEND:VCARD\r\n").Should().ContainSingle().Subject;
+        (card.DisplayName, card.Org).Should().Be(("An Le", "ACME"));
+        ContactCsv.Read("Name,Email\r\nA\u0000n,an@x.test\r\n").Should().ContainSingle().Which.DisplayName.Should().Be("An");
+    }
+
     [Theory]
     [InlineData("UTF-7")] // .NET refuses it with NotSupportedException, not ArgumentException (fuzz "contacts")
     [InlineData("no-such-charset")]

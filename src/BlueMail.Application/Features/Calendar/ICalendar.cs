@@ -78,6 +78,7 @@ public static class ICalendar
             return null;
         }
 
+        text = text.Replace("\0", "", StringComparison.Ordinal); // PostgreSQL cannot store it (BUG-486)
         string method = "PUBLISH";
         var stack = new Stack<string>();
         var timeZoneOffsets = new Dictionary<string, TimeSpan>(StringComparer.OrdinalIgnoreCase);

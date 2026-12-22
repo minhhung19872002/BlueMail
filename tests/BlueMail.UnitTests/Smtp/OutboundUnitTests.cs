@@ -21,6 +21,8 @@ public class RoutingTests
         r.Hosts.Select(h => h.Host).Should().Equal("a.x.test", "b.x.test", "c.x.test");
         MxResolver.Select("x.test", DnsStatus.NoData, []).Hosts.Single().Host.Should().Be("x.test", "implicit MX");
         MxResolver.Select("x.test", DnsStatus.Ok, [new MxData(0, ".")]).Error.Should().Be(RouteError.NullMx);
+        MxResolver.Select("x.test", DnsStatus.Ok, [new MxData(5, string.Concat(Enumerable.Repeat("\\001", 70)) + ".x.test."), new MxData(10, "a.x.test.")]).Hosts
+            .Should().ContainSingle("a name with other bytes is no host name, and escaped it is longer than its column").Which.Host.Should().Be("a.x.test");
         MxResolver.Select("x.test", DnsStatus.NxDomain, []).Error.Should().Be(RouteError.NoSuchDomain);
         MxResolver.Select("x.test", DnsStatus.TempFail, []).Error.Should().Be(RouteError.Temporary, "never bounce on a DNS hiccup");
     }

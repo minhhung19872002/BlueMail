@@ -44,6 +44,15 @@ public class ReservationTests
         h.End.Should().Be(new DateTimeOffset(2027, 3, 4, 5, 0, 0, TimeSpan.Zero));
     }
 
+    [Fact]
+    public void A_nul_in_a_booking_is_dropped()
+    {
+        // PostgreSQL text cannot hold U+0000: it stopped every booking of the message (BUG-486).
+        const string odd = """{"@type":"FoodEstablishmentReservation","startTime":"2027-05-01T19:00:00+07:00","reservationNumber":"R\u00001","reservationFor":{"name":"Bếp\u0000 Việt","address":"1\u0000 Lê Lợi"}}""";
+        var r = ReservationParser.Parse(Page(odd), Hcm).Should().ContainSingle().Subject;
+        (r.Args["name"], r.Number, r.Location).Should().Be(("Bếp Việt", "R1", "1 Lê Lợi"));
+    }
+
     [Theory]
     [InlineData("0001-01-01T00:00:00")] // an unset date of the sender's program, before year 1 in UTC+7
     [InlineData("9999-12-31T23:59:59")] // no room for the default length

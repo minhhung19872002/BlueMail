@@ -229,9 +229,13 @@ public partial class RulesTests(StackFixture stack)
             go.Release(32);
             var answers = await Task.WhenAll(filters.Concat(bulk));
             answers.Should().OnlyContain(r => r.StatusCode == HttpStatusCode.OK || r.StatusCode == HttpStatusCode.BadRequest);
-            (await Db(db => db.FilterJobs.IgnoreQueryFilters().CountAsync(j => j.UserId == sub))).Should().BeLessThanOrEqualTo(ApplyFilterHandler.MaxActivePerUser);
-            (await Db(db => db.BulkMailJobs.IgnoreQueryFilters().CountAsync(j => j.UserId == sub)))
-                .Should().BeLessThanOrEqualTo(Application.Features.Mail.StartBulkJobHandler.MaxActivePerUser);
+            // The worker runs meanwhile: a job it finished made room for another, so what counts is how many existed at one moment.
+            static int AtOnce(List<(DateTimeOffset Created, DateTimeOffset? Finished)> jobs) =>
+                jobs.Max(j => jobs.Count(o => o.Created <= j.Created && (o.Finished is null || o.Finished > j.Created)));
+            AtOnce((await Db(db => db.FilterJobs.IgnoreQueryFilters().Where(j => j.UserId == sub).Select(j => new { j.CreatedAt, j.FinishedAt }).ToListAsync()))
+                .ConvertAll(j => (j.CreatedAt, j.FinishedAt))).Should().BeLessThanOrEqualTo(ApplyFilterHandler.MaxActivePerUser);
+            AtOnce((await Db(db => db.BulkMailJobs.IgnoreQueryFilters().Where(j => j.UserId == sub).Select(j => new { j.CreatedAt, j.FinishedAt }).ToListAsync()))
+                .ConvertAll(j => (j.CreatedAt, j.FinishedAt))).Should().BeLessThanOrEqualTo(Application.Features.Mail.StartBulkJobHandler.MaxActivePerUser);
         }
         finally
         {

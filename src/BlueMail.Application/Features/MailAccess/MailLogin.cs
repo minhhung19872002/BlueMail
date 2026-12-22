@@ -51,7 +51,8 @@ public sealed class MailLoginService(IServiceScopeFactory scopes, IConnectionMul
         CancellationToken ct)
     {
         var name = user.Trim().ToLowerInvariant();
-        if (name.Length > MaxNameLength)
+        // Also a control character: PostgreSQL refuses U+0000, which ended the sign-in before the guess was counted (BUG-491).
+        if (name.Length > MaxNameLength || name.Any(char.IsControl))
         {
             if (await LockedAsync("", ip))
             {
