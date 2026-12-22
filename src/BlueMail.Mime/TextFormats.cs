@@ -335,9 +335,9 @@ public sealed record CalendarInvite(string? Method, string? Uid, string? Summary
     {
         var formats = new[] { "yyyyMMdd'T'HHmmss'Z'", "yyyyMMdd'T'HHmmss", "yyyyMMdd" };
         var utc = v.EndsWith('Z');
-        if (!DateTime.TryParseExact(v, formats, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var dt))
+        if (!DateTime.TryParseExact(v, formats, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var dt) || dt.Year is < 1600 or >= 3000)
         {
-            return null;
+            return null; // such a time cannot be moved between zones
         }
 
         if (utc)

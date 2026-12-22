@@ -235,4 +235,31 @@ public sealed class ICalendarTests
         back.Uid.Should().Be(parsedCounter.Uid);
         back.Attendees.Single().Address.Should().Be("minh@bluemail.test");
     }
+
+    [Theory]
+    [InlineData("DTSTART;TZID=Asia/Ho_Chi_Minh:00010101T000000")] // before year 1 in UTC
+    [InlineData("DTSTART;TZID=America/New_York:99991231T235959")] // after year 9999 in UTC
+    [InlineData("DTSTART:99991231T235959Z\nDURATION:P1D")]
+    [InlineData("DTSTART;VALUE=DATE:99991231")] // a day long, without an end
+    [InlineData("DTSTART:20270301T090000Z\nDURATION:P999999W")]
+    [InlineData("DTSTART;TZID=Odd:20270301T090000")] // an offset no zone has
+    [InlineData("DTSTART:20270301T090000Z\nEXDATE;TZID=Asia/Ho_Chi_Minh:00010101T000000")]
+    [InlineData("DTSTART:20270301T090000Z\nRECURRENCE-ID;TZID=Asia/Ho_Chi_Minh:00010101T000000")]
+    public void A_time_outside_the_calendar_does_not_break_the_invitation(string times)
+    {
+        var ics = "BEGIN:VCALENDAR\nMETHOD:REQUEST\nBEGIN:VTIMEZONE\nTZID:Odd\nBEGIN:STANDARD\nTZOFFSETTO:+2359\nEND:STANDARD\nEND:VTIMEZONE\n"
+            + "BEGIN:VEVENT\nUID:odd@x.test\nSUMMARY:Họp\n" + times + "\nEND:VEVENT\nEND:VCALENDAR\n";
+        ICalendar.Parse(ics)!.Summary.Should().Be("Họp");
+        var card = () => BlueMail.Mime.CalendarInvite.Parse(ics);
+        card.Should().NotThrow();
+    }
+
+    [Fact]
+    public void A_series_until_the_last_day_there_is_has_no_end()
+    {
+        // Some programs write "for ever" this way.
+        var rule = RecurrenceRule.Parse("FREQ=WEEKLY;UNTIL=99991231")!;
+        var start = new DateTimeOffset(2027, 3, 1, 9, 0, 0, TimeSpan.Zero);
+        Recurrence.Expand(start, TimeSpan.FromHours(1), rule, TimeZoneInfo.Utc, start, start.AddDays(28)).Should().HaveCount(4);
+    }
 }

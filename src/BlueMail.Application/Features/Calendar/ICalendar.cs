@@ -620,12 +620,12 @@ public static class ICalendar
         var v = l.Value.Trim();
         if (IsDate(l))
         {
-            return DateTime.TryParseExact(v, "yyyyMMdd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var d)
+            return DateTime.TryParseExact(v, "yyyyMMdd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var d) && Usable(d)
                 ? new DateTimeOffset(d, TimeSpan.Zero) : null;
         }
 
         var utc = v.EndsWith('Z');
-        if (!DateTime.TryParseExact(utc ? v[..^1] : v, "yyyyMMdd'T'HHmmss", CultureInfo.InvariantCulture, DateTimeStyles.None, out var local))
+        if (!DateTime.TryParseExact(utc ? v[..^1] : v, "yyyyMMdd'T'HHmmss", CultureInfo.InvariantCulture, DateTimeStyles.None, out var local) || !Usable(local))
         {
             return null;
         }
@@ -653,13 +653,19 @@ public static class ICalendar
         return new DateTimeOffset(local, TimeSpan.Zero);
     }
 
+    /// <summary>
+    /// A time in the first or last years there are cannot be moved to another zone or be given a length: it threw, and the message's
+    /// invitation could not be opened (BUG-474). 1604 is the year programs give a birthday without one.
+    /// </summary>
+    private static bool Usable(DateTime t) => t.Year is >= 1600 and < 3000;
+
     private static bool TryOffset(string v, out TimeSpan offset)
     {
         offset = default;
         v = v.Trim();
         if (v.Length is not (5 or 7) || v[0] is not ('+' or '-')
             || !int.TryParse(v.AsSpan(1, 2), NumberStyles.None, CultureInfo.InvariantCulture, out var h)
-            || !int.TryParse(v.AsSpan(3, 2), NumberStyles.None, CultureInfo.InvariantCulture, out var m) || h > 23 || m > 59)
+            || !int.TryParse(v.AsSpan(3, 2), NumberStyles.None, CultureInfo.InvariantCulture, out var m) || m > 59 || (h * 60) + m > 14 * 60) // DateTimeOffset takes 14 hours at most
         {
             return false;
         }
@@ -668,7 +674,9 @@ public static class ICalendar
         return true;
     }
 
-    /// <summary>RFC 5545 3.3.6 duration: [+-]P(nW | nD[T nH nM nS] | T nH nM nS).</summary>
+    private static readonly TimeSpan MaxDuration = TimeSpan.FromDays(3660);
+
+    /// <summary>RFC 5545 3.3.6 duration, at most ten years: [+-]P(nW | nD[T nH nM nS] | T nH nM nS).</summary>
     public static bool TryDuration(string v, out TimeSpan span)
     {
         span = TimeSpan.Zero;
@@ -727,6 +735,10 @@ public static class ICalendar
             }
 
             span += part.Value;
+            if (span > MaxDuration)
+            {
+                return false;
+            }
 
             number = 0;
             digits = 0;

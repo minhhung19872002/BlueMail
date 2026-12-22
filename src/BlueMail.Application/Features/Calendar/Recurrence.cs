@@ -222,7 +222,8 @@ public sealed record RecurrenceRule(
     {
         if (v.Length == 8 && DateTime.TryParseExact(v, "yyyyMMdd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var d))
         {
-            return new DateTimeOffset(d.AddDays(1).AddTicks(-1), TimeSpan.Zero); // the whole day counts
+            // The whole day counts; the last day there is ("for ever" in some programs) has none after it (BUG-474).
+            return d.Date == DateTime.MaxValue.Date ? DateTimeOffset.MaxValue : new DateTimeOffset(d.AddDays(1).AddTicks(-1), TimeSpan.Zero);
         }
 
         var utc = v.EndsWith('Z');
