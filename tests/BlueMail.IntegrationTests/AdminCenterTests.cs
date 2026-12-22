@@ -827,6 +827,12 @@ public sealed class AdminCenterTests(StackFixture stack)
         await ExpectError(await center.PostAsync("/blueadmin/v1/contacts", Json("""{"displayName":"X","email":"not an address"}""")), HttpStatusCode.BadRequest, "email_invalid");
         await ExpectError(await center.PostAsync("/blueadmin/v1/contacts", Json($$"""{"displayName":"X","email":"someone@{{domain}}"}""")),
             HttpStatusCode.BadRequest, "email_internal_domain");
+        foreach (var text in new[] { "a\\u0000b", "a\\ud800b" }) // no text PostgreSQL can keep: a refusal, not a 500
+        {
+            var refused = await center.PostAsync("/blueadmin/v1/contacts", Json("{\"displayName\":\"" + text + "\",\"email\":\"odd-" + tag + "@doitac.test\"}"));
+            refused.StatusCode.Should().Be(HttpStatusCode.BadRequest, text);
+        }
+
         var missing = await center.PostAsync("/blueadmin/v1/contacts", Json("""{"company":"x","nonsense":1}"""));
         missing.StatusCode.Should().Be(HttpStatusCode.BadRequest);
         (await Body(missing)).GetProperty("errors").EnumerateArray().Select(e => (e.GetProperty("field").GetString(), e.GetProperty("code").GetString()))

@@ -175,12 +175,13 @@ internal static class BlueIdBff
             try
             {
                 using var doc = JsonDocument.Parse(Base64UrlEncoder.Decode(demandBase64Url));
-                if (doc.RootElement.TryGetProperty("access_token", out var at) && at.TryGetProperty("nbf", out var nbf))
+                if (doc.RootElement.ValueKind == JsonValueKind.Object && doc.RootElement.TryGetProperty("access_token", out var at)
+                    && at.ValueKind == JsonValueKind.Object && at.TryGetProperty("nbf", out var nbf))
                 {
                     accessToken["nbf"] = nbf.Clone();
                 }
             }
-            catch (Exception e) when (e is JsonException or FormatException or ArgumentException)
+            catch (Exception e) when (e is JsonException or FormatException or ArgumentException or InvalidOperationException)
             {
                 // Not a demand of BlueMail's API: sign in without it.
             }

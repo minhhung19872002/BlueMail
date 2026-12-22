@@ -40,15 +40,15 @@ public static partial class ReservationParser
                 using var doc = JsonDocument.Parse(json, new JsonDocumentOptions { MaxDepth = 16, AllowTrailingCommas = true });
                 foreach (var item in Items(doc.RootElement))
                 {
-                    if (list.Count < MaxReservations && Read(item, zone) is { } r)
+                    if (list.Count < MaxReservations && ReadOrSkip(item, zone) is { } r)
                     {
                         list.Add(r);
                     }
                 }
             }
-            catch (JsonException)
+            catch (Exception e) when (e is JsonException or InvalidOperationException)
             {
-                // Not JSON: a page's script, not a booking.
+                // Not JSON (or a name that is not Unicode): a page's script, not a booking.
             }
         }
 
@@ -77,6 +77,19 @@ public static partial class ReservationParser
             {
                 yield return root;
             }
+        }
+    }
+
+    /// <summary>One broken booking (half a surrogate pair in a text) is left out; the others of the message stay (BUG-472).</summary>
+    private static Reservation? ReadOrSkip(JsonElement r, TimeZoneInfo zone)
+    {
+        try
+        {
+            return Read(r, zone);
+        }
+        catch (InvalidOperationException)
+        {
+            return null;
         }
     }
 
@@ -183,10 +196,10 @@ public static partial class ReservationParser
         // With an offset (2027-03-02T08:30:00+07:00) it is exact; without one, a local time of the reader.
         if (DateTimeOffset.TryParse(v, CultureInfo.InvariantCulture, DateTimeStyles.None, out var t) && HasOffset(v))
         {
-            return t;
+            return Plausible(t.Year) ? t : null;
         }
 
-        if (DateTime.TryParse(v, CultureInfo.InvariantCulture, DateTimeStyles.None, out var local))
+        if (DateTime.TryParse(v, CultureInfo.InvariantCulture, DateTimeStyles.None, out var local) && Plausible(local.Year))
         {
             local = DateTime.SpecifyKind(local, DateTimeKind.Unspecified);
             return new DateTimeOffset(local, zone.GetUtcOffset(local));
@@ -194,6 +207,9 @@ public static partial class ReservationParser
 
         return null;
     }
+
+    // An unset date of the sender's program (year 1) or the last one there is cannot be moved to another zone or be given a length.
+    private static bool Plausible(int year) => year is >= 1900 and < 2200;
 
     private static bool HasOffset(string v) => v.EndsWith('Z') || OffsetSuffix().IsMatch(v);
 

@@ -97,6 +97,7 @@ public static class WebJson
     public static JsonSerializerOptions ConfigureRequests(JsonSerializerOptions o)
     {
         Configure(o);
+        o.Converters.Add(new StorableJsonElementConverter());
         o.TypeInfoResolver = new DefaultJsonTypeInfoResolver { Modifiers = { RefuseNullItems } };
         return o;
     }
@@ -155,6 +156,63 @@ public sealed class NulStrippingStringConverter : JsonConverter<string>
     }
 
     public override void Write(Utf8JsonWriter writer, string value, JsonSerializerOptions options) => writer.WriteStringValue(value);
+}
+
+/// <summary>
+/// A body a handler reads itself (<see cref="JsonElement"/>) does not pass <see cref="NulStrippingStringConverter"/>: a U+0000 in it
+/// failed in PostgreSQL and half a surrogate pair in GetString, each with a 500. Such a body is malformed, answered 400 (BUG-473).
+/// </summary>
+public sealed class StorableJsonElementConverter : JsonConverter<JsonElement>
+{
+    public override JsonElement Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+    {
+        var e = JsonElement.ParseValue(ref reader);
+        try
+        {
+            Check(e);
+        }
+        catch (InvalidOperationException x)
+        {
+            throw new JsonException("The text is not valid Unicode.", x);
+        }
+
+        return e;
+    }
+
+    private static void Check(JsonElement e)
+    {
+        switch (e.ValueKind)
+        {
+            case JsonValueKind.String:
+                Check(e.GetString()!);
+                break;
+            case JsonValueKind.Array:
+                foreach (var item in e.EnumerateArray())
+                {
+                    Check(item);
+                }
+
+                break;
+            case JsonValueKind.Object:
+                foreach (var p in e.EnumerateObject())
+                {
+                    Check(p.Name);
+                    Check(p.Value);
+                }
+
+                break;
+        }
+    }
+
+    private static void Check(string s)
+    {
+        if (s.Contains('\0', StringComparison.Ordinal))
+        {
+            throw new JsonException("The text holds U+0000.");
+        }
+    }
+
+    public override void Write(Utf8JsonWriter writer, JsonElement value, JsonSerializerOptions options) => value.WriteTo(writer);
 }
 
 /// <summary>Maps exceptions to problem responses. Registered after request logging (PROMPT 12).</summary>

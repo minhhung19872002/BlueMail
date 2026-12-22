@@ -44,6 +44,19 @@ public class ReservationTests
         h.End.Should().Be(new DateTimeOffset(2027, 3, 4, 5, 0, 0, TimeSpan.Zero));
     }
 
+    [Theory]
+    [InlineData("0001-01-01T00:00:00")] // an unset date of the sender's program, before year 1 in UTC+7
+    [InlineData("9999-12-31T23:59:59")] // no room for the default length
+    [InlineData("9999-12-31T23:59:59-07:00")]
+    [InlineData("\\ud800")] // half a character
+    public void A_broken_booking_does_not_take_the_others_with_it(string time)
+    {
+        var broken = "{\"@type\":\"FoodEstablishmentReservation\",\"startTime\":\"" + time + "\",\"reservationFor\":{\"name\":\"A\"}}";
+        const string good = """{"@type":"FoodEstablishmentReservation","startTime":"2027-05-01T19:00:00+07:00","reservationFor":{"name":"Bếp Việt"}}""";
+        ReservationParser.Parse(Page("[" + broken + "," + good + "]"), Hcm).Should().ContainSingle().Which.Args["name"].Should().Be("Bếp Việt");
+        ReservationParser.Parse(Page(broken, good), Hcm).Should().ContainSingle();
+    }
+
     [Fact]
     public void Graphs_arrays_cancellations_and_noise()
     {
