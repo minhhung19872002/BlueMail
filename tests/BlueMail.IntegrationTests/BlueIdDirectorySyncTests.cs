@@ -391,6 +391,15 @@ public sealed class BlueIdDirectorySyncTests(StackFixture stack)
                 [new BlueMail.MailStore.MailboxDelivery(mailbox, [BlueMail.Domain.Mail.SystemLabels.Inbox])], DateTimeOffset.UtcNow));
         }
 
+        // The person's own rule: in a shared mailbox nobody could see or remove it (BUG-413).
+        var filterId = await Db(async db =>
+        {
+            var f = new BlueMail.Domain.Mail.MailFilter { TenantId = tenantId, UserId = id, MailboxId = mailbox, Criteria = "from:an@doitac.test", Actions = "{\"trash\":true}" };
+            db.Filters.Add(f);
+            await db.SaveChangesAsync();
+            return f.Id;
+        });
+
         // BlueID 1.24: user.converted, then (same transaction) the licence goes. The licence event may be handled first: it locks the mailbox.
         stack.BlueId.PutUser(leaver with { AccountType = "RESOURCE", Licenses = [], Resource = new FakeBlueId.DirectoryResource("SHARED_MAILBOX"), ManagerId = boss.Sub });
         await stack.PushBlueIdEventAsync(stack.BlueId.Set("user.license_changed", "user", leaver.Sub, tid,
@@ -403,6 +412,8 @@ public sealed class BlueIdDirectorySyncTests(StackFixture stack)
         box.Should().ContainSingle().Which.Should().Match<BlueMail.Domain.Mail.Mailbox>(m => m.Id == mailbox && m.OwnerKind == BlueMail.Domain.Mail.MailboxOwnerKind.Shared && m.LockedAt == null,
             "the same mailbox, now shared and open: no licence needed");
         (await Db(db => db.Messages.IgnoreQueryFilters().CountAsync(m => m.MailboxId == mailbox))).Should().Be(1, "converting is not erasing (D40)");
+        (await Db(db => db.Filters.IgnoreQueryFilters().Where(f => f.Id == filterId).Select(f => f.IsEnabled).SingleAsync()))
+            .Should().BeFalse("the leaver's rules stop: no member or admin of the shared mailbox can see them (BUG-413)");
         (await Db(db => db.SharedMailboxes.IgnoreQueryFilters().SingleAsync(x => x.BlueIdSub == leaver.Sub)))
             .Should().Match<SharedMailbox>(x => x.Id == id && x.Email == leaver.Email);
         (await Db(db => db.Users.IgnoreQueryFilters().Where(u => u.Id == id).Select(u => u.DeletedAt).SingleAsync())).Should().NotBeNull("nobody signs in as it");

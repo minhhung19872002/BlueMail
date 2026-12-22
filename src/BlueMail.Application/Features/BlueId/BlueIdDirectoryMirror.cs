@@ -225,6 +225,10 @@ public sealed class BlueIdDirectoryMirror(BlueMailDbContext db, KeyService keys,
             await db.Mailboxes.IgnoreQueryFilters().Where(x => x.TenantId == tenantId && x.OwnerId == id && x.LockReason == BlueIdMailEvents.LicenseRemoved)
                 .ExecuteUpdateAsync(u => u.SetProperty(x => x.LockedAt, (DateTimeOffset?)null).SetProperty(x => x.LockReason, (string?)null), ct);
             await db.SharedMailboxMembers.IgnoreQueryFilters().Where(x => x.TenantId == tenantId && x.UserId == id).ExecuteDeleteAsync(ct);
+            // The leaver's rules would keep trashing or filing the shared mailbox's mail, and its rules pages are only the person's own:
+            // nobody could see or remove them. Turned off, kept (BUG-413).
+            await db.Filters.IgnoreQueryFilters().Where(f => f.TenantId == tenantId && f.UserId == id && f.IsEnabled)
+                .ExecuteUpdateAsync(u => u.SetProperty(f => f.IsEnabled, false), ct);
             person.Status = UserStatus.Suspended;
             person.DeletedAt = DateTimeOffset.UtcNow;
             person.SecurityStamp = Guid.NewGuid().ToString("N");

@@ -279,7 +279,7 @@ public sealed class BlueIdEventTests(StackFixture stack)
             await using var scope = stack.BlueIdApi.Services.CreateAsyncScope();
             var file = await scope.ServiceProvider.GetRequiredService<BlueMail.Application.Features.Sending.LargeFiles>().OpenAsync(fileToken, default);
             var content = await BlueMail.Application.Features.Mail.SignedContent.StillSignedInAsync(scope.ServiceProvider.GetRequiredService<BlueMailDbContext>(),
-                scope.ServiceProvider.GetRequiredService<BlueMail.Application.Features.BlueId.BlueIdMailRevocations>(), tenantId, userId, session, "stamp-1", default);
+                scope.ServiceProvider.GetRequiredService<BlueMail.Application.Features.BlueId.BlueIdMailRevocations>(), tenantId, userId, session, BlueMail.Infrastructure.Security.SignedUrls.StampTag("stamp-1"), default);
             return ((await anon.GetAsync(feed)).StatusCode, file is not null, (await anon.GetAsync($"/api/v1/confidential/{readerToken}")).StatusCode, content);
         }
 
