@@ -576,13 +576,18 @@ public static class ContactCsv
             return [];
         }
 
-        var header = rows[0].Select(h => h.Trim()).ToList();
+        // Where each column is, once: looked for in the whole first line per cell, a file of many columns and rows took hours (BUG-436).
+        var header = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        for (var i = 0; i < rows[0].Count; i++)
+        {
+            header.TryAdd(rows[0][i].Trim(), i);
+        }
+
         string? Col(IReadOnlyList<string> r, params string[] names)
         {
             foreach (var n in names)
             {
-                var i = header.FindIndex(h => h.Equals(n, StringComparison.OrdinalIgnoreCase));
-                if (i >= 0 && i < r.Count && !string.IsNullOrWhiteSpace(r[i]))
+                if (header.TryGetValue(n, out var i) && i < r.Count && !string.IsNullOrWhiteSpace(r[i]))
                 {
                     return r[i].Trim();
                 }

@@ -72,6 +72,11 @@ public sealed class BlueMailScanner(ScannerPolicy? policy = null) : IFileScanner
         s.Position = 0;
         var type = FileTypes.Detect(head, out var zipBased);
         CheckName(ctx, name, path);
+        if (!zipBased && type is FileTypes.Unknown or FileTypes.Text && FileTypes.Extensions(name) is [var ext, ..] && FileTypes.IsZipExtension(ext) && EndsAsZip(s))
+        {
+            // A zip may have anything before its first member; its directory is at the end, where programs look for it (BUG-435).
+            zipBased = true;
+        }
 
         if (zipBased)
         {
@@ -104,9 +109,15 @@ public sealed class BlueMailScanner(ScannerPolicy? policy = null) : IFileScanner
                 ScanGzip(ctx, s, name, path, head, depth);
                 break;
             case FileTypes.Tar:
-                foreach (var e in ArchiveListing.Tar(s, ctx.Policy.MaxArchiveEntries))
+                var tarEntries = ArchiveListing.Tar(s, ctx.Policy.MaxArchiveEntries, out var complete);
+                foreach (var e in tarEntries)
                 {
                     CheckEntry(ctx, e, path);
+                }
+
+                if (!complete)
+                {
+                    ctx.Add(ScanCodes.ArchiveUnlistable, ctx.Policy.UnlistableArchives, path, "a member's name cannot be read");
                 }
 
                 break;
@@ -140,6 +151,16 @@ public sealed class BlueMailScanner(ScannerPolicy? policy = null) : IFileScanner
         }
 
         return type;
+    }
+
+    /// <summary>The end-of-directory record of a zip stands in the last 64 KB (its comment follows it).</summary>
+    private static bool EndsAsZip(Stream s)
+    {
+        var tail = new byte[(int)Math.Min(s.Length, 22 + ushort.MaxValue)];
+        s.Position = s.Length - tail.Length;
+        s.ReadExactly(tail);
+        s.Position = 0;
+        return tail.AsSpan().LastIndexOf("PK\x05\x06"u8) >= 0;
     }
 
     private void CheckName(Context ctx, string name, string path)
@@ -386,8 +407,14 @@ public sealed class BlueMailScanner(ScannerPolicy? policy = null) : IFileScanner
 
     private void ScanGzip(Context ctx, Stream s, string name, string path, byte[] head, int depth)
     {
-        var innerName = ArchiveListing.GzipName(head) ?? (name.EndsWith(".tgz", StringComparison.OrdinalIgnoreCase) ? name[..^4] + ".tar"
-            : name.EndsWith(".gz", StringComparison.OrdinalIgnoreCase) ? name[..^3] : "");
+        var outerName = name.EndsWith(".tgz", StringComparison.OrdinalIgnoreCase) ? name[..^4] + ".tar"
+            : name.EndsWith(".gz", StringComparison.OrdinalIgnoreCase) ? name[..^3] : "";
+        var innerName = ArchiveListing.GzipName(head) ?? outerName;
+        if (innerName != outerName)
+        {
+            CheckName(ctx, outerName, path); // gunzip names the file so, other programs by the header: neither may be a blocked type (BUG-435)
+        }
+
         if (depth >= Policy.MaxArchiveDepth)
         {
             ctx.Add(ScanCodes.ArchiveTooDeep, ScanStatus.Suspicious, path);

@@ -20,6 +20,10 @@
 - Sau BUG-250..258: fuzz `smtp` 60 giây (seed 20261221), `imap` và `dkim` 90 giây (seed 20261222) sạch; interop DKIM với dkimpy 10/10.
 - Fuzz 17 đích × 240 giây với seed 20261221 sạch (2026-12-21, sau BUG-360..366, gồm MX đổi thứ tự feedback).
 - Fuzz 17 đích × 30 giây với seed 20261220 sạch (2026-12-20); e2e đủ bộ (trừ org-apps, migration-real) xanh ở 1366/375 px sau react-router 7.
+- BUG-436: Nhập danh bạ CSV có rất nhiều cột không còn treo máy chủ.
+- BUG-435: Bộ quét đọc cả các tên bị che trong rar, tar, 7z, gzip và zip, nên tệp bị chặn không lọt qua nữa.
+- BUG-434: Tệp RAR 4 bị cắt không còn làm bộ quét báo lỗi.
+- BUG-433: Quy tắc Outlook chuyển sang giữ đúng các ngoại lệ; điều kiện không đọc được thì báo, không đoán.
 - BUG-432: Đồng bộ nhóm với BlueID gặp 401 chỉ hỏi lại một lần, không lặp mãi.
 - BUG-431: Sự kiện BlueID đã xử lý vẫn được nhớ sau khi khởi động lại, nên gửi lại sự kiện cũ không còn tác dụng.
 - BUG-430: Thư S/MIME AES-GCM có nonce sai độ dài báo là thư hỏng, không còn lỗi 500.

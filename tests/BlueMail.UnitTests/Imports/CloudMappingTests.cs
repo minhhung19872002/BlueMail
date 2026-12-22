@@ -75,6 +75,24 @@ public class CloudMappingTests
     }
 
     [Fact]
+    public void Any_exception_of_an_outlook_rule_keeps_it_from_the_message()
+    {
+        // BUG-433: written as "not all of them", a rule that deletes took the mail its owner had excepted.
+        var rule = CloudMapping.GraphRule(Json("""
+            {"id":"r","conditions":{"senderContains":["shop"],"subjectContains":["OR"]},
+             "exceptions":{"subjectContains":["invoice"],"fromAddresses":[{"emailAddress":{"address":"boss@x.test"}}]},"actions":{"delete":true}}
+            """), Folders);
+        rule.Criteria.Should().Be("from:shop subject:\"OR\" -(subject:invoice OR from:boss@x.test)");
+    }
+
+    [Theory]
+    [InlineData("""{"senderContains":["shop"],"subjectContains":[" "]}""", "{}", "condition_subjectContains")]
+    [InlineData("""{"senderContains":["shop"]}""", """{"fromAddresses":[{"emailAddress":{"name":"Boss"}}]}""", "condition_fromAddresses")]
+    [InlineData("""{"senderContains":["shop"]}""", """{"subjectContains":["invoice","\""]}""", "condition_subjectContains")]
+    public void Outlook_conditions_with_a_value_that_cannot_be_read_are_reported_not_left_out(string conditions, string exceptions, string why) =>
+        CloudMapping.GraphRule(Json($$$"""{"id":"r","conditions":{{{conditions}}},"exceptions":{{{exceptions}}},"actions":{"delete":true}}"""), Folders).Unmapped.Should().Be(why);
+
+    [Fact]
     public void Outlook_rules_with_conditions_or_folders_BlueMail_has_no_word_for_are_reported()
     {
         CloudMapping.GraphRule(Json("""{"id":"r","conditions":{"isMeetingRequest":true},"actions":{"delete":true}}"""), Folders).Unmapped

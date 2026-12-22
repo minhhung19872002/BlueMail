@@ -172,7 +172,7 @@ public static class FileTypes
             return Text;
         }
 
-        return Unknown;
+        return ArchiveListing.IsTarHeader(head) ? Tar : Unknown;
     }
 
     private static bool Starts(ReadOnlySpan<byte> head, ReadOnlySpan<byte> signature) => head.StartsWith(signature);
@@ -206,6 +206,9 @@ public static class FileTypes
 
         return control * 100 < sample.Length;
     }
+
+    public static bool IsZipExtension(string extension) =>
+        ExpectedExtensions[Zip].Contains(extension, StringComparer.OrdinalIgnoreCase) || ExpectedExtensions[Ooxml].Contains(extension, StringComparer.OrdinalIgnoreCase);
 
     public static bool ExtensionFits(string type, string extension) =>
         !ExpectedExtensions.TryGetValue(type, out var exts) || exts.Contains(extension, StringComparer.OrdinalIgnoreCase);

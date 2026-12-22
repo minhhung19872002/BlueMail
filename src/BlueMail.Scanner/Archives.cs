@@ -17,12 +17,20 @@ internal static class ArchiveListing
 
     public const int MaxEntries = 100_000;
 
-    /// <summary>TAR (POSIX ustar and GNU long names).</summary>
-    public static List<ArchiveEntry> Tar(Stream s, int maxEntries)
+    /// <summary>Largest long-name or pax record read; a real one has a few hundred bytes.</summary>
+    private const int MaxTarNameBytes = 1024 * 1024;
+
+    /// <summary>
+    /// TAR (POSIX ustar and pax, GNU long names). <paramref name="complete"/> is false when a name could not be read: the list may
+    /// then lack what an extractor writes.
+    /// </summary>
+    public static List<ArchiveEntry> Tar(Stream s, int maxEntries, out bool complete)
     {
+        complete = true;
         var list = new List<ArchiveEntry>();
         var header = new byte[512];
         string? longName = null;
+        long? paxSize = null;
         var zeroBlocks = 0;
         while (list.Count < maxEntries && ReadBlock(s, header))
         {
@@ -46,27 +54,95 @@ internal static class ArchiveListing
             }
 
             var type = (char)header[156];
-            var padded = (size + 511) / 512 * 512;
-            if (type == 'L')
+            if (type is 'L' or 'x')
             {
-                var data = new byte[Math.Min(size, 4096)];
-                s.ReadExactly(data);
-                longName = CString(data);
-                Skip(s, padded - data.Length);
+                // The name of the next member: extractors use it, not the one in that member's header (BUG-435).
+                var data = new byte[Math.Min(size, MaxTarNameBytes)];
+                if (size > data.Length || !ReadExact(s, data))
+                {
+                    complete = false;
+                    break;
+                }
+
+                if (type == 'L')
+                {
+                    longName = CString(data);
+                }
+                else
+                {
+                    Pax(data, ref longName, ref paxSize);
+                }
+
+                Skip(s, Padded(size) - size);
                 continue;
             }
 
-            var full = longName ?? (prefix.Length > 0 ? prefix + "/" + name : name);
-            longName = null;
-            if (type is '0' or '\0' or '7')
+            if (type is not ('g' or 'K') && paxSize is { } real)
             {
-                list.Add(new ArchiveEntry(full, size, false));
+                if (real is < 0 or > MaxTarEntryBytes)
+                {
+                    complete = false;
+                    break;
+                }
+
+                size = real;
             }
 
-            Skip(s, padded);
+            // Every member that becomes a file, links and unknown types too (extractors write those as files).
+            if (type is not ('3' or '4' or '5' or '6' or 'g' or 'K' or 'V'))
+            {
+                list.Add(new ArchiveEntry(longName ?? (prefix.Length > 0 ? prefix + "/" + name : name), size, false));
+            }
+
+            if (type is not ('g' or 'K'))
+            {
+                (longName, paxSize) = (null, null);
+            }
+
+            Skip(s, Padded(size));
         }
 
         return list;
+    }
+
+    private static long Padded(long size) => (size + 511) / 512 * 512;
+
+    /// <summary>pax records ("length key=value\n", POSIX.1-2001): the path and the size replace those of the next header.</summary>
+    private static void Pax(ReadOnlySpan<byte> data, ref string? path, ref long? size)
+    {
+        while (data.IndexOf((byte)' ') is > 0 and <= 10 and var space
+               && int.TryParse(data[..space], System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var length)
+               && length > space + 1 && length <= data.Length)
+        {
+            var record = data[(space + 1)..length].TrimEnd((byte)'\n');
+            if (record.StartsWith("path="u8))
+            {
+                path = Encoding.UTF8.GetString(record[5..]);
+            }
+            else if (record.StartsWith("size="u8))
+            {
+                size = long.TryParse(record[5..], System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var v) ? v : -1;
+            }
+
+            data = data[length..];
+        }
+    }
+
+    /// <summary>Whether a block is a tar header by its checksum: archives older than ustar have no signature.</summary>
+    public static bool IsTarHeader(ReadOnlySpan<byte> block)
+    {
+        if (block.Length < 512 || block[0] == 0 || block[148] >= 0x80) // the checksum is always written in digits
+        {
+            return false;
+        }
+
+        long sum = 8 * ' ';
+        for (var i = 0; i < 512; i++)
+        {
+            sum += i is >= 148 and < 156 ? 0 : block[i];
+        }
+
+        return Octal(block.Slice(148, 8)) == sum;
     }
 
     private static bool ReadBlock(Stream s, byte[] block)
@@ -229,7 +305,7 @@ internal static class ArchiveListing
                 var unpacked = (long)BinaryPrimitives.ReadUInt32LittleEndian(rest.AsSpan(4));
                 var nameSize = BinaryPrimitives.ReadUInt16LittleEndian(rest.AsSpan(19));
                 var nameOffset = 25 + ((flags & 0x100) != 0 ? 8 : 0);
-                if ((flags & 0x100) != 0)
+                if ((flags & 0x100) != 0 && rest.Length >= 33) // a header that ends before its high sizes (BUG-434)
                 {
                     unpacked |= (long)BinaryPrimitives.ReadUInt32LittleEndian(rest.AsSpan(29)) << 32;
                 }
@@ -240,6 +316,11 @@ internal static class ArchiveListing
                     var zero = nameBytes.IndexOf((byte)0);
                     var name = Encoding.UTF8.GetString(zero >= 0 ? nameBytes[..zero] : nameBytes); // Unicode names keep a plain part before NUL
                     list.Add(new ArchiveEntry(name.Replace('\\', '/'), unpacked, (flags & 0x04) != 0));
+                    if (zero >= 0 && Rar4UnicodeName(nameBytes[..zero], nameBytes[(zero + 1)..]) is { } unicode && Path.GetExtension(unicode) != Path.GetExtension(name))
+                    {
+                        // The name the file gets; the plain one is only for old programs and may say anything (BUG-435).
+                        list.Add(new ArchiveEntry(unicode.Replace('\\', '/'), unpacked, (flags & 0x04) != 0));
+                    }
                 }
             }
 
@@ -247,6 +328,60 @@ internal static class ArchiveListing
         }
 
         return list;
+    }
+
+    /// <summary>RAR 4 packs a Unicode name as differences to the plain one: two bits per step say how the next characters are given.</summary>
+    private static string? Rar4UnicodeName(ReadOnlySpan<byte> plain, ReadOnlySpan<byte> packed)
+    {
+        if (packed.Length < 2)
+        {
+            return null;
+        }
+
+        var name = new StringBuilder();
+        var high = packed[0] << 8;
+        var (p, flags, bits) = (1, 0, 0);
+        while (p < packed.Length && name.Length < 4096)
+        {
+            if (bits == 0)
+            {
+                (flags, bits) = (packed[p++], 8);
+                if (p >= packed.Length)
+                {
+                    break;
+                }
+            }
+
+            switch ((flags >> 6) & 3)
+            {
+                case 0:
+                    name.Append((char)packed[p++]);
+                    break;
+                case 1:
+                    name.Append((char)(packed[p++] | high));
+                    break;
+                case 2:
+                    name.Append((char)(packed[p] | (p + 1 < packed.Length ? packed[p + 1] << 8 : 0)));
+                    p += 2;
+                    break;
+                default:
+                    int run = packed[p++];
+                    var changed = (run & 0x80) != 0;
+                    var add = changed && p < packed.Length ? packed[p++] : 0;
+                    for (var left = (run & 0x7F) + 2; left > 0 && name.Length < plain.Length; left--)
+                    {
+                        int c = plain[name.Length];
+                        name.Append((char)(changed ? ((c + add) & 0xFF) | high : c));
+                    }
+
+                    break;
+            }
+
+            flags <<= 2;
+            bits -= 2;
+        }
+
+        return name.Length == 0 ? null : name.ToString();
     }
 
     private static List<ArchiveEntry> Rar5(Stream s, int maxEntries, out bool headersEncrypted)
@@ -433,7 +568,9 @@ internal static class ArchiveListing
             return false;
         }
 
-        // Find FilesInfo (0x05) followed by a kName (0x11) property; names are NUL-terminated UTF-16LE.
+        // kName (0x11) properties; names are NUL-terminated UTF-16LE. The byte 0x11 may stand elsewhere too (a checksum, or put there
+        // to be found first): everything that reads as names is taken, not only the first (BUG-435), within a budget of work.
+        var budget = 8L * header.Length;
         for (var i = 1; i < header.Length - 2; i++)
         {
             if (header[i] != 0x11)
@@ -449,15 +586,20 @@ internal static class ArchiveListing
             }
 
             var data = header.AsSpan(p + 1, (int)len - 1);
-            var names = Encoding.Unicode.GetString(data).Split('\0', StringSplitOptions.RemoveEmptyEntries);
-            if (names.Length > 0)
+            if (data.Length < 4 || data.Length % 2 != 0 || data[^1] != 0 || data[^2] != 0)
             {
-                entries = names.Select(n => new ArchiveEntry(n.Replace('\\', '/'), 0, false)).ToList();
-                return true;
+                continue; // whole characters, the last name ended
             }
+
+            if ((budget -= data.Length) < 0 || entries.Count >= MaxEntries)
+            {
+                return false;
+            }
+
+            entries.AddRange(Encoding.Unicode.GetString(data).Split('\0', StringSplitOptions.RemoveEmptyEntries).Select(n => new ArchiveEntry(n.Replace('\\', '/'), 0, false)));
         }
 
-        return false;
+        return entries.Count > 0;
     }
 
     /// <summary>

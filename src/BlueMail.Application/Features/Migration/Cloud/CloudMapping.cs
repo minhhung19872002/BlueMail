@@ -268,13 +268,14 @@ public static class CloudMapping
             return Unmapped("rule_has_error");
         }
 
-        var (query, problem) = GraphConditions(rule.TryGetProperty("conditions", out var c) ? c : default);
+        var (query, problem) = GraphConditions(rule.TryGetProperty("conditions", out var c) ? c : default, " ");
         if (problem is not null)
         {
             return Unmapped(problem);
         }
 
-        var (except, exceptProblem) = GraphConditions(rule.TryGetProperty("exceptions", out var x) ? x : default);
+        // Any one exception keeps the rule from the message (Outlook), as every condition is needed for it.
+        var (except, exceptProblem) = GraphConditions(rule.TryGetProperty("exceptions", out var x) ? x : default, " OR ");
         if (exceptProblem is not null)
         {
             return Unmapped(exceptProblem);
@@ -367,7 +368,7 @@ public static class CloudMapping
         return new MigratedRule(key, version, name, enabled, criteria, actions, labels, null, dropped);
     }
 
-    private static (string Query, string? Problem) GraphConditions(JsonElement c)
+    private static (string Query, string? Problem) GraphConditions(JsonElement c, string join)
     {
         if (c.ValueKind != JsonValueKind.Object)
         {
@@ -384,6 +385,13 @@ public static class CloudMapping
             }
 
             if (!KnownGraphConditions.Contains(p.Name))
+            {
+                return ("", "condition_" + p.Name);
+            }
+
+            // A value that cannot be read (blank, a recipient without an address) left out would make the rule act on other mail (BUG-433).
+            if (p.Value.ValueKind == JsonValueKind.Array
+                && (p.Name is "fromAddresses" or "sentToAddresses" ? Addresses(p.Value) : Strings(p.Value)).Count(v => Quote(v).Length > 0) != p.Value.GetArrayLength())
             {
                 return ("", "condition_" + p.Name);
             }
@@ -423,7 +431,7 @@ public static class CloudMapping
             }
         }
 
-        return (string.Join(' ', parts.Where(x => x.Length > 0)), null);
+        return (string.Join(join, parts), null);
     }
 
     private static IReadOnlyList<string> Addresses(JsonElement v) => v.EnumerateArray()
@@ -447,7 +455,7 @@ public static class CloudMapping
     public static string Quote(string v)
     {
         var t = v.Trim().Replace("\"", "", StringComparison.Ordinal);
-        return t.Any(ch => char.IsWhiteSpace(ch) || ch is '(' or ')' or ':' or '-' or '{' or '}') ? "\"" + t + "\"" : t;
+        return t is "OR" or "AND" || t.Any(ch => char.IsWhiteSpace(ch) || ch is '(' or ')' or ':' or '-' or '{' or '}') ? "\"" + t + "\"" : t;
     }
 
     // ---------- Gmail filters (settings.filters) -> filters ----------
