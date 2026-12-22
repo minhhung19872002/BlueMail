@@ -140,28 +140,38 @@ public sealed class ComplianceWorker(IServiceScopeFactory scopes, ILogger<Compli
                         var store = sp.GetRequiredService<PgMailStore>();
                         var node = await scope.ParseAsync(export.TenantId, export.Query, ct);
                         var boxes = JsonSerializer.Deserialize<List<Guid>>(export.Mailboxes) ?? [];
-                        var hits = new List<ComplianceHit>();
-                        (DateTimeOffset, Guid)? after = null;
-                        while (hits.Count < ExportBuilder.MaxEDiscoveryMessages)
-                        {
-                            var page = await store.ComplianceSearchAsync(export.TenantId, boxes.Count > 0 ? boxes : null, node, null, includeHidden: true, after, 5000, ct);
-                            if (page.Count == 0)
-                            {
-                                break;
-                            }
-
-                            hits.AddRange(page);
-                            after = (page[^1].ReceivedAt, page[^1].MessageId);
-                        }
-
+                        var (hits, more) = await HitsAsync(store, export.TenantId, boxes.Count > 0 ? boxes : null, node, ExportBuilder.MaxEDiscoveryMessages, ct);
                         await db.DataExports.IgnoreQueryFilters().Where(e => e.Id == export.Id).ExecuteUpdateAsync(e => e.SetProperty(x => x.Total, hits.Count), ct);
-                        await builder.EDiscoveryAsync(zip, export, hits, Tick, ct);
+                        await builder.EDiscoveryAsync(zip, export, hits, more, Tick, ct);
                         break;
                     }
             }
         }
 
         await db.DataExports.IgnoreQueryFilters().Where(e => e.Id == export.Id).ExecuteUpdateAsync(e => e.SetProperty(x => x.Done, done), ct);
+    }
+
+    /// <summary>The newest <paramref name="max"/> messages that match, hidden ones too, and whether there are more.</summary>
+    internal static async Task<(IReadOnlyList<ComplianceHit> Hits, bool More)> HitsAsync(PgMailStore store, Guid tenant, IReadOnlyCollection<Guid>? mailboxes,
+        MailStore.Search.SearchNode? node, int max, CancellationToken ct)
+    {
+        var hits = new List<ComplianceHit>();
+        while (true)
+        {
+            (DateTimeOffset, Guid)? after = hits.Count == 0 ? null : (hits[^1].ReceivedAt, hits[^1].MessageId);
+            var page = await store.ComplianceSearchAsync(tenant, mailboxes, node, null, includeHidden: true, after, Math.Min(5000, max - hits.Count + 1), ct);
+            hits.AddRange(page);
+            if (hits.Count > max)
+            {
+                hits.RemoveRange(max, hits.Count - max);
+                return (hits, true);
+            }
+
+            if (page.Count == 0)
+            {
+                return (hits, false);
+            }
+        }
     }
 
     /// <summary>Retention, final removal of released mail, expired export files.</summary>

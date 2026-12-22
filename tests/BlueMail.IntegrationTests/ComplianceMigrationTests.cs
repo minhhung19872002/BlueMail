@@ -763,6 +763,32 @@ public class ComplianceMigrationTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task An_ediscovery_export_that_reached_its_limit_says_so()
+    {
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        await DeliverAsync("hoa@bluemail.test", "giới hạn " + tag, DateTimeOffset.UtcNow, SystemLabels.Inbox);
+        await DeliverAsync("quang@bluemail.test", "giới hạn " + tag, DateTimeOffset.UtcNow, SystemLabels.Inbox);
+        await using var scope = stack.Api.Services.CreateAsyncScope();
+        var tenant = await Db(db => db.Users.IgnoreQueryFilters().Where(u => u.PrimaryEmail == "hoa@bluemail.test").Select(u => u.TenantId).SingleAsync());
+        var node = await scope.ServiceProvider.GetRequiredService<ComplianceScope>().ParseAsync(tenant, "subject:" + tag, default);
+        var store = scope.ServiceProvider.GetRequiredService<PgMailStore>();
+        var (all, more) = await ComplianceWorker.HitsAsync(store, tenant, null, node, 2, default);
+        (all.Count, more).Should().Be((2, false));
+        var (some, cut) = await ComplianceWorker.HitsAsync(store, tenant, null, node, 1, default);
+        (some.Count, cut).Should().Be((1, true));
+
+        using var file = new MemoryStream();
+        using (var zip = new ZipArchive(file, ZipArchiveMode.Create, leaveOpen: true))
+        {
+            await scope.ServiceProvider.GetRequiredService<ExportBuilder>().EDiscoveryAsync(zip,
+                new DataExport { TenantId = tenant, Format = "EML" }, some, cut, () => Task.CompletedTask, default);
+        }
+
+        using var read = new ZipArchive(file);
+        read.Entries.Select(e => e.FullName).Should().Contain(["INCOMPLETE.txt", "manifest.csv"]);
+    }
+
+    [Fact]
     public async Task EDiscovery_export_has_a_manifest_and_user_export_has_mail_contacts_settings()
     {
         var tag = Guid.NewGuid().ToString("N")[..8];
@@ -776,7 +802,7 @@ public class ComplianceMigrationTests(StackFixture stack)
         Convert.ToHexStringLower(SHA256.HashData(bytes)).Should().Be(job.GetProperty("sha256").GetString());
         using (var zip = new ZipArchive(new MemoryStream(bytes)))
         {
-            zip.Entries.Select(e => e.FullName).Should().Contain(["hoa@bluemail.test.mbox", "quang@bluemail.test.mbox", "manifest.csv"]);
+            zip.Entries.Select(e => e.FullName).Should().Contain(["hoa@bluemail.test.mbox", "quang@bluemail.test.mbox", "manifest.csv"]).And.NotContain("INCOMPLETE.txt");
             var manifest = await new StreamReader(zip.GetEntry("manifest.csv")!.Open()).ReadToEndAsync();
             await using var mbox = zip.GetEntry("hoa@bluemail.test.mbox")!.Open();
             var entries = new List<MboxEntry>();

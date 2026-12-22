@@ -1,3 +1,4 @@
+using System.Formats.Asn1;
 using System.Security.Cryptography.X509Certificates;
 using BlueMail.Smime;
 
@@ -24,6 +25,59 @@ public sealed class RevocationTests
         var other = new TestPki("Other");
         RevocationChecker.ReadCrl(other.Crl([]), revoked, Pki.Intermediate, now).Should().Be(RevocationResult.Unknown, "not signed by the issuer");
         RevocationChecker.ReadCrl([1, 2, 3], revoked, Pki.Intermediate, now).Should().Be(RevocationResult.Unknown);
+    }
+
+    [Fact]
+    public void A_list_that_does_not_cover_the_certificate_does_not_call_it_good()
+    {
+        const string Url = "http://crl.ca.test/3.crl", Idp = "2.5.29.28", Delta = "2.5.29.27";
+        var gone = Pki.Person("gone@bluemail.test", crlUrl: Url);
+        var here = Pki.Person("here@bluemail.test", crlUrl: Url);
+        var now = DateTimeOffset.UtcNow;
+        static byte[] Scope(string? url, int? flag)
+        {
+            var w = new AsnWriter(AsnEncodingRules.DER);
+            using (w.PushSequence())
+            {
+                if (url is not null)
+                {
+                    using (w.PushSequence(new Asn1Tag(TagClass.ContextSpecific, 0, true)))
+                    using (w.PushSequence(new Asn1Tag(TagClass.ContextSpecific, 0, true)))
+                    {
+                        w.WriteCharacterString(UniversalTagNumber.IA5String, url, new Asn1Tag(TagClass.ContextSpecific, 6));
+                    }
+                }
+
+                if (flag is 3)
+                {
+                    w.WriteBitString([0x40], 6, new Asn1Tag(TagClass.ContextSpecific, 3));
+                }
+                else if (flag is { } f)
+                {
+                    w.WriteBoolean(true, new Asn1Tag(TagClass.ContextSpecific, f));
+                }
+            }
+
+            return w.Encode();
+        }
+
+        RevocationResult Read(string oid, bool critical, byte[] value, X509Certificate2 cert, params X509Certificate2[] listed) =>
+            RevocationChecker.ReadCrl(Pki.CrlWith(Pki.Crl(listed), oid, critical, value), cert, Pki.Intermediate, now);
+
+        // Its own part of the issuer's list, and lists of all person certificates.
+        Read(Idp, true, Scope(Url, null), here, gone).Should().Be(RevocationResult.Good);
+        Read(Idp, true, Scope(Url, 1), here, gone).Should().Be(RevocationResult.Good);
+        Read(Idp, true, Scope(Url, null), gone, gone).Should().Be(RevocationResult.Revoked);
+        Read("1.2.3.4", false, [5, 0], here, gone).Should().Be(RevocationResult.Good, "an extension that is not critical may be ignored");
+
+        // Someone on the way to the http address puts another list of the same issuer in its place: signed, fresh, and empty of it.
+        Read(Idp, true, Scope("http://crl.ca.test/4.crl", null), gone).Should().Be(RevocationResult.Unknown, "another part of the list");
+        Read(Idp, true, Scope(null, 2), gone).Should().Be(RevocationResult.Unknown, "certificates of authorities only");
+        Read(Idp, true, Scope(null, 3), gone).Should().Be(RevocationResult.Unknown, "some reasons only");
+        Read(Idp, true, Scope(null, 5), gone).Should().Be(RevocationResult.Unknown, "attribute certificates only");
+        Read(Idp, true, Scope(null, 4), here, here).Should().Be(RevocationResult.Unknown, "an indirect list: the serial number may be another issuer's");
+        Read(Delta, true, [2, 1, 1], gone).Should().Be(RevocationResult.Unknown, "only the changes since another list");
+        Read("1.2.3.4", true, [5, 0], gone).Should().Be(RevocationResult.Unknown, "critical and not known (RFC 5280 5.2)");
     }
 
     [Fact]

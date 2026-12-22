@@ -20,7 +20,7 @@ namespace BlueMail.Application.Features.Compliance;
 /// </summary>
 public sealed class ExportBuilder(BlueMailDbContext db, PgMailStore store, BlobStore blobs)
 {
-    /// <summary>Upper bound of messages in one eDiscovery export; the request says so when it is reached.</summary>
+    /// <summary>Upper bound of messages in one eDiscovery export; the file says so when it is reached (INCOMPLETE.txt).</summary>
     public const int MaxEDiscoveryMessages = 200_000;
 
     private static readonly JsonSerializerOptions Pretty = new() { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
@@ -120,7 +120,7 @@ public sealed class ExportBuilder(BlueMailDbContext db, PgMailStore store, BlobS
     /// eDiscovery: the messages found, per mailbox as mbox or one .eml each, and manifest.csv listing mailbox, ids, date,
     /// subject and the SHA-256 of the exported bytes. Returns how many messages were written.
     /// </summary>
-    public async Task<int> EDiscoveryAsync(ZipArchive zip, DataExport export, IReadOnlyList<ComplianceHit> hits, Func<Task> tick, CancellationToken ct)
+    public async Task<int> EDiscoveryAsync(ZipArchive zip, DataExport export, IReadOnlyList<ComplianceHit> hits, bool more, Func<Task> tick, CancellationToken ct)
     {
         var mailboxes = await MailboxNamesAsync(export.TenantId, hits.Select(h => h.MailboxId).Distinct().ToList(), ct);
         var manifest = new StringBuilder("﻿mailbox,message_id,rfc_message_id,received_at,from,subject,hidden_from_user,file,sha256\r\n");
@@ -185,6 +185,13 @@ public sealed class ExportBuilder(BlueMailDbContext db, PgMailStore store, BlobS
         }
 
         await TextAsync(zip, "manifest.csv", manifest.ToString(), ct);
+        if (more)
+        {
+            // Whoever relies on the export must not take the newest part for all of it (BUG-463).
+            await TextAsync(zip, "INCOMPLETE.txt", string.Create(CultureInfo.InvariantCulture,
+                $"More messages match the query than one export holds. This file has the {hits.Count} newest, back to {hits[^1].ReceivedAt.UtcDateTime:u}.\r\nExport the older ones with a query for earlier dates.\r\n"), ct);
+        }
+
         return written;
     }
 

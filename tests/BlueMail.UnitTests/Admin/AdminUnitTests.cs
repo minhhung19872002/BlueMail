@@ -147,6 +147,16 @@ public class PolicyAndRoutingTests
         RoutingEngine.Matches(new RoutingCondition(SenderContains: "CEO@", SubjectContains: "báo cáo"), m).Should().BeTrue();
         RoutingEngine.Matches(new RoutingCondition(HasAttachment: false), m).Should().BeFalse();
         RoutingEngine.Matches(new RoutingCondition(SenderContains: "cfo"), m).Should().BeFalse();
+        RoutingEngine.Matches(new RoutingCondition(SenderContains: "", SubjectContains: "Q4"), m).Should().BeTrue("a cleared field sets no condition");
+        RoutingEngine.Matches(new RoutingCondition(SenderContains: "", SubjectContains: " "), m).Should().BeFalse("no condition is not every message");
     }
+
+    [Theory]
+    [InlineData("", null, false)]
+    [InlineData(" ", "", false)]
+    [InlineData("", "invoice", true)]
+    public void A_routing_rule_whose_fields_were_cleared_has_no_condition(string sender, string? subject, bool valid) =>
+        new SaveRoutingRuleValidator().Validate(new SaveRoutingRuleCommand(null, "r", "INBOUND", new RoutingCondition(sender, SubjectContains: subject),
+            new RoutingAction("REJECT"), true)).IsValid.Should().Be(valid);
 
 }

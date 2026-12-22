@@ -21,6 +21,8 @@ public sealed class RevocationChecker(RevocationChecker.Fetch fetch, TimeProvide
     private const string OidOcspSigning = "1.3.6.1.5.5.7.3.9";
     private const string OidSha1 = "1.3.14.3.2.26";
     private const string OidCrlDistributionPoints = "2.5.29.31";
+    private const string OidIssuingDistributionPoint = "2.5.29.28";
+    private const string OidDeltaCrl = "2.5.29.27";
     private static readonly TimeSpan Skew = TimeSpan.FromMinutes(5);
 
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
@@ -76,31 +78,9 @@ public sealed class RevocationChecker(RevocationChecker.Fetch fetch, TimeProvide
             while (points.HasData)
             {
                 var dp = points.ReadSequence();
-                if (!dp.HasData || !dp.PeekTag().HasSameClassAndValue(new Asn1Tag(TagClass.ContextSpecific, 0)))
+                if (dp.HasData && dp.PeekTag().HasSameClassAndValue(new Asn1Tag(TagClass.ContextSpecific, 0)))
                 {
-                    continue;
-                }
-
-                var name = dp.ReadSequence(new Asn1Tag(TagClass.ContextSpecific, 0, true));
-                if (!name.HasData || !name.PeekTag().HasSameClassAndValue(new Asn1Tag(TagClass.ContextSpecific, 0)))
-                {
-                    continue; // nameRelativeToCRLIssuer
-                }
-
-                var full = name.ReadSequence(new Asn1Tag(TagClass.ContextSpecific, 0, true));
-                while (full.HasData)
-                {
-                    var tag = full.PeekTag();
-                    if (tag.TagClass == TagClass.ContextSpecific && tag.TagValue == 6
-                        && Uri.TryCreate(full.ReadCharacterString(UniversalTagNumber.IA5String, new Asn1Tag(TagClass.ContextSpecific, 6)), UriKind.Absolute, out var u)
-                        && u.Scheme is "http" or "https")
-                    {
-                        result.Add(u);
-                    }
-                    else if (!(tag.TagClass == TagClass.ContextSpecific && tag.TagValue == 6))
-                    {
-                        full.ReadEncodedValue();
-                    }
+                    result.AddRange(FullName(dp));
                 }
             }
         }
@@ -110,6 +90,85 @@ public sealed class RevocationChecker(RevocationChecker.Fetch fetch, TimeProvide
         }
 
         return result;
+    }
+
+    /// <summary>The http(s) addresses of a DistributionPointName (RFC 5280 4.2.1.13), the next value of the reader.</summary>
+    private static List<Uri> FullName(AsnReader r)
+    {
+        var result = new List<Uri>();
+        var name = r.ReadSequence(new Asn1Tag(TagClass.ContextSpecific, 0, true));
+        if (!name.HasData || !name.PeekTag().HasSameClassAndValue(new Asn1Tag(TagClass.ContextSpecific, 0)))
+        {
+            return result; // nameRelativeToCRLIssuer
+        }
+
+        var full = name.ReadSequence(new Asn1Tag(TagClass.ContextSpecific, 0, true));
+        while (full.HasData)
+        {
+            var tag = full.PeekTag();
+            if (tag.TagClass != TagClass.ContextSpecific || tag.TagValue != 6)
+            {
+                full.ReadEncodedValue();
+            }
+            else if (Uri.TryCreate(full.ReadCharacterString(UniversalTagNumber.IA5String, new Asn1Tag(TagClass.ContextSpecific, 6)), UriKind.Absolute, out var u)
+                     && u.Scheme is "http" or "https")
+            {
+                result.Add(u);
+            }
+        }
+
+        return result;
+    }
+
+    /// <summary>
+    /// Whether a CRL's extensions leave it a list that speaks for this certificate. CRLs come over plain http: a list for other
+    /// certificates of the same issuer, put in the place of the right one, called a revoked certificate good (BUG-461).
+    /// </summary>
+    private static bool Covers(AsnReader extensions, X509Certificate2 cert)
+    {
+        while (extensions.HasData)
+        {
+            var ext = extensions.ReadSequence();
+            var oid = ext.ReadObjectIdentifier();
+            var critical = ext.HasData && ext.PeekTag() == Asn1Tag.Boolean && ext.ReadBoolean();
+            var value = ext.ReadOctetString();
+            if (oid == OidDeltaCrl || (critical && oid != OidIssuingDistributionPoint))
+            {
+                return false; // only the changes since another list, or something we do not know (RFC 5280 5.2)
+            }
+
+            if (oid != OidIssuingDistributionPoint)
+            {
+                continue;
+            }
+
+            var scope = new AsnReader(value, AsnEncodingRules.DER).ReadSequence();
+            while (scope.HasData)
+            {
+                var tag = scope.PeekTag();
+                if (tag.HasSameClassAndValue(new Asn1Tag(TagClass.ContextSpecific, 0)))
+                {
+                    if (!FullName(scope).Intersect(CrlUrls(cert)).Any())
+                    {
+                        return false; // another part of the issuer's list
+                    }
+                }
+                else if (tag.HasSameClassAndValue(new Asn1Tag(TagClass.ContextSpecific, 1)))
+                {
+                    if (scope.ReadBoolean(new Asn1Tag(TagClass.ContextSpecific, 1))
+                        && SmimeCms.ExtensionsOf(cert)?.OfType<X509BasicConstraintsExtension>().Any(b => b.CertificateAuthority) == true)
+                    {
+                        return false;
+                    }
+                }
+                else
+                {
+                    return false; // authorities only, some reasons only, indirect (serials of other issuers), attribute certificates only
+                }
+            }
+        }
+
+        return true;
     }
 
     /// <summary>The DER OCSPRequest for one certificate (SHA-1 CertID, as responders expect; no nonce).</summary>
@@ -320,20 +379,23 @@ public sealed class RevocationChecker(RevocationChecker.Fetch fetch, TimeProvide
             }
 
             var serial = new BigInteger(cert.SerialNumberBytes.Span, isUnsigned: true, isBigEndian: true);
+            var listed = false;
             if (tbs.HasData && tbs.PeekTag() == Asn1Tag.Sequence)
             {
                 var revoked = tbs.ReadSequence();
-                while (revoked.HasData)
+                while (revoked.HasData && !listed)
                 {
-                    var entry = revoked.ReadSequence();
-                    if (entry.ReadInteger() == serial)
-                    {
-                        return RevocationResult.Revoked;
-                    }
+                    listed = revoked.ReadSequence().ReadInteger() == serial;
                 }
             }
 
-            return RevocationResult.Good;
+            var extensions = new Asn1Tag(TagClass.ContextSpecific, 0, true);
+            if (tbs.HasData && !Covers(tbs.ReadSequence(extensions).ReadSequence(), cert))
+            {
+                return RevocationResult.Unknown;
+            }
+
+            return listed ? RevocationResult.Revoked : RevocationResult.Good;
         }
         catch (Exception e) when (e is AsnContentException or CryptographicException or FormatException or ArgumentException)
         {

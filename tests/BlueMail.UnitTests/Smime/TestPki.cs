@@ -1,3 +1,4 @@
+using System.Formats.Asn1;
 using System.Numerics;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
@@ -115,6 +116,55 @@ public sealed class TestPki
 
         return builder.Build(signer ?? Intermediate, BigInteger.One, nextUpdate ?? DateTimeOffset.UtcNow.AddDays(7), HashAlgorithmName.SHA256,
             RSASignaturePadding.Pkcs1, DateTimeOffset.UtcNow.AddHours(-1));
+    }
+
+    /// <summary>The same list with one more extension in it, signed again by the intermediate.</summary>
+    public byte[] CrlWith(byte[] crl, string oid, bool critical, byte[] value)
+    {
+        var list = new AsnReader(crl, AsnEncodingRules.DER).ReadSequence();
+        var tbs = list.ReadSequence();
+        var algorithm = list.ReadEncodedValue();
+        var w = new AsnWriter(AsnEncodingRules.DER);
+        using (w.PushSequence())
+        {
+            while (tbs.HasData && tbs.PeekTag().TagClass != TagClass.ContextSpecific)
+            {
+                w.WriteEncodedValue(tbs.ReadEncodedValue().Span);
+            }
+
+            var known = tbs.ReadSequence(new Asn1Tag(TagClass.ContextSpecific, 0, true)).ReadSequence();
+            using (w.PushSequence(new Asn1Tag(TagClass.ContextSpecific, 0, true)))
+            using (w.PushSequence())
+            {
+                while (known.HasData)
+                {
+                    w.WriteEncodedValue(known.ReadEncodedValue().Span);
+                }
+
+                using (w.PushSequence())
+                {
+                    w.WriteObjectIdentifier(oid);
+                    if (critical)
+                    {
+                        w.WriteBoolean(true);
+                    }
+
+                    w.WriteOctetString(value);
+                }
+            }
+        }
+
+        var signed = w.Encode();
+        using var key = Intermediate.GetRSAPrivateKey()!;
+        var o = new AsnWriter(AsnEncodingRules.DER);
+        using (o.PushSequence())
+        {
+            o.WriteEncodedValue(signed);
+            o.WriteEncodedValue(algorithm.Span);
+            o.WriteBitString(key.SignData(signed, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1));
+        }
+
+        return o.Encode();
     }
 
     /// <summary>A .pfx as certificate authorities hand them out: the person's certificate and key, with the intermediate.</summary>

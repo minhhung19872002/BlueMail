@@ -10,7 +10,20 @@ using Microsoft.EntityFrameworkCore;
 
 namespace BlueMail.Application.Features.Admin.Policies;
 
-public sealed record RoutingCondition(string? SenderContains = null, string? RecipientContains = null, string? SubjectContains = null, bool? HasAttachment = null);
+public sealed record RoutingCondition(string? SenderContains = null, string? RecipientContains = null, string? SubjectContains = null, bool? HasAttachment = null)
+{
+    /// <summary>
+    /// A field that was typed in and cleared again arrives as "", which every text contains: such a rule rejected or redirected all
+    /// mail of the organisation (BUG-462). Blank is no condition.
+    /// </summary>
+    public RoutingCondition WithoutBlanks()
+    {
+        static string? Set(string? s) => string.IsNullOrWhiteSpace(s) ? null : s;
+        return new(Set(SenderContains), Set(RecipientContains), Set(SubjectContains), HasAttachment);
+    }
+
+    public bool IsEmpty => WithoutBlanks() == new RoutingCondition();
+}
 
 public sealed record RoutingAction(string Type, string? Address = null);
 
@@ -28,7 +41,9 @@ public sealed class RoutingEngine(BlueMailDbContext db)
     public static bool Matches(RoutingCondition c, RoutedMessage m)
     {
         static bool Has(string? field, string? needle) => needle is null || (field ?? "").Contains(needle, StringComparison.OrdinalIgnoreCase);
-        return Has(m.Sender, c.SenderContains)
+        c = c.WithoutBlanks();
+        return !c.IsEmpty
+               && Has(m.Sender, c.SenderContains)
                && (c.RecipientContains is null || m.Recipients.Any(r => r.Contains(c.RecipientContains, StringComparison.OrdinalIgnoreCase)))
                && Has(m.Subject, c.SubjectContains)
                && (c.HasAttachment is null || c.HasAttachment == m.HasAttachment);
@@ -149,7 +164,7 @@ public sealed class SaveRoutingRuleValidator : AbstractValidator<SaveRoutingRule
         RuleFor(x => x).Must(x => x.Direction == "INBOUND" || x.Action.Type is "BCC" or "REJECT").WithErrorCode("routing_action_not_outbound");
         RuleFor(x => x.Action.Address).NotEmpty().Must(a => System.Net.Mail.MailAddress.TryCreate(a, out _)).When(x => x.Action.Type is "BCC" or "REDIRECT")
             .WithErrorCode(ValidationCodes.InvalidEmail);
-        RuleFor(x => x.Condition).Must(c => c.SenderContains is not null || c.RecipientContains is not null || c.SubjectContains is not null || c.HasAttachment is not null)
+        RuleFor(x => x.Condition).Must(c => !c.IsEmpty)
             .WithErrorCode("rule_no_condition");
     }
 }
@@ -168,7 +183,7 @@ public sealed class SaveRoutingRuleHandler(BlueMailDbContext db, ICurrentUser me
             }).Entity;
         row.Name = c.Name.Trim();
         row.Direction = dir;
-        row.Condition = JsonSerializer.Serialize(c.Condition, RoutingEngine.Json);
+        row.Condition = JsonSerializer.Serialize(c.Condition.WithoutBlanks(), RoutingEngine.Json);
         row.Action = JsonSerializer.Serialize(c.Action with { Address = c.Action.Address?.Trim().ToLowerInvariant() }, RoutingEngine.Json);
         row.IsEnabled = c.IsEnabled;
         await db.SaveChangesAsync(ct);
