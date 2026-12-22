@@ -321,6 +321,20 @@ public sealed class CloudMigrationTests(StackFixture stack)
         r.StatusCode.Should().Be(HttpStatusCode.BadRequest, await r.Content.ReadAsStringAsync());
     }
 
+    [Theory]
+    [InlineData("to")]
+    [InlineData("cc")]
+    [InlineData("bcc")]
+    [InlineData("attachments")]
+    [InlineData("references")]
+    [InlineData("driveLinks")]
+    public async Task A_draft_without_one_of_its_lists_is_saved(string list)
+    {
+        using var api = await Admin();
+        var r = await api.PostAsync("/api/v1/mail/drafts", new StringContent("{\"state\":{\"subject\":\"x\",\"html\":\"\",\"" + list + "\":null}}", System.Text.Encoding.UTF8, "application/json"));
+        r.StatusCode.Should().Be(HttpStatusCode.OK, await r.Content.ReadAsStringAsync());
+    }
+
     [Fact]
     public async Task Rules_beyond_the_most_a_mailbox_may_have_are_not_added()
     {

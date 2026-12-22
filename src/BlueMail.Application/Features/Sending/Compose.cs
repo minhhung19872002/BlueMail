@@ -24,22 +24,23 @@ public sealed record DraftAttachment(string Kind, Guid? UploadId, Guid? MessageI
 public sealed record DraftDriveLink(string Id, string Name, string WebUrl, string Role);
 
 /// <summary>Everything the compose window holds (saved as JSON in mail.drafts.state).</summary>
+// A list sent as null is an empty one (BUG-447).
 public sealed record DraftState
 {
     public string? From { get; init; }
-    public IReadOnlyList<DraftAddress> To { get; init; } = [];
-    public IReadOnlyList<DraftAddress> Cc { get; init; } = [];
-    public IReadOnlyList<DraftAddress> Bcc { get; init; } = [];
+    public IReadOnlyList<DraftAddress> To { get; init => field = value ?? []; } = [];
+    public IReadOnlyList<DraftAddress> Cc { get; init => field = value ?? []; } = [];
+    public IReadOnlyList<DraftAddress> Bcc { get; init => field = value ?? []; } = [];
     public string Subject { get; init; } = "";
     public string Html { get; init; } = "";
     public string? InReplyTo { get; init; }
-    public IReadOnlyList<string> References { get; init; } = [];
+    public IReadOnlyList<string> References { get; init => field = value ?? []; } = [];
     public Guid? ReplyToMessageId { get; init; }
     public string Mode { get; init; } = "new";
-    public IReadOnlyList<DraftAttachment> Attachments { get; init; } = [];
+    public IReadOnlyList<DraftAttachment> Attachments { get; init => field = value ?? []; } = [];
 
     /// <summary>Outlook "Share link" from OneDrive: BlueDrive files linked in the text (docs/16 D3), at most 20.</summary>
-    public IReadOnlyList<DraftDriveLink> DriveLinks { get; init; } = [];
+    public IReadOnlyList<DraftDriveLink> DriveLinks { get; init => field = value ?? []; } = [];
 
     /// <summary>Confidential mode (Phase 12): outside recipients get a link instead of the message.</summary>
     public DraftConfidential? Confidential { get; init; }
