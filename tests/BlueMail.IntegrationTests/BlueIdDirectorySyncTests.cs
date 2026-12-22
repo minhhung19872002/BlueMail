@@ -228,6 +228,28 @@ public sealed class BlueIdDirectorySyncTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task Groups_refused_with_401_are_asked_once_more_and_not_for_ever()
+    {
+        // BUG-432: the round asked again without end, with a new token each time, and no other organisation was synchronised.
+        var tid = Guid.NewGuid().ToString();
+        stack.BlueId.ServeTenant(tid, "Công ty Từ Chối", $"r{Guid.NewGuid():N}"[..12] + ".bid.test");
+        try
+        {
+            stack.BlueId.RefuseGroups = (tid, 1);
+            await SyncAsync(tid); // a token ended early: a new one helps
+
+            stack.BlueId.RefuseGroups = (tid, 200);
+            var act = () => SyncAsync(tid);
+            (await act.Should().ThrowAsync<HttpRequestException>()).Which.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+            stack.BlueId.RefuseGroups.Times.Should().Be(198);
+        }
+        finally
+        {
+            stack.BlueId.RefuseGroups = default;
+        }
+    }
+
+    [Fact]
     public async Task People_a_full_round_no_longer_lists_free_their_address_keep_their_mail_and_come_back()
     {
         // docs/13 R11 (contract 8.5): deleted at BlueID while the delta token had expired, so no @removed ever comes.

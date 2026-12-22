@@ -20,6 +20,11 @@
 - Sau BUG-250..258: fuzz `smtp` 60 giây (seed 20261221), `imap` và `dkim` 90 giây (seed 20261222) sạch; interop DKIM với dkimpy 10/10.
 - Fuzz 17 đích × 240 giây với seed 20261221 sạch (2026-12-21, sau BUG-360..366, gồm MX đổi thứ tự feedback).
 - Fuzz 17 đích × 30 giây với seed 20261220 sạch (2026-12-20); e2e đủ bộ (trừ org-apps, migration-real) xanh ở 1366/375 px sau react-router 7.
+- BUG-432: Đồng bộ nhóm với BlueID gặp 401 chỉ hỏi lại một lần, không lặp mãi.
+- BUG-431: Sự kiện BlueID đã xử lý vẫn được nhớ sau khi khởi động lại, nên gửi lại sự kiện cũ không còn tác dụng.
+- BUG-430: Thư S/MIME AES-GCM có nonce sai độ dài báo là thư hỏng, không còn lỗi 500.
+- BUG-429: Thư mã hóa kiểu CBC không bao giờ tải ảnh từ internet (EFAIL).
+- BUG-428: Việc nhập thư của một tổ chức không còn giữ các tổ chức khác chờ; mỗi lượt tối đa 24 giờ.
 - BUG-427: Ký tự ％ ＿ ＼ toàn khổ trong tìm kiếm không còn thành ký tự đại diện.
 - BUG-426: Chứng chỉ S/MIME chỉ dùng cho địa chỉ của chính người nhập.
 - BUG-425: Dấu "chữ ký hợp lệ" chỉ hiện khi toàn bộ nội dung hiển thị được ký.

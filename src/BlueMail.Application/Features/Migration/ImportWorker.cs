@@ -26,7 +26,19 @@ public sealed class ImportWorker(IServiceScopeFactory scopes, ILogger<ImportWork
     public static readonly TimeSpan Lease = TimeSpan.FromMinutes(5);
     internal const int FetchBatch = 25;
 
-    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    /// <summary>Jobs at a time in this process, never two of one organisation (BUG-428).</summary>
+    public const int Lanes = 2;
+
+    /// <summary>
+    /// The longest one run may take; what is left is imported by starting it again. A source that always makes a little progress (a
+    /// mail server answering just before each timeout, a zip bomb of thousands of messages) kept everybody's imports waiting (BUG-428).
+    /// </summary>
+    public TimeSpan MaxRun { get; set; } = TimeSpan.FromHours(24);
+
+    protected override Task ExecuteAsync(CancellationToken stoppingToken) =>
+        Task.WhenAll(Enumerable.Range(0, Lanes).Select(_ => LaneAsync(stoppingToken)));
+
+    private async Task LaneAsync(CancellationToken stoppingToken)
     {
         while (!stoppingToken.IsCancellationRequested)
         {
@@ -54,13 +66,23 @@ public sealed class ImportWorker(IServiceScopeFactory scopes, ILogger<ImportWork
     {
         await using var scope = scopes.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<BlueMailDbContext>();
-        var claimed = await db.Database.SqlQuery<Guid>($"""
-            UPDATE migration.import_jobs SET status = 'RUNNING', started_at = coalesce(started_at, now()), locked_until = now() + {Lease}
-            WHERE id = (SELECT id FROM migration.import_jobs
-                        WHERE status = 'QUEUED' OR (status = 'RUNNING' AND locked_until < now())
-                        ORDER BY created_at FOR UPDATE SKIP LOCKED LIMIT 1)
-            RETURNING id AS value
-            """).ToListAsync(ct);
+        List<Guid> claimed;
+        await using (var tx = await db.Database.BeginTransactionAsync(ct))
+        {
+            // One claim at a time: two at once would each see the organisation without a running job.
+            await db.Database.ExecuteSqlAsync($"SELECT pg_advisory_xact_lock(hashtextextended('bluemail.import-claim', 0))", ct);
+            claimed = await db.Database.SqlQuery<Guid>($"""
+                UPDATE migration.import_jobs SET status = 'RUNNING', started_at = coalesce(started_at, now()), locked_until = now() + {Lease}
+                WHERE id = (SELECT j.id FROM migration.import_jobs j
+                            WHERE (j.status = 'QUEUED' OR (j.status = 'RUNNING' AND j.locked_until < now()))
+                              AND NOT EXISTS (SELECT 1 FROM migration.import_jobs r
+                                              WHERE r.tenant_id = j.tenant_id AND r.id <> j.id AND r.status = 'RUNNING' AND r.locked_until >= now())
+                            ORDER BY j.created_at FOR UPDATE OF j SKIP LOCKED LIMIT 1)
+                RETURNING id AS value
+                """).ToListAsync(ct);
+            await tx.CommitAsync(ct);
+        }
+
         if (claimed.Count == 0)
         {
             return false;
@@ -69,9 +91,13 @@ public sealed class ImportWorker(IServiceScopeFactory scopes, ILogger<ImportWork
         var job = await db.ImportJobs.IgnoreQueryFilters().AsNoTracking().FirstAsync(j => j.Id == claimed[0], ct);
         var run = new ImportRun(scope.ServiceProvider, job);
         string? error = null;
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        limit.CancelAfter(MaxRun);
+        using var ended = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var lease = KeepLeaseAsync(job.Id, ended.Token);
         try
         {
-            await run.ExecuteAsync(ct);
+            await run.ExecuteAsync(limit.Token);
         }
         catch (ImportCancelledException)
         {
@@ -93,7 +119,7 @@ public sealed class ImportWorker(IServiceScopeFactory scopes, ILogger<ImportWork
         catch (OperationCanceledException ex) when (!ct.IsCancellationRequested)
         {
             // A command of the source timed out: the job fails, it is not taken again and again until it times out again (BUG-371).
-            log.LogWarning(ex, "Import {Job}: the source stopped answering", job.Id);
+            log.LogWarning(ex, "Import {Job}: the source stopped answering, or the time for one run is up", job.Id);
             error = "import_connection_failed";
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
@@ -101,9 +127,47 @@ public sealed class ImportWorker(IServiceScopeFactory scopes, ILogger<ImportWork
             log.LogError(ex, "Import {Job} failed", job.Id);
             error = "import_failed";
         }
+        finally
+        {
+            await ended.CancelAsync();
+            await lease;
+        }
+
+        // Whatever the end of the time looked like to the source's client.
+        if (error is not null && limit.IsCancellationRequested && !ct.IsCancellationRequested)
+        {
+            error = "import_too_long";
+        }
 
         await run.FinishAsync(error, CancellationToken.None);
         return true;
+    }
+
+    /// <summary>
+    /// Renews the lease while the job runs: the run itself does so only between batches, and a slow batch outlives the lease, which
+    /// would hand the job to the other lane as well.
+    /// </summary>
+    private async Task KeepLeaseAsync(Guid job, CancellationToken ended)
+    {
+        while (true)
+        {
+            try
+            {
+                await Task.Delay(Lease / 5, ended);
+                await using var scope = scopes.CreateAsyncScope();
+                await scope.ServiceProvider.GetRequiredService<BlueMailDbContext>().ImportJobs.IgnoreQueryFilters()
+                    .Where(j => j.Id == job && j.Status == JobStatus.Running)
+                    .ExecuteUpdateAsync(j => j.SetProperty(x => x.LockedUntil, DateTimeOffset.UtcNow + Lease), ended);
+            }
+            catch (OperationCanceledException) when (ended.IsCancellationRequested)
+            {
+                return;
+            }
+            catch (Exception ex)
+            {
+                log.LogWarning(ex, "Import {Job}: the lease was not renewed", job);
+            }
+        }
     }
 }
 

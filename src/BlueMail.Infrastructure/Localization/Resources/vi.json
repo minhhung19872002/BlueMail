@@ -283,6 +283,7 @@
   "error.import_port_not_allowed": "Chỉ cho phép cổng IMAP 993 và 143.",
   "error.import_running": "Đang có một việc nhập vào hộp thư này.",
   "error.import_tls_failed": "Không xác minh được kết nối bảo mật của máy chủ (chứng chỉ).",
+  "error.import_too_long": "Việc nhập kéo dài quá một ngày nên đã dừng. Hãy bắt đầu lại để nhập phần còn lại.",
   "error.retention_keep_no_query": "Thời gian giữ tối thiểu áp dụng cho mọi thư trong phạm vi; hãy để trống điều kiện tìm.",
   "error.retention_not_found": "Không tìm thấy quy tắc lưu giữ.",
   "error.search_empty": "Hãy nhập điều kiện tìm.",

@@ -15,6 +15,7 @@ public static class BlueIdServices
         services.AddSingleton(blueId);
         // Before AddBlueId (it adds its in-memory store only when none is there): every process reads the same revocations (BUG-357).
         services.AddSingleton<IBlueIdRevocations, SharedBlueIdRevocations>();
+        services.AddSingleton<IBlueIdEventStore, SharedBlueIdEventStore>(); // events handled before a restart stay handled (BUG-431)
         services.AddBlueId(o =>
         {
             o.Issuer = blueId.Issuer;
@@ -232,6 +233,69 @@ public sealed class SharedBlueIdRevocations(Microsoft.Extensions.Options.IOption
                && DateTimeOffset.FromUnixTimeSeconds(iat) <= user.Toe
             ? user
             : null;
+    }
+}
+
+/// <summary>
+/// Which BlueID events were handled (their jti) and each subject's last bid_seq, in Valkey as well as in memory: only in memory, a
+/// restart forgot both, and an old signed event (a tenant resumed, before it was suspended again) was accepted once more (BUG-431).
+/// When Valkey cannot be reached this process's own memory answers, as for <see cref="SharedBlueIdRevocations"/>.
+/// </summary>
+public sealed class SharedBlueIdEventStore(Microsoft.Extensions.Logging.ILogger<SharedBlueIdEventStore>? log = null, IConnectionMultiplexer? valkey = null) : IBlueIdEventStore
+{
+    /// <summary>The contract asks for at least 7 days.</summary>
+    private static readonly TimeSpan JtiKept = TimeSpan.FromDays(8);
+
+    /// <summary>Renewed by every event of the subject. Not for ever: a BlueID restored from a backup counts from a lower number again.</summary>
+    private static readonly TimeSpan SeqKept = TimeSpan.FromDays(30);
+
+    private readonly InMemoryEventStore _local = new(TimeProvider.System);
+
+    private static RedisKey JtiKey(string jti) => "bm:bid:event:" + jti;
+
+    private static RedisKey SeqKey(string type, string id) => "bm:bid:seq:" + type + ":" + id;
+
+    private const string Raise = """
+        local old = redis.call('GET', KEYS[1])
+        local seq = ARGV[1]
+        if old and tonumber(old) > tonumber(seq) then seq = old end
+        redis.call('SET', KEYS[1], seq, 'EX', ARGV[2])
+        return 1
+        """;
+
+    private async Task<T> SharedAsync<T>(Func<IDatabase, Task<T>> ask, T otherwise)
+    {
+        if (valkey is null)
+        {
+            return otherwise;
+        }
+
+        try
+        {
+            return await ask(valkey.GetDatabase());
+        }
+        catch (Exception e) when (e is RedisException or TimeoutException)
+        {
+            log?.LogWarning(e, "BlueID event marks in Valkey cannot be reached now; this process's own are used");
+            return otherwise;
+        }
+    }
+
+    public async Task<bool> SeenAsync(string jti, CancellationToken ct) =>
+        await _local.SeenAsync(jti, ct) || await SharedAsync(db => db.KeyExistsAsync(JtiKey(jti)), false);
+
+    public async Task<long> LastSeqAsync(string subjectType, string subjectId, CancellationToken ct) =>
+        Math.Max(await _local.LastSeqAsync(subjectType, subjectId, ct),
+            await SharedAsync(async db => (long?)await db.StringGetAsync(SeqKey(subjectType, subjectId)) ?? 0, 0L));
+
+    public async Task MarkAsync(string jti, string subjectType, string subjectId, long seq, CancellationToken ct)
+    {
+        await _local.MarkAsync(jti, subjectType, subjectId, seq, ct);
+        await SharedAsync(async db =>
+        {
+            await db.ScriptEvaluateAsync(Raise, [SeqKey(subjectType, subjectId)], [seq, (long)SeqKept.TotalSeconds]);
+            return await db.StringSetAsync(JtiKey(jti), "1", JtiKept);
+        }, false);
     }
 }
 

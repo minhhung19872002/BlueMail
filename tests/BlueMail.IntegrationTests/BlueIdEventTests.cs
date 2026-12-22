@@ -314,6 +314,25 @@ public sealed class BlueIdEventTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task Handled_events_are_still_known_after_a_restart()
+    {
+        // BUG-431: kept in memory only, an old signed event was handled once more after every deployment.
+        var services = stack.BlueIdApi.Services;
+        var store = services.GetRequiredService<BlueID.AspNetCore.IBlueIdEventStore>();
+        BlueID.AspNetCore.IBlueIdEventStore Restarted() => (BlueID.AspNetCore.IBlueIdEventStore)ActivatorUtilities.CreateInstance(services, store.GetType());
+        var (jti, tenant) = (Guid.NewGuid().ToString(), Guid.NewGuid().ToString());
+
+        await store.MarkAsync(jti, "tenant", tenant, 9007199254740993, default);
+        (await Restarted().SeenAsync(jti, default)).Should().BeTrue();
+        (await Restarted().SeenAsync(Guid.NewGuid().ToString(), default)).Should().BeFalse();
+        (await Restarted().LastSeqAsync("tenant", tenant, default)).Should().Be(9007199254740993);
+        (await Restarted().LastSeqAsync("user", tenant, default)).Should().Be(0);
+
+        await Restarted().MarkAsync(Guid.NewGuid().ToString(), "tenant", tenant, 7, default);
+        (await Restarted().LastSeqAsync("tenant", tenant, default)).Should().Be(9007199254740993, "the last seq is never lowered");
+    }
+
+    [Fact]
     public async Task Tenant_status_answers_blueid_only()
     {
         var (_, tid, email) = await KnownPersonAsync(licensed: true);

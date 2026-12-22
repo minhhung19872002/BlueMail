@@ -270,18 +270,22 @@ public sealed class BlueIdDirectorySync(BlueMailDbContext db, BlueIdDirectoryMir
             JsonDocument page;
             try
             {
-                page = await GetAsync(await TenantTokenAsync(tid, ct), path, ct);
+                // Once more after a 401, as for people: again and again, a BlueID that refuses here was asked without end (BUG-432).
+                try
+                {
+                    page = await GetAsync(await TenantTokenAsync(tid, ct), path, ct);
+                }
+                catch (HttpRequestException e) when (e.StatusCode == HttpStatusCode.Unauthorized)
+                {
+                    cache.Remove(("bid-dir-token", tid));
+                    page = await GetAsync(await TenantTokenAsync(tid, ct), path, ct);
+                }
             }
             catch (HttpRequestException e) when (e.StatusCode == HttpStatusCode.Gone && !full)
             {
                 state.GroupsDeltaToken = null;
                 full = true;
                 path = "/directory/v1/groups/delta";
-                continue;
-            }
-            catch (HttpRequestException e) when (e.StatusCode == HttpStatusCode.Unauthorized)
-            {
-                cache.Remove(("bid-dir-token", tid));
                 continue;
             }
 

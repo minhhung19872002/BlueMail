@@ -117,6 +117,11 @@ public static class AuthEnveloped
 
         var parameters = alg.ReadSequence();
         var nonce = parameters.ReadOctetString();
+        if (nonce.Length != 12)
+        {
+            throw new CryptographicException("Bad AES-GCM nonce length."); // AesGcm throws ArgumentException, which nobody expects (BUG-430)
+        }
+
         var tagLength = parameters.HasData && parameters.TryReadInt32(out var icv) ? icv : 12;
         var cipher = eci.HasData ? eci.ReadOctetString(new Asn1Tag(TagClass.ContextSpecific, 0)) : throw new CryptographicException("Detached content.");
         byte[] aad = [];

@@ -113,6 +113,33 @@ public class SmimeApiTests(StackFixture stack)
         }
     }
 
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    public async Task Remote_images_load_from_encrypted_mail_only_when_changes_to_it_would_show(bool gcm, bool shown)
+    {
+        // BUG-429 (EFAIL): CBC encryption does not show changes; an image address spliced around the text carried it to a stranger.
+        var (_, user, _) = await MailboxOf(Me);
+        var mine = Pki.Person(Me);
+        using var api = await Client(Me);
+        try
+        {
+            await Data(await api.PostAsync("/api/v1/smime/identities", Pfx(mine, "pw")));
+            var html = Encoding.ASCII.GetBytes("Content-Type: text/html\r\n\r\n<p>Secret</p><img src=\"http://images.example/x.png\">\r\n");
+            var id = await Deliver(Me, Message("an@doitac.test", "Images", SmimeCms.Encrypt(html, [mine], gcm: gcm)));
+            var body = await Data(await api.GetAsync($"/api/v1/mail/messages/{id}/body?showImages=true"));
+            body.GetProperty("htmlDocument").GetString().Should().Contain("Secret");
+            body.GetProperty("hasRemoteImages").GetBoolean().Should().BeTrue();
+            body.GetProperty("remoteImagesShown").GetBoolean().Should().Be(shown);
+            body.GetProperty("htmlDocument").GetString()!.Contains("/api/v1/mail/img/", StringComparison.Ordinal).Should().Be(shown);
+        }
+        finally
+        {
+            await using var scope = stack.ApiScope();
+            await scope.ServiceProvider.GetRequiredService<BlueMailDbContext>().SmimeIdentities.IgnoreQueryFilters().Where(x => x.UserId == user).ExecuteDeleteAsync();
+        }
+    }
+
     [Fact]
     public async Task Only_what_a_signature_covers_is_shown_as_signed()
     {

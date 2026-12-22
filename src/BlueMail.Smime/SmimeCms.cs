@@ -52,6 +52,12 @@ public sealed record SmimeOpened(byte[] Content, bool Encrypted, IReadOnlyList<S
 {
     /// <summary>For a clear-signed message (its top layer is multipart/signed): the bytes that signature covers. Nothing else may be shown as signed.</summary>
     public ReadOnlyMemory<byte>? ClearSigned { get; init; }
+
+    /// <summary>
+    /// A layer was encrypted without authentication (CBC, CMS EnvelopedData): whoever held the message may have changed it, even with a
+    /// signature around it, so nothing in it may cause a request that carries its text away (EFAIL, BUG-429).
+    /// </summary>
+    public bool MayBeAltered { get; init; }
 }
 
 /// <summary>What verification trusts: the platform's roots and/or the organisation's own CAs, and how revocation is asked.</summary>
@@ -223,6 +229,7 @@ public static class SmimeCms
         var encrypted = false;
         var current = entity;
         ReadOnlyMemory<byte>? clearSigned = null;
+        var mayBeAltered = false;
         for (var depth = 0; depth < MaxDepth && IsSmime(current); depth++)
         {
             var (header, body) = MimeEntity.Split(current);
@@ -252,6 +259,7 @@ public static class SmimeCms
                 if (type == OidEnvelopedData)
                 {
                     // Ours first (AES-CBC, RSA and EC recipients alike on every platform), EnvelopedCms for older algorithms.
+                    mayBeAltered = true;
                     if (Enveloped.Decrypt(der, keys) is { } plain)
                     {
                         encrypted = true;
@@ -302,7 +310,7 @@ public static class SmimeCms
             }
         }
 
-        return new SmimeOpened(current.ToArray(), encrypted, signatures, certificates, null) { ClearSigned = clearSigned };
+        return new SmimeOpened(current.ToArray(), encrypted, signatures, certificates, null) { ClearSigned = clearSigned, MayBeAltered = mayBeAltered };
     }
 
     private static bool IsSignaturePart(ReadOnlyMemory<byte> part) =>

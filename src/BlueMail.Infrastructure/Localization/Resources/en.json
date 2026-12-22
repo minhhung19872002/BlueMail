@@ -283,6 +283,7 @@
   "error.import_port_not_allowed": "Only the IMAP ports 993 and 143 are allowed.",
   "error.import_running": "An import into this mailbox is already running.",
   "error.import_tls_failed": "The server's secure connection could not be verified (certificate).",
+  "error.import_too_long": "The import took longer than a day and was stopped. Start it again to import the rest.",
   "error.retention_keep_no_query": "A minimum retention applies to all mail in its scope; leave the search empty.",
   "error.retention_not_found": "The retention rule was not found.",
   "error.search_empty": "Enter a search.",

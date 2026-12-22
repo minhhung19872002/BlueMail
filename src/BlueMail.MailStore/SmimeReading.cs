@@ -33,7 +33,11 @@ public sealed record SmimeSummary(
     string? SignerIssuer,
     DateTimeOffset? SignedAt,
     DateTimeOffset? CertificateNotAfter,
-    string? Error);
+    string? Error)
+{
+    /// <summary>Decrypted without authentication: remote images are never loaded (they could carry the text away, BUG-429).</summary>
+    public bool MayBeAltered { get; init; }
+}
 
 public sealed partial class PgMailStore
 {

@@ -289,7 +289,10 @@ public sealed class SmimeOpener(SmimeService smime) : ISmimeOpener
         }
 
         var summary = new SmimeSummary(first is not null, opened.Encrypted, first?.Status.ToString(), first?.Detail, first?.SignerAddresses ?? [],
-            first?.Signer?.Subject, first?.Signer?.Issuer, first?.SignedAt, first?.Signer?.NotAfter.ToUniversalTime(), opened.Error);
+            first?.Signer?.Subject, first?.Signer?.Issuer, first?.SignedAt, first?.Signer?.NotAfter.ToUniversalTime(), opened.Error)
+        {
+            MayBeAltered = opened.MayBeAltered,
+        };
         return new SmimeOutcome(opened.Error is null ? opened.Content : null, summary, opened.ClearSigned);
     }
 }

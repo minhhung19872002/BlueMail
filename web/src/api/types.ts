@@ -246,6 +246,8 @@ export interface SmimeSummary {
   signedAt: string | null;
   certificateNotAfter: string | null;
   error: string | null;
+  /** Encrypted in a way that does not show changes: remote images are never loaded. */
+  mayBeAltered?: boolean;
 }
 
 export interface Original {

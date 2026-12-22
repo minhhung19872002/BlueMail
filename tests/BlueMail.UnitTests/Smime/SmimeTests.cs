@@ -204,6 +204,29 @@ public sealed class SmimeTests
     }
 
     [Fact]
+    public async Task A_gcm_nonce_of_another_length_is_a_malformed_message()
+    {
+        // BUG-430: AesGcm throws ArgumentException for it, which went past the reader's error handling.
+        var entity = SmimeCms.Encrypt(Entity, [An], gcm: true);
+        var text = Encoding.ASCII.GetString(entity);
+        var at = text.IndexOf("\r\n\r\n", StringComparison.Ordinal) + 4;
+        var der = Convert.FromBase64String(text[at..].Replace("\r\n", "", StringComparison.Ordinal));
+        // The parameters: OCTET STRING (12 bytes) then INTEGER 16, 17 bytes in all.
+        var p = der.AsSpan().LastIndexOf(new byte[] { 0x04, 0x0C });
+        while (p >= 0 && !(der[p + 14] == 0x02 && der[p + 15] == 0x01 && der[p + 16] == 0x10))
+        {
+            p = der.AsSpan(0, p).LastIndexOf(new byte[] { 0x04, 0x0C });
+        }
+
+        p.Should().BeGreaterThan(0, "the nonce is found");
+        // The same 17 bytes as a nonce of 8, the INTEGER 16 and something nobody reads: every other length stays right.
+        new byte[] { 0x04, 0x08, 1, 2, 3, 4, 5, 6, 7, 8, 0x02, 0x01, 0x10, 0x04, 0x02, 0, 0 }.CopyTo(der, p);
+        var bad = Encoding.ASCII.GetBytes(text[..at] + Convert.ToBase64String(der) + "\r\n");
+        var opened = await SmimeCms.OpenAsync(bad, new X509Certificate2Collection(An), Trust(), "an@bluemail.test");
+        opened.Error.Should().Be("malformed_smime");
+    }
+
+    [Fact]
     public void Multipart_parts_keep_their_bytes_and_the_delimiter_owns_the_line_break()
     {
         var body = Encoding.ASCII.GetBytes("preamble\r\n--b\r\nA: 1\r\n\r\nx\r\n\r\n--b \r\nB: 2\r\n\r\ny\r\n--b--\r\nepilogue");

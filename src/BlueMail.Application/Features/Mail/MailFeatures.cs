@@ -183,7 +183,7 @@ public sealed class GetMessageBodyHandler(MailboxOpener opener, PgMailStore stor
                     ? settings.WebUrl + "/api/v1/mail/p/" + Sign(SignedUrls.Grant(SignedKind.Part, access.TenantId, access.ActorUserId, access.MailboxId, message.Id, part))
                     : null,
                 url => settings.WebUrl + "/api/v1/mail/img/" + Sign(SignedUrls.Grant(SignedKind.Image, access.TenantId, access.ActorUserId, access.MailboxId, message.Id, url: url)),
-                q.ShowImages || trusted);
+                (q.ShowImages || trusted) && content.Smime is not { MayBeAltered: true });
             html = MailHtml.Document(clean.Html, settings.WebUrl, rtl: false);
             hasRemote = clean.HasRemoteImages;
             shown = clean.RemoteImagesShown;

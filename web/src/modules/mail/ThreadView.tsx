@@ -546,13 +546,15 @@ function MessageItem({ m, open, toggle, inSpam, fromHere, onlyOne, onChanged }: 
       )}
       {body.isPending && <Spin />}
       {body.data?.hasRemoteImages && !body.data.remoteImagesShown && (
-        <Alert className="bm-banner" type="info" message={t("mail.imagesBlocked")} action={
+        <Alert className="bm-banner" type="info" message={t(body.data.smime?.mayBeAltered ? "mail.imagesBlockedEncrypted" : "mail.imagesBlocked")} action={
+          !body.data.smime?.mayBeAltered && (
           <Space wrap>
             <Button size="small" onClick={() => setShowImages(true)}>{t("mail.showImages")}</Button>
             <Button size="small" onClick={() => void trustImages(msg.id).then(() => { setShowImages(true); void qc.invalidateQueries({ queryKey: ["body", msg.id] }); })}>
               {t("mail.alwaysShowImages")}
             </Button>
           </Space>
+          )
         } />
       )}
       {(body.data?.calendar || attachments.some((a) => /^(text\/calendar|application\/ics)/i.test(a.contentType) || /\.ics$/i.test(a.fileName ?? ""))) && (

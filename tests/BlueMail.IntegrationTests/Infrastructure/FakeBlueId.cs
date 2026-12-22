@@ -576,9 +576,18 @@ public sealed class FakeBlueId : IAsyncDisposable
         return Envelope(new { items, nextCursor = (string?)null });
     }
 
+    /// <summary>The tenant whose groups are refused with 401, and how many more times (BUG-432).</summary>
+    public (string Tid, int Times) RefuseGroups { get; set; }
+
     /// <summary>Contract 8.5: the first round names every member in added; later rounds the net change since the token.</summary>
     private IResult GroupsDelta(HttpRequest r)
     {
+        if (RefuseGroups is { Times: > 0 } refuse && TokenTid(r) == refuse.Tid)
+        {
+            RefuseGroups = refuse with { Times = refuse.Times - 1 };
+            return Results.Json(new { code = "unauthenticated" }, statusCode: 401);
+        }
+
         if (TokenTid(r) is not { } tid || !_tenants.ContainsKey(tid))
         {
             return Results.Json(new { code = "forbidden" }, statusCode: 403);

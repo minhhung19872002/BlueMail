@@ -435,6 +435,58 @@ public class ComplianceMigrationTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task One_organisations_import_does_not_keep_the_others_waiting()
+    {
+        // BUG-428: one loop ran every organisation's imports, oldest first, for as long as each took.
+        var (a, b) = (Guid.NewGuid(), Guid.NewGuid());
+        var tag = "lane-" + Guid.NewGuid().ToString("N")[..8];
+        var (tenant, user) = await Db(async db =>
+        {
+            var u = await db.Users.IgnoreQueryFilters().Where(x => x.PrimaryEmail == "tuan@bluemail.test").Select(x => new { x.TenantId, x.Id }).SingleAsync();
+            return (u.TenantId, u.Id);
+        });
+        var other = await Db(async db =>
+        {
+            var u = await db.Users.IgnoreQueryFilters().Where(x => x.PrimaryEmail == "tomas@acme.test").Select(x => new { x.TenantId, x.Id }).SingleAsync();
+            return (u.TenantId, u.Id);
+        });
+        Domain.Migration.ImportJob Job(Guid id, Guid t, Guid u, JobStatus status, int minutesAgo) => new()
+        {
+            Id = id, TenantId = t, UserId = u, RequestedBy = u, Source = Domain.Migration.ImportSource.Mbox, FileName = tag, Status = status,
+            LockedUntil = status == JobStatus.Running ? DateTimeOffset.UtcNow.AddMinutes(4) : null, CreatedAt = DateTimeOffset.UtcNow.AddMinutes(-minutesAgo),
+        };
+        var colleague = await Db(db => db.Users.IgnoreQueryFilters().Where(x => x.PrimaryEmail == "mei@bluemail.test").Select(x => x.Id).SingleAsync());
+        await Db(async db =>
+        {
+            db.ImportJobs.AddRange(Job(Guid.NewGuid(), tenant, colleague, JobStatus.Running, 100000), Job(a, tenant, user, JobStatus.Queued, 99999), Job(b, other.Item1, other.Item2, JobStatus.Queued, 99998));
+            return await db.SaveChangesAsync();
+        });
+        async Task<(JobStatus Status, string? Error)> State(Guid id) => await Db(async db =>
+        {
+            var j = await db.ImportJobs.IgnoreQueryFilters().AsNoTracking().SingleAsync(x => x.Id == id);
+            return (j.Status, j.Error);
+        });
+        try
+        {
+            var worker = stack.Api.Services.GetRequiredService<Application.Features.Migration.ImportWorker>();
+            (await worker.RunOnceAsync(default)).Should().BeTrue();
+            (await State(b)).Status.Should().Be(JobStatus.Failed, "the other organisation's job ran (it has no file)");
+            (await State(a)).Status.Should().Be(JobStatus.Queued, "its organisation has one running");
+
+            // A run has an end.
+            await Db(db => db.ImportJobs.IgnoreQueryFilters().Where(j => j.FileName == tag && j.Status == JobStatus.Running).ExecuteDeleteAsync());
+            var brief = new Application.Features.Migration.ImportWorker(stack.Api.Services.GetRequiredService<IServiceScopeFactory>(),
+                Microsoft.Extensions.Logging.Abstractions.NullLogger<Application.Features.Migration.ImportWorker>.Instance) { MaxRun = TimeSpan.Zero };
+            (await brief.RunOnceAsync(default)).Should().BeTrue();
+            (await State(a)).Should().Be((JobStatus.Failed, "import_too_long"));
+        }
+        finally
+        {
+            await Db(db => db.ImportJobs.IgnoreQueryFilters().Where(j => j.FileName == tag).ExecuteDeleteAsync());
+        }
+    }
+
+    [Fact]
     public async Task Mbox_import_reads_takeout_labels_and_unquotes_from_lines()
     {
         var tag = Guid.NewGuid().ToString("N")[..8];
