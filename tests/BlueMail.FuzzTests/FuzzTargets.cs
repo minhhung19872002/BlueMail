@@ -405,6 +405,17 @@ public static class FuzzTargets
         const string Proxy = "https://mail.test/api/v1/mail/img/";
         const string Cid = "https://mail.test/api/v1/mail/p/T";
         var result = BlueMail.Application.Features.Mail.MailHtml.Sanitize(Encoding.UTF8.GetString(data), _ => Cid, u => Proxy + u.Length, false);
+        if (data.Length < 20_000)
+        {
+            // Our writer (BUG-481) must give what the library's gives: the cleaned text is what the browser parses again.
+            var sanitizer = new Ganss.Xss.HtmlSanitizer();
+            var html = Encoding.UTF8.GetString(data);
+            if (BlueMail.Application.Features.Mail.MailHtml.Write(sanitizer.SanitizeDom(html).Body, sanitizer.OutputFormatter) != sanitizer.Sanitize(html))
+            {
+                throw new InvalidOperationException("written differently from the library");
+            }
+        }
+
         var doc = new AngleSharp.Html.Parser.HtmlParser().ParseDocument(result.Html);
         foreach (var el in doc.All)
         {

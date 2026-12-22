@@ -72,6 +72,39 @@ public sealed class RegexTimeTests
         });
     }
 
+    /// <summary>Many elements side by side, at the most the reading pane shows (BUG-481).</summary>
+    [Theory]
+    [InlineData("<p>")]
+    [InlineData("<br>x")]
+    [InlineData("</p>")]
+    [InlineData("<b\n")]
+    public void Very_many_elements_side_by_side_are_cleaned_quickly(string unit)
+    {
+        var html = Repeat(unit)[..(BlueMail.Application.Features.Mail.GetMessageBodyHandler.MaxHtmlChars / unit.Length * unit.Length)];
+        BlueMail.Application.Features.Mail.MailHtml.Sanitize("<p>warm", _ => null, u => u, false);
+        Quick(() => BlueMail.Application.Features.Mail.MailHtml.Sanitize(html, _ => null, u => u, false));
+    }
+
+    [Theory]
+    [InlineData("<p>a &amp; b &lt; c\u00a0</p><pre>\n\nx</pre><pre>\nx</pre><br><hr><img src=\"cid:a\" alt='\"&'><ul><li>1<li>2</ul>")]
+    [InlineData("<table><tr><td bgcolor=red>x<td>y</table><!-- c --><b><i>z</b></i> tail")]
+    [InlineData("")]
+    public void Cleaned_html_is_written_as_the_library_writes_it(string html)
+    {
+        var sanitizer = new Ganss.Xss.HtmlSanitizer();
+        var body = sanitizer.SanitizeDom(html).Body!;
+        BlueMail.Application.Features.Mail.MailHtml.Write(body, sanitizer.OutputFormatter).Should().Be(sanitizer.Sanitize(html));
+    }
+
+    /// <summary>A stranger's invitation of folded lines only (BUG-482).</summary>
+    [Fact]
+    public void An_invitation_folded_into_very_many_lines_is_read_quickly()
+    {
+        BlueMail.Mime.CalendarInvite? invite = null;
+        Quick(() => invite = BlueMail.Mime.CalendarInvite.Parse("BEGIN:VEVENT\r\nUID:1\r\nSUMMARY:a\r\n" + Repeat(" b\r\n") + "END:VEVENT\r\n"));
+        invite!.Summary.Should().StartWith("abbb");
+    }
+
     [Fact]
     public void A_report_folded_into_very_many_lines_is_read_quickly()
     {

@@ -60,6 +60,7 @@ public static partial class MailHtml
     internal static int EstimatedDepth(string html)
     {
         int depth = 0, max = 0;
+        var gt = -1;
         for (var i = html.IndexOf('<'); i >= 0 && i < html.Length - 1; i = html.IndexOf('<', i + 1))
         {
             if (html[i + 1] is '!' or '?')
@@ -80,12 +81,16 @@ public static partial class MailHtml
                 continue;
             }
 
-            var gt = html.IndexOf('>', end);
+            if (gt < end)
+            {
+                gt = html.IndexOf('>', end) is var found && found < 0 ? int.MaxValue : found; // looked for once, not per tag (BUG-481)
+            }
+
             if (closing)
             {
                 depth = Math.Max(0, depth - 1);
             }
-            else if (gt < 0 || html[gt - 1] != '/')
+            else if (gt == int.MaxValue || html[gt - 1] != '/')
             {
                 max = Math.Max(max, ++depth);
             }
@@ -212,8 +217,61 @@ public static partial class MailHtml
             }
         };
 
-        var clean = sanitizer.Sanitize(html);
+        var clean = Write(sanitizer.SanitizeDom(html).Body, sanitizer.OutputFormatter);
         return new SanitizedHtml(clean, hasRemote, showRemote && hasRemote);
+    }
+
+    /// <summary>
+    /// The content of an element, written tag by tag with the cleaner's own formatter. The library's writer looks for each node's
+    /// next sibling from the first one: 80 000 elements side by side took eight seconds each time the message was opened (BUG-481).
+    /// </summary>
+    internal static string Write(INode? root, AngleSharp.IMarkupFormatter formatter)
+    {
+        var sb = new StringBuilder();
+        var open = new Stack<(INode Node, int Next)>();
+        if (root is not null)
+        {
+            open.Push((root, 0));
+        }
+
+        while (open.TryPop(out var at))
+        {
+            if (at.Next >= at.Node.ChildNodes.Length)
+            {
+                if (at.Node != root && at.Node is IElement done)
+                {
+                    sb.Append(formatter.CloseTag(done, false));
+                }
+
+                continue;
+            }
+
+            open.Push((at.Node, at.Next + 1));
+            switch (at.Node.ChildNodes[at.Next])
+            {
+                case IElement el:
+                    var empty = el.Flags.HasFlag(NodeFlags.SelfClosing);
+                    sb.Append(formatter.OpenTag(el, empty));
+                    if (empty)
+                    {
+                        sb.Append(formatter.CloseTag(el, true));
+                        break;
+                    }
+
+                    if (el.Flags.HasFlag(NodeFlags.LineTolerance) && el.FirstChild is IText { Data: ['\n', ..] })
+                    {
+                        sb.Append('\n'); // the parser drops one line break at the start of <pre>
+                    }
+
+                    open.Push((el, 0));
+                    break;
+                case IText text:
+                    sb.Append(formatter.Text(text));
+                    break;
+            }
+        }
+
+        return sb.ToString();
     }
 
     /// <summary>The visible text names a host (or is a URL) different from the real target host.</summary>

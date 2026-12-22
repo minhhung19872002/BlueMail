@@ -2,6 +2,7 @@
   <ItemGroup>
     <InternalsVisibleTo Include="BlueMail.UnitTests" />
     <InternalsVisibleTo Include="BlueMail.IntegrationTests" />
+    <InternalsVisibleTo Include="BlueMail.FuzzTests" />
   </ItemGroup>
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />

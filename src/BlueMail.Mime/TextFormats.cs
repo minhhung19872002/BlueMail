@@ -357,16 +357,26 @@ public sealed record CalendarInvite(string? Method, string? Uid, string? Summary
     private static List<string> Unfold(string ics)
     {
         var result = new List<string>();
+        System.Text.StringBuilder? line = null; // one line is built once: adding to a string per folded line took minutes (BUG-482)
         foreach (var raw in ics.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n'))
         {
-            if (raw.Length > 0 && raw[0] is ' ' or '\t' && result.Count > 0)
+            if (raw.Length > 0 && raw[0] is ' ' or '\t' && line is not null)
             {
-                result[^1] += raw[1..];
+                line.Append(raw, 1, raw.Length - 1);
+                continue;
             }
-            else
+
+            if (line is not null)
             {
-                result.Add(raw);
+                result.Add(line.ToString());
             }
+
+            line = new System.Text.StringBuilder(raw);
+        }
+
+        if (line is not null)
+        {
+            result.Add(line.ToString());
         }
 
         return result;
