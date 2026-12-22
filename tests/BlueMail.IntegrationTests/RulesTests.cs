@@ -886,6 +886,11 @@ public partial class RulesTests(StackFixture stack)
         (await Labels(await Receive("tuan@bluemail.test", Mail(colleague, "k1"), spam: true))).Should().Contain(SystemLabels.Inbox);
         (await Labels(await Receive("tuan@bluemail.test", Mail(colleague, "k2"), spam: true, auth: "spf=none dmarc=none header.from=bluemail.test")))
             .Should().Contain(SystemLabels.Spam).And.NotContain(SystemLabels.Inbox);
+        // BUG-419: a subdomain of ours is ours too: without DMARC it is anyone, though only the exact domain was recognised.
+        var sub = $"hr{tag}.bluemail.test";
+        await Data(await api.PostAsJsonAsync("/api/v1/mail/safe-senders", new { addressOrDomain = "@" + sub }));
+        (await Labels(await Receive("tuan@bluemail.test", Mail($"boss@{sub}", "k3"), spam: true, auth: $"spf=none dmarc=none header.from={sub}")))
+            .Should().Contain(SystemLabels.Spam).And.NotContain(SystemLabels.Inbox);
 
         // People in the contacts: trusted only when DMARC passed.
         await Data(await api.PostAsJsonAsync("/api/v1/contacts", new { displayName = "Bạn " + tag, emails = new[] { new { value = $"ban@contact-{tag}.test" } }, phones = Array.Empty<object>() }));

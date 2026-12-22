@@ -632,8 +632,7 @@ public sealed class MailboxRules(BlueMailDbContext db, PgMailStore store, System
         // An address of our own domains that came over the MX without DMARC is not the colleague the user trusts: that is the
         // forged "the director writes" mail (BUG-191), and a safe sender entry must not take it out of Spam (BUG-203).
         var lower = domain;
-        if (dmarc is not null && dmarc != "pass"
-            && await db.Domains.IgnoreQueryFilters().AnyAsync(d => d.TenantId == tenant && d.DeletedAt == null && d.Domain == lower, ct))
+        if (dmarc is not null && dmarc != "pass" && await Mail.SenderProof.IsOwnAsync(db, tenant, lower, ct))
         {
             return false;
         }

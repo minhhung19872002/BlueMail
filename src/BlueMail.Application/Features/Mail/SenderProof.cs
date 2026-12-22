@@ -28,6 +28,17 @@ public static class SenderProof
 
         // In its stored (xn--) form: an own IDN domain written in Unicode was not recognised as ours (BUG-379).
         var domain = BlueMail.Domain.Common.EmailAddress.NormalizeDomainOrSelf(from[(from.LastIndexOf('@') + 1)..]);
-        return !await db.Domains.IgnoreQueryFilters().AnyAsync(d => d.TenantId == tenant && d.DeletedAt == null && d.Domain == domain, ct);
+        return !await IsOwnAsync(db, tenant, domain, ct);
+    }
+
+    /// <summary>
+    /// One of the tenant's domains or a subdomain of one (stored form): mail of hr.ourdomain from outside without DMARC is as much
+    /// "the director writes" as mail of ourdomain, though only the exact domain was recognised (BUG-419).
+    /// </summary>
+    public static async Task<bool> IsOwnAsync(BlueMailDbContext db, Guid tenant, string domain, CancellationToken ct)
+    {
+        var lower = domain.ToLowerInvariant();
+        var ours = await db.Domains.IgnoreQueryFilters().AsNoTracking().Where(d => d.TenantId == tenant && d.DeletedAt == null).Select(d => d.Domain).ToListAsync(ct);
+        return ours.Any(d => lower == d.ToLowerInvariant() || lower.EndsWith("." + d.ToLowerInvariant(), StringComparison.Ordinal));
     }
 }
