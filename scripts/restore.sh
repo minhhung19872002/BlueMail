@@ -7,7 +7,7 @@ set -eu
 
 RCLONE_IMAGE="rclone/rclone:1.71.2"
 BUCKETS="bm-messages bm-attachments-large bm-exports"
-APPS="identity api worker mx submission imap outbound web caddy"
+APPS="api worker mx submission imap outbound web caddy"
 
 main() {
   dir="${1:?usage: restore.sh <backup-dir> [env-file]}"
@@ -18,9 +18,22 @@ main() {
   [ -s "$dir/bluemail.dump" ] || { echo "no bluemail.dump in $dir" >&2; exit 1; }
   started=$(date +%s)
   user=$(value BM_DB_USER)
+  # It drops the live database: only when asked in so many words (BUG-421).
+  if [ "${BM_RESTORE_CONFIRM:-}" != "replace-all-data" ]; then
+    echo "restore replaces ALL data of this installation; run again with BM_RESTORE_CONFIRM=replace-all-data" >&2
+    exit 2
+  fi
+  umask 077
 
   echo "1/4 stopping BlueMail processes"
-  $compose stop $APPS >/dev/null 2>&1 || true
+  # Only services this installation has: one unknown name makes compose stop nothing at all, and the processes kept writing
+  # into the database being replaced (BUG-421).
+  services=$($compose config --services)
+  running=""
+  for app in $APPS; do
+    if echo "$services" | grep -qx "$app"; then running="$running $app"; fi
+  done
+  $compose stop $running
   $compose up -d postgres valkey s3
 
   echo "2/4 PostgreSQL <- $dir/bluemail.dump"
@@ -33,13 +46,20 @@ main() {
   MSYS_NO_PATHCONV=1 $compose exec -T postgres pg_restore -U "$user" -d bluemail --no-owner --exit-on-error < "$dir/bluemail.dump"
 
   echo "3/4 S3 buckets <- $dir/s3"
+  # The S3 keys go to rclone in a file only the owner reads, never on a command line (`ps` shows those to everyone, BUG-421).
+  rclone_env=$(mktemp)
+  trap 'rm -f "$rclone_env"' EXIT
+  trap 'exit 1' HUP INT TERM # sh runs the EXIT trap only on a normal exit
+  {
+    echo "RCLONE_CONFIG_BM_TYPE=s3"; echo "RCLONE_CONFIG_BM_PROVIDER=Other"; echo "RCLONE_CONFIG_BM_ENDPOINT=http://s3:3900"
+    echo "RCLONE_CONFIG_BM_REGION=garage"; echo "RCLONE_CONFIG_BM_ACCESS_KEY_ID=$(value BM_S3_ACCESS_KEY)"
+    echo "RCLONE_CONFIG_BM_SECRET_ACCESS_KEY=$(value BM_S3_SECRET_KEY)"
+  } > "$rclone_env"
   network=$($compose ps -q s3 | xargs docker inspect -f '{{range $k, $v := .NetworkSettings.Networks}}{{$k}}{{end}}' | head -1)
   for bucket in $BUCKETS; do
     [ -d "$dir/s3/$bucket" ] || continue
     MSYS_NO_PATHCONV=1 docker run --rm --network "$network" -v "$(abs "$dir/s3"):/backup:ro" \
-      -e RCLONE_CONFIG_BM_TYPE=s3 -e RCLONE_CONFIG_BM_PROVIDER=Other -e RCLONE_CONFIG_BM_ENDPOINT=http://s3:3900 \
-      -e RCLONE_CONFIG_BM_REGION=garage -e RCLONE_CONFIG_BM_ACCESS_KEY_ID="$(value BM_S3_ACCESS_KEY)" \
-      -e RCLONE_CONFIG_BM_SECRET_ACCESS_KEY="$(value BM_S3_SECRET_KEY)" \
+      --env-file "$(abs "$(dirname "$rclone_env")")/$(basename "$rclone_env")" \
       "$RCLONE_IMAGE" sync "/backup/$bucket" "bm:$bucket" --fast-list --transfers 16 --checkers 32
   done
 

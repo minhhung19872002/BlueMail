@@ -29,7 +29,7 @@ sao lưu nằm cùng máy không chống được hỏng máy. `rclone sync` ch�
 ## 3. Phục hồi
 
 ```sh
-sh scripts/restore.sh /srv/backups/20261123T170247Z deploy/.env
+BM_RESTORE_CONFIRM=replace-all-data sh scripts/restore.sh /srv/backups/20261123T170247Z deploy/.env
 ```
 
 Yêu cầu: `deploy/.env` có **cùng** `BM_MASTER_KEY` (và khoá OIDC nếu muốn phiên đăng nhập cũ còn hiệu lực). Trên máy

@@ -16,7 +16,8 @@ BUCKETS="bm-messages bm-attachments-large bm-exports"
 main() {
   env_file="${1:-deploy/.env}"
   root="${2:-backups}"
-  keep="${BM_BACKUP_KEEP:-7}"
+  keep="${BM_BACKUP_KEEP:-$(grep '^BM_BACKUP_KEEP=' "$env_file" | cut -d= -f2-)}"
+  keep="${keep:-7}"
   compose="docker compose -f ${BM_COMPOSE_FILE:-deploy/docker-compose.yml} --env-file $env_file"
   value() { grep "^$1=" "$env_file" | cut -d= -f2-; }
   abs() { (cd "$1" && (pwd -W 2>/dev/null || pwd)); } # Windows path under Git Bash for docker -v
@@ -32,12 +33,19 @@ main() {
   [ -s "$dir/bluemail.dump" ] || { echo "pg_dump produced nothing" >&2; exit 1; }
 
   echo "2/3 S3 buckets -> $dir/s3"
+  # The S3 keys go to rclone in a file only the owner reads, never on a command line (`ps` shows those to everyone, BUG-421).
+  rclone_env=$(mktemp)
+  trap 'rm -f "$rclone_env"' EXIT
+  trap 'exit 1' HUP INT TERM # sh runs the EXIT trap only on a normal exit
+  {
+    echo "RCLONE_CONFIG_BM_TYPE=s3"; echo "RCLONE_CONFIG_BM_PROVIDER=Other"; echo "RCLONE_CONFIG_BM_ENDPOINT=http://s3:3900"
+    echo "RCLONE_CONFIG_BM_REGION=garage"; echo "RCLONE_CONFIG_BM_ACCESS_KEY_ID=$(value BM_S3_ACCESS_KEY)"
+    echo "RCLONE_CONFIG_BM_SECRET_ACCESS_KEY=$(value BM_S3_SECRET_KEY)"
+  } > "$rclone_env"
   network=$($compose ps -q s3 | xargs docker inspect -f '{{range $k, $v := .NetworkSettings.Networks}}{{$k}}{{end}}' | head -1)
   for bucket in $BUCKETS; do
     MSYS_NO_PATHCONV=1 docker run --rm --network "$network" -v "$(abs "$dir/s3"):/backup" \
-      -e RCLONE_CONFIG_BM_TYPE=s3 -e RCLONE_CONFIG_BM_PROVIDER=Other -e RCLONE_CONFIG_BM_ENDPOINT=http://s3:3900 \
-      -e RCLONE_CONFIG_BM_REGION=garage -e RCLONE_CONFIG_BM_ACCESS_KEY_ID="$(value BM_S3_ACCESS_KEY)" \
-      -e RCLONE_CONFIG_BM_SECRET_ACCESS_KEY="$(value BM_S3_SECRET_KEY)" \
+      --env-file "$(abs "$(dirname "$rclone_env")")/$(basename "$rclone_env")" \
       "$RCLONE_IMAGE" sync "bm:$bucket" "/backup/$bucket" --fast-list --transfers 16 --checkers 32
   done
 

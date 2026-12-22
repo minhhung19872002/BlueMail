@@ -20,6 +20,8 @@
 - Sau BUG-250..258: fuzz `smtp` 60 giây (seed 20261221), `imap` và `dkim` 90 giây (seed 20261222) sạch; interop DKIM với dkimpy 10/10.
 - Fuzz 17 đích × 240 giây với seed 20261221 sạch (2026-12-21, sau BUG-360..366, gồm MX đổi thứ tự feedback).
 - Fuzz 17 đích × 30 giây với seed 20261220 sạch (2026-12-20); e2e đủ bộ (trừ org-apps, migration-real) xanh ở 1366/375 px sau react-router 7.
+- BUG-421: Phục hồi dừng đúng các tiến trình và phải xác nhận; khóa S3 không còn trên dòng lệnh.
+- Chờ quyết định: mọi tiến trình đang nối Postgres bằng superuser (`BM_DB_USER` = `POSTGRES_USER`). Đề xuất một vai trò chủ sở hữu NOSUPERUSER; phải đổi quyền trên CSDL production nên cần đồng ý trước.
 - BUG-420: Cổng thư dùng chứng chỉ Let's Encrypt thật (trước đó tự ký) và không còn đọc được khóa của app khác trên VM.
 - BUG-419: Miền con của miền mình cũng phải qua DMARC mới được tin.
 - BUG-418: Điểm uy tín "người quen" chỉ cho From đã chứng minh.
