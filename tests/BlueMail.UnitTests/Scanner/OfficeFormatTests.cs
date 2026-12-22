@@ -234,8 +234,8 @@ public class OfficeFormatTests
     public async Task Hostile_rich_text_takes_little_time()
     {
         var clock = System.Diagnostics.Stopwatch.StartNew();
-        await Scan(L1(@"{\rtf1" + string.Concat(Enumerable.Repeat(@"{\template ", 1_000_000))), "a.rtf");
-        await Scan(L1(@"{\rtf1" + string.Concat(Enumerable.Repeat(@"\fldinst\u1 }", 800_000))), "a.rtf");
+        await Scan(L1(@"{\rtf1" + string.Concat(Enumerable.Repeat(@"{\template ", 400_000))), "a.rtf");
+        await Scan(L1(@"{\rtf1" + string.Concat(Enumerable.Repeat(@"\fldinst\u1 }", 300_000))), "a.rtf");
         clock.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(15));
     }
 

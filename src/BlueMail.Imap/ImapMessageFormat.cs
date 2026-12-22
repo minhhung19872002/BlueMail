@@ -322,16 +322,9 @@ public sealed class ImapMessageFormat
 
     private long Lines(MimeEntity e)
     {
-        long n = 0;
-        for (var i = e.BodyOffset; i < End(e) && i < raw.LongLength; i++)
-        {
-            if (raw[i] == '\n')
-            {
-                n++;
-            }
-        }
-
-        return n;
+        var from = (int)Math.Clamp(e.BodyOffset, 0, raw.LongLength);
+        var to = (int)Math.Clamp(End(e), from, raw.LongLength); // looked up once, not for each byte (BUG-485)
+        return raw.AsSpan(from, to - from).Count((byte)'\n');
     }
 
     // ---- BODY[section] ----

@@ -312,11 +312,14 @@ internal static partial class PdfAnalyzer
         seen.Automatic |= text.Contains("/OpenAction", StringComparison.Ordinal) || AutomaticRegex().IsMatch(text);
         seen.Launch |= text.Contains("/Launch", StringComparison.Ordinal);
         seen.Embedded |= text.Contains("/EmbeddedFile", StringComparison.Ordinal);
-        foreach (Match m in FileSpecRegex().Matches(text))
+        foreach (var m in FileSpecRegex().EnumerateMatches(text))
         {
-            if (seen.BlockedFiles.Count < 100 && isBlockedName(m.Groups[1].Value))
+            // The end is looked for by itself: as part of the pattern it cost a second per megabyte of "/F(" (BUG-484).
+            var name = text.AsSpan(m.Index + m.Length);
+            var close = name[..Math.Min(256, name.Length)].IndexOf(')');
+            if (close > 0 && seen.BlockedFiles.Count < 100 && isBlockedName(name[..close].ToString()))
             {
-                seen.BlockedFiles.Add(m.Groups[1].Value);
+                seen.BlockedFiles.Add(name[..close].ToString());
             }
         }
     }
@@ -524,7 +527,7 @@ internal static partial class PdfAnalyzer
     [GeneratedRegex("/AA(?:\\s|%[^\\r\\n]*[\\r\\n])*(?:<<|[0-9]{1,10}\\s+[0-9]{1,5}\\s+R\\b)", RegexOptions.NonBacktracking)]
     private static partial Regex AutomaticRegex();
 
-    [GeneratedRegex("/(?:UF|F)\\s*\\(([^)]{1,255})\\)")]
+    [GeneratedRegex("/(?:UF|F)\\s*\\(")]
     private static partial Regex FileSpecRegex();
 }
 

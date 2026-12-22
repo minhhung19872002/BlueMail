@@ -111,6 +111,22 @@ public class ImapBinaryTests
         f.Section("2")!.Length.Should().Be(4_000);
     }
 
+    /// <summary>The lines of an attached message are counted on each level it is nested, over all its bytes (BUG-485).</summary>
+    [Fact]
+    public async Task The_structure_of_a_large_nested_message_is_quick()
+    {
+        var head = string.Concat(Enumerable.Repeat("Content-Type: message/rfc822\r\n\r\n", 45));
+        var body = string.Concat(Enumerable.Repeat(new string('a', 74) + "\r\n", 200_000));
+        var f = new ImapMessageFormat(Encoding.ASCII.GetBytes(head + "Subject: x\r\n\r\n" + body));
+        using var ms = new MemoryStream();
+        using var w = new BlueMail.Protocols.Imap.ImapResponseWriter(ms);
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        f.BodyStructure(w, false);
+        watch.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(5));
+        await w.FlushAsync(CancellationToken.None);
+        Encoding.ASCII.GetString(ms.ToArray()).Should().Contain(" 15200000 200000)", "size and lines of the innermost text");
+    }
+
     [Fact]
     public void Missing_parts_are_null_and_unknown_encodings_are_reported()
     {

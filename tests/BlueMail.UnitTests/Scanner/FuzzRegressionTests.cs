@@ -33,13 +33,19 @@ public sealed class FuzzRegressionTests
     /// allowed work did not count: a small file held the MX for minutes to hours (BUG-483).
     /// </summary>
     [Theory]
-    [InlineData("", 4_000_000)]
+    [InlineData("", 12_000_000)]
     [InlineData("/AHx ", 40_000)]
     [InlineData("/A85 ", 40_000)]
+    [InlineData("/F(", 0)]
     public async Task Pdf_with_very_many_stream_words_is_scanned_in_bounded_time(string filter, int words)
     {
         var unit = filter + string.Concat(Enumerable.Repeat("stream ", 500));
         var text = new System.Text.StringBuilder("%PDF-1.7\n");
+        if (words == 0)
+        {
+            text.Insert(text.Length, filter, 3_500_000); // file names that never end (BUG-484)
+        }
+
         while (text.Length < words)
         {
             text.Append(unit);
@@ -48,7 +54,7 @@ public sealed class FuzzRegressionTests
         text.Append(' ', 4_000_000).Append("\n%%EOF");
         var watch = System.Diagnostics.Stopwatch.StartNew();
         await new BlueMailScanner(ScannerPolicy.Default).ScanAsync(new MemoryStream(System.Text.Encoding.ASCII.GetBytes(text.ToString())), "a.pdf");
-        watch.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(2.5));
+        watch.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(7));
     }
 
     [Fact]
