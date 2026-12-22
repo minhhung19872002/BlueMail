@@ -1148,6 +1148,33 @@ public class CalendarTests(StackFixture stack)
         his = (await Data(await lucas.GetAsync(Range(start, start.AddDays(1))))).EnumerateArray().Single(e => e.GetProperty("id").GetGuid() == created.GetProperty("id").GetGuid());
         his.GetProperty("attendees").EnumerateArray().Single(a => a.GetProperty("address").GetString() == "jonas@acme.test").GetProperty("response").GetString().Should().Be("ACCEPTED");
 
+        // BUG-414: Jonas, not on Lucas's list, with a copy of his own under the same UID (an invitation he wrote himself and accepted,
+        // BUG-391 only guards a copy that exists) forwarded it, and the address went into Lucas's meeting: a stranger there gets the
+        // whole meeting by REFRESH and every later update.
+        var lucasItem = created.GetProperty("id").GetGuid();
+        Guid forged;
+        await using (var scope = stack.ApiScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<BlueMail.Infrastructure.Persistence.BlueMailDbContext>();
+            var original = await db.CalendarItems.IgnoreQueryFilters().AsNoTracking().SingleAsync(x => x.Id == lucasItem);
+            var ivanId = await db.Users.IgnoreQueryFilters().Where(u => u.PrimaryEmail == "ivan@acme.test").Select(u => u.Id).SingleAsync();
+            var copy = new BlueMail.Domain.Calendar.CalendarItem
+            {
+                TenantId = original.TenantId, UserId = ivanId, Uid = original.Uid, Sequence = original.Sequence, Summary = original.Summary, StartAt = original.StartAt,
+                EndAt = original.EndAt, TimeZone = original.TimeZone, OrganizerEmail = original.OrganizerEmail, OrganizerName = original.OrganizerName, IsOrganizer = false,
+                Attendees = "[{\"address\":\"ivan@acme.test\"}]", MyResponse = "ACCEPTED",
+            };
+            db.CalendarItems.Add(copy);
+            await db.SaveChangesAsync();
+            forged = copy.Id;
+        }
+
+        using var ivan = await Client("ivan@acme.test");
+        (await ivan.PostAsJsonAsync($"/api/v1/calendar/events/{forged}/forward", new { addresses = new[] { "spy@doitac.test" } })).IsSuccessStatusCode.Should().BeTrue();
+        his = (await Data(await lucas.GetAsync(Range(start, start.AddDays(1))))).EnumerateArray().Single(e => e.GetProperty("id").GetGuid() == lucasItem);
+        his.GetProperty("attendees").EnumerateArray().Select(a => a.GetProperty("address").GetString()).Should().NotContain("spy@doitac.test",
+            "only someone on the organizer's own list adds guests to it");
+
         // The organizer forwarding adds a guest the usual way.
         var updated = await Data(await lucas.PostAsJsonAsync($"/api/v1/calendar/events/{created.GetProperty("id").GetGuid()}/forward", new { addresses = new[] { "ivan@acme.test" } }));
         updated.GetProperty("attendees").EnumerateArray().Should().Contain(a => a.GetProperty("address").GetString() == "ivan@acme.test");

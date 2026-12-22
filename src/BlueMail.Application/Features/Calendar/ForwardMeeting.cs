@@ -88,9 +88,11 @@ public sealed class ForwardEventHandler(BlueMailDbContext db, ICurrentUser me, C
         if (organizerId is { } oid)
         {
             var theirs = await db.CalendarItems.FirstOrDefaultAsync(x => x.UserId == oid && x.Uid == e.Uid && x.IsOrganizer, ct);
-            if (theirs is not null)
+            var list = theirs is null ? [] : Calendars.People(theirs.Attendees);
+            // Only a guest on the organizer's own list adds people to it, and never to a private meeting: a copy under the same UID is
+            // made by anyone who mails themselves an invitation, and the added address then got the whole meeting by REFRESH (BUG-414).
+            if (theirs is { Private: false } && list.Any(p => p.Address.Equals(user.PrimaryEmail, StringComparison.OrdinalIgnoreCase)))
             {
-                var list = Calendars.People(theirs.Attendees);
                 list.AddRange(added.Where(a => list.All(p => !p.Address.Equals(a.Address, StringComparison.OrdinalIgnoreCase))));
                 theirs.Attendees = JsonSerializer.Serialize(list.Take(CalendarLimits.MaxAttendees).ToList(), Calendars.Json);
                 await db.SaveChangesAsync(ct);
