@@ -460,6 +460,12 @@ internal sealed partial class ImportRun
 
                 if (target is null)
                 {
+                    if (await _db.Filters.IgnoreQueryFilters().CountAsync(f => f.MailboxId == access.MailboxId && f.DeletedAt == null, ct) >= FilterRules.MaxFilters)
+                    {
+                        counts.Skipped++; // the same bound as the web (BUG-444)
+                        continue;
+                    }
+
                     var next = await _db.Filters.IgnoreQueryFilters().Where(f => f.MailboxId == access.MailboxId && f.DeletedAt == null).MaxAsync(f => (int?)f.SortOrder, ct) ?? 0;
                     target = _db.Filters.Add(new MailFilter
                     {

@@ -149,7 +149,7 @@ public static class FileTypes
             return Webp;
         }
 
-        if (Starts(head, "{\\rtf"u8))
+        if (Starts(head, "{\\rt"u8))
         {
             return Rtf;
         }

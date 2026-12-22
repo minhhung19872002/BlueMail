@@ -308,6 +308,48 @@ public sealed class CloudMigrationTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task Rules_beyond_the_most_a_mailbox_may_have_are_not_added()
+    {
+        var http = stack.Api.Services.GetRequiredService<CloudHttp>();
+        var graph = new FakeGraph();
+        http.Handler = graph;
+        try
+        {
+            using var admin = await Admin();
+            var (_, target, mailbox) = await NewTarget("full");
+            var email = await Db(db => db.Users.IgnoreQueryFilters().Where(u => u.Id == target).Select(u => u.PrimaryEmail).SingleAsync());
+            await Db(async db =>
+            {
+                var tenant = await db.Users.IgnoreQueryFilters().Where(u => u.Id == target).Select(u => u.TenantId).SingleAsync();
+                db.Filters.AddRange(Enumerable.Range(1, Application.Features.Rules.FilterRules.MaxFilters).Select(i => new Domain.Mail.MailFilter
+                {
+                    Id = Guid.NewGuid(), TenantId = tenant, UserId = target, MailboxId = mailbox, SortOrder = i, Criteria = "from:a" + i, Actions = "{}",
+                    CreatedAt = DateTimeOffset.UtcNow, UpdatedAt = DateTimeOffset.UtcNow,
+                }));
+                return await db.SaveChangesAsync();
+            });
+            var conn = await Data(await admin.PostAsJsonAsync("/api/v1/admin/migration/connections", new
+            {
+                kind = "M365", name = "Full " + graph.Tag, directoryId = FakeGraph.Directory, clientId = FakeGraph.App, secret = FakeGraph.Secret,
+                secretExpiresAt = "2027-12-01T00:00:00Z",
+            }));
+            var created = await Data(await admin.PostAsJsonAsync("/api/v1/admin/migration/batches", new
+            {
+                connectionId = conn.GetProperty("id").GetGuid(), name = "Full " + graph.Tag, workloads = new[] { "RULES" },
+                users = new[] { new { source = "anna@contoso.test", target = email } },
+            }));
+            var done = await WaitBatch(admin, created.GetProperty("batch").GetProperty("id").GetGuid());
+            var rules = done.GetProperty("users")[0].GetProperty("report").GetProperty("workloads").GetProperty("RULES");
+            (rules.GetProperty("imported").GetInt32(), rules.GetProperty("skipped").GetInt32()).Should().Be((0, 1), done.ToString());
+            (await Db(db => db.Filters.IgnoreQueryFilters().CountAsync(f => f.MailboxId == mailbox))).Should().Be(Application.Features.Rules.FilterRules.MaxFilters);
+        }
+        finally
+        {
+            http.Handler = null;
+        }
+    }
+
+    [Fact]
     public async Task A_microsoft_365_person_moves_with_mail_calendar_contacts_and_rules_and_a_second_run_takes_only_what_changed()
     {
         var http = stack.Api.Services.GetRequiredService<CloudHttp>();

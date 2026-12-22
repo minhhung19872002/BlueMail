@@ -140,10 +140,10 @@ public class HiddenContentTests
         async Task<ScanStatus> Rels(byte[] xml) => (await Scan(Office("word/_rels/settings.xml.rels", xml), "a.docx")).Status;
         (await Rels(L1($"<Relationships><Relationship Type=\"{Template}\" Target=\"http://x.test/a\" TargetMode=\"External\"/></Relationships>"))).Should().Be(ScanStatus.Malicious);
         (await Rels(L1($"<Relationships><Relationship Type='{Template}' Target='http://x.test/a' TargetMode = 'External'/></Relationships>"))).Should().Be(ScanStatus.Malicious);
-        (await Rels(L1($"<r:Relationships xmlns:r='u'><r:Relationship Type='{Template}' Target='a' TargetMode='&#69;xternal'/></r:Relationships>"))).Should().Be(ScanStatus.Malicious);
-        var utf16 = $"<?xml version='1.0' encoding='utf-16'?><Relationships><Relationship Type='{Template}' Target='a' TargetMode='External'/></Relationships>";
+        (await Rels(L1($"<r:Relationships xmlns:r='u'><r:Relationship Type='{Template}' Target='http://x.test/a' TargetMode='&#69;xternal'/></r:Relationships>"))).Should().Be(ScanStatus.Malicious);
+        var utf16 = $"<?xml version='1.0' encoding='utf-16'?><Relationships><Relationship Type='{Template}' Target='http://x.test/a' TargetMode='External'/></Relationships>";
         (await Rels([0xFE, 0xFF, .. Encoding.BigEndianUnicode.GetBytes(utf16)])).Should().Be(ScanStatus.Malicious);
-        (await Rels(L1($"<Relationships><Relationship Type=\"{Template}\" TargetMode=\"External\"/><broken"))).Should().Be(ScanStatus.Malicious);
+        (await Rels(L1($"<Relationships><Relationship Type=\"{Template}\" Target=\"http://x.test/a\" TargetMode=\"External\"/><broken"))).Should().Be(ScanStatus.Malicious);
         (await Rels(L1("<Relationships><Relationship Type='http://x/hyperlink' Target='http://x.test' TargetMode='External'/></Relationships>"))).Should().Be(ScanStatus.Clean);
     }
 

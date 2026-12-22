@@ -1,98 +1,9 @@
-using System.Buffers.Binary;
 using System.IO.Compression;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Xml;
 
 namespace BlueMail.Scanner;
-
-/// <summary>
-/// OLE2 / Compound File Binary (MS-CFB) directory reader: lists stream and storage names, which is enough to
-/// see VBA projects (.doc/.xls/.ppt), MSI installers and embedded OLE packages (layer 4).
-/// </summary>
-internal static class CompoundFile
-{
-    private static readonly Guid MsiClsid = new("000C1084-0000-0000-C000-000000000046");
-
-    public sealed record Directory(IReadOnlyList<string> Names, bool IsMsi);
-
-    public static Directory? Read(byte[] data)
-    {
-        if (data.Length < 512 || !data.AsSpan().StartsWith((ReadOnlySpan<byte>)[0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1]))
-        {
-            return null;
-        }
-
-        var sectorShift = BinaryPrimitives.ReadUInt16LittleEndian(data.AsSpan(0x1E));
-        if (sectorShift is not (9 or 12))
-        {
-            return null;
-        }
-
-        var sectorSize = 1 << sectorShift;
-        var fatSectors = (int)Math.Min(BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(0x2C)), 109u);
-        var firstDir = BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(0x30));
-        long SectorOffset(uint s) => (long)(s + 1) * sectorSize;
-
-        var fat = new List<uint>();
-        for (var i = 0; i < fatSectors; i++)
-        {
-            var fs = BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(0x4C + (i * 4)));
-            var off = SectorOffset(fs);
-            if (off + sectorSize > data.Length)
-            {
-                break;
-            }
-
-            for (var j = 0; j < sectorSize; j += 4)
-            {
-                fat.Add(BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan((int)off + j)));
-            }
-        }
-
-        var names = new List<string>();
-        var isMsi = false;
-        var sector = firstDir;
-        var guard = 0;
-        while (sector < 0xFFFFFFFA && guard++ < 10_000)
-        {
-            var off = SectorOffset(sector);
-            if (off + sectorSize > data.Length)
-            {
-                break;
-            }
-
-            for (var e = 0; e < sectorSize; e += 128)
-            {
-                var entry = data.AsSpan((int)off + e, 128);
-                var nameLen = BinaryPrimitives.ReadUInt16LittleEndian(entry[0x40..]);
-                var type = entry[0x42];
-                if (type == 0 || nameLen is < 2 or > 64)
-                {
-                    continue;
-                }
-
-                var name = Encoding.Unicode.GetString(entry[..(nameLen - 2)]);
-                names.Add(name);
-                if (type == 5 && new Guid(entry.Slice(0x50, 16)) == MsiClsid)
-                {
-                    isMsi = true;
-                }
-            }
-
-            sector = sector < fat.Count ? fat[(int)sector] : 0xFFFFFFFE; // follow the chain; loops are bounded by the guard
-        }
-
-        return new Directory(names, isMsi);
-    }
-
-    public static bool HasMacros(Directory d) =>
-        d.Names.Any(n => n.Equals("VBA", StringComparison.OrdinalIgnoreCase) || n.Equals("_VBA_PROJECT", StringComparison.OrdinalIgnoreCase)
-                         || n.Equals("_VBA_PROJECT_CUR", StringComparison.OrdinalIgnoreCase) || n.Equals("Macros", StringComparison.OrdinalIgnoreCase)
-                         || n.Equals("VBA_PROJECT", StringComparison.OrdinalIgnoreCase));
-
-    public static bool HasEmbeddedPackage(Directory d) => d.Names.Any(n => n.EndsWith("Ole10Native", StringComparison.Ordinal));
-}
 
 /// <summary>Office Open XML parts (layer 4): macros, external template/object relationships, DDE fields.</summary>
 internal static partial class OfficeOpenXml
@@ -122,26 +33,85 @@ internal static partial class OfficeOpenXml
         }
     }
 
-    public static List<ScanFinding> AnalyzeRelationships(string path, byte[] part)
+    /// <param name="hasMacros">A part of macros is named, whatever its file is called; Excel 4.0 macro sheets too (BUG-441).</param>
+    public static List<ScanFinding> AnalyzeRelationships(string path, byte[] part, out bool hasMacros)
     {
         var findings = new List<ScanFinding>();
+        var macros = false;
         var read = Walk(part, r =>
         {
-            if (r.NodeType == XmlNodeType.Element && r.LocalName == "Relationship" && findings.Count < 1000
+            if (r.NodeType == XmlNodeType.Element && r.LocalName == "Relationship"
+                && r.GetAttribute("Type")?.Split('/')[^1].ToUpperInvariant() is "VBAPROJECT" or "XLMACROSHEET" or "XLINTLMACROSHEET")
+            {
+                macros = true;
+            }
+            else if (r.NodeType == XmlNodeType.Element && r.LocalName == "Relationship" && findings.Count < 1000
                 && string.Equals(r.GetAttribute("TargetMode")?.Trim(), "External", StringComparison.OrdinalIgnoreCase)
                 && Relationship(path, r.GetAttribute("Type") ?? "", r.GetAttribute("Target")) is { } f)
             {
                 findings.Add(f);
             }
         });
+        hasMacros = macros;
         return read ? findings : [.. findings, .. AnalyzeRelationshipText(path, Encoding.UTF8.GetString(part))];
     }
 
     private static ScanFinding? Relationship(string path, string type, string? target) =>
-        type.EndsWith("/attachedTemplate", StringComparison.OrdinalIgnoreCase) ? new ScanFinding(ScanCodes.OfficeRemoteTemplate, ScanStatus.Malicious, path, target)
+        type.EndsWith("/attachedTemplate", StringComparison.OrdinalIgnoreCase)
+            ? TemplateRisk(target) is { } risk ? new ScanFinding(ScanCodes.OfficeRemoteTemplate, risk, path, target) : null
         : type.EndsWith("/oleObject", StringComparison.OrdinalIgnoreCase) || type.EndsWith("/frame", StringComparison.OrdinalIgnoreCase)
           || type.EndsWith("/subDocument", StringComparison.OrdinalIgnoreCase) ? new ScanFinding(ScanCodes.OfficeExternalObject, ScanStatus.Suspicious, path, target)
         : null;
+
+    /// <summary>
+    /// Word writes the path of the template a document was made from, "External" too: a file of the author's own disk says nothing (such
+    /// documents were refused, BUG-440). A web address is fetched on opening; so is a share, which a company may have for its templates.
+    /// </summary>
+    internal static ScanStatus? TemplateRisk(string? target)
+    {
+        var t = Uri.UnescapeDataString(target ?? "").Trim().Replace('\\', '/').ToLowerInvariant();
+        var file = t.StartsWith("file:", StringComparison.Ordinal);
+        var colon = t.IndexOf(':');
+        if (!file && colon > 1 && t[..colon].All(c => char.IsAsciiLetterOrDigit(c) || c is '+' or '-' or '.'))
+        {
+            return ScanStatus.Malicious; // http, https, ftp, ms-word…
+        }
+
+        var rest = file ? t[5..] : t;
+        var path = rest.TrimStart('/');
+        var slashes = rest.Length - path.Length;
+        if (slashes is < 2 or 3 || (path.Length > 1 && char.IsAsciiLetter(path[0]) && path[1] is ':' or '|'))
+        {
+            return null; // C:/…, file:///C:/…, file:///Users/…, a name beside the document
+        }
+
+        var host = path.Split('/')[0].Split('@')[0];
+        if (host is "?" or ".")
+        {
+            return ScanStatus.Suspicious;
+        }
+
+        var inside = !host.Contains('.') || host.StartsWith("10.", StringComparison.Ordinal) || host.StartsWith("192.168.", StringComparison.Ordinal)
+                     || host.Split('.')[^1] is "local" or "lan" or "internal" or "corp" or "intra";
+        return inside ? ScanStatus.Suspicious : ScanStatus.Malicious;
+    }
+
+    /// <summary>A part cut at the length that is read: only the rows and texts of a workbook, which hold no fields, are known to be harmless.</summary>
+    public static bool HidesFields(byte[] cut)
+    {
+        string? root = null;
+        try
+        {
+            using var reader = XmlReader.Create(new MemoryStream(cut, writable: false), new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null });
+            root = reader.MoveToContent() == XmlNodeType.Element ? reader.LocalName : null;
+        }
+        catch (Exception e) when (e is XmlException or ArgumentException or NotSupportedException or IOException)
+        {
+            // no XML
+        }
+
+        return root is not ("worksheet" or "sst" or "styleSheet" or "calcChain" or "pivotCacheRecords");
+    }
 
     private static IEnumerable<ScanFinding> AnalyzeRelationshipText(string path, string xml)
     {
@@ -155,7 +125,10 @@ internal static partial class OfficeOpenXml
 
             if (rel.Contains("/attachedTemplate", StringComparison.OrdinalIgnoreCase))
             {
-                yield return new ScanFinding(ScanCodes.OfficeRemoteTemplate, ScanStatus.Malicious, path, Target(rel));
+                if (TemplateRisk(Target(rel)) is { } risk)
+                {
+                    yield return new ScanFinding(ScanCodes.OfficeRemoteTemplate, risk, path, Target(rel));
+                }
             }
             else if (rel.Contains("/oleObject", StringComparison.OrdinalIgnoreCase) || rel.Contains("/frame", StringComparison.OrdinalIgnoreCase)
                      || rel.Contains("/subDocument", StringComparison.OrdinalIgnoreCase))
@@ -254,13 +227,18 @@ internal static partial class PdfAnalyzer
         public readonly HashSet<string> BlockedFiles = new(StringComparer.Ordinal);
     }
 
-    public static List<ScanFinding> Analyze(string path, byte[] pdf, Func<string, bool> isBlockedName, int maxInflate)
+    /// <param name="pieces">The file in pieces that overlap: its catalog, with what runs on opening, is often at the end (BUG-443).</param>
+    public static List<ScanFinding> Analyze(string path, IEnumerable<byte[]> pieces, Func<string, bool> isBlockedName, int maxInflate)
     {
         var seen = new Seen();
         var window = new Window(text => Look(seen, text, isBlockedName));
-        window.Write(pdf);
-        window.End();
-        var complete = ReadStreams(pdf, maxInflate, window);
+        var complete = true;
+        foreach (var pdf in pieces)
+        {
+            window.Write(pdf);
+            window.End();
+            complete &= ReadStreams(pdf, maxInflate, window);
+        }
 
         var findings = new List<ScanFinding>();
         if (seen.Script)

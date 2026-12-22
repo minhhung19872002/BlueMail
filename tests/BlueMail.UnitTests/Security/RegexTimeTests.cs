@@ -76,7 +76,7 @@ public sealed class RegexTimeTests
     {
         // BUG-166: the attachment scanner reads up to 32 MB per part; these two backtracked over every start (1.4 s and 3.7 s per MB).
         var xml = string.Concat(Enumerable.Repeat(Repeat(unit), 4));
-        Quick(() => OfficeOpenXml.AnalyzeRelationships("r.xml.rels", Encoding.UTF8.GetBytes(xml)).ToList().Should().BeEmpty());
+        Quick(() => OfficeOpenXml.AnalyzeRelationships("r.xml.rels", Encoding.UTF8.GetBytes(xml), out _).Should().BeEmpty());
         Quick(() => OfficeOpenXml.AnalyzeDocumentPart("document.xml", Encoding.UTF8.GetBytes(xml)).ToList().Should().BeEmpty());
     }
 

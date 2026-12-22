@@ -28,6 +28,12 @@ public sealed class CloudHttp(IConfiguration cfg)
     /// <summary>Longest wait for one throttled request (tests make it short).</summary>
     public TimeSpan MaxRetryDelay { get; set; } = TimeSpan.FromSeconds(60);
 
+    /// <summary>
+    /// Longest wait for the next bytes of an answer. HttpClient's own timeout ends with the headers: a source that stopped in the middle
+    /// held the job, and one of the worker's few lanes, for the 24 hours of a run (BUG-445).
+    /// </summary>
+    public TimeSpan MaxSilence { get; set; } = TimeSpan.FromMinutes(2);
+
     internal const int MaxAttempts = 6;
 
     public string GraphBase => (cfg["BM_GRAPH_BASE"] is { Length: > 0 } b ? b : "https://graph.microsoft.com/v1.0").TrimEnd('/');
@@ -224,7 +230,29 @@ internal sealed class CloudApi(CloudHttp http, Func<CancellationToken, Task<(str
         }
 
         await using var s = await response.Content.ReadAsStreamAsync(ct);
-        return await JsonDocument.ParseAsync(s, cancellationToken: ct);
+        using var body = new MemoryStream();
+        var buffer = new byte[81920];
+        int n;
+        while ((n = await ReadAsync(s, buffer, ct)) > 0)
+        {
+            body.Write(buffer, 0, n);
+        }
+
+        return JsonDocument.Parse(body.GetBuffer().AsMemory(0, (int)body.Length));
+    }
+
+    private async Task<int> ReadAsync(Stream s, byte[] buffer, CancellationToken ct)
+    {
+        using var silence = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        silence.CancelAfter(http.MaxSilence);
+        try
+        {
+            return await s.ReadAsync(buffer, silence.Token);
+        }
+        catch (OperationCanceledException e) when (!ct.IsCancellationRequested)
+        {
+            throw new HttpRequestException("The source stopped in the middle of an answer.", e);
+        }
     }
 
     /// <summary>Every item of a paged list; <paramref name="next"/> gives the next page's URL from a page (null at the end).</summary>
@@ -274,7 +302,7 @@ internal sealed class CloudApi(CloudHttp http, Func<CancellationToken, Task<(str
             var buffer = new byte[81920];
             long total = 0;
             int n;
-            while ((n = await s.ReadAsync(buffer, ct)) > 0)
+            while ((n = await ReadAsync(s, buffer, ct)) > 0)
             {
                 total += n;
                 if (total > max)

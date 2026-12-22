@@ -98,11 +98,19 @@ public sealed class BlueMailScanner(ScannerPolicy? policy = null) : IFileScanner
         switch (type)
         {
             case FileTypes.Pdf:
-                foreach (var f in PdfAnalyzer.Analyze(path, ReadUpTo(s, ctx.Policy.MaxInspectBytes), IsBlockedName, ctx.Policy.MaxInspectBytes))
+                foreach (var f in PdfAnalyzer.Analyze(path, Pieces(s, ctx.Policy.MaxInspectBytes), IsBlockedName, ctx.Policy.MaxInspectBytes))
                 {
                     ctx.Add(f.Code, f.Severity, f.Path, f.Detail);
                 }
 
+                break;
+            case FileTypes.Rtf:
+                foreach (var f in RtfAnalyzer.Analyze(path, Encoding.Latin1.GetString(ReadUpTo(s, ctx.Policy.MaxInspectBytes))))
+                {
+                    ctx.Add(f.Code, f.Severity, f.Path, f.Detail);
+                }
+
+                CheckCut(ctx, s, path);
                 break;
             case FileTypes.Html or FileTypes.Svg:
                 foreach (var f in HtmlAnalyzer.Analyze(path, DecodeText(ReadUpTo(s, ctx.Policy.MaxInspectBytes)), type == FileTypes.Svg))
@@ -110,6 +118,7 @@ public sealed class BlueMailScanner(ScannerPolicy? policy = null) : IFileScanner
                     ctx.Add(f.Code, f.Severity, f.Path, f.Detail);
                 }
 
+                CheckCut(ctx, s, path);
                 break;
             case FileTypes.Gzip:
                 ScanGzip(ctx, s, name, path, head, depth);
@@ -157,6 +166,32 @@ public sealed class BlueMailScanner(ScannerPolicy? policy = null) : IFileScanner
         }
 
         return type;
+    }
+
+    /// <summary>The rest of a page or document longer than what is read is not vouched for (BUG-443).</summary>
+    private void CheckCut(Context ctx, Stream s, string path)
+    {
+        if (s.Length > Policy.MaxInspectBytes)
+        {
+            ctx.Add(ScanCodes.TooLarge, ScanStatus.Suspicious, path, "only the first part is inspected");
+        }
+    }
+
+    /// <summary>The whole file, one piece in memory at a time.</summary>
+    private static IEnumerable<byte[]> Pieces(Stream s, int size)
+    {
+        var overlap = size / 8;
+        for (long at = 0; ; at += size - overlap)
+        {
+            var piece = new byte[(int)Math.Min(size, s.Length - at)];
+            s.Position = at;
+            s.ReadExactly(piece);
+            yield return piece;
+            if (at + piece.Length >= s.Length)
+            {
+                yield break;
+            }
+        }
     }
 
     /// <summary>The end-of-directory record of a zip stands in the last 64 KB (its comment follows it).</summary>
@@ -280,6 +315,7 @@ public sealed class BlueMailScanner(ScannerPolicy? policy = null) : IFileScanner
                 return type;
             }
 
+            var macros = false;
             foreach (var e in entries)
             {
                 if (e.FullName.EndsWith('/'))
@@ -312,7 +348,7 @@ public sealed class BlueMailScanner(ScannerPolicy? policy = null) : IFileScanner
                     continue;
                 }
 
-                var inner = Extract(ctx, e, entryPath);
+                var inner = Extract(ctx, e, entryPath, out var cut);
                 if (inner is null)
                 {
                     break; // budget exhausted (bomb reported)
@@ -322,22 +358,39 @@ public sealed class BlueMailScanner(ScannerPolicy? policy = null) : IFileScanner
                 {
                     if (isOoxml && e.FullName.EndsWith(".rels", StringComparison.OrdinalIgnoreCase))
                     {
-                        foreach (var f in OfficeOpenXml.AnalyzeRelationships(entryPath, ReadUpTo(inner, Policy.MaxInspectBytes)))
+                        var found = OfficeOpenXml.AnalyzeRelationships(entryPath, ReadUpTo(inner, Policy.MaxInspectBytes), out var named);
+                        foreach (var f in found)
                         {
                             ctx.Add(f.Code, f.Severity, f.Path, f.Detail);
+                        }
+
+                        macros |= named;
+                        if (cut)
+                        {
+                            ctx.Add(ScanCodes.TooLarge, ScanStatus.Suspicious, entryPath, "only the first part is inspected");
                         }
 
                         continue;
                     }
 
-                    if (isOoxml && e.FullName.EndsWith(".xml", StringComparison.OrdinalIgnoreCase))
+                    // A part is what the relationships say, not what its name ends with (BUG-441).
+                    if (isOoxml && StartsAsXml(inner))
                     {
-                        foreach (var f in OfficeOpenXml.AnalyzeDocumentPart(entryPath, ReadUpTo(inner, Policy.MaxInspectBytes)))
+                        var part = ReadUpTo(inner, Policy.MaxInspectBytes);
+                        foreach (var f in OfficeOpenXml.AnalyzeDocumentPart(entryPath, part))
                         {
                             ctx.Add(f.Code, f.Severity, f.Path, f.Detail);
                         }
 
-                        continue;
+                        if (cut && OfficeOpenXml.HidesFields(part))
+                        {
+                            ctx.Add(ScanCodes.TooLarge, ScanStatus.Suspicious, entryPath, "only the first part is inspected");
+                        }
+
+                        if (e.FullName.EndsWith(".xml", StringComparison.OrdinalIgnoreCase))
+                        {
+                            continue;
+                        }
                     }
 
                     // Every other member is scanned as a file in its own right (nested archives, documents, executables).
@@ -345,13 +398,19 @@ public sealed class BlueMailScanner(ScannerPolicy? policy = null) : IFileScanner
                 }
             }
 
+            if (macros && !ctx.Findings.Any(f => f.Code == ScanCodes.OfficeMacro && f.Path.StartsWith(path + "/", StringComparison.Ordinal)))
+            {
+                ctx.Add(ScanCodes.OfficeMacro, Policy.MacroDocuments, path);
+            }
+
             return type;
         }
     }
 
     /// <summary>Decompresses one entry, counting real output bytes against the budget (headers can lie).</summary>
-    private Stream? Extract(Context ctx, ZipArchiveEntry e, string entryPath)
+    private Stream? Extract(Context ctx, ZipArchiveEntry e, string entryPath, out bool cut)
     {
+        cut = false;
         Stream ms = new MemoryStream();
         try
         {
@@ -369,6 +428,7 @@ public sealed class BlueMailScanner(ScannerPolicy? policy = null) : IFileScanner
                     return null;
                 }
 
+                cut |= ms.Length + n > Policy.MaxInspectBytes;
                 if (ms.Length < Policy.MaxInspectBytes)
                 {
                     ms = Spool(ms, buf, (int)Math.Min(n, Policy.MaxInspectBytes - ms.Length));
@@ -385,9 +445,20 @@ public sealed class BlueMailScanner(ScannerPolicy? policy = null) : IFileScanner
         return ms;
     }
 
+    /// <summary>The first sign of the text is "&lt;", in UTF-8 or UTF-16.</summary>
+    private static bool StartsAsXml(Stream s)
+    {
+        var head = new byte[64];
+        s.Position = 0;
+        var n = s.ReadAtLeast(head, head.Length, throwOnEndOfStream: false);
+        s.Position = 0;
+        return head.AsSpan(0, n).IndexOfAnyExcept((ReadOnlySpan<byte>)[0, 0xEF, 0xBB, 0xBF, 0xFE, 0xFF, (byte)' ', (byte)'\t', (byte)'\r', (byte)'\n']) is >= 0 and var i && head[i] == '<';
+    }
+
     private string ScanOle2(Context ctx, Stream s, string path)
     {
-        var dir = CompoundFile.Read(ReadUpTo(s, Policy.MaxInspectBytes));
+        var dir = CompoundFile.Read(s);
+        s.Position = 0;
         if (dir is null)
         {
             return FileTypes.Ole2;
@@ -398,14 +469,19 @@ public sealed class BlueMailScanner(ScannerPolicy? policy = null) : IFileScanner
             return FileTypes.Msi;
         }
 
-        if (CompoundFile.HasMacros(dir))
+        if (dir.HasMacros)
         {
             ctx.Add(ScanCodes.OfficeMacro, Policy.MacroDocuments, path);
         }
 
-        if (CompoundFile.HasEmbeddedPackage(dir))
+        if (dir.HasEmbeddedPackage)
         {
             ctx.Add(ScanCodes.OfficeExternalObject, ScanStatus.Suspicious, path, "embedded OLE package");
+        }
+
+        if (dir.Encrypted)
+        {
+            ctx.Add(ScanCodes.EncryptedArchive, Policy.EncryptedArchives, path, "an encrypted workbook cannot be inspected");
         }
 
         return FileTypes.Ole2;

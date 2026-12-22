@@ -20,6 +20,13 @@
 - Sau BUG-250..258: fuzz `smtp` 60 giây (seed 20261221), `imap` và `dkim` 90 giây (seed 20261222) sạch; interop DKIM với dkimpy 10/10.
 - Fuzz 17 đích × 240 giây với seed 20261221 sạch (2026-12-21, sau BUG-360..366, gồm MX đổi thứ tự feedback).
 - Fuzz 17 đích × 30 giây với seed 20261220 sạch (2026-12-20); e2e đủ bộ (trừ org-apps, migration-real) xanh ở 1366/375 px sau react-router 7.
+- BUG-445: Nguồn Microsoft 365/Google ngừng gửi giữa chừng không còn giữ việc nhập tới 24 giờ.
+- BUG-444: Quy tắc nhập từ đám mây theo cùng giới hạn 1000 như trên web.
+- BUG-443: Tệp dài hơn phần được đọc không còn mặc nhiên là sạch; PDF được đọc hết.
+- BUG-442: Tệp RTF nay được phân tích.
+- BUG-441: Macro giấu trong tệp Office cũ, tệp lớn hoặc dưới tên khác nay bị phát hiện.
+- BUG-440: Tài liệu Word tạo từ mẫu riêng không còn bị từ chối nhầm.
+- Theo dõi: `MailReadingApiTests.Html_body_is_sanitized_and_remote_images_follow_the_trust_choice` trả 401 một lần ngày 22/12; 5 lượt chạy lại đều xanh, chưa rõ nguyên nhân.
 - BUG-439: Bom zip đã bị chặn không còn được các lớp quét sau giải nén lại.
 - BUG-438: Script trong PDF, Office, HTML viết theo cách lạ không còn lọt bộ quét.
 - BUG-437: PDF scan lớn không còn bị từ chối nhầm (trước đây 9/20 tệp 20 MB thử nghiệm bị trả lại).
