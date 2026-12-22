@@ -102,6 +102,21 @@ public sealed class RevocationTests
     }
 
     [Fact]
+    public async Task Only_the_first_addresses_of_a_certificate_are_asked()
+    {
+        var cert = Pki.Person("many@bluemail.test", crlUrls: [.. Enumerable.Range(0, 200).Select(i => $"http://crl{i}.ca.test/i.crl")]);
+        RevocationChecker.CrlUrls(cert).Should().HaveCount(200);
+        var asked = 0;
+        var checker = new RevocationChecker((_, _, _, _) =>
+        {
+            asked++;
+            return Task.FromResult<byte[]?>(null);
+        });
+        (await checker.CheckAsync(cert, Pki.Intermediate)).Should().Be(RevocationResult.Unknown);
+        asked.Should().Be(RevocationChecker.MaxAddresses, "each may take its whole time, and the reader of the mail waits");
+    }
+
+    [Fact]
     public void An_unusable_ocsp_answer_tells_nothing()
     {
         var cert = Pki.Person("x@bluemail.test");

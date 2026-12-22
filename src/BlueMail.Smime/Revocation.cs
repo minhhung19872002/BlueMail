@@ -25,6 +25,9 @@ public sealed class RevocationChecker(RevocationChecker.Fetch fetch, TimeProvide
     private const string OidDeltaCrl = "2.5.29.27";
     private static readonly TimeSpan Skew = TimeSpan.FromMinutes(5);
 
+    /// <summary>OCSP addresses, and CRL addresses, of one certificate that are asked.</summary>
+    public const int MaxAddresses = 3;
+
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
 
     public async Task<RevocationResult> CheckAsync(X509Certificate2 cert, X509Certificate2 issuer, CancellationToken ct = default)
@@ -36,7 +39,7 @@ public sealed class RevocationChecker(RevocationChecker.Fetch fetch, TimeProvide
             return RevocationResult.Good;
         }
 
-        foreach (var url in ocsp)
+        foreach (var url in ocsp.Take(MaxAddresses))
         {
             var answer = await OcspAsync(url, cert, issuer, ct);
             if (answer != RevocationResult.Unknown)
@@ -45,7 +48,7 @@ public sealed class RevocationChecker(RevocationChecker.Fetch fetch, TimeProvide
             }
         }
 
-        foreach (var url in crl)
+        foreach (var url in crl.Take(MaxAddresses))
         {
             var answer = await CrlAsync(url, cert, issuer, ct);
             if (answer != RevocationResult.Unknown)

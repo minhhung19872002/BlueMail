@@ -28,6 +28,12 @@ public sealed class SafeHttpFetcher : IDisposable
     public const int MaxRedirects = 5;
 
     /// <summary>
+    /// Longest time for one image, page or revocation answer, redirects and body included. HttpClient's own timeout ends with the
+    /// headers: a server that then sent nothing more kept its download for good, and four of them every image for everyone (BUG-468).
+    /// </summary>
+    public TimeSpan MaxTime { get; init; } = TimeSpan.FromSeconds(30);
+
+    /// <summary>
     /// Images downloaded at once by the process, and how long a request waits for its turn. One message can name hundreds of
     /// images of up to <see cref="MaxBytes"/>, which a browser asks for at once over HTTP/2: each was held in memory twice, so a
     /// few dozen ran the API (512 MB on the VM) out of memory for everyone (BUG-280).
@@ -226,12 +232,51 @@ public sealed class SafeHttpFetcher : IDisposable
 
         try
         {
-            return await DownloadAsync(url, uri, ct);
+            return await WithinTimeAsync(t => DownloadAsync(url, uri, t), ct);
         }
         finally
         {
             _downloads.Release();
         }
+    }
+
+    private async Task<T> WithinTimeAsync<T>(Func<CancellationToken, Task<T>> fetch, CancellationToken ct)
+    {
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        limit.CancelAfter(MaxTime);
+        try
+        {
+            return await fetch(limit.Token);
+        }
+        catch (Exception ex) when (ex is OperationCanceledException or IOException or HttpRequestException && !ct.IsCancellationRequested)
+        {
+            throw new FetchException(FetchFailure.Upstream);
+        }
+    }
+
+    /// <summary>The body, read by hand: a limit on Content-Length says nothing about an answer that names none (BUG-468).</summary>
+    private static async Task<byte[]> ReadBodyAsync(HttpResponseMessage resp, CancellationToken ct)
+    {
+        if (resp.Content.Headers.ContentLength > MaxBytes)
+        {
+            throw new FetchException(FetchFailure.TooLarge);
+        }
+
+        await using var body = await resp.Content.ReadAsStreamAsync(ct);
+        using var ms = new MemoryStream(resp.Content.Headers.ContentLength is { } known and > 0 ? (int)known : 0);
+        var buf = new byte[81920];
+        int n;
+        while ((n = await body.ReadAsync(buf, ct)) > 0)
+        {
+            if (ms.Length + n > MaxBytes)
+            {
+                throw new FetchException(FetchFailure.TooLarge);
+            }
+
+            ms.Write(buf, 0, n);
+        }
+
+        return ms.Length == ms.Capacity ? ms.GetBuffer() : ms.ToArray();
     }
 
     private async Task<FetchedImage> DownloadAsync(string url, Uri uri, CancellationToken ct)
@@ -284,26 +329,7 @@ public sealed class SafeHttpFetcher : IDisposable
                     throw new FetchException(FetchFailure.NotAnImage);
                 }
 
-                if (resp.Content.Headers.ContentLength > MaxBytes)
-                {
-                    throw new FetchException(FetchFailure.TooLarge);
-                }
-
-                await using var body = await resp.Content.ReadAsStreamAsync(ct);
-                using var ms = new MemoryStream(resp.Content.Headers.ContentLength is { } known and > 0 ? (int)known : 0);
-                var buf = new byte[81920];
-                int n;
-                while ((n = await body.ReadAsync(buf, ct)) > 0)
-                {
-                    if (ms.Length + n > MaxBytes)
-                    {
-                        throw new FetchException(FetchFailure.TooLarge);
-                    }
-
-                    ms.Write(buf, 0, n);
-                }
-
-                var image = new FetchedImage(ms.Length == ms.Capacity ? ms.GetBuffer() : ms.ToArray(), type.ToLowerInvariant());
+                var image = new FetchedImage(await ReadBodyAsync(resp, ct), type.ToLowerInvariant());
                 _cache.Set(url, image, new MemoryCacheEntryOptions { Size = image.Content.Length + 256, AbsoluteExpirationRelativeToNow = TimeSpan.FromHours(6) });
                 return image;
             }
@@ -331,6 +357,13 @@ public sealed class SafeHttpFetcher : IDisposable
         }
 
         var uri = url;
+        if (!await _downloads.WaitAsync(TurnWait, ct))
+        {
+            return null; // as many bytes as an image: the same turns
+        }
+
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        limit.CancelAfter(MaxTime);
         try
         {
             for (var hop = 0; hop <= (body is null ? MaxRedirects : 0); hop++)
@@ -342,7 +375,7 @@ public sealed class SafeHttpFetcher : IDisposable
                     req.Content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue(contentType ?? "application/octet-stream");
                 }
 
-                using var resp = await _http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct);
+                using var resp = await _http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, limit.Token);
                 if (body is null && (int)resp.StatusCode is >= 300 and < 400 && resp.Headers.Location is { } loc)
                 {
                     var next = RedirectTarget(uri, loc);
@@ -355,12 +388,12 @@ public sealed class SafeHttpFetcher : IDisposable
                     continue;
                 }
 
-                if (!resp.IsSuccessStatusCode || resp.Content.Headers.ContentLength > MaxBytes)
+                if (!resp.IsSuccessStatusCode)
                 {
                     return null;
                 }
 
-                var data = await resp.Content.ReadAsByteArrayAsync(ct);
+                var data = await ReadBodyAsync(resp, limit.Token);
                 if (body is null)
                 {
                     _cache.Set(key, data, new MemoryCacheEntryOptions { Size = data.Length + 256, AbsoluteExpirationRelativeToNow = TimeSpan.FromHours(1) });
@@ -369,9 +402,13 @@ public sealed class SafeHttpFetcher : IDisposable
                 return data;
             }
         }
-        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or FetchException && !ct.IsCancellationRequested)
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or IOException or FetchException && !ct.IsCancellationRequested)
         {
             return null;
+        }
+        finally
+        {
+            _downloads.Release();
         }
 
         return null;
@@ -398,7 +435,9 @@ public sealed class SafeHttpFetcher : IDisposable
     /// The first <see cref="MaxPageBytes"/> of an HTML page, with the same address checks and hand-followed redirects as
     /// images; anything but text/html is refused. Decoded with the charset the server declares (UTF-8 otherwise).
     /// </summary>
-    public async Task<FetchedPage> FetchPageAsync(string url, CancellationToken ct)
+    public Task<FetchedPage> FetchPageAsync(string url, CancellationToken ct) => WithinTimeAsync(t => ReadPageAsync(url, t), ct);
+
+    private async Task<FetchedPage> ReadPageAsync(string url, CancellationToken ct)
     {
         if (_cache.TryGetValue("page:" + url, out FetchedPage? hit) && hit is not null)
         {

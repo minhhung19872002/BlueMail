@@ -154,6 +154,85 @@ public class SafeHttpFetcherTests
         all.Should().OnlyContain(t => t.Result.Content.Length == 1000);
     }
 
+    /// <summary>An answer without a length whose body never ends, or stops after some bytes and keeps the connection.</summary>
+    private sealed class Endless(string type, bool stalls) : HttpMessageHandler
+    {
+        public long Sent;
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var content = new StreamContent(new Body(this, stalls));
+            content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue(type);
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = content });
+        }
+
+        private sealed class Body(Endless owner, bool stalls) : Stream
+        {
+            public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+            {
+                if (stalls && owner.Sent > 0)
+                {
+                    await Task.Delay(Timeout.Infinite, cancellationToken);
+                }
+
+                if (owner.Sent > 100_000_000)
+                {
+                    throw new InvalidOperationException("read far past every limit"); // instead of filling the test's memory
+                }
+
+                var n = stalls ? Math.Min(1000, buffer.Length) : buffer.Length;
+                owner.Sent += n;
+                return n;
+            }
+
+            public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) =>
+                ReadAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
+
+            public override bool CanRead => true;
+            public override bool CanSeek => false;
+            public override bool CanWrite => false;
+            public override long Length => throw new NotSupportedException();
+            public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+            public override void Flush() { }
+            public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+            public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+            public override void SetLength(long value) => throw new NotSupportedException();
+            public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_revocation_list_without_a_length_is_read_up_to_the_limit(bool post)
+    {
+        using var server = new Endless("application/pkix-crl", stalls: false);
+        using var f = new SafeHttpFetcher(server);
+        (await f.FetchRevocationAsync(new Uri("http://crl.example/a.crl"), post ? [1] : null, null, default)).Should().BeNull();
+        server.Sent.Should().BeLessThan(2 * SafeHttpFetcher.MaxBytes);
+    }
+
+    [Fact]
+    public async Task A_server_that_stops_in_the_middle_does_not_keep_the_download()
+    {
+        // HttpClient's timeout ends with the headers: four such images in one mail took every download of the process.
+        using var server = new Endless("image/png", stalls: true);
+        using var f = new SafeHttpFetcher(server) { MaxTime = TimeSpan.FromMilliseconds(300) };
+        for (var i = 0; i < SafeHttpFetcher.MaxDownloads + 1; i++)
+        {
+            server.Sent = 0;
+            var act = () => f.FetchAsync($"https://images.example/{i}.png", default).WaitAsync(TimeSpan.FromSeconds(10));
+            (await act.Should().ThrowAsync<FetchException>()).Which.Reason.Should().Be(FetchFailure.Upstream);
+        }
+
+        using var pages = new Endless("text/html", stalls: true);
+        using var g = new SafeHttpFetcher(pages) { MaxTime = TimeSpan.FromMilliseconds(300) };
+        var page = () => g.FetchPageAsync("https://pages.example/", default).WaitAsync(TimeSpan.FromSeconds(10));
+        (await page.Should().ThrowAsync<FetchException>()).Which.Reason.Should().Be(FetchFailure.Upstream);
+        pages.Sent = 0;
+        (await g.FetchRevocationAsync(new Uri("http://crl.example/a.crl"), null, null, default).WaitAsync(TimeSpan.FromSeconds(10))).Should().BeNull();
+    }
+
     private sealed class SlowImages : HttpMessageHandler
     {
         private readonly TaskCompletionSource _go = new(TaskCreationOptions.RunContinuationsAsynchronously);

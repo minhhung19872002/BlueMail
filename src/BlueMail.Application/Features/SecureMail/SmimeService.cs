@@ -251,6 +251,9 @@ public sealed class SmimeService(BlueMailDbContext db, TenantKeyProvider tenantK
 /// <summary>Revocation answers through SafeHttpFetcher, kept an hour (not known: five minutes).</summary>
 public sealed class SmimeRevocation(SafeHttpFetcher fetcher, IMemoryCache cache)
 {
+    /// <summary>Longest wait for all addresses of one certificate: someone is opening the mail.</summary>
+    private static readonly TimeSpan MaxTime = TimeSpan.FromSeconds(45);
+
     private readonly RevocationChecker _checker = new((url, body, type, ct) => fetcher.FetchRevocationAsync(url, body, type, ct));
 
     public async Task<RevocationResult> CheckAsync(X509Certificate2 cert, X509Certificate2 issuer, CancellationToken ct)
@@ -261,7 +264,18 @@ public sealed class SmimeRevocation(SafeHttpFetcher fetcher, IMemoryCache cache)
             return hit;
         }
 
-        var result = await _checker.CheckAsync(cert, issuer, ct);
+        RevocationResult result;
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        limit.CancelAfter(MaxTime);
+        try
+        {
+            result = await _checker.CheckAsync(cert, issuer, limit.Token);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            result = RevocationResult.Unknown;
+        }
+
         cache.Set(key, result, result == RevocationResult.Unknown ? TimeSpan.FromMinutes(5) : TimeSpan.FromHours(1));
         return result;
     }

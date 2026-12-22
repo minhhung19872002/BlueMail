@@ -39,7 +39,7 @@ public sealed class TestPki
 
     /// <summary>A person's certificate with its private key, issued by the intermediate.</summary>
     public X509Certificate2 Person(string email, DateTimeOffset? notBefore = null, DateTimeOffset? notAfter = null, bool emailProtection = true,
-        string? subjectEmail = null, string? ocspUrl = null, string? crlUrl = null)
+        string? subjectEmail = null, string? ocspUrl = null, string? crlUrl = null, string[]? crlUrls = null)
     {
         using var key = RSA.Create(2048);
         var req = new CertificateRequest($"CN={email}, O=BlueMail Tests" + (subjectEmail is null ? "" : $", E={subjectEmail}"), key, HashAlgorithmName.SHA256,
@@ -65,6 +65,11 @@ public sealed class TestPki
         if (crlUrl is not null)
         {
             req.CertificateExtensions.Add(CertificateRevocationListBuilder.BuildCrlDistributionPointExtension([crlUrl]));
+        }
+
+        if (crlUrls is not null)
+        {
+            req.CertificateExtensions.Add(CertificateRevocationListBuilder.BuildCrlDistributionPointExtension(crlUrls));
         }
 
         using var cert = req.Create(Intermediate, notBefore ?? DateTimeOffset.UtcNow.AddDays(-30), notAfter ?? DateTimeOffset.UtcNow.AddYears(1), Serial());
