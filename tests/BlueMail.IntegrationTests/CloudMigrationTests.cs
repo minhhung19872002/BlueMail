@@ -307,6 +307,20 @@ public sealed class CloudMigrationTests(StackFixture stack)
         }
     }
 
+    [Theory]
+    [InlineData("/api/v1/admin/migration/batches", """{"name":"x","connectionId":"00000000-0000-0000-0000-000000000001","workloads":[null],"users":[{"source":"a@b.test","target":"c@d.test"}]}""")]
+    [InlineData("/api/v1/calendar/events/00000000-0000-0000-0000-000000000001/forward", """{"addresses":["a@b.test",null]}""")]
+    [InlineData("/api/v1/smime/recipients", """{"addresses":[null]}""")]
+    [InlineData("/api/v1/mail/drafts", """{"state":{"to":[null],"cc":[],"bcc":[],"subject":"x","html":"","attachments":[],"mode":"new"}}""")]
+    [InlineData("/api/v1/contacts", """{"displayName":"x","emails":[null],"phones":[]}""")]
+    [InlineData("/api/v1/calendar/events", """{"summary":"x","start":"2027-01-05T02:00:00Z","end":"2027-01-05T03:00:00Z","timeZone":"UTC","attendees":[null]}""")]
+    public async Task A_null_inside_a_list_is_a_malformed_request(string path, string body)
+    {
+        using var admin = await Admin();
+        var r = await admin.PostAsync(path, new StringContent(body, System.Text.Encoding.UTF8, "application/json"));
+        r.StatusCode.Should().Be(HttpStatusCode.BadRequest, await r.Content.ReadAsStringAsync());
+    }
+
     [Fact]
     public async Task Rules_beyond_the_most_a_mailbox_may_have_are_not_added()
     {

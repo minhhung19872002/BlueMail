@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Net;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Text.Json.Serialization.Metadata;
 using BlueMail.Application.Common;
 using BlueMail.Infrastructure.Localization;
 using Microsoft.AspNetCore.Http;
@@ -88,6 +89,45 @@ public static class WebJson
         o.Converters.Add(new UtcDateTimeOffsetConverter());
         return o;
     }
+
+    /// <summary>
+    /// For what callers send: a list with a null in it (<c>"to": [null]</c>) is a malformed request, answered 400. No handler expects
+    /// one, and each failed with a 500 and an error in the log (BUG-446).
+    /// </summary>
+    public static JsonSerializerOptions ConfigureRequests(JsonSerializerOptions o)
+    {
+        Configure(o);
+        o.TypeInfoResolver = new DefaultJsonTypeInfoResolver { Modifiers = { RefuseNullItems } };
+        return o;
+    }
+
+    private static void RefuseNullItems(JsonTypeInfo type)
+    {
+        if (type.Kind != JsonTypeInfoKind.Object)
+        {
+            return;
+        }
+
+        var lists = type.Properties.Where(p => p.Get is not null && p.PropertyType != typeof(string) && HoldsReferences(p.PropertyType)).ToList();
+        if (lists.Count == 0)
+        {
+            return;
+        }
+
+        type.OnDeserialized = o =>
+        {
+            foreach (var p in lists)
+            {
+                if (p.Get!(o) is System.Collections.IEnumerable items && items.Cast<object?>().Any(i => i is null))
+                {
+                    throw new JsonException("A list may not contain null.", p.Name, null, null);
+                }
+            }
+        };
+    }
+
+    private static bool HoldsReferences(Type t) => t.GetInterfaces().Prepend(t)
+        .Any(i => i.IsGenericType && i.GetGenericTypeDefinition() == typeof(IEnumerable<>) && !i.GetGenericArguments()[0].IsValueType);
 }
 
 /// <summary>

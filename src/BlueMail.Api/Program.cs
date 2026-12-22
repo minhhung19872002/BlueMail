@@ -41,7 +41,7 @@ builder.Services.AddApiAuthentication(settings, blueId);
 builder.Services.AddSingleton<IStringLocalizerFactory, JsonStringLocalizerFactory>();
 
 builder.Services.AddControllers()
-    .AddJsonOptions(o => WebJson.Configure(o.JsonSerializerOptions));
+    .AddJsonOptions(o => WebJson.ConfigureRequests(o.JsonSerializerOptions));
 builder.Services.Configure<ApiBehaviorOptions>(o =>
     o.InvalidModelStateResponseFactory = ctx => AdminCenterContract.IsPath(ctx.HttpContext.Request.Path)
         ? BlueMail.Api.Controllers.AdminCenterValidation.Result(ctx.ModelState) // BlueAdmin contract 3.4: validation_failed with the fields

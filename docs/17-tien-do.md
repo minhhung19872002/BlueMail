@@ -20,6 +20,7 @@
 - Sau BUG-250..258: fuzz `smtp` 60 giây (seed 20261221), `imap` và `dkim` 90 giây (seed 20261222) sạch; interop DKIM với dkimpy 10/10.
 - Fuzz 17 đích × 240 giây với seed 20261221 sạch (2026-12-21, sau BUG-360..366, gồm MX đổi thứ tự feedback).
 - Fuzz 17 đích × 30 giây với seed 20261220 sạch (2026-12-20); e2e đủ bộ (trừ org-apps, migration-real) xanh ở 1366/375 px sau react-router 7.
+- BUG-446: Yêu cầu có `null` trong danh sách trả 400 thay vì lỗi 500.
 - BUG-445: Nguồn Microsoft 365/Google ngừng gửi giữa chừng không còn giữ việc nhập tới 24 giờ.
 - BUG-444: Quy tắc nhập từ đám mây theo cùng giới hạn 1000 như trên web.
 - BUG-443: Tệp dài hơn phần được đọc không còn mặc nhiên là sạch; PDF được đọc hết.
