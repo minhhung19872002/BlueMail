@@ -193,9 +193,14 @@ public static class PublicHolidays
 {
     public static readonly string[] Countries = ["VN", "US"];
 
+    /// <summary>Years the lunar calendar is computed for; at the ends of .NET's calendar the arithmetic threw (BUG-465).</summary>
+    public const int FirstYear = 1900;
+    public const int LastYear = 2199;
+
     /// <summary>The holidays of <paramref name="country"/> in a Gregorian year: (date, code) where the code names a translation.</summary>
     public static IReadOnlyList<(DateOnly Date, string Code)> In(string country, int year) => country switch
     {
+        _ when year is < FirstYear or > LastYear => [],
         "VN" => Vietnam(year),
         "US" => UnitedStates(year),
         _ => [],
@@ -258,7 +263,7 @@ public sealed class LunarDatesValidator : FluentValidation.AbstractValidator<Lun
 {
     public LunarDatesValidator()
     {
-        RuleFor(x => x).Must(x => x.To >= x.From && x.To.DayNumber - x.From.DayNumber < LunarDates.MaxDays).WithErrorCode("calendar_window");
+        RuleFor(x => x).Must(x => x.From.Year >= PublicHolidays.FirstYear && x.To.Year <= PublicHolidays.LastYear && x.To >= x.From && x.To.DayNumber - x.From.DayNumber < LunarDates.MaxDays).WithErrorCode("calendar_window");
     }
 }
 

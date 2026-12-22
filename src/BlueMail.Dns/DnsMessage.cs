@@ -334,6 +334,9 @@ public static class DnsWire
                 }
             case DnsType.CAA when len >= 2 && 2 + rd[1] <= len:
                 return new CaaData(rd[0], Encoding.ASCII.GetString(rd.Slice(2, rd[1])), Encoding.UTF8.GetString(rd[(2 + rd[1])..]));
+            case DnsType.A or DnsType.AAAA or DnsType.MX or DnsType.SRV or DnsType.TLSA or DnsType.DS or DnsType.DNSKEY or DnsType.RRSIG or DnsType.NSEC3:
+                // Not "unknown data": readers take a record's data as that of its type, and a cast that fails ended the delivery (BUG-464).
+                throw new DnsFormatException($"{type} RDATA of {len} bytes.");
             default:
                 return new UnknownData(rd.ToArray());
         }
