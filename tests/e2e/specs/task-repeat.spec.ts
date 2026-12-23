@@ -17,13 +17,13 @@ test("a weekly task: completing it brings the next one a week later", async ({ p
   await expect(drawer.getByText("Hãy chọn ngày hạn cho việc lặp lại.")).toBeVisible();
   await drawer.getByRole("textbox", { name: "Hạn" }).fill("2026-12-04");
   await drawer.getByRole("textbox", { name: "Hạn" }).press("Enter");
-  const saved = page.waitForResponse((r) => r.url().includes("/api/v1/tasks/") && r.request().method() === "PUT");
+  const saved = page.waitForResponse((r) => r.url().includes("/api/v1/tasks/") && r.request().method() === "PATCH");
   await drawer.getByRole("button", { name: "Lưu" }).click();
   expect((await saved).ok()).toBeTruthy();
   await expect(page.locator("li", { hasText: title }).getByText("Hằng tuần")).toBeVisible();
   await expectNoHorizontalScroll(page);
 
-  const done = page.waitForResponse((r) => r.url().includes("/api/v1/tasks/") && r.request().method() === "PUT");
+  const done = page.waitForResponse((r) => r.url().includes("/api/v1/tasks/") && r.request().method() === "PATCH");
   await page.getByRole("checkbox", { name: `Hoàn thành: ${title}` }).click();
   expect((await done).ok()).toBeTruthy();
   // The next occurrence is open, due a week later.
@@ -51,12 +51,12 @@ test("steps inside a task, as Microsoft To Do", async ({ page }) => {
   const drawer = page.getByRole("dialog", { name: "Việc" });
   const add = drawer.getByRole("textbox", { name: "Thêm bước" });
   for (const step of ["Đặt phòng", "Gửi tài liệu"]) {
-    const saved = page.waitForResponse((r) => r.url().includes("/api/v1/tasks/") && r.request().method() === "PUT");
+    const saved = page.waitForResponse((r) => r.url().includes("/api/v1/tasks/") && r.request().method() === "PATCH");
     await add.fill(step);
     await add.press("Enter");
     expect((await saved).ok()).toBeTruthy();
   }
-  const ticked = page.waitForResponse((r) => r.url().includes("/api/v1/tasks/") && r.request().method() === "PUT");
+  const ticked = page.waitForResponse((r) => r.url().includes("/api/v1/tasks/") && r.request().method() === "PATCH");
   await drawer.getByRole("checkbox", { name: "Xong: Đặt phòng" }).check();
   expect((await ticked).ok()).toBeTruthy();
   await expectNoHorizontalScroll(page);
@@ -100,7 +100,7 @@ test("a custom repeat: every 2 weeks on Monday and Friday, ending on a date", as
   await expect(drawer.getByText(/^Mỗi 2 tuần vào/)).toBeVisible();
   await page.screenshot({ path: `out/task-repeat-chosen-${page.viewportSize()?.width}.png` });
 
-  const saved = page.waitForResponse((r) => r.url().includes("/api/v1/tasks/") && r.request().method() === "PUT");
+  const saved = page.waitForResponse((r) => r.url().includes("/api/v1/tasks/") && r.request().method() === "PATCH");
   await drawer.getByRole("button", { name: "Lưu" }).click();
   const body = await (await saved).json();
   expect(body.data.recurrence).toBe("WEEKLY;INTERVAL=2;BYDAY=MO,FR;UNTIL=2026-12-18");

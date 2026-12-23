@@ -7,7 +7,7 @@ import { useNavigate } from "react-router-dom";
 import dayjs from "dayjs";
 import { ApiError } from "../../api/client";
 import { useUserFormat } from "../../session";
-import { dueState, formatRepeat, inputOf, parseRepeat, stepsLabel, taskKeys, tasksApi, taskRecurrences, type RepeatRule, type TaskItem, type TaskRecurrence, type TaskStep, type TaskView, type TaskStatus, taskStatuses } from "./tasksApi";
+import { dueState, formatRepeat, changesOf, parseRepeat, stepsLabel, taskKeys, tasksApi, taskRecurrences, type RepeatRule, type TaskItem, type TaskRecurrence, type TaskStep, type TaskView, type TaskStatus, taskStatuses } from "./tasksApi";
 import { RepeatEditor, useRepeatLabel } from "./RepeatEditor";
 import { act, listConversations, mailKeys } from "../mail/mailApi";
 import { eventColors } from "../calendar/calendarView";
@@ -39,9 +39,9 @@ export function TasksPage() {
       fail(e);
     }
   };
-  const change = async (task: TaskItem, patch: Parameters<typeof inputOf>[1]) => {
+  const change = async (task: TaskItem, patch: Parameters<typeof tasksApi.update>[1]) => {
     try {
-      await tasksApi.update(task.id, inputOf(task, patch));
+      await tasksApi.update(task.id, patch);
       await refresh();
     } catch (e) {
       fail(e);
@@ -115,7 +115,7 @@ function TaskDrawer({ task, onClose, onSaved, onOpenMail }: { task: TaskItem; on
   const [form] = Form.useForm<{ title: string; notes?: string; due: dayjs.Dayjs | null; category: string | null; remind: dayjs.Dayjs | null; repeat: TaskRecurrence | null; start: dayjs.Dayjs | null; status: TaskStatus; percent: number | null }>();
   const save = async (v: { title: string; notes?: string; due: dayjs.Dayjs | null; category: string | null; remind: dayjs.Dayjs | null; repeat: TaskRecurrence | null; start: dayjs.Dayjs | null; status: TaskStatus; percent: number | null }) => {
     try {
-      await tasksApi.update(task.id, inputOf(task, { title: v.title.trim(), notes: v.notes?.trim() || null, dueDate: v.due ? v.due.format("YYYY-MM-DD") : null, category: v.category ?? null,
+      await tasksApi.update(task.id, changesOf(task, { title: v.title.trim(), notes: v.notes?.trim() || null, dueDate: v.due ? v.due.format("YYYY-MM-DD") : null, category: v.category ?? null,
         reminderAt: v.remind ? v.remind.toISOString() : null, recurrence: v.repeat ?? null, startDate: v.start ? v.start.format("YYYY-MM-DD") : null,
         status: v.status, percentComplete: v.status === "COMPLETED" ? 100 : v.percent ?? 0, completed: v.status === "COMPLETED" || v.percent === 100 }));
       onSaved();
@@ -233,7 +233,7 @@ function TaskStepsEditor({ task }: { task: TaskItem }) {
   const store = async (next: TaskStep[]) => {
     setSteps(next);
     try {
-      const saved = await tasksApi.update(task.id, inputOf(task, { steps: next }));
+      const saved = await tasksApi.update(task.id, { steps: next });
       setSteps(saved.steps);
       void qc.invalidateQueries({ queryKey: taskKeys.all });
     } catch (e) {

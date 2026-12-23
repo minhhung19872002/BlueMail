@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { customFollowUp, dueState, dueTaskReminders, followUpDue, inputOf, taskReminderKey, type TaskItem, type TaskStep } from "./tasksApi";
+import { customFollowUp, dueState, dueTaskReminders, followUpDue, changesOf, taskReminderKey, type TaskItem, type TaskStep } from "./tasksApi";
 import { formatRepeat, parseRepeat } from "./tasksApi";
 
 describe("tasks", () => {
@@ -10,12 +10,15 @@ describe("tasks", () => {
     expect(dueState("2026-12-02", "2026-11-24")).toBe("later");
   });
 
-  it("keeps every field when one changes", () => {
-    const t: TaskItem = { id: "1", title: "A", notes: "n", dueDate: "2026-12-01", important: true, completedAt: null, messageId: null, threadId: null, createdAt: "", category: "green", assignedTo: null, assignedBy: null, reminderAt: null, recurrence: "WEEKLY", steps: [{ id: "s1", title: "x", done: true }], startDate: "2026-11-28", status: "IN_PROGRESS", percentComplete: 30 };
-    expect(inputOf(t, { completed: true })).toEqual({ title: "A", notes: "n", dueDate: "2026-12-01", important: true, completed: true, category: "green", reminderAt: null, recurrence: "WEEKLY", steps: [{ id: "s1", title: "x", done: true }],
-      startDate: "2026-11-28", status: "IN_PROGRESS", percentComplete: 30 });
-    const done: TaskItem = { ...t, completedAt: "2026-12-01T00:00:00Z", percentComplete: 100, status: "COMPLETED" };
-    expect(inputOf(done, { completed: false })).toMatchObject({ completed: false, percentComplete: 0, status: null });
+  it("sends only what differs from the task as it was opened", () => {
+    // BUG-546: the whole task was sent back, and an old page undid what was changed elsewhere.
+    const t: TaskItem = { id: "1", title: "A", notes: "n", dueDate: "2026-12-01", important: true, completedAt: null, messageId: null, threadId: null, createdAt: "", category: "green", assignedTo: null, assignedBy: null, reminderAt: "2026-12-01T08:00:00+00:00", recurrence: "WEEKLY", steps: [{ id: "s1", title: "x", done: true }], startDate: "2026-11-28", status: null, percentComplete: 30 };
+    const form = { title: "A", notes: "n", dueDate: "2026-12-01", category: "green", reminderAt: "2026-12-01T08:00:00.000Z", recurrence: "WEEKLY", startDate: "2026-11-28", status: "NOT_STARTED" as const, percentComplete: 30, completed: false };
+    expect(changesOf(t, form)).toEqual({});
+    expect(changesOf(t, { ...form, notes: null, dueDate: "2026-12-02" })).toEqual({ notes: null, dueDate: "2026-12-02" });
+    expect(changesOf(t, { ...form, status: "COMPLETED", percentComplete: 100, completed: true })).toEqual({ status: "COMPLETED", percentComplete: 100, completed: true });
+    const done: TaskItem = { ...t, completedAt: "2026-12-01T00:00:00Z", percentComplete: 100 };
+    expect(changesOf(done, { completed: false })).toEqual({ completed: false });
   });
 });
 

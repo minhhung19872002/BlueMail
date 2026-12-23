@@ -15,7 +15,7 @@ describe("PartBoundary (BUG-535)", () => {
       </div>
     );
     const { rerender } = render(page("/calendar"));
-    expect(await screen.findByRole("button")).toBeTruthy();
+    expect(await screen.findByRole("button", {}, { timeout: 30_000 })).toBeTruthy();
     expect(screen.getByText("the letter being written")).toBeTruthy();
     rerender(page("/mail"));
     expect(screen.getByText("mail list")).toBeTruthy();

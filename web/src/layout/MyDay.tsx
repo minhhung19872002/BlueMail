@@ -8,7 +8,7 @@ import dayjs from "dayjs";
 import { useUserFormat } from "../session";
 import { calendarApi, calendarKeys, type CalendarEvent } from "../modules/calendar/calendarApi";
 import { eventColors, eventDates, eventTitle } from "../modules/calendar/calendarView";
-import { inputOf, taskKeys, tasksApi, type TaskItem } from "../modules/tasks/tasksApi";
+import { taskKeys, tasksApi, type TaskItem } from "../modules/tasks/tasksApi";
 
 /** Events of one day (YYYY-MM-DD in the user's zone), all-day first, then by start (exported for tests). */
 export function eventsOfDay(events: CalendarEvent[], day: string, tz: string): CalendarEvent[] {
@@ -96,7 +96,7 @@ function TodoList() {
   };
   const change = async (task: TaskItem, patch: { completed?: boolean; important?: boolean }) => {
     try {
-      await tasksApi.update(task.id, inputOf(task, patch));
+      await tasksApi.update(task.id, patch);
       await refresh();
     } catch {
       message.error(t("errors.actionFailed"));

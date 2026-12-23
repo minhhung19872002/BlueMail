@@ -310,4 +310,60 @@ public class TaskTests(StackFixture stack)
         (next.GetProperty("startDate").GetString(), next.GetProperty("status").ValueKind, next.GetProperty("percentComplete").GetInt32())
             .Should().Be(("2026-12-16", JsonValueKind.Null, 0));
     }
+
+    [Fact]
+    public async Task Changing_one_field_of_a_task_leaves_what_was_changed_elsewhere()
+    {
+        // BUG-546: a tick on a list opened long ago sent the whole task back and undid the notes and the date changed on another device.
+        using var joao = await Client("joao@acme.test");
+        var title = "Shared state " + Guid.NewGuid().ToString("N")[..6];
+        var id = (await Data(await joao.PostAsJsonAsync("/api/v1/tasks", new { title, notes = "old", important = false, completed = false }))).GetProperty("id").GetGuid();
+        var url = $"/api/v1/tasks/{id}";
+        try
+        {
+            for (var round = 0; round < 5; round++)
+            {
+                object[] changes = [new { notes = "new " + round }, new { dueDate = $"2027-03-0{round + 1}" }, new { important = round % 2 == 0 }, new { category = round % 2 == 0 ? "green" : "red" }];
+                await Task.WhenAll(changes.Select(c => Task.Run(async () => await Data(await joao.PatchAsJsonAsync(url, c)))));
+                var now = (await Data(await joao.GetAsync("/api/v1/tasks?view=my"))).EnumerateArray().Single(t => t.GetProperty("id").GetGuid() == id);
+                (now.GetProperty("title").GetString(), now.GetProperty("notes").GetString(), now.GetProperty("dueDate").GetString(), now.GetProperty("important").GetBoolean(), now.GetProperty("category").GetString())
+                    .Should().Be((title, "new " + round, $"2027-03-0{round + 1}", round % 2 == 0, round % 2 == 0 ? "green" : "red"));
+            }
+
+            (await Data(await joao.PatchAsJsonAsync(url, new { completed = true }))).GetProperty("percentComplete").GetInt32().Should().Be(100);
+            var open = await Data(await joao.PatchAsJsonAsync(url, new { completed = false }));
+            (open.GetProperty("completedAt").ValueKind, open.GetProperty("percentComplete").GetInt32(), open.GetProperty("notes").GetString()).Should().Be((JsonValueKind.Null, 0, "new 4"));
+            (await Data(await joao.PatchAsJsonAsync(url, new { notes = (string?)null }))).GetProperty("notes").ValueKind.Should().Be(JsonValueKind.Null);
+
+            (await joao.PatchAsJsonAsync(url, new { important = "yes" })).StatusCode.Should().Be(HttpStatusCode.BadRequest);
+            (await joao.PatchAsJsonAsync(url, new { percentComplete = 400 })).StatusCode.Should().Be(HttpStatusCode.BadRequest);
+            using var other = await Client("amara@acme.test");
+            (await other.PatchAsJsonAsync(url, new { notes = "mine" })).StatusCode.Should().Be(HttpStatusCode.NotFound);
+        }
+        finally
+        {
+            await joao.DeleteAsync(url);
+        }
+    }
+
+    [Fact]
+    public async Task A_task_assigned_twice_at_once_reaches_one_person_once()
+    {
+        // BUG-548: "not assigned yet" was looked at before the lock: a double click gave the colleague two copies, or two colleagues one each.
+        using var joao = await Client("joao@acme.test");
+        for (var round = 0; round < 4; round++)
+        {
+            var title = "Assign once " + Guid.NewGuid().ToString("N")[..6];
+            var id = (await Data(await joao.PostAsJsonAsync("/api/v1/tasks", new { title, important = false, completed = false }))).GetProperty("id").GetGuid();
+            var answers = await Task.WhenAll(new[] { "amara@acme.test", "sofia@acme.test", "amara@acme.test", "sofia@acme.test" }
+                .Select(email => Task.Run(() => joao.PostAsJsonAsync($"/api/v1/tasks/{id}/assign", new { email }))));
+            answers.Count(r => r.StatusCode == HttpStatusCode.OK).Should().Be(1);
+            answers.Count(r => r.StatusCode == HttpStatusCode.BadRequest).Should().Be(3);
+            await using var scope = stack.ApiScope();
+            var db = scope.ServiceProvider.GetRequiredService<BlueMail.Infrastructure.Persistence.BlueMailDbContext>();
+            var copies = await db.Tasks.IgnoreQueryFilters().Where(x => x.OriginTaskId == id).Select(x => x.UserId).ToListAsync();
+            copies.Should().ContainSingle().Which.Should().Be((await db.Tasks.IgnoreQueryFilters().SingleAsync(x => x.Id == id)).AssignedToId!.Value);
+            await db.Tasks.IgnoreQueryFilters().Where(x => x.OriginTaskId == id || x.Id == id).ExecuteDeleteAsync();
+        }
+    }
 }

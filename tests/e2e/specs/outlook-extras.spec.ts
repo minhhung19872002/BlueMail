@@ -36,7 +36,7 @@ test("an assigned task completes for the assigner when the assignee completes it
   const other = await browser.newPage({ viewport: page.viewportSize() ?? undefined });
   await signIn(other, "minh.jensen@bluemail.test", "/tasks");
   await expect(other.getByText(title)).toBeVisible();
-  const done = other.waitForResponse((r) => r.url().includes("/api/v1/tasks/") && r.request().method() === "PUT");
+  const done = other.waitForResponse((r) => r.url().includes("/api/v1/tasks/") && r.request().method() === "PATCH");
   await other.getByRole("checkbox", { name: `Hoàn thành: ${title}` }).click();
   expect((await done).ok()).toBeTruthy();
   await other.close();

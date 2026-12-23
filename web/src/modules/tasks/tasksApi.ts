@@ -137,20 +137,25 @@ export const taskKeys = { all: ["tasks"] as const, view: (v: TaskView) => ["task
 export const tasksApi = {
   list: (view: TaskView) => api.get<TaskItem[]>(`/api/v1/tasks?view=${view}`),
   create: (t: TaskInput) => api.post<TaskItem>("/api/v1/tasks", t),
-  update: (id: string, t: TaskInput) => api.put<TaskItem>(`/api/v1/tasks/${id}`, t),
+  update: (id: string, changes: Partial<TaskInput>) => api.patch<TaskItem>(`/api/v1/tasks/${id}`, changes),
   remove: (id: string) => api.delete<boolean>(`/api/v1/tasks/${id}`),
   assign: (id: string, email: string) => api.post<TaskItem>(`/api/v1/tasks/${id}/assign`, { email }),
   fromMessage: (messageId: string) =>
     api.post<TaskItem>("/api/v1/tasks", { title: null, notes: null, dueDate: null, important: false, completed: false, messageId }),
 };
 
-export function inputOf(t: TaskItem, change: Partial<TaskInput> = {}): TaskInput {
-  const input: TaskInput = {
-    title: t.title, notes: t.notes, dueDate: t.dueDate, important: t.important, completed: t.completedAt !== null, category: t.category, reminderAt: t.reminderAt, recurrence: t.recurrence, steps: t.steps,
-    startDate: t.startDate ?? null, status: t.status === "COMPLETED" ? null : t.status ?? null, percentComplete: t.completedAt ? 100 : t.percentComplete ?? 0, ...change,
+/**
+ * The fields that differ from the task as it was opened. Only these are sent: with the whole task sent back, a page opened long ago
+ * undid what was changed elsewhere (BUG-546).
+ */
+export function changesOf(t: TaskItem, next: Partial<TaskInput>): Partial<TaskInput> {
+  const was: Partial<TaskInput> = {
+    title: t.title, notes: t.notes, dueDate: t.dueDate, important: t.important, completed: t.completedAt !== null, category: t.category ?? null, reminderAt: t.reminderAt ?? null,
+    recurrence: t.recurrence ?? null, startDate: t.startDate ?? null, status: t.completedAt ? "COMPLETED" : t.status ?? "NOT_STARTED", percentComplete: t.completedAt ? 100 : t.percentComplete ?? 0,
   };
-  // Reopening a task: 100 % would complete it again on the server (Outlook rule), so it starts from 0 %.
-  return input.completed === false && input.percentComplete === 100 && change.percentComplete === undefined ? { ...input, percentComplete: 0 } : input;
+  const same = (key: string, a: unknown, b: unknown) =>
+    (a ?? null) === (b ?? null) || (key === "reminderAt" && !!a && !!b && Date.parse(String(a)) === Date.parse(String(b)));
+  return Object.fromEntries(Object.entries(next).filter(([key, value]) => key === "steps" || !same(key, was[key as keyof TaskInput], value)));
 }
 
 /** "overdue", "today", "soon" (within 7 days) or "later", by calendar date in the user's zone. */

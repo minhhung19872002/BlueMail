@@ -555,6 +555,11 @@ public sealed class TasksController(ISender mediator) : ControllerBase
     public async Task<ApiResponse<BlueMail.Application.Features.Calendar.TaskDto>> Update(Guid id, [FromBody] TaskBody b, CancellationToken ct) =>
         ApiResponses.Ok(await mediator.Send(new BlueMail.Application.Features.Calendar.SaveTaskCommand(id, b.Title, b.Notes, b.DueDate, b.Important, b.Completed, null, b.Category, b.ReminderAt, b.Recurrence, b.Steps, b.StartDate, b.Status, b.PercentComplete), ct));
 
+    [HttpPatch("{id:guid}")]
+    [SelfGuarded(Guarded)]
+    public async Task<ApiResponse<BlueMail.Application.Features.Calendar.TaskDto>> Change(Guid id, [FromBody] System.Text.Json.JsonElement body, CancellationToken ct) =>
+        ApiResponses.Ok(await mediator.Send(new BlueMail.Application.Features.Calendar.ChangeTaskCommand(id, body), ct));
+
     [HttpDelete("{id:guid}")]
     [SelfGuarded(Guarded)]
     public async Task<ApiResponse<bool>> Delete(Guid id, CancellationToken ct) =>

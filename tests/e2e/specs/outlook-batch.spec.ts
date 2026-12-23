@@ -142,7 +142,7 @@ test("task details: start date, status and percent complete", async ({ page }) =
   await drawer.getByRole("combobox", { name: "Trạng thái" }).click({ force: true });
   await page.locator(".ant-select-dropdown:visible .ant-select-item-option", { hasText: "Đang làm" }).click();
   await drawer.getByRole("spinbutton", { name: "% hoàn thành" }).fill("50");
-  const saved = page.waitForResponse((r) => r.url().includes("/api/v1/tasks/") && r.request().method() === "PUT");
+  const saved = page.waitForResponse((r) => r.url().includes("/api/v1/tasks/") && r.request().method() === "PATCH");
   await drawer.getByRole("button", { name: "Lưu" }).click();
   expect((await saved).ok()).toBeTruthy();
   await expect(page.locator("li", { hasText: title }).getByText("Đang làm · 50%")).toBeVisible();

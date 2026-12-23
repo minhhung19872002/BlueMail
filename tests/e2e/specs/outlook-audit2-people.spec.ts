@@ -230,7 +230,7 @@ test("Tasks: important, colour category, the Important list, and a task made fro
   await page.goto("/tasks");
   const item = page.locator("li.bm-task", { hasText: subject });
   await expect(item.getByText("Từ thư", { exact: true })).toBeVisible();
-  const starred = page.waitForResponse((r) => r.url().includes("/api/v1/tasks/") && r.request().method() === "PUT");
+  const starred = page.waitForResponse((r) => r.url().includes("/api/v1/tasks/") && r.request().method() === "PATCH");
   await item.getByRole("button", { name: "Đánh dấu quan trọng" }).click();
   expect((await starred).ok()).toBeTruthy();
   await page.locator(".bm-tasks-views").getByText("Quan trọng", { exact: true }).click();
@@ -243,7 +243,7 @@ test("Tasks: important, colour category, the Important list, and a task made fro
   await category.scrollIntoViewIfNeeded();
   await category.click({ force: true });
   await page.locator(".ant-select-dropdown:visible .ant-select-item-option", { hasText: "Xanh lá" }).click();
-  const saved = page.waitForResponse((r) => r.url().includes("/api/v1/tasks/") && r.request().method() === "PUT");
+  const saved = page.waitForResponse((r) => r.url().includes("/api/v1/tasks/") && r.request().method() === "PATCH");
   await drawer.getByRole("button", { name: "Lưu" }).click();
   expect((await saved).request().postDataJSON().category).toBe("green");
   await expect(item.getByLabel("Xanh lá")).toBeVisible();

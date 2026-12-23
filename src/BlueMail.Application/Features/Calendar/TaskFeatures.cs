@@ -477,6 +477,51 @@ public sealed class SaveTaskHandler(BlueMailDbContext db, ICurrentUser me, Mailb
     }
 }
 
+/// <summary>
+/// Changes the fields given and leaves the others as they are now: a list opened long ago sent the whole task back at a tick of a box
+/// and undid the notes or the date changed elsewhere (BUG-546).
+/// </summary>
+public sealed record ChangeTaskCommand(Guid Id, System.Text.Json.JsonElement Changes) : IRequest<TaskDto>;
+
+public sealed class ChangeTaskHandler(BlueMailDbContext db, ICurrentUser me, ISender mediator) : IRequestHandler<ChangeTaskCommand, TaskDto>
+{
+    private sealed record Fields(string? Title, string? Notes, DateOnly? DueDate, bool Important, bool Completed, string? Category, DateTimeOffset? ReminderAt,
+        string? Recurrence, IReadOnlyList<TaskStep>? Steps, DateOnly? StartDate, string? Status, int PercentComplete);
+
+    public async Task<TaskDto> Handle(ChangeTaskCommand c, CancellationToken ct)
+    {
+        if (c.Changes.ValueKind != System.Text.Json.JsonValueKind.Object)
+        {
+            throw new ValidationFailedException([new FieldError("", ValidationCodes.InvalidFormat)]);
+        }
+
+        // Tracked: the save below works on this same copy and writes only the columns that differ from it, so changes of other fields
+        // made at the same moment stay too.
+        var t = await db.Tasks.FirstOrDefaultAsync(x => x.Id == c.Id && x.UserId == me.UserId, ct) ?? throw AppException.NotFound("task_not_found");
+        var merged = System.Text.Json.JsonSerializer.SerializeToNode(new Fields(t.Title, t.Notes, t.DueDate, t.Important, t.CompletedAt is not null, t.Category,
+            t.ReminderAt, t.Recurrence, null, t.StartDate, t.Status, t.PercentComplete), TaskSteps.Json)!.AsObject();
+        Fields f;
+        try
+        {
+            foreach (var p in c.Changes.EnumerateObject())
+            {
+                merged[p.Name] = System.Text.Json.JsonSerializer.SerializeToNode(p.Value);
+            }
+
+            f = System.Text.Json.JsonSerializer.Deserialize<Fields>(merged, TaskSteps.Json)!;
+        }
+        catch (System.Text.Json.JsonException e)
+        {
+            throw new ValidationFailedException([new FieldError(e.Path?.TrimStart('$', '.') ?? "", ValidationCodes.InvalidFormat)]);
+        }
+
+        // Reopened: 100 % would complete it again (Outlook rule), so it starts from 0 %.
+        var percent = !f.Completed && f.PercentComplete == 100 && !c.Changes.TryGetProperty("percentComplete", out _) ? 0 : f.PercentComplete;
+        return await mediator.Send(new SaveTaskCommand(c.Id, f.Title, f.Notes, f.DueDate, f.Important, f.Completed, null, f.Category, f.ReminderAt, f.Recurrence,
+            f.Steps, f.StartDate, f.Status, percent), ct);
+    }
+}
+
 public sealed record DeleteTaskCommand(Guid Id) : IRequest<bool>;
 
 public sealed class DeleteTaskHandler(BlueMailDbContext db, ICurrentUser me) : IRequestHandler<DeleteTaskCommand, bool>
@@ -530,6 +575,13 @@ public sealed class AssignTaskHandler(BlueMailDbContext db, ICurrentUser me) : I
         if (await db.Tasks.CountAsync(x => x.UserId == assignee && x.AssignedById == me.UserId && x.CompletedAt == null, ct) >= TaskViews.MaxAssignedByOne)
         {
             throw AppException.BadRequest("too_many_assigned_tasks");
+        }
+
+        // Taken in the database: asked twice at once, both had seen it unassigned (BUG-548).
+        if (await db.Tasks.Where(x => x.Id == t.Id && x.AssignedToId == null && x.CompletedAt == null)
+                .ExecuteUpdateAsync(x => x.SetProperty(i => i.AssignedToId, assignee), ct) == 0)
+        {
+            throw AppException.BadRequest("task_not_assignable");
         }
 
         db.Tasks.Add(new TaskItem
