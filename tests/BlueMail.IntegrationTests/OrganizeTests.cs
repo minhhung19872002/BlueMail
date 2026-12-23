@@ -639,6 +639,27 @@ public class OrganizeTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task Administrators_changes_of_inbox_tabs_and_the_directory_are_in_the_audit_log()
+    {
+        // BUG-563: these three were the only administrator writes that left no trace.
+        using var admin = await Client("lan@bluemail.test");
+        var since = DateTimeOffset.UtcNow.AddSeconds(-5);
+        var domain = Guid.NewGuid().ToString("N")[..10] + ".test";
+        var rule = (await Data(await admin.PostAsJsonAsync("/api/v1/admin/category-rules", new { fromDomain = domain, category = "UPDATES" }))).GetInt32();
+        (await admin.DeleteAsync($"/api/v1/admin/category-rules/{rule}")).EnsureSuccessStatusCode();
+        var (_, _, somchai) = await MailboxOf("somchai@bluemail.test");
+        (await admin.PutAsJsonAsync($"/api/v1/admin/directory/{somchai}", new { hidden = true })).EnsureSuccessStatusCode();
+        (await admin.PutAsJsonAsync($"/api/v1/admin/directory/{somchai}", new { hidden = false })).EnsureSuccessStatusCode();
+
+        await using var scope = stack.ApiScope();
+        var rows = await scope.ServiceProvider.GetRequiredService<BlueMailDbContext>().AuditLogs.IgnoreQueryFilters().AsNoTracking()
+            .Where(a => a.OccurredAt >= since && (a.EntityId == rule.ToString() || a.EntityId == somchai.ToString())).OrderBy(a => a.OccurredAt).ToListAsync();
+        rows.Where(a => a.EntityId == rule.ToString()).Select(a => a.Action).Should().Equal("category_rule.add", "category_rule.delete");
+        rows.Where(a => a.EntityId == rule.ToString()).Should().OnlyContain(a => (a.NewValue + a.OldValue)!.Contains(domain), "what was added, and what was deleted");
+        rows.Where(a => a.EntityId == somchai.ToString()).Select(a => a.Action).Should().Equal("directory.visibility", "directory.visibility");
+    }
+
+    [Fact]
     public async Task Compose_suggests_correspondents_the_mailbox_answered_not_any_stranger()
     {
         // BUG-342: every From the mailbox ever got was a suggestion: a phishing mail named like a colleague sat next to the real one.

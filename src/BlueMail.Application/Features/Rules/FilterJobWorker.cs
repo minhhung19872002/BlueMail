@@ -106,7 +106,6 @@ public sealed class FilterJobWorker(IServiceScopeFactory scopes, ILogger<FilterJ
         }
 
         var a = FilterActions.Parse(filter.Actions);
-        var change = ChangeOf(a);
 
         // Matches are taken first (a snapshot), so actions that change what matches (archive, labels) cannot loop.
         var ids = new List<Guid>();
@@ -127,7 +126,9 @@ public sealed class FilterJobWorker(IServiceScopeFactory scopes, ILogger<FilterJ
         var done = 0;
         foreach (var chunk in ids.Chunk(Batch))
         {
-            foreach (var c in change)
+            // A label deleted since the filter was made (or while this runs) is left out, as at delivery (BUG-564).
+            var there = await FilterRules.LabelsThereAsync(db, access, a.LabelIds, ct);
+            foreach (var c in ChangeOf(a with { LabelIds = [.. a.LabelIds.Where(there.Contains)] }))
             {
                 await store.ApplyAsync(access, chunk, c, ct);
             }

@@ -732,7 +732,7 @@ public sealed class ListDirectoryHandler(BlueMailDbContext db) : IRequestHandler
 
 public sealed record SetDirectoryVisibilityCommand(Guid UserId, bool Hidden) : IRequest<Unit>;
 
-public sealed class SetDirectoryVisibilityHandler(BlueMailDbContext db, ICurrentUser me) : IRequestHandler<SetDirectoryVisibilityCommand, Unit>
+public sealed class SetDirectoryVisibilityHandler(BlueMailDbContext db, ICurrentUser me, Infrastructure.Audit.AuditWriter audit) : IRequestHandler<SetDirectoryVisibilityCommand, Unit>
 {
     public async Task<Unit> Handle(SetDirectoryVisibilityCommand c, CancellationToken ct)
     {
@@ -748,6 +748,8 @@ public sealed class SetDirectoryVisibilityHandler(BlueMailDbContext db, ICurrent
         }
 
         await db.SaveChangesAsync(ct);
+        await audit.WriteAsync(new Infrastructure.Audit.AuditEntry("directory.visibility", Domain.Audit.AuditResult.Success, me.TenantId, me.UserId, me.Email, me.Ip, me.UserAgent, "user",
+            c.UserId.ToString(), NewValueJson: JsonSerializer.Serialize(new { hidden = c.Hidden })), ct);
         return Unit.Value;
     }
 }

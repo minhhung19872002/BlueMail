@@ -34,7 +34,11 @@ public sealed class ListFiltersHandler(MailboxOpener opener, BlueMailDbContext d
         var access = await opener.OpenAsync(null, ct);
         var rows = await db.Filters.AsNoTracking().Where(f => f.MailboxId == access.MailboxId && f.UserId == access.ActorUserId)
             .OrderBy(f => f.SortOrder).ThenBy(f => f.CreatedAt).ToListAsync(ct);
-        return rows.Select(f => new FilterDto(f.Id, f.Criteria, FilterActions.Parse(f.Actions), f.SortOrder, f.IsEnabled)).ToList();
+        var filters = rows.Select(f => (Row: f, Actions: FilterActions.Parse(f.Actions))).ToList();
+        // Without labels deleted since: the form sent them back and saving the filter was refused (BUG-564).
+        var there = await FilterRules.LabelsThereAsync(db, access, filters.SelectMany(f => f.Actions.LabelIds), ct);
+        return filters.Select(f => new FilterDto(f.Row.Id, f.Row.Criteria, f.Actions with { LabelIds = [.. f.Actions.LabelIds.Where(there.Contains)] },
+            f.Row.SortOrder, f.Row.IsEnabled)).ToList();
     }
 }
 
@@ -56,6 +60,14 @@ public sealed class SaveFilterValidator : AbstractValidator<SaveFilterCommand>
 public sealed class FilterRules(BlueMailDbContext db)
 {
     public const int MaxFilters = 1000;
+
+    /// <summary>Which of these labels still are the mailbox's own.</summary>
+    public static async Task<HashSet<Guid>> LabelsThereAsync(BlueMailDbContext db, MailboxAccess access, IEnumerable<Guid> labels, CancellationToken ct)
+    {
+        var ids = labels.Distinct().ToList();
+        return ids.Count == 0 ? [] : (await db.Labels.IgnoreQueryFilters().AsNoTracking()
+            .Where(l => ids.Contains(l.Id) && l.TenantId == access.TenantId && l.MailboxId == access.MailboxId && l.DeletedAt == null).Select(l => l.Id).ToListAsync(ct)).ToHashSet();
+    }
 
     public async Task CheckAsync(MailboxAccess access, FilterActions a, CancellationToken ct)
     {

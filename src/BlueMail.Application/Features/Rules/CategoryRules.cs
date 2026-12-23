@@ -1,6 +1,8 @@
 using System.Text.Json;
 using BlueMail.Application.Common;
+using BlueMail.Domain.Audit;
 using BlueMail.Domain.Mail;
+using BlueMail.Infrastructure.Audit;
 using BlueMail.Infrastructure.Persistence;
 using FluentValidation;
 using MediatR;
@@ -42,7 +44,7 @@ public sealed class AddCategoryRuleValidator : AbstractValidator<AddCategoryRule
     }
 }
 
-public sealed class AddCategoryRuleHandler(BlueMailDbContext db, ICurrentUser me) : IRequestHandler<AddCategoryRuleCommand, int>
+public sealed class AddCategoryRuleHandler(BlueMailDbContext db, ICurrentUser me, AuditWriter audit) : IRequestHandler<AddCategoryRuleCommand, int>
 {
     public async Task<int> Handle(AddCategoryRuleCommand c, CancellationToken ct)
     {
@@ -56,14 +58,33 @@ public sealed class AddCategoryRuleHandler(BlueMailDbContext db, ICurrentUser me
         };
         db.CategoryRules.Add(row);
         await db.SaveChangesAsync(ct);
+        await audit.WriteAsync(new AuditEntry("category_rule.add", AuditResult.Success, me.TenantId, me.UserId, me.Email, me.Ip, me.UserAgent, "category_rule",
+            row.Id.ToString(System.Globalization.CultureInfo.InvariantCulture), NewValueJson: CategoryRuleAudit.Json(row)), ct);
         return row.Id;
     }
 }
 
 public sealed record DeleteCategoryRuleCommand(int Id) : IRequest<Unit>;
 
-public sealed class DeleteCategoryRuleHandler(BlueMailDbContext db, ICurrentUser me) : IRequestHandler<DeleteCategoryRuleCommand, Unit>
+public sealed class DeleteCategoryRuleHandler(BlueMailDbContext db, ICurrentUser me, AuditWriter audit) : IRequestHandler<DeleteCategoryRuleCommand, Unit>
 {
-    public async Task<Unit> Handle(DeleteCategoryRuleCommand c, CancellationToken ct) =>
-        await db.CategoryRules.Where(r => r.Id == c.Id && r.TenantId == me.TenantId).ExecuteDeleteAsync(ct) == 0 ? throw AppException.NotFound("not_found") : Unit.Value;
+    public async Task<Unit> Handle(DeleteCategoryRuleCommand c, CancellationToken ct)
+    {
+        var mine = db.CategoryRules.Where(r => r.Id == c.Id && r.TenantId == me.TenantId);
+        var row = await mine.AsNoTracking().FirstOrDefaultAsync(ct);
+        if (row is null || await mine.ExecuteDeleteAsync(ct) == 0)
+        {
+            throw AppException.NotFound("not_found");
+        }
+
+        await audit.WriteAsync(new AuditEntry("category_rule.delete", AuditResult.Success, me.TenantId, me.UserId, me.Email, me.Ip, me.UserAgent, "category_rule",
+            row.Id.ToString(System.Globalization.CultureInfo.InvariantCulture), OldValueJson: CategoryRuleAudit.Json(row)), ct);
+        return Unit.Value;
+    }
+}
+
+internal static class CategoryRuleAudit
+{
+    /// <summary>What the rule says, for the audit log (BUG-563).</summary>
+    public static string Json(CategoryRule r) => JsonSerializer.Serialize(new { match = JsonSerializer.Deserialize<JsonElement>(r.Match), category = r.Category });
 }

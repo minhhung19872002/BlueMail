@@ -518,6 +518,47 @@ public partial class RulesTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task A_filter_whose_label_was_deleted_still_does_the_rest_to_existing_mail()
+    {
+        // BUG-564: at delivery a deleted label is left out; on existing mail it failed the whole job after the first messages.
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        using var api = await Client("quang@bluemail.test");
+        var labelIds = new List<Guid>();
+        foreach (var name in new[] { "Kept " + tag, "Gone " + tag })
+        {
+            labelIds.Add((await Data(await api.PostAsJsonAsync("/api/v1/mail/labels", new { name }))).GetGuid());
+        }
+
+        var filterId = (await Data(await api.PostAsJsonAsync("/api/v1/mail/filters", new { criteria = $"subject:{tag}", actions = new { star = true, labelIds } }))).GetGuid();
+        (await api.DeleteAsync($"/api/v1/mail/labels/{labelIds[1]}")).EnsureSuccessStatusCode();
+        try
+        {
+            await Db(db => db.Filters.IgnoreQueryFilters().Where(f => f.Id == filterId).ExecuteUpdateAsync(f => f.SetProperty(x => x.IsEnabled, false)));
+            var old = await Receive("quang@bluemail.test", $"From: a@evn.test\nTo: quang@bluemail.test\nSubject: Old {tag}\nMessage-ID: <g{tag}@t>\n\nx\n");
+            var job = (await Data(await api.PostAsync($"/api/v1/mail/filters/{filterId}/apply", null))).GetProperty("id").GetGuid();
+            await stack.Api.Services.GetRequiredService<FilterJobWorker>().RunOnceAsync(default);
+            var deadline = DateTime.UtcNow.AddSeconds(30);
+            string? status;
+            while ((status = (await Data(await api.GetAsync($"/api/v1/mail/filter-jobs/{job}"))).GetProperty("status").GetString()) is "QUEUED" or "RUNNING")
+            {
+                DateTime.UtcNow.Should().BeBefore(deadline, "the filter job finishes");
+                await Task.Delay(200);
+            }
+
+            status.Should().Be("DONE");
+            (await Labels(old)).Should().Contain([SystemLabels.Starred, "Kept " + tag]);
+
+            // The form shows the labels there are: with the deleted one in it, saving the filter again was refused.
+            var shown = (await Data(await api.GetAsync("/api/v1/mail/filters"))).EnumerateArray().Single(f => f.GetProperty("id").GetGuid() == filterId);
+            shown.GetProperty("actions").GetProperty("labelIds").EnumerateArray().Select(l => l.GetGuid()).Should().Equal(labelIds[0]);
+        }
+        finally
+        {
+            await api.DeleteAsync($"/api/v1/mail/filters/{filterId}");
+        }
+    }
+
+    [Fact]
     public async Task Filters_act_at_delivery_and_can_be_applied_to_existing_mail()
     {
         var tag = Guid.NewGuid().ToString("N")[..8];
