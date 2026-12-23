@@ -9,8 +9,10 @@ public sealed partial class PgMailStore
     /// Deletes forever what has been in Trash or Spam for longer than <paramref name="age"/> (PROMPT 6.5: 30 days),
     /// Held messages and those inside KEEP_MIN retention leave the user's view but stay for compliance (the expunge decides).
     /// Runs as the system, not as a user: it goes through the normal change path (modseq, label log, events).
+    /// One batch; the caller repeats while messages went. A mailbox that fails is added to <paramref name="failed"/> and left out of the
+    /// caller's next batches: it stopped the deletion for everybody, at every run (BUG-525).
     /// </summary>
-    public async Task<int> PurgeTrashAndSpamAsync(TimeSpan age, int limit, CancellationToken ct = default)
+    public async Task<int> PurgeTrashAndSpamAsync(TimeSpan age, int limit, IDictionary<Guid, Exception> failed, CancellationToken ct = default)
     {
         var c = await OpenConnAsync(ct);
         var candidates = new List<(Guid Tenant, Guid Mailbox, Guid Id)>();
@@ -19,7 +21,7 @@ public sealed partial class PgMailStore
             FROM mail.message_labels ml
             JOIN mail.labels l ON l.id = ml.label_id AND l.system_key IN ('TRASH', 'SPAM')
             JOIN mail.messages m ON m.tenant_id = ml.tenant_id AND m.id = ml.message_id
-            WHERE m.expunged_at IS NULL AND m.deleted_at IS NULL
+            WHERE m.expunged_at IS NULL AND m.deleted_at IS NULL AND NOT (m.mailbox_id = ANY(@failed))
               AND (SELECT max(lc.occurred_at) FROM mail.label_changes lc
                    WHERE lc.tenant_id = ml.tenant_id AND lc.label_id = ml.label_id AND lc.imap_uid = ml.imap_uid AND lc.change = 'ADDED') < now() - @age
             LIMIT @lim
@@ -27,6 +29,7 @@ public sealed partial class PgMailStore
         {
             cmd.Parameters.AddWithValue("age", age);
             cmd.Parameters.AddWithValue("lim", limit);
+            cmd.Parameters.AddWithValue("failed", failed.Keys.ToArray());
             await using var rd = await cmd.ExecuteReaderAsync(ct);
             while (await rd.ReadAsync(ct))
             {
@@ -38,7 +41,15 @@ public sealed partial class PgMailStore
         foreach (var g in candidates.GroupBy(x => (x.Tenant, x.Mailbox)))
         {
             var system = new MailboxAccess(g.Key.Tenant, g.Key.Mailbox, Guid.Empty, MailboxRights.Owner);
-            done += (await ApplyAsync(system, g.Select(x => x.Id).ToList(), new MessageChange { Expunge = true }, ct)).Messages;
+            try
+            {
+                done += (await ApplyAsync(system, g.Select(x => x.Id).ToList(), new MessageChange { Expunge = true }, ct)).Messages;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                failed[g.Key.Mailbox] = ex;
+                db.ChangeTracker.Clear();
+            }
         }
 
         return done;

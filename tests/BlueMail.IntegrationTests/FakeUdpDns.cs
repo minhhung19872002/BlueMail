@@ -7,7 +7,7 @@ using System.Text;
 namespace BlueMail.IntegrationTests;
 
 /// <summary>
-/// A tiny authoritative DNS server on 127.0.0.1 (UDP) for tests that need answers a real zone would give: MX and A records
+/// A tiny authoritative DNS server on 127.0.0.1 (UDP) for tests that need answers a real zone would give: MX, A and TXT records
 /// set by the test, NXDOMAIN for every other name. Questions are echoed byte for byte, so the client's checks pass.
 /// </summary>
 internal sealed class FakeUdpDns : IAsyncDisposable
@@ -18,6 +18,7 @@ internal sealed class FakeUdpDns : IAsyncDisposable
 
     public ConcurrentDictionary<string, List<(ushort Preference, string Exchange)>> Mx { get; } = new(StringComparer.OrdinalIgnoreCase);
     public ConcurrentDictionary<string, List<IPAddress>> A { get; } = new(StringComparer.OrdinalIgnoreCase);
+    public ConcurrentDictionary<string, string> Txt { get; } = new(StringComparer.OrdinalIgnoreCase);
 
     public IPEndPoint EndPoint => (IPEndPoint)_udp.Client.LocalEndPoint!;
 
@@ -70,7 +71,7 @@ internal sealed class FakeUdpDns : IAsyncDisposable
         var name = string.Join('.', labels);
         var type = BinaryPrimitives.ReadUInt16BigEndian(query.AsSpan(at + 1));
         var records = new List<(ushort Type, byte[] Data)>();
-        var known = Mx.ContainsKey(name) || A.ContainsKey(name);
+        var known = Mx.ContainsKey(name) || A.ContainsKey(name) || Txt.ContainsKey(name);
         if (type == 15 && Mx.TryGetValue(name, out var mx))
         {
             records.AddRange(mx.Select(m => ((ushort)15, (byte[])[(byte)(m.Preference >> 8), (byte)m.Preference, .. EncodeName(m.Exchange)])));
@@ -78,6 +79,10 @@ internal sealed class FakeUdpDns : IAsyncDisposable
         else if (type == 1 && A.TryGetValue(name, out var a))
         {
             records.AddRange(a.Select(ip => ((ushort)1, ip.GetAddressBytes())));
+        }
+        else if (type == 16 && Txt.TryGetValue(name, out var text))
+        {
+            records.Add((16, [(byte)text.Length, .. Encoding.ASCII.GetBytes(text)]));
         }
 
         var r = new List<byte>(512);

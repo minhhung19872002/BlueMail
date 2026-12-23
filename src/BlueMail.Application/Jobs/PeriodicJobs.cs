@@ -153,12 +153,20 @@ public sealed class PeriodicJobs(IServiceScopeFactory scopes, ILogger<PeriodicJo
         var store = scope.ServiceProvider.GetRequiredService<PgMailStore>();
         var total = 0;
         int n;
+        var failed = new Dictionary<Guid, Exception>();
+        int failedBefore;
         do
         {
-            n = await store.PurgeTrashAndSpamAsync(MailMaintenanceWorker.TrashRetention, 5000, ct);
+            failedBefore = failed.Count;
+            n = await store.PurgeTrashAndSpamAsync(MailMaintenanceWorker.TrashRetention, 5000, failed, ct);
             total += n;
         }
-        while (n == 5000 && !ct.IsCancellationRequested);
+        while ((n > 0 || failed.Count > failedBefore) && !ct.IsCancellationRequested);
+
+        foreach (var (mailbox, ex) in failed)
+        {
+            log.LogError(ex, "Trash and Spam of mailbox {Mailbox} could not be emptied; the others were, this one again at the next run", mailbox); // BUG-525
+        }
 
         if (total > 0)
         {

@@ -76,7 +76,8 @@ public sealed class DmarcReportSender(IServiceScopeFactory scopes, DnsClient dns
                     {
                         try
                         {
-                            await DeliverAsync(scope.ServiceProvider, db, to, key.PolicyDomain, key.Day, reportId, xml, ct);
+                            await using var own = scopes.CreateAsyncScope(); // what a failed delivery leaves in its context fails no other (BUG-526)
+                            await DeliverAsync(own.ServiceProvider, own.ServiceProvider.GetRequiredService<BlueMailDbContext>(), to, key.PolicyDomain, key.Day, reportId, xml, ct);
                             sent++;
                         }
                         // One target's failure never holds back the others (BUG-154).

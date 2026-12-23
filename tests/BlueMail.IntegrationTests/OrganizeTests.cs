@@ -699,6 +699,35 @@ public class OrganizeTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task A_mailbox_that_fails_does_not_keep_everybody_s_trash()
+    {
+        // BUG-525: one mailbox that could not be written stopped the deletion after 30 days for all, and the clean-up steps after it.
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        var messages = new List<Guid>();
+        foreach (var who in new[] { "mei@bluemail.test", "ngoc@bluemail.test" })
+        {
+            using var api = await Client(who);
+            var m = await Receive(who, $"From: x@shop.test\nTo: {who}\nSubject: purge {tag}\nMessage-ID: <p{tag}.{who}>\n\nx\n");
+            (await api.PostAsJsonAsync("/api/v1/mail/actions", new { action = "trash", messageIds = new[] { m.Message } })).EnsureSuccessStatusCode();
+            messages.Add(m.Message);
+        }
+
+        await Db(db => db.Set<LabelChange>().IgnoreQueryFilters()
+            .Where(c => db.MessageLabels.IgnoreQueryFilters().Any(ml => messages.Contains(ml.MessageId) && ml.LabelId == c.LabelId && ml.ImapUid == c.ImapUid))
+            .ExecuteUpdateAsync(c => c.SetProperty(x => x.OccurredAt, DateTimeOffset.UtcNow.AddDays(-31))));
+        async Task<bool> Gone(Guid id) => (await Db(db => db.Messages.IgnoreQueryFilters().SingleAsync(m => m.Id == id))).ExpungedAt is not null;
+        var jobs = stack.Api.Services.GetRequiredService<BlueMail.Application.Jobs.PeriodicJobs>();
+        await using (await stack.RefuseWritesAsync((await MailboxOf("mei@bluemail.test")).Mailbox))
+        {
+            await jobs.PurgeTrashAndSpamAsync(default);
+            (await Gone(messages[0]), await Gone(messages[1])).Should().Be((false, true));
+        }
+
+        await jobs.PurgeTrashAndSpamAsync(default);
+        (await Gone(messages[0])).Should().BeTrue("tried again at the next run");
+    }
+
+    [Fact]
     public async Task Trash_and_spam_are_emptied_after_30_days_except_legal_hold()
     {
         var tag = Guid.NewGuid().ToString("N")[..8];
@@ -720,7 +749,7 @@ public class OrganizeTests(StackFixture stack)
 
         await using (var scope = stack.ApiScope())
         {
-            await scope.ServiceProvider.GetRequiredService<PgMailStore>().PurgeTrashAndSpamAsync(MailMaintenanceWorker.TrashRetention, 10_000);
+            await scope.ServiceProvider.GetRequiredService<PgMailStore>().PurgeTrashAndSpamAsync(MailMaintenanceWorker.TrashRetention, 10_000, new Dictionary<Guid, Exception>());
         }
 
         (await Db(db => db.Messages.IgnoreQueryFilters().SingleAsync(m => m.Id == old.Message))).ExpungedAt.Should().NotBeNull();

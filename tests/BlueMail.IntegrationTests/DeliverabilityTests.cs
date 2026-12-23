@@ -98,6 +98,61 @@ public partial class DeliverabilityTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task A_run_that_is_cut_off_does_not_send_its_tls_reports_again()
+    {
+        // BUG-526: the reports of a run were marked as sent together, at its end: a restart during the run sent every one of them again.
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        await using var udp = new FakeUdpDns();
+        var domains = new[] { $"a{tag}.test", $"b{tag}.test", $"c{tag}.test" };
+        await Db(async db =>
+        {
+            foreach (var d in domains)
+            {
+                udp.Txt["_smtp._tls." + d] = $"v=TLSRPTv1; rua=https://rpt.{d}/v1";
+                db.TlsResults.Add(new TlsResult
+                {
+                    Day = DateOnly.FromDateTime(DateTime.UtcNow).AddDays(-1), PolicyDomain = d, PolicyType = "no-policy-found", SendingIp = "192.0.2.1", Count = 1,
+                });
+            }
+
+            return await db.SaveChangesAsync();
+        });
+
+        var dns = new DnsClient(new DnsClientOptions { Servers = [udp.EndPoint], Timeout = TimeSpan.FromSeconds(2), Attempts = 2 });
+        using var stop = new CancellationTokenSource();
+        var posts = new List<string>();
+        var http = new Posts(host =>
+        {
+            posts.Add(host);
+            if (posts.Count == 2)
+            {
+                stop.Cancel(); // the process is stopped while the second report is on its way
+            }
+        });
+        var sender = new TlsReportSender(stack.Api.Services.GetRequiredService<IServiceScopeFactory>(), dns, http, new OutboundOptions { Helo = "out1.acme.test" },
+            NullLogger<TlsReportSender>.Instance);
+        await FluentActions.Awaiting(() => sender.RunOnceAsync(stop.Token)).Should().ThrowAsync<OperationCanceledException>();
+        await sender.RunOnceAsync(default);
+        await sender.RunOnceAsync(default);
+
+        posts.Count(p => p == posts[0]).Should().Be(1, "the first report had been sent");
+        posts.Should().HaveCount(4).And.OnlyContain(p => domains.Any(d => p == "rpt." + d)); // the one that was cut off goes again
+        posts.Distinct().Should().HaveCount(3);
+    }
+
+    private sealed class Posts(Action<string> onPost) : HttpMessageHandler, IHttpClientFactory
+    {
+        public HttpClient CreateClient(string name) => new(this, disposeHandler: false);
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            onPost(request.RequestUri!.Host);
+            cancellationToken.ThrowIfCancellationRequested();
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK));
+        }
+    }
+
+    [Fact]
     public async Task Report_counters_of_one_domain_and_day_are_bounded()
     {
         // BUG-325: every new (source IP, envelope sender, ...) made a row: one sender varying them wrote a row per message.

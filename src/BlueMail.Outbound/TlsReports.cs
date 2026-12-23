@@ -26,36 +26,44 @@ public sealed class TlsReportSender(IServiceScopeFactory scopes, DnsClient dns, 
         await using var scope = scopes.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<BlueMailDbContext>();
         var today = DateOnly.FromDateTime(options.Clock().UtcDateTime);
-        var pending = await db.TlsResults.Where(r => r.ReportedAt == null && r.Day < today).ToListAsync(ct);
+        var pending = await db.TlsResults.AsNoTracking().Where(r => r.ReportedAt == null && r.Day < today).ToListAsync(ct);
         var sent = 0;
         foreach (var batch in pending.GroupBy(r => (r.Day, r.PolicyDomain)))
         {
-            var rua = await RuaAsync(batch.Key.PolicyDomain, ct);
-            if (rua.Count > 0)
+            try
             {
-                var (json, reportId) = Build(scope.ServiceProvider.GetRequiredService<BmSettings>(), batch.Key.Day, batch.Key.PolicyDomain, batch.ToList());
-                foreach (var target in rua)
+                var rua = await RuaAsync(batch.Key.PolicyDomain, ct);
+                if (rua.Count > 0)
                 {
-                    try
+                    var (json, reportId) = Build(scope.ServiceProvider.GetRequiredService<BmSettings>(), batch.Key.Day, batch.Key.PolicyDomain, batch.ToList());
+                    foreach (var target in rua)
                     {
-                        await DeliverAsync(scope.ServiceProvider, db, target, batch.Key.PolicyDomain, batch.Key.Day, reportId, json, ct);
-                        sent++;
-                    }
-                    // One target's failure (unreachable, refused, a mailto: address that does not parse…) never holds back the others.
-                    catch (Exception e) when (!ct.IsCancellationRequested)
-                    {
-                        log.LogWarning(e, "TLS report for {Domain} to {Target} failed", batch.Key.PolicyDomain, target);
+                        try
+                        {
+                            await using var own = scopes.CreateAsyncScope(); // what a failed delivery leaves in its context fails no other
+                            await DeliverAsync(own.ServiceProvider, own.ServiceProvider.GetRequiredService<BlueMailDbContext>(), target, batch.Key.PolicyDomain, batch.Key.Day,
+                                reportId, json, ct);
+                            sent++;
+                        }
+                        // One target's failure (unreachable, refused, a mailto: address that does not parse…) never holds back the others.
+                        catch (Exception e) when (!ct.IsCancellationRequested)
+                        {
+                            log.LogWarning(e, "TLS report for {Domain} to {Target} failed", batch.Key.PolicyDomain, target);
+                        }
                     }
                 }
             }
-
-            foreach (var r in batch)
+            catch (Exception e) when (!ct.IsCancellationRequested)
             {
-                r.ReportedAt = options.Clock();
+                log.LogError(e, "TLS report for {Domain} was not made", batch.Key.PolicyDomain);
             }
+
+            // Settled one by one: marked together at the end, a run that was cut off sent every report again, each hour (BUG-526).
+            var at = options.Clock();
+            var ids = batch.Select(r => r.Id).ToList();
+            await db.TlsResults.Where(r => ids.Contains(r.Id)).ExecuteUpdateAsync(s => s.SetProperty(r => r.ReportedAt, at), ct);
         }
 
-        await db.SaveChangesAsync(ct);
         // Reported counters are kept a month for questions about a report, then go (the table would only grow).
         var keepFrom = today.AddDays(-RetentionDays);
         await db.TlsResults.Where(r => r.ReportedAt != null && r.Day < keepFrom).ExecuteDeleteAsync(ct);
