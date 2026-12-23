@@ -51,6 +51,8 @@ Decisions: `docs/00-quyet-dinh-ky-thuat.md`. Bugs (including our own): `docs/08-
   after code changes: `docker compose … up -d --build mx`. It needs a migrated DB (start the API once).
 - `PgMailStore.DeliverAsync`: S3 first (chunked AES-GCM per tenant, `ChunkedAead`), then one PG transaction, then
   the Valkey event `bm:mbx:<mailbox>`. Only `MessageFacts.Extract` decides what is indexed.
+- A loop over recipients/mailboxes/tenants isolates each item (BUG-494..510): catch per item, go on, then count or tell; nothing after a
+  committed delivery may fail it. Test with `stack.RefuseWritesAsync(mailbox)`; the MX has integration tests in `MxDeliveryTests`.
 - Integration tests start Garage too (StackFixture); the Garage image has no shell: wait on log lines, not port probes.
 - Acceptance: `sh scripts/dev-phase3-check.sh` (uses `tests/interop/mx_checks.py`). Needs BlueID dev up: with BlueID away the MX answers
   unknown addresses 450 (try later, BUG-115), so the 550 and pipelining checks fail.

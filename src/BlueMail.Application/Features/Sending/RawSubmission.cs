@@ -10,6 +10,7 @@ using BlueMail.MailStore;
 using BlueMail.Mime;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 
 namespace BlueMail.Application.Features.Sending;
 
@@ -26,7 +27,7 @@ public sealed record SubmissionReply(int Code, string Enhanced, string Text)
 /// program left them out; Bcc never reaches recipients.
 /// </summary>
 public sealed class RawSubmission(IServiceProvider sp, BlueMailDbContext db, PgMailStore store, IMailStore stores, SenderPolicy senders, PolicyService policies,
-    RecipientResolver resolver, BmSettings settings)
+    RecipientResolver resolver, BmSettings settings, ILogger<RawSubmission> log)
 {
     /// <summary>
     /// The largest header taken: what DKIM signing reads, less room for the fields added on the way. A larger one failed while signing
@@ -183,6 +184,20 @@ public sealed class RawSubmission(IServiceProvider sp, BlueMailDbContext db, PgM
             }
         }
 
+        // Before the Sent copy, which said "sent" of a message this refuses (BUG-509).
+        var routing = await sp.GetRequiredService<RoutingEngine>().EvaluateAsync(login.TenantId, BlueMail.Domain.Tenants.RoutingDirection.Outbound,
+            new RoutedMessage(from, recipients, parsed.Subject, parsed.Root.Walk().Any(p => p.IsAttachment)), ct);
+        if (routing.Any(a => a.Type == "REJECT"))
+        {
+            return new SubmissionReply(550, "5.7.1", "Blocked by the organisation's policy");
+        }
+
+        // From here on the message is ours: a program that hangs up now does not leave it half delivered.
+        ct = CancellationToken.None;
+        var failed = new List<DsnRecipient>();
+        var reached = 0;
+        Exception? stuck = null;
+
         // 1. Sent copy (once: a retried submission or the client's own IMAP APPEND to Sent does not duplicate it).
         if (!await OutgoingDispatcher.HasMessageAsync(db, login.TenantId, access.MailboxId, rfcId, ct))
         {
@@ -190,13 +205,6 @@ public sealed class RawSubmission(IServiceProvider sp, BlueMailDbContext db, PgM
                 attachmentStatus: scan.Statuses);
             await sp.GetRequiredService<Contacts.ContactRecorder>().RecordSentAsync(login.TenantId, login.UserId,
                 parsed.To.Concat(parsed.Cc).Concat(parsed.Bcc).Select(a => new MailboxAddress(a.Name, a.Address)), ct);
-        }
-
-        var routing = await sp.GetRequiredService<RoutingEngine>().EvaluateAsync(login.TenantId, BlueMail.Domain.Tenants.RoutingDirection.Outbound,
-            new RoutedMessage(from, recipients, parsed.Subject, parsed.Root.Walk().Any(p => p.IsAttachment)), ct);
-        if (routing.Any(a => a.Type == "REJECT"))
-        {
-            return new SubmissionReply(550, "5.7.1", "Blocked by the organisation's policy");
         }
 
         // 2. Our recipients get it directly, through their own rules; the rest go to the outbound queue.
@@ -233,23 +241,42 @@ public sealed class RawSubmission(IServiceProvider sp, BlueMailDbContext db, PgM
                 continue;
             }
 
+            var missed = false;
             foreach (var mb in verdict.Mailboxes.Where(mb => mb != access.MailboxId))
             {
-                if (await OutgoingDispatcher.HasMessageAsync(db, r.TenantId, mb, rfcId, ct))
+                try
                 {
-                    continue;
-                }
+                    if (await OutgoingDispatcher.HasMessageAsync(db, r.TenantId, mb, rfcId, ct))
+                    {
+                        continue;
+                    }
 
-                var rules = sp.GetRequiredService<Rules.MailboxRules>();
-                var s = new MemoryStream(forRecipients, writable: false);
-                var facts = MessageFacts.Extract(MimeMessage.Parse(s), s);
-                var incoming = new Rules.IncomingMessage(facts, forRecipients, from, DateTimeOffset.UtcNow, IsSpam: false, SpamIsFinal: false);
-                var plan = await rules.PlanAsync(r.TenantId, mb, [rcpt], incoming, ct);
-                s.Position = 0;
-                var stored = await store.DeliverAsync(new DeliveryRequest(r.TenantId, s, facts, [plan.Delivery], incoming.ReceivedAt, AttachmentStatus: scan.Statuses), ct);
-                await rules.AfterDeliveryAsync(r.TenantId, mb, plan, incoming, stored[0].ThreadId, stored[0].MessageId);
+                    var rules = sp.GetRequiredService<Rules.MailboxRules>();
+                    var s = new MemoryStream(forRecipients, writable: false);
+                    var facts = MessageFacts.Extract(MimeMessage.Parse(s), s);
+                    var incoming = new Rules.IncomingMessage(facts, forRecipients, from, DateTimeOffset.UtcNow, IsSpam: false, SpamIsFinal: false);
+                    var plan = await rules.PlanAsync(r.TenantId, mb, [rcpt], incoming, ct);
+                    s.Position = 0;
+                    var stored = await store.DeliverAsync(new DeliveryRequest(r.TenantId, s, facts, [plan.Delivery], incoming.ReceivedAt, AttachmentStatus: scan.Statuses), ct);
+                    await rules.AfterDeliveryAsync(r.TenantId, mb, plan, incoming, stored[0].ThreadId, stored[0].MessageId);
+                }
+                catch (Exception ex)
+                {
+                    log.LogError(ex, "Submission from {User}: mailbox {Mailbox} did not take the message", login.Email, mb);
+                    db.ChangeTracker.Clear();
+                    stuck ??= ex;
+                    missed = true;
+                }
             }
 
+            if (missed)
+            {
+                const string problem = "451 4.3.0 The mailbox could not take the message";
+                failed.Add(new DsnRecipient(rcpt, DsnAction.Failed, "4.3.0", settings.MailHostname, problem, DateTimeOffset.UtcNow));
+                continue;
+            }
+
+            reached++;
             await OutgoingDispatcher.LogAsync(db, login.TenantId, rfcId, from, rcpt, forRecipients.Length, MailDirection.Internal, MailLogStatus.Delivered,
                 "250 2.0.0 delivered internally", ct);
         }
@@ -270,6 +297,27 @@ public sealed class RawSubmission(IServiceProvider sp, BlueMailDbContext db, PgM
             var outgoing = string.IsNullOrWhiteSpace(footer) ? forRecipients : WithFooter(forRecipients, footer);
             var signed = await OutgoingDispatcher.SignAsync(sp, login.TenantId, from, outgoing, ct);
             await OutgoingDispatcher.QueueAsync(sp, login.TenantId, null, login.UserId, from, rfcId, signed, external, ct);
+        }
+
+        // One mailbox that fails keeps nobody else from their copy (BUG-508). Nobody reached: the program tries again. Otherwise the message
+        // is accepted and its sender hears about that recipient, as from any other server.
+        if (stuck is not null && reached == 0 && external.Count == 0)
+        {
+            throw new InvalidOperationException("No recipient's mailbox took the message", stuck);
+        }
+
+        foreach (var f in failed)
+        {
+            await OutgoingDispatcher.LogAsync(db, login.TenantId, rfcId, from, f.Address, forRecipients.Length, MailDirection.Internal, MailLogStatus.Bounced, "451 4.3.0 The mailbox could not take the message", ct);
+        }
+
+        if (failed.Count > 0)
+        {
+            var now = DateTimeOffset.UtcNow;
+            var id = $"dsn-f-{Guid.NewGuid():N}@{settings.MailHostname}";
+            var locale = await db.Users.IgnoreQueryFilters().Where(u => u.Id == login.UserId).Select(u => u.Locale).FirstOrDefaultAsync(ct);
+            var notice = DsnBuilder.Build(settings.MailHostname, login.Email, locale, parsed.Subject ?? "", rfcId, DsnBuilder.HeadersOf(forSent), failed, now, id, now);
+            await OutgoingDispatcher.DeliverRawAsync(store, login.TenantId, notice, new MailboxDelivery(access.MailboxId, [SystemLabels.Inbox, SystemLabels.CategoryPrimary]), ct);
         }
 
         return SubmissionReply.Accepted(rfcId);

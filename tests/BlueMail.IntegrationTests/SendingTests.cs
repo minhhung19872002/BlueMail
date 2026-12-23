@@ -164,6 +164,54 @@ public class SendingTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task A_mailbox_that_fails_does_not_stop_a_submission_and_a_refused_one_leaves_no_sent_copy()
+    {
+        var lan = await Db(db => db.Users.IgnoreQueryFilters().SingleAsync(u => u.PrimaryEmail == "lan@bluemail.test"));
+        var stuck = await Db(db => db.Mailboxes.IgnoreQueryFilters().Where(m => db.Users.IgnoreQueryFilters().Any(u => u.Id == m.OwnerId && u.PrimaryEmail == "mei@bluemail.test")).Select(m => m.Id).SingleAsync());
+        await using var scope = stack.BlueIdApi.Services.CreateAsyncScope();
+        var submit = ActivatorUtilities.CreateInstance<RawSubmission>(scope.ServiceProvider);
+        var login = new BlueMail.Application.Features.MailAccess.MailLogin(lan.Id, lan.TenantId, lan.PrimaryEmail, "", null, null);
+        async Task<string> Send(int code, string subject, params string[] to)
+        {
+            var id = Guid.NewGuid().ToString("N") + "@bluemail.test";
+            var reply = await submit.SubmitAsync(login, to, new MemoryStream(Encoding.ASCII.GetBytes(
+                $"From: lan@bluemail.test\r\nTo: {string.Join(", ", to)}\r\nSubject: {subject}\r\nMessage-ID: <{id}>\r\n\r\nx\r\n")), CancellationToken.None);
+            reply.Code.Should().Be(code, reply.Text);
+            return id;
+        }
+
+        // BUG-508: those after such a mailbox, the outside ones included, got nothing as long as it failed.
+        string rfc;
+        await using (await stack.RefuseWritesAsync(stuck))
+        {
+            rfc = await Send(250, "stuck", "mei@bluemail.test", "hoa@bluemail.test", "after@partner.test");
+            var alone = () => Send(250, "alone", "mei@bluemail.test");
+            await alone.Should().ThrowAsync<InvalidOperationException>("nobody has it: the program tries again");
+        }
+
+        (await CountMessages("mei@bluemail.test", rfc, "INBOX"), await CountMessages("hoa@bluemail.test", rfc, "INBOX")).Should().Be((0, 1));
+        (await Db(db => db.OutboundMessages.IgnoreQueryFilters().CountAsync(m => m.RfcMessageId == rfc))).Should().Be(1);
+        (await Db(db => db.Messages.IgnoreQueryFilters().CountAsync(m => m.Subject == "Delivery Status Notification (Failure)" && m.InReplyTo == rfc))).Should().Be(1);
+
+        // BUG-509: refused by the organisation's rule, yet a copy in Sent said it went out.
+        using var admin = await Client("lan@bluemail.test");
+        var word = "refuse-" + Guid.NewGuid().ToString("N")[..8];
+        var rule = (await Data(await admin.PostAsJsonAsync("/api/v1/admin/routing-rules", new
+        {
+            name = word, direction = "OUTBOUND", condition = new { subjectContains = word }, action = new { type = "REJECT" }, isEnabled = true,
+        }))).GetGuid();
+        try
+        {
+            var refused = await Send(550, word, "hoa@bluemail.test");
+            (await CountMessages("lan@bluemail.test", refused, "SENT")).Should().Be(0);
+        }
+        finally
+        {
+            (await admin.DeleteAsync($"/api/v1/admin/routing-rules/{rule}")).EnsureSuccessStatusCode();
+        }
+    }
+
+    [Fact]
     public async Task A_mailbox_that_cannot_take_the_message_keeps_nobody_else_from_theirs()
     {
         // BUG-503: the recipients after it, outside ones too, waited for it as long as it failed, and in the end got nothing.

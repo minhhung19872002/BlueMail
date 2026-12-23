@@ -20,6 +20,7 @@
 - Sau BUG-250..258: fuzz `smtp` 60 giây (seed 20261221), `imap` và `dkim` 90 giây (seed 20261222) sạch; interop DKIM với dkimpy 10/10.
 - Fuzz 17 đích × 240 giây với seed 20261221 sạch (2026-12-21, sau BUG-360..366, gồm MX đổi thứ tự feedback).
 - Fuzz 17 đích × 30 giây với seed 20261220 sạch (2026-12-20); e2e đủ bộ (trừ org-apps, migration-real) xanh ở 1366/375 px sau react-router 7.
+- BUG-508..510: gửi bằng ứng dụng thư: một hộp thư hỏng không còn chặn người khác; thư bị quy tắc từ chối không còn nằm trong Đã gửi; biên nhận giao hỏng được gửi lại.
 - BUG-501..507: thư, thông báo quản trị và lời mời họp gửi cho nhiều người mà hỏng giữa chừng không còn bị trùng hay bị thiếu người nhận (thư từ ngoài vào, gửi bằng ứng dụng thư, gửi từ web, mời họp), kể cả khi Valkey hỏng. `BlueMail.Mx` có test tích hợp đầu tiên (`MxDeliveryTests`).
 - BUG-500: xoá vĩnh viễn một người không còn sót bản xuất dữ liệu vừa dựng xong.
 - BUG-498..499: một mục hỏng không còn chặn việc của người khác: báo cáo DMARC (chữ ký DKIM hỏng), quy tắc lưu giữ và tự lưu trữ (lỗi ở một hộp thư).

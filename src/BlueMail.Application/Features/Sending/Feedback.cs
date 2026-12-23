@@ -408,11 +408,20 @@ public sealed class FeedbackProcessor(IServiceProvider sp, BlueMailDbContext db,
                 await db.SaveChangesAsync(ct);
             }
             else if (msg.NotifySuccess && await FirstReceiptAsync(msg, report.Recipients
-                         .Where(r => r.Action is "delivered" or "relayed" or "expanded" && allowed.Contains(r.Address)).Select(r => r.Address), ct))
+                         .Where(r => r.Action is "delivered" or "relayed" or "expanded" && allowed.Contains(r.Address)).Select(r => r.Address), ct) is { } receipts)
             {
                 // Outlook "Request a delivery receipt": the remote server's success notice is the receipt (RFC 3464), once for each
                 // recipient it may speak for (BUG-362: any number of them went to the Inbox).
-                await DeliverToSenderAsync(msg, raw, authResultsJson, attachmentStatus, ct);
+                try
+                {
+                    await DeliverToSenderAsync(msg, raw, authResultsJson, attachmentStatus, ct);
+                }
+                catch when (receipts.Length > 0)
+                {
+                    await sp.GetRequiredService<StackExchange.Redis.IConnectionMultiplexer>().GetDatabase().KeyDeleteAsync(receipts); // not given: the remote server tries again (BUG-510)
+                    throw;
+                }
+
                 return 1;
             }
         }
@@ -451,19 +460,31 @@ public sealed class FeedbackProcessor(IServiceProvider sp, BlueMailDbContext db,
             """, ct);
     }
 
-    /// <summary>Whether a success notice names a recipient not reported delivered before (kept 30 days).</summary>
-    private async Task<bool> FirstReceiptAsync(OutboundMessage msg, IEnumerable<string> delivered, CancellationToken ct)
+    /// <summary>
+    /// The marks set (kept 30 days) when a success notice names a recipient not reported delivered before; null when it names none.
+    /// Empty without Valkey.
+    /// </summary>
+    private async Task<StackExchange.Redis.RedisKey[]?> FirstReceiptAsync(OutboundMessage msg, IEnumerable<string> delivered, CancellationToken ct)
     {
         var valkey = sp.GetService<StackExchange.Redis.IConnectionMultiplexer>();
         var first = false;
+        var marks = new List<StackExchange.Redis.RedisKey>();
         foreach (var rcpt in delivered.Select(r => r.ToLowerInvariant()).Distinct())
         {
             ct.ThrowIfCancellationRequested();
-            first |= valkey is null || await valkey.GetDatabase().StringSetAsync($"bm:dsnok:{msg.Id:N}:{rcpt}", "1", TimeSpan.FromDays(30),
-                StackExchange.Redis.When.NotExists);
+            var mark = (StackExchange.Redis.RedisKey)$"bm:dsnok:{msg.Id:N}:{rcpt}";
+            if (valkey is null)
+            {
+                first = true;
+            }
+            else if (await valkey.GetDatabase().StringSetAsync(mark, "1", TimeSpan.FromDays(30), StackExchange.Redis.When.NotExists))
+            {
+                first = true;
+                marks.Add(mark);
+            }
         }
 
-        return first;
+        return first ? [.. marks] : null;
     }
 
     /// <summary>

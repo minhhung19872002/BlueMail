@@ -243,6 +243,13 @@ public partial class DeliverabilityTests(StackFixture stack)
         {
             var processor = scope.ServiceProvider.GetRequiredService<FeedbackProcessor>();
             await processor.HandleAsync(Report("other", "delivered", "2.0.0", $"someone-{tag}@partner.test"), target, default);
+
+            // BUG-510: a receipt whose delivery failed was counted as given, and the next try of the remote server was dropped.
+            await using (await stack.RefuseWritesAsync(copy.MailboxId))
+            {
+                await FluentActions.Awaiting(() => processor.HandleAsync(Report("ok", "delivered", "2.0.0", $"bad-{tag}@partner.test"), target, default)).Should().ThrowAsync<Exception>();
+            }
+
             for (var i = 0; i < 3; i++)
             {
                 await processor.HandleAsync(Report("ok" + i, "delivered", "2.0.0", $"bad-{tag}@partner.test"), target, default);
