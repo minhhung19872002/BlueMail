@@ -1,5 +1,6 @@
 using BlueMail.Application.Common;
 using BlueMail.Domain.Contacts;
+using BlueMail.Infrastructure.Audit;
 using BlueMail.Infrastructure.Persistence;
 using FluentValidation;
 using MediatR;
@@ -59,7 +60,7 @@ public sealed class SetContactShareValidator : AbstractValidator<SetContactShare
     public SetContactShareValidator() => RuleFor(x => x.Email).NotEmpty().MaximumLength(320).EmailAddress();
 }
 
-public sealed class SetContactShareHandler(BlueMailDbContext db, ICurrentUser me, IMediator mediator) : IRequestHandler<SetContactShareCommand, ContactSharesDto>
+public sealed class SetContactShareHandler(BlueMailDbContext db, ICurrentUser me, IMediator mediator, AuditWriter audit) : IRequestHandler<SetContactShareCommand, ContactSharesDto>
 {
     public async Task<ContactSharesDto> Handle(SetContactShareCommand c, CancellationToken ct)
     {
@@ -95,6 +96,12 @@ public sealed class SetContactShareHandler(BlueMailDbContext db, ICurrentUser me
         }
 
         await db.SaveChangesAsync(ct);
+        if ((row is null) == c.Shared)
+        {
+            await audit.WriteAsync(new AuditEntry("contacts.share", Domain.Audit.AuditResult.Success, me.TenantId, me.UserId, me.Email, me.Ip, me.UserAgent, "user", grantee.ToString(),
+                NewValueJson: System.Text.Json.JsonSerializer.Serialize(new { email, shared = c.Shared })), ct); // BUG-523
+        }
+
         return await mediator.Send(new ListContactSharesQuery(), ct);
     }
 }

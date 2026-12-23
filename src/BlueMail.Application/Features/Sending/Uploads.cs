@@ -5,6 +5,7 @@ using BlueMail.Infrastructure.Persistence;
 using BlueMail.MailStore;
 using BlueMail.Scanner;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 
 namespace BlueMail.Application.Features.Sending;
 
@@ -15,7 +16,8 @@ public sealed record UploadInfo(Guid Id, string FileName, string ContentType, lo
 /// stored offset, so a resumed upload never duplicates or skips bytes. When the last byte arrives the file is
 /// scanned (BlueMail.Scanner, tenant policy for blocked extensions).
 /// </summary>
-public sealed class UploadService(BlueMailDbContext db, UploadStore store, IFileScanner scanner, ICurrentUser me, Admin.Policies.PolicyService policies)
+public sealed class UploadService(BlueMailDbContext db, UploadStore store, IFileScanner scanner, ICurrentUser me, Admin.Policies.PolicyService policies,
+    ILogger<UploadService> log)
 {
     public const long MaxFileBytes = 2L * 1024 * 1024 * 1024;
     public const int MaxOpenUploads = 200;
@@ -254,7 +256,16 @@ public sealed class UploadService(BlueMailDbContext db, UploadStore store, IFile
         var u = await Find(id, ct);
         u.DeletedAt = DateTimeOffset.UtcNow;
         await db.SaveChangesAsync(ct);
-        await store.DeleteAsync(u.TenantId, u.Id, u.Chunks, ct);
+        try
+        {
+            await store.DeleteAsync(u.TenantId, u.Id, CancellationToken.None);
+            await db.Uploads.IgnoreQueryFilters().Where(x => x.Id == u.Id).ExecuteUpdateAsync(x => x.SetProperty(y => y.Chunks, 0), CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            // Deleted for the person already; the collector removes what is still stored of a deleted upload (BUG-524).
+            log.LogWarning(ex, "The content of deleted upload {Upload} is still stored; the collector removes it", u.Id);
+        }
     }
 
     private async Task<Upload> Find(Guid id, CancellationToken ct) =>

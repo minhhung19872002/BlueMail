@@ -787,12 +787,21 @@ public sealed class SetActiveForwardingHandler(BlueMailDbContext db, ICurrentUse
 
 public sealed record DeleteForwardingCommand(Guid Id) : IRequest<Unit>;
 
-public sealed class DeleteForwardingHandler(BlueMailDbContext db, ICurrentUser me) : IRequestHandler<DeleteForwardingCommand, Unit>
+public sealed class DeleteForwardingHandler(BlueMailDbContext db, ICurrentUser me, AuditWriter audit) : IRequestHandler<DeleteForwardingCommand, Unit>
 {
     public async Task<Unit> Handle(DeleteForwardingCommand c, CancellationToken ct)
     {
+        var row = await db.ForwardingAddresses.AsNoTracking().Where(f => f.Id == c.Id && f.UserId == me.UserId).Select(f => new { f.TargetEmail, f.IsActive }).FirstOrDefaultAsync(ct);
         var n = await db.ForwardingAddresses.Where(f => f.Id == c.Id && f.UserId == me.UserId)
             .ExecuteUpdateAsync(f => f.SetProperty(x => x.DeletedAt, DateTimeOffset.UtcNow).SetProperty(x => x.IsActive, false), ct);
-        return n == 0 ? throw AppException.NotFound("not_found") : Unit.Value;
+        if (row is null || n == 0)
+        {
+            throw AppException.NotFound("not_found");
+        }
+
+        // It also ends a forward that was on: recorded, as its start was (BUG-523).
+        await audit.WriteAsync(new AuditEntry("forwarding.delete", AuditResult.Success, me.TenantId, me.UserId, me.Email, me.Ip, me.UserAgent, "forwarding", row.TargetEmail,
+            NewValueJson: JsonSerializer.Serialize(new { active = row.IsActive })), ct);
+        return Unit.Value;
     }
 }

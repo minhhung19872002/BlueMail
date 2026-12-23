@@ -1070,6 +1070,12 @@ public partial class RulesTests(StackFixture stack)
 
         sent.Should().Be(AddForwardingHandler.MaxCodesPerDay, "codes stop at the day's limit");
         (await api.DeleteAsync($"/api/v1/mail/forwarding/{id}")).EnsureSuccessStatusCode();
+        await using (var scope = stack.ApiScope())
+        {
+            (await scope.ServiceProvider.GetRequiredService<BlueMailDbContext>().AuditLogs.IgnoreQueryFilters()
+                .CountAsync(a => a.Action == "forwarding.delete" && a.EntityId == target)).Should().Be(1, "the end of a forward is recorded as its start is (BUG-523)");
+        }
+
         for (var i = 1; i < AddForwardingHandler.MaxNewPerDay; i++)
         {
             var other = (await Data(await api.PostAsJsonAsync("/api/v1/mail/forwarding", new { targetEmail = $"fw{i}.{sub:N}@partner.test" }))).GetGuid();

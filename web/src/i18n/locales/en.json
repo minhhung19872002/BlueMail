@@ -1904,6 +1904,7 @@
     "download": "Download",
     "expired": "Expired",
     "until": "until {at}",
+    "incomplete": "Not complete: see INCOMPLETE.txt in the file",
     "kinds": {
       "USER_DATA": "User data",
       "E_DISCOVERY": "eDiscovery",

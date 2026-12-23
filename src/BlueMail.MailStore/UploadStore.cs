@@ -93,11 +93,24 @@ public abstract class ChunkedObjectStore(IAmazonS3 s3, TenantKeyProvider keys, s
         return ms.ToArray();
     }
 
-    public async Task DeleteAsync(Guid tenantId, Guid uploadId, int chunks, CancellationToken ct)
+    /// <summary>
+    /// Removes everything stored of the file, whatever its row says: a part stored by a request or a job that failed right after is
+    /// counted nowhere (BUG-524). Again on a file already removed does nothing.
+    /// </summary>
+    public async Task DeleteAsync(Guid tenantId, Guid fileId, CancellationToken ct)
     {
-        for (var i = 0; i < chunks; i++)
+        var request = new ListObjectsV2Request { BucketName = bucket, Prefix = $"{prefix}/{tenantId:N}/{fileId:N}/" };
+        ListObjectsV2Response page;
+        do
         {
-            await s3.DeleteObjectAsync(bucket, Key(tenantId, uploadId, i), ct);
+            page = await s3.ListObjectsV2Async(request, ct);
+            foreach (var o in page.S3Objects ?? [])
+            {
+                await s3.DeleteObjectAsync(bucket, o.Key, ct);
+            }
+
+            request.ContinuationToken = page.NextContinuationToken;
         }
+        while (page.IsTruncated == true);
     }
 }

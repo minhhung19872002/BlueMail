@@ -72,8 +72,10 @@ public sealed class ComplianceWorker(IServiceScopeFactory scopes, ILogger<Compli
         var path = Path.Combine(Path.GetTempPath(), "bm-export-" + export.Id.ToString("N") + ".zip");
         try
         {
-            await BuildAsync(scope.ServiceProvider, export, path, ct);
+            var incomplete = await BuildAsync(scope.ServiceProvider, export, path, ct);
             var exports = scope.ServiceProvider.GetRequiredService<ExportStore>();
+            // From here on something may be stored: housekeeping removes it when the job does not end well (BUG-524).
+            await db.DataExports.IgnoreQueryFilters().Where(e => e.Id == export.Id).ExecuteUpdateAsync(e => e.SetProperty(x => x.Chunks, 1), ct);
             var chunks = await exports.PutFileAsync(export.TenantId, export.Id, path, ct);
             string sha;
             await using (var f = File.OpenRead(path))
@@ -84,12 +86,12 @@ public sealed class ComplianceWorker(IServiceScopeFactory scopes, ILogger<Compli
             var size = new FileInfo(path).Length;
             // Only a job still running is done: one cancelled meanwhile (its person erased, BUG-276) keeps no files.
             var finished = await db.DataExports.IgnoreQueryFilters().Where(e => e.Id == export.Id && e.Status == JobStatus.Running).ExecuteUpdateAsync(e => e
-                .SetProperty(x => x.Status, JobStatus.Done).SetProperty(x => x.Chunks, chunks).SetProperty(x => x.SizeBytes, size).SetProperty(x => x.Sha256, sha)
+                .SetProperty(x => x.Status, JobStatus.Done).SetProperty(x => x.Error, incomplete ? "export_incomplete" : null).SetProperty(x => x.Chunks, chunks).SetProperty(x => x.SizeBytes, size).SetProperty(x => x.Sha256, sha)
                 .SetProperty(x => x.FinishedAt, DateTimeOffset.UtcNow).SetProperty(x => x.ExpiresAt, DateTimeOffset.UtcNow + ExportLifetime)
                 .SetProperty(x => x.LockedUntil, (DateTimeOffset?)null), ct);
             if (finished == 0)
             {
-                await exports.DeleteAsync(export.TenantId, export.Id, chunks, ct);
+                await exports.DeleteAsync(export.TenantId, export.Id, ct);
             }
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
@@ -106,7 +108,8 @@ public sealed class ComplianceWorker(IServiceScopeFactory scopes, ILogger<Compli
         return true;
     }
 
-    private static async Task BuildAsync(IServiceProvider sp, DataExport export, string path, CancellationToken ct)
+    /// <summary>True when the file lacks something; its INCOMPLETE.txt says what.</summary>
+    private static async Task<bool> BuildAsync(IServiceProvider sp, DataExport export, string path, CancellationToken ct)
     {
         var db = sp.GetRequiredService<BlueMailDbContext>();
         var builder = sp.GetRequiredService<ExportBuilder>();
@@ -130,9 +133,11 @@ public sealed class ComplianceWorker(IServiceScopeFactory scopes, ILogger<Compli
             {
                 case ExportKind.UserData:
                     await builder.UserDataAsync(zip, export.TenantId, export.SubjectUserId!.Value, "", Tick, ct);
+                    await builder.FinishAsync(zip, ct);
                     break;
                 case ExportKind.Tenant:
                     await builder.TenantAsync(zip, export.TenantId, Tick, ct);
+                    await builder.FinishAsync(zip, ct);
                     break;
                 case ExportKind.EDiscovery:
                     {
@@ -149,6 +154,7 @@ public sealed class ComplianceWorker(IServiceScopeFactory scopes, ILogger<Compli
         }
 
         await db.DataExports.IgnoreQueryFilters().Where(e => e.Id == export.Id).ExecuteUpdateAsync(e => e.SetProperty(x => x.Done, done), ct);
+        return builder.Incomplete;
     }
 
     /// <summary>The newest <paramref name="max"/> messages that match, hidden ones too, and whether there are more.</summary>
@@ -225,12 +231,19 @@ public sealed class ComplianceWorker(IServiceScopeFactory scopes, ILogger<Compli
         await store.ExpungeReleasedAsync(20_000, ct);
 
         var exports = sp.GetRequiredService<ExportStore>();
-        foreach (var e in await db.DataExports.IgnoreQueryFilters().Where(e => e.Status == JobStatus.Done && e.ExpiresAt < DateTimeOffset.UtcNow && e.Chunks > 0)
+        foreach (var e in await db.DataExports.IgnoreQueryFilters().Where(e => e.Chunks > 0
+                         && ((e.Status == JobStatus.Done && e.ExpiresAt < DateTimeOffset.UtcNow) || e.Status == JobStatus.Failed || e.Status == JobStatus.Cancelled))
                      .OrderBy(e => e.ExpiresAt).Take(100).ToListAsync(ct))
         {
-            await exports.DeleteAsync(e.TenantId, e.Id, e.Chunks, ct);
-            e.Chunks = 0;
-            await db.SaveChangesAsync(ct);
+            try
+            {
+                await exports.DeleteAsync(e.TenantId, e.Id, ct);
+                await db.DataExports.IgnoreQueryFilters().Where(x => x.Id == e.Id).ExecuteUpdateAsync(x => x.SetProperty(y => y.Chunks, 0), ct);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                log.LogError(ex, "The files of export {Export} could not be removed; again at the next run", e.Id);
+            }
         }
     }
 }

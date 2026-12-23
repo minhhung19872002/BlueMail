@@ -20,6 +20,11 @@
 - Sau BUG-250..258: fuzz `smtp` 60 giây (seed 20261221), `imap` và `dkim` 90 giây (seed 20261222) sạch; interop DKIM với dkimpy 10/10.
 - Fuzz 17 đích × 240 giây với seed 20261221 sạch (2026-12-21, sau BUG-360..366, gồm MX đổi thứ tự feedback).
 - Fuzz 17 đích × 30 giây với seed 20261220 sạch (2026-12-20); e2e đủ bộ (trừ org-apps, migration-real) xanh ở 1366/375 px sau react-router 7.
+- BUG-524: nội dung của bản xuất thất bại và tệp tải lên đã xoá không còn nằm lại trong kho.
+- BUG-523: chia sẻ lịch, chia sẻ danh bạ và xoá địa chỉ chuyển tiếp được ghi vào nhật ký. Chờ quyết định: chuyển tiếp và trả lời tự động do quản trị đặt cho người nghỉ việc dừng khi hộp thư của người đó được chuyển thành hộp thư chung (D43 chỉ nói lúc BlueID tắt người đó); muốn chạy tiếp thì phải có chỗ để quản trị xem và tắt.
+- BUG-522: việc quản trị đã lưu luôn có trong nhật ký, kể cả khi người làm đóng trang ngay lúc đó.
+- BUG-521: lệnh giữ pháp lý được đặt và gỡ trọn vẹn hoặc không gì cả; chuyển phòng ban kèm luôn việc giữ thư.
+- BUG-520: một thư hỏng trong kho không còn làm hỏng cả bản xuất dữ liệu; bản xuất nói rõ thiếu thư nào.
 - BUG-519: Valkey mất kết nối không còn làm hỏng việc quản trị đã lưu hay làm mất dòng kiểm toán.
 - BUG-515..518: thu hồi thư, các bước khi nghỉ việc, nhả thư cách ly và báo cáo lừa đảo không còn bỏ dở hay mất dấu khi một hộp thư lỗi; việc đã làm luôn có kiểm toán.
 - BUG-514: chuyển danh bạ từ đám mây, một liên hệ hỏng không còn kéo theo nhóm của người khác, và lần chạy sau lấy lại nó. Fuzz 8 bộ phân tích 60 giây với seed mới: không lỗi. Không gói NuGet (Api, Mx, Imap) hay npm nào có lỗ hổng đã công bố.

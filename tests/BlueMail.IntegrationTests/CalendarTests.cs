@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using BlueMail.IntegrationTests.Infrastructure;
+using BlueMail.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -669,6 +670,14 @@ public class CalendarTests(StackFixture stack)
         await Data(await sofia.PutAsJsonAsync("/api/v1/calendar/shares", new { email = "tomas@acme.test", permission = "NONE" }));
         (await tomas.GetAsync(range + $"&owner={sofiaId}")).StatusCode.Should().Be(HttpStatusCode.NotFound);
         (await sofia.PutAsJsonAsync("/api/v1/calendar/shares", new { email = "minh@bluemail.test", permission = "VIEW" })).StatusCode.Should().Be(HttpStatusCode.NotFound);
+        await using (var scope = stack.ApiScope())
+        {
+            // BUG-523: who let whom into a calendar was in no log.
+            (await scope.ServiceProvider.GetRequiredService<BlueMailDbContext>().AuditLogs.IgnoreQueryFilters()
+                    .Where(a => a.Action == "calendar.share" && a.UserId == sofiaId && a.EntityId == tomasId.ToString()).OrderByDescending(a => a.Id).Take(3).Select(a => a.NewValue).ToListAsync())
+                .Select(v => JsonDocument.Parse(v!).RootElement.GetProperty("permission").GetString()).Should().Equal("NONE", "EDIT", "VIEW");
+        }
+
         (await sofia.PutAsJsonAsync("/api/v1/calendar/shares", new { email = "sofia@acme.test", permission = "VIEW" })).StatusCode.Should().Be(HttpStatusCode.BadRequest);
     }
 

@@ -90,6 +90,14 @@ public sealed class BlobStore(IAmazonS3 s3, TenantKeyProvider keys)
 
     public const int ReadAttempts = 3;
 
+    /// <summary>
+    /// <see cref="ReadAsync"/> failed because of the storage or this content (gone, damaged, a lost block, no answer), not the caller. One
+    /// such content must not stop a job over many; many in a row mean the storage is away.
+    /// </summary>
+    public static bool IsReadFailure(Exception e) =>
+        e is AmazonS3Exception or HttpIOException or HttpRequestException or EndOfStreamException or InvalidDataException
+            or System.Security.Cryptography.CryptographicException;
+
     private async Task ReadOnceAsync(Guid tenantId, byte[] sha256, Stream output, long offset, long? length, CancellationToken ct)
     {
         if (length <= 0)

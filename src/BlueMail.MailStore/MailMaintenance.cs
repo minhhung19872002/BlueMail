@@ -109,7 +109,7 @@ public sealed partial class PgMailStore
         }
 
         var c = await OpenConnAsync(ct);
-        await using var cmd = new NpgsqlCommand("SELECT compliance.f_recompute_hold_counts(@t, @mb)", c);
+        await using var cmd = new NpgsqlCommand("SELECT compliance.f_recompute_hold_counts(@t, @mb)", c) { CommandTimeout = 600 }; // a whole department's mail
         cmd.Parameters.AddWithValue("t", tenantId);
         cmd.Parameters.AddWithValue("mb", mailboxIds.ToArray());
         return (int)(await cmd.ExecuteScalarAsync(ct))!;

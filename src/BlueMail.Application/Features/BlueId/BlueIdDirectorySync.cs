@@ -705,6 +705,8 @@ public sealed class BlueIdDirectorySync(BlueMailDbContext db, BlueIdDirectoryMir
         }
 
         await SyncAliasesAsync(tenantId, userId, email, u, ct);
+        // One transaction: a move stored without its holds was never seen as a move again, and the mail stayed unprotected (BUG-521).
+        await using var tx = unitChanged && db.Database.CurrentTransaction is null ? await db.Database.BeginTransactionAsync(ct) : null;
         await db.SaveChangesAsync(ct);
         if (unitChanged)
         {
@@ -712,6 +714,10 @@ public sealed class BlueIdDirectorySync(BlueMailDbContext db, BlueIdDirectoryMir
             var boxes = await db.Mailboxes.IgnoreQueryFilters().Where(m => m.TenantId == tenantId && m.OwnerId == userId && m.DeletedAt == null)
                 .Select(m => m.Id).ToListAsync(ct);
             await store.RecomputeHoldCountsAsync(tenantId, boxes, ct);
+            if (tx is not null)
+            {
+                await tx.CommitAsync(ct);
+            }
         }
 
         // The licence decides whether the mailbox may be used (docs/13 3.4); the mail stays either way.

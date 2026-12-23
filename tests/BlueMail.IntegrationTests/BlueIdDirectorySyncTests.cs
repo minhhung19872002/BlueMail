@@ -200,8 +200,24 @@ public sealed class BlueIdDirectorySyncTests(StackFixture stack)
         Task<int> Held() => Db(db => db.Messages.IgnoreQueryFilters().CountAsync(m => m.TenantId == tenantId && m.MailboxId == mailbox && m.LegalHoldCount > 0));
         (await Held()).Should().Be(1);
 
+        // BUG-521: a move whose holds could not be brought in line is not stored, so the next round does both.
+        var refusal = "move_" + Guid.NewGuid().ToString("N")[..8];
+        await stack.SqlAsync($"""
+            CREATE FUNCTION mail.{refusal}() RETURNS trigger LANGUAGE plpgsql AS $f$ BEGIN RAISE EXCEPTION 'refused'; END $f$;
+            CREATE TRIGGER {refusal} BEFORE UPDATE ON mail.messages FOR EACH ROW WHEN (NEW.mailbox_id = '{mailbox}') EXECUTE FUNCTION mail.{refusal}();
+            """);
         stack.BlueId.PutUser(lan with { OrgUnitId = sales, ManagerId = null });
         stack.BlueId.RemoveOrgUnit(tid, hanoi);
+        try
+        {
+            await SyncAsync(tid);
+            (await Held()).Should().Be(1);
+        }
+        finally
+        {
+            await stack.SqlAsync($"DROP TRIGGER {refusal} ON mail.messages; DROP FUNCTION mail.{refusal}();");
+        }
+
         (await SyncAsync(tid)).OrgUnits.Should().Be(2);
         (await Db(db => db.Users.IgnoreQueryFilters().Where(u => u.Id == userId).Select(u => u.OrgUnitId).SingleAsync())).Should().Be(BlueIdKeys.Of(sales));
         (await Db(db => db.Users.IgnoreQueryFilters().Where(u => u.Id == userId).Select(u => u.ManagerSub).SingleAsync())).Should().BeNull();

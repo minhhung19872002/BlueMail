@@ -1,5 +1,6 @@
 using BlueMail.Application.Common;
 using BlueMail.Domain.Calendar;
+using BlueMail.Infrastructure.Audit;
 using BlueMail.Infrastructure.Persistence;
 using FluentValidation;
 using MediatR;
@@ -70,7 +71,7 @@ public sealed class SetCalendarShareValidator : AbstractValidator<SetCalendarSha
     }
 }
 
-public sealed class SetCalendarShareHandler(BlueMailDbContext db, ICurrentUser me, IMediator mediator) : IRequestHandler<SetCalendarShareCommand, CalendarSharesDto>
+public sealed class SetCalendarShareHandler(BlueMailDbContext db, ICurrentUser me, IMediator mediator, AuditWriter audit) : IRequestHandler<SetCalendarShareCommand, CalendarSharesDto>
 {
     public async Task<CalendarSharesDto> Handle(SetCalendarShareCommand c, CancellationToken ct)
     {
@@ -84,6 +85,7 @@ public sealed class SetCalendarShareHandler(BlueMailDbContext db, ICurrentUser m
         }
 
         var row = await db.CalendarShares.FirstOrDefaultAsync(s => s.OwnerUserId == me.UserId && s.GranteeUserId == grantee, ct);
+        var old = row?.Permission ?? CalendarPermissions.None;
         if (c.Permission == CalendarPermissions.None)
         {
             if (row is not null)
@@ -110,6 +112,13 @@ public sealed class SetCalendarShareHandler(BlueMailDbContext db, ICurrentUser m
         }
 
         await db.SaveChangesAsync(ct);
+        if (old != c.Permission)
+        {
+            // Who let whom into a calendar, as every other way to a person's data (BUG-523).
+            await audit.WriteAsync(new AuditEntry("calendar.share", Domain.Audit.AuditResult.Success, me.TenantId, me.UserId, me.Email, me.Ip, me.UserAgent, "user", grantee.ToString(),
+                System.Text.Json.JsonSerializer.Serialize(new { permission = old }), System.Text.Json.JsonSerializer.Serialize(new { email, permission = c.Permission })), ct);
+        }
+
         return await mediator.Send(new ListCalendarSharesQuery(), ct);
     }
 }

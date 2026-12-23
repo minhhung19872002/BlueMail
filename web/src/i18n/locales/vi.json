@@ -1904,6 +1904,7 @@
     "download": "Tải xuống",
     "expired": "Hết hạn",
     "until": "đến {at}",
+    "incomplete": "Chưa đầy đủ: xem INCOMPLETE.txt trong tệp",
     "kinds": {
       "USER_DATA": "Dữ liệu người dùng",
       "E_DISCOVERY": "eDiscovery",

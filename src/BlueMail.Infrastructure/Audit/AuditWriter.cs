@@ -33,6 +33,11 @@ public sealed class AuditWriter(BlueMailDbContext db)
     public async Task WriteAsync(AuditEntry e, CancellationToken ct = default)
     {
         var own = db.Database.CurrentTransaction is null;
+        if (own)
+        {
+            ct = CancellationToken.None; // what it records is stored already: a caller who goes away now does not go unrecorded (BUG-522)
+        }
+
         var tx = own ? await db.Database.BeginTransactionAsync(ct) : null;
         try
         {

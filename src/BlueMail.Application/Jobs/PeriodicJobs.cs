@@ -290,26 +290,34 @@ public sealed class PeriodicJobs(IServiceScopeFactory scopes, ILogger<PeriodicJo
         await using var scope = scopes.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<BlueMailDbContext>();
         var uploads = scope.ServiceProvider.GetRequiredService<UploadStore>();
-        var total = 0;
+        var (total, failed) = (0, 0);
         while (!ct.IsCancellationRequested)
         {
             var due = await db.Database.SqlQuery<ExpiredUpload>($"""
                 SELECT u.id, u.tenant_id, u.chunks FROM mail.uploads u
-                WHERE u.expires_at < now() AND u.deleted_at IS NULL
+                WHERE (u.deleted_at IS NOT NULL AND u.chunks > 0) OR (u.expires_at < now() AND u.deleted_at IS NULL
                   AND NOT EXISTS (SELECT 1 FROM mail.drafts d WHERE d.tenant_id = u.tenant_id AND d.user_id = u.user_id AND d.deleted_at IS NULL
                                   AND d.state -> 'attachments' @> jsonb_build_array(jsonb_build_object('uploadId', u.id::text)))
                   AND NOT EXISTS (SELECT 1 FROM migration.import_jobs j WHERE j.tenant_id = u.tenant_id AND j.upload_id = u.id
-                                  AND j.status IN ('QUEUED', 'RUNNING'))
-                ORDER BY u.expires_at LIMIT 200
+                                  AND j.status IN ('QUEUED', 'RUNNING')))
+                ORDER BY u.expires_at, u.id LIMIT 200 OFFSET {failed}
                 """).ToListAsync(ct);
             foreach (var u in due)
             {
-                await uploads.DeleteAsync(u.TenantId, u.Id, u.Chunks, ct);
-                await db.Uploads.IgnoreQueryFilters().Where(x => x.Id == u.Id)
-                    .ExecuteUpdateAsync(x => x.SetProperty(y => y.DeletedAt, DateTimeOffset.UtcNow).SetProperty(y => y.Chunks, 0), ct);
+                try
+                {
+                    await uploads.DeleteAsync(u.TenantId, u.Id, ct);
+                    await db.Uploads.IgnoreQueryFilters().Where(x => x.Id == u.Id)
+                        .ExecuteUpdateAsync(x => x.SetProperty(y => y.DeletedAt, y => y.DeletedAt ?? DateTimeOffset.UtcNow).SetProperty(y => y.Chunks, 0), ct);
+                    total++;
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+                {
+                    failed++; // the others behind it go on; this one again at the next run (BUG-524)
+                    log.LogError(ex, "Upload {Upload} could not be removed from storage", u.Id);
+                }
             }
 
-            total += due.Count;
             if (due.Count < 200)
             {
                 break;

@@ -753,5 +753,9 @@ public class OrganizeTests(StackFixture stack)
         (await joao.GetAsync($"/api/v1/contacts?owner={owner}")).StatusCode.Should().Be(HttpStatusCode.NotFound);
         await Data(await priya.PutAsJsonAsync("/api/v1/contacts/shares", new { email = "amara@acme.test", shared = false }));
         (await amara.GetAsync($"/api/v1/contacts?owner={owner}")).StatusCode.Should().Be(HttpStatusCode.NotFound);
+        await using var scope = stack.ApiScope();
+        (await scope.ServiceProvider.GetRequiredService<BlueMailDbContext>().AuditLogs.IgnoreQueryFilters()
+                .Where(a => a.Action == "contacts.share" && a.UserId == owner).OrderByDescending(a => a.Id).Take(2).Select(a => a.NewValue).ToListAsync())
+            .Select(v => JsonDocument.Parse(v!).RootElement.GetProperty("shared").GetBoolean()).Should().Equal(false, true); // BUG-523
     }
 }

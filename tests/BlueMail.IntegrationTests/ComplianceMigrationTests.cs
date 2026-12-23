@@ -469,7 +469,13 @@ public class ComplianceMigrationTests(StackFixture stack)
         try
         {
             var worker = stack.Api.Services.GetRequiredService<Application.Features.Migration.ImportWorker>();
-            (await worker.RunOnceAsync(default)).Should().BeTrue();
+            // The API's own import loop may take a job before the calls here: what counts is which job ran, not who ran it.
+            for (var i = 0; i < 100 && (await State(b)).Status != JobStatus.Failed; i++)
+            {
+                await worker.RunOnceAsync(default);
+                await Task.Delay(100);
+            }
+
             (await State(b)).Status.Should().Be(JobStatus.Failed, "the other organisation's job ran (it has no file)");
             (await State(a)).Status.Should().Be(JobStatus.Queued, "its organisation has one running");
 
@@ -477,7 +483,13 @@ public class ComplianceMigrationTests(StackFixture stack)
             await Db(db => db.ImportJobs.IgnoreQueryFilters().Where(j => j.FileName == tag && j.Status == JobStatus.Running).ExecuteDeleteAsync());
             var brief = new Application.Features.Migration.ImportWorker(stack.Api.Services.GetRequiredService<IServiceScopeFactory>(),
                 Microsoft.Extensions.Logging.Abstractions.NullLogger<Application.Features.Migration.ImportWorker>.Instance) { MaxRun = TimeSpan.Zero };
-            (await brief.RunOnceAsync(default)).Should().BeTrue();
+            for (var i = 0; i < 20 && !await brief.RunOnceAsync(default); i++)
+            {
+                await Task.Delay(200); // taken by the API's own loop, which knows no such short end: queued again
+                await Db(db => db.ImportJobs.IgnoreQueryFilters().Where(j => j.Id == a)
+                    .ExecuteUpdateAsync(j => j.SetProperty(x => x.Status, JobStatus.Queued).SetProperty(x => x.Error, (string?)null).SetProperty(x => x.LockedUntil, (DateTimeOffset?)null)));
+            }
+
             (await State(a)).Should().Be((JobStatus.Failed, "import_too_long"));
         }
         finally
@@ -689,6 +701,113 @@ public class ComplianceMigrationTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task A_legal_hold_is_placed_and_released_whole_or_not_at_all()
+    {
+        // BUG-521: the hold was stored first and its messages marked after: when that failed it was listed as active, protected nothing,
+        // and nobody had recorded it. A release that failed could not be asked for again.
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        using var admin = await Client("lan@bluemail.test");
+        var id = await DeliverAsync("mei@bluemail.test", "chứng cứ " + tag, DateTimeOffset.UtcNow, SystemLabels.Inbox);
+        var refuse = $"""
+            CREATE FUNCTION mail.hold_{tag}() RETURNS trigger LANGUAGE plpgsql AS $f$ BEGIN RAISE EXCEPTION 'refused'; END $f$;
+            CREATE TRIGGER hold_{tag} BEFORE UPDATE ON mail.messages FOR EACH ROW
+                WHEN (NEW.id = '{id}' AND NEW.legal_hold_count IS DISTINCT FROM OLD.legal_hold_count) EXECUTE FUNCTION mail.hold_{tag}();
+            """;
+        var allow = $"DROP TRIGGER hold_{tag} ON mail.messages; DROP FUNCTION mail.hold_{tag}();";
+        Task<HttpResponseMessage> Create() => admin.PostAsJsonAsync("/api/v1/admin/compliance/holds", new { name = "Vụ " + tag, scope = "QUERY", query = "subject:" + tag });
+
+        await stack.SqlAsync(refuse);
+        try
+        {
+            (await Create()).StatusCode.Should().Be(HttpStatusCode.InternalServerError);
+            (await Db(db => db.LegalHolds.IgnoreQueryFilters().CountAsync(h => h.Name == "Vụ " + tag))).Should().Be(0, "a hold that protects nothing is not listed as one");
+        }
+        finally
+        {
+            await stack.SqlAsync(allow);
+        }
+
+        var hold = (await Data(await Create())).GetGuid();
+        (await State(id)).Holds.Should().Be(1);
+
+        await stack.SqlAsync(refuse);
+        try
+        {
+            (await admin.PostAsync($"/api/v1/admin/compliance/holds/{hold}/release", null)).StatusCode.Should().Be(HttpStatusCode.InternalServerError);
+        }
+        finally
+        {
+            await stack.SqlAsync(allow);
+        }
+
+        (await admin.PostAsync($"/api/v1/admin/compliance/holds/{hold}/release", null)).StatusCode.Should().Be(HttpStatusCode.OK, "it was not released yet");
+        (await State(id)).Holds.Should().Be(0);
+        (await Db(db => db.AuditLogs.IgnoreQueryFilters().Where(a => a.EntityId == hold.ToString()).OrderBy(a => a.Id).Select(a => a.Action).ToListAsync()))
+            .Should().Equal("compliance.hold.create", "compliance.hold.release");
+    }
+
+    [Fact]
+    public async Task Nothing_of_a_failed_export_or_a_deleted_upload_stays_in_storage()
+    {
+        // BUG-524: the parts of an export that failed after storing them, and those of an upload whose deletion was cut off, were kept for ever.
+        var s3 = stack.Api.Services.GetRequiredService<Amazon.S3.IAmazonS3>();
+        async Task<int> Stored(string bucket, string prefix) =>
+            ((await s3.ListObjectsV2Async(new Amazon.S3.Model.ListObjectsV2Request { BucketName = bucket, Prefix = prefix })).S3Objects ?? []).Count;
+
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        using var admin = await Client("lan@bluemail.test");
+        await DeliverAsync("hoa@bluemail.test", "dở dang " + tag, DateTimeOffset.UtcNow, SystemLabels.Inbox);
+        var tenant = (await Who("hoa@bluemail.test")).Item1;
+        await stack.SqlAsync($"""
+            CREATE FUNCTION compliance.done_{tag}() RETURNS trigger LANGUAGE plpgsql AS $f$ BEGIN RAISE EXCEPTION 'refused'; END $f$;
+            CREATE TRIGGER done_{tag} BEFORE UPDATE ON compliance.data_exports FOR EACH ROW
+                WHEN (NEW.status = 'DONE' AND NEW.query LIKE '%{tag}%') EXECUTE FUNCTION compliance.done_{tag}();
+            """);
+        Guid export;
+        try
+        {
+            export = (await Data(await admin.PostAsJsonAsync("/api/v1/admin/compliance/ediscovery/export", new { query = "subject:" + tag, format = "MBOX" }))).GetGuid();
+            (await WaitJob(admin, "/api/v1/admin/compliance/exports", export)).GetProperty("status").GetString().Should().Be("FAILED");
+        }
+        finally
+        {
+            await stack.SqlAsync($"DROP TRIGGER done_{tag} ON compliance.data_exports; DROP FUNCTION compliance.done_{tag}();");
+        }
+
+        var upload = new Domain.Mail.Upload
+        {
+            Id = Guid.NewGuid(), TenantId = tenant, UserId = (await Who("hoa@bluemail.test")).Item2, FileName = "x.txt", Length = 3, Offset = 3, Chunks = 1,
+            ExpiresAt = DateTimeOffset.UtcNow.AddDays(1), DeletedAt = DateTimeOffset.UtcNow, ScanStatus = "Clean",
+        };
+        await using (var scope = stack.ApiScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<UploadStore>().PutChunkAsync(tenant, upload.Id, 0, [1, 2, 3], default);
+        }
+
+        await Db(async db =>
+        {
+            db.Uploads.Add(upload);
+            return await db.SaveChangesAsync();
+        });
+        (await Stored(UploadStore.Bucket, $"u/{tenant:N}/{upload.Id:N}/")).Should().Be(1);
+
+        await stack.Api.Services.GetRequiredService<ComplianceWorker>().HousekeepingAsync(default);
+        await stack.Api.Services.GetRequiredService<Application.Jobs.PeriodicJobs>().CollectUploadsAsync(default);
+        (await Stored("bm-exports", $"x/{tenant:N}/{export:N}/"), await Stored(UploadStore.Bucket, $"u/{tenant:N}/{upload.Id:N}/")).Should().Be((0, 0));
+    }
+
+    [Fact]
+    public async Task What_was_changed_is_audited_also_when_the_caller_went_away()
+    {
+        // BUG-522: the audit row is written after the change is stored, with the request's token: closing the page in between left no record.
+        var id = Guid.NewGuid().ToString();
+        await using var scope = stack.ApiScope();
+        await scope.ServiceProvider.GetRequiredService<BlueMail.Infrastructure.Audit.AuditWriter>()
+            .WriteAsync(new BlueMail.Infrastructure.Audit.AuditEntry("test.gone", BlueMail.Domain.Audit.AuditResult.Success, EntityId: id), new CancellationToken(canceled: true));
+        (await Db(db => db.AuditLogs.IgnoreQueryFilters().CountAsync(a => a.EntityId == id))).Should().Be(1);
+    }
+
+    [Fact]
     public async Task Retention_keep_minimum_and_delete_after()
     {
         var tag = Guid.NewGuid().ToString("N")[..8];
@@ -797,6 +916,40 @@ public class ComplianceMigrationTests(StackFixture stack)
 
         using var read = new ZipArchive(file);
         read.Entries.Select(e => e.FullName).Should().Contain(["INCOMPLETE.txt", "manifest.csv"]);
+    }
+
+    [Fact]
+    public async Task A_message_whose_content_is_lost_is_named_and_the_rest_is_exported()
+    {
+        // BUG-520: every export with such a message in it failed, however often it was asked for.
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        using var admin = await Client("lan@bluemail.test");
+        await DeliverAsync("hoa@bluemail.test", "còn " + tag, DateTimeOffset.UtcNow, SystemLabels.Inbox);
+        await DeliverAsync("hoa@bluemail.test", "mất " + tag, DateTimeOffset.UtcNow, SystemLabels.Inbox);
+        var lost = await Db(db => db.Messages.IgnoreQueryFilters().AsNoTracking().SingleAsync(m => m.Subject == "mất " + tag));
+        await using (var scope = stack.Api.Services.CreateAsyncScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<BlobStore>().DeleteAsync(lost.TenantId, lost.BlobSha256, default);
+        }
+
+        try
+        {
+            foreach (var format in new[] { "MBOX", "EML" })
+            {
+                var id = (await Data(await admin.PostAsJsonAsync("/api/v1/admin/compliance/ediscovery/export", new { query = "subject:" + tag, format }))).GetGuid();
+                var job = await WaitJob(admin, "/api/v1/admin/compliance/exports", id);
+                (job.GetProperty("status").GetString(), job.GetProperty("error").GetString()).Should().Be(("DONE", "export_incomplete"), job.ToString());
+                using var zip = new ZipArchive(new MemoryStream(await DownloadAsync(admin, id)));
+                (await new StreamReader(zip.GetEntry("INCOMPLETE.txt")!.Open()).ReadToEndAsync()).Should().Contain(lost.Id.ToString());
+                var manifest = (await new StreamReader(zip.GetEntry("manifest.csv")!.Open()).ReadToEndAsync()).Split("\r\n", StringSplitOptions.RemoveEmptyEntries);
+                manifest.Should().HaveCount(3);
+                manifest.Single(l => l.Contains(lost.Id.ToString(), StringComparison.Ordinal)).Should().EndWith("\"no\",\"\",\"\"");
+            }
+        }
+        finally
+        {
+            await Db(db => db.Messages.IgnoreQueryFilters().Where(m => m.Id == lost.Id).ExecuteUpdateAsync(m => m.SetProperty(x => x.ExpungedAt, DateTimeOffset.UtcNow)));
+        }
     }
 
     [Fact]

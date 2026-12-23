@@ -49,7 +49,10 @@ public sealed class ComplianceScope(BlueMailDbContext db, PgMailStore store, IEn
         return await q.Select(m => m.Id).ToListAsync(ct);
     }
 
-    /// <summary>Recomputes legal_hold_count for the mailboxes a hold touches (docs/00 D22: from the source, never added up).</summary>
+    /// <summary>
+    /// Recomputes legal_hold_count for the mailboxes a hold touches (docs/00 D22: from the source, never added up). In the transaction that
+    /// places or releases the hold: a hold that is stored protects its messages (BUG-521). <see cref="TellAsync"/> once that is committed.
+    /// </summary>
     public async Task RecomputeAsync(LegalHold h, CancellationToken ct)
     {
         var mailboxes = h.Scope switch
@@ -62,9 +65,14 @@ public sealed class ComplianceScope(BlueMailDbContext db, PgMailStore store, IEn
                         select m.MailboxId).Distinct().ToListAsync(ct),
         };
         await store.RecomputeHoldCountsAsync(h.TenantId, mailboxes, ct);
+    }
+
+    /// <summary>BlueID keeps the person's record while held (docs/13 B5). It never fails what is stored; a later run tries again.</summary>
+    public async Task TellAsync(Guid tenantId)
+    {
         foreach (var e in external)
         {
-            await e.SyncTenantAsync(h.TenantId, ct); // BlueID keeps the person's record while held (docs/13 B5)
+            await e.SyncTenantAsync(tenantId, CancellationToken.None);
         }
     }
 }
@@ -128,6 +136,7 @@ public sealed class CreateLegalHoldHandler(BlueMailDbContext db, ICurrentUser me
 
         var node = hold.Scope == HoldScope.Query ? await scope.ParseAsync(me.TenantId, c.Query, ct) ?? throw AppException.BadRequest("search_empty") : null;
         hold.Query = hold.Scope == HoldScope.Query ? c.Query!.Trim() : null;
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
         db.LegalHolds.Add(hold);
         await db.SaveChangesAsync(ct);
 
@@ -136,7 +145,7 @@ public sealed class CreateLegalHoldHandler(BlueMailDbContext db, ICurrentUser me
             // A query hold covers what matches now (deleted-but-kept mail included), snapshot into hold_messages.
             (DateTimeOffset, Guid)? after = null;
             var matched = 0;
-            while (matched < ComplianceScope.MaxQueryHold)
+            while (true)
             {
                 var page = await store.ComplianceSearchAsync(me.TenantId, null, node, null, includeHidden: true, after, 5000, ct);
                 if (page.Count == 0)
@@ -148,6 +157,11 @@ public sealed class CreateLegalHoldHandler(BlueMailDbContext db, ICurrentUser me
                 await db.SaveChangesAsync(ct);
                 db.ChangeTracker.Clear();
                 matched += page.Count;
+                if (matched > ComplianceScope.MaxQueryHold)
+                {
+                    throw AppException.BadRequest("hold_query_too_broad"); // the rest was left out without a word (BUG-521)
+                }
+
                 after = (page[^1].ReceivedAt, page[^1].MessageId);
             }
 
@@ -158,6 +172,8 @@ public sealed class CreateLegalHoldHandler(BlueMailDbContext db, ICurrentUser me
         await scope.RecomputeAsync(hold, ct);
         await audit.WriteAsync(new AuditEntry("compliance.hold.create", AuditResult.Success, me.TenantId, me.UserId, me.Email, me.Ip, me.UserAgent, "legal_hold",
             hold.Id.ToString(), NewValueJson: JsonSerializer.Serialize(new { hold.Name, scope = c.Scope, hold.UserId, hold.OrgUnitId, hold.Query, hold.Reason, hold.Matched })), ct);
+        await tx.CommitAsync(ct);
+        await scope.TellAsync(hold.TenantId);
         return hold.Id;
     }
 }
@@ -175,12 +191,15 @@ public sealed class ReleaseLegalHoldHandler(BlueMailDbContext db, ICurrentUser m
             throw AppException.Conflict("hold_released");
         }
 
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
         hold.ReleasedAt = DateTimeOffset.UtcNow;
         hold.ReleasedBy = me.UserId;
         await db.SaveChangesAsync(ct);
         await scope.RecomputeAsync(hold, ct);
         await audit.WriteAsync(new AuditEntry("compliance.hold.release", AuditResult.Success, me.TenantId, me.UserId, me.Email, me.Ip, me.UserAgent, "legal_hold",
             hold.Id.ToString(), NewValueJson: JsonSerializer.Serialize(new { hold.Name })), ct);
+        await tx.CommitAsync(ct);
+        await scope.TellAsync(hold.TenantId);
         return Unit.Value;
     }
 }

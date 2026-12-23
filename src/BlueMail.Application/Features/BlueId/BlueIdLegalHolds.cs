@@ -83,7 +83,7 @@ public sealed class BlueIdLegalHolds(BlueMailDbContext db, IHttpClientFactory ht
 
             await db.SaveChangesAsync(ct);
         }
-        catch (Exception e) when (e is HttpRequestException or TaskCanceledException or DbUpdateException or IOException
+        catch (Exception e) when (e is HttpRequestException or TaskCanceledException or DbUpdateException or System.Data.Common.DbException or IOException
                                       // BlueID down: its token client cannot read the discovery document (IDX20803, BUG-115)
                                       or InvalidOperationException or BlueID.AspNetCore.BlueIdException && !ct.IsCancellationRequested)
         {

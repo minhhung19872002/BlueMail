@@ -27,6 +27,47 @@ public sealed class ExportBuilder(BlueMailDbContext db, PgMailStore store, BlobS
 
     public sealed record Progress(Func<int, Task> Report);
 
+    /// <summary>So many messages in a row that cannot be read are storage that is away, not damaged messages: the export fails.</summary>
+    public const int MaxUnreadableInARow = 20;
+
+    /// <summary>What the export lacks, for INCOMPLETE.txt; empty for a complete one.</summary>
+    private readonly StringBuilder _missing = new();
+
+    private int _unreadableInARow;
+
+    public bool Incomplete => _missing.Length > 0;
+
+    /// <summary>
+    /// The message in a temporary file, or null when it cannot be read: one lost or damaged message made every export of its mailbox and its
+    /// organisation fail, each time (BUG-520). It is named in INCOMPLETE.txt instead.
+    /// </summary>
+    private async Task<FileStream?> ReadAsync(Guid tenantId, byte[] sha, string place, Guid id, DateTimeOffset receivedAt, CancellationToken ct)
+    {
+        // A temporary file, not memory: imported messages go up to 150 MB, the worker has a few hundred (BUG-282).
+        var raw = BlobStore.TempFile();
+        try
+        {
+            await blobs.ReadAsync(tenantId, sha, raw, ct: ct);
+            raw.Position = 0;
+            _unreadableInARow = 0;
+            return raw;
+        }
+        catch (Exception e)
+        {
+            await raw.DisposeAsync();
+            if (!BlobStore.IsReadFailure(e) || ++_unreadableInARow >= MaxUnreadableInARow)
+            {
+                throw;
+            }
+
+            _missing.Append(CultureInfo.InvariantCulture, $"Not in this export, its content could not be read: {place}, received {receivedAt.UtcDateTime:u}, message {id}\r\n");
+            return null;
+        }
+    }
+
+    /// <summary>INCOMPLETE.txt, when something is missing. The last entry of the file.</summary>
+    public Task FinishAsync(ZipArchive zip, CancellationToken ct) => Incomplete ? TextAsync(zip, "INCOMPLETE.txt", _missing.ToString(), ct) : Task.CompletedTask;
+
     public async Task UserDataAsync(ZipArchive zip, Guid tenantId, Guid userId, string prefix, Func<Task> tick, CancellationToken ct)
     {
         var mailbox = await db.Mailboxes.IgnoreQueryFilters().AsNoTracking()
@@ -107,11 +148,12 @@ public sealed class ExportBuilder(BlueMailDbContext db, PgMailStore store, BlobS
         await using var output = entry.Open();
         foreach (var r in rows)
         {
-            // A temporary file, not memory: imported messages go up to 150 MB, the worker has a few hundred (BUG-282).
-            await using var raw = BlobStore.TempFile();
-            await blobs.ReadAsync(tenantId, r.Sha, raw, ct: ct);
-            raw.Position = 0;
-            await Mbox.WriteMessageAsync(output, r.From, r.ReceivedAt, raw, ct);
+            await using var raw = await ReadAsync(tenantId, r.Sha, name, r.Id, r.ReceivedAt, ct);
+            if (raw is not null)
+            {
+                await Mbox.WriteMessageAsync(output, r.From, r.ReceivedAt, raw, ct);
+            }
+
             await tick();
         }
     }
@@ -135,10 +177,11 @@ public sealed class ExportBuilder(BlueMailDbContext db, PgMailStore store, BlobS
                 .Select(m => new { m.Id, m.BlobSha256, m.FromAddr, m.ReceivedAt, m.RfcMessageId, m.Subject }).ToListAsync(ct);
             var byId = rows.ToDictionary(r => r.Id);
             Stream? mbox = null;
-            var file = FileName(mailboxName) + ".mbox";
+            var file = "";
             if (export.Format == "MBOX")
             {
-                mbox = zip.CreateEntry(Unique(names, FileName(mailboxName)) + ".mbox", CompressionLevel.Fastest).Open();
+                file = Unique(names, FileName(mailboxName)) + ".mbox"; // the manifest names the file the message is in, also when two names are the same
+                mbox = zip.CreateEntry(file, CompressionLevel.Fastest).Open();
             }
 
             try
@@ -150,12 +193,19 @@ public sealed class ExportBuilder(BlueMailDbContext db, PgMailStore store, BlobS
                         continue;
                     }
 
-                    await using var raw = BlobStore.TempFile();
-                    await blobs.ReadAsync(export.TenantId, m.BlobSha256, raw, ct: ct);
-                    raw.Position = 0;
-                    var sha = Convert.ToHexStringLower(await SHA256.HashDataAsync(raw, ct));
-                    raw.Position = 0;
-                    if (mbox is not null)
+                    await using var raw = await ReadAsync(export.TenantId, m.BlobSha256, mailboxName, m.Id, m.ReceivedAt, ct);
+                    var sha = "";
+                    if (raw is not null)
+                    {
+                        sha = Convert.ToHexStringLower(await SHA256.HashDataAsync(raw, ct));
+                        raw.Position = 0;
+                    }
+
+                    if (raw is null)
+                    {
+                        // In the manifest all the same, without a file.
+                    }
+                    else if (mbox is not null)
                     {
                         await Mbox.WriteMessageAsync(mbox, m.FromAddr, m.ReceivedAt, raw, ct);
                     }
@@ -169,9 +219,9 @@ public sealed class ExportBuilder(BlueMailDbContext db, PgMailStore store, BlobS
                     manifest.Append(string.Join(',', new[]
                     {
                         mailboxName, m.Id.ToString(), m.RfcMessageId ?? "", m.ReceivedAt.UtcDateTime.ToString("u", CultureInfo.InvariantCulture), m.FromAddr ?? "",
-                        m.Subject ?? "", hit.HiddenFromUser ? "yes" : "no", file, sha,
+                        m.Subject ?? "", hit.HiddenFromUser ? "yes" : "no", raw is null ? "" : file, sha,
                     }.Select(Csv))).Append("\r\n");
-                    written++;
+                    written += raw is null ? 0 : 1;
                     await tick();
                 }
             }
@@ -188,10 +238,11 @@ public sealed class ExportBuilder(BlueMailDbContext db, PgMailStore store, BlobS
         if (more)
         {
             // Whoever relies on the export must not take the newest part for all of it (BUG-463).
-            await TextAsync(zip, "INCOMPLETE.txt", string.Create(CultureInfo.InvariantCulture,
-                $"More messages match the query than one export holds. This file has the {hits.Count} newest, back to {hits[^1].ReceivedAt.UtcDateTime:u}.\r\nExport the older ones with a query for earlier dates.\r\n"), ct);
+            _missing.Append(CultureInfo.InvariantCulture,
+                $"More messages match the query than one export holds. This file has the {hits.Count} newest, back to {hits[^1].ReceivedAt.UtcDateTime:u}.\r\nExport the older ones with a query for earlier dates.\r\n");
         }
 
+        await FinishAsync(zip, ct);
         return written;
     }
 

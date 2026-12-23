@@ -182,6 +182,7 @@ export function ExportsTable({ queryKey, load }: { queryKey: string[]; load: () 
           <Space direction="vertical" size={0}>
             <Button size="small" icon={<DownloadOutlined />} onClick={() => void downloadExport(e.id).catch((x: unknown) => void message.error(errorText(t, x)))}>
               {t("export.download")}</Button>
+            {e.error === "export_incomplete" && <Typography.Text type="warning">{t("export.incomplete")}</Typography.Text>}
             {e.expiresAt && <Typography.Text type="secondary">{t("export.until", { at: dateTime(e.expiresAt, fmt) })}</Typography.Text>}
             {e.sha256 && <Typography.Text type="secondary" className="bm-query" title="SHA-256">{e.sha256.slice(0, 16)}…</Typography.Text>}
           </Space>

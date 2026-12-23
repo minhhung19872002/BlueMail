@@ -560,8 +560,20 @@ public static class ContactExport
             if (r.PhotoSha256 is not null && blobs is not null)
             {
                 using var ms = new MemoryStream();
-                await blobs.ReadAsync(tenantId, r.PhotoSha256, ms, ct: ct);
-                card = card with { Photo = ms.ToArray(), PhotoType = r.PhotoContentType };
+                var read = true;
+                try
+                {
+                    await blobs.ReadAsync(tenantId, r.PhotoSha256, ms, ct: ct);
+                }
+                catch (Exception e) when (BlobStore.IsReadFailure(e))
+                {
+                    read = false; // the contact without its photo, not no contacts at all (BUG-520)
+                }
+
+                if (read)
+                {
+                    card = card with { Photo = ms.ToArray(), PhotoType = r.PhotoContentType };
+                }
             }
 
             yield return card;
