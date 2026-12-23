@@ -116,6 +116,41 @@ public sealed class BlueIdDirectorySyncTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task A_person_who_cannot_be_taken_over_holds_up_nobody_else()
+    {
+        // BUG-511: the address of a colleague who was renamed goes to a new person. BlueID may list the new one first: the round failed on
+        // the address and so did every later one, at the same place, for the whole organisation.
+        var tid = Guid.NewGuid().ToString();
+        var domain = $"k{Guid.NewGuid():N}"[..12] + ".bid.test";
+        stack.BlueId.ServeTenant(tid, "Công ty Đồng Bộ", domain);
+        var an = Person(tid, "an", domain, ["mail.standard"]);
+        var binh = Person(tid, "binh", domain, ["mail.standard"]);
+        stack.BlueId.PutUser(an);
+        stack.BlueId.PutUser(binh);
+        await SyncAsync(tid);
+        Task<string> Address(FakeBlueId.DirectoryUser p) => Db(db => db.Users.IgnoreQueryFilters().Where(u => u.Id == BlueIdKeys.Of(p.Sub)).Select(u => u.PrimaryEmail).SingleAsync());
+        Task<string?> Problem() => Db(db => db.BlueIdSyncStates.IgnoreQueryFilters().Where(s => s.Tid == tid).Select(s => s.LastError).SingleAsync());
+
+        // Freed later in the same round: settled in that round.
+        stack.BlueId.PutUser(binh with { Email = $"an@{domain}" });
+        stack.BlueId.PutUser(an with { Email = $"an.cu@{domain}" });
+        await SyncAsync(tid);
+        (await Address(binh), await Address(an), await Problem()).Should().Be(($"an@{domain}", $"an.cu@{domain}", null));
+
+        // Never freed: the others go on, the problem is recorded, and the person comes as soon as the address is free.
+        var chi = Person(tid, "an", domain, ["mail.standard"]);
+        var dung = Person(tid, "dung", domain, ["mail.standard"]);
+        stack.BlueId.PutUser(chi);
+        stack.BlueId.PutUser(dung);
+        await SyncAsync(tid);
+        (await Address(dung)).Should().Be($"dung@{domain}");
+        (await Problem()).Should().Contain("1 people");
+        stack.BlueId.PutUser(binh with { Email = $"binh@{domain}" });
+        await SyncAsync(tid);
+        (await Address(chi), await Address(binh), await Problem()).Should().Be(($"an@{domain}", $"binh@{domain}", null));
+    }
+
+    [Fact]
     public async Task Org_units_come_from_blueid_and_department_holds_follow_a_person_who_moves()
     {
         var tid = Guid.NewGuid().ToString();
@@ -549,6 +584,34 @@ public sealed class BlueIdDirectorySyncTests(StackFixture stack)
         var back = await Db(db => db.Groups.IgnoreQueryFilters().SingleAsync(g => g.Id == group.Id));
         back.Should().Match<Group>(g => g.DeletedAt == null && g.Email == $"kinhdoanh@{domain}" && g.WhoCanPost == GroupPostPermission.Anyone && !g.Moderated, "the rules the administrator set last");
         (await People()).Should().BeEquivalentTo([BlueIdKeys.Of(binh.Sub), BlueIdKeys.Of(an.Sub)]);
+    }
+
+    [Fact]
+    public async Task Mail_to_a_groups_other_addresses_is_the_groups_even_where_a_catch_all_takes_the_rest()
+    {
+        // Contract 1.44: a group with mail may have more than one address.
+        var tid = Guid.NewGuid().ToString();
+        var domain = $"g{Guid.NewGuid():N}"[..12] + ".bid.test";
+        stack.BlueId.ServeTenant(tid, "Công ty Đồng Bộ", domain);
+        var lan = Person(tid, "lan", domain, ["mail.standard"]);
+        stack.BlueId.PutUser(lan);
+        var team = new FakeBlueId.DirectoryGroup(Guid.NewGuid().ToString(), tid, "Bán hàng", $"sales@{domain}", [lan.Sub], Aliases: [$"Ban.Hang@{domain}"]);
+        stack.BlueId.PutGroup(team);
+        await SyncAsync(tid);
+        await Db(db => db.Domains.IgnoreQueryFilters().Where(d => d.Domain == domain).ExecuteUpdateAsync(d => d.SetProperty(x => x.CatchAllTarget, $"lan@{domain}")));
+        async Task<(string? Kind, bool Group)> Resolve(string local)
+        {
+            await using var scope = stack.BlueIdApi.Services.CreateAsyncScope();
+            var r = await scope.ServiceProvider.GetRequiredService<BlueMail.MailStore.RecipientResolver>().ResolveAsync($"{local}@{domain}", 0, default);
+            return (r.Kind, r.GroupId is not null);
+        }
+
+        (await Resolve("sales")).Should().Be(("group", true));
+        (await Resolve("ban.hang")).Should().Be(("group", true));
+        (await Resolve("other")).Should().Be(("catch-all", false));
+        stack.BlueId.PutGroup(team with { Aliases = [] });
+        await SyncAsync(tid);
+        (await Resolve("ban.hang")).Should().Be(("catch-all", false), "the address was taken away");
     }
 
     [Fact]

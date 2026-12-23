@@ -121,11 +121,30 @@ public sealed class PersonalDataEraser(BlueMailDbContext db, PgMailStore store, 
         await db.Domains.IgnoreQueryFilters().Where(d => d.TenantId == tenantId && d.DeletedAt == null)
             .ExecuteUpdateAsync(d => d.SetProperty(x => x.DeletedAt, now), ct);
 
+        // One person or mailbox that fails keeps nobody else's data (BUG-513); the job tries again for what is left.
+        Exception? failure = null;
+        async Task Try(Guid id, Func<Task> erase)
+        {
+            try
+            {
+                await erase();
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                log.LogError(ex, "Tenant {Tenant}: {Id} could not be erased; the others go on", tenantId, id);
+                db.ChangeTracker.Clear();
+                failure ??= ex;
+            }
+        }
+
         var total = new ErasureResult(0, 0, 0);
         foreach (var userId in await db.Users.IgnoreQueryFilters().Where(u => u.TenantId == tenantId).Select(u => u.Id).ToListAsync(ct))
         {
-            var r = await EraseUserAsync(tenantId, userId, ct);
-            total = new ErasureResult(total.Messages + r.Messages, total.Kept + r.Kept, total.Rows + r.Rows);
+            await Try(userId, async () =>
+            {
+                var r = await EraseUserAsync(tenantId, userId, ct);
+                total = new ErasureResult(total.Messages + r.Messages, total.Kept + r.Kept, total.Rows + r.Rows);
+            });
         }
 
         // The organisation's mail contacts are outside people's names and numbers: they go too.
@@ -141,8 +160,18 @@ public sealed class PersonalDataEraser(BlueMailDbContext db, PgMailStore store, 
 
         // Shared mailboxes and every other mailbox of the tenant.
         var rest = await db.Mailboxes.IgnoreQueryFilters().Where(m => m.TenantId == tenantId).Select(m => m.Id).ToListAsync(ct);
-        var (messages, kept) = await EraseMailboxesAsync(tenantId, rest, ct);
-        return new ErasureResult(total.Messages + messages, kept, total.Rows);
+        var (messages, kept) = (0, 0);
+        foreach (var mailbox in rest)
+        {
+            await Try(mailbox, async () =>
+            {
+                var r = await EraseMailboxesAsync(tenantId, [mailbox], ct);
+                (messages, kept) = (messages + r.Messages, kept + r.Kept);
+            });
+        }
+
+        return failure is null ? new ErasureResult(total.Messages + messages, kept, total.Rows)
+            : throw new InvalidOperationException("Not all of the tenant's data could be erased", failure);
     }
 
     /// <summary>

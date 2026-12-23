@@ -116,6 +116,7 @@ public sealed class BlueIdDirectorySync(BlueMailDbContext db, BlueIdDirectoryMir
         }
 
         var (people, removed, skipped, full) = (0, 0, 0, state.UsersDeltaToken is null);
+        var waiting = new List<JsonElement>(); // people that could not be applied: again at the end of the round
         var listed = new HashSet<Guid>(); // a first round lists every live person (contract 8.5): the others are no longer live (R11)
         var path = "/directory/v1/users/delta" + (state.UsersDeltaToken is null ? "" : "?deltaToken=" + Uri.EscapeDataString(state.UsersDeltaToken));
         while (true)
@@ -142,6 +143,7 @@ public sealed class BlueIdDirectorySync(BlueMailDbContext db, BlueIdDirectoryMir
                 state.UsersDeltaToken = null;
                 full = true;
                 listed.Clear();
+                waiting.Clear();
                 path = "/directory/v1/users/delta";
                 continue;
             }
@@ -156,11 +158,9 @@ public sealed class BlueIdDirectorySync(BlueMailDbContext db, BlueIdDirectoryMir
                         listed.Add(BlueIdKeys.Of(listedSub));
                     }
 
-                    switch (await ApplyAsync(tid, tenantId, item, ct))
+                    if (!await TryAsync(state, item, waiting, TakeAsync, ct))
                     {
-                        case Applied.Person: people++; break;
-                        case Applied.Removed: removed++; break;
-                        default: skipped++; break;
+                        waiting.Add(item.Clone());
                     }
                 }
 
@@ -178,8 +178,23 @@ public sealed class BlueIdDirectorySync(BlueMailDbContext db, BlueIdDirectoryMir
                     continue;
                 }
 
-                state.UsersDeltaToken = Str(data, "deltaToken") ?? state.UsersDeltaToken;
+                waiting = await AgainAsync(state, waiting, TakeAsync, ct);
+                if (waiting.Count == 0) // else the next round lists them once more
+                {
+                    state.UsersDeltaToken = Str(data, "deltaToken") ?? state.UsersDeltaToken;
+                }
+
                 break;
+            }
+        }
+
+        async Task TakeAsync(JsonElement item)
+        {
+            switch (await ApplyAsync(tid, tenantId, item, ct))
+            {
+                case Applied.Person: people++; break;
+                case Applied.Removed: removed++; break;
+                default: skipped++; break;
             }
         }
 
@@ -190,13 +205,51 @@ public sealed class BlueIdDirectorySync(BlueMailDbContext db, BlueIdDirectoryMir
 
         state.Tid = tid;
         await db.SaveChangesAsync(ct);
-        var groups = await SyncGroupsAsync(tid, tenantId, state, ct);
+        var (groups, groupsLeft) = await SyncGroupsAsync(tid, tenantId, state, ct);
         state.LastSyncAt = DateTimeOffset.UtcNow;
-        state.LastError = null;
+        state.LastError = waiting.Count + groupsLeft == 0 ? null : $"{waiting.Count} people and {groupsLeft} groups could not be taken over; the next round tries again";
         await db.SaveChangesAsync(ct);
         log.LogInformation("Directory of BlueID tenant {Tid}: {People} people, {Removed} removed, {Skipped} skipped, {Groups} groups, {Units} org units{Full}", tid,
             people, removed, skipped, groups, units, full ? " (full)" : "");
         return new DirectorySyncResult(tid, people, removed, skipped, full, groups, units);
+    }
+
+    /// <summary>So many failures in one round are not about single people or groups (the database is away): the round ends.</summary>
+    private const int MaxFailures = 20;
+
+    /// <summary>
+    /// One person or group. One that fails (an address someone else still has) ended the tenant's round at the same place every time:
+    /// nobody after it got a mailbox, lost a licence or was locked out any more (BUG-511).
+    /// </summary>
+    private async Task<bool> TryAsync(BlueIdSyncState state, JsonElement item, List<JsonElement> failed, Func<JsonElement, Task> apply, CancellationToken ct)
+    {
+        try
+        {
+            await apply(item);
+            return true;
+        }
+        catch (Exception e) when ((e is not OperationCanceledException || !ct.IsCancellationRequested) && failed.Count < MaxFailures)
+        {
+            log.LogWarning(e, "BlueID directory item {Id} could not be taken over", Str(item, "id"));
+            db.ChangeTracker.Clear(); // or the row that failed fails every later save; the round's own state stays
+            db.Entry(state).State = await db.BlueIdSyncStates.IgnoreQueryFilters().AnyAsync(s => s.TenantId == state.TenantId, ct) ? EntityState.Modified : EntityState.Added;
+            return false;
+        }
+    }
+
+    /// <summary>Those that failed once more: an address its holder gave up later in the round is free now. Returns those still failing.</summary>
+    private async Task<List<JsonElement>> AgainAsync(BlueIdSyncState state, List<JsonElement> waiting, Func<JsonElement, Task> apply, CancellationToken ct)
+    {
+        var left = new List<JsonElement>();
+        foreach (var item in waiting)
+        {
+            if (!await TryAsync(state, item, left, apply, ct))
+            {
+                left.Add(item);
+            }
+        }
+
+        return left;
     }
 
     /// <summary>
@@ -259,12 +312,13 @@ public sealed class BlueIdDirectorySync(BlueMailDbContext db, BlueIdDirectoryMir
     /// groups become members too (<see cref="GroupMember.ViaNestedGroup"/>, from <c>transitiveMembers</c>): a nested group's own
     /// change shows only in its delta, so after any membership change every group with nesting is worked out again.
     /// </summary>
-    private async Task<int> SyncGroupsAsync(string tid, Guid tenantId, BlueIdSyncState state, CancellationToken ct)
+    private async Task<(int Count, int Left)> SyncGroupsAsync(string tid, Guid tenantId, BlueIdSyncState state, CancellationToken ct)
     {
         var full = state.GroupsDeltaToken is null;
         var seen = new Dictionary<Guid, HashSet<Guid>>(); // full round: the people each group has, to drop the others after
         var count = 0;
         var changed = false;
+        var waiting = new List<JsonElement>();
         var path = "/directory/v1/groups/delta" + (full ? "" : "?deltaToken=" + Uri.EscapeDataString(state.GroupsDeltaToken!));
         while (true)
         {
@@ -286,6 +340,7 @@ public sealed class BlueIdDirectorySync(BlueMailDbContext db, BlueIdDirectoryMir
             {
                 state.GroupsDeltaToken = null;
                 full = true;
+                waiting.Clear();
                 path = "/directory/v1/groups/delta";
                 continue;
             }
@@ -296,9 +351,9 @@ public sealed class BlueIdDirectorySync(BlueMailDbContext db, BlueIdDirectoryMir
                 foreach (var g in Items(data))
                 {
                     changed |= g.TryGetProperty("membersDelta", out _) || g.TryGetProperty("@removed", out _);
-                    if (await ApplyGroupAsync(tenantId, g, full ? seen : null, ct))
+                    if (!await TryAsync(state, g, waiting, TakeAsync, ct))
                     {
-                        count++;
+                        waiting.Add(g.Clone());
                     }
                 }
 
@@ -308,8 +363,21 @@ public sealed class BlueIdDirectorySync(BlueMailDbContext db, BlueIdDirectoryMir
                     continue;
                 }
 
-                state.GroupsDeltaToken = Str(data, "deltaToken") ?? state.GroupsDeltaToken;
+                waiting = await AgainAsync(state, waiting, TakeAsync, ct);
+                if (waiting.Count == 0)
+                {
+                    state.GroupsDeltaToken = Str(data, "deltaToken") ?? state.GroupsDeltaToken;
+                }
+
                 break;
+            }
+        }
+
+        async Task TakeAsync(JsonElement g)
+        {
+            if (await ApplyGroupAsync(tenantId, g, full ? seen : null, ct))
+            {
+                count++;
             }
         }
 
@@ -330,7 +398,7 @@ public sealed class BlueIdDirectorySync(BlueMailDbContext db, BlueIdDirectoryMir
             await SyncNestedMembersAsync(tid, tenantId, ct);
         }
 
-        return count;
+        return (count, waiting.Count);
     }
 
     /// <summary>People who are members of a mail group only through nested BlueID groups (contract 8.4 transitiveMembers).</summary>
@@ -443,6 +511,13 @@ public sealed class BlueIdDirectorySync(BlueMailDbContext db, BlueIdDirectoryMir
             group.BlueIdGroupId = id;
             group.Email = mail;
             group.Name = Str(g, "displayName") ?? mail;
+            if (g.TryGetProperty("addresses", out var addresses) && addresses.ValueKind == JsonValueKind.Array)
+            {
+                // Contract 1.44. Kept here and not only asked by-address: a domain's catch-all comes before that question.
+                group.BlueIdAliases = [.. addresses.EnumerateArray().Where(a => Str(a, "type") == "ALIAS").Select(a => Str(a, "address")?.Trim().ToLowerInvariant())
+                    .OfType<string>().Where(a => a != mail).Distinct().Order(StringComparer.Ordinal)];
+            }
+
             group.Description = Str(g, "description");
             group.Type = Str(g, "type") == "MAIL_SECURITY" ? GroupType.Security : GroupType.Distribution;
             await db.SaveChangesAsync(ct);

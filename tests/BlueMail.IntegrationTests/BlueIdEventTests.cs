@@ -74,6 +74,12 @@ public sealed class BlueIdEventTests(StackFixture stack)
         (await Push(stack.BlueId.Set("user.license_changed", "user", sub, tid, grant))).Should().Be(HttpStatusCode.Accepted);
         (await Db(db => db.Mailboxes.IgnoreQueryFilters().Where(m => m.OwnerId == id).Select(m => new { m.Id, m.LockedAt }).SingleAsync()))
             .Should().BeEquivalentTo(new { box.Id, LockedAt = (DateTimeOffset?)null });
+
+        // BUG-512: only the lock of a missing licence. A late event opened the mailbox of a person erased for good.
+        await Db(db => db.Mailboxes.IgnoreQueryFilters().Where(m => m.OwnerId == id)
+            .ExecuteUpdateAsync(m => m.SetProperty(x => x.LockedAt, DateTimeOffset.UtcNow).SetProperty(x => x.LockReason, "erased")));
+        (await Push(stack.BlueId.Set("user.license_changed", "user", sub, tid, grant))).Should().Be(HttpStatusCode.Accepted);
+        (await Db(db => db.Mailboxes.IgnoreQueryFilters().Where(m => m.OwnerId == id).Select(m => m.LockReason).SingleAsync())).Should().Be("erased");
     }
 
     [Fact]

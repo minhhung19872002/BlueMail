@@ -126,7 +126,8 @@ public sealed class RecipientResolver(BlueMailDbContext db, IAddressDirectory? d
         }
 
         var groupId = await db.Groups.IgnoreQueryFilters().AsNoTracking()
-            .Where(g => g.TenantId == tenant && g.Email == email && g.DeletedAt == null).Select(g => (Guid?)g.Id).FirstOrDefaultAsync(ct);
+            .Where(g => g.TenantId == tenant && (g.Email == email || g.BlueIdAliases.Contains(email)) && g.DeletedAt == null)
+            .OrderBy(g => g.Email != email).Select(g => (Guid?)g.Id).FirstOrDefaultAsync(ct);
         if (groupId is { } gid && depth < MaxGroupExpansionDepth)
         {
             // Group expansion at delivery (PROMPT 7.3): internal members' mailboxes. External members go through the

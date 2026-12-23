@@ -101,6 +101,9 @@ public class Group : TenantEntity
 
     /// <summary>BlueID groups nested in <see cref="BlueIdGroupId"/> (contract 8.4 members of type group): their people are members too.</summary>
     public List<string> BlueIdNestedGroups { get; set; } = [];
+
+    /// <summary>The group's other addresses at BlueID (contract 1.44, type ALIAS): mail to them is the group's.</summary>
+    public List<string> BlueIdAliases { get; set; } = [];
 }
 
 public enum GroupMemberRole { Owner, Manager, Member }

@@ -533,7 +533,7 @@ public sealed class FakeBlueId : IAsyncDisposable
 
     /// <summary>A group as /directory/v1 shows it; <paramref name="Members"/> are people's subs, <paramref name="Groups"/> nested groups' ids.</summary>
     public sealed record DirectoryGroup(string Id, string Tid, string DisplayName, string? Mail, string[] Members, string Type = "DISTRIBUTION", string? Description = null,
-        string[]? Groups = null);
+        string[]? Groups = null, string[]? Aliases = null);
 
     private readonly ConcurrentDictionary<(string Tid, string Id), (long Seq, DirectoryGroup? Group, string[] Before)> _groups = new();
 
@@ -599,6 +599,7 @@ public sealed class FakeBlueId : IAsyncDisposable
             ? (object)new
             {
                 id = g.Id, displayName = g.DisplayName, description = g.Description, mail = g.Mail, type = g.Type, membership = "ASSIGNED",
+                addresses = (g.Mail is null ? [] : new[] { new { address = g.Mail, type = "PRIMARY" } }).Concat((g.Aliases ?? []).Select(a => new { address = a, type = "ALIAS" })),
                 membersDelta = new
                 {
                     added = (since == 0 ? Keys(g) : Keys(g).Except(c.Value.Before)).Select(Member),

@@ -920,7 +920,7 @@ public class AdminConsoleTests(StackFixture stack)
     {
         using var platform = await Client(StackFixture.PlatformAdmin, StackFixture.PlatformAdminPassword);
         using var tenantAdmin = await Client("lan@bluemail.test");
-        var tenants = await Data(await platform.GetAsync("/api/v1/admin/tenants"));
+        var tenants = await Data(await platform.GetAsync("/api/v1/admin/tenants?pageSize=100"));
         var bm = tenants.GetProperty("items").EnumerateArray().First(t => t.GetProperty("code").GetString() == "bluemail").GetProperty("id").GetGuid();
         (await tenantAdmin.GetAsync($"/api/v1/admin/tenants/{bm}")).StatusCode.Should().Be(HttpStatusCode.Forbidden);
         var detail = await Data(await platform.GetAsync($"/api/v1/admin/tenants/{bm}"));

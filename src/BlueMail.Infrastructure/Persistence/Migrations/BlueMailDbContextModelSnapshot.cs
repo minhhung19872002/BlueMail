@@ -1618,6 +1618,13 @@ namespace BlueMail.Infrastructure.Persistence.Migrations
                         .HasColumnType("boolean")
                         .HasColumnName("allow_external");
 
+                    b.PrimitiveCollection<List<string>>("BlueIdAliases")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("text[]")
+                        .HasColumnName("blue_id_aliases")
+                        .HasDefaultValueSql("'{}'::text[]");
+
                     b.Property<string>("BlueIdGroupId")
                         .HasMaxLength(255)
                         .HasColumnType("character varying(255)")

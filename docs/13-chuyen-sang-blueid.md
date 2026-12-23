@@ -207,6 +207,11 @@ R5 ✅ (mục 3.4, đã dùng ở B1); R6 ✅ BlueID BUG-122 (BlueMail vẫn dù
   (2026-12-14): Acme 10 056 người, 5 bản sao khách được gác lại, không thành viên nào bị đụng; vòng đầu ~100 trang mất 17 phút vì change tracker giữ mọi người của vòng (mỗi trang chậm dần 2 → 17 s); sau khi tách
   họ ra sau mỗi trang: 60 giây, 0,5 s mỗi trang.
 
+- **R12. Địa chỉ phụ của nhóm** (hợp đồng 1.44, 2026-12-23). `by-address` đã trả địa chỉ chính nên thư vào nhóm được ngay, nhưng câu hỏi
+  đó đứng sau hộp thư nhận tất cả (catch-all) của tên miền. Vì vậy lượt đồng bộ nhóm lưu các địa chỉ loại `ALIAS` trong `addresses` vào
+  `identity.groups.blue_id_aliases` và `RecipientResolver` coi chúng như địa chỉ chính. Địa chỉ phụ chỉ sửa ở BlueID.
+
+
 ## 7. Rủi ro
 - Web dev với BlueID: `web/public/config.json` thêm `"auth": "bff"` (không commit), vite chuyển `/signin*`, `/signout*` tới API.
 - B3 đổi cách đăng nhập của toàn web; B1 đổi xác thực của mọi endpoint/hub/IMAP/SMTP: sau cờ tới B7.

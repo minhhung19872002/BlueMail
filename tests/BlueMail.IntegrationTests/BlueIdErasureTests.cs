@@ -221,6 +221,34 @@ public sealed class BlueIdErasureTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task A_mailbox_that_fails_keeps_nobody_elses_data_when_a_tenant_goes()
+    {
+        // BUG-513: the erasure stopped there at every try and, after the last one, everyone after that person kept their data for ever.
+        var (_, tid, tenant, user, mailbox, _) = await PersonWithDataAsync();
+        var others = new List<Guid>();
+        for (var i = 0; i < 2; i++)
+        {
+            others.Add(BlueIdKeys.Of((await stack.SignInNewPersonAsync(Guid.Parse(tid), $"er{i}-{tid[..6]}@acme-bid.test")).ToString()));
+        }
+
+        Task<List<Guid>> Erased() => Db(db => db.Mailboxes.IgnoreQueryFilters().Where(m => m.TenantId == tenant && m.LockReason == PersonalDataEraser.Erased).Select(m => m.OwnerId).ToListAsync());
+        async Task Erase()
+        {
+            await using var scope = stack.BlueIdApi.Services.CreateAsyncScope();
+            await scope.ServiceProvider.GetRequiredService<PersonalDataEraser>().EraseTenantAsync(tenant, default);
+        }
+
+        await using (await stack.RefuseWritesAsync(mailbox))
+        {
+            await FluentActions.Awaiting(Erase).Should().ThrowAsync<Exception>("the job tries again");
+            (await Erased()).Should().BeEquivalentTo(others);
+        }
+
+        await Erase();
+        (await Erased()).Should().BeEquivalentTo([.. others, user]);
+    }
+
+    [Fact]
     public async Task A_deleted_tenant_stays_out_and_its_data_goes()
     {
         var (_, tid, tenant, user, mailbox, held) = await PersonWithDataAsync();
