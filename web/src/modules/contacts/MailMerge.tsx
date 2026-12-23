@@ -4,7 +4,9 @@ import { MailOutlined } from "@ant-design/icons";
 import { useTranslation } from "react-i18next";
 import { ApiError } from "../../api/client";
 import { composeApi, emptyDraft } from "../compose/composeApi";
+import { useMailbox } from "../../store/mailbox";
 import { contactsApi, type Contact } from "./contactsApi";
+import { mergeSend, type MergeTarget } from "./mergeSend";
 
 export const MaxMerge = 100;
 
@@ -32,13 +34,15 @@ export function MailMerge({ groupId, groupName }: { groupId: string; groupName: 
   const [open, setOpen] = useState(false);
   const [subject, setSubject] = useState("");
   const [body, setBody] = useState("{{fullName}},\n\n");
-  const [targets, setTargets] = useState<{ displayName: string; email: string }[] | null>(null);
+  const [targets, setTargets] = useState<MergeTarget[] | null>(null);
+  const [failed, setFailed] = useState<string | null>(null);
   const [done, setDone] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
 
   const load = async () => {
     setOpen(true);
     setDone(null);
+    setFailed(null);
     const all: Contact[] = [];
     for (let page = 1; all.length < MaxMerge + 1 && page <= 5; page++) {
       const r = await contactsApi.list("", groupId, false, page);
@@ -52,20 +56,20 @@ export function MailMerge({ groupId, groupName }: { groupId: string; groupName: 
     if (!targets) return;
     setBusy(true);
     setDone(0);
-    try {
-      for (const c of targets.slice(0, MaxMerge)) {
-        const state = { ...emptyDraft(), to: [{ name: c.displayName || null, address: c.email }], subject: mergeText(subject, c), html: textToHtml(mergeText(body, c)) };
-        const draft = await composeApi.save(null, null, state);
-        await composeApi.send(draft.id, { undoSeconds: 10 });
-        setDone((n) => (n ?? 0) + 1);
-      }
-      message.success(t("mailMerge.sent", { count: Math.min(targets.length, MaxMerge) }));
+    setFailed(null);
+    const now = targets.slice(0, MaxMerge);
+    const { left, error } = await mergeSend(now, (c) => ({ ...emptyDraft(), to: [{ name: c.displayName || null, address: c.email }], subject: mergeText(subject, c), html: textToHtml(mergeText(body, c)) }),
+      composeApi.in(useMailbox.getState().mailboxId), () => setDone((n) => (n ?? 0) + 1));
+    setBusy(false);
+    if (left.length < now.length) message.success(t("mailMerge.sent", { count: now.length - left.length }));
+    if (left.length === 0) {
       setOpen(false);
-    } catch (e) {
-      message.error(e instanceof ApiError ? e.title : t("errors.actionFailed"));
-    } finally {
-      setBusy(false);
+      return;
     }
+    // The window stays with those who did not get theirs: "Send" tries only them again.
+    setTargets(left);
+    setDone(null);
+    setFailed(error instanceof ApiError && error.title ? error.title : t("errors.actionFailed"));
   };
 
   const preview = targets?.[0];
@@ -91,6 +95,10 @@ export function MailMerge({ groupId, groupName }: { groupId: string; groupName: 
                 <Typography.Paragraph strong>{mergeText(subject, preview)}</Typography.Paragraph>
                 <Typography.Paragraph className="bm-pre-wrap">{mergeText(body, preview)}</Typography.Paragraph>
               </div>
+            )}
+            {failed && targets && (
+              <Alert type="error" showIcon message={t("mailMerge.left", { count: targets.length })}
+                description={`${failed} ${targets.slice(0, 5).map((c) => c.email).join(", ")}${targets.length > 5 ? "…" : ""}`} />
             )}
             {targets && targets.length === 0 && <Alert type="info" showIcon message={t("mailMerge.empty")} />}
             {done !== null && targets && <Progress percent={Math.round((done / Math.min(targets.length, MaxMerge)) * 100)} aria-label={t("common.progress")} />}

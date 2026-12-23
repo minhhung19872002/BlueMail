@@ -2475,6 +2475,7 @@
     "preview": "Xem trước cho {email}:",
     "send": "Gửi {count, number} thư",
     "sent": "Đã gửi {count, number} thư.",
+    "left": "Còn {count, number} thư chưa gửi được. Bấm Gửi thì chỉ gửi lại những thư này.",
     "tooMany": "Chỉ gửi cho {max} liên hệ đầu tiên.",
     "empty": "Không liên hệ nào trong nhóm có địa chỉ email.",
     "fields": {

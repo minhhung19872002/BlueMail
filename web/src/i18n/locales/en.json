@@ -2475,6 +2475,7 @@
     "preview": "Preview for {email}:",
     "send": "{count, plural, one {Send # message} other {Send # messages}}",
     "sent": "{count, plural, one {# message sent} other {# messages sent}}.",
+    "left": "{count, plural, one {# message was not sent. Send tries only this one again.} other {# messages were not sent. Send tries only these again.}}",
     "tooMany": "Only the first {max} contacts are sent to.",
     "empty": "No contact of this group has an email address.",
     "fields": {
