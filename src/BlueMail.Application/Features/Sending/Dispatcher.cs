@@ -175,6 +175,15 @@ public sealed class OutgoingDispatcher(IServiceScopeFactory scopes, BmSettings s
             throw new ComposeException("attachment_infected");
         }
 
+        // Outbound routing rules (PROMPT 7.4): REJECT stops the send, BCC adds an archive copy.
+        // Before the Sent copy, which said "sent" of a message this refuses (BUG-558).
+        var routingActions = await sp.GetRequiredService<BlueMail.Application.Features.Admin.Policies.RoutingEngine>().EvaluateAsync(o.TenantId, BlueMail.Domain.Tenants.RoutingDirection.Outbound,
+            new BlueMail.Application.Features.Admin.Policies.RoutedMessage(o.FromAddress, state.AllRecipients.Select(r => r.Address).ToList(), state.Subject, state.Attachments.Count > 0), ct);
+        if (routingActions.Any(a => a.Type == "REJECT"))
+        {
+            throw new ComposeException("blocked_by_policy");
+        }
+
         // 1. Sent copy, threaded with the conversation it answers.
         if (!await HasMessageAsync(db, o.TenantId, o.MailboxId, rfcId, ct))
         {
@@ -194,14 +203,6 @@ public sealed class OutgoingDispatcher(IServiceScopeFactory scopes, BmSettings s
             {
                 await store.MarkRepliedAsync(access, replyTo, forwarded: state.Mode == "forward", ct);
             }
-        }
-
-        // Outbound routing rules (PROMPT 7.4): REJECT stops the send, BCC adds an archive copy.
-        var routingActions = await sp.GetRequiredService<BlueMail.Application.Features.Admin.Policies.RoutingEngine>().EvaluateAsync(o.TenantId, BlueMail.Domain.Tenants.RoutingDirection.Outbound,
-            new BlueMail.Application.Features.Admin.Policies.RoutedMessage(o.FromAddress, state.AllRecipients.Select(r => r.Address).ToList(), state.Subject, state.Attachments.Count > 0), ct);
-        if (routingActions.Any(a => a.Type == "REJECT"))
-        {
-            throw new ComposeException("blocked_by_policy");
         }
 
         var archive = routingActions.Where(a => a.Type == "BCC" && a.Address is not null).Select(a => a.Address!).ToList();

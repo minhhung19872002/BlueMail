@@ -55,9 +55,26 @@ public sealed class SystemMail(BlueMailDbContext db, PgMailStore store, BlobStor
     /// not pass for mail from inside (BUG-209). Null for mail the system or a user here writes.</param>
     /// <param name="postedBy">Who posts it when that is not the envelope sender: the person whose rule forwards it (the envelope is
     /// rewritten, and the From of a forwarded message is a stranger's to choose).</param>
-    public Task<bool> SendAsync(Guid tenant, Guid? senderUserId, string envelopeFrom, string rcpt, byte[] message, bool notification, string? locale,
-        string? rfcMessageId, CancellationToken ct, string? authResultsJson = null, string? postedBy = null) =>
-        SendAsync(tenant, senderUserId, envelopeFrom, rcpt, message, notification, locale, rfcMessageId, authResultsJson, postedBy, passOn: true, ct);
+    public async Task<bool> SendAsync(Guid tenant, Guid? senderUserId, string envelopeFrom, string rcpt, byte[] message, bool notification, string? locale,
+        string? rfcMessageId, CancellationToken ct, string? authResultsJson = null, string? postedBy = null)
+    {
+        // What people send by an invitation, an answer or a forward meets the organisation's outbound rules like mail they write
+        // (BUG-559). The system's own mail and the copies the MX passes on for the organisation do not.
+        if (!notification && (senderUserId is not null || postedBy is not null))
+        {
+            var parsed = BlueMail.Mime.MimeMessage.Parse(new MemoryStream(message, writable: false));
+            var actions = await services.GetRequiredService<Admin.Policies.RoutingEngine>().EvaluateAsync(tenant, BlueMail.Domain.Tenants.RoutingDirection.Outbound,
+                new Admin.Policies.RoutedMessage(postedBy ?? envelopeFrom, [rcpt], parsed.Subject, parsed.Root.Walk().Any(p => p.IsAttachment)), ct);
+            if (actions.Any(a => a.Type == "REJECT"))
+            {
+                await OutgoingDispatcher.LogAsync(db, tenant, rfcMessageId ?? parsed.MessageId ?? "", postedBy ?? envelopeFrom, rcpt, message.LongLength, MailDirection.Outbound,
+                    MailLogStatus.Rejected, "550 5.7.1 Blocked by the organisation's policy", ct);
+                return false;
+            }
+        }
+
+        return await SendAsync(tenant, senderUserId, envelopeFrom, rcpt, message, notification, locale, rfcMessageId, authResultsJson, postedBy, passOn: true, ct);
+    }
 
     /// <param name="passOn">Whether a group's outside members get it too: not for a group that is itself an outside member of another
     /// organisation's group, or two such groups would send to each other without end.</param>

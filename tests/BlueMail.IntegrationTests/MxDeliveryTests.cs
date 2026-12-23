@@ -172,6 +172,8 @@ public sealed class MxDeliveryTests(StackFixture stack)
         }
         finally
         {
+            await Db(db => db.OutboundRecipients.IgnoreQueryFilters().Where(r => r.Rcpt == outside)
+                .ExecuteUpdateAsync(r => r.SetProperty(x => x.Status, BlueMail.Domain.Mail.RecipientDeliveryStatus.Suppressed))); // not other tests' to deliver
             foreach (var rule in rules)
             {
                 await admin.DeleteAsync($"/api/v1/admin/routing-rules/{rule}");

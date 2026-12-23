@@ -690,6 +690,80 @@ public class SendingTests(StackFixture stack)
             await scope.ServiceProvider.GetRequiredService<BlobStore>().ReadAsync(user.TenantId, sha, raw);
             Encoding.UTF8.GetString(raw.ToArray()).Should().Contain("Subject: Moderated " + tag);
         }
+
+        await LeaveNothingQueuedAsync(outside);
+    }
+
+    /// <summary>Mail a test only checks was queued: the tests of the delivery worker, some with a clock days ahead, would deliver it.</summary>
+    private Task LeaveNothingQueuedAsync(string rcpt) => Db(db => db.OutboundRecipients.IgnoreQueryFilters().Where(r => r.Rcpt == rcpt)
+        .ExecuteUpdateAsync(r => r.SetProperty(x => x.Status, RecipientDeliveryStatus.Suppressed)));
+
+    [Fact]
+    public async Task What_the_organisation_refuses_to_send_leaves_no_sent_copy_and_does_not_leave_as_an_invitation_or_forward()
+    {
+        // BUG-558: the web's copy in Sent said "sent" of a message the rule refused (BUG-509 was the mail programs' part).
+        // BUG-559: invitations and automatic forwards did not ask the outbound rules at all.
+        var word = "secret-" + Guid.NewGuid().ToString("N")[..8];
+        var outside = $"{word}@partner.test";
+        using var admin = await Client("lan@bluemail.test");
+        using var ngoc = await Client("ngoc@bluemail.test");
+        var user = await Db(db => db.Users.IgnoreQueryFilters().SingleAsync(u => u.PrimaryEmail == "ngoc@bluemail.test"));
+        async Task<Guid> Rule(string address) => (await Data(await admin.PostAsJsonAsync("/api/v1/admin/routing-rules", new
+        {
+            name = word, direction = "OUTBOUND", condition = new { subjectContains = word }, action = new { type = "REJECT", address }, isEnabled = true,
+        }))).GetGuid();
+        var rule = await Rule("");
+        Task<int> Out() => Db(db => db.OutboundRecipients.IgnoreQueryFilters().CountAsync(r => r.Rcpt == outside));
+        try
+        {
+            var draftId = await SaveDraft(ngoc, new { to = new[] { new { name = (string?)null, address = outside } }, subject = word, html = "<p>x</p>" });
+            var outgoingId = (await Data(await ngoc.PostAsJsonAsync($"/api/v1/mail/drafts/{draftId}/send", new { undoSeconds = 0 }))).GetProperty("outgoingId").GetGuid();
+            await MakeDue(outgoingId);
+            await Dispatcher.RunOnceAsync(default);
+            var rfcId = (await Db(db => db.Outgoing.IgnoreQueryFilters().AsNoTracking().SingleAsync(o => o.Id == outgoingId))).RfcMessageId.Trim('<', '>');
+            (await Out()).Should().Be(0);
+            (await CountMessages("ngoc@bluemail.test", rfcId, SystemLabels.Sent)).Should().Be(0, "it was not sent");
+
+            var start = DateTimeOffset.UtcNow.AddDays(6);
+            await ngoc.PostAsJsonAsync("/api/v1/calendar/events", new
+            {
+                summary = word, start, end = start.AddMinutes(30), allDay = false, timeZone = "UTC", attendees = new[] { new { name = (string?)null, address = outside } },
+            });
+            (await Out()).Should().Be(0, "the rule holds for an invitation");
+
+            await using var scope = stack.ApiScope();
+            var mail = scope.ServiceProvider.GetRequiredService<BlueMail.Application.Features.Rules.SystemMail>();
+            Task<bool> Forward(string subject) => mail.SendAsync(user.TenantId, user.Id, "srs@bluemail.test", outside, Encoding.ASCII.GetBytes(
+                $"From: x@partner.test\r\nTo: ngoc@bluemail.test\r\nSubject: {subject}\r\nMessage-ID: <{Guid.NewGuid():N}@partner.test>\r\n\r\nx\r\n"),
+                notification: false, null, null, default, postedBy: user.PrimaryEmail);
+            (await Forward(word)).Should().BeFalse("and for a forward");
+            (await Out()).Should().Be(0);
+            (await Forward("ordinary")).Should().BeTrue();
+            (await Out()).Should().Be(1);
+        }
+        finally
+        {
+            await LeaveNothingQueuedAsync(outside);
+            await admin.DeleteAsync($"/api/v1/admin/routing-rules/{rule}");
+        }
+    }
+
+    [Fact]
+    public async Task A_routing_rule_takes_only_a_plain_address()
+    {
+        // BUG-560: "Archive <a@b>" was taken and never matched a recipient: the archive copies went nowhere.
+        using var admin = await Client("lan@bluemail.test");
+        async Task<HttpResponseMessage> Save(string address) => await admin.PostAsJsonAsync("/api/v1/admin/routing-rules", new
+        {
+            name = "archive", direction = "INBOUND", condition = new { subjectContains = Guid.NewGuid().ToString("N") }, action = new { type = "BCC", address }, isEnabled = true,
+        });
+        (await Save("Archive <lan@bluemail.test>")).StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        var ok = await Save(" lan@bluemail.test ");
+        await admin.DeleteAsync($"/api/v1/admin/routing-rules/{(await Data(ok)).GetGuid()}");
+
+        // The same for a blocked sender ("blocked", and the mail kept coming) and a forwarding address.
+        (await admin.PostAsJsonAsync("/api/v1/mail/blocked", new { addressOrDomain = "Boss <boss@partner.test>" })).StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await admin.PostAsJsonAsync("/api/v1/mail/forwarding", new { targetEmail = "Me <me@partner.test>" })).StatusCode.Should().Be(HttpStatusCode.BadRequest);
     }
 
     [Fact]

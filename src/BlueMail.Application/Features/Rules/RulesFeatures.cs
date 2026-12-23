@@ -376,7 +376,7 @@ public sealed class BlockSenderHandler(BlueMailDbContext db, ICurrentUser me) : 
     public static bool IsValid(string v)
     {
         var s = Normalize(v);
-        return s.Contains('@', StringComparison.Ordinal) ? MailAddress.TryCreate(s, out _) : s.Contains('.', StringComparison.Ordinal) && s.All(c => char.IsLetterOrDigit(c) || c is '.' or '-');
+        return s.Contains('@', StringComparison.Ordinal) ? BlueMail.Domain.Common.EmailAddress.TryParse(s, out _) : s.Contains('.', StringComparison.Ordinal) && s.All(c => char.IsLetterOrDigit(c) || c is '.' or '-');
     }
 
     public async Task<Guid> Handle(BlockSenderCommand c, CancellationToken ct)
@@ -606,7 +606,7 @@ public sealed record AddForwardingCommand(string TargetEmail) : IRequest<Guid>;
 public sealed class AddForwardingValidator : AbstractValidator<AddForwardingCommand>
 {
     public AddForwardingValidator() =>
-        RuleFor(x => x.TargetEmail).NotEmpty().MaximumLength(320).Must(e => MailAddress.TryCreate(e.Trim(), out _)).WithErrorCode(ValidationCodes.InvalidFormat);
+        RuleFor(x => x.TargetEmail).NotEmpty().MaximumLength(320).Must(e => BlueMail.Domain.Common.EmailAddress.TryParse(e?.Trim(), out _)).WithErrorCode(ValidationCodes.InvalidFormat);
 }
 
 /// <summary>Adds an address and mails it a verification code (valid 24 hours, 5 attempts). Nothing is forwarded before.</summary>

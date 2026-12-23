@@ -162,7 +162,7 @@ public sealed class SaveRoutingRuleValidator : AbstractValidator<SaveRoutingRule
         RuleFor(x => x.Direction).Must(d => d is "INBOUND" or "OUTBOUND").WithErrorCode("invalid_option");
         RuleFor(x => x.Action.Type).Must(t => t is "BCC" or "REDIRECT" or "REJECT" or "QUARANTINE").WithErrorCode("invalid_option");
         RuleFor(x => x).Must(x => x.Direction == "INBOUND" || x.Action.Type is "BCC" or "REJECT").WithErrorCode("routing_action_not_outbound");
-        RuleFor(x => x.Action.Address).NotEmpty().Must(a => System.Net.Mail.MailAddress.TryCreate(a, out _)).When(x => x.Action.Type is "BCC" or "REDIRECT")
+        RuleFor(x => x.Action.Address).NotEmpty().Must(a => BlueMail.Domain.Common.EmailAddress.TryParse(a?.Trim(), out _)).When(x => x.Action.Type is "BCC" or "REDIRECT")
             .WithErrorCode(ValidationCodes.InvalidEmail);
         RuleFor(x => x.Condition).Must(c => !c.IsEmpty)
             .WithErrorCode("rule_no_condition");
