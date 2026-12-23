@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ConversationPage, ConversationSummary, MessageBody, Thread } from "../api/types";
 import { MemoryBackend } from "./backend";
 import { OfflineMail, setDeviceOffline, type Net, type ServerRefusal } from "./store";
@@ -88,6 +88,7 @@ const list = async (o: OfflineMail, q: string) => (await o.read(q)) as Conversat
 
 describe("offline mail", () => {
   beforeEach(() => setDeviceOffline({ enabled: true, days: 7 }));
+  afterEach(() => vi.unstubAllGlobals());
 
   it("keeps the chosen days, answers lists, threads, bodies and search, and stores nothing in the clear", async () => {
     const { offline, backend } = await started();
@@ -164,6 +165,38 @@ describe("offline mail", () => {
     expect(server.posts.map((p) => p.path)).toEqual(["/api/v1/mail/drafts", "/api/v1/mail/drafts/server-draft/send"]);
     expect((server.posts[0]!.body as { state: { subject: string } }).state.subject).toBe("Gui sau 2");
     expect(offline.snapshot().pending).toBe(0);
+  });
+
+  it("sends what waited once when several tabs come back online together (BUG-530)", async () => {
+    // The browser's Web Locks: one holder at a time, whichever tab asks.
+    let held: Promise<unknown> = Promise.resolve();
+    vi.stubGlobal("navigator", { onLine: true, locks: { request: (_: string, run: () => Promise<unknown>) => (held = held.then(run, run)) } });
+    const { offline, server, backend } = await started();
+    const other = (await started(server, backend)).offline;
+    await offline.write("POST", "/api/v1/mail/drafts", { draftId: null, state: { subject: "Mot lan" } });
+    const id = (await backend.keys("queue"))[0]!.slice("draft:".length);
+    await offline.write("POST", `/api/v1/mail/drafts/${id}/send`, {});
+    server.posts = [];
+    await Promise.all([offline.start(), other.start(), offline.start()]);
+    expect(server.posts.map((p) => p.path)).toEqual(["/api/v1/mail/drafts", "/api/v1/mail/drafts/server-draft/send"]);
+    expect(await backend.keys("queue")).toEqual([]);
+  });
+
+  it("does not call a message unsent when only the answer to its send was lost (BUG-530)", async () => {
+    const { offline, server, backend } = await started();
+    await offline.write("POST", "/api/v1/mail/drafts", { draftId: null, state: { subject: "Da gui" } });
+    const id = (await backend.keys("queue"))[0]!.slice("draft:".length);
+    await offline.write("POST", `/api/v1/mail/drafts/${id}/send`, {});
+    const post = server.post.bind(server);
+    let sends = 0;
+    server.post = <T,>(path: string, body: unknown): Promise<T> => {
+      if (!path.endsWith("/send")) return post<T>(path, body);
+      return Promise.reject(++sends === 1 ? new TypeError("Failed to fetch") : ({ status: 404, code: "draft_not_found" } satisfies ServerRefusal));
+    };
+    await offline.replay();
+    expect(offline.snapshot()).toMatchObject({ pending: 1, failedSends: 0 });
+    await offline.replay();
+    expect(offline.snapshot()).toMatchObject({ pending: 0, failedSends: 0, conflicts: 0 });
   });
 
   it("removes what the server removed and stays within the device limit", async () => {

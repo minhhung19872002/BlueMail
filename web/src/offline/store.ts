@@ -107,6 +107,8 @@ export interface QueuedDraft {
   updatedAt: string;
   /** Set once the server has the draft, so a send tried again does not save a second copy. */
   serverId?: string;
+  /** Set before the send is asked for: the answer may be lost although the server took it. */
+  asked?: boolean;
 }
 
 type Queued = { seq: string; kind: "action"; request: QueuedAction } | { seq: string; kind: "draft"; draft: QueuedDraft };
@@ -591,8 +593,20 @@ export class OfflineMail {
 
   // ---------- back online ----------
 
-  /** Sends what waited, oldest first. The server's state wins: refused changes are dropped and counted for the person. */
-  async replay(): Promise<void> {
+  private replaying: Promise<void> | null = null;
+
+  /**
+   * Sends what waited, oldest first. The server's state wins: refused changes are dropped and counted for the person. One tab at a
+   * time: all of them hear that the network is back, and each sent the same messages (BUG-530).
+   */
+  replay(): Promise<void> {
+    const locks = (typeof navigator === "undefined" ? undefined : navigator.locks) as LockManager | undefined;
+    const run = () => this.runReplay();
+    this.replaying ??= Promise.resolve(locks ? locks.request("bluemail-offline-replay", run) : run()).finally(() => (this.replaying = null));
+    return this.replaying;
+  }
+
+  private async runReplay(): Promise<void> {
     if (!this.key) return;
     const keys = await this.backend.keys("queue");
     const items: [string, Queued][] = [];
@@ -614,11 +628,16 @@ export class OfflineMail {
             await this.backend.put("queue", k, await seal(this.key, item));
           }
           if (item.draft.send) {
+            const askedBefore = item.draft.asked === true;
+            item.draft.asked = true;
+            await this.backend.put("queue", k, await seal(this.key, item));
             try {
               await this.net.post(`/api/v1/mail/drafts/${item.draft.serverId}/send`, { ...item.draft.send, undoSeconds: 0 });
             } catch (e) {
               if (!isFinalRefusal(e)) throw e;
-              failedSends++; // kept as a server draft
+              const code = (e as ServerRefusal).code;
+              // Asked for earlier and the draft is gone or on its way: it was sent, only the answer was lost.
+              if (!(askedBefore && (code === "draft_not_found" || code === "already_sending"))) failedSends++; // kept as a server draft
             }
           }
         }
