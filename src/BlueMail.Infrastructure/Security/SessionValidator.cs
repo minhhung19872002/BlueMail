@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Logging;
 using StackExchange.Redis;
 
 namespace BlueMail.Infrastructure.Security;
@@ -24,15 +25,35 @@ public interface ISessionValidator
     Task InvalidateUserAsync(Guid userId);
 }
 
-public sealed class SessionValidator(IConnectionMultiplexer? valkey = null) : ISessionValidator
+public sealed class SessionValidator(ILogger<SessionValidator> log, IConnectionMultiplexer? valkey = null) : ISessionValidator
 {
     public const string Channel = "bm:invalidate-user";
 
+    /// <summary>
+    /// Never fails: the change is stored by now. Without Valkey an administrator's change was made and answered as an error, with no row in
+    /// the audit log (BUG-519). Open connections that miss the message check their access themselves every five minutes.
+    /// </summary>
     public async Task InvalidateUserAsync(Guid userId)
     {
-        if (valkey is not null)
+        if (valkey is null)
+        {
+            return;
+        }
+
+        if (!valkey.IsConnected)
+        {
+            // Not queued until it times out: a suspended organisation is told person by person.
+            log.LogError("Valkey is away: open connections of {User} were not told that their access changed; they check it within five minutes", userId);
+            return;
+        }
+
+        try
         {
             await valkey.GetSubscriber().PublishAsync(RedisChannel.Literal(Channel), userId.ToString("D"));
+        }
+        catch (Exception e) when (e is RedisException or TimeoutException)
+        {
+            log.LogError(e, "Open connections of {User} were not told that their access changed; they check it within five minutes", userId);
         }
     }
 }

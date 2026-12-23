@@ -52,6 +52,12 @@ public sealed class ValkeyMailEvents(IConnectionMultiplexer valkey, ILogger<Valk
     /// </summary>
     public async Task PublishAsync(Guid tenantId, Guid mailboxId, long modseq, string kind)
     {
+        if (!valkey.IsConnected)
+        {
+            log.LogWarning("Valkey is away: the change {Kind} of mailbox {Mailbox} is not announced", kind, mailboxId);
+            return; // not queued until it times out: every message of an outage waited seconds for it
+        }
+
         try
         {
             await valkey.GetSubscriber().PublishAsync(RedisChannel.Literal(ChannelPrefix + mailboxId.ToString("N")),
