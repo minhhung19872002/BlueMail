@@ -1,4 +1,4 @@
-import { api } from "../../api/client";
+import { api, apiFor } from "../../api/client";
 import type { Recipient } from "./compose";
 
 export interface DraftAttachment {
@@ -123,19 +123,26 @@ export interface LinkPreview {
   site: string;
 }
 
+/** What a message being written needs of its mailbox. */
+const ofMailbox = (a: Pick<typeof api, "get" | "post" | "delete">) => ({
+  fromOptions: () => a.get<FromOption[]>("/api/v1/mail/compose/from-options"),
+  save: (draftId: string | null, version: number | null, state: DraftState) => a.post<DraftDto>("/api/v1/mail/drafts", { draftId, version, state }),
+  get: (draftId: string) => a.get<DraftDto>(`/api/v1/mail/drafts/${draftId}`),
+  discard: (draftId: string) => a.delete<boolean>(`/api/v1/mail/drafts/${draftId}`),
+  send: (draftId: string, body: { scheduleAt?: string; archive?: boolean; undoSeconds: number }) =>
+    a.post<SendResult>(`/api/v1/mail/drafts/${draftId}/send`, body),
+  cancel: (outgoingId: string) => a.post<string>(`/api/v1/mail/outgoing/${outgoingId}/cancel`, {}),
+});
+
 export const composeApi = {
-  fromOptions: () => api.get<FromOption[]>("/api/v1/mail/compose/from-options"),
+  ...ofMailbox(api),
+  /** The same for a window's own mailbox. */
+  in: (mailbox: string | null) => ofMailbox(apiFor(mailbox)),
   linkPreview: (url: string) => api.get<LinkPreview | null>(`/api/v1/mail/link-preview?url=${encodeURIComponent(url)}`),
   fromMessage: (messageId: string, mode: "reply" | "replyAll" | "forward" | "forwardAttachment" | "resend") =>
     api.get<DraftState>(`/api/v1/mail/compose/from-message/${messageId}?mode=${mode}`),
   suggest: (q: string) => api.get<Suggestion[]>(`/api/v1/mail/compose/suggest?q=${encodeURIComponent(q)}`),
-  save: (draftId: string | null, version: number | null, state: DraftState) => api.post<DraftDto>("/api/v1/mail/drafts", { draftId, version, state }),
-  get: (draftId: string) => api.get<DraftDto>(`/api/v1/mail/drafts/${draftId}`),
   byMessage: (messageId: string) => api.get<DraftDto>(`/api/v1/mail/drafts/by-message/${messageId}`),
-  discard: (draftId: string) => api.delete<boolean>(`/api/v1/mail/drafts/${draftId}`),
-  send: (draftId: string, body: { scheduleAt?: string; archive?: boolean; undoSeconds: number }) =>
-    api.post<SendResult>(`/api/v1/mail/drafts/${draftId}/send`, body),
-  cancel: (outgoingId: string) => api.post<string>(`/api/v1/mail/outgoing/${outgoingId}/cancel`, {}),
   pending: () => api.get<PendingSend[]>("/api/v1/mail/outgoing"),
   signatures: () => api.get<Signature[]>("/api/v1/mail/signatures"),
   saveSignature: (s: Omit<Signature, "id"> & { id: string | null }) => api.post<string>("/api/v1/mail/signatures", s),

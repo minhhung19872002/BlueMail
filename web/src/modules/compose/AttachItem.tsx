@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Empty, Input, List, Modal } from "antd";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
+import { apiFor } from "../../api/client";
 import { getThread, listConversations } from "../mail/mailApi";
 import type { DraftAttachment } from "./composeApi";
 
@@ -15,19 +16,19 @@ export function emlName(subject: string | null): string {
  * Outlook "Attach Item › Outlook Item": search the mailbox and attach a message as it was received (message/rfc822);
  * the server reads it from the sender's own mailbox when sending.
  */
-export function AttachItem({ open, onClose, onPick }: { open: boolean; onClose: () => void; onPick: (a: DraftAttachment) => void }) {
+export function AttachItem({ mailboxId, open, onClose, onPick }: { mailboxId: string | null; open: boolean; onClose: () => void; onPick: (a: DraftAttachment) => void }) {
   const { t } = useTranslation();
   const [q, setQ] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
   const found = useQuery({
-    queryKey: ["attach-item", q],
-    queryFn: () => listConversations({ labelId: null, q: q.trim() || undefined }, null, 20, false),
+    queryKey: ["attach-item", mailboxId, q],
+    queryFn: () => listConversations({ labelId: null, q: q.trim() || undefined }, null, 20, false, apiFor(mailboxId)),
     enabled: open,
   });
   const pick = async (threadId: string, messageId: string, subject: string | null) => {
     setBusy(messageId);
     // The size is only for the attachment chip; the file is still attached when it cannot be read.
-    const size = await getThread(threadId).then((th) => th.messages.find((m) => m.message.id === messageId)?.message.size ?? 0, () => 0);
+    const size = await getThread(threadId, apiFor(mailboxId)).then((th) => th.messages.find((m) => m.message.id === messageId)?.message.size ?? 0, () => 0);
     onPick({ kind: "message", uploadId: null, messageId, partPath: null, fileName: emlName(subject), contentType: "message/rfc822", size, inline: false });
     setBusy(null);
     onClose();

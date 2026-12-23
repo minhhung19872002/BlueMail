@@ -1,6 +1,6 @@
-import { api } from "../../api/client";
+import { api, apiFor } from "../../api/client";
 import type { ListSort } from "../../api/types";
-import type { ConversationPage, MailChanges, MessageBody, Original, Thread } from "../../api/types";
+import type { ConversationPage, Labels, MailChanges, MessageBody, Original, Thread } from "../../api/types";
 
 // Calls of the mail reading API (docs/05-api.md). Query keys live here so invalidation stays consistent.
 
@@ -24,7 +24,7 @@ export function scopeKey(s: ListScope): string {
   return (s.labelId ?? "all") + (s.q ? "?" + s.q : "") + (s.sort && s.sort !== "date" ? `#${s.sort}${s.asc ? "+" : "-"}` : "");
 }
 
-export function listConversations(scope: ListScope, cursor: string | null, limit = 50, threads = true): Promise<ConversationPage> {
+export function listConversations(scope: ListScope, cursor: string | null, limit = 50, threads = true, of: Pick<typeof api, "get"> = api): Promise<ConversationPage> {
   const q = new URLSearchParams({ limit: String(limit) });
   if (!threads) q.set("threads", "false");
   if (scope.labelId) q.set("labelId", scope.labelId);
@@ -35,7 +35,7 @@ export function listConversations(scope: ListScope, cursor: string | null, limit
     if (scope.asc) q.set("asc", "true");
   }
   if (cursor) q.set("cursor", cursor);
-  return api.get<ConversationPage>(`/api/v1/mail/conversations?${q.toString()}`);
+  return of.get<ConversationPage>(`/api/v1/mail/conversations?${q.toString()}`);
 }
 
 export interface Snoozed {
@@ -60,7 +60,7 @@ export interface ReadReceiptResult {
 export const answerReadReceipt = (messageId: string, send: boolean, automatic = false) =>
   api.post<ReadReceiptResult>(`/api/v1/mail/messages/${messageId}/read-receipt`, { send, automatic });
 
-export const getThread = (id: string) => api.get<Thread>(`/api/v1/mail/threads/${id}`);
+export const getThread = (id: string, of: Pick<typeof api, "get"> = api) => of.get<Thread>(`/api/v1/mail/threads/${id}`);
 
 export const getBody = (id: string, showImages: boolean, showHtml = false) =>
   api.get<MessageBody>(`/api/v1/mail/messages/${id}/body?showImages=${showImages ? "true" : "false"}${showHtml ? "&showHtml=true" : ""}`);
@@ -77,7 +77,7 @@ export const officeView = (messageId: string, part: string) => api.post<OfficeVi
 
 export const trustImages = (id: string) => api.post<boolean>(`/api/v1/mail/messages/${id}/trust-images`, {});
 
-export const getChanges = (since: number) => api.get<MailChanges>(`/api/v1/mail/changes?sinceModseq=${since}`);
+export const getChanges = (since: number, mailbox: string | null) => apiFor(mailbox).get<MailChanges>(`/api/v1/mail/changes?sinceModseq=${since}`);
 
 export type MailAction =
   | "markRead" | "markUnread" | "star" | "unstar" | "important" | "notImportant" | "archive" | "moveToInbox"
@@ -108,6 +108,13 @@ export interface BulkJob {
 
 export const startBulkJob = (r: { action: MailAction; labelId?: string; fromLabelId?: string; snoozeUntil?: string; scopeLabelId: string | null; query?: string }) =>
   api.post<BulkJob>("/api/v1/mail/bulk-jobs", r);
+
+/** Outlook "Empty Trash when signing out": of the person's own mailbox, also when a shared one is open (BUG-540: that one was emptied). */
+export async function emptyOwnTrash(): Promise<void> {
+  const own = apiFor(null);
+  const trash = (await own.get<Labels>("/api/v1/mail/labels")).labels.find((l) => l.systemKey === "TRASH");
+  if (trash && trash.total > 0) await own.post<BulkJob>("/api/v1/mail/bulk-jobs", { action: "deleteForever", scopeLabelId: trash.id });
+}
 
 export const getBulkJob = (id: string) => api.get<BulkJob>(`/api/v1/mail/bulk-jobs/${id}`);
 

@@ -15,7 +15,7 @@ import { signOut } from "../auth/auth";
 import { FeedbackDialog, feedbackEvent } from "./FeedbackDialog";
 import { bytes } from "../format";
 import { countFor, labelPalette, systemViews, userLabels } from "../modules/mail/labels";
-import { startBulkJob, act, createLabel, deleteLabel, mailKeys } from "../modules/mail/mailApi";
+import { act, emptyOwnTrash, createLabel, deleteLabel, mailKeys } from "../modules/mail/mailApi";
 import { dragType } from "../modules/mail/ConversationList";
 import { useMailboxLive } from "../modules/mail/realtime";
 import { SearchBox } from "../modules/mail/SearchBox";
@@ -351,10 +351,7 @@ export function AppShell() {
     onClick: ({ key }) => {
       if (key === "signout") {
         // Outlook "Empty my Deleted Items folder when signing out": the background job deletes Trash forever, then sign-out.
-        const trash = labels.data?.labels.find((l) => l.systemKey === "TRASH");
-        const empty = settings?.emptyTrashOnSignOut && trash && trash.total > 0
-          ? startBulkJob({ action: "deleteForever", scopeLabelId: trash.id }).catch(() => undefined)
-          : Promise.resolve();
+        const empty = settings?.emptyTrashOnSignOut ? emptyOwnTrash().catch(() => undefined) : Promise.resolve();
         void empty.then(() => signOut());
       }
       else if (key === "notify") void Notification.requestPermission();

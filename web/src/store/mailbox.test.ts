@@ -1,7 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { withMailbox } from "./mailbox";
+import { ofOneMailbox, withMailbox } from "./mailbox";
 
 describe("shared mailbox scope", () => {
+  it("knows what is kept when another mailbox opens (BUG-539)", () => {
+    for (const key of ["conversations", "labels", "snoozed", "vacation", "filters", "forwarding", "storage", "from-options"]) expect(ofOneMailbox([key]), key).toBe(true);
+    for (const key of [["me"], ["me", "launcher-tiles"], ["myMailboxes"], ["settings"], ["signatures"], ["templates"], ["fromOptions", "m1"]]) expect(ofOneMailbox(key), key[0]).toBe(false);
+  });
+
   it("adds the open mailbox to mail calls only", () => {
     expect(withMailbox("/api/v1/mail/conversations?limit=50", "m1")).toBe("/api/v1/mail/conversations?limit=50&mailboxId=m1");
     expect(withMailbox("/api/v1/mail/labels", "m1")).toBe("/api/v1/mail/labels?mailboxId=m1");

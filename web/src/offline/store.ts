@@ -118,6 +118,8 @@ const isRefusal = (e: unknown): e is ServerRefusal => typeof e === "object" && e
 const isFinalRefusal = (e: unknown): boolean => isRefusal(e) && e.status < 500 && e.status !== 429;
 
 const PageSize = 50;
+/** 2: an earlier copy may hold mail of a shared mailbox (BUG-538) and is read anew. */
+const CopyVersion = 2;
 
 export class OfflineMail {
   private key: CryptoKey | null = null;
@@ -125,6 +127,7 @@ export class OfflineMail {
   private attachments = new Map<string, AttachmentEntry>();
   private docs = new Map<string, unknown>();
   private modseq = 0;
+  private version = CopyVersion;
   private days: OfflineDays = 30;
   private seq = 0;
   private syncing: Promise<void> | null = null;
@@ -234,10 +237,10 @@ export class OfflineMail {
     this.attachments.clear();
     this.docs.clear();
     const sealedIndex = await this.backend.get<Sealed>("meta", "index");
-    const meta = sealedIndex ? await open<{ entries: [string, IndexEntry][]; attachments: [string, AttachmentEntry][]; modseq: number; days: OfflineDays; lastSync: string | null }>(key, sealedIndex) : null;
+    const meta = sealedIndex ? await open<{ entries: [string, IndexEntry][]; attachments: [string, AttachmentEntry][]; modseq: number; days: OfflineDays; lastSync: string | null; version?: number }>(key, sealedIndex) : null;
     for (const [id, e] of meta?.entries ?? []) this.index.set(id, e);
     for (const [id, a] of meta?.attachments ?? []) this.attachments.set(id, a);
-    this.modseq = meta?.modseq ?? 0;
+    this.modseq = meta?.version === CopyVersion ? meta.modseq : 0;
     this.days = meta?.days ?? deviceOffline().days;
     for (const name of await this.backend.keys("meta")) {
       if (!name.startsWith("doc:")) continue;
@@ -251,7 +254,7 @@ export class OfflineMail {
 
   private async saveIndex() {
     if (!this.key) return;
-    const value = { entries: [...this.index], attachments: [...this.attachments], modseq: this.modseq, days: this.days, lastSync: this.state.lastSync };
+    const value = { entries: [...this.index], attachments: [...this.attachments], modseq: this.modseq, days: this.days, lastSync: this.state.lastSync, version: this.version };
     await this.backend.put("meta", "index", await seal(this.key, value));
     this.set({ conversations: this.index.size, usedBytes: this.used() });
   }

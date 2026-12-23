@@ -4,7 +4,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 import { api } from "../api/client";
-import { useMailbox } from "../store/mailbox";
+import { ofOneMailbox, useMailbox } from "../store/mailbox";
 
 export interface MyMailbox {
   id: string;
@@ -37,7 +37,9 @@ export function MailboxSwitcher({ collapsed }: { collapsed: boolean }) {
         onChange={(id) => {
           setMailbox(id === own?.id ? null : id);
           // Everything cached belongs to the previous mailbox.
-          qc.removeQueries({ predicate: (q) => ["conversations", "labels", "thread", "body"].includes(String(q.queryKey[0])) });
+          const predicate = (q: { queryKey: readonly unknown[] }) => ofOneMailbox(q.queryKey);
+          qc.removeQueries({ type: "inactive", predicate });
+          void qc.resetQueries({ type: "active", predicate });
           navigate("/mail/inbox");
         }} />
     </div>

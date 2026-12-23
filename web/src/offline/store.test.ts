@@ -206,6 +206,18 @@ describe("offline mail", () => {
     expect(offline.usable).toBe(false);
   });
 
+  it("reads a copy of an earlier version anew: other people's mail of a shared mailbox could be in it (BUG-538)", async () => {
+    const { server, backend, offline } = await started();
+    const put = vi.spyOn(server, "get");
+    await new OfflineMail(backend, server, () => Promise.resolve(1e9)).start();
+    expect(put.mock.calls.map((c) => c[0]).some((p) => p.includes("/offline/package"))).toBe(false); // this version: only what changed
+    (offline as unknown as { version: number }).version = 0; // as an earlier version saved it
+    await (offline as unknown as { saveIndex: () => Promise<void> }).saveIndex();
+    put.mockClear();
+    await new OfflineMail(backend, server, () => Promise.resolve(1e9)).start();
+    expect(put.mock.calls.map((c) => c[0]).some((p) => p.includes("/offline/package?days="))).toBe(true);
+  });
+
   it("removes what the server removed and stays within the device limit", async () => {
     const { offline, server } = await started();
     server.modseq = 12;

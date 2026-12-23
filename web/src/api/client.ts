@@ -41,9 +41,15 @@ async function fromCopy<T>(method: string, path: string, body: unknown): Promise
   return value as T;
 }
 
-/** `network`: always the server (the offline copy's own sync); otherwise the copy answers while the server cannot be reached. */
-async function request<T>(method: string, path: string, body?: unknown, network = false): Promise<T> {
-  path = withMailbox(path);
+interface Scope {
+  /** Always the server (the offline copy's own sync); otherwise the copy answers while the server cannot be reached. */
+  network?: boolean;
+  /** The mailbox meant (null: the person's own); not given: the one open now. */
+  mailbox?: string | null;
+}
+
+async function request<T>(method: string, path: string, body?: unknown, { network = false, mailbox }: Scope = {}): Promise<T> {
+  path = withMailbox(path, mailbox);
   const headers: Record<string, string> = { Accept: "application/json", ...(await requestHeaders(method)) };
   if (body !== undefined) headers["Content-Type"] = "application/json";
 
@@ -88,7 +94,7 @@ async function request<T>(method: string, path: string, body?: unknown, network 
 
 /** Binary content with the bearer token (e.g. preview of an uploaded inline image). */
 async function blob(path: string): Promise<Blob> {
-  const res = await fetch(config().apiBase + path, { headers: await requestHeaders("GET") });
+  const res = await fetch(config().apiBase + withMailbox(path), { headers: await requestHeaders("GET") });
   if (!res.ok) {
     await res.body?.cancel().catch(() => undefined);
     throw new ApiError(res.status, "http_" + res.status, res.statusText);
@@ -119,12 +125,20 @@ async function form<T>(path: string, data: FormData, method: "POST" | "PUT" = "P
   return (json as Envelope<T>).data;
 }
 
-/** Calls that must reach the server (the offline copy's sync and replay). */
-export const network = {
-  get: <T>(path: string) => request<T>("GET", path, undefined, true),
-  post: <T>(path: string, body: unknown) => request<T>("POST", path, body, true),
-  delete: <T>(path: string) => request<T>("DELETE", path, undefined, true),
-};
+const within = (scope: Scope) => ({
+  get: <T>(path: string) => request<T>("GET", path, undefined, scope),
+  post: <T>(path: string, body: unknown) => request<T>("POST", path, body, scope),
+  delete: <T>(path: string) => request<T>("DELETE", path, undefined, scope),
+});
+
+/**
+ * Calls that must reach the server (the offline copy's sync and replay). The copy is of the person's own mailbox: with a shared one
+ * open, its mail was copied as the person's, and what they wrote offline was saved in the shared mailbox (BUG-538).
+ */
+export const network = within({ network: true, mailbox: null });
+
+/** Calls for one mailbox whatever is open when they are made (null: the person's own). */
+export const apiFor = (mailbox: string | null) => within({ mailbox });
 
 export const api = {
   blob,

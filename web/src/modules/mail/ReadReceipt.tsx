@@ -1,3 +1,4 @@
+import { useMailbox } from "../../store/mailbox";
 import { useEffect, useRef, useState } from "react";
 import { Alert, App, Button, Space } from "antd";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -40,7 +41,7 @@ export function ReadReceiptBanner({ m, threadId, inSpam }: { m: MessageView; thr
   const qc = useQueryClient();
   const settings = useSettings();
   // The addresses I send from (same cache as the compose window): my own request is never answered.
-  const mine = useQuery({ queryKey: ["fromOptions"], queryFn: composeApi.fromOptions, staleTime: 300_000, enabled: !!m.readReceiptTo });
+  const mine = useQuery({ queryKey: ["fromOptions", useMailbox((s) => s.mailboxId)], queryFn: composeApi.fromOptions, staleTime: 300_000, enabled: !!m.readReceiptTo });
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState(false);
   const autoSent = useRef(false);

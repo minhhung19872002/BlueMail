@@ -52,7 +52,8 @@ export function ComposeWindow({ w }: { w: ComposeWindowState }) {
   const undoSeconds = useUi((s) => s.undoSeconds);
   const { close, update, open } = useCompose();
   const { state, load, change, latest } = useDraftState();
-  const [saver] = useState(() => new DraftSaver(w.draftId, (id, version, s) => composeApi.save(id, version, { ...s, html: toStoredHtml(s.html) })));
+  const mine = useMemo(() => composeApi.in(w.mailboxId), [w.mailboxId]);
+  const [saver] = useState(() => new DraftSaver(w.draftId, (id, version, s) => mine.save(id, version, { ...s, html: toStoredHtml(s.html) })));
   const [savedAt, setSavedAt] = useState<string | null>(null);
   // Why the last send of this draft failed for good (BUG-112): it came back to Drafts.
   const [sendError, setSendError] = useState<string | null>(null);
@@ -65,7 +66,7 @@ export function ComposeWindow({ w }: { w: ComposeWindowState }) {
   const editorRef = useRef<Editor | null>(null);
   const [scheduleOpen, setScheduleOpen] = useState(false);
   const [custom, setCustom] = useState<Dayjs | null>(null);
-  const fromOptions = useQuery({ queryKey: ["fromOptions"], queryFn: composeApi.fromOptions, staleTime: 300_000 });
+  const fromOptions = useQuery({ queryKey: ["fromOptions", w.mailboxId], queryFn: mine.fromOptions, staleTime: 300_000 });
   const signatures = useQuery({ queryKey: ["signatures"], queryFn: composeApi.signatures, staleTime: 60_000 });
   const settings = useSettings();
   const templates = useQuery({ queryKey: ["templates"], queryFn: composeApi.templates, staleTime: 60_000 });
@@ -76,7 +77,7 @@ export function ComposeWindow({ w }: { w: ComposeWindowState }) {
     (async () => {
       let s: DraftState;
       if (w.draftId) {
-        const d = await composeApi.get(w.draftId);
+        const d = await mine.get(w.draftId);
         saver.version = d.version;
         if (!cancelled) setSendError(d.sendError ?? null);
         s = d.state;
@@ -207,7 +208,7 @@ export function ComposeWindow({ w }: { w: ComposeWindowState }) {
       saver.dirty = true;
       const id = await save();
       if (!id) return;
-      const r = await composeApi.send(id, { scheduleAt: opts.scheduleAt?.toISOString(), archive: opts.archive ?? false, undoSeconds });
+      const r = await mine.send(id, { scheduleAt: opts.scheduleAt?.toISOString(), archive: opts.archive ?? false, undoSeconds });
       close(w.key);
       if (r.outgoingId.startsWith("offline-")) {
         // Offline mail (D32): it waits on this device and goes out when the connection is back.
@@ -220,9 +221,9 @@ export function ComposeWindow({ w }: { w: ComposeWindowState }) {
       if (notShared.length > 0) message.warning(t("compose.drive.notShared", { who: notShared.join(", ") }), 12);
       const reopen = async () => {
         try {
-          const draft = await composeApi.cancel(r.outgoingId);
+          const draft = await mine.cancel(r.outgoingId);
           notification.destroy(r.outgoingId);
-          open({ draftId: draft });
+          open({ draftId: draft, mailboxId: w.mailboxId });
           await qc.invalidateQueries({ queryKey: mailKeys.lists });
         } catch {
           message.error(t("compose.tooLateToUndo"));
@@ -271,7 +272,7 @@ export function ComposeWindow({ w }: { w: ComposeWindowState }) {
     close(w.key);
     const draftId = await saver.discard();
     if (draftId) {
-      await composeApi.discard(draftId).catch(() => undefined);
+      await mine.discard(draftId).catch(() => undefined);
       await qc.invalidateQueries({ queryKey: mailKeys.lists });
       await qc.invalidateQueries({ queryKey: mailKeys.labels });
     }
@@ -412,7 +413,7 @@ export function ComposeWindow({ w }: { w: ComposeWindowState }) {
             <Tooltip title={t("compose.attachItem.title")}>
               <Button type="text" icon={<MailOutlined />} aria-label={t("compose.attachItem.title")} onClick={() => setAttachingItem(true)} />
             </Tooltip>
-            <AttachItem open={attachingItem} onClose={() => setAttachingItem(false)}
+            <AttachItem mailboxId={w.mailboxId} open={attachingItem} onClose={() => setAttachingItem(false)}
               onPick={(a) => patch((s) => ({ attachments: [...s.attachments, a] }))} />
             <DriveAttachButton
               onLinks={(links) => {

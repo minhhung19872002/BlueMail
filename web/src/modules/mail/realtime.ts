@@ -4,6 +4,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { CsrfHeader } from "../../auth/auth";
 import { config } from "../../config";
+import { useMailbox } from "../../store/mailbox";
 import { getChanges, mailKeys } from "./mailApi";
 import { useSettings } from "../settings/settingsApi";
 
@@ -15,7 +16,7 @@ import { useSettings } from "../settings/settingsApi";
 export function useMailboxLive(): void {
   const qc = useQueryClient();
   const { t } = useTranslation();
-  const since = useRef<number | null>(null);
+  const mailboxId = useMailbox((s) => s.mailboxId);
   const tRef = useRef(t);
   tRef.current = t;
 
@@ -24,6 +25,8 @@ export function useMailboxLive(): void {
   soundRef.current = useSettings()?.newMailSound === true;
   useEffect(() => {
     let disposed = false;
+    // Each mailbox counts its own changes. With a shared one open only the person's own was followed, by the other's numbers (BUG-541).
+    let since: number | null = null;
     const conn = new HubConnectionBuilder()
       // bff: the hub uses the same session cookie as every request (docs/13 3.3).
       .withUrl(config().apiBase + "/hubs/mail", { headers: { [CsrfHeader]: "1" } })
@@ -31,37 +34,52 @@ export function useMailboxLive(): void {
       .configureLogging(LogLevel.Warning)
       .build();
 
-    const catchUp = async (added: boolean) => {
-      if (since.current === null) {
-        since.current = (await getChanges(Number.MAX_SAFE_INTEGER)).highestModseq;
+    const catchUp = async () => {
+      if (since === null) {
+        since = (await getChanges(Number.MAX_SAFE_INTEGER, mailboxId)).highestModseq;
         return;
       }
-      const c = await getChanges(since.current);
-      since.current = c.highestModseq;
+      const c = await getChanges(since, mailboxId);
+      since = c.highestModseq;
       await qc.invalidateQueries({ queryKey: mailKeys.lists });
       await qc.invalidateQueries({ queryKey: mailKeys.labels });
       const threads = new Set(c.changed.map((x) => x.threadId));
       for (const id of threads) await qc.invalidateQueries({ queryKey: mailKeys.thread(id) });
       if (c.tooOld || c.removed.length > 0) await qc.invalidateQueries({ queryKey: ["thread"] });
-      if (added && soundRef.current) chime();
-      if (added && document.hidden && "Notification" in window && Notification.permission === "granted") {
+    };
+    /** New mail of the person's own mailbox is announced whichever is open. */
+    const announce = () => {
+      if (soundRef.current) chime();
+      if (document.hidden && "Notification" in window && Notification.permission === "granted") {
         // Content-free: the notification never shows sender or subject on a locked screen.
         new Notification(tRef.current("mail.notifyTitle"), { body: tRef.current("mail.notifyBody"), tag: "bm-new-mail" });
       }
     };
 
-    conn.on("mailboxChanged", (e: { kind: string }) => void catchUp(e.kind === "message.added"));
-    conn.onreconnected(async () => {
+    const subscribe = async () => {
       await conn.invoke("Subscribe", null);
-      await catchUp(false);
+      if (mailboxId !== null) await conn.invoke("Subscribe", mailboxId);
+    };
+    conn.on("mailboxChanged", (e: { mailboxId: string; kind: string }) => {
+      const own = e.mailboxId !== mailboxId;
+      if (own && e.kind === "message.added") announce();
+      if (own === (mailboxId === null)) void catchUp();
+    });
+    conn.onreconnected(async () => {
+      await subscribe();
+      await catchUp();
     });
 
     (async () => {
       try {
-        await catchUp(false);
-        await conn.start();
+        await catchUp();
         if (disposed) return;
-        await conn.invoke("Subscribe", null);
+        await conn.start();
+        if (disposed) {
+          await conn.stop();
+          return;
+        }
+        await subscribe();
       } catch {
         // The list still works without live updates; the next navigation refetches.
       }
@@ -71,7 +89,7 @@ export function useMailboxLive(): void {
       disposed = true;
       if (conn.state !== HubConnectionState.Disconnected) void conn.stop();
     };
-  }, [qc]);
+  }, [qc, mailboxId]);
 }
 
 /** A short two-note chime made with Web Audio (no sound file to load); silent where audio is not allowed yet. */
