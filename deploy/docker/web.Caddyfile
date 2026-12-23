@@ -7,10 +7,22 @@
 :8080 {
 	root * /srv
 	encode zstd gzip
-	header /assets/* Cache-Control "public, max-age=31536000, immutable"
+	# A file of an older version is gone: 404, not the app's page kept for a year under the file's name (BUG-534).
+	@asset {
+		path /assets/*
+		file {path}
+	}
+	header @asset Cache-Control "public, max-age=31536000, immutable"
+	# The page names the files of its version: asked for anew each time, or an update leaves a browser with files that are gone.
+	@page not path /assets/* /config.json
+	header @page Cache-Control "no-cache"
 	header /config.json Cache-Control "no-store"
 	header /sw.js Cache-Control "no-cache"
 	header /manifest.webmanifest Content-Type "application/manifest+json"
-	try_files {path} /index.html
+	@app {
+		not path /assets/*
+		file {path} /index.html
+	}
+	rewrite @app {file_match.relative}
 	file_server
 }

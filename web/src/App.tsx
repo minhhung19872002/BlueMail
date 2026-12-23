@@ -15,6 +15,7 @@ import { antdTheme, applyCssVariables, type Mode } from "./theme/tokens";
 import { useUi } from "./store/ui";
 import { MeContext } from "./session";
 import { AppShell } from "./layout/AppShell";
+import { PartBoundary } from "./layout/PartBoundary";
 import { MailboxPage } from "./modules/mail/MailboxPage";
 
 // Pages other than the mailbox load on demand (smaller first download, PROMPT 8.2).
@@ -136,12 +137,14 @@ export function App() {
   return (
     <ConfigProvider theme={themeConfig} locale={antdLocales[lang] ?? enUS} direction={dir}>
       <AntApp>
+        <PartBoundary>
         <Suspense fallback={<Spin fullscreen />}>
         <Routes>
           <Route path="/c/:token" element={<ConfidentialPage />} />
           <Route path="*" element={<AuthGate />} />
         </Routes>
         </Suspense>
+        </PartBoundary>
       </AntApp>
     </ConfigProvider>
   );

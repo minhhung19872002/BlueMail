@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, lazy, Suspense } from "react";
+import { PartBoundary } from "../../layout/PartBoundary";
 import { useAttachmentLinks } from "../../offline/instance";
 import { useNavigate } from "react-router-dom";
 import { Alert, App, Button, Card, Descriptions, Dropdown, Modal, Popover, Space, Spin, Table, Tag, Tooltip, Typography, type MenuProps } from "antd";
@@ -741,7 +742,7 @@ function AttachmentCard({ a, threadId, messageId }: { a: Attachment; threadId: s
       {preview && links.view && (
         <Modal open title={a.fileName} footer={null} width="min(960px, 96vw)" onCancel={() => setPreview(false)} destroyOnHidden>
           {a.contentType.startsWith("image/") && <img className="bm-preview-img" src={links.view} alt={a.fileName ?? ""} />}
-          {a.contentType === "application/pdf" && <Suspense fallback={<Spin />}><PdfPreview url={links.view} /></Suspense>}
+          {a.contentType === "application/pdf" && <PartBoundary><Suspense fallback={<Spin />}><PdfPreview url={links.view} /></Suspense></PartBoundary>}
           {a.contentType === "text/plain" && <iframe className="bm-preview-text" title={a.fileName ?? ""} sandbox="" src={links.view} />}
         </Modal>
       )}

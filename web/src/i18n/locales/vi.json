@@ -12,7 +12,10 @@
     "generic": "Đã có lỗi xảy ra. Vui lòng thử lại.",
     "actionFailed": "Thao tác chưa thực hiện được. Vui lòng thử lại.",
     "loadList": "Không tải được danh sách hội thoại.",
-    "loadThread": "Không tải được hội thoại này. Có thể nó đã bị xoá."
+    "loadThread": "Không tải được hội thoại này. Có thể nó đã bị xoá.",
+    "partFailed": "Không tải được phần này",
+    "partFailedText": "Có thể BlueMail đã được cập nhật từ khi bạn mở trang. Hãy tải lại trang để tiếp tục; thư nháp vẫn được giữ.",
+    "reload": "Tải lại trang"
   },
   "labels": {
     "inbox": "Hộp thư đến",

@@ -12,7 +12,10 @@
     "generic": "Something went wrong. Please try again.",
     "actionFailed": "That didn't work. Please try again.",
     "loadList": "The conversations could not be loaded.",
-    "loadThread": "This conversation could not be loaded. It may have been deleted."
+    "loadThread": "This conversation could not be loaded. It may have been deleted.",
+    "partFailed": "This part could not be loaded",
+    "partFailedText": "BlueMail may have been updated since you opened this page. Reload it to continue; drafts are kept.",
+    "reload": "Reload the page"
   },
   "labels": {
     "inbox": "Inbox",

@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useState, type DragEvent, type ReactNode } from "react";
+import { Suspense, useEffect, useMemo, useState, type DragEvent, type ReactNode } from "react";
 import { Outlet, useLocation, useNavigate } from "react-router-dom";
-import { Alert, App, Avatar, Button, Dropdown, FloatButton, Grid, Input, Layout, Menu, Modal, Progress, Tooltip, type MenuProps } from "antd";
+import { Alert, App, Avatar, Button, Dropdown, FloatButton, Grid, Input, Layout, Menu, Modal, Progress, Spin, Tooltip, type MenuProps } from "antd";
 import {
   BulbOutlined, CalendarOutlined, CarryOutOutlined, CheckSquareOutlined, CoffeeOutlined, DatabaseOutlined, ContactsOutlined, SettingOutlined, DeleteOutlined, EditOutlined, FilterOutlined, ForwardOutlined, LayoutOutlined, LogoutOutlined,
   MenuOutlined, PlusOutlined, InboxOutlined, ClockCircleOutlined, ExclamationCircleOutlined, SendOutlined, FileTextOutlined, FieldTimeOutlined,
@@ -26,6 +26,7 @@ import { useSaveSettings, useSettings, type MailSettings } from "../modules/sett
 import { ComposeDock } from "../modules/compose/ComposeDock";
 import { CalendarReminders } from "../modules/calendar/CalendarReminders";
 import { MailboxSwitcher } from "./MailboxSwitcher";
+import { PartBoundary } from "./PartBoundary";
 import { MyDay } from "./MyDay";
 import { Ribbon } from "./Ribbon";
 import { useCompose } from "../modules/compose/composeStore";
@@ -479,7 +480,7 @@ export function AppShell() {
             } />
           )}
           <div className="bm-panel">
-            <Outlet />
+            <PartBoundary at={location.pathname}><Suspense fallback={<Spin fullscreen />}><Outlet /></Suspense></PartBoundary>
           </div>
         </Content>
         </Layout>
@@ -490,7 +491,7 @@ export function AppShell() {
           className="bm-compose-fab" onClick={() => openCompose({})} />
       )}
       <CalendarReminders />
-      <ComposeDock />
+      <PartBoundary><ComposeDock /></PartBoundary>
         <ShortcutHost enabled={settings?.keyboardShortcuts ?? false} />
       </Layout>
     </Layout>
