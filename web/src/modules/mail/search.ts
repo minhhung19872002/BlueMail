@@ -122,7 +122,8 @@ export function searchSuggestions(text: string, src: SuggestionSources, max = 8)
   return out;
 }
 
-const recentKey = (mailboxId: string) => `bm.search.recent.${mailboxId}`;
+const RecentPrefix = "bm.search.recent.";
+const recentKey = (mailboxId: string) => RecentPrefix + mailboxId;
 export const RecentMax = 10;
 
 /** Recent searches of this mailbox on this device, newest first. */
@@ -132,6 +133,15 @@ export function readRecent(mailboxId: string, storage: Pick<Storage, "getItem"> 
     return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string").slice(0, RecentMax) : [];
   } catch {
     return [];
+  }
+}
+
+/** Sign-out: the recent searches of every mailbox leave this device. */
+export function forgetSearches(): void {
+  try {
+    for (const key of Object.keys(localStorage)) if (key.startsWith(RecentPrefix)) localStorage.removeItem(key);
+  } catch {
+    // storage disabled: nothing was kept
   }
 }
 

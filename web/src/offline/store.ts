@@ -223,7 +223,8 @@ export class OfflineMail {
     this.attachments.clear();
     this.docs.clear();
     this.modseq = 0;
-    await this.backend.wipe();
+    // A browser that refuses its storage has no copy to remove; signing out goes on (BUG-533: it stopped here, still signed in).
+    await this.backend.wipe().catch(() => undefined);
     this.set({ usedBytes: 0, conversations: 0, pending: 0, lastSync: null, status: deviceOffline().enabled ? "syncing" : "off" });
   }
 

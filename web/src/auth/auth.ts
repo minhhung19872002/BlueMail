@@ -1,4 +1,5 @@
 import { hasServerSession } from "../api/session";
+import { forgetSearches } from "../modules/mail/search";
 import { offlineMail } from "../offline/instance";
 
 // Sign-in is BlueID's, handled by BlueMail's server as a backend-for-frontend (docs/13 3.3): this page holds no token, only
@@ -38,6 +39,7 @@ export function signIn(uiLocale?: string, claims?: string | null): Promise<void>
 
 /** Ends the BlueMail session and the BlueID one. */
 export async function signOut(): Promise<void> {
+  forgetSearches(); // what the person looked for says much about their mail (BUG-531)
   await offlineMail.wipe(); // nothing of the offline copy stays on the device (D32)
   window.location.assign("/signout");
   return new Promise(() => undefined);

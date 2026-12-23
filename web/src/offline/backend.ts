@@ -65,7 +65,10 @@ export class IndexedDbBackend implements Backend {
         for (const s of Stores) if (!req.result.objectStoreNames.contains(s)) req.result.createObjectStore(s);
       };
       req.onsuccess = () => resolve(req.result);
-      req.onerror = () => reject(req.error ?? new Error("indexeddb"));
+      req.onerror = () => {
+        this.db = null; // tried again at the next use
+        reject(req.error ?? new Error("indexeddb"));
+      };
     });
     return this.db;
   }

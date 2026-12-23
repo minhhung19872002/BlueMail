@@ -20,6 +20,7 @@
 - Sau BUG-250..258: fuzz `smtp` 60 giây (seed 20261221), `imap` và `dkim` 90 giây (seed 20261222) sạch; interop DKIM với dkimpy 10/10.
 - Fuzz 17 đích × 240 giây với seed 20261221 sạch (2026-12-21, sau BUG-360..366, gồm MX đổi thứ tự feedback).
 - Fuzz 17 đích × 30 giây với seed 20261220 sạch (2026-12-20); e2e đủ bộ (trừ org-apps, migration-real) xanh ở 1366/375 px sau react-router 7.
+- BUG-531..533: đăng xuất xoá cả lịch sử tìm kiếm và luôn đăng xuất được dù trình duyệt chặn kho lưu trữ; bấm Gửi khi nháp đang lưu không để lại bản nháp thừa, đóng cửa sổ khi chưa lưu được thì hỏi lại.
 - BUG-530: thư soạn khi mất mạng chỉ gửi một lần dù mở nhiều tab, và không bị báo "không gửi được" khi đã gửi.
 - BUG-529: đổi một cài đặt cá nhân không còn trả các cài đặt khác về giá trị cũ.
 - BUG-528: nhiều người báo thư rác cùng lúc thì bộ lọc học đủ, không mất bài học nào.

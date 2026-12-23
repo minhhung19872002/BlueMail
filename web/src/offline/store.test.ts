@@ -199,6 +199,13 @@ describe("offline mail", () => {
     expect(offline.snapshot()).toMatchObject({ pending: 0, failedSends: 0, conflicts: 0 });
   });
 
+  it("does not stand in the way of signing out when the browser refuses its storage (BUG-533)", async () => {
+    const { offline, backend } = await started();
+    backend.wipe = () => Promise.reject(new DOMException("denied", "SecurityError"));
+    await offline.wipe();
+    expect(offline.usable).toBe(false);
+  });
+
   it("removes what the server removed and stays within the device limit", async () => {
     const { offline, server } = await started();
     server.modseq = 12;

@@ -27,6 +27,7 @@ import { MailEditor } from "./LazyMailEditor";
 import { RecipientField, type RecipientFieldName } from "./RecipientField";
 import { CustomChoices, votingPresets, type VotingPreset } from "../mail/Voting";
 import { useCompose, type ComposeWindowState } from "./composeStore";
+import { DraftSaver } from "./draftSaver";
 import { SmimeButtons, SmimeRecipientsWarning } from "./SmimeCompose";
 import { DriveAttachButton, driveErrorText, driveLinkHtml, driveShareProblems, uploadFromDrive } from "./DriveAttach";
 
@@ -50,10 +51,7 @@ export function ComposeWindow({ w }: { w: ComposeWindowState }) {
   const undoSeconds = useUi((s) => s.undoSeconds);
   const { close, update, open } = useCompose();
   const [state, setState] = useState<DraftState | null>(null);
-  const [draftId, setDraftId] = useState<string | null>(w.draftId);
-  const version = useRef<number | null>(null);
-  const dirty = useRef(false);
-  const saving = useRef<Promise<void> | null>(null);
+  const [saver] = useState(() => new DraftSaver(w.draftId, (id, version, s) => composeApi.save(id, version, { ...s, html: toStoredHtml(s.html) })));
   const [savedAt, setSavedAt] = useState<string | null>(null);
   // Why the last send of this draft failed for good (BUG-112): it came back to Drafts.
   const [sendError, setSendError] = useState<string | null>(null);
@@ -78,7 +76,7 @@ export function ComposeWindow({ w }: { w: ComposeWindowState }) {
       let s: DraftState;
       if (w.draftId) {
         const d = await composeApi.get(w.draftId);
-        version.current = d.version;
+        saver.version = d.version;
         if (!cancelled) setSendError(d.sendError ?? null);
         s = d.state;
         for (const id of uploadIdsIn(s.html)) {
@@ -116,9 +114,9 @@ export function ComposeWindow({ w }: { w: ComposeWindowState }) {
   useEffect(() => () => previews.current.forEach((u) => URL.revokeObjectURL(u)), []);
 
   const patch = useCallback((p: Partial<DraftState>) => {
-    dirty.current = true;
+    saver.dirty = true;
     setState((s) => (s ? { ...s, ...p } : s));
-  }, []);
+  }, [saver]);
 
   const stateRef = useRef(state);
   stateRef.current = state;
@@ -131,39 +129,27 @@ export function ComposeWindow({ w }: { w: ComposeWindowState }) {
 
   /** Saves the draft now (serialised: one save at a time). */
   const save = useCallback(async (): Promise<string | null> => {
-    if (saving.current) await saving.current;
-    const s = stateRef.current;
-    if (!s || (!dirty.current && draftId)) return draftId;
-    dirty.current = false;
-    let id = draftId;
-    const run = (async () => {
-      const d = await composeApi.save(id, version.current, { ...s, html: toStoredHtml(s.html) });
-      id = d.id;
-      version.current = d.version;
-      setDraftId(d.id);
-      update(w.key, { draftId: d.id });
-      setSavedAt(new Date().toISOString());
-    })();
-    saving.current = run;
+    const before = saver.version;
     try {
-      await run;
+      const id = await saver.save(() => stateRef.current);
+      if (saver.version !== before) {
+        update(w.key, { draftId: id });
+        setSavedAt(new Date().toISOString());
+      }
+      return id;
     } catch (e) {
-      dirty.current = true;
       if (e instanceof ApiError && e.code === "draft_changed") message.warning(t("compose.changedElsewhere"));
       throw e;
-    } finally {
-      saving.current = null;
     }
-    return id;
-  }, [draftId, message, t, update, w.key]);
+  }, [saver, message, t, update, w.key]);
 
   // Autosave a few seconds after the last change (PROMPT 6.4).
   useEffect(() => {
     const h = window.setInterval(() => {
-      if (dirty.current) void save().catch(() => undefined);
+      if (saver.dirty) void save().catch(() => undefined);
     }, 3000);
     return () => window.clearInterval(h);
-  }, [save]);
+  }, [save, saver]);
 
   const onImage = useCallback(async (file: File) => {
     return new Promise<{ id: string; url: string } | null>((resolve) => {
@@ -175,7 +161,7 @@ export function ComposeWindow({ w }: { w: ComposeWindowState }) {
           const url = URL.createObjectURL(file);
           previews.current.set(id, url);
           setState((s) => s ? { ...s, attachments: [...s.attachments, { kind: "upload", uploadId: asGuid(id), messageId: null, partPath: null, fileName: file.name, contentType: file.type, size: file.size, inline: true }] } : s);
-          dirty.current = true;
+          saver.dirty = true;
           resolve({ id, url });
         },
         error: () => {
@@ -186,7 +172,7 @@ export function ComposeWindow({ w }: { w: ComposeWindowState }) {
       });
       setUploading((u) => [...u, { key, name: file.name, sent: 0, total: file.size, handle }]);
     });
-  }, [message, t]);
+  }, [message, saver, t]);
 
   const [attachingItem, setAttachingItem] = useState(false);
   const attachFiles = (files: FileList | File[] | null) => {
@@ -224,7 +210,7 @@ export function ComposeWindow({ w }: { w: ComposeWindowState }) {
     });
     if (warnings.length > 0 && !(await confirmWarnings(warnings))) return;
     try {
-      dirty.current = true;
+      saver.dirty = true;
       const id = await save();
       if (!id) return;
       const r = await composeApi.send(id, { scheduleAt: opts.scheduleAt?.toISOString(), archive: opts.archive ?? false, undoSeconds });
@@ -273,9 +259,23 @@ export function ComposeWindow({ w }: { w: ComposeWindowState }) {
       });
     });
 
+  const confirmUnsaved = () =>
+    new Promise<boolean>((resolve) => {
+      modal.confirm({
+        title: t("compose.notSaved"),
+        content: t("compose.notSavedText"),
+        okText: t("compose.closeAnyway"),
+        okButtonProps: { danger: true },
+        cancelText: t("compose.keepEditing"),
+        onOk: () => resolve(true),
+        onCancel: () => resolve(false),
+      });
+    });
+
   const discard = async () => {
     uploading.forEach((u) => u.handle.abort());
     close(w.key);
+    const draftId = await saver.discard();
     if (draftId) {
       await composeApi.discard(draftId).catch(() => undefined);
       await qc.invalidateQueries({ queryKey: mailKeys.lists });
@@ -285,8 +285,9 @@ export function ComposeWindow({ w }: { w: ComposeWindowState }) {
   };
 
   const closeWindow = async () => {
+    // What could not be saved exists only in this window: it closes when the person says so (BUG-532).
+    if (!(await saver.finish(() => stateRef.current)) && !(await confirmUnsaved())) return;
     close(w.key);
-    if (dirty.current) await save().catch(() => undefined);
     await qc.invalidateQueries({ queryKey: mailKeys.lists });
   };
 

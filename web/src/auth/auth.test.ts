@@ -3,7 +3,11 @@ import { describe, expect, it, vi } from "vitest";
 const cfg = { apiBase: "", blueIdPortal: "https://id.blue.test:54443/" };
 vi.mock("../config", () => ({ config: () => cfg }));
 
-import { claimsDemand, CsrfHeader, requestHeaders } from "./auth";
+const wipe = vi.fn(() => Promise.resolve());
+vi.mock("../offline/instance", () => ({ offlineMail: { wipe: () => wipe() } }));
+
+import { claimsDemand, CsrfHeader, requestHeaders, signOut } from "./auth";
+import { rememberSearch } from "../modules/mail/search";
 
 describe("BlueID sign-in through the server (docs/13 3.3)", () => {
   it("reads the claims demand of insufficient_claims only", () => {
@@ -11,6 +15,16 @@ describe("BlueID sign-in through the server (docs/13 3.3)", () => {
     expect(claimsDemand('Bearer error="invalid_token"')).toBeNull();
     expect(claimsDemand(null)).toBeNull();
     expect(claimsDemand('Bearer error="insufficient_claims", claims="<script>"')).toBeNull();
+  });
+
+  it("leaves no searches on the device after signing out (BUG-531)", async () => {
+    vi.stubGlobal("location", { assign: vi.fn() });
+    rememberSearch("mb-1", "luong thang 12");
+    localStorage.setItem("other", "stays");
+    void signOut();
+    await vi.waitFor(() => expect(window.location.assign).toHaveBeenCalledWith("/signout"));
+    expect(Object.keys(localStorage)).toEqual(["other"]);
+    vi.unstubAllGlobals();
   });
 
   it("sends no token and adds the CSRF header on writes only", async () => {
