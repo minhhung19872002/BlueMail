@@ -197,7 +197,7 @@ public sealed class StackFixture : IAsyncLifetime
         return new Undo(() => SqlAsync($"DROP TRIGGER {name} ON mail.mailboxes; DROP FUNCTION mail.{name}();"));
     }
 
-    private async Task SqlAsync(string sql)
+    public async Task SqlAsync(string sql)
     {
         await using var c = new Npgsql.NpgsqlConnection(ConnectionString);
         await c.OpenAsync();

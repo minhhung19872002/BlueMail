@@ -201,6 +201,19 @@ internal sealed partial class ImportRun
     private Task<MigratedItem?> MigratedAsync(string kind, string key, CancellationToken ct) =>
         _db.MigratedItems.IgnoreQueryFilters().FirstOrDefaultAsync(x => x.TenantId == job.TenantId && x.UserId == job.UserId && x.Kind == kind && x.SourceKey == key, ct);
 
+    /// <summary>After the item is stored: one that fails is counted as failed only.</summary>
+    private static void Count(WorkloadCounts counts, bool isNew)
+    {
+        if (isNew)
+        {
+            counts.Imported++;
+        }
+        else
+        {
+            counts.Updated++;
+        }
+    }
+
     private void Remember(MigratedItem? item, string kind, string key, Guid target, string? version)
     {
         var now = DateTimeOffset.UtcNow;
@@ -246,6 +259,7 @@ internal sealed partial class ImportRun
                 }
 
                 var uid = TextCut.At(e.Uid, 255);
+                var isNew = target is null;
                 if (target is null)
                 {
                     var same = await _db.CalendarItems.IgnoreQueryFilters().FirstOrDefaultAsync(x => x.UserId == job.UserId && x.Uid == uid && x.DeletedAt == null, ct);
@@ -266,17 +280,16 @@ internal sealed partial class ImportRun
                     }
 
                     target = _db.CalendarItems.Add(new CalendarItem { Id = Guid.NewGuid(), TenantId = job.TenantId, UserId = job.UserId, Uid = uid, CreatedAt = DateTimeOffset.UtcNow }).Entity;
-                    counts.Imported++;
                 }
                 else
                 {
                     target.Sequence++;
-                    counts.Updated++;
                 }
 
                 ApplyEvent(target, e);
                 Remember(known, "EVENT", e.Key, target.Id, e.Version);
                 await _db.SaveChangesAsync(ct);
+                Count(counts, isNew);
             }
             catch (DbUpdateException ex)
             {
@@ -342,6 +355,9 @@ internal sealed partial class ImportRun
                     continue;
                 }
 
+                // One contact with its groups is stored whole or not at all, so a later run takes one that failed again (BUG-514).
+                await using var tx = await _db.Database.BeginTransactionAsync(ct);
+                var isNew = target is null;
                 if (target is null)
                 {
                     if (await _db.Contacts.IgnoreQueryFilters().CountAsync(x => x.UserId == job.UserId && x.DeletedAt == null, ct) >= SaveContactHandler.MaxContacts)
@@ -351,11 +367,6 @@ internal sealed partial class ImportRun
                     }
 
                     target = _db.Contacts.Add(new Contact { Id = Guid.NewGuid(), TenantId = job.TenantId, UserId = job.UserId, CreatedAt = DateTimeOffset.UtcNow }).Entity;
-                    counts.Imported++;
-                }
-                else
-                {
-                    counts.Updated++;
                 }
 
                 ContactMapping.Apply(target, c.Card);
@@ -393,9 +404,13 @@ internal sealed partial class ImportRun
 
                     await _db.SaveChangesAsync(ct);
                 }
+
+                await tx.CommitAsync(ct);
+                Count(counts, isNew);
             }
             catch (DbUpdateException ex)
             {
+                groups.Clear(); // a group made for this contact went with it: looked up again, never used by its old id
                 sp.GetRequiredService<ILogger<ImportWorker>>().LogWarning(ex, "Import {Job}: contact not stored", job.Id);
                 counts.Failed++;
             }
@@ -459,6 +474,7 @@ internal sealed partial class ImportRun
                     Unmapped("RULES", label, reason); // carried over without this part
                 }
 
+                var isNew = target is null;
                 if (target is null)
                 {
                     if (await _db.Filters.IgnoreQueryFilters().CountAsync(f => f.MailboxId == access.MailboxId && f.DeletedAt == null, ct) >= FilterRules.MaxFilters)
@@ -472,11 +488,6 @@ internal sealed partial class ImportRun
                     {
                         Id = Guid.NewGuid(), TenantId = job.TenantId, UserId = job.UserId, MailboxId = access.MailboxId, SortOrder = next + 1, CreatedAt = DateTimeOffset.UtcNow,
                     }).Entity;
-                    counts.Imported++;
-                }
-                else
-                {
-                    counts.Updated++;
                 }
 
                 target.Criteria = r.Criteria!;
@@ -485,6 +496,7 @@ internal sealed partial class ImportRun
                 target.UpdatedAt = DateTimeOffset.UtcNow;
                 Remember(known, "RULE", r.Key, target.Id, r.Version);
                 await _db.SaveChangesAsync(ct);
+                Count(counts, isNew);
             }
             catch (DbUpdateException ex)
             {
@@ -524,6 +536,7 @@ internal sealed partial class ImportRun
                     continue;
                 }
 
+                var isNew = target is null;
                 if (target is null)
                 {
                     var names = await _db.Signatures.IgnoreQueryFilters().Where(x => x.UserId == job.UserId && x.DeletedAt == null).Select(x => x.Name).ToListAsync(ct);
@@ -545,17 +558,13 @@ internal sealed partial class ImportRun
                         Id = Guid.NewGuid(), TenantId = job.TenantId, UserId = job.UserId, Name = name, FromAddress = s.FromAddress,
                         IsDefaultNew = s.IsDefault && !hasDefault, IsDefaultReply = s.IsDefault && !hasDefault, CreatedAt = DateTimeOffset.UtcNow,
                     }).Entity;
-                    counts.Imported++;
-                }
-                else
-                {
-                    counts.Updated++;
                 }
 
                 target.Html = html;
                 target.UpdatedAt = DateTimeOffset.UtcNow;
                 Remember(known, "SIGNATURE", s.Key, target.Id, version);
                 await _db.SaveChangesAsync(ct);
+                Count(counts, isNew);
             }
             catch (DbUpdateException ex)
             {

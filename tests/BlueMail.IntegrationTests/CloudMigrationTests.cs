@@ -378,6 +378,64 @@ public sealed class CloudMigrationTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task A_contact_that_is_not_stored_takes_its_group_from_nobody_else_and_comes_with_the_next_run()
+    {
+        // BUG-514: the group made for the failing contact was remembered though it was never stored; later contacts were put in it.
+        var http = stack.Api.Services.GetRequiredService<CloudHttp>();
+        var graph = new FakeGraph();
+        var refuse = "refuse_" + Guid.NewGuid().ToString("N")[..12];
+        http.Handler = graph;
+        try
+        {
+            using var admin = await Admin();
+            var (_, target, _) = await NewTarget("contacts");
+            var email = await Db(db => db.Users.IgnoreQueryFilters().Where(u => u.Id == target).Select(u => u.PrimaryEmail).SingleAsync());
+            await stack.SqlAsync($$"""
+                CREATE FUNCTION contact.{{refuse}}() RETURNS trigger LANGUAGE plpgsql AS $f$ BEGIN
+                  IF EXISTS (SELECT 1 FROM contact.contacts WHERE id = NEW.contact_id AND user_id = '{{target}}' AND org = 'Contoso')
+                    AND EXISTS (SELECT 1 FROM contact.contact_group_members WHERE contact_id = NEW.contact_id) THEN RAISE EXCEPTION 'refused'; END IF;
+                  RETURN NEW; END $f$;
+                """
+                + $"CREATE TRIGGER {refuse} BEFORE INSERT ON contact.contact_group_members FOR EACH ROW EXECUTE FUNCTION contact.{refuse}();");
+            var conn = await Data(await admin.PostAsJsonAsync("/api/v1/admin/migration/connections", new
+            {
+                kind = "M365", name = "Contacts " + graph.Tag, directoryId = FakeGraph.Directory, clientId = FakeGraph.App, secret = FakeGraph.Secret,
+                secretExpiresAt = "2027-12-01T00:00:00Z",
+            }));
+            var created = await Data(await admin.PostAsJsonAsync("/api/v1/admin/migration/batches", new
+            {
+                connectionId = conn.GetProperty("id").GetGuid(), name = "Contacts " + graph.Tag, workloads = new[] { "CONTACTS" },
+                users = new[] { new { source = "anna@contoso.test", target = email } },
+            }));
+            var batch = created.GetProperty("batch").GetProperty("id").GetGuid();
+            (int, int) Counts(JsonElement done)
+            {
+                var c = done.GetProperty("users")[0].GetProperty("report").GetProperty("workloads").GetProperty("CONTACTS");
+                return (c.GetProperty("imported").GetInt32(), c.GetProperty("failed").GetInt32());
+            }
+
+            // Who is in a group that exists.
+            Task<List<string>> InGroups() => Db(db => (from m in db.ContactGroupMembers.IgnoreQueryFilters()
+                                                       join g in db.ContactGroups.IgnoreQueryFilters() on m.GroupId equals g.Id
+                                                       join c in db.Contacts.IgnoreQueryFilters() on m.ContactId equals c.Id
+                                                       where g.UserId == target
+                                                       select g.Name + ": " + c.DisplayName).ToListAsync());
+            Counts(await WaitBatch(admin, batch)).Should().Be((1, 1), "each contact is counted once");
+            (await InGroups()).Should().BeEquivalentTo([$"Đối tác {graph.Tag}: Trần Đối Tác"]);
+
+            await stack.SqlAsync($"DROP TRIGGER {refuse} ON contact.contact_group_members; DROP FUNCTION contact.{refuse}();");
+            await Data(await admin.PostAsync($"/api/v1/admin/migration/batches/{batch}/run", null));
+            Counts(await WaitBatch(admin, batch)).Should().Be((1, 0), "the one that failed comes now");
+            (await InGroups()).Should().BeEquivalentTo([$"Đối tác {graph.Tag}: Trần Đối Tác", $"Đối tác {graph.Tag}: Nguyễn Văn Khách", $"VIP {graph.Tag}: Nguyễn Văn Khách"]);
+        }
+        finally
+        {
+            await stack.SqlAsync($"DROP TRIGGER IF EXISTS {refuse} ON contact.contact_group_members; DROP FUNCTION IF EXISTS contact.{refuse}();");
+            http.Handler = null;
+        }
+    }
+
+    [Fact]
     public async Task A_microsoft_365_person_moves_with_mail_calendar_contacts_and_rules_and_a_second_run_takes_only_what_changed()
     {
         var http = stack.Api.Services.GetRequiredService<CloudHttp>();

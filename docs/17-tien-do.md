@@ -20,6 +20,7 @@
 - Sau BUG-250..258: fuzz `smtp` 60 giây (seed 20261221), `imap` và `dkim` 90 giây (seed 20261222) sạch; interop DKIM với dkimpy 10/10.
 - Fuzz 17 đích × 240 giây với seed 20261221 sạch (2026-12-21, sau BUG-360..366, gồm MX đổi thứ tự feedback).
 - Fuzz 17 đích × 30 giây với seed 20261220 sạch (2026-12-20); e2e đủ bộ (trừ org-apps, migration-real) xanh ở 1366/375 px sau react-router 7.
+- BUG-514: chuyển danh bạ từ đám mây, một liên hệ hỏng không còn kéo theo nhóm của người khác, và lần chạy sau lấy lại nó. Fuzz 8 bộ phân tích 60 giây với seed mới: không lỗi. Không gói NuGet (Api, Mx, Imap) hay npm nào có lỗ hổng đã công bố.
 - Hợp đồng BlueID 1.44: thư tới địa chỉ phụ của nhóm là thư của nhóm, kể cả khi tên miền có hộp thư nhận tất cả (cột `identity.groups.blue_id_aliases`; docs/13 R12).
 - BUG-511..513: một người hoặc một nhóm không đồng bộ được từ BlueID không còn làm kẹt danh bạ của cả tổ chức; sự kiện giấy phép không mở lại hộp thư đã xoá vĩnh viễn; xoá một tổ chức không dừng ở hộp thư lỗi.
 - BUG-508..510: gửi bằng ứng dụng thư: một hộp thư hỏng không còn chặn người khác; thư bị quy tắc từ chối không còn nằm trong Đã gửi; biên nhận giao hỏng được gửi lại.
