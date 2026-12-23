@@ -331,6 +331,39 @@ public class OrganizeTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task Saving_or_merging_a_contact_several_times_at_once_keeps_its_groups()
+    {
+        // BUG-547: the old groups were removed for good before the new ones were added, and two saves at once got in each other's way.
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        using var api = await Client("thao@bluemail.test");
+        var groups = new List<Guid>();
+        foreach (var n in new[] { "A", "B" })
+        {
+            groups.Add((await Data(await api.PostAsJsonAsync("/api/v1/contacts/groups", new { name = $"{n} {tag}" }))).GetGuid());
+        }
+
+        object Body(Guid[] ids) => new
+        {
+            displayName = $"Dung {tag}", emails = new[] { new { value = $"dung.{tag}@doitac.test", label = (string?)null } }, phones = Array.Empty<object>(), groupIds = ids,
+        };
+        Task<List<Guid>> GroupsOf(Guid contact) => Db(db => db.ContactGroupMembers.IgnoreQueryFilters().Where(m => m.ContactId == contact).Select(m => m.GroupId).ToListAsync());
+        var id = (await Data(await api.PostAsJsonAsync("/api/v1/contacts", Body([.. groups])))).GetGuid();
+        for (var round = 0; round < 5; round++)
+        {
+            var saves = await Task.WhenAll(Enumerable.Range(0, 6).Select(_ => Task.Run(() => api.PutAsJsonAsync($"/api/v1/contacts/{id}", Body([.. groups])))));
+            saves.Select(r => r.StatusCode).Should().AllBeEquivalentTo(HttpStatusCode.OK);
+            (await GroupsOf(id)).Should().BeEquivalentTo(groups);
+        }
+
+        var first = (await Data(await api.PostAsJsonAsync("/api/v1/contacts", Body([groups[0]])))).GetGuid();
+        var merges = await Task.WhenAll(Enumerable.Range(0, 4).Select(_ => Task.Run(() => api.PostAsync("/api/v1/contacts/merge-duplicates", null))));
+        merges.Select(r => r.StatusCode).Should().AllBeEquivalentTo(HttpStatusCode.OK);
+        (await Db(db => db.Contacts.IgnoreQueryFilters().AnyAsync(x => x.Id == first))).Should().BeFalse("it was merged into the older one");
+        (await GroupsOf(id)).Should().BeEquivalentTo(groups);
+        await Data(await api.PostAsJsonAsync("/api/v1/contacts/delete", new { ids = new[] { id } }));
+    }
+
+    [Fact]
     public async Task Contact_groups_are_created_renamed_filled_listed_and_deleted_only_by_their_owner()
     {
         // Outlook "New Contact Group" (docs/11): a group of my contacts; the list filters by it; another person cannot touch it.

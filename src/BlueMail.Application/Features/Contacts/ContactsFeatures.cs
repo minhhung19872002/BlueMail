@@ -147,8 +147,9 @@ public sealed class SaveContactHandler(BlueMailDbContext db, ICurrentUser me) : 
     public async Task<Guid> Handle(SaveContactCommand c, CancellationToken ct)
     {
         Contact row;
-        // A new contact is counted and added under a lock of the person: the bound holds for requests at once (BUG-307).
-        await using var tx = c.Id is null ? await Common.PersonLock.BeginAsync(db, "contacts", me.UserId, ct) : null;
+        // A new contact is counted and added under a lock of the person: the bound holds for requests at once (BUG-307). A changed one
+        // too: its groups are removed and added again, both or neither, one save after the other (BUG-547).
+        await using var tx = await Common.PersonLock.BeginAsync(db, "contacts", me.UserId, ct);
         if (c.Id is { } id)
         {
             row = await db.Contacts.FirstOrDefaultAsync(x => x.Id == id && x.UserId == me.UserId, ct) ?? throw AppException.NotFound("contact_not_found");
@@ -180,11 +181,7 @@ public sealed class SaveContactHandler(BlueMailDbContext db, ICurrentUser me) : 
         }
 
         await db.SaveChangesAsync(ct);
-        if (tx is not null)
-        {
-            await tx.CommitAsync(ct);
-        }
-
+        await tx.CommitAsync(ct);
         return row.Id;
     }
 }
@@ -644,8 +641,13 @@ public sealed class MergeDuplicatesHandler(BlueMailDbContext db, ICurrentUser me
 
     private async Task<int> MergeAsync(List<Guid> ids, CancellationToken ct)
     {
+        await using var tx = await Common.PersonLock.BeginAsync(db, "contacts", me.UserId, ct); // as a save (BUG-547)
         var all = await db.Contacts.Where(x => x.UserId == me.UserId && ids.Contains(x.Id)).OrderBy(x => x.CreatedAt).ThenBy(x => x.Id).ToListAsync(ct);
         var removed = 0;
+        // The groups of all of them at once: three queries for each merged contact took minutes in a large address book.
+        var groupsOf = (await db.ContactGroupMembers.AsNoTracking().Where(m => ids.Contains(m.ContactId)).Select(m => new { m.ContactId, m.GroupId }).ToListAsync(ct))
+            .GroupBy(m => m.ContactId).ToDictionary(g => g.Key, g => g.Select(m => m.GroupId).ToHashSet());
+        var gone = new List<Guid>();
         var owner = new Dictionary<string, Contact>(StringComparer.Ordinal);
         foreach (var contact in all)
         {
@@ -671,16 +673,25 @@ public sealed class MergeDuplicatesHandler(BlueMailDbContext db, ICurrentUser me
                 owner[k] = keep;
             }
 
-            var groups = await db.ContactGroupMembers.Where(m => m.ContactId == contact.Id).Select(m => m.GroupId).ToListAsync(ct);
-            var already = await db.ContactGroupMembers.Where(m => m.ContactId == keep.Id).Select(m => m.GroupId).ToListAsync(ct);
-            db.ContactGroupMembers.AddRange(groups.Except(already).Select(g => new ContactGroupMember { TenantId = me.TenantId, GroupId = g, ContactId = keep.Id }));
-            await db.ContactGroupMembers.Where(m => m.ContactId == contact.Id).ExecuteDeleteAsync(ct);
+            if (groupsOf.GetValueOrDefault(contact.Id) is { } groups)
+            {
+                if (!groupsOf.TryGetValue(keep.Id, out var already))
+                {
+                    groupsOf[keep.Id] = already = [];
+                }
+
+                db.ContactGroupMembers.AddRange(groups.Where(already.Add).Select(g => new ContactGroupMember { TenantId = me.TenantId, GroupId = g, ContactId = keep.Id }));
+            }
+
+            gone.Add(contact.Id);
             // Gone for good, as a deleted contact (BUG-222): a merged copy kept its details, hidden, for ever (BUG-328).
             db.Contacts.Remove(contact);
             removed++;
         }
 
+        await db.ContactGroupMembers.Where(m => gone.Contains(m.ContactId)).ExecuteDeleteAsync(ct);
         await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
         db.ChangeTracker.Clear();
         return removed;
     }
