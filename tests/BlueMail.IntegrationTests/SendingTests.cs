@@ -2158,6 +2158,21 @@ public class SendingTests(StackFixture stack)
         (await notMine.Content.ReadAsStringAsync()).Should().Contain("recall_not_sent_here");
         (await tomas.PostAsync($"/api/v1/mail/messages/{sent}/recall", null)).StatusCode.Should().Be(HttpStatusCode.NotFound);
 
+        // Amara's mailbox cannot be changed now: the report says so, the others are answered, and the recall is recorded (BUG-515).
+        var amara = await Db(db => (from b in db.Mailboxes.IgnoreQueryFilters()
+                                    join u in db.Users.IgnoreQueryFilters() on b.OwnerId equals u.Id
+                                    where u.PrimaryEmail == "amara@acme.test"
+                                    select b.Id).SingleAsync());
+        await using (await stack.RefuseWritesAsync(amara))
+        {
+            var part = await Data(await priya.PostAsync($"/api/v1/mail/messages/{sent}/recall", null));
+            part.GetProperty("recipients").EnumerateArray().Select(r => (r.GetProperty("address").GetString(), r.GetProperty("outcome").GetString()))
+                .Should().BeEquivalentTo([("tomas@acme.test", "READ"), ("amara@acme.test", "FAILED"), ("partner1@partner.test", "EXTERNAL")]);
+        }
+
+        (await Db(db => db.AuditLogs.IgnoreQueryFilters().Where(a => a.Action == "mail.recall" && a.EntityId == sent.ToString()).Select(a => a.Result).ToListAsync()))
+            .Should().Equal(Domain.Audit.AuditResult.Failure);
+
         var result = await Data(await priya.PostAsync($"/api/v1/mail/messages/{sent}/recall", null));
         var outcomes = result.GetProperty("recipients").EnumerateArray()
             .ToDictionary(r => r.GetProperty("address").GetString()!, r => r.GetProperty("outcome").GetString());

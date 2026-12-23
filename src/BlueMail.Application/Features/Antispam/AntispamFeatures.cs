@@ -48,6 +48,8 @@ public sealed class PhishingReports(BlueMailDbContext db, PgMailStore store, Rec
 
         var reporter = await db.Users.IgnoreQueryFilters().AsNoTracking().Where(u => u.Id == access.ActorUserId).Select(u => u.PrimaryEmail).FirstAsync(ct);
         var cache = valkey.GetDatabase();
+        var failed = 0;
+        ct = CancellationToken.None; // the messages are in Spam already: a closed browser does not keep them from the security team
         foreach (var id in messageIds.Take(50))
         {
             // Each message once per reporter, and a bounded number of copies an hour: reports of the same 50 large messages
@@ -65,17 +67,42 @@ public sealed class PhishingReports(BlueMailDbContext db, PgMailStore store, Rec
             catch (AppException)
             {
                 log.LogWarning("Phishing reports of user {User} past {Max} this hour: no more copies to the security mailbox", access.ActorUserId, MaxPerHour);
-                return;
+                break;
             }
 
+            // Claimed before, so two clicks at once send one; given back when nobody got the report, or it never could be sent (BUG-518).
             await cache.StringSetAsync(sent, "1", Remember);
+            try
+            {
+                if (!await ForwardOneAsync(id))
+                {
+                    failed++;
+                    await cache.KeyDeleteAsync(sent);
+                }
+            }
+            catch (Exception e)
+            {
+                log.LogError(e, "Phishing report of message {Message} failed", id);
+                failed++;
+                await cache.KeyDeleteAsync(sent);
+            }
+        }
+
+        if (failed > 0)
+        {
+            throw new AppException("phishing_report_not_sent", System.Net.HttpStatusCode.ServiceUnavailable);
+        }
+
+        // False: no mailbox of the security address took it.
+        async Task<bool> ForwardOneAsync(Guid id)
+        {
             var original = await store.GetMessageAsync(access, id, ct);
             // Up to 50 messages of up to 50 MB each, read and wrapped into a report one by one: within the API's budget (BUG-288).
             using var memory = await Scanning.MessageMemory.ReserveAsync((original?.Size ?? 0) * 4, ct);
             using var raw = new MemoryStream();
             if (original is null || !await store.CopyRawAsync(access, id, raw, ct))
             {
-                continue;
+                return true; // gone: nothing to report
             }
 
             var bytes = raw.ToArray();
@@ -90,10 +117,21 @@ public sealed class PhishingReports(BlueMailDbContext db, PgMailStore store, Rec
                 Attachments = [new BuilderAttachment { FileName = "reported.eml", ContentType = "message/rfc822", Open = () => new MemoryStream(bytes, writable: false) }],
                 ExtraHeaders = [("Auto-Submitted", "auto-generated")],
             }.ToBytes();
+            var delivered = target.MailboxIds.Count == 0; // a group of people outside only: as before, nothing to deliver here
             foreach (var mb in target.MailboxIds)
             {
-                await OutgoingDispatcher.DeliverRawAsync(store, access.TenantId, report, new MailboxDelivery(mb, [SystemLabels.Inbox]), ct);
+                try
+                {
+                    await OutgoingDispatcher.DeliverRawAsync(store, access.TenantId, report, new MailboxDelivery(mb, [SystemLabels.Inbox]), ct);
+                    delivered = true;
+                }
+                catch (Exception e)
+                {
+                    log.LogError(e, "Phishing report of message {Message} was not delivered to mailbox {Mailbox}", id, mb);
+                }
             }
+
+            return delivered;
         }
     }
 }
@@ -220,8 +258,8 @@ public sealed class ListQuarantineHandler(BlueMailDbContext db) : IRequestHandle
 public sealed record DecideQuarantineCommand(Guid Id, bool Release) : IRequest<Unit>;
 
 /// <summary>Release delivers the held copy to its recipients' Inbox; delete discards it. Both are audited.</summary>
-public sealed class DecideQuarantineHandler(BlueMailDbContext db, PgMailStore store, BlobStore blobs, ICurrentUser me, AuditWriter audit, IServiceProvider services)
-    : IRequestHandler<DecideQuarantineCommand, Unit>
+public sealed class DecideQuarantineHandler(BlueMailDbContext db, PgMailStore store, BlobStore blobs, ICurrentUser me, AuditWriter audit, IServiceProvider services,
+    ILogger<DecideQuarantineHandler> log) : IRequestHandler<DecideQuarantineCommand, Unit>
 {
     public async Task<Unit> Handle(DecideQuarantineCommand c, CancellationToken ct)
     {
@@ -235,7 +273,37 @@ public sealed class DecideQuarantineHandler(BlueMailDbContext db, PgMailStore st
             throw AppException.Conflict("quarantine_already_decided");
         }
 
+        // Decided: carried out and recorded even when the browser closes (BUG-517).
+        ct = CancellationToken.None;
+        var left = new List<Guid>();
         if (c.Release)
+        {
+            try
+            {
+                left = await ReleaseAsync();
+            }
+            catch (Exception e)
+            {
+                log.LogError(e, "Quarantined message {Item} could not be released", item.Id);
+                left = JsonSerializer.Deserialize<List<Guid>>(item.Recipients) ?? [];
+            }
+
+            if (left.Count > 0)
+            {
+                // Who did not get it can still get it: held again, for them only.
+                var recipients = JsonSerializer.Serialize(left);
+                await db.Quarantine.Where(x => x.Id == item.Id).ExecuteUpdateAsync(x => x.SetProperty(y => y.Status, QuarantineStatus.Held)
+                    .SetProperty(y => y.Recipients, recipients).SetProperty(y => y.DecidedBy, (Guid?)null).SetProperty(y => y.DecidedAt, (DateTimeOffset?)null), ct);
+            }
+        }
+
+        await audit.WriteAsync(new AuditEntry(c.Release ? "quarantine.release" : "quarantine.delete", left.Count == 0 ? AuditResult.Success : AuditResult.Failure, me.TenantId,
+            me.UserId, me.Email, me.Ip, me.UserAgent, "quarantine", item.Id.ToString(),
+            NewValueJson: JsonSerializer.Serialize(new { item.Subject, item.FromAddress, item.Reason, notDelivered = left.Count })), ct);
+        return left.Count == 0 ? Unit.Value : throw new AppException("quarantine_not_released", System.Net.HttpStatusCode.ServiceUnavailable);
+
+        // The mailboxes that did not take it.
+        async Task<List<Guid>> ReleaseAsync()
         {
             using var memory = await Scanning.MessageMemory.ReserveAsync(item.Size * 4, ct); // BUG-288
             using var raw = new MemoryStream(item.Size is > 0 and < int.MaxValue ? (int)item.Size : 0);
@@ -250,14 +318,21 @@ public sealed class DecideQuarantineHandler(BlueMailDbContext db, PgMailStore st
                 .Where(m => m.TenantId == item.TenantId && wanted.Contains(m.Id) && m.DeletedAt == null && m.LockedAt == null).Select(m => m.Id).ToListAsync(ct);
             // A file held as suspicious still says so once released (BUG-267).
             var statuses = await Scanning.MessageScan.StatusesAsync(services, bytes, ct);
+            var failed = new List<Guid>();
             foreach (var mb in wanted.Where(open.Contains))
             {
-                await OutgoingDispatcher.DeliverRawAsync(store, item.TenantId, bytes, new MailboxDelivery(mb, [SystemLabels.Inbox]), ct, auth, statuses);
+                try
+                {
+                    await OutgoingDispatcher.DeliverRawAsync(store, item.TenantId, bytes, new MailboxDelivery(mb, [SystemLabels.Inbox]), ct, auth, statuses);
+                }
+                catch (Exception e)
+                {
+                    log.LogError(e, "Quarantined message {Item} was not delivered to mailbox {Mailbox}", item.Id, mb);
+                    failed.Add(mb);
+                }
             }
-        }
 
-        await audit.WriteAsync(new AuditEntry(c.Release ? "quarantine.release" : "quarantine.delete", AuditResult.Success, me.TenantId, me.UserId, me.Email, me.Ip,
-            me.UserAgent, "quarantine", item.Id.ToString(), NewValueJson: JsonSerializer.Serialize(new { item.Subject, item.FromAddress, item.Reason })), ct);
-        return Unit.Value;
+            return failed;
+        }
     }
 }

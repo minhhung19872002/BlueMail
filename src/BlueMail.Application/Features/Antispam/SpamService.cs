@@ -7,6 +7,7 @@ using BlueMail.Domain.Mail;
 using BlueMail.Infrastructure.Persistence;
 using BlueMail.MailStore;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 using Npgsql;
 
 namespace BlueMail.Application.Features.Antispam;
@@ -137,70 +138,84 @@ public sealed class BayesStore(BlueMailDbContext db)
 /// organisation's model: a single account (a careless or a taken-over one) cannot teach everyone's filter that a word or a
 /// sender is spam (BUG-195).
 /// </summary>
-public sealed class SpamLearning(BlueMailDbContext db, PgMailStore store, BayesStore bayes)
+public sealed class SpamLearning(BlueMailDbContext db, PgMailStore store, BayesStore bayes, ILogger<SpamLearning> log)
 {
     public const int MaxTenantLessonsPerDay = 100;
 
+    /// <summary>The messages are moved already: one that teaches nothing is logged and stops neither the others nor a phishing report (BUG-518).</summary>
     public async Task LearnAsync(MailboxAccess access, IReadOnlyCollection<Guid> messageIds, bool spam, CancellationToken ct)
     {
-        var since = DateTimeOffset.UtcNow.AddDays(-1);
         foreach (var id in messageIds.Take(500))
         {
-            if (await db.SpamTrainings.IgnoreQueryFilters().AsNoTracking()
-                    .AnyAsync(t => t.TenantId == access.TenantId && t.UserId == access.ActorUserId && t.MessageId == id && t.Spam == spam, ct))
+            try
             {
-                continue;
+                await LearnOneAsync(access, id, spam, ct);
             }
-
-            var input = await SpamInputs.FromStoredAsync(store, access, id, ct);
-            if (input is null)
+            catch (Exception e) when (e is not OperationCanceledException || !ct.IsCancellationRequested)
             {
-                continue;
+                db.ChangeTracker.Clear();
+                log.LogError(e, "Message {Message} taught the spam filter nothing", id);
             }
-
-            var tokens = SpamTokens.Of(input).ToList();
-            // The day's lessons are counted and added under the person's lock: reports sent at once each counted the same
-            // number and together taught the organisation's model far more than a day's lessons (BUG-311).
-            await using var tx = await Common.PersonLock.BeginAsync(db, "spam-lessons", access.ActorUserId, ct);
-            var previous = await db.SpamTrainings.IgnoreQueryFilters()
-                .FirstOrDefaultAsync(t => t.TenantId == access.TenantId && t.UserId == access.ActorUserId && t.MessageId == id, ct);
-            if (previous?.Spam == spam)
-            {
-                continue;
-            }
-
-            var toTenant = await db.SpamTrainings.IgnoreQueryFilters()
-                .CountAsync(t => t.TenantId == access.TenantId && t.UserId == access.ActorUserId && t.MessageId != id && t.TenantLearned && t.LearnedAt > since, ct)
-                < MaxTenantLessonsPerDay;
-            if (previous is not null)
-            {
-                await bayes.ApplyAsync(BayesScope.User, access.ActorUserId, tokens, previous.Spam, -1, ct);
-                if (previous.TenantLearned)
-                {
-                    await bayes.ApplyAsync(BayesScope.Tenant, access.TenantId, tokens, previous.Spam, -1, ct);
-                }
-
-                previous.Spam = spam;
-                previous.LearnedAt = DateTimeOffset.UtcNow;
-                previous.TenantLearned = toTenant;
-            }
-            else
-            {
-                db.SpamTrainings.Add(new SpamTraining
-                {
-                    TenantId = access.TenantId, UserId = access.ActorUserId, MessageId = id, Spam = spam, LearnedAt = DateTimeOffset.UtcNow, TenantLearned = toTenant,
-                });
-            }
-
-            await bayes.ApplyAsync(BayesScope.User, access.ActorUserId, tokens, spam, 1, ct);
-            if (toTenant)
-            {
-                await bayes.ApplyAsync(BayesScope.Tenant, access.TenantId, tokens, spam, 1, ct);
-            }
-
-            await db.SaveChangesAsync(ct);
-            await tx.CommitAsync(ct);
         }
+    }
+
+    private async Task LearnOneAsync(MailboxAccess access, Guid id, bool spam, CancellationToken ct)
+    {
+        var since = DateTimeOffset.UtcNow.AddDays(-1);
+        if (await db.SpamTrainings.IgnoreQueryFilters().AsNoTracking()
+                .AnyAsync(t => t.TenantId == access.TenantId && t.UserId == access.ActorUserId && t.MessageId == id && t.Spam == spam, ct))
+        {
+            return;
+        }
+
+        var input = await SpamInputs.FromStoredAsync(store, access, id, ct);
+        if (input is null)
+        {
+            return;
+        }
+
+        var tokens = SpamTokens.Of(input).ToList();
+        // The day's lessons are counted and added under the person's lock: reports sent at once each counted the same
+        // number and together taught the organisation's model far more than a day's lessons (BUG-311).
+        await using var tx = await Common.PersonLock.BeginAsync(db, "spam-lessons", access.ActorUserId, ct);
+        var previous = await db.SpamTrainings.IgnoreQueryFilters()
+            .FirstOrDefaultAsync(t => t.TenantId == access.TenantId && t.UserId == access.ActorUserId && t.MessageId == id, ct);
+        if (previous?.Spam == spam)
+        {
+            return;
+        }
+
+        var toTenant = await db.SpamTrainings.IgnoreQueryFilters()
+            .CountAsync(t => t.TenantId == access.TenantId && t.UserId == access.ActorUserId && t.MessageId != id && t.TenantLearned && t.LearnedAt > since, ct)
+            < MaxTenantLessonsPerDay;
+        if (previous is not null)
+        {
+            await bayes.ApplyAsync(BayesScope.User, access.ActorUserId, tokens, previous.Spam, -1, ct);
+            if (previous.TenantLearned)
+            {
+                await bayes.ApplyAsync(BayesScope.Tenant, access.TenantId, tokens, previous.Spam, -1, ct);
+            }
+
+            previous.Spam = spam;
+            previous.LearnedAt = DateTimeOffset.UtcNow;
+            previous.TenantLearned = toTenant;
+        }
+        else
+        {
+            db.SpamTrainings.Add(new SpamTraining
+            {
+                TenantId = access.TenantId, UserId = access.ActorUserId, MessageId = id, Spam = spam, LearnedAt = DateTimeOffset.UtcNow, TenantLearned = toTenant,
+            });
+        }
+
+        await bayes.ApplyAsync(BayesScope.User, access.ActorUserId, tokens, spam, 1, ct);
+        if (toTenant)
+        {
+            await bayes.ApplyAsync(BayesScope.Tenant, access.TenantId, tokens, spam, 1, ct);
+        }
+
+        await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
     }
 }
 

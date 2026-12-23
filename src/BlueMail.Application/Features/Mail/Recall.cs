@@ -7,10 +7,12 @@ using BlueMail.Infrastructure.Security;
 using BlueMail.MailStore;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 
 namespace BlueMail.Application.Features.Mail;
 
-/// <summary>Per recipient: RECALLED (unread copies removed), READ (already opened: left alone), EXTERNAL (outside the organisation), GONE (no copy left).</summary>
+/// <summary>Per recipient: RECALLED (unread copies removed), READ (already opened: left alone), EXTERNAL (outside the organisation), GONE (no copy left),
+/// FAILED (a mailbox could not be changed now: recall again).</summary>
 public sealed record RecallRecipient(string Address, string Outcome);
 
 public sealed record RecallResult(IReadOnlyList<RecallRecipient> Recipients);
@@ -23,7 +25,8 @@ public sealed record RecallMessageCommand(Guid? MailboxId, Guid MessageId) : IRe
 /// the same Message-ID); mail that left the organisation cannot be called back. Removal is the store's expunge, so a
 /// legal hold or the minimum keep time still keeps the message for compliance, hidden from the recipient.
 /// </summary>
-public sealed class RecallMessageHandler(MailboxOpener opener, PgMailStore store, BlueMailDbContext db, RecipientResolver resolver, ICurrentUser me, AuditWriter audit)
+public sealed class RecallMessageHandler(MailboxOpener opener, PgMailStore store, BlueMailDbContext db, RecipientResolver resolver, ICurrentUser me, AuditWriter audit,
+    ILogger<RecallMessageHandler> log)
     : IRequestHandler<RecallMessageCommand, RecallResult>
 {
     public const int MaxRecipients = 500;
@@ -54,13 +57,35 @@ public sealed class RecallMessageHandler(MailboxOpener opener, PgMailStore store
             .Distinct(StringComparer.OrdinalIgnoreCase).Take(MaxRecipients).ToList();
         var results = new List<RecallRecipient>();
         var recalled = 0;
+        // Each recipient on their own, and to the end once begun (also when the browser closes): mail taken out of a colleague's mailbox
+        // is always reported and recorded (BUG-515).
+        ct = CancellationToken.None;
         foreach (var address in recipients)
+        {
+            try
+            {
+                var (outcome, removed) = await RecallFromAsync(address);
+                recalled += removed;
+                results.Add(new RecallRecipient(address, outcome));
+            }
+            catch (Exception e)
+            {
+                log.LogError(e, "Recall of {Message}: a recipient could not be looked up", c.MessageId);
+                results.Add(new RecallRecipient(address, "FAILED"));
+            }
+        }
+
+        await audit.WriteAsync(new AuditEntry("mail.recall", results.All(r => r.Outcome != "FAILED") ? AuditResult.Success : AuditResult.Failure, me.TenantId, me.UserId, me.Email,
+            me.Ip, me.UserAgent, "message", c.MessageId.ToString(),
+            NewValueJson: JsonSerializer.Serialize(new { recipients = recipients.Count, removed = recalled, failed = results.Count(r => r.Outcome == "FAILED") })), ct);
+        return new RecallResult(results);
+
+        async Task<(string Outcome, int Removed)> RecallFromAsync(string address)
         {
             var r = await resolver.ResolveAsync(address, 0, ct);
             if (r.Status is not (RecipientStatus.Ok or RecipientStatus.OverQuota) || r.TenantId != access.TenantId)
             {
-                results.Add(new RecallRecipient(address, "EXTERNAL"));
-                continue;
+                return ("EXTERNAL", 0);
             }
 
             var mailboxes = r.MailboxIds.Where(mb => mb != access.MailboxId).ToList();
@@ -70,25 +95,29 @@ public sealed class RecallMessageHandler(MailboxOpener opener, PgMailStore store
                 .Select(m => new { m.Id, m.MailboxId, m.Seen }).ToListAsync(ct);
             if (copies.Count == 0)
             {
-                results.Add(new RecallRecipient(address, "GONE"));
-                continue;
+                return ("GONE", 0);
             }
 
             // A recipient who opened it keeps it (as Outlook); a group's unread copies go even if a member read theirs.
             var unread = copies.Where(x => !x.Seen).ToList();
+            var (removed, failed) = (0, false);
             foreach (var mailbox in unread.GroupBy(x => x.MailboxId))
             {
-                await store.ApplyAsync(MailStore.PgMailStore.SystemAccess(access.TenantId, mailbox.Key), mailbox.Select(x => x.Id).ToList(),
-                    new MessageChange { Expunge = true }, ct);
-                recalled += mailbox.Count();
+                try
+                {
+                    await store.ApplyAsync(MailStore.PgMailStore.SystemAccess(access.TenantId, mailbox.Key), mailbox.Select(x => x.Id).ToList(),
+                        new MessageChange { Expunge = true }, ct);
+                    removed += mailbox.Count();
+                }
+                catch (Exception e)
+                {
+                    log.LogError(e, "Recall of {Message}: mailbox {Mailbox} could not be changed", c.MessageId, mailbox.Key);
+                    failed = true;
+                }
             }
 
-            results.Add(new RecallRecipient(address, unread.Count > 0 ? "RECALLED" : "READ"));
+            return (failed ? "FAILED" : unread.Count > 0 ? "RECALLED" : "READ", removed);
         }
-
-        await audit.WriteAsync(new AuditEntry("mail.recall", AuditResult.Success, me.TenantId, me.UserId, me.Email, me.Ip, me.UserAgent, "message", c.MessageId.ToString(),
-            NewValueJson: JsonSerializer.Serialize(new { recipients = recipients.Count, removed = recalled })), ct);
-        return new RecallResult(results);
     }
 
     private static IEnumerable<string> Addresses(string json)

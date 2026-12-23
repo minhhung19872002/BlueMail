@@ -366,7 +366,8 @@
         "RECALLED": "Recalled",
         "READ": "Already opened",
         "EXTERNAL": "Outside the organisation",
-        "GONE": "No copy left"
+        "GONE": "No copy left",
+        "FAILED": "Not recalled, try again"
       }
     },
     "rules": {

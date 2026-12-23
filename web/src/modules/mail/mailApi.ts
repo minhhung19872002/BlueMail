@@ -118,7 +118,7 @@ export const createLabel = (name: string, colorBg: string | null, parentId: stri
 
 export const deleteLabel = (id: string) => api.delete<boolean>(`/api/v1/mail/labels/${id}`);
 
-export type RecallOutcome = "RECALLED" | "READ" | "EXTERNAL" | "GONE";
+export type RecallOutcome = "RECALLED" | "READ" | "EXTERNAL" | "GONE" | "FAILED";
 
 export interface RecallResult {
   recipients: { address: string; outcome: RecallOutcome }[];

@@ -1127,6 +1127,51 @@ public sealed class AdminCenterTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task A_leaver_step_that_fails_is_told_and_the_other_steps_still_run()
+    {
+        // BUG-516: the first step failed, so nothing ran, and the same request again answered with an empty list.
+        var (center, tenant, user, domain, _) = await TenantWithDomainAsync();
+        using var _c = center;
+        var sharedId = Guid.NewGuid();
+        await using (var scope = stack.BlueIdApi.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<BlueMail.Infrastructure.Persistence.BlueMailDbContext>();
+            db.SharedMailboxes.Add(new BlueMail.Domain.Identity.SharedMailbox { Id = sharedId, TenantId = tenant, Email = $"desk@{domain}", Name = "Desk" });
+            db.SharedMailboxMembers.Add(new BlueMail.Domain.Identity.SharedMailboxMember { TenantId = tenant, SharedMailboxId = sharedId, UserId = user });
+            await db.SaveChangesAsync();
+        }
+
+        var body = $$"""{"steps":[{"id":"signOutEverywhere"},{"id":"removeFromSharedAccess"},{"id":"exportMailbox"}],"requestId":"{{Guid.NewGuid()}}"}""";
+        async Task<List<(string?, string?)>> RunAsync()
+        {
+            var r = await center.PostAsync($"/blueadmin/v1/users/{user}/offboarding", new StringContent(body, System.Text.Encoding.UTF8, "application/json"));
+            r.IsSuccessStatusCode.Should().BeTrue(await r.Content.ReadAsStringAsync());
+            return [.. (await Body(r)).GetProperty("data").GetProperty("results").EnumerateArray().Select(x => (x.GetProperty("id").GetString(), x.GetProperty("status").GetString()))];
+        }
+
+        (string?, string?)[] expected = [("signOutEverywhere", "FAILED"), ("removeFromSharedAccess", "SUCCEEDED"), ("exportMailbox", "RUNNING")];
+        var refuse = "refuse_" + Guid.NewGuid().ToString("N")[..12];
+        await stack.SqlAsync($"CREATE FUNCTION identity.{refuse}() RETURNS trigger LANGUAGE plpgsql AS $f$ BEGIN RAISE EXCEPTION 'refused'; END $f$; "
+                             + $"CREATE TRIGGER {refuse} BEFORE UPDATE ON identity.users FOR EACH ROW WHEN (NEW.id = '{user}') EXECUTE FUNCTION identity.{refuse}();");
+        try
+        {
+            (await RunAsync()).Should().Equal(expected);
+        }
+        finally
+        {
+            await stack.SqlAsync($"DROP TRIGGER {refuse} ON identity.users; DROP FUNCTION identity.{refuse}();");
+        }
+
+        (await RunAsync()).Should().Equal(expected, "the same request again tells the same");
+        await using (var scope = stack.BlueIdApi.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<BlueMail.Infrastructure.Persistence.BlueMailDbContext>();
+            Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.IgnoreQueryFilters(db.SharedMailboxMembers).Any(m => m.UserId == user && m.DeletedAt == null)
+                .Should().BeFalse();
+        }
+    }
+
+    [Fact]
     public async Task Leaver_steps_preview_run_once_per_request_and_follow_the_export_as_an_operation()
     {
         var (center, tenant, user, domain, _) = await TenantWithDomainAsync();

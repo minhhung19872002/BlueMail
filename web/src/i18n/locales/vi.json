@@ -366,7 +366,8 @@
         "RECALLED": "Đã thu hồi",
         "READ": "Đã mở",
         "EXTERNAL": "Ngoài tổ chức",
-        "GONE": "Không còn bản nào"
+        "GONE": "Không còn bản nào",
+        "FAILED": "Chưa thu hồi được, hãy thử lại"
       }
     },
     "rules": {

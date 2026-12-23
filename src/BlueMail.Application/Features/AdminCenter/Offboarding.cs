@@ -12,6 +12,7 @@ using BlueMail.Infrastructure.Persistence;
 using BlueMail.Infrastructure.Security;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 using Npgsql;
 
 namespace BlueMail.Application.Features.AdminCenter;
@@ -135,8 +136,8 @@ public sealed class GetCenterOffboardingHandler(BlueMailDbContext db) : IRequest
 public sealed record RunCenterOffboardingCommand(string Sub, JsonElement Body, CultureInfo Culture) : IRequest<CenterOffboardingResultDto>;
 
 /// <summary>Contract 6.2: checks only with dryRun; otherwise runs each chosen step once per requestId (a database rule), audited.</summary>
-public sealed class RunCenterOffboardingHandler(BlueMailDbContext db, ICurrentUser me, AuditWriter audit, ISessionValidator sessions)
-    : IRequestHandler<RunCenterOffboardingCommand, CenterOffboardingResultDto>
+public sealed class RunCenterOffboardingHandler(BlueMailDbContext db, ICurrentUser me, AuditWriter audit, ISessionValidator sessions,
+    ILogger<RunCenterOffboardingHandler> log) : IRequestHandler<RunCenterOffboardingCommand, CenterOffboardingResultDto>
 {
     public async Task<CenterOffboardingResultDto> Handle(RunCenterOffboardingCommand c, CancellationToken ct)
     {
@@ -179,6 +180,8 @@ public sealed class RunCenterOffboardingHandler(BlueMailDbContext db, ICurrentUs
         {
             Id = Guid.NewGuid(), TenantId = me.TenantId, RequestId = requestId!.Value, Kind = "offboarding", SubjectUserId = user.Id,
             RequestedBy = me.UserId == Guid.Empty ? null : me.UserId, CreatedAt = DateTimeOffset.UtcNow,
+            // Until a step has run it is not done: what the same request reads if this process stops halfway (BUG-516).
+            Results = JsonSerializer.Serialize(steps.Select(s => CenterOperations.Result(s, "FAILED", NotDone, culture)), JsonSerializerOptions.Web),
         };
         db.CenterRequests.Add(row);
         try
@@ -191,10 +194,24 @@ public sealed class RunCenterOffboardingHandler(BlueMailDbContext db, ICurrentUs
             return await ReplayAsync(await db.CenterRequests.AsNoTracking().FirstAsync(r => r.RequestId == requestId.Value, ct), culture, ct);
         }
 
+        // The request is claimed: every step runs, whatever happens to another one and whether or not the caller still waits (BUG-516).
+        ct = CancellationToken.None;
         var results = new List<CenterStepResultDto>();
         foreach (var step in steps)
         {
-            results.Add(await RunAsync(step, user, input, row, culture, ct));
+            var export = row.ExportId;
+            try
+            {
+                results.Add(await RunAsync(step, user, input, row, culture, ct));
+            }
+            catch (Exception e)
+            {
+                log.LogError(e, "Offboarding {Request}: step {Step} failed", row.RequestId, step);
+                db.ChangeTracker.Clear();
+                row.ExportId = export;
+                db.Attach(row);
+                results.Add(CenterOperations.Result(step, "FAILED", NotDone, culture));
+            }
         }
 
         row.Results = JsonSerializer.Serialize(results, JsonSerializerOptions.Web);
@@ -204,6 +221,8 @@ public sealed class RunCenterOffboardingHandler(BlueMailDbContext db, ICurrentUs
             NewValueJson: JsonSerializer.Serialize(results.ToDictionary(r => r.Id, r => r.Status))), ct);
         return new CenterOffboardingResultDto(results, await CenterOperations.OperationAsync(db, row, culture, ct));
     }
+
+    private const string NotDone = "mail.off.result.notDone";
 
     private async Task<CenterOffboardingResultDto> ReplayAsync(CenterRequest r, CultureInfo c, CancellationToken ct)
     {

@@ -363,6 +363,78 @@ public class AntispamTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task Held_mail_that_a_mailbox_cannot_take_now_stays_held_for_that_mailbox_only()
+    {
+        // BUG-517: it was marked released first; the recipient who failed never got it, nobody could release it again, nothing was recorded.
+        var (tenant, broken, _) = await MailboxOf("mei@bluemail.test");
+        var (_, fine, _) = await MailboxOf("hoa@bluemail.test");
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        var raw = Encoding.UTF8.GetBytes($"From: a@partner.test\r\nTo: mei@bluemail.test\r\nSubject: held {tag}\r\nMessage-ID: <{tag}@t>\r\n\r\nx\r\n");
+        var itemId = Guid.NewGuid();
+        await using (var scope = stack.ApiScope())
+        {
+            var blobs = scope.ServiceProvider.GetRequiredService<BlobStore>();
+            var sha = await BlobStore.HashAsync(new MemoryStream(raw), default);
+            await blobs.PutAsync(tenant, sha, new MemoryStream(raw), default);
+            var db = scope.ServiceProvider.GetRequiredService<BlueMailDbContext>();
+            db.Quarantine.Add(new QuarantinedMessage
+            {
+                Id = itemId, TenantId = tenant, BlobSha256 = sha, Size = raw.Length, Recipients = JsonSerializer.Serialize(new[] { broken, fine }), Subject = "held " + tag,
+                FromAddress = "a@partner.test", Reason = "suspicious_attachment", Status = QuarantineStatus.Held, AuthResults = "{}",
+            });
+            await db.SaveChangesAsync();
+        }
+
+        using var admin = await Client("lan@bluemail.test");
+        Task<int> In(Guid mailbox) => Db(db => db.Messages.IgnoreQueryFilters().CountAsync(m => m.MailboxId == mailbox && m.Subject == "held " + tag));
+        await using (await stack.RefuseWritesAsync(broken))
+        {
+            var r = await admin.PostAsync($"/api/v1/admin/quarantine/{itemId}/release", null);
+            r.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
+            (await r.Content.ReadAsStringAsync()).Should().Contain("quarantine_not_released");
+        }
+
+        (await In(broken), await In(fine)).Should().Be((0, 1));
+        (await admin.PostAsync($"/api/v1/admin/quarantine/{itemId}/release", null)).EnsureSuccessStatusCode();
+        (await In(broken), await In(fine)).Should().Be((1, 1), "released again for the one who did not get it");
+        (await Db(db => db.AuditLogs.IgnoreQueryFilters().Where(a => a.Action == "quarantine.release" && a.EntityId == itemId.ToString()).OrderBy(a => a.Id)
+            .Select(a => a.Result).ToListAsync())).Should().BeEquivalentTo([BlueMail.Domain.Audit.AuditResult.Failure, BlueMail.Domain.Audit.AuditResult.Success]);
+    }
+
+    [Fact]
+    public async Task A_phishing_report_the_security_mailbox_did_not_get_can_be_sent_again()
+    {
+        // BUG-518: the message was remembered as reported before the report was delivered, so reporting it again did nothing.
+        using var admin = await Client("lan@bluemail.test");
+        using var user = await Client("mei@bluemail.test");
+        (await admin.PutAsJsonAsync("/api/v1/admin/spam/settings",
+            new { spamThreshold = 5.0, rejectThreshold = 15.0, greylisting = false, suspiciousAttachments = "SPAM", phishingReportAddress = "tuan@bluemail.test" }))
+            .EnsureSuccessStatusCode();
+        try
+        {
+            var (_, soc, _) = await MailboxOf("tuan@bluemail.test");
+            var tag = Guid.NewGuid().ToString("N")[..8];
+            var id = await Deliver("mei@bluemail.test", $"From: it@lure{tag}.test\nSubject: Lure {tag}\nMessage-ID: <{tag}@t>\n\nclick\n");
+            Task<HttpResponseMessage> Report() => user.PostAsJsonAsync("/api/v1/mail/actions", new { action = "reportPhishing", messageIds = new[] { id } });
+            await using (await stack.RefuseWritesAsync(soc))
+            {
+                var r = await Report();
+                r.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
+                (await r.Content.ReadAsStringAsync()).Should().Contain("phishing_report_not_sent");
+            }
+
+            (await Report()).EnsureSuccessStatusCode();
+            (await Report()).EnsureSuccessStatusCode();
+            (await Db(db => db.Messages.IgnoreQueryFilters().CountAsync(m => m.MailboxId == soc && m.Subject == "[Phishing report] Lure " + tag))).Should().Be(1);
+        }
+        finally
+        {
+            await admin.PutAsJsonAsync("/api/v1/admin/spam/settings",
+                new { spamThreshold = 5.0, rejectThreshold = 15.0, greylisting = false, suspiciousAttachments = "SPAM", phishingReportAddress = (string?)null });
+        }
+    }
+
+    [Fact]
     public async Task Greylisting_defers_a_new_triplet_and_lets_the_retry_through()
     {
         var (tenant, _, _) = await MailboxOf("hoa@bluemail.test");
