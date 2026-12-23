@@ -65,12 +65,12 @@ test("Favorites: a star on a folder adds it to the top of the folder pane, a sec
     const add = page.getByRole("button", { name: "Thêm vào Yêu thích: Đã gửi" });
     // The star shows when the pointer is over the folder, as in Outlook.
     await page.getByRole("menuitem", { name: "Đã gửi" }).last().hover();
-    const saved = page.waitForResponse((r) => r.url().endsWith("/api/v1/me/settings") && r.request().method() === "PUT");
+    const saved = page.waitForResponse((r) => r.url().endsWith("/api/v1/me/settings") && r.request().method() === "PATCH");
     await add.click();
     await saved;
     await expect(page.getByText("Yêu thích", { exact: true })).toBeVisible();
     await expect(page.getByRole("button", { name: "Bỏ khỏi Yêu thích: Đã gửi" }).first()).toHaveAttribute("aria-pressed", "true");
-    const removed = page.waitForResponse((r) => r.url().endsWith("/api/v1/me/settings") && r.request().method() === "PUT");
+    const removed = page.waitForResponse((r) => r.url().endsWith("/api/v1/me/settings") && r.request().method() === "PATCH");
     await page.getByRole("button", { name: "Bỏ khỏi Yêu thích: Đã gửi" }).first().click();
     await removed;
     await expect(page.getByRole("button", { name: "Bỏ khỏi Yêu thích: Đã gửi" })).toHaveCount(0);

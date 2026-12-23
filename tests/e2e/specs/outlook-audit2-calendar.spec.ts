@@ -124,7 +124,7 @@ test("Share my calendar with a colleague who opens it; Calendar groups; Publish 
     await minh.getByRole("menuitem", { name: "Lưu các lịch đang hiện thành nhóm" }).click();
     const naming = minh.getByRole("dialog", { name: "Lưu các lịch đang hiện thành nhóm" });
     await naming.getByRole("textbox", { name: "Tên nhóm" }).fill(group);
-    const saved = minh.waitForResponse((r) => r.url().endsWith("/api/v1/me/settings") && r.request().method() === "PUT");
+    const saved = minh.waitForResponse((r) => r.url().endsWith("/api/v1/me/settings") && r.request().method() === "PATCH");
     await naming.getByRole("button", { name: /OK|Đồng ý|Lưu/ }).click();
     expect((await saved).ok()).toBeTruthy();
     await minh.getByRole("button", { name: "Nhóm lịch" }).click();

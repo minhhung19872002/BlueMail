@@ -52,7 +52,7 @@ test("reading pane on the right, below the list, or off (View tab)", async ({ pa
   const choose = async (name: string, value: string) => {
     await ribbon.getByRole("tab", { name: "Xem" }).click();
     await ribbon.getByRole("button", { name: "Ngăn đọc" }).click();
-    const saved = page.waitForResponse((r) => r.url().endsWith("/api/v1/me/settings") && r.request().method() === "PUT");
+    const saved = page.waitForResponse((r) => r.url().endsWith("/api/v1/me/settings") && r.request().method() === "PATCH");
     await page.getByRole("menuitem", { name }).click();
     expect((await saved).request().postDataJSON().readingPane).toBe(value);
   };
@@ -99,7 +99,7 @@ test("attachments above the text with their total and Download all as .zip; list
     if (isPhone(page)) {
       await page.goto("/settings");
       for (const name of ["Hiện đoạn xem trước trong danh sách thư", "Hiện tệp đính kèm trong danh sách thư"]) {
-        const saved = page.waitForResponse((r) => r.url().endsWith("/api/v1/me/settings") && r.request().method() === "PUT");
+        const saved = page.waitForResponse((r) => r.url().endsWith("/api/v1/me/settings") && r.request().method() === "PATCH");
         await page.getByRole("checkbox", { name }).click();
         await saved;
       }
@@ -109,7 +109,7 @@ test("attachments above the text with their total and Download all as .zip; list
       for (const name of ["Hiện đoạn xem trước trong danh sách thư", "Hiện tệp đính kèm trong danh sách thư"]) {
         await ribbon.getByRole("tab", { name: "Xem" }).click();
         await ribbon.getByRole("button", { name: "Xem trước thư" }).click();
-        const saved = page.waitForResponse((r) => r.url().endsWith("/api/v1/me/settings") && r.request().method() === "PUT");
+        const saved = page.waitForResponse((r) => r.url().endsWith("/api/v1/me/settings") && r.request().method() === "PATCH");
         await page.getByRole("menuitem", { name }).click();
         await saved;
         await page.keyboard.press("Escape");
@@ -174,7 +174,7 @@ test("Empty Deleted Items when signing out asks the server to delete Trash forev
   const option = page.getByRole("checkbox", { name: "Làm trống Thùng rác khi đăng xuất" });
   try {
     if (!(await option.isChecked())) {
-      const saved = page.waitForResponse((r) => r.url().endsWith("/api/v1/me/settings") && r.request().method() === "PUT");
+      const saved = page.waitForResponse((r) => r.url().endsWith("/api/v1/me/settings") && r.request().method() === "PATCH");
       await option.click();
       await saved;
     }

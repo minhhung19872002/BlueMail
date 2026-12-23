@@ -253,7 +253,7 @@ test("show declined events: struck through on my own calendar", async ({ page, b
     await loaded; // the week's events are in before anything counts them
     await p.keyboard.press("Escape");
   };
-  const putSettings = () => page.waitForResponse((r) => r.url().endsWith("/api/v1/me/settings") && r.request().method() === "PUT");
+  const putSettings = () => page.waitForResponse((r) => r.url().endsWith("/api/v1/me/settings") && r.request().method() === "PATCH");
   const minh = await browser.newPage({ viewport: page.viewportSize() ?? undefined });
   await signIn(minh, "minh.jensen@bluemail.test", "/calendar");
   try {
@@ -323,7 +323,7 @@ test("delete updated invitations: the outdated one goes to Trash", async ({ page
   test.skip(isPhone(page), "same mail list on phones");
   test.setTimeout(180_000);
   const title = `Cập nhật ${tag()}`;
-  const putSettings = () => page.waitForResponse((r) => r.url().endsWith("/api/v1/me/settings") && r.request().method() === "PUT");
+  const putSettings = () => page.waitForResponse((r) => r.url().endsWith("/api/v1/me/settings") && r.request().method() === "PATCH");
   await signIn(page, "emma.smith@bluemail.test", "/settings");
   let saved = putSettings();
   await page.getByRole("switch", { name: /^Xoá lời mời và thư trả lời đã có bản cập nhật/ }).click();
@@ -395,7 +395,7 @@ test("calendar options: work days and hours, and a second time zone", async ({ p
   test.skip(isPhone(page), "the week grid is a desktop view");
   await signIn(page, "admin@bluemail.test", "/settings");
   const saveAfter = async (act: () => Promise<void>) => {
-    const saved = page.waitForResponse((r) => r.url().endsWith("/api/v1/me/settings") && r.request().method() === "PUT");
+    const saved = page.waitForResponse((r) => r.url().endsWith("/api/v1/me/settings") && r.request().method() === "PATCH");
     await act();
     expect((await saved).ok()).toBeTruthy();
   };

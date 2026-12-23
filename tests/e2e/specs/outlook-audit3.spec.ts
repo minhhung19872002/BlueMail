@@ -83,7 +83,7 @@ test("Message arrival: Play a sound when new mail comes in", async ({ page, brow
   const option = page.getByRole("checkbox", { name: "Phát âm báo khi có thư mới" });
   try {
     if (!(await option.isChecked())) {
-      const saved = page.waitForResponse((r) => r.url().endsWith("/api/v1/me/settings") && r.request().method() === "PUT");
+      const saved = page.waitForResponse((r) => r.url().endsWith("/api/v1/me/settings") && r.request().method() === "PATCH");
       await option.click();
       await saved;
     }

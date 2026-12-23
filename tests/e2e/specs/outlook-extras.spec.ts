@@ -274,7 +274,7 @@ test("customize the quick actions shown on the message list", async ({ page }) =
   const group = page.locator("#hover-actions");
   const read = group.getByLabel("Đánh dấu đã đọc/chưa đọc");
   const flag = group.getByLabel("Gắn cờ");
-  const saved = () => page.waitForResponse((r) => r.url().includes("/api/v1/me/settings") && r.request().method() === "PUT");
+  const saved = () => page.waitForResponse((r) => r.url().includes("/api/v1/me/settings") && r.request().method() === "PATCH");
   // Leftovers of a run stopped halfway (four actions chosen locks the other boxes): back to the defaults first.
   await expect(read).toBeVisible();
   let s: ReturnType<typeof saved>;
@@ -347,7 +347,7 @@ test("mark as read: 'don't mark automatically' keeps an opened conversation unre
     await page.getByRole("tab", { name: "Giao diện" }).click();
     const radio = page.getByRole("radio", { name: label });
     if (await radio.isChecked()) return; // already the choice (an earlier run)
-    const saved = page.waitForResponse((r) => r.url().endsWith("/api/v1/me/settings") && r.request().method() === "PUT");
+    const saved = page.waitForResponse((r) => r.url().endsWith("/api/v1/me/settings") && r.request().method() === "PATCH");
     await radio.click();
     expect((await saved).ok()).toBeTruthy();
   };
@@ -380,7 +380,7 @@ test("conversation order: newest message on top, as Outlook", async ({ page }) =
   const pick = async (label: string) => {
     const radio = page.getByRole("radio", { name: label });
     if (await radio.isChecked()) return;
-    const saved = page.waitForResponse((r) => r.url().endsWith("/api/v1/me/settings") && r.request().method() === "PUT");
+    const saved = page.waitForResponse((r) => r.url().endsWith("/api/v1/me/settings") && r.request().method() === "PATCH");
     await radio.click();
     expect((await saved).ok()).toBeTruthy();
   };
@@ -425,13 +425,13 @@ test("safe senders: add from a message and manage the list", async ({ page }) =>
   const people = page.getByRole("checkbox", { name: "Tin cả thư từ những người tôi đã gửi thư" });
   await expect(page.getByRole("checkbox", { name: "Tin cả thư từ người trong danh bạ của tôi" })).toBeChecked();
   const wasOn = await people.isChecked();
-  const saved = page.waitForResponse((r) => r.url().endsWith("/api/v1/me/settings") && r.request().method() === "PUT");
+  const saved = page.waitForResponse((r) => r.url().endsWith("/api/v1/me/settings") && r.request().method() === "PATCH");
   await people.click();
   expect((await saved).ok()).toBeTruthy();
   await expect(people).toBeChecked({ checked: !wasOn });
   await page.waitForTimeout(400); // the checkbox animation, for the picture only
   await page.screenshot({ path: `out/safe-senders-${page.viewportSize()?.width}.png` });
-  const back = page.waitForResponse((r) => r.url().endsWith("/api/v1/me/settings") && r.request().method() === "PUT");
+  const back = page.waitForResponse((r) => r.url().endsWith("/api/v1/me/settings") && r.request().method() === "PATCH");
   await people.click();
   await back;
   await row.getByRole("button", { name: `Bỏ ${address} khỏi người gửi an toàn` }).click();

@@ -341,6 +341,52 @@ public sealed class SaveSettingsHandler(BlueMailDbContext db, ICurrentUser me) :
 }
 
 /// <summary>
+/// Changes the settings given and leaves the others as they are now. With the whole document sent back at each change, a page opened long
+/// ago, or two changes in a row, undid what was set elsewhere, "do not load outside images" included (BUG-529).
+/// </summary>
+public sealed record ChangeSettingsCommand(JsonElement Changes) : IRequest<MailSettings>;
+
+public sealed class ChangeSettingsHandler(BlueMailDbContext db, ICurrentUser me) : IRequestHandler<ChangeSettingsCommand, MailSettings>
+{
+    public async Task<MailSettings> Handle(ChangeSettingsCommand c, CancellationToken ct)
+    {
+        if (c.Changes.ValueKind != JsonValueKind.Object)
+        {
+            throw new ValidationFailedException([new FieldError("", ValidationCodes.InvalidFormat)]);
+        }
+
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        await db.Database.ExecuteSqlInterpolatedAsync($$"""
+            INSERT INTO mail.user_settings (user_id, tenant_id, settings, updated_at) VALUES ({{me.UserId}}, {{me.TenantId}}, '{}'::jsonb, now())
+            ON CONFLICT (user_id) DO NOTHING
+            """, ct);
+        await db.Database.ExecuteSqlInterpolatedAsync($"SELECT 1 FROM mail.user_settings WHERE user_id = {me.UserId} FOR UPDATE", ct); // changes take turns
+        var row = await db.UserSettings.FirstAsync(x => x.UserId == me.UserId, ct);
+        var merged = JsonSerializer.SerializeToNode(MailSettings.Parse(row.Settings), MailSettings.Json)!.AsObject();
+        MailSettings s;
+        try
+        {
+            foreach (var p in c.Changes.EnumerateObject())
+            {
+                merged[p.Name] = JsonSerializer.SerializeToNode(p.Value);
+            }
+
+            s = MailSettings.Normalize(merged.Deserialize<MailSettings>(MailSettings.Json)!);
+        }
+        catch (JsonException e)
+        {
+            throw new ValidationFailedException([new FieldError(e.Path?.TrimStart('$', '.') ?? "", ValidationCodes.InvalidFormat)]);
+        }
+
+        row.Settings = JsonSerializer.Serialize(s, MailSettings.Json);
+        row.UpdatedAt = DateTimeOffset.UtcNow;
+        await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
+        return s;
+    }
+}
+
+/// <summary>
 /// Language, time zone, clock and week start of the account (PROMPT 6.11 "Chung"). The name is BlueID's (docs/13), changed in its
 /// portal; language and time zone chosen here win over BlueID's profile from then on (BUG-107).
 /// </summary>

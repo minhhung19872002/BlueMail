@@ -149,7 +149,7 @@ export const settingsKey = ["settings"] as const;
 
 export const settingsApi = {
   get: () => api.get<MailSettings>("/api/v1/me/settings"),
-  save: (s: MailSettings) => api.put<MailSettings>("/api/v1/me/settings", s),
+  change: (patch: Partial<MailSettings>) => api.patch<MailSettings>("/api/v1/me/settings", patch),
   saveProfile: (p: Profile) => api.put<boolean>("/api/v1/me/profile", p),
 };
 
@@ -177,13 +177,20 @@ export function useSettings(): MailSettings | undefined {
   return q.data;
 }
 
-/** Saves a change and refreshes everything that depends on it. */
+// One change after the other: the answer of an earlier one must not replace that of a later one.
+let saving: Promise<unknown> = Promise.resolve();
+
+/** Saves a change (only what changed: this page's copy of the others may be old, BUG-529) and refreshes everything that depends on it. */
 export function useSaveSettings() {
   const qc = useQueryClient();
-  return async (patch: Partial<MailSettings>) => {
-    const current = qc.getQueryData<MailSettings>(settingsKey) ?? (await settingsApi.get());
-    const saved = await settingsApi.save({ ...current, ...patch });
-    qc.setQueryData(settingsKey, saved);
-    return saved;
+  return (patch: Partial<MailSettings>): Promise<MailSettings> => {
+    const done = saving.then(async () => {
+      const saved = await settingsApi.change(patch);
+      await qc.cancelQueries({ queryKey: settingsKey }); // a read begun before the change
+      qc.setQueryData(settingsKey, saved);
+      return saved;
+    });
+    saving = done.catch(() => undefined);
+    return done;
   };
 }

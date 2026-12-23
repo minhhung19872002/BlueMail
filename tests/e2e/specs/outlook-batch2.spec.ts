@@ -26,7 +26,7 @@ test("read in plain text, with 'show as HTML' for one message", async ({ page })
   await signIn(page, "emma.smith@bluemail.test", "/settings");
   const toggle = page.getByRole("switch", { name: "Đọc mọi thư ở dạng văn bản thuần" });
   if (!(await toggle.isChecked())) {
-    const saved = page.waitForResponse((r) => r.url().endsWith("/api/v1/me/settings") && r.request().method() === "PUT");
+    const saved = page.waitForResponse((r) => r.url().endsWith("/api/v1/me/settings") && r.request().method() === "PATCH");
     await toggle.click();
     await saved;
   }
@@ -42,7 +42,7 @@ test("read in plain text, with 'show as HTML' for one message", async ({ page })
   } finally {
     await page.goto("/settings");
     const off = page.getByRole("switch", { name: "Đọc mọi thư ở dạng văn bản thuần" });
-    const saved = page.waitForResponse((r) => r.url().endsWith("/api/v1/me/settings") && r.request().method() === "PUT");
+    const saved = page.waitForResponse((r) => r.url().endsWith("/api/v1/me/settings") && r.request().method() === "PATCH");
     await off.click();
     await saved;
     await expect(off).not.toBeChecked();
@@ -137,7 +137,7 @@ test("calendar: Vietnamese lunar dates (Outlook global calendar)", async ({ page
   test.skip(isPhone(page), "same calendar on phones");
   await signIn(page, "emma.smith@bluemail.test", "/settings");
   const lunar = page.getByRole("switch", { name: "Hiện ngày âm lịch" });
-  const putSettings = () => page.waitForResponse((r) => r.url().endsWith("/api/v1/me/settings") && r.request().method() === "PUT");
+  const putSettings = () => page.waitForResponse((r) => r.url().endsWith("/api/v1/me/settings") && r.request().method() === "PATCH");
   if (!(await lunar.isChecked())) {
     const saved = putSettings();
     await lunar.click();
@@ -173,7 +173,7 @@ test("calendar: conditional formatting colours matching events", async ({ page }
   test.skip(isPhone(page), "same calendar on phones");
   const mark = tag();
   const title = `Khách hàng ${mark}`;
-  const putSettings = () => page.waitForResponse((r) => r.url().endsWith("/api/v1/me/settings") && r.request().method() === "PUT");
+  const putSettings = () => page.waitForResponse((r) => r.url().endsWith("/api/v1/me/settings") && r.request().method() === "PATCH");
   await signIn(page, "emma.smith@bluemail.test", "/settings");
   const formatting = page.getByRole("group", { name: "Định dạng có điều kiện" });
   // Leftovers of earlier runs first (once the settings are loaded).
@@ -227,7 +227,7 @@ test("calendar: conditional formatting colours matching events", async ({ page }
 });
 
 test("text size of the message list and reading pane", async ({ page }) => {
-  const putSettings = () => page.waitForResponse((r) => r.url().endsWith("/api/v1/me/settings") && r.request().method() === "PUT");
+  const putSettings = () => page.waitForResponse((r) => r.url().endsWith("/api/v1/me/settings") && r.request().method() === "PATCH");
   await signIn(page, "emma.smith@bluemail.test", "/settings?tab=appearance");
   let saved = putSettings();
   await page.getByRole("radio", { name: "Lớn", exact: true }).click();
@@ -248,7 +248,7 @@ test("text size of the message list and reading pane", async ({ page }) => {
 });
 
 test("sender images can be hidden in the message list", async ({ page }) => {
-  const putSettings = () => page.waitForResponse((r) => r.url().endsWith("/api/v1/me/settings") && r.request().method() === "PUT");
+  const putSettings = () => page.waitForResponse((r) => r.url().endsWith("/api/v1/me/settings") && r.request().method() === "PATCH");
   await signIn(page, "emma.smith@bluemail.test", "/settings");
   const toggle = page.getByRole("checkbox", { name: "Hiện ảnh người gửi trong danh sách thư" });
   if (await toggle.isChecked()) {
@@ -307,7 +307,7 @@ test("link preview: a pasted web address gets a card", async ({ page }) => {
 test("calendar time scale: 15 minutes makes an hour four rows", async ({ page }) => {
   test.skip(isPhone(page), "same grid on phones");
   await signIn(page, "emma.smith@bluemail.test", "/settings");
-  const putSettings = () => page.waitForResponse((r) => r.url().endsWith("/api/v1/me/settings") && r.request().method() === "PUT");
+  const putSettings = () => page.waitForResponse((r) => r.url().endsWith("/api/v1/me/settings") && r.request().method() === "PATCH");
   const pick = async (label: string) => {
     const saved = putSettings();
     await page.getByRole("combobox", { name: "Độ chia thời gian" }).click({ force: true });
@@ -329,7 +329,7 @@ test("calendar time scale: 15 minutes makes an hour four rows", async ({ page })
 
 test("default message font: the editor writes in it", async ({ page }) => {
   test.skip(isPhone(page), "same editor on phones");
-  const putSettings = () => page.waitForResponse((r) => r.url().endsWith("/api/v1/me/settings") && r.request().method() === "PUT");
+  const putSettings = () => page.waitForResponse((r) => r.url().endsWith("/api/v1/me/settings") && r.request().method() === "PATCH");
   const pick = async (box: string, label: string) => {
     const saved = putSettings();
     await page.getByRole("combobox", { name: box }).click({ force: true });
@@ -358,7 +358,7 @@ test("default message font: the editor writes in it", async ({ page }) => {
 test("events from email: a flight confirmation from an authenticated domain lands on the calendar", async ({ page }) => {
   test.skip(isPhone(page), "same calendar on phones");
   test.setTimeout(180_000);
-  const putSettings = () => page.waitForResponse((r) => r.url().endsWith("/api/v1/me/settings") && r.request().method() === "PUT");
+  const putSettings = () => page.waitForResponse((r) => r.url().endsWith("/api/v1/me/settings") && r.request().method() === "PATCH");
   await signIn(page, "emma.smith@bluemail.test", "/settings");
   const toggle = page.getByRole("switch", { name: /^Sự kiện từ thư/ });
   let saved = putSettings();

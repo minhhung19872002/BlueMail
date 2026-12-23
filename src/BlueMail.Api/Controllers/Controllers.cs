@@ -74,6 +74,11 @@ public sealed class MeController(ISender mediator) : ControllerBase
     public async Task<ApiResponse<BlueMail.Application.Features.Me.MailSettings>> SaveSettings([FromBody] BlueMail.Application.Features.Me.MailSettings body,
         CancellationToken ct) => ApiResponses.Ok(await mediator.Send(new BlueMail.Application.Features.Me.SaveSettingsCommand(body), ct));
 
+    [HttpPatch("settings")]
+    [SelfGuarded("The caller's own settings only.")]
+    public async Task<ApiResponse<BlueMail.Application.Features.Me.MailSettings>> ChangeSettings([FromBody] System.Text.Json.JsonElement body, CancellationToken ct) =>
+        ApiResponses.Ok(await mediator.Send(new BlueMail.Application.Features.Me.ChangeSettingsCommand(body), ct));
+
     [HttpPut("profile")]
     [SelfGuarded("The caller's own profile only.")]
     public async Task<ApiResponse<bool>> SaveProfile([FromBody] BlueMail.Application.Features.Me.SaveProfileCommand body, CancellationToken ct)

@@ -623,6 +623,39 @@ public class MailReadingApiTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task Settings_changed_at_once_or_from_an_old_page_do_not_undo_each_other()
+    {
+        // BUG-529: the web sent every setting back with each change: a page opened long ago, or two changes in a row, undid the others.
+        using var api = await Client("kenji@bluemail.test");
+        const string url = "/api/v1/me/settings";
+        var before = await Data(await api.GetAsync(url));
+        try
+        {
+            (await api.PutAsJsonAsync(url, new { })).EnsureSuccessStatusCode();
+            var changes = new object[]
+            {
+                new { externalImages = "ASK" }, new { readAsPlainText = true }, new { pageSize = 25 }, new { trustContacts = true }, new { favorites = new[] { "/mail/sent" } },
+            };
+            foreach (var r in await Task.WhenAll(changes.Select(c => api.PatchAsJsonAsync(url, c))))
+            {
+                r.StatusCode.Should().Be(HttpStatusCode.OK);
+            }
+
+            var s = await Data(await api.GetAsync(url));
+            (s.GetProperty("externalImages").GetString(), s.GetProperty("readAsPlainText").GetBoolean(), s.GetProperty("pageSize").GetInt32(),
+                s.GetProperty("trustContacts").GetBoolean(), s.GetProperty("favorites").GetArrayLength()).Should().Be(("ASK", true, 25, true, 1));
+
+            (await api.PatchAsJsonAsync(url, new { readAsPlainText = "maybe" })).StatusCode.Should().Be(HttpStatusCode.BadRequest);
+            (await api.PatchAsJsonAsync(url, new[] { 1 })).StatusCode.Should().Be(HttpStatusCode.BadRequest);
+            (await Data(await api.GetAsync(url))).GetRawText().Should().Be(s.GetRawText());
+        }
+        finally
+        {
+            (await api.PutAsJsonAsync(url, before)).EnsureSuccessStatusCode();
+        }
+    }
+
+    [Fact]
     public async Task Actions_update_lists_counts_and_incremental_changes()
     {
         var tag = Guid.NewGuid().ToString("N")[..8];
