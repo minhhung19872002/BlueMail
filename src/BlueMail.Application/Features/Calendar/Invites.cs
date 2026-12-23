@@ -190,6 +190,9 @@ public sealed class Invites(PgMailStore store, BlueMailDbContext db, SystemMail 
         return (seriesUid.Length + suffix.Length > 255 ? seriesUid[..(255 - suffix.Length)] : seriesUid) + suffix;
     }
 
+    /// <summary>What an answer is kept under: one meeting of a series has an answer of its own (BUG-550).</summary>
+    public static string AnswerUid(CalendarEvent e) => e.RecurrenceAt is { } at ? SplitUid(e.Uid, at) : e.Uid;
+
     /// <summary>
     /// The From address when it can be believed: not when DMARC failed, and an address of our own domains only when the message
     /// came from inside (no MX results) or passed DMARC: from outside, anyone can write it (BUG-191, BUG-192).
@@ -259,8 +262,9 @@ public sealed class Invites(PgMailStore store, BlueMailDbContext db, SystemMail 
             };
         }
 
+        var answerUid = AnswerUid(e);
         var saved = await db.InviteResponses.IgnoreQueryFilters().AsNoTracking()
-            .FirstOrDefaultAsync(r => r.TenantId == access.TenantId && r.MailboxId == access.MailboxId && r.Uid == e.Uid, ct);
+            .FirstOrDefaultAsync(r => r.TenantId == access.TenantId && r.MailboxId == access.MailboxId && r.Uid == answerUid, ct);
         var iAmOrganizer = e.Organizer is { } o && mine.Contains(o.Address);
         var meAttending = e.Attendees.FirstOrDefault(a => mine.Contains(a.Address));
         var cancelled = e.Method == "CANCEL" || e.Status == "CANCELLED";
@@ -374,8 +378,15 @@ public sealed class Invites(PgMailStore store, BlueMailDbContext db, SystemMail 
             var people = Calendars.People(item.Attendees).Select(p => p with { Response = "NEEDS-ACTION" }).ToList();
             item.Attendees = System.Text.Json.JsonSerializer.Serialize(people, Calendars.Json);
             await db.SaveChangesAsync(ct);
+            // The rooms move with the meeting: they stayed booked at the old time, and others could take them at the new one (BUG-549).
+            var (answered, roomAddresses) = await rooms.BookAsync(item, people, ct);
+            if (roomAddresses.Count > 0)
+            {
+                await Calendars.ChangePeopleAsync(db, item, now => Calendars.WithRooms(now, answered, roomAddresses), ct);
+            }
+
             var organizer = await db.Users.IgnoreQueryFilters().AsNoTracking().FirstAsync(u => u.Id == access.ActorUserId, ct);
-            await calendars.SendAsync(organizer, item, "REQUEST", people, ct);
+            await calendars.SendAsync(organizer, item, "REQUEST", people.Where(p => !roomAddresses.Contains(p.Address)).ToList(), ct);
         }
 
         return await DtoAsync(access, e, mine, ct);
@@ -392,6 +403,7 @@ public sealed class Invites(PgMailStore store, BlueMailDbContext db, SystemMail 
         var uid = SplitUid(series.Uid, occurrence);
         var split = await db.CalendarItems.IgnoreQueryFilters()
             .FirstOrDefaultAsync(x => x.TenantId == access.TenantId && x.UserId == access.ActorUserId && x.Uid == uid && x.DeletedAt == null, ct);
+        await using var tx = await db.Database.BeginTransactionAsync(ct); // out of the series and a meeting of its own: both or neither
         if (split is null)
         {
             var duration = series.EndAt - series.StartAt;
@@ -407,8 +419,11 @@ public sealed class Invites(PgMailStore store, BlueMailDbContext db, SystemMail 
                 throw AppException.BadRequest("too_many_events");
             }
 
-            series.ExceptionDates = [.. series.ExceptionDates, occurrence];
-            series.Sequence++;
+            if (!await Calendars.ExcludeAsync(db, series, occurrence, ct))
+            {
+                throw AppException.BadRequest("invite_no_occurrence");
+            }
+
             split = new CalendarItem
             {
                 Id = Guid.NewGuid(), TenantId = series.TenantId, UserId = series.UserId, Uid = uid, IsOrganizer = true,
@@ -433,6 +448,7 @@ public sealed class Invites(PgMailStore store, BlueMailDbContext db, SystemMail 
         var people = Calendars.People(split.Attendees).Select(p => p with { Response = "NEEDS-ACTION" }).ToList();
         split.Attendees = System.Text.Json.JsonSerializer.Serialize(people, Calendars.Json);
         await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
         await rooms.ReleaseAsync(series.Id, occurrence, ct);
         var (answered, roomAddresses) = await rooms.BookAsync(split, people, ct);
         if (roomAddresses.Count > 0)
@@ -494,7 +510,7 @@ public sealed class Invites(PgMailStore store, BlueMailDbContext db, SystemMail 
         // One row per (mailbox, UID); answering again (or a newer version) overwrites it.
         await db.Database.ExecuteSqlInterpolatedAsync($"""
             INSERT INTO mail.invite_responses (id, tenant_id, mailbox_id, uid, sequence, response, responded_at)
-            VALUES ({Guid.NewGuid()}, {access.TenantId}, {access.MailboxId}, {e.Uid}, {e.Sequence}, {response}, now())
+            VALUES ({Guid.NewGuid()}, {access.TenantId}, {access.MailboxId}, {AnswerUid(e)}, {e.Sequence}, {response}, now())
             ON CONFLICT (mailbox_id, uid) DO UPDATE SET sequence = excluded.sequence, response = excluded.response, responded_at = excluded.responded_at
             """, ct);
     }

@@ -1594,6 +1594,96 @@ public class CalendarTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task Cancelling_or_moving_one_meeting_of_a_series_leaves_the_guests_other_meetings()
+    {
+        // BUG-550: Outlook and Google name the one meeting by RECURRENCE-ID; it was not read, so the guest's whole series was cancelled, or
+        // became that one meeting.
+        using var priya = await Client("priya@acme.test");
+        const string organizer = "lucas@acme.test";
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        var title = "Series from outside " + tag;
+        var start = new DateTimeOffset(2027, 8, 2, 9, 0, 0, TimeSpan.Zero);
+        static string At(DateTimeOffset t) => t.UtcDateTime.ToString("yyyyMMdd'T'HHmmss'Z'", System.Globalization.CultureInfo.InvariantCulture);
+        string Event(int sequence, DateTimeOffset at, string extra) =>
+            $"UID:series-{tag}@outside.test\r\nSEQUENCE:{sequence}\r\nORGANIZER:mailto:{organizer}\r\nATTENDEE:mailto:priya@acme.test\r\nDTSTART:{At(at)}\r\nDTEND:{At(at.AddHours(1))}\r\nSUMMARY:{title}\r\n{extra}";
+        async Task<Guid> Open(string method, string subject, string vevent)
+        {
+            await SendMeetingMail(organizer, "priya@acme.test", method, subject + tag, vevent);
+            var message = await LatestMessage(priya, subject + tag);
+            await Data(await priya.GetAsync($"/api/v1/mail/messages/{message}/invite"));
+            return message;
+        }
+
+        async Task Answer(Guid message, string response) =>
+            await Data(await priya.PostAsJsonAsync($"/api/v1/mail/messages/{message}/invite/respond", new { response, sendReply = false }));
+        async Task<List<DateTimeOffset>> Times() => (await Data(await priya.GetAsync(Range(start.AddDays(-1), start.AddDays(10))))).EnumerateArray()
+            .Where(e => e.GetProperty("summary").GetString() == title).Select(e => e.GetProperty("start").GetDateTimeOffset()).Order().ToList();
+        DateTimeOffset Day(int n) => start.AddDays(n);
+
+        const string daily = "RRULE:FREQ=DAILY;COUNT=6\r\n";
+        await Answer(await Open("REQUEST", "S1 ", Event(1, start, daily)), "ACCEPTED");
+        (await Times()).Should().Equal(Day(0), Day(1), Day(2), Day(3), Day(4), Day(5));
+
+        await Open("CANCEL", "S2 ", Event(2, Day(1), $"RECURRENCE-ID:{At(Day(1))}\r\nSTATUS:CANCELLED\r\n"));
+        (await Times()).Should().Equal(Day(0), Day(2), Day(3), Day(4), Day(5));
+
+        var moved = await Open("REQUEST", "S3 ", Event(2, Day(2).AddHours(4), $"RECURRENCE-ID:{At(Day(2))}\r\n"));
+        (await Times()).Should().Equal(Day(0), Day(2).AddHours(4), Day(3), Day(4), Day(5));
+
+        // Answering for that one meeting is not an answer for the series.
+        await Answer(moved, "DECLINED");
+        (await Times()).Should().Equal(Day(0), Day(3), Day(4), Day(5));
+        await Answer(moved, "TENTATIVE");
+        (await Times()).Should().Equal(Day(0), Day(2).AddHours(4), Day(3), Day(4), Day(5));
+
+        // An occurrence never seen before, accepted from its own invitation.
+        await Answer(await Open("REQUEST", "S4 ", Event(2, Day(3).AddHours(2), $"RECURRENCE-ID:{At(Day(3))}\r\n")), "ACCEPTED");
+        (await Times()).Should().Equal(Day(0), Day(2).AddHours(4), Day(3).AddHours(2), Day(4), Day(5));
+
+        // A new version of the series (only its place): it does not name the meetings changed before, and they stay as they are.
+        await Open("REQUEST", "S5 ", Event(3, start, daily + "LOCATION:Room 9\r\n"));
+        (await Times()).Should().Equal(Day(0), Day(2).AddHours(4), Day(3).AddHours(2), Day(4), Day(5));
+
+        // The moved meeting is cancelled, then the whole series.
+        await Open("CANCEL", "S6 ", Event(4, Day(2).AddHours(4), $"RECURRENCE-ID:{At(Day(2))}\r\nSTATUS:CANCELLED\r\n"));
+        (await Times()).Should().Equal(Day(0), Day(3).AddHours(2), Day(4), Day(5));
+        await Open("CANCEL", "S7 ", Event(5, start, daily + "STATUS:CANCELLED\r\n"));
+        (await Times()).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task A_guest_answering_one_meeting_of_a_series_does_not_answer_the_series()
+    {
+        // BUG-550: "no" to one meeting showed the guest as declining all of them.
+        using var lucas = await Client("lucas@acme.test");
+        var title = "One no " + Guid.NewGuid().ToString("N")[..6];
+        var start = new DateTimeOffset(2027, 9, 6, 9, 0, 0, TimeSpan.Zero);
+        var id = (await Data(await lucas.PostAsJsonAsync("/api/v1/calendar/events", new
+        {
+            summary = title, start, end = start.AddHours(1), allDay = false, timeZone = "UTC", recurrenceRule = "FREQ=DAILY;COUNT=3", reminderMinutes = (int?)null,
+            attendees = new[] { new { name = "Priya", address = "priya@acme.test" } },
+        }))).GetProperty("id").GetGuid();
+        string uid;
+        await using (var scope = stack.ApiScope())
+        {
+            uid = await scope.ServiceProvider.GetRequiredService<BlueMailDbContext>().CalendarItems.IgnoreQueryFilters().Where(x => x.Id == id).Select(x => x.Uid).SingleAsync();
+        }
+
+        async Task<string?> AfterReply(string subject, string extra)
+        {
+            await SendMeetingMail("priya@acme.test", "lucas@acme.test", "REPLY", subject + title,
+                $"UID:{uid}\r\nORGANIZER:mailto:lucas@acme.test\r\nATTENDEE;PARTSTAT=DECLINED:mailto:priya@acme.test\r\n{extra}");
+            await Data(await lucas.GetAsync($"/api/v1/mail/messages/{await LatestMessage(lucas, subject + title)}/invite"));
+            await using var scope = stack.ApiScope();
+            return Application.Features.Calendar.Calendars.People(await scope.ServiceProvider.GetRequiredService<BlueMailDbContext>().CalendarItems.IgnoreQueryFilters()
+                .Where(x => x.Id == id).Select(x => x.Attendees).SingleAsync()).Single().Response;
+        }
+
+        (await AfterReply("One: ", "RECURRENCE-ID:20270907T090000Z\r\n")).Should().NotBe("DECLINED");
+        (await AfterReply("All: ", "")).Should().Be("DECLINED");
+    }
+
+    [Fact]
     public async Task Answers_of_guests_arriving_at_once_are_all_kept_also_while_the_organizer_edits()
     {
         // BUG-543: each answer read the guest list, changed one name and wrote the whole list back; the last one written won.

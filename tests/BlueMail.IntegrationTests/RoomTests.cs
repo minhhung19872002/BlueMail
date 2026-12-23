@@ -110,6 +110,33 @@ public class RoomTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task Accepting_a_proposed_time_moves_the_room_too()
+    {
+        // BUG-549: the meeting moved, but the room stayed booked at the old time and was free for others at the new one.
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        var room = $"doi-gio-{tag}@bluemail.test";
+        using var tuan = await Client("tuan@bluemail.test");
+        using var hoa = await Client("hoa@bluemail.test");
+        await stack.AddResourceAccountAsync((await Data(await tuan.GetAsync("/api/v1/me"))).GetProperty("tenantId").GetGuid(), "ROOM", room, "Phòng " + tag, 6);
+        async Task<Guid> Latest(HttpClient api, string subject) => (await Data(await api.GetAsync("/api/v1/mail/conversations?view=all&limit=100"))).GetProperty("items").EnumerateArray()
+            .First(c => c.GetProperty("subject").GetString()!.Contains(subject, StringComparison.Ordinal)).GetProperty("latestMessageId").GetGuid();
+
+        var start = new DateTimeOffset(DateTimeOffset.UtcNow.Date.AddDays(150 + Random.Shared.Next(0, 100)).AddHours(2), TimeSpan.Zero);
+        var title = "Dời giờ " + tag;
+        var id = (await Data(await tuan.PostAsJsonAsync("/api/v1/calendar/events", Meeting(title, start, 60, room, "hoa@bluemail.test")))).GetProperty("id").GetGuid();
+        await Data(await hoa.PostAsJsonAsync($"/api/v1/mail/messages/{await Latest(hoa, title)}/invite/respond",
+            new { response = "TENTATIVE", proposedStart = start.AddHours(5), proposedEnd = start.AddHours(6) }));
+        await Data(await tuan.PostAsync($"/api/v1/mail/messages/{await Latest(tuan, title)}/invite/accept-proposal", null));
+
+        var moved = (await Data(await tuan.GetAsync($"/api/v1/calendar/events?from={Uri.EscapeDataString(start.AddDays(-1).ToString("O"))}&to={Uri.EscapeDataString(start.AddDays(1).ToString("O"))}")))
+            .EnumerateArray().Single(e => e.GetProperty("id").GetGuid() == id);
+        moved.GetProperty("start").GetDateTimeOffset().Should().Be(start.AddHours(5));
+        RoomAnswer(moved, room).Should().Be("ACCEPTED");
+        RoomAnswer(await Data(await hoa.PostAsJsonAsync("/api/v1/calendar/events", Meeting("Giờ mới " + tag, start.AddHours(5), 30, room))), room).Should().Be("DECLINED");
+        RoomAnswer(await Data(await hoa.PostAsJsonAsync("/api/v1/calendar/events", Meeting("Giờ cũ " + tag, start, 30, room))), room).Should().Be("ACCEPTED");
+    }
+
+    [Fact]
     public async Task Parallel_bookings_of_one_room_slot_never_fail_and_exactly_one_wins()
     {
         // BUG-102: the room's EXCLUDE constraint checks after inserting into the index, so two bookings of the same slot at the same

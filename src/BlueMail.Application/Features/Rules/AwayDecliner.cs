@@ -84,7 +84,8 @@ public sealed class AwayDecliner(BlueMailDbContext db, PgMailStore store, Calend
             return; // the answer goes to the organizer: never to an address the sender only named (BUG-184)
         }
 
-        if (await db.InviteResponses.IgnoreQueryFilters().AnyAsync(r => r.MailboxId == mailboxId && r.Uid == meeting.Event.Uid, ct))
+        var answerUid = Calendar.Invites.AnswerUid(meeting.Event);
+        if (await db.InviteResponses.IgnoreQueryFilters().AnyAsync(r => r.MailboxId == mailboxId && (r.Uid == meeting.Event.Uid || r.Uid == answerUid), ct))
         {
             return; // an update of a meeting already answered
         }
@@ -114,7 +115,8 @@ public sealed class AwayDecliner(BlueMailDbContext db, PgMailStore store, Calend
     private async Task DeclineLockedAsync(MailboxAccess access, Guid mailboxId, Guid messageId, Calendar.CalendarEvent e, HashSet<string> mine,
         CancellationToken ct)
     {
-        if (await db.InviteResponses.IgnoreQueryFilters().AnyAsync(r => r.MailboxId == mailboxId && r.Uid == e.Uid, ct))
+        var answerUid = Calendar.Invites.AnswerUid(e);
+        if (await db.InviteResponses.IgnoreQueryFilters().AnyAsync(r => r.MailboxId == mailboxId && (r.Uid == e.Uid || r.Uid == answerUid), ct))
         {
             return; // answered meanwhile (the same invitation delivered twice at once)
         }
