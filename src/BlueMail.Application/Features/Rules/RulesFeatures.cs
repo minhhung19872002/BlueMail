@@ -514,6 +514,7 @@ public sealed class SaveVacationHandler(BlueMailDbContext db, ICurrentUser me) :
 {
     public async Task<Unit> Handle(SaveVacationCommand c, CancellationToken ct)
     {
+        await using var tx = await Common.PersonLock.BeginAsync(db, "vacation", me.UserId, ct); // two saves at once made the row twice (BUG-553)
         var v = await db.Vacations.FirstOrDefaultAsync(x => x.UserId == me.UserId, ct);
         if (v is null)
         {
@@ -537,6 +538,7 @@ public sealed class SaveVacationHandler(BlueMailDbContext db, ICurrentUser me) :
         await BlockCalendarAsync(v, ct);
         // A changed or restarted auto reply answers everyone again once (as Gmail).
         await db.VacationReplies.Where(r => r.UserId == me.UserId).ExecuteDeleteAsync(ct);
+        await tx.CommitAsync(ct);
         return Unit.Value;
     }
 
@@ -760,7 +762,7 @@ public sealed class SetActiveForwardingHandler(BlueMailDbContext db, ICurrentUse
 {
     public async Task<Unit> Handle(SetActiveForwardingCommand c, CancellationToken ct)
     {
-        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        await using var tx = await Common.PersonLock.BeginAsync(db, "forwarding", me.UserId, ct); // one after the other: two were on at once (BUG-553)
         await db.ForwardingAddresses.Where(f => f.UserId == me.UserId && f.IsActive).ExecuteUpdateAsync(f => f.SetProperty(x => x.IsActive, false).SetProperty(x => x.AdminSetAt, (DateTimeOffset?)null), ct);
         string? target = null;
         if (c.Id is { } id)

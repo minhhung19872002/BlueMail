@@ -1268,6 +1268,107 @@ public partial class RulesTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task A_snooze_that_cannot_wake_stops_neither_the_forward_nor_the_automatic_reply()
+    {
+        // BUG-551: the steps after a delivery ran one after the other, and the first one's failure left out all the others.
+        var (tenant, _, _) = await MailboxOf("quang@bluemail.test");
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        var email = $"steps-{tag}@bluemail.test";
+        var user = await stack.SignInNewPersonAsync(tenant, email);
+        using var api = stack.BlueIdClient(stack.BlueId.UserToken(user.ToString(), tenant.ToString(), email, licenses: ["mail.standard"]));
+        (await api.GetAsync("/api/v1/me")).EnsureSuccessStatusCode();
+        (await api.PutAsJsonAsync("/api/v1/mail/vacation", new { enabled = true, subject = "Away", html = "<p>away</p>" })).EnsureSuccessStatusCode();
+        var (target, sender) = ($"copy-{tag}@partner.test", $"asks-{tag}@partner.test");
+        var (_, mailbox, _) = await MailboxOf(email);
+        var first = await Receive(email, $"From: news@partner.test\nTo: {email}\nSubject: talk {tag}\nMessage-ID: <a{tag}@t>\nPrecedence: bulk\n\nx\n", "news@partner.test");
+        await Db(async db =>
+        {
+            var thread = await db.Messages.IgnoreQueryFilters().Where(m => m.Id == first).Select(m => m.ThreadId).SingleAsync();
+            db.Snoozes.Add(new BlueMail.Domain.Mail.Snooze { TenantId = tenant, UserId = user, MailboxId = mailbox, ThreadId = thread, UntilAt = DateTimeOffset.UtcNow.AddDays(1) });
+            db.ForwardingAddresses.Add(new BlueMail.Domain.Mail.ForwardingAddress
+            {
+                TenantId = tenant, UserId = user, TargetEmail = target, VerifiedAt = DateTimeOffset.UtcNow, IsActive = true, KeepCopy = true,
+            });
+            return await db.SaveChangesAsync();
+        });
+
+        var name = "stuck_" + tag;
+        await stack.SqlAsync($$"""
+            CREATE FUNCTION mail.{{name}}() RETURNS trigger LANGUAGE plpgsql AS $f$ BEGIN RAISE EXCEPTION 'refused'; END $f$;
+            CREATE TRIGGER {{name}} BEFORE UPDATE OR DELETE ON mail.snoozes FOR EACH ROW WHEN (OLD.user_id = '{{user}}') EXECUTE FUNCTION mail.{{name}}();
+            """);
+        try
+        {
+            await Receive(email, $"From: {sender}\nTo: {email}\nSubject: Re: talk {tag}\nMessage-ID: <b{tag}@t>\nIn-Reply-To: <a{tag}@t>\nReferences: <a{tag}@t>\n\nx\n", sender);
+        }
+        finally
+        {
+            await stack.SqlAsync($"DROP TRIGGER {name} ON mail.snoozes; DROP FUNCTION mail.{name}();");
+        }
+
+        (await Queued(target)).Should().ContainSingle("the forward goes");
+        (await Queued(sender)).Should().ContainSingle("the automatic reply goes");
+    }
+
+    [Fact]
+    public async Task An_automatic_reply_treats_a_domain_not_yet_verified_as_outside()
+    {
+        // BUG-552: a domain only added to the organisation counted as inside: its real owners got the message meant for colleagues.
+        var (tenant, _, _) = await MailboxOf("quang@bluemail.test");
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        var email = $"away-{tag}@bluemail.test";
+        var user = await stack.SignInNewPersonAsync(tenant, email);
+        using var api = stack.BlueIdClient(stack.BlueId.UserToken(user.ToString(), tenant.ToString(), email, licenses: ["mail.standard"]));
+        (await api.GetAsync("/api/v1/me")).EnsureSuccessStatusCode();
+        (await api.PutAsJsonAsync("/api/v1/mail/vacation", new { enabled = true, subject = "Away", html = $"<p>INSIDE-{tag}</p>", externalHtml = $"<p>OUTSIDE-{tag}</p>" })).EnsureSuccessStatusCode();
+        var domain = $"claimed-{tag}.test";
+        await Db(async db =>
+        {
+            db.Domains.Add(new BlueMail.Domain.Tenants.TenantDomain { TenantId = tenant, Domain = domain });
+            return await db.SaveChangesAsync();
+        });
+        try
+        {
+            await Receive(email, $"From: x@{domain}\nTo: {email}\nSubject: hello {tag}\nMessage-ID: <c{tag}@t>\n\nx\n", $"x@{domain}", auth: $"spf=pass smtp.mailfrom={domain}");
+            var sent = (await Queued($"x@{domain}")).Should().ContainSingle().Subject;
+            (await Blob(sent.Tenant, sent.Sha)).Should().Contain("OUTSIDE-" + tag).And.NotContain("INSIDE-" + tag);
+        }
+        finally
+        {
+            await Db(db => db.Domains.IgnoreQueryFilters().Where(d => d.Domain == domain).ExecuteDeleteAsync());
+        }
+    }
+
+    [Fact]
+    public async Task Automatic_replies_and_forwarding_saved_twice_at_once_do_not_fail()
+    {
+        // BUG-553: two saves at once (a double click, two tabs) ran into each other's row, and one ended in a 500.
+        var (tenant, _, _) = await MailboxOf("quang@bluemail.test");
+        for (var round = 0; round < 4; round++)
+        {
+            var tag = Guid.NewGuid().ToString("N")[..8];
+            var email = $"twice-{tag}@bluemail.test";
+            var user = await stack.SignInNewPersonAsync(tenant, email);
+            using var api = stack.BlueIdClient(stack.BlueId.UserToken(user.ToString(), tenant.ToString(), email, licenses: ["mail.standard"]));
+            (await api.GetAsync("/api/v1/me")).EnsureSuccessStatusCode();
+            var ids = new[] { Guid.NewGuid(), Guid.NewGuid() };
+            await Db(async db =>
+            {
+                db.ForwardingAddresses.AddRange(ids.Select((id, i) => new BlueMail.Domain.Mail.ForwardingAddress
+                {
+                    Id = id, TenantId = tenant, UserId = user, TargetEmail = $"{i}-{tag}@partner.test", VerifiedAt = DateTimeOffset.UtcNow,
+                }));
+                return await db.SaveChangesAsync();
+            });
+            var saves = Enumerable.Range(0, 6).Select(i => Task.Run(() => i % 2 == 0
+                ? api.PutAsJsonAsync("/api/v1/mail/vacation", new { enabled = true, subject = "Away", html = "<p>away</p>", startAt = DateTimeOffset.UtcNow, endAt = DateTimeOffset.UtcNow.AddDays(1), blockCalendar = true })
+                : api.PutAsJsonAsync("/api/v1/mail/forwarding/active", new { id = ids[i / 2 % 2], keepCopy = true })));
+            (await Task.WhenAll(saves)).Select(r => r.StatusCode).Should().AllBeEquivalentTo(HttpStatusCode.OK);
+            (await Db(db => db.ForwardingAddresses.IgnoreQueryFilters().CountAsync(f => f.UserId == user && f.IsActive))).Should().Be(1);
+        }
+    }
+
+    [Fact]
     public async Task Vacation_has_its_own_message_for_outside_senders_and_can_block_the_calendar()
     {
         var tag = Guid.NewGuid().ToString("N")[..8];

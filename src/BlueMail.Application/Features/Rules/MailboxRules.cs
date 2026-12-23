@@ -302,7 +302,14 @@ public sealed class MailboxRules(BlueMailDbContext db, PgMailStore store, System
         if (threadId is { } thread && !plan.Blocked && plan.Delivery.SystemLabels.Contains(SystemLabels.Inbox))
         {
             // New mail in a snoozed conversation brings it back now (PROMPT 6.5).
-            await new Mail.SnoozeService(db, store).WakeOnNewMailAsync(tenant, mailboxId, thread, ct);
+            try
+            {
+                await new Mail.SnoozeService(db, store).WakeOnNewMailAsync(tenant, mailboxId, thread, ct);
+            }
+            catch (Exception ex)
+            {
+                StepFailed(ex, "Waking a snoozed conversation", mailboxId);
+            }
         }
 
         if (messageId is { } flagged && !plan.Blocked && FlagRequested(m, plan.Delivery.SystemLabels.Contains(SystemLabels.Spam)))
@@ -311,9 +318,9 @@ public sealed class MailboxRules(BlueMailDbContext db, PgMailStore store, System
             {
                 await FollowUpTaskAsync(tenant, mailboxId, flagged, threadId, m, ct);
             }
-            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+            catch (Exception ex)
             {
-                log.LogError(ex, "The follow-up task of a flagged message failed for mailbox {Mailbox}", mailboxId);
+                StepFailed(ex, "The follow-up task of a flagged message", mailboxId);
             }
         }
 
@@ -330,9 +337,9 @@ public sealed class MailboxRules(BlueMailDbContext db, PgMailStore store, System
                     await reservations.ImportAsync(await store.OpenAsync(tenant, userId, mailboxId, ct), booking, ct);
                 }
             }
-            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+            catch (Exception ex)
             {
-                log.LogError(ex, "Adding the bookings of a message to the calendar failed for mailbox {Mailbox}", mailboxId);
+                StepFailed(ex, "Adding the bookings of a message to the calendar", mailboxId);
             }
         }
 
@@ -344,9 +351,9 @@ public sealed class MailboxRules(BlueMailDbContext db, PgMailStore store, System
             {
                 await away.CheckAsync(tenant, mailboxId, mid, ct);
             }
-            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+            catch (Exception ex)
             {
-                log.LogError(ex, "Declining an invitation while away failed for mailbox {Mailbox}", mailboxId);
+                StepFailed(ex, "Reading or declining an invitation", mailboxId);
             }
         }
 
@@ -367,6 +374,7 @@ public sealed class MailboxRules(BlueMailDbContext db, PgMailStore store, System
             catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
             {
                 log.LogError(ex, "Forwarding to {Target} failed for mailbox {Mailbox}", target, mailboxId);
+                db.ChangeTracker.Clear();
             }
 
             // "Don't keep a copy" put the mail in Trash for the forward: a forward that did not go (the daily limit, a loop, an unknown
@@ -381,6 +389,7 @@ public sealed class MailboxRules(BlueMailDbContext db, PgMailStore store, System
                 catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
                 {
                     log.LogError(ex, "Putting back mail whose forward failed did not work for mailbox {Mailbox}", mailboxId);
+                    db.ChangeTracker.Clear();
                 }
             }
         }
@@ -396,6 +405,15 @@ public sealed class MailboxRules(BlueMailDbContext db, PgMailStore store, System
                 log.LogError(ex, "Vacation reply failed for mailbox {Mailbox}", mailboxId);
             }
         }
+    }
+
+    /// <summary>
+    /// One step failed: the next ones still run, and without what it left unsaved, which each later save would try again (BUG-551).
+    /// </summary>
+    private void StepFailed(Exception ex, string step, Guid mailboxId)
+    {
+        log.LogError(ex, "{Step} failed for mailbox {Mailbox}", step, mailboxId);
+        db.ChangeTracker.Clear();
     }
 
     /// <summary>
@@ -812,7 +830,8 @@ public sealed class MailboxRules(BlueMailDbContext db, PgMailStore store, System
 
         var sender = m.EnvelopeFrom!.ToLowerInvariant();
         var senderDomain = sender[(sender.LastIndexOf('@') + 1)..];
-        var inside = await db.Domains.IgnoreQueryFilters().AnyAsync(d => d.TenantId == tenant && d.Domain == senderDomain && d.DeletedAt == null, ct);
+        // A domain only added is not the organisation's yet: its owners are outside (BUG-552, as BUG-401).
+        var inside = await db.Domains.IgnoreQueryFilters().AnyAsync(d => d.TenantId == tenant && d.Domain == senderDomain && d.DeletedAt == null && d.VerifiedAt != null, ct);
         if (v.OnlyOrganization && !inside)
         {
             return;
