@@ -1,5 +1,5 @@
 import { hasServerSession } from "../api/session";
-import { forgetSearches } from "../modules/mail/search";
+import { RecentPrefix } from "../modules/mail/search";
 import { offlineMail } from "../offline/instance";
 
 // Sign-in is BlueID's, handled by BlueMail's server as a backend-for-frontend (docs/13 3.3): this page holds no token, only
@@ -37,9 +37,18 @@ export function signIn(uiLocale?: string, claims?: string | null): Promise<void>
   return new Promise(() => undefined); // the page is leaving
 }
 
+/** What says something about the person's mail leaves the device: recent searches (BUG-531), names of files not wholly uploaded (tus, BUG-537). */
+function forgetTraces(): void {
+  try {
+    for (const key of Object.keys(localStorage)) if (key.startsWith(RecentPrefix) || key.startsWith("tus::")) localStorage.removeItem(key);
+  } catch {
+    // storage disabled: nothing was kept
+  }
+}
+
 /** Ends the BlueMail session and the BlueID one. */
 export async function signOut(): Promise<void> {
-  forgetSearches(); // what the person looked for says much about their mail (BUG-531)
+  forgetTraces();
   await offlineMail.wipe(); // nothing of the offline copy stays on the device (D32)
   window.location.assign("/signout");
   return new Promise(() => undefined);

@@ -28,6 +28,7 @@ import { RecipientField, type RecipientFieldName } from "./RecipientField";
 import { CustomChoices, votingPresets, type VotingPreset } from "../mail/Voting";
 import { useCompose, type ComposeWindowState } from "./composeStore";
 import { DraftSaver } from "./draftSaver";
+import { useDraftState } from "./useDraftState";
 import { SmimeButtons, SmimeRecipientsWarning } from "./SmimeCompose";
 import { DriveAttachButton, driveErrorText, driveLinkHtml, driveShareProblems, uploadFromDrive } from "./DriveAttach";
 
@@ -50,7 +51,7 @@ export function ComposeWindow({ w }: { w: ComposeWindowState }) {
   const qc = useQueryClient();
   const undoSeconds = useUi((s) => s.undoSeconds);
   const { close, update, open } = useCompose();
-  const [state, setState] = useState<DraftState | null>(null);
+  const { state, load, change, latest } = useDraftState();
   const [saver] = useState(() => new DraftSaver(w.draftId, (id, version, s) => composeApi.save(id, version, { ...s, html: toStoredHtml(s.html) })));
   const [savedAt, setSavedAt] = useState<string | null>(null);
   // Why the last send of this draft failed for good (BUG-112): it came back to Drafts.
@@ -98,7 +99,7 @@ export function ComposeWindow({ w }: { w: ComposeWindowState }) {
         }
       }
       if (!cancelled) {
-        setState(s);
+        load(s);
         setShowCc(s.cc.length > 0 || s.bcc.length > 0);
       }
     })().catch(() => {
@@ -113,25 +114,19 @@ export function ComposeWindow({ w }: { w: ComposeWindowState }) {
 
   useEffect(() => () => previews.current.forEach((u) => URL.revokeObjectURL(u)), []);
 
-  const patch = useCallback((p: Partial<DraftState>) => {
+  const patch = useCallback((p: Parameters<typeof change>[0]) => {
     saver.dirty = true;
-    setState((s) => (s ? { ...s, ...p } : s));
-  }, [saver]);
-
-  const stateRef = useRef(state);
-  stateRef.current = state;
+    change(p);
+  }, [change, saver]);
 
   /** A chip dragged into another field leaves the one it came from. */
-  const moveOut = (r: Recipient, from: RecipientFieldName) => {
-    const s = stateRef.current;
-    if (s) patch({ [from]: (s[from] ?? []).filter((x) => x.address !== r.address) });
-  };
+  const moveOut = (r: Recipient, from: RecipientFieldName) => patch((s) => ({ [from]: (s[from] ?? []).filter((x) => x.address !== r.address) }));
 
   /** Saves the draft now (serialised: one save at a time). */
   const save = useCallback(async (): Promise<string | null> => {
     const before = saver.version;
     try {
-      const id = await saver.save(() => stateRef.current);
+      const id = await saver.save(latest);
       if (saver.version !== before) {
         update(w.key, { draftId: id });
         setSavedAt(new Date().toISOString());
@@ -141,7 +136,7 @@ export function ComposeWindow({ w }: { w: ComposeWindowState }) {
       if (e instanceof ApiError && e.code === "draft_changed") message.warning(t("compose.changedElsewhere"));
       throw e;
     }
-  }, [saver, message, t, update, w.key]);
+  }, [saver, latest, message, t, update, w.key]);
 
   // Autosave a few seconds after the last change (PROMPT 6.4).
   useEffect(() => {
@@ -160,8 +155,7 @@ export function ComposeWindow({ w }: { w: ComposeWindowState }) {
           setUploading((u) => u.filter((x) => x.key !== key));
           const url = URL.createObjectURL(file);
           previews.current.set(id, url);
-          setState((s) => s ? { ...s, attachments: [...s.attachments, { kind: "upload", uploadId: asGuid(id), messageId: null, partPath: null, fileName: file.name, contentType: file.type, size: file.size, inline: true }] } : s);
-          saver.dirty = true;
+          patch((s) => ({ attachments: [...s.attachments, { kind: "upload", uploadId: asGuid(id), messageId: null, partPath: null, fileName: file.name, contentType: file.type, size: file.size, inline: true }] }));
           resolve({ id, url });
         },
         error: () => {
@@ -172,7 +166,7 @@ export function ComposeWindow({ w }: { w: ComposeWindowState }) {
       });
       setUploading((u) => [...u, { key, name: file.name, sent: 0, total: file.size, handle }]);
     });
-  }, [message, saver, t]);
+  }, [message, patch, t]);
 
   const [attachingItem, setAttachingItem] = useState(false);
   const attachFiles = (files: FileList | File[] | null) => {
@@ -182,7 +176,7 @@ export function ComposeWindow({ w }: { w: ComposeWindowState }) {
         progress: (sent, total) => setUploading((u) => u.map((x) => (x.key === key ? { ...x, sent, total } : x))),
         done: (id) => {
           setUploading((u) => u.filter((x) => x.key !== key));
-          patch({ attachments: [...(stateRef.current?.attachments ?? []), { kind: "upload", uploadId: asGuid(id), messageId: null, partPath: null, fileName: file.name, contentType: file.type || "application/octet-stream", size: file.size, inline: false }] });
+          patch((s) => ({ attachments: [...s.attachments, { kind: "upload", uploadId: asGuid(id), messageId: null, partPath: null, fileName: file.name, contentType: file.type || "application/octet-stream", size: file.size, inline: false }] }));
         },
         error: () => {
           setUploading((u) => u.filter((x) => x.key !== key));
@@ -285,8 +279,13 @@ export function ComposeWindow({ w }: { w: ComposeWindowState }) {
   };
 
   const closeWindow = async () => {
+    // A file still on its way would be missing from the draft (BUG-536).
+    if (uploading.length > 0 || driveCopying > 0) {
+      message.warning(t("compose.waitUploads"));
+      return;
+    }
     // What could not be saved exists only in this window: it closes when the person says so (BUG-532).
-    if (!(await saver.finish(() => stateRef.current)) && !(await confirmUnsaved())) return;
+    if (!(await saver.finish(latest)) && !(await confirmUnsaved())) return;
     close(w.key);
     await qc.invalidateQueries({ queryKey: mailKeys.lists });
   };
@@ -388,11 +387,10 @@ export function ComposeWindow({ w }: { w: ComposeWindowState }) {
             }}
             onMention={(p) => {
               // Outlook: mentioning someone adds them to To.
-              const s = stateRef.current ?? state;
-              patch({ to: addMentioned(s.to, [...s.cc, ...s.bcc], { name: p.name, address: p.address }) });
+              patch((s) => ({ to: addMentioned(s.to, [...s.cc, ...s.bcc], { name: p.name, address: p.address }) }));
             }} />
           <AttachmentList attachments={state.attachments.filter((a) => !a.inline)} uploading={uploading}
-            onRemove={(a) => patch({ attachments: state.attachments.filter((x) => x !== a) })}
+            onRemove={(a) => patch((s) => ({ attachments: s.attachments.filter((x) => x !== a) }))}
             onCancel={(u) => { u.handle.abort(); setUploading((x) => x.filter((y) => y.key !== u.key)); }} />
           <div className="bm-compose-foot">
             <Space.Compact>
@@ -415,18 +413,18 @@ export function ComposeWindow({ w }: { w: ComposeWindowState }) {
               <Button type="text" icon={<MailOutlined />} aria-label={t("compose.attachItem.title")} onClick={() => setAttachingItem(true)} />
             </Tooltip>
             <AttachItem open={attachingItem} onClose={() => setAttachingItem(false)}
-              onPick={(a) => patch({ attachments: [...(stateRef.current?.attachments ?? []), a] })} />
+              onPick={(a) => patch((s) => ({ attachments: [...s.attachments, a] }))} />
             <DriveAttachButton
               onLinks={(links) => {
-                patch({ driveLinks: [...(stateRef.current?.driveLinks ?? []), ...links] });
+                patch((s) => ({ driveLinks: [...(s.driveLinks ?? []), ...links] }));
                 for (const l of links) editorRef.current?.chain().focus().insertContent(driveLinkHtml(l)).run();
               }}
               onCopy={(files) => {
                 for (const f of files) {
                   setDriveCopying((n) => n + 1);
                   void uploadFromDrive(f.id, f.name)
-                    .then((u) => patch({ attachments: [...(stateRef.current?.attachments ?? []), { kind: "upload", uploadId: asGuid(u.id), messageId: null, partPath: null,
-                      fileName: u.fileName, contentType: u.contentType, size: u.length, inline: false }] }))
+                    .then((u) => patch((s) => ({ attachments: [...s.attachments, { kind: "upload", uploadId: asGuid(u.id), messageId: null, partPath: null,
+                      fileName: u.fileName, contentType: u.contentType, size: u.length, inline: false }] })))
                     .catch((e: unknown) => message.error(driveErrorText(e, t("compose.uploadFailed", { name: f.name }))))
                     .finally(() => setDriveCopying((n) => n - 1));
                 }

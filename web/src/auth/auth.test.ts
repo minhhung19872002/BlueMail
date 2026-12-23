@@ -20,6 +20,7 @@ describe("BlueID sign-in through the server (docs/13 3.3)", () => {
   it("leaves no searches on the device after signing out (BUG-531)", async () => {
     vi.stubGlobal("location", { assign: vi.fn() });
     rememberSearch("mb-1", "luong thang 12");
+    localStorage.setItem("tus::fp::1", '{"metadata":{"filename":"bang luong.xlsx"}}'); // an upload that did not finish
     localStorage.setItem("other", "stays");
     void signOut();
     await vi.waitFor(() => expect(window.location.assign).toHaveBeenCalledWith("/signout"));
