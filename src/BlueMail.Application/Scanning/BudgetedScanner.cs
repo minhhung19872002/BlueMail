@@ -47,7 +47,7 @@ public sealed class BudgetedScanner : IFileScanner, IDisposable
     public async Task<ScanResult> ScanAsync(Stream content, string? fileName, CancellationToken ct = default)
     {
         await using var spooled = content.CanSeek ? null
-            : new FileStream(Path.GetTempFileName(), FileMode.Create, FileAccess.ReadWrite, FileShare.None, 81920, FileOptions.DeleteOnClose | FileOptions.Asynchronous);
+            : SpoolFile.Create(asynchronous: true);
         if (spooled is not null)
         {
             await content.CopyToAsync(spooled, ct);

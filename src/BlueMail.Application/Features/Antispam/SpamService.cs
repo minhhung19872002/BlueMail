@@ -74,6 +74,21 @@ public sealed class BayesStore(BlueMailDbContext db)
             await db.Database.OpenConnectionAsync(ct);
         }
 
+        // First the model's one row, which holds up every other lesson for this model until the transaction ends: two people reporting mail
+        // with the same words locked the words in different orders, and the database cancelled one lesson (BUG-528).
+        await using (var cmd = new NpgsqlCommand("""
+            INSERT INTO spam.bayes_totals (scope, scope_id, spam_messages, ham_messages) VALUES (@s, @id, GREATEST(@ds, 0), GREATEST(@dh, 0))
+            ON CONFLICT (scope, scope_id) DO UPDATE
+              SET spam_messages = GREATEST(spam.bayes_totals.spam_messages + @ds, 0), ham_messages = GREATEST(spam.bayes_totals.ham_messages + @dh, 0)
+            """, c))
+        {
+            cmd.Parameters.AddWithValue("s", s);
+            cmd.Parameters.AddWithValue("id", scopeId);
+            cmd.Parameters.AddWithValue("ds", ds);
+            cmd.Parameters.AddWithValue("dh", dh);
+            await cmd.ExecuteNonQueryAsync(ct);
+        }
+
         var full = false;
         if (delta > 0 && MaxTokens(scope) is { } max)
         {
@@ -114,19 +129,6 @@ public sealed class BayesStore(BlueMailDbContext db)
             drop.Parameters.AddWithValue("id", scopeId);
             drop.Parameters.AddWithValue("ids", ids);
             await drop.ExecuteNonQueryAsync(ct);
-        }
-
-        await using (var cmd = new NpgsqlCommand("""
-            INSERT INTO spam.bayes_totals (scope, scope_id, spam_messages, ham_messages) VALUES (@s, @id, GREATEST(@ds, 0), GREATEST(@dh, 0))
-            ON CONFLICT (scope, scope_id) DO UPDATE
-              SET spam_messages = GREATEST(spam.bayes_totals.spam_messages + @ds, 0), ham_messages = GREATEST(spam.bayes_totals.ham_messages + @dh, 0)
-            """, c))
-        {
-            cmd.Parameters.AddWithValue("s", s);
-            cmd.Parameters.AddWithValue("id", scopeId);
-            cmd.Parameters.AddWithValue("ds", ds);
-            cmd.Parameters.AddWithValue("dh", dh);
-            await cmd.ExecuteNonQueryAsync(ct);
         }
     }
 }

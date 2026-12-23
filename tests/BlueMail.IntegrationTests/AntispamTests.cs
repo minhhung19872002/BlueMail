@@ -40,6 +40,34 @@ public class AntispamTests(StackFixture stack)
     private async Task<HttpClient> Client(string email) => OidcLogin.ApiClient(stack, await OidcLogin.LoginAsync(stack, email, StackFixture.UserPassword));
 
     [Fact]
+    public async Task Lessons_learned_at_once_do_not_cancel_each_other()
+    {
+        // BUG-528: two people reporting mail with the same words locked the words in different orders; the database cancelled one of them.
+        var tenant = Guid.NewGuid();
+        var words = Enumerable.Range(0, 3000).Select(i => "w" + i.ToString(System.Globalization.CultureInfo.InvariantCulture)).ToArray();
+        const int people = 4, lessons = 6;
+        using var start = new Barrier(people);
+        await Task.WhenAll(Enumerable.Range(0, people).Select(p => Task.Run(async () =>
+        {
+            var mine = p % 2 == 0 ? words : words.Reverse().ToArray();
+            start.SignalAndWait();
+            for (var i = 0; i < lessons; i++)
+            {
+                await using var scope = stack.ApiScope();
+                var db = scope.ServiceProvider.GetRequiredService<BlueMailDbContext>();
+                await using var tx = await db.Database.BeginTransactionAsync();
+                await scope.ServiceProvider.GetRequiredService<BayesStore>().ApplyAsync(BayesScope.Tenant, tenant, mine, spam: true, 1, default);
+                await tx.CommitAsync();
+            }
+        })));
+
+        await using var check = stack.ApiScope();
+        var data = check.ServiceProvider.GetRequiredService<BlueMailDbContext>();
+        (await data.BayesTotals.AsNoTracking().SingleAsync(t => t.ScopeId == tenant)).SpamMessages.Should().Be(people * lessons);
+        (await data.BayesTokens.AsNoTracking().Where(t => t.ScopeId == tenant).Select(t => t.Spam).Distinct().ToListAsync()).Should().Equal(people * lessons);
+    }
+
+    [Fact]
     public async Task A_persons_model_keeps_a_bounded_number_of_tokens()
     {
         // BUG-326: every lesson added its message's new tokens (up to 3000), so stored random words grew the table without end.

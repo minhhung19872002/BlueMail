@@ -6,6 +6,28 @@ namespace BlueMail.UnitTests.Security;
 
 public sealed class StaleTempFilesTests
 {
+    [Fact]
+    public void Every_temporary_file_has_a_name_the_sweep_finds()
+    {
+        // BUG-527: the scanner's files (attachments in plain text) had the system's names: a killed process left them for good.
+        var root = AppContext.BaseDirectory;
+        while (!File.Exists(Path.Combine(root, "CLAUDE.md")))
+        {
+            root = Path.GetDirectoryName(root)!;
+        }
+
+        var sources = Directory.EnumerateFiles(Path.Combine(root, "src"), "*.cs", SearchOption.AllDirectories)
+            .Where(f => !f.Contains(Path.DirectorySeparatorChar + "obj" + Path.DirectorySeparatorChar, StringComparison.Ordinal)).ToList();
+        sources.Should().HaveCountGreaterThan(300);
+        sources.SelectMany(f => File.ReadLines(f).Where(l => l.Contains("GetTempFileName", StringComparison.Ordinal)
+                || (l.Contains("Combine(Path.GetTempPath()", StringComparison.Ordinal) && !l.Contains("GetTempPath(), \"" + StaleTempFiles.Prefix, StringComparison.Ordinal)
+                    && !l.Contains("GetTempPath(), Prefix +", StringComparison.Ordinal)))
+            .Select(l => Path.GetFileName(f) + ": " + l.Trim())).Should().BeEmpty();
+
+        using var spool = BlueMail.Scanner.SpoolFile.Create();
+        Path.GetFileName(spool.Name).Should().StartWith(StaleTempFiles.Prefix);
+    }
+
     /// <summary>BUG-406: plaintext temp files a crashed run left behind are removed at start; files being written and other programs' files stay.</summary>
     [Fact]
     public void Old_temp_files_of_ours_are_removed_and_nothing_else()

@@ -184,7 +184,7 @@ public sealed class KnownHashScanner(MalwareHashList list) : IFileScanner
 
     internal static async Task<Stream> Buffer(Stream content, CancellationToken ct)
     {
-        var temp = new FileStream(Path.GetTempFileName(), FileMode.Create, FileAccess.ReadWrite, FileShare.None, 81920, FileOptions.DeleteOnClose);
+        var temp = SpoolFile.Create();
         await content.CopyToAsync(temp, ct);
         return temp;
     }

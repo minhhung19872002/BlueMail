@@ -22,7 +22,7 @@ public sealed class BlueMailScanner(ScannerPolicy? policy = null) : IFileScanner
         if (!content.CanSeek)
         {
             // Spool to a temporary file: never hold a large attachment in memory (PROMPT 8.2).
-            temp = new FileStream(Path.GetTempFileName(), FileMode.Create, FileAccess.ReadWrite, FileShare.None, 81920, FileOptions.DeleteOnClose);
+            temp = SpoolFile.Create();
             await content.CopyToAsync(temp, ct);
             temp.Position = 0;
             seekable = temp;
@@ -550,7 +550,7 @@ public sealed class BlueMailScanner(ScannerPolicy? policy = null) : IFileScanner
     {
         if (dest is MemoryStream ms && ms.Length + n > SpoolMemoryBytes)
         {
-            var file = new FileStream(Path.GetTempFileName(), FileMode.Create, FileAccess.ReadWrite, FileShare.None, 81920, FileOptions.DeleteOnClose);
+            var file = SpoolFile.Create();
             try
             {
                 ms.Position = 0;

@@ -54,7 +54,7 @@ public sealed class CompositeScanner(IEnumerable<IFileScanner> scanners) : IFile
         // Every layer reads the whole file from its start. A stream read once (an attachment's decoded body) is spooled to a
         // temporary file first: the first layer would read it all and the next ones saw an empty file (BUG-265).
         await using var spooled = content.CanSeek ? null
-            : new FileStream(Path.GetTempFileName(), FileMode.Create, FileAccess.ReadWrite, FileShare.None, 81920, FileOptions.DeleteOnClose | FileOptions.Asynchronous);
+            : SpoolFile.Create(asynchronous: true);
         if (spooled is not null)
         {
             await content.CopyToAsync(spooled, ct);
