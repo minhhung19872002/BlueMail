@@ -3,6 +3,7 @@ using BlueMail.Application.Common;
 using BlueMail.MailStore;
 using BlueMail.Mime;
 using MediatR;
+using Microsoft.Extensions.Logging;
 
 namespace BlueMail.Application.Features.Mail;
 
@@ -69,7 +70,7 @@ public static class Redundancy
 /// <summary>The redundant messages of a conversation; the web moves them to Trash with the usual (undoable) action.</summary>
 public sealed record FindRedundantQuery(Guid? MailboxId, Guid ThreadId) : IRequest<IReadOnlyList<Guid>>;
 
-public sealed class FindRedundantHandler(MailboxOpener opener, PgMailStore store) : IRequestHandler<FindRedundantQuery, IReadOnlyList<Guid>>
+public sealed class FindRedundantHandler(MailboxOpener opener, PgMailStore store, ILogger<FindRedundantHandler> log) : IRequestHandler<FindRedundantQuery, IReadOnlyList<Guid>>
 {
     /// <summary>Longer conversations are not read whole for this.</summary>
     public const int MaxMessages = 200;
@@ -81,7 +82,17 @@ public sealed class FindRedundantHandler(MailboxOpener opener, PgMailStore store
         var candidates = new List<CleanUpCandidate>();
         foreach (var m in thread.Messages.TakeLast(MaxMessages))
         {
-            var content = await store.GetContentAsync(access, m.Id, ct);
+            MessageContent? content;
+            try
+            {
+                content = await store.GetContentAsync(access, m.Id, ct);
+            }
+            catch (Exception e) when (e is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                log.LogError(e, "Clean up: message {Message} could not be read", m.Id); // kept; the others are still compared (BUG-562)
+                continue;
+            }
+
             var text = content?.Text ?? (content?.Html is { } html ? HtmlToText.Convert(html) : m.Snippet ?? "");
             candidates.Add(new CleanUpCandidate(m.Id, m.SentAt ?? m.ReceivedAt, text, m.Attachments.Any(a => !a.Inline), m.Draft));
         }

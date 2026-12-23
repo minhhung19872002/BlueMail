@@ -71,6 +71,38 @@ public sealed class OfflineMailTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task A_message_that_cannot_be_read_keeps_nothing_else_out_of_the_copy()
+    {
+        // BUG-562: one message whose content could not be read failed its page of the copy, at every try: offline mail never got past it.
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        var good = await Deliver("good " + tag, DateTimeOffset.UtcNow.AddHours(-2));
+        var bad = await Deliver("bad " + tag, DateTimeOffset.UtcNow.AddHours(-1));
+        await using var scope = stack.ApiScope();
+        var db = scope.ServiceProvider.GetRequiredService<BlueMailDbContext>();
+        var row = db.Messages.IgnoreQueryFilters().Where(m => m.ThreadId == bad);
+        var sha = await row.Select(m => m.BlobSha256).SingleAsync();
+        var missing = System.Security.Cryptography.RandomNumberGenerator.GetBytes(32);
+        db.Blobs.Add(new BlueMail.Domain.Mail.Blob
+        {
+            TenantId = (await Who()).Tenant, Sha256 = missing, ObjectKey = "missing/" + tag, Size = 100, CreatedAt = DateTimeOffset.UtcNow, LastUsedAt = DateTimeOffset.UtcNow,
+        });
+        await db.SaveChangesAsync(); // known, but not in storage
+        await row.ExecuteUpdateAsync(m => m.SetProperty(x => x.BlobSha256, missing));
+        try
+        {
+            using var api = await Session("offline-bad-" + tag);
+            var copy = await Package(api, 7);
+            int Bodies(Guid thread) => copy.Single(i => i.GetProperty("summary").GetProperty("threadId").GetGuid() == thread).GetProperty("bodies").EnumerateObject().Count();
+            Bodies(good).Should().Be(1);
+            Bodies(bad).Should().Be(0, "it is listed, and read online");
+        }
+        finally
+        {
+            await row.ExecuteUpdateAsync(m => m.SetProperty(x => x.BlobSha256, sha));
+        }
+    }
+
+    [Fact]
     public async Task Each_session_gets_its_own_key_and_the_copy_holds_the_last_days_with_bodies()
     {
         var tag = Guid.NewGuid().ToString("N")[..8];

@@ -6,6 +6,7 @@ using BlueMail.Infrastructure.Security;
 using BlueMail.MailStore;
 using FluentValidation;
 using MediatR;
+using Microsoft.Extensions.Logging;
 
 namespace BlueMail.Application.Features.Mail;
 
@@ -88,7 +89,8 @@ public sealed class GetOfflinePackageValidator : AbstractValidator<GetOfflinePac
     }
 }
 
-public sealed class GetOfflinePackageHandler(ICurrentUser me, PolicyService policies, MailboxOpener opener, PgMailStore store, ISender mediator)
+public sealed class GetOfflinePackageHandler(ICurrentUser me, PolicyService policies, MailboxOpener opener, PgMailStore store, ISender mediator,
+    ILogger<GetOfflinePackageHandler> log)
     : IRequestHandler<GetOfflinePackageQuery, OfflinePackageDto>
 {
     public async Task<OfflinePackageDto> Handle(GetOfflinePackageQuery q, CancellationToken ct)
@@ -146,6 +148,10 @@ public sealed class GetOfflinePackageHandler(ICurrentUser me, PolicyService poli
                 catch (AppException e) when (e.Status == System.Net.HttpStatusCode.NotFound)
                 {
                     // gone meanwhile: the changes feed removes it from the copy
+                }
+                catch (Exception e) when (e is not OperationCanceledException || !ct.IsCancellationRequested)
+                {
+                    log.LogError(e, "Offline copy: message {Message} could not be read", m.Message.Id); // the others come (BUG-562)
                 }
             }
 

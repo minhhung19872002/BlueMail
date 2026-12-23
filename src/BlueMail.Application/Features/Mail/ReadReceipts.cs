@@ -81,6 +81,21 @@ public sealed class AnswerReadReceiptHandler(MailboxOpener opener, PgMailStore s
             return new ReadReceiptResult("DECLINED");
         }
 
+        // Claimed: sent even when the reader closes the window now, and free again when it could not be sent (BUG-561).
+        ct = CancellationToken.None;
+        try
+        {
+            return await SendAsync(access, m, to, mine, c.Automatic, ct);
+        }
+        catch (Exception e) when (e is not AppException { Status: System.Net.HttpStatusCode.BadRequest })
+        {
+            await store.ApplyAsync(access, [m.Id], new MessageChange { RemoveKeywords = [ReadReceipts.SentKeyword] }, ct);
+            throw;
+        }
+    }
+
+    private async Task<ReadReceiptResult> SendAsync(MailboxAccess access, MessageView m, string to, List<string> mine, bool automatic, CancellationToken ct)
+    {
         // As the address the mail came to, when it is one of mine (like an invitation answer).
         // A shared mailbox answers as itself, never from the member's own address (BUG-205).
         var identity = await MailboxIdentity.OfAsync(db, access, ct);
@@ -88,7 +103,7 @@ public sealed class AnswerReadReceiptHandler(MailboxOpener opener, PgMailStore s
             : m.To.Concat(m.Cc).Select(a => a.Address).FirstOrDefault(a => mine.Contains(a, StringComparer.OrdinalIgnoreCase)) ?? mine[0];
         var user = await db.Users.IgnoreQueryFilters().AsNoTracking().FirstAsync(u => u.Id == access.ActorUserId, ct);
         var bytes = MdnBuilder.Build(new MdnInput(new MailboxAddress(identity.Shared ? identity.Name : user.DisplayName, from), to, m.Subject ?? "", m.RfcMessageId, m.SentAt,
-            m.To.Select(a => a.Address).ToList(), DateTimeOffset.UtcNow, c.Automatic, settings.MailHostname,
+            m.To.Select(a => a.Address).ToList(), DateTimeOffset.UtcNow, automatic, settings.MailHostname,
             CultureInfo.GetCultureInfo(user.Locale ?? "en"), CalendarLimits.Zone(user.TimeZone), await OriginalRecipientAsync(access, m.Id, ct)));
         var signed = await mail.SignAsync(access.TenantId, from[(from.LastIndexOf('@') + 1)..], bytes, ct);
         // RFC 8098 2.1 / 3: the MDN goes with a null envelope sender, so nothing (no DSN, no MDN) comes back for it.

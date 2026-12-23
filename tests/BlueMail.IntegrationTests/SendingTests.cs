@@ -1805,6 +1805,34 @@ public class SendingTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task A_read_receipt_that_could_not_be_sent_is_not_marked_sent()
+    {
+        // BUG-561: marked first, then sent: when the sending failed (or the browser was closed) it was never sent, and asking again said "already".
+        var id = Guid.NewGuid().ToString("N")[..10];
+        var mime = $"From: Priya <priya@acme.test>\r\nTo: tomas@acme.test\r\nSubject: Once more {id}\r\nMessage-ID: <{id}@acme.test>\r\n" +
+                   "Disposition-Notification-To: <priya@acme.test>\r\nDate: Mon, 14 Dec 2026 09:00:00 +0700\r\n\r\nx\r\n";
+        var boxes = await Db(db => db.Mailboxes.IgnoreQueryFilters().Join(db.Users.IgnoreQueryFilters().Where(u => u.PrimaryEmail == "tomas@acme.test" || u.PrimaryEmail == "priya@acme.test"),
+            m => m.OwnerId, u => u.Id, (m, u) => new { u.PrimaryEmail, m.Id, m.TenantId }).ToDictionaryAsync(x => x.PrimaryEmail));
+        Guid messageId;
+        await using (var scope = stack.ApiScope())
+        {
+            messageId = await OutgoingDispatcher.DeliverRawAsync(scope.ServiceProvider.GetRequiredService<PgMailStore>(), boxes["tomas@acme.test"].TenantId, Encoding.UTF8.GetBytes(mime),
+                new MailboxDelivery(boxes["tomas@acme.test"].Id, [SystemLabels.Inbox]), default);
+        }
+
+        using var tomas = await Client("tomas@acme.test");
+        Task<HttpResponseMessage> Answer() => tomas.PostAsJsonAsync($"/api/v1/mail/messages/{messageId}/read-receipt", new { send = true });
+        await using (await stack.RefuseWritesAsync(boxes["priya@acme.test"].Id))
+        {
+            (await Answer()).IsSuccessStatusCode.Should().BeFalse();
+        }
+
+        (await Data(await Answer())).GetProperty("outcome").GetString().Should().Be("SENT");
+        (await Data(await Answer())).GetProperty("outcome").GetString().Should().Be("ALREADY");
+        (await Db(db => db.Messages.IgnoreQueryFilters().CountAsync(m => m.MailboxId == boxes["priya@acme.test"].Id && m.InReplyTo == id + "@acme.test"))).Should().Be(1);
+    }
+
+    [Fact]
     public async Task A_read_receipt_repeats_the_original_recipient_the_mx_recorded()
     {
         // As the MX stores it after ORCPT (RFC 8098 2.3): the receipt copies the field (3.2.3).
