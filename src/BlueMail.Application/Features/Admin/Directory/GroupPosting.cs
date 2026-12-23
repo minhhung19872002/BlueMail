@@ -25,11 +25,14 @@ public sealed class GroupPosting(BlueMailDbContext db, BlobStore blobs)
     /// Once per message and set of mailboxes: a retried send does not hold it twice.
     /// </summary>
     public async Task HoldAsync(Guid tenant, byte[] raw, string? envelopeFrom, string? fromAddress, string? subject, IReadOnlyCollection<Guid> mailboxes,
-        CancellationToken ct, string? authResults = null, string reason = ModerationReason)
+        CancellationToken ct, string? authResults = null, string reason = ModerationReason, IReadOnlyCollection<string>? outside = null)
     {
         var sha = System.Security.Cryptography.SHA256.HashData(raw);
         var recipients = JsonSerializer.Serialize(mailboxes.Order());
-        if (await db.Quarantine.IgnoreQueryFilters().AnyAsync(q => q.TenantId == tenant && q.BlobSha256 == sha && q.Recipients == recipients, ct))
+        List<string> members = [.. (outside ?? []).Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.Ordinal)];
+        var same = await db.Quarantine.IgnoreQueryFilters().Where(q => q.TenantId == tenant && q.BlobSha256 == sha && q.Recipients == recipients)
+            .Select(q => q.OutsideRecipients).ToListAsync(ct);
+        if (same.Any(s => s.SequenceEqual(members)))
         {
             return;
         }
@@ -39,9 +42,17 @@ public sealed class GroupPosting(BlueMailDbContext db, BlobStore blobs)
         {
             TenantId = tenant, BlobSha256 = sha, Size = raw.LongLength, EnvelopeFrom = envelopeFrom, Recipients = recipients,
             Subject = TextCut.At(subject, 998), FromAddress = fromAddress, Reason = reason, Status = QuarantineStatus.Held,
-            AuthResults = authResults,
+            AuthResults = authResults, OutsideRecipients = members,
         });
         await db.SaveChangesAsync(ct);
+    }
+
+    /// <summary>How many people outside get a message to these addresses through a group: each counts against the daily limit (BUG-554).</summary>
+    public async Task<int> CountOutsideMembersAsync(IEnumerable<string> addresses, CancellationToken ct)
+    {
+        var wanted = addresses.Select(a => a.Trim().ToLowerInvariant()).Distinct().ToList();
+        return await db.GroupMembers.IgnoreQueryFilters().CountAsync(m => m.DeletedAt == null && m.ExternalEmail != null && db.Groups.IgnoreQueryFilters()
+            .Any(g => g.Id == m.GroupId && g.DeletedAt == null && (wanted.Contains(g.Email) || g.BlueIdAliases.Any(a => wanted.Contains(a)))), ct);
     }
 
     public async Task<PostingDecision> CheckAsync(Guid tenant, Guid groupId, string? sender, CancellationToken ct)
@@ -54,7 +65,7 @@ public sealed class GroupPosting(BlueMailDbContext db, BlobStore blobs)
 
         var s = sender?.ToLowerInvariant();
         var domain = s is not null && s.Contains('@', StringComparison.Ordinal) ? s[(s.LastIndexOf('@') + 1)..] : null;
-        var internalSender = domain is not null && await db.Domains.IgnoreQueryFilters().AnyAsync(d => d.TenantId == tenant && d.Domain == domain && d.DeletedAt == null, ct);
+        var internalSender = domain is not null && await db.Domains.IgnoreQueryFilters().AnyAsync(d => d.TenantId == tenant && d.Domain == domain && d.DeletedAt == null && d.VerifiedAt != null, ct);
         var senderUser = s is null ? null
             : await db.Users.IgnoreQueryFilters().AsNoTracking().Where(u => u.TenantId == tenant && u.PrimaryEmail == s && u.DeletedAt == null).Select(u => (Guid?)u.Id).FirstOrDefaultAsync(ct)
               ?? await db.UserAliases.IgnoreQueryFilters().AsNoTracking().Where(a => a.TenantId == tenant && a.Email == s && a.DeletedAt == null).Select(a => (Guid?)a.UserId).FirstOrDefaultAsync(ct);

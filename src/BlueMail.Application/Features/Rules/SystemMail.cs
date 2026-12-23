@@ -55,8 +55,14 @@ public sealed class SystemMail(BlueMailDbContext db, PgMailStore store, BlobStor
     /// not pass for mail from inside (BUG-209). Null for mail the system or a user here writes.</param>
     /// <param name="postedBy">Who posts it when that is not the envelope sender: the person whose rule forwards it (the envelope is
     /// rewritten, and the From of a forwarded message is a stranger's to choose).</param>
-    public async Task<bool> SendAsync(Guid tenant, Guid? senderUserId, string envelopeFrom, string rcpt, byte[] message, bool notification, string? locale,
-        string? rfcMessageId, CancellationToken ct, string? authResultsJson = null, string? postedBy = null)
+    public Task<bool> SendAsync(Guid tenant, Guid? senderUserId, string envelopeFrom, string rcpt, byte[] message, bool notification, string? locale,
+        string? rfcMessageId, CancellationToken ct, string? authResultsJson = null, string? postedBy = null) =>
+        SendAsync(tenant, senderUserId, envelopeFrom, rcpt, message, notification, locale, rfcMessageId, authResultsJson, postedBy, passOn: true, ct);
+
+    /// <param name="passOn">Whether a group's outside members get it too: not for a group that is itself an outside member of another
+    /// organisation's group, or two such groups would send to each other without end.</param>
+    private async Task<bool> SendAsync(Guid tenant, Guid? senderUserId, string envelopeFrom, string rcpt, byte[] message, bool notification, string? locale,
+        string? rfcMessageId, string? authResultsJson, string? postedBy, bool passOn, CancellationToken ct)
     {
         var r = await resolver.ResolveAsync(rcpt, message.Length, ct);
         if (r.Status == RecipientStatus.Ok)
@@ -72,6 +78,7 @@ public sealed class SystemMail(BlueMailDbContext db, PgMailStore store, BlobStor
             // A forwarded message's files keep their scan (BUG-267).
             var statuses = notification ? null : await Scanning.MessageScan.StatusesAsync(services, message, ct);
             var mailboxes = r.MailboxIds;
+            IReadOnlyList<string> outside = [];
             var fromAddress = envelopeFrom;
             if (!notification || postedBy is not null)
             {
@@ -90,6 +97,7 @@ public sealed class SystemMail(BlueMailDbContext db, PgMailStore store, BlobStor
                 }
 
                 mailboxes = admitted.Mailboxes;
+                outside = admitted.OutsideMembers;
                 foreach (var copy in admitted.ExternalCopies)
                 {
                     await SendAsync(tenant, senderUserId, envelopeFrom, copy, message, notification, locale, rfcMessageId, ct, authResultsJson);
@@ -120,6 +128,26 @@ public sealed class SystemMail(BlueMailDbContext db, PgMailStore store, BlobStor
                 catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
                 {
                     log.LogError(ex, "Mail to {Rcpt}: mailbox {Mailbox} did not take the message", rcpt, mb);
+                    stuck ??= System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(ex);
+                }
+            }
+
+            // A group's outside members, as the MX does (BUG-554).
+            if (outside.Count > 0 && !passOn)
+            {
+                log.LogWarning("Mail to {Rcpt} does not go to the {Count} outside members of the group: it came through another group", rcpt, outside.Count);
+                outside = [];
+            }
+
+            foreach (var member in outside)
+            {
+                try
+                {
+                    await SendAsync(tenant, senderUserId, envelopeFrom, member, message, notification, locale, rfcMessageId, authResultsJson, postedBy, passOn: false, ct);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+                {
+                    log.LogError(ex, "Mail to {Rcpt}: not sent to the outside member {Member}", rcpt, member);
                     stuck ??= System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(ex);
                 }
             }
@@ -169,7 +197,7 @@ public sealed class SystemMail(BlueMailDbContext db, PgMailStore store, BlobStor
         return true;
     }
 
-    private sealed record Admitted(IReadOnlyList<Guid> Mailboxes, IReadOnlyList<string> ExternalCopies, bool Held);
+    private sealed record Admitted(IReadOnlyList<Guid> Mailboxes, IReadOnlyList<string> ExternalCopies, IReadOnlyList<string> OutsideMembers, bool Held);
 
     /// <summary>
     /// The posting rules of a group and the inbound policies of another organisation, as the dispatcher asks them (BUG-190, BUG-262).
@@ -200,12 +228,12 @@ public sealed class SystemMail(BlueMailDbContext db, PgMailStore store, BlobStor
         if (verdict.Quarantine || decision == Admin.Directory.PostingDecision.Moderate)
         {
             await posting.HoldAsync(r.TenantId, message, postedBy, fromAddress, parsed.Subject, verdict.Mailboxes.ToList(), ct, authResultsJson,
-                verdict.Quarantine ? OtherTenantInbound.RoutingReason : Admin.Directory.GroupPosting.ModerationReason);
+                verdict.Quarantine ? OtherTenantInbound.RoutingReason : Admin.Directory.GroupPosting.ModerationReason, verdict.OutsideMembers);
             await Trace(MailLogStatus.Quarantined, verdict.Quarantine ? "250 2.0.0 held by the recipient's organisation" : "250 2.0.0 held for the group's moderator");
-            return new Admitted([], [], Held: true);
+            return new Admitted([], [], [], Held: true);
         }
 
-        return new Admitted(verdict.Mailboxes, verdict.ExternalCopies, Held: false);
+        return new Admitted(verdict.Mailboxes, verdict.ExternalCopies, verdict.OutsideMembers, Held: false);
     }
 
     /// <summary>The mailbox's owner blocked this sender (Spam, as <see cref="MailboxRules.PlanAsync"/> does).</summary>

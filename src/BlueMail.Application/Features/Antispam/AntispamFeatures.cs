@@ -11,6 +11,7 @@ using BlueMail.Mime;
 using FluentValidation;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
 namespace BlueMail.Application.Features.Antispam;
@@ -251,7 +252,7 @@ public sealed class ListQuarantineHandler(BlueMailDbContext db) : IRequestHandle
         var total = await query.CountAsync(ct);
         var rows = await query.OrderByDescending(x => x.CreatedAt).Skip((page - 1) * size).Take(size).ToListAsync(ct);
         return new Paged<QuarantineItemDto>(rows.Select(x => new QuarantineItemDto(x.Id, x.CreatedAt, x.FromAddress, x.EnvelopeFrom, x.Subject, x.Reason, x.SpamScore,
-            JsonSerializer.Deserialize<List<Guid>>(x.Recipients)?.Count ?? 0, EnumNames.ToUpperSnake(x.Status.ToString()), x.Report)).ToList(), total, page, size);
+            (JsonSerializer.Deserialize<List<Guid>>(x.Recipients)?.Count ?? 0) + x.OutsideRecipients.Count, EnumNames.ToUpperSnake(x.Status.ToString()), x.Report)).ToList(), total, page, size);
     }
 }
 
@@ -276,34 +277,36 @@ public sealed class DecideQuarantineHandler(BlueMailDbContext db, PgMailStore st
         // Decided: carried out and recorded even when the browser closes (BUG-517).
         ct = CancellationToken.None;
         var left = new List<Guid>();
+        var leftOutside = new List<string>();
         if (c.Release)
         {
             try
             {
-                left = await ReleaseAsync();
+                await ReleaseAsync();
             }
             catch (Exception e)
             {
                 log.LogError(e, "Quarantined message {Item} could not be released", item.Id);
                 left = JsonSerializer.Deserialize<List<Guid>>(item.Recipients) ?? [];
+                leftOutside = item.OutsideRecipients;
             }
 
-            if (left.Count > 0)
+            if (left.Count + leftOutside.Count > 0)
             {
                 // Who did not get it can still get it: held again, for them only.
                 var recipients = JsonSerializer.Serialize(left);
                 await db.Quarantine.Where(x => x.Id == item.Id).ExecuteUpdateAsync(x => x.SetProperty(y => y.Status, QuarantineStatus.Held)
-                    .SetProperty(y => y.Recipients, recipients).SetProperty(y => y.DecidedBy, (Guid?)null).SetProperty(y => y.DecidedAt, (DateTimeOffset?)null), ct);
+                    .SetProperty(y => y.Recipients, recipients).SetProperty(y => y.OutsideRecipients, leftOutside).SetProperty(y => y.DecidedBy, (Guid?)null).SetProperty(y => y.DecidedAt, (DateTimeOffset?)null), ct);
             }
         }
 
-        await audit.WriteAsync(new AuditEntry(c.Release ? "quarantine.release" : "quarantine.delete", left.Count == 0 ? AuditResult.Success : AuditResult.Failure, me.TenantId,
+        await audit.WriteAsync(new AuditEntry(c.Release ? "quarantine.release" : "quarantine.delete", left.Count + leftOutside.Count == 0 ? AuditResult.Success : AuditResult.Failure, me.TenantId,
             me.UserId, me.Email, me.Ip, me.UserAgent, "quarantine", item.Id.ToString(),
-            NewValueJson: JsonSerializer.Serialize(new { item.Subject, item.FromAddress, item.Reason, notDelivered = left.Count })), ct);
-        return left.Count == 0 ? Unit.Value : throw new AppException("quarantine_not_released", System.Net.HttpStatusCode.ServiceUnavailable);
+            NewValueJson: JsonSerializer.Serialize(new { item.Subject, item.FromAddress, item.Reason, notDelivered = left.Count + leftOutside.Count })), ct);
+        return left.Count + leftOutside.Count == 0 ? Unit.Value : throw new AppException("quarantine_not_released", System.Net.HttpStatusCode.ServiceUnavailable);
 
-        // The mailboxes that did not take it.
-        async Task<List<Guid>> ReleaseAsync()
+        // Who did not get it goes into left and leftOutside.
+        async Task ReleaseAsync()
         {
             using var memory = await Scanning.MessageMemory.ReserveAsync(item.Size * 4, ct); // BUG-288
             using var raw = new MemoryStream(item.Size is > 0 and < int.MaxValue ? (int)item.Size : 0);
@@ -319,6 +322,7 @@ public sealed class DecideQuarantineHandler(BlueMailDbContext db, PgMailStore st
             // A file held as suspicious still says so once released (BUG-267).
             var statuses = await Scanning.MessageScan.StatusesAsync(services, bytes, ct);
             var failed = new List<Guid>();
+            var failedOutside = new List<string>();
             foreach (var mb in wanted.Where(open.Contains))
             {
                 try
@@ -332,7 +336,30 @@ public sealed class DecideQuarantineHandler(BlueMailDbContext db, PgMailStore st
                 }
             }
 
-            return failed;
+            if (item.OutsideRecipients.Count > 0)
+            {
+                // As the MX passes a post on (BUG-554): from outside with a return path of ours, unchanged; from inside signed like any mail.
+                var mail = services.GetRequiredService<Rules.SystemMail>();
+                var host = services.GetRequiredService<BlueMail.Infrastructure.Configuration.BmSettings>().MailHostname;
+                var envelope = auth is null ? item.EnvelopeFrom ?? "" : services.GetRequiredService<Rules.Srs>().Forward(item.EnvelopeFrom ?? "", host[(host.IndexOf('.') + 1)..]);
+                var from = item.FromAddress ?? "";
+                var outgoing = auth is null && from.Contains('@', StringComparison.Ordinal) ? await mail.SignAsync(item.TenantId, from[(from.LastIndexOf('@') + 1)..], bytes, ct) : bytes;
+                var rfcId = BlueMail.Mime.MimeMessage.Parse(new MemoryStream(bytes, writable: false)).MessageId;
+                foreach (var member in item.OutsideRecipients)
+                {
+                    try
+                    {
+                        await mail.SendAsync(item.TenantId, null, envelope, member, outgoing, notification: envelope.Length == 0, null, rfcId, ct, auth);
+                    }
+                    catch (Exception e)
+                    {
+                        log.LogError(e, "Quarantined message {Item} was not sent to the outside member {Member}", item.Id, member);
+                        failedOutside.Add(member);
+                    }
+                }
+            }
+
+            (left, leftOutside) = (failed, failedOutside);
         }
     }
 }

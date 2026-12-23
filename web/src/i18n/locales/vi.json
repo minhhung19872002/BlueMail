@@ -1374,9 +1374,9 @@
       "whoCanPost": "Ai được gửi thư vào nhóm",
       "members": "Thành viên",
       "flags": "Tuỳ chọn",
-      "external": "bên ngoài",
+      "external": "nhận thư bên ngoài",
       "moderated": "kiểm duyệt",
-      "allowExternal": "Cho phép thành viên bên ngoài tổ chức",
+      "allowExternal": "Nhận thư của người ngoài tổ chức không phải thành viên",
       "moderatedHint": "Giữ thư của người không phải quản lý nhóm để duyệt",
       "deleteConfirm": "Xoá nhóm {name}?",
       "memberEmail": "Địa chỉ thành viên",
@@ -1384,7 +1384,7 @@
       "removeMember": "Gỡ {email}",
       "externalMember": "bên ngoài",
       "post": {
-        "ANYONE": "Bất kỳ ai, kể cả bên ngoài",
+        "ANYONE": "Bất kỳ ai (người ngoài: khi tích ô bên dưới)",
         "DOMAIN": "Người trong tổ chức",
         "MEMBERS": "Chỉ thành viên",
         "MANAGERS": "Chỉ quản lý nhóm"

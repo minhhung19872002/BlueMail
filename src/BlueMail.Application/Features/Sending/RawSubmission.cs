@@ -104,7 +104,8 @@ public sealed class RawSubmission(IServiceProvider sp, BlueMailDbContext db, PgM
         }
 
         // The organisation's daily sending limit (BUG-122), in recipients, shared with the web.
-        if (await sp.GetRequiredService<TenantSendingLimit>().ReserveAsync(login.TenantId, login.UserId, recipients.Count, 0, ct) is { } limited)
+        if (await sp.GetRequiredService<TenantSendingLimit>().ReserveAsync(login.TenantId, login.UserId,
+                recipients.Count + await sp.GetRequiredService<Admin.Directory.GroupPosting>().CountOutsideMembersAsync(recipients, ct), 0, ct) is { } limited)
         {
             return new SubmissionReply(550, "5.7.1", limited == "personal_daily_send_limit"
                 ? "This account's daily sending limit is reached; try again tomorrow"
@@ -223,11 +224,12 @@ public sealed class RawSubmission(IServiceProvider sp, BlueMailDbContext db, PgM
                 continue; // refused at RCPT already; a race (user deleted meanwhile) loses only this copy
             }
 
-            var verdict = verdicts.GetValueOrDefault(rcpt) ?? new OtherTenantVerdict(null, false, r.MailboxIds, []); // a routing BCC: no other tenant's rule
+            var verdict = verdicts.GetValueOrDefault(rcpt) ?? new OtherTenantVerdict(null, false, r.MailboxIds, [], r.ExternalMembers ?? []); // a routing BCC: no other tenant's rule
             external.AddRange(verdict.ExternalCopies.Where(x => !external.Contains(x, StringComparer.OrdinalIgnoreCase)));
             if (verdict.Quarantine)
             {
-                await posting.HoldAsync(r.TenantId, forRecipients, from, from, parsed.Subject, verdict.Mailboxes.ToList(), ct, reason: OtherTenantInbound.RoutingReason);
+                await posting.HoldAsync(r.TenantId, forRecipients, from, from, parsed.Subject, verdict.Mailboxes.ToList(), ct, reason: OtherTenantInbound.RoutingReason,
+                    outside: verdict.OutsideMembers);
                 await OutgoingDispatcher.LogAsync(db, login.TenantId, rfcId, from, rcpt, forRecipients.Length, MailDirection.Internal, MailLogStatus.Quarantined,
                     "250 2.0.0 held by the recipient's organisation", ct);
                 continue;
@@ -235,12 +237,13 @@ public sealed class RawSubmission(IServiceProvider sp, BlueMailDbContext db, PgM
 
             if (moderated.Contains(rcpt))
             {
-                await posting.HoldAsync(r.TenantId, forRecipients, from, from, parsed.Subject, r.MailboxIds.ToList(), ct);
+                await posting.HoldAsync(r.TenantId, forRecipients, from, from, parsed.Subject, r.MailboxIds.ToList(), ct, outside: r.ExternalMembers);
                 await OutgoingDispatcher.LogAsync(db, login.TenantId, rfcId, from, rcpt, forRecipients.Length, MailDirection.Internal, MailLogStatus.Quarantined,
                     "250 2.0.0 held for the group's moderator", ct);
                 continue;
             }
 
+            external.AddRange(verdict.OutsideMembers.Where(x => !external.Contains(x, StringComparer.OrdinalIgnoreCase)));
             var missed = false;
             foreach (var mb in verdict.Mailboxes.Where(mb => mb != access.MailboxId))
             {

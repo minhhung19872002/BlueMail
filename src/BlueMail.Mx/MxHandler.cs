@@ -518,7 +518,13 @@ public sealed class MxHandler(
         var routingResolver = scope.ServiceProvider.GetRequiredService<RecipientResolver>();
         var externalBcc = new List<(Guid Tenant, string Address)>();
         var heldByRule = new HashSet<Guid>();
-        foreach (var tenant in plan.Select(p => p.Tenant).Distinct().ToList())
+        var relayVerdicts = new Dictionary<Guid, MailboxVerdict>();
+        async Task<MailboxVerdict> RelayVerdictAsync(Guid tenant) =>
+            relayVerdicts.TryGetValue(tenant, out var known) ? known : relayVerdicts[tenant] = (await filter.ScoreAsync(tenant, [Guid.Empty], spamInput, [.. findings.Cast<object>()], ct))[0];
+        var refusedByRule = new HashSet<Guid>();
+        var redirected = new HashSet<Guid>();
+        // A group with only outside members has no mailbox here, and the organisation's rules hold for it all the same (BUG-555).
+        foreach (var tenant in plan.Select(p => p.Tenant).Concat(accepted.Where(a => a.ExternalMembers is { Count: > 0 }).Select(a => a.TenantId)).Distinct().ToList())
         {
             var routed = new BlueMail.Application.Features.Admin.Policies.RoutedMessage(parsed.From[0].Address, accepted.Where(a => a.TenantId == tenant).Select(a => a.Address).ToList(), parsed.Subject,
                 facts.HasAttachments);
@@ -529,6 +535,7 @@ public sealed class MxHandler(
                 {
                     case "REJECT":
                         heldByRule.Add(tenant);
+                        refusedByRule.Add(tenant);
                         plan = plan.Select(p => p.Tenant == tenant ? (p.Tenant, p.Verdict with { Decision = SpamDecision.Reject }) : p).ToList();
                         break;
                     case "QUARANTINE":
@@ -540,10 +547,11 @@ public sealed class MxHandler(
                         var r = await routingResolver.ResolveAsync(target, message.Length, ct);
                         if (r.Status == RecipientStatus.Ok && r.TenantId == tenant)
                         {
-                            var template = mine.FirstOrDefault().Verdict ?? new MailboxVerdict(Guid.Empty, SpamDecision.Inbox, 0, "{}");
+                            var template = mine.FirstOrDefault().Verdict ?? await RelayVerdictAsync(tenant);
                             if (action.Type == "REDIRECT")
                             {
                                 plan.RemoveAll(p => p.Tenant == tenant);
+                                redirected.Add(tenant);
                             }
 
                             plan.AddRange(r.MailboxIds.Where(mb => !plan.Any(p => p.Verdict.MailboxId == mb))
@@ -560,25 +568,31 @@ public sealed class MxHandler(
         }
 
         // External members of groups get the message through the outbound queue, with an SRS return path (PROMPT 7.3).
-        foreach (var g in accepted.Where(a => a.ExternalMembers is { Count: > 0 } && !_moderated.Contains(a.Address)))
+        // What the organisation refuses they do not get, what it or a moderator holds they get once released, what it redirects goes there only.
+        var heldOutside = new Dictionary<Guid, List<string>>();
+        foreach (var g in accepted.Where(a => a.ExternalMembers is { Count: > 0 } && !refusedByRule.Contains(a.TenantId) && !redirected.Contains(a.TenantId)))
         {
-            foreach (var member in g.ExternalMembers!.Distinct(StringComparer.OrdinalIgnoreCase))
+            var members = g.ExternalMembers!.Distinct(StringComparer.OrdinalIgnoreCase);
+            if (!heldByRule.Contains(g.TenantId) && !_moderated.Contains(g.Address))
             {
-                externalBcc.Add((g.TenantId, member));
+                externalBcc.AddRange(members.Select(member => (g.TenantId, member)));
+            }
+            else if ((await RelayVerdictAsync(g.TenantId)).Decision != SpamDecision.Reject)
+            {
+                var waiting = heldOutside.TryGetValue(g.TenantId, out var list) ? list : heldOutside[g.TenantId] = [];
+                waiting.AddRange(members.Where(m => !waiting.Contains(m, StringComparer.OrdinalIgnoreCase)));
             }
         }
 
         // Copies passed on to outside addresses leave from our addresses: only what the organisation would put in an inbox, as a
         // person's forward never passes on spam (BUG-196). A group with only outside members has no mailbox verdict at all (BUG-216).
-        var outside = externalBcc.Count > 0;
-        var relayVerdicts = new Dictionary<Guid, MailboxVerdict>();
-        if (outside)
+        var outside = externalBcc.Count > 0 || accepted.Any(a => a.ExternalMembers is { Count: > 0 } && !redirected.Contains(a.TenantId));
+        if (externalBcc.Count > 0)
         {
             var relayable = new HashSet<Guid>();
             foreach (var tenant in externalBcc.Select(x => x.Tenant).Distinct().ToList())
             {
-                var relay = (await filter.ScoreAsync(tenant, [Guid.Empty], spamInput, [.. findings.Cast<object>()], ct))[0];
-                relayVerdicts[tenant] = relay;
+                var relay = await RelayVerdictAsync(tenant);
                 var allow = await scope.ServiceProvider.GetRequiredService<BlueMail.Application.Features.Admin.Policies.PolicyService>().ListAsync(tenant, null, BlueMail.Application.Features.Admin.Policies.PolicyKeys.OrgAllowList, ct);
                 var allowed = !relay.Final && relay.Decision != SpamDecision.Reject && dmarc.Result == DmarcResult.Pass
                     && BlueMail.Application.Features.Admin.Policies.PolicyService.ListMatches(allow, parsed.From[0].Address);
@@ -594,10 +608,10 @@ public sealed class MxHandler(
         // Spam above the reject threshold for every recipient is refused in session (PROMPT 2.3): the sender learns
         // it, nothing is stored. With mixed verdicts the message is accepted and the rejecting copies are quarantined.
         // Nothing to deliver here and nothing to pass on (outside-only groups with spam) is refused the same way.
-        if (externalBcc.Count == 0 && plan.All(p => p.Verdict.Decision == SpamDecision.Reject) && (plan.Count > 0 || outside))
+        if (externalBcc.Count == 0 && heldOutside.Count == 0 && plan.All(p => p.Verdict.Decision == SpamDecision.Reject) && (plan.Count > 0 || outside))
         {
             // An administrator's rule says so, not "spam" (BUG-263).
-            var reject = plan.Count > 0 && plan.All(p => heldByRule.Contains(p.Tenant))
+            var reject = (plan.Count > 0 ? plan.All(p => heldByRule.Contains(p.Tenant)) : accepted.All(a => refusedByRule.Contains(a.TenantId)))
                 ? new SmtpReply(550, "5.7.1", "Rejected by the recipient's organisation")
                 : new SmtpReply(550, "5.7.1", "Message rejected as spam");
             foreach (var r in session.Recipients)
@@ -666,9 +680,12 @@ public sealed class MxHandler(
                 if (waiting.Count > 0)
                 {
                     var held = "held:" + string.Join(',', waiting.Select(v => v.MailboxId).Order());
+                    var outsideKey = "held-outside:" + group.Key.Tenant;
                     await Part(held, async () =>
                     {
-                        await QuarantineAsync(scope, session, group.Key.Tenant, final, facts, waiting, authJson, heldMailboxes, heldByRule.Contains(group.Key.Tenant), ct);
+                        var members = delivered.Has(outsideKey) ? [] : heldOutside.GetValueOrDefault(group.Key.Tenant) ?? [];
+                        await QuarantineAsync(scope, session, group.Key.Tenant, final, facts, waiting, members, authJson, heldMailboxes, heldByRule.Contains(group.Key.Tenant), ct);
+                        delivered.Add(outsideKey);
                         foreach (var v in waiting)
                         {
                             delivered.Add("mailbox:" + v.MailboxId);
@@ -694,6 +711,14 @@ public sealed class MxHandler(
                     await rules.AfterDeliveryAsync(group.Key.Tenant, v.MailboxId, mailboxPlan, incoming, copies[0].ThreadId, copies[0].MessageId);
                 });
             }
+        }
+
+        foreach (var (tenant, members) in heldOutside)
+        {
+            // Those with a copy held above are in it already.
+            await Part("held-outside:" + tenant, () => scope.ServiceProvider.GetRequiredService<Application.Features.Admin.Directory.GroupPosting>().HoldAsync(tenant, raw.Value,
+                session.From?.Address, facts.From?.Address, facts.Subject, [], ct, authJson,
+                heldByRule.Contains(tenant) ? Application.Features.Antispam.QuarantineReasons.RoutingRule : Application.Features.Admin.Directory.GroupPosting.ModerationReason, members));
         }
 
         foreach (var (srsRcpt, (original, srsTenant)) in _srsBounces.Where(b => session.Recipients.Any(r => r.Address.Equals(b.Key, StringComparison.OrdinalIgnoreCase))))
@@ -729,7 +754,9 @@ public sealed class MxHandler(
             // One log line per recipient with that recipient's outcome.
             var res = _recipients.GetValueOrDefault(r.Address);
             var verdicts = plan.Where(p => res is not null && res.MailboxIds.Contains(p.Verdict.MailboxId)).Select(p => p.Verdict).ToList();
-            var status = verdicts.Any(v => v.Decision is SpamDecision.Reject or SpamDecision.Quarantine) ? MailLogStatus.Quarantined : MailLogStatus.Delivered;
+            var waits = verdicts.Any(v => v.Decision is SpamDecision.Reject or SpamDecision.Quarantine)
+                        || (verdicts.Count == 0 && res is not null && (heldByRule.Contains(res.TenantId) || _moderated.Contains(r.Address)));
+            var status = waits ? MailLogStatus.Quarantined : MailLogStatus.Delivered;
             await LogAsync(scope, session, res?.TenantId ?? Guid.Empty, r.Address, msgId, final.Length, status, ok, verdicts.Count == 0 ? null : verdicts.Max(v => v.Score),
                 new { auth, spam = verdicts.Select(v => v.Decision.ToString().ToUpperInvariant()) }, ct);
         }
@@ -786,7 +813,7 @@ public sealed class MxHandler(
 
     /// <summary>Held for the tenant's administrators (PROMPT 6.9, 7.6): the content goes to S3, the recipients wait.</summary>
     private static async Task QuarantineAsync(IServiceScope scope, SmtpEnvelope session, Guid tenant, Stream content, MessageFacts facts,
-        IReadOnlyList<MailboxVerdict> verdicts, string authJson, IReadOnlySet<Guid> moderated, bool byRoutingRule, CancellationToken ct)
+        IReadOnlyList<MailboxVerdict> verdicts, List<string> outside, string authJson, IReadOnlySet<Guid> moderated, bool byRoutingRule, CancellationToken ct)
     {
         var blobs = scope.ServiceProvider.GetRequiredService<BlobStore>();
         var db = scope.ServiceProvider.GetRequiredService<BlueMailDbContext>();
@@ -801,6 +828,7 @@ public sealed class MxHandler(
             Size = content.Length,
             EnvelopeFrom = session.From?.Address,
             Recipients = JsonSerializer.Serialize(verdicts.Select(v => v.MailboxId)),
+            OutsideRecipients = outside,
             Subject = TextCut.At(facts.Subject, 998),
             FromAddress = facts.From?.Address,
             // A post held only for a group's moderator says so, not "suspicious attachment".

@@ -234,7 +234,7 @@ public sealed class OutgoingDispatcher(IServiceScopeFactory scopes, BmSettings s
                     else
                     {
                         await sp.GetRequiredService<Admin.Directory.GroupPosting>().HoldAsync(r.TenantId, forRecipients, o.FromAddress, o.FromAddress, state.Subject,
-                            r.MailboxIds.ToList(), ct);
+                            r.MailboxIds.ToList(), ct, outside: Waiting(rcpt, r.ExternalMembers));
                         await LogAsync(db, o, rcpt, forRecipients.Length, MailDirection.Internal, MailLogStatus.Quarantined, "250 2.0.0 held for the group's moderator", ct);
                     }
 
@@ -254,11 +254,12 @@ public sealed class OutgoingDispatcher(IServiceScopeFactory scopes, BmSettings s
                     if (verdict.Quarantine)
                     {
                         await sp.GetRequiredService<Admin.Directory.GroupPosting>().HoldAsync(r.TenantId, forRecipients, o.FromAddress, o.FromAddress, state.Subject,
-                            verdict.Mailboxes.ToList(), ct, reason: OtherTenantInbound.RoutingReason);
+                            verdict.Mailboxes.ToList(), ct, reason: OtherTenantInbound.RoutingReason, outside: Waiting(rcpt, verdict.OutsideMembers));
                         await LogAsync(db, o, rcpt, forRecipients.Length, MailDirection.Internal, MailLogStatus.Quarantined, "250 2.0.0 held by the recipient's organisation", ct);
                         break;
                     }
 
+                    external.AddRange(verdict.OutsideMembers.Where(x => !external.Contains(x, StringComparer.OrdinalIgnoreCase)));
                     var missed = false;
                     foreach (var mb in verdict.Mailboxes)
                     {
@@ -314,6 +315,19 @@ public sealed class OutgoingDispatcher(IServiceScopeFactory scopes, BmSettings s
                     await LogAsync(db, o, rcpt, forRecipients.Length, MailDirection.Internal, MailLogStatus.Bounced, text, ct);
                     break;
             }
+        }
+
+        // A confidential message leaves only as a link, which nobody sends later for one that waits: its writer is told (BUG-554).
+        IReadOnlyList<string> Waiting(string group, IReadOnlyList<string>? members)
+        {
+            if (state.Confidential is null || members is not { Count: > 0 })
+            {
+                return members ?? [];
+            }
+
+            failed.Add(new DsnRecipient(group, DsnAction.Failed, "5.7.1", settings.MailHostname,
+                "550 5.7.1 A confidential message that waits for approval does not go to the group's outside members", DateTimeOffset.UtcNow));
+            return [];
         }
 
         // 3. Outbound queue: DKIM-signed with the From domain's key, one row per external recipient, once per send.

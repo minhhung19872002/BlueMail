@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Http.Json;
 using System.Text;
 using BlueMail.Application.Features.Antispam;
 using BlueMail.Dns;
@@ -115,5 +116,68 @@ public sealed class MxDeliveryTests(StackFixture stack)
         // All delivered: the same message sent again is a new one.
         (await SendAsync(dns, mail, people)).Code.Should().Be(250);
         (await Copies()).Should().Equal(2, 2, 2);
+    }
+
+    [Fact]
+    public async Task The_organisations_rules_and_a_moderator_hold_for_a_groups_outside_members()
+    {
+        // BUG-555: a group's outside members got what the organisation's inbound rules refuse or hold, and a moderated group with only
+        // outside members took a post with 250 and lost it.
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        using var admin = OidcLogin.ApiClient(stack, await OidcLogin.LoginAsync(stack, "lan@bluemail.test", StackFixture.UserPassword));
+        async Task<Guid> Created(string url, object body)
+        {
+            var r = await admin.PostAsJsonAsync(url, body);
+            r.EnsureSuccessStatusCode();
+            return (await r.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>()).GetProperty("data").GetGuid();
+        }
+
+        var (address, outside) = ($"ngoai-{tag}@bluemail.test", $"khach-{tag}@partner.test");
+        object Group(bool moderated) => new { email = address, name = "Ngoài", description = (string?)null, whoCanPost = "ANYONE", allowExternal = true, moderated };
+        var gid = await Created("/api/v1/admin/groups", Group(false));
+        await Created($"/api/v1/admin/groups/{gid}/members", new { email = outside, role = "MEMBER" });
+        var rules = new List<Guid>();
+        foreach (var type in new[] { "REJECT", "QUARANTINE" })
+        {
+            rules.Add(await Created("/api/v1/admin/routing-rules", new
+            {
+                name = type + tag, direction = "INBOUND", condition = new { subjectContains = $"{type}-{tag}" }, action = new { type }, isEnabled = true,
+            }));
+        }
+
+        await using var udp = new FakeUdpDns();
+        var dns = new DnsClient(new DnsClientOptions { Servers = [udp.EndPoint], Timeout = TimeSpan.FromSeconds(2), Attempts = 2 });
+        Task<SmtpReply> Post(string subject) => SendAsync(dns,
+            $"From: an@partner.test\nTo: {address}\nSubject: {subject}\nMessage-ID: <{Guid.NewGuid():N}@partner.test>\nDate: {DateTimeOffset.UtcNow:r}\n\nhello\n", [address]);
+        Task<int> Out() => Db(db => db.OutboundRecipients.IgnoreQueryFilters().CountAsync(r => r.Rcpt == outside));
+        Task<List<string>> Held(string subject) => Db(db => db.Quarantine.IgnoreQueryFilters().Where(q => q.Subject == subject).Select(q => q.Reason).ToListAsync());
+        try
+        {
+            (await Post("plain-" + tag)).Code.Should().Be(250);
+            (await Out()).Should().Be(1, "the outside member gets an ordinary post");
+
+            (await Post("REJECT-" + tag)).Code.Should().Be(550, "the organisation refuses it");
+            (await Out()).Should().Be(1);
+            (await Post("QUARANTINE-" + tag)).Code.Should().Be(250);
+            (await Out()).Should().Be(1, "the organisation holds it");
+            (await Held("QUARANTINE-" + tag)).Should().Equal("routing_rule");
+
+            (await admin.PutAsJsonAsync($"/api/v1/admin/groups/{gid}", Group(true))).EnsureSuccessStatusCode();
+            (await Post("moderated-" + tag)).Code.Should().Be(250);
+            (await Out()).Should().Be(1);
+            (await Held("moderated-" + tag)).Should().Equal("group_moderation");
+            var item = await Db(db => db.Quarantine.IgnoreQueryFilters().Where(q => q.Subject == "moderated-" + tag).Select(q => q.Id).SingleAsync());
+            (await admin.PostAsync($"/api/v1/admin/quarantine/{item}/release", null)).EnsureSuccessStatusCode();
+            (await Out()).Should().Be(2, "released: it goes out");
+        }
+        finally
+        {
+            foreach (var rule in rules)
+            {
+                await admin.DeleteAsync($"/api/v1/admin/routing-rules/{rule}");
+            }
+
+            await admin.DeleteAsync($"/api/v1/admin/groups/{gid}");
+        }
     }
 }

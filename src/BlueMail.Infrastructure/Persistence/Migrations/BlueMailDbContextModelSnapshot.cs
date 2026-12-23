@@ -5158,6 +5158,13 @@ namespace BlueMail.Infrastructure.Persistence.Migrations
                         .HasColumnType("character varying(320)")
                         .HasColumnName("from_address");
 
+                    b.PrimitiveCollection<List<string>>("OutsideRecipients")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("text[]")
+                        .HasColumnName("outside_recipients")
+                        .HasDefaultValueSql("'{}'::text[]");
+
                     b.Property<string>("Reason")
                         .IsRequired()
                         .HasMaxLength(100)

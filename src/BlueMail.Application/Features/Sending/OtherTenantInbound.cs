@@ -9,7 +9,9 @@ namespace BlueMail.Application.Features.Sending;
 /// <param name="Quarantine">An inbound routing rule holds it for the organisation's administrators.</param>
 /// <param name="Mailboxes">Where it goes (REDIRECT replaces, BCC adds mailboxes of that organisation).</param>
 /// <param name="ExternalCopies">Archive copies (BCC) to addresses outside the platform.</param>
-public sealed record OtherTenantVerdict(string? Refusal, bool Quarantine, IReadOnlyList<Guid> Mailboxes, IReadOnlyList<string> ExternalCopies);
+/// <param name="OutsideMembers">Outside members of the group it is addressed to (none when a rule sends it elsewhere, BUG-554).</param>
+public sealed record OtherTenantVerdict(string? Refusal, bool Quarantine, IReadOnlyList<Guid> Mailboxes, IReadOnlyList<string> ExternalCopies,
+    IReadOnlyList<string> OutsideMembers);
 
 /// <summary>
 /// Mail from one organisation to another on the same platform is delivered directly (PROMPT 2.2 step 3), not through the MX.
@@ -26,7 +28,7 @@ public sealed class OtherTenantInbound(PolicyService policies, RoutingEngine rou
     {
         if (r.TenantId == senderTenant)
         {
-            return new OtherTenantVerdict(null, false, r.MailboxIds, []);
+            return new OtherTenantVerdict(null, false, r.MailboxIds, [], r.ExternalMembers ?? []);
         }
 
         var blocked = await policies.ListAsync(r.TenantId, null, PolicyKeys.BlockedExtensions, ct);
@@ -43,6 +45,7 @@ public sealed class OtherTenantInbound(PolicyService policies, RoutingEngine rou
 
         var mailboxes = r.MailboxIds.ToList();
         var external = new List<string>();
+        var members = r.ExternalMembers ?? [];
         var quarantine = false;
         var routed = new RoutedMessage(from, [r.Address], parsed.Subject, parsed.Root.Walk().Any(p => p.IsAttachment));
         foreach (var action in await routing.EvaluateAsync(r.TenantId, BlueMail.Domain.Tenants.RoutingDirection.Inbound, routed, ct))
@@ -62,6 +65,7 @@ public sealed class OtherTenantInbound(PolicyService policies, RoutingEngine rou
                         if (action.Type == "REDIRECT")
                         {
                             mailboxes.Clear();
+                            members = [];
                         }
 
                         mailboxes.AddRange(t.MailboxIds.Where(mb => !mailboxes.Contains(mb)));
@@ -75,8 +79,8 @@ public sealed class OtherTenantInbound(PolicyService policies, RoutingEngine rou
             }
         }
 
-        return new OtherTenantVerdict(null, quarantine, mailboxes, external);
+        return new OtherTenantVerdict(null, quarantine, mailboxes, external, members);
     }
 
-    private static OtherTenantVerdict Refused(string reply) => new(reply, false, [], []);
+    private static OtherTenantVerdict Refused(string reply) => new(reply, false, [], [], []);
 }

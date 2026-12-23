@@ -1374,9 +1374,9 @@
       "whoCanPost": "Who can send to the group",
       "members": "Members",
       "flags": "Options",
-      "external": "external",
+      "external": "mail from outside",
       "moderated": "moderated",
-      "allowExternal": "Members may be outside the organisation",
+      "allowExternal": "Accept mail from people outside the organisation who are not members",
       "moderatedHint": "Hold mail from non-managers for approval",
       "deleteConfirm": "Delete the group {name}?",
       "memberEmail": "Member address",
@@ -1384,7 +1384,7 @@
       "removeMember": "Remove {email}",
       "externalMember": "external",
       "post": {
-        "ANYONE": "Anyone, also outside",
+        "ANYONE": "Anyone (people outside: when ticked below)",
         "DOMAIN": "People in the organisation",
         "MEMBERS": "Members only",
         "MANAGERS": "Managers only"

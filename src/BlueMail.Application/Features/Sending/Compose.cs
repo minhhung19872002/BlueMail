@@ -604,7 +604,7 @@ public sealed class SenderPolicy(BlueMailDbContext db)
 /// with two windows or two clicks.
 /// </summary>
 public sealed class SendService(BlueMailDbContext db, PgMailStore store, SenderPolicy senders, DraftService drafts, BmSettings settings,
-    SecureMail.SmimeSending smime, TenantSendingLimit sendingLimit, Admin.Policies.PolicyService policies)
+    SecureMail.SmimeSending smime, TenantSendingLimit sendingLimit, Admin.Policies.PolicyService policies, Admin.Directory.GroupPosting groups)
 {
     public const int MaxRecipients = 500;
     public static readonly int[] UndoChoices = [5, 10, 20, 30];
@@ -724,7 +724,8 @@ public sealed class SendService(BlueMailDbContext db, PgMailStore store, SenderP
         }
 
         // The organisation's daily sending limit (BUG-122: set by the platform, never applied). Counted when the send is accepted.
-        if (await sendingLimit.ReserveAsync(access.TenantId, access.ActorUserId, recipients.Count, 0, ct) is { } limited)
+        var outsideMembers = await groups.CountOutsideMembersAsync(recipients.Select(r => r.Address), ct);
+        if (await sendingLimit.ReserveAsync(access.TenantId, access.ActorUserId, recipients.Count + outsideMembers, 0, ct) is { } limited)
         {
             throw new ComposeException(limited);
         }

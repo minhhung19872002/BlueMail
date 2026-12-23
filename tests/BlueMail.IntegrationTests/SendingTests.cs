@@ -628,6 +628,101 @@ public class SendingTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task Outside_members_of_a_group_get_what_is_sent_from_inside_and_what_a_moderator_lets_through()
+    {
+        // BUG-554: only the MX passed mail on to a group's outside members: what colleagues wrote on the web, in a mail program or as an
+        // invitation never reached them, nor did a post a moderator let through; the sender saw "delivered".
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        using var admin = await Client("lan@bluemail.test");
+        using var ngoc = await Client("ngoc@bluemail.test");
+        var (address, outside) = ($"duan-{tag}@bluemail.test", $"khach-{tag}@partner.test");
+        object Group(bool moderated) => new { email = address, name = "Dự án", description = (string?)null, whoCanPost = "ANYONE", allowExternal = false, moderated };
+        var gid = (await Data(await admin.PostAsJsonAsync("/api/v1/admin/groups", Group(false)))).GetGuid();
+        foreach (var member in new[] { "mei@bluemail.test", outside })
+        {
+            (await admin.PostAsJsonAsync($"/api/v1/admin/groups/{gid}/members", new { email = member, role = "MEMBER" })).EnsureSuccessStatusCode();
+        }
+
+        Task<List<byte[]>> Out() => Db(db => db.OutboundMessages.IgnoreQueryFilters()
+            .Join(db.OutboundRecipients.IgnoreQueryFilters().Where(r => r.Rcpt == outside), m => m.Id, r => r.OutboundMessageId, (m, _) => m.BlobSha256).ToListAsync());
+        async Task WebSend(string subject)
+        {
+            var draftId = await SaveDraft(ngoc, new { to = new[] { new { name = (string?)null, address } }, subject, html = "<p>x</p>" });
+            var outgoingId = (await Data(await ngoc.PostAsJsonAsync($"/api/v1/mail/drafts/{draftId}/send", new { undoSeconds = 0 }))).GetProperty("outgoingId").GetGuid();
+            await MakeDue(outgoingId);
+            await Dispatcher.RunOnceAsync(default);
+        }
+
+        await WebSend("Web " + tag);
+        (await Out()).Should().HaveCount(1, "mail written on the web reaches the outside member");
+
+        var user = await Db(db => db.Users.IgnoreQueryFilters().SingleAsync(u => u.PrimaryEmail == "ngoc@bluemail.test"));
+        await using (var scope = stack.BlueIdApi.Services.CreateAsyncScope())
+        {
+            var submit = ActivatorUtilities.CreateInstance<RawSubmission>(scope.ServiceProvider);
+            var login = new BlueMail.Application.Features.MailAccess.MailLogin(user.Id, user.TenantId, user.PrimaryEmail, "", null, null);
+            var reply = await submit.SubmitAsync(login, [address], new MemoryStream(Encoding.ASCII.GetBytes(
+                $"From: ngoc@bluemail.test\r\nTo: {address}\r\nSubject: program {tag}\r\nMessage-ID: <{Guid.NewGuid():N}@bluemail.test>\r\n\r\nx\r\n")), CancellationToken.None);
+            reply.Code.Should().Be(250, reply.Text);
+        }
+
+        (await Out()).Should().HaveCount(2, "so does mail from a mail program");
+
+        var start = DateTimeOffset.UtcNow.AddDays(6);
+        (await ngoc.PostAsJsonAsync("/api/v1/calendar/events", new
+        {
+            summary = "Meet " + tag, start, end = start.AddMinutes(30), allDay = false, timeZone = "UTC", attendees = new[] { new { name = (string?)null, address } },
+        })).EnsureSuccessStatusCode();
+        (await Out()).Should().HaveCount(3, "and an invitation");
+
+        (await admin.PutAsJsonAsync($"/api/v1/admin/groups/{gid}", Group(true))).EnsureSuccessStatusCode();
+        await WebSend("Moderated " + tag);
+        (await Out()).Should().HaveCount(3, "a moderator lets it through first");
+        var item = await Db(db => db.Quarantine.IgnoreQueryFilters().Where(q => q.Subject == "Moderated " + tag).Select(q => q.Id).SingleAsync());
+        var before = await Out();
+        (await admin.PostAsync($"/api/v1/admin/quarantine/{item}/release", null)).EnsureSuccessStatusCode();
+        var after = await Out();
+        after.Should().HaveCount(4, "released: the outside member gets it too");
+        var sha = after.First(x => !before.Any(y => y.AsSpan().SequenceEqual(x)));
+        await using (var scope = stack.ApiScope())
+        {
+            using var raw = new MemoryStream();
+            await scope.ServiceProvider.GetRequiredService<BlobStore>().ReadAsync(user.TenantId, sha, raw);
+            Encoding.UTF8.GetString(raw.ToArray()).Should().Contain("Subject: Moderated " + tag);
+        }
+    }
+
+    [Fact]
+    public async Task A_domain_not_yet_verified_does_not_open_a_group_to_its_senders()
+    {
+        // BUG-556: a domain only added to the organisation made its real owners "inside" for the groups' posting rules.
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        using var admin = await Client("lan@bluemail.test");
+        var domain = $"claimed-{tag}.test";
+        var gid = (await Data(await admin.PostAsJsonAsync("/api/v1/admin/groups", new
+        {
+            email = $"noibo-{tag}@bluemail.test", name = "Nội bộ", description = (string?)null, whoCanPost = "DOMAIN", allowExternal = false, moderated = false,
+        }))).GetGuid();
+        await using var scope = stack.ApiScope();
+        var db = scope.ServiceProvider.GetRequiredService<BlueMailDbContext>();
+        var tenant = await db.Groups.IgnoreQueryFilters().Where(g => g.Id == gid).Select(g => g.TenantId).SingleAsync();
+        var row = db.Domains.Add(new BlueMail.Domain.Tenants.TenantDomain { TenantId = tenant, Domain = domain }).Entity;
+        await db.SaveChangesAsync();
+        var posting = scope.ServiceProvider.GetRequiredService<BlueMail.Application.Features.Admin.Directory.GroupPosting>();
+        try
+        {
+            (await posting.CheckAsync(tenant, gid, "x@" + domain, default)).Should().Be(BlueMail.Application.Features.Admin.Directory.PostingDecision.Refuse);
+            row.VerifiedAt = DateTimeOffset.UtcNow;
+            await db.SaveChangesAsync();
+            (await posting.CheckAsync(tenant, gid, "x@" + domain, default)).Should().Be(BlueMail.Application.Features.Admin.Directory.PostingDecision.Allow);
+        }
+        finally
+        {
+            await db.Domains.IgnoreQueryFilters().Where(d => d.Domain == domain).ExecuteDeleteAsync();
+        }
+    }
+
+    [Fact]
     public async Task A_large_message_from_a_mail_program_waits_for_the_memory_budget()
     {
         // BUG-272: every large message was taken in at once; twenty at a time ran the submission container (256 MiB) out of memory.

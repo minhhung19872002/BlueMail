@@ -89,6 +89,10 @@ public class QuarantinedMessage : TenantEntity
     public long Size { get; set; }
     public string? EnvelopeFrom { get; set; }
     public string Recipients { get; set; } = "[]";
+
+    /// <summary>Outside members of the group it was sent to: they get it through the outbound queue once released (BUG-554).</summary>
+    public List<string> OutsideRecipients { get; set; } = [];
+
     public string? Subject { get; set; }
     public string? FromAddress { get; set; }
     public string Reason { get; set; } = "";

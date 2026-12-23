@@ -20,6 +20,7 @@
 - Sau BUG-250..258: fuzz `smtp` 60 giây (seed 20261221), `imap` và `dkim` 90 giây (seed 20261222) sạch; interop DKIM với dkimpy 10/10.
 - Fuzz 17 đích × 240 giây với seed 20261221 sạch (2026-12-21, sau BUG-360..366, gồm MX đổi thứ tự feedback).
 - Fuzz 17 đích × 30 giây với seed 20261220 sạch (2026-12-20); e2e đủ bộ (trừ org-apps, migration-real) xanh ở 1366/375 px sau react-router 7.
+- BUG-554..557: thành viên bên ngoài của nhóm nhận được thư gửi từ bên trong và bài đã duyệt; quy tắc từ chối, giữ thư của tổ chức áp dụng cho cả họ; tên miền chưa xác minh không còn là nội bộ với nhóm; nhãn trên trang nhóm thư nói đúng ô đó làm gì.
 - BUG-551..553: một bước phụ hỏng sau khi giao thư không còn chặn chuyển tiếp và trả lời tự động; tên miền chưa xác minh nhận nội dung dành cho người ngoài; lưu hai lần cùng lúc không còn báo lỗi.
 - BUG-549, BUG-550: thư huỷ hoặc dời một buổi của chuỗi họp (Outlook, Google) không còn làm mất cả chuỗi trên lịch của khách; nhận giờ đề xuất thì phòng họp dời theo.
 - BUG-546..548: sửa một trường của việc không ghi đè trường đổi ở nơi khác; giao việc chỉ đến một người, một lần; lưu và gộp liên hệ cùng lúc không mất nhóm.

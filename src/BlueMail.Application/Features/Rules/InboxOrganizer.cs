@@ -47,7 +47,7 @@ public sealed class InboxOrganizer(BlueMailDbContext db)
             importantReason = "frequent_contact";
         }
         else if (!bulk && fromVerified && personal && f.To.Any(a => myAddresses.Contains(a.Address.ToLowerInvariant())) && domain is not null
-                 && await db.Domains.IgnoreQueryFilters().AnyAsync(d => d.TenantId == tenant && d.Domain == domain && d.DeletedAt == null, ct))
+                 && await db.Domains.IgnoreQueryFilters().AnyAsync(d => d.TenantId == tenant && d.Domain == domain && d.DeletedAt == null && d.VerifiedAt != null, ct))
         {
             importantReason = "colleague_direct";
         }
