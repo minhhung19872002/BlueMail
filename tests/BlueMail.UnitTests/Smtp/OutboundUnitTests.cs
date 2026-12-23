@@ -467,6 +467,14 @@ public class SmtpClientTests
         await Task.WhenAny(server, Task.Delay(3000));
     }
 
+    [Theory]
+    [InlineData("250 2.0.0 queued as x", "250 2.0.0")]
+    [InlineData("550 no such user", "550")]
+    [InlineData("250", "250")]
+    [InlineData("odd words", "")]
+    [InlineData("", "")]
+    public void The_codes_of_a_reply_without_its_words(string reply, string codes) => DeliveryWorker.CodesOf(reply).Should().Be(codes);
+
     // docs/08 BUG-333: a stranger's domains filled the outbound process with policies of thousands of mx lines, kept up to a year.
     [Fact]
     public void Mta_sts_policies_keep_a_bounded_number_of_mx_lines_and_domains()

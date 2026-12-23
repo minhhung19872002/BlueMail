@@ -194,14 +194,28 @@ public sealed class ComplianceWorker(IServiceScopeFactory scopes, ILogger<Compli
                 var hits = await store.ComplianceSearchAsync(rule.TenantId, mailboxes, node, DateTimeOffset.UtcNow.AddDays(-rule.Days), includeHidden: false, null, 5000, ct);
                 foreach (var g in hits.GroupBy(h => h.MailboxId))
                 {
-                    // The expunge itself keeps held messages and those inside KEEP_MIN (docs/00 D22).
-                    removed += (await store.ApplyAsync(PgMailStore.SystemAccess(rule.TenantId, g.Key), g.Select(h => h.MessageId).ToList(),
-                        new MessageChange { Expunge = true }, ct)).Messages;
+                    try
+                    {
+                        // The expunge itself keeps held messages and those inside KEEP_MIN (docs/00 D22).
+                        removed += (await store.ApplyAsync(PgMailStore.SystemAccess(rule.TenantId, g.Key), g.Select(h => h.MessageId).ToList(),
+                            new MessageChange { Expunge = true }, ct)).Messages;
+                    }
+                    catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+                    {
+                        log.LogError(ex, "Retention rule {Rule} failed in mailbox {Mailbox}; again at the next run", rule.Id, g.Key); // the others go on (BUG-499)
+                    }
                 }
             }
             catch (Application.Common.AppException ex)
             {
                 log.LogWarning("Retention rule {Rule} skipped: {Code}", rule.Id, ex.Code);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                // E.g. a search past the database's time limit: it stopped the rules of every organisation after it, and the removal of
+                // released mail and of expired exports, at every run (BUG-499).
+                log.LogError(ex, "Retention rule {Rule} failed; again at the next run", rule.Id);
+                continue;
             }
 
             await db.RetentionRules.IgnoreQueryFilters().Where(r => r.Id == rule.Id).ExecuteUpdateAsync(r => r

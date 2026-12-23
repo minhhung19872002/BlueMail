@@ -27,9 +27,14 @@ public static class DmarcTally
 
     public static string Name(DmarcPolicy p) => p.ToString().ToLowerInvariant();
 
-    /// <summary>"domain selector result" per signature, at most four (the report's auth_results/dkim).</summary>
+    /// <summary>
+    /// "domain selector result" per signature, at most four (the report's auth_results/dkim). Both names are the sender's text, unchecked
+    /// in a damaged signature: only signatures whose names could be DNS names are reported (BUG-498).
+    /// </summary>
     public static string DkimLines(IReadOnlyList<DkimResult> dkim) =>
-        string.Join('\n', dkim.Where(d => d.Domain is not null).Take(4).Select(d => $"{d.Domain!.ToLowerInvariant()} {d.Selector ?? ""} {d.AuthResultsValue}"));
+        string.Join('\n', dkim.Where(d => IsName(d.Domain) && (string.IsNullOrEmpty(d.Selector) || IsName(d.Selector))).Take(4).Select(d => $"{d.Domain!.ToLowerInvariant()} {d.Selector ?? ""} {d.AuthResultsValue}"));
+
+    private static bool IsName(string? s) => s is { Length: > 0 and <= 253 } && !s.Any(c => char.IsControl(c) || char.IsWhiteSpace(c) || char.IsSurrogate(c));
 
     public static async Task RecordAsync(BlueMailDbContext db, DateOnly day, DmarcOutcome dmarc, string sourceIp, string envelopeFrom,
         IReadOnlyList<DkimResult> dkim, SpfOutcome spf, CancellationToken ct)

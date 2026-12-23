@@ -54,6 +54,10 @@ public class Outgoing : TenantEntity
     public OutgoingStatus Status { get; set; }
     public DateTimeOffset SendAt { get; set; }
     public DateTimeOffset? ClaimedAt { get; set; }
+
+    /// <summary>Times it was taken to be submitted; more than one only after errors or a stop.</summary>
+    public int Attempts { get; set; }
+
     public DateTimeOffset? SubmittedAt { get; set; }
 
     /// <summary>RFC 5322 Message-ID, fixed when the send is requested so a retried submission is the same message.</summary>

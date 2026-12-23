@@ -23,6 +23,12 @@ public sealed class OutgoingDispatcher(IServiceScopeFactory scopes, BmSettings s
 {
     public static readonly TimeSpan Lease = TimeSpan.FromMinutes(2);
 
+    /// <summary>
+    /// About ten hours of trying, a lease each. One that failed for good (its text lost from storage, or one that ends the process) was
+    /// taken every two minutes for ever, and its sender only saw it "being sent" (BUG-496).
+    /// </summary>
+    internal const int MaxAttempts = 300;
+
     /// <summary>Processes due sends until none is left; returns how many were handled.</summary>
     public async Task<int> RunOnceAsync(CancellationToken ct)
     {
@@ -47,6 +53,11 @@ public sealed class OutgoingDispatcher(IServiceScopeFactory scopes, BmSettings s
         var row = await db.Outgoing.IgnoreQueryFilters().AsNoTracking().FirstAsync(o => o.Id == id, ct);
         try
         {
+            if (row.Attempts > MaxAttempts)
+            {
+                throw new ComposeException("send_failed");
+            }
+
             await SubmitAsync(scope.ServiceProvider, row, ct);
             await db.Outgoing.IgnoreQueryFilters().Where(o => o.Id == id && o.Status == OutgoingStatus.Submitting)
                 .ExecuteUpdateAsync(o => o.SetProperty(x => x.Status, OutgoingStatus.Submitted).SetProperty(x => x.SubmittedAt, DateTimeOffset.UtcNow)

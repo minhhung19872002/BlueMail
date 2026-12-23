@@ -122,7 +122,8 @@ public sealed class BlueIdErasureTests(StackFixture stack)
                 new BlueMail.Domain.Compliance.DataExport
                 {
                     Id = ownQueued, TenantId = tenant, Kind = BlueMail.Domain.Compliance.ExportKind.UserData, RequestedBy = user, SubjectUserId = user,
-                    Status = BlueMail.Domain.Compliance.JobStatus.Queued, CreatedAt = DateTimeOffset.UtcNow,
+                    // Being built elsewhere: a queued one was at times built by the test host's own worker before the erasure.
+                    Status = BlueMail.Domain.Compliance.JobStatus.Running, LockedUntil = DateTimeOffset.UtcNow.AddHours(1), CreatedAt = DateTimeOffset.UtcNow,
                 },
                 new BlueMail.Domain.Compliance.DataExport
                 {

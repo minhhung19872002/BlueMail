@@ -4980,6 +4980,10 @@ namespace BlueMail.Infrastructure.Persistence.Migrations
                     b.HasKey("Id")
                         .HasName("pk_outbound_recipients");
 
+                    b.HasIndex("LockedUntil")
+                        .HasDatabaseName("ix_outbound_recipients_locked_until")
+                        .HasFilter("locked_until IS NOT NULL");
+
                     b.HasIndex("OutboundMessageId", "Rcpt")
                         .IsUnique()
                         .HasDatabaseName("ix_outbound_recipients_outbound_message_id_rcpt");
@@ -5001,6 +5005,10 @@ namespace BlueMail.Infrastructure.Persistence.Migrations
                     b.Property<bool>("ArchiveThread")
                         .HasColumnType("boolean")
                         .HasColumnName("archive_thread");
+
+                    b.Property<int>("Attempts")
+                        .HasColumnType("integer")
+                        .HasColumnName("attempts");
 
                     b.Property<DateTimeOffset?>("ClaimedAt")
                         .HasColumnType("timestamp with time zone")

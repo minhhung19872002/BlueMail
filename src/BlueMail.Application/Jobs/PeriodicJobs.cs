@@ -127,7 +127,14 @@ public sealed class PeriodicJobs(IServiceScopeFactory scopes, ILogger<PeriodicJo
                 .Select(m => new { m.Id, m.TenantId }).FirstOrDefaultAsync(ct);
             if (mailbox is not null)
             {
-                total += await store.AutoArchiveAsync(mailbox.TenantId, mailbox.Id, days, 5000, ct);
+                try
+                {
+                    total += await store.AutoArchiveAsync(mailbox.TenantId, mailbox.Id, days, 5000, ct);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+                {
+                    log.LogError(ex, "AutoArchive of mailbox {Mailbox} failed; the others go on", mailbox.Id); // BUG-499
+                }
             }
         }
 

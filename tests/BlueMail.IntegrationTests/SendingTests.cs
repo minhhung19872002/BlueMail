@@ -992,6 +992,99 @@ public class SendingTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task A_delivery_that_fails_unexpectedly_counts_as_an_attempt_and_the_sender_is_told_in_the_end()
+    {
+        // BUG-494: the lease was left to expire each time: every 15 minutes for ever, 0 attempts, and no word to the sender.
+        await using var mx = new FakeMx();
+        var (msgId, rfcId) = await QueueExternal("lucas@acme.test", $"lost-{Guid.NewGuid().ToString("N")[..8]}@partner.test");
+        var message = await Db(db => db.OutboundMessages.IgnoreQueryFilters().SingleAsync(m => m.Id == msgId));
+        await stack.Api.Services.GetRequiredService<Amazon.S3.IAmazonS3>().DeleteObjectAsync(
+            BlueMail.MailStore.BlobStore.Bucket, BlueMail.MailStore.BlobStore.ObjectKey(message.TenantId, message.BlobSha256));
+
+        var now = DateTimeOffset.UtcNow;
+        await Worker(mx, () => now).RunOnceAsync(default);
+        var row = (await Recipients(msgId)).Single();
+        (row.Status, row.Attempts, row.LockedUntil).Should().Be((RecipientDeliveryStatus.Deferred, 1, null));
+        row.LastResponse.Should().StartWith("451 ");
+
+        now = now.AddDays(5).AddMinutes(1);
+        await Db(db => db.OutboundRecipients.IgnoreQueryFilters().Where(r => r.OutboundMessageId != msgId && (r.Status == RecipientDeliveryStatus.Queued || r.Status == RecipientDeliveryStatus.Deferred))
+            .ExecuteUpdateAsync(r => r.SetProperty(x => x.NextAttemptAt, now.AddDays(1)))); // only this one
+        await Worker(mx, () => now).RunOnceAsync(default);
+        row = (await Recipients(msgId)).Single();
+        row.Status.Should().Be(RecipientDeliveryStatus.Expired);
+        row.DsnSentAt.Should().NotBeNull();
+        (await Db(db => db.Messages.IgnoreQueryFilters().CountAsync(m => m.Subject == "Delivery Status Notification (Failure)" && m.InReplyTo == rfcId)))
+            .Should().Be(1, "told, though the message itself is gone");
+    }
+
+    [Fact]
+    public async Task A_failure_notice_that_could_not_be_delivered_comes_later()
+    {
+        // BUG-497: the row said "sender told" before the notice was in the mailbox; when that failed, nobody ever learned of the bounce.
+        await using var mx = new FakeMx();
+        var rcpt = $"gone-{Guid.NewGuid().ToString("N")[..8]}@partner.test";
+        mx.Rcpt[rcpt] = () => new SmtpReply(550, "5.1.1", "No such user");
+        var (msgId, rfcId) = await QueueExternal("lucas@acme.test", rcpt);
+        var user = await Db(db => db.OutboundMessages.IgnoreQueryFilters().Where(m => m.Id == msgId).Select(m => m.SenderUserId).SingleAsync());
+        var mailbox = await Db(db => db.Mailboxes.IgnoreQueryFilters().Where(m => m.OwnerId == user && m.DeletedAt == null).Select(m => m.Id).SingleAsync());
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        var now = DateTimeOffset.UtcNow;
+        var worker = Worker(mx, () => now);
+        Task<int> Notices() => Db(db => db.Messages.IgnoreQueryFilters().CountAsync(m => m.Subject == "Delivery Status Notification (Failure)" && m.InReplyTo == rfcId));
+        await using (await stack.RefuseWritesAsync(mailbox))
+        {
+            await worker.RunOnceAsync(default);
+        }
+
+        var row = (await Recipients(msgId)).Single();
+        (row.Status, row.DsnSentAt).Should().Be((RecipientDeliveryStatus.Bounced, null));
+        (await Notices()).Should().Be(0);
+
+        now = now.AddMinutes(16); // past the lease
+        await worker.SendOwedNoticesAsync(default);
+        (await Notices()).Should().Be(1);
+        row = (await Recipients(msgId)).Single();
+        (row.DsnSentAt is not null, row.LockedUntil).Should().Be((true, null));
+        now = now.AddMinutes(16);
+        await worker.SendOwedNoticesAsync(default);
+        (await Notices()).Should().Be(1, "told once");
+        mx.Received.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task An_outcome_the_database_refuses_is_stored_without_the_words_of_the_server()
+    {
+        // BUG-494: whatever is wrong with the stored words (BUG-488 was one case), "delivered" must not be lost: the message would go out again.
+        var tag = "boom" + Guid.NewGuid().ToString("N")[..8];
+        await using var mx = new FakeMx { FinalText = tag };
+        var (msgId, _) = await QueueExternal("lucas@acme.test", $"{tag}@partner.test");
+        await using var c = new Npgsql.NpgsqlConnection(stack.ConnectionString);
+        await c.OpenAsync();
+        async Task Sql(string sql)
+        {
+            await using var cmd = new Npgsql.NpgsqlCommand(sql, c);
+            await cmd.ExecuteNonQueryAsync();
+        }
+
+        await Sql($"""
+            CREATE FUNCTION mta.{tag}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'refused'; END $$;
+            CREATE TRIGGER {tag} BEFORE UPDATE ON mta.outbound_recipients FOR EACH ROW WHEN (NEW.last_response LIKE '%{tag}%') EXECUTE FUNCTION mta.{tag}();
+            """);
+        try
+        {
+            await Worker(mx, () => DateTimeOffset.UtcNow).RunOnceAsync(default);
+        }
+        finally
+        {
+            await Sql($"DROP TRIGGER {tag} ON mta.outbound_recipients; DROP FUNCTION mta.{tag}();");
+        }
+
+        var row = (await Recipients(msgId)).Single();
+        (row.Status, row.Attempts, row.LastResponse).Should().Be((RecipientDeliveryStatus.Delivered, 1, "250 2.0.0"));
+    }
+
+    [Fact]
     public async Task Large_outgoing_messages_wait_for_the_memory_budget()
     {
         // BUG-273: every domain of a large message read it in at once (32 in parallel), past the outbound container's memory.
@@ -1579,6 +1672,38 @@ public class SendingTests(StackFixture stack)
         var row = await Db(db => db.Outgoing.IgnoreQueryFilters().AsNoTracking().SingleAsync(o => o.Id == outgoingId));
         row.Status.Should().Be(OutgoingStatus.Failed, "the sender is told instead of a retry after every lease");
         (await Db(db => db.Messages.IgnoreQueryFilters().CountAsync(m => m.Subject == "Queued " + tag && m.MailboxId != sharedId))).Should().Be(0, "nothing went out");
+    }
+
+    [Fact]
+    public async Task A_send_that_never_gets_through_stops_and_goes_back_to_drafts()
+    {
+        // BUG-496: an error that lasts brought the row back after every lease for ever; its sender only saw it being sent.
+        using var tomas = await Client("tomas@acme.test");
+        var tag = Guid.NewGuid().ToString("N")[..6];
+        var ids = new List<Guid>();
+        foreach (var n in new[] { "last", "over" })
+        {
+            var d = await Data(await tomas.PostAsJsonAsync("/api/v1/mail/drafts", new
+            {
+                state = new { from = "tomas@acme.test", to = new[] { new { address = "amara@acme.test" } }, subject = n + tag, html = "<p>x</p>", attachments = Array.Empty<object>() },
+            }));
+            var s = await Data(await tomas.PostAsJsonAsync($"/api/v1/mail/drafts/{d.GetProperty("id").GetGuid()}/send", new { scheduleAt = DateTimeOffset.UtcNow.AddHours(1) }));
+            ids.Add(s.GetProperty("outgoingId").GetGuid());
+            var tries = OutgoingDispatcher.MaxAttempts - (n == "last" ? 1 : 0);
+            var id = ids[^1];
+            await Db(db => db.Outgoing.IgnoreQueryFilters().Where(o => o.Id == id).ExecuteUpdateAsync(o => o.SetProperty(x => x.Attempts, tries)));
+            await MakeDue(id);
+        }
+
+        await Dispatcher.RunOnceAsync(default);
+        async Task<Outgoing> Row(Guid id) => await Db(db => db.Outgoing.IgnoreQueryFilters().AsNoTracking().SingleAsync(o => o.Id == id));
+        (await Row(ids[0])).Status.Should().Be(OutgoingStatus.Submitted, "one more try is allowed");
+        var over = await Row(ids[1]);
+        (over.Status, over.Error).Should().Be((OutgoingStatus.Failed, "send_failed"));
+        var draft = await Db(db => db.Drafts.IgnoreQueryFilters().AsNoTracking().SingleAsync(x => x.Id == over.DraftId));
+        var labels = await Db(db => db.MessageLabels.IgnoreQueryFilters().Where(l => l.MessageId == draft.MessageId)
+            .Join(db.Labels.IgnoreQueryFilters(), l => l.LabelId, l => l.Id, (_, l) => l.SystemKey).ToListAsync());
+        labels.Should().Contain(BlueMail.Domain.Mail.SystemLabels.Drafts).And.NotContain(BlueMail.Domain.Mail.SystemLabels.Scheduled);
     }
 
     [Fact]

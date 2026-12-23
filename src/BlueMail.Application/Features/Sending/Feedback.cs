@@ -362,6 +362,7 @@ public sealed class FeedbackProcessor(IServiceProvider sp, BlueMailDbContext db,
         }
         else
         {
+            var told = new List<OutboundRecipient>();
             foreach (var r in report.Recipients.Where(r => r.Action == "failed" && r.Status.StartsWith('5') && allowed.Contains(r.Address)))
             {
                 var row = await db.OutboundRecipients.IgnoreQueryFilters()
@@ -371,15 +372,17 @@ public sealed class FeedbackProcessor(IServiceProvider sp, BlueMailDbContext db,
                     continue;
                 }
 
-                if (await RecordAsync(msg, FeedbackKind.AsyncBounce, row.Rcpt, r.Status, r.Diagnostic, report.ReportingMta, ct) == 0)
+                // The same bounce again: nothing to do once its sender knows. When telling them failed, the MX answered "try later" and this
+                // is that second try; it was taken for a repeat and the sender never learned of the bounce (BUG-497).
+                if (await RecordAsync(msg, FeedbackKind.AsyncBounce, row.Rcpt, r.Status, r.Diagnostic, report.ReportingMta, ct) == 0 && row.DsnSentAt is not null)
                 {
-                    continue; // the same bounce again
+                    continue;
                 }
 
                 recorded++;
+                told.Add(row);
                 row.Status = RecipientDeliveryStatus.Bounced;
                 row.LastResponse = Truncate($"{r.Status} (late bounce) {r.Diagnostic}", 1000);
-                row.DsnSentAt ??= DateTimeOffset.UtcNow;
                 db.MailLog.Add(new Domain.Admin.MailLogEntry
                 {
                     TenantId = msg.TenantId, Direction = Domain.Admin.MailDirection.Outbound, RfcMessageId = msg.RfcMessageId, EnvelopeFrom = msg.EnvelopeFrom,
@@ -396,6 +399,13 @@ public sealed class FeedbackProcessor(IServiceProvider sp, BlueMailDbContext db,
             if (recorded > 0)
             {
                 await DeliverToSenderAsync(msg, raw, authResultsJson, attachmentStatus, ct);
+                foreach (var row in told)
+                {
+                    row.DsnSentAt ??= DateTimeOffset.UtcNow;
+                    row.LockedUntil = null; // nor one owed for the refusal while sending
+                }
+
+                await db.SaveChangesAsync(ct);
             }
             else if (msg.NotifySuccess && await FirstReceiptAsync(msg, report.Recipients
                          .Where(r => r.Action is "delivered" or "relayed" or "expanded" && allowed.Contains(r.Address)).Select(r => r.Address), ct))

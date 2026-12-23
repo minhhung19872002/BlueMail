@@ -124,6 +124,7 @@
   "error.invalid_recipient": "This address is not valid: {address}",
   "error.attachment_missing": "An attachment is no longer available. Remove it and attach it again.",
   "error.mailbox_gone": "The mailbox of this send no longer exists.",
+  "error.send_failed": "The message could not be sent after many tries. It is back in Drafts.",
   "error.mailbox_access_reduced": "You no longer have full access to the mailbox of this send.",
   "error.spam_threshold_range": "The spam threshold must be between 1 and 30.",
   "error.reject_threshold_above_spam": "The reject threshold must be higher than the spam threshold.",

@@ -42,48 +42,55 @@ public sealed class DmarcReportSender(IServiceScopeFactory scopes, DnsClient dns
                 continue;
             }
 
-            var batch = rows.GroupBy(r => (r.Day, r.PolicyDomain)).Single();
-            var targets = new List<string>();
-            foreach (var to in await RuaAsync(batch.Key.PolicyDomain, ct))
+            try
             {
-                bool accepts;
-                try
+                var targets = new List<string>();
+                foreach (var to in await RuaAsync(key.PolicyDomain, ct))
                 {
-                    accepts = await AcceptsAsync(batch.Key.PolicyDomain, to, Txt, ct);
-                }
-                catch (Exception e) when (!ct.IsCancellationRequested)
-                {
-                    // The address is the domain owner's text: a lookup it breaks skips that address, never the run (BUG-154).
-                    log.LogWarning(e, "DMARC report for {Domain}: could not check {Target}", batch.Key.PolicyDomain, to);
-                    continue;
-                }
-
-                if (accepts)
-                {
-                    targets.Add(to);
-                }
-                else
-                {
-                    log.LogInformation("DMARC report for {Domain} not sent to {Target}: that domain has not agreed (RFC 7489 7.1)", batch.Key.PolicyDomain, to);
-                }
-            }
-
-            if (targets.Count > 0)
-            {
-                var (xml, reportId) = Build(scope.ServiceProvider.GetRequiredService<BmSettings>(), batch.Key.Day, batch.Key.PolicyDomain, batch.ToList());
-                foreach (var to in targets)
-                {
+                    bool accepts;
                     try
                     {
-                        await DeliverAsync(scope.ServiceProvider, db, to, batch.Key.PolicyDomain, batch.Key.Day, reportId, xml, ct);
-                        sent++;
+                        accepts = await AcceptsAsync(key.PolicyDomain, to, Txt, ct);
                     }
-                    // One target's failure never holds back the others (BUG-154).
                     catch (Exception e) when (!ct.IsCancellationRequested)
                     {
-                        log.LogWarning(e, "DMARC report for {Domain} to {Target} failed", batch.Key.PolicyDomain, to);
+                        // The address is the domain owner's text: a lookup it breaks skips that address, never the run (BUG-154).
+                        log.LogWarning(e, "DMARC report for {Domain}: could not check {Target}", key.PolicyDomain, to);
+                        continue;
+                    }
+
+                    if (accepts)
+                    {
+                        targets.Add(to);
+                    }
+                    else
+                    {
+                        log.LogInformation("DMARC report for {Domain} not sent to {Target}: that domain has not agreed (RFC 7489 7.1)", key.PolicyDomain, to);
                     }
                 }
+
+                if (targets.Count > 0)
+                {
+                    var (xml, reportId) = Build(scope.ServiceProvider.GetRequiredService<BmSettings>(), key.Day, key.PolicyDomain, rows);
+                    foreach (var to in targets)
+                    {
+                        try
+                        {
+                            await DeliverAsync(scope.ServiceProvider, db, to, key.PolicyDomain, key.Day, reportId, xml, ct);
+                            sent++;
+                        }
+                        // One target's failure never holds back the others (BUG-154).
+                        catch (Exception e) when (!ct.IsCancellationRequested)
+                        {
+                            log.LogWarning(e, "DMARC report for {Domain} to {Target} failed", key.PolicyDomain, to);
+                        }
+                    }
+                }
+            }
+            // One domain's report never holds back the others: this one stayed first in line for ever (BUG-498).
+            catch (Exception e) when (!ct.IsCancellationRequested)
+            {
+                log.LogError(e, "DMARC report for {Domain} was not made", key.PolicyDomain);
             }
 
             var at = options.Clock();
@@ -134,6 +141,8 @@ public sealed class DmarcReportSender(IServiceScopeFactory scopes, DnsClient dns
     /// <summary>The aggregate report (RFC 7489 Appendix C) of one day for one policy domain, and its report id.</summary>
     public static (string Xml, string ReportId) Build(BmSettings settings, DateOnly day, string domain, IReadOnlyList<DmarcReportRow> rows)
     {
+        // The names are strangers' text, and XML has no way to write most control characters: the writer throws (BUG-498).
+        static string X(string v) => v.All(System.Xml.XmlConvert.IsXmlChar) ? v : string.Concat(v.Where(System.Xml.XmlConvert.IsXmlChar));
         var org = settings.MailHostname[(settings.MailHostname.IndexOf('.') + 1)..];
         var reportId = $"{day:yyyyMMdd}-{domain}@{org}";
         var begin = new DateTimeOffset(day.ToDateTime(TimeOnly.MinValue), TimeSpan.Zero).ToUnixTimeSeconds();
@@ -164,17 +173,17 @@ public sealed class DmarcReportSender(IServiceScopeFactory scopes, DnsClient dns
             foreach (var line in g.Key.DkimResults.Split('\n', StringSplitOptions.RemoveEmptyEntries))
             {
                 var parts = line.Split(' ');
-                var dkim = new XElement("dkim", new XElement("domain", parts[0]));
+                var dkim = new XElement("dkim", new XElement("domain", X(parts[0])));
                 if (parts.Length > 2 && parts[1].Length > 0)
                 {
-                    dkim.Add(new XElement("selector", parts[1]));
+                    dkim.Add(new XElement("selector", X(parts[1])));
                 }
 
                 dkim.Add(new XElement("result", parts[^1]));
                 auth.Add(dkim);
             }
 
-            auth.Add(new XElement("spf", new XElement("domain", g.Key.SpfDomain), new XElement("scope", "mfrom"), new XElement("result", g.Key.SpfResult)));
+            auth.Add(new XElement("spf", new XElement("domain", X(g.Key.SpfDomain)), new XElement("scope", "mfrom"), new XElement("result", g.Key.SpfResult)));
             feedback.Add(new XElement("record",
                 new XElement("row",
                     new XElement("source_ip", g.Key.SourceIp),
@@ -183,7 +192,7 @@ public sealed class DmarcReportSender(IServiceScopeFactory scopes, DnsClient dns
                         new XElement("disposition", g.Key.Disposition),
                         new XElement("dkim", g.Key.DkimAligned ? "pass" : "fail"),
                         new XElement("spf", g.Key.SpfAligned ? "pass" : "fail"))),
-                new XElement("identifiers", new XElement("header_from", g.Key.HeaderFrom)),
+                new XElement("identifiers", new XElement("header_from", X(g.Key.HeaderFrom))),
                 auth));
         }
 

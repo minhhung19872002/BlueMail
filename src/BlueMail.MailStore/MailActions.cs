@@ -687,7 +687,7 @@ public sealed partial class PgMailStore
     {
         var seconds = lease.TotalSeconds;
         var claimed = await db.Database.SqlQuery<Guid>($"""
-            UPDATE mail.outgoing SET status = 'SUBMITTING', claimed_at = now(), updated_at = now()
+            UPDATE mail.outgoing SET status = 'SUBMITTING', attempts = attempts + 1, claimed_at = now(), updated_at = now()
             WHERE id = (
                 SELECT id FROM mail.outgoing
                 WHERE deleted_at IS NULL AND (

@@ -474,6 +474,7 @@ internal sealed class OutboundRecipientConfig : IEntityTypeConfiguration<Outboun
         b.Property(x => x.LastIp).HasMaxLength(45);
         b.Property(x => x.LastResponse).HasMaxLength(1000);
         b.HasIndex(x => new { x.Status, x.NextAttemptAt });   // the SKIP LOCKED pick-up
+        b.HasIndex(x => x.LockedUntil).HasFilter("locked_until IS NOT NULL"); // failure notices still owed (BUG-497)
         b.HasIndex(x => new { x.OutboundMessageId, x.Rcpt }).IsUnique();
         b.HasOne<OutboundMessage>().WithMany().HasForeignKey(x => x.OutboundMessageId).OnDelete(DeleteBehavior.Cascade);
     }

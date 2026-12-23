@@ -56,6 +56,28 @@ public sealed class DmarcReportBuildTests
     }
 
     [Fact]
+    public void Names_xml_cannot_hold_do_not_stop_the_report()
+    {
+        // BUG-498: d= and s= of a damaged signature are any text; one control character made the XML writer throw, and the domain stayed
+        // first in line: no DMARC report of that day or a later one was ever sent.
+        const string bad = "a\u0001b\uFFFE";
+        var row = Row(1, "203.0.113.9", 1, false, false);
+        (row.DkimResults, row.SpfDomain, row.HeaderFrom) = ($"{bad}.test {bad} fail", bad + ".test", bad + ".test");
+        var (xml, _) = DmarcReportSender.Build(Settings, row.Day, "doitac.test", [row]);
+        var record = XDocument.Parse(xml).Root!.Element("record")!;
+        record.Descendants("domain").Select(e => e.Value).Should().Equal("ab.test", "ab.test");
+        record.Descendants("selector").Single().Value.Should().Be("ab");
+
+        DmarcTally.DkimLines([
+            new BlueMail.Dkim.DkimResult(BlueMail.Dkim.DkimStatus.PermError, "x.test", bad, null, ""),
+            new BlueMail.Dkim.DkimResult(BlueMail.Dkim.DkimStatus.PermError, "bank.test s1 pass\nx.test", "s", null, ""),
+            new BlueMail.Dkim.DkimResult(BlueMail.Dkim.DkimStatus.PermError, "x.test", new string('s', 5000), null, ""),
+            new BlueMail.Dkim.DkimResult(BlueMail.Dkim.DkimStatus.PermError, "x.test", "", null, ""),
+            new BlueMail.Dkim.DkimResult(BlueMail.Dkim.DkimStatus.Pass, "X.test", "s1", null, ""),
+        ]).Should().Be("x.test  permerror\nx.test s1 pass");
+    }
+
+    [Fact]
     public void Only_mailto_targets_count_and_a_size_limit_is_dropped()
     {
         DmarcReportSender.Targets(["mailto:dmarc@doitac.test!10m", "https://x.test/r", "mailto:Agg%40x@khach.test", "mailto:DMARC@doitac.test", "mailto:a,b@x.test",

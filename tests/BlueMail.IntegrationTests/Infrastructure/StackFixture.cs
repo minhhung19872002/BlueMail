@@ -183,6 +183,30 @@ public sealed class StackFixture : IAsyncLifetime
         return dir?.FullName ?? throw new InvalidOperationException("Repository root not found.");
     }
 
+    /// <summary>Every write to one mailbox fails until the result is disposed (a database problem that touches one mailbox only).</summary>
+    public async Task<IAsyncDisposable> RefuseWritesAsync(Guid mailbox)
+    {
+        var name = "refuse_" + Guid.NewGuid().ToString("N")[..12];
+        await SqlAsync($$"""
+            CREATE FUNCTION mail.{{name}}() RETURNS trigger LANGUAGE plpgsql AS $f$ BEGIN RAISE EXCEPTION 'refused'; END $f$;
+            CREATE TRIGGER {{name}} BEFORE UPDATE ON mail.mailboxes FOR EACH ROW WHEN (NEW.id = '{{mailbox}}') EXECUTE FUNCTION mail.{{name}}();
+            """);
+        return new Undo(() => SqlAsync($"DROP TRIGGER {name} ON mail.mailboxes; DROP FUNCTION mail.{name}();"));
+    }
+
+    private async Task SqlAsync(string sql)
+    {
+        await using var c = new Npgsql.NpgsqlConnection(ConnectionString);
+        await c.OpenAsync();
+        await using var cmd = new Npgsql.NpgsqlCommand(sql, c);
+        await cmd.ExecuteNonQueryAsync();
+    }
+
+    private sealed class Undo(Func<Task> undo) : IAsyncDisposable
+    {
+        public async ValueTask DisposeAsync() => await undo();
+    }
+
     public AsyncServiceScope ApiScope() => Api.Services.CreateAsyncScope();
 
     /// <summary>The dev Dovecot of doitac.test on the host: 55993, or BM_TEST_DOITAC_IMAP_PORT where Windows reserves that port.</summary>

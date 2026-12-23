@@ -159,6 +159,41 @@ public class OrganizeTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task A_snooze_that_cannot_wake_is_tried_again_and_holds_up_nobody_elses()
+    {
+        // BUG-495: it was marked woken before its messages moved (they stayed in Snoozed for ever), and the error ended the whole round.
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        const string stuck = "kenji@bluemail.test";
+        const string other = "tuan@bluemail.test";
+        var threads = new List<(Guid Message, Guid Thread)>();
+        foreach (var (who, seconds) in new[] { (stuck, -20), (other, -10) })
+        {
+            using var api = await Client(who);
+            var m = await Receive(who, $"From: c@partner.test\nTo: {who}\nSubject: wake {tag}\nMessage-ID: <w{seconds}{tag}@t>\n\nx\n");
+            (await api.PostAsJsonAsync("/api/v1/mail/actions", new { action = "snooze", threadIds = new[] { m.Thread }, snoozeUntil = DateTimeOffset.UtcNow.AddHours(3) })).EnsureSuccessStatusCode();
+            await Db(db => db.Snoozes.IgnoreQueryFilters().Where(x => x.ThreadId == m.Thread).ExecuteUpdateAsync(x => x.SetProperty(y => y.UntilAt, DateTimeOffset.UtcNow.AddSeconds(seconds))));
+            threads.Add((m.Message, m.Thread));
+        }
+
+        var (first, second) = (threads[0], threads[1]);
+        var mailbox = await Db(db => db.Messages.IgnoreQueryFilters().Where(m => m.Id == first.Message).Select(m => m.MailboxId).SingleAsync());
+        var worker = stack.Api.Services.GetRequiredService<MailMaintenanceWorker>();
+        await using (await stack.RefuseWritesAsync(mailbox))
+        {
+            await worker.WakeDueAsync(default);
+        }
+
+        (await Labels(second.Message)).Should().Contain(SystemLabels.Inbox).And.NotContain(SystemLabels.Snoozed);
+        var row = await Db(db => db.Snoozes.IgnoreQueryFilters().AsNoTracking().SingleAsync(x => x.ThreadId == first.Thread));
+        row.Status.Should().Be(SnoozeStatus.Active);
+        row.UntilAt.Should().BeAfter(DateTimeOffset.UtcNow.AddMinutes(3));
+
+        await Db(db => db.Snoozes.IgnoreQueryFilters().Where(x => x.Id == row.Id).ExecuteUpdateAsync(x => x.SetProperty(y => y.UntilAt, DateTimeOffset.UtcNow.AddSeconds(-1))));
+        await worker.WakeDueAsync(default);
+        (await Labels(first.Message)).Should().Contain(SystemLabels.Inbox).And.NotContain(SystemLabels.Snoozed);
+    }
+
+    [Fact]
     public async Task Muted_conversation_stays_archived_unless_addressed_to_me_and_snooze_comes_back()
     {
         var tag = Guid.NewGuid().ToString("N")[..8];

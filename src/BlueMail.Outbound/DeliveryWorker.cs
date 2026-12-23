@@ -61,6 +61,8 @@ public sealed class DeliveryWorker(
     private readonly ConcurrentDictionary<string, Queue<DateTimeOffset>> _domainRate = new(StringComparer.OrdinalIgnoreCase);
     private List<DestinationLimit>? _limits;
 
+    private DateTimeOffset _lastOwed;
+
     /// <summary>One pass over due recipients. Returns how many recipients were attempted.</summary>
     public async Task<int> RunOnceAsync(CancellationToken ct)
     {
@@ -68,6 +70,12 @@ public sealed class DeliveryWorker(
         var db = scope.ServiceProvider.GetRequiredService<BlueMailDbContext>();
         _limits ??= await db.DestinationLimits.AsNoTracking().ToListAsync(ct);
         var now = options.Clock();
+        if (now - _lastOwed >= TimeSpan.FromMinutes(1))
+        {
+            _lastOwed = now;
+            await SendOwedNoticesAsync(ct);
+        }
+
         var batch = await db.Database.SqlQuery<ClaimedRow>($"""
             UPDATE mta.outbound_recipients r SET locked_until = {now + options.Lease}
             WHERE r.id IN (
@@ -94,11 +102,40 @@ public sealed class DeliveryWorker(
                 }
                 catch (Exception e) when (e is not OperationCanceledException || !token.IsCancellationRequested)
                 {
-                    // Unexpected failure (e.g. S3 unreachable): leave the lease to expire and try again later.
                     log.LogError(e, "Delivery of {Message} to {Domain} failed unexpectedly", g.Key.MessageId, g.Key.Domain);
+                    await CountFailureAsync(g.Key.MessageId, g.ToList(), token);
                 }
             });
         return batch.Count;
+    }
+
+    /// <summary>
+    /// An attempt that ended in an unexpected error (e.g. storage unreachable) is one like any other: only leaving its lease to expire
+    /// meant every 15 minutes forever when the error lasts, never given up, and the sender never told (BUG-494).
+    /// </summary>
+    private async Task CountFailureAsync(Guid messageId, List<Claimed> rcpts, CancellationToken ct)
+    {
+        try
+        {
+            await using var scope = scopes.CreateAsyncScope();
+            var db = scope.ServiceProvider.GetRequiredService<BlueMailDbContext>();
+            var msg = await db.OutboundMessages.AsNoTracking().IgnoreQueryFilters().FirstAsync(m => m.Id == messageId, ct);
+            var outcome = Outcome.Deferred("451 4.3.0 local problem while sending", null, null, null);
+            await RecordAsync(scope.ServiceProvider, msg, [.. (await UnrecordedAsync(db, rcpts, ct)).Select(r => (r, outcome))], ct);
+        }
+        catch (Exception e) when (e is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            log.LogError(e, "The failed attempt for {Message} was not recorded; its lease expires", messageId); // the database itself is away
+        }
+    }
+
+    /// <summary>Those of the claimed recipients whose outcome is not stored yet (storing it ends the lease).</summary>
+    private static async Task<List<Claimed>> UnrecordedAsync(BlueMailDbContext db, List<Claimed> rcpts, CancellationToken ct)
+    {
+        var ids = rcpts.ConvertAll(r => r.Id);
+        var open = await db.OutboundRecipients.IgnoreQueryFilters().Where(r => ids.Contains(r.Id) && r.LockedUntil != null
+            && (r.Status == RecipientDeliveryStatus.Queued || r.Status == RecipientDeliveryStatus.Deferred)).Select(r => r.Id).ToListAsync(ct);
+        return rcpts.FindAll(r => open.Contains(r.Id));
     }
 
     private sealed record ClaimedRow(long Id, Guid MessageId, Guid TenantId, string Rcpt, string Domain, int Attempts);
@@ -223,7 +260,19 @@ public sealed class DeliveryWorker(
                 results = await AttemptAsync(domain, msg, await ReadMessageAsync(sp, msg, ct), rcpts.Select(r => r.Rcpt).ToList(), source, ct);
             }
 
-            await RecordAsync(sp, msg, rcpts.Select(r => (r, results[r.Rcpt])).ToList(), ct);
+            try
+            {
+                await RecordAsync(sp, msg, rcpts.Select(r => (r, results[r.Rcpt])).ToList(), ct);
+            }
+            catch (Exception e) when (e is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                // The receiver may have the message: without the outcome it is sent again. Once more, with the reply's codes only (BUG-494).
+                log.LogError(e, "The outcome of {Message} to {Domain} was not stored; storing it without the reply's words", messageId, domain);
+                await using var again = scopes.CreateAsyncScope();
+                var left = await UnrecordedAsync(again.ServiceProvider.GetRequiredService<BlueMailDbContext>(), rcpts, ct);
+                await RecordAsync(again.ServiceProvider, msg, [.. left.Select(r => (r, results[r.Rcpt] with { Response = CodesOf(results[r.Rcpt].Response), Mx = null }))], ct);
+            }
+
             var handedOver = results.Values.Count(o => o.Status == RecipientDeliveryStatus.Delivered);
             if (source.Id is { } ipId && handedOver > 0)
             {
@@ -529,6 +578,7 @@ public sealed class DeliveryWorker(
         var now = options.Clock();
         var dsnFailed = new List<DsnRecipient>();
         var dsnDelayed = new List<DsnRecipient>();
+        var owed = new List<OutboundRecipient>();
         foreach (var (r, o) in outcomes)
         {
             var attempts = r.Attempts + 1;
@@ -559,7 +609,8 @@ public sealed class DeliveryWorker(
             if (status is RecipientDeliveryStatus.Bounced or RecipientDeliveryStatus.Expired && row.DsnSentAt is null && !msg.IsNotification)
             {
                 dsnFailed.Add(dsn);
-                row.DsnSentAt = now;
+                owed.Add(row);
+                row.LockedUntil = now + options.Lease; // a notice is owed: SendOwedNoticesAsync sends it when this process does not
             }
             else if (status == RecipientDeliveryStatus.Deferred && row.DelayNoticeAt is null && now - msg.CreatedAt >= RetrySchedule.DelayNoticeAfter && !msg.IsNotification)
             {
@@ -600,15 +651,81 @@ public sealed class DeliveryWorker(
         }
 
         await db.SaveChangesAsync(ct);
-        if (dsnFailed.Count > 0)
+        try
         {
-            await NotifyAsync(sp, msg, dsnFailed, ct);
+            if (dsnFailed.Count > 0)
+            {
+                await NotifyAsync(sp, msg, dsnFailed, ct);
+                await NoticeSentAsync(db, owed.ConvertAll(r => r.Id), ct);
+            }
+
+            if (dsnDelayed.Count > 0)
+            {
+                await NotifyAsync(sp, msg, dsnDelayed, ct);
+            }
+        }
+        catch (Exception e) when (e is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            log.LogError(e, "The notice about {Message} was not delivered to its sender", msg.Id);
+        }
+    }
+
+    private Task NoticeSentAsync(BlueMailDbContext db, List<long> rows, CancellationToken ct)
+    {
+        var now = options.Clock();
+        return db.OutboundRecipients.IgnoreQueryFilters().Where(r => rows.Contains(r.Id))
+            .ExecuteUpdateAsync(r => r.SetProperty(x => x.DsnSentAt, now).SetProperty(x => x.LockedUntil, (DateTimeOffset?)null), ct);
+    }
+
+    private sealed record OwedRow(long Id, Guid MessageId);
+
+    /// <summary>
+    /// Failure notices whose delivery failed or was cut off. The row said "told" before the notice was in the mailbox, so its sender never
+    /// learned that the message did not arrive (BUG-497). A row owes one while it has a final status and a lease.
+    /// </summary>
+    internal async Task<int> SendOwedNoticesAsync(CancellationToken ct)
+    {
+        await using var scope = scopes.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<BlueMailDbContext>();
+        var now = options.Clock();
+        var claimed = await db.Database.SqlQuery<OwedRow>($"""
+            UPDATE mta.outbound_recipients r SET locked_until = {now + options.Lease}
+            WHERE r.id IN (
+                SELECT id FROM mta.outbound_recipients
+                WHERE status IN ('BOUNCED', 'EXPIRED') AND locked_until < {now}
+                ORDER BY locked_until
+                LIMIT {options.BatchSize}
+                FOR UPDATE SKIP LOCKED)
+            RETURNING r.id, r.outbound_message_id AS message_id
+            """).ToListAsync(ct);
+        foreach (var g in claimed.GroupBy(c => c.MessageId))
+        {
+            try
+            {
+                await using var own = scopes.CreateAsyncScope();
+                var data = own.ServiceProvider.GetRequiredService<BlueMailDbContext>();
+                var ids = g.Select(x => x.Id).ToList();
+                var msg = await data.OutboundMessages.AsNoTracking().IgnoreQueryFilters().FirstAsync(m => m.Id == g.Key, ct);
+                var rows = await data.OutboundRecipients.AsNoTracking().IgnoreQueryFilters().Where(r => ids.Contains(r.Id)).ToListAsync(ct);
+                if (rows.TrueForAll(r => now - r.NextAttemptAt < RetrySchedule.GiveUpAfter))
+                {
+                    await NotifyAsync(own.ServiceProvider, msg, rows.ConvertAll(r => new DsnRecipient(r.Rcpt, DsnAction.Failed,
+                        StatusCode(r.LastResponse ?? "", r.Status), r.LastMx, r.LastResponse ?? "", now)), ct);
+                }
+                else
+                {
+                    log.LogError("The notice about {Message} is given up", g.Key);
+                }
+
+                await NoticeSentAsync(data, ids, ct);
+            }
+            catch (Exception e) when (e is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                log.LogError(e, "The notice about {Message} still cannot be delivered to its sender", g.Key);
+            }
         }
 
-        if (dsnDelayed.Count > 0)
-        {
-            await NotifyAsync(sp, msg, dsnDelayed, ct);
-        }
+        return claimed.Count;
     }
 
     /// <summary>The message in one array: the blob is <see cref="OutboundMessage.Size"/> bytes (no stream buffer plus a copy, BUG-273).</summary>
@@ -619,6 +736,15 @@ public sealed class DeliveryWorker(
         return raw.Length == raw.Capacity && raw.TryGetBuffer(out var whole) && whole.Offset == 0 && whole.Count == whole.Array!.Length
             ? whole.Array
             : raw.ToArray();
+    }
+
+    /// <summary>"250 2.0.0" of "250 2.0.0 queued as …".</summary>
+    internal static string CodesOf(string response)
+    {
+        var parts = response.Split(' ', 3);
+        return parts.Length > 1 && parts[1].Length <= 11 && parts[1].All(c => char.IsAsciiDigit(c) || c == '.')
+            ? parts[0] + " " + parts[1]
+            : parts[0].Length == 3 && parts[0].All(char.IsAsciiDigit) ? parts[0] : "";
     }
 
     private static string StatusCode(string response, RecipientDeliveryStatus status)
@@ -648,7 +774,7 @@ public sealed class DeliveryWorker(
                 return;
             }
 
-            var forwarded = await ReadMessageAsync(sp, msg, ct);
+            var forwarded = await OriginalAsync(sp, msg, ct);
             var dsnId = $"dsn-{Guid.NewGuid():N}@{options.Helo}";
             var bounce = DsnBuilder.Build(options.Helo, originalSender, null, MimeSubject(forwarded), msg.RfcMessageId, DsnBuilder.HeadersOf(forwarded), rcpts, msg.CreatedAt,
                 dsnId, options.Clock());
@@ -668,7 +794,7 @@ public sealed class DeliveryWorker(
             return;
         }
 
-        var original = await ReadMessageAsync(sp, msg, ct);
+        var original = await OriginalAsync(sp, msg, ct);
         var subject = MimeSubject(original);
         var delayed = rcpts.All(r => r.Action == DsnAction.Delayed);
         var id = $"dsn-{(delayed ? "d" : "f")}-{Guid.NewGuid():N}@{options.Helo}";
@@ -676,6 +802,20 @@ public sealed class DeliveryWorker(
             options.Clock());
         await OutgoingDispatcher.DeliverRawAsync(sp.GetRequiredService<PgMailStore>(), msg.TenantId, dsn,
             new MailboxDelivery(mailbox.Value, [SystemLabels.Inbox, SystemLabels.CategoryUpdates]), ct);
+    }
+
+    /// <summary>The message for its notice; empty when storage lost it: the sender is told all the same, without its headers (BUG-494).</summary>
+    private async Task<byte[]> OriginalAsync(IServiceProvider sp, OutboundMessage msg, CancellationToken ct)
+    {
+        try
+        {
+            return await ReadMessageAsync(sp, msg, ct);
+        }
+        catch (Exception e) when (e is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            log.LogWarning(e, "The notice about {Message} goes without its headers", msg.Id);
+            return [];
+        }
     }
 
     private static string MimeSubject(byte[] raw)

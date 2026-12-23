@@ -162,6 +162,16 @@ public partial class DeliverabilityTests(StackFixture stack)
             Diagnostic-Code: smtp; 550 5.1.1 mailbox removed
             --b--
             """);
+        // BUG-497: when the sender's mailbox cannot take it, the MX answers "try later"; the second try was taken for a repeat.
+        var mailbox = await Db(db => db.Mailboxes.IgnoreQueryFilters().Where(m => m.OwnerId == queued.SenderUserId && m.DeletedAt == null).Select(m => m.Id).SingleAsync());
+        await using (await stack.RefuseWritesAsync(mailbox))
+        {
+            await using var scope = stack.ApiScope();
+            var first = () => scope.ServiceProvider.GetRequiredService<FeedbackProcessor>()
+                .HandleAsync(dsn, verp.DecodeTarget(verp.Encode(queued.Id, "acme.test", "partner.test")), default);
+            await first.Should().ThrowAsync<Npgsql.PostgresException>();
+        }
+
         await using (var scope = stack.ApiScope())
         {
             var processor = scope.ServiceProvider.GetRequiredService<FeedbackProcessor>();

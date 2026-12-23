@@ -716,7 +716,18 @@ public class ComplianceMigrationTests(StackFixture stack)
         var fresh = await DeliverAsync("tuan@bluemail.test", "lưu trữ " + tag, DateTimeOffset.UtcNow, SystemLabels.Inbox);
         var rule = (await Data(await admin.PostAsJsonAsync("/api/v1/admin/compliance/retention",
             new { name = "Xoá sau 1 năm", action = "DELETE_AFTER", days = 365, query = "subject:" + tag, isEnabled = true }))).GetGuid();
-        await stack.Api.Services.GetRequiredService<ComplianceWorker>().HousekeepingAsync(default);
+        // BUG-499: a rule that failed (here: the database refuses one mailbox) ended the run, and with it every other rule's.
+        var stuck = await DeliverAsync("mei@bluemail.test", "kẹt s" + tag, DateTimeOffset.UtcNow.AddDays(-400), SystemLabels.Inbox);
+        var stuckRule = (await Data(await admin.PostAsJsonAsync("/api/v1/admin/compliance/retention",
+            new { name = "Kẹt", action = "DELETE_AFTER", days = 365, query = "subject:s" + tag, isEnabled = true }))).GetGuid();
+        await Db(db => db.RetentionRules.IgnoreQueryFilters().Where(r => r.Id == stuckRule).ExecuteUpdateAsync(r => r.SetProperty(x => x.CreatedAt, DateTimeOffset.UtcNow.AddDays(-1))));
+        await using (await stack.RefuseWritesAsync((await Who("mei@bluemail.test")).Mailbox))
+        {
+            await stack.Api.Services.GetRequiredService<ComplianceWorker>().HousekeepingAsync(default);
+        }
+
+        (await State(stuck)).Expunged.Should().BeNull();
+        (await admin.DeleteAsync($"/api/v1/admin/compliance/retention/{stuckRule}")).EnsureSuccessStatusCode();
         (await State(ancient)).Expunged.Should().NotBeNull();
         (await State(fresh)).Expunged.Should().BeNull();
         (await Data(await admin.GetAsync("/api/v1/admin/compliance/retention"))).EnumerateArray()

@@ -43,10 +43,9 @@ public sealed class SnoozeService(BlueMailDbContext db, PgMailStore store)
     /// <summary>Unsnooze now (by the user, at the time, or because new mail arrived): back in the Inbox, newest message unread.</summary>
     public async Task WakeAsync(MailboxAccess access, IReadOnlyCollection<Guid> threadIds, SnoozeStatus status, CancellationToken ct)
     {
-        var n = await db.Snoozes.IgnoreQueryFilters()
-            .Where(s => s.MailboxId == access.MailboxId && threadIds.Contains(s.ThreadId) && s.Status == SnoozeStatus.Active)
-            .ExecuteUpdateAsync(s => s.SetProperty(x => x.Status, status).SetProperty(x => x.WokenAt, DateTimeOffset.UtcNow), ct);
-        if (n == 0)
+        var active = await db.Snoozes.IgnoreQueryFilters()
+            .Where(s => s.MailboxId == access.MailboxId && threadIds.Contains(s.ThreadId) && s.Status == SnoozeStatus.Active).Select(s => s.Id).ToListAsync(ct);
+        if (active.Count == 0)
         {
             return; // another worker or request already did it
         }
@@ -57,6 +56,11 @@ public sealed class SnoozeService(BlueMailDbContext db, PgMailStore store)
             .Where(m => m.TenantId == access.TenantId && m.MailboxId == access.MailboxId && threadIds.Contains(m.ThreadId) && m.ExpungedAt == null && !m.Draft)
             .GroupBy(m => m.ThreadId).Select(g => g.OrderByDescending(m => m.ReceivedAt).Select(m => m.Id).First()).ToListAsync(ct);
         await store.ApplyAsync(access, latest, new MessageChange { Seen = false }, ct);
+
+        // Last: marked first, an error or a stop in between left the conversation in Snoozed for ever (BUG-495). By id: one snoozed again
+        // meanwhile is another row.
+        await db.Snoozes.IgnoreQueryFilters().Where(s => active.Contains(s.Id) && s.Status == SnoozeStatus.Active)
+            .ExecuteUpdateAsync(s => s.SetProperty(x => x.Status, status).SetProperty(x => x.WokenAt, DateTimeOffset.UtcNow), ct);
     }
 
     /// <summary>New mail in a snoozed conversation brings it back at once.</summary>
@@ -121,8 +125,8 @@ public sealed class MailMaintenanceWorker(IServiceScopeFactory scopes, ILogger<M
     }
 
     /// <summary>
-    /// Wakes every snooze that is due; returns how many. Several instances may run this at once: the conditional
-    /// status update in <see cref="SnoozeService.WakeAsync"/> lets exactly one of them act on each snooze.
+    /// Wakes every snooze that is due; returns how many. Two instances doing the same one at once put it in the same place. One that
+    /// fails is tried again in five minutes and holds up nobody else's (BUG-495).
     /// </summary>
     public async Task<int> WakeDueAsync(CancellationToken ct)
     {
@@ -141,8 +145,18 @@ public sealed class MailMaintenanceWorker(IServiceScopeFactory scopes, ILogger<M
             var service = scope.ServiceProvider.GetRequiredService<SnoozeService>();
             foreach (var s in due)
             {
-                await service.WakeAsync(PgMailStore.SystemAccess(s.TenantId, s.MailboxId), [s.ThreadId], SnoozeStatus.Woken, ct);
-                woken++;
+                try
+                {
+                    await service.WakeAsync(PgMailStore.SystemAccess(s.TenantId, s.MailboxId), [s.ThreadId], SnoozeStatus.Woken, ct);
+                    woken++;
+                }
+                catch (Exception e) when (e is not OperationCanceledException || !ct.IsCancellationRequested)
+                {
+                    log.LogError(e, "Snooze {Snooze} did not wake; again in five minutes", s.Id);
+                    var again = DateTimeOffset.UtcNow.AddMinutes(5);
+                    await db.Snoozes.IgnoreQueryFilters().Where(x => x.Id == s.Id && x.Status == SnoozeStatus.Active)
+                        .ExecuteUpdateAsync(x => x.SetProperty(y => y.UntilAt, again), ct);
+                }
             }
         }
     }
