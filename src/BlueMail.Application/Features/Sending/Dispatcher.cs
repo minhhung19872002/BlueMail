@@ -29,6 +29,9 @@ public sealed class OutgoingDispatcher(IServiceScopeFactory scopes, BmSettings s
     /// </summary>
     internal const int MaxAttempts = 300;
 
+    /// <summary>About an hour: then a mailbox here that still cannot take the message is one more recipient its sender hears about.</summary>
+    internal const int MaxMailboxAttempts = 30;
+
     /// <summary>Processes due sends until none is left; returns how many were handled.</summary>
     public async Task<int> RunOnceAsync(CancellationToken ct)
     {
@@ -208,6 +211,7 @@ public sealed class OutgoingDispatcher(IServiceScopeFactory scopes, BmSettings s
         var external = new List<string>();
         var failed = new List<DsnRecipient>();
         var delivered = new List<DsnRecipient>();
+        Exception? stuck = null; // a mailbox that failed keeps nobody else from their copy (BUG-503)
         MimeMessage? parsedForRecipients = null;
         foreach (var rcpt in state.AllRecipients.Select(r => r.Address.Trim()).Concat(archive).Distinct(StringComparer.OrdinalIgnoreCase))
         {
@@ -255,22 +259,45 @@ public sealed class OutgoingDispatcher(IServiceScopeFactory scopes, BmSettings s
                         break;
                     }
 
+                    var missed = false;
                     foreach (var mb in verdict.Mailboxes)
                     {
-                        // Mail to myself: my mailbox already holds the Sent copy with this Message-ID; the inbox copy is a
-                        // second message (Outlook: one in Sent Items, one in the Inbox), so two copies mean "delivered" (BUG-120).
-                        if (await CountMessagesAsync(db, r.TenantId, mb, rfcId, ct) < (mb == o.MailboxId ? 2 : 1))
+                        try
                         {
-                            // Internal mail goes through the recipient's rules too: blocks, filters, forwarding, vacation (PROMPT 6.8).
-                            var rules = sp.GetRequiredService<Rules.MailboxRules>();
-                            var s = new MemoryStream(forRecipients, writable: false);
-                            var facts = MessageFacts.Extract(MimeMessage.Parse(s), s);
-                            var incoming = new Rules.IncomingMessage(facts, forRecipients, o.FromAddress, DateTimeOffset.UtcNow, IsSpam: false, SpamIsFinal: false);
-                            var plan = await rules.PlanAsync(r.TenantId, mb, [rcpt], incoming, ct);
-                            s.Position = 0;
-                            var stored = await store.DeliverAsync(new DeliveryRequest(r.TenantId, s, facts, [plan.Delivery], incoming.ReceivedAt, AttachmentStatus: scan.Statuses), ct);
-                            await rules.AfterDeliveryAsync(r.TenantId, mb, plan, incoming, ct, stored[0].ThreadId, stored[0].MessageId);
+                            // Mail to myself: my mailbox already holds the Sent copy with this Message-ID; the inbox copy is a
+                            // second message (Outlook: one in Sent Items, one in the Inbox), so two copies mean "delivered" (BUG-120).
+                            if (await CountMessagesAsync(db, r.TenantId, mb, rfcId, ct) < (mb == o.MailboxId ? 2 : 1))
+                            {
+                                // Internal mail goes through the recipient's rules too: blocks, filters, forwarding, vacation (PROMPT 6.8).
+                                var rules = sp.GetRequiredService<Rules.MailboxRules>();
+                                var s = new MemoryStream(forRecipients, writable: false);
+                                var facts = MessageFacts.Extract(MimeMessage.Parse(s), s);
+                                var incoming = new Rules.IncomingMessage(facts, forRecipients, o.FromAddress, DateTimeOffset.UtcNow, IsSpam: false, SpamIsFinal: false);
+                                var plan = await rules.PlanAsync(r.TenantId, mb, [rcpt], incoming, ct);
+                                s.Position = 0;
+                                var stored = await store.DeliverAsync(new DeliveryRequest(r.TenantId, s, facts, [plan.Delivery], incoming.ReceivedAt, AttachmentStatus: scan.Statuses), ct);
+                                await rules.AfterDeliveryAsync(r.TenantId, mb, plan, incoming, stored[0].ThreadId, stored[0].MessageId);
+                            }
                         }
+                        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+                        {
+                            log.LogError(ex, "Send {Id}: mailbox {Mailbox} did not take the message", o.Id, mb);
+                            db.ChangeTracker.Clear();
+                            missed = true;
+                            stuck ??= o.Attempts < MaxMailboxAttempts ? ex : null;
+                        }
+                    }
+
+                    if (missed)
+                    {
+                        if (o.Attempts >= MaxMailboxAttempts)
+                        {
+                            const string problem = "451 4.3.0 The mailbox could not take the message";
+                            failed.Add(new DsnRecipient(rcpt, DsnAction.Failed, "4.3.0", settings.MailHostname, problem, DateTimeOffset.UtcNow));
+                            await LogAsync(db, o, rcpt, forRecipients.Length, MailDirection.Internal, MailLogStatus.Bounced, problem, ct);
+                        }
+
+                        break;
                     }
 
                     await LogAsync(db, o, rcpt, forRecipients.Length, MailDirection.Internal, MailLogStatus.Delivered, "250 2.0.0 delivered internally", ct);
@@ -307,6 +334,11 @@ public sealed class OutgoingDispatcher(IServiceScopeFactory scopes, BmSettings s
                     rfcId, date, includeBcc: false, makeLinks: true, ct);
             var signed = await SignAsync(sp, o.TenantId, o.FromAddress, forExternal, ct);
             await QueueAsync(sp, o.TenantId, o.Id, o.UserId, o.FromAddress, o.RfcMessageId, signed, external, ct, notifySuccess: state.DeliveryReceipt);
+        }
+
+        if (stuck is not null)
+        {
+            throw new InvalidOperationException("A mailbox did not take the message; the send is tried again", stuck);
         }
 
         if (failed.Count > 0 && !await HasDsnAsync(db, o, ct))

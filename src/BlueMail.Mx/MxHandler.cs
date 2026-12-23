@@ -624,20 +624,65 @@ public sealed class MxHandler(
         });
         // Authentication results as an ARC-Authentication-Results value, when we pass the message on.
         var authValue = arHeader[(arHeader.IndexOf(';', StringComparison.Ordinal) + 1)..].Replace("\r\n\t", " ", StringComparison.Ordinal).Trim();
-        var after = new List<(Guid Tenant, Guid Mailbox, MailboxPlan Plan, IncomingMessage Incoming, Guid Thread, Guid Message)>();
-        try
+        var delivered = await DeliveredParts.LoadAsync(scope.ServiceProvider.GetService<StackExchange.Redis.IConnectionMultiplexer>(), message,
+            session.From?.Address, log, ct);
+        var parts = new List<string>();
+        var failures = 0;
+
+        // One part that fails (one mailbox, one outside copy) does not keep the others from theirs; the client is told to try again and
+        // the next try does only what is missing (BUG-501). After a few the whole system is in trouble: no point in going on.
+        async Task Part(string key, Func<Task> deliver)
         {
-            foreach (var group in plan.GroupBy(p => (p.Tenant, Kind: p.Verdict.Decision is SpamDecision.Reject or SpamDecision.Quarantine)))
+            parts.Add(key);
+            if (delivered.Has(key) || failures >= 3)
             {
-                if (group.Key.Kind)
+                return;
+            }
+
+            try
+            {
+                final.Position = 0;
+                await deliver();
+                delivered.Add(key);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                await delivered.SaveAsync(); // the client hung up while waiting: it sends the message again
+                throw;
+            }
+            catch (Exception ex)
+            {
+                failures++;
+                log.LogError(ex, "Delivery failed for message {MessageId} ({Part})", msgId, key);
+                scope.ServiceProvider.GetRequiredService<BlueMailDbContext>().ChangeTracker.Clear(); // or the row that failed fails every later write
+            }
+        }
+
+        foreach (var group in plan.GroupBy(p => (p.Tenant, Kind: p.Verdict.Decision is SpamDecision.Reject or SpamDecision.Quarantine)))
+        {
+            if (group.Key.Kind)
+            {
+                var waiting = group.Select(g => g.Verdict).Where(v => !delivered.Has("mailbox:" + v.MailboxId)).ToList();
+                if (waiting.Count > 0)
                 {
-                    await QuarantineAsync(scope, session, group.Key.Tenant, final, facts, group.Select(g => g.Verdict).ToList(), authJson, heldMailboxes,
-                        heldByRule.Contains(group.Key.Tenant), ct);
-                    final.Position = 0;
-                    continue;
+                    var held = "held:" + string.Join(',', waiting.Select(v => v.MailboxId).Order());
+                    await Part(held, async () =>
+                    {
+                        await QuarantineAsync(scope, session, group.Key.Tenant, final, facts, waiting, authJson, heldMailboxes, heldByRule.Contains(group.Key.Tenant), ct);
+                        foreach (var v in waiting)
+                        {
+                            delivered.Add("mailbox:" + v.MailboxId);
+                        }
+                    });
                 }
 
-                foreach (var v in group.Select(g => g.Verdict))
+                parts.AddRange(group.Select(g => "mailbox:" + g.Verdict.MailboxId));
+                continue;
+            }
+
+            foreach (var v in group.Select(g => g.Verdict))
+            {
+                await Part("mailbox:" + v.MailboxId, async () =>
                 {
                     // Blocked senders, filters, forwarding and vacation of the mailbox (PROMPT 6.8).
                     var incoming = new IncomingMessage(facts, raw.Value, session.From is { IsNull: false } ef ? ef.Address : null, receivedAt,
@@ -646,24 +691,16 @@ public sealed class MxHandler(
                     var mailboxPlan = await rules.PlanAsync(group.Key.Tenant, v.MailboxId, rcpts, incoming, ct);
                     var copies = await store.DeliverAsync(new DeliveryRequest(group.Key.Tenant, final, facts, [mailboxPlan.Delivery], receivedAt,
                         authJson, v.Score, v.ReportJson, statuses), ct);
-                    final.Position = 0;
-                    after.Add((group.Key.Tenant, v.MailboxId, mailboxPlan, incoming, copies[0].ThreadId, copies[0].MessageId));
-                }
-            }
-
-            foreach (var (srsRcpt, (original, srsTenant)) in _srsBounces.Where(b => session.Recipients.Any(r => r.Address.Equals(b.Key, StringComparison.OrdinalIgnoreCase))))
-            {
-                // The bounce goes back to the original sender, unchanged, from the null sender, a bounded number a day (BUG-364).
-                await scope.ServiceProvider.GetRequiredService<Application.Features.Rules.SrsBounces>().RelayAsync(srsTenant, original, raw.Value, msgId, ct);
+                    await rules.AfterDeliveryAsync(group.Key.Tenant, v.MailboxId, mailboxPlan, incoming, copies[0].ThreadId, copies[0].MessageId);
+                });
             }
         }
-        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+
+        foreach (var (srsRcpt, (original, srsTenant)) in _srsBounces.Where(b => session.Recipients.Any(r => r.Address.Equals(b.Key, StringComparison.OrdinalIgnoreCase))))
         {
-            // Nothing was acknowledged: the client keeps the message and retries (4xx), so nothing is lost.
-            log.LogError(ex, "Delivery failed for message {MessageId}", msgId);
-            var temp = new SmtpReply(451, "4.3.0", "Temporary storage failure, try again later");
-            await LogAllAsync(scope, session, msgId, message.Length, MailLogStatus.Deferred, temp, null, auth, ct);
-            return temp;
+            // The bounce goes back to the original sender, unchanged, from the null sender, a bounded number a day (BUG-364).
+            await Part("srs:" + srsRcpt.ToLowerInvariant(),
+                () => scope.ServiceProvider.GetRequiredService<Application.Features.Rules.SrsBounces>().RelayAsync(srsTenant, original, raw.Value, msgId, ct));
         }
 
         foreach (var (bccTenant, bccTarget) in externalBcc.Distinct())
@@ -671,13 +708,20 @@ public sealed class MxHandler(
             // Archive copy to an outside address: unchanged message, SRS return path.
             var ourDomain = scope.ServiceProvider.GetRequiredService<BlueMail.Infrastructure.Configuration.BmSettings>().MailHostname;
             var srs = scope.ServiceProvider.GetRequiredService<Srs>().Forward(session.From is { IsNull: false } bf ? bf.Address : "", ourDomain[(ourDomain.IndexOf('.') + 1)..]);
-            await scope.ServiceProvider.GetRequiredService<SystemMail>().SendAsync(bccTenant, null, srs, bccTarget, raw.Value, string.IsNullOrEmpty(srs), null, msgId, ct);
+            await Part($"copy:{bccTenant}:{bccTarget.ToLowerInvariant()}",
+                () => scope.ServiceProvider.GetRequiredService<SystemMail>().SendAsync(bccTenant, null, srs, bccTarget, raw.Value, string.IsNullOrEmpty(srs), null, msgId, ct));
         }
 
-        foreach (var (t, mb, mailboxPlan, incoming, thread, storedId) in after)
+        if (failures > 0)
         {
-            await rules.AfterDeliveryAsync(t, mb, mailboxPlan, incoming, ct, thread, storedId);
+            // Not acknowledged: the client keeps the message and retries (4xx), so nothing is lost.
+            await delivered.SaveAsync();
+            var temp = new SmtpReply(451, "4.3.0", "Temporary storage failure, try again later");
+            await LogAllAsync(scope, session, msgId, message.Length, MailLogStatus.Deferred, temp, null, auth, ct);
+            return temp;
         }
+
+        await delivered.ForgetAsync(parts);
 
         var ok = new SmtpReply(250, "2.0.0", "Message accepted for delivery");
         foreach (var r in session.Recipients)
@@ -830,9 +874,11 @@ public sealed class MxHandler(
         {
             await db.SaveChangesAsync(ct);
         }
-        catch (Exception ex) when (ex is Microsoft.EntityFrameworkCore.DbUpdateException)
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
+            // After the delivery an error here would tell the sender to send the message again.
             log.LogWarning(ex, "Could not write mail_log for {Rcpt}", rcpt);
+            db.ChangeTracker.Clear();
         }
     }
 

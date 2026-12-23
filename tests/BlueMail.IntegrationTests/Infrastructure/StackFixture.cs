@@ -184,11 +184,14 @@ public sealed class StackFixture : IAsyncLifetime
     }
 
     /// <summary>Every write to one mailbox fails until the result is disposed (a database problem that touches one mailbox only).</summary>
-    public async Task<IAsyncDisposable> RefuseWritesAsync(Guid mailbox)
+    public Task<IAsyncDisposable> RefuseWritesAsync(Guid mailbox) => OnWriteAsync(mailbox, "RAISE EXCEPTION 'refused';");
+
+    /// <summary>Every write to one mailbox runs <paramref name="body"/> (PL/pgSQL) first, until the result is disposed.</summary>
+    public async Task<IAsyncDisposable> OnWriteAsync(Guid mailbox, string body)
     {
         var name = "refuse_" + Guid.NewGuid().ToString("N")[..12];
         await SqlAsync($$"""
-            CREATE FUNCTION mail.{{name}}() RETURNS trigger LANGUAGE plpgsql AS $f$ BEGIN RAISE EXCEPTION 'refused'; END $f$;
+            CREATE FUNCTION mail.{{name}}() RETURNS trigger LANGUAGE plpgsql AS $f$ BEGIN {{body}} RETURN NEW; END $f$;
             CREATE TRIGGER {{name}} BEFORE UPDATE ON mail.mailboxes FOR EACH ROW WHEN (NEW.id = '{{mailbox}}') EXECUTE FUNCTION mail.{{name}}();
             """);
         return new Undo(() => SqlAsync($"DROP TRIGGER {name} ON mail.mailboxes; DROP FUNCTION mail.{name}();"));

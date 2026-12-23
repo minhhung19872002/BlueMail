@@ -44,7 +44,7 @@ public partial class RulesTests(StackFixture stack)
         s.Position = 0;
         var copy = (await scope.ServiceProvider.GetRequiredService<PgMailStore>()
             .DeliverAsync(new DeliveryRequest(tenant, s, facts, [plan.Delivery], incoming.ReceivedAt)))[0];
-        await rules.AfterDeliveryAsync(tenant, mailbox, plan, incoming, default, copy.ThreadId, copy.MessageId);
+        await rules.AfterDeliveryAsync(tenant, mailbox, plan, incoming, copy.ThreadId, copy.MessageId);
         return copy.MessageId;
     }
 
@@ -713,7 +713,7 @@ public partial class RulesTests(StackFixture stack)
             plan.ForwardTo.Should().Equal("tuan@bluemail.test");
             s.Position = 0;
             var copy = (await scope.ServiceProvider.GetRequiredService<PgMailStore>().DeliverAsync(new DeliveryRequest(tenant, s, facts, [plan.Delivery], incoming.ReceivedAt)))[0];
-            await rules.AfterDeliveryAsync(tenant, mailbox, plan, incoming, default, copy.ThreadId, copy.MessageId);
+            await rules.AfterDeliveryAsync(tenant, mailbox, plan, incoming, copy.ThreadId, copy.MessageId);
         }
 
         var (_, tuanMailbox, _) = await MailboxOf("tuan@bluemail.test");

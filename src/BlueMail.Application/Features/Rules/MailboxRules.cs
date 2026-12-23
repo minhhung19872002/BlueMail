@@ -280,9 +280,24 @@ public sealed class MailboxRules(BlueMailDbContext db, PgMailStore store, System
             forwardedInstead is not null && verified.Contains(forwardedInstead, StringComparer.OrdinalIgnoreCase) ? forwardedInstead : null);
     }
 
-    /// <summary>After the copy is stored: forwards and the vacation reply. Failures are logged, never fail the delivery.</summary>
-    public async Task AfterDeliveryAsync(Guid tenant, Guid mailboxId, MailboxPlan plan, IncomingMessage m, CancellationToken ct, Guid? threadId = null,
-        Guid? messageId = null)
+    /// <summary>
+    /// After the copy is stored: forwards and the vacation reply. Failures are logged, never fail the delivery: the copy is in the mailbox,
+    /// a new try would be a second one or leave these steps out (BUG-501). For the same reason a client that hangs up does not stop them.
+    /// </summary>
+    public async Task AfterDeliveryAsync(Guid tenant, Guid mailboxId, MailboxPlan plan, IncomingMessage m, Guid? threadId = null, Guid? messageId = null)
+    {
+        try
+        {
+            await StepsAfterDeliveryAsync(tenant, mailboxId, plan, m, threadId, messageId, CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            log.LogError(ex, "The steps after a delivery to mailbox {Mailbox} failed", mailboxId);
+            db.ChangeTracker.Clear();
+        }
+    }
+
+    private async Task StepsAfterDeliveryAsync(Guid tenant, Guid mailboxId, MailboxPlan plan, IncomingMessage m, Guid? threadId, Guid? messageId, CancellationToken ct)
     {
         if (threadId is { } thread && !plan.Blocked && plan.Delivery.SystemLabels.Contains(SystemLabels.Inbox))
         {

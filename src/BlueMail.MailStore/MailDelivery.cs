@@ -4,6 +4,7 @@ using BlueMail.Domain.Mail;
 using BlueMail.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
+using Microsoft.Extensions.Logging;
 using Npgsql;
 using StackExchange.Redis;
 
@@ -41,13 +42,26 @@ public interface IMailEvents
     Task PublishAsync(Guid tenantId, Guid mailboxId, long modseq, string kind);
 }
 
-public sealed class ValkeyMailEvents(IConnectionMultiplexer valkey) : IMailEvents
+public sealed class ValkeyMailEvents(IConnectionMultiplexer valkey, ILogger<ValkeyMailEvents> log) : IMailEvents
 {
     public const string ChannelPrefix = "bm:mbx:";
 
-    public async Task PublishAsync(Guid tenantId, Guid mailboxId, long modseq, string kind) =>
-        await valkey.GetSubscriber().PublishAsync(RedisChannel.Literal(ChannelPrefix + mailboxId.ToString("N")),
-            JsonSerializer.Serialize(new { tenantId, mailboxId, modseq, kind }));
+    /// <summary>
+    /// Never fails: the change is committed by now. Without Valkey every message was stored and then answered "try later", so it came again
+    /// at each try (BUG-505). An open page or mail program that misses the event sees the change at its next refresh.
+    /// </summary>
+    public async Task PublishAsync(Guid tenantId, Guid mailboxId, long modseq, string kind)
+    {
+        try
+        {
+            await valkey.GetSubscriber().PublishAsync(RedisChannel.Literal(ChannelPrefix + mailboxId.ToString("N")),
+                JsonSerializer.Serialize(new { tenantId, mailboxId, modseq, kind }));
+        }
+        catch (Exception e) when (e is RedisException or TimeoutException)
+        {
+            log.LogWarning(e, "The change {Kind} of mailbox {Mailbox} is not announced", kind, mailboxId);
+        }
+    }
 }
 
 public sealed partial class PgMailStore

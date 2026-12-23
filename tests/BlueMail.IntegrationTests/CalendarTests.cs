@@ -30,6 +30,69 @@ public class CalendarTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task A_guest_whose_mailbox_fails_keeps_nobody_else_from_the_invitation()
+    {
+        // BUG-504: the event was saved, the request failed at the first such guest and the guests after them were never invited.
+        using var lucas = await Client("lucas@acme.test");
+        using var sofia = await Client("sofia@acme.test");
+        var title = "Guests " + Guid.NewGuid().ToString("N")[..6];
+        var start = DateTimeOffset.UtcNow.AddDays(3);
+        Guid stuck;
+        await using (var scope = stack.ApiScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<BlueMail.Infrastructure.Persistence.BlueMailDbContext>();
+            stuck = await db.Mailboxes.IgnoreQueryFilters().Where(m => db.Users.IgnoreQueryFilters().Any(u => u.Id == m.OwnerId && u.PrimaryEmail == "priya@acme.test")).Select(m => m.Id).SingleAsync();
+        }
+
+        await using (await stack.RefuseWritesAsync(stuck))
+        {
+            await Data(await lucas.PostAsJsonAsync("/api/v1/calendar/events", new
+            {
+                summary = title, start, end = start.AddMinutes(30), allDay = false, timeZone = "UTC",
+                attendees = new[] { new { name = "Priya", address = "priya@acme.test" }, new { name = "Sofia", address = "sofia@acme.test" } },
+            }));
+        }
+
+        await LatestMessage(sofia, "Invitation: " + title);
+        var notice = await LatestMessage(lucas, "Delivery Status Notification (Failure)");
+        (await (await lucas.GetAsync($"/api/v1/mail/messages/{notice}/original")).Content.ReadAsStringAsync()).Should().Contain("priya@acme.test").And.NotContain("sofia@acme.test");
+    }
+
+    [Fact]
+    public async Task A_group_member_whose_mailbox_fails_keeps_no_other_member_from_the_invitation()
+    {
+        // BUG-504: the members after such a mailbox got nothing.
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        using var admin = await Client("lan@bluemail.test");
+        using var ngoc = await Client("ngoc@bluemail.test");
+        var address = $"team-{tag}@bluemail.test";
+        var gid = (await Data(await admin.PostAsJsonAsync("/api/v1/admin/groups", new
+        {
+            email = address, name = "Team " + tag, description = (string?)null, whoCanPost = "ANYONE", allowExternal = false, moderated = false,
+        }))).GetGuid();
+        foreach (var member in new[] { "mei@bluemail.test", "hoa@bluemail.test" })
+        {
+            (await admin.PostAsJsonAsync($"/api/v1/admin/groups/{gid}/members", new { email = member, role = "MEMBER" })).EnsureSuccessStatusCode();
+        }
+
+        await using var scope = stack.ApiScope();
+        var members = (await scope.ServiceProvider.GetRequiredService<BlueMail.MailStore.RecipientResolver>().ResolveAsync(address, 0, default)).MailboxIds;
+        members.Should().HaveCount(2);
+        await using (await stack.RefuseWritesAsync(members[0]))
+        {
+            var start = DateTimeOffset.UtcNow.AddDays(6);
+            await Data(await ngoc.PostAsJsonAsync("/api/v1/calendar/events", new
+            {
+                summary = "team " + tag, start, end = start.AddMinutes(30), allDay = false, timeZone = "UTC", attendees = new[] { new { name = (string?)null, address } },
+            }));
+        }
+
+        var db = scope.ServiceProvider.GetRequiredService<BlueMail.Infrastructure.Persistence.BlueMailDbContext>();
+        (await db.Messages.IgnoreQueryFilters().Where(m => members.Contains(m.MailboxId) && m.Subject!.Contains("team " + tag)).Select(m => m.MailboxId).ToListAsync())
+            .Should().Equal(members[1]);
+    }
+
+    [Fact]
     public async Task Invitations_to_colleagues_count_against_the_persons_daily_recipients()
     {
         // BUG-360: invitations to people of the organisation were delivered without counting (only outside guests were, BUG-319),
@@ -244,7 +307,7 @@ public class CalendarTests(StackFixture stack)
         s.Position = 0;
         var copy = (await scope.ServiceProvider.GetRequiredService<BlueMail.MailStore.PgMailStore>()
             .DeliverAsync(new BlueMail.MailStore.DeliveryRequest(user.TenantId, s, facts, [plan.Delivery], incoming.ReceivedAt)))[0];
-        await rules.AfterDeliveryAsync(user.TenantId, mailbox, plan, incoming, default, copy.ThreadId, copy.MessageId);
+        await rules.AfterDeliveryAsync(user.TenantId, mailbox, plan, incoming, copy.ThreadId, copy.MessageId);
     }
 
     private async Task<int> CountAudit(string action)

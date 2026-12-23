@@ -96,27 +96,42 @@ internal sealed class OutboundLoop(OutgoingDispatcher dispatcher, DeliveryWorker
         var nextReports = DateTimeOffset.UtcNow.AddMinutes(1);
         while (!stoppingToken.IsCancellationRequested)
         {
-            var busy = 0;
-            try
+            List<Func<CancellationToken, Task<int>>> steps = [dispatcher.RunOnceAsync, worker.RunOnceAsync];
+            if (DateTimeOffset.UtcNow >= nextReports)
             {
-                busy += await dispatcher.RunOnceAsync(stoppingToken);
-                busy += await worker.RunOnceAsync(stoppingToken);
-                if (DateTimeOffset.UtcNow >= nextReports)
-                {
-                    nextReports = DateTimeOffset.UtcNow.AddHours(1); // yesterday's TLS and DMARC reports go out in the first hour of the day
-                    await reports.RunOnceAsync(stoppingToken);
-                    await dmarcReports.RunOnceAsync(stoppingToken);
-                }
+                nextReports = DateTimeOffset.UtcNow.AddHours(1); // yesterday's TLS and DMARC reports go out in the first hour of the day
+                steps.Add(async ct => { await reports.RunOnceAsync(ct); return 0; });
+                steps.Add(async ct => { await dmarcReports.RunOnceAsync(ct); return 0; });
             }
-            catch (Exception e) when (e is not OperationCanceledException || !stoppingToken.IsCancellationRequested)
-            {
-                log.LogError(e, "Outbound loop iteration failed; retrying");
-            }
+
+            var busy = await RoundAsync(steps, log, stoppingToken);
 
             if (busy == 0)
             {
                 await Task.Delay(TimeSpan.FromSeconds(1), stoppingToken).ContinueWith(_ => { }, TaskScheduler.Default);
             }
         }
+    }
+
+    /// <summary>
+    /// Every step of a round runs, whatever happened to those before it: a send that failed ended the round, and with enough of them the
+    /// queue to the outside hardly moved (BUG-507).
+    /// </summary>
+    internal static async Task<int> RoundAsync(IEnumerable<Func<CancellationToken, Task<int>>> steps, ILogger log, CancellationToken ct)
+    {
+        var busy = 0;
+        foreach (var step in steps)
+        {
+            try
+            {
+                busy += await step(ct);
+            }
+            catch (Exception e) when (e is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                log.LogError(e, "Outbound loop step failed; retrying");
+            }
+        }
+
+        return busy;
     }
 }

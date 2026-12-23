@@ -352,31 +352,49 @@ public sealed class DomainWatchWorker(IServiceScopeFactory scopes, ILogger<Domai
     public async Task<int> RunOnceAsync(DateTimeOffset olderThan, CancellationToken ct)
     {
         await using var scope = scopes.CreateAsyncScope();
-        var db = scope.ServiceProvider.GetRequiredService<BlueMailDbContext>();
-        var service = scope.ServiceProvider.GetRequiredService<DomainService>();
-        var due = await db.Domains.IgnoreQueryFilters().Where(d => d.DeletedAt == null && (d.LastCheckedAt == null || d.LastCheckedAt < olderThan))
+        var due = await scope.ServiceProvider.GetRequiredService<BlueMailDbContext>().Domains.IgnoreQueryFilters().Where(d => d.DeletedAt == null && (d.LastCheckedAt == null || d.LastCheckedAt < olderThan))
             .OrderBy(d => d.LastCheckedAt != null).ThenBy(d => d.LastCheckedAt).ThenBy(d => d.Id) // never checked, then oldest: domains that never get an answer cannot hold the batch
-            .Take(200).ToListAsync(ct);
+            .Take(200).Select(d => d.Id).ToListAsync(ct);
         var broke = 0;
-        foreach (var d in due)
+        foreach (var id in due)
         {
-            var before = (d.MxOk, d.SpfOk, d.DkimOk);
-            await service.CheckAsync(d, ct);
-            var lost = new List<string>();
-            if (before.MxOk && !d.MxOk) lost.Add("MX");
-            if (before.SpfOk && !d.SpfOk) lost.Add("SPF");
-            if (before.DkimOk && !d.DkimOk) lost.Add("DKIM");
-            if (lost.Count > 0)
+            try
             {
-                broke++;
-                await NotifyAsync(scope.ServiceProvider, d, lost, ct);
+                broke += await CheckOneAsync(id, ct) ? 1 : 0;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                log.LogError(ex, "The check of domain {Domain} failed", id); // it stays first in the queue: the others must not wait for it (BUG-506)
             }
         }
 
         return broke;
     }
 
-    private static async Task NotifyAsync(IServiceProvider sp, TenantDomain d, IReadOnlyList<string> lost, CancellationToken ct)
+    private async Task<bool> CheckOneAsync(Guid id, CancellationToken ct)
+    {
+        await using var scope = scopes.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<BlueMailDbContext>();
+        if (await db.Domains.IgnoreQueryFilters().FirstOrDefaultAsync(x => x.Id == id && x.DeletedAt == null, ct) is not { } d)
+        {
+            return false;
+        }
+
+        var before = (d.MxOk, d.SpfOk, d.DkimOk);
+        await scope.ServiceProvider.GetRequiredService<DomainService>().CheckAsync(d, ct);
+        var lost = new List<string>();
+        if (before.MxOk && !d.MxOk) lost.Add("MX");
+        if (before.SpfOk && !d.SpfOk) lost.Add("SPF");
+        if (before.DkimOk && !d.DkimOk) lost.Add("DKIM");
+        if (lost.Count > 0)
+        {
+            await NotifyAsync(scope.ServiceProvider, d, lost, ct);
+        }
+
+        return lost.Count > 0;
+    }
+
+    private async Task NotifyAsync(IServiceProvider sp, TenantDomain d, IReadOnlyList<string> lost, CancellationToken ct)
     {
         var db = sp.GetRequiredService<BlueMailDbContext>();
         var settings = sp.GetRequiredService<BmSettings>();
@@ -397,7 +415,14 @@ public sealed class DomainWatchWorker(IServiceScopeFactory scopes, ILogger<Domai
                 TextBody = JsonStringLocalizerFactory.Format(JsonStringLocalizerFactory.Get("domain.broken.body", culture), culture, args),
                 ExtraHeaders = [("Auto-Submitted", "auto-generated")],
             }.ToBytes();
-            await mail.SendAsync(d.TenantId, null, "", a.PrimaryEmail, bytes, notification: true, a.Locale, null, ct);
+            try
+            {
+                await mail.SendAsync(d.TenantId, null, "", a.PrimaryEmail, bytes, notification: true, a.Locale, null, ct);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                log.LogError(ex, "An administrator is not told that domain {Domain} broke", d.Domain); // the change is saved: the others are told only now
+            }
         }
     }
 }

@@ -144,6 +144,87 @@ public class SendingTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task A_message_submitted_in_parts_reaches_the_outside_recipients_of_every_part_once()
+    {
+        // BUG-502: the second part (same Message-ID, other recipients) was answered 250 and its outside recipients were left out.
+        var lan = await Db(db => db.Users.IgnoreQueryFilters().SingleAsync(u => u.PrimaryEmail == "lan@bluemail.test"));
+        await using var scope = stack.BlueIdApi.Services.CreateAsyncScope();
+        var submit = ActivatorUtilities.CreateInstance<RawSubmission>(scope.ServiceProvider);
+        var login = new BlueMail.Application.Features.MailAccess.MailLogin(lan.Id, lan.TenantId, lan.PrimaryEmail, "", null, null);
+        var tag = Guid.NewGuid().ToString("N");
+        var raw = Encoding.ASCII.GetBytes($"From: lan@bluemail.test\r\nTo: a@partner.test\r\nSubject: parts\r\nMessage-ID: <{tag}@bluemail.test>\r\n\r\nx\r\n");
+        foreach (var part in new[] { new[] { "a@partner.test", "b@partner.test" }, ["B@partner.test", "c@other.test"], ["c@other.test"] })
+        {
+            (await submit.SubmitAsync(login, part, new MemoryStream(raw), CancellationToken.None)).Code.Should().Be(250);
+        }
+
+        var queued = await Db(db => db.OutboundMessages.IgnoreQueryFilters().Where(m => m.RfcMessageId == tag + "@bluemail.test")
+            .Join(db.OutboundRecipients.IgnoreQueryFilters(), m => m.Id, r => r.OutboundMessageId, (_, r) => r.Rcpt).ToListAsync());
+        queued.Should().BeEquivalentTo("a@partner.test", "b@partner.test", "c@other.test");
+    }
+
+    [Fact]
+    public async Task A_mailbox_that_cannot_take_the_message_keeps_nobody_else_from_theirs()
+    {
+        // BUG-503: the recipients after it, outside ones too, waited for it as long as it failed, and in the end got nothing.
+        using var tomas = await Client("tomas@acme.test");
+        var stuck = await Db(db => db.Mailboxes.IgnoreQueryFilters().Where(m => db.Users.IgnoreQueryFilters().Any(u => u.Id == m.OwnerId && u.PrimaryEmail == "amara@acme.test")).Select(m => m.Id).SingleAsync());
+        async Task<Outgoing> Round(Guid id, bool fails)
+        {
+            await Db(db => db.Outgoing.IgnoreQueryFilters().Where(o => o.Id == id).ExecuteUpdateAsync(o => o.SetProperty(x => x.ClaimedAt, DateTimeOffset.UtcNow.AddHours(-1))));
+            var round = () => Dispatcher.RunOnceAsync(default);
+            if (fails)
+            {
+                await round.Should().ThrowAsync<Exception>();
+            }
+            else
+            {
+                await round();
+            }
+
+            return await Db(db => db.Outgoing.IgnoreQueryFilters().AsNoTracking().SingleAsync(o => o.Id == id));
+        }
+
+        async Task<(Guid Id, string Rfc)> Queue()
+        {
+            var outside = $"out-{Guid.NewGuid().ToString("N")[..8]}@partner.test";
+            var draft = await SaveDraft(tomas, new
+            {
+                from = "tomas@acme.test", subject = "stuck", html = "<p>x</p>", attachments = Array.Empty<object>(),
+                to = new[] { new { address = "amara@acme.test" }, new { address = "olivia@acme.test" }, new { address = outside } },
+            });
+            var s = await Data(await tomas.PostAsJsonAsync($"/api/v1/mail/drafts/{draft}/send", new { scheduleAt = DateTimeOffset.UtcNow.AddHours(1) }));
+            var id = s.GetProperty("outgoingId").GetGuid();
+            await MakeDue(id);
+            return (id, (await Db(db => db.Outgoing.IgnoreQueryFilters().Where(o => o.Id == id).Select(o => o.RfcMessageId).SingleAsync())).Trim('<', '>'));
+        }
+
+        Task<int> Outside(Guid id) => Db(db => db.OutboundMessages.IgnoreQueryFilters().CountAsync(m => m.OutgoingId == id));
+
+        // The mailbox comes back: it gets its copy, nobody else a second one.
+        var (first, rfc) = await Queue();
+        await using (await stack.RefuseWritesAsync(stuck))
+        {
+            (await Round(first, fails: true)).Status.Should().Be(OutgoingStatus.Submitting);
+            (await CountMessages("olivia@acme.test", rfc, "INBOX"), await Outside(first)).Should().Be((1, 1));
+        }
+
+        (await Round(first, fails: false)).Status.Should().Be(OutgoingStatus.Submitted);
+        (await CountMessages("amara@acme.test", rfc, "INBOX"), await CountMessages("olivia@acme.test", rfc, "INBOX"), await Outside(first)).Should().Be((1, 1, 1));
+
+        // It does not: after an hour the send is done and its sender hears about that one recipient.
+        var (second, rfc2) = await Queue();
+        await Db(db => db.Outgoing.IgnoreQueryFilters().Where(o => o.Id == second).ExecuteUpdateAsync(o => o.SetProperty(x => x.Attempts, OutgoingDispatcher.MaxMailboxAttempts - 1)));
+        await using (await stack.RefuseWritesAsync(stuck))
+        {
+            (await Round(second, fails: false)).Status.Should().Be(OutgoingStatus.Submitted);
+        }
+
+        (await CountMessages("amara@acme.test", rfc2, "INBOX"), await CountMessages("olivia@acme.test", rfc2, "INBOX"), await Outside(second)).Should().Be((0, 1, 1));
+        (await Db(db => db.Messages.IgnoreQueryFilters().CountAsync(m => m.Subject == "Delivery Status Notification (Failure)" && m.InReplyTo == rfc2))).Should().Be(1);
+    }
+
+    [Fact]
     public async Task A_header_too_large_to_sign_is_refused_for_good()
     {
         // Signing it failed, and the mail program was told to try again later: it did, for ever.

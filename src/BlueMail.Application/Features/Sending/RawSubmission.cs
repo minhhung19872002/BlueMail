@@ -247,15 +247,24 @@ public sealed class RawSubmission(IServiceProvider sp, BlueMailDbContext db, PgM
                 var plan = await rules.PlanAsync(r.TenantId, mb, [rcpt], incoming, ct);
                 s.Position = 0;
                 var stored = await store.DeliverAsync(new DeliveryRequest(r.TenantId, s, facts, [plan.Delivery], incoming.ReceivedAt, AttachmentStatus: scan.Statuses), ct);
-                await rules.AfterDeliveryAsync(r.TenantId, mb, plan, incoming, ct, stored[0].ThreadId, stored[0].MessageId);
+                await rules.AfterDeliveryAsync(r.TenantId, mb, plan, incoming, stored[0].ThreadId, stored[0].MessageId);
             }
 
             await OutgoingDispatcher.LogAsync(db, login.TenantId, rfcId, from, rcpt, forRecipients.Length, MailDirection.Internal, MailLogStatus.Delivered,
                 "250 2.0.0 delivered internally", ct);
         }
 
-        if (external.Count > 0 && !await db.OutboundMessages.IgnoreQueryFilters().AnyAsync(m => m.TenantId == login.TenantId && m.RfcMessageId == rfcId
-                                                                                               && m.SenderUserId == login.UserId, ct))
+        // Not twice to the same person when a program submits again. By recipient: a program that sends one message in parts (too many
+        // recipients for one transaction, Bcc on its own) got a 250 for each part, and the outside recipients of all but the first
+        // never got it (BUG-502).
+        if (external.Count > 0)
+        {
+            var queued = await db.OutboundMessages.IgnoreQueryFilters().Where(m => m.TenantId == login.TenantId && m.RfcMessageId == rfcId && m.SenderUserId == login.UserId)
+                .Join(db.OutboundRecipients.IgnoreQueryFilters(), m => m.Id, x => x.OutboundMessageId, (_, x) => x.Rcpt).ToListAsync(ct);
+            external.RemoveAll(x => queued.Contains(x, StringComparer.OrdinalIgnoreCase));
+        }
+
+        if (external.Count > 0)
         {
             var footer = await policies.TextAsync(login.TenantId, unit, PolicyKeys.OutboundFooter, ct);
             var outgoing = string.IsNullOrWhiteSpace(footer) ? forRecipients : WithFooter(forRecipients, footer);

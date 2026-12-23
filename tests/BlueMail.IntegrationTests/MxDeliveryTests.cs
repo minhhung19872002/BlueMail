@@ -1,0 +1,119 @@
+using System.Net;
+using System.Text;
+using BlueMail.Application.Features.Antispam;
+using BlueMail.Dns;
+using BlueMail.Infrastructure.Persistence;
+using BlueMail.IntegrationTests.Infrastructure;
+using BlueMail.Mx;
+using BlueMail.Protocols.Smtp;
+using BlueMail.Scanner;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
+
+namespace BlueMail.IntegrationTests;
+
+/// <summary>The inbound rules of BlueMail.Mx (<see cref="MxHandler"/>) on the services of the test API, without the network.</summary>
+[Collection(StackCollection.Name)]
+public sealed class MxDeliveryTests(StackFixture stack)
+{
+    /// <summary>The API's services plus those only the MX process registers.</summary>
+    private sealed class MxScopes(IServiceScopeFactory api, DnsClient dns) : IServiceScopeFactory
+    {
+        public IServiceScope CreateScope() => new Scope(api.CreateScope(), dns);
+
+        private sealed class Scope(IServiceScope inner, DnsClient dns) : IServiceScope, IServiceProvider
+        {
+            private MxSpamFilter? _filter;
+
+            public IServiceProvider ServiceProvider => this;
+
+            public object? GetService(Type serviceType) => serviceType == typeof(MxSpamFilter)
+                ? _filter ??= new MxSpamFilter(inner.ServiceProvider.GetRequiredService<BlueMailDbContext>(), inner.ServiceProvider.GetRequiredService<BayesStore>(),
+                    new DnsblChecker(inner.ServiceProvider.GetRequiredService<BlueMailDbContext>(), dns))
+                : inner.ServiceProvider.GetService(serviceType);
+
+            public void Dispose() => inner.Dispose();
+        }
+    }
+
+    private async Task<SmtpReply> SendAsync(DnsClient dns, string message, string[] recipients, CancellationToken hangUp = default)
+    {
+        var handler = new MxHandler(new MxScopes(stack.Api.Services.GetRequiredService<IServiceScopeFactory>(), dns), dns,
+            stack.Api.Services.GetRequiredService<IFileScanner>(), new MxOptions { Hostname = "mx.bluemail.test" }, NullLogger<MxHandler>.Instance);
+        var session = new SmtpEnvelope { RemoteAddress = IPAddress.Parse("192.0.2.77"), Helo = "out.partner.test", Esmtp = true };
+        (await handler.OnConnectAsync(session, default)).Should().BeNull();
+        var from = Path("an@partner.test");
+        (await handler.OnMailFromAsync(session, from, default)).Should().BeNull();
+        session.From = from;
+        foreach (var r in recipients)
+        {
+            (await handler.OnRecipientAsync(session, Path(r), default)).Should().BeNull();
+            session.Recipients.Add(Path(r));
+        }
+
+        return await handler.OnMessageAsync(session, new MemoryStream(Encoding.UTF8.GetBytes(message.ReplaceLineEndings("\r\n"))), hangUp);
+    }
+
+    private static SmtpPath Path(string address) => new(address, new Dictionary<string, string?>());
+
+    private async Task<T> Db<T>(Func<BlueMailDbContext, Task<T>> work)
+    {
+        await using var scope = stack.ApiScope();
+        return await work(scope.ServiceProvider.GetRequiredService<BlueMailDbContext>());
+    }
+
+    [Fact]
+    public async Task A_mailbox_that_fails_keeps_nobody_from_their_copy_and_nobody_gets_two()
+    {
+        // BUG-501: the mailboxes were served in turn; one that failed ended the round with "try later", and at every new try those before
+        // it got one more copy and those after it none.
+        string[] people = ["hoa@bluemail.test", "mei@bluemail.test", "tuan@bluemail.test"];
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        string Mail() => $"From: an@partner.test\nTo: {string.Join(", ", people)}\nSubject: once {tag}\nMessage-ID: <{tag}@partner.test>\nDate: Wed, 23 Dec 2026 08:00:00 +0700\n\nhello\n";
+        var mail = Mail();
+        var boxes = await Db(db => db.Mailboxes.IgnoreQueryFilters().Where(m => db.Users.IgnoreQueryFilters().Any(u => u.Id == m.OwnerId && people.Contains(u.PrimaryEmail)))
+            .Join(db.Users.IgnoreQueryFilters(), m => m.OwnerId, u => u.Id, (m, u) => new { u.PrimaryEmail, m.Id }).ToDictionaryAsync(x => x.PrimaryEmail, x => x.Id));
+        async Task<int[]> Copies()
+        {
+            var rows = await Db(db => db.Messages.IgnoreQueryFilters().Where(m => m.Subject == "once " + tag).Select(m => m.MailboxId).ToListAsync());
+            return [.. people.Select(p => rows.Count(r => r == boxes[p]))];
+        }
+
+        await using var udp = new FakeUdpDns();
+        var dns = new DnsClient(new DnsClientOptions { Servers = [udp.EndPoint], Timeout = TimeSpan.FromSeconds(2), Attempts = 2 });
+        await using (await stack.RefuseWritesAsync(boxes[people[1]]))
+        {
+            (await SendAsync(dns, mail, people)).Code.Should().Be(451);
+            (await SendAsync(dns, mail, people)).Code.Should().Be(451);
+        }
+
+        (await Copies()).Should().Equal(1, 0, 1);
+        (await SendAsync(dns, mail, people)).Code.Should().Be(250);
+        (await Copies()).Should().Equal(1, 1, 1);
+
+        // A client that hangs up while it waits sends the message again too.
+        tag = Guid.NewGuid().ToString("N")[..8];
+        mail = Mail();
+        await using (await stack.OnWriteAsync(boxes[people[1]], "PERFORM pg_sleep(30);"))
+        {
+            using var hangUp = new CancellationTokenSource();
+            var sending = SendAsync(dns, mail, people, hangUp.Token);
+            for (var i = 0; i < 300 && (await Copies())[0] == 0; i++)
+            {
+                await Task.Delay(100);
+            }
+
+            await hangUp.CancelAsync();
+            await FluentActions.Awaiting(() => sending).Should().ThrowAsync<OperationCanceledException>();
+        }
+
+        (await Copies()).Should().Equal(1, 0, 0);
+        (await SendAsync(dns, mail, people)).Code.Should().Be(250);
+        (await Copies()).Should().Equal(1, 1, 1);
+
+        // All delivered: the same message sent again is a new one.
+        (await SendAsync(dns, mail, people)).Code.Should().Be(250);
+        (await Copies()).Should().Equal(2, 2, 2);
+    }
+}

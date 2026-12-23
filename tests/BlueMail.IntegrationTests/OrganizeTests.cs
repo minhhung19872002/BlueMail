@@ -92,7 +92,7 @@ public class OrganizeTests(StackFixture stack)
         s.Position = 0;
         var d = (await scope.ServiceProvider.GetRequiredService<PgMailStore>().DeliverAsync(new DeliveryRequest(tenant, s, facts, [plan.Delivery], incoming.ReceivedAt,
             AuthResultsJson: authResults is null ? null : MailboxRules.AuthJson(authResults))))[0];
-        await rules.AfterDeliveryAsync(tenant, mailbox, plan, incoming, default, d.ThreadId);
+        await rules.AfterDeliveryAsync(tenant, mailbox, plan, incoming, d.ThreadId);
         return (d.MessageId, d.ThreadId);
     }
 

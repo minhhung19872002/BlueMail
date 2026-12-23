@@ -124,13 +124,29 @@ public sealed class SendCenterNotificationHandler(BlueMailDbContext db, ICurrent
         var signed = await mail.SignAsync(tenant, domain, message, ct);
 
         var sent = 0;
+        System.Runtime.ExceptionServices.ExceptionDispatchInfo? stuck = null;
         foreach (var rcpt in to.Distinct(StringComparer.OrdinalIgnoreCase))
         {
-            // Null envelope sender: a bounce of an automatic message has nowhere useful to go.
-            if (await mail.SendAsync(tenant, null, "", rcpt, signed, notification: true, locale: null, rfcMessageId: null, ct))
+            try
             {
-                sent++;
+                // Null envelope sender: a bounce of an automatic message has nowhere useful to go. Not stopped by a caller that hangs up:
+                // it asks again, and those before got a second copy.
+                if (await mail.SendAsync(tenant, null, "", rcpt, signed, notification: true, locale: null, rfcMessageId: null, CancellationToken.None))
+                {
+                    sent++;
+                }
             }
+            catch (Exception ex)
+            {
+                // One mailbox that fails: the others get theirs, and the caller is not told to send all of it again (BUG-506).
+                log.LogError(ex, "Notification {Id} of tenant {Tenant} to one recipient failed", id, tenant);
+                stuck ??= System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(ex);
+            }
+        }
+
+        if (sent == 0)
+        {
+            stuck?.Throw(); // nobody has it: the caller may try again
         }
 
         await audit.WriteAsync(new AuditEntry("notification.mail.send", AuditResult.Success, tenant, null, CenterNotifications.AppActor, me.Ip, me.UserAgent,

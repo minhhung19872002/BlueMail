@@ -96,18 +96,35 @@ public sealed class SystemMail(BlueMailDbContext db, PgMailStore store, BlobStor
                 }
             }
 
+            System.Runtime.ExceptionServices.ExceptionDispatchInfo? stuck = null; // the other members of a group get theirs first (BUG-504)
             foreach (var mb in mailboxes)
             {
-                var blocked = !notification && await BlockedAsync(r.TenantId, mb, fromAddress, ct);
-                var stored = await OutgoingDispatcher.DeliverRawAsync(store, r.TenantId, message, new MailboxDelivery(mb,
-                    blocked ? [SystemLabels.Spam] : [SystemLabels.Inbox, SystemLabels.CategoryPrimary], DeliveredTo: [rcpt]), ct, authResultsJson, statuses);
-                if (!notification && !blocked && System.Text.Encoding.ASCII.GetString(message).Contains("text/calendar", StringComparison.OrdinalIgnoreCase))
+                try
                 {
-                    // An invitation inside the organisation: a guest who is away may decline it at once (resolved here: it sends mail itself).
-                    await services.GetRequiredService<AwayDecliner>().CheckAsync(r.TenantId, mb, stored, ct);
+                    var blocked = !notification && await BlockedAsync(r.TenantId, mb, fromAddress, ct);
+                    var stored = await OutgoingDispatcher.DeliverRawAsync(store, r.TenantId, message, new MailboxDelivery(mb,
+                        blocked ? [SystemLabels.Spam] : [SystemLabels.Inbox, SystemLabels.CategoryPrimary], DeliveredTo: [rcpt]), ct, authResultsJson, statuses);
+                    if (!notification && !blocked && System.Text.Encoding.ASCII.GetString(message).Contains("text/calendar", StringComparison.OrdinalIgnoreCase))
+                    {
+                        // An invitation inside the organisation: a guest who is away may decline it at once (resolved here: it sends mail itself).
+                        try
+                        {
+                            await services.GetRequiredService<AwayDecliner>().CheckAsync(r.TenantId, mb, stored, ct);
+                        }
+                        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+                        {
+                            log.LogError(ex, "Declining an invitation while away failed for mailbox {Mailbox}", mb); // the invitation is delivered
+                        }
+                    }
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+                {
+                    log.LogError(ex, "Mail to {Rcpt}: mailbox {Mailbox} did not take the message", rcpt, mb);
+                    stuck ??= System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(ex);
                 }
             }
 
+            stuck?.Throw();
             return true;
         }
 

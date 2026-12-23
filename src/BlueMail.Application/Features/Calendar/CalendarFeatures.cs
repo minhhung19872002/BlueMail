@@ -11,6 +11,7 @@ using BlueMail.Mime;
 using FluentValidation;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 
 namespace BlueMail.Application.Features.Calendar;
 
@@ -431,7 +432,8 @@ public sealed class DeleteEventHandler(BlueMailDbContext db, ICurrentUser me, Ca
 }
 
 /// <summary>Calendar storage helpers and the iMIP mail an organizer sends (RFC 6047).</summary>
-public sealed class Calendars(BlueMailDbContext db, SystemMail mail, BmSettings settings, StackExchange.Redis.IConnectionMultiplexer valkey)
+public sealed class Calendars(BlueMailDbContext db, SystemMail mail, BmSettings settings, StackExchange.Redis.IConnectionMultiplexer valkey,
+    ILogger<Calendars> log)
 {
     public static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
@@ -492,6 +494,11 @@ public sealed class Calendars(BlueMailDbContext db, SystemMail mail, BmSettings 
         };
         var key = method == "CANCEL" ? "calendar.cancel" : "calendar.invite";
         var domain = organizer.PrimaryEmail[(organizer.PrimaryEmail.LastIndexOf('@') + 1)..];
+        // The event is saved by now: a closed browser tab, or one guest whose mailbox fails, must not leave the guests after it without
+        // their invitation (BUG-504).
+        ct = CancellationToken.None;
+        var failed = new List<Sending.DsnRecipient>();
+        byte[]? returned = null; // the notice shows the headers of the first message that failed
         foreach (var a in to)
         {
             var bytes = new MessageBuilder
@@ -505,8 +512,25 @@ public sealed class Calendars(BlueMailDbContext db, SystemMail mail, BmSettings 
                            + (e.Description is null ? "" : "\r\n" + e.Description + "\r\n"),
                 Calendar = (method, ics),
             }.ToBytes();
-            var signed = await mail.SignAsync(organizer.TenantId, domain, bytes, ct);
-            await mail.SendAsync(organizer.TenantId, organizer.Id, organizer.PrimaryEmail, a.Address, signed, notification: false, organizer.Locale, null, ct);
+            try
+            {
+                var signed = await mail.SignAsync(organizer.TenantId, domain, bytes, ct);
+                await mail.SendAsync(organizer.TenantId, organizer.Id, organizer.PrimaryEmail, a.Address, signed, notification: false, organizer.Locale, null, ct);
+            }
+            catch (Exception ex) when (ex is not AppException) // the day's limit holds for all of them: the organizer is told at once
+            {
+                log.LogError(ex, "Meeting mail {Method} of event {Event} to one guest failed", method, e.Id);
+                db.ChangeTracker.Clear();
+                returned ??= bytes;
+                failed.Add(new Sending.DsnRecipient(a.Address, Sending.DsnAction.Failed, "4.3.0", settings.MailHostname, "451 4.3.0 The mailbox could not take the message", now));
+            }
+        }
+
+        if (failed.Count > 0)
+        {
+            var id = $"dsn-f-{Guid.NewGuid():N}@{settings.MailHostname}";
+            var notice = Sending.DsnBuilder.Build(settings.MailHostname, organizer.PrimaryEmail, organizer.Locale, e.Summary, null, Sending.DsnBuilder.HeadersOf(returned!), failed, now, id, now);
+            await mail.SendAsync(organizer.TenantId, null, "", organizer.PrimaryEmail, notice, notification: true, organizer.Locale, id, ct);
         }
     }
 
