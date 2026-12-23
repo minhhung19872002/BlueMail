@@ -1594,6 +1594,106 @@ public class CalendarTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task Answers_of_guests_arriving_at_once_are_all_kept_also_while_the_organizer_edits()
+    {
+        // BUG-543: each answer read the guest list, changed one name and wrote the whole list back; the last one written won.
+        using var lucas = await Client("lucas@acme.test");
+        var title = "Many answers " + Guid.NewGuid().ToString("N")[..6];
+        var start = new DateTimeOffset(2027, 5, 3, 9, 0, 0, TimeSpan.Zero);
+        var guests = Enumerable.Range(1, 12).Select(i => $"guest{i}@doitac.test").ToArray();
+        object Body(string location) => new
+        {
+            summary = title, location, start, end = start.AddHours(1), allDay = false, timeZone = "UTC", reminderMinutes = (int?)null, updateOnlyChanged = true,
+            attendees = guests.Select(g => new { name = (string?)null, address = g }).ToArray(),
+        };
+        var id = (await Data(await lucas.PostAsJsonAsync("/api/v1/calendar/events", Body("A")))).GetProperty("id").GetGuid();
+        string uid;
+        Guid tenant, user;
+        await using (var scope = stack.ApiScope())
+        {
+            (uid, tenant, user) = await scope.ServiceProvider.GetRequiredService<BlueMailDbContext>().CalendarItems.IgnoreQueryFilters().Where(x => x.Id == id)
+                .Select(x => new ValueTuple<string, Guid, Guid>(x.Uid, x.TenantId, x.UserId)).SingleAsync();
+        }
+
+        async Task Answer(string guest)
+        {
+            await using var scope = stack.ApiScope();
+            await scope.ServiceProvider.GetRequiredService<Application.Features.Calendar.Calendars>().ApplyFromMailAsync(tenant, user,
+                new Application.Features.Calendar.CalendarEvent("REPLY", uid, 0, title, null, null, start, start.AddHours(1), false, "UTC", null, null, null,
+                    [new Application.Features.Calendar.CalendarPerson(null, guest, "ACCEPTED", null)], null), guest, default);
+        }
+
+        await Task.WhenAll(guests.Select(g => Task.Run(() => Answer(g)))
+            .Append(Task.Run(async () => await Data(await lucas.PutAsJsonAsync($"/api/v1/calendar/events/{id}", Body("B"))))));
+        await using var check = stack.ApiScope();
+        var item = await check.ServiceProvider.GetRequiredService<BlueMailDbContext>().CalendarItems.IgnoreQueryFilters().AsNoTracking().SingleAsync(x => x.Id == id);
+        item.Location.Should().Be("B");
+        Application.Features.Calendar.Calendars.People(item.Attendees).Select(p => (p.Address, p.Response)).Should().BeEquivalentTo(guests.Select(g => (g, "ACCEPTED")));
+    }
+
+    [Fact]
+    public async Task Occurrences_deleted_at_once_all_stay_deleted()
+    {
+        // BUG-544: the list of removed times was read and written back whole: a deleted meeting came back.
+        using var lucas = await Client("lucas@acme.test");
+        var title = "Daily " + Guid.NewGuid().ToString("N")[..6];
+        var start = new DateTimeOffset(2027, 6, 7, 9, 0, 0, TimeSpan.Zero);
+        var id = (await Data(await lucas.PostAsJsonAsync("/api/v1/calendar/events", new
+        {
+            summary = title, start, end = start.AddHours(1), allDay = false, timeZone = "UTC", recurrenceRule = "FREQ=DAILY;COUNT=10", reminderMinutes = (int?)null,
+        }))).GetProperty("id").GetGuid();
+        await Task.WhenAll(Enumerable.Range(1, 8).Select(i => Task.Run(async () =>
+            await Data(await lucas.DeleteAsync($"/api/v1/calendar/events/{id}?occurrence={Uri.EscapeDataString(start.AddDays(i).ToString("O"))}")))));
+        var left = (await Data(await lucas.GetAsync(Range(start.AddDays(-1), start.AddDays(20))))).EnumerateArray().Where(e => e.GetProperty("summary").GetString() == title)
+            .Select(e => e.GetProperty("start").GetDateTimeOffset()).ToList();
+        left.Should().BeEquivalentTo(new[] { start, start.AddDays(9) });
+    }
+
+    [Fact]
+    public async Task Changing_one_occurrence_in_a_full_calendar_or_twice_loses_and_doubles_nothing()
+    {
+        // BUG-545: the occurrence left the series (and the guests were told) before the copy was refused; asked twice, it was copied twice.
+        using var sofia = await Client("sofia@acme.test");
+        await using var scope = stack.ApiScope();
+        var db = scope.ServiceProvider.GetRequiredService<BlueMailDbContext>();
+        var (user, tenant) = await db.Users.IgnoreQueryFilters().Where(u => u.PrimaryEmail == "sofia@acme.test").Select(u => new ValueTuple<Guid, Guid>(u.Id, u.TenantId)).SingleAsync();
+        var title = "Full " + Guid.NewGuid().ToString("N")[..6];
+        var start = new DateTimeOffset(2027, 7, 5, 9, 0, 0, TimeSpan.Zero);
+        var id = (await Data(await sofia.PostAsJsonAsync("/api/v1/calendar/events", new
+        {
+            summary = title, start, end = start.AddHours(1), allDay = false, timeZone = "UTC", recurrenceRule = "FREQ=WEEKLY;COUNT=3", reminderMinutes = (int?)null,
+        }))).GetProperty("id").GetGuid();
+        var second = start.AddDays(7);
+        Task<HttpResponseMessage> Move() => sofia.PutAsJsonAsync($"/api/v1/calendar/events/{id}?occurrence={Uri.EscapeDataString(second.ToString("O"))}", new
+        {
+            summary = title, start = second.AddHours(5), end = second.AddHours(6), allDay = false, timeZone = "UTC", reminderMinutes = (int?)null,
+        });
+        async Task<List<DateTimeOffset>> Times() => (await Data(await sofia.GetAsync(Range(start.AddDays(-1), start.AddDays(20))))).EnumerateArray()
+            .Where(e => e.GetProperty("summary").GetString() == title).Select(e => e.GetProperty("start").GetDateTimeOffset()).ToList();
+        try
+        {
+            var fill = Application.Features.Calendar.CalendarLimits.MaxItems - await db.CalendarItems.IgnoreQueryFilters().CountAsync(x => x.UserId == user && x.DeletedAt == null);
+            var day = new DateTimeOffset(2028, 3, 1, 9, 0, 0, TimeSpan.Zero);
+            await db.Database.ExecuteSqlInterpolatedAsync($"""
+                INSERT INTO cal.events (tenant_id, user_id, uid, sequence, summary, start_at, end_at, all_day, time_zone, exception_dates, is_organizer, attendees, status)
+                SELECT {tenant}, {user}, 'bug545-' || g, 0, 'filler', {day}, {day.AddHours(1)}, false, 'UTC', ARRAY[]::timestamptz[], true, '[]', 'CONFIRMED'
+                FROM generate_series(1, {fill}) g
+                """);
+            var refused = await Move();
+            (await refused.Content.ReadAsStringAsync()).Should().Contain("too_many_events");
+            (await Times()).Should().BeEquivalentTo(new[] { start, second, start.AddDays(14) });
+        }
+        finally
+        {
+            await db.CalendarItems.IgnoreQueryFilters().Where(x => x.UserId == user && x.Uid.StartsWith("bug545-")).ExecuteDeleteAsync();
+        }
+
+        var twice = await Task.WhenAll(Move(), Move());
+        twice.Count(r => r.IsSuccessStatusCode).Should().Be(1);
+        (await Times()).Should().BeEquivalentTo(new[] { start, second.AddHours(5), start.AddDays(14) });
+    }
+
+    [Fact]
     public async Task One_occurrence_can_be_changed_on_its_own()
     {
         using var lucas = await Client("lucas@acme.test");

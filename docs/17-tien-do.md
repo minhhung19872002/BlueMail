@@ -20,6 +20,7 @@
 - Sau BUG-250..258: fuzz `smtp` 60 giây (seed 20261221), `imap` và `dkim` 90 giây (seed 20261222) sạch; interop DKIM với dkimpy 10/10.
 - Fuzz 17 đích × 240 giây với seed 20261221 sạch (2026-12-21, sau BUG-360..366, gồm MX đổi thứ tự feedback).
 - Fuzz 17 đích × 30 giây với seed 20261220 sạch (2026-12-20); e2e đủ bộ (trừ org-apps, migration-real) xanh ở 1366/375 px sau react-router 7.
+- BUG-543..545: lịch họp giữ đủ câu trả lời khi nhiều khách trả lời cùng lúc; buổi đã xoá không hiện lại; sửa một buổi bị từ chối thì buổi đó vẫn còn.
 - BUG-542: trộn thư gửi lại chỉ cho những người chưa nhận, một địa chỉ hỏng không chặn người phía sau.
 - BUG-538..541: hộp thư chung. Bản offline, cửa sổ đang soạn và việc dọn Thùng rác khi đăng xuất không còn chạy nhầm sang hộp đang mở; chuyển hộp thì bỏ dữ liệu của hộp cũ; hộp chung cũng tự hiện thư mới.
 - BUG-536/537: đính kèm nhiều tệp cùng lúc không còn mất tệp, đóng cửa sổ khi tệp đang tải thì được nhắc; đăng xuất xoá cả tên các tệp tải dở.

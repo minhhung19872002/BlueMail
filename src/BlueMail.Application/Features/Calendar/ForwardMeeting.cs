@@ -1,5 +1,4 @@
 using System.Globalization;
-using System.Text.Json;
 using BlueMail.Application.Common;
 using BlueMail.Application.Features.Rules;
 using BlueMail.Infrastructure.Configuration;
@@ -54,17 +53,16 @@ public sealed class ForwardEventHandler(BlueMailDbContext db, ICurrentUser me, C
             throw AppException.BadRequest("too_many_attendees");
         }
 
-        people.AddRange(added);
-        e.Attendees = JsonSerializer.Serialize(people, Calendars.Json);
-        await db.SaveChangesAsync(ct);
+        List<AttendeeDto> WithAdded(List<AttendeeDto> now) =>
+            [.. now, .. added.Where(a => now.All(p => !p.Address.Equals(a.Address, StringComparison.OrdinalIgnoreCase)))];
+        people = await Calendars.ChangePeopleAsync(db, e, WithAdded, ct);
         if (e.IsOrganizer)
         {
             // Like adding guests: rooms answer at once, the others get the invitation.
             var (answered, roomAddresses) = await rooms.BookAsync(e, people, ct);
             if (roomAddresses.Count > 0)
             {
-                e.Attendees = JsonSerializer.Serialize(answered, Calendars.Json);
-                await db.SaveChangesAsync(ct);
+                await Calendars.ChangePeopleAsync(db, e, now => Calendars.WithRooms(now, answered, roomAddresses), ct);
             }
 
             await calendars.SendAsync(user, e, "REQUEST", added.Where(a => !roomAddresses.Contains(a.Address)).ToList(), ct);
@@ -93,9 +91,8 @@ public sealed class ForwardEventHandler(BlueMailDbContext db, ICurrentUser me, C
             // made by anyone who mails themselves an invitation, and the added address then got the whole meeting by REFRESH (BUG-414).
             if (theirs is { Private: false } && list.Any(p => p.Address.Equals(user.PrimaryEmail, StringComparison.OrdinalIgnoreCase)))
             {
-                list.AddRange(added.Where(a => list.All(p => !p.Address.Equals(a.Address, StringComparison.OrdinalIgnoreCase))));
-                theirs.Attendees = JsonSerializer.Serialize(list.Take(CalendarLimits.MaxAttendees).ToList(), Calendars.Json);
-                await db.SaveChangesAsync(ct);
+                await Calendars.ChangePeopleAsync(db, theirs, now =>
+                    [.. now.Concat(added.Where(a => now.All(p => !p.Address.Equals(a.Address, StringComparison.OrdinalIgnoreCase)))).Take(CalendarLimits.MaxAttendees)], ct);
             }
         }
 

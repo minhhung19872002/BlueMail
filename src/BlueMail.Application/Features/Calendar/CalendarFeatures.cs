@@ -284,9 +284,17 @@ public sealed class SaveEventHandler(BlueMailDbContext db, ICurrentUser me, Cale
                 throw AppException.BadRequest("shared_calendar_no_guests");
             }
 
-            series.ExceptionDates = [.. series.ExceptionDates, occurrence.ToUniversalTime()];
-            series.Sequence++;
-            await db.SaveChangesAsync(ct);
+            // Asked before the occurrence leaves the series: refused after it, the meeting was gone and its guests told so (BUG-545).
+            if (!await CalendarLimits.HasRoomAsync(db, owner, ct))
+            {
+                throw AppException.BadRequest("too_many_events");
+            }
+
+            if (!await Calendars.ExcludeAsync(db, series, occurrence, ct))
+            {
+                throw AppException.NotFound("event_not_found"); // already changed or deleted, e.g. a second click: no second copy
+            }
+
             await rooms.ReleaseAsync(series.Id, occurrence, ct);
             var seriesGuests = Calendars.People(series.Attendees);
             if (seriesGuests.Count > 0)
@@ -357,21 +365,28 @@ public sealed class SaveEventHandler(BlueMailDbContext db, ICurrentUser me, Cale
         e.Color = c.Color;
         e.ShowAs = c.ShowAs ?? ShowAs.Busy;
         e.Private = c.Private;
-        var people = (c.Attendees ?? []).Where(a => !a.Address.Equals(user.PrimaryEmail, StringComparison.OrdinalIgnoreCase))
+        List<AttendeeDto> Invited(List<AttendeeDto> now) => (c.Attendees ?? []).Where(a => !a.Address.Equals(user.PrimaryEmail, StringComparison.OrdinalIgnoreCase))
             .DistinctBy(a => a.Address.Trim().ToLowerInvariant())
             .Select(a => new AttendeeDto(string.IsNullOrWhiteSpace(a.Name) ? null : a.Name.Trim(), a.Address.Trim().ToLowerInvariant(),
-                before.FirstOrDefault(b => b.Address.Equals(a.Address.Trim(), StringComparison.OrdinalIgnoreCase))?.Response ?? "NEEDS-ACTION"))
+                now.FirstOrDefault(b => b.Address.Equals(a.Address.Trim(), StringComparison.OrdinalIgnoreCase))?.Response ?? "NEEDS-ACTION"))
             .ToList();
-        e.Attendees = JsonSerializer.Serialize(people, Calendars.Json);
+        var people = Invited(before);
+        if (c.Id is null)
+        {
+            e.Attendees = JsonSerializer.Serialize(people, Calendars.Json);
+        }
+
         await db.SaveChangesAsync(ct);
+        if (c.Id is not null)
+        {
+            people = await Calendars.ChangePeopleAsync(db, e, Invited, ct);
+        }
 
         // Rooms among the guests are booked (they accept or decline at once) and get no mail.
         var (answered, roomAddresses) = await rooms.BookAsync(e, people, ct);
         if (roomAddresses.Count > 0)
         {
-            people = answered;
-            e.Attendees = JsonSerializer.Serialize(people, Calendars.Json);
-            await db.SaveChangesAsync(ct);
+            people = await Calendars.ChangePeopleAsync(db, e, now => Calendars.WithRooms(now, answered, roomAddresses), ct);
         }
 
         // Invitations (or updates) to the guests; a guest removed from the list gets a cancellation. Outlook "Send updates only to
@@ -406,9 +421,11 @@ public sealed class DeleteEventHandler(BlueMailDbContext db, ICurrentUser me, Ca
         if (c.Occurrence is { } at && e.RecurrenceRule is not null)
         {
             // One occurrence of a series: an EXDATE (RFC 5545 3.8.5.1); guests get the updated series.
-            e.ExceptionDates = [.. e.ExceptionDates, at.ToUniversalTime()];
-            e.Sequence++;
-            await db.SaveChangesAsync(ct);
+            if (!await Calendars.ExcludeAsync(db, e, at, ct))
+            {
+                return true; // already deleted
+            }
+
             await rooms.ReleaseAsync(e.Id, at, ct);
             if (e.IsOrganizer)
             {
@@ -447,6 +464,55 @@ public sealed class Calendars(BlueMailDbContext db, SystemMail mail, BmSettings 
         {
             return [];
         }
+    }
+
+    /// <summary>
+    /// Changes the guest list as it is now, and again when someone else changed it meanwhile: answers arrive at the same moment, each
+    /// wrote the whole list back, and only the last one was kept (BUG-543). Written at once, past the context's pending changes.
+    /// </summary>
+    public static async Task<List<AttendeeDto>> ChangePeopleAsync(BlueMailDbContext db, CalendarItem item, Func<List<AttendeeDto>, List<AttendeeDto>> change, CancellationToken ct)
+    {
+        while (true)
+        {
+            var row = db.CalendarItems.IgnoreQueryFilters().Where(x => x.Id == item.Id);
+            var now = await row.Select(x => x.Attendees).FirstOrDefaultAsync(ct) ?? item.Attendees;
+            var before = People(now);
+            var people = change([.. before]);
+            var json = now;
+            if (!people.SequenceEqual(before))
+            {
+                json = JsonSerializer.Serialize(people, Json);
+                if (await row.Where(x => x.Attendees == now)
+                        .ExecuteUpdateAsync(x => x.SetProperty(i => i.Attendees, json).SetProperty(i => i.UpdatedAt, DateTimeOffset.UtcNow), ct) == 0
+                    && await row.AnyAsync(ct))
+                {
+                    continue;
+                }
+            }
+
+            var tracked = db.Entry(item).Property(x => x.Attendees);
+            (tracked.CurrentValue, tracked.OriginalValue, tracked.IsModified) = (json, json, false);
+            return people;
+        }
+    }
+
+    /// <summary>The guests as they are now, the rooms among them with what booking them gave.</summary>
+    public static List<AttendeeDto> WithRooms(List<AttendeeDto> now, List<AttendeeDto> answered, HashSet<string> rooms) =>
+        [.. now.Select(p => rooms.Contains(p.Address) ? answered.FirstOrDefault(a => a.Address.Equals(p.Address, StringComparison.OrdinalIgnoreCase)) ?? p : p)];
+
+    /// <summary>
+    /// Takes one time out of a series; false when it was out already. Added in the database: two occurrences deleted at once each
+    /// wrote the list back without the other, and one meeting returned (BUG-544).
+    /// </summary>
+    public static async Task<bool> ExcludeAsync(BlueMailDbContext db, CalendarItem series, DateTimeOffset occurrence, CancellationToken ct)
+    {
+        var at = occurrence.ToUniversalTime();
+        var n = await db.Database.ExecuteSqlInterpolatedAsync($"""
+            UPDATE cal.events SET exception_dates = array_append(exception_dates, {at}), sequence = sequence + 1, updated_at = now()
+            WHERE id = {series.Id} AND deleted_at IS NULL AND NOT ({at} = ANY(exception_dates))
+            """, ct);
+        await db.Entry(series).ReloadAsync(ct);
+        return n > 0;
     }
 
     public static EventOccurrenceDto Dto(CalendarItem e, DateTimeOffset start, DateTimeOffset end) => new(
@@ -630,24 +696,20 @@ public sealed class Calendars(BlueMailDbContext db, SystemMail mail, BmSettings 
 
         if (e.Method is "REPLY" or "COUNTER" && item.IsOrganizer)
         {
-            var people = People(item.Attendees);
-            var changed = false;
-            foreach (var r in e.Attendees.Where(r => r.PartStat is "ACCEPTED" or "TENTATIVE" or "DECLINED"
-                                                     && r.Address.Equals(sender, StringComparison.OrdinalIgnoreCase)))
+            await ChangePeopleAsync(db, item, people =>
             {
-                var i = people.FindIndex(p => p.Address.Equals(r.Address, StringComparison.OrdinalIgnoreCase));
-                if (i >= 0 && people[i].Response != r.PartStat)
+                foreach (var r in e.Attendees.Where(r => r.PartStat is "ACCEPTED" or "TENTATIVE" or "DECLINED"
+                                                         && r.Address.Equals(sender, StringComparison.OrdinalIgnoreCase)))
                 {
-                    people[i] = people[i] with { Response = r.PartStat };
-                    changed = true;
+                    var i = people.FindIndex(p => p.Address.Equals(r.Address, StringComparison.OrdinalIgnoreCase));
+                    if (i >= 0)
+                    {
+                        people[i] = people[i] with { Response = r.PartStat! };
+                    }
                 }
-            }
 
-            if (changed)
-            {
-                item.Attendees = JsonSerializer.Serialize(people, Json);
-                await db.SaveChangesAsync(ct);
-            }
+                return people;
+            }, ct);
         }
         else if (!item.IsOrganizer && !sender.Equals(item.OrganizerEmail, StringComparison.OrdinalIgnoreCase))
         {
