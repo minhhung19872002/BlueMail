@@ -4,9 +4,10 @@ import { DeleteOutlined, PlusOutlined } from "@ant-design/icons";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { BlueIdPortalNotice } from "../../auth/BlueIdPortalNotice";
-import { api, ApiError } from "../../api/client";
+import { ApiError } from "../../api/client";
 import { useCan } from "../../session";
 import { AdminPermission, adminApi, type Group, type Room, type SharedMailbox } from "./adminApi";
+import { UserPicker } from "./UserPicker";
 
 type GroupForm = Omit<Group, "id" | "members" | "fromBlueId">;
 
@@ -154,8 +155,6 @@ function SharedDrawer({ box, canEdit, onClose, onChanged }: { box: SharedMailbox
   const { t } = useTranslation();
   const { message } = App.useApp();
   const [userId, setUserId] = useState<string | undefined>();
-  const users = useQuery({ queryKey: ["admin-users-all"], queryFn: () =>
-    api.get<{ items: { id: string; email: string }[] }>("/api/v1/admin/users?page=1&pageSize=200") });
   const fail = (e: unknown) => void message.error(e instanceof ApiError ? e.title : t("errors.generic"));
   const set = (m: { userId: string; canRead: boolean; canSendAs: boolean; canSendOnBehalf: boolean }) =>
     void adminApi.setSharedMember(box.id, m).then(onChanged, fail);
@@ -164,8 +163,7 @@ function SharedDrawer({ box, canEdit, onClose, onChanged }: { box: SharedMailbox
     <Drawer open width="min(720px, 100vw)" title={box.email} onClose={onClose}>
       {canEdit && (
         <Space.Compact className="bm-full bm-settings-gap">
-          <Select showSearch className="bm-full" placeholder={t("admin.shared.addUser")} aria-label={t("admin.shared.addUser")} value={userId} onChange={setUserId}
-            optionFilterProp="label" options={(users.data?.items ?? []).map((u) => ({ value: u.id, label: u.email }))} />
+          <UserPicker placeholder={t("admin.shared.addUser")} label={t("admin.shared.addUser")} value={userId} onChange={setUserId} />
           <Button icon={<PlusOutlined />} disabled={!userId} onClick={() => { if (userId) set({ userId, canRead: true, canSendAs: false, canSendOnBehalf: false }); setUserId(undefined); }}>
             {t("admin.add")}
           </Button>

@@ -388,6 +388,37 @@ public class AdminConsoleTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task Pages_of_equal_rows_show_each_one_once()
+    {
+        // BUG-600: people of one name, and addresses stopped in the same moment, came twice or on no page at all.
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        var at = DateTimeOffset.UtcNow;
+        await Db(async db =>
+        {
+            var lan = await db.Users.IgnoreQueryFilters().Where(u => u.PrimaryEmail == "lan@bluemail.test").Select(u => new { u.Id, u.TenantId }).SingleAsync();
+            for (var i = 0; i < 230; i++)
+            {
+                db.Suppressions.Add(new Domain.Mail.Suppression { TenantId = lan.TenantId, Address = $"p{i}.{tag}@x.test", Reason = Domain.Mail.SuppressionReason.HardBounce, CreatedAt = at });
+                db.Contacts.Add(new Domain.Contacts.Contact { TenantId = lan.TenantId, UserId = lan.Id, DisplayName = "Lan " + tag, Org = "o" + i });
+            }
+
+            return await db.SaveChangesAsync();
+        });
+
+        using var admin = await Client("lan@bluemail.test");
+        foreach (var list in new[] { $"/api/v1/admin/suppressions?search={tag}", $"/api/v1/contacts?q={tag}" })
+        {
+            var seen = new List<string>();
+            for (var page = 1; page <= 5; page++)
+            {
+                seen.AddRange((await Data(await admin.GetAsync($"{list}&page={page}&pageSize=50"))).GetProperty("items").EnumerateArray().Select(x => x.GetProperty("id").ToString()));
+            }
+
+            seen.Should().HaveCount(230).And.OnlyHaveUniqueItems(list);
+        }
+    }
+
+    [Fact]
     public async Task Trace_queue_suppressions_health_and_reports()
     {
         var tag = Guid.NewGuid().ToString("N")[..8];

@@ -188,7 +188,7 @@ public sealed class ListSuppressionsHandler(BlueMailDbContext db, ICurrentUser m
         }
 
         var total = await query.CountAsync(ct);
-        var rows = await query.OrderByDescending(x => x.CreatedAt).Skip((page - 1) * size).Take(size)
+        var rows = await query.OrderByDescending(x => x.CreatedAt).ThenByDescending(x => x.Id).Skip((page - 1) * size).Take(size)
             .Select(x => new SuppressionDto(x.Id, x.Address, x.Reason.ToString().ToUpper(), x.Detail, x.CreatedAt, x.ExpiresAt)).ToListAsync(ct);
         return new Paged<SuppressionDto>(rows, total, page, size);
     }

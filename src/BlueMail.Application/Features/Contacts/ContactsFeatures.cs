@@ -104,7 +104,7 @@ public sealed class ListContactsHandler(BlueMailDbContext db, ICurrentUser me) :
         }
 
         var total = await query.CountAsync(ct);
-        var rows = await query.OrderBy(c => c.DisplayName).Skip((page - 1) * size).Take(size).ToListAsync(ct);
+        var rows = await query.OrderBy(c => c.DisplayName).ThenBy(c => c.Id).Skip((page - 1) * size).Take(size).ToListAsync(ct);
         var ids = rows.Select(r => r.Id).ToList();
         var groups = shared ? [] : await db.ContactGroupMembers.AsNoTracking().Where(m => ids.Contains(m.ContactId)).ToListAsync(ct);
         return new Paged<ContactDto>(rows.Select(r => ContactMapping.ToDto(r, groups.Where(x => x.ContactId == r.Id).Select(x => x.GroupId).ToList())).ToList(),

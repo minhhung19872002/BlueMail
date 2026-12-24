@@ -250,7 +250,7 @@ public sealed class ListQuarantineHandler(BlueMailDbContext db) : IRequestHandle
         var status = q.Status?.ToUpperInvariant() switch { "RELEASED" => QuarantineStatus.Released, "DELETED" => QuarantineStatus.Deleted, _ => QuarantineStatus.Held };
         var query = db.Quarantine.AsNoTracking().Where(x => x.Status == status);
         var total = await query.CountAsync(ct);
-        var rows = await query.OrderByDescending(x => x.CreatedAt).Skip((page - 1) * size).Take(size).ToListAsync(ct);
+        var rows = await query.OrderByDescending(x => x.CreatedAt).ThenByDescending(x => x.Id).Skip((page - 1) * size).Take(size).ToListAsync(ct);
         return new Paged<QuarantineItemDto>(rows.Select(x => new QuarantineItemDto(x.Id, x.CreatedAt, x.FromAddress, x.EnvelopeFrom, x.Subject, x.Reason, x.SpamScore,
             (JsonSerializer.Deserialize<List<Guid>>(x.Recipients)?.Count ?? 0) + x.OutsideRecipients.Count, EnumNames.ToUpperSnake(x.Status.ToString()), x.Report)).ToList(), total, page, size);
     }

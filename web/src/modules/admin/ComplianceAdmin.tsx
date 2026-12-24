@@ -4,12 +4,12 @@ import { DeleteOutlined, PlusOutlined, UploadOutlined } from "@ant-design/icons"
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { api } from "../../api/client";
-import type { Paged } from "../../api/types";
 import { dateTime } from "../../format";
 import { useCan, useUserFormat } from "../../session";
 import { errorText, ExportsTable, ImapImportForm, ImportJobsTable, migrationApi, type DataExport, type M365App } from "../settings/importExport";
 import { AdminPermission, adminApi } from "./adminApi";
 import { CloudMigration } from "./CloudMigration";
+import { UserPicker } from "./UserPicker";
 
 // Compliance (PROMPT 7.5): legal holds, retention, eDiscovery and exports; migration (7.7): imports for users.
 
@@ -30,10 +30,6 @@ const complianceApi = {
   exports: () => api.get<DataExport[]>("/api/v1/admin/compliance/exports"),
   userExport: (userId: string) => api.post<string>(`/api/v1/admin/compliance/users/${userId}/export`, {}),
 };
-
-function useUsers() {
-  return useQuery({ queryKey: ["admin-users-all"], queryFn: () => api.get<Paged<{ id: string; email: string }>>("/api/v1/admin/users?page=1&pageSize=200") });
-}
 
 export function ComplianceAdmin() {
   const { t } = useTranslation();
@@ -57,7 +53,6 @@ function Holds() {
   const qc = useQueryClient();
   const canEdit = useCan(AdminPermission.ComplianceEdit);
   const holds = useQuery({ queryKey: ["holds"], queryFn: complianceApi.holds });
-  const users = useUsers();
   const units = useQuery({ queryKey: ["admin-org-units"], queryFn: adminApi.orgUnits });
   const [open, setOpen] = useState(false);
   const [form] = Form.useForm<{ name: string; scope: string; userId?: string; orgUnitId?: string; query?: string; reason?: string }>();
@@ -89,7 +84,7 @@ function Holds() {
             <Radio.Group options={["USER", "ORG_UNIT", "QUERY"].map((s) => ({ value: s, label: t(`compliance.scopes.${s}`) }))} />
           </Form.Item>
           {scope === "USER" && <Form.Item name="userId" label={t("admin.tenants.supportUser")} rules={[{ required: true }]}>
-            <Select showSearch optionFilterProp="label" options={(users.data?.items ?? []).map((u) => ({ value: u.id, label: u.email }))} /></Form.Item>}
+            <UserPicker /></Form.Item>}
           {scope === "ORG_UNIT" && <Form.Item name="orgUnitId" label={t("admin.users.orgUnit")} rules={[{ required: true }]}>
             <Select options={(units.data ?? []).map((o) => ({ value: o.id, label: o.name }))} /></Form.Item>}
           {scope === "QUERY" && <Form.Item name="query" label={t("compliance.query")} extra={t("compliance.queryHoldHint")} rules={[{ required: true }]}>
@@ -206,15 +201,13 @@ function Exports() {
   const { t } = useTranslation();
   const { message } = App.useApp();
   const qc = useQueryClient();
-  const users = useUsers();
   const [userId, setUserId] = useState<string | undefined>();
   return (
     <>
       <Typography.Paragraph type="secondary">{t("compliance.exportsIntro")}</Typography.Paragraph>
       {useCan(AdminPermission.ComplianceEdit) && (
         <Space.Compact className="bm-full">
-          <Select showSearch className="bm-full" placeholder={t("compliance.userExport")} aria-label={t("compliance.userExport")} value={userId} onChange={setUserId}
-            optionFilterProp="label" options={(users.data?.items ?? []).map((u) => ({ value: u.id, label: u.email }))} />
+          <UserPicker placeholder={t("compliance.userExport")} label={t("compliance.userExport")} value={userId} onChange={setUserId} />
           <Button disabled={!userId} onClick={() => userId && void complianceApi.userExport(userId).then(() => qc.invalidateQueries({ queryKey: ["admin-exports"] }),
             (e: unknown) => void message.error(errorText(t, e)))}>{t("compliance.exportUser")}</Button>
         </Space.Compact>
@@ -242,7 +235,6 @@ function ImapMigration() {
   const { t } = useTranslation();
   const { message } = App.useApp();
   const qc = useQueryClient();
-  const users = useUsers();
   const [target, setTarget] = useState<string | undefined>();
   const [batchErrors, setBatchErrors] = useState<{ row: number; field: string; code: string }[]>([]);
   const [useApp, setUseApp] = useState(false);
@@ -269,8 +261,7 @@ function ImapMigration() {
       )}
       <ImapImportForm m365={m365} onStart={(s) => (target ? migrationApi.startFor(target, s).then(refresh) : Promise.reject(new Error(t("migration.pickUser"))))}
         extra={<Form.Item label={t("migration.target")} required>
-          <Select showSearch value={target} onChange={setTarget} optionFilterProp="label" aria-label={t("migration.target")}
-            options={(users.data?.items ?? []).map((u) => ({ value: u.id, label: u.email }))} /></Form.Item>} />
+          <UserPicker value={target} onChange={setTarget} label={t("migration.target")} /></Form.Item>} />
       <Typography.Title level={5}>{t("migration.batch")}</Typography.Title>
       <Typography.Paragraph type="secondary">{t("migration.batchHint")}</Typography.Paragraph>
       <Upload accept=".csv,text/csv" showUploadList={false} beforeUpload={(file) => {
