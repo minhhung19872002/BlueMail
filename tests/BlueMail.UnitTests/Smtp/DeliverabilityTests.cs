@@ -165,6 +165,63 @@ public sealed class DeliverabilityTests
     }
 
     [Fact]
+    public void Dane_ta_accepts_only_what_the_published_authority_signed()
+    {
+        // BUG-592: any certificate with the host's name passed when the server also sent the published authority's certificate,
+        // which everybody has: whoever sits between two mail servers could read mail DANE was to protect.
+        const string Host = "mx.example.org";
+        using var rootKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        using var middleKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        using var leafKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        using var evilKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var (from, to) = (DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(30));
+
+        CertificateRequest Ca(string name, ECDsa key)
+        {
+            var r = new CertificateRequest("CN=" + name, key, HashAlgorithmName.SHA256);
+            r.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, false, 0, true));
+            return r;
+        }
+
+        CertificateRequest Server(ECDsa key, string host = Host)
+        {
+            var r = new CertificateRequest("CN=" + host, key, HashAlgorithmName.SHA256);
+            var san = new SubjectAlternativeNameBuilder();
+            san.AddDnsName(host);
+            r.CertificateExtensions.Add(san.Build());
+            r.CertificateExtensions.Add(new X509BasicConstraintsExtension(false, false, 0, true));
+            return r;
+        }
+
+        X509Certificate2 Sign(CertificateRequest r, X509Certificate2 issuer, ECDsa key, DateTimeOffset? until = null) =>
+            r.Create(issuer.SubjectName, X509SignatureGenerator.CreateForECDsa(key), from, until ?? to, RandomNumberGenerator.GetBytes(8));
+
+        using var root = Ca("Published Root", rootKey).CreateSelfSigned(from, to);
+        using var middle = Sign(Ca("Published Middle", middleKey), root, rootKey);
+        using var leaf = Sign(Server(leafKey), middle, middleKey);
+        DanePolicy Policy(X509Certificate2 anchor) => new(DaneState.Required, [new TlsaData(2, 0, 1, SHA256.HashData(anchor.RawData))]);
+
+        Dane.Matches(Policy(root), Host, leaf, [leaf, middle, root]).Should().BeTrue();
+        Dane.Matches(Policy(middle), Host, leaf, [leaf, middle]).Should().BeTrue("the published authority may be an intermediate");
+        Dane.Matches(Policy(middle), Host, leaf, [leaf, middle, root]).Should().BeTrue();
+        Dane.Matches(Policy(root), "mx.other.org", leaf, [leaf, middle, root]).Should().BeFalse("DANE-TA checks the name");
+        Dane.Matches(Policy(root), Host, leaf, [leaf, middle]).Should().BeFalse("the authority must be in what the server sends");
+
+        using var own = Server(evilKey).CreateSelfSigned(from, to);
+        Dane.Matches(Policy(root), Host, own, [own, root]).Should().BeFalse("the authority did not sign it");
+        using var evilCa = Ca("Evil Root", evilKey).CreateSelfSigned(from, to);
+        using var byEvil = Sign(Server(leafKey), evilCa, evilKey);
+        Dane.Matches(Policy(root), Host, byEvil, [byEvil, evilCa, root]).Should().BeFalse();
+        using var forged = Sign(Server(evilKey), root, evilKey); // names the authority as its issuer, signed by someone else
+        Dane.Matches(Policy(root), Host, forged, [forged, root]).Should().BeFalse();
+        Dane.Matches(Policy(middle), Host, forged, [forged, middle, root]).Should().BeFalse();
+        using var old = Sign(Server(leafKey), middle, middleKey, DateTimeOffset.UtcNow.AddHours(-1));
+        Dane.Matches(Policy(root), Host, old, [old, middle, root]).Should().BeFalse("DANE-TA checks the dates");
+        using var underLeaf = Sign(Server(evilKey), leaf, leafKey); // a server's certificate is no authority
+        Dane.Matches(Policy(root), Host, underLeaf, [underLeaf, leaf, middle, root]).Should().BeFalse();
+    }
+
+    [Fact]
     public void Nsec3_hash_matches_rfc5155_appendix_a() =>
         Convert.ToHexString(DnssecValidator.Nsec3Hash("example", Convert.FromHexString("AABBCCDD"), 12))
             .Should().Be(Convert.ToHexString(DnssecValidator.Base32Hex("0p9mhaveqvm6t7vbl5lop2u3t2rp3tom")));

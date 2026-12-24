@@ -87,6 +87,12 @@ public static class ImportMapping
         if (parts.Length > 1 && parts[0].Equals("INBOX", StringComparison.OrdinalIgnoreCase))
         {
             parts = parts[1..];
+            // Servers that keep every folder there and name no special use (Courier, old cPanel): deleted mail and spam came back
+            // among all the other mail, under a label "Trash" (BUG-589).
+            if (parts.Length == 1 && SystemByName.TryGetValue(parts[0], out var nested) && nested != SystemLabels.Inbox)
+            {
+                return (nested, null);
+            }
         }
 
         // Gmail's own folders other than All Mail/Spam/Trash are not imported (their mail is in All Mail with labels).

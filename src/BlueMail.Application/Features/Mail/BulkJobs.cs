@@ -59,7 +59,7 @@ public sealed class StartBulkJobHandler(MailboxOpener opener, BlueMailDbContext 
         var job = new BulkMailJob
         {
             Id = Guid.NewGuid(), TenantId = access.TenantId, UserId = access.ActorUserId, MailboxId = access.MailboxId, Action = c.Action,
-            LabelId = c.LabelId, FromLabelId = c.FromLabelId, SnoozeUntil = c.SnoozeUntil, ScopeLabelId = c.ScopeLabelId,
+            LabelId = c.LabelId, FromLabelId = c.FromLabelId, SnoozeUntil = c.SnoozeUntil?.ToUniversalTime(), ScopeLabelId = c.ScopeLabelId,
             Query = string.IsNullOrWhiteSpace(c.Query) ? null : c.Query.Trim(), Status = FilterJobStatus.Queued, CreatedAt = DateTimeOffset.UtcNow,
         };
         db.BulkMailJobs.Add(job);

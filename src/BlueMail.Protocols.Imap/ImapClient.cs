@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Net.Security;
 using System.Net.Sockets;
 using System.Security.Authentication;
+using System.Security.Cryptography.X509Certificates;
 using System.Text;
 
 namespace BlueMail.Protocols.Imap;
@@ -155,6 +156,8 @@ public sealed class ImapClient(ImapClientOptions options) : IAsyncDisposable
             {
                 TargetHost = host,
                 EnabledSslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13,
+                // Pages the certificate names for its issuer's are not fetched: the source may be anybody's server (BUG-593).
+                CertificateChainPolicy = new X509ChainPolicy { DisableCertificateDownloads = true, RevocationMode = X509RevocationMode.NoCheck },
             }, wait.Token);
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)

@@ -18,6 +18,9 @@ public class ImportMappingTests
         ImportMapping.Folder(F("Sent Items")).System.Should().Be(SystemLabels.Sent, "Outlook's name without special-use");
         ImportMapping.Folder(F("Thùng rác")).System.Should().Be(SystemLabels.Trash);
         ImportMapping.Folder(F("[Gmail]/All Mail", "\\All")).Should().Be(((string?)null, (IReadOnlyList<string>?)null));
+        ImportMapping.Folder(F("INBOX/Trash")).Should().Be((SystemLabels.Trash, (IReadOnlyList<string>?)null), "Courier and cPanel nest every folder under INBOX (BUG-589)");
+        ImportMapping.Folder(F("INBOX/Sent")).System.Should().Be(SystemLabels.Sent);
+        ImportMapping.Folder(F("INBOX/Trash/2024")).UserPath.Should().Equal("Trash", "2024");
         ImportMapping.Folder(F("INBOX/Dự án/Q4")).UserPath.Should().Equal("Dự án", "Q4");
         ImportMapping.Folder(F("Khách hàng")).UserPath.Should().Equal("Khách hàng");
     }

@@ -539,7 +539,7 @@ internal static class ArchiveListing
 
         var offset = BinaryPrimitives.ReadInt64LittleEndian(start.AsSpan(12));
         var size = BinaryPrimitives.ReadInt64LittleEndian(start.AsSpan(20));
-        if (offset < 0 || size is <= 0 or > 16 * 1024 * 1024 || !s.CanSeek || 32 + offset + size > s.Length)
+        if (offset < 0 || size is <= 0 or > 16 * 1024 * 1024 || !s.CanSeek || offset > s.Length - 32 - size) // no sum that could overflow (BUG-599)
         {
             return false;
         }

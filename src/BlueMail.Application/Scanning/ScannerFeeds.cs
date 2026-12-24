@@ -23,7 +23,10 @@ public sealed class ScannerFeeds(MalwareHashList hashes, PatternRuleScanner patt
     public const string BackupKey = "scanner/malwarebazaar-sha256.zip";
     private static readonly TimeSpan Refresh = TimeSpan.FromHours(24);
 
-    private DateTime _rulesStamp;
+    private string _rulesStamp = "";
+
+    /// <summary>The last good content of each rule file.</summary>
+    private Dictionary<string, PatternRuleSet> _goodRules = [];
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -107,7 +110,7 @@ public sealed class ScannerFeeds(MalwareHashList hashes, PatternRuleScanner patt
         }
     }
 
-    private void ReloadRules()
+    internal void ReloadRules()
     {
         var dir = config["BM_SCANNER_RULES_DIR"];
         if (string.IsNullOrWhiteSpace(dir) || !Directory.Exists(dir))
@@ -115,8 +118,19 @@ public sealed class ScannerFeeds(MalwareHashList hashes, PatternRuleScanner patt
             return;
         }
 
-        var files = Directory.GetFiles(dir, "*.rules").OrderBy(f => f, StringComparer.Ordinal).ToList();
-        var stamp = files.Count == 0 ? DateTime.MinValue : files.Max(File.GetLastWriteTimeUtc);
+        List<string> files;
+        string stamp;
+        try
+        {
+            files = [.. Directory.GetFiles(dir, "*.rules").OrderBy(f => f, StringComparer.Ordinal)];
+            stamp = string.Join('\n', files.Select(f => f + "|" + File.GetLastWriteTimeUtc(f).Ticks)); // a file taken away counts too
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            log.LogError("Scanner layer 8: {Dir} cannot be read, the current rules stay: {Error}", dir, e.Message);
+            return;
+        }
+
         if (stamp == _rulesStamp)
         {
             return;
@@ -124,18 +138,29 @@ public sealed class ScannerFeeds(MalwareHashList hashes, PatternRuleScanner patt
 
         _rulesStamp = stamp;
         var merged = PatternRuleSet.Empty;
+        var good = new Dictionary<string, PatternRuleSet>(StringComparer.Ordinal);
         foreach (var f in files)
         {
             try
             {
-                merged = merged.Merge(PatternRuleSet.Parse(File.ReadAllText(f), Path.GetFileName(f)));
+                good[f] = PatternRuleSet.Parse(File.ReadAllText(f), Path.GetFileName(f));
             }
             catch (Exception e) when (e is FormatException or IOException or UnauthorizedAccessException)
             {
                 log.LogError("Scanner layer 8: {File} rejected: {Error}", Path.GetFileName(f), e.Message);
+                if (_goodRules.TryGetValue(f, out var before))
+                {
+                    good[f] = before; // what the file said before the mistake (BUG-594)
+                }
+            }
+
+            if (good.TryGetValue(f, out var rules))
+            {
+                merged = merged.Merge(rules);
             }
         }
 
+        _goodRules = good;
         patterns.Replace(merged);
         log.LogInformation("Scanner layer 8: {Count} rules active ({Operator} from {Dir})", patterns.Rules.Rules.Count, merged.Rules.Count, dir);
     }

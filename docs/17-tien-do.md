@@ -20,6 +20,9 @@
 - Sau BUG-250..258: fuzz `smtp` 60 giây (seed 20261221), `imap` và `dkim` 90 giây (seed 20261222) sạch; interop DKIM với dkimpy 10/10.
 - Fuzz 17 đích × 240 giây với seed 20261221 sạch (2026-12-21, sau BUG-360..366, gồm MX đổi thứ tự feedback).
 - Fuzz 17 đích × 30 giây với seed 20261220 sạch (2026-12-20); e2e đủ bộ (trừ org-apps, migration-real) xanh ở 1366/375 px sau react-router 7.
+- BUG-596..599: thư S/MIME gửi nhiều người mở được dù một người dùng thuật toán lạ; thư và tệp .7z cố ý làm nặng không còn giữ máy chủ bận.
+- BUG-592..595: thư gửi tới tên miền dùng DANE-TA không còn bị kẻ chen giữa đọc bằng chứng chỉ giả; chứng chỉ của máy lạ không sai khiến máy chủ tải địa chỉ nội bộ; tệp luật quét lỗi giữ luật cũ; trang tình trạng trả lời cả khi Valkey chậm.
+- BUG-587..591: thư đặt chỗ nhiều hành khách vào lịch; bộ lọc Gmail có điều kiện lạ không bị nhập rộng hơn; thùng rác và thư rác của máy chủ IMAP cũ vào đúng chỗ; thời gian có múi giờ được chấp nhận.
 - BUG-586: chuỗi họp dài giữ phòng qua mốc một năm.
 - BUG-582..585: hai yêu cầu cùng lúc nhận "thử lại" (503) thay vì lỗi máy chủ; tạm ẩn thư trong hộp dùng chung theo lần chọn sau cùng; gộp danh bạ không mất dấu sao, tên, địa chỉ.
 - BUG-578..581: thư mã hoá S/MIME không lộ người nhận Bcc và không còn mất mã hoá khi tổ chức có chân thư bắt buộc; hai người lưu cài đặt cùng lúc nhận "đọc lại" thay vì lỗi máy chủ.

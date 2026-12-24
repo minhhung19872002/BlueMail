@@ -56,7 +56,7 @@ public sealed class GetCenterHealthHandler(ServiceHeartbeats heartbeats, HealthC
             {
                 alive = await heartbeats.AliveAsync(key);
             }
-            catch (StackExchange.Redis.RedisException)
+            catch (Exception e) when (e is StackExchange.Redis.RedisException or TimeoutException) // a slow Valkey is a TimeoutException (BUG-595)
             {
                 components.Add(Component(key, ComponentStatus.Degraded, "mail.center.health.unknown"));
                 continue;

@@ -37,8 +37,9 @@ public static class Dane
         var address = await dnssec.ResolveAsync(mxHost, DnsType.A, ct);
         if (address.Status != DnssecStatus.Secure)
         {
-            return address.Status == DnssecStatus.Bogus
-                ? new DanePolicy(DaneState.Unavailable, [], "address of " + mxHost + " is bogus: " + address.Reason)
+            // The MX set was secure, so the resolver does DNSSEC: no answer here is a failed lookup, not a host without DANE.
+            return address.Status is DnssecStatus.Bogus or DnssecStatus.Indeterminate
+                ? new DanePolicy(DaneState.Unavailable, [], "address of " + mxHost + ": " + address.Reason)
                 : new DanePolicy(DaneState.None, [], "address of " + mxHost + " not secure");
         }
 
@@ -91,6 +92,10 @@ public static class Dane
         return false;
     }
 
+    /// <summary>
+    /// Whether the certificate chains to one <paramref name="anchor"/> names: a valid path from the leaf up to that certificate. That
+    /// it is among those the server sent says nothing: everybody has it (BUG-592).
+    /// </summary>
     private static bool ChainsTo(X509Certificate2 leaf, IReadOnlyList<X509Certificate2> chain, TlsaData anchor)
     {
         using var builder = new X509Chain();
@@ -113,9 +118,27 @@ public static class Dane
             return false;
         }
 
-        // A trust anchor given as an intermediate is fine: accept a partial chain ending at it.
-        builder.ChainPolicy.VerificationFlags = X509VerificationFlags.AllowUnknownCertificateAuthority;
-        return builder.Build(leaf) || builder.ChainElements.Any(e => Match(anchor, e.Certificate));
+        // The published authority may be an intermediate, whose own issuer is unknown here: the build's verdict is about the whole
+        // path, so each step is looked at instead, up to the authority. Its own dates and issuer do not count (RFC 5280 6.1.1 d).
+        builder.ChainPolicy.DisableCertificateDownloads = true; // a stranger's certificate does not name pages for us to fetch
+        builder.Build(leaf);
+        const X509ChainStatusFlags UnknownAbove = X509ChainStatusFlags.UntrustedRoot | X509ChainStatusFlags.PartialChain;
+        for (var i = 0; i < builder.ChainElements.Count; i++)
+        {
+            var element = builder.ChainElements[i];
+            var problems = element.ChainElementStatus.Aggregate(X509ChainStatusFlags.NoError, (all, s) => all | s.Status) & ~UnknownAbove;
+            if (i > 0 && Match(anchor, element.Certificate))
+            {
+                return (problems & ~X509ChainStatusFlags.NotTimeValid) == X509ChainStatusFlags.NoError;
+            }
+
+            if (problems != X509ChainStatusFlags.NoError)
+            {
+                return false;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>RFC 6698 2.1: selector 0 = whole certificate, 1 = SubjectPublicKeyInfo; matching 0 = exact, 1 = SHA-256, 2 = SHA-512.</summary>

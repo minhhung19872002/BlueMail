@@ -95,6 +95,11 @@ public static class SmimeCms
     private const string OidSmimeCapabilities = "1.2.840.113549.1.9.15";
     private const int MaxDepth = 4;
 
+    // Mail has one signer, rarely two, and a chain of a few certificates. Each signer costs a signature check, a chain and questions
+    // about revocation over the network, and the sender decides how many there are (BUG-597).
+    private const int MaxSigners = 16;
+    private const int MaxCertificates = 100;
+
     /// <summary>
     /// Signs an entity (its header fields, a blank line and its body; CRLF lines, a 7-bit safe body) and returns the
     /// multipart/signed entity that replaces it. The signer certificate must carry its private key; chain: intermediates to include.
@@ -319,6 +324,11 @@ public static class SmimeCms
     private static async Task VerifyAsync(SignedCms cms, SmimeTrust trust, string? sender, List<SmimeSignature> signatures, List<X509Certificate2> certificates,
         CancellationToken ct)
     {
+        if (cms.SignerInfos.Count > MaxSigners || cms.Certificates.Count > MaxCertificates)
+        {
+            throw new CryptographicException("Too many signers or certificates.");
+        }
+
         certificates.AddRange(cms.Certificates.Where(c => certificates.All(x => x.Thumbprint != c.Thumbprint)));
         if (cms.SignerInfos.Count == 0)
         {

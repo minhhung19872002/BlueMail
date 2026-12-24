@@ -57,12 +57,13 @@ public static class MailLogFilter
             q = q.Where(l => l.RfcMessageId == id);
         }
 
-        if (from is { } f)
+        // PostgreSQL takes UTC only; a caller may write any offset (BUG-590).
+        if (from?.ToUniversalTime() is { } f)
         {
             q = q.Where(l => l.OccurredAt >= f);
         }
 
-        if (to is { } t)
+        if (to?.ToUniversalTime() is { } t)
         {
             q = q.Where(l => l.OccurredAt < t);
         }

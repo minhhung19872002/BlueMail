@@ -418,7 +418,10 @@ public class AdminConsoleTests(StackFixture stack)
         (await Complaints()).Should().Be(before + 1, "only the organisation's own");
         using var user = await Client("minh@bluemail.test");
         (await user.GetAsync("/api/v1/admin/trace")).StatusCode.Should().Be(HttpStatusCode.Forbidden);
-        var trace = await Data(await admin.GetAsync($"/api/v1/admin/trace?sender=s.{tag}"));
+        // BUG-590: PostgreSQL takes times in UTC only; one with another offset, as ISO 8601 allows, was a server error.
+        var (dayAgo, inAnHour) = (Uri.EscapeDataString(DateTimeOffset.UtcNow.AddDays(-1).ToOffset(TimeSpan.FromHours(7)).ToString("O")), Uri.EscapeDataString(DateTimeOffset.UtcNow.AddHours(1).ToOffset(TimeSpan.FromHours(7)).ToString("O")));
+        (await Data(await admin.GetAsync($"/api/v1/admin/reports/spam_rate?from={dayAgo}&to={inAnHour}"))).GetProperty("rows").GetArrayLength().Should().BeGreaterThan(0);
+        var trace = await Data(await admin.GetAsync($"/api/v1/admin/trace?sender=s.{tag}&from={dayAgo}&to={inAnHour}"));
         var row = trace.GetProperty("items").EnumerateArray().Single();
         var detail = await Data(await admin.GetAsync($"/api/v1/admin/trace/{row.GetProperty("id").GetInt64()}"));
         detail.GetProperty("row").GetProperty("spamScore").GetDouble().Should().Be(7);

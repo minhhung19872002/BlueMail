@@ -535,8 +535,8 @@ public sealed class SaveVacationHandler(BlueMailDbContext db, ICurrentUser me) :
         }
 
         v.Enabled = c.Enabled;
-        v.StartAt = c.StartAt;
-        v.EndAt = c.EndAt;
+        v.StartAt = c.StartAt?.ToUniversalTime(); // BUG-590
+        v.EndAt = c.EndAt?.ToUniversalTime();
         v.Subject = c.Subject.Trim();
         v.Html = MailHtml.Sanitize(c.Html, _ => null, u => u, showRemote: true).Html;
         v.OnlyContacts = c.OnlyContacts;

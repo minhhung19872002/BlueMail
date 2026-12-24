@@ -69,6 +69,11 @@ internal static class ImapSort
     /// <summary>RFC 5957: the display name of the first address when it has one, else its addr-spec.</summary>
     internal static string Display(string? name, string? address) => !string.IsNullOrWhiteSpace(name) ? name.Trim() : address ?? "";
 
+    /// <summary>
+    /// Characters of a subject that count: a header may be 256 KB, and "[a]re:[a]re:…" of that length took five seconds for each message (BUG-591).
+    /// </summary>
+    internal const int MaxSubject = 2000;
+
     /// <summary>Base subject (RFC 5256 2.1) of an already decoded subject.</summary>
     internal static string BaseSubject(string subject) => BaseSubject(subject, out _);
 
@@ -79,6 +84,7 @@ internal static class ImapSort
     internal static string BaseSubject(string subject, out bool replyOrForward)
     {
         replyOrForward = false;
+        subject = subject.Length > MaxSubject ? subject[..MaxSubject] : subject;
         // (1) runs of white space become one space.
         var sb = new StringBuilder(subject.Length);
         foreach (var c in subject)

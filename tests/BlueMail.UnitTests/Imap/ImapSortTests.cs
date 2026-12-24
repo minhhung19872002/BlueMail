@@ -21,7 +21,25 @@ public class ImapSortTests
     [InlineData("Re:   Re[2]:\tthe   plan", "the plan")]
     [InlineData("[list] subject", "subject")]
     [InlineData("Fw : x", "x")]
-    public void Base_subject(string subject, string expected) => ImapSort.BaseSubject(subject).Should().Be(expected);
+    public void Base_subject(string subject, string expected) => Check(subject, expected);
+
+    [Theory]
+    [InlineData("[]")]
+    [InlineData("[a] ")]
+    [InlineData("re:")]
+    [InlineData("[a]re:")]
+    [InlineData("(fwd)")]
+    [InlineData("[fwd:")]
+    public void A_subject_as_long_as_a_header_may_be_takes_no_time(string part)
+    {
+        // BUG-591: each part looked at all the ones after it again: one message kept SORT and THREAD busy for seconds.
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        ImapSort.BaseSubject(string.Concat(Enumerable.Repeat(part, 256 * 1024 / part.Length)) + "x");
+        ImapSort.BaseSubject("x" + string.Concat(Enumerable.Repeat(part, 256 * 1024 / part.Length)));
+        watch.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(2));
+    }
+
+    private static void Check(string subject, string expected) => ImapSort.BaseSubject(subject).Should().Be(expected);
 
     private static ImapSort.Item Msg(int seq, string subject = "", long size = 1, string? from = null, string? fromName = null, string? to = null,
         string? cc = null, DateTimeOffset? date = null, DateTimeOffset? arrival = null) =>

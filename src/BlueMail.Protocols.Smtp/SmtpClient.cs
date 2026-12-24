@@ -178,7 +178,8 @@ public sealed class SmtpClient : IAsyncDisposable
                 }
 
                 var leaf = cert as X509Certificate2 ?? X509CertificateLoader.LoadCertificate(cert.GetRawCertData());
-                var sent = chain?.ChainElements.Select(e => e.Certificate).ToList() ?? [];
+                // What the server sent (kept in the extra store), whether the path the system built uses it or not.
+                var sent = chain is null ? [] : chain.ChainElements.Select(e => e.Certificate).Concat(chain.ChainPolicy.ExtraStore).DistinctBy(c => c.Thumbprint).ToList();
                 return dane(leaf, sent);
             }
 
@@ -205,6 +206,8 @@ public sealed class SmtpClient : IAsyncDisposable
             {
                 TargetHost = host,
                 EnabledSslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13,
+                // The certificate names pages where its issuer's is found: those of a stranger are not fetched from inside our network (BUG-593).
+                CertificateChainPolicy = new X509ChainPolicy { DisableCertificateDownloads = true, RevocationMode = X509RevocationMode.NoCheck },
             }, handshake.Token);
         }
         catch (AuthenticationException e)

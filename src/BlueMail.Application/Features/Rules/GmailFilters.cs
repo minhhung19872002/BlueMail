@@ -34,7 +34,7 @@ public static class GmailFilters
             w.WriteElementString("id", Atom, "tag:bluemail,2026:filters:" + now.ToUnixTimeSeconds());
             w.WriteElementString("updated", Atom, stamp);
             w.WriteStartElement("author", Atom);
-            w.WriteElementString("name", Atom, ownerName);
+            w.WriteElementString("name", Atom, Clean(ownerName));
             w.WriteElementString("email", Atom, ownerEmail);
             w.WriteEndElement();
             var i = 0;
@@ -74,11 +74,18 @@ public static class GmailFilters
         return sb.ToString().Replace("encoding=\"utf-16\"", "encoding=\"UTF-8\"", StringComparison.Ordinal);
     }
 
+    /// <summary>Without what XML 1.0 cannot hold: one control character in a filter failed the whole export (BUG-588).</summary>
+    private static string Clean(string s) => s.All(c => XmlConvert.IsXmlChar(c) || char.IsSurrogate(c)) ? s
+        : new string(s.Where(c => XmlConvert.IsXmlChar(c) || char.IsSurrogate(c)).ToArray());
+
+    /// <summary>Properties that say what to do; any other says what to match.</summary>
+    private static bool IsAction(string name) => name.StartsWith("should", StringComparison.Ordinal) || name is "smartLabelToApply" or "cannedResponse";
+
     private static void Prop(XmlWriter w, string name, string value)
     {
         w.WriteStartElement("apps", "property", Apps);
         w.WriteAttributeString("name", name);
-        w.WriteAttributeString("value", value);
+        w.WriteAttributeString("value", Clean(value));
         w.WriteEndElement();
     }
 
@@ -138,6 +145,7 @@ public static class GmailFilters
                     case "size": size = value; break;
                     case "sizeUnit": sizeUnit = value; break;
                     case "excludeChats": break;
+                    case "hasAttachment" when value == "false": break; // the box not ticked
                     case "label": labels.Add(value); break;
                     case "shouldArchive": a = a with { SkipInbox = value == "true" }; break;
                     case "shouldMarkAsRead": a = a with { MarkRead = value == "true" }; break;
@@ -156,6 +164,13 @@ public static class GmailFilters
             {
                 var unit = sizeUnit switch { "s_sk" => "K", "s_smb" => "M", _ => "" };
                 terms.Add((sizeOp == "s_sl" ? "larger:" : "smaller:") + size + unit);
+            }
+
+            // Without a condition we do not know, the filter would match more than it did, and may delete it (BUG-588).
+            if (unknown.Where(u => !IsAction(u)).ToList() is { Count: > 0 } conditions)
+            {
+                problems.Add((n, "unknown_condition", string.Join(", ", conditions)));
+                continue;
             }
 
             if (unknown.Count > 0)

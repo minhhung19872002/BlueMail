@@ -64,6 +64,16 @@ public partial class RulesTests(StackFixture stack)
             "{\"@context\":\"http://schema.org\",\"@type\":\"EventReservation\",\"reservationNumber\":\"R" + n + "-" + tag + "\","
             + "\"reservationFor\":{\"@type\":\"Event\",\"name\":\"Show " + n + "\",\"startDate\":\"2027-09-" + ((n % 28) + 1).ToString("00") + "T19:00:00+07:00\","
             + "\"location\":{\"@type\":\"Place\",\"name\":\"Hall\"}}}";
+        // BUG-587: one flight for the whole family names it once for each passenger; the same event twice failed and none was added.
+        await Receive(email, $"From: Tickets <t@tickets-{tag}.test>\nTo: {email}\nSubject: Family\nMessage-ID: <f{tag}@t>\nMIME-Version: 1.0\n"
+            + $"Content-Type: text/html; charset=utf-8\n\n<html><body><script type=\"application/ld+json\">[{Event(50)},{Event(50)},{Event(51)}]</script></body></html>\n",
+            auth: "spf=pass dkim=pass dmarc=pass header.from=tickets.test");
+        await using (var family = stack.ApiScope())
+        {
+            (await family.ServiceProvider.GetRequiredService<BlueMailDbContext>().CalendarItems.IgnoreQueryFilters().Where(x => x.UserId == userId).Select(x => x.Summary).ToListAsync())
+                .Should().HaveCount(2).And.OnlyHaveUniqueItems();
+        }
+
         // BUG-394: the room left was counted, then filled without a lock: messages delivered at once each saw the whole day's room.
         await Task.WhenAll(Enumerable.Range(0, 4).Select(i => Task.Run(async () =>
         {

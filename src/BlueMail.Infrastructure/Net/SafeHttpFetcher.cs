@@ -88,6 +88,14 @@ public sealed class SafeHttpFetcher : IDisposable
             ConnectTimeout = TimeSpan.FromSeconds(5),
             PooledConnectionLifetime = TimeSpan.FromMinutes(5),
             ConnectCallback = (ctx, ct) => ConnectPublicAsync(lookup, ctx, ct),
+            // The certificate of the page names further pages for its issuer's; .NET fetched those from any address (BUG-593).
+            SslOptions = new System.Net.Security.SslClientAuthenticationOptions
+            {
+                CertificateChainPolicy = new System.Security.Cryptography.X509Certificates.X509ChainPolicy
+                {
+                    DisableCertificateDownloads = true, RevocationMode = System.Security.Cryptography.X509Certificates.X509RevocationMode.NoCheck,
+                },
+            },
         };
     }
 

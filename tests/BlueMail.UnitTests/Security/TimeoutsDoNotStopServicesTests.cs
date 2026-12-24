@@ -62,6 +62,67 @@ public class TimeoutsDoNotStopServicesTests
         await RunsOnAsync(service, () => calls);
     }
 
+    [Fact]
+    public async Task The_status_page_answers_while_valkey_is_too_slow()
+    {
+        // BUG-595: the page that tells the administrators what is wrong failed itself.
+        var db = Fake.Of<IDatabase>(_ => throw new RedisTimeoutException(CommandFlags.None, "Timeout awaiting response", CommandStatus.Sent));
+        var valkey = Fake.Of<IConnectionMultiplexer>(m => m.Name == nameof(IConnectionMultiplexer.GetDatabase) ? db : null);
+        var health = await new BlueMail.Application.Features.AdminCenter.GetCenterHealthHandler(new ServiceHeartbeats(valkey), new Healthy())
+            .Handle(new(System.Globalization.CultureInfo.GetCultureInfo("en")), default);
+        health.Status.Should().Be("DEGRADED");
+        health.Components.Where(c => c.Key != "web").Should().HaveCount(4).And.OnlyContain(c => c.MessageKey == "mail.center.health.unknown");
+    }
+
+    private sealed class Healthy : Microsoft.Extensions.Diagnostics.HealthChecks.HealthCheckService
+    {
+        public override Task<Microsoft.Extensions.Diagnostics.HealthChecks.HealthReport> CheckHealthAsync(
+            Func<Microsoft.Extensions.Diagnostics.HealthChecks.HealthCheckRegistration, bool>? predicate, CancellationToken cancellationToken = default) =>
+            Task.FromResult(new Microsoft.Extensions.Diagnostics.HealthChecks.HealthReport(
+                new Dictionary<string, Microsoft.Extensions.Diagnostics.HealthChecks.HealthReportEntry>(), TimeSpan.Zero));
+    }
+
+    [Fact]
+    public void A_rule_file_with_a_mistake_keeps_the_rules_it_had()
+    {
+        // BUG-594: saving a typing mistake during an attack switched off the rules of that file until somebody read the log.
+        var dir = Directory.CreateTempSubdirectory("bm-rules").FullName;
+        try
+        {
+            static string Rule(string name) => $"rule {name} : malicious\n text $a = \"{name}-marker\"\n when $a\nend\n";
+            var patterns = new BlueMail.Scanner.PatternRuleScanner();
+            var builtIn = patterns.Rules.Rules.Count;
+            using var feeds = new ScannerFeeds(new BlueMail.Scanner.MalwareHashList(), patterns, Fake.Of<IAmazonS3>(_ => null),
+                new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["BM_SCANNER_RULES_DIR"] = dir }).Build(),
+                NullLogger<ScannerFeeds>.Instance);
+            string[] Own()
+            {
+                feeds.ReloadRules();
+                return [.. patterns.Rules.Rules.Select(r => r.Name).Where(n => n.StartsWith("ops_", StringComparison.Ordinal))];
+            }
+
+            File.WriteAllText(Path.Combine(dir, "a.rules"), Rule("ops_a"));
+            File.WriteAllText(Path.Combine(dir, "b.rules"), Rule("ops_b"));
+            Own().Should().BeEquivalentTo("ops_a", "ops_b");
+            patterns.Rules.Rules.Should().HaveCount(builtIn + 2);
+
+            File.WriteAllText(Path.Combine(dir, "a.rules"), "rule ops_a : malicios\n");
+            File.SetLastWriteTimeUtc(Path.Combine(dir, "a.rules"), DateTime.UtcNow.AddMinutes(1));
+            Own().Should().BeEquivalentTo(["ops_a", "ops_b"], "the file was refused, so what it said before stays");
+
+            File.WriteAllText(Path.Combine(dir, "a.rules"), Rule("ops_a2"));
+            File.SetLastWriteTimeUtc(Path.Combine(dir, "a.rules"), DateTime.UtcNow.AddMinutes(2));
+            Own().Should().BeEquivalentTo("ops_a2", "ops_b");
+
+            File.Delete(Path.Combine(dir, "b.rules")); // not the newest file
+            Own().Should().BeEquivalentTo("ops_a2");
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
     private sealed class Stalled : HttpMessageHandler
     {
         public int Calls;

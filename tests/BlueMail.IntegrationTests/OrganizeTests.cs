@@ -245,7 +245,7 @@ public class OrganizeTests(StackFixture stack)
             api.PostAsJsonAsync("/api/v1/mail/actions", new { action = "snooze", threadIds = new[] { s.Thread }, snoozeUntil = DateTimeOffset.UtcNow.AddDays(i) })));
         together.Select(r => (int)r.StatusCode).Should().AllBeEquivalentTo(200);
         await Db(db => db.Snoozes.IgnoreQueryFilters().Where(x => x.ThreadId == s.Thread).ExecuteUpdateAsync(x => x.SetProperty(y => y.UserId, Guid.NewGuid())));
-        var later = DateTimeOffset.UtcNow.AddDays(20);
+        var later = DateTimeOffset.UtcNow.AddDays(20).ToOffset(TimeSpan.FromHours(7)); // BUG-590
         (await api.PostAsJsonAsync("/api/v1/mail/actions", new { action = "snooze", threadIds = new[] { s.Thread }, snoozeUntil = later })).EnsureSuccessStatusCode();
         (await Db(db => db.Snoozes.IgnoreQueryFilters().Where(x => x.ThreadId == s.Thread).Select(x => x.UntilAt).ToListAsync()))
             .Should().ContainSingle("the last choice counts, whoever made it").Which.Should().BeCloseTo(later, TimeSpan.FromSeconds(1));

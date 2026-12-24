@@ -14,6 +14,98 @@ public sealed class SmimeTests
         "Content-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: base64\r\n\r\n"
         + Convert.ToBase64String(Encoding.UTF8.GetBytes("Kính gửi chị Lan,\nBáo giá đính kèm.\n")) + "\r\n");
 
+    // One RecipientInfo as the bytes of a SET's content.
+    private static byte[] Info(Action<System.Formats.Asn1.AsnWriter> write)
+    {
+        var w = new System.Formats.Asn1.AsnWriter(System.Formats.Asn1.AsnEncodingRules.DER);
+        write(w);
+        return w.Encode();
+    }
+
+    private static byte[]? Key(byte[] infos, X509Certificate2 mine, Func<int, bool> valid) =>
+        Recipients.ReadKey(new System.Formats.Asn1.AsnReader(infos, System.Formats.Asn1.AsnEncodingRules.BER), [mine], valid);
+
+    [Fact]
+    public void Another_recipients_key_we_cannot_read_does_not_hide_ours()
+    {
+        // BUG-596: a colleague of the reader with an X25519 certificate, or one with a newer algorithm, made the mail unreadable for all.
+        var cek = Enumerable.Range(1, 32).Select(i => (byte)i).ToArray();
+        var ours = Info(w => Recipients.Write(w, An, cek));
+        var context0 = new System.Formats.Asn1.Asn1Tag(System.Formats.Asn1.TagClass.ContextSpecific, 0, true);
+        var context1 = new System.Formats.Asn1.Asn1Tag(System.Formats.Asn1.TagClass.ContextSpecific, 1, true);
+        var x25519 = Info(w =>
+        {
+            using (w.PushSequence(context1))
+            {
+                w.WriteInteger(3);
+                using (w.PushSequence(context0))
+                using (w.PushSequence(context1))
+                {
+                    using (w.PushSequence())
+                    {
+                        w.WriteObjectIdentifier("1.3.101.110");
+                    }
+
+                    w.WriteBitString(new byte[32]);
+                }
+            }
+        });
+        var unknownTransport = Info(w =>
+        {
+            using (w.PushSequence())
+            {
+                w.WriteInteger(2);
+                w.WriteOctetString(new byte[20], new System.Formats.Asn1.Asn1Tag(System.Formats.Asn1.TagClass.ContextSpecific, 0));
+                using (w.PushSequence())
+                {
+                    w.WriteObjectIdentifier("1.2.643.2.2.19");
+                }
+
+                w.WriteOctetString(new byte[64]);
+            }
+        });
+
+        Key([.. x25519, .. unknownTransport, .. ours], An, n => n == 32).Should().Equal(cek);
+        FluentActions.Invoking(() => Key(x25519, An, n => n == 32)).Should().Throw<System.Security.Cryptography.CryptographicException>("nothing else to say about it");
+    }
+
+    [Fact]
+    public void A_stranger_does_not_decide_how_many_keys_are_tried()
+    {
+        // BUG-597: each entry for the reader's certificate, which every signed mail shows, cost a private key operation.
+        var wrongSize = Info(w => Recipients.Write(w, An, new byte[24]));
+        var tried = 0;
+        Key([.. Enumerable.Repeat(wrongSize, 200).SelectMany(x => x)], An, n =>
+        {
+            tried++;
+            return n == 32;
+        }).Should().BeNull();
+        tried.Should().BeInRange(1, 20);
+    }
+
+    [Fact]
+    public async Task Nor_how_many_signers_are_checked()
+    {
+        var content = new System.Security.Cryptography.Pkcs.ContentInfo(Entity);
+        var cms = new System.Security.Cryptography.Pkcs.SignedCms(content);
+        for (var i = 0; i < 40; i++)
+        {
+            cms.ComputeSignature(new System.Security.Cryptography.Pkcs.CmsSigner(An) { IncludeOption = X509IncludeOption.EndCertOnly }, silent: true);
+        }
+
+        var asked = 0;
+        var mail = Message(Encoding.ASCII.GetBytes("Content-Type: application/pkcs7-mime; smime-type=signed-data\r\nContent-Transfer-Encoding: base64\r\n\r\n"
+            + MimeEntity.Base64Lines(cms.Encode())));
+        var opened = await SmimeCms.OpenAsync(mail, [], Trust((_, _, _) =>
+        {
+            asked++;
+            return Task.FromResult(RevocationResult.Good);
+        }), "an@bluemail.test");
+        opened.Error.Should().Be("malformed_smime");
+        opened.Signatures.Should().BeEmpty("a message with that many signers is not shown as signed at all");
+        asked.Should().Be(0);
+    }
+
     private static SmimeTrust Trust(Func<X509Certificate2, X509Certificate2, CancellationToken, Task<RevocationResult>>? revocation = null) =>
         new() { UseSystemRoots = false, OrganisationRoots = [Pki.Root], Revocation = revocation };
 

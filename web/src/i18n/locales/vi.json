@@ -823,6 +823,7 @@
     "problem": {
       "no_criteria": "không có điều kiện",
       "no_action": "không có hành động",
+      "unknown_condition": "không nhập, có điều kiện không hỗ trợ:",
       "unknown_property": "bỏ qua thiết lập không hỗ trợ:",
       "too_many_labels": "không thêm nhãn vì đã đạt số nhãn tối đa:",
       "too_many_filters": "không nhập vì đã đạt số bộ lọc tối đa:",

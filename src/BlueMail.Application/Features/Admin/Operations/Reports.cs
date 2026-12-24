@@ -27,8 +27,8 @@ public sealed class ReportHandler(BlueMailDbContext db) : IRequestHandler<Report
 
     public async Task<ReportDto> Handle(ReportQuery q, CancellationToken ct)
     {
-        var to = q.To ?? DateTimeOffset.UtcNow;
-        var from = q.From ?? to.AddDays(-30);
+        var to = q.To?.ToUniversalTime() ?? DateTimeOffset.UtcNow; // BUG-590
+        var from = q.From?.ToUniversalTime() ?? to.AddDays(-30);
         if (from >= to)
         {
             throw AppException.BadRequest("date_range_reversed");

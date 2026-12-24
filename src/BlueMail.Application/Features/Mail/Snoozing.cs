@@ -32,7 +32,7 @@ public sealed class SnoozeService(BlueMailDbContext db, PgMailStore store)
             await db.Snoozes.IgnoreQueryFilters().Where(s => s.MailboxId == access.MailboxId && s.ThreadId == thread).ExecuteDeleteAsync(ct);
             db.Snoozes.Add(new Snooze
             {
-                Id = Guid.NewGuid(), TenantId = access.TenantId, UserId = access.ActorUserId, MailboxId = access.MailboxId, ThreadId = thread, UntilAt = until,
+                Id = Guid.NewGuid(), TenantId = access.TenantId, UserId = access.ActorUserId, MailboxId = access.MailboxId, ThreadId = thread, UntilAt = until.ToUniversalTime(),
                 Status = SnoozeStatus.Active, CreatedAt = DateTimeOffset.UtcNow,
             });
             await db.SaveChangesAsync(ct);

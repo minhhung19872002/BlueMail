@@ -99,6 +99,29 @@ public class GmailFilterXmlTests
         GmailFilters.Import(new MemoryStream(Encoding.UTF8.GetBytes(xml)));
 
     [Fact]
+    public void An_entry_with_a_condition_we_do_not_know_is_not_imported_wider_than_it_was()
+    {
+        // BUG-588: the condition was left out and the filter made: "from x and <something new>, delete" deleted everything from x.
+        string Entry(string more) => "<feed xmlns='http://www.w3.org/2005/Atom' xmlns:apps='http://schemas.google.com/apps/2006'><entry>"
+            + $"<apps:property name='from' value='a@x.test'/><apps:property name='shouldTrash' value='true'/>{more}</entry></feed>";
+        var (filters, problems) = Load(Entry("<apps:property name='olderThanDays' value='30'/>"));
+        filters.Should().BeEmpty();
+        problems.Should().ContainSingle().Which.Should().Be((1, "unknown_condition", "olderThanDays"));
+
+        // An action we do not know leaves the filter what it matches.
+        (filters, problems) = Load(Entry("<apps:property name='shouldArchiveLater' value='true'/><apps:property name='hasAttachment' value='false'/>"));
+        filters.Should().ContainSingle().Which.Criteria.Should().Be("from:(a@x.test)");
+        problems.Should().ContainSingle().Which.Code.Should().Be("unknown_property");
+    }
+
+    [Fact]
+    public void A_control_character_in_one_filter_does_not_stop_the_export()
+    {
+        var xml = GmailFilters.Export([new PortableFilter("from:a\u0001b", new FilterActions { Star = true }, [])], "L\u0002an", "lan@x.test", DateTimeOffset.UnixEpoch);
+        Load(xml).Filters.Should().ContainSingle().Which.Criteria.Should().Be("(from:ab)");
+    }
+
+    [Fact]
     public void Gmail_export_becomes_queries_our_parser_accepts()
     {
         var (filters, problems) = Load(Sample);
@@ -108,7 +131,7 @@ public class GmailFilterXmlTests
         filters[0].Actions.Should().Match<FilterActions>(a => a.SkipInbox && a.MarkRead);
         filters[1].Criteria.Should().Be("subject:(\"bao gia\") -(nhap)");
         filters[1].Actions.Should().Match<FilterActions>(a => a.NeverSpam && a.Category == "PROMOTIONS" && a.Important == "ALWAYS");
-        problems.Select(p => (p.Entry, p.Code)).Should().Equal((3, "no_action"), (4, "unknown_property"), (4, "no_criteria"));
+        problems.Select(p => (p.Entry, p.Code)).Should().Equal((3, "no_action"), (4, "unknown_condition"));
         foreach (var f in filters)
         {
             SearchParser.Parse(f.Criteria, SearchContext.Utc()).Should().NotBeNull(f.Criteria);

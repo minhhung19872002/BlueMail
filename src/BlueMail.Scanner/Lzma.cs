@@ -84,7 +84,8 @@ public static class Lzma
                 var reset = (control >> 5) & 3;
                 if (reset >= 2)
                 {
-                    if (p >= input.Length || !decoder.SetProperties(input[p++]))
+                    // lc + lp is at most 4 in LZMA2 (xz lzma2_decoder.c): more makes tables of megabytes for each chunk of a few bytes (BUG-598).
+                    if (p >= input.Length || (input[p] % 9) + (input[p] / 9 % 5) > 4 || !decoder.SetProperties(input[p++]))
                     {
                         return null;
                     }

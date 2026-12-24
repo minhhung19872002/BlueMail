@@ -263,6 +263,7 @@ public sealed class ReservationImporter(BlueMailDbContext db, PgMailStore store)
         var room = MaxPerDay - await db.CalendarItems.IgnoreQueryFilters()
             .CountAsync(x => x.UserId == access.ActorUserId && x.Uid.StartsWith("reservation-") && x.CreatedAt > since, ct);
         var added = 0;
+        var seen = new HashSet<string>(StringComparer.Ordinal);
         foreach (var r in found)
         {
             if (added >= room)
@@ -273,6 +274,11 @@ public sealed class ReservationImporter(BlueMailDbContext db, PgMailStore store)
             // The same booking sent again (a resent confirmation) is the same event: the UID comes from what it is, not the mail.
             var key = $"{r.Kind}|{r.Number ?? string.Join("|", r.Args.Values)}|{r.Start:O}";
             var uid = "reservation-" + Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(key)))[..32] + "@bluemail";
+            if (!seen.Add(uid))
+            {
+                continue; // one booking named once for each passenger (BUG-587)
+            }
+
             if (await db.CalendarItems.IgnoreQueryFilters().AnyAsync(x => x.UserId == access.ActorUserId && x.Uid == uid && x.DeletedAt == null, ct))
             {
                 continue; // already on the calendar

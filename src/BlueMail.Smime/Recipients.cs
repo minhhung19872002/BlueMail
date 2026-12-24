@@ -86,21 +86,29 @@ public static class Recipients
     /// </summary>
     public static byte[]? ReadKey(AsnReader recipientInfos, X509Certificate2Collection keys, Func<int, bool> validLength)
     {
-        while (recipientInfos.HasData)
+        var tries = MaxTries;
+        Exception? unreadable = null;
+        while (recipientInfos.HasData && tries > 0)
         {
             var tag = recipientInfos.PeekTag();
+            var info = new AsnReader(recipientInfos.ReadEncodedValue(), AsnEncodingRules.BER);
             byte[]? cek = null;
-            if (tag == Asn1Tag.Sequence)
+            try
             {
-                cek = KeyTransport(recipientInfos.ReadSequence(), keys);
+                if (tag == Asn1Tag.Sequence)
+                {
+                    cek = KeyTransport(info.ReadSequence(), keys, ref tries);
+                }
+                else if (tag.HasSameClassAndValue(new Asn1Tag(TagClass.ContextSpecific, 1)))
+                {
+                    cek = KeyAgreement(info.ReadSequence(new Asn1Tag(TagClass.ContextSpecific, 1)), keys, ref tries);
+                }
+
+                // KEK, password, other: not for certificate keys
             }
-            else if (tag.HasSameClassAndValue(new Asn1Tag(TagClass.ContextSpecific, 1)))
+            catch (Exception e) when (e is CryptographicException or AsnContentException)
             {
-                cek = KeyAgreement(recipientInfos.ReadSequence(new Asn1Tag(TagClass.ContextSpecific, 1)), keys);
-            }
-            else
-            {
-                recipientInfos.ReadEncodedValue(); // KEK, password, other: not for certificate keys
+                unreadable = e; // an algorithm of another recipient that is not known here does not hide ours (BUG-596)
             }
 
             if (cek is not null && validLength(cek.Length))
@@ -109,12 +117,18 @@ public static class Recipients
             }
         }
 
-        return null;
+        return unreadable is null ? null : throw new CryptographicException("No readable recipient: " + unreadable.Message, unreadable);
     }
+
+    /// <summary>
+    /// Private key operations per message: the sender decides how many entries name the reader's certificate, and a message of the
+    /// largest size held a hundred thousand of them (BUG-597).
+    /// </summary>
+    private const int MaxTries = 16;
 
     // ---------------------------------------------------------------- key transport (RSA)
 
-    private static byte[]? KeyTransport(AsnReader ktri, X509Certificate2Collection keys)
+    private static byte[]? KeyTransport(AsnReader ktri, X509Certificate2Collection keys, ref int tries)
     {
         ktri.ReadInteger();
         var matches = RecipientMatcher(ktri);
@@ -127,6 +141,11 @@ public static class Recipients
             if (rsa is null)
             {
                 continue;
+            }
+
+            if (tries-- <= 0)
+            {
+                return null;
             }
 
             try
@@ -234,7 +253,7 @@ public static class Recipients
         }
     }
 
-    private static byte[]? KeyAgreement(AsnReader kari, X509Certificate2Collection keys)
+    private static byte[]? KeyAgreement(AsnReader kari, X509Certificate2Collection keys, ref int tries)
     {
         if (!kari.TryReadInt32(out var version) || version != 3)
         {
@@ -296,6 +315,11 @@ public static class Recipients
                 if (mine is null)
                 {
                     continue;
+                }
+
+                if (tries-- <= 0)
+                {
+                    return null;
                 }
 
                 var p = mine.ExportParameters(false);
