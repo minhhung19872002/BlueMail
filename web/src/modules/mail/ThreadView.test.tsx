@@ -27,6 +27,7 @@ async function open(markAsRead: string, first: ReturnType<typeof message>[], onl
   vi.spyOn(api, "get").mockImplementation((async (path: string) =>
     path === "/api/v1/mail/threads/t1" ? { threadId: "t1", subject: "Plan", muted: false, pinned: false, messages }
       : path.includes("/body") ? { htmlDocument: null, text: "hello", hasRemoteImages: false, remoteImagesShown: false, senderTrusted: false, calendar: null, zipUrl: null }
+        : path.includes("from-options") ? [{ address: "me@x.test", name: "Me", kind: "primary" }, { address: "alias@x.test", name: "Me", kind: "alias" }]
         : path === "/api/v1/me/settings" ? { markAsRead, markAsReadSeconds: 1, theme: "SYSTEM", density: "DEFAULT", readingPane: "RIGHT", textSize: "MEDIUM", undoSendSeconds: 5 } : []) as typeof api.get);
   const post = vi.spyOn(api, "post").mockImplementation((async () => ({ messages: 1, modseq: 1 })) as typeof api.post);
   const me = { email: "me@x.test", locale: "en", timeZone: "UTC", hourCycle: null, weekStart: 1, permissions: [], domains: [] } as unknown as Me;
@@ -107,5 +108,23 @@ describe("ThreadView marks mail as read", () => {
     await open("NEVER", [message("m1", true), message("m2", true, ["TRASH"])], undefined, "TRASH");
     expect(shown(), "in Trash").toBe(2);
     expect(screen.queryByText(/deleted or spam/)).toBeNull();
+  }, 30_000);
+
+  it("knows mail sent from an alias as the person's own (BUG-681)", async () => {
+    const menu = async (from: string) => {
+      const m = message("m1", true);
+      m.message.from = { name: "Me", address: from };
+      const { view } = await open("NEVER", [m]);
+      await settle(100);
+      const buttons = screen.getAllByLabelText("More");
+      fireEvent.click(buttons[buttons.length - 1]!);
+      await screen.findByText("Reply all", { selector: ".ant-dropdown-menu-title-content" });
+      const found = { recall: !!screen.queryByText("Recall this message"), block: !!screen.queryByText(`Block ${from}`) };
+      view.unmount();
+      vi.restoreAllMocks();
+      return found;
+    };
+    expect(await menu("alias@x.test")).toEqual({ recall: true, block: false });
+    expect(await menu("an@x.test")).toEqual({ recall: false, block: true });
   }, 30_000);
 });

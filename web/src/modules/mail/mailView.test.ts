@@ -12,11 +12,11 @@ describe("senderParts", () => {
         { name: null, address: "lan@bluemail.test", unread: false },
         { name: "Trần Thị Lan", address: "x@doitac.test", unread: false },
       ],
-      "LAN@bluemail.test",
+      ["LAN@bluemail.test"],
     );
     expect(parts.map((p) => p.text)).toEqual(["Olivia", "lan@bluemail.test", "Lan"]);
     expect(parts[1]!.me).toBe(true);
-    expect(senderParts([{ name: "田中 健二", address: "k@x.test", unread: true }], "a@b.test")[0]).toEqual({ text: "田中 健二", unread: true, me: false });
+    expect(senderParts([{ name: "田中 健二", address: "k@x.test", unread: true }], ["a@b.test"])[0]).toEqual({ text: "田中 健二", unread: true, me: false });
   });
 });
 

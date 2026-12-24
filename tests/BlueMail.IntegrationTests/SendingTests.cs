@@ -2088,6 +2088,12 @@ public class SendingTests(StackFixture stack)
         var options = await Data(await tomas.GetAsync("/api/v1/mail/compose/from-options"));
         options.EnumerateArray().Should().Contain(o => o.GetProperty("address").GetString() == address && o.GetProperty("kind").GetString() == "onBehalf");
 
+        // The first one is what a new message starts with: from the open shared mailbox it was the person's own address (BUG-680).
+        options[0].GetProperty("address").GetString().Should().Be("tomas@acme.test");
+        var there = await Data(await tomas.GetAsync($"/api/v1/mail/compose/from-options?mailboxId={sharedId}"));
+        there[0].GetProperty("address").GetString().Should().Be(address);
+        there.GetArrayLength().Should().Be(options.GetArrayLength());
+
         // Sent "on behalf": From is the shared mailbox, Sender is tomas (RFC 5322 3.6.2).
         var d = await SaveDraft(tomas, new
         {

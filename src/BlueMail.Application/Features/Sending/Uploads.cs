@@ -295,8 +295,8 @@ public sealed class LargeFiles(BlueMailDbContext db, UploadStore store)
         }
 
         var uploadId = Guid.ParseExact(f.ObjectKey.Split('/')[2], "N");
-        var up = await db.Uploads.IgnoreQueryFilters().AsNoTracking().FirstOrDefaultAsync(u => u.Id == uploadId && u.TenantId == f.TenantId, ct);
-        if (up is null)
+        var up = await db.Uploads.IgnoreQueryFilters().AsNoTracking().FirstOrDefaultAsync(u => u.Id == uploadId && u.TenantId == f.TenantId && u.DeletedAt == null, ct);
+        if (up is null) // or deleted: its content is gone, an empty file was served as whole (BUG-678)
         {
             return null;
         }

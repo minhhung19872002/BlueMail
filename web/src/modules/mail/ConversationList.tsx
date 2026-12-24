@@ -22,6 +22,7 @@ import { useCompose } from "../compose/composeStore";
 import { avatarColor, bothQueries, dateGroup, initials, senderParts, type DateGroup } from "./mailView";
 import type { ListSort } from "../../api/types";
 import { useAsk } from "../../useAsk";
+import { holds, useMyAddresses } from "./useMyAddresses";
 
 export const dragType = "application/x-bluemail-threads";
 
@@ -50,6 +51,7 @@ export function ConversationList({ scope, systemKey, labels, title, openThreadId
   const { t } = useTranslation();
   const { message, modal } = App.useApp();
   const me = useMe();
+  const { mine } = useMyAddresses();
   const fmt = useUserFormat();
   const qc = useQueryClient();
   const [cursors, setCursors] = useState<(string | null)[]>([null]);
@@ -159,7 +161,7 @@ export function ConversationList({ scope, systemKey, labels, title, openThreadId
     const labelItems = (prefix: string) => (userLabels.length === 0
       ? [{ key: `${prefix}:none`, label: t("mail.noUserLabels"), disabled: true }]
       : userLabels.map((l) => ({ key: `${prefix}:${l.id}`, label: l.name })));
-    const sender = c.participants.find((p) => p.address.toLowerCase() !== me.email.toLowerCase())?.address;
+    const sender = c.participants.find((p) => !holds(mine, p.address))?.address;
     return {
       items: [
         { key: "reply", label: t("ribbon.reply"), disabled: !one },
@@ -401,7 +403,7 @@ export function ConversationList({ scope, systemKey, labels, title, openThreadId
       onAction={(a) => void run(a, [rowId(c)])}
       labels={c.labelIds.map((id) => labelById.get(id)).filter((l): l is LabelSummary => !!l && l.systemKey === null && l.showInMessageList)}
       dragRows={() => ({ ...rowsOf(selected.has(rowId(c)) ? sel : [rowId(c)], single), ...((inTrash || inSpam) && scope.labelId ? { fromLabelId: scope.labelId } : {}) })}
-      myAddress={me.email}
+      myAddresses={mine}
       time={snoozedUntil.has(c.threadId) ? t("snooze.until", { time: dateTime(snoozedUntil.get(c.threadId)!, fmt) }) : listTime(c.lastMessageAt, fmt)}
       systemKey={systemKey}
       cards={cards}
@@ -503,7 +505,7 @@ interface RowProps {
   onAction: (a: MailAction) => void;
   labels: LabelSummary[];
   dragRows: () => Rows;
-  myAddress: string;
+  myAddresses: string[];
   time: string;
   systemKey: string | null;
   focused: boolean;
@@ -517,13 +519,13 @@ interface RowProps {
   contextMenu: () => MenuProps;
 }
 
-function Row({ c, open, checked, onCheck, onOpen, onAction, labels, dragRows, myAddress, time, systemKey, focused, cards, previewText, previewAttachments, hoverActions, onSnooze, contextMenu }: RowProps) {
+function Row({ c, open, checked, onCheck, onOpen, onAction, labels, dragRows, myAddresses, time, systemKey, focused, cards, previewText, previewAttachments, hoverActions, onSnooze, contextMenu }: RowProps) {
   const { t } = useTranslation();
   const ref = useRef<HTMLLIElement>(null);
   // The keyboard cursor (j/k) is visible and keeps the row on screen.
   useEffect(() => { if (focused) ref.current?.scrollIntoView({ block: "nearest" }); }, [focused]);
   const unread = c.unreadCount > 0;
-  const senders = senderParts(c.participants, myAddress);
+  const senders = senderParts(c.participants, myAddresses);
   const [menu, setMenu] = useState<MenuProps | null>(null);
   return (
     <Dropdown trigger={["contextMenu"]} rootClassName="bm-ctx-menu" menu={menu ?? { items: [] }} onOpenChange={(o) => { setMenu(o ? contextMenu() : null); if (o) keepOnScreen(); }}>
@@ -546,7 +548,7 @@ function Row({ c, open, checked, onCheck, onOpen, onAction, labels, dragRows, my
         <span className={c.important ? "bm-important-on" : "bm-important-off"} aria-hidden>❯</span>
       </button>
       {cards && (() => {
-        const who = c.participants.find((p) => p.address.toLowerCase() !== myAddress.toLowerCase()) ?? c.participants[0];
+        const who = c.participants.find((p) => !holds(myAddresses, p.address)) ?? c.participants[0];
         return who ? <span className="bm-avatar" aria-hidden style={{ background: avatarColor(who.address) }}>{initials(who.name, who.address)}</span> : <span />;
       })()}
       {cards ? (

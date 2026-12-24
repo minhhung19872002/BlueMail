@@ -11,10 +11,10 @@ export interface SenderPart {
 }
 
 /** Gmail-style sender column: first names of participants, "me" for the reader, at most three shown. */
-export function senderParts(participants: Participant[], myAddress: string): SenderPart[] {
-  const mine = myAddress.toLowerCase();
+export function senderParts(participants: Participant[], myAddresses: string[]): SenderPart[] {
+  const mine = myAddresses.map((a) => a.toLowerCase());
   const parts = participants.map((p) => {
-    const me = p.address.toLowerCase() === mine;
+    const me = mine.includes(p.address.toLowerCase());
     const name = p.name?.trim();
     const short = name ? (participants.length > 1 ? firstName(name) : name) : p.address;
     return { text: short, unread: p.unread, me };

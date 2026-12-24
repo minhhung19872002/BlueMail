@@ -49,6 +49,34 @@ public class PicturesInMailTests(StackFixture stack)
         return id;
     }
 
+    [Fact]
+    public async Task The_link_of_a_large_file_says_when_the_file_is_gone()
+    {
+        // BUG-678: the content of a deleted upload has no chunks: the link answered 200 with the full length and sent nothing.
+        using var api = await Client("thao@bluemail.test");
+        var upload = await Upload(api, "large.png");
+        var token = Guid.NewGuid().ToString("N");
+        await using (var scope = stack.ApiScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<BlueMailDbContext>();
+            var u = await db.Uploads.IgnoreQueryFilters().SingleAsync(x => x.Id == upload);
+            db.LargeAttachments.Add(new BlueMail.Domain.Mail.LargeAttachment
+            {
+                TenantId = u.TenantId, UserId = u.UserId, ObjectKey = BlueMail.MailStore.UploadStore.ChunkKey(u.TenantId, u.Id, 0)[..^7],
+                FileName = "large.png", ContentType = "image/png", Size = Png.Length, ExpiresAt = DateTimeOffset.UtcNow.AddDays(1),
+                TokenHash = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(Encoding.ASCII.GetBytes(token))),
+            });
+            await db.SaveChangesAsync();
+        }
+
+        using var anyone = stack.Api.CreateClient();
+        (await anyone.GetByteArrayAsync("/api/v1/files/" + token)).Should().Equal(Png);
+        (await api.DeleteAsync($"/api/v1/uploads/{upload:N}")).EnsureSuccessStatusCode();
+        using var gone = await anyone.GetAsync("/api/v1/files/" + token, HttpCompletionOption.ResponseHeadersRead);
+        gone.StatusCode.Should().Be(HttpStatusCode.NotFound);
+        (await gone.Content.ReadAsStringAsync()).Should().Contain("link_expired");
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

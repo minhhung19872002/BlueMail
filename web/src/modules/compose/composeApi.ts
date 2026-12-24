@@ -126,6 +126,8 @@ export interface LinkPreview {
 /** What a message being written needs of its mailbox. */
 const ofMailbox = (a: Pick<typeof api, "get" | "post" | "delete" | "blob">) => ({
   fromOptions: () => a.get<FromOption[]>("/api/v1/mail/compose/from-options"),
+  fromMessage: (messageId: string, mode: "reply" | "replyAll" | "forward" | "forwardAttachment" | "resend") =>
+    a.get<DraftState>(`/api/v1/mail/compose/from-message/${messageId}?mode=${mode}`),
   save: (draftId: string | null, version: number | null, state: DraftState) => a.post<DraftDto>("/api/v1/mail/drafts", { draftId, version, state }),
   get: (draftId: string) => a.get<DraftDto>(`/api/v1/mail/drafts/${draftId}`),
   discard: (draftId: string) => a.delete<boolean>(`/api/v1/mail/drafts/${draftId}`),
@@ -144,8 +146,6 @@ export const composeApi = {
   /** The same for a window's own mailbox. */
   in: (mailbox: string | null) => ofMailbox(apiFor(mailbox)),
   linkPreview: (url: string) => api.get<LinkPreview | null>(`/api/v1/mail/link-preview?url=${encodeURIComponent(url)}`),
-  fromMessage: (messageId: string, mode: "reply" | "replyAll" | "forward" | "forwardAttachment" | "resend") =>
-    api.get<DraftState>(`/api/v1/mail/compose/from-message/${messageId}?mode=${mode}`),
   suggest: (q: string) => api.get<Suggestion[]>(`/api/v1/mail/compose/suggest?q=${encodeURIComponent(q)}`),
   byMessage: (messageId: string) => api.get<DraftDto>(`/api/v1/mail/drafts/by-message/${messageId}`),
   pending: () => api.get<PendingSend[]>("/api/v1/mail/outgoing"),

@@ -27,12 +27,12 @@ describe("voting buttons", () => {
       msg("4", "me@x.test", "Đồng ý: Ngân sách", "2026-11-29T10:08:00Z"),
       msg("5", "chi@x.test", "Re: Ngân sách", "2026-11-29T10:09:00Z"),
     ];
-    expect(tally(request, all, "me@x.test")).toEqual([
+    expect(tally(request, all)).toEqual([
       { option: "Đồng ý", voters: ["an@x.test", "binh@x.test"] },
       { option: "Từ chối", voters: [] },
     ]);
-    expect(myVote(request, all, "an@x.test")).toBe("Đồng ý");
-    expect(myVote(request, all, "chi@x.test")).toBeNull();
+    expect(myVote(request, all, ["an@x.test"])).toBe("Đồng ý");
+    expect(myVote(request, all, ["chi@x.test"])).toBeNull();
   });
 
   it("do not count a vote in someone else's name (BUG-200)", () => {
@@ -44,7 +44,7 @@ describe("voting buttons", () => {
       msg("3", "chi@partner.test", "Đồng ý: Ngân sách", "2026-11-29T10:07:00Z", null, JSON.stringify({ dmarc: "none" })),
       msg("4", "dung@x.test", "Đồng ý: Ngân sách", "2026-11-29T10:08:00Z"),
     ];
-    expect(tally(request, all, "me@x.test", ["x.test"])).toEqual([
+    expect(tally(request, all, ["x.test"])).toEqual([
       { option: "Đồng ý", voters: ["chi@partner.test", "dung@x.test"] },
       { option: "Từ chối", voters: [] },
     ]);

@@ -28,7 +28,8 @@ import { SpamReasons } from "./SpamReasons";
 import { SmimeBanner, isSmimePart } from "./SmimeBanner";
 import { useRecall } from "./Recall";
 import { useSettings } from "../settings/settingsApi";
-import { VoteBar, VoteTally } from "./Voting";
+import { Voting } from "./Voting";
+import { holds, useMyAddresses } from "./useMyAddresses";
 import { baseSubject, createRulePath, ruleCriteria } from "./rules";
 import { ReadReceiptBanner } from "./ReadReceipt";
 import { rulesApi } from "../settings/rulesApi";
@@ -54,7 +55,7 @@ export function ThreadView({ threadId, messageId: only = null, labels, systemKey
   const thread = useQuery({ queryKey: mailKeys.thread(threadId), queryFn: () => getThread(threadId) });
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [showOlder, setShowOlder] = useState(false);
-  const me = useMe();
+  const { mine } = useMyAddresses();
   const settings = useSettings();
   const userFmt = useUserFormat();
   const navigate = useNavigate();
@@ -195,7 +196,7 @@ export function ThreadView({ threadId, messageId: only = null, labels, systemKey
     }
   };
   // Sweep needs the other party: the newest sender that is not me, and the inbox to sweep.
-  const sweepSender = [...msgs].reverse().map((m) => m.message.from?.address).find((a) => a && a.toLowerCase() !== me.email.toLowerCase());
+  const sweepSender = [...msgs].reverse().map((m) => m.message.from?.address).find((a) => a && !holds(mine, a));
   const inboxLabelId = labels.find((l) => l.systemKey === "INBOX")?.id;
   const userLabelIds = new Set(msgs.flatMap((m) => m.message.labelIds));
   const chips = labels.filter((l) => l.systemKey === null && userLabelIds.has(l.id));
@@ -269,7 +270,7 @@ export function ThreadView({ threadId, messageId: only = null, labels, systemKey
               const people = new Set<string>();
               for (const m of msgs) {
                 for (const a of [m.message.from, ...m.message.to, ...m.message.cc]) {
-                  if (a && a.address.toLowerCase() !== me.email.toLowerCase()) people.add(a.address.toLowerCase());
+                  if (a && !holds(mine, a.address)) people.add(a.address.toLowerCase());
                 }
               }
               const title = (subject ?? "").replace(/^((re|fwd?|tr|aw|sv)\s*:\s*)+/i, "");
@@ -321,10 +322,7 @@ export function ThreadView({ threadId, messageId: only = null, labels, systemKey
       </header>
       {leftOut > 0 && <Button size="small" type="link" onClick={() => setShowBinned(true)}>{t("mail.showBinned", { count: leftOut })}</Button>}
       {systemKey === "SCHEDULED" && msgs.length > 0 && <ScheduledBanner messageId={msgs[msgs.length - 1]!.message.id} />}
-      {voteRequest && systemKey !== "SPAM" && (voteRequest.message.from?.address.toLowerCase() === me.email.toLowerCase()
-        // Outlook voting: the sender sees the tally, a recipient the buttons, above the conversation.
-        ? <VoteTally request={voteRequest} messages={everything} myAddress={me.email} ours={me.domains} />
-        : <VoteBar request={voteRequest} messages={everything} myAddress={me.email} />)}
+      {voteRequest && systemKey !== "SPAM" && <Voting request={voteRequest} messages={everything} />}
       {(newestFirst ? msgs.map((m, i) => ({ m, i })).reverse() : msgs.map((m, i) => ({ m, i }))).map(({ m, i }) => {
         // Outlook "Newest on top" shows the conversation upside down; the folded older messages stay one button.
         if (hiddenIds.has(m.message.id)) {
@@ -386,6 +384,7 @@ function MessageItem({ m, open, toggle, inSpam, fromHere, onlyOne, onKeepUnread,
 }) {
   const { t } = useTranslation();
   const me = useMe();
+  const { mine } = useMyAddresses();
   const fmt = useUserFormat();
   const { message, modal } = App.useApp();
   const [showImages, setShowImages] = useState(false);
@@ -433,7 +432,7 @@ function MessageItem({ m, open, toggle, inSpam, fromHere, onlyOne, onKeepUnread,
       { key: "unreadFromHere", label: t("mail.markUnreadFromHere") },
       { key: "toTask", label: t("tasks.addFromMail") },
       // Outlook "Recall This Message", on mail this user sent.
-      ...(sender && sender.toLowerCase() === me.email.toLowerCase() ? [{ key: "recall", label: t("mail.recall.menu") }, { key: "resend", label: t("mail.resend") }] : []),
+      ...(holds(mine, sender) ? [{ key: "recall", label: t("mail.recall.menu") }, { key: "resend", label: t("mail.resend") }] : []),
       { type: "divider" },
       { key: "print", label: t("mail.printMessage") },
       { key: "newWindow", label: t("mail.openNewWindow") },
@@ -445,7 +444,7 @@ function MessageItem({ m, open, toggle, inSpam, fromHere, onlyOne, onKeepUnread,
       ] },
       { key: "original", label: t("mail.showOriginal") },
       { key: "eml", label: <a href={m.rawUrl} download>{t("mail.downloadEml")}</a> },
-      ...(sender && sender.toLowerCase() !== me.email.toLowerCase() ? [
+      ...(sender && !holds(mine, sender) ? [
         // Outlook "Add to Outlook contacts".
         { key: "addContact", label: t("mail.addContact", { address: sender }) },
         // Outlook Junk > "Never Block Sender".
@@ -628,7 +627,7 @@ function MessageItem({ m, open, toggle, inSpam, fromHere, onlyOne, onKeepUnread,
         body.data?.text && <pre className="bm-msg-text" dir="auto">{body.data.text}</pre>
       )}
 
-      {sender && msg.rfcMessageId && sender.toLowerCase() === me.email.toLowerCase() && <ConfidentialBanner rfcMessageId={msg.rfcMessageId} />}
+      {msg.rfcMessageId && holds(mine, sender) && <ConfidentialBanner rfcMessageId={msg.rfcMessageId} />}
       <ReplyBar messageId={msg.id} />
       {original && <OriginalModal id={msg.id} onClose={() => setOriginal(false)} />}
     </Card>

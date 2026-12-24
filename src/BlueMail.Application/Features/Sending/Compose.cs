@@ -621,7 +621,13 @@ public sealed class SenderPolicy(BlueMailDbContext db)
                                    && !db.Mailboxes.IgnoreQueryFilters().Any(b => b.TenantId == access.TenantId && b.OwnerId == s.Id && b.OwnerKind == MailboxOwnerKind.Shared && b.LockedAt != null && b.DeletedAt == null)
                              orderby s.Email
                              select new FromOption(s.Email, s.Name, "onBehalf")).AsNoTracking().ToListAsync(ct));
-        return list;
+        // The first one is the default. In an open shared mailbox that is its address, as in Outlook: new mail, and answers to mail that
+        // came through a group, left from there in the person's own name (BUG-680).
+        var open = await (from b in db.Mailboxes.IgnoreQueryFilters()
+                          join s in db.SharedMailboxes.IgnoreQueryFilters() on b.OwnerId equals s.Id
+                          where b.TenantId == access.TenantId && b.Id == access.MailboxId && b.OwnerKind == MailboxOwnerKind.Shared
+                          select s.Email).FirstOrDefaultAsync(ct);
+        return open is null ? list : [.. list.OrderBy(o => o.Address.Equals(open, StringComparison.OrdinalIgnoreCase) ? 0 : 1)];
     }
 
     public async Task<string> DefaultFromAsync(MailboxAccess access, CancellationToken ct) => (await OptionsAsync(access, ct))[0].Address;

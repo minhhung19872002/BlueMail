@@ -3,9 +3,13 @@ import { Alert, App, Button, Input, Modal, Space, Table, Typography } from "antd
 import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import type { ThreadMessage } from "../../api/types";
+import { useMe } from "../../session";
+import { useMailbox } from "../../store/mailbox";
+import { useOnce } from "../../useOnce";
 import { composeApi } from "../compose/composeApi";
 import { mailKeys } from "./mailApi";
 import { authWarnings, domainOf, isExternal } from "./mailView";
+import { holds, useMyAddresses } from "./useMyAddresses";
 
 // Outlook "Use voting buttons": the sender offers choices, a vote is a reply whose subject starts with "Choice:".
 
@@ -47,13 +51,14 @@ export interface Tally {
  * Outlook's "Tracking": who answered what, from the replies in the conversation after the request. A reply whose From is not
  * the sender's own does not vote in that name: DMARC failed, or one of our addresses came from outside unproven (BUG-200).
  */
-export function tally(request: ThreadMessage, messages: ThreadMessage[], myAddress: string, ours: string[] = []): Tally[] {
+export function tally(request: ThreadMessage, messages: ThreadMessage[], ours: string[] = []): Tally[] {
+  const asked = request.message.from?.address.toLowerCase();
   const options = request.message.votingOptions ?? [];
   const latest = new Map<string, string>();
   const after = messages.filter((m) => m.message.receivedAt >= request.message.receivedAt && m.message.id !== request.message.id);
   for (const m of after) {
     const from = m.message.from?.address.toLowerCase();
-    if (!from || from === myAddress.toLowerCase() || !fromIsSender(from, m.message.authResults, ours)) continue;
+    if (!from || from === asked || !fromIsSender(from, m.message.authResults, ours)) continue;
     const v = voteOf(m.message.subject, options);
     if (v) latest.set(from, v); // a later vote replaces an earlier one, as Outlook
   }
@@ -67,41 +72,62 @@ function fromIsSender(from: string, authResults: string | null, ours: string[]):
   return !mine || !isExternal(from, ours, authResults);
 }
 
-/** My own vote in the conversation, if I answered already. */
-export function myVote(request: ThreadMessage, messages: ThreadMessage[], myAddress: string): string | null {
+/** My own vote in the conversation, if I answered already, from any of my addresses. */
+export function myVote(request: ThreadMessage, messages: ThreadMessage[], mine: string[]): string | null {
   const options = request.message.votingOptions ?? [];
   let vote: string | null = null;
   for (const m of messages) {
     if (m.message.id === request.message.id || m.message.receivedAt < request.message.receivedAt) continue;
-    if (m.message.from?.address.toLowerCase() !== myAddress.toLowerCase()) continue;
+    if (!holds(mine, m.message.from?.address)) continue;
     vote = voteOf(m.message.subject, options) ?? vote;
   }
   return vote;
 }
 
+/**
+ * Outlook voting above the conversation: the sender sees the tally, a recipient the buttons. "Mine" is what belongs to the open
+ * mailbox: by the person's main address alone, a vote from an alias or a shared mailbox was asked for again, and a request sent
+ * from there showed buttons to its own sender (BUG-679).
+ */
+export function Voting({ request, messages }: { request: ThreadMessage; messages: ThreadMessage[] }) {
+  const me = useMe();
+  const mailboxId = useMailbox((s) => s.mailboxId);
+  const my = useMyAddresses();
+  if (!my.ready) return null; // not the wrong one of the two for a moment
+  return holds(my.mailbox, request.message.from?.address)
+    ? <VoteTally request={request} messages={messages} ours={me.domains} />
+    // Without "send as" a vote from a shared mailbox goes out in the person's own name.
+    : <VoteBar request={request} messages={messages} mine={my.mine} mailboxId={mailboxId} />;
+}
+
 /** Recipient side: the buttons, or the vote already sent. */
-export function VoteBar({ request, messages, myAddress }: { request: ThreadMessage; messages: ThreadMessage[]; myAddress: string }) {
+function VoteBar({ request, messages, mine, mailboxId }: { request: ThreadMessage; messages: ThreadMessage[]; mine: string[]; mailboxId: string | null }) {
   const { t } = useTranslation();
   const { message } = App.useApp();
   const qc = useQueryClient();
-  const [busy, setBusy] = useState<string | null>(null);
+  const [choice, setChoice] = useState<string | null>(null);
+  const [busy, once] = useOnce();
   const options = request.message.votingOptions ?? [];
-  const voted = myVote(request, messages, myAddress);
+  const voted = myVote(request, messages, mine);
 
   const vote = async (option: string) => {
-    setBusy(option);
+    setChoice(option);
+    // One mailbox for the whole vote, also when another one is opened meanwhile.
+    const mailbox = composeApi.in(mailboxId);
+    let draftId: string | null = null;
     try {
       // A reply to the sender only, sent at once (Outlook "Send the response now").
-      const initial = await composeApi.fromMessage(request.message.id, "reply");
-      const draft = await composeApi.save(null, null, { ...initial, subject: voteSubject(option, request.message.subject), html: `<p>${escapeHtml(option)}</p>`, votingOptions: null });
-      await composeApi.send(draft.id, { undoSeconds: 5 });
+      const initial = await mailbox.fromMessage(request.message.id, "reply");
+      const draft = await mailbox.save(null, null, { ...initial, subject: voteSubject(option, request.message.subject), html: `<p>${escapeHtml(option)}</p>`, votingOptions: null });
+      draftId = draft.id;
+      await mailbox.send(draft.id, { undoSeconds: 5 });
       message.success(t("vote.sent", { option }));
       void qc.invalidateQueries({ queryKey: ["thread"] });
       void qc.invalidateQueries({ queryKey: mailKeys.lists });
     } catch {
       message.error(t("errors.actionFailed"));
-    } finally {
-      setBusy(null);
+      // A vote that did not go out stayed in Drafts. The server keeps a draft that is being sent after all.
+      if (draftId) await mailbox.discard(draftId).catch(() => undefined);
     }
   };
 
@@ -111,8 +137,8 @@ export function VoteBar({ request, messages, myAddress }: { request: ThreadMessa
       description={
         <Space wrap>
           {options.map((o) => (
-            <Button key={o} size="small" type={voted === o ? "primary" : "default"} loading={busy === o} disabled={busy !== null}
-              onClick={() => void vote(o)}>{o}</Button>
+            <Button key={o} size="small" type={voted === o ? "primary" : "default"} loading={busy && choice === o} disabled={busy}
+              onClick={() => void once(() => vote(o))}>{o}</Button>
           ))}
         </Space>
       } />
@@ -120,9 +146,9 @@ export function VoteBar({ request, messages, myAddress }: { request: ThreadMessa
 }
 
 /** Sender side: the tally of answers in the conversation. */
-export function VoteTally({ request, messages, myAddress, ours }: { request: ThreadMessage; messages: ThreadMessage[]; myAddress: string; ours: string[] }) {
+function VoteTally({ request, messages, ours }: { request: ThreadMessage; messages: ThreadMessage[]; ours: string[] }) {
   const { t } = useTranslation();
-  const rows = tally(request, messages, myAddress, ours);
+  const rows = tally(request, messages, ours);
   const total = rows.reduce((n, r) => n + r.voters.length, 0);
   return (
     <div className="bm-vote" role="region" aria-label={t("vote.tracking")}>

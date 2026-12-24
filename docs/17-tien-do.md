@@ -20,6 +20,7 @@
 - Sau BUG-250..258: fuzz `smtp` 60 giây (seed 20261221), `imap` và `dkim` 90 giây (seed 20261222) sạch; interop DKIM với dkimpy 10/10.
 - Fuzz 17 đích × 240 giây với seed 20261221 sạch (2026-12-21, sau BUG-360..366, gồm MX đổi thứ tự feedback).
 - Fuzz 17 đích × 30 giây với seed 20261220 sạch (2026-12-20); e2e đủ bộ (trừ org-apps, migration-real) xanh ở 1366/375 px sau react-router 7.
+- BUG-678..681: hộp thư dùng chung và địa chỉ phụ được coi là của mình khi soạn, bỏ phiếu, thu hồi; liên kết tệp đã xóa nói rõ.
 - BUG-675..677: tìm được tên và địa chỉ có dấu gạch dưới, việc lặp ngày 31 trở lại đúng ngày, việc đã lưu không còn báo lỗi.
 - BUG-672..674: hỏi trước khi liên kết lịch đang dùng ngừng, danh bạ giữ tên nhóm và không tự đặt năm sinh, nhập IMAP phải thử lại khi đổi nhà cung cấp.
 - BUG-671: lệnh thu hồi của BlueID được nhớ 31 ngày, lâu hơn cookie của web.

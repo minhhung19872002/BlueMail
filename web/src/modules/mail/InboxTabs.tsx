@@ -6,12 +6,12 @@ import type { ConversationPage, LabelSummary } from "../../api/types";
 import { dragType } from "./ConversationList";
 import { act, mailKeys, type Rows } from "./mailApi";
 import { noActions, rulesApi, rulesKeys } from "../settings/rulesApi";
-import { useMe } from "../../session";
 import type { Category } from "../settings/settingsApi";
+import { holds, useMyAddresses } from "./useMyAddresses";
 
 /** Who wrote last, other than the person: a rule for one's own address, after answering, sorted nothing of the sender's (BUG-664). */
-export const lastSender = (addresses: string[], me: string): string[] =>
-  addresses.map((a) => a.toLowerCase()).filter((a) => a !== me.toLowerCase()).slice(-1);
+export const lastSender = (addresses: string[], mine: string[]): string[] =>
+  addresses.map((a) => a.toLowerCase()).filter((a) => !holds(mine, a)).slice(-1);
 
 /**
  * Inbox tabs (PROMPT 6.6). Dropping conversations on another tab moves them there and offers a personal rule
@@ -21,13 +21,13 @@ export function InboxTabs({ categories, active, labels, onChange }: { categories
   const { t } = useTranslation();
   const { message, modal } = App.useApp();
   const qc = useQueryClient();
-  const me = useMe();
+  const { mine } = useMyAddresses();
   const labelOf = (c: Category) => labels.find((l) => l.systemKey === `CATEGORY_${c}`);
 
   const senders = (rows: Rows): string[] => {
     const pages = qc.getQueriesData<ConversationPage>({ queryKey: mailKeys.lists }).map(([, d]) => d).filter((d): d is ConversationPage => !!d);
     const items = pages.flatMap((p) => p.items).filter((c) => (c.messageId ? rows.messageIds?.includes(c.messageId) : rows.threadIds?.includes(c.threadId)));
-    return [...new Set(items.flatMap((c) => lastSender(c.participants.map((p) => p.address), me.email)))];
+    return [...new Set(items.flatMap((c) => lastSender(c.participants.map((p) => p.address), mine)))];
   };
 
   const drop = (target: Category) => ({
