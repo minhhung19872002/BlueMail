@@ -253,6 +253,35 @@ public class CalendarTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task The_answer_of_a_person_invited_with_a_shared_mailbox_is_their_own()
+    {
+        // BUG-686: priya may send as the desk, which is invited too: her answer went out as the desk's, and she stayed "not answered".
+        using var olivia = await Client("olivia@acme.test");
+        var tag = Guid.NewGuid().ToString("N")[..6];
+        var desk = $"front-{tag}@acme.test";
+        var sid = await stack.AddResourceAccountAsync((await Data(await olivia.GetAsync("/api/v1/me"))).GetProperty("tenantId").GetGuid(), "SHARED_MAILBOX", desk, "Front");
+        using var priya = await Client("priya@acme.test");
+        var priyaId = (await Data(await priya.GetAsync("/api/v1/me"))).GetProperty("id").GetGuid();
+        (await olivia.PutAsJsonAsync($"/api/v1/admin/shared-mailboxes/{sid}/members", new { userId = priyaId, canRead = true, canSendAs = true, canSendOnBehalf = false }))
+            .EnsureSuccessStatusCode();
+
+        using var lucas = await Client("lucas@acme.test");
+        var title = "Front meeting " + tag;
+        var start = DateTimeOffset.UtcNow.AddDays(40);
+        var id = (await Data(await lucas.PostAsJsonAsync("/api/v1/calendar/events", new
+        {
+            summary = title, start, end = start.AddHours(1), allDay = false, attendees = new[] { new { name = "Front", address = desk }, new { name = "Priya", address = "priya@acme.test" } },
+        }))).GetProperty("id").GetGuid();
+        var invite = await LatestMessage(priya, "Invitation: " + title);
+        await Data(await priya.PostAsJsonAsync($"/api/v1/mail/messages/{invite}/invite/respond", new { response = "ACCEPTED" }));
+        var reply = await LatestMessage(lucas, "Accepted: " + title);
+        var from = (await Data(await lucas.GetAsync($"/api/v1/mail/messages/{reply}/invite"))).GetProperty("attendees").EnumerateArray()
+            .Select(a => a.GetProperty("address").GetString());
+        from.Should().Equal("priya@acme.test");
+        (await lucas.DeleteAsync($"/api/v1/calendar/events/{id}")).EnsureSuccessStatusCode();
+    }
+
+    [Fact]
     public async Task Weekly_meeting_invite_answer_skip_one_and_cancel()
     {
         using var lucas = await Client("lucas@acme.test");
@@ -1316,6 +1345,63 @@ public class CalendarTests(StackFixture stack)
         finally
         {
             (await sofia.PutAsJsonAsync("/api/v1/me/settings", new { holidayCountry = (string?)null })).EnsureSuccessStatusCode();
+        }
+    }
+
+    [Fact]
+    public async Task A_guest_invited_by_an_alias_is_the_same_person()
+    {
+        // BUG-688: the busy times of an alias were unknown, the people its owner brought were not on the organizer's list, one could invite
+        // one's own alias, and mail could be forwarded to it.
+        using var lucas = await Client("lucas@acme.test");
+        using var priya = await Client("priya@acme.test");
+        var tag = Guid.NewGuid().ToString("N")[..6];
+        var (alias, own) = ($"p-{tag}@acme.test", $"l-{tag}@acme.test");
+        await using (var scope = stack.ApiScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<BlueMail.Infrastructure.Persistence.BlueMailDbContext>();
+            foreach (var (email, address) in new[] { ("priya@acme.test", alias), ("lucas@acme.test", own) })
+            {
+                var u = await db.Users.IgnoreQueryFilters().SingleAsync(x => x.PrimaryEmail == email);
+                db.UserAliases.Add(new BlueMail.Domain.Identity.UserAlias { Id = Guid.NewGuid(), TenantId = u.TenantId, UserId = u.Id, Email = address });
+            }
+
+            await db.SaveChangesAsync();
+        }
+
+        try
+        {
+            using var all = new FluentAssertions.Execution.AssertionScope(); // each of the four on its own
+            var title = "Alias meeting " + tag;
+            var start = new DateTimeOffset(2027, 2, 16, 9, 0, 0, TimeSpan.Zero);
+            var id = (await Data(await lucas.PostAsJsonAsync("/api/v1/calendar/events", new
+            {
+                summary = title, start, end = start.AddHours(1), allDay = false, timeZone = "UTC",
+                attendees = new[] { new { name = "Priya", address = alias }, new { name = "Lucas", address = own } }, reminderMinutes = (int?)null,
+            }))).GetProperty("id").GetGuid();
+            async Task<List<string?>> Guests() => (await Data(await lucas.GetAsync(Range(start, start.AddDays(1))))).EnumerateArray()
+                .Single(e => e.GetProperty("id").GetGuid() == id).GetProperty("attendees").EnumerateArray().Select(a => a.GetProperty("address").GetString()).ToList();
+            (await Guests()).Should().Equal(alias);
+
+            var invite = await LatestMessage(priya, "Invitation: " + title);
+            await Data(await priya.PostAsJsonAsync($"/api/v1/mail/messages/{invite}/invite/respond", new { response = "ACCEPTED" }));
+            var hers = (await Data(await priya.GetAsync(Range(start.AddDays(-1), start.AddDays(1))))).EnumerateArray().Single(e => e.GetProperty("summary").GetString() == title);
+            await Data(await priya.PostAsJsonAsync($"/api/v1/calendar/events/{hers.GetProperty("id").GetGuid()}/forward", new { addresses = new[] { "jonas@acme.test" } }));
+            (await Guests()).Should().BeEquivalentTo(alias, "jonas@acme.test");
+
+            var fb = (await Data(await lucas.GetAsync($"/api/v1/calendar/freebusy?address={alias}&from={Uri.EscapeDataString(start.AddHours(-1).ToString("O"))}&to={Uri.EscapeDataString(start.AddHours(2).ToString("O"))}")))[0];
+            fb.GetProperty("known").GetBoolean().Should().BeTrue();
+            fb.GetProperty("busy").GetArrayLength().Should().Be(1);
+
+            var forward = await priya.PostAsJsonAsync("/api/v1/mail/forwarding", new { targetEmail = alias });
+            (await forward.Content.ReadAsStringAsync()).Should().Contain("forward_to_self");
+            (await lucas.DeleteAsync($"/api/v1/calendar/events/{id}")).EnsureSuccessStatusCode();
+        }
+        finally
+        {
+            await using var scope = stack.ApiScope();
+            var db = scope.ServiceProvider.GetRequiredService<BlueMail.Infrastructure.Persistence.BlueMailDbContext>();
+            await db.UserAliases.IgnoreQueryFilters().Where(a => a.Email == alias || a.Email == own).ExecuteDeleteAsync();
         }
     }
 

@@ -223,7 +223,9 @@ public sealed class Invites(PgMailStore store, BlueMailDbContext db, SystemMail 
         }
 
         // In a shared mailbox "me" is the shared mailbox: an answer never goes out from the member's own address (BUG-205).
-        var mine = (await Mail.MailboxIdentity.OwnAddressesAsync(db, access, ct)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        // In one's own mailbox it is the person, not a shared mailbox they may send as that is invited too (BUG-686).
+        var identity = await Mail.MailboxIdentity.OfAsync(db, access, ct);
+        var mine = (identity.Shared ? [identity.Email] : await Mail.MailboxIdentity.SelfAddressesAsync(db, access, ct)).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var sender = await VerifiedSenderAsync(access.TenantId, m.From?.Address, m.AuthResults, ct);
         if (e.Method is "REPLY" or "COUNTER" or "REFRESH")
         {

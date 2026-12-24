@@ -641,7 +641,7 @@ public sealed class AddForwardingHandler(BlueMailDbContext db, ICurrentUser me, 
     {
         var target = c.TargetEmail.Trim().ToLowerInvariant();
         var user = await db.Users.AsNoTracking().FirstAsync(u => u.Id == me.UserId, ct);
-        if (target == user.PrimaryEmail.ToLowerInvariant())
+        if ((await MailboxIdentity.PersonalAddressesAsync(db, user, ct)).Contains(target)) // an alias comes back here as well (BUG-688)
         {
             throw AppException.BadRequest("forward_to_self");
         }

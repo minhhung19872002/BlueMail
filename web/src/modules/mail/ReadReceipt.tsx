@@ -1,13 +1,12 @@
-import { useMailbox } from "../../store/mailbox";
 import { useEffect, useRef, useState } from "react";
 import { Alert, App, Button, Space } from "antd";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import type { AuthResultsSummary, MessageView } from "../../api/types";
 import { ApiError } from "../../api/client";
 import { useSettings, type MailSettings } from "../settings/settingsApi";
-import { composeApi } from "../compose/composeApi";
 import { answerReadReceipt, mailKeys } from "./mailApi";
+import { useMyAddresses } from "./useMyAddresses";
 
 export type ReadReceiptPrompt = "ask" | "auto" | null;
 
@@ -40,12 +39,12 @@ export function ReadReceiptBanner({ m, threadId, inSpam }: { m: MessageView; thr
   const { message } = App.useApp();
   const qc = useQueryClient();
   const settings = useSettings();
-  // The addresses I send from (same cache as the compose window): my own request is never answered.
-  const mine = useQuery({ queryKey: ["fromOptions", useMailbox((s) => s.mailboxId)], queryFn: composeApi.fromOptions, staleTime: 300_000, enabled: !!m.readReceiptTo });
+  // My own request is never answered; a colleague's sent as a shared mailbox I may send as is (BUG-687).
+  const my = useMyAddresses();
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState(false);
   const autoSent = useRef(false);
-  const prompt = settings && mine.data ? readReceiptPrompt(m, settings.readReceipts, mine.data.map((o) => o.address), inSpam) : null;
+  const prompt = settings && my.ready ? readReceiptPrompt(m, settings.readReceipts, my.mine, inSpam) : null;
 
   const answer = async (send: boolean, automatic: boolean) => {
     setBusy(true);

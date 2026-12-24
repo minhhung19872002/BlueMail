@@ -373,7 +373,8 @@ public sealed class SaveEventHandler(BlueMailDbContext db, ICurrentUser me, Cale
         e.Color = c.Color;
         e.ShowAs = c.ShowAs ?? ShowAs.Busy;
         e.Private = c.Private;
-        List<AttendeeDto> Invited(List<AttendeeDto> now) => (c.Attendees ?? []).Where(a => !a.Address.Equals(user.PrimaryEmail, StringComparison.OrdinalIgnoreCase))
+        var mine = await Mail.MailboxIdentity.PersonalAddressesAsync(db, user, ct);
+        List<AttendeeDto> Invited(List<AttendeeDto> now) => (c.Attendees ?? []).Where(a => !mine.Contains(a.Address.Trim()))
             .DistinctBy(a => a.Address.Trim().ToLowerInvariant())
             .Select(a => new AttendeeDto(string.IsNullOrWhiteSpace(a.Name) ? null : a.Name.Trim(), a.Address.Trim().ToLowerInvariant(),
                 now.FirstOrDefault(b => b.Address.Equals(a.Address.Trim(), StringComparison.OrdinalIgnoreCase))?.Response ?? "NEEDS-ACTION"))
@@ -948,8 +949,13 @@ public sealed class FreeBusyHandler(BlueMailDbContext db) : IRequestHandler<Free
         var wanted = q.Addresses.Where(a => !string.IsNullOrWhiteSpace(a)).Select(a => a.Trim().ToLowerInvariant()).Distinct().ToList();
         // Same tenant only (the query filter scopes Users to the caller's tenant).
         var users = await db.Users.AsNoTracking().Where(u => wanted.Contains(u.PrimaryEmail) && u.DeletedAt == null)
-            .Select(u => new { u.Id, u.PrimaryEmail }).ToListAsync(ct);
-        var ids = users.Select(u => u.Id).ToList();
+            .Select(u => new { u.Id, Email = u.PrimaryEmail }).ToListAsync(ct);
+        // An alias is that person too, not an address outside the organisation (BUG-688).
+        users.AddRange(await (from a in db.UserAliases.AsNoTracking()
+                              join u in db.Users.AsNoTracking() on a.UserId equals u.Id
+                              where wanted.Contains(a.Email) && a.DeletedAt == null && u.DeletedAt == null
+                              select new { u.Id, a.Email }).ToListAsync(ct));
+        var ids = users.Select(u => u.Id).Distinct().ToList();
         var items = await db.CalendarItems.AsNoTracking()
             .Where(e => ids.Contains(e.UserId) && e.Status != "CANCELLED" && e.MyResponse != "DECLINED" && !ShowAs.Available.Contains(e.ShowAs) && e.StartAt < to
                         && (e.RecurrenceRule != null || e.EndAt > from))
@@ -968,7 +974,7 @@ public sealed class FreeBusyHandler(BlueMailDbContext db) : IRequestHandler<Free
                 continue;
             }
 
-            var user = users.FirstOrDefault(u => u.PrimaryEmail == address);
+            var user = users.FirstOrDefault(u => u.Email == address);
             if (user is null)
             {
                 result.Add(new FreeBusyDto(address, false, []));

@@ -41,4 +41,20 @@ public static class MailboxIdentity
             ? new HashSet<string>([identity.Email], StringComparer.OrdinalIgnoreCase)
             : (await new Sending.SenderPolicy(db).OptionsAsync(access, ct)).Select(o => o.Address).ToHashSet(StringComparer.OrdinalIgnoreCase);
     }
+
+    /// <summary>A person's main address and aliases.</summary>
+    public static async Task<IReadOnlySet<string>> PersonalAddressesAsync(BlueMailDbContext db, Domain.Identity.User user, CancellationToken ct) =>
+        (await db.UserAliases.IgnoreQueryFilters().AsNoTracking().Where(a => a.TenantId == user.TenantId && a.UserId == user.Id && a.DeletedAt == null)
+            .Select(a => a.Email).ToListAsync(ct)).Append(user.PrimaryEmail).ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// The addresses that mean the reader: their main address and aliases, and the open shared mailbox's (first when one is open). Not those of
+    /// the other shared mailboxes they may send as: a colleague writes from there too, and is not the reader (BUG-685..687).
+    /// </summary>
+    public static async Task<IReadOnlyList<string>> SelfAddressesAsync(BlueMailDbContext db, MailboxAccess access, CancellationToken ct)
+    {
+        var identity = await OfAsync(db, access, ct);
+        return [.. (await new Sending.SenderPolicy(db).OptionsAsync(access, ct))
+            .Where(o => o.Kind is "primary" or "alias" || o.Address.Equals(identity.Email, StringComparison.OrdinalIgnoreCase)).Select(o => o.Address)];
+    }
 }

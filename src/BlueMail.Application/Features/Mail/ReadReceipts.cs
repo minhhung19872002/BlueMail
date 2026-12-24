@@ -24,7 +24,7 @@ public sealed record ReadReceiptResult(string Outcome);
 /// </summary>
 public sealed record AnswerReadReceiptCommand(Guid? MailboxId, Guid MessageId, bool Send, bool Automatic = false) : IRequest<ReadReceiptResult>;
 
-public sealed class AnswerReadReceiptHandler(MailboxOpener opener, PgMailStore store, SenderPolicy senders, BlueMailDbContext db, SystemMail mail,
+public sealed class AnswerReadReceiptHandler(MailboxOpener opener, PgMailStore store, BlueMailDbContext db, SystemMail mail,
     BmSettings settings) : IRequestHandler<AnswerReadReceiptCommand, ReadReceiptResult>
 {
     public async Task<ReadReceiptResult> Handle(AnswerReadReceiptCommand c, CancellationToken ct)
@@ -55,7 +55,8 @@ public sealed class AnswerReadReceiptHandler(MailboxOpener opener, PgMailStore s
             throw AppException.BadRequest("read_receipt_spam");
         }
 
-        var mine = (await senders.OptionsAsync(access, ct)).Select(o => o.Address).ToList();
+        // A colleague asking as a shared mailbox the reader may send as is not the reader (BUG-687).
+        var mine = (await MailboxIdentity.SelfAddressesAsync(db, access, ct)).ToList();
         if (c.Send && mine.Contains(to, StringComparer.OrdinalIgnoreCase))
         {
             throw AppException.BadRequest("read_receipt_not_requested"); // our own request: nothing to confirm

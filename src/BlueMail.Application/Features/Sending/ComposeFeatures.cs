@@ -186,8 +186,15 @@ public sealed class ComposeFromMessageHandler(MailboxOpener opener, PgMailStore 
         var m = await store.GetMessageAsync(access, q.MessageId, ct) ?? throw AppException.NotFound("message_not_found");
         var content = await store.GetContentAsync(access, q.MessageId, ct);
         var mine = (await senders.OptionsAsync(access, ct)).Select(o => o.Address).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        // Reply from the address the message was sent to, when it is one of ours.
-        var from = m.To.Concat(m.Cc).Select(a => a.Address).FirstOrDefault(mine.Contains) ?? mine.First();
+        // "Mine" is every address one may write from, shared mailboxes too; "self" the open mailbox's own. Mail from a shared mailbox one may
+        // send as was answered to oneself, and "reply all" left that mailbox out (BUG-685).
+        var owner = await contexts.ForMailboxAsync(access.TenantId, access.MailboxId, access.ActorUserId, ct);
+        var self = owner.Addresses.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var sentByMe = m.From is { } author && (self.Contains(author.Address)
+            || (mine.Contains(author.Address) && (await store.InSystemLabelsAsync(access, [m.Id], [SystemLabels.Sent], ct)).Count > 0));
+        // Mail I sent goes on from the same address; an answer comes from the address the message was sent to, when it is one of ours.
+        var addressed = m.To.Concat(m.Cc).Select(a => a.Address).Where(mine.Contains).ToList();
+        var from = sentByMe && mine.Contains(m.From!.Address) ? m.From.Address : addressed.FirstOrDefault(self.Contains) ?? addressed.FirstOrDefault() ?? mine.First();
 
         var subject = m.Subject ?? "";
         if (q.Mode == "resend")
@@ -196,7 +203,7 @@ public sealed class ComposeFromMessageHandler(MailboxOpener opener, PgMailStore 
         }
 
         // The header block is written in the user's language and time zone (the request culture), as Outlook does.
-        var zone = (await contexts.ForMailboxAsync(access.TenantId, access.MailboxId, access.ActorUserId, ct)).Zone;
+        var zone = owner.Zone;
         var pictures = new Dictionary<string, DraftAttachment>(StringComparer.Ordinal);
         var quoted = Quote(m, content, System.Globalization.CultureInfo.CurrentUICulture, zone, pictures, q.Mode == "forward" ? long.MaxValue : MaxReplyPictureBytes);
         var refs = (m.RfcMessageId is null ? [] : new List<string> { m.RfcMessageId }).ToList();
@@ -234,7 +241,7 @@ public sealed class ComposeFromMessageHandler(MailboxOpener opener, PgMailStore 
 
         var replyTargets = m.ReplyTo.Count > 0 ? m.ReplyTo : m.From is { } f ? [f] : [];
         // Replying to a message I sent goes to its original recipients (like Gmail).
-        if (m.From is { } sender && mine.Contains(sender.Address))
+        if (sentByMe)
         {
             replyTargets = m.To;
         }
@@ -246,7 +253,7 @@ public sealed class ComposeFromMessageHandler(MailboxOpener opener, PgMailStore 
             var seen = new HashSet<string>(to.Select(a => a.Address), StringComparer.OrdinalIgnoreCase);
             foreach (var a in m.To.Concat(m.Cc))
             {
-                if (!mine.Contains(a.Address) && seen.Add(a.Address))
+                if (!self.Contains(a.Address) && !a.Address.Equals(from, StringComparison.OrdinalIgnoreCase) && seen.Add(a.Address))
                 {
                     cc.Add(new DraftAddress(a.Name, a.Address));
                 }

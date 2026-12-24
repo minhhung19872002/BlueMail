@@ -1,5 +1,6 @@
 using System.Globalization;
 using BlueMail.Application.Common;
+using BlueMail.Application.Features.Mail;
 using BlueMail.Application.Features.Rules;
 using BlueMail.Infrastructure.Configuration;
 using BlueMail.Infrastructure.Localization;
@@ -40,7 +41,8 @@ public sealed class ForwardEventHandler(BlueMailDbContext db, ICurrentUser me, C
 
         var user = await db.Users.AsNoTracking().FirstAsync(u => u.Id == me.UserId, ct);
         var people = Calendars.People(e.Attendees);
-        var known = people.Select(p => p.Address).Append(user.PrimaryEmail).Append(e.OrganizerEmail ?? "").ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var mine = await MailboxIdentity.PersonalAddressesAsync(db, user, ct);
+        var known = people.Select(p => p.Address).Concat(mine).Append(e.OrganizerEmail ?? "").ToHashSet(StringComparer.OrdinalIgnoreCase);
         var added = c.Addresses.Select(a => a.Trim().ToLowerInvariant()).Distinct().Where(a => !known.Contains(a))
             .Select(a => new AttendeeDto(null, a, "NEEDS-ACTION")).ToList();
         if (added.Count == 0)
@@ -70,11 +72,11 @@ public sealed class ForwardEventHandler(BlueMailDbContext db, ICurrentUser me, C
         }
 
         await calendars.SendAsync(user, e, "REQUEST", added, ct);
-        await NotifyOrganizerAsync(user, e, added, ct);
+        await NotifyOrganizerAsync(user, mine, e, added, ct);
         return Calendars.Dto(e, e.StartAt, e.EndAt);
     }
 
-    private async Task NotifyOrganizerAsync(Domain.Identity.User user, Domain.Calendar.CalendarItem e, List<AttendeeDto> added, CancellationToken ct)
+    private async Task NotifyOrganizerAsync(Domain.Identity.User user, IReadOnlySet<string> mine, Domain.Calendar.CalendarItem e, List<AttendeeDto> added, CancellationToken ct)
     {
         if (e.OrganizerEmail is not { } organizer)
         {
@@ -89,7 +91,8 @@ public sealed class ForwardEventHandler(BlueMailDbContext db, ICurrentUser me, C
             var list = theirs is null ? [] : Calendars.People(theirs.Attendees);
             // Only a guest on the organizer's own list adds people to it, and never to a private meeting: a copy under the same UID is
             // made by anyone who mails themselves an invitation, and the added address then got the whole meeting by REFRESH (BUG-414).
-            if (theirs is { Private: false } && list.Any(p => p.Address.Equals(user.PrimaryEmail, StringComparison.OrdinalIgnoreCase)))
+            // Invited by an alias counts as well: the people a guest brought stayed unknown to the organizer (BUG-688).
+            if (theirs is { Private: false } && list.Any(p => mine.Contains(p.Address)))
             {
                 await Calendars.ChangePeopleAsync(db, theirs, now =>
                     [.. now.Concat(added.Where(a => now.All(p => !p.Address.Equals(a.Address, StringComparison.OrdinalIgnoreCase)))).Take(CalendarLimits.MaxAttendees)], ct);

@@ -2066,6 +2066,60 @@ public class SendingTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task Answers_to_a_shared_mailbox_one_may_send_as_go_there()
+    {
+        // BUG-685: its address counted as the reader's own: an answer to a colleague writing as the shared mailbox was addressed to the
+        // reader, and "reply all" left the shared mailbox out.
+        using var olivia = await Client("olivia@acme.test");
+        var tag = Guid.NewGuid().ToString("N")[..6];
+        var desk = $"desk-{tag}@acme.test";
+        var sid = await stack.AddResourceAccountAsync((await Data(await olivia.GetAsync("/api/v1/me"))).GetProperty("tenantId").GetGuid(), "SHARED_MAILBOX", desk, "Desk");
+        foreach (var member in new[] { "tomas@acme.test", "amara@acme.test" })
+        {
+            var id = await Db(db => db.Users.IgnoreQueryFilters().Where(u => u.PrimaryEmail == member).Select(u => u.Id).SingleAsync());
+            (await olivia.PutAsJsonAsync($"/api/v1/admin/shared-mailboxes/{sid}/members", new { userId = id, canRead = true, canSendAs = true, canSendOnBehalf = false }))
+                .EnsureSuccessStatusCode();
+        }
+
+        using var tomas = await Client("tomas@acme.test");
+        using var amara = await Client("amara@acme.test");
+        using var jiwoo = await Client("jiwoo@acme.test");
+        async Task Send(HttpClient who, string? from, string subject, string to, string? cc = null)
+        {
+            var d = await SaveDraft(who, new
+            {
+                from, to = new[] { new { address = to } }, cc = cc is null ? [] : new[] { new { address = cc } }, subject, html = "<p>Hello</p>", attachments = Array.Empty<object>(), readReceipt = from is not null,
+            });
+            var s = await Data(await who.PostAsJsonAsync($"/api/v1/mail/drafts/{d}/send", new { }));
+            await MakeDue(s.GetProperty("outgoingId").GetGuid());
+            await Dispatcher.RunOnceAsync(default);
+        }
+
+        async Task<(string From, string To, string Cc)> Answer(HttpClient who, string subject, string mode)
+        {
+            var id = (await Data(await who.GetAsync("/api/v1/mail/conversations?view=all&limit=100"))).GetProperty("items").EnumerateArray()
+                .First(c => c.GetProperty("subject").GetString() == subject).GetProperty("latestMessageId").GetGuid();
+            var state = await Data(await who.GetAsync($"/api/v1/mail/compose/from-message/{id}?mode={mode}"));
+            string List(string name) => string.Join(",", state.GetProperty(name).EnumerateArray().Select(a => a.GetProperty("address").GetString()));
+            return (state.GetProperty("from").GetString()!, List("to"), List("cc"));
+        }
+
+        await Send(amara, desk, "From the desk " + tag, "tomas@acme.test");
+        (await Answer(tomas, "From the desk " + tag, "reply")).Should().Be(("tomas@acme.test", desk, ""));
+
+        // BUG-687: the receipt the colleague asked for there was refused as one's own request.
+        var asked = (await Data(await tomas.GetAsync("/api/v1/mail/conversations?view=all&limit=100"))).GetProperty("items").EnumerateArray()
+            .First(c => c.GetProperty("subject").GetString() == "From the desk " + tag).GetProperty("latestMessageId").GetGuid();
+        (await Data(await tomas.PostAsJsonAsync($"/api/v1/mail/messages/{asked}/read-receipt", new { send = true }))).GetProperty("outcome").GetString().Should().Be("SENT");
+
+        await Send(jiwoo, null, "To both " + tag, "tomas@acme.test", desk);
+        (await Answer(tomas, "To both " + tag, "replyAll")).Should().Be(("tomas@acme.test", "jiwoo@acme.test", desk));
+
+        // What one sent as the shared mailbox goes on to the same people, from the same address.
+        (await Answer(amara, "From the desk " + tag, "reply")).Should().Be((desk, "tomas@acme.test", ""));
+    }
+
+    [Fact]
     public async Task Shared_mailbox_is_listed_opened_and_sent_from_on_behalf_with_a_sender_header()
     {
         using var olivia = await Client("olivia@acme.test");
