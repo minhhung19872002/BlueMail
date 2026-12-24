@@ -44,7 +44,7 @@ export function StoragePage() {
     title: t("storage.cleanTitle", { folder: folderName(f) }),
     content: t("storage.cleanBody", { period: t(`storage.period.${period}`) }),
     okText: t("storage.cleanOk"), okButtonProps: { danger: true },
-    onOk: () => startBulkJob({ action: "trash", scopeLabelId: f.labelId, query: `older_than:${period}` }).then(
+    onOk: () => startBulkJob({ action: "trash", scopeLabelId: f.labelId, query: `older_than:${period}`, messagesOnly: true }).then(
       () => { message.success(t("storage.cleanStarted")); void qc.invalidateQueries({ queryKey: ["storage"] }); },
       (e) => { message.error(e instanceof ApiError ? e.title : t("errors.actionFailed")); }),
   });

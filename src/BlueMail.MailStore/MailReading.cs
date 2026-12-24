@@ -56,7 +56,8 @@ public sealed record ConversationSummary(
     IReadOnlyList<Guid> LabelIds,
     bool Muted,
     short Priority = MessagePriority.Normal,
-    bool Pinned = false);
+    bool Pinned = false,
+    Guid? MessageId = null); // set when rows are single messages: the row is this one (BUG-618)
 
 /// <summary>A page of a list. <see cref="Total"/> is exact when <see cref="TotalExact"/>, otherwise a lower bound.</summary>
 public sealed record ConversationPage(IReadOnlyList<ConversationSummary> Items, string? NextCursor, long Total, bool TotalExact = true, string Sort = ConversationSort.Date);
@@ -437,11 +438,11 @@ public sealed partial class PgMailStore
         var c = await OpenConnAsync(ct);
         var key = q.Threads ? "thread_id" : "id";
         var rows = new List<(Guid Key, Guid Id, DateTimeOffset At, string? Subject, string? Snippet, string? FromName, string? FromAddr, bool Seen, bool Flagged,
-            bool Important, bool HasAtt, Guid[] Labels, bool Muted, short Priority, bool Pinned)>();
+            bool Important, bool HasAtt, Guid[] Labels, bool Muted, short Priority, bool Pinned, Guid Thread)>();
         await using (var cmd = new NpgsqlCommand($"""
             SELECT m.{key}, m.id, m.received_at, m.subject, m.snippet, m.from_name, m.from_addr, m.seen, m.flagged, m.is_important, m.has_attachments,
                    ARRAY(SELECT ml.label_id FROM mail.message_labels ml WHERE ml.tenant_id = m.tenant_id AND ml.message_id = m.id),
-                   coalesce((SELECT t.muted FROM mail.threads t WHERE t.id = m.thread_id), false), m.priority, @pin = ANY(m.keywords)
+                   coalesce((SELECT t.muted FROM mail.threads t WHERE t.id = m.thread_id), false), m.priority, @pin = ANY(m.keywords), m.thread_id
             FROM mail.messages m
             WHERE m.tenant_id = @t AND m.mailbox_id = @mb AND m.{key} = ANY(@keys) AND m.deleted_at IS NULL AND m.expunged_at IS NULL
             ORDER BY m.received_at
@@ -456,7 +457,7 @@ public sealed partial class PgMailStore
             {
                 rows.Add((rd.GetGuid(0), rd.GetGuid(1), rd.GetFieldValue<DateTimeOffset>(2), rd.IsDBNull(3) ? null : rd.GetString(3), rd.IsDBNull(4) ? null : rd.GetString(4),
                     rd.IsDBNull(5) ? null : rd.GetString(5), rd.IsDBNull(6) ? null : rd.GetString(6), rd.GetBoolean(7), rd.GetBoolean(8), rd.GetBoolean(9),
-                    rd.GetBoolean(10), rd.GetFieldValue<Guid[]>(11), rd.GetBoolean(12), rd.GetInt16(13), rd.GetBoolean(14)));
+                    rd.GetBoolean(10), rd.GetFieldValue<Guid[]>(11), rd.GetBoolean(12), rd.GetInt16(13), rd.GetBoolean(14), rd.GetGuid(15)));
             }
         }
 
@@ -485,13 +486,13 @@ public sealed partial class PgMailStore
                 .Select(p => new Participant(p.Last().FromName, p.Key, p.Any(r => !r.Seen)))
                 .ToList();
             result[g.Key] = new ConversationSummary(
-                g.Key, latest.Id, latest.At, latest.Subject, latest.Snippet, participants, g.Count(), g.Count(r => !r.Seen),
+                latest.Thread, latest.Id, latest.At, latest.Subject, latest.Snippet, participants, g.Count(), g.Count(r => !r.Seen),
                 g.Any(r => r.Flagged), g.Any(r => r.Important), g.Any(r => r.HasAtt),
                 g.SelectMany(r => names.GetValueOrDefault(r.Id) ?? []).Distinct().Take(5).ToList(),
                 g.SelectMany(r => r.Labels).Distinct().ToList(), latest.Muted,
                 // Like Outlook's list: "!" when any message is high importance, the low arrow when the latest one is low.
                 g.Any(r => r.Priority == MessagePriority.High) ? MessagePriority.High : latest.Priority == MessagePriority.Low ? MessagePriority.Low : MessagePriority.Normal,
-                g.Any(r => r.Pinned));
+                g.Any(r => r.Pinned), q.Threads ? null : latest.Id);
         }
 
         return result;

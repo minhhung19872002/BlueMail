@@ -372,14 +372,14 @@ function EventDetails({ event, onClose, onEdit, onDuplicate }: { event: Calendar
       setForwarding(null);
       await qc.invalidateQueries({ queryKey: calendarKeys.all });
       message.success(t("calendar.forward.done", { count: list.length }));
-    }, (e) => message.error(e instanceof ApiError ? e.title : t("errors.actionFailed")));
+    }, (e) => void message.error(e instanceof ApiError ? e.title : t("errors.actionFailed")));
   };
   const remove = (occurrence?: string) =>
     calendarApi.remove(event.id, occurrence, owner?.userId).then(async () => {
       await qc.invalidateQueries({ queryKey: calendarKeys.all });
       message.success(t("calendar.deleted"));
       onClose();
-    }, (e) => message.error(e instanceof ApiError ? e.title : t("errors.actionFailed")));
+    }, (e) => void message.error(e instanceof ApiError ? e.title : t("errors.actionFailed")));
   const askDelete = () => {
     if (!event.recurring) {
       modal.confirm({ title: t("calendar.deleteTitle"), content: event.isOrganizer && event.attendees.length > 0 ? t("calendar.deleteNotice") : undefined,

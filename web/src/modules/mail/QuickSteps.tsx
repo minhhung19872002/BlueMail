@@ -5,7 +5,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import type { LabelSummary } from "../../api/types";
 import { useSaveSettings, useSettings, type QuickStep, type QuickStepAction } from "../settings/settingsApi";
-import { act, mailKeys, type MailAction } from "./mailApi";
+import { act, mailKeys, type MailAction, type Rows } from "./mailApi";
 
 /** Actions a Quick Step may contain (the server keeps the same list: reversible actions only). */
 export const quickStepActions = [
@@ -21,14 +21,14 @@ export function leavesList(step: QuickStep): boolean {
 }
 
 /** Runs the actions in order on the conversations; stops at the first failure. */
-export async function runQuickStep(step: QuickStep, threadIds: string[]): Promise<void> {
+export async function runQuickStep(step: QuickStep, rows: Rows): Promise<void> {
   for (const a of step.actions) {
-    await act({ action: a.action as MailAction, threadIds, labelId: a.labelId ?? undefined });
+    await act({ action: a.action as MailAction, ...rows, labelId: a.labelId ?? undefined });
   }
 }
 
 /** Outlook "Quick Steps": the thread toolbar menu, with "Manage" to edit the steps. */
-export function QuickStepsMenu({ threadIds, labels, onLeft }: { threadIds: string[]; labels: LabelSummary[]; onLeft: () => void }) {
+export function QuickStepsMenu({ rows, labels, onLeft }: { rows: Rows; labels: LabelSummary[]; onLeft: () => void }) {
   const { t } = useTranslation();
   const { message } = App.useApp();
   const qc = useQueryClient();
@@ -38,7 +38,7 @@ export function QuickStepsMenu({ threadIds, labels, onLeft }: { threadIds: strin
 
   const run = async (step: QuickStep) => {
     try {
-      await runQuickStep(step, threadIds);
+      await runQuickStep(step, rows);
       await qc.invalidateQueries({ queryKey: mailKeys.lists });
       await qc.invalidateQueries({ queryKey: mailKeys.labels });
       message.success(t("quickSteps.done", { name: step.name }));

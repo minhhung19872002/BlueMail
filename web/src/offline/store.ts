@@ -546,13 +546,30 @@ export class OfflineMail {
     for (const [threadId, only] of targets) {
       const item = await this.thread(threadId);
       if (!item) continue;
+      // The messages meant, as the server decides (MailActionHandler.TargetsAsync, BUG-620).
+      const inBin = (ids: string[]) => ids.some((l) => l === trash || l === spam);
+      const all = item.thread.messages.map((x) => x.message);
+      const from = r.action === "moveTo" && r.fromLabelId !== undefined && inBin([r.fromLabelId]);
+      const mixed = r.action === "moveTo" && all.some((x) => inBin(x.labelIds)) && !all.every((x) => inBin(x.labelIds));
+      const meant = (msg: { id: string; labelIds: string[] }) => {
+        if (only) return only.has(msg.id);
+        if (r.action === "deleteForever") return inBin(msg.labelIds);
+        if (r.action === "untrash") return !!trash && msg.labelIds.includes(trash);
+        if (r.action === "notSpam") return !!spam && msg.labelIds.includes(spam);
+        return !mixed || inBin(msg.labelIds) === from;
+      };
       if (r.action === "deleteForever") {
-        await this.drop(threadId);
-        continue;
+        const left = item.thread.messages.filter((x) => !meant(x.message));
+        touched += item.thread.messages.length - left.length;
+        if (left.length === 0) {
+          await this.drop(threadId);
+          continue;
+        }
+        item.thread.messages = left;
       }
       for (const tm of item.thread.messages) {
         const msg = tm.message;
-        if (only && !only.has(msg.id)) continue;
+        if (r.action === "deleteForever" || !meant(msg)) continue;
         touched++;
         const labels = new Set(msg.labelIds);
         const swap = (add: string | undefined, remove: (string | undefined)[]) => {
@@ -568,13 +585,13 @@ export class OfflineMail {
           case "notImportant": msg.important = false; break;
           case "archive": swap(undefined, [inbox]); break;
           case "moveToInbox": swap(inbox, [trash, spam]); break;
-          case "trash": swap(trash, [inbox]); break;
+          case "trash": swap(trash, [inbox, spam]); break;
           case "untrash": swap(inbox, [trash]); break;
-          case "spam": case "reportPhishing": swap(spam, [inbox]); break;
+          case "spam": case "reportPhishing": swap(spam, [inbox, trash]); break;
           case "notSpam": swap(inbox, [spam]); break;
           case "addLabel": swap(r.labelId, []); break;
           case "removeLabel": swap(undefined, [r.labelId]); break;
-          case "moveTo": swap(r.labelId, [r.fromLabelId ?? inbox]); break;
+          case "moveTo": swap(r.labelId, r.fromLabelId ? [r.fromLabelId] : [inbox, trash, spam]); break;
           default: break;
         }
         msg.labelIds = [...labels];

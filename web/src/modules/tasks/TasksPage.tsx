@@ -26,7 +26,7 @@ export function TasksPage() {
   const [open, setOpen] = useState<TaskItem | null>(null);
   const list = useQuery({ queryKey: taskKeys.view(view as TaskView), queryFn: () => tasksApi.list(view as TaskView), enabled: view !== "flagged" });
   const today = new Intl.DateTimeFormat("en-CA", { timeZone: fmt.timeZone }).format(new Date());
-  const fail = (e: unknown) => message.error(e instanceof ApiError ? e.title : t("errors.actionFailed"));
+  const fail = (e: unknown) => void message.error(e instanceof ApiError ? e.title : t("errors.actionFailed"));
   const refresh = () => qc.invalidateQueries({ queryKey: taskKeys.all });
 
   const add = async () => {
@@ -127,7 +127,7 @@ function TaskDrawer({ task, onClose, onSaved, onOpenMail }: { task: TaskItem; on
   };
   const remove = () => modal.confirm({
     title: t("tasks.deleteTitle", { title: task.title }), okButtonProps: { danger: true },
-    onOk: () => tasksApi.remove(task.id).then(onSaved, (e) => message.error(e instanceof ApiError ? e.title : t("errors.actionFailed"))),
+    onOk: () => tasksApi.remove(task.id).then(onSaved, (e) => void message.error(e instanceof ApiError ? e.title : t("errors.actionFailed"))),
   });
   return (
     <Drawer open title={t("tasks.details")} onClose={onClose} width={420} extra={
@@ -206,7 +206,7 @@ function FlaggedMail({ onOpen }: { onOpen: (threadId: string) => void }) {
   const qc = useQueryClient();
   const list = useQuery({ queryKey: [...mailKeys.lists, "flagged-tasks"], queryFn: () => listConversations({ labelId: null, q: "is:starred" }, null, 100) });
   const done = (threadId: string) =>
-    act({ action: "unstar", threadIds: [threadId] }).then(() => qc.invalidateQueries({ queryKey: mailKeys.lists }), () => message.error(t("errors.actionFailed")));
+    act({ action: "unstar", threadIds: [threadId] }).then(() => qc.invalidateQueries({ queryKey: mailKeys.lists }), () => void message.error(t("errors.actionFailed")));
   if (list.isPending) return <Spin />;
   const items = list.data?.items ?? [];
   if (items.length === 0) return <Empty description={t("tasks.empty.flagged")} />;

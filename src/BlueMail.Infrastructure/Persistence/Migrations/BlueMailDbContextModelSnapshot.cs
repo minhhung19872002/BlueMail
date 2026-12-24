@@ -2793,6 +2793,10 @@ namespace BlueMail.Infrastructure.Persistence.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("mailbox_id");
 
+                    b.Property<bool>("MessagesOnly")
+                        .HasColumnType("boolean")
+                        .HasColumnName("messages_only");
+
                     b.Property<string>("Query")
                         .HasMaxLength(2000)
                         .HasColumnType("character varying(2000)")

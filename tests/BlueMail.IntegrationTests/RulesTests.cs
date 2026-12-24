@@ -871,6 +871,124 @@ public partial class RulesTests(StackFixture stack)
         (await Labels(kept)).Should().Contain(SystemLabels.Inbox, "only Trash was emptied");
     }
 
+    /// <summary>A conversation of messages of the given ages (days), oldest first: each one answers the first.</summary>
+    private async Task<List<(Guid Thread, Guid Message)>> Conversation(string email, string tag, params int[] daysAgo)
+    {
+        var (tenant, mailbox, _) = await MailboxOf(email);
+        var result = new List<(Guid, Guid)>();
+        for (var i = 0; i < daysAgo.Length; i++)
+        {
+            var reply = i == 0 ? "" : $"In-Reply-To: <v0{tag}@t>\r\nReferences: <v0{tag}@t>\r\n";
+            var raw = Encoding.UTF8.GetBytes($"From: a@partner.test\r\nTo: {email}\r\nSubject: {(i == 0 ? "" : "Re: ")}chuỗi {tag}\r\nMessage-ID: <v{i}{tag}@t>\r\n{reply}\r\nx\r\n");
+            var stream = new MemoryStream(raw);
+            var facts = MessageFacts.Extract(MimeMessage.Parse(stream), stream);
+            stream.Position = 0;
+            await using var scope = stack.ApiScope();
+            var d = (await scope.ServiceProvider.GetRequiredService<PgMailStore>().DeliverAsync(new DeliveryRequest(tenant, stream, facts,
+                [new MailboxDelivery(mailbox, [SystemLabels.Inbox, SystemLabels.CategoryPrimary])], DateTimeOffset.UtcNow.AddDays(-daysAgo[i]))))[0];
+            result.Add((d.ThreadId, d.MessageId));
+        }
+
+        result.Select(r => r.Item1).Distinct().Should().ContainSingle("they are one conversation");
+        return result;
+    }
+
+    private static async Task<Guid> SystemLabel(HttpClient api, string key) =>
+        (await Data(await api.GetAsync("/api/v1/mail/labels"))).GetProperty("labels").EnumerateArray()
+        .Single(l => l.GetProperty("systemKey").GetString() == key).GetProperty("id").GetGuid();
+
+    [Fact]
+    public async Task Without_conversations_every_row_is_a_message_with_its_own_conversation()
+    {
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        var c = await Conversation("quang@bluemail.test", tag, 5, 1);
+        using var api = await Client("quang@bluemail.test");
+        var rows = (await Data(await api.GetAsync($"/api/v1/mail/conversations?view=all&threads=false&q={tag}"))).GetProperty("items").EnumerateArray().ToList();
+        rows.Should().HaveCount(2);
+        rows.Select(r => r.GetProperty("threadId").GetGuid()).Should().AllBeEquivalentTo(c[0].Thread, "BUG-618: the message's id was given as the conversation's, which opens nothing");
+        rows.Select(r => r.GetProperty("messageId").GetGuid()).Should().Equal(c[1].Message, c[0].Message);
+        var row = (await Data(await api.GetAsync($"/api/v1/mail/conversations?view=all&q={tag}"))).GetProperty("items").EnumerateArray().Single();
+        row.GetProperty("messageId").ValueKind.Should().Be(System.Text.Json.JsonValueKind.Null, "a whole conversation");
+    }
+
+    [Fact]
+    public async Task Deleting_older_mail_leaves_the_newer_messages_of_the_same_conversation()
+    {
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        var c = await Conversation("quang@bluemail.test", tag, 500, 1);
+        using var api = await Client("quang@bluemail.test");
+        var inbox = await SystemLabel(api, "INBOX");
+        var job = await Data(await api.PostAsJsonAsync("/api/v1/mail/bulk-jobs", new { action = "trash", scopeLabelId = inbox, query = $"older_than:1y {tag}", messagesOnly = true }));
+        await stack.Api.Services.GetRequiredService<Application.Features.Mail.BulkMailJobWorker>().RunOnceAsync(default);
+        (await WaitForJob(api, job.GetProperty("id").GetGuid())).GetProperty("status").GetString().Should().Be("DONE");
+        (await Labels(c[0].Message)).Should().Contain(SystemLabels.Trash);
+        (await Labels(c[1].Message)).Should().Contain(SystemLabels.Inbox, "BUG-619: yesterday's answer went to Trash with the old message").And.NotContain(SystemLabels.Trash);
+    }
+
+    [Fact]
+    public async Task Trash_and_spam_actions_on_a_conversation_touch_only_its_messages_there()
+    {
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        var c = await Conversation("quang@bluemail.test", tag, 9, 5, 1);
+        using var api = await Client("quang@bluemail.test");
+        async Task<HttpResponseMessage> Act(object body) => await api.PostAsJsonAsync("/api/v1/mail/actions", body);
+        async Task Archive(Guid message) => await Data(await Act(new { action = "archive", messageIds = new[] { message } }));
+
+        // Restore: the archived message of the conversation stays archived.
+        await Archive(c[0].Message);
+        await Data(await Act(new { action = "trash", messageIds = new[] { c[1].Message } }));
+        await Data(await Act(new { action = "untrash", threadIds = new[] { c[0].Thread } }));
+        (await Labels(c[1].Message)).Should().Contain(SystemLabels.Inbox).And.NotContain(SystemLabels.Trash);
+        (await Labels(c[0].Message)).Should().NotContain(SystemLabels.Inbox, "it was not in Trash");
+
+        // Not spam: the same.
+        await Data(await Act(new { action = "spam", messageIds = new[] { c[1].Message } }));
+        await Data(await Act(new { action = "notSpam", threadIds = new[] { c[0].Thread } }));
+        (await Labels(c[1].Message)).Should().Contain(SystemLabels.Inbox).And.NotContain(SystemLabels.Spam);
+        (await Labels(c[0].Message)).Should().NotContain(SystemLabels.Inbox, "it was not in Spam");
+
+        // "Empty Trash" with one message of a conversation in it: was refused, and with it the whole folder.
+        await Data(await Act(new { action = "trash", messageIds = new[] { c[1].Message } }));
+        var job = await Data(await api.PostAsJsonAsync("/api/v1/mail/bulk-jobs", new { action = "deleteForever", scopeLabelId = await SystemLabel(api, "TRASH"), query = tag }));
+        await stack.Api.Services.GetRequiredService<Application.Features.Mail.BulkMailJobWorker>().RunOnceAsync(default);
+        (await WaitForJob(api, job.GetProperty("id").GetGuid())).GetProperty("status").GetString().Should().Be("DONE");
+        (await Labels(c[1].Message)).Should().BeEmpty("deleted forever");
+        (await Labels(c[0].Message)).Should().NotBeEmpty();
+        (await Labels(c[2].Message)).Should().Contain(SystemLabels.Inbox);
+
+        // A conversation with nothing in Trash or Spam, and a message named itself, are still refused.
+        (await Act(new { action = "deleteForever", threadIds = new[] { c[0].Thread } })).StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await Act(new { action = "deleteForever", messageIds = new[] { c[2].Message } })).StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await Labels(c[2].Message)).Should().Contain(SystemLabels.Inbox);
+    }
+
+    [Fact]
+    public async Task Moving_out_of_trash_takes_the_mail_out_of_trash()
+    {
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        var c = await Conversation("quang@bluemail.test", tag, 5, 1);
+        using var api = await Client("quang@bluemail.test");
+        var (inbox, trash) = (await SystemLabel(api, "INBOX"), await SystemLabel(api, "TRASH"));
+        async Task Act(object body) => await Data(await api.PostAsJsonAsync("/api/v1/mail/actions", body));
+
+        // Dropped on the Inbox (no list named): it stayed in Trash too, and was deleted for good 30 days later.
+        await Act(new { action = "trash", threadIds = new[] { c[0].Thread } });
+        await Act(new { action = "moveTo", threadIds = new[] { c[0].Thread }, labelId = inbox });
+        (await Labels(c[0].Message)).Should().Contain(SystemLabels.Inbox).And.NotContain(SystemLabels.Trash);
+        (await Labels(c[1].Message)).Should().Contain(SystemLabels.Inbox).And.NotContain(SystemLabels.Trash);
+
+        // One message in Trash: moving the conversation from elsewhere leaves it there, moving it from Trash takes only that one.
+        var label = (await Data(await api.PostAsJsonAsync("/api/v1/mail/labels", new { name = "Chuyển " + tag }))).GetGuid();
+        await Act(new { action = "trash", messageIds = new[] { c[0].Message } });
+        await Act(new { action = "moveTo", threadIds = new[] { c[0].Thread }, labelId = label });
+        (await Labels(c[0].Message)).Should().Contain(SystemLabels.Trash);
+        (await Labels(c[1].Message)).Should().NotContain(SystemLabels.Inbox);
+        await Act(new { action = "moveTo", threadIds = new[] { c[0].Thread }, labelId = inbox, fromLabelId = trash });
+        (await Labels(c[0].Message)).Should().Contain(SystemLabels.Inbox).And.NotContain(SystemLabels.Trash);
+        (await Labels(c[1].Message)).Should().NotContain(SystemLabels.Inbox, "it was not in Trash");
+        (await api.DeleteAsync($"/api/v1/mail/labels/{label}")).EnsureSuccessStatusCode();
+    }
+
     [Fact]
     public async Task Completing_a_follow_up_task_completes_the_flag_and_reopening_flags_again()
     {

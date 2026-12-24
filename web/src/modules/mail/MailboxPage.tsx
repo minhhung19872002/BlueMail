@@ -17,7 +17,7 @@ import { composeApi } from "../compose/composeApi";
 import { useCompose } from "../compose/composeStore";
 import { InboxTabs } from "./InboxTabs";
 import { NewSearchFolder, searchFolderPath } from "./SearchFolders";
-import { jumpQuery } from "./mailView";
+import { bothQueries, jumpQuery } from "./mailView";
 import { useUserFormat } from "../../session";
 import { useSettings, type Category } from "../settings/settingsApi";
 
@@ -33,6 +33,7 @@ export function MailboxPage() {
   const screens = Grid.useBreakpoint();
   const labels = useQuery({ queryKey: mailKeys.labels, queryFn: () => api.get<Labels>("/api/v1/mail/labels") });
   const threadId = search.get("t");
+  const messageId = threadId ? search.get("m") : null; // a row that is one message (conversation view off)
   const openCompose = useCompose((s) => s.open);
   const settings = useSettings();
   const [saving, setSaving] = useState(false);
@@ -67,14 +68,15 @@ export function MailboxPage() {
 
   const title = folder ? folder.name : query ? t("search.resultsFor", { q: query }) : view ? t(view.i18nKey) : userLabel!.name;
   // Drafts open in the editor, everything else in the reading pane.
-  const open = (id: string, latestMessageId: string) => {
+  const open = (id: string, latestMessageId: string, single: string | null = null) => {
+    const show = () => setSearch((s) => { s.set("t", id); if (single) s.set("m", single); else s.delete("m"); return s; });
     if (view?.systemKey === "DRAFTS") {
-      void composeApi.byMessage(latestMessageId).then((d) => openCompose({ draftId: d.id }), () => setSearch((s) => { s.set("t", id); return s; }));
+      void composeApi.byMessage(latestMessageId).then((d) => openCompose({ draftId: d.id }), show);
       return;
     }
-    setSearch((s) => { s.set("t", id); return s; });
+    show();
   };
-  const close = () => setSearch((s) => { s.delete("t"); return s; });
+  const close = () => setSearch((s) => { s.delete("t"); s.delete("m"); return s; });
   // Split panes only where there is room (≥ 1200 px); phones and the "none" setting show one at a time.
   const split = pane !== "none" && screens.xl === true;
 
@@ -84,7 +86,7 @@ export function MailboxPage() {
     <ConversationList
       key={(scopeLabelId ?? "all") + query + (inboxTabs ? tab : "") + filter + (jump ?? "") + sort + asc}
       scope={{ labelId: view?.route === "all" ? null : scopeLabelId,
-        q: [query || (inboxTabs ? `category:${tab.toLowerCase()}` : ""), filterQuery].filter(Boolean).join(" ") || undefined, sort, asc }}
+        q: bothQueries(query || (inboxTabs ? `category:${tab.toLowerCase()}` : ""), filterQuery) || undefined, sort, asc }}
       onSort={(s, a) => setSearch((p) => { if (s === "date" && !a) p.delete("s"); else p.set("s", `${s}-${a ? "asc" : "desc"}`); p.delete("t"); return p; })}
       systemKey={view?.systemKey ?? null}
       search={!!query}
@@ -92,6 +94,7 @@ export function MailboxPage() {
       labels={all}
       title={title}
       openThreadId={threadId}
+      openMessageId={messageId}
       onOpen={open}
       cards={split && pane === "right"}
     />
@@ -123,7 +126,7 @@ export function MailboxPage() {
     <NewSearchFolder open={saving} initialQuery={query} onClose={() => setSaving(false)}
       onCreated={(f) => { setSaving(false); navigate(searchFolderPath(f.id)); }} />
   );
-  const reader = threadId ? <ThreadView key={threadId} threadId={threadId} labels={all} systemKey={view?.systemKey ?? null} onClose={close} /> : null;
+  const reader = threadId ? <ThreadView key={threadId + (messageId ?? "")} threadId={threadId} messageId={messageId} labels={all} systemKey={view?.systemKey ?? null} onClose={close} /> : null;
 
   return (
     <section aria-labelledby="mailbox-title" className={split ? `bm-split bm-split-${pane}` : undefined}>

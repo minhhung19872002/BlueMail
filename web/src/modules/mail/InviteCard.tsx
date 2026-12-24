@@ -101,10 +101,12 @@ export function InviteCard({ messageId }: { messageId: string }) {
     mutationFn: (a: { r: InviteResponse; send: boolean; comment?: string | null }) => inviteApi.respond(messageId, a.r, a.send, a.comment ?? null),
     onSuccess: (data, a) => {
       qc.setQueryData(key, data);
+      setNote(null); // not before: a note that could not be sent stays to be sent again
       void qc.invalidateQueries({ queryKey: mailKeys.lists });
+      void qc.invalidateQueries({ queryKey: ["calendar"] });
       message.success(a.send ? t(`invite.sent.${a.r}`) : t("invite.notSent"));
     },
-    onError: (e) => message.error(e instanceof ApiError ? e.title : t("errors.actionFailed")),
+    onError: (e) => void message.error(e instanceof ApiError ? e.title : t("errors.actionFailed")),
   });
   const accept = useMutation({
     mutationFn: () => inviteApi.acceptProposal(messageId),
@@ -113,21 +115,29 @@ export function InviteCard({ messageId }: { messageId: string }) {
       void qc.invalidateQueries({ queryKey: ["calendar"] });
       message.success(t("invite.proposal.acceptedToast"));
     },
-    onError: (e) => message.error(e instanceof ApiError ? e.title : t("errors.actionFailed")),
+    onError: (e) => void message.error(e instanceof ApiError ? e.title : t("errors.actionFailed")),
   });
   const decline = useMutation({
     mutationFn: (comment: string | null) => inviteApi.declineProposal(messageId, comment),
     onSuccess: (data) => {
       qc.setQueryData(key, data);
+      setDeclineNote(null);
       void qc.invalidateQueries({ queryKey: mailKeys.lists });
       message.success(t("invite.proposal.declinedToast"));
     },
-    onError: (e) => message.error(e instanceof ApiError ? e.title : t("errors.actionFailed")),
+    onError: (e) => void message.error(e instanceof ApiError ? e.title : t("errors.actionFailed")),
   });
   const [declineNote, setDeclineNote] = useState<string | null>(null);
   const [proposing, setProposing] = useState(false);
 
   if (invite.isPending) return <Spin size="small" />;
+  // An invitation that could not be loaded looked like mail without one (BUG-623).
+  if (invite.isError) {
+    return (
+      <Alert className="bm-banner" type="warning" showIcon message={t("errors.loadInvite")}
+        action={<Button size="small" onClick={() => void invite.refetch()}>{t("common.retry")}</Button>} />
+    );
+  }
   const inv = invite.data;
   if (!inv) return null;
 
@@ -177,7 +187,7 @@ export function InviteCard({ messageId }: { messageId: string }) {
         )}
         {note && (
           <Modal open title={t("invite.send.editTitle", { answer: t(`invite.answer.${note.r}`) })} okText={t("invite.send.ok")}
-            onCancel={() => setNote(null)} onOk={() => { respond.mutate({ r: note.r, send: true, comment: note.text.trim() || null }); setNote(null); }}>
+            onCancel={() => setNote(null)} onOk={() => { respond.mutate({ r: note.r, send: true, comment: note.text.trim() || null }); }} confirmLoading={respond.isPending}>
             <Input.TextArea autoFocus rows={4} maxLength={2000} value={note.text} aria-label={t("invite.send.noteLabel")}
               placeholder={t("invite.send.noteLabel")} onChange={(e) => setNote({ ...note, text: e.target.value })} />
           </Modal>
@@ -209,7 +219,7 @@ export function InviteCard({ messageId }: { messageId: string }) {
         )}
         {declineNote !== null && (
           <Modal open title={t("invite.proposal.declineTitle")} okText={t("invite.proposal.declineSend")}
-            onCancel={() => setDeclineNote(null)} onOk={() => { decline.mutate(declineNote.trim() || null); setDeclineNote(null); }}>
+            onCancel={() => setDeclineNote(null)} onOk={() => decline.mutate(declineNote.trim() || null)} confirmLoading={decline.isPending}>
             <Input.TextArea autoFocus rows={4} maxLength={2000} value={declineNote} aria-label={t("invite.send.noteLabel")}
               placeholder={t("invite.send.noteLabel")} onChange={(e) => setDeclineNote(e.target.value)} />
           </Modal>

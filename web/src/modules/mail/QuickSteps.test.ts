@@ -7,7 +7,7 @@ const { leavesList, runQuickStep } = await import("./QuickSteps");
 
 describe("quick steps", () => {
   it("run their actions in order on the conversations", async () => {
-    await runQuickStep({ id: "1", name: "Done", actions: [{ action: "markRead", labelId: null }, { action: "addLabel", labelId: "L" }, { action: "archive", labelId: null }] }, ["t1"]);
+    await runQuickStep({ id: "1", name: "Done", actions: [{ action: "markRead", labelId: null }, { action: "addLabel", labelId: "L" }, { action: "archive", labelId: null }] }, { threadIds: ["t1"] });
     expect(calls).toEqual([
       { action: "markRead", threadIds: ["t1"], labelId: undefined },
       { action: "addLabel", threadIds: ["t1"], labelId: "L" },

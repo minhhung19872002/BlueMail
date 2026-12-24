@@ -103,4 +103,37 @@ describe("ConversationList with every conversation selected", () => {
     await reactAct(async () => { await qc.invalidateQueries(); });
     await screen.findByText("Subject 1");
   }, 30_000);
+
+  it("without conversations a row is one message: opened, changed and dragged alone (BUG-618)", async () => {
+    const one = (n: number) => ({ ...conversation(n), threadId: "t1", messageId: `m${n}` });
+    vi.spyOn(api, "get").mockImplementation((async (path: string) => path.startsWith("/api/v1/mail/conversations")
+      ? { items: path.includes("pinned") ? [] : [1, 2, 3].map(one), nextCursor: path.includes("pinned") ? null : "c", total: 3400, totalExact: true, sort: "date" } : null) as typeof api.get);
+    const post = vi.spyOn(api, "post").mockImplementation((async () => ({ id: "j", status: "DONE", total: 1, done: 1, messages: 1, modseq: 1 })) as typeof api.post);
+    const me = { email: "me@x.test", locale: "en", timeZone: "UTC", hourCycle: null, weekStart: 1, permissions: [] } as unknown as Me;
+    const opened = vi.fn();
+    render(
+      <MemoryRouter><QueryClientProvider client={new QueryClient()}><App><MeContext.Provider value={me}>
+        <ConversationList scope={{ labelId: "inbox" }} systemKey="INBOX" labels={[]} title="Inbox" openThreadId="t1" openMessageId="m2" onOpen={opened} />
+      </MeContext.Provider></App></QueryClientProvider></MemoryRouter>);
+    const row = async (n: number) => (await screen.findByText(`Subject ${n}`)).closest("li")!;
+
+    expect([(await row(1)).className.includes("bm-open"), (await row(2)).className.includes("bm-open")]).toEqual([false, true]);
+    fireEvent.click(screen.getByText("Subject 3"));
+    expect(opened).toHaveBeenCalledWith("t1", "m3", "m3");
+    let dragged = "";
+    fireEvent.dragStart(await row(3), { dataTransfer: { setData: (_: string, d: string) => { dragged = d; }, effectAllowed: "" } });
+    expect(JSON.parse(dragged)).toEqual({ messageIds: ["m3"] });
+    fireEvent.click(within(await row(2)).getByLabelText("Delete"));
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+    expect(post.mock.calls[0]![1]).toMatchObject({ action: "trash", messageIds: ["m2"] });
+    expect(post.mock.calls[0]![1]).not.toHaveProperty("threadIds");
+
+    // The box of one row does not check the others of its conversation; "all of the list" are messages as well.
+    fireEvent.click(within(await row(1)).getByRole("checkbox"));
+    expect(document.querySelectorAll("li.bm-checked")).toHaveLength(1);
+    fireEvent.click(screen.getByLabelText("Select all conversations on this page"));
+    fireEvent.click(await screen.findByText("Select all 3,400 conversations in this list"));
+    fireEvent.click(within(screen.getByLabelText("Conversation actions")).getByLabelText("Delete"));
+    await waitFor(() => expect(post).toHaveBeenCalledWith("/api/v1/mail/bulk-jobs", expect.objectContaining({ action: "trash", messagesOnly: true })));
+  }, 30_000);
 });

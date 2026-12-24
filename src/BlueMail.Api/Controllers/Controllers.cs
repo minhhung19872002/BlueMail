@@ -200,7 +200,7 @@ public sealed class MailController(ISender mediator) : ControllerBase
         ApiResponses.Ok(await mediator.Send(new MailActionCommand(mailboxId, body.Action, body.ThreadIds ?? [], body.MessageIds ?? [], body.LabelId, body.FromLabelId,
             body.SnoozeUntil), ct));
 
-    public sealed record BulkJobBody(string Action, Guid? LabelId, Guid? FromLabelId, DateTimeOffset? SnoozeUntil, Guid? ScopeLabelId, string? Query);
+    public sealed record BulkJobBody(string Action, Guid? LabelId, Guid? FromLabelId, DateTimeOffset? SnoozeUntil, Guid? ScopeLabelId, string? Query, bool MessagesOnly = false);
 
     public sealed record InviteResponseBody(string Response, bool SendReply = true, DateTimeOffset? ProposedStart = null, DateTimeOffset? ProposedEnd = null, string? Comment = null, DateOnly? OccurrenceDate = null);
 
@@ -209,7 +209,7 @@ public sealed class MailController(ISender mediator) : ControllerBase
     [SelfGuarded(Guarded)]
     public async Task<ApiResponse<BlueMail.Application.Features.Mail.BulkJobDto>> StartBulkJob([FromQuery] Guid? mailboxId, [FromBody] BulkJobBody body, CancellationToken ct) =>
         ApiResponses.Ok(await mediator.Send(new BlueMail.Application.Features.Mail.StartBulkJobCommand(mailboxId, body.Action, body.LabelId, body.FromLabelId, body.SnoozeUntil,
-            body.ScopeLabelId, body.Query), ct));
+            body.ScopeLabelId, body.Query, body.MessagesOnly), ct));
 
     [HttpGet("bulk-jobs/{id:guid}")]
     [SelfGuarded(Guarded)]

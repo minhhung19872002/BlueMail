@@ -12,7 +12,7 @@ import { useTranslation } from "react-i18next";
 import type { Attachment, AuthResultsSummary, LabelSummary, ThreadMessage } from "../../api/types";
 import { bytes, dateTime } from "../../format";
 import { useMe, useUserFormat } from "../../session";
-import { act, getBody, getOriginal, getThread, mailKeys, maxSelection, officeView, saveToDrive, trustImages, unsubscribe, type MailAction } from "./mailApi";
+import { act, getBody, getOriginal, getThread, mailKeys, maxSelection, officeView, rowsOf, saveToDrive, trustImages, unsubscribe, type MailAction } from "./mailApi";
 import { SnoozeMenu } from "./SnoozeMenu";
 import { SweepButton } from "./Sweep";
 import { QuickStepsMenu } from "./QuickSteps";
@@ -39,13 +39,15 @@ import { confidentialApi } from "./confidentialApi";
 
 interface Props {
   threadId: string;
+  /** Only this message of the conversation (conversation view off): shown alone, and what the buttons act on. */
+  messageId?: string | null;
   labels: LabelSummary[];
   systemKey: string | null;
   onClose: () => void;
 }
 
 /** Reading pane (PROMPT 6.3). */
-export function ThreadView({ threadId, labels, systemKey, onClose }: Props) {
+export function ThreadView({ threadId, messageId: only = null, labels, systemKey, onClose }: Props) {
   const { t } = useTranslation();
   const { message, modal } = App.useApp();
   const qc = useQueryClient();
@@ -57,7 +59,9 @@ export function ThreadView({ threadId, labels, systemKey, onClose }: Props) {
   const userFmt = useUserFormat();
   const navigate = useNavigate();
 
-  const msgs = thread.data?.messages ?? [];
+  const everything = thread.data?.messages ?? [];
+  const msgs = only ? everything.filter((m) => m.message.id === only) : everything;
+  const rows = rowsOf([only ?? threadId], only !== null);
   // The latest message of the conversation that offers voting buttons (Outlook "Use voting buttons").
   const voteRequest = [...msgs].reverse().find((m) => m.message.votingOptions && m.message.votingOptions.length > 1);
   // Open by default: unread messages and the last one (PROMPT 6.3).
@@ -114,7 +118,7 @@ export function ThreadView({ threadId, labels, systemKey, onClose }: Props) {
 
   const run = async (action: MailAction, close = true, snoozeUntil?: Date) => {
     if (action === "markUnread") keepUnread(msgs.map((m) => m.message.id));
-    await act({ action, threadIds: [threadId], snoozeUntil: snoozeUntil?.toISOString() });
+    await act({ action, ...rows, snoozeUntil: snoozeUntil?.toISOString() });
     if (action === "snooze" || action === "unsnooze") await qc.invalidateQueries({ queryKey: ["snoozed"] });
     await qc.invalidateQueries({ queryKey: mailKeys.lists });
     await qc.invalidateQueries({ queryKey: mailKeys.labels });
@@ -134,12 +138,12 @@ export function ThreadView({ threadId, labels, systemKey, onClose }: Props) {
   closeRef.current = onClose;
   useEffect(() => {
     if (!thread.data) return;
-    setTarget({ threadIds: [threadId], messageIds: lastId ? [lastId] : [], unread: unreadNow, starred: starredNow, pinned: pinnedNow, leave: () => closeRef.current() });
-  }, [thread.data, threadId, lastId, unreadNow, starredNow, pinnedNow, setTarget]);
+    setTarget({ rows, count: 1, messageIds: lastId ? [lastId] : [], unread: unreadNow, starred: starredNow, pinned: pinnedNow, leave: () => closeRef.current() });
+  }, [thread.data, threadId, only, lastId, unreadNow, starredNow, pinnedNow, setTarget]);
   useEffect(() => () => setTarget(null), [setTarget]);
   const openCompose = useCompose((s) => s.open);
   const replyWith = (mode: "reply" | "replyAll" | "forward") => {
-    if (lastId) void composeApi.fromMessage(lastId, mode).then((initial) => openCompose({ initial }), () => message.error(t("errors.actionFailed")));
+    if (lastId) void composeApi.fromMessage(lastId, mode).then((initial) => openCompose({ initial }), () => void message.error(t("errors.actionFailed")));
   };
   useShortcuts({
     back: onClose,
@@ -162,15 +166,16 @@ export function ThreadView({ threadId, labels, systemKey, onClose }: Props) {
   });
 
   if (thread.isPending) return <Spin className="bm-list-spin" />;
-  if (thread.isError || !thread.data) return <Alert type="warning" showIcon message={t("errors.loadThread")} action={<Button onClick={onClose}>{t("mail.back")}</Button>} />;
+  if (thread.isError || !thread.data || msgs.length === 0) return <Alert type="warning" showIcon message={t("errors.loadThread")} action={<Button onClick={onClose}>{t("mail.back")}</Button>} />;
 
   const followUpWith = (dueDate: string | null, reminderAt: string | null) => {
     if (!lastId) return;
     void Promise.all([run("star", false), tasksApi.create({ title: null, notes: null, dueDate, important: false, completed: false, messageId: lastId, reminderAt })])
       .then(() => { void qc.invalidateQueries({ queryKey: taskKeys.all }); message.success(t("mail.followUp.done")); },
-        () => message.error(t("errors.actionFailed")));
+        () => void message.error(t("errors.actionFailed")));
   };
   const starred = msgs.some((m) => m.message.starred);
+  const subject = only ? msgs[0]!.message.subject : thread.data.subject;
   // Unsubscribe from the newest message that offers it (List-Unsubscribe, RFC 2369 / 8058).
   const unsubscribable = [...msgs].reverse().find((m) => m.message.listUnsubscribe)?.message.id;
   const doUnsubscribe = async (messageId: string) => {
@@ -215,13 +220,13 @@ export function ThreadView({ threadId, labels, systemKey, onClose }: Props) {
         {systemKey !== "TRASH" && <Tooltip title={t("mail.delete")}><Button type="text" className="bm-ribbon-dup" icon={<DeleteOutlined />} aria-label={t("mail.delete")} onClick={() => void run("trash")} /></Tooltip>}
         {systemKey === "INBOX" && sweepSender && inboxLabelId && <SweepButton sender={sweepSender} inboxLabelId={inboxLabelId} onDone={onClose} />}
         {systemKey !== "SNOOZED" && systemKey !== "TRASH" && systemKey !== "SPAM" && (
-          <span className="bm-ribbon-dup"><SnoozeMenu onSnooze={(until) => void run("snooze", true, until).then(() => message.success(t("mail.done.snoozed", { count: 1 })))} /></span>
+          <span className="bm-ribbon-dup"><SnoozeMenu onSnooze={(until) => void run("snooze", true, until).then(() => void message.success(t("mail.done.snoozed", { count: 1 })))} /></span>
         )}
         {systemKey === "SNOOZED" && <Button type="text" onClick={() => void run("unsnooze")}>{t("snooze.unsnooze")}</Button>}
         {unsubscribable && (
           <Button type="text" onClick={() => void doUnsubscribe(unsubscribable)}>{t("mail.unsubscribe")}</Button>
         )}
-        <QuickStepsMenu threadIds={[threadId]} labels={labels} onLeft={onClose} />
+        <QuickStepsMenu rows={rows} labels={labels} onLeft={onClose} />
         <Dropdown trigger={["click"]} menu={{
           items: [...(["today", "tomorrow", "thisWeek", "nextWeek", "noDate"] as const).map((k) => ({ key: k, label: t(`mail.followUp.${k}`) })),
             { key: "custom", label: t("mail.followUp.custom") }],
@@ -245,7 +250,7 @@ export function ThreadView({ threadId, labels, systemKey, onClose }: Props) {
         <Dropdown trigger={["click"]} menu={{
           items: [
             { key: "meeting", label: t("mail.replyWithMeeting") },
-            { key: "cleanUp", label: t("mail.cleanUp.menu") },
+            ...(only ? [] : [{ key: "cleanUp", label: t("mail.cleanUp.menu") }]),
             { key: "mute", label: thread.data.muted ? t("mail.unmute") : t("mail.mute") },
             { key: "important", label: t("mail.important") },
             { key: "notImportant", label: t("mail.notImportant") },
@@ -260,8 +265,8 @@ export function ThreadView({ threadId, labels, systemKey, onClose }: Props) {
                   if (a && a.address.toLowerCase() !== me.email.toLowerCase()) people.add(a.address.toLowerCase());
                 }
               }
-              const subject = (thread.data?.subject ?? "").replace(/^((re|fwd?|tr|aw|sv)\s*:\s*)+/i, "");
-              navigate(`/calendar?meet=1&title=${encodeURIComponent(subject)}&guests=${encodeURIComponent([...people].join(","))}`);
+              const title = (subject ?? "").replace(/^((re|fwd?|tr|aw|sv)\s*:\s*)+/i, "");
+              navigate(`/calendar?meet=1&title=${encodeURIComponent(title)}&guests=${encodeURIComponent([...people].join(","))}`);
               return;
             }
             if (key === "cleanUp") {
@@ -275,11 +280,11 @@ export function ThreadView({ threadId, labels, systemKey, onClose }: Props) {
                 await qc.invalidateQueries({ queryKey: mailKeys.thread(threadId) });
                 await qc.invalidateQueries({ queryKey: mailKeys.lists });
                 message.success(t("mail.cleanUp.done", { count: ids.length }));
-              }, () => message.error(t("errors.actionFailed")));
+              }, () => void message.error(t("errors.actionFailed")));
               return;
             }
             if (key === "reportPhishing") {
-              void run("reportPhishing").then(() => message.success(t("mail.phishingDone")));
+              void run("reportPhishing").then(() => void message.success(t("mail.phishingDone")));
               return;
             }
             void run(key === "mute" ? (thread.data!.muted ? "unmute" : "mute") : (key as MailAction), key === "mute");
@@ -290,12 +295,12 @@ export function ThreadView({ threadId, labels, systemKey, onClose }: Props) {
       </div>
       <header className="bm-thread-head">
         <Typography.Title level={4} id="bm-thread-subject" className="bm-thread-subject">
-          {thread.data.subject || t("mail.noSubject")}
+          {subject || t("mail.noSubject")}
         </Typography.Title>
         {chips.map((l) => (
           <Tag key={l.id} closable onClose={(e) => {
             e.preventDefault(); // gone when the label is, not when the server refused
-            void act({ action: "removeLabel", threadIds: [threadId], labelId: l.id }).then(() => {
+            void act({ action: "removeLabel", ...rows, labelId: l.id }).then(() => {
               void qc.invalidateQueries({ queryKey: mailKeys.thread(threadId) });
               void qc.invalidateQueries({ queryKey: mailKeys.lists });
               void qc.invalidateQueries({ queryKey: mailKeys.labels });
@@ -310,8 +315,8 @@ export function ThreadView({ threadId, labels, systemKey, onClose }: Props) {
       {systemKey === "SCHEDULED" && msgs.length > 0 && <ScheduledBanner messageId={msgs[msgs.length - 1]!.message.id} />}
       {voteRequest && systemKey !== "SPAM" && (voteRequest.message.from?.address.toLowerCase() === me.email.toLowerCase()
         // Outlook voting: the sender sees the tally, a recipient the buttons, above the conversation.
-        ? <VoteTally request={voteRequest} messages={msgs} myAddress={me.email} ours={me.domains} />
-        : <VoteBar request={voteRequest} messages={msgs} myAddress={me.email} />)}
+        ? <VoteTally request={voteRequest} messages={everything} myAddress={me.email} ours={me.domains} />
+        : <VoteBar request={voteRequest} messages={everything} myAddress={me.email} />)}
       {(newestFirst ? msgs.map((m, i) => ({ m, i })).reverse() : msgs.map((m, i) => ({ m, i }))).map(({ m, i }) => {
         // Outlook "Newest on top" shows the conversation upside down; the folded older messages stay one button.
         if (hiddenIds.has(m.message.id)) {
@@ -407,7 +412,7 @@ function MessageItem({ m, open, toggle, inSpam, fromHere, onlyOne, onKeepUnread,
 
   const sender = msg.from?.address;
   const startCompose = (mode: "reply" | "replyAll" | "forward" | "forwardAttachment") =>
-    void composeApi.fromMessage(msg.id, mode).then((initial) => openCompose({ initial }), () => message.error(t("errors.actionFailed")));
+    void composeApi.fromMessage(msg.id, mode).then((initial) => openCompose({ initial }), () => void message.error(t("errors.actionFailed")));
   const more: MenuProps = {
     items: [
       // Per-message actions like Outlook's "..." on a message in a conversation.
@@ -446,19 +451,19 @@ function MessageItem({ m, open, toggle, inSpam, fromHere, onlyOne, onKeepUnread,
       if (key === "deleteOne") {
         // Only this message goes to Trash; the rest of the conversation stays (PROMPT 6.3).
         void act({ action: "trash", messageIds: [msg.id] }).then(() => { message.success(t("mail.done.deletedOne")); onChanged(onlyOne); },
-          () => message.error(t("errors.actionFailed")));
+          () => void message.error(t("errors.actionFailed")));
       }
       if (key === "unreadFromHere") {
-        void act({ action: "markUnread", messageIds: fromHere }).then(() => { onKeepUnread(fromHere); onChanged(true); }, () => message.error(t("errors.actionFailed")));
+        void act({ action: "markUnread", messageIds: fromHere }).then(() => { onKeepUnread(fromHere); onChanged(true); }, () => void message.error(t("errors.actionFailed")));
       }
       if (key === "toTask") {
         void tasksApi.fromMessage(msg.id).then(() => { void qc.invalidateQueries({ queryKey: taskKeys.all }); message.success(t("tasks.addedFromMail")); },
-          () => message.error(t("errors.actionFailed")));
+          () => void message.error(t("errors.actionFailed")));
       }
       if (key === "original") setOriginal(true);
       if (key === "recall") recall(msg.id);
       // Outlook "Resend This Message": a copy to edit and send again.
-      if (key === "resend") void composeApi.fromMessage(msg.id, "resend").then((initial) => openCompose({ initial }), (e) => message.error(e instanceof ApiError ? e.title : t("errors.actionFailed")));
+      if (key === "resend") void composeApi.fromMessage(msg.id, "resend").then((initial) => openCompose({ initial }), (e) => void message.error(e instanceof ApiError ? e.title : t("errors.actionFailed")));
       if (key === "print") {
         // Outlook prints the one message: the others of the conversation are hidden while printing.
         const card = cardRef.current;
@@ -498,10 +503,10 @@ function MessageItem({ m, open, toggle, inSpam, fromHere, onlyOne, onKeepUnread,
       }
       if (key === "safeDomain" && sender) {
         const domain = sender.slice(sender.lastIndexOf("@") + 1);
-        void rulesApi.addSafe(domain).then(() => message.success(t("mail.safeAdded", { address: "@" + domain })), (e) => message.error(e instanceof ApiError ? e.title : t("errors.actionFailed")));
+        void rulesApi.addSafe(domain).then(() => void message.success(t("mail.safeAdded", { address: "@" + domain })), (e) => void message.error(e instanceof ApiError ? e.title : t("errors.actionFailed")));
       }
       if (key === "safe" && sender) {
-        void rulesApi.addSafe(sender).then(() => message.success(t("mail.safeAdded", { address: sender })), (e) => message.error(e instanceof ApiError ? e.title : t("errors.actionFailed")));
+        void rulesApi.addSafe(sender).then(() => void message.success(t("mail.safeAdded", { address: sender })), (e) => void message.error(e instanceof ApiError ? e.title : t("errors.actionFailed")));
       }
       if (key === "block" && sender) {
         modal.confirm({
@@ -645,7 +650,7 @@ function ReplyBar({ messageId }: { messageId: string }) {
   const { message } = App.useApp();
   const open = useCompose((s) => s.open);
   const start = (mode: "reply" | "replyAll" | "forward") =>
-    void composeApi.fromMessage(messageId, mode).then((initial) => open({ initial }), () => message.error(t("errors.actionFailed")));
+    void composeApi.fromMessage(messageId, mode).then((initial) => open({ initial }), () => void message.error(t("errors.actionFailed")));
   return (
     <Space className="bm-reply-bar" wrap>
       <Button icon={<RollbackOutlined />} onClick={() => start("reply")}>{t("compose.reply")}</Button>

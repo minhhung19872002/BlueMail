@@ -49,7 +49,7 @@ function useSaver() {
   const { t } = useTranslation();
   const { message } = App.useApp();
   const save = useSaveSettings();
-  return (patch: Partial<MailSettings>) => void save(patch).then(() => message.success(t("settings.saved")), () => message.error(t("errors.generic")));
+  return (patch: Partial<MailSettings>) => void save(patch).then(() => void message.success(t("settings.saved")), () => void message.error(t("errors.generic")));
 }
 
 const timeZones = (): string[] => {

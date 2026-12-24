@@ -112,6 +112,8 @@ export interface Participant {
 
 export interface ConversationSummary {
   threadId: string;
+  /** Set when the list shows single messages (conversation view off): the row is this message, not its conversation. */
+  messageId?: string | null;
   latestMessageId: string;
   lastMessageAt: string;
   subject: string | null;

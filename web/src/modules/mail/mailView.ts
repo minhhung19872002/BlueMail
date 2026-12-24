@@ -245,3 +245,9 @@ function decodeURIComponentSafe(s: string): string {
     return s;
   }
 }
+
+/** Both conditions: OR binds loosest in the search language, so a typed "a OR b" keeps its brackets (BUG-622). */
+export function bothQueries(query: string | undefined, more: string): string {
+  if (!query || !more) return query || more;
+  return /(^|\s)(OR|\|)(\s|$)/.test(query) ? `(${query}) ${more}` : `${query} ${more}`;
+}

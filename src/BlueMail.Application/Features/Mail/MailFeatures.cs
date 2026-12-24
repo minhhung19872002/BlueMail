@@ -286,8 +286,8 @@ public sealed class MailActionHandler(MailboxOpener opener, PgMailStore store, A
             return new ChangeResult(threads.Count, 0);
         }
 
-        var ids = await store.ResolveMessagesAsync(access, c.ThreadIds, c.MessageIds, ct);
-        var change = await ChangeFor(access, c, ct);
+        var ids = await TargetsAsync(access, c, ct);
+        var change = await ChangeFor(access, c, ids, ct);
         try
         {
             var result = await store.ApplyAsync(access, ids, change, ct);
@@ -310,7 +310,45 @@ public sealed class MailActionHandler(MailboxOpener opener, PgMailStore store, A
         }
     }
 
-    private async Task<MessageChange> ChangeFor(MailboxAccess access, MailActionCommand c, CancellationToken ct)
+    /// <summary>
+    /// The messages an action is about. A conversation may have some of its messages in Trash or Spam and others elsewhere: "restore", "not
+    /// spam" and "delete forever" mean the ones there, and moving a conversation the ones of the list it is moved from (BUG-620).
+    /// </summary>
+    private async Task<IReadOnlyList<Guid>> TargetsAsync(MailboxAccess access, MailActionCommand c, CancellationToken ct)
+    {
+        var named = c.MessageIds.Count == 0 ? [] : await store.ResolveMessagesAsync(access, [], c.MessageIds, ct);
+        if (c.ThreadIds.Count == 0)
+        {
+            return named;
+        }
+
+        var ofThreads = await store.ResolveMessagesAsync(access, c.ThreadIds, [], ct);
+        switch (c.Action)
+        {
+            case MailActionNames.DeleteForever:
+                ofThreads = await store.InSystemLabelsAsync(access, ofThreads, [SystemLabels.Trash, SystemLabels.Spam], ct);
+                break;
+            case MailActionNames.Untrash:
+                ofThreads = await store.InSystemLabelsAsync(access, ofThreads, [SystemLabels.Trash], ct);
+                break;
+            case MailActionNames.NotSpam:
+                ofThreads = await store.InSystemLabelsAsync(access, ofThreads, [SystemLabels.Spam], ct);
+                break;
+            case MailActionNames.MoveTo:
+                var binned = (await store.InSystemLabelsAsync(access, ofThreads, [SystemLabels.Trash, SystemLabels.Spam], ct)).ToHashSet();
+                if (binned.Count > 0 && binned.Count < ofThreads.Count)
+                {
+                    var fromBin = c.FromLabelId is { } from && await store.IsTrashOrSpamAsync(access, from, ct);
+                    ofThreads = ofThreads.Where(id => binned.Contains(id) == fromBin).ToList();
+                }
+
+                break;
+        }
+
+        return ofThreads.Union(named).ToList();
+    }
+
+    private async Task<MessageChange> ChangeFor(MailboxAccess access, MailActionCommand c, IReadOnlyList<Guid> ids, CancellationToken ct)
     {
         IReadOnlyList<Guid> Label() => c.LabelId is { } l ? [l] : [];
         switch (c.Action)
@@ -338,11 +376,12 @@ public sealed class MailActionHandler(MailboxOpener opener, PgMailStore store, A
                 return new MessageChange
                 {
                     AddLabels = Label(), RemoveLabels = remove,
-                    RemoveSystem = c.FromLabelId is null ? [SystemLabels.Inbox] : [],
+                    // Out of Trash and Spam too: what stayed there as well was deleted for good after 30 days (BUG-621).
+                    RemoveSystem = c.FromLabelId is null ? [SystemLabels.Inbox, SystemLabels.Trash, SystemLabels.Spam] : [],
                 };
             case MailActionNames.DeleteForever:
                 // Only from Trash or Spam (PROMPT 6.2: no accidental permanent delete from other lists).
-                var allowed = await store.InTrashOrSpamAsync(access, await store.ResolveMessagesAsync(access, c.ThreadIds, c.MessageIds, ct), ct);
+                var allowed = await store.InTrashOrSpamAsync(access, ids, ct);
                 if (!allowed)
                 {
                     throw AppException.BadRequest("delete_forever_needs_trash");

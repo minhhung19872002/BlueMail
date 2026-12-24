@@ -1,6 +1,6 @@
 import { api, apiFor } from "../../api/client";
 import type { ListSort } from "../../api/types";
-import type { ConversationPage, Labels, MailChanges, MessageBody, Original, Thread } from "../../api/types";
+import type { ConversationPage, ConversationSummary, Labels, MailChanges, MessageBody, Original, Thread } from "../../api/types";
 
 // Calls of the mail reading API (docs/05-api.md). Query keys live here so invalidation stays consistent.
 
@@ -83,6 +83,18 @@ export type MailAction =
   | "markRead" | "markUnread" | "star" | "unstar" | "important" | "notImportant" | "archive" | "moveToInbox"
   | "trash" | "untrash" | "spam" | "notSpam" | "addLabel" | "removeLabel" | "moveTo" | "deleteForever" | "mute" | "unmute" | "reportPhishing" | "snooze" | "unsnooze" | "pin" | "unpin";
 
+/** What an action is about: whole conversations, or single messages (conversation view off). */
+export interface Rows {
+  threadIds?: string[];
+  messageIds?: string[];
+  /** Dragged out of Trash or Spam: only what is there moves, and out of it. */
+  fromLabelId?: string;
+}
+
+/** The id of a list row; {@link rowsOf} says what kind it is. */
+export const rowId = (c: Pick<ConversationSummary, "threadId" | "messageId">): string => c.messageId ?? c.threadId;
+export const rowsOf = (ids: string[], single: boolean): Rows => (single ? { messageIds: ids } : { threadIds: ids });
+
 export interface ActionRequest {
   action: MailAction;
   threadIds?: string[];
@@ -106,7 +118,9 @@ export interface BulkJob {
   error: string | null;
 }
 
-export const startBulkJob = (r: { action: MailAction; labelId?: string; fromLabelId?: string; snoozeUntil?: string; scopeLabelId: string | null; query?: string }) =>
+export const startBulkJob = (r: { action: MailAction; labelId?: string; fromLabelId?: string; snoozeUntil?: string; scopeLabelId: string | null; query?: string;
+  /** Only the messages that match, not the rest of their conversations. */
+  messagesOnly?: boolean }) =>
   api.post<BulkJob>("/api/v1/mail/bulk-jobs", r);
 
 /** Outlook "Empty Trash when signing out": of the person's own mailbox, also when a shared one is open (BUG-540: that one was emptied). */

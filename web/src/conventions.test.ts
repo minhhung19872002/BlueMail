@@ -91,3 +91,10 @@ describe("source conventions", () => {
     expect(offenders).toEqual([]);
   });
 });
+
+describe("toasts", () => {
+  it("are never returned: the promise ends when the toast closes, and buttons and dialogs waited for that (BUG-624)", () => {
+    const returned = sources.filter((f) => /=>\s*message\.(success|error|info|warning|loading|open)\(/.test(readFileSync(f, "utf8")));
+    expect(returned).toEqual([]);
+  });
+});

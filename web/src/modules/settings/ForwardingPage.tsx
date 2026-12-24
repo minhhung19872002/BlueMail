@@ -18,7 +18,7 @@ export function ForwardingPage() {
   const [target, setTarget] = useState("");
   const [codes, setCodes] = useState<Record<string, string>>({});
   const refresh = () => qc.invalidateQueries({ queryKey: rulesKeys.forwarding });
-  const fail = (e: unknown) => message.error(e instanceof ApiError ? e.title : t("errors.generic"));
+  const fail = (e: unknown) => void message.error(e instanceof ApiError ? e.title : t("errors.generic"));
 
   const add = async () => {
     try {
@@ -67,7 +67,7 @@ export function ForwardingPage() {
                 <Input size="small" inputMode="numeric" maxLength={6} className="bm-code-input" placeholder={t("forwarding.code")} aria-label={t("forwarding.code")}
                   value={codes[f.id] ?? ""} onChange={(e) => setCodes({ ...codes, [f.id]: e.target.value })} onPressEnter={() => void verify(f.id)} />
                 <Button size="small" onClick={() => void verify(f.id)}>{t("forwarding.verify")}</Button>
-                <Button size="small" type="link" onClick={() => void rulesApi.addForwarding(f.targetEmail).then(() => message.success(t("forwarding.codeSent")), fail)}>
+                <Button size="small" type="link" onClick={() => void rulesApi.addForwarding(f.targetEmail).then(() => void message.success(t("forwarding.codeSent")), fail)}>
                   {t("forwarding.resend")}
                 </Button>
               </Space.Compact>

@@ -7,7 +7,7 @@ import type { ConversationSummary, LabelSummary } from "../../api/types";
 import { ApiError } from "../../api/client";
 import { dateTime, listTime } from "../../format";
 import { useMe, useUserFormat } from "../../session";
-import { act, getBulkJob, getSnoozed, listConversations, mailKeys, maxBulk, maxSelection, scopeKey, startBulkJob, type ListScope, type MailAction } from "./mailApi";
+import { act, getBulkJob, getSnoozed, listConversations, mailKeys, maxBulk, maxSelection, rowId, rowsOf, scopeKey, startBulkJob, type ListScope, type MailAction, type Rows } from "./mailApi";
 import { SnoozeMenu } from "./SnoozeMenu";
 import { useShortcuts } from "./ShortcutHost";
 import { inverse } from "./shortcuts";
@@ -19,7 +19,7 @@ import dayjs from "dayjs";
 import { snoozePresets } from "./snooze";
 import { composeApi } from "../compose/composeApi";
 import { useCompose } from "../compose/composeStore";
-import { avatarColor, dateGroup, initials, senderParts, type DateGroup } from "./mailView";
+import { avatarColor, bothQueries, dateGroup, initials, senderParts, type DateGroup } from "./mailView";
 import type { ListSort } from "../../api/types";
 
 export const dragType = "application/x-bluemail-threads";
@@ -30,7 +30,10 @@ interface Props {
   labels: LabelSummary[];
   title: string;
   openThreadId: string | null;
-  onOpen: (threadId: string, latestMessageId: string) => void;
+  /** The open one is this message (conversation view off). */
+  openMessageId?: string | null;
+  /** messageId: the row is that one message, not the conversation. */
+  onOpen: (threadId: string, latestMessageId: string, messageId?: string | null) => void;
   /** Narrow list beside the reading pane: each conversation as a three-line card (Outlook). */
   cards?: boolean;
   /** Changes the list order (Outlook "Sort by"); the menu is hidden without it. */
@@ -42,7 +45,7 @@ interface Props {
 }
 
 /** Conversation list (PROMPT 6.2): cursor pages, selection, bulk and hover actions, drag to a label. */
-export function ConversationList({ scope, systemKey, labels, title, openThreadId, onOpen, cards = false, onSort, search = false, saveSearch }: Props) {
+export function ConversationList({ scope, systemKey, labels, title, openThreadId, openMessageId = null, onOpen, cards = false, onSort, search = false, saveSearch }: Props) {
   const { t } = useTranslation();
   const { message, modal } = App.useApp();
   const me = useMe();
@@ -72,11 +75,14 @@ export function ConversationList({ scope, systemKey, labels, title, openThreadId
   const showPinned = !search && scope.labelId !== null && systemKey !== "SNOOZED";
   const pinnedQ = useQuery({
     queryKey: [...mailKeys.list(`${key}|pinned`, null), threads],
-    queryFn: () => listConversations({ labelId: scope.labelId, q: `${scope.q ?? ""} is:pinned`.trim() }, null, 50, threads),
+    queryFn: () => listConversations({ labelId: scope.labelId, q: bothQueries(scope.q, "is:pinned") }, null, 50, threads),
     enabled: showPinned,
   });
   const pinned = showPinned ? pinnedQ.data?.items ?? [] : [];
   const items = (page.data?.items ?? []).filter((c) => !showPinned || !c.pinned);
+  // Conversation view off: a row is one message, and so is what is checked, opened, dragged and changed (BUG-618). The rows say so
+  // themselves: the copy kept for offline use always has conversations.
+  const single = !!(page.data?.items[0] ?? pinned[0])?.messageId;
   const now = useMemo(() => new Date(), [page.data]);
   const labelById = useMemo(() => new Map(labels.map((l) => [l.id, l])), [labels]);
   const userLabels = labels.filter((l) => l.systemKey === null);
@@ -89,7 +95,7 @@ export function ConversationList({ scope, systemKey, labels, title, openThreadId
     const key = "bm-bulk";
     try {
       let job = await startBulkJob({ action, labelId, fromLabelId: action === "moveTo" ? scope.labelId ?? undefined : undefined,
-        snoozeUntil: snoozeUntil?.toISOString(), scopeLabelId: scope.labelId, query });
+        snoozeUntil: snoozeUntil?.toISOString(), scopeLabelId: scope.labelId, query, messagesOnly: single });
       setSelected(new Set());
       while (job.status === "QUEUED" || job.status === "RUNNING") {
         void message.open({ key, type: "loading", content: job.total === 0 ? t("mail.bulk.preparing") : t("mail.bulk.running", { done: job.done, total: job.total }), duration: 0 });
@@ -116,12 +122,13 @@ export function ConversationList({ scope, systemKey, labels, title, openThreadId
       return;
     }
     try {
-      await act({ action, threadIds, labelId, fromLabelId: action === "moveTo" ? scope.labelId ?? undefined : undefined, snoozeUntil: snoozeUntil?.toISOString() });
+      await act({ action, ...rowsOf(threadIds, single), labelId, fromLabelId: action === "moveTo" ? scope.labelId ?? undefined : undefined, snoozeUntil: snoozeUntil?.toISOString() });
       if (action === "snooze" || action === "unsnooze") await qc.invalidateQueries({ queryKey: ["snoozed"] });
       setSelected(new Set());
       await qc.invalidateQueries({ queryKey: mailKeys.lists });
       await qc.invalidateQueries({ queryKey: mailKeys.labels });
-      for (const id of threadIds) await qc.invalidateQueries({ queryKey: mailKeys.thread(id) });
+      if (single) await qc.invalidateQueries({ queryKey: ["thread"] });
+      else for (const id of threadIds) await qc.invalidateQueries({ queryKey: mailKeys.thread(id) });
       const done: Partial<Record<MailAction, string>> = {
         archive: "mail.done.archived", trash: "mail.done.trashed", spam: "mail.done.spam", deleteForever: "mail.done.deleted",
         moveTo: "mail.done.moved", untrash: "mail.done.restored", notSpam: "mail.done.restored", snooze: "mail.done.snoozed", unsnooze: "mail.done.unsnoozed",
@@ -142,7 +149,7 @@ export function ConversationList({ scope, systemKey, labels, title, openThreadId
    * among them, else on the clicked one alone.
    */
   const contextMenu = (c: ConversationSummary): MenuProps => {
-    const ids = selected.has(c.threadId) ? sel : [c.threadId];
+    const ids = selected.has(rowId(c)) ? sel : [rowId(c)];
     const one = ids.length === 1;
     const unread = c.unreadCount > 0;
     const inbox = labels.find((l) => l.systemKey === "INBOX");
@@ -190,7 +197,7 @@ export function ConversationList({ scope, systemKey, labels, title, openThreadId
       onClick: ({ key }) => {
         const [k, arg] = key.split(/:(.*)/s) as [string, string | undefined];
         if (k === "reply" || k === "replyAll" || k === "forward") {
-          void composeApi.fromMessage(c.latestMessageId, k).then((initial) => openCompose({ initial }), () => message.error(t("errors.actionFailed")));
+          void composeApi.fromMessage(c.latestMessageId, k).then((initial) => openCompose({ initial }), () => void message.error(t("errors.actionFailed")));
         } else if (k === "move" && arg && arg !== "none") void run("moveTo", ids, arg);
         else if (k === "copy" && arg && arg !== "none") void run("addLabel", ids, arg);
         else if (k === "snooze" && arg) void run("snooze", ids, undefined, new Date(arg));
@@ -203,6 +210,8 @@ export function ConversationList({ scope, systemKey, labels, title, openThreadId
         else if (k === "newWindow") {
           const url = new URL(window.location.href);
           url.searchParams.set("t", c.threadId);
+          if (c.messageId) url.searchParams.set("m", c.messageId);
+          else url.searchParams.delete("m");
           window.open(url.toString(), "_blank", "popup,width=1000,height=800");
         } else if (["trash", "deleteForever", "archive", "markRead", "markUnread", "pin", "unpin", "star", "unstar", "spam", "notSpam"].includes(k)) {
           void run(k as MailAction, ids);
@@ -210,14 +219,14 @@ export function ConversationList({ scope, systemKey, labels, title, openThreadId
       },
     };
   };
-  const markAllRead = () => void runBulk("markRead", undefined, undefined, `${scope.q ?? ""} is:unread`.trim());
+  const markAllRead = () => void runBulk("markRead", undefined, undefined, bothQueries(scope.q, "is:unread"));
   // The ribbon acts on the checked conversations (Outlook); "select all N" stays with the list's own bar.
   const setTarget = useMailTargets((s) => s.setList);
   useEffect(() => {
     if (selected.size === 0) { setTarget(null); return; }
-    const picked = [...pinned, ...items].filter((c) => selected.has(c.threadId));
+    const picked = [...pinned, ...items].filter((c) => selected.has(rowId(c)));
     setTarget({
-      threadIds: [...selected], messageIds: picked.map((c) => c.latestMessageId), unread: picked.some((c) => c.unreadCount > 0), starred: picked.length > 0 && picked.every((c) => c.starred),
+      rows: rowsOf([...selected], single), count: selected.size, messageIds: picked.map((c) => c.latestMessageId), unread: picked.some((c) => c.unreadCount > 0), starred: picked.length > 0 && picked.every((c) => c.starred),
       pinned: picked.length > 0 && picked.every((c) => c.pinned), leave: () => setSelected(new Set()),
     });
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -226,16 +235,16 @@ export function ConversationList({ scope, systemKey, labels, title, openThreadId
   // Keyboard (PROMPT 6.12): a focused row moves with j/k; actions go to the selection, or to the focused row.
   // The row is remembered by its conversation: new mail moves the rows, and a key pressed then acted on another one (BUG-616).
   const [focus, setFocus] = useState<{ id: string | null; at: number }>({ id: null, at: 0 });
-  const found = items.findIndex((c) => c.threadId === focus.id);
+  const found = items.findIndex((c) => rowId(c) === focus.id);
   const focused = found >= 0 ? found : Math.max(0, Math.min(focus.at, items.length - 1)); // gone: the one that took its place
-  const focusedId = items[focused]?.threadId ?? null;
+  const focusedId = items[focused] ? rowId(items[focused]!) : null;
   useEffect(() => { if (focusedId) setFocus({ id: focusedId, at: focused }); }, [focusedId, focused]);
-  const setFocused = (to: (f: number) => number) => { const at = to(focused); setFocus({ id: items[at]?.threadId ?? null, at }); };
+  const setFocused = (to: (f: number) => number) => { const at = to(focused); setFocus({ id: items[at] ? rowId(items[at]!) : null, at }); };
   // The last page was emptied: the one before it, not "nothing here" (BUG-617).
   const emptied = cursors.length > 1 && !page.isPlaceholderData && page.data?.items.length === 0;
   useEffect(() => { if (emptied) setCursors((c) => (c.length > 1 ? c.slice(0, -1) : c)); }, [emptied, cursors.length]);
   const [lastAction, setLastAction] = useState<{ action: MailAction; threadIds: string[] } | null>(null);
-  const target = () => (sel.length > 0 ? sel : items[focused] ? [items[focused]!.threadId] : []);
+  const target = () => (sel.length > 0 ? sel : focusedId ? [focusedId] : []);
   const act1 = (action: MailAction) => {
     const ids = target();
     setLastAction(allMatching ? null : { action, threadIds: ids }); // a background job cannot be undone for one page only
@@ -244,9 +253,9 @@ export function ConversationList({ scope, systemKey, labels, title, openThreadId
   useShortcuts({
     next: () => setFocused((f) => Math.max(0, Math.min(f + 1, items.length - 1))),
     prev: () => setFocused((f) => Math.max(f - 1, 0)),
-    open: () => { const c = items[focused]; if (c) onOpen(c.threadId, c.latestMessageId); },
-    select: () => { const c = items[focused]; if (c) setSelected((s) => { const n = new Set(s); if (n.has(c.threadId)) n.delete(c.threadId); else n.add(c.threadId); return n; }); },
-    selectAll: () => setSelected(new Set(items.map((c) => c.threadId))),
+    open: () => { const c = items[focused]; if (c) onOpen(c.threadId, c.latestMessageId, c.messageId); },
+    select: () => { if (focusedId) setSelected((s) => { const n = new Set(s); if (n.has(focusedId)) n.delete(focusedId); else n.add(focusedId); return n; }); },
+    selectAll: () => setSelected(new Set(items.map(rowId))),
     selectNone: () => setSelected(new Set()),
     archive: () => act1("archive"),
     trash: () => act1("trash"),
@@ -269,7 +278,7 @@ export function ConversationList({ scope, systemKey, labels, title, openThreadId
       }
     },
   }, openThreadId === null);
-  const allOnPage = items.length > 0 && items.every((c) => selected.has(c.threadId));
+  const allOnPage = items.length > 0 && items.every((c) => selected.has(rowId(c)));
   const inTrash = systemKey === "TRASH";
   const inSpam = systemKey === "SPAM";
 
@@ -285,7 +294,7 @@ export function ConversationList({ scope, systemKey, labels, title, openThreadId
       <Checkbox
         checked={allOnPage}
         indeterminate={selected.size > 0 && !allOnPage}
-        onChange={(e) => setSelected(e.target.checked ? new Set(items.map((c) => c.threadId)) : new Set())}
+        onChange={(e) => setSelected(e.target.checked ? new Set(items.map(rowId)) : new Set())}
         aria-label={t("mail.selectPage")}
       />
       <Tooltip title={t("mail.refresh")}>
@@ -379,16 +388,16 @@ export function ConversationList({ scope, systemKey, labels, title, openThreadId
 
   const rowFor = (c: ConversationSummary, i: number) => (
     <Row
-      key={c.threadId}
+      key={rowId(c)}
       c={c}
       focused={i >= 0 && i === focused && (settings?.keyboardShortcuts ?? false)}
-      open={c.threadId === openThreadId}
-      checked={selected.has(c.threadId)}
-      onCheck={(v) => setSelected((s) => { const n = new Set(s); if (v) n.add(c.threadId); else n.delete(c.threadId); return n; })}
-      onOpen={() => onOpen(c.threadId, c.latestMessageId)}
-      onAction={(a) => void run(a, [c.threadId])}
+      open={c.threadId === openThreadId && (!c.messageId || !openMessageId || c.messageId === openMessageId)}
+      checked={selected.has(rowId(c))}
+      onCheck={(v) => setSelected((s) => { const n = new Set(s); if (v) n.add(rowId(c)); else n.delete(rowId(c)); return n; })}
+      onOpen={() => onOpen(c.threadId, c.latestMessageId, c.messageId)}
+      onAction={(a) => void run(a, [rowId(c)])}
       labels={c.labelIds.map((id) => labelById.get(id)).filter((l): l is LabelSummary => !!l && l.systemKey === null && l.showInMessageList)}
-      dragIds={() => (selected.has(c.threadId) ? sel : [c.threadId])}
+      dragRows={() => ({ ...rowsOf(selected.has(rowId(c)) ? sel : [rowId(c)], single), ...((inTrash || inSpam) && scope.labelId ? { fromLabelId: scope.labelId } : {}) })}
       myAddress={me.email}
       time={snoozedUntil.has(c.threadId) ? t("snooze.until", { time: dateTime(snoozedUntil.get(c.threadId)!, fmt) }) : listTime(c.lastMessageAt, fmt)}
       systemKey={systemKey}
@@ -397,7 +406,7 @@ export function ConversationList({ scope, systemKey, labels, title, openThreadId
       previewAttachments={settings?.previewAttachments ?? true}
       hoverActions={settings?.hoverActions ?? ["archive", "trash", "pin", "read"]}
       contextMenu={() => contextMenu(c)}
-      onSnooze={(until) => void run("snooze", [c.threadId], undefined, until)}
+      onSnooze={(until) => void run("snooze", [rowId(c)], undefined, until)}
     />
   );
 
@@ -410,7 +419,7 @@ export function ConversationList({ scope, systemKey, labels, title, openThreadId
           {allMatching
             ? <Typography.Text strong>{t("mail.bulk.allSelected", { count: Math.min(page.data.total, maxBulk) })}</Typography.Text>
             : page.data.total <= maxSelection
-              ? <Button type="link" onClick={() => void selectAllMatching(scope, page.data!.total, setSelected)}>{t("mail.selectAllMatching", { count: page.data.total })}</Button>
+              ? <Button type="link" onClick={() => void selectAllMatching(scope, page.data!.total, !single, setSelected)}>{t("mail.selectAllMatching", { count: page.data.total })}</Button>
               : <Button type="link" onClick={() => setAllMatching(true)}>
                   {page.data.total > maxBulk ? t("mail.bulk.selectFirst", { max: maxBulk }) : t("mail.selectAllMatching", { count: page.data.total })}
                 </Button>}
@@ -433,7 +442,7 @@ export function ConversationList({ scope, systemKey, labels, title, openThreadId
             const group: DateGroup | null = systemKey === "SNOOZED" || !byDate ? null : dateGroup(new Date(c.lastMessageAt), now, fmt.timeZone, me.weekStart ?? 1);
             const prev = i > 0 && systemKey !== "SNOOZED" ? dateGroup(new Date(items[i - 1]!.lastMessageAt), now, fmt.timeZone, me.weekStart ?? 1) : null;
             return (
-            <Fragment key={c.threadId}>
+            <Fragment key={rowId(c)}>
             {group && group !== prev && <li className="bm-group-hdr" role="presentation"><span role="heading" aria-level={3}>{t(`mail.group.${group}`)}</span></li>}
             {rowFor(c, i)}
             </Fragment>
@@ -445,12 +454,12 @@ export function ConversationList({ scope, systemKey, labels, title, openThreadId
   );
 }
 
-async function selectAllMatching(scope: ListScope, total: number, set: (s: Set<string>) => void) {
+async function selectAllMatching(scope: ListScope, total: number, threads: boolean, set: (s: Set<string>) => void) {
   const ids: string[] = [];
   let cursor: string | null = null;
   do {
-    const p = await listConversations(scope, cursor, 100);
-    ids.push(...p.items.map((c) => c.threadId));
+    const p = await listConversations(scope, cursor, 100, threads);
+    ids.push(...p.items.map(rowId));
     cursor = p.nextCursor;
   } while (cursor && ids.length < total && ids.length < maxSelection);
   set(new Set(ids));
@@ -490,7 +499,7 @@ interface RowProps {
   onOpen: () => void;
   onAction: (a: MailAction) => void;
   labels: LabelSummary[];
-  dragIds: () => string[];
+  dragRows: () => Rows;
   myAddress: string;
   time: string;
   systemKey: string | null;
@@ -505,7 +514,7 @@ interface RowProps {
   contextMenu: () => MenuProps;
 }
 
-function Row({ c, open, checked, onCheck, onOpen, onAction, labels, dragIds, myAddress, time, systemKey, focused, cards, previewText, previewAttachments, hoverActions, onSnooze, contextMenu }: RowProps) {
+function Row({ c, open, checked, onCheck, onOpen, onAction, labels, dragRows, myAddress, time, systemKey, focused, cards, previewText, previewAttachments, hoverActions, onSnooze, contextMenu }: RowProps) {
   const { t } = useTranslation();
   const ref = useRef<HTMLLIElement>(null);
   // The keyboard cursor (j/k) is visible and keeps the row on screen.
@@ -520,7 +529,7 @@ function Row({ c, open, checked, onCheck, onOpen, onAction, labels, dragIds, myA
       className={`bm-conv${unread ? " bm-unread" : ""}${open ? " bm-open" : ""}${checked ? " bm-checked" : ""}${focused ? " bm-kbd-focus" : ""}`}
       draggable
       onDragStart={(e) => {
-        e.dataTransfer.setData(dragType, JSON.stringify(dragIds()));
+        e.dataTransfer.setData(dragType, JSON.stringify(dragRows()));
         e.dataTransfer.effectAllowed = "move";
       }}
     >

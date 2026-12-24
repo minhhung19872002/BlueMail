@@ -88,7 +88,7 @@ export function Ribbon({ onToggleFolders, onToggleMyDay, myDay }: { onToggleFold
   const run = async (action: MailAction, opts: { labelId?: string; snoozeUntil?: Date; leaves?: boolean } = {}) => {
     if (!target) return;
     try {
-      await act({ action, threadIds: target.threadIds, labelId: opts.labelId, fromLabelId: action === "moveTo" ? fromLabelId : undefined,
+      await act({ action, ...target.rows, labelId: opts.labelId, fromLabelId: action === "moveTo" ? fromLabelId : undefined,
         snoozeUntil: opts.snoozeUntil?.toISOString() });
       if (opts.leaves) target.leave();
       await qc.invalidateQueries({ queryKey: mailKeys.lists });
@@ -100,7 +100,7 @@ export function Ribbon({ onToggleFolders, onToggleMyDay, myDay }: { onToggleFold
         moveTo: "mail.done.moved", snooze: "mail.done.snoozed", reportPhishing: "mail.phishingDone",
       };
       const k = done[action];
-      if (k) message.success(t(k, { count: target.threadIds.length }));
+      if (k) message.success(t(k, { count: target.count }));
     } catch (e) {
       message.error(e instanceof ApiError && e.title ? e.title : t("errors.actionFailed"));
     }
@@ -168,7 +168,7 @@ export function Ribbon({ onToggleFolders, onToggleMyDay, myDay }: { onToggleFold
     void Promise.all([run("star"), ...target.messageIds.map((messageId) =>
       tasksApi.create({ title: null, notes: null, dueDate, important: false, completed: false, messageId, reminderAt }))])
       .then(() => { void qc.invalidateQueries({ queryKey: taskKeys.all }); message.success(t("mail.followUp.done")); },
-        () => message.error(t("errors.actionFailed")));
+        () => void message.error(t("errors.actionFailed")));
   };
   const flagMenu: MenuProps = {
     items: [

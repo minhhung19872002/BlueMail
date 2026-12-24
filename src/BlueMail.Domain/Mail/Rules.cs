@@ -55,6 +55,9 @@ public class BulkMailJob : ITenantOwned
     public Guid? ScopeLabelId { get; set; }
 
     public string? Query { get; set; }
+
+    /// <summary>Only the messages of that list, not the rest of their conversations ("older than a year", conversation view off).</summary>
+    public bool MessagesOnly { get; set; }
     public FilterJobStatus Status { get; set; }
     public int Total { get; set; }
     public int Done { get; set; }

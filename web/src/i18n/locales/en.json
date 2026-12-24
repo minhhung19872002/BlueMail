@@ -12,6 +12,7 @@
     "generic": "Something went wrong. Please try again.",
     "actionFailed": "That didn't work. Please try again.",
     "loadPart": "Part of this page could not be loaded, so it may be incomplete. Try again in a moment.",
+    "loadInvite": "The invitation in this message could not be loaded.",
     "loadBody": "The text of this message could not be loaded.",
     "loadList": "The conversations could not be loaded.",
     "loadThread": "This conversation could not be loaded. It may have been deleted.",

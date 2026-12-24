@@ -433,7 +433,7 @@ export function ComposeWindow({ w }: { w: ComposeWindowState }) {
                   void uploadFromDrive(f.id, f.name)
                     .then((u) => patch((s) => ({ attachments: [...s.attachments, { kind: "upload", uploadId: asGuid(u.id), messageId: null, partPath: null,
                       fileName: u.fileName, contentType: u.contentType, size: u.length, inline: false }] })))
-                    .catch((e: unknown) => message.error(driveErrorText(e, t("compose.uploadFailed", { name: f.name }))))
+                    .catch((e: unknown) => void message.error(driveErrorText(e, t("compose.uploadFailed", { name: f.name }))))
                     .finally(() => setDriveCopying((n) => n - 1));
                 }
               }} />

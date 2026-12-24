@@ -178,7 +178,7 @@ function EDiscovery() {
             {canEdit && result.count > 0 && (
               <>
                 <Select value={format} onChange={setFormat} aria-label={t("compliance.format")} options={[{ value: "MBOX", label: "mbox" }, { value: "EML", label: ".eml" }]} />
-                <Button type="primary" onClick={() => void complianceApi.exportSearch(query, format).then(() => message.success(t("compliance.exportQueued")), (e: unknown) => void message.error(errorText(t, e)))}>
+                <Button type="primary" onClick={() => void complianceApi.exportSearch(query, format).then(() => void message.success(t("compliance.exportQueued")), (e: unknown) => void message.error(errorText(t, e)))}>
                   {t("compliance.export")}</Button>
               </>
             )}

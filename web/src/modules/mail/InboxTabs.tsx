@@ -4,7 +4,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import type { ConversationPage, LabelSummary } from "../../api/types";
 import { dragType } from "./ConversationList";
-import { act, mailKeys } from "./mailApi";
+import { act, mailKeys, type Rows } from "./mailApi";
 import { noActions, rulesApi, rulesKeys } from "../settings/rulesApi";
 import type { Category } from "../settings/settingsApi";
 
@@ -18,9 +18,9 @@ export function InboxTabs({ categories, active, labels, onChange }: { categories
   const qc = useQueryClient();
   const labelOf = (c: Category) => labels.find((l) => l.systemKey === `CATEGORY_${c}`);
 
-  const senders = (threadIds: string[]): string[] => {
+  const senders = (rows: Rows): string[] => {
     const pages = qc.getQueriesData<ConversationPage>({ queryKey: mailKeys.lists }).map(([, d]) => d).filter((d): d is ConversationPage => !!d);
-    const items = pages.flatMap((p) => p.items).filter((c) => threadIds.includes(c.threadId));
+    const items = pages.flatMap((p) => p.items).filter((c) => (c.messageId ? rows.messageIds?.includes(c.messageId) : rows.threadIds?.includes(c.threadId)));
     return [...new Set(items.flatMap((c) => c.participants.slice(-1).map((p) => p.address.toLowerCase())))];
   };
 
@@ -34,9 +34,9 @@ export function InboxTabs({ categories, active, labels, onChange }: { categories
       const from = labelOf(active);
       if (!raw || !to || target === active) return;
       e.preventDefault();
-      const threadIds = JSON.parse(raw) as string[];
-      const who = senders(threadIds);
-      void act({ action: "moveTo", threadIds, labelId: to.id, fromLabelId: from?.id })
+      const rows = JSON.parse(raw) as Rows;
+      const who = senders(rows);
+      void act({ action: "moveTo", ...rows, labelId: to.id, fromLabelId: from?.id })
         .then(() => qc.invalidateQueries({ queryKey: mailKeys.lists }))
         .then(() => {
           if (who.length === 0) return;

@@ -143,6 +143,32 @@ describe("offline mail", () => {
     expect((await list(offline, `/api/v1/mail/conversations?labelId=${INBOX}`)).items.map((i) => i.subject)).toContain("Bao cao quy");
   });
 
+  it("restores, moves and deletes only what is in Trash of a conversation, as the server (BUG-620)", async () => {
+    const server = new FakeServer();
+    const both = server.items[0]!;
+    const second = structuredClone(both.thread.messages[0]!);
+    second.message.id = uuid(2901);
+    second.message.labelIds = [];
+    both.thread.messages.push(second); // archived
+    const { offline } = await started(server);
+    server.down = true;
+    const [first, archived, thread] = [uuid(2001), uuid(2901), uuid(1001)];
+    const act = (body: object) => offline.write("POST", "/api/v1/mail/actions", body);
+    const labels = async () => Object.fromEntries(((await offline.read(`/api/v1/mail/threads/${thread}`)) as Thread).messages.map((m) => [m.message.id, m.message.labelIds]));
+
+    await act({ action: "trash", messageIds: [first] });
+    await act({ action: "untrash", threadIds: [thread] });
+    expect(await labels()).toEqual({ [first]: [INBOX], [archived]: [] });
+
+    await act({ action: "trash", threadIds: [thread] });
+    await act({ action: "moveTo", threadIds: [thread], labelId: INBOX }); // dropped on the Inbox: out of Trash
+    expect(await labels()).toEqual({ [first]: [INBOX], [archived]: [INBOX] });
+
+    await act({ action: "trash", messageIds: [first] });
+    await act({ action: "deleteForever", threadIds: [thread] });
+    expect(await labels()).toEqual({ [archived]: [INBOX] });
+  });
+
   it("writes and sends a message offline; it goes out when the connection is back", async () => {
     const { offline, server } = await started();
     server.down = true;

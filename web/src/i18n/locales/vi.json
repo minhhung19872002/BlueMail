@@ -12,6 +12,7 @@
     "generic": "Đã có lỗi xảy ra. Vui lòng thử lại.",
     "actionFailed": "Thao tác chưa thực hiện được. Vui lòng thử lại.",
     "loadPart": "Một phần của trang chưa tải được nên có thể còn thiếu. Hãy thử lại sau ít phút.",
+    "loadInvite": "Chưa tải được lời mời trong thư này.",
     "loadBody": "Chưa tải được nội dung thư này.",
     "loadList": "Không tải được danh sách hội thoại.",
     "loadThread": "Không tải được hội thoại này. Có thể nó đã bị xoá.",

@@ -72,7 +72,7 @@ function ContactList({ other, favorites = false }: { other: boolean; favorites?:
   };
   const groups = useQuery({ queryKey: contactKeys.groups, queryFn: contactsApi.groups, enabled: !other });
   const refresh = () => qc.invalidateQueries({ queryKey: contactKeys.all });
-  const fail = (e: unknown) => message.error(e instanceof ApiError ? e.title : t("errors.generic"));
+  const fail = (e: unknown) => void message.error(e instanceof ApiError ? e.title : t("errors.generic"));
 
   const importFile = async (file: File) => {
     try {

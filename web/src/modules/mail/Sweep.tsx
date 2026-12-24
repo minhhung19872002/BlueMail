@@ -32,7 +32,7 @@ export function SweepButton({ sender, inboxLabelId, onDone }: { sender: string; 
     const key = "bm-sweep";
     try {
       if (mode === "allAndBlock") await rulesApi.block(sender);
-      let job = await startBulkJob({ action: "trash", scopeLabelId: inboxLabelId, query: sweepQuery(sender, mode) });
+      let job = await startBulkJob({ action: "trash", scopeLabelId: inboxLabelId, query: sweepQuery(sender, mode), messagesOnly: mode === "older" });
       setOpen(false);
       while (job.status === "QUEUED" || job.status === "RUNNING") {
         message.loading({ key, duration: 0, content: job.total > 0 ? t("mail.bulk.running", { done: job.done, total: job.total }) : t("mail.bulk.preparing") });

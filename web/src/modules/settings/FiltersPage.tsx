@@ -295,13 +295,13 @@ function Blocked() {
           <Select mode="tags" className="bm-full" value={settings.blockedTopLevelDomains} aria-label={t("filters.tld.title")} placeholder={t("filters.tld.placeholder")}
             tokenSeparators={[",", " "]} maxCount={100}
             onChange={(v: string[]) => void saveSettings({ blockedTopLevelDomains: v.map((x) => x.trim().replace(/^\./, "").toLowerCase()).filter(Boolean) })
-              .catch((e) => message.error(e instanceof ApiError ? e.title : t("errors.generic")))}
+              .catch((e) => void message.error(e instanceof ApiError ? e.title : t("errors.generic")))}
             options={["ru", "cn", "kp", "ir", "top", "xyz", "click", "zip"].map((x) => ({ value: x, label: "." + x }))} />
           {/* Outlook "Blocked Encodings List". */}
           <Typography.Paragraph strong className="bm-mt-8">{t("filters.encodings.title")}</Typography.Paragraph>
           <Typography.Paragraph type="secondary">{t("filters.encodings.hint")}</Typography.Paragraph>
           <Checkbox.Group value={settings.blockedEncodings} aria-label={t("filters.encodings.title")}
-            onChange={(v) => void saveSettings({ blockedEncodings: v as string[] }).catch((e) => message.error(e instanceof ApiError ? e.title : t("errors.generic")))}
+            onChange={(v) => void saveSettings({ blockedEncodings: v as string[] }).catch((e) => void message.error(e instanceof ApiError ? e.title : t("errors.generic")))}
             options={encodingGroups.map((g) => ({ value: g, label: t(`filters.encodings.${g}`) }))} />
         </div>
       )}
@@ -355,7 +355,7 @@ function SafeSenders() {
           <Select mode="tags" className="bm-full" value={settings.safeRecipients} aria-label={t("filters.safe.recipients")} placeholder={t("filters.blockPlaceholder")}
             tokenSeparators={[",", " ", ";"]} open={false} maxCount={200}
             onChange={(v: string[]) => void saveSettings({ safeRecipients: v.map((x) => x.trim().toLowerCase()).filter(Boolean) })
-              .catch((e) => message.error(e instanceof ApiError ? e.title : t("errors.generic")))} />
+              .catch((e) => void message.error(e instanceof ApiError ? e.title : t("errors.generic")))} />
         </Space>
       )}
     </>

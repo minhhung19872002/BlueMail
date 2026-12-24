@@ -22,13 +22,13 @@ export function ConfidentialPage() {
   const meta = useQuery({ queryKey: ["confidential", token], queryFn: () => confidentialApi.meta(token), retry: false });
   const sendCode = useMutation({
     mutationFn: () => confidentialApi.sendCode(token),
-    onSuccess: () => message.success(t("confidential.codeSent", { address: meta.data?.recipient ?? "" })),
-    onError: (e) => message.error(e instanceof ApiError ? e.title : t("errors.generic")),
+    onSuccess: () => void message.success(t("confidential.codeSent", { address: meta.data?.recipient ?? "" })),
+    onError: (e) => void message.error(e instanceof ApiError ? e.title : t("errors.generic")),
   });
   const open = useMutation({
     mutationFn: () => confidentialApi.open(token, meta.data?.requireCode ? code.trim() : null),
     onSuccess: setContent,
-    onError: (e) => message.error(e instanceof ApiError ? e.title : t("errors.generic")),
+    onError: (e) => void message.error(e instanceof ApiError ? e.title : t("errors.generic")),
   });
   const when = (iso: string) => new Date(iso).toLocaleString(i18n.language);
 

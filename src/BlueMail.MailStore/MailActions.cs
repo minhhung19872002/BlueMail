@@ -627,19 +627,28 @@ public sealed partial class PgMailStore
     public async Task<bool> InTrashOrSpamAsync(MailboxAccess access, IReadOnlyCollection<Guid> messageIds, CancellationToken ct = default)
     {
         access.Require(MailboxRights.Read);
-        if (messageIds.Count == 0)
-        {
-            return false;
-        }
+        var ids = messageIds.Distinct().ToList();
+        return ids.Count > 0 && (await InSystemLabelsAsync(access, ids, [SystemLabels.Trash, SystemLabels.Spam], ct)).Count == ids.Count;
+    }
 
+    public Task<bool> IsTrashOrSpamAsync(MailboxAccess access, Guid labelId, CancellationToken ct = default) =>
+        db.Labels.IgnoreQueryFilters().AsNoTracking().AnyAsync(l => l.TenantId == access.TenantId && l.MailboxId == access.MailboxId && l.Id == labelId
+            && (l.SystemKey == SystemLabels.Trash || l.SystemKey == SystemLabels.Spam), ct);
+
+    /// <summary>Those of the messages that have one of the system labels, in their order.</summary>
+    public async Task<IReadOnlyList<Guid>> InSystemLabelsAsync(MailboxAccess access, IReadOnlyCollection<Guid> messageIds, IReadOnlyCollection<string> systemKeys,
+        CancellationToken ct = default)
+    {
+        access.Require(MailboxRights.Read);
         var ids = messageIds.ToList();
+        var keys = systemKeys.ToList();
         var bins = await db.Labels.IgnoreQueryFilters().AsNoTracking()
-            .Where(l => l.TenantId == access.TenantId && l.MailboxId == access.MailboxId && (l.SystemKey == SystemLabels.Trash || l.SystemKey == SystemLabels.Spam))
+            .Where(l => l.TenantId == access.TenantId && l.MailboxId == access.MailboxId && l.SystemKey != null && keys.Contains(l.SystemKey))
             .Select(l => l.Id).ToListAsync(ct);
-        var inBin = await db.MessageLabels.IgnoreQueryFilters().AsNoTracking()
+        var found = await db.MessageLabels.IgnoreQueryFilters().AsNoTracking()
             .Where(ml => ml.TenantId == access.TenantId && ids.Contains(ml.MessageId) && bins.Contains(ml.LabelId))
-            .Select(ml => ml.MessageId).Distinct().CountAsync(ct);
-        return inBin == ids.Distinct().Count();
+            .Select(ml => ml.MessageId).Distinct().ToHashSetAsync(ct);
+        return ids.Where(found.Contains).ToList();
     }
 
     /// <summary>

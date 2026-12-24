@@ -16,7 +16,7 @@ import { signOut } from "../auth/auth";
 import { FeedbackDialog, feedbackEvent } from "./FeedbackDialog";
 import { bytes } from "../format";
 import { countFor, labelPalette, systemViews, userLabels } from "../modules/mail/labels";
-import { act, emptyOwnTrash, createLabel, deleteLabel, mailKeys } from "../modules/mail/mailApi";
+import { act, emptyOwnTrash, createLabel, deleteLabel, mailKeys, type Rows } from "../modules/mail/mailApi";
 import { dragType } from "../modules/mail/ConversationList";
 import { useMailboxLive } from "../modules/mail/realtime";
 import { SearchBox } from "../modules/mail/SearchBox";
@@ -121,10 +121,10 @@ export function AppShell() {
         const raw = e.dataTransfer.getData(dragType);
         if (!raw) return;
         e.preventDefault();
-        const threadIds = JSON.parse(raw) as string[];
-        void act({ action: move ? "moveTo" : "addLabel", threadIds, labelId })
+        const rows = JSON.parse(raw) as Rows;
+        void act({ action: move ? "moveTo" : "addLabel", ...rows, labelId })
           .then(refresh)
-          .then(() => message.success(t("mail.done.labelled", { count: threadIds.length })));
+          .then(() => void message.success(t("mail.done.labelled", { count: (rows.messageIds ?? rows.threadIds ?? []).length })));
       },
     });
 

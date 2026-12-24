@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { authWarnings, avatarColor, avatarPalette, dateGroup, initials, isExternal, jumpQuery, looksLike, messageDocument, parseSpamReport, senderDetails, senderParts } from "./mailView";
+import { authWarnings, avatarColor, avatarPalette, bothQueries, dateGroup, initials, isExternal, jumpQuery, looksLike, messageDocument, parseSpamReport, senderDetails, senderParts } from "./mailView";
 import en from "../../i18n/locales/en.json";
 import vi from "../../i18n/locales/vi.json";
 
@@ -170,5 +170,15 @@ describe("reading frame document", () => {
   it("keeps images for the frame", () => {
     const doc = messageDocument('<html><body><p>x</p><img src="/api/v1/mail/p/t" alt="a"></body></html>', "https://mail.bluemail.test");
     expect(new DOMParser().parseFromString(doc, "text/html").body.querySelector("img")!.getAttribute("src")).toBe("/api/v1/mail/p/t");
+  });
+});
+
+describe("bothQueries", () => {
+  it("keeps an OR search together under a filter (BUG-622)", () => {
+    expect(bothQueries("from:a OR from:b", "is:unread")).toBe("(from:a OR from:b) is:unread");
+    expect(bothQueries("from:a budget", "is:unread")).toBe("from:a budget is:unread");
+    expect(bothQueries("", "is:unread")).toBe("is:unread");
+    expect(bothQueries(undefined, "is:unread")).toBe("is:unread");
+    expect(bothQueries("from:a", "")).toBe("from:a");
   });
 });

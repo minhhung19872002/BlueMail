@@ -19,7 +19,7 @@ public sealed record BulkJobDto(Guid Id, string Status, int Total, int Done, str
 /// as a background job over the list or search the selection came from.
 /// </summary>
 public sealed record StartBulkJobCommand(Guid? MailboxId, string Action, Guid? LabelId, Guid? FromLabelId, DateTimeOffset? SnoozeUntil, Guid? ScopeLabelId,
-    string? Query) : IRequest<BulkJobDto>;
+    string? Query, bool MessagesOnly = false) : IRequest<BulkJobDto>;
 
 public sealed class StartBulkJobValidator : AbstractValidator<StartBulkJobCommand>
 {
@@ -60,7 +60,7 @@ public sealed class StartBulkJobHandler(MailboxOpener opener, BlueMailDbContext 
         {
             Id = Guid.NewGuid(), TenantId = access.TenantId, UserId = access.ActorUserId, MailboxId = access.MailboxId, Action = c.Action,
             LabelId = c.LabelId, FromLabelId = c.FromLabelId, SnoozeUntil = c.SnoozeUntil?.ToUniversalTime(), ScopeLabelId = c.ScopeLabelId,
-            Query = string.IsNullOrWhiteSpace(c.Query) ? null : c.Query.Trim(), Status = FilterJobStatus.Queued, CreatedAt = DateTimeOffset.UtcNow,
+            Query = string.IsNullOrWhiteSpace(c.Query) ? null : c.Query.Trim(), MessagesOnly = c.MessagesOnly, Status = FilterJobStatus.Queued, CreatedAt = DateTimeOffset.UtcNow,
         };
         db.BulkMailJobs.Add(job);
         await db.SaveChangesAsync(ct);
@@ -157,26 +157,26 @@ public sealed class BulkMailJobWorker(IServiceScopeFactory scopes, ILogger<BulkM
         var opener = new MailboxOpener(sp.GetRequiredService<IMailStore>(), new JobUser(job.TenantId, job.UserId));
         var list = new ListConversationsHandler(opener, store, new SearchContexts(db));
 
-        var threads = new List<Guid>();
+        var rows = new List<Guid>(); // conversations, or single messages
         string? cursor = null;
         do
         {
-            var page = await list.Handle(new ListConversationsQuery(job.MailboxId, job.ScopeLabelId, job.ScopeLabelId is null ? "all" : "label", false, true, cursor,
+            var page = await list.Handle(new ListConversationsQuery(job.MailboxId, job.ScopeLabelId, job.ScopeLabelId is null ? "all" : "label", false, !job.MessagesOnly, cursor,
                 PgMailStore.MaxPageSize, job.Query), ct);
-            threads.AddRange(page.Items.Select(i => i.ThreadId));
+            rows.AddRange(page.Items.Select(i => i.MessageId ?? i.ThreadId));
             cursor = page.NextCursor;
         }
-        while (cursor is not null && threads.Count < MaxThreads);
+        while (cursor is not null && rows.Count < MaxThreads);
 
-        threads = threads.Distinct().Take(MaxThreads).ToList();
-        await db.BulkMailJobs.IgnoreQueryFilters().Where(j => j.Id == job.Id).ExecuteUpdateAsync(j => j.SetProperty(x => x.Total, threads.Count), ct);
+        rows = rows.Distinct().Take(MaxThreads).ToList();
+        await db.BulkMailJobs.IgnoreQueryFilters().Where(j => j.Id == job.Id).ExecuteUpdateAsync(j => j.SetProperty(x => x.Total, rows.Count), ct);
 
         var action = new MailActionHandler(opener, store, sp.GetRequiredService<Antispam.SpamLearning>(), sp.GetRequiredService<Antispam.PhishingReports>(),
             sp.GetRequiredService<SnoozeService>());
         var done = 0;
-        foreach (var chunk in threads.Chunk(MailActionValidator.MaxItems))
+        foreach (var chunk in rows.Chunk(MailActionValidator.MaxItems))
         {
-            await action.Handle(new MailActionCommand(job.MailboxId, job.Action, chunk, [], job.LabelId, job.FromLabelId, job.SnoozeUntil), ct);
+            await action.Handle(new MailActionCommand(job.MailboxId, job.Action, job.MessagesOnly ? [] : chunk, job.MessagesOnly ? chunk : [], job.LabelId, job.FromLabelId, job.SnoozeUntil), ct);
             done += chunk.Length;
             await db.BulkMailJobs.IgnoreQueryFilters().Where(j => j.Id == job.Id).ExecuteUpdateAsync(j => j
                 .SetProperty(x => x.Done, done).SetProperty(x => x.LockedUntil, DateTimeOffset.UtcNow + Lease), ct);

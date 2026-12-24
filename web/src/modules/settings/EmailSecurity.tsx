@@ -62,7 +62,7 @@ export function EmailSecurity() {
     }
   };
   const save = (patch: { smimeSignAll?: boolean; smimeEncryptAll?: boolean }) =>
-    void saveSettings(patch).then(() => message.success(t("settings.saved")), fail);
+    void saveSettings(patch).then(() => void message.success(t("settings.saved")), fail);
 
   if (!q.data || !s) return null;
   const state = q.data;

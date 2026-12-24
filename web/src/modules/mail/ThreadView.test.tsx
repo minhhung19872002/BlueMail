@@ -21,7 +21,7 @@ const message = (id: string, seen: boolean) => ({
   attachments: [], rawUrl: "/raw",
 });
 
-async function open(markAsRead: string, first: ReturnType<typeof message>[]) {
+async function open(markAsRead: string, first: ReturnType<typeof message>[], only?: string) {
   let messages = first;
   vi.spyOn(api, "get").mockImplementation((async (path: string) =>
     path === "/api/v1/mail/threads/t1" ? { threadId: "t1", subject: "Plan", muted: false, pinned: false, messages }
@@ -32,7 +32,7 @@ async function open(markAsRead: string, first: ReturnType<typeof message>[]) {
   const qc = new QueryClient();
   const view = render(
     <MemoryRouter><QueryClientProvider client={qc}><App><MeContext.Provider value={me}>
-      <ThreadView threadId="t1" labels={[]} systemKey="INBOX" onClose={() => undefined} />
+      <ThreadView threadId="t1" messageId={only} labels={[]} systemKey="INBOX" onClose={() => undefined} />
     </MeContext.Provider></App></QueryClientProvider></MemoryRouter>);
   await screen.findByRole("heading", { name: "Plan" });
   const change = async (next: ReturnType<typeof message>[]) => {
@@ -40,7 +40,7 @@ async function open(markAsRead: string, first: ReturnType<typeof message>[]) {
     await reactAct(async () => { await qc.invalidateQueries({ queryKey: mailKeys.thread("t1") }); });
   };
   const marked = () => post.mock.calls.filter(([, b]) => (b as { action?: string } | undefined)?.action === "markRead").length;
-  return { view, change, marked };
+  return { view, change, marked, post };
 }
 
 const settle = (ms: number) => reactAct(async () => { await new Promise((r) => setTimeout(r, ms)); });
@@ -80,5 +80,13 @@ describe("ThreadView marks mail as read", () => {
     await settle(100);
     kept.view.unmount();
     expect(kept.marked()).toBe(0);
+  }, 30_000);
+
+  it("shows and changes one message alone when the list has no conversations (BUG-618)", async () => {
+    const { post } = await open("IMMEDIATE", [message("m1", false), message("m2", false)], "m1");
+    await waitFor(() => expect(post).toHaveBeenCalledWith("/api/v1/mail/actions", { action: "markRead", messageIds: ["m1"] }));
+    expect(document.querySelectorAll(".bm-msg, .bm-msg-collapsed")).toHaveLength(1);
+    fireEvent.click(screen.getByLabelText("Delete"));
+    await waitFor(() => expect(post).toHaveBeenCalledWith("/api/v1/mail/actions", expect.objectContaining({ action: "trash", messageIds: ["m1"] })));
   }, 30_000);
 });
