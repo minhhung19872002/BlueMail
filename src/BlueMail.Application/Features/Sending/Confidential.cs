@@ -255,41 +255,26 @@ public sealed class ConfidentialService(IServiceProvider sp, BlueMailDbContext d
         await blobs.ReadAsync(msg.TenantId, msg.BlobSha256, raw, ct: ct);
         raw.Position = 0;
         var parsed = MimeMessage.Parse(raw);
-        MimeEntity? html = null, text = null;
         var cids = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        var files = new List<ConfidentialFileDto>();
         var expires = DateTimeOffset.UtcNow + FileLinkLifetime;
-        foreach (var e in parsed.Root.Walk().Where(e => e.IsLeaf))
+        foreach (var e in parsed.Root.WalkOwn().Where(e => e.IsLeaf && e.ContentId is not null))
         {
-            var url = FileUrl(token, e.PartPath, expires);
-            if (e.ContentId is { } cid)
-            {
-                cids.TryAdd(cid, url);
-            }
-
-            if (e.IsAttachment)
-            {
-                files.Add(new ConfidentialFileDto(e.FileName ?? "file", e.MediaType, e.BodyLength, url));
-            }
-            else if (e.MediaType == "text/html")
-            {
-                html ??= e;
-            }
-            else if (e.MediaType == "text/plain")
-            {
-                text ??= e;
-            }
+            cids.TryAdd(e.ContentId!, FileUrl(token, e.PartPath, expires));
         }
 
+        var files = MessageFacts.Files(parsed, raw).Where(f => !f.Inline)
+            .Select(f => new ConfidentialFileDto(f.FileName ?? "file", f.ContentType, f.Size, FileUrl(token, f.PartPath, expires))).ToList();
+        var html = parsed.Layout.BodyHtml(raw, PgMailStore.MaxContentTextBytes);
+        var text = html is null || parsed.Layout.HasPlainText ? parsed.Layout.BodyText(raw, PgMailStore.MaxContentTextBytes) : null;
         string? document = null;
         if (html is not null)
         {
             // Remote images stay blocked: the reader has no account to allow them with.
-            var clean = MailHtml.Sanitize(MailHtml.Clip(html.ReadText(raw), GetMessageBodyHandler.MaxHtmlChars).Text!, cid => cids.GetValueOrDefault(cid), _ => "", showRemote: false);
+            var clean = MailHtml.Sanitize(MailHtml.Clip(html, GetMessageBodyHandler.MaxHtmlChars).Text!, cid => cids.GetValueOrDefault(cid), _ => "", showRemote: false);
             document = MailHtml.Document(clean.Html, settings.WebUrl, rtl: false);
         }
 
-        return new ConfidentialContentDto(msg.Subject, msg.FromAddress, parsed.Date ?? msg.CreatedAt, msg.ExpiresAt, document, text?.ReadText(raw), files);
+        return new ConfidentialContentDto(msg.Subject, msg.FromAddress, parsed.Date ?? msg.CreatedAt, msg.ExpiresAt, document, text, files);
     }
 
     private string FileUrl(string token, string part, DateTimeOffset expires)
@@ -316,7 +301,7 @@ public sealed class ConfidentialService(IServiceProvider sp, BlueMailDbContext d
         await using var raw = BlobStore.TempFile();
         await blobs.ReadAsync(msg.TenantId, msg.BlobSha256, raw, ct: ct);
         raw.Position = 0;
-        var entity = MimeMessage.Parse(raw).Root.Walk().FirstOrDefault(x => x.IsLeaf && x.PartPath == part) ?? throw AppException.NotFound();
+        var entity = MimeMessage.Parse(raw).Root.Walk().FirstOrDefault(x => (x.IsLeaf || x.IsAttachedMessage) && x.PartPath == part) ?? throw AppException.NotFound();
         var file = BlobStore.TempFile();
         try
         {
@@ -326,7 +311,7 @@ public sealed class ConfidentialService(IServiceProvider sp, BlueMailDbContext d
             }
 
             file.Position = 0;
-            return (entity.FileName ?? "file", entity.MediaType, file);
+            return (entity.FileName ?? (entity.IsMessage ? "message.eml" : "file"), entity.MediaType, file);
         }
         catch
         {

@@ -64,7 +64,7 @@ public sealed class SystemMail(BlueMailDbContext db, PgMailStore store, BlobStor
         {
             var parsed = BlueMail.Mime.MimeMessage.Parse(new MemoryStream(message, writable: false));
             var actions = await services.GetRequiredService<Admin.Policies.RoutingEngine>().EvaluateAsync(tenant, BlueMail.Domain.Tenants.RoutingDirection.Outbound,
-                new Admin.Policies.RoutedMessage(postedBy ?? envelopeFrom, [rcpt], parsed.Subject, parsed.Root.Walk().Any(p => p.IsAttachment)), ct);
+                new Admin.Policies.RoutedMessage(postedBy ?? envelopeFrom, [rcpt], parsed.Subject, parsed.HasFiles(new MemoryStream(message, writable: false))), ct);
             if (actions.Any(a => a.Type == "REJECT"))
             {
                 await OutgoingDispatcher.LogAsync(db, tenant, rfcMessageId ?? parsed.MessageId ?? "", postedBy ?? envelopeFrom, rcpt, message.LongLength, MailDirection.Outbound,
@@ -235,7 +235,7 @@ public sealed class SystemMail(BlueMailDbContext db, PgMailStore store, BlobStor
         }
 
         // Before a moderator sees it: what the organisation refuses is refused.
-        var verdict = await services.GetRequiredService<OtherTenantInbound>().CheckAsync(tenant, r, parsed, message.LongLength, ct);
+        var verdict = await services.GetRequiredService<OtherTenantInbound>().CheckAsync(tenant, r, parsed, new MemoryStream(message, writable: false), ct);
         if (verdict.Refusal is { } refusal)
         {
             await Trace(MailLogStatus.Bounced, refusal);

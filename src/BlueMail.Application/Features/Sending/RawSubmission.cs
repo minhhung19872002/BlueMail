@@ -163,7 +163,7 @@ public sealed class RawSubmission(IServiceProvider sp, BlueMailDbContext db, PgM
             var resolved = await resolver.ResolveAsync(rcpt, raw.Length, ct);
             if (resolved.Status == RecipientStatus.Ok)
             {
-                var verdict = await otherTenant.CheckAsync(login.TenantId, resolved, parsed, raw.Length, ct);
+                var verdict = await otherTenant.CheckAsync(login.TenantId, resolved, parsed, new MemoryStream(raw, writable: false), ct);
                 if (verdict.Refusal is { } refusal)
                 {
                     return new SubmissionReply(int.Parse(refusal[..3], CultureInfo.InvariantCulture), refusal[4..9], refusal[10..] + ": " + rcpt);
@@ -187,7 +187,7 @@ public sealed class RawSubmission(IServiceProvider sp, BlueMailDbContext db, PgM
 
         // Before the Sent copy, which said "sent" of a message this refuses (BUG-509).
         var routing = await sp.GetRequiredService<RoutingEngine>().EvaluateAsync(login.TenantId, BlueMail.Domain.Tenants.RoutingDirection.Outbound,
-            new RoutedMessage(from, recipients, parsed.Subject, parsed.Root.Walk().Any(p => p.IsAttachment)), ct);
+            new RoutedMessage(from, recipients, parsed.Subject, parsed.HasFiles(new MemoryStream(raw, writable: false))), ct);
         if (routing.Any(a => a.Type == "REJECT"))
         {
             return new SubmissionReply(550, "5.7.1", "Blocked by the organisation's policy");

@@ -1,5 +1,5 @@
 import { api, apiFor } from "../../api/client";
-import type { Recipient } from "./compose";
+import { quotedPicture, type Recipient } from "./compose";
 
 export interface DraftAttachment {
   kind: "upload" | "part" | "message";
@@ -124,7 +124,7 @@ export interface LinkPreview {
 }
 
 /** What a message being written needs of its mailbox. */
-const ofMailbox = (a: Pick<typeof api, "get" | "post" | "delete">) => ({
+const ofMailbox = (a: Pick<typeof api, "get" | "post" | "delete" | "blob">) => ({
   fromOptions: () => a.get<FromOption[]>("/api/v1/mail/compose/from-options"),
   save: (draftId: string | null, version: number | null, state: DraftState) => a.post<DraftDto>("/api/v1/mail/drafts", { draftId, version, state }),
   get: (draftId: string) => a.get<DraftDto>(`/api/v1/mail/drafts/${draftId}`),
@@ -132,6 +132,11 @@ const ofMailbox = (a: Pick<typeof api, "get" | "post" | "delete">) => ({
   send: (draftId: string, body: { scheduleAt?: string; archive?: boolean; undoSeconds: number }) =>
     a.post<SendResult>(`/api/v1/mail/drafts/${draftId}/send`, body),
   cancel: (outgoingId: string) => a.post<string>(`/api/v1/mail/outgoing/${outgoingId}/cancel`, {}),
+  /** A picture of the text: an upload, or one of the message quoted. */
+  picture: (picture: string) => {
+    const q = quotedPicture(picture);
+    return a.blob(q ? `/api/v1/mail/messages/${q.messageId}/picture?part=${q.part}` : `/api/v1/uploads/${picture}/content`);
+  },
 });
 
 export const composeApi = {
@@ -150,5 +155,4 @@ export const composeApi = {
   templates: () => api.get<Template[]>("/api/v1/mail/templates"),
   saveTemplate: (t: Omit<Template, "id"> & { id: string | null }) => api.post<string>("/api/v1/mail/templates", t),
   deleteTemplate: (id: string) => api.delete<boolean>(`/api/v1/mail/templates/${id}`),
-  uploadPreview: (uploadId: string) => api.blob(`/api/v1/uploads/${uploadId}/content`),
 };

@@ -99,8 +99,8 @@ async function request<T>(method: string, path: string, body?: unknown, { networ
 }
 
 /** Binary content with the bearer token (e.g. preview of an uploaded inline image). */
-async function blob(path: string): Promise<Blob> {
-  const res = await fetch(config().apiBase + withMailbox(path), { headers: await requestHeaders("GET") });
+async function blob(path: string, mailbox?: string | null): Promise<Blob> {
+  const res = await fetch(config().apiBase + withMailbox(path, mailbox), { headers: await requestHeaders("GET") });
   if (!res.ok) {
     await res.body?.cancel().catch(() => undefined);
     throw new ApiError(res.status, "http_" + res.status, res.statusText);
@@ -153,6 +153,7 @@ const within = (scope: Scope) => ({
   get: <T>(path: string) => request<T>("GET", path, undefined, scope),
   post: <T>(path: string, body: unknown) => request<T>("POST", path, body, scope),
   delete: <T>(path: string) => request<T>("DELETE", path, undefined, scope),
+  blob: (path: string) => blob(path, scope.mailbox),
 });
 
 /**

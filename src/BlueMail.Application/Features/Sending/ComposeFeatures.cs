@@ -58,7 +58,7 @@ public sealed class SaveDraftValidator : AbstractValidator<SaveDraftCommand>
         RuleFor(x => x.State.Subject).MaximumLength(998).WithErrorCode(ValidationCodes.TooLong);
         RuleFor(x => x.State.Html.Length).LessThanOrEqualTo(5_000_000).WithErrorCode(ValidationCodes.TooLong);
         RuleFor(x => x.State.To.Count + x.State.Cc.Count + x.State.Bcc.Count).LessThanOrEqualTo(SendService.MaxRecipients).WithErrorCode(ValidationCodes.TooMany);
-        RuleFor(x => x.State.Attachments.Count).LessThanOrEqualTo(100).WithErrorCode(ValidationCodes.TooMany);
+        RuleFor(x => x.State.Attachments.Count).LessThanOrEqualTo(ComposeFromMessageHandler.MaxAttachments).WithErrorCode(ValidationCodes.TooMany);
         RuleFor(x => x.State.ReplyTo == null ? 0 : x.State.ReplyTo.Count).LessThanOrEqualTo(10).WithErrorCode(ValidationCodes.TooMany);
     }
 }
@@ -197,7 +197,8 @@ public sealed class ComposeFromMessageHandler(MailboxOpener opener, PgMailStore 
 
         // The header block is written in the user's language and time zone (the request culture), as Outlook does.
         var zone = (await contexts.ForMailboxAsync(access.TenantId, access.MailboxId, access.ActorUserId, ct)).Zone;
-        var quoted = Quote(m, content, System.Globalization.CultureInfo.CurrentUICulture, zone);
+        var pictures = new Dictionary<string, DraftAttachment>(StringComparer.Ordinal);
+        var quoted = Quote(m, content, System.Globalization.CultureInfo.CurrentUICulture, zone, pictures, q.Mode == "forward" ? long.MaxValue : MaxReplyPictureBytes);
         var refs = (m.RfcMessageId is null ? [] : new List<string> { m.RfcMessageId }).ToList();
         if (q.Mode == "forwardAttachment")
         {
@@ -227,8 +228,7 @@ public sealed class ComposeFromMessageHandler(MailboxOpener opener, PgMailStore 
                 References = refs,
                 ReplyToMessageId = m.Id,
                 Mode = "forward",
-                Attachments = m.Attachments.Where(a => !a.Inline && a.VirusStatus != VirusStatus.Infected)
-                    .Select(a => new DraftAttachment("part", null, m.Id, a.PartPath, a.FileName ?? "attachment", a.ContentType, a.Size)).ToList(),
+                Attachments = [.. pictures.Values, .. FilesOf(m, content)],
             };
         }
 
@@ -264,12 +264,13 @@ public sealed class ComposeFromMessageHandler(MailboxOpener opener, PgMailStore 
             References = await ReferencesAsync(access, m, ct),
             ReplyToMessageId = m.Id,
             Mode = q.Mode,
+            Attachments = [.. pictures.Values],
         };
     }
 
     /// <summary>
     /// Outlook "Resend This Message": a new draft with the same recipients (Bcc too), subject, body and files, only for
-    /// mail this mailbox sent. Pictures inside the text are not carried (they are parts of the old message).
+    /// mail this mailbox sent.
     /// </summary>
     private async Task<DraftState> ResendAsync(MailboxAccess access, MessageView m, MessageContent? content, HashSet<string> mine, string subject, CancellationToken ct)
     {
@@ -283,8 +284,9 @@ public sealed class ComposeFromMessageHandler(MailboxOpener opener, PgMailStore 
         static List<DraftAddress> Addresses(IEnumerable<AddressDto> list) => list.Select(a => new DraftAddress(a.Name, a.Address)).ToList();
         var bcc = System.Text.Json.JsonSerializer.Deserialize<List<AddressDto>>(bccJson, DraftState.Json) ?? [];
         // Only the beginning of a very long body is quoted, as it is shown (BUG-292).
+        var pictures = new Dictionary<string, DraftAttachment>(StringComparer.Ordinal);
         var html = MailHtml.Clip(content?.Html, Mail.GetMessageBodyHandler.MaxHtmlChars).Text is { } h
-            ? MailHtml.Sanitize(h, _ => null, u => u, showRemote: false).Html
+            ? MailHtml.Sanitize(h, PictureOf(m, content!, pictures), u => u, showRemote: false).Html
             : "<p>" + WebUtility.HtmlEncode(content?.Text ?? m.Snippet ?? "").Replace("\n", "<br>", StringComparison.Ordinal) + "</p>";
         return new DraftState
         {
@@ -296,8 +298,7 @@ public sealed class ComposeFromMessageHandler(MailboxOpener opener, PgMailStore 
             Subject = subject,
             Html = html,
             Mode = "new",
-            Attachments = m.Attachments.Where(a => !a.Inline && a.VirusStatus != VirusStatus.Infected)
-                .Select(a => new DraftAttachment("part", null, m.Id, a.PartPath, a.FileName ?? "attachment", a.ContentType, a.Size)).ToList(),
+            Attachments = [.. pictures.Values, .. FilesOf(m, content)],
         };
     }
 
@@ -353,10 +354,59 @@ public sealed class ComposeFromMessageHandler(MailboxOpener opener, PgMailStore 
     private static string Esc(string s) => s.Replace("&", "&amp;", StringComparison.Ordinal).Replace("<", "&lt;", StringComparison.Ordinal)
         .Replace(">", "&gt;", StringComparison.Ordinal).Replace("\"", "&quot;", StringComparison.Ordinal);
 
-    private static string Quote(MessageView m, MessageContent? content, System.Globalization.CultureInfo culture, TimeZoneInfo zone)
+    /// <summary>Pictures of the quoted text a draft carries; a newsletter may show hundreds.</summary>
+    public const int MaxQuotedPictures = 50;
+
+    /// <summary>A reply says something new: it does not become too large to send because of the photos it answers.</summary>
+    public const long MaxReplyPictureBytes = 10L * 1024 * 1024;
+
+    /// <summary>Files of one draft, pictures included.</summary>
+    public const int MaxAttachments = 100;
+
+    /// <summary>The files of a message as its reader sees them: of encrypted mail those inside, not the sealed layer.</summary>
+    private static IReadOnlyList<AttachmentInfo> PartsOf(MessageView m, MessageContent? content) => content?.Attachments ?? m.Attachments;
+
+    private static IEnumerable<DraftAttachment> FilesOf(MessageView m, MessageContent? content) =>
+        PartsOf(m, content).Where(a => !a.Inline && a.VirusStatus != VirusStatus.Infected)
+            .Select(a => new DraftAttachment("part", null, m.Id, a.PartPath, a.FileName ?? "attachment", a.ContentType, a.Size));
+
+    /// <summary>
+    /// A picture in the text goes along with the quoted text: an answered or forwarded message lost its screenshots without a word,
+    /// they were neither in the text nor among the files (BUG-668).
+    /// </summary>
+    private static Func<string, string?> PictureOf(MessageView m, MessageContent content, Dictionary<string, DraftAttachment> pictures,
+        long maxBytes = long.MaxValue)
+    {
+        // Looked up once: the sender of the message decides how many pictures and files it names.
+        var parts = PartsOf(m, content).Where(a => a.VirusStatus != VirusStatus.Infected && a.ContentType.StartsWith("image/", StringComparison.OrdinalIgnoreCase))
+            .DistinctBy(a => a.PartPath).ToDictionary(a => a.PartPath, StringComparer.Ordinal);
+        var room = Math.Min(MaxQuotedPictures, MaxAttachments - FilesOf(m, content).Count());
+        return cid =>
+        {
+            if (!content.ContentIds.TryGetValue(cid, out var path) || !parts.TryGetValue(path, out var part))
+            {
+                return null;
+            }
+
+            if (!pictures.ContainsKey(path))
+            {
+                if (pictures.Count >= room || pictures.Values.Sum(p => p.Size) + part.Size > maxBytes)
+                {
+                    return null;
+                }
+
+                pictures[path] = new DraftAttachment("part", null, m.Id, path, part.FileName ?? "picture", part.ContentType, part.Size, Inline: true);
+            }
+
+            return "cid:" + DraftAttachment.PartPictureId(m.Id, path);
+        };
+    }
+
+    private static string Quote(MessageView m, MessageContent? content, System.Globalization.CultureInfo culture, TimeZoneInfo zone,
+        Dictionary<string, DraftAttachment> pictures, long maxPictureBytes)
     {
         var body = MailHtml.Clip(content?.Html, Mail.GetMessageBodyHandler.MaxHtmlChars).Text is { } html // BUG-292
-            ? MailHtml.Sanitize(html, _ => null, u => u, showRemote: false).Html
+            ? MailHtml.Sanitize(html, PictureOf(m, content!, pictures, maxPictureBytes), u => u, showRemote: false).Html
             : "<pre>" + WebUtility.HtmlEncode(content?.Text ?? m.Snippet ?? "") + "</pre>";
         var sb = new StringBuilder();
         sb.Append("<div class=\"bm-quote\"><hr>").Append(QuoteHeader(m, culture, zone));

@@ -57,22 +57,7 @@ public sealed record MessageFacts(
         }
 
         // Files: an attached message counts as one file (.eml); what is inside it belongs to that message, not this one.
-        foreach (var e in m.Root.WalkOwn())
-        {
-            if (e != m.Root && e.IsAttachedMessage)
-            {
-                attachments.Add(new AttachmentFact(e.PartPath, SearchText.Clean(e.FileName) ?? "message.eml", e.MediaType, e.BodyLength, null, false));
-                continue;
-            }
-
-            var isFile = e.IsLeaf && (e.IsAttachment || (e.FileName is not null && !e.MediaType.StartsWith("text/", StringComparison.Ordinal))
-                                      || (e.ContentId is not null && e.MediaType.StartsWith("image/", StringComparison.Ordinal)));
-            if (isFile)
-            {
-                attachments.Add(new AttachmentFact(e.PartPath, SearchText.Clean(e.FileName), e.MediaType, e.BodyLength, SearchText.Clean(e.ContentId),
-                    e.IsInline || (e.ContentId is not null && !e.IsAttachment) || IsSmimeLayer(e)));
-            }
-        }
+        attachments.AddRange(Files(m, source));
 
         var precedence = m.Headers.Text("Precedence")?.ToLowerInvariant();
         var auto = m.Headers.Text("Auto-Submitted");
@@ -89,14 +74,11 @@ public sealed record MessageFacts(
             Group(m.FirstGroup("To")), Group(m.FirstGroup("Cc")));
     }
 
-    /// <summary>
-    /// The S/MIME signature (smime.p7s) and the signed or encrypted body (smime.p7m) are not files for the reader (Outlook shows
-    /// a lock or a seal instead): kept as parts, they count as inline, so the message has no paper clip and no file chips.
-    /// </summary>
-    private static bool IsSmimeLayer(MimeEntity e) =>
-        e.MediaType is "application/pkcs7-signature" or "application/x-pkcs7-signature" or "application/pkcs7-mime" or "application/x-pkcs7-mime"
-        || (e.MediaType == "application/octet-stream" && e.FileName is { } n
-            && (n.EndsWith(".p7m", StringComparison.OrdinalIgnoreCase) || n.EndsWith(".p7s", StringComparison.OrdinalIgnoreCase)));
+    /// <summary>The files of a message, as its reader gets them.</summary>
+    public static IEnumerable<AttachmentFact> Files(MimeMessage m, Stream source) =>
+        m.Layout.Files(source, MaxBodyTextBytes).Select(f => new AttachmentFact(f.Part.PartPath,
+            SearchText.Clean(f.Part.FileName) ?? (f.Part.IsMessage ? "message.eml" : null), f.Part.MediaType, f.Part.BodyLength,
+            f.Part.IsMessage ? null : SearchText.Clean(f.Part.ContentId), f.Embedded));
 
     /// <summary>
     /// Where the sender wants a read receipt (RFC 8098 2.1): the first Disposition-Notification-To address, never for a

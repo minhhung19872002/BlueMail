@@ -24,7 +24,7 @@ public sealed class OtherTenantInbound(PolicyService policies, RoutingEngine rou
     /// <summary>Quarantine reason of a message an inbound routing rule held.</summary>
     public const string RoutingReason = Antispam.QuarantineReasons.RoutingRule;
 
-    public async Task<OtherTenantVerdict> CheckAsync(Guid senderTenant, ResolvedRecipient r, MimeMessage parsed, long size, CancellationToken ct)
+    public async Task<OtherTenantVerdict> CheckAsync(Guid senderTenant, ResolvedRecipient r, MimeMessage parsed, Stream content, CancellationToken ct)
     {
         if (r.TenantId == senderTenant)
         {
@@ -47,7 +47,7 @@ public sealed class OtherTenantInbound(PolicyService policies, RoutingEngine rou
         var external = new List<string>();
         var members = r.ExternalMembers ?? [];
         var quarantine = false;
-        var routed = new RoutedMessage(from, [r.Address], parsed.Subject, parsed.Root.Walk().Any(p => p.IsAttachment));
+        var routed = new RoutedMessage(from, [r.Address], parsed.Subject, parsed.HasFiles(content));
         foreach (var action in await routing.EvaluateAsync(r.TenantId, BlueMail.Domain.Tenants.RoutingDirection.Inbound, routed, ct))
         {
             switch (action.Type)
@@ -59,7 +59,7 @@ public sealed class OtherTenantInbound(PolicyService policies, RoutingEngine rou
                     break;
                 case "REDIRECT" or "BCC" when action.Address is { } target:
                     // As the MX: a target of the same organisation gets the mailbox copy, BCC outside the platform a queued copy.
-                    var t = await resolver.ResolveAsync(target, size, ct);
+                    var t = await resolver.ResolveAsync(target, content.Length, ct);
                     if (t.Status == RecipientStatus.Ok && t.TenantId == r.TenantId)
                     {
                         if (action.Type == "REDIRECT")

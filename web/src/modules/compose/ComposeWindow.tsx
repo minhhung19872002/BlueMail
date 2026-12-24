@@ -22,7 +22,7 @@ import { useMe, useUserFormat } from "../../session";
 import { useUi } from "../../store/ui";
 import { mailKeys } from "../mail/mailApi";
 import { confidentialDays } from "../mail/confidentialApi";
-import { addMentioned, asGuid, scheduleSuggestions, sendWarnings, toEditorHtml, toStoredHtml, uploadIdsIn, type Recipient, type SendWarning } from "./compose";
+import { addMentioned, asGuid, scheduleSuggestions, sendWarnings, toEditorHtml, toStoredHtml, picturesIn, sentAsFiles, type Recipient, type SendWarning } from "./compose";
 import { fontFamilies, fontSizes } from "./editorPalette";
 import { composeApi, emptyDraft, type DraftAttachment, type DraftState, sensitivities } from "./composeApi";
 import { MailEditor } from "./LazyMailEditor";
@@ -85,11 +85,6 @@ export function ComposeWindow({ w }: { w: ComposeWindowState }) {
         saver.version = d.version;
         if (!cancelled) setSendError(d.sendError ?? null);
         s = d.state;
-        for (const id of uploadIdsIn(s.html)) {
-          const blob = await composeApi.uploadPreview(id).catch(() => null);
-          if (blob) previews.current.set(id, URL.createObjectURL(blob));
-        }
-        s = { ...s, html: toEditorHtml(s.html, (id) => previews.current.get(id)) };
       } else {
         s = w.initial ?? emptyDraft();
         // Outlook "Compose messages in this format": new messages start as plain text when chosen.
@@ -103,6 +98,11 @@ export function ComposeWindow({ w }: { w: ComposeWindowState }) {
           s = { ...s, html: isReply ? s.html.replace(/^<p><\/p>/, `<p></p>${block}`) : (s.html || "<p></p>") + block };
         }
       }
+      await Promise.all(picturesIn(s.html).map(async (id) => {
+        const blob = await mine.picture(id).catch(() => null);
+        if (blob) previews.current.set(id, URL.createObjectURL(blob));
+      }));
+      s = { ...s, html: toEditorHtml(s.html, (id) => previews.current.get(id)) };
       if (!cancelled) {
         load(s);
         setShowCc(s.cc.length > 0 || s.bcc.length > 0);
@@ -223,7 +223,7 @@ export function ComposeWindow({ w }: { w: ComposeWindowState }) {
       return;
     }
     const warnings = sendWarnings({
-      subject: state.subject, html: state.html, attachments: state.attachments.filter((a) => !a.inline).length, recipients, ourDomains: me.domains, mode: state.mode,
+      subject: state.subject, html: state.html, attachments: sentAsFiles(state).length, recipients, ourDomains: me.domains, mode: state.mode,
     });
     if (warnings.length > 0 && !(await confirmWarnings(warnings))) return;
     try {
@@ -417,7 +417,7 @@ export function ComposeWindow({ w }: { w: ComposeWindowState }) {
               // Outlook: mentioning someone adds them to To.
               patch((s) => ({ to: addMentioned(s.to, [...s.cc, ...s.bcc], { name: p.name, address: p.address }) }));
             }} />
-          <AttachmentList attachments={state.attachments.filter((a) => !a.inline)} uploading={uploading}
+          <AttachmentList attachments={sentAsFiles(state)} uploading={uploading}
             onRemove={(a) => patch((s) => ({ attachments: s.attachments.filter((x) => x !== a) }))}
             onCancel={(u) => { u.handle.abort(); setUploading((x) => x.filter((y) => y.key !== u.key)); }} />
           <div className="bm-compose-foot">

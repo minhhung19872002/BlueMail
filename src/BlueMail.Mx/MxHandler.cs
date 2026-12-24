@@ -452,18 +452,14 @@ public sealed class MxHandler(
         var authJson = JsonSerializer.Serialize(auth);
         var store = scope.ServiceProvider.GetRequiredService<PgMailStore>();
         var filter = scope.ServiceProvider.GetRequiredService<MxSpamFilter>();
-        var htmlPart = parsed.Root.Walk().FirstOrDefault(p => p.IsLeaf && !p.IsAttachment && p.MediaType == "text/html");
-        string? html = null;
-        if (htmlPart is not null)
+        string? html;
+        try
         {
-            try
-            {
-                html = htmlPart.ReadText(message, MessageFacts.MaxBodyTextBytes); // the links and images of its beginning (BUG-293)
-            }
-            catch (Exception ex) when (ex is InvalidDataException or IOException or DecoderFallbackException)
-            {
-                html = null;
-            }
+            html = parsed.Layout.BodyHtml(message, MessageFacts.MaxBodyTextBytes); // all the reader is shown; the links and images of its beginning (BUG-293)
+        }
+        catch (Exception ex) when (ex is InvalidDataException or IOException or DecoderFallbackException)
+        {
+            html = null;
         }
 
         var (links, images) = Application.Features.Antispam.SpamInputs.HtmlFacts(html);

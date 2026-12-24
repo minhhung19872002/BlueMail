@@ -18,7 +18,28 @@ public sealed record DraftAddress(string? Name, string Address);
 
 /// <summary>An attachment of a draft: an upload, or a part of an existing message (forwarding).</summary>
 public sealed record DraftAttachment(string Kind, Guid? UploadId, Guid? MessageId, string? PartPath, string FileName, string ContentType, long Size,
-    bool Inline = false);
+    bool Inline = false)
+{
+    /// <summary>
+    /// How the text refers to this picture (cid: URL without the scheme, and the Content-ID it gets): an upload, or a picture in the
+    /// text of the message answered or forwarded. Null when it is not a picture of the text.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? PictureId => !Inline ? null : this switch
+    {
+        { Kind: "upload", UploadId: { } u } => $"{u:N}@upload",
+        { Kind: "part", MessageId: { } m, PartPath: { } p } => PartPictureId(m, p),
+        _ => null,
+    };
+
+    public static string PartPictureId(Guid message, string part) => $"{message:N}.{part}@part";
+
+    /// <summary>
+    /// A picture taken out of the text is not sent. It stayed in the draft's list, which shows no pictures, and went to the
+    /// recipient all the same: a picture put in by mistake, deleted, arrived (BUG-667).
+    /// </summary>
+    public bool GoesWith(string html) => PictureId is not { } id || html.Contains("cid:" + id, StringComparison.OrdinalIgnoreCase);
+}
 
 /// <summary>A BlueDrive file sent as a link (docs/16 D3): recipients get <see cref="Role"/> ("view" or "edit") on it when the message is sent.</summary>
 public sealed record DraftDriveLink(string Id, string Name, string WebUrl, string Role);
@@ -158,8 +179,19 @@ public sealed partial class MimeComposer(UploadStore uploads, PgMailStore store,
     public async Task<long> EmbeddedBytesAsync(MailboxAccess access, DraftState s, CancellationToken ct)
     {
         long total = 0;
+        var counted = new HashSet<(Guid, string?)>();
         foreach (var a in s.Attachments)
         {
+            // The pictures and files of one message together are no larger than it is.
+            if (a is { Kind: "part", MessageId: { } source })
+            {
+                var again = !counted.Add((source, a.PartPath));
+                if (!counted.Add((source, null)) && !again)
+                {
+                    continue;
+                }
+            }
+
             total += a switch
             {
                 { Kind: "upload", UploadId: { } u } => await db.Uploads.IgnoreQueryFilters().AsNoTracking()
@@ -211,6 +243,7 @@ public sealed partial class MimeComposer(UploadStore uploads, PgMailStore store,
     public async Task<byte[]> BuildAsync(MailboxAccess access, DraftState s, string messageId, DateTimeOffset date, bool includeBcc, bool makeLinks,
         CancellationToken ct)
     {
+        s = s with { Attachments = [.. s.Attachments.Where(a => a.GoesWith(s.Html))] };
         var html = s.Html;
         var atts = new List<BuilderAttachment>();
         var links = new List<(string Name, long Size, string? Url)>();
@@ -255,6 +288,11 @@ public sealed partial class MimeComposer(UploadStore uploads, PgMailStore store,
             {
                 if (!fromMessages.TryGetValue((mid, path), out var part))
                 {
+                    if (a.Inline)
+                    {
+                        continue; // the message quoted was deleted since: its text is answered all the same
+                    }
+
                     throw new ComposeException("attachment_missing");
                 }
 
@@ -294,7 +332,7 @@ public sealed partial class MimeComposer(UploadStore uploads, PgMailStore store,
                 FileName = a.FileName,
                 ContentType = a.ContentType,
                 Open = () => new MemoryStream(bytes, writable: false),
-                ContentId = a.Inline && !s.PlainText && a.UploadId is { } u ? $"{u:N}@upload" : null,
+                ContentId = s.PlainText ? null : a.PictureId,
             });
         }
 
@@ -437,12 +475,6 @@ public sealed partial class MimeComposer(UploadStore uploads, PgMailStore store,
 
     private static string Base64UrlToken() => System.Buffers.Text.Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(24));
 
-    /// <summary>cid: references to uploads used in the HTML (inline images).</summary>
-    public static IEnumerable<Guid> InlineUploads(string html) =>
-        CidUpload().Matches(html).Select(m => Guid.TryParseExact(m.Groups[1].Value, "N", out var g) ? g : Guid.Empty).Where(g => g != Guid.Empty).Distinct();
-
-    [GeneratedRegex("cid:([0-9a-f]{32})@upload", RegexOptions.IgnoreCase)]
-    private static partial Regex CidUpload();
 }
 
 /// <summary>

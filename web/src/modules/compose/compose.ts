@@ -1,5 +1,7 @@
 // Compose logic kept free of React so it is unit-tested (PROMPT 6.4).
 
+import type { DraftAttachment, DraftState } from "./composeApi";
+
 export interface Recipient {
   name: string | null;
   address: string;
@@ -136,26 +138,50 @@ export function scheduleSuggestions(now: Date, timeZone: string): ScheduleSugges
   return out;
 }
 
+/** The editor remembers an upload by its bare id and a picture of the quoted message by its whole reference. */
+const withKind = (picture: string) => (picture.includes("@") ? picture : `${picture}@upload`);
+
 /** Inline images: the editor shows blob: URLs; the stored HTML references uploads as cid:{id}@upload. */
 export function toStoredHtml(html: string): string {
   const doc = new DOMParser().parseFromString(html, "text/html");
   doc.querySelectorAll("img[data-upload]").forEach((img) => {
-    img.setAttribute("src", `cid:${img.getAttribute("data-upload")}@upload`);
+    img.setAttribute("src", `cid:${withKind(img.getAttribute("data-upload")!)}`);
   });
   return doc.body.innerHTML;
 }
 
-export function uploadIdsIn(html: string): string[] {
-  return [...new Set([...html.matchAll(/cid:([0-9a-f]{32})@upload/gi)].map((m) => m[1]!.toLowerCase()))];
+const upload = /^([0-9a-f]{32})@upload$/i;
+const quoted = /^([0-9a-f]{32})\.([0-9.]{1,100})@part$/i;
+
+/** The pictures a stored text shows: ids of uploads, and pictures of a quoted message as "message.part@part" (BUG-668). */
+export function picturesIn(html: string): string[] {
+  const ids = [...html.matchAll(/cid:([0-9a-f]{32}(?:\.[0-9.]{1,100}@part|@upload))/gi)].map((m) => m[1]!.toLowerCase().replace(/@upload$/, ""));
+  return [...new Set(ids)];
 }
 
-export function toEditorHtml(html: string, urlFor: (uploadId: string) => string | undefined): string {
+/** Message and part of a quoted picture, or null for an upload. */
+export function quotedPicture(picture: string): { messageId: string; part: string } | null {
+  const m = quoted.exec(picture);
+  return m ? { messageId: asGuid(m[1]!), part: m[2]! } : null;
+}
+
+/** What the recipient gets as a file: a picture of the text only in plain text, where the text cannot show it (BUG-667). */
+export function sentAsFiles(s: Pick<DraftState, "attachments" | "html" | "plainText">): DraftAttachment[] {
+  const shown = (a: DraftAttachment) => {
+    const id = (a.uploadId ?? a.messageId ?? "").replace(/-/g, "").toLowerCase();
+    return s.html.toLowerCase().includes(a.kind === "part" ? `${id}.${a.partPath}@part` : id);
+  };
+  return s.attachments.filter((a) => !a.inline || (s.plainText && shown(a)));
+}
+
+export function toEditorHtml(html: string, urlFor: (picture: string) => string | undefined): string {
   const doc = new DOMParser().parseFromString(html, "text/html");
   doc.querySelectorAll("img").forEach((img) => {
-    const m = /^cid:([0-9a-f]{32})@upload$/i.exec(img.getAttribute("src") ?? "");
-    if (!m) return;
-    img.setAttribute("data-upload", m[1]!.toLowerCase());
-    const url = urlFor(m[1]!.toLowerCase());
+    const ref = /^cid:(.+)$/i.exec(img.getAttribute("src") ?? "")?.[1]?.toLowerCase() ?? "";
+    const picture = upload.exec(ref)?.[1] ?? (quoted.test(ref) ? ref : null);
+    if (!picture) return;
+    img.setAttribute("data-upload", picture);
+    const url = urlFor(picture);
     if (url) img.setAttribute("src", url);
   });
   return doc.body.innerHTML;

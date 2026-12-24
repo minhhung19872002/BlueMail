@@ -180,7 +180,7 @@ public sealed class OutgoingDispatcher(IServiceScopeFactory scopes, BmSettings s
         // Outbound routing rules (PROMPT 7.4): REJECT stops the send, BCC adds an archive copy.
         // Before the Sent copy, which said "sent" of a message this refuses (BUG-558).
         var routingActions = await sp.GetRequiredService<BlueMail.Application.Features.Admin.Policies.RoutingEngine>().EvaluateAsync(o.TenantId, BlueMail.Domain.Tenants.RoutingDirection.Outbound,
-            new BlueMail.Application.Features.Admin.Policies.RoutedMessage(o.FromAddress, state.AllRecipients.Select(r => r.Address).ToList(), state.Subject, state.Attachments.Count > 0), ct);
+            new BlueMail.Application.Features.Admin.Policies.RoutedMessage(o.FromAddress, state.AllRecipients.Select(r => r.Address).ToList(), state.Subject, state.Attachments.Any(a => a.GoesWith(state.Html) && (!a.Inline || state.PlainText))), ct);
         if (routingActions.Any(a => a.Type == "REJECT"))
         {
             throw new ComposeException("blocked_by_policy");
@@ -248,7 +248,7 @@ public sealed class OutgoingDispatcher(IServiceScopeFactory scopes, BmSettings s
                 case RecipientStatus.Ok:
                     // Another organisation here applies its own inbound policies (BUG-262).
                     var verdict = await sp.GetRequiredService<OtherTenantInbound>().CheckAsync(o.TenantId, r,
-                        parsedForRecipients ??= MimeMessage.Parse(new MemoryStream(forRecipients, writable: false)), message.Length, ct);
+                        parsedForRecipients ??= MimeMessage.Parse(new MemoryStream(forRecipients, writable: false)), new MemoryStream(forRecipients, writable: false), ct);
                     if (verdict.Refusal is { } refusal)
                     {
                         failed.Add(new DsnRecipient(rcpt, DsnAction.Failed, refusal[4..9], settings.MailHostname, refusal, DateTimeOffset.UtcNow));

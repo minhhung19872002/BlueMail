@@ -689,7 +689,7 @@ public sealed partial class PgMailStore
         var (_, raw, parsed, smime, opened) = loaded.Value;
         using (raw)
         {
-            MimeEntity? html = null, text = null, calendar = null;
+            MimeEntity? calendar = null;
             var cids = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             foreach (var e in parsed.Root.WalkOwn().Where(e => e.IsLeaf))
             {
@@ -698,35 +698,17 @@ public sealed partial class PgMailStore
                     cids.TryAdd(cid, e.PartPath);
                 }
 
-                if (e.IsAttachment)
-                {
-                    continue;
-                }
-
-                if (e.MediaType == "text/html")
-                {
-                    html ??= e;
-                }
-                else if (e.MediaType == "text/plain")
-                {
-                    text ??= e;
-                }
-                else if (e.MediaType == "text/calendar")
+                if (!e.IsAttachment && e.MediaType == "text/calendar")
                 {
                     calendar ??= e;
                 }
             }
 
-            string? Read(MimeEntity? e)
+            string? Read(Func<string?> text)
             {
-                if (e is null)
-                {
-                    return null;
-                }
-
                 try
                 {
-                    return SearchText.Clean(e.ReadText(raw, MaxContentTextBytes)); // only the beginning is shown (BUG-292, BUG-293)
+                    return SearchText.Clean(text()); // only the beginning is shown (BUG-292, BUG-293)
                 }
                 catch (Exception ex) when (ex is InvalidDataException or IOException or DecoderFallbackException)
                 {
@@ -734,19 +716,15 @@ public sealed partial class PgMailStore
                 }
             }
 
-            var plain = Read(text);
-            if (plain is not null && text!.ContentType["format"]?.Equals("flowed", StringComparison.OrdinalIgnoreCase) == true)
-            {
-                plain = FormatFlowed.Decode(plain, text.ContentType["delsp"]?.Equals("yes", StringComparison.OrdinalIgnoreCase) == true);
-            }
-
-            var innerAttachments = opened
-                ? parsed.Root.WalkOwn().Where(e => e.IsLeaf && (e.IsAttachment || (e.ContentId is not null && e.MediaType.StartsWith("image/", StringComparison.Ordinal))))
-                    .Select(e => new AttachmentInfo(Guid.Empty, e.PartPath, e.FileName, e.MediaType, e.BodyLength, e.ContentId, !e.IsAttachment || e.IsInline,
-                        VirusStatus.Unscanned)).ToList()
+            var layout = parsed.Layout;
+            var html = Read(() => layout.BodyHtml(raw, MaxContentTextBytes));
+            // Null when there is only HTML: the reader's page or a plain-text view makes the text of it.
+            var text = html is null || layout.HasPlainText ? Read(() => layout.BodyText(raw, MaxContentTextBytes)) : null;
+            var inner = opened
+                ? MessageFacts.Files(parsed, raw).Select(a => new AttachmentInfo(Guid.Empty, a.PartPath, a.FileName, a.ContentType, a.Size, a.ContentId, a.Inline,
+                    VirusStatus.Unscanned)).ToList()
                 : null;
-            return new MessageContent(Read(html), plain ?? (html is null ? SearchText.Clean(parsed.BodyText(raw, MaxContentTextBytes)) : null), cids, Read(calendar), smime,
-                innerAttachments);
+            return new MessageContent(html, text, cids, calendar is null ? null : Read(() => calendar.ReadText(raw, MaxContentTextBytes)), smime, inner);
         }
     }
 

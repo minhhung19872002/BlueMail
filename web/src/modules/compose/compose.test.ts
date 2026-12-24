@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { addMentioned, asGuid, mailtoAppUrl, mentionQuery, isValidAddress, parseMailto, parseRecipients, textToHtml, scheduleSuggestions, sendWarnings, toEditorHtml, stillMatches, toStoredHtml, uploadIdsIn, zonedToUtc } from "./compose";
+import { addMentioned, asGuid, mailtoAppUrl, mentionQuery, isValidAddress, parseMailto, parseRecipients, textToHtml, scheduleSuggestions, sendWarnings, toEditorHtml, stillMatches, toStoredHtml, picturesIn, quotedPicture, sentAsFiles, zonedToUtc } from "./compose";
 
 describe("addresses", () => {
   it("accepts international addresses (RFC 6531) and rejects broken ones", () => {
@@ -63,8 +63,32 @@ describe("inline images", () => {
   it("round-trips between editor blob URLs and cid references", () => {
     const stored = toStoredHtml(`<p>x</p><img src="blob:http://x/1" data-upload="${id}">`);
     expect(stored).toContain(`src="cid:${id}@upload"`);
-    expect(uploadIdsIn(stored)).toEqual([id]);
+    expect(picturesIn(stored)).toEqual([id]);
     expect(toEditorHtml(stored, () => "blob:http://x/2")).toContain('src="blob:http://x/2"');
+  });
+});
+
+describe("pictures of a quoted message (BUG-668)", () => {
+  const ref = "0123456789abcdef0123456789abcdef.1.2@part";
+  it("round-trip like uploads", () => {
+    const html = `<p><img src="cid:${ref}"></p>`;
+    expect(picturesIn(html)).toEqual([ref]);
+    expect(quotedPicture(ref)).toEqual({ messageId: "01234567-89ab-cdef-0123-456789abcdef", part: "1.2" });
+    const shown = toEditorHtml(html, () => "blob:http://x/3");
+    expect(shown).toContain('src="blob:http://x/3"');
+    expect(toStoredHtml(shown)).toContain(`src="cid:${ref}"`);
+    expect(toStoredHtml(toEditorHtml(html, () => undefined))).toContain(`src="cid:${ref}"`);
+    expect(quotedPicture("0123456789abcdef0123456789abcdef")).toBeNull();
+  });
+
+  it("are listed as files only in plain text, while the text still has them (BUG-667)", () => {
+    const file = (kind: "upload" | "part", inline: boolean, partPath: string | null = null) => ({
+      kind, uploadId: kind === "upload" ? "01234567-89ab-cdef-0123-456789abcdef" : null, messageId: kind === "part" ? "01234567-89ab-cdef-0123-456789abcdef" : null,
+      partPath, fileName: "x", contentType: "image/png", size: 1, inline,
+    });
+    const attachments = [file("upload", false), file("part", true, "1.2"), file("part", true, "1.3")];
+    expect(sentAsFiles({ attachments, html: `<img data-upload="${ref}">`, plainText: false })).toEqual([attachments[0]]);
+    expect(sentAsFiles({ attachments, html: `<img data-upload="${ref}">`, plainText: true })).toEqual([attachments[0], attachments[1]]);
   });
 });
 

@@ -147,6 +147,16 @@ public sealed class MailController(ISender mediator) : ControllerBase
         CancellationToken ct = default) =>
         ApiResponses.Ok(await mediator.Send(new GetMessageBodyQuery(mailboxId, id, showImages, showHtml), ct));
 
+    /// <summary>A picture inside a message, shown in the text that quotes it (bearer token: fetched by the app).</summary>
+    [HttpGet("messages/{id:guid}/picture")]
+    [SelfGuarded(Guarded)]
+    public async Task<IActionResult> Picture(Guid id, [FromQuery] Guid? mailboxId, [FromQuery] string? part, CancellationToken ct)
+    {
+        var (type, content) = await mediator.Send(new GetPictureQuery(mailboxId, id, part ?? ""), ct);
+        Response.Headers.ContentSecurityPolicy = "default-src 'none'; sandbox";
+        return File(content, type);
+    }
+
     [HttpGet("messages/{id:guid}/original")]
     [SelfGuarded(Guarded)]
     public async Task<ApiResponse<OriginalDto>> Original(Guid id, [FromQuery] Guid? mailboxId, CancellationToken ct) =>

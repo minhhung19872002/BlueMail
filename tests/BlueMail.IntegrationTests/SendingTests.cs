@@ -948,7 +948,8 @@ public class SendingTests(StackFixture stack)
         {
             state = new
             {
-                to = new[] { new { name = (string?)null, address = "mei@bluemail.test" } }, subject = "inline " + tag, html = "<p>x</p>",
+                to = new[] { new { name = (string?)null, address = "mei@bluemail.test" } }, subject = "inline " + tag,
+                html = $"<p><img src=\"cid:{i1:N}@upload\"><img src=\"cid:{i2:N}@upload\"></p>", // in the text: others are not sent (BUG-667)
                 attachments = new[] { File(i1, "i1.png", 30 * Mb, inline: true), File(i2, "i2.png", 30 * Mb, inline: true) },
             },
         });

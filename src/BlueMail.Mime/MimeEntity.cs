@@ -50,8 +50,8 @@ public sealed class MimeEntity
 
     public bool IsInline => ContentDisposition?.Value == "inline";
 
-    /// <summary>A whole message carried as a file (forward as attachment, .eml): message/rfc822 not marked inline.</summary>
-    public bool IsAttachedMessage => IsMessage && ContentDisposition?.Value != "inline";
+    /// <summary>A whole message carried as a file (forward as attachment, .eml), marked inline or not.</summary>
+    public bool IsAttachedMessage => IsMessage;
 
     /// <summary>Like <see cref="Walk"/> but an attached message is one entity: its own body and files are not this message's.</summary>
     public IEnumerable<MimeEntity> WalkOwn() => WalkOwn(true);
@@ -183,20 +183,22 @@ public sealed class MimeMessage
 
     public static MimeMessage Parse(byte[] data, MimeLimits? limits = null) => Parse(new MemoryStream(data, writable: false), limits);
 
-    /// <summary>Best body text: text/plain if present, else text/html converted to text.</summary>
+    /// <summary>What is text and what is a file.</summary>
+    public MessageLayout Layout => field ??= new MessageLayout(this);
+
+    /// <summary>
+    /// Whether the message carries a file the reader gets as a file (the organisation's rules "has an attachment"). One marked inline
+    /// was not counted, so such a rule was passed by marking it so (BUG-669).
+    /// </summary>
+    public bool HasFiles(Stream source) => Layout.Files(source, 2L * 1024 * 1024).Any(f => !f.Embedded);
+
+    /// <summary>Best body text: the text/plain parts, or text/html converted to text where there is none.</summary>
     public string BodyText(Stream source) => BodyText(source, long.MaxValue);
 
     /// <summary>The body as text, from at most <paramref name="maxBytes"/> of its decoded part.</summary>
     public string BodyText(Stream source, long maxBytes)
     {
-        var plain = Root.Walk().FirstOrDefault(e => e.IsLeaf && e.MediaType == "text/plain" && !e.IsAttachment);
-        if (plain is not null)
-        {
-            return plain.ReadText(source, maxBytes);
-        }
-
-        var html = Root.Walk().FirstOrDefault(e => e.IsLeaf && e.MediaType == "text/html" && !e.IsAttachment);
-        return html is null ? "" : HtmlToText.Convert(html.ReadText(source, maxBytes));
+        return Layout.BodyText(source, maxBytes);
     }
 }
 

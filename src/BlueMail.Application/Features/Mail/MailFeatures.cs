@@ -492,6 +492,26 @@ public sealed class TrustImageSenderHandler(MailboxOpener opener, PgMailStore st
 
 public sealed record OriginalDto(string Headers, string? AuthResults, long Size, string RawUrl);
 
+/// <summary>A picture inside a message, for the text that quotes it in the compose window (BUG-668).</summary>
+public sealed record GetPictureQuery(Guid? MailboxId, Guid MessageId, string Part) : IRequest<(string ContentType, Stream Content)>;
+
+public sealed class GetPictureHandler(MailboxOpener opener, PgMailStore store) : IRequestHandler<GetPictureQuery, (string ContentType, Stream Content)>
+{
+    public async Task<(string ContentType, Stream Content)> Handle(GetPictureQuery q, CancellationToken ct)
+    {
+        var access = await opener.OpenAsync(q.MailboxId, ct);
+        var part = await store.OpenPartAsync(access, q.MessageId, q.Part, ct) ?? throw AppException.NotFound("attachment_not_found");
+        var type = part.Info.ContentType.ToLowerInvariant();
+        if (part.Info.VirusStatus == VirusStatus.Infected || type is not ("image/png" or "image/jpeg" or "image/gif" or "image/webp"))
+        {
+            await part.Content.DisposeAsync();
+            throw AppException.NotFound("attachment_not_found");
+        }
+
+        return (type, part.Content);
+    }
+}
+
 public sealed record GetOriginalQuery(Guid? MailboxId, Guid MessageId) : IRequest<OriginalDto>;
 
 public sealed class GetOriginalHandler(MailboxOpener opener, PgMailStore store, SignedUrls signer, BmSettings settings) : IRequestHandler<GetOriginalQuery, OriginalDto>
