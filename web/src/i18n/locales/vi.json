@@ -578,6 +578,7 @@
     "linkPlaceholder": "https://…",
     "apply": "Áp dụng",
     "image": "Chèn ảnh",
+    "noPictures": "Chỗ này không lưu được ảnh, chỉ lưu được chữ và bảng.",
     "table": "Chèn bảng",
     "clearFormatting": "Bỏ định dạng",
     "font": {

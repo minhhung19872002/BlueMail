@@ -472,7 +472,7 @@ export function AppShell() {
           {vacationActive(vacation.data) && (
             // "While it is on there is a reminder at the top of the page" (PROMPT 6.8)
             <Alert className="bm-banner bm-vacation-banner" type="info" showIcon message={t("vacation.banner")} action={
-              <Button size="small" onClick={() => void rulesApi.saveVacation({ ...vacation.data!, enabled: false })
+              <Button size="small" onClick={() => void rulesApi.vacation().then((now) => rulesApi.saveVacation({ ...now, enabled: false }))
                 .then(() => qc.invalidateQueries({ queryKey: rulesKeys.vacation }))}>{t("vacation.turnOff")}</Button>
             } />
           )}

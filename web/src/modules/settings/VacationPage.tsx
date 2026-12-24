@@ -9,18 +9,17 @@ import { useUserFormat } from "../../session";
 import { MailEditor } from "../compose/LazyMailEditor";
 import { rulesApi, rulesKeys, type Vacation } from "./rulesApi";
 
-const noImages = async () => null;
-
 /** Out-of-office reply (PROMPT 6.8, RFC 3834): sent once per sender every few days, never to lists or automatic mail. */
 export function VacationPage() {
   const { t } = useTranslation();
   const { message } = App.useApp();
   const qc = useQueryClient();
   const tz = useUserFormat().timeZone;
-  const q = useQuery({ queryKey: rulesKeys.vacation, queryFn: rulesApi.vacation });
+  const q = useQuery({ queryKey: rulesKeys.vacation, queryFn: rulesApi.vacation, refetchOnMount: "always" });
   const [v, setV] = useState<Vacation | null>(null);
   const [error, setError] = useState<string | null>(null);
-  useEffect(() => { if (q.data && !v) setV(q.data); }, [q.data, v]);
+  // Not from an older copy: saving would bring its text and dates back (BUG-665).
+  useEffect(() => { if (q.data && !v && !q.isFetching) setV(q.data); }, [q.data, q.isFetching, v]);
   if (!v) return null;
 
   const save = async () => {
@@ -36,6 +35,12 @@ export function VacationPage() {
   const day = (s: string | null) => (s ? toPicker(s, tz) : null);
   const iso = (d: Dayjs | null, endOfDay: boolean) => (d ? (endOfDay ? dayEnd : dayStart)(d, tz) : null);
 
+  // Two options need both dates: left on without them they could be neither saved nor taken off (BUG-665).
+  const setDates = (d: Partial<Vacation>) => {
+    const next = { ...v, ...d };
+    setV(next.startAt && next.endAt ? next : { ...next, blockCalendar: false, declineInvitations: false });
+  };
+
   return (
     <section aria-labelledby="vacation-title" className="bm-settings-form">
       <Typography.Title level={4} id="vacation-title">{t("vacation.title")}</Typography.Title>
@@ -44,13 +49,13 @@ export function VacationPage() {
           aria-label={t("vacation.title")} />
         <Space wrap>
           <span>{t("vacation.from")}</span>
-          <DatePicker value={day(v.startAt)} onChange={(d) => setV({ ...v, startAt: iso(d, false) })} aria-label={t("vacation.from")} />
+          <DatePicker value={day(v.startAt)} onChange={(d) => setDates({ startAt: iso(d, false) })} aria-label={t("vacation.from")} />
           <span>{t("vacation.until")}</span>
-          <DatePicker value={day(v.endAt)} onChange={(d) => setV({ ...v, endAt: iso(d, true) })} aria-label={t("vacation.until")} />
+          <DatePicker value={day(v.endAt)} onChange={(d) => setDates({ endAt: iso(d, true) })} aria-label={t("vacation.until")} />
         </Space>
         <Input value={v.subject} maxLength={500} placeholder={t("vacation.subject")} aria-label={t("vacation.subject")} onChange={(e) => setV({ ...v, subject: e.target.value })} />
         <Card size="small">
-          <MailEditor initialHtml={v.html} onChange={(html) => setV((x) => (x ? { ...x, html } : x))} onImage={noImages} ariaLabel={t("vacation.message")} />
+          <MailEditor initialHtml={v.html} onChange={(html) => setV((x) => (x ? { ...x, html } : x))} ariaLabel={t("vacation.message")} />
         </Card>
         <Checkbox checked={v.onlyContacts} onChange={(e) => setV({ ...v, onlyContacts: e.target.checked })}>{t("vacation.onlyContacts")}</Checkbox>
         <Checkbox checked={v.onlyOrganization} onChange={(e) => setV({ ...v, onlyOrganization: e.target.checked })}>{t("vacation.onlyOrganization")}</Checkbox>
@@ -60,7 +65,7 @@ export function VacationPage() {
             <Checkbox checked={v.externalHtml != null} onChange={(e) => setV({ ...v, externalHtml: e.target.checked ? v.html : null })}>{t("vacation.outsideOwn")}</Checkbox>
             {v.externalHtml != null && (
               <Card size="small">
-                <MailEditor initialHtml={v.externalHtml} onChange={(html) => setV((x) => (x ? { ...x, externalHtml: html } : x))} onImage={noImages} ariaLabel={t("vacation.outsideMessage")} />
+                <MailEditor initialHtml={v.externalHtml} onChange={(html) => setV((x) => (x ? { ...x, externalHtml: html } : x))} ariaLabel={t("vacation.outsideMessage")} />
               </Card>
             )}
           </>

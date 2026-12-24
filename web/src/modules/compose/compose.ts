@@ -179,6 +179,14 @@ export function mentionQuery(textBefore: string): string | null {
   return m ? m[1]! : null;
 }
 
+/** Where a link typed by hand leads: surrounding spaces do not count, an e-mail address opens a new message (BUG-666). */
+export function linkHref(typed: string): string | null {
+  const s = typed.trim();
+  if (!s) return null;
+  if (/^(https?:|mailto:|tel:)/i.test(s)) return s;
+  return isValidAddress(s) ? `mailto:${s}` : `https://${s}`;
+}
+
 /** Recipients after a mention: the person joins To unless already in To, Cc or Bcc. */
 export function addMentioned(to: Recipient[], others: Recipient[], person: Recipient): Recipient[] {
   const a = person.address.toLowerCase();

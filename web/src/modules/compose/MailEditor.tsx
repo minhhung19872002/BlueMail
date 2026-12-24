@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Button, Divider, Dropdown, Input, Popover, Space, Tooltip } from "antd";
+import { App, Button, Divider, Dropdown, Input, Popover, Space, Tooltip } from "antd";
 import {
   AlignCenterOutlined, AlignLeftOutlined, AlignRightOutlined, BoldOutlined, ClearOutlined, FontColorsOutlined, FontSizeOutlined,
   ItalicOutlined, LinkOutlined, OrderedListOutlined, PictureOutlined, StrikethroughOutlined, TableOutlined, UnderlineOutlined,
@@ -15,7 +15,7 @@ import { Placeholder } from "@tiptap/extensions";
 import { useTranslation } from "react-i18next";
 import { emojis, fontFamilies, fontSizes, highlightColors, textColors } from "./editorPalette";
 import { type LinkPreview, composeApi, type Suggestion } from "./composeApi";
-import { mentionQuery } from "./compose";
+import { linkHref, mentionQuery, stillMatches } from "./compose";
 import { applyFormat, copyFormat, Subscript, Superscript, type CopiedFormat } from "./editorMarks";
 
 /** Image node that remembers which upload it came from (data-upload), so the stored HTML can use cid: references. */
@@ -31,8 +31,8 @@ const UploadImage = Image.extend({
 interface Props {
   initialHtml: string;
   onChange: (html: string) => void;
-  /** Uploads a pasted/dropped/picked image; returns the upload id and a displayable URL. */
-  onImage: (file: File) => Promise<{ id: string; url: string } | null>;
+  /** Uploads a pasted/dropped/picked image; returns the upload id and a displayable URL. Left out where pictures cannot be kept (signatures). */
+  onImage?: (file: File) => Promise<{ id: string; url: string } | null>;
   onReady?: (editor: Editor) => void;
   ariaLabel: string;
   /** Outlook "@mention": called with the person picked after typing "@name" (the compose window adds them to To). */
@@ -42,6 +42,9 @@ interface Props {
   /** Outlook default message font (CSS), shown while writing; the server applies it when sending. */
   defaultFont?: { family?: string; size?: string };
 }
+
+/** Copied HTML with words in it, not only a picture. */
+const hasText = (html: string) => !!new DOMParser().parseFromString(html, "text/html").body.textContent?.trim();
 
 interface MentionState {
   query: string;
@@ -54,6 +57,7 @@ interface MentionState {
 /** The message editor (PROMPT 6.4): TipTap with only free extensions; the browser's spell checker stays on. */
 export function MailEditor({ initialHtml, onChange, onImage, onReady, ariaLabel, onMention, onLinkPreview, defaultFont }: Props) {
   const { t } = useTranslation();
+  const { message } = App.useApp();
   const previewRef = useRef(onLinkPreview);
   previewRef.current = onLinkPreview;
   const [mention, setMention] = useState<MentionState | null>(null);
@@ -76,7 +80,8 @@ export function MailEditor({ initialHtml, onChange, onImage, onReady, ariaLabel,
     editorProps: {
       attributes: { class: "bm-editor", spellcheck: "true", "aria-label": ariaLabel, role: "textbox", "aria-multiline": "true" },
       handlePaste: (_view, event) => {
-        if (insertImages(event.clipboardData?.files)) return true;
+        // Office puts a picture of the copied cells or text beside them: the text is what was copied (BUG-662).
+        if (!hasText(event.clipboardData?.getData("text/html") ?? "") && insertImages(event.clipboardData?.files)) return true;
         previewLink(event.clipboardData?.getData("text/plain") ?? "");
         return false; // the link itself is pasted as usual
       },
@@ -105,10 +110,14 @@ export function MailEditor({ initialHtml, onChange, onImage, onReady, ariaLabel,
   // Suggestions for the typed name (the same directory and recent people as the To field).
   useEffect(() => {
     if (!mention) { setPeople([]); return; }
+    // Until the answer for what is typed now arrives, only people it still fits: Enter picked somebody else (BUG-663).
+    setPeople((prev) => prev.filter((p) => stillMatches(p, mention.query)));
+    setActive(0);
+    let current = true;
     const timer = window.setTimeout(() => {
-      void composeApi.suggest(mention.query).then((s) => { setPeople(s.filter((x) => x.kind !== "group").slice(0, 6)); setActive(0); }, () => setPeople([]));
+      void composeApi.suggest(mention.query).then((s) => { if (current) { setPeople(s.filter((x) => x.kind !== "group").slice(0, 6)); setActive(0); } }, () => { if (current) setPeople([]); });
     }, 150);
-    return () => window.clearTimeout(timer);
+    return () => { current = false; window.clearTimeout(timer); };
   }, [mention?.query]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const pickPerson = (person: Suggestion | undefined) => {
@@ -155,9 +164,15 @@ export function MailEditor({ initialHtml, onChange, onImage, onReady, ariaLabel,
   function insertImages(files: FileList | null | undefined): boolean {
     const images = [...(files ?? [])].filter((f) => f.type.startsWith("image/"));
     if (images.length === 0 || !editor) return false;
+    if (!onImage) {
+      void message.info(t("compose.noPictures"));
+      return true;
+    }
     for (const f of images) {
       void onImage(f).then((r) => {
-        if (r) editor.chain().focus().setImage({ src: r.url, alt: f.name }).updateAttributes("image", { "data-upload": r.id }).run();
+        // In one step: after inserting, the cursor is behind the picture and a change of "the selected image" met none, so the
+        // message kept this window's own blob: address and the recipient saw a broken picture (BUG-661).
+        if (r && !editor.isDestroyed) editor.chain().focus().insertContent({ type: "image", attrs: { src: r.url, alt: f.name, "data-upload": r.id } }).run();
       });
     }
     return true;
@@ -182,12 +197,12 @@ export function MailEditor({ initialHtml, onChange, onImage, onReady, ariaLabel,
           ))}
         </ul>
       )}
-      <Toolbar editor={editor} onPickImage={(files) => insertImages(files)} />
+      <Toolbar editor={editor} onPickImage={onImage && ((files) => insertImages(files))} />
     </div>
   );
 }
 
-function Toolbar({ editor, onPickImage }: { editor: Editor; onPickImage: (f: FileList | null) => void }) {
+function Toolbar({ editor, onPickImage }: { editor: Editor; onPickImage?: (f: FileList | null) => void }) {
   const { t } = useTranslation();
   const [link, setLink] = useState("");
   // Format Painter: formatting copied by the button, put on the next text selected with the mouse (Escape cancels).
@@ -300,8 +315,8 @@ function Toolbar({ editor, onPickImage }: { editor: Editor; onPickImage: (f: Fil
           <Space.Compact>
             <Input size="small" value={link} onChange={(e) => setLink(e.target.value)} placeholder={t("compose.linkPlaceholder")} aria-label={t("compose.link")} />
             <Button size="small" type="primary" onClick={() => {
-              const href = /^(https?:|mailto:|tel:)/i.test(link) ? link : `https://${link}`;
-              if (link.trim()) c().extendMarkRange("link").setLink({ href }).run();
+              const href = linkHref(link);
+              if (href) c().extendMarkRange("link").setLink({ href }).run();
               else c().unsetLink().run();
               setLink("");
             }}>{t("compose.apply")}</Button>
@@ -309,7 +324,7 @@ function Toolbar({ editor, onPickImage }: { editor: Editor; onPickImage: (f: Fil
         }>
           {b(t("compose.link"), <LinkOutlined />, editor.isActive("link"), () => setLink(editor.getAttributes("link").href ?? ""))}
         </Popover>
-        <Tooltip title={t("compose.image")}>
+        {onPickImage && <Tooltip title={t("compose.image")}>
           <Button size="small" type="text" icon={<PictureOutlined />} aria-label={t("compose.image")} onClick={() => {
             const input = document.createElement("input");
             input.type = "file";
@@ -318,7 +333,7 @@ function Toolbar({ editor, onPickImage }: { editor: Editor; onPickImage: (f: Fil
             input.onchange = () => onPickImage(input.files);
             input.click();
           }} />
-        </Tooltip>
+        </Tooltip>}
         <Popover trigger="click" content={
           <div className="bm-emoji-panel" role="group" aria-label={t("compose.emoji")}>
             {emojis.map((e) => (

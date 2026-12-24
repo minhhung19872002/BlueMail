@@ -20,6 +20,7 @@
 - Sau BUG-250..258: fuzz `smtp` 60 giây (seed 20261221), `imap` và `dkim` 90 giây (seed 20261222) sạch; interop DKIM với dkimpy 10/10.
 - Fuzz 17 đích × 240 giây với seed 20261221 sạch (2026-12-21, sau BUG-360..366, gồm MX đổi thứ tự feedback).
 - Fuzz 17 đích × 30 giây với seed 20261220 sạch (2026-12-20); e2e đủ bộ (trừ org-apps, migration-real) xanh ở 1366/375 px sau react-router 7.
+- BUG-661..666: ảnh chèn vào thư tới được người nhận, dán từ Excel ra bảng, @tên không nhắc nhầm người, quy tắc thẻ theo người gửi, trang trả lời tự động.
 - BUG-660: thư viết lúc mất mạng không mất khi phiên đăng nhập hết hạn.
 - BUG-655..659: hỏi trước khi xoá quy tắc, bật tự xoá thư, gộp danh bạ; rời trang hay đăng xuất không làm mất thư đang soạn; hai nút Đăng xuất làm như nhau.
 - BUG-643..654: quyền hộp thư chung không ghi đè nhau; web nói rõ lý do từ chối; hỏi lại trước việc không lấy lại được; tổ chức bị tạm khoá không dùng được web; hết vòng lặp đăng nhập khi hộp thư bị khoá; Ctrl+Enter chỉ gửi một lần; địa chỉ còn trong ô không bị bỏ sót; sửa cả chuỗi họp không làm mất các buổi trước.

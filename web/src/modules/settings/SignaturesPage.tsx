@@ -22,8 +22,6 @@ export function SignaturesPage() {
   );
 }
 
-const noImages = async () => null;
-
 function Signatures() {
   const { t } = useTranslation();
   const { message, modal } = App.useApp();
@@ -66,7 +64,7 @@ function Signatures() {
           <Space direction="vertical" className="bm-full">
             <Input value={edit.name} maxLength={200} placeholder={t("signatures.name")} aria-label={t("signatures.name")} onChange={(e) => setEdit({ ...edit, name: e.target.value })} />
             <Card size="small">
-              <MailEditor initialHtml={edit.html} onChange={(html) => setEdit((x) => (x ? { ...x, html } : x))} onImage={noImages} ariaLabel={t("signatures.content")} />
+              <MailEditor initialHtml={edit.html} onChange={(html) => setEdit((x) => (x ? { ...x, html } : x))} ariaLabel={t("signatures.content")} />
             </Card>
             <Checkbox checked={edit.isDefaultNew} onChange={(e) => setEdit({ ...edit, isDefaultNew: e.target.checked })}>{t("signatures.defaultNew")}</Checkbox>
             <Checkbox checked={edit.isDefaultReply} onChange={(e) => setEdit({ ...edit, isDefaultReply: e.target.checked })}>{t("signatures.defaultReply")}</Checkbox>
@@ -118,7 +116,7 @@ function Templates() {
             <Input value={edit.name} maxLength={200} placeholder={t("signatures.name")} aria-label={t("signatures.name")} onChange={(e) => setEdit({ ...edit, name: e.target.value })} />
             <Input value={edit.subject} maxLength={998} placeholder={t("compose.subject")} aria-label={t("compose.subject")} onChange={(e) => setEdit({ ...edit, subject: e.target.value })} />
             <Card size="small">
-              <MailEditor initialHtml={edit.html} onChange={(html) => setEdit((x) => (x ? { ...x, html } : x))} onImage={noImages} ariaLabel={t("signatures.content")} />
+              <MailEditor initialHtml={edit.html} onChange={(html) => setEdit((x) => (x ? { ...x, html } : x))} ariaLabel={t("signatures.content")} />
             </Card>
           </Space>
         </Modal>

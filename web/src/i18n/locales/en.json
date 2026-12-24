@@ -578,6 +578,7 @@
     "linkPlaceholder": "https://…",
     "apply": "Apply",
     "image": "Insert image",
+    "noPictures": "Pictures cannot be kept here. Text and tables can.",
     "table": "Insert table",
     "clearFormatting": "Remove formatting",
     "font": {
