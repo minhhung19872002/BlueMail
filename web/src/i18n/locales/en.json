@@ -2465,6 +2465,7 @@
     "startAfterDue": "The start date cannot be after the due date."
   },
   "quickSteps": {
+    "labelMissing": "A label this Quick Step uses is not in the open mailbox.",
     "title": "Quick Steps",
     "manage": "Manage Quick Steps…",
     "intro": "A Quick Step runs several actions on a conversation with one click, e.g. mark as read, add a label and archive.",

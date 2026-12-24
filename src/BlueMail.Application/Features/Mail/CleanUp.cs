@@ -1,5 +1,6 @@
 using System.Text;
 using BlueMail.Application.Common;
+using BlueMail.Domain.Mail;
 using BlueMail.MailStore;
 using BlueMail.Mime;
 using MediatR;
@@ -79,8 +80,11 @@ public sealed class FindRedundantHandler(MailboxOpener opener, PgMailStore store
     {
         var access = await opener.OpenAsync(q.MailboxId, ct);
         var thread = await store.GetThreadAsync(access, q.ThreadId, ct) ?? throw AppException.NotFound("thread_not_found");
+        // Mail in Trash and Spam is on its way out: a message only such a one quotes in full is not redundant. Both went to Trash, and the
+        // text was gone after 30 days (BUG-682).
+        var binned = (await store.InSystemLabelsAsync(access, thread.Messages.Select(m => m.Id).ToList(), [SystemLabels.Trash, SystemLabels.Spam], ct)).ToHashSet();
         var candidates = new List<CleanUpCandidate>();
-        foreach (var m in thread.Messages.TakeLast(MaxMessages))
+        foreach (var m in thread.Messages.Where(m => !binned.Contains(m.Id)).TakeLast(MaxMessages))
         {
             MessageContent? content;
             try

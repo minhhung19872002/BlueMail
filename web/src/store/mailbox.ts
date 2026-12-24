@@ -17,6 +17,12 @@ export const useMailbox = create<MailboxState>()(
   }),
 );
 
+/**
+ * Whether the person's own mailbox is open. Filters, blocked and safe senders and tasks belong to it alone: offered on mail of a shared
+ * mailbox they changed the person's own instead, and nobody was told (BUG-683).
+ */
+export const useOwnMailbox = (): boolean => useMailbox((s) => s.mailboxId === null);
+
 /** Paths that act on "the mailbox" and so carry the chosen one; signed content URLs and the mailbox list do not. */
 const scoped = /^\/api\/v1\/mail\/(?!mailboxes|p\/|img\/)/;
 

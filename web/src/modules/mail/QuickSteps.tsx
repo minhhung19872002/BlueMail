@@ -1,10 +1,11 @@
 import { useState } from "react";
 import { App, Button, Dropdown, Input, Modal, Select, Space, Tooltip, Typography } from "antd";
 import { DeleteOutlined, PlusOutlined, ThunderboltOutlined } from "@ant-design/icons";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import type { LabelSummary } from "../../api/types";
 import { useSaveSettings, useSettings, type QuickStep, type QuickStepAction } from "../settings/settingsApi";
+import { ownLabels } from "../settings/rulesApi";
 import { act, mailKeys, type MailAction, type Rows } from "./mailApi";
 
 /** Actions a Quick Step may contain (the server keeps the same list: reversible actions only). */
@@ -18,6 +19,14 @@ export const MaxActions = 5;
 /** True when running the step takes the conversation out of the list being read (so the reading pane closes). */
 export function leavesList(step: QuickStep): boolean {
   return step.actions.some((a) => a.action === "archive" || a.action === "trash" || a.action === "moveTo");
+}
+
+/**
+ * Whether every label the step names is there: it may be deleted since, or belong to another mailbox than the open one. Such a step ran
+ * as far as that label: the conversation was archived, say, and then there was no label to find it by (BUG-684).
+ */
+export function canRun(step: QuickStep, labels: LabelSummary[]): boolean {
+  return step.actions.every((a) => !needsLabel(a.action) || labels.some((l) => l.id === a.labelId));
 }
 
 /** Runs the actions in order on the conversations; stops at the first failure. */
@@ -55,7 +64,8 @@ export function QuickStepsMenu({ rows, labels, onLeft }: { rows: Rows; labels: L
     <>
       <Dropdown trigger={["click"]} menu={{
         items: [
-          ...steps.map((s) => ({ key: s.id, label: s.name })),
+          ...steps.map((s) => (canRun(s, labels) ? { key: s.id, label: s.name }
+            : { key: s.id, label: s.name, disabled: true, title: t("quickSteps.labelMissing") })),
           ...(steps.length > 0 ? [{ type: "divider" as const }] : []),
           { key: "__manage", label: t("quickSteps.manage") },
         ],
@@ -66,18 +76,22 @@ export function QuickStepsMenu({ rows, labels, onLeft }: { rows: Rows; labels: L
       }}>
         <Tooltip title={t("quickSteps.title")}><Button type="text" icon={<ThunderboltOutlined />} aria-label={t("quickSteps.title")} /></Tooltip>
       </Dropdown>
-      {managing && <QuickStepsEditor steps={steps} labels={labels} onClose={() => setManaging(false)} />}
+      {managing && <QuickStepsEditor steps={steps} onClose={() => setManaging(false)} />}
     </>
   );
 }
 
-function QuickStepsEditor({ steps, labels, onClose }: { steps: QuickStep[]; labels: LabelSummary[]; onClose: () => void }) {
+function QuickStepsEditor({ steps, onClose }: { steps: QuickStep[]; onClose: () => void }) {
   const { t } = useTranslation();
   const { message } = App.useApp();
   const save = useSaveSettings();
   const [draft, setDraft] = useState<QuickStep[]>(() => steps.map((s) => ({ ...s, actions: s.actions.map((a) => ({ ...a })) })));
   const [busy, setBusy] = useState(false);
-  const userLabels = labels.filter((l) => l.systemKey === null);
+  // Quick steps are the person's, for the own mailbox's labels: with those of an open shared mailbox they worked nowhere else.
+  const labels = useQuery(ownLabels);
+  const userLabels = (labels.data?.labels ?? []).filter((l) => l.systemKey === null);
+  // A label that is gone shows as not chosen, not as its number.
+  const chosen = (id: string | null) => (id && (!labels.data || userLabels.some((l) => l.id === id)) ? id : undefined);
   const update = (i: number, s: QuickStep) => setDraft((d) => d.map((x, j) => (j === i ? s : x)));
   const setAction = (i: number, k: number, a: QuickStepAction) =>
     update(i, { ...draft[i]!, actions: draft[i]!.actions.map((x, j) => (j === k ? a : x)) });
@@ -115,7 +129,7 @@ function QuickStepsEditor({ steps, labels, onClose }: { steps: QuickStep[]; labe
                   options={quickStepActions.map((x) => ({ value: x, label: t(`quickSteps.actions.${x}`) }))}
                   onChange={(v) => setAction(i, k, { action: v, labelId: needsLabel(v) ? a.labelId : null })} />
                 {needsLabel(a.action) && (
-                  <Select style={{ minInlineSize: 180 }} value={a.labelId ?? undefined} placeholder={t("quickSteps.label")} aria-label={t("quickSteps.label")}
+                  <Select style={{ minInlineSize: 180 }} value={chosen(a.labelId)} loading={labels.isPending} placeholder={t("quickSteps.label")} aria-label={t("quickSteps.label")}
                     options={userLabels.map((l) => ({ value: l.id, label: l.name }))} onChange={(v) => setAction(i, k, { ...a, labelId: v })} />
                 )}
                 <Button type="text" icon={<DeleteOutlined />} aria-label={t("quickSteps.removeAction")}

@@ -2465,6 +2465,7 @@
     "startAfterDue": "Ngày bắt đầu không được sau ngày hạn."
   },
   "quickSteps": {
+    "labelMissing": "Nhãn của Quick Step này không có trong hộp thư đang mở.",
     "title": "Quick Steps",
     "manage": "Quản lý Quick Steps…",
     "intro": "Quick Step làm nhiều thao tác trên một hội thoại bằng một lần bấm, ví dụ đánh dấu đã đọc, gắn nhãn rồi lưu trữ.",

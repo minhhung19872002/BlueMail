@@ -2258,6 +2258,14 @@ public class SendingTests(StackFixture stack)
         var redundant = (await Data(await ivan.GetAsync($"/api/v1/mail/threads/{threadId}/redundant"))).EnumerateArray().Select(x => x.GetGuid()).ToList();
         redundant.Should().Equal(messages[0]);
 
+        // BUG-682: the reply that quotes it is in Trash: with both there, the text was gone after 30 days.
+        async Task Do(string action) =>
+            (await ivan.PostAsJsonAsync("/api/v1/mail/actions", new { action, messageIds = new[] { messages[1] } })).EnsureSuccessStatusCode();
+        await Do("trash");
+        (await Data(await ivan.GetAsync($"/api/v1/mail/threads/{threadId}/redundant"))).GetArrayLength().Should().Be(0);
+        await Do("untrash");
+        (await Data(await ivan.GetAsync($"/api/v1/mail/threads/{threadId}/redundant"))).GetArrayLength().Should().Be(1);
+
         using var david = await Client("david@acme.test");
         (await david.GetAsync($"/api/v1/mail/threads/{threadId}/redundant")).StatusCode.Should().Be(HttpStatusCode.NotFound);
     }

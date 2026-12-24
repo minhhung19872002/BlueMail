@@ -5,7 +5,9 @@ import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { api } from "../../api/client";
 import type { LabelSummary, Me } from "../../api/types";
+import en from "../../i18n/locales/en.json";
 import { MeContext } from "../../session";
+import { useMailbox } from "../../store/mailbox";
 import { mailKeys } from "./mailApi";
 import { ThreadView } from "./ThreadView";
 import "../../i18n";
@@ -126,5 +128,26 @@ describe("ThreadView marks mail as read", () => {
     };
     expect(await menu("alias@x.test")).toEqual({ recall: true, block: false });
     expect(await menu("an@x.test")).toEqual({ recall: false, block: true });
+  }, 30_000);
+
+  it("offers rules, blocking and tasks for the own mailbox only (BUG-683)", async () => {
+    const entries = async (mailboxId: string | null) => {
+      useMailbox.setState({ mailboxId });
+      const { view } = await open("NEVER", [message("m1", true)]);
+      await settle(100);
+      const buttons = screen.getAllByLabelText("More");
+      fireEvent.click(buttons[buttons.length - 1]!);
+      await screen.findByText("Reply all", { selector: ".ant-dropdown-menu-title-content" });
+      const text = document.body.textContent ?? "";
+      view.unmount();
+      vi.restoreAllMocks();
+      return ["Block an@x.test", en.mail.rules.menu, en.tasks.addFromMail].map((x) => text.includes(x));
+    };
+    try {
+      expect(await entries(null)).toEqual([true, true, true]);
+      expect(await entries("box")).toEqual([false, false, false]);
+    } finally {
+      useMailbox.setState({ mailboxId: null });
+    }
   }, 30_000);
 });

@@ -6,6 +6,7 @@ import { useTranslation } from "react-i18next";
 import { ApiError } from "../../api/client";
 import { getBulkJob, mailKeys, startBulkJob } from "./mailApi";
 import { rulesApi } from "../settings/rulesApi";
+import { useOwnMailbox } from "../../store/mailbox";
 
 export type SweepMode = "all" | "allAndBlock" | "older";
 
@@ -24,6 +25,7 @@ export function SweepButton({ sender, inboxLabelId, onDone }: { sender: string; 
   const { message } = App.useApp();
   const qc = useQueryClient();
   const [open, setOpen] = useState(false);
+  const own = useOwnMailbox();
   const [mode, setMode] = useState<SweepMode>("all");
   const [busy, setBusy] = useState(false);
 
@@ -62,7 +64,7 @@ export function SweepButton({ sender, inboxLabelId, onDone }: { sender: string; 
         <Radio.Group value={mode} onChange={(e) => setMode(e.target.value as SweepMode)}>
           <Space direction="vertical">
             <Radio value="all">{t("mail.sweep.all")}</Radio>
-            <Radio value="allAndBlock">{t("mail.sweep.allAndBlock")}</Radio>
+            {own && <Radio value="allAndBlock">{t("mail.sweep.allAndBlock")}</Radio>}
             <Radio value="older">{t("mail.sweep.older")}</Radio>
           </Space>
         </Radio.Group>

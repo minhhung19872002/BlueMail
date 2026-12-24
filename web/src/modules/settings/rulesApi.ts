@@ -1,4 +1,5 @@
-import { api } from "../../api/client";
+import { api, apiFor } from "../../api/client";
+import type { Labels } from "../../api/types";
 
 // Filters, blocked senders, vacation reply and forwarding (docs/05-api.md, PROMPT 6.8).
 
@@ -89,6 +90,12 @@ export const rulesKeys = {
   vacation: ["vacation"] as const,
   forwarding: ["forwarding"] as const,
 };
+
+/**
+ * The labels a filter can name: those of the person's own mailbox, also while a shared one is open (BUG-683). Under
+ * mailKeys.labels, so it is read again with it; written out, as importing it here makes a circle.
+ */
+export const ownLabels = { queryKey: ["labels", "own"], queryFn: () => apiFor(null).get<Labels>("/api/v1/mail/labels") };
 
 export const rulesApi = {
   filters: () => api.get<Filter[]>("/api/v1/mail/filters"),

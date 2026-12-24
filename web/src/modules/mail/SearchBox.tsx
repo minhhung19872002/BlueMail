@@ -9,6 +9,7 @@ import { mailKeys } from "./mailApi";
 import { api } from "../../api/client";
 import type { Labels } from "../../api/types";
 import { composeApi, type Suggestion } from "../compose/composeApi";
+import { useOwnMailbox } from "../../store/mailbox";
 
 /** Search box with Gmail operators and an advanced form that writes the operators for you (PROMPT 6.7). */
 export function SearchBox() {
@@ -27,6 +28,7 @@ export function SearchBox() {
   // Suggestions while typing (PROMPT 6.7): recent searches, labels, contacts.
   const labels = useQuery({ queryKey: mailKeys.labels, queryFn: () => api.get<Labels>("/api/v1/mail/labels") });
   const mailboxId = labels.data?.mailboxId ?? "";
+  const own = useOwnMailbox();
   const [recent, setRecent] = useState<string[]>([]);
   const [contacts, setContacts] = useState<Suggestion[]>([]);
   const timer = useRef<number>(undefined);
@@ -94,9 +96,9 @@ export function SearchBox() {
         <Col span={24}><code className="bm-query" aria-live="polite">{built || "—"}</code></Col>
         <Col span={24}>
           <Space wrap>
-            <Button disabled={!built} onClick={() => { setOpen(false); navigate(`/settings/filters?criteria=${encodeURIComponent(built)}`); }}>
+            {own && <Button disabled={!built} onClick={() => { setOpen(false); navigate(`/settings/filters?criteria=${encodeURIComponent(built)}`); }}>
               {t("search.createFilter")}
-            </Button>
+            </Button>}
             <Button onClick={() => setForm(emptySearch)}>{t("search.clear")}</Button>
             <Button type="primary" icon={<SearchOutlined />} disabled={!built} onClick={() => go(built)}>{t("search.search")}</Button>
           </Space>

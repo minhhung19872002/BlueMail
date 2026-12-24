@@ -27,6 +27,7 @@ import { FollowUpCustom } from "../modules/tasks/FollowUpCustom";
 import { useMe, useUserFormat } from "../session";
 import { useUi, type Density, type ReadingPane, type ThemePreference } from "../store/ui";
 import { useAsk } from "../useAsk";
+import { useOwnMailbox } from "../store/mailbox";
 
 type Tab = "file" | "home" | "view" | "help";
 
@@ -169,6 +170,7 @@ export function Ribbon({ onToggleFolders, onToggleMyDay, myDay }: { onToggleFold
   // Outlook "Flag": flag now, or flag with a due date (a task in To Do linked to the message), or clear.
   const fmt = useUserFormat();
   const [customFollow, setCustomFollow] = useState(false);
+  const own = useOwnMailbox();
   const followUp = (dueDate: string | null, reminderAt: string | null = null) => {
     if (!target) return;
     const messages = target.messageIds;
@@ -182,9 +184,12 @@ export function Ribbon({ onToggleFolders, onToggleMyDay, myDay }: { onToggleFold
   };
   const flagMenu: MenuProps = {
     items: [
-      ...(["today", "tomorrow", "thisWeek", "nextWeek", "noDate"] as FollowUp[]).map((k) => ({ key: k, label: t(`mail.followUp.${k}`) })),
-      { key: "custom", label: t("mail.followUp.custom") },
-      { type: "divider" as const },
+      // A date makes a task, and tasks are about mail of the person's own mailbox.
+      ...(own ? [
+        ...(["today", "tomorrow", "thisWeek", "nextWeek", "noDate"] as FollowUp[]).map((k) => ({ key: k, label: t(`mail.followUp.${k}`) })),
+        { key: "custom", label: t("mail.followUp.custom") },
+        { type: "divider" as const },
+      ] : []),
       target?.starred ? { key: "clear", label: t("ribbon.unflag") } : { key: "flag", label: t("ribbon.flag") },
     ],
     onClick: ({ key }) => {

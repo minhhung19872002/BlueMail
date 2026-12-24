@@ -23,6 +23,7 @@ import { avatarColor, bothQueries, dateGroup, initials, senderParts, type DateGr
 import type { ListSort } from "../../api/types";
 import { useAsk } from "../../useAsk";
 import { holds, useMyAddresses } from "./useMyAddresses";
+import { useOwnMailbox } from "../../store/mailbox";
 
 export const dragType = "application/x-bluemail-threads";
 
@@ -52,6 +53,7 @@ export function ConversationList({ scope, systemKey, labels, title, openThreadId
   const { message, modal } = App.useApp();
   const me = useMe();
   const { mine } = useMyAddresses();
+  const own = useOwnMailbox();
   const fmt = useUserFormat();
   const qc = useQueryClient();
   const [cursors, setCursors] = useState<(string | null)[]>([null]);
@@ -193,11 +195,11 @@ export function ConversationList({ scope, systemKey, labels, title, openThreadId
         ] },
         { key: "view", label: t("mail.view"), children: [{ key: "newWindow", label: t("mail.openNewWindow") }] },
         // Outlook "Rules": a filter made from this conversation, finished in the filter editor.
-        { key: "rules", label: t("mail.rules.menu"), children: [
+        ...(own ? [{ key: "rules", label: t("mail.rules.menu"), children: [
           ...(sender ? [{ key: "rule:from", label: t("mail.rules.fromSender", { address: sender }) }] : []),
           ...(baseSubject(c.subject) ? [{ key: "rule:subject", label: t("mail.rules.withSubject") }] : []),
           { key: "rule:manage", label: t("mail.rules.manage") },
-        ] },
+        ] }] : []),
       ],
       onClick: ({ key }) => {
         const [k, arg] = key.split(/:(.*)/s) as [string, string | undefined];

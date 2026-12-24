@@ -37,6 +37,7 @@ import { contactsApi } from "../contacts/contactsApi";
 import { composeApi } from "../compose/composeApi";
 import { useCompose } from "../compose/composeStore";
 import { confidentialApi } from "./confidentialApi";
+import { useOwnMailbox } from "../../store/mailbox";
 
 interface Props {
   threadId: string;
@@ -56,6 +57,7 @@ export function ThreadView({ threadId, messageId: only = null, labels, systemKey
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [showOlder, setShowOlder] = useState(false);
   const { mine } = useMyAddresses();
+  const own = useOwnMailbox();
   const settings = useSettings();
   const userFmt = useUserFormat();
   const navigate = useNavigate();
@@ -216,7 +218,7 @@ export function ThreadView({ threadId, messageId: only = null, labels, systemKey
           // Outlook "Not Junk": back to the Inbox, and the offer to always trust the sender (safe senders).
           const sender = [...msgs].reverse().find((m) => m.message.from?.address)?.message.from?.address;
           void run("notSpam").then(() => {
-            if (!sender) return;
+            if (!sender || !own) return;
             modal.confirm({
               title: t("mail.notSpamTrust.title"), content: t("mail.notSpamTrust.body", { address: sender }),
               okText: t("mail.notSpamTrust.ok"), cancelText: t("mail.notSpamTrust.no"),
@@ -288,7 +290,7 @@ export function ThreadView({ threadId, messageId: only = null, labels, systemKey
                 await qc.invalidateQueries({ queryKey: mailKeys.thread(threadId) });
                 await qc.invalidateQueries({ queryKey: mailKeys.lists });
                 message.success(t("mail.cleanUp.done", { count: ids.length }));
-              }, () => void message.error(t("errors.actionFailed")));
+              }).catch(() => void message.error(t("errors.actionFailed")));
               return;
             }
             if (key === "reportPhishing") {
@@ -385,6 +387,7 @@ function MessageItem({ m, open, toggle, inSpam, fromHere, onlyOne, onKeepUnread,
   const { t } = useTranslation();
   const me = useMe();
   const { mine } = useMyAddresses();
+  const own = useOwnMailbox();
   const fmt = useUserFormat();
   const { message, modal } = App.useApp();
   const [showImages, setShowImages] = useState(false);
@@ -430,27 +433,29 @@ function MessageItem({ m, open, toggle, inSpam, fromHere, onlyOne, onKeepUnread,
       { type: "divider" },
       { key: "deleteOne", label: t("mail.deleteThisMessage") },
       { key: "unreadFromHere", label: t("mail.markUnreadFromHere") },
-      { key: "toTask", label: t("tasks.addFromMail") },
+      ...(own ? [{ key: "toTask", label: t("tasks.addFromMail") }] : []),
       // Outlook "Recall This Message", on mail this user sent.
       ...(holds(mine, sender) ? [{ key: "recall", label: t("mail.recall.menu") }, { key: "resend", label: t("mail.resend") }] : []),
       { type: "divider" },
       { key: "print", label: t("mail.printMessage") },
       { key: "newWindow", label: t("mail.openNewWindow") },
       { key: "customize", label: t("mail.customizeActions") },
-      { key: "rules", label: t("mail.rules.menu"), children: [
+      ...(own ? [{ key: "rules", label: t("mail.rules.menu"), children: [
         ...(sender ? [{ key: "rule:from", label: t("mail.rules.fromSender", { address: sender }) }] : []),
         ...(baseSubject(msg.subject) ? [{ key: "rule:subject", label: t("mail.rules.withSubject") }] : []),
         { key: "rule:manage", label: t("mail.rules.manage") },
-      ] },
+      ] }] : []),
       { key: "original", label: t("mail.showOriginal") },
       { key: "eml", label: <a href={m.rawUrl} download>{t("mail.downloadEml")}</a> },
       ...(sender && !holds(mine, sender) ? [
         // Outlook "Add to Outlook contacts".
         { key: "addContact", label: t("mail.addContact", { address: sender }) },
-        // Outlook Junk > "Never Block Sender".
-        { key: "safe", label: t("mail.safeSender", { address: sender }) },
-        { key: "safeDomain", label: t("mail.safeDomain", { domain: "@" + sender.slice(sender.lastIndexOf("@") + 1) }) },
-        { key: "block", danger: true, label: t("mail.blockSender", { address: sender }) },
+        ...(own ? [
+          // Outlook Junk > "Never Block Sender".
+          { key: "safe", label: t("mail.safeSender", { address: sender }) },
+          { key: "safeDomain", label: t("mail.safeDomain", { domain: "@" + sender.slice(sender.lastIndexOf("@") + 1) }) },
+          { key: "block", danger: true, label: t("mail.blockSender", { address: sender }) },
+        ] : []),
       ] : []),
     ],
     onClick: ({ key }) => {

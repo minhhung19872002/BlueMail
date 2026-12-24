@@ -31,4 +31,20 @@ describe("QuickStepsMenu", () => {
     expect(post).toHaveBeenCalledTimes(2);
     await waitFor(() => expect(again).toHaveBeenCalledWith({ queryKey: mailKeys.lists }));
   }, 30_000);
+
+  it("does not start a step whose label is gone or of another mailbox (BUG-684)", async () => {
+    vi.spyOn(api, "get").mockResolvedValue({ quickSteps: [
+      { id: "s1", name: "Filed", actions: [{ action: "archive", labelId: null }, { action: "addLabel", labelId: "gone" }] },
+      { id: "s2", name: "Kept", actions: [{ action: "addLabel", labelId: "l1" }] }], theme: "SYSTEM", density: "DEFAULT", readingPane: "RIGHT", textSize: "MEDIUM" });
+    const post = vi.spyOn(api, "post").mockResolvedValue({});
+    const me = { email: "me@x.test", locale: "en", timeZone: "UTC", hourCycle: null, weekStart: 1, permissions: [], domains: [] } as unknown as Me;
+    render(<MemoryRouter><QueryClientProvider client={new QueryClient()}><App><MeContext.Provider value={me}>
+      <QuickStepsMenu rows={{ threadIds: ["t1"] } as never} labels={[{ id: "l1", systemKey: null, name: "L1" }] as never} onLeft={() => undefined} /></MeContext.Provider></App></QueryClientProvider></MemoryRouter>);
+    await waitFor(() => expect(api.get).toHaveBeenCalled());
+    fireEvent.click(screen.getByLabelText(en.quickSteps.title));
+    fireEvent.click(await screen.findByText("Filed"));
+    fireEvent.click(screen.getByText("Kept"));
+    await screen.findByText(en.quickSteps.done.replace("{name}", "Kept"));
+    expect(post.mock.calls.map(([, b]) => (b as { action: string }).action)).toEqual(["addLabel"]);
+  }, 30_000);
 });

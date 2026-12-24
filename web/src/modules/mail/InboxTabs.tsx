@@ -8,6 +8,7 @@ import { act, mailKeys, type Rows } from "./mailApi";
 import { noActions, rulesApi, rulesKeys } from "../settings/rulesApi";
 import type { Category } from "../settings/settingsApi";
 import { holds, useMyAddresses } from "./useMyAddresses";
+import { useOwnMailbox } from "../../store/mailbox";
 
 /** Who wrote last, other than the person: a rule for one's own address, after answering, sorted nothing of the sender's (BUG-664). */
 export const lastSender = (addresses: string[], mine: string[]): string[] =>
@@ -22,6 +23,7 @@ export function InboxTabs({ categories, active, labels, onChange }: { categories
   const { message, modal } = App.useApp();
   const qc = useQueryClient();
   const { mine } = useMyAddresses();
+  const own = useOwnMailbox();
   const labelOf = (c: Category) => labels.find((l) => l.systemKey === `CATEGORY_${c}`);
 
   const senders = (rows: Rows): string[] => {
@@ -45,7 +47,7 @@ export function InboxTabs({ categories, active, labels, onChange }: { categories
       void act({ action: "moveTo", ...rows, labelId: to.id, fromLabelId: from?.id })
         .then(() => qc.invalidateQueries({ queryKey: mailKeys.lists }))
         .then(() => {
-          if (who.length === 0) return;
+          if (who.length === 0 || !own) return;
           modal.confirm({
             title: t("tabs.ruleTitle", { tab: t(`filters.cat.${target}`) }),
             content: t("tabs.ruleBody", { senders: who.join(", ") }),

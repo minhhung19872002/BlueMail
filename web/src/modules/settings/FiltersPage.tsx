@@ -4,11 +4,9 @@ import { Alert, App, Button, Checkbox, Empty, Input, List, Modal, Progress, Sele
 import { ArrowDownOutlined, ArrowUpOutlined, DeleteOutlined, DownloadOutlined, EditOutlined, PlusOutlined, UploadOutlined } from "@ant-design/icons";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { api, ApiError } from "../../api/client";
-import type { Labels } from "../../api/types";
-import { mailKeys } from "../mail/mailApi";
+import { ApiError } from "../../api/client";
 import { userLabels } from "../mail/labels";
-import { hasAction, noActions, rulesApi, rulesKeys, type Filter, type FilterActions, type FilterJob } from "./rulesApi";
+import { hasAction, noActions, rulesApi, rulesKeys, type Filter, type FilterActions, type FilterJob, ownLabels } from "./rulesApi";
 import { useSaveSettings, useSettings } from "./settingsApi";
 import { useOnce } from "../../useOnce";
 
@@ -123,7 +121,7 @@ function Filters() {
 
 function ActionSummary({ f }: { f: Filter }) {
   const { t } = useTranslation();
-  const labels = useQuery({ queryKey: mailKeys.labels, queryFn: () => api.get<Labels>("/api/v1/mail/labels") });
+  const labels = useQuery(ownLabels);
   const a = f.actions;
   const parts = [
     a.skipInbox && t("filters.a.skipInbox"), a.markRead && t("filters.a.markRead"), a.star && t("filters.a.star"),
@@ -145,7 +143,7 @@ function FilterEditor({ value, onClose, onSaved }: { value: Editing; onClose: ()
   const [job, setJob] = useState<FilterJob | null>(null);
   const [saved, setSaved] = useState(false);
   const timer = useRef<number | null>(null);
-  const labels = useQuery({ queryKey: mailKeys.labels, queryFn: () => api.get<Labels>("/api/v1/mail/labels") });
+  const labels = useQuery(ownLabels);
   const forwarding = useQuery({ queryKey: rulesKeys.forwarding, queryFn: rulesApi.forwarding });
   const a = edit.actions;
   const set = (patch: Partial<FilterActions>) => setEdit((e) => ({ ...e, actions: { ...e.actions, ...patch } }));
