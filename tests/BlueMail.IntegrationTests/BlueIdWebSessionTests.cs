@@ -223,6 +223,20 @@ public sealed class BlueIdWebSessionTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task A_revocation_is_remembered_as_long_as_a_web_cookie_lives()
+    {
+        // BUG-671 (BlueID BUG-177): the cookie lives 14 days, revocations were forgotten after 75 minutes (the package's default).
+        var services = stack.BlueIdApi.Services;
+        var cookie = services.GetRequiredService<Microsoft.Extensions.Options.IOptionsMonitor<Microsoft.AspNetCore.Authentication.Cookies.CookieAuthenticationOptions>>()
+            .Get("bm-web").ExpireTimeSpan;
+        cookie.Should().BeGreaterThan(TimeSpan.FromDays(1));
+        var sub = Guid.NewGuid().ToString();
+        await services.GetRequiredService<BlueID.AspNetCore.IBlueIdRevocations>().RevokeUserAsync("t", sub, DateTimeOffset.UtcNow, "user_disabled", default);
+        var kept = await services.GetRequiredService<StackExchange.Redis.IConnectionMultiplexer>().GetDatabase().KeyTimeToLiveAsync("bm:bid:rev:user:" + sub);
+        kept.Should().NotBeNull().And.BeGreaterThan(cookie);
+    }
+
+    [Fact]
     public async Task Back_channel_logout_ends_the_web_session()
     {
         var (web, who) = await SignInAsync();

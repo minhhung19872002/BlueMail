@@ -24,6 +24,8 @@ public static class BlueIdServices
             o.KeyId = blueId.KeyId;
             o.PrivateKeyPem = blueId.PrivateKeyPem;
             o.EventBearerToken = blueId.EventBearerToken;
+            // Longer than the web cookie (14 days), which is checked against them too; the package forgot them after 75 minutes (BUG-671).
+            o.RevocationRetention = TimeSpan.FromDays(31);
             o.BackchannelHandler = BlueIdHttp.CreateHandler(blueId);
         });
         services.AddMemoryCache();
