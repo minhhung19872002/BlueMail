@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 import { App } from "antd";
+import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { ApiError } from "../api/client";
 import { failureText } from "../api/failure";
@@ -14,6 +15,7 @@ const unreachable = (e: unknown) => e instanceof TypeError && /^failed to fetch$
 export function UnhandledFailures() {
   const { t } = useTranslation();
   const { message } = App.useApp();
+  const qc = useQueryClient();
   useEffect(() => {
     const on = (event: PromiseRejectionEvent) => {
       const e: unknown = event.reason;
@@ -24,5 +26,14 @@ export function UnhandledFailures() {
     window.addEventListener("unhandledrejection", on);
     return () => window.removeEventListener("unhandledrejection", on);
   }, [message, t]);
+  // Lists show nothing when they could not be loaded, which reads as "there is nothing": no legal holds, a free calendar (BUG-604).
+  // Only failures of the server or the way to it: that something does not exist or is not allowed, the page asked about on purpose.
+  useEffect(() => qc.getQueryCache().subscribe((event) => {
+    if (event.type !== "updated" || event.action.type !== "error" || event.query.state.data !== undefined) return;
+    const e: unknown = event.action.error;
+    if (unreachable(e) || (e instanceof ApiError && (e.status >= 500 || e.status === 429))) {
+      void message.warning({ key: "load-failure", content: t("errors.loadPart") });
+    }
+  }), [qc, message, t]);
   return null;
 }

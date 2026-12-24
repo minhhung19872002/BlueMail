@@ -11,6 +11,8 @@
     "loadProfile": "Không tải được tài khoản của bạn. Vui lòng tải lại trang.",
     "generic": "Đã có lỗi xảy ra. Vui lòng thử lại.",
     "actionFailed": "Thao tác chưa thực hiện được. Vui lòng thử lại.",
+    "loadPart": "Một phần của trang chưa tải được nên có thể còn thiếu. Hãy thử lại sau ít phút.",
+    "loadBody": "Chưa tải được nội dung thư này.",
     "loadList": "Không tải được danh sách hội thoại.",
     "loadThread": "Không tải được hội thoại này. Có thể nó đã bị xoá.",
     "partFailed": "Không tải được phần này",
@@ -427,6 +429,7 @@
     "revoked": "Đã đăng xuất thiết bị."
   },
   "common": {
+    "retry": "Thử lại",
     "actions": "Thao tác",
     "rangeOfTotal": "{from}–{to} trên {total}",
     "create": "Tạo",

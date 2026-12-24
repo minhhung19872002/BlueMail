@@ -546,6 +546,11 @@ function MessageItem({ m, open, toggle, inSpam, fromHere, onlyOne, onChanged }: 
         </div>
       )}
       {body.isPending && <Spin />}
+      {/* Without this a message whose text could not be loaded looked like an empty one (BUG-604). */}
+      {body.isError && (
+        <Alert className="bm-banner" type="warning" showIcon message={t("errors.loadBody")}
+          action={<Button size="small" onClick={() => void body.refetch()}>{t("common.retry")}</Button>} />
+      )}
       {body.data?.hasRemoteImages && !body.data.remoteImagesShown && (
         <Alert className="bm-banner" type="info" message={t(body.data.smime?.mayBeAltered ? "mail.imagesBlockedEncrypted" : "mail.imagesBlocked")} action={
           !body.data.smime?.mayBeAltered && (

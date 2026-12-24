@@ -11,6 +11,8 @@
     "loadProfile": "Your account could not be loaded. Please reload the page.",
     "generic": "Something went wrong. Please try again.",
     "actionFailed": "That didn't work. Please try again.",
+    "loadPart": "Part of this page could not be loaded, so it may be incomplete. Try again in a moment.",
+    "loadBody": "The text of this message could not be loaded.",
     "loadList": "The conversations could not be loaded.",
     "loadThread": "This conversation could not be loaded. It may have been deleted.",
     "partFailed": "This part could not be loaded",
@@ -427,6 +429,7 @@
     "revoked": "The device was signed out."
   },
   "common": {
+    "retry": "Try again",
     "actions": "Actions",
     "rangeOfTotal": "{from}–{to} of {total}",
     "create": "Create",
