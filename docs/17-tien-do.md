@@ -20,6 +20,8 @@
 - Sau BUG-250..258: fuzz `smtp` 60 giây (seed 20261221), `imap` và `dkim` 90 giây (seed 20261222) sạch; interop DKIM với dkimpy 10/10.
 - Fuzz 17 đích × 240 giây với seed 20261221 sạch (2026-12-21, sau BUG-360..366, gồm MX đổi thứ tự feedback).
 - Fuzz 17 đích × 30 giây với seed 20261220 sạch (2026-12-20); e2e đủ bộ (trừ org-apps, migration-real) xanh ở 1366/375 px sau react-router 7.
+- BUG-586: chuỗi họp dài giữ phòng qua mốc một năm.
+- BUG-582..585: hai yêu cầu cùng lúc nhận "thử lại" (503) thay vì lỗi máy chủ; tạm ẩn thư trong hộp dùng chung theo lần chọn sau cùng; gộp danh bạ không mất dấu sao, tên, địa chỉ.
 - BUG-578..581: thư mã hoá S/MIME không lộ người nhận Bcc và không còn mất mã hoá khi tổ chức có chân thư bắt buộc; hai người lưu cài đặt cùng lúc nhận "đọc lại" thay vì lỗi máy chủ.
 - BUG-573..577: đổi khoá DKIM trong một bước, tên miền có phòng họp không xoá được, gỡ tên miền có nhật ký, chạy lại việc chuyển lịch bỏ đúng buổi đã huỷ.
 - BUG-568..572: bản xuất dữ liệu cá nhân đủ thư tạm ẩn, lịch, việc, mẫu; luật không có từ nào để tìm bị từ chối thay vì khớp mọi thư.

@@ -7,6 +7,7 @@
   "error.email_taken": "Địa chỉ này đã được sử dụng.",
   "error.forbidden": "Bạn không được phép thực hiện thao tác này.",
   "error.internal_error": "Hệ thống gặp sự cố. Vui lòng thử lại.",
+  "error.try_again": "Có thay đổi khác vừa diễn ra cùng lúc. Vui lòng thử lại.",
   "error.invalid_characters": "Yêu cầu chứa ký tự không được phép.",
   "error.invalid_email": "Địa chỉ thư không hợp lệ.",
   "error.invalid_format": "Giá trị không đúng định dạng.",

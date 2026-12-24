@@ -25,6 +25,7 @@ public sealed class PeriodicJobs(IServiceScopeFactory scopes, ILogger<PeriodicJo
     public const string BlueIdDirectoryId = "blueid-directory-sync";
     public const string UploadsId = "mail-collect-uploads";
     public const string LogsId = "logs-retention";
+    public const string RoomsId = "calendar-room-series";
 
     /// <summary>Sign-ins (IMAP/SMTP, with the address they came from) are kept this long (docs/00 D53).</summary>
     public const int LoginEventDays = 90;
@@ -102,6 +103,24 @@ public sealed class PeriodicJobs(IServiceScopeFactory scopes, ILogger<PeriodicJo
     {
         await using var scope = scopes.CreateAsyncScope();
         await scope.ServiceProvider.GetRequiredService<Features.Compliance.PersonalDataEraser>().EraseTenantAsync(BlueMail.Infrastructure.Configuration.BlueIdKeys.Of(tid), ct);
+    }
+
+    /// <summary>Series that go on past the year their rooms were booked for keep them (BUG-586).</summary>
+    [DisableConcurrentExecution(timeoutInSeconds: 600)]
+    [AutomaticRetry(Attempts = 2)]
+    public async Task ExtendRoomBookingsAsync(CancellationToken ct)
+    {
+        await using var scope = scopes.CreateAsyncScope();
+        var (added, failed) = await scope.ServiceProvider.GetRequiredService<Features.Calendar.RoomBooker>().ExtendAsync(ct);
+        foreach (var (id, ex) in failed)
+        {
+            log.LogError(ex, "The rooms of series {Event} could not be booked further; the others were, this one again tomorrow", id);
+        }
+
+        if (added > 0)
+        {
+            log.LogInformation("Booked {Count} more times for the rooms of long series", added);
+        }
     }
 
     /// <summary>Outlook "AutoArchive": for every user who turned it on, old read Inbox mail is archived.</summary>
@@ -582,6 +601,7 @@ public static class JobsRegistration
         jobs.AddOrUpdate<PeriodicJobs>(PeriodicJobs.BlobsId, j => j.CollectBlobsAsync(CancellationToken.None), "35 * * * *");
         jobs.AddOrUpdate<PeriodicJobs>(PeriodicJobs.UploadsId, j => j.CollectUploadsAsync(CancellationToken.None), "45 * * * *");
         jobs.AddOrUpdate<PeriodicJobs>(PeriodicJobs.LogsId, j => j.PruneLogsAsync(CancellationToken.None), "25 3 * * *");
+        jobs.AddOrUpdate<PeriodicJobs>(PeriodicJobs.RoomsId, j => j.ExtendRoomBookingsAsync(CancellationToken.None), "40 3 * * *");
         jobs.AddOrUpdate<PeriodicJobs>(PeriodicJobs.DomainsId, j => j.CheckDomainsAsync(CancellationToken.None), "*/30 * * * *");
         jobs.AddOrUpdate<PeriodicJobs>(PeriodicJobs.AutoArchiveId, j => j.AutoArchiveAsync(CancellationToken.None), "15 * * * *");
         jobs.AddOrUpdate<PeriodicJobs>(PeriodicJobs.BlueIdDirectoryId, j => j.SyncBlueIdDirectoryAsync(CancellationToken.None), "*/5 * * * *");

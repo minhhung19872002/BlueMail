@@ -2,6 +2,8 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using BlueMail.IntegrationTests.Infrastructure;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace BlueMail.IntegrationTests;
 
@@ -26,6 +28,58 @@ public class RoomTests(StackFixture stack)
 
     private static string RoomAnswer(JsonElement e, string room) =>
         e.GetProperty("attendees").EnumerateArray().Single(a => a.GetProperty("address").GetString() == room).GetProperty("response").GetString()!;
+
+    /// <summary>
+    /// BUG-586: a series held its room for the year after it was saved and nothing went on from there, so a weekly meeting lost the room
+    /// to anyone while its guests still read "accepted".
+    /// </summary>
+    [Fact]
+    public async Task A_long_series_keeps_its_room_as_time_goes_by()
+    {
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        var room = $"dai-{tag}@bluemail.test";
+        using var tuan = await Client("tuan@bluemail.test");
+        using var hoa = await Client("hoa@bluemail.test");
+        var tenant = (await Data(await tuan.GetAsync("/api/v1/me"))).GetProperty("tenantId").GetGuid();
+        await stack.AddResourceAccountAsync(tenant, "ROOM", room, "Phòng dài " + tag, 8, null);
+        var start = new DateTimeOffset(DateTimeOffset.UtcNow.UtcDateTime.Date.AddDays(2).AddHours(3), TimeSpan.Zero);
+        var series = await Data(await tuan.PostAsJsonAsync("/api/v1/calendar/events", new
+        {
+            summary = "Giao ban " + tag, location = (string?)null, description = (string?)null, start, end = start.AddHours(1), allDay = false, timeZone = "Asia/Ho_Chi_Minh",
+            recurrenceRule = "FREQ=WEEKLY", attendees = new[] { new { name = (string?)null, address = room } }, reminderMinutes = (int?)null,
+        }));
+        RoomAnswer(series, room).Should().Be("ACCEPTED");
+        var id = series.GetProperty("id").GetGuid();
+
+        async Task<T> Db<T>(Func<BlueMail.Infrastructure.Persistence.BlueMailDbContext, Task<T>> act)
+        {
+            await using var scope = stack.ApiScope();
+            return await act(scope.ServiceProvider.GetRequiredService<BlueMail.Infrastructure.Persistence.BlueMailDbContext>());
+        }
+
+        Task<List<DateTimeOffset>> Held() => Db(db => db.RoomBookings.IgnoreQueryFilters().Where(b => b.EventId == id).OrderBy(b => b.StartAt).Select(b => b.StartAt).ToListAsync());
+        var all = await Held();
+        all.Count.Should().BeInRange(51, 53);
+
+        // As if saved ten months ago; meanwhile someone booked the room for one of the later weeks.
+        await Db(db => db.RoomBookings.IgnoreQueryFilters().Where(b => b.EventId == id && b.StartAt > start.AddDays(60)).ExecuteDeleteAsync());
+        var taken = all[20];
+        RoomAnswer(await Data(await hoa.PostAsJsonAsync("/api/v1/calendar/events", Meeting("Chen " + tag, taken, 60, room))), room).Should().Be("ACCEPTED");
+        for (var i = 0; i < 2; i++)
+        {
+            await using var scope = stack.ApiScope();
+            await scope.ServiceProvider.GetRequiredService<BlueMail.Application.Jobs.PeriodicJobs>().ExtendRoomBookingsAsync(default);
+            (await Held()).Should().Equal(all.Where(t => t != taken), "every week again, but the one someone else has");
+        }
+
+        (await tuan.DeleteAsync($"/api/v1/calendar/events/{id}")).EnsureSuccessStatusCode();
+        await using (var scope = stack.ApiScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<BlueMail.Application.Jobs.PeriodicJobs>().ExtendRoomBookingsAsync(default);
+        }
+
+        (await Held()).Should().BeEmpty("a deleted meeting holds no room");
+    }
 
     [Fact]
     public async Task A_room_accepts_when_free_declines_when_taken_and_is_never_booked_twice_at_once()

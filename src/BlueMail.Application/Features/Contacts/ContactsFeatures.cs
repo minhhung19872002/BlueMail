@@ -1,4 +1,3 @@
-using System.Net.Mail;
 using System.Text;
 using System.Text.Json;
 using BlueMail.Application.Common;
@@ -35,27 +34,36 @@ public static class ContactMapping
         Nickname = c.Nickname, Manager = c.Manager, Anniversary = c.Anniversary, Favorite = c.IsFavorite,
     };
 
+    public const int MaxEmails = 20, MaxPhones = 20, MaxAddresses = 10, MaxNotes = 10_000;
+
+    /// <summary>
+    /// The address alone, or null when it is none: "Bob &lt;bob@x&gt;" was kept whole, and no lookup ever found it (BUG-585).
+    /// Quoted local parts, which the rest of BlueMail refuses, stay as they came: an address book holds what people have.
+    /// </summary>
+    public static string? PlainAddress(string? s) => EmailAddress.TryParse(s, out _) ? s!.Trim()
+        : System.Net.Mail.MailAddress.TryCreate(s?.Trim(), out var m) ? m.Address : null;
+
     /// <summary>Writes the card's fields onto the row (and the lower-cased address keys used for lookups).</summary>
     public static void Apply(Contact c, ContactCard card)
     {
-        var emails = card.Emails.Where(e => MailAddress.TryCreate(e.Value.Trim(), out _))
-            .Select(e => e with { Value = e.Value.Trim(), Label = Clip(e.Label, 50) }).DistinctBy(e => e.Value.ToLowerInvariant()).Take(20).ToList();
+        var emails = card.Emails.Select(e => (Address: PlainAddress(e.Value), e.Label)).Where(e => e.Address is not null)
+            .Select(e => new LabeledValue(e.Address!, Clip(e.Label, 50))).DistinctBy(e => e.Value.ToLowerInvariant()).Take(MaxEmails).ToList();
         var phones = card.Phones.Where(p => p.Value.Trim().Length is > 0 and <= 50).Select(p => p with { Value = p.Value.Trim(), Label = Clip(p.Label, 50) })
-            .DistinctBy(p => p.Value).Take(20).ToList();
+            .DistinctBy(p => p.Value).Take(MaxPhones).ToList();
         c.DisplayName = Clip(card.DisplayName.Trim(), 300) is { Length: > 0 } n ? n : emails.FirstOrDefault()?.Value ?? "";
         c.Emails = JsonSerializer.Serialize(emails, Json);
         c.Phones = JsonSerializer.Serialize(phones, Json);
         c.EmailKeys = emails.Select(e => e.Value.ToLowerInvariant()).ToList();
         c.Org = Clip(card.Org?.Trim(), 300);
         c.Title = Clip(card.Title?.Trim(), 300);
-        c.Notes = Clip(card.Notes, 10_000);
+        c.Notes = Clip(card.Notes, MaxNotes);
         c.Department = Clip(card.Department?.Trim(), 300);
         // Only web addresses are kept as a web page (no javascript: or file: links in the contact card).
         var site = card.Website?.Trim();
         c.Website = site is { Length: > 0 and <= 2000 } && Uri.TryCreate(site.Contains("://", StringComparison.Ordinal) ? site : "https://" + site, UriKind.Absolute, out var u)
                     && u.Scheme is "http" or "https" ? u.ToString() : null;
         c.Addresses = JsonSerializer.Serialize(card.Addresses.Where(a => a.Value.Trim().Length is > 0 and <= 1000)
-            .Select(a => a with { Value = a.Value.Trim(), Label = Clip(a.Label, 50) }).Take(10).ToList(), Json);
+            .Select(a => a with { Value = a.Value.Trim(), Label = Clip(a.Label, 50) }).Take(MaxAddresses).ToList(), Json);
         c.Birthday = Birthdays.Normalize(card.Birthday);
         c.Nickname = Clip(card.Nickname?.Trim(), 300);
         c.Manager = Clip(card.Manager?.Trim(), 300);
@@ -127,7 +135,7 @@ public sealed class SaveContactValidator : AbstractValidator<SaveContactCommand>
     {
         RuleFor(x => x).Must(x => !string.IsNullOrWhiteSpace(x.DisplayName) || x.Emails.Count > 0).WithErrorCode("contact_empty");
         RuleFor(x => x.DisplayName).MaximumLength(300).WithErrorCode(ValidationCodes.TooLong);
-        RuleForEach(x => x.Emails).Must(e => MailAddress.TryCreate(e.Value.Trim(), out _)).WithErrorCode(ValidationCodes.InvalidFormat);
+        RuleForEach(x => x.Emails).Must(e => ContactMapping.PlainAddress(e.Value) is not null).WithErrorCode(ValidationCodes.InvalidFormat);
         RuleFor(x => x.Emails.Count).LessThanOrEqualTo(20);
         RuleFor(x => x.Phones.Count).LessThanOrEqualTo(20);
         RuleFor(x => x.Notes).MaximumLength(10_000).WithErrorCode(ValidationCodes.TooLong);
@@ -475,6 +483,10 @@ public sealed class ImportContactsHandler(BlueMailDbContext db, ICurrentUser me,
 
 public static class ContactMerge
 {
+    /// <summary>Whether one contact can hold it all; what does not fit would be lost with the merged copy (BUG-584).</summary>
+    public static bool Fits(ContactCard c) => c.Emails.Count <= ContactMapping.MaxEmails && c.Phones.Count <= ContactMapping.MaxPhones
+        && c.Addresses.Count <= ContactMapping.MaxAddresses && (c.Notes?.Length ?? 0) <= ContactMapping.MaxNotes;
+
     /// <summary>Union of addresses and numbers; blank fields filled from the other card; notes kept from both.</summary>
     public static ContactCard Combine(ContactCard a, ContactCard b) => new()
     {
@@ -580,7 +592,10 @@ public static class ContactExport
 
 public sealed record MergeDuplicatesCommand : IRequest<int>;
 
-/// <summary>Contacts sharing an address become one (the oldest keeps its id, groups are carried over).</summary>
+/// <summary>
+/// Contacts sharing an address become one: the oldest the person made keeps its id and name, before any saved by itself (BUG-584);
+/// groups are carried over.
+/// </summary>
 public sealed class MergeDuplicatesHandler(BlueMailDbContext db, ICurrentUser me) : IRequestHandler<MergeDuplicatesCommand, int>
 {
     /// <summary>Contacts loaded at once: all of a person's 50 000 were tracked in memory together (BUG-397).</summary>
@@ -642,7 +657,7 @@ public sealed class MergeDuplicatesHandler(BlueMailDbContext db, ICurrentUser me
     private async Task<int> MergeAsync(List<Guid> ids, CancellationToken ct)
     {
         await using var tx = await Common.PersonLock.BeginAsync(db, "contacts", me.UserId, ct); // as a save (BUG-547)
-        var all = await db.Contacts.Where(x => x.UserId == me.UserId && ids.Contains(x.Id)).OrderBy(x => x.CreatedAt).ThenBy(x => x.Id).ToListAsync(ct);
+        var all = await db.Contacts.Where(x => x.UserId == me.UserId && ids.Contains(x.Id)).OrderBy(x => x.IsAutoSaved).ThenBy(x => x.CreatedAt).ThenBy(x => x.Id).ToListAsync(ct);
         var removed = 0;
         // The groups of all of them at once: three queries for each merged contact took minutes in a large address book.
         var groupsOf = (await db.ContactGroupMembers.AsNoTracking().Where(m => ids.Contains(m.ContactId)).Select(m => new { m.ContactId, m.GroupId }).ToListAsync(ct))
@@ -662,7 +677,14 @@ public sealed class MergeDuplicatesHandler(BlueMailDbContext db, ICurrentUser me
                 continue;
             }
 
-            ContactMapping.Apply(keep, ContactMerge.Combine(ContactMapping.ToCard(keep), ContactMapping.ToCard(contact)));
+            var both = ContactMerge.Combine(ContactMapping.ToCard(keep), ContactMapping.ToCard(contact));
+            if (!ContactMerge.Fits(both))
+            {
+                continue; // stays as it is
+            }
+
+            ContactMapping.Apply(keep, both);
+            keep.IsFavorite |= contact.IsFavorite;
             keep.IsAutoSaved &= contact.IsAutoSaved;
             keep.ContactCount += contact.ContactCount;
             keep.LastContactedAt = new[] { keep.LastContactedAt, contact.LastContactedAt }.Max();
@@ -764,7 +786,12 @@ public sealed class ContactRecorder(BlueMailDbContext db)
         var now = DateTimeOffset.UtcNow;
         foreach (var r in recipients.DistinctBy(x => x.Address.ToLowerInvariant()).Take(100))
         {
-            var key = r.Address.ToLowerInvariant();
+            if (ContactMapping.PlainAddress(r.Address) is not { } address)
+            {
+                continue; // kept without its address, it was not found the next time: an empty contact for every message (BUG-585)
+            }
+
+            var key = address.ToLowerInvariant();
             var updated = await db.Contacts.IgnoreQueryFilters()
                 .Where(c => c.TenantId == tenant && c.UserId == userId && c.DeletedAt == null && c.EmailKeys.Contains(key))
                 .ExecuteUpdateAsync(c => c.SetProperty(x => x.ContactCount, x => x.ContactCount + 1).SetProperty(x => x.LastContactedAt, now), ct);

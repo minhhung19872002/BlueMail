@@ -250,11 +250,34 @@ public sealed class ErrorHandlingMiddleware(RequestDelegate next, ILogger<ErrorH
         {
             // Client went away; nothing to answer.
         }
+        catch (Exception ex) when (!http.Response.HasStarted && IsCollision(ex))
+        {
+            // Two requests at once met in the database and this one was rolled back: the same request works a moment later (BUG-583).
+            // Not a 4xx: BlueID's events and the offline queue try again only after a 5xx.
+            log.LogWarning(ex, "Collision in the database for {Method} {Path}", http.Request.Method, http.Request.Path);
+            http.Response.Headers.RetryAfter = "1";
+            await Problems.WriteAsync(http, HttpStatusCode.ServiceUnavailable, "try_again");
+        }
         catch (Exception ex) when (!http.Response.HasStarted)
         {
             log.LogError(ex, "Unhandled exception for {Method} {Path}", http.Request.Method, http.Request.Path);
             await Problems.WriteAsync(http, HttpStatusCode.InternalServerError, "internal_error");
         }
+    }
+
+    /// <summary>Unique index, deadlock or serialization failure, also inside the exceptions EF puts around it.</summary>
+    private static bool IsCollision(Exception? e)
+    {
+        for (; e is not null; e = e.InnerException)
+        {
+            if (e is Npgsql.PostgresException
+                { SqlState: Npgsql.PostgresErrorCodes.UniqueViolation or Npgsql.PostgresErrorCodes.DeadlockDetected or Npgsql.PostgresErrorCodes.SerializationFailure })
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 }
 

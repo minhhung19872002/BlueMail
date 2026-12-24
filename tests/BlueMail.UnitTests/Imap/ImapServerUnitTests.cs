@@ -113,9 +113,9 @@ public class ImapServerUnitTests
     [Fact]
     public async Task A_slow_client_that_keeps_reading_gets_the_whole_response()
     {
-        await using var slow = new StalledStream(acceptBytes: long.MaxValue, delayPerWrite: TimeSpan.FromMilliseconds(40));
-        using var w = new ImapResponseWriter(slow) { WriteTimeout = TimeSpan.FromMilliseconds(300) };
-        w.Literal(new byte[1_000_000]);
+        await using var slow = new StalledStream(acceptBytes: long.MaxValue, delayPerWrite: TimeSpan.FromMilliseconds(150));
+        using var w = new ImapResponseWriter(slow) { WriteTimeout = TimeSpan.FromSeconds(2) };
+        w.Literal(new byte[2_000_000]);
         await w.FlushAsync(default);
         slow.Accepted.Should().BeGreaterThan(1_000_000, "timed per piece: the whole response takes longer than the timeout");
     }

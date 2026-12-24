@@ -58,6 +58,53 @@ public sealed class RoomBooker(BlueMailDbContext db)
             roomAddresses);
     }
 
+    /// <summary>
+    /// Books the rooms of long series on as time goes by: a series is booked a year ahead when it is saved, and after that year the room
+    /// was free for anyone (BUG-586). Only rooms the series still holds; a time someone else has meanwhile stays theirs.
+    /// </summary>
+    public async Task<(int Added, List<(Guid Event, Exception Error)> Failed)> ExtendAsync(CancellationToken ct)
+    {
+        var soon = DateTimeOffset.UtcNow + Horizon - TimeSpan.FromDays(1);
+        var held = await (from b in db.RoomBookings.IgnoreQueryFilters()
+                          join e in db.CalendarItems.IgnoreQueryFilters() on b.EventId equals e.Id
+                          join r in db.Rooms.IgnoreQueryFilters() on b.RoomId equals r.Id
+                          where e.RecurrenceRule != null && e.DeletedAt == null && e.Status != "CANCELLED" && r.DeletedAt == null && !r.Disabled
+                          group b by new { b.EventId, b.RoomId } into g
+                          select new { g.Key.EventId, g.Key.RoomId, Last = g.Max(x => x.StartAt) }).Where(x => x.Last < soon).ToListAsync(ct);
+        var added = 0;
+        var failed = new List<(Guid, Exception)>();
+        foreach (var h in held)
+        {
+            try
+            {
+                if (await db.CalendarItems.IgnoreQueryFilters().AsNoTracking().FirstOrDefaultAsync(x => x.Id == h.EventId && x.DeletedAt == null, ct) is not { RecurrenceRule: not null } e)
+                {
+                    continue;
+                }
+
+                foreach (var (start, end) in Occurrences(e).Where(t => t.Start > h.Last))
+                {
+                    var (from, to) = (start.ToUniversalTime(), end.ToUniversalTime());
+                    // Nothing for a series that let the room go meanwhile (deleted, room taken off, times changed).
+                    added += await db.Database.ExecuteSqlInterpolatedAsync($"""
+                        INSERT INTO cal.room_bookings (id, tenant_id, room_id, event_id, start_at, end_at, created_at, updated_at)
+                        SELECT {Guid.NewGuid()}, {e.TenantId}, {h.RoomId}, {e.Id}, {from}, {to}, now(), now()
+                        WHERE EXISTS (SELECT 1 FROM cal.room_bookings b JOIN cal.events v ON v.id = b.event_id
+                                      WHERE b.event_id = {e.Id} AND b.room_id = {h.RoomId} AND v.deleted_at IS NULL AND v.recurrence_rule = {e.RecurrenceRule}
+                                        AND v.start_at = {e.StartAt.ToUniversalTime()})
+                        ON CONFLICT DO NOTHING
+                        """, ct);
+                }
+            }
+            catch (Exception x) when (x is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                failed.Add((h.EventId, x));
+            }
+        }
+
+        return (added, failed);
+    }
+
     /// <summary>The event's rooms give its times back (deleted or cancelled), or one occurrence (an EXDATE).</summary>
     public Task ReleaseAsync(Guid eventId, DateTimeOffset? occurrence, CancellationToken ct) =>
         occurrence is { } at

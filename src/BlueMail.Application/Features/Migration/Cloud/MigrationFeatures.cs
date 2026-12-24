@@ -373,7 +373,7 @@ public sealed class CheckMigrationConnectionHandler(BlueMailDbContext db, Tenant
     {
         var conn = await db.MigrationConnections.FirstOrDefaultAsync(x => x.Id == c.Id && x.DeletedAt == null, ct) ?? throw AppException.NotFound("migration_connection_not_found");
         var address = c.TestAddress?.Trim().ToLowerInvariant();
-        if (address is not null && !System.Net.Mail.MailAddress.TryCreate(address, out _))
+        if (address is not null && !BlueMail.Domain.Common.EmailAddress.TryParse(address, out _))
         {
             throw new ValidationFailedException([new FieldError("testAddress", "field_invalid")]);
         }
@@ -535,7 +535,7 @@ public sealed class CreateMigrationBatchHandler(BlueMailDbContext db, ICurrentUs
         {
             var source = users[i].Source?.Trim().ToLowerInvariant() ?? "";
             var target = users[i].Target?.Trim().ToLowerInvariant() ?? "";
-            if (!System.Net.Mail.MailAddress.TryCreate(source, out _) || source.Length > 320)
+            if (!BlueMail.Domain.Common.EmailAddress.TryParse(source, out _))
             {
                 errors.Add(new FieldError($"users[{i}].source", "field_invalid"));
                 continue;

@@ -239,6 +239,16 @@ public class OrganizeTests(StackFixture stack)
         }
 
         (await Db(db => db.Snoozes.IgnoreQueryFilters().CountAsync(x => x.ThreadId == s.Thread))).Should().Be(1, "snoozing again replaces the old row");
+
+        // BUG-582: two requests at once answered 500, and in a shared mailbox a colleague's earlier snooze still woke the conversation.
+        var together = await Task.WhenAll(Enumerable.Range(1, 8).Select(i =>
+            api.PostAsJsonAsync("/api/v1/mail/actions", new { action = "snooze", threadIds = new[] { s.Thread }, snoozeUntil = DateTimeOffset.UtcNow.AddDays(i) })));
+        together.Select(r => (int)r.StatusCode).Should().AllBeEquivalentTo(200);
+        await Db(db => db.Snoozes.IgnoreQueryFilters().Where(x => x.ThreadId == s.Thread).ExecuteUpdateAsync(x => x.SetProperty(y => y.UserId, Guid.NewGuid())));
+        var later = DateTimeOffset.UtcNow.AddDays(20);
+        (await api.PostAsJsonAsync("/api/v1/mail/actions", new { action = "snooze", threadIds = new[] { s.Thread }, snoozeUntil = later })).EnsureSuccessStatusCode();
+        (await Db(db => db.Snoozes.IgnoreQueryFilters().Where(x => x.ThreadId == s.Thread).Select(x => x.UntilAt).ToListAsync()))
+            .Should().ContainSingle("the last choice counts, whoever made it").Which.Should().BeCloseTo(later, TimeSpan.FromSeconds(1));
     }
 
     [Fact]
@@ -506,6 +516,58 @@ public class OrganizeTests(StackFixture stack)
             var who = await Db(db => db.Users.IgnoreQueryFilters().FirstAsync(u => u.PrimaryEmail == "thao@bluemail.test"));
             await Db(db => db.Contacts.IgnoreQueryFilters().Where(x => x.UserId == who.Id && x.DisplayName.StartsWith(tag)).ExecuteDeleteAsync());
         }
+    }
+
+    [Fact]
+    public async Task Merging_loses_no_star_no_typed_name_and_no_address()
+    {
+        // BUG-584: the star of the merged copy was lost, a name the person typed gave way to the one saved by itself from a sent message,
+        // and addresses past the twentieth disappeared with the copy.
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        var tenant = await Db(db => db.Users.IgnoreQueryFilters().Where(u => u.PrimaryEmail == "thao@bluemail.test").Select(u => u.TenantId).SingleAsync());
+        var email = $"keeper-{tag}@bluemail.test";
+        var userId = await stack.SignInNewPersonAsync(tenant, email);
+        using var api = stack.BlueIdClient(stack.BlueId.UserToken(userId.ToString(), tenant.ToString(), email, licenses: ["mail.standard"]));
+        await using (var scope = stack.ApiScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<BlueMailDbContext>();
+            async Task Add(string name, bool auto, bool star, params string[] emails)
+            {
+                var c = new BlueMail.Domain.Contacts.Contact { Id = Guid.NewGuid(), TenantId = tenant, UserId = userId, IsAutoSaved = auto, IsFavorite = star };
+                Application.Features.Contacts.ContactMapping.Apply(c, new Application.Features.Contacts.ContactCard
+                {
+                    DisplayName = name, Emails = emails.Select(e => new Application.Features.Contacts.LabeledValue(e, null)).ToList(),
+                });
+                db.Contacts.Add(c);
+                await db.SaveChangesAsync();
+            }
+
+            await Add("NGUYEN AN (PKD)", true, false, "an@x.test");
+            await Add("Chị An", false, false, "an@x.test");
+            await Add("An", false, true, "an@x.test");
+            await Add("Many 1", false, false, [.. Enumerable.Range(0, 15).Select(i => $"m{i}@x.test")]);
+            await Add("Many 2", false, false, [.. Enumerable.Range(14, 15).Select(i => $"m{i}@x.test")]);
+        }
+
+        (await Data(await api.PostAsync("/api/v1/contacts/merge-duplicates", null))).GetInt32().Should().Be(2, "the two with 29 addresses do not fit in one contact");
+        var rows = await Db(db => db.Contacts.IgnoreQueryFilters().AsNoTracking().Where(c => c.UserId == userId).ToListAsync());
+        var an = rows.Should().ContainSingle(c => c.EmailKeys.Contains("an@x.test")).Which;
+        an.DisplayName.Should().Be("Chị An");
+        an.IsFavorite.Should().BeTrue();
+        an.IsAutoSaved.Should().BeFalse();
+        rows.SelectMany(c => c.EmailKeys).Where(k => k.StartsWith('m')).Distinct().Should().HaveCount(29);
+
+        // BUG-585: "Name <address>" counted as an address, and a message to one that is not kept added an empty contact each time.
+        var saved = await Data(await api.PostAsJsonAsync("/api/v1/contacts", new { displayName = "Bob", emails = new[] { new { value = "Bob B <bob@x.test>" } }, phones = Array.Empty<object>() }));
+        (await Db(db => db.Contacts.IgnoreQueryFilters().Where(c => c.Id == saved.GetGuid()).Select(c => c.EmailKeys).SingleAsync())).Should().Equal("bob@x.test");
+        for (var i = 0; i < 2; i++)
+        {
+            await using var scope = stack.ApiScope();
+            await scope.ServiceProvider.GetRequiredService<Application.Features.Contacts.ContactRecorder>()
+                .RecordSentAsync(tenant, userId, [new BlueMail.Mime.MailboxAddress("Odd", "odd")], default);
+        }
+
+        (await Db(db => db.Contacts.IgnoreQueryFilters().CountAsync(c => c.UserId == userId && c.DisplayName == "Odd"))).Should().Be(0);
     }
 
     [Fact]

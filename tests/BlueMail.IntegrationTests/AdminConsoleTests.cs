@@ -192,6 +192,10 @@ public class AdminConsoleTests(StackFixture stack)
         var tenant = (await Data(await admin.GetAsync("/api/v1/me"))).GetProperty("tenantId").GetGuid();
         var sid = await stack.AddResourceAccountAsync(tenant, "SHARED_MAILBOX", $"hotro-{tag}@bluemail.test", "Hỗ trợ");
         var mei = await Db(db => db.Users.IgnoreQueryFilters().Where(u => u.PrimaryEmail == "mei@bluemail.test").Select(u => u.Id).SingleAsync());
+        // BUG-583: the same member saved eight times at once answered 500.
+        var together = await Task.WhenAll(Enumerable.Range(0, 8).Select(_ =>
+            admin.PutAsJsonAsync($"/api/v1/admin/shared-mailboxes/{sid}/members", new { userId = mei, canRead = true, canSendAs = true, canSendOnBehalf = false })));
+        together.Select(r => (int)r.StatusCode).Should().Contain(200).And.OnlyContain(s => s == 200 || s == 503);
         (await admin.PutAsJsonAsync($"/api/v1/admin/shared-mailboxes/{sid}/members", new { userId = mei, canRead = true, canSendAs = true, canSendOnBehalf = false }))
             .EnsureSuccessStatusCode();
         (await Resolve($"hotro-{tag}@bluemail.test")).Kind.Should().Be("shared");

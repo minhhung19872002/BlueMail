@@ -7,6 +7,7 @@
   "error.email_taken": "This address is already in use.",
   "error.forbidden": "You are not allowed to do this.",
   "error.internal_error": "Something went wrong on our side. Please try again.",
+  "error.try_again": "Someone changed this at the same moment. Please try again.",
   "error.invalid_characters": "The request contains characters that are not allowed.",
   "error.invalid_email": "This is not a valid email address.",
   "error.invalid_format": "The value has an invalid format.",

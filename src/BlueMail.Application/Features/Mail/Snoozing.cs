@@ -25,7 +25,11 @@ public sealed class SnoozeService(BlueMailDbContext db, PgMailStore store)
         foreach (var thread in threads)
         {
             await using var tx = await db.Database.BeginTransactionAsync(ct);
-            await db.Snoozes.IgnoreQueryFilters().Where(s => s.ThreadId == thread && s.UserId == access.ActorUserId).ExecuteDeleteAsync(ct);
+
+            // One after the other, and one row per conversation of the mailbox: two at once hit the unique index, and a colleague's
+            // earlier snooze in a shared mailbox woke what was put off until later (BUG-582).
+            await db.Database.ExecuteSqlRawAsync("SELECT pg_advisory_xact_lock(hashtextextended({0}, 0))", ["snooze:" + thread.ToString("N")], ct);
+            await db.Snoozes.IgnoreQueryFilters().Where(s => s.MailboxId == access.MailboxId && s.ThreadId == thread).ExecuteDeleteAsync(ct);
             db.Snoozes.Add(new Snooze
             {
                 Id = Guid.NewGuid(), TenantId = access.TenantId, UserId = access.ActorUserId, MailboxId = access.MailboxId, ThreadId = thread, UntilAt = until,
@@ -71,11 +75,6 @@ public sealed class SnoozeService(BlueMailDbContext db, PgMailStore store)
             await WakeAsync(PgMailStore.SystemAccess(tenant, mailboxId), [threadId], SnoozeStatus.Woken, ct);
         }
     }
-
-    public async Task<Dictionary<Guid, DateTimeOffset>> ActiveAsync(MailboxAccess access, IReadOnlyCollection<Guid> threadIds, CancellationToken ct) =>
-        await db.Snoozes.IgnoreQueryFilters().AsNoTracking()
-            .Where(s => s.MailboxId == access.MailboxId && threadIds.Contains(s.ThreadId) && s.Status == SnoozeStatus.Active)
-            .ToDictionaryAsync(s => s.ThreadId, s => s.UntilAt, ct);
 }
 
 /// <summary>
