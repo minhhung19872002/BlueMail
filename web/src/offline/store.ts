@@ -533,7 +533,8 @@ export class OfflineMail {
   }
 
   private async applyLocally(r: QueuedAction): Promise<number> {
-    const [inbox, trash, spam, starred] = ["INBOX", "TRASH", "SPAM", "STARRED"].map((k) => this.systemIds([k])[0]);
+    const [inbox, trash, spam, starred, snoozed] = ["INBOX", "TRASH", "SPAM", "STARRED", "SNOOZED"].map((k) => this.systemIds([k])[0]);
+    const written = this.systemIds(["SENT", "DRAFTS", "SCHEDULED", "TRASH"]);
     const targets = new Map<string, Set<string> | null>(); // thread -> messages (null = all)
     for (const t of r.threadIds ?? []) targets.set(t, null);
     for (const m of r.messageIds ?? []) {
@@ -556,6 +557,7 @@ export class OfflineMail {
         if (r.action === "deleteForever") return inBin(msg.labelIds);
         if (r.action === "untrash") return !!trash && msg.labelIds.includes(trash);
         if (r.action === "notSpam") return !!spam && msg.labelIds.includes(spam);
+        if (r.action === "spam" || r.action === "reportPhishing") return (!!inbox && msg.labelIds.includes(inbox)) || !msg.labelIds.some((l) => written.includes(l)); // BUG-631
         return !mixed || inBin(msg.labelIds) === from;
       };
       if (r.action === "deleteForever") {
@@ -585,9 +587,9 @@ export class OfflineMail {
           case "notImportant": msg.important = false; break;
           case "archive": swap(undefined, [inbox]); break;
           case "moveToInbox": swap(inbox, [trash, spam]); break;
-          case "trash": swap(trash, [inbox, spam]); break;
+          case "trash": swap(trash, [inbox, spam, snoozed]); break;
           case "untrash": swap(inbox, [trash]); break;
-          case "spam": case "reportPhishing": swap(spam, [inbox, trash]); break;
+          case "spam": case "reportPhishing": swap(spam, [inbox, trash, snoozed]); break;
           case "notSpam": swap(inbox, [spam]); break;
           case "addLabel": swap(r.labelId, []); break;
           case "removeLabel": swap(undefined, [r.labelId]); break;

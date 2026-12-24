@@ -86,11 +86,12 @@ function TodoList() {
   const add = async () => {
     const value = title.trim();
     if (!value) return;
+    setTitle(""); // at once (BUG-632)
     try {
       await tasksApi.create({ title: value, notes: null, dueDate: null, important: false, completed: false });
-      setTitle("");
       await refresh();
     } catch {
+      setTitle((now) => now || value);
       message.error(t("errors.actionFailed"));
     }
   };

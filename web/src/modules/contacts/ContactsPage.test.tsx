@@ -1,0 +1,47 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { App } from "antd";
+import { MemoryRouter } from "react-router-dom";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { api } from "../../api/client";
+import type { Me } from "../../api/types";
+import { MeContext } from "../../session";
+import { ContactsPage } from "./ContactsPage";
+import "../../i18n";
+import "../../testCleanup";
+
+window.matchMedia ??= ((query: string) => ({ matches: false, media: query, addListener: () => undefined, removeListener: () => undefined, addEventListener: () => undefined, removeEventListener: () => undefined })) as unknown as typeof window.matchMedia;
+
+afterEach(() => vi.restoreAllMocks());
+
+function open(timeZone: string, people: number) {
+  const contact = { id: "c1", displayName: "An", emails: [], phones: [], org: null, title: null, notes: null, groupIds: [], isFavorite: false };
+  vi.spyOn(api, "get").mockImplementation((async (path: string) => path.includes("/directory")
+    ? Array.from({ length: people }, (_, i) => ({ kind: "GROUP", id: `g${i}`, name: `Group ${i}`, email: `g${i}@x.test`, orgUnit: null }))
+    : path.includes("/shares") ? { withMe: [], byMe: [] } : path.includes("/groups") ? [] : { items: [contact], total: 1 }) as typeof api.get);
+  const me = { email: "me@x.test", locale: "en", timeZone, hourCycle: null, weekStart: 1, permissions: [], domains: [] } as unknown as Me;
+  return render(<MemoryRouter><QueryClientProvider client={new QueryClient()}><App><MeContext.Provider value={me}><ContactsPage /></MeContext.Provider></App></QueryClientProvider></MemoryRouter>);
+}
+
+describe("ContactsPage (BUG-635)", () => {
+  it("follows up tomorrow in the person's own time zone", async () => {
+    const post = vi.spyOn(api, "post").mockImplementation((async () => ({})) as typeof api.post);
+    const zones = ["Pacific/Kiritimati", "Etc/GMT+12"]; // 26 hours apart: never the same date
+    const dates: string[] = [];
+    for (const [i, zone] of zones.entries()) {
+      const { unmount } = open(zone, 0);
+      fireEvent.click(await screen.findByLabelText(/Follow up/));
+      await waitFor(() => expect(post).toHaveBeenCalledTimes(i + 1));
+      dates.push((post.mock.calls[i]![1] as { dueDate: string }).dueDate);
+      unmount();
+      vi.mocked(api.get).mockRestore();
+    }
+    expect(dates[0]).not.toBe(dates[1]);
+  }, 30_000);
+
+  it("says when the directory lists only the first entries", async () => {
+    open("UTC", 200);
+    fireEvent.click(screen.getByText("Organisation directory"));
+    expect(await screen.findByText(/Search by name to find the others/)).toBeTruthy();
+  }, 30_000);
+});

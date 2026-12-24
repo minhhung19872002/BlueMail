@@ -4,6 +4,8 @@ import { CalendarOutlined, ContactsOutlined, DeleteOutlined, DownloadOutlined, E
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { ApiError } from "../../api/client";
+import { pickerToday } from "../../picker";
+import { useUserFormat } from "../../session";
 import { useCompose } from "../compose/composeStore";
 import { emptyDraft } from "../compose/composeApi";
 import { useNavigate, useSearchParams } from "react-router-dom";
@@ -57,6 +59,7 @@ function ContactList({ other, favorites = false }: { other: boolean; favorites?:
   const shares = useQuery({ queryKey: contactKeys.shares, queryFn: contactsApi.shares, enabled: !other });
   const readOnly = owner !== null;
   const navigate = useNavigate();
+  const tz = useUserFormat().timeZone;
   const list = useQuery({ queryKey: [...contactKeys.all, q, group, other, page, owner, favorites], queryFn: () => contactsApi.list(q, readOnly ? null : group, other, page, owner, favorites) });
   // The last page can be emptied by deleting: the list looked empty, without a way back.
   const emptied = page > 1 && list.data?.items.length === 0;
@@ -64,7 +67,7 @@ function ContactList({ other, favorites = false }: { other: boolean; favorites?:
   const followUp = async (c: Contact) => {
     try {
       await tasksApi.create({ title: t("contacts.followUpTitle", { name: c.displayName }), notes: c.emails[0]?.value ?? null,
-        dueDate: dayjs().add(1, "day").format("YYYY-MM-DD"), important: false, completed: false });
+        dueDate: pickerToday(tz).add(1, "day").format("YYYY-MM-DD"), important: false, completed: false });
       message.success(t("contacts.followUpDone"));
     } catch (e) {
       fail(e);
@@ -311,6 +314,9 @@ function ContactEditor({ id, value, groups, onClose, onSaved }: {
   );
 }
 
+/** The server lists no more than this of each kind (ListDirectoryHandler). */
+const DirectoryCaps = { USER: 500, GROUP: 200, SHARED: 200, CONTACT: 200 };
+
 function Directory() {
   const { t } = useTranslation();
   const [q, setQ] = useState("");
@@ -320,6 +326,8 @@ function Directory() {
     <>
       <Input.Search allowClear placeholder={t("contacts.searchDirectory")} aria-label={t("contacts.searchDirectory")} onSearch={setQ} className="bm-contacts-bar" />
       {dir.data && dir.data.length === 0 && <Empty description={t("contacts.noneDirectory")} />}
+      {(Object.entries(DirectoryCaps) as [keyof typeof DirectoryCaps, number][]).some(([kind, cap]) => (dir.data ?? []).filter((e) => e.kind === kind).length >= cap)
+        && <Typography.Paragraph type="secondary">{t("contacts.directoryCut")}</Typography.Paragraph>}
       <List className="bm-settings-list" dataSource={dir.data ?? []} renderItem={(e) => (
         <List.Item actions={[<Button key="m" type="text" icon={<MailOutlined />} aria-label={t("contacts.write", { name: e.name })}
           onClick={() => openCompose({ initial: { ...emptyDraft(), to: [{ name: e.name, address: e.email }] } })} />]}>

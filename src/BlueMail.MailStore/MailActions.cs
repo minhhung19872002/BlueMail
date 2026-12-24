@@ -92,6 +92,7 @@ public sealed partial class PgMailStore
 
         long modseq;
         int touched;
+        var unscheduled = new List<Guid>();
         await using (var tx = await db.Database.BeginTransactionAsync(ct))
         {
             var c = (NpgsqlConnection)db.Database.GetDbConnection();
@@ -146,6 +147,25 @@ public sealed partial class PgMailStore
             {
                 remove = known.ToHashSet();
                 add.Clear();
+            }
+
+            // Deleted mail that waits for its time is not sent (BUG-627), whichever way it was deleted.
+            if (change.Expunge || labelRows.Any(l => l.Key is SystemLabels.Trash or SystemLabels.Spam && add.Contains(l.Id)))
+            {
+                await using var cmd = new NpgsqlCommand("""
+                    UPDATE mail.outgoing o SET status = 'CANCELLED', updated_at = now()
+                    FROM mail.drafts d
+                    WHERE o.tenant_id = @t AND o.mailbox_id = @mb AND o.status = 'SCHEDULED' AND d.id = o.draft_id AND d.message_id = ANY(@ids)
+                    RETURNING d.message_id
+                    """, c, t);
+                cmd.Parameters.AddWithValue("t", access.TenantId);
+                cmd.Parameters.AddWithValue("mb", access.MailboxId);
+                cmd.Parameters.AddWithValue("ids", target);
+                await using var rd = await cmd.ExecuteReaderAsync(ct);
+                while (await rd.ReadAsync(ct))
+                {
+                    unscheduled.Add(rd.GetGuid(0));
+                }
             }
 
             if (!change.Expunge && (change.Seen is not null || change.Starred is not null || change.Important is not null))
@@ -340,6 +360,12 @@ public sealed partial class PgMailStore
         if (touched > 0)
         {
             await events.PublishAsync(access.TenantId, access.MailboxId, modseq, "message.changed");
+        }
+
+        if (unscheduled.Count > 0 && !change.Expunge)
+        {
+            // A draft again, as after "cancel": that is what it is when it is restored.
+            await ApplyAsync(access, unscheduled, new MessageChange { AddSystem = [SystemLabels.Drafts], RemoveSystem = [SystemLabels.Scheduled] }, ct);
         }
 
         return new ChangeResult(touched, modseq);

@@ -5,6 +5,8 @@ import { OfflineMail, setDeviceOffline, type Net, type ServerRefusal } from "./s
 
 const INBOX = "00000000-0000-0000-0000-00000000000a";
 const TRASH = "00000000-0000-0000-0000-00000000000b";
+const SPAM = "00000000-0000-0000-0000-00000000005a";
+const SENT = "00000000-0000-0000-0000-00000000005e";
 const PRIMARY = "00000000-0000-0000-0000-00000000000c";
 const KEY = btoa(String.fromCharCode(...new Uint8Array(32).map((_, i) => i + 1)));
 
@@ -42,7 +44,7 @@ class FakeServer implements Net {
   docs: Record<string, unknown> = {
     "/api/v1/me": { email: "lan@bluemail.test" },
     "/api/v1/me/settings": { hoverActions: [] },
-    "/api/v1/mail/labels": { mailboxId: "m", usedBytes: 0, quotaBytes: 0, labels: [{ id: INBOX, systemKey: "INBOX" }, { id: TRASH, systemKey: "TRASH" }] },
+    "/api/v1/mail/labels": { mailboxId: "m", usedBytes: 0, quotaBytes: 0, labels: [{ id: INBOX, systemKey: "INBOX" }, { id: TRASH, systemKey: "TRASH" }, { id: SPAM, systemKey: "SPAM" }, { id: SENT, systemKey: "SENT" }] },
   };
 
   get<T>(path: string): Promise<T> {
@@ -80,7 +82,7 @@ class FakeServer implements Net {
 async function started(server = new FakeServer(), backend = new MemoryBackend(), limit = 500 * 1024 * 1024) {
   const offline = new OfflineMail(backend, server, () => Promise.resolve(limit));
   await offline.start();
-  await offline.remember("/api/v1/mail/labels", { mailboxId: "m", usedBytes: 0, quotaBytes: 0, labels: [{ id: INBOX, systemKey: "INBOX" }, { id: TRASH, systemKey: "TRASH" }] });
+  await offline.remember("/api/v1/mail/labels", { mailboxId: "m", usedBytes: 0, quotaBytes: 0, labels: [{ id: INBOX, systemKey: "INBOX" }, { id: TRASH, systemKey: "TRASH" }, { id: SPAM, systemKey: "SPAM" }, { id: SENT, systemKey: "SENT" }] });
   return { offline, server, backend };
 }
 
@@ -167,6 +169,20 @@ describe("offline mail", () => {
     await act({ action: "trash", messageIds: [first] });
     await act({ action: "deleteForever", threadIds: [thread] });
     expect(await labels()).toEqual({ [archived]: [INBOX] });
+  });
+
+  it("reports a conversation as spam without the person's own answer, as the server (BUG-631)", async () => {
+    const server = new FakeServer();
+    const both = server.items[0]!;
+    const second = structuredClone(both.thread.messages[0]!);
+    second.message.id = uuid(2901);
+    second.message.labelIds = [SENT];
+    both.thread.messages.push(second);
+    const { offline } = await started(server);
+    server.down = true;
+    await offline.write("POST", "/api/v1/mail/actions", { action: "spam", threadIds: [uuid(1001)] });
+    const thread = (await offline.read(`/api/v1/mail/threads/${uuid(1001)}`)) as Thread;
+    expect(thread.messages.map((m) => m.message.labelIds)).toEqual([[SPAM], [SENT]]);
   });
 
   it("writes and sends a message offline; it goes out when the connection is back", async () => {

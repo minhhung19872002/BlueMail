@@ -150,6 +150,7 @@
     "unknownSender": "Người gửi không rõ",
     "nothingSelected": "Chưa chọn hội thoại nào",
     "labelNotFound": "Nhãn này không còn tồn tại.",
+    "showBinned": "Hiện {count, plural, other {# thư đã xoá hoặc thư rác}}",
     "olderMessages": "{count, plural, other {# thư cũ hơn}}",
     "toLine": "tới {to}",
     "messageBody": "Nội dung thư",
@@ -1009,6 +1010,7 @@
       "SHARED": "Hộp thư dùng chung",
       "CONTACT": "Liên hệ ngoài tổ chức"
     },
+    "directoryCut": "Tổ chức còn nhiều hơn danh sách này. Hãy tìm theo tên để thấy những người khác.",
     "noneDirectory": "Không có ai khớp.",
     "share": {
       "button": "Chia sẻ danh bạ",
@@ -2379,6 +2381,8 @@
     "addedFromMail": "Đã thêm vào Việc cần làm.",
     "noCategory": "Không nhóm",
     "assign": "Giao việc",
+    "flaggedCut": "Chỉ liệt kê {shown} thư mới nhất trong {total}.",
+    "flaggedAll": "Mở toàn bộ thư gắn cờ",
     "assignEmail": "Địa chỉ email đồng nghiệp",
     "assignHelp": "Người đó nhận việc trong Việc cần làm của họ; việc của bạn tự xong khi họ làm xong.",
     "assignedTo": "Đã giao cho {name}",

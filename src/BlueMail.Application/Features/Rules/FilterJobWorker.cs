@@ -113,7 +113,13 @@ public sealed class FilterJobWorker(IServiceScopeFactory scopes, ILogger<FilterJ
         while (ids.Count < MaxMessages)
         {
             var page = await store.SearchMessagesAsync(access, node, owner.Addresses, cursor, 1000, ct);
-            ids.AddRange(page.Select(p => p.Id));
+
+            // Filters are about mail that comes in: what the person wrote (sent, drafts, waiting to be sent) is left alone, or "subject has X:
+            // delete" deleted that as well (BUG-626). Mail to oneself is in the Inbox too.
+            var matches = page.Select(p => p.Id).ToList();
+            var own = await store.InSystemLabelsAsync(access, matches, [SystemLabels.Sent, SystemLabels.Drafts, SystemLabels.Scheduled], ct);
+            var received = await store.InSystemLabelsAsync(access, own, [SystemLabels.Inbox], ct);
+            ids.AddRange(matches.Except(own.Except(received)));
             if (page.Count < 1000)
             {
                 break;

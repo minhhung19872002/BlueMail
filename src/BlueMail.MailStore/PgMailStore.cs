@@ -124,12 +124,18 @@ public sealed partial class PgMailStore(BlueMailDbContext db, BlobStore blobs, I
     /// <summary>Messages and unread messages per label, for the current modseq (cached, exact).</summary>
     internal async Task<Dictionary<Guid, LabelCountRow>> LabelCountsAsync(MailboxAccess access, CancellationToken ct) =>
         await counts.GetAsync(access.MailboxId, "labels", await ModseqAsync(access, ct), async () => (await db.Database.SqlQuery<LabelCountRow>($"""
+                WITH bins AS (SELECT l.id FROM mail.labels l
+                              WHERE l.tenant_id = {access.TenantId} AND l.mailbox_id = {access.MailboxId} AND l.system_key IN ('TRASH', 'SPAM')),
+                binned AS MATERIALIZED (SELECT DISTINCT b.message_id FROM mail.message_labels b
+                                        WHERE b.tenant_id = {access.TenantId} AND b.label_id IN (SELECT id FROM bins))
                 SELECT ml.label_id, count(*)::int AS total, (count(*) FILTER (WHERE NOT m.seen))::int AS unread
                 FROM mail.message_labels ml JOIN mail.messages m ON m.tenant_id = ml.tenant_id AND m.id = ml.message_id
+                LEFT JOIN binned ON binned.message_id = m.id
                 WHERE ml.tenant_id = {access.TenantId}
                   AND ml.label_id IN (SELECT l.id FROM mail.labels l WHERE l.tenant_id = {access.TenantId} AND l.mailbox_id = {access.MailboxId}
                                      AND l.system_key IS DISTINCT FROM 'ALL')
                   AND m.mailbox_id = {access.MailboxId} AND m.expunged_at IS NULL AND m.deleted_at IS NULL
+                  AND (binned.message_id IS NULL OR ml.label_id IN (SELECT id FROM bins)) -- as the lists (BUG-628)
                 GROUP BY ml.label_id
                 """).ToListAsync(ct))
             .ToDictionary(c => c.LabelId));

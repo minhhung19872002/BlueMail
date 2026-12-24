@@ -60,7 +60,14 @@ export function ThreadView({ threadId, messageId: only = null, labels, systemKey
   const navigate = useNavigate();
 
   const everything = thread.data?.messages ?? [];
-  const msgs = only ? everything.filter((m) => m.message.id === only) : everything;
+  // Deleted messages and spam of the conversation are left out, as in every list (BUG-629): they stayed as if nothing had happened, and
+  // "reply" answered them. Not in Trash and Spam themselves, nor when there is nothing else.
+  const [showBinned, setShowBinned] = useState(false);
+  const bins = labels.filter((l) => l.systemKey === "TRASH" || l.systemKey === "SPAM").map((l) => l.id);
+  const kept = everything.filter((m) => !m.message.labelIds.some((id) => bins.includes(id)));
+  const leaveOut = !only && !showBinned && systemKey !== "TRASH" && systemKey !== "SPAM" && kept.length > 0;
+  const msgs = only ? everything.filter((m) => m.message.id === only) : leaveOut ? kept : everything;
+  const leftOut = leaveOut ? everything.length - kept.length : 0;
   const rows = rowsOf([only ?? threadId], only !== null);
   // The latest message of the conversation that offers voting buttons (Outlook "Use voting buttons").
   const voteRequest = [...msgs].reverse().find((m) => m.message.votingOptions && m.message.votingOptions.length > 1);
@@ -312,6 +319,7 @@ export function ThreadView({ threadId, messageId: only = null, labels, systemKey
           {starred ? <StarFilled className="bm-star-on" /> : <StarOutlined />}
         </button>
       </header>
+      {leftOut > 0 && <Button size="small" type="link" onClick={() => setShowBinned(true)}>{t("mail.showBinned", { count: leftOut })}</Button>}
       {systemKey === "SCHEDULED" && msgs.length > 0 && <ScheduledBanner messageId={msgs[msgs.length - 1]!.message.id} />}
       {voteRequest && systemKey !== "SPAM" && (voteRequest.message.from?.address.toLowerCase() === me.email.toLowerCase()
         // Outlook voting: the sender sees the tally, a recipient the buttons, above the conversation.

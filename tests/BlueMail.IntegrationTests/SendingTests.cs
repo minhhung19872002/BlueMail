@@ -1159,6 +1159,38 @@ public class SendingTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task Scheduled_mail_that_was_deleted_does_not_go_out()
+    {
+        // BUG-627: deleting a message in "Scheduled" gave it the Trash label only; it was still sent at its time.
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        using var api = await Client("ngoc@bluemail.test");
+        async Task<(Guid Draft, Guid Message, Guid Outgoing)> Schedule(string what)
+        {
+            var draftId = await SaveDraft(api, new { to = new[] { new { address = "tuan@bluemail.test" } }, subject = $"{what} {tag}", html = "<p>x</p>" });
+            var sent = await Data(await api.PostAsJsonAsync($"/api/v1/mail/drafts/{draftId}/send", new { scheduleAt = DateTimeOffset.UtcNow.AddHours(1) }));
+            var message = (await Data(await api.GetAsync($"/api/v1/mail/drafts/{draftId}"))).GetProperty("messageId").GetGuid();
+            return (draftId, message, sent.GetProperty("outgoingId").GetGuid());
+        }
+
+        var deleted = await Schedule("xoa");
+        var kept = await Schedule("giu");
+        (await api.PostAsJsonAsync("/api/v1/mail/actions", new { action = "trash", messageIds = new[] { deleted.Message } })).EnsureSuccessStatusCode();
+        await MakeDue(deleted.Outgoing);
+        await MakeDue(kept.Outgoing);
+        while (await Dispatcher.RunOnceAsync(default) > 0)
+        {
+        }
+
+        Task<OutgoingStatus> Status(Guid id) => Db(db => db.Outgoing.IgnoreQueryFilters().Where(o => o.Id == id).Select(o => o.Status).SingleAsync());
+        (await Status(deleted.Outgoing)).Should().Be(OutgoingStatus.Cancelled);
+        (await Status(kept.Outgoing)).Should().Be(OutgoingStatus.Submitted);
+        var labels = await Db(db => (from ml in db.MessageLabels.IgnoreQueryFilters() join l in db.Labels.IgnoreQueryFilters() on ml.LabelId equals l.Id
+                                     where ml.MessageId == deleted.Message select l.SystemKey).ToListAsync());
+        labels.Should().Contain([SystemLabels.Trash, SystemLabels.Drafts]).And.NotContain(SystemLabels.Scheduled, "restored, it is a draft again");
+        (await api.PostAsJsonAsync("/api/v1/mail/actions", new { action = "deleteForever", messageIds = new[] { deleted.Message } })).EnsureSuccessStatusCode();
+    }
+
+    [Fact]
     public async Task Scheduled_mail_with_a_file_type_blocked_since_does_not_go_out()
     {
         // BUG-381: blocked file types were checked when the send was queued only: a file type the organisation blocked during the

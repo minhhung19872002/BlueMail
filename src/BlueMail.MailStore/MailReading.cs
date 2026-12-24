@@ -156,12 +156,18 @@ public sealed partial class PgMailStore
         var key = q.Threads ? "m.thread_id" : "m.id";
         var labelFilter = q.View == MailView.Label
             ? "AND EXISTS (SELECT 1 FROM mail.message_labels ml WHERE ml.tenant_id = m.tenant_id AND ml.message_id = m.id AND ml.label_id = @label)"
-            : Search.SearchParser.LooksInSpamOrTrash(q.Search)
-                ? ""
-                : """
-                  AND NOT EXISTS (SELECT 1 FROM mail.message_labels ml JOIN mail.labels l ON l.id = ml.label_id
-                                  WHERE ml.tenant_id = m.tenant_id AND ml.message_id = m.id AND l.system_key = ANY(@hidden))
-                  """;
+            : "";
+
+        // Mail in Trash or Spam is in no other list: deleted in Sent, in Drafts or under a label it stayed there (BUG-628).
+        if (!Search.SearchParser.LooksInSpamOrTrash(q.Search)
+            && !(q.View == MailView.Label && q.LabelId is { } bin && await IsTrashOrSpamAsync(access, bin, ct)))
+        {
+            labelFilter += """
+                 AND NOT EXISTS (SELECT 1 FROM mail.message_labels hl JOIN mail.labels l ON l.id = hl.label_id
+                                 WHERE hl.tenant_id = m.tenant_id AND hl.message_id = m.id AND l.system_key = ANY(@hidden))
+                """;
+        }
+
         var (searchSql, searchParams) = q.Search is null ? ("true", []) : Search.SearchSql.Translate(q.Search, q.MyAddresses ?? []);
         var where = $"m.tenant_id = @t AND m.mailbox_id = @mb AND m.deleted_at IS NULL AND m.expunged_at IS NULL {labelFilter} AND {searchSql}";
 
@@ -478,18 +484,29 @@ public sealed partial class PgMailStore
             }
         }
 
-        foreach (var g in rows.GroupBy(r => r.Key))
+        // What a row shows comes from the messages its list is about: not from the spam and the deleted mail of the same conversation, or a
+        // stranger's answer in Spam gave the conversation in the Inbox its subject and first lines (BUG-630).
+        var bins = await db.Labels.IgnoreQueryFilters().AsNoTracking()
+            .Where(l => l.TenantId == access.TenantId && l.MailboxId == access.MailboxId && HiddenFromAllMail.Contains(l.SystemKey)).Select(l => l.Id).ToListAsync(ct);
+        var bin = q.View == MailView.Label && q.LabelId is { } listed && bins.Contains(listed) ? q.LabelId : null;
+        foreach (var all in rows.GroupBy(r => r.Key))
         {
-            var latest = g.Last();
+            var g = all.Where(r => bin is { } b ? r.Labels.Contains(b) : !r.Labels.Any(bins.Contains)).ToList();
+            if (g.Count == 0)
+            {
+                g = [.. all];
+            }
+
+            var latest = g[^1];
             var participants = g.Where(r => r.FromAddr is not null)
                 .GroupBy(r => r.FromAddr!, StringComparer.OrdinalIgnoreCase)
                 .Select(p => new Participant(p.Last().FromName, p.Key, p.Any(r => !r.Seen)))
                 .ToList();
-            result[g.Key] = new ConversationSummary(
-                latest.Thread, latest.Id, latest.At, latest.Subject, latest.Snippet, participants, g.Count(), g.Count(r => !r.Seen),
+            result[all.Key] = new ConversationSummary(
+                latest.Thread, latest.Id, latest.At, latest.Subject, latest.Snippet, participants, g.Count, g.Count(r => !r.Seen),
                 g.Any(r => r.Flagged), g.Any(r => r.Important), g.Any(r => r.HasAtt),
                 g.SelectMany(r => names.GetValueOrDefault(r.Id) ?? []).Distinct().Take(5).ToList(),
-                g.SelectMany(r => r.Labels).Distinct().ToList(), latest.Muted,
+                all.SelectMany(r => r.Labels).Distinct().ToList(), latest.Muted,
                 // Like Outlook's list: "!" when any message is high importance, the low arrow when the latest one is low.
                 g.Any(r => r.Priority == MessagePriority.High) ? MessagePriority.High : latest.Priority == MessagePriority.Low ? MessagePriority.Low : MessagePriority.Normal,
                 g.Any(r => r.Pinned), q.Threads ? null : latest.Id);

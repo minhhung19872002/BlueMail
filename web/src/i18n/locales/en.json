@@ -150,6 +150,7 @@
     "unknownSender": "Unknown sender",
     "nothingSelected": "No conversation selected",
     "labelNotFound": "This label does not exist any more.",
+    "showBinned": "Show {count, plural, one {# deleted or spam message} other {# deleted or spam messages}}",
     "olderMessages": "{count, plural, one {# older message} other {# older messages}}",
     "toLine": "to {to}",
     "messageBody": "Message",
@@ -1009,6 +1010,7 @@
       "SHARED": "Shared mailbox",
       "CONTACT": "Outside contact"
     },
+    "directoryCut": "The organisation has more than what is listed here. Search by name to find the others.",
     "noneDirectory": "Nobody matches.",
     "share": {
       "button": "Share contacts",
@@ -2379,6 +2381,8 @@
     "addedFromMail": "Added to To Do.",
     "noCategory": "No category",
     "assign": "Assign task",
+    "flaggedCut": "Only the newest {shown} of {total} are listed.",
+    "flaggedAll": "Open all flagged email",
     "assignEmail": "Colleague's email address",
     "assignHelp": "They get the task in their To Do; yours completes when they complete it.",
     "assignedTo": "Assigned to {name}",

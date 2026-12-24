@@ -96,7 +96,7 @@ export function CalendarPage() {
     }
     return map;
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [own.data, others.map((q) => q.dataUpdatedAt).join(), tz]);
+  }, [own.data, others.map((q) => q.dataUpdatedAt).join(), tz, JSON.stringify(formatting)]);
 
   const newAt = (start: Dayjs, allDay = false) => setEditing({ event: null, start, allDay });
 

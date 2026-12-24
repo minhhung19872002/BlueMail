@@ -963,6 +963,135 @@ public partial class RulesTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task Applying_a_filter_to_existing_mail_leaves_what_the_person_wrote()
+    {
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        const string me = "somchai@bluemail.test";
+        var (tenant, mailbox, _) = await MailboxOf(me);
+        async Task<Guid> Put(string id, params string[] labels)
+        {
+            var stream = new MemoryStream(Encoding.UTF8.GetBytes($"From: {me}\r\nTo: a@partner.test\r\nSubject: báo giá {tag}\r\nMessage-ID: <f{id}{tag}@t>\r\n\r\nx\r\n"));
+            var facts = MessageFacts.Extract(MimeMessage.Parse(stream), stream);
+            stream.Position = 0;
+            await using var scope = stack.ApiScope();
+            return (await scope.ServiceProvider.GetRequiredService<PgMailStore>().DeliverAsync(new DeliveryRequest(tenant, stream, facts,
+                [new MailboxDelivery(mailbox, labels)], DateTimeOffset.UtcNow.AddDays(-1))))[0].MessageId;
+        }
+
+        var received = await Put("in", SystemLabels.Inbox);
+        var archived = await Put("ar", SystemLabels.CategoryPrimary);
+        var sent = await Put("se", SystemLabels.Sent);
+        var draft = await Put("dr", SystemLabels.Drafts);
+        var scheduled = await Put("sc", SystemLabels.Scheduled);
+        var toMyself = await Put("me", SystemLabels.Sent, SystemLabels.Inbox);
+
+        using var api = await Client(me);
+        var filter = (await Data(await api.PostAsJsonAsync("/api/v1/mail/filters", new { criteria = $"subject:{tag}", actions = new { trash = true } }))).GetGuid();
+        await Data(await api.PostAsync($"/api/v1/mail/filters/{filter}/apply", null));
+        var worker = stack.Api.Services.GetRequiredService<FilterJobWorker>();
+        while (await worker.RunOnceAsync(default))
+        {
+        }
+
+        foreach (var id in new[] { received, archived, toMyself })
+        {
+            (await Labels(id)).Should().Contain(SystemLabels.Trash);
+        }
+
+        foreach (var id in new[] { sent, draft, scheduled })
+        {
+            (await Labels(id)).Should().NotContain(SystemLabels.Trash, "BUG-626: a filter is about mail that comes in");
+        }
+
+        (await api.DeleteAsync($"/api/v1/mail/filters/{filter}")).EnsureSuccessStatusCode();
+    }
+
+    [Fact]
+    public async Task Deleted_mail_leaves_every_list_but_trash()
+    {
+        // BUG-628: a message deleted in Sent, in Drafts or under a label stayed in that list and in its count.
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        const string me = "somchai@bluemail.test";
+        using var api = await Client(me);
+        var label = await Data(await api.PostAsJsonAsync("/api/v1/mail/labels", new { name = "Du an " + tag }));
+        var labelId = label.ValueKind == JsonValueKind.String ? label.GetGuid() : label.GetProperty("id").GetGuid();
+        var one = await Receive(me, $"From: a@partner.test\nTo: {me}\nSubject: mot {tag}\nMessage-ID: <l1{tag}@t>\n\nx\n");
+        var two = await Receive(me, $"From: a@partner.test\nTo: {me}\nSubject: hai {tag}\nMessage-ID: <l2{tag}@t>\n\nx\n");
+        async Task Act(object body) => (await api.PostAsJsonAsync("/api/v1/mail/actions", body)).EnsureSuccessStatusCode();
+        async Task<List<Guid>> List(Guid list, string more = "") => (await Data(await api.GetAsync($"/api/v1/mail/conversations?labelId={list}&threads=false&limit=100{more}")))
+            .GetProperty("items").EnumerateArray().Select(i => i.GetProperty("messageId").GetGuid()).ToList();
+        async Task<int> Total(Guid list) => (await Data(await api.GetAsync("/api/v1/mail/labels"))).GetProperty("labels").EnumerateArray()
+            .Single(l => l.GetProperty("id").GetGuid() == list).GetProperty("total").GetInt32();
+        await Act(new { action = "addLabel", labelId, messageIds = new[] { one, two } });
+        (await List(labelId)).Should().BeEquivalentTo([one, two]);
+        (await Total(labelId)).Should().Be(2);
+
+        await Act(new { action = "trash", messageIds = new[] { one } });
+        (await List(labelId)).Should().Equal(two);
+        (await Total(labelId)).Should().Be(1);
+        var trash = await SystemLabel(api, "TRASH");
+        (await List(trash)).Should().Contain(one);
+        (await List(labelId, "&q=in:trash")).Should().Equal([one], "asked for");
+        (await Total(trash)).Should().BeGreaterThan(0);
+
+        await Act(new { action = "untrash", messageIds = new[] { one } });
+        (await List(labelId)).Should().BeEquivalentTo([one, two], "a restored message has its labels again");
+        (await Total(labelId)).Should().Be(2);
+    }
+
+    [Fact]
+    public async Task The_row_of_a_conversation_shows_none_of_its_spam_or_deleted_mail()
+    {
+        // BUG-630: a stranger's answer that went to Spam gave the conversation in the Inbox its subject and first lines.
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        const string me = "somchai@bluemail.test";
+        using var api = await Client(me);
+        var good = await Receive(me, $"From: a@partner.test\nTo: {me}\nSubject: hop dong {tag}\nMessage-ID: <r1{tag}@t>\n\nnoi dung that\n");
+        var bad = await Receive(me, $"From: evil@stranger.test\nTo: {me}\nSubject: Re: hop dong {tag}\nMessage-ID: <r2{tag}@t>\nIn-Reply-To: <r1{tag}@t>\n\nchuyen tien ngay\n", spam: true);
+        async Task<JsonElement> Row(string key) => (await Data(await api.GetAsync($"/api/v1/mail/conversations?labelId={await SystemLabel(api, key)}&limit=100&q=subject:{tag}")))
+            .GetProperty("items").EnumerateArray().Should().ContainSingle().Which;
+        var threads = await Db(db => db.Messages.IgnoreQueryFilters().Where(m => m.Id == good || m.Id == bad).Select(m => m.ThreadId).Distinct().CountAsync());
+        threads.Should().Be(1, "one conversation");
+        (await Labels(bad)).Should().Contain(SystemLabels.Spam);
+
+        var row = await Row("INBOX");
+        row.GetProperty("latestMessageId").GetGuid().Should().Be(good);
+        row.GetProperty("snippet").GetString().Should().Contain("noi dung that");
+        row.GetProperty("participants").GetArrayLength().Should().Be(1);
+        var inSpam = await Row("SPAM");
+        inSpam.GetProperty("latestMessageId").GetGuid().Should().Be(bad);
+        inSpam.GetProperty("snippet").GetString().Should().Contain("chuyen tien");
+    }
+
+    [Fact]
+    public async Task Reporting_a_conversation_as_spam_keeps_what_the_person_wrote()
+    {
+        // BUG-631: one's own answers went to Spam with the rest (deleted for good after 30 days) and taught the filter one's own words.
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        const string me = "somchai@bluemail.test";
+        var (tenant, mailbox, _) = await MailboxOf(me);
+        using var api = await Client(me);
+        var spam = await Receive(me, $"From: x@stranger.test\nTo: {me}\nSubject: trung thuong {tag}\nMessage-ID: <q1{tag}@t>\n\nx\n");
+        var stream = new MemoryStream(Encoding.UTF8.GetBytes($"From: {me}\r\nTo: x@stranger.test\r\nSubject: Re: trung thuong {tag}\r\nMessage-ID: <q2{tag}@t>\r\nIn-Reply-To: <q1{tag}@t>\r\n\r\nai day\r\n"));
+        var facts = MessageFacts.Extract(MimeMessage.Parse(stream), stream);
+        stream.Position = 0;
+        Guid mine;
+        await using (var scope = stack.ApiScope())
+        {
+            mine = (await scope.ServiceProvider.GetRequiredService<PgMailStore>().DeliverAsync(new DeliveryRequest(tenant, stream, facts,
+                [new MailboxDelivery(mailbox, [SystemLabels.Sent], Seen: true)], DateTimeOffset.UtcNow)))[0].MessageId;
+        }
+
+        var threads = await Db(db => db.Messages.IgnoreQueryFilters().Where(m => m.Id == spam || m.Id == mine).Select(m => m.ThreadId).Distinct().ToListAsync());
+        threads.Should().ContainSingle("one conversation");
+        (await api.PostAsJsonAsync("/api/v1/mail/actions", new { action = "spam", threadIds = threads })).EnsureSuccessStatusCode();
+        (await Labels(spam)).Should().Contain(SystemLabels.Spam);
+        (await Labels(mine)).Should().Contain(SystemLabels.Sent).And.NotContain(SystemLabels.Spam);
+        (await Db(db => db.SpamTrainings.IgnoreQueryFilters().Where(t => t.MessageId == spam || t.MessageId == mine).Select(t => t.MessageId).ToListAsync()))
+            .Should().Equal(spam);
+    }
+
+    [Fact]
     public async Task Moving_out_of_trash_takes_the_mail_out_of_trash()
     {
         var tag = Guid.NewGuid().ToString("N")[..8];

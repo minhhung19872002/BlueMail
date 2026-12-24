@@ -32,11 +32,12 @@ export function TasksPage() {
   const add = async () => {
     const value = title.trim();
     if (!value) return;
+    setTitle(""); // at once: a second Enter before the answer added it again (BUG-632)
     try {
       await tasksApi.create({ title: value, notes: null, dueDate: view === "planned" ? today : null, important: view === "important", completed: false });
-      setTitle("");
       await refresh();
     } catch (e) {
+      setTitle((now) => now || value);
       fail(e);
     }
   };
@@ -115,11 +116,13 @@ function TaskDrawer({ task, onClose, onSaved, onOpenMail }: { task: TaskItem; on
   const [assigning, setAssigning] = useState(false);
   const [assignee, setAssignee] = useState("");
   const [form] = Form.useForm<{ title: string; notes?: string; due: dayjs.Dayjs | null; category: string | null; remind: dayjs.Dayjs | null; repeat: TaskRecurrence | null; start: dayjs.Dayjs | null; status: TaskStatus; percent: number | null }>();
-  const save = async (v: { title: string; notes?: string; due: dayjs.Dayjs | null; category: string | null; remind: dayjs.Dayjs | null; repeat: TaskRecurrence | null; start: dayjs.Dayjs | null; status: TaskStatus; percent: number | null }) => {
-    try {
-      await tasksApi.update(task.id, changesOf(task, { title: v.title.trim(), notes: v.notes?.trim() || null, dueDate: v.due ? v.due.format("YYYY-MM-DD") : null, category: v.category ?? null,
+  const typed = (v: { title: string; notes?: string; due: dayjs.Dayjs | null; category: string | null; remind: dayjs.Dayjs | null; repeat: TaskRecurrence | null; start: dayjs.Dayjs | null; status: TaskStatus; percent: number | null }) =>
+    changesOf(task, { title: v.title.trim(), notes: v.notes?.trim() || null, dueDate: v.due ? v.due.format("YYYY-MM-DD") : null, category: v.category ?? null,
         reminderAt: v.remind ? fromPicker(v.remind, tz).toISOString() : null, recurrence: v.repeat ?? null, startDate: v.start ? v.start.format("YYYY-MM-DD") : null,
-        status: v.status, percentComplete: v.status === "COMPLETED" ? 100 : v.percent ?? 0, completed: v.status === "COMPLETED" || v.percent === 100 }));
+        status: v.status, percentComplete: v.status === "COMPLETED" ? 100 : v.percent ?? 0, completed: v.status === "COMPLETED" || v.percent === 100 });
+  const save = async (v: Parameters<typeof typed>[0]) => {
+    try {
+      await tasksApi.update(task.id, typed(v));
       onSaved();
     } catch (e) {
       message.error(e instanceof ApiError ? e.title : t("errors.actionFailed"));
@@ -183,6 +186,9 @@ function TaskDrawer({ task, onClose, onSaved, onOpenMail }: { task: TaskItem; on
         <Modal open title={t("tasks.assign")} onCancel={() => setAssigning(false)} okButtonProps={{ disabled: !assignee.trim() }}
           onOk={async () => {
             try {
+              // What was typed and not saved yet first: the colleague got the old title and date, and the drawer closed over the rest (BUG-633).
+              const changes = typed(await form.validateFields());
+              if (Object.keys(changes).length > 0) await tasksApi.update(task.id, changes);
               await tasksApi.assign(task.id, assignee.trim());
               message.success(t("tasks.assignedTo", { name: assignee.trim() }));
               setAssigning(false);
@@ -204,6 +210,7 @@ function FlaggedMail({ onOpen }: { onOpen: (threadId: string) => void }) {
   const { t } = useTranslation();
   const { message } = App.useApp();
   const qc = useQueryClient();
+  const navigate = useNavigate();
   const list = useQuery({ queryKey: [...mailKeys.lists, "flagged-tasks"], queryFn: () => listConversations({ labelId: null, q: "is:starred" }, null, 100) });
   const done = (threadId: string) =>
     act({ action: "unstar", threadIds: [threadId] }).then(() => qc.invalidateQueries({ queryKey: mailKeys.lists }), () => void message.error(t("errors.actionFailed")));
@@ -221,6 +228,9 @@ function FlaggedMail({ onOpen }: { onOpen: (threadId: string) => void }) {
           </button>
         </li>
       ))}
+      {list.data?.nextCursor && (
+        <li className="bm-muted">{t("tasks.flaggedCut", { shown: items.length, total: list.data.total })} <Button type="link" size="small" onClick={() => navigate("/mail/starred")}>{t("tasks.flaggedAll")}</Button></li>
+      )}
     </ul>
   );
 }

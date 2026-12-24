@@ -40,7 +40,13 @@ public sealed class SnoozeService(BlueMailDbContext db, PgMailStore store)
             db.ChangeTracker.Clear();
         }
 
-        var ids = await store.ResolveMessagesAsync(access, threadIds, [], ct);
+        // What is in the Inbox leaves it; of a conversation with nothing there, its newest message. Not its deleted, archived or sent mail:
+        // all of it came "back" to the Inbox later (BUG-625).
+        var live = await LiveAsync(access, threadIds, ct);
+        var inbox = (await store.InSystemLabelsAsync(access, live.Select(m => m.Id).ToList(), [SystemLabels.Inbox], ct)).ToHashSet();
+        var ids = live.GroupBy(m => m.Thread)
+            .SelectMany(g => g.Any(m => inbox.Contains(m.Id)) ? g.Where(m => inbox.Contains(m.Id)) : g.Where(m => !m.Draft).OrderByDescending(m => m.At).Take(1))
+            .Select(m => m.Id).ToList();
         await store.ApplyAsync(access, ids, new MessageChange { AddSystem = [SystemLabels.Snoozed], RemoveSystem = [SystemLabels.Inbox] }, ct);
     }
 
@@ -54,17 +60,34 @@ public sealed class SnoozeService(BlueMailDbContext db, PgMailStore store)
             return; // another worker or request already did it
         }
 
-        var ids = await store.ResolveMessagesAsync(access, threadIds, [], ct);
-        await store.ApplyAsync(access, ids, new MessageChange { RemoveSystem = [SystemLabels.Snoozed], AddSystem = [SystemLabels.Inbox] }, ct);
-        var latest = await db.Messages.IgnoreQueryFilters().AsNoTracking()
-            .Where(m => m.TenantId == access.TenantId && m.MailboxId == access.MailboxId && threadIds.Contains(m.ThreadId) && m.ExpungedAt == null && !m.Draft)
-            .GroupBy(m => m.ThreadId).Select(g => g.OrderByDescending(m => m.ReceivedAt).Select(m => m.Id).First()).ToListAsync(ct);
+        var snoozed = await store.InSystemLabelsAsync(access, await store.ResolveMessagesAsync(access, threadIds, [], ct), [SystemLabels.Snoozed], ct);
+        var live = await LiveAsync(access, threadIds, ct);
+        var back = live.Where(m => snoozed.Contains(m.Id)).ToList(); // nothing when it was deleted meanwhile: it stays deleted (BUG-625)
+        var threads = back.Select(m => m.Thread).ToHashSet();
+        var latest = live.Where(m => !m.Draft && threads.Contains(m.Thread)).GroupBy(m => m.Thread).Select(g => g.MaxBy(m => m.At)!.Id).ToList();
+
+        // Unread before it moves: when the move fails and is tried again, "snoozed" still says what to do.
         await store.ApplyAsync(access, latest, new MessageChange { Seen = false }, ct);
+        await store.ApplyAsync(access, snoozed.Except(back.Select(m => m.Id)).ToList(), new MessageChange { RemoveSystem = [SystemLabels.Snoozed] }, ct);
+        await store.ApplyAsync(access, back.Select(m => m.Id).ToList(), new MessageChange { RemoveSystem = [SystemLabels.Snoozed], AddSystem = [SystemLabels.Inbox] }, ct);
 
         // Last: marked first, an error or a stop in between left the conversation in Snoozed for ever (BUG-495). By id: one snoozed again
         // meanwhile is another row.
         await db.Snoozes.IgnoreQueryFilters().Where(s => active.Contains(s.Id) && s.Status == SnoozeStatus.Active)
             .ExecuteUpdateAsync(s => s.SetProperty(x => x.Status, status).SetProperty(x => x.WokenAt, DateTimeOffset.UtcNow), ct);
+    }
+
+    private sealed record ThreadMessage(Guid Id, Guid Thread, DateTimeOffset At, bool Draft);
+
+    /// <summary>The messages of the conversations that are not in Trash or Spam.</summary>
+    private async Task<List<ThreadMessage>> LiveAsync(MailboxAccess access, IReadOnlyCollection<Guid> threadIds, CancellationToken ct)
+    {
+        var wanted = threadIds.ToList();
+        var all = await db.Messages.IgnoreQueryFilters().AsNoTracking()
+            .Where(m => m.TenantId == access.TenantId && m.MailboxId == access.MailboxId && wanted.Contains(m.ThreadId) && m.DeletedAt == null && m.ExpungedAt == null)
+            .Select(m => new ThreadMessage(m.Id, m.ThreadId, m.ReceivedAt, m.Draft)).ToListAsync(ct);
+        var binned = (await store.InSystemLabelsAsync(access, all.Select(m => m.Id).ToList(), [SystemLabels.Trash, SystemLabels.Spam], ct)).ToHashSet();
+        return all.Where(m => !binned.Contains(m.Id)).ToList();
     }
 
     /// <summary>New mail in a snoozed conversation brings it back at once.</summary>

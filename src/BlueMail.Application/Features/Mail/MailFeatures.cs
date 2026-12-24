@@ -334,6 +334,12 @@ public sealed class MailActionHandler(MailboxOpener opener, PgMailStore store, A
             case MailActionNames.NotSpam:
                 ofThreads = await store.InSystemLabelsAsync(access, ofThreads, [SystemLabels.Spam], ct);
                 break;
+            case MailActionNames.Spam or MailActionNames.ReportPhishing:
+                // Not one's own answers and drafts, nor what is deleted already: Spam is emptied after 30 days, and it teaches the filter (BUG-631).
+                var own = await store.InSystemLabelsAsync(access, ofThreads, [SystemLabels.Sent, SystemLabels.Drafts, SystemLabels.Scheduled, SystemLabels.Trash], ct);
+                var came = await store.InSystemLabelsAsync(access, own, [SystemLabels.Inbox], ct); // mail to oneself
+                ofThreads = ofThreads.Except(own.Except(came)).ToList();
+                break;
             case MailActionNames.MoveTo:
                 var binned = (await store.InSystemLabelsAsync(access, ofThreads, [SystemLabels.Trash, SystemLabels.Spam], ct)).ToHashSet();
                 if (binned.Count > 0 && binned.Count < ofThreads.Count)
@@ -361,11 +367,11 @@ public sealed class MailActionHandler(MailboxOpener opener, PgMailStore store, A
             case MailActionNames.NotImportant: return new MessageChange { Important = false };
             case MailActionNames.Archive: return new MessageChange { RemoveSystem = [SystemLabels.Inbox] };
             case MailActionNames.MoveToInbox: return new MessageChange { AddSystem = [SystemLabels.Inbox], RemoveSystem = [SystemLabels.Trash, SystemLabels.Spam] };
-            case MailActionNames.Trash: return new MessageChange { AddSystem = [SystemLabels.Trash], RemoveSystem = [SystemLabels.Inbox, SystemLabels.Spam] };
+            case MailActionNames.Trash: return new MessageChange { AddSystem = [SystemLabels.Trash], RemoveSystem = [SystemLabels.Inbox, SystemLabels.Spam, SystemLabels.Snoozed] };
             case MailActionNames.Untrash: return new MessageChange { AddSystem = [SystemLabels.Inbox], RemoveSystem = [SystemLabels.Trash] };
-            case MailActionNames.Spam: return new MessageChange { AddSystem = [SystemLabels.Spam], RemoveSystem = [SystemLabels.Inbox, SystemLabels.Trash] };
+            case MailActionNames.Spam: return new MessageChange { AddSystem = [SystemLabels.Spam], RemoveSystem = [SystemLabels.Inbox, SystemLabels.Trash, SystemLabels.Snoozed] };
             case MailActionNames.NotSpam: return new MessageChange { AddSystem = [SystemLabels.Inbox], RemoveSystem = [SystemLabels.Spam] };
-            case MailActionNames.ReportPhishing: return new MessageChange { AddSystem = [SystemLabels.Spam], RemoveSystem = [SystemLabels.Inbox, SystemLabels.Trash] };
+            case MailActionNames.ReportPhishing: return new MessageChange { AddSystem = [SystemLabels.Spam], RemoveSystem = [SystemLabels.Inbox, SystemLabels.Trash, SystemLabels.Snoozed] };
             case MailActionNames.Pin: return new MessageChange { AddKeywords = [Pinning.Keyword] };
             case MailActionNames.Unpin: return new MessageChange { RemoveKeywords = [Pinning.Keyword] };
             case MailActionNames.AddLabel: return new MessageChange { AddLabels = Label() };

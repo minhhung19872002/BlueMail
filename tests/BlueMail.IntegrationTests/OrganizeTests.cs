@@ -252,6 +252,56 @@ public class OrganizeTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task A_snoozed_conversation_that_was_deleted_stays_deleted_and_only_what_left_the_inbox_comes_back()
+    {
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        const string me = "kenji@bluemail.test";
+        using var api = await Client(me);
+        async Task Act(object body) => (await api.PostAsJsonAsync("/api/v1/mail/actions", body)).EnsureSuccessStatusCode();
+        async Task Wake(Guid thread)
+        {
+            await Db(db => db.Snoozes.IgnoreQueryFilters().Where(x => x.ThreadId == thread).ExecuteUpdateAsync(x => x.SetProperty(y => y.UntilAt, DateTimeOffset.UtcNow.AddSeconds(-1))));
+            await stack.Api.Services.GetRequiredService<MailMaintenanceWorker>().WakeDueAsync(default);
+            (await Db(db => db.Snoozes.IgnoreQueryFilters().AnyAsync(x => x.ThreadId == thread && x.Status == SnoozeStatus.Active))).Should().BeFalse();
+        }
+
+        // Deleted while snoozed: gone from Snoozed at once, and it does not come back.
+        var gone = await Receive(me, $"From: c@partner.test\nTo: {me}\nSubject: gone {tag}\nMessage-ID: <g1{tag}@t>\n\nx\n");
+        await Act(new { action = "markRead", threadIds = new[] { gone.Thread } });
+        await Act(new { action = "snooze", threadIds = new[] { gone.Thread }, snoozeUntil = DateTimeOffset.UtcNow.AddHours(3) });
+        await Act(new { action = "trash", threadIds = new[] { gone.Thread } });
+        (await Labels(gone.Message)).Should().Contain(SystemLabels.Trash).And.NotContain(SystemLabels.Snoozed);
+        await Wake(gone.Thread);
+        (await Labels(gone.Message)).Should().Contain(SystemLabels.Trash).And.NotContain(SystemLabels.Inbox, "BUG-625: what was deleted came back to the Inbox");
+        (await Db(db => db.Messages.IgnoreQueryFilters().SingleAsync(m => m.Id == gone.Message))).Seen.Should().BeTrue();
+
+        // One conversation: an archived message, a deleted one and one in the Inbox. Only the last leaves and comes back.
+        var archived = await Receive(me, $"From: d@partner.test\nTo: {me}\nSubject: mixed {tag}\nMessage-ID: <x1{tag}@t>\n\nx\n");
+        var deleted = await Receive(me, $"From: d@partner.test\nTo: {me}\nSubject: Re: mixed {tag}\nMessage-ID: <x2{tag}@t>\nIn-Reply-To: <x1{tag}@t>\n\nx\n");
+        var kept = await Receive(me, $"From: d@partner.test\nTo: {me}\nSubject: Re: mixed {tag}\nMessage-ID: <x3{tag}@t>\nIn-Reply-To: <x1{tag}@t>\n\nx\n");
+        kept.Thread.Should().Be(archived.Thread);
+        await Act(new { action = "archive", messageIds = new[] { archived.Message } });
+        await Act(new { action = "trash", messageIds = new[] { deleted.Message } });
+        await Act(new { action = "markRead", threadIds = new[] { kept.Thread } });
+        await Act(new { action = "snooze", threadIds = new[] { kept.Thread }, snoozeUntil = DateTimeOffset.UtcNow.AddHours(3) });
+        (await Labels(kept.Message)).Should().Contain(SystemLabels.Snoozed).And.NotContain(SystemLabels.Inbox);
+        (await Labels(deleted.Message)).Should().NotContain(SystemLabels.Snoozed);
+        await Wake(kept.Thread);
+        (await Labels(kept.Message)).Should().Contain(SystemLabels.Inbox).And.NotContain(SystemLabels.Snoozed);
+        (await Labels(archived.Message)).Should().NotContain(SystemLabels.Inbox).And.NotContain(SystemLabels.Snoozed);
+        (await Labels(deleted.Message)).Should().Contain(SystemLabels.Trash).And.NotContain(SystemLabels.Inbox);
+        (await Db(db => db.Messages.IgnoreQueryFilters().SingleAsync(m => m.Id == kept.Message))).Seen.Should().BeFalse("it comes back unread");
+
+        // An archived conversation can be snoozed too: its newest message comes to the Inbox.
+        await Act(new { action = "archive", threadIds = new[] { kept.Thread } });
+        await Act(new { action = "snooze", threadIds = new[] { kept.Thread }, snoozeUntil = DateTimeOffset.UtcNow.AddHours(3) });
+        (await Labels(kept.Message)).Should().Contain(SystemLabels.Snoozed);
+        await Wake(kept.Thread);
+        (await Labels(kept.Message)).Should().Contain(SystemLabels.Inbox);
+        (await Labels(archived.Message)).Should().NotContain(SystemLabels.Inbox);
+    }
+
+    [Fact]
     public async Task Pinned_conversation_is_found_by_is_pinned_and_unpins()
     {
         var tag = Guid.NewGuid().ToString("N")[..8];

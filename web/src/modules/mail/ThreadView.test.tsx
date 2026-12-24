@@ -4,7 +4,7 @@ import { App } from "antd";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { api } from "../../api/client";
-import type { Me } from "../../api/types";
+import type { LabelSummary, Me } from "../../api/types";
 import { MeContext } from "../../session";
 import { mailKeys } from "./mailApi";
 import { ThreadView } from "./ThreadView";
@@ -13,15 +13,16 @@ import "../../testCleanup";
 
 afterEach(() => vi.restoreAllMocks());
 
-const message = (id: string, seen: boolean) => ({
+const labels = ["TRASH", "SPAM"].map((key) => ({ id: key, systemKey: key, name: key })) as unknown as LabelSummary[];
+const message = (id: string, seen: boolean, labelIds: string[] = []) => ({
   message: {
     id, threadId: "t1", from: { name: "An", address: "an@x.test" }, to: [], cc: [], bcc: [], replyTo: [], subject: "Plan", snippet: null, receivedAt: "2026-12-24T02:00:00Z", sentAt: null,
-    seen, starred: false, important: false, labelIds: [], authResults: null, listUnsubscribe: null, votingOptions: null, priority: 3,
+    seen, starred: false, important: false, labelIds, authResults: null, listUnsubscribe: null, votingOptions: null, priority: 3,
   },
   attachments: [], rawUrl: "/raw",
 });
 
-async function open(markAsRead: string, first: ReturnType<typeof message>[], only?: string) {
+async function open(markAsRead: string, first: ReturnType<typeof message>[], only?: string, systemKey = "INBOX") {
   let messages = first;
   vi.spyOn(api, "get").mockImplementation((async (path: string) =>
     path === "/api/v1/mail/threads/t1" ? { threadId: "t1", subject: "Plan", muted: false, pinned: false, messages }
@@ -32,7 +33,7 @@ async function open(markAsRead: string, first: ReturnType<typeof message>[], onl
   const qc = new QueryClient();
   const view = render(
     <MemoryRouter><QueryClientProvider client={qc}><App><MeContext.Provider value={me}>
-      <ThreadView threadId="t1" messageId={only} labels={[]} systemKey="INBOX" onClose={() => undefined} />
+      <ThreadView threadId="t1" messageId={only} labels={labels} systemKey={systemKey} onClose={() => undefined} />
     </MeContext.Provider></App></QueryClientProvider></MemoryRouter>);
   await screen.findByRole("heading", { name: "Plan" });
   const change = async (next: ReturnType<typeof message>[]) => {
@@ -88,5 +89,23 @@ describe("ThreadView marks mail as read", () => {
     expect(document.querySelectorAll(".bm-msg, .bm-msg-collapsed")).toHaveLength(1);
     fireEvent.click(screen.getByLabelText("Delete"));
     await waitFor(() => expect(post).toHaveBeenCalledWith("/api/v1/mail/actions", expect.objectContaining({ action: "trash", messageIds: ["m1"] })));
+  }, 30_000);
+
+  it("leaves out deleted messages and spam until they are asked for (BUG-629)", async () => {
+    const shown = () => document.querySelectorAll(".bm-msg, .bm-msg-collapsed").length;
+    const { change, marked, view } = await open("IMMEDIATE", [message("m1", true), message("m2", true), message("m3", false, ["SPAM"])]);
+    expect(shown()).toBe(2);
+    await settle(100);
+    expect(marked(), "the spam was not seen").toBe(0);
+    await change([message("m1", true), message("m2", true, ["TRASH"]), message("m3", false, ["SPAM"])]);
+    await waitFor(() => expect(shown()).toBe(1));
+    fireEvent.click(screen.getByText("Show 2 deleted or spam messages"));
+    expect(shown()).toBe(3);
+    view.unmount();
+    vi.restoreAllMocks();
+
+    await open("NEVER", [message("m1", true), message("m2", true, ["TRASH"])], undefined, "TRASH");
+    expect(shown(), "in Trash").toBe(2);
+    expect(screen.queryByText(/deleted or spam/)).toBeNull();
   }, 30_000);
 });
