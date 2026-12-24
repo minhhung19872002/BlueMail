@@ -145,6 +145,8 @@ public sealed class BlueIdEventTests(StackFixture stack)
 
         (await Push(stack.BlueId.Set("tenant.domain_removed", "tenant", tid, tid, new { domain }))).Should().Be(HttpStatusCode.Accepted);
         (await Db(db => db.Domains.IgnoreQueryFilters().CountAsync(d => d.Domain == domain && d.DeletedAt == null))).Should().Be(0);
+        (await Db(db => db.AuditLogs.CountAsync(a => a.TenantId == tenantId && a.Action == "domain.delete" && a.EntityId == domain)))
+            .Should().Be(1, "mail for the whole domain is refused from here on: the trail says since when (BUG-575)");
     }
 
     [Fact]

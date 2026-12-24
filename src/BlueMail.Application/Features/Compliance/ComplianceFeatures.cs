@@ -30,7 +30,9 @@ public sealed class ComplianceScope(BlueMailDbContext db, PgMailStore store, IEn
 
         var tz = await db.Tenants.IgnoreQueryFilters().Where(t => t.Id == tenantId).Select(t => t.DefaultTimeZone).FirstOrDefaultAsync(ct);
         var zone = tz is not null && TimeZoneInfo.TryFindSystemTimeZoneById(tz, out var z) ? z : TimeZoneInfo.Utc;
-        return SearchContexts.Parse(query, new SearchOwner(tenantId, Guid.Empty, [], zone));
+        var node = SearchContexts.ParseRule(query, new SearchOwner(tenantId, Guid.Empty, [], zone));
+        // Nobody is "me" here: from:me found nothing and -from:me everything (BUG-572).
+        return node is not null && SearchChecks.UsesMe(node) ? throw AppException.BadRequest("search_no_me") : node;
     }
 
     /// <summary>Mailboxes of a user, of the users of an org unit, or (null) of the whole tenant.</summary>

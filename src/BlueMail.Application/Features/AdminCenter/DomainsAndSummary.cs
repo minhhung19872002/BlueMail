@@ -194,8 +194,8 @@ public sealed class GetCenterSummaryHandler(BlueMailDbContext db, ICurrentUser m
                 new Dictionary<string, object?> { ["count"] = stuck });
         }
 
-        // Automatic forwarding to addresses outside the organisation's domains.
-        var own = domains.Select(d => d.Domain).Concat(await db.Domains.AsNoTracking().Where(d => d.DeletedAt == null && d.LastCheckedAt == null).Select(d => d.Domain).ToListAsync(ct))
+        // Automatic forwarding to addresses outside the organisation's domains. A domain that is only claimed is outside (BUG-401, BUG-576).
+        var own = (await db.Domains.AsNoTracking().Where(d => d.DeletedAt == null && d.VerifiedAt != null).Select(d => d.Domain).ToListAsync(ct))
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
         var forwards = await db.ForwardingAddresses.AsNoTracking().Where(f => f.IsActive && f.VerifiedAt != null && f.DeletedAt == null).Select(f => f.TargetEmail).ToListAsync(ct);
         var external = forwards.Count(t => t.LastIndexOf('@') is var at && at > 0 && !own.Contains(t[(at + 1)..]));

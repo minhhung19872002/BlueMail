@@ -3,9 +3,11 @@ using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using BlueMail.Application.Features.Calendar;
 using BlueMail.Application.Features.Contacts;
 using BlueMail.Domain.Common;
 using BlueMail.Domain.Compliance;
+using BlueMail.Domain.Identity;
 using BlueMail.Domain.Mail;
 using BlueMail.Infrastructure.Persistence;
 using BlueMail.MailStore;
@@ -90,28 +92,67 @@ public sealed class ExportBuilder(BlueMailDbContext db, PgMailStore store, BlobS
         {
             await VCard.WriteAsync(writer, ContactExport.CardsAsync(contacts, groupNames, blobs, tenantId, ct), ct);
         }
+
         var user = await db.Users.IgnoreQueryFilters().AsNoTracking().FirstAsync(u => u.Id == userId, ct);
+        await CalendarAsync(zip, tenantId, user, prefix, ct);
         var settings = await db.UserSettings.IgnoreQueryFilters().AsNoTracking().Where(s => s.UserId == userId).Select(s => s.Settings).FirstOrDefaultAsync(ct);
         var filters = await db.Filters.IgnoreQueryFilters().AsNoTracking().Where(f => f.UserId == userId && f.DeletedAt == null)
             .Select(f => new { f.Criteria, f.Actions, f.IsEnabled }).ToListAsync(ct);
         var signatures = await db.Signatures.IgnoreQueryFilters().AsNoTracking().Where(s => s.UserId == userId && s.DeletedAt == null)
             .Select(s => new { s.Name, s.Html }).ToListAsync(ct);
+        var templates = await db.Templates.IgnoreQueryFilters().AsNoTracking().Where(t => t.UserId == userId && t.DeletedAt == null)
+            .Select(t => new { t.Name, t.Subject, t.Html }).ToListAsync(ct);
+        var blocked = await db.BlockedSenders.IgnoreQueryFilters().AsNoTracking().Where(b => b.UserId == userId && b.DeletedAt == null).Select(b => b.AddressOrDomain).ToListAsync(ct);
+        var safe = await db.SafeSenders.IgnoreQueryFilters().AsNoTracking().Where(b => b.UserId == userId && b.DeletedAt == null).Select(b => b.AddressOrDomain).ToListAsync(ct);
+        var forwarding = await db.ForwardingAddresses.IgnoreQueryFilters().AsNoTracking().Where(f => f.UserId == userId && f.DeletedAt == null)
+            .Select(f => new { address = f.TargetEmail, verified = f.VerifiedAt != null, active = f.IsActive }).ToListAsync(ct);
+        var autoReply = await db.Vacations.IgnoreQueryFilters().AsNoTracking().Where(v => v.UserId == userId)
+            .Select(v => new { v.Enabled, v.StartAt, v.EndAt, v.Subject, v.Html, v.ExternalHtml }).FirstOrDefaultAsync(ct);
         await TextAsync(zip, prefix + "settings.json", JsonSerializer.Serialize(new
         {
             profile = new { email = user.PrimaryEmail, name = user.DisplayName, user.Locale, user.TimeZone },
             settings = settings is null ? (JsonElement?)null : JsonDocument.Parse(settings).RootElement,
             filters = filters.Select(f => new { criteria = f.Criteria, actions = JsonDocument.Parse(f.Actions).RootElement, enabled = f.IsEnabled }),
             signatures,
+            templates,
+            blockedSenders = blocked,
+            safeSenders = safe,
+            forwarding,
+            autoReply,
         }, Pretty), ct);
     }
 
-    /// <summary>One mbox per label of the mailbox; mail without labels (archived) goes to "Archive.mbox".</summary>
+    /// <summary>The person's calendar as iCalendar, with private events (it is their own data), and their tasks as JSON (BUG-569).</summary>
+    private async Task CalendarAsync(ZipArchive zip, Guid tenantId, User user, string prefix, CancellationToken ct)
+    {
+        await using (var entry = zip.CreateEntry(prefix + "calendar.ics", CompressionLevel.Optimal).Open())
+        await using (var writer = new StreamWriter(entry, new UTF8Encoding(false), 65536))
+        {
+            var events = db.CalendarItems.IgnoreQueryFilters().AsNoTracking()
+                .Where(e => e.TenantId == tenantId && e.UserId == user.Id && e.DeletedAt == null).OrderBy(e => e.StartAt).AsAsyncEnumerable()
+                .Select(e => (Calendars.ToEvent(e, "PUBLISH", Calendars.People(e.Attendees)), CalendarLimits.Zone(e.TimeZone)));
+            await ICalendar.WriteAsync(writer, user.PrimaryEmail, events, DateTimeOffset.UtcNow, ct);
+        }
+
+        var tasks = await db.Tasks.IgnoreQueryFilters().AsNoTracking().Where(t => t.TenantId == tenantId && t.UserId == user.Id && t.DeletedAt == null).OrderBy(t => t.CreatedAt)
+            .Select(t => new { t.Title, t.Notes, t.DueDate, t.Important, t.CompletedAt, t.ReminderAt, t.Recurrence, t.Category, t.Steps }).ToListAsync(ct);
+        await TextAsync(zip, prefix + "tasks.json", JsonSerializer.Serialize(tasks.Select(t => new
+        {
+            title = t.Title, notes = t.Notes, dueDate = t.DueDate, important = t.Important, completedAt = t.CompletedAt, reminderAt = t.ReminderAt,
+            recurrence = t.Recurrence, category = t.Category, steps = JsonDocument.Parse(t.Steps).RootElement,
+        }), Pretty), ct);
+    }
+
+    /// <summary>Labels without a file of their own; mail that has only these goes to Archive.mbox.</summary>
+    private static readonly string[] NoFile = [.. SystemLabels.All.Where(k => k is SystemLabels.Snoozed or SystemLabels.Scheduled or SystemLabels.AllMail || k.StartsWith("CATEGORY_", StringComparison.Ordinal))];
+
+    /// <summary>One mbox per label of the mailbox; mail in none of them (archived, snoozed) goes to "Archive.mbox".</summary>
     public async Task MailboxAsync(ZipArchive zip, Guid tenantId, Guid mailboxId, string prefix, Func<Task> tick, CancellationToken ct)
     {
         var access = PgMailStore.SystemAccess(tenantId, mailboxId);
         var labels = await store.GetLabelsAsync(access, ct);
         var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var label in labels.Where(l => l.SystemKey is not (SystemLabels.Snoozed or SystemLabels.Scheduled or SystemLabels.AllMail) && !(l.SystemKey ?? "").StartsWith("CATEGORY_", StringComparison.Ordinal)))
+        foreach (var label in labels.Where(l => !NoFile.Contains(l.SystemKey)))
         {
             var ids = await (from ml in db.MessageLabels.IgnoreQueryFilters()
                              join m in db.Messages.IgnoreQueryFilters() on ml.MessageId equals m.Id
@@ -130,7 +171,7 @@ public sealed class ExportBuilder(BlueMailDbContext db, PgMailStore store, BlobS
                               where m.TenantId == tenantId && m.MailboxId == mailboxId && m.ExpungedAt == null && m.DeletedAt == null
                                     && !(from ml in db.MessageLabels.IgnoreQueryFilters()
                                        join l in db.Labels.IgnoreQueryFilters() on ml.LabelId equals l.Id
-                                       where ml.TenantId == tenantId && ml.MessageId == m.Id && l.SystemKey != SystemLabels.AllMail // D51: not a folder of its own
+                                       where ml.TenantId == tenantId && ml.MessageId == m.Id && (l.SystemKey == null || !NoFile.Contains(l.SystemKey)) // D51, BUG-568
                                        select ml).Any()
                               orderby m.ReceivedAt
                               select new Row(m.Id, m.BlobSha256, m.FromAddr, m.ReceivedAt)).ToListAsync(ct);

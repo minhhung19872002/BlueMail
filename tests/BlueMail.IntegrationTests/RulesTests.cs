@@ -567,6 +567,13 @@ public partial class RulesTests(StackFixture stack)
         var labelId = (await Data(await api.PostAsJsonAsync("/api/v1/mail/labels", new { name = "Hoá đơn " + tag }))).GetGuid();
 
         (await api.PostAsJsonAsync("/api/v1/mail/filters", new { criteria = "from:(", actions = new { markRead = true } })).StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        // BUG-571: a word of signs only finds every message; a filter of it moved all incoming mail to Trash.
+        foreach (var criteria in new[] { "***", "🎉", "\"!?\"", "from:x@y.test OR ***" })
+        {
+            var refused = await api.PostAsJsonAsync("/api/v1/mail/filters", new { criteria, actions = new { trash = true } });
+            refused.StatusCode.Should().Be(HttpStatusCode.BadRequest, criteria);
+            (await refused.Content.ReadAsStringAsync()).Should().Contain("search_no_words");
+        }
         var twice = Guid.NewGuid();
         (await api.PutAsJsonAsync("/api/v1/mail/filters/order", new { ids = new[] { twice, twice } })).StatusCode.Should().Be(HttpStatusCode.BadRequest, "an id twice (BUG-296)");
         (await api.PutAsJsonAsync("/api/v1/mail/filters/order", new { ids = Enumerable.Range(0, 1001).Select(_ => Guid.NewGuid()) })).StatusCode.Should().Be(HttpStatusCode.BadRequest);

@@ -270,16 +270,27 @@ internal sealed partial class ImportRun(IServiceProvider sp, ImportJob job)
             ? folders.Where(f => f.SpecialUse is "\\ALL" or "\\JUNK" or "\\TRASH").ToList()
             : folders.Where(f => f.SpecialUse != "\\ALL" || folders.Count == 1).ToList();
 
+        var prefix = $"imap:{job.Host!.ToLowerInvariant()}:{job.Username!.ToLowerInvariant()}:";
         var plan = new List<(ImapFolder Folder, ImapSelected Selected)>();
         foreach (var f in sources)
         {
-            var s = await client.ExamineAsync(f, ct);
+            var (opened, refusal) = await client.TryExamineAsync(f, ct);
+            if (opened is not { } s)
+            {
+                // Reported once; the other folders are imported (BUG-566).
+                if (_settled.Add(prefix + f.RawName))
+                {
+                    await ErrorAsync(f.Name, null, "source_folder_unreadable", refusal, ct);
+                }
+
+                continue;
+            }
+
             plan.Add((f, s));
             _total += (int)Math.Min(s.Exists, int.MaxValue);
         }
 
         await BeatAsync(force: true, ct);
-        var prefix = $"imap:{job.Host!.ToLowerInvariant()}:{job.Username!.ToLowerInvariant()}:";
         foreach (var (folder, _) in plan)
         {
             _folder = folder.Name;
@@ -420,7 +431,19 @@ internal sealed partial class ImportRun(IServiceProvider sp, ImportJob job)
                 {
                     _total++;
                     // The size a zip entry declares is the sender's word: the copy itself stops at the limit (a zip bomb).
-                    await using var body = e.Length > MailImporter.MaxMessageBytes ? null : await SpoolAsync(e.Open(), leaveOpen: false, ct);
+                    Stream? unpacked;
+                    try
+                    {
+                        unpacked = e.Length > MailImporter.MaxMessageBytes ? null : await SpoolAsync(e.Open(), leaveOpen: false, ct);
+                    }
+                    catch (Exception x) when (x is InvalidDataException or NotSupportedException)
+                    {
+                        // Damaged, or packed in a way we cannot open (a password): the other messages of the file are imported (BUG-565).
+                        await ErrorAsync(e.FullName, null, "unreadable", null, ct);
+                        continue;
+                    }
+
+                    await using var body = unpacked;
                     if (body is null)
                     {
                         await ErrorAsync(e.FullName, null, "too_large", null, ct);
@@ -494,6 +517,11 @@ internal sealed partial class ImportRun(IServiceProvider sp, ImportJob job)
                 lastCr = span[^1] == '\r';
                 await copy.WriteAsync(buffer.AsMemory(0, n), ct);
             }
+        }
+        catch
+        {
+            await copy.DisposeAsync();
+            throw;
         }
         finally
         {

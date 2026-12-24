@@ -39,6 +39,13 @@ public sealed class SearchContexts(BlueMailDbContext db)
         return new SearchOwner(tenantId, mailboxId, addresses.Select(a => a.ToLowerInvariant()).Distinct().ToList(), zone);
     }
 
+    /// <summary>As <see cref="Parse"/>, for a query kept as a rule: one that finds everything by accident is refused (BUG-571).</summary>
+    public static SearchNode? ParseRule(string? q, SearchOwner owner)
+    {
+        var node = Parse(q, owner);
+        return node is not null && SearchChecks.LooksForNothing(node) ? throw AppException.BadRequest("search_no_words") : node;
+    }
+
     /// <summary>Parses a query for the API: a broken query is a 400 with a translated reason, never "search as words".</summary>
     public static SearchNode? Parse(string? q, SearchOwner owner, DateTimeOffset? now = null)
     {

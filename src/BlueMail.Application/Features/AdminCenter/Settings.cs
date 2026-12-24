@@ -135,6 +135,39 @@ public static class CenterSettings
             [new CenterLinkDto("admin_center", "mail.center.link.admin_center", CenterText.Of("mail.center.link.admin_center", c), web + "/admin/policies", null)]);
 }
 
+/// <summary>
+/// Changes against an ETag run in a serializable transaction: of two at the same moment the database ends one. For its caller that is
+/// a stale ETag (412, read again), not a server error (BUG-578).
+/// </summary>
+internal static class EtagRace
+{
+    public static async Task<T> GuardAsync<T>(Func<Task<T>> change)
+    {
+        try
+        {
+            return await change();
+        }
+        catch (Exception ex) when (Lost(ex))
+        {
+            throw new AppException("etag_mismatch", System.Net.HttpStatusCode.PreconditionFailed);
+        }
+    }
+
+    private static bool Lost(Exception? ex)
+    {
+        for (; ex is not null; ex = ex.InnerException)
+        {
+            if (ex is Npgsql.PostgresException { SqlState: Npgsql.PostgresErrorCodes.SerializationFailure or Npgsql.PostgresErrorCodes.DeadlockDetected
+                    or Npgsql.PostgresErrorCodes.UniqueViolation })
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+}
+
 public sealed record GetCenterSettingsQuery(bool CanEdit, CultureInfo Culture) : IRequest<CenterSettingsDto>;
 
 public sealed class GetCenterSettingsHandler(BlueMailDbContext db, ICurrentUser me, BmSettings settings) : IRequestHandler<GetCenterSettingsQuery, CenterSettingsDto>
@@ -150,7 +183,9 @@ public sealed record PatchCenterSettingsCommand(string? IfMatch, JsonElement Bod
 public sealed class PatchCenterSettingsHandler(BlueMailDbContext db, ICurrentUser me, AuditWriter audit, BmSettings settings)
     : IRequestHandler<PatchCenterSettingsCommand, CenterSettingsDto>
 {
-    public async Task<CenterSettingsDto> Handle(PatchCenterSettingsCommand c, CancellationToken ct)
+    public Task<CenterSettingsDto> Handle(PatchCenterSettingsCommand c, CancellationToken ct) => EtagRace.GuardAsync(() => ApplyAsync(c, ct));
+
+    private async Task<CenterSettingsDto> ApplyAsync(PatchCenterSettingsCommand c, CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(c.IfMatch))
         {

@@ -142,10 +142,10 @@ public sealed class OutgoingDispatcher(IServiceScopeFactory scopes, BmSettings s
 
         var date = o.ClaimedAt ?? o.SendAt;
         var rfcId = o.RfcMessageId.Trim('<', '>');
-        // The recipients' copy, the Sent copy and the signed copy are in memory at once, next to the delivery worker's in the same
-        // process (BUG-273): files grow by a third in base64.
+        // The recipients' copy (also as it was before S/MIME), the Sent copy and the signed copy are in memory at once, next to the
+        // delivery worker's in the same process (BUG-273): files grow by a third in base64.
         using var memory = await Scanning.MessageMemory.ReserveAsync(
-            (state.Html.Length * 2L + await composer.EmbeddedBytesAsync(access, state, ct) * 4 / 3) * 3, ct);
+            (state.Html.Length * 2L + await composer.EmbeddedBytesAsync(access, state, ct) * 4 / 3) * 4, ct);
         // Bcc never appears in what recipients get; the Sent copy keeps it (like every mail client).
         var forRecipients = await composer.BuildAsync(access, state with { From = o.FromAddress }, rfcId, date, includeBcc: false, makeLinks: true, ct);
         var forSent = await composer.BuildAsync(access, state with { From = o.FromAddress }, rfcId, date, includeBcc: true, makeLinks: true, ct);
@@ -159,7 +159,9 @@ public sealed class OutgoingDispatcher(IServiceScopeFactory scopes, BmSettings s
             throw new ComposeException("attachment_type_blocked");
         }
 
-        if (await sp.GetRequiredService<SecureMail.SmimeSending>().PlanAsync(access, state with { From = o.FromAddress }, ct) is { } smime)
+        var plain = forRecipients;
+        var smime = await sp.GetRequiredService<SecureMail.SmimeSending>().PlanAsync(access, state with { From = o.FromAddress }, ct);
+        if (smime is not null)
         {
             // Signed and/or encrypted (docs/00 D44); the Sent copy too, encrypted also to the sender.
             forRecipients = SecureMail.SmimeSending.Apply(smime, forRecipients);
@@ -210,17 +212,20 @@ public sealed class OutgoingDispatcher(IServiceScopeFactory scopes, BmSettings s
         // 2. Recipients: ours are delivered directly (PROMPT 2.2 step 3), the rest go to the outbound queue.
         var resolver = sp.GetRequiredService<RecipientResolver>();
         var external = new List<string>();
+        var ownCopy = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase); // outside address -> the person in Bcc whose encrypted copy it gets
         var failed = new List<DsnRecipient>();
         var delivered = new List<DsnRecipient>();
         Exception? stuck = null; // a mailbox that failed keeps nobody else from their copy (BUG-503)
         MimeMessage? parsedForRecipients = null;
         foreach (var rcpt in state.AllRecipients.Select(r => r.Address.Trim()).Concat(archive).Distinct(StringComparer.OrdinalIgnoreCase))
         {
-            var r = await resolver.ResolveAsync(rcpt, forRecipients.Length, ct);
+            var hidden = smime?.Hidden.ContainsKey(rcpt) == true;
+            var message = hidden ? SecureMail.SmimeSending.Apply(smime!, plain, rcpt) : forRecipients; // BUG-579
+            var r = await resolver.ResolveAsync(rcpt, message.Length, ct);
             switch (r.Status)
             {
                 case RecipientStatus.NotOurDomain:
-                    external.Add(rcpt);
+                    AddExternal([rcpt]);
                     break;
                 case RecipientStatus.Ok when r.GroupId is { } gid
                                               && await sp.GetRequiredService<Admin.Directory.GroupPosting>().CheckAsync(r.TenantId, gid, o.FromAddress, ct) is var posting
@@ -230,37 +235,37 @@ public sealed class OutgoingDispatcher(IServiceScopeFactory scopes, BmSettings s
                     {
                         const string refused = "550 5.7.1 You are not allowed to post to this group";
                         failed.Add(new DsnRecipient(rcpt, DsnAction.Failed, "5.7.1", settings.MailHostname, refused, DateTimeOffset.UtcNow));
-                        await LogAsync(db, o, rcpt, forRecipients.Length, MailDirection.Internal, MailLogStatus.Bounced, refused, ct);
+                        await LogAsync(db, o, rcpt, message.Length, MailDirection.Internal, MailLogStatus.Bounced, refused, ct);
                     }
                     else
                     {
-                        await sp.GetRequiredService<Admin.Directory.GroupPosting>().HoldAsync(r.TenantId, forRecipients, o.FromAddress, o.FromAddress, state.Subject,
+                        await sp.GetRequiredService<Admin.Directory.GroupPosting>().HoldAsync(r.TenantId, message, o.FromAddress, o.FromAddress, state.Subject,
                             r.MailboxIds.ToList(), ct, outside: Waiting(rcpt, r.ExternalMembers));
-                        await LogAsync(db, o, rcpt, forRecipients.Length, MailDirection.Internal, MailLogStatus.Quarantined, "250 2.0.0 held for the group's moderator", ct);
+                        await LogAsync(db, o, rcpt, message.Length, MailDirection.Internal, MailLogStatus.Quarantined, "250 2.0.0 held for the group's moderator", ct);
                     }
 
                     break;
                 case RecipientStatus.Ok:
                     // Another organisation here applies its own inbound policies (BUG-262).
                     var verdict = await sp.GetRequiredService<OtherTenantInbound>().CheckAsync(o.TenantId, r,
-                        parsedForRecipients ??= MimeMessage.Parse(new MemoryStream(forRecipients, writable: false)), forRecipients.Length, ct);
+                        parsedForRecipients ??= MimeMessage.Parse(new MemoryStream(forRecipients, writable: false)), message.Length, ct);
                     if (verdict.Refusal is { } refusal)
                     {
                         failed.Add(new DsnRecipient(rcpt, DsnAction.Failed, refusal[4..9], settings.MailHostname, refusal, DateTimeOffset.UtcNow));
-                        await LogAsync(db, o, rcpt, forRecipients.Length, MailDirection.Internal, MailLogStatus.Bounced, refusal, ct);
+                        await LogAsync(db, o, rcpt, message.Length, MailDirection.Internal, MailLogStatus.Bounced, refusal, ct);
                         break;
                     }
 
-                    external.AddRange(verdict.ExternalCopies.Where(x => !external.Contains(x, StringComparer.OrdinalIgnoreCase)));
+                    AddExternal(verdict.ExternalCopies);
                     if (verdict.Quarantine)
                     {
-                        await sp.GetRequiredService<Admin.Directory.GroupPosting>().HoldAsync(r.TenantId, forRecipients, o.FromAddress, o.FromAddress, state.Subject,
+                        await sp.GetRequiredService<Admin.Directory.GroupPosting>().HoldAsync(r.TenantId, message, o.FromAddress, o.FromAddress, state.Subject,
                             verdict.Mailboxes.ToList(), ct, reason: OtherTenantInbound.RoutingReason, outside: Waiting(rcpt, verdict.OutsideMembers));
-                        await LogAsync(db, o, rcpt, forRecipients.Length, MailDirection.Internal, MailLogStatus.Quarantined, "250 2.0.0 held by the recipient's organisation", ct);
+                        await LogAsync(db, o, rcpt, message.Length, MailDirection.Internal, MailLogStatus.Quarantined, "250 2.0.0 held by the recipient's organisation", ct);
                         break;
                     }
 
-                    external.AddRange(verdict.OutsideMembers.Where(x => !external.Contains(x, StringComparer.OrdinalIgnoreCase)));
+                    AddExternal(verdict.OutsideMembers);
                     var missed = false;
                     foreach (var mb in verdict.Mailboxes)
                     {
@@ -272,9 +277,9 @@ public sealed class OutgoingDispatcher(IServiceScopeFactory scopes, BmSettings s
                             {
                                 // Internal mail goes through the recipient's rules too: blocks, filters, forwarding, vacation (PROMPT 6.8).
                                 var rules = sp.GetRequiredService<Rules.MailboxRules>();
-                                var s = new MemoryStream(forRecipients, writable: false);
+                                var s = new MemoryStream(message, writable: false);
                                 var facts = MessageFacts.Extract(MimeMessage.Parse(s), s);
-                                var incoming = new Rules.IncomingMessage(facts, forRecipients, o.FromAddress, DateTimeOffset.UtcNow, IsSpam: false, SpamIsFinal: false);
+                                var incoming = new Rules.IncomingMessage(facts, message, o.FromAddress, DateTimeOffset.UtcNow, IsSpam: false, SpamIsFinal: false);
                                 var plan = await rules.PlanAsync(r.TenantId, mb, [rcpt], incoming, ct);
                                 s.Position = 0;
                                 var stored = await store.DeliverAsync(new DeliveryRequest(r.TenantId, s, facts, [plan.Delivery], incoming.ReceivedAt, AttachmentStatus: scan.Statuses), ct);
@@ -296,13 +301,13 @@ public sealed class OutgoingDispatcher(IServiceScopeFactory scopes, BmSettings s
                         {
                             const string problem = "451 4.3.0 The mailbox could not take the message";
                             failed.Add(new DsnRecipient(rcpt, DsnAction.Failed, "4.3.0", settings.MailHostname, problem, DateTimeOffset.UtcNow));
-                            await LogAsync(db, o, rcpt, forRecipients.Length, MailDirection.Internal, MailLogStatus.Bounced, problem, ct);
+                            await LogAsync(db, o, rcpt, message.Length, MailDirection.Internal, MailLogStatus.Bounced, problem, ct);
                         }
 
                         break;
                     }
 
-                    await LogAsync(db, o, rcpt, forRecipients.Length, MailDirection.Internal, MailLogStatus.Delivered, "250 2.0.0 delivered internally", ct);
+                    await LogAsync(db, o, rcpt, message.Length, MailDirection.Internal, MailLogStatus.Delivered, "250 2.0.0 delivered internally", ct);
                     delivered.Add(new DsnRecipient(rcpt, DsnAction.Delivered, "2.0.0", settings.MailHostname, "250 2.0.0 delivered to the mailbox", DateTimeOffset.UtcNow));
                     break;
                 default:
@@ -313,8 +318,20 @@ public sealed class OutgoingDispatcher(IServiceScopeFactory scopes, BmSettings s
                         _ => ("5.1.1", "550 5.1.1 No such user here"),
                     };
                     failed.Add(new DsnRecipient(rcpt, DsnAction.Failed, status, settings.MailHostname, text, DateTimeOffset.UtcNow));
-                    await LogAsync(db, o, rcpt, forRecipients.Length, MailDirection.Internal, MailLogStatus.Bounced, text, ct);
+                    await LogAsync(db, o, rcpt, message.Length, MailDirection.Internal, MailLogStatus.Bounced, text, ct);
                     break;
+            }
+
+            void AddExternal(IEnumerable<string> addresses)
+            {
+                foreach (var a in addresses.Where(a => !external.Contains(a, StringComparer.OrdinalIgnoreCase)))
+                {
+                    external.Add(a);
+                    if (hidden)
+                    {
+                        ownCopy[a] = rcpt;
+                    }
+                }
             }
         }
 
@@ -339,16 +356,30 @@ public sealed class OutgoingDispatcher(IServiceScopeFactory scopes, BmSettings s
             await sp.GetRequiredService<ConfidentialService>().SendLinksAsync(o, confidential, state.Subject, forRecipients, external, senderName,
                 await LocaleAsync(db, o.UserId, ct), ct);
         }
-        else if (external.Count > 0 && !await db.OutboundMessages.IgnoreQueryFilters().AnyAsync(m => m.OutgoingId == o.Id, ct))
+        else if (external.Count > 0)
         {
             // Mandatory footer for mail leaving the organisation (policy outbound_footer, PROMPT 7.4); internal copies stay as written.
             var footer = await policies.TextAsync(o.TenantId, await policies.OrgUnitOfAsync(o.UserId, ct), BlueMail.Application.Features.Admin.Policies.PolicyKeys.OutboundFooter, ct);
-            var forExternal = string.IsNullOrWhiteSpace(footer)
-                ? forRecipients
+            var withFooter = !string.IsNullOrWhiteSpace(footer);
+            var plainExternal = !withFooter
+                ? plain
                 : await composer.BuildAsync(access, state with { From = o.FromAddress, Html = state.Html + "<hr><p>" + System.Net.WebUtility.HtmlEncode(footer).Replace("\n", "<br>", StringComparison.Ordinal) + "</p>" },
                     rfcId, date, includeBcc: false, makeLinks: true, ct);
-            var signed = await SignAsync(sp, o.TenantId, o.FromAddress, forExternal, ct);
-            await QueueAsync(sp, o.TenantId, o.Id, o.UserId, o.FromAddress, o.RfcMessageId, signed, external, ct, notifySuccess: state.DeliveryReceipt);
+            foreach (var group in external.GroupBy(a => ownCopy.GetValueOrDefault(a, ""), StringComparer.OrdinalIgnoreCase))
+            {
+                var copyId = group.Key.Length == 0 ? o.Id : OwnCopyId(o.Id, group.Key);
+                if (await db.OutboundMessages.IgnoreQueryFilters().AnyAsync(m => m.OutgoingId == copyId, ct))
+                {
+                    continue;
+                }
+
+                // The footer goes under the signature and the encryption: the copy built again for it left without both (BUG-580).
+                var message = smime is null ? plainExternal
+                    : group.Key.Length > 0 ? SecureMail.SmimeSending.Apply(smime, plainExternal, group.Key)
+                    : withFooter ? SecureMail.SmimeSending.Apply(smime, plainExternal) : forRecipients;
+                var signed = await SignAsync(sp, o.TenantId, o.FromAddress, message, ct);
+                await QueueAsync(sp, o.TenantId, copyId, o.UserId, o.FromAddress, o.RfcMessageId, signed, [.. group], ct, notifySuccess: state.DeliveryReceipt);
+            }
         }
 
         if (stuck is not null)
@@ -380,6 +411,10 @@ public sealed class OutgoingDispatcher(IServiceScopeFactory scopes, BmSettings s
 
         await db.Drafts.IgnoreQueryFilters().Where(d => d.Id == draft.Id).ExecuteUpdateAsync(d => d.SetProperty(x => x.DeletedAt, DateTimeOffset.UtcNow), ct);
     }
+
+    /// <summary>What <c>outbound_messages.outgoing_id</c> (queued once) holds for the copy of one person in Bcc: always the same for one send.</summary>
+    private static Guid OwnCopyId(Guid outgoing, string address) =>
+        new(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(outgoing.ToString("N") + ":" + address.ToLowerInvariant())).AsSpan(0, 16));
 
     private string DsnMessageId(Outgoing o) => $"dsn-{o.Id:N}@{settings.MailHostname}";
 

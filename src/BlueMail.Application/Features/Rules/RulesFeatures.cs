@@ -94,7 +94,7 @@ public sealed class SaveFilterHandler(MailboxOpener opener, BlueMailDbContext db
     {
         var access = await opener.OpenAsync(null, ct);
         var owner = await contexts.ForMailboxAsync(access.TenantId, access.MailboxId, access.ActorUserId, ct);
-        if (SearchContexts.Parse(c.Criteria, owner) is null)
+        if (SearchContexts.ParseRule(c.Criteria, owner) is null)
         {
             throw AppException.BadRequest("filter_no_criteria");
         }
@@ -189,7 +189,7 @@ public sealed class CountMatchesHandler(MailboxOpener opener, PgMailStore store,
     {
         var access = await opener.OpenAsync(null, ct);
         var owner = await contexts.ForMailboxAsync(access.TenantId, access.MailboxId, access.ActorUserId, ct);
-        var node = SearchContexts.Parse(q.Criteria, owner) ?? throw AppException.BadRequest("filter_no_criteria");
+        var node = SearchContexts.ParseRule(q.Criteria, owner) ?? throw AppException.BadRequest("filter_no_criteria");
         return (await store.SearchMessagesAsync(access, node, owner.Addresses, null, Cap, ct)).Count;
     }
 }
@@ -304,7 +304,7 @@ public sealed class ImportFiltersHandler(MailboxOpener opener, BlueMailDbContext
 
             try
             {
-                SearchContexts.Parse(f.Criteria, owner);
+                SearchContexts.ParseRule(f.Criteria, owner);
             }
             catch (AppException e)
             {

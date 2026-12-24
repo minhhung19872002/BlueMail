@@ -38,6 +38,21 @@ public sealed class MailImporter(BlueMailDbContext db, PgMailStore store, IFileS
 
     public async Task<(ImportOutcome Outcome, string? Code)> ImportAsync(MailboxAccess access, ImportItem item, ImportLabels labels, CancellationToken ct)
     {
+        try
+        {
+            return await TryImportAsync(access, item, labels, ct);
+        }
+        catch (LabelNotFoundException)
+        {
+            // The person deleted a label the import had found or made before: looked up again, and made again for this message (BUG-566).
+            labels.Forget();
+            db.ChangeTracker.Clear();
+            return await TryImportAsync(access, item, labels, ct);
+        }
+    }
+
+    private async Task<(ImportOutcome Outcome, string? Code)> TryImportAsync(MailboxAccess access, ImportItem item, ImportLabels labels, CancellationToken ct)
+    {
         if (await db.ImportedMessages.IgnoreQueryFilters().AnyAsync(x => x.TenantId == access.TenantId && x.MailboxId == access.MailboxId && x.SourceKey == item.SourceKey, ct))
         {
             return (ImportOutcome.Skipped, null);
@@ -180,7 +195,10 @@ public sealed class ImportLabels(PgMailStore store, MailboxAccess access)
 {
     private Dictionary<(Guid? Parent, string Name), Guid>? _known;
 
-    /// <summary>The label of the path; when the mailbox has the most labels it may have, the deepest one that exists (null: none).</summary>
+    /// <summary>The labels are read again at the next message.</summary>
+    public void Forget() => _known = null;
+
+    /// <summary>The label of the path; when the mailbox has the most labels it may have, the deepest one that exists (null: none, also for a folder without a name).</summary>
     public async Task<Guid?> ResolveAsync(IReadOnlyList<string> path, CancellationToken ct)
     {
         _known ??= (await store.GetLabelsAsync(access, ct)).Where(l => l.SystemKey is null)
@@ -217,6 +235,6 @@ public sealed class ImportLabels(PgMailStore store, MailboxAccess access)
             parent = id;
         }
 
-        return parent ?? throw new ArgumentException("Empty label path.", nameof(path));
+        return parent;
     }
 }

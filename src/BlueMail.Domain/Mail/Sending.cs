@@ -100,6 +100,8 @@ public class OutboundMessage : ITenantOwned
 {
     public Guid Id { get; set; }
     public Guid TenantId { get; set; }
+
+    /// <summary>The send it belongs to; for the encrypted copy of one person in Bcc an id made from the send and their address (BUG-579).</summary>
     public Guid? OutgoingId { get; set; }
     public Guid? SenderUserId { get; set; }
     public byte[] BlobSha256 { get; set; } = [];

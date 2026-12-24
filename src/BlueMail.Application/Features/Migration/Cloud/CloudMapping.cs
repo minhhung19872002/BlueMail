@@ -50,7 +50,7 @@ public sealed record MigratedSignature(string Key, string Name, string Html, str
 /// The pure part of moving from Microsoft 365 and Google Workspace (docs/00 D45): recurrence patterns, rules/filters,
 /// answers and time zones. Inputs are the APIs' JSON; anything not understood is reported, not guessed.
 /// </summary>
-public static class CloudMapping
+public static partial class CloudMapping
 {
     // ---------- Microsoft Graph recurrence (patternedRecurrence) -> RRULE ----------
 
@@ -104,7 +104,7 @@ public static class CloudMapping
         var type = Str(p, "type");
         var interval = p.TryGetProperty("interval", out var iv) && iv.TryGetInt32(out var i) && i > 0 ? i : 1;
         var days = p.TryGetProperty("daysOfWeek", out var dw) && dw.ValueKind == JsonValueKind.Array
-            ? dw.EnumerateArray().Select(d => GraphDays.GetValueOrDefault(d.GetString() ?? "")).ToList()
+            ? dw.EnumerateArray().Select(d => GraphDays.GetValueOrDefault(Text(d) ?? "")).ToList()
             : [];
         if (days.Any(d => d is null))
         {
@@ -299,7 +299,7 @@ public static class CloudMapping
             switch (p.Name)
             {
                 case "moveToFolder" or "copyToFolder":
-                    var (system, path) = folderPath(p.Value.GetString() ?? "");
+                    var (system, path) = folderPath(Text(p.Value) ?? "");
                     if (system == SystemLabels.Trash)
                     {
                         actions = actions with { Trash = true };
@@ -335,7 +335,7 @@ public static class CloudMapping
                     actions = actions with { MarkRead = true };
                     break;
                 case "markImportance":
-                    actions = p.Value.GetString() switch
+                    actions = Text(p.Value) switch
                     {
                         "high" => actions with { Important = "ALWAYS" },
                         "low" => actions with { Important = "NEVER" },
@@ -343,7 +343,7 @@ public static class CloudMapping
                     };
                     break;
                 case "assignCategories" when p.Value.ValueKind == JsonValueKind.Array:
-                    labels.AddRange(p.Value.EnumerateArray().Select(v => v.GetString()).Where(v => !string.IsNullOrWhiteSpace(v)).Select(v => (IReadOnlyList<string>)[v!]));
+                    labels.AddRange(p.Value.EnumerateArray().Select(v => Text(v)).Where(v => !string.IsNullOrWhiteSpace(v)).Select(v => (IReadOnlyList<string>)[v!]));
                     break;
                 case "stopProcessingRules" when p.Value.ValueKind == JsonValueKind.True:
                     actions = actions with { StopProcessing = true };
@@ -437,7 +437,7 @@ public static class CloudMapping
     private static IReadOnlyList<string> Addresses(JsonElement v) => v.EnumerateArray()
         .Select(e => e.TryGetProperty("emailAddress", out var ea) ? Str(ea, "address") : null).Where(a => !string.IsNullOrWhiteSpace(a)).Select(a => a!).ToList();
 
-    private static IReadOnlyList<string> Strings(JsonElement v) => v.EnumerateArray().Select(e => e.GetString()).Where(s => !string.IsNullOrWhiteSpace(s)).Select(s => s!).ToList();
+    private static IReadOnlyList<string> Strings(JsonElement v) => v.EnumerateArray().Select(e => Text(e)).Where(s => !string.IsNullOrWhiteSpace(s)).Select(s => s!).ToList();
 
     /// <summary>field:(a OR b), with phrases quoted.</summary>
     private static string Any(string? field, IReadOnlyList<string> values)
@@ -574,7 +574,7 @@ public static class CloudMapping
     }
 
     private static IEnumerable<string> Ids(JsonElement a, string name) =>
-        a.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Array ? v.EnumerateArray().Select(x => x.GetString() ?? "").Where(x => x.Length > 0) : [];
+        a.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Array ? v.EnumerateArray().Select(x => Text(x) ?? "").Where(x => x.Length > 0) : [];
 
     // ---------- Gmail labels ----------
 
@@ -612,6 +612,39 @@ public static class CloudMapping
     /// <summary>A short hash of what was taken, for sources without a change marker.</summary>
     public static string Version(string text) => Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(text)))[..32];
 
+    /// <summary>
+    /// A text of the source as it can be stored: half an emoji (a title a program cut) becomes U+FFFD, where reading it threw and ended
+    /// the whole move (BUG-567), and U+0000 is left out.
+    /// </summary>
+    internal static string? Text(JsonElement v)
+    {
+        string? text;
+        try
+        {
+            text = v.GetString();
+        }
+        catch (InvalidOperationException) when (v.ValueKind == JsonValueKind.String)
+        {
+            text = JsonSerializer.Deserialize<string>(Escapes().Replace(v.GetRawText(), m => m.Groups[1].Success ? m.Value : "\\uFFFD"));
+        }
+
+        return text?.Replace("\0", "", StringComparison.Ordinal);
+    }
+
+    /// <summary>What may stay (an escaped backslash, a whole surrogate pair) in group 1; else half a pair.</summary>
+    [System.Text.RegularExpressions.GeneratedRegex(@"(\\\\|\\u[dD][89abAB][0-9a-fA-F]{2}\\u[dD][c-fC-F][0-9a-fA-F]{2})|\\u[dD][89a-fA-F][0-9a-fA-F]{2}")]
+    private static partial System.Text.RegularExpressions.Regex Escapes();
+
+    /// <summary>
+    /// A series with its cancelled and changed occurrences. They are events of their own at the source and leave the change marker of
+    /// the series as it is, so a later run kept an occurrence that is off (BUG-577).
+    /// </summary>
+    internal static MigratedEvent WithExceptions(MigratedEvent series, IReadOnlyList<DateTimeOffset> dates) => dates.Count == 0 ? series : series with
+    {
+        ExceptionDates = dates,
+        Version = series.Version + ":" + Version(string.Join(',', dates.Select(d => d.UtcTicks))),
+    };
+
     internal static string? Str(JsonElement e, string name) =>
-        e.ValueKind == JsonValueKind.Object && e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
+        e.ValueKind == JsonValueKind.Object && e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? Text(v) : null;
 }

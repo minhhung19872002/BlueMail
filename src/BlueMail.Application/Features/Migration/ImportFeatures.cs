@@ -133,7 +133,7 @@ public sealed class TestImapSourceHandler(ImportOptions options, M365AppTokens t
             long messages = 0;
             foreach (var f in folders.Where(f => !client.IsGmail || f.SpecialUse is "\\ALL" or "\\JUNK" or "\\TRASH"))
             {
-                messages += (await client.ExamineAsync(f, timeout.Token)).Exists;
+                messages += (await client.TryExamineAsync(f, timeout.Token)).Selected?.Exists ?? 0; // a folder that does not open is left out
             }
 
             var gmail = client.IsGmail;

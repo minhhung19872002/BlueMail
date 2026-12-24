@@ -390,7 +390,7 @@ public static class ICalendar
             Add("DESCRIPTION:" + EscapeText(desc));
         }
 
-        Add("STATUS:" + (method == "CANCEL" ? "CANCELLED" : "CONFIRMED"));
+        Add("STATUS:" + (method == "CANCEL" || e.Status == "CANCELLED" ? "CANCELLED" : "CONFIRMED"));
         // Outlook "Show as" and "Private": the standard TRANSP / CLASS, and Outlook's own busy status.
         var showAs = e.ShowAs ?? ShowAs.Busy;
         Add("TRANSP:" + (ShowAs.Available.Contains(showAs) ? "TRANSPARENT" : "OPAQUE"));
@@ -438,6 +438,28 @@ public static class ICalendar
         sb.Append(bodies);
         Add("END:VCALENDAR");
         return sb.ToString();
+    }
+
+    /// <summary>As <see cref="Publish"/>, event by event to <paramref name="to"/>: an export may hold a whole calendar of 50 000.</summary>
+    public static async Task WriteAsync(TextWriter to, string name, IAsyncEnumerable<(CalendarEvent Event, TimeZoneInfo Zone)> events, DateTimeOffset now, CancellationToken ct)
+    {
+        const string end = "END:VCALENDAR\r\n";
+        var frame = Publish(name, [], now);
+        await to.WriteAsync(frame.AsMemory(0, frame.Length - end.Length), ct);
+        var zones = new HashSet<string>(StringComparer.Ordinal);
+        await foreach (var (e, zone) in events.WithCancellation(ct))
+        {
+            var one = Organizer("PUBLISH", e, zone, now);
+            var from = one.IndexOf("BEGIN:VTIMEZONE\r\n", StringComparison.Ordinal);
+            if (from < 0 || !zones.Add(zone.Id))
+            {
+                from = one.IndexOf("BEGIN:VEVENT\r\n", StringComparison.Ordinal);
+            }
+
+            await to.WriteAsync(one.AsMemory(from, one.Length - end.Length - from), ct);
+        }
+
+        await to.WriteAsync(end.AsMemory(), ct);
     }
 
     /// <summary>VTIMEZONE (RFC 5545 3.6.5) for a zone from its adjustment rule in force at <paramref name="at"/>.</summary>

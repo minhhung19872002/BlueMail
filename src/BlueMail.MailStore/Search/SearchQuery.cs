@@ -554,3 +554,32 @@ public sealed class SearchParser
         _ => false,
     };
 }
+
+/// <summary>What a query must not be when it is kept as a rule (filter, retention, legal hold) and nobody looks at what it finds.</summary>
+public static class SearchChecks
+{
+    /// <summary>
+    /// True when the query finds every message only because a word in it has no letter or digit ("***", an emoji): a search ignores
+    /// such a word, a rule made of it deleted everything (BUG-571).
+    /// </summary>
+    public static bool LooksForNothing(SearchNode node) => Constant(node) == true;
+
+    /// <summary>True when it asks for the searcher's own addresses; a search for a whole organisation has none (BUG-572).</summary>
+    public static bool UsesMe(SearchNode node) => node switch
+    {
+        AddressNode a => a.Me,
+        AndNode a => a.Items.Any(UsesMe),
+        OrNode o => o.Items.Any(UsesMe),
+        NotNode n => UsesMe(n.Item),
+        _ => false,
+    };
+
+    private static bool? Constant(SearchNode node) => node switch
+    {
+        TextNode t => string.IsNullOrWhiteSpace(SearchText.Prepare(t.Text)) ? true : null,
+        AndNode a => a.Items.Any(i => Constant(i) == false) ? false : a.Items.All(i => Constant(i) == true) ? true : null,
+        OrNode o => o.Items.Any(i => Constant(i) == true) ? true : o.Items.All(i => Constant(i) == false) ? false : null,
+        NotNode n => !Constant(n.Item),
+        _ => null,
+    };
+}

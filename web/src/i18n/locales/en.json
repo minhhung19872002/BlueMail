@@ -1876,6 +1876,7 @@
       "migration_source_user_not_found": "No such person at the source",
       "migration_delegation_refused": "Cannot act for this person (not in the Workspace, or no domain-wide delegation)",
       "migration_access_denied": "No permission to read this",
+      "import_failed": "Stopped because of an error; run it again",
       "signatures_not_available": "Microsoft 365 has no interface for reading signatures"
     }
   },

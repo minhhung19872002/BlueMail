@@ -1876,6 +1876,7 @@
       "migration_source_user_not_found": "Không có người này ở nguồn",
       "migration_delegation_refused": "Không thể thay mặt người này (không thuộc Workspace, hoặc chưa uỷ quyền toàn miền)",
       "migration_access_denied": "Không có quyền đọc phần này",
+      "import_failed": "Dừng lại vì có lỗi; hãy chạy lại",
       "signatures_not_available": "Microsoft 365 không có giao diện để đọc chữ ký"
     }
   },

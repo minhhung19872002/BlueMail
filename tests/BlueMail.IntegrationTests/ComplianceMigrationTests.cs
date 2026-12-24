@@ -359,6 +359,144 @@ public class ComplianceMigrationTests(StackFixture stack)
         }
     }
 
+    [Fact]
+    public async Task A_damaged_entry_of_a_zip_leaves_the_other_messages_of_the_import()
+    {
+        // BUG-565: one entry that could not be unpacked (damaged, or behind a password) ended the import, at every try at the same place.
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        var file = new MemoryStream();
+        using (var zip = new ZipArchive(file, ZipArchiveMode.Create, leaveOpen: true))
+        {
+            foreach (var name in new[] { "first", "damaged", "locked", "last" })
+            {
+                await using var w = zip.CreateEntry(name + ".eml").Open();
+                await w.WriteAsync(Encoding.ASCII.GetBytes($"From: a@doitac.test\r\nSubject: {tag} {name}\r\nMessage-ID: <{name}.{tag}@doitac.test>\r\n\r\n{new string('x', 200)}\r\n"));
+            }
+        }
+
+        var bytes = file.ToArray();
+        int At(string name, bool last) => last ? bytes.AsSpan().LastIndexOf(Encoding.ASCII.GetBytes(name)) : bytes.AsSpan().IndexOf(Encoding.ASCII.GetBytes(name));
+        var data = At("damaged.eml", false) + "damaged.eml".Length + BitConverter.ToUInt16(bytes, At("damaged.eml", false) - 30 + 28);
+        bytes.AsSpan(data, 8).Fill(0xFF); // not a deflate block
+        bytes[At("locked.eml", false) - 30 + 8] = 99; // AES encryption, in the entry's header and in the directory
+        bytes[At("locked.eml", true) - 46 + 10] = 99;
+
+        var upload = await UploadAsync("kenji@bluemail.test", "old mail.zip", bytes);
+        using var api = await Client("kenji@bluemail.test");
+        var id = (await Data(await api.PostAsJsonAsync("/api/v1/me/imports/file", new { uploadId = upload }))).GetGuid();
+        var job = await WaitJob(api, "/api/v1/me/imports", id);
+        job.GetProperty("status").GetString().Should().Be("DONE", job.ToString());
+        (job.GetProperty("imported").GetInt32(), job.GetProperty("failed").GetInt32()).Should().Be((2, 2));
+        (await Db(db => db.ImportErrors.IgnoreQueryFilters().Where(e => e.JobId == id).OrderBy(e => e.Folder).Select(e => e.Folder + " " + e.Code).ToListAsync()))
+            .Should().Equal("damaged.eml unreadable", "locked.eml unreadable");
+    }
+
+    [Fact]
+    public async Task A_source_folder_that_does_not_open_or_has_no_name_and_a_label_deleted_meanwhile_stop_no_import()
+    {
+        // BUG-566: a folder the server would not open failed the whole import (and the connection test said "wrong password"); mail of a
+        // folder named with a space, or below a label the person deleted while the import ran, was not imported.
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        const string email = "kenji@bluemail.test";
+        var (_, _, mailbox) = await Who(email);
+        using var api = await Client(email);
+        async Task DeleteParentLabel()
+        {
+            var parent = await Db(db => db.Labels.IgnoreQueryFilters().Where(l => l.MailboxId == mailbox && l.Name == "Old " + tag && l.DeletedAt == null).Select(l => (Guid?)l.Id).SingleOrDefaultAsync());
+            if (parent is { } p)
+            {
+                (await api.DeleteAsync($"/api/v1/mail/labels/{p}")).EnsureSuccessStatusCode();
+            }
+        }
+
+        var tls = Path.Combine(StackFixture.RepoRoot(), "deploy", "dev", "postfix", "tls");
+        using var pem = System.Security.Cryptography.X509Certificates.X509Certificate2.CreateFromPemFile(Path.Combine(tls, "cert.pem"), Path.Combine(tls, "key.pem"));
+        using var cert = System.Security.Cryptography.X509Certificates.X509CertificateLoader.LoadPkcs12(pem.Export(System.Security.Cryptography.X509Certificates.X509ContentType.Pkcs12), null);
+        var listener = new System.Net.Sockets.TcpListener(IPAddress.Loopback, StackFixture.ImapSourcePort);
+        listener.Start();
+        using var stop = new CancellationTokenSource();
+        string[] folders = [$"Old {tag}/One", "Locked", $"Old {tag}/Two", " "];
+        async Task ServeAsync(System.Net.Sockets.TcpClient tcp)
+        {
+            using var _ = tcp;
+            await using var ssl = new System.Net.Security.SslStream(tcp.GetStream());
+            await ssl.AuthenticateAsServerAsync(cert);
+            using var reader = new StreamReader(ssl, Encoding.Latin1);
+            Task Say(string text) => ssl.WriteAsync(Encoding.Latin1.GetBytes(text)).AsTask();
+            await Say("* OK [CAPABILITY IMAP4rev1] ready\r\n");
+            var open = "";
+            while (await reader.ReadLineAsync(stop.Token) is { } line)
+            {
+                var id = line[..line.IndexOf(' ', StringComparison.Ordinal)];
+                var cmd = line[(id.Length + 1)..];
+                if (cmd.StartsWith("LIST", StringComparison.Ordinal))
+                {
+                    await Say(string.Concat(folders.Select(f => $"* LIST () \"/\" \"{f}\"\r\n")));
+                }
+                else if (cmd.StartsWith("EXAMINE", StringComparison.Ordinal))
+                {
+                    open = folders.Single(f => cmd.EndsWith($"\"{f}\"", StringComparison.Ordinal) || cmd == "EXAMINE " + f);
+                    if (open == "Locked")
+                    {
+                        await Say(id + " NO [NOPERM] you may not open it\r\n");
+                        continue;
+                    }
+
+                    await Say("* 1 EXISTS\r\n* OK [UIDVALIDITY 7] ok\r\n");
+                }
+                else if (cmd.StartsWith("UID SEARCH", StringComparison.Ordinal))
+                {
+                    await Say("* SEARCH 1\r\n");
+                }
+                else if (cmd.StartsWith("UID FETCH", StringComparison.Ordinal))
+                {
+                    var n = Array.IndexOf(folders, open);
+                    var body = $"From: a@doitac.test\r\nSubject: {tag} {n}\r\nMessage-ID: <f{n}.{tag}@doitac.test>\r\n\r\nx\r\n";
+                    var withBody = cmd.Contains("BODY", StringComparison.Ordinal);
+                    if (withBody && open.EndsWith("/Two", StringComparison.Ordinal))
+                    {
+                        await DeleteParentLabel();
+                    }
+
+                    await Say($"* 1 FETCH (UID 1 FLAGS (\\Seen) INTERNALDATE \"14-Dec-2026 09:00:00 +0700\" RFC822.SIZE {body.Length}" + (withBody ? $" BODY[] {{{body.Length}}}\r\n{body}" : "") + ")\r\n");
+                }
+
+                await Say(id + " OK done\r\n");
+            }
+        }
+
+        var server = Task.Run(async () =>
+        {
+            while (true)
+            {
+                var tcp = await listener.AcceptTcpClientAsync(stop.Token);
+                _ = Task.Run(() => ServeAsync(tcp));
+            }
+        });
+        try
+        {
+            var source = new { host = "127.0.0.1", port = StackFixture.ImapSourcePort, tls = "IMPLICIT", username = $"old-{tag}@doitac.test", password = "secret" };
+            var test = await Data(await api.PostAsJsonAsync("/api/v1/me/imports/test", source));
+            var id = (await Data(await api.PostAsJsonAsync("/api/v1/me/imports", source))).GetGuid();
+            var job = await WaitJob(api, "/api/v1/me/imports", id);
+            var errors = await Db(db => db.ImportErrors.IgnoreQueryFilters().Where(e => e.JobId == id).Select(e => e.Folder + " " + e.Code).ToListAsync());
+            using (new FluentAssertions.Execution.AssertionScope())
+            {
+                (test.GetProperty("ok").GetBoolean(), test.GetProperty("messages").GetInt64()).Should().Be((true, 3L), test.ToString());
+                job.GetProperty("status").GetString().Should().Be("DONE", job.ToString());
+                (job.GetProperty("imported").GetInt32(), job.GetProperty("failed").GetInt32()).Should().Be((3, 1));
+                errors.Should().Equal("Locked source_folder_unreadable");
+            }
+        }
+        finally
+        {
+            await stop.CancelAsync();
+            listener.Stop();
+            await Task.WhenAny(server, Task.Delay(TimeSpan.FromSeconds(5)));
+            await DeleteParentLabel();
+        }
+    }
+
     private async Task<Guid> UploadAsync(string email, string fileName, byte[] content)
     {
         var (tenant, user, _) = await Who(email);
@@ -854,6 +992,54 @@ public class ComplianceMigrationTests(StackFixture stack)
         await admin.DeleteAsync($"/api/v1/admin/compliance/retention/{rule}");
     }
 
+    [Fact]
+    public async Task A_rule_whose_words_look_for_nothing_or_that_says_me_deletes_nothing()
+    {
+        // BUG-571: "***" (or an emoji) matched every message; BUG-572: an organisation has no "me", so "-from:me" did as well.
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        using var admin = await Client("lan@bluemail.test");
+        var tenant = (await Who("lan@bluemail.test")).Tenant;
+        var old = await DeliverAsync("hoa@bluemail.test", "cũ " + tag, DateTimeOffset.UtcNow.AddDays(-4000), SystemLabels.Inbox);
+        string[] queries = ["***", "-from:me", "subject:x OR deliveredto:me"];
+        using (new FluentAssertions.Execution.AssertionScope())
+        {
+            foreach (var query in queries)
+            {
+                var code = query == "***" ? "search_no_words" : "search_no_me";
+                foreach (var (url, body) in new (string, object)[]
+                         {
+                             ("retention", new { name = "R " + tag, action = "DELETE_AFTER", days = 3650, query, isEnabled = false }),
+                             ("holds", new { name = "H " + tag, scope = "QUERY", query }),
+                             ("ediscovery/search", new { query }),
+                             ("ediscovery/export", new { query, format = "EML" }),
+                         })
+                {
+                    var r = await admin.PostAsJsonAsync("/api/v1/admin/compliance/" + url, body);
+                    r.StatusCode.Should().Be(HttpStatusCode.BadRequest, $"{url} {query}");
+                    (await r.Content.ReadAsStringAsync()).Should().Contain(code, $"{url} {query}");
+                }
+            }
+        }
+
+        // One saved before is left out, not run on everything.
+        var rules = queries.Select(q => new RetentionRule { Id = Guid.NewGuid(), TenantId = tenant, Name = "Cũ " + tag, Action = RetentionAction.DeleteAfter, Days = 3650, Query = q, IsEnabled = true }).ToList();
+        var ids = rules.Select(r => r.Id).ToList();
+        await Db(async db =>
+        {
+            db.RetentionRules.AddRange(rules);
+            return await db.SaveChangesAsync();
+        });
+        try
+        {
+            await stack.Api.Services.GetRequiredService<ComplianceWorker>().HousekeepingAsync(default);
+            (await State(old)).Expunged.Should().BeNull();
+        }
+        finally
+        {
+            await Db(db => db.RetentionRules.IgnoreQueryFilters().Where(r => ids.Contains(r.Id)).ExecuteDeleteAsync());
+        }
+    }
+
     private static async Task<byte[]> DownloadAsync(HttpClient api, Guid exportId)
     {
         var link = (await Data(await api.PostAsync($"/api/v1/exports/{exportId}/link", null))).GetString()!;
@@ -864,6 +1050,61 @@ public class ComplianceMigrationTests(StackFixture stack)
         anonymous.Dispose();
         return await r.Content.ReadAsByteArrayAsync();
     }
+
+    [Fact]
+    public async Task A_persons_export_has_their_snoozed_mail_calendar_tasks_and_templates()
+    {
+        // BUG-568: mail whose only labels have no file of their own (snoozed, a category) was in no file, and nothing said so.
+        // BUG-569: "download my data" and the organisation's export left out the calendar, the tasks and most of what the person set up.
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        var email = $"export-{tag}@bluemail.test";
+        var tenant = (await Who("lan@bluemail.test")).Tenant;
+        var sub = await stack.SignInNewPersonAsync(tenant, email);
+        using var api = stack.BlueIdClient(stack.BlueId.UserToken(sub.ToString(), tenant.ToString(), email, licenses: ["mail.standard"]));
+        var user = (await Who(email)).User;
+        await DeliverAsync(email, "tạm ẩn " + tag, DateTimeOffset.UtcNow, SystemLabels.Snoozed);
+        await DeliverAsync(email, "phân loại " + tag, DateTimeOffset.UtcNow, SystemLabels.CategoryPromotions);
+        await DeliverAsync(email, "hộp thư " + tag, DateTimeOffset.UtcNow, SystemLabels.Inbox, SystemLabels.CategoryPrimary);
+        await Db(async db =>
+        {
+            db.CalendarItems.Add(new BlueMail.Domain.Calendar.CalendarItem
+            {
+                Id = Guid.NewGuid(), TenantId = tenant, UserId = user, Uid = "a-" + tag, Summary = "Họp " + tag, Description = "Riêng tư", Private = true, TimeZone = "Asia/Ho_Chi_Minh",
+                StartAt = DateTimeOffset.UtcNow, EndAt = DateTimeOffset.UtcNow.AddHours(1), RecurrenceRule = "FREQ=WEEKLY;COUNT=3", OrganizerEmail = email, IsOrganizer = true,
+                Attendees = """[{"name":"Bình","address":"binh@x.test","response":"ACCEPTED"}]""",
+            });
+            db.CalendarItems.Add(new BlueMail.Domain.Calendar.CalendarItem
+            {
+                Id = Guid.NewGuid(), TenantId = tenant, UserId = user, Uid = "b-" + tag, Summary = "Đã huỷ " + tag, TimeZone = "Asia/Ho_Chi_Minh", Status = "CANCELLED",
+                StartAt = DateTimeOffset.UtcNow, EndAt = DateTimeOffset.UtcNow.AddHours(1), RecurrenceRule = "FREQ=DAILY;COUNT=2",
+            });
+            db.Tasks.Add(new BlueMail.Domain.Calendar.TaskItem { Id = Guid.NewGuid(), TenantId = tenant, UserId = user, Title = "Việc " + tag, Notes = "ghi chú", DueDate = new DateOnly(2027, 1, 5) });
+            db.Templates.Add(new MailTemplate { Id = Guid.NewGuid(), TenantId = tenant, UserId = user, Name = "Mẫu " + tag, Subject = "s", Html = "<p>x</p>" });
+            db.BlockedSenders.Add(new BlockedSender { Id = Guid.NewGuid(), TenantId = tenant, UserId = user, AddressOrDomain = tag + ".test" });
+            return await db.SaveChangesAsync();
+        });
+
+        var id = (await Data(await api.PostAsync("/api/v1/me/export", null))).GetGuid();
+        var job = await WaitJob(api, "/api/v1/me/exports", id);
+        job.GetProperty("status").GetString().Should().Be("DONE", job.ToString());
+        using var zip = new ZipArchive(new MemoryStream(await DownloadAsync(api, id)));
+        async Task<string> Text(string name) => zip.GetEntry(name) is { } e ? await new StreamReader(e.Open()).ReadToEndAsync() : "";
+        var archive = MimeSubjects(await Text("mail/Archive.mbox"));
+        using (new FluentAssertions.Execution.AssertionScope())
+        {
+            archive.Should().BeEquivalentTo(["tạm ẩn " + tag, "phân loại " + tag], "mail in the inbox is in its file only");
+            var calendar = await Text("calendar.ics");
+            calendar.Should().Contain("SUMMARY:Họp " + tag).And.Contain("DESCRIPTION:Riêng tư").And.Contain("binh@x.test").And.Contain("RRULE:FREQ=WEEKLY;COUNT=3")
+                .And.Contain("STATUS:CANCELLED");
+            calendar.Split("BEGIN:VTIMEZONE").Should().HaveCount(2, "a zone is written once");
+            calendar.Split("BEGIN:VEVENT").Should().HaveCount(3);
+            (await Text("tasks.json")).Should().Contain("Việc " + tag).And.Contain("ghi chú").And.Contain("2027-01-05");
+            (await Text("settings.json")).Should().Contain("Mẫu " + tag).And.Contain(tag + ".test");
+        }
+    }
+
+    private static List<string> MimeSubjects(string mbox) =>
+        mbox.Split('\n').Where(l => l.StartsWith("Subject: ", StringComparison.Ordinal)).Select(l => l["Subject: ".Length..].TrimEnd('\r')).ToList();
 
     [Fact]
     public async Task Exporting_a_large_message_does_not_read_it_into_memory()

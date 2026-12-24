@@ -175,6 +175,24 @@ public class SearchMatcherTests
         IndexBody = SearchText.Prepare("Kính gửi anh Minh, bên em gửi báo giá và hợp đồng. 合同已经签署"),
     };
 
+    [Theory]
+    [InlineData("***", true, false)]
+    [InlineData("🎉 !!", true, false)]
+    [InlineData("(from:a OR ***)", true, false)]
+    [InlineData("--***", false, false)] // not "-***": finds nothing, harmless
+    [InlineData("hop dong ***", false, false)]
+    [InlineData("-***", false, false)]
+    [InlineData("合同", false, false)]
+    [InlineData("subject:***", false, false)] // looked for as it is written
+    [InlineData("in:anywhere", false, false)] // said on purpose
+    [InlineData("-(from:a to:me)", false, true)]
+    [InlineData("{cc:me from:b}", false, true)]
+    public void A_standing_rule_must_look_for_something(string q, bool nothing, bool me)
+    {
+        var node = SearchParser.Parse(q, SearchContext.Utc())!;
+        (SearchChecks.LooksForNothing(node), SearchChecks.UsesMe(node)).Should().Be((nothing, me));
+    }
+
     private static bool Is(string q) => M.Matches(SearchParser.Parse(q, new SearchContext(TimeZoneInfo.Utc, new DateTimeOffset(2026, 11, 23, 0, 0, 0, TimeSpan.Zero)))!, Msg());
 
     [Theory]

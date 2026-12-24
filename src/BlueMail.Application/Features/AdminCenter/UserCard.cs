@@ -272,7 +272,9 @@ public sealed class PatchCenterCardHandler(BlueMailDbContext db, ICurrentUser me
     /// <summary>People whose sessions check again, told after the commit: before it, a check still read the old rows (BUG-382).</summary>
     private readonly HashSet<Guid> _invalidate = [];
 
-    public async Task<CenterCardDto> Handle(PatchCenterCardCommand c, CancellationToken ct)
+    public Task<CenterCardDto> Handle(PatchCenterCardCommand c, CancellationToken ct) => EtagRace.GuardAsync(() => SaveAsync(c, ct)); // BUG-578
+
+    private async Task<CenterCardDto> SaveAsync(PatchCenterCardCommand c, CancellationToken ct)
     {
         var subject = await CardData.FindAsync(db, c.Sub, ct) ?? throw AppException.NotFound("user_not_found");
         if (string.IsNullOrWhiteSpace(c.IfMatch))

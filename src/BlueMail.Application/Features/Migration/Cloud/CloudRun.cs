@@ -100,6 +100,7 @@ internal sealed partial class ImportRun
             ? new GraphSource(http, connection.DirectoryId ?? "", connection.ClientId ?? "", secret, job.Username ?? "")
             : new GoogleSource(http, connection.ClientEmail ?? "", secret, job.Username ?? "");
         await source.CheckUserAsync(ct);
+        var failed = false;
         foreach (var workload in AllWorkloads.Where(w => job.Workloads.Contains(w)))
         {
             var counts = Counts(workload);
@@ -131,8 +132,22 @@ internal sealed partial class ImportRun
                 _db.ChangeTracker.Clear();
                 counts.Error = "migration_access_denied";
             }
+            catch (Exception e) when (e is not (OperationCanceledException or ImportCancelledException or ImportFailedException or IOException
+                                          or HttpRequestException or System.Net.Sockets.SocketException))
+            {
+                // Something unexpected in this workload: the others still move, and the job says that not everything did (BUG-567).
+                sp.GetRequiredService<ILogger<ImportWorker>>().LogError(e, "Import {Job}: {Workload} failed", job.Id, workload);
+                _db.ChangeTracker.Clear();
+                counts.Error = "import_failed";
+                failed = true;
+            }
 
             await BeatAsync(force: true, ct);
+        }
+
+        if (failed)
+        {
+            throw new ImportFailedException("import_failed");
         }
     }
 
@@ -428,6 +443,7 @@ internal sealed partial class ImportRun
     private async Task CloudRulesAsync(MailboxAccess access, ImportLabels labels, ICloudSource source, WorkloadCounts counts, CancellationToken ct)
     {
         _folder = "Rules";
+        labels.Forget(); // the mail may have taken hours: a label deleted meanwhile is not used by its old id (BUG-566)
         var owner = await new SearchContexts(_db).ForMailboxAsync(access.TenantId, access.MailboxId, job.UserId, ct);
         await foreach (var r in source.RulesAsync(ct))
         {
@@ -441,7 +457,7 @@ internal sealed partial class ImportRun
 
             try
             {
-                SearchContexts.Parse(r.Criteria, owner);
+                SearchContexts.ParseRule(r.Criteria, owner);
             }
             catch (AppException e)
             {

@@ -373,8 +373,13 @@ public sealed class BlueIdDirectoryMirror(BlueMailDbContext db, KeyService keys,
     public async Task RemoveDomainAsync(Guid tenantId, string domain, CancellationToken ct)
     {
         var name = domain.Trim().TrimEnd('.').ToLowerInvariant();
-        await db.Domains.IgnoreQueryFilters().Where(d => d.TenantId == tenantId && d.Domain == name && d.DeletedAt == null)
-            .ExecuteUpdateAsync(u => u.SetProperty(d => d.DeletedAt, DateTimeOffset.UtcNow), ct);
+        if (await db.Domains.IgnoreQueryFilters().Where(d => d.TenantId == tenantId && d.Domain == name && d.DeletedAt == null)
+                .ExecuteUpdateAsync(u => u.SetProperty(d => d.DeletedAt, DateTimeOffset.UtcNow), ct) > 0)
+        {
+            // No person here did it, but the administrators must find why and since when the domain's mail is refused (BUG-575).
+            await audit.WriteAsync(new BlueMail.Infrastructure.Audit.AuditEntry("domain.delete", BlueMail.Domain.Audit.AuditResult.Success, tenantId,
+                Entity: "domain", EntityId: name, NewValueJson: """{"by":"BlueID"}"""), ct);
+        }
     }
 
     /// <summary>The verification token of domains BlueID verified (BlueMail did not ask for a TXT record).</summary>

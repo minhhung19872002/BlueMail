@@ -58,7 +58,9 @@ public sealed class DomainService(BlueMailDbContext db, DomainRecordPlanner plan
         d.LastCheck = JsonSerializer.Serialize(checks, ApiJson.Options);
 
         // DKIM rotation: a pending key whose record is now in DNS becomes the active one; the old key keeps its record
-        // for 7 days so mail already on its way still verifies (PROMPT 7.2 step 5).
+        // for 7 days so mail already on its way still verifies (PROMPT 7.2 step 5). Both in one transaction: between them the domain
+        // has no active key, and a message signed then (or a failure) made a third key that no DNS record knows (BUG-573).
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
         var pending = await db.DkimKeys.IgnoreQueryFilters().Where(k => k.DomainId == d.Id && k.Status == DkimKeyStatus.Pending && k.DeletedAt == null).ToListAsync(ct);
         foreach (var p in pending.Where(p => checks.Any(c => c.Kind == RecordKind.Dkim && c.Name.StartsWith(p.Selector + "._domainkey.", StringComparison.Ordinal) && c.State == RecordState.Ok)))
         {
@@ -72,6 +74,7 @@ public sealed class DomainService(BlueMailDbContext db, DomainRecordPlanner plan
         await db.DkimKeys.IgnoreQueryFilters().Where(k => k.DomainId == d.Id && k.Status == DkimKeyStatus.Retiring && k.RetireAt < DateTimeOffset.UtcNow)
             .ExecuteUpdateAsync(k => k.SetProperty(x => x.Status, DkimKeyStatus.Retired), ct);
         await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
         return checks;
     }
 
@@ -212,7 +215,9 @@ public sealed class DeleteDomainHandler(BlueMailDbContext db, ICurrentUser me, A
         var suffix = "@" + d.Domain;
         if (d.IsPrimary || await db.Users.AnyAsync(u => u.PrimaryEmail.EndsWith(suffix) && u.DeletedAt == null, ct)
                         || await db.UserAliases.AnyAsync(a => a.Email.EndsWith(suffix), ct) || await db.Groups.AnyAsync(g => g.Email.EndsWith(suffix), ct)
-                        || await db.SharedMailboxes.AnyAsync(s => s.Email.EndsWith(suffix), ct) || await db.Domains.AnyAsync(x => x.AliasOfDomainId == d.Id, ct))
+                        || await db.SharedMailboxes.AnyAsync(s => s.Email.EndsWith(suffix), ct)
+                        || await db.Rooms.AnyAsync(r => r.Email.EndsWith(suffix) && r.DeletedAt == null, ct) // BUG-574
+                        || await db.Domains.AnyAsync(x => x.AliasOfDomainId == d.Id, ct))
         {
             throw AppException.Conflict("domain_in_use");
         }

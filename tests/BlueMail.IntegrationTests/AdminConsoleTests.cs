@@ -81,6 +81,24 @@ public class AdminConsoleTests(StackFixture stack)
         var after = await Data(await admin.GetAsync($"/api/v1/admin/domains/{id}/records"));
         var newRecord = after.GetProperty("records").EnumerateArray().First(r => r.GetProperty("name").GetString()!.StartsWith(pending.GetProperty("selector").GetString()!, StringComparison.Ordinal));
         stack.Dns.Records[("TXT", newRecord.GetProperty("name").GetString()!)] = [newRecord.GetProperty("expected").GetString()!];
+        // BUG-573: the old key was retired in a step of its own; when the new one was not activated, the domain had no active key and
+        // the next message made a third one, which no DNS record knows.
+        var trigger = "refuse_" + tag;
+        await stack.SqlAsync($$"""
+            CREATE FUNCTION tenant.{{trigger}}() RETURNS trigger LANGUAGE plpgsql AS $f$ BEGIN RAISE EXCEPTION 'refused'; END $f$;
+            CREATE TRIGGER {{trigger}} BEFORE UPDATE ON tenant.dkim_keys FOR EACH ROW WHEN (NEW.domain_id = '{{id}}' AND NEW.status = 'ACTIVE') EXECUTE FUNCTION tenant.{{trigger}}();
+            """);
+        try
+        {
+            (await admin.GetAsync($"/api/v1/admin/domains/{id}/records?check=true")).StatusCode.Should().Be(HttpStatusCode.InternalServerError);
+        }
+        finally
+        {
+            await stack.SqlAsync($"DROP TRIGGER {trigger} ON tenant.dkim_keys; DROP FUNCTION tenant.{trigger}();");
+        }
+
+        (await Db(db => db.DkimKeys.IgnoreQueryFilters().CountAsync(k => k.DomainId == id && k.Status == Domain.Tenants.DkimKeyStatus.Active)))
+            .Should().Be(1, "the old key signs until the new one does");
         var rotated = await Data(await admin.GetAsync($"/api/v1/admin/domains/{id}/records?check=true"));
         var keys = rotated.GetProperty("domain").GetProperty("dkimKeys").EnumerateArray().Select(k => k.GetProperty("status").GetString()).ToList();
         keys.Should().BeEquivalentTo(["ACTIVE", "RETIRING"]);
@@ -124,6 +142,25 @@ public class AdminConsoleTests(StackFixture stack)
         (await admin.PutAsJsonAsync($"/api/v1/admin/domains/{id}/mail-routing", new { routing = "AUTHORITATIVE" })).EnsureSuccessStatusCode();
         (await Resolve($"nobody@{domain}")).Status.Should().Be(RecipientStatus.Unknown);
         (await admin.DeleteAsync($"/api/v1/admin/domains/{id}")).StatusCode.Should().Be(HttpStatusCode.Conflict, "users and an alias domain still use it");
+    }
+
+    /// <summary>BUG-574: a domain with a meeting room could be deleted; the room stayed in the list and its address was dead.</summary>
+    [Fact]
+    public async Task A_domain_with_a_meeting_room_is_in_use()
+    {
+        var domain = $"phong-{Guid.NewGuid().ToString("N")[..8]}.test";
+        using var admin = await Client("lan@bluemail.test");
+        var tenant = (await Data(await admin.GetAsync("/api/v1/me"))).GetProperty("tenantId").GetGuid();
+        var id = (await Data(await admin.PostAsJsonAsync("/api/v1/admin/domains", new { domain }))).GetGuid();
+        var room = await Db(async db =>
+        {
+            var r = db.Rooms.Add(new Domain.Calendar.Room { TenantId = tenant, Name = "Phòng " + domain, Email = "hop@" + domain }).Entity;
+            await db.SaveChangesAsync();
+            return r.Id;
+        });
+        (await admin.DeleteAsync($"/api/v1/admin/domains/{id}")).StatusCode.Should().Be(HttpStatusCode.Conflict);
+        await Db(db => db.Rooms.IgnoreQueryFilters().Where(r => r.Id == room).ExecuteUpdateAsync(r => r.SetProperty(x => x.DeletedAt, DateTimeOffset.UtcNow)));
+        (await admin.DeleteAsync($"/api/v1/admin/domains/{id}")).StatusCode.Should().Be(HttpStatusCode.OK);
     }
 
     [Fact]
@@ -361,6 +398,20 @@ public class AdminConsoleTests(StackFixture stack)
         });
 
         using var admin = await Client("lan@bluemail.test");
+        // BUG-570: the complaints of every organisation were counted in each one's sending health.
+        async Task<int> Complaints() => (await Data(await admin.GetAsync("/api/v1/admin/health?days=30"))).GetProperty("complaints").GetInt32();
+        var before = await Complaints();
+        await Db(async db =>
+        {
+            var other = await db.Users.IgnoreQueryFilters().Where(u => u.TenantId != tenant).Select(u => u.TenantId).FirstAsync();
+            foreach (var (t, name) in new[] { ((Guid?)other, "theirs"), (null, "platform"), (tenant, "ours") })
+            {
+                db.Suppressions.Add(new Domain.Mail.Suppression { TenantId = t, Address = $"{name}.{tag}@x.test", Reason = Domain.Mail.SuppressionReason.Complaint, CreatedAt = DateTimeOffset.UtcNow });
+            }
+
+            return await db.SaveChangesAsync();
+        });
+        (await Complaints()).Should().Be(before + 1, "only the organisation's own");
         using var user = await Client("minh@bluemail.test");
         (await user.GetAsync("/api/v1/admin/trace")).StatusCode.Should().Be(HttpStatusCode.Forbidden);
         var trace = await Data(await admin.GetAsync($"/api/v1/admin/trace?sender=s.{tag}"));

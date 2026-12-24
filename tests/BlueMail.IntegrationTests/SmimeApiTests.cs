@@ -456,6 +456,139 @@ public class SmimeSendingTests(StackFixture stack)
             await Db(db => db.SmimeCertificates.IgnoreQueryFilters().Where(x => x.UserId == senderUser || x.UserId == colleagueUser).ExecuteDeleteAsync());
         }
     }
+    /// <summary>
+    /// BUG-581: the page behind a confidential link shows the message to a reader without an account; of an encrypted one they got
+    /// a file (smime.p7m) nothing opens.
+    /// </summary>
+    [Fact]
+    public async Task A_confidential_message_is_not_encrypted_with_smime()
+    {
+        const string colleague = "anna@bluemail.test", partner = "conf.smime@doitac.test";
+        var sender = $"smime-conf-{Guid.NewGuid().ToString("N")[..8]}@bluemail.test";
+        var tenant = await Db(db => db.Users.IgnoreQueryFilters().Where(u => u.PrimaryEmail == colleague).Select(u => u.TenantId).SingleAsync());
+        await stack.SignInNewPersonAsync(tenant, sender);
+        var user = await Db(db => db.Users.IgnoreQueryFilters().Where(u => u.PrimaryEmail == sender).Select(u => u.Id).SingleAsync());
+        var cert = Pki.Person(partner);
+        await Db(async db =>
+        {
+            db.SmimeCertificates.Add(new SmimeCertificate
+            {
+                TenantId = tenant, UserId = user, Address = partner, Thumbprint = cert.Thumbprint, Subject = cert.Subject, Issuer = cert.Issuer,
+                NotAfter = cert.NotAfter.ToUniversalTime(), Certificate = cert.RawData, Capabilities = [SmimeCms.OidAes256Cbc], SeenAt = DateTimeOffset.UtcNow,
+            });
+            return await db.SaveChangesAsync();
+        });
+        using var api = await Client(sender);
+        await Data(await api.PostAsync("/api/v1/smime/identities", Pfx(Pki.Person(sender))));
+        async Task<HttpResponseMessage> Send(bool encrypt)
+        {
+            var state = new
+            {
+                to = new[] { new { address = partner } }, subject = "Mật", html = "<p>x</p>", smimeEncrypt = encrypt, smimeSign = !encrypt,
+                confidential = new { expiresDays = 7, requireCode = false },
+            };
+            var draft = (await Data(await api.PostAsJsonAsync("/api/v1/mail/drafts", new { state }))).GetProperty("id").GetGuid();
+            return await api.PostAsJsonAsync($"/api/v1/mail/drafts/{draft}/send", new { undoSeconds = 30 });
+        }
+
+        var refused = await Send(encrypt: true);
+        refused.IsSuccessStatusCode.Should().BeFalse();
+        JsonDocument.Parse(await refused.Content.ReadAsStringAsync()).RootElement.GetProperty("code").GetString().Should().Be("smime_confidential");
+        var signed = await Send(encrypt: false);
+        var id = (await Data(signed)).GetProperty("outgoingId").GetGuid();
+        await Db(db => db.Outgoing.IgnoreQueryFilters().Where(o => o.Id == id).ExecuteUpdateAsync(o => o.SetProperty(x => x.Status, OutgoingStatus.Cancelled)));
+    }
+
+    /// <summary>
+    /// BUG-579: an encrypted message names the certificate of everybody it is encrypted to, so To and Cc saw who was in Bcc.
+    /// BUG-580: with the organisation's mandatory footer the copy for outside was built again and left neither signed nor encrypted.
+    /// </summary>
+    [Fact]
+    public async Task Encrypted_mail_does_not_name_who_is_in_bcc_and_stays_encrypted_with_the_organisations_footer()
+    {
+        const string colleague = "anna@bluemail.test", partner = "to.smime@doitac.test", hidden = "bcc.smime@doitac.test";
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        var (sender, inside) = ($"smime-bcc-{tag}@bluemail.test", $"smime-in-{tag}@bluemail.test");
+        var tenant = await Db(db => db.Users.IgnoreQueryFilters().Where(u => u.PrimaryEmail == colleague).Select(u => u.TenantId).SingleAsync());
+        await stack.SignInNewPersonAsync(tenant, sender);
+        await stack.SignInNewPersonAsync(tenant, inside);
+        var user = await Db(db => db.Users.IgnoreQueryFilters().Where(u => u.PrimaryEmail == sender).Select(u => u.Id).SingleAsync());
+        using var api = await Client(sender);
+        using var insideApi = await Client(inside);
+        var (partnerCert, hiddenCert, insideCert) = (Pki.Person(partner), Pki.Person(hidden), Pki.Person(inside));
+        try
+        {
+            await Db(async db =>
+            {
+                db.Policies.Add(new Policy { TenantId = tenant, Key = PolicyKeys.SmimeTrustedRoots, Value = JsonSerializer.Serialize(TestPki.Pem(Pki.Root)) });
+                db.Policies.Add(new Policy { TenantId = tenant, Key = PolicyKeys.OutboundFooter, Value = JsonSerializer.Serialize("Chan thu " + tag) });
+                foreach (var (address, c) in new[] { (partner, partnerCert), (hidden, hiddenCert) })
+                {
+                    db.SmimeCertificates.Add(new SmimeCertificate
+                    {
+                        TenantId = tenant, UserId = user, Address = address, Thumbprint = c.Thumbprint, Subject = c.Subject, Issuer = c.Issuer,
+                        NotAfter = c.NotAfter.ToUniversalTime(), Certificate = c.RawData, Capabilities = [SmimeCms.OidAes256Cbc], SeenAt = DateTimeOffset.UtcNow,
+                    });
+                }
+
+                return await db.SaveChangesAsync();
+            });
+            await Data(await api.PostAsync("/api/v1/smime/identities", Pfx(Pki.Person(sender))));
+            await Data(await insideApi.PostAsync("/api/v1/smime/identities", Pfx(insideCert)));
+
+            var sent = await SendAsync(api, new
+            {
+                to = new[] { new { address = partner } }, bcc = new[] { new { address = hidden }, new { address = inside } }, subject = "Mật " + tag,
+                html = $"<p>Bí mật {tag}</p>", smimeSign = true, smimeEncrypt = true,
+            });
+            var rfcId = (await Db(db => db.Outgoing.IgnoreQueryFilters().SingleAsync(o => o.Id == sent))).RfcMessageId.Trim('<', '>');
+            var queued = new Dictionary<string, string>();
+            await using (var scope = stack.ApiScope())
+            {
+                var db = scope.ServiceProvider.GetRequiredService<BlueMailDbContext>();
+                foreach (var m in await db.OutboundMessages.IgnoreQueryFilters().AsNoTracking().Where(m => m.RfcMessageId == rfcId).ToListAsync())
+                {
+                    var raw = new MemoryStream();
+                    await scope.ServiceProvider.GetRequiredService<BlobStore>().ReadAsync(m.TenantId, m.BlobSha256, raw);
+                    foreach (var r in await db.OutboundRecipients.IgnoreQueryFilters().Where(r => r.OutboundMessageId == m.Id).Select(r => r.Rcpt).ToListAsync())
+                    {
+                        queued.Add(r, Encoding.Latin1.GetString(raw.ToArray()));
+                    }
+                }
+            }
+
+            queued.Keys.Should().BeEquivalentTo([partner, hidden]);
+            var trust = new SmimeTrust { UseSystemRoots = false, OrganisationRoots = [Pki.Root] };
+            async Task<bool> Opens(string raw, X509Certificate2 key) =>
+                await SmimeCms.OpenAsync(Encoding.Latin1.GetBytes(raw), [key], trust, sender) is { Error: null, Encrypted: true };
+            foreach (var raw in queued.Values)
+            {
+                raw.Should().Contain("smime-type=enveloped-data").And.NotContain(tag + "</p>").And.NotContain("Chan thu").And.NotContain(hidden).And.NotContain(inside);
+            }
+
+            (await Opens(queued[partner], partnerCert)).Should().BeTrue();
+            (await Opens(queued[partner], hiddenCert)).Should().BeFalse("the partner's copy does not name who else has it");
+            (await Opens(queued[partner], insideCert)).Should().BeFalse("the partner's copy does not name who else has it");
+            (await Opens(queued[hidden], hiddenCert)).Should().BeTrue();
+            var opened = await SmimeCms.OpenAsync(Encoding.Latin1.GetBytes(queued[partner]), [partnerCert], trust, sender);
+            opened.Signatures.Single().Status.Should().Be(SmimeSignatureStatus.Valid);
+            var inner = new MemoryStream(opened.Content.ToArray());
+            MessageFacts.Extract(MimeMessage.Parse(inner), inner).BodyText.Should().Contain("Chan thu " + tag);
+
+            // The colleague in Bcc reads their own copy; the sender reads the Sent copy.
+            var inbox = await Data(await insideApi.GetAsync($"/api/v1/mail/messages/{await MessageOf(inside, sent, SystemLabels.Inbox)}/body"));
+            inbox.GetProperty("htmlDocument").GetString().Should().Contain(tag);
+            var copy = await Data(await api.GetAsync($"/api/v1/mail/messages/{await MessageOf(sender, sent, SystemLabels.Sent)}/body"));
+            copy.GetProperty("htmlDocument").GetString().Should().Contain(tag);
+        }
+        finally
+        {
+            await Db(db => db.Policies.IgnoreQueryFilters().Where(p => p.TenantId == tenant && (p.Key == PolicyKeys.SmimeTrustedRoots || p.Key == PolicyKeys.OutboundFooter)).ExecuteDeleteAsync());
+            await Db(db => db.OutboundRecipients.IgnoreQueryFilters().Where(r => r.Rcpt == partner || r.Rcpt == hidden)
+                .ExecuteUpdateAsync(r => r.SetProperty(x => x.Status, RecipientDeliveryStatus.Cancelled)));
+        }
+    }
+
     [Fact]
     public async Task Elliptic_curve_identities_sign_and_encrypt_and_every_recipient_reads_the_mail()
     {

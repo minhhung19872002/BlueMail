@@ -95,6 +95,9 @@ public sealed class CloudMigrationTests(StackFixture stack)
             categories = categories ?? [],
         };
 
+        /// <summary>The calendar's events as this JSON instead of the usual ones.</summary>
+        public string? RawEvents { get; set; }
+
         /// <summary>Graph's $filter=receivedDateTime ge …: the listed messages received at or after that moment.</summary>
         private static object[] Since(Uri uri, params object[] items)
         {
@@ -200,6 +203,8 @@ public sealed class CloudMigrationTests(StackFixture stack)
                             new { displayName = "Dự án X", color = "preset4" },
                         },
                     });
+                case u + "/calendar/events" when RawEvents is { } raw:
+                    return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("{\"value\":[" + raw + "]}", Encoding.UTF8, "application/json") };
                 case u + "/calendar/events":
                     return Json(new
                     {
@@ -370,6 +375,55 @@ public sealed class CloudMigrationTests(StackFixture stack)
             var rules = done.GetProperty("users")[0].GetProperty("report").GetProperty("workloads").GetProperty("RULES");
             (rules.GetProperty("imported").GetInt32(), rules.GetProperty("skipped").GetInt32()).Should().Be((0, 1), done.ToString());
             (await Db(db => db.Filters.IgnoreQueryFilters().CountAsync(f => f.MailboxId == mailbox))).Should().Be(Application.Features.Rules.FilterRules.MaxFilters);
+        }
+        finally
+        {
+            http.Handler = null;
+        }
+    }
+
+    [Fact]
+    public async Task An_event_that_cannot_be_read_does_not_keep_the_contacts_and_half_an_emoji_is_no_reason_to_stop()
+    {
+        // BUG-567: an unexpected answer in the calendar ended the job there: contacts, rules and signatures never moved, at every run.
+        // A title cut in the middle of an emoji was enough.
+        var http = stack.Api.Services.GetRequiredService<CloudHttp>();
+        var graph = new FakeGraph { RawEvents = """
+            {"id":"x0","iCalUId":"odd-0","subject":"Odd","organizer":"not an object",
+             "start":{"dateTime":"2026-12-10T02:00:00.0000000","timeZone":"UTC"},"end":{"dateTime":"2026-12-10T03:00:00.0000000","timeZone":"UTC"}}
+            """ };
+        http.Handler = graph;
+        try
+        {
+            using var admin = await Admin();
+            var (_, target, _) = await NewTarget("oddevent");
+            var email = await Db(db => db.Users.IgnoreQueryFilters().Where(u => u.Id == target).Select(u => u.PrimaryEmail).SingleAsync());
+            var conn = await Data(await admin.PostAsJsonAsync("/api/v1/admin/migration/connections", new
+            {
+                kind = "M365", name = "Odd " + graph.Tag, directoryId = FakeGraph.Directory, clientId = FakeGraph.App, secret = FakeGraph.Secret,
+                secretExpiresAt = "2027-12-01T00:00:00Z",
+            }));
+            var created = await Data(await admin.PostAsJsonAsync("/api/v1/admin/migration/batches", new
+            {
+                connectionId = conn.GetProperty("id").GetGuid(), name = "Odd " + graph.Tag, workloads = new[] { "CALENDAR", "CONTACTS" },
+                users = new[] { new { source = "anna@contoso.test", target = email } },
+            }));
+            var batch = created.GetProperty("batch").GetProperty("id").GetGuid();
+            var first = (await WaitBatch(admin, batch)).GetProperty("users")[0];
+            JsonElement Of(JsonElement user, string workload) => user.GetProperty("report").GetProperty("workloads").GetProperty(workload);
+            first.GetProperty("status").GetString().Should().Be("FAILED", "not everything moved");
+            Of(first, "CALENDAR").GetProperty("error").GetString().Should().Be("import_failed");
+            Of(first, "CONTACTS").GetProperty("imported").GetInt32().Should().Be(2);
+
+            graph.RawEvents = """
+                {"id":"x1","iCalUId":"odd-1","changeKey":"k1","type":"singleInstance","subject":"Party \ud83d","body":{"content":"a\u0000b"},
+                 "start":{"dateTime":"2026-12-10T02:00:00.0000000","timeZone":"UTC"},"end":{"dateTime":"2026-12-10T03:00:00.0000000","timeZone":"UTC"},"isOrganizer":true}
+                """;
+            await Data(await admin.PostAsync($"/api/v1/admin/migration/batches/{batch}/run", null));
+            var second = (await WaitBatch(admin, batch)).GetProperty("users")[0];
+            Of(second, "CALENDAR").GetProperty("imported").GetInt32().Should().Be(1, second.ToString());
+            (await Db(db => db.CalendarItems.IgnoreQueryFilters().Where(e => e.UserId == target).Select(e => e.Summary + "|" + e.Description).SingleAsync()))
+                .Should().Be("Party \uFFFD|ab");
         }
         finally
         {
@@ -654,6 +708,9 @@ public sealed class CloudMigrationTests(StackFixture stack)
         public const string ServiceAccount = "mover@bluemail-move.iam.gserviceaccount.com";
         public List<string> Requests { get; } = [];
 
+        /// <summary>After the first run: one more occurrence cancelled (the series itself keeps its etag), and the series listed twice.</summary>
+        public bool Later { get; set; }
+
         private static HttpResponseMessage Json(object o, HttpStatusCode s = HttpStatusCode.OK) => new(s) { Content = JsonContent.Create(o) };
 
         private static string B64Url(string s) => Convert.ToBase64String(Encoding.UTF8.GetBytes(s)).TrimEnd('=').Replace('+', '-').Replace('/', '_');
@@ -718,6 +775,19 @@ public sealed class CloudMigrationTests(StackFixture stack)
                 ("gmail.googleapis.com", "/gmail/v1/users/me/settings/sendAs") => Json(new
                 {
                     sendAs = new[] { new { sendAsEmail = "binh@workspace.test", displayName = "Bình", isPrimary = true, isDefault = true, signature = "<b>Bình</b> - Phòng KD<script>alert(1)</script>" } },
+                }),
+                ("www.googleapis.com", "/calendar/v3/calendars/primary/events") when Later && !uri.Query.Contains("pageToken", StringComparison.Ordinal) => Json(new
+                {
+                    items = new object[]
+                    {
+                        new { id = "x1_20261208T020000Z", status = "cancelled", recurringEventId = "x1", originalStartTime = new { dateTime = "2026-12-08T09:00:00+07:00", timeZone = "Asia/Ho_Chi_Minh" } },
+                        new
+                        {
+                            id = "x1", iCalUID = "x1-" + tag + "@google.com", etag = "\"1\"", status = "confirmed", summary = "Đứng máy", start = new { dateTime = "2026-12-08T09:00:00+07:00", timeZone = "Asia/Ho_Chi_Minh" },
+                            end = new { dateTime = "2026-12-08T09:15:00+07:00", timeZone = "Asia/Ho_Chi_Minh" }, recurrence = new[] { "RRULE:FREQ=DAILY;COUNT=3" },
+                        },
+                    },
+                    nextPageToken = "e2",
                 }),
                 ("www.googleapis.com", "/calendar/v3/calendars/primary/events") => Json(new
                 {
@@ -836,6 +906,16 @@ public sealed class CloudMigrationTests(StackFixture stack)
                     .Join(db.ContactGroups.IgnoreQueryFilters(), m => m.GroupId, g => g.Id, (m, g) => g.Name).ToListAsync()))
                 .Should().BeEquivalentTo(["Family", "Khách hàng " + t]);
             google.Requests.Should().Contain(r => r.Contains("pageToken=p2", StringComparison.Ordinal));
+
+            // BUG-577: run again after one more occurrence was cancelled at Google. The series keeps its own etag, so it counted as
+            // unchanged and the person had a meeting that is off; a series listed twice (the list moved between two pages) ended the calendar.
+            google.Later = true;
+            var batchId = created.GetProperty("batch").GetProperty("id").GetGuid();
+            await Data(await admin.PostAsync($"/api/v1/admin/migration/batches/{batchId}/run", null));
+            var again = await WaitBatch(admin, batchId);
+            again.GetProperty("batch").GetProperty("status").GetString().Should().Be("DONE", again.ToString());
+            (await Db(db => db.CalendarItems.IgnoreQueryFilters().SingleAsync(e => e.Id == series.Id))).ExceptionDates.Should().HaveCount(3, again.ToString());
+            (await Db(db => db.CalendarItems.IgnoreQueryFilters().CountAsync(e => e.UserId == target))).Should().Be(2);
         }
         finally
         {

@@ -285,6 +285,19 @@ public sealed class ImapClient(ImapClientOptions options) : IAsyncDisposable
         return new ImapSelected(folder.Name, validity, exists, next);
     }
 
+    /// <summary>EXAMINE, or null with the server's words when it does not let this account open the folder (BUG-566).</summary>
+    public async Task<(ImapSelected? Selected, string? Refusal)> TryExamineAsync(ImapFolder folder, CancellationToken ct)
+    {
+        try
+        {
+            return (await ExamineAsync(folder, ct), null);
+        }
+        catch (ImapCommandException e) when (e.Response.Status == ImapStatus.No && !e.IsAuthenticationFailure)
+        {
+            return (null, e.Response.Text);
+        }
+    }
+
     /// <summary>UID SEARCH with criteria such as "ALL" or "UID 120:*" (RFC 3501 6.4.4).</summary>
     public async Task<IReadOnlyList<uint>> UidSearchAsync(string criteria, CancellationToken ct)
     {

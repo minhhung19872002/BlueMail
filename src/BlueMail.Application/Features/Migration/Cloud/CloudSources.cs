@@ -164,7 +164,7 @@ internal sealed class GraphSource : ICloudSource
 
                 // The folder, and each Outlook category as a label of that name (as rules' "assign category" are mapped).
                 var categories = m.TryGetProperty("categories", out var cats) && cats.ValueKind == JsonValueKind.Array
-                    ? cats.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.String).Select(x => x.GetString()!.Trim()).Where(x => x.Length is > 0 and <= 200)
+                    ? cats.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.String).Select(x => CloudMapping.Text(x)!.Trim()).Where(x => x.Length is > 0 and <= 200)
                         .Distinct(StringComparer.Ordinal).Take(20).Select(x => (IReadOnlyList<string>)[x])
                     : [];
                 IReadOnlyList<IReadOnlyList<string>> user = [.. (path is { Count: > 0 } ? [path] : Enumerable.Empty<IReadOnlyList<string>>()), .. categories];
@@ -252,7 +252,7 @@ internal sealed class GraphSource : ICloudSource
 
             var removed = expected.Select(Minute).Where(x => !seen.Contains(x));
             var exdates = removed.Concat(changedAt).Distinct().Order().ToList();
-            yield return master with { RecurrenceRule = rrule, ExceptionDates = exdates };
+            yield return CloudMapping.WithExceptions(master with { RecurrenceRule = rrule }, exdates);
             foreach (var x in exceptions)
             {
                 yield return x;
@@ -306,7 +306,7 @@ internal sealed class GraphSource : ICloudSource
             e.TryGetProperty("isCancelled", out var ic) && ic.ValueKind == JsonValueKind.True, reminder,
             CloudMapping.GraphShowAs(CloudMapping.Str(e, "showAs")), CloudMapping.Str(e, "sensitivity") is "private" or "confidential",
             e.TryGetProperty("categories", out var cats) && cats.ValueKind == JsonValueKind.Array
-                ? cats.EnumerateArray().Select(x => x.ValueKind == JsonValueKind.String ? _categoryColors.GetValueOrDefault(x.GetString()!) : null).FirstOrDefault(x => x is not null)
+                ? cats.EnumerateArray().Select(x => x.ValueKind == JsonValueKind.String ? _categoryColors.GetValueOrDefault(CloudMapping.Text(x)!) : null).FirstOrDefault(x => x is not null)
                 : null);
     }
 
@@ -371,7 +371,7 @@ internal sealed class GraphSource : ICloudSource
         {
             if (c.TryGetProperty(prop, out var arr) && arr.ValueKind == JsonValueKind.Array)
             {
-                phones.AddRange(arr.EnumerateArray().Select(p => p.GetString()).Where(p => !string.IsNullOrWhiteSpace(p)).Select(p => new LabeledValue(p!, label)));
+                phones.AddRange(arr.EnumerateArray().Select(p => CloudMapping.Text(p)).Where(p => !string.IsNullOrWhiteSpace(p)).Select(p => new LabeledValue(p!, label)));
             }
         }
 
@@ -400,7 +400,7 @@ internal sealed class GraphSource : ICloudSource
             Addresses = addresses, Birthday = birthday, Nickname = CloudMapping.Str(c, "nickName"), Manager = CloudMapping.Str(c, "manager"),
             // Outlook categories of the contact become groups, as its contact folder does.
             Categories = VCard.Categories(c.TryGetProperty("categories", out var cats) && cats.ValueKind == JsonValueKind.Array
-                ? cats.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.String).Select(x => x.GetString()!) : []),
+                ? cats.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.String).Select(x => CloudMapping.Text(x)!) : []),
         };
         return new MigratedContact(KeyPrefix + "contact:" + CloudMapping.Str(c, "id"), CloudMapping.Str(c, "changeKey"), card, folder);
     }
@@ -627,7 +627,7 @@ internal sealed class GoogleSource : ICloudSource
                     throw new CloudTooLargeException();
                 }
 
-                var ids = root.TryGetProperty("labelIds", out var li) && li.ValueKind == JsonValueKind.Array ? li.EnumerateArray().Select(x => x.GetString() ?? "").ToList() : [];
+                var ids = root.TryGetProperty("labelIds", out var li) && li.ValueKind == JsonValueKind.Array ? li.EnumerateArray().Select(x => CloudMapping.Text(x) ?? "").ToList() : [];
                 var (system, user, seen) = CloudMapping.GmailLabels(ids, x => labels.GetValueOrDefault(x));
                 var date = long.TryParse(CloudMapping.Str(root, "internalDate"), NumberStyles.None, CultureInfo.InvariantCulture, out var ms)
                     && ms <= 253_402_300_799_999 ? DateTimeOffset.FromUnixTimeMilliseconds(ms) : (DateTimeOffset?)null;
@@ -652,7 +652,8 @@ internal sealed class GoogleSource : ICloudSource
         }
 
         var masters = all.Where(e => CloudMapping.Str(e, "recurringEventId") is null && CloudMapping.Str(e, "status") != "cancelled")
-            .Select(e => (Raw: e, Event: Event(e, unmapped))).Where(x => x.Event is not null).ToDictionary(x => CloudMapping.Str(x.Raw, "id")!, x => x.Event!);
+            .Select(e => (Raw: e, Event: Event(e, unmapped))).Where(x => x.Event is not null)
+            .GroupBy(x => CloudMapping.Str(x.Raw, "id")!, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.Last().Event!, StringComparer.Ordinal); // listed twice when the list moved between two pages
         var extra = new Dictionary<string, List<DateTimeOffset>>(StringComparer.Ordinal);
         var changed = new List<MigratedEvent>();
         foreach (var e in all.Where(e => CloudMapping.Str(e, "recurringEventId") is not null))
@@ -672,7 +673,7 @@ internal sealed class GoogleSource : ICloudSource
 
         foreach (var (id, master) in masters)
         {
-            yield return extra.TryGetValue(id, out var dates) ? master with { ExceptionDates = master.ExceptionDates.Concat(dates).Distinct().Order().ToList() } : master;
+            yield return extra.TryGetValue(id, out var dates) ? CloudMapping.WithExceptions(master, master.ExceptionDates.Concat(dates).Distinct().Order().ToList()) : master;
         }
 
         foreach (var x in changed)
@@ -693,7 +694,7 @@ internal sealed class GoogleSource : ICloudSource
         var exdates = new List<DateTimeOffset>();
         if (e.TryGetProperty("recurrence", out var rec) && rec.ValueKind == JsonValueKind.Array)
         {
-            foreach (var line in rec.EnumerateArray().Select(l => l.GetString() ?? ""))
+            foreach (var line in rec.EnumerateArray().Select(l => CloudMapping.Text(l) ?? ""))
             {
                 if (line.StartsWith("RRULE:", StringComparison.OrdinalIgnoreCase))
                 {

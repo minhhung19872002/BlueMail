@@ -222,7 +222,7 @@ public sealed record SendingHealthQuery(int Days) : IRequest<SendingHealthDto>;
 /// Delivery per destination domain, bounce and complaint rates, and whether our sending IPs are on public block lists
 /// (PROMPT 7.6). The IPs come from BM_OUTBOUND_IPS; IP warm-up appears with the IP pools of Phase 12.
 /// </summary>
-public sealed class SendingHealthHandler(BlueMailDbContext db, Dns.DnsClient dns, Microsoft.Extensions.Configuration.IConfiguration cfg) : IRequestHandler<SendingHealthQuery, SendingHealthDto>
+public sealed class SendingHealthHandler(BlueMailDbContext db, ICurrentUser me, Dns.DnsClient dns, Microsoft.Extensions.Configuration.IConfiguration cfg) : IRequestHandler<SendingHealthQuery, SendingHealthDto>
 {
     public static readonly string[] PublicLists = ["zen.spamhaus.org", "b.barracudacentral.org", "bl.spamcop.net"];
 
@@ -241,7 +241,8 @@ public sealed class SendingHealthHandler(BlueMailDbContext db, Dns.DnsClient dns
                               Deferred = g.Count(x => x.Status == RecipientDeliveryStatus.Deferred),
                               Bounced = g.Count(x => x.Status == RecipientDeliveryStatus.Bounced || x.Status == RecipientDeliveryStatus.Expired),
                           }).ToListAsync(ct);
-        var complaints = await db.Suppressions.AsNoTracking().CountAsync(s => s.Reason == SuppressionReason.Complaint && s.CreatedAt >= since, ct);
+        // The table has platform-wide rows and so no tenant filter of its own (BUG-570).
+        var complaints = await db.Suppressions.AsNoTracking().CountAsync(s => s.TenantId == me.TenantId && s.Reason == SuppressionReason.Complaint && s.CreatedAt >= since, ct);
         var delivered = rows.Sum(r => r.Delivered);
         var bounced = rows.Sum(r => r.Bounced);
         var domains = rows.OrderByDescending(r => r.Delivered + r.Deferred + r.Bounced).Take(50)

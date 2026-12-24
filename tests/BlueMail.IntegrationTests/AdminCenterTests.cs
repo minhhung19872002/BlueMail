@@ -263,8 +263,10 @@ public sealed class AdminCenterTests(StackFixture stack)
                 s => s.SetProperty(m => m.QuotaBytes, size * 100 / 95));
             db.ForwardingAddresses.Add(new BlueMail.Domain.Mail.ForwardingAddress
             {
-                TenantId = tenant, UserId = user, TargetEmail = "me@outside.example", VerifiedAt = DateTimeOffset.UtcNow, IsActive = true,
+                TenantId = tenant, UserId = user, TargetEmail = "me@claimed-" + domain, VerifiedAt = DateTimeOffset.UtcNow, IsActive = true,
             });
+            // BUG-576: a domain that is only claimed is somebody else's: mail forwarded there leaves the organisation.
+            db.Domains.Add(new BlueMail.Domain.Tenants.TenantDomain { TenantId = tenant, Domain = "claimed-" + domain, VerificationToken = "x" });
             await db.SaveChangesAsync();
         }
 
@@ -807,6 +809,12 @@ public sealed class AdminCenterTests(StackFixture stack)
             row.NewValue.Should().Contain("externalForwarding").And.Contain("1073741824");
             row.OldValue.Should().Contain("true");
         }
+
+        // BUG-578: two administrators save at the same moment. One wins, the others are told to read again; they got a server error.
+        var now = after.GetProperty("etag").GetString()!;
+        var raced = await Task.WhenAll(Enumerable.Range(0, 8).Select(i => Task.Run(() =>
+            center.SendAsync(Patch($$"""{"values":{"maxMessageSizeMb":{{30 + i}},"userFeedback":false,"accentColor":"#00000{{i}}"} }""", now)))));
+        raced.Select(r => (int)r.StatusCode).Order().Should().Equal(200, 412, 412, 412, 412, 412, 412, 412);
 
         // A compliance reader of the organisation does not see the settings.
         var (sub, _, email) = NewPerson();
