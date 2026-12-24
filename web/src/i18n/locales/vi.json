@@ -2209,6 +2209,7 @@
       "ofOwner": "Lịch của {name}"
     },
     "publish": {
+      "stops": "Liên kết đang dùng ngừng hoạt động ngay: các ứng dụng và những người đang theo dõi sẽ không còn xem được lịch của bạn.",
       "title": "Xuất bản lịch của tôi",
       "intro": "Một đường dẫn bí mật để ứng dụng lịch khác (iPhone, Google, Outlook) đăng ký theo dõi. Ai có đường dẫn sẽ thấy những gì bạn chọn ở đây; tạo đường dẫn mới thì đường dẫn cũ hết hiệu lực.",
       "detail": "Đường dẫn hiện gì",

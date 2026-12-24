@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, useRef } from "react";
 import { App, Avatar, Button, Checkbox, DatePicker, Dropdown, Empty, Input, List, Modal, Pagination, Select, Space, Tabs, Tag, Typography, Upload } from "antd";
 import { CalendarOutlined, ContactsOutlined, DeleteOutlined, DownloadOutlined, EditOutlined, FlagOutlined, MailOutlined, MergeCellsOutlined, MinusCircleOutlined, PlusOutlined, TeamOutlined, UploadOutlined, UserOutlined, StarFilled, StarOutlined, SearchOutlined } from "@ant-design/icons";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -17,6 +17,10 @@ import { MailMerge } from "./MailMerge";
 import { birthdayLabel, contactKeys, contactsApi, type Contact, type ContactInput, type LabeledValue } from "./contactsApi";
 
 /** Contacts (PROMPT 6.10): personal contacts and groups, "Other contacts" saved automatically, the organisation directory. */
+/** A birthday with or without its year; null when the year is wanted and not known: the date is picked again, never made up (BUG-673). */
+export const withYear = (birthday: string, noYear: boolean, year: string | null): string | null =>
+  noYear ? `--${birthday.slice(-5)}` : year ? `${year}-${birthday.slice(-5)}` : null;
+
 export function ContactsPage() {
   const { t } = useTranslation();
   const [tab, setTab] = useState("mine");
@@ -100,14 +104,13 @@ function ContactList({ other, favorites = false }: { other: boolean; favorites?:
     modal.confirm({
       title: t("contacts.newGroup"),
       content: <Input autoFocus maxLength={200} aria-label={t("contacts.groupName")} onChange={(e) => { name = e.target.value; }} />,
-      onOk: async () => {
+      // Closed only when saved: the name typed was gone with a failure (BUG-673).
+      onOk: (close: () => void) => {
         if (!name.trim()) return;
-        try {
-          await contactsApi.saveGroup(null, name.trim());
-          await qc.invalidateQueries({ queryKey: contactKeys.groups });
-        } catch (e) {
-          fail(e);
-        }
+        void contactsApi.saveGroup(null, name.trim()).then(() => {
+          close();
+          return qc.invalidateQueries({ queryKey: contactKeys.groups });
+        }).catch(fail);
       },
     });
   };
@@ -262,6 +265,7 @@ function ContactEditor({ id, value, groups, onClose, onSaved }: {
   const { message } = App.useApp();
   const [c, setC] = useState(value);
   const [photo, setPhoto] = useState<File | null>(null);
+  const birthYear = useRef(value.birthday && !value.birthday.startsWith("--") ? value.birthday.slice(0, 4) : null);
   // A new contact whose photo was refused is saved already: saving again changes it instead of adding a second one (BUG-611).
   const [savedId, setSavedId] = useState(id);
   const [busy, setBusy] = useState(false);
@@ -297,9 +301,13 @@ function ContactEditor({ id, value, groups, onClose, onSaved }: {
         <Space wrap>
           <DatePicker value={c.birthday && !c.birthday.startsWith("--") ? dayjs(c.birthday) : c.birthday ? dayjs(`2000${c.birthday.slice(1)}`) : null}
             format={c.birthday?.startsWith("--") ? "DD/MM" : "DD/MM/YYYY"} placeholder={t("contacts.birthday")} aria-label={t("contacts.birthday")}
-            onChange={(d) => setC({ ...c, birthday: d ? (c.birthday?.startsWith("--") ? d.format("--MM-DD") : d.format("YYYY-MM-DD")) : null })} />
+            onChange={(d) => {
+              const noYear = !!c.birthday?.startsWith("--");
+              if (!noYear) birthYear.current = d ? d.format("YYYY") : null;
+              setC({ ...c, birthday: d ? d.format(noYear ? "--MM-DD" : "YYYY-MM-DD") : null });
+            }} />
           <Checkbox checked={!!c.birthday?.startsWith("--")} disabled={!c.birthday}
-            onChange={(e) => setC({ ...c, birthday: c.birthday ? (e.target.checked ? `--${c.birthday.slice(-5)}` : `2000-${c.birthday.slice(-5)}`) : null })}>
+            onChange={(e) => setC({ ...c, birthday: c.birthday ? withYear(c.birthday, e.target.checked, birthYear.current) : null })}>
             {t("contacts.noYear")}
           </Checkbox>
           <DatePicker value={c.anniversary && !c.anniversary.startsWith("--") ? dayjs(c.anniversary) : null} format="DD/MM/YYYY"

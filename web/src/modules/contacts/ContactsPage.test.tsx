@@ -7,7 +7,7 @@ import { api } from "../../api/client";
 import type { Me } from "../../api/types";
 import en from "../../i18n/locales/en.json";
 import { MeContext } from "../../session";
-import { ContactsPage } from "./ContactsPage";
+import { ContactsPage, withYear } from "./ContactsPage";
 import "../../i18n";
 import "../../testCleanup";
 
@@ -55,4 +55,23 @@ describe("ContactsPage (BUG-635)", () => {
     fireEvent.click(document.querySelector<HTMLElement>(".ant-modal-confirm-btns .ant-btn-dangerous")!);
     await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
   }, 30_000);
+
+  it("keeps the name of a new group that could not be saved (BUG-673)", async () => {
+    vi.spyOn(api, "post").mockRejectedValue(new Error("away"));
+    open("UTC", 0);
+    fireEvent.click(await screen.findByText(en.contacts.newGroup));
+    fireEvent.change(await screen.findByLabelText(en.contacts.groupName), { target: { value: "Suppliers" } });
+    fireEvent.click(document.querySelector<HTMLElement>(".ant-modal-confirm-btns .ant-btn-primary")!);
+    await screen.findByText(en.errors.generic);
+    await new Promise((r) => setTimeout(r, 600)); // a closing dialog is gone by then
+    expect((screen.queryByLabelText(en.contacts.groupName) as HTMLInputElement | null)?.value).toBe("Suppliers");
+    expect(document.querySelector(".ant-zoom-leave")).toBeNull();
+  }, 30_000);
+
+  it("does not make up the year 2000 for a birthday without one (BUG-673)", () => {
+    expect(withYear("--06-15", true, null)).toEqual("--06-15");
+    expect(withYear("1987-06-15", true, null)).toEqual("--06-15");
+    expect(withYear("--06-15", false, "1987")).toEqual("1987-06-15");
+    expect(withYear("--06-15", false, null)).toBeNull();
+  });
 });

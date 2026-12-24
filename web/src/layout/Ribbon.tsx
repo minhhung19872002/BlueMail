@@ -88,9 +88,9 @@ export function Ribbon({ onToggleFolders, onToggleMyDay, myDay }: { onToggleFold
 
   const ask = useAsk();
   const leave = useSignOut();
-  const run = async (action: MailAction, opts: { labelId?: string; snoozeUntil?: Date; leaves?: boolean } = {}) => {
-    if (!target) return;
-    if (action === "deleteForever" && !(await ask(t("mail.deleteForeverTitle"), t("mail.deleteForeverBody"), t("mail.deleteForever")))) return;
+  const run = async (action: MailAction, opts: { labelId?: string; snoozeUntil?: Date; leaves?: boolean } = {}): Promise<boolean> => {
+    if (!target) return false;
+    if (action === "deleteForever" && !(await ask(t("mail.deleteForeverTitle"), t("mail.deleteForeverBody"), t("mail.deleteForever")))) return false;
     try {
       await act({ action, ...target.rows, labelId: opts.labelId, fromLabelId: action === "moveTo" ? fromLabelId : undefined,
         snoozeUntil: opts.snoozeUntil?.toISOString() });
@@ -105,8 +105,10 @@ export function Ribbon({ onToggleFolders, onToggleMyDay, myDay }: { onToggleFold
       };
       const k = done[action];
       if (k) message.success(t(k, { count: target.count }));
+      return true;
     } catch (e) {
       message.error(e instanceof ApiError && e.title ? e.title : t("errors.actionFailed"));
+      return false;
     }
   };
 
@@ -169,10 +171,14 @@ export function Ribbon({ onToggleFolders, onToggleMyDay, myDay }: { onToggleFold
   const [customFollow, setCustomFollow] = useState(false);
   const followUp = (dueDate: string | null, reminderAt: string | null = null) => {
     if (!target) return;
-    void Promise.all([run("star"), ...target.messageIds.map((messageId) =>
-      tasksApi.create({ title: null, notes: null, dueDate, important: false, completed: false, messageId, reminderAt }))])
-      .then(() => { void qc.invalidateQueries({ queryKey: taskKeys.all }); message.success(t("mail.followUp.done")); },
-        () => void message.error(t("errors.actionFailed")));
+    const messages = target.messageIds;
+    void run("star").then(async (starred) => {
+      if (!starred) return; // it said so; "done" beside it was wrong (BUG-674)
+      await Promise.all(messages.map((messageId) =>
+        tasksApi.create({ title: null, notes: null, dueDate, important: false, completed: false, messageId, reminderAt })));
+      void qc.invalidateQueries({ queryKey: taskKeys.all });
+      void message.success(t("mail.followUp.done"));
+    }).catch(() => void message.error(t("errors.actionFailed")));
   };
   const flagMenu: MenuProps = {
     items: [

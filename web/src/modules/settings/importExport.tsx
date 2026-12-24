@@ -82,7 +82,7 @@ export function ImapImportForm({ onStart, extra, m365 }: { onStart: (s: ImapSour
     <Form<ImapSource> form={form} layout="vertical" initialValues={{ port: 993, tls: "IMPLICIT" }} className="bm-settings-form" onValuesChange={() => setTest(null)}>
       {extra}
       <Form.Item label={t("import.provider")}>
-        <Select placeholder={t("import.providerHint")} aria-label={t("import.provider")} onChange={(k: string) => form.setFieldsValue(presets[k] ?? {})}
+        <Select placeholder={t("import.providerHint")} aria-label={t("import.provider")} onChange={(k: string) => { form.setFieldsValue(presets[k] ?? {}); setTest(null); }}
           options={[{ value: "gmail", label: "Gmail" }, { value: "outlook", label: "Outlook.com / Microsoft 365" }, { value: "yahoo", label: "Yahoo" },
             { value: "other", label: t("import.otherServer") }]} />
       </Form.Item>

@@ -3,6 +3,8 @@ import { App, Button, Divider, Input, List, Modal, Select, Space, Typography, ty
 import { ShareAltOutlined } from "@ant-design/icons";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
+import { useAsk } from "../../useAsk";
+import { useOnce } from "../../useOnce";
 import { ApiError } from "../../api/client";
 import { calendarApi, calendarKeys } from "./calendarApi";
 
@@ -18,9 +20,17 @@ export function CalendarSharing() {
   const shares = useQuery({ queryKey: [...calendarKeys.all, "shares"], queryFn: calendarApi.shares, enabled: open });
   // Publish Online: a secret ICS link for other calendar apps (shown once when made).
   const feed = useQuery({ queryKey: [...calendarKeys.all, "feed"], queryFn: calendarApi.feed, enabled: open });
-  const [detail, setDetail] = useState<"BUSY" | "FULL">("BUSY");
+  // Until the person chooses: what the link in use shows, or the first the organisation allows.
+  const [chosen, setDetail] = useState<"BUSY" | "FULL" | null>(null);
+  const allowed = feed.data?.allowed ?? [];
+  const detail = chosen ?? (feed.data?.detail && allowed.includes(feed.data.detail) ? feed.data.detail : allowed[0] ?? "BUSY");
+  const [busy, once] = useOnce();
+  const ask = useAsk();
   const [link, setLink] = useState<string | null>(null);
   const publish = async (d: "BUSY" | "FULL" | null) => {
+    // Every new link stops the one before it, in all the apps that follow it (BUG-672).
+    if (feed.data?.active && !(await ask(t(d ? "calendar.publish.renew" : "calendar.publish.remove"), t("calendar.publish.stops"),
+      t(d ? "calendar.publish.renew" : "calendar.publish.remove")))) return;
     try {
       const r = await calendarApi.publish(d);
       qc.setQueryData([...calendarKeys.all, "feed"], r);
@@ -70,8 +80,8 @@ export function CalendarSharing() {
             <Select value={detail} onChange={setDetail} aria-label={t("calendar.publish.detail")} style={{ minInlineSize: 200 }}
               options={[{ value: "BUSY", label: t("calendar.publish.busy") }, { value: "FULL", label: t("calendar.publish.full") }]
                 .filter((o) => feed.data?.allowed.includes(o.value as "BUSY" | "FULL"))} />
-            <Button onClick={() => void publish(detail)}>{feed.data?.active ? t("calendar.publish.renew") : t("calendar.publish.make")}</Button>
-            {feed.data?.active && <Button danger type="link" onClick={() => void publish(null)}>{t("calendar.publish.remove")}</Button>}
+            <Button loading={busy} onClick={() => void once(() => publish(detail))}>{feed.data?.active ? t("calendar.publish.renew") : t("calendar.publish.make")}</Button>
+            {feed.data?.active && <Button danger type="link" disabled={busy} onClick={() => void once(() => publish(null))}>{t("calendar.publish.remove")}</Button>}
           </Space>
           {link && <Typography.Paragraph copyable={{ text: link }} className="bm-break-all" style={{ marginBlockStart: 8 }}>{link}</Typography.Paragraph>}
           {!link && feed.data?.active && <Typography.Paragraph type="secondary" style={{ marginBlockStart: 8 }}>{t("calendar.publish.active", { detail: t(feed.data.detail === "FULL" && feed.data.allowed.includes("FULL") ? "calendar.publish.full" : "calendar.publish.busy") })}</Typography.Paragraph>}

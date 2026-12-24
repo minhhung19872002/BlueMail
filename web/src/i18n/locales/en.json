@@ -2209,6 +2209,7 @@
       "ofOwner": "Calendar of {name}"
     },
     "publish": {
+      "stops": "The link in use stops working at once: apps and people that follow it no longer see your calendar.",
       "title": "Publish my calendar",
       "intro": "A secret link other calendar apps (iPhone, Google, Outlook) can subscribe to. Anyone with the link can see what you choose here; make a new link to stop the old one.",
       "detail": "What the link shows",
