@@ -56,14 +56,15 @@ public static class TaskRecurrence
     /// </summary>
     /// <remarks><see cref="Count"/>: occurrences left counting the current task (Outlook "End after N occurrences"); the next task gets one less.</remarks>
     /// <remarks><see cref="FromCompletion"/>: Outlook "Regenerate new task N … after each task is completed" (FROM=COMPLETION).</remarks>
-    /// <remarks><see cref="Nth"/>: for MONTHLY, the Nth (1-4, or -1 = last) of the single day in <see cref="Days"/> ("the second Monday").</remarks>
-    public sealed record Rule(string Unit, int Interval, IReadOnlyList<DayOfWeek> Days, DateOnly? Until, int? Count = null, bool FromCompletion = false, int? Nth = null)
+    /// <remarks><see cref="Day"/>: 29-31, the day a monthly (or 29 February, yearly) series returns to after a shorter month (BUG-675).
+    /// <see cref="Nth"/>: for MONTHLY, the Nth (1-4, or -1 = last) of the single day in <see cref="Days"/> ("the second Monday").</remarks>
+    public sealed record Rule(string Unit, int Interval, IReadOnlyList<DayOfWeek> Days, DateOnly? Until, int? Count = null, bool FromCompletion = false, int? Nth = null, int? Day = null)
     {
         /// <summary>The stored form: a simple choice when it is one, otherwise "WEEKLY;INTERVAL=2;BYDAY=MO,WE;UNTIL=2027-01-31".</summary>
         public override string ToString()
         {
             var weekdays = Unit == "WEEKLY" && Days.Count == 5 && !Days.Contains(DayOfWeek.Saturday) && !Days.Contains(DayOfWeek.Sunday);
-            if (Interval == 1 && Until is null && Count is null && !FromCompletion && (Days.Count == 0 || weekdays))
+            if (Interval == 1 && Until is null && Count is null && Day is null && !FromCompletion && (Days.Count == 0 || weekdays))
             {
                 return weekdays ? "WEEKDAYS" : Unit;
             }
@@ -87,6 +88,11 @@ public static class TaskRecurrence
             if (Count is { } n)
             {
                 parts.Add("COUNT=" + n.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            }
+
+            if (Day is { } day)
+            {
+                parts.Add("DAY=" + day.ToString(System.Globalization.CultureInfo.InvariantCulture));
             }
 
             if (FromCompletion)
@@ -123,6 +129,7 @@ public static class TaskRecurrence
         int? count = null;
         var fromCompletion = false;
         int? nth = null;
+        int? day = null;
         var seen = new HashSet<string>(StringComparer.Ordinal);
         foreach (var part in parts.Skip(1))
         {
@@ -173,6 +180,9 @@ public static class TaskRecurrence
                 case "COUNT" when int.TryParse(value, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var c) && c is >= 1 and <= 999:
                     count = c;
                     break;
+                case "DAY" when parts[0] is ("MONTHLY" or "YEARLY") && value is ("29" or "30" or "31"):
+                    day = int.Parse(value, System.Globalization.CultureInfo.InvariantCulture);
+                    break;
                 case "FROM" when value == "COMPLETION":
                     fromCompletion = true;
                     break;
@@ -184,8 +194,8 @@ public static class TaskRecurrence
         // Monday-first order, as the week is counted (ISO 8601).
         // An end date or a number of occurrences, not both (as in Outlook's "Range of recurrence").
         // Counting from the completion day has no week days (Outlook offers only "N units after").
-        return (until is not null && count is not null) || (fromCompletion && days.Count > 0) ? null
-            : new Rule(parts[0], interval, days.OrderBy(Offset).ToList(), until, count, fromCompletion, nth);
+        return (until is not null && count is not null) || (fromCompletion && days.Count > 0) || (day is not null && (nth is not null || fromCompletion)) ? null
+            : new Rule(parts[0], interval, days.OrderBy(Offset).ToList(), until, count, fromCompletion, nth, day);
     }
 
     /// <summary>
@@ -211,15 +221,33 @@ public static class TaskRecurrence
             "WEEKLY" when r.Days.Count > 0 => NextWeekday(due, r),
             "WEEKLY" => due.AddDays(7 * r.Interval),
             "MONTHLY" when r.Nth is { } nth => NthWeekday(due.AddDays(1 - due.Day).AddMonths(r.Interval), r.Days[0], nth),
-            "MONTHLY" => due.AddMonths(r.Interval),
-            _ => due.AddYears(r.Interval),
+            "MONTHLY" => OnDay(due.AddMonths(r.Interval), r.Day),
+            _ => OnDay(due.AddYears(r.Interval), r.Day),
         };
         return r.Until is { } until && next > until ? null : next;
     }
 
-    /// <summary>The rule the next task carries: the same, with one occurrence less when the series is counted.</summary>
-    public static string Following(string text) =>
-        Parse(text) is { Count: { } n } r ? (r with { Count = n - 1 }).ToString() : text;
+    private static DateOnly OnDay(DateOnly date, int? day) =>
+        day is { } d ? new DateOnly(date.Year, date.Month, Math.Min(d, DateTime.DaysInMonth(date.Year, date.Month))) : date;
+
+    /// <summary>
+    /// The rule the task after the one due on <paramref name="due"/> carries: the same, with one occurrence less when the series is
+    /// counted, and the day it returns to when a shorter month cannot have it (BUG-675).
+    /// </summary>
+    public static string Following(string text, DateOnly? due = null)
+    {
+        if (Parse(text) is not { } r)
+        {
+            return text;
+        }
+
+        var keeps = r is { FromCompletion: false, Nth: null, Day: null } && due is { Day: > 28 } d && (r.Unit == "MONTHLY" || (r.Unit == "YEARLY" && d.Month == 2));
+        return (r with { Count = r.Count - 1, Day = keeps ? due!.Value.Day : r.Day }).ToString();
+    }
+
+    /// <summary>The one stored form of a rule; a task moved to another day repeats on that day from now on.</summary>
+    public static string? Stored(string? text, DateOnly? due) =>
+        Parse(text) is not { } r ? null : (r.Day is { } day && (due is not { } d || OnDay(d, day) != d) ? r with { Day = null } : r).ToString();
 
     private static int Offset(DayOfWeek d) => ((int)d + 6) % 7;
 
@@ -340,7 +368,8 @@ public sealed class SaveTaskValidator : AbstractValidator<SaveTaskCommand>
     }
 }
 
-public sealed class SaveTaskHandler(BlueMailDbContext db, ICurrentUser me, MailboxOpener opener, PgMailStore store) : IRequestHandler<SaveTaskCommand, TaskDto>
+public sealed class SaveTaskHandler(BlueMailDbContext db, ICurrentUser me, MailboxOpener opener, PgMailStore store,
+    Microsoft.Extensions.Logging.ILogger<SaveTaskHandler> log) : IRequestHandler<SaveTaskCommand, TaskDto>
 {
     public async Task<TaskDto> Handle(SaveTaskCommand c, CancellationToken ct)
     {
@@ -384,7 +413,7 @@ public sealed class SaveTaskHandler(BlueMailDbContext db, ICurrentUser me, Mailb
         t.Important = c.Important;
         t.Category = c.Category;
         t.ReminderAt = c.ReminderAt?.ToUniversalTime();
-        t.Recurrence = TaskRecurrence.Parse(c.Recurrence)?.ToString(); // one stored form per rule
+        t.Recurrence = TaskRecurrence.Stored(c.Recurrence, c.DueDate);
         if (c.Steps is not null)
         {
             t.Steps = System.Text.Json.JsonSerializer.Serialize(TaskSteps.Normalize(c.Steps), TaskSteps.Json); // null = leave the steps as they are
@@ -412,7 +441,7 @@ public sealed class SaveTaskHandler(BlueMailDbContext db, ICurrentUser me, Mailb
             next = new TaskItem
             {
                 Id = Guid.NewGuid(), TenantId = t.TenantId, UserId = t.UserId, Title = t.Title, Notes = t.Notes, DueDate = nextDue, Important = t.Important,
-                Category = t.Category, MessageId = t.MessageId, ThreadId = t.ThreadId, Recurrence = TaskRecurrence.Following(rule), PreviousTaskId = t.Id,
+                Category = t.Category, MessageId = t.MessageId, ThreadId = t.ThreadId, Recurrence = TaskRecurrence.Following(rule, due), PreviousTaskId = t.Id,
                 Steps = System.Text.Json.JsonSerializer.Serialize(TaskSteps.Read(t.Steps).Select(s => s with { Id = Guid.NewGuid().ToString("N"), Done = false }), TaskSteps.Json),
                 ReminderAt = t.ReminderAt?.AddDays(nextDue.DayNumber - due.DayNumber),
                 StartDate = t.StartDate?.AddDays(nextDue.DayNumber - due.DayNumber),
@@ -473,6 +502,11 @@ public sealed class SaveTaskHandler(BlueMailDbContext db, ICurrentUser me, Mailb
         catch (Exception ex) when (ex is MailboxAccessDeniedException or AppException)
         {
             // The message is gone or not in the user's own mailbox: the task alone changes.
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            // The task is saved: an error here said it was not (BUG-677).
+            Microsoft.Extensions.Logging.LoggerExtensions.LogError(log, ex, "The flag of message {Message} did not follow its task", messageId);
         }
     }
 }

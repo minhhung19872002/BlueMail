@@ -37,8 +37,8 @@ public sealed class ListTenantUsersHandler(BlueMailDbContext db, ICurrentUser me
         var users = db.Users.IgnoreQueryFilters().AsNoTracking().Where(u => u.TenantId == q.TenantId && u.DeletedAt == null);
         if (!string.IsNullOrWhiteSpace(q.Search))
         {
-            var s = "%" + q.Search.Trim().Replace("%", "\\%", StringComparison.Ordinal).Replace("_", "\\_", StringComparison.Ordinal) + "%";
-            users = users.Where(u => EF.Functions.ILike(u.PrimaryEmail, s) || EF.Functions.ILike(u.DisplayName, s));
+            var s = Common.LikePattern.Contains(q.Search.Trim());
+            users = users.Where(u => EF.Functions.ILike(u.PrimaryEmail, s, Common.LikePattern.Escape) || EF.Functions.ILike(u.DisplayName, s, Common.LikePattern.Escape));
         }
 
         return await users.OrderBy(u => u.PrimaryEmail).Take(200).Select(u => new TenantUserDto(u.Id, u.PrimaryEmail, u.DisplayName)).ToListAsync(ct);

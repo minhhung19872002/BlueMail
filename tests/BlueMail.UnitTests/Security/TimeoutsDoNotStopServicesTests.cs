@@ -158,5 +158,18 @@ public class TimeoutsDoNotStopServicesTests
         bad.Should().BeEmpty("a timeout is an OperationCanceledException too: add \"|| !ct.IsCancellationRequested\"");
     }
 
+    [Fact]
+    public void Every_pattern_search_names_its_escape_character()
+    {
+        // BUG-676: without it Npgsql writes ESCAPE '' and an escaped "_" or "%" is never found.
+        var src = Path.GetFullPath(Path.Combine(Here(), "..", "..", "..", "src"));
+        var bad = Directory.EnumerateFiles(src, "*.cs", SearchOption.AllDirectories)
+            .Where(f => !f.Contains(Path.DirectorySeparatorChar + "obj" + Path.DirectorySeparatorChar, StringComparison.Ordinal))
+            .Select(f => (File: Path.GetFileName(f), Text: File.ReadAllText(f)))
+            .Where(f => Regex.Count(f.Text, @"Functions\.I?Like\([^;]") != Regex.Count(f.Text, @", (Common\.)?LikePattern\.Escape\)") && f.File != "LikePattern.cs")
+            .Select(f => f.File).ToList();
+        bad.Should().BeEmpty();
+    }
+
     private static string Here([CallerFilePath] string path = "") => Path.GetDirectoryName(path)!;
 }

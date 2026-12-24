@@ -92,10 +92,10 @@ public sealed class GetCenterAuditHandler(BlueMailDbContext db, ICurrentUser me)
 
         if (q.Q is { Length: > 0 } text)
         {
-            var like = "%" + text.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("%", "\\%", StringComparison.Ordinal).Replace("_", "\\_", StringComparison.Ordinal) + "%";
-            rows = rows.Where(a => EF.Functions.ILike(a.Action, like) || (a.ActorEmail != null && EF.Functions.ILike(a.ActorEmail, like))
-                                   || (a.EntityId != null && EF.Functions.ILike(a.EntityId, like))
-                                   || db.Users.IgnoreQueryFilters().Any(u => u.Id == a.UserId && EF.Functions.ILike(u.DisplayName, like)));
+            var like = Common.LikePattern.Contains(text);
+            rows = rows.Where(a => EF.Functions.ILike(a.Action, like, Common.LikePattern.Escape) || (a.ActorEmail != null && EF.Functions.ILike(a.ActorEmail, like, Common.LikePattern.Escape))
+                                   || (a.EntityId != null && EF.Functions.ILike(a.EntityId, like, Common.LikePattern.Escape))
+                                   || db.Users.IgnoreQueryFilters().Any(u => u.Id == a.UserId && EF.Functions.ILike(u.DisplayName, like, Common.LikePattern.Escape)));
         }
 
         var page = await rows.OrderByDescending(a => a.Id).Take(q.Top + 1).ToListAsync(ct);

@@ -35,8 +35,8 @@ public sealed class ListUsersHandler(BlueMailDbContext db, ICurrentUser me) : IR
         var query = db.Users.AsNoTracking();
         if (!string.IsNullOrWhiteSpace(q.Search))
         {
-            var s = "%" + q.Search.Trim().ToLowerInvariant().Replace("%", "\\%", StringComparison.Ordinal).Replace("_", "\\_", StringComparison.Ordinal) + "%";
-            query = query.Where(u => EF.Functions.ILike(u.PrimaryEmail, s) || EF.Functions.ILike(u.DisplayName, s));
+            var s = Common.LikePattern.Contains(q.Search.Trim().ToLowerInvariant());
+            query = query.Where(u => EF.Functions.ILike(u.PrimaryEmail, s, Common.LikePattern.Escape) || EF.Functions.ILike(u.DisplayName, s, Common.LikePattern.Escape));
         }
 
         // Count and page run on the same filtered set; order ends with the unique id (PROMPT 14.7).

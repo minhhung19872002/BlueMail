@@ -132,6 +132,31 @@ public class TaskRecurrenceTests
         BlueMail.Application.Features.Calendar.TaskRecurrence.Following("MONTHLY").Should().Be("MONTHLY");
     }
 
+    [Theory]
+    [InlineData("2027-01-31", "MONTHLY", "2027-02-28,2027-03-31,2027-04-30,2027-05-31")]
+    [InlineData("2027-01-30", "MONTHLY;COUNT=4", "2027-02-28,2027-03-30,2027-04-30")]
+    [InlineData("2028-02-29", "YEARLY", "2029-02-28,2030-02-28,2031-02-28,2032-02-29")]
+    [InlineData("2027-01-15", "MONTHLY", "2027-02-15,2027-03-15")]
+    public void A_task_on_the_last_days_of_a_month_comes_back_to_its_day(string first, string rule, string expected)
+    {
+        // BUG-675: the next task was counted from the one before it, so "every 31st" stayed on the 28th after one February.
+        var due = DateOnly.Parse(first, System.Globalization.CultureInfo.InvariantCulture);
+        foreach (var day in expected.Split(','))
+        {
+            var next = BlueMail.Application.Features.Calendar.TaskRecurrence.Next(due, rule);
+            rule = BlueMail.Application.Features.Calendar.TaskRecurrence.Following(rule, due);
+            due = next!.Value;
+            due.Should().Be(DateOnly.Parse(day, System.Globalization.CultureInfo.InvariantCulture));
+        }
+    }
+
+    [Theory]
+    [InlineData("MONTHLY;DAY=31", "2027-02-28", "MONTHLY;DAY=31")]
+    [InlineData("MONTHLY;DAY=31", "2027-02-27", "MONTHLY")] // the person moved it: from now on that day
+    [InlineData("MONTHLY;INTERVAL=2;DAY=30", "2027-03-31", "MONTHLY;INTERVAL=2")]
+    public void Moving_the_task_gives_the_series_its_new_day(string rule, string due, string expected) =>
+        BlueMail.Application.Features.Calendar.TaskRecurrence.Stored(rule, DateOnly.Parse(due, System.Globalization.CultureInfo.InvariantCulture)).Should().Be(expected);
+
     [Fact]
     public void Regenerating_counts_from_the_completion_day()
     {
@@ -170,6 +195,11 @@ public class TaskRecurrenceTests
     [InlineData("MONTHLY;BYDAY=2MO,3TU", null)]
     [InlineData("YEARLY;BYDAY=2MO", null)]
     [InlineData("WEEKLY;UNTIL=2027-13-01", null)]
+    [InlineData("MONTHLY;DAY=31;COUNT=3", "MONTHLY;COUNT=3;DAY=31")]
+    [InlineData("MONTHLY;DAY=28", null)]
+    [InlineData("MONTHLY;DAY=32", null)]
+    [InlineData("WEEKLY;DAY=31", null)]
+    [InlineData("MONTHLY;BYDAY=2MO;DAY=31", null)]
     public void Rules_have_one_stored_form_and_bad_ones_are_refused(string text, string? stored) =>
         BlueMail.Application.Features.Calendar.TaskRecurrence.Parse(text)?.ToString().Should().Be(stored);
 }

@@ -83,6 +83,10 @@ describe("task repeat rules", () => {
     expect(formatRepeat(parseRepeat("MONTHLY;BYDAY=-1FR;INTERVAL=3")!)).toBe("MONTHLY;INTERVAL=3;BYDAY=-1FR");
     expect(formatRepeat({ unit: "MONTHLY", interval: 1, days: [1], until: null, nth: 2 })).toBe("MONTHLY;BYDAY=2MO");
     expect(parseRepeat("MONTHLY;BYDAY=5MO")).toBeNull();
+    // BUG-675: the day a series returns to after February is kept through the editor.
+    expect(formatRepeat(parseRepeat("MONTHLY;DAY=31;COUNT=3")!)).toBe("MONTHLY;COUNT=3;DAY=31");
+    expect(formatRepeat({ ...parseRepeat("MONTHLY;DAY=31")!, unit: "WEEKLY" })).toBe("WEEKLY");
+    expect(parseRepeat("WEEKLY;DAY=31")).toBeNull();
   });
 
   it("refuse what the server refuses", () => {

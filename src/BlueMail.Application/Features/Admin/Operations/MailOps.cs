@@ -38,17 +38,17 @@ public static class MailLogFilter
 {
     public static IQueryable<MailLogEntry> Apply(IQueryable<MailLogEntry> q, string? sender, string? rcpt, string? messageId, DateTimeOffset? from, DateTimeOffset? to)
     {
-        static string Like(string s) => "%" + s.Trim().Replace("\\", "\\\\", StringComparison.Ordinal).Replace("%", "\\%", StringComparison.Ordinal).Replace("_", "\\_", StringComparison.Ordinal) + "%";
+        static string Like(string s) => Common.LikePattern.Contains(s.Trim());
         if (!string.IsNullOrWhiteSpace(sender))
         {
             var p = Like(sender);
-            q = q.Where(l => EF.Functions.ILike(l.EnvelopeFrom ?? "", p));
+            q = q.Where(l => EF.Functions.ILike(l.EnvelopeFrom ?? "", p, Common.LikePattern.Escape));
         }
 
         if (!string.IsNullOrWhiteSpace(rcpt))
         {
             var p = Like(rcpt);
-            q = q.Where(l => EF.Functions.ILike(l.Rcpt, p));
+            q = q.Where(l => EF.Functions.ILike(l.Rcpt, p, Common.LikePattern.Escape));
         }
 
         if (!string.IsNullOrWhiteSpace(messageId))

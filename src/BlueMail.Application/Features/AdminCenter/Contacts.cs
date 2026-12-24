@@ -226,10 +226,10 @@ public sealed class ListCenterContactsHandler(BlueMailDbContext db) : IRequestHa
         }
 
         var term = q.Search?.Trim() ?? "";
-        var like = "%" + term.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("%", "\\%", StringComparison.Ordinal).Replace("_", "\\_", StringComparison.Ordinal) + "%";
+        var like = Common.LikePattern.Contains(term);
         var rows = await db.OrgContacts.AsNoTracking()
-            .Where(c => term == "" || EF.Functions.ILike(c.Email, like) || EF.Functions.ILike(EF.Functions.Unaccent(c.DisplayName), EF.Functions.Unaccent(like))
-                        || (c.Company != null && EF.Functions.ILike(EF.Functions.Unaccent(c.Company), EF.Functions.Unaccent(like))))
+            .Where(c => term == "" || EF.Functions.ILike(c.Email, like, Common.LikePattern.Escape) || EF.Functions.ILike(EF.Functions.Unaccent(c.DisplayName), EF.Functions.Unaccent(like), Common.LikePattern.Escape)
+                        || (c.Company != null && EF.Functions.ILike(EF.Functions.Unaccent(c.Company), EF.Functions.Unaccent(like), Common.LikePattern.Escape)))
             .OrderBy(c => c.DisplayName).ThenBy(c => c.Id)
             .Skip(offset).Take(q.Top + 1).ToListAsync(ct);
         var next = rows.Count > q.Top ? CenterContacts.WriteCursor(offset + q.Top) : null;

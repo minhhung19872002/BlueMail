@@ -98,9 +98,9 @@ public sealed class ListContactsHandler(BlueMailDbContext db, ICurrentUser me) :
 
         if (!string.IsNullOrWhiteSpace(q.Q))
         {
-            var like = "%" + q.Q.Trim().Replace("\\", "\\\\", StringComparison.Ordinal).Replace("%", "\\%", StringComparison.Ordinal).Replace("_", "\\_", StringComparison.Ordinal) + "%";
-            query = query.Where(c => EF.Functions.ILike(EF.Functions.Unaccent(c.DisplayName), EF.Functions.Unaccent(like))
-                                     || c.EmailKeys.Any(e => EF.Functions.ILike(e, like)) || EF.Functions.ILike(c.Org ?? "", like));
+            var like = Common.LikePattern.Contains(q.Q.Trim());
+            query = query.Where(c => EF.Functions.ILike(EF.Functions.Unaccent(c.DisplayName), EF.Functions.Unaccent(like), Common.LikePattern.Escape)
+                                     || c.EmailKeys.Any(e => EF.Functions.ILike(e, like, Common.LikePattern.Escape)) || EF.Functions.ILike(c.Org ?? "", like, Common.LikePattern.Escape));
         }
 
         var total = await query.CountAsync(ct);
@@ -732,21 +732,21 @@ public sealed class ListDirectoryHandler(BlueMailDbContext db) : IRequestHandler
     {
         var hidden = db.DirectoryOverrides.Where(o => o.HideFromDirectory).Select(o => o.UserId);
         var term = q.Q?.Trim() ?? "";
-        var like = "%" + term.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("%", "\\%", StringComparison.Ordinal).Replace("_", "\\_", StringComparison.Ordinal) + "%";
+        var like = Common.LikePattern.Contains(term);
         var users = await db.Users.AsNoTracking().Where(u => u.DeletedAt == null && u.Status == UserStatus.Active && !hidden.Contains(u.Id)
-                                                             && (term == "" || EF.Functions.ILike(u.PrimaryEmail, like) ||
-                                                                 EF.Functions.ILike(EF.Functions.Unaccent(u.DisplayName), EF.Functions.Unaccent(like))))
+                                                             && (term == "" || EF.Functions.ILike(u.PrimaryEmail, like, Common.LikePattern.Escape) ||
+                                                                 EF.Functions.ILike(EF.Functions.Unaccent(u.DisplayName), EF.Functions.Unaccent(like), Common.LikePattern.Escape)))
             .OrderBy(u => u.DisplayName).Take(500)
             .Select(u => new DirectoryEntryDto("USER", u.Id, u.DisplayName, u.PrimaryEmail,
                 db.OrgUnits.Where(o => o.Id == u.OrgUnitId).Select(o => o.Name).FirstOrDefault()))
             .ToListAsync(ct);
-        var groups = await db.Groups.AsNoTracking().Where(g => g.DeletedAt == null && (term == "" || EF.Functions.ILike(g.Name, like) || EF.Functions.ILike(g.Email, like)))
+        var groups = await db.Groups.AsNoTracking().Where(g => g.DeletedAt == null && (term == "" || EF.Functions.ILike(g.Name, like, Common.LikePattern.Escape) || EF.Functions.ILike(g.Email, like, Common.LikePattern.Escape)))
             .OrderBy(g => g.Name).Take(200).Select(g => new DirectoryEntryDto("GROUP", g.Id, g.Name, g.Email, null)).ToListAsync(ct);
-        var shared = await db.SharedMailboxes.AsNoTracking().Where(s => s.DeletedAt == null && (term == "" || EF.Functions.ILike(s.Name, like) || EF.Functions.ILike(s.Email, like)))
+        var shared = await db.SharedMailboxes.AsNoTracking().Where(s => s.DeletedAt == null && (term == "" || EF.Functions.ILike(s.Name, like, Common.LikePattern.Escape) || EF.Functions.ILike(s.Email, like, Common.LikePattern.Escape)))
             .OrderBy(s => s.Name).Take(200).Select(s => new DirectoryEntryDto("SHARED", s.Id, s.Name, s.Email, null)).ToListAsync(ct);
         // Organisation mail contacts (outside people the administrators added, P-MAIL-12), unless hidden.
-        var contacts = await db.OrgContacts.AsNoTracking().Where(c => !c.HiddenFromDirectory && (term == "" || EF.Functions.ILike(c.Email, like)
-                                                                      || EF.Functions.ILike(EF.Functions.Unaccent(c.DisplayName), EF.Functions.Unaccent(like))))
+        var contacts = await db.OrgContacts.AsNoTracking().Where(c => !c.HiddenFromDirectory && (term == "" || EF.Functions.ILike(c.Email, like, Common.LikePattern.Escape)
+                                                                      || EF.Functions.ILike(EF.Functions.Unaccent(c.DisplayName), EF.Functions.Unaccent(like), Common.LikePattern.Escape)))
             .OrderBy(c => c.DisplayName).Take(200).Select(c => new DirectoryEntryDto("CONTACT", c.Id, c.DisplayName, c.Email, c.Company)).ToListAsync(ct);
         return [.. users, .. groups, .. shared, .. contacts];
     }

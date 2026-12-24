@@ -230,6 +230,40 @@ public sealed class ConstraintTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task Search_finds_names_and_addresses_with_underscores_percents_and_backslashes()
+    {
+        // BUG-676: Npgsql writes ESCAPE '' unless the escape character is named, so "john_doe" was looked for as "john\\_doe": nobody
+        // was found, in the recipient field, the contacts, the directory and the administration.
+        var token = await OidcLogin.LoginAsync(stack, "lan@bluemail.test", StackFixture.UserPassword);
+        using var api = OidcLogin.ApiClient(stack, token);
+        await using var scope = stack.ApiScope();
+        var user = scope.ServiceProvider.GetRequiredService<BlueMail.Infrastructure.Persistence.BlueMailDbContext>().Users.IgnoreQueryFilters().Where(u => u.PrimaryEmail == "ngoc@bluemail.test");
+        var name = await user.Select(u => u.DisplayName).SingleAsync();
+        try
+        {
+            await user.ExecuteUpdateAsync(u => u.SetProperty(x => x.DisplayName, "BLUE\\ngoc_an 100%"));
+            foreach (var path in new[] { "/api/v1/admin/users?search=", "/api/v1/mail/compose/suggest?q=", "/api/v1/contacts/directory?q=" })
+            {
+                foreach (var term in new[] { "ngoc_an", "100%", "BLUE\\ngoc" })
+                {
+                    (await api.GetStringAsync(path + Uri.EscapeDataString(term))).Should().Contain("ngoc@bluemail.test", path + term);
+                }
+
+                (await api.GetStringAsync(path + Uri.EscapeDataString("ngo__an"))).Should().NotContain("ngoc@bluemail.test", "an underscore is not \"any character\": " + path);
+            }
+
+            (await api.PostAsJsonAsync("/api/v1/contacts", new { displayName = "John", emails = new[] { new { label = "work", value = "john_doe@doitac.test" } }, phones = Array.Empty<object>() }))
+                .EnsureSuccessStatusCode();
+            (await api.GetStringAsync("/api/v1/contacts?q=john_doe")).Should().Contain("john_doe@doitac.test");
+            (await api.GetStringAsync("/api/v1/mail/compose/suggest?q=john_doe")).Should().Contain("john_doe@doitac.test");
+        }
+        finally
+        {
+            await user.ExecuteUpdateAsync(u => u.SetProperty(x => x.DisplayName, name));
+        }
+    }
+
+    [Fact]
     public async Task Nul_characters_in_query_are_refused_at_the_door()
     {
         var token = await OidcLogin.LoginAsync(stack, "lan@bluemail.test", StackFixture.UserPassword);
