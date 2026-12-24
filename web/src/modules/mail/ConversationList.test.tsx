@@ -5,6 +5,7 @@ import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { api } from "../../api/client";
 import type { Me } from "../../api/types";
+import en from "../../i18n/locales/en.json";
 import { MeContext } from "../../session";
 import { ConversationList } from "./ConversationList";
 import { sendCommand } from "./shortcuts";
@@ -57,7 +58,7 @@ describe("ConversationList with every conversation selected", () => {
     expect(post.mock.calls).toEqual([["/api/v1/mail/bulk-jobs", expect.objectContaining({ action: "trash", scopeLabelId: "inbox" })]]);
   }, 30_000);
 
-  const show = (state: { items: ReturnType<typeof conversation>[]; second?: ReturnType<typeof conversation>[] }) => {
+  const show = (state: { items: ReturnType<typeof conversation>[]; second?: ReturnType<typeof conversation>[] }, systemKey = "INBOX") => {
     vi.spyOn(api, "get").mockImplementation((async (path: string) => {
       if (!path.startsWith("/api/v1/mail/conversations")) return null;
       if (path.includes("pinned")) return { items: [], nextCursor: null, total: 0, totalExact: true, sort: "date" };
@@ -69,10 +70,21 @@ describe("ConversationList with every conversation selected", () => {
     const qc = new QueryClient();
     render(
       <MemoryRouter><QueryClientProvider client={qc}><App><MeContext.Provider value={me}>
-        <ConversationList scope={{ labelId: "inbox" }} systemKey="INBOX" labels={[]} title="Inbox" openThreadId={null} onOpen={() => undefined} />
+        <ConversationList scope={{ labelId: "inbox" }} systemKey={systemKey} labels={[]} title="Inbox" openThreadId={null} onOpen={() => undefined} />
       </MeContext.Provider></App></QueryClientProvider></MemoryRouter>);
     return { post, qc };
   };
+
+  it("deletes forever only after asking (BUG-646)", async () => {
+    const { post } = show({ items: [1, 2].map(conversation) }, "TRASH");
+    await screen.findByText("Subject 2");
+    fireEvent.click(screen.getByLabelText("Select all conversations on this page"));
+    fireEvent.click(await screen.findByText("Delete forever"));
+    await screen.findAllByText(en.mail.deleteForeverTitle);
+    expect(post).not.toHaveBeenCalled();
+    fireEvent.click(document.querySelector<HTMLElement>(".ant-modal-confirm-btns .ant-btn-dangerous")!);
+    await waitFor(() => expect(post).toHaveBeenCalledWith("/api/v1/mail/actions", expect.objectContaining({ action: "deleteForever", threadIds: ["t1", "t2"] })));
+  }, 30_000);
 
   it("the keyboard stays on its conversation when new mail comes in (BUG-616)", async () => {
     const state = { items: [1, 2, 3].map(conversation) };

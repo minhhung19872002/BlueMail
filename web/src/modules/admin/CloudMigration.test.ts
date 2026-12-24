@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { TFunction } from "i18next";
 import en from "../../i18n/locales/en.json";
 import vi from "../../i18n/locales/vi.json";
-import { parsePeople, reason } from "./CloudMigration";
+import { parsePeople, reason, unreadLines } from "./CloudMigration";
 
 describe("cloud migration people list", () => {
   it("reads source,target pairs from typed lines or a CSV with a header", () => {
@@ -16,6 +16,14 @@ describe("cloud migration people list", () => {
 
   it("skips lines without two addresses", () => {
     expect(parsePeople("only@contoso.com\nname,other\n,\n")).toEqual([]);
+  });
+});
+
+describe("cloud migration people list: lines left out", () => {
+  it("names the lines that move nobody, not the header and not empty ones (BUG-654)", () => {
+    expect(unreadLines("source,target\nanna@contoso.com,anna@company.vn\n\nbinh@contoso.com\ncuong@contoso.com,cuong company.vn\n,,\n"))
+      .toEqual(["binh@contoso.com", "cuong@contoso.com,cuong company.vn"]);
+    expect(unreadLines("dung,dung@company.vn")).toEqual(["dung,dung@company.vn"]);
   });
 });
 

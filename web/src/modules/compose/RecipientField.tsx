@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type MutableRefObject } from "react";
 import { AutoComplete, Tag, Tooltip } from "antd";
 import { ContactsOutlined, TeamOutlined, InboxOutlined, UserOutlined, HistoryOutlined } from "@ant-design/icons";
 import { useTranslation } from "react-i18next";
@@ -7,6 +7,9 @@ import { domainOf, isValidAddress, parseRecipients, stillMatches, type Recipient
 
 /** To / Cc / Bcc and Outlook's "Direct replies to" (Reply-To). */
 export type RecipientFieldName = "to" | "cc" | "bcc" | "replyTo";
+
+/** For each field on screen: makes chips of what is typed there and answers with what is no address (BUG-652). */
+export type TypedRecipients = MutableRefObject<Partial<Record<RecipientFieldName, () => string>>>;
 
 export const recipientDragType = "application/x-bluemail-recipient";
 
@@ -19,14 +22,21 @@ interface Props {
   autoFocus?: boolean;
   /** A chip dragged in from another field: remove it there. */
   onMovedIn: (r: Recipient, from: RecipientFieldName) => void;
+  typed?: TypedRecipients;
 }
 
 const kindIcon = { user: <UserOutlined />, group: <TeamOutlined />, shared: <InboxOutlined />, orgContact: <ContactsOutlined />, contact: <ContactsOutlined />, recent: <HistoryOutlined /> } as const;
 
 /** To / Cc / Bcc (PROMPT 6.4): suggestions, paste a list, external recipients marked, drag chips between fields. */
-export function RecipientField({ label, field, value, onChange, ourDomains, autoFocus, onMovedIn }: Props) {
+export function RecipientField({ label, field, value, onChange, ourDomains, autoFocus, onMovedIn, typed }: Props) {
   const { t } = useTranslation();
-  const [text, setText] = useState("");
+  const [text, showText] = useState("");
+  // Also what was typed since the last drawing: Ctrl+Enter makes a chip and sends in one go.
+  const now = useRef("");
+  const setText = (s: string) => {
+    now.current = s;
+    showText(s);
+  };
   const [options, setOptions] = useState<Suggestion[]>([]);
   const timer = useRef<number | undefined>(undefined);
   // The text the latest suggestion request was for: an answer for anything else is stale (BUG-130).
@@ -45,6 +55,18 @@ export function RecipientField({ label, field, value, onChange, ourDomains, auto
     window.clearTimeout(timer.current);
     asked.current = null; // and so does a request still on its way (BUG-130)
   };
+
+  const finish = useRef<() => string>(() => "");
+  finish.current = () => {
+    if (now.current.trim()) add(now.current);
+    return now.current.trim();
+  };
+  useEffect(() => {
+    const fields = typed?.current;
+    if (!fields) return;
+    fields[field] = () => finish.current();
+    return () => { delete fields[field]; };
+  }, [typed, field]);
 
   const search = (q: string) => {
     setText(q);

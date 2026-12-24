@@ -6,6 +6,7 @@ import { ApiError } from "../../api/client";
 import { dateTime } from "../../format";
 import { useCan, useUserFormat } from "../../session";
 import { AdminPermission, adminApi, type QuarantineItem, type SpamSettings } from "./adminApi";
+import { useAsk } from "../../useAsk";
 
 /** Spam settings, DNS block lists and the quarantine (PROMPT 6, 7.5). */
 export function SecurityAdmin() {
@@ -66,6 +67,8 @@ function Quarantine() {
   const [status, setStatus] = useState("HELD");
   const [page, setPage] = useState(1);
   const items = useQuery({ queryKey: ["admin-quarantine", status, page], queryFn: () => adminApi.quarantine(status, page) });
+  const ask = useAsk();
+  const discard = async (id: QuarantineItem["id"]) => { if (await ask(t("admin.quarantine.deleteTitle"), t("admin.quarantine.deleteBody"), t("admin.delete"))) act(adminApi.discard(id)); };
   const act = (p: Promise<unknown>) => void p.then(() => qc.invalidateQueries({ queryKey: ["admin-quarantine"] }),
     (e: unknown) => void message.error(e instanceof ApiError ? e.title : t("errors.generic")));
   return (
@@ -87,7 +90,7 @@ function Quarantine() {
           { title: <span className="bm-visually-hidden">{t("common.actions")}</span>, render: (_, q) => canEdit && q.status === "HELD" && (
             <Space>
               <Button size="small" onClick={() => act(adminApi.release(q.id))}>{t("admin.quarantine.release")}</Button>
-              <Button size="small" danger onClick={() => act(adminApi.discard(q.id))}>{t("admin.delete")}</Button>
+              <Button size="small" danger onClick={() => void discard(q.id)}>{t("admin.delete")}</Button>
             </Space>
           ) },
         ]} />

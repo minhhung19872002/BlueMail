@@ -94,6 +94,8 @@
     }
   },
   "mail": {
+    "deleteForeverTitle": "Delete forever?",
+    "deleteForeverBody": "The selected mail is deleted for good. This cannot be undone.",
     "emptyLabel": "No conversations in {label}",
     "labelCount": "{count, plural, one {# message} other {# messages}}",
     "toolbar": "Conversation actions",
@@ -467,6 +469,8 @@
     "passwordMin": "Use at least {min, number} characters."
   },
   "adminTenants": {
+    "suspendTitle": "Suspend {name}?",
+    "suspendBody": "Its people cannot sign in to their mail, and nothing is received or sent for it until you reactivate it.",
     "title": "Organisations",
     "code": "Code",
     "name": "Name",
@@ -1513,6 +1517,8 @@
       "license": "Terms of use"
     },
     "quarantine": {
+      "deleteTitle": "Delete this message?",
+      "deleteBody": "The recipient never gets it. This cannot be undone.",
       "title": "Quarantine",
       "status": "Show",
       "at": "When",
@@ -1564,6 +1570,8 @@
       "nullSender": "<> – system mail (bounce or auto-reply) has no return address"
     },
     "queue": {
+      "cancelTitle": "Stop sending the selected messages?",
+      "cancelBody": "They are not delivered to these recipients. This cannot be undone.",
       "domain": "Domain",
       "attempts": "Attempts",
       "next": "Next attempt",
@@ -1837,6 +1845,7 @@
     "what": "What to move",
     "workload": { "MAIL": "Mail", "CALENDAR": "Calendar", "CONTACTS": "Contacts", "RULES": "Rules", "SIGNATURES": "Signatures" },
     "peopleList": "People (source address, BlueMail address)",
+    "unreadLines": "{count, plural, one {# line does} other {# lines do}} not have two addresses and will be left out:",
     "peopleHint": "One person per line: address at the source, comma, address in BlueMail. {count, plural, one {# person} other {# people}} recognised.",
     "peopleCsv": "Load from CSV",
     "mailSince": "Mail received since",

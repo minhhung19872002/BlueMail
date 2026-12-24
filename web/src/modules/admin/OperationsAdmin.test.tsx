@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { App } from "antd";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -34,5 +34,19 @@ describe("delivery queue", () => {
     fireEvent.change(screen.getByLabelText(en.admin.queue.domain), { target: { value: "other.test" } });
     await screen.findByText("b@other.test");
     expect(cancel.disabled).toBe(true);
+  }, 30_000);
+
+  it("stops mail only after asking (BUG-646)", async () => {
+    vi.spyOn(api, "get").mockImplementation((async (path: string) => ({ items: path.includes("queue") ? [row(1, "a@one.test")] : [], total: 1 })) as typeof api.get);
+    const post = vi.spyOn(api, "post").mockImplementation((async () => 1) as typeof api.post);
+    page();
+    fireEvent.click(screen.getByText(en.admin.ops.queue));
+    await screen.findByText("a@one.test");
+    fireEvent.click(document.querySelector<HTMLElement>(".ant-table-tbody .ant-checkbox-input")!);
+    fireEvent.click(screen.getByText(en.admin.queue.cancel));
+    await screen.findAllByText(en.admin.queue.cancelTitle);
+    expect(post).not.toHaveBeenCalled();
+    fireEvent.click(document.querySelector<HTMLElement>(".ant-modal-confirm-btns .ant-btn-dangerous")!);
+    await waitFor(() => expect(post).toHaveBeenCalledWith("/api/v1/admin/queue/cancel", { ids: [1] }));
   }, 30_000);
 });

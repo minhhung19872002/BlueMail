@@ -15,6 +15,7 @@ import { antdTheme, applyCssVariables, type Mode } from "./theme/tokens";
 import { useUi } from "./store/ui";
 import { MeContext } from "./session";
 import { AppShell } from "./layout/AppShell";
+import { ProfileFailure } from "./layout/ProfileFailure";
 import { UnhandledFailures } from "./layout/UnhandledFailures";
 import { PartBoundary } from "./layout/PartBoundary";
 import { MailboxPage } from "./modules/mail/MailboxPage";
@@ -58,7 +59,7 @@ function Authenticated() {
   }, [me.data, i18n]);
 
   if (me.isPending) return <Spin fullscreen />;
-  if (me.isError || !me.data) return <Result status="error" title={i18n.t("errors.loadProfile")} />;
+  if (me.isError || !me.data) return <ProfileFailure error={me.error} />;
 
   return (
     <MeContext.Provider value={me.data}>

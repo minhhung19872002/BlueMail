@@ -8,6 +8,7 @@ import { ApiError } from "../../api/client";
 import { useCan } from "../../session";
 import { AdminPermission, adminApi, type Group, type Room, type SharedMailbox } from "./adminApi";
 import { UserPicker } from "./UserPicker";
+import { useOnce } from "../../useOnce";
 
 type GroupForm = Omit<Group, "id" | "members" | "fromBlueId">;
 
@@ -156,15 +157,22 @@ function SharedDrawer({ box, canEdit, onClose, onChanged }: { box: SharedMailbox
   const { message } = App.useApp();
   const [userId, setUserId] = useState<string | undefined>();
   const fail = (e: unknown) => void message.error(e instanceof ApiError ? e.title : t("errors.generic"));
+  // One change at a time: each sends all three rights, so a second one before the list is fresh took back the first (BUG-643).
+  const [busy, once] = useOnce();
   const set = (m: { userId: string; canRead: boolean; canSendAs: boolean; canSendOnBehalf: boolean }) =>
-    void adminApi.setSharedMember(box.id, m).then(onChanged, fail);
+    void once(() => adminApi.setSharedMember(box.id, m).then(onChanged, fail));
+  const add = (id: string) => {
+    const has = box.members.find((m) => m.userId === id); // somebody who is a member already keeps their rights
+    set({ userId: id, canRead: true, canSendAs: has?.canSendAs ?? false, canSendOnBehalf: has?.canSendOnBehalf ?? false });
+    setUserId(undefined);
+  };
 
   return (
     <Drawer open width="min(720px, 100vw)" title={box.email} onClose={onClose}>
       {canEdit && (
         <Space.Compact className="bm-full bm-settings-gap">
           <UserPicker placeholder={t("admin.shared.addUser")} label={t("admin.shared.addUser")} value={userId} onChange={setUserId} />
-          <Button icon={<PlusOutlined />} disabled={!userId} onClick={() => { if (userId) set({ userId, canRead: true, canSendAs: false, canSendOnBehalf: false }); setUserId(undefined); }}>
+          <Button icon={<PlusOutlined />} disabled={!userId || busy} onClick={() => userId && add(userId)}>
             {t("admin.add")}
           </Button>
         </Space.Compact>
@@ -175,7 +183,7 @@ function SharedDrawer({ box, canEdit, onClose, onChanged }: { box: SharedMailbox
           ...(["canRead", "canSendAs", "canSendOnBehalf"] as const).map((k) => ({
             title: t(`admin.shared.${k}`),
             render: (_: unknown, m: SharedMailbox["members"][number]) =>
-              <Checkbox checked={m[k]} disabled={!canEdit} aria-label={`${t(`admin.shared.${k}`)} ${m.email}`} onChange={(e) => set({ ...m, [k]: e.target.checked })} />,
+              <Checkbox checked={m[k]} disabled={!canEdit || busy} aria-label={`${t(`admin.shared.${k}`)} ${m.email}`} onChange={(e) => set({ ...m, [k]: e.target.checked })} />,
           })),
         ]} />
     </Drawer>

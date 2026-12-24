@@ -31,6 +31,25 @@ public class CalendarTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task Every_time_of_a_series_names_the_first_one()
+    {
+        // BUG-651: "the whole series" opened from its third time was saved with that time as its start; the two before it were gone.
+        using var api = await Client("tomas@acme.test");
+        var title = "Series " + Guid.NewGuid().ToString("N")[..8];
+        var first = new DateTimeOffset(DateTimeOffset.UtcNow.Date.AddDays(3).AddHours(9), TimeSpan.Zero);
+        object Body(DateTimeOffset start, string summary) => new { summary, start, end = start.AddHours(1), allDay = false, timeZone = "UTC", recurrenceRule = "FREQ=WEEKLY;COUNT=4" };
+        var id = (await Data(await api.PostAsJsonAsync("/api/v1/calendar/events", Body(first, title)))).GetProperty("id").GetGuid();
+        async Task<List<System.Text.Json.JsonElement>> Times() =>
+            [.. (await Data(await api.GetAsync(Range(first.AddDays(-1), first.AddDays(40))))).EnumerateArray().Where(e => e.GetProperty("id").GetGuid() == id)];
+
+        var times = await Times();
+        times.Should().HaveCount(4);
+        times.Should().OnlyContain(e => e.GetProperty("seriesStart").GetDateTimeOffset() == first);
+        (await api.PutAsJsonAsync($"/api/v1/calendar/events/{id}", Body(times[2].GetProperty("seriesStart").GetDateTimeOffset(), title + " b"))).EnsureSuccessStatusCode();
+        (await Times()).Select(e => e.GetProperty("start").GetDateTimeOffset()).Should().Equal(first, first.AddDays(7), first.AddDays(14), first.AddDays(21));
+    }
+
+    [Fact]
     public async Task A_guest_whose_mailbox_fails_keeps_nobody_else_from_the_invitation()
     {
         // BUG-504: the event was saved, the request failed at the first such guest and the guests after them were never invited.

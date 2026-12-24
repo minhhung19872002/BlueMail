@@ -22,6 +22,8 @@ export interface CalendarEvent {
   timeZone: string;
   recurrenceRule: string | null;
   recurring: boolean;
+  /** The start of the first time of a series: what "the whole series" is changed from. */
+  seriesStart?: string | null;
   isOrganizer: boolean;
   organizerEmail: string | null;
   organizerName: string | null;

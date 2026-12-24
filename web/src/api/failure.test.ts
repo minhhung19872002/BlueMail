@@ -1,15 +1,17 @@
 import { describe, expect, it } from "vitest";
-import i18n from "../i18n";
 import { ApiError } from "./client";
-import { failureText } from "./failure";
 
-describe("failureText", () => {
-  it("gives the server's reason, never an empty text (BUG-603)", () => {
-    const t = i18n.t.bind(i18n);
-    expect(failureText(new ApiError(409, "label_exists", "A label with this name already exists here."), t)).toBe("A label with this name already exists here.");
-    expect(failureText(new ApiError(400, "validation_failed", "Check the fields.", [{ field: "html", code: "too_long", message: "This is too long." }]), t))
-      .toBe("This is too long.");
-    expect(failureText(new ApiError(0, "x", ""), t)).toBe("That didn't work. Please try again.");
-    expect(failureText(new TypeError("Failed to fetch"), t)).toBe("That didn't work. Please try again.");
+describe("a refused field", () => {
+  const field = { field: "html", code: "vacation_no_message", message: "Write the auto-reply message first." };
+
+  it("is told by its own reason: most pages show the title, which only said that some fields are not valid (BUG-644)", () => {
+    expect(new ApiError(400, "validation_failed", "Some fields are not valid.", [field]).title).toBe(field.message);
+    expect(new ApiError(400, "validation_failed", "Some fields are not valid.", [field]).message).toBe(field.message);
+  });
+
+  it("keeps the title when there is no reason, or when the refusal is about something else", () => {
+    expect(new ApiError(400, "validation_failed", "Some fields are not valid.").title).toBe("Some fields are not valid.");
+    expect(new ApiError(400, "validation_failed", "Some fields are not valid.", [{ ...field, message: "" }]).title).toBe("Some fields are not valid.");
+    expect(new ApiError(409, "export_running", "An export is running.", [field]).title).toBe("An export is running.");
   });
 });

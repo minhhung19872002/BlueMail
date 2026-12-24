@@ -26,6 +26,7 @@ import { followUpDue, taskKeys, tasksApi, type FollowUp } from "../modules/tasks
 import { FollowUpCustom } from "../modules/tasks/FollowUpCustom";
 import { useMe, useUserFormat } from "../session";
 import { useUi, type Density, type ReadingPane, type ThemePreference } from "../store/ui";
+import { useAsk } from "../useAsk";
 
 type Tab = "file" | "home" | "view" | "help";
 
@@ -85,8 +86,10 @@ export function Ribbon({ onToggleFolders, onToggleMyDay, myDay }: { onToggleFold
   const inSpam = view?.systemKey === "SPAM";
   const none = !target;
 
+  const ask = useAsk();
   const run = async (action: MailAction, opts: { labelId?: string; snoozeUntil?: Date; leaves?: boolean } = {}) => {
     if (!target) return;
+    if (action === "deleteForever" && !(await ask(t("mail.deleteForeverTitle"), t("mail.deleteForeverBody"), t("mail.deleteForever")))) return;
     try {
       await act({ action, ...target.rows, labelId: opts.labelId, fromLabelId: action === "moveTo" ? fromLabelId : undefined,
         snoozeUntil: opts.snoozeUntil?.toISOString() });

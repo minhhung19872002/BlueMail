@@ -1,7 +1,9 @@
 using System.Net;
 using System.Text.Json;
+using BlueMail.Infrastructure.Configuration;
 using BlueMail.IntegrationTests.Infrastructure;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace BlueMail.IntegrationTests;
@@ -189,6 +191,34 @@ public sealed class BlueIdWebSessionTests(StackFixture stack)
             body.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/secevent+jwt");
             (await blueIdCalls.PostAsync("/blueid/events", body)).StatusCode.Should().Be(HttpStatusCode.Accepted);
             (await web.GetAsync("/api/v1/me")).StatusCode.Should().Be(HttpStatusCode.Unauthorized, "sign-in is blocked while the tenant is suspended (PROMPT 7.1)");
+        }
+    }
+
+    [Fact]
+    public async Task A_tenant_the_mail_platform_suspended_cannot_use_the_web()
+    {
+        // BUG-647: "Suspend" of BlueMail's own administration stopped sending, receiving and mail programs; the web went on as before.
+        var (web, who) = await SignInAsync();
+        using (web)
+        {
+            async Task Set(BlueMail.Domain.Tenants.TenantStatus status)
+            {
+                await using var scope = stack.BlueIdApi.Services.CreateAsyncScope();
+                await scope.ServiceProvider.GetRequiredService<BlueMail.Infrastructure.Persistence.BlueMailDbContext>().Tenants.IgnoreQueryFilters()
+                    .Where(t => t.Id == BlueIdKeys.Of(who.Tid)).ExecuteUpdateAsync(u => u.SetProperty(t => t.Status, status));
+            }
+
+            (await web.GetAsync("/api/v1/me")).StatusCode.Should().Be(HttpStatusCode.OK);
+            await Set(BlueMail.Domain.Tenants.TenantStatus.Suspended);
+            foreach (var path in new[] { "/api/v1/me", "/api/v1/mail/labels" })
+            {
+                using var refused = await web.GetAsync(path);
+                refused.StatusCode.Should().Be(HttpStatusCode.Forbidden, "signed in at BlueID, but the organisation's mail is suspended (PROMPT 7.1)");
+                (await refused.Content.ReadAsStringAsync()).Should().Contain("tenant_suspended");
+            }
+
+            await Set(BlueMail.Domain.Tenants.TenantStatus.Active);
+            (await web.GetAsync("/api/v1/me")).StatusCode.Should().Be(HttpStatusCode.OK);
         }
     }
 

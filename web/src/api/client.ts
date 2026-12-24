@@ -14,13 +14,18 @@ export interface ApiFieldError {
 }
 
 export class ApiError extends Error {
+  /** What to show: the reason of the first refused field, not only "some fields are not valid" (BUG-644). */
+  public readonly title: string;
+
   constructor(
     public readonly status: number,
     public readonly code: string,
-    public readonly title: string,
+    title: string,
     public readonly fieldErrors: ApiFieldError[] = [],
   ) {
-    super(title);
+    const shown = (code === "validation_failed" && fieldErrors[0]?.message) || title;
+    super(shown);
+    this.title = shown;
   }
 }
 

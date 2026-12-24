@@ -143,11 +143,17 @@ export function CalendarPage() {
           work={{ days: workDays, start: settings?.workStartHour ?? 8, end: settings?.workEndHour ?? 17 }} secondTz={settings?.secondTimeZone ?? null}
           scale={settings?.calendarTimeScale ?? 30} />
       )}
-      {open && <EventDetails event={open} onClose={() => setOpen(null)} onEdit={(occurrence) => { setEditing({ event: open, start: dayjs(open.start).tz(tz), allDay: open.allDay, occurrence }); setOpen(null); }}
+      {open && <EventDetails event={open} onClose={() => setOpen(null)} onEdit={(occurrence) => { const event = occurrence ? open : wholeSeries(open); setEditing({ event, start: dayjs(event.start).tz(tz), allDay: event.allDay, occurrence }); setOpen(null); }}
         onDuplicate={() => { setEditing({ event: open, start: dayjs(open.start).tz(tz), allDay: open.allDay, copy: true }); setOpen(null); }} />}
       {editing && <EventEditor key={editing.event?.id ?? "new"} initial={editing} tz={tz} onClose={() => setEditing(null)} />}
     </section>
   );
+}
+
+/** The series from its first time: saved with the start of the time that was opened, the times before it were gone (BUG-651). */
+function wholeSeries(e: CalendarEvent): CalendarEvent {
+  if (!e.recurring || !e.seriesStart) return e;
+  return { ...e, start: e.seriesStart, end: new Date(Date.parse(e.seriesStart) + Date.parse(e.end) - Date.parse(e.start)).toISOString() };
 }
 
 function useTimeLabel() {
@@ -553,6 +559,7 @@ function EventEditor({ initial, tz, onClose }: { initial: EditorInit; tz: string
       input.updateOnlyChanged = await new Promise<boolean>((resolve) => modal.confirm({
         title: t("calendar.updates.title"), content: t("calendar.updates.body"),
         okText: t("calendar.updates.changed"), cancelText: t("calendar.updates.all"),
+        keyboard: false, // Esc was "all guests" (BUG-650)
         onOk: () => resolve(true), onCancel: () => resolve(false),
       }));
     }

@@ -94,6 +94,8 @@
     }
   },
   "mail": {
+    "deleteForeverTitle": "Xoá vĩnh viễn?",
+    "deleteForeverBody": "Thư đã chọn sẽ bị xoá hẳn. Không thể hoàn tác.",
     "emptyLabel": "Không có hội thoại nào trong {label}",
     "labelCount": "{count, plural, other {# thư}}",
     "toolbar": "Thao tác với hội thoại",
@@ -467,6 +469,8 @@
     "passwordMin": "Hãy dùng ít nhất {min, number} ký tự."
   },
   "adminTenants": {
+    "suspendTitle": "Tạm khoá {name}?",
+    "suspendBody": "Người của tổ chức không mở được thư, và tổ chức không nhận, không gửi thư cho tới khi mở lại.",
     "title": "Tổ chức",
     "code": "Mã",
     "name": "Tên",
@@ -1513,6 +1517,8 @@
       "license": "Điều kiện sử dụng"
     },
     "quarantine": {
+      "deleteTitle": "Xoá thư này?",
+      "deleteBody": "Người nhận sẽ không bao giờ nhận được thư. Không thể hoàn tác.",
       "title": "Khu cách ly",
       "status": "Hiển thị",
       "at": "Thời điểm",
@@ -1564,6 +1570,8 @@
       "nullSender": "<> – thư hệ thống (báo lỗi hoặc trả lời tự động) không có địa chỉ trả về"
     },
     "queue": {
+      "cancelTitle": "Dừng gửi các thư đã chọn?",
+      "cancelBody": "Thư sẽ không được giao tới những người nhận này. Không thể hoàn tác.",
       "domain": "Tên miền",
       "attempts": "Số lần thử",
       "next": "Lần thử tới",
@@ -1837,6 +1845,7 @@
     "what": "Chuyển những gì",
     "workload": { "MAIL": "Thư", "CALENDAR": "Lịch", "CONTACTS": "Danh bạ", "RULES": "Quy tắc", "SIGNATURES": "Chữ ký" },
     "peopleList": "Người (địa chỉ ở nguồn, địa chỉ BlueMail)",
+    "unreadLines": "{count} dòng không đủ hai địa chỉ và sẽ bị bỏ qua:",
     "peopleHint": "Mỗi dòng một người: địa chỉ ở nguồn, dấu phẩy, địa chỉ trong BlueMail. Đã nhận {count} người.",
     "peopleCsv": "Lấy từ CSV",
     "mailSince": "Thư nhận từ ngày",

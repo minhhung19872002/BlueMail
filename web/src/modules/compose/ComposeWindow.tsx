@@ -26,12 +26,13 @@ import { addMentioned, asGuid, scheduleSuggestions, sendWarnings, toEditorHtml, 
 import { fontFamilies, fontSizes } from "./editorPalette";
 import { composeApi, emptyDraft, type DraftAttachment, type DraftState, sensitivities } from "./composeApi";
 import { MailEditor } from "./LazyMailEditor";
-import { RecipientField, type RecipientFieldName } from "./RecipientField";
+import { RecipientField, type RecipientFieldName, type TypedRecipients } from "./RecipientField";
 import { CustomChoices, votingPresets, type VotingPreset } from "../mail/Voting";
 import { useCompose, type ComposeWindowState } from "./composeStore";
 import { DraftSaver } from "./draftSaver";
 import { useDraftState } from "./useDraftState";
 import { SmimeButtons, SmimeRecipientsWarning } from "./SmimeCompose";
+import { useOnce } from "../../useOnce";
 import { DriveAttachButton, driveErrorText, driveLinkHtml, driveShareProblems, uploadFromDrive } from "./DriveAttach";
 
 const linkThreshold = 25 * 1024 * 1024;
@@ -190,14 +191,25 @@ export function ComposeWindow({ w }: { w: ComposeWindowState }) {
     }
   };
 
-  const recipients = useMemo<Recipient[]>(() => (state ? [...state.to, ...state.cc, ...state.bcc] : []), [state]);
+  const typed: TypedRecipients = useRef({});
 
-  const send = async (opts: { scheduleAt?: Date; archive?: boolean }) => {
-    if (!state) return;
+  // One send at a time: the second of two was refused, and an error was shown for a message that had gone (BUG-649).
+  const [sending, once] = useOnce();
+  const send = (opts: { scheduleAt?: Date; archive?: boolean }) => once(() => sendNow(opts));
+  const sendNow = async (opts: { scheduleAt?: Date; archive?: boolean }) => {
     if (uploading.length > 0 || driveCopying > 0) {
       message.warning(t("compose.waitUploads"));
       return;
     }
+    // An address still in the box was left out without a word (BUG-652).
+    const wrong = Object.values(typed.current).map((finish) => finish()).filter(Boolean);
+    if (wrong.length > 0) {
+      message.error(t("compose.invalidAddress", { text: wrong.join(", ") }));
+      return;
+    }
+    const state = latest();
+    if (!state) return;
+    const recipients = [...state.to, ...state.cc, ...state.bcc];
     if (recipients.length === 0) {
       message.warning(t("compose.noRecipients"));
       return;
@@ -368,20 +380,20 @@ export function ComposeWindow({ w }: { w: ComposeWindowState }) {
               </div>
             )}
             <RecipientField label={t("compose.to")} field="to" value={state.to} onChange={(v) => patch({ to: v })} ourDomains={me.domains}
-              autoFocus={state.mode === "new" || state.mode === "forward"} onMovedIn={moveOut} />
+              autoFocus={state.mode === "new" || state.mode === "forward"} onMovedIn={moveOut} typed={typed} />
             {!showCc && <Button type="link" size="small" className="bm-cc-toggle" onClick={() => setShowCc(true)}>{t("compose.ccBcc")}</Button>}
             {showCc && (
               <>
                 <RecipientField label={t("compose.cc")} field="cc" value={state.cc} onChange={(v) => patch({ cc: v })} ourDomains={me.domains}
-                  onMovedIn={moveOut} />
+                  onMovedIn={moveOut} typed={typed} />
                 <RecipientField label={t("compose.bcc")} field="bcc" value={state.bcc} onChange={(v) => patch({ bcc: v })} ourDomains={me.domains}
-                  onMovedIn={moveOut} />
+                  onMovedIn={moveOut} typed={typed} />
               </>
             )}
             {(replyToOpen || (state.replyTo?.length ?? 0) > 0) && (
               // Outlook "Direct replies to": answers go to these addresses instead of From.
               <RecipientField label={t("compose.replyTo")} field="replyTo" value={state.replyTo ?? []} onChange={(v) => patch({ replyTo: v })}
-                ourDomains={me.domains} autoFocus={replyToOpen && (state.replyTo?.length ?? 0) === 0} onMovedIn={moveOut} />
+                ourDomains={me.domains} autoFocus={replyToOpen && (state.replyTo?.length ?? 0) === 0} onMovedIn={moveOut} typed={typed} />
             )}
             <Input variant="borderless" className="bm-subject" value={state.subject} maxLength={998} placeholder={t("compose.subject")} aria-label={t("compose.subject")}
               onChange={(e) => patch({ subject: e.target.value })} />
@@ -402,7 +414,7 @@ export function ComposeWindow({ w }: { w: ComposeWindowState }) {
             onCancel={(u) => { u.handle.abort(); setUploading((x) => x.filter((y) => y.key !== u.key)); }} />
           <div className="bm-compose-foot">
             <Space.Compact>
-              <Button type="primary" onClick={() => void send({})}>{t("compose.send")}</Button>
+              <Button type="primary" loading={sending} onClick={() => void send({})}>{t("compose.send")}</Button>
               <Dropdown menu={sendMenu} trigger={["click"]}>
                 <Button type="primary" icon={<DownOutlined />} aria-label={t("compose.moreSendOptions")} />
               </Dropdown>

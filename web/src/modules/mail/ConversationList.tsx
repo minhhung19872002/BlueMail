@@ -21,6 +21,7 @@ import { composeApi } from "../compose/composeApi";
 import { useCompose } from "../compose/composeStore";
 import { avatarColor, bothQueries, dateGroup, initials, senderParts, type DateGroup } from "./mailView";
 import type { ListSort } from "../../api/types";
+import { useAsk } from "../../useAsk";
 
 export const dragType = "application/x-bluemail-threads";
 
@@ -112,7 +113,9 @@ export function ConversationList({ scope, systemKey, labels, title, openThreadId
     if (action === "snooze" || action === "unsnooze") await qc.invalidateQueries({ queryKey: ["snoozed"] });
   };
 
+  const ask = useAsk();
   const run = async (action: MailAction, threadIds: string[], labelId?: string, snoozeUntil?: Date) => {
+    if (action === "deleteForever" && threadIds.length > 0 && !(await ask(t("mail.deleteForeverTitle"), t("mail.deleteForeverBody"), t("mail.deleteForever")))) return;
     // "All of this list" is what the selection means, never one row's own buttons, its menu or "undo": deleting one conversation
     // deleted all of them (BUG-614).
     if (allMatching && threadIds.length === selected.size && threadIds.every((id) => selected.has(id))) return runBulk(action, labelId, snoozeUntil);

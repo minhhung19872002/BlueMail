@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Empty, Input, List, Modal } from "antd";
+import { Alert, Button, Empty, Input, List, Modal } from "antd";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { apiFor } from "../../api/client";
@@ -36,6 +36,9 @@ export function AttachItem({ mailboxId, open, onClose, onPick }: { mailboxId: st
   return (
     <Modal open={open} title={t("compose.attachItem.title")} onCancel={onClose} footer={null} destroyOnHidden width="min(560px, 96vw)">
       <Input.Search allowClear autoFocus placeholder={t("compose.attachItem.search")} aria-label={t("compose.attachItem.search")} onSearch={setQ} />
+      {found.isError && (
+        <Alert type="warning" showIcon message={t("errors.loadList")} action={<Button size="small" onClick={() => void found.refetch()}>{t("common.retry")}</Button>} />
+      )}
       {found.data && found.data.items.length === 0 && <Empty description={t("compose.attachItem.none")} />}
       <List className="bm-attach-item-list" loading={found.isFetching} dataSource={found.data?.items ?? []} renderItem={(c) => (
         <List.Item>

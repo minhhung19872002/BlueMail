@@ -62,6 +62,12 @@ export function parsePeople(text: string): { source: string; target: string }[] 
     .flatMap(([source, target]) => (source?.includes("@") && target?.includes("@") ? [{ source, target }] : []));
 }
 
+/** The lines that name nobody to move: they were left out without a word (BUG-654). A first line without any address is a CSV's header. */
+export function unreadLines(text: string): string[] {
+  return text.split(/\r?\n/).map((l) => l.trim())
+    .filter((l, i) => l.replace(/[,;\t"\s]/g, "") !== "" && !(i === 0 && !l.includes("@")) && parsePeople(l).length === 0);
+}
+
 function useFail() {
   const { t } = useTranslation();
   const { message } = App.useApp();
@@ -277,6 +283,7 @@ function BatchModal({ onClose }: { onClose: (id?: string) => void }) {
   const [since, setSince] = useState("");
   const [saving, setSaving] = useState(false);
   const parsed = parsePeople(people);
+  const unread = unreadLines(people);
   const today = new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10);
   return (
     <Modal open width={640} title={t("cloudMigration.newBatch")} onCancel={() => onClose()} okText={t("cloudMigration.start")} confirmLoading={saving}
@@ -305,6 +312,10 @@ function BatchModal({ onClose }: { onClose: (id?: string) => void }) {
         <Form.Item label={t("cloudMigration.peopleList")} required extra={t("cloudMigration.peopleHint", { count: parsed.length })} htmlFor="cm-people">
           <Input.TextArea id="cm-people" rows={6} value={people} onChange={(e) => setPeople(e.target.value)} placeholder={"anna@contoso.com,anna@company.vn"} spellCheck={false} />
         </Form.Item>
+        {unread.length > 0 && (
+          <Alert className="bm-mb" type="warning" showIcon message={t("cloudMigration.unreadLines", { count: unread.length })}
+            description={unread.slice(0, 5).map((l) => l.slice(0, 120)).join(" · ") + (unread.length > 5 ? " …" : "")} />
+        )}
         <Upload accept=".csv,text/csv" showUploadList={false} beforeUpload={(file) => {
           void file.text().then(setPeople);
           return false;

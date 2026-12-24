@@ -9,6 +9,7 @@ import { useCan, useUserFormat } from "../../session";
 import { dayEnd, dayStart } from "../../picker";
 import { AdminPermission, adminApi, type QueueItem, type TraceRow } from "./adminApi";
 import { SendingLocks } from "./SendingAdmin";
+import { useAsk } from "../../useAsk";
 
 /** Message trace, outbound queue, suppression list, sending health (PROMPT 7.5). */
 export function OperationsAdmin() {
@@ -133,6 +134,8 @@ function Queue() {
   // What is selected is what is on the screen: "Cancel" stopped mail of the filter or page looked at before (BUG-642).
   const show = (p: number) => { setPage(p); setSelected([]); };
   const items = useQuery({ queryKey: ["admin-queue", status, domain, page], queryFn: () => adminApi.queue(status, domain, page) });
+  const ask = useAsk();
+  const stop = async () => { if (await ask(t("admin.queue.cancelTitle"), t("admin.queue.cancelBody"), t("admin.queue.cancel"))) act(adminApi.cancel(selected), "admin.queue.cancelled"); };
   const act = (p: Promise<number>, key: string) => void p.then(
     (n) => { void message.success(t(key, { count: n })); setSelected([]); return qc.invalidateQueries({ queryKey: ["admin-queue"] }); },
     (e: unknown) => void message.error(e instanceof ApiError ? e.title : t("errors.generic")));
@@ -143,7 +146,7 @@ function Queue() {
           options={["PENDING", "QUEUED", "DEFERRED", "BOUNCED", "ALL"].map((s) => ({ value: s, label: t(`admin.queue.filter.${s}`) }))} />
         <Input placeholder={t("admin.queue.domain")} aria-label={t("admin.queue.domain")} allowClear onChange={(e) => { setDomain(e.target.value); show(1); }} />
         {canEdit && <Button disabled={!selected.length} onClick={() => act(adminApi.retry(selected), "admin.queue.retried")}>{t("admin.queue.retry")}</Button>}
-        {canEdit && <Button danger disabled={!selected.length} onClick={() => act(adminApi.cancel(selected), "admin.queue.cancelled")}>{t("admin.queue.cancel")}</Button>}
+        {canEdit && <Button danger disabled={!selected.length} onClick={() => void stop()}>{t("admin.queue.cancel")}</Button>}
       </Space>
       <QueueTable items={items.data?.items ?? []} loading={items.isPending} selected={selected} onSelect={canEdit ? setSelected : undefined}
         pagination={{ current: page, pageSize: 50, total: items.data?.total ?? 0, onChange: show }} />

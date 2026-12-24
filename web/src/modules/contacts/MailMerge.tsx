@@ -5,7 +5,7 @@ import { useTranslation } from "react-i18next";
 import { ApiError } from "../../api/client";
 import { composeApi, emptyDraft } from "../compose/composeApi";
 import { useMailbox } from "../../store/mailbox";
-import { contactsApi, type Contact } from "./contactsApi";
+import { contactsApi } from "./contactsApi";
 import { mergeSend, type MergeTarget } from "./mergeSend";
 
 export const MaxMerge = 100;
@@ -22,6 +22,17 @@ const escapeHtml = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;")
 /** Plain text with line breaks as safe HTML paragraphs (the merged values are text, never markup). */
 export function textToHtml(text: string): string {
   return text.split(/\n{2,}/).map((p) => `<p>${escapeHtml(p).replace(/\n/g, "<br>")}</p>`).join("");
+}
+
+/** The people of a group who have an address; more than one merge takes means there are others (BUG-645). */
+export async function mergeTargets(groupId: string): Promise<MergeTarget[]> {
+  const targets: MergeTarget[] = [];
+  for (let page = 1; targets.length <= MaxMerge; page++) {
+    const r = await contactsApi.list("", groupId, false, page);
+    targets.push(...r.items.filter((c) => c.emails.length > 0).map((c) => ({ displayName: c.displayName, email: c.emails[0]!.value })));
+    if (r.items.length < r.pageSize) break;
+  }
+  return targets;
 }
 
 /**
@@ -43,13 +54,7 @@ export function MailMerge({ groupId, groupName }: { groupId: string; groupName: 
     setOpen(true);
     setDone(null);
     setFailed(null);
-    const all: Contact[] = [];
-    for (let page = 1; all.length < MaxMerge + 1 && page <= 5; page++) {
-      const r = await contactsApi.list("", groupId, false, page);
-      all.push(...r.items);
-      if (r.items.length < r.pageSize) break;
-    }
-    setTargets(all.filter((c) => c.emails.length > 0).map((c) => ({ displayName: c.displayName, email: c.emails[0]!.value })));
+    setTargets(await mergeTargets(groupId));
   };
 
   const send = async () => {

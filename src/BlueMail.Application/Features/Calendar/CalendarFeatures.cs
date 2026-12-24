@@ -40,7 +40,9 @@ public sealed record EventOccurrenceDto(
     string? Color,
     string ShowAs = "BUSY",
     bool Private = false,
-    string Kind = "EVENT");
+    string Kind = "EVENT",
+    // The first time of a series: "the whole series" is changed from there, not from the time that was opened (BUG-651).
+    DateTimeOffset? SeriesStart = null);
 
 public static class CalendarLimits
 {
@@ -525,7 +527,8 @@ public sealed class Calendars(BlueMailDbContext db, SystemMail mail, BmSettings 
 
     public static EventOccurrenceDto Dto(CalendarItem e, DateTimeOffset start, DateTimeOffset end) => new(
         e.Id, e.Uid, e.Summary, e.Location, e.Description, start, end, e.AllDay, e.TimeZone, e.RecurrenceRule, e.RecurrenceRule is not null, e.IsOrganizer,
-        e.OrganizerEmail, e.OrganizerName, People(e.Attendees), e.MyResponse, e.Status, e.ReminderMinutes, e.Color, e.ShowAs, e.Private);
+        e.OrganizerEmail, e.OrganizerName, People(e.Attendees), e.MyResponse, e.Status, e.ReminderMinutes, e.Color, e.ShowAs, e.Private,
+        SeriesStart: e.RecurrenceRule is null ? null : e.StartAt);
 
     /// <summary>A private event as others see it: its time and show-as only (the title is written by the client).</summary>
     public static EventOccurrenceDto Masked(EventOccurrenceDto d) => d with

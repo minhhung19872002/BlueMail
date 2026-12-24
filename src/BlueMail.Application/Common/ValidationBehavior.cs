@@ -16,7 +16,7 @@ public sealed class ValidationBehavior<TRequest, TResponse>(IEnumerable<IValidat
             var result = await validator.ValidateAsync(request, cancellationToken);
             errors.AddRange(result.Errors.Select(e => new FieldError(
                 e.PropertyName.Length == 0 ? "" : char.ToLowerInvariant(e.PropertyName[0]) + e.PropertyName[1..], // whole-object rules have no property
-                e.ErrorCode,
+                ValidationCodes.Of(e.ErrorCode),
                 e.FormattedMessagePlaceholderValues?
                     .Where(kv => kv.Key is not ("PropertyName" or "PropertyValue" or "PropertyPath"))
                     .ToDictionary(kv => kv.Key, kv => (object?)kv.Value))));
@@ -40,4 +40,14 @@ public static class ValidationCodes
     public const string InvalidFormat = "invalid_format";
     public const string PasswordTooWeak = "password_too_weak";
     public const string TooMany = "too_many";
+
+    /// <summary>A rule without a code of its own has the library's name ("NotEmptyValidator"), which has no text (BUG-644).</summary>
+    public static string Of(string errorCode) => errorCode switch
+    {
+        "NotEmptyValidator" or "NotNullValidator" => Required,
+        "MaximumLengthValidator" => TooLong,
+        "EmailValidator" => InvalidEmail,
+        _ when errorCode.EndsWith("Validator", StringComparison.Ordinal) => InvalidFormat,
+        _ => errorCode,
+    };
 }

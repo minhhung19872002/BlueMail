@@ -6,6 +6,7 @@ import { api, ApiError } from "../../api/client";
 import { Permission, type Paged, type Tenant } from "../../api/types";
 import { useCan } from "../../session";
 import { TenantDrawer } from "./TenantDrawer";
+import { useAsk } from "../../useAsk";
 
 export function TenantsPage() {
   const { t } = useTranslation();
@@ -23,6 +24,13 @@ export function TenantsPage() {
     onSuccess: () => qc.invalidateQueries({ queryKey: ["admin-tenants"] }),
     onError: (e) => void message.error(e instanceof ApiError ? e.title : t("errors.generic")),
   });
+
+  const ask = useAsk();
+  // One click stopped the mail of a whole organisation (BUG-646).
+  const toggle = async (x: Tenant) => {
+    if (x.status !== "SUSPENDED" && !(await ask(t("adminTenants.suspendTitle", { name: x.name }), t("adminTenants.suspendBody"), t("adminTenants.suspend")))) return;
+    setStatus.mutate(x);
+  };
 
   // Background jobs (Hangfire): the API sets a short-lived cookie for this browser, then the dashboard opens.
   const openJobs = async () => {
@@ -63,7 +71,7 @@ export function TenantsPage() {
             title: <span className="bm-visually-hidden">{t("common.actions")}</span>,
             render: (_, x) =>
               canEdit && x.kind === "CUSTOMER" ? (
-                <Button size="small" danger={x.status !== "SUSPENDED"} onClick={(e) => { e.stopPropagation(); setStatus.mutate(x); }}>
+                <Button size="small" danger={x.status !== "SUSPENDED"} onClick={(e) => { e.stopPropagation(); void toggle(x); }}>
                   {x.status === "SUSPENDED" ? t("adminTenants.reactivate") : t("adminTenants.suspend")}
                 </Button>
               ) : null,
