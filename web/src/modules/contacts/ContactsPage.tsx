@@ -246,7 +246,7 @@ function ValueRows({ label, values, onChange, type }: { label: string; values: L
       <Typography.Text strong>{label}</Typography.Text>
       {values.map((v, i) => (
         <Space.Compact key={i} className="bm-full">
-          <Input type={type} value={v.value} aria-label={label} maxLength={320} onChange={(e) => onChange(values.map((x, j) => (j === i ? { ...x, value: e.target.value } : x)))} />
+          <Input type={type} value={v.value} aria-label={label} maxLength={type === "tel" ? 50 : 320} onChange={(e) => onChange(values.map((x, j) => (j === i ? { ...x, value: e.target.value } : x)))} />
           <Select className="bm-label-select" value={v.label ?? ""} aria-label={t("contacts.kind")}
             onChange={(k: string) => onChange(values.map((x, j) => (j === i ? { ...x, label: k || null } : x)))}
             options={[{ value: "", label: "—" }, ...["work", "home", "mobile", "other"].map((k) => ({ value: k, label: t(`contacts.kinds.${k}`) }))]} />

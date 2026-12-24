@@ -43,12 +43,19 @@ public static class ContactMapping
     public static string? PlainAddress(string? s) => EmailAddress.TryParse(s, out _) ? s!.Trim()
         : System.Net.Mail.MailAddress.TryCreate(s?.Trim(), out var m) ? m.Address : null;
 
+    public const int MaxPhoneLength = 50;
+
+    /// <summary>The web page as it is kept, or null when it is no http(s) address.</summary>
+    public static string? WebAddress(string? s) =>
+        s?.Trim() is { Length: > 0 and <= 2000 } site && Uri.TryCreate(site.Contains("://", StringComparison.Ordinal) ? site : "https://" + site, UriKind.Absolute, out var u)
+        && u.Scheme is "http" or "https" ? u.ToString() : null;
+
     /// <summary>Writes the card's fields onto the row (and the lower-cased address keys used for lookups).</summary>
     public static void Apply(Contact c, ContactCard card)
     {
         var emails = card.Emails.Select(e => (Address: PlainAddress(e.Value), e.Label)).Where(e => e.Address is not null)
             .Select(e => new LabeledValue(e.Address!, Clip(e.Label, 50))).DistinctBy(e => e.Value.ToLowerInvariant()).Take(MaxEmails).ToList();
-        var phones = card.Phones.Where(p => p.Value.Trim().Length is > 0 and <= 50).Select(p => p with { Value = p.Value.Trim(), Label = Clip(p.Label, 50) })
+        var phones = card.Phones.Where(p => p.Value.Trim().Length is > 0 and <= MaxPhoneLength).Select(p => p with { Value = p.Value.Trim(), Label = Clip(p.Label, 50) })
             .DistinctBy(p => p.Value).Take(MaxPhones).ToList();
         c.DisplayName = Clip(card.DisplayName.Trim(), 300) is { Length: > 0 } n ? n : emails.FirstOrDefault()?.Value ?? "";
         c.Emails = JsonSerializer.Serialize(emails, Json);
@@ -59,9 +66,7 @@ public static class ContactMapping
         c.Notes = Clip(card.Notes, MaxNotes);
         c.Department = Clip(card.Department?.Trim(), 300);
         // Only web addresses are kept as a web page (no javascript: or file: links in the contact card).
-        var site = card.Website?.Trim();
-        c.Website = site is { Length: > 0 and <= 2000 } && Uri.TryCreate(site.Contains("://", StringComparison.Ordinal) ? site : "https://" + site, UriKind.Absolute, out var u)
-                    && u.Scheme is "http" or "https" ? u.ToString() : null;
+        c.Website = WebAddress(card.Website);
         c.Addresses = JsonSerializer.Serialize(card.Addresses.Where(a => a.Value.Trim().Length is > 0 and <= 1000)
             .Select(a => a with { Value = a.Value.Trim(), Label = Clip(a.Label, 50) }).Take(MaxAddresses).ToList(), Json);
         c.Birthday = Birthdays.Normalize(card.Birthday);
@@ -141,6 +146,9 @@ public sealed class SaveContactValidator : AbstractValidator<SaveContactCommand>
         RuleFor(x => x.Notes).MaximumLength(10_000).WithErrorCode(ValidationCodes.TooLong);
         RuleFor(x => x.Birthday).Must(b => string.IsNullOrWhiteSpace(b) || Birthdays.Normalize(b) is not null).WithErrorCode("invalid_date");
         RuleFor(x => x.Website).MaximumLength(2000).WithErrorCode(ValidationCodes.TooLong);
+        // Dropped without a word before, the contact "saved" (BUG-690).
+        RuleFor(x => x.Website).Must(w => string.IsNullOrWhiteSpace(w) || ContactMapping.WebAddress(w) is not null).WithErrorCode(ValidationCodes.InvalidFormat);
+        RuleForEach(x => x.Phones).Must(p => p.Value.Trim().Length <= ContactMapping.MaxPhoneLength).WithErrorCode(ValidationCodes.TooLong);
         RuleFor(x => x.Anniversary).Must(b => string.IsNullOrWhiteSpace(b) || Birthdays.Normalize(b) is not null).WithErrorCode("invalid_date");
         RuleFor(x => x.Nickname).MaximumLength(300).WithErrorCode(ValidationCodes.TooLong);
         RuleFor(x => x.Manager).MaximumLength(300).WithErrorCode(ValidationCodes.TooLong);

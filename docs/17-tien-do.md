@@ -20,6 +20,7 @@
 - Sau BUG-250..258: fuzz `smtp` 60 giây (seed 20261221), `imap` và `dkim` 90 giây (seed 20261222) sạch; interop DKIM với dkimpy 10/10.
 - Fuzz 17 đích × 240 giây với seed 20261221 sạch (2026-12-21, sau BUG-360..366, gồm MX đổi thứ tự feedback).
 - Fuzz 17 đích × 30 giây với seed 20261220 sạch (2026-12-20); e2e đủ bộ (trừ org-apps, migration-real) xanh ở 1366/375 px sau react-router 7.
+- BUG-689..691: cài đặt và liên hệ không còn bị bỏ bớt lặng lẽ khi lưu; hủy đăng ký bản tin đi từ đúng địa chỉ đã đăng ký.
 - BUG-688: bí danh được coi là cùng một người trong lịch họp, giờ bận và chuyển tiếp thư.
 - BUG-685..687: hộp chung mình được gửi thay không còn bị coi là chính mình khi trả lời thư, trả lời lời mời họp và xác nhận đã đọc.
 - BUG-684: Quick Step thiếu nhãn không chạy nửa chừng nữa.

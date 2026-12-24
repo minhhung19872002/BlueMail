@@ -1276,16 +1276,19 @@ public class CalendarTests(StackFixture stack)
         var tag = Guid.NewGuid().ToString("N")[..5];
         (await sofia.PostAsJsonAsync("/api/v1/contacts", new { displayName = "x", emails = Array.Empty<object>(), phones = Array.Empty<object>(), birthday = "1990-02-30" }))
             .StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        // Only http(s) links are kept; another one is refused, not dropped without a word (BUG-690).
+        (await sofia.PostAsJsonAsync("/api/v1/contacts", new { displayName = "x", emails = Array.Empty<object>(), phones = Array.Empty<object>(), website = "javascript:alert(1)" }))
+            .StatusCode.Should().Be(HttpStatusCode.BadRequest);
         var id = (await Data(await sofia.PostAsJsonAsync("/api/v1/contacts", new
         {
             displayName = "Birthday " + tag, emails = Array.Empty<object>(), phones = Array.Empty<object>(), birthday = "--02-29", department = "Sales",
-            website = "javascript:alert(1)", addresses = new[] { new { value = "1 Le Loi, HCM", label = "work" } },
+            website = "example.test", addresses = new[] { new { value = "1 Le Loi, HCM", label = "work" } },
             nickname = "  Bin  ", manager = "Lê Thị Hoa", anniversary = "2015-10-20",
         }))).GetGuid();
         var saved = (await Data(await sofia.GetAsync($"/api/v1/contacts?q={tag}"))).GetProperty("items").EnumerateArray().Single();
         saved.GetProperty("birthday").GetString().Should().Be("--02-29");
         saved.GetProperty("department").GetString().Should().Be("Sales");
-        saved.GetProperty("website").ValueKind.Should().Be(JsonValueKind.Null, "only http(s) links are kept");
+        saved.GetProperty("website").GetString().Should().Be("https://example.test/");
         saved.GetProperty("addresses")[0].GetProperty("value").GetString().Should().Be("1 Le Loi, HCM");
 
         // Outlook People "Favorites": its own list; only the owner's saved contacts.

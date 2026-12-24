@@ -395,6 +395,8 @@
   "error.too_many_assigned_tasks": "This person already has 100 open tasks from you.",
   "error.signatures_too_large": "Your signatures are too large together. Delete or shorten one first.",
   "error.templates_too_large": "Your templates are too large together. Delete or shorten one first.",
+  "error.settings_list_full": "This list is full (at most {max}). Remove something first.",
+  "error.settings_entry_invalid": "\"{value}\" is not valid here.",
   "error.too_many_shares": "You can share with at most 50 people.",
   "error.invalid_permission": "Choose view, edit or stop sharing.",
   "error.invalid_detail": "Choose times only or full details.",

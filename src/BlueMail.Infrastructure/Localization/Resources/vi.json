@@ -395,6 +395,8 @@
   "error.too_many_assigned_tasks": "Người này đã có 100 việc chưa xong do bạn giao.",
   "error.signatures_too_large": "Các chữ ký của bạn cộng lại quá lớn. Hãy xóa hoặc rút gọn một chữ ký trước.",
   "error.templates_too_large": "Các mẫu thư của bạn cộng lại quá lớn. Hãy xóa hoặc rút gọn một mẫu trước.",
+  "error.settings_list_full": "Danh sách đã đầy (tối đa {max} mục). Hãy bỏ bớt trước.",
+  "error.settings_entry_invalid": "“{value}” không hợp lệ ở đây.",
   "error.too_many_shares": "Chỉ chia sẻ được với tối đa 50 người.",
   "error.invalid_permission": "Chọn xem, sửa hoặc ngừng chia sẻ.",
   "error.invalid_detail": "Chọn chỉ thời gian hoặc đầy đủ chi tiết.",

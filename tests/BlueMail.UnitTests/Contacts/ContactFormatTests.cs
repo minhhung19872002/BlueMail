@@ -439,4 +439,20 @@ public class ContactDetailsTests
             new ContactCard { DisplayName = "Second", Emails = [new LabeledValue("b@x.test", null)] }]));
         output.ToString()[..writtenBeforeSecond].Should().Contain("First", "the first card is out before the second is read");
     }
+
+    [Theory]
+    [InlineData("example.com", "0901 234 567", true)]
+    [InlineData("https://example.com/a?b=c", null, true)]
+    [InlineData("", null, true)]
+    [InlineData("my page", null, false)]
+    [InlineData("ftp://example.com", null, false)]
+    [InlineData("javascript://example.com", null, false)]
+    [InlineData(null, "+84 901 234 567, then ask the front desk for extension 1234", false)]
+    public void A_contact_with_a_field_that_cannot_be_kept_is_refused(string? site, string? phone, bool ok)
+    {
+        // BUG-690: the web page and the phone number were dropped, and the contact answered as saved.
+        var c = new SaveContactCommand(null, "An", [], phone is null ? [] : [new LabeledValue(phone, null)], null, null, null, null, Website: site);
+        new SaveContactValidator().Validate(c).IsValid.Should().Be(ok);
+        (ContactMapping.WebAddress(site) is not null || string.IsNullOrEmpty(site)).Should().Be(ok || site is null);
+    }
 }

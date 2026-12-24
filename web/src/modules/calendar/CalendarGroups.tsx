@@ -3,6 +3,7 @@ import { App, Button, Dropdown, Input, Modal } from "antd";
 import { AppstoreOutlined } from "@ant-design/icons";
 import { useTranslation } from "react-i18next";
 import { useSaveSettings, useSettings, type CalendarGroup } from "../settings/settingsApi";
+import { ApiError } from "../../api/client";
 import { useOnce } from "../../useOnce";
 
 /**
@@ -19,11 +20,13 @@ export function CalendarGroups({ shown, available, onOpen }: { shown: string[]; 
   const [name, setName] = useState("");
   const groups = settings?.calendarGroups ?? [];
 
-  const store = async (next: CalendarGroup[]) => {
+  const store = async (next: CalendarGroup[]): Promise<boolean> => {
     try {
       await save({ calendarGroups: next });
-    } catch {
-      message.error(t("errors.actionFailed"));
+      return true;
+    } catch (e) {
+      message.error(e instanceof ApiError ? e.title : t("errors.actionFailed"));
+      return false;
     }
   };
 
@@ -44,7 +47,7 @@ export function CalendarGroups({ shown, available, onOpen }: { shown: string[]; 
               modal.confirm({
                 title: t("calendar.groups.deleteOne", { name: g.name }),
                 okButtonProps: { danger: true },
-                onOk: () => store(groups.filter((x) => x.id !== g.id)),
+                onOk: async () => { await store(groups.filter((x) => x.id !== g.id)); },
               });
             }
             return;
@@ -58,8 +61,8 @@ export function CalendarGroups({ shown, available, onOpen }: { shown: string[]; 
       {naming && (
         <Modal open title={t("calendar.groups.save")} onCancel={() => setNaming(false)} okButtonProps={{ disabled: !name.trim() }}
           confirmLoading={busy} onOk={() => void once(async () => {
-            await store([...groups.filter((g) => g.name !== name.trim()), { id: crypto.randomUUID().replace(/-/g, ""), name: name.trim(), members: shown }]);
-            setNaming(false);
+            // Not kept: the dialog stays, with the name.
+            if (await store([...groups.filter((g) => g.name !== name.trim()), { id: crypto.randomUUID().replace(/-/g, ""), name: name.trim(), members: shown }])) setNaming(false);
           })}>
           <Input autoFocus value={name} maxLength={40} onChange={(e) => setName(e.target.value)} aria-label={t("calendar.groups.name")}
             placeholder={t("calendar.groups.name")} dir="auto" />

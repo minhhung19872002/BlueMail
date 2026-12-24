@@ -1,0 +1,29 @@
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { App } from "antd";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { ApiError } from "../../api/client";
+import i18n from "../../i18n";
+import * as settingsApi from "../settings/settingsApi";
+import { CalendarGroups } from "./CalendarGroups";
+import "../../testCleanup";
+
+window.matchMedia ??= ((q: string) => ({ matches: false, media: q, addListener: () => undefined, removeListener: () => undefined, addEventListener: () => undefined, removeEventListener: () => undefined })) as never;
+
+afterEach(() => vi.restoreAllMocks());
+
+describe("saving a calendar group (BUG-689)", () => {
+  it("keeps the dialog and the name when the group was not kept, and says why", async () => {
+    vi.spyOn(settingsApi, "useSettings").mockReturnValue({ calendarGroups: [] } as never);
+    const save = vi.fn(() => Promise.reject(new ApiError(400, "settings_list_full", "The list is full")));
+    vi.spyOn(settingsApi, "useSaveSettings").mockReturnValue(save as never);
+    render(<App><CalendarGroups shown={["a"]} available={["a"]} onOpen={() => undefined} /></App>);
+    fireEvent.click(screen.getByRole("button", { name: new RegExp(i18n.t("calendar.groups.button")) }));
+    fireEvent.click(await screen.findByText(i18n.t("calendar.groups.save")));
+    const name = await screen.findByRole("textbox", { name: i18n.t("calendar.groups.name") });
+    fireEvent.change(name, { target: { value: "Team" } });
+    fireEvent.click(screen.getByRole("button", { name: "OK" }));
+    expect(await screen.findByText("The list is full")).toBeTruthy();
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
+    expect((screen.getByRole("textbox", { name: i18n.t("calendar.groups.name") }) as HTMLInputElement).value).toBe("Team");
+  }, 30_000);
+});

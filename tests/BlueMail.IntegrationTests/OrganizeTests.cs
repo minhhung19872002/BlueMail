@@ -377,6 +377,28 @@ public class OrganizeTests(StackFixture stack)
             text.Should().Contain("Subject: stop").And.NotContain("agree to pay", "the sender writes no text into mail sent as the person (BUG-338)");
         }
 
+        // BUG-691: a list that writes to an alias is asked from that alias.
+        var alias = $"alias.{tag}@bluemail.test";
+        await Db(async db =>
+        {
+            var u = await db.Users.IgnoreQueryFilters().SingleAsync(x => x.PrimaryEmail == me);
+            db.UserAliases.Add(new BlueMail.Domain.Identity.UserAlias { Id = Guid.NewGuid(), TenantId = u.TenantId, UserId = u.Id, Email = alias });
+            return await db.SaveChangesAsync();
+        });
+        var toAlias = await Receive(me, $"From: news@shop.test\nTo: {alias}\nList-Unsubscribe: <mailto:alias.{tag}@shop.test>\nSubject: a {tag}\nMessage-ID: <a{tag}@t>\n\nx\n", shopVouched);
+        (await Data(await api.PostAsync($"/api/v1/mail/messages/{toAlias.Message}/unsubscribe", null))).GetProperty("outcome").GetString().Should().Be("DONE");
+        var asked = await Db(db => (from o in db.OutboundMessages.IgnoreQueryFilters()
+                                    join x in db.OutboundRecipients.IgnoreQueryFilters() on o.Id equals x.OutboundMessageId
+                                    where x.Rcpt == $"alias.{tag}@shop.test" select new { o.TenantId, o.BlobSha256 }).SingleAsync());
+        await using (var scope = stack.ApiScope())
+        {
+            var ms = new MemoryStream();
+            await scope.ServiceProvider.GetRequiredService<BlobStore>().ReadAsync(asked.TenantId, asked.BlobSha256, ms);
+            Encoding.UTF8.GetString(ms.ToArray()).Should().Contain($"<{alias}>").And.NotContain(me);
+        }
+
+        await Db(db => db.UserAliases.IgnoreQueryFilters().Where(a => a.Email == alias).ExecuteDeleteAsync());
+
         // BUG-338: the address of a stranger's header is only one of a domain that vouched for the message: never a colleague,
         // nor anyone when nothing vouched.
         var colleague = await Receive(me, $"From: news@shop.test\nTo: {me}\nList-Unsubscribe: <mailto:kenji@bluemail.test?subject=I%20quit%20{tag}>, <https://shop.test/u>\nSubject: c {tag}\nMessage-ID: <c{tag}@t>\n\nx\n",

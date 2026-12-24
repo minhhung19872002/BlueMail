@@ -85,7 +85,7 @@ public sealed class UnsubscribeHandler(MailboxOpener opener, PgMailStore store, 
         // and with no text of the sender's. A stranger's header named a colleague or the boss and wrote the body (BUG-338).
         if (options.Mailto is { } mailto && ParseMailto(mailto) is ({ } to, var query)
             && Sending.FeedbackProcessor.SpeaksFor(vouching.Domains, to[(to.LastIndexOf('@') + 1)..].ToLowerInvariant())
-            && await SubscriberAsync(access, ct) is { } subscriber)
+            && await SubscriberAsync(access, m, ct) is { } subscriber)
         {
             var user = await db.Users.AsNoTracking().FirstAsync(u => u.Id == access.ActorUserId, ct);
             var bytes = new MessageBuilder
@@ -111,10 +111,18 @@ public sealed class UnsubscribeHandler(MailboxOpener opener, PgMailStore store, 
     /// Who unsubscribes by mail: the mailbox the list writes to. A shared mailbox's member sends as the shared mailbox, and only
     /// with "send as"; never from the member's own address (BUG-205).
     /// </summary>
-    private async Task<MailboxIdentity.Identity?> SubscriberAsync(MailboxAccess access, CancellationToken ct)
+    private async Task<MailboxIdentity.Identity?> SubscriberAsync(MailboxAccess access, MessageView m, CancellationToken ct)
     {
         var identity = await MailboxIdentity.OfAsync(db, access, ct);
-        return identity.Shared && (access.Rights & MailboxRights.SendAs) == 0 ? null : identity;
+        if (identity.Shared)
+        {
+            return (access.Rights & MailboxRights.SendAs) == 0 ? null : identity;
+        }
+
+        // The list knows the address it writes to: asked from the main address, it kept writing to the alias, and learnt the main one (BUG-691).
+        var mine = await MailboxIdentity.SelfAddressesAsync(db, access, ct);
+        var subscribed = m.To.Concat(m.Cc).Select(a => a.Address).FirstOrDefault(a => mine.Contains(a, StringComparer.OrdinalIgnoreCase));
+        return subscribed is null ? identity : identity with { Email = subscribed.ToLowerInvariant() };
     }
 
     /// <summary>The longest subject of a mailto: URI used (lists put a token there); a longer one is replaced (BUG-338).</summary>

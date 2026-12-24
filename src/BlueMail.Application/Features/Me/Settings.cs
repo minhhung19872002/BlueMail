@@ -209,6 +209,51 @@ public sealed record MailSettings
 
     private static string Cut(string s, int max) => TextCut.At(s, max);
 
+    /// <summary>
+    /// <see cref="Normalize"/> drops what does not fit, as it must for what is stored: a change that would lose something is refused
+    /// instead. The 21st calendar group, a mistyped safe recipient were "saved" and gone (BUG-689).
+    /// </summary>
+    public static void RefuseWhatWouldBeLost(string name, JsonElement value)
+    {
+        if (value.ValueKind != JsonValueKind.Array)
+        {
+            return;
+        }
+
+        var max = name switch
+        {
+            "favorites" => MaxFavorites,
+            "quickSteps" => MaxQuickSteps,
+            "calendarGroups" => MaxCalendarGroups,
+            "searchFolders" => MaxSearchFolders,
+            "calendarFormatting" => MaxCalendarFormatRules,
+            "safeRecipients" => MaxSafeRecipients,
+            "blockedTopLevelDomains" => MaxBlockedTopLevelDomains,
+            _ => int.MaxValue,
+        };
+        if (value.GetArrayLength() > max)
+        {
+            throw AppException.BadRequest("settings_list_full", new Dictionary<string, object?> { ["max"] = max });
+        }
+
+        Func<string, bool>? valid = name switch
+        {
+            "safeRecipients" => x => x.Length <= 320 && Rules.BlockSenderHandler.IsValid(x),
+            "blockedTopLevelDomains" => IsTopLevelDomain,
+            _ => null,
+        };
+        if (valid is not null && value.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.String).Select(x => x.GetString()!).FirstOrDefault(x => !valid(x)) is { } wrong)
+        {
+            throw AppException.BadRequest("settings_entry_invalid", new Dictionary<string, object?> { ["value"] = Cut(wrong, 100) });
+        }
+    }
+
+    private static bool IsTopLevelDomain(string value)
+    {
+        var x = value.Trim().TrimStart('.');
+        return x.Length is >= 2 and <= 63 && x.All(c => char.IsAsciiLetterOrDigit(c) || c == '-') && char.IsAsciiLetter(x[0]);
+    }
+
     public static MailSettings Parse(string? json)
     {
         try
@@ -270,8 +315,7 @@ public sealed record MailSettings
             BlockedEncodings = (s.BlockedEncodings ?? []).Where(Me.BlockedEncodings.Groups.ContainsKey).Distinct().ToList(),
             SafeRecipients = (s.SafeRecipients ?? []).Where(x => x is { Length: > 0 and <= 320 } && Rules.BlockSenderHandler.IsValid(x))
                 .Select(Rules.BlockSenderHandler.Normalize).Distinct().Take(MaxSafeRecipients).ToList(),
-            BlockedTopLevelDomains = (s.BlockedTopLevelDomains ?? []).Select(x => x.Trim().TrimStart('.').ToLowerInvariant())
-                .Where(x => x.Length is >= 2 and <= 63 && x.All(c => char.IsAsciiLetterOrDigit(c) || c == '-') && char.IsAsciiLetter(x[0]))
+            BlockedTopLevelDomains = (s.BlockedTopLevelDomains ?? []).Where(IsTopLevelDomain).Select(x => x.Trim().TrimStart('.').ToLowerInvariant())
                 .Distinct().Take(MaxBlockedTopLevelDomains).ToList(),
             ComposeFormat = s.ComposeFormat is "HTML" or "PLAIN" ? s.ComposeFormat : d.ComposeFormat,
             AutoArchiveDays = s.AutoArchiveDays is >= 1 and <= 3650 ? s.AutoArchiveDays : null,
@@ -369,6 +413,7 @@ public sealed class ChangeSettingsHandler(BlueMailDbContext db, ICurrentUser me)
             foreach (var p in c.Changes.EnumerateObject())
             {
                 merged[p.Name] = JsonSerializer.SerializeToNode(p.Value);
+                MailSettings.RefuseWhatWouldBeLost(p.Name, p.Value);
             }
 
             s = MailSettings.Normalize(merged.Deserialize<MailSettings>(MailSettings.Json)!);

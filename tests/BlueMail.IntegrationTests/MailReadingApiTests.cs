@@ -645,6 +645,19 @@ public class MailReadingApiTests(StackFixture stack)
             (s.GetProperty("externalImages").GetString(), s.GetProperty("readAsPlainText").GetBoolean(), s.GetProperty("pageSize").GetInt32(),
                 s.GetProperty("trustContacts").GetBoolean(), s.GetProperty("favorites").GetArrayLength()).Should().Be(("ASK", true, 25, true, 1));
 
+            // BUG-689: what did not fit or was mistyped was dropped, and the change answered as saved.
+            var many = Enumerable.Range(0, 21).Select(i => new { id = "g" + i, name = "Group " + i, members = new[] { Guid.NewGuid() } });
+            foreach (var (change, code) in new (object, string)[]
+                     {
+                         (new { calendarGroups = many }, "settings_list_full"), (new { favorites = Enumerable.Range(0, 21).Select(i => "/mail/label/" + i) }, "settings_list_full"),
+                         (new { safeRecipients = new[] { "news@doitac.test", "newsletter" } }, "settings_entry_invalid"),
+                         (new { blockedTopLevelDomains = new[] { "xyz", "!" } }, "settings_entry_invalid"),
+                     })
+            {
+                var refused = await api.PatchAsJsonAsync(url, change);
+                (await refused.Content.ReadAsStringAsync()).Should().Contain(code);
+            }
+
             (await api.PatchAsJsonAsync(url, new { readAsPlainText = "maybe" })).StatusCode.Should().Be(HttpStatusCode.BadRequest);
             (await api.PatchAsJsonAsync(url, new[] { 1 })).StatusCode.Should().Be(HttpStatusCode.BadRequest);
             (await Data(await api.GetAsync(url))).GetRawText().Should().Be(s.GetRawText());
