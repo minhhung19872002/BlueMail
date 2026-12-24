@@ -107,7 +107,9 @@ export function ConversationList({ scope, systemKey, labels, title, openThreadId
   };
 
   const run = async (action: MailAction, threadIds: string[], labelId?: string, snoozeUntil?: Date) => {
-    if (allMatching) return runBulk(action, labelId, snoozeUntil);
+    // "All of this list" is what the selection means, never one row's own buttons, its menu or "undo": deleting one conversation
+    // deleted all of them (BUG-614).
+    if (allMatching && threadIds.length === selected.size && threadIds.every((id) => selected.has(id))) return runBulk(action, labelId, snoozeUntil);
     if (threadIds.length === 0) return;
     if (threadIds.length > maxSelection) {
       message.warning(t("mail.selectionTooLarge", { max: maxSelection }));
@@ -227,7 +229,7 @@ export function ConversationList({ scope, systemKey, labels, title, openThreadId
   const target = () => (sel.length > 0 ? sel : items[focused] ? [items[focused]!.threadId] : []);
   const act1 = (action: MailAction) => {
     const ids = target();
-    setLastAction({ action, threadIds: ids });
+    setLastAction(allMatching ? null : { action, threadIds: ids }); // a background job cannot be undone for one page only
     void run(action, ids);
   };
   useShortcuts({
@@ -393,9 +395,9 @@ export function ConversationList({ scope, systemKey, labels, title, openThreadId
   return (
     <>
       {toolbar}
-      {allOnPage && page.data && page.data.total > items.length && (
+      {(allOnPage || allMatching) && page.data && page.data.total > items.length && (
         <div className="bm-select-all" role="status">
-          {t("mail.allOnPageSelected", { count: items.length })}{" "}
+          {!allMatching && <>{t("mail.allOnPageSelected", { count: items.length })}{" "}</>}
           {allMatching
             ? <Typography.Text strong>{t("mail.bulk.allSelected", { count: Math.min(page.data.total, maxBulk) })}</Typography.Text>
             : page.data.total <= maxSelection

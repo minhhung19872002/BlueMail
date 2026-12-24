@@ -226,6 +226,8 @@ public sealed class SearchMatcher(ITextFolder fold, IReadOnlyList<string> myAddr
         };
         return a.Me
             ? list.Any(x => _me.Contains(x.Address.ToLowerInvariant()))
+            : a.IsAddress ? list.Any(x => x.Address.Equals(a.Value, StringComparison.OrdinalIgnoreCase))
+            : a.IsDomain ? list.Any(x => x.Address.EndsWith(a.Value, StringComparison.OrdinalIgnoreCase))
             : list.Any(x => Contains(x.Address, a.Value) || (x.Name is not null && Contains(x.Name, a.Value)));
     }
 

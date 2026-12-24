@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Recipient } from "./compose";
 import { composeApi, type Suggestion } from "./composeApi";
 import { RecipientField } from "./RecipientField";
+import "../../testCleanup";
 
 function Field() {
   const [value, setValue] = useState<Recipient[]>([]);

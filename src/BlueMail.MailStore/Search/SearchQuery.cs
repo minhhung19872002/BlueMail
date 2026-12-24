@@ -20,8 +20,22 @@ public sealed record TextNode(string Text, bool Phrase) : SearchNode;
 
 public enum AddressField { From, To, Cc, Bcc, DeliveredTo }
 
-/// <summary>Substring of an address or display name; <see cref="Me"/> = one of the searcher's own addresses.</summary>
-public sealed record AddressNode(AddressField Field, string Value, bool Me) : SearchNode;
+/// <summary>
+/// Substring of an address or display name; <see cref="Me"/> = one of the searcher's own addresses. A whole address ("an@acme.vn") is
+/// that person only and "@acme.vn" that domain only, never a display name: as a substring, sweeping an@ away took the mail of lan@
+/// too, and a stranger who called themselves "an@acme.vn" passed the filters made for an@ (BUG-612).
+/// </summary>
+public sealed record AddressNode(AddressField Field, string Value, bool Me) : SearchNode
+{
+    private bool HasDomain => Value.IndexOf('@') is var at and >= 0 && at == Value.LastIndexOf('@') && Value.IndexOf('.', at) is var dot
+                              && dot > at + 1 && dot < Value.Length - 1 && !Value.Contains(' ');
+
+    /// <summary>The value is a complete address.</summary>
+    public bool IsAddress => HasDomain && Value[0] != '@';
+
+    /// <summary>The value is "@" and a complete domain.</summary>
+    public bool IsDomain => HasDomain && Value[0] == '@';
+}
 
 public enum TextField { Subject, FileName, List }
 

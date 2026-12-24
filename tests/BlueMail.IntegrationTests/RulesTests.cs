@@ -449,6 +449,9 @@ public partial class RulesTests(StackFixture stack)
             $"From: news@shop.test\nTo: ngoc@bluemail.test\nList-Id: <news.shop.test>\nSubject: Khuyến mãi {tag}\nMessage-ID: <b{tag}@t>\n\nGiảm giá 50% cuối tuần\n",
             $"From: 田中 <tanaka@example.jp>\nTo: ngoc@bluemail.test\nSubject: 契約書 {tag}\nMessage-ID: <c{tag}@t>\nMIME-Version: 1.0\nContent-Type: multipart/mixed; boundary=b\n\n--b\nContent-Type: text/plain; charset=utf-8\n\n合同已经签署 请查收\n--b\nContent-Type: application/pdf; name=\"BaoCao_Q4.pdf\"\nContent-Disposition: attachment; filename=\"BaoCao_Q4.pdf\"\n\n%PDF-1.4\n--b--\n",
             $"From: Łukasz <lukasz@firma.test>\nTo: ngoc@bluemail.test\nSubject: Zażółć gęślą jaźń {tag}\nMessage-ID: <d{tag}@t>\n\nStraße, café, naïve\n",
+            // Not an@acme.test, although the address or the name contains it (BUG-612).
+            $"From: Lan <lan@acme.test>\nTo: Kim Ngoc <kimngoc@bluemail.test>\nCc: khoa@bluemail.test\nSubject: Khac {tag}\nMessage-ID: <e{tag}@t>\n\nx\n",
+            $"From: \"an@acme.test\" <mallory@acme.test.evil.example>\nTo: \"ngoc@bluemail.test\" <x@y.example>\nSubject: Gia {tag}\nMessage-ID: <f{tag}@t>\n\nx\n",
         };
         var (tenant, mailbox, user) = await MailboxOf("ngoc@bluemail.test");
         var subjects = new List<(Guid Id, SearchSubject Subject)>();
@@ -480,6 +483,7 @@ public partial class RulesTests(StackFixture stack)
             "filename:pdf", "filename:baocao_q4", "has:attachment", "-has:attachment", "list:shop", "rfc822msgid:a" + tag + "@t",
             "in:inbox", "category:primary", "is:unread", "larger:1", "smaller:1K", "lukasz OR tanaka", "strasse cafe naive", "deliveredto:me",
             "newer_than:1d", "older_than:1d", "is:pinned", "-is:pinned",
+            "from:AN@acme.test", "from:@acme.test", "to:ngoc@bluemail.test", "cc:hoa@bluemail.test", "to:@bluemail.test", "from:@acme",
             "subject:％", "subject:＿", "subject:%", "filename:baocao_q4", "filename:baocao＿q4", "from:\\", "subject:＼", // BUG-427: full-width signs are no wildcards
         };
         var ids = subjects.Select(x => x.Id).ToHashSet();
@@ -490,7 +494,7 @@ public partial class RulesTests(StackFixture stack)
         await db.Database.OpenConnectionAsync();
         foreach (var q in queries)
         {
-            // Only this test's four messages count (the mailbox has others from other tests).
+            // Only this test's messages count (the mailbox has others from other tests).
             var node = SearchParser.Parse(q, SearchContext.Utc())!;
             var sql = (await store.SearchMessagesAsync(access, node, ["ngoc@bluemail.test"], null, 5000)).Select(x => x.Id).Where(ids.Contains).ToHashSet();
             var folder = await PgTextFolder.CreateAsync((NpgsqlConnection)db.Database.GetDbConnection(),
@@ -498,6 +502,14 @@ public partial class RulesTests(StackFixture stack)
             var matcher = new SearchMatcher(folder, ["ngoc@bluemail.test"]);
             var memory = subjects.Where(x => matcher.Matches(node, x.Subject)).Select(x => x.Id).ToHashSet();
             memory.Should().BeEquivalentTo(sql, $"query {q}: SQL and filter matcher must agree");
+        }
+
+        // BUG-612: a whole address is that person only. "Sweep" of an@ put the mail of lan@ in the Trash, and a stranger named "an@acme.test"
+        // passed the filter "from an@acme.test: never spam".
+        foreach (var (q, expected) in new[] { ("from:AN@acme.test", new[] { 0 }), ("from:@acme.test", [0, 4]), ("cc:hoa@bluemail.test", [0]), ("to:ngoc@bluemail.test", [0, 1, 2, 3]) })
+        {
+            (await store.SearchMessagesAsync(access, SearchParser.Parse(q, SearchContext.Utc())!, [], null, 5000)).Select(x => x.Id).Where(ids.Contains)
+                .Should().BeEquivalentTo(expected.Select(i => subjects[i].Id), q);
         }
 
         // A sanity anchor: the two agree on non-trivial results, not only on "nothing".

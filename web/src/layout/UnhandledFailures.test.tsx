@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 import { ApiError } from "../api/client";
 import { UnhandledFailures } from "./UnhandledFailures";
 import "../i18n";
+import "../testCleanup";
 
 /** The event the browser sends when a promise fails and nobody asked. */
 const fails = (reason: unknown) => act(async () => {

@@ -106,13 +106,25 @@ public sealed class SearchSql
         {
             return a.Me
                 ? $"lower(m.from_addr) = ANY({P(_myAddresses.ToArray())})"
-                : $"({Contains("m.from_addr", a.Value)} OR {Contains("m.from_name", a.Value)})";
+                : Person("m.from_addr", "m.from_name", a);
         }
 
         var column = a.Field switch { AddressField.To => "m.to_addrs", AddressField.Cc => "m.cc_addrs", _ => "m.bcc_addrs" };
         var cond = a.Me
             ? $"lower(e->>'address') = ANY({P(_myAddresses.ToArray())})"
-            : $"{Contains("e->>'address'", a.Value)} OR {Contains("e->>'name'", a.Value)}";
+            : Person("e->>'address'", "e->>'name'", a);
         return $"EXISTS (SELECT 1 FROM jsonb_array_elements({column}) e WHERE {cond})";
+    }
+
+    private string Person(string address, string name, AddressNode a)
+    {
+        if (a.IsAddress)
+        {
+            return $"lower({address}) = lower({P(a.Value)})";
+        }
+
+        return a.IsDomain
+            ? $"right(lower({address}), {P(a.Value.Length)}) = lower({P(a.Value)})"
+            : $"({Contains(address, a.Value)} OR {Contains(name, a.Value)})";
     }
 }

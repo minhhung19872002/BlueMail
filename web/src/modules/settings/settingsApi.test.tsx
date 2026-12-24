@@ -2,6 +2,7 @@ import { renderHook } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { settingsKey, useSaveSettings, type MailSettings } from "./settingsApi";
+import "../../testCleanup";
 
 vi.mock("../../config", () => ({ config: () => ({ apiBase: "" }) }));
 

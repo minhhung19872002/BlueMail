@@ -27,6 +27,7 @@ vi.mock("@microsoft/signalr", () => ({
 import { useMailbox } from "../../store/mailbox";
 import { mailKeys } from "./mailApi";
 import { useMailboxLive } from "./realtime";
+import "../../testCleanup";
 
 describe("live updates of a shared mailbox (BUG-541)", () => {
   it("follows the open mailbox, with that mailbox's own change numbers", async () => {

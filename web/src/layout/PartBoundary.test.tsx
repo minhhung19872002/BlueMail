@@ -3,6 +3,7 @@ import { lazy, Suspense } from "react";
 import { describe, expect, it, vi } from "vitest";
 import "../i18n";
 import { PartBoundary } from "./PartBoundary";
+import "../testCleanup";
 
 describe("PartBoundary (BUG-535)", () => {
   it("keeps the rest of the page when a part cannot be loaded, and lets the person go elsewhere", async () => {

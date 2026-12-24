@@ -4,6 +4,7 @@ import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { api } from "../../api/client";
 import { UserPicker } from "./UserPicker";
+import "../../testCleanup";
 
 function Field() {
   const [value, setValue] = useState<string | undefined>();

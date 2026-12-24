@@ -20,6 +20,7 @@
 - Sau BUG-250..258: fuzz `smtp` 60 giây (seed 20261221), `imap` và `dkim` 90 giây (seed 20261222) sạch; interop DKIM với dkimpy 10/10.
 - Fuzz 17 đích × 240 giây với seed 20261221 sạch (2026-12-21, sau BUG-360..366, gồm MX đổi thứ tự feedback).
 - Fuzz 17 đích × 30 giây với seed 20261220 sạch (2026-12-20); e2e đủ bộ (trừ org-apps, migration-real) xanh ở 1366/375 px sau react-router 7.
+- BUG-612..614: dọn thư, bộ lọc và chọn tất cả chỉ chạm đúng thư người dùng muốn (địa chỉ khớp nguyên vẹn, nút của một dòng chỉ cho dòng đó); test web dọn trang sau mỗi phép thử (bản dựng trên GitHub từng đỏ vì việc đó).
 - BUG-605..611: ngày giờ theo đúng múi giờ của người dùng (chuỗi lặp, cả ngày, ô chọn giờ), gửi lịch qua thư không lộ sự kiện riêng tư, bấm đúp không tạo hai bản ghi.
 - BUG-604: phần trang tải hỏng được nói ra, không còn hiện như trống.
 - BUG-602..603: thao tác bị từ chối luôn có thông báo với đúng lý do (huỷ hẹn giờ, thu hồi thư mật, lưu chữ ký, khi ngoại tuyến).

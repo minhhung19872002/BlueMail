@@ -142,6 +142,7 @@ function FilterEditor({ value, onClose, onSaved }: { value: Editing; onClose: ()
   const [count, setCount] = useState<number | null>(null);
   const [applyExisting, setApplyExisting] = useState(false);
   const [job, setJob] = useState<FilterJob | null>(null);
+  const [saved, setSaved] = useState(false);
   const timer = useRef<number | null>(null);
   const labels = useQuery({ queryKey: mailKeys.labels, queryFn: () => api.get<Labels>("/api/v1/mail/labels") });
   const forwarding = useQuery({ queryKey: rulesKeys.forwarding, queryFn: rulesApi.forwarding });
@@ -156,15 +157,19 @@ function FilterEditor({ value, onClose, onSaved }: { value: Editing; onClose: ()
     setCount(null);
     setError(null);
     if (!q) return;
+    let current = true; // a late answer is about the text typed before
     const h = window.setTimeout(() => {
-      rulesApi.matches(q).then(setCount, (e: unknown) => setError(e instanceof ApiError ? e.title : t("errors.generic")));
+      rulesApi.matches(q).then((n) => { if (current) setCount(n); }, (e: unknown) => { if (current) setError(e instanceof ApiError ? e.title : t("errors.generic")); });
     }, 400);
-    return () => window.clearTimeout(h);
+    return () => { current = false; window.clearTimeout(h); };
   }, [edit.criteria, t]);
 
   const save = async () => {
     try {
       const id = await rulesApi.saveFilter({ ...edit, criteria: edit.criteria.trim() });
+      // Saved from here on: when applying it to existing mail fails, saving again must not add a second one (BUG-613).
+      setEdit((x) => ({ ...x, id }));
+      setSaved(true);
       message.success(t("filters.saved"));
       if (applyExisting && count) {
         const started = await rulesApi.apply(id);
@@ -172,12 +177,12 @@ function FilterEditor({ value, onClose, onSaved }: { value: Editing; onClose: ()
         timer.current = window.setInterval(() => {
           void rulesApi.job(started.id).then((j) => {
             setJob(j);
-            if (j.status === "DONE" || j.status === "FAILED") {
-              window.clearInterval(timer.current!);
+            if (timer.current && (j.status === "DONE" || j.status === "FAILED")) {
+              window.clearInterval(timer.current);
               timer.current = null;
               if (j.status === "DONE") onSaved();
             }
-          });
+          }, () => undefined); // asked again in a second
         }, 1000);
         return;
       }
@@ -191,7 +196,7 @@ function FilterEditor({ value, onClose, onSaved }: { value: Editing; onClose: ()
   const verified = (forwarding.data?.addresses ?? []).filter((x) => x.verified);
 
   return (
-    <Modal open width="min(680px, 96vw)" title={edit.id ? t("filters.edit") : t("filters.new")} onCancel={onClose} onOk={() => void save()}
+    <Modal open width="min(680px, 96vw)" title={edit.id ? t("filters.edit") : t("filters.new")} onCancel={saved ? onSaved : onClose} onOk={() => void save()}
       okText={t("filters.save")} okButtonProps={{ disabled: !edit.criteria.trim() || !hasAction(a) || job !== null }}>
       <Space direction="vertical" className="bm-full">
         <label htmlFor="filter-criteria">{t("filters.criteria")}</label>
