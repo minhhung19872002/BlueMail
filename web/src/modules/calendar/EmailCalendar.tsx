@@ -33,11 +33,13 @@ export function EmailCalendar({ tz }: { tz: string }) {
         api.blob(`/api/v1/calendar/export.ics?from=${encodeURIComponent(from.toISOString())}&to=${encodeURIComponent(to.toISOString())}&detail=${detail}`),
       ]);
       const dayFmt = new Intl.DateTimeFormat(fmt.locale, { timeZone: tz, weekday: "long", day: "numeric", month: "long", year: "numeric" });
+      const dateFmt = new Intl.DateTimeFormat(fmt.locale, { timeZone: "UTC", weekday: "long", day: "numeric", month: "long", year: "numeric" });
       const timeFmt = new Intl.DateTimeFormat(fmt.locale, { timeZone: tz, hour: "2-digit", minute: "2-digit", hourCycle: fmt.hourCycle ?? undefined });
       const mine = events.filter((e) => !e.owner).sort((a, b) => a.start.localeCompare(b.start));
       const html = `<p>${escapeHtml(t("calendar.email.intro", { from: dayFmt.format(from.toDate()), to: dayFmt.format(to.subtract(1, "day").toDate()) }))}</p>` +
         calendarHtml(mine, detail, {
-          day: (iso) => dayFmt.format(new Date(iso)), time: (iso) => timeFmt.format(new Date(iso)),
+          // All-day events are dates (midnight UTC).
+          day: (iso, allDay) => (allDay ? dateFmt : dayFmt).format(new Date(iso)), time: (iso) => timeFmt.format(new Date(iso)),
           allDay: t("calendar.allDay"), busy: t("calendar.email.busy"), nothing: t("calendar.nothingPlanned"),
         });
       const file = new File([ics], "calendar.ics", { type: "text/calendar" });

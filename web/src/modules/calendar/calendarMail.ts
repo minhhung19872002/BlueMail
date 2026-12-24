@@ -21,20 +21,23 @@ export function rangeDays(range: Range, today: Dayjs): [Dayjs, Dayjs] {
 
 /**
  * The message body of "E-mail Calendar": one table row per event (busy blocks only, or with title and place),
- * grouped by day; every value is escaped text.
+ * grouped by day; every value is escaped text. The same events as the attached file: a private one shows its time only,
+ * birthdays, holidays and refused meetings are left out, and free time is not called busy (BUG-608).
  */
-export function calendarHtml(events: CalendarEvent[], detail: Detail, labels: { day: (iso: string) => string; time: (iso: string) => string; allDay: string; busy: string; nothing: string }): string {
+export function calendarHtml(events: CalendarEvent[], detail: Detail, labels: { day: (iso: string, allDay: boolean) => string; time: (iso: string) => string; allDay: string; busy: string; nothing: string }): string {
+  events = events.filter((e) => (e.kind ?? "EVENT") === "EVENT" && e.myResponse !== "DECLINED"
+    && (detail === "FULL" || (e.showAs !== "FREE" && e.showAs !== "WORKINGELSEWHERE")));
   if (events.length === 0) return `<p>${escapeHtml(labels.nothing)}</p>`;
   const rows: string[] = [];
   let lastDay = "";
   for (const e of events) {
-    const day = labels.day(e.start);
+    const day = labels.day(e.start, e.allDay);
     if (day !== lastDay) {
       rows.push(`<tr><th colspan="2" style="text-align:start;padding:8px 4px 4px;border-bottom:1px solid #ccc">${escapeHtml(day)}</th></tr>`);
       lastDay = day;
     }
     const when = e.allDay ? labels.allDay : `${labels.time(e.start)} – ${labels.time(e.end)}`;
-    const what = detail === "FULL" ? escapeHtml(e.summary) + (e.location ? ` <span style="color:#666">(${escapeHtml(e.location)})</span>` : "") : escapeHtml(labels.busy);
+    const what = detail === "FULL" && !e.private ? escapeHtml(e.summary) + (e.location ? ` <span style="color:#666">(${escapeHtml(e.location)})</span>` : "") : escapeHtml(labels.busy);
     rows.push(`<tr><td style="padding:2px 12px 2px 4px;white-space:nowrap">${escapeHtml(when)}</td><td style="padding:2px 4px">${what}</td></tr>`);
   }
   return `<table style="border-collapse:collapse">${rows.join("")}</table>`;

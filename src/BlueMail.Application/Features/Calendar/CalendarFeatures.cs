@@ -66,6 +66,12 @@ public static class CalendarLimits
     public static readonly string[] Colors = ["blue", "green", "red", "purple", "orange", "teal", "gray"];
     public static readonly int[] Reminders = [0, 5, 10, 15, 30, 60, 120, 1440];
 
+    /// <summary>
+    /// The zone a series repeats in. All-day events are dates kept at midnight UTC: in New York that is the evening before, so
+    /// "every Monday" fell on Tuesdays (BUG-607).
+    /// </summary>
+    public static TimeZoneInfo SeriesZone(string? id, bool allDay) => allDay ? TimeZoneInfo.Utc : Zone(id);
+
     public static TimeZoneInfo Zone(string? id) => id is not null && TimeZoneInfo.TryFindSystemTimeZoneById(id, out var z) ? z : TimeZoneInfo.Utc;
 }
 
@@ -108,7 +114,7 @@ public sealed partial class ListEventsHandler(BlueMailDbContext db, ICurrentUser
 
             var duration = e.EndAt - e.StartAt;
             var rule = RecurrenceRule.Parse(e.RecurrenceRule);
-            foreach (var start in Recurrence.Expand(e.StartAt, duration, rule, CalendarLimits.Zone(e.TimeZone), q.From, q.To, e.ExceptionDates, budget))
+            foreach (var start in Recurrence.Expand(e.StartAt, duration, rule, CalendarLimits.SeriesZone(e.TimeZone, e.AllDay), q.From, q.To, e.ExceptionDates, budget))
             {
                 var dto = Calendars.Dto(e, start, start + duration);
                 // Outlook "Private": someone viewing a shared calendar sees the time, never the details.
@@ -757,7 +763,7 @@ public sealed class Calendars(BlueMailDbContext db, SystemMail mail, BmSettings 
 
     private static bool HasOccurrence(CalendarItem series, DateTimeOffset at) =>
         series.RecurrenceRule is not null && Recurrence.Expand(series.StartAt, series.EndAt - series.StartAt, RecurrenceRule.Parse(series.RecurrenceRule),
-            CalendarLimits.Zone(series.TimeZone), at, at.AddTicks(1), series.ExceptionDates).Contains(at);
+            CalendarLimits.SeriesZone(series.TimeZone, series.AllDay), at, at.AddTicks(1), series.ExceptionDates).Contains(at);
 
     /// <summary>A guest's answer in the organizer's list, for the address that sent it only.</summary>
     private Task TakeAnswerAsync(CalendarItem item, CalendarEvent e, string sender, CancellationToken ct) =>
@@ -972,7 +978,7 @@ public sealed class FreeBusyHandler(BlueMailDbContext db) : IRequestHandler<Free
             foreach (var e in items.Where(i => i.UserId == user.Id))
             {
                 var duration = e.EndAt - e.StartAt;
-                foreach (var start in Recurrence.Expand(e.StartAt, duration, RecurrenceRule.Parse(e.RecurrenceRule), CalendarLimits.Zone(e.TimeZone), from, to, e.ExceptionDates, budget))
+                foreach (var start in Recurrence.Expand(e.StartAt, duration, RecurrenceRule.Parse(e.RecurrenceRule), CalendarLimits.SeriesZone(e.TimeZone, e.AllDay), from, to, e.ExceptionDates, budget))
                 {
                     busy.Add(new BusyInterval(start, start + duration));
                 }

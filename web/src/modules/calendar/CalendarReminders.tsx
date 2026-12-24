@@ -33,14 +33,16 @@ export function CalendarReminders() {
     const check = async () => {
       const now = Date.now();
       try {
-        // The longest reminder is a day: look a day ahead (and back an hour for events already running).
-        const events = await calendarApi.list(new Date(now - 3_600_000).toISOString(), new Date(now + 25 * 3_600_000).toISOString());
+        // The longest reminder is a day: look a day ahead (and back an hour for events already running), 14 hours more on both sides for all-day events, which are dates in UTC.
+        const events = await calendarApi.list(new Date(now - 14 * 3_600_000).toISOString(), new Date(now + 39 * 3_600_000).toISOString());
         if (stopped) return;
-        for (const r of dueReminders(events, now, shown)) {
+        for (const r of dueReminders(events, now, shown, fmt.timeZone)) {
           shown.add(reminderKey(r.event));
           const when = new Intl.DateTimeFormat(fmt.locale, { timeZone: fmt.timeZone, timeStyle: "short", hourCycle: fmt.hourCycle ?? undefined })
             .format(new Date(r.event.start));
-          const body = r.event.location ? t("calendar.remind.bodyAt", { time: when, place: r.event.location }) : t("calendar.remind.body", { time: when });
+          const date = new Intl.DateTimeFormat(fmt.locale, { timeZone: "UTC", weekday: "long", day: "numeric", month: "long" }).format(new Date(r.event.start));
+          const body = r.event.allDay ? [t("calendar.allDay"), date, r.event.location].filter(Boolean).join(" · ")
+            : r.event.location ? t("calendar.remind.bodyAt", { time: when, place: r.event.location }) : t("calendar.remind.body", { time: when });
           notification.info({
             key: reminderKey(r.event), message: r.event.summary, description: body, duration: 0, placement: placement.current,
             btn: <Button size="small" onClick={() => { notification.destroy(reminderKey(r.event)); navigate("/calendar"); }}>{t("calendar.remind.open")}</Button>,

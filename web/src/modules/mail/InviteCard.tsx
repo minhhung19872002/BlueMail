@@ -1,7 +1,8 @@
 import { useState } from "react";
 import { Alert, App, Button, Card, DatePicker, Dropdown, Input, Modal, Radio, Space, Spin, Tooltip, Typography } from "antd";
 import { CalendarOutlined, CheckOutlined, ClockCircleOutlined, CloseOutlined, EnvironmentOutlined, QuestionOutlined, SyncOutlined, TeamOutlined } from "@ant-design/icons";
-import dayjs, { type Dayjs } from "dayjs";
+import { type Dayjs } from "dayjs";
+import { fromPicker, toPicker } from "../../picker";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { api, ApiError } from "../../api/client";
@@ -238,18 +239,16 @@ function ProposeTime({ messageId, start, end, recurring, onClose, onSent }: {
   const fmt = useUserFormat();
   const tz = fmt.timeZone || "UTC";
   // Pickers show wall times in the user's zone.
-  const toPicker = (iso: string) => dayjs(dayjs(iso).tz(tz).format("YYYY-MM-DDTHH:mm"));
-  const fromPicker = (d: Dayjs) => dayjs.tz(d.format("YYYY-MM-DDTHH:mm"), tz).toISOString();
-  const [from, setFrom] = useState<Dayjs>(toPicker(start));
-  const [to, setTo] = useState<Dayjs>(toPicker(end));
+  const [from, setFrom] = useState<Dayjs>(toPicker(start, tz));
+  const [to, setTo] = useState<Dayjs>(toPicker(end, tz));
   const [answer, setAnswer] = useState<"TENTATIVE" | "DECLINED">("TENTATIVE");
-  const [meeting, setMeeting] = useState<Dayjs>(toPicker(start));
+  const [meeting, setMeeting] = useState<Dayjs>(toPicker(start, tz));
   const [busy, setBusy] = useState(false);
   const valid = to.isAfter(from);
   const send = async () => {
     setBusy(true);
     try {
-      onSent(await inviteApi.propose(messageId, answer, fromPicker(from), fromPicker(to), recurring ? meeting.format("YYYY-MM-DD") : null));
+      onSent(await inviteApi.propose(messageId, answer, fromPicker(from, tz).toISOString(), fromPicker(to, tz).toISOString(), recurring ? meeting.format("YYYY-MM-DD") : null));
       message.success(t("invite.proposal.sent"));
     } catch (e) {
       message.error(e instanceof ApiError ? e.title : t("errors.actionFailed"));

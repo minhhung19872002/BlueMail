@@ -58,6 +58,9 @@ function ContactList({ other, favorites = false }: { other: boolean; favorites?:
   const readOnly = owner !== null;
   const navigate = useNavigate();
   const list = useQuery({ queryKey: [...contactKeys.all, q, group, other, page, owner, favorites], queryFn: () => contactsApi.list(q, readOnly ? null : group, other, page, owner, favorites) });
+  // The last page can be emptied by deleting: the list looked empty, without a way back.
+  const emptied = page > 1 && list.data?.items.length === 0;
+  useEffect(() => { if (emptied) setPage((p) => Math.max(1, p - 1)); }, [emptied, page]);
   const followUp = async (c: Contact) => {
     try {
       await tasksApi.create({ title: t("contacts.followUpTitle", { name: c.displayName }), notes: c.emails[0]?.value ?? null,
@@ -249,18 +252,25 @@ function ContactEditor({ id, value, groups, onClose, onSaved }: {
   const { message } = App.useApp();
   const [c, setC] = useState(value);
   const [photo, setPhoto] = useState<File | null>(null);
+  // A new contact whose photo was refused is saved already: saving again changes it instead of adding a second one (BUG-611).
+  const [savedId, setSavedId] = useState(id);
+  const [busy, setBusy] = useState(false);
   const save = async () => {
+    setBusy(true);
     try {
       const clean = { ...c, emails: c.emails.filter((e) => e.value.trim()), phones: c.phones.filter((p) => p.value.trim()), addresses: c.addresses.filter((a) => a.value.trim()) };
-      const saved = await contactsApi.save(id, clean);
+      const saved = await contactsApi.save(savedId, clean);
+      setSavedId(saved);
       if (photo) await contactsApi.setPhoto(saved, photo);
       onSaved();
     } catch (e) {
       message.error(e instanceof ApiError ? e.title : t("errors.generic"));
+    } finally {
+      setBusy(false);
     }
   };
   return (
-    <Modal open width="min(640px, 96vw)" title={id ? t("contacts.edit") : t("contacts.new")} onCancel={onClose} onOk={() => void save()} okText={t("contacts.save")}>
+    <Modal open width="min(640px, 96vw)" title={id ? t("contacts.edit") : t("contacts.new")} onCancel={savedId === id ? onClose : onSaved} onOk={() => void save()} confirmLoading={busy} okText={t("contacts.save")}>
       <Space direction="vertical" className="bm-full">
         <Input value={c.displayName} maxLength={300} placeholder={t("contacts.name")} aria-label={t("contacts.name")} onChange={(e) => setC({ ...c, displayName: e.target.value })} />
         <Input value={c.nickname ?? ""} maxLength={300} placeholder={t("contacts.nickname")} aria-label={t("contacts.nickname")} onChange={(e) => setC({ ...c, nickname: e.target.value || null })} />

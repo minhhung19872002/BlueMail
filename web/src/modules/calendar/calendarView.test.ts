@@ -86,6 +86,19 @@ describe("work week and reminders", () => {
   });
 });
 
+describe("reminders of all-day events", () => {
+  it("count from midnight of the user's own day (BUG-609)", () => {
+    // Kept at midnight UTC: 07:00 in Vietnam, and the evening before in California.
+    const e = { id: "d", start: "2026-12-24T00:00:00Z", end: "2026-12-25T00:00:00Z", allDay: true, reminderMinutes: 60 };
+    const due = (iso: string, zone: string) => dueReminders([e], Date.parse(iso), new Set(), zone).length;
+    expect(due("2026-12-23T15:59:00Z", tz)).toBe(0); // 22:59 on the 23rd
+    expect(due("2026-12-23T16:01:00Z", tz)).toBe(1); // 23:01
+    expect(due("2026-12-24T17:01:00Z", tz)).toBe(0); // the day is over
+    expect(due("2026-12-24T06:59:00Z", "America/Los_Angeles")).toBe(0);
+    expect(due("2026-12-24T07:01:00Z", "America/Los_Angeles")).toBe(1);
+  });
+});
+
 describe("scheduling assistant", () => {
   it("tells free, busy and unknown guests for the chosen time", async () => {
     const { availability } = await import("./calendarView");
@@ -137,6 +150,18 @@ describe("appointment recurrence dialog", () => {
     expect(repeatToRrule({ unit: "WEEKLY", interval: 2, days: [5, 1], until: "2026-12-18" })).toBe("FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,FR;UNTIL=20261218T235959Z");
     expect(repeatToRrule(rruleToRepeat("FREQ=MONTHLY;BYDAY=-1FR;COUNT=6")!)).toBe("FREQ=MONTHLY;BYDAY=-1FR;COUNT=6");
     expect(repeatToRrule({ unit: "DAILY", interval: 1, days: [], until: null })).toBe("FREQ=DAILY");
+  });
+
+  it("ends a series with the last day of the calendar's own time zone (BUG-606)", () => {
+    // The end of the day in UTC is 07:00 of the next day in Vietnam (a breakfast meeting came once more) and the afternoon of the
+    // last day in California (its evening class was missing).
+    for (const [zone, until] of [["Asia/Ho_Chi_Minh", "20261218T165959Z"], ["America/Los_Angeles", "20261219T075959Z"], ["UTC", "20261218T235959Z"]] as const) {
+      const rule = repeatToRrule({ unit: "DAILY", interval: 1, days: [], until: "2026-12-18" }, zone);
+      expect(rule).toBe("FREQ=DAILY;UNTIL=" + until);
+      expect(rruleToRepeat(rule, zone)?.until).toBe("2026-12-18");
+    }
+    expect(rruleToRepeat("FREQ=DAILY;UNTIL=20261218T235959Z", "Asia/Ho_Chi_Minh")?.until).toBe("2026-12-18"); // written before
+    expect(rruleToRepeat("FREQ=DAILY;UNTIL=20261218", "America/Los_Angeles")?.until).toBe("2026-12-18");
   });
 
   it("leaves rules it cannot show to stay as they are", () => {

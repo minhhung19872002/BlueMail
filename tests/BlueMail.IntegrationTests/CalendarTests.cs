@@ -1812,5 +1812,38 @@ public class CalendarTests(StackFixture stack)
             summary = "x", start = second, end = second.AddHours(1), allDay = false, timeZone = "UTC",
         })).StatusCode.Should().Be(HttpStatusCode.BadRequest);
     }
+
+    [Fact] // BUG-607
+    public async Task All_day_series_keeps_its_day_in_the_west()
+    {
+        // Kept at midnight UTC, which is Sunday evening in New York: "every Monday" showed on Tuesdays.
+        using var c = await Client("sofia@acme.test");
+        var monday = new DateTimeOffset(2027, 3, 1, 0, 0, 0, TimeSpan.Zero);
+        var made = await c.PostAsJsonAsync("/api/v1/calendar/events", new
+        {
+            summary = "Duty in the west", start = monday, end = monday.AddDays(1), allDay = true, timeZone = "America/New_York",
+            recurrenceRule = "FREQ=WEEKLY;BYDAY=MO;UNTIL=20270322T235959Z", attendees = Array.Empty<object>(),
+        });
+        made.StatusCode.Should().Be(HttpStatusCode.OK, await made.Content.ReadAsStringAsync());
+        var list = await Data(await c.GetAsync(Range(monday.AddDays(-9), monday.AddDays(50))));
+        list.EnumerateArray().Where(e => e.GetProperty("summary").GetString() == "Duty in the west").Select(e => e.GetProperty("start").GetDateTimeOffset())
+            .Should().Equal(Enumerable.Range(0, 4).Select(w => monday.AddDays(7 * w))); // over the change to summer time too
+    }
+
+    [Fact] // BUG-608
+    public async Task Export_leaves_free_time_out_of_busy_times()
+    {
+        using var c = await Client("sofia@acme.test");
+        var day = new DateTimeOffset(2027, 5, 11, 0, 0, 0, TimeSpan.Zero);
+        foreach (var (title, hour, showAs) in new[] { ("Lunch walk", 12, "FREE"), ("Review", 14, "BUSY") })
+        {
+            await Data(await c.PostAsJsonAsync("/api/v1/calendar/events", new { summary = title, start = day.AddHours(hour), end = day.AddHours(hour + 1), allDay = false, timeZone = "UTC", showAs }));
+        }
+
+        Task<string> Export(string detail) => c.GetStringAsync(
+            $"/api/v1/calendar/export.ics?from={Uri.EscapeDataString(day.ToString("O"))}&to={Uri.EscapeDataString(day.AddDays(1).ToString("O"))}&detail={detail}");
+        (await Export("BUSY")).Should().Contain("DTSTART:20270511T140000Z").And.NotContain("DTSTART:20270511T120000Z");
+        (await Export("FULL")).Should().Contain("SUMMARY:Lunch walk").And.Contain("SUMMARY:Review");
+    }
 }
 

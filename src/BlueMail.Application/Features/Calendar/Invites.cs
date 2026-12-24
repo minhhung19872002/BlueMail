@@ -165,7 +165,7 @@ public sealed class Invites(PgMailStore store, BlueMailDbContext db, SystemMail 
             return null;
         }
 
-        var eventZone = e.AllDay ? TimeZoneInfo.Utc : CalendarLimits.Zone(e.TimeZone);
+        var eventZone = CalendarLimits.SeriesZone(e.TimeZone, e.AllDay);
         var seen = e.AllDay ? TimeZoneInfo.Utc : readerZone; // all-day events are dates, not times
         var local = date.ToDateTime(TimeOnly.MinValue);
         var from = new DateTimeOffset(local, seen.GetUtcOffset(local));
@@ -407,7 +407,7 @@ public sealed class Invites(PgMailStore store, BlueMailDbContext db, SystemMail 
         if (split is null)
         {
             var duration = series.EndAt - series.StartAt;
-            var inSeries = Recurrence.Expand(series.StartAt, duration, RecurrenceRule.Parse(series.RecurrenceRule), CalendarLimits.Zone(series.TimeZone),
+            var inSeries = Recurrence.Expand(series.StartAt, duration, RecurrenceRule.Parse(series.RecurrenceRule), CalendarLimits.SeriesZone(series.TimeZone, series.AllDay),
                 occurrence, occurrence.AddTicks(1), series.ExceptionDates).Contains(occurrence);
             if (!inSeries)
             {

@@ -5,6 +5,7 @@ import dayjs, { type Dayjs } from "dayjs";
 import { useTranslation } from "react-i18next";
 import { useMe, useUserFormat } from "../../session";
 import { dateTime } from "../../format";
+import { fromPicker, pickerToday } from "../../picker";
 import { snoozePresets } from "./snooze";
 
 /** "Snooze until…" with Gmail's presets and a date-time picker (PROMPT 6.5). */
@@ -31,10 +32,10 @@ export function SnoozeMenu({ onSnooze, trigger }: { onSnooze: (until: Date) => v
       }}>
         {trigger ?? <Tooltip title={t("snooze.title")}><Button type="text" icon={<ClockCircleOutlined />} aria-label={t("snooze.title")} data-shortcut="snooze" /></Tooltip>}
       </Dropdown>
-      <Modal open={picking} title={t("snooze.pick")} onCancel={() => setPicking(false)} okButtonProps={{ disabled: !custom || custom.isBefore(dayjs()) }}
-        onOk={() => { if (custom) onSnooze(custom.toDate()); setPicking(false); }}>
+      <Modal open={picking} title={t("snooze.pick")} onCancel={() => setPicking(false)} okButtonProps={{ disabled: !custom || fromPicker(custom, fmt.timeZone).isBefore(dayjs()) }}
+        onOk={() => { if (custom) onSnooze(fromPicker(custom, fmt.timeZone).toDate()); setPicking(false); }}>
         <DatePicker showTime={{ format: "HH:mm", minuteStep: 5 }} format="YYYY-MM-DD HH:mm" value={custom} onChange={setCustom} className="bm-full"
-          disabledDate={(d) => d.isBefore(dayjs().startOf("day"))} aria-label={t("snooze.pick")} />
+          disabledDate={(d) => d.isBefore(pickerToday(fmt.timeZone))} aria-label={t("snooze.pick")} />
       </Modal>
     </>
   );

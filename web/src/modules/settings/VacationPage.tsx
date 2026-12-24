@@ -1,9 +1,11 @@
 import { useEffect, useState } from "react";
 import { Alert, App, Button, Card, Checkbox, DatePicker, Input, Space, Switch, Typography } from "antd";
-import dayjs, { type Dayjs } from "dayjs";
+import { type Dayjs } from "dayjs";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { ApiError } from "../../api/client";
+import { dayEnd, dayStart, toPicker } from "../../picker";
+import { useUserFormat } from "../../session";
 import { MailEditor } from "../compose/LazyMailEditor";
 import { rulesApi, rulesKeys, type Vacation } from "./rulesApi";
 
@@ -14,6 +16,7 @@ export function VacationPage() {
   const { t } = useTranslation();
   const { message } = App.useApp();
   const qc = useQueryClient();
+  const tz = useUserFormat().timeZone;
   const q = useQuery({ queryKey: rulesKeys.vacation, queryFn: rulesApi.vacation });
   const [v, setV] = useState<Vacation | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -30,8 +33,8 @@ export function VacationPage() {
       setError(e instanceof ApiError ? e.title : t("errors.generic"));
     }
   };
-  const day = (s: string | null) => (s ? dayjs(s) : null);
-  const iso = (d: Dayjs | null, endOfDay: boolean) => (d ? (endOfDay ? d.endOf("day") : d.startOf("day")).toISOString() : null);
+  const day = (s: string | null) => (s ? toPicker(s, tz) : null);
+  const iso = (d: Dayjs | null, endOfDay: boolean) => (d ? (endOfDay ? dayEnd : dayStart)(d, tz) : null);
 
   return (
     <section aria-labelledby="vacation-title" className="bm-settings-form">

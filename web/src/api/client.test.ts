@@ -57,6 +57,35 @@ describe("calls while a shared mailbox is open", () => {
   });
 });
 
+describe("the same thing asked twice", () => {
+  it("a double click saves once, and shows the one answer (BUG-611)", async () => {
+    const contact = { displayName: "Lan" };
+    const [a, b] = await Promise.all([api.post("/api/v1/contacts", contact), api.post("/api/v1/contacts", { ...contact })]);
+    expect(calls).toHaveLength(1);
+    expect(b).toEqual(a);
+    await api.post("/api/v1/contacts", contact); // asked again later: on purpose
+    expect(calls).toHaveLength(2);
+  });
+
+  it("star, unstar, star are three changes, and two new messages two drafts", async () => {
+    const act = (action: string) => api.post("/api/v1/mail/actions", { action, threadIds: ["t"] });
+    await Promise.all([act("star"), act("unstar"), act("star")]);
+    expect(calls).toHaveLength(3);
+    const draft = () => api.post("/api/v1/mail/drafts", { draftId: null });
+    await Promise.all([draft(), draft()]);
+    expect(calls).toHaveLength(5);
+  });
+
+  it("a refused one can be tried again", async () => {
+    const works = fetch;
+    vi.stubGlobal("fetch", () => Promise.resolve(new Response("{}", { status: 500 })));
+    const both = await Promise.allSettled([api.post("/api/v1/tasks", { title: "x" }), api.post("/api/v1/tasks", { title: "x" })]);
+    expect(both.map((r) => r.status)).toEqual(["rejected", "rejected"]);
+    vi.stubGlobal("fetch", works);
+    await expect(api.post("/api/v1/tasks", { title: "x" })).resolves.toBeDefined();
+  });
+});
+
 describe("calls without a connection", () => {
   it("what the offline copy cannot do says so instead of an empty notice (BUG-603)", async () => {
     vi.stubGlobal("fetch", () => Promise.reject(new TypeError("Failed to fetch")));

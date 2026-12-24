@@ -120,7 +120,7 @@ public sealed class RoomBooker(BlueMailDbContext db)
         }
 
         var now = DateTimeOffset.UtcNow;
-        return Recurrence.Expand(e.StartAt, duration, RecurrenceRule.Parse(e.RecurrenceRule), CalendarLimits.Zone(e.TimeZone), now, now + Horizon, e.ExceptionDates)
+        return Recurrence.Expand(e.StartAt, duration, RecurrenceRule.Parse(e.RecurrenceRule), CalendarLimits.SeriesZone(e.TimeZone, e.AllDay), now, now + Horizon, e.ExceptionDates)
             .Take(MaxOccurrences).Select(s => (s, s + duration)).ToList();
     }
 

@@ -315,6 +315,10 @@ public static class ICalendar
         return sb.ToString();
     }
 
+    /// <summary>The rule of an all-day series: UNTIL is a date like its DTSTART (RFC 5545 3.3.10, BUG-607).</summary>
+    private static string UntilDate(string rule) => string.Join(';', rule.Split(';').Select(p =>
+        p.StartsWith("UNTIL=", StringComparison.OrdinalIgnoreCase) && p.IndexOf('T', 6) is var t and > 0 ? p[..t] : p));
+
     /// <summary>
     /// An organizer's iTIP REQUEST or CANCEL (RFC 5546 3.2.2 / 3.2.5). A recurring event is written in its own zone
     /// (TZID + VTIMEZONE from the system rules) so every occurrence keeps its wall time; others in UTC.
@@ -367,7 +371,7 @@ public static class ICalendar
 
         if (e.RecurrenceRule is { } rr)
         {
-            Add("RRULE:" + rr);
+            Add("RRULE:" + (e.AllDay ? UntilDate(rr) : rr));
         }
 
         foreach (var x in e.ExceptionDates)

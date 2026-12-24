@@ -146,6 +146,20 @@ public sealed class ICalendarTests
     [InlineData("1H")]
     public void Bad_durations(string text) => ICalendar.TryDuration(text, out _).Should().BeFalse();
 
+    [Theory] // RFC 5545 3.3.10: UNTIL has the value type of DTSTART; a date with a time was refused by strict calendars (BUG-607)
+    [InlineData("FREQ=WEEKLY;UNTIL=20261221T235959Z;BYDAY=MO", "RRULE:FREQ=WEEKLY;UNTIL=20261221;BYDAY=MO")]
+    [InlineData("FREQ=WEEKLY;UNTIL=20261221", "RRULE:FREQ=WEEKLY;UNTIL=20261221")]
+    [InlineData("FREQ=WEEKLY;COUNT=3", "RRULE:FREQ=WEEKLY;COUNT=3")]
+    public void All_day_series_ends_with_a_date(string rule, string line)
+    {
+        var day = new DateTimeOffset(2026, 12, 7, 0, 0, 0, TimeSpan.Zero);
+        var e = new CalendarEvent("REQUEST", "u1@bluemail", 0, "Duty", null, null, day, day.AddDays(1), true, "America/New_York", rule, null,
+            new CalendarPerson("Lucas", "lucas@acme.test", null, null), [], "CONFIRMED");
+        string Written(CalendarEvent x) => ICalendar.Organizer("REQUEST", x, TimeZoneInfo.FindSystemTimeZoneById("America/New_York"), DateTimeOffset.UtcNow);
+        Written(e).Should().Contain(line + "\r\n");
+        Written(e with { AllDay = false }).Should().Contain("RRULE:" + rule + "\r\n");
+    }
+
     [Fact]
     public void Recurring_request_carries_its_zone_and_reads_back_the_same()
     {

@@ -7,6 +7,7 @@ import type { Dayjs } from "dayjs";
 import { ApiError } from "../../api/client";
 import { date } from "../../format";
 import { useUserFormat } from "../../session";
+import { dayEnd, dayStart } from "../../picker";
 import { adminApi, download, type Report } from "./adminApi";
 
 const kinds: string[] = ["MAIL_BY_DAY", "SPAM_RATE", "STORAGE_BY_USER"];
@@ -20,8 +21,8 @@ export function ReportsAdmin() {
   const fmt = useUserFormat();
   const [kind, setKind] = useState<string>("MAIL_BY_DAY");
   const [range, setRange] = useState<[Dayjs | null, Dayjs | null] | null>(null);
-  const from = range?.[0]?.startOf("day").toISOString() ?? null;
-  const to = range?.[1]?.endOf("day").toISOString() ?? null;
+  const from = range?.[0] ? dayStart(range[0], fmt.timeZone) : null;
+  const to = range?.[1] ? dayEnd(range[1], fmt.timeZone) : null;
   const report = useQuery({ queryKey: ["admin-report", kind, from, to], queryFn: () => adminApi.report(kind, from, to) });
   const exportXlsx = async () => {
     try {

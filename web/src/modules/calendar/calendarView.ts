@@ -130,8 +130,9 @@ const rruleDays = ["SU", "MO", "TU", "WE", "TH", "FR", "SA"];
 /**
  * An event RRULE (RFC 5545) as the recurrence dialog edits it, or null when it uses parts the dialog does not show
  * (BYMONTHDAY, BYMONTH, several ordinal days...): those rules are kept as they are.
+ * The last day is that of the calendar's time zone ("UTC" for all-day events).
  */
-export function rruleToRepeat(rule: string | null): RepeatRule | null {
+export function rruleToRepeat(rule: string | null, zone = "UTC"): RepeatRule | null {
   if (!rule) return null;
   const r: RepeatRule = { unit: "DAILY", interval: 1, days: [], until: null, count: null, nth: null };
   let freq = "";
@@ -140,7 +141,7 @@ export function rruleToRepeat(rule: string | null): RepeatRule | null {
     if (key === "FREQ" && ["DAILY", "WEEKLY", "MONTHLY", "YEARLY"].includes(value)) freq = value;
     else if (key === "INTERVAL" && /^\d{1,2}$/.test(value) && Number(value) >= 1) r.interval = Number(value);
     else if (key === "COUNT" && /^\d{1,3}$/.test(value) && Number(value) >= 1) r.count = Number(value);
-    else if (key === "UNTIL" && /^\d{8}/.test(value)) r.until = `${value.slice(0, 4)}-${value.slice(4, 6)}-${value.slice(6, 8)}`;
+    else if (key === "UNTIL" && /^\d{8}/.test(value)) r.until = lastDay(value, zone);
     else if (key === "BYDAY") {
       const items = value.split(",").map((v) => /^(-1|[1-4])?(SU|MO|TU|WE|TH|FR|SA)$/.exec(v));
       if (items.some((m) => !m)) return null;
@@ -155,15 +156,22 @@ export function rruleToRepeat(rule: string | null): RepeatRule | null {
   return r;
 }
 
-/** The RRULE for a dialog rule; UNTIL is the end of that day in UTC (inclusive for any start time). */
-export function repeatToRrule(r: RepeatRule): string {
+/** The day an UNTIL names; "T235959Z" is that day whatever the zone, as it was written before BUG-606. */
+function lastDay(until: string, zone: string): string {
+  const day = `${until.slice(0, 4)}-${until.slice(4, 6)}-${until.slice(6, 8)}`;
+  const time = /^T(\d{2})(\d{2})(\d{2})Z$/.exec(until.slice(8));
+  return time && time[0] !== "T235959Z" ? dayjs.utc(`${day}T${time[1]}:${time[2]}:${time[3]}Z`).tz(zone).format("YYYY-MM-DD") : day;
+}
+
+/** The RRULE for a dialog rule; UNTIL is the end of that day in the calendar's time zone ("UTC" for all-day events), written in UTC. */
+export function repeatToRrule(r: RepeatRule, zone = "UTC"): string {
   const days = r.unit === "WEEKLY" ? [...new Set(r.days)].sort((a, b) => ((a + 6) % 7) - ((b + 6) % 7)) : [];
   return [
     `FREQ=${r.unit}`,
     ...(r.interval > 1 ? [`INTERVAL=${r.interval}`] : []),
     ...(days.length > 0 ? [`BYDAY=${days.map((d) => rruleDays[d]).join(",")}`] : []),
     ...(r.unit === "MONTHLY" && r.nth && r.days.length === 1 ? [`BYDAY=${r.nth}${rruleDays[r.days[0]!]}`] : []),
-    ...(r.until ? [`UNTIL=${r.until.replaceAll("-", "")}T235959Z`] : r.count ? [`COUNT=${r.count}`] : []),
+    ...(r.until ? [`UNTIL=${dayjs.tz(`${r.until}T23:59:59`, zone).utc().format("YYYYMMDD[T]HHmmss[Z]")}`] : r.count ? [`COUNT=${r.count}`] : []),
   ].join(";");
 }
 
@@ -192,12 +200,14 @@ export interface Reminder<T> {
  * event is still ahead or running.
  */
 export function dueReminders<T extends Span & { id: string; reminderMinutes: number | null; status?: string; myResponse?: string | null }>(
-  events: T[], now: number, shown: ReadonlySet<string>): Reminder<T>[] {
+  events: T[], now: number, shown: ReadonlySet<string>, tz = "UTC"): Reminder<T>[] {
+  // An all-day event is a date kept at midnight UTC: it starts at the user's own midnight (BUG-609).
+  const time = (e: T, iso: string) => (e.allDay ? dayjs.tz(dayjs.utc(iso).format("YYYY-MM-DDTHH:mm:ss"), tz).valueOf() : Date.parse(iso));
   return events
     // A meeting I declined (shown with "Show declined events") never reminds me.
     .filter((e) => e.reminderMinutes !== null && e.status !== "CANCELLED" && e.myResponse !== "DECLINED")
-    .map((e) => ({ event: e, at: Date.parse(e.start) - (e.reminderMinutes ?? 0) * 60_000 }))
-    .filter((r) => r.at <= now && Date.parse(r.event.end) > now && !shown.has(reminderKey(r.event)))
+    .map((e) => ({ event: e, at: time(e, e.start) - (e.reminderMinutes ?? 0) * 60_000 }))
+    .filter((r) => r.at <= now && time(r.event, r.event.end) > now && !shown.has(reminderKey(r.event)))
     .sort((a, b) => a.at - b.at);
 }
 

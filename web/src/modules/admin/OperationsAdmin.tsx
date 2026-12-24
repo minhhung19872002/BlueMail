@@ -6,6 +6,7 @@ import type { Dayjs } from "dayjs";
 import { ApiError } from "../../api/client";
 import { dateTime } from "../../format";
 import { useCan, useUserFormat } from "../../session";
+import { dayEnd, dayStart } from "../../picker";
 import { AdminPermission, adminApi, type QueueItem, type TraceRow } from "./adminApi";
 import { SendingLocks } from "./SendingAdmin";
 
@@ -39,7 +40,7 @@ function Trace() {
   const [open, setOpen] = useState<number | null>(null);
   const rows = useQuery({
     queryKey: ["admin-trace", applied, range?.[0]?.toISOString(), range?.[1]?.toISOString(), page],
-    queryFn: () => adminApi.trace({ ...applied, from: range?.[0]?.startOf("day").toISOString(), to: range?.[1]?.endOf("day").toISOString(), page }),
+    queryFn: () => adminApi.trace({ ...applied, from: range?.[0] ? dayStart(range[0], fmt.timeZone) : undefined, to: range?.[1] ? dayEnd(range[1], fmt.timeZone) : undefined, page }),
   });
   return (
     <>

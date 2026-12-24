@@ -205,7 +205,8 @@ internal sealed class GraphSource : ICloudSource
             }
 
             var zoneName = e.TryGetProperty("recurrence", out var rec) && rec.TryGetProperty("range", out var range) ? CloudMapping.Str(range, "recurrenceTimeZone") : null;
-            var zone = CalendarLimits.Zone(CloudMapping.Zone(zoneName ?? CloudMapping.Str(e, "originalStartTimeZone")));
+            var written = CalendarLimits.Zone(CloudMapping.Zone(zoneName ?? CloudMapping.Str(e, "originalStartTimeZone")));
+            var zone = master.AllDay ? TimeZoneInfo.Utc : written; // dates, whatever the zone (BUG-607)
             var rrule = CloudMapping.GraphRecurrence(rec, zone);
             if (rrule is null)
             {
@@ -236,7 +237,9 @@ internal sealed class GraphSource : ICloudSource
                         continue;
                     }
 
-                    original = Minute(original);
+                    // An all-day occurrence is a date here: midnight of its own zone is not another day.
+                    original = master.AllDay && original.UtcDateTime.TimeOfDay != TimeSpan.Zero
+                        ? new DateTimeOffset(TimeZoneInfo.ConvertTime(original, written).Date, TimeSpan.Zero) : Minute(original);
                     seen.Add(original);
                     if (CloudMapping.Str(i, "type") == "exception" && Event(i, null) is { } changed)
                     {

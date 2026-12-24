@@ -25,4 +25,22 @@ describe("e-mail calendar", () => {
     expect(full).toContain("Room &amp; 1");
     expect(calendarHtml([], "FULL", labels)).toBe("<p>Nothing</p>");
   });
+
+  it("never writes a private event's title or place, nor what is not a meeting of mine (BUG-608)", () => {
+    const at = (summary: string, more: Partial<CalendarEvent>) => ({ ...ev(summary, "2026-11-25T09:00:00Z", "2026-11-25T10:00:00Z", "Clinic"), ...more });
+    const full = calendarHtml([at("Doctor", { private: true })], "FULL", labels);
+    expect(full).toContain("Busy");
+    expect(full).not.toMatch(/Doctor|Clinic/);
+    const others = [at("Mum", { kind: "BIRTHDAY" }), at("New Year", { kind: "HOLIDAY" }), at("Refused", { myResponse: "DECLINED" })];
+    expect(calendarHtml(others, "FULL", labels)).toBe("<p>Nothing</p>");
+    expect(calendarHtml(others, "BUSY", labels)).toBe("<p>Nothing</p>");
+    expect(calendarHtml([at("Lunch walk", { showAs: "FREE" })], "BUSY", labels)).toBe("<p>Nothing</p>");
+    expect(calendarHtml([at("Lunch walk", { showAs: "FREE" })], "FULL", labels)).toContain("Lunch walk");
+  });
+
+  it("puts an all-day event under its own date in every zone", () => {
+    const seen: boolean[] = [];
+    calendarHtml([{ ...ev("Duty", "2026-11-25T00:00:00Z", "2026-11-26T00:00:00Z"), allDay: true }], "FULL", { ...labels, day: (_, allDay) => { seen.push(allDay); return "d"; } });
+    expect(seen).toEqual([true]);
+  });
 });

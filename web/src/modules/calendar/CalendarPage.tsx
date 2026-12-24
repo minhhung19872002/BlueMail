@@ -10,6 +10,7 @@ import type { TFunction } from "i18next";
 import dayjs, { type Dayjs } from "dayjs";
 import { ApiError } from "../../api/client";
 import { useMe, useUserFormat } from "../../session";
+import { fromPicker, toPicker } from "../../picker";
 import { calendarApi, calendarKeys, showAsValues, type LunarDate, type CalendarEvent, type EventInput, type SharedCalendar, type ShowAs } from "./calendarApi";
 import { CalendarSharing } from "./CalendarSharing";
 import { CalendarGroups } from "./CalendarGroups";
@@ -466,8 +467,6 @@ interface EditorValues {
 }
 
 /** Picker values are wall times in the user's zone (the browser's zone may differ). */
-const toPicker = (d: Dayjs, tz: string) => dayjs(d.tz(tz).format("YYYY-MM-DDTHH:mm"));
-const fromPicker = (d: Dayjs, tz: string) => dayjs.tz(d.format("YYYY-MM-DDTHH:mm"), tz);
 
 interface EditorInit {
   event: CalendarEvent | null;
@@ -494,6 +493,9 @@ function EventEditor({ initial, tz, onClose }: { initial: EditorInit; tz: string
   // Outlook "Recurrence…" dialog: a custom rule made here, or the event's own rule when the dialog can show it.
   const [custom, setCustom] = useState<string | null>(repeatKind(src?.recurrenceRule ?? null) === "custom" ? src!.recurrenceRule : null);
   const [editingRule, setEditingRule] = useState<RepeatRule | null>(null);
+  // The rule made in the dialog: its last day is written when saving, for the calendar's zone or an all-day event (BUG-606).
+  const [dialogRule, setDialogRule] = useState<RepeatRule | null>(null);
+  const customRule = dialogRule ?? rruleToRepeat(custom, src?.allDay ? "UTC" : tz);
   const repeatLabel = useRepeatLabel();
   // Outlook "Room Finder": adding a room puts its address among the guests; it answers at once when the meeting is saved.
   const rooms = useQuery({ queryKey: ["calendar-rooms"], queryFn: calendarApi.rooms, staleTime: 5 * 60_000 });
@@ -506,8 +508,9 @@ function EventEditor({ initial, tz, onClose }: { initial: EditorInit; tz: string
   const validGuests = guests.map((g) => g.trim().toLowerCase()).filter((g) => /^[^\s@]+@[^\s@]+$/.test(g)).slice(0, 20);
   const freeBusy = useQuery({
     queryKey: ["freebusy", validGuests.join(","), span?.s, span?.e],
-    queryFn: () => calendarApi.freeBusy(validGuests, dayjs(span!.s).startOf("day").toISOString(), dayjs(span!.s).startOf("day").add(1, "day").toISOString()),
-    enabled: span !== null && validGuests.length > 0 && dayjs(span.e).diff(dayjs(span.s), "day") < 1,
+    // The meeting's own time: asked for its first day only, a guest busy after midnight looked free (BUG-605).
+    queryFn: () => calendarApi.freeBusy(validGuests, span!.s, span!.e),
+    enabled: span !== null && validGuests.length > 0 && span.s < span.e && dayjs(span.e).diff(dayjs(span.s), "day") < 1,
   });
   const start = src ? (src.allDay ? dayjs.utc(src.start) : dayjs(src.start).tz(tz)) : initial.start;
   const end = src ? (src.allDay ? dayjs.utc(src.end).subtract(1, "day") : dayjs(src.end).tz(tz)) : initial.allDay ? initial.start : initial.start.add(30, "minute");
@@ -530,7 +533,7 @@ function EventEditor({ initial, tz, onClose }: { initial: EditorInit; tz: string
       end: v.allDay ? `${v.end.add(1, "day").format("YYYY-MM-DD")}T00:00:00Z` : fromPicker(v.end, tz).toISOString(),
       allDay: v.allDay,
       timeZone: tz,
-      recurrenceRule: ruleFor(v.repeat, custom ?? e?.recurrenceRule ?? null),
+      recurrenceRule: v.repeat === "custom" && dialogRule ? repeatToRrule(dialogRule, v.allDay ? "UTC" : tz) : ruleFor(v.repeat, custom ?? e?.recurrenceRule ?? null),
       attendees: v.guests.map((address) => ({ name: e?.attendees.find((a) => a.address === address)?.name ?? null, address: address.trim() })),
       reminderMinutes: v.reminder,
       color: v.color,
@@ -598,14 +601,14 @@ function EventEditor({ initial, tz, onClose }: { initial: EditorInit; tz: string
             onSelect={(k: RepeatKind | "dialog") => {
               if (k !== "dialog") return;
               const current = form.getFieldValue("repeat") as RepeatKind;
-              const from = rruleToRepeat(custom ?? ruleFor(current === "custom" ? "custom" : current, custom))
+              const from = (custom ? customRule : rruleToRepeat(ruleFor(current, custom)))
                 ?? { unit: "WEEKLY", interval: 1, days: [], until: null, count: null, nth: null };
               setEditingRule(from);
               setTimeout(() => form.setFieldValue("repeat", current));
             }}
             options={[
               ...(["none", "daily", "weekdays", "weekly", "monthly", "yearly"] as RepeatKind[]).map((k) => ({ value: k, label: t(`calendar.repeat.${k}`) })),
-              ...(custom ? [{ value: "custom", label: rruleToRepeat(custom) ? repeatLabel(formatRepeat(rruleToRepeat(custom)!)) : t("calendar.repeat.custom") }] : []),
+              ...(custom ? [{ value: "custom", label: customRule ? repeatLabel(formatRepeat(customRule)) : t("calendar.repeat.custom") }] : []),
               { value: "dialog", label: t("calendar.repeat.dialog") },
             ]} />
         </Form.Item>
@@ -614,7 +617,10 @@ function EventEditor({ initial, tz, onClose }: { initial: EditorInit; tz: string
             const rule = repeatToRrule(r);
             setEditingRule(null);
             const simple = repeatKind(rule);
-            if (simple === "custom") setCustom(rule);
+            if (simple === "custom") {
+              setCustom(rule);
+              setDialogRule(r);
+            }
             form.setFieldValue("repeat", simple);
           }} />
         )}

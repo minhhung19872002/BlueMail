@@ -126,6 +126,24 @@ async function form<T>(path: string, data: FormData, method: "POST" | "PUT" = "P
   return (json as Envelope<T>).data;
 }
 
+let lastWrite: { key: string; answer: Promise<unknown> } | null = null;
+
+/**
+ * A double click on "Save" made two contacts, two tasks, two holds: while a POST is under way and nothing else was changed since, the
+ * same one again gets its answer (BUG-611). Only the last change counts: star, unstar, star are three. New drafts are never shared:
+ * two empty windows are two messages.
+ */
+function change<T>(method: string, path: string, body?: unknown): Promise<T> {
+  const key = method + " " + withMailbox(path) + " " + JSON.stringify(body);
+  if (method === "POST" && lastWrite?.key === key && !path.startsWith("/api/v1/mail/drafts")) return lastWrite.answer as Promise<T>;
+  const answer = request<T>(method, path, body);
+  const mine = { key, answer };
+  lastWrite = mine;
+  const done = () => { if (lastWrite === mine) lastWrite = null; };
+  answer.then(done, done);
+  return answer;
+}
+
 const within = (scope: Scope) => ({
   get: <T>(path: string) => request<T>("GET", path, undefined, scope),
   post: <T>(path: string, body: unknown) => request<T>("POST", path, body, scope),
@@ -145,8 +163,8 @@ export const api = {
   blob,
   form,
   get: <T>(path: string) => request<T>("GET", path),
-  post: <T>(path: string, body: unknown) => request<T>("POST", path, body),
-  put: <T>(path: string, body: unknown) => request<T>("PUT", path, body),
-  patch: <T>(path: string, body: unknown) => request<T>("PATCH", path, body),
-  delete: <T>(path: string) => request<T>("DELETE", path),
+  post: <T>(path: string, body: unknown) => change<T>("POST", path, body),
+  put: <T>(path: string, body: unknown) => change<T>("PUT", path, body),
+  patch: <T>(path: string, body: unknown) => change<T>("PATCH", path, body),
+  delete: <T>(path: string) => change<T>("DELETE", path),
 };

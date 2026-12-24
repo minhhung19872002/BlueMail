@@ -216,16 +216,17 @@ public sealed class ExportCalendarHandler(BlueMailDbContext db, ICurrentUser me)
     {
         var (from, to) = (q.From.ToUniversalTime(), q.To.ToUniversalTime());
         var user = await db.Users.AsNoTracking().Where(u => u.Id == me.UserId).Select(u => u.DisplayName).FirstAsync(ct);
+        var full = q.Detail == CalendarFeedRules.Full;
+        // Busy times only: time shown as free is not one of them, as in the published calendar (BUG-608).
         var items = await db.CalendarItems.AsNoTracking()
-            .Where(e => e.UserId == me.UserId && e.Status != "CANCELLED" && e.MyResponse != "DECLINED"
+            .Where(e => e.UserId == me.UserId && e.Status != "CANCELLED" && e.MyResponse != "DECLINED" && (full || !ShowAs.Available.Contains(e.ShowAs))
                         && e.StartAt < to && (e.RecurrenceRule != null || e.EndAt > from))
             .OrderBy(e => e.StartAt).Take(2000).ToListAsync(ct);
         // A series goes in only when one of its occurrences falls on the chosen days (one expansion budget for the request, BUG-310).
         var budget = new ExpansionBudget(ExpansionBudget.PerRequest);
         items = items.Where(e => e.RecurrenceRule is null
-                                 || Recurrence.Expand(e.StartAt, e.EndAt - e.StartAt, RecurrenceRule.Parse(e.RecurrenceRule), CalendarLimits.Zone(e.TimeZone), from, to, e.ExceptionDates, budget).Count > 0)
+                                 || Recurrence.Expand(e.StartAt, e.EndAt - e.StartAt, RecurrenceRule.Parse(e.RecurrenceRule), CalendarLimits.SeriesZone(e.TimeZone, e.AllDay), from, to, e.ExceptionDates, budget).Count > 0)
             .ToList();
-        var full = q.Detail == CalendarFeedRules.Full;
         var events = CalendarFeedRules.WithinBudget(items, full).Select(e => (Calendars.ToEvent(e, "PUBLISH", []) with
         {
             Organizer = null,

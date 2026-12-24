@@ -17,6 +17,7 @@ import { api, ApiError } from "../../api/client";
 import { failureText } from "../../api/failure";
 import { uploadFile, type UploadHandle } from "../../api/uploads";
 import { bytes, dateTime } from "../../format";
+import { fromPicker, pickerToday } from "../../picker";
 import { useMe, useUserFormat } from "../../session";
 import { useUi } from "../../store/ui";
 import { mailKeys } from "../mail/mailApi";
@@ -493,7 +494,7 @@ export function ComposeWindow({ w }: { w: ComposeWindowState }) {
             onOk={() => {
               if (!custom) return;
               setScheduleOpen(false);
-              void send({ scheduleAt: custom.toDate() });
+              void send({ scheduleAt: fromPicker(custom, fmt.timeZone).toDate() });
             }}>
             <DatePicker showTime={{ format: "HH:mm" }} value={custom} onChange={setCustom} disabledDate={(d) => d.isBefore(new Date(), "day")} className="bm-full" />
             <Typography.Paragraph type="secondary" className="bm-hint">{t("compose.schedule.zone", { zone: me.timeZone })}</Typography.Paragraph>
@@ -507,6 +508,7 @@ export function ComposeWindow({ w }: { w: ComposeWindowState }) {
 /** Outlook's message options: Importance high / low and "Request a read receipt". */
 function MessageOptions({ state, patch, onReplyTo }: { state: DraftState; patch: (p: Partial<DraftState>) => void; onReplyTo: () => void }) {
   const { t } = useTranslation();
+  const fmt = useUserFormat();
   const importance = state.importance ?? "normal";
   const [custom, setCustom] = useState(false);
   const voting = state.votingOptions ?? null;
@@ -543,7 +545,7 @@ function MessageOptions({ state, patch, onReplyTo }: { state: DraftState; patch:
         ] },
         // Outlook Message Options: "Sensitivity" and "Expires after".
         { key: "sens", label: t("compose.sensitivity.title"), children: sensitivities.map((v) => ({ key: `sens:${v}`, label: t(`compose.sensitivity.${v}`) })) },
-        { key: "expires", label: state.expiresAt ? t("compose.expires.on", { date: new Date(state.expiresAt).toLocaleString() }) : t("compose.expires.set") },
+        { key: "expires", label: state.expiresAt ? t("compose.expires.on", { date: dateTime(state.expiresAt, fmt) }) : t("compose.expires.set") },
         ...(folders.length > 0 ? [{ key: "sentTo", label: t("compose.saveSent.title"), children: [
           { key: "sent:none", label: t("compose.saveSent.sentOnly") },
           ...folders.map((l) => ({ key: `sent:${l.id}`, label: l.name })),
@@ -561,8 +563,8 @@ function MessageOptions({ state, patch, onReplyTo }: { state: DraftState; patch:
         else if (key === "plain") patch({ plainText: !state.plainText });
         else if (key === "rflag:none") patch({ recipientFlag: null, recipientFlagDue: null });
         else if (key.startsWith("rflag:")) {
-          const due = followUpDue(key.slice(6) as FollowUp, dayjs().format("YYYY-MM-DD"));
-          patch({ recipientFlag: t("compose.recipientFlag.followUp"), recipientFlagDue: due ? dayjs(due).hour(17).minute(0).second(0).toISOString() : null });
+          const due = followUpDue(key.slice(6) as FollowUp, pickerToday(fmt.timeZone).format("YYYY-MM-DD"));
+          patch({ recipientFlag: t("compose.recipientFlag.followUp"), recipientFlagDue: due ? fromPicker(dayjs(due).hour(17), fmt.timeZone).toISOString() : null });
         }
         else if (key.startsWith("sens:")) patch({ sensitivity: key.slice(5) as DraftState["sensitivity"] });
         else if (key === "expires") { if (state.expiresAt) patch({ expiresAt: null }); else setExpiring(true); }
@@ -585,7 +587,7 @@ function MessageOptions({ state, patch, onReplyTo }: { state: DraftState; patch:
       <Modal open title={t("compose.expires.set")} onCancel={() => setExpiring(false)} footer={null} destroyOnHidden>
         <DatePicker showTime={{ format: "HH:mm", minuteStep: 15 }} format="YYYY-MM-DD HH:mm" aria-label={t("compose.expires.set")} autoFocus
           disabledDate={(d) => d.isBefore(new Date(), "day")}
-          onChange={(d: Dayjs | null) => { if (d) { patch({ expiresAt: d.toISOString() }); setExpiring(false); } }} />
+          onChange={(d: Dayjs | null) => { if (d) { patch({ expiresAt: fromPicker(d, fmt.timeZone).toISOString() }); setExpiring(false); } }} />
       </Modal>
     )}
     </>

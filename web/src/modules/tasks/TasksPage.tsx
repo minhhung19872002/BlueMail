@@ -5,6 +5,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 import dayjs from "dayjs";
+import { fromPicker, toPicker } from "../../picker";
 import { ApiError } from "../../api/client";
 import { useUserFormat } from "../../session";
 import { dueState, formatRepeat, changesOf, parseRepeat, stepsLabel, taskKeys, tasksApi, taskRecurrences, type RepeatRule, type TaskItem, type TaskRecurrence, type TaskStep, type TaskView, type TaskStatus, taskStatuses } from "./tasksApi";
@@ -85,7 +86,7 @@ export function TasksPage() {
                     {task.recurrence && <Tag icon={<RetweetOutlined />}>{repeatLabel(task.recurrence)}</Tag>}
                     {!task.completedAt && task.status && task.status !== "NOT_STARTED" && <Tag color="processing">{t(`tasks.status.${task.status}`)}{task.percentComplete ? ` · ${task.percentComplete}%` : ""}</Tag>}
                     {stepsLabel(task.steps) && <Tag icon={<OrderedListOutlined />} aria-label={t("tasks.steps.progress", { done: task.steps.filter((x) => x.done).length, total: task.steps.length })}>{stepsLabel(task.steps)}</Tag>}
-                    {task.reminderAt && !task.completedAt && <Tag icon={<BellOutlined />}>{dayjs(task.reminderAt).format("YYYY-MM-DD HH:mm")}</Tag>}
+                    {task.reminderAt && !task.completedAt && <Tag icon={<BellOutlined />}>{toPicker(task.reminderAt, fmt.timeZone).format("YYYY-MM-DD HH:mm")}</Tag>}
                     {task.notes && <span className="bm-muted">{t("tasks.hasNotes")}</span>}
                   </span>
                 </button>
@@ -110,13 +111,14 @@ export function TasksPage() {
 function TaskDrawer({ task, onClose, onSaved, onOpenMail }: { task: TaskItem; onClose: () => void; onSaved: () => void; onOpenMail: (threadId: string) => void }) {
   const { t } = useTranslation();
   const { message, modal } = App.useApp();
+  const tz = useUserFormat().timeZone;
   const [assigning, setAssigning] = useState(false);
   const [assignee, setAssignee] = useState("");
   const [form] = Form.useForm<{ title: string; notes?: string; due: dayjs.Dayjs | null; category: string | null; remind: dayjs.Dayjs | null; repeat: TaskRecurrence | null; start: dayjs.Dayjs | null; status: TaskStatus; percent: number | null }>();
   const save = async (v: { title: string; notes?: string; due: dayjs.Dayjs | null; category: string | null; remind: dayjs.Dayjs | null; repeat: TaskRecurrence | null; start: dayjs.Dayjs | null; status: TaskStatus; percent: number | null }) => {
     try {
       await tasksApi.update(task.id, changesOf(task, { title: v.title.trim(), notes: v.notes?.trim() || null, dueDate: v.due ? v.due.format("YYYY-MM-DD") : null, category: v.category ?? null,
-        reminderAt: v.remind ? v.remind.toISOString() : null, recurrence: v.repeat ?? null, startDate: v.start ? v.start.format("YYYY-MM-DD") : null,
+        reminderAt: v.remind ? fromPicker(v.remind, tz).toISOString() : null, recurrence: v.repeat ?? null, startDate: v.start ? v.start.format("YYYY-MM-DD") : null,
         status: v.status, percentComplete: v.status === "COMPLETED" ? 100 : v.percent ?? 0, completed: v.status === "COMPLETED" || v.percent === 100 }));
       onSaved();
     } catch (e) {
@@ -135,7 +137,7 @@ function TaskDrawer({ task, onClose, onSaved, onOpenMail }: { task: TaskItem; on
       </Space>
     }>
       <Form form={form} layout="vertical" onFinish={(v) => void save(v)} requiredMark={false}
-        initialValues={{ title: task.title, notes: task.notes ?? undefined, due: task.dueDate ? dayjs(task.dueDate) : null, category: task.category, remind: task.reminderAt ? dayjs(task.reminderAt) : null, repeat: task.recurrence,
+        initialValues={{ title: task.title, notes: task.notes ?? undefined, due: task.dueDate ? dayjs(task.dueDate) : null, category: task.category, remind: task.reminderAt ? toPicker(task.reminderAt, tz) : null, repeat: task.recurrence,
           start: task.startDate ? dayjs(task.startDate) : null, status: task.completedAt ? "COMPLETED" : task.status ?? "NOT_STARTED", percent: task.completedAt ? 100 : task.percentComplete ?? 0 }}>
         <Form.Item name="title" label={t("tasks.fields.title")} rules={[{ required: true, whitespace: true, message: t("tasks.fields.titleRequired") }, { max: 500 }]}>
           <Input dir="auto" />
@@ -231,12 +233,14 @@ function TaskStepsEditor({ task }: { task: TaskItem }) {
   const [steps, setSteps] = useState<TaskStep[]>(task.steps ?? []);
   const [text, setText] = useState("");
   const store = async (next: TaskStep[]) => {
+    const before = steps;
     setSteps(next);
     try {
       const saved = await tasksApi.update(task.id, { steps: next });
       setSteps(saved.steps);
       void qc.invalidateQueries({ queryKey: taskKeys.all });
     } catch (e) {
+      setSteps(before);
       message.error(e instanceof ApiError ? e.title : t("errors.actionFailed"));
     }
   };
