@@ -81,7 +81,7 @@ async function request<T>(method: string, path: string, body?: unknown, { networ
   if (res.status === 401) {
     // The session ended (signed out elsewhere, revoked at BlueID): the offline copy goes with it. The body is not needed: release it.
     await res.body?.cancel().catch(() => undefined);
-    await offlineMail.wipe();
+    await offlineMail.endSession();
     // A revoked token (contract 7.6) sends the person back to BlueID with what the API demands.
     await signIn(undefined, claimsDemand(res.headers.get("WWW-Authenticate")));
     throw new ApiError(401, "unauthenticated", "");

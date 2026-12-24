@@ -111,6 +111,14 @@ export interface QueuedDraft {
   asked?: boolean;
 }
 
+/** Something written offline whose session ran out before it went: sealed with that session's key, for its writer only (BUG-660). */
+interface SetAside {
+  owner: string;
+  key: CryptoKey;
+  name: string;
+  sealed: Sealed;
+}
+
 type Queued = { seq: string; kind: "action"; request: QueuedAction } | { seq: string; kind: "draft"; draft: QueuedDraft };
 
 const isRefusal = (e: unknown): e is ServerRefusal => typeof e === "object" && e !== null && typeof (e as ServerRefusal).status === "number" && (e as ServerRefusal).status > 0;
@@ -208,15 +216,60 @@ export class OfflineMail {
       return;
     }
     const session = await this.backend.get<string>("meta", "session");
-    if (session !== access.session) await this.wipe();
+    if (session !== access.session) await this.endSession();
     if (!this.key || session !== access.session) {
       this.key = await importSessionKey(access.key);
       await this.backend.put("meta", "key", this.key);
       await this.backend.put("meta", "session", access.session);
       await this.loadIndex();
     }
+    await this.takeBack();
     await this.replay();
     await this.sync();
+  }
+
+  /**
+   * The session ran out or was revoked: the copy of the mailbox goes (D32). What the person wrote offline exists nowhere else: it was
+   * deleted with the copy without a word; it is set aside, still sealed, until the same person signs in here (BUG-660).
+   */
+  endSession(): Promise<void> {
+    const run = async () => {
+      let kept: SetAside[] = [];
+      try {
+        kept = (await this.backend.get<SetAside[]>("meta", "aside")) ?? [];
+        const key = await this.backend.get<CryptoKey>("meta", "key");
+        const me = await this.backend.get<Sealed>("meta", "doc:/api/v1/me");
+        const owner = key && me ? (await open<{ id?: string }>(key, me)).id : undefined;
+        if (key && owner) {
+          for (const name of await this.backend.keys("queue")) {
+            const sealed = await this.backend.get<Sealed>("queue", name);
+            if (sealed) kept.push({ owner, key, name, sealed });
+          }
+        }
+      } catch {
+        // storage refused or unreadable: nothing can be kept
+      }
+      await this.wipe();
+      if (kept.length > 0) await this.backend.put("meta", "aside", kept).catch(() => undefined);
+    };
+    // The answer that ends the session may be to the very mail being sent: that turn is this one's own.
+    return this.sending ? run() : alone(run);
+  }
+
+  /** What this person wrote in an earlier session goes back into the queue; somebody else's is deleted. */
+  private async takeBack(): Promise<void> {
+    if (!(await this.backend.get("meta", "aside"))) return;
+    const me = await this.net.get<{ id: string }>("/api/v1/me").catch(() => null);
+    if (!me) return; // not reachable: at the next start
+    await alone(async () => {
+      const kept = (await this.backend.get<SetAside[]>("meta", "aside")) ?? [];
+      for (const x of kept) {
+        if (x.owner !== me.id) continue;
+        const item = await open<Queued>(x.key, x.sealed).catch(() => null);
+        if (item) await this.backend.put("queue", x.name, await seal(this.key!, item));
+      }
+      await this.backend.delete("meta", "aside");
+    });
   }
 
   /** Sign-out, a revoked session, the policy turned off, or turned off on this device: nothing of the copy stays. */
@@ -617,15 +670,17 @@ export class OfflineMail {
   // ---------- back online ----------
 
   private replaying: Promise<void> | null = null;
+  private sending = false;
 
   /**
    * Sends what waited, oldest first. The server's state wins: refused changes are dropped and counted for the person. One tab at a
    * time: all of them hear that the network is back, and each sent the same messages (BUG-530).
    */
   replay(): Promise<void> {
-    const locks = (typeof navigator === "undefined" ? undefined : navigator.locks) as LockManager | undefined;
-    const run = () => this.runReplay();
-    this.replaying ??= Promise.resolve(locks ? locks.request("bluemail-offline-replay", run) : run()).finally(() => (this.replaying = null));
+    this.replaying ??= alone(async () => {
+      this.sending = true;
+      await this.runReplay().finally(() => { this.sending = false; });
+    }).finally(() => (this.replaying = null));
     return this.replaying;
   }
 
@@ -676,6 +731,12 @@ export class OfflineMail {
       failedSends: this.state.failedSends + failedSends,
     });
   }
+}
+
+/** One tab at a time does what touches the queue. */
+async function alone(run: () => Promise<void>): Promise<void> {
+  const locks = (typeof navigator === "undefined" ? undefined : navigator.locks) as LockManager | undefined;
+  await (locks ? locks.request("bluemail-offline-replay", run) : run());
 }
 
 /** GETs the shell needs to start and show the mailbox offline. */

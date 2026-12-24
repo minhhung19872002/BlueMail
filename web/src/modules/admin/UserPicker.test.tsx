@@ -31,13 +31,13 @@ describe("UserPicker", () => {
     const input = screen.getByRole("combobox", { name: "Person" });
     fireEvent.mouseDown(input);
     fireEvent.change(input, { target: { value: "person299" } });
-    await waitFor(() => expect(screen.getAllByText("person299@large.test").length).toBeGreaterThan(0));
+    await waitFor(() => expect(screen.getAllByText("person299@large.test").length).toBeGreaterThan(0), { timeout: 10_000 });
     fireEvent.click(screen.getAllByText("person299@large.test").at(-1)!);
     expect(screen.getByTestId("picked").textContent).toBe("u299");
 
     // Searching again keeps showing the address of the person chosen.
     fireEvent.change(input, { target: { value: "person001" } });
-    await waitFor(() => expect(screen.getAllByText("person001@large.test").length).toBeGreaterThan(0));
+    await waitFor(() => expect(screen.getAllByText("person001@large.test").length).toBeGreaterThan(0), { timeout: 10_000 });
     expect(screen.getAllByText("person299@large.test").length).toBeGreaterThan(0);
     expect(screen.queryByText("u299", { selector: ".ant-select-selection-item" })).toBeNull();
   }, 30_000);

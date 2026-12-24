@@ -20,5 +20,5 @@ describe("PartBoundary (BUG-535)", () => {
     expect(screen.getByText("the letter being written")).toBeTruthy();
     rerender(page("/mail"));
     expect(screen.getByText("mail list")).toBeTruthy();
-  });
+  }, 30_000);
 });

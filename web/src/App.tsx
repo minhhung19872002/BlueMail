@@ -108,7 +108,7 @@ function AuthGate() {
           return;
         }
         setState("redirecting");
-        await offlineMail.wipe(); // the server says this browser's session is over: so is its offline copy (D32)
+        await offlineMail.endSession(); // the server says this browser's session is over: so is its offline copy (D32)
         return signIn(i18n.language);
       })
       .catch(async (e: unknown) => {

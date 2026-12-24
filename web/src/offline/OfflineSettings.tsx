@@ -17,7 +17,7 @@ export function OfflineSettings() {
   const change = (next: DeviceOffline) => {
     setDeviceOffline(next);
     setDevice(next);
-    void (next.enabled ? offlineMail.start() : offlineMail.wipe());
+    void (next.enabled ? offlineMail.start() : offlineMail.replay().then(() => offlineMail.wipe()));
   };
 
   return (

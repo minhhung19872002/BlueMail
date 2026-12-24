@@ -42,7 +42,7 @@ class FakeServer implements Net {
   changes: { changed: { id: string; threadId: string }[]; removed: string[] } = { changed: [], removed: [] };
   down = false;
   docs: Record<string, unknown> = {
-    "/api/v1/me": { email: "lan@bluemail.test" },
+    "/api/v1/me": { id: "u1", email: "lan@bluemail.test" },
     "/api/v1/me/settings": { hoverActions: [] },
     "/api/v1/mail/labels": { mailboxId: "m", usedBytes: 0, quotaBytes: 0, labels: [{ id: INBOX, systemKey: "INBOX" }, { id: TRASH, systemKey: "TRASH" }, { id: SPAM, systemKey: "SPAM" }, { id: SENT, systemKey: "SENT" }] },
   };
@@ -98,7 +98,7 @@ describe("offline mail", () => {
     expect(inbox.items.map((i) => i.subject)).toEqual(["Hop dong", "Bao cao quy"]);
     const thread = (await offline.read(`/api/v1/mail/threads/${uuid(1001)}`)) as Thread;
     expect(thread.subject).toBe("Hop dong");
-    expect(await offline.read("/api/v1/me")).toEqual({ email: "lan@bluemail.test" }); // kept by the sync itself
+    expect(await offline.read("/api/v1/me")).toEqual({ id: "u1", email: "lan@bluemail.test" }); // kept by the sync itself
     expect(((await offline.read(`/api/v1/mail/messages/${uuid(2001)}/body`)) as MessageBody).text).toBe("Gia 100 trieu");
     expect((await list(offline, "/api/v1/mail/conversations?view=all&q=trieu")).items.map((i) => i.subject)).toEqual(["Hop dong"]);
     expect((await list(offline, "/api/v1/mail/conversations?view=all&q=from:an%40doitac")).total).toBe(2);
@@ -296,6 +296,79 @@ describe("offline mail", () => {
     await third.offline.wipe();
     expect(await third.backend.keys("threads")).toEqual([]);
     expect(await third.offline.read("/api/v1/mail/conversations?view=all")).toBeUndefined();
+  });
+
+  const writeOffline = async (offline: OfflineMail, server: FakeServer) => {
+    server.down = true;
+    const d = (await offline.write("POST", "/api/v1/mail/drafts", { draftId: null, version: null, state: { subject: "Gui sau" } })) as { id: string };
+    await offline.write("POST", `/api/v1/mail/drafts/${d.id}/send`, { archive: false });
+    server.down = false;
+  };
+  const sent = (server: FakeServer) => server.posts.filter((p) => p.path.endsWith("/send")).length;
+
+  it("sends what was written offline also when the session ran out meanwhile, once (BUG-660)", async () => {
+    const backend = new MemoryBackend();
+    const { offline, server } = await started(new FakeServer(), backend);
+    await writeOffline(offline, server);
+    await offline.endSession(); // the server answered 401: the page goes to sign in
+    expect(await backend.keys("threads")).toEqual([]);
+    expect(await backend.get("meta", "key")).toBeUndefined();
+    expect(await new OfflineMail(backend, server).unlock()).toBe(false);
+    await new OfflineMail(backend, server).endSession(); // another tab
+    server.session = "s2";
+    const again = new OfflineMail(backend, server, () => Promise.resolve(1e9));
+    await again.start();
+    expect(sent(server)).toBe(1);
+    expect(again.snapshot().pending).toBe(0);
+    await new OfflineMail(backend, server, () => Promise.resolve(1e9)).start();
+    expect(sent(server)).toBe(1);
+  });
+
+  it("the same when another tab signed in again and this one never heard of the end (BUG-660)", async () => {
+    const backend = new MemoryBackend();
+    const { offline, server } = await started(new FakeServer(), backend);
+    await writeOffline(offline, server);
+    server.session = "s2";
+    await new OfflineMail(backend, server, () => Promise.resolve(1e9)).start();
+    expect(sent(server)).toBe(1);
+  });
+
+  it("does not hang when the session is over just as the waiting mail is sent (BUG-660)", async () => {
+    let last: Promise<unknown> = Promise.resolve();
+    const request = (_: string, run: () => Promise<void>) => { const mine = last.then(run); last = mine.catch(() => undefined); return mine; };
+    vi.stubGlobal("navigator", { locks: { request } });
+    const backend = new MemoryBackend();
+    const { offline, server } = await started(new FakeServer(), backend);
+    await writeOffline(offline, server);
+    const post = server.post.bind(server);
+    server.post = async <T>(): Promise<T> => { await offline.endSession(); throw { status: 401, code: "unauthenticated" }; };
+    const done = await Promise.race([offline.replay().then(() => "done"), new Promise((r) => setTimeout(() => r("hangs"), 1500))]);
+    expect(done).toBe("done");
+    server.post = post;
+    server.session = "s2";
+    await new OfflineMail(backend, server, () => Promise.resolve(1e9)).start();
+    expect(sent(server)).toBe(1);
+  });
+
+  it("never sends it as somebody else, and signing out leaves nothing (BUG-660)", async () => {
+    const backend = new MemoryBackend();
+    const { offline, server } = await started(new FakeServer(), backend);
+    await writeOffline(offline, server);
+    await offline.endSession();
+    server.session = "s2";
+    server.docs["/api/v1/me"] = { id: "u2", email: "other@bluemail.test" };
+    await new OfflineMail(backend, server, () => Promise.resolve(1e9)).start();
+    expect(sent(server)).toBe(0);
+    server.docs["/api/v1/me"] = { id: "u1", email: "lan@bluemail.test" };
+    server.session = "s3";
+    await new OfflineMail(backend, server, () => Promise.resolve(1e9)).start();
+    expect(sent(server)).toBe(0);
+
+    const out = await started(new FakeServer());
+    await writeOffline(out.offline, out.server);
+    await out.offline.endSession();
+    await out.offline.wipe();
+    expect(await out.backend.keys("meta")).toEqual([]);
   });
 
   it("opens the copy without a network after a restart", async () => {

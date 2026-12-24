@@ -17,7 +17,7 @@ export function useSignOut(): () => Promise<void> {
   const emptyTrash = useSettings()?.emptyTrashOnSignOut === true;
   return useCallback(async () => {
     const saved = await saveAllDrafts();
-    if (offlineMail.snapshot().pending > 0) await offlineMail.sync().catch(() => undefined);
+    if (offlineMail.snapshot().pending > 0) await offlineMail.start().catch(() => undefined);
     if ((!saved || offlineMail.snapshot().pending > 0) && !(await ask(t("auth.unsavedTitle"), t("auth.unsavedBody"), t("nav.signOut")))) return;
     forgetUnsaved();
     // Outlook "Empty my Deleted Items folder when signing out": the background job deletes Trash forever, then sign-out.

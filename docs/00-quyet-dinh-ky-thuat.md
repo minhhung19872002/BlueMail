@@ -432,7 +432,9 @@ Ban đầu (Phase 13) PWA không lưu thư trên máy. Từ 2026-12 có thư ngo
   khoá thì dữ liệu trên đĩa không đọc được; khoá chỉ dùng được trong trình duyệt đó.
 - **Xoá**: khi đăng xuất, khi máy chủ trả 401 (phiên bị thu hồi ở BlueID, đăng xuất ở nơi khác), khi phiên đổi, khi
   chính sách tắt, khi người dùng tắt. Lúc khởi động mà máy chủ nói không còn phiên thì cũng xoá trước khi chuyển sang
-  đăng nhập.
+  đăng nhập. Riêng thư và thao tác người dùng tạo lúc mất mạng mà chưa gửi thì không có ở đâu khác: khi phiên hết hạn hoặc
+  bị thu hồi, chúng được để riêng (vẫn niêm phong bằng khoá phiên cũ) và gửi khi đúng người đó đăng nhập lại trên máy này;
+  người khác đăng nhập, hoặc chủ động đăng xuất, thì xoá (BUG-660).
 - **Nội dung**: `GET /api/v1/mail/offline/package` (25 hội thoại/trang: tóm tắt, hội thoại, nội dung không ảnh ngoài)
   theo `newer_than:{days}d`; đồng bộ tiếp theo dùng `/api/v1/mail/changes?sinceModseq` rồi lấy lại đúng các hội thoại
   đổi (`threadIds`). Đồng bộ lúc mở, mỗi 5 phút và khi có mạng lại. Thêm `/me`, cài đặt, nhãn. Tệp đính kèm chỉ giữ
