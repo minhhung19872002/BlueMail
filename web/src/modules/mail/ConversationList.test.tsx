@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act as reactAct, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { App } from "antd";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -7,6 +7,7 @@ import { api } from "../../api/client";
 import type { Me } from "../../api/types";
 import { MeContext } from "../../session";
 import { ConversationList } from "./ConversationList";
+import { sendCommand } from "./shortcuts";
 import "../../i18n";
 import "../../testCleanup";
 
@@ -54,5 +55,52 @@ describe("ConversationList with every conversation selected", () => {
     fireEvent.click(within(screen.getByLabelText("Conversation actions")).getByLabelText("Delete"));
     await waitFor(() => expect(post).toHaveBeenCalled());
     expect(post.mock.calls).toEqual([["/api/v1/mail/bulk-jobs", expect.objectContaining({ action: "trash", scopeLabelId: "inbox" })]]);
+  }, 30_000);
+
+  const show = (state: { items: ReturnType<typeof conversation>[]; second?: ReturnType<typeof conversation>[] }) => {
+    vi.spyOn(api, "get").mockImplementation((async (path: string) => {
+      if (!path.startsWith("/api/v1/mail/conversations")) return null;
+      if (path.includes("pinned")) return { items: [], nextCursor: null, total: 0, totalExact: true, sort: "date" };
+      const page2 = path.includes("cursor=c");
+      return { items: page2 ? state.second ?? [] : state.items, nextCursor: !page2 && state.second?.length ? "c" : null, total: state.items.length + (state.second?.length ?? 0), totalExact: true, sort: "date" };
+    }) as typeof api.get);
+    const post = vi.spyOn(api, "post").mockImplementation((async () => ({ messages: 1, modseq: 1 })) as typeof api.post);
+    const me = { email: "me@x.test", locale: "en", timeZone: "UTC", hourCycle: null, weekStart: 1, permissions: [] } as unknown as Me;
+    const qc = new QueryClient();
+    render(
+      <MemoryRouter><QueryClientProvider client={qc}><App><MeContext.Provider value={me}>
+        <ConversationList scope={{ labelId: "inbox" }} systemKey="INBOX" labels={[]} title="Inbox" openThreadId={null} onOpen={() => undefined} />
+      </MeContext.Provider></App></QueryClientProvider></MemoryRouter>);
+    return { post, qc };
+  };
+
+  it("the keyboard stays on its conversation when new mail comes in (BUG-616)", async () => {
+    const state = { items: [1, 2, 3].map(conversation) };
+    const { post, qc } = show(state);
+    await screen.findByText("Subject 2");
+    reactAct(() => sendCommand("next"));
+    state.items = [conversation(4), ...state.items];
+    await reactAct(async () => { await qc.invalidateQueries(); });
+    await screen.findByText("Subject 4");
+    state.items = [4, 1, 3].map(conversation);
+    reactAct(() => sendCommand("trash"));
+    await waitFor(() => expect(post).toHaveBeenCalledWith("/api/v1/mail/actions", expect.objectContaining({ action: "trash", threadIds: ["t2"] })));
+
+    // After that the next one takes its place.
+    await waitFor(() => expect(screen.queryByText("Subject 2")).toBeNull());
+    post.mockClear();
+    reactAct(() => sendCommand("trash"));
+    await waitFor(() => expect(post).toHaveBeenCalledWith("/api/v1/mail/actions", expect.objectContaining({ threadIds: ["t3"] })));
+  }, 30_000);
+
+  it("goes back a page when the last page was emptied (BUG-617)", async () => {
+    const state = { items: [1, 2].map(conversation), second: [conversation(3)] };
+    const { qc } = show(state);
+    await screen.findByText("Subject 2");
+    fireEvent.click(screen.getByLabelText("Older"));
+    await screen.findByText("Subject 3");
+    state.second = [];
+    await reactAct(async () => { await qc.invalidateQueries(); });
+    await screen.findByText("Subject 1");
   }, 30_000);
 });

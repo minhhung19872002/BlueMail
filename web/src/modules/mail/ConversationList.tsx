@@ -224,7 +224,16 @@ export function ConversationList({ scope, systemKey, labels, title, openThreadId
   }, [selected, page.data, pinnedQ.data]);
   useEffect(() => () => setTarget(null), [setTarget]);
   // Keyboard (PROMPT 6.12): a focused row moves with j/k; actions go to the selection, or to the focused row.
-  const [focused, setFocused] = useState(0);
+  // The row is remembered by its conversation: new mail moves the rows, and a key pressed then acted on another one (BUG-616).
+  const [focus, setFocus] = useState<{ id: string | null; at: number }>({ id: null, at: 0 });
+  const found = items.findIndex((c) => c.threadId === focus.id);
+  const focused = found >= 0 ? found : Math.max(0, Math.min(focus.at, items.length - 1)); // gone: the one that took its place
+  const focusedId = items[focused]?.threadId ?? null;
+  useEffect(() => { if (focusedId) setFocus({ id: focusedId, at: focused }); }, [focusedId, focused]);
+  const setFocused = (to: (f: number) => number) => { const at = to(focused); setFocus({ id: items[at]?.threadId ?? null, at }); };
+  // The last page was emptied: the one before it, not "nothing here" (BUG-617).
+  const emptied = cursors.length > 1 && !page.isPlaceholderData && page.data?.items.length === 0;
+  useEffect(() => { if (emptied) setCursors((c) => (c.length > 1 ? c.slice(0, -1) : c)); }, [emptied, cursors.length]);
   const [lastAction, setLastAction] = useState<{ action: MailAction; threadIds: string[] } | null>(null);
   const target = () => (sel.length > 0 ? sel : items[focused] ? [items[focused]!.threadId] : []);
   const act1 = (action: MailAction) => {

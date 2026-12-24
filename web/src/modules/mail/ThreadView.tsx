@@ -12,7 +12,7 @@ import { useTranslation } from "react-i18next";
 import type { Attachment, AuthResultsSummary, LabelSummary, ThreadMessage } from "../../api/types";
 import { bytes, dateTime } from "../../format";
 import { useMe, useUserFormat } from "../../session";
-import { act, getBody, getOriginal, getThread, mailKeys, officeView, saveToDrive, trustImages, unsubscribe, type MailAction } from "./mailApi";
+import { act, getBody, getOriginal, getThread, mailKeys, maxSelection, officeView, saveToDrive, trustImages, unsubscribe, type MailAction } from "./mailApi";
 import { SnoozeMenu } from "./SnoozeMenu";
 import { SweepButton } from "./Sweep";
 import { QuickStepsMenu } from "./QuickSteps";
@@ -52,7 +52,6 @@ export function ThreadView({ threadId, labels, systemKey, onClose }: Props) {
   const thread = useQuery({ queryKey: mailKeys.thread(threadId), queryFn: () => getThread(threadId) });
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [showOlder, setShowOlder] = useState(false);
-  const markedRead = useRef<string | null>(null);
   const me = useMe();
   const settings = useSettings();
   const userFmt = useUserFormat();
@@ -67,30 +66,54 @@ export function ThreadView({ threadId, labels, systemKey, onClose }: Props) {
   // Outlook "Mark as read": at once, after N seconds in the pane, when another conversation is chosen, or never.
   const markMode = settings?.markAsRead ?? "IMMEDIATE";
   const markSeconds = settings?.markAsReadSeconds ?? 5;
-  const hasUnread = !!thread.data?.messages.some((m) => !m.message.seen);
+  // Messages of this conversation that are done: read already, marked by this pane, or marked unread by the person. What is unread
+  // again after that was put there by somebody on purpose and stays (BUG-615); only mail not seen here before is marked.
+  const handled = useRef({ threadId, ids: new Set<string>() });
+  // ON_LEAVE: what to mark when this conversation is left (another one opens, or the pane closes).
+  const onLeave = useRef<Set<string>>(new Set());
+  const keepUnread = (ids: string[]) => { for (const id of ids) { handled.current.ids.add(id); onLeave.current.delete(id); } };
+  const markNow = (ids: string[]) => {
+    if (ids.length === 0) return;
+    void act({ action: "markRead", messageIds: ids.slice(0, maxSelection) }).then(() => {
+      void qc.invalidateQueries({ queryKey: mailKeys.lists });
+      void qc.invalidateQueries({ queryKey: mailKeys.labels });
+    }, () => undefined); // by itself, and often of a conversation just deleted: nothing to tell
+  };
   useEffect(() => {
-    if (!thread.data || !settings || markedRead.current === threadId || !hasUnread || markMode === "NEVER") return;
+    const waiting = new Set<string>();
+    onLeave.current = waiting;
+    return () => markNow([...waiting]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [threadId]);
+  const seenState = msgs.map((m) => `${m.message.id}${m.message.seen ? "+" : "-"}`).join(" ");
+  useEffect(() => {
+    if (!thread.data || !settings) return;
+    if (handled.current.threadId !== threadId) handled.current = { threadId, ids: new Set() };
+    const done = handled.current.ids;
+    keepUnread(msgs.filter((m) => m.message.seen).map((m) => m.message.id));
+    const fresh = msgs.map((m) => m.message.id).filter((id) => !done.has(id));
+    onLeave.current.clear();
+    if (fresh.length === 0 || markMode === "NEVER") return;
+    if (markMode === "ON_LEAVE") {
+      for (const id of fresh) onLeave.current.add(id);
+      return;
+    }
     const mark = () => {
-      markedRead.current = threadId;
-      void act({ action: "markRead", threadIds: [threadId] }).then(() => {
-        void qc.invalidateQueries({ queryKey: mailKeys.lists });
-        void qc.invalidateQueries({ queryKey: mailKeys.labels });
-      }, () => undefined); // by itself, and often of a conversation just deleted: nothing to tell
+      const ids = fresh.filter((id) => !done.has(id)); // not what was marked unread while the timer ran
+      keepUnread(ids);
+      markNow(ids);
     };
     if (markMode === "IMMEDIATE") {
       mark();
       return;
     }
-    if (markMode === "DELAY") {
-      const timer = window.setTimeout(mark, markSeconds * 1000);
-      return () => window.clearTimeout(timer);
-    }
-    // ON_LEAVE: when this conversation is left (another one opens, or the pane closes).
-    return () => { if (markedRead.current !== threadId) mark(); };
+    const timer = window.setTimeout(mark, markSeconds * 1000);
+    return () => window.clearTimeout(timer);
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [thread.data ? threadId : null, hasUnread, markMode, markSeconds, !!settings]);
+  }, [thread.data ? threadId : null, seenState, markMode, markSeconds, !!settings]);
 
   const run = async (action: MailAction, close = true, snoozeUntil?: Date) => {
+    if (action === "markUnread") keepUnread(msgs.map((m) => m.message.id));
     await act({ action, threadIds: [threadId], snoozeUntil: snoozeUntil?.toISOString() });
     if (action === "snooze" || action === "unsnooze") await qc.invalidateQueries({ queryKey: ["snoozed"] });
     await qc.invalidateQueries({ queryKey: mailKeys.lists });
@@ -270,7 +293,14 @@ export function ThreadView({ threadId, labels, systemKey, onClose }: Props) {
           {thread.data.subject || t("mail.noSubject")}
         </Typography.Title>
         {chips.map((l) => (
-          <Tag key={l.id} closable onClose={() => void act({ action: "removeLabel", threadIds: [threadId], labelId: l.id }).then(() => qc.invalidateQueries({ queryKey: mailKeys.thread(threadId) }))}
+          <Tag key={l.id} closable onClose={(e) => {
+            e.preventDefault(); // gone when the label is, not when the server refused
+            void act({ action: "removeLabel", threadIds: [threadId], labelId: l.id }).then(() => {
+              void qc.invalidateQueries({ queryKey: mailKeys.thread(threadId) });
+              void qc.invalidateQueries({ queryKey: mailKeys.lists });
+              void qc.invalidateQueries({ queryKey: mailKeys.labels });
+            }, (err) => { message.error(err instanceof ApiError && err.title ? err.title : t("errors.actionFailed")); });
+          }}
             style={l.colorBg ? { background: l.colorBg, color: l.colorText ?? undefined, borderColor: l.colorBg } : undefined}>{l.name}</Tag>
         ))}
         <button type="button" className="bm-icon-btn" aria-pressed={starred} aria-label={starred ? t("mail.unstar") : t("mail.star")} onClick={() => void run(starred ? "unstar" : "star", false)}>
@@ -299,6 +329,7 @@ export function ThreadView({ threadId, labels, systemKey, onClose }: Props) {
             toggle={() => setExpanded((s) => { const n = new Set(s); if (n.has(m.message.id)) n.delete(m.message.id); else n.add(m.message.id); return n; })}
             fromHere={msgs.slice(i).map((x) => x.message.id)}
             onlyOne={msgs.length === 1}
+            onKeepUnread={keepUnread}
             onChanged={(close) => {
               void qc.invalidateQueries({ queryKey: mailKeys.lists });
               void qc.invalidateQueries({ queryKey: mailKeys.labels });
@@ -331,11 +362,13 @@ function SenderDetailsTable({ m }: { m: ThreadMessage["message"] }) {
   return <Descriptions className="bm-details" size="small" column={1} items={items} />;
 }
 
-function MessageItem({ m, open, toggle, inSpam, fromHere, onlyOne, onChanged }: {
+function MessageItem({ m, open, toggle, inSpam, fromHere, onlyOne, onKeepUnread, onChanged }: {
   m: ThreadMessage; open: boolean; toggle: () => void; inSpam: boolean;
   /** This message and the ones after it ("mark unread from here"). */
   fromHere: string[];
   onlyOne: boolean;
+  /** The person marked these unread: the pane must not mark them read again. */
+  onKeepUnread: (ids: string[]) => void;
   onChanged: (close: boolean) => void;
 }) {
   const { t } = useTranslation();
@@ -416,7 +449,7 @@ function MessageItem({ m, open, toggle, inSpam, fromHere, onlyOne, onChanged }: 
           () => message.error(t("errors.actionFailed")));
       }
       if (key === "unreadFromHere") {
-        void act({ action: "markUnread", messageIds: fromHere }).then(() => onChanged(true), () => message.error(t("errors.actionFailed")));
+        void act({ action: "markUnread", messageIds: fromHere }).then(() => { onKeepUnread(fromHere); onChanged(true); }, () => message.error(t("errors.actionFailed")));
       }
       if (key === "toTask") {
         void tasksApi.fromMessage(msg.id).then(() => { void qc.invalidateQueries({ queryKey: taskKeys.all }); message.success(t("tasks.addedFromMail")); },
