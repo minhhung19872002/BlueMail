@@ -92,6 +92,25 @@ describe("source conventions", () => {
   });
 });
 
+describe("dialogs", () => {
+  it("that save something cannot be confirmed twice: confirmLoading while it runs, see useOnce (BUG-638)", () => {
+    const open: string[] = [];
+    for (const f of sources) {
+      const s = readFileSync(f, "utf8");
+      for (const m of s.matchAll(/<(Modal|Drawer)\b/g)) {
+        let depth = 0;
+        let i = m.index + m[0].length;
+        for (; i < s.length && !(s[i] === ">" && depth === 0); i++) depth += s[i] === "{" ? 1 : s[i] === "}" ? -1 : 0;
+        const tag = s.slice(m.index, i);
+        // Work that goes to the server: void …, an async function, or a function of its own.
+        const ok = /onOk=\{([\s\S]*)/.exec(tag)?.[1] ?? "";
+        if (/^\(\) => void |^async |^\w+\}/.test(ok) && !/oading/.test(tag)) open.push(`${f}: ${ok.slice(0, 60)}`);
+      }
+    }
+    expect(open).toEqual([]);
+  });
+});
+
 describe("toasts", () => {
   it("are never returned: the promise ends when the toast closes, and buttons and dialogs waited for that (BUG-624)", () => {
     const returned = sources.filter((f) => /=>\s*message\.(success|error|info|warning|loading|open)\(/.test(readFileSync(f, "utf8")));

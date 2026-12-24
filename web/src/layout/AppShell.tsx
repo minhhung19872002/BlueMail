@@ -39,6 +39,7 @@ import { OrgAppsButton, TileIcon, useOrgApps } from "./OrgApps";
 import { OfflineBar } from "../offline/OfflineBar";
 import { useAdminSections } from "../modules/admin/adminSections";
 import { useUi, type Density, type ReadingPane, type ThemePreference } from "../store/ui";
+import { useOnce } from "../useOnce";
 
 const { Header, Sider, Content } = Layout;
 
@@ -303,7 +304,8 @@ export function AppShell() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [labels.data, canAdmin, adminSections, t, qc, message, modal, location.pathname, navigate, settings?.favorites, narrow, searchFolders, folderCounts, orgApps]);
 
-  const saveLabel = async () => {
+  const [savingLabel, saveOnce] = useOnce();
+  const saveLabel = () => saveOnce(async () => {
     const name = newLabel?.trim();
     if (!name) return;
     try {
@@ -314,7 +316,7 @@ export function AppShell() {
     } catch (e) {
       message.error(failureText(e, t));
     }
-  };
+  });
 
   const accountMenu: MenuProps = {
     items: [
@@ -457,7 +459,7 @@ export function AppShell() {
         </Sider>}
         <NewSearchFolder open={newFolder} onClose={() => setNewFolder(false)}
           onCreated={(f) => { setNewFolder(false); navigate(searchFolderPath(f.id)); }} />
-        <Modal open={newLabel !== null} title={t("mail.newLabel")} okText={t("mail.create")} onOk={() => void saveLabel()}
+        <Modal open={newLabel !== null} title={t("mail.newLabel")} okText={t("mail.create")} confirmLoading={savingLabel} onOk={() => void saveLabel()}
           onCancel={() => setNewLabel(null)} okButtonProps={{ disabled: !newLabel?.trim() }}>
           <Input autoFocus maxLength={225} value={newLabel ?? ""} onChange={(e) => setNewLabel(e.target.value)} onPressEnter={() => void saveLabel()}
             aria-label={t("mail.labelName")} placeholder={t("mail.labelName")} />

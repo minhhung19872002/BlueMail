@@ -69,7 +69,7 @@ export function DriveAttachButton({ onLinks, onCopy }: { onLinks: (links: DriveL
         <Button type="text" icon={<CloudOutlined />} aria-label={t("compose.drive.attach")} onClick={open} />
       </Tooltip>
       <Modal open={picked !== null} title={t("compose.drive.howTitle")} okText={t("compose.drive.ok")} cancelText={t("common.cancel")}
-        onOk={confirm} onCancel={() => setPicked(null)} destroyOnHidden>
+        onOk={() => confirm()} onCancel={() => setPicked(null)} destroyOnHidden>
         <Typography.Paragraph>{(picked ?? []).map((f) => f.name).join(", ")}</Typography.Paragraph>
         <Radio.Group value={how} onChange={(e) => setHow(e.target.value as typeof how)}>
           <Space direction="vertical">

@@ -1,0 +1,38 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { fireEvent, render, screen } from "@testing-library/react";
+import { App } from "antd";
+import { MemoryRouter } from "react-router-dom";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { api } from "../../api/client";
+import type { Me } from "../../api/types";
+import en from "../../i18n/locales/en.json";
+import { MeContext } from "../../session";
+import { AdminPermission } from "./adminApi";
+import { OperationsAdmin } from "./OperationsAdmin";
+import "../../i18n";
+import "../../testCleanup";
+
+window.matchMedia ??= ((query: string) => ({ matches: false, media: query, addListener: () => undefined, removeListener: () => undefined, addEventListener: () => undefined, removeEventListener: () => undefined })) as unknown as typeof window.matchMedia;
+
+afterEach(() => vi.restoreAllMocks());
+
+const me = { email: "me@x.test", locale: "en", timeZone: "UTC", hourCycle: null, weekStart: 1, permissions: Object.values(AdminPermission), domains: [] } as unknown as Me;
+const page = () => render(<MemoryRouter><QueryClientProvider client={new QueryClient()}><App><MeContext.Provider value={me}><OperationsAdmin /></MeContext.Provider></App></QueryClientProvider></MemoryRouter>);
+
+const row = (id: number, rcpt: string) => ({ id, rcpt, envelopeFrom: "a@x.test", status: "DEFERRED", attempts: 1, nextAttemptAt: "2026-12-24T00:00:00Z", lastResponse: "" });
+
+describe("delivery queue", () => {
+  it("cancels only what is on the screen: another filter lets go of the selection (BUG-642)", async () => {
+    vi.spyOn(api, "get").mockImplementation((async (path: string) =>
+      (path.includes("queue") ? (path.includes("other.test") ? { items: [row(2, "b@other.test")], total: 1 } : { items: [row(1, "a@one.test")], total: 1 }) : { items: [], total: 0 })) as typeof api.get);
+    page();
+    fireEvent.click(screen.getByText(en.admin.ops.queue));
+    await screen.findByText("a@one.test");
+    fireEvent.click(document.querySelector<HTMLElement>(".ant-table-tbody .ant-checkbox-input")!);
+    const cancel = screen.getByText(en.admin.queue.cancel).closest("button")!;
+    expect(cancel.disabled).toBe(false);
+    fireEvent.change(screen.getByLabelText(en.admin.queue.domain), { target: { value: "other.test" } });
+    await screen.findByText("b@other.test");
+    expect(cancel.disabled).toBe(true);
+  }, 30_000);
+});

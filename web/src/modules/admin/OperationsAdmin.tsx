@@ -130,6 +130,8 @@ function Queue() {
   const [domain, setDomain] = useState("");
   const [page, setPage] = useState(1);
   const [selected, setSelected] = useState<number[]>([]);
+  // What is selected is what is on the screen: "Cancel" stopped mail of the filter or page looked at before (BUG-642).
+  const show = (p: number) => { setPage(p); setSelected([]); };
   const items = useQuery({ queryKey: ["admin-queue", status, domain, page], queryFn: () => adminApi.queue(status, domain, page) });
   const act = (p: Promise<number>, key: string) => void p.then(
     (n) => { void message.success(t(key, { count: n })); setSelected([]); return qc.invalidateQueries({ queryKey: ["admin-queue"] }); },
@@ -137,14 +139,14 @@ function Queue() {
   return (
     <>
       <Space wrap>
-        <Select value={status} onChange={(s) => { setStatus(s); setPage(1); }} className="bm-filter-select" aria-label={t("admin.trace.status")}
+        <Select value={status} onChange={(s) => { setStatus(s); show(1); }} className="bm-filter-select" aria-label={t("admin.trace.status")}
           options={["PENDING", "QUEUED", "DEFERRED", "BOUNCED", "ALL"].map((s) => ({ value: s, label: t(`admin.queue.filter.${s}`) }))} />
-        <Input placeholder={t("admin.queue.domain")} aria-label={t("admin.queue.domain")} allowClear onChange={(e) => { setDomain(e.target.value); setPage(1); }} />
+        <Input placeholder={t("admin.queue.domain")} aria-label={t("admin.queue.domain")} allowClear onChange={(e) => { setDomain(e.target.value); show(1); }} />
         {canEdit && <Button disabled={!selected.length} onClick={() => act(adminApi.retry(selected), "admin.queue.retried")}>{t("admin.queue.retry")}</Button>}
         {canEdit && <Button danger disabled={!selected.length} onClick={() => act(adminApi.cancel(selected), "admin.queue.cancelled")}>{t("admin.queue.cancel")}</Button>}
       </Space>
       <QueueTable items={items.data?.items ?? []} loading={items.isPending} selected={selected} onSelect={canEdit ? setSelected : undefined}
-        pagination={{ current: page, pageSize: 50, total: items.data?.total ?? 0, onChange: setPage }} />
+        pagination={{ current: page, pageSize: 50, total: items.data?.total ?? 0, onChange: show }} />
     </>
   );
 }

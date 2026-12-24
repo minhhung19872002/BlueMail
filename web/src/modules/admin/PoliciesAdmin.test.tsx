@@ -1,0 +1,34 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { App } from "antd";
+import { MemoryRouter } from "react-router-dom";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { api } from "../../api/client";
+import type { Me } from "../../api/types";
+import en from "../../i18n/locales/en.json";
+import { MeContext } from "../../session";
+import { AdminPermission } from "./adminApi";
+import { PoliciesAdmin } from "./PoliciesAdmin";
+import "../../i18n";
+import "../../testCleanup";
+
+window.matchMedia ??= ((query: string) => ({ matches: false, media: query, addListener: () => undefined, removeListener: () => undefined, addEventListener: () => undefined, removeEventListener: () => undefined })) as unknown as typeof window.matchMedia;
+
+afterEach(() => vi.restoreAllMocks());
+
+const rule = { id: "r1", name: "Old rule", direction: "INBOUND", sortOrder: 1, isEnabled: true,
+  condition: { senderContains: "boss@x.test", recipientContains: null, subjectContains: null, hasAttachment: null }, action: { type: "BCC", address: "archive@x.test" } };
+
+describe("routing rules", () => {
+  it("a new rule starts empty, without the conditions of the one looked at before (BUG-640)", async () => {
+    vi.spyOn(api, "get").mockImplementation((async (path: string) => (path.includes("routing") ? [rule] : [])) as typeof api.get);
+    const me = { email: "me@x.test", locale: "en", timeZone: "UTC", hourCycle: null, weekStart: 1, permissions: Object.values(AdminPermission), domains: [] } as unknown as Me;
+    render(<MemoryRouter><QueryClientProvider client={new QueryClient()}><App><MeContext.Provider value={me}><PoliciesAdmin /></MeContext.Provider></App></QueryClientProvider></MemoryRouter>);
+    fireEvent.click(await screen.findByText("Old rule"));
+    await waitFor(() => expect(screen.getByDisplayValue("boss@x.test")).toBeTruthy());
+    fireEvent.click(screen.getByText(en.admin.routing.new));
+    await waitFor(() => expect(screen.queryByDisplayValue("Old rule")).toBeNull());
+    expect(screen.queryByDisplayValue("boss@x.test")).toBeNull();
+    expect(screen.queryByDisplayValue("archive@x.test")).toBeNull();
+  }, 30_000);
+});

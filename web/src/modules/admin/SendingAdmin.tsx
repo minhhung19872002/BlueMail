@@ -6,6 +6,7 @@ import { ApiError } from "../../api/client";
 import { dateTime } from "../../format";
 import { useCan, useUserFormat } from "../../session";
 import { AdminPermission, adminApi, type IpPool } from "./adminApi";
+import { useOnce } from "../../useOnce";
 
 /** Platform sending (PROMPT 2.4, Phase 12): IP pools, warm-up of new addresses, PTR checks, TLS reporting results. */
 export function SendingAdmin() {
@@ -84,9 +85,10 @@ export function SendingAdmin() {
 function PoolModal({ pool, onClose, onSaved, onError }: { pool: Partial<IpPool>; onClose: () => void; onSaved: () => void; onError: (e: unknown) => void }) {
   const { t } = useTranslation();
   const [form] = Form.useForm<{ name: string; kind: string; isDefault: boolean }>();
+  const [busy, once] = useOnce();
   return (
     <Modal open title={pool.id ? t("admin.sending.editPool") : t("admin.sending.addPool")} onCancel={onClose}
-      onOk={() => void form.validateFields().then((v) => adminApi.saveIpPool({ id: pool.id ?? null, ...v })).then(onSaved, onError)}>
+      confirmLoading={busy} onOk={() => void once(() => form.validateFields().then((v) => adminApi.saveIpPool({ id: pool.id ?? null, ...v })).then(onSaved, onError))}>
       <Form form={form} layout="vertical" initialValues={{ name: pool.name, kind: pool.kind ?? "SHARED", isDefault: pool.isDefault ?? false }}>
         <Form.Item name="name" label={t("admin.sending.poolName")} rules={[{ required: true, max: 100 }]}><Input /></Form.Item>
         <Form.Item name="kind" label={t("admin.sending.poolKind")}>
@@ -101,9 +103,10 @@ function PoolModal({ pool, onClose, onSaved, onError }: { pool: Partial<IpPool>;
 function IpModal({ poolId, onClose, onSaved, onError }: { poolId: string; onClose: () => void; onSaved: () => void; onError: (e: unknown) => void }) {
   const { t } = useTranslation();
   const [form] = Form.useForm<{ address: string; helo: string; startWarmup: boolean }>();
+  const [busy, once] = useOnce();
   return (
     <Modal open title={t("admin.sending.addIp")} onCancel={onClose}
-      onOk={() => void form.validateFields().then((v) => adminApi.saveSendingIp({ id: null, poolId, enabled: true, ...v })).then(onSaved, onError)}>
+      confirmLoading={busy} onOk={() => void once(() => form.validateFields().then((v) => adminApi.saveSendingIp({ id: null, poolId, enabled: true, ...v })).then(onSaved, onError))}>
       <Form form={form} layout="vertical" initialValues={{ startWarmup: true }}>
         <Form.Item name="address" label={t("admin.sending.address")} rules={[{ required: true }]}><Input placeholder="203.0.113.10" /></Form.Item>
         <Form.Item name="helo" label={t("admin.sending.helo")} extra={t("admin.sending.heloHelp")} rules={[{ required: true }]}><Input placeholder="out1.example.com" /></Form.Item>

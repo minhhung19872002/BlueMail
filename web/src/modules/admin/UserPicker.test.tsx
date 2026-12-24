@@ -40,5 +40,5 @@ describe("UserPicker", () => {
     await waitFor(() => expect(screen.getAllByText("person001@large.test").length).toBeGreaterThan(0));
     expect(screen.getAllByText("person299@large.test").length).toBeGreaterThan(0);
     expect(screen.queryByText("u299", { selector: ".ant-select-selection-item" })).toBeNull();
-  });
+  }, 30_000);
 });

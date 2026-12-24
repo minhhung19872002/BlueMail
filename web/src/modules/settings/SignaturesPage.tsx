@@ -6,6 +6,7 @@ import { useTranslation } from "react-i18next";
 import { failureText } from "../../api/failure";
 import { composeApi, type Signature, type Template } from "../compose/composeApi";
 import { MailEditor } from "../compose/LazyMailEditor";
+import { useOnce } from "../../useOnce";
 
 /** Signatures and templates (PROMPT 6.4): several signatures, defaults for new mail and replies; reusable templates. */
 export function SignaturesPage() {
@@ -30,6 +31,7 @@ function Signatures() {
   const q = useQuery({ queryKey: ["signatures"], queryFn: composeApi.signatures });
   const [edit, setEdit] = useState<(Omit<Signature, "id"> & { id: string | null }) | null>(null);
 
+  const [busy, once] = useOnce();
   const save = async () => {
     if (!edit) return;
     try {
@@ -59,7 +61,7 @@ function Signatures() {
         </List.Item>
       )} />
       {edit && (
-        <Modal open width="min(760px, 96vw)" title={edit.id ? t("signatures.editTitle") : t("signatures.new")} onCancel={() => setEdit(null)} onOk={() => void save()}
+        <Modal open width="min(760px, 96vw)" title={edit.id ? t("signatures.editTitle") : t("signatures.new")} onCancel={() => setEdit(null)} onOk={() => void once(save)} confirmLoading={busy}
           okButtonProps={{ disabled: !edit.name.trim() }}>
           <Space direction="vertical" className="bm-full">
             <Input value={edit.name} maxLength={200} placeholder={t("signatures.name")} aria-label={t("signatures.name")} onChange={(e) => setEdit({ ...edit, name: e.target.value })} />
@@ -82,6 +84,7 @@ function Templates() {
   const q = useQuery({ queryKey: ["templates"], queryFn: composeApi.templates });
   const [edit, setEdit] = useState<(Omit<Template, "id"> & { id: string | null }) | null>(null);
 
+  const [busy, once] = useOnce();
   const save = async () => {
     if (!edit) return;
     try {
@@ -109,7 +112,7 @@ function Templates() {
         </List.Item>
       )} />
       {edit && (
-        <Modal open width="min(760px, 96vw)" title={edit.id ? t("signatures.editTemplate") : t("signatures.newTemplate")} onCancel={() => setEdit(null)} onOk={() => void save()}
+        <Modal open width="min(760px, 96vw)" title={edit.id ? t("signatures.editTemplate") : t("signatures.newTemplate")} onCancel={() => setEdit(null)} onOk={() => void once(save)} confirmLoading={busy}
           okButtonProps={{ disabled: !edit.name.trim() }}>
           <Space direction="vertical" className="bm-full">
             <Input value={edit.name} maxLength={200} placeholder={t("signatures.name")} aria-label={t("signatures.name")} onChange={(e) => setEdit({ ...edit, name: e.target.value })} />

@@ -18,6 +18,7 @@ import { EmailCalendar } from "./EmailCalendar";
 import { RepeatEditor, useRepeatLabel } from "../tasks/RepeatEditor";
 import { formatRepeat, type RepeatRule } from "../tasks/tasksApi";
 import { availability, eventColors, formatColor, eventDates, eventTitle, layoutDay, secondZoneLabels, showAsClass, zoneName, isoWeek, repeatKind, repeatToRrule, ruleFor, rruleToRepeat, step, visibleDays, type CalendarView, type RepeatKind } from "./calendarView";
+import { useOnce } from "../../useOnce";
 
 /** Height of one row of the day/week grid; an hour is (60 / time scale) rows (Outlook "Time scale"). */
 const SlotPx = 24;
@@ -366,14 +367,15 @@ function EventDetails({ event, onClose, onEdit, onDuplicate }: { event: Calendar
   // Outlook "Forward": my own meetings and invitations (not birthdays, holidays or someone else's calendar).
   const canForward = !birthday && !holiday && !owner && event.status !== "CANCELLED";
   const [forwarding, setForwarding] = useState<string[] | null>(null);
-  const forward = () => {
+  const [busy, once] = useOnce();
+  const forward = () => once(() => {
     const list = (forwarding ?? []).map((a) => a.trim()).filter(Boolean);
-    void calendarApi.forward(event.id, list).then(async () => {
+    return calendarApi.forward(event.id, list).then(async () => {
       setForwarding(null);
       await qc.invalidateQueries({ queryKey: calendarKeys.all });
       message.success(t("calendar.forward.done", { count: list.length }));
     }, (e) => void message.error(e instanceof ApiError ? e.title : t("errors.actionFailed")));
-  };
+  });
   const remove = (occurrence?: string) =>
     calendarApi.remove(event.id, occurrence, owner?.userId).then(async () => {
       await qc.invalidateQueries({ queryKey: calendarKeys.all });
@@ -422,7 +424,7 @@ function EventDetails({ event, onClose, onEdit, onDuplicate }: { event: Calendar
       </Space>
     }>
       {forwarding !== null && (
-        <Modal open title={t("calendar.forward.title")} onCancel={() => setForwarding(null)} onOk={forward} okText={t("calendar.forward.send")}
+        <Modal open title={t("calendar.forward.title")} onCancel={() => setForwarding(null)} onOk={() => void forward()} confirmLoading={busy} okText={t("calendar.forward.send")}
           okButtonProps={{ disabled: forwarding.length === 0 }} destroyOnHidden>
           <Typography.Paragraph type="secondary">{t(event.isOrganizer ? "calendar.forward.hintOrganizer" : "calendar.forward.hintGuest")}</Typography.Paragraph>
           <Select mode="tags" className="bm-full" open={false} tokenSeparators={[",", " ", ";"]} value={forwarding} autoFocus

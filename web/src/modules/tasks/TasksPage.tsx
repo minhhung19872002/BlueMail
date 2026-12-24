@@ -12,6 +12,7 @@ import { dueState, formatRepeat, changesOf, parseRepeat, stepsLabel, taskKeys, t
 import { RepeatEditor, useRepeatLabel } from "./RepeatEditor";
 import { act, listConversations, mailKeys } from "../mail/mailApi";
 import { eventColors } from "../calendar/calendarView";
+import { useOnce } from "../../useOnce";
 
 /** To-dos like Outlook / Microsoft To Do: smart lists, quick add, important, due dates, tasks made from messages. */
 export function TasksPage() {
@@ -114,6 +115,7 @@ function TaskDrawer({ task, onClose, onSaved, onOpenMail }: { task: TaskItem; on
   const { message, modal } = App.useApp();
   const tz = useUserFormat().timeZone;
   const [assigning, setAssigning] = useState(false);
+  const [busy, once] = useOnce();
   const [assignee, setAssignee] = useState("");
   const [form] = Form.useForm<{ title: string; notes?: string; due: dayjs.Dayjs | null; category: string | null; remind: dayjs.Dayjs | null; repeat: TaskRecurrence | null; start: dayjs.Dayjs | null; status: TaskStatus; percent: number | null }>();
   const typed = (v: { title: string; notes?: string; due: dayjs.Dayjs | null; category: string | null; remind: dayjs.Dayjs | null; repeat: TaskRecurrence | null; start: dayjs.Dayjs | null; status: TaskStatus; percent: number | null }) =>
@@ -184,7 +186,7 @@ function TaskDrawer({ task, onClose, onSaved, onOpenMail }: { task: TaskItem; on
       {task.assignedTo && <Typography.Paragraph type="secondary" className="bm-mt-8">{t("tasks.assignedNote", { name: task.assignedTo })}</Typography.Paragraph>}
       {assigning && (
         <Modal open title={t("tasks.assign")} onCancel={() => setAssigning(false)} okButtonProps={{ disabled: !assignee.trim() }}
-          onOk={async () => {
+          confirmLoading={busy} onOk={() => void once(async () => {
             try {
               // What was typed and not saved yet first: the colleague got the old title and date, and the drawer closed over the rest (BUG-633).
               const changes = typed(await form.validateFields());
@@ -196,7 +198,7 @@ function TaskDrawer({ task, onClose, onSaved, onOpenMail }: { task: TaskItem; on
             } catch (e) {
               message.error(e instanceof ApiError ? e.title : t("errors.actionFailed"));
             }
-          }}>
+          })}>
           <Typography.Paragraph type="secondary">{t("tasks.assignHelp")}</Typography.Paragraph>
           <Input autoFocus type="email" value={assignee} onChange={(e) => setAssignee(e.target.value)} placeholder={t("tasks.assignEmail")} aria-label={t("tasks.assignEmail")} maxLength={320} />
         </Modal>

@@ -3,6 +3,7 @@ import { App, Button, Dropdown, Input, Modal } from "antd";
 import { AppstoreOutlined } from "@ant-design/icons";
 import { useTranslation } from "react-i18next";
 import { useSaveSettings, useSettings, type CalendarGroup } from "../settings/settingsApi";
+import { useOnce } from "../../useOnce";
 
 /**
  * Outlook "Calendar groups": open a saved set of shared calendars at once, save the calendars shown now as a group,
@@ -14,6 +15,7 @@ export function CalendarGroups({ shown, available, onOpen }: { shown: string[]; 
   const settings = useSettings();
   const save = useSaveSettings();
   const [naming, setNaming] = useState(false);
+  const [busy, once] = useOnce();
   const [name, setName] = useState("");
   const groups = settings?.calendarGroups ?? [];
 
@@ -55,10 +57,10 @@ export function CalendarGroups({ shown, available, onOpen }: { shown: string[]; 
       </Dropdown>
       {naming && (
         <Modal open title={t("calendar.groups.save")} onCancel={() => setNaming(false)} okButtonProps={{ disabled: !name.trim() }}
-          onOk={async () => {
+          confirmLoading={busy} onOk={() => void once(async () => {
             await store([...groups.filter((g) => g.name !== name.trim()), { id: crypto.randomUUID().replace(/-/g, ""), name: name.trim(), members: shown }]);
             setNaming(false);
-          }}>
+          })}>
           <Input autoFocus value={name} maxLength={40} onChange={(e) => setName(e.target.value)} aria-label={t("calendar.groups.name")}
             placeholder={t("calendar.groups.name")} dir="auto" />
         </Modal>

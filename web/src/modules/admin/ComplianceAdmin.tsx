@@ -10,6 +10,7 @@ import { errorText, ExportsTable, ImapImportForm, ImportJobsTable, migrationApi,
 import { AdminPermission, adminApi } from "./adminApi";
 import { CloudMigration } from "./CloudMigration";
 import { UserPicker } from "./UserPicker";
+import { useOnce } from "../../useOnce";
 
 // Compliance (PROMPT 7.5): legal holds, retention, eDiscovery and exports; migration (7.7): imports for users.
 
@@ -55,6 +56,7 @@ function Holds() {
   const holds = useQuery({ queryKey: ["holds"], queryFn: complianceApi.holds });
   const units = useQuery({ queryKey: ["admin-org-units"], queryFn: adminApi.orgUnits });
   const [open, setOpen] = useState(false);
+  const [busy, once] = useOnce();
   const [form] = Form.useForm<{ name: string; scope: string; userId?: string; orgUnitId?: string; query?: string; reason?: string }>();
   const scope = Form.useWatch("scope", form);
   const refresh = () => qc.invalidateQueries({ queryKey: ["holds"] });
@@ -74,10 +76,10 @@ function Holds() {
             <Button size="small" onClick={() => modal.confirm({ title: t("compliance.releaseConfirm", { name: h.name }), content: t("compliance.releaseHint"),
               onOk: () => complianceApi.release(h.id).then(refresh, (e: unknown) => void message.error(errorText(t, e))) })}>{t("compliance.release")}</Button> },
         ]} />
-      <Modal open={open} title={t("compliance.newHold")} okText={t("compliance.place")} onCancel={() => setOpen(false)} forceRender
-        onOk={() => void form.validateFields().then((v) => complianceApi.createHold(v)).then(() => { setOpen(false); return refresh(); }, (e: unknown) => {
+      <Modal open={open} title={t("compliance.newHold")} okText={t("compliance.place")} onCancel={() => setOpen(false)} forceRender confirmLoading={busy}
+        onOk={() => void once(() => form.validateFields().then((v) => complianceApi.createHold(v)).then(() => { setOpen(false); return refresh(); }, (e: unknown) => {
           if (e instanceof Error) void message.error(errorText(t, e));
-        })}>
+        }))}>
         <Form form={form} layout="vertical" initialValues={{ scope: "USER" }}>
           <Form.Item name="name" label={t("compliance.name")} rules={[{ required: true }]}><Input /></Form.Item>
           <Form.Item name="scope" label={t("compliance.scope")}>
@@ -105,6 +107,7 @@ function Retention() {
   const rules = useQuery({ queryKey: ["retention"], queryFn: complianceApi.rules });
   const units = useQuery({ queryKey: ["admin-org-units"], queryFn: adminApi.orgUnits });
   const [editing, setEditing] = useState<Partial<Rule> | null>(null);
+  const [busy, once] = useOnce();
   const [form] = Form.useForm<Rule>();
   const action = Form.useWatch("action", form);
   const refresh = () => qc.invalidateQueries({ queryKey: ["retention"] });
@@ -115,7 +118,7 @@ function Retention() {
       {canEdit && <Button icon={<PlusOutlined />} onClick={() => { const r = { action: "DELETE_AFTER" as const, days: 365, isEnabled: true }; form.resetFields(); form.setFieldsValue(r); setEditing(r); }}>
         {t("compliance.newRule")}</Button>}
       <Table<Rule> rowKey="id" size="small" loading={rules.isPending} dataSource={rules.data ?? []} pagination={false} scroll={{ x: true }}
-        onRow={(r) => ({ onClick: () => { if (canEdit) { form.setFieldsValue(r); setEditing(r); } }, style: { cursor: canEdit ? "pointer" : undefined } })}
+        onRow={(r) => ({ onClick: () => { if (canEdit) { form.resetFields(); form.setFieldsValue(r); setEditing(r); } }, style: { cursor: canEdit ? "pointer" : undefined } })}
         columns={[
           { title: t("compliance.name"), dataIndex: "name" },
           { title: t("compliance.action"), render: (_, r) => t(`compliance.actions.${r.action}`, { days: r.days }) },
@@ -127,9 +130,9 @@ function Retention() {
             <Button size="small" type="text" icon={<DeleteOutlined />} aria-label={t("admin.delete")}
               onClick={(e) => { e.stopPropagation(); void complianceApi.deleteRule(r.id).then(refresh, fail); }} /> },
         ]} />
-      <Modal open={editing !== null} title={t("compliance.newRule")} okText={t("admin.save")} onCancel={() => setEditing(null)} forceRender
-        onOk={() => void form.validateFields().then((v) => complianceApi.saveRule({ ...v, id: editing?.id, query: v.query || null, orgUnitId: v.orgUnitId ?? null }))
-          .then(() => { setEditing(null); return refresh(); }, (e: unknown) => { if (e instanceof Error) fail(e); })}>
+      <Modal open={editing !== null} title={t("compliance.newRule")} okText={t("admin.save")} onCancel={() => setEditing(null)} forceRender confirmLoading={busy}
+        onOk={() => void once(() => form.validateFields().then((v) => complianceApi.saveRule({ ...v, id: editing?.id, query: v.query || null, orgUnitId: v.orgUnitId ?? null }))
+          .then(() => { setEditing(null); return refresh(); }, (e: unknown) => { if (e instanceof Error) fail(e); }))}>
         <Form form={form} layout="vertical">
           <Form.Item name="name" label={t("compliance.name")} rules={[{ required: true }]}><Input /></Form.Item>
           <Form.Item name="action" label={t("compliance.action")}>
@@ -154,12 +157,13 @@ function EDiscovery() {
   const canEdit = useCan(AdminPermission.ComplianceEdit);
   const [query, setQuery] = useState("");
   const [format, setFormat] = useState("MBOX");
-  const [result, setResult] = useState<{ items: Hit[]; count: number; countCapped: boolean } | null>(null);
+  const [result, setResult] = useState<{ of: string; items: Hit[]; count: number; countCapped: boolean } | null>(null);
+  const [exporting, once] = useOnce();
   const [busy, setBusy] = useState(false);
   const search = async () => {
     setBusy(true);
     try {
-      setResult(await complianceApi.search(query));
+      setResult({ of: query, ...(await complianceApi.search(query)) }); // exported is what is shown (BUG-639)
     } catch (e) {
       void message.error(errorText(t, e));
     } finally {
@@ -178,7 +182,7 @@ function EDiscovery() {
             {canEdit && result.count > 0 && (
               <>
                 <Select value={format} onChange={setFormat} aria-label={t("compliance.format")} options={[{ value: "MBOX", label: "mbox" }, { value: "EML", label: ".eml" }]} />
-                <Button type="primary" onClick={() => void complianceApi.exportSearch(query, format).then(() => void message.success(t("compliance.exportQueued")), (e: unknown) => void message.error(errorText(t, e)))}>
+                <Button type="primary" loading={exporting} onClick={() => void once(() => complianceApi.exportSearch(result.of, format).then(() => void message.success(t("compliance.exportQueued")), (e: unknown) => void message.error(errorText(t, e))))}>
                   {t("compliance.export")}</Button>
               </>
             )}

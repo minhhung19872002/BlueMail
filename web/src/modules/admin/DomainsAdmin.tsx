@@ -71,6 +71,7 @@ function DomainDrawer({ id, canEdit, onClose, onDelete }: { id: string; canEdit:
   const qc = useQueryClient();
   const [checking, setChecking] = useState(false);
   const data = useQuery({ queryKey: ["admin-domain", id], queryFn: () => adminApi.records(id, false) });
+  // null: not typed in yet; saving then keeps the address there is (BUG-641).
   const [catchAll, setCatchAll] = useState<string | null>(null);
   const fail = (e: unknown) => void message.error(e instanceof ApiError ? e.title : t("errors.generic"));
   const check = async () => {
@@ -131,7 +132,7 @@ function DomainDrawer({ id, canEdit, onClose, onDelete }: { id: string; canEdit:
               <Typography.Title level={5}>{t("admin.domains.catchAll")}</Typography.Title>
               <Space.Compact className="bm-full">
                 <Input defaultValue={d.catchAllTarget ?? ""} placeholder={t("admin.domains.catchAllHint")} aria-label={t("admin.domains.catchAll")} onChange={(e) => setCatchAll(e.target.value)} />
-                <Button onClick={() => void adminApi.catchAll(id, catchAll || null).then(() => void message.success(t("settings.saved")), fail)}>{t("admin.save")}</Button>
+                <Button onClick={() => void adminApi.catchAll(id, (catchAll ?? d.catchAllTarget)?.trim() || null).then(() => void message.success(t("settings.saved")), fail)}>{t("admin.save")}</Button>
               </Space.Compact>
             </>
           )}

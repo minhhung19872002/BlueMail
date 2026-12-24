@@ -5,6 +5,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { ApiError } from "../../api/client";
 import { adminApi, type PolicyValue, type RoutingRule } from "./adminApi";
+import { useOnce } from "../../useOnce";
 
 /** Policies by tenant and org unit, routing rules, inbox category rules (PROMPT 7.4). */
 export function PoliciesAdmin() {
@@ -78,6 +79,7 @@ function RoutingRules() {
   const direction = Form.useWatch("direction", form);
   const actionType = Form.useWatch(["action", "type"], form);
 
+  const [busy, once] = useOnce();
   const save = async () => {
     const v = await form.validateFields();
     try {
@@ -101,12 +103,13 @@ function RoutingRules() {
         <Typography.Title level={5}>{t("admin.routing.title")}</Typography.Title>
         <Button icon={<PlusOutlined />} onClick={() => {
           const empty: RuleForm = { id: "", name: "", direction: "INBOUND", condition: {}, action: { type: "BCC", address: "" }, isEnabled: true };
+          form.resetFields(); // setFieldsValue merges: the conditions of the rule looked at before stayed (BUG-640)
           form.setFieldsValue(empty);
           setEditing(empty);
         }}>{t("admin.routing.new")}</Button>
       </Space>
       <Table<RoutingRule> rowKey="id" size="small" pagination={false} loading={rules.isPending} dataSource={rules.data ?? []} scroll={{ x: true }}
-        onRow={(r) => ({ onClick: () => { form.setFieldsValue(r); setEditing(r); }, style: { cursor: "pointer" } })}
+        onRow={(r) => ({ onClick: () => { form.resetFields(); form.setFieldsValue(r); setEditing(r); }, style: { cursor: "pointer" } })}
         columns={[
           { title: t("admin.routing.name"), render: (_, r) => <span dir="auto">{r.name}</span> },
           { title: t("admin.routing.direction"), render: (_, r) => t(`admin.routing.dir.${r.direction}`) },
@@ -117,7 +120,7 @@ function RoutingRules() {
             <Button size="small" type="text" icon={<DeleteOutlined />} aria-label={t("admin.delete")}
               onClick={(e) => { e.stopPropagation(); void adminApi.deleteRoutingRule(r.id).then(refresh, fail); }} /> },
         ]} />
-      <Modal open={editing !== null} title={t("admin.routing.title")} onCancel={() => setEditing(null)} onOk={() => void save()} okText={t("admin.save")} forceRender>
+      <Modal open={editing !== null} title={t("admin.routing.title")} onCancel={() => setEditing(null)} onOk={() => void once(save)} confirmLoading={busy} okText={t("admin.save")} forceRender>
         <Form<RuleForm> form={form} layout="vertical">
           <Form.Item name="name" label={t("admin.routing.name")} rules={[{ required: true }]}><Input /></Form.Item>
           <Form.Item name="direction" label={t("admin.routing.direction")}>

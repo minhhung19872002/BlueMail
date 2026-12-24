@@ -517,9 +517,14 @@ public sealed class SaveVacationValidator : AbstractValidator<SaveVacationComman
         RuleFor(x => x.ExternalHtml).MaximumLength(100_000).WithErrorCode(ValidationCodes.TooLong);
         RuleFor(x => x).Must(x => x.StartAt is not null && x.EndAt is not null).When(x => x.Enabled && (x.BlockCalendar || x.DeclineInvitations))
             .WithErrorCode("vacation_block_needs_dates");
-        RuleFor(x => x.Html).NotEmpty().When(x => x.Enabled).WithErrorCode("vacation_no_message");
+        RuleFor(x => x.Html).Must(SaysSomething).When(x => x.Enabled).WithErrorCode("vacation_no_message");
+        RuleFor(x => x.ExternalHtml).Must(h => SaysSomething(h!)).When(x => x.Enabled && !x.OnlyOrganization && !string.IsNullOrEmpty(x.ExternalHtml)).WithErrorCode("vacation_no_message");
         RuleFor(x => x.EndAt).GreaterThan(x => x.StartAt).When(x => x.StartAt is not null && x.EndAt is not null).WithErrorCode("date_range_reversed");
     }
+
+    /// <summary>Words or a picture: an empty editor sends "&lt;p&gt;&lt;/p&gt;", and people got an empty answer (BUG-637).</summary>
+    private static bool SaysSomething(string html) =>
+        !string.IsNullOrWhiteSpace(html) && (html.Contains("<img", StringComparison.OrdinalIgnoreCase) || !string.IsNullOrWhiteSpace(BlueMail.Mime.HtmlToText.Convert(html)));
 }
 
 public sealed class SaveVacationHandler(BlueMailDbContext db, ICurrentUser me) : IRequestHandler<SaveVacationCommand, Unit>

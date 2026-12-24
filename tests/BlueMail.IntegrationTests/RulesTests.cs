@@ -1092,6 +1092,23 @@ public partial class RulesTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task An_auto_reply_needs_words()
+    {
+        // BUG-637: an empty editor sends "<p></p>", which was taken for a message: everybody got an empty answer.
+        using var api = await Client("somchai@bluemail.test");
+        Task<HttpResponseMessage> Save(string html, string? outside = null) => api.PutAsJsonAsync("/api/v1/mail/vacation", new { enabled = true, subject = "Away", html, externalHtml = outside });
+        foreach (var r in new[] { await Save("<p></p>"), await Save("<p>&nbsp;<br></p>"), await Save("<p>Away</p>", "<p></p>") })
+        {
+            r.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+            (await r.Content.ReadAsStringAsync()).Should().Contain("vacation_no_message");
+        }
+
+        (await Save("<p>Away</p>", "<p>Outside</p>")).EnsureSuccessStatusCode();
+        (await Save("<p><img src=\"data:image/png;base64,iVBORw0KGgo=\"></p>")).EnsureSuccessStatusCode();
+        (await api.PutAsJsonAsync("/api/v1/mail/vacation", new { enabled = false, subject = "", html = "<p></p>" })).EnsureSuccessStatusCode();
+    }
+
+    [Fact]
     public async Task Moving_out_of_trash_takes_the_mail_out_of_trash()
     {
         var tag = Guid.NewGuid().ToString("N")[..8];

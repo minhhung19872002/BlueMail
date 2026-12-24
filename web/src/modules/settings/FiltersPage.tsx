@@ -10,6 +10,7 @@ import { mailKeys } from "../mail/mailApi";
 import { userLabels } from "../mail/labels";
 import { hasAction, noActions, rulesApi, rulesKeys, type Filter, type FilterActions, type FilterJob } from "./rulesApi";
 import { useSaveSettings, useSettings } from "./settingsApi";
+import { useOnce } from "../../useOnce";
 
 /** Filters and blocked senders (PROMPT 6.8). Filters run on the server for every delivery. */
 export function FiltersPage() {
@@ -164,6 +165,7 @@ function FilterEditor({ value, onClose, onSaved }: { value: Editing; onClose: ()
     return () => { current = false; window.clearTimeout(h); };
   }, [edit.criteria, t]);
 
+  const [busy, once] = useOnce();
   const save = async () => {
     try {
       const id = await rulesApi.saveFilter({ ...edit, criteria: edit.criteria.trim() });
@@ -196,7 +198,7 @@ function FilterEditor({ value, onClose, onSaved }: { value: Editing; onClose: ()
   const verified = (forwarding.data?.addresses ?? []).filter((x) => x.verified);
 
   return (
-    <Modal open width="min(680px, 96vw)" title={edit.id ? t("filters.edit") : t("filters.new")} onCancel={saved ? onSaved : onClose} onOk={() => void save()}
+    <Modal open width="min(680px, 96vw)" title={edit.id ? t("filters.edit") : t("filters.new")} onCancel={saved ? onSaved : onClose} onOk={() => void once(save)} confirmLoading={busy}
       okText={t("filters.save")} okButtonProps={{ disabled: !edit.criteria.trim() || !hasAction(a) || job !== null }}>
       <Space direction="vertical" className="bm-full">
         <label htmlFor="filter-criteria">{t("filters.criteria")}</label>
