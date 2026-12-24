@@ -5,6 +5,7 @@ import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { api } from "../../api/client";
 import type { Me } from "../../api/types";
+import en from "../../i18n/locales/en.json";
 import { MeContext } from "../../session";
 import { ContactsPage } from "./ContactsPage";
 import "../../i18n";
@@ -43,5 +44,15 @@ describe("ContactsPage (BUG-635)", () => {
     open("UTC", 200);
     fireEvent.click(screen.getByText("Organisation directory"));
     expect(await screen.findByText(/Search by name to find the others/)).toBeTruthy();
+  }, 30_000);
+
+  it("asks before the whole address book is merged (BUG-656)", async () => {
+    const post = vi.spyOn(api, "post").mockImplementation((async () => 0) as typeof api.post);
+    open("UTC", 0);
+    fireEvent.click(await screen.findByText(en.contacts.mergeDuplicates));
+    await screen.findByText(en.contacts.mergeAsk);
+    expect(post).not.toHaveBeenCalled();
+    fireEvent.click(document.querySelector<HTMLElement>(".ant-modal-confirm-btns .ant-btn-dangerous")!);
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
   }, 30_000);
 });

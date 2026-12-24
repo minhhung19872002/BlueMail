@@ -4,6 +4,8 @@
     "titleUnread": "{count, plural, other {Hộp thư đến (#)}} · BlueMail"
   },
   "auth": {
+    "unsavedTitle": "Đăng xuất và mất phần chưa lưu?",
+    "unsavedBody": "Thư đang soạn chưa lưu được, hoặc thư viết lúc mất mạng chưa gửi đi. Đăng xuất sẽ xóa phần đó khỏi thiết bị này.",
     "callbackFailed": "Không hoàn tất được đăng nhập. Vui lòng thử lại.",
     "unreachable": "Không kết nối được dịch vụ đăng nhập. Vui lòng thử lại sau."
   },
@@ -989,6 +991,7 @@
     "export": "Xuất",
     "imported": "Đã thêm {created}, gộp {merged} vào liên hệ có sẵn.",
     "mergeDuplicates": "Gộp liên hệ trùng",
+    "mergeAsk": "Các liên hệ có chung địa chỉ email sẽ gộp thành một, giữ tên của liên hệ tạo trước. Không hoàn tác được.",
     "merged": "{count, plural, =0 {Không có liên hệ trùng} other {Đã gộp # liên hệ trùng}}",
     "none": "Chưa có liên hệ.",
     "noneOther": "Người bạn gửi thư sẽ hiện ở đây.",
@@ -1246,6 +1249,8 @@
     }
   },
   "admin": {
+    "ruleDeleteTitle": "Xóa quy tắc \"{name}\"?",
+    "ruleDeleteBody": "Quy tắc ngừng chạy ngay và không khôi phục được.",
     "title": "Quản trị",
     "add": "Thêm",
     "save": "Lưu",
@@ -1958,6 +1963,9 @@
     "releaseHint": "Thư người dùng đã xoá sẽ bị xoá hẳn sau đó.",
     "retentionIntro": "Tự xoá thư sau một thời gian, hoặc giữ mọi thư tối thiểu một thời gian (xoá sớm hơn chỉ ẩn khỏi người dùng).",
     "newRule": "Quy tắc lưu giữ",
+    "deleteAfterTitle": "Tự động xóa thư?",
+    "deleteAfterBody": "Thư cũ hơn thời hạn này trong các hộp thư đã chọn sẽ bị xóa vĩnh viễn từ lần chạy kế tiếp, không khôi phục được. Thư đang giữ pháp lý được giữ lại.",
+    "unknownUnit": "Đơn vị không còn tồn tại",
     "action": "Quy tắc",
     "days": "Số ngày",
     "actionNames": {

@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react";
-import { signOut } from "../auth/auth";
+import { useSignOut } from "./useSignOut";
 import { version } from "../../package.json";
 import { useLocation, useNavigate } from "react-router-dom";
 import { App, Button, Dropdown, Modal, Tooltip, Typography, type MenuProps } from "antd";
@@ -87,6 +87,7 @@ export function Ribbon({ onToggleFolders, onToggleMyDay, myDay }: { onToggleFold
   const none = !target;
 
   const ask = useAsk();
+  const leave = useSignOut();
   const run = async (action: MailAction, opts: { labelId?: string; snoozeUntil?: Date; leaves?: boolean } = {}) => {
     if (!target) return;
     if (action === "deleteForever" && !(await ask(t("mail.deleteForeverTitle"), t("mail.deleteForeverBody"), t("mail.deleteForever")))) return;
@@ -286,7 +287,7 @@ export function Ribbon({ onToggleFolders, onToggleMyDay, myDay }: { onToggleFold
           title: t("ribbon.aboutTitle"),
           content: <Typography.Paragraph>{t("ribbon.aboutBody", { version })}</Typography.Paragraph>,
         })} />
-        <Cmd icon={<LogoutOutlined />} label={t("nav.signOut")} onClick={() => void signOut()} />
+        <Cmd icon={<LogoutOutlined />} label={t("nav.signOut")} onClick={() => void leave()} />
       </Group>
     </>
   );

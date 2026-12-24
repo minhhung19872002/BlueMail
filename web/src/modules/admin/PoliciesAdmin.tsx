@@ -6,6 +6,7 @@ import { useTranslation } from "react-i18next";
 import { ApiError } from "../../api/client";
 import { adminApi, type PolicyValue, type RoutingRule } from "./adminApi";
 import { useOnce } from "../../useOnce";
+import { useAsk } from "../../useAsk";
 
 /** Policies by tenant and org unit, routing rules, inbox category rules (PROMPT 7.4). */
 export function PoliciesAdmin() {
@@ -79,6 +80,8 @@ function RoutingRules() {
   const direction = Form.useWatch("direction", form);
   const actionType = Form.useWatch(["action", "type"], form);
 
+  const ask = useAsk();
+  const remove = async (r: RoutingRule) => { if (await ask(t("admin.ruleDeleteTitle", { name: r.name }), t("admin.ruleDeleteBody"), t("admin.delete"))) await adminApi.deleteRoutingRule(r.id).then(refresh, fail); };
   const [busy, once] = useOnce();
   const save = async () => {
     const v = await form.validateFields();
@@ -118,7 +121,7 @@ function RoutingRules() {
           { title: t("admin.routing.enabled"), render: (_, r) => (r.isEnabled ? <Tag color="green">{t("admin.domains.yes")}</Tag> : <Tag>{t("admin.domains.no")}</Tag>) },
           { title: <span className="bm-visually-hidden">{t("common.actions")}</span>, render: (_, r) =>
             <Button size="small" type="text" icon={<DeleteOutlined />} aria-label={t("admin.delete")}
-              onClick={(e) => { e.stopPropagation(); void adminApi.deleteRoutingRule(r.id).then(refresh, fail); }} /> },
+              onClick={(e) => { e.stopPropagation(); void remove(r); }} /> },
         ]} />
       <Modal open={editing !== null} title={t("admin.routing.title")} onCancel={() => setEditing(null)} onOk={() => void once(save)} confirmLoading={busy} okText={t("admin.save")} forceRender>
         <Form<RuleForm> form={form} layout="vertical">

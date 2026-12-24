@@ -94,6 +94,7 @@ test("vCard import with nickname, manager and anniversary; export; merge duplica
     const merged = page.waitForResponse((r) => r.url().endsWith("/api/v1/contacts/merge-duplicates"));
     await expect(page.locator(".ant-dropdown:visible")).toHaveCount(0); // the Export menu closes after a choice (BUG-126)
     await page.getByRole("button", { name: "Gộp liên hệ trùng" }).click();
+    await page.locator(".ant-modal-confirm-btns .ant-btn-dangerous").click(); // it asks first (BUG-656)
     expect((await merged).ok()).toBeTruthy();
     await expect(page.getByText(/^Đã gộp \d+ liên hệ trùng$/)).toBeVisible();
     expect((await findContacts(page, email)).length).toBe(1);

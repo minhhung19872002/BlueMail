@@ -46,6 +46,8 @@ export function QuickStepsMenu({ rows, labels, onLeft }: { rows: Rows; labels: L
       else await qc.invalidateQueries({ queryKey: ["thread"] });
     } catch {
       message.error(t("errors.actionFailed"));
+      // The actions before the one that failed were done (BUG-657).
+      for (const queryKey of [mailKeys.lists, mailKeys.labels, ["thread"]]) void qc.invalidateQueries({ queryKey });
     }
   };
 

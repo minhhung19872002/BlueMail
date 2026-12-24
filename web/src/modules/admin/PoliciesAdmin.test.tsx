@@ -31,4 +31,16 @@ describe("routing rules", () => {
     expect(screen.queryByDisplayValue("boss@x.test")).toBeNull();
     expect(screen.queryByDisplayValue("archive@x.test")).toBeNull();
   }, 30_000);
+
+  it("asks before a rule is deleted (BUG-655)", async () => {
+    vi.spyOn(api, "get").mockImplementation((async (path: string) => (path.includes("routing") ? [rule] : [])) as typeof api.get);
+    const del = vi.spyOn(api, "delete").mockImplementation((async () => undefined) as typeof api.delete);
+    const me = { email: "me@x.test", locale: "en", timeZone: "UTC", hourCycle: null, weekStart: 1, permissions: Object.values(AdminPermission), domains: [] } as unknown as Me;
+    render(<MemoryRouter><QueryClientProvider client={new QueryClient()}><App><MeContext.Provider value={me}><PoliciesAdmin /></MeContext.Provider></App></QueryClientProvider></MemoryRouter>);
+    fireEvent.click((await screen.findByText("Old rule")).closest("tr")!.querySelector("button")!);
+    await screen.findAllByText(en.admin.ruleDeleteTitle.replace("{name}", "Old rule"));
+    expect(del).not.toHaveBeenCalled();
+    fireEvent.click(document.querySelector<HTMLElement>(".ant-modal-confirm-btns .ant-btn-dangerous")!);
+    await waitFor(() => expect(del).toHaveBeenCalledTimes(1));
+  }, 30_000);
 });

@@ -4,6 +4,8 @@
     "titleUnread": "{count, plural, one {Inbox (#)} other {Inbox (#)}} · BlueMail"
   },
   "auth": {
+    "unsavedTitle": "Sign out and lose changes?",
+    "unsavedBody": "A message you are writing could not be saved, or mail written without a connection has not gone out yet. Signing out removes it from this device.",
     "callbackFailed": "Sign-in could not be completed. Please try again.",
     "unreachable": "The sign-in service cannot be reached. Please try again later."
   },
@@ -989,6 +991,7 @@
     "export": "Export",
     "imported": "{created} added, {merged} merged into existing contacts.",
     "mergeDuplicates": "Merge duplicates",
+    "mergeAsk": "Contacts of yours that share an email address become one contact with the name of the oldest one. This cannot be undone.",
     "merged": "{count, plural, =0 {No duplicates found} one {# duplicate merged} other {# duplicates merged}}",
     "none": "No contacts yet.",
     "noneOther": "People you write to appear here.",
@@ -1246,6 +1249,8 @@
     }
   },
   "admin": {
+    "ruleDeleteTitle": "Delete the rule \"{name}\"?",
+    "ruleDeleteBody": "It stops working at once and cannot be restored.",
     "title": "Administration",
     "add": "Add",
     "save": "Save",
@@ -1958,6 +1963,9 @@
     "releaseHint": "Mail the users have deleted will then be removed for good.",
     "retentionIntro": "Delete mail after a period, or keep all mail for a minimum period (deleting earlier only hides it from the user).",
     "newRule": "Retention rule",
+    "deleteAfterTitle": "Delete mail automatically?",
+    "deleteAfterBody": "Mail older than this in the chosen mailboxes is deleted for good, starting with the next run. It cannot be restored. Mail on legal hold is kept.",
+    "unknownUnit": "A unit that no longer exists",
     "action": "Rule",
     "days": "Days",
     "actionNames": {

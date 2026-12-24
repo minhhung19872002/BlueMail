@@ -12,11 +12,11 @@ import { useTranslation } from "react-i18next";
 import { api } from "../api/client";
 import { failureText } from "../api/failure";
 import type { Labels } from "../api/types";
-import { signOut } from "../auth/auth";
+import { useSignOut } from "./useSignOut";
 import { FeedbackDialog, feedbackEvent } from "./FeedbackDialog";
 import { bytes } from "../format";
 import { countFor, labelPalette, systemViews, userLabels } from "../modules/mail/labels";
-import { act, emptyOwnTrash, createLabel, deleteLabel, mailKeys, type Rows } from "../modules/mail/mailApi";
+import { act, createLabel, deleteLabel, mailKeys, type Rows } from "../modules/mail/mailApi";
 import { dragType } from "../modules/mail/ConversationList";
 import { useMailboxLive } from "../modules/mail/realtime";
 import { SearchBox } from "../modules/mail/SearchBox";
@@ -93,6 +93,7 @@ export function AppShell() {
   const vacation = useQuery({ queryKey: rulesKeys.vacation, queryFn: rulesApi.vacation });
   const settings = useSettings();
   const saveSettings = useSaveSettings();
+  const leave = useSignOut();
   const [newLabel, setNewLabel] = useState<string | null>(null);
   const [newColor, setNewColor] = useState<string | null>(null);
   const [newFolder, setNewFolder] = useState(false);
@@ -352,11 +353,7 @@ export function AppShell() {
       { key: "signout", icon: <LogoutOutlined />, label: t("nav.signOut") },
     ],
     onClick: ({ key }) => {
-      if (key === "signout") {
-        // Outlook "Empty my Deleted Items folder when signing out": the background job deletes Trash forever, then sign-out.
-        const empty = settings?.emptyTrashOnSignOut ? emptyOwnTrash().catch(() => undefined) : Promise.resolve();
-        void empty.then(() => signOut());
-      }
+      if (key === "signout") void leave();
       else if (key === "notify") void Notification.requestPermission();
       else if (key === "feedback") window.dispatchEvent(new Event(feedbackEvent));
       // Quick switches change the account settings (server), which every device follows.

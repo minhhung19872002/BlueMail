@@ -6,6 +6,7 @@ import { useTranslation } from "react-i18next";
 import { ApiError } from "../../api/client";
 import { pickerToday } from "../../picker";
 import { useUserFormat } from "../../session";
+import { useAsk } from "../../useAsk";
 import { useCompose } from "../compose/composeStore";
 import { emptyDraft } from "../compose/composeApi";
 import { useNavigate, useSearchParams } from "react-router-dom";
@@ -46,6 +47,7 @@ function ContactList({ other, favorites = false }: { other: boolean; favorites?:
   const { message, modal } = App.useApp();
   const qc = useQueryClient();
   const openCompose = useCompose((s) => s.open);
+  const ask = useAsk();
   // "Open contact" from a birthday on the calendar arrives as ?q=name.
   const [params] = useSearchParams();
   const [q, setQ] = useState(other ? "" : params.get("q") ?? "");
@@ -86,6 +88,11 @@ function ContactList({ other, favorites = false }: { other: boolean; favorites?:
       fail(e);
     }
     return false;
+  };
+
+  const merge = async () => {
+    if (!(await ask(t("contacts.mergeDuplicates"), t("contacts.mergeAsk"), t("contacts.mergeDuplicates")))) return;
+    await contactsApi.mergeDuplicates().then(async (n) => { message.success(t("contacts.merged", { count: n })); await refresh(); }, fail);
   };
 
   const newGroup = () => {
@@ -143,7 +150,7 @@ function ContactList({ other, favorites = false }: { other: boolean; favorites?:
               <Button icon={<DownloadOutlined />}>{t("contacts.export")}</Button>
             </Dropdown>
             <ContactSharing />
-            <Button icon={<MergeCellsOutlined />} onClick={() => void contactsApi.mergeDuplicates().then(async (n) => { message.success(t("contacts.merged", { count: n })); await refresh(); }, fail)}>
+            <Button icon={<MergeCellsOutlined />} onClick={() => void merge()}>
               {t("contacts.mergeDuplicates")}
             </Button>
           </>

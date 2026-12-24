@@ -5,6 +5,7 @@ import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { api } from "../../api/client";
 import type { Me } from "../../api/types";
+import en from "../../i18n/locales/en.json";
 import { MeContext } from "../../session";
 import { AdminPermission } from "../../modules/admin/adminApi";
 import { ComplianceAdmin } from "./ComplianceAdmin";
@@ -29,5 +30,44 @@ describe("eDiscovery", () => {
     fireEvent.change(box, { target: { value: "from:an@x.test subject:gia" } });
     fireEvent.click(screen.getByText("Export with manifest"));
     await waitFor(() => expect(post).toHaveBeenCalledWith("/api/v1/admin/compliance/ediscovery/export", { query: "from:an@x.test", format: "MBOX" }));
+  }, 30_000);
+});
+
+describe("retention rules", () => {
+  const show = async (rule: object) => {
+    vi.spyOn(api, "get").mockImplementation((async (path: string) => (path.endsWith("/retention") ? [{ id: "r1", name: "Old mail", action: "DELETE_AFTER", days: 365, query: null, orgUnitId: null,
+      isEnabled: true, lastRunAt: null, lastRunDeleted: 0, ...rule }] : [])) as typeof api.get);
+    const put = vi.spyOn(api, "put").mockImplementation((async () => "r1") as typeof api.put);
+    const del = vi.spyOn(api, "delete").mockImplementation((async () => undefined) as typeof api.delete);
+    const me = { email: "me@x.test", locale: "en", timeZone: "UTC", hourCycle: null, weekStart: 1, permissions: Object.values(AdminPermission), domains: [] } as unknown as Me;
+    render(<MemoryRouter><QueryClientProvider client={new QueryClient()}><App><MeContext.Provider value={me}><ComplianceAdmin /></MeContext.Provider></App></QueryClientProvider></MemoryRouter>);
+    fireEvent.click(screen.getByText(en.compliance.retention));
+    return { put, del, row: (await screen.findByText("Old mail")).closest("tr")! };
+  };
+  const yes = () => fireEvent.click(document.querySelector<HTMLElement>(".ant-modal-confirm-btns .ant-btn-dangerous")!);
+
+  it("asks before a rule is deleted (BUG-655)", async () => {
+    const { del, row } = await show({});
+    fireEvent.click(row.querySelector("button")!);
+    await screen.findAllByText(en.admin.ruleDeleteTitle.replace("{name}", "Old mail"));
+    expect(del).not.toHaveBeenCalled();
+    yes();
+    await waitFor(() => expect(del).toHaveBeenCalledTimes(1));
+  }, 30_000);
+
+  it("asks before a rule starts to delete mail for good (BUG-655)", async () => {
+    const { put, row } = await show({});
+    fireEvent.click(row);
+    fireEvent.click(await screen.findByText(en.admin.save));
+    await screen.findAllByText(en.compliance.deleteAfterTitle);
+    expect(put).not.toHaveBeenCalled();
+    yes();
+    await waitFor(() => expect(put).toHaveBeenCalledTimes(1));
+  }, 30_000);
+
+  it("a rule of a unit that is gone is not shown as one for everybody (BUG-655)", async () => {
+    const { row } = await show({ orgUnitId: "u9" });
+    await waitFor(() => expect(row.textContent).toContain(en.compliance.unknownUnit));
+    expect(row.textContent).not.toContain(en.admin.policies.wholeOrg);
   }, 30_000);
 });

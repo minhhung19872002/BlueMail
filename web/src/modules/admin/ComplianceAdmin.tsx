@@ -11,6 +11,7 @@ import { AdminPermission, adminApi } from "./adminApi";
 import { CloudMigration } from "./CloudMigration";
 import { UserPicker } from "./UserPicker";
 import { useOnce } from "../../useOnce";
+import { useAsk } from "../../useAsk";
 
 // Compliance (PROMPT 7.5): legal holds, retention, eDiscovery and exports; migration (7.7): imports for users.
 
@@ -109,9 +110,19 @@ function Retention() {
   const [editing, setEditing] = useState<Partial<Rule> | null>(null);
   const [busy, once] = useOnce();
   const [form] = Form.useForm<Rule>();
+  const ask = useAsk();
   const action = Form.useWatch("action", form);
   const refresh = () => qc.invalidateQueries({ queryKey: ["retention"] });
   const fail = (e: unknown) => void message.error(errorText(t, e));
+  const remove = async (r: Rule) => { if (await ask(t("admin.ruleDeleteTitle", { name: r.name }), t("admin.ruleDeleteBody"), t("admin.delete"))) await complianceApi.deleteRule(r.id).then(refresh, fail); };
+  const save = async () => {
+    const v = await form.validateFields();
+    // It deletes for good, by default everybody's mail (BUG-655).
+    if (v.action === "DELETE_AFTER" && v.isEnabled && !(await ask(t("compliance.deleteAfterTitle"), t("compliance.deleteAfterBody"), t("admin.save")))) return;
+    await complianceApi.saveRule({ ...v, id: editing?.id, query: v.query || null, orgUnitId: v.orgUnitId ?? null });
+    setEditing(null);
+    await refresh();
+  };
   return (
     <>
       <Typography.Paragraph type="secondary">{t("compliance.retentionIntro")}</Typography.Paragraph>
@@ -123,16 +134,16 @@ function Retention() {
           { title: t("compliance.name"), dataIndex: "name" },
           { title: t("compliance.action"), render: (_, r) => t(`compliance.actions.${r.action}`, { days: r.days }) },
           { title: t("compliance.query"), render: (_, r) => (r.query ? <code className="bm-query">{r.query}</code> : t("compliance.allMail")) },
-          { title: t("admin.users.orgUnit"), render: (_, r) => units.data?.find((o) => o.id === r.orgUnitId)?.name ?? t("admin.policies.wholeOrg") },
+          { title: t("admin.users.orgUnit"), render: (_, r) => !r.orgUnitId ? t("admin.policies.wholeOrg")
+            : units.data ? units.data.find((o) => o.id === r.orgUnitId)?.name ?? t("compliance.unknownUnit") : "…" },
           { title: t("compliance.lastRun"), render: (_, r) => (r.lastRunAt ? t("compliance.lastRunValue", { at: dateTime(r.lastRunAt, fmt), count: r.lastRunDeleted }) : "—") },
           { title: t("admin.routing.enabled"), render: (_, r) => (r.isEnabled ? <Tag color="green">{t("admin.domains.yes")}</Tag> : <Tag>{t("admin.domains.no")}</Tag>) },
           { title: <span className="bm-visually-hidden">{t("common.actions")}</span>, render: (_, r) => canEdit &&
             <Button size="small" type="text" icon={<DeleteOutlined />} aria-label={t("admin.delete")}
-              onClick={(e) => { e.stopPropagation(); void complianceApi.deleteRule(r.id).then(refresh, fail); }} /> },
+              onClick={(e) => { e.stopPropagation(); void remove(r); }} /> },
         ]} />
       <Modal open={editing !== null} title={t("compliance.newRule")} okText={t("admin.save")} onCancel={() => setEditing(null)} forceRender confirmLoading={busy}
-        onOk={() => void once(() => form.validateFields().then((v) => complianceApi.saveRule({ ...v, id: editing?.id, query: v.query || null, orgUnitId: v.orgUnitId ?? null }))
-          .then(() => { setEditing(null); return refresh(); }, (e: unknown) => { if (e instanceof Error) fail(e); }))}>
+        onOk={() => void once(() => save().catch((e: unknown) => { if (e instanceof Error) fail(e); }))}>
         <Form form={form} layout="vertical">
           <Form.Item name="name" label={t("compliance.name")} rules={[{ required: true }]}><Input /></Form.Item>
           <Form.Item name="action" label={t("compliance.action")}>

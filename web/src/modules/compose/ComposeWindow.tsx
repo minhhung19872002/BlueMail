@@ -33,6 +33,7 @@ import { DraftSaver } from "./draftSaver";
 import { useDraftState } from "./useDraftState";
 import { SmimeButtons, SmimeRecipientsWarning } from "./SmimeCompose";
 import { useOnce } from "../../useOnce";
+import { watchUnsaved } from "./unsaved";
 import { DriveAttachButton, driveErrorText, driveLinkHtml, driveShareProblems, uploadFromDrive } from "./DriveAttach";
 
 const linkThreshold = 25 * 1024 * 1024;
@@ -149,6 +150,13 @@ export function ComposeWindow({ w }: { w: ComposeWindowState }) {
     }, 3000);
     return () => window.clearInterval(h);
   }, [save, saver]);
+
+  const onItsWay = useRef(false);
+  onItsWay.current = uploading.length > 0 || driveCopying > 0;
+  useEffect(() => watchUnsaved(w.key, {
+    any: () => saver.dirty || onItsWay.current,
+    save: async () => (await saver.finish(latest)) && !onItsWay.current,
+  }), [w.key, saver, latest]);
 
   const onImage = useCallback(async (file: File) => {
     return new Promise<{ id: string; url: string } | null>((resolve) => {

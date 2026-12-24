@@ -20,6 +20,7 @@
 - Sau BUG-250..258: fuzz `smtp` 60 giây (seed 20261221), `imap` và `dkim` 90 giây (seed 20261222) sạch; interop DKIM với dkimpy 10/10.
 - Fuzz 17 đích × 240 giây với seed 20261221 sạch (2026-12-21, sau BUG-360..366, gồm MX đổi thứ tự feedback).
 - Fuzz 17 đích × 30 giây với seed 20261220 sạch (2026-12-20); e2e đủ bộ (trừ org-apps, migration-real) xanh ở 1366/375 px sau react-router 7.
+- BUG-655..659: hỏi trước khi xoá quy tắc, bật tự xoá thư, gộp danh bạ; rời trang hay đăng xuất không làm mất thư đang soạn; hai nút Đăng xuất làm như nhau.
 - BUG-643..654: quyền hộp thư chung không ghi đè nhau; web nói rõ lý do từ chối; hỏi lại trước việc không lấy lại được; tổ chức bị tạm khoá không dùng được web; hết vòng lặp đăng nhập khi hộp thư bị khoá; Ctrl+Enter chỉ gửi một lần; địa chỉ còn trong ô không bị bỏ sót; sửa cả chuỗi họp không làm mất các buổi trước.
 - BUG-637..642: trả lời vắng mặt phải có nội dung; hộp thoại chỉ lưu một lần; eDiscovery xuất đúng kết quả đang xem; quy tắc định tuyến mới bắt đầu trống; catch-all không bị xoá khi lưu; hàng đợi chỉ huỷ thư đang thấy.
 - BUG-625..636: xoá là xoá: thư đã xoá không quay lại từ Tạm ẩn, không được gửi theo hẹn giờ, không còn ở Đã gửi/Nháp/nhãn, không hiện trong cuộc trò chuyện; bộ lọc và báo thư rác không đụng tới thư mình viết. Việc cần làm: không tạo trùng, giao việc kèm thay đổi vừa gõ.
