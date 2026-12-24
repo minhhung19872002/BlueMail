@@ -1,3 +1,4 @@
+import i18n from "i18next";
 import { claimsDemand, requestHeaders, signIn } from "../auth/auth";
 import { config } from "../config";
 import { offlineMail } from "../offline/instance";
@@ -37,7 +38,7 @@ interface Problem {
 /** Offline mail (D32): the answer from this device's copy, or "offline" when the copy does not hold it. */
 async function fromCopy<T>(method: string, path: string, body: unknown): Promise<T> {
   const value = method === "GET" ? await offlineMail.read(path) : await offlineMail.write(method, path, body);
-  if (value === undefined) throw new ApiError(0, "offline", "");
+  if (value === undefined) throw new ApiError(0, "offline", i18n.t("offline.needsConnection")); // shown as it is by many pages: an empty notice before (BUG-603)
   return value as T;
 }
 

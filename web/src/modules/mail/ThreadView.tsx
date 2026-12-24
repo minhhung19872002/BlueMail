@@ -75,7 +75,7 @@ export function ThreadView({ threadId, labels, systemKey, onClose }: Props) {
       void act({ action: "markRead", threadIds: [threadId] }).then(() => {
         void qc.invalidateQueries({ queryKey: mailKeys.lists });
         void qc.invalidateQueries({ queryKey: mailKeys.labels });
-      });
+      }, () => undefined); // by itself, and often of a conversation just deleted: nothing to tell
     };
     if (markMode === "IMMEDIATE") {
       mark();

@@ -10,6 +10,7 @@ import {
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { api } from "../api/client";
+import { failureText } from "../api/failure";
 import type { Labels } from "../api/types";
 import { signOut } from "../auth/auth";
 import { FeedbackDialog, feedbackEvent } from "./FeedbackDialog";
@@ -310,8 +311,8 @@ export function AppShell() {
       setNewLabel(null);
       setNewColor(null);
       await qc.invalidateQueries({ queryKey: mailKeys.labels });
-    } catch {
-      message.error(t("mail.labelExists"));
+    } catch (e) {
+      message.error(failureText(e, t));
     }
   };
 

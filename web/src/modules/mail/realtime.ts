@@ -63,7 +63,7 @@ export function useMailboxLive(): void {
     conn.on("mailboxChanged", (e: { mailboxId: string; kind: string }) => {
       const own = e.mailboxId !== mailboxId;
       if (own && e.kind === "message.added") announce();
-      if (own === (mailboxId === null)) void catchUp();
+      if (own === (mailboxId === null)) void catchUp().catch(() => undefined); // the next event, or the next page, brings it
     });
     conn.onreconnected(async () => {
       await subscribe();

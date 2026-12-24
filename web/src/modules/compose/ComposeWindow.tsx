@@ -14,6 +14,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import dayjs, { type Dayjs } from "dayjs";
 import { api, ApiError } from "../../api/client";
+import { failureText } from "../../api/failure";
 import { uploadFile, type UploadHandle } from "../../api/uploads";
 import { bytes, dateTime } from "../../format";
 import { useMe, useUserFormat } from "../../session";
@@ -225,8 +226,9 @@ export function ComposeWindow({ w }: { w: ComposeWindowState }) {
           notification.destroy(r.outgoingId);
           open({ draftId: draft, mailboxId: w.mailboxId });
           await qc.invalidateQueries({ queryKey: mailKeys.lists });
-        } catch {
-          message.error(t("compose.tooLateToUndo"));
+        } catch (e) {
+          // The server says when it is too late; anything else (no connection) is not that: the message may still be waiting (BUG-602).
+          message.error(failureText(e, t));
         }
       };
       notification.open({
@@ -272,9 +274,13 @@ export function ComposeWindow({ w }: { w: ComposeWindowState }) {
     close(w.key);
     const draftId = await saver.discard();
     if (draftId) {
-      await mine.discard(draftId).catch(() => undefined);
+      const deleted = await mine.discard(draftId).then(() => true, () => false);
       await qc.invalidateQueries({ queryKey: mailKeys.lists });
       await qc.invalidateQueries({ queryKey: mailKeys.labels });
+      if (!deleted) {
+        message.error(t("compose.discardFailed"));
+        return;
+      }
     }
     message.info(t("compose.discarded"));
   };

@@ -15,6 +15,7 @@ import { antdTheme, applyCssVariables, type Mode } from "./theme/tokens";
 import { useUi } from "./store/ui";
 import { MeContext } from "./session";
 import { AppShell } from "./layout/AppShell";
+import { UnhandledFailures } from "./layout/UnhandledFailures";
 import { PartBoundary } from "./layout/PartBoundary";
 import { MailboxPage } from "./modules/mail/MailboxPage";
 
@@ -137,6 +138,7 @@ export function App() {
   return (
     <ConfigProvider theme={themeConfig} locale={antdLocales[lang] ?? enUS} direction={dir}>
       <AntApp>
+        <UnhandledFailures />
         <PartBoundary>
         <Suspense fallback={<Spin fullscreen />}>
         <Routes>

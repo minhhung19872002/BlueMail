@@ -6,6 +6,8 @@ import { useMailbox } from "../store/mailbox";
 import { useCompose } from "../modules/compose/composeStore";
 import { composeApi, emptyDraft } from "../modules/compose/composeApi";
 import { emptyOwnTrash } from "../modules/mail/mailApi";
+import "../i18n";
+import { offlineMail } from "../offline/instance";
 import { api, network } from "./client";
 
 const calls: string[] = [];
@@ -52,5 +54,16 @@ describe("calls while a shared mailbox is open", () => {
     await emptyOwnTrash();
     expect(calls).toEqual(["GET /api/v1/mail/labels", "POST /api/v1/mail/bulk-jobs"]);
     expect(body).toHaveBeenCalledWith({ action: "deleteForever", scopeLabelId: "own-trash" });
+  });
+});
+
+describe("calls without a connection", () => {
+  it("what the offline copy cannot do says so instead of an empty notice (BUG-603)", async () => {
+    vi.stubGlobal("fetch", () => Promise.reject(new TypeError("Failed to fetch")));
+    vi.spyOn(offlineMail, "usable", "get").mockReturnValue(true);
+    vi.spyOn(offlineMail, "write").mockResolvedValue(undefined);
+    await expect(api.post("/api/v1/mail/signatures", {})).rejects.toMatchObject({ code: "offline", title: "This needs a connection. You are offline." });
+    vi.restoreAllMocks();
+    offlineMail.setOffline(false);
   });
 });

@@ -3,6 +3,7 @@ import { App, Button, Card, Checkbox, Empty, Input, List, Modal, Space, Tabs, Ty
 import { DeleteOutlined, EditOutlined, PlusOutlined } from "@ant-design/icons";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
+import { failureText } from "../../api/failure";
 import { composeApi, type Signature, type Template } from "../compose/composeApi";
 import { MailEditor } from "../compose/LazyMailEditor";
 
@@ -36,8 +37,8 @@ function Signatures() {
       setEdit(null);
       await qc.invalidateQueries({ queryKey: ["signatures"] });
       message.success(t("signatures.saved"));
-    } catch {
-      message.error(t("signatures.nameTaken"));
+    } catch (e) {
+      message.error(failureText(e, t));
     }
   };
 
@@ -88,8 +89,8 @@ function Templates() {
       setEdit(null);
       await qc.invalidateQueries({ queryKey: ["templates"] });
       message.success(t("signatures.saved"));
-    } catch {
-      message.error(t("signatures.nameTaken"));
+    } catch (e) {
+      message.error(failureText(e, t));
     }
   };
 
