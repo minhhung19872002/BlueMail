@@ -1493,14 +1493,25 @@ public class CalendarTests(StackFixture stack)
         })).EnsureSuccessStatusCode();
         try
         {
-            async Task Invite(string title, DateTimeOffset start) => await Data(await lucas.PostAsJsonAsync("/api/v1/calendar/events", new
+            async Task Invite(string title, DateTimeOffset start, string? recurrenceRule = null) => await Data(await lucas.PostAsJsonAsync("/api/v1/calendar/events", new
             {
-                summary = title, start, end = start.AddHours(1), allDay = false, timeZone = "UTC",
+                summary = title, start, end = start.AddHours(1), allDay = false, timeZone = "UTC", recurrenceRule,
                 attendees = new[] { new { name = "Olivia", address = "olivia@acme.test" } }, reminderMinutes = (int?)null,
             }));
 
             await Invite("During " + tag, new DateTimeOffset(away.AddDays(1).AddHours(9), TimeSpan.Zero));
             await LatestMessage(lucas, "Declined: During " + tag);
+
+            // BUG-724: a series that goes on after the period was declined as a whole; one that ends within it still is.
+            foreach (var (title, rule) in new[] { ("Weekly", "FREQ=WEEKLY;COUNT=10"), ("Endless", "FREQ=WEEKLY") })
+            {
+                await Invite($"{title} {tag}", new DateTimeOffset(away.AddDays(1).AddHours(11), TimeSpan.Zero), rule);
+                var series = await LatestMessage(olivia, $"Invitation: {title} {tag}");
+                (await Data(await olivia.GetAsync($"/api/v1/mail/messages/{series}/invite"))).GetProperty("myResponse").ValueKind.Should().Be(JsonValueKind.Null, title);
+            }
+
+            await Invite("Daily " + tag, new DateTimeOffset(away.AddDays(1).AddHours(12), TimeSpan.Zero), "FREQ=DAILY;COUNT=3");
+            await LatestMessage(lucas, "Declined: Daily " + tag);
 
             // An invitation that names Lucas as organizer but comes from Priya gets no answer: it would go to Lucas,
             // who never sent it (BUG-184).

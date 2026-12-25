@@ -79,6 +79,11 @@ public sealed class AwayDecliner(BlueMailDbContext db, PgMailStore store, Calend
             return;
         }
 
+        if (GoesOnAfter(meeting.Event, until))
+        {
+            return; // a week away said No to a whole year of meetings (BUG-724): the person answers
+        }
+
         if (meeting.Sender is null || !meeting.Sender.Equals(meeting.Event.Organizer?.Address, StringComparison.OrdinalIgnoreCase))
         {
             return; // the answer goes to the organizer: never to an address the sender only named (BUG-184)
@@ -110,6 +115,23 @@ public sealed class AwayDecliner(BlueMailDbContext db, PgMailStore store, Calend
         {
             await db.Database.CloseConnectionAsync();
         }
+    }
+
+    /// <summary>Whether a series has meetings after the away period; a rule that cannot be read counts as one that has.</summary>
+    private static bool GoesOnAfter(Calendar.CalendarEvent e, DateTimeOffset until)
+    {
+        if (e.RecurrenceRule is null || e.Start is not { } start)
+        {
+            return false;
+        }
+
+        if (Calendar.RecurrenceRule.Parse(e.RecurrenceRule) is not { } rule || (rule.Until is null && rule.Count is null))
+        {
+            return true;
+        }
+
+        return Calendar.Recurrence.Expand(start, (e.End ?? start) - start, rule, Calendar.CalendarLimits.SeriesZone(e.TimeZone, e.AllDay),
+            until, until.AddYears(50), e.ExceptionDates).Any(at => at >= until);
     }
 
     private async Task DeclineLockedAsync(MailboxAccess access, Guid mailboxId, Guid messageId, Calendar.CalendarEvent e, HashSet<string> mine,
