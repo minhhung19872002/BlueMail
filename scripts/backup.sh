@@ -29,8 +29,21 @@ main() {
   started=$(date +%s)
 
   echo "1/3 PostgreSQL -> $dir/bluemail.dump"
-  MSYS_NO_PATHCONV=1 $compose exec -T postgres pg_dump -U "$(value BM_DB_USER)" -d bluemail -Fc -Z 6 > "$dir/bluemail.dump"
-  [ -s "$dir/bluemail.dump" ] || { echo "pg_dump produced nothing" >&2; exit 1; }
+  # The end of what `docker exec` writes can be missing while it answers 0 (a busy machine), and a dump without its end cannot be
+  # restored. Read to the end here (--list reads only the beginning), and written again when it is cut (BUG-736).
+  tries=0
+  until MSYS_NO_PATHCONV=1 $compose exec -T postgres pg_dump -U "$(value BM_DB_USER)" -d bluemail -Fc -Z 6 > "$dir/bluemail.dump.partial" \
+    && [ -s "$dir/bluemail.dump.partial" ] \
+    && MSYS_NO_PATHCONV=1 $compose exec -T postgres pg_restore -f /dev/null < "$dir/bluemail.dump.partial"; do
+    tries=$((tries + 1))
+    if [ "$tries" -ge 3 ]; then
+      rm -rf "$dir"
+      echo "no readable database dump after $tries tries; earlier backups are kept" >&2
+      exit 1
+    fi
+    echo "the dump cannot be read to its end, trying again" >&2
+  done
+  mv "$dir/bluemail.dump.partial" "$dir/bluemail.dump"
 
   echo "2/3 S3 buckets -> $dir/s3"
   # The S3 keys go to rclone in a file only the owner reads, never on a command line (`ps` shows those to everyone, BUG-421).
@@ -58,14 +71,18 @@ main() {
     for bucket in $BUCKETS; do
       echo "objects_$bucket=$(find "$dir/s3/$bucket" -type f 2>/dev/null | wc -l | tr -d ' ')"
     done
-  } > "$dir/manifest.txt"
+  } > "$dir/manifest.txt.partial"
+  mv "$dir/manifest.txt.partial" "$dir/manifest.txt"
   cat "$dir/manifest.txt"
 
-  # Retention: keep the newest $keep backups.
-  ls -1d "$root"/*/ 2>/dev/null | sort -r | tail -n +"$((keep + 1))" | while read -r old; do
+  # Retention: keep the newest $keep complete backups (the manifest is written last). One that failed halfway counted as well, and
+  # a few of them pushed the good ones out (BUG-736). Other folders are not ours.
+  ls -1d "$root"/[0-9]*T[0-9]*Z/manifest.txt 2>/dev/null | sed 's|/manifest.txt$||' | sort -r | tail -n +"$((keep + 1))" | while read -r old; do
     echo "removing old backup $old"
     rm -rf "$old"
   done
+  # What failed runs left takes room too; a day old, so never one that is running now.
+  find "$root" -mindepth 1 -maxdepth 1 -type d -name '[0-9]*T[0-9]*Z' -mmin +1440 ! -exec test -e '{}/manifest.txt' ';' -exec rm -rf '{}' +
 }
 
 main "$@"

@@ -75,8 +75,9 @@ public sealed class MxSpamFilter(BlueMailDbContext db, BayesStore bayes, DnsblCh
 
     private Task<bool> SeenDomainAsync(Guid tenant, string domain, CancellationToken ct)
     {
+        // Addresses are stored as written: "an@Partner.TEST" was new every time (BUG-735). lower() is also what the index holds.
         var suffix = "@" + domain;
-        return db.Messages.IgnoreQueryFilters().AsNoTracking().AnyAsync(m => m.TenantId == tenant && m.FromAddr != null && m.FromAddr.EndsWith(suffix), ct);
+        return db.Messages.IgnoreQueryFilters().AsNoTracking().AnyAsync(m => m.TenantId == tenant && m.FromAddr != null && m.FromAddr.ToLower().EndsWith(suffix), ct);
     }
 
     /// <summary>Reputation: the mailbox sent mail to this address before (PROMPT 2.3 "người dùng đã từng trả lời").</summary>
@@ -93,13 +94,11 @@ public sealed class MxSpamFilter(BlueMailDbContext db, BayesStore bayes, DnsblCh
               SELECT 1 FROM mail.messages m JOIN mail.message_labels ml ON ml.tenant_id = m.tenant_id AND ml.message_id = m.id
               JOIN mail.labels l ON l.id = ml.label_id
               WHERE m.tenant_id = @t AND m.mailbox_id = @mb AND l.system_key = 'SENT' AND m.expunged_at IS NULL
-                AND (m.to_addrs @> @a OR m.cc_addrs @> @a OR m.to_addrs @> @b OR m.cc_addrs @> @b))
+                AND EXISTS (SELECT 1 FROM jsonb_array_elements(m.to_addrs || m.cc_addrs) r WHERE lower(r->>'address') = @a))
             """, c);
         cmd.Parameters.AddWithValue("t", tenant);
         cmd.Parameters.AddWithValue("mb", mailbox);
-        // Addresses are stored as written; compare the original and the lower-case form.
-        cmd.Parameters.Add(new NpgsqlParameter("a", NpgsqlTypes.NpgsqlDbType.Jsonb) { Value = JsonSerializer.Serialize(new[] { new { address = address.ToLowerInvariant() } }) });
-        cmd.Parameters.Add(new NpgsqlParameter("b", NpgsqlTypes.NpgsqlDbType.Jsonb) { Value = JsonSerializer.Serialize(new[] { new { address } }) });
+        cmd.Parameters.AddWithValue("a", address.ToLowerInvariant()); // what I typed as "Nguyen.An@…" is the same person (BUG-735)
         return (bool)(await cmd.ExecuteScalarAsync(ct))!;
     }
 

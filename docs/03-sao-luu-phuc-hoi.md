@@ -21,7 +21,10 @@ sh scripts/backup.sh deploy/.env /srv/backups      # BM_BACKUP_KEEP=7 mặc đ�
 Kịch bản dump CSDL **trước**, rồi chép các bucket. Thứ tự này an toàn vì đối tượng S3 chỉ bị xoá rất lâu sau khi không
 còn hàng nào trỏ tới (docs/00 D22): mọi đối tượng mà bản dump nhắc tới vẫn còn khi chép. Mỗi bản sao lưu là một thư mục
 `<thời điểm UTC>/` gồm `bluemail.dump`, `s3/<bucket>/…`, `manifest.txt` (phiên bản, thời gian, số đối tượng). Chỉ giữ
-`BM_BACKUP_KEEP` bản mới nhất.
+`BM_BACKUP_KEEP` bản **trọn vẹn** mới nhất (có `manifest.txt`, tệp ghi sau cùng); bản hỏng giữa chừng không được tính.
+
+Bản dump được đọc lại tới hết (`pg_restore -f /dev/null`) ngay sau khi ghi, cụt thì ghi lại, tối đa ba lần (BUG-736).
+`restore.sh` cũng đọc thử như vậy trước khi dừng hay xoá bất cứ gì. Thử hai kịch bản: `sh tests/scripts/backup_test.sh`.
 
 Lịch gợi ý (cron máy chủ): mỗi đêm `backup.sh`, rồi đẩy thư mục mới sang nơi khác (máy khác, S3 khác, ổ ngoài) — bản
 sao lưu nằm cùng máy không chống được hỏng máy. `rclone sync` chỉ chép đối tượng mới nên các lần sau nhanh.

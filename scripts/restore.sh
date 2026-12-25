@@ -25,6 +25,15 @@ main() {
   fi
   umask 077
 
+  # Before anything is stopped or dropped: a dump that cannot be read to its end took the live database with it (BUG-736).
+  $compose up -d postgres valkey s3
+  for _ in $(seq 1 30); do
+    MSYS_NO_PATHCONV=1 $compose exec -T postgres pg_isready -U "$user" -d postgres >/dev/null 2>&1 && break
+    sleep 2
+  done
+  MSYS_NO_PATHCONV=1 $compose exec -T postgres pg_restore -f /dev/null < "$dir/bluemail.dump" \
+    || { echo "$dir/bluemail.dump is damaged; nothing was changed" >&2; exit 1; }
+
   echo "1/4 stopping BlueMail processes"
   # Only services this installation has: one unknown name makes compose stop nothing at all, and the processes kept writing
   # into the database being replaced (BUG-421).
@@ -34,13 +43,8 @@ main() {
     if echo "$services" | grep -qx "$app"; then running="$running $app"; fi
   done
   $compose stop $running
-  $compose up -d postgres valkey s3
 
   echo "2/4 PostgreSQL <- $dir/bluemail.dump"
-  for _ in $(seq 1 30); do
-    MSYS_NO_PATHCONV=1 $compose exec -T postgres pg_isready -U "$user" -d postgres >/dev/null 2>&1 && break
-    sleep 2
-  done
   MSYS_NO_PATHCONV=1 $compose exec -T postgres psql -U "$user" -d postgres -v ON_ERROR_STOP=1 \
     -c "DROP DATABASE IF EXISTS bluemail WITH (FORCE)" -c "CREATE DATABASE bluemail"
   MSYS_NO_PATHCONV=1 $compose exec -T postgres pg_restore -U "$user" -d bluemail --no-owner --exit-on-error < "$dir/bluemail.dump"

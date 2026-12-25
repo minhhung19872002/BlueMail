@@ -20,6 +20,8 @@
 - Sau BUG-250..258: fuzz `smtp` 60 giây (seed 20261221), `imap` và `dkim` 90 giây (seed 20261222) sạch; interop DKIM với dkimpy 10/10.
 - Fuzz 17 đích × 240 giây với seed 20261221 sạch (2026-12-21, sau BUG-360..366, gồm MX đổi thứ tự feedback).
 - Fuzz 17 đích × 30 giây với seed 20261220 sạch (2026-12-20); e2e đủ bộ (trừ org-apps, migration-real) xanh ở 1366/375 px sau react-router 7.
+- BUG-736: sao lưu đọc lại bản dump tới hết và chỉ đếm bản trọn vẹn; phục hồi từ chối bản hỏng trước khi xóa gì.
+- BUG-735: bộ lọc thư rác nhận ra người quen dù địa chỉ viết hoa hay thường.
 - BUG-734: báo cáo Excel giữ biểu tượng cảm xúc và chữ hiếm.
 - BUG-733: cuộc họp bị dời giờ thì lịch của khách cũng nói là chưa trả lời giờ mới, không còn ghi "sẽ tham dự".
 - BUG-731, BUG-732: câu trả lời, đổi giờ và hủy họp vào lịch ngay khi thư tới, không đợi mở thư; đổi giờ thì khách về lại "chưa trả lời".

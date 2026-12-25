@@ -65,6 +65,38 @@ public sealed class MxDeliveryTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task A_sender_is_known_however_their_address_is_written()
+    {
+        // BUG-735: addresses are kept as written, and were compared so: "An@Partner.TEST" came from a new domain every time, and someone
+        // I wrote to as "Nguyen.An@…" was not someone I had written to.
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        var (tenant, mailbox) = await Db(db => db.Mailboxes.IgnoreQueryFilters()
+            .Where(m => db.Users.IgnoreQueryFilters().Any(u => u.Id == m.OwnerId && u.PrimaryEmail == "mei@bluemail.test")).Select(m => new ValueTuple<Guid, Guid>(m.TenantId, m.Id)).SingleAsync());
+        await using var udp = new FakeUdpDns();
+        var dns = new DnsClient(new DnsClientOptions { Servers = [udp.EndPoint], Timeout = TimeSpan.FromSeconds(2), Attempts = 2 });
+        async Task<string> Report()
+        {
+            using var scope = new MxScopes(stack.Api.Services.GetRequiredService<IServiceScopeFactory>(), dns).CreateScope();
+            var input = new Antispam.SpamInput { RemoteIp = IPAddress.Parse("192.0.2.77"), FromAddress = $"nguyen.an@p{tag}.test", Dmarc = "pass" };
+            return (await scope.ServiceProvider.GetRequiredService<MxSpamFilter>().ScoreAsync(tenant, [mailbox], input, [], default)).Single().ReportJson;
+        }
+
+        (await Report()).Should().Contain("SENDER_DOMAIN_NEW");
+        (await SendAsync(dns, $"From: Nguyen.An@P{tag}.TEST\nTo: mei@bluemail.test\nSubject: known {tag}\nMessage-ID: <{tag}@partner.test>\nDate: Wed, 23 Dec 2026 08:00:00 +0700\n\nhello\n",
+            ["mei@bluemail.test"])).Code.Should().Be(250);
+        (await Report()).Should().NotContain("SENDER_DOMAIN_NEW").And.NotContain("SENDER_KNOWN");
+
+        // The same message as one Mei sent to them.
+        await stack.SqlAsync($$"""
+            UPDATE mail.messages SET to_addrs = '[{"name":null,"address":"Nguyen.An@P{{tag}}.test"}]' WHERE mailbox_id = '{{mailbox}}' AND subject = 'known {{tag}}';
+            UPDATE mail.message_labels ml SET label_id = (SELECT id FROM mail.labels WHERE mailbox_id = '{{mailbox}}' AND system_key = 'SENT')
+            FROM mail.messages m WHERE m.id = ml.message_id AND m.mailbox_id = '{{mailbox}}' AND m.subject = 'known {{tag}}'
+              AND ml.label_id IN (SELECT id FROM mail.labels WHERE mailbox_id = '{{mailbox}}' AND system_key IN ('INBOX', 'SPAM'));
+            """);
+        (await Report()).Should().Contain("SENDER_KNOWN");
+    }
+
+    [Fact]
     public async Task A_mailbox_that_fails_keeps_nobody_from_their_copy_and_nobody_gets_two()
     {
         // BUG-501: the mailboxes were served in turn; one that failed ended the round with "try later", and at every new try those before
