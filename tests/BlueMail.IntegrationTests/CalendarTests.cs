@@ -2045,6 +2045,40 @@ public class CalendarTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task Guests_added_to_or_removed_from_a_series_are_told_about_its_changed_meetings()
+    {
+        // BUG-726: the series leaves the moved meeting out, and only its first guests knew of it.
+        using var lucas = await Client("lucas@acme.test");
+        using var priya = await Client("priya@acme.test");
+        using var tomas = await Client("tomas@acme.test");
+        var title = "Series guests " + Guid.NewGuid().ToString("N")[..6];
+        var start = new DateTimeOffset(2027, 10, 4, 9, 0, 0, TimeSpan.Zero);
+        var second = start.AddDays(7);
+        object Body(string summary, DateTimeOffset at, string? rule, params string[] guests) => new
+        {
+            summary, start = at, end = at.AddHours(1), allDay = false, timeZone = "UTC", recurrenceRule = rule, reminderMinutes = (int?)null,
+            attendees = guests.Select(address => new { name = (string?)null, address }),
+        };
+        async Task<string[]> GuestsOf(string summary) => (await Data(await lucas.GetAsync(Range(start.AddDays(-1), start.AddDays(20))))).EnumerateArray()
+            .First(e => e.GetProperty("summary").GetString() == summary).GetProperty("attendees").EnumerateArray().Select(a => a.GetProperty("address").GetString()!).ToArray();
+
+        var id = (await Data(await lucas.PostAsJsonAsync("/api/v1/calendar/events", Body(title, start, "FREQ=WEEKLY;COUNT=3", "priya@acme.test")))).GetProperty("id").GetGuid();
+        await Data(await lucas.PutAsJsonAsync($"/api/v1/calendar/events/{id}?occurrence={Uri.EscapeDataString(second.ToString("O"))}", Body(title + " moved", second.AddHours(5), null, "priya@acme.test")));
+        await Data(await lucas.PutAsJsonAsync($"/api/v1/calendar/events/{id}", Body(title, start, "FREQ=WEEKLY;COUNT=3", "tomas@acme.test")));
+
+        (await GuestsOf(title)).Should().Equal("tomas@acme.test");
+        (await GuestsOf(title + " moved")).Should().Equal("tomas@acme.test");
+        var invite = await LatestMessage(tomas, $"Invitation: {title} moved");
+        (await Data(await tomas.GetAsync($"/api/v1/mail/messages/{invite}/invite"))).GetProperty("start").GetDateTimeOffset().Should().Be(second.AddHours(5));
+        await LatestMessage(priya, $"Cancelled: {title} moved");
+
+        // The organizer forwarding the series adds guests too.
+        await Data(await lucas.PostAsJsonAsync($"/api/v1/calendar/events/{id}/forward", new { addresses = new[] { "ivan@acme.test" } }));
+        (await GuestsOf(title + " moved")).Should().BeEquivalentTo("tomas@acme.test", "ivan@acme.test");
+        await Data(await lucas.DeleteAsync($"/api/v1/calendar/events/{id}"));
+    }
+
+    [Fact]
     public async Task A_guest_who_deletes_one_meeting_still_gets_the_organizers_next_change()
     {
         // BUG-718: deleting it raised the version of the guest's copy, so the organizer's next one looked old.

@@ -20,6 +20,7 @@
 - Sau BUG-250..258: fuzz `smtp` 60 giây (seed 20261221), `imap` và `dkim` 90 giây (seed 20261222) sạch; interop DKIM với dkimpy 10/10.
 - Fuzz 17 đích × 240 giây với seed 20261221 sạch (2026-12-21, sau BUG-360..366, gồm MX đổi thứ tự feedback).
 - Fuzz 17 đích × 30 giây với seed 20261220 sạch (2026-12-20); e2e đủ bộ (trừ org-apps, migration-real) xanh ở 1366/375 px sau react-router 7.
+- BUG-726: thêm hoặc bỏ khách của một chuỗi họp nay áp dụng cả cho các buổi đã đổi riêng.
 - BUG-725: kỳ nghỉ đã qua không còn mất khỏi lịch khi đặt kỳ nghỉ mới hoặc tắt trả lời tự động.
 - BUG-724: tự từ chối khi vắng mặt không còn từ chối cả chuỗi họp kéo dài sau kỳ vắng.
 - BUG-723: cuộc họp nhận từ thư mời có nhắc nhở theo cài đặt của người nhận.

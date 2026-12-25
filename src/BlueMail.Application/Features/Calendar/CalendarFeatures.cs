@@ -419,6 +419,12 @@ public sealed class SaveEventHandler(BlueMailDbContext db, ICurrentUser me, Cale
         var removedAddresses = removed.Select(x => x.Address).ToList();
         var removedRooms = await db.Rooms.AsNoTracking().Where(r => removedAddresses.Contains(r.Email)).Select(r => r.Email).ToListAsync(ct);
         await calendars.SendAsync(user, e, "CANCEL", removed.Where(b => !removedRooms.Contains(b.Address)).ToList(), ct);
+        if (c.Id is not null && e.RecurrenceRule is not null)
+        {
+            var added = people.Where(p => !roomAddresses.Contains(p.Address) && before.All(b => !b.Address.Equals(p.Address, StringComparison.OrdinalIgnoreCase))).ToList();
+            await calendars.ChangeSplitGuestsAsync(user, e, before.Count > 0, added, removed.Where(b => !removedRooms.Contains(b.Address)).ToList(), ct);
+        }
+
         return Calendars.Dto(e, e.StartAt, e.EndAt);
     }
 }
@@ -755,6 +761,42 @@ public sealed class Calendars(BlueMailDbContext db, SystemMail mail, BmSettings 
         if (tx is not null)
         {
             await tx.CommitAsync(ct);
+        }
+    }
+
+    /// <summary>
+    /// Guests added to a series come to its meetings changed on their own too, and removed ones no longer do: the series they were sent
+    /// leaves those times out, so nobody told them (BUG-726). Meetings that are over or cancelled stay as they were.
+    /// </summary>
+    public async Task ChangeSplitGuestsAsync(User organizer, CalendarItem series, bool hadGuests, List<AttendeeDto> added, List<AttendeeDto> removed, CancellationToken ct)
+    {
+        if (added.Count == 0 && removed.Count == 0)
+        {
+            return;
+        }
+
+        static bool Has(List<AttendeeDto> list, AttendeeDto p) => list.Any(x => x.Address.Equals(p.Address, StringComparison.OrdinalIgnoreCase));
+        var now = DateTimeOffset.UtcNow;
+        foreach (var (split, _) in await SplitsAsync(series, ct))
+        {
+            var had = People(split.Attendees);
+            if (split.EndAt <= now || split.Status == "CANCELLED" || (hadGuests && had.Count == 0))
+            {
+                continue; // the last: made a meeting without guests on purpose
+            }
+
+            var invite = added.Where(p => !Has(had, p)).Select(p => p with { Response = "NEEDS-ACTION" }).ToList();
+            var cancel = removed.Where(p => Has(had, p)).ToList();
+            if (invite.Count == 0 && cancel.Count == 0)
+            {
+                continue;
+            }
+
+            split.Sequence++;
+            await db.SaveChangesAsync(ct);
+            await ChangePeopleAsync(db, split, list => [.. list.Where(p => !Has(cancel, p)), .. invite.Where(p => !Has(list, p))], ct);
+            await SendAsync(organizer, split, "REQUEST", invite, ct);
+            await SendAsync(organizer, split, "CANCEL", cancel, ct);
         }
     }
 

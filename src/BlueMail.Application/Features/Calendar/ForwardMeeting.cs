@@ -41,6 +41,7 @@ public sealed class ForwardEventHandler(BlueMailDbContext db, ICurrentUser me, C
 
         var user = await db.Users.AsNoTracking().FirstAsync(u => u.Id == me.UserId, ct);
         var people = Calendars.People(e.Attendees);
+        var hadGuests = people.Count > 0;
         var mine = await MailboxIdentity.PersonalAddressesAsync(db, user, ct);
         var known = people.Select(p => p.Address).Concat(mine).Append(e.OrganizerEmail ?? "").ToHashSet(StringComparer.OrdinalIgnoreCase);
         var added = c.Addresses.Select(a => a.Trim().ToLowerInvariant()).Distinct().Where(a => !known.Contains(a))
@@ -67,7 +68,13 @@ public sealed class ForwardEventHandler(BlueMailDbContext db, ICurrentUser me, C
                 await Calendars.ChangePeopleAsync(db, e, now => Calendars.WithRooms(now, answered, roomAddresses), ct);
             }
 
-            await calendars.SendAsync(user, e, "REQUEST", added.Where(a => !roomAddresses.Contains(a.Address)).ToList(), ct);
+            var invited = added.Where(a => !roomAddresses.Contains(a.Address)).ToList();
+            await calendars.SendAsync(user, e, "REQUEST", invited, ct);
+            if (e.RecurrenceRule is not null)
+            {
+                await calendars.ChangeSplitGuestsAsync(user, e, hadGuests, invited, [], ct);
+            }
+
             return Calendars.Dto(e, e.StartAt, e.EndAt);
         }
 
