@@ -472,6 +472,7 @@ public sealed class MxHandler(
             Dkim = dkim.Select(d => (d.AuthResultsValue, d.Domain)).ToList(),
             Dmarc = dmarc.AuthResultsValue,
             DmarcPolicy = dmarc.Disposition.ToString().ToLowerInvariant(),
+            FromAligned = dmarc.SpfAligned || dmarc.DkimAligned,
             Arc = arc.AuthResultsValue,
             FromAddress = parsed.From[0].Address,
             FromName = parsed.From[0].Name,

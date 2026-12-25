@@ -38,13 +38,13 @@ public sealed class MxDeliveryTests(StackFixture stack)
         }
     }
 
-    private async Task<SmtpReply> SendAsync(DnsClient dns, string message, string[] recipients, CancellationToken hangUp = default)
+    private async Task<SmtpReply> SendAsync(DnsClient dns, string message, string[] recipients, string envelopeFrom = "an@partner.test", CancellationToken hangUp = default)
     {
         var handler = new MxHandler(new MxScopes(stack.Api.Services.GetRequiredService<IServiceScopeFactory>(), dns), dns,
             stack.Api.Services.GetRequiredService<IFileScanner>(), new MxOptions { Hostname = "mx.bluemail.test" }, NullLogger<MxHandler>.Instance);
         var session = new SmtpEnvelope { RemoteAddress = IPAddress.Parse("192.0.2.77"), Helo = "out.partner.test", Esmtp = true };
         (await handler.OnConnectAsync(session, default)).Should().BeNull();
-        var from = Path("an@partner.test");
+        var from = Path(envelopeFrom);
         (await handler.OnMailFromAsync(session, from, default)).Should().BeNull();
         session.From = from;
         foreach (var r in recipients)
@@ -96,6 +96,28 @@ public sealed class MxDeliveryTests(StackFixture stack)
         (await Report()).Should().Contain("SENDER_KNOWN");
     }
 
+    [Theory]
+    [InlineData("v=spf1 ip4:192.0.2.77 -all", false)] // the other system's server
+    [InlineData("v=spf1 ip4:192.0.2.1 -all", true)]
+    [InlineData(null, true)]
+    public async Task A_colleague_at_another_mail_system_is_no_forger_when_spf_proves_the_domain(string? spf, bool forged)
+    {
+        // BUG-743: with the domain shared with another mail system and no DMARC record, colleagues writing from there got the points of
+        // "someone writes in the name of your domain".
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        await using var udp = new FakeUdpDns();
+        if (spf is not null)
+        {
+            udp.Txt["bluemail.test"] = spf;
+        }
+
+        var dns = new DnsClient(new DnsClientOptions { Servers = [udp.EndPoint], Timeout = TimeSpan.FromSeconds(2), Attempts = 2 });
+        (await SendAsync(dns, $"From: dong.nghiep@bluemail.test\nTo: mei@bluemail.test\nSubject: colleague {tag}\nMessage-ID: <{tag}@bluemail.test>\nDate: {DateTimeOffset.UtcNow:r}\n\nhello\n",
+            ["mei@bluemail.test"], envelopeFrom: "dong.nghiep@bluemail.test")).Code.Should().Be(250);
+        var report = await Db(db => db.Messages.IgnoreQueryFilters().Where(m => m.Subject == "colleague " + tag).Select(m => m.SpamReport).SingleAsync());
+        report!.Contains("FROM_OWN_DOMAIN_UNVERIFIED", StringComparison.Ordinal).Should().Be(forged, report);
+    }
+
     [Fact]
     public async Task A_mailbox_that_fails_keeps_nobody_from_their_copy_and_nobody_gets_two()
     {
@@ -131,7 +153,7 @@ public sealed class MxDeliveryTests(StackFixture stack)
         await using (await stack.OnWriteAsync(boxes[people[1]], "PERFORM pg_sleep(30);"))
         {
             using var hangUp = new CancellationTokenSource();
-            var sending = SendAsync(dns, mail, people, hangUp.Token);
+            var sending = SendAsync(dns, mail, people, hangUp: hangUp.Token);
             for (var i = 0; i < 300 && (await Copies())[0] == 0; i++)
             {
                 await Task.Delay(100);

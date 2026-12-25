@@ -151,6 +151,9 @@ Các bước (phiên này làm, sau khi anh đồng ý; phối hợp phiên Driv
 - Tenant BlueStar: thêm và xác minh tên miền `mail.bluestar.com.vn` với `supportedServices` có `email` (BlueMail nhận làm
   Authoritative, D39). Không thêm `bluestar.com.vn` vào dịch vụ thư ở bước 1 (nếu BlueID đã có `bluestar.com.vn` cho tenant đó,
   để `supportedServices` **không** có `email`, BlueMail coi là Internal relay và không nhận thư cho nó).
+- Đã làm 2026-12-26: `bluestar.com.vn` bỏ `email` ở BlueID, BlueMail ghi INTERNAL_RELAY. Tên miền này chưa có bản ghi DMARC: nên thêm TXT
+  `_dmarc.bluestar.com.vn` = `v=DMARC1; p=none` (chỉ theo dõi, không đổi cách nhận thư; do chủ sản phẩm làm) để thư từ Microsoft 365 sang
+  BlueMail không mang nhãn "bên ngoài" và lời mời họp được xử lý ngay.
 - Giấy phép `mail.standard` cho vài người thử; vai trò `Mail.Admin` cho người quản trị; quản trị nền tảng thư cho anh: vai trò `MAIL_ADMIN` cho người điều hành tenant nền tảng (họ đã có `PLATFORM_ADMIN`, D49).
 - Địa chỉ của người thử ở BlueID phải là `@mail.bluestar.com.vn` (địa chỉ chính hoặc bí danh).
 - Bí danh `postmaster@mail.bluestar.com.vn` và `abuse@mail.bluestar.com.vn` cho hộp thư của người quản trị: RFC 5321 bắt buộc có

@@ -14,6 +14,7 @@ public sealed record SpamInput
     public IReadOnlyList<(string Result, string? Domain)> Dkim { get; init; } = [];
     public string Dmarc { get; init; } = "none";     // pass | fail | none | temperror | permerror
     public string DmarcPolicy { get; init; } = "none";
+    public bool FromAligned { get; init; }            // SPF or DKIM passed for exactly the From domain (counts when it has no DMARC record)
     public string Arc { get; init; } = "none";
     public string? FromAddress { get; init; }
     public string? FromName { get; init; }
@@ -187,10 +188,16 @@ public static partial class SpamRules
             Hit("REPLYTO_FREEMAIL", 1.5, replyDomain);
         }
 
-        // Mail of our own domains comes from inside, not over the MX: from outside it must prove itself (DMARC), else it is
+        // The From domain is proven: by DMARC, or, for a domain without a DMARC record, by SPF or DKIM of exactly that domain.
+        var proven = i.Dmarc == "pass" || (i.Dmarc == "none" && fromDomain is not null
+            && (i.FromAligned || i.Dkim.Any(d => d.Result == "pass" && string.Equals(d.Domain, fromDomain, StringComparison.OrdinalIgnoreCase))));
+
+        // Mail of our own domains comes from inside, not over the MX: from outside it must prove itself, else it is
         // the classic "the director writes" fraud (BUG-191). A valid ARC chain does not spare it: anyone can seal one with their
         // own domain, and no sealer is trusted here (BUG-202).
-        if (fromDomain is not null && i.Dmarc != "pass"
+        // Colleagues whose mailbox is at another mail system (docs/00 D39) do write from outside, and their domain may have no DMARC
+        // record: SPF or DKIM of the domain itself is their proof (BUG-743).
+        if (fromDomain is not null && !proven
             && i.OurDomains.Any(d => fromDomain == d.ToLowerInvariant() || fromDomain.EndsWith("." + d.ToLowerInvariant(), StringComparison.Ordinal)))
         {
             Hit("FROM_OWN_DOMAIN_UNVERIFIED", 3.0, fromDomain);
@@ -269,8 +276,7 @@ public static partial class SpamRules
 
         // --- reputation ---
         // The address is known, not the sender: anyone can write a known address in From, so only a proven one counts (BUG-418).
-        if (i.SenderKnown && (i.Dmarc == "pass"
-                              || (i.Dmarc == "none" && fromDomain is not null && i.Dkim.Any(d => d.Result == "pass" && string.Equals(d.Domain, fromDomain, StringComparison.OrdinalIgnoreCase)))))
+        if (i.SenderKnown && proven)
         {
             Hit("SENDER_KNOWN", -3.0);
         }

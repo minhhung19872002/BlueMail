@@ -92,11 +92,12 @@ public sealed class DmarcEvaluator(DnsClient dns, PublicSuffixList? psl = null)
 
         if (record is null)
         {
-            return new DmarcOutcome(DmarcResult.None, from, DmarcPolicy.None, null, null, false, false, "no policy");
+            // Without a policy the result is "none", but what SPF and DKIM prove of the From domain itself is still worth knowing (BUG-743).
+            return new DmarcOutcome(DmarcResult.None, from, DmarcPolicy.None, null, null, SpfAligned(true), DkimAligned(true), "no policy");
         }
 
-        var spfAligned = spf.Result == SpfResult.Pass && mailFromDomain is not null && Aligned(mailFromDomain, from, record.StrictSpf);
-        var dkimAligned = dkim.Any(d => d.Status == DkimStatus.Pass && d.Domain is not null && Aligned(d.Domain, from, record.StrictDkim));
+        var spfAligned = SpfAligned(record.StrictSpf);
+        var dkimAligned = DkimAligned(record.StrictDkim);
         if (spfAligned || dkimAligned)
         {
             return new DmarcOutcome(DmarcResult.Pass, from, DmarcPolicy.None, record, policyDomain, spfAligned, dkimAligned, "aligned");
@@ -110,6 +111,9 @@ public sealed class DmarcEvaluator(DnsClient dns, PublicSuffixList? psl = null)
         }
 
         return new DmarcOutcome(DmarcResult.Fail, from, policy, record, policyDomain, false, false, "not aligned");
+
+        bool SpfAligned(bool strict) => spf.Result == SpfResult.Pass && mailFromDomain is not null && Aligned(mailFromDomain, from, strict);
+        bool DkimAligned(bool strict) => dkim.Any(d => d.Status == DkimStatus.Pass && d.Domain is not null && Aligned(d.Domain, from, strict));
     }
 
     private static readonly System.Globalization.IdnMapping Idn = new() { UseStd3AsciiRules = true };

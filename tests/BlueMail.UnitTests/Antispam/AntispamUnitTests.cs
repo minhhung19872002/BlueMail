@@ -145,6 +145,22 @@ public class SpamRuleTests
         }
     }
 
+    /// <summary>BUG-743: a colleague at the other mail system of a shared domain (no DMARC record, SPF or DKIM of the domain passed) was a forger.</summary>
+    [Theory]
+    [InlineData("none", true, null, false)]
+    [InlineData("none", false, "bluemail.test", false)]
+    [InlineData("none", false, "onmicrosoft.example", true)]
+    [InlineData("fail", true, "bluemail.test", true)] // the domain's own policy says no
+    public void A_colleague_at_another_mail_system_is_proven_by_spf_or_dkim_of_the_domain(string dmarc, bool aligned, string? dkim, bool flagged)
+    {
+        var hits = SpamRules.Score(Clean() with
+        {
+            FromAddress = "an@bluemail.test", Dmarc = dmarc, FromAligned = aligned, Dkim = dkim is null ? [] : [("pass", dkim)], OurDomains = ["bluemail.test"], SenderKnown = true,
+        }, null).Hits.Select(h => h.Code).ToList();
+        hits.Contains("FROM_OWN_DOMAIN_UNVERIFIED").Should().Be(flagged);
+        hits.Contains("SENDER_KNOWN").Should().Be(!flagged);
+    }
+
     /// <summary>
     /// BUG-418: "the recipient wrote to this address" is about the address, which anyone can put in From: a forged colleague (own domain,
     /// DMARC fail) got -3 that undid the own-domain penalty and reached the inbox. Only a proven From earns the reputation.
