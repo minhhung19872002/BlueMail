@@ -2066,6 +2066,7 @@
     "organizer": "Organiser: {name}",
     "attendees": "{count, plural, one {# guest} other {# guests}}",
     "cancelled": "This meeting has been cancelled.",
+    "outdated": "The organizer has changed or cancelled this meeting since. See the newest message about it.",
     "answer": {
       "ACCEPTED": "Yes",
       "TENTATIVE": "Maybe",

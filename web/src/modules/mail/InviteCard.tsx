@@ -46,6 +46,8 @@ export interface Invite {
   occurrence: string | null;
   /** On a COUNTER to my meeting: I declined it (DECLINECOUNTER sent). */
   proposalDeclined: boolean;
+  /** The organizer sent a later version, or cancelled it: this one cannot be answered. */
+  outdated?: boolean;
 }
 
 export const inviteApi = {
@@ -161,6 +163,7 @@ export function InviteCard({ messageId }: { messageId: string }) {
           </Typography.Text>
         )}
         {inv.cancelled && <Alert type="warning" showIcon message={t("invite.cancelled")} />}
+        {inv.outdated && !inv.cancelled && <Alert type="warning" showIcon message={t("invite.outdated")} />}
         {replied && <Alert type="info" showIcon message={t(`invite.replied.${replied.response ?? "OTHER"}`, { name: who(replied) })} />}
         {inv.canRespond && (
           <Space wrap>
@@ -230,7 +233,12 @@ export function InviteCard({ messageId }: { messageId: string }) {
         {inv.myResponse && <Typography.Text type="secondary">{t(`invite.yours.${inv.myResponse}`)}</Typography.Text>}
         {proposing && inv.start && inv.end && (
           <ProposeTime messageId={messageId} start={inv.start} end={inv.end} recurring={inv.recurring} onClose={() => setProposing(false)}
-            onSent={(data) => { qc.setQueryData(key, data); setProposing(false); }} />
+            onSent={(data) => {
+              qc.setQueryData(key, data);
+              setProposing(false);
+              void qc.invalidateQueries({ queryKey: mailKeys.lists });
+              void qc.invalidateQueries({ queryKey: ["calendar"] }); // it was answered too: tentative or declined
+            }} />
         )}
       </Space>
     </Card>

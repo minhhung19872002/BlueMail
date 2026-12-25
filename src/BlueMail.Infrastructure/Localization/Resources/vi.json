@@ -355,6 +355,7 @@
   "error.invite_not_from_organizer": "Lời mời này không phải của người tổ chức cuộc họp đã có trong lịch của bạn, hoặc là bản cũ hơn.",
   "error.invite_cannot_respond": "Không thể trả lời lời mời này (không phải lời mời, hoặc bạn là người tổ chức).",
   "error.invite_cancelled": "Cuộc họp này đã bị huỷ.",
+  "error.invite_outdated": "Người tổ chức đã đổi hoặc huỷ cuộc họp này sau đó. Hãy trả lời ở thư mới nhất về cuộc họp.",
   "error.invite_organizer_unreachable": "Địa chỉ của người tổ chức không nhận được thư.",
   "id.login.forgot": "Quên mật khẩu?",
   "id.forgot.title": "Quên mật khẩu",

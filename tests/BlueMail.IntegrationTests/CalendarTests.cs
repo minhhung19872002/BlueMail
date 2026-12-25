@@ -1793,6 +1793,58 @@ public class CalendarTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task An_invitation_the_organizer_changed_or_cancelled_since_cannot_be_answered()
+    {
+        // BUG-728: answering the old one put the meeting at its old time, or failed and still replaced the answer to the new one.
+        await using var scope = stack.ApiScope();
+        var tenant = await scope.ServiceProvider.GetRequiredService<BlueMailDbContext>().Users.IgnoreQueryFilters()
+            .Where(u => u.PrimaryEmail == "lucas@acme.test").Select(u => u.TenantId).SingleAsync();
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        var email = $"outdated-{tag}@acme.test";
+        var sub = await stack.SignInNewPersonAsync(tenant, email);
+        using var api = stack.BlueIdClient(stack.BlueId.UserToken(sub.ToString(), tenant.ToString(), email, licenses: ["mail.standard"]));
+        async Task<Guid> Mail(string uid, int sequence, int hour, string method = "REQUEST", string from = "lucas@acme.test", string organizer = "lucas@acme.test")
+        {
+            var subject = $"{uid} {method} {sequence} {from[..5]} {tag}";
+            await SendMeetingMail(from, email, method, subject, $"UID:{uid}-{tag}@outside.test\r\nSEQUENCE:{sequence}\r\nORGANIZER:mailto:{organizer}\r\nATTENDEE:mailto:{email}\r\n"
+                + $"DTSTART:20271102T{hour:00}0000Z\r\nDTEND:20271102T{hour + 1:00}0000Z\r\nSUMMARY:{uid} {tag}\r\n");
+            return await LatestMessage(api, subject);
+        }
+
+        Task<HttpResponseMessage> Answer(Guid message, string response) => api.PostAsJsonAsync($"/api/v1/mail/messages/{message}/invite/respond", new { response, sendReply = false });
+        async Task<JsonElement> Card(Guid message) => await Data(await api.GetAsync($"/api/v1/mail/messages/{message}/invite"));
+        async Task Refused(Guid message, string response, string code)
+        {
+            var r = await Answer(message, response);
+            r.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+            (await r.Content.ReadAsStringAsync()).Should().Contain(code);
+        }
+
+        // Moved from 9 to 14: the first invitation says so and takes no answer, before and after the second was answered.
+        var first = await Mail("moved", 0, 9);
+        (await Card(first)).GetProperty("canRespond").GetBoolean().Should().BeTrue();
+        var second = await Mail("moved", 1, 14);
+        await Refused(first, "ACCEPTED", "invite_outdated");
+        (await Card(first)).GetProperty("outdated").GetBoolean().Should().BeTrue();
+        (await Card(first)).GetProperty("canRespond").GetBoolean().Should().BeFalse();
+        await Data(await Answer(second, "ACCEPTED"));
+        await Refused(first, "DECLINED", "invite_outdated");
+        (await Card(second)).GetProperty("myResponse").GetString().Should().Be("ACCEPTED");
+
+        // Cancelled with the same version number.
+        var gone = await Mail("gone", 0, 10);
+        await Mail("gone", 0, 10, "CANCEL");
+        await Refused(gone, "ACCEPTED", "invite_outdated");
+
+        // A colleague who names the organizer blocks nothing, and one with a meeting of their own under the UID replaces no answer.
+        var real = await Mail("real", 0, 11);
+        await Mail("real", 7, 16, from: "priya@acme.test");
+        await Data(await Answer(real, "ACCEPTED"));
+        await Refused(await Mail("real", 8, 17, from: "tomas@acme.test", organizer: "tomas@acme.test"), "DECLINED", "invite_not_from_organizer");
+        (await Card(real)).GetProperty("myResponse").GetString().Should().Be("ACCEPTED");
+    }
+
+    [Fact]
     public async Task An_accepted_invitation_is_reminded_of_as_the_person_chose()
     {
         // BUG-723: it came without a reminder, whatever "Default reminders" said.

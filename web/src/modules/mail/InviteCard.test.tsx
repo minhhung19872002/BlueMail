@@ -32,6 +32,13 @@ describe("InviteCard (BUG-623)", () => {
     await screen.findByText("Budget");
   }, 30_000);
 
+  it("an invitation changed since says so and cannot be answered (BUG-728)", async () => {
+    vi.spyOn(api, "get").mockResolvedValue({ ...invite, canRespond: false, outdated: true });
+    show(new QueryClient());
+    await screen.findByText(/has changed or cancelled this meeting since/);
+    expect(screen.queryAllByLabelText(/How to send/)).toHaveLength(0);
+  }, 30_000);
+
   it("keeps the note when it could not be sent, and refreshes the calendar when it was", async () => {
     vi.spyOn(api, "get").mockResolvedValue(invite);
     const post = vi.spyOn(api, "post").mockRejectedValueOnce(new ApiError(500, "internal", "Trouble")).mockResolvedValue({ ...invite, myResponse: "ACCEPTED" });

@@ -43,7 +43,8 @@ public sealed record InviteDto(
     InvitePersonDto? ProposedBy = null,
     bool ProposalAccepted = false,
     DateTimeOffset? Occurrence = null,
-    bool ProposalDeclined = false);
+    bool ProposalDeclined = false,
+    bool Outdated = false);
 
 public static class InviteResponses
 {
@@ -289,11 +290,12 @@ public sealed class Invites(PgMailStore store, BlueMailDbContext db, SystemMail 
         var declined = proposedBy is not null && messageId is { } mid && await db.Messages.IgnoreQueryFilters().AsNoTracking()
             .AnyAsync(m => m.Id == mid && m.TenantId == access.TenantId && m.MailboxId == access.MailboxId && m.Keywords.Contains(ProposalDeclinedKeyword), ct);
 
+        var outdated = messageId is { } shown && await OutdatedAsync(access, shown, e, ct);
         return new InviteDto(e.Method, e.Uid, e.Sequence, e.Summary, e.Location, e.Description, e.Start, e.End, e.AllDay, e.TimeZone, e.RecurrenceRule is not null,
             e.Organizer is { } org ? new InvitePersonDto(org.Name, org.Address, null) : null,
             e.Attendees.Take(InviteResponses.MaxShownAttendees).Select(a => new InvitePersonDto(a.Name, a.Address, a.PartStat)).ToList(), e.Attendees.Count,
-            cancelled, iAmOrganizer, e.Method == "REQUEST" && !cancelled && !iAmOrganizer && e.Organizer is not null,
-            myResponse, saved is not null && saved.Sequence >= e.Sequence ? saved.RespondedAt : null, proposedBy, accepted && !declined, e.RecurrenceAt, declined);
+            cancelled, iAmOrganizer, e.Method == "REQUEST" && !cancelled && !outdated && !iAmOrganizer && e.Organizer is not null,
+            myResponse, saved is not null && saved.Sequence >= e.Sequence ? saved.RespondedAt : null, proposedBy, accepted && !declined, e.RecurrenceAt, declined, outdated);
     }
 
     /// <summary>
@@ -467,6 +469,11 @@ public sealed class Invites(PgMailStore store, BlueMailDbContext db, SystemMail 
     public async Task<InviteDto> RespondAsync(MailboxAccess access, Guid messageId, CalendarEvent e, HashSet<string> mine, string response, bool sendReply,
         CancellationToken ct, (DateTimeOffset Start, DateTimeOffset End)? proposal = null, string? comment = null, DateOnly? occurrenceDate = null)
     {
+        if (await OutdatedAsync(access, messageId, e, ct))
+        {
+            throw AppException.BadRequest("invite_outdated");
+        }
+
         if (proposal is not null && e.RecurrenceRule is not null)
         {
             // Outlook: a new time is proposed for one occurrence of a series, not for the series.
@@ -496,15 +503,48 @@ public sealed class Invites(PgMailStore store, BlueMailDbContext db, SystemMail 
             throw AppException.BadRequest("invite_cancelled");
         }
 
-        await SaveAsync(access, e, response, ct);
-        // Yes / Maybe put it in the calendar; No hides it there.
+        // Yes / Maybe put it in the calendar; No hides it there. Before the answer is kept: one refused here replaced the answer to the
+        // meeting as it stands (BUG-728).
         await calendars.SaveAnsweredAsync(access.TenantId, access.ActorUserId, e, response, ct);
+        await SaveAsync(access, e, response, ct);
         if (sendReply)
         {
             await SendReplyAsync(access, messageId, e, mine, organizer, response, ct, proposal, comment);
         }
 
         return await DtoAsync(access, e, mine, ct);
+    }
+
+    /// <summary>
+    /// Whether the organizer sent a later version of this meeting, or cancelled it, since (BUG-728): the old invitation put it in the
+    /// calendar at a time it no longer has. Only mail that is the organizer's counts: a guest knows the UID too.
+    /// </summary>
+    private async Task<bool> OutdatedAsync(MailboxAccess access, Guid messageId, CalendarEvent e, CancellationToken ct)
+    {
+        if (e.Method != "REQUEST" || e.Organizer is not { } o || e.RecurrenceAt is not null || e.RecurrenceId is not null)
+        {
+            return false;
+        }
+
+        var organizer = o.Address.Trim().ToLowerInvariant();
+        var records = db.InviteMessages.IgnoreQueryFilters().AsNoTracking().Where(x => x.TenantId == access.TenantId && x.MailboxId == access.MailboxId && x.Uid == e.Uid);
+        var received = await records.Where(x => x.MessageId == messageId).Select(x => (DateTimeOffset?)x.ReceivedAt).FirstOrDefaultAsync(ct) ?? DateTimeOffset.UnixEpoch;
+        var later = await (from x in records
+                           join m in db.Messages.IgnoreQueryFilters().AsNoTracking() on x.MessageId equals m.Id
+                           where m.TenantId == access.TenantId && m.MailboxId == access.MailboxId && x.MessageId != messageId && m.FromAddr!.ToLower() == organizer
+                                 && ((x.Sequence > e.Sequence && (x.Method == "REQUEST" || x.Method == "CANCEL"))
+                                     || (x.Sequence == e.Sequence && x.Method == "CANCEL" && x.ReceivedAt > received))
+                           orderby x.Sequence descending, x.ReceivedAt descending
+                           select new { m.FromAddr, m.AuthResults }).Take(10).ToListAsync(ct);
+        foreach (var x in later)
+        {
+            if (await VerifiedSenderAsync(access.TenantId, x.FromAddr, x.AuthResults, ct) is not null)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private async Task SaveAsync(MailboxAccess access, CalendarEvent e, string response, CancellationToken ct)
