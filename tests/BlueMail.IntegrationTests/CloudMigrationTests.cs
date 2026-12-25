@@ -279,6 +279,22 @@ public sealed class CloudMigrationTests(StackFixture stack)
                     });
                 case u + "/contactFolders":
                     return Json(new { value = new[] { new { id = "cf1", displayName = "Đối tác " + Tag } } });
+                case u + "/contactFolders/cf1/childFolders":
+                    return Json(new { value = new[] { new { id = "cf2", displayName = "Miền Nam " + Tag } } });
+                case u + "/contactFolders/cf2/childFolders":
+                    return Json(new { value = Array.Empty<object>() });
+                case u + "/contactFolders/cf2/contacts":
+                    return Json(new { value = new[] { new { id = "c3", changeKey = "c3v1", displayName = "Võ Thư Mục Con" } } });
+                case u + "/calendars":
+                    object Calendar(string name, bool main, bool canEdit, string owner) => new { id = name, name, isDefaultCalendar = main, canEdit, owner = new { address = owner } };
+                    return Json(new
+                    {
+                        value = new[]
+                        {
+                            Calendar("Calendar", true, true, "anna@contoso.test"), Calendar("Lịch dự án", false, true, "anna@contoso.test"),
+                            Calendar("Ngày lễ", false, false, "anna@contoso.test"), Calendar("Lịch của sếp", false, true, "boss@contoso.test"),
+                        },
+                    });
                 case u + "/contactFolders/cf1/contacts":
                     return Json(new
                     {
@@ -377,7 +393,7 @@ public sealed class CloudMigrationTests(StackFixture stack)
             }));
             var done = await WaitBatch(admin, created.GetProperty("batch").GetProperty("id").GetGuid());
             var rules = done.GetProperty("users")[0].GetProperty("report").GetProperty("workloads").GetProperty("RULES");
-            (rules.GetProperty("imported").GetInt32(), rules.GetProperty("skipped").GetInt32()).Should().Be((0, 1), done.ToString());
+            (rules.GetProperty("imported").GetInt32(), rules.GetProperty("skipped").GetInt32(), rules.GetProperty("failed").GetInt32()).Should().Be((0, 0, 2), done.ToString());
             (await Db(db => db.Filters.IgnoreQueryFilters().CountAsync(f => f.MailboxId == mailbox))).Should().Be(Application.Features.Rules.FilterRules.MaxFilters);
         }
         finally
@@ -417,7 +433,7 @@ public sealed class CloudMigrationTests(StackFixture stack)
             JsonElement Of(JsonElement user, string workload) => user.GetProperty("report").GetProperty("workloads").GetProperty(workload);
             first.GetProperty("status").GetString().Should().Be("FAILED", "not everything moved");
             Of(first, "CALENDAR").GetProperty("error").GetString().Should().Be("import_failed");
-            Of(first, "CONTACTS").GetProperty("imported").GetInt32().Should().Be(2);
+            Of(first, "CONTACTS").GetProperty("imported").GetInt32().Should().Be(3);
 
             graph.RawEvents = """
                 {"id":"x1","iCalUId":"odd-1","changeKey":"k1","type":"singleInstance","subject":"Party \ud83d","body":{"content":"a\u0000b"},
@@ -478,13 +494,13 @@ public sealed class CloudMigrationTests(StackFixture stack)
                                                        join c in db.Contacts.IgnoreQueryFilters() on m.ContactId equals c.Id
                                                        where g.UserId == target
                                                        select g.Name + ": " + c.DisplayName).ToListAsync());
-            Counts(await WaitBatch(admin, batch)).Should().Be((1, 1), "each contact is counted once");
-            (await InGroups()).Should().BeEquivalentTo([$"Đối tác {graph.Tag}: Trần Đối Tác"]);
+            Counts(await WaitBatch(admin, batch)).Should().Be((2, 1), "each contact is counted once");
+            (await InGroups()).Should().BeEquivalentTo([$"Đối tác {graph.Tag}: Trần Đối Tác", $"Miền Nam {graph.Tag}: Võ Thư Mục Con"]);
 
             await stack.SqlAsync($"DROP TRIGGER {refuse} ON contact.contact_group_members; DROP FUNCTION contact.{refuse}();");
             await Data(await admin.PostAsync($"/api/v1/admin/migration/batches/{batch}/run", null));
             Counts(await WaitBatch(admin, batch)).Should().Be((1, 0), "the one that failed comes now");
-            (await InGroups()).Should().BeEquivalentTo([$"Đối tác {graph.Tag}: Trần Đối Tác", $"Đối tác {graph.Tag}: Nguyễn Văn Khách", $"VIP {graph.Tag}: Nguyễn Văn Khách"]);
+            (await InGroups()).Should().BeEquivalentTo([$"Đối tác {graph.Tag}: Trần Đối Tác", $"Đối tác {graph.Tag}: Nguyễn Văn Khách", $"VIP {graph.Tag}: Nguyễn Văn Khách", $"Miền Nam {graph.Tag}: Võ Thư Mục Con"]);
         }
         finally
         {
@@ -587,7 +603,7 @@ public sealed class CloudMigrationTests(StackFixture stack)
 
             // Contacts, with the contact folder as a group.
             var contacts = await Db(db => db.Contacts.IgnoreQueryFilters().Where(c => c.UserId == target).ToListAsync());
-            contacts.Select(c => c.DisplayName).Should().BeEquivalentTo(["Nguyễn Văn Khách", "Trần Đối Tác"]);
+            contacts.Select(c => c.DisplayName).Should().BeEquivalentTo(["Nguyễn Văn Khách", "Trần Đối Tác", "Võ Thư Mục Con"]);
             var khach = contacts.Single(c => c.DisplayName == "Nguyễn Văn Khách");
             (khach.Org, khach.Title, khach.Birthday).Should().Be(("Contoso", "Giám đốc", "1980-05-17"));
             khach.Phones.Should().Contain("+84 90 000 0001");
@@ -603,11 +619,11 @@ public sealed class CloudMigrationTests(StackFixture stack)
             (actions.LabelIds.Single(), actions.SkipInbox, actions.StopProcessing).Should().Be((q4.Id, true, true));
             var report = person.GetProperty("report");
             report.GetProperty("unmapped").EnumerateArray().Select(x => (x.GetProperty("workload").GetString(), x.GetProperty("item").GetString(), x.GetProperty("reason").GetString()))
-                .Should().Equal(("RULES", "Lời mời họp", "condition_isMeetingRequest"));
+                .Should().Equal(("CALENDAR", "Lịch dự án", "calendar_not_moved"), ("RULES", "Lời mời họp", "condition_isMeetingRequest"));
             var w = report.GetProperty("workloads");
             (w.GetProperty("CALENDAR").GetProperty("imported").GetInt32(), w.GetProperty("CONTACTS").GetProperty("imported").GetInt32(),
                 w.GetProperty("RULES").GetProperty("imported").GetInt32(), w.GetProperty("SIGNATURES").GetProperty("error").GetString())
-                .Should().Be((4, 2, 1, "signatures_not_available"));
+                .Should().Be((4, 3, 1, "signatures_not_available"));
             graph.Requests.Should().Contain(r => r.Contains("fi/messages?", StringComparison.Ordinal) && r.EndsWith("&page=2", StringComparison.Ordinal), "the next page was followed");
             graph.Requests.Count(r => r.StartsWith("/v1.0/users/anna@contoso.test/mailFolders/fs/messages", StringComparison.Ordinal)).Should().Be(2, "throttled once, asked again");
             graph.Requests.Should().NotContain(r => r.Contains("/messages/m6/", StringComparison.Ordinal), "the Outbox is not carried over");
@@ -629,11 +645,11 @@ public sealed class CloudMigrationTests(StackFixture stack)
             graph.Inbox2.Remove(unreadable);
             var w2 = again.GetProperty("report").GetProperty("workloads");
             (w2.GetProperty("CALENDAR").GetProperty("updated").GetInt32(), w2.GetProperty("CALENDAR").GetProperty("skipped").GetInt32(),
-                w2.GetProperty("CONTACTS").GetProperty("skipped").GetInt32(), w2.GetProperty("RULES").GetProperty("skipped").GetInt32()).Should().Be((1, 3, 2, 1));
+                w2.GetProperty("CONTACTS").GetProperty("skipped").GetInt32(), w2.GetProperty("RULES").GetProperty("skipped").GetInt32()).Should().Be((1, 3, 3, 1));
             (await Db(db => db.Messages.IgnoreQueryFilters().CountAsync(m => m.MailboxId == mailbox && m.ExpungedAt == null))).Should().Be(6);
             (await Db(db => db.CalendarItems.IgnoreQueryFilters().CountAsync(e => e.UserId == target))).Should().Be(4);
             (await Db(db => db.CalendarItems.IgnoreQueryFilters().SingleAsync(e => e.Uid == "uid-e1-" + t))).Summary.Should().Be("Họp dự án (đổi phòng)");
-            (await Db(db => db.Contacts.IgnoreQueryFilters().CountAsync(c => c.UserId == target))).Should().Be(2);
+            (await Db(db => db.Contacts.IgnoreQueryFilters().CountAsync(c => c.UserId == target))).Should().Be(3);
             graph.Requests.Count(r => r.Contains("/messages/m1/", StringComparison.Ordinal)).Should().Be(1, "what was moved is not downloaded again");
 
             // A contact the person deleted in BlueMail stays deleted, even when it changed at the source.
@@ -646,8 +662,8 @@ public sealed class CloudMigrationTests(StackFixture stack)
             graph.ContactChangeKey = "c1v2";
             await Data(await admin.PostAsync($"/api/v1/admin/migration/batches/{batchId}/run", null));
             var third = (await WaitBatch(admin, batchId)).GetProperty("users")[0].GetProperty("report").GetProperty("workloads").GetProperty("CONTACTS");
-            (third.GetProperty("imported").GetInt32(), third.GetProperty("updated").GetInt32(), third.GetProperty("skipped").GetInt32()).Should().Be((0, 0, 2));
-            (await Db(db => db.Contacts.IgnoreQueryFilters().CountAsync(c => c.UserId == target && c.DeletedAt == null))).Should().Be(1);
+            (third.GetProperty("imported").GetInt32(), third.GetProperty("updated").GetInt32(), third.GetProperty("skipped").GetInt32()).Should().Be((0, 0, 3));
+            (await Db(db => db.Contacts.IgnoreQueryFilters().CountAsync(c => c.UserId == target && c.DeletedAt == null))).Should().Be(2);
 
             // Someone not in the source directory: that person fails with the reason; nobody else is touched.
             var (_, other, _) = await NewTarget("ghost");
@@ -795,10 +811,26 @@ public sealed class CloudMigrationTests(StackFixture stack)
                     },
                     nextPageToken = "e2",
                 }),
+                ("www.googleapis.com", "/calendar/v3/users/me/calendarList") => Json(new
+                {
+                    items = new object[]
+                    {
+                        new { id = "binh@workspace.test", summary = "Bình", primary = true, accessRole = "owner", defaultReminders = new[] { new { method = "email", minutes = 60 }, new { method = "popup", minutes = 30 } } },
+                        new { id = "c2@group.calendar.google.com", summary = "Lịch ca trực", accessRole = "owner" },
+                    },
+                }),
                 ("www.googleapis.com", "/calendar/v3/calendars/primary/events") => Json(new
                 {
                     items = new object[]
                     {
+                        // Invited to one occurrence of somebody's series: the series itself is not in the calendar.
+                        new
+                        {
+                            id = "y1_20261215T070000Z", iCalUID = "y1-" + tag + "@google.com", status = "confirmed", recurringEventId = "y1", summary = "Khách mời một buổi",
+                            originalStartTime = new { dateTime = "2026-12-15T14:00:00+07:00", timeZone = "Asia/Ho_Chi_Minh" },
+                            start = new { dateTime = "2026-12-15T14:00:00+07:00", timeZone = "Asia/Ho_Chi_Minh" }, end = new { dateTime = "2026-12-15T15:00:00+07:00", timeZone = "Asia/Ho_Chi_Minh" },
+                            organizer = new { email = "boss@workspace.test" }, reminders = new { useDefault = true },
+                        },
                         new { id = "x1_20261209T020000Z", status = "cancelled", recurringEventId = "x1", originalStartTime = new { dateTime = "2026-12-09T09:00:00+07:00", timeZone = "Asia/Ho_Chi_Minh" } },
                         new
                         {
@@ -902,7 +934,13 @@ public sealed class CloudMigrationTests(StackFixture stack)
             (series.Uid, series.RecurrenceRule, series.TimeZone, series.ReminderMinutes, series.IsOrganizer)
                 .Should().Be(("x1-" + t + "@google.com", "FREQ=DAILY;COUNT=3", "Asia/Ho_Chi_Minh", 10, true));
             series.ExceptionDates.Should().BeEquivalentTo([new DateTimeOffset(2026, 12, 9, 2, 0, 0, TimeSpan.Zero), new DateTimeOffset(2026, 12, 10, 2, 0, 0, TimeSpan.Zero)]);
-            events.Single(e => e.RecurrenceRule == null).Summary.Should().Be("Đứng máy (muộn)");
+            events.Where(e => e.RecurrenceRule == null).Select(e => e.Summary).Should().BeEquivalentTo(["Đứng máy (muộn)", "Khách mời một buổi"]);
+            var alone = events.Single(e => e.Summary == "Khách mời một buổi"); // BUG-698
+            alone.Uid.Should().Be(Application.Features.Calendar.Invites.SplitUid("y1-" + t + "@google.com", new DateTimeOffset(2026, 12, 15, 7, 0, 0, TimeSpan.Zero)), "a change or cancellation of it finds it");
+            alone.ReminderMinutes.Should().Be(30, "it keeps the calendar's own reminders (BUG-699)");
+            done.GetProperty("users")[0].GetProperty("report").GetProperty("unmapped").EnumerateArray()
+                .Select(x => (x.GetProperty("workload").GetString(), x.GetProperty("item").GetString(), x.GetProperty("reason").GetString()))
+                .Should().Equal(("CALENDAR", "Lịch ca trực", "calendar_not_moved"));
             series.Color.Should().Be("teal", "Google's Peacock colour");
 
             var contact = await Db(db => db.Contacts.IgnoreQueryFilters().SingleAsync(c => c.UserId == target));
@@ -921,7 +959,57 @@ public sealed class CloudMigrationTests(StackFixture stack)
             var again = await WaitBatch(admin, batchId);
             again.GetProperty("batch").GetProperty("status").GetString().Should().Be("DONE", again.ToString());
             (await Db(db => db.CalendarItems.IgnoreQueryFilters().SingleAsync(e => e.Id == series.Id))).ExceptionDates.Should().HaveCount(3, again.ToString());
-            (await Db(db => db.CalendarItems.IgnoreQueryFilters().CountAsync(e => e.UserId == target))).Should().Be(2);
+            (await Db(db => db.CalendarItems.IgnoreQueryFilters().CountAsync(e => e.UserId == target))).Should().Be(3);
+        }
+        finally
+        {
+            http.Handler = null;
+        }
+    }
+
+    [Fact]
+    public async Task What_no_longer_fits_is_reported_not_counted_as_moved_before()
+    {
+        // BUG-701: with the most filters and signatures already there, the report said "skipped", as for what an earlier run had moved.
+        using var rsa = RSA.Create(2048);
+        var t = Guid.NewGuid().ToString("N")[..8];
+        var http = stack.Api.Services.GetRequiredService<CloudHttp>();
+        http.Handler = new FakeGoogle(rsa, t);
+        try
+        {
+            using var admin = await Admin();
+            var (tenant, target, mailbox) = await NewTarget("full");
+            var targetEmail = await Db(db => db.Users.IgnoreQueryFilters().Where(u => u.Id == target).Select(u => u.PrimaryEmail).SingleAsync());
+            await Db(async db =>
+            {
+                db.Filters.AddRange(Enumerable.Range(1, Application.Features.Rules.FilterRules.MaxFilters).Select(i => new Domain.Mail.MailFilter
+                {
+                    Id = Guid.NewGuid(), TenantId = tenant, UserId = target, MailboxId = mailbox, SortOrder = i, Criteria = "from:a" + i + "@x.test", Actions = "{}", CreatedAt = DateTimeOffset.UtcNow,
+                }));
+                db.Signatures.AddRange(Enumerable.Range(1, Application.Features.Sending.SaveSignatureHandler.MaxSignatures).Select(i => new Domain.Mail.Signature
+                {
+                    Id = Guid.NewGuid(), TenantId = tenant, UserId = target, Name = "s" + i, Html = "x", CreatedAt = DateTimeOffset.UtcNow,
+                }));
+                return await db.SaveChangesAsync();
+            });
+            var keyFile = JsonSerializer.Serialize(new
+            {
+                type = "service_account", private_key_id = "k1", private_key = rsa.ExportPkcs8PrivateKeyPem(), client_email = FakeGoogle.ServiceAccount, client_id = "1234567890",
+            });
+            var conn = await Data(await admin.PostAsJsonAsync("/api/v1/admin/migration/connections", new { kind = "GOOGLE", name = "Full " + t, serviceAccountKey = keyFile }));
+            var created = await Data(await admin.PostAsJsonAsync("/api/v1/admin/migration/batches", new
+            {
+                connectionId = conn.GetProperty("id").GetGuid(), name = "Full " + t, workloads = new[] { "RULES", "SIGNATURES" },
+                users = new[] { new { source = "binh@workspace.test", target = targetEmail } },
+            }));
+            var report = (await WaitBatch(admin, created.GetProperty("batch").GetProperty("id").GetGuid())).GetProperty("users")[0].GetProperty("report");
+            report.GetProperty("unmapped").EnumerateArray().Select(x => (x.GetProperty("workload").GetString(), x.GetProperty("reason").GetString()))
+                .Should().BeEquivalentTo([("RULES", "limit_reached"), ("SIGNATURES", "limit_reached")]);
+            foreach (var w in new[] { "RULES", "SIGNATURES" })
+            {
+                var c = report.GetProperty("workloads").GetProperty(w);
+                (c.GetProperty("skipped").GetInt32(), c.GetProperty("failed").GetInt32()).Should().Be((0, 1), w);
+            }
         }
         finally
         {

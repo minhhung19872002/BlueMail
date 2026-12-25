@@ -683,7 +683,7 @@ BlueID gửi `user.deleted` với `permanent=true` (sau 30 ngày xoá mềm) và
 - Ánh xạ: thư mục Outlook → nhãn (lồng nhau thành `Cha/Con`, Lưu trữ → bỏ khỏi Hộp thư đến, Hộp thư đi bỏ qua); nhãn Gmail giữ nguyên.
   Lặp lại của Outlook → RRULE, ngoại lệ thành lần họp tách (`Invites.SplitUid`) và EXDATE. Quy tắc → bộ lọc BlueMail (truy vấn
   tìm kiếm + hành động); gì không có tương đương (chuyển tiếp cần xác nhận, điều kiện lạ, xoá vĩnh viễn → Thùng rác) vào phần
-  "Không chuyển được" của báo cáo. Chữ ký: Gmail sendAs (đã làm sạch HTML); Graph không có API chữ ký → báo `signatures_not_available`.
+  "Không chuyển được" của báo cáo. Chỉ lịch chính được chuyển (BlueMail mỗi người một lịch); lịch khác của họ có tên trong phần đó. Chữ ký: Gmail sendAs (đã làm sạch HTML); Graph không có API chữ ký → báo `signatures_not_available`.
 - Báo cáo: mỗi người một `report` (số mới/cập nhật/không đổi/lỗi theo phần, tối đa 500 mục không chuyển được) và CSV lỗi thư.
 - Kiểm: chưa có app Entra/Google thật; mọi kiểm tra chạy với máy chủ Graph/Google giả trong `CloudMigrationTests` (docs/06 P10-13..18).
   Không ghi gì lên tenant thật của công ty; dữ liệu mẫu là giả.

@@ -992,6 +992,7 @@
     "import": "Nhập (vCard, CSV)",
     "export": "Xuất",
     "imported": "Đã thêm {created}, gộp {merged} vào liên hệ có sẵn.",
+    "importSkipped": "Bỏ lại {count}: mục trống, hoặc bạn đã có số liên hệ tối đa BlueMail lưu.",
     "mergeDuplicates": "Gộp liên hệ trùng",
     "mergeAsk": "Các liên hệ có chung địa chỉ email sẽ gộp thành một, giữ tên của liên hệ tạo trước. Không hoàn tác được.",
     "merged": "{count, plural, =0 {Không có liên hệ trùng} other {Đã gộp # liên hệ trùng}}",
@@ -1889,6 +1890,8 @@
       "label_unknown": "Nhãn không còn",
       "to_spam": "Chuyển vào Thư rác không phải hành động của bộ lọc ở đây",
       "recurrence_unsupported": "Kiểu lặp lại chưa hỗ trợ: chỉ giữ lần đầu",
+      "calendar_not_moved": "Lịch khác của người này: chỉ lịch chính được chuyển",
+      "limit_reached": "Không chuyển: người này đã có số lượng tối đa BlueMail lưu",
       "other": "Chưa hỗ trợ ({code})"
     },
     "err": {

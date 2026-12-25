@@ -558,6 +558,38 @@ public class OrganizeTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task An_imported_card_that_does_not_fit_the_contact_it_shares_an_address_with_is_kept_beside_it()
+    {
+        // BUG-702: merged into a full contact, the new addresses were cut and the answer said "merged". A number alone was left out.
+        var tag = "fit" + Guid.NewGuid().ToString("N")[..8];
+        using var api = await Client("thao@bluemail.test");
+        async Task<JsonElement> Import(string vcf)
+        {
+            using var form = new MultipartFormDataContent { { new ByteArrayContent(Encoding.UTF8.GetBytes(vcf)), "file", "c.vcf" } };
+            return await Data(await api.PostAsync("/api/v1/contacts/import", form));
+        }
+
+        string Card(string name, IEnumerable<string> emails) => $"BEGIN:VCARD\r\nVERSION:3.0\r\nFN:{name}\r\n" + string.Concat(emails.Select(e => $"EMAIL:{e}\r\n")) + "END:VCARD\r\n";
+        try
+        {
+            await Import(Card(tag + " A", Enumerable.Range(0, 20).Select(i => $"{tag}{i}@acme.test")));
+            var second = Card(tag + " B", [$"{tag}0@acme.test", $"{tag}new@acme.test"]) + $"BEGIN:VCARD\r\nVERSION:3.0\r\nFN:\r\nTEL:{tag}77\r\nEND:VCARD\r\n";
+            var r = await Import(second);
+            (r.GetProperty("created").GetInt32(), r.GetProperty("merged").GetInt32(), r.GetProperty("skipped").GetInt32()).Should().Be((2, 0, 0));
+            var rows = await Db(db => db.Contacts.IgnoreQueryFilters().Where(x => x.DisplayName.StartsWith(tag)).ToListAsync());
+            rows.Select(x => x.DisplayName).Should().BeEquivalentTo([tag + " A", tag + " B", tag + "77"]);
+            rows.Single(x => x.DisplayName == tag + " B").EmailKeys.Should().Contain($"{tag}new@acme.test");
+
+            r = await Import(Card(tag + " B", [$"{tag}0@acme.test", $"{tag}new@acme.test"]));
+            (r.GetProperty("created").GetInt32(), r.GetProperty("merged").GetInt32()).Should().Be((0, 1), "the same file again finds the one made the first time");
+        }
+        finally
+        {
+            await Db(db => db.Contacts.IgnoreQueryFilters().Where(x => x.DisplayName.StartsWith(tag)).ExecuteDeleteAsync());
+        }
+    }
+
+    [Fact]
     public async Task A_large_contacts_import_waits_for_the_memory_budget()
     {
         // BUG-303: an import holds about ten times its file in memory (the text, unfolded lines, decoded photos); a few large ones at

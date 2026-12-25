@@ -83,6 +83,13 @@ internal sealed partial class ImportRun
         }
     }
 
+    /// <summary>Left at the source because the person has the most BlueMail keeps: told, not counted as moved before (BUG-701).</summary>
+    private void Full(string workload, string item, WorkloadCounts counts)
+    {
+        Unmapped(workload, item, "limit_reached");
+        counts.Failed++;
+    }
+
     private async Task RunCloudAsync(MailboxAccess access, ImportLabels labels, CancellationToken ct)
     {
         _report = new CloudReport();
@@ -290,7 +297,7 @@ internal sealed partial class ImportRun
 
                     if (!await CalendarLimits.HasRoomAsync(_db, job.UserId, ct))
                     {
-                        counts.Skipped++; // BUG-327, as the web
+                        Full("CALENDAR", e.Summary, counts); // BUG-327, as the web
                         continue;
                     }
 
@@ -377,7 +384,7 @@ internal sealed partial class ImportRun
                 {
                     if (await _db.Contacts.IgnoreQueryFilters().CountAsync(x => x.UserId == job.UserId && x.DeletedAt == null, ct) >= SaveContactHandler.MaxContacts)
                     {
-                        counts.Skipped++; // BUG-224, as the web
+                        Full("CONTACTS", c.Card.DisplayName, counts); // BUG-224, as the web
                         continue;
                     }
 
@@ -495,7 +502,7 @@ internal sealed partial class ImportRun
                 {
                     if (await _db.Filters.IgnoreQueryFilters().CountAsync(f => f.MailboxId == access.MailboxId && f.DeletedAt == null, ct) >= FilterRules.MaxFilters)
                     {
-                        counts.Skipped++; // the same bound as the web (BUG-444)
+                        Full("RULES", label, counts); // the same bound as the web (BUG-444)
                         continue;
                     }
 
@@ -558,7 +565,7 @@ internal sealed partial class ImportRun
                     var names = await _db.Signatures.IgnoreQueryFilters().Where(x => x.UserId == job.UserId && x.DeletedAt == null).Select(x => x.Name).ToListAsync(ct);
                     if (names.Count >= Sending.SaveSignatureHandler.MaxSignatures)
                     {
-                        counts.Skipped++; // the same bound as the web (BUG-219)
+                        Full("SIGNATURES", s.Name, counts); // the same bound as the web (BUG-219)
                         continue;
                     }
 

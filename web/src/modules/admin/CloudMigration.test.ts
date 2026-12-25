@@ -44,7 +44,7 @@ describe("cloud migration report reasons", () => {
 
   it("has a text for every reason code the server writes, in both languages", () => {
     const codes = ["folder_unknown", "rule_no_condition", "rule_no_action", "rule_has_error", "forward_not_verified", "forward_rule_off", "permanent_delete",
-      "label_unknown", "to_spam", "recurrence_unsupported"];
+      "label_unknown", "to_spam", "recurrence_unsupported", "calendar_not_moved", "limit_reached"];
     for (const dict of [en, vi]) {
       const t = tFor(dict);
       for (const code of codes) expect(reason(t, code), code).not.toMatch(/\(.*_.*\)/);

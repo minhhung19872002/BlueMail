@@ -263,6 +263,21 @@ internal sealed class GraphSource : ICloudSource
                 yield return x;
             }
         }
+
+        // The person's other calendars are not moved (BlueMail keeps one per person): said, not left out silently (BUG-700).
+        var calendars = new List<(string Name, string? Owner, bool Main, bool CanEdit)>();
+        await foreach (var c in _api.PagesAsync(U + "/calendars?$select=id,name,isDefaultCalendar,canEdit,owner&$top=100", "value", Next, ct))
+        {
+            bool Is(string p) => c.TryGetProperty(p, out var v) && v.ValueKind == JsonValueKind.True;
+            calendars.Add((CloudMapping.Str(c, "name") ?? "", c.TryGetProperty("owner", out var ow) && ow.ValueKind == JsonValueKind.Object ? CloudMapping.Str(ow, "address") : null,
+                Is("isDefaultCalendar"), Is("canEdit")));
+        }
+
+        var own = calendars.FirstOrDefault(c => c.Main).Owner;
+        foreach (var c in calendars.Where(c => !c.Main && c.CanEdit && (own is null || string.Equals(c.Owner, own, StringComparison.OrdinalIgnoreCase))))
+        {
+            unmapped(c.Name, "calendar_not_moved");
+        }
     }
 
     private static DateTimeOffset Minute(DateTimeOffset t) => new(t.UtcTicks - (t.UtcTicks % TimeSpan.TicksPerMinute), TimeSpan.Zero);
@@ -345,10 +360,25 @@ internal sealed class GraphSource : ICloudSource
         }
 
         var folders = new List<(string Id, string Name)>();
-        await foreach (var f in _api.PagesAsync(U + "/contactFolders?$top=100", "value", Next, ct))
+        async Task WalkAsync(string url)
         {
-            folders.Add((CloudMapping.Str(f, "id") ?? "", CloudMapping.Str(f, "displayName") ?? ""));
+            var from = folders.Count;
+            await foreach (var f in _api.PagesAsync(url, "value", Next, ct))
+            {
+                if (CloudMapping.Str(f, "id") is { Length: > 0 } id)
+                {
+                    folders.Add((id, CloudMapping.Str(f, "displayName") ?? ""));
+                }
+            }
+
+            // Folders inside folders too: only the first level was read (BUG-700).
+            foreach (var (id, _) in folders.Skip(from).ToList())
+            {
+                await WalkAsync(U + "/contactFolders/" + Uri.EscapeDataString(id) + "/childFolders?$top=100");
+            }
         }
+
+        await WalkAsync(U + "/contactFolders?$top=100");
 
         foreach (var (id, name) in folders)
         {
@@ -649,6 +679,19 @@ internal sealed class GoogleSource : ICloudSource
 
     public async IAsyncEnumerable<MigratedEvent> EventsAsync(Action<string, string> unmapped, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
     {
+        // The reminders of events that keep the calendar's own (most of them), and the person's other calendars, which are not moved: said (BUG-699, BUG-700).
+        await foreach (var c in _api.PagesAsync(_http.CalendarBase + "/users/me/calendarList?maxResults=250&minAccessRole=owner", "items", Next, ct))
+        {
+            if (c.TryGetProperty("primary", out var main) && main.ValueKind == JsonValueKind.True)
+            {
+                _defaultReminder = c.TryGetProperty("defaultReminders", out var dr) ? Nearest(dr) : null;
+            }
+            else
+            {
+                unmapped(CloudMapping.Str(c, "summaryOverride") ?? CloudMapping.Str(c, "summary") ?? "", "calendar_not_moved");
+            }
+        }
+
         // Masters, single events and the changed or cancelled occurrences of series come in any order: collect, then match.
         var all = new List<JsonElement>();
         await foreach (var e in _api.PagesAsync(_http.CalendarBase + "/calendars/primary/events?maxResults=250&singleEvents=false&showDeleted=false", "items", Next, ct))
@@ -664,8 +707,19 @@ internal sealed class GoogleSource : ICloudSource
         foreach (var e in all.Where(e => CloudMapping.Str(e, "recurringEventId") is not null))
         {
             var seriesId = CloudMapping.Str(e, "recurringEventId")!;
-            if (!masters.TryGetValue(seriesId, out var master) || !e.TryGetProperty("originalStartTime", out var ost) || Time(ost) is not { } original)
+            if (!e.TryGetProperty("originalStartTime", out var ost) || Time(ost) is not { } original)
             {
+                continue;
+            }
+
+            if (!masters.TryGetValue(seriesId, out var master))
+            {
+                // Invited to this one occurrence only: the series is not in the calendar, the meeting is (BUG-698).
+                if (CloudMapping.Str(e, "status") != "cancelled" && Event(e, unmapped) is { } alone)
+                {
+                    changed.Add(alone with { Uid = Invites.SplitUid(alone.Uid, original.Time), RecurrenceRule = null, ExceptionDates = [] });
+                }
+
                 continue;
             }
 
@@ -686,6 +740,12 @@ internal sealed class GoogleSource : ICloudSource
             yield return x;
         }
     }
+
+    private int? _defaultReminder;
+
+    /// <summary>The reminder nearest the start of a Google list of reminders.</summary>
+    private static int? Nearest(JsonElement reminders) => reminders.ValueKind != JsonValueKind.Array ? null
+        : reminders.EnumerateArray().Select(r => r.TryGetProperty("minutes", out var m) && m.TryGetInt32(out var n) ? n : (int?)null).Where(n => n is not null).Min();
 
     private MigratedEvent? Event(JsonElement e, Action<string, string> unmapped)
     {
@@ -741,9 +801,11 @@ internal sealed class GoogleSource : ICloudSource
         var organizer = e.TryGetProperty("organizer", out var o) ? o : default;
         var isOrganizer = organizer.ValueKind == JsonValueKind.Object && organizer.TryGetProperty("self", out var os) && os.ValueKind == JsonValueKind.True;
         int? reminder = null;
-        if (e.TryGetProperty("reminders", out var rem) && rem.TryGetProperty("overrides", out var ov) && ov.ValueKind == JsonValueKind.Array)
+        if (e.TryGetProperty("reminders", out var rem) && rem.ValueKind == JsonValueKind.Object)
         {
-            reminder = ov.EnumerateArray().Select(r => r.TryGetProperty("minutes", out var m) && m.TryGetInt32(out var n) ? n : (int?)null).Where(n => n is not null).Min();
+            // The calendar's defaults are for events with a time; Google does not give those of all-day events.
+            reminder = rem.TryGetProperty("useDefault", out var ud) && ud.ValueKind == JsonValueKind.True ? (start.AllDay ? null : _defaultReminder)
+                : rem.TryGetProperty("overrides", out var ov) ? Nearest(ov) : null;
         }
 
         return new MigratedEvent(

@@ -992,6 +992,7 @@
     "import": "Import (vCard, CSV)",
     "export": "Export",
     "imported": "{created} added, {merged} merged into existing contacts.",
+    "importSkipped": "{count} left out: empty, or you already have the most contacts BlueMail keeps.",
     "mergeDuplicates": "Merge duplicates",
     "mergeAsk": "Contacts of yours that share an email address become one contact with the name of the oldest one. This cannot be undone.",
     "merged": "{count, plural, =0 {No duplicates found} one {# duplicate merged} other {# duplicates merged}}",
@@ -1889,6 +1890,8 @@
       "label_unknown": "The label no longer exists",
       "to_spam": "Moving to Spam is not a filter action here",
       "recurrence_unsupported": "Repeat pattern not supported: only the first occurrence was kept",
+      "calendar_not_moved": "Another calendar of this person: only the main one is moved",
+      "limit_reached": "Not moved: the person already has the most BlueMail keeps",
       "other": "Not supported ({code})"
     },
     "err": {

@@ -598,27 +598,27 @@ public static class ContactCsv
             return null;
         }
 
+        // The kind is "Type" in Google's older files, "Label" in the newer.
+        IEnumerable<LabeledValue> Numbered(IReadOnlyList<string> r, string what, int n, string part) =>
+            (Col(r, $"{what} {n} - {part}") ?? "").Split(Several, StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
+            .Select(v => new LabeledValue(v, Col(r, $"{what} {n} - Type", $"{what} {n} - Label")?.Trim('*', ' ').ToLowerInvariant() is { Length: > 0 } t ? t : null));
+
         var cards = new List<ContactCard>();
         foreach (var r in rows.Skip(1))
         {
             var emails = new List<LabeledValue>();
             var phones = new List<LabeledValue>();
-            for (var n = 1; n <= 5; n++)
+            var addresses = new List<LabeledValue>();
+            for (var n = 1; n <= Columns; n++)
             {
                 // Google: "E-mail 1 - Value" may hold several addresses separated by " ::: "
-                foreach (var v in (Col(r, $"E-mail {n} - Value") ?? "").Split(":::", StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
-                {
-                    emails.Add(new LabeledValue(v, Col(r, $"E-mail {n} - Type")?.Trim('*', ' ').ToLowerInvariant()));
-                }
-
-                foreach (var v in (Col(r, $"Phone {n} - Value") ?? "").Split(":::", StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
-                {
-                    phones.Add(new LabeledValue(v, Col(r, $"Phone {n} - Type")?.Trim('*', ' ').ToLowerInvariant()));
-                }
+                emails.AddRange(Numbered(r, "E-mail", n, "Value"));
+                phones.AddRange(Numbered(r, "Phone", n, "Value"));
+                addresses.AddRange(Numbered(r, "Address", n, "Formatted"));
             }
 
             // Outlook
-            foreach (var (name, label) in new[] { ("E-mail Address", (string?)null), ("E-mail 2 Address", null), ("E-mail 3 Address", null) })
+            foreach (var (name, label) in new[] { ("E-mail Address", (string?)null), ("E-mail 2 Address", null), ("E-mail 3 Address", null), ("Email", null), ("E-mail", null), ("Email Address", null) })
             {
                 if (Col(r, name) is { } v)
                 {
@@ -626,7 +626,8 @@ public static class ContactCsv
                 }
             }
 
-            foreach (var (name, label) in new[] { ("Mobile Phone", "mobile"), ("Business Phone", "work"), ("Home Phone", "home"), ("Primary Phone", (string?)null) })
+            foreach (var (name, label) in new[] { ("Mobile Phone", "mobile"), ("Business Phone", "work"), ("Business Phone 2", "work"), ("Home Phone", "home"),
+                ("Home Phone 2", "home"), ("Company Main Phone", "work"), ("Car Phone", null), ("Other Phone", null), ("Primary Phone", (string?)null), ("Phone", null), ("Phone Number", null) })
             {
                 if (Col(r, name) is { } v)
                 {
@@ -634,20 +635,37 @@ public static class ContactCsv
                 }
             }
 
+            // Outlook writes an address in parts (BUG-704); older files had it whole.
+            foreach (var (name, label) in new[] { ("Business", (string?)"work"), ("Home", "home"), ("Other", null) })
+            {
+                var parts = AddressParts.Select(p => Col(r, name + " " + p)).OfType<string>().ToList();
+                if (Col(r, name + " Address") is { } whole)
+                {
+                    addresses.Add(new LabeledValue(whole, label));
+                }
+                else if (parts.Count > 0)
+                {
+                    addresses.Add(new LabeledValue(string.Join(", ", parts), label));
+                }
+            }
+
+            var org = Col(r, "Organization 1 - Name", "Organization Name", "Company");
             var name0 = Col(r, "Name", "Display Name") ?? string.Join(' ', new[] { Col(r, "First Name", "Given Name"), Col(r, "Middle Name", "Additional Name"),
                 Col(r, "Last Name", "Family Name") }.Where(x => x is not null));
             emails = emails.Where(e => e.Value.Contains('@', StringComparison.Ordinal)).DistinctBy(e => e.Value.ToLowerInvariant()).ToList();
-            if (string.IsNullOrWhiteSpace(name0) && emails.Count == 0)
+            phones = phones.DistinctBy(p => p.Value).ToList();
+            if (string.IsNullOrWhiteSpace(name0) && emails.Count == 0 && phones.Count == 0 && org is null)
             {
                 continue;
             }
 
             cards.Add(new ContactCard
             {
-                DisplayName = string.IsNullOrWhiteSpace(name0) ? emails[0].Value : name0,
+                // A company, or a number alone, is a contact too (BUG-702).
+                DisplayName = !string.IsNullOrWhiteSpace(name0) ? name0 : emails.FirstOrDefault()?.Value ?? org ?? phones[0].Value,
                 Emails = emails,
                 Phones = phones,
-                Org = Col(r, "Organization 1 - Name", "Organization Name", "Company"),
+                Org = org,
                 Title = Col(r, "Organization 1 - Title", "Organization Title", "Job Title"),
                 Department = Col(r, "Organization 1 - Department", "Department"),
                 Notes = Col(r, "Notes"),
@@ -656,8 +674,7 @@ public static class ContactCsv
                 Nickname = Col(r, "Nickname"),
                 Manager = Col(r, "Manager's Name"),
                 Anniversary = Birthdays.Normalize(Col(r, "Anniversary")),
-                Addresses = new[] { ("Address 1 - Formatted", (string?)null), ("Business Address", "work"), ("Home Address", "home") }
-                    .Select(x => Col(r, x.Item1) is { } v ? new LabeledValue(v, x.Item2) : null).OfType<LabeledValue>().ToList(),
+                Addresses = addresses,
                 // Groups: Google "Labels" / "Group Membership" ("* myContacts ::: Friends"), Outlook "Categories" ("Friends;Work").
                 Categories = VCard.Categories((Col(r, "Labels", "Group Membership") ?? "").Split(":::").Select(x => x.Trim().TrimStart('*'))
                     .Concat((Col(r, "Categories") ?? "").Split(';'))),
@@ -668,9 +685,25 @@ public static class ContactCsv
         return cards;
     }
 
-    private static readonly string Header = string.Join(',', (string[])["Name", "E-mail 1 - Type", "E-mail 1 - Value", "E-mail 2 - Type", "E-mail 2 - Value",
-        "E-mail 3 - Type", "E-mail 3 - Value", "Phone 1 - Type", "Phone 1 - Value", "Phone 2 - Type", "Phone 2 - Value", "Organization Name", "Organization Title",
-        "Notes", "Organization 1 - Department", "Website 1 - Value", "Birthday", "Address 1 - Formatted", "Nickname", "Manager's Name", "Anniversary", "Labels"]) + "\r\n";
+    /// <summary>Numbered columns ("Phone 1 - Value"…) read and written; the last one written holds what is left, as Google does (BUG-703).</summary>
+    private const int Columns = 5;
+
+    private const string Several = ":::";
+
+    /// <summary>Outlook's columns of one address ("Business Street"…), in the order they are read out.</summary>
+    private static readonly string[] AddressParts = ["Street", "Street 2", "Street 3", "City", "State", "Postal Code", "Country/Region", "Country"];
+
+    private static IEnumerable<string> NumberedHeader(string what, string part) => Enumerable.Range(1, Columns).SelectMany(n => new[] { $"{what} {n} - Type", $"{what} {n} - {part}" });
+
+    private static readonly string Header = string.Join(',', (string[])["Name", .. NumberedHeader("E-mail", "Value"), .. NumberedHeader("Phone", "Value"), "Organization Name",
+        "Organization Title", "Notes", "Organization 1 - Department", "Website 1 - Value", "Birthday", .. NumberedHeader("Address", "Formatted"), "Nickname", "Manager's Name",
+        "Anniversary", "Labels"]) + "\r\n";
+
+    private static IEnumerable<string?> NumberedCells(IReadOnlyList<LabeledValue> values) => Enumerable.Range(0, Columns).SelectMany(i => new[]
+    {
+        values.ElementAtOrDefault(i)?.Label,
+        i < Columns - 1 ? values.ElementAtOrDefault(i)?.Value : string.Join(" " + Several + " ", values.Skip(i).Select(v => v.Value)),
+    });
 
     public static string Write(IEnumerable<ContactCard> cards)
     {
@@ -698,21 +731,8 @@ public static class ContactCsv
     private static string Row(ContactCard c)
     {
         {
-            var cells = new List<string?> { c.DisplayName };
-            for (var i = 0; i < 3; i++)
-            {
-                cells.Add(c.Emails.ElementAtOrDefault(i)?.Label);
-                cells.Add(c.Emails.ElementAtOrDefault(i)?.Value);
-            }
-
-            for (var i = 0; i < 2; i++)
-            {
-                cells.Add(c.Phones.ElementAtOrDefault(i)?.Label);
-                cells.Add(c.Phones.ElementAtOrDefault(i)?.Value);
-            }
-
-            cells.AddRange([c.Org, c.Title, c.Notes, c.Department, c.Website, c.Birthday, c.Addresses.FirstOrDefault()?.Value, c.Nickname, c.Manager, c.Anniversary,
-                VCard.Written(c).Any() ? string.Join(" ::: ", VCard.Written(c)) : null]);
+            string?[] cells = [c.DisplayName, .. NumberedCells(c.Emails), .. NumberedCells(c.Phones), c.Org, c.Title, c.Notes, c.Department, c.Website, c.Birthday,
+                .. NumberedCells(c.Addresses), c.Nickname, c.Manager, c.Anniversary, VCard.Written(c).Any() ? string.Join(" ::: ", VCard.Written(c)) : null];
             return string.Join(',', cells.Select(Quote)) + "\r\n";
         }
     }
@@ -727,7 +747,7 @@ public static class ContactCsv
 
         // "+84 (24) 3825-1234" stays a phone number; "=HYPERLINK(…)", "+cmd" or "+1+cmd|…" does not stay a formula: after a
         // leading + or - only what a phone number holds passes (BUG-207).
-        if (v[0] is '=' or '@' or '\t' or '\r' || (v[0] is '+' or '-' && !PhoneLike(v)))
+        if (v[0] is '=' or '@' or '\t' or '\r' || (v[0] is '+' or '-' && !v.Split(" " + Several + " ").All(PhoneLike)))
         {
             v = "'" + v;
         }

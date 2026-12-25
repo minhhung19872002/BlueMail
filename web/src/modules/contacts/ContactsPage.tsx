@@ -86,7 +86,9 @@ function ContactList({ other, favorites = false }: { other: boolean; favorites?:
   const importFile = async (file: File) => {
     try {
       const r = await contactsApi.importFile(file, group);
-      message.success(t("contacts.imported", { created: r.created, merged: r.merged }));
+      const done = t("contacts.imported", { created: r.created, merged: r.merged });
+      if (r.skipped > 0) message.warning(`${done} ${t("contacts.importSkipped", { count: r.skipped })}`, 8);
+      else message.success(done);
       await refresh();
     } catch (e) {
       fail(e);

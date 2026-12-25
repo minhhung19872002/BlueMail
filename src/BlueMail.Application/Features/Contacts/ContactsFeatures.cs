@@ -57,7 +57,8 @@ public static class ContactMapping
             .Select(e => new LabeledValue(e.Address!, Clip(e.Label, 50))).DistinctBy(e => e.Value.ToLowerInvariant()).Take(MaxEmails).ToList();
         var phones = card.Phones.Where(p => p.Value.Trim().Length is > 0 and <= MaxPhoneLength).Select(p => p with { Value = p.Value.Trim(), Label = Clip(p.Label, 50) })
             .DistinctBy(p => p.Value).Take(MaxPhones).ToList();
-        c.DisplayName = Clip(card.DisplayName.Trim(), 300) is { Length: > 0 } n ? n : emails.FirstOrDefault()?.Value ?? "";
+        c.DisplayName = Clip(card.DisplayName.Trim(), 300) is { Length: > 0 } n ? n
+            : emails.FirstOrDefault()?.Value ?? Clip(card.Org?.Trim(), 300) ?? phones.FirstOrDefault()?.Value ?? "";
         c.Emails = JsonSerializer.Serialize(emails, Json);
         c.Phones = JsonSerializer.Serialize(phones, Json);
         c.EmailKeys = emails.Select(e => e.Value.ToLowerInvariant()).ToList();
@@ -386,20 +387,23 @@ public sealed class ImportContactsHandler(BlueMailDbContext db, ICurrentUser me,
         // at once each counted the same room (BUG-307): under the same lock as adding one contact.
         await using var tx = await Common.PersonLock.BeginAsync(db, "contacts", me.UserId, ct);
         var room = SaveContactHandler.MaxContacts - await db.Contacts.CountAsync(x => x.UserId == me.UserId, ct);
+        skipped += Math.Max(0, cards.Count - SaveContactHandler.MaxContacts);
         foreach (var card in cards.Take(SaveContactHandler.MaxContacts))
         {
-            if (string.IsNullOrWhiteSpace(card.DisplayName) && card.Emails.Count == 0)
+            if (string.IsNullOrWhiteSpace(card.DisplayName) && card.Emails.Count == 0 && card.Phones.Count == 0 && string.IsNullOrWhiteSpace(card.Org))
             {
                 skipped++;
                 continue;
             }
 
             var keys = card.Emails.Select(e => e.Value.Trim().ToLowerInvariant()).ToList();
-            var existing = keys.Count == 0 ? null
-                : await db.Contacts.FirstOrDefaultAsync(x => x.UserId == me.UserId && x.EmailKeys.Any(k => keys.Contains(k)), ct);
+            // Into one that can hold both; what did not fit was cut without a word (BUG-702).
+            var (existing, both) = keys.Count == 0 ? default
+                : (await db.Contacts.Where(x => x.UserId == me.UserId && x.EmailKeys.Any(k => keys.Contains(k))).OrderBy(x => x.IsAutoSaved).ThenBy(x => x.CreatedAt).ThenBy(x => x.Id)
+                    .Take(20).ToListAsync(ct)).Select(x => (Contact: x, Both: ContactMerge.Combine(ContactMapping.ToCard(x), card))).FirstOrDefault(x => ContactMerge.Fits(x.Both));
             if (existing is not null)
             {
-                ContactMapping.Apply(existing, ContactMerge.Combine(ContactMapping.ToCard(existing), card));
+                ContactMapping.Apply(existing, both);
                 existing.IsFavorite |= card.Favorite;
                 existing.IsAutoSaved = false;
                 merged++;

@@ -68,6 +68,14 @@ describe("ContactsPage (BUG-635)", () => {
     expect(document.querySelector(".ant-zoom-leave")).toBeNull();
   }, 30_000);
 
+  it("says how many contacts of a file were left out (BUG-702)", async () => {
+    vi.spyOn(api, "form").mockImplementation((async () => ({ created: 2, merged: 0, skipped: 3 })) as typeof api.form);
+    open("UTC", 0);
+    await screen.findByText(en.contacts.mergeDuplicates);
+    fireEvent.change(document.querySelector<HTMLInputElement>("input[type=file]")!, { target: { files: [new File(["x"], "c.vcf")] } });
+    expect(await screen.findByText(/3 left out/)).toBeTruthy();
+  }, 30_000);
+
   it("does not make up the year 2000 for a birthday without one (BUG-673)", () => {
     expect(withYear("--06-15", true, null)).toEqual("--06-15");
     expect(withYear("1987-06-15", true, null)).toEqual("--06-15");

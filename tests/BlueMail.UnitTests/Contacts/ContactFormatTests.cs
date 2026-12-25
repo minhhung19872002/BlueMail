@@ -160,6 +160,45 @@ public class ContactCsvTests
     }
 
     [Fact]
+    public void Export_to_csv_keeps_every_address_and_number()
+    {
+        // BUG-703: three addresses, two numbers and one postal address were written; the rest was left out without a word.
+        static List<LabeledValue> Many(int n, Func<int, string> value) => Enumerable.Range(1, n).Select(i => new LabeledValue(value(i), i % 2 == 0 ? "home" : "work")).ToList();
+        var card = new ContactCard
+        {
+            DisplayName = "An", Emails = Many(8, i => $"an{i}@abc.vn"), Phones = Many(7, i => "+84 91200000" + i), Addresses = Many(6, i => i + " Tràng Tiền, Hà Nội"),
+        };
+        var back = ContactCsv.Read(ContactCsv.Write([card])).Single();
+        back.Emails.Select(x => x.Value).Should().Equal(card.Emails.Select(x => x.Value));
+        back.Phones.Select(x => x.Value).Should().Equal(card.Phones.Select(x => x.Value));
+        back.Addresses.Select(x => x.Value).Should().Equal(card.Addresses.Select(x => x.Value));
+        back.Emails.Take(5).Should().Equal(card.Emails.Take(5));
+    }
+
+    [Fact]
+    public void Outlook_files_keep_their_addresses_and_second_numbers()
+    {
+        // BUG-704
+        var c = ContactCsv.Read("First Name,Business Phone,Business Phone 2,Home Phone 2,Other Phone,Business Street,Business City,Business Postal Code,Business Country/Region,Home City\r\n"
+                                + "An,024 1,024 2,024 3,024 4,1 Tràng Tiền,Hà Nội,100000,Việt Nam,Huế\r\n").Single();
+        c.Phones.Select(p => (p.Value, p.Label)).Should().Equal(("024 1", "work"), ("024 2", "work"), ("024 3", "home"), ("024 4", null));
+        c.Addresses.Should().Equal(new LabeledValue("1 Tràng Tiền, Hà Nội, 100000, Việt Nam", "work"), new LabeledValue("Huế", "home"));
+        // Google's newer files name the kind "Label".
+        ContactCsv.Read("First Name,Phone 1 - Label,Phone 1 - Value\r\nAn,Mobile,0912\r\n").Single().Phones.Should().Equal(new LabeledValue("0912", "mobile"));
+    }
+
+    [Fact]
+    public void A_company_or_a_number_without_a_name_is_a_contact()
+    {
+        // BUG-702
+        var read = ContactCsv.Read("Name,E-mail 1 - Value,Phone 1 - Value,Organization Name,Notes\r\n,,0900 1,ACME\r\n,,0900 2,\r\n,,,,only a note\r\n");
+        read.Select(c => c.DisplayName).Should().Equal("ACME", "0900 2");
+        var row = new BlueMail.Domain.Contacts.Contact();
+        ContactMapping.Apply(row, VCard.Read("BEGIN:VCARD\r\nFN:\r\nTEL:0900 3\r\nEND:VCARD\r\n").Single());
+        row.DisplayName.Should().Be("0900 3");
+    }
+
+    [Fact]
     public void Merge_unions_addresses_and_keeps_existing_fields()
     {
         var a = new ContactCard { DisplayName = "an@acme.vn", Emails = [new LabeledValue("an@acme.vn", null)], Phones = [new LabeledValue("0912 345 678", null)] };
