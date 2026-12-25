@@ -35,6 +35,8 @@ public static class CenterReports
         ("mailActivity", "DAILY", Periods, [("date", "date", false), ("sent", "int", true), ("received", "int", true)]),
         ("mailboxUsage", "PER_USER", Periods, [("user", "user", false), ("storageUsed", "bytes", true), ("quota", "bytes", false), ("messages", "int", false),
             ("lastActivity", "date", false)]),
+        // P-MAIL-24: people per day and way in; one person may count in several. No mobile column: BlueMail has no mobile app.
+        ("emailApps", "DAILY", Periods, [("date", "date", false), ("web", "int", true), ("imap", "int", true), ("smtp", "int", true)]),
         // Contract 10.3 (P-MAIL-15): days in the period the person sent mail. BlueMail has no mobile app, so no `mobility` column.
         ("adoption", "PER_USER", AdoptionPeriods, [("user", "user", false), ("communication", "int", true),
             ("lastActivityDate", "date", false)]), // the last of those days (P-MAIL-26)
@@ -99,6 +101,24 @@ public sealed class GetCenterReportHandler(BlueMailDbContext db) : IRequestHandl
                 var counts = await db.UserActivityDays.AsNoTracking().Where(a => a.Day >= from && a.Day <= to)
                     .GroupBy(a => a.Day).Select(g => new { Day = g.Key, Count = g.Count() }).ToDictionaryAsync(x => x.Day, x => x.Count, ct);
                 rows = EveryDay(from, to, d => new Dictionary<string, object?> { ["date"] = Date(d), ["activeUsers"] = counts.GetValueOrDefault(d) });
+                break;
+            }
+
+            case "emailApps":
+            {
+                var counts = await db.UserActivityDays.AsNoTracking().Where(a => a.Day >= from && a.Day <= to)
+                    .GroupBy(a => a.Day).Select(g => new { Day = g.Key, Web = g.Count(a => a.Web), Imap = g.Count(a => a.Imap), Smtp = g.Count(a => a.Smtp), Known = g.Any(a => a.Web || a.Imap || a.Smtp) })
+                    .ToDictionaryAsync(x => x.Day, ct);
+                rows = EveryDay(from, to, d =>
+                {
+                    // People used their mail but not with what: a day from before this was kept. Unknown, not nobody.
+                    var day = counts.GetValueOrDefault(d);
+                    var unknown = day is { Known: false };
+                    return new Dictionary<string, object?>
+                    {
+                        ["date"] = Date(d), ["web"] = unknown ? null : day?.Web ?? 0, ["imap"] = unknown ? null : day?.Imap ?? 0, ["smtp"] = unknown ? null : day?.Smtp ?? 0,
+                    };
+                });
                 break;
             }
 

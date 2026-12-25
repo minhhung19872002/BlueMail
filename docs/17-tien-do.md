@@ -20,6 +20,10 @@
 - Sau BUG-250..258: fuzz `smtp` 60 giây (seed 20261221), `imap` và `dkim` 90 giây (seed 20261222) sạch; interop DKIM với dkimpy 10/10.
 - Fuzz 17 đích × 240 giây với seed 20261221 sạch (2026-12-21, sau BUG-360..366, gồm MX đổi thứ tự feedback).
 - Fuzz 17 đích × 30 giây với seed 20261220 sạch (2026-12-20); e2e đủ bộ (trừ org-apps, migration-real) xanh ở 1366/375 px sau react-router 7.
+- P-MAIL-23: cài đặt chia sẻ lịch ra ngoài tổ chức (tắt, chỉ rảnh-bận, đầy đủ) ở BlueAdmin.
+- P-MAIL-24: báo cáo ứng dụng thư (số người mỗi ngày dùng web, IMAP, SMTP) cho BlueAdmin.
+- P-MAIL-22: cho người ngoài gửi thư tới nhóm và đưa liên hệ của tổ chức vào nhóm, từ BlueAdmin; liên hệ đổi địa chỉ hay bị xoá thì các nhóm theo cùng.
+- P-MAIL-20: quản trị viên tắt BlueMail trên web cho từng người và ẩn người khỏi sổ địa chỉ (thẻ người dùng ở BlueAdmin). Chưa có công tắc ứng dụng di động vì chưa có ứng dụng.
 - P-MAIL-25: thông điệp của tổ chức (soạn ở BlueAdmin) hiện ở đầu trang BlueMail, đóng được, có báo lượt hiện, bấm, đóng về BlueAdmin.
 - P-MAIL-19: quản trị viên cho người khác mở hộp thư của một người, gửi như người đó hoặc gửi thay mặt (thẻ người dùng ở BlueAdmin); trợ lý trả lời thư mời họp thay cho sếp thì vào lịch của sếp.
 - P-MAIL-21: thẻ của hộp thư dùng chung có chuyển tiếp, trả lời tự động, lưu thư đã gửi vào hộp dùng chung, và công tắc chương trình thư.

@@ -99,7 +99,7 @@ public sealed class MailLoginService(IServiceScopeFactory scopes, IConnectionMul
         if (valkey is not null)
         {
             await valkey.GetDatabase().StringSetAsync(FamiliarKey(name, ip), 1, FamiliarFor);
-            await ActivatorUtilities.CreateInstance<AdminCenter.ActivityRecorder>(scope.ServiceProvider, valkey).RecordAsync(login.TenantId, login.UserId, ct);
+            await ActivatorUtilities.CreateInstance<AdminCenter.ActivityRecorder>(scope.ServiceProvider, valkey).RecordAsync(login.TenantId, login.UserId, protocol, ct);
         }
 
         return (login, MailLoginFailure.None);

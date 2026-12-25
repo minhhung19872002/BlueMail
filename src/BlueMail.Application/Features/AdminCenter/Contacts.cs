@@ -284,7 +284,14 @@ public sealed class PatchCenterContactHandler(BlueMailDbContext db, ICurrentUser
         var changed = after.Keys.Where(k => !Equals(before[k], after[k])).ToList();
         if (changed.Count > 0)
         {
+            await using var tx = await db.Database.BeginTransactionAsync(ct); // the contact and its groups: both or neither
             await CenterContacts.SaveAsync(db, ct);
+            if (changed.Contains("email"))
+            {
+                await CenterGroups.FollowAsync(db, me.TenantId, (string)before["email"]!, contact.Email, ct);
+            }
+
+            await tx.CommitAsync(ct);
             await audit.WriteAsync(new AuditEntry("contact.update", AuditResult.Success, me.TenantId, me.UserId == Guid.Empty ? null : me.UserId, me.Email, me.Ip,
                 me.UserAgent, "org_contact", contact.Id.ToString(), JsonSerializer.Serialize(changed.ToDictionary(k => k, k => before[k])),
                 JsonSerializer.Serialize(changed.ToDictionary(k => k, k => after[k]))), ct);
@@ -300,8 +307,11 @@ public sealed class DeleteCenterContactHandler(BlueMailDbContext db, ICurrentUse
     {
         var contact = await db.OrgContacts.FirstOrDefaultAsync(x => x.Id == c.Id, ct) ?? throw AppException.NotFound("contact_not_found");
         var before = CenterContacts.Values(contact);
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
         db.OrgContacts.Remove(contact);
         await db.SaveChangesAsync(ct);
+        before["groupsLeft"] = await CenterGroups.FollowAsync(db, me.TenantId, contact.Email, null, ct);
+        await tx.CommitAsync(ct);
         await audit.WriteAsync(new AuditEntry("contact.delete", AuditResult.Success, me.TenantId, me.UserId == Guid.Empty ? null : me.UserId, me.Email, me.Ip,
             me.UserAgent, "org_contact", contact.Id.ToString(), JsonSerializer.Serialize(before), null), ct);
         return Unit.Value;

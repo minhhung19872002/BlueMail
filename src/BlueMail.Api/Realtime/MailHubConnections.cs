@@ -74,8 +74,7 @@ public sealed class MailHubConnections(IServiceProvider services, IHubContext<Ma
         var user = e.Context.User;
         if (user is null || BlueIdApiAuthentication.Caller(user) is null
             || await scope.ServiceProvider.GetRequiredService<IBlueIdRevocations>().CheckAsync(user, CancellationToken.None) is not null
-            || await db.Mailboxes.IgnoreQueryFilters().AnyAsync(m => m.TenantId == e.TenantId && m.OwnerId == e.UserId
-                && m.OwnerKind == BlueMail.Domain.Mail.MailboxOwnerKind.User && m.LockedAt != null && m.DeletedAt == null))
+            || await BlueMail.Application.Common.WebAccess.RefusalAsync(db, e.TenantId, e.UserId, CancellationToken.None) is not null)
         {
             Closed(e.Context.ConnectionId);
             e.Context.Abort();

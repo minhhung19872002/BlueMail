@@ -11,4 +11,9 @@ public class UserActivityDay : ITenantOwned
     public Guid TenantId { get; set; }
     public Guid UserId { get; set; }
     public DateOnly Day { get; set; }
+
+    // With what (report emailApps, P-MAIL-24). None of them: a day from before this was kept.
+    public bool Web { get; set; }
+    public bool Imap { get; set; }
+    public bool Smtp { get; set; }
 }

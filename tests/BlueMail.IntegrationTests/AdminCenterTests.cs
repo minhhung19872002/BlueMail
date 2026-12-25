@@ -350,6 +350,81 @@ public sealed class AdminCenterTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task The_mail_apps_report_counts_people_per_way_in_and_leaves_days_it_does_not_know_empty()
+    {
+        // P-MAIL-24.
+        var (center, tenant, user, _, tid) = await TenantWithDomainAsync();
+        using var _c = center;
+        var today = DateOnly.FromDateTime(DateTime.UtcNow);
+        await using var scope = stack.BlueIdApi.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<BlueMail.Infrastructure.Persistence.BlueMailDbContext>();
+        var recorder = scope.ServiceProvider.GetRequiredService<BlueMail.Application.Features.AdminCenter.ActivityRecorder>();
+        await recorder.RecordAsync(tenant, user, BlueMail.Domain.Identity.LoginProtocol.Imap, default); // the web was marked by the sign-in
+        await recorder.RecordAsync(tenant, user, BlueMail.Domain.Identity.LoginProtocol.Imap, default);
+        var row = Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.AsNoTracking(Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.IgnoreQueryFilters(db.UserActivityDays))
+            .Single(a => a.UserId == user && a.Day == today);
+        (row.Web, row.Imap, row.Smtp).Should().Be((true, true, false), "one row a day, with every way in");
+
+        BlueMail.Domain.Admin.UserActivityDay Used(int ago, bool web, bool imap, bool smtp) =>
+            new() { TenantId = tenant, UserId = Guid.NewGuid(), Day = today.AddDays(-ago), Web = web, Imap = imap, Smtp = smtp };
+        db.UserActivityDays.AddRange(Used(1, true, false, false), Used(1, true, true, true), Used(1, false, true, false), Used(3, false, false, false));
+        await db.SaveChangesAsync();
+        var rows = (await Body(await center.GetAsync("/blueadmin/v1/reports/emailApps?period=D7"))).GetProperty("data").GetProperty("rows").EnumerateArray().ToList();
+        string Show(int ago) => string.Join(',', new[] { "web", "imap", "smtp" }.Select(k => rows[^ago].GetProperty(k).ToString()));
+        (rows.Count, Show(1), Show(2), Show(3)).Should().Be((7, "2,2,1", "0,0,0", ",,"));
+        using var csv = new HttpRequestMessage(HttpMethod.Get, "/blueadmin/v1/reports/emailApps?period=D7");
+        csv.Headers.Accept.ParseAdd("text/csv");
+        (await (await center.SendAsync(csv)).Content.ReadAsStringAsync()).Should().Contain(today.AddDays(-3).ToString("yyyy-MM-dd") + ",,,\r\n");
+        _ = tid;
+    }
+
+    [Fact]
+    public async Task Calendar_sharing_outside_is_one_setting_that_also_stops_links_already_given_out()
+    {
+        // P-MAIL-23.
+        var (center, _, user, _, tid) = await TenantWithDomainAsync();
+        using var _c = center;
+        await using var scope = stack.BlueIdApi.Services.CreateAsyncScope();
+        var email = Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.IgnoreQueryFilters(
+            scope.ServiceProvider.GetRequiredService<BlueMail.Infrastructure.Persistence.BlueMailDbContext>().Users).Single(u => u.Id == user).PrimaryEmail;
+        using var person = stack.BlueIdClient(stack.BlueId.UserToken(user.ToString(), tid, email));
+        async Task<(string Etag, JsonElement Field)> Shown()
+        {
+            var d = (await Body(await center.GetAsync("/blueadmin/v1/settings"))).GetProperty("data");
+            return (d.GetProperty("etag").GetString()!, d.GetProperty("fields").EnumerateArray().Single(f => f.GetProperty("key").GetString() == "calendarExternalSharing"));
+        }
+
+        async Task<HttpStatusCode> Set(string value)
+        {
+            var r = new HttpRequestMessage(HttpMethod.Patch, "/blueadmin/v1/settings")
+            {
+                Content = JsonContent.Create(new { values = new { calendarExternalSharing = value } }),
+            };
+            r.Headers.TryAddWithoutValidation("If-Match", (await Shown()).Etag);
+            return (await center.SendAsync(r)).StatusCode;
+        }
+
+        async Task<string> Allowed() => string.Join(',', (await Body(await person.GetAsync("/api/v1/calendar/feed"))).GetProperty("data").GetProperty("allowed").EnumerateArray().Select(x => x.GetString()));
+
+        var field = (await Shown()).Field;
+        (field.GetProperty("type").GetString(), field.GetProperty("value").GetString(), field.GetProperty("tags")[0].GetString()).Should().Be(("enum", "FREE_BUSY", "security"));
+        field.GetProperty("constraints").GetProperty("options").EnumerateArray().Select(o => o.GetProperty("value").GetString()).Should().Equal("OFF", "FREE_BUSY", "FULL");
+        (await Allowed()).Should().Be("BUSY");
+        (await Set("EVERYTHING")).Should().Be(HttpStatusCode.BadRequest);
+        (await Set("FULL")).Should().Be(HttpStatusCode.OK);
+        ((await Shown()).Field.GetProperty("value").GetString(), await Allowed()).Should().Be(("FULL", "BUSY,FULL"));
+
+        var url = new Uri((await Body(await person.PutAsJsonAsync("/api/v1/calendar/feed", new { detail = "FULL" }))).GetProperty("data").GetProperty("url").GetString()!).PathAndQuery;
+        using var anyone = stack.BlueIdApi.CreateClient();
+        (await anyone.GetAsync(url)).StatusCode.Should().Be(HttpStatusCode.OK);
+        (await Set("OFF")).Should().Be(HttpStatusCode.OK);
+        ((await Shown()).Field.GetProperty("value").GetString(), await Allowed()).Should().Be(("OFF", ""));
+        (await anyone.GetAsync(url)).StatusCode.Should().Be(HttpStatusCode.NotFound, "a link given out before stops too");
+        (await Set("FREE_BUSY")).Should().Be(HttpStatusCode.OK);
+        (await Allowed()).Should().Be("BUSY");
+    }
+
+    [Fact]
     public async Task Reports_count_active_people_and_mail_per_day_and_mailbox_usage_also_as_csv()
     {
         var (center, tenant, user, _, tid) = await TenantWithDomainAsync();
@@ -386,7 +461,7 @@ public sealed class AdminCenterTests(StackFixture stack)
 
         center.DefaultRequestHeaders.AcceptLanguage.ParseAdd("vi");
         var list = (await Body(await center.GetAsync("/blueadmin/v1/reports"))).GetProperty("data").GetProperty("items");
-        list.EnumerateArray().Select(r => r.GetProperty("name").GetString()).Should().Equal("activeUsers", "mailActivity", "mailboxUsage", "adoption");
+        list.EnumerateArray().Select(r => r.GetProperty("name").GetString()).Should().Equal("activeUsers", "mailActivity", "mailboxUsage", "emailApps", "adoption");
         list[0].GetProperty("title").GetString().Should().Be("Người dùng thư hoạt động");
         list[0].GetProperty("periods").EnumerateArray().Select(p => p.GetString()).Should().Contain("D30");
 
@@ -824,6 +899,81 @@ public sealed class AdminCenterTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task A_mail_group_takes_outside_senders_and_mail_contacts_and_follows_a_contact_that_changes()
+    {
+        // P-MAIL-22.
+        var (center, tenant, _, domain, _) = await TenantWithDomainAsync();
+        using var _c = center;
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        await using var scope = stack.BlueIdApi.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<BlueMail.Infrastructure.Persistence.BlueMailDbContext>();
+        var gid = Guid.NewGuid().ToString();
+        var group = new BlueMail.Domain.Identity.Group { Id = Guid.NewGuid(), TenantId = tenant, Email = $"sales@{domain}", Name = "Sales", BlueIdGroupId = gid };
+        db.Groups.Add(group);
+        db.GroupMembers.Add(new BlueMail.Domain.Identity.GroupMember { TenantId = tenant, GroupId = group.Id, ExternalEmail = $"typed-{tag}@doitac.test" });
+        await db.SaveChangesAsync();
+        async Task<Guid> Contact(string name) => (await Body(await center.PostAsync("/blueadmin/v1/contacts",
+            new StringContent($$"""{"displayName":"{{name}}","email":"{{name}}-{{tag}}@doitac.test"}""", System.Text.Encoding.UTF8, "application/json")))).GetProperty("data").GetProperty("id").GetGuid();
+        var (an, binh) = (await Contact("an"), await Contact("binh"));
+        async Task<HttpResponseMessage> Patch(string path, string body, string? etag)
+        {
+            var r = new HttpRequestMessage(HttpMethod.Patch, "/blueadmin/v1/" + path) { Content = new StringContent(body, System.Text.Encoding.UTF8, "application/json") };
+            if (etag is not null)
+            {
+                r.Headers.TryAddWithoutValidation("If-Match", etag);
+            }
+
+            return await center.SendAsync(r);
+        }
+
+        async Task<(string Etag, bool Outside, string Contacts, string Others)> Shown()
+        {
+            var d = (await Body(await center.GetAsync($"/blueadmin/v1/groups/{gid}"))).GetProperty("data");
+            return (d.GetProperty("etag").GetString()!, d.GetProperty("allowExternalSenders").GetBoolean(),
+                string.Join(',', d.GetProperty("contacts").EnumerateArray().Select(x => x.GetProperty("email").GetString())),
+                string.Join(',', d.GetProperty("otherExternalMembers").EnumerateArray().Select(x => x.GetString())));
+        }
+
+        async Task<string> Members() => string.Join(',', (await Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.ToListAsync(
+            Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.IgnoreQueryFilters(db.GroupMembers)
+                .Where(m => m.GroupId == group.Id && m.DeletedAt == null).Select(m => m.ExternalEmail!))).Order(StringComparer.Ordinal));
+        async Task<string> Stranger() => (await scope.ServiceProvider.GetRequiredService<BlueMail.Application.Features.Admin.Directory.GroupPosting>()
+            .CheckAsync(tenant, group.Id, "stranger@far.test", default)).ToString();
+
+        var typed = $"typed-{tag}@doitac.test";
+        var shown = await Shown();
+        (shown.Outside, shown.Contacts, shown.Others, await Stranger()).Should().Be((false, "", typed, "Refuse"), "only the organisation, unless an administrator says so");
+
+        await ExpectError(await Patch($"groups/{gid}", "{}", null), HttpStatusCode.PreconditionFailed, "if_match_required");
+        await ExpectError(await Patch($"groups/{gid}", "{}", "\"old\""), HttpStatusCode.PreconditionFailed, "etag_mismatch");
+        await ExpectError(await center.GetAsync($"/blueadmin/v1/groups/{Guid.NewGuid()}"), HttpStatusCode.NotFound, "group_not_found");
+        var bad = await Patch($"groups/{gid}", $$"""{"allowExternalSenders":true,"contacts":["{{Guid.NewGuid()}}"],"name":"x","nonsense":1}""", shown.Etag);
+        (await Body(bad)).GetProperty("errors").EnumerateArray().Select(e => (e.GetProperty("field").GetString(), e.GetProperty("code").GetString()))
+            .Should().BeEquivalentTo([("contacts", "field_invalid"), ("name", "field_read_only"), ("nonsense", "field_unknown")]);
+        (await Shown()).Should().Be(shown, "all or nothing");
+
+        (await Patch($"groups/{gid}", $$"""{"allowExternalSenders":true,"contacts":["{{an}}","{{binh}}"]}""", shown.Etag)).StatusCode.Should().Be(HttpStatusCode.OK);
+        shown = await Shown();
+        (shown.Outside, shown.Contacts, shown.Others, await Stranger()).Should().Be((true, $"an-{tag}@doitac.test,binh-{tag}@doitac.test", typed, "Allow"));
+
+        // A contact with a new address, also one that is a member already; a deleted contact.
+        var contact = (await Body(await center.GetAsync($"/blueadmin/v1/contacts/{an}"))).GetProperty("data");
+        (await Patch($"contacts/{an}", $$"""{"email":"moi-{{tag}}@doitac.test"}""", contact.GetProperty("etag").GetString())).StatusCode.Should().Be(HttpStatusCode.OK);
+        (await Members()).Should().Be($"binh-{tag}@doitac.test,moi-{tag}@doitac.test,{typed}", "the group writes to the contact's new address");
+        contact = (await Body(await center.GetAsync($"/blueadmin/v1/contacts/{an}"))).GetProperty("data");
+        (await Patch($"contacts/{an}", $$"""{"email":"{{typed}}"}""", contact.GetProperty("etag").GetString())).StatusCode.Should().Be(HttpStatusCode.OK);
+        (await Members()).Should().Be($"binh-{tag}@doitac.test,{typed}", "once, not twice");
+        (await center.DeleteAsync($"/blueadmin/v1/contacts/{an}")).StatusCode.Should().Be(HttpStatusCode.OK);
+        (await Members()).Should().Be($"binh-{tag}@doitac.test");
+
+        shown = await Shown();
+        (await Patch($"groups/{gid}", """{"contacts":[]}""", shown.Etag)).StatusCode.Should().Be(HttpStatusCode.OK);
+        ((await Shown()).Outside, await Members()).Should().Be((true, ""), "a field that is not sent stays");
+        Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.IgnoreQueryFilters(db.AuditLogs)
+            .Count(a => a.TenantId == tenant && a.Action == "group.save" && a.EntityId == group.Id.ToString()).Should().Be(2);
+    }
+
+    [Fact]
     public async Task Organisation_contacts_are_added_changed_and_removed_with_audit_rows_and_show_in_the_address_book()
     {
         var (center, tenant, user, domain, tid) = await TenantWithDomainAsync();
@@ -1173,6 +1323,47 @@ public sealed class AdminCenterTests(StackFixture stack)
         room.GetProperty("status").GetProperty("state").GetString().Should().Be("PROVISIONED");
         room.GetProperty("fields").EnumerateArray().Should().OnlyContain(f => !f.GetProperty("editable").GetBoolean());
         room.GetProperty("fields").EnumerateArray().Single(f => f.GetProperty("key").GetString() == "roomCapacity").GetProperty("value").GetInt32().Should().Be(8);
+    }
+
+    [Fact]
+    public async Task A_persons_card_turns_the_web_off_for_them_and_hides_them_from_the_address_book()
+    {
+        // P-MAIL-20.
+        var (center, tenant, user, _, tid) = await TenantWithDomainAsync();
+        using var _c = center;
+        var (otherSub, _, otherEmail) = NewPerson();
+        using var other = stack.BlueIdClient(stack.BlueId.UserToken(otherSub, tid, otherEmail));
+        (await other.GetAsync("/api/v1/me")).EnsureSuccessStatusCode();
+        await using var scope = stack.BlueIdApi.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<BlueMail.Infrastructure.Persistence.BlueMailDbContext>();
+        var email = Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.IgnoreQueryFilters(db.Users).Where(u => u.Id == user).Select(u => u.PrimaryEmail).Single();
+        using var person = stack.BlueIdClient(stack.BlueId.UserToken(user.ToString(), tid, email));
+        async Task<(string Etag, bool Web, bool Listed)> Shown()
+        {
+            var d = (await Body(await center.GetAsync($"/blueadmin/v1/users/{user}/card"))).GetProperty("data");
+            bool On(string key) => d.GetProperty("fields").EnumerateArray().Single(f => f.GetProperty("key").GetString() == key).GetProperty("value").GetBoolean();
+            return (d.GetProperty("etag").GetString()!, On("webAccess"), On("showInAddressList"));
+        }
+
+        async Task<bool> Found() => (await Body(await other.GetAsync("/api/v1/contacts/directory"))).GetProperty("data").EnumerateArray().Any(e => e.GetProperty("email").GetString() == email)
+            | (await Body(await other.GetAsync("/api/v1/mail/compose/suggest?q=" + Uri.EscapeDataString(email)))).GetProperty("data").GetArrayLength() > 0;
+
+        var (etag, web, listed) = await Shown();
+        (web, listed, await Found()).Should().Be((true, true, true));
+        (await person.GetAsync("/api/v1/mail/labels")).StatusCode.Should().Be(HttpStatusCode.OK);
+
+        var off = await center.SendAsync(PatchCard(user.ToString(), """{"values":{"webAccess":false,"showInAddressList":false}}""", etag));
+        off.StatusCode.Should().Be(HttpStatusCode.OK, await off.Content.ReadAsStringAsync());
+        (etag, web, listed) = await Shown();
+        (web, listed, await Found()).Should().Be((false, false, false), "and the administrator, who is that person here, still works in the admin center");
+        var refused = await person.GetAsync("/api/v1/mail/labels");
+        (refused.StatusCode, (await refused.Content.ReadAsStringAsync()).Contains("web_access_off", StringComparison.Ordinal)).Should().Be((HttpStatusCode.Forbidden, true));
+        (await other.GetAsync("/api/v1/mail/labels")).StatusCode.Should().Be(HttpStatusCode.OK, "only that person");
+        (await center.SendAsync(PatchCard(user.ToString(), """{"values":{"webAccess":true,"showInAddressList":true}}""", etag))).StatusCode.Should().Be(HttpStatusCode.OK);
+        (await person.GetAsync("/api/v1/mail/labels")).StatusCode.Should().Be(HttpStatusCode.OK);
+        (await Found()).Should().BeTrue();
+        Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.IgnoreQueryFilters(db.AuditLogs)
+            .Count(a => a.TenantId == tenant && a.Action == "card.update" && a.EntityId == user.ToString()).Should().Be(2);
     }
 
     [Fact]

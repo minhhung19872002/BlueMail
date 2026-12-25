@@ -145,10 +145,9 @@ public sealed class MailHub(IMailStore store, IServiceProvider services, MailHub
         var tenantId = BlueIdKeys.Of(caller.Person.Tid);
         await using var scope = services.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<BlueMail.Infrastructure.Persistence.BlueMailDbContext>();
-        if (await db.Mailboxes.IgnoreQueryFilters().AnyAsync(m => m.TenantId == tenantId && m.OwnerId == userId
-                && m.OwnerKind == BlueMail.Domain.Mail.MailboxOwnerKind.User && m.LockedAt != null && m.DeletedAt == null, Context.ConnectionAborted))
+        if (await BlueMail.Application.Common.WebAccess.RefusalAsync(db, tenantId, userId, Context.ConnectionAborted) is { } refusal)
         {
-            throw new HubException("mailbox_locked");
+            throw new HubException(refusal);
         }
 
         return (tenantId, userId);

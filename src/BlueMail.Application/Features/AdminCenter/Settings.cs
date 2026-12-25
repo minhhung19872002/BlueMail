@@ -92,6 +92,8 @@ public static class CenterSettings
     [
         ("externalForwarding", "bool", "security", ["security"], PolicyKeys.AllowExternalForwarding, null),
         ("externalSenderBanner", "bool", "security", ["security"], PolicyKeys.ExternalSenderBanner, null),
+        // One choice over two policies (P-MAIL-23): publishing at all, and with details. Read by CalendarFeedRules at every fetch of a link.
+        (CalendarSharing, "enum", "security", ["security"], PolicyKeys.CalendarPublishing, null),
         ("offlineMail", "bool", "security", ["security"], PolicyKeys.OfflineMail, null),
         ("userFeedback", "bool", "security", null, PolicyKeys.UserFeedback, null),
         ("maxMessageSizeMb", "int", "limits", null, PolicyKeys.MaxMessageSizeMb, new() { ["min"] = 1, ["max"] = 1000 }),
@@ -100,6 +102,10 @@ public static class CenterSettings
         (TenantBranding.LogoUrl, "url", "branding", ["branding"], null, new() { ["maxLength"] = 2000 }),
         (TenantBranding.AccentColor, "string", "branding", ["branding"], null, new() { ["pattern"] = "^#[0-9a-fA-F]{6}$" }),
     ];
+
+    public const string CalendarSharing = "calendarExternalSharing";
+    public const string SharingOff = "OFF", SharingFreeBusy = "FREE_BUSY", SharingFull = "FULL";
+    internal static readonly string[] SharingOptions = [SharingOff, SharingFreeBusy, SharingFull];
 
     internal static readonly string[] Sections = ["security", "limits", "newMailboxes", "branding"];
 
@@ -114,6 +120,8 @@ public static class CenterSettings
             values[s.Key] = s.Key switch
             {
                 "defaultQuotaBytes" => await policies.IntAsync(tenant, null, s.Policy!, ct) * MiB,
+                CalendarSharing => !await policies.BoolAsync(tenant, null, PolicyKeys.CalendarPublishing, ct) ? SharingOff
+                    : await policies.BoolAsync(tenant, null, PolicyKeys.CalendarPublishingDetails, ct) ? SharingFull : SharingFreeBusy,
                 _ when s.Policy is not null && s.Type == "bool" => await policies.BoolAsync(tenant, null, s.Policy, ct),
                 _ when s.Policy is not null => await policies.IntAsync(tenant, null, s.Policy, ct),
                 _ => TenantBranding.Read(branding, s.Key),
@@ -123,6 +131,9 @@ public static class CenterSettings
         return values;
     }
 
+    private static List<CenterOptionDto> Options(CultureInfo c) =>
+        [.. SharingOptions.Select(o => new CenterOptionDto(o, $"mail.center.set.{CalendarSharing}.{o}", CenterText.Of($"mail.center.set.{CalendarSharing}.{o}", c)))];
+
     internal static string Etag(Dictionary<string, object?> values) =>
         "\"" + Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(values)))[..20] + "\"";
 
@@ -131,7 +142,7 @@ public static class CenterSettings
             [.. Sections.Select(s => new CenterSectionDto(s, $"mail.center.set.{s}", CenterText.Of($"mail.center.set.{s}", c)))],
             [.. All.Select(s => new CenterFieldDto(s.Key, s.Type, $"mail.center.set.{s.Key}", CenterText.Of($"mail.center.set.{s.Key}", c),
                 $"mail.center.set.{s.Key}.help", CenterText.Of($"mail.center.set.{s.Key}.help", c), values[s.Key], canEdit,
-                s.Policy is not null ? true : null, s.Group, s.Constraints, s.Tags, web + "/admin/" + (s.Policy is null ? "tenants" : "policies")))],
+                s.Policy is not null ? true : null, s.Group, s.Key == CalendarSharing ? new Dictionary<string, object> { ["options"] = Options(c) } : s.Constraints, s.Tags, web + "/admin/" + (s.Policy is null ? "tenants" : "policies")))],
             [new CenterLinkDto("admin_center", "mail.center.link.admin_center", CenterText.Of("mail.center.link.admin_center", c), web + "/admin/policies", null)]);
 }
 
@@ -243,16 +254,27 @@ public sealed class PatchCenterSettingsHandler(BlueMailDbContext db, ICurrentUse
                     continue;
                 }
 
-                var stored = key == "defaultQuotaBytes" ? (object)(int)((long)value! / (1024 * 1024)) : value!;
-                var row = await db.Policies.FirstOrDefaultAsync(x => x.Key == def.Policy && x.OrgUnitId == null, ct);
-                row ??= db.Policies.Add(new Policy { TenantId = tenant.Id, Key = def.Policy }).Entity;
-                row.Value = JsonSerializer.Serialize(stored);
+                if (key == CenterSettings.CalendarSharing)
+                {
+                    await StoreAsync(PolicyKeys.CalendarPublishing, (string)value! != CenterSettings.SharingOff);
+                    await StoreAsync(PolicyKeys.CalendarPublishingDetails, (string)value! == CenterSettings.SharingFull);
+                    continue;
+                }
+
+                await StoreAsync(def.Policy, key == "defaultQuotaBytes" ? (int)((long)value! / (1024 * 1024)) : value!);
             }
 
             await db.SaveChangesAsync(ct);
             await audit.WriteAsync(new AuditEntry("settings.update", AuditResult.Success, tenant.Id, me.UserId == Guid.Empty ? null : me.UserId, me.Email, me.Ip,
                 me.UserAgent, "tenant", tenant.Id.ToString(),
                 JsonSerializer.Serialize(changes.Keys.ToDictionary(k => k, k => current[k])), JsonSerializer.Serialize(changes)), ct);
+        }
+
+        async Task StoreAsync(string policy, object value)
+        {
+            var row = await db.Policies.FirstOrDefaultAsync(x => x.Key == policy && x.OrgUnitId == null, ct);
+            row ??= db.Policies.Add(new Policy { TenantId = tenant.Id, Key = policy }).Entity;
+            row.Value = JsonSerializer.Serialize(value);
         }
 
         await tx.CommitAsync(ct);
@@ -273,6 +295,8 @@ public sealed class PatchCenterSettingsHandler(BlueMailDbContext db, ICurrentUse
                 return v.ValueKind is JsonValueKind.True or JsonValueKind.False ? new Box(v.GetBoolean()) : null;
             case "int":
                 return v.ValueKind == JsonValueKind.Number && v.TryGetInt32(out var i) && i is >= 1 and <= 1000 ? new Box(i) : null;
+            case "enum":
+                return v.ValueKind == JsonValueKind.String && CenterSettings.SharingOptions.Contains(v.GetString()) ? new Box(v.GetString()) : null;
             case "bytes":
                 // Stored in whole MB (the policy's unit): a value that is not one is refused, not rounded.
                 return v.ValueKind == JsonValueKind.Number && v.TryGetInt64(out var b) && b is >= CenterSettings.MinQuotaBytes and <= CenterSettings.MaxQuotaBytes

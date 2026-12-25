@@ -144,6 +144,25 @@ public sealed class AdminCenterController(ISender mediator) : ControllerBase
     public async Task<ApiResponse<CenterLinksDto>> Links(CancellationToken ct) =>
         ApiResponses.Ok(await mediator.Send(new GetCenterLinksQuery(AdminCenterContract.Culture(HttpContext)), ct));
 
+    // P-MAIL-22: a mail group's outside senders and mail contacts; {id} is the BlueID group.
+    [HttpGet("groups/{id}")]
+    [RequirePermission(Permissions.AdminCenterView)]
+    public async Task<ApiResponse<CenterGroupDto>> Group(string id, CancellationToken ct)
+    {
+        var group = await mediator.Send(new GetCenterGroupQuery(id), ct);
+        Response.Headers.ETag = group.Etag;
+        return ApiResponses.Ok(group);
+    }
+
+    [HttpPatch("groups/{id}")]
+    [RequirePermission(Permissions.AdminCenterEdit)]
+    public async Task<ApiResponse<CenterGroupDto>> SaveGroup(string id, [FromBody] System.Text.Json.JsonElement body, CancellationToken ct)
+    {
+        var group = await mediator.Send(new PatchCenterGroupCommand(id, Request.Headers.IfMatch.ToString(), body), ct);
+        Response.Headers.ETag = group.Etag;
+        return ApiResponses.Ok(group);
+    }
+
     // P-MAIL-12: organisation mail contacts (Microsoft 365 admin center "Users › Contacts").
     [HttpGet("contacts")]
     [RequirePermission(Permissions.AdminCenterView)]

@@ -250,9 +250,21 @@ namespace BlueMail.Infrastructure.Persistence.Migrations
                         .HasColumnType("date")
                         .HasColumnName("day");
 
+                    b.Property<bool>("Imap")
+                        .HasColumnType("boolean")
+                        .HasColumnName("imap");
+
+                    b.Property<bool>("Smtp")
+                        .HasColumnType("boolean")
+                        .HasColumnName("smtp");
+
                     b.Property<Guid>("TenantId")
                         .HasColumnType("uuid")
                         .HasColumnName("tenant_id");
+
+                    b.Property<bool>("Web")
+                        .HasColumnType("boolean")
+                        .HasColumnName("web");
 
                     b.HasKey("UserId", "Day")
                         .HasName("pk_user_activity_days");
@@ -4622,6 +4634,10 @@ namespace BlueMail.Infrastructure.Persistence.Migrations
                     b.Property<long>("UsedBytes")
                         .HasColumnType("bigint")
                         .HasColumnName("used_bytes");
+
+                    b.Property<bool>("WebEnabled")
+                        .HasColumnType("boolean")
+                        .HasColumnName("web_enabled");
 
                     b.HasKey("Id")
                         .HasName("pk_mailboxes");

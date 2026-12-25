@@ -162,6 +162,7 @@ internal sealed class CardBuilder(BlueMailDbContext db, string web, CultureInfo 
                 m.QuotaBytes,
                 UsedBytes = db.Messages.Where(x => x.MailboxId == m.Id && x.ExpungedAt == null && x.DeletedAt == null).Sum(x => (long?)x.Size) ?? 0,
                 m.ImapEnabled,
+                m.WebEnabled,
             }).FirstOrDefaultAsync(ct);
         // What an administrator may set for a person's mailbox and a shared one alike. A shared one has nothing else: what the person it
         // once belonged to had set for themselves does not act, so it is not shown.
@@ -201,6 +202,10 @@ internal sealed class CardBuilder(BlueMailDbContext db, string web, CultureInfo 
                 Field("quotaBytes", "bytes", "mailbox", box.QuotaBytes, true, quotaLimits, true, userLink);
                 Field("storageUsed", "bytes", "mailbox", box.UsedBytes, false);
                 Field("mailPrograms", "bool", "mailbox", box.ImapEnabled, true, required: true, deepLink: userLink);
+                // No mobileAccess: BlueMail has no mobile app a switch could act on (P-MAIL-20).
+                Field("webAccess", "bool", "mailbox", box.WebEnabled, true, required: true);
+                Field("showInAddressList", "bool", "mailbox",
+                    !await db.DirectoryOverrides.AsNoTracking().AnyAsync(o => o.UserId == user.Id && o.HideFromDirectory, ct), true, required: true);
                 var aliases = await db.UserAliases.AsNoTracking().Where(a => a.UserId == user.Id).OrderBy(a => a.Email).Select(a => a.Email).ToListAsync(ct);
                 Field("aliases", "emails", "mailbox", aliases, false);
                 var holds = await db.LegalHolds.AsNoTracking().Where(h => h.ReleasedAt == null && (h.UserId == user.Id
@@ -477,6 +482,19 @@ public sealed class PatchCenterCardHandler(BlueMailDbContext db, ICurrentUser me
             {
                 _invalidate.Add(s.Id); // open IMAP sessions of the person stop (BUG-382)
             }
+        }
+
+        if (box is not null && changes.TryGetValue("webAccess", out var onWeb))
+        {
+            box.WebEnabled = (bool)onWeb!;
+            _invalidate.Add(s.Id); // pages open now stop getting news of the mailbox
+        }
+
+        if (changes.TryGetValue("showInAddressList", out var listed))
+        {
+            var row = await db.DirectoryOverrides.FirstOrDefaultAsync(o => o.UserId == s.Id, ct)
+                      ?? db.DirectoryOverrides.Add(new Domain.Contacts.DirectoryOverride { TenantId = me.TenantId, UserId = s.Id }).Entity;
+            row.HideFromDirectory = !(bool)listed!;
         }
 
         if (s.User is not null || s.Shared is not null)

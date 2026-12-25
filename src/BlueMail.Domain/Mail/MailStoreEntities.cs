@@ -42,6 +42,9 @@ public class Mailbox : TenantEntity
     /// </summary>
     public bool ImapEnabled { get; set; } = true;
 
+    /// <summary>Exchange's Set-CASMailbox -OWAEnabled (P-MAIL-20): off, the owner uses mail programs only. Means nothing for a shared mailbox.</summary>
+    public bool WebEnabled { get; set; } = true;
+
     /// <summary>Sending stopped by the abuse self-lock (bounce/complaint rates, SenderReputation) until an admin lifts it.</summary>
     public DateTimeOffset? SendingLockedAt { get; set; }
 
