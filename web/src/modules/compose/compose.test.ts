@@ -123,6 +123,7 @@ describe("recipient suggestions", () => {
     const minh = { name: "Nguyễn Đức Minh", address: "minh@bluemail.test" };
     expect(stillMatches(minh, "minh@blue")).toBe(true);
     expect(stillMatches(minh, "đức")).toBe(true);
+    expect(stillMatches(minh, "duc")).toBe(true); // typed without accents (BUG-751)
     expect(stillMatches(minh, "nguon@doitac.test")).toBe(false);
     expect(stillMatches(minh, " ")).toBe(false);
   });

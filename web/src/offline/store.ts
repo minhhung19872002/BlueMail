@@ -1,4 +1,5 @@
 import type { ConversationPage, ConversationSummary, Labels, MailChanges, MessageBody, Thread } from "../api/types";
+import { fold } from "../modules/mail/search";
 import type { Backend } from "./backend";
 import { importSessionKey, open, openBytes, seal, sealBytes, sealedSize, type Sealed } from "./crypto";
 
@@ -761,10 +762,10 @@ function matches(e: IndexEntry, term: string, systemLabel: (key: string) => stri
   if (term === "is:starred") return s.starred;
   if (term === "has:attachment") return s.hasAttachments;
   const from = /^from:(.+)$/.exec(term);
-  if (from) return s.participants.some((p) => `${p.name ?? ""} ${p.address}`.toLowerCase().includes(from[1]!));
+  if (from) return s.participants.some((p) => fold(`${p.name ?? ""} ${p.address}`).includes(fold(from[1]!)));
   const subject = /^subject:(.+)$/.exec(term);
-  if (subject) return (s.subject ?? "").toLowerCase().includes(subject[1]!);
-  return e.text.includes(term.replace(/^"|"$/g, ""));
+  if (subject) return fold(s.subject ?? "").includes(fold(subject[1]!));
+  return fold(e.text).includes(fold(term.replace(/^"|"$/g, ""))); // accents aside, as on the server (BUG-751)
 }
 
 function stripHtml(html: string): string {

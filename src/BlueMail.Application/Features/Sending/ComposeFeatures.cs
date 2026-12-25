@@ -445,16 +445,18 @@ public sealed class SuggestRecipientsHandler(MailboxOpener opener, BlueMailDbCon
         var contacts = await db.Contacts.AsNoTracking().Where(c => c.UserId == access.ActorUserId && c.DeletedAt == null &&
                 (EF.Functions.ILike(EF.Functions.Unaccent(c.DisplayName), EF.Functions.Unaccent(like), Common.LikePattern.Escape) || c.EmailKeys.Any(e => EF.Functions.ILike(e, like, Common.LikePattern.Escape))))
             .OrderBy(c => c.IsAutoSaved).ThenByDescending(c => c.ContactCount).Take(8).Select(c => new { c.DisplayName, c.EmailKeys }).ToListAsync(ct);
-        var fromContacts = contacts.SelectMany(c => c.EmailKeys.Where(e => e.Contains(term, StringComparison.Ordinal) || c.DisplayName.Contains(q.Q.Trim(), StringComparison.OrdinalIgnoreCase))
+        // The name without accents here too, as the database compared it: "nguyen" found Nguyễn above and dropped them again (BUG-751).
+        var folded = MailStore.Search.LatinTextFolder.Instance.Fold(term);
+        var fromContacts = contacts.SelectMany(c => c.EmailKeys.Where(e => e.Contains(term, StringComparison.Ordinal) || MailStore.Search.LatinTextFolder.Instance.Fold(c.DisplayName).Contains(folded, StringComparison.Ordinal))
             .Select(e => new SuggestedAddress(c.DisplayName, e, "contact"))).ToList();
         var users = await db.Users.AsNoTracking().Where(u => u.TenantId == access.TenantId && u.DeletedAt == null && !hidden.Contains(u.Id) &&
                 (EF.Functions.ILike(u.PrimaryEmail, like, Common.LikePattern.Escape) || EF.Functions.ILike(EF.Functions.Unaccent(u.DisplayName), EF.Functions.Unaccent(like), Common.LikePattern.Escape)))
             .OrderBy(u => u.DisplayName).Take(8).Select(u => new SuggestedAddress(u.DisplayName, u.PrimaryEmail, "user")).ToListAsync(ct);
         var groups = await db.Groups.AsNoTracking().Where(g => g.TenantId == access.TenantId && g.DeletedAt == null &&
-                (EF.Functions.ILike(g.Email, like, Common.LikePattern.Escape) || EF.Functions.ILike(g.Name, like, Common.LikePattern.Escape)))
+                (EF.Functions.ILike(g.Email, like, Common.LikePattern.Escape) || EF.Functions.ILike(EF.Functions.Unaccent(g.Name), EF.Functions.Unaccent(like), Common.LikePattern.Escape)))
             .OrderBy(g => g.Name).ThenBy(g => g.Email).Take(4).Select(g => new SuggestedAddress(g.Name, g.Email, "group")).ToListAsync(ct);
         var shared = await db.SharedMailboxes.AsNoTracking().Where(s => s.TenantId == access.TenantId && s.DeletedAt == null &&
-                (EF.Functions.ILike(s.Email, like, Common.LikePattern.Escape) || EF.Functions.ILike(s.Name, like, Common.LikePattern.Escape)))
+                (EF.Functions.ILike(s.Email, like, Common.LikePattern.Escape) || EF.Functions.ILike(EF.Functions.Unaccent(s.Name), EF.Functions.Unaccent(like), Common.LikePattern.Escape)))
             .OrderBy(s => s.Name).ThenBy(s => s.Email).Take(4).Select(s => new SuggestedAddress(s.Name, s.Email, "shared")).ToListAsync(ct);
         // The organisation's mail contacts (P-MAIL-12) are in the address book like Outlook's GAL contacts.
         var orgContacts = await db.OrgContacts.AsNoTracking().Where(c => c.TenantId == access.TenantId && !c.HiddenFromDirectory &&
@@ -465,7 +467,7 @@ public sealed class SuggestRecipientsHandler(MailboxOpener opener, BlueMailDbCon
         // name, an address the person never wrote to (BUG-342).
         var people = (access.Rights & MailboxRights.Read) == 0 ? [] : await db.Messages.IgnoreQueryFilters().AsNoTracking()
             .Where(m => m.TenantId == access.TenantId && m.MailboxId == access.MailboxId && m.FromAddr != null && m.ExpungedAt == null && m.Answered &&
-                        (EF.Functions.ILike(m.FromAddr!, like, Common.LikePattern.Escape) || EF.Functions.ILike(m.FromName ?? "", like, Common.LikePattern.Escape)))
+                        (EF.Functions.ILike(m.FromAddr!, like, Common.LikePattern.Escape) || EF.Functions.ILike(EF.Functions.Unaccent(m.FromName ?? ""), EF.Functions.Unaccent(like), Common.LikePattern.Escape)))
             .GroupBy(m => m.FromAddr!)
             .OrderByDescending(g => g.Max(m => m.ReceivedAt)).Take(8)
             .Select(g => new SuggestedAddress(g.Max(m => m.FromName), g.Key, "recent")).ToListAsync(ct);

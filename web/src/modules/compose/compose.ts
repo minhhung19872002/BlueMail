@@ -1,5 +1,6 @@
 // Compose logic kept free of React so it is unit-tested (PROMPT 6.4).
 
+import { fold } from "../mail/search";
 import type { DraftAttachment, DraftState } from "./composeApi";
 
 export interface Recipient {
@@ -219,10 +220,10 @@ export function addMentioned(to: Recipient[], others: Recipient[], person: Recip
   return [...to, ...others].some((r) => r.address.toLowerCase() === a) ? to : [...to, person];
 }
 
-/** A suggestion still fits the text being typed (its address or name contains it). */
+/** A suggestion still fits the text being typed (its address or name contains it, accents aside as on the server). */
 export function stillMatches(o: { address: string; name: string | null }, q: string): boolean {
-  const needle = q.trim().toLowerCase();
-  return needle.length > 0 && (o.address.toLowerCase().includes(needle) || (o.name ?? "").toLowerCase().includes(needle));
+  const needle = fold(q.trim());
+  return needle.length > 0 && (fold(o.address).includes(needle) || fold(o.name ?? "").includes(needle));
 }
 
 /** What a mailto: URI asks for (RFC 6068): recipients of each field, subject and plain-text body. */

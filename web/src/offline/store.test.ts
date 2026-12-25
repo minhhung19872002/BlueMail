@@ -102,6 +102,9 @@ describe("offline mail", () => {
     expect(((await offline.read(`/api/v1/mail/messages/${uuid(2001)}/body`)) as MessageBody).text).toBe("Gia 100 trieu");
     expect((await list(offline, "/api/v1/mail/conversations?view=all&q=trieu")).items.map((i) => i.subject)).toEqual(["Hop dong"]);
     expect((await list(offline, "/api/v1/mail/conversations?view=all&q=from:an%40doitac")).total).toBe(2);
+    // Accents aside, whichever side has them (BUG-751).
+    expect((await list(offline, `/api/v1/mail/conversations?view=all&q=${encodeURIComponent("triệu")}`)).total).toBe(1);
+    expect((await list(offline, `/api/v1/mail/conversations?view=all&q=${encodeURIComponent("subject:Hợp")}`)).total).toBe(1);
     expect(await offline.read(`/api/v1/mail/threads/${uuid(1001)}?mailboxId=other`)).toBeUndefined();
 
     // The inbox tabs ask for category:<tab>; in:<system label> works too (SearchQuery).

@@ -38,7 +38,7 @@ public sealed class ListTenantUsersHandler(BlueMailDbContext db, ICurrentUser me
         if (!string.IsNullOrWhiteSpace(q.Search))
         {
             var s = Common.LikePattern.Contains(q.Search.Trim());
-            users = users.Where(u => EF.Functions.ILike(u.PrimaryEmail, s, Common.LikePattern.Escape) || EF.Functions.ILike(u.DisplayName, s, Common.LikePattern.Escape));
+            users = users.Where(u => EF.Functions.ILike(u.PrimaryEmail, s, Common.LikePattern.Escape) || EF.Functions.ILike(EF.Functions.Unaccent(u.DisplayName), EF.Functions.Unaccent(s), Common.LikePattern.Escape));
         }
 
         return await users.OrderBy(u => u.PrimaryEmail).Take(200).Select(u => new TenantUserDto(u.Id, u.PrimaryEmail, u.DisplayName)).ToListAsync(ct);

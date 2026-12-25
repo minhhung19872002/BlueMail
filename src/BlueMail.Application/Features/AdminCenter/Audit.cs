@@ -95,7 +95,7 @@ public sealed class GetCenterAuditHandler(BlueMailDbContext db, ICurrentUser me)
             var like = Common.LikePattern.Contains(text);
             rows = rows.Where(a => EF.Functions.ILike(a.Action, like, Common.LikePattern.Escape) || (a.ActorEmail != null && EF.Functions.ILike(a.ActorEmail, like, Common.LikePattern.Escape))
                                    || (a.EntityId != null && EF.Functions.ILike(a.EntityId, like, Common.LikePattern.Escape))
-                                   || db.Users.IgnoreQueryFilters().Any(u => u.Id == a.UserId && EF.Functions.ILike(u.DisplayName, like, Common.LikePattern.Escape)));
+                                   || db.Users.IgnoreQueryFilters().Any(u => u.Id == a.UserId && EF.Functions.ILike(EF.Functions.Unaccent(u.DisplayName), EF.Functions.Unaccent(like), Common.LikePattern.Escape)));
         }
 
         var page = await rows.OrderByDescending(a => a.Id).Take(q.Top + 1).ToListAsync(ct);

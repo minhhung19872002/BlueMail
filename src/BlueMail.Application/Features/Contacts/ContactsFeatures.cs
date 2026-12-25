@@ -106,7 +106,7 @@ public sealed class ListContactsHandler(BlueMailDbContext db, ICurrentUser me) :
         {
             var like = Common.LikePattern.Contains(q.Q.Trim());
             query = query.Where(c => EF.Functions.ILike(EF.Functions.Unaccent(c.DisplayName), EF.Functions.Unaccent(like), Common.LikePattern.Escape)
-                                     || c.EmailKeys.Any(e => EF.Functions.ILike(e, like, Common.LikePattern.Escape)) || EF.Functions.ILike(c.Org ?? "", like, Common.LikePattern.Escape));
+                                     || c.EmailKeys.Any(e => EF.Functions.ILike(e, like, Common.LikePattern.Escape)) || EF.Functions.ILike(EF.Functions.Unaccent(c.Org ?? ""), EF.Functions.Unaccent(like), Common.LikePattern.Escape));
         }
 
         var total = await query.CountAsync(ct);
@@ -752,9 +752,9 @@ public sealed class ListDirectoryHandler(BlueMailDbContext db) : IRequestHandler
             .Select(u => new DirectoryEntryDto("USER", u.Id, u.DisplayName, u.PrimaryEmail,
                 db.OrgUnits.Where(o => o.Id == u.OrgUnitId).Select(o => o.Name).FirstOrDefault()))
             .ToListAsync(ct);
-        var groups = await db.Groups.AsNoTracking().Where(g => g.DeletedAt == null && (term == "" || EF.Functions.ILike(g.Name, like, Common.LikePattern.Escape) || EF.Functions.ILike(g.Email, like, Common.LikePattern.Escape)))
+        var groups = await db.Groups.AsNoTracking().Where(g => g.DeletedAt == null && (term == "" || EF.Functions.ILike(EF.Functions.Unaccent(g.Name), EF.Functions.Unaccent(like), Common.LikePattern.Escape) || EF.Functions.ILike(g.Email, like, Common.LikePattern.Escape)))
             .OrderBy(g => g.Name).Take(200).Select(g => new DirectoryEntryDto("GROUP", g.Id, g.Name, g.Email, null)).ToListAsync(ct);
-        var shared = await db.SharedMailboxes.AsNoTracking().Where(s => s.DeletedAt == null && (term == "" || EF.Functions.ILike(s.Name, like, Common.LikePattern.Escape) || EF.Functions.ILike(s.Email, like, Common.LikePattern.Escape)))
+        var shared = await db.SharedMailboxes.AsNoTracking().Where(s => s.DeletedAt == null && (term == "" || EF.Functions.ILike(EF.Functions.Unaccent(s.Name), EF.Functions.Unaccent(like), Common.LikePattern.Escape) || EF.Functions.ILike(s.Email, like, Common.LikePattern.Escape)))
             .OrderBy(s => s.Name).Take(200).Select(s => new DirectoryEntryDto("SHARED", s.Id, s.Name, s.Email, null)).ToListAsync(ct);
         // Organisation mail contacts (outside people the administrators added, P-MAIL-12), unless hidden.
         var contacts = await db.OrgContacts.AsNoTracking().Where(c => !c.HiddenFromDirectory && (term == "" || EF.Functions.ILike(c.Email, like, Common.LikePattern.Escape)

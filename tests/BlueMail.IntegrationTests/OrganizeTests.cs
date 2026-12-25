@@ -847,6 +847,42 @@ public class OrganizeTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task Names_are_found_without_their_accents_everywhere()
+    {
+        // BUG-751: "ke toan" did not find the group "Kế toán", and the suggestions dropped a contact the database had found.
+        var (tenant, _, _) = await MailboxOf("hoa@bluemail.test");
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        var email = $"accent-{tag}@bluemail.test";
+        var user = await stack.SignInNewPersonAsync(tenant, email);
+        using var api = stack.BlueIdClient(stack.BlueId.UserToken(user.ToString(), tenant.ToString(), email, licenses: ["mail.standard"]));
+        (await api.GetAsync("/api/v1/me")).EnsureSuccessStatusCode();
+        await Db(async db =>
+        {
+            await db.Users.IgnoreQueryFilters().Where(u => u.Id == user).ExecuteUpdateAsync(u => u.SetProperty(x => x.DisplayName, $"Đặng {tag} Hiếu"));
+            db.Groups.Add(new BlueMail.Domain.Identity.Group { Id = Guid.NewGuid(), TenantId = tenant, Name = $"Kế toán {tag}", Email = $"g1-{tag}@bluemail.test" });
+            db.SharedMailboxes.Add(new BlueMail.Domain.Identity.SharedMailbox { Id = Guid.NewGuid(), TenantId = tenant, Name = $"Hỗ trợ {tag}", Email = $"s1-{tag}@bluemail.test" });
+            return await db.SaveChangesAsync();
+        });
+        await Data(await api.PostAsJsonAsync("/api/v1/contacts", new { displayName = $"Nguyễn {tag}", emails = new[] { new { value = $"c1-{tag}@partner.test", label = (string?)null } }, phones = Array.Empty<object>() }));
+        var mail = await Receive(email, $"From: \"=?utf-8?B?{Convert.ToBase64String(Encoding.UTF8.GetBytes($"Trần {tag}"))}?=\" <p1-{tag}@shop.test>\nTo: {email}\nSubject: x {tag}\nMessage-ID: <a{tag}@t>\n\nx\n");
+        await Db(db => db.Messages.IgnoreQueryFilters().Where(m => m.Id == mail.Message).ExecuteUpdateAsync(m => m.SetProperty(x => x.Answered, true).SetProperty(x => x.FromName, $"Trần {tag}")));
+
+        async Task<List<string?>> Suggested(string q) => (await Data(await api.GetAsync("/api/v1/mail/compose/suggest?q=" + Uri.EscapeDataString(q))))
+            .EnumerateArray().Select(x => x.GetProperty("address").GetString()).ToList();
+        (await Suggested($"nguyen {tag}")).Should().Contain($"c1-{tag}@partner.test");
+        (await Suggested($"ke toan {tag}")).Should().Contain($"g1-{tag}@bluemail.test");
+        (await Suggested($"ho tro {tag}")).Should().Contain($"s1-{tag}@bluemail.test");
+        (await Suggested($"tran {tag}")).Should().Contain($"p1-{tag}@shop.test");
+        async Task<int> Listed(string q) => (await Data(await api.GetAsync("/api/v1/contacts/directory?q=" + Uri.EscapeDataString(q)))).GetArrayLength();
+        (await Listed($"ke toan {tag}")).Should().Be(1);
+        (await Listed($"ho tro {tag}")).Should().Be(1);
+
+        using var admin = await Client("lan@bluemail.test");
+        var found = await admin.GetAsync("/api/v1/admin/users?search=" + Uri.EscapeDataString($"dang {tag} hieu"));
+        (await found.Content.ReadAsStringAsync()).Should().Contain(email, "the administrators' list of people");
+    }
+
+    [Fact]
     public async Task Contact_groups_are_bounded_however_they_are_made()
     {
         // BUG-237: groups had no limit by hand, and a file's CATEGORIES made one per name, any number of times.

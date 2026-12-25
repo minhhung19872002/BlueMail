@@ -19,6 +19,7 @@ import { RepeatEditor, useRepeatLabel } from "../tasks/RepeatEditor";
 import { formatRepeat, type RepeatRule } from "../tasks/tasksApi";
 import { availability, eventColors, formatColor, eventDates, eventTitle, layoutDay, secondZoneLabels, showAsClass, zoneName, isoWeek, repeatKind, repeatToRrule, ruleFor, rruleToRepeat, step, visibleDays, type CalendarView, type RepeatKind } from "./calendarView";
 import { useOnce } from "../../useOnce";
+import { fold } from "../mail/search";
 
 /** Height of one row of the day/week grid; an hour is (60 / time scale) rows (Outlook "Time scale"). */
 const SlotPx = 24;
@@ -651,7 +652,8 @@ function EventEditor({ initial, tz, onClose }: { initial: EditorInit; tz: string
         <Form.Item name="location" label={t("calendar.fields.location")}><Input dir="auto" maxLength={500} /></Form.Item>
         {(rooms.data?.length ?? 0) > 0 && (
           <Form.Item label={t("calendar.rooms.add")}>
-            <Select showSearch allowClear value={null} placeholder={t("calendar.rooms.placeholder")} aria-label={t("calendar.rooms.add")} optionFilterProp="label"
+            <Select showSearch allowClear value={null} placeholder={t("calendar.rooms.placeholder")} aria-label={t("calendar.rooms.add")}
+              filterOption={(typed, o) => fold(String(o?.label ?? "")).includes(fold(typed.trim()))}
               onChange={(email: string | null) => {
                 if (!email) return;
                 const current = (form.getFieldValue("guests") as string[] | undefined) ?? [];
