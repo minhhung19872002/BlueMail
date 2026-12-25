@@ -593,11 +593,20 @@ public sealed class SaveVacationHandler(BlueMailDbContext db, ICurrentUser me) :
         return Unit.Value;
     }
 
-    /// <summary>The user's one Out of Office item (fixed UID) follows the auto reply's dates, or goes away.</summary>
+    /// <summary>The user's one current Out of Office item (fixed UID) follows the auto reply's dates, or goes away.</summary>
     private async Task BlockCalendarAsync(Vacation v, CancellationToken ct)
     {
         var uid = $"oof-{me.UserId:N}@bluemail";
         var item = await db.CalendarItems.FirstOrDefaultAsync(e => e.UserId == me.UserId && e.Uid == uid, ct);
+        var blocks = v.Enabled && v.BlockCalendar && v.StartAt is not null && v.EndAt is not null;
+        if (item is not null && item.EndAt <= DateTimeOffset.UtcNow && !(blocks && item.StartAt == v.StartAt))
+        {
+            // An absence that is over stays in the calendar as it was: the next one took its place, or it went with the auto reply (BUG-725).
+            item.Uid = $"oof-{Guid.NewGuid():N}@bluemail";
+            await db.SaveChangesAsync(ct);
+            item = null;
+        }
+
         if (!(v.Enabled && v.BlockCalendar && v.StartAt is { } start && v.EndAt is { } end))
         {
             if (item is not null)

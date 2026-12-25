@@ -1811,6 +1811,32 @@ public partial class RulesTests(StackFixture stack)
         (await Data(await api.GetAsync(Range(start, end)))).EnumerateArray().Count(e => e.GetProperty("showAs").GetString() == "OOF").Should().Be(0);
     }
 
+    [Fact]
+    public async Task An_absence_that_is_over_stays_in_the_calendar()
+    {
+        // BUG-725: planning the next absence moved the last one, and turning the auto reply off afterwards deleted it.
+        var (tenant, _, _) = await MailboxOf("quang@bluemail.test");
+        var email = $"absent-{Guid.NewGuid().ToString("N")[..8]}@bluemail.test";
+        var user = await stack.SignInNewPersonAsync(tenant, email);
+        using var api = stack.BlueIdClient(stack.BlueId.UserToken(user.ToString(), tenant.ToString(), email, licenses: ["mail.standard"]));
+        var now = DateTimeOffset.UtcNow;
+        async Task Away(string subject, double from, double to, bool enabled = true) => (await api.PutAsJsonAsync("/api/v1/mail/vacation", new
+        {
+            enabled, startAt = now.AddDays(from), endAt = now.AddDays(to), subject, html = "<p>away</p>", blockCalendar = true,
+        })).EnsureSuccessStatusCode();
+        async Task<List<string?>> Shown() => (await Data(await api.GetAsync(
+                $"/api/v1/calendar/events?from={Uri.EscapeDataString(now.AddDays(-20).ToString("O"))}&to={Uri.EscapeDataString(now.AddDays(20).ToString("O"))}")))
+            .EnumerateArray().Where(e => e.GetProperty("showAs").GetString() == "OOF").Select(e => e.GetProperty("summary").GetString()).Order().ToList();
+
+        await Away("Last", -9, -5);
+        await Away("Next", 5, 9);
+        (await Shown()).Should().Equal("Last", "Next");
+        await Away("Next", 6, 9);
+        (await Shown()).Should().Equal(["Last", "Next"], "a planned absence still moves");
+        await Away("Next", 6, 9, enabled: false);
+        (await Shown()).Should().Equal(["Last"], "a planned one goes with the auto reply");
+    }
+
     [GeneratedRegex("\\b\\d{6}\\b")]
     private static partial Regex CodeRegex();
 }
