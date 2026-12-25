@@ -8,6 +8,7 @@ import type { Labels, LabelSummary } from "../../api/types";
 import { config } from "../../config";
 import { bytes } from "../../format";
 import { useMe } from "../../session";
+import { matchesTimeZone, timeZoneOptions } from "../../timeZones";
 import { mailKeys } from "../mail/mailApi";
 import { userLabels } from "../mail/labels";
 import { composeApi } from "../compose/composeApi";
@@ -52,11 +53,6 @@ function useSaver() {
   return (patch: Partial<MailSettings>) => void save(patch).then(() => void message.success(t("settings.saved")), () => void message.error(t("errors.generic")));
 }
 
-const timeZones = (): string[] => {
-  const intl = Intl as unknown as { supportedValuesOf?: (k: string) => string[] };
-  return intl.supportedValuesOf ? intl.supportedValuesOf("timeZone") : ["UTC", "Asia/Ho_Chi_Minh", "Asia/Tokyo", "Asia/Shanghai", "Asia/Bangkok", "Europe/Warsaw"];
-};
-
 function General() {
   const { t } = useTranslation();
   const { message } = App.useApp();
@@ -88,7 +84,7 @@ function General() {
       </Form.Item>
       <Form.Item label={t("settings.timeZone")}>
         <Select aria-label={t("settings.timeZone")} showSearch value={profile.timeZone ?? "UTC"} onChange={(timeZone: string) => setProfile({ ...profile, timeZone })}
-          options={timeZones().map((z) => ({ value: z, label: z }))} />
+          filterOption={matchesTimeZone} options={timeZoneOptions()} />
       </Form.Item>
       <Form.Item label={t("settings.clock")}>
         <Radio.Group aria-label={t("settings.clock")} value={profile.hourCycle ?? ""} onChange={(e) => setProfile({ ...profile, hourCycle: (e.target.value as "h12" | "h23" | "") || null })}>
@@ -333,7 +329,7 @@ function CalendarOptions({ s, save }: { s: MailSettings; save: (p: Partial<MailS
       <Space wrap>
         <Typography.Text>{t("settings.calendar.secondZone")}</Typography.Text>
         <Select size="small" showSearch allowClear style={{ minInlineSize: 220 }} value={s.secondTimeZone ?? undefined} placeholder={t("settings.calendar.noSecondZone")}
-          aria-label={t("settings.calendar.secondZone")} options={timeZones().map((z) => ({ value: z, label: z }))}
+          aria-label={t("settings.calendar.secondZone")} filterOption={matchesTimeZone} options={timeZoneOptions()}
           onChange={(v: string | undefined) => save({ secondTimeZone: v ?? null })} />
       </Space>
       <Space wrap>

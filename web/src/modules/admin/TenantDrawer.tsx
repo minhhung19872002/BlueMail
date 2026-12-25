@@ -5,6 +5,7 @@ import { ApiError } from "../../api/client";
 import { bytes } from "../../format";
 import { adminApi, type TenantDetail } from "./adminApi";
 import { accentPattern, parseBranding, withBranding } from "../../layout/branding";
+import { matchesTimeZone, timeZoneOptions } from "../../timeZones";
 
 type TenantForm = Omit<TenantDetail, "id" | "code" | "status" | "usage"> & { logoUrl?: string; accentColor?: string };
 
@@ -37,7 +38,7 @@ export function TenantDrawer({ id, canEdit, onClose }: { id: string; canEdit: bo
             <Form.Item name="outboundDailyLimit" label={t("admin.tenants.dailyLimit")} extra={t("admin.tenants.zeroUnlimited")}><InputNumber min={0} /></Form.Item>
             <Form.Item name="defaultLocale" label={t("admin.tenants.locale")}><Select options={[{ value: "vi", label: "Tiếng Việt" }, { value: "en", label: "English" }]} /></Form.Item>
             <Form.Item name="defaultTimeZone" label={t("admin.tenants.timeZone")}>
-              <Select showSearch options={Intl.supportedValuesOf("timeZone").map((z) => ({ value: z, label: z }))} />
+              <Select showSearch filterOption={matchesTimeZone} options={timeZoneOptions()} />
             </Form.Item>
             <Form.Item name="logoUrl" label={t("admin.tenants.logoUrl")} extra={t("admin.tenants.logoUrlHint")}
               rules={[{ type: "url", pattern: /^https:\/\//, message: t("admin.tenants.logoUrlInvalid") }]}><Input dir="ltr" inputMode="url" /></Form.Item>
