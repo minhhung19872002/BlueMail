@@ -655,10 +655,74 @@ public class CalendarTests(StackFixture stack)
         list.Single(x => x.GetProperty("address").GetString() == "someone@doitac.test").GetProperty("known").GetBoolean().Should().BeFalse();
         list.Single(x => x.GetProperty("address").GetString() == "minh@bluemail.test").GetProperty("known").GetBoolean().Should().BeFalse("another organisation");
 
+        // BUG-744: someone without a mailbox here (no licence, or at another mail system) was "free" all day; nobody knows that.
+        const string joaosBox = "UPDATE mail.mailboxes SET locked_at = {0} WHERE owner_id = (SELECT id FROM identity.users WHERE primary_email = 'joao@acme.test')";
+        await stack.SqlAsync(string.Format(System.Globalization.CultureInfo.InvariantCulture, joaosBox, "now()"));
+        try
+        {
+            (await Data(await lucas.GetAsync(url))).EnumerateArray().Single(x => x.GetProperty("address").GetString() == "joao@acme.test")
+                .GetProperty("known").GetBoolean().Should().BeFalse("no mailbox in use here");
+        }
+        finally
+        {
+            await stack.SqlAsync(string.Format(System.Globalization.CultureInfo.InvariantCulture, joaosBox, "NULL"));
+        }
+
         // An address left empty is bound as null: it was a 500 (BUG-487).
         (await lucas.GetAsync(url + "&address=%20&address=")).StatusCode.Should().Be(HttpStatusCode.OK);
         (await lucas.GetAsync($"/api/v1/calendar/freebusy?address=joao@acme.test&from={Uri.EscapeDataString(day.ToString("O"))}&to={Uri.EscapeDataString(day.AddDays(40).ToString("O"))}"))
             .StatusCode.Should().Be(HttpStatusCode.BadRequest);
+    }
+
+    [Fact]
+    public async Task Tasks_and_shares_go_to_colleagues_who_can_open_them_also_by_an_alias()
+    {
+        // BUG-745: a task given to someone without a mailbox here was never seen by anybody, and a colleague's alias was "not found".
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        var alias = $"giao-{tag}@acme.test";
+        using var lucas = await Client("lucas@acme.test");
+        const string box = "UPDATE mail.mailboxes SET locked_at = {0} WHERE owner_id = (SELECT id FROM identity.users WHERE primary_email = 'priya@acme.test')";
+        async Task Lock(bool on) => await stack.SqlAsync(string.Format(System.Globalization.CultureInfo.InvariantCulture, box, on ? "now()" : "NULL"));
+        await using (var scope = stack.ApiScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<BlueMail.Infrastructure.Persistence.BlueMailDbContext>();
+            var u = await db.Users.IgnoreQueryFilters().SingleAsync(x => x.PrimaryEmail == "priya@acme.test");
+            db.UserAliases.Add(new BlueMail.Domain.Identity.UserAlias { Id = Guid.NewGuid(), TenantId = u.TenantId, UserId = u.Id, Email = alias });
+            await db.SaveChangesAsync();
+        }
+
+        async Task<HttpResponseMessage> Assign(string to)
+        {
+            var id = (await Data(await lucas.PostAsJsonAsync("/api/v1/tasks", new { title = "Việc " + tag }))).GetProperty("id").GetGuid();
+            return await lucas.PostAsJsonAsync($"/api/v1/tasks/{id}/assign", new { email = to });
+        }
+
+        Task<HttpResponseMessage> ShareCalendar(string permission) => lucas.PutAsJsonAsync("/api/v1/calendar/shares", new { email = alias, permission });
+        Task<HttpResponseMessage> ShareContacts(bool shared) => lucas.PutAsJsonAsync("/api/v1/contacts/shares", new { email = alias, shared });
+        try
+        {
+            await Lock(true);
+            foreach (var refused in new[] { await Assign("priya@acme.test"), await ShareCalendar("VIEW"), await ShareContacts(true) })
+            {
+                refused.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+                (await refused.Content.ReadAsStringAsync()).Should().Contain("colleague_without_mailbox");
+            }
+
+            await Lock(false);
+            foreach (var done in new[] { await Assign(alias), await ShareCalendar("VIEW"), await ShareContacts(true) })
+            {
+                done.StatusCode.Should().Be(HttpStatusCode.OK, await done.Content.ReadAsStringAsync());
+            }
+
+            await Lock(true); // what was shared can be taken back all the same
+            (await ShareCalendar("NONE")).StatusCode.Should().Be(HttpStatusCode.OK);
+            (await ShareContacts(false)).StatusCode.Should().Be(HttpStatusCode.OK);
+        }
+        finally
+        {
+            await Lock(false);
+            await stack.SqlAsync($"DELETE FROM identity.user_aliases WHERE email = '{alias}'; DELETE FROM cal.tasks WHERE title = 'Việc {tag}'");
+        }
     }
 
     [Fact]

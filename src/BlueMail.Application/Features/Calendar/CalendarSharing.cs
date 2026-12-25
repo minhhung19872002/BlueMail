@@ -77,8 +77,7 @@ public sealed class SetCalendarShareHandler(BlueMailDbContext db, ICurrentUser m
     {
         var email = c.Email.Trim().ToLowerInvariant();
         // Same organisation only (the tenant query filter); unknown addresses look the same as other tenants.
-        var grantee = await db.Users.AsNoTracking().Where(u => u.PrimaryEmail == email && u.DeletedAt == null).Select(u => (Guid?)u.Id).FirstOrDefaultAsync(ct)
-                      ?? throw AppException.NotFound("user_not_found");
+        var grantee = await Colleagues.FindAsync(db, email, toUse: c.Permission != CalendarPermissions.None, ct);
         if (grantee == me.UserId)
         {
             throw AppException.BadRequest("cannot_share_with_self");

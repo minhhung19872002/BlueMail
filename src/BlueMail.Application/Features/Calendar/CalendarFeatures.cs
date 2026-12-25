@@ -1073,7 +1073,10 @@ public sealed class Calendars(BlueMailDbContext db, SystemMail mail, BmSettings 
 
 public sealed record BusyInterval(DateTimeOffset Start, DateTimeOffset End);
 
-/// <summary>Busy times of one address; <see cref="Known"/> is false for addresses outside the organisation (nothing is shown).</summary>
+/// <summary>
+/// Busy times of one address; <see cref="Known"/> is false for addresses outside the organisation and for people without a mailbox here
+/// (nothing is shown): their calendar is elsewhere, and "free all day" was not known (BUG-744).
+/// </summary>
 public sealed record FreeBusyDto(string Address, bool Known, IReadOnlyList<BusyInterval> Busy);
 
 /// <summary>
@@ -1101,13 +1104,15 @@ public sealed class FreeBusyHandler(BlueMailDbContext db) : IRequestHandler<Free
         var from = q.From.ToUniversalTime();
         var to = q.To.ToUniversalTime();
         var wanted = q.Addresses.Where(a => !string.IsNullOrWhiteSpace(a)).Select(a => a.Trim().ToLowerInvariant()).Distinct().ToList();
-        // Same tenant only (the query filter scopes Users to the caller's tenant).
-        var users = await db.Users.AsNoTracking().Where(u => wanted.Contains(u.PrimaryEmail) && u.DeletedAt == null)
+        // Same tenant only (the query filter scopes Users to the caller's tenant), and only who uses BlueMail.
+        var users = await db.Users.AsNoTracking().Where(u => wanted.Contains(u.PrimaryEmail) && u.DeletedAt == null
+                && db.Mailboxes.Any(m => m.OwnerId == u.Id && m.DeletedAt == null && m.LockedAt == null))
             .Select(u => new { u.Id, Email = u.PrimaryEmail }).ToListAsync(ct);
         // An alias is that person too, not an address outside the organisation (BUG-688).
         users.AddRange(await (from a in db.UserAliases.AsNoTracking()
                               join u in db.Users.AsNoTracking() on a.UserId equals u.Id
                               where wanted.Contains(a.Email) && a.DeletedAt == null && u.DeletedAt == null
+                                  && db.Mailboxes.Any(m => m.OwnerId == u.Id && m.DeletedAt == null && m.LockedAt == null)
                               select new { u.Id, a.Email }).ToListAsync(ct));
         var ids = users.Select(u => u.Id).Distinct().ToList();
         var items = await db.CalendarItems.AsNoTracking()

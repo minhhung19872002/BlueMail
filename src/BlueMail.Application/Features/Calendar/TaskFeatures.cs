@@ -619,11 +619,8 @@ public sealed class AssignTaskHandler(BlueMailDbContext db, ICurrentUser me) : I
             throw AppException.BadRequest("task_not_assignable");
         }
 
-        var email = c.Email.Trim().ToLowerInvariant();
         // Same organisation only (tenant query filter); other tenants look like unknown addresses.
-        var assignee = await db.Users.AsNoTracking().Where(u => u.PrimaryEmail == email && u.DeletedAt == null && u.Status == BlueMail.Domain.Identity.UserStatus.Active)
-                           .Select(u => (Guid?)u.Id).FirstOrDefaultAsync(ct)
-                       ?? throw AppException.NotFound("user_not_found");
+        var assignee = await Colleagues.FindAsync(db, c.Email, toUse: true, ct);
         if (assignee == me.UserId)
         {
             throw AppException.BadRequest("cannot_assign_to_self");

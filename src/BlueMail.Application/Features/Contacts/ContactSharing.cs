@@ -66,8 +66,7 @@ public sealed class SetContactShareHandler(BlueMailDbContext db, ICurrentUser me
     {
         var email = c.Email.Trim().ToLowerInvariant();
         // Same organisation only (tenant query filter); other tenants look like unknown addresses.
-        var grantee = await db.Users.AsNoTracking().Where(u => u.PrimaryEmail == email && u.DeletedAt == null).Select(u => (Guid?)u.Id).FirstOrDefaultAsync(ct)
-                      ?? throw AppException.NotFound("user_not_found");
+        var grantee = await Colleagues.FindAsync(db, email, toUse: c.Shared, ct);
         if (grantee == me.UserId)
         {
             throw AppException.BadRequest("cannot_share_with_self");
