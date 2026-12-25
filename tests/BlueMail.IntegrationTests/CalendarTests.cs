@@ -506,6 +506,15 @@ public class CalendarTests(StackFixture stack)
             refused.StatusCode.Should().Be(HttpStatusCode.BadRequest, await refused.Content.ReadAsStringAsync());
             (await refused.Content.ReadAsStringAsync()).Should().Contain("too_many_events");
 
+            // BUG-737: neither could an invitation be declined, and the organizer waited for an answer.
+            var invited = "Full " + Guid.NewGuid().ToString("N")[..8];
+            await SendMeetingMail("lucas@acme.test", "sofia@acme.test", "REQUEST", invited,
+                $"UID:{invited[5..]}@outside.test\r\nORGANIZER:mailto:lucas@acme.test\r\nATTENDEE:mailto:sofia@acme.test\r\nDTSTART:20270302T090000Z\r\nDTEND:20270302T100000Z\r\nSUMMARY:{invited}\r\n");
+            var invitation = await LatestMessage(sofia, invited);
+            Task<HttpResponseMessage> Respond(string response) => sofia.PostAsJsonAsync($"/api/v1/mail/messages/{invitation}/invite/respond", new { response, sendReply = false });
+            (await Respond("ACCEPTED")).StatusCode.Should().Be(HttpStatusCode.BadRequest);
+            (await Data(await Respond("DECLINED"))).GetProperty("myResponse").GetString().Should().Be("DECLINED");
+
             // A deleted item frees its place at once and leaves the database after DeletedKept.
             var oldest = await db.CalendarItems.IgnoreQueryFilters().Where(x => x.UserId == user && x.Uid == "bug327-1").Select(x => x.Id).SingleAsync();
             (await sofia.DeleteAsync($"/api/v1/calendar/events/{oldest}")).IsSuccessStatusCode.Should().BeTrue();

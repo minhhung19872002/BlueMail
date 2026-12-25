@@ -698,7 +698,18 @@ public sealed class Calendars(BlueMailDbContext db, SystemMail mail, BmSettings 
         {
             if (!await CalendarLimits.HasRoomAsync(db, userId, ct))
             {
-                throw AppException.BadRequest("too_many_events");
+                if (response != "DECLINED")
+                {
+                    throw AppException.BadRequest("too_many_events");
+                }
+
+                // A "no" adds nothing one needs to see: the organizer still gets it (BUG-737). One meeting of a series leaves the series.
+                if (series is not null)
+                {
+                    await SaveOccurrenceAsync(series, e.RecurrenceAt, ct);
+                }
+
+                return;
             }
 
             // Reminded as of a meeting one makes: an accepted invitation came without, and the person was never reminded of it (BUG-723).

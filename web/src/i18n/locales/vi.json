@@ -446,6 +446,7 @@
   "adminUsers": {
     "title": "Người dùng",
     "search": "Tìm theo tên hoặc địa chỉ",
+    "unknownPerson": "Người này chưa có trong BlueMail. Người dùng xuất hiện ở đây sau khi được cấp giấy phép BlueMail hoặc đăng nhập một lần.",
     "add": "Thêm người dùng",
     "created": "Đã tạo người dùng.",
     "name": "Tên",

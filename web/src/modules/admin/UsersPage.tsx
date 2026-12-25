@@ -1,10 +1,10 @@
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { Input, Space, Table, Tag, Typography } from "antd";
+import { Alert, Input, Space, Table, Tag, Typography } from "antd";
 import { useQuery } from "@tanstack/react-query";
 import { BlueIdPortalNotice } from "../../auth/BlueIdPortalNotice";
 import { useTranslation } from "react-i18next";
-import { api } from "../../api/client";
+import { api, ApiError } from "../../api/client";
 import { type AdminUser, type Paged } from "../../api/types";
 import { dateTime } from "../../format";
 import { useUserFormat } from "../../session";
@@ -31,10 +31,14 @@ export function UsersPage() {
   };
   // ?sub=<BlueID sub>: the admin center's user_settings link names people by sub; the server knows their BlueMail id.
   const sub = params.get("sub");
+  const [unknownSub, setUnknownSub] = useState(false);
   useEffect(() => {
+    setUnknownSub(false);
     if (!sub) return;
     let alive = true;
-    api.get<string>(`/api/v1/admin/users/by-sub/${encodeURIComponent(sub)}`).then((id) => { if (alive) setOpenUserState(id); }, () => undefined);
+    api.get<string>(`/api/v1/admin/users/by-sub/${encodeURIComponent(sub)}`).then((id) => { if (alive) setOpenUserState(id); },
+      // The link showed the list and said nothing (BUG-738); what else can go wrong is told by the page as usual.
+      (e: unknown) => { if (e instanceof ApiError && e.status === 404) { if (alive) setUnknownSub(true); } else throw e; });
     return () => { alive = false; };
   }, [sub]);
 
@@ -59,6 +63,7 @@ export function UsersPage() {
         />
       </Space>
       <BlueIdPortalNotice what="people" />
+      {unknownSub && <Alert className="bm-banner" type="warning" showIcon closable message={t("adminUsers.unknownPerson")} />}
       <Table<AdminUser>
         rowKey="id"
         loading={users.isPending}

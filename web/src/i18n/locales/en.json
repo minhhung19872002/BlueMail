@@ -446,6 +446,7 @@
   "adminUsers": {
     "title": "Users",
     "search": "Search by name or address",
+    "unknownPerson": "This person is not in BlueMail. People appear here after they get a BlueMail licence or sign in once.",
     "add": "Add user",
     "created": "User created.",
     "name": "Name",
