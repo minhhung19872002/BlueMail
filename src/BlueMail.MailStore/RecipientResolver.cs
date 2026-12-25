@@ -67,12 +67,19 @@ public sealed class RecipientResolver(BlueMailDbContext db, IAddressDirectory? d
         var plus = local.IndexOf('+', StringComparison.Ordinal);
         // Domain alias (PROMPT 7.2): local@alias-domain is local@target-domain.
         var home = domain.AliasOf ?? email.Domain;
+        // Internal relay (docs/00 D39): the domain's other mailboxes are elsewhere, so the address goes out by the domain's MX.
+        var relay = domain.MailRouting == DomainMailRouting.InternalRelay;
         var candidates = plus > 0 ? new[] { local + "@" + home, local[..plus] + "@" + home } : [local + "@" + home];
         foreach (var candidate in candidates)
         {
             var r = await ResolveExactAsync(domain.TenantId, candidate, 0, ct);
             if (r is not null)
             {
+                if (relay && r.Status == RecipientStatus.MailboxDisabled)
+                {
+                    break; // without the mail licence here the person's mail is at the other system (BUG-740)
+                }
+
                 return await WithQuotaAsync(domain.AliasOf is null ? r : r with { Address = email.Value }, declaredSize, ct);
             }
         }
@@ -86,13 +93,11 @@ public sealed class RecipientResolver(BlueMailDbContext db, IAddressDirectory? d
             }
         }
 
-        var relay = domain.MailRouting == DomainMailRouting.InternalRelay;
         if (directory is not null && await FromDirectoryAsync(domain.TenantId, email.Value, declaredSize, relay, ct) is { } known)
         {
             return known;
         }
 
-        // Internal relay (docs/00 D39): the domain's other mailboxes are elsewhere, so the address goes out by the domain's MX.
         return relay
             ? new ResolvedRecipient(RecipientStatus.NotOurDomain, Guid.Empty, email.Value, [])
             : new ResolvedRecipient(RecipientStatus.Unknown, domain.TenantId, email.Value, []);
@@ -140,7 +145,15 @@ public sealed class RecipientResolver(BlueMailDbContext db, IAddressDirectory? d
                 .Select(m => m.Id).ToListAsync(ct);
             var external = await db.GroupMembers.IgnoreQueryFilters().AsNoTracking()
                 .Where(m => m.TenantId == tenant && m.GroupId == gid && m.DeletedAt == null && m.ExternalEmail != null).Select(m => m.ExternalEmail!).ToListAsync(ct);
-            return new ResolvedRecipient(RecipientStatus.Ok, tenant, email, mailboxes, "group", gid, external);
+            // Members whose mailbox is at the other mail system of a shared domain: they were left out without a word (BUG-740).
+            var elsewhere = await db.Users.IgnoreQueryFilters().AsNoTracking()
+                .Where(u => u.TenantId == tenant && memberUsers.Contains(u.Id) && u.DeletedAt == null && u.Status != UserStatus.Deleted
+                            && !db.Mailboxes.IgnoreQueryFilters().Any(m => m.TenantId == tenant && m.OwnerId == u.Id && m.DeletedAt == null && m.LockedAt == null)
+                            && db.Domains.IgnoreQueryFilters().Any(d => d.TenantId == tenant && d.DeletedAt == null && d.VerifiedAt != null
+                                && d.MailRouting == DomainMailRouting.InternalRelay && u.PrimaryEmail.EndsWith("@" + d.Domain)))
+                .Select(u => u.PrimaryEmail).ToListAsync(ct);
+            return new ResolvedRecipient(RecipientStatus.Ok, tenant, email, mailboxes, "group", gid,
+                external.Union(elsewhere, StringComparer.OrdinalIgnoreCase).ToList());
         }
 
         return null;
@@ -181,7 +194,7 @@ public sealed class RecipientResolver(BlueMailDbContext db, IAddressDirectory? d
 
         if (relay)
         {
-            return !found.Primary.Equals(email, StringComparison.OrdinalIgnoreCase) && await ResolveExactAsync(tenant, found.Primary.ToLowerInvariant(), 0, ct) is { } own
+            return !found.Primary.Equals(email, StringComparison.OrdinalIgnoreCase) && await ResolveExactAsync(tenant, found.Primary.ToLowerInvariant(), 0, ct) is { Status: RecipientStatus.Ok } own
                 ? await WithQuotaAsync(own with { Address = email }, declaredSize, ct)
                 : null;
         }
