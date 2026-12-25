@@ -387,7 +387,7 @@ internal sealed partial class ImportRun(IServiceProvider sp, ImportJob job)
         return keys.Select(k => uint.TryParse(k[folderKey.Length..], out var u) ? u : 0).Where(u => u > 0).ToHashSet();
     }
 
-    // ---- mbox / .eml / .zip of .eml ----
+    // ---- mbox / .eml / .zip of either ----
 
     private async Task RunFileAsync(MailboxAccess access, ImportLabels labels, CancellationToken ct)
     {
@@ -410,25 +410,35 @@ internal sealed partial class ImportRun(IServiceProvider sp, ImportJob job)
             await using var input = File.OpenRead(path);
             if (job.Source == ImportSource.Mbox)
             {
-                // Each message in a temporary file, never in memory: up to MaxMessageBytes in a worker of a few hundred MB (BUG-281).
-                await foreach (var entry in Mbox.ReadAsync(input, MailImporter.MaxMessageBytes, BlobStore.TempFile, ct))
-                {
-                    _total++;
-                    if (entry.TooLarge)
-                    {
-                        await ErrorAsync(job.FileName, entry.Offset, "too_large", null, ct);
-                        continue;
-                    }
-
-                    await using var body = entry.Body!;
-                    await ImportStreamAsync(access, labels, fileKey + entry.Offset, body, entry.SeparatorDate, fileLabel, entry.Offset, ct);
-                }
+                await RunMboxAsync(access, labels, input, fileKey, fileLabel, ct);
             }
             else if (IsZip(input))
             {
                 using var zip = new ZipArchive(input, ZipArchiveMode.Read);
-                foreach (var e in zip.Entries.Where(e => e.FullName.EndsWith(".eml", StringComparison.OrdinalIgnoreCase)))
+                foreach (var e in zip.Entries)
                 {
+                    if (Path.GetExtension(e.FullName).ToLowerInvariant() is ".mbox" or ".mbx")
+                    {
+                        // A Google Takeout and BlueMail's own export are a zip of mbox files: the import said "done" with no mail in it (BUG-694).
+                        _folder = e.FullName;
+                        try
+                        {
+                            await using var mbox = e.Open();
+                            await RunMboxAsync(access, labels, mbox, fileKey + e.FullName + ":", [.. fileLabel, Path.GetFileNameWithoutExtension(e.FullName)], ct);
+                        }
+                        catch (Exception x) when (x is InvalidDataException or NotSupportedException)
+                        {
+                            await ErrorAsync(e.FullName, null, "unreadable", null, ct);
+                        }
+
+                        continue;
+                    }
+
+                    if (!e.FullName.EndsWith(".eml", StringComparison.OrdinalIgnoreCase))
+                    {
+                        continue;
+                    }
+
                     _total++;
                     // The size a zip entry declares is the sender's word: the copy itself stops at the limit (a zip bomb).
                     Stream? unpacked;
@@ -467,10 +477,33 @@ internal sealed partial class ImportRun(IServiceProvider sp, ImportJob job)
                     await ImportStreamAsync(access, labels, fileKey + "0", body, null, fileLabel, null, ct);
                 }
             }
+
+            if (_total == 0 && _failed == 0)
+            {
+                throw new ImportFailedException("import_file_empty"); // not "done": the person took it for their mail being here (BUG-694)
+            }
         }
         finally
         {
             File.Delete(path);
+        }
+    }
+
+    private async Task RunMboxAsync(MailboxAccess access, ImportLabels labels, Stream mbox, string keyPrefix, IReadOnlyList<string> label, CancellationToken ct)
+    {
+        // Each message in a temporary file, never in memory: up to MaxMessageBytes in a worker of a few hundred MB (BUG-281).
+        await foreach (var entry in Mbox.ReadAsync(mbox, MailImporter.MaxMessageBytes, BlobStore.TempFile, ct))
+        {
+            _total++;
+            if (entry.TooLarge)
+            {
+                await ErrorAsync(_folder, entry.Offset, "too_large", null, ct);
+                await BeatAsync(force: false, ct);
+                continue;
+            }
+
+            await using var body = entry.Body!;
+            await ImportStreamAsync(access, labels, keyPrefix + entry.Offset, body, entry.SeparatorDate, label, entry.Offset, ct);
         }
     }
 

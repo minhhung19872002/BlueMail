@@ -154,6 +154,17 @@ public class GmailFilterXmlTests
     }
 
     [Fact]
+    public void Export_then_import_keeps_a_filter_switched_off_and_the_one_that_stops_the_others()
+    {
+        // BUG-692: a filter switched off came back on, and "stop processing more rules" was lost.
+        var xml = GmailFilters.Export([new PortableFilter("from:a", new FilterActions { Trash = true }, []) { Enabled = false },
+            new PortableFilter("from:b", new FilterActions { StopProcessing = true }, [])], "Lan", "lan@bluemail.test", DateTimeOffset.UtcNow);
+        var (back, problems) = Load(xml);
+        problems.Should().BeEmpty();
+        back.Select(f => (f.Enabled, f.Actions.Trash, f.Actions.StopProcessing, f.Entry)).Should().Equal((false, true, false, 1), (true, false, true, 2));
+    }
+
+    [Fact]
     public void Doctype_and_entities_are_refused()
     {
         var evil = "<?xml version='1.0'?><!DOCTYPE feed [<!ENTITY x SYSTEM 'file:///etc/passwd'>]><feed xmlns='http://www.w3.org/2005/Atom'>&x;</feed>";

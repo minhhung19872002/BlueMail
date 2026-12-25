@@ -43,7 +43,7 @@ describe("cloud migration report reasons", () => {
   });
 
   it("has a text for every reason code the server writes, in both languages", () => {
-    const codes = ["folder_unknown", "rule_no_condition", "rule_no_action", "rule_has_error", "forward_not_verified", "permanent_delete",
+    const codes = ["folder_unknown", "rule_no_condition", "rule_no_action", "rule_has_error", "forward_not_verified", "forward_rule_off", "permanent_delete",
       "label_unknown", "to_spam", "recurrence_unsupported"];
     for (const dict of [en, vi]) {
       const t = tFor(dict);

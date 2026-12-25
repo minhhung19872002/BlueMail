@@ -41,6 +41,12 @@ public sealed record FilterActions
 
     public string ToJson() => JsonSerializer.Serialize(this, Json);
 
+    /// <summary>
+    /// A filter brought from elsewhere without its forward would still delete or archive: the mail is then nowhere the person looks.
+    /// Such a filter comes switched off (BUG-692). Filed under a label it is found there.
+    /// </summary>
+    public bool HidesMailWithoutForward(bool hasLabels) => Trash || (SkipInbox && !hasLabels);
+
     public bool IsEmpty => !SkipInbox && !MarkRead && !Star && LabelIds.Count == 0 && ForwardTo is null && !Trash && !NeverSpam && Important is null && Category is null
                            && !StopProcessing;
 }

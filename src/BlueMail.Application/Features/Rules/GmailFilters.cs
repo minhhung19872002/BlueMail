@@ -5,7 +5,13 @@ using System.Xml;
 namespace BlueMail.Application.Features.Rules;
 
 /// <summary>A filter in Gmail's export form: a query plus actions, labels by name.</summary>
-public sealed record PortableFilter(string Criteria, FilterActions Actions, IReadOnlyList<string> LabelNames);
+public sealed record PortableFilter(string Criteria, FilterActions Actions, IReadOnlyList<string> LabelNames)
+{
+    public bool Enabled { get; init; } = true;
+
+    /// <summary>Its place among the entries of the file, from 1.</summary>
+    public int Entry { get; init; }
+}
 
 /// <summary>
 /// Gmail "mailFilters.xml" (Atom feed with apps:property elements) import and export (PROMPT 6.8). Criteria
@@ -15,6 +21,7 @@ public static class GmailFilters
 {
     private const string Atom = "http://www.w3.org/2005/Atom";
     private const string Apps = "http://schemas.google.com/apps/2006";
+    private const string Own = "https://bluemail.dev/filters";
 
     private static readonly Dictionary<string, string> SmartLabels = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -65,6 +72,15 @@ public static class GmailFilters
                 if (a.Important == "NEVER") Prop(w, "shouldNeverMarkAsImportant", "true");
                 if (a.ForwardTo is { } fw) Prop(w, "forwardTo", fw);
                 if (a.Category is { } c && SmartLabels.FirstOrDefault(kv => kv.Value == c).Key is { } smart) Prop(w, "smartLabelToApply", smart);
+                // What Gmail's form has no word for, in our own namespace: a filter switched off came back on (BUG-692).
+                if (!f.Enabled || a.StopProcessing)
+                {
+                    w.WriteStartElement("bm", "filter", Own);
+                    w.WriteAttributeString("enabled", f.Enabled ? "true" : "false");
+                    w.WriteAttributeString("stop", a.StopProcessing ? "true" : "false");
+                    w.WriteEndElement();
+                }
+
                 w.WriteEndElement();
             }
 
@@ -108,6 +124,7 @@ public static class GmailFilters
         var ns = new XmlNamespaceManager(doc.NameTable);
         ns.AddNamespace("a", Atom);
         ns.AddNamespace("apps", Apps);
+        ns.AddNamespace("bm", Own);
         var filters = new List<PortableFilter>();
         var problems = new List<(int, string, string?)>();
         var entries = doc.SelectNodes("/a:feed/a:entry", ns);
@@ -128,7 +145,8 @@ public static class GmailFilters
 
             var terms = new List<string>();
             var labels = new List<string>();
-            var a = new FilterActions();
+            var own = e.SelectSingleNode("bm:filter", ns) as XmlElement;
+            var a = new FilterActions { StopProcessing = own?.GetAttribute("stop") == "true" };
             string? sizeOp = null, size = null, sizeUnit = null;
             var unknown = new List<string>();
             foreach (var (name, value) in props)
@@ -190,7 +208,7 @@ public static class GmailFilters
                 continue;
             }
 
-            filters.Add(new PortableFilter(string.Join(' ', terms), a, labels));
+            filters.Add(new PortableFilter(string.Join(' ', terms), a, labels) { Enabled = own?.GetAttribute("enabled") != "false", Entry = n });
         }
 
         return (filters, problems);

@@ -75,6 +75,20 @@ public class CloudMappingTests
     }
 
     [Fact]
+    public void A_rule_that_forwards_and_deletes_comes_switched_off_without_its_forward()
+    {
+        // BUG-692: the forward was left out and the rule went on deleting: the mail reached nobody.
+        var outlook = CloudMapping.GraphRule(Json("""
+            {"id":"r","isEnabled":true,"conditions":{"senderContains":["shop"]},"actions":{"redirectTo":[{"emailAddress":{"address":"boss@x.test"}}],"delete":true}}
+            """), Folders);
+        (outlook.Unmapped, outlook.Actions.Trash, outlook.Enabled).Should().Be((null, true, false));
+        outlook.Dropped.Should().Equal("forward_not_verified", "forward_rule_off");
+        var gmail = CloudMapping.GmailFilter(Json("""{"id":"f","criteria":{"from":"shop@x.test"},"action":{"removeLabelIds":["INBOX"],"forward":"x@y.test"}}"""), _ => null);
+        (gmail.Actions.SkipInbox, gmail.Enabled).Should().Be((true, false));
+        gmail.Dropped.Should().Equal("forward_not_verified", "forward_rule_off");
+    }
+
+    [Fact]
     public void Any_exception_of_an_outlook_rule_keeps_it_from_the_message()
     {
         // BUG-433: written as "not all of them", a rule that deletes took the mail its owner had excepted.

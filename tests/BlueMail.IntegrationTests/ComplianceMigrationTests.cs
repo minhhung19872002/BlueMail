@@ -6,6 +6,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using BlueMail.Application.Features.Compliance;
+using BlueMail.Application.Features.Migration;
 using BlueMail.Domain.Compliance;
 using BlueMail.Domain.Mail;
 using BlueMail.Infrastructure.Persistence;
@@ -392,6 +393,46 @@ public class ComplianceMigrationTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task A_zip_of_mbox_files_is_imported_and_a_file_without_mail_says_so()
+    {
+        // BUG-694: only .eml files of a zip were read; a Takeout, or BlueMail's own export, ended "done" with nothing imported.
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        async Task<byte[]> Zip(string entry)
+        {
+            var file = new MemoryStream();
+            using (var zip = new ZipArchive(file, ZipArchiveMode.Create, leaveOpen: true))
+            {
+                await using var w = zip.CreateEntry(entry).Open();
+                foreach (var n in new[] { 1, 2 })
+                {
+                    await Mbox.WriteMessageAsync(w, "a@x.test", DateTimeOffset.UtcNow, new MemoryStream(
+                        Encoding.UTF8.GetBytes($"From: a@x.test\r\nSubject: zip{n} {tag}\r\nMessage-ID: <z{n}{tag}@x>\r\n\r\nHello\r\n")), default);
+                }
+            }
+
+            return file.ToArray();
+        }
+
+        using var api = await Client("kenji@bluemail.test");
+        async Task<JsonElement> Import(byte[] bytes)
+        {
+            var upload = await UploadAsync("kenji@bluemail.test", $"export-{tag}.zip", bytes);
+            return await WaitJob(api, "/api/v1/me/imports", (await Data(await api.PostAsJsonAsync("/api/v1/me/imports/file", new { uploadId = upload }))).GetGuid());
+        }
+
+        var job = await Import(await Zip("Takeout/Mail/Bills.mbox"));
+        (job.GetProperty("status").GetString(), job.GetProperty("imported").GetInt32()).Should().Be(("DONE", 2), job.ToString());
+        var (_, _, mailbox) = await Who("kenji@bluemail.test");
+        var parent = await Db(db => db.Labels.IgnoreQueryFilters().SingleAsync(l => l.MailboxId == mailbox && l.Name == $"export-{tag}"));
+        var label = await Db(db => db.Labels.IgnoreQueryFilters().SingleAsync(l => l.ParentId == parent.Id));
+        label.Name.Should().Be("Bills");
+        (await Db(db => db.MessageLabels.IgnoreQueryFilters().CountAsync(l => l.LabelId == label.Id))).Should().Be(2);
+
+        var empty = await Import(await Zip("readme.txt"));
+        (empty.GetProperty("status").GetString(), empty.GetProperty("error").GetString()).Should().Be(("FAILED", "import_file_empty"), empty.ToString());
+    }
+
+    [Fact]
     public async Task A_source_folder_that_does_not_open_or_has_no_name_and_a_label_deleted_meanwhile_stop_no_import()
     {
         // BUG-566: a folder the server would not open failed the whole import (and the connection test said "wrong password"); mail of a
@@ -669,6 +710,59 @@ public class ComplianceMigrationTests(StackFixture stack)
         (m2.Seen, m2.Answered).Should().Be((true, true));
         (await db.MessageLabels.IgnoreQueryFilters().Where(ml => ml.MessageId == m2.Id).Join(db.Labels.IgnoreQueryFilters(), ml => ml.LabelId, l => l.Id, (ml, l) => l.Name)
             .ToListAsync()).Should().Contain($"takeout-{tag}", "a file without labels goes under a label named after it");
+    }
+
+    [Theory]
+    [InlineData("Inbox", "Trash", SystemLabels.Inbox)]
+    [InlineData("Trash", "Inbox", SystemLabels.Inbox)]
+    [InlineData("Spam", "Sent", SystemLabels.Sent)]
+    public async Task The_deleted_copy_of_imported_mail_does_not_take_the_kept_one_with_it(string first, string second, string label)
+    {
+        // BUG-693: both copies are one message here, and with the label of the deleted one it was in Trash, deleted for good after 30 days.
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        var (tenant, _, mailbox) = await Who("ngoc@bluemail.test");
+        await using var scope = stack.ApiScope();
+        var store = scope.ServiceProvider.GetRequiredService<PgMailStore>();
+        var db = scope.ServiceProvider.GetRequiredService<BlueMailDbContext>();
+        var importer = scope.ServiceProvider.GetRequiredService<MailImporter>();
+        var access = PgMailStore.SystemAccess(tenant, mailbox);
+        var labels = new ImportLabels(store, access);
+        foreach (var (folder, n) in new[] { (first, 1), (second, 2) })
+        {
+            var mail = new MemoryStream(Encoding.UTF8.GetBytes($"From: a@x.test\r\nSubject: copy {tag}\r\nMessage-ID: <copy{tag}@x>\r\n\r\nHello\r\n"));
+            await importer.ImportAsync(access, new ImportItem($"copy-{tag}-{n}", mail, null, [folder.ToUpperInvariant()], [], true), labels, default);
+        }
+
+        var message = await db.Messages.IgnoreQueryFilters().SingleAsync(m => m.MailboxId == mailbox && m.Subject == "copy " + tag);
+        (await store.InSystemLabelsAsync(access, [message.Id], [SystemLabels.Trash, SystemLabels.Spam], default)).Should().BeEmpty();
+        (await store.InSystemLabelsAsync(access, [message.Id], [label], default)).Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task Different_messages_with_one_message_id_are_all_moved()
+    {
+        // BUG-695: a scanner that gives every mail the same Message-ID: only the first was moved, the others were counted as moved.
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        var (tenant, _, mailbox) = await Who("ngoc@bluemail.test");
+        await using var scope = stack.ApiScope();
+        var store = scope.ServiceProvider.GetRequiredService<PgMailStore>();
+        var db = scope.ServiceProvider.GetRequiredService<BlueMailDbContext>();
+        var importer = scope.ServiceProvider.GetRequiredService<MailImporter>();
+        var access = PgMailStore.SystemAccess(tenant, mailbox);
+        var labels = new ImportLabels(store, access);
+        var n = 0;
+        async Task<ImportOutcome> Move(string subject, int day, string extra = "")
+        {
+            var mail = new MemoryStream(Encoding.UTF8.GetBytes(
+                $"From: scan@x.test\r\nSubject: {subject} {tag}\r\nMessage-ID: <scan{tag}@x>\r\nDate: {day:00} Dec 2026 09:00:00 +0700\r\n{extra}\r\nHello\r\n"));
+            return (await importer.ImportAsync(access, new ImportItem($"scan-{tag}-{n++}", mail, null, [SystemLabels.Inbox], [], true, MergeOnMessageId: true), labels, default)).Outcome;
+        }
+
+        (await Move("one", 7)).Should().Be(ImportOutcome.Imported);
+        (await Move("two", 8)).Should().Be(ImportOutcome.Imported);
+        (await Move("two", 8, "X-Copy: other folder\r\n")).Should().Be(ImportOutcome.Merged, "the same mail filed twice stays one");
+        (await db.Messages.IgnoreQueryFilters().Where(m => m.MailboxId == mailbox && m.RfcMessageId == $"scan{tag}@x").Select(m => m.Subject).ToListAsync())
+            .Should().BeEquivalentTo(["one " + tag, "two " + tag]);
     }
 
     [Fact]

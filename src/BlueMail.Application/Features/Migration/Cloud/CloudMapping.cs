@@ -365,7 +365,7 @@ public static partial class CloudMapping
             return Unmapped(dropped.FirstOrDefault() ?? "rule_no_action");
         }
 
-        return new MigratedRule(key, version, name, enabled, criteria, actions, labels, null, dropped);
+        return new MigratedRule(key, version, name, enabled && !SwitchedOff(actions, labels, dropped), criteria, actions, labels, null, dropped);
     }
 
     private static (string Query, string? Problem) GraphConditions(JsonElement c, string join)
@@ -570,7 +570,19 @@ public static partial class CloudMapping
             return new MigratedRule(key, null, "", true, null, actions, labels, dropped.FirstOrDefault() ?? "rule_no_action", dropped);
         }
 
-        return new MigratedRule(key, Version(filter.GetRawText()), "", true, criteria, actions, labels, null, dropped);
+        return new MigratedRule(key, Version(filter.GetRawText()), "", !SwitchedOff(actions, labels, dropped), criteria, actions, labels, null, dropped);
+    }
+
+    /// <summary>"Forward and delete" without the forward would only delete: it comes switched off, and is reported (BUG-692).</summary>
+    private static bool SwitchedOff(FilterActions actions, List<IReadOnlyList<string>> labels, List<string> dropped)
+    {
+        if (!dropped.Contains("forward_not_verified") || !actions.HidesMailWithoutForward(labels.Count > 0))
+        {
+            return false;
+        }
+
+        dropped.Add("forward_rule_off");
+        return true;
     }
 
     private static IEnumerable<string> Ids(JsonElement a, string name) =>

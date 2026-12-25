@@ -656,6 +656,43 @@ public partial class RulesTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task Imported_filters_keep_their_sub_labels_and_do_not_delete_without_their_forward()
+    {
+        // BUG-692
+        var (tenant, _, _) = await MailboxOf("quang@bluemail.test");
+        var email = "filters-" + Guid.NewGuid().ToString("N")[..8] + "@bluemail.test";
+        var sub = await stack.SignInNewPersonAsync(tenant, email);
+        using var api = stack.BlueIdClient(stack.BlueId.UserToken(sub.ToString(), tenant.ToString(), email, licenses: ["mail.standard"]));
+        var (_, mailbox, _) = await MailboxOf(email);
+        const string xml = "<?xml version='1.0' encoding='UTF-8'?><feed xmlns='http://www.w3.org/2005/Atom' xmlns:apps='http://schemas.google.com/apps/2006'>"
+            + "<entry><apps:property name='shouldStar' value='true'/></entry>"
+            + "<entry><apps:property name='from' value='shop@x.test'/><apps:property name='shouldTrash' value='true'/><apps:property name='forwardTo' value='boss@doitac.test'/></entry>"
+            + "<entry><apps:property name='from' value='evn@x.test'/><apps:property name='label' value='Work/Bills'/></entry></feed>";
+        async Task<JsonElement> Import(string content)
+        {
+            using var form = new MultipartFormDataContent { { new ByteArrayContent(Encoding.UTF8.GetBytes(content)), "file", "mailFilters.xml" } };
+            return await Data(await api.PostAsync("/api/v1/mail/filters/import", form));
+        }
+
+        var first = await Import(xml);
+        first.GetProperty("imported").GetInt32().Should().Be(2);
+        first.GetProperty("problems").EnumerateArray().Select(p => (p.GetProperty("entry").GetInt32(), p.GetProperty("code").GetString()))
+            .Should().Equal((1, "no_criteria"), (2, "forward_not_verified"), (2, "forward_rule_off"));
+        var shop = await Db(db => db.Filters.IgnoreQueryFilters().SingleAsync(f => f.MailboxId == mailbox && f.Criteria.Contains("shop")));
+        shop.IsEnabled.Should().BeFalse("it would only delete");
+        var labels = await Db(db => db.Labels.IgnoreQueryFilters().Where(l => l.MailboxId == mailbox && l.SystemKey == null).ToListAsync());
+        var work = labels.Single(l => l.Name == "Work");
+        labels.Should().HaveCount(2).And.ContainSingle(l => l.Name == "Bills" && l.ParentId == work.Id);
+
+        // Out and in again: the same labels, and what was off stays off.
+        var again = await (await api.GetAsync("/api/v1/mail/filters/export")).Content.ReadAsStringAsync();
+        again.Should().Contain("Work/Bills");
+        (await Import(again)).GetProperty("problems").GetArrayLength().Should().Be(0);
+        (await Db(db => db.Filters.IgnoreQueryFilters().CountAsync(f => f.MailboxId == mailbox && !f.IsEnabled))).Should().Be(2);
+        (await Db(db => db.Labels.IgnoreQueryFilters().CountAsync(l => l.MailboxId == mailbox && l.SystemKey == null))).Should().Be(2);
+    }
+
+    [Fact]
     public async Task Filter_imports_at_once_keep_to_the_limit_of_filters()
     {
         // BUG-352: an import counted the room once and added without the mailbox's lock (BUG-312 took it for one filter at a time):

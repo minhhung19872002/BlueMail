@@ -108,11 +108,14 @@ public sealed class MailImporter(BlueMailDbContext db, PgMailStore store, IFileS
         }
 
         // Cloud migrations (D45): the same mail already in this mailbox (an earlier IMAP import, mail delivered here during the
-        // move, the copy in another Outlook folder) is one message by its Message-ID, not a second copy.
+        // move, the copy in another Outlook folder) is one message by its Message-ID, not a second copy. The date must agree too: scanners
+        // and old programs send every mail with the same id, and all but the first were counted as moved and lost (BUG-695).
         if (item.MergeOnMessageId && parsed.MessageId is { Length: > 0 } rfcId)
         {
+            var sentAt = parsed.Date?.ToUniversalTime();
             var byId = await db.Messages.IgnoreQueryFilters()
-                .Where(m => m.TenantId == access.TenantId && m.MailboxId == access.MailboxId && m.RfcMessageId == rfcId && m.ExpungedAt == null && m.DeletedAt == null)
+                .Where(m => m.TenantId == access.TenantId && m.MailboxId == access.MailboxId && m.RfcMessageId == rfcId && m.SentAt == sentAt
+                            && m.ExpungedAt == null && m.DeletedAt == null)
                 .Select(m => (Guid?)m.Id).FirstOrDefaultAsync(ct);
             if (byId is { } known)
             {
@@ -154,13 +157,22 @@ public sealed class MailImporter(BlueMailDbContext db, PgMailStore store, IFileS
 
     private async Task MergeAsync(MailboxAccess access, ImportItem item, List<Guid> labelIds, byte[] sha, Guid messageId, CancellationToken ct)
     {
-        var add = item.SystemLabels.Where(l => l is not (SystemLabels.Starred or SystemLabels.Important)).ToList();
-        await store.ApplyAsync(access, [messageId], new MessageChange
+        // One message now stands for both copies, and Trash and Spam win over every other label: a deleted copy (mail programs move by
+        // copying and deleting) took the kept one with it, for good after 30 days. The copy that was kept decides (BUG-693).
+        string[] bins = [SystemLabels.Trash, SystemLabels.Spam];
+        var deletedCopy = item.SystemLabels.Any(bins.Contains);
+        var inBin = (await store.InSystemLabelsAsync(access, [messageId], bins, ct)).Count > 0;
+        if (!deletedCopy || inBin)
         {
-            AddSystem = add, AddLabels = labelIds,
-            Starred = item.SystemLabels.Contains(SystemLabels.Starred) ? true : null,
-            Important = item.SystemLabels.Contains(SystemLabels.Important) ? true : null,
-        }, ct);
+            await store.ApplyAsync(access, [messageId], new MessageChange
+            {
+                AddSystem = item.SystemLabels.Where(l => l is not (SystemLabels.Starred or SystemLabels.Important)).ToList(), AddLabels = labelIds,
+                RemoveSystem = inBin && !deletedCopy ? bins : [],
+                Starred = item.SystemLabels.Contains(SystemLabels.Starred) ? true : null,
+                Important = item.SystemLabels.Contains(SystemLabels.Important) ? true : null,
+            }, ct);
+        }
+
         // A copy costs no quota: past a few keys for one content it is merged again on a later run instead of recorded (BUG-369).
         if (await db.ImportedMessages.IgnoreQueryFilters().CountAsync(x => x.TenantId == access.TenantId && x.MailboxId == access.MailboxId && x.ContentSha256 == sha, ct)
             < ImportLimits.MaxKeysPerMessage)
@@ -199,7 +211,7 @@ public sealed class ImportLabels(PgMailStore store, MailboxAccess access)
     public void Forget() => _known = null;
 
     /// <summary>The label of the path; when the mailbox has the most labels it may have, the deepest one that exists (null: none, also for a folder without a name).</summary>
-    public async Task<Guid?> ResolveAsync(IReadOnlyList<string> path, CancellationToken ct)
+    public async Task<Guid?> ResolveAsync(IReadOnlyList<string> path, CancellationToken ct, bool exact = false)
     {
         _known ??= (await store.GetLabelsAsync(access, ct)).Where(l => l.SystemKey is null)
             .GroupBy(l => (l.ParentId, l.Name.ToLowerInvariant())).ToDictionary(g => g.Key, g => g.First().Id);
@@ -222,7 +234,7 @@ public sealed class ImportLabels(PgMailStore store, MailboxAccess access)
                 }
                 catch (LabelLimitException)
                 {
-                    return parent; // the message is still imported, with the labels it can have
+                    return exact ? null : parent; // the message is still imported, with the labels it can have
                 }
                 catch (LabelConflictException)
                 {

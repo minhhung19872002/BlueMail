@@ -249,14 +249,27 @@ public sealed class ExportFiltersHandler(MailboxOpener opener, BlueMailDbContext
     {
         var access = await opener.OpenAsync(null, ct);
         var user = await db.Users.AsNoTracking().FirstAsync(u => u.Id == access.ActorUserId, ct);
-        var labels = await db.Labels.AsNoTracking().Where(l => l.MailboxId == access.MailboxId && l.DeletedAt == null).ToDictionaryAsync(l => l.Id, l => l.Name, ct);
+        var labels = await db.Labels.AsNoTracking().Where(l => l.MailboxId == access.MailboxId && l.DeletedAt == null).ToDictionaryAsync(l => l.Id, l => (l.Name, l.ParentId), ct);
         var rows = await db.Filters.AsNoTracking().Where(f => f.MailboxId == access.MailboxId && f.UserId == access.ActorUserId).OrderBy(f => f.SortOrder).ToListAsync(ct);
         var portable = rows.Select(f =>
         {
             var a = FilterActions.Parse(f.Actions);
-            return new PortableFilter(f.Criteria, a with { LabelIds = [] }, a.LabelIds.Where(labels.ContainsKey).Select(id => labels[id]).ToList());
+            return new PortableFilter(f.Criteria, a with { LabelIds = [] }, a.LabelIds.Where(labels.ContainsKey).Select(Path).ToList()) { Enabled = f.IsEnabled };
         });
         return GmailFilters.Export(portable, user.DisplayName, user.PrimaryEmail, DateTimeOffset.UtcNow);
+
+        // As Gmail writes a label under another: "Work/Bills" (BUG-692).
+        string Path(Guid id)
+        {
+            var path = "";
+            Guid? at = id;
+            for (var depth = 0; at is { } l && depth < PgMailStore.MaxLabelDepth && labels.TryGetValue(l, out var label); depth++, at = label.ParentId)
+            {
+                path = path.Length == 0 ? label.Name : label.Name + "/" + path;
+            }
+
+            return path;
+        }
     }
 }
 
@@ -292,13 +305,14 @@ public sealed class ImportFiltersHandler(MailboxOpener opener, BlueMailDbContext
         await using var tx = await Common.PersonLock.BeginAsync(db, "filters", access.MailboxId, ct);
         var next = await db.Filters.Where(f => f.MailboxId == access.MailboxId).MaxAsync(f => (int?)f.SortOrder, ct) ?? 0;
         var room = FilterRules.MaxFilters - await db.Filters.CountAsync(f => f.MailboxId == access.MailboxId, ct);
+        var labels = new Migration.ImportLabels(store, access);
+        var added = new List<MailFilter>();
         var imported = 0;
-        for (var i = 0; i < filters.Count; i++)
+        foreach (var f in filters)
         {
-            var f = filters[i];
             if (imported >= room)
             {
-                problems.Add(new ImportProblemDto(i + 1, "too_many_filters", f.Criteria));
+                problems.Add(new ImportProblemDto(f.Entry, "too_many_filters", f.Criteria));
                 continue;
             }
 
@@ -308,27 +322,36 @@ public sealed class ImportFiltersHandler(MailboxOpener opener, BlueMailDbContext
             }
             catch (AppException e)
             {
-                problems.Add(new ImportProblemDto(i + 1, e.Code, f.Criteria));
+                problems.Add(new ImportProblemDto(f.Entry, e.Code, f.Criteria));
                 continue;
             }
 
             var actions = f.Actions;
+            var enabled = f.Enabled;
+            var lostForward = false;
             if (actions.ForwardTo is { } fw && !verified.Contains(fw))
             {
-                problems.Add(new ImportProblemDto(i + 1, "forward_not_verified", fw));
+                problems.Add(new ImportProblemDto(f.Entry, "forward_not_verified", fw));
                 actions = actions with { ForwardTo = null };
+                lostForward = true;
             }
 
             var labelIds = new List<Guid>();
             foreach (var name in f.LabelNames)
             {
-                try
+                var path = name.Split('/', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+                if (path.Length == 0)
                 {
-                    labelIds.Add(await LabelIdAsync(access, name, ct));
+                    continue;
                 }
-                catch (LabelLimitException)
+
+                if (await labels.ResolveAsync(path, ct, exact: true) is { } labelId)
                 {
-                    problems.Add(new ImportProblemDto(i + 1, "too_many_labels", name));
+                    labelIds.Add(labelId);
+                }
+                else
+                {
+                    problems.Add(new ImportProblemDto(f.Entry, "too_many_labels", name));
                 }
             }
 
@@ -338,25 +361,24 @@ public sealed class ImportFiltersHandler(MailboxOpener opener, BlueMailDbContext
                 continue;
             }
 
-            db.Filters.Add(new MailFilter
+            if (lostForward && enabled && actions.HidesMailWithoutForward(labelIds.Count > 0))
+            {
+                enabled = false;
+                problems.Add(new ImportProblemDto(f.Entry, "forward_rule_off", null));
+            }
+
+            added.Add(new MailFilter
             {
                 TenantId = access.TenantId, UserId = access.ActorUserId, MailboxId = access.MailboxId, Criteria = f.Criteria, Actions = actions.ToJson(),
-                SortOrder = ++next,
+                SortOrder = ++next, IsEnabled = enabled,
             });
             imported++;
         }
 
+        db.Filters.AddRange(added);
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
         return new ImportResultDto(imported, problems);
-    }
-
-    private async Task<Guid> LabelIdAsync(MailboxAccess access, string name, CancellationToken ct)
-    {
-        var existing = await db.Labels.AsNoTracking()
-            .Where(l => l.MailboxId == access.MailboxId && l.SystemKey == null && l.DeletedAt == null && l.Name.ToLower() == name.ToLower()).Select(l => (Guid?)l.Id)
-            .FirstOrDefaultAsync(ct);
-        return existing ?? await store.CreateLabelAsync(access, name.Trim(), null, null, null, ct);
     }
 }
 
