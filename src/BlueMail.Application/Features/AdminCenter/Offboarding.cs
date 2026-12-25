@@ -406,7 +406,7 @@ public sealed class RunCenterOffboardingHandler(BlueMailDbContext db, ICurrentUs
                     return CenterOperations.Result(step, "SKIPPED", "mail.off.result.alreadyForwarding", c);
                 }
 
-                await CardData.SetForwardingAsync(db, user, input.ForwardTo!.PrimaryEmail, input.KeepCopy, ct);
+                await CardData.SetForwardingAsync(db, user.TenantId, user.Id, input.ForwardTo!.PrimaryEmail, input.KeepCopy, ct);
                 await db.SaveChangesAsync(ct);
                 return CenterOperations.Result(step, "SUCCEEDED", "mail.off.result.forwardingSet", c);
             }

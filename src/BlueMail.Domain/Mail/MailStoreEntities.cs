@@ -36,7 +36,10 @@ public class Mailbox : TenantEntity
     /// <summary>Over it, incoming mail is refused (PROMPT 2.5); 0 = no limit.</summary>
     public long QuotaBytes { get; set; } = DefaultQuotaBytes;
 
-    /// <summary>Exchange's per-mailbox IMAP switch (Set-CASMailbox -ImapEnabled).</summary>
+    /// <summary>
+    /// Exchange's per-mailbox IMAP switch (Set-CASMailbox -ImapEnabled). A shared mailbox is not opened by mail programs; there it says
+    /// whether its members may send with its address from them (P-MAIL-21).
+    /// </summary>
     public bool ImapEnabled { get; set; } = true;
 
     /// <summary>Sending stopped by the abuse self-lock (bounce/complaint rates, SenderReputation) until an admin lifts it.</summary>

@@ -240,13 +240,16 @@ public sealed class MailboxRules(BlueMailDbContext db, PgMailStore store, System
             forwards.Clear();
         }
 
-        // 4. Automatic forwarding (never for spam, as Gmail).
+        // 4. Automatic forwarding (never for spam, as Gmail). A shared mailbox has only what an administrator set (P-MAIL-21): it has no
+        // rules page of its own, and what a person had set for themselves does not go on when their mailbox becomes a shared one.
+        var owner2 = mailbox.OwnerId;
+        var adminOnly = turnedOff || userId is null;
         string? instead = null;
-        if (userId is { } owner2 && !spam)
+        if (!spam)
         {
             var active = await db.ForwardingAddresses.IgnoreQueryFilters().AsNoTracking()
                 .FirstOrDefaultAsync(x => x.TenantId == tenant && x.UserId == owner2 && x.IsActive && x.VerifiedAt != null && x.DeletedAt == null
-                                          && (!turnedOff || x.AdminSetAt != null), ct);
+                                          && (!adminOnly || x.AdminSetAt != null), ct);
             if (active is not null)
             {
                 forwards.Add(active.TargetEmail);
@@ -257,7 +260,7 @@ public sealed class MailboxRules(BlueMailDbContext db, PgMailStore store, System
             }
         }
 
-        var verified = forwards.Count == 0 || userId is null ? [] : await VerifiedTargetsAsync(tenant, userId.Value, forwards, ct);
+        var verified = forwards.Count == 0 ? [] : await VerifiedTargetsAsync(tenant, owner2, forwards, ct);
         // "Don't keep a copy" only for a forward that is allowed to go: one the policy dropped left the mail in Trash, where nothing
         // brought it back (BUG-401).
         if (instead is not null && verified.Contains(instead, StringComparer.OrdinalIgnoreCase))
@@ -267,8 +270,8 @@ public sealed class MailboxRules(BlueMailDbContext db, PgMailStore store, System
             forwardedInstead = instead;
         }
 
-        var vacation = userId is { } owner3 && !spam && !labels.Contains(SystemLabels.Trash)
-                       && (!turnedOff || await db.Vacations.IgnoreQueryFilters().AnyAsync(v => v.UserId == owner3 && v.TenantId == tenant && v.AdminSetAt != null, ct));
+        var vacation = !spam && !labels.Contains(SystemLabels.Trash)
+                       && (!adminOnly || await db.Vacations.IgnoreQueryFilters().AnyAsync(v => v.UserId == owner2 && v.TenantId == tenant && v.AdminSetAt != null, ct));
         var isImportant = important ?? (!spam && (org?.Important ?? false));
         if (FlagRequested(m, spam))
         {
@@ -369,13 +372,15 @@ public sealed class MailboxRules(BlueMailDbContext db, PgMailStore store, System
         }
 
         var mailbox = await db.Mailboxes.IgnoreQueryFilters().AsNoTracking().FirstAsync(x => x.Id == mailboxId, ct);
-        var user = await db.Users.IgnoreQueryFilters().AsNoTracking().FirstAsync(u => u.Id == mailbox.OwnerId, ct);
+        var owner1 = mailbox.OwnerKind == MailboxOwnerKind.User
+            ? await db.Users.IgnoreQueryFilters().Where(u => u.Id == mailbox.OwnerId).Select(u => new RuleOwner(u.Id, u.Id, u.PrimaryEmail, u.DisplayName, u.Locale)).FirstAsync(ct)
+            : await db.SharedMailboxes.IgnoreQueryFilters().Where(s => s.Id == mailbox.OwnerId).Select(s => new RuleOwner(s.Id, null, s.Email, s.Name, null)).FirstAsync(ct);
         foreach (var target in plan.ForwardTo)
         {
             var sent = false;
             try
             {
-                sent = await ForwardAsync(tenant, user.Id, user.PrimaryEmail, mailboxId, target, m, ct);
+                sent = await ForwardAsync(tenant, owner1.PersonId, owner1.Email, mailboxId, target, m, ct);
             }
             catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
             {
@@ -389,7 +394,7 @@ public sealed class MailboxRules(BlueMailDbContext db, PgMailStore store, System
             {
                 try
                 {
-                    await store.ApplyAsync(await store.OpenAsync(tenant, user.Id, mailboxId, ct), [kept],
+                    await store.ApplyAsync(PgMailStore.SystemAccess(tenant, mailboxId), [kept],
                         new MessageChange { AddSystem = [SystemLabels.Inbox], RemoveSystem = [SystemLabels.Trash] }, ct);
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
@@ -404,7 +409,7 @@ public sealed class MailboxRules(BlueMailDbContext db, PgMailStore store, System
         {
             try
             {
-                await VacationAsync(tenant, user.Id, user.PrimaryEmail, user.Locale, plan.Delivery.DeliveredTo ?? [], m, ct);
+                await VacationAsync(tenant, owner1, plan.Delivery.DeliveredTo ?? [], m, ct);
             }
             catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
             {
@@ -412,6 +417,9 @@ public sealed class MailboxRules(BlueMailDbContext db, PgMailStore store, System
             }
         }
     }
+
+    /// <summary>In whose name a mailbox forwards and answers; <see cref="PersonId"/> (whose daily limit counts) is null for a shared mailbox.</summary>
+    private sealed record RuleOwner(Guid Id, Guid? PersonId, string Email, string Name, string? Locale);
 
     /// <summary>
     /// One step failed: the next ones still run, and without what it left unsaved, which each later save would try again (BUG-551).
@@ -753,7 +761,7 @@ public sealed class MailboxRules(BlueMailDbContext db, PgMailStore store, System
     }
 
     /// <summary>True when the forward went out (or was delivered here).</summary>
-    private async Task<bool> ForwardAsync(Guid tenant, Guid userId, string userEmail, Guid mailboxId, string target, IncomingMessage m, CancellationToken ct)
+    private async Task<bool> ForwardAsync(Guid tenant, Guid? userId, string userEmail, Guid mailboxId, string target, IncomingMessage m, CancellationToken ct)
     {
         var token = LoopToken(mailboxId);
         if (CountHeader(m.Raw, "Received") > MaxReceivedForForwarding || HeaderContains(m.Raw, LoopHeader, token))
@@ -816,9 +824,9 @@ public sealed class MailboxRules(BlueMailDbContext db, PgMailStore store, System
         return userAddresses.Concat(deliveredTo.Select(d => d.ToLowerInvariant())).Any(personal.Contains);
     }
 
-    private async Task VacationAsync(Guid tenant, Guid userId, string userEmail, string? locale, IReadOnlyList<string> deliveredTo, IncomingMessage m,
-        CancellationToken ct)
+    private async Task VacationAsync(Guid tenant, RuleOwner owner, IReadOnlyList<string> deliveredTo, IncomingMessage m, CancellationToken ct)
     {
+        var (userId, userEmail) = (owner.Id, owner.Email);
         var v = await db.Vacations.IgnoreQueryFilters().AsNoTracking().FirstOrDefaultAsync(x => x.UserId == userId && x.TenantId == tenant, ct);
         var now = DateTimeOffset.UtcNow;
         if (v is null || !v.Enabled || (v.StartAt is { } s && now < s) || (v.EndAt is { } e && now >= e))
@@ -878,10 +886,9 @@ public sealed class MailboxRules(BlueMailDbContext db, PgMailStore store, System
         var subject = string.IsNullOrWhiteSpace(v.Subject) ? "Auto: " + (m.Facts.Subject ?? "") : v.Subject;
         // MessageBuilder adds the angle brackets.
         var refs = m.Facts.References.Concat(m.Facts.RfcMessageId is null ? [] : [m.Facts.RfcMessageId]).TakeLast(20).ToList();
-        var name = await db.Users.IgnoreQueryFilters().Where(u => u.Id == userId).Select(u => u.DisplayName).FirstAsync(ct);
         var reply = new MessageBuilder
         {
-            From = new MailboxAddress(name, userEmail),
+            From = new MailboxAddress(owner.Name, userEmail),
             To = [new MailboxAddress(null, m.EnvelopeFrom!)],
             Subject = subject,
             MessageId = MessageBuilder.NewMessageId(settings.MailHostname),
@@ -894,7 +901,7 @@ public sealed class MailboxRules(BlueMailDbContext db, PgMailStore store, System
         }.ToBytes();
         var signed = await mail.SignAsync(tenant, userEmail[(userEmail.LastIndexOf('@') + 1)..], reply, ct);
         // RFC 3834 3.3: the reply goes to the return path and carries a null return path itself.
-        await mail.SendAsync(tenant, userId, "", m.EnvelopeFrom!, signed, notification: true, locale, null, ct);
+        await mail.SendAsync(tenant, owner.PersonId, "", m.EnvelopeFrom!, signed, notification: true, owner.Locale, null, ct);
     }
 
     private async Task<NpgsqlConnection> OpenAsync(CancellationToken ct)

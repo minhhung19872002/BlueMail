@@ -77,6 +77,13 @@ public sealed class RawSubmission(IServiceProvider sp, BlueMailDbContext db, PgM
             return new SubmissionReply(550, "5.7.1", "Not allowed to send as " + from);
         }
 
+        // The shared mailbox's own switch for mail programs (P-MAIL-21); its members still write from it on the web.
+        if (fromOption.Kind is "shared" or "onBehalf" && await db.Mailboxes.IgnoreQueryFilters().AnyAsync(b => b.TenantId == login.TenantId && !b.ImapEnabled && b.DeletedAt == null
+                && b.OwnerKind == MailboxOwnerKind.Shared && db.SharedMailboxes.IgnoreQueryFilters().Any(s => s.Id == b.OwnerId && s.Email == fromOption.Address && s.DeletedAt == null), ct))
+        {
+            return new SubmissionReply(550, "5.7.1", "Mail programs may not send as " + from + "; use BlueMail on the web");
+        }
+
         // Sender is shown as "<Sender> on behalf of <From>": it must be an address the user may use as well (BUG-179).
         var senderLines = parsed.Headers.All("Sender").Count();
         if (senderLines > 1 || (senderLines == 1 && (parsed.Sender.Count != 1
@@ -300,6 +307,16 @@ public sealed class RawSubmission(IServiceProvider sp, BlueMailDbContext db, PgM
             var outgoing = string.IsNullOrWhiteSpace(footer) ? forRecipients : WithFooter(forRecipients, footer);
             var signed = await OutgoingDispatcher.SignAsync(sp, login.TenantId, from, outgoing, ct);
             await OutgoingDispatcher.QueueAsync(sp, login.TenantId, null, login.UserId, from, rfcId, signed, external, ct);
+        }
+
+        try
+        {
+            await SharedSentCopies.StoreAsync(db, store, access, from, rfcId, forSent, scan.Statuses, ct);
+        }
+        catch (Exception ex)
+        {
+            log.LogError(ex, "Submission from {User}: the shared mailbox {From} did not take its Sent copy", login.Email, from); // the message is on its way
+            db.ChangeTracker.Clear();
         }
 
         // One mailbox that fails keeps nobody else from their copy (BUG-508). Nobody reached: the program tries again. Otherwise the message

@@ -85,6 +85,7 @@ public class SafeSender : TenantEntity
 /// <summary>Out-of-office auto reply (RFC 3834).</summary>
 public class Vacation : ITenantOwned
 {
+    /// <summary>The mailbox's owner: a person, or a shared mailbox whose administrator set it (<see cref="AdminSetAt"/>).</summary>
     public Guid UserId { get; set; }
     public Guid TenantId { get; set; }
     public bool Enabled { get; set; }
@@ -130,6 +131,7 @@ public class VacationReply : ITenantOwned
 /// </summary>
 public class ForwardingAddress : TenantEntity
 {
+    /// <summary>The mailbox's owner: a person, or a shared mailbox whose administrator set it (<see cref="AdminSetAt"/>).</summary>
     public Guid UserId { get; set; }
     public string TargetEmail { get; set; } = "";
     public DateTimeOffset? VerifiedAt { get; set; }

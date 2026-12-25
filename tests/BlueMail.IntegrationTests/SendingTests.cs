@@ -2136,6 +2136,91 @@ public class SendingTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task What_an_administrator_sets_for_a_shared_mailbox_acts()
+    {
+        // P-MAIL-21: forwarding, the automatic reply, copies of what members send with its address, and mail programs.
+        using var olivia = await Client("olivia@acme.test");
+        var tag = Guid.NewGuid().ToString("N")[..6];
+        var desk = $"hotro-{tag}@acme.test";
+        var tenant = (await Data(await olivia.GetAsync("/api/v1/me"))).GetProperty("tenantId").GetGuid();
+        var sid = await stack.AddResourceAccountAsync(tenant, "SHARED_MAILBOX", desk, "Hỗ trợ");
+        Task<Guid> Id(string email) => Db(db => db.Users.IgnoreQueryFilters().Where(u => u.PrimaryEmail == email).Select(u => u.Id).SingleAsync());
+        var (jonasId, joaoId) = (await Id("jonas@acme.test"), await Id("joao@acme.test"));
+        (await olivia.PutAsJsonAsync($"/api/v1/admin/shared-mailboxes/{sid}/members", new { userId = jonasId, canRead = true, canSendAs = true, canSendOnBehalf = false })).EnsureSuccessStatusCode();
+        (await olivia.PutAsJsonAsync($"/api/v1/admin/shared-mailboxes/{sid}/members", new { userId = joaoId, canRead = true, canSendAs = false, canSendOnBehalf = true })).EnsureSuccessStatusCode();
+
+        async Task<int> Count(string owner, string subject, string label)
+        {
+            var id = owner == desk ? sid : await Id(owner);
+            return await Db(db => (from m in db.Messages.IgnoreQueryFilters()
+                                   join b in db.Mailboxes.IgnoreQueryFilters() on m.MailboxId equals b.Id
+                                   join ml in db.MessageLabels.IgnoreQueryFilters() on m.Id equals ml.MessageId
+                                   join l in db.Labels.IgnoreQueryFilters() on ml.LabelId equals l.Id
+                                   where b.OwnerId == id && m.Subject == subject && m.ExpungedAt == null && l.SystemKey == label
+                                   select m.Id).CountAsync());
+        }
+
+        async Task Send(string who, string? from, string subject, params string[] to)
+        {
+            using var api = await Client(who);
+            var d = await SaveDraft(api, new { from, to = to.Select(a => new { address = a }).ToArray(), subject, html = "<p>x</p>", attachments = Array.Empty<object>() });
+            await MakeDue((await Data(await api.PostAsJsonAsync($"/api/v1/mail/drafts/{d}/send", new { }))).GetProperty("outgoingId").GetGuid());
+            await Dispatcher.RunOnceAsync(default);
+        }
+
+        // What the person it once belonged to had set for themselves does not act.
+        await Db(async db =>
+        {
+            db.ForwardingAddresses.Add(new BlueMail.Domain.Mail.ForwardingAddress { TenantId = tenant, UserId = sid, TargetEmail = "priya@acme.test", VerifiedAt = DateTimeOffset.UtcNow, IsActive = true, KeepCopy = false });
+            db.Vacations.Add(new BlueMail.Domain.Mail.Vacation { TenantId = tenant, UserId = sid, Enabled = true, Html = "Đã nhận" });
+            return await db.SaveChangesAsync();
+        });
+        await Send("lucas@acme.test", null, "Before " + tag, desk);
+        (await Count(desk, "Before " + tag, SystemLabels.Inbox), await Count("priya@acme.test", "Before " + tag, SystemLabels.Inbox), await Count("lucas@acme.test", "Auto: Before " + tag, SystemLabels.Inbox))
+            .Should().Be((1, 0, 0));
+
+        await Db(db => db.ForwardingAddresses.IgnoreQueryFilters().Where(f => f.UserId == sid).ExecuteUpdateAsync(f => f.SetProperty(x => x.AdminSetAt, DateTimeOffset.UtcNow)));
+        await Db(db => db.Vacations.IgnoreQueryFilters().Where(f => f.UserId == sid).ExecuteUpdateAsync(f => f.SetProperty(x => x.AdminSetAt, DateTimeOffset.UtcNow)));
+        await Send("lucas@acme.test", null, "After " + tag, desk);
+        (await Count(desk, "After " + tag, SystemLabels.Inbox), await Count(desk, "After " + tag, SystemLabels.Trash), await Count("priya@acme.test", "After " + tag, SystemLabels.Inbox))
+            .Should().Be((0, 1, 1), "forwarded, and no copy is kept in the Inbox");
+        await Db(db => db.ForwardingAddresses.IgnoreQueryFilters().Where(f => f.UserId == sid).ExecuteUpdateAsync(f => f.SetProperty(x => x.KeepCopy, true)));
+        await Send("lucas@acme.test", null, "Kept " + tag, desk);
+        (await Count(desk, "Kept " + tag, SystemLabels.Inbox), await Count("priya@acme.test", "Kept " + tag, SystemLabels.Inbox), await Count("lucas@acme.test", "Auto: Kept " + tag, SystemLabels.Inbox))
+            .Should().Be((1, 1, 1));
+
+        // Copies of what members send: off as in Exchange, then on for "send as" only.
+        await Send("jonas@acme.test", desk, "No copy " + tag, "amara@acme.test");
+        (await Count(desk, "No copy " + tag, SystemLabels.Sent)).Should().Be(0);
+        await Db(db => db.SharedMailboxes.IgnoreQueryFilters().Where(s => s.Id == sid).ExecuteUpdateAsync(s => s.SetProperty(x => x.SaveSentAs, true)));
+        await Send("jonas@acme.test", desk, "Copy " + tag, "amara@acme.test", desk);
+        (await Count(desk, "Copy " + tag, SystemLabels.Sent), await Count(desk, "Copy " + tag, SystemLabels.Inbox), await Count("jonas@acme.test", "Copy " + tag, SystemLabels.Sent), await Count("amara@acme.test", "Copy " + tag, SystemLabels.Inbox))
+            .Should().Be((1, 1, 1, 1), "also when the mailbox is one of the recipients");
+        await Send("joao@acme.test", desk, "Behalf " + tag, "amara@acme.test");
+        (await Count(desk, "Behalf " + tag, SystemLabels.Sent)).Should().Be(0, "the other switch is off");
+        await Db(db => db.SharedMailboxes.IgnoreQueryFilters().Where(s => s.Id == sid).ExecuteUpdateAsync(s => s.SetProperty(x => x.SaveSentOnBehalf, true)));
+        await Send("joao@acme.test", desk, "Behalf on " + tag, "amara@acme.test");
+        (await Count(desk, "Behalf on " + tag, SystemLabels.Sent)).Should().Be(1);
+
+        // Mail programs.
+        await using var scope = stack.BlueIdApi.Services.CreateAsyncScope();
+        var submit = ActivatorUtilities.CreateInstance<RawSubmission>(scope.ServiceProvider);
+        var login = new BlueMail.Application.Features.MailAccess.MailLogin(jonasId, tenant, "jonas@acme.test", "", null, null);
+        var raw = Encoding.ASCII.GetBytes($"From: {desk}\r\nTo: amara@acme.test\r\nSubject: Program {tag}\r\nMessage-ID: <{Guid.NewGuid():N}@acme.test>\r\n\r\nx\r\n");
+        Task Programs(bool on) => Db(db => db.Mailboxes.IgnoreQueryFilters().Where(b => b.OwnerId == sid).ExecuteUpdateAsync(b => b.SetProperty(x => x.ImapEnabled, on)));
+        await Programs(false);
+        (await submit.SubmitAsync(login, ["amara@acme.test"], new MemoryStream(raw), CancellationToken.None)).Code.Should().Be(550, "the shared mailbox is closed to mail programs");
+        await Programs(true);
+        for (var i = 0; i < 2; i++)
+        {
+            (await submit.SubmitAsync(login, ["amara@acme.test"], new MemoryStream(raw), CancellationToken.None)).Code.Should().Be(250);
+        }
+
+        (await Count(desk, "Program " + tag, SystemLabels.Sent)).Should().Be(1, "once, also when the program submits again");
+        await Db(db => db.SharedMailboxMembers.IgnoreQueryFilters().Where(m => m.SharedMailboxId == sid).ExecuteDeleteAsync()); // others count what they may open
+    }
+
+    [Fact]
     public async Task Shared_mailbox_is_listed_opened_and_sent_from_on_behalf_with_a_sender_header()
     {
         using var olivia = await Client("olivia@acme.test");

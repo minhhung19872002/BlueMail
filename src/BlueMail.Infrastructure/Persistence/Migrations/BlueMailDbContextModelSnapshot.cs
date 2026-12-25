@@ -2073,6 +2073,14 @@ namespace BlueMail.Infrastructure.Persistence.Migrations
                         .HasColumnType("character varying(200)")
                         .HasColumnName("name");
 
+                    b.Property<bool>("SaveSentAs")
+                        .HasColumnType("boolean")
+                        .HasColumnName("save_sent_as");
+
+                    b.Property<bool>("SaveSentOnBehalf")
+                        .HasColumnType("boolean")
+                        .HasColumnName("save_sent_on_behalf");
+
                     b.Property<Guid>("TenantId")
                         .HasColumnType("uuid")
                         .HasColumnName("tenant_id");

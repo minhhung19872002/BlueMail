@@ -1129,10 +1129,80 @@ public sealed class AdminCenterTests(StackFixture stack)
             (await Body(saved)).GetProperty("data").GetProperty("etag").GetString()));
         unknownPerson.StatusCode.Should().Be(HttpStatusCode.BadRequest);
 
+        // P-MAIL-21: forwarding, the automatic reply, copies of sent mail and mail programs. What the person the mailbox once belonged to
+        // had set for themselves does not act, is not shown and is not turned on by the administrator.
+        var sharedId = BlueMail.Infrastructure.Configuration.BlueIdKeys.Of(sharedSub);
+        await using (var scope = stack.BlueIdApi.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<BlueMail.Infrastructure.Persistence.BlueMailDbContext>();
+            db.Vacations.Add(new BlueMail.Domain.Mail.Vacation { TenantId = tenant, UserId = sharedId, Enabled = true, Html = "Mine", Subject = "Mine" });
+            db.ForwardingAddresses.Add(new BlueMail.Domain.Mail.ForwardingAddress { TenantId = tenant, UserId = sharedId, TargetEmail = "mine@outside.example", VerifiedAt = DateTimeOffset.UtcNow, IsActive = true });
+            await db.SaveChangesAsync();
+        }
+
+        async Task<(string Etag, Dictionary<string, JsonElement> Values)> Shown()
+        {
+            var d = (await Body(await center.GetAsync($"/blueadmin/v1/users/{sharedSub}/card"))).GetProperty("data");
+            return (d.GetProperty("etag").GetString()!, d.GetProperty("fields").EnumerateArray().ToDictionary(f => f.GetProperty("key").GetString()!, f => f.GetProperty("value")));
+        }
+
+        var (etag, shown) = await Shown();
+        (shown["autoReplyEnabled"].GetBoolean(), shown["autoReplyMessage"].ValueKind, shown["forwardingAddress"].ValueKind, shown["mailPrograms"].GetBoolean(), shown["saveSentAs"].GetBoolean(), shown["saveSentOnBehalf"].GetBoolean())
+            .Should().Be((false, JsonValueKind.Null, JsonValueKind.Null, true, false, false));
+        var empty = await center.SendAsync(PatchCard(sharedSub, """{"values":{"autoReplyEnabled":true}}""", etag));
+        empty.StatusCode.Should().Be(HttpStatusCode.BadRequest, "an answer without words");
+        (await center.SendAsync(PatchCard(sharedSub, $$$"""{"values":{"forwardingAddress":"sales@{{{domain}}}"}}""", etag))).StatusCode.Should().Be(HttpStatusCode.BadRequest, "its own address");
+        var set = await center.SendAsync(PatchCard(sharedSub, $$$"""
+            {"values":{"forwardingAddress":"boss@{{{domain}}}","forwardingKeepCopy":false,"autoReplyEnabled":true,"autoReplyMessage":"We answer soon",
+             "mailPrograms":false,"saveSentAs":true,"saveSentOnBehalf":true}}
+            """, etag));
+        set.StatusCode.Should().Be(HttpStatusCode.OK, await set.Content.ReadAsStringAsync());
+        (_, shown) = await Shown();
+        (shown["autoReplyEnabled"].GetBoolean(), shown["autoReplyMessage"].GetString(), shown["forwardingAddress"].GetString(), shown["forwardingKeepCopy"].GetBoolean(), shown["mailPrograms"].GetBoolean(), shown["saveSentAs"].GetBoolean(), shown["saveSentOnBehalf"].GetBoolean())
+            .Should().Be((true, "We answer soon", $"boss@{domain}", false, false, true, true));
+        await using (var scope = stack.BlueIdApi.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<BlueMail.Infrastructure.Persistence.BlueMailDbContext>();
+            var v = Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.IgnoreQueryFilters(db.Vacations).Single(x => x.UserId == sharedId);
+            (v.Subject, v.AdminSetAt is not null).Should().Be(("", true));
+            Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.IgnoreQueryFilters(db.ForwardingAddresses).Where(f => f.UserId == sharedId && f.IsActive)
+                .Select(f => f.TargetEmail).ToList().Should().Equal($"boss@{domain}");
+        }
+
         var room = (await Body(await center.GetAsync($"/blueadmin/v1/users/{roomSub}/card"))).GetProperty("data");
         room.GetProperty("status").GetProperty("state").GetString().Should().Be("PROVISIONED");
         room.GetProperty("fields").EnumerateArray().Should().OnlyContain(f => !f.GetProperty("editable").GetBoolean());
         room.GetProperty("fields").EnumerateArray().Single(f => f.GetProperty("key").GetString() == "roomCapacity").GetProperty("value").GetInt32().Should().Be(8);
+    }
+
+    [Fact]
+    public async Task An_automatic_reply_turned_on_by_an_administrator_answers_everybody_from_now()
+    {
+        // BUG-746: the person's old dates, "only colleagues" and text for people outside stayed: the card said "on" and nobody was answered.
+        var (center, tenant, user, _, _) = await TenantWithDomainAsync();
+        using var _c = center;
+        await using (var scope = stack.BlueIdApi.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<BlueMail.Infrastructure.Persistence.BlueMailDbContext>();
+            db.Vacations.Add(new BlueMail.Domain.Mail.Vacation
+            {
+                TenantId = tenant, UserId = user, Enabled = true, Html = "Old", ExternalHtml = "Old, outside", OnlyOrganization = true, OnlyContacts = true,
+                StartAt = DateTimeOffset.UtcNow.AddDays(-20), EndAt = DateTimeOffset.UtcNow.AddDays(-10),
+            });
+            await db.SaveChangesAsync();
+        }
+
+        var card = (await Body(await center.GetAsync($"/blueadmin/v1/users/{user}/card"))).GetProperty("data");
+        card.GetProperty("fields").EnumerateArray().Single(f => f.GetProperty("key").GetString() == "autoReplyEnabled").GetProperty("value").GetBoolean()
+            .Should().BeFalse("the absence is over: nobody is answered");
+        var saved = await center.SendAsync(PatchCard(user.ToString(), """{"values":{"autoReplyEnabled":true,"autoReplyMessage":"New"}}""", card.GetProperty("etag").GetString()));
+        saved.StatusCode.Should().Be(HttpStatusCode.OK, await saved.Content.ReadAsStringAsync());
+        await using (var scope = stack.BlueIdApi.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<BlueMail.Infrastructure.Persistence.BlueMailDbContext>();
+            var v = Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.IgnoreQueryFilters(db.Vacations).Single(x => x.UserId == user);
+            (v.Enabled, v.Html, v.ExternalHtml, v.StartAt, v.EndAt, v.OnlyOrganization, v.OnlyContacts).Should().Be((true, "New", null, null, null, false, false));
+        }
     }
 
     [Fact]

@@ -126,6 +126,12 @@ public class SharedMailbox : TenantEntity
 
     /// <summary>The BlueID resource account (kind SHARED_MAILBOX) this mailbox belongs to (contract 1.19 sections 8.6, 13).</summary>
     public string? BlueIdSub { get; set; }
+
+    /// <summary>Mail a member sends as this mailbox from their own one is also kept in its Sent (Exchange MessageCopyForSentAsEnabled).</summary>
+    public bool SaveSentAs { get; set; }
+
+    /// <summary>The same for mail sent on behalf of it (Exchange MessageCopyForSendOnBehalfEnabled).</summary>
+    public bool SaveSentOnBehalf { get; set; }
 }
 
 public class SharedMailboxMember : TenantEntity

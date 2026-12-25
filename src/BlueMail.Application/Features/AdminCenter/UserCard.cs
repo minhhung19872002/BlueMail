@@ -103,9 +103,9 @@ internal static class CardData
     /// An administrator's forward (card, leaver steps): needs no code (Exchange's ForwardingSmtpAddress), only one is active (a database
     /// rule), and it keeps working after the person is turned off at BlueID (docs/00 D43). Null target turns forwarding off.
     /// </summary>
-    public static async Task SetForwardingAsync(BlueMailDbContext db, User user, string? target, bool keep, CancellationToken ct)
+    public static async Task SetForwardingAsync(BlueMailDbContext db, Guid tenant, Guid owner, string? target, bool keep, CancellationToken ct)
     {
-        var rows = await db.ForwardingAddresses.Where(f => f.UserId == user.Id).ToListAsync(ct);
+        var rows = await db.ForwardingAddresses.Where(f => f.UserId == owner).ToListAsync(ct);
         foreach (var other in rows.Where(r => r.IsActive && r.TargetEmail != target))
         {
             other.IsActive = false;
@@ -119,7 +119,7 @@ internal static class CardData
         }
 
         var row = rows.FirstOrDefault(r => r.TargetEmail == target)
-                  ?? db.ForwardingAddresses.Add(new ForwardingAddress { TenantId = user.TenantId, UserId = user.Id, TargetEmail = target }).Entity;
+                  ?? db.ForwardingAddresses.Add(new ForwardingAddress { TenantId = tenant, UserId = owner, TargetEmail = target }).Entity;
         row.VerifiedAt ??= DateTimeOffset.UtcNow;
         row.IsActive = true;
         row.KeepCopy = keep;
@@ -141,16 +141,17 @@ internal sealed class CardBuilder(BlueMailDbContext db, string web, CultureInfo 
         var groups = new List<string>();
         var links = new List<CenterLinkDto>();
         void Field(string key, string type, string group, object? value, bool editable, Dictionary<string, object>? constraints = null, bool? required = null,
-            string? deepLink = null, bool? sensitive = null)
+            string? deepLink = null, bool? sensitive = null, string? text = null)
         {
+            text ??= key;
             values[key] = value;
             if (!groups.Contains(group))
             {
                 groups.Add(group);
             }
 
-            fields.Add(new CenterFieldDto(key, type, $"mail.card.{key}", CenterText.Of($"mail.card.{key}", c), $"mail.card.{key}.help",
-                CenterText.Of($"mail.card.{key}.help", c), value, editable && canEdit, required, group, constraints, null, deepLink, sensitive));
+            fields.Add(new CenterFieldDto(key, type, $"mail.card.{text}", CenterText.Of($"mail.card.{text}", c), $"mail.card.{text}.help",
+                CenterText.Of($"mail.card.{text}.help", c), value, editable && canEdit, required, group, constraints, null, deepLink, sensitive));
         }
 
         var box = await db.Mailboxes.AsNoTracking().Where(m => m.OwnerId == s.Id && m.DeletedAt == null)
@@ -160,6 +161,23 @@ internal sealed class CardBuilder(BlueMailDbContext db, string web, CultureInfo 
                 UsedBytes = db.Messages.Where(x => x.MailboxId == m.Id && x.ExpungedAt == null && x.DeletedAt == null).Sum(x => (long?)x.Size) ?? 0,
                 m.ImapEnabled,
             }).FirstOrDefaultAsync(ct);
+        // What an administrator may set for a person's mailbox and a shared one alike. A shared one has nothing else: what the person it
+        // once belonged to had set for themselves does not act, so it is not shown.
+        async Task ForwardingAndRepliesAsync(bool adminOnly)
+        {
+            var forward = await db.ForwardingAddresses.AsNoTracking()
+                .FirstOrDefaultAsync(f => f.UserId == s.Id && f.IsActive && f.VerifiedAt != null && (!adminOnly || f.AdminSetAt != null), ct);
+            // Mail leaving for another address: BlueAdmin asks the administrator to sign in again first (contract 3.3 sensitive).
+            Field("forwardingAddress", "email", "forwarding", forward?.TargetEmail, true, new() { ["maxLength"] = 254 }, sensitive: true);
+            Field("forwardingKeepCopy", "bool", "forwarding", forward?.KeepCopy ?? true, true, required: true);
+
+            var vacation = await db.Vacations.AsNoTracking().FirstOrDefaultAsync(v => v.UserId == s.Id && (!adminOnly || v.AdminSetAt != null), ct);
+            // An absence that is over answers nobody: "on" was shown, and turning it on again changed nothing (BUG-746).
+            Field("autoReplyEnabled", "bool", "autoReply", vacation is { Enabled: true } && !(vacation.EndAt <= DateTimeOffset.UtcNow), true, required: true);
+            Field("autoReplyMessage", "text", "autoReply", vacation is null || vacation.Html.Length == 0 ? null : HtmlToText.Convert(vacation.Html).Trim() is { Length: > 0 } words ? words : null, true,
+                new() { ["maxLength"] = 10_000 });
+        }
+
         var quotaLimits = new Dictionary<string, object> { ["min"] = CardData.MinQuota, ["max"] = CardData.MaxQuota };
 
         if (s.User is { } user)
@@ -181,15 +199,7 @@ internal sealed class CardBuilder(BlueMailDbContext db, string web, CultureInfo 
                     ["id"] = h.Id.ToString(), ["label"] = h.Name, ["detail"] = CenterText.Of("mail.card.hold." + h.Scope.ToString().ToLowerInvariant(), c),
                 }).ToList(), false);
 
-                var forward = await db.ForwardingAddresses.AsNoTracking().FirstOrDefaultAsync(f => f.UserId == user.Id && f.IsActive && f.VerifiedAt != null, ct);
-                // Mail leaving for another address: BlueAdmin asks the administrator to sign in again first (contract 3.3 sensitive).
-                Field("forwardingAddress", "email", "forwarding", forward?.TargetEmail, true, new() { ["maxLength"] = 254 }, sensitive: true);
-                Field("forwardingKeepCopy", "bool", "forwarding", forward?.KeepCopy ?? true, true, required: true);
-
-                var vacation = await db.Vacations.AsNoTracking().FirstOrDefaultAsync(v => v.UserId == user.Id, ct);
-                Field("autoReplyEnabled", "bool", "autoReply", vacation?.Enabled ?? false, true, required: true);
-                Field("autoReplyMessage", "text", "autoReply", vacation is null || vacation.Html.Length == 0 ? null : HtmlToText.Convert(vacation.Html).Trim(), true,
-                    new() { ["maxLength"] = 10_000 });
+                await ForwardingAndRepliesAsync(adminOnly: false);
             }
         }
         else if (s.Shared is { } shared)
@@ -199,6 +209,10 @@ internal sealed class CardBuilder(BlueMailDbContext db, string web, CultureInfo 
             {
                 Field("quotaBytes", "bytes", "mailbox", box.QuotaBytes, true, quotaLimits, true);
                 Field("storageUsed", "bytes", "mailbox", box.UsedBytes, false);
+                Field("mailPrograms", "bool", "mailbox", box.ImapEnabled, true, required: true, text: "sharedMailPrograms");
+                await ForwardingAndRepliesAsync(adminOnly: true);
+                Field("saveSentAs", "bool", "sentItems", shared.SaveSentAs, true, required: true);
+                Field("saveSentOnBehalf", "bool", "sentItems", shared.SaveSentOnBehalf, true, required: true);
             }
 
             var members = await (from m in db.SharedMailboxMembers.AsNoTracking()
@@ -324,6 +338,12 @@ public sealed class PatchCenterCardHandler(BlueMailDbContext db, ICurrentUser me
         }
 
         changes = changes.Where(kv => JsonSerializer.Serialize(kv.Value) != JsonSerializer.Serialize(Comparable(current[kv.Key]))).ToDictionary(StringComparer.Ordinal);
+        if ((changes.ContainsKey("autoReplyEnabled") || changes.ContainsKey("autoReplyMessage"))
+            && (bool)changes.GetValueOrDefault("autoReplyEnabled", current["autoReplyEnabled"])! && changes.GetValueOrDefault("autoReplyMessage", current["autoReplyMessage"]) is null)
+        {
+            throw new ValidationFailedException([new FieldError("autoReplyMessage", "field_required")]); // people got an empty answer (BUG-746)
+        }
+
         if (changes.Count > 0)
         {
             await ApplyAsync(subject, changes, current, ct);
@@ -379,7 +399,7 @@ public sealed class PatchCenterCardHandler(BlueMailDbContext db, ICurrentUser me
 
                 var address = text.ToLowerInvariant();
                 if (!new System.ComponentModel.DataAnnotations.EmailAddressAttribute().IsValid(address) || address.Length > 254 || address.Count(ch => ch == '@') != 1
-                    || address == s.User?.PrimaryEmail.ToLowerInvariant())
+                    || address == (s.User?.PrimaryEmail ?? s.Shared?.Email)?.ToLowerInvariant())
                 {
                     return null;
                 }
@@ -387,7 +407,7 @@ public sealed class PatchCenterCardHandler(BlueMailDbContext db, ICurrentUser me
                 // An address outside the organisation only when its policy allows forwarding out (as the user's own settings).
                 var domain = address[(address.IndexOf('@') + 1)..];
                 var own = await db.Domains.AnyAsync(d => d.Domain == domain && d.VerifiedAt != null, ct); // BUG-401
-                if (!own && !await new PolicyService(db).BoolAsync(s.User!.TenantId, s.User.OrgUnitId, PolicyKeys.AllowExternalForwarding, ct))
+                if (!own && !await new PolicyService(db).BoolAsync(me.TenantId, s.User?.OrgUnitId, PolicyKeys.AllowExternalForwarding, ct))
                 {
                     return null;
                 }
@@ -442,26 +462,48 @@ public sealed class PatchCenterCardHandler(BlueMailDbContext db, ICurrentUser me
             }
         }
 
-        if (s.User is { } user)
+        if (s.User is not null || s.Shared is not null)
         {
-            await ForwardingAsync(user, changes, current, ct);
+            await ForwardingAsync(s.Id, changes, current, ct);
             if (changes.ContainsKey("autoReplyEnabled") || changes.ContainsKey("autoReplyMessage"))
             {
-                var vacation = await db.Vacations.FirstOrDefaultAsync(v => v.UserId == user.Id, ct);
-                vacation ??= db.Vacations.Add(new Vacation { UserId = user.Id, TenantId = user.TenantId }).Entity;
+                var vacation = await db.Vacations.FirstOrDefaultAsync(v => v.UserId == s.Id, ct);
+                if (vacation is not null && s.Shared is not null && vacation.AdminSetAt is null)
+                {
+                    db.Vacations.Remove(vacation); // the answer of the person the mailbox belonged to; the card did not show it
+                    await db.SaveChangesAsync(ct);
+                    vacation = null;
+                }
+
+                vacation ??= db.Vacations.Add(new Vacation { UserId = s.Id, TenantId = me.TenantId }).Entity;
                 if (changes.TryGetValue("autoReplyEnabled", out var on))
                 {
                     vacation.Enabled = (bool)on!;
+                    if (vacation.Enabled)
+                    {
+                        // As the leaver step: everybody, from now until it is turned off. The person's old dates or "only colleagues"
+                        // stayed, and the answer the administrator had turned on went to nobody (BUG-746).
+                        (vacation.StartAt, vacation.EndAt, vacation.OnlyContacts, vacation.OnlyOrganization) = (null, null, false, false);
+                    }
                 }
 
                 if (changes.TryGetValue("autoReplyMessage", out var message))
                 {
                     vacation.Html = message is string text ? CardData.HtmlOf(text) : "";
+                    vacation.ExternalHtml = null; // people outside got the person's older text instead (BUG-746)
                 }
+
+                await db.VacationReplies.Where(r => r.UserId == s.Id).ExecuteDeleteAsync(ct); // a changed answer answers everyone again, as the person's own does
 
                 vacation.UpdatedAt = DateTimeOffset.UtcNow;
                 vacation.AdminSetAt = vacation.UpdatedAt;
             }
+        }
+
+        if (s.Shared is { } sent)
+        {
+            sent.SaveSentAs = changes.TryGetValue("saveSentAs", out var asIt) ? (bool)asIt! : sent.SaveSentAs;
+            sent.SaveSentOnBehalf = changes.TryGetValue("saveSentOnBehalf", out var onBehalfOfIt) ? (bool)onBehalfOfIt! : sent.SaveSentOnBehalf;
         }
 
         var touched = new HashSet<Guid>();
@@ -497,7 +539,7 @@ public sealed class PatchCenterCardHandler(BlueMailDbContext db, ICurrentUser me
     }
 
     /// <summary>An administrator's forward needs no code (Exchange's ForwardingSmtpAddress); only one is active (a database rule).</summary>
-    private async Task ForwardingAsync(User user, Dictionary<string, object?> changes, Dictionary<string, object?> current, CancellationToken ct)
+    private async Task ForwardingAsync(Guid owner, Dictionary<string, object?> changes, Dictionary<string, object?> current, CancellationToken ct)
     {
         if (!changes.ContainsKey("forwardingAddress") && !changes.ContainsKey("forwardingKeepCopy"))
         {
@@ -506,6 +548,6 @@ public sealed class PatchCenterCardHandler(BlueMailDbContext db, ICurrentUser me
 
         var target = changes.TryGetValue("forwardingAddress", out var t) ? (string?)t : (string?)current["forwardingAddress"];
         var keep = changes.TryGetValue("forwardingKeepCopy", out var k) ? (bool)k! : (bool)current["forwardingKeepCopy"]!;
-        await CardData.SetForwardingAsync(db, user, target, keep, ct);
+        await CardData.SetForwardingAsync(db, me.TenantId, owner, target, keep, ct);
     }
 }

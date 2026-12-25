@@ -403,6 +403,21 @@ public sealed class OutgoingDispatcher(IServiceScopeFactory scopes, BmSettings s
             await DeliverRawAsync(store, o.TenantId, dsn, new MailboxDelivery(o.MailboxId, [SystemLabels.Inbox, SystemLabels.CategoryUpdates]), ct);
         }
 
+        // Sent with a shared mailbox's address from another mailbox: a copy for its other members, when its administrator wants one.
+        try
+        {
+            await SharedSentCopies.StoreAsync(db, store, access, o.FromAddress, rfcId, forSent, scan.Statuses, ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            log.LogError(ex, "Send {Id}: the shared mailbox {From} did not take its Sent copy", o.Id, o.FromAddress);
+            db.ChangeTracker.Clear();
+            if (o.Attempts < MaxMailboxAttempts)
+            {
+                throw; // every step before this one is done once only: the next try comes back to this copy
+            }
+        }
+
         // 4. The draft is done: its stored versions leave the Drafts/Scheduled labels.
         if (draft.MessageId is { } dm)
         {
