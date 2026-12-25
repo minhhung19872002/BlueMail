@@ -118,7 +118,9 @@ internal sealed class GraphSource : ICloudSource
                     _ => (system, null, name),
                 };
                 var hasChildren = f.TryGetProperty("childFolderCount", out var cc) && cc.TryGetInt32(out var n) && n > 0;
-                children.Add((id, system is null ? path : [], hasChildren));
+                // A folder deleted in Outlook sits under Deleted Items: it keeps that name above it, as over IMAP. Without it the deleted
+                // folder came back among the live ones (BUG-696).
+                children.Add((id, system switch { null => path, SystemLabels.Trash or SystemLabels.Spam => [name], _ => [] }, hasChildren));
             }
 
             foreach (var (id, path, hasChildren) in children.Where(c => c.HasChildren))
@@ -421,7 +423,7 @@ internal sealed class GraphSource : ICloudSource
 
         foreach (var r in rules.OrderBy(r => r.TryGetProperty("sequence", out var s) && s.TryGetInt32(out var n) ? n : int.MaxValue))
         {
-            var rule = CloudMapping.GraphRule(r, id => folders.TryGetValue(id, out var f) ? (f.System == "OUTBOX" ? "OUTBOX" : f.System, f.Path) : (null, null));
+            var rule = CloudMapping.GraphRule(r, id => folders.TryGetValue(id, out var f) ? (f.System ?? (f.Path is null ? CloudMapping.Archive : null), f.Path) : (null, null));
             yield return rule with { Key = KeyPrefix + "rule:" + rule.Key, Version = CloudMapping.Version(r.GetRawText()) };
         }
     }

@@ -89,6 +89,15 @@ public class CloudMappingTests
     }
 
     [Fact]
+    public void A_rule_that_moves_mail_to_the_archive_archives_it()
+    {
+        // BUG-697: reported as "the folder is gone", and the rule was not carried over.
+        var rule = CloudMapping.GraphRule(Json("""{"id":"r","conditions":{"senderContains":["shop"]},"actions":{"moveToFolder":"f-archive"}}"""), _ => (CloudMapping.Archive, null));
+        (rule.Unmapped, rule.Actions.SkipInbox, rule.Enabled).Should().Be((null, true, true));
+        rule.Dropped.Should().BeEmpty();
+    }
+
+    [Fact]
     public void Any_exception_of_an_outlook_rule_keeps_it_from_the_message()
     {
         // BUG-433: written as "not all of them", a rule that deletes took the mail its owner had excepted.

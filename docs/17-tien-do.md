@@ -20,6 +20,7 @@
 - Sau BUG-250..258: fuzz `smtp` 60 giây (seed 20261221), `imap` và `dkim` 90 giây (seed 20261222) sạch; interop DKIM với dkimpy 10/10.
 - Fuzz 17 đích × 240 giây với seed 20261221 sạch (2026-12-21, sau BUG-360..366, gồm MX đổi thứ tự feedback).
 - Fuzz 17 đích × 30 giây với seed 20261220 sạch (2026-12-20); e2e đủ bộ (trừ org-apps, migration-real) xanh ở 1366/375 px sau react-router 7.
+- BUG-696, BUG-697: chuyển nhà từ Microsoft 365: thư mục đã xóa không hiện lại như đang dùng, quy tắc chuyển vào Archive được chuyển theo.
 - BUG-695: chuyển nhà giữ đủ các thư khác nhau dùng chung một Message-ID.
 - BUG-692..694: chuyển nhà không làm mất thư: quy tắc mất phần chuyển tiếp thì tắt, bản đã xóa không kéo bản còn giữ vào Thùng rác, zip chứa mbox được đọc.
 - BUG-689..691: cài đặt và liên hệ không còn bị bỏ bớt lặng lẽ khi lưu; hủy đăng ký bản tin đi từ đúng địa chỉ đã đăng ký.

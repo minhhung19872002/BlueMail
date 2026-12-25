@@ -160,7 +160,7 @@ public sealed class CloudMigrationTests(StackFixture stack)
                         value = new object[]
                         {
                             new { id = "fi", displayName = "Inbox", childFolderCount = 0 }, new { id = "fs", displayName = "Sent Items", childFolderCount = 0 },
-                            new { id = "fd", displayName = "Drafts", childFolderCount = 0 }, new { id = "ft", displayName = "Deleted Items", childFolderCount = 0 },
+                            new { id = "fd", displayName = "Drafts", childFolderCount = 0 }, new { id = "ft", displayName = "Deleted Items", childFolderCount = 1 },
                             new { id = "fj", displayName = "Junk Email", childFolderCount = 0 }, new { id = "fa", displayName = "Archive", childFolderCount = 0 },
                             new { id = "fo", displayName = "Outbox", childFolderCount = 0 }, new { id = "fp", displayName = "Dự án", childFolderCount = 1 },
                             new { id = "fh", displayName = "Hidden", childFolderCount = 0, isHidden = true },
@@ -168,6 +168,10 @@ public sealed class CloudMigrationTests(StackFixture stack)
                     });
                 case u + "/mailFolders/fp/childFolders":
                     return Json(new { value = new[] { new { id = "fq", displayName = "Q4", childFolderCount = 0 } } });
+                case u + "/mailFolders/ft/childFolders":
+                    return Json(new { value = new[] { new { id = "fx", displayName = "Dự án cũ", childFolderCount = 0 } } });
+                case u + "/mailFolders/fx/messages":
+                    return Json(new { value = Mail.ContainsKey("m8") ? Since(uri, Msg("m8", read: true)) : [] });
                 case u + "/mailFolders/fi/messages" when !uri.Query.Contains("page=2", StringComparison.Ordinal):
                     return Json(new Dictionary<string, object>
                     {
@@ -501,6 +505,7 @@ public sealed class CloudMigrationTests(StackFixture stack)
         graph.Mail["m4"] = Mime("m4-" + t, "Thư đã gửi " + t);
         graph.Mail["m5"] = Mime("m5-" + t, "Thư Q4 " + t);
         graph.Mail["m6"] = Mime("m6-" + t, "Thư chưa gửi " + t);
+        graph.Mail["m8"] = Mime("m8-" + t, "Thư dự án cũ " + t); // in a folder deleted in Outlook (BUG-696)
         http.Handler = graph;
         http.MaxRetryDelay = TimeSpan.FromMilliseconds(50);
         try
@@ -545,17 +550,18 @@ public sealed class CloudMigrationTests(StackFixture stack)
             var person = done.GetProperty("users")[0];
             person.GetProperty("sourceAddress").GetString().Should().Be("anna@contoso.test");
             (person.GetProperty("total").GetInt32(), person.GetProperty("imported").GetInt32(), person.GetProperty("failed").GetInt32())
-                .Should().Be((5, 5, 0), "five messages outside the Outbox; the Q4 copy is merged, not stored twice");
+                .Should().Be((6, 6, 0), "six messages outside the Outbox; the Q4 copy is merged, not stored twice");
 
             // Mail: one message per Message-ID, with the folders as labels and the read/flag state.
             var messages = await Db(db => (from m in db.Messages.IgnoreQueryFilters()
                                            where m.MailboxId == mailbox && m.ExpungedAt == null && m.DeletedAt == null
                                            select new { m.Id, m.Subject }).ToListAsync());
-            messages.Select(m => m.Subject).Should().BeEquivalentTo(["Thư một " + t, "Thư hai " + t, "Thư đã gửi " + t, "Thư Q4 " + t]);
+            messages.Select(m => m.Subject).Should().BeEquivalentTo(["Thư một " + t, "Thư hai " + t, "Thư đã gửi " + t, "Thư Q4 " + t, "Thư dự án cũ " + t]);
             var labels = await Db(db => db.Labels.IgnoreQueryFilters().Where(l => l.MailboxId == mailbox && l.SystemKey == null).Select(l => new { l.Id, l.Name, l.ParentId }).ToListAsync());
             var q4 = labels.Single(l => l.Name == "Q4");
             labels.Single(l => l.Id == q4.ParentId).Name.Should().Be("Dự án");
             labels.Should().NotContain(l => l.Name == "Hidden" || l.Name == "Archive");
+            labels.Single(l => l.Name == "Dự án cũ").ParentId.Should().Be(labels.Single(l => l.Name == "Deleted Items").Id, "a deleted folder does not look like a live one");
             var first = messages.Single(m => m.Subject == "Thư một " + t).Id;
             var state = await Db(db => db.MessageLabels.IgnoreQueryFilters().Where(x => x.MessageId == first).Select(x => x.LabelId).ToListAsync());
             state.Should().Contain(q4.Id, "the copy filed in Q4 gave the message that label");
@@ -617,14 +623,14 @@ public sealed class CloudMigrationTests(StackFixture stack)
             var run = await Data(await admin.PostAsync($"/api/v1/admin/migration/batches/{batchId}/run", null));
             run.GetProperty("started").GetInt32().Should().Be(1);
             var again = (await WaitBatch(admin, batchId)).GetProperty("users")[0];
-            (again.GetProperty("imported").GetInt32(), again.GetProperty("skipped").GetInt32(), again.GetProperty("failed").GetInt32()).Should().Be((1, 5, 1), again.ToString());
+            (again.GetProperty("imported").GetInt32(), again.GetProperty("skipped").GetInt32(), again.GetProperty("failed").GetInt32()).Should().Be((1, 6, 1), again.ToString());
             (await Db(db => db.ImportErrors.IgnoreQueryFilters().Where(e => e.Code == "source_unreadable" && e.Detail!.StartsWith("uxxx")).Select(e => e.Detail!.Length).ToListAsync()))
                 .Should().Equal([2000], "the source's id is kept cut to the column");
             graph.Inbox2.Remove(unreadable);
             var w2 = again.GetProperty("report").GetProperty("workloads");
             (w2.GetProperty("CALENDAR").GetProperty("updated").GetInt32(), w2.GetProperty("CALENDAR").GetProperty("skipped").GetInt32(),
                 w2.GetProperty("CONTACTS").GetProperty("skipped").GetInt32(), w2.GetProperty("RULES").GetProperty("skipped").GetInt32()).Should().Be((1, 3, 2, 1));
-            (await Db(db => db.Messages.IgnoreQueryFilters().CountAsync(m => m.MailboxId == mailbox && m.ExpungedAt == null))).Should().Be(5);
+            (await Db(db => db.Messages.IgnoreQueryFilters().CountAsync(m => m.MailboxId == mailbox && m.ExpungedAt == null))).Should().Be(6);
             (await Db(db => db.CalendarItems.IgnoreQueryFilters().CountAsync(e => e.UserId == target))).Should().Be(4);
             (await Db(db => db.CalendarItems.IgnoreQueryFilters().SingleAsync(e => e.Uid == "uid-e1-" + t))).Summary.Should().Be("Họp dự án (đổi phòng)");
             (await Db(db => db.Contacts.IgnoreQueryFilters().CountAsync(c => c.UserId == target))).Should().Be(2);

@@ -244,6 +244,9 @@ public static partial class CloudMapping
 
     // ---------- Outlook inbox rules (Graph messageRule) -> filters ----------
 
+    /// <summary>What a rule's folder is when it is Outlook's Archive: no system label here, mail out of the Inbox.</summary>
+    public const string Archive = "ARCHIVE";
+
     private static readonly HashSet<string> KnownGraphConditions = new(StringComparer.Ordinal)
     {
         "fromAddresses", "senderContains", "subjectContains", "bodyContains", "bodyOrSubjectContains", "sentToAddresses", "recipientContains",
@@ -307,6 +310,10 @@ public static partial class CloudMapping
                     else if (system == SystemLabels.Inbox)
                     {
                         // moving to the Inbox changes nothing
+                    }
+                    else if (system == Archive)
+                    {
+                        actions = p.Name == "moveToFolder" ? actions with { SkipInbox = true } : actions; // archived mail has no folder here (BUG-697)
                     }
                     else if (path is not null)
                     {
