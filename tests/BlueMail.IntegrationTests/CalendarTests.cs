@@ -1760,6 +1760,49 @@ public class CalendarTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task An_invitation_to_a_series_brings_its_moved_and_cancelled_meetings()
+    {
+        // BUG-713: Google sends the series and its changed meetings in one calendar object; only the series was read.
+        using var priya = await Client("priya@acme.test");
+        const string organizer = "lucas@acme.test";
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        var title = "Series with changes " + tag;
+        var start = new DateTimeOffset(2027, 10, 4, 9, 0, 0, TimeSpan.Zero);
+        static string At(DateTimeOffset t) => t.UtcDateTime.ToString("yyyyMMdd'T'HHmmss'Z'", System.Globalization.CultureInfo.InvariantCulture);
+        DateTimeOffset Day(int n) => start.AddDays(n);
+        string Event(int sequence, DateTimeOffset at, string extra) =>
+            $"UID:changes-{tag}@outside.test\r\nSEQUENCE:{sequence}\r\nORGANIZER:mailto:{organizer}\r\nATTENDEE:mailto:priya@acme.test\r\nDTSTART:{At(at)}\r\nDTEND:{At(at.AddHours(1))}\r\nSUMMARY:{title}\r\n{extra}";
+        string Moved(int sequence, int day, int hours) => "END:VEVENT\r\nBEGIN:VEVENT\r\n" + Event(sequence, Day(day).AddHours(hours), $"RECURRENCE-ID:{At(Day(day))}\r\n");
+        async Task<Guid> Open(string subject, string vevent)
+        {
+            await SendMeetingMail(organizer, "priya@acme.test", "REQUEST", subject + tag, vevent);
+            var message = await LatestMessage(priya, subject + tag);
+            await Data(await priya.GetAsync($"/api/v1/mail/messages/{message}/invite"));
+            return message;
+        }
+
+        async Task Answer(Guid message, string response) =>
+            await Data(await priya.PostAsJsonAsync($"/api/v1/mail/messages/{message}/invite/respond", new { response, sendReply = false }));
+        async Task<List<DateTimeOffset>> Times() => (await Data(await priya.GetAsync(Range(start.AddDays(-1), start.AddDays(10))))).EnumerateArray()
+            .Where(e => e.GetProperty("summary").GetString() == title).Select(e => e.GetProperty("start").GetDateTimeOffset()).Order().ToList();
+
+        const string daily = "RRULE:FREQ=DAILY;COUNT=5\r\n";
+        var invitation = await Open("C1 ", Event(1, start, daily) + Moved(1, 2, 4) + Moved(1, 3, 0) + "STATUS:CANCELLED\r\n");
+        await Answer(invitation, "ACCEPTED");
+        (await Times()).Should().Equal(Day(0), Day(1), Day(2).AddHours(4), Day(4));
+
+        // Another answer to the invitation is the answer to its moved meeting too.
+        await Answer(invitation, "DECLINED");
+        (await Times()).Should().BeEmpty();
+        await Answer(invitation, "ACCEPTED");
+        (await Times()).Should().Equal(Day(0), Day(1), Day(2).AddHours(4), Day(4));
+
+        // A new version moves one more.
+        await Open("C2 ", Event(2, start, daily) + Moved(2, 1, 2) + Moved(1, 2, 4));
+        (await Times()).Should().Equal(Day(0), Day(1).AddHours(2), Day(2).AddHours(4), Day(4));
+    }
+
+    [Fact]
     public async Task A_guest_answering_one_meeting_of_a_series_does_not_answer_the_series()
     {
         // BUG-550: "no" to one meeting showed the guest as declining all of them.

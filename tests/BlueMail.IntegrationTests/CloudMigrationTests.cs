@@ -246,6 +246,28 @@ public sealed class CloudMigrationTests(StackFixture stack)
                             },
                         },
                     });
+                case "/v1.0/users/anna@contoso.test/events/long/instances":
+                    // Every day at 02:00 UTC since 2020; 16 December 2026 was moved to 05:00, the 17th was cancelled.
+                    var asked = System.Web.HttpUtility.ParseQueryString(uri.Query);
+                    var (first, last) = (DateTimeOffset.Parse(asked["startDateTime"]!, System.Globalization.CultureInfo.InvariantCulture),
+                        DateTimeOffset.Parse(asked["endDateTime"]!, System.Globalization.CultureInfo.InvariantCulture));
+                    var began = new DateTimeOffset(2020, 1, 6, 2, 0, 0, TimeSpan.Zero);
+                    return Json(new
+                    {
+                        value = Enumerable.Range(0, 366 * 12).Select(d => began.AddDays(d)).Where(t => t >= first && t < last && t.Date != new DateTime(2026, 12, 17)).Select(t =>
+                        {
+                            var moved = t.Date == new DateTime(2026, 12, 16);
+                            var at = moved ? t.AddHours(3) : t;
+                            return new
+                            {
+                                id = "long-" + t.ToString("yyyyMMdd", System.Globalization.CultureInfo.InvariantCulture), type = moved ? "exception" : "occurrence",
+                                iCalUId = "uid-long-" + Tag, originalStart = t.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", System.Globalization.CultureInfo.InvariantCulture),
+                                subject = moved ? "Moved" : "Daily",
+                                start = new { dateTime = at.ToString("yyyy-MM-dd'T'HH:mm:ss", System.Globalization.CultureInfo.InvariantCulture), timeZone = "UTC" },
+                                end = new { dateTime = at.AddMinutes(30).ToString("yyyy-MM-dd'T'HH:mm:ss", System.Globalization.CultureInfo.InvariantCulture), timeZone = "UTC" },
+                            };
+                        }).ToArray(),
+                    });
                 case "/v1.0/users/anna@contoso.test/events/e2/instances":
                     object Instance(string type, string original, string start, string end, string subject) => new
                     {
@@ -395,6 +417,45 @@ public sealed class CloudMigrationTests(StackFixture stack)
             var rules = done.GetProperty("users")[0].GetProperty("report").GetProperty("workloads").GetProperty("RULES");
             (rules.GetProperty("imported").GetInt32(), rules.GetProperty("skipped").GetInt32(), rules.GetProperty("failed").GetInt32()).Should().Be((0, 0, 2), done.ToString());
             (await Db(db => db.Filters.IgnoreQueryFilters().CountAsync(f => f.MailboxId == mailbox))).Should().Be(Application.Features.Rules.FilterRules.MaxFilters);
+        }
+        finally
+        {
+            http.Handler = null;
+        }
+    }
+
+    [Fact]
+    public async Task A_daily_series_of_many_years_keeps_the_changes_of_today()
+    {
+        // BUG-711: only its first 1000 occurrences were compared, so a meeting moved this month came back at its old time.
+        var http = stack.Api.Services.GetRequiredService<CloudHttp>();
+        var graph = new FakeGraph();
+        graph.RawEvents = $$"""
+            {"id":"long","iCalUId":"uid-long-{{graph.Tag}}","changeKey":"k1","type":"seriesMaster","subject":"Daily","originalStartTimeZone":"SE Asia Standard Time","isOrganizer":true,
+             "start":{"dateTime":"2020-01-06T02:00:00.0000000","timeZone":"UTC"},"end":{"dateTime":"2020-01-06T02:30:00.0000000","timeZone":"UTC"},
+             "recurrence":{"pattern":{"type":"daily","interval":1},"range":{"type":"noEnd","startDate":"2020-01-06","recurrenceTimeZone":"SE Asia Standard Time"} } }
+            """;
+        http.Handler = graph;
+        try
+        {
+            using var admin = await Admin();
+            var (_, target, _) = await NewTarget("longseries");
+            var email = await Db(db => db.Users.IgnoreQueryFilters().Where(u => u.Id == target).Select(u => u.PrimaryEmail).SingleAsync());
+            var conn = await Data(await admin.PostAsJsonAsync("/api/v1/admin/migration/connections", new
+            {
+                kind = "M365", name = "Long " + graph.Tag, directoryId = FakeGraph.Directory, clientId = FakeGraph.App, secret = FakeGraph.Secret,
+                secretExpiresAt = "2027-12-01T00:00:00Z",
+            }));
+            var created = await Data(await admin.PostAsJsonAsync("/api/v1/admin/migration/batches", new
+            {
+                connectionId = conn.GetProperty("id").GetGuid(), name = "Long " + graph.Tag, workloads = new[] { "CALENDAR" },
+                users = new[] { new { source = "anna@contoso.test", target = email } },
+            }));
+            await WaitBatch(admin, created.GetProperty("batch").GetProperty("id").GetGuid());
+            var items = await Db(db => db.CalendarItems.IgnoreQueryFilters().AsNoTracking().Where(e => e.UserId == target).ToListAsync());
+            items.Single(e => e.RecurrenceRule != null).ExceptionDates.Select(d => d.ToUniversalTime()).Should().Equal(
+                new DateTimeOffset(2026, 12, 16, 2, 0, 0, TimeSpan.Zero), new DateTimeOffset(2026, 12, 17, 2, 0, 0, TimeSpan.Zero));
+            items.Single(e => e.RecurrenceRule == null).StartAt.Should().Be(new DateTimeOffset(2026, 12, 16, 5, 0, 0, TimeSpan.Zero));
         }
         finally
         {
@@ -835,7 +896,8 @@ public sealed class CloudMigrationTests(StackFixture stack)
                         new
                         {
                             id = "x1", iCalUID = "x1-" + tag + "@google.com", etag = "\"1\"", status = "confirmed", summary = "Đứng máy", colorId = "7", start = new { dateTime = "2026-12-08T09:00:00+07:00", timeZone = "Asia/Ho_Chi_Minh" },
-                            end = new { dateTime = "2026-12-08T09:15:00+07:00", timeZone = "Asia/Ho_Chi_Minh" }, recurrence = new[] { "RRULE:FREQ=DAILY;COUNT=3" },
+                            end = new { dateTime = "2026-12-08T09:15:00+07:00", timeZone = "Asia/Ho_Chi_Minh" }, recurrence = new[] { "RRULE:FREQ=DAILY;COUNT=3", "RDATE;TZID=Asia/Ho_Chi_Minh:20261219T090000" },
+                            hangoutLink = "https://meet.google.com/abc-defg-hij", description = "Mang số liệu",
                             organizer = new { email = "binh@workspace.test", self = true }, reminders = new { useDefault = false, overrides = new[] { new { method = "popup", minutes = 10 } } },
                         },
                         new
@@ -934,7 +996,9 @@ public sealed class CloudMigrationTests(StackFixture stack)
             (series.Uid, series.RecurrenceRule, series.TimeZone, series.ReminderMinutes, series.IsOrganizer)
                 .Should().Be(("x1-" + t + "@google.com", "FREQ=DAILY;COUNT=3", "Asia/Ho_Chi_Minh", 10, true));
             series.ExceptionDates.Should().BeEquivalentTo([new DateTimeOffset(2026, 12, 9, 2, 0, 0, TimeSpan.Zero), new DateTimeOffset(2026, 12, 10, 2, 0, 0, TimeSpan.Zero)]);
-            events.Where(e => e.RecurrenceRule == null).Select(e => e.Summary).Should().BeEquivalentTo(["Đứng máy (muộn)", "Khách mời một buổi"]);
+            events.Where(e => e.RecurrenceRule == null).Select(e => e.Summary).Should().BeEquivalentTo(["Đứng máy (muộn)", "Khách mời một buổi", "Đứng máy"]);
+            series.Description.Should().Be("https://meet.google.com/abc-defg-hij\n\nMang số liệu", "the way into the online meeting (BUG-712)");
+            events.Single(e => e.RecurrenceRule == null && e.Summary == "Đứng máy").StartAt.Should().Be(new DateTimeOffset(2026, 12, 19, 2, 0, 0, TimeSpan.Zero), "a date added to the series (BUG-712)");
             var alone = events.Single(e => e.Summary == "Khách mời một buổi"); // BUG-698
             alone.Uid.Should().Be(Application.Features.Calendar.Invites.SplitUid("y1-" + t + "@google.com", new DateTimeOffset(2026, 12, 15, 7, 0, 0, TimeSpan.Zero)), "a change or cancellation of it finds it");
             alone.ReminderMinutes.Should().Be(30, "it keeps the calendar's own reminders (BUG-699)");
@@ -959,7 +1023,7 @@ public sealed class CloudMigrationTests(StackFixture stack)
             var again = await WaitBatch(admin, batchId);
             again.GetProperty("batch").GetProperty("status").GetString().Should().Be("DONE", again.ToString());
             (await Db(db => db.CalendarItems.IgnoreQueryFilters().SingleAsync(e => e.Id == series.Id))).ExceptionDates.Should().HaveCount(3, again.ToString());
-            (await Db(db => db.CalendarItems.IgnoreQueryFilters().CountAsync(e => e.UserId == target))).Should().Be(3);
+            (await Db(db => db.CalendarItems.IgnoreQueryFilters().CountAsync(e => e.UserId == target))).Should().Be(4);
         }
         finally
         {

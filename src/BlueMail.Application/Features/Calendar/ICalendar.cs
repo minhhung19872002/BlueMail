@@ -35,6 +35,9 @@ public sealed record CalendarEvent(
 
     /// <summary>RECURRENCE-ID as a time: the occurrence of a series this event is about (RFC 5545 3.8.4.4).</summary>
     public DateTimeOffset? RecurrenceAt { get; init; }
+
+    /// <summary>The meetings of this series that the same calendar object moves, changes or cancels (each with its RECURRENCE-ID).</summary>
+    public IReadOnlyList<CalendarEvent> Overrides { get; init; } = [];
 }
 
 public static class ShowAs
@@ -68,6 +71,9 @@ public static class ICalendar
     public const int MaxLength = 1024 * 1024;
     public const int MaxAttendees = 500;
 
+    /// <summary>Changed meetings read with a series; each is looked up in the calendar.</summary>
+    public const int MaxOverrides = 50;
+
     private sealed record Line(string Name, Dictionary<string, string> Params, string Value);
 
     /// <summary>The first event (the master, not an override) of a calendar object; null when there is none.</summary>
@@ -85,6 +91,7 @@ public static class ICalendar
         string? currentTzid = null;
         List<Line>? current = null;
         List<Line>? chosen = null;
+        var overrides = new List<List<Line>>();
         foreach (var line in Unfold(text))
         {
             var l = ParseLine(line);
@@ -116,6 +123,11 @@ public static class ICalendar
                         chosen = current;
                     }
 
+                    if (overrides.Count < MaxOverrides && current.Any(x => x.Name == "RECURRENCE-ID"))
+                    {
+                        overrides.Add(current);
+                    }
+
                     current = null;
                 }
                 else if (comp == "VTIMEZONE")
@@ -145,11 +157,20 @@ public static class ICalendar
             }
         }
 
-        if (chosen is null)
+        if (chosen is null || Build(chosen, method, timeZoneOffsets) is not { } e)
         {
             return null;
         }
 
+        // A series and its moved meetings come in one object (Google): only the series was read, and they stood at their old times (BUG-713).
+        return chosen.Any(x => x.Name == "RECURRENCE-ID") ? e : e with
+        {
+            Overrides = [.. overrides.Select(o => Build(o, method, timeZoneOffsets)).OfType<CalendarEvent>().Where(o => o.Uid == e.Uid && o.RecurrenceAt is not null)],
+        };
+    }
+
+    private static CalendarEvent? Build(List<Line> chosen, string method, Dictionary<string, TimeSpan> timeZoneOffsets)
+    {
         string? Prop(string name) => chosen.FirstOrDefault(x => x.Name == name)?.Value;
         Line? PropLine(string name) => chosen.FirstOrDefault(x => x.Name == name);
         var uid = Prop("UID");

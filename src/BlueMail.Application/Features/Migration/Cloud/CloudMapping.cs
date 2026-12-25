@@ -139,16 +139,15 @@ public static partial class CloudMapping
                     return null;
                 }
 
-                sb.Append("FREQ=MONTHLY;BYMONTHDAY=").Append(dayOfMonth.ToString(CultureInfo.InvariantCulture));
+                sb.Append("FREQ=MONTHLY;").Append(DayOrLast(dayOfMonth, null));
                 break;
             case "relativeMonthly":
-                // "the second Tuesday"; several days ("the first weekday") need BYSETPOS, which BlueMail does not expand.
-                if (days.Count != 1)
+                if (days.Count == 0)
                 {
                     return null;
                 }
 
-                sb.Append("FREQ=MONTHLY;BYDAY=").Append(index.ToString(CultureInfo.InvariantCulture)).Append(days[0]);
+                sb.Append("FREQ=MONTHLY;").Append(NthOf(days, index));
                 break;
             case "absoluteYearly":
                 if (dayOfMonth is < 1 or > 31 || month is < 1 or > 12)
@@ -156,17 +155,16 @@ public static partial class CloudMapping
                     return null;
                 }
 
-                sb.Append("FREQ=YEARLY;BYMONTH=").Append(month.ToString(CultureInfo.InvariantCulture)).Append(";BYMONTHDAY=")
-                    .Append(dayOfMonth.ToString(CultureInfo.InvariantCulture));
+                sb.Append("FREQ=YEARLY;BYMONTH=").Append(month.ToString(CultureInfo.InvariantCulture)).Append(';')
+                    .Append(DayOrLast(dayOfMonth, month));
                 break;
             case "relativeYearly":
-                if (days.Count != 1 || month is < 1 or > 12)
+                if (days.Count == 0 || month is < 1 or > 12)
                 {
                     return null;
                 }
 
-                sb.Append("FREQ=YEARLY;BYMONTH=").Append(month.ToString(CultureInfo.InvariantCulture)).Append(";BYDAY=")
-                    .Append(index.ToString(CultureInfo.InvariantCulture)).Append(days[0]);
+                sb.Append("FREQ=YEARLY;BYMONTH=").Append(month.ToString(CultureInfo.InvariantCulture)).Append(';').Append(NthOf(days, index));
                 break;
             default:
                 return null;
@@ -195,6 +193,22 @@ public static partial class CloudMapping
 
         var rule = sb.ToString();
         return Calendar.RecurrenceRule.Parse(rule) is null ? null : rule;
+    }
+
+    /// <summary>
+    /// Outlook's "day 31 of every month" is the last day of a shorter month; BYMONTHDAY=31 leaves such months out (RFC 5545), and the
+    /// monthly closing was on the calendar 7 times a year (BUG-710). <paramref name="month"/>: the one month of a yearly rule.
+    /// </summary>
+    private static string DayOrLast(int day, int? month) =>
+        day <= (month is { } m ? DateTime.DaysInMonth(2001, m) : 28) ? "BYMONTHDAY=" + day.ToString(CultureInfo.InvariantCulture)
+        : month is not null || day == 31 ? "BYMONTHDAY=-1"
+        : "BYMONTHDAY=" + string.Join(',', Enumerable.Range(28, day - 27).Select(d => d.ToString(CultureInfo.InvariantCulture))) + ";BYSETPOS=-1";
+
+    /// <summary>"The second Tuesday", or with several days "the first weekday" (BUG-710).</summary>
+    private static string NthOf(IReadOnlyList<string?> days, int index)
+    {
+        var n = index.ToString(CultureInfo.InvariantCulture);
+        return days.Count == 1 ? "BYDAY=" + n + days[0] : "BYDAY=" + string.Join(',', days) + ";BYSETPOS=" + n;
     }
 
     // ---------- time zones ----------
@@ -658,6 +672,14 @@ public static partial class CloudMapping
     /// A series with its cancelled and changed occurrences. They are events of their own at the source and leave the change marker of
     /// the series as it is, so a later run kept an occurrence that is off (BUG-577).
     /// </summary>
+    /// <summary>
+    /// The description with the address of the online meeting, which Google keeps in a field of its own (Microsoft sometimes): the meeting
+    /// moved without the way into it (BUG-712).
+    /// </summary>
+    internal static string? WithMeetingLink(string? description, string? link) =>
+        link is not { Length: > 0 and <= 2000 } || description?.Contains(link, StringComparison.OrdinalIgnoreCase) == true ? description
+        : string.IsNullOrWhiteSpace(description) ? link : link + "\n\n" + description;
+
     internal static MigratedEvent WithExceptions(MigratedEvent series, IReadOnlyList<DateTimeOffset> dates) => dates.Count == 0 ? series : series with
     {
         ExceptionDates = dates,

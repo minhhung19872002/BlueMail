@@ -220,15 +220,29 @@ internal sealed class GraphSource : ICloudSource
             // Changed and removed occurrences: the series' instances against what its rule produces.
             var rule = RecurrenceRule.Parse(rrule);
             var duration = master.End - master.Start;
-            var until = rule!.Until ?? (rule.Count is null ? DateTimeOffset.UtcNow.AddYears(2) : DateTimeOffset.MaxValue);
-            var expected = Recurrence.Expand(master.Start, duration, rule, zone, master.Start, until == DateTimeOffset.MaxValue ? master.Start.AddYears(10) : until.AddDays(1));
-            var windowEnd = expected.Count > 0 ? expected[^1].AddDays(1) : master.Start.AddDays(1);
+            // Year by year up to the coming years: one expansion ends after 1000 occurrences, so of a daily meeting that began years ago the
+            // moved and cancelled ones of today were never asked for and came back at their old times (BUG-711).
+            var ahead = new DateTimeOffset(Math.Max(DateTimeOffset.UtcNow.UtcTicks, master.Start.UtcTicks), TimeSpan.Zero);
+            var windowEnd = rule!.Until is null && rule.Count is null ? ahead.AddYears(2) : ahead.AddYears(5);
+            if (rule.Until is { } until && until < windowEnd)
+            {
+                windowEnd = until.AddDays(1);
+            }
+
+            var expected = new List<DateTimeOffset>();
             var seen = new HashSet<DateTimeOffset>();
             var exceptions = new List<MigratedEvent>();
             var changedAt = new List<DateTimeOffset>();
             for (var from = master.Start.AddDays(-1); from < windowEnd; from = from.AddDays(365))
             {
                 var to = from.AddDays(365) < windowEnd ? from.AddDays(365) : windowEnd;
+                var times = Recurrence.Expand(master.Start, duration, rule, zone, from, to);
+                if (times.Count == 0 && Recurrence.Expand(master.Start, duration, rule, zone, from, windowEnd).Count == 0)
+                {
+                    break; // the series is over
+                }
+
+                expected.AddRange(times);
                 var url = U + "/events/" + Uri.EscapeDataString(CloudMapping.Str(e, "id") ?? "") + "/instances?startDateTime="
                           + Uri.EscapeDataString(from.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture)) + "&endDateTime="
                           + Uri.EscapeDataString(to.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture)) + "&$top=100";
@@ -242,8 +256,7 @@ internal sealed class GraphSource : ICloudSource
                     // An all-day occurrence is a date here: midnight of its own zone is not another day.
                     original = master.AllDay && original.UtcDateTime.TimeOfDay != TimeSpan.Zero
                         ? new DateTimeOffset(TimeZoneInfo.ConvertTime(original, written).Date, TimeSpan.Zero) : Minute(original);
-                    seen.Add(original);
-                    if (CloudMapping.Str(i, "type") == "exception" && Event(i, null) is { } changed)
+                    if (seen.Add(original) && CloudMapping.Str(i, "type") == "exception" && Event(i, null) is { } changed)
                     {
                         changedAt.Add(original);
                         exceptions.Add(changed with
@@ -318,7 +331,8 @@ internal sealed class GraphSource : ICloudSource
         return new MigratedEvent(
             KeyPrefix + "event:" + id, CloudMapping.Str(e, "changeKey") ?? CloudMapping.Version(e.GetRawText()), uid, CloudMapping.Str(e, "subject") ?? "",
             e.TryGetProperty("location", out var loc) ? CloudMapping.Str(loc, "displayName") is { Length: > 0 } l ? l : null : null,
-            e.TryGetProperty("body", out var body) ? CloudMapping.Str(body, "content") is { Length: > 0 } b ? b.Trim() : null : null,
+            CloudMapping.WithMeetingLink(e.TryGetProperty("body", out var body) ? CloudMapping.Str(body, "content") is { Length: > 0 } b ? b.Trim() : null : null,
+                (e.TryGetProperty("onlineMeeting", out var om) ? CloudMapping.Str(om, "joinUrl") : null) ?? CloudMapping.Str(e, "onlineMeetingUrl")),
             start, end, allDay, CloudMapping.Zone(CloudMapping.Str(e, "originalStartTimeZone")), null, [],
             organizer.ValueKind == JsonValueKind.Object ? CloudMapping.Str(organizer, "address") : null,
             organizer.ValueKind == JsonValueKind.Object ? CloudMapping.Str(organizer, "name") : null,
@@ -702,6 +716,14 @@ internal sealed class GoogleSource : ICloudSource
         var masters = all.Where(e => CloudMapping.Str(e, "recurringEventId") is null && CloudMapping.Str(e, "status") != "cancelled")
             .Select(e => (Raw: e, Event: Event(e, unmapped))).Where(x => x.Event is not null)
             .GroupBy(x => CloudMapping.Str(x.Raw, "id")!, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.Last().Event!, StringComparer.Ordinal); // listed twice when the list moved between two pages
+        // Dates added to a series are meetings of their own here: they were left out without a word (BUG-712).
+        var added = new Dictionary<string, List<DateTimeOffset>>(StringComparer.Ordinal);
+        foreach (var e in all.Where(e => CloudMapping.Str(e, "id") is { } id && masters.ContainsKey(id)))
+        {
+            var id = CloudMapping.Str(e, "id")!;
+            added[id] = AddedDates(e, masters[id].TimeZone);
+        }
+
         var extra = new Dictionary<string, List<DateTimeOffset>>(StringComparer.Ordinal);
         var changed = new List<MigratedEvent>();
         foreach (var e in all.Where(e => CloudMapping.Str(e, "recurringEventId") is not null))
@@ -733,6 +755,14 @@ internal sealed class GoogleSource : ICloudSource
         foreach (var (id, master) in masters)
         {
             yield return extra.TryGetValue(id, out var dates) ? CloudMapping.WithExceptions(master, master.ExceptionDates.Concat(dates).Distinct().Order().ToList()) : master;
+            foreach (var at in added[id].Where(at => at != master.Start && !master.ExceptionDates.Contains(at) && dates?.Contains(at) != true))
+            {
+                yield return master with
+                {
+                    Key = master.Key + ":" + at.UtcTicks.ToString(CultureInfo.InvariantCulture), Uid = Invites.SplitUid(master.Uid, at), Start = at, End = at + (master.End - master.Start),
+                    RecurrenceRule = null, ExceptionDates = [],
+                };
+            }
         }
 
         foreach (var x in changed)
@@ -810,13 +840,24 @@ internal sealed class GoogleSource : ICloudSource
 
         return new MigratedEvent(
             KeyPrefix + "event:" + id, CloudMapping.Str(e, "etag") ?? CloudMapping.Version(e.GetRawText()), CloudMapping.Str(e, "iCalUID") ?? id, CloudMapping.Str(e, "summary") ?? "",
-            CloudMapping.Str(e, "location"), CloudMapping.Str(e, "description"), start.Time, end.Time, start.AllDay, start.Zone, rrule, exdates,
+            CloudMapping.Str(e, "location"), CloudMapping.WithMeetingLink(CloudMapping.Str(e, "description"), CloudMapping.Str(e, "hangoutLink") ?? VideoLink(e)), start.Time, end.Time, start.AllDay, start.Zone, rrule, exdates,
             organizer.ValueKind == JsonValueKind.Object ? CloudMapping.Str(organizer, "email") : null,
             organizer.ValueKind == JsonValueKind.Object ? CloudMapping.Str(organizer, "displayName") : null,
             isOrganizer, attendees, isOrganizer ? null : my, CloudMapping.Str(e, "status") == "cancelled", reminder,
             CloudMapping.Str(e, "transparency") == "transparent" ? ShowAs.Free : CloudMapping.Str(e, "eventType") == "outOfOffice" ? ShowAs.OutOfOffice : ShowAs.Busy,
             CloudMapping.Str(e, "visibility") is "private" or "confidential", CloudMapping.GoogleColor(CloudMapping.Str(e, "colorId")));
     }
+
+    /// <summary>The video address of another conference program (Zoom, Teams) added to a Google event.</summary>
+    private static string? VideoLink(JsonElement e) =>
+        e.TryGetProperty("conferenceData", out var c) && c.ValueKind == JsonValueKind.Object && c.TryGetProperty("entryPoints", out var points) && points.ValueKind == JsonValueKind.Array
+            ? points.EnumerateArray().Where(p => CloudMapping.Str(p, "entryPointType") == "video").Select(p => CloudMapping.Str(p, "uri")).FirstOrDefault(u => u is not null) : null;
+
+    /// <summary>The dates added to a series by hand (RDATE), which its rule does not give.</summary>
+    private static List<DateTimeOffset> AddedDates(JsonElement e, string zone) =>
+        e.TryGetProperty("recurrence", out var rec) && rec.ValueKind == JsonValueKind.Array
+            ? [.. rec.EnumerateArray().Select(l => CloudMapping.Text(l) ?? "").Where(l => l.StartsWith("RDATE", StringComparison.OrdinalIgnoreCase)).SelectMany(l => ExDates(l, zone)).Distinct().Take(1000)]
+            : [];
 
     /// <summary>A Google EventDateTime: dateTime (RFC 3339) with its zone, or an all-day date (midnight UTC, as BlueMail keeps them).</summary>
     private static (DateTimeOffset Time, bool AllDay, string Zone)? Time(JsonElement t)

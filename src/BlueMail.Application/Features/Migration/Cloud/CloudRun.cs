@@ -337,7 +337,7 @@ internal sealed partial class ImportRun
         t.EndAt = e.End > e.Start ? e.End.ToUniversalTime() : t.StartAt.AddDays(e.AllDay ? 1 : 0).AddMinutes(e.AllDay ? 0 : 30);
         t.TimeZone = e.TimeZone.Length <= 64 ? e.TimeZone : "UTC";
         t.RecurrenceRule = e.RecurrenceRule is { Length: <= 500 } r ? r.ToUpperInvariant() : null;
-        t.ExceptionDates = [.. e.ExceptionDates.Select(d => d.ToUniversalTime()).Take(1000)];
+        t.ExceptionDates = [.. e.ExceptionDates.Select(d => d.ToUniversalTime()).OrderDescending().Take(1000).Order()];
         t.OrganizerEmail = Clip(e.OrganizerEmail?.ToLowerInvariant(), 320);
         t.OrganizerName = Clip(e.OrganizerName, 200);
         t.IsOrganizer = e.IsOrganizer || e.OrganizerEmail is null;

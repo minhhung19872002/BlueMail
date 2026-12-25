@@ -666,6 +666,31 @@ public sealed class Calendars(BlueMailDbContext db, SystemMail mail, BmSettings 
         // Outlook: a tentative answer shows the time as tentative; otherwise as the organizer meant it.
         item.ShowAs = response == "TENTATIVE" ? ShowAs.Tentative : e.ShowAs ?? ShowAs.Busy;
         await SaveOccurrenceAsync(series, e.RecurrenceAt, ct);
+        await ApplyOverridesAsync(item, e, ct);
+    }
+
+    /// <summary>
+    /// The meetings a series was sent with that are moved, changed or cancelled, each as if a mail of its own had said so (BUG-713). An
+    /// answer to the series is the answer to those of them that have none of their own.
+    /// </summary>
+    private async Task ApplyOverridesAsync(CalendarItem series, CalendarEvent e, CancellationToken ct)
+    {
+        foreach (var o in e.Overrides)
+        {
+            await ApplyToOccurrenceAsync(series.TenantId, series.UserId, o with
+            {
+                Method = o.Status == "CANCELLED" ? "CANCEL" : "REQUEST", Organizer = e.Organizer, Attendees = o.Attendees.Count > 0 ? o.Attendees : e.Attendees,
+            }, series.OrganizerEmail ?? "", ct);
+            if (o.RecurrenceAt is { } at && await FindAsync(series.TenantId, series.UserId, Invites.SplitUid(e.Uid, at), ct) is { IsOrganizer: false } split
+                && split.MyResponse != series.MyResponse
+                && !await db.InviteResponses.IgnoreQueryFilters().AnyAsync(r => r.TenantId == series.TenantId && r.Uid == split.Uid
+                    && db.Mailboxes.IgnoreQueryFilters().Any(m => m.Id == r.MailboxId && m.OwnerId == series.UserId), ct))
+            {
+                split.MyResponse = series.MyResponse;
+                split.ShowAs = series.ShowAs;
+                await db.SaveChangesAsync(ct);
+            }
+        }
     }
 
     /// <summary>Whether a mail is about one meeting of a series (RECURRENCE-ID), not about the series.</summary>
@@ -870,6 +895,7 @@ public sealed class Calendars(BlueMailDbContext db, SystemMail mail, BmSettings 
         {
             await ApplyAsync(item, e, ct); // an update of an event I already answered
             await db.SaveChangesAsync(ct);
+            await ApplyOverridesAsync(item, e, ct);
         }
     }
 

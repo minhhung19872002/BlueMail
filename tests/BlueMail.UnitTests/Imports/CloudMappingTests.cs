@@ -31,7 +31,24 @@ public class CloudMappingTests
         CloudMapping.GraphRecurrence(Json(recurrence), Hanoi).Should().Be(expected);
 
     [Theory]
-    [InlineData("""{"pattern":{"type":"relativeMonthly","interval":1,"daysOfWeek":["monday","tuesday","wednesday","thursday","friday"],"index":"first"}}""")]
+    [InlineData("""{"pattern":{"type":"absoluteMonthly","interval":1,"dayOfMonth":31}}""", "2027-01-31", "2027-02-28,2027-03-31,2027-04-30")]
+    [InlineData("""{"pattern":{"type":"absoluteMonthly","interval":1,"dayOfMonth":30}}""", "2027-01-30", "2027-02-28,2027-03-30,2027-04-30")]
+    [InlineData("""{"pattern":{"type":"absoluteMonthly","interval":1,"dayOfMonth":29}}""", "2028-01-29", "2028-02-29,2028-03-29,2028-04-29")]
+    [InlineData("""{"pattern":{"type":"absoluteYearly","interval":1,"dayOfMonth":29,"month":2}}""", "2028-02-29", "2029-02-28,2030-02-28,2031-02-28,2032-02-29")]
+    [InlineData("""{"pattern":{"type":"absoluteYearly","interval":1,"dayOfMonth":31,"month":12}}""", "2027-12-31", "2028-12-31")]
+    [InlineData("""{"pattern":{"type":"relativeMonthly","interval":1,"daysOfWeek":["monday","tuesday","wednesday","thursday","friday"],"index":"last"}}""",
+        "2027-01-29", "2027-02-26,2027-03-31,2027-04-30")]
+    [InlineData("""{"pattern":{"type":"relativeYearly","interval":1,"daysOfWeek":["saturday","sunday"],"index":"first","month":5}}""", "2027-05-01", "2028-05-06")]
+    public void Outlook_series_at_the_end_of_a_month_keep_their_days(string recurrence, string first, string next)
+    {
+        // BUG-710: "day 31" is the last day of shorter months in Outlook; "the last weekday" was kept as one meeting only.
+        static DateTimeOffset At(string day) => new(DateTime.Parse(day + "T09:00:00", System.Globalization.CultureInfo.InvariantCulture), TimeSpan.FromHours(7));
+        var rule = Application.Features.Calendar.RecurrenceRule.Parse(CloudMapping.GraphRecurrence(Json(recurrence), Hanoi));
+        var expected = next.Split(',').Select(At).Prepend(At(first)).ToList();
+        Recurrence.Expand(At(first), TimeSpan.FromHours(1), rule, Hanoi, At(first), expected[^1].AddHours(1)).Should().Equal(expected);
+    }
+
+    [Theory]
     [InlineData("""{"pattern":{"type":"weekly","interval":1,"daysOfWeek":[]}}""")]
     [InlineData("""{"pattern":{"type":"hourly"}}""")]
     [InlineData("""{"pattern":{"type":"weekly","daysOfWeek":["funday"]}}""")]
