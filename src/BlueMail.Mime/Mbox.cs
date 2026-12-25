@@ -18,10 +18,16 @@ public static class Mbox
         return "From " + from + " " + date.UtcDateTime.ToString("ddd MMM d HH:mm:ss yyyy", CultureInfo.InvariantCulture).Replace("  ", " ", StringComparison.Ordinal);
     }
 
-    /// <summary>Writes one message (CRLF or LF input) as an mboxrd entry, followed by an empty line.</summary>
-    public static async Task WriteMessageAsync(Stream output, string? envelopeFrom, DateTimeOffset date, Stream message, CancellationToken ct)
+    /// <summary>Writes one message (CRLF or LF input) as an mboxrd entry, followed by an empty line. <paramref name="state"/>: header lines
+    /// written before its own (Status, X-Status), CRLF ended.</summary>
+    public static async Task WriteMessageAsync(Stream output, string? envelopeFrom, DateTimeOffset date, Stream message, CancellationToken ct, byte[]? state = null)
     {
         await output.WriteAsync(Encoding.ASCII.GetBytes(Separator(envelopeFrom, date) + "\n"), ct);
+        if (state is not null)
+        {
+            await output.WriteAsync(Encoding.ASCII.GetBytes(Encoding.ASCII.GetString(state).Replace("\r\n", "\n", StringComparison.Ordinal)), ct);
+        }
+
         await foreach (var line in Lines(message, long.MaxValue, ct))
         {
             if (IsQuotedFrom(line.Text.Span))

@@ -20,6 +20,12 @@
 - Sau BUG-250..258: fuzz `smtp` 60 giây (seed 20261221), `imap` và `dkim` 90 giây (seed 20261222) sạch; interop DKIM với dkimpy 10/10.
 - Fuzz 17 đích × 240 giây với seed 20261221 sạch (2026-12-21, sau BUG-360..366, gồm MX đổi thứ tự feedback).
 - Fuzz 17 đích × 30 giây với seed 20261220 sạch (2026-12-20); e2e đủ bộ (trừ org-apps, migration-real) xanh ở 1366/375 px sau react-router 7.
+- Bản dựng trên GitHub ghim các action theo mã commit thay vì theo tag (tag có thể bị trỏ sang mã khác).
+- BUG-709: việc lặp lại đã giao vẫn có lần sau; giờ nhắc không lệch khi đổi giờ mùa hè.
+- BUG-708: nhập thư giữ trọn tên thư mục dài và không tạo nhãn có dấu gạch chéo.
+- BUG-707: nhập Google Takeout của tài khoản tiếng Việt giữ đúng Hộp thư đến, thư chưa đọc, thư rác và thùng rác.
+- BUG-706: "chọn tất cả" không đụng tới thư đến sau lúc bấm.
+- BUG-705: bản xuất dữ liệu cá nhân giữ trạng thái thư, bộ lọc kèm tên nhãn (`filters.xml`) và đủ thông tin việc cần làm.
 - BUG-698..704: chuyển nhà và nhập/xuất danh bạ không còn bỏ dữ liệu mà không nói: buổi họp lẻ và nhắc hẹn của Google, thư mục liên hệ con, lịch khác và mục quá giới hạn có trong báo cáo; CSV giữ đủ email, số điện thoại, địa chỉ.
 - BUG-696, BUG-697: chuyển nhà từ Microsoft 365: thư mục đã xóa không hiện lại như đang dùng, quy tắc chuyển vào Archive được chuyển theo.
 - BUG-695: chuyển nhà giữ đủ các thư khác nhau dùng chung một Message-ID.

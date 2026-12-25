@@ -56,6 +56,30 @@ public class TaskTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task The_series_goes_on_when_the_assignee_completes_a_repeating_task()
+    {
+        // BUG-709
+        using var joao = await Client("joao@acme.test");
+        using var amara = await Client("amara@acme.test");
+        var title = "Weekly report " + Guid.NewGuid().ToString("N")[..8];
+        async Task<List<JsonElement>> Open(HttpClient who) => (await Data(await who.GetAsync("/api/v1/tasks?view=my"))).EnumerateArray()
+            .Where(t => t.GetProperty("title").GetString() == title).ToList();
+        var id = (await Data(await joao.PostAsJsonAsync("/api/v1/tasks", new { title, dueDate = "2026-12-07", recurrence = "WEEKLY" }))).GetProperty("id").GetGuid();
+        await Data(await joao.PostAsJsonAsync($"/api/v1/tasks/{id}/assign", new { email = "amara@acme.test" }));
+        var copy = (await Open(amara)).Single().GetProperty("id").GetGuid();
+        await Data(await amara.PutAsJsonAsync($"/api/v1/tasks/{copy}", new { title, dueDate = "2026-12-07", completed = true }));
+        var next = (await Open(joao)).Should().ContainSingle("the next week is the assigner's to do or to assign").Subject;
+        next.GetProperty("id").GetGuid().Should().NotBe(id);
+        next.GetProperty("dueDate").GetString().Should().Be("2026-12-14");
+        next.GetProperty("assignedTo").ValueKind.Should().Be(JsonValueKind.Null);
+
+        // Reopened and completed again: no second one, and no failure.
+        await Data(await amara.PutAsJsonAsync($"/api/v1/tasks/{copy}", new { title, dueDate = "2026-12-07", completed = false }));
+        await Data(await amara.PutAsJsonAsync($"/api/v1/tasks/{copy}", new { title, dueDate = "2026-12-07", completed = true }));
+        (await Open(joao)).Should().ContainSingle();
+    }
+
+    [Fact]
     public async Task One_person_assigns_another_a_bounded_number_of_open_tasks()
     {
         // BUG-365: assigned tasks go straight into the assignee's list and count for its bound (2000 open): one colleague filled it, and

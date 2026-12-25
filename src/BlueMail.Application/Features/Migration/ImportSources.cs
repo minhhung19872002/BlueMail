@@ -99,6 +99,24 @@ public static class ImportMapping
         return (null, parts);
     }
 
+    /// <summary>
+    /// Takeout writes Gmail's own labels and states in the language of the Google account (BUG-707). The names of Gmail's Vietnamese pages, with
+    /// the variants it has used. Only for Takeout: over IMAP Gmail's own labels are \Inbox, \Sent… and such a name is the person's own label.
+    /// </summary>
+    private static readonly Dictionary<string, string> TakeoutVietnamese = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["Hộp thư đến"] = "Inbox", ["Đã gửi"] = "Sent", ["Thư đã gửi"] = "Sent", ["Thư nháp"] = "Drafts", ["Bản nháp"] = "Drafts", ["Nháp"] = "Drafts",
+        ["Quan trọng"] = "Important", ["Có gắn dấu sao"] = "Starred", ["Đã gắn dấu sao"] = "Starred", ["Gắn dấu sao"] = "Starred", ["Thư rác"] = "Spam",
+        ["Thùng rác"] = "Trash", ["Chưa đọc"] = "Unread", ["Đã mở"] = "Opened", ["Đã đọc"] = "Opened", ["Đã lưu trữ"] = "Archived",
+    };
+
+    private static string TakeoutLabel(string label)
+    {
+        var l = label.Trim().Normalize(NormalizationForm.FormC);
+        return TakeoutVietnamese.TryGetValue(l, out var english) ? english
+            : l.StartsWith("Danh mục ", StringComparison.OrdinalIgnoreCase) ? "Category " + l["Danh mục ".Length..] : l;
+    }
+
     /// <summary>Gmail labels from X-GM-LABELS (or X-Gmail-Labels of a Takeout mbox) to system labels and user label paths.</summary>
     public static (List<string> System, List<IReadOnlyList<string>> User) GmailLabels(IEnumerable<string> labels)
     {
@@ -175,7 +193,7 @@ public static class ImportMapping
         var hasLabels = false;
         if (m.Headers.Text("X-Gmail-Labels") is { } gmail)
         {
-            var labels = SplitLabels(gmail);
+            var labels = SplitLabels(gmail).Select(TakeoutLabel).ToList();
             var (s, u) = GmailLabels(labels);
             system.AddRange(s);
             user.AddRange(u);

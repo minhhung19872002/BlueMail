@@ -1159,8 +1159,21 @@ public class ComplianceMigrationTests(StackFixture stack)
         await DeliverAsync(email, "tạm ẩn " + tag, DateTimeOffset.UtcNow, SystemLabels.Snoozed);
         await DeliverAsync(email, "phân loại " + tag, DateTimeOffset.UtcNow, SystemLabels.CategoryPromotions);
         await DeliverAsync(email, "hộp thư " + tag, DateTimeOffset.UtcNow, SystemLabels.Inbox, SystemLabels.CategoryPrimary);
+        var mailbox = (await Who(email)).Mailbox;
         await Db(async db =>
         {
+            // BUG-705: a filter under a label of its own, and a message read, starred and answered.
+            var work = new Label { Id = Guid.NewGuid(), TenantId = tenant, MailboxId = mailbox, Name = "Việc" };
+            var bills = new Label { Id = Guid.NewGuid(), TenantId = tenant, MailboxId = mailbox, Name = "Hoá đơn", ParentId = work.Id };
+            db.Labels.AddRange(work, bills);
+            db.Filters.Add(new MailFilter
+            {
+                Id = Guid.NewGuid(), TenantId = tenant, UserId = user, MailboxId = mailbox, SortOrder = 1, Criteria = "from:ketoan@x.test",
+                Actions = new BlueMail.Application.Features.Rules.FilterActions { LabelIds = [bills.Id] }.ToJson(), CreatedAt = DateTimeOffset.UtcNow,
+            });
+            await db.Messages.IgnoreQueryFilters().Where(m => m.MailboxId == mailbox && m.Subject == "hộp thư " + tag)
+                .ExecuteUpdateAsync(s => s.SetProperty(m => m.Seen, true).SetProperty(m => m.Flagged, true).SetProperty(m => m.Answered, true));
+            await db.Messages.IgnoreQueryFilters().Where(m => m.MailboxId == mailbox && m.Subject != "hộp thư " + tag).ExecuteUpdateAsync(s => s.SetProperty(m => m.Seen, false));
             db.CalendarItems.Add(new BlueMail.Domain.Calendar.CalendarItem
             {
                 Id = Guid.NewGuid(), TenantId = tenant, UserId = user, Uid = "a-" + tag, Summary = "Họp " + tag, Description = "Riêng tư", Private = true, TimeZone = "Asia/Ho_Chi_Minh",
@@ -1172,7 +1185,7 @@ public class ComplianceMigrationTests(StackFixture stack)
                 Id = Guid.NewGuid(), TenantId = tenant, UserId = user, Uid = "b-" + tag, Summary = "Đã huỷ " + tag, TimeZone = "Asia/Ho_Chi_Minh", Status = "CANCELLED",
                 StartAt = DateTimeOffset.UtcNow, EndAt = DateTimeOffset.UtcNow.AddHours(1), RecurrenceRule = "FREQ=DAILY;COUNT=2",
             });
-            db.Tasks.Add(new BlueMail.Domain.Calendar.TaskItem { Id = Guid.NewGuid(), TenantId = tenant, UserId = user, Title = "Việc " + tag, Notes = "ghi chú", DueDate = new DateOnly(2027, 1, 5) });
+            db.Tasks.Add(new BlueMail.Domain.Calendar.TaskItem { Id = Guid.NewGuid(), TenantId = tenant, UserId = user, Title = "Việc " + tag, Notes = "ghi chú", StartDate = new DateOnly(2027, 1, 3), DueDate = new DateOnly(2027, 1, 5), Status = "WAITING", PercentComplete = 40 });
             db.Templates.Add(new MailTemplate { Id = Guid.NewGuid(), TenantId = tenant, UserId = user, Name = "Mẫu " + tag, Subject = "s", Html = "<p>x</p>" });
             db.BlockedSenders.Add(new BlockedSender { Id = Guid.NewGuid(), TenantId = tenant, UserId = user, AddressOrDomain = tag + ".test" });
             return await db.SaveChangesAsync();
@@ -1192,7 +1205,17 @@ public class ComplianceMigrationTests(StackFixture stack)
                 .And.Contain("STATUS:CANCELLED");
             calendar.Split("BEGIN:VTIMEZONE").Should().HaveCount(2, "a zone is written once");
             calendar.Split("BEGIN:VEVENT").Should().HaveCount(3);
-            (await Text("tasks.json")).Should().Contain("Việc " + tag).And.Contain("ghi chú").And.Contain("2027-01-05");
+            (await Text("tasks.json")).Should().Contain("Việc " + tag).And.Contain("ghi chú").And.Contain("2027-01-05")
+                .And.Contain("2027-01-03").And.Contain("WAITING").And.Contain("\"percentComplete\": 40");
+            (await Text("filters.xml")).Should().Contain("Việc/Hoá đơn").And.Contain("ketoan@x.test");
+            await using var inbox = zip.GetEntry("mail/INBOX.mbox")!.Open();
+            await foreach (var e in Mbox.ReadAsync(inbox, 1_000_000))
+            {
+                var state = BlueMail.Application.Features.Migration.ImportMapping.MboxState(MimeMessage.Parse(e.Content));
+                (state.Seen, state.Flagged, state.Answered).Should().Be((true, true, true));
+            }
+
+            (await Text("mail/Archive.mbox")).Split("\nStatus: O\n").Should().HaveCount(3, "both messages there are unread");
             (await Text("settings.json")).Should().Contain("Mẫu " + tag).And.Contain(tag + ".test");
         }
     }

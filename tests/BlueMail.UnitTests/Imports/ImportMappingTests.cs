@@ -34,6 +34,20 @@ public class ImportMappingTests
         ImportMapping.SplitLabels("Inbox,\"Khách hàng, VIP\",Unread").Should().Equal("Inbox", "Khách hàng, VIP", "Unread");
     }
 
+    [Theory]
+    [InlineData("Hộp thư đến,Quan trọng,Chưa đọc,Danh mục Cập nhật,Khách hàng/VIP", false)]
+    [InlineData("Hộp thư đến,Quan trọng,Đã mở,Khách hàng/VIP", true)]
+    public void Takeout_labels_in_vietnamese(string labels, bool seen)
+    {
+        // BUG-707: mail of the Inbox came under a label "Hộp thư đến", and unread mail came as read.
+        var header = "=?UTF-8?B?" + Convert.ToBase64String(Encoding.UTF8.GetBytes(labels)) + "?=";
+        var s = ImportMapping.MboxState(MimeMessage.Parse(Encoding.ASCII.GetBytes("X-Gmail-Labels: " + header + "\r\nSubject: x\r\n\r\nbody\r\n")));
+        s.Seen.Should().Be(seen);
+        s.System.Should().Equal(SystemLabels.Inbox, SystemLabels.Important);
+        s.User.Should().ContainSingle().Which.Should().Equal("Khách hàng", "VIP");
+        ImportMapping.GmailLabels(["Quan trọng"]).User.Should().ContainSingle("over IMAP it is the person's own label");
+    }
+
     [Fact]
     public void Imap_flags()
     {

@@ -963,6 +963,50 @@ public partial class RulesTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task Imported_folder_names_keep_their_length_and_have_no_slash()
+    {
+        // BUG-708
+        var (tenant, mailbox, user) = await MailboxOf("quang@bluemail.test");
+        await using var scope = stack.ApiScope();
+        var store = scope.ServiceProvider.GetRequiredService<PgMailStore>();
+        var access = await store.OpenAsync(tenant, user, mailbox, default);
+        var labels = new Application.Features.Migration.ImportLabels(store, access);
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        var one = await labels.ResolveAsync([tag, new string('a', 110) + "1"], default);
+        var two = await labels.ResolveAsync([tag, new string('a', 110) + "2"], default);
+        var years = await labels.ResolveAsync([tag, "Hợp đồng 2023/2024"], default);
+        (await labels.ResolveAsync([tag, "Hợp đồng 2023/2024"], default)).Should().Be(years);
+        two!.Value.Should().NotBe(one!.Value, "they are two folders");
+        (await store.GetLabelsAsync(access, default)).Single(l => l.Id == years).Name.Should().Be("Hợp đồng 2023-2024");
+    }
+
+    [Fact]
+    public async Task Mail_that_comes_while_a_job_waits_is_not_part_of_everything_that_was_selected()
+    {
+        // BUG-706: "select all" was listed when the job ran, so a message that came meanwhile went to Trash unseen.
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        var old = await Conversation("quang@bluemail.test", tag + "a", 2);
+        var (tenant, mailbox, user) = await MailboxOf("quang@bluemail.test");
+        var job = new BulkMailJob
+        {
+            Id = Guid.NewGuid(), TenantId = tenant, UserId = user, MailboxId = mailbox, Action = "trash", Query = "subject:(" + tag + "a OR " + tag + "b)",
+            Status = FilterJobStatus.Queued, CreatedAt = DateTimeOffset.UtcNow.AddMinutes(-2),
+        };
+        var late = await Conversation("quang@bluemail.test", tag + "b", 0);
+        await Db(async db =>
+        {
+            db.BulkMailJobs.Add(job);
+            return await db.SaveChangesAsync();
+        });
+        await stack.Api.Services.GetRequiredService<Application.Features.Mail.BulkMailJobWorker>().RunOnceAsync(default);
+        using var api = await Client("quang@bluemail.test");
+        var done = await WaitForJob(api, job.Id);
+        (done.GetProperty("status").GetString(), done.GetProperty("done").GetInt32()).Should().Be(("DONE", 1), done.ToString());
+        (await Labels(old[0].Message)).Should().Contain(SystemLabels.Trash);
+        (await Labels(late[0].Message)).Should().Contain(SystemLabels.Inbox).And.NotContain(SystemLabels.Trash);
+    }
+
+    [Fact]
     public async Task Trash_and_spam_actions_on_a_conversation_touch_only_its_messages_there()
     {
         var tag = Guid.NewGuid().ToString("N")[..8];

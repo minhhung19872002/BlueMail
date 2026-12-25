@@ -224,8 +224,16 @@ public sealed class ImportLabels(PgMailStore store, MailboxAccess access)
                 continue;
             }
 
-            name = TextCut.At(name, 100);
+            // "/" parts the levels of a label's name (IMAP, filters): a folder "2023/2024" of Outlook read as a folder in another one, and two
+            // labels could have one IMAP name. A name as long as a label's may be is kept: folders alike in their first 100 letters became one
+            // (BUG-708). A label an earlier run made is still found.
             var key = (parent, name.ToLowerInvariant());
+            if (!_known.ContainsKey(key))
+            {
+                name = TextCut.At(name.Replace('/', '-'), 225);
+                key = (parent, name.ToLowerInvariant());
+            }
+
             if (!_known.TryGetValue(key, out var id))
             {
                 try

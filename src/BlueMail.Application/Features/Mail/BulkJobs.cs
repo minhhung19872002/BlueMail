@@ -157,13 +157,16 @@ public sealed class BulkMailJobWorker(IServiceScopeFactory scopes, ILogger<BulkM
         var opener = new MailboxOpener(sp.GetRequiredService<IMailStore>(), new JobUser(job.TenantId, job.UserId));
         var list = new ListConversationsHandler(opener, store, new SearchContexts(db));
 
+        var now = DateTimeOffset.UtcNow;
         var rows = new List<Guid>(); // conversations, or single messages
         string? cursor = null;
         do
         {
             var page = await list.Handle(new ListConversationsQuery(job.MailboxId, job.ScopeLabelId, job.ScopeLabelId is null ? "all" : "label", false, !job.MessagesOnly, cursor,
                 PgMailStore.MaxPageSize, job.Query), ct);
-            rows.AddRange(page.Items.Select(i => i.MessageId ?? i.ThreadId));
+            // Mail that came while the job waited was not in the list the person chose all of: it was trashed unseen (BUG-706). A date still to
+            // come is no such mail (an import with a wrong clock).
+            rows.AddRange(page.Items.Where(i => i.LastMessageAt <= job.CreatedAt || i.LastMessageAt > now).Select(i => i.MessageId ?? i.ThreadId));
             cursor = page.NextCursor;
         }
         while (cursor is not null && rows.Count < MaxThreads);

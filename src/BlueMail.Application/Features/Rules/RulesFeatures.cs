@@ -249,14 +249,21 @@ public sealed class ExportFiltersHandler(MailboxOpener opener, BlueMailDbContext
     {
         var access = await opener.OpenAsync(null, ct);
         var user = await db.Users.AsNoTracking().FirstAsync(u => u.Id == access.ActorUserId, ct);
-        var labels = await db.Labels.AsNoTracking().Where(l => l.MailboxId == access.MailboxId && l.DeletedAt == null).ToDictionaryAsync(l => l.Id, l => (l.Name, l.ParentId), ct);
-        var rows = await db.Filters.AsNoTracking().Where(f => f.MailboxId == access.MailboxId && f.UserId == access.ActorUserId).OrderBy(f => f.SortOrder).ToListAsync(ct);
-        var portable = rows.Select(f =>
+        return GmailFilters.Export(await PortableAsync(db, access.TenantId, access.MailboxId, access.ActorUserId, ct), user.DisplayName, user.PrimaryEmail, DateTimeOffset.UtcNow);
+    }
+
+    /// <summary>The person's filters of a mailbox with their labels by name; also for the export of all their data, which runs for nobody signed in.</summary>
+    public static async Task<IReadOnlyList<PortableFilter>> PortableAsync(BlueMailDbContext db, Guid tenantId, Guid mailboxId, Guid userId, CancellationToken ct)
+    {
+        var labels = await db.Labels.IgnoreQueryFilters().AsNoTracking().Where(l => l.TenantId == tenantId && l.MailboxId == mailboxId && l.DeletedAt == null)
+            .ToDictionaryAsync(l => l.Id, l => (l.Name, l.ParentId), ct);
+        var rows = await db.Filters.IgnoreQueryFilters().AsNoTracking()
+            .Where(f => f.TenantId == tenantId && f.MailboxId == mailboxId && f.UserId == userId && f.DeletedAt == null).OrderBy(f => f.SortOrder).ToListAsync(ct);
+        return rows.Select(f =>
         {
             var a = FilterActions.Parse(f.Actions);
             return new PortableFilter(f.Criteria, a with { LabelIds = [] }, a.LabelIds.Where(labels.ContainsKey).Select(Path).ToList()) { Enabled = f.IsEnabled };
-        });
-        return GmailFilters.Export(portable, user.DisplayName, user.PrimaryEmail, DateTimeOffset.UtcNow);
+        }).ToList();
 
         // As Gmail writes a label under another: "Work/Bills" (BUG-692).
         string Path(Guid id)

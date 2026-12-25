@@ -202,4 +202,13 @@ public class TaskRecurrenceTests
     [InlineData("MONTHLY;BYDAY=2MO;DAY=31", null)]
     public void Rules_have_one_stored_form_and_bad_ones_are_refused(string text, string? stored) =>
         BlueMail.Application.Features.Calendar.TaskRecurrence.Parse(text)?.ToString().Should().Be(stored);
+
+    [Fact]
+    public void Reminders_of_repeating_tasks_keep_their_time_of_day()
+    {
+        // BUG-709: 9:00 in Berlin on 23 March (UTC+1); a week later it is summer time (UTC+2).
+        var berlin = TimeZoneInfo.FindSystemTimeZoneById("Europe/Berlin");
+        BlueMail.Application.Features.Calendar.TaskRecurrence.SameTime(new DateTimeOffset(2026, 3, 23, 8, 0, 0, TimeSpan.Zero), 7, berlin)
+            .Should().Be(new DateTimeOffset(2026, 3, 30, 7, 0, 0, TimeSpan.Zero));
+    }
 }

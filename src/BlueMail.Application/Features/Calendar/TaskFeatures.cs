@@ -249,6 +249,13 @@ public static class TaskRecurrence
     public static string? Stored(string? text, DateOnly? due) =>
         Parse(text) is not { } r ? null : (r.Day is { } day && (due is not { } d || OnDay(d, day) != d) ? r with { Day = null } : r).ToString();
 
+    /// <summary>A reminder some days on, at the same time of the person's clock: it moved by an hour when summer time began or ended (BUG-709).</summary>
+    public static DateTimeOffset SameTime(DateTimeOffset at, int days, TimeZoneInfo zone)
+    {
+        var local = DateTime.SpecifyKind(TimeZoneInfo.ConvertTime(at, zone).DateTime.AddDays(days), DateTimeKind.Unspecified);
+        return new DateTimeOffset(local, zone.GetUtcOffset(local)).ToUniversalTime();
+    }
+
     private static int Offset(DayOfWeek d) => ((int)d + 6) % 7;
 
     /// <summary>The <paramref name="nth"/> (1-4, or -1 = last) <paramref name="day"/> of the month that starts on <paramref name="first"/>.</summary>
@@ -431,44 +438,36 @@ public sealed class SaveTaskHandler(BlueMailDbContext db, ICurrentUser me, Mailb
         {
             t.PercentComplete = 0; // reopened
         }
-        TaskItem? next = null;
-        var today = completing && t.Recurrence is not null
-            ? DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(DateTimeOffset.UtcNow, CalendarLimits.Zone(await db.Users.Where(u => u.Id == me.UserId).Select(u => u.TimeZone).FirstOrDefaultAsync(ct))).DateTime)
-            : (DateOnly?)null;
-        if (completing && t.Recurrence is { } rule && t.DueDate is { } due && TaskRecurrence.Next(due, rule, today) is { } nextDue)
+        // An assigned task reports its progress to the assigner's copy (Outlook "status report").
+        var theirs = t.OriginTaskId is { } origin ? await db.Tasks.FirstOrDefaultAsync(x => x.Id == origin && x.AssignedToId == me.UserId, ct) : null;
+        var theirsCompleting = completed && theirs is { CompletedAt: null };
+        if (theirs is not null)
         {
-            // The next occurrence carries everything over, shifted to the next due date (reminder too); none after "end by".
-            next = new TaskItem
-            {
-                Id = Guid.NewGuid(), TenantId = t.TenantId, UserId = t.UserId, Title = t.Title, Notes = t.Notes, DueDate = nextDue, Important = t.Important,
-                Category = t.Category, MessageId = t.MessageId, ThreadId = t.ThreadId, Recurrence = TaskRecurrence.Following(rule, due), PreviousTaskId = t.Id,
-                Steps = System.Text.Json.JsonSerializer.Serialize(TaskSteps.Read(t.Steps).Select(s => s with { Id = Guid.NewGuid().ToString("N"), Done = false }), TaskSteps.Json),
-                ReminderAt = t.ReminderAt?.AddDays(nextDue.DayNumber - due.DayNumber),
-                StartDate = t.StartDate?.AddDays(nextDue.DayNumber - due.DayNumber),
-            };
-            db.Tasks.Add(next);
+            theirs.CompletedAt = t.CompletedAt;
+            theirs.Status = t.Status;
+            theirs.PercentComplete = t.PercentComplete;
         }
-        if (t.OriginTaskId is { } origin)
-        {
-            // An assigned task reports its progress to the assigner's copy (Outlook "status report").
-            var theirs = await db.Tasks.FirstOrDefaultAsync(x => x.Id == origin && x.AssignedToId == me.UserId, ct);
-            if (theirs is not null)
-            {
-                theirs.CompletedAt = t.CompletedAt;
-                theirs.Status = t.Status;
-                theirs.PercentComplete = t.PercentComplete;
-            }
-        }
+
+        var next = completing ? await NextAsync(t, ct) : null;
+        // The assigner's series goes on as well: it ended without a word when somebody else completed the task (BUG-709).
+        var theirsNext = theirsCompleting ? await NextAsync(theirs!, ct) : null;
 
         try
         {
             await db.SaveChangesAsync(ct);
         }
-        catch (DbUpdateException e) when (next is not null && e.InnerException is Npgsql.PostgresException { SqlState: Npgsql.PostgresErrorCodes.UniqueViolation })
+        catch (DbUpdateException e) when ((next is not null || theirsNext is not null) && e.InnerException is Npgsql.PostgresException { SqlState: Npgsql.PostgresErrorCodes.UniqueViolation })
         {
             // The next occurrence exists already (completed at the same time elsewhere, or reopened and completed again):
             // keep this change without making another one.
-            db.Entry(next).State = EntityState.Detached;
+            foreach (var n in new[] { next, theirsNext }.OfType<TaskItem>())
+            {
+                if (await db.Tasks.IgnoreQueryFilters().AnyAsync(x => x.PreviousTaskId == n.PreviousTaskId, ct))
+                {
+                    db.Entry(n).State = EntityState.Detached;
+                }
+            }
+
             await db.SaveChangesAsync(ct);
         }
 
@@ -485,6 +484,36 @@ public sealed class SaveTaskHandler(BlueMailDbContext db, ICurrentUser me, Mailb
         }
 
         return TaskViews.Dto(t, await TaskViews.NamesAsync(db, [t], ct));
+    }
+
+    /// <summary>
+    /// The next occurrence of a completed repeating task (added, not saved): it carries everything over, shifted to the next due date
+    /// (reminder too); none after "end by".
+    /// </summary>
+    private async Task<TaskItem?> NextAsync(TaskItem t, CancellationToken ct)
+    {
+        if (t.Recurrence is not { } rule || t.DueDate is not { } due)
+        {
+            return null;
+        }
+
+        var zone = CalendarLimits.Zone(await db.Users.Where(u => u.Id == t.UserId).Select(u => u.TimeZone).FirstOrDefaultAsync(ct));
+        if (TaskRecurrence.Next(due, rule, DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(DateTimeOffset.UtcNow, zone).DateTime)) is not { } nextDue)
+        {
+            return null;
+        }
+
+        var days = nextDue.DayNumber - due.DayNumber;
+        var next = new TaskItem
+        {
+            Id = Guid.NewGuid(), TenantId = t.TenantId, UserId = t.UserId, Title = t.Title, Notes = t.Notes, DueDate = nextDue, Important = t.Important,
+            Category = t.Category, MessageId = t.MessageId, ThreadId = t.ThreadId, Recurrence = TaskRecurrence.Following(rule, due), PreviousTaskId = t.Id,
+            Steps = System.Text.Json.JsonSerializer.Serialize(TaskSteps.Read(t.Steps).Select(s => s with { Id = Guid.NewGuid().ToString("N"), Done = false }), TaskSteps.Json),
+            ReminderAt = t.ReminderAt is { } at ? TaskRecurrence.SameTime(at, days, zone) : null,
+            StartDate = t.StartDate?.AddDays(days),
+        };
+        db.Tasks.Add(next);
+        return next;
     }
 
     private async Task FlagMessageAsync(TaskItem t, bool flagged, CancellationToken ct)

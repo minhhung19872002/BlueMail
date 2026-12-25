@@ -77,6 +77,10 @@ public sealed class ExportBuilder(BlueMailDbContext db, PgMailStore store, BlobS
         if (mailbox is { } mb)
         {
             await MailboxAsync(zip, tenantId, mb, prefix + "mail/", tick, ct);
+            // The filters as BlueMail and Gmail import them, with the labels' names: settings.json has only our own ids of them (BUG-705).
+            var owner = await db.Users.IgnoreQueryFilters().AsNoTracking().Where(u => u.Id == userId).Select(u => new { u.DisplayName, u.PrimaryEmail }).FirstAsync(ct);
+            await TextAsync(zip, prefix + "filters.xml", Rules.GmailFilters.Export(await Rules.ExportFiltersHandler.PortableAsync(db, tenantId, mb, userId, ct),
+                owner.DisplayName, owner.PrimaryEmail, DateTimeOffset.UtcNow), ct);
         }
 
         // Contacts (vCard 4.0) and settings: what the user set up, in formats other programs read.
@@ -135,10 +139,10 @@ public sealed class ExportBuilder(BlueMailDbContext db, PgMailStore store, BlobS
         }
 
         var tasks = await db.Tasks.IgnoreQueryFilters().AsNoTracking().Where(t => t.TenantId == tenantId && t.UserId == user.Id && t.DeletedAt == null).OrderBy(t => t.CreatedAt)
-            .Select(t => new { t.Title, t.Notes, t.DueDate, t.Important, t.CompletedAt, t.ReminderAt, t.Recurrence, t.Category, t.Steps }).ToListAsync(ct);
+            .Select(t => new { t.Title, t.Notes, t.StartDate, t.DueDate, t.Status, t.PercentComplete, t.Important, t.CompletedAt, t.ReminderAt, t.Recurrence, t.Category, t.Steps }).ToListAsync(ct);
         await TextAsync(zip, prefix + "tasks.json", JsonSerializer.Serialize(tasks.Select(t => new
         {
-            title = t.Title, notes = t.Notes, dueDate = t.DueDate, important = t.Important, completedAt = t.CompletedAt, reminderAt = t.ReminderAt,
+            title = t.Title, notes = t.Notes, startDate = t.StartDate, dueDate = t.DueDate, status = t.Status, percentComplete = t.PercentComplete, important = t.Important, completedAt = t.CompletedAt, reminderAt = t.ReminderAt,
             recurrence = t.Recurrence, category = t.Category, steps = JsonDocument.Parse(t.Steps).RootElement,
         }), Pretty), ct);
     }
@@ -158,7 +162,7 @@ public sealed class ExportBuilder(BlueMailDbContext db, PgMailStore store, BlobS
                              join m in db.Messages.IgnoreQueryFilters() on ml.MessageId equals m.Id
                              where ml.TenantId == tenantId && ml.LabelId == label.Id && m.ExpungedAt == null && m.DeletedAt == null
                              orderby m.ReceivedAt
-                             select new Row(m.Id, m.BlobSha256, m.FromAddr, m.ReceivedAt)).ToListAsync(ct);
+                             select new Row(m.Id, m.BlobSha256, m.FromAddr, m.ReceivedAt, m.Seen, m.Flagged, m.Answered)).ToListAsync(ct);
             if (ids.Count == 0)
             {
                 continue;
@@ -174,14 +178,20 @@ public sealed class ExportBuilder(BlueMailDbContext db, PgMailStore store, BlobS
                                        where ml.TenantId == tenantId && ml.MessageId == m.Id && (l.SystemKey == null || !NoFile.Contains(l.SystemKey)) // D51, BUG-568
                                        select ml).Any()
                               orderby m.ReceivedAt
-                              select new Row(m.Id, m.BlobSha256, m.FromAddr, m.ReceivedAt)).ToListAsync(ct);
+                              select new Row(m.Id, m.BlobSha256, m.FromAddr, m.ReceivedAt, m.Seen, m.Flagged, m.Answered)).ToListAsync(ct);
         if (archived.Count > 0)
         {
             await MboxEntryAsync(zip, prefix + Unique(names, "Archive") + ".mbox", tenantId, archived, tick, ct);
         }
     }
 
-    private sealed record Row(Guid Id, byte[] Sha, string? From, DateTimeOffset ReceivedAt);
+    private sealed record Row(Guid Id, byte[] Sha, string? From, DateTimeOffset ReceivedAt, bool Seen, bool Flagged, bool Answered)
+    {
+        /// <summary>Read, starred and answered as mbox files carry them (Status, X-Status: mutt, Python's mailbox and our own import read them).
+        /// Without them every message was unread, or every one read, where the file was opened (BUG-705).</summary>
+        public byte[] StateHeaders => Encoding.ASCII.GetBytes("Status: " + (Seen ? "RO" : "O") + "\r\n"
+            + (Flagged || Answered ? "X-Status: " + (Answered ? "A" : "") + (Flagged ? "F" : "") + "\r\n" : ""));
+    }
 
     private async Task MboxEntryAsync(ZipArchive zip, string name, Guid tenantId, IReadOnlyList<Row> rows, Func<Task> tick, CancellationToken ct)
     {
@@ -192,7 +202,7 @@ public sealed class ExportBuilder(BlueMailDbContext db, PgMailStore store, BlobS
             await using var raw = await ReadAsync(tenantId, r.Sha, name, r.Id, r.ReceivedAt, ct);
             if (raw is not null)
             {
-                await Mbox.WriteMessageAsync(output, r.From, r.ReceivedAt, raw, ct);
+                await Mbox.WriteMessageAsync(output, r.From, r.ReceivedAt, raw, ct, r.StateHeaders);
             }
 
             await tick();
