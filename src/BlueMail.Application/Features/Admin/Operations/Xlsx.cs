@@ -124,8 +124,27 @@ public static class Xlsx
     /// <summary>XML text, without the characters XML 1.0 cannot carry; at most Excel's 32 767 characters per cell.</summary>
     private static string Escape(string s)
     {
-        var clean = new string(s.Where(XmlConvert.IsXmlChar).Take(32_767).ToArray());
-        return clean.Replace("&", "&amp;", StringComparison.Ordinal).Replace("<", "&lt;", StringComparison.Ordinal).Replace(">", "&gt;", StringComparison.Ordinal)
+        var clean = new StringBuilder(Math.Min(s.Length, 32_767));
+        for (var i = 0; i < s.Length; i++)
+        {
+            // Two chars make one character beyond U+FFFF; asked one by one, both were "not XML" and emoji and rare Han left the report (BUG-734).
+            var pair = i + 1 < s.Length && char.IsSurrogatePair(s[i], s[i + 1]);
+            if (clean.Length + (pair ? 2 : 1) > 32_767)
+            {
+                break;
+            }
+
+            if (pair)
+            {
+                clean.Append(s[i]).Append(s[++i]);
+            }
+            else if (XmlConvert.IsXmlChar(s[i]))
+            {
+                clean.Append(s[i]);
+            }
+        }
+
+        return clean.ToString().Replace("&", "&amp;", StringComparison.Ordinal).Replace("<", "&lt;", StringComparison.Ordinal).Replace(">", "&gt;", StringComparison.Ordinal)
             .Replace("\"", "&quot;", StringComparison.Ordinal);
     }
 

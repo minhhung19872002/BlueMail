@@ -115,6 +115,7 @@ describe("show as and private", () => {
     const { showAsClass } = await import("./calendarView");
     expect(showAsClass({ showAs: "BUSY", myResponse: null })).toBe("");
     expect(showAsClass({ showAs: "BUSY", myResponse: "TENTATIVE" })).toBe(" bm-cal-tentative");
+    expect(showAsClass({ showAs: "BUSY", myResponse: "NEEDS-ACTION" })).toBe(" bm-cal-tentative");
     expect(showAsClass({ showAs: "TENTATIVE", myResponse: "ACCEPTED" })).toBe(" bm-cal-tentative");
     expect(showAsClass({ showAs: "OOF", myResponse: null })).toBe(" bm-cal-ev-oof");
     expect(showAsClass({ showAs: "FREE", myResponse: null })).toBe(" bm-cal-ev-free");

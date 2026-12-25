@@ -2075,7 +2075,8 @@
     "yours": {
       "ACCEPTED": "You are going.",
       "TENTATIVE": "You might go.",
-      "DECLINED": "You are not going."
+      "DECLINED": "You are not going.",
+      "NEEDS-ACTION": "The time has changed. Answer the new invitation in your mail."
     },
     "sent": {
       "ACCEPTED": "Answer sent: yes.",

@@ -2075,7 +2075,8 @@
     "yours": {
       "ACCEPTED": "Bạn sẽ tham dự.",
       "TENTATIVE": "Bạn có thể tham dự.",
-      "DECLINED": "Bạn không tham dự."
+      "DECLINED": "Bạn không tham dự.",
+      "NEEDS-ACTION": "Giờ họp đã đổi. Hãy trả lời lời mời mới trong thư của bạn."
     },
     "sent": {
       "ACCEPTED": "Đã gửi trả lời: có.",

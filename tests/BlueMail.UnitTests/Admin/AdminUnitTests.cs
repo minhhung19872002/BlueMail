@@ -104,6 +104,18 @@ public class XlsxTests
         Xlsx.Column(0).Should().Be("A");
         Xlsx.Column(27).Should().Be("AB");
     }
+
+    [Fact]
+    public void Keeps_emoji_and_rare_han_and_never_half_of_one()
+    {
+        // BUG-734: "Đội 🚀" was "Đội " in every report.
+        var end = new string('x', 32_766) + "🚀";
+        var bytes = Xlsx.Write("Groups", [], ["Name"], [["Đội 🚀 𠮷"], [end], ["a\ud83db"]]);
+        using var zip = new ZipArchive(new MemoryStream(bytes));
+        XNamespace ns = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+        XDocument.Load(zip.GetEntry("xl/worksheets/sheet1.xml")!.Open()).Descendants(ns + "c").Select(c => c.Value)
+            .Should().Equal("Name", "Đội 🚀 𠮷", end[..32_766], "ab");
+    }
 }
 
 public class PolicyAndRoutingTests

@@ -1842,6 +1842,7 @@ public class CalendarTests(StackFixture stack)
     [InlineData("taken")]
     [InlineData("moved")]
     [InlineData("reopened")]
+    [InlineData("asked again")]
     public async Task Meeting_mail_brings_the_calendar_up_to_date_when_it_arrives(string what)
     {
         // BUG-731: only opening the mail did, so people were reminded of meetings moved or cancelled long ago. BUG-732: a moved meeting
@@ -1856,9 +1857,9 @@ public class CalendarTests(StackFixture stack)
         using var lucas = await Client("lucas@acme.test");
         var day = new DateTimeOffset(DateTimeOffset.UtcNow.Date.AddDays(5).AddHours(9), TimeSpan.Zero);
         var title = "Arrives " + tag;
-        object Body(int hour) => new
+        object Body(int hour, string? location = null) => new
         {
-            summary = title, start = day.AddHours(hour), end = day.AddHours(hour + 1), allDay = false, timeZone = "UTC", attendees = new[] { new { name = "Guest", address = email } },
+            summary = title, location, start = day.AddHours(hour), end = day.AddHours(hour + 1), allDay = false, timeZone = "UTC", attendees = new[] { new { name = "Guest", address = email } },
         };
         async Task<List<JsonElement>> Events(HttpClient api) =>
             [.. (await Data(await api.GetAsync(Range(day.AddDays(-1), day.AddDays(2))))).EnumerateArray().Where(e => e.GetProperty("summary").GetString() == title)];
@@ -1876,6 +1877,21 @@ public class CalendarTests(StackFixture stack)
             (await Events(guest)).Single().GetProperty("start").GetDateTimeOffset().Should().Be(day.AddHours(4));
             await Data(await lucas.DeleteAsync($"/api/v1/calendar/events/{id}"));
             (await Events(guest)).Should().BeEmpty();
+            return;
+        }
+
+        if (what == "asked again")
+        {
+            // BUG-733: the guest's own calendar went on saying "you are going" to a time they had not answered.
+            async Task<string?> Mine() => (await Events(guest)).Single().GetProperty("myResponse").GetString();
+            await Data(await lucas.PutAsJsonAsync($"/api/v1/calendar/events/{id}", Body(0, "Room 2")));
+            (await Events(guest)).Single().GetProperty("location").GetString().Should().Be("Room 2");
+            (await Mine()).Should().Be("ACCEPTED", "another place is not another time");
+            await Data(await lucas.PutAsJsonAsync($"/api/v1/calendar/events/{id}", Body(4, "Room 2")));
+            (await Mine()).Should().Be("NEEDS-ACTION");
+            await Respond(await LatestMessage(guest, "Invitation: " + title), "ACCEPTED");
+            (await Mine()).Should().Be("ACCEPTED");
+            (await Listed()).Should().Be("ACCEPTED");
             return;
         }
 

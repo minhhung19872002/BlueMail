@@ -230,7 +230,8 @@ export function availability(fb: FreeBusy | undefined, start: string, end: strin
 /** CSS classes for Outlook "Show as" (a tentative answer looks tentative too). */
 export function showAsClass(e: { showAs?: string; myResponse: string | null }): string {
   if (e.myResponse === "DECLINED") return " bm-cal-declined"; // Outlook "Show declined events": struck through
-  if (e.myResponse === "TENTATIVE" || e.showAs === "TENTATIVE") return " bm-cal-tentative";
+  // "NEEDS-ACTION": moved since I answered, so not sure either (BUG-733).
+  if (e.myResponse === "TENTATIVE" || e.myResponse === "NEEDS-ACTION" || e.showAs === "TENTATIVE") return " bm-cal-tentative";
   if (e.showAs === "OOF") return " bm-cal-ev-oof";
   if (e.showAs === "FREE") return " bm-cal-ev-free";
   if (e.showAs === "WORKINGELSEWHERE") return " bm-cal-ev-elsewhere";
