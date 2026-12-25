@@ -2124,6 +2124,9 @@
       "noteLabel": "Note to the organizer"
     }
   },
+  "orgMessages": {
+    "next": "Next ({at} of {count})"
+  },
   "calendar": {
     "toolbar": "Calendar actions",
     "newEvent": "New event",

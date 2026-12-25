@@ -4,7 +4,7 @@ import { ofOneMailbox, withMailbox } from "./mailbox";
 describe("shared mailbox scope", () => {
   it("knows what is kept when another mailbox opens (BUG-539)", () => {
     for (const key of ["conversations", "labels", "snoozed", "vacation", "filters", "forwarding", "storage", "from-options"]) expect(ofOneMailbox([key]), key).toBe(true);
-    for (const key of [["me"], ["me", "launcher-tiles"], ["myMailboxes"], ["settings"], ["signatures"], ["templates"], ["fromOptions", "m1"]]) expect(ofOneMailbox(key), key[0]).toBe(false);
+    for (const key of [["me"], ["me", "launcher-tiles"], ["me", "org-messages", "vi"], ["myMailboxes"], ["settings"], ["signatures"], ["templates"], ["fromOptions", "m1"]]) expect(ofOneMailbox(key), key[0]).toBe(false);
   });
 
   it("adds the open mailbox to mail calls only", () => {

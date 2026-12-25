@@ -35,6 +35,7 @@ import { parseMailto, textToHtml } from "../modules/compose/compose";
 import { emptyDraft } from "../modules/compose/composeApi";
 import { useMe } from "../session";
 import { BrandMark } from "./BrandMark";
+import { OrgMessages } from "./OrgMessages";
 import { OrgAppsButton, TileIcon, useOrgApps } from "./OrgApps";
 import { OfflineBar } from "../offline/OfflineBar";
 import { useAdminSections } from "../modules/admin/adminSections";
@@ -469,6 +470,7 @@ export function AppShell() {
         </Modal>
         <Content className="bm-content">
           <OfflineBar />
+          <OrgMessages />
           {vacationActive(vacation.data) && (
             // "While it is on there is a reminder at the top of the page" (PROMPT 6.8)
             <Alert className="bm-banner bm-vacation-banner" type="info" showIcon message={t("vacation.banner")} action={

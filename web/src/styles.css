@@ -256,6 +256,8 @@ body { background: var(--bm-bg); color: var(--bm-text); }
 .bm-member-role { flex: 0 0 8.5rem; }
 .bm-code-input { width: 110px; }
 .bm-vacation-banner { margin: 8px 8px 0; }
+.bm-org-message { margin: 8px 8px 0; }
+.bm-org-message .ant-alert-description { white-space: pre-line; overflow-wrap: anywhere; }
 @media (max-width: 767px) {
   .bm-search { margin-inline: 4px; min-width: 0; }
   .bm-brand { display: none; }

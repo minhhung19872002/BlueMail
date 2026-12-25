@@ -2124,6 +2124,9 @@
       "noteLabel": "Lời nhắn cho người tổ chức"
     }
   },
+  "orgMessages": {
+    "next": "Tiếp theo ({at}/{count})"
+  },
   "calendar": {
     "toolbar": "Thao tác lịch",
     "newEvent": "Sự kiện mới",

@@ -93,10 +93,8 @@ public sealed class LauncherTileSource(BmSettings settings, ILogger<LauncherTile
                 return [];
             }
 
-            using var req = new HttpRequestMessage(HttpMethod.Get, settings.AdminCenterUrl + "/api/launcher/tiles");
-            req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", bearer);
-            req.Headers.Accept.ParseAdd("application/json");
-            using var res = await (Handler is { } h ? new HttpClient(h, disposeHandler: false).SendAsync(req, limit.Token) : shared.SendAsync(req, limit.Token));
+            using var req = new HttpRequestMessage(HttpMethod.Get, "/api/launcher/tiles");
+            using var res = await SendAsync(req, bearer, limit.Token);
             if (res.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
             {
                 log.LogWarning("BlueAdmin refused the launcher token ({Status})", (int)res.StatusCode);
@@ -118,6 +116,15 @@ public sealed class LauncherTileSource(BmSettings settings, ILogger<LauncherTile
             kept[tenantId] = ([], DateTimeOffset.UtcNow + RetryAfterFailure);
             return [];
         }
+    }
+
+    /// <summary>Asks BlueAdmin with the person's launcher.read token; the request names only the path.</summary>
+    internal async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, string bearer, CancellationToken ct)
+    {
+        request.RequestUri = new Uri(settings.AdminCenterUrl + request.RequestUri!.OriginalString);
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", bearer);
+        request.Headers.Accept.ParseAdd("application/json");
+        return await (Handler is { } h ? new HttpClient(h, disposeHandler: false) : shared).SendAsync(request, ct);
     }
 
     /// <summary>BlueAdmin's answer, not trusted further than the page needs: https links only, at most <see cref="MaxTiles"/>.</summary>
@@ -155,10 +162,10 @@ public sealed class LauncherTileSource(BmSettings settings, ILogger<LauncherTile
         return tiles;
     }
 
-    private static string? Text(JsonElement e, string name) =>
+    internal static string? Text(JsonElement e, string name) =>
         e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String && v.GetString() is { Length: > 0 } s ? s.Trim() : null;
 
-    private static bool IsHttps(string? url) =>
+    internal static bool IsHttps(string? url) =>
         url is not null && Uri.TryCreate(url, UriKind.Absolute, out var u) && u.Scheme == Uri.UriSchemeHttps && u.Host.Length > 0;
 }
 
@@ -166,24 +173,27 @@ public sealed class LauncherTileSource(BmSettings settings, ILogger<LauncherTile
 public sealed class LauncherTiles(BmSettings settings, IBlueIdTokenExchange exchange, LauncherTileSource source, ICurrentUser me, ILogger<LauncherTiles> log)
 {
     public Task<IReadOnlyList<LauncherTile>> TilesAsync(string userAccessToken, CancellationToken ct) =>
-        source.TilesAsync(me.TenantId, async c =>
-        {
-            if (userAccessToken.Length == 0)
-            {
-                return null;
-            }
+        source.TilesAsync(me.TenantId, c => TokenAsync(userAccessToken, c), ct);
 
-            try
-            {
-                return (await exchange.ExchangeAsync(userAccessToken, settings.AdminCenterResource!, LauncherTileSource.Scope, c)).AccessToken;
-            }
-            catch (BlueIdException e)
-            {
-                // A guest (invalid_grant) or a BlueID without launcher.read yet: no tiles for this person.
-                log.LogInformation(e, "BlueID gave no launcher token");
-                return null;
-            }
-        }, ct);
+    /// <summary>Null when BlueID gives none.</summary>
+    public async Task<string?> TokenAsync(string userAccessToken, CancellationToken ct)
+    {
+        if (userAccessToken.Length == 0)
+        {
+            return null;
+        }
+
+        try
+        {
+            return (await exchange.ExchangeAsync(userAccessToken, settings.AdminCenterResource!, LauncherTileSource.Scope, ct)).AccessToken;
+        }
+        catch (BlueIdException e)
+        {
+            // A guest (invalid_grant) or a BlueID without launcher.read yet: nothing from BlueAdmin for this person.
+            log.LogInformation(e, "BlueID gave no launcher token");
+            return null;
+        }
+    }
 }
 
 public sealed class GetLauncherTilesHandler(LauncherTiles tiles) : IRequestHandler<GetLauncherTilesQuery, LauncherTilesDto>

@@ -60,6 +60,23 @@ public sealed class MeController(ISender mediator) : ControllerBase
         return File(icon.Content, icon.ContentType);
     }
 
+    /// <summary>The organisation's messages for the caller (P-MAIL-25, BlueAdmin contract 2.6); empty when there are none or BlueAdmin is away.</summary>
+    [HttpGet("org-messages")]
+    [SelfGuarded("The caller's own messages, read with the caller's own exchanged token.")]
+    public async Task<ApiResponse<BlueMail.Application.Features.Me.OrgMessagesDto>> OrgMessages([FromQuery] string? locale, CancellationToken ct) =>
+        ApiResponses.Ok(await mediator.Send(new BlueMail.Application.Features.Me.GetOrgMessagesQuery(locale ?? "en", BearerToken()), ct));
+
+    public sealed record OrgMessageEventBody(string? Event);
+
+    /// <summary>What the caller did with a message; answered the same whether BlueAdmin took it or not.</summary>
+    [HttpPost("org-messages/{id}/events")]
+    [SelfGuarded("Reports the caller's own reading, with the caller's own exchanged token.")]
+    public async Task<ApiResponse<bool>> OrgMessageEvent(string id, [FromBody] OrgMessageEventBody body, CancellationToken ct)
+    {
+        await mediator.Send(new BlueMail.Application.Features.Me.ReportOrgMessageCommand(id, body.Event ?? "", BearerToken()), ct);
+        return ApiResponses.Ok(true);
+    }
+
     /// <summary>The person's BlueID access token (the web's BFF puts it on every API call); never logged.</summary>
     private string BearerToken() =>
         Request.Headers.Authorization.ToString() is { } h && h.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase) ? h[7..].Trim() : "";

@@ -23,6 +23,8 @@ public sealed class LauncherTilesTests(StackFixture stack)
     {
         public ConcurrentQueue<(string Url, string Token)> Calls { get; } = new();
 
+        public ConcurrentQueue<string> Bodies { get; } = new();
+
         public Func<HttpResponseMessage> Answer { get; set; } = () => new HttpResponseMessage(HttpStatusCode.OK);
 
         public bool Down { get; set; }
@@ -32,6 +34,11 @@ public sealed class LauncherTilesTests(StackFixture stack)
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
             Calls.Enqueue((request.RequestUri!.AbsoluteUri, request.Headers.Authorization?.Parameter ?? ""));
+            if (request.Content is not null)
+            {
+                Bodies.Enqueue(await request.Content.ReadAsStringAsync(ct));
+            }
+
             if (Down)
             {
                 throw new HttpRequestException("No connection could be made because the target machine actively refused it.");
@@ -59,6 +66,82 @@ public sealed class LauncherTilesTests(StackFixture stack)
         var body = await r.Content.ReadAsStringAsync();
         r.StatusCode.Should().Be(HttpStatusCode.OK, "the app switcher never fails because of the tiles: " + body);
         return JsonDocument.Parse(body).RootElement.GetProperty("data").GetProperty("items");
+    }
+
+    [Fact]
+    public async Task The_organisations_messages_are_the_persons_own_and_what_they_do_with_them_is_reported()
+    {
+        // P-MAIL-25, BlueAdmin contract 2.6.
+        var admin = new FakeAdmin();
+        LauncherTileSource.Handler = admin;
+        try
+        {
+            stack.BlueId.ExchangeTargets[Resource] = true;
+            var token = await OidcLogin.LoginAsync(stack, "hoa@bluemail.test", StackFixture.UserPassword);
+            using var api = OidcLogin.ApiClient(stack, token);
+            async Task<List<JsonElement>> Messages(string locale = "vi")
+            {
+                var r = await api.GetAsync("/api/v1/me/org-messages?locale=" + locale);
+                var body = await r.Content.ReadAsStringAsync();
+                r.StatusCode.Should().Be(HttpStatusCode.OK, "a page never fails because of the messages: " + body);
+                return JsonDocument.Parse(body).RootElement.GetProperty("data").GetProperty("items").EnumerateArray().ToList();
+            }
+
+            object M(string id, string? button = null, string? url = null, bool urgent = false, int hours = 24, string title = "Nghỉ lễ") => new
+            {
+                id, title, body = "Dòng 1\nDòng 2", buttonText = button, buttonUrl = url, urgent, startAt = DateTimeOffset.UtcNow.AddDays(-1), endAt = DateTimeOffset.UtcNow.AddHours(hours),
+            };
+            admin.Answer = () => Tiles(new[]
+            {
+                M("gap", "Xem", "https://hr.example.vn/le", urgent: true), M("het", hours: -1), M("la", "Bấm", "javascript:alert(1)"), M("dai", title: new string('x', 5000)), M("cuoi"),
+            }, "private, max-age=300");
+            var items = await Messages();
+            items.Select(i => i.GetProperty("id").GetString()).Should().Equal(["gap", "la", "cuoi"], "not one that is over, nor one BlueAdmin could not have written");
+            (items[0].GetProperty("urgent").GetBoolean(), items[0].GetProperty("buttonUrl").GetString(), items[0].GetProperty("body").GetString()).Should().Be((true, "https://hr.example.vn/le", "Dòng 1\nDòng 2"));
+            (items[1].GetProperty("buttonText").ValueKind, items[1].GetProperty("buttonUrl").ValueKind).Should().Be((JsonValueKind.Null, JsonValueKind.Null), "a button goes to https or is not there");
+
+            var call = admin.Calls.Should().ContainSingle().Subject;
+            call.Url.Should().Be("https://admin.test/api/launcher/messages?product=MAIL&locale=vi");
+            call.Token.Should().NotBe(token);
+            new JsonWebToken(call.Token).GetClaim("scp").Value.Should().Be("launcher.read");
+
+            // Never one person's answer for another, nor an old one: BlueAdmin is asked each time.
+            admin.Answer = () => Tiles(Enumerable.Range(1, 9).Select(i => M("m" + i)));
+            (await Messages("fr-FR")).Should().HaveCount(OrgMessages.MaxMessages);
+            admin.Calls.Last().Url.Should().EndWith("&locale=en");
+
+            async Task<HttpStatusCode> Report(string id, string what) =>
+                (await api.PostAsJsonAsync($"/api/v1/me/org-messages/{Uri.EscapeDataString(id)}/events", new Dictionary<string, string> { ["event"] = what })).StatusCode;
+            admin.Answer = () => new HttpResponseMessage(HttpStatusCode.NoContent);
+            (await Report("gap", "DISMISSED")).Should().Be(HttpStatusCode.OK);
+            admin.Calls.Last().Url.Should().Be("https://admin.test/api/launcher/messages/gap/events");
+            JsonDocument.Parse(admin.Bodies.Single()).RootElement.EnumerateObject().Select(p => (p.Name, p.Value.GetString())).Should().BeEquivalentTo([("product", "MAIL"), ("event", "DISMISSED")]);
+            (await Report("../tiles?x=", "SHOWN")).Should().NotBe(HttpStatusCode.InternalServerError);
+            admin.Calls.Should().OnlyContain(c => c.Url.StartsWith("https://admin.test/api/launcher/messages", StringComparison.Ordinal), "an id stays an id");
+            var before = admin.Calls.Count;
+            (await Report("gap", "LIKED")).Should().Be(HttpStatusCode.BadRequest);
+            admin.Calls.Should().HaveCount(before);
+
+            // Deleted since, refused, away or rubbish: nothing the person notices.
+            admin.Answer = () => new HttpResponseMessage(HttpStatusCode.NotFound);
+            ((await Report("gap", "CLICKED")), (await Messages()).Count).Should().Be((HttpStatusCode.OK, 0));
+            admin.Answer = () => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("<html>proxy</html>") };
+            (await Messages()).Should().BeEmpty();
+            admin.Down = true;
+            ((await Report("gap", "CLICKED")), (await Messages()).Count).Should().Be((HttpStatusCode.OK, 0));
+
+            // A guest gets no launcher token: BlueAdmin is not asked.
+            admin.Down = false;
+            stack.BlueId.ExchangeTargets.TryRemove(Resource, out _);
+            before = admin.Calls.Count;
+            (await Messages()).Should().BeEmpty();
+            admin.Calls.Should().HaveCount(before);
+        }
+        finally
+        {
+            LauncherTileSource.Handler = null;
+            stack.BlueId.ExchangeTargets.TryRemove(Resource, out _);
+        }
     }
 
     [Fact]

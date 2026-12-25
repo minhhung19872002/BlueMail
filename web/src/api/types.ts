@@ -23,7 +23,7 @@ export interface Me {
   driveWebUrl?: string | null;
   /** Help › Send feedback is on (policy user_feedback, docs/00 D47). */
   feedback?: boolean;
-  /** BlueAdmin is set up: the organisation's custom app tiles may show in the app switcher (P-MAIL-18). */
+  /** BlueAdmin is set up: the organisation's custom app tiles (P-MAIL-18) and messages (P-MAIL-25) may show. */
   launcherTiles?: boolean;
   /** Set when a platform administrator is signed in as this user for support (PROMPT 7.6). */
 }
