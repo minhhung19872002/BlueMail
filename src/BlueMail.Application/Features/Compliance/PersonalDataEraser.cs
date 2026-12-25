@@ -34,6 +34,7 @@ public sealed class PersonalDataEraser(BlueMailDbContext db, PgMailStore store, 
         ("contact.contact_groups", "user_id"), ("contact.contact_shares", "owner_user_id"), ("contact.contacts", "user_id"),
         ("contact.directory_overrides", "user_id"),
         ("identity.group_members", "user_id"), // gone from every group, as Exchange does for a deleted person (D40)
+        ("identity.mailbox_delegates", "owner_user_id"), ("identity.mailbox_delegates", "user_id"),
         ("identity.shared_mailbox_members", "user_id"), ("identity.user_aliases", "user_id"),
         ("mail.blocked_senders", "user_id"), ("mail.bulk_jobs", "user_id"),
         // What anyone with a link could open (BUG-213): confidential mail they sent (its recipients' links go with it) and shared large files.

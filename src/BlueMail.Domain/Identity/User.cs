@@ -134,11 +134,32 @@ public class SharedMailbox : TenantEntity
     public bool SaveSentOnBehalf { get; set; }
 }
 
-public class SharedMailboxMember : TenantEntity
+/// <summary>What one person may do with a mailbox that is not their own (Exchange FullAccess, SendAs, GrantSendOnBehalfTo).</summary>
+public interface IMailboxGrant
+{
+    Guid UserId { get; }
+    bool CanRead { get; set; }
+    bool CanSendAs { get; set; }
+    bool CanSendOnBehalf { get; set; }
+}
+
+public class SharedMailboxMember : TenantEntity, IMailboxGrant
 {
     public Guid SharedMailboxId { get; set; }
     public Guid UserId { get; set; }
     public bool CanRead { get; set; } = true;
+    public bool CanSendAs { get; set; }
+    public bool CanSendOnBehalf { get; set; }
+}
+
+/// <summary>Another person an administrator lets into someone's own mailbox (P-MAIL-19), as an assistant into their manager's.</summary>
+public class MailboxDelegate : TenantEntity, IMailboxGrant
+{
+    /// <summary>Whose mailbox it is.</summary>
+    public Guid OwnerUserId { get; set; }
+
+    public Guid UserId { get; set; }
+    public bool CanRead { get; set; }
     public bool CanSendAs { get; set; }
     public bool CanSendOnBehalf { get; set; }
 }

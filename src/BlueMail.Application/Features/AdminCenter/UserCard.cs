@@ -133,6 +133,8 @@ internal static class CardData
 /// <summary>Builds the card: the values (for the ETag and PATCH) and the field descriptors.</summary>
 internal sealed class CardBuilder(BlueMailDbContext db, string web, CultureInfo c)
 {
+    private sealed record Grantee(Guid Id, string? Sub, string Name, string Email, bool CanRead, bool CanSendAs, bool CanSendOnBehalf);
+
     public async Task<(CenterCardDto Card, Dictionary<string, object?> Values)> BuildAsync(CardSubject s, bool canEdit, CancellationToken ct)
     {
         var (state, _, _) = await CardData.StateAsync(db, s, ct);
@@ -178,6 +180,16 @@ internal sealed class CardBuilder(BlueMailDbContext db, string web, CultureInfo 
                 new() { ["maxLength"] = 10_000 });
         }
 
+        // Who else may use the mailbox. Reading a person's own mail is a bigger step than a shared mailbox's: signed in again first.
+        void Access(IReadOnlyList<Grantee> members, bool sensitive)
+        {
+            object People(Func<Grantee, bool> pick) => members.Where(pick)
+                .Select(m => new CenterUserRefDto(m.Sub ?? m.Id.ToString(), m.Name.Length > 0 ? m.Name : m.Email, m.Email)).ToList();
+            Field("fullAccess", "users", "access", People(m => m.CanRead), true, new() { ["maxItems"] = 500 }, sensitive: sensitive ? true : null);
+            Field("sendAs", "users", "access", People(m => m.CanSendAs), true, new() { ["maxItems"] = 500 }, sensitive: sensitive ? true : null);
+            Field("sendOnBehalf", "users", "access", People(m => m.CanSendOnBehalf), true, new() { ["maxItems"] = 500 }, sensitive: sensitive ? true : null);
+        }
+
         var quotaLimits = new Dictionary<string, object> { ["min"] = CardData.MinQuota, ["max"] = CardData.MaxQuota };
 
         if (s.User is { } user)
@@ -200,6 +212,11 @@ internal sealed class CardBuilder(BlueMailDbContext db, string web, CultureInfo 
                 }).ToList(), false);
 
                 await ForwardingAndRepliesAsync(adminOnly: false);
+                Access(await (from m in db.MailboxDelegates.AsNoTracking()
+                              join u in db.Users.AsNoTracking() on m.UserId equals u.Id
+                              where m.OwnerUserId == user.Id && u.DeletedAt == null
+                              orderby u.DisplayName
+                              select new Grantee(u.Id, u.BlueIdSub, u.DisplayName, u.PrimaryEmail, m.CanRead, m.CanSendAs, m.CanSendOnBehalf)).ToListAsync(ct), sensitive: true);
             }
         }
         else if (s.Shared is { } shared)
@@ -215,16 +232,11 @@ internal sealed class CardBuilder(BlueMailDbContext db, string web, CultureInfo 
                 Field("saveSentOnBehalf", "bool", "sentItems", shared.SaveSentOnBehalf, true, required: true);
             }
 
-            var members = await (from m in db.SharedMailboxMembers.AsNoTracking()
-                                 join u in db.Users.AsNoTracking() on m.UserId equals u.Id
-                                 where m.SharedMailboxId == shared.Id && u.DeletedAt == null
-                                 orderby u.DisplayName
-                                 select new { m.CanRead, m.CanSendAs, m.CanSendOnBehalf, u.Id, u.BlueIdSub, u.DisplayName, u.PrimaryEmail }).ToListAsync(ct);
-            object People(Func<bool, bool, bool, bool> pick) => members.Where(m => pick(m.CanRead, m.CanSendAs, m.CanSendOnBehalf))
-                .Select(m => new CenterUserRefDto(m.BlueIdSub ?? m.Id.ToString(), m.DisplayName.Length > 0 ? m.DisplayName : m.PrimaryEmail, m.PrimaryEmail)).ToList();
-            Field("fullAccess", "users", "access", People((r, _, _) => r), true, new() { ["maxItems"] = 500 });
-            Field("sendAs", "users", "access", People((_, a, _) => a), true, new() { ["maxItems"] = 500 });
-            Field("sendOnBehalf", "users", "access", People((_, _, b) => b), true, new() { ["maxItems"] = 500 });
+            Access(await (from m in db.SharedMailboxMembers.AsNoTracking()
+                          join u in db.Users.AsNoTracking() on m.UserId equals u.Id
+                          where m.SharedMailboxId == shared.Id && u.DeletedAt == null
+                          orderby u.DisplayName
+                          select new Grantee(u.Id, u.BlueIdSub, u.DisplayName, u.PrimaryEmail, m.CanRead, m.CanSendAs, m.CanSendOnBehalf)).ToListAsync(ct), sensitive: false);
         }
         else if (s.Room is { } room)
         {
@@ -436,6 +448,11 @@ public sealed class PatchCenterCardHandler(BlueMailDbContext db, ICurrentUser me
                 }
 
                 var keys = ids.Select(BlueIdKeys.Of).ToList();
+                if (keys.Contains(s.Id))
+                {
+                    return null; // the owner has every right already
+                }
+
                 var found = await db.Users.Where(u => keys.Contains(u.Id) && u.DeletedAt == null).CountAsync(ct);
                 return found == keys.Distinct().Count() ? new Box(ids.Distinct().Order(StringComparer.Ordinal).ToList()) : null;
             }
@@ -507,12 +524,11 @@ public sealed class PatchCenterCardHandler(BlueMailDbContext db, ICurrentUser me
         }
 
         var touched = new HashSet<Guid>();
-        if (s.Shared is { } shared && (changes.ContainsKey("fullAccess") || changes.ContainsKey("sendAs") || changes.ContainsKey("sendOnBehalf")))
+        void Grant<T>(DbSet<T> set, List<T> rows, Func<Guid, T> create) where T : class, IMailboxGrant
         {
             HashSet<Guid> Set(string key) =>
                 [.. ((IEnumerable<string>)(changes.TryGetValue(key, out var v) ? v! : Comparable(current[key])!)).Select(BlueIdKeys.Of)];
             var (read, sendAs, onBehalf) = (Set("fullAccess"), Set("sendAs"), Set("sendOnBehalf"));
-            var rows = await db.SharedMailboxMembers.Where(m => m.SharedMailboxId == shared.Id).ToListAsync(ct);
             foreach (var person in read.Union(sendAs).Union(onBehalf).Union(rows.Select(r => r.UserId)))
             {
                 var row = rows.FirstOrDefault(r => r.UserId == person);
@@ -525,12 +541,26 @@ public sealed class PatchCenterCardHandler(BlueMailDbContext db, ICurrentUser me
                 touched.Add(person);
                 if (want is (false, false, false))
                 {
-                    db.SharedMailboxMembers.Remove(row!);
+                    set.Remove(row!);
                     continue;
                 }
 
-                row ??= db.SharedMailboxMembers.Add(new SharedMailboxMember { TenantId = shared.TenantId, SharedMailboxId = shared.Id, UserId = person }).Entity;
+                row ??= set.Add(create(person)).Entity;
                 (row.CanRead, row.CanSendAs, row.CanSendOnBehalf) = want;
+            }
+        }
+
+        if (changes.ContainsKey("fullAccess") || changes.ContainsKey("sendAs") || changes.ContainsKey("sendOnBehalf"))
+        {
+            if (s.Shared is { } shared)
+            {
+                Grant(db.SharedMailboxMembers, await db.SharedMailboxMembers.Where(m => m.SharedMailboxId == shared.Id).ToListAsync(ct),
+                    person => new SharedMailboxMember { TenantId = shared.TenantId, SharedMailboxId = shared.Id, UserId = person });
+            }
+            else
+            {
+                Grant(db.MailboxDelegates, await db.MailboxDelegates.Where(m => m.OwnerUserId == s.Id).ToListAsync(ct),
+                    person => new MailboxDelegate { TenantId = me.TenantId, OwnerUserId = s.Id, UserId = person });
             }
         }
 

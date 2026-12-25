@@ -1176,6 +1176,50 @@ public sealed class AdminCenterTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task A_persons_card_gives_and_takes_colleagues_access_to_their_mailbox()
+    {
+        // P-MAIL-19.
+        var (center, tenant, user, _, tid) = await TenantWithDomainAsync();
+        using var _c = center;
+        var (helperSub, _, helperEmail) = NewPerson();
+        using (var own = stack.BlueIdClient(stack.BlueId.UserToken(helperSub, tid, helperEmail)))
+        {
+            (await own.GetAsync("/api/v1/me")).EnsureSuccessStatusCode();
+        }
+
+        async Task<(string Etag, Dictionary<string, JsonElement> Fields)> Shown()
+        {
+            var d = (await Body(await center.GetAsync($"/blueadmin/v1/users/{user}/card"))).GetProperty("data");
+            return (d.GetProperty("etag").GetString()!, d.GetProperty("fields").EnumerateArray().ToDictionary(f => f.GetProperty("key").GetString()!));
+        }
+
+        var (etag, fields) = await Shown();
+        foreach (var key in new[] { "fullAccess", "sendAs", "sendOnBehalf" })
+        {
+            (fields[key].GetProperty("value").GetArrayLength(), fields[key].GetProperty("editable").GetBoolean(), fields[key].GetProperty("sensitive").GetBoolean()).Should().Be((0, true, true));
+        }
+
+        (await center.SendAsync(PatchCard(user.ToString(), $$$"""{"values":{"fullAccess":["{{{user}}}"]}}""", etag))).StatusCode.Should().Be(HttpStatusCode.BadRequest, "the owner has it already");
+        var saved = await center.SendAsync(PatchCard(user.ToString(), $$$"""{"values":{"fullAccess":["{{{helperSub}}}"],"sendOnBehalf":["{{{helperSub}}}"]}}""", etag));
+        saved.StatusCode.Should().Be(HttpStatusCode.OK, await saved.Content.ReadAsStringAsync());
+        (etag, fields) = await Shown();
+        fields["fullAccess"].GetProperty("value")[0].GetProperty("id").GetString().Should().Be(helperSub);
+        (fields["sendAs"].GetProperty("value").GetArrayLength(), fields["sendOnBehalf"].GetProperty("value").GetArrayLength()).Should().Be((0, 1));
+        using (var helper = stack.BlueIdClient(stack.BlueId.UserToken(helperSub, tid, helperEmail)))
+        {
+            (await Body(await helper.GetAsync("/api/v1/mail/mailboxes"))).GetProperty("data").EnumerateArray().Select(b => b.GetProperty("kind").GetString()).Should().Equal("own", "delegated");
+            (await center.SendAsync(PatchCard(user.ToString(), """{"values":{"fullAccess":[],"sendOnBehalf":[]}}""", etag))).StatusCode.Should().Be(HttpStatusCode.OK);
+            (await Body(await helper.GetAsync("/api/v1/mail/mailboxes"))).GetProperty("data").GetArrayLength().Should().Be(1);
+        }
+
+        await using var scope = stack.BlueIdApi.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<BlueMail.Infrastructure.Persistence.BlueMailDbContext>();
+        Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.IgnoreQueryFilters(db.MailboxDelegates).Count(d => d.TenantId == tenant && d.DeletedAt == null).Should().Be(0);
+        Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.IgnoreQueryFilters(db.AuditLogs)
+            .Count(a => a.TenantId == tenant && a.Action == "card.update" && a.EntityId == user.ToString()).Should().Be(2);
+    }
+
+    [Fact]
     public async Task An_automatic_reply_turned_on_by_an_administrator_answers_everybody_from_now()
     {
         // BUG-746: the person's old dates, "only colleagues" and text for people outside stayed: the card said "on" and nobody was answered.

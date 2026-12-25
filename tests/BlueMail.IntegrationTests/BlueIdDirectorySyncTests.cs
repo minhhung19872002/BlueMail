@@ -473,6 +473,17 @@ public sealed class BlueIdDirectorySyncTests(StackFixture stack)
             return f.Id;
         });
 
+        // An assistant let into the person's mailbox keeps that access; the owner at BlueID, who could only send for them, gets it all (P-MAIL-19).
+        var helper = Person(tid, "troly", domain, ["mail.standard"]);
+        stack.BlueId.PutUser(helper);
+        await SyncAsync(tid);
+        await Db(async db =>
+        {
+            db.MailboxDelegates.Add(new MailboxDelegate { TenantId = tenantId, OwnerUserId = id, UserId = BlueIdKeys.Of(helper.Sub), CanRead = true });
+            db.MailboxDelegates.Add(new MailboxDelegate { TenantId = tenantId, OwnerUserId = id, UserId = BlueIdKeys.Of(boss.Sub), CanSendOnBehalf = true });
+            return await db.SaveChangesAsync();
+        });
+
         // BlueID 1.24: user.converted, then (same transaction) the licence goes. The licence event may be handled first: it locks the mailbox.
         stack.BlueId.PutUser(leaver with { AccountType = "RESOURCE", Licenses = [], Resource = new FakeBlueId.DirectoryResource("SHARED_MAILBOX"), ManagerId = boss.Sub });
         await stack.PushBlueIdEventAsync(stack.BlueId.Set("user.license_changed", "user", leaver.Sub, tid,
@@ -490,8 +501,9 @@ public sealed class BlueIdDirectorySyncTests(StackFixture stack)
         (await Db(db => db.SharedMailboxes.IgnoreQueryFilters().SingleAsync(x => x.BlueIdSub == leaver.Sub)))
             .Should().Match<SharedMailbox>(x => x.Id == id && x.Email == leaver.Email);
         (await Db(db => db.Users.IgnoreQueryFilters().Where(u => u.Id == id).Select(u => u.DeletedAt).SingleAsync())).Should().NotBeNull("nobody signs in as it");
-        (await Db(db => db.SharedMailboxMembers.IgnoreQueryFilters().Where(x => x.SharedMailboxId == id).Select(x => x.UserId).ToListAsync()))
-            .Should().Equal([BlueIdKeys.Of(boss.Sub)], "the owner at BlueID can read it");
+        (await Db(db => db.SharedMailboxMembers.IgnoreQueryFilters().Where(x => x.SharedMailboxId == id).Select(x => new ValueTuple<Guid, bool, bool>(x.UserId, x.CanRead, x.CanSendAs)).ToListAsync()))
+            .Should().BeEquivalentTo([(BlueIdKeys.Of(boss.Sub), true, true), (BlueIdKeys.Of(helper.Sub), true, false)], "the owner at BlueID can read it, and the assistant still can");
+        (await Db(db => db.MailboxDelegates.IgnoreQueryFilters().CountAsync(x => x.OwnerUserId == id))).Should().Be(0);
 
         // Mail to the address and to the alias still reaches it.
         await using (var scope = stack.BlueIdApi.Services.CreateAsyncScope())

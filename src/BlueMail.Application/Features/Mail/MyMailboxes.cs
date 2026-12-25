@@ -6,7 +6,10 @@ using Microsoft.EntityFrameworkCore;
 
 namespace BlueMail.Application.Features.Mail;
 
-/// <summary>A mailbox the user can open: their own, or a shared one they were granted (PROMPT 6.2 "hộp thư dùng chung được cấp").</summary>
+/// <summary>
+/// A mailbox the user can open: their own, a shared one they were granted (PROMPT 6.2 "hộp thư dùng chung được cấp"), or a colleague's
+/// (kind "delegated", P-MAIL-19).
+/// </summary>
 public sealed record MyMailboxDto(Guid Id, string Email, string Name, string Kind, bool CanSendAs, bool CanSendOnBehalf);
 
 public sealed record ListMyMailboxesQuery : IRequest<IReadOnlyList<MyMailboxDto>>;
@@ -26,6 +29,12 @@ public sealed class ListMyMailboxesHandler(BlueMailDbContext db, ICurrentUser me
                              where g.UserId == me.UserId && g.CanRead && m.OwnerKind == MailboxOwnerKind.Shared
                              orderby s.Name
                              select new MyMailboxDto(m.Id, s.Email, s.Name, "shared", g.CanSendAs, g.CanSendOnBehalf)).ToListAsync(ct));
+        list.AddRange(await (from g in db.MailboxDelegates.AsNoTracking()
+                             join u in db.Users.AsNoTracking() on g.OwnerUserId equals u.Id
+                             join m in db.Mailboxes.AsNoTracking() on u.Id equals m.OwnerId
+                             where g.UserId == me.UserId && g.CanRead && m.OwnerKind == MailboxOwnerKind.User && m.LockedAt == null
+                             orderby u.DisplayName
+                             select new MyMailboxDto(m.Id, u.PrimaryEmail, u.DisplayName, "delegated", g.CanSendAs, g.CanSendOnBehalf)).ToListAsync(ct));
         return list;
     }
 }

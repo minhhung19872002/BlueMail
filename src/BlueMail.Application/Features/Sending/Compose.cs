@@ -426,7 +426,8 @@ public sealed partial class MimeComposer(UploadStore uploads, PgMailStore store,
                               where m.TenantId == access.TenantId && m.UserId == access.ActorUserId && sm.Email == address
                                     && m.CanSendOnBehalf && !m.CanSendAs && m.DeletedAt == null && sm.DeletedAt == null
                                     && !db.Mailboxes.IgnoreQueryFilters().Any(b => b.TenantId == access.TenantId && b.OwnerId == sm.Id && b.OwnerKind == MailboxOwnerKind.Shared && b.LockedAt != null && b.DeletedAt == null) // BUG-385
-                              select sm.Id).AnyAsync(ct);
+                              select sm.Id).AnyAsync(ct)
+                       || await SenderPolicy.Delegated(db, access).AnyAsync(d => d.Email == address && d.CanSendOnBehalf && !d.CanSendAs, ct);
         if (!onBehalf)
         {
             return null;
@@ -443,6 +444,7 @@ public sealed partial class MimeComposer(UploadStore uploads, PgMailStore store,
         {
             var shared = await db.SharedMailboxes.IgnoreQueryFilters().AsNoTracking()
                 .Where(m => m.TenantId == access.TenantId && m.Email == from.ToLowerInvariant()).Select(m => m.Name).FirstOrDefaultAsync(ct);
+            shared ??= await SenderPolicy.Delegated(db, access).Where(d => d.Email == from.ToLowerInvariant()).Select(d => d.Name).FirstOrDefaultAsync(ct);
             if (shared is not null)
             {
                 return shared;
@@ -598,6 +600,23 @@ public sealed class SenderPolicy(BlueMailDbContext db)
 {
     public sealed record FromOption(string Address, string Name, string Kind);
 
+    /// <summary>Set by name: a query goes on filtering it in SQL, which it cannot after a constructor.</summary>
+    public sealed class DelegatedAddress
+    {
+        public required string Email { get; init; }
+        public required string Name { get; init; }
+        public bool CanSendAs { get; init; }
+        public bool CanSendOnBehalf { get; init; }
+    }
+
+    /// <summary>Colleagues whose mailbox the caller was given rights to (P-MAIL-19), while it is in use; only their main address.</summary>
+    public static IQueryable<DelegatedAddress> Delegated(BlueMailDbContext db, MailboxAccess access) =>
+        from d in db.MailboxDelegates.IgnoreQueryFilters()
+        join u in db.Users.IgnoreQueryFilters() on d.OwnerUserId equals u.Id
+        where d.TenantId == access.TenantId && d.UserId == access.ActorUserId && d.DeletedAt == null && u.DeletedAt == null
+              && db.Mailboxes.IgnoreQueryFilters().Any(b => b.TenantId == access.TenantId && b.OwnerId == u.Id && b.OwnerKind == MailboxOwnerKind.User && b.LockedAt == null && b.DeletedAt == null)
+        select new DelegatedAddress { Email = u.PrimaryEmail, Name = u.DisplayName, CanSendAs = d.CanSendAs, CanSendOnBehalf = d.CanSendOnBehalf };
+
     public async Task<IReadOnlyList<FromOption>> OptionsAsync(MailboxAccess access, CancellationToken ct)
     {
         var user = await db.Users.IgnoreQueryFilters().AsNoTracking().Where(u => u.Id == access.ActorUserId && u.TenantId == access.TenantId)
@@ -621,12 +640,20 @@ public sealed class SenderPolicy(BlueMailDbContext db)
                                    && !db.Mailboxes.IgnoreQueryFilters().Any(b => b.TenantId == access.TenantId && b.OwnerId == s.Id && b.OwnerKind == MailboxOwnerKind.Shared && b.LockedAt != null && b.DeletedAt == null)
                              orderby s.Email
                              select new FromOption(s.Email, s.Name, "onBehalf")).AsNoTracking().ToListAsync(ct));
+        // The same rights on a colleague's mailbox: From is the colleague.
+        list.AddRange((await Delegated(db, access).AsNoTracking().ToListAsync(ct)).Where(d => d.CanSendAs || d.CanSendOnBehalf).OrderBy(d => d.Email, StringComparer.Ordinal)
+            .Select(d => new FromOption(d.Email, d.Name, d.CanSendAs ? "shared" : "onBehalf")));
         // The first one is the default. In an open shared mailbox that is its address, as in Outlook: new mail, and answers to mail that
         // came through a group, left from there in the person's own name (BUG-680).
         var open = await (from b in db.Mailboxes.IgnoreQueryFilters()
                           join s in db.SharedMailboxes.IgnoreQueryFilters() on b.OwnerId equals s.Id
                           where b.TenantId == access.TenantId && b.Id == access.MailboxId && b.OwnerKind == MailboxOwnerKind.Shared
                           select s.Email).FirstOrDefaultAsync(ct);
+        if (access.Delegated)
+        {
+            open = await db.Users.IgnoreQueryFilters().Where(u => u.Id == access.PersonId).Select(u => u.PrimaryEmail).FirstOrDefaultAsync(ct);
+        }
+
         return open is null ? list : [.. list.OrderBy(o => o.Address.Equals(open, StringComparison.OrdinalIgnoreCase) ? 0 : 1)];
     }
 

@@ -232,7 +232,20 @@ public sealed class BlueIdDirectoryMirror(BlueMailDbContext db, KeyService keys,
             person.Status = UserStatus.Suspended;
             person.DeletedAt = DateTimeOffset.UtcNow;
             person.SecurityStamp = Guid.NewGuid().ToString("N");
-            if (ownerSub is not null && BlueIdKeys.Of(ownerSub) is var owner && owner != id
+            // Who was let into the person's mailbox goes on with the shared one (P-MAIL-19); the person's own access elsewhere ends.
+            var delegates = await db.MailboxDelegates.IgnoreQueryFilters().AsNoTracking().Where(x => x.TenantId == tenantId && x.OwnerUserId == id && x.DeletedAt == null).ToListAsync(ct);
+            var newOwner = ownerSub is null ? (Guid?)null : BlueIdKeys.Of(ownerSub);
+            foreach (var d in delegates)
+            {
+                var also = d.UserId == newOwner; // the owner at BlueID gets full access below
+                db.SharedMailboxMembers.Add(new SharedMailboxMember
+                {
+                    TenantId = tenantId, SharedMailboxId = id, UserId = d.UserId, CanRead = d.CanRead || also, CanSendAs = d.CanSendAs || also, CanSendOnBehalf = d.CanSendOnBehalf,
+                });
+            }
+
+            await db.MailboxDelegates.IgnoreQueryFilters().Where(x => x.TenantId == tenantId && (x.OwnerUserId == id || x.UserId == id)).ExecuteDeleteAsync(ct);
+            if (newOwner is { } owner && owner != id && delegates.All(d => d.UserId != owner)
                 && await db.Users.IgnoreQueryFilters().AnyAsync(u => u.Id == owner && u.TenantId == tenantId && u.DeletedAt == null, ct)
                 && !await db.SharedMailboxMembers.IgnoreQueryFilters().AnyAsync(x => x.SharedMailboxId == id && x.UserId == owner, ct))
             {

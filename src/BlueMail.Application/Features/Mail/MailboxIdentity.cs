@@ -7,12 +7,17 @@ namespace BlueMail.Application.Features.Mail;
 
 /// <summary>
 /// Who a mailbox is when the system writes for it (an unsubscribe mail, a read receipt): its owner for a personal mailbox, the
-/// shared mailbox itself for a shared one. A member's own address never answers for a shared mailbox: that tells a stranger
+/// shared mailbox itself for a shared one. A colleague let into someone's mailbox writes for its owner. A member's own address never answers for a shared mailbox: that tells a stranger
 /// who reads it (BUG-205).
 /// </summary>
 public static class MailboxIdentity
 {
-    public sealed record Identity(string Name, string Email, bool Shared);
+    /// <param name="Shared">Not the reader's own: a shared mailbox, or a colleague's.</param>
+    public sealed record Identity(string Name, string Email, bool Shared)
+    {
+        /// <summary>Every address that means this mailbox.</summary>
+        public IReadOnlyList<string> Addresses { get; init; } = [Email];
+    }
 
     public static async Task<Identity> OfAsync(BlueMailDbContext db, MailboxAccess access, CancellationToken ct)
     {
@@ -21,8 +26,11 @@ public static class MailboxIdentity
         if (box.OwnerKind == MailboxOwnerKind.User)
         {
             var user = await db.Users.IgnoreQueryFilters().AsNoTracking().Where(u => u.TenantId == access.TenantId && u.Id == box.OwnerId)
-                .Select(u => new { u.DisplayName, u.PrimaryEmail }).FirstAsync(ct);
-            return new Identity(user.DisplayName, user.PrimaryEmail, false);
+                .FirstAsync(ct);
+            return new Identity(user.DisplayName, user.PrimaryEmail, access.Delegated)
+            {
+                Addresses = [.. await PersonalAddressesAsync(db, user, ct)],
+            };
         }
 
         var shared = await db.SharedMailboxes.IgnoreQueryFilters().AsNoTracking().Where(s => s.TenantId == access.TenantId && s.Id == box.OwnerId)
@@ -38,7 +46,7 @@ public static class MailboxIdentity
     {
         var identity = await OfAsync(db, access, ct);
         return identity.Shared
-            ? new HashSet<string>([identity.Email], StringComparer.OrdinalIgnoreCase)
+            ? identity.Addresses.ToHashSet(StringComparer.OrdinalIgnoreCase)
             : (await new Sending.SenderPolicy(db).OptionsAsync(access, ct)).Select(o => o.Address).ToHashSet(StringComparer.OrdinalIgnoreCase);
     }
 

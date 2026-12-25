@@ -675,6 +675,54 @@ public class CalendarTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task An_assistant_opens_a_colleagues_mailbox_and_answers_a_meeting_for_them()
+    {
+        // P-MAIL-19: what an administrator lets a person do with a colleague's own mailbox, and nothing more.
+        using var lucas = await Client("lucas@acme.test");
+        using var priya = await Client("priya@acme.test");
+        using var david = await Client("david@acme.test");
+        var tag = Guid.NewGuid().ToString("N")[..6];
+        var title = "Họp ban " + tag;
+        var start = new DateTimeOffset(2027, 5, 18, 9, 0, 0, TimeSpan.Zero);
+        await Data(await lucas.PostAsJsonAsync("/api/v1/calendar/events", new
+        {
+            summary = title, start, end = start.AddHours(1), allDay = false, timeZone = "UTC", attendees = new[] { new { name = "Priya", address = "priya@acme.test" } },
+        }));
+        var box = (await Data(await priya.GetAsync("/api/v1/mail/mailboxes")))[0].GetProperty("id").GetGuid();
+        var invite = await LatestMessage(priya, "Invitation: " + title);
+        async Task<HttpStatusCode> Opens() => (await david.GetAsync($"/api/v1/mail/messages/{invite}/invite?mailboxId={box}")).StatusCode;
+        const string who = "(SELECT id FROM identity.users WHERE primary_email = '{0}')";
+        var (owner, assistant) = (who.Replace("{0}", "priya@acme.test", StringComparison.Ordinal), who.Replace("{0}", "david@acme.test", StringComparison.Ordinal));
+        try
+        {
+            (await Opens()).Should().Be(HttpStatusCode.NotFound, "nobody let David in");
+            await stack.SqlAsync($"INSERT INTO identity.mailbox_delegates (owner_user_id, user_id, can_read, can_send_as, can_send_on_behalf, tenant_id) SELECT id, {assistant}, true, false, false, tenant_id FROM identity.users WHERE primary_email = 'priya@acme.test'");
+            (await Opens()).Should().Be(HttpStatusCode.OK);
+            (await Data(await david.GetAsync("/api/v1/mail/mailboxes"))).EnumerateArray().Single(b => b.GetProperty("id").GetGuid() == box).GetProperty("kind").GetString().Should().Be("delegated");
+            (await david.PostAsJsonAsync($"/api/v1/mail/messages/{invite}/invite/respond?mailboxId={box}", new { response = "ACCEPTED" })).StatusCode
+                .Should().Be(HttpStatusCode.Forbidden, "reading is not answering in someone's name");
+
+            await stack.SqlAsync($"UPDATE identity.mailbox_delegates SET can_send_as = true WHERE owner_user_id = {owner}");
+            var card = await Data(await david.PostAsJsonAsync($"/api/v1/mail/messages/{invite}/invite/respond?mailboxId={box}", new { response = "ACCEPTED" }));
+            card.GetProperty("myResponse").GetString().Should().Be("ACCEPTED");
+            async Task<string?> Mine(HttpClient c) => (await Data(await c.GetAsync(Range(start, start.AddDays(1))))).EnumerateArray()
+                .Where(e => e.GetProperty("summary").GetString() == title).Select(e => e.GetProperty("myResponse").GetString()).SingleOrDefault();
+            (await Mine(priya), await Mine(david)).Should().Be(("ACCEPTED", null), "the meeting is Priya's, in Priya's calendar");
+            (await Data(await lucas.GetAsync(Range(start, start.AddDays(1))))).EnumerateArray().Single(e => e.GetProperty("summary").GetString() == title)
+                .GetProperty("attendees").EnumerateArray().Single(a => a.GetProperty("address").GetString() == "priya@acme.test").GetProperty("response").GetString()
+                .Should().Be("ACCEPTED", "the answer is Priya's");
+
+            await stack.SqlAsync($"UPDATE mail.mailboxes SET locked_at = now() WHERE owner_id = {owner}");
+            (await Opens()).Should().Be(HttpStatusCode.NotFound, "a mailbox its owner may not use is closed to others too");
+            (await Data(await david.GetAsync("/api/v1/mail/mailboxes"))).EnumerateArray().Should().NotContain(b => b.GetProperty("id").GetGuid() == box);
+        }
+        finally
+        {
+            await stack.SqlAsync($"UPDATE mail.mailboxes SET locked_at = NULL WHERE owner_id = {owner}; DELETE FROM identity.mailbox_delegates WHERE owner_user_id = {owner}");
+        }
+    }
+
+    [Fact]
     public async Task Tasks_and_shares_go_to_colleagues_who_can_open_them_also_by_an_alias()
     {
         // BUG-745: a task given to someone without a mailbox here was never seen by anybody, and a colleague's alias was "not found".

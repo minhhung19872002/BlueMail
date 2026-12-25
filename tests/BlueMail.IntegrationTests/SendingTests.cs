@@ -2136,6 +2136,72 @@ public class SendingTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task An_assistant_sends_for_a_colleague_only_as_far_as_allowed()
+    {
+        // P-MAIL-19, with the same rules as a shared mailbox: "on behalf" names the assistant in Sender, "send as" does not.
+        var tag = Guid.NewGuid().ToString("N")[..6];
+        using var david = await Client("david@acme.test");
+        var boss = await Db(db => db.Users.IgnoreQueryFilters().AsNoTracking().SingleAsync(u => u.PrimaryEmail == "sofia@acme.test"));
+        var davidId = await Db(db => db.Users.IgnoreQueryFilters().Where(u => u.PrimaryEmail == "david@acme.test").Select(u => u.Id).SingleAsync());
+        var box = await Db(db => db.Mailboxes.IgnoreQueryFilters().Where(b => b.OwnerId == boss.Id).Select(b => b.Id).SingleAsync());
+        Task Grant(bool sendAs, bool onBehalf) => Db(db => db.MailboxDelegates.IgnoreQueryFilters().Where(x => x.OwnerUserId == boss.Id)
+            .ExecuteUpdateAsync(x => x.SetProperty(d => d.CanSendAs, sendAs).SetProperty(d => d.CanSendOnBehalf, onBehalf)));
+        async Task<List<(string Address, string Kind)>> Options(string query = "") => (await Data(await david.GetAsync("/api/v1/mail/compose/from-options" + query))).EnumerateArray()
+            .Select(o => (o.GetProperty("address").GetString()!, o.GetProperty("kind").GetString()!)).ToList();
+        async Task<string> Send(string subject)
+        {
+            var d = await SaveDraft(david, new { from = boss.PrimaryEmail, to = new[] { new { address = "amara@acme.test" } }, subject, html = "<p>x</p>", attachments = Array.Empty<object>() });
+            var id = (await Data(await david.PostAsJsonAsync($"/api/v1/mail/drafts/{d}/send", new { }))).GetProperty("outgoingId").GetGuid();
+            await MakeDue(id);
+            await Dispatcher.RunOnceAsync(default);
+            var rfcId = (await Db(db => db.Outgoing.IgnoreQueryFilters().AsNoTracking().SingleAsync(o => o.Id == id))).RfcMessageId.Trim('<', '>');
+            var (tenant, mailbox, message) = await Db(db => (from m in db.Messages.IgnoreQueryFilters()
+                                                              join b in db.Mailboxes.IgnoreQueryFilters() on m.MailboxId equals b.Id
+                                                              join u in db.Users.IgnoreQueryFilters() on b.OwnerId equals u.Id
+                                                              where u.PrimaryEmail == "amara@acme.test" && m.RfcMessageId == rfcId
+                                                              select new ValueTuple<Guid, Guid, Guid>(m.TenantId, m.MailboxId, m.Id)).SingleAsync());
+            await using var scope = stack.ApiScope();
+            using var raw = new MemoryStream();
+            (await scope.ServiceProvider.GetRequiredService<PgMailStore>().CopyRawAsync(PgMailStore.SystemAccess(tenant, mailbox), message, raw)).Should().BeTrue();
+            return Encoding.UTF8.GetString(raw.ToArray());
+        }
+
+        async Task<int> Program(string headers)
+        {
+            await using var scope = stack.BlueIdApi.Services.CreateAsyncScope();
+            var submit = ActivatorUtilities.CreateInstance<RawSubmission>(scope.ServiceProvider);
+            var login = new BlueMail.Application.Features.MailAccess.MailLogin(davidId, boss.TenantId, "david@acme.test", "", null, null);
+            return (await submit.SubmitAsync(login, ["amara@acme.test"], new MemoryStream(Encoding.ASCII.GetBytes(
+                headers + $"To: amara@acme.test\r\nSubject: p {tag}\r\nMessage-ID: <{Guid.NewGuid():N}@acme.test>\r\n\r\nx\r\n")), CancellationToken.None)).Code;
+        }
+
+        (await Options()).Should().NotContain(o => o.Address == boss.PrimaryEmail);
+        (await Program($"From: {boss.PrimaryEmail}\r\n")).Should().Be(550);
+        await Db(async db =>
+        {
+            db.MailboxDelegates.Add(new BlueMail.Domain.Identity.MailboxDelegate { TenantId = boss.TenantId, OwnerUserId = boss.Id, UserId = davidId, CanRead = true });
+            return await db.SaveChangesAsync();
+        });
+        try
+        {
+            (await Options()).Should().NotContain(o => o.Address == boss.PrimaryEmail, "reading is not sending");
+            await Grant(false, true);
+            (await Options()).Should().Contain((boss.PrimaryEmail, "onBehalf"));
+            (await Send("Behalf " + tag)).Should().Contain("Sender: ").And.Contain("david@acme.test");
+            (await Program($"From: {boss.PrimaryEmail}\r\n"), await Program($"From: {boss.PrimaryEmail}\r\nSender: david@acme.test\r\n")).Should().Be((550, 250));
+
+            await Grant(true, false);
+            (await Options())[0].Address.Should().Be("david@acme.test");
+            (await Options($"?mailboxId={box}"))[0].Should().Be((boss.PrimaryEmail, "shared"), "new mail in the opened mailbox starts from its address");
+            (await Send("As " + tag)).Should().Contain($"<{boss.PrimaryEmail}>").And.Contain("?B?" + Convert.ToBase64String(Encoding.UTF8.GetBytes(boss.DisplayName)) + "?=").And.NotContain("david@acme.test");
+        }
+        finally
+        {
+            await Db(db => db.MailboxDelegates.IgnoreQueryFilters().Where(x => x.OwnerUserId == boss.Id).ExecuteDeleteAsync());
+        }
+    }
+
+    [Fact]
     public async Task What_an_administrator_sets_for_a_shared_mailbox_acts()
     {
         // P-MAIL-21: forwarding, the automatic reply, copies of what members send with its address, and mail programs.

@@ -20,6 +20,7 @@
 - Sau BUG-250..258: fuzz `smtp` 60 giây (seed 20261221), `imap` và `dkim` 90 giây (seed 20261222) sạch; interop DKIM với dkimpy 10/10.
 - Fuzz 17 đích × 240 giây với seed 20261221 sạch (2026-12-21, sau BUG-360..366, gồm MX đổi thứ tự feedback).
 - Fuzz 17 đích × 30 giây với seed 20261220 sạch (2026-12-20); e2e đủ bộ (trừ org-apps, migration-real) xanh ở 1366/375 px sau react-router 7.
+- P-MAIL-19: quản trị viên cho người khác mở hộp thư của một người, gửi như người đó hoặc gửi thay mặt (thẻ người dùng ở BlueAdmin); trợ lý trả lời thư mời họp thay cho sếp thì vào lịch của sếp.
 - P-MAIL-21: thẻ của hộp thư dùng chung có chuyển tiếp, trả lời tự động, lưu thư đã gửi vào hộp dùng chung, và công tắc chương trình thư.
 - BUG-746: trả lời tự động do quản trị viên bật ở thẻ trả lời mọi người từ lúc bật, không theo ngày cũ của người đó.
 - BUG-745: giao việc và chia sẻ báo rõ khi người nhận không có hộp thư ở BlueMail, và nhận bí danh của đồng nghiệp.

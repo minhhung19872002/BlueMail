@@ -224,9 +224,10 @@ public sealed partial class Invites(PgMailStore store, BlueMailDbContext db, Sys
         }
 
         // In a shared mailbox "me" is the shared mailbox: an answer never goes out from the member's own address (BUG-205).
+        // A colleague let into someone's mailbox answers for its owner, in the owner's calendar (MailboxAccess.PersonId).
         // In one's own mailbox it is the person, not a shared mailbox they may send as that is invited too (BUG-686).
         var identity = await Mail.MailboxIdentity.OfAsync(db, access, ct);
-        var mine = (identity.Shared ? [identity.Email] : await Mail.MailboxIdentity.SelfAddressesAsync(db, access, ct)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var mine = (identity.Shared ? identity.Addresses : await Mail.MailboxIdentity.SelfAddressesAsync(db, access, ct)).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var sender = await VerifiedSenderAsync(access.TenantId, m.From?.Address, m.AuthResults, ct);
         if (e.Method is "REPLY" or "COUNTER" or "REFRESH")
         {
@@ -245,7 +246,7 @@ public sealed partial class Invites(PgMailStore store, BlueMailDbContext db, Sys
             || (a.FileName?.EndsWith(".ics", StringComparison.OrdinalIgnoreCase) ?? false));
 
     public Task ApplyToCalendarAsync(MailboxAccess access, CalendarEvent e, string? sender, CancellationToken ct, bool opened = false) =>
-        calendars.ApplyFromMailAsync(access.TenantId, access.ActorUserId, e, sender, ct, opened);
+        calendars.ApplyFromMailAsync(access.TenantId, access.PersonId, e, sender, ct, opened);
 
     /// <summary>Marks a COUNTER the organizer turned down (an IMAP keyword on that message, with \Answered).</summary>
     public const string ProposalDeclinedKeyword = "$ProposalDeclined";
@@ -254,7 +255,7 @@ public sealed partial class Invites(PgMailStore store, BlueMailDbContext db, Sys
     {
         if (e.Method == "DECLINECOUNTER" && e.Summary is null
             && await db.CalendarItems.IgnoreQueryFilters().AsNoTracking()
-                .FirstOrDefaultAsync(x => x.TenantId == access.TenantId && x.UserId == access.ActorUserId && x.Uid == e.Uid && x.DeletedAt == null, ct) is { } mineItem)
+                .FirstOrDefaultAsync(x => x.TenantId == access.TenantId && x.UserId == access.PersonId && x.Uid == e.Uid && x.DeletedAt == null, ct) is { } mineItem)
         {
             // A DECLINECOUNTER names only the meeting (RFC 5546 3.2.8): show it as it stands in my calendar, at the meeting I proposed to move.
             var at = e.RecurrenceAt ?? mineItem.StartAt;
@@ -283,7 +284,7 @@ public sealed partial class Invites(PgMailStore store, BlueMailDbContext db, Sys
             // A proposal for one occurrence is accepted when the event split off for it sits at the proposed time.
             var uid = e.RecurrenceAt is { } occ ? SplitUid(e.Uid, occ) : e.Uid;
             var item = await db.CalendarItems.IgnoreQueryFilters().AsNoTracking()
-                .FirstOrDefaultAsync(x => x.TenantId == access.TenantId && x.UserId == access.ActorUserId && x.Uid == uid && x.IsOrganizer && x.DeletedAt == null, ct);
+                .FirstOrDefaultAsync(x => x.TenantId == access.TenantId && x.UserId == access.PersonId && x.Uid == uid && x.IsOrganizer && x.DeletedAt == null, ct);
             accepted = item is not null && e.Start is { } ps && item.StartAt == ps.ToUniversalTime() && (e.End is null || item.EndAt == e.End.Value.ToUniversalTime());
         }
 
@@ -314,7 +315,7 @@ public sealed partial class Invites(PgMailStore store, BlueMailDbContext db, Sys
             .AnyAsync(x => x.Id == messageId && x.TenantId == access.TenantId && x.MailboxId == access.MailboxId && x.Keywords.Contains(ProposalDeclinedKeyword), ct);
         if (!done)
         {
-            var user = await db.Users.IgnoreQueryFilters().AsNoTracking().FirstAsync(u => u.Id == access.ActorUserId, ct);
+            var user = await db.Users.IgnoreQueryFilters().AsNoTracking().FirstAsync(u => u.Id == access.PersonId, ct);
             var name = o.Name ?? user.DisplayName;
             var culture = CultureInfo.GetCultureInfo(user.Locale ?? "en");
             var args = new Dictionary<string, object?> { ["name"] = name, ["summary"] = e.Summary ?? "" };
@@ -353,7 +354,7 @@ public sealed partial class Invites(PgMailStore store, BlueMailDbContext db, Sys
         }
 
         var item = await db.CalendarItems.IgnoreQueryFilters()
-            .FirstOrDefaultAsync(x => x.TenantId == access.TenantId && x.UserId == access.ActorUserId && x.Uid == e.Uid && x.IsOrganizer && x.DeletedAt == null, ct)
+            .FirstOrDefaultAsync(x => x.TenantId == access.TenantId && x.UserId == access.PersonId && x.Uid == e.Uid && x.IsOrganizer && x.DeletedAt == null, ct)
             ?? throw AppException.NotFound("event_not_found");
         if (e.Attendees.FirstOrDefault() is not { } proposer
             || !Calendars.People(item.Attendees).Any(p => p.Address.Equals(proposer.Address, StringComparison.OrdinalIgnoreCase)))
@@ -389,7 +390,7 @@ public sealed partial class Invites(PgMailStore store, BlueMailDbContext db, Sys
                 await Calendars.ChangePeopleAsync(db, item, now => Calendars.WithRooms(now, answered, roomAddresses), ct);
             }
 
-            var organizer = await db.Users.IgnoreQueryFilters().AsNoTracking().FirstAsync(u => u.Id == access.ActorUserId, ct);
+            var organizer = await db.Users.IgnoreQueryFilters().AsNoTracking().FirstAsync(u => u.Id == access.PersonId, ct);
             await calendars.SendAsync(organizer, item, "REQUEST", people.Where(p => !roomAddresses.Contains(p.Address)).ToList(), ct);
         }
 
@@ -403,10 +404,10 @@ public sealed partial class Invites(PgMailStore store, BlueMailDbContext db, Sys
     private async Task SplitOccurrenceAsync(MailboxAccess access, CalendarItem series, DateTimeOffset occurrence, DateTimeOffset start, DateTimeOffset end,
         CancellationToken ct)
     {
-        var organizer = await db.Users.IgnoreQueryFilters().AsNoTracking().FirstAsync(u => u.Id == access.ActorUserId, ct);
+        var organizer = await db.Users.IgnoreQueryFilters().AsNoTracking().FirstAsync(u => u.Id == access.PersonId, ct);
         var uid = SplitUid(series.Uid, occurrence);
         var split = await db.CalendarItems.IgnoreQueryFilters()
-            .FirstOrDefaultAsync(x => x.TenantId == access.TenantId && x.UserId == access.ActorUserId && x.Uid == uid && x.DeletedAt == null, ct);
+            .FirstOrDefaultAsync(x => x.TenantId == access.TenantId && x.UserId == access.PersonId && x.Uid == uid && x.DeletedAt == null, ct);
         await using var tx = await db.Database.BeginTransactionAsync(ct); // out of the series and a meeting of its own: both or neither
         if (split is null)
         {
@@ -505,7 +506,7 @@ public sealed partial class Invites(PgMailStore store, BlueMailDbContext db, Sys
 
         // Yes / Maybe put it in the calendar; No hides it there. Before the answer is kept: one refused here replaced the answer to the
         // meeting as it stands (BUG-728).
-        await calendars.SaveAnsweredAsync(access.TenantId, access.ActorUserId, e, response, ct);
+        await calendars.SaveAnsweredAsync(access.TenantId, access.PersonId, e, response, ct);
         await SaveAsync(access, e, response, ct);
         if (sendReply)
         {
@@ -593,7 +594,7 @@ public sealed partial class Invites(PgMailStore store, BlueMailDbContext db, Sys
         // Answer as the address that was invited, when it is one of mine; otherwise as the address the mail came to.
         var invited = e.Attendees.FirstOrDefault(a => mine.Contains(a.Address));
         var fromAddress = invited?.Address ?? m?.To.Concat(m.Cc).Select(a => a.Address).FirstOrDefault(mine.Contains);
-        var user = await db.Users.IgnoreQueryFilters().AsNoTracking().FirstAsync(u => u.Id == access.ActorUserId, ct);
+        var user = await db.Users.IgnoreQueryFilters().AsNoTracking().FirstAsync(u => u.Id == access.PersonId, ct);
         fromAddress ??= mine.Contains(user.PrimaryEmail) ? user.PrimaryEmail : mine.First();
         var name = invited?.Name ?? user.DisplayName;
         var culture = CultureInfo.GetCultureInfo(user.Locale ?? "en");

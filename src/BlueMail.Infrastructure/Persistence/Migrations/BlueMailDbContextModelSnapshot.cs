@@ -1884,6 +1884,76 @@ namespace BlueMail.Infrastructure.Persistence.Migrations
                     b.ToTable("login_events", "identity");
                 });
 
+            modelBuilder.Entity("BlueMail.Domain.Identity.MailboxDelegate", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("id")
+                        .HasDefaultValueSql("gen_random_uuid()");
+
+                    b.Property<bool>("CanRead")
+                        .HasColumnType("boolean")
+                        .HasColumnName("can_read");
+
+                    b.Property<bool>("CanSendAs")
+                        .HasColumnType("boolean")
+                        .HasColumnName("can_send_as");
+
+                    b.Property<bool>("CanSendOnBehalf")
+                        .HasColumnType("boolean")
+                        .HasColumnName("can_send_on_behalf");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at")
+                        .HasDefaultValueSql("now()");
+
+                    b.Property<Guid?>("CreatedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("created_by");
+
+                    b.Property<DateTimeOffset?>("DeletedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("deleted_at");
+
+                    b.Property<Guid>("OwnerUserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("owner_user_id");
+
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("tenant_id");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at")
+                        .HasDefaultValueSql("now()");
+
+                    b.Property<Guid?>("UpdatedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("updated_by");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("user_id");
+
+                    b.HasKey("Id")
+                        .HasName("pk_mailbox_delegates");
+
+                    b.HasIndex("UserId")
+                        .HasDatabaseName("ix_mailbox_delegates_user_id");
+
+                    b.HasIndex("OwnerUserId", "UserId")
+                        .IsUnique()
+                        .HasDatabaseName("ix_mailbox_delegates_owner_user_id_user_id")
+                        .HasFilter("deleted_at IS NULL");
+
+                    b.ToTable("mailbox_delegates", "identity");
+                });
+
             modelBuilder.Entity("BlueMail.Domain.Identity.OrgContact", b =>
                 {
                     b.Property<Guid>("Id")
@@ -7596,6 +7666,23 @@ namespace BlueMail.Infrastructure.Persistence.Migrations
                         .HasForeignKey("UserId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .HasConstraintName("fk_group_members_users_user_id");
+                });
+
+            modelBuilder.Entity("BlueMail.Domain.Identity.MailboxDelegate", b =>
+                {
+                    b.HasOne("BlueMail.Domain.Identity.User", null)
+                        .WithMany()
+                        .HasForeignKey("OwnerUserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_mailbox_delegates_users_owner_user_id");
+
+                    b.HasOne("BlueMail.Domain.Identity.User", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_mailbox_delegates_users_user_id");
                 });
 
             modelBuilder.Entity("BlueMail.Domain.Identity.OrgUnit", b =>

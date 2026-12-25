@@ -98,7 +98,7 @@ public sealed class AnswerReadReceiptHandler(MailboxOpener opener, PgMailStore s
     private async Task<ReadReceiptResult> SendAsync(MailboxAccess access, MessageView m, string to, List<string> mine, bool automatic, CancellationToken ct)
     {
         // As the address the mail came to, when it is one of mine (like an invitation answer).
-        // A shared mailbox answers as itself, never from the member's own address (BUG-205).
+        // A shared mailbox (or a colleague's) answers as itself, never from the member's own address (BUG-205).
         var identity = await MailboxIdentity.OfAsync(db, access, ct);
         var from = identity.Shared ? identity.Email
             : m.To.Concat(m.Cc).Select(a => a.Address).FirstOrDefault(a => mine.Contains(a, StringComparer.OrdinalIgnoreCase)) ?? mine[0];

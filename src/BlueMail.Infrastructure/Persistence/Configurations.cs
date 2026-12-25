@@ -176,8 +176,17 @@ internal sealed class OrgContactConfig : IEntityTypeConfiguration<OrgContact>
     }
 }
 
-internal sealed class SharedMailboxConfig : IEntityTypeConfiguration<SharedMailbox>, IEntityTypeConfiguration<SharedMailboxMember>
+internal sealed class SharedMailboxConfig : IEntityTypeConfiguration<SharedMailbox>, IEntityTypeConfiguration<SharedMailboxMember>, IEntityTypeConfiguration<MailboxDelegate>
 {
+    public void Configure(EntityTypeBuilder<MailboxDelegate> b)
+    {
+        b.ToTable("mailbox_delegates", "identity");
+        b.HasIndex(x => new { x.OwnerUserId, x.UserId }).IsUnique().HasFilter(Sql.NotDeleted);
+        b.HasIndex(x => x.UserId);
+        b.HasOne<User>().WithMany().HasForeignKey(x => x.OwnerUserId).OnDelete(DeleteBehavior.Cascade);
+        b.HasOne<User>().WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Cascade);
+    }
+
     public void Configure(EntityTypeBuilder<SharedMailbox> b)
     {
         b.ToTable("shared_mailboxes", "identity");

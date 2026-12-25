@@ -21,8 +21,9 @@ public enum MailboxRights
 /// </summary>
 public sealed class MailboxAccess
 {
-    internal MailboxAccess(Guid tenantId, Guid mailboxId, Guid actorUserId, MailboxRights rights)
+    internal MailboxAccess(Guid tenantId, Guid mailboxId, Guid actorUserId, MailboxRights rights, Guid? personId = null)
     {
+        PersonId = personId ?? actorUserId;
         TenantId = tenantId;
         MailboxId = mailboxId;
         ActorUserId = actorUserId;
@@ -32,6 +33,16 @@ public sealed class MailboxAccess
     public Guid TenantId { get; }
     public Guid MailboxId { get; }
     public Guid ActorUserId { get; }
+
+    /// <summary>
+    /// Whose calendar and answers go with this mailbox: its owner when a colleague they gave access to opened it (P-MAIL-19), otherwise
+    /// the one who acts. A shared mailbox has no person: there it is the member.
+    /// </summary>
+    public Guid PersonId { get; }
+
+    /// <summary>Someone else's own mailbox, opened with the access an administrator gave.</summary>
+    public bool Delegated => PersonId != ActorUserId;
+
     public MailboxRights Rights { get; }
 
     public void Require(MailboxRights needed)

@@ -68,20 +68,23 @@ public sealed partial class PgMailStore(BlueMailDbContext db, BlobStore blobs, I
 
         var target = await db.Mailboxes.IgnoreQueryFilters()
             .Where(m => m.Id == mailboxId && m.TenantId == tenantId && m.DeletedAt == null)
-            .Select(m => new { m.Id, m.OwnerId, m.OwnerKind })
+            .Select(m => new { m.Id, m.OwnerId, m.OwnerKind, m.LockedAt })
             .FirstOrDefaultAsync(ct) ?? throw new MailboxAccessDeniedException();
 
-        if (target.OwnerKind == MailboxOwnerKind.User)
+        var personal = target.OwnerKind == MailboxOwnerKind.User;
+        if (personal && target.OwnerId == userId)
         {
-            return target.OwnerId == userId
-                ? new MailboxAccess(tenantId, target.Id, userId, MailboxRights.Owner)
-                : throw new MailboxAccessDeniedException();
+            return new MailboxAccess(tenantId, target.Id, userId, MailboxRights.Owner);
         }
 
-        var grant = await db.SharedMailboxMembers.IgnoreQueryFilters()
-            .Where(g => g.TenantId == tenantId && g.SharedMailboxId == target.OwnerId && g.UserId == userId && g.DeletedAt == null)
-            .Select(g => new { g.CanRead, g.CanSendAs, g.CanSendOnBehalf })
-            .FirstOrDefaultAsync(ct) ?? throw new MailboxAccessDeniedException();
+        // A colleague an administrator let in (P-MAIL-19); a mailbox its owner may not use (locked) is closed to them too.
+        var grant = (personal
+            ? target.LockedAt is not null ? null : await db.MailboxDelegates.IgnoreQueryFilters()
+                .Where(g => g.TenantId == tenantId && g.OwnerUserId == target.OwnerId && g.UserId == userId && g.DeletedAt == null)
+                .Select(g => new { g.CanRead, g.CanSendAs, g.CanSendOnBehalf }).FirstOrDefaultAsync(ct)
+            : await db.SharedMailboxMembers.IgnoreQueryFilters()
+                .Where(g => g.TenantId == tenantId && g.SharedMailboxId == target.OwnerId && g.UserId == userId && g.DeletedAt == null)
+                .Select(g => new { g.CanRead, g.CanSendAs, g.CanSendOnBehalf }).FirstOrDefaultAsync(ct)) ?? throw new MailboxAccessDeniedException();
 
         var rights = MailboxRights.None;
         if (grant.CanRead)
@@ -99,7 +102,7 @@ public sealed partial class PgMailStore(BlueMailDbContext db, BlobStore blobs, I
             rights |= MailboxRights.SendOnBehalf;
         }
 
-        return rights == MailboxRights.None ? throw new MailboxAccessDeniedException() : new MailboxAccess(tenantId, target.Id, userId, rights);
+        return rights == MailboxRights.None ? throw new MailboxAccessDeniedException() : new MailboxAccess(tenantId, target.Id, userId, rights, personal ? target.OwnerId : null);
     }
 
     public async Task<IReadOnlyList<LabelSummary>> GetLabelsAsync(MailboxAccess access, CancellationToken ct = default)

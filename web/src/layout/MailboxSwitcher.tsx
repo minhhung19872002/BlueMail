@@ -10,12 +10,13 @@ export interface MyMailbox {
   id: string;
   email: string;
   name: string;
-  kind: "own" | "shared";
+  /** "delegated": a colleague's own mailbox an administrator gave access to. */
+  kind: "own" | "shared" | "delegated";
   canSendAs: boolean;
   canSendOnBehalf: boolean;
 }
 
-/** Switches the mail views between the user's mailbox and the shared mailboxes they were granted (Outlook: folder pane). */
+/** Switches the mail views between the user's mailbox and the shared mailboxes and colleagues' mailboxes they were granted (Outlook: folder pane). */
 export function MailboxSwitcher({ collapsed }: { collapsed: boolean }) {
   const { t } = useTranslation();
   const qc = useQueryClient();
