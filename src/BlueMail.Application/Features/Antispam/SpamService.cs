@@ -163,9 +163,10 @@ public sealed class SpamLearning(BlueMailDbContext db, PgMailStore store, BayesS
 
     private async Task LearnOneAsync(MailboxAccess access, Guid id, bool spam, CancellationToken ct)
     {
+        // The mailbox's owner, also when a colleague let in reports: the filter reads the owner's model for this mailbox (BUG-747).
         var since = DateTimeOffset.UtcNow.AddDays(-1);
         if (await db.SpamTrainings.IgnoreQueryFilters().AsNoTracking()
-                .AnyAsync(t => t.TenantId == access.TenantId && t.UserId == access.ActorUserId && t.MessageId == id && t.Spam == spam, ct))
+                .AnyAsync(t => t.TenantId == access.TenantId && t.UserId == access.PersonId && t.MessageId == id && t.Spam == spam, ct))
         {
             return;
         }
@@ -179,20 +180,20 @@ public sealed class SpamLearning(BlueMailDbContext db, PgMailStore store, BayesS
         var tokens = SpamTokens.Of(input).ToList();
         // The day's lessons are counted and added under the person's lock: reports sent at once each counted the same
         // number and together taught the organisation's model far more than a day's lessons (BUG-311).
-        await using var tx = await Common.PersonLock.BeginAsync(db, "spam-lessons", access.ActorUserId, ct);
+        await using var tx = await Common.PersonLock.BeginAsync(db, "spam-lessons", access.PersonId, ct);
         var previous = await db.SpamTrainings.IgnoreQueryFilters()
-            .FirstOrDefaultAsync(t => t.TenantId == access.TenantId && t.UserId == access.ActorUserId && t.MessageId == id, ct);
+            .FirstOrDefaultAsync(t => t.TenantId == access.TenantId && t.UserId == access.PersonId && t.MessageId == id, ct);
         if (previous?.Spam == spam)
         {
             return;
         }
 
         var toTenant = await db.SpamTrainings.IgnoreQueryFilters()
-            .CountAsync(t => t.TenantId == access.TenantId && t.UserId == access.ActorUserId && t.MessageId != id && t.TenantLearned && t.LearnedAt > since, ct)
+            .CountAsync(t => t.TenantId == access.TenantId && t.UserId == access.PersonId && t.MessageId != id && t.TenantLearned && t.LearnedAt > since, ct)
             < MaxTenantLessonsPerDay;
         if (previous is not null)
         {
-            await bayes.ApplyAsync(BayesScope.User, access.ActorUserId, tokens, previous.Spam, -1, ct);
+            await bayes.ApplyAsync(BayesScope.User, access.PersonId, tokens, previous.Spam, -1, ct);
             if (previous.TenantLearned)
             {
                 await bayes.ApplyAsync(BayesScope.Tenant, access.TenantId, tokens, previous.Spam, -1, ct);
@@ -206,11 +207,11 @@ public sealed class SpamLearning(BlueMailDbContext db, PgMailStore store, BayesS
         {
             db.SpamTrainings.Add(new SpamTraining
             {
-                TenantId = access.TenantId, UserId = access.ActorUserId, MessageId = id, Spam = spam, LearnedAt = DateTimeOffset.UtcNow, TenantLearned = toTenant,
+                TenantId = access.TenantId, UserId = access.PersonId, MessageId = id, Spam = spam, LearnedAt = DateTimeOffset.UtcNow, TenantLearned = toTenant,
             });
         }
 
-        await bayes.ApplyAsync(BayesScope.User, access.ActorUserId, tokens, spam, 1, ct);
+        await bayes.ApplyAsync(BayesScope.User, access.PersonId, tokens, spam, 1, ct);
         if (toTenant)
         {
             await bayes.ApplyAsync(BayesScope.Tenant, access.TenantId, tokens, spam, 1, ct);

@@ -199,6 +199,35 @@ public class AntispamTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task A_report_in_a_mailbox_opened_for_someone_teaches_the_owners_filter_and_not_the_helpers()
+    {
+        // BUG-747.
+        var (tenant, _, _) = await MailboxOf("yen@bluemail.test");
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        var (boss, helper) = ($"boss-{tag}@bluemail.test", $"helper-{tag}@bluemail.test");
+        var (bossId, helperId) = (await stack.SignInNewPersonAsync(tenant, boss), await stack.SignInNewPersonAsync(tenant, helper));
+        var id = await Deliver(boss, $"From: shop@d{tag}.test\nSubject: Offer\nMessage-ID: <o-{tag}@t>\n\nOffer\n");
+        var (_, box, _) = await MailboxOf(boss);
+        await Db(async db =>
+        {
+            db.MailboxDelegates.Add(new BlueMail.Domain.Identity.MailboxDelegate { TenantId = tenant, OwnerUserId = bossId, UserId = helperId, CanRead = true });
+            return await db.SaveChangesAsync();
+        });
+        var token = Tokenizer.Id($"from:d{tag}.test");
+        Task<(int Spam, int Ham)> Learnt(Guid who) => Db(async db =>
+            await db.BayesTokens.AsNoTracking().Where(t => t.Scope == (short)BayesScope.User && t.ScopeId == who && t.Token == token).Select(t => new { t.Spam, t.Ham })
+                .FirstOrDefaultAsync() is { } c ? (c.Spam, c.Ham) : (0, 0));
+        using var api = stack.BlueIdClient(stack.BlueId.UserToken(helperId.ToString(), tenant.ToString(), helper, licenses: ["mail.standard"]));
+        (await api.PostAsJsonAsync($"/api/v1/mail/actions?mailboxId={box}", new { action = "spam", messageIds = new[] { id } })).EnsureSuccessStatusCode();
+        (await Learnt(bossId), await Learnt(helperId)).Should().Be(((1, 0), (0, 0)));
+
+        // The owner disagrees: one lesson about the message, not one of each.
+        using var own = stack.BlueIdClient(stack.BlueId.UserToken(bossId.ToString(), tenant.ToString(), boss, licenses: ["mail.standard"]));
+        (await own.PostAsJsonAsync("/api/v1/mail/actions", new { action = "notSpam", messageIds = new[] { id } })).EnsureSuccessStatusCode();
+        (await Learnt(bossId), await Learnt(helperId)).Should().Be(((0, 1), (0, 0)));
+    }
+
+    [Fact]
     public async Task Reports_sent_at_once_still_teach_the_organisation_only_the_days_lessons()
     {
         // BUG-311: each report counted the day's lessons once at its start; reports sent all at once each saw the same room.
