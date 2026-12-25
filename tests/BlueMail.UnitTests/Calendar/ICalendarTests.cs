@@ -314,6 +314,25 @@ public sealed class ICalendarTests
     }
 
     [Fact]
+    public void Times_taken_out_of_a_series_move_with_it()
+    {
+        // BUG-721
+        var berlin = TimeZoneInfo.FindSystemTimeZoneById("Europe/Berlin");
+        DateTimeOffset At(int month, int day, int hour) { var t = new DateTime(2027, month, day, hour, 0, 0); return new DateTimeOffset(t, berlin.GetUtcOffset(t)); }
+        List<DateTimeOffset> Carry(DateTimeOffset was, DateTimeOffset now, string rule, params DateTimeOffset[] outside) =>
+            Recurrence.CarryExceptions(outside, was, berlin, now, RecurrenceRule.Parse(rule)!, berlin);
+
+        // Across the change to summer time (28 March).
+        Carry(At(3, 1, 9), At(3, 1, 10), "FREQ=WEEKLY;BYDAY=MO", At(3, 15, 9), At(4, 5, 9)).Should().Equal(At(3, 15, 10), At(4, 5, 10));
+        // Mondays became Tuesdays.
+        Carry(At(3, 1, 9), At(3, 2, 9), "FREQ=WEEKLY;BYDAY=TU", At(3, 15, 9)).Should().Equal(At(3, 16, 9));
+        // Every day, from a day later: the day itself stays out.
+        Carry(At(3, 1, 9), At(3, 2, 11), "FREQ=DAILY", At(3, 15, 9)).Should().Equal(At(3, 15, 11));
+        // Nothing on or near that day any more: as it was.
+        Carry(At(3, 1, 9), At(3, 1, 10), "FREQ=YEARLY", At(3, 15, 9)).Should().Equal(At(3, 15, 9));
+    }
+
+    [Fact]
     public void A_series_until_the_last_day_there_is_has_no_end()
     {
         // Some programs write "for ever" this way.

@@ -358,6 +358,7 @@ public sealed class SaveEventHandler(BlueMailDbContext db, ICurrentUser me, Cale
         }
 
         var zone = c.TimeZone ?? user.TimeZone ?? "UTC";
+        var seriesBefore = (Start: e.StartAt, Zone: CalendarLimits.SeriesZone(e.TimeZone, e.AllDay), Rule: e.RecurrenceRule);
         e.Summary = c.Summary.Trim();
         e.Location = string.IsNullOrWhiteSpace(c.Location) ? null : c.Location.Trim();
         e.Description = string.IsNullOrWhiteSpace(c.Description) ? null : c.Description.Trim();
@@ -372,6 +373,13 @@ public sealed class SaveEventHandler(BlueMailDbContext db, ICurrentUser me, Cale
 
         e.TimeZone = zone;
         e.RecurrenceRule = string.IsNullOrWhiteSpace(c.RecurrenceRule) ? null : c.RecurrenceRule.Trim().ToUpperInvariant();
+        if (e.ExceptionDates.Length > 0 && seriesBefore.Rule is not null && RecurrenceRule.Parse(e.RecurrenceRule) is { } newRule
+            && (e.StartAt != seriesBefore.Start || !CalendarLimits.SeriesZone(zone, e.AllDay).Equals(seriesBefore.Zone)))
+        {
+            // Left at the old time of day, they matched nothing: deleted meetings came back, and changed ones stood there twice (BUG-721).
+            e.ExceptionDates = [.. Recurrence.CarryExceptions(e.ExceptionDates, seriesBefore.Start, seriesBefore.Zone, e.StartAt, newRule, CalendarLimits.SeriesZone(zone, e.AllDay))];
+        }
+
         e.ReminderMinutes = c.ReminderMinutes;
         e.Color = c.Color;
         e.ShowAs = c.ShowAs ?? ShowAs.Busy;

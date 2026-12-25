@@ -20,6 +20,7 @@
 - Sau BUG-250..258: fuzz `smtp` 60 giây (seed 20261221), `imap` và `dkim` 90 giây (seed 20261222) sạch; interop DKIM với dkimpy 10/10.
 - Fuzz 17 đích × 240 giây với seed 20261221 sạch (2026-12-21, sau BUG-360..366, gồm MX đổi thứ tự feedback).
 - Fuzz 17 đích × 30 giây với seed 20261220 sạch (2026-12-20); e2e đủ bộ (trừ org-apps, migration-real) xanh ở 1366/375 px sau react-router 7.
+- BUG-720, BUG-721: lịch công khai đầy đủ có cả sự kiện hiển thị là rảnh; đổi giờ cả chuỗi không làm buổi đã xóa quay lại.
 - BUG-718, BUG-719: khách xóa một buổi vẫn nhận thay đổi sau đó; xóa cả chuỗi họp xóa luôn các buổi đã đổi riêng.
 - BUG-716, BUG-717: thư mời có múi giờ tự đặt hoặc không ghi múi giờ hiện đúng giờ.
 - BUG-714, BUG-715: quy tắc chuyển từ nơi khác không xóa nhầm thư chỉ được sao chép, và không cất thư đi khi không tạo được nhãn.

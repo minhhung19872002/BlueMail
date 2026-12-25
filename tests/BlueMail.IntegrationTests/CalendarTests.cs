@@ -868,7 +868,11 @@ public class CalendarTests(StackFixture stack)
         try
         {
             // A FULL link replaces the old one; the old one stops working.
+            // BUG-720: what is shown as free was left out of the link with all details too.
+            await Data(await priya.PostAsJsonAsync("/api/v1/calendar/events", new { summary = title + " free", start = new DateTimeOffset(day.AddHours(12), TimeSpan.Zero),
+                end = new DateTimeOffset(day.AddHours(13), TimeSpan.Zero), allDay = false, timeZone = "UTC", showAs = "FREE" }));
             var full = await Data(await priya.PutAsJsonAsync("/api/v1/calendar/feed", new { detail = "FULL" }));
+            (await anon.GetStringAsync(new Uri(full.GetProperty("url").GetString()!).PathAndQuery)).Should().Contain($"SUMMARY:{title} free");
             Allowed(full).Should().Equal("BUSY", "FULL");
             (await anon.GetAsync(busyUrl.PathAndQuery)).StatusCode.Should().Be(HttpStatusCode.NotFound);
             var fullPath = new Uri(full.GetProperty("url").GetString()!).PathAndQuery;
@@ -1950,6 +1954,26 @@ public class CalendarTests(StackFixture stack)
         var twice = await Task.WhenAll(Move(), Move());
         twice.Count(r => r.IsSuccessStatusCode).Should().Be(1);
         (await Times()).Should().BeEquivalentTo(new[] { start, second.AddHours(5), start.AddDays(14) });
+    }
+
+    [Fact]
+    public async Task Moving_a_whole_series_keeps_its_deleted_and_changed_meetings_out()
+    {
+        // BUG-721: they stayed out at the old time of day only: the deleted meeting came back, and the changed one stood there twice.
+        using var lucas = await Client("lucas@acme.test");
+        var title = "Series moves " + Guid.NewGuid().ToString("N")[..6];
+        var start = new DateTimeOffset(2028, 1, 3, 9, 0, 0, TimeSpan.Zero);
+        object Body(DateTimeOffset at, string? rule) => new { summary = title, start = at, end = at.AddHours(1), allDay = false, timeZone = "UTC", recurrenceRule = rule, reminderMinutes = (int?)null };
+        const string weekly = "FREQ=WEEKLY;COUNT=4";
+        var id = (await Data(await lucas.PostAsJsonAsync("/api/v1/calendar/events", Body(start, weekly)))).GetProperty("id").GetGuid();
+        string One(int week) => $"/api/v1/calendar/events/{id}?occurrence={Uri.EscapeDataString(start.AddDays(7 * week).ToString("O"))}";
+        await Data(await lucas.DeleteAsync(One(1)));
+        await Data(await lucas.PutAsJsonAsync(One(2), Body(start.AddDays(14).AddHours(6), null)));
+
+        await Data(await lucas.PutAsJsonAsync($"/api/v1/calendar/events/{id}", Body(start.AddHours(1), weekly)));
+        (await Data(await lucas.GetAsync(Range(start.AddDays(-1), start.AddDays(30))))).EnumerateArray().Where(e => e.GetProperty("summary").GetString() == title)
+            .Select(e => e.GetProperty("start").GetDateTimeOffset()).Should().BeEquivalentTo(new[] { start.AddHours(1), start.AddDays(14).AddHours(6), start.AddDays(21).AddHours(1) });
+        await Data(await lucas.DeleteAsync($"/api/v1/calendar/events/{id}"));
     }
 
     [Fact]

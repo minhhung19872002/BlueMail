@@ -353,6 +353,40 @@ public static class Recurrence
         return result;
     }
 
+    /// <summary>
+    /// The times taken out of a series, after the series itself moved (BUG-721): what was out on a day is out on that day still, or on the
+    /// day it moved to (Mondays became Tuesdays). A time the new series has nothing for stays as it was.
+    /// </summary>
+    public static List<DateTimeOffset> CarryExceptions(IReadOnlyCollection<DateTimeOffset> exceptions, DateTimeOffset oldStart, TimeZoneInfo oldZone,
+        DateTimeOffset start, RecurrenceRule rule, TimeZoneInfo zone)
+    {
+        var shift = TimeZoneInfo.ConvertTime(start, zone).DateTime - TimeZoneInfo.ConvertTime(oldStart, oldZone).DateTime;
+        var days = (TimeZoneInfo.ConvertTime(start, zone).Date - TimeZoneInfo.ConvertTime(oldStart, oldZone).Date).Days;
+        var budget = new ExpansionBudget(ExpansionBudget.PerRequest);
+        var carried = new List<DateTimeOffset>();
+        foreach (var was in exceptions.OrderDescending()) // the coming ones first, should the budget end
+        {
+            var local = TimeZoneInfo.ConvertTime(was, oldZone).DateTime;
+            var wanted = local.Date + (local.TimeOfDay + (shift - TimeSpan.FromDays(days)));
+            DateTimeOffset? now = null;
+            foreach (var day in days is 0 or < -6 or > 6 ? new[] { 0 } : [0, days])
+            {
+                var from = local.Date.AddDays(day);
+                now = Expand(start, TimeSpan.FromTicks(1), rule, zone, new DateTimeOffset(from, zone.GetUtcOffset(from)),
+                        new DateTimeOffset(from.AddDays(1), zone.GetUtcOffset(from.AddDays(1))), null, budget)
+                    .OrderBy(x => (TimeZoneInfo.ConvertTime(x, zone).DateTime - wanted.AddDays(day)).Duration()).Select(x => (DateTimeOffset?)x).FirstOrDefault();
+                if (now is not null)
+                {
+                    break;
+                }
+            }
+
+            carried.Add((now ?? was).ToUniversalTime());
+        }
+
+        return [.. carried.Distinct().Order()];
+    }
+
     /// <summary>Candidate local start times in order, period by period.</summary>
     private static IEnumerable<DateTime> Candidates(DateTime start, RecurrenceRule r, ExpansionBudget budget)
     {

@@ -170,11 +170,12 @@ public sealed class CalendarFeedIcsHandler(BlueMailDbContext db) : IRequestHandl
         var now = DateTimeOffset.UtcNow;
         var from = now - CalendarFeedRules.Back;
         var to = now + CalendarFeedRules.Ahead;
+        var full = feed.Detail == CalendarFeedRules.Full && allowed.Contains(CalendarFeedRules.Full);
+        // Time shown as free is not a busy time, but one of the details (BUG-720; as when mailing the calendar, BUG-608).
         var items = await db.CalendarItems.IgnoreQueryFilters().AsNoTracking()
-            .Where(e => e.TenantId == feed.TenantId && e.UserId == feed.UserId && e.DeletedAt == null && e.Status != "CANCELLED" && e.MyResponse != "DECLINED" && !ShowAs.Available.Contains(e.ShowAs)
+            .Where(e => e.TenantId == feed.TenantId && e.UserId == feed.UserId && e.DeletedAt == null && e.Status != "CANCELLED" && e.MyResponse != "DECLINED" && (full || !ShowAs.Available.Contains(e.ShowAs))
                         && e.StartAt < to && (e.RecurrenceRule != null || e.EndAt > from))
             .OrderBy(e => e.StartAt).Take(5000).ToListAsync(ct);
-        var full = feed.Detail == CalendarFeedRules.Full && allowed.Contains(CalendarFeedRules.Full);
         var events = CalendarFeedRules.WithinBudget(items, full).Select(e =>
         {
             var ev = Calendars.ToEvent(e, "PUBLISH", []) with
