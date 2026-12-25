@@ -20,6 +20,7 @@
 - Sau BUG-250..258: fuzz `smtp` 60 giây (seed 20261221), `imap` và `dkim` 90 giây (seed 20261222) sạch; interop DKIM với dkimpy 10/10.
 - Fuzz 17 đích × 240 giây với seed 20261221 sạch (2026-12-21, sau BUG-360..366, gồm MX đổi thứ tự feedback).
 - Fuzz 17 đích × 30 giây với seed 20261220 sạch (2026-12-20); e2e đủ bộ (trừ org-apps, migration-real) xanh ở 1366/375 px sau react-router 7.
+- BUG-739: trang tên miền cảnh báo khi thư của tên miền đang đi tới hệ thống khác mà BlueMail được đặt là nơi giữ mọi hộp thư.
 - BUG-738: liên kết từ BlueAdmin tới người chưa có trong BlueMail thì trang nói rõ.
 - BUG-737: lịch đầy vẫn từ chối được lời mời họp.
 - BUG-736: sao lưu đọc lại bản dump tới hết và chỉ đếm bản trọn vẹn; phục hồi từ chối bản hỏng trước khi xóa gì.

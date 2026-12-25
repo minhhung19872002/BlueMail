@@ -86,6 +86,8 @@ function DomainDrawer({ id, canEdit, onClose, onDelete }: { id: string; canEdit:
   };
   const copy = (v: string) => void navigator.clipboard.writeText(v).then(() => void message.success(t("admin.copied")));
   const d = data.data?.domain;
+  // Outside mail goes to another system while BlueMail keeps, or refuses, what is sent from here (BUG-739).
+  const mxElsewhere = d?.mailRouting === "AUTHORITATIVE" ? data.data?.records.find((r) => r.kind === "MX" && r.state === "WRONG")?.found ?? [] : [];
   const setRouting = async (routing: MailRouting) => {
     try {
       await adminApi.mailRouting(id, routing);
@@ -102,6 +104,8 @@ function DomainDrawer({ id, canEdit, onClose, onDelete }: { id: string; canEdit:
       {d && (
         <Space direction="vertical" className="bm-full">
           {!d.verified && <Alert type="warning" showIcon message={t("admin.domains.unverified")} />}
+          {mxElsewhere.length > 0 && <Alert type="warning" showIcon message={t("admin.domains.mxElsewhere", { servers: mxElsewhere.join(", ") })}
+            description={t("admin.domains.mxElsewhereHint", { shared: t("admin.domains.routing.INTERNAL_RELAY") })} />}
           <Space wrap>
             <Button type="primary" icon={<ReloadOutlined />} loading={checking} onClick={() => void check()}>{t("admin.domains.check")}</Button>
             {d.lastCheckedAt && <Typography.Text type="secondary">{t("admin.domains.lastChecked", { at: dateTime(d.lastCheckedAt, fmt) })}</Typography.Text>}

@@ -1300,6 +1300,8 @@
       "catchAll": "Catch-all address",
       "catchAllHint": "Mail to unknown addresses goes to… (empty = reject)",
       "relayTag": "Shared with another mail system",
+      "mxElsewhere": "Mail for this domain from outside goes to {servers}",
+      "mxElsewhereHint": "BlueMail is set to hold every mailbox of the domain, so mail sent from BlueMail to an address nobody here has is refused. If some people still have their mailbox in the other system, choose “{shared}” below.",
       "routing": {
         "title": "Mail for this domain",
         "AUTHORITATIVE": "Every mailbox is in BlueMail",

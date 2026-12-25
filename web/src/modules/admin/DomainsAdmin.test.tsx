@@ -39,3 +39,24 @@ describe("catch-all address", () => {
     expect(Object.values(sent[1] as object)).toEqual([null]);
   }, 30_000);
 });
+
+describe("mail of the domain goes elsewhere", () => {
+  const open = async (mailRouting: string, state: string) => {
+    const records = [{ kind: "MX", type: "MX", name: "x.test", expected: "10 mx.ours.test", required: true, state, found: ["mx.other.test"] }];
+    vi.spyOn(api, "get").mockImplementation((async (path: string) => (path.includes("/domains/") ? { domain: { ...domain, mailRouting }, records } : [domain])) as typeof api.get);
+    page();
+    fireEvent.click(await screen.findByText("x.test"));
+    await screen.findByText(en.admin.domains.routing.title);
+  };
+  const warning = en.admin.domains.mxElsewhere.replace("{servers}", "mx.other.test");
+
+  it("says that BlueMail refuses mail to people of the other system (BUG-739)", async () => {
+    await open("AUTHORITATIVE", "WRONG");
+    screen.getByText(warning);
+  }, 30_000);
+
+  it.each([["INTERNAL_RELAY", "WRONG"], ["AUTHORITATIVE", "OK"]])("says nothing for %s with the MX %s", async (routing, state) => {
+    await open(routing, state);
+    expect(screen.queryByText(warning)).toBeNull();
+  }, 30_000);
+});
