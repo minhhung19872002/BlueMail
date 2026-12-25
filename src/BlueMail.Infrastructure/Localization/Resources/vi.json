@@ -543,6 +543,7 @@
   "mail.center.report.adoption.help": "Số ngày trong kỳ mỗi người có gửi thư.",
   "mail.center.report.adoption.user": "Người dùng",
   "mail.center.report.adoption.communication": "Số ngày gửi thư",
+  "mail.center.report.adoption.lastActivityDate": "Ngày gửi thư gần nhất",
   "mail.center.report.mailboxUsage": "Dung lượng hộp thư",
   "mail.center.report.mailboxUsage.help": "Dung lượng từng hộp thư đang dùng, lớn nhất trước.",
   "mail.center.report.mailboxUsage.user": "Người dùng",

@@ -683,7 +683,14 @@ public sealed class Calendars(BlueMailDbContext db, SystemMail mail, BmSettings 
                 throw AppException.BadRequest("too_many_events");
             }
 
-            item = new CalendarItem { Id = Guid.NewGuid(), TenantId = tenantId, UserId = userId, Uid = uid };
+            // Reminded as of a meeting one makes: an accepted invitation came without, and the person was never reminded of it (BUG-723).
+            var settings = series is not null ? null : await db.UserSettings.IgnoreQueryFilters().AsNoTracking().Where(s => s.TenantId == tenantId && s.UserId == userId)
+                .Select(s => s.Settings).FirstOrDefaultAsync(ct);
+            item = new CalendarItem
+            {
+                Id = Guid.NewGuid(), TenantId = tenantId, UserId = userId, Uid = uid,
+                ReminderMinutes = series is not null ? series.ReminderMinutes : Me.MailSettings.Parse(settings).DefaultReminderMinutes,
+            };
             db.CalendarItems.Add(item);
         }
         else if (item.IsOrganizer)

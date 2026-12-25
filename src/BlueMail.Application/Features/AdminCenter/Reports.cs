@@ -36,7 +36,8 @@ public static class CenterReports
         ("mailboxUsage", "PER_USER", Periods, [("user", "user", false), ("storageUsed", "bytes", true), ("quota", "bytes", false), ("messages", "int", false),
             ("lastActivity", "date", false)]),
         // Contract 10.3 (P-MAIL-15): days in the period the person sent mail. BlueMail has no mobile app, so no `mobility` column.
-        ("adoption", "PER_USER", AdoptionPeriods, [("user", "user", false), ("communication", "int", true)]),
+        ("adoption", "PER_USER", AdoptionPeriods, [("user", "user", false), ("communication", "int", true),
+            ("lastActivityDate", "date", false)]), // the last of those days (P-MAIL-26)
     ];
 
     public static IReadOnlyList<CenterReportColumnDto> Columns(string name, CultureInfo c) =>
@@ -133,12 +134,12 @@ public sealed class GetCenterReportHandler(BlueMailDbContext db) : IRequestHandl
                                      && m.ReceivedAt >= start && m.ReceivedAt < end
                                      && !db.ImportedMessages.Any(i => i.MessageId == m.Id)
                                select new { mb.OwnerId, Day = m.ReceivedAt.Date };
-                var perUser = sentDays.GroupBy(x => x.OwnerId).Select(g => new { UserId = g.Key, Days = g.Select(x => x.Day).Distinct().Count() });
+                var perUser = sentDays.GroupBy(x => x.OwnerId).Select(g => new { UserId = g.Key, Days = g.Select(x => x.Day).Distinct().Count(), Last = g.Max(x => x.Day) });
                 var page = await (from a in perUser
                                   join u in db.Users.AsNoTracking() on a.UserId equals u.Id
                                   where u.DeletedAt == null
                                   orderby a.Days descending, u.Id
-                                  select new { u.Id, u.BlueIdSub, u.DisplayName, u.PrimaryEmail, a.Days }).Skip(offset).Take(take + 1).ToListAsync(ct);
+                                  select new { u.Id, u.BlueIdSub, u.DisplayName, u.PrimaryEmail, a.Days, a.Last }).Skip(offset).Take(take + 1).ToListAsync(ct);
                 if (page.Count > take)
                 {
                     page.RemoveAt(page.Count - 1);
@@ -148,7 +149,7 @@ public sealed class GetCenterReportHandler(BlueMailDbContext db) : IRequestHandl
                 rows = [.. page.Select(r => (IReadOnlyDictionary<string, object?>)new Dictionary<string, object?>
                 {
                     ["user"] = new CenterUserRefDto(r.BlueIdSub ?? r.Id.ToString(), r.DisplayName.Length > 0 ? r.DisplayName : r.PrimaryEmail, r.PrimaryEmail),
-                    ["communication"] = r.Days,
+                    ["communication"] = r.Days, ["lastActivityDate"] = Date(DateOnly.FromDateTime(r.Last)),
                 })];
                 break;
             }

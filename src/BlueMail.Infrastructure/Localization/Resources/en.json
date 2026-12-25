@@ -543,6 +543,7 @@
   "mail.center.report.adoption.help": "Days in the period each person sent mail.",
   "mail.center.report.adoption.user": "User",
   "mail.center.report.adoption.communication": "Days sending mail",
+  "mail.center.report.adoption.lastActivityDate": "Last day sending mail",
   "mail.center.report.mailboxUsage": "Mailbox usage",
   "mail.center.report.mailboxUsage.help": "Storage used by each mailbox now, largest first.",
   "mail.center.report.mailboxUsage.user": "User",

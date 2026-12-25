@@ -476,12 +476,13 @@ public sealed class AdminCenterTests(StackFixture stack)
             .Single(r => r.GetProperty("name").GetString() == "adoption");
         list.GetProperty("kind").GetString().Should().Be("PER_USER");
         list.GetProperty("periods").EnumerateArray().Select(p => p.GetString()).Should().Equal("D7", "D30");
-        list.GetProperty("columns").EnumerateArray().Select(c => c.GetProperty("key").GetString()).Should().Equal("user", "communication");
+        list.GetProperty("columns").EnumerateArray().Select(c => c.GetProperty("key").GetString()).Should().Equal("user", "communication", "lastActivityDate");
 
         var week = (await Body(await center.GetAsync("/blueadmin/v1/reports/adoption?period=D7"))).GetProperty("data").GetProperty("rows");
         week.GetArrayLength().Should().Be(1, "the person who sent nothing is left out");
         week[0].GetProperty("user").GetProperty("id").GetString().Should().Be(user.ToString());
         week[0].GetProperty("communication").GetInt32().Should().Be(2, "yesterday (twice) and three days ago; not today, a draft, received or migrated mail");
+        week[0].GetProperty("lastActivityDate").GetString().Should().Be(DateTime.UtcNow.AddDays(-1).ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture));
         var month = (await Body(await center.GetAsync("/blueadmin/v1/reports/adoption?period=D30"))).GetProperty("data").GetProperty("rows");
         month[0].GetProperty("communication").GetInt32().Should().Be(3);
 

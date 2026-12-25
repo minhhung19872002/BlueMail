@@ -1782,6 +1782,35 @@ public class CalendarTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task An_accepted_invitation_is_reminded_of_as_the_person_chose()
+    {
+        // BUG-723: it came without a reminder, whatever "Default reminders" said.
+        await using var scope = stack.ApiScope();
+        var tenant = await scope.ServiceProvider.GetRequiredService<BlueMailDbContext>().Users.IgnoreQueryFilters()
+            .Where(u => u.PrimaryEmail == "lucas@acme.test").Select(u => u.TenantId).SingleAsync();
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        var email = $"remind-{tag}@acme.test";
+        var sub = await stack.SignInNewPersonAsync(tenant, email);
+        using var api = stack.BlueIdClient(stack.BlueId.UserToken(sub.ToString(), tenant.ToString(), email, licenses: ["mail.standard"]));
+        async Task<int?> Accepted(string name, int day)
+        {
+            await SendMeetingMail("lucas@acme.test", email, "REQUEST", $"{name} {tag}",
+                $"UID:{name}-{tag}@outside.test\r\nORGANIZER:mailto:lucas@acme.test\r\nATTENDEE:mailto:{email}\r\nDTSTART:2027110{day}T090000Z\r\nDTEND:2027110{day}T100000Z\r\nSUMMARY:{name} {tag}\r\n");
+            var message = await LatestMessage(api, $"{name} {tag}");
+            await Data(await api.PostAsJsonAsync($"/api/v1/mail/messages/{message}/invite/respond", new { response = "ACCEPTED", sendReply = false }));
+            var e = (await Data(await api.GetAsync(Range(new DateTimeOffset(2027, 11, 1, 0, 0, 0, TimeSpan.Zero), new DateTimeOffset(2027, 11, 9, 0, 0, 0, TimeSpan.Zero)))))
+                .EnumerateArray().Single(x => x.GetProperty("summary").GetString() == $"{name} {tag}").GetProperty("reminderMinutes");
+            return e.ValueKind == JsonValueKind.Null ? null : e.GetInt32();
+        }
+
+        (await Accepted("Default", 2)).Should().Be(10);
+        await Data(await api.PatchAsJsonAsync("/api/v1/me/settings", new { defaultReminderMinutes = 30 }));
+        (await Accepted("Chosen", 3)).Should().Be(30);
+        await Data(await api.PatchAsJsonAsync("/api/v1/me/settings", new { defaultReminderMinutes = (int?)null }));
+        (await Accepted("None", 4)).Should().BeNull();
+    }
+
+    [Fact]
     public async Task An_invitation_to_a_series_brings_its_moved_and_cancelled_meetings()
     {
         // BUG-713: Google sends the series and its changed meetings in one calendar object; only the series was read.
