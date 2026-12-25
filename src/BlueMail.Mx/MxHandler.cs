@@ -310,11 +310,14 @@ public sealed class MxHandler(
             return bad;
         }
 
+        // As SenderProof.Result: DMARC passed, or the domain has no DMARC record and SPF or DKIM of exactly that domain did (BUG-748).
+        var fromProven = dmarc.Result == DmarcResult.Pass || (dmarc.Result == DmarcResult.None && (dmarc.SpfAligned || dmarc.DkimAligned));
+
         // Group posting rules let an unauthenticated envelope sender in at RCPT: now only an authenticated identity counts,
-        // the From address when DMARC passed, else nobody. Not allowed then: the members' copies wait for a moderator (BUG-190).
+        // the From address when it is proven, else nobody. Not allowed then: the members' copies wait for a moderator (BUG-190).
         foreach (var (address, group) in _postingUnverified)
         {
-            var who = dmarc.Result == DmarcResult.Pass ? parsed.SingleFrom.Address : null;
+            var who = fromProven ? parsed.SingleFrom.Address : null;
             var again = await scope.ServiceProvider.GetRequiredService<Application.Features.Admin.Directory.GroupPosting>().CheckAsync(group.Tenant, group.Group, who, ct);
             if (again != Application.Features.Admin.Directory.PostingDecision.Allow)
             {
@@ -497,7 +500,7 @@ public sealed class MxHandler(
             var verdicts = await filter.ScoreAsync(tenant.Key, tenant.SelectMany(r => r.MailboxIds).Distinct().ToList(), spamInput, [.. findings.Cast<object>()], ct);
             // Organisation allow list (PROMPT 7.4): authenticated mail from these senders is never spam (suspicious files still count).
             var allow = await scope.ServiceProvider.GetRequiredService<BlueMail.Application.Features.Admin.Policies.PolicyService>().ListAsync(tenant.Key, null, BlueMail.Application.Features.Admin.Policies.PolicyKeys.OrgAllowList, ct);
-            if (dmarc.Result == DmarcResult.Pass && BlueMail.Application.Features.Admin.Policies.PolicyService.ListMatches(allow, parsed.From[0].Address))
+            if (fromProven && BlueMail.Application.Features.Admin.Policies.PolicyService.ListMatches(allow, parsed.From[0].Address))
             {
                 verdicts = verdicts.Select(v => v.Final || v.Decision == SpamDecision.Reject ? v : v with { Decision = SpamDecision.Inbox }).ToList();
             }
@@ -600,7 +603,7 @@ public sealed class MxHandler(
             {
                 var relay = await RelayVerdictAsync(tenant);
                 var allow = await scope.ServiceProvider.GetRequiredService<BlueMail.Application.Features.Admin.Policies.PolicyService>().ListAsync(tenant, null, BlueMail.Application.Features.Admin.Policies.PolicyKeys.OrgAllowList, ct);
-                var allowed = !relay.Final && relay.Decision != SpamDecision.Reject && dmarc.Result == DmarcResult.Pass
+                var allowed = !relay.Final && relay.Decision != SpamDecision.Reject && fromProven
                     && BlueMail.Application.Features.Admin.Policies.PolicyService.ListMatches(allow, parsed.From[0].Address);
                 if (relay.Decision == SpamDecision.Inbox || allowed)
                 {
@@ -709,7 +712,7 @@ public sealed class MxHandler(
                 {
                     // Blocked senders, filters, forwarding and vacation of the mailbox (PROMPT 6.8).
                     var incoming = new IncomingMessage(facts, raw.Value, session.From is { IsNull: false } ef ? ef.Address : null, receivedAt,
-                        v.Decision == SpamDecision.Spam, v.Final, options.AuthServId, authValue, arc.Status);
+                        v.Decision == SpamDecision.Spam, v.Final, options.AuthServId, authValue, arc.Status) { StoredAuth = authJson };
                     var rcpts = accepted.Where(a => a.TenantId == group.Key.Tenant && a.MailboxIds.Contains(v.MailboxId)).Select(a => a.Address).ToList();
                     var mailboxPlan = await rules.PlanAsync(group.Key.Tenant, v.MailboxId, rcpts, incoming, ct);
                     var copies = await store.DeliverAsync(new DeliveryRequest(group.Key.Tenant, final, facts, [mailboxPlan.Delivery], receivedAt,

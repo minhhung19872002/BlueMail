@@ -82,7 +82,7 @@ internal sealed class FakeUdpDns : IAsyncDisposable
         }
         else if (type == 16 && Txt.TryGetValue(name, out var text))
         {
-            records.Add((16, [(byte)text.Length, .. Encoding.ASCII.GetBytes(text)]));
+            records.Add((16, [.. text.Chunk(255).SelectMany(s => (byte[])[(byte)s.Length, .. Encoding.ASCII.GetBytes(s)])]));
         }
 
         var r = new List<byte>(512);

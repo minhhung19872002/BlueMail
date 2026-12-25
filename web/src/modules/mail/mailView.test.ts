@@ -46,6 +46,12 @@ describe("lookalike domains", () => {
     expect(isExternal("a@bluemail.test", ours, JSON.stringify({ spf: "none", dmarc: "none" }))).toBe(true);
     expect(isExternal("a@bluemail.test", ours, JSON.stringify({ dmarc: "fail", arc: "none" }))).toBe(true);
     expect(isExternal("a@bluemail.test", ours, JSON.stringify({ dmarc: "pass" }))).toBe(false);
+    // The domain has no DMARC record and another mail system sends for it too: SPF or DKIM of exactly that domain (BUG-748).
+    const dkim = (domain: string) => [{ result: "pass", domain, selector: "s", reason: "" }];
+    expect(isExternal("a@bluemail.test", ours, JSON.stringify({ dmarc: "none", spf: "pass", spfDomain: "bluemail.test" }))).toBe(false);
+    expect(isExternal("a@bluemail.test", ours, JSON.stringify({ dmarc: "none", dkim: dkim("BlueMail.test") }))).toBe(false);
+    expect(isExternal("a@bluemail.test", ours, JSON.stringify({ dmarc: "none", spf: "pass", spfDomain: "evil.test", dkim: dkim("evil.test") }))).toBe(true);
+    expect(isExternal("a@bluemail.test", ours, JSON.stringify({ dmarc: "none", spf: "fail", spfDomain: "bluemail.test" }))).toBe(true);
     // A valid ARC chain proves who sealed it, not who wrote the From (BUG-202).
     expect(isExternal("a@bluemail.test", ours, JSON.stringify({ dmarc: "fail", arc: "pass" }))).toBe(true);
   });

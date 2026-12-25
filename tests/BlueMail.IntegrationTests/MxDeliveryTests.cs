@@ -118,6 +118,61 @@ public sealed class MxDeliveryTests(StackFixture stack)
         report!.Contains("FROM_OWN_DOMAIN_UNVERIFIED", StringComparison.Ordinal).Should().Be(forged, report);
     }
 
+    [Theory]
+    [InlineData("v=spf1 ip4:192.0.2.77 -all", false, true)]
+    [InlineData("v=spf1 ip4:192.0.2.1 -all", false, false)]
+    [InlineData(null, false, false)]
+    [InlineData(null, true, true)]
+    public async Task A_colleague_at_another_mail_system_writes_to_a_group_and_is_believed_when_the_domain_is_proven(string? spf, bool dkim, bool believed)
+    {
+        // BUG-748: only DMARC counted; from a domain without a DMARC record a colleague's invitations, flags and "safe sender" entries were
+        // not believed, and a post to a group with DKIM alone waited for a moderator.
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        await using var udp = new FakeUdpDns();
+        if (spf is not null)
+        {
+            udp.Txt["bluemail.test"] = spf;
+        }
+
+        var dns = new DnsClient(new DnsClientOptions { Servers = [udp.EndPoint], Timeout = TimeSpan.FromSeconds(2), Attempts = 2 });
+        using var key = System.Security.Cryptography.RSA.Create(2048);
+        udp.Txt["other._domainkey.bluemail.test"] = "v=DKIM1; k=rsa; p=" + Convert.ToBase64String(key.ExportSubjectPublicKeyInfo());
+        var groupId = Guid.NewGuid();
+        var mei = await Db(async db =>
+        {
+            var u = await db.Users.IgnoreQueryFilters().SingleAsync(x => x.PrimaryEmail == "mei@bluemail.test");
+            db.Groups.Add(new BlueMail.Domain.Identity.Group { Id = groupId, TenantId = u.TenantId, Email = $"team-{tag}@bluemail.test", Name = "Team " + tag });
+            db.GroupMembers.Add(new BlueMail.Domain.Identity.GroupMember { TenantId = u.TenantId, GroupId = groupId, UserId = u.Id });
+            await db.SaveChangesAsync();
+            return (u.TenantId, u.Id);
+        });
+        try
+        {
+            var from = $"colleague-{tag}@bluemail.test";
+            string Mail(string to, string subject) =>
+                Signed($"From: {from}\nTo: {to}\nSubject: {subject} {tag}\nMessage-ID: <{subject}-{tag}@bluemail.test>\nDate: {DateTimeOffset.UtcNow:r}\n\nhello\n");
+            string Signed(string message) => dkim
+                ? Encoding.ASCII.GetString(new BlueMail.Dkim.DkimSigner("bluemail.test", "other", key).Sign(new MemoryStream(Encoding.ASCII.GetBytes(message.ReplaceLineEndings("\r\n"))))) + message
+                : message;
+            (await SendAsync(dns, Mail($"team-{tag}@bluemail.test", "group"), [$"team-{tag}@bluemail.test"], envelopeFrom: from)).Code.Should().Be(250);
+            var (arrived, held) = await Db(async db => (await db.Messages.IgnoreQueryFilters().CountAsync(m => m.Subject == "group " + tag),
+                await db.Quarantine.IgnoreQueryFilters().CountAsync(q => q.Subject == "group " + tag)));
+            (arrived, held).Should().Be(believed ? (1, 0) : (0, 1));
+
+            (await SendAsync(dns, Mail("mei@bluemail.test", "direct"), ["mei@bluemail.test"], envelopeFrom: from)).Code.Should().Be(250);
+            var auth = await Db(db => db.Messages.IgnoreQueryFilters().Where(m => m.Subject == "direct " + tag).Select(m => m.AuthResults).SingleAsync());
+            (await Db(db => BlueMail.Application.Features.Mail.SenderProof.FromProvenAsync(db, mei.TenantId, from, auth, default))).Should().Be(believed, auth);
+        }
+        finally
+        {
+            await Db(async db =>
+            {
+                await db.GroupMembers.IgnoreQueryFilters().Where(m => m.GroupId == groupId).ExecuteDeleteAsync();
+                return await db.Groups.IgnoreQueryFilters().Where(g => g.Id == groupId).ExecuteDeleteAsync();
+            });
+        }
+    }
+
     [Fact]
     public async Task A_mailbox_that_fails_keeps_nobody_from_their_copy_and_nobody_gets_two()
     {

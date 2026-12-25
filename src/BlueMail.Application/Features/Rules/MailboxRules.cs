@@ -61,7 +61,13 @@ public sealed record IncomingMessage(
     bool SpamIsFinal,
     string? AuthServId = null,
     string? AuthResults = null,
-    ArcStatus ArcChain = ArcStatus.None);
+    ArcStatus ArcChain = ArcStatus.None)
+{
+    /// <summary>The results as the message is stored with them (JSON): with the domains SPF and DKIM passed for, which the header value read here lacks (BUG-748).</summary>
+    public string? StoredAuth { get; init; }
+
+    public string? Auth => StoredAuth ?? AuthResults;
+}
 
 /// <summary>Where one copy goes and what happens after it is stored.</summary>
 /// <param name="ForwardedInstead">The forwarding address for which the copy went to Trash ("don't keep a copy"), or null.</param>
@@ -111,14 +117,14 @@ public sealed class MailboxRules(BlueMailDbContext db, PgMailStore store, System
 
         // Blocked top-level domains (Outlook "International"): Spam like a blocked sender, unless the sender is a safe sender.
         if (userId is { } tldUser && from is not null && await IsBlockedInternationalAsync(tenant, tldUser, from, m.Facts, ct)
-            && !await IsSafeAsync(tenant, tldUser, from, Dmarc(m.AuthResults), ct))
+            && !await IsSafeAsync(tenant, tldUser, from, Mail.SenderProof.Result(m.Auth, from), ct))
         {
             return new MailboxPlan(new MailboxDelivery(mailboxId, [SystemLabels.Spam], DeliveredTo: deliveredTo), [], false, [], true);
         }
 
         // Outlook "Safe Senders" (and "also trust email from my Contacts"): not Spam unless the verdict is final.
         if (m.IsSpam && !m.SpamIsFinal && userId is { } safeUser
-            && ((from is not null && await IsSafeAsync(tenant, safeUser, from, Dmarc(m.AuthResults), ct)) || await IsToSafeRecipientAsync(tenant, safeUser, m, ct)))
+            && ((from is not null && await IsSafeAsync(tenant, safeUser, from, Mail.SenderProof.Result(m.Auth, from), ct)) || await IsToSafeRecipientAsync(tenant, safeUser, m, ct)))
         {
             m = m with { IsSpam = false };
         }
@@ -131,9 +137,9 @@ public sealed class MailboxRules(BlueMailDbContext db, PgMailStore store, System
         Organization? org = null;
         if (!m.IsSpam)
         {
-            var dmarcPass = m.AuthResults is null || Dmarc(m.AuthResults) == "pass";
+            var dmarcPass = m.Auth is null || Mail.SenderProof.Result(m.Auth, from) == "pass";
             org = await organizer.OrganizeAsync(tenant, mailboxId, userId, me, m.Facts, ct, fromVerified: dmarcPass,
-                fromVouched: dmarcPass || FromVouched(m.AuthResults!, m.Facts.From?.Address));
+                fromVouched: dmarcPass || FromVouched(m.Auth!, m.Facts.From?.Address));
             labels.Remove(SystemLabels.CategoryPrimary);
             labels.Add(org.Category);
             if (org.MutedThread && !org.Personal)
@@ -185,7 +191,7 @@ public sealed class MailboxRules(BlueMailDbContext db, PgMailStore store, System
                 var a = FilterActions.Parse(f.Actions);
                 // "Never send it to Spam" does not rescue a From that is not its sender's, as a safe sender does not (BUG-204).
                 if (a.NeverSpam && labels.Contains(SystemLabels.Spam) && !m.SpamIsFinal
-                    && (rescuable ??= m.AuthResults is null || await Mail.SenderProof.FromProvenAsync(db, tenant, from, m.AuthResults, ct)))
+                    && (rescuable ??= m.Auth is null || await Mail.SenderProof.FromProvenAsync(db, tenant, from, m.Auth, ct)))
                 {
                     labels.Remove(SystemLabels.Spam);
                     labels.AddRange([SystemLabels.Inbox, org?.Category ?? SystemLabels.CategoryPrimary]);
@@ -334,7 +340,7 @@ public sealed class MailboxRules(BlueMailDbContext db, PgMailStore store, System
         }
 
         // Outlook "Events from email": only from senders whose domain vouches for the message (DMARC pass), never from spam.
-        if (messageId is { } booking && !plan.Blocked && !m.IsSpam && Dmarc(m.AuthResults) == "pass" && m.Facts.Parts.Any(p => p.Type == "text/html"))
+        if (messageId is { } booking && !plan.Blocked && !m.IsSpam && Dmarc(m.Auth) == "pass" && m.Facts.Parts.Any(p => p.Type == "text/html"))
         {
             try
             {
@@ -435,7 +441,7 @@ public sealed class MailboxRules(BlueMailDbContext db, PgMailStore store, System
     /// internal delivery) or passed DMARC, so nobody outside can fill someone's task list.
     /// </summary>
     private static bool FlagRequested(IncomingMessage m, bool spam) =>
-        m.Facts.FlagRequest is not null && !spam && (m.AuthResults is null || Dmarc(m.AuthResults) == "pass");
+        m.Facts.FlagRequest is not null && !spam && (m.Auth is null || Mail.SenderProof.Result(m.Auth, m.Facts.From?.Address) == "pass");
 
     /// <summary>The follow-up of a flagged message, as the user's own "Follow up" makes it: a task linked to the message.</summary>
     private async Task FollowUpTaskAsync(Guid tenant, Guid mailboxId, Guid messageId, Guid? threadId, IncomingMessage m, CancellationToken ct)
@@ -505,7 +511,7 @@ public sealed class MailboxRules(BlueMailDbContext db, PgMailStore store, System
     /// <summary>Outlook "Safe Recipients": the message is addressed (To/Cc) to an address or domain on the user's list.</summary>
     public async Task<bool> IsToSafeRecipientAsync(Guid tenant, Guid userId, IncomingMessage m, CancellationToken ct)
     {
-        if (Dmarc(m.AuthResults) == "fail" || (m.Facts.To.Count == 0 && m.Facts.Cc.Count == 0))
+        if (Dmarc(m.Auth) == "fail" || (m.Facts.To.Count == 0 && m.Facts.Cc.Count == 0))
         {
             return false;
         }
@@ -647,19 +653,19 @@ public sealed class MailboxRules(BlueMailDbContext db, PgMailStore store, System
     /// </summary>
     public static bool EnvelopeVouched(IncomingMessage m)
     {
-        if (m.AuthResults is null)
+        if (m.Auth is null)
         {
             return true;
         }
 
-        if (AuthResult(m.AuthResults, "spf") == "pass")
+        if (AuthResult(m.Auth, "spf") == "pass")
         {
             return true;
         }
 
         var envelope = m.EnvelopeFrom?.ToLowerInvariant();
         var from = m.Facts.From?.Address.ToLowerInvariant();
-        return Dmarc(m.AuthResults) == "pass" && envelope is not null && from is not null
+        return Dmarc(m.Auth) == "pass" && envelope is not null && from is not null
                && envelope[(envelope.LastIndexOf('@') + 1)..] == from[(from.LastIndexOf('@') + 1)..];
     }
 
@@ -777,7 +783,7 @@ public sealed class MailboxRules(BlueMailDbContext db, PgMailStore store, System
             ? await mail.ArcSealAsync(tenant, ourDomain, message, m.AuthServId ?? settings.MailHostname, m.AuthResults, m.ArcChain, ct)
             : await mail.SignAsync(tenant, ourDomain, message, ct); // internal mail has no signature of its own yet
         return await mail.SendAsync(tenant, userId, envelope, target, message, notification: string.IsNullOrEmpty(envelope), null, m.Facts.RfcMessageId, ct,
-            m.AuthResults is null ? null : AuthJson(m.AuthResults), postedBy: userEmail);
+            m.Auth is null ? null : AuthJson(m.Auth), postedBy: userEmail);
     }
 
     /// <summary>

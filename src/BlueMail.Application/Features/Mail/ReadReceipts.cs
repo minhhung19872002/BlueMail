@@ -65,7 +65,7 @@ public sealed class AnswerReadReceiptHandler(MailboxOpener opener, PgMailStore s
         // Without asking only to a sender who is who they say (RFC 8098 2.1): the receipt goes back to the From address, and that
         // address came from inside or passed DMARC. Anyone can put a stranger's address in From (BUG-199).
         if (c.Send && c.Automatic && (!to.Equals(m.From?.Address, StringComparison.OrdinalIgnoreCase)
-                                      || !(m.AuthResults is null || Rules.MailboxRules.Dmarc(m.AuthResults) == "pass")))
+                                      || !(m.AuthResults is null || SenderProof.Result(m.AuthResults, m.From.Address) == "pass")))
         {
             throw AppException.BadRequest("read_receipt_ask");
         }

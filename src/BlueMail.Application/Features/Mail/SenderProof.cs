@@ -9,13 +9,32 @@ namespace BlueMail.Application.Features.Mail;
 /// changes, trusted images): never when DMARC failed; an address of the tenant's own domains only when the message came from
 /// inside (no MX results) or passed DMARC at the MX, since mail of our own domains never needs the MX (BUG-191, BUG-192,
 /// BUG-201). A valid ARC chain is no proof: anyone can seal one with their own domain (BUG-202). Other domains without DMARC
-/// count, as everywhere else.
+/// count, as everywhere else. A domain shared with another mail system (docs/00 D39) may have no DMARC record: SPF or DKIM of
+/// exactly that domain proves a colleague writing from there (BUG-748).
 /// </summary>
 public static class SenderProof
 {
-    public static async Task<bool> FromProvenAsync(BlueMailDbContext db, Guid tenant, string? from, string? authResults, CancellationToken ct)
+    /// <summary>
+    /// The DMARC result of the From address ("pass", "fail", "none"…, null without checks: from inside); "pass" also when its domain has no
+    /// DMARC record and SPF or a DKIM signature passed for exactly that domain (BUG-743, BUG-748).
+    /// </summary>
+    public static string? Result(string? authResults, string? from)
     {
         var dmarc = MailboxRules.Dmarc(authResults);
+        if (dmarc != "none" || from?.LastIndexOf('@') is not (int at and > 0))
+        {
+            return dmarc;
+        }
+
+        var domain = BlueMail.Domain.Common.EmailAddress.NormalizeDomainOrSelf(from[(at + 1)..]);
+        return UnsubscribeHandler.Vouching(MailboxRules.AuthJson(authResults!)).Domains
+            .Any(d => BlueMail.Domain.Common.EmailAddress.NormalizeDomainOrSelf(d).Equals(domain, StringComparison.OrdinalIgnoreCase))
+            ? "pass" : dmarc;
+    }
+
+    public static async Task<bool> FromProvenAsync(BlueMailDbContext db, Guid tenant, string? from, string? authResults, CancellationToken ct)
+    {
+        var dmarc = Result(authResults, from);
         if (from is null || dmarc == "fail")
         {
             return false;

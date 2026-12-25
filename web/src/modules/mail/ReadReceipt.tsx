@@ -2,10 +2,11 @@ import { useEffect, useRef, useState } from "react";
 import { Alert, App, Button, Space } from "antd";
 import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import type { AuthResultsSummary, MessageView } from "../../api/types";
+import type { MessageView } from "../../api/types";
 import { ApiError } from "../../api/client";
 import { useSettings, type MailSettings } from "../settings/settingsApi";
 import { answerReadReceipt, mailKeys } from "./mailApi";
+import { fromProven } from "./mailView";
 import { useMyAddresses } from "./useMyAddresses";
 
 export type ReadReceiptPrompt = "ask" | "auto" | null;
@@ -20,17 +21,8 @@ export function readReceiptPrompt(m: Pick<MessageView, "readReceiptTo" | "readRe
   const to = m.readReceiptTo?.toLowerCase();
   if (!to || m.readReceiptSent || m.draft || inSpam || setting === "NEVER") return null;
   if (myAddresses.some((a) => a.toLowerCase() === to)) return null;
-  // Automatic only to a From that came from inside or passed DMARC: a forged From would get the receipt (BUG-199).
-  return setting === "ALWAYS" && m.from?.address.toLowerCase() === to && fromProven(m.authResults) ? "auto" : "ask";
-}
-
-function fromProven(authResults: string | null): boolean {
-  if (!authResults) return true;
-  try {
-    return (JSON.parse(authResults) as AuthResultsSummary).dmarc === "pass";
-  } catch {
-    return false;
-  }
+  // Automatic only to a From that came from inside or is proven: a forged From would get the receipt (BUG-199).
+  return setting === "ALWAYS" && m.from?.address.toLowerCase() === to && fromProven(to, m.authResults) ? "auto" : "ask";
 }
 
 /** "The sender has requested a read receipt. Send / Don't send" above an open message. */

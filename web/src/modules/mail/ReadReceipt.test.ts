@@ -19,6 +19,10 @@ describe("read receipt prompt", () => {
   it("asks even with ALWAYS when the From is not proven (BUG-199)", () => {
     expect(readReceiptPrompt({ ...asked, authResults: JSON.stringify({ dmarc: "none" }) }, "ALWAYS", mine, false)).toBe("ask");
     expect(readReceiptPrompt({ ...asked, authResults: JSON.stringify({ dmarc: "fail" }) }, "ALWAYS", mine, false)).toBe("ask");
+    // No DMARC record, but the domain's own SPF (BUG-748).
+    const spf = (spfDomain: string) => JSON.stringify({ dmarc: "none", spf: "pass", spfDomain });
+    expect(readReceiptPrompt({ ...asked, authResults: spf(asked.from!.address.split("@")[1]!) }, "ALWAYS", mine, false)).toBe("auto");
+    expect(readReceiptPrompt({ ...asked, authResults: spf("evil.test") }, "ALWAYS", mine, false)).toBe("ask");
     expect(readReceiptPrompt({ ...asked, authResults: null }, "ALWAYS", mine, false)).toBe("auto");
   });
 

@@ -20,6 +20,7 @@
 - Sau BUG-250..258: fuzz `smtp` 60 giây (seed 20261221), `imap` và `dkim` 90 giây (seed 20261222) sạch; interop DKIM với dkimpy 10/10.
 - Fuzz 17 đích × 240 giây với seed 20261221 sạch (2026-12-21, sau BUG-360..366, gồm MX đổi thứ tự feedback).
 - Fuzz 17 đích × 30 giây với seed 20261220 sạch (2026-12-20); e2e đủ bộ (trừ org-apps, migration-real) xanh ở 1366/375 px sau react-router 7.
+- BUG-748: đồng nghiệp ở hệ thư kia của tên miền dùng chung (chưa có DMARC) được công nhận khi SPF hoặc DKIM của đúng tên miền đạt: không còn nhãn "bên ngoài", lời mời họp cập nhật được lịch.
 - BUG-747: trợ lý báo thư rác trong hộp thư được giao thì bộ lọc của chủ hộp thư học, không phải của trợ lý.
 - P-MAIL-23: cài đặt chia sẻ lịch ra ngoài tổ chức (tắt, chỉ rảnh-bận, đầy đủ) ở BlueAdmin.
 - P-MAIL-24: báo cáo ứng dụng thư (số người mỗi ngày dùng web, IMAP, SMTP) cho BlueAdmin.

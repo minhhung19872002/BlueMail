@@ -92,18 +92,27 @@ export function looksLike(senderDomain: string, ours: string[]): string | null {
 
 /**
  * Mail from outside the organisation. A From in one of our domains counts as ours only when the message was delivered
- * internally (no MX checks recorded) or proved itself at the MX (DMARC or a valid ARC chain): anyone can write our domain
- * into From (BUG-191).
+ * internally (no MX checks recorded) or proved itself at the MX: anyone can write our domain into From (BUG-191).
  */
 export function isExternal(senderAddress: string, ours: string[], authResults: string | null = null): boolean {
   const d = domainOf(senderAddress);
   if (!ours.some((o) => d === o.toLowerCase() || d.endsWith("." + o.toLowerCase()))) return true;
-  if (!authResults) return false;
+  return !fromProven(senderAddress, authResults);
+}
+
+/** The From address is the sender's (server: SenderProof.Result): from inside (nothing recorded), or proven at the MX. */
+export function fromProven(from: string, authResults: string | null): boolean {
+  if (!authResults) return true;
+  const d = domainOf(from);
   try {
     const a = JSON.parse(authResults) as AuthResultsSummary;
-    return a.dmarc !== "pass"; // not ARC: anyone can seal a valid chain with their own domain (BUG-202)
+    if (a.dmarc === "none") {
+      // No DMARC record: SPF or DKIM of exactly the From domain is the proof (BUG-748).
+      return (a.spf === "pass" && a.spfDomain?.toLowerCase() === d) || (a.dkim ?? []).some((k) => k.result === "pass" && k.domain?.toLowerCase() === d);
+    }
+    return a.dmarc === "pass"; // not ARC: anyone can seal a valid chain with their own domain (BUG-202)
   } catch {
-    return true;
+    return false;
   }
 }
 
