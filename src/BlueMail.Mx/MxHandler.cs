@@ -519,6 +519,7 @@ public sealed class MxHandler(
             relayVerdicts.TryGetValue(tenant, out var known) ? known : relayVerdicts[tenant] = (await filter.ScoreAsync(tenant, [Guid.Empty], spamInput, [.. findings.Cast<object>()], ct))[0];
         var refusedByRule = new HashSet<Guid>();
         var redirected = new HashSet<Guid>();
+        var routedOutside = new List<(Guid Tenant, IReadOnlyList<string> Members)>(); // outside members of a group a rule sends to (BUG-741)
         // A group with only outside members has no mailbox here, and the organisation's rules hold for it all the same (BUG-555).
         foreach (var tenant in plan.Select(p => p.Tenant).Concat(accepted.Where(a => a.ExternalMembers is { Count: > 0 }).Select(a => a.TenantId)).Distinct().ToList())
         {
@@ -548,10 +549,15 @@ public sealed class MxHandler(
                             {
                                 plan.RemoveAll(p => p.Tenant == tenant);
                                 redirected.Add(tenant);
+                                routedOutside.RemoveAll(x => x.Tenant == tenant);
                             }
 
                             plan.AddRange(r.MailboxIds.Where(mb => !plan.Any(p => p.Verdict.MailboxId == mb))
                                 .Select(mb => (tenant, template with { MailboxId = mb, Decision = template.Decision == SpamDecision.Reject ? SpamDecision.Inbox : template.Decision })));
+                            if (r.ExternalMembers is { Count: > 0 } others)
+                            {
+                                routedOutside.Add((tenant, others));
+                            }
                         }
                         else if (action.Type == "BCC" && r.Status == RecipientStatus.NotOurDomain)
                         {
@@ -566,16 +572,19 @@ public sealed class MxHandler(
         // External members of groups get the message through the outbound queue, with an SRS return path (PROMPT 7.3).
         // What the organisation refuses they do not get, what it or a moderator holds they get once released, what it redirects goes there only.
         var heldOutside = new Dictionary<Guid, List<string>>();
-        foreach (var g in accepted.Where(a => a.ExternalMembers is { Count: > 0 } && !refusedByRule.Contains(a.TenantId) && !redirected.Contains(a.TenantId)))
+        var passedOn = accepted.Where(a => a.ExternalMembers is { Count: > 0 } && !redirected.Contains(a.TenantId))
+            .Select(a => (Tenant: a.TenantId, Members: a.ExternalMembers!, Moderated: _moderated.Contains(a.Address)))
+            .Concat(routedOutside.Select(x => (x.Tenant, x.Members, Moderated: false)));
+        foreach (var g in passedOn.Where(g => !refusedByRule.Contains(g.Tenant)).ToList())
         {
-            var members = g.ExternalMembers!.Distinct(StringComparer.OrdinalIgnoreCase);
-            if (!heldByRule.Contains(g.TenantId) && !_moderated.Contains(g.Address))
+            var members = g.Members.Distinct(StringComparer.OrdinalIgnoreCase);
+            if (!heldByRule.Contains(g.Tenant) && !g.Moderated)
             {
-                externalBcc.AddRange(members.Select(member => (g.TenantId, member)));
+                externalBcc.AddRange(members.Select(member => (g.Tenant, member)));
             }
-            else if ((await RelayVerdictAsync(g.TenantId)).Decision != SpamDecision.Reject)
+            else if ((await RelayVerdictAsync(g.Tenant)).Decision != SpamDecision.Reject)
             {
-                var waiting = heldOutside.TryGetValue(g.TenantId, out var list) ? list : heldOutside[g.TenantId] = [];
+                var waiting = heldOutside.TryGetValue(g.Tenant, out var list) ? list : heldOutside[g.Tenant] = [];
                 waiting.AddRange(members.Where(m => !waiting.Contains(m, StringComparer.OrdinalIgnoreCase)));
             }
         }

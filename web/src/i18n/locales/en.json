@@ -374,6 +374,7 @@
       "none": "This message has no recipients.",
       "outcome": {
         "RECALLED": "Recalled",
+        "PARTLY": "Recalled in part: some members opened it or are outside",
         "READ": "Already opened",
         "EXTERNAL": "Outside the organisation",
         "GONE": "No copy left",

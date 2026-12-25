@@ -374,6 +374,7 @@
       "none": "Thư này không có người nhận.",
       "outcome": {
         "RECALLED": "Đã thu hồi",
+        "PARTLY": "Thu hồi được một phần: có thành viên đã mở hoặc ở ngoài tổ chức",
         "READ": "Đã mở",
         "EXTERNAL": "Ngoài tổ chức",
         "GONE": "Không còn bản nào",

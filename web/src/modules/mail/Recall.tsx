@@ -3,11 +3,11 @@ import { useTranslation } from "react-i18next";
 import { ApiError } from "../../api/client";
 import { recallMessage, type RecallOutcome, type RecallResult } from "./mailApi";
 
-const colors: Record<RecallOutcome, string> = { RECALLED: "success", READ: "warning", EXTERNAL: "default", GONE: "default", FAILED: "error" };
+const colors: Record<RecallOutcome, string> = { RECALLED: "success", PARTLY: "warning", READ: "warning", EXTERNAL: "default", GONE: "default", FAILED: "error" };
 
 /** Recipients in the report: failures first, removed copies next, then the ones that could not be recalled. */
 export function sortRecall(r: RecallResult): RecallResult["recipients"] {
-  const order: RecallOutcome[] = ["FAILED", "RECALLED", "READ", "EXTERNAL", "GONE"];
+  const order: RecallOutcome[] = ["FAILED", "RECALLED", "PARTLY", "READ", "EXTERNAL", "GONE"];
   return [...r.recipients].sort((a, b) => order.indexOf(a.outcome) - order.indexOf(b.outcome) || a.address.localeCompare(b.address));
 }
 

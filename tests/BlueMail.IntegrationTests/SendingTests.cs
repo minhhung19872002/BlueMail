@@ -1019,7 +1019,15 @@ public class SendingTests(StackFixture stack)
         {
             name = type + " " + tag, direction = "INBOUND", condition = new { subjectContains = subject }, action = new { type }, isEnabled = true,
         }))).GetGuid();
-        var rules = new[] { await Rule("reject-" + tag, "REJECT"), await Rule("hold-" + tag, "QUARANTINE") };
+        var (group, outside) = ($"nhom-{tag}@bluemail.test", $"khach-{tag}@partner.test");
+        var gid = (await Data(await admin.PostAsJsonAsync("/api/v1/admin/groups",
+            new { email = group, name = "Nhóm", description = (string?)null, whoCanPost = "ANYONE", allowExternal = true, moderated = false }))).GetGuid();
+        (await admin.PostAsJsonAsync($"/api/v1/admin/groups/{gid}/members", new { email = outside, role = "MEMBER" })).EnsureSuccessStatusCode();
+        var toGroup = (await Data(await admin.PostAsJsonAsync("/api/v1/admin/routing-rules", new
+        {
+            name = "group " + tag, direction = "INBOUND", condition = new { subjectContains = "group-" + tag }, action = new { type = "REDIRECT", address = group }, isEnabled = true,
+        }))).GetGuid();
+        var rules = new[] { await Rule("reject-" + tag, "REJECT"), await Rule("hold-" + tag, "QUARANTINE"), toGroup };
         try
         {
             using var tomas = await Client("tomas@acme.test");
@@ -1036,6 +1044,11 @@ public class SendingTests(StackFixture stack)
             (await CountMessages("mei@bluemail.test", await WebSend(tomas, "reject-" + tag), SystemLabels.Inbox)).Should().Be(0, "the organisation rejects it");
             (await CountMessages("mei@bluemail.test", await WebSend(tomas, "hold-" + tag), SystemLabels.Inbox)).Should().Be(0, "the organisation holds it");
             (await Db(db => db.Quarantine.IgnoreQueryFilters().CountAsync(q => q.Subject == "hold-" + tag && q.Reason == "routing_rule"))).Should().Be(1);
+
+            // BUG-741: a rule that sends mail to a group left its outside members out.
+            var id = await WebSend(tomas, "group-" + tag);
+            (await CountMessages("mei@bluemail.test", id, SystemLabels.Inbox)).Should().Be(0, "redirected");
+            (await Db(db => db.OutboundRecipients.IgnoreQueryFilters().CountAsync(r => r.Rcpt == outside))).Should().Be(1);
 
             // Inside one organisation the rules are not inbound.
             using var ngoc = await Client("ngoc@bluemail.test");
@@ -1058,6 +1071,9 @@ public class SendingTests(StackFixture stack)
             }
 
             await Db(db => db.Quarantine.IgnoreQueryFilters().Where(q => q.Subject == "hold-" + tag).ExecuteDeleteAsync());
+            await Db(db => db.OutboundRecipients.IgnoreQueryFilters().Where(r => r.Rcpt == outside)
+                .ExecuteUpdateAsync(r => r.SetProperty(x => x.Status, BlueMail.Domain.Mail.RecipientDeliveryStatus.Suppressed))); // not other tests' to deliver
+            await admin.DeleteAsync($"/api/v1/admin/groups/{gid}");
         }
     }
 
@@ -2489,6 +2505,56 @@ public class SendingTests(StackFixture stack)
         var again = await Data(await priya.PostAsync($"/api/v1/mail/messages/{sent}/recall", null));
         again.GetProperty("recipients").EnumerateArray().Single(r => r.GetProperty("address").GetString() == "amara@acme.test")
             .GetProperty("outcome").GetString().Should().Be("GONE");
+    }
+
+    [Theory]
+    [InlineData(false, false, "RECALLED")]
+    [InlineData(true, false, "PARTLY")]
+    [InlineData(false, true, "PARTLY")]
+    public async Task Recalling_from_a_group_tells_when_somebody_keeps_the_message(bool opened, bool outsideMember, string expected)
+    {
+        // BUG-742: "Recalled" for the whole group when a member had opened the message or got it outside the organisation.
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        var (group, outside) = ($"recall-{tag}@acme.test", $"khach-{tag}@partner.test");
+        using var olivia = await Client("olivia@acme.test");
+        using var priya = await Client("priya@acme.test");
+        var gid = (await Data(await olivia.PostAsJsonAsync("/api/v1/admin/groups",
+            new { email = group, name = "Nhóm", description = (string?)null, whoCanPost = "ANYONE", allowExternal = true, moderated = false }))).GetGuid();
+        try
+        {
+            foreach (var member in outsideMember ? new[] { "tomas@acme.test", "amara@acme.test", outside } : ["tomas@acme.test", "amara@acme.test"])
+            {
+                (await olivia.PostAsJsonAsync($"/api/v1/admin/groups/{gid}/members", new { email = member, role = "MEMBER" })).EnsureSuccessStatusCode();
+            }
+
+            var draftId = await SaveDraft(priya, new { to = new[] { new { name = (string?)null, address = group } }, subject = "Nhóm " + tag, html = "<p>x</p>" });
+            var outgoingId = (await Data(await priya.PostAsJsonAsync($"/api/v1/mail/drafts/{draftId}/send", new { undoSeconds = 0 }))).GetProperty("outgoingId").GetGuid();
+            await MakeDue(outgoingId);
+            await Dispatcher.RunOnceAsync(default);
+            var rfcId = (await Db(db => db.Outgoing.IgnoreQueryFilters().AsNoTracking().SingleAsync(o => o.Id == outgoingId))).RfcMessageId.Trim('<', '>');
+            Task<Guid> CopyOf(string email) => Db(db => (from m in db.Messages.IgnoreQueryFilters()
+                                                         join b in db.Mailboxes.IgnoreQueryFilters() on m.MailboxId equals b.Id
+                                                         join u in db.Users.IgnoreQueryFilters() on b.OwnerId equals u.Id
+                                                         where u.PrimaryEmail == email && m.RfcMessageId == rfcId
+                                                         select m.Id).SingleAsync());
+            if (opened)
+            {
+                using var tomas = await Client("tomas@acme.test");
+                (await tomas.PostAsJsonAsync("/api/v1/mail/actions", new { action = "markRead", messageIds = new[] { await CopyOf("tomas@acme.test") } })).EnsureSuccessStatusCode();
+            }
+
+            var sent = await CopyOf("priya@acme.test");
+            async Task<string?> Recall() => (await Data(await priya.PostAsync($"/api/v1/mail/messages/{sent}/recall", null))).GetProperty("recipients").EnumerateArray()
+                .Single().GetProperty("outcome").GetString();
+            (await Recall()).Should().Be(expected);
+            (await Recall()).Should().Be(opened ? "READ" : outsideMember ? "EXTERNAL" : "GONE", "what is left once the unread copies are gone");
+        }
+        finally
+        {
+            await Db(db => db.OutboundRecipients.IgnoreQueryFilters().Where(r => r.Rcpt == outside)
+                .ExecuteUpdateAsync(r => r.SetProperty(x => x.Status, BlueMail.Domain.Mail.RecipientDeliveryStatus.Suppressed))); // not other tests' to deliver
+            await olivia.DeleteAsync($"/api/v1/admin/groups/{gid}");
+        }
     }
 
     [Fact]

@@ -45,7 +45,7 @@ public sealed class OtherTenantInbound(PolicyService policies, RoutingEngine rou
 
         var mailboxes = r.MailboxIds.ToList();
         var external = new List<string>();
-        var members = r.ExternalMembers ?? [];
+        var members = (r.ExternalMembers ?? []).ToList();
         var quarantine = false;
         var routed = new RoutedMessage(from, [r.Address], parsed.Subject, parsed.HasFiles(content));
         foreach (var action in await routing.EvaluateAsync(r.TenantId, BlueMail.Domain.Tenants.RoutingDirection.Inbound, routed, ct))
@@ -69,6 +69,7 @@ public sealed class OtherTenantInbound(PolicyService policies, RoutingEngine rou
                         }
 
                         mailboxes.AddRange(t.MailboxIds.Where(mb => !mailboxes.Contains(mb)));
+                        members.AddRange((t.ExternalMembers ?? []).Where(m => !members.Contains(m, StringComparer.OrdinalIgnoreCase))); // BUG-741
                     }
                     else if (action.Type == "BCC" && t.Status == RecipientStatus.NotOurDomain)
                     {

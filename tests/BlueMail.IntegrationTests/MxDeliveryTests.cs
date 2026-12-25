@@ -201,6 +201,26 @@ public sealed class MxDeliveryTests(StackFixture stack)
             var item = await Db(db => db.Quarantine.IgnoreQueryFilters().Where(q => q.Subject == "moderated-" + tag).Select(q => q.Id).SingleAsync());
             (await admin.PostAsync($"/api/v1/admin/quarantine/{item}/release", null)).EnsureSuccessStatusCode();
             (await Out()).Should().Be(2, "released: it goes out");
+
+            // BUG-741: a rule that sends mail to a group left its outside members out.
+            foreach (var type in new[] { "REDIRECT", "BCC" })
+            {
+                rules.Add(await Created("/api/v1/admin/routing-rules", new
+                {
+                    name = type + tag, direction = "INBOUND", condition = new { subjectContains = $"{type}-{tag}" }, action = new { type, address }, isEnabled = true,
+                }));
+            }
+
+            async Task<int> Routed(string type)
+            {
+                var before = await Out();
+                (await SendAsync(dns, $"From: an@partner.test\nTo: mei@bluemail.test\nSubject: {type}-{tag}\nMessage-ID: <{Guid.NewGuid():N}@partner.test>\n" +
+                    $"Date: {DateTimeOffset.UtcNow:r}\n\nhello\n", ["mei@bluemail.test"])).Code.Should().Be(250);
+                return await Out() - before;
+            }
+
+            (await Routed("REDIRECT")).Should().Be(1);
+            (await Routed("BCC")).Should().Be(1);
         }
         finally
         {

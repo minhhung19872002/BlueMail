@@ -7,9 +7,10 @@ describe("recall report", () => {
       { address: "z@out.test", outcome: "EXTERNAL" },
       { address: "b@acme.test", outcome: "RECALLED" },
       { address: "c@acme.test", outcome: "READ" },
+      { address: "team@acme.test", outcome: "PARTLY" },
       { address: "a@acme.test", outcome: "RECALLED" },
       { address: "f@acme.test", outcome: "FAILED" },
     ] });
-    expect(r.map((x) => x.address)).toEqual(["f@acme.test", "a@acme.test", "b@acme.test", "c@acme.test", "z@out.test"]);
+    expect(r.map((x) => x.address)).toEqual(["f@acme.test", "a@acme.test", "b@acme.test", "team@acme.test", "c@acme.test", "z@out.test"]);
   });
 });

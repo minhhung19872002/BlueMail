@@ -11,7 +11,7 @@ using Microsoft.Extensions.Logging;
 
 namespace BlueMail.Application.Features.Mail;
 
-/// <summary>Per recipient: RECALLED (unread copies removed), READ (already opened: left alone), EXTERNAL (outside the organisation), GONE (no copy left),
+/// <summary>Per recipient: RECALLED (every copy removed), PARTLY (a group: unread copies removed, others opened or outside stay, BUG-742), READ (already opened: left alone), EXTERNAL (outside the organisation), GONE (no copy left),
 /// FAILED (a mailbox could not be changed now: recall again).</summary>
 public sealed record RecallRecipient(string Address, string Outcome);
 
@@ -93,9 +93,10 @@ public sealed class RecallMessageHandler(MailboxOpener opener, PgMailStore store
                 .Where(m => m.TenantId == access.TenantId && mailboxes.Contains(m.MailboxId) && m.DeletedAt == null && m.ExpungedAt == null
                             && (m.RfcMessageId == rfcId || m.RfcMessageId == "<" + rfcId + ">") && m.FromAddr == sent.FromAddr)
                 .Select(m => new { m.Id, m.MailboxId, m.Seen }).ToListAsync(ct);
+            var outside = r.ExternalMembers is { Count: > 0 };
             if (copies.Count == 0)
             {
-                return ("GONE", 0);
+                return (outside ? "EXTERNAL" : "GONE", 0);
             }
 
             // A recipient who opened it keeps it (as Outlook); a group's unread copies go even if a member read theirs.
@@ -116,7 +117,7 @@ public sealed class RecallMessageHandler(MailboxOpener opener, PgMailStore store
                 }
             }
 
-            return (failed ? "FAILED" : unread.Count > 0 ? "RECALLED" : "READ", removed);
+            return (failed ? "FAILED" : unread.Count == 0 ? "READ" : outside || unread.Count < copies.Count ? "PARTLY" : "RECALLED", removed);
         }
     }
 
