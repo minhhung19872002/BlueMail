@@ -217,7 +217,7 @@ public sealed class Invites(PgMailStore store, BlueMailDbContext db, SystemMail 
             text = System.Text.Encoding.UTF8.GetString(part.Content);
         }
 
-        if (text is null || ICalendar.Parse(text) is not { } e)
+        if (text is null || ICalendar.Parse(text, await ReaderZoneAsync(access, null, ct)) is not { } e)
         {
             return null;
         }

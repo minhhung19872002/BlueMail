@@ -373,6 +373,11 @@ public sealed class ImportFiltersHandler(MailboxOpener opener, BlueMailDbContext
                 enabled = false;
                 problems.Add(new ImportProblemDto(f.Entry, "forward_rule_off", null));
             }
+            else if (enabled && labelIds.Count == 0 && f.LabelNames.Count > 0 && actions.HidesMailWithoutForward(hasLabels: false))
+            {
+                enabled = false; // filed under a label that could not be made, the mail would be nowhere (BUG-715)
+                problems.Add(new ImportProblemDto(f.Entry, "label_rule_off", null));
+            }
 
             added.Add(new MailFilter
             {

@@ -90,6 +90,43 @@ public sealed class ICalendarTests
     }
 
     [Fact]
+    public void A_zone_named_by_the_sender_keeps_its_summer_time_and_its_days()
+    {
+        // BUG-716: only the winter offset was read, so a summer meeting stood an hour late, and its series was counted in UTC.
+        static string Ics(string observances, string start) => "BEGIN:VCALENDAR\r\nMETHOD:REQUEST\r\nBEGIN:VTIMEZONE\r\nTZID:Customized Time Zone\r\n" + observances
+            + "END:VTIMEZONE\r\nBEGIN:VEVENT\r\nUID:z1\r\nRRULE:FREQ=WEEKLY;BYDAY=MO\r\nDTSTART;TZID=Customized Time Zone:" + start + "\r\nDURATION:PT1H\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+        static string Part(string name, string since, string rule, string to) =>
+            $"BEGIN:{name}\r\nDTSTART:{since}\r\n{rule}TZOFFSETFROM:+0000\r\nTZOFFSETTO:{to}\r\nEND:{name}\r\n";
+        var berlin = Part("STANDARD", "16010101T030000", "RRULE:FREQ=YEARLY;BYDAY=-1SU;BYMONTH=10\r\n", "+0100")
+            + Part("DAYLIGHT", "16010101T020000", "RRULE:FREQ=YEARLY;BYDAY=-1SU;BYMONTH=3\r\n", "+0200");
+        var e = ICalendar.Parse(Ics(berlin, "20270705T090000"))!;
+        (e.Start, e.TimeZone).Should().Be((new DateTimeOffset(2027, 7, 5, 7, 0, 0, TimeSpan.Zero), "Europe/Berlin"));
+        ICalendar.Parse(Ics(berlin, "20270104T090000"))!.Start.Should().Be(new DateTimeOffset(2027, 1, 4, 8, 0, 0, TimeSpan.Zero));
+
+        // The southern half of the world, and a zone's history: the latest part counts.
+        var sydney = Part("STANDARD", "19700101T030000", "", "+0900") + Part("STANDARD", "20080406T030000", "RRULE:FREQ=YEARLY;BYMONTH=4;BYDAY=1SU\r\n", "+1000")
+            + Part("DAYLIGHT", "20081005T020000", "RRULE:FREQ=YEARLY;BYMONTH=10;BYDAY=1SU\r\n", "+1100");
+        ICalendar.Parse(Ics(sydney, "20270104T090000"))!.TimeZone.Should().Be("Australia/Sydney");
+
+        // Monday at 6 in Hanoi is still Sunday in UTC.
+        var hanoi = ICalendar.Parse(Ics(Part("STANDARD", "16010101T000000", "", "+0700"), "20270104T060000"))!;
+        var first = new DateTimeOffset(2027, 1, 3, 23, 0, 0, TimeSpan.Zero);
+        hanoi.Start.Should().Be(first);
+        Recurrence.Expand(first, TimeSpan.FromHours(1), RecurrenceRule.Parse(hanoi.RecurrenceRule!), CalendarLimits.SeriesZone(hanoi.TimeZone, false), first.AddDays(-1), first.AddDays(13))
+            .Should().Equal(first, first.AddDays(7));
+    }
+
+    [Fact]
+    public void A_time_without_a_zone_is_the_readers_own()
+    {
+        // BUG-717: read as UTC, "9:00" was shown as 16:00 in Vietnam.
+        const string text = "BEGIN:VCALENDAR\nMETHOD:REQUEST\nBEGIN:VEVENT\nUID:f1\nDTSTART:20270104T090000\nDTEND:20270104T100000\nEND:VEVENT\nEND:VCALENDAR\n";
+        var e = ICalendar.Parse(text, TimeZoneInfo.FindSystemTimeZoneById("Asia/Ho_Chi_Minh"))!;
+        (e.Start, e.TimeZone).Should().Be((new DateTimeOffset(2027, 1, 4, 2, 0, 0, TimeSpan.Zero), "Asia/Ho_Chi_Minh"));
+        ICalendar.Parse(text)!.Start.Should().Be(new DateTimeOffset(2027, 1, 4, 9, 0, 0, TimeSpan.Zero));
+    }
+
+    [Fact]
     public void Google_style_utc_all_day_and_duration()
     {
         const string utc = "BEGIN:VCALENDAR\nMETHOD:REQUEST\nBEGIN:VEVENT\nUID:abc@google.com\nDTSTART:20261201T013000Z\nDURATION:PT1H30M\n" +

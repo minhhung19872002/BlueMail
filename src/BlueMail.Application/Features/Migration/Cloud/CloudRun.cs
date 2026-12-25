@@ -484,15 +484,28 @@ internal sealed partial class ImportRun
                 }
 
                 var labelIds = new List<Guid>();
+                var dropped = r.Dropped.ToList();
                 foreach (var path in r.LabelPaths)
                 {
                     if (await labels.ResolveAsync(path, ct) is { } labelId)
                     {
                         labelIds.Add(labelId);
                     }
+                    else
+                    {
+                        dropped.Add("too_many_labels");
+                    }
                 }
 
-                foreach (var reason in r.Dropped)
+                // "File under this label" without the label would only take the mail out of the Inbox (BUG-715).
+                var enabled = r.Enabled;
+                if (enabled && labelIds.Count == 0 && r.LabelPaths.Count > 0 && r.Actions.HidesMailWithoutForward(hasLabels: false))
+                {
+                    enabled = false;
+                    dropped.Add("label_rule_off");
+                }
+
+                foreach (var reason in dropped.Distinct())
                 {
                     Unmapped("RULES", label, reason); // carried over without this part
                 }
@@ -515,7 +528,7 @@ internal sealed partial class ImportRun
 
                 target.Criteria = r.Criteria!;
                 target.Actions = (r.Actions with { LabelIds = labelIds }).ToJson();
-                target.IsEnabled = r.Enabled;
+                target.IsEnabled = enabled;
                 target.UpdatedAt = DateTimeOffset.UtcNow;
                 Remember(known, "RULE", r.Key, target.Id, r.Version);
                 await _db.SaveChangesAsync(ct);

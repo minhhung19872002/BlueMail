@@ -838,6 +838,7 @@
       "too_many_labels": "không thêm nhãn vì đã đạt số nhãn tối đa:",
       "too_many_filters": "không nhập vì đã đạt số bộ lọc tối đa:",
       "forward_not_verified": "bỏ chuyển tiếp vì địa chỉ chưa xác minh:",
+      "label_rule_off": "để ở trạng thái tắt vì không có nhãn thì nó chỉ cất hoặc xoá thư",
       "forward_rule_off": "để ở trạng thái tắt vì nếu không chuyển tiếp thì nó chỉ cất hoặc xoá thư"
     },
     "moveUp": "Chuyển lên",
@@ -1886,6 +1887,8 @@
       "rule_has_error": "Quy tắc bị đánh dấu lỗi ở nguồn",
       "forward_not_verified": "Chuyển tiếp cần một địa chỉ người dùng xác nhận trong BlueMail",
       "forward_rule_off": "Đã để ở trạng thái tắt: không có chuyển tiếp thì quy tắc chỉ cất hoặc xoá thư",
+      "too_many_labels": "Không tạo được nhãn: đã đạt số nhãn tối đa",
+      "label_rule_off": "Đã để ở trạng thái tắt: không có nhãn thì quy tắc chỉ cất hoặc xoá thư",
       "permanent_delete": "Xoá vĩnh viễn được đổi thành \"chuyển vào Thùng rác\"",
       "label_unknown": "Nhãn không còn",
       "to_spam": "Chuyển vào Thư rác không phải hành động của bộ lọc ở đây",

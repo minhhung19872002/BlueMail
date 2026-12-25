@@ -838,6 +838,7 @@
       "too_many_labels": "label not added, the most labels are reached:",
       "too_many_filters": "not imported, the most filters are reached:",
       "forward_not_verified": "forwarding dropped, address not verified:",
+      "label_rule_off": "switched off: it would put mail away without its label",
       "forward_rule_off": "switched off: it would put mail away without forwarding it"
     },
     "moveUp": "Move up",
@@ -1886,6 +1887,8 @@
       "rule_has_error": "The rule is marked broken at the source",
       "forward_not_verified": "Forwarding needs an address the person confirms in BlueMail",
       "forward_rule_off": "Switched off: without its forward it would only put mail away",
+      "too_many_labels": "The label was not made: the most labels are reached",
+      "label_rule_off": "Switched off: without its label it would only put mail away",
       "permanent_delete": "Permanent deletion became \"move to Trash\"",
       "label_unknown": "The label no longer exists",
       "to_spam": "Moving to Spam is not a filter action here",

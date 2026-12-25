@@ -425,6 +425,55 @@ public sealed class CloudMigrationTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task A_rule_whose_label_cannot_be_made_does_not_hide_mail()
+    {
+        // BUG-715: the rule came without its label and without a word, and took the mail out of the Inbox into no folder.
+        var http = stack.Api.Services.GetRequiredService<CloudHttp>();
+        var graph = new FakeGraph();
+        http.Handler = graph;
+        try
+        {
+            using var admin = await Admin();
+            var (_, target, mailbox) = await NewTarget("labels");
+            var person = await Db(db => db.Users.IgnoreQueryFilters().Where(u => u.Id == target).Select(u => new { u.PrimaryEmail, u.TenantId }).SingleAsync());
+            await Db(async db =>
+            {
+                db.Labels.AddRange(Enumerable.Range(0, MailStore.PgMailStore.MaxLabels).Select(i => new Domain.Mail.Label
+                {
+                    TenantId = person.TenantId, MailboxId = mailbox, Name = "L" + i, UidValidity = i + 1, UidNext = 1,
+                }));
+                return await db.SaveChangesAsync();
+            });
+            var conn = await Data(await admin.PostAsJsonAsync("/api/v1/admin/migration/connections", new
+            {
+                kind = "M365", name = "Labels " + graph.Tag, directoryId = FakeGraph.Directory, clientId = FakeGraph.App, secret = FakeGraph.Secret,
+                secretExpiresAt = "2027-12-01T00:00:00Z",
+            }));
+            var created = await Data(await admin.PostAsJsonAsync("/api/v1/admin/migration/batches", new
+            {
+                connectionId = conn.GetProperty("id").GetGuid(), name = "Labels " + graph.Tag, workloads = new[] { "RULES" },
+                users = new[] { new { source = "anna@contoso.test", target = person.PrimaryEmail } },
+            }));
+            var done = await WaitBatch(admin, created.GetProperty("batch").GetProperty("id").GetGuid());
+            done.ToString().Should().Contain("too_many_labels").And.Contain("label_rule_off");
+            (await Db(db => db.Filters.IgnoreQueryFilters().SingleAsync(f => f.MailboxId == mailbox))).IsEnabled.Should().BeFalse();
+
+            // The same through a file of filters.
+            using var api = stack.BlueIdClient(stack.BlueId.UserToken(target.ToString(), person.TenantId.ToString(), person.PrimaryEmail, licenses: ["mail.standard"]));
+            const string xml = "<?xml version='1.0' encoding='UTF-8'?><feed xmlns='http://www.w3.org/2005/Atom' xmlns:apps='http://schemas.google.com/apps/2006'>"
+                + "<entry><apps:property name='from' value='file@x.test'/><apps:property name='label' value='New one'/><apps:property name='shouldArchive' value='true'/></entry></feed>";
+            using var form = new MultipartFormDataContent { { new ByteArrayContent(Encoding.UTF8.GetBytes(xml)), "file", "mailFilters.xml" } };
+            var imported = await Data(await api.PostAsync("/api/v1/mail/filters/import", form));
+            imported.GetProperty("problems").EnumerateArray().Select(p => p.GetProperty("code").GetString()).Should().Equal("too_many_labels", "label_rule_off");
+            (await Db(db => db.Filters.IgnoreQueryFilters().SingleAsync(f => f.MailboxId == mailbox && f.Criteria.Contains("file@x.test")))).IsEnabled.Should().BeFalse();
+        }
+        finally
+        {
+            http.Handler = null;
+        }
+    }
+
+    [Fact]
     public async Task A_daily_series_of_many_years_keeps_the_changes_of_today()
     {
         // BUG-711: only its first 1000 occurrences were compared, so a meeting moved this month came back at its old time.

@@ -317,7 +317,7 @@ public static partial class CloudMapping
             {
                 case "moveToFolder" or "copyToFolder":
                     var (system, path) = folderPath(Text(p.Value) ?? "");
-                    if (system == SystemLabels.Trash)
+                    if (system == SystemLabels.Trash && p.Name == "moveToFolder")
                     {
                         actions = actions with { Trash = true };
                     }

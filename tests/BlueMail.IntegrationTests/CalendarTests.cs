@@ -1760,6 +1760,24 @@ public class CalendarTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task An_invitation_without_a_time_zone_is_at_the_readers_own_time()
+    {
+        // BUG-717
+        await using var scope = stack.ApiScope();
+        var users = scope.ServiceProvider.GetRequiredService<BlueMail.Infrastructure.Persistence.BlueMailDbContext>().Users.IgnoreQueryFilters();
+        var tenant = await users.Where(u => u.PrimaryEmail == "lucas@acme.test").Select(u => u.TenantId).SingleAsync();
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        var email = $"floating-{tag}@acme.test";
+        var sub = await stack.SignInNewPersonAsync(tenant, email);
+        await users.Where(u => u.Id == sub).ExecuteUpdateAsync(u => u.SetProperty(x => x.TimeZone, "Asia/Ho_Chi_Minh"));
+        using var api = stack.BlueIdClient(stack.BlueId.UserToken(sub.ToString(), tenant.ToString(), email, licenses: ["mail.standard"]));
+        await SendMeetingMail("lucas@acme.test", email, "REQUEST", "Floating " + tag,
+            $"UID:floating-{tag}@outside.test\r\nORGANIZER:mailto:lucas@acme.test\r\nATTENDEE:mailto:{email}\r\nDTSTART:20271101T090000\r\nDTEND:20271101T100000\r\nSUMMARY:Floating {tag}\r\n");
+        var invite = await Data(await api.GetAsync($"/api/v1/mail/messages/{await LatestMessage(api, "Floating " + tag)}/invite"));
+        invite.GetProperty("start").GetDateTimeOffset().Should().Be(new DateTimeOffset(2027, 11, 1, 2, 0, 0, TimeSpan.Zero));
+    }
+
+    [Fact]
     public async Task An_invitation_to_a_series_brings_its_moved_and_cancelled_meetings()
     {
         // BUG-713: Google sends the series and its changed meetings in one calendar object; only the series was read.
@@ -1932,6 +1950,66 @@ public class CalendarTests(StackFixture stack)
         var twice = await Task.WhenAll(Move(), Move());
         twice.Count(r => r.IsSuccessStatusCode).Should().Be(1);
         (await Times()).Should().BeEquivalentTo(new[] { start, second.AddHours(5), start.AddDays(14) });
+    }
+
+    [Fact]
+    public async Task Deleting_a_whole_series_takes_its_changed_meetings_along()
+    {
+        // BUG-719: the meeting moved to another time stayed on the calendar, and its guest was never told.
+        using var lucas = await Client("lucas@acme.test");
+        using var priya = await Client("priya@acme.test");
+        var title = "Series gone " + Guid.NewGuid().ToString("N")[..6];
+        var start = new DateTimeOffset(2027, 11, 8, 9, 0, 0, TimeSpan.Zero);
+        var second = start.AddDays(7);
+        object Body(string summary, DateTimeOffset at, string? rule) => new
+        {
+            summary, start = at, end = at.AddHours(1), allDay = false, timeZone = "UTC", recurrenceRule = rule, reminderMinutes = (int?)null,
+            attendees = new[] { new { name = (string?)null, address = "priya@acme.test" } },
+        };
+        var id = (await Data(await lucas.PostAsJsonAsync("/api/v1/calendar/events", Body(title, start, "FREQ=WEEKLY;COUNT=3")))).GetProperty("id").GetGuid();
+        await Data(await lucas.PutAsJsonAsync($"/api/v1/calendar/events/{id}?occurrence={Uri.EscapeDataString(second.ToString("O"))}", Body(title + " moved", second.AddHours(5), null)));
+        var other = (await Data(await lucas.PostAsJsonAsync("/api/v1/calendar/events", Body(title + " other", second.AddHours(8), null)))).GetProperty("id").GetGuid();
+        async Task<List<string?>> Mine() => (await Data(await lucas.GetAsync(Range(start.AddDays(-1), start.AddDays(20))))).EnumerateArray()
+            .Select(e => e.GetProperty("summary").GetString()).Where(s => s!.StartsWith(title, StringComparison.Ordinal)).ToList();
+        (await Mine()).Should().BeEquivalentTo(title, title + " moved", title, title + " other");
+
+        await Data(await lucas.DeleteAsync($"/api/v1/calendar/events/{id}"));
+        (await Mine()).Should().Equal(title + " other");
+        var mails = (await Data(await priya.GetAsync("/api/v1/mail/conversations?view=all&limit=100&threads=false"))).ToString();
+        mails.Split(title + " moved").Length.Should().BeGreaterThan(mails.Split(title + " other").Length, "the moved meeting was invited and cancelled, the other only invited");
+        await Data(await lucas.DeleteAsync($"/api/v1/calendar/events/{other}"));
+    }
+
+    [Fact]
+    public async Task A_guest_who_deletes_one_meeting_still_gets_the_organizers_next_change()
+    {
+        // BUG-718: deleting it raised the version of the guest's copy, so the organizer's next one looked old.
+        using var priya = await Client("priya@acme.test");
+        const string organizer = "lucas@acme.test";
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        var title = "Guest skips " + tag;
+        var start = new DateTimeOffset(2027, 12, 6, 9, 0, 0, TimeSpan.Zero);
+        static string At(DateTimeOffset t) => t.UtcDateTime.ToString("yyyyMMdd'T'HHmmss'Z'", System.Globalization.CultureInfo.InvariantCulture);
+        async Task<Guid> Open(int sequence, string place)
+        {
+            var subject = $"G{sequence} {tag}";
+            await SendMeetingMail(organizer, "priya@acme.test", "REQUEST", subject,
+                $"UID:skips-{tag}@outside.test\r\nSEQUENCE:{sequence}\r\nORGANIZER:mailto:{organizer}\r\nATTENDEE:mailto:priya@acme.test\r\nDTSTART:{At(start)}\r\nDTEND:{At(start.AddHours(1))}\r\nSUMMARY:{title}\r\nLOCATION:{place}\r\nRRULE:FREQ=DAILY;COUNT=3\r\n");
+            var message = await LatestMessage(priya, subject);
+            await Data(await priya.GetAsync($"/api/v1/mail/messages/{message}/invite"));
+            return message;
+        }
+
+        async Task<List<JsonElement>> Mine() => (await Data(await priya.GetAsync(Range(start.AddDays(-1), start.AddDays(10))))).EnumerateArray()
+            .Where(e => e.GetProperty("summary").GetString() == title).ToList();
+        await Data(await priya.PostAsJsonAsync($"/api/v1/mail/messages/{await Open(0, "Room 1")}/invite/respond", new { response = "ACCEPTED", sendReply = false }));
+        var id = (await Mine())[0].GetProperty("id").GetGuid();
+        await Data(await priya.DeleteAsync($"/api/v1/calendar/events/{id}?occurrence={Uri.EscapeDataString(start.AddDays(1).ToString("O"))}"));
+
+        await Open(1, "Room 2");
+        var after = await Mine();
+        after.Select(e => e.GetProperty("start").GetDateTimeOffset()).Should().BeEquivalentTo(new[] { start, start.AddDays(2) }, "what the guest deleted stays deleted");
+        after.Should().OnlyContain(e => e.GetProperty("location").GetString() == "Room 2");
     }
 
     [Fact]

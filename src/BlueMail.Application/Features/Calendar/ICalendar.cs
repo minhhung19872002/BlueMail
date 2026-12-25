@@ -76,8 +76,11 @@ public static class ICalendar
 
     private sealed record Line(string Name, Dictionary<string, string> Params, string Value);
 
-    /// <summary>The first event (the master, not an override) of a calendar object; null when there is none.</summary>
-    public static CalendarEvent? Parse(string text)
+    /// <summary>
+    /// The first event (the master, not an override) of a calendar object; null when there is none. Times that name no zone (RFC 5545
+    /// 3.3.5 "floating") are the reader's own: <paramref name="readerZone"/>, UTC when not given.
+    /// </summary>
+    public static CalendarEvent? Parse(string text, TimeZoneInfo? readerZone = null)
     {
         if (string.IsNullOrEmpty(text) || text.Length > MaxLength)
         {
@@ -87,8 +90,9 @@ public static class ICalendar
         text = text.Replace("\0", "", StringComparison.Ordinal); // PostgreSQL cannot store it (BUG-486)
         string method = "PUBLISH";
         var stack = new Stack<string>();
-        var timeZoneOffsets = new Dictionary<string, TimeSpan>(StringComparer.OrdinalIgnoreCase);
+        var zones = new CalendarZones(readerZone);
         string? currentTzid = null;
+        var observance = new Dictionary<string, string>(StringComparer.Ordinal);
         List<Line>? current = null;
         List<Line>? chosen = null;
         var overrides = new List<List<Line>>();
@@ -104,6 +108,11 @@ public static class ICalendar
             {
                 var comp = l.Value.ToUpperInvariant();
                 stack.Push(comp);
+                if (comp is "STANDARD" or "DAYLIGHT")
+                {
+                    observance.Clear();
+                }
+
                 if (comp == "VEVENT" && stack.Count == 2)
                 {
                     current = [];
@@ -134,6 +143,10 @@ public static class ICalendar
                 {
                     currentTzid = null;
                 }
+                else if (comp is "STANDARD" or "DAYLIGHT" && currentTzid is not null && TryOffset(observance.GetValueOrDefault("TZOFFSETTO") ?? "", out var off))
+                {
+                    zones.Add(currentTzid, comp == "DAYLIGHT", off, observance.GetValueOrDefault("DTSTART") ?? "", observance.GetValueOrDefault("RRULE"));
+                }
 
                 continue;
             }
@@ -151,13 +164,13 @@ public static class ICalendar
             {
                 currentTzid = l.Value.Trim();
             }
-            else if (top == "STANDARD" && l.Name == "TZOFFSETTO" && currentTzid is not null && TryOffset(l.Value, out var off))
+            else if (top is "STANDARD" or "DAYLIGHT" && l.Name is "TZOFFSETTO" or "DTSTART" or "RRULE")
             {
-                timeZoneOffsets.TryAdd(currentTzid, off);
+                observance.TryAdd(l.Name, l.Value.Trim());
             }
         }
 
-        if (chosen is null || Build(chosen, method, timeZoneOffsets) is not { } e)
+        if (chosen is null || Build(chosen, method, zones) is not { } e)
         {
             return null;
         }
@@ -165,11 +178,11 @@ public static class ICalendar
         // A series and its moved meetings come in one object (Google): only the series was read, and they stood at their old times (BUG-713).
         return chosen.Any(x => x.Name == "RECURRENCE-ID") ? e : e with
         {
-            Overrides = [.. overrides.Select(o => Build(o, method, timeZoneOffsets)).OfType<CalendarEvent>().Where(o => o.Uid == e.Uid && o.RecurrenceAt is not null)],
+            Overrides = [.. overrides.Select(o => Build(o, method, zones)).OfType<CalendarEvent>().Where(o => o.Uid == e.Uid && o.RecurrenceAt is not null)],
         };
     }
 
-    private static CalendarEvent? Build(List<Line> chosen, string method, Dictionary<string, TimeSpan> timeZoneOffsets)
+    private static CalendarEvent? Build(List<Line> chosen, string method, CalendarZones zones)
     {
         string? Prop(string name) => chosen.FirstOrDefault(x => x.Name == name)?.Value;
         Line? PropLine(string name) => chosen.FirstOrDefault(x => x.Name == name);
@@ -180,22 +193,24 @@ public static class ICalendar
         }
 
         var startLine = PropLine("DTSTART");
-        var start = startLine is null ? null : ParseTime(startLine, timeZoneOffsets, out _);
+        var start = startLine is null ? null : ParseTime(startLine, zones);
         var allDay = startLine is not null && IsDate(startLine);
         var endLine = PropLine("DTEND");
-        DateTimeOffset? end = endLine is null ? null : ParseTime(endLine, timeZoneOffsets, out _);
+        DateTimeOffset? end = endLine is null ? null : ParseTime(endLine, zones);
         if (end is null && start is not null)
         {
             end = Prop("DURATION") is { } d && TryDuration(d, out var span) ? start + span : allDay ? start.Value.AddDays(1) : start;
         }
 
-        var tz = startLine?.Params.GetValueOrDefault("TZID");
+        // The zone a series repeats in: one the system knows, or "every Monday at 6" is counted in UTC, a day off (BUG-716).
+        var tz = startLine is null || allDay || startLine.Value.Trim().EndsWith('Z') ? startLine?.Params.GetValueOrDefault("TZID")
+            : zones.NameOf(startLine.Params.GetValueOrDefault("TZID"));
         var exdates = new List<DateTimeOffset>();
         foreach (var x in chosen.Where(x => x.Name == "EXDATE").Take(500))
         {
             foreach (var v in x.Value.Split(',', StringSplitOptions.RemoveEmptyEntries))
             {
-                if (ParseTime(x with { Value = v }, timeZoneOffsets, out _) is { } t)
+                if (ParseTime(x with { Value = v }, zones) is { } t)
                 {
                     exdates.Add(t);
                 }
@@ -223,7 +238,7 @@ public static class ICalendar
             ExceptionDates = exdates,
             ShowAs = ShowAs.Read(Prop("X-MICROSOFT-CDO-BUSYSTATUS"), Prop("TRANSP")),
             Private = Prop("CLASS")?.Trim().ToUpperInvariant() is "PRIVATE" or "CONFIDENTIAL",
-            RecurrenceAt = PropLine("RECURRENCE-ID") is { } rl ? ParseTime(rl, timeZoneOffsets, out _) : null,
+            RecurrenceAt = PropLine("RECURRENCE-ID") is { } rl ? ParseTime(rl, zones) : null,
         };
     }
 
@@ -662,9 +677,8 @@ public static class ICalendar
 
     private static bool IsDate(Line l) => l.Params.GetValueOrDefault("VALUE")?.Equals("DATE", StringComparison.OrdinalIgnoreCase) == true || l.Value.Trim().Length == 8;
 
-    private static DateTimeOffset? ParseTime(Line l, Dictionary<string, TimeSpan> offsets, out bool floating)
+    private static DateTimeOffset? ParseTime(Line l, CalendarZones zones)
     {
-        floating = false;
         var v = l.Value.Trim();
         if (IsDate(l))
         {
@@ -683,22 +697,7 @@ public static class ICalendar
             return new DateTimeOffset(local, TimeSpan.Zero);
         }
 
-        if (l.Params.GetValueOrDefault("TZID") is { } tzid)
-        {
-            tzid = tzid.Trim().TrimStart('/');
-            if (TimeZoneInfo.TryFindSystemTimeZoneById(tzid, out var zone))
-            {
-                return new DateTimeOffset(local, zone.GetUtcOffset(DateTime.SpecifyKind(local, DateTimeKind.Unspecified)));
-            }
-
-            if (offsets.TryGetValue(tzid, out var off))
-            {
-                return new DateTimeOffset(local, off);
-            }
-        }
-
-        floating = true; // RFC 5545 3.3.5 floating time: shown as written
-        return new DateTimeOffset(local, TimeSpan.Zero);
+        return new DateTimeOffset(local, zones.OffsetAt(l.Params.GetValueOrDefault("TZID"), local));
     }
 
     /// <summary>

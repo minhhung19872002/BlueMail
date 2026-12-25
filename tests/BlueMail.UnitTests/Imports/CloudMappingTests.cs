@@ -115,6 +115,18 @@ public class CloudMappingTests
     }
 
     [Fact]
+    public void A_rule_that_copies_mail_to_deleted_items_does_not_delete_it()
+    {
+        // BUG-714: a copy leaves the message in the Inbox; carried over, the rule moved it to the Trash.
+        MigratedRule Rule(string actions) => CloudMapping.GraphRule(Json($$"""{"id":"r","conditions":{"senderContains":["shop"]},"actions":{{actions}} }"""), _ => (SystemLabels.Trash, null));
+        var both = Rule("""{"copyToFolder":"f-trash","markAsRead":true}""");
+        (both.Unmapped, both.Actions.Trash, both.Actions.MarkRead).Should().Be((null, false, true));
+        both.Dropped.Should().Equal("folder_trash");
+        Rule("""{"copyToFolder":"f-trash"}""").Unmapped.Should().Be("folder_trash");
+        Rule("""{"moveToFolder":"f-trash"}""").Actions.Trash.Should().BeTrue();
+    }
+
+    [Fact]
     public void Any_exception_of_an_outlook_rule_keeps_it_from_the_message()
     {
         // BUG-433: written as "not all of them", a rule that deletes took the mail its owner had excepted.
