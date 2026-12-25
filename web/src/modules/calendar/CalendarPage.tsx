@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useQueries } from "@tanstack/react-query";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { useSettings } from "../settings/settingsApi";
-import { App, Button, DatePicker, Form, Input, Modal, Segmented, Select, Space, Spin, Switch, Tag, Tooltip, Typography } from "antd";
+import { App, Button, Checkbox, DatePicker, Form, Input, Modal, Segmented, Select, Space, Spin, Switch, Tag, Tooltip, Typography } from "antd";
 import { CalendarOutlined, ContactsOutlined, CopyOutlined, PrinterOutlined, DeleteOutlined, EditOutlined, EnvironmentOutlined, ShareAltOutlined, LeftOutlined, LockOutlined, PlusOutlined, RightOutlined, SyncOutlined, TeamOutlined } from "@ant-design/icons";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
@@ -383,19 +383,29 @@ function EventDetails({ event, onClose, onEdit, onDuplicate }: { event: Calendar
     }, (e) => void message.error(e instanceof ApiError ? e.title : t("errors.actionFailed")));
   });
   const remove = (occurrence?: string) =>
-    calendarApi.remove(event.id, occurrence, owner?.userId).then(async () => {
+    calendarApi.remove(event.id, occurrence, owner?.userId, tell.current).then(async () => {
       await qc.invalidateQueries({ queryKey: calendarKeys.all });
       message.success(t("calendar.deleted"));
       onClose();
     }, (e) => void message.error(e instanceof ApiError ? e.title : t("errors.actionFailed")));
+  // Outlook: deleting a meeting one accepted tells its organizer, unless the person says not to (BUG-730).
+  const answers = !event.isOrganizer && !owner && !!event.organizerEmail && !!event.myResponse && event.status !== "CANCELLED"
+    && (event.recurring || new Date(event.end) > new Date());
+  const tell = useRef(false);
+  const tellBox = answers ? (
+    <Checkbox defaultChecked onChange={(e) => { tell.current = e.target.checked; }}>
+      {t("calendar.deleteTell", { name: event.organizerName || event.organizerEmail })}
+    </Checkbox>
+  ) : undefined;
   const askDelete = () => {
+    tell.current = answers;
     if (!event.recurring) {
-      modal.confirm({ title: t("calendar.deleteTitle"), content: event.isOrganizer && event.attendees.length > 0 ? t("calendar.deleteNotice") : undefined,
+      modal.confirm({ title: t("calendar.deleteTitle"), content: event.isOrganizer && event.attendees.length > 0 ? t("calendar.deleteNotice") : tellBox,
         okButtonProps: { danger: true }, onOk: () => remove() });
       return;
     }
     const m = modal.confirm({
-      title: t("calendar.deleteRecurring"),
+      title: t("calendar.deleteRecurring"), content: tellBox,
       footer: (
         <Space style={{ marginBlockStart: 16 }}>
           <Button onClick={() => { m.destroy(); void remove(event.start); }}>{t("calendar.deleteThis")}</Button>

@@ -277,7 +277,7 @@ public sealed class SaveEventHandler(BlueMailDbContext db, ICurrentUser me, Cale
         var user = await db.Users.AsNoTracking().FirstAsync(u => u.Id == owner, ct);
         CalendarItem e;
         var before = new List<AttendeeDto>();
-        (string, string?, string?, DateTimeOffset, DateTimeOffset, bool, string?)? detailsBefore = null;
+        (string Summary, string? Location, string? Description, DateTimeOffset StartAt, DateTimeOffset EndAt, bool AllDay, string? RecurrenceRule)? detailsBefore = null;
         if (c.Id is { } seriesId && c.Occurrence is { } occurrence)
         {
             // Outlook "Open this occurrence": that time leaves the series (EXDATE) and the edited copy becomes an event of its own.
@@ -385,10 +385,12 @@ public sealed class SaveEventHandler(BlueMailDbContext db, ICurrentUser me, Cale
         e.ShowAs = c.ShowAs ?? ShowAs.Busy;
         e.Private = c.Private;
         var mine = await Mail.MailboxIdentity.PersonalAddressesAsync(db, user, ct);
+        // Moved: nobody has answered the new time yet (RFC 5546 3.2.2.1); the list went on saying "accepted" (BUG-732).
+        var moved = detailsBefore is { } was && (was.StartAt, was.EndAt, was.AllDay, was.RecurrenceRule) != (e.StartAt, e.EndAt, e.AllDay, e.RecurrenceRule);
         List<AttendeeDto> Invited(List<AttendeeDto> now) => (c.Attendees ?? []).Where(a => !mine.Contains(a.Address.Trim()))
             .DistinctBy(a => a.Address.Trim().ToLowerInvariant())
             .Select(a => new AttendeeDto(string.IsNullOrWhiteSpace(a.Name) ? null : a.Name.Trim(), a.Address.Trim().ToLowerInvariant(),
-                now.FirstOrDefault(b => b.Address.Equals(a.Address.Trim(), StringComparison.OrdinalIgnoreCase))?.Response ?? "NEEDS-ACTION"))
+                moved ? "NEEDS-ACTION" : now.FirstOrDefault(b => b.Address.Equals(a.Address.Trim(), StringComparison.OrdinalIgnoreCase))?.Response ?? "NEEDS-ACTION"))
             .ToList();
         var people = Invited(before);
         if (c.Id is null)
@@ -429,9 +431,10 @@ public sealed class SaveEventHandler(BlueMailDbContext db, ICurrentUser me, Cale
     }
 }
 
-public sealed record DeleteEventCommand(Guid Id, DateTimeOffset? Occurrence, Guid? Owner = null) : IRequest<bool>;
+/// <param name="Decline">A guest's meeting: the organizer is told they do not come (BUG-730), before it is deleted.</param>
+public sealed record DeleteEventCommand(Guid Id, DateTimeOffset? Occurrence, Guid? Owner = null, bool Decline = false) : IRequest<bool>;
 
-public sealed class DeleteEventHandler(BlueMailDbContext db, ICurrentUser me, Calendars calendars, RoomBooker rooms) : IRequestHandler<DeleteEventCommand, bool>
+public sealed class DeleteEventHandler(BlueMailDbContext db, ICurrentUser me, Calendars calendars, RoomBooker rooms, Invites invites, Mail.MailboxOpener opener) : IRequestHandler<DeleteEventCommand, bool>
 {
     public async Task<bool> Handle(DeleteEventCommand c, CancellationToken ct)
     {
@@ -441,6 +444,15 @@ public sealed class DeleteEventHandler(BlueMailDbContext db, ICurrentUser me, Ca
         if (owner != me.UserId && Calendars.People(e.Attendees).Count > 0)
         {
             throw AppException.BadRequest("shared_calendar_no_guests");
+        }
+
+        if (c.Decline && owner == me.UserId && !e.IsOrganizer && e.MyResponse is not null && e.OrganizerEmail is not null && e.Status != "CANCELLED")
+        {
+            var one = e.RecurrenceRule is null ? null : c.Occurrence?.ToUniversalTime();
+            if (one is null || !e.ExceptionDates.Contains(one.Value))
+            {
+                await invites.DeclineDeletedAsync(await opener.OpenAsync(null, ct), e, one, ct);
+            }
         }
 
         var user = await db.Users.AsNoTracking().FirstAsync(u => u.Id == owner, ct);
@@ -729,7 +741,7 @@ public sealed class Calendars(BlueMailDbContext db, SystemMail mail, BmSettings 
             await ApplyToOccurrenceAsync(series.TenantId, series.UserId, o with
             {
                 Method = o.Status == "CANCELLED" ? "CANCEL" : "REQUEST", Organizer = e.Organizer, Attendees = o.Attendees.Count > 0 ? o.Attendees : e.Attendees,
-            }, series.OrganizerEmail ?? "", ct);
+            }, series.OrganizerEmail ?? "", opened: false, ct);
             if (o.RecurrenceAt is { } at && await FindAsync(series.TenantId, series.UserId, Invites.SplitUid(e.Uid, at), ct) is { IsOrganizer: false } split
                 && split.MyResponse != series.MyResponse
                 && !await db.InviteResponses.IgnoreQueryFilters().AnyAsync(r => r.TenantId == series.TenantId && r.Uid == split.Uid
@@ -815,7 +827,7 @@ public sealed class Calendars(BlueMailDbContext db, SystemMail mail, BmSettings 
     /// Mail about one meeting of a series (BUG-550). The organizer's cancellation takes that time out of the guest's copy, a change keeps
     /// it as a meeting of its own; a guest's answer counts for that meeting where the organizer has it apart, never for the series.
     /// </summary>
-    private async Task ApplyToOccurrenceAsync(Guid tenantId, Guid userId, CalendarEvent e, string sender, CancellationToken ct)
+    private async Task ApplyToOccurrenceAsync(Guid tenantId, Guid userId, CalendarEvent e, string sender, bool opened, CancellationToken ct)
     {
         if (e.RecurrenceAt?.ToUniversalTime() is not { } occurrence)
         {
@@ -828,7 +840,7 @@ public sealed class Calendars(BlueMailDbContext db, SystemMail mail, BmSettings 
         {
             if (item is { IsOrganizer: true })
             {
-                await TakeAnswerAsync(item, e, sender, ct);
+                await TakeAnswerAsync(item, e, sender, opened, ct);
             }
 
             return;
@@ -880,14 +892,18 @@ public sealed class Calendars(BlueMailDbContext db, SystemMail mail, BmSettings 
             CalendarLimits.SeriesZone(series.TimeZone, series.AllDay), at, at.AddTicks(1), series.ExceptionDates).Contains(at);
 
     /// <summary>A guest's answer in the organizer's list, for the address that sent it only.</summary>
-    private Task TakeAnswerAsync(CalendarItem item, CalendarEvent e, string sender, CancellationToken ct) =>
-        ChangePeopleAsync(db, item, people =>
+    /// <summary>
+    /// A guest's answer goes into the guest list. Answers are taken when they arrive; an old "yes" opened again later replaced the "no"
+    /// that came after it, or stood for a time the meeting had moved from since (BUG-731).
+    /// </summary>
+    private Task TakeAnswerAsync(CalendarItem item, CalendarEvent e, string sender, bool opened, CancellationToken ct) =>
+        opened && e.Sequence < item.Sequence ? Task.CompletedTask : ChangePeopleAsync(db, item, people =>
         {
             foreach (var r in e.Attendees.Where(r => r.PartStat is "ACCEPTED" or "TENTATIVE" or "DECLINED"
                                                      && r.Address.Equals(sender, StringComparison.OrdinalIgnoreCase)))
             {
                 var i = people.FindIndex(p => p.Address.Equals(r.Address, StringComparison.OrdinalIgnoreCase));
-                if (i >= 0)
+                if (i >= 0 && !(opened && people[i].Response is "ACCEPTED" or "TENTATIVE" or "DECLINED"))
                 {
                     people[i] = people[i] with { Response = r.PartStat! };
                 }
@@ -938,7 +954,8 @@ public sealed class Calendars(BlueMailDbContext db, SystemMail mail, BmSettings 
     /// themselves (the attendee whose address sent the mail), and only the organizer's address cancels or changes a meeting:
     /// every guest knows the UID (BUG-184).
     /// </summary>
-    public async Task ApplyFromMailAsync(Guid tenantId, Guid userId, CalendarEvent e, string? sender, CancellationToken ct)
+    /// <param name="opened">The mail is shown, not delivered: a guest's answer in it counts only while none is known (BUG-731).</param>
+    public async Task ApplyFromMailAsync(Guid tenantId, Guid userId, CalendarEvent e, string? sender, CancellationToken ct, bool opened = false)
     {
         if (string.IsNullOrWhiteSpace(sender))
         {
@@ -947,7 +964,7 @@ public sealed class Calendars(BlueMailDbContext db, SystemMail mail, BmSettings 
 
         if (OfOneOccurrence(e))
         {
-            await ApplyToOccurrenceAsync(tenantId, userId, e, sender, ct);
+            await ApplyToOccurrenceAsync(tenantId, userId, e, sender, opened, ct);
             return;
         }
 
@@ -959,7 +976,7 @@ public sealed class Calendars(BlueMailDbContext db, SystemMail mail, BmSettings 
 
         if (e.Method is "REPLY" or "COUNTER" && item.IsOrganizer)
         {
-            await TakeAnswerAsync(item, e, sender, ct);
+            await TakeAnswerAsync(item, e, sender, opened, ct);
         }
         else if (!item.IsOrganizer && !sender.Equals(item.OrganizerEmail, StringComparison.OrdinalIgnoreCase))
         {

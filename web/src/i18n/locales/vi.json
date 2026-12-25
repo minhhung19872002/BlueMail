@@ -2141,6 +2141,7 @@
     "deleted": "Đã xoá sự kiện.",
     "deleteTitle": "Xoá sự kiện này?",
     "deleteNotice": "Khách mời sẽ được báo là sự kiện bị huỷ.",
+    "deleteTell": "Báo cho {name} là tôi không dự",
     "deleteRecurring": "Sự kiện này lặp lại.",
     "deleteThis": "Chỉ lần này",
     "deleteSeries": "Cả chuỗi",

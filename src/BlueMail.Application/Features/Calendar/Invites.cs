@@ -65,8 +65,8 @@ public sealed class GetInviteHandler(MailboxOpener opener, Invites invites) : IR
             return null;
         }
 
-        // Opening a guest's answer, a cancellation or an update brings the calendar up to date (as far as its sender may change it).
-        await invites.ApplyToCalendarAsync(access, loaded.Value.Event, loaded.Value.Sender, ct);
+        // Done at delivery; here for mail that came otherwise (out of Spam, imported, from before BUG-731).
+        await invites.ApplyToCalendarAsync(access, loaded.Value.Event, loaded.Value.Sender, ct, opened: true);
         return await invites.DtoAsync(access, loaded.Value.Event, loaded.Value.Mine, ct, q.MessageId);
     }
 }
@@ -152,7 +152,7 @@ public sealed class AcceptProposalHandler(MailboxOpener opener, Invites invites)
 /// Meeting invitations in mail (iMIP, RFC 6047): reads the event of a message, records the user's answer per event UID
 /// and sends the iTIP REPLY (RFC 5546 3.2.3) to the organizer, with a copy in Sent.
 /// </summary>
-public sealed class Invites(PgMailStore store, BlueMailDbContext db, SystemMail mail, BmSettings settings, Calendars calendars, RoomBooker rooms)
+public sealed partial class Invites(PgMailStore store, BlueMailDbContext db, SystemMail mail, BmSettings settings, Calendars calendars, RoomBooker rooms)
 {
     /// <summary>
     /// The start of the series' occurrence on <paramref name="date"/> as the reader sees it (a date in <paramref name="readerZone"/>,
@@ -244,8 +244,8 @@ public sealed class Invites(PgMailStore store, BlueMailDbContext db, SystemMail 
         && (a.ContentType.StartsWith("text/calendar", StringComparison.OrdinalIgnoreCase) || a.ContentType.Equals("application/ics", StringComparison.OrdinalIgnoreCase)
             || (a.FileName?.EndsWith(".ics", StringComparison.OrdinalIgnoreCase) ?? false));
 
-    public Task ApplyToCalendarAsync(MailboxAccess access, CalendarEvent e, string? sender, CancellationToken ct) =>
-        calendars.ApplyFromMailAsync(access.TenantId, access.ActorUserId, e, sender, ct);
+    public Task ApplyToCalendarAsync(MailboxAccess access, CalendarEvent e, string? sender, CancellationToken ct, bool opened = false) =>
+        calendars.ApplyFromMailAsync(access.TenantId, access.ActorUserId, e, sender, ct, opened);
 
     /// <summary>Marks a COUNTER the organizer turned down (an IMAP keyword on that message, with \Answered).</summary>
     public const string ProposalDeclinedKeyword = "$ProposalDeclined";
@@ -547,6 +547,35 @@ public sealed class Invites(PgMailStore store, BlueMailDbContext db, SystemMail 
         return false;
     }
 
+    /// <summary>
+    /// Outlook's "decline" when a guest deletes a meeting (BUG-730): the organizer went on counting on them. Written from the calendar,
+    /// so it works when the invitation itself is gone. <paramref name="occurrence"/>: one meeting of the series only.
+    /// </summary>
+    public async Task DeclineDeletedAsync(MailboxAccess access, CalendarItem item, DateTimeOffset? occurrence, CancellationToken ct)
+    {
+        var (uid, at) = (item.Uid, occurrence);
+        // A changed meeting of a series is kept under the series' UID and its time (SplitUid); another BlueMail sends it as a meeting of
+        // its own under that same UID, and then its invitation is on record.
+        if (at is null && SplitSuffix().Match(uid) is { Success: true } split
+            && DateTimeOffset.TryParseExact(split.Groups[1].Value, "yyyyMMdd'T'HHmmss'Z'", CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var original)
+            && !await db.InviteMessages.IgnoreQueryFilters().AnyAsync(x => x.TenantId == access.TenantId && x.MailboxId == access.MailboxId && x.Uid == uid, ct))
+        {
+            (uid, at) = (uid[..split.Index], original);
+        }
+
+        var start = occurrence ?? item.StartAt;
+        var organizer = new CalendarPerson(item.OrganizerName, item.OrganizerEmail!, null, null);
+        var e = new CalendarEvent("REQUEST", uid, item.Sequence, item.Summary, item.Location, null, start, start + (item.EndAt - item.StartAt), item.AllDay, item.TimeZone,
+            at is null ? item.RecurrenceRule : null, null, organizer,
+            [.. Calendars.People(item.Attendees).Select(p => new CalendarPerson(p.Name, p.Address, p.Response, null))], item.Status) { RecurrenceAt = at };
+        var mine = (await Mail.MailboxIdentity.SelfAddressesAsync(db, access, ct)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        await SendReplyAsync(access, null, e, mine, organizer, "DECLINED", ct);
+        await SaveAsync(access, e, "DECLINED", ct);
+    }
+
+    [System.Text.RegularExpressions.GeneratedRegex(@"-(\d{8}T\d{6}Z)$", System.Text.RegularExpressions.RegexOptions.CultureInvariant)]
+    private static partial System.Text.RegularExpressions.Regex SplitSuffix();
+
     private async Task SaveAsync(MailboxAccess access, CalendarEvent e, string response, CancellationToken ct)
     {
         // One row per (mailbox, UID); answering again (or a newer version) overwrites it.
@@ -557,14 +586,15 @@ public sealed class Invites(PgMailStore store, BlueMailDbContext db, SystemMail 
             """, ct);
     }
 
-    private async Task SendReplyAsync(MailboxAccess access, Guid messageId, CalendarEvent e, HashSet<string> mine, CalendarPerson organizer, string response,
+    private async Task SendReplyAsync(MailboxAccess access, Guid? messageId, CalendarEvent e, HashSet<string> mine, CalendarPerson organizer, string response,
         CancellationToken ct, (DateTimeOffset Start, DateTimeOffset End)? proposal = null, string? comment = null)
     {
-        var m = await store.GetMessageAsync(access, messageId, ct) ?? throw AppException.NotFound("message_not_found");
+        var m = messageId is { } id ? await store.GetMessageAsync(access, id, ct) ?? throw AppException.NotFound("message_not_found") : null;
         // Answer as the address that was invited, when it is one of mine; otherwise as the address the mail came to.
         var invited = e.Attendees.FirstOrDefault(a => mine.Contains(a.Address));
-        var fromAddress = invited?.Address ?? m.To.Concat(m.Cc).Select(a => a.Address).FirstOrDefault(mine.Contains) ?? mine.First();
+        var fromAddress = invited?.Address ?? m?.To.Concat(m.Cc).Select(a => a.Address).FirstOrDefault(mine.Contains);
         var user = await db.Users.IgnoreQueryFilters().AsNoTracking().FirstAsync(u => u.Id == access.ActorUserId, ct);
+        fromAddress ??= mine.Contains(user.PrimaryEmail) ? user.PrimaryEmail : mine.First();
         var name = invited?.Name ?? user.DisplayName;
         var culture = CultureInfo.GetCultureInfo(user.Locale ?? "en");
         var args = new Dictionary<string, object?> { ["name"] = name, ["summary"] = e.Summary ?? "" };
@@ -585,8 +615,8 @@ public sealed class Invites(PgMailStore store, BlueMailDbContext db, SystemMail 
             Subject = JsonStringLocalizerFactory.Format(JsonStringLocalizerFactory.Get(key + ".subject", culture), culture, args),
             MessageId = MessageBuilder.NewMessageId(settings.MailHostname),
             Date = now,
-            InReplyTo = m.RfcMessageId,
-            References = m.RfcMessageId is null ? [] : [m.RfcMessageId],
+            InReplyTo = m?.RfcMessageId,
+            References = m?.RfcMessageId is { } answered ? [answered] : [],
             TextBody = JsonStringLocalizerFactory.Format(JsonStringLocalizerFactory.Get(key + ".body", culture), culture, args)
                        + (string.IsNullOrWhiteSpace(comment) ? "" : "\r\n\r\n" + comment.Trim() + "\r\n"),
             Calendar = proposal is { } pr

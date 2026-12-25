@@ -366,7 +366,7 @@ public class CalendarTests(StackFixture stack)
     }
 
     /// <summary>Meeting mail as one of the guests could write it: a raw iTIP message from <paramref name="from"/> (BUG-184).</summary>
-    private async Task SendMeetingMail(string from, string to, string method, string subject, string vevent)
+    private async Task SendMeetingMail(string from, string to, string method, string subject, string vevent, string? authResults = null)
     {
         var ics = $"BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//x//x//EN\r\nMETHOD:{method}\r\nBEGIN:VEVENT\r\n{vevent}DTSTAMP:20261201T000000Z\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
         var bytes = new BlueMail.Mime.MessageBuilder
@@ -379,7 +379,7 @@ public class CalendarTests(StackFixture stack)
         var tenant = await scope.ServiceProvider.GetRequiredService<BlueMail.Infrastructure.Persistence.BlueMailDbContext>().Users.IgnoreQueryFilters()
             .Where(u => u.PrimaryEmail == to).Select(u => u.TenantId).SingleAsync();
         (await scope.ServiceProvider.GetRequiredService<BlueMail.Application.Features.Rules.SystemMail>()
-            .SendAsync(tenant, null, from, to, bytes, notification: false, null, null, default)).Should().BeTrue();
+            .SendAsync(tenant, null, from, to, bytes, notification: false, null, null, default, authResults)).Should().BeTrue();
     }
 
     [Fact]
@@ -444,14 +444,8 @@ public class CalendarTests(StackFixture stack)
         foreach (var (tag, auth) in new[] { ("C", """{"spf":"fail","dkim":[],"dmarc":"fail","dmarcPolicy":"none"}"""), ("D", """{"spf":"softfail","dkim":[],"dmarc":"none"}""") })
         {
             await SendMeetingMail("priya@acme.test", "lucas@acme.test", "REPLY", $"Answer {tag}: " + title,
-                $"UID:{uid}\r\nORGANIZER:mailto:lucas@acme.test\r\nATTENDEE;PARTSTAT=DECLINED:mailto:priya@acme.test\r\n");
+                $"UID:{uid}\r\nORGANIZER:mailto:lucas@acme.test\r\nATTENDEE;PARTSTAT=DECLINED:mailto:priya@acme.test\r\n", auth);
             var forged = await LatestMessage(lucas, $"Answer {tag}: " + title);
-            await using (var scope = stack.ApiScope())
-            {
-                await scope.ServiceProvider.GetRequiredService<BlueMail.Infrastructure.Persistence.BlueMailDbContext>().Messages.IgnoreQueryFilters()
-                    .Where(m => m.Id == forged).ExecuteUpdateAsync(m => m.SetProperty(x => x.AuthResults, auth));
-            }
-
             await Data(await lucas.GetAsync($"/api/v1/mail/messages/{forged}/invite"));
         }
 
@@ -1842,6 +1836,120 @@ public class CalendarTests(StackFixture stack)
         await Data(await Answer(real, "ACCEPTED"));
         await Refused(await Mail("real", 8, 17, from: "tomas@acme.test", organizer: "tomas@acme.test"), "DECLINED", "invite_not_from_organizer");
         (await Card(real)).GetProperty("myResponse").GetString().Should().Be("ACCEPTED");
+    }
+
+    [Theory]
+    [InlineData("taken")]
+    [InlineData("moved")]
+    [InlineData("reopened")]
+    public async Task Meeting_mail_brings_the_calendar_up_to_date_when_it_arrives(string what)
+    {
+        // BUG-731: only opening the mail did, so people were reminded of meetings moved or cancelled long ago. BUG-732: a moved meeting
+        // went on saying that everybody had accepted.
+        await using var scope = stack.ApiScope();
+        var tenant = await scope.ServiceProvider.GetRequiredService<BlueMailDbContext>().Users.IgnoreQueryFilters()
+            .Where(u => u.PrimaryEmail == "lucas@acme.test").Select(u => u.TenantId).SingleAsync();
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        var email = $"arrives-{tag}@acme.test";
+        var sub = await stack.SignInNewPersonAsync(tenant, email);
+        using var guest = stack.BlueIdClient(stack.BlueId.UserToken(sub.ToString(), tenant.ToString(), email, licenses: ["mail.standard"]));
+        using var lucas = await Client("lucas@acme.test");
+        var day = new DateTimeOffset(DateTimeOffset.UtcNow.Date.AddDays(5).AddHours(9), TimeSpan.Zero);
+        var title = "Arrives " + tag;
+        object Body(int hour) => new
+        {
+            summary = title, start = day.AddHours(hour), end = day.AddHours(hour + 1), allDay = false, timeZone = "UTC", attendees = new[] { new { name = "Guest", address = email } },
+        };
+        async Task<List<JsonElement>> Events(HttpClient api) =>
+            [.. (await Data(await api.GetAsync(Range(day.AddDays(-1), day.AddDays(2))))).EnumerateArray().Where(e => e.GetProperty("summary").GetString() == title)];
+        async Task<string?> Listed() => (await Events(lucas)).Single().GetProperty("attendees")[0].GetProperty("response").GetString();
+        async Task Respond(Guid message, string response) => await Data(await guest.PostAsJsonAsync($"/api/v1/mail/messages/{message}/invite/respond", new { response, sendReply = true }));
+        async Task Open(string subject) => await Data(await lucas.GetAsync($"/api/v1/mail/messages/{await LatestMessage(lucas, subject)}/invite"));
+
+        var id = (await Data(await lucas.PostAsJsonAsync("/api/v1/calendar/events", Body(0)))).GetProperty("id").GetGuid();
+        var invitation = await LatestMessage(guest, "Invitation: " + title);
+        await Respond(invitation, "ACCEPTED");
+        if (what == "taken")
+        {
+            (await Listed()).Should().Be("ACCEPTED");
+            await Data(await lucas.PutAsJsonAsync($"/api/v1/calendar/events/{id}", Body(4)));
+            (await Events(guest)).Single().GetProperty("start").GetDateTimeOffset().Should().Be(day.AddHours(4));
+            await Data(await lucas.DeleteAsync($"/api/v1/calendar/events/{id}"));
+            (await Events(guest)).Should().BeEmpty();
+            return;
+        }
+
+        await Open("Đã chấp nhận: " + title); // a new person here writes Vietnamese
+        (await Listed()).Should().Be("ACCEPTED");
+        if (what == "moved")
+        {
+            await Data(await lucas.PutAsJsonAsync($"/api/v1/calendar/events/{id}", Body(4)));
+            (await Listed()).Should().Be("NEEDS-ACTION");
+            await Open("Đã chấp nhận: " + title); // the answer to the old time
+            (await Listed()).Should().Be("NEEDS-ACTION");
+            return;
+        }
+
+        await Respond(invitation, "DECLINED");
+        await Open("Đã từ chối: " + title);
+        await Open("Đã chấp nhận: " + title); // the older answer, read again
+        (await Listed()).Should().Be("DECLINED");
+    }
+
+    [Fact]
+    public async Task A_guest_who_deletes_a_meeting_can_tell_its_organizer()
+    {
+        // BUG-730: it was gone from the guest's calendar and the organizer went on counting on them.
+        await using var scope = stack.ApiScope();
+        var tenant = await scope.ServiceProvider.GetRequiredService<BlueMailDbContext>().Users.IgnoreQueryFilters()
+            .Where(u => u.PrimaryEmail == "lucas@acme.test").Select(u => u.TenantId).SingleAsync();
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        var email = $"leaves-{tag}@acme.test";
+        var sub = await stack.SignInNewPersonAsync(tenant, email);
+        using var guest = stack.BlueIdClient(stack.BlueId.UserToken(sub.ToString(), tenant.ToString(), email, licenses: ["mail.standard"]));
+        using var lucas = await Client("lucas@acme.test");
+        var day = new DateTimeOffset(DateTimeOffset.UtcNow.Date.AddDays(5).AddHours(9), TimeSpan.Zero);
+
+        async Task<(Guid Mine, Guid Theirs, Guid Invitation)> Meeting(string title, string? rule = null)
+        {
+            var mine = (await Data(await lucas.PostAsJsonAsync("/api/v1/calendar/events", new
+            {
+                summary = title, start = day, end = day.AddHours(1), allDay = false, timeZone = "UTC", recurrenceRule = rule,
+                attendees = new[] { new { name = "Guest", address = email } },
+            }))).GetProperty("id").GetGuid();
+            var invitation = await LatestMessage(guest, "Invitation: " + title);
+            await Data(await guest.PostAsJsonAsync($"/api/v1/mail/messages/{invitation}/invite/respond", new { response = "ACCEPTED", sendReply = true }));
+            return (mine, (await Events(guest)).First(e => e.GetProperty("summary").GetString() == title).GetProperty("id").GetGuid(), invitation);
+        }
+
+        async Task<List<JsonElement>> Events(HttpClient api) => [.. (await Data(await api.GetAsync(Range(day.AddDays(-1), day.AddDays(20))))).EnumerateArray()];
+        async Task<string?> Answer(Guid id) =>
+            (await Events(lucas)).First(e => e.GetProperty("id").GetGuid() == id).GetProperty("attendees")[0].GetProperty("response").GetString();
+        async Task<List<string?>> Subjects() => [.. (await Data(await lucas.GetAsync("/api/v1/mail/conversations?view=all&limit=100"))).GetProperty("items").EnumerateArray()
+            .Select(c => c.GetProperty("subject").GetString())];
+
+        // Told: the guest list and a mail say so, and the invitation shows the answer.
+        var told = await Meeting("Told " + tag);
+        (await Answer(told.Mine)).Should().Be("ACCEPTED");
+        await Data(await guest.DeleteAsync($"/api/v1/calendar/events/{told.Theirs}?decline=true"));
+        (await Answer(told.Mine)).Should().Be("DECLINED");
+        (await Subjects()).Should().Contain("Đã từ chối: Told " + tag);
+        (await Events(guest)).Should().NotContain(e => e.GetProperty("id").GetGuid() == told.Theirs);
+        (await Data(await guest.GetAsync($"/api/v1/mail/messages/{told.Invitation}/invite"))).GetProperty("myResponse").GetString().Should().Be("DECLINED");
+
+        // Not told, as asked.
+        var quiet = await Meeting("Quiet " + tag);
+        await Data(await guest.DeleteAsync($"/api/v1/calendar/events/{quiet.Theirs}"));
+        (await Answer(quiet.Mine)).Should().Be("ACCEPTED");
+
+        // One meeting of a series: the answer names that one, and the series stays accepted.
+        var series = await Meeting("Series " + tag, "FREQ=WEEKLY;COUNT=3");
+        var second = Uri.EscapeDataString(day.AddDays(7).ToString("O"));
+        await Data(await guest.DeleteAsync($"/api/v1/calendar/events/{series.Theirs}?occurrence={second}&decline=true"));
+        (await Answer(series.Mine)).Should().Be("ACCEPTED");
+        (await Events(guest)).Count(e => e.GetProperty("id").GetGuid() == series.Theirs).Should().Be(2);
+        var card = await Data(await lucas.GetAsync($"/api/v1/mail/messages/{await LatestMessage(lucas, "Đã từ chối: Series " + tag)}/invite"));
+        card.GetProperty("occurrence").GetDateTimeOffset().Should().Be(day.AddDays(7));
     }
 
     [Fact]

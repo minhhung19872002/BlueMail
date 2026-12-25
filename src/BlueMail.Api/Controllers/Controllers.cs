@@ -532,8 +532,9 @@ public sealed class CalendarController(ISender mediator) : ControllerBase
 
     [HttpDelete("events/{id:guid}")]
     [SelfGuarded(Guarded)]
-    public async Task<ApiResponse<bool>> Delete(Guid id, [FromQuery] DateTimeOffset? occurrence, [FromQuery] Guid? owner, CancellationToken ct) =>
-        ApiResponses.Ok(await mediator.Send(new BlueMail.Application.Features.Calendar.DeleteEventCommand(id, occurrence, owner), ct));
+    public async Task<ApiResponse<bool>> Delete(Guid id, [FromQuery] DateTimeOffset? occurrence, [FromQuery] Guid? owner, CancellationToken ct,
+        [FromQuery] bool decline = false) =>
+        ApiResponses.Ok(await mediator.Send(new BlueMail.Application.Features.Calendar.DeleteEventCommand(id, occurrence, owner, decline), ct));
 
     private static BlueMail.Application.Features.Calendar.SaveEventCommand ToCommand(Guid? id, EventBody b) =>
         new(id, b.Summary ?? "", b.Location, b.Description, b.Start, b.End, b.AllDay, b.TimeZone, b.RecurrenceRule, b.Attendees, b.ReminderMinutes, b.Color, null, b.ShowAs, b.Private, b.UpdateOnlyChanged);

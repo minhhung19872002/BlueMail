@@ -20,6 +20,8 @@
 - Sau BUG-250..258: fuzz `smtp` 60 giây (seed 20261221), `imap` và `dkim` 90 giây (seed 20261222) sạch; interop DKIM với dkimpy 10/10.
 - Fuzz 17 đích × 240 giây với seed 20261221 sạch (2026-12-21, sau BUG-360..366, gồm MX đổi thứ tự feedback).
 - Fuzz 17 đích × 30 giây với seed 20261220 sạch (2026-12-20); e2e đủ bộ (trừ org-apps, migration-real) xanh ở 1366/375 px sau react-router 7.
+- BUG-731, BUG-732: câu trả lời, đổi giờ và hủy họp vào lịch ngay khi thư tới, không đợi mở thư; đổi giờ thì khách về lại "chưa trả lời".
+- BUG-730: khách xóa cuộc họp đã nhận lời thì được hỏi có báo người tổ chức không, và người tổ chức nhận thư từ chối.
 - BUG-729: chứng thư S/MIME đã gia hạn được dùng ngay khi cái mặc định hết hạn, không phải tự đặt lại mặc định.
 - BUG-728: thư mời đã bị người tổ chức đổi hoặc hủy không còn trả lời được, và không đè câu trả lời cho bản mới.
 - BUG-727: tìm múi giờ theo tên thành phố hiện nay (Ho Chi Minh, Kolkata, Kyiv) và chọn được UTC.

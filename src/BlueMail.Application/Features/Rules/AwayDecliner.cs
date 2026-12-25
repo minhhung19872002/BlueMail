@@ -8,7 +8,7 @@ namespace BlueMail.Application.Features.Rules;
 
 /// <summary>
 /// Meeting mail just delivered to a user's mailbox. First <see cref="InviteTracker"/> records it (and moves outdated
-/// invitations/answers to Trash when the user asked for that). Then Outlook "Decline new invitations for events that occur
+/// invitations/answers to Trash when the user asked for that), and the calendar takes what it says. Then Outlook "Decline new invitations for events that occur
 /// during this period" (automatic replies): a new invitation, not one already answered, whose time starts within the away
 /// period gets a "No" sent to the organizer. Runs after delivery, from the mailbox rules (mail from outside) and from
 /// system mail (invitations inside the organisation).
@@ -47,6 +47,18 @@ public sealed class AwayDecliner(BlueMailDbContext db, PgMailStore store, Calend
         if (loaded is not { } meeting)
         {
             return;
+        }
+
+        try
+        {
+            // As Outlook: a guest's answer, a new time or a cancellation is in the calendar when it arrives. It waited until the mail was
+            // opened, and people were reminded of, and went to, meetings that had been moved or cancelled (BUG-731).
+            await invites.ApplyToCalendarAsync(access, meeting.Event, meeting.Sender, ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            db.ChangeTracker.Clear();
+            log.LogError(ex, "Bringing the calendar up to date from {Message} of mailbox {Mailbox} failed", messageId, mailboxId);
         }
 
         var v = await db.Vacations.IgnoreQueryFilters().AsNoTracking().FirstOrDefaultAsync(x => x.UserId == mailbox.OwnerId && x.TenantId == tenant, ct);

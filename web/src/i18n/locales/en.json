@@ -2141,6 +2141,7 @@
     "deleted": "Event deleted.",
     "deleteTitle": "Delete this event?",
     "deleteNotice": "The guests will be told it is cancelled.",
+    "deleteTell": "Tell {name} that I am not coming",
     "deleteRecurring": "This event repeats.",
     "deleteThis": "Only this one",
     "deleteSeries": "The whole series",

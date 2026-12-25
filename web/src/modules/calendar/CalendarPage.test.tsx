@@ -37,7 +37,7 @@ describe("CalendarPage", () => {
     await waitFor(async () => expect(await chip()).toBe(css(eventColors.red!)));
   }, 30_000);
 
-  const open = async (more: object) => {
+  const open = async (more: object, button = en.calendar.edit) => {
     const at = dayjs().hour(12).minute(0).second(0).millisecond(0);
     const event = { id: "e1", uid: "e1", summary: "Audit", location: null, description: null, start: at.toISOString(), end: at.add(1, "hour").toISOString(), allDay: false, timeZone: "UTC",
       recurrenceRule: null, recurring: false, isOrganizer: true, organizerEmail: null, organizerName: null, attendees: [], myResponse: null, status: "CONFIRMED", reminderMinutes: null,
@@ -49,7 +49,7 @@ describe("CalendarPage", () => {
     render(<MemoryRouter><QueryClientProvider client={new QueryClient()}><App><MeContext.Provider value={me}><CalendarPage /></MeContext.Provider></App></QueryClientProvider></MemoryRouter>);
     fireEvent.click(await screen.findByText("Month"));
     fireEvent.click((await screen.findAllByText(/Audit/)).map((x) => x.closest<HTMLElement>(".bm-cal-chip")).find(Boolean)!);
-    fireEvent.click(await screen.findByText(en.calendar.edit));
+    fireEvent.click(await screen.findByText(button));
     return { put, at };
   };
 
@@ -84,5 +84,14 @@ describe("CalendarPage", () => {
     fireEvent.click(screen.getByText(en.calendar.updates.changed));
     await waitFor(() => expect(put).toHaveBeenCalled());
     expect(put.mock.calls[0]![1]).toMatchObject({ updateOnlyChanged: true });
+  }, 30_000);
+
+  it.each([true, false])("deleting a meeting one accepted tells its organizer unless told not to (BUG-730): %s", async (tell) => {
+    const del = vi.spyOn(api, "delete").mockImplementation((async () => true) as typeof api.delete);
+    await open({ isOrganizer: false, organizerEmail: "boss@x.test", organizerName: "Boss", myResponse: "ACCEPTED", end: dayjs().add(1, "day").toISOString() }, en.calendar.delete);
+    const box = await screen.findByLabelText(en.calendar.deleteTell.replace("{name}", "Boss"));
+    if (!tell) fireEvent.click(box);
+    fireEvent.click(box.closest(".ant-modal-confirm")!.querySelector(".ant-btn-dangerous")!);
+    await waitFor(() => expect(del).toHaveBeenCalledWith("/api/v1/calendar/events/e1" + (tell ? "?decline=true" : "")));
   }, 30_000);
 });
