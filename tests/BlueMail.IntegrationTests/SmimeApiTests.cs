@@ -460,6 +460,46 @@ public class SmimeSendingTests(StackFixture stack)
     /// BUG-581: the page behind a confidential link shows the message to a reader without an account; of an encrypted one they got
     /// a file (smime.p7m) nothing opens.
     /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_renewed_certificate_is_used_when_the_default_one_expired(bool importedBefore)
+    {
+        // BUG-729: with "always sign" every message failed, and colleagues could not encrypt to the person, until they made the new one the default.
+        const string me = "somchai@bluemail.test";
+        using var api = await Client(me);
+        using var colleague = await Client("thao@bluemail.test");
+        var user = await Db(db => db.Users.IgnoreQueryFilters().Where(u => u.PrimaryEmail == me).Select(u => u.Id).SingleAsync());
+        async Task<Guid> Import() => (await Data(await api.PostAsync("/api/v1/smime/identities", Pfx(Pki.Person(me))))).GetProperty("id").GetGuid();
+        async Task Expire(Guid id) => await Db(db => db.SmimeIdentities.IgnoreQueryFilters().Where(x => x.Id == id)
+            .ExecuteUpdateAsync(s => s.SetProperty(x => x.NotAfter, DateTimeOffset.UtcNow.AddDays(-1))));
+        try
+        {
+            var old = await Import();
+            if (!importedBefore)
+            {
+                await Expire(old);
+            }
+
+            var renewed = await Import();
+            if (importedBefore)
+            {
+                await Expire(old);
+            }
+
+            (await Db(db => db.SmimeIdentities.IgnoreQueryFilters().Where(x => x.UserId == user && x.IsDefault).Select(x => x.Id).ToListAsync()))
+                .Should().Equal(importedBefore ? old : renewed);
+            (await Data(await colleague.PostAsJsonAsync("/api/v1/smime/recipients", new { addresses = new[] { me } }))).EnumerateArray()
+                .Single().GetProperty("canEncrypt").GetBoolean().Should().BeTrue();
+            await SendAsync(api, new { to = new[] { new { address = "thao@bluemail.test" } }, subject = "Renewed " + Guid.NewGuid().ToString("N"), html = "<p>x</p>",
+                smimeSign = true, smimeEncrypt = false });
+        }
+        finally
+        {
+            await Db(db => db.SmimeIdentities.IgnoreQueryFilters().Where(x => x.UserId == user).ExecuteDeleteAsync());
+        }
+    }
+
     [Fact]
     public async Task A_confidential_message_is_not_encrypted_with_smime()
     {

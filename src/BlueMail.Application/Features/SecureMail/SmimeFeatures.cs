@@ -113,6 +113,9 @@ public sealed class ImportSmimeIdentityHandler(BlueMailDbContext db, ICurrentUse
             throw AppException.BadRequest("too_many_smime_identities");
         }
 
+        // A renewed certificate takes the place of a default one that expired (BUG-729); one that is still valid stays the default.
+        await db.SmimeIdentities.Where(x => x.UserId == me.UserId && x.IsDefault && x.NotAfter <= now).ExecuteUpdateAsync(s => s.SetProperty(x => x.IsDefault, false), ct);
+
         byte[] pkcs8;
         try
         {

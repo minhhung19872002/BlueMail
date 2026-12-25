@@ -120,13 +120,16 @@ public sealed class SmimeService(BlueMailDbContext db, TenantKeyProvider tenantK
         return result;
     }
 
-    /// <summary>The default certificate (valid now) with its key and intermediates; null when the person has none.</summary>
+    /// <summary>
+    /// The certificate to sign with, its key and intermediates: the default one, or when that is not valid (any more) the one that lasts
+    /// longest, so mail goes on when a certificate was renewed (BUG-729). Null when the person has none that is valid.
+    /// </summary>
     public async Task<(X509Certificate2 Certificate, IReadOnlyList<X509Certificate2> Chain)?> SigningIdentityAsync(Guid tenant, Guid user, CancellationToken ct)
     {
         var now = DateTimeOffset.UtcNow;
         var row = await db.SmimeIdentities.IgnoreQueryFilters().AsNoTracking()
-            .Where(x => x.TenantId == tenant && x.UserId == user && x.DeletedAt == null && x.IsDefault && x.NotBefore <= now && x.NotAfter > now)
-            .FirstOrDefaultAsync(ct);
+            .Where(x => x.TenantId == tenant && x.UserId == user && x.DeletedAt == null && x.NotBefore <= now && x.NotAfter > now)
+            .OrderByDescending(x => x.IsDefault).ThenByDescending(x => x.NotAfter).FirstOrDefaultAsync(ct);
         if (row is null)
         {
             return null;
@@ -170,21 +173,21 @@ public sealed class SmimeService(BlueMailDbContext db, TenantKeyProvider tenantK
     }
 
     /// <summary>
-    /// The certificate to encrypt to an address: a colleague's own default certificate first (the organisation's directory, as
-    /// Exchange's address list), else the newest usable one collected from their signed mail.
+    /// The certificate to encrypt to an address: a colleague's own certificate first (the organisation's directory, as Exchange's address
+    /// list): their default one, or another valid one when that expired or does not name the address; else the newest usable one collected from their signed mail.
     /// </summary>
     public async Task<RecipientCertificate?> RecipientAsync(Guid tenant, Guid user, string address, CancellationToken ct)
     {
         var a = address.Trim().ToLowerInvariant();
         var now = DateTimeOffset.UtcNow;
-        var colleague = await db.SmimeIdentities.IgnoreQueryFilters().AsNoTracking()
-            .Where(x => x.TenantId == tenant && x.DeletedAt == null && x.IsDefault && x.Addresses.Contains(a) && x.NotAfter > now)
+        var own = await db.SmimeIdentities.IgnoreQueryFilters().AsNoTracking()
+            .Where(x => x.TenantId == tenant && x.DeletedAt == null && x.Addresses.Contains(a) && x.NotAfter > now)
             // The certificate of the person whose address it is: a certificate names whatever addresses its maker wrote, so a colleague's
             // own one also naming the director's address took the director's encrypted mail (BUG-426).
             .Where(x => db.Users.IgnoreQueryFilters().Any(u => u.Id == x.UserId && u.TenantId == tenant && u.DeletedAt == null && u.PrimaryEmail.ToLower() == a)
                         || db.UserAliases.IgnoreQueryFilters().Any(l => l.UserId == x.UserId && l.TenantId == tenant && l.DeletedAt == null && l.Email.ToLower() == a))
-            .OrderByDescending(x => x.NotAfter).Select(x => x.Certificate).FirstOrDefaultAsync(ct);
-        if (colleague is not null)
+            .OrderByDescending(x => x.IsDefault).ThenByDescending(x => x.NotAfter).Select(x => x.Certificate).ToListAsync(ct);
+        foreach (var colleague in own)
         {
             var cert = X509CertificateLoader.LoadCertificate(colleague);
             if (SmimeCms.CanEncryptTo(cert, now))
