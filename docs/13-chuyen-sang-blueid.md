@@ -115,7 +115,7 @@ Dùng `BlueID.AspNetCore` **1.18.x từ GitHub Packages** theo `docs/11` mục 6
 (`https://nuget.pkg.github.com/minhhung19872002/index.json`), `packageSourceMapping` chỉ `BlueID.*`, mật khẩu
 `%GITHUB_PACKAGES_TOKEN%` (không ghi token vào kho); liệt kê ở docs/09. **Không** tham chiếu dự án theo đường dẫn `D:\…`.
 Gói `BlueID.AspNetCore` 1.18.1 từ GitHub Packages (2026-11-30), cấu hình theo BlueID docs/11 mục 6; B0–B5 lúc đầu dùng feed
-cục bộ ngoài kho, đã gỡ (docs/00 D37). Nâng lên 1.21.0, rồi 1.38.0 (2026-12-14; trong 1.x không có thay đổi phá vỡ, hợp đồng BlueID mục 1).
+cục bộ ngoài kho, đã gỡ (docs/00 D37). Nâng lên 1.21.0, rồi 1.38.0 (2026-12-14), 1.80.0 (2026-12-25: kéo sự kiện quá giờ không còn dừng tiến trình, sự kiện hỏng chỉ giữ lại sự kiện của cùng đối tượng; trong 1.x không có thay đổi phá vỡ, hợp đồng BlueID mục 1).
 
 ## 6. Yêu cầu gửi phiên BlueID (hợp đồng 1.18 chưa có; BlueMail không tự đoán)
 
