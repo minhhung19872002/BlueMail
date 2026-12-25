@@ -548,6 +548,11 @@ function EventEditor({ initial, tz, onClose }: { initial: EditorInit; tz: string
       showAs: v.showAs,
       private: v.private,
     };
+    // A series made in another zone keeps it while its times stay: with the editor's zone instead, a changed title moved it by an hour
+    // for everybody once summer time began or ended (BUG-722).
+    if (src && src.allDay === input.allDay && Date.parse(src.start) === Date.parse(input.start) && (src.recurrenceRule ?? null) === (input.recurrenceRule ?? null)) {
+      input.timeZone = src.timeZone;
+    }
     // Outlook: when only the guest list of a meeting changed, updates may go to the added or removed guests only.
     const guestsBefore = new Set((e?.attendees ?? []).map((a) => a.address.toLowerCase()));
     const guestsNow = new Set(input.attendees.map((a) => a.address.toLowerCase()));

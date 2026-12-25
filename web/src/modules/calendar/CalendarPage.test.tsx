@@ -62,6 +62,16 @@ describe("CalendarPage", () => {
     expect(put.mock.calls[0]![1]).toMatchObject({ start: first.toISOString(), end: first.add(1, "hour").toISOString(), recurrenceRule: "FREQ=WEEKLY;COUNT=4" });
   }, 30_000);
 
+  it("a series made in another time zone keeps it when only its title changes (BUG-722)", async () => {
+    const first = dayjs().subtract(14, "day").hour(12).minute(0).second(0).millisecond(0);
+    const { put } = await open({ recurring: true, recurrenceRule: "FREQ=WEEKLY;COUNT=4", seriesStart: first.toISOString(), timeZone: "Europe/Berlin" });
+    fireEvent.click(await screen.findByText(en.calendar.editSeries));
+    fireEvent.change(await screen.findByLabelText(en.calendar.fields.title), { target: { value: "Audit 2" } });
+    fireEvent.click(await screen.findByText(en.calendar.save));
+    await waitFor(() => expect(put).toHaveBeenCalled());
+    expect(put.mock.calls[0]![1]).toMatchObject({ summary: "Audit 2", timeZone: "Europe/Berlin" });
+  }, 30_000);
+
   it("Esc at \"who gets the update\" does not mail every guest (BUG-650)", async () => {
     const { put } = await open({ attendees: [{ name: null, address: "an@x.test", response: null }, { name: null, address: "bi@x.test", response: null }] });
     await screen.findByText(en.calendar.save);
