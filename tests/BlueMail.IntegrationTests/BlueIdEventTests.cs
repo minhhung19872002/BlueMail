@@ -308,6 +308,16 @@ public sealed class BlueIdEventTests(StackFixture stack)
         (await Push(stack.BlueId.Set("tenant.resumed", "tenant", tid, tid, new { }))).Should().Be(HttpStatusCode.Accepted);
         (await Db(db => db.Tenants.IgnoreQueryFilters().Where(t => t.Id == tenantId).Select(t => t.Status).SingleAsync())).Should().Be(TenantStatus.Active);
         (await Links()).Should().Be((HttpStatusCode.OK, true, HttpStatusCode.OK, true), "the links work again");
+
+        // BUG-750: the person's own links to mail end with what refuses them the web; what they gave to others stays.
+        async Task Box(DateTimeOffset? locked, bool web) => await Db(db => db.Mailboxes.IgnoreQueryFilters().Where(m => m.OwnerId == userId)
+            .ExecuteUpdateAsync(m => m.SetProperty(x => x.LockedAt, locked).SetProperty(x => x.WebEnabled, web)));
+        await Box(null, web: false);
+        (await Links()).Should().Be((HttpStatusCode.OK, true, HttpStatusCode.OK, false), "the web turned off for them");
+        await Box(DateTimeOffset.UtcNow, web: true);
+        (await Links()).Content.Should().BeFalse("the mail licence taken away");
+        await Box(null, web: true);
+        (await Links()).Content.Should().BeTrue();
     }
 
     [Fact]

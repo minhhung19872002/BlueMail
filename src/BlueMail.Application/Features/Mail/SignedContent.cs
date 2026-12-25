@@ -48,7 +48,9 @@ public sealed class SignedContent(SignedUrls signer, IMailStore stores, PgMailSt
         return user is { DeletedAt: null, Status: BlueMail.Domain.Identity.UserStatus.Active } && user.SecurityStamp is { } current && SignedUrls.StampTag(current) == stamp
                && !await marks.IsSessionRevokedAsync(session)
                // Suspending a tenant ends its web sessions at BlueID; links made before end with them (BUG-245).
-               && !await Admin.Tenants.TenantState.IsSuspendedAsync(db, tenant, ct);
+               && !await Admin.Tenants.TenantState.IsSuspendedAsync(db, tenant, ct)
+               // Neither for who may not use the web any more: the API refuses them, and an open attachment link went on for two hours (BUG-750).
+               && await Common.WebAccess.RefusalAsync(db, tenant, userId, ct) is null;
     }
 
     public async Task<ServedContent> ServeAsync(string token, SignedKind expected, CancellationToken ct)

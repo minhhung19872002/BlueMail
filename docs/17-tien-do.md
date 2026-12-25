@@ -20,6 +20,7 @@
 - Sau BUG-250..258: fuzz `smtp` 60 giây (seed 20261221), `imap` và `dkim` 90 giây (seed 20261222) sạch; interop DKIM với dkimpy 10/10.
 - Fuzz 17 đích × 240 giây với seed 20261221 sạch (2026-12-21, sau BUG-360..366, gồm MX đổi thứ tự feedback).
 - Fuzz 17 đích × 30 giây với seed 20261220 sạch (2026-12-20); e2e đủ bộ (trừ org-apps, migration-real) xanh ở 1366/375 px sau react-router 7.
+- BUG-750: liên kết tệp đã mở ngừng ngay khi người đó bị thu giấy phép thư hoặc bị tắt web.
 - BUG-749: nút đóng thông điệp của tổ chức nằm đúng góc trên điện thoại.
 - BUG-748: đồng nghiệp ở hệ thư kia của tên miền dùng chung (chưa có DMARC) được công nhận khi SPF hoặc DKIM của đúng tên miền đạt: không còn nhãn "bên ngoài", lời mời họp cập nhật được lịch.
 - BUG-747: trợ lý báo thư rác trong hộp thư được giao thì bộ lọc của chủ hộp thư học, không phải của trợ lý.
