@@ -20,6 +20,21 @@
 - Sau BUG-250..258: fuzz `smtp` 60 giây (seed 20261221), `imap` và `dkim` 90 giây (seed 20261222) sạch; interop DKIM với dkimpy 10/10.
 - Fuzz 17 đích × 240 giây với seed 20261221 sạch (2026-12-21, sau BUG-360..366, gồm MX đổi thứ tự feedback).
 - Fuzz 17 đích × 30 giây với seed 20261220 sạch (2026-12-20); e2e đủ bộ (trừ org-apps, migration-real) xanh ở 1366/375 px sau react-router 7.
+- BUG-813: trang quản trị vừa màn hình điện thoại.
+- BUG-812: để trống giới hạn không còn thành không giới hạn.
+- BUG-811: đổi chiều quy tắc định tuyến lưu được.
+- BUG-810: bỏ thông báo thừa khi thiếu tên nhóm IP.
+- BUG-809: trạng thái trong quản trị đã được dịch.
+- BUG-808: tra cứu thư tìm lại được cùng điều kiện.
+- BUG-807: biểu đồ báo cáo có cả những ngày mới nhất.
+- BUG-806: xem được báo cáo DMARC và TLS.
+- BUG-805: lỗi khi thêm thành viên không còn nằm ở ô của nhóm.
+- BUG-804: ngày trong phần chuyển dữ liệu đúng múi giờ.
+- BUG-803: đợt chuyển dữ liệu chạy lại hiện đúng tiến độ.
+- BUG-802: bản xuất eDiscovery mới hiện ngay.
+- BUG-801: địa chỉ nhận thư lạc hiện đúng sau khi lưu.
+- BUG-800: danh sách quản trị không còn trống sau khi xử lý dòng cuối.
+- BUG-799: tỉ lệ gửi và trả lại trong quản trị đúng số.
 - BUG-798: nhóm lịch không ghi đè thiết bị khác.
 - BUG-797: nhập danh bạ chỉ gửi một lần.
 - BUG-796: danh sách bộ lọc đọc được trên điện thoại.
