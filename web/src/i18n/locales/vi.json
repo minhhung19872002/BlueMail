@@ -1994,6 +1994,7 @@
     "deleteAfterTitle": "Tự động xóa thư?",
     "deleteAfterBody": "Thư cũ hơn thời hạn này trong các hộp thư đã chọn sẽ bị xóa vĩnh viễn từ lần chạy kế tiếp, không khôi phục được. Thư đang giữ pháp lý được giữ lại.",
     "unknownUnit": "Đơn vị không còn tồn tại",
+    "someUnit": "Một đơn vị",
     "action": "Quy tắc",
     "days": "Số ngày",
     "actionNames": {

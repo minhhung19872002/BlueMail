@@ -3,7 +3,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { App } from "antd";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { api } from "../../api/client";
+import { api, ApiError } from "../../api/client";
 import type { Me } from "../../api/types";
 import en from "../../i18n/locales/en.json";
 import { MeContext } from "../../session";
@@ -45,8 +45,8 @@ it("counts one message as one message", async () => {
 }, 30_000);
 
 describe("retention rules", () => {
-  const show = async (rule: object) => {
-    vi.spyOn(api, "get").mockImplementation((async (path: string) => (path.endsWith("/retention") ? [{ id: "r1", name: "Old mail", action: "DELETE_AFTER", days: 365, query: null, orgUnitId: null,
+  const show = async (rule: object, units = async (): Promise<object[]> => []) => {
+    vi.spyOn(api, "get").mockImplementation((async (path: string) => (path.endsWith("/org-units") ? units() : path.endsWith("/retention") ? [{ id: "r1", name: "Old mail", action: "DELETE_AFTER", days: 365, query: null, orgUnitId: null,
       isEnabled: true, lastRunAt: null, lastRunDeleted: 0, ...rule }] : [])) as typeof api.get);
     const put = vi.spyOn(api, "put").mockImplementation((async () => "r1") as typeof api.put);
     const del = vi.spyOn(api, "delete").mockImplementation((async () => undefined) as typeof api.delete);
@@ -80,6 +80,15 @@ describe("retention rules", () => {
     const { row } = await show({ orgUnitId: "u9" });
     await waitFor(() => expect(row.textContent).toContain(en.compliance.unknownUnit));
     expect(row.textContent).not.toContain(en.admin.policies.wholeOrg);
+  }, 30_000);
+
+  it("a rule of a unit is said to be one of a unit, for somebody who may not read the units", async () => {
+    const { row } = await show({ orgUnitId: "u9" }, async () => { throw new ApiError(403, "forbidden", "No"); });
+    await waitFor(() => expect(row.textContent).toContain(en.compliance.someUnit), { timeout: 15_000 });
+    fireEvent.click(row);
+    await screen.findByText(en.admin.save);
+    expect(document.querySelector(".ant-modal")!.textContent).toContain(en.compliance.someUnit);
+    expect(document.querySelector(".ant-modal")!.textContent).not.toContain("u9");
   }, 30_000);
 });
 

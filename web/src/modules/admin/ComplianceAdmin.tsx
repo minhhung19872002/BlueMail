@@ -135,7 +135,7 @@ function Retention() {
           { title: t("compliance.action"), render: (_, r) => t(`compliance.actions.${r.action}`, { days: r.days }) },
           { title: t("compliance.query"), render: (_, r) => (r.query ? <code className="bm-query">{r.query}</code> : t("compliance.allMail")) },
           { title: t("admin.users.orgUnit"), render: (_, r) => !r.orgUnitId ? t("admin.policies.wholeOrg")
-            : units.data ? units.data.find((o) => o.id === r.orgUnitId)?.name ?? t("compliance.unknownUnit") : "…" },
+            : units.data ? units.data.find((o) => o.id === r.orgUnitId)?.name ?? t("compliance.unknownUnit") : units.isError ? t("compliance.someUnit") : "…" },
           { title: t("compliance.lastRun"), render: (_, r) => (r.lastRunAt ? t("compliance.lastRunValue", { at: dateTime(r.lastRunAt, fmt), count: r.lastRunDeleted }) : "—") },
           { title: t("admin.routing.enabled"), render: (_, r) => (r.isEnabled ? <Tag color="green">{t("admin.domains.yes")}</Tag> : <Tag>{t("admin.domains.no")}</Tag>) },
           { title: <span className="bm-visually-hidden">{t("common.actions")}</span>, render: (_, r) => canEdit &&
@@ -152,7 +152,9 @@ function Retention() {
           <Form.Item name="days" label={t("compliance.days")} rules={[{ required: true }]}><InputNumber min={1} max={36500} /></Form.Item>
           {action === "DELETE_AFTER" && <Form.Item name="query" label={t("compliance.query")} extra={t("compliance.queryRuleHint")}><Input /></Form.Item>}
           <Form.Item name="orgUnitId" label={t("admin.users.orgUnit")}>
-            <Select allowClear placeholder={t("admin.policies.wholeOrg")} options={(units.data ?? []).map((o) => ({ value: o.id, label: o.name }))} />
+            <Select allowClear placeholder={t("admin.policies.wholeOrg")} options={[...(units.data ?? []).map((o) => ({ value: o.id, label: o.name })),
+              // Its own unit too when it is gone or may not be read: the box showed its number.
+              ...(editing?.orgUnitId && !units.data?.some((o) => o.id === editing.orgUnitId) ? [{ value: editing.orgUnitId, label: t(units.data ? "compliance.unknownUnit" : "compliance.someUnit") }] : [])]} />
           </Form.Item>
           <Form.Item name="isEnabled" valuePropName="checked"><Checkbox>{t("admin.routing.enabled")}</Checkbox></Form.Item>
         </Form>

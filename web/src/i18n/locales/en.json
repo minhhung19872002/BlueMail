@@ -1994,6 +1994,7 @@
     "deleteAfterTitle": "Delete mail automatically?",
     "deleteAfterBody": "Mail older than this in the chosen mailboxes is deleted for good, starting with the next run. It cannot be restored. Mail on legal hold is kept.",
     "unknownUnit": "A unit that no longer exists",
+    "someUnit": "One organisational unit",
     "action": "Rule",
     "days": "Days",
     "actionNames": {
