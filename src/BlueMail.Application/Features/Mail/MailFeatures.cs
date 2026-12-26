@@ -518,6 +518,24 @@ public sealed class GetOriginalHandler(MailboxOpener opener, PgMailStore store, 
 {
     public const int MaxShownBytes = 512 * 1024;
 
+    /// <summary>
+    /// UTF-8, otherwise Latin-1. The cut at <see cref="MaxShownBytes"/> may fall inside a character: that one is left out, it does not
+    /// make the rest something else than UTF-8 (every accented letter of a long message was shown as two wrong ones, BUG-755).
+    /// </summary>
+    public static string Text(ReadOnlySpan<byte> shown, bool cut)
+    {
+        for (var n = 1; cut && n <= Math.Min(3, shown.Length); n++)
+        {
+            if (System.Text.Rune.DecodeFromUtf8(shown[^n..], out _, out _) == System.Buffers.OperationStatus.NeedMoreData)
+            {
+                shown = System.Text.Unicode.Utf8.IsValid(shown[..^n]) ? shown[..^n] : shown;
+                break;
+            }
+        }
+
+        return System.Text.Unicode.Utf8.IsValid(shown) ? System.Text.Encoding.UTF8.GetString(shown) : System.Text.Encoding.Latin1.GetString(shown);
+    }
+
     public async Task<OriginalDto> Handle(GetOriginalQuery q, CancellationToken ct)
     {
         var access = await opener.OpenAsync(q.MailboxId, ct);
@@ -527,7 +545,7 @@ public sealed class GetOriginalHandler(MailboxOpener opener, PgMailStore store, 
         await store.CopyRawAsync(access, q.MessageId, raw, MaxShownBytes, ct);
         var bytes = raw.ToArray();
         var shown = bytes.AsSpan(0, Math.Min(bytes.Length, MaxShownBytes));
-        var text = System.Text.Unicode.Utf8.IsValid(shown) ? System.Text.Encoding.UTF8.GetString(shown) : System.Text.Encoding.Latin1.GetString(shown);
+        var text = Text(shown, cut: m.Size > shown.Length);
         var url = settings.WebUrl + "/api/v1/mail/p/" + signer.Sign(SignedUrls.Grant(SignedKind.Raw, access.TenantId, access.ActorUserId, access.MailboxId, m.Id, download: true));
         return new OriginalDto(text, m.AuthResults, m.Size, url);
     }
