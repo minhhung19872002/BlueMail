@@ -14,6 +14,7 @@ import { fromPicker, toPicker } from "../../picker";
 import { calendarApi, calendarKeys, showAsValues, type LunarDate, type CalendarEvent, type EventInput, type SharedCalendar, type ShowAs } from "./calendarApi";
 import { CalendarSharing } from "./CalendarSharing";
 import { CalendarGroups } from "./CalendarGroups";
+import { GuestSelect } from "./GuestSelect";
 import { EmailCalendar } from "./EmailCalendar";
 import { RepeatEditor, useRepeatLabel } from "../tasks/RepeatEditor";
 import { formatRepeat, type RepeatRule } from "../tasks/tasksApi";
@@ -455,8 +456,7 @@ function EventDetails({ event, onClose, onEdit, onDuplicate }: { event: Calendar
         <Modal open title={t("calendar.forward.title")} onCancel={() => setForwarding(null)} onOk={() => void forward()} confirmLoading={busy} okText={t("calendar.forward.send")}
           okButtonProps={{ disabled: forwarding.length === 0 }} destroyOnHidden>
           <Typography.Paragraph type="secondary">{t(event.isOrganizer ? "calendar.forward.hintOrganizer" : "calendar.forward.hintGuest")}</Typography.Paragraph>
-          <Select mode="tags" className="bm-full" open={false} tokenSeparators={[",", " ", ";"]} value={forwarding} autoFocus
-            aria-label={t("calendar.forward.to")} placeholder={t("calendar.forward.to")} onChange={(v: string[]) => setForwarding(v.slice(0, 20))} />
+          <GuestSelect value={forwarding} label={t("calendar.forward.to")} placeholder={t("calendar.forward.to")} onChange={(v) => setForwarding(v.slice(0, 20))} />
         </Modal>
       )}
       <Space direction="vertical" size={6} style={{ inlineSize: "100%" }}>
@@ -698,7 +698,7 @@ function EventEditor({ initial, tz, onClose }: { initial: EditorInit; tz: string
         <Form.Item name="guests" label={t("calendar.fields.guests")} extra={t("calendar.fields.guestsHint")} rules={[{
           validator: (_, v: string[]) => (v ?? []).every((a) => /^[^\s@]+@[^\s@]+$/.test(a.trim())) ? Promise.resolve() : Promise.reject(new Error(t("calendar.fields.badGuest"))),
         }]}>
-          <Select mode="tags" tokenSeparators={[",", ";", " "]} open={false} suffixIcon={null} aria-label={t("calendar.fields.guests")} />
+          <GuestSelect label={t("calendar.fields.guests")} />
         </Form.Item>
         {span && freeBusy.data && validGuests.length > 0 && (
           <div className="bm-cal-availability" aria-live="polite">
