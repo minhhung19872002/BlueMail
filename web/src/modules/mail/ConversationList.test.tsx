@@ -176,4 +176,17 @@ describe("ConversationList with every conversation selected", () => {
     reactAct(() => { sendCommand("trash"); });
     await waitFor(() => expect(post).toHaveBeenCalledWith("/api/v1/mail/actions", expect.objectContaining({ action: "trash", threadIds: ["t2", "t3"] })));
   }, 30_000);
+
+  it("\"select all\" ticks the pinned conversations above the list too", async () => {
+    const pinned = { ...conversation(9), pinned: true };
+    const { post } = show({ items: [pinned, ...[1, 2].map(conversation)], pinned: [pinned] });
+    await screen.findByText("Subject 9");
+    await screen.findByText("Subject 2");
+    expect(screen.getByText("1–3 of 3")).toBeTruthy();
+    fireEvent.click(screen.getByLabelText("Select all conversations on this page"));
+    expect(screen.getAllByLabelText<HTMLInputElement>("Select conversation").map((x) => x.checked)).toEqual([true, true, true]);
+    expect(document.querySelector(".bm-select-all"), "nothing more to select").toBeNull();
+    fireEvent.click(within(screen.getByLabelText("Conversation actions")).getByLabelText("Delete"));
+    await waitFor(() => expect(post).toHaveBeenCalledWith("/api/v1/mail/actions", expect.objectContaining({ action: "trash", threadIds: ["t9", "t1", "t2"] })));
+  }, 30_000);
 });

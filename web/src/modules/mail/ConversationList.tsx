@@ -88,6 +88,7 @@ export function ConversationList({ scope, systemKey, labels, title, openThreadId
   // Conversation view off: a row is one message, and so is what is checked, opened, dragged and changed (BUG-618). The rows say so
   // themselves: the copy kept for offline use always has conversations.
   const single = !!(page.data?.items[0] ?? pinned[0])?.messageId;
+  const lines = cursors.length === 1 ? [...pinned, ...items] : items; // the rows on screen, pinned ones first
   const now = useMemo(() => new Date(), [page.data]);
   const labelById = useMemo(() => new Map(labels.map((l) => [l.id, l])), [labels]);
   const userLabels = labels.filter((l) => l.systemKey === null);
@@ -242,7 +243,6 @@ export function ConversationList({ scope, systemKey, labels, title, openThreadId
   // Keyboard (PROMPT 6.12): a focused row moves with j/k; actions go to the selection, or to the focused row.
   // The row is remembered by its conversation: new mail moves the rows, and a key pressed then acted on another one (BUG-616).
   const [focus, setFocus] = useState<{ id: string | null; at: number }>({ id: null, at: 0 });
-  const lines = cursors.length === 1 ? [...pinned, ...items] : items; // the rows on screen, pinned ones first
   const found = lines.findIndex((c) => rowId(c) === focus.id);
   const focused = found >= 0 ? found : Math.max(0, Math.min(focus.at, lines.length - 1)); // gone: the one that took its place
   const focusedId = lines[focused] ? rowId(lines[focused]!) : null;
@@ -263,7 +263,7 @@ export function ConversationList({ scope, systemKey, labels, title, openThreadId
     prev: () => setFocused((f) => Math.max(f - 1, 0)),
     open: () => { const c = lines[focused]; if (c) onOpen(c.threadId, c.latestMessageId, c.messageId); },
     select: () => { if (focusedId) setSelected((s) => { const n = new Set(s); if (n.has(focusedId)) n.delete(focusedId); else n.add(focusedId); return n; }); },
-    selectAll: () => setSelected(new Set(items.map(rowId))),
+    selectAll: () => setSelected(new Set(lines.map(rowId))),
     markAllRead,
     undo: () => {
       const back = lastAction && inverse[lastAction.action];
@@ -289,7 +289,7 @@ export function ConversationList({ scope, systemKey, labels, title, openThreadId
     move: () => document.querySelector<HTMLElement>("[data-shortcut=move]")?.click(),
     snooze: () => document.querySelector<HTMLElement>("[data-shortcut=snooze]")?.click(),
   }, openThreadId === null || selected.size > 0);
-  const allOnPage = items.length > 0 && items.every((c) => selected.has(rowId(c)));
+  const allOnPage = lines.length > 0 && lines.every((c) => selected.has(rowId(c)));
   const inTrash = systemKey === "TRASH";
   const inSpam = systemKey === "SPAM";
 
@@ -305,7 +305,7 @@ export function ConversationList({ scope, systemKey, labels, title, openThreadId
       <Checkbox
         checked={allOnPage}
         indeterminate={selected.size > 0 && !allOnPage}
-        onChange={(e) => setSelected(e.target.checked ? new Set(items.map(rowId)) : new Set())}
+        onChange={(e) => setSelected(e.target.checked ? new Set(lines.map(rowId)) : new Set())}
         aria-label={t("mail.selectPage")}
       />
       <Tooltip title={t("mail.refresh")}>
@@ -378,8 +378,8 @@ export function ConversationList({ scope, systemKey, labels, title, openThreadId
       {page.data && page.data.total > 0 && (
         <Typography.Text type="secondary" className="bm-range">
           {page.data.totalExact
-            ? t("mail.range", { from: start + 1, to: start + items.length, total: page.data.total })
-            : t("mail.rangeMany", { from: start + 1, to: start + items.length })}
+            ? t("mail.range", { from: start + 1, to: start + page.data.items.length, total: page.data.total })
+            : t("mail.rangeMany", { from: start + 1, to: start + page.data.items.length })}
         </Typography.Text>
       )}
       <Button type="text" icon={<LeftOutlined className="bm-flip-rtl" />} aria-label={t("mail.newer")} disabled={cursors.length <= 1}
@@ -426,9 +426,9 @@ export function ConversationList({ scope, systemKey, labels, title, openThreadId
   return (
     <>
       {toolbar}
-      {(allOnPage || allMatching) && page.data && page.data.total > items.length && (
+      {(allOnPage || allMatching) && page.data && page.data.total > lines.length && (
         <div className="bm-select-all" role="status">
-          {!allMatching && <>{t("mail.allOnPageSelected", { count: items.length })}{" "}</>}
+          {!allMatching && <>{t("mail.allOnPageSelected", { count: lines.length })}{" "}</>}
           {allMatching
             ? <Typography.Text strong>{t("mail.bulk.allSelected", { count: Math.min(page.data.total, maxBulk) })}</Typography.Text>
             : page.data.total <= maxSelection
