@@ -12,16 +12,23 @@ const rule = (id: string, contains: string): CalendarFormatRule => ({ id, name: 
 
 /** The settings page with a slow server: `answer()` delivers what was saved. */
 let answers: (() => void)[] = [];
+/** What the server has, when that is not what the page read. */
+let server: CalendarFormatRule[] | null = null;
 const answer = () => answers.shift()!();
 function Page({ first }: { first: CalendarFormatRule[] }) {
   const [saved, setSaved] = useState(first);
-  return <CalendarFormatting s={{ calendarFormatting: saved } as MailSettings} save={(p) => { const sent = p.calendarFormatting!.map((r) => ({ ...r })); answers.push(() => setSaved(sent)); }} />;
+  return <CalendarFormatting s={{ calendarFormatting: saved } as MailSettings} save={(p) => {
+    const change: Partial<MailSettings> = typeof p === "function" ? (p as (now: MailSettings) => Partial<MailSettings>)({ calendarFormatting: server ?? saved } as MailSettings) : p;
+    const sent = change.calendarFormatting!.map((r) => ({ ...r }));
+    if (server) server = sent;
+    answers.push(() => setSaved(sent));
+  }} />;
 }
 const names = () => screen.getAllByLabelText<HTMLInputElement>("Rule name").map((x) => x.value);
 const texts = () => screen.getAllByLabelText<HTMLInputElement>("Contains").map((x) => x.value);
 
 describe("CalendarFormatting", () => {
-  beforeEach(() => { answers = []; });
+  beforeEach(() => { answers = []; server = null; });
 
   it("keeps what is typed while the field before it is being saved (BUG-762)", () => {
     render(<Page first={[rule("one", "standup")]} />);
@@ -57,5 +64,21 @@ describe("CalendarFormatting", () => {
     fireEvent.click(document.querySelectorAll<HTMLElement>(".anticon-delete")[1]!.closest("button")!);
     act(() => answer());
     expect(texts()).toEqual(["standup", ""]);
+  }, 30_000);
+
+  it("leaves the rules made or changed on another device alone", () => {
+    server = [rule("one", "stand-up"), rule("two", "lunch"), rule("phone", "gym")];
+    render(<Page first={[rule("one", "standup"), rule("two", "lunch")]} />);
+    fireEvent.click(document.querySelectorAll<HTMLElement>(".anticon-delete")[1]!.closest("button")!);
+    expect(server.map((r) => r.contains)).toEqual(["stand-up", "gym"]);
+    act(() => answer());
+    expect(texts()).toEqual(["stand-up", "gym"]);
+  }, 30_000);
+
+  it("saves nothing when a field is left as it was", () => {
+    render(<Page first={[rule("one", "standup")]} />);
+    fireEvent.blur(screen.getByLabelText("Rule name"));
+    fireEvent.blur(screen.getByLabelText("Contains"));
+    expect(answers).toEqual([]);
   }, 30_000);
 });
