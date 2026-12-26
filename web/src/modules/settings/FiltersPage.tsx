@@ -79,14 +79,13 @@ function Filters() {
     } catch (e) {
       message.error(e instanceof ApiError ? e.title : t("errors.generic"));
     }
-    return false;
   };
 
   return (
     <>
       <Space wrap>
         <Button type="primary" icon={<PlusOutlined />} onClick={() => setEdit({ id: null, criteria: "", actions: noActions, isEnabled: true })}>{t("filters.new")}</Button>
-        <Upload accept=".xml,application/xml,text/xml" showUploadList={false} beforeUpload={(f) => void importXml(f) as unknown as boolean}>
+        <Upload accept=".xml,application/xml,text/xml" showUploadList={false} beforeUpload={(f) => { void importXml(f); return false; /* or antd sends the file to the page's address as well */ }}>
           <Button icon={<UploadOutlined />}>{t("filters.import")}</Button>
         </Upload>
         <Button icon={<DownloadOutlined />} onClick={() => void exportXml()} disabled={!filters.data?.length}>{t("filters.export")}</Button>

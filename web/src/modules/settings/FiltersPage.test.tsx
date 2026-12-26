@@ -17,6 +17,7 @@ afterEach(() => vi.restoreAllMocks());
 const page = () => render(<MemoryRouter><QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><App><FiltersPage /></App></QueryClientProvider></MemoryRouter>);
 const filterOf = (id: string, more: Partial<Filter["actions"]> = {}) => ({ id, criteria: `from:${id}`, actions: { ...noActions, star: true, ...more }, isEnabled: true, sortOrder: 0 }) as Filter;
 const okButton = () => document.querySelector<HTMLButtonElement>(".ant-modal-footer .ant-btn-primary")!;
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 describe("FiltersPage", () => {
   it("keeps both boxes ticked quickly one after the other (BUG-764)", async () => {
@@ -82,5 +83,19 @@ describe("FiltersPage", () => {
     page();
     fireEvent.click(await screen.findByLabelText("Edit filter"));
     await waitFor(() => expect(document.querySelector(".ant-modal .ant-select-selection-item")?.textContent).toBe("Receipts"));
+  }, 30_000);
+
+  it("reads an import once: the file is not sent to the address of the page as well", async () => {
+    vi.spyOn(api, "get").mockResolvedValue([]);
+    const open = vi.spyOn(XMLHttpRequest.prototype, "open").mockImplementation(() => undefined);
+    vi.spyOn(XMLHttpRequest.prototype, "send").mockImplementation(() => undefined);
+    vi.spyOn(XMLHttpRequest.prototype, "setRequestHeader").mockImplementation(() => undefined);
+    const read = vi.spyOn(rulesApi, "importXml").mockResolvedValue({ imported: 1, problems: [] });
+    page();
+    await screen.findByText("Filters", { selector: ".ant-tabs-tab-btn" });
+    fireEvent.change(document.querySelector("input[type=file]")!, { target: { files: [new File(["<feed/>"], "mailFilters.xml", { type: "text/xml" })] } });
+    await waitFor(() => expect(read).toHaveBeenCalledTimes(1));
+    await act(() => wait(100));
+    expect(open).not.toHaveBeenCalled();
   }, 30_000);
 });
