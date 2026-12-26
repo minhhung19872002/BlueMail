@@ -27,6 +27,7 @@ export function DomainsAdmin() {
     try {
       const id = await adminApi.addDomain(name.trim(), aliasOf);
       setName("");
+      setAliasOf(null);
       await refresh();
       setOpen(id);
     } catch (e) {

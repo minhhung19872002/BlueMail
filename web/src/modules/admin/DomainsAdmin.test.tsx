@@ -78,3 +78,20 @@ describe("catch-all address after saving", () => {
     await waitFor(() => expect(screen.getByLabelText<HTMLInputElement>(en.admin.domains.catchAll).value).toBe("all@x.test"));
   }, 30_000);
 });
+
+it("a domain added after an alias is not made an alias of the same one", async () => {
+  vi.spyOn(api, "get").mockImplementation((async (path: string) => (path.includes("/domains/") ? { domain, records: [] } : [domain])) as typeof api.get);
+  const post = vi.spyOn(api, "post").mockResolvedValue("d2");
+  page();
+  await screen.findByText("x.test");
+  const add = async (name: string) => {
+    fireEvent.change(screen.getByLabelText(en.admin.domains.add), { target: { value: name } });
+    fireEvent.click(screen.getAllByText(en.admin.add)[0]!);
+    await waitFor(() => expect((screen.getByLabelText(en.admin.domains.add) as HTMLInputElement).value).toBe(""));
+  };
+  fireEvent.mouseDown(screen.getByRole("combobox", { name: en.admin.domains.aliasOf }));
+  fireEvent.click(document.querySelector(".ant-select-item-option")!);
+  await add("y.test");
+  await add("z.test");
+  expect(post.mock.calls.map(([, b]) => (b as { aliasOfDomainId: string | null }).aliasOfDomainId)).toEqual(["d1", null]);
+}, 30_000);
