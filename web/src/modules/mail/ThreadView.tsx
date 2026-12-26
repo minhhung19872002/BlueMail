@@ -798,7 +798,7 @@ function AttachmentCard({ a, threadId, messageId }: { a: Attachment; threadId: s
         {infected ? (
           <Typography.Text type="danger">{t("mail.attachmentInfected")}</Typography.Text>
         ) : (
-          <Space>
+          <Space wrap size={4}>
             {links.view && <Button size="small" icon={<EyeOutlined />} onClick={() => { links.remember(); setPreview(true); }}>{t("mail.view")}</Button>}
             {!links.view && a.officeView && navigator.onLine && (
               <Button size="small" icon={<EyeOutlined />} onClick={() => setOffice(true)}>{t("mail.view")}</Button>
