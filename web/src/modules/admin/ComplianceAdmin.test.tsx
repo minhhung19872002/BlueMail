@@ -33,6 +33,17 @@ describe("eDiscovery", () => {
   }, 30_000);
 });
 
+it("counts one message as one message", async () => {
+  vi.spyOn(api, "get").mockImplementation((async () => []) as typeof api.get);
+  vi.spyOn(api, "post").mockResolvedValue({ items: [], count: 1, countCapped: false });
+  const me = { email: "me@x.test", locale: "en", timeZone: "UTC", hourCycle: null, weekStart: 1, permissions: Object.values(AdminPermission), domains: [] } as unknown as Me;
+  render(<MemoryRouter><QueryClientProvider client={new QueryClient()}><App><MeContext.Provider value={me}><ComplianceAdmin /></MeContext.Provider></App></QueryClientProvider></MemoryRouter>);
+  fireEvent.click(screen.getByText("eDiscovery"));
+  await screen.findByLabelText("Search");
+  fireEvent.click(document.querySelector<HTMLElement>(".ant-input-search-button")!);
+  await screen.findByText("1 message found");
+}, 30_000);
+
 describe("retention rules", () => {
   const show = async (rule: object) => {
     vi.spyOn(api, "get").mockImplementation((async (path: string) => (path.endsWith("/retention") ? [{ id: "r1", name: "Old mail", action: "DELETE_AFTER", days: 365, query: null, orgUnitId: null,

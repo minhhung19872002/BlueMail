@@ -2009,7 +2009,7 @@
     "lastRun": "Last run",
     "lastRunValue": "{at}: {count} removed",
     "ediscoveryIntro": "Search every mailbox of the organisation, deleted-but-kept mail included. Every search and export is recorded in the audit log.",
-    "found": "{count} messages found",
+    "found": "{count, plural, one {# message found} other {# messages found}}",
     "foundCapped": "More than {count} messages found",
     "format": "Format",
     "export": "Export with manifest",
