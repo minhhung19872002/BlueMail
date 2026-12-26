@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { App } from "antd";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { api } from "../../api/client";
@@ -9,6 +9,8 @@ import "../../i18n";
 import "../../testCleanup";
 
 window.matchMedia ??= ((query: string) => ({ matches: false, media: query, addListener: () => undefined, removeListener: () => undefined, addEventListener: () => undefined, removeEventListener: () => undefined })) as unknown as typeof window.matchMedia;
+
+vi.mock("../../session", () => ({ useUserFormat: () => ({ locale: "en", timeZone: "UTC", hourCycle: null }) }));
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -28,3 +30,18 @@ describe("ImapImportForm (BUG-674)", () => {
     await waitFor(() => expect(start.disabled).toBe(true));
   }, 30_000);
 });
+
+it("a test that ends after the form was changed says nothing about what is in it now", async () => {
+  let done: (r: object) => void = () => undefined;
+  vi.spyOn(api, "post").mockImplementation((() => new Promise((r) => { done = r as typeof done; })) as typeof api.post);
+  render(<QueryClientProvider client={new QueryClient()}><App><ImapImportForm onStart={async () => undefined} /></App></QueryClientProvider>);
+  fireEvent.change(screen.getByLabelText(en.import.host), { target: { value: "imap.old.test" } });
+  fireEvent.change(screen.getByLabelText(en.import.username), { target: { value: "me@old.test" } });
+  fireEvent.change(screen.getByLabelText(en.import.password), { target: { value: "x" } });
+  fireEvent.click(screen.getByText(en.import.test));
+  await waitFor(() => expect(api.post).toHaveBeenCalled(), { timeout: 10_000 });
+  fireEvent.change(screen.getByLabelText(en.import.username), { target: { value: "other@old.test" } });
+  await act(async () => { done({ ok: true, error: null, folders: 3, messages: 5, gmail: false }); await new Promise((r) => setTimeout(r, 50)); });
+  expect(document.querySelector(".ant-alert-success")).toBeNull();
+  expect(screen.getByText(en.import.start).closest("button")!.disabled).toBe(true);
+}, 30_000);

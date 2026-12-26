@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Alert, App, Button, Form, Input, InputNumber, Progress, Select, Space, Table, Tag, Typography, Upload } from "antd";
 import { DownloadOutlined, UploadOutlined } from "@ant-design/icons";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -62,6 +62,8 @@ export function ImapImportForm({ onStart, extra, m365 }: { onStart: (s: ImapSour
   const [form] = Form.useForm<ImapSource>();
   const [test, setTest] = useState<TestResult | null>(null);
   const [busy, setBusy] = useState(false);
+  const version = useRef(0); // of what is in the form: a test says something about that one only
+  const changed = () => { version.current++; setTest(null); };
   const presets: Record<string, Partial<ImapSource>> = {
     gmail: { host: "imap.gmail.com", port: 993, tls: "IMPLICIT" },
     outlook: { host: "outlook.office365.com", port: 993, tls: "IMPLICIT" },
@@ -79,10 +81,10 @@ export function ImapImportForm({ onStart, extra, m365 }: { onStart: (s: ImapSour
     }
   };
   return (
-    <Form<ImapSource> form={form} layout="vertical" initialValues={{ port: 993, tls: "IMPLICIT" }} className="bm-settings-form" onValuesChange={() => setTest(null)}>
+    <Form<ImapSource> form={form} layout="vertical" initialValues={{ port: 993, tls: "IMPLICIT" }} className="bm-settings-form" onValuesChange={changed}>
       {extra}
       <Form.Item label={t("import.provider")}>
-        <Select placeholder={t("import.providerHint")} aria-label={t("import.provider")} onChange={(k: string) => { form.setFieldsValue(presets[k] ?? {}); setTest(null); }}
+        <Select placeholder={t("import.providerHint")} aria-label={t("import.provider")} onChange={(k: string) => { form.setFieldsValue(presets[k] ?? {}); changed(); }}
           options={[{ value: "gmail", label: "Gmail" }, { value: "outlook", label: "Outlook.com / Microsoft 365" }, { value: "yahoo", label: "Yahoo" },
             { value: "other", label: t("import.otherServer") }]} />
       </Form.Item>
@@ -103,7 +105,12 @@ export function ImapImportForm({ onStart, extra, m365 }: { onStart: (s: ImapSour
         ? <Alert type="success" showIcon message={t("import.testOk", { folders: test.folders, messages: test.messages })} description={test.gmail ? t("import.gmailNote") : undefined} />
         : <Alert type="error" showIcon message={t(`importErrors.${test.error ?? "import_failed"}`)} />)}
       <Space className="bm-settings-gap">
-        <Button loading={busy} onClick={() => void run(async () => setTest(await migrationApi.test(source(await form.validateFields()))))}>{t("import.test")}</Button>
+        <Button loading={busy} onClick={() => void run(async () => {
+          const values = await form.validateFields();
+          const tested = version.current;
+          const result = await migrationApi.test(source(values));
+          if (version.current === tested) setTest(result);
+        })}>{t("import.test")}</Button>
         <Button type="primary" loading={busy} disabled={!test?.ok} onClick={() => void run(async () => {
           await onStart(source(await form.validateFields()));
           form.resetFields(["password"]);
