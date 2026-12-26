@@ -4,7 +4,8 @@ import { DeleteOutlined } from "@ant-design/icons";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { ApiError } from "../../api/client";
-import { rulesApi, rulesKeys } from "./rulesApi";
+import { useTurns } from "../../useTurns";
+import { rulesApi, rulesKeys, type ForwardingList } from "./rulesApi";
 
 /**
  * Automatic forwarding (PROMPT 6.8): an address is usable only after the code BlueMail mails to it is entered;
@@ -42,7 +43,13 @@ export function ForwardingPage() {
 
   const list = q.data?.addresses ?? [];
   const active = list.find((x) => x.isActive);
-  const setActive = (id: string | null, keepCopy: boolean) => void rulesApi.setActive(id, keepCopy).then(refresh, fail);
+  const inTurn = useTurns(refresh);
+  // Shown at once: "keep a copy" unticked while a new address was being saved turned the forward back to the old one.
+  const setActive = async (id: string | null, keepCopy: boolean) => {
+    await qc.cancelQueries({ queryKey: rulesKeys.forwarding });
+    qc.setQueryData<ForwardingList>(rulesKeys.forwarding, (d) => d && { ...d, addresses: d.addresses.map((x) => ({ ...x, isActive: x.id === id, keepCopy: x.id === id ? keepCopy : x.keepCopy })) });
+    await inTurn(() => rulesApi.setActive(id, keepCopy)).catch(fail);
+  };
 
   return (
     <section aria-labelledby="fw-title" className="bm-settings-form">
@@ -76,14 +83,14 @@ export function ForwardingPage() {
         </List.Item>
       )} />
       <Typography.Title level={5}>{t("forwarding.automatic")}</Typography.Title>
-      <Radio.Group value={active?.id ?? ""} onChange={(e) => setActive((e.target.value as string) || null, active?.keepCopy ?? true)}>
+      <Radio.Group value={active?.id ?? ""} onChange={(e) => void setActive((e.target.value as string) || null, active?.keepCopy ?? true)}>
         <Space direction="vertical">
           <Radio value="">{t("forwarding.off")}</Radio>
           {list.filter((x) => x.verified).map((x) => <Radio key={x.id} value={x.id}>{t("forwarding.to", { address: x.targetEmail })}</Radio>)}
         </Space>
       </Radio.Group>
       {active && (
-        <Checkbox className="bm-settings-gap" checked={active.keepCopy} onChange={(e) => setActive(active.id, e.target.checked)}>{t("forwarding.keepCopy")}</Checkbox>
+        <Checkbox className="bm-settings-gap" checked={active.keepCopy} onChange={(e) => void setActive(active.id, e.target.checked)}>{t("forwarding.keepCopy")}</Checkbox>
       )}
     </section>
   );
