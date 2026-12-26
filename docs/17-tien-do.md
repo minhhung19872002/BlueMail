@@ -20,6 +20,18 @@
 - Sau BUG-250..258: fuzz `smtp` 60 giây (seed 20261221), `imap` và `dkim` 90 giây (seed 20261222) sạch; interop DKIM với dkimpy 10/10.
 - Fuzz 17 đích × 240 giây với seed 20261221 sạch (2026-12-21, sau BUG-360..366, gồm MX đổi thứ tự feedback).
 - Fuzz 17 đích × 30 giây với seed 20261220 sạch (2026-12-20); e2e đủ bộ (trừ org-apps, migration-real) xanh ở 1366/375 px sau react-router 7.
+- BUG-780: lịch và danh bạ vừa màn hình điện thoại.
+- BUG-779: ảnh mới của người liên hệ hiện ngay.
+- BUG-778: số người trong nhóm danh bạ cập nhật ngay.
+- BUG-777: gửi thư hàng loạt không còn giữ người nhận của nhóm trước.
+- BUG-776: tích nhanh nhiều bước của một việc không bị mất.
+- BUG-775: đổi giữa cả ngày và có giờ không làm mất ngày.
+- BUG-774: lời nhắc ghi ngày khi sự kiện không phải hôm nay.
+- BUG-773: sự kiện mới vào ngày đang xem.
+- BUG-772: sự kiện nhiều ngày hiện cả ngày kết thúc.
+- BUG-771: lặp hai tuần một lần tính đúng theo ngày đầu tuần của người dùng.
+- BUG-770: sự kiện lặp lại không còn biến mất khi ngày kết thúc trước lần đầu tiên.
+- BUG-769: lịch đúng ngày, đúng giờ trong những tuần đổi giờ.
 - BUG-768: ô chuyển tiếp trong bộ lọc không còn tràn ra ngoài trên điện thoại.
 - BUG-767: hộp lặp lại tuỳ chỉnh hiện chữ "lần"; công tắc trong cài đặt lịch nằm cạnh chữ trên điện thoại.
 - BUG-766: tên có dấu phẩy trên chứng thư S/MIME hiện đủ.
