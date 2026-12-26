@@ -20,6 +20,13 @@
 - Sau BUG-250..258: fuzz `smtp` 60 giây (seed 20261221), `imap` và `dkim` 90 giây (seed 20261222) sạch; interop DKIM với dkimpy 10/10.
 - Fuzz 17 đích × 240 giây với seed 20261221 sạch (2026-12-21, sau BUG-360..366, gồm MX đổi thứ tự feedback).
 - Fuzz 17 đích × 30 giây với seed 20261220 sạch (2026-12-20); e2e đủ bộ (trừ org-apps, migration-real) xanh ở 1366/375 px sau react-router 7.
+- BUG-882: tên người gửi hiện đủ hơn ở cỡ chữ lớn nhất.
+- BUG-881: nhắc hẹn ghi giờ, ngày; Quick Steps là Bước nhanh.
+- BUG-880: gửi lịch qua email chậm thì có báo và huỷ được.
+- BUG-879: gửi thư xong bàn phím về đúng chỗ.
+- BUG-878: mở hộp thoại là gõ được ngay.
+- BUG-877: mời khách họp có gợi ý địa chỉ.
+- BUG-876: ô ngày giờ theo ngôn ngữ và cài đặt của người dùng.
 - BUG-875: lựa chọn dài và bộ chọn khoảng ngày hiện đủ trên điện thoại.
 - BUG-874: việc lưu hỏng không còn dấu tích.
 - BUG-873: trộn thư hỏng thì báo ở mọi trang.
