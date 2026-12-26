@@ -605,6 +605,9 @@ kbd { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; bor
 .bm-clickable { cursor: pointer; }
 .bm-mb { margin-block-end: 12px; }
 
+/* Tables scroll inside themselves, so a column keeps whole words: addresses stood in columns two letters wide. */
+.ant-table .ant-table-cell :is(.ant-typography, .bm-query):not(.bm-dns-value) { word-break: normal; }
+
 /* Administration on a phone: the switch between views scrolls inside itself, boxes to add something stand one under the other,
    a long Message-ID breaks. */
 .bm-admin .ant-segmented { max-inline-size: 100%; overflow-x: auto; }
