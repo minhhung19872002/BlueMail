@@ -128,6 +128,8 @@ body { background: var(--bm-bg); color: var(--bm-text); }
 .bm-thread-subject { margin: 0 !important; overflow-wrap: anywhere; }
 .bm-msg { margin-block-end: 8px; border-block-start: 1px solid var(--bm-border); border-radius: 0 !important; }
 .bm-msg-head { display: flex; align-items: center; gap: 8px; }
+.bm-msg-quick { display: inline-flex; flex: none; color: var(--bm-primary); }
+.bm-msg-quick .ant-btn { color: inherit; }
 .bm-msg-from { all: unset; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bm-msg-to { display: block; margin-block-end: 8px; font-size: 12px; }
 .bm-msg-collapsed {
@@ -212,9 +214,11 @@ body { background: var(--bm-bg); color: var(--bm-text); }
   .bm-thread-head .ant-tag { white-space: normal; max-inline-size: 100%; }
   /* The time goes under the sender: beside it, in the largest text size, one letter of the name was left. */
   .bm-msg-head { flex-wrap: wrap; row-gap: 0; }
-  .bm-msg-head .bm-msg-from { flex: 1 1 0; min-inline-size: 0; }
+  .bm-msg-head .bm-msg-from { flex: 1 1 calc(100% - 88px); max-inline-size: calc(100% - 80px); min-inline-size: 0; }
   .bm-msg-head .bm-header-spacer { display: none; }
-  .bm-msg-head .bm-conv-time { order: 1; flex-basis: 100%; padding-inline-start: 40px; }
+  .bm-msg-head .bm-conv-time { order: 1; flex: 1 1 calc(100% - 128px); max-inline-size: calc(100% - 116px); padding-inline-start: 40px; }
+  .bm-msg-quick { order: 2; margin-inline-start: auto; }
+  .bm-msg-quick .ant-btn { inline-size: 36px; block-size: 36px; }
   /* The close button stays in the corner, beside the title, instead of a line of its own below the buttons. */
   .bm-org-message.ant-alert { padding: 12px; }
   .bm-org-message .ant-alert-content { flex-basis: calc(100% - 40px); padding-inline-end: 32px; }

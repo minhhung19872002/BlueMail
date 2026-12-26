@@ -5,7 +5,7 @@ import { useNavigate } from "react-router-dom";
 import { Alert, App, Button, Card, Descriptions, Dropdown, Modal, Popover, Space, Spin, Table, Tag, Tooltip, Typography, type MenuProps } from "antd";
 import {
   ArrowLeftOutlined, CaretDownOutlined, CloudUploadOutlined, DeleteOutlined, FlagOutlined, DownloadOutlined, EditOutlined, ExclamationCircleOutlined, EyeOutlined, FileZipOutlined, InboxOutlined,
-  MailOutlined, MoreOutlined, PaperClipOutlined, PrinterOutlined, PushpinFilled, PushpinOutlined, RollbackOutlined, ShareAltOutlined, StarFilled, StarOutlined, WarningOutlined,
+  MailOutlined, MoreOutlined, PaperClipOutlined, PrinterOutlined, PushpinFilled, PushpinOutlined, RollbackOutlined, ShareAltOutlined, StarFilled, StarOutlined, UsergroupAddOutlined, WarningOutlined,
 } from "@ant-design/icons";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
@@ -576,6 +576,16 @@ function MessageItem({ m, open, toggle, inSpam, unfinished, fromHere, onlyOne, o
           {msg.from?.name && <span className="bm-muted"> &lt;{msg.from.address}&gt;</span>}
         </button>
         <span className="bm-header-spacer" />
+        {/* Outlook: the answers at the head of the message; the bar below a long one is a scroll away. */}
+        {!unfinished && (
+          <span className="bm-msg-quick">
+            {([["reply", <RollbackOutlined />], ["replyAll", <UsergroupAddOutlined />], ["forward", <ShareAltOutlined className="bm-flip-rtl" />]] as const).map(([mode, icon]) => (
+              <Tooltip key={mode} title={t(`compose.${mode}`)}>
+                <Button type="text" size="small" icon={icon} aria-label={t(`compose.${mode}`)} onClick={() => startCompose(mode)} />
+              </Tooltip>
+            ))}
+          </span>
+        )}
         <span className="bm-conv-time">{dateTime(msg.receivedAt, fmt)}</span>
         <Dropdown menu={more} trigger={["click"]} overlayClassName="bm-msg-menu"><Button type="text" size="small" icon={<MoreOutlined />} aria-label={t("mail.more")} /></Dropdown>
       </div>

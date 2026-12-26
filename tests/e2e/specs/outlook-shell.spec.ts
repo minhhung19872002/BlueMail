@@ -60,3 +60,16 @@ test("The headings of the folder pane fold as in Outlook and stay so; none of th
   await expect(inbox).toHaveCount(2);
   await expectNoHorizontalScroll(page);
 });
+
+test("The answers stand at the head of a message, as Outlook: no scrolling for a short one", async ({ page }) => {
+  await signIn(page, "minh.jensen@bluemail.test");
+  await page.locator(".bm-conv-main").first().click();
+  const quick = page.locator(".bm-msg-quick").last();
+  await expect(quick.getByRole("button")).toHaveCount(3);
+  await expectNoHorizontalScroll(page);
+  await quick.getByRole("button", { name: "Trả lời", exact: true }).click();
+  const win = page.locator(isPhone(page) ? ".bm-compose" : ".bm-compose-pane");
+  await expect(win.getByRole("textbox", { name: "Tiêu đề" })).toHaveValue(/^(Re|Trả lời):/i);
+  await win.getByRole("button", { name: "Huỷ thư nháp" }).click();
+  await expect(page.locator(".bm-compose")).toHaveCount(0);
+});
