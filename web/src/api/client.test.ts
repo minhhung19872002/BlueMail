@@ -8,7 +8,7 @@ import { composeApi, emptyDraft } from "../modules/compose/composeApi";
 import { emptyOwnTrash } from "../modules/mail/mailApi";
 import "../i18n";
 import { offlineMail } from "../offline/instance";
-import { api, network } from "./client";
+import { api, ApiError, network } from "./client";
 
 const calls: string[] = [];
 beforeEach(() => {
@@ -94,5 +94,19 @@ describe("calls without a connection", () => {
     await expect(api.post("/api/v1/mail/signatures", {})).rejects.toMatchObject({ code: "offline", title: "This needs a connection. You are offline." });
     vi.restoreAllMocks();
     offlineMail.setOffline(false);
+  });
+});
+
+describe("a file that is refused", () => {
+  const refused = (body: string | null) => { vi.stubGlobal("fetch", async () => new Response(body, { status: 409, statusText: "" })); return api.blob("/api/v1/contacts/export").catch((e: unknown) => e as ApiError); };
+
+  it("says why, as other calls do (HTTP/2 has no status text: the notice was empty)", async () => {
+    const e = await refused(JSON.stringify({ success: false, code: "too_many", title: "There are too many rows for one file.", errors: [] }));
+    expect(e).toMatchObject({ status: 409, code: "too_many", title: "There are too many rows for one file." });
+  });
+
+  it("and says that something went wrong when no reason came with it", async () => {
+    expect(await refused(null)).toMatchObject({ status: 409, code: "http_409", title: "Something went wrong. Please try again." });
+    expect(await refused("<html>Bad gateway</html>")).toMatchObject({ title: "Something went wrong. Please try again." });
   });
 });

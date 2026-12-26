@@ -40,6 +40,17 @@ interface Problem {
   errors?: ApiFieldError[];
 }
 
+/** What a refused call says: the server's reason, else that something went wrong (HTTP/2 has no status text, and a proxy answers with a page). */
+function refusal(res: Response, text: string): ApiError {
+  let p: Problem | null = null;
+  try {
+    p = text ? (JSON.parse(text) as Problem) : null;
+  } catch {
+    // not from BlueMail
+  }
+  return new ApiError(res.status, p?.code ?? "http_" + res.status, p?.title || i18n.t("errors.generic"), p?.errors ?? []);
+}
+
 /** Offline mail (D32): the answer from this device's copy, or "offline" when the copy does not hold it. */
 async function fromCopy<T>(method: string, path: string, body: unknown): Promise<T> {
   const value = method === "GET" ? await offlineMail.read(path) : await offlineMail.write(method, path, body);
@@ -88,12 +99,8 @@ async function request<T>(method: string, path: string, body?: unknown, { networ
   }
 
   const text = await res.text();
-  const json: unknown = text ? JSON.parse(text) : null;
-  if (!res.ok) {
-    const p = (json ?? {}) as Problem;
-    throw new ApiError(res.status, p.code ?? "http_" + res.status, p.title ?? res.statusText, p.errors ?? []);
-  }
-  const data = (json as Envelope<T>).data;
+  if (!res.ok) throw refusal(res, text);
+  const data = ((text ? JSON.parse(text) : null) as Envelope<T>).data;
   if (copy && method === "GET") void offlineMail.remember(path, data);
   return data;
 }
@@ -101,20 +108,14 @@ async function request<T>(method: string, path: string, body?: unknown, { networ
 /** Binary content with the bearer token (e.g. preview of an uploaded inline image). */
 async function blob(path: string, mailbox?: string | null): Promise<Blob> {
   const res = await fetch(config().apiBase + withMailbox(path, mailbox), { headers: await requestHeaders("GET") });
-  if (!res.ok) {
-    await res.body?.cancel().catch(() => undefined);
-    throw new ApiError(res.status, "http_" + res.status, res.statusText);
-  }
+  if (!res.ok) throw refusal(res, await res.text());
   return res.blob();
 }
 
 /** A signed content link (attachment view/download): the token in the URL is the permission, no header needed. */
 export async function signedBlob(url: string): Promise<Blob> {
   const res = await fetch(url);
-  if (!res.ok) {
-    await res.body?.cancel().catch(() => undefined);
-    throw new ApiError(res.status, "http_" + res.status, res.statusText);
-  }
+  if (!res.ok) throw refusal(res, await res.text());
   return res.blob();
 }
 
@@ -123,12 +124,8 @@ async function form<T>(path: string, data: FormData, method: "POST" | "PUT" = "P
   path = withMailbox(path);
   const res = await fetch(config().apiBase + path, { method, body: data, headers: await requestHeaders(method) });
   const text = await res.text();
-  const json: unknown = text ? JSON.parse(text) : null;
-  if (!res.ok) {
-    const p = (json ?? {}) as Problem;
-    throw new ApiError(res.status, p.code ?? "http_" + res.status, p.title ?? res.statusText, p.errors ?? []);
-  }
-  return (json as Envelope<T>).data;
+  if (!res.ok) throw refusal(res, text);
+  return ((text ? JSON.parse(text) : null) as Envelope<T>).data;
 }
 
 let lastWrite: { key: string; answer: Promise<unknown> } | null = null;
