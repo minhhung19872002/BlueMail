@@ -49,7 +49,14 @@ interface Props {
 }
 
 /** Reading pane (PROMPT 6.3). */
-export function ThreadView({ threadId, messageId: only = null, labels, systemKey, onClose }: Props) {
+export function ThreadView({ threadId, messageId: only = null, labels, systemKey, onClose: leave }: Props) {
+  // An action answered after the person went on (another conversation, the calendar) closed what they had opened since.
+  const shown = useRef(false);
+  useEffect(() => {
+    shown.current = true;
+    return () => { shown.current = false; };
+  }, []);
+  const onClose = () => { if (shown.current) leave(); };
   const { t } = useTranslation();
   const { message, modal } = App.useApp();
   const qc = useQueryClient();

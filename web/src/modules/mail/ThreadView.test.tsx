@@ -28,7 +28,7 @@ const message = (id: string, seen: boolean, labelIds: string[] = []) => ({
   attachments: [], rawUrl: "/raw",
 });
 
-async function open(markAsRead: string, first: ReturnType<typeof message>[], only?: string, systemKey = "INBOX") {
+async function open(markAsRead: string, first: ReturnType<typeof message>[], only?: string, systemKey = "INBOX", onClose = () => undefined as void) {
   let messages = first;
   vi.spyOn(api, "get").mockImplementation((async (path: string) =>
     path === "/api/v1/mail/threads/t1" ? { threadId: "t1", subject: "Plan", muted: false, pinned: false, messages }
@@ -40,7 +40,7 @@ async function open(markAsRead: string, first: ReturnType<typeof message>[], onl
   const qc = new QueryClient();
   const view = render(
     <MemoryRouter><QueryClientProvider client={qc}><App><MeContext.Provider value={me}>
-      <ThreadView threadId="t1" messageId={only} labels={labels} systemKey={systemKey} onClose={() => undefined} />
+      <ThreadView threadId="t1" messageId={only} labels={labels} systemKey={systemKey} onClose={onClose} />
     </MeContext.Provider></App></QueryClientProvider></MemoryRouter>);
   await screen.findByRole("heading", { name: "Plan" });
   const change = async (next: ReturnType<typeof message>[]) => {
@@ -204,3 +204,16 @@ describe("ThreadView marks mail as read", () => {
     expect(screen.queryByText(en.errors.actionFailed)).toBeNull();
   }, 30_000);
 });
+
+it("an action answered after the conversation was left does not close what was opened since", async () => {
+  const close = vi.fn();
+  const { view, post } = await open("NEVER", [message("m1", true)], undefined, "INBOX", close);
+  let answer: () => void = () => undefined;
+  post.mockImplementation((() => new Promise((r) => { answer = () => r({ messages: 1, modseq: 2 }); })) as never);
+  reactAct(() => sendCommand("archive"));
+  await waitFor(() => expect(post).toHaveBeenCalled());
+  view.unmount(); // another conversation, or the calendar
+  answer();
+  await settle(200);
+  expect(close).not.toHaveBeenCalled();
+}, 30_000);
