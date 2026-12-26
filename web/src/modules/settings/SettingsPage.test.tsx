@@ -1,0 +1,32 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { App } from "antd";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import "../../i18n";
+import "../../testCleanup";
+import { MemoryRouter } from "react-router-dom";
+import { api } from "../../api/client";
+import type { Me } from "../../api/types";
+import { MeContext } from "../../session";
+import { SettingsPage } from "./SettingsPage";
+
+window.matchMedia ??= ((query: string) => ({ matches: false, media: query, addListener: () => undefined, removeListener: () => undefined, addEventListener: () => undefined, removeEventListener: () => undefined })) as unknown as typeof window.matchMedia;
+vi.mock("../../config", () => ({ config: () => ({ apiBase: "", blueIdPortal: "https://id.test" }) }));
+
+afterEach(() => vi.restoreAllMocks());
+
+const settings = { theme: "SYSTEM", density: "DEFAULT", readingPane: "RIGHT", textSize: "MEDIUM", undoSendSeconds: 10, hoverActions: [], workDays: [1], workStartHour: 8, workEndHour: 17, calendarFormatting: [] };
+
+describe("SettingsPage", () => {
+  it("saves what was changed in the profile, not the language and time zone this page was opened with", async () => {
+    const old = { id: "u", email: "an@x.test", displayName: "An", locale: "en", timeZone: "UTC", hourCycle: null, weekStart: 1 } as unknown as Me;
+    const now = { ...old, locale: "vi", timeZone: "Asia/Ho_Chi_Minh" }; // chosen on the phone since
+    vi.spyOn(api, "get").mockImplementation((async (path: string) => (path === "/api/v1/me" ? now : path === "/api/v1/me/settings" ? settings : [])) as typeof api.get);
+    const put = vi.spyOn(api, "put").mockResolvedValue(true);
+    render(<MemoryRouter><QueryClientProvider client={new QueryClient()}><App><MeContext.Provider value={old}><SettingsPage /></MeContext.Provider></App></QueryClientProvider></MemoryRouter>);
+    fireEvent.click(await screen.findByRole("radio", { name: "24h" }));
+    fireEvent.click(document.querySelector(".bm-settings-form > .ant-btn-primary")!);
+    await waitFor(() => expect(put).toHaveBeenCalled());
+    expect(put.mock.calls[0]).toEqual(["/api/v1/me/profile", { locale: "vi", timeZone: "Asia/Ho_Chi_Minh", hourCycle: "h23", weekStart: 1 }]);
+  }, 30_000);
+});

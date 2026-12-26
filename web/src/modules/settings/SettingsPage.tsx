@@ -4,7 +4,7 @@ import { Alert, App, Button, Checkbox, Descriptions, Form, Input, InputNumber, L
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { api, ApiError } from "../../api/client";
-import type { Labels, LabelSummary } from "../../api/types";
+import type { Labels, LabelSummary, Me } from "../../api/types";
 import { config } from "../../config";
 import { bytes } from "../../format";
 import { useMe } from "../../session";
@@ -53,6 +53,8 @@ function useSaver() {
   return (patch: SettingsPatch) => void save(patch).then(() => void message.success(t("settings.saved")), () => void message.error(t("errors.generic")));
 }
 
+const profileOf = (m: Me): Profile => ({ locale: m.locale, timeZone: m.timeZone, hourCycle: m.hourCycle, weekStart: m.weekStart });
+
 function General() {
   const { t } = useTranslation();
   const { message } = App.useApp();
@@ -60,12 +62,16 @@ function General() {
   const qc = useQueryClient();
   const s = useSettings();
   const save = useSaver();
-  const [profile, setProfile] = useState<Profile>({ locale: me.locale, timeZone: me.timeZone, hourCycle: me.hourCycle, weekStart: me.weekStart });
+  const [changes, setChanges] = useState<Partial<Profile>>({});
+  const profile = { ...profileOf(me), ...changes };
+  const change = (c: Partial<Profile>) => setChanges((x) => ({ ...x, ...c }));
   if (!s) return null;
   const saveProfile = async () => {
     try {
-      await settingsApi.saveProfile(profile);
+      // The four are saved together: the others as they are now, not as they were when this page was opened.
+      await settingsApi.saveProfile({ ...profileOf(await api.get<Me>("/api/v1/me")), ...changes });
       await qc.invalidateQueries({ queryKey: ["me"] });
+      setChanges((x) => (x === changes ? {} : x));
       message.success(t("settings.saved"));
     } catch (e) {
       message.error(e instanceof ApiError ? e.title : t("errors.generic"));
@@ -79,22 +85,22 @@ function General() {
         <Input aria-label={t("settings.name")} value={me.displayName} readOnly />
       </Form.Item>
       <Form.Item label={t("settings.language")}>
-        <Select aria-label={t("settings.language")} value={profile.locale ?? "en"} onChange={(locale: string) => setProfile({ ...profile, locale })}
+        <Select aria-label={t("settings.language")} value={profile.locale ?? "en"} onChange={(locale: string) => change({ locale })}
           options={[{ value: "vi", label: "Tiếng Việt" }, { value: "en", label: "English" }]} />
       </Form.Item>
       <Form.Item label={t("settings.timeZone")}>
-        <Select aria-label={t("settings.timeZone")} showSearch value={profile.timeZone ?? "UTC"} onChange={(timeZone: string) => setProfile({ ...profile, timeZone })}
+        <Select aria-label={t("settings.timeZone")} showSearch value={profile.timeZone ?? "UTC"} onChange={(timeZone: string) => change({ timeZone })}
           filterOption={matchesTimeZone} options={timeZoneOptions()} />
       </Form.Item>
       <Form.Item label={t("settings.clock")}>
-        <Radio.Group aria-label={t("settings.clock")} value={profile.hourCycle ?? ""} onChange={(e) => setProfile({ ...profile, hourCycle: (e.target.value as "h12" | "h23" | "") || null })}>
+        <Radio.Group aria-label={t("settings.clock")} value={profile.hourCycle ?? ""} onChange={(e) => change({ hourCycle: (e.target.value as "h12" | "h23" | "") || null })}>
           <Radio value="">{t("settings.clockAuto")}</Radio>
           <Radio value="h23">24h</Radio>
           <Radio value="h12">12h</Radio>
         </Radio.Group>
       </Form.Item>
       <Form.Item label={t("settings.weekStart")}>
-        <Select aria-label={t("settings.weekStart")} value={profile.weekStart ?? 1} onChange={(weekStart: number) => setProfile({ ...profile, weekStart })}
+        <Select aria-label={t("settings.weekStart")} value={profile.weekStart ?? 1} onChange={(weekStart: number) => change({ weekStart })}
           options={[1, 6, 0].map((d) => ({ value: d, label: t(`settings.weekday.${d}`) }))} />
       </Form.Item>
       <Button type="primary" onClick={() => void saveProfile()}>{t("settings.saveProfile")}</Button>
