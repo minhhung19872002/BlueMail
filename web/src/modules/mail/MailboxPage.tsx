@@ -38,6 +38,7 @@ export function MailboxPage() {
   const settings = useSettings();
   const [saving, setSaving] = useState(false);
   const navigate = useNavigate();
+  const fmt = useUserFormat();
 
   if (!labels.data || (folderId && !settings)) return <Spin className="bm-list-spin" />;
   const all = labels.data.labels;
@@ -51,7 +52,6 @@ export function MailboxPage() {
   const filters = { all: "", unread: "is:unread", starred: "is:starred", toMe: "to:me", important: "is:important", attachments: "has:attachment" } as const;
   const filter = (search.get("f") ?? "all") in filters ? (search.get("f") ?? "all") as keyof typeof filters : "all";
   // Outlook "Jump to": the list from a chosen day back (a date list only), in the URL too.
-  const fmt = useUserFormat();
   const jumpDay = search.get("j");
   const jump = jumpDay ? jumpQuery(jumpDay) : null;
   const filterQuery = [filters[filter], jump].filter(Boolean).join(" ");
