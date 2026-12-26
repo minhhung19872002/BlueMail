@@ -74,7 +74,7 @@ export function SearchBox() {
       <Row gutter={[8, 8]}>
         {(["from", "to", "subject", "hasWords", "notWords"] as const).map((k) => (
           <Col span={24} key={k}>
-            <Input addonBefore={t(`search.f.${k}`)} value={form[k]} onChange={(e) => set({ [k]: e.target.value })} onPressEnter={() => go(built)} />
+            <Input addonBefore={t(`search.f.${k}`)} aria-label={t(`search.f.${k}`)} value={form[k]} onChange={(e) => set({ [k]: e.target.value })} onPressEnter={() => go(built)} />
           </Col>
         ))}
         <Col span={24}>
