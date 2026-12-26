@@ -14,7 +14,7 @@ import dayjs from "dayjs";
 import { tasksApi } from "../tasks/tasksApi";
 import { ContactSharing } from "./ContactSharing";
 import { MailMerge } from "./MailMerge";
-import { birthdayLabel, contactKeys, contactsApi, type Contact, type ContactInput, type LabeledValue } from "./contactsApi";
+import { birthdayLabel, contactKeys, contactsApi, photoVersion, type Contact, type ContactInput, type LabeledValue } from "./contactsApi";
 
 /** Contacts (PROMPT 6.10): personal contacts and groups, "Other contacts" saved automatically, the organisation directory. */
 /** A birthday with or without its year; null when the year is wanted and not known: the date is picked again, never made up (BUG-673). */
@@ -210,12 +210,13 @@ function ContactList({ other, favorites = false }: { other: boolean; favorites?:
 
 function ContactAvatar({ c, photo = true }: { c: Contact; photo?: boolean }) {
   const [src, setSrc] = useState<string | null>(null);
+  const version = photoVersion(c.id);
   useEffect(() => {
     if (!c.hasPhoto || !photo) return;
     let url: string | null = null;
     void contactsApi.photo(c.id).then((b) => { url = URL.createObjectURL(b); setSrc(url); }, () => setSrc(null));
     return () => { if (url) URL.revokeObjectURL(url); };
-  }, [c.id, c.hasPhoto, photo]);
+  }, [c.id, c.hasPhoto, photo, version]);
   return src ? <Avatar src={src} alt="" /> : <Avatar icon={<UserOutlined />} />;
 }
 

@@ -97,6 +97,10 @@ export const contactKeys = {
   shares: ["contact-shares"] as const,
 };
 
+/** Photos changed on this page: the browser keeps one for minutes, and showed the old photo after a new one was saved. */
+const newPhotos = new Map<string, number>();
+export const photoVersion = (id: string): number => newPhotos.get(id) ?? 0;
+
 export const contactsApi = {
   setFavorite: (id: string, favorite: boolean) => api.put<boolean>(`/api/v1/contacts/${id}/favorite`, { favorite }),
   list: (q: string, groupId: string | null, other: boolean, page: number, owner: string | null = null, favorites = false) => {
@@ -109,11 +113,12 @@ export const contactsApi = {
   },
   save: (id: string | null, c: ContactInput) => (id ? api.put<string>(`/api/v1/contacts/${id}`, c) : api.post<string>("/api/v1/contacts", c)),
   remove: (ids: string[]) => api.post<number>("/api/v1/contacts/delete", { ids }),
-  photo: (id: string) => api.blob(`/api/v1/contacts/${id}/photo`),
-  setPhoto: (id: string, file: File) => {
+  photo: (id: string) => api.blob(`/api/v1/contacts/${id}/photo${photoVersion(id) ? `?v=${photoVersion(id)}` : ""}`),
+  setPhoto: async (id: string, file: File) => {
     const form = new FormData();
     form.append("file", file);
-    return api.form<boolean>(`/api/v1/contacts/${id}/photo`, form, "PUT");
+    await api.form<boolean>(`/api/v1/contacts/${id}/photo`, form, "PUT");
+    newPhotos.set(id, Date.now());
   },
   groups: () => api.get<ContactGroup[]>("/api/v1/contacts/groups"),
   shares: () => api.get<ContactShares>("/api/v1/contacts/shares"),

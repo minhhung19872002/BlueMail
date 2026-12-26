@@ -86,6 +86,27 @@ describe("ContactsPage (BUG-635)", () => {
     expect((await screen.findAllByText("Suppliers (5)")).length).toBeGreaterThan(0);
   }, 30_000);
 
+  it("shows the new photo of a contact who had one", async () => {
+    URL.createObjectURL ??= () => "";
+    URL.revokeObjectURL ??= () => undefined;
+    vi.spyOn(URL, "createObjectURL").mockImplementation((b) => `blob:${(b as Blob).size}`);
+    let photo = new Blob(["old"]);
+    // The server lets the browser keep a photo for five minutes.
+    const kept = new Map<string, Blob>();
+    vi.spyOn(api, "blob").mockImplementation((async (path: string) => { if (!kept.has(path)) kept.set(path, photo); return kept.get(path)!; }) as typeof api.blob);
+    vi.spyOn(api, "form").mockImplementation((async () => { photo = new Blob(["the new one"]); return true; }) as typeof api.form);
+    vi.spyOn(api, "put").mockImplementation((async () => "c1") as typeof api.put);
+    open("UTC", 0, { hasPhoto: true });
+    await waitFor(() => expect(document.querySelector(".ant-avatar img")?.getAttribute("src")).toBe("blob:3"));
+    fireEvent.click(screen.getByLabelText(en.contacts.edit));
+    await screen.findByLabelText(en.contacts.nickname);
+    const files = document.querySelectorAll<HTMLInputElement>("input[type=file]");
+    fireEvent.change(files[files.length - 1]!, { target: { files: [new File(["x"], "p.png", { type: "image/png" })] } });
+    await screen.findByText("p.png");
+    fireEvent.click(document.querySelector<HTMLElement>(".ant-modal-footer .ant-btn-primary")!);
+    await waitFor(() => expect(document.querySelector(".ant-avatar img")?.getAttribute("src")).toBe("blob:11"));
+  }, 30_000);
+
   it("does not make up the year 2000 for a birthday without one (BUG-673)", () => {
     expect(withYear("--06-15", true, null)).toEqual("--06-15");
     expect(withYear("1987-06-15", true, null)).toEqual("--06-15");
