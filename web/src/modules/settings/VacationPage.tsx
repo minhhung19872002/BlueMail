@@ -49,10 +49,8 @@ export function VacationPage() {
         <Switch checked={v.enabled} onChange={(enabled) => setV({ ...v, enabled })} checkedChildren={t("vacation.on")} unCheckedChildren={t("vacation.off")}
           aria-label={t("vacation.title")} />
         <Space wrap>
-          <span>{t("vacation.from")}</span>
-          <DatePicker format={dates.date} value={day(v.startAt)} onChange={(d) => setDates({ startAt: iso(d, false) })} aria-label={t("vacation.from")} />
-          <span>{t("vacation.until")}</span>
-          <DatePicker format={dates.date} value={day(v.endAt)} onChange={(d) => setDates({ endAt: iso(d, true) })} aria-label={t("vacation.until")} />
+          <Space><span>{t("vacation.from")}</span><DatePicker format={dates.date} value={day(v.startAt)} onChange={(d) => setDates({ startAt: iso(d, false) })} aria-label={t("vacation.from")} /></Space>
+          <Space><span>{t("vacation.until")}</span><DatePicker format={dates.date} value={day(v.endAt)} onChange={(d) => setDates({ endAt: iso(d, true) })} aria-label={t("vacation.until")} /></Space>
         </Space>
         <Input value={v.subject} maxLength={500} placeholder={t("vacation.subject")} aria-label={t("vacation.subject")} onChange={(e) => setV({ ...v, subject: e.target.value })} />
         <Card size="small">
