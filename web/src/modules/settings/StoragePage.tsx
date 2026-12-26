@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 import { api, ApiError } from "../../api/client";
-import { startBulkJob } from "../mail/mailApi";
+import { getBulkJob, mailKeys, startBulkJob, type BulkJob } from "../mail/mailApi";
 import { bytes } from "../../format";
 import { useMe } from "../../session";
 
@@ -39,13 +39,22 @@ export function StoragePage() {
   const { message, modal } = App.useApp();
   const qc = useQueryClient();
   const q = useQuery({ queryKey: ["storage"], queryFn: () => api.get<Storage>("/api/v1/mail/storage") });
+  // The job runs on for a while: read again when it was started, the sizes were still the old ones, and stayed so.
+  const whenMoved = async (job: BulkJob) => {
+    while (job.status === "QUEUED" || job.status === "RUNNING") {
+      await new Promise((r) => window.setTimeout(r, 1500));
+      job = await getBulkJob(job.id);
+    }
+    if (job.status === "FAILED") message.error(t("mail.bulk.failed", { done: job.done, total: job.total }));
+    for (const queryKey of [["storage"], mailKeys.lists, mailKeys.labels]) void qc.invalidateQueries({ queryKey });
+  };
   // Outlook Storage "Delete older than…": a background job moves the folder's older mail to Trash (it can still be restored).
   const cleanOlder = (f: FolderUsage, period: string) => modal.confirm({
     title: t("storage.cleanTitle", { folder: folderName(f) }),
     content: t("storage.cleanBody", { period: t(`storage.period.${period}`) }),
     okText: t("storage.cleanOk"), okButtonProps: { danger: true },
     onOk: () => startBulkJob({ action: "trash", scopeLabelId: f.labelId, query: `older_than:${period}`, messagesOnly: true }).then(
-      () => { message.success(t("storage.cleanStarted")); void qc.invalidateQueries({ queryKey: ["storage"] }); },
+      (job) => { message.success(t("storage.cleanStarted")); void whenMoved(job).catch(() => undefined); },
       (e) => { message.error(e instanceof ApiError ? e.title : t("errors.actionFailed")); }),
   });
   if (q.isPending) return <Spin className="bm-list-spin" />;
