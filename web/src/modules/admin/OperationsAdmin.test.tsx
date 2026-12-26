@@ -95,3 +95,13 @@ describe("message trace", () => {
     await screen.findByText("new@x.test");
   }, 30_000);
 });
+
+describe("one message of the trace", () => {
+  it("names its status in words, as the list does", async () => {
+    const hop = { id: 7, at: "2026-12-24T00:00:00Z", direction: "INBOUND", status: "DEFERRED", envelopeFrom: "a@y.test", rcpt: "new@x.test", messageId: null, size: 1, remoteIp: null, remoteHost: null, smtpResponse: null, spamScore: null };
+    vi.spyOn(api, "get").mockImplementation((async (path: string) => (path.endsWith("/trace/7") ? { row: hop, details: null, storedIn: [], queue: [] } : { items: [hop], total: 1 })) as typeof api.get);
+    page();
+    fireEvent.click(await screen.findByText("new@x.test"));
+    await waitFor(() => expect(document.querySelector(".ant-drawer .ant-tag")?.textContent).toBe(en.admin.trace.st.DEFERRED));
+  }, 30_000);
+});

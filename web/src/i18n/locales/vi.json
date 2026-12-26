@@ -1363,7 +1363,11 @@
       "deleted": "{count, plural, =0 {Đã xoá người dùng.} other {Đã xoá người dùng; đã chuyển # thư.}}",
       "signIns": "Lần đăng nhập gần đây",
       "protocol": "Qua",
-      "result": "Kết quả"
+      "result": "Kết quả",
+      "results": {
+        "SUCCESS": "Thành công",
+        "FAILURE": "Thất bại"
+      }
     },
     "import": {
       "title": "Nhập từ CSV",
@@ -1539,6 +1543,12 @@
       "from": "Người gửi",
       "subject": "Tiêu đề",
       "reason": "Lý do",
+      "why": {
+        "spam_score": "Điểm thư rác",
+        "suspicious_attachment": "Tệp đính kèm đáng ngờ",
+        "routing_rule": "Quy tắc định tuyến",
+        "group_moderation": "Chờ duyệt trong nhóm"
+      },
       "release": "Trả thư",
       "st": {
         "HELD": "Đang giữ",

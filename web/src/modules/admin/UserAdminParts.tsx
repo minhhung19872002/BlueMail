@@ -55,7 +55,7 @@ export function UserDrawer({ id, onClose }: { id: string; onClose: () => void })
             columns={[
               { title: t("admin.trace.at"), render: (_, l) => dateTime(l.at, fmt) },
               { title: t("admin.users.protocol"), dataIndex: "protocol" },
-              { title: t("admin.users.result"), render: (_, l) => <Tag color={l.result === "SUCCESS" ? "green" : "red"}>{l.result}</Tag> },
+              { title: t("admin.users.result"), render: (_, l) => <Tag color={l.result === "SUCCESS" ? "green" : "red"}>{t(`admin.users.results.${l.result}`, { defaultValue: l.result })}</Tag> },
               { title: "IP", dataIndex: "ip" },
             ]} />
         </Space>

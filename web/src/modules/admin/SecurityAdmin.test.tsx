@@ -38,3 +38,12 @@ describe("quarantine", () => {
     await screen.findByText("p1@x.test");
   }, 30_000);
 });
+
+describe("why a message is in quarantine", () => {
+  it.each(["spam_score", "suspicious_attachment", "routing_rule", "group_moderation"])("says %s in words", async (code) => {
+    vi.spyOn(api, "get").mockImplementation((async (path: string) => (path.includes("spam") ? settings : { items: [{ ...held(1), reason: code }], total: 1 })) as typeof api.get);
+    page();
+    const tag = (await screen.findByText("p1@x.test")).closest("tr")!.querySelector(".ant-tag")!;
+    expect(tag.textContent).toBe((en.admin.quarantine as unknown as { why: Record<string, string> }).why?.[code]);
+  }, 30_000);
+});

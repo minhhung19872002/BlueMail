@@ -1363,7 +1363,11 @@
       "deleted": "{count, plural, =0 {User deleted.} other {User deleted; # messages moved.}}",
       "signIns": "Recent sign-ins",
       "protocol": "Via",
-      "result": "Result"
+      "result": "Result",
+      "results": {
+        "SUCCESS": "Signed in",
+        "FAILURE": "Failed"
+      }
     },
     "import": {
       "title": "Import from CSV",
@@ -1539,6 +1543,12 @@
       "from": "From",
       "subject": "Subject",
       "reason": "Reason",
+      "why": {
+        "spam_score": "Spam score",
+        "suspicious_attachment": "Suspicious attachment",
+        "routing_rule": "Routing rule",
+        "group_moderation": "Waiting for approval in a group"
+      },
       "release": "Release",
       "st": {
         "HELD": "Held",

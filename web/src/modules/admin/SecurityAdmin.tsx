@@ -87,7 +87,7 @@ function Quarantine() {
           { title: t("admin.quarantine.at"), render: (_, q) => dateTime(q.createdAt, fmt) },
           { title: t("admin.quarantine.from"), render: (_, q) => q.fromAddress ?? q.envelopeFrom },
           { title: t("admin.quarantine.subject"), render: (_, q) => <span dir="auto">{q.subject}</span> },
-          { title: t("admin.quarantine.reason"), render: (_, q) => <Tag>{q.reason}</Tag> },
+          { title: t("admin.quarantine.reason"), render: (_, q) => <Tag>{t(`admin.quarantine.why.${q.reason}`, { defaultValue: q.reason })}</Tag> },
           { title: t("admin.spam.score"), render: (_, q) => q.spamScore?.toFixed(1) },
           { title: <span className="bm-visually-hidden">{t("common.actions")}</span>, render: (_, q) => canEdit && q.status === "HELD" && (
             <Space>

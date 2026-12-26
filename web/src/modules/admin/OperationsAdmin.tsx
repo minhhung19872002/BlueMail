@@ -86,7 +86,7 @@ function TraceDrawer({ id, onClose }: { id: number; onClose: () => void }) {
             { key: "at", label: t("admin.trace.at"), children: dateTime(r.at, fmt) },
             { key: "from", label: t("admin.trace.sender"), children: r.envelopeFrom || t("admin.trace.nullSender") },
             { key: "to", label: t("admin.trace.recipient"), children: r.rcpt },
-            { key: "status", label: t("admin.trace.status"), children: <Tag color={statusColor(r.status)}>{r.status}</Tag> },
+            { key: "status", label: t("admin.trace.status"), children: <Tag color={statusColor(r.status)}>{t(`admin.trace.st.${r.status}`, { defaultValue: r.status })}</Tag> },
             { key: "remote", label: t("admin.trace.remote"), children: [r.remoteHost, r.remoteIp].filter(Boolean).join(" ") },
             { key: "smtp", label: t("admin.trace.smtp"), children: <code>{r.smtpResponse}</code> },
             { key: "size", label: t("admin.trace.size"), children: r.size.toLocaleString() },
