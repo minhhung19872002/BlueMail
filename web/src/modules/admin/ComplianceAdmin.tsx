@@ -165,6 +165,7 @@ function EDiscovery() {
   const { t } = useTranslation();
   const { message } = App.useApp();
   const fmt = useUserFormat();
+  const qc = useQueryClient();
   const canEdit = useCan(AdminPermission.ComplianceEdit);
   const [query, setQuery] = useState("");
   const [format, setFormat] = useState("MBOX");
@@ -193,7 +194,10 @@ function EDiscovery() {
             {canEdit && result.count > 0 && (
               <>
                 <Select value={format} onChange={setFormat} aria-label={t("compliance.format")} options={[{ value: "MBOX", label: "mbox" }, { value: "EML", label: ".eml" }]} />
-                <Button type="primary" loading={exporting} onClick={() => void once(() => complianceApi.exportSearch(result.of, format).then(() => void message.success(t("compliance.exportQueued")), (e: unknown) => void message.error(errorText(t, e))))}>
+                <Button type="primary" loading={exporting} onClick={() => void once(() => complianceApi.exportSearch(result.of, format).then(() => {
+                    void message.success(t("compliance.exportQueued"));
+                    return qc.invalidateQueries({ queryKey: ["admin-exports"] });
+                  }, (e: unknown) => void message.error(errorText(t, e))))}>
                   {t("compliance.export")}</Button>
               </>
             )}

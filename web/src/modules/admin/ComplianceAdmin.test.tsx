@@ -71,3 +71,28 @@ describe("retention rules", () => {
     expect(row.textContent).not.toContain(en.admin.policies.wholeOrg);
   }, 30_000);
 });
+
+describe("exports", () => {
+  it("lists an eDiscovery export at once when the list was looked at just before", async () => {
+    const exports: object[] = [];
+    vi.spyOn(api, "get").mockImplementation((async (path: string) => (path.endsWith("/exports") ? [...exports] : [])) as typeof api.get);
+    vi.spyOn(api, "post").mockImplementation((async (path: string) => {
+      if (path.endsWith("/search")) return { items: [], count: 5, countCapped: false };
+      exports.push({ id: "x1", kind: "E_DISCOVERY", subject: null, query: "from:an@x.test", format: "MBOX", status: "DONE", total: 5, done: 5, sizeBytes: 1, sha256: null, error: null,
+        createdAt: "2026-12-24T00:00:00Z", finishedAt: null, expiresAt: null });
+      return "x1";
+    }) as typeof api.post);
+    const me = { email: "me@x.test", locale: "en", timeZone: "UTC", hourCycle: null, weekStart: 1, permissions: Object.values(AdminPermission), domains: [] } as unknown as Me;
+    const client = new QueryClient({ defaultOptions: { queries: { staleTime: 30_000 } } }); // as main.tsx
+    render(<MemoryRouter><QueryClientProvider client={client}><App><MeContext.Provider value={me}><ComplianceAdmin /></MeContext.Provider></App></QueryClientProvider></MemoryRouter>);
+    fireEvent.click(screen.getByText(en.compliance.exports));
+    await screen.findAllByText(en.export.none);
+    fireEvent.click(screen.getByText(en.compliance.ediscovery));
+    fireEvent.change(await screen.findByLabelText(en.compliance.query), { target: { value: "from:an@x.test" } });
+    fireEvent.click(document.querySelector<HTMLElement>(".ant-input-search-button")!);
+    fireEvent.click(await screen.findByText(en.compliance.export));
+    await screen.findByText(en.compliance.exportQueued);
+    fireEvent.click(screen.getByText(en.compliance.exports));
+    await screen.findByText("from:an@x.test");
+  }, 30_000);
+});
