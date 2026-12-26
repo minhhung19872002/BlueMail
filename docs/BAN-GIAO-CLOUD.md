@@ -12,10 +12,10 @@
 - BUG-760 đến BUG-768 (chỉ web) đã vào `main`: phép thử web 311/311 và kiểm kiểu xanh; **chưa triển khai**, đã xem trên Chromium ở 1366 và 375 px với API giả (trừ BUG-761 và BUG-766, chỉ có phép thử đơn vị), chưa chạy e2e.
 - BUG-758: phần `AuditWriter` đã thử riêng trên PostgreSQL 16 (Serializable và RepeatableRead: mã cũ hỏng chuỗi, mã mới giữ đúng); bộ kiểm chuỗi chỉ đúng dòng bị sửa. Việc `audit-chain-check` (BUG-759) đã build và thử với gói thay thế.
 - Máy cloud thiếu `GITHUB_PACKAGES_TOKEN`: phần máy chủ chỉ build và thử được với một gói BlueID thay thế tạm (không có trong repo).
-- BUG-769 đến BUG-882 (chỉ web) đã vào `main`: phép thử web 458/458, kiểm kiểu và bản build sản phẩm xanh; 32 trang mở trên Chromium với API giả ở 375 px (tiếng Việt) và 1366 px (tiếng Anh) không còn chỗ tràn, chưa bấm hết mọi nút. **Chưa chạy e2e, chưa triển khai.**
+- BUG-769 đến BUG-885 (chỉ web) đã vào `main`: phép thử web 460/460, kiểm kiểu và bản build sản phẩm xanh; 32 trang mở trên Chromium với API giả ở 375 px (tiếng Việt) và 1366 px (tiếng Anh) không còn chỗ tràn, chưa bấm hết mọi nút. **Chưa chạy e2e, chưa triển khai.**
 - Phần máy chủ (BUG-758/759, thư viện mail, IMAP và gửi từ chương trình mail, nhận và gửi thư, quản trị, lịch và đọc thư): khoảng 100 lỗi đã sửa, ở nhánh `wip/cloud-mail-libs`, **chưa vào `main`**, phần lớn chưa có số lỗi. Mới build và thử với gói BlueID thay thế tạm, **chưa kiểm với gói thật**.
 - **Phải chạy trước khi triển khai phần máy chủ:** (1) build và đủ bộ đơn vị, tích hợp với gói `BlueID.AspNetCore` thật (cần `GITHUB_PACKAGES_TOKEN`); (2) `sh scripts/dev-phase11-check.sh` (IMAP đổi nhiều, imaptest phải giữ 0/460), rồi các script `dev-phase*-check.sh` khác; (3) e2e với BlueID thật trên máy của Hung; (4) bộ interop và fuzz.
-- Số lỗi kế tiếp là BUG-883.
+- Số lỗi kế tiếp là BUG-886.
 
 ## Nhật ký kiểm tra ở production
 Production chưa có dòng nhật ký kiểm tra nào lúc kiểm (2026-12-26), nên BUG-758 chưa làm hỏng gì ở đó. Bản đang chạy vẫn còn lỗi này: kiểm lại chuỗi (chỉ đọc) trước khi triển khai.
