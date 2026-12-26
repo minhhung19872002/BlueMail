@@ -5,7 +5,8 @@ import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { api } from "../../api/client";
 import { FiltersPage } from "./FiltersPage";
-import { noActions, rulesApi, type Filter } from "./rulesApi";
+import type { Labels } from "../../api/types";
+import { noActions, ownLabels, rulesApi, type Filter } from "./rulesApi";
 import "../../i18n";
 import "../../testCleanup";
 
@@ -71,5 +72,15 @@ describe("FiltersPage", () => {
     fireEvent.click(okButton());
     await waitFor(() => expect(save).toHaveBeenCalled());
     expect(save.mock.calls[0]![0].actions).toMatchObject({ star: true, forwardTo: null });
+  }, 30_000);
+
+  it("names a label that is hidden in the folder list", async () => {
+    const label = { id: "11111111-2222-3333-4444-555555555555", name: "Receipts", systemKey: null, showInList: "HIDE" };
+    vi.spyOn(ownLabels, "queryFn").mockResolvedValue({ labels: [label] } as unknown as Labels);
+    vi.spyOn(api, "get").mockResolvedValue([]);
+    vi.spyOn(rulesApi, "filters").mockResolvedValue([filterOf("an", { labelIds: [label.id] })]);
+    page();
+    fireEvent.click(await screen.findByLabelText("Edit filter"));
+    await waitFor(() => expect(document.querySelector(".ant-modal .ant-select-selection-item")?.textContent).toBe("Receipts"));
   }, 30_000);
 });

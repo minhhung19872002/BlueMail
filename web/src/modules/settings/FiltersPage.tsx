@@ -5,7 +5,6 @@ import { ArrowDownOutlined, ArrowUpOutlined, DeleteOutlined, DownloadOutlined, E
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { ApiError } from "../../api/client";
-import { userLabels } from "../mail/labels";
 import { hasAction, noActions, rulesApi, rulesKeys, type Filter, type FilterActions, type FilterJob, ownLabels } from "./rulesApi";
 import { useSaveSettings, useSettings, withChange } from "./settingsApi";
 import { useOnce } from "../../useOnce";
@@ -194,7 +193,8 @@ function FilterEditor({ value, onClose, onSaved }: { value: Editing; onClose: ()
     }
   };
 
-  const custom = labels.data ? userLabels(labels.data.labels) : [];
+  // Also those hidden in the folder list: a filter naming one showed its number.
+  const custom = (labels.data?.labels ?? []).filter((l) => l.systemKey === null);
   const verified = (forwarding.data?.addresses ?? []).filter((x) => x.verified);
 
   return (
