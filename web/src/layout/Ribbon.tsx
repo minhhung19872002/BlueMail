@@ -2,7 +2,7 @@ import { useState, type ReactNode } from "react";
 import { useSignOut } from "./useSignOut";
 import { version } from "../../package.json";
 import { useLocation, useNavigate } from "react-router-dom";
-import { App, Button, Dropdown, Modal, Tooltip, Typography, type MenuProps } from "antd";
+import { App, Button, Dropdown, Tooltip, Typography, type MenuProps } from "antd";
 import {
   BgColorsOutlined, ClockCircleOutlined, DeleteOutlined, DownOutlined, EditOutlined, FlagFilled, FlagOutlined, FolderOpenOutlined,
   InboxOutlined, LayoutOutlined, MenuOutlined, MailOutlined, MenuFoldOutlined, PrinterOutlined, PushpinFilled, PushpinOutlined, QuestionCircleOutlined,
@@ -62,7 +62,7 @@ function Group({ name, children }: { name: string; children: ReactNode }) {
 export function Ribbon({ onToggleFolders, onToggleMyDay, myDay }: { onToggleFolders: () => void; onToggleMyDay: () => void; myDay: boolean }) {
   const { t } = useTranslation();
   const me = useMe();
-  const { message } = App.useApp();
+  const { message, modal } = App.useApp();
   const navigate = useNavigate();
   const location = useLocation();
   const qc = useQueryClient();
@@ -294,7 +294,7 @@ export function Ribbon({ onToggleFolders, onToggleMyDay, myDay }: { onToggleFold
       </Group>
       <Group name={t("ribbon.group.options")}>
         <Cmd icon={<SettingOutlined />} label={t("ribbon.options")} onClick={() => navigate("/settings")} />
-        <Cmd icon={<InfoCircleOutlined />} label={t("ribbon.about")} onClick={() => Modal.info({
+        <Cmd icon={<InfoCircleOutlined />} label={t("ribbon.about")} onClick={() => modal.info({
           title: t("ribbon.aboutTitle"),
           content: <Typography.Paragraph>{t("ribbon.aboutBody", { version })}</Typography.Paragraph>,
         })} />

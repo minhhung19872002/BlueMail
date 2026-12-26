@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { App } from "antd";
+import { App, ConfigProvider } from "antd";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, expect, it, vi } from "vitest";
 import { api } from "../api/client";
@@ -40,6 +40,17 @@ it("does not say a follow-up is set when the message could not be flagged (BUG-6
   await new Promise((r) => setTimeout(r, 50));
   expect(screen.queryByText(en.mail.followUp.done)).toBeNull();
   expect(post.mock.calls.filter(([p]) => p.includes("/tasks"))).toHaveLength(0);
+}, 30_000);
+
+it("shows About in the theme and language of the app", async () => {
+  vi.spyOn(api, "get").mockImplementation((async () => ({ labels: [], theme: "LIGHT", density: "COMFORTABLE", readingPane: "RIGHT", textSize: "MEDIUM", undoSendSeconds: 10 })) as typeof api.get);
+  const me = { email: "me@x.test", locale: "en", timeZone: "UTC", hourCycle: null, weekStart: 1, permissions: [], domains: [] } as unknown as Me;
+  render(<ConfigProvider prefixCls="own"><MemoryRouter initialEntries={["/mail/inbox"]}><QueryClientProvider client={new QueryClient()}><App><MeContext.Provider value={me}>
+    <Ribbon onToggleFolders={() => undefined} onToggleMyDay={() => undefined} myDay={false} /></MeContext.Provider></App></QueryClientProvider></MemoryRouter></ConfigProvider>);
+  fireEvent.click(screen.getByRole("tab", { name: en.ribbon.tab.file }));
+  fireEvent.click(screen.getByRole("button", { name: en.ribbon.about }));
+  // A dialog opened outside the app's providers knows nothing of their settings (it was white in dark mode).
+  expect((await screen.findAllByText(en.ribbon.aboutTitle))[0]!.closest(".own-modal")).not.toBeNull();
 }, 30_000);
 
 it("flags the message and makes the task", async () => {
