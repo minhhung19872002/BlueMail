@@ -44,6 +44,7 @@ public sealed class FakeBlueId : IAsyncDisposable
         _app.MapPost("/internal/v1/app-passwords/verify", VerifyAppPasswordAsync);
         _app.MapGet("/internal/v1/users/by-address", ByAddress);
         _app.MapPut("/internal/v1/users/{sub}/legal-hold", LegalHoldAsync);
+        _app.MapPost("/internal/v1/mail/returns", MailReturnAsync);
         _app.MapGet("/internal/v1/tenants", ListTenants);
         _app.MapGet("/directory/v1/domains", Domains);
         _app.MapGet("/directory/v1/users/delta", UsersDelta);
@@ -482,6 +483,39 @@ public sealed class FakeBlueId : IAsyncDisposable
         using var doc = await System.Text.Json.JsonDocument.ParseAsync(r.Body);
         var until = doc.RootElement.GetProperty("until");
         LegalHolds[sub] = until.ValueKind == System.Text.Json.JsonValueKind.Null ? null : until.GetDateTimeOffset();
+        return Results.NoContent();
+    }
+
+    // ---------- returned mail (contract 1.82: 10, 13.55) ----------
+
+    public sealed record MailReturn(string MessageId, string Recipient, string? Status, string? Reason, DateTimeOffset? OccurredAt);
+
+    /// <summary>What BlueMail told, in order.</summary>
+    public ConcurrentQueue<MailReturn> MailReturns { get; } = new();
+
+    /// <summary>How the call is answered for a message id; 204 when there is none here. The code goes into the errors list.</summary>
+    public ConcurrentDictionary<string, (int Status, string? Code)> MailReturnAnswers { get; } = new();
+
+    private async Task<IResult> MailReturnAsync(HttpRequest r)
+    {
+        if (ClientCredentialsDown)
+        {
+            return Results.Json(new { success = false }, statusCode: 503);
+        }
+
+        if (!r.Headers.Authorization.ToString().StartsWith("Bearer ", StringComparison.Ordinal))
+        {
+            return Results.Json(new { success = false }, statusCode: 401);
+        }
+
+        var body = (await r.ReadFromJsonAsync<MailReturn>())!;
+        if (MailReturnAnswers.TryGetValue(body.MessageId, out var a))
+        {
+            return a.Code is null ? Results.StatusCode(a.Status)
+                : Results.Json(new { success = false, data = (object?)null, message = "", errors = new[] { new { code = a.Code, field = (string?)null } } }, statusCode: a.Status);
+        }
+
+        MailReturns.Enqueue(body);
         return Results.NoContent();
     }
 

@@ -1274,6 +1274,29 @@ public partial class RulesTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task A_message_put_under_starred_or_important_gets_the_flag_itself()
+    {
+        // BUG-1023: it was in the list of starred messages without a star, and mail programs saw no flag.
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        var id = await Receive("tuan@bluemail.test", $"From: a@partner.test\nTo: tuan@bluemail.test\nSubject: sao {tag}\nMessage-ID: <st{tag}@t>\n\nx\n");
+        using var api = await Client("tuan@bluemail.test");
+        Task<(bool Flagged, bool Important)> Flags() => Db(async db =>
+        {
+            var m = await db.Messages.IgnoreQueryFilters().AsNoTracking().Where(m => m.Id == id).Select(m => new { m.Flagged, m.IsImportant }).FirstAsync();
+            return (m.Flagged, m.IsImportant);
+        });
+        var (starred, important) = (await SystemLabel(api, "STARRED"), await SystemLabel(api, "IMPORTANT"));
+        foreach (var label in new[] { starred, important })
+        {
+            await Data(await api.PostAsJsonAsync("/api/v1/mail/actions", new { action = "addLabel", messageIds = new[] { id }, labelId = label }));
+        }
+
+        (await Flags()).Should().Be((true, true));
+        await Data(await api.PostAsJsonAsync("/api/v1/mail/actions", new { action = "removeLabel", messageIds = new[] { id }, labelId = starred }));
+        (await Flags()).Should().Be((false, true));
+    }
+
+    [Fact]
     public async Task Completing_a_follow_up_task_completes_the_flag_and_reopening_flags_again()
     {
         var tag = Guid.NewGuid().ToString("N")[..8];

@@ -5072,6 +5072,10 @@ namespace BlueMail.Infrastructure.Persistence.Migrations
                         .HasColumnType("character varying(320)")
                         .HasColumnName("rcpt");
 
+                    b.Property<DateTimeOffset?>("ReturnToldAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("return_told_at");
+
                     b.Property<string>("Status")
                         .IsRequired()
                         .HasMaxLength(32)

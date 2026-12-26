@@ -23,6 +23,7 @@ public sealed class PeriodicJobs(IServiceScopeFactory scopes, ILogger<PeriodicJo
     public const string DomainsId = "domains-dns-check";
     public const string AutoArchiveId = "mail-auto-archive";
     public const string BlueIdDirectoryId = "blueid-directory-sync";
+    public const string BlueIdReturnsId = "blueid-mail-returns";
     public const string UploadsId = "mail-collect-uploads";
     public const string LogsId = "logs-retention";
     public const string RoomsId = "calendar-room-series";
@@ -77,6 +78,15 @@ public sealed class PeriodicJobs(IServiceScopeFactory scopes, ILogger<PeriodicJo
     {
         await using var scope = scopes.CreateAsyncScope();
         await scope.ServiceProvider.GetRequiredService<Features.BlueId.BlueIdDirectorySync>().SyncAllAsync(ct);
+    }
+
+    /// <summary>BlueID's own mail that came back (its contract 1.82).</summary>
+    [DisableConcurrentExecution(timeoutInSeconds: 600)]
+    [AutomaticRetry(Attempts = 0)]
+    public async Task TellBlueIdReturnsAsync(CancellationToken ct)
+    {
+        await using var scope = scopes.CreateAsyncScope();
+        await scope.ServiceProvider.GetRequiredService<Features.BlueId.BlueIdMailReturns>().SendAsync(ct);
     }
 
     /// <summary>One tenant right away (its mail subscription started, or a person or group changed: contract 7.2).</summary>
@@ -638,5 +648,6 @@ public static class JobsRegistration
         jobs.AddOrUpdate<PeriodicJobs>(PeriodicJobs.DomainsId, j => j.CheckDomainsAsync(CancellationToken.None), "*/30 * * * *");
         jobs.AddOrUpdate<PeriodicJobs>(PeriodicJobs.AutoArchiveId, j => j.AutoArchiveAsync(CancellationToken.None), "15 * * * *");
         jobs.AddOrUpdate<PeriodicJobs>(PeriodicJobs.BlueIdDirectoryId, j => j.SyncBlueIdDirectoryAsync(CancellationToken.None), "*/5 * * * *");
+        jobs.AddOrUpdate<PeriodicJobs>(PeriodicJobs.BlueIdReturnsId, j => j.TellBlueIdReturnsAsync(CancellationToken.None), "2-59/5 * * * *");
     }
 }

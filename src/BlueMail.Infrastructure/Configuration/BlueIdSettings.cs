@@ -24,6 +24,12 @@ public sealed class BlueIdSettings
     /// <summary>Bearer BlueID sends with pushed events, when the resource is configured with one.</summary>
     public string? EventBearerToken { get; init; }
 
+    /// <summary>
+    /// The envelope senders BlueID's own mail comes from, lower case (BM_BLUEID_MAIL_SENDERS, comma separated): BlueID is told when
+    /// such a message comes back. Empty: it is told nothing.
+    /// </summary>
+    public IReadOnlyList<string> MailSenders { get; init; } = [];
+
     /// <summary>Development only: a CA certificate (PEM) trusted for connections to BlueID, nothing else.</summary>
     public string? CaFile { get; init; }
 
@@ -46,6 +52,7 @@ public sealed class BlueIdSettings
             KeyId = config["BM_BLUEID_KEY_ID"] ?? "bluemail-1",
             PrivateKeyPem = File.ReadAllText(keyFile),
             EventBearerToken = config["BM_BLUEID_EVENT_TOKEN"] is { Length: > 0 } t ? t : null,
+            MailSenders = (config["BM_BLUEID_MAIL_SENDERS"] ?? "").ToLowerInvariant().Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries),
             CaFile = config["BM_BLUEID_CA_FILE"] is { Length: > 0 } ca ? ca : null,
             DevHosts = ParseHosts(config["BM_BLUEID_DEV_HOSTS"]),
         };

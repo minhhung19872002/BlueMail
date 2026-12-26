@@ -144,6 +144,9 @@ public class OutboundRecipient : ITenantOwned
     public DateTimeOffset? DeliveredAt { get; set; }
     public DateTimeOffset? DelayNoticeAt { get; set; }
     public DateTimeOffset? DsnSentAt { get; set; }
+
+    /// <summary>BlueID's own mail came back and BlueID was told (its contract 1.82), or does not know this message.</summary>
+    public DateTimeOffset? ReturnToldAt { get; set; }
 }
 
 public enum SuppressionReason { HardBounce, Complaint, Manual }

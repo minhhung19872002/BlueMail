@@ -256,6 +256,7 @@ public sealed class StackFixture : IAsyncLifetime
             _blueIdApi = new WebApplicationFactory<BlueMail.Api.ApiAssemblyMarker>().WithWebHostBuilder(b => b.UseEnvironment("Testing")
                 .UseSetting("BM_BLUEID_ISSUER", FakeBlueId.Issuer)
                 .UseSetting("BM_BLUEID_RESOURCE", FakeBlueId.MailResource)
+                .UseSetting("BM_BLUEID_MAIL_SENDERS", "NoReply@blueid-mail.test")
                 .UseSetting("BM_BLUEID_KEY_FILE", _blueIdClientKey)
                 .ConfigureServices(s =>
                 {

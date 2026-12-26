@@ -20,6 +20,7 @@
 - Sau BUG-250..258: fuzz `smtp` 60 giây (seed 20261221), `imap` và `dkim` 90 giây (seed 20261222) sạch; interop DKIM với dkimpy 10/10.
 - Fuzz 17 đích × 240 giây với seed 20261221 sạch (2026-12-21, sau BUG-360..366, gồm MX đổi thứ tự feedback).
 - Fuzz 17 đích × 30 giây với seed 20261220 sạch (2026-12-20); e2e đủ bộ (trừ org-apps, migration-real) xanh ở 1366/375 px sau react-router 7.
+- Báo BlueID khi thư của BlueID (lời mời, đặt lại mật khẩu) bị nơi nhận trả lại, theo hợp đồng BlueID 1.82; tắt cho tới khi đặt `BM_BLUEID_MAIL_SENDERS` (docs/13). Phần máy chủ của BUG-1023: gắn nhãn Có gắn dấu sao, Quan trọng thì có luôn cờ.
 - Trả lời, Trả lời tất cả, Chuyển tiếp nằm ngay đầu mỗi thư như Outlook, cả trên điện thoại (thư ngắn trước đây phải cuộn xuống mới thấy nút).
 - Soạn và trả lời thư ngay trong khung đọc như Outlook, nút Gửi ở trên; có nút mở ra cửa sổ riêng (D54).
 - Việc và Cài đặt như Outlook trên màn hình rộng: danh sách việc, danh mục cài đặt nằm dọc bên trái. BUG-1024: sự kiện đang viết không mất khi đổi độ rộng cửa sổ.

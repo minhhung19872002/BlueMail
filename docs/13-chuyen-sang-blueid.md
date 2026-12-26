@@ -212,6 +212,13 @@ R5 ✅ (mục 3.4, đã dùng ở B1); R6 ✅ BlueID BUG-122 (BlueMail vẫn dù
   `identity.groups.blue_id_aliases` và `RecipientResolver` coi chúng như địa chỉ chính. Địa chỉ phụ chỉ sửa ở BlueID.
 
 
+- **Báo BlueID khi thư của BlueID bị trả lại** (hợp đồng 1.82, 2026-12-26). BlueID nộp thư qua cổng submission nên thấy "đã gửi" dù nơi nhận
+  từ chối sau đó. Việc định kỳ `blueid-mail-returns` (5 phút, worker) gọi `POST /internal/v1/mail/returns` cho mỗi người nhận đã bỏ hẳn (bị từ
+  chối, hết hạn thử, thư báo lỗi tới muộn) của thư có người gửi thuộc `BM_BLUEID_MAIL_SENDERS`; để trống = tắt. Không gửi tiêu đề hay nội dung.
+  `mta.outbound_recipients.return_told_at` ghi đã báo; 404 `mail_not_found` và 400 coi là xong, còn lại (404 không mã, 401/403, 429, 5xx, mất
+  mạng) chờ lượt sau, tối đa 30 ngày. Bản thật cần: BlueID 1.82, phạm vi `internal.mail.returns` cho ứng dụng BlueMail, rồi đặt biến trên.
+  Mã: `BlueIdMailReturns`; phép thử: `BlueIdMailReturnTests`.
+
 ## 7. Rủi ro
 - Web dev với BlueID: `web/public/config.json` thêm `"auth": "bff"` (không commit), vite chuyển `/signin*`, `/signout*` tới API.
 - B3 đổi cách đăng nhập của toàn web; B1 đổi xác thực của mọi endpoint/hub/IMAP/SMTP: sau cờ tới B7.

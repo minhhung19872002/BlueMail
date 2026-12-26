@@ -129,6 +129,15 @@ public sealed partial class PgMailStore
                 }
             }
 
+            // Starred and Important named by their label (dragged onto it, a move in a mail program): the flag goes with it, or the
+            // message is in the list of starred ones without a star (BUG-1023).
+            bool? Named(string key) => labelRows.Any(l => l.Key == key && add.Contains(l.Id)) ? true : labelRows.Any(l => l.Key == key && remove.Contains(l.Id)) ? false : null;
+            change = change with
+            {
+                Starred = change.Starred ?? Named(SystemLabels.Starred),
+                Important = change.Important ?? Named(SystemLabels.Important),
+            };
+
             var known = labelRows.Select(l => l.Id).ToHashSet();
             if (!add.Concat(remove).All(known.Contains))
             {
