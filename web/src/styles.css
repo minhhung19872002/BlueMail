@@ -396,6 +396,7 @@ kbd { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; bor
 .bm-quickstep-action { margin-block-start: 6px; }
 
 .bm-cal-availability { display: flex; flex-wrap: wrap; gap: 4px; margin-block: -12px 16px; }
+.bm-cal-availability .ant-tag { max-inline-size: 100%; white-space: normal; overflow-wrap: anywhere; } /* a long address */
 
 /* Phones: the date-and-time picker stacks the time columns under the calendar so it fits a 375 px screen. */
 @media (max-width: 767px) {
