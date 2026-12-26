@@ -238,7 +238,8 @@ function Batches() {
     refetchInterval: (q) => ((q.state.data ?? []).some((b) => busy(b.status)) ? 4000 : false) });
   const [creating, setCreating] = useState(false);
   const [open, setOpen] = useState<string | null>(null);
-  const refresh = () => qc.invalidateQueries({ queryKey: ["cloud-batches"] });
+  // The details too: opened soon after "Run again" they showed the end of the run before, and never moved on.
+  const refresh = () => Promise.all([qc.invalidateQueries({ queryKey: ["cloud-batches"] }), qc.invalidateQueries({ queryKey: ["cloud-batch"] })]);
   return (
     <>
       <Space className="bm-full bm-row-between">
