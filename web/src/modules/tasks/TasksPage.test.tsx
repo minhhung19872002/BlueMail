@@ -131,3 +131,13 @@ it("shows when it reminds like every other time, not as a code (2026-12-31 09:00
   await open([{ ...task, reminderAt: "2026-12-31T09:00:00Z" }]);
   expect((await screen.findByText(/Dec 31, 2026/)).textContent).toMatch(/9:00\sAM/);
 }, 30_000);
+
+it("flagged mail that could not be marked done is not left ticked", async () => {
+  vi.spyOn(api, "post").mockRejectedValue(new Error("away"));
+  await open([]);
+  fireEvent.click(screen.getByText(en.tasks.views.flagged));
+  const box = await screen.findByLabelText<HTMLInputElement>(en.tasks.markDone.replace("{title}", "Flagged"));
+  fireEvent.click(box);
+  await screen.findByText(en.errors.actionFailed);
+  expect(box.checked).toBe(false);
+}, 30_000);

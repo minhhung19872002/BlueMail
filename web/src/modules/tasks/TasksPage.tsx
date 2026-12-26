@@ -225,7 +225,7 @@ function FlaggedMail({ onOpen }: { onOpen: (threadId: string) => void }) {
     <ul className="bm-task-list">
       {items.map((c) => (
         <li key={c.threadId} className="bm-task">
-          <Checkbox aria-label={t("tasks.markDone", { title: c.subject ?? "" })} onChange={() => void done(c.threadId)} />
+          <Checkbox checked={false} aria-label={t("tasks.markDone", { title: c.subject ?? "" })} onChange={() => void done(c.threadId)} />
           <button type="button" className="bm-task-main" onClick={() => onOpen(c.threadId)}>
             <span className="bm-task-title" dir="auto">{c.subject || t("mail.noSubject")}</span>
             <span className="bm-task-meta"><span><MailOutlined /> {c.participants.map((p) => p.name || p.address).join(", ")}</span></span>

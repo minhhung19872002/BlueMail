@@ -115,7 +115,7 @@ function TodoList() {
         <ul className="bm-myday-list">
           {open.map((task) => (
             <li key={task.id} className="bm-myday-task">
-              <Checkbox aria-label={t("tasks.markDone", { title: task.title })} onChange={() => void change(task, { completed: true })} />
+              <Checkbox checked={!!task.completedAt} aria-label={t("tasks.markDone", { title: task.title })} onChange={() => void change(task, { completed: true })} />
               <span className="bm-myday-task-title" dir="auto">{task.title}</span>
               <Tooltip title={task.important ? t("tasks.unimportant") : t("tasks.important")}>
                 <Button type="text" size="small" icon={task.important ? <StarFilled className="bm-star-on" /> : <StarOutlined />}
