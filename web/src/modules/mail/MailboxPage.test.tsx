@@ -19,7 +19,7 @@ describe("MailboxPage", () => {
   it("keeps the order of its hooks when the labels arrive after the first render", async () => {
     let arrive: (v: unknown) => void = () => undefined;
     vi.spyOn(api, "get").mockImplementation((async (path: string) =>
-      path === "/api/v1/mail/labels" ? new Promise((yes) => { arrive = yes; }) : { inboxCategories: ["PRIMARY"], searchFolders: [], theme: "SYSTEM", density: "DEFAULT", readingPane: "RIGHT", textSize: "MEDIUM" }) as typeof api.get);
+      path === "/api/v1/mail/labels" ? new Promise((yes) => { arrive = yes as typeof arrive; }) : { inboxCategories: ["PRIMARY"], searchFolders: [], theme: "SYSTEM", density: "DEFAULT", readingPane: "RIGHT", textSize: "MEDIUM" }) as typeof api.get);
     const errors: string[] = [];
     vi.spyOn(console, "error").mockImplementation((...a: unknown[]) => void errors.push(String(a[0])));
     const me = { email: "me@x.test", locale: "en", timeZone: "UTC", hourCycle: null, weekStart: 1, permissions: [], domains: [] } as unknown as Me;
