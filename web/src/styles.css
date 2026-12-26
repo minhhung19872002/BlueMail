@@ -190,6 +190,11 @@ body { background: var(--bm-bg); color: var(--bm-text); }
   .bm-banner .ant-space, .bm-banner .ant-space-item { max-inline-size: 100%; }
   .bm-banner .ant-btn { white-space: normal; block-size: auto; max-inline-size: 100%; }
   .bm-thread-head .ant-tag { white-space: normal; max-inline-size: 100%; }
+  /* The time goes under the sender: beside it, in the largest text size, one letter of the name was left. */
+  .bm-msg-head { flex-wrap: wrap; row-gap: 0; }
+  .bm-msg-head .bm-msg-from { flex: 1 1 0; min-inline-size: 0; }
+  .bm-msg-head .bm-header-spacer { display: none; }
+  .bm-msg-head .bm-conv-time { order: 1; flex-basis: 100%; padding-inline-start: 40px; }
   /* The close button stays in the corner, beside the title, instead of a line of its own below the buttons. */
   .bm-org-message.ant-alert { padding: 12px; }
   .bm-org-message .ant-alert-content { flex-basis: calc(100% - 40px); padding-inline-end: 32px; }
