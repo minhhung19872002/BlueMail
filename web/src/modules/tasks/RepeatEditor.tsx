@@ -2,12 +2,14 @@ import { useState } from "react";
 import { Checkbox, DatePicker, InputNumber, Modal, Radio, Select, Space } from "antd";
 import { useTranslation } from "react-i18next";
 import dayjs from "dayjs";
-import { usePickerFormats } from "../../session";
+import { date } from "../../format";
+import { usePickerFormats, useUserFormat } from "../../session";
 import { parseRepeat, taskRecurrences, type RepeatRule, type RepeatUnit } from "./tasksApi";
 
-/** "Every 2 weeks on Mon, Fri until 2026-12-18", or the simple choice's name. */
+/** "Every 2 weeks on Mon, Fri until Dec 18, 2026", or the simple choice's name. */
 export function useRepeatLabel() {
   const { t, i18n } = useTranslation();
+  const fmt = useUserFormat();
   return (text: string) => {
     if ((taskRecurrences as readonly string[]).includes(text)) return t(`tasks.repeat.${text}`);
     const r = parseRepeat(text);
@@ -17,7 +19,7 @@ export function useRepeatLabel() {
       t("tasks.repeat.every", { count: r.interval, unit: r.unit }),
       ...(r.unit === "MONTHLY" && r.nth && r.days[0] !== undefined ? [t("tasks.repeat.onNth", { ordinal: t(`tasks.repeat.nth.${r.nth < 0 ? "last" : r.nth}`), day: day(r.days[0]) })]
         : r.days.length > 0 ? [t("tasks.repeat.on", { days: r.days.map(day).join(", ") })] : []),
-      ...(r.until ? [t("tasks.repeat.until", { date: r.until })] : []),
+      ...(r.until ? [t("tasks.repeat.until", { date: date(r.until, { ...fmt, timeZone: "UTC" }) })] : []),
       ...(r.fromCompletion ? [t("tasks.repeat.afterDone")] : []),
       ...(r.count ? [t("tasks.repeat.timesLeft", { count: r.count })] : []),
     ].join(" ");

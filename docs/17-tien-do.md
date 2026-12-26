@@ -20,6 +20,8 @@
 - Sau BUG-250..258: fuzz `smtp` 60 giây (seed 20261221), `imap` và `dkim` 90 giây (seed 20261222) sạch; interop DKIM với dkimpy 10/10.
 - Fuzz 17 đích × 240 giây với seed 20261221 sạch (2026-12-21, sau BUG-360..366, gồm MX đổi thứ tự feedback).
 - Fuzz 17 đích × 30 giây với seed 20261220 sạch (2026-12-20); e2e đủ bộ (trừ org-apps, migration-real) xanh ở 1366/375 px sau react-router 7.
+- BUG-1015: Danh bạ, Lịch, Việc cần làm không còn cột thư mục thư, như Outlook.
+- BUG-1014: việc lặp lại ghi ngày kết thúc theo cách người dùng ghi ngày.
 - BUG-886 đến BUG-1013: phần sửa máy chủ làm trên máy cloud, xem `docs/18-sua-may-chu-cloud.md`; chưa kiểm với gói BlueID thật.
 - BUG-885: tra vết thư nội bộ không còn chữ null.
 - BUG-884: menu của thư không còn tràn màn hình.

@@ -374,13 +374,15 @@ export function AppShell() {
 
   // Outlook: the ribbon over mail on wide screens (phones keep the list's own bars).
   const showRibbon = !narrow && location.pathname.startsWith("/mail");
+  // Outlook's Calendar, People and To Do have no mail folders beside them; a phone's menu is also the way to the other apps.
+  const hasFolders = narrow || !/^\/(calendar|tasks|contacts)(\/|$)/.test(location.pathname);
   const quota = labels.data?.quotaBytes ?? 0;
   const used = labels.data?.usedBytes ?? 0;
 
   return (
     <Layout className={showRibbon ? "bm-shell bm-has-ribbon" : "bm-shell"}>
       <Header className="bm-header">
-        {!showRibbon && <Button type="text" icon={<MenuOutlined />} onClick={toggle} aria-label={t("nav.toggleMenu")} aria-expanded={!collapsed} />}
+        {!showRibbon && hasFolders && <Button type="text" icon={<MenuOutlined />} onClick={toggle} aria-label={t("nav.toggleMenu")} aria-expanded={!collapsed} />}
         <span className="bm-brand"><BrandMark branding={me.branding} />{me.tenantName}</span>
         <div className="bm-header-search"><SearchBox /></div>
         <Tooltip title={t("myDay.title")}>
@@ -421,7 +423,7 @@ export function AppShell() {
         <Layout className="bm-work">
         {showRibbon && <Ribbon onToggleFolders={toggle} onToggleMyDay={() => setMyDay((v) => !v)} myDay={myDay} />}
         <Layout hasSider className="bm-work-main">
-        {!(/^\/(calendar|tasks)(\/|$)/.test(location.pathname) && !narrow) && <Sider
+        {hasFolders && <Sider
           className={narrow ? "bm-sider bm-sider-overlay" : tablet ? "bm-sider bm-sider-float" : "bm-sider"}
           width={256}
           collapsedWidth={narrow ? 0 : 72}

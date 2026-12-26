@@ -2,7 +2,7 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import type { Me } from "../../api/types";
 import { MeContext } from "../../session";
-import { RepeatEditor } from "./RepeatEditor";
+import { RepeatEditor, useRepeatLabel } from "./RepeatEditor";
 import { formatRepeat, type RepeatRule } from "./tasksApi";
 import "../../i18n";
 import "../../testCleanup";
@@ -22,4 +22,18 @@ describe("RepeatEditor", () => {
     expect(formatRepeat(ok.mock.calls[0]![0])).toBe(byWeekday.checked ? "MONTHLY;BYDAY=2TU" : "MONTHLY");
     expect(byWeekday.checked).toBe(true);
   }, 30_000);
+});
+
+function Label({ rule }: { rule: string }) {
+  return <p>{useRepeatLabel()(rule)}</p>;
+}
+
+describe("useRepeatLabel", () => {
+  it("writes the last day as the person writes dates, the same day in every time zone (BUG-1014)", () => {
+    for (const timeZone of ["America/Los_Angeles", "Asia/Ho_Chi_Minh"]) {
+      const view = render(<MeContext.Provider value={{ locale: "en", timeZone, hourCycle: null } as unknown as Me}><Label rule="WEEKLY;INTERVAL=2;BYDAY=MO,FR;UNTIL=2026-12-18" /></MeContext.Provider>);
+      expect(view.container.textContent).toContain("until Dec 18, 2026");
+      view.unmount();
+    }
+  });
 });
