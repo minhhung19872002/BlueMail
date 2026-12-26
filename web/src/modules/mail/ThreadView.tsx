@@ -572,7 +572,7 @@ function MessageItem({ m, open, toggle, inSpam, unfinished, fromHere, onlyOne, o
         </button>
         <span className="bm-header-spacer" />
         <span className="bm-conv-time">{dateTime(msg.receivedAt, fmt)}</span>
-        <Dropdown menu={more} trigger={["click"]}><Button type="text" size="small" icon={<MoreOutlined />} aria-label={t("mail.more")} /></Dropdown>
+        <Dropdown menu={more} trigger={["click"]} overlayClassName="bm-msg-menu"><Button type="text" size="small" icon={<MoreOutlined />} aria-label={t("mail.more")} /></Dropdown>
       </div>
       <Typography.Text type="secondary" className="bm-msg-to">
         {t("mail.toLine", { to: [...msg.to, ...msg.cc].map((a) => a.name || a.address).join(", ") || "—" })}

@@ -517,6 +517,8 @@ kbd { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; bor
   .bm-print-one .bm-msg:not(.bm-print-target) { display: none !important; }
 }
 .bm-ctx-menu .ant-dropdown-menu { max-block-size: calc(100vh - 16px); overflow-y: auto; }
+/* A message's long menu opens above or below its button: never longer than the bigger side, or its first or last commands are off the screen. */
+.bm-msg-menu .ant-dropdown-menu { max-block-size: calc(50vh - 24px); overflow-y: auto; }
 /* Outlook fits the window: on wide screens the page never scrolls; the folder pane, the list and the reading pane do. */
 @media (min-width: 768px) {
   .bm-has-ribbon.bm-shell { block-size: 100vh; overflow: hidden; }
