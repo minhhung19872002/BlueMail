@@ -62,7 +62,7 @@ export function CalendarSharing() {
             <Select value={permission} onChange={setPermission} options={permissions} aria-label={t("calendar.share.permission")} style={{ minInlineSize: 120 }} />
             <Button type="primary" disabled={!email.trim()} onClick={() => void set(email.trim(), permission)}>{t("calendar.share.add")}</Button>
           </Space.Compact>
-          <List style={{ marginBlockStart: 12 }} dataSource={shares.data?.mine ?? []} locale={{ emptyText: t("calendar.share.none") }}
+          <List className="bm-list-wrap" style={{ marginBlockStart: 12 }} dataSource={shares.data?.mine ?? []} locale={{ emptyText: t("calendar.share.none") }}
             renderItem={(s) => (
               <List.Item actions={[
                 <Select key="p" size="small" value={s.permission} options={permissions} aria-label={t("calendar.share.permission")}

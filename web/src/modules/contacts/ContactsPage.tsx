@@ -163,7 +163,7 @@ function ContactList({ other, favorites = false }: { other: boolean; favorites?:
         )}
       </Space>
       {list.data && list.data.items.length === 0 && <Empty description={t(other ? "contacts.noneOther" : "contacts.none")} />}
-      <List className="bm-settings-list" dataSource={list.data?.items ?? []} renderItem={(c) => (
+      <List className="bm-settings-list bm-list-wrap" dataSource={list.data?.items ?? []} renderItem={(c) => (
         <List.Item actions={[
           ...(c.emails[0] ? [<Button key="m" type="text" icon={<MailOutlined />} aria-label={t("contacts.write", { name: c.displayName })}
             onClick={() => openCompose({ initial: { ...emptyDraft(), to: [{ name: c.displayName, address: c.emails[0]!.value }] } })} />] : []),

@@ -321,6 +321,8 @@ kbd { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; bor
 /* Calendar (Outlook on the web style): toolbar, month grid, day/week time grid. */
 .bm-cal-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-block-end: 12px; }
 .bm-cal-title.ant-typography { margin: 0 8px; flex: 1 1 auto; font-size: 18px; }
+/* Five views are wider than a phone: they scroll in their own row, not the page. */
+.bm-cal-views { max-inline-size: 100%; overflow-x: auto; }
 .bm-cal-month { border: 1px solid var(--bm-border); border-radius: 8px; overflow: hidden; background: var(--bm-surface); }
 .bm-cal-month-head, .bm-cal-month-row { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); }
 .bm-cal-month-head > div { padding: 6px 8px; font-size: 12px; color: var(--bm-textMuted); border-block-end: 1px solid var(--bm-border); }
@@ -331,6 +333,7 @@ kbd { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; bor
 .bm-cal-daynum:focus-visible, .bm-cal-chip:focus-visible, .bm-cal-event:focus-visible, .bm-cal-more:focus-visible { outline: 2px solid var(--bm-primary); outline-offset: 1px; }
 .bm-cal-today .bm-cal-daynum, .bm-cal-week-day.bm-cal-today { color: #fff; background: var(--bm-primary); }
 .bm-cal-week-day.bm-cal-today { border-radius: 6px; }
+.bm-cal-week-day.bm-cal-today .bm-cal-lunar { color: inherit; }
 .bm-cal-chip { all: unset; cursor: pointer; display: block; font-size: 12px; padding: 1px 4px; border-inline-start: 3px solid; border-radius: 3px;
   background: color-mix(in srgb, var(--bm-primary) 10%, var(--bm-surface)); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bm-cal-chip-time { color: var(--bm-textMuted); }
@@ -352,8 +355,13 @@ kbd { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; bor
 .bm-cal-event-time { color: var(--bm-textMuted); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .bm-cal-now { position: absolute; inset-inline: 0; border-block-start: 2px solid #c01c28; z-index: 2; pointer-events: none; }
 .bm-cal-guests { margin: 4px 0 0; padding-inline-start: 20px; }
-.bm-cal-swatch { display: inline-block; inline-size: 10px; block-size: 10px; border-radius: 50%; vertical-align: middle; }
+.bm-cal-swatch { display: inline-block; inline-size: 10px; block-size: 10px; border-radius: 50%; vertical-align: middle; flex: none; }
 .bm-pre-wrap { white-space: pre-wrap; }
+/* A row's buttons go under its name on a phone: beside them, the name had room for one word a line. */
+@media (max-width: 767px) { .bm-list-wrap.ant-list .ant-list-item.ant-list-item { flex-wrap: wrap; }
+  .bm-list-wrap.ant-list .ant-list-item .ant-list-item-meta.ant-list-item-meta { flex: 1 1 100%; }
+  .bm-list-wrap.ant-list .ant-list-item .ant-list-item-action.ant-list-item-action { margin-inline-start: 0; }
+  .bm-cal-week-day { padding: 4px 1px; font-size: 11px; } }
 @media (max-width: 767px) { .bm-cal-cell { min-block-size: 64px; } .bm-cal-chip-time { display: none; } }
 
 /* To-dos (Outlook To Do style). */

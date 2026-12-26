@@ -138,7 +138,7 @@ export function CalendarPage() {
         )}
         <CalendarSharing />
         <EmailCalendar tz={tz} />
-        <Segmented value={view} onChange={(v) => setView(v as CalendarView)} aria-label={t("calendar.view")}
+        <Segmented className="bm-cal-views" value={view} onChange={(v) => setView(v as CalendarView)} aria-label={t("calendar.view")}
           options={(["day", "workweek", "week", "month", "agenda"] as const).map((v) => ({ value: v, label: t(`calendar.views.${v}`) }))} />
       </div>
       {events.isPending ? <Spin /> : view === "agenda" ? (
@@ -418,7 +418,7 @@ function EventDetails({ event, onClose, onEdit, onDuplicate }: { event: Calendar
     const m = modal.confirm({
       title: t("calendar.deleteRecurring"), content: tellBox,
       footer: (
-        <Space style={{ marginBlockStart: 16 }}>
+        <Space wrap style={{ marginBlockStart: 16 }}>
           <Button onClick={() => { m.destroy(); void remove(event.start); }}>{t("calendar.deleteThis")}</Button>
           <Button danger onClick={() => { m.destroy(); void remove(); }}>{t("calendar.deleteSeries")}</Button>
           <Button onClick={() => m.destroy()}>{t("common.cancel")}</Button>
@@ -428,14 +428,14 @@ function EventDetails({ event, onClose, onEdit, onDuplicate }: { event: Calendar
   };
   return (
     <Modal open title={eventTitle(event, t("calendar.privateEvent"))} onCancel={onClose} footer={
-      <Space>
+      <Space wrap>
         {event.isOrganizer && canChange && <Button icon={<EditOutlined />} onClick={() => {
           if (!event.recurring) { onEdit(); return; }
           // Outlook: "Open this occurrence" or "Open the series".
           const m = modal.confirm({
             title: t("calendar.editRecurring"),
             footer: (
-              <Space style={{ marginBlockStart: 16 }}>
+              <Space wrap style={{ marginBlockStart: 16 }}>
                 <Button onClick={() => { m.destroy(); onEdit(event.start); }}>{t("calendar.editThis")}</Button>
                 <Button type="primary" onClick={() => { m.destroy(); onEdit(); }}>{t("calendar.editSeries")}</Button>
                 <Button onClick={() => m.destroy()}>{t("common.cancel")}</Button>
