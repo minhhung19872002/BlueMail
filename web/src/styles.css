@@ -361,7 +361,9 @@ kbd { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; bor
   background-image: repeating-linear-gradient(to bottom, var(--bm-border) 0 1px, transparent 1px var(--bm-hour-px, 48px)),
     repeating-linear-gradient(to bottom, color-mix(in srgb, var(--bm-border) 45%, transparent) 0 1px, transparent 1px var(--bm-slot-px, 24px)); }
 .bm-cal-event { all: unset; position: absolute; box-sizing: border-box; cursor: pointer; padding: 2px 4px; font-size: 12px; overflow: hidden;
-  border-inline-start: 3px solid; border-radius: 4px; display: flex; flex-direction: column; color: var(--bm-text); }
+  border-inline-start: 3px solid; border-radius: 4px; display: flex; flex-flow: column wrap; column-gap: 8px; color: var(--bm-text); }
+/* A line that does not fit wraps out of sight as a whole, instead of showing its upper half. */
+.bm-cal-event > * { flex: none; inline-size: 100%; }
 .bm-cal-event-time { color: var(--bm-textMuted); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .bm-cal-now { position: absolute; inset-inline: 0; border-block-start: 2px solid #c01c28; z-index: 2; pointer-events: none; }
 .bm-cal-guests { margin: 4px 0 0; padding-inline-start: 20px; }
