@@ -88,6 +88,16 @@ function DomainDrawer({ id, canEdit, onClose, onDelete }: { id: string; canEdit:
   const d = data.data?.domain;
   // Outside mail goes to another system while BlueMail keeps, or refuses, what is sent from here (BUG-739).
   const mxElsewhere = d?.mailRouting === "AUTHORITATIVE" ? data.data?.records.find((r) => r.kind === "MX" && r.state === "WRONG")?.found ?? [] : [];
+  const saveCatchAll = async () => {
+    try {
+      await adminApi.catchAll(id, (catchAll ?? d?.catchAllTarget)?.trim() || null);
+      await data.refetch(); // opened again soon, the drawer showed the address from before
+      setCatchAll(null);
+      message.success(t("settings.saved"));
+    } catch (e) {
+      fail(e);
+    }
+  };
   const setRouting = async (routing: MailRouting) => {
     try {
       await adminApi.mailRouting(id, routing);
@@ -135,8 +145,8 @@ function DomainDrawer({ id, canEdit, onClose, onDelete }: { id: string; canEdit:
             <>
               <Typography.Title level={5}>{t("admin.domains.catchAll")}</Typography.Title>
               <Space.Compact className="bm-full">
-                <Input defaultValue={d.catchAllTarget ?? ""} placeholder={t("admin.domains.catchAllHint")} aria-label={t("admin.domains.catchAll")} onChange={(e) => setCatchAll(e.target.value)} />
-                <Button onClick={() => void adminApi.catchAll(id, (catchAll ?? d.catchAllTarget)?.trim() || null).then(() => void message.success(t("settings.saved")), fail)}>{t("admin.save")}</Button>
+                <Input value={catchAll ?? d.catchAllTarget ?? ""} placeholder={t("admin.domains.catchAllHint")} aria-label={t("admin.domains.catchAll")} onChange={(e) => setCatchAll(e.target.value)} />
+                <Button onClick={() => void saveCatchAll()}>{t("admin.save")}</Button>
               </Space.Compact>
             </>
           )}

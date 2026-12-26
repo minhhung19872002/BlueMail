@@ -60,3 +60,21 @@ describe("mail of the domain goes elsewhere", () => {
     expect(screen.queryByText(warning)).toBeNull();
   }, 30_000);
 });
+
+describe("catch-all address after saving", () => {
+  it("is shown when the domain is opened again", async () => {
+    let stored: string | null = null;
+    vi.spyOn(api, "get").mockImplementation((async (path: string) => (path.includes("/domains/") ? { domain: { ...domain, catchAllTarget: stored }, records: [] } : [domain])) as typeof api.get);
+    const put = vi.spyOn(api, "put").mockImplementation((async (_: string, body: { target: string | null }) => { stored = body.target; return true; }) as never);
+    page();
+    fireEvent.click(await screen.findByText("x.test"));
+    const box = await screen.findByLabelText(en.admin.domains.catchAll);
+    fireEvent.change(box, { target: { value: "all@x.test" } });
+    fireEvent.click(box.parentElement!.querySelector("button")!);
+    await waitFor(() => expect(put).toHaveBeenCalledTimes(1));
+    fireEvent.click(document.querySelector<HTMLElement>(".ant-drawer-close")!);
+    await waitFor(() => expect(screen.queryByLabelText(en.admin.domains.catchAll)).toBeNull());
+    fireEvent.click(screen.getByText("x.test"));
+    await waitFor(() => expect(screen.getByLabelText<HTMLInputElement>(en.admin.domains.catchAll).value).toBe("all@x.test"));
+  }, 30_000);
+});
