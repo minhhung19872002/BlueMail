@@ -265,6 +265,9 @@ function TaskStepsEditor({ task }: { task: TaskItem }) {
       } catch (e) {
         if (latest.current !== next) return;
         show(kept.current);
+        // A new step that was not saved goes back to the box it was typed in.
+        const unsaved = next.filter((s) => !s.id).map((s) => s.title).join(", ");
+        setText((now) => now || unsaved);
         message.error(e instanceof ApiError ? e.title : t("errors.actionFailed"));
       }
     });

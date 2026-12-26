@@ -60,6 +60,17 @@ describe("TasksPage", () => {
     expect(calls[1]).toContain("assign");
   }, 30_000);
 
+  it("a step that could not be added is back in its box", async () => {
+    vi.spyOn(api, "patch").mockImplementation((async () => { throw new Error("offline"); }) as typeof api.patch);
+    await open([task]);
+    fireEvent.click(await screen.findByText("Quote"));
+    const box = await screen.findByLabelText<HTMLInputElement>(en.tasks.steps.add);
+    fireEvent.change(box, { target: { value: "Ask for the price" } });
+    fireEvent.keyDown(box, { key: "Enter", keyCode: 13 });
+    await screen.findByText(en.errors.actionFailed);
+    expect(box.value).toBe("Ask for the price");
+  }, 30_000);
+
   it("a task that cannot be saved is not assigned, and its form shows why", async () => {
     const patch = vi.spyOn(api, "patch");
     const post = vi.spyOn(api, "post");
