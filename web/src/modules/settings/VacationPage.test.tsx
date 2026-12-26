@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { App } from "antd";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { pickerFormats } from "../../picker";
 import "../../i18n";
 import en from "../../i18n/locales/en.json";
 import "../../testCleanup";
@@ -10,7 +11,8 @@ import { VacationPage } from "./VacationPage";
 
 window.matchMedia ??= ((q: string) => ({ matches: false, media: q, addListener: () => undefined, removeListener: () => undefined, addEventListener: () => undefined, removeEventListener: () => undefined })) as unknown as typeof window.matchMedia;
 vi.mock("../compose/LazyMailEditor", () => ({ MailEditor: ({ initialHtml }: { initialHtml: string }) => <p>{initialHtml}</p> }));
-vi.mock("../../session", async (original) => ({ ...(await original<typeof import("../../session")>()), useUserFormat: () => ({ locale: "en", timeZone: "Asia/Ho_Chi_Minh", hourCycle: "h23" }) }));
+vi.mock("../../session", async (original) => ({ ...(await original<typeof import("../../session")>()), useUserFormat: () => ({ locale: "en", timeZone: "Asia/Ho_Chi_Minh", hourCycle: "h23" }),
+  usePickerFormats: () => pickerFormats({ locale: "en", hourCycle: "h23" }) }));
 
 const away: Vacation = {
   enabled: true, startAt: "2026-12-01T17:00:00Z", endAt: "2026-12-10T16:59:59Z", subject: "Away", html: "<p>new text</p>", onlyContacts: false, onlyOrganization: true,
