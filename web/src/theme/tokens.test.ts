@@ -70,7 +70,7 @@ describe("styles.css", () => {
     // AntD writes no CSS variables here, and an unknown --bm- one falls back to a colour of one mode only.
     const css = readFileSync(join(__dirname, "..", "styles.css"), "utf8");
     const used = [...css.matchAll(/var\((--(?:ant|bm)-[\w-]+)/g)].map((m) => m[1]!);
-    const known = new Set([...Object.keys(palettes.light).map((k) => `--bm-${k}`), "--bm-cal-days", "--bm-cal-gutters", "--bm-hour-px", "--bm-slot-px"]);
+    const known = new Set([...Object.keys(palettes.light).map((k) => `--bm-${k}`), "--bm-cal-color", "--bm-cal-days", "--bm-cal-gutters", "--bm-hour-px", "--bm-slot-px"]);
     expect(used.length).toBeGreaterThan(50);
     expect([...new Set(used)].filter((v) => !known.has(v))).toEqual([]);
   });

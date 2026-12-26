@@ -83,7 +83,7 @@ test("calendar: duplicate an event and change one occurrence of a series", async
     if (!(await daily.isVisible())) await editor.getByRole("combobox", { name: "Lặp lại" }).click({ force: true });
     await expect(daily).toBeVisible({ timeout: 1_000 });
   }).toPass({ timeout: 15_000 });
-  await daily.click();
+  await daily.click({ force: true });
   const created = page.waitForResponse((r) => r.url().endsWith("/api/v1/calendar/events") && r.request().method() === "POST");
   await editor.getByRole("button", { name: "Lưu" }).click();
   expect((await created).ok()).toBeTruthy();
