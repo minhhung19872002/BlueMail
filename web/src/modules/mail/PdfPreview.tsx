@@ -13,6 +13,7 @@ export function PdfPreview({ url }: { url: string }) {
   const { t } = useTranslation();
   const host = useRef<HTMLDivElement>(null);
   const [state, setState] = useState<"loading" | "ready" | "error">("loading");
+  const [pages, setPages] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
@@ -24,6 +25,7 @@ export function PdfPreview({ url }: { url: string }) {
         const el = host.current;
         if (!el || cancelled) return;
         el.replaceChildren();
+        setPages(pdf.numPages);
         for (let i = 1; i <= Math.min(pdf.numPages, maxPages) && !cancelled; i++) {
           const page = await pdf.getPage(i);
           const viewport = page.getViewport({ scale: 1.25 });
@@ -50,6 +52,8 @@ export function PdfPreview({ url }: { url: string }) {
       {state === "loading" && <Spin />}
       {state === "error" && <Alert type="warning" showIcon message={t("mail.previewFailed")} />}
       <div ref={host} />
+      {/* The rest of a long file was left out without a word: it looked complete (BUG-765). */}
+      {state === "ready" && pages > maxPages && <Alert type="info" showIcon message={t("mail.previewFirstPages", { shown: maxPages, total: pages })} />}
     </div>
   );
 }

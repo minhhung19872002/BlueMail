@@ -117,7 +117,7 @@ export function NewSearchFolder({ open, initialQuery, onClose, onCreated }: {
       // Run the query once: a broken one is explained here instead of giving a folder that never opens.
       await listConversations({ labelId: null, q: query }, null, 1);
       const folder: SearchFolder = { id: crypto.randomUUID().replace(/-/g, ""), name: finalName, query };
-      await save({ searchFolders: [...folders, folder] });
+      await save((now) => ({ searchFolders: [...now.searchFolders, folder] }));
       onCreated(folder);
     } catch (e) {
       if (e instanceof ApiError && e.code.startsWith("search_")) setError(e.title ?? e.code);

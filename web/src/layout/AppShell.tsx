@@ -23,7 +23,7 @@ import { SearchBox } from "../modules/mail/SearchBox";
 import { NewSearchFolder, searchFolderPath, useSearchFolderCounts } from "../modules/mail/SearchFolders";
 import { ShortcutHost } from "../modules/mail/ShortcutHost";
 import { rulesApi, rulesKeys, vacationActive } from "../modules/settings/rulesApi";
-import { useSaveSettings, useSettings, type MailSettings } from "../modules/settings/settingsApi";
+import { useSaveSettings, useSettings, withChange, type MailSettings } from "../modules/settings/settingsApi";
 import { ComposeDock } from "../modules/compose/ComposeDock";
 import { CalendarReminders } from "../modules/calendar/CalendarReminders";
 import { MailboxSwitcher } from "./MailboxSwitcher";
@@ -150,7 +150,7 @@ export function AppShell() {
         okButtonProps: { danger: true },
         onOk: async () => {
           const path = searchFolderPath(id);
-          await saveSettings({ searchFolders: searchFolders.filter((f) => f.id !== id), favorites: (settings?.favorites ?? []).filter((x) => x !== path) });
+          await saveSettings((now) => ({ searchFolders: now.searchFolders.filter((f) => f.id !== id), favorites: now.favorites.filter((x) => x !== path) }));
           if (location.pathname === path) navigate("/mail/inbox");
         },
       });
@@ -158,8 +158,8 @@ export function AppShell() {
     // Favorites (Outlook on the web): pinned lists at the top of the folder pane; a star on every list toggles it.
     const favorites = settings?.favorites ?? [];
     const toggleFavorite = (key: string) => {
-      const next = favorites.includes(key) ? favorites.filter((f) => f !== key) : [...favorites, key];
-      void saveSettings({ favorites: next });
+      const was = favorites.includes(key);
+      void saveSettings((now) => ({ favorites: withChange(now.favorites, was ? [key] : [], was ? [] : [key]) }));
     };
     const favButton = (key: string, name: string) => (
       <Button size="small" type="text" className="bm-nav-fav" aria-pressed={favorites.includes(key)}

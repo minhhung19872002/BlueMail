@@ -33,8 +33,11 @@ export const smimeApi = {
   recipients: (addresses: string[]) => api.post<{ address: string; canEncrypt: boolean }[]>("/api/v1/smime/recipients", { addresses }),
 };
 
-/** The common name of a subject ("CN=An Nguyen, O=…" → "An Nguyen"). */
-export const commonName = (subject: string) => /(?:^|,\s*)CN=([^,]+)/.exec(subject)?.[1] ?? subject;
+/** The common name of a subject ("CN=An Nguyen, O=…" → "An Nguyen"); a name with a comma is written in quotes, its own quotes doubled (BUG-766). */
+export const commonName = (subject: string) => {
+  const m = /(?:^|,\s*)CN=(?:"((?:[^"]|"")*)"|([^,]+))/.exec(subject);
+  return m?.[1]?.replace(/""/g, '"') ?? m?.[2] ?? subject;
+};
 
 export function EmailSecurity() {
   const { t } = useTranslation();

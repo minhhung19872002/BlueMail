@@ -14,6 +14,20 @@ window.matchMedia ??= ((query: string) => ({ matches: false, media: query, addLi
 afterEach(() => vi.restoreAllMocks());
 
 describe("FiltersPage", () => {
+  it("keeps both boxes ticked quickly one after the other (BUG-764)", async () => {
+    let stored = { blockedTopLevelDomains: [], blockedEncodings: ["THAI"], theme: "SYSTEM", density: "DEFAULT", readingPane: "RIGHT", textSize: "MEDIUM", undoSendSeconds: 10 };
+    vi.spyOn(api, "get").mockImplementation((async (path: string) => (path.includes("/me/settings") ? stored : [])) as typeof api.get);
+    const patch = vi.spyOn(api, "patch").mockImplementation((async (_: string, body: object) => {
+      await new Promise((r) => setTimeout(r, 20));
+      return (stored = { ...stored, ...body });
+    }) as typeof api.patch);
+    render(<MemoryRouter><QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><App><FiltersPage /></App></QueryClientProvider></MemoryRouter>);
+    fireEvent.click(await screen.findByRole("tab", { name: /blocked/i }));
+    for (const name of [/greek/i, /thai/i, /korean/i]) fireEvent.click(await screen.findByRole("checkbox", { name }));
+    await waitFor(() => expect(patch).toHaveBeenCalledTimes(3));
+    await waitFor(() => expect([...stored.blockedEncodings].sort()).toEqual(["GREEK", "KOREAN"]));
+  }, 30_000);
+
   it("does not save while the mail a filter is to be applied to is being counted (BUG-763)", async () => {
     const filter = { id: "f1", criteria: "from:an", actions: { ...noActions, star: true }, isEnabled: true } as Filter;
     vi.spyOn(api, "get").mockResolvedValue([]);

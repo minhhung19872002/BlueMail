@@ -176,6 +176,7 @@
     "attachmentInfected": "Blocked: this file is dangerous and cannot be downloaded.",
     "attachmentSuspicious": "Be careful: this file looks unusual.",
     "previewFailed": "This file could not be previewed. Download it instead.",
+    "previewFirstPages": "Only the first {shown} of {total} pages are shown here. Download the file to read all of it.",
     "showOriginal": "Show original",
     "downloadEml": "Download message",
     "check": "Check",

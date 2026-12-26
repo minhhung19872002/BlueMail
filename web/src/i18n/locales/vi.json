@@ -176,6 +176,7 @@
     "attachmentInfected": "Đã chặn: tệp này nguy hiểm, không thể tải về.",
     "attachmentSuspicious": "Cẩn thận: tệp này có dấu hiệu bất thường.",
     "previewFailed": "Không xem trước được tệp này. Hãy tải về.",
+    "previewFirstPages": "Ở đây chỉ hiện {shown} trang đầu trong {total} trang. Tải tệp về để đọc hết.",
     "showOriginal": "Hiển thị thư gốc",
     "downloadEml": "Tải thư",
     "check": "Kiểm tra",

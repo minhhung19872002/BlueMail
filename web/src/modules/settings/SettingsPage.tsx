@@ -20,7 +20,7 @@ import { ImportExportSettings } from "./importExport";
 import { MailAppsSettings } from "./AppPasswords";
 import { EmailSecurity } from "./EmailSecurity";
 import { OfflineSettings } from "../../offline/OfflineSettings";
-import { hoverActionNames, settingsApi, useSaveSettings, useSettings, textSizes, type Category, type HoverAction, type MailSettings, type Profile, type TextSize } from "./settingsApi";
+import { hoverActionNames, settingsApi, useSaveSettings, useSettings, textSizes, withChange, type Category, type HoverAction, type MailSettings, type Profile, type SettingsPatch, type TextSize } from "./settingsApi";
 
 /** Settings in tabs, as Gmail (PROMPT 6.11). */
 export function SettingsPage() {
@@ -50,7 +50,7 @@ function useSaver() {
   const { t } = useTranslation();
   const { message } = App.useApp();
   const save = useSaveSettings();
-  return (patch: Partial<MailSettings>) => void save(patch).then(() => void message.success(t("settings.saved")), () => void message.error(t("errors.generic")));
+  return (patch: SettingsPatch) => void save(patch).then(() => void message.success(t("settings.saved")), () => void message.error(t("errors.generic")));
 }
 
 function General() {
@@ -132,7 +132,7 @@ function General() {
       <OfflineSettings />
       <div id="hover-actions">
       <Form.Item label={t("settings.hoverActions")} extra={t("settings.hoverActionsHint")}>
-        <Checkbox.Group value={s.hoverActions} onChange={(v) => save({ hoverActions: (v as HoverAction[]).slice(0, 4) })}
+        <Checkbox.Group value={s.hoverActions} onChange={(v) => save((now) => ({ hoverActions: withChange(now.hoverActions, s.hoverActions, v as HoverAction[]).slice(0, 4) }))}
           options={hoverActionNames.map((a) => ({ value: a, label: t(`settings.hover.${a}`), disabled: !s.hoverActions.includes(a) && s.hoverActions.length >= 4 }))} />
       </Form.Item>
       </div>
@@ -225,7 +225,7 @@ function InboxSettings() {
       <Typography.Text>{t("settings.categoriesHint")}</Typography.Text>
       {all.map((c) => (
         <Checkbox key={c} checked={s.inboxCategories.includes(c)} disabled={c === "PRIMARY"}
-          onChange={(e) => save({ inboxCategories: e.target.checked ? [...s.inboxCategories, c] : s.inboxCategories.filter((x) => x !== c) })}>
+          onChange={(e) => { const on = e.target.checked; save((now) => ({ inboxCategories: withChange(now.inboxCategories, on ? [] : [c], on ? [c] : []) })); }}>
           {t(`filters.cat.${c}`)}
         </Checkbox>
       ))}
@@ -306,7 +306,7 @@ function Appearance() {
 }
 
 /** Outlook calendar options: work days, work hours and a second time zone. */
-function CalendarOptions({ s, save }: { s: MailSettings; save: (p: Partial<MailSettings>) => void }) {
+function CalendarOptions({ s, save }: { s: MailSettings; save: (p: SettingsPatch) => void }) {
   const { t, i18n } = useTranslation();
   const dayName = (d: number) => new Intl.DateTimeFormat(i18n.language, { weekday: "short", timeZone: "UTC" }).format(new Date(Date.UTC(2026, 0, 4 + d)));
   const hours = Array.from({ length: 25 }, (_, h) => ({ value: h, label: `${String(h).padStart(2, "0")}:00` }));
@@ -315,7 +315,10 @@ function CalendarOptions({ s, save }: { s: MailSettings; save: (p: Partial<MailS
       <Typography.Text strong>{t("settings.calendar.title")}</Typography.Text>
       <div>
         <Typography.Text>{t("settings.calendar.workDays")}</Typography.Text>{" "}
-        <Checkbox.Group value={s.workDays} onChange={(v) => (v as number[]).length > 0 && save({ workDays: (v as number[]).sort() })}
+        <Checkbox.Group value={s.workDays} onChange={(v) => (v as number[]).length > 0 && save((now) => {
+            const days = withChange(now.workDays, s.workDays, v as number[]).sort();
+            return { workDays: days.length > 0 ? days : now.workDays };
+          })}
           options={[1, 2, 3, 4, 5, 6, 0].map((d) => ({ value: d, label: dayName(d) }))} aria-label={t("settings.calendar.workDays")} />
       </div>
       <Space wrap>

@@ -7,6 +7,12 @@
   Commit sau đó trên `main` chỉ là tài liệu này.
 - `wip/cloud-handoff`: BUG-758 và BUG-759, **chưa kiểm đủ, chưa triển khai**. Tài liệu 08 và 17 của hai lỗi này cũng ở nhánh đó.
 
+## Phiên cloud (2026-12-26)
+- BUG-760 đến BUG-766 (chỉ web) đã vào `main`: phép thử web 311/311 và kiểm kiểu xanh; **chưa triển khai**, chưa chạy e2e, chưa xem trên màn hình thật.
+- BUG-758: phần `AuditWriter` đã thử riêng trên PostgreSQL 16 (Serializable và RepeatableRead: mã cũ hỏng chuỗi, mã mới giữ đúng); bộ kiểm chuỗi chỉ đúng dòng bị sửa. Việc `audit-chain-check` (BUG-759) vẫn chưa được build.
+- Máy cloud thiếu `GITHUB_PACKAGES_TOKEN`, nên chưa build được Application, Api và chưa chạy được bộ test .NET; `wip/cloud-handoff` chưa đưa vào `main`.
+- Số lỗi kế tiếp là BUG-767.
+
 ## Phần dở trên `wip/cloud-handoff`
 | Phần | Đã kiểm | Chưa kiểm |
 |---|---|---|
@@ -19,7 +25,7 @@ Production chưa có dòng nhật ký kiểm tra nào lúc kiểm (2026-12-26), 
 ## Việc tiếp theo
 1. Chuyển sang `wip/cloud-handoff`, build cả solution, chạy `Audit_chain_stays_valid…`, rồi unit test và cả bộ tích hợp (`AuditWriter` là phần dùng chung).
 2. Đạt thì đưa vào `main`. Push mã lên `main` sẽ build image trên GitHub Actions; triển khai theo `docs/14-chay-that.md`, rồi xem health và nhật ký lỗi.
-3. Đi tiếp việc soát lỗi; số lỗi kế tiếp là BUG-760. Phần mã BlueAdmin (P-MAIL-19 đến 26) đã đọc lại: nhóm, liên hệ, báo cáo, cài đặt, thẻ người dùng, bước nghỉ việc.
+3. Đi tiếp việc soát lỗi; số lỗi kế tiếp xem mục Phiên cloud. Phần mã BlueAdmin (P-MAIL-19 đến 26) đã đọc lại: nhóm, liên hệ, báo cáo, cài đặt, thẻ người dùng, bước nghỉ việc.
 
 Mỗi lỗi: phép thử đỏ trên mã cũ, sửa, một dòng ở docs/08 và docs/17, commit, push, triển khai, kiểm lại.
 

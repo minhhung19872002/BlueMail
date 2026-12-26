@@ -180,12 +180,25 @@ export function useSettings(): MailSettings | undefined {
 // One change after the other: the answer of an earlier one must not replace that of a later one.
 let saving: Promise<unknown> = Promise.resolve();
 
+/**
+ * What to save. A list is given as a function of the settings as they are when its turn comes: made from the page's copy, two boxes
+ * ticked quickly one after the other each sent the list without the other (BUG-764).
+ */
+export type SettingsPatch = Partial<MailSettings> | ((now: MailSettings) => Partial<MailSettings>);
+
+/** What somebody added to a list or took out of it (`before` → `after`), done to the list as it is `now`. */
+export const withChange = <T,>(now: readonly T[], before: readonly T[], after: readonly T[]): T[] => [
+  ...now.filter((x) => after.includes(x) || !before.includes(x)),
+  ...after.filter((x) => !before.includes(x) && !now.includes(x)),
+];
+
 /** Saves a change (only what changed: this page's copy of the others may be old, BUG-529) and refreshes everything that depends on it. */
 export function useSaveSettings() {
   const qc = useQueryClient();
-  return (patch: Partial<MailSettings>): Promise<MailSettings> => {
+  return (patch: SettingsPatch): Promise<MailSettings> => {
     const done = saving.then(async () => {
-      const saved = await settingsApi.change(patch);
+      const saved = await settingsApi.change(
+        typeof patch === "function" ? patch(qc.getQueryData<MailSettings>(settingsKey) ?? await settingsApi.get()) : patch);
       await qc.cancelQueries({ queryKey: settingsKey }); // a read begun before the change
       qc.setQueryData(settingsKey, saved);
       return saved;
