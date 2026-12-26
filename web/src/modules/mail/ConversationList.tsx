@@ -242,11 +242,12 @@ export function ConversationList({ scope, systemKey, labels, title, openThreadId
   // Keyboard (PROMPT 6.12): a focused row moves with j/k; actions go to the selection, or to the focused row.
   // The row is remembered by its conversation: new mail moves the rows, and a key pressed then acted on another one (BUG-616).
   const [focus, setFocus] = useState<{ id: string | null; at: number }>({ id: null, at: 0 });
-  const found = items.findIndex((c) => rowId(c) === focus.id);
-  const focused = found >= 0 ? found : Math.max(0, Math.min(focus.at, items.length - 1)); // gone: the one that took its place
-  const focusedId = items[focused] ? rowId(items[focused]!) : null;
+  const lines = cursors.length === 1 ? [...pinned, ...items] : items; // the rows on screen, pinned ones first
+  const found = lines.findIndex((c) => rowId(c) === focus.id);
+  const focused = found >= 0 ? found : Math.max(0, Math.min(focus.at, lines.length - 1)); // gone: the one that took its place
+  const focusedId = lines[focused] ? rowId(lines[focused]!) : null;
   useEffect(() => { if (focusedId) setFocus({ id: focusedId, at: focused }); }, [focusedId, focused]);
-  const setFocused = (to: (f: number) => number) => { const at = to(focused); setFocus({ id: items[at] ? rowId(items[at]!) : null, at }); };
+  const setFocused = (to: (f: number) => number) => { const at = to(focused); setFocus({ id: lines[at] ? rowId(lines[at]!) : null, at }); };
   // The last page was emptied: the one before it, not "nothing here" (BUG-617).
   const emptied = cursors.length > 1 && !page.isPlaceholderData && page.data?.items.length === 0;
   useEffect(() => { if (emptied) setCursors((c) => (c.length > 1 ? c.slice(0, -1) : c)); }, [emptied, cursors.length]);
@@ -258,9 +259,9 @@ export function ConversationList({ scope, systemKey, labels, title, openThreadId
     void run(action, ids);
   };
   useShortcuts({
-    next: () => setFocused((f) => Math.max(0, Math.min(f + 1, items.length - 1))),
+    next: () => setFocused((f) => Math.max(0, Math.min(f + 1, lines.length - 1))),
     prev: () => setFocused((f) => Math.max(f - 1, 0)),
-    open: () => { const c = items[focused]; if (c) onOpen(c.threadId, c.latestMessageId, c.messageId); },
+    open: () => { const c = lines[focused]; if (c) onOpen(c.threadId, c.latestMessageId, c.messageId); },
     select: () => { if (focusedId) setSelected((s) => { const n = new Set(s); if (n.has(focusedId)) n.delete(focusedId); else n.add(focusedId); return n; }); },
     selectAll: () => setSelected(new Set(items.map(rowId))),
     markAllRead,
@@ -278,7 +279,7 @@ export function ConversationList({ scope, systemKey, labels, title, openThreadId
     archive: () => act1("archive"),
     trash: () => act1("trash"),
     spam: () => act1("spam"),
-    star: () => act1(items[focused]?.starred && sel.length === 0 ? "unstar" : "star"),
+    star: () => act1(lines[focused]?.starred && sel.length === 0 ? "unstar" : "star"),
     important: () => act1("important"),
     notImportant: () => act1("notImportant"),
     markRead: () => act1("markRead"),
@@ -400,7 +401,9 @@ export function ConversationList({ scope, systemKey, labels, title, openThreadId
     <Row
       key={rowId(c)}
       c={c}
-      focused={i >= 0 && i === focused && (settings?.keyboardShortcuts ?? false)}
+      focused={i === focused && (settings?.keyboardShortcuts ?? false)}
+      // Clicked, or reached with Tab: the shortcuts are about this row, not still about the first one.
+      onFocus={() => setFocused(() => i)}
       open={c.threadId === openThreadId && (!c.messageId || !openMessageId || c.messageId === openMessageId)}
       checked={selected.has(rowId(c))}
       onCheck={(v) => setSelected((s) => { const n = new Set(s); if (v) n.add(rowId(c)); else n.delete(rowId(c)); return n; })}
@@ -442,7 +445,7 @@ export function ConversationList({ scope, systemKey, labels, title, openThreadId
           {cursors.length === 1 && pinned.length > 0 && (
             <>
               <li className="bm-group-hdr" role="presentation"><span role="heading" aria-level={3}><PushpinOutlined /> {t("mail.group.pinned")}</span></li>
-              {pinned.map((c) => rowFor(c, -1))}
+              {pinned.map(rowFor)}
             </>
           )}
           {items.map((c, i) => {
@@ -454,7 +457,7 @@ export function ConversationList({ scope, systemKey, labels, title, openThreadId
             return (
             <Fragment key={rowId(c)}>
             {group && group !== prev && <li className="bm-group-hdr" role="presentation"><span role="heading" aria-level={3}>{t(`mail.group.${group}`)}</span></li>}
-            {rowFor(c, i)}
+            {rowFor(c, i + lines.length - items.length)}
             </Fragment>
             );
           })}
@@ -514,6 +517,7 @@ interface RowProps {
   time: string;
   systemKey: string | null;
   focused: boolean;
+  onFocus: () => void;
   cards: boolean;
   /** Outlook View > Message preview: the first words of the text, and the attachment names, under the subject. */
   previewText: boolean;
@@ -524,7 +528,7 @@ interface RowProps {
   contextMenu: () => MenuProps;
 }
 
-function Row({ c, open, checked, onCheck, onOpen, onAction, labels, dragRows, myAddresses, time, systemKey, focused, cards, previewText, previewAttachments, hoverActions, onSnooze, contextMenu }: RowProps) {
+function Row({ c, open, checked, onCheck, onOpen, onAction, labels, dragRows, myAddresses, time, systemKey, focused, onFocus, cards, previewText, previewAttachments, hoverActions, onSnooze, contextMenu }: RowProps) {
   const { t } = useTranslation();
   const ref = useRef<HTMLLIElement>(null);
   // The keyboard cursor (j/k) is visible and keeps the row on screen.
@@ -536,6 +540,7 @@ function Row({ c, open, checked, onCheck, onOpen, onAction, labels, dragRows, my
     <Dropdown trigger={["contextMenu"]} rootClassName="bm-ctx-menu" menu={menu ?? { items: [] }} onOpenChange={(o) => { setMenu(o ? contextMenu() : null); if (o) keepOnScreen(); }}>
     <li
       ref={ref}
+      onFocus={onFocus}
       className={`bm-conv${unread ? " bm-unread" : ""}${open ? " bm-open" : ""}${checked ? " bm-checked" : ""}${focused ? " bm-kbd-focus" : ""}`}
       draggable
       onDragStart={(e) => {

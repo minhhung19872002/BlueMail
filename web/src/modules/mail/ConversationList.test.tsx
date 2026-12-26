@@ -58,10 +58,10 @@ describe("ConversationList with every conversation selected", () => {
     expect(post.mock.calls).toEqual([["/api/v1/mail/bulk-jobs", expect.objectContaining({ action: "trash", scopeLabelId: "inbox" })]]);
   }, 30_000);
 
-  const show = (state: { items: ReturnType<typeof conversation>[]; second?: ReturnType<typeof conversation>[] }, systemKey = "INBOX", openThread: string | null = null) => {
+  const show = (state: { items: ReturnType<typeof conversation>[]; second?: ReturnType<typeof conversation>[]; pinned?: ReturnType<typeof conversation>[] }, systemKey = "INBOX", openThread: string | null = null) => {
     vi.spyOn(api, "get").mockImplementation((async (path: string) => {
       if (!path.startsWith("/api/v1/mail/conversations")) return null;
-      if (path.includes("pinned")) return { items: [], nextCursor: null, total: 0, totalExact: true, sort: "date" };
+      if (path.includes("pinned")) return { items: state.pinned ?? [], nextCursor: null, total: 0, totalExact: true, sort: "date" };
       const page2 = path.includes("cursor=c");
       return { items: page2 ? state.second ?? [] : state.items, nextCursor: !page2 && state.second?.length ? "c" : null, total: state.items.length + (state.second?.length ?? 0), totalExact: true, sort: "date" };
     }) as typeof api.get);
@@ -147,6 +147,22 @@ describe("ConversationList with every conversation selected", () => {
     fireEvent.click(await screen.findByText("Select all 3,400 conversations in this list"));
     fireEvent.click(within(screen.getByLabelText("Conversation actions")).getByLabelText("Delete"));
     await waitFor(() => expect(post).toHaveBeenCalledWith("/api/v1/mail/bulk-jobs", expect.objectContaining({ action: "trash", messagesOnly: true })));
+  }, 30_000);
+
+  it("a shortcut acts on the row last clicked or reached with Tab, not on the first one", async () => {
+    const { post } = show({ items: [1, 2, 3].map(conversation) });
+    const row = (await screen.findByText("Subject 3")).closest("button")!;
+    reactAct(() => row.focus());
+    reactAct(() => { sendCommand("trash"); });
+    await waitFor(() => expect(post).toHaveBeenCalledWith("/api/v1/mail/actions", expect.objectContaining({ action: "trash", threadIds: ["t3"] })));
+  }, 30_000);
+
+  it("and on a pinned one, when that is where the keyboard is", async () => {
+    const { post } = show({ items: [1, 2].map(conversation), pinned: [{ ...conversation(9), pinned: true }] });
+    const row = (await screen.findByText("Subject 9")).closest("button")!;
+    reactAct(() => row.focus());
+    reactAct(() => { sendCommand("archive"); });
+    await waitFor(() => expect(post).toHaveBeenCalledWith("/api/v1/mail/actions", expect.objectContaining({ action: "archive", threadIds: ["t9"] })));
   }, 30_000);
 
   it("a shortcut acts on the ticked conversations although another one is open beside the list", async () => {
