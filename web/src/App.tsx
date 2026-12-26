@@ -17,6 +17,7 @@ import { MeContext } from "./session";
 import { startWeekOn } from "./picker";
 import { AppShell } from "./layout/AppShell";
 import { ProfileFailure } from "./layout/ProfileFailure";
+import { IconNames } from "./layout/IconNames";
 import { UnhandledFailures } from "./layout/UnhandledFailures";
 import { PartBoundary } from "./layout/PartBoundary";
 import { MailboxPage } from "./modules/mail/MailboxPage";
@@ -143,6 +144,7 @@ export function App() {
     <ConfigProvider theme={themeConfig} locale={antdLocales[lang] ?? enUS} direction={dir}>
       <AntApp>
         <UnhandledFailures />
+        <IconNames />
         <PartBoundary>
         <Suspense fallback={<Spin fullscreen />}>
         <Routes>

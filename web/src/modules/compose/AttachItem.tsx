@@ -1,6 +1,7 @@
 import { useState } from "react";
-import { Alert, Button, Empty, Input, List, Modal } from "antd";
+import { Alert, Button, Empty, List, Modal } from "antd";
 import { useQuery } from "@tanstack/react-query";
+import { SearchInput } from "../../SearchInput";
 import { useTranslation } from "react-i18next";
 import { apiFor } from "../../api/client";
 import { getThread, listConversations } from "../mail/mailApi";
@@ -35,7 +36,7 @@ export function AttachItem({ mailboxId, open, onClose, onPick }: { mailboxId: st
   };
   return (
     <Modal open={open} title={t("compose.attachItem.title")} onCancel={onClose} footer={null} destroyOnHidden width="min(560px, 96vw)">
-      <Input.Search allowClear autoFocus placeholder={t("compose.attachItem.search")} aria-label={t("compose.attachItem.search")} onSearch={setQ} />
+      <SearchInput autoFocus placeholder={t("compose.attachItem.search")} aria-label={t("compose.attachItem.search")} onSearch={setQ} />
       {found.isError && (
         <Alert type="warning" showIcon message={t("errors.loadList")} action={<Button size="small" onClick={() => void found.refetch()}>{t("common.retry")}</Button>} />
       )}

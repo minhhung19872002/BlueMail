@@ -437,6 +437,8 @@
     "revoked": "Đã đăng xuất thiết bị."
   },
   "common": {
+    "clear": "Xoá chữ đã gõ",
+    "search": "Tìm",
     "retry": "Thử lại",
     "actions": "Thao tác",
     "rangeOfTotal": "{from, number}–{to, number} trên {total, number}",

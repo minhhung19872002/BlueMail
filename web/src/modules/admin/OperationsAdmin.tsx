@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { App, Button, DatePicker, Descriptions, Drawer, Input, Segmented, Select, Space, Statistic, Table, Tag, Typography } from "antd";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { SearchInput } from "../../SearchInput";
 import { useTranslation } from "react-i18next";
 import type { Dayjs } from "dayjs";
 import { ApiError } from "../../api/client";
@@ -170,7 +171,7 @@ function Suppressions() {
   usePageInRange(items.data, page, 50, setPage);
   return (
     <>
-      <Input.Search placeholder={t("admin.suppressions.search")} aria-label={t("admin.suppressions.search")} allowClear onSearch={(v) => { setSearch(v); setPage(1); }} />
+      <SearchInput placeholder={t("admin.suppressions.search")} aria-label={t("admin.suppressions.search")} onSearch={(v) => { setSearch(v); setPage(1); }} />
       <Table rowKey="id" size="small" loading={items.isPending} dataSource={items.data?.items ?? []} scroll={{ x: true }}
         pagination={{ current: page, pageSize: 50, total: items.data?.total ?? 0, onChange: setPage }}
         columns={[

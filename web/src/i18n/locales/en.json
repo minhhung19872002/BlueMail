@@ -437,6 +437,8 @@
     "revoked": "The device was signed out."
   },
   "common": {
+    "clear": "Clear",
+    "search": "Search",
     "retry": "Try again",
     "actions": "Actions",
     "rangeOfTotal": "{from, number}–{to, number} of {total, number}",

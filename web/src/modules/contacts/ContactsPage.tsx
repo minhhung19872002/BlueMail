@@ -2,6 +2,7 @@ import { useEffect, useState, useRef } from "react";
 import { App, Avatar, Button, Checkbox, DatePicker, Dropdown, Empty, Input, List, Modal, Pagination, Select, Space, Tabs, Tag, Typography, Upload } from "antd";
 import { CalendarOutlined, ContactsOutlined, DeleteOutlined, DownloadOutlined, EditOutlined, FlagOutlined, MailOutlined, MergeCellsOutlined, MinusCircleOutlined, PlusOutlined, TeamOutlined, UploadOutlined, UserOutlined, StarFilled, StarOutlined, SearchOutlined } from "@ant-design/icons";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { SearchInput } from "../../SearchInput";
 import { useTranslation } from "react-i18next";
 import { ApiError } from "../../api/client";
 import { pickerToday } from "../../picker";
@@ -123,7 +124,7 @@ function ContactList({ other, favorites = false }: { other: boolean; favorites?:
   return (
     <>
       <Space wrap className="bm-contacts-bar">
-        <Input.Search allowClear defaultValue={q} placeholder={t("contacts.search")} aria-label={t("contacts.search")} onSearch={(v) => { setQ(v); setPage(1); }} />
+        <SearchInput defaultValue={q} placeholder={t("contacts.search")} aria-label={t("contacts.search")} onSearch={(v) => { setQ(v); setPage(1); }} />
         {!other && (shares.data?.withMe.length ?? 0) > 0 && (
           <Select className="bm-filter-select" value={owner ?? ""} onChange={(v: string) => { setOwner(v || null); setPage(1); }} aria-label={t("contacts.share.of")}
             options={[{ value: "", label: t("contacts.share.mine") }, ...(shares.data?.withMe ?? []).map((s) => ({ value: s.userId, label: t("contacts.share.theirs", { name: s.name }) }))]} />
@@ -342,7 +343,7 @@ function Directory() {
   const dir = useQuery({ queryKey: ["directory", q], queryFn: () => contactsApi.directory(q) });
   return (
     <>
-      <Input.Search allowClear placeholder={t("contacts.searchDirectory")} aria-label={t("contacts.searchDirectory")} onSearch={setQ} className="bm-contacts-bar" />
+      <SearchInput placeholder={t("contacts.searchDirectory")} aria-label={t("contacts.searchDirectory")} onSearch={setQ} className="bm-contacts-bar" />
       {dir.data && dir.data.length === 0 && <Empty description={t("contacts.noneDirectory")} />}
       {(Object.entries(DirectoryCaps) as [keyof typeof DirectoryCaps, number][]).some(([kind, cap]) => (dir.data ?? []).filter((e) => e.kind === kind).length >= cap)
         && <Typography.Paragraph type="secondary">{t("contacts.directoryCut")}</Typography.Paragraph>}

@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { Alert, Input, Space, Table, Tag, Typography } from "antd";
+import { Alert, Space, Table, Tag, Typography } from "antd";
 import { useQuery } from "@tanstack/react-query";
 import { BlueIdPortalNotice } from "../../auth/BlueIdPortalNotice";
+import { SearchInput } from "../../SearchInput";
 import { useTranslation } from "react-i18next";
 import { api, ApiError } from "../../api/client";
 import { type AdminUser, type Paged } from "../../api/types";
@@ -52,8 +53,7 @@ export function UsersPage() {
     <section aria-labelledby="users-title">
       <Space style={{ inlineSize: "100%", justifyContent: "space-between" }} wrap>
         <Typography.Title level={4} id="users-title">{t("adminUsers.title")}</Typography.Title>
-        <Input.Search
-          allowClear
+        <SearchInput
           placeholder={t("adminUsers.search")}
           aria-label={t("adminUsers.search")}
           onSearch={(v) => {
