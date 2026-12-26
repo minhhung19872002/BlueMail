@@ -7,6 +7,7 @@ import type { Dayjs } from "dayjs";
 import { ApiError } from "../../api/client";
 import { dateTime, number } from "../../format";
 import { useCan, useUserFormat } from "../../session";
+import { rowOpener } from "../../rowOpener";
 import { dayEnd, dayStart } from "../../picker";
 import { AdminPermission, adminApi, type QueueItem, type TraceRow } from "./adminApi";
 import { SendingLocks } from "./SendingAdmin";
@@ -58,7 +59,7 @@ function Trace() {
         <Button type="primary" onClick={search}>{t("admin.trace.search")}</Button>
       </Space>
       <Table<TraceRow> rowKey="id" size="small" loading={rows.isPending} dataSource={rows.data?.items ?? []} scroll={{ x: true }}
-        onRow={(r) => ({ onClick: () => setOpen(r.id), style: { cursor: "pointer" } })}
+        onRow={(r) => rowOpener(() => setOpen(r.id))}
         pagination={{ current: page, pageSize: 50, total: rows.data?.total ?? 0, onChange: setPage,
           showTotal: (total, range) => t("common.rangeOfTotal", { from: range[0], to: range[1], total }) }}
         columns={[

@@ -7,6 +7,7 @@ import { ApiError } from "../../api/client";
 import { adminApi, type PolicyValue, type RoutingRule } from "./adminApi";
 import { useOnce } from "../../useOnce";
 import { useAsk } from "../../useAsk";
+import { rowOpener } from "../../rowOpener";
 import { withChange } from "../settings/settingsApi";
 
 /** Policies by tenant and org unit, routing rules, inbox category rules (PROMPT 7.4). */
@@ -118,7 +119,7 @@ function RoutingRules() {
         }}>{t("admin.routing.new")}</Button>
       </Space>
       <Table<RoutingRule> rowKey="id" size="small" pagination={false} loading={rules.isPending} dataSource={rules.data ?? []} scroll={{ x: true }}
-        onRow={(r) => ({ onClick: () => { form.resetFields(); form.setFieldsValue(r); setEditing(r); }, style: { cursor: "pointer" } })}
+        onRow={(r) => rowOpener(() => { form.resetFields(); form.setFieldsValue(r); setEditing(r); })}
         columns={[
           { title: t("admin.routing.name"), render: (_, r) => <span dir="auto">{r.name}</span> },
           { title: t("admin.routing.direction"), render: (_, r) => t(`admin.routing.dir.${r.direction}`) },

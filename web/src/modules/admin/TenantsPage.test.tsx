@@ -83,3 +83,15 @@ it("what is being typed stays when the figures of the organisation are read agai
   await screen.findByText(/77 received/, {}, { timeout: 5000 });
   expect((screen.getByLabelText(en.adminTenants.name) as HTMLInputElement).value).toBe("Acme Group");
 }, 30_000);
+
+it("an organisation opens with Tab and Enter, not only with a click", async () => {
+  vi.spyOn(api, "get").mockImplementation((async (path: string) => (path.endsWith("/tenants/t1") ? new Promise(() => undefined) : { items: [tenant], total: 1 })) as typeof api.get);
+  page();
+  const row = (await screen.findByText("Acme")).closest("tr")!;
+  row.focus();
+  expect(document.activeElement).toBe(row);
+  fireEvent.keyDown(screen.getByText(en.adminTenants.suspend), { key: "Enter" }); // a button of the row is not the row
+  expect(document.querySelector(".ant-drawer")).toBeNull();
+  fireEvent.keyDown(row, { key: "Enter" });
+  await waitFor(() => expect(document.querySelector(".ant-drawer")).toBeTruthy());
+}, 30_000);

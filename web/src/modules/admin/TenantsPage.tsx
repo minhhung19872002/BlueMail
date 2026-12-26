@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 import { api, ApiError } from "../../api/client";
 import { Permission, type Paged, type Tenant } from "../../api/types";
 import { useCan } from "../../session";
+import { rowOpener } from "../../rowOpener";
 import { TenantDrawer } from "./TenantDrawer";
 import { useAsk } from "../../useAsk";
 
@@ -53,7 +54,7 @@ export function TenantsPage() {
         loading={tenants.isPending}
         dataSource={tenants.data?.items ?? []}
         scroll={{ x: true }}
-        onRow={(x) => ({ onClick: () => setOpen(x.id), style: { cursor: "pointer" } })}
+        onRow={(x) => rowOpener(() => setOpen(x.id))}
         pagination={{
           current: page,
           pageSize: 50,

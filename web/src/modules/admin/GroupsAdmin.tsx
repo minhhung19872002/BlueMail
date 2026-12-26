@@ -6,6 +6,7 @@ import { useTranslation } from "react-i18next";
 import { BlueIdPortalNotice } from "../../auth/BlueIdPortalNotice";
 import { ApiError } from "../../api/client";
 import { useCan } from "../../session";
+import { rowOpener } from "../../rowOpener";
 import { AdminPermission, adminApi, type Group, type Room, type SharedMailbox } from "./adminApi";
 import { UserPicker } from "./UserPicker";
 import { useOnce } from "../../useOnce";
@@ -33,7 +34,7 @@ export function GroupsAdmin() {
         {canEdit && <Button icon={<PlusOutlined />} onClick={() => setEditing("new")}>{t("admin.groups.new")}</Button>}
       </Space>
       <Table<Group> rowKey="id" size="small" pagination={false} loading={groups.isPending} dataSource={groups.data ?? []} scroll={{ x: true }}
-        onRow={(g) => ({ onClick: () => setEditing(g), style: { cursor: "pointer" } })}
+        onRow={(g) => rowOpener(() => setEditing(g))}
         columns={[
           { title: t("admin.groups.email"), dataIndex: "email" },
           { title: t("admin.groups.name"), render: (_, g) => <span dir="auto">{g.name}</span> },
@@ -45,7 +46,7 @@ export function GroupsAdmin() {
       <Typography.Title level={5}>{t("admin.shared.title")}</Typography.Title>
       <BlueIdPortalNotice what="resources" />
       <Table<SharedMailbox> rowKey="id" size="small" pagination={false} loading={shared.isPending} dataSource={shared.data ?? []}
-        onRow={(s) => ({ onClick: () => setSharedOpen(s), style: { cursor: "pointer" } })}
+        onRow={(s) => rowOpener(() => setSharedOpen(s))}
         columns={[
           { title: t("admin.groups.email"), dataIndex: "email" },
           { title: t("admin.groups.name"), dataIndex: "name" },

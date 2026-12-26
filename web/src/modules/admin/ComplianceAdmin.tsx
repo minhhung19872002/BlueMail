@@ -6,6 +6,7 @@ import { useTranslation } from "react-i18next";
 import { api } from "../../api/client";
 import { dateTime, number } from "../../format";
 import { useCan, useUserFormat } from "../../session";
+import { rowOpener } from "../../rowOpener";
 import { errorText, ExportsTable, ImapImportForm, ImportJobsTable, migrationApi, type DataExport, type M365App } from "../settings/importExport";
 import { AdminPermission, adminApi } from "./adminApi";
 import { CloudMigration } from "./CloudMigration";
@@ -129,7 +130,7 @@ function Retention() {
       {canEdit && <Button icon={<PlusOutlined />} onClick={() => { const r = { action: "DELETE_AFTER" as const, days: 365, isEnabled: true }; form.resetFields(); form.setFieldsValue(r); setEditing(r); }}>
         {t("compliance.newRule")}</Button>}
       <Table<Rule> rowKey="id" size="small" loading={rules.isPending} dataSource={rules.data ?? []} pagination={false} scroll={{ x: true }}
-        onRow={(r) => ({ onClick: () => { if (canEdit) { form.resetFields(); form.setFieldsValue(r); setEditing(r); } }, style: { cursor: canEdit ? "pointer" : undefined } })}
+        onRow={(r) => (canEdit ? rowOpener(() => { form.resetFields(); form.setFieldsValue(r); setEditing(r); }) : {})}
         columns={[
           { title: t("compliance.name"), dataIndex: "name" },
           { title: t("compliance.action"), render: (_, r) => t(`compliance.actions.${r.action}`, { days: r.days }) },

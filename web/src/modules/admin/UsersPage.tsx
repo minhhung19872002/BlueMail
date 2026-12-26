@@ -9,6 +9,7 @@ import { api, ApiError } from "../../api/client";
 import { type AdminUser, type Paged } from "../../api/types";
 import { dateTime } from "../../format";
 import { useUserFormat } from "../../session";
+import { rowOpener } from "../../rowOpener";
 import { UserDrawer } from "./UserAdminParts";
 
 // People come from BlueID (docs/13): creating, suspending and deleting them happens in the BlueID portal; here the mail side
@@ -69,7 +70,7 @@ export function UsersPage() {
         loading={users.isPending}
         dataSource={users.data?.items ?? []}
         scroll={{ x: true }}
-        onRow={(u) => ({ onClick: () => setOpenUser(u.id), style: { cursor: "pointer" } })}
+        onRow={(u) => rowOpener(() => setOpenUser(u.id))}
         pagination={{
           current: page,
           pageSize,

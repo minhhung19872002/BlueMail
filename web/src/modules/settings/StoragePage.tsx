@@ -6,6 +6,7 @@ import { api, ApiError } from "../../api/client";
 import { getBulkJob, mailKeys, startBulkJob, type BulkJob } from "../mail/mailApi";
 import { bytes, number } from "../../format";
 import { useMe } from "../../session";
+import { rowOpener } from "../../rowOpener";
 
 interface FolderUsage {
   labelId: string;
@@ -90,7 +91,7 @@ export function StoragePage() {
       <Typography.Title level={5} className="bm-mt-8">{t("storage.largest")}</Typography.Title>
       <Button onClick={() => navigate(`/mail/search?q=${encodeURIComponent("larger:5M")}`)}>{t("storage.findLarge")}</Button>
       <Table<LargeMessage> rowKey="messageId" size="small" pagination={false} dataSource={s.largest} scroll={{ x: true }} className="bm-mt-8"
-        onRow={(m) => ({ onClick: () => navigate(`/mail/all?t=${m.threadId}`), style: { cursor: "pointer" } })}
+        onRow={(m) => rowOpener(() => navigate(`/mail/all?t=${m.threadId}`))}
         columns={[
           { title: t("storage.subject"), render: (_, m) => <span dir="auto">{m.subject ?? t("mail.noSubject")}</span> },
           { title: t("storage.from"), render: (_, m) => <span dir="auto">{m.from ?? ""}</span> },

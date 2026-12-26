@@ -8,6 +8,7 @@ import dayjs from "dayjs";
 import { api, ApiError } from "../../api/client";
 import { date, dateTime } from "../../format";
 import { useUserFormat } from "../../session";
+import { rowOpener } from "../../rowOpener";
 import { dayStart, pickerToday } from "../../picker";
 
 // Moving the organisation from Microsoft 365 or Google Workspace (docs/00 D45): read-only connections, batches of people,
@@ -249,7 +250,7 @@ function Batches() {
         <Button type="primary" icon={<PlusOutlined />} onClick={() => setCreating(true)}>{t("cloudMigration.newBatch")}</Button>
       </Space>
       <Table<Batch> rowKey="id" size="small" loading={list.isPending} dataSource={list.data ?? []} pagination={{ pageSize: 20, hideOnSinglePage: true }} scroll={{ x: 720 }}
-        locale={{ emptyText: t("cloudMigration.noBatches") }} onRow={(b) => ({ onClick: () => setOpen(b.id), className: "bm-clickable" })}
+        locale={{ emptyText: t("cloudMigration.noBatches") }} onRow={(b) => rowOpener(() => setOpen(b.id))}
         columns={[
           { title: t("cloudMigration.name"), render: (_, b) => <Space direction="vertical" size={0}><Typography.Text strong>{b.name}</Typography.Text>
             <Typography.Text type="secondary">{b.workloads.map((w) => t(`cloudMigration.workload.${w}`)).join(", ")}</Typography.Text></Space> },

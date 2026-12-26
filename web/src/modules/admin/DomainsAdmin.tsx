@@ -6,6 +6,7 @@ import { useTranslation } from "react-i18next";
 import { ApiError } from "../../api/client";
 import { dateTime } from "../../format";
 import { useCan, useUserFormat } from "../../session";
+import { rowOpener } from "../../rowOpener";
 import { AdminPermission, adminApi, type DnsRecordCheck, type Domain, type MailRouting } from "./adminApi";
 
 const stateColor: Record<DnsRecordCheck["state"], string> = { OK: "green", MISSING: "red", WRONG: "orange", UNKNOWN: "default" };
@@ -48,7 +49,7 @@ export function DomainsAdmin() {
         </Space.Compact>
       )}
       <Table<Domain> scroll={{ x: "max-content" }} rowKey="id" size="small" pagination={false} dataSource={domains.data ?? []} loading={domains.isPending}
-        onRow={(d) => ({ onClick: () => setOpen(d.id), style: { cursor: "pointer" } })}
+        onRow={(d) => rowOpener(() => setOpen(d.id))}
         columns={[
           { title: t("admin.domains.domain"), render: (_, d) => <Space>{d.domain}{d.isPrimary && <Tag color="blue">{t("admin.domains.primary")}</Tag>}{d.aliasOf && <Tag>{t("admin.domains.aliasTag", { of: d.aliasOf })}</Tag>}{d.mailRouting === "INTERNAL_RELAY" && <Tag color="purple">{t("admin.domains.relayTag")}</Tag>}</Space> },
           { title: t("admin.domains.verified"), render: (_, d) => (d.verified ? <Tag color="green">{t("admin.domains.yes")}</Tag> : <Tag color="red">{t("admin.domains.no")}</Tag>) },
