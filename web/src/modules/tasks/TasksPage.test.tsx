@@ -126,3 +126,8 @@ describe("TasksPage", () => {
     expect(screen.getByText(/Only the newest 1 of 180/)).toBeTruthy();
   }, 30_000);
 });
+
+it("shows when it reminds like every other time, not as a code (2026-12-31 09:00)", async () => {
+  await open([{ ...task, reminderAt: "2026-12-31T09:00:00Z" }]);
+  expect((await screen.findByText(/Dec 31, 2026/)).textContent).toMatch(/9:00\sAM/);
+}, 30_000);

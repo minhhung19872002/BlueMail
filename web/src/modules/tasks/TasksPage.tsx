@@ -7,6 +7,7 @@ import { useNavigate } from "react-router-dom";
 import dayjs from "dayjs";
 import { fromPicker, toPicker } from "../../picker";
 import { ApiError } from "../../api/client";
+import { dateTime } from "../../format";
 import { useUserFormat } from "../../session";
 import { dueState, formatRepeat, changesOf, parseRepeat, stepsLabel, taskKeys, tasksApi, taskRecurrences, type RepeatRule, type TaskItem, type TaskRecurrence, type TaskStep, type TaskView, type TaskStatus, taskStatuses } from "./tasksApi";
 import { RepeatEditor, useRepeatLabel } from "./RepeatEditor";
@@ -88,7 +89,7 @@ export function TasksPage() {
                     {task.recurrence && <Tag icon={<RetweetOutlined />}>{repeatLabel(task.recurrence)}</Tag>}
                     {!task.completedAt && task.status && task.status !== "NOT_STARTED" && <Tag color="processing">{t(`tasks.status.${task.status}`)}{task.percentComplete ? ` · ${task.percentComplete}%` : ""}</Tag>}
                     {stepsLabel(task.steps) && <Tag icon={<OrderedListOutlined />} aria-label={t("tasks.steps.progress", { done: task.steps.filter((x) => x.done).length, total: task.steps.length })}>{stepsLabel(task.steps)}</Tag>}
-                    {task.reminderAt && !task.completedAt && <Tag icon={<BellOutlined />}>{toPicker(task.reminderAt, fmt.timeZone).format("YYYY-MM-DD HH:mm")}</Tag>}
+                    {task.reminderAt && !task.completedAt && <Tag icon={<BellOutlined />}>{dateTime(task.reminderAt, fmt)}</Tag>}
                     {task.notes && <span className="bm-muted">{t("tasks.hasNotes")}</span>}
                   </span>
                 </button>
