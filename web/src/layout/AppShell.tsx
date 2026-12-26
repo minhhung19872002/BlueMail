@@ -14,7 +14,7 @@ import { failureText } from "../api/failure";
 import type { Labels } from "../api/types";
 import { useSignOut } from "./useSignOut";
 import { FeedbackDialog, feedbackEvent } from "./FeedbackDialog";
-import { bytes } from "../format";
+import { bytes, number } from "../format";
 import { countFor, labelPalette, systemViews, userLabels } from "../modules/mail/labels";
 import { act, createLabel, deleteLabel, mailKeys, type Rows } from "../modules/mail/mailApi";
 import { dragType } from "../modules/mail/ConversationList";
@@ -181,7 +181,7 @@ export function AppShell() {
           label: (
             <span className="bm-nav-item">
               <span className="bm-nav-label">{sf.name}</span>
-              {n > 0 && <span className="bm-nav-count">{n}</span>}
+              {n > 0 && <span className="bm-nav-count">{number(n, me.locale)}</span>}
               {favButton(key, sf.name)}
             </span>
           ),
@@ -197,7 +197,7 @@ export function AppShell() {
         label: (
           <span className="bm-nav-item">
             <span className="bm-nav-label">{name}</span>
-            {n > 0 && <span className="bm-nav-count">{n}</span>}
+            {n > 0 && <span className="bm-nav-count">{number(n, me.locale)}</span>}
             {favButton(key, name)}
           </span>
         ),
@@ -213,7 +213,7 @@ export function AppShell() {
         label: (
           <span className="bm-nav-item" {...(target && dropTargets.has(v.systemKey ?? "") ? drop(target.id, true) : {})}>
             <span>{t(v.i18nKey)}</span>
-            {n > 0 && <span className="bm-nav-count" aria-label={t("labels.unreadCount", { count: n })}>{n}</span>}
+            {n > 0 && <span className="bm-nav-count" aria-label={t("labels.unreadCount", { count: n })}>{number(n, me.locale)}</span>}
             {favButton(`/mail/${v.route}`, t(v.i18nKey))}
           </span>
         ),
@@ -239,7 +239,7 @@ export function AppShell() {
         <span className="bm-nav-item" {...drop(l.id, false)}>
           <span className="bm-label-dot" style={l.colorBg ? { background: l.colorBg } : undefined} aria-hidden />
           <span className="bm-nav-label">{l.name}</span>
-          {l.unread > 0 && <span className="bm-nav-count">{l.unread}</span>}
+          {l.unread > 0 && <span className="bm-nav-count">{number(l.unread, me.locale)}</span>}
           {favButton(`/mail/label/${l.id}`, l.name)}
           <Button size="small" type="text" className="bm-nav-del" icon={<DeleteOutlined />} aria-label={t("mail.deleteLabelTitle", { name: l.name })}
             onClick={(e) => { e.stopPropagation(); confirmDelete(l.id, l.name); }} />
@@ -267,7 +267,7 @@ export function AppShell() {
         label: (
           <span className="bm-nav-item" title={f.query}>
             <span className="bm-nav-label">{f.name}</span>
-            {n > 0 && <span className="bm-nav-count" aria-label={t("labels.unreadCount", { count: n })}>{n}</span>}
+            {n > 0 && <span className="bm-nav-count" aria-label={t("labels.unreadCount", { count: n })}>{number(n, me.locale)}</span>}
             {favButton(searchFolderPath(f.id), f.name)}
             <Button size="small" type="text" className="bm-nav-del" icon={<DeleteOutlined />} aria-label={t("mail.searchFolders.delete", { name: f.name })}
               onClick={(e) => { e.stopPropagation(); confirmDeleteFolder(f.id, f.name); }} />
