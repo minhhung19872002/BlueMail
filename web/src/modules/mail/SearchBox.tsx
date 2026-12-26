@@ -38,6 +38,7 @@ export function SearchBox() {
   const [recent, setRecent] = useState<string[]>([]);
   const [contacts, setContacts] = useState<Suggestion[]>([]);
   const timer = useRef<number>(undefined);
+  const chosen = useRef(false);
   useEffect(() => setRecent(mailboxId ? readRecent(mailboxId) : []), [mailboxId]);
   useEffect(() => () => window.clearTimeout(timer.current), []);
   const onType = (q: string) => {
@@ -121,7 +122,14 @@ export function SearchBox() {
         value={text}
         onSearch={onType}
         onChange={(v: string) => setText(v.replace(suggested, ""))}
-        onSelect={(_, o) => { const q = (o as { query: string }).query; setText(q); go(q); }}
+        onInputKeyDown={(e) => {
+          if (e.key !== "Enter" || e.nativeEvent.isComposing) return;
+          // An open list keeps Enter from the form also when no suggestion is chosen.
+          e.preventDefault();
+          chosen.current = false;
+          queueMicrotask(() => { if (!chosen.current) go(text); });
+        }}
+        onSelect={(_, o) => { chosen.current = true; const q = (o as { query: string }).query; setText(q); go(q); }}
         options={suggestions.map((s) => ({
           value: suggested + s.query,
           query: s.query,
