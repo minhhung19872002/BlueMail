@@ -20,6 +20,20 @@
 - Sau BUG-250..258: fuzz `smtp` 60 giây (seed 20261221), `imap` và `dkim` 90 giây (seed 20261222) sạch; interop DKIM với dkimpy 10/10.
 - Fuzz 17 đích × 240 giây với seed 20261221 sạch (2026-12-21, sau BUG-360..366, gồm MX đổi thứ tự feedback).
 - Fuzz 17 đích × 30 giây với seed 20261220 sạch (2026-12-20); e2e đủ bộ (trừ org-apps, migration-real) xanh ở 1366/375 px sau react-router 7.
+- BUG-861: thấy rõ vị trí khi dùng bàn phím.
+- BUG-860: chữ dài và cỡ chữ lớn không làm tràn trang.
+- BUG-859: sự kiện ngắn không hiện nửa dòng chữ.
+- BUG-858: chấm màu và dấu xoá nhãn hiện đúng.
+- BUG-857: nút của tệp đính kèm không đè nhau.
+- BUG-856: menu và bộ chọn ngày nằm trong màn hình điện thoại.
+- BUG-855: thư thu nhỏ trên điện thoại không còn biến mất.
+- BUG-854: ngày hôm nay đọc được ở chế độ tối.
+- BUG-853: ô chọn hàng đợi có tên.
+- BUG-852: ô tìm kiếm nâng cao có tên.
+- BUG-851: sao góp ý có tên riêng.
+- BUG-850: hộp Giới thiệu theo chế độ tối.
+- BUG-849: các dấu màu theo đúng chế độ tối.
+- BUG-848: chữ đủ tương phản ở chế độ sáng và tối.
 - BUG-847: danh sách chính sách không ghi đè người khác.
 - BUG-846: quy tắc lưu giữ không còn hiện dấu ba chấm.
 - BUG-845: sửa câu số ít tiếng Anh.
