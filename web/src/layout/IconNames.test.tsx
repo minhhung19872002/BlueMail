@@ -1,5 +1,5 @@
-import { render, screen } from "@testing-library/react";
-import { Button, ConfigProvider, Pagination } from "antd";
+import { act as reactAct, render, screen } from "@testing-library/react";
+import { Button, ConfigProvider, InputNumber, Modal, Pagination, Segmented } from "antd";
 import vietnamese from "antd/locale/vi_VN";
 import { PlusOutlined, StarFilled } from "@ant-design/icons";
 import { expect, it } from "vitest";
@@ -31,4 +31,15 @@ it("the arrows of a list of pages say what they do", async () => {
   render(<ConfigProvider locale={vietnamese}><IconNames /><Pagination total={90} current={2} /></ConfigProvider>);
   expect(await screen.findByRole("button", { name: "Trang Trước" })).toBeTruthy();
   expect(screen.getByRole("button", { name: "Trang Kế" })).toBeTruthy();
+});
+
+it("the names antd writes itself follow the language, also when it changes", async () => {
+  await i18n.changeLanguage("vi");
+  render(<><IconNames /><Modal open title="x"><InputNumber /><Segmented options={["a", "b"]} /></Modal></>);
+  expect(await screen.findByRole("button", { name: "Đóng" })).toBeTruthy();
+  expect(screen.getByLabelText("Tăng")).toBeTruthy();
+  expect(screen.getByRole("radiogroup", { name: "Lựa chọn" })).toBeTruthy();
+  await reactAct(async () => { await i18n.changeLanguage("en"); });
+  expect(await screen.findByRole("button", { name: "Close" })).toBeTruthy();
+  expect(screen.getByLabelText("Increase")).toBeTruthy();
 });

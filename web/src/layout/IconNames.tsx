@@ -17,6 +17,16 @@ const nameButton = (button: Element | null, t: (key: string) => string) => {
   named.add(button);
 };
 
+/** English names antd writes itself, whatever the language of the page. */
+const antdNames: Record<string, string> = { Close: "common.close", "Increase Value": "common.increase", "Decrease Value": "common.decrease", "segmented control": "common.choices", to: "common.until" };
+const antdNamed = ".ant-modal-close[aria-label], .ant-input-number-handler[aria-label], .ant-segmented[aria-label], .ant-picker-range-separator [aria-label]";
+const translate = (e: Element, t: (key: string) => string) => {
+  const key = e.getAttribute("data-bm-name") ?? antdNames[e.getAttribute("aria-label")!];
+  if (!key) return;
+  e.setAttribute("data-bm-name", key); // to name it again when the language changes
+  e.setAttribute("aria-label", t(key));
+};
+
 /**
  * The icon library gives every icon its own English name, so "Tạo bộ lọc" was announced as "plus Tạo bộ lọc". What an icon means is said
  * by the text or the label of its button; the picture itself is decoration.
@@ -29,11 +39,15 @@ export function IconNames() {
       e.setAttribute("aria-hidden", "true");
       nameButton(e.closest("button, .ant-picker-clear"), t);
     };
-    const hide = (root: ParentNode) => root.querySelectorAll(".anticon[aria-label]").forEach(quiet);
+    const hide = (root: ParentNode) => {
+      root.querySelectorAll(".anticon[aria-label]").forEach(quiet);
+      root.querySelectorAll(antdNamed).forEach((e) => translate(e, t));
+    };
     hide(document);
     const seen = new MutationObserver((changes) => {
       for (const c of changes) for (const n of c.addedNodes) if (n instanceof Element) {
         if (n.matches(".anticon[aria-label]")) quiet(n);
+        if (n.matches(antdNamed)) translate(n, t);
         hide(n);
       }
     });

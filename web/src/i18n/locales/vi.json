@@ -437,6 +437,10 @@
     "revoked": "Đã đăng xuất thiết bị."
   },
   "common": {
+    "increase": "Tăng",
+    "decrease": "Giảm",
+    "choices": "Lựa chọn",
+    "until": "đến",
     "more": "Thêm lựa chọn",
     "clear": "Xoá chữ đã gõ",
     "search": "Tìm",
