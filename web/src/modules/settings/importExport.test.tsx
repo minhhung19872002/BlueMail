@@ -4,7 +4,7 @@ import { App } from "antd";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { api } from "../../api/client";
 import en from "../../i18n/locales/en.json";
-import { ImapImportForm } from "./importExport";
+import { ExportsTable, ImapImportForm, type DataExport } from "./importExport";
 import "../../i18n";
 import "../../testCleanup";
 
@@ -44,4 +44,11 @@ it("a test that ends after the form was changed says nothing about what is in it
   await act(async () => { done({ ok: true, error: null, folders: 3, messages: 5, gmail: false }); await new Promise((r) => setTimeout(r, 50)); });
   expect(document.querySelector(".ant-alert-success")).toBeNull();
   expect(screen.getByText(en.import.start).closest("button")!.disabled).toBe(true);
+}, 30_000);
+
+it("names an eDiscovery export as the server calls it", async () => {
+  // ExportKind.EDiscovery → EnumNames.ToUpperSnake: a "_" only after a small letter.
+  const row = { id: "e", kind: "EDISCOVERY", subject: null, query: null, format: "ZIP", status: "QUEUED", total: 0, done: 0, sizeBytes: 0, sha256: null, error: null, createdAt: "2026-12-01T00:00:00Z", finishedAt: null, expiresAt: null } as DataExport;
+  render(<QueryClientProvider client={new QueryClient()}><App><ExportsTable queryKey={["x"]} load={async () => [row]} /></App></QueryClientProvider>);
+  expect(await screen.findByText("eDiscovery")).toBeTruthy();
 }, 30_000);

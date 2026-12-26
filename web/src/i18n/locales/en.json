@@ -1948,7 +1948,7 @@
     "incomplete": "Not complete: see INCOMPLETE.txt in the file",
     "kinds": {
       "USER_DATA": "User data",
-      "E_DISCOVERY": "eDiscovery",
+      "EDISCOVERY": "eDiscovery",
       "TENANT": "Whole organisation"
     }
   },

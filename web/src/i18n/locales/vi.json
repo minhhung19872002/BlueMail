@@ -1948,7 +1948,7 @@
     "incomplete": "Chưa đầy đủ: xem INCOMPLETE.txt trong tệp",
     "kinds": {
       "USER_DATA": "Dữ liệu người dùng",
-      "E_DISCOVERY": "eDiscovery",
+      "EDISCOVERY": "eDiscovery",
       "TENANT": "Toàn tổ chức"
     }
   },
