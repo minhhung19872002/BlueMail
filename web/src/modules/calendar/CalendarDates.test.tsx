@@ -64,3 +64,20 @@ describe("an event of several days", () => {
     expect(document.querySelector(".ant-modal-body")!.textContent).toMatch(/16 March 2027.*09:00 – .*18 March 2027.*17:00/);
   }, 30_000);
 });
+
+describe("New event", () => {
+  it("is on the day that is open, not today", async () => {
+    open({});
+    fireEvent.click(await screen.findByText(en.calendar.views.day));
+    for (let i = 0; i < 5; i++) fireEvent.click(screen.getByLabelText(en.calendar.next));
+    fireEvent.click(screen.getByText(en.calendar.newEvent));
+    expect((await screen.findByLabelText<HTMLInputElement>(en.calendar.fields.start)).value).toBe("2027-03-20 11:00");
+  }, 30_000);
+
+  it("is today when today is in view", async () => {
+    open({});
+    fireEvent.click(await screen.findByText(en.calendar.views.month));
+    fireEvent.click(screen.getByText(en.calendar.newEvent));
+    expect((await screen.findByLabelText<HTMLInputElement>(en.calendar.fields.start)).value).toBe("2027-03-15 11:00");
+  }, 30_000);
+});

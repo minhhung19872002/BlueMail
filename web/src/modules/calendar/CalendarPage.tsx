@@ -100,12 +100,18 @@ export function CalendarPage() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [own.data, others.map((q) => q.dataUpdatedAt).join(), tz, JSON.stringify(formatting)]);
 
+  // Outlook: a new event is on the day being looked at, unless today is in view.
+  const newEvent = () => {
+    const next = dayjs().tz(tz).add(1, "hour").startOf("hour");
+    const today = dayjs().tz(tz).format("YYYY-MM-DD");
+    newAt(days.some((d) => d.format("YYYY-MM-DD") === today) ? next : dayjs.tz(`${anchor.format("YYYY-MM-DD")}T${next.format("HH:mm")}`, tz));
+  };
   const newAt = (start: Dayjs, allDay = false) => setEditing({ event: null, start, allDay });
 
   return (
     <section className="bm-cal" aria-labelledby="cal-title">
       <div className="bm-cal-toolbar" role="toolbar" aria-label={t("calendar.toolbar")}>
-        <Button type="primary" icon={<PlusOutlined />} onClick={() => newAt(dayjs().tz(tz).add(1, "hour").startOf("hour"))}>{t("calendar.newEvent")}</Button>
+        <Button type="primary" icon={<PlusOutlined />} onClick={newEvent}>{t("calendar.newEvent")}</Button>
         <Button onClick={() => setAnchor(dayjs().tz(tz))}>{t("calendar.today")}</Button>
         <Button type="text" icon={<LeftOutlined className="bm-flip-rtl" />} aria-label={t("calendar.previous")} onClick={() => setAnchor((a) => step(view, a, -1))} />
         <Button type="text" icon={<RightOutlined className="bm-flip-rtl" />} aria-label={t("calendar.next")} onClick={() => setAnchor((a) => step(view, a, 1))} />
