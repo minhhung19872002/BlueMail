@@ -245,8 +245,8 @@ body { background: var(--bm-bg); color: var(--bm-text); }
   .bm-compose { inline-size: 100vw; max-block-size: none; flex: 1; border-radius: 0; }
   .bm-compose-min { flex: 0; inline-size: 100vw; }
 }
-.bm-spam-plus { color: var(--ant-color-error, #cf1322); font-variant-numeric: tabular-nums; }
-.bm-spam-minus { color: var(--ant-color-success, #389e0d); font-variant-numeric: tabular-nums; }
+.bm-spam-plus { color: var(--bm-danger); font-variant-numeric: tabular-nums; }
+.bm-spam-minus { color: var(--bm-success); font-variant-numeric: tabular-nums; }
 .bm-spam-hint { margin-block-start: 12px; }
 .bm-search { flex: 1 1 auto; max-width: 720px; margin-inline: 12px; }
 .bm-advanced-search { width: min(460px, 100%); }
@@ -276,8 +276,8 @@ body { background: var(--bm-bg); color: var(--bm-text); }
 .bm-contacts-bar { margin-block-end: 12px; }
 .bm-label-select { min-width: 120px; }
 .bm-label-name { flex: 1 1 auto; }
-kbd { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; border: 1px solid var(--ant-color-border, #d9d9d9); border-radius: 4px; padding: 0 6px; }
-.bm-kbd-focus { box-shadow: inset 4px 0 0 var(--ant-color-primary, #1a56db); }
+kbd { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; border: 1px solid var(--bm-border); border-radius: 4px; padding: 0 6px; }
+.bm-kbd-focus { box-shadow: inset 4px 0 0 var(--bm-primary); }
 /* Pages with .bm-settings-list show their own, specific empty message. */
 .bm-settings-list .ant-list-empty-text { display: none; }
 
@@ -319,7 +319,7 @@ kbd { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; bor
 .ant-menu .bm-tile-initial.bm-tile-icon { display: inline-block; font-size: 11px; line-height: 18px; text-align: center; color: #fff; }
 .bm-nav-fav { visibility: hidden; }
 .bm-nav-item:hover .bm-nav-fav, .bm-nav-fav:focus-visible, .bm-nav-fav[aria-pressed="true"] { visibility: visible; }
-.bm-nav-fav[aria-pressed="true"] { color: var(--bm-warning, #b8860b); }
+.bm-nav-fav[aria-pressed="true"] { color: var(--bm-warning); }
 .bm-invite { margin-block: 8px; border-inline-start: 3px solid var(--bm-primary); }
 .bm-invite-title { font-size: 15px; }
 
@@ -406,17 +406,17 @@ kbd { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; bor
 
 .bm-cal-agenda { list-style: none; margin: 0; padding: 0; overflow: auto; }
 .bm-cal-agenda > li { padding: 8px 4px 12px; border-block-end: 1px solid var(--bm-border); }
-.bm-cal-agenda-today .bm-cal-agenda-day { color: var(--ant-color-primary, #0b57d0); }
+.bm-cal-agenda-today .bm-cal-agenda-day { color: var(--bm-primary); }
 .bm-cal-agenda-day { font-size: 15px; margin: 0 0 6px; }
 .bm-cal-agenda-day::first-letter { text-transform: uppercase; }
 .bm-cal-agenda ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
 .bm-cal-agenda-item { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; inline-size: 100%; text-align: start;
   background: transparent; border: 0; border-inline-start: 4px solid; padding: 4px 10px; cursor: pointer; font: inherit; color: inherit; border-radius: 4px; }
-.bm-cal-agenda-item:hover, .bm-cal-agenda-item:focus-visible { background: var(--bm-hover, rgba(0, 0, 0, 0.04)); }
+.bm-cal-agenda-item:hover, .bm-cal-agenda-item:focus-visible { background: color-mix(in srgb, var(--bm-text) 6%, transparent); }
 .bm-cal-agenda-time { min-inline-size: 120px; font-variant-numeric: tabular-nums; }
 .bm-cal-agenda-title { font-weight: 600; }
 
-.bm-pin-mark { color: var(--bm-accent, #0f6cbd); margin-inline-end: 4px; }
+.bm-pin-mark { color: var(--bm-primary); margin-inline-end: 4px; }
 .bm-att-summary { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-block-start: 4px; }
 .bm-myday-nav { display: flex; align-items: center; gap: 4px; margin-block-end: 8px; }
 .bm-myday-date { flex: 1; text-align: center; }
@@ -555,8 +555,8 @@ kbd { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; bor
 
 /* A list row that is one button (Attach Item picker). */
 .bm-link-button { all: unset; display: block; cursor: pointer; box-sizing: border-box; padding: 2px 4px; border-radius: 4px; }
-.bm-link-button:hover { background: rgba(0, 0, 0, 0.04); }
-.bm-link-button:focus-visible { outline: 2px solid #1a5fb4; }
+.bm-link-button:hover { background: color-mix(in srgb, var(--bm-text) 6%, transparent); }
+.bm-link-button:focus-visible { outline: 2px solid var(--bm-primary); }
 
 /* Attach Item rows: one line each, cut with an ellipsis inside the dialog. */
 .bm-attach-item-list .ant-list-item { min-inline-size: 0; }

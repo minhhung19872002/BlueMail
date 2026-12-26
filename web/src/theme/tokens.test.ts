@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { theme } from "antd";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { antdTheme, contrastPairs, palettes } from "./tokens";
 
 // WCAG 2.1 relative luminance and contrast ratio, computed - not eyeballed (PROMPT 14.14).
@@ -61,4 +63,22 @@ describe("AntD colours", () => {
       expect(contrast(solid(token.colorTextLightSolid!, off), off)).toBeGreaterThanOrEqual(4.5);
     });
   }
+});
+
+describe("styles.css", () => {
+  it("uses only colour variables that exist", () => {
+    // AntD writes no CSS variables here, and an unknown --bm- one falls back to a colour of one mode only.
+    const css = readFileSync(join(__dirname, "..", "styles.css"), "utf8");
+    const used = [...css.matchAll(/var\((--(?:ant|bm)-[\w-]+)/g)].map((m) => m[1]!);
+    const known = new Set([...Object.keys(palettes.light).map((k) => `--bm-${k}`), "--bm-cal-days", "--bm-cal-gutters", "--bm-hour-px", "--bm-slot-px"]);
+    expect(used.length).toBeGreaterThan(50);
+    expect([...new Set(used)].filter((v) => !known.has(v))).toEqual([]);
+  });
+});
+
+describe("label palette", () => {
+  it("white text is readable on every label colour (WCAG AA 4.5:1)", async () => {
+    const { labelPalette } = await import("../modules/mail/labels");
+    for (const c of labelPalette) expect(contrast(c, "#ffffff"), c).toBeGreaterThanOrEqual(4.5);
+  });
 });
