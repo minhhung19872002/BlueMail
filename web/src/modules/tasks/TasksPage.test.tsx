@@ -59,6 +59,38 @@ describe("TasksPage", () => {
     expect(calls[1]).toContain("assign");
   }, 30_000);
 
+  it("keeps every step ticked while the answer to the first is on its way", async () => {
+    const answers: (() => void)[] = [];
+    const patch = vi.spyOn(api, "patch").mockImplementation(((_: string, body: { steps: TaskItem["steps"] }) =>
+      new Promise((resolve) => { answers.push(() => resolve({ ...task, steps: body.steps })); })) as unknown as typeof api.patch);
+    const steps = ["Ask", "Write", "Send"].map((title) => ({ id: title, title, done: false }));
+    await open([{ ...task, steps }]);
+    fireEvent.click(await screen.findByText("Quote"));
+    const box = (title: string) => screen.getByLabelText<HTMLInputElement>(`Done: ${title}`);
+    await screen.findByLabelText("Done: Ask");
+    fireEvent.click(box("Ask"));
+    fireEvent.click(box("Write"));
+    await waitFor(() => expect(answers.length).toBeGreaterThan(0));
+    answers.shift()!();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(box("Write").checked).toBe(true);
+    fireEvent.click(box("Send"));
+    await waitFor(async () => {
+      while (answers.length > 0) { answers.shift()!(); await new Promise((r) => setTimeout(r, 20)); }
+      expect((patch.mock.calls.at(-1)![1] as { steps: TaskItem["steps"] }).steps.map((s) => s.done)).toEqual([true, true, true]);
+    });
+    expect(["Ask", "Write", "Send"].map((s) => box(s).checked)).toEqual([true, true, true]);
+  }, 30_000);
+
+  it("offers the end of a repeating task a month after it is due", async () => {
+    await open([{ ...task, dueDate: "2031-05-06" }]);
+    fireEvent.click(await screen.findByText("Quote"));
+    fireEvent.mouseDown(await screen.findByRole("combobox", { name: "Repeat" }));
+    fireEvent.click([...document.querySelectorAll(".ant-select-item-option-content")].find((x) => x.textContent === "Custom…")!);
+    fireEvent.click(await screen.findByRole("radio", { name: "End by" }));
+    expect(screen.getAllByLabelText<HTMLInputElement>("End by").map((x) => x.value)).toContain("2031-06-06");
+  }, 30_000);
+
   it("says when only some of the flagged mail is listed (BUG-634)", async () => {
     await open([]);
     fireEvent.click(screen.getByText("Flagged email"));

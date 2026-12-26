@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { App, Button, Checkbox, DatePicker, Drawer, Empty, Form, Input, InputNumber, Modal, Segmented, Select, Space, Spin, Tag, Tooltip, Typography } from "antd";
 import { BellOutlined, CalendarOutlined, CloseOutlined, DeleteOutlined, MailOutlined, OrderedListOutlined, PlusOutlined, RetweetOutlined, StarFilled, StarOutlined, UserOutlined } from "@ant-design/icons";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -244,23 +244,35 @@ function TaskStepsEditor({ task }: { task: TaskItem }) {
   const qc = useQueryClient();
   const [steps, setSteps] = useState<TaskStep[]>(task.steps ?? []);
   const [text, setText] = useState("");
-  const store = async (next: TaskStep[]) => {
-    const before = steps;
+  // One save after the other, and an answer is shown only while nothing was changed since: the answer to the first tick took the second
+  // one off the page, and the next change saved the list without it.
+  const latest = useRef(steps);
+  const kept = useRef(steps);
+  const turn = useRef<Promise<unknown>>(Promise.resolve());
+  const show = (next: TaskStep[]) => {
+    latest.current = next;
     setSteps(next);
-    try {
-      const saved = await tasksApi.update(task.id, { steps: next });
-      setSteps(saved.steps);
-      void qc.invalidateQueries({ queryKey: taskKeys.all });
-    } catch (e) {
-      setSteps(before);
-      message.error(e instanceof ApiError ? e.title : t("errors.actionFailed"));
-    }
+  };
+  const store = (next: TaskStep[]) => {
+    show(next);
+    turn.current = turn.current.then(async () => {
+      if (latest.current !== next) return; // the save after this one has it too
+      try {
+        kept.current = (await tasksApi.update(task.id, { steps: next })).steps;
+        void qc.invalidateQueries({ queryKey: taskKeys.all });
+        if (latest.current === next) show(kept.current);
+      } catch (e) {
+        if (latest.current !== next) return;
+        show(kept.current);
+        message.error(e instanceof ApiError ? e.title : t("errors.actionFailed"));
+      }
+    });
   };
   const add = () => {
     const title = text.trim();
     if (!title || steps.length >= 50) return;
     setText("");
-    void store([...steps, { id: "", title, done: false }]);
+    store([...steps, { id: "", title, done: false }]);
   };
   return (
     <section className="bm-task-steps" aria-label={t("tasks.steps.title")}>
@@ -268,11 +280,11 @@ function TaskStepsEditor({ task }: { task: TaskItem }) {
         {steps.map((s, i) => (
           <li key={s.id || i}>
             <Checkbox checked={s.done} aria-label={t("tasks.steps.done", { title: s.title })}
-              onChange={(e) => void store(steps.map((x, j) => (j === i ? { ...x, done: e.target.checked } : x)))} />
+              onChange={(e) => store(steps.map((x, j) => (j === i ? { ...x, done: e.target.checked } : x)))} />
             <Input variant="borderless" defaultValue={s.title} maxLength={255} className={s.done ? "bm-step-done" : undefined} aria-label={t("tasks.steps.name")}
-              onBlur={(e) => { const v = e.target.value.trim(); if (v && v !== s.title) void store(steps.map((x, j) => (j === i ? { ...x, title: v } : x))); }} />
+              onBlur={(e) => { const v = e.target.value.trim(); if (v && v !== s.title) store(steps.map((x, j) => (j === i ? { ...x, title: v } : x))); }} />
             <Button type="text" size="small" icon={<CloseOutlined />} aria-label={t("tasks.steps.remove", { title: s.title })}
-              onClick={() => void store(steps.filter((_, j) => j !== i))} />
+              onClick={() => store(steps.filter((_, j) => j !== i))} />
           </li>
         ))}
       </ul>
