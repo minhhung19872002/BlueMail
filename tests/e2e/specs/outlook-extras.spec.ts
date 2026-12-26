@@ -82,7 +82,7 @@ test("a contact can be shared, and a meeting started from a contact", async ({ p
     await dialog.getByRole("button", { name: "Chia sẻ", exact: true }).click();
     expect((await shared).ok()).toBeTruthy();
     await expect(dialog.getByText("minh.jensen@bluemail.test")).toBeVisible();
-    await dialog.getByRole("button", { name: "Close" }).click().catch(() => page.keyboard.press("Escape"));
+    await dialog.getByRole("button", { name: "Đóng", exact: true }).click().catch(() => page.keyboard.press("Escape"));
 
     await page.getByRole("button", { name: `Họp với ${name}` }).click();
     await expect(page).toHaveURL(/\/calendar/);

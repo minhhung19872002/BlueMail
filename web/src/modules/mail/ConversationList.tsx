@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { App, Button, Checkbox, Dropdown, Empty, Space, Spin, Tag, Tooltip, Typography, type MenuProps } from "antd";
-import { ArrowDownOutlined, ClockCircleOutlined, DeleteOutlined, ExclamationCircleOutlined, ExclamationOutlined, FlagFilled, FlagOutlined, FolderAddOutlined, FolderOpenOutlined, InboxOutlined, LeftOutlined, MailOutlined, PaperClipOutlined, PushpinFilled, PushpinOutlined, ReadOutlined, ReloadOutlined, RightOutlined, StarFilled, StarOutlined, StopOutlined, TagOutlined, UndoOutlined } from "@ant-design/icons";
+import { ArrowDownOutlined, ClockCircleOutlined, DeleteOutlined, ExclamationCircleOutlined, ExclamationOutlined, FlagFilled, FlagOutlined, FolderAddOutlined, FolderOpenOutlined, InboxOutlined, LeftOutlined, MailOutlined, PaperClipOutlined, PushpinFilled, PushpinOutlined, ReadOutlined, ReloadOutlined, RightOutlined, SortAscendingOutlined, SortDescendingOutlined, StarFilled, StarOutlined, StopOutlined, TagOutlined, UndoOutlined } from "@ant-design/icons";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import type { ConversationSummary, LabelSummary } from "../../api/types";
@@ -41,6 +41,8 @@ interface Props {
   cards?: boolean;
   /** Changes the list order (Outlook "Sort by"); the menu is hidden without it. */
   onSort?: (sort: ListSort, asc: boolean) => void;
+  /** Outlook keeps Jump to and Filter beside Sort, in the one bar over the list. */
+  filters?: React.ReactNode;
   /** The list is a search the user typed (no pinned group then, as Outlook). */
   search?: boolean;
   /** Outlook "Save search": keeps the search as a search folder. */
@@ -48,7 +50,7 @@ interface Props {
 }
 
 /** Conversation list (PROMPT 6.2): cursor pages, selection, bulk and hover actions, drag to a label. */
-export function ConversationList({ scope, systemKey, labels, title, openThreadId, openMessageId = null, onOpen, cards = false, onSort, search = false, saveSearch }: Props) {
+export function ConversationList({ scope, systemKey, labels, title, openThreadId, openMessageId = null, onOpen, cards = false, onSort, filters, search = false, saveSearch }: Props) {
   const { t } = useTranslation();
   const { message, modal } = App.useApp();
   const me = useMe();
@@ -304,6 +306,7 @@ export function ConversationList({ scope, systemKey, labels, title, openThreadId
     onClick: ({ key: id }) => void run(action, sel, id),
   });
 
+  const sortLabel = t("mail.sort.label", { order: t(`mail.sort.${scope.sort ?? "date"}.${scope.asc ? "asc" : "desc"}`) });
   const toolbar = (
     <div className="bm-list-toolbar" role="toolbar" aria-label={t("mail.toolbar")}>
       <Checkbox
@@ -315,6 +318,7 @@ export function ConversationList({ scope, systemKey, labels, title, openThreadId
       <Tooltip title={t("mail.refresh")}>
         <Button type="text" icon={<ReloadOutlined />} aria-label={t("mail.refresh")} onClick={() => void page.refetch()} />
       </Tooltip>
+      {filters}
       {onSort && (
         <Dropdown trigger={["click"]} menu={{
           selectable: true,
@@ -323,7 +327,8 @@ export function ConversationList({ scope, systemKey, labels, title, openThreadId
             .map(([s, a]) => ({ key: `${s}:${a ? "asc" : "desc"}`, label: t(`mail.sort.${s}.${a ? "asc" : "desc"}`) })),
           onClick: ({ key }) => { const [s, a] = key.split(":"); onSort(s as ListSort, a === "asc"); },
         }}>
-          <Button type="text" size="small">{t("mail.sort.label", { order: t(`mail.sort.${scope.sort ?? "date"}.${scope.asc ? "asc" : "desc"}`) })}</Button>
+          {/* The order is in the name and the tip, and ticked in the menu; Outlook shows only the icon too. */}
+          <Button type="text" icon={scope.asc ? <SortAscendingOutlined /> : <SortDescendingOutlined />} aria-label={sortLabel} title={sortLabel} />
         </Dropdown>
       )}
       {saveSearch && selected.size === 0 && (

@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { DatePicker, Grid, Select, Spin, Tag, Typography } from "antd";
 import dayjs from "dayjs";
-import { CalendarOutlined, FilterOutlined } from "@ant-design/icons";
+import { CalendarOutlined, FilterOutlined, MailOutlined } from "@ant-design/icons";
 import type { ListSort } from "../../api/types";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
@@ -83,6 +83,23 @@ export function MailboxPage() {
 
   // Inbox tabs when more than Primary is enabled (PROMPT 6.6); each tab is the Inbox narrowed by category.
   const inboxTabs = view?.systemKey === "INBOX" && !query && tabs.length > 1;
+  const filterBar = (
+    // Outlook "Filter": one drop-down, so it fits a phone too.
+    <Select className="bm-list-filter" size="small" variant="borderless" aria-label={t("mail.filter.label")} value={filter} popupMatchSelectWidth={false}
+      suffixIcon={filter === "all" ? null : undefined}
+      labelRender={({ label }) => <span title={t("mail.filter.label")}><FilterOutlined /> <span className={filter === "all" ? "bm-visually-hidden" : undefined}>{label}</span></span>}
+      options={(Object.keys(filters) as (keyof typeof filters)[]).map((f) => ({ value: f, label: t(`mail.filter.${f}`) }))}
+      onChange={(v: string) => setSearch((s) => { if (v === "all") s.delete("f"); else s.set("f", v); s.delete("t"); return s; })} />
+  );
+  const setJump = (day: string | null) => setSearch((s) => { if (day) s.set("j", day); else s.delete("j"); s.delete("t"); return s; });
+  const jumpBar = sort === "date" && !asc && (
+    <span className="bm-jump" title={t("mail.jump.label")}>
+      <span className="bm-jump-field"><DatePicker size="small" format={dates.date} variant="borderless" allowClear={false} value={jumpDay && jump ? dayjs(jumpDay) : null} placeholder={t("mail.jump.label")}
+        suffixIcon={<CalendarOutlined />} aria-label={t("mail.jump.label")} inputReadOnly={!screens.md} disabledDate={(d) => d.isAfter(dayjs(), "day")}
+        onChange={(d) => setJump(d ? d.format("YYYY-MM-DD") : null)} /></span>
+      {jump && <Tag closable onClose={() => setJump(null)}>{t("mail.jump.active", { date: new Intl.DateTimeFormat(fmt.locale, { timeZone: "UTC", dateStyle: "medium" }).format(new Date(jumpDay + "T12:00:00Z")) })}</Tag>}
+    </span>
+  );
   const list = (
     <ConversationList
       key={(scopeLabelId ?? "all") + query + (inboxTabs ? tab : "") + filter + (jump ?? "") + sort + asc}
@@ -91,6 +108,7 @@ export function MailboxPage() {
       onSort={(s, a) => setSearch((p) => { if (s === "date" && !a) p.delete("s"); else p.set("s", `${s}-${a ? "asc" : "desc"}`); p.delete("t"); return p; })}
       systemKey={view?.systemKey ?? null}
       search={!!query}
+      filters={<>{filterBar}{jumpBar}</>}
       saveSearch={query && !folder ? () => setSaving(true) : undefined}
       labels={all}
       title={title}
@@ -100,26 +118,9 @@ export function MailboxPage() {
       cards={split && pane === "right"}
     />
   );
-  const filterBar = (
-    // Outlook "Filter": one drop-down, so it fits a phone too.
-    <Select className="bm-list-filter" size="small" variant="borderless" aria-label={t("mail.filter.label")} value={filter} popupMatchSelectWidth={false}
-      labelRender={({ label }) => <span><FilterOutlined /> {label}</span>}
-      options={(Object.keys(filters) as (keyof typeof filters)[]).map((f) => ({ value: f, label: t(`mail.filter.${f}`) }))}
-      onChange={(v: string) => setSearch((s) => { if (v === "all") s.delete("f"); else s.set("f", v); s.delete("t"); return s; })} />
-  );
-  const setJump = (day: string | null) => setSearch((s) => { if (day) s.set("j", day); else s.delete("j"); s.delete("t"); return s; });
-  const jumpBar = sort === "date" && !asc && (
-    <span className="bm-jump">
-      <DatePicker size="small" format={dates.date} variant="borderless" allowClear={false} value={jumpDay && jump ? dayjs(jumpDay) : null} placeholder={t("mail.jump.label")}
-        suffixIcon={<CalendarOutlined />} aria-label={t("mail.jump.label")} inputReadOnly={!screens.md} disabledDate={(d) => d.isAfter(dayjs(), "day")}
-        onChange={(d) => setJump(d ? d.format("YYYY-MM-DD") : null)} />
-      {jump && <Tag closable onClose={() => setJump(null)}>{t("mail.jump.active", { date: new Intl.DateTimeFormat(fmt.locale, { timeZone: "UTC", dateStyle: "medium" }).format(new Date(jumpDay + "T12:00:00Z")) })}</Tag>}
-    </span>
-  );
   const listWithTabs = (
     <>
       {inboxTabs && <InboxTabs categories={tabs} active={tab} labels={all} onChange={(c) => setSearch((s) => { s.set("c", c); s.delete("t"); return s; })} />}
-      <div className="bm-list-filters">{filterBar}{jumpBar}</div>
       {list}
     </>
   );
@@ -130,13 +131,13 @@ export function MailboxPage() {
   const reader = threadId ? <ThreadView key={threadId + (messageId ?? "")} threadId={threadId} messageId={messageId} labels={all} systemKey={view?.systemKey ?? null} onClose={close} /> : null;
 
   return (
-    <section aria-labelledby="mailbox-title" className={split ? `bm-split bm-split-${pane}` : undefined}>
+    <section aria-labelledby="mailbox-title" className={split ? `bm-split bm-split-${pane}${inboxTabs ? " bm-split-tabs" : ""}` : undefined}>
       {saveDialog}
-      <Typography.Title level={4} id="mailbox-title" className={split || !threadId ? undefined : "bm-visually-hidden"}>{title}</Typography.Title>
+      <Typography.Title level={4} id="mailbox-title" className={split ? (inboxTabs ? "bm-visually-hidden" : undefined) : threadId ? "bm-visually-hidden" : undefined}>{title}</Typography.Title>
       {split ? (
         <>
           <div className="bm-split-list">{listWithTabs}</div>
-          <div className="bm-split-reader">{reader ?? <Typography.Text type="secondary" className="bm-empty">{t("mail.nothingSelected")}</Typography.Text>}</div>
+          <div className="bm-split-reader">{reader ?? <div className="bm-nothing-open"><MailOutlined aria-hidden /><Typography.Text type="secondary">{t("mail.nothingSelected")}</Typography.Text></div>}</div>
         </>
       ) : (
         reader ?? listWithTabs

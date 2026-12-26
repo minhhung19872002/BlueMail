@@ -280,8 +280,8 @@ export function AppShell() {
       // Phones have no app rail: the other apps are reached from the menu.
       items.unshift(
         { key: "/calendar", icon: <CalendarOutlined />, label: t("nav.calendar") },
-        { key: "/tasks", icon: <CheckSquareOutlined />, label: t("nav.tasks") },
         { key: "/contacts", icon: <ContactsOutlined />, label: t("nav.contacts") },
+        { key: "/tasks", icon: <CheckSquareOutlined />, label: t("nav.tasks") },
         // The organisation's own apps (P-MAIL-18): links to other sites, opened in a new tab.
         ...(orgApps.length > 0 ? [{
           type: "group" as const, key: "org-apps", label: t("nav.orgApps"),
@@ -409,13 +409,13 @@ export function AppShell() {
               <Button type="text" icon={<CalendarOutlined />} aria-label={t("nav.calendar")} aria-current={location.pathname.startsWith("/calendar") ? "page" : undefined}
                 onClick={() => navigate("/calendar")} />
             </Tooltip>
-            <Tooltip title={t("nav.tasks")} placement="right">
-              <Button type="text" icon={<CheckSquareOutlined />} aria-label={t("nav.tasks")} aria-current={location.pathname.startsWith("/tasks") ? "page" : undefined}
-                onClick={() => navigate("/tasks")} />
-            </Tooltip>
             <Tooltip title={t("nav.contacts")} placement="right">
               <Button type="text" icon={<ContactsOutlined />} aria-label={t("nav.contacts")} aria-current={location.pathname.startsWith("/contacts") ? "page" : undefined}
                 onClick={() => navigate("/contacts")} />
+            </Tooltip>
+            <Tooltip title={t("nav.tasks")} placement="right">
+              <Button type="text" icon={<CheckSquareOutlined />} aria-label={t("nav.tasks")} aria-current={location.pathname.startsWith("/tasks") ? "page" : undefined}
+                onClick={() => navigate("/tasks")} />
             </Tooltip>
             <OrgAppsButton />
           </nav>

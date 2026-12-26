@@ -49,8 +49,9 @@ body { background: var(--bm-bg); color: var(--bm-text); }
   padding-block: 6px; padding-inline: 8px; border-block-end: 1px solid var(--bm-border); cursor: default;
 }
 .bm-conv:hover { box-shadow: inset 0 -1px 0 var(--bm-border), 0 1px 3px color-mix(in srgb, var(--bm-text) 20%, transparent); z-index: 1; }
-.bm-conv.bm-unread { background: var(--bm-surface); }
-.bm-conv:not(.bm-unread) { background: color-mix(in srgb, var(--bm-bg) 60%, var(--bm-surface)); }
+/* As Outlook: one background; what is unread is bold with a bar at its edge. */
+.bm-conv { background: var(--bm-surface); }
+.bm-conv:hover { background: color-mix(in srgb, var(--bm-bg) 60%, var(--bm-surface)); }
 .bm-conv.bm-open, .bm-conv.bm-checked { background: color-mix(in srgb, var(--bm-primary) 12%, var(--bm-surface)); }
 .bm-conv-main {
   all: unset; display: grid; grid-template-columns: minmax(120px, 200px) minmax(0, 1fr); gap: 12px; min-inline-size: 0; cursor: pointer;
@@ -78,7 +79,8 @@ body { background: var(--bm-bg); color: var(--bm-text); }
 .bm-avatar { inline-size: 32px; block-size: 32px; border-radius: 50%; color: #fff; font-size: 12px; font-weight: 600;
   display: inline-grid; place-items: center; flex: none; user-select: none; }
 .bm-cards .bm-conv > .bm-icon-btn { display: none; }
-.bm-cards .bm-conv.bm-unread { box-shadow: inset 3px 0 0 var(--bm-primary); }
+.bm-conv.bm-unread:not(.bm-kbd-focus) { box-shadow: inset 3px 0 0 var(--bm-primary); }
+[dir="rtl"] .bm-conv.bm-unread:not(.bm-kbd-focus) { box-shadow: inset -3px 0 0 var(--bm-primary); }
 .bm-card { grid-template-columns: minmax(0, 1fr); gap: 2px; }
 .bm-card-top { display: flex; justify-content: space-between; gap: 8px; min-inline-size: 0; }
 .bm-card-subject, .bm-card-snippet { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -88,10 +90,18 @@ body { background: var(--bm-bg); color: var(--bm-text); }
 .bm-cards .bm-conv-hover { inset-block-end: 4px; }
 .bm-group-hdr { padding: 6px 8px 4px; font-size: 13px; font-weight: 600; color: var(--bm-textMuted); background: var(--bm-bg);
   border-block-end: 1px solid var(--bm-border); position: sticky; top: 0; z-index: 2; }
-.bm-list-filter { margin-block-end: 8px; }
-.bm-list-filters { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; }
-.bm-jump { display: inline-flex; align-items: center; gap: 4px; margin-block-end: 8px; }
-.bm-jump .ant-picker { width: 132px; }
+/* Outlook's list bar: Filter and Jump to are icons until they are used. */
+.bm-jump { display: inline-flex; align-items: center; gap: 4px; }
+.bm-jump-field { position: relative; flex: none; inline-size: 32px; block-size: 32px; }
+.bm-jump .ant-picker { position: absolute; inset-block-start: 0; inset-inline-start: 0; inline-size: 32px; block-size: 32px; padding-inline: 8px; }
+.bm-jump .ant-picker input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+.bm-jump .ant-picker-suffix { margin: 0; color: var(--bm-text); font-size: 14px; }
+.bm-jump .ant-picker:hover { background: var(--bm-bg); }
+@media (min-width: 768px) {
+  /* Opened, the day can be typed; the field lies over its neighbours, so nothing moves. */
+  .bm-jump .ant-picker-focused, .bm-jump .ant-picker-focused:hover { inline-size: 132px; z-index: 3; background: var(--bm-surface); }
+  .bm-jump .ant-picker-focused input { position: static; opacity: 1; cursor: text; }
+}
 .bm-label-chip { margin-inline-end: 4px; }
 /* In a list the subject keeps its place beside a long category name. */
 :is(.bm-conv-text, .bm-card-subject) .bm-label-chip { max-inline-size: 40%; overflow: hidden; text-overflow: ellipsis; vertical-align: middle; }
@@ -105,8 +115,12 @@ body { background: var(--bm-bg); color: var(--bm-text); }
 
 .bm-split { display: grid; gap: 12px; }
 .bm-split-right { grid-template-columns: minmax(360px, 1fr) minmax(0, 1.3fr); }
-.bm-split-below { grid-template-rows: minmax(240px, 40vh) minmax(0, 1fr); }
+/* The heading has a row of its own: without it the heading took the list's row and the open message was below the window (BUG-1016). */
+.bm-split-below { grid-template-rows: auto minmax(240px, 40vh) minmax(0, 1fr); }
+.bm-split-below.bm-split-tabs { grid-template-rows: minmax(240px, 40vh) minmax(0, 1fr); }
 .bm-split > h4 { grid-column: 1 / -1; }
+/* With tabs the open tab names the list, as in Outlook: no heading row over the cards. */
+.bm-has-ribbon .bm-panel > .bm-split-right.bm-split-tabs { grid-template-rows: minmax(0, 1fr); }
 .bm-split-list, .bm-split-reader { min-inline-size: 0; overflow: auto; max-block-size: calc(100vh - 160px); }
 
 .bm-thread-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding-block: 12px; }
@@ -290,7 +304,13 @@ body { background: var(--bm-bg); color: var(--bm-text); }
   .bm-brand { display: none; }
 }
 .bm-snooze-item { display: flex; gap: 16px; justify-content: space-between; min-width: 240px; }
-.bm-inbox-tabs { margin-block-end: 4px; }
+.bm-inbox-tabs > .ant-tabs-nav.ant-tabs-nav { margin: 0; }
+.bm-tab-count { margin-inline-start: 6px; padding-inline: 6px; border-radius: 8px; font-size: 12px; font-weight: 600; background: var(--bm-bg); color: var(--bm-primary); }
+.bm-inbox-tabs > .ant-tabs-nav .ant-tabs-tab { padding-block: 8px; }
+@media (max-width: 767px) { .bm-list-toolbar { gap: 4px 0; } }
+/* Outlook: an envelope in the middle of the reading pane until something is opened. */
+.bm-nothing-open { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; min-block-size: 160px; block-size: 100%; }
+.bm-nothing-open .anticon { font-size: 56px; color: var(--bm-border); }
 .bm-contacts-bar { margin-block-end: 12px; }
 .bm-label-select { min-width: 120px; }
 .bm-label-name { flex: 1 1 auto; }
@@ -499,6 +519,10 @@ kbd { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; bor
 /* The ribbon carries these commands on wide screens: the list and reading-pane copies are for phones. */
 .bm-has-ribbon .bm-ribbon-dup { display: none !important; }
 .bm-sider .ant-menu-item .anticon { color: var(--bm-primary); }
+@media (min-width: 768px) {
+  /* Outlook's folder rows: more folders without scrolling (phones keep the taller rows for fingers). */
+  .bm-sider .ant-menu.ant-menu-inline > .ant-menu-item { block-size: 34px; line-height: 34px; margin-block: 1px; }
+}
 
 .bm-nav-heading .bm-nav-item { font-weight: 600; color: var(--bm-text); }
 .bm-msg-avatar { flex: none; }
@@ -528,7 +552,9 @@ kbd { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; bor
   .bm-has-ribbon .bm-content { display: flex; flex-direction: column; min-block-size: 0; overflow-y: auto; }
   .bm-has-ribbon .bm-panel:has(> .bm-split) { flex: 1 1 0; min-block-size: 0; }
   .bm-has-ribbon .bm-panel > .bm-split-right { block-size: 100%; grid-template-rows: auto minmax(0, 1fr); }
-  .bm-has-ribbon .bm-split-right > .bm-split-list, .bm-has-ribbon .bm-split-right > .bm-split-reader { max-block-size: none; }
+  .bm-has-ribbon .bm-panel > .bm-split-below { block-size: 100%; grid-template-rows: auto minmax(0, 1fr) minmax(0, 1fr); }
+  .bm-has-ribbon .bm-panel > .bm-split-below.bm-split-tabs { grid-template-rows: minmax(0, 1fr) minmax(0, 1fr); }
+  .bm-has-ribbon .bm-split > .bm-split-list, .bm-has-ribbon .bm-split > .bm-split-reader { max-block-size: none; }
 }
 /* Outlook "New Search Folder": presets in titled groups. */
 .bm-sf-presets { display: flex; flex-direction: column; gap: 8px; max-block-size: 50vh; overflow-y: auto; }

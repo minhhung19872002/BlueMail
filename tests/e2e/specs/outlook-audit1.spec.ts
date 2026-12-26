@@ -62,6 +62,13 @@ test("reading pane on the right, below the list, or off (View tab)", async ({ pa
     await page.locator(".bm-conv-main").first().click();
     await expect(page.locator(".bm-split-below .bm-split-reader #bm-thread-subject")).toBeVisible();
     await expectNoHorizontalScroll(page);
+    // A folder with its name over the list: the name took the list's row and the message opened below the window (BUG-1016).
+    await page.goto("/mail/all");
+    await page.locator(".bm-conv-main").first().click();
+    const subject = page.locator(".bm-split-below .bm-split-reader #bm-thread-subject");
+    await expect(subject).toBeInViewport();
+    const [heading, list] = [await page.locator("#mailbox-title").boundingBox(), await page.locator(".bm-split-list").boundingBox()];
+    expect(list!.y - (heading!.y + heading!.height)).toBeLessThan(24);
 
     await choose("Không chia", "NONE");
     await expect(page.locator(".bm-split")).toHaveCount(0);
