@@ -89,6 +89,8 @@ body { background: var(--bm-bg); color: var(--bm-text); }
 .bm-jump { display: inline-flex; align-items: center; gap: 4px; margin-block-end: 8px; }
 .bm-jump .ant-picker { width: 132px; }
 .bm-label-chip { margin-inline-end: 4px; }
+/* In a list the subject keeps its place beside a long category name. */
+:is(.bm-conv-text, .bm-card-subject) .bm-label-chip { max-inline-size: 40%; overflow: hidden; text-overflow: ellipsis; vertical-align: middle; }
 .bm-icon-btn { all: unset; cursor: pointer; padding: 4px; min-width: 24px; min-height: 24px; box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; border-radius: 4px; color: var(--bm-textMuted); line-height: 1; } /* WCAG 2.5.8 target size */
 .bm-star-on { color: var(--bm-warning); }
 .bm-important-on { color: var(--bm-warning); font-weight: 700; }
