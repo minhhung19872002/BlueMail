@@ -586,6 +586,17 @@ export class OfflineMail {
     return out;
   }
 
+  /**
+   * The draft on the server that a draft written offline became. A window still open on it went on saving under the name it had here,
+   * which the server does not know. Null while it waits in the queue; id null when it is in neither place (then it is a new draft).
+   */
+  async serverDraft(localId: string): Promise<{ id: string | null; version: number | null } | null> {
+    if (navigator.onLine) await this.replay();
+    const known = await this.backend.get<{ id: string; version: number }>("meta", "draft:" + localId);
+    if (known) return known;
+    return (await this.backend.get("queue", "draft:" + localId)) ? null : { id: null, version: null };
+  }
+
   private async applyLocally(r: QueuedAction): Promise<number> {
     const [inbox, trash, spam, starred, snoozed] = ["INBOX", "TRASH", "SPAM", "STARRED", "SNOOZED"].map((k) => this.systemIds([k])[0]);
     const written = this.systemIds(["SENT", "DRAFTS", "SCHEDULED", "TRASH"]);
@@ -702,8 +713,9 @@ export class OfflineMail {
           await this.net.post("/api/v1/mail/actions", item.request);
         } else {
           if (!item.draft.serverId) {
-            const saved = await this.net.post<{ id: string }>("/api/v1/mail/drafts", { draftId: null, version: null, state: item.draft.state });
+            const saved = await this.net.post<{ id: string; version: number }>("/api/v1/mail/drafts", { draftId: null, version: null, state: item.draft.state });
             item.draft.serverId = saved.id;
+            await this.backend.put("meta", "draft:" + item.draft.localId, { id: saved.id, version: saved.version });
             await this.backend.put("queue", k, await seal(this.key, item));
           }
           if (item.draft.send) {

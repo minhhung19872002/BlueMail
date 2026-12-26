@@ -1,4 +1,5 @@
 import { api, apiFor } from "../../api/client";
+import { offlineMail } from "../../offline/instance";
 import { quotedPicture, type Recipient } from "./compose";
 
 export interface DraftAttachment {
@@ -123,16 +124,25 @@ export interface LinkPreview {
   site: string;
 }
 
+/** A draft first saved offline (D32) goes on as the server's once it was sent there. */
+async function onServer(draftId: string | null, version: number | null): Promise<{ id: string | null; version: number | null }> {
+  const own = { id: draftId, version };
+  return draftId?.startsWith("offline-") ? ((await offlineMail.serverDraft(draftId)) ?? own) : own;
+}
+
 /** What a message being written needs of its mailbox. */
 const ofMailbox = (a: Pick<typeof api, "get" | "post" | "delete" | "blob">) => ({
   fromOptions: () => a.get<FromOption[]>("/api/v1/mail/compose/from-options"),
   fromMessage: (messageId: string, mode: "reply" | "replyAll" | "forward" | "forwardAttachment" | "resend") =>
     a.get<DraftState>(`/api/v1/mail/compose/from-message/${messageId}?mode=${mode}`),
-  save: (draftId: string | null, version: number | null, state: DraftState) => a.post<DraftDto>("/api/v1/mail/drafts", { draftId, version, state }),
+  save: async (draftId: string | null, version: number | null, state: DraftState) => {
+    const d = await onServer(draftId, version);
+    return a.post<DraftDto>("/api/v1/mail/drafts", { draftId: d.id, version: d.version, state });
+  },
   get: (draftId: string) => a.get<DraftDto>(`/api/v1/mail/drafts/${draftId}`),
-  discard: (draftId: string) => a.delete<boolean>(`/api/v1/mail/drafts/${draftId}`),
-  send: (draftId: string, body: { scheduleAt?: string; archive?: boolean; undoSeconds: number }) =>
-    a.post<SendResult>(`/api/v1/mail/drafts/${draftId}/send`, body),
+  discard: async (draftId: string) => a.delete<boolean>(`/api/v1/mail/drafts/${(await onServer(draftId, null)).id ?? draftId}`),
+  send: async (draftId: string, body: { scheduleAt?: string; archive?: boolean; undoSeconds: number }) =>
+    a.post<SendResult>(`/api/v1/mail/drafts/${(await onServer(draftId, null)).id ?? draftId}/send`, body),
   cancel: (outgoingId: string) => a.post<string>(`/api/v1/mail/outgoing/${outgoingId}/cancel`, {}),
   /** A picture of the text: an upload, or one of the message quoted. */
   picture: (picture: string) => {
