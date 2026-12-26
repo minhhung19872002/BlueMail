@@ -110,7 +110,7 @@ export function MailboxPage() {
   const jumpBar = sort === "date" && !asc && (
     <span className="bm-jump">
       <DatePicker size="small" variant="borderless" allowClear={false} value={jumpDay && jump ? dayjs(jumpDay) : null} placeholder={t("mail.jump.label")}
-        suffixIcon={<CalendarOutlined />} aria-label={t("mail.jump.label")} inputReadOnly disabledDate={(d) => d.isAfter(dayjs(), "day")}
+        suffixIcon={<CalendarOutlined />} aria-label={t("mail.jump.label")} inputReadOnly={!screens.md} disabledDate={(d) => d.isAfter(dayjs(), "day")}
         onChange={(d) => setJump(d ? d.format("YYYY-MM-DD") : null)} />
       {jump && <Tag closable onClose={() => setJump(null)}>{t("mail.jump.active", { date: new Intl.DateTimeFormat(fmt.locale, { timeZone: "UTC", dateStyle: "medium" }).format(new Date(jumpDay + "T12:00:00Z")) })}</Tag>}
     </span>
