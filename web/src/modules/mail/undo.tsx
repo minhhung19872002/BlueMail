@@ -32,6 +32,18 @@ export const doneKeys: Partial<Record<MailAction, string>> = {
   untrash: "mail.done.restored", notSpam: "mail.done.restored", snooze: "mail.done.snoozed", unsnooze: "mail.done.unsnoozed", reportPhishing: "mail.phishingDone",
 };
 
+/** What dropping messages on a list of the folder pane does. Starred and Important mark them: they stay where they are (BUG-1023). */
+export function dropAction(onto: string | null | undefined, from: string | null | undefined): MailAction {
+  switch (onto) {
+    case "STARRED": return "star";
+    case "IMPORTANT": return "important";
+    case "TRASH": return "trash";
+    case "SPAM": return "spam";
+    case "INBOX": return from === "SPAM" ? "notSpam" : from === "TRASH" ? "untrash" : "moveToInbox";
+    default: return "addLabel";
+  }
+}
+
 interface UndoState {
   /** The request that takes the last action back, and the mailbox it was done in. */
   back: { request: ActionRequest; mailboxId: string | null } | null;

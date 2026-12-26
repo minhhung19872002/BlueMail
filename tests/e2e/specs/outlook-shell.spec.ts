@@ -36,3 +36,27 @@ test("Reply stays where it is while the text of the message loads (BUG-1020)", a
   await expect(page.locator("iframe.bm-msg-frame").last()).toBeAttached();
   expect(Math.abs((await top()) - before)).toBeLessThanOrEqual(8);
 });
+
+test("The headings of the folder pane fold as in Outlook and stay so; none of them leaves the page (BUG-1021)", async ({ page }) => {
+  await signIn(page, "emma.smith@bluemail.test");
+  await page.goto("/mail/inbox");
+  if (isPhone(page)) await page.getByRole("button", { name: "Menu chính" }).click();
+  const folders = page.getByRole("navigation", { name: "Nhãn" });
+  const heading = folders.getByRole("button", { name: "Yêu thích", exact: true });
+  const inbox = folders.getByRole("menuitem", { name: /Hộp thư đến/ });
+  await expect(inbox).toHaveCount(2); // in Favorites and in the list of folders
+  await heading.click();
+  await expect(heading).toHaveAttribute("aria-expanded", "false");
+  await expect(inbox).toHaveCount(1);
+  const saved = folders.getByRole("button", { name: "Thư mục tìm kiếm", exact: true });
+  await saved.scrollIntoViewIfNeeded();
+  await saved.click();
+  await expect(saved).toHaveAttribute("aria-expanded", "false");
+  expect(new URL(page.url()).pathname).toBe("/mail/inbox");
+  await page.reload();
+  if (isPhone(page)) await page.getByRole("button", { name: "Menu chính" }).click();
+  await expect(heading).toHaveAttribute("aria-expanded", "false");
+  await heading.click();
+  await expect(inbox).toHaveCount(2);
+  await expectNoHorizontalScroll(page);
+});

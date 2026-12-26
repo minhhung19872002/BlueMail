@@ -208,6 +208,8 @@
       "moved": "{count, plural, one {Conversation moved.} other {# conversations moved.}}",
       "restored": "{count, plural, one {Conversation moved to Inbox.} other {# conversations moved to Inbox.}}",
       "labelled": "{count, plural, one {Label applied to the conversation.} other {Label applied to # conversations.}}",
+      "starred": "{count, plural, one {Conversation starred.} other {# conversations starred.}}",
+      "important": "{count, plural, one {Conversation marked important.} other {# conversations marked important.}}",
       "saved": "Done.",
       "snoozed": "{count, plural, one {Conversation snoozed} other {# conversations snoozed}}",
       "unsnoozed": "{count, plural, one {Conversation back in the Inbox} other {# conversations back in the Inbox}}",

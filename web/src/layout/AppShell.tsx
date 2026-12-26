@@ -2,7 +2,7 @@ import { Suspense, useEffect, useMemo, useState, type DragEvent, type ReactNode 
 import { Outlet, useLocation, useNavigate } from "react-router-dom";
 import { Alert, App, Avatar, Button, Dropdown, FloatButton, Grid, Input, Layout, Menu, Modal, Progress, Spin, Tooltip, type MenuProps } from "antd";
 import {
-  BulbOutlined, CalendarOutlined, CarryOutOutlined, CheckSquareOutlined, CoffeeOutlined, DatabaseOutlined, ContactsOutlined, SettingOutlined, DeleteOutlined, EditOutlined, FilterOutlined, ForwardOutlined, LayoutOutlined, LogoutOutlined,
+  BulbOutlined, CalendarOutlined, DownOutlined, RightOutlined, CarryOutOutlined, CheckSquareOutlined, CoffeeOutlined, DatabaseOutlined, ContactsOutlined, SettingOutlined, DeleteOutlined, EditOutlined, FilterOutlined, ForwardOutlined, LayoutOutlined, LogoutOutlined,
   MenuOutlined, PlusOutlined, InboxOutlined, ClockCircleOutlined, ExclamationCircleOutlined, SendOutlined, FileTextOutlined, FieldTimeOutlined,
   FolderOutlined, FileSearchOutlined, StopOutlined, SafetyOutlined, SignatureFilled, TeamOutlined, UndoOutlined, UserOutlined, StarOutlined, StarFilled, MailOutlined,
   CommentOutlined,
@@ -16,13 +16,13 @@ import { useSignOut } from "./useSignOut";
 import { FeedbackDialog, feedbackEvent } from "./FeedbackDialog";
 import { bytes, number } from "../format";
 import { countFor, labelPalette, systemViews, userLabels } from "../modules/mail/labels";
-import { createLabel, deleteLabel, mailKeys, type Rows } from "../modules/mail/mailApi";
+import { createLabel, deleteLabel, mailKeys, type MailAction, type Rows } from "../modules/mail/mailApi";
 import { dragType } from "../modules/mail/ConversationList";
 import { useMailboxLive } from "../modules/mail/realtime";
 import { SearchBox } from "../modules/mail/SearchBox";
 import { NewSearchFolder, searchFolderPath, useSearchFolderCounts } from "../modules/mail/SearchFolders";
 import { ShortcutHost } from "../modules/mail/ShortcutHost";
-import { actUndoable, UndoHost } from "../modules/mail/undo";
+import { actUndoable, doneKeys, dropAction, UndoHost } from "../modules/mail/undo";
 import { rulesApi, rulesKeys, vacationActive } from "../modules/settings/rulesApi";
 import { useSaveSettings, useSettings, withChange, type MailSettings } from "../modules/settings/settingsApi";
 import { ComposeDock } from "../modules/compose/ComposeDock";
@@ -35,6 +35,7 @@ import { useCompose } from "../modules/compose/composeStore";
 import { parseMailto, textToHtml } from "../modules/compose/compose";
 import { emptyDraft } from "../modules/compose/composeApi";
 import { useMe } from "../session";
+import { isHeading, useFolded, type Heading } from "./foldedHeadings";
 import { BrandMark } from "./BrandMark";
 import { OrgMessages } from "./OrgMessages";
 import { OrgAppsButton, TileIcon, useOrgApps } from "./OrgApps";
@@ -47,6 +48,8 @@ import { focusField } from "../dialogFocus";
 const { Header, Sider, Content } = Layout;
 
 // System lists that accept dropped conversations ("move to").
+/** What is said after a drop, where the row in the list may show no change. */
+const droppedKeys: Partial<Record<MailAction, string>> = { addLabel: "mail.done.labelled", star: "mail.done.starred", important: "mail.done.important" };
 const dropTargets = new Set(["INBOX", "SPAM", "TRASH", "IMPORTANT", "STARRED"]);
 
 // Folder icons as in Outlook's folder pane.
@@ -101,6 +104,7 @@ export function AppShell() {
   const [newLabel, setNewLabel] = useState<string | null>(null);
   const [newColor, setNewColor] = useState<string | null>(null);
   const [newFolder, setNewFolder] = useState(false);
+  const folded = useFolded((s) => s.folded);
   const searchFolders = useMemo(() => settings?.searchFolders ?? [], [settings?.searchFolders]);
   const folderCounts = useSearchFolderCounts(searchFolders);
   const orgApps = useOrgApps();
@@ -118,8 +122,9 @@ export function AppShell() {
       await qc.invalidateQueries({ queryKey: ["thread"] });
     };
 
-    // Drop conversations dragged from the list: "move" onto system lists, "add label" onto user labels.
-    const drop = (labelId: string, move: boolean) => ({
+    // Drop conversations dragged from the list: onto a system list what its own command does (a star, Trash, not junk…), onto a
+    // user label "add label".
+    const drop = (labelId: string, systemKey?: string | null) => ({
       onDragOver: (e: DragEvent) => {
         if (e.dataTransfer.types.includes(dragType)) e.preventDefault();
       },
@@ -127,10 +132,11 @@ export function AppShell() {
         const raw = e.dataTransfer.getData(dragType);
         if (!raw) return;
         e.preventDefault();
-        const rows = JSON.parse(raw) as Rows;
-        void actUndoable({ action: move ? "moveTo" : "addLabel", ...rows, labelId })
+        const rows = JSON.parse(raw) as Rows & { fromLabelId?: string };
+        const action = dropAction(systemKey, labels.data?.labels.find((l) => l.id === rows.fromLabelId)?.systemKey);
+        void actUndoable({ action, threadIds: rows.threadIds, messageIds: rows.messageIds, labelId: action === "addLabel" ? labelId : undefined, fromLabelId: rows.fromLabelId })
           .then(refresh)
-          .then(() => void message.success(t(move ? "mail.done.moved" : "mail.done.labelled", { count: (rows.messageIds ?? rows.threadIds ?? []).length })));
+          .then(() => void message.success(t(droppedKeys[action] ?? doneKeys[action] ?? "mail.done.moved", { count: (rows.messageIds ?? rows.threadIds ?? []).length })));
       },
     });
 
@@ -206,6 +212,12 @@ export function AppShell() {
       });
     }
 
+    // Outlook: an arrow before the heading; the heading opens and closes what is under it.
+    const fold = (key: Heading, name: string) => (
+      <span className="bm-nav-fold" role="button" aria-expanded={!folded.includes(key)}>
+        {folded.includes(key) ? <RightOutlined className="bm-flip-rtl" aria-hidden /> : <DownOutlined aria-hidden />}<span>{name}</span>
+      </span>
+    );
     const items: NonNullable<MenuProps["items"]> = systemViews.map((v) => {
       const n = labels.data ? countFor(v, labels.data.labels) : 0;
       const target = v.systemKey ? labels.data?.labels.find((l) => l.systemKey === v.systemKey) : undefined;
@@ -213,7 +225,7 @@ export function AppShell() {
         key: `/mail/${v.route}`,
         icon: viewIcons[v.route],
         label: (
-          <span className="bm-nav-item" {...(target && dropTargets.has(v.systemKey ?? "") ? drop(target.id, true) : {})}>
+          <span className="bm-nav-item" {...(target && dropTargets.has(v.systemKey ?? "") ? drop(target.id, v.systemKey) : {})}>
             <span>{t(v.i18nKey)}</span>
             {n > 0 && <span className="bm-nav-count" aria-label={t("labels.unreadCount", { count: n })}>{number(n, me.locale)}</span>}
             {favButton(`/mail/${v.route}`, t(v.i18nKey))}
@@ -223,22 +235,22 @@ export function AppShell() {
     });
     const custom = labels.data ? userLabels(labels.data.labels) : [];
     items.push({ type: "divider" });
-    // Not "disabled": that would also disable the + button inside; clicks on the heading itself are ignored below.
+    // Not "disabled": that would also disable the + button inside; a click on the heading itself folds it.
     items.push({
       key: "labels-head",
       className: "bm-nav-heading",
       label: (
         <span className="bm-nav-item">
-          <span>{t("nav.labelsHeading")}</span>
+          {fold("labels-head", t("nav.labelsHeading"))}
           <Button size="small" type="text" className="bm-nav-add" icon={<PlusOutlined />} aria-label={t("mail.newLabel")}
             onClick={(e) => { e.stopPropagation(); setNewLabel(""); }} />
         </span>
       ),
     });
-    items.push(...custom.map((l) => ({
+    if (!folded.includes("labels-head")) items.push(...custom.map((l) => ({
       key: `/mail/label/${l.id}`,
       label: (
-        <span className="bm-nav-item" {...drop(l.id, false)}>
+        <span className="bm-nav-item" {...drop(l.id)}>
           <span className="bm-label-dot" style={l.colorBg ? { background: l.colorBg } : undefined} aria-hidden />
           <span className="bm-nav-label">{l.name}</span>
           {l.unread > 0 && <span className="bm-nav-count">{number(l.unread, me.locale)}</span>}
@@ -255,13 +267,13 @@ export function AppShell() {
       className: "bm-nav-heading",
       label: (
         <span className="bm-nav-item">
-          <span>{t("mail.searchFolders.heading")}</span>
+          {fold("folders-head", t("mail.searchFolders.heading"))}
           <Button size="small" type="text" className="bm-nav-add" icon={<PlusOutlined />} aria-label={t("mail.searchFolders.new")}
             onClick={(e) => { e.stopPropagation(); setNewFolder(true); }} />
         </span>
       ),
     });
-    items.push(...searchFolders.map((f) => {
+    if (!folded.includes("folders-head")) items.push(...searchFolders.map((f) => {
       const n = folderCounts[f.id] ?? 0;
       return {
         key: searchFolderPath(f.id),
@@ -296,8 +308,8 @@ export function AppShell() {
     }
     if (favItems.length > 0) {
       items.unshift(
-        { key: "fav-head", className: "bm-nav-heading", label: <span className="bm-nav-item"><span>{t("mail.fav.heading")}</span></span> },
-        ...favItems,
+        { key: "fav-head", className: "bm-nav-heading", label: <span className="bm-nav-item">{fold("fav-head", t("mail.fav.heading"))}</span> },
+        ...(folded.includes("fav-head") ? [] : favItems),
         { type: "divider" },
       );
     }
@@ -307,7 +319,7 @@ export function AppShell() {
     }
     return items;
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [labels.data, canAdmin, adminSections, t, qc, message, modal, location.pathname, navigate, settings?.favorites, narrow, searchFolders, folderCounts, orgApps]);
+  }, [labels.data, canAdmin, adminSections, t, qc, message, modal, location.pathname, navigate, settings?.favorites, narrow, searchFolders, folderCounts, orgApps, folded]);
 
   const [savingLabel, saveOnce] = useOnce();
   const saveLabel = () => saveOnce(async () => {
@@ -445,7 +457,8 @@ export function AppShell() {
               selectedKeys={location.pathname.startsWith("/admin/") && adminSections[0] ? [`/admin/${adminSections[0].key}`] : [location.pathname, "fav:" + location.pathname]}
               items={navItems}
               onClick={({ key }) => {
-                if (key === "labels-head" || key === "fav-head" || key.startsWith("tile:")) return;
+                if (isHeading(key)) { useFolded.getState().toggle(key); return; }
+                if (key.startsWith("tile:")) return;
                 navigate(key.startsWith("fav:") ? key.slice(4) : key);
                 if ((narrow || tablet) && !collapsed) toggle();
               }}

@@ -85,6 +85,8 @@ test("Day, Work week, Week, Month and Schedule views; Today, Back and Forward", 
 test("Share my calendar with a colleague who opens it; Calendar groups; Publish online as an ICS link", async ({ page, browser }) => {
   const title = `Lịch chia sẻ ${tag()}`;
   await signIn(page, "emma.smith@bluemail.test", "/calendar");
+  // A link left by a failed run: making a new one would ask first.
+  await page.evaluate(() => fetch("/api/v1/calendar/feed", { method: "PUT", headers: { "Content-Type": "application/json", "X-BlueMail-Csrf": "1" }, body: JSON.stringify({ detail: null }) }));
   await goTo(page, "2027-04-07");
   const dialog = await newEvent(page, title, "2027-04-07 09:00");
   await dialog.getByRole("button", { name: "Lưu" }).click();
@@ -143,6 +145,7 @@ test("Share my calendar with a colleague who opens it; Calendar groups; Publish 
     await share.getByRole("button", { name: "Ngừng chia sẻ" }).first().click();
     await expect(share.getByText("Chưa chia sẻ với ai.")).toBeVisible();
     await share.getByRole("button", { name: "Gỡ đường dẫn" }).click();
+    await page.locator(".ant-modal-confirm").getByRole("button", { name: "Gỡ đường dẫn" }).click(); // it asks first
     await share.getByRole("button", { name: /Close|Đóng/ }).first().click();
     await expect(share).toBeHidden();
     await deleteOpen(page, await openEvent(page, title));

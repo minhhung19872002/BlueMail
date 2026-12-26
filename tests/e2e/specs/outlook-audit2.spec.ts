@@ -179,12 +179,15 @@ test("Junk: report a message as junk, then Not junk brings it back without trust
   await signIn(page, "minh.jensen@bluemail.test");
   await openMessageFrom(page, browser, subject);
   const row = page.locator(".bm-conv", { hasText: subject });
+  // Leaving the page at once would cancel the request.
+  const reported = page.waitForResponse((r) => r.url().includes("/api/v1/mail/actions") && r.request().postDataJSON()?.action === "spam");
   if (isPhone(page)) {
     await page.locator(".bm-thread").getByRole("button", { name: "Báo cáo thư rác", exact: true }).click();
   } else {
     await page.getByRole("region", { name: "Thanh lệnh" }).getByRole("button", { name: "Báo cáo" }).click();
     await page.getByRole("menuitem", { name: "Báo cáo thư rác" }).click();
   }
+  expect((await reported).ok()).toBeTruthy();
   await page.goto("/mail/inbox");
   await expect(row).toHaveCount(0);
   await waitForRow(page, subject, "/mail/spam");

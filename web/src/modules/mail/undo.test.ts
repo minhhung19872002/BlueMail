@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../../api/client";
 import { useMailbox } from "../../store/mailbox";
-import { actUndoable, forgetUndo, inverseOf, useUndo } from "./undo";
+import { actUndoable, dropAction, forgetUndo, inverseOf, useUndo } from "./undo";
 
 beforeEach(() => forgetUndo());
 afterEach(() => { vi.restoreAllMocks(); useMailbox.setState({ mailboxId: null }); });
@@ -21,6 +21,12 @@ describe("inverseOf", () => {
     expect(inverseOf({ action: "deleteForever", threadIds: ["t"] })).toBeNull();
     expect(inverseOf({ action: "reportPhishing", threadIds: ["t"] })).toBeNull();
   });
+});
+
+it("a drop on a system list does what that list's own command does", () => {
+  expect(["STARRED", "IMPORTANT", "TRASH", "SPAM", "INBOX", null].map((onto) => dropAction(onto, "INBOX"))).toEqual(["star", "important", "trash", "spam", "moveToInbox", "addLabel"]);
+  expect(dropAction("INBOX", "SPAM")).toBe("notSpam"); // it teaches the filter
+  expect(dropAction("INBOX", "TRASH")).toBe("untrash"); // only what is in Trash, not the rest of the conversation
 });
 
 describe("the action to take back", () => {

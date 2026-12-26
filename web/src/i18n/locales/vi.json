@@ -208,6 +208,8 @@
       "moved": "{count, plural, other {Đã di chuyển # hội thoại.}}",
       "restored": "{count, plural, other {Đã chuyển # hội thoại vào Hộp thư đến.}}",
       "labelled": "{count, plural, other {Đã gắn nhãn cho # hội thoại.}}",
+      "starred": "{count, plural, other {Đã gắn dấu sao cho # hội thoại.}}",
+      "important": "{count, plural, other {Đã đánh dấu # hội thoại là quan trọng.}}",
       "saved": "Đã xong.",
       "snoozed": "Đã tạm ẩn {count} hội thoại",
       "unsnoozed": "{count} hội thoại đã về Hộp thư đến",
