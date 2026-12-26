@@ -80,7 +80,8 @@ function ContactList({ other, favorites = false }: { other: boolean; favorites?:
     }
   };
   const groups = useQuery({ queryKey: contactKeys.groups, queryFn: contactsApi.groups, enabled: !other });
-  const refresh = () => qc.invalidateQueries({ queryKey: contactKeys.all });
+  // With the groups: their number of people changes with every import, merge and deletion.
+  const refresh = () => Promise.all([contactKeys.all, contactKeys.groups].map((queryKey) => qc.invalidateQueries({ queryKey })));
   const fail = (e: unknown) => void message.error(e instanceof ApiError ? e.title : t("errors.generic"));
 
   const importFile = async (file: File) => {
@@ -136,7 +137,7 @@ function ContactList({ other, favorites = false }: { other: boolean; favorites?:
             {group && <MailMerge groupId={group} groupName={groups.data?.find((g) => g.id === group)?.name ?? ""} />}
             {group && (
               <Button danger icon={<DeleteOutlined />} onClick={() => modal.confirm({ title: t("contacts.deleteGroup"), okButtonProps: { danger: true },
-                onOk: async () => { await contactsApi.deleteGroup(group); setGroup(null); await qc.invalidateQueries({ queryKey: contactKeys.groups }); } })}>
+                onOk: async () => { await contactsApi.deleteGroup(group); setGroup(null); await refresh(); } })}>
                 {t("contacts.deleteGroup")}
               </Button>
             )}
@@ -201,7 +202,7 @@ function ContactList({ other, favorites = false }: { other: boolean; favorites?:
       )}
       {edit && (
         <ContactEditor id={edit.id} value={edit.value} groups={groups.data ?? []} onClose={() => setEdit(null)}
-          onSaved={() => { setEdit(null); void refresh(); void qc.invalidateQueries({ queryKey: contactKeys.groups }); }} />
+          onSaved={() => { setEdit(null); void refresh(); }} />
       )}
     </>
   );

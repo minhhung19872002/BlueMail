@@ -15,11 +15,11 @@ window.matchMedia ??= ((query: string) => ({ matches: false, media: query, addLi
 
 afterEach(() => vi.restoreAllMocks());
 
-function open(timeZone: string, people: number) {
-  const contact = { id: "c1", displayName: "An", emails: [], phones: [], org: null, title: null, notes: null, groupIds: [], isFavorite: false };
+function open(timeZone: string, people: number, more: { groups?: () => object[]; hasPhoto?: boolean } = {}) {
+  const contact = { id: "c1", displayName: "An", emails: [], phones: [], org: null, title: null, notes: null, groupIds: [], isFavorite: false, hasPhoto: more.hasPhoto ?? false };
   vi.spyOn(api, "get").mockImplementation((async (path: string) => path.includes("/directory")
     ? Array.from({ length: people }, (_, i) => ({ kind: "GROUP", id: `g${i}`, name: `Group ${i}`, email: `g${i}@x.test`, orgUnit: null }))
-    : path.includes("/shares") ? { withMe: [], byMe: [] } : path.includes("/groups") ? [] : { items: [contact], total: 1 }) as typeof api.get);
+    : path.includes("/shares") ? { withMe: [], byMe: [] } : path.includes("/groups") ? more.groups?.() ?? [] : { items: [contact], total: 1 }) as typeof api.get);
   const me = { email: "me@x.test", locale: "en", timeZone, hourCycle: null, weekStart: 1, permissions: [], domains: [] } as unknown as Me;
   return render(<MemoryRouter><QueryClientProvider client={new QueryClient()}><App><MeContext.Provider value={me}><ContactsPage /></MeContext.Provider></App></QueryClientProvider></MemoryRouter>);
 }
@@ -74,6 +74,16 @@ describe("ContactsPage (BUG-635)", () => {
     await screen.findByText(en.contacts.mergeDuplicates);
     fireEvent.change(document.querySelector<HTMLInputElement>("input[type=file]")!, { target: { files: [new File(["x"], "c.vcf")] } });
     expect(await screen.findByText(/3 left out/)).toBeTruthy();
+  }, 30_000);
+
+  it("counts the people of a group anew after an import into it", async () => {
+    let members = 0;
+    vi.spyOn(api, "form").mockImplementation((async () => { members = 5; return { created: 5, merged: 0, skipped: 0 }; }) as typeof api.form);
+    open("UTC", 0, { groups: () => [{ id: "g1", name: "Suppliers", members }] });
+    fireEvent.mouseDown(await screen.findByRole("combobox", { name: en.contacts.group }));
+    fireEvent.click(await screen.findByText("Suppliers (0)"));
+    fireEvent.change(document.querySelector<HTMLInputElement>("input[type=file]")!, { target: { files: [new File(["x"], "c.vcf")] } });
+    expect((await screen.findAllByText("Suppliers (5)")).length).toBeGreaterThan(0);
   }, 30_000);
 
   it("does not make up the year 2000 for a birthday without one (BUG-673)", () => {
