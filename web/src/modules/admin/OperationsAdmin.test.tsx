@@ -104,4 +104,14 @@ describe("one message of the trace", () => {
     fireEvent.click(await screen.findByText("new@x.test"));
     await waitFor(() => expect(document.querySelector(".ant-drawer .ant-tag")?.textContent).toBe(en.admin.trace.st.DEFERRED));
   }, 30_000);
+
+  it("mail between colleagues has no sender check and no spam score: a dash, not the word null", async () => {
+    const hop = { id: 8, at: "2026-12-24T00:00:00Z", direction: "INTERNAL", status: "DELIVERED", envelopeFrom: "a@x.test", rcpt: "b@x.test", messageId: "m@x.test", size: 1, remoteIp: null, remoteHost: null, smtpResponse: null, spamScore: null };
+    const copy = { mailbox: "b@x.test", labels: ["INBOX"], authResults: null, spamScore: null, spamReport: null };
+    vi.spyOn(api, "get").mockImplementation((async (path: string) => (path.endsWith("/trace/8") ? { row: hop, details: null, storedIn: [copy], queue: [] } : { items: [hop], total: 1 })) as typeof api.get);
+    page();
+    fireEvent.click(await screen.findByText("b@x.test"));
+    await screen.findByText(en.admin.trace.storedIn.replace("{mailbox}", "b@x.test"));
+    expect(document.querySelector(".ant-drawer")!.textContent).not.toContain("null");
+  }, 30_000);
 });
