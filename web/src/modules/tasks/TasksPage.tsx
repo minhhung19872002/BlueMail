@@ -157,7 +157,7 @@ function TaskDrawer({ task, onClose, onSaved, onOpenMail }: { task: TaskItem; on
         </Space>
         <Space wrap>
           <Form.Item name="status" label={t("tasks.fields.status")}>
-            <Select className="bm-repeat-unit" options={taskStatuses.map((s) => ({ value: s, label: t(`tasks.status.${s}`) }))}
+            <Select className="bm-repeat-unit" popupMatchSelectWidth={false} options={taskStatuses.map((s) => ({ value: s, label: t(`tasks.status.${s}`) }))}
               onChange={(s: TaskStatus) => { if (s === "COMPLETED") form.setFieldValue("percent", 100); else if (form.getFieldValue("percent") === 100) form.setFieldValue("percent", 0); }} />
           </Form.Item>
           <Form.Item name="percent" label={t("tasks.fields.percent")}>
