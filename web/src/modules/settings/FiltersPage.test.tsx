@@ -98,4 +98,19 @@ describe("FiltersPage", () => {
     await act(() => wait(100));
     expect(open).not.toHaveBeenCalled();
   }, 30_000);
+
+  it("keeps both of two moves made quickly one after the other", async () => {
+    let order = ["a", "b", "c", "d"];
+    vi.spyOn(api, "get").mockResolvedValue([]);
+    vi.spyOn(rulesApi, "filters").mockImplementation(async () => order.map((id) => filterOf(id)));
+    vi.spyOn(rulesApi, "reorder").mockImplementation(async (ids) => { await wait(50); order = ids; return true; });
+    page();
+    await screen.findByText("from:a");
+    fireEvent.click(screen.getAllByLabelText("Move down")[0]!); // b a c d
+    await act(() => wait(5));
+    fireEvent.click(screen.getAllByLabelText("Move down")[2]!); // b a d c
+    await act(() => wait(300));
+    expect(order).toEqual(["b", "a", "d", "c"]);
+    expect([...document.querySelectorAll("code.bm-query")].map((x) => x.textContent)).toEqual(["from:b", "from:a", "from:d", "from:c"]);
+  }, 30_000);
 });

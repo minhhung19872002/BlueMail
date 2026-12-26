@@ -8,6 +8,7 @@ import { ApiError } from "../../api/client";
 import { hasAction, noActions, rulesApi, rulesKeys, type Filter, type FilterActions, type FilterJob, ownLabels } from "./rulesApi";
 import { useSaveSettings, useSettings, withChange } from "./settingsApi";
 import { useOnce } from "../../useOnce";
+import { useTurns } from "../../useTurns";
 
 /** Filters and blocked senders (PROMPT 6.8). Filters run on the server for every delivery. */
 export function FiltersPage() {
@@ -52,12 +53,14 @@ function Filters() {
   }, [params, setParams]);
 
   const refresh = () => qc.invalidateQueries({ queryKey: rulesKeys.filters });
+  const inTurn = useTurns(refresh);
   const move = async (index: number, delta: number) => {
     const list = [...(filters.data ?? [])];
     const [f] = list.splice(index, 1);
     list.splice(index + delta, 0, f!);
-    await rulesApi.reorder(list.map((x) => x.id));
-    await refresh();
+    await qc.cancelQueries({ queryKey: rulesKeys.filters });
+    qc.setQueryData(rulesKeys.filters, list); // shown at once: the next move starts from it
+    await inTurn(() => rulesApi.reorder(list.map((x) => x.id)));
   };
 
   const exportXml = async () => {
