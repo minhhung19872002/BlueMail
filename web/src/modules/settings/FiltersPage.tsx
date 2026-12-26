@@ -193,7 +193,10 @@ function FilterEditor({ value, onClose, onChanged, onSaved }: { value: Editing; 
       }
       onSaved();
     } catch (e) {
-      setError(e instanceof ApiError ? e.title : t("errors.generic"));
+      // Said where it is seen: the box at the top is out of sight from the save button on a phone, and it is not wrong when the server is away.
+      const why = e instanceof ApiError ? e.title : t("errors.generic");
+      message.error(why);
+      if (e instanceof ApiError && e.status >= 400 && e.status < 500) setError(why);
     }
   };
 

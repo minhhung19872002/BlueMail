@@ -4,6 +4,7 @@ import { App } from "antd";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { api } from "../../api/client";
+import en from "../../i18n/locales/en.json";
 import { FiltersPage } from "./FiltersPage";
 import type { Labels } from "../../api/types";
 import { noActions, ownLabels, rulesApi, type Filter } from "./rulesApi";
@@ -134,3 +135,19 @@ describe("FiltersPage", () => {
     expect(box()!.value).toBe("from:anna");
   }, 30_000);
 });
+
+it("says that a filter was not saved beside the button, without blaming the search text when the server is away", async () => {
+  vi.spyOn(api, "get").mockResolvedValue([]);
+  vi.spyOn(rulesApi, "filters").mockResolvedValue([filterOf("an")]);
+  vi.spyOn(rulesApi, "forwarding").mockResolvedValue({ externalAllowed: true, addresses: [] });
+  vi.spyOn(rulesApi, "matches").mockResolvedValue(5);
+  vi.spyOn(rulesApi, "saveFilter").mockRejectedValue(new TypeError("Failed to fetch"));
+  page();
+  fireEvent.click(await screen.findByLabelText("Edit filter"));
+  await waitFor(() => expect(okButton().disabled).toBe(false));
+  fireEvent.click(okButton());
+  await waitFor(() => expect(document.querySelector(".ant-message-notice")?.textContent).toBe(en.errors.generic));
+  expect(document.querySelector(".ant-modal .ant-input-status-error")).toBeNull();
+  await waitFor(() => expect(okButton().classList.contains("ant-btn-loading")).toBe(false));
+  expect(document.querySelector<HTMLTextAreaElement>("#filter-criteria")!.value).toBe("from:an");
+}, 30_000);
