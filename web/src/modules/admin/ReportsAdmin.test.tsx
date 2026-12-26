@@ -29,3 +29,16 @@ describe("reports", () => {
     await waitFor(() => expect(get.mock.calls.some(([p]) => p.includes("DMARC_REPORTS"))).toBe(true));
   }, 30_000);
 });
+
+describe("the chart of mail by day", () => {
+  it("draws every day of a period of three months, the newest too", async () => {
+    const day = (i: number) => new Date(Date.UTC(2026, 8, 25 + i)).toISOString().slice(0, 10);
+    vi.spyOn(api, "get").mockImplementation((async () => ({ kind: "MAIL_BY_DAY", from: "2026-09-25T00:00:00Z", to: "2026-12-24T00:00:00Z", columns: ["day", "received"],
+      rows: Array.from({ length: 90 }, (_, i) => [day(i), i]), truncated: false, limit: 50_000 })) as typeof api.get);
+    page();
+    await waitFor(() => expect(document.querySelector(".bm-chart")).toBeTruthy());
+    const bars = document.querySelectorAll(".bm-chart-bar");
+    expect(bars).toHaveLength(90);
+    expect(bars[89]!.textContent).toBe(`${day(89)}: 89`);
+  }, 30_000);
+});

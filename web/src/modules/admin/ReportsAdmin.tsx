@@ -73,7 +73,8 @@ function cell(v: string | number | boolean | null, column: string, t: (k: string
 function BarChart({ report, column }: { report: Report; column: string }) {
   const { t } = useTranslation();
   const ci = report.columns.indexOf(column);
-  const rows = report.rows.slice(0, 60);
+  // By day: the newest year (the first 60 days hid the rest of a longer period). Otherwise the largest 60, which come first.
+  const rows = report.columns[0] === "day" ? report.rows.slice(-366) : report.rows.slice(0, 60);
   const values = rows.map((r) => Number(r[ci] ?? 0));
   const max = Math.max(1, ...values);
   const w = 720, h = 220, left = 48, bottom = 28, top = 8;
