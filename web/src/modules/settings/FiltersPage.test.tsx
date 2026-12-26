@@ -113,4 +113,20 @@ describe("FiltersPage", () => {
     expect(order).toEqual(["b", "a", "d", "c"]);
     expect([...document.querySelectorAll("code.bm-query")].map((x) => x.textContent)).toEqual(["from:b", "from:a", "from:d", "from:c"]);
   }, 30_000);
+
+  it("opens a filter again as it was just saved", async () => {
+    let stored = filterOf("an");
+    let reads = 0;
+    vi.spyOn(api, "get").mockResolvedValue([]);
+    vi.spyOn(rulesApi, "filters").mockImplementation(async () => { if (reads++ > 0) await wait(300); return [stored]; });
+    vi.spyOn(rulesApi, "saveFilter").mockImplementation(async (f) => { stored = { ...stored, ...f, id: "an" }; return "an"; });
+    page();
+    const box = () => document.querySelector<HTMLTextAreaElement>("#filter-criteria");
+    fireEvent.click(await screen.findByLabelText("Edit filter"));
+    fireEvent.change(await waitFor(() => box()!), { target: { value: "from:anna" } });
+    fireEvent.click(okButton());
+    await waitFor(() => expect(box()).toBeNull(), { timeout: 5000 });
+    fireEvent.click(screen.getByLabelText("Edit filter"));
+    expect(box()!.value).toBe("from:anna");
+  }, 30_000);
 });

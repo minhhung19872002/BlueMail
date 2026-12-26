@@ -115,7 +115,7 @@ function Filters() {
           {!f.isEnabled && <Tag>{t("filters.disabled")}</Tag>}
         </List.Item>
       )} />
-      {edit && <FilterEditor value={edit} onClose={() => setEdit(null)} onSaved={() => { setEdit(null); void refresh(); }} />}
+      {edit && <FilterEditor value={edit} onClose={() => setEdit(null)} onChanged={refresh} onSaved={() => setEdit(null)} />}
     </>
   );
 }
@@ -134,7 +134,8 @@ function ActionSummary({ f }: { f: Filter }) {
   return <span>{parts.join(" · ")}</span>;
 }
 
-function FilterEditor({ value, onClose, onSaved }: { value: Editing; onClose: () => void; onSaved: () => void }) {
+/** `onChanged` reads the list again, before the dialog closes: opened again at once it showed the filter as it was before. */
+function FilterEditor({ value, onClose, onChanged, onSaved }: { value: Editing; onClose: () => void; onChanged: () => Promise<unknown>; onSaved: () => void }) {
   const { t } = useTranslation();
   const { message } = App.useApp();
   const [edit, setEdit] = useState(value);
@@ -174,6 +175,7 @@ function FilterEditor({ value, onClose, onSaved }: { value: Editing; onClose: ()
       setEdit((x) => ({ ...x, id }));
       setSaved(true);
       message.success(t("filters.saved"));
+      await onChanged();
       if (applyExisting && count) {
         const started = await rulesApi.apply(id);
         setJob(started);

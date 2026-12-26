@@ -34,8 +34,8 @@ function Signatures() {
     if (!edit) return;
     try {
       await composeApi.saveSignature(edit);
+      await qc.invalidateQueries({ queryKey: ["signatures"] }); // before it closes: opened again at once it showed the old text
       setEdit(null);
-      await qc.invalidateQueries({ queryKey: ["signatures"] });
       message.success(t("signatures.saved"));
     } catch (e) {
       message.error(failureText(e, t));
@@ -87,8 +87,8 @@ function Templates() {
     if (!edit) return;
     try {
       await composeApi.saveTemplate(edit);
-      setEdit(null);
       await qc.invalidateQueries({ queryKey: ["templates"] });
+      setEdit(null);
       message.success(t("signatures.saved"));
     } catch (e) {
       message.error(failureText(e, t));
