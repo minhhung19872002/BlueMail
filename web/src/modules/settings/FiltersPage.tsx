@@ -98,7 +98,7 @@ function Filters() {
           description={<ul>{problems.map((p, i) => <li key={i}>{p}</li>)}</ul>} />
       )}
       {filters.data && filters.data.length === 0 && <Empty description={t("filters.none")} />}
-      <List className="bm-settings-list" dataSource={filters.data ?? []} renderItem={(f, i) => (
+      <List className="bm-settings-list bm-filter-list" dataSource={filters.data ?? []} renderItem={(f, i) => (
         <List.Item actions={[
           <Button key="up" type="text" icon={<ArrowUpOutlined />} disabled={i === 0} aria-label={t("filters.moveUp")} onClick={() => void move(i, -1)} />,
           <Button key="down" type="text" icon={<ArrowDownOutlined />} disabled={i === (filters.data?.length ?? 0) - 1} aria-label={t("filters.moveDown")}

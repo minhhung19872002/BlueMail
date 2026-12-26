@@ -529,6 +529,13 @@ kbd { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; bor
 .ant-space:has(> .ant-space-item > .bm-filter-select), .ant-space-item:has(> .bm-filter-select) { max-width: 100%; }
 .bm-filter-select { max-width: 100%; }
 
+/* A filter's conditions had a quarter of a phone's width beside its four buttons: the buttons go below. */
+@media (max-width: 767px) {
+  .bm-filter-list.ant-list .ant-list-item { flex-wrap: wrap; }
+  .bm-filter-list.ant-list .ant-list-item-meta { flex: 1 1 100%; }
+  .bm-filter-list.ant-list .ant-list-item-action { margin-inline-start: auto; }
+}
+
 /* antd gives a radio group font-size 0: plain words among the choices ("End after [10] occurrences") could not be seen (BUG-767). */
 .ant-radio-group .ant-space-item { font-size: 14px; }
 
