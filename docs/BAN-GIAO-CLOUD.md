@@ -3,29 +3,52 @@
 Đọc trước: `CLAUDE.md`, `docs/08-so-loi.md` (sổ lỗi), `docs/17-tien-do.md` (tiến độ và các việc thiết kế còn mở).
 
 ## Trạng thái
-- `main`: mã đến BUG-757 (`9c450e2`), đã kiểm và đã lên production ngày 2026-12-26: health 200, bảy dịch vụ chạy, không có lỗi trong nhật ký.
-  Commit sau đó trên `main` chỉ là tài liệu này.
-- `wip/cloud-mail-libs`: toàn bộ phần sửa máy chủ, gồm cả BUG-758 và BUG-759, **chưa kiểm với gói BlueID thật, chưa vào `main`, chưa triển khai**. Đây là nhánh cần làm tiếp.
-- `wip/cloud-handoff`: nhánh cũ, đã nằm trong `wip/cloud-mail-libs`; không cần dùng nữa.
+- **Production:** mã đến BUG-757 (`9c450e2`), triển khai ngày 2026-12-26. Mọi thứ sau đó **chưa triển khai**.
+- **`main`:** thêm BUG-760 đến BUG-885, chỉ web. 460/460 phép thử web và kiểm kiểu xanh. Số lỗi kế tiếp: BUG-886.
+- **`wip/cloud-mail-libs`** (`52b57d9`): `main` cộng toàn bộ phần sửa máy chủ, gồm BUG-758, BUG-759 và 128 mục trong `docs/18-sua-may-chu-cloud.md` của nhánh.
+  **Chưa vào `main`**, vì chưa kiểm với gói `BlueID.AspNetCore` thật. Các mục này chưa có số lỗi: cấp số khi đưa vào `main`.
+- `wip/cloud-handoff`: nhánh cũ, đã nằm trong nhánh trên; không dùng nữa.
 
-## Phiên cloud (2026-12-26)
-- BUG-760 đến BUG-768 (chỉ web) đã vào `main`: phép thử web 311/311 và kiểm kiểu xanh; **chưa triển khai**, đã xem trên Chromium ở 1366 và 375 px với API giả (trừ BUG-761 và BUG-766, chỉ có phép thử đơn vị), chưa chạy e2e.
-- BUG-758: phần `AuditWriter` đã thử riêng trên PostgreSQL 16 (Serializable và RepeatableRead: mã cũ hỏng chuỗi, mã mới giữ đúng); bộ kiểm chuỗi chỉ đúng dòng bị sửa. Việc `audit-chain-check` (BUG-759) đã build và thử với gói thay thế.
-- Máy cloud thiếu `GITHUB_PACKAGES_TOKEN`: phần máy chủ chỉ build và thử được với một gói BlueID thay thế tạm (không có trong repo).
-- BUG-769 đến BUG-885 (chỉ web) đã vào `main`: phép thử web 460/460, kiểm kiểu và bản build sản phẩm xanh; 32 trang mở trên Chromium với API giả ở 375 px (tiếng Việt) và 1366 px (tiếng Anh) không còn chỗ tràn, chưa bấm hết mọi nút. **Chưa chạy e2e, chưa triển khai.**
-- Phần máy chủ (BUG-758/759, thư viện mail, IMAP và gửi từ chương trình mail, nhận và gửi thư, quản trị, lịch và đọc thư): khoảng 100 lỗi đã sửa, ở nhánh `wip/cloud-mail-libs`, **chưa vào `main`**, phần lớn chưa có số lỗi. Mới build và thử với gói BlueID thay thế tạm, **chưa kiểm với gói thật**.
-- **Phải chạy trước khi triển khai phần máy chủ:** (1) build và đủ bộ đơn vị, tích hợp với gói `BlueID.AspNetCore` thật (cần `GITHUB_PACKAGES_TOKEN`); (2) `sh scripts/dev-phase11-check.sh` (IMAP đổi nhiều, imaptest phải giữ 0/460), rồi các script `dev-phase*-check.sh` khác; (3) e2e với BlueID thật trên máy của Hung; (4) bộ interop và fuzz.
-- Số lỗi kế tiếp là BUG-886.
+## Kết quả thử trên máy cloud
+Máy cloud không có `GITHUB_PACKAGES_TOKEN`. Phần máy chủ build và thử với một gói BlueID thay thế tạm, không có trong repo.
 
-## Nhật ký kiểm tra ở production
-Production chưa có dòng nhật ký kiểm tra nào lúc kiểm (2026-12-26), nên BUG-758 chưa làm hỏng gì ở đó. Bản đang chạy vẫn còn lỗi này: kiểm lại chuỗi (chỉ đọc) trước khi triển khai.
+| Phần | Kết quả |
+|---|---|
+| Đơn vị (.NET) | 2024/2024 |
+| Tích hợp | 630/632. `An_endpoint_BlueMail_does_not_offer…` đỏ, đã sửa, chạy lại nhóm liên quan 121/121. `Imap_import_keeps_folders…` cần container dev; riêng nó đã xanh một lần với Dovecot chạy tại chỗ |
+| Fuzz | 19/19 đích, 30 giây mỗi đích |
+| imaptest | cơ bản 0/460; phần mở rộng 8/374 như mức đã ghi. Chạy trên nhánh IMAP, trước lần gộp cuối |
+| Gửi, nhận bằng chương trình mail (`imap_submission_checks.py`) | 18/18, trước lần gộp cuối |
+| Interop | 56/68, trước lần gộp cuối. 9 phép DNSSEC không tra được DNS gốc, 2 phép thiếu máy thử (MX, ClamAV), 1 phép DANE có kỳ vọng cũ: đã sửa phép thử, **chưa chạy lại** |
+| e2e trên máy tính, đăng nhập giả | Dừng giữa chừng: 89 xanh, 12 đỏ, 9 bỏ qua; chạy lại 10 phép đỏ thì 5 xanh. Còn: `outlook-audit3:43`, `outlook-batch:6`, `outlook-audit2-calendar:85` (làm tay thì được), `delivery-receipt`, `outlook-extras:377` (phép thử sai), `recall` (chưa rõ), `outlook-batch2:358` (cần container `tools`). Chạy trước khi `main` có BUG-864 đến BUG-882 |
+| e2e trên điện thoại | **Chưa chạy** |
 
-## Việc tiếp theo
-1. Trên `wip/cloud-mail-libs`, có gói BlueID thật: chạy các bước (1) đến (4) ở mục Phiên cloud.
-2. Đạt thì đưa vào `main`. Push mã lên `main` sẽ build image trên GitHub Actions; triển khai theo `docs/14-chay-that.md`, rồi xem health và nhật ký lỗi.
-3. Đi tiếp việc soát lỗi; số lỗi kế tiếp xem mục Phiên cloud. Phần mã BlueAdmin (P-MAIL-19 đến 26) đã đọc lại: nhóm, liên hệ, báo cáo, cài đặt, thẻ người dùng, bước nghỉ việc.
+**Chưa kiểm:** gói BlueID thật, BlueID thật, các script `dev-phase*-check.sh`, Outlook và điện thoại thật, trình đọc màn hình.
 
-Mỗi lỗi: phép thử đỏ trên mã cũ, sửa, một dòng ở docs/08 và docs/17, commit, push, triển khai, kiểm lại.
+## Việc tiếp theo, trên máy có BlueID dev
+1. Lấy `wip/cloud-mail-libs`, đặt `GITHUB_PACKAGES_TOKEN`, build, chạy đủ bộ đơn vị và tích hợp với gói thật.
+2. Build lại các container mail, rồi `sh scripts/dev-phase11-check.sh` (imaptest phải giữ 0/460), `dev-phase3`, `6`, `7`, `12`, rồi bộ interop.
+3. e2e với BlueID thật, cả máy tính và điện thoại. Nhiều tên nút cho trình đọc màn hình và định dạng ngày đã đổi (BUG-869, BUG-876), nên vài phép thử có thể phải sửa theo.
+4. Xanh hết thì cấp số lỗi, gộp vào `main`, rồi triển khai theo `docs/14-chay-that.md`.
+5. **Trước khi triển khai:** sao lưu cơ sở dữ liệu. Có hai bước nâng cấp mới: `ScrubExpungedMessagesRest` xoá dữ liệu còn sót của thư đã xoá vĩnh viễn (không hoàn lại được), `LabelChangesAddedIndex` tạo một chỉ mục và
+   khoá ghi `mail.label_changes` trong lúc tạo. Kiểm chuỗi nhật ký kiểm tra ở production (chỉ đọc) xem BUG-758 đã làm hỏng gì chưa; lúc kiểm ngày 2026-12-26 chưa có dòng nào.
+
+## Phần dở
+- **Hai bản sửa bị loại**, giữ ở commit `b7e49a3` (commit sau gỡ ra):
+  - Máy nhận im lặng trả lại lượt gửi, và giới hạn số thư mỗi tên miền trong một vòng: làm đỏ `A_pool_address_that_cannot_be_used…`, chưa thấy phép thử của nó đỏ trên mã cũ.
+  - Mở kết nối nhật ký ngoài pool: vượt giới hạn kết nối của PostgreSQL trong phép thử.
+- **Đã sửa nhưng chưa chạy phép thử trên mã cũ để thấy đỏ:** tên tệp khi tải nhiều đính kèm, chỗ hỏng cũ của chuỗi nhật ký không che chỗ mới, thư chờ duyệt lưu cùng dòng nhật ký, một phần của "thư đã xoá vĩnh viễn".
+
+## Nghi vấn chưa xử lý
+- **Gửi thư:** máy nhận im lặng sau lời chào vẫn giữ lượt gửi 5 đến 10 phút. Bản sao lưu trữ, chuyển tiếp và thư thả khỏi cách ly tới địa chỉ đã hỏng chỉ ghi nhật ký. Thông báo từ BlueAdmin vẫn báo thành công khi mọi người nhận bị từ chối.
+- **Tên miền:** `DomainWatchWorker` có thể báo nhầm "mất MX" một lần sau khi chuyển sang `INTERNAL_RELAY`, và báo SPF, DKIM cho tên miền phụ.
+- **Hộp thư rất lớn:** tìm cuộc trò chuyện của thư đến trước (`FindAnyThreadAsync`) không có chỉ mục, khoảng 160 ms với 100.000 thư. `ExpungeReleasedAsync` mất 4 giây với 100.000 thư đang giữ. `mail.outgoing` không bao giờ được dọn.
+- **Việc nền:** các bước của `PruneLogsAsync` không tách nhau. Một lần xoá S3 hỏng làm lùi cả lô ở `BlobRefs.CollectAsync`. Khoá Hangfire hết hạn sau 10 phút, còn có việc chạy tới 30 phút.
+- **IMAP:** khi thử tải nặng, máy khách đứng 16 đến 28 giây (Dovecot cũng vậy). APPEND báo "BAD Message literal expected" với hai thư mẫu lạ; chưa rõ vì sao.
+- **Lịch:** lời mời không có địa điểm vẫn hiện "Where:" trống. Dời một buổi của chuỗi làm buổi đó biến khỏi lịch khách tới khi họ trả lời, và khách nhận hai thư.
+- **Khác:** chia sẻ lịch, danh bạ cho người đã bị xoá vĩnh viễn vẫn còn. eDiscovery ghi "người dùng đã xoá" cho bản nháp cũ bị thay.
+- **Web:** tiếng Việt với giờ 12 tiếng, ô ngày hiện AM/PM còn trang hiện SA/CH. Khoảng 220 nút chưa được bấm thử khi lưu lỗi hoặc mất mạng.
+- **Chưa đọc lại:** phần lớn `ImportWorker`, `DomainWatchWorker`, script sao lưu, cấu hình EF so với các bước nâng cấp.
 
 ## Chạy phép thử
 - `dotnet build BlueMail.slnx`, rồi `dotnet test tests/BlueMail.UnitTests` và `dotnet test tests/BlueMail.IntegrationTests` (cần Docker). Web: trong `web/`, `npx tsc -b` và `npx vitest run`.
@@ -38,6 +61,11 @@ Mỗi lỗi: phép thử đỏ trên mã cũ, sửa, một dòng ở docs/08 và
 - Khoá và chứng chỉ dev của BlueID, mật khẩu ứng dụng dev, khoá SSH vào VM: không nằm trong repo. Máy mới cần được cấp riêng.
 
 ## Đang chờ chủ dự án
+- **`GITHUB_PACKAGES_TOKEN`** (chỉ quyền `read:packages`) nếu còn dùng máy cloud: đặt ở môi trường Default trên claude.ai/code, không dán vào chat.
+- BlueID mở lại một tổ chức mà quản trị BlueMail đã tự tạm ngưng: hiện BlueMail mở theo. Đề xuất: ghi nhớ bên nào đã ngưng, chỉ bên đó mở lại được.
+- Cảnh báo "tên miền hỏng" không tới ai từ khi đăng nhập bằng BlueID: ghi nhớ quyền quản trị lúc đăng nhập (đề xuất), hay xin danh sách từ BlueID.
+- Hỏi trước khi đóng hộp thoại còn chữ chưa lưu (đề xuất: có). Máy nhận hỏng TLS thì gửi không mã hoá (đề xuất: không). Báo người gửi khi địa chỉ nhận đang bị chặn gửi (đề xuất: có). Máy nhận từ chối ngay lời chào thì thử máy kế (đề xuất: có).
+- Đã làm theo đề xuất, bạn đảo lại được: thư tự gửi cho mình từ Outlook vào Hộp thư đến; chuyển tiếp không giữ bản sao vẫn trả lời tự động.
 - Sao lưu trên VM: chỉ có một bản, ngày 2026-12-16. Cần quyết định chạy ngay, đặt lịch hằng ngày và nơi giữ bản ngoài VM.
 - `mail.bluestar.com.vn`: bản ghi TXT xác minh ở BlueID; sau đó mới lấy được khoá công khai DKIM để tạo bản ghi. PTR và các cổng thư vào do nhà mạng.
 - Có chặn tệp `.library-ms`, `.search-ms`, `.appref-ms`, `.rdp` không (đề xuất: có); có báo người tổ chức khi lời mời bị từ chối nhận không (đề xuất: có).
