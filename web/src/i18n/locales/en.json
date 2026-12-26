@@ -260,7 +260,7 @@
       "all": "All conversations from this sender in the inbox",
       "allAndBlock": "All of them, and block future messages from this sender",
       "older": "Only those older than 10 days",
-      "done": "Moved {count, number} conversations from {address} to Trash."
+      "done": "Moved {count, plural, one {# conversation} other {# conversations}} from {address} to Trash."
     },
     "deleteThisMessage": "Delete this message",
     "markUnreadFromHere": "Mark unread from here",
@@ -1773,7 +1773,7 @@
       "at": "Paused at",
       "reason": "Reason",
       "stats": "Last 24 hours",
-      "statsValue": "{sent, number} sent, {bounces, number} hard bounces, {complaints, number} complaints",
+      "statsValue": "{sent, number} sent, {bounces, plural, one {# hard bounce} other {# hard bounces}}, {complaints, plural, one {# complaint} other {# complaints}}",
       "r": {
         "hard_bounce_rate": "Too many messages to addresses that do not exist",
         "complaint_rate": "Too many spam complaints"
@@ -1811,7 +1811,7 @@
     "appPasswordHint": "Gmail and Outlook.com need an app password (with two-step verification on). It is kept encrypted only until the import ends.",
     "test": "Test the connection",
     "start": "Start import",
-    "testOk": "Signed in: {folders, number} folders, {messages, number} messages.",
+    "testOk": "Signed in: {folders, plural, one {# folder} other {# folders}}, {messages, plural, one {# message} other {# messages}}.",
     "gmailNote": "Gmail: mail is read from All Mail with its labels, plus Spam and Trash.",
     "started": "Import started. You can close this page.",
     "fileTitle": "Import a file",
@@ -1820,7 +1820,7 @@
     "none": "No imports yet.",
     "from": "Source",
     "counts": "Messages",
-    "countsValue": "{imported, number} imported · {skipped, number} already there · {failed, number} problems",
+    "countsValue": "{imported, number} imported · {skipped, number} already there · {failed, plural, one {# problem} other {# problems}}",
     "errorsCsv": "Problems (CSV)",
     "status": {
       "QUEUED": "Waiting",
@@ -1893,7 +1893,7 @@
     "status": { "NOT_STARTED": "Not started", "QUEUED": "Waiting", "RUNNING": "Running", "DONE": "Finished", "PARTIAL": "Partly finished", "FAILED": "Failed", "CANCELLED": "Cancelled" },
     "person": "Person",
     "other": "Calendar, contacts, rules, signatures",
-    "countsValue": "{imported, number} new · {updated, number} updated · {skipped, number} unchanged · {failed, number} problems",
+    "countsValue": "{imported, number} new · {updated, number} updated · {skipped, number} unchanged · {failed, plural, one {# problem} other {# problems}}",
     "unmapped": "Not carried over",
     "unmappedHint": "These have no equal in BlueMail or need the person's own confirmation (forwarding); set them up again by hand if still needed.",
     "item": "Item",
@@ -2006,8 +2006,8 @@
       "KEEP_MIN": "Keep at least"
     },
     "actions": {
-      "DELETE_AFTER": "Delete after {days} days",
-      "KEEP_MIN": "Keep at least {days} days"
+      "DELETE_AFTER": "Delete after {days, plural, one {# day} other {# days}}",
+      "KEEP_MIN": "Keep at least {days, plural, one {# day} other {# days}}"
     },
     "queryRuleHint": "Optional: only mail matching this search.",
     "allMail": "All mail",
