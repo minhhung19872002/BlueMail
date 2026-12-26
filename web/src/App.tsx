@@ -14,6 +14,7 @@ import { directionOf, pickLanguage } from "./i18n";
 import { antdTheme, applyCssVariables, type Mode } from "./theme/tokens";
 import { useUi } from "./store/ui";
 import { MeContext } from "./session";
+import { startWeekOn } from "./picker";
 import { AppShell } from "./layout/AppShell";
 import { ProfileFailure } from "./layout/ProfileFailure";
 import { UnhandledFailures } from "./layout/UnhandledFailures";
@@ -55,7 +56,9 @@ function Authenticated() {
   const me = useQuery({ queryKey: ["me"], queryFn: () => api.get<Me>("/api/v1/me") });
 
   useEffect(() => {
-    if (me.data) void i18n.changeLanguage(pickLanguage([me.data.locale]));
+    if (!me.data) return;
+    void i18n.changeLanguage(pickLanguage([me.data.locale]));
+    startWeekOn(me.data.weekStart ?? 1);
   }, [me.data, i18n]);
 
   if (me.isPending) return <Spin fullscreen />;

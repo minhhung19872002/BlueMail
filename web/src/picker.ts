@@ -1,9 +1,14 @@
 import dayjs, { type Dayjs } from "dayjs";
 import utc from "dayjs/plugin/utc";
 import timezone from "dayjs/plugin/timezone";
+import updateLocale from "dayjs/plugin/updateLocale";
 
 dayjs.extend(utc);
 dayjs.extend(timezone);
+dayjs.extend(updateLocale);
+
+/** The day the weeks of date pickers begin on (0 = Sunday): the person's own choice. antd takes it from the one dayjs locale there is. */
+export const startWeekOn = (day: number): void => { dayjs.updateLocale("en", { weekStart: day }); };
 
 // Date pickers work in the computer's zone; everything else BlueMail shows is in the zone the user chose. These turn one into the
 // other, so "send at 08:00" means 08:00 as the page shows it (BUG-610).
