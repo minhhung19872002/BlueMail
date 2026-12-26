@@ -242,9 +242,13 @@ body { background: var(--bm-bg); color: var(--bm-text); }
 .bm-settings-list { margin-block-start: 12px; }
 
 @media (max-width: 767px) {
-  .bm-compose-dock { inset-inline-end: 0; inset-block-start: 64px; flex-direction: column; align-items: stretch; }
-  .bm-compose { inline-size: 100vw; max-block-size: none; flex: 1; border-radius: 0; }
-  .bm-compose-min { flex: 0; inline-size: 100vw; }
+  .bm-compose-dock { inset-inline-end: 0; inset-block-start: 64px; flex-direction: column; align-items: stretch; justify-content: flex-end; }
+  .bm-compose { inline-size: 100vw; max-block-size: none; flex: 1; border-radius: 0; min-block-size: 0; }
+  .bm-compose-min { flex: none; inline-size: 100vw; } /* "0" gave it no height at all: the minimised message was gone */
+  .bm-compose-max { inset: 0; }
+  /* The text takes the room there is, with the toolbar under it, instead of half a screen with nothing below. */
+  .bm-editor-wrap > div:has(> .bm-editor) { flex: 1; min-block-size: 0; display: flex; flex-direction: column; }
+  .bm-editor { max-block-size: none; min-block-size: 80px; flex: 1; }
 }
 .bm-spam-plus { color: var(--bm-danger); font-variant-numeric: tabular-nums; }
 .bm-spam-minus { color: var(--bm-success); font-variant-numeric: tabular-nums; }
