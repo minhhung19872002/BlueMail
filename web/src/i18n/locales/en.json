@@ -533,6 +533,7 @@
     "saveAsTemplate": "Save as template",
     "templateName": "Template name",
     "templateSaved": "Template saved.",
+    "editDraft": "Continue writing",
     "discard": "Discard draft",
     "discarded": "Draft discarded.",
     "discardFailed": "The draft could not be deleted. It is still in Drafts.",

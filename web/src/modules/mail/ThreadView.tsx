@@ -4,7 +4,7 @@ import { useAttachmentLinks } from "../../offline/instance";
 import { useNavigate } from "react-router-dom";
 import { Alert, App, Button, Card, Descriptions, Dropdown, Modal, Popover, Space, Spin, Table, Tag, Tooltip, Typography, type MenuProps } from "antd";
 import {
-  ArrowLeftOutlined, CaretDownOutlined, CloudUploadOutlined, DeleteOutlined, FlagOutlined, DownloadOutlined, ExclamationCircleOutlined, EyeOutlined, FileZipOutlined, InboxOutlined,
+  ArrowLeftOutlined, CaretDownOutlined, CloudUploadOutlined, DeleteOutlined, FlagOutlined, DownloadOutlined, EditOutlined, ExclamationCircleOutlined, EyeOutlined, FileZipOutlined, InboxOutlined,
   MailOutlined, MoreOutlined, PaperClipOutlined, PrinterOutlined, PushpinFilled, PushpinOutlined, RollbackOutlined, ShareAltOutlined, StarFilled, StarOutlined, WarningOutlined,
 } from "@ant-design/icons";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -141,7 +141,8 @@ export function ThreadView({ threadId, messageId: only = null, labels, systemKey
     else message.success(t("mail.done.saved"));
   };
 
-  const lastId = msgs[msgs.length - 1]?.message.id;
+  // An answer begun and kept as a draft is in the conversation too: "Reply" is about the last mail that was sent or received.
+  const lastId = ([...msgs].reverse().find((m) => !m.message.draft) ?? msgs[msgs.length - 1])?.message.id;
   // The ribbon acts on the open conversation when nothing is checked in the list.
   const setTarget = useMailTargets((s) => s.setThread);
   const pinnedNow = thread.data?.pinned ?? false;
@@ -203,6 +204,7 @@ export function ThreadView({ threadId, messageId: only = null, labels, systemKey
   };
   // Sweep needs the other party: the newest sender that is not me, and the inbox to sweep.
   const sweepSender = [...msgs].reverse().map((m) => m.message.from?.address).find((a) => a && !holds(mine, a));
+  const draftsId = labels.find((l) => l.systemKey === "DRAFTS")?.id;
   const inboxLabelId = labels.find((l) => l.systemKey === "INBOX")?.id;
   const userLabelIds = new Set(msgs.flatMap((m) => m.message.labelIds));
   const chips = labels.filter((l) => l.systemKey === null && userLabelIds.has(l.id));
@@ -342,6 +344,7 @@ export function ThreadView({ threadId, messageId: only = null, labels, systemKey
             key={m.message.id}
             m={m}
             inSpam={systemKey === "SPAM"}
+            unfinished={m.message.draft && !!draftsId && m.message.labelIds.includes(draftsId)}
             open={open}
             toggle={() => setExpanded((s) => new Map(s).set(m.message.id, !open))}
             fromHere={msgs.slice(i).map((x) => x.message.id)}
@@ -379,8 +382,10 @@ function SenderDetailsTable({ m }: { m: ThreadMessage["message"] }) {
   return <Descriptions className="bm-details" size="small" column={1} items={items} />;
 }
 
-function MessageItem({ m, open, toggle, inSpam, fromHere, onlyOne, onKeepUnread, onChanged }: {
+function MessageItem({ m, open, toggle, inSpam, unfinished, fromHere, onlyOne, onKeepUnread, onChanged }: {
   m: ThreadMessage; open: boolean; toggle: () => void; inSpam: boolean;
+  /** A draft (not one that waits to be sent): it is written on, not answered. */
+  unfinished: boolean;
   /** This message and the ones after it ("mark unread from here"). */
   fromHere: string[];
   onlyOne: boolean;
@@ -637,7 +642,11 @@ function MessageItem({ m, open, toggle, inSpam, fromHere, onlyOne, onKeepUnread,
       )}
 
       {msg.rfcMessageId && holds(mine, sender) && <ConfidentialBanner rfcMessageId={msg.rfcMessageId} />}
-      <ReplyBar messageId={msg.id} />
+      {unfinished ? (
+        <Space className="bm-reply-bar">
+          <Button icon={<EditOutlined />} onClick={() => void composeApi.byMessage(msg.id).then((d) => openCompose({ draftId: d.id }), () => void message.error(t("errors.actionFailed")))}>{t("compose.editDraft")}</Button>
+        </Space>
+      ) : <ReplyBar messageId={msg.id} />}
       {original && <OriginalModal id={msg.id} onClose={() => setOriginal(false)} />}
     </Card>
   );

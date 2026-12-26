@@ -8,14 +8,17 @@ import type { LabelSummary, Me } from "../../api/types";
 import en from "../../i18n/locales/en.json";
 import { MeContext } from "../../session";
 import { useMailbox } from "../../store/mailbox";
+import { composeApi } from "../compose/composeApi";
+import { useCompose } from "../compose/composeStore";
 import { mailKeys } from "./mailApi";
+import { sendCommand } from "./shortcuts";
 import { ThreadView } from "./ThreadView";
 import "../../i18n";
 import "../../testCleanup";
 
 afterEach(() => vi.restoreAllMocks());
 
-const labels = ["TRASH", "SPAM"].map((key) => ({ id: key, systemKey: key, name: key })) as unknown as LabelSummary[];
+const labels = ["TRASH", "SPAM", "DRAFTS"].map((key) => ({ id: key, systemKey: key, name: key })) as unknown as LabelSummary[];
 const message = (id: string, seen: boolean, labelIds: string[] = []) => ({
   message: {
     id, threadId: "t1", from: { name: "An", address: "an@x.test" }, to: [], cc: [], bcc: [], replyTo: [], subject: "Plan", snippet: null, receivedAt: "2026-12-24T02:00:00Z", sentAt: null,
@@ -123,6 +126,20 @@ describe("ThreadView marks mail as read", () => {
     await open("NEVER", [message("m1", true), message("m2", true, ["TRASH"])], undefined, "TRASH");
     expect(shown(), "in Trash").toBe(2);
     expect(screen.queryByText(/deleted or spam/)).toBeNull();
+  }, 30_000);
+
+  it("answers the last mail, not the answer begun as a draft, which is written on", async () => {
+    const draft = message("m2", true, ["DRAFTS"]);
+    Object.assign(draft.message, { draft: true, from: { name: "Me", address: "me@x.test" } });
+    await open("NEVER", [message("m1", true), draft]);
+    const asked = vi.spyOn(composeApi, "fromMessage").mockReturnValue(new Promise(() => undefined));
+    sendCommand("reply");
+    expect(asked).toHaveBeenCalledWith("m1", "reply");
+    const byMessage = vi.spyOn(composeApi, "byMessage").mockResolvedValue({ id: "d1" } as Awaited<ReturnType<typeof composeApi.byMessage>>);
+    fireEvent.click(await screen.findByText(en.compose.editDraft));
+    await waitFor(() => expect(useCompose.getState().windows.map((w) => w.draftId)).toEqual(["d1"]));
+    expect(byMessage).toHaveBeenCalledWith("m2");
+    useCompose.setState({ windows: [] });
   }, 30_000);
 
   it("knows mail sent from an alias as the person's own (BUG-681)", async () => {
