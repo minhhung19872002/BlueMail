@@ -1,17 +1,16 @@
 import { useState } from "react";
 import { App, Button, Empty, Input, List, Modal, Space, Typography } from "antd";
-import { DeleteOutlined, ShareAltOutlined } from "@ant-design/icons";
+import { DeleteOutlined } from "@ant-design/icons";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { ApiError } from "../../api/client";
 import { contactKeys, contactsApi } from "./contactsApi";
 
 /** Outlook "Share Contacts": colleagues of the organisation who may read (not change) my contacts. */
-export function ContactSharing() {
+export function ContactSharing({ open, onClose }: { open: boolean; onClose: () => void }) {
   const { t } = useTranslation();
   const { message } = App.useApp();
   const qc = useQueryClient();
-  const [open, setOpen] = useState(false);
   const [email, setEmail] = useState("");
   const shares = useQuery({ queryKey: contactKeys.shares, queryFn: contactsApi.shares, enabled: open });
 
@@ -26,9 +25,8 @@ export function ContactSharing() {
 
   return (
     <>
-      <Button icon={<ShareAltOutlined />} onClick={() => setOpen(true)}>{t("contacts.share.button")}</Button>
       {open && (
-        <Modal open title={t("contacts.share.title")} onCancel={() => setOpen(false)} footer={null}>
+        <Modal open title={t("contacts.share.title")} onCancel={onClose} footer={null}>
           <Typography.Paragraph type="secondary">{t("contacts.share.help")}</Typography.Paragraph>
           <Space.Compact style={{ inlineSize: "100%" }}>
             <Input type="email" value={email} onChange={(e) => setEmail(e.target.value)} onPressEnter={() => email.trim() && void set(email.trim(), true)}

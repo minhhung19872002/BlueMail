@@ -318,6 +318,7 @@ body { background: var(--bm-bg); color: var(--bm-text); }
 .bm-nothing-open { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; min-block-size: 160px; block-size: 100%; }
 .bm-nothing-open .anticon { font-size: 56px; color: var(--bm-border); }
 .bm-contacts-bar { margin-block-end: 12px; }
+section > h4.ant-typography:first-child { margin-block-start: 0; }
 .bm-label-select { min-width: 120px; }
 .bm-label-name { flex: 1 1 auto; }
 kbd { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; border: 1px solid var(--bm-border); border-radius: 4px; padding: 0 6px; }

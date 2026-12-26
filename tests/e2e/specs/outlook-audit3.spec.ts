@@ -140,12 +140,12 @@ test("BUG-125: Esc closes the calendar sharing dialog", async ({ page }) => {
   await expect(dialog).toBeHidden();
 });
 
-test("BUG-126: the contacts Export menu closes after a choice, also on touch screens", async ({ page }) => {
+test("BUG-126: the Manage contacts menu closes after a choice, also on touch screens", async ({ page }) => {
   await signIn(page, "minh.jensen@bluemail.test", "/contacts");
-  await page.getByRole("button", { name: "Xuất" }).click();
+  await page.getByRole("button", { name: "Quản lý liên hệ" }).click();
   const download = page.waitForEvent("download");
-  await page.getByRole("menuitem", { name: "vCard (.vcf)" }).click();
+  await page.getByRole("menuitem", { name: "Xuất vCard (.vcf)" }).click();
   await download;
   await expect(page.locator(".ant-dropdown:visible")).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Gộp liên hệ trùng" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Liên hệ mới" })).toBeVisible();
 });

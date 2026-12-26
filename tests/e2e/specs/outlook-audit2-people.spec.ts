@@ -58,7 +58,8 @@ test("vCard import with nickname, manager and anniversary; export; merge duplica
     "ANNIVERSARY:20150620", "END:VCARD", ""].join("\r\n");
   try {
     const chooser = page.waitForEvent("filechooser");
-    await page.getByRole("button", { name: "Nhập (vCard, CSV)" }).click();
+    await page.getByRole("button", { name: "Quản lý liên hệ" }).click();
+    await page.getByRole("menuitem", { name: "Nhập (vCard, CSV)" }).click();
     const imported = page.waitForResponse((r) => r.url().includes("/api/v1/contacts/import"));
     await (await chooser).setFiles({ name: "lien-he.vcf", mimeType: "text/vcard", buffer: Buffer.from(vcf, "utf8") });
     expect((await imported).ok()).toBeTruthy();
@@ -80,9 +81,9 @@ test("vCard import with nickname, manager and anniversary; export; merge duplica
     await expect(dialog).toBeHidden();
 
     // Export: the vCard holds the contact.
-    await page.getByRole("button", { name: "Xuất" }).click();
+    await page.getByRole("button", { name: "Quản lý liên hệ" }).click();
     const download = page.waitForEvent("download");
-    await page.getByRole("menuitem", { name: "vCard (.vcf)" }).click();
+    await page.getByRole("menuitem", { name: "Xuất vCard (.vcf)" }).click();
     const file = await (await download).path();
     const { readFileSync } = await import("node:fs");
     expect(readFileSync(file!, "utf8")).toContain(email);
@@ -92,8 +93,9 @@ test("vCard import with nickname, manager and anniversary; export; merge duplica
       department: null, website: null, addresses: [], birthday: null, nickname: null, manager: null, anniversary: null });
     expect((await findContacts(page, email)).length).toBe(2);
     const merged = page.waitForResponse((r) => r.url().endsWith("/api/v1/contacts/merge-duplicates"));
-    await expect(page.locator(".ant-dropdown:visible")).toHaveCount(0); // the Export menu closes after a choice (BUG-126)
-    await page.getByRole("button", { name: "Gộp liên hệ trùng" }).click();
+    await expect(page.locator(".ant-dropdown:visible")).toHaveCount(0); // the menu closes after a choice (BUG-126)
+    await page.getByRole("button", { name: "Quản lý liên hệ" }).click();
+    await page.getByRole("menuitem", { name: "Gộp liên hệ trùng" }).click();
     await page.locator(".ant-modal-confirm-btns .ant-btn-dangerous").click(); // it asks first (BUG-656)
     expect((await merged).ok()).toBeTruthy();
     await expect(page.getByText(/^Đã gộp \d+ liên hệ trùng$/)).toBeVisible();

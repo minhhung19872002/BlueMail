@@ -1,6 +1,6 @@
 import { useEffect, useState, useRef } from "react";
 import { App, Avatar, Button, Checkbox, DatePicker, Dropdown, Empty, Input, List, Modal, Pagination, Select, Space, Tabs, Tag, Typography, Upload } from "antd";
-import { CalendarOutlined, ContactsOutlined, DeleteOutlined, DownloadOutlined, EditOutlined, FlagOutlined, MailOutlined, MergeCellsOutlined, MinusCircleOutlined, PlusOutlined, TeamOutlined, UploadOutlined, UserOutlined, StarFilled, StarOutlined, SearchOutlined } from "@ant-design/icons";
+import { CalendarOutlined, ContactsOutlined, DeleteOutlined, DownloadOutlined, EditOutlined, FlagOutlined, MailOutlined, MergeCellsOutlined, MinusCircleOutlined, PlusOutlined, SettingOutlined, ShareAltOutlined, TeamOutlined, UploadOutlined, UserOutlined, StarFilled, StarOutlined, SearchOutlined } from "@ant-design/icons";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { SearchInput } from "../../SearchInput";
 import { useTranslation } from "react-i18next";
@@ -27,7 +27,7 @@ export function ContactsPage() {
   const [tab, setTab] = useState("mine");
   return (
     <section aria-labelledby="contacts-title">
-      <Typography.Title level={4} id="contacts-title">{t("contacts.title")}</Typography.Title>
+      <Typography.Title level={4} id="contacts-title" className="bm-visually-hidden">{t("contacts.title")}</Typography.Title>
       <Tabs activeKey={tab} onChange={setTab} items={[
         { key: "mine", label: t("contacts.mine"), children: <ContactList other={false} /> },
         { key: "favorites", label: t("contacts.favorites"), children: <ContactList other={false} favorites /> },
@@ -59,8 +59,10 @@ function ContactList({ other, favorites = false }: { other: boolean; favorites?:
   const [group, setGroup] = useState<string | null>(null);
   const [page, setPage] = useState(1);
   const [edit, setEdit] = useState<{ id: string | null; value: ContactInput } | null>(null);
-  // Export menu: closed by hand after a choice (on touch screens it stayed open over the buttons below).
-  const [exportOpen, setExportOpen] = useState(false);
+  // Closed by hand after a choice: on touch screens the menu stayed open over the page (BUG-126).
+  const [manage, setManage] = useState(false);
+  const [sharing, setSharing] = useState(false);
+  const file = useRef<HTMLInputElement>(null);
   // Contacts a colleague shared with me (read only), chosen in "Contacts of".
   const [owner, setOwner] = useState<string | null>(null);
   const shares = useQuery({ queryKey: contactKeys.shares, queryFn: contactsApi.shares, enabled: !other });
@@ -126,6 +128,12 @@ function ContactList({ other, favorites = false }: { other: boolean; favorites?:
   return (
     <>
       <Space wrap className="bm-contacts-bar">
+        {!other && !readOnly && (
+          <Button type="primary" icon={<PlusOutlined />} onClick={() => setEdit({ id: null, value: { displayName: "", emails: [{ value: "", label: null }], phones: [], org: null, title: null, notes: null, groupIds: group ? [group] : [],
+            department: null, website: null, addresses: [], birthday: null, nickname: null, manager: null, anniversary: null } })}>
+            {t("contacts.new")}
+          </Button>
+        )}
         <SearchInput defaultValue={q} placeholder={t("contacts.search")} aria-label={t("contacts.search")} onSearch={(v) => { setQ(v); setPage(1); }} />
         {!other && (shares.data?.withMe.length ?? 0) > 0 && (
           <Select className="bm-filter-select" value={owner ?? ""} onChange={(v: string) => { setOwner(v || null); setPage(1); }} aria-label={t("contacts.share.of")}
@@ -143,24 +151,26 @@ function ContactList({ other, favorites = false }: { other: boolean; favorites?:
                 {t("contacts.deleteGroup")}
               </Button>
             )}
-            <Button type="primary" icon={<PlusOutlined />} onClick={() => setEdit({ id: null, value: { displayName: "", emails: [{ value: "", label: null }], phones: [], org: null, title: null, notes: null, groupIds: group ? [group] : [],
-              department: null, website: null, addresses: [], birthday: null, nickname: null, manager: null, anniversary: null } })}>
-              {t("contacts.new")}
-            </Button>
-            <Upload accept=".vcf,.csv,text/vcard,text/csv" showUploadList={false} beforeUpload={(f) => { void importFile(f); return false; /* or antd sends the file to the page's address as well */ }}>
-              <Button icon={<UploadOutlined />}>{t("contacts.import")}</Button>
-            </Upload>
-            <Dropdown trigger={["click"]} open={exportOpen} onOpenChange={setExportOpen} menu={{ items: [{ key: "vcf", label: "vCard (.vcf)" }, { key: "csv", label: "CSV (Google)" }],
-              onClick: ({ key }) => {
-                setExportOpen(false);
-                void contactsApi.exportFile(key as "vcf" | "csv", group).then((b) => download(b, `contacts.${key}`), fail);
-              } }}>
-              <Button icon={<DownloadOutlined />}>{t("contacts.export")}</Button>
+            {/* Outlook "Manage contacts": what is seldom needed is in one menu, New contact stands first. */}
+            <Dropdown trigger={["click"]} open={manage} onOpenChange={setManage} menu={{ items: [
+              { key: "import", icon: <UploadOutlined />, label: t("contacts.import") },
+              { key: "vcf", icon: <DownloadOutlined />, label: t("contacts.exportAs", { format: "vCard (.vcf)" }) },
+              { key: "csv", icon: <DownloadOutlined />, label: t("contacts.exportAs", { format: "CSV (Google)" }) },
+              { type: "divider" },
+              { key: "share", icon: <ShareAltOutlined />, label: t("contacts.share.button") },
+              { key: "merge", icon: <MergeCellsOutlined />, label: t("contacts.mergeDuplicates") },
+            ], onClick: ({ key }) => {
+              setManage(false);
+              if (key === "import") file.current?.click();
+              else if (key === "share") setSharing(true);
+              else if (key === "merge") void merge();
+              else void contactsApi.exportFile(key as "vcf" | "csv", group).then((b) => download(b, `contacts.${key}`), fail);
+            } }}>
+              <Button icon={<SettingOutlined />}>{t("contacts.manage")}</Button>
             </Dropdown>
-            <ContactSharing />
-            <Button icon={<MergeCellsOutlined />} onClick={() => void merge()}>
-              {t("contacts.mergeDuplicates")}
-            </Button>
+            <input ref={file} type="file" hidden accept=".vcf,.csv,text/vcard,text/csv" aria-label={t("contacts.import")}
+              onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) void importFile(f); }} />
+            <ContactSharing open={sharing} onClose={() => setSharing(false)} />
           </>
         )}
       </Space>

@@ -75,7 +75,8 @@ test("a contact can be shared, and a meeting started from a contact", async ({ p
     await page.getByRole("dialog").getByRole("button", { name: "Lưu" }).click();
     await expect(page.getByText(name)).toBeVisible();
 
-    await page.getByRole("button", { name: "Chia sẻ danh bạ" }).click();
+    await page.getByRole("button", { name: "Quản lý liên hệ" }).click();
+    await page.getByRole("menuitem", { name: "Chia sẻ danh bạ" }).click();
     const dialog = page.getByRole("dialog", { name: "Chia sẻ danh bạ của tôi" });
     await dialog.getByRole("textbox", { name: "Địa chỉ email đồng nghiệp" }).fill("minh.jensen@bluemail.test");
     const shared = page.waitForResponse((r) => r.url().endsWith("/api/v1/contacts/shares") && r.request().method() === "PUT");

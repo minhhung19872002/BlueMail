@@ -49,6 +49,7 @@ describe("ContactsPage (BUG-635)", () => {
   it("asks before the whole address book is merged (BUG-656)", async () => {
     const post = vi.spyOn(api, "post").mockImplementation((async () => 0) as typeof api.post);
     open("UTC", 0);
+    fireEvent.click(await screen.findByText(en.contacts.manage));
     fireEvent.click(await screen.findByText(en.contacts.mergeDuplicates));
     await screen.findByText(en.contacts.mergeAsk);
     expect(post).not.toHaveBeenCalled();
@@ -71,7 +72,7 @@ describe("ContactsPage (BUG-635)", () => {
   it("says how many contacts of a file were left out (BUG-702)", async () => {
     vi.spyOn(api, "form").mockImplementation((async () => ({ created: 2, merged: 0, skipped: 3 })) as typeof api.form);
     open("UTC", 0);
-    await screen.findByText(en.contacts.mergeDuplicates);
+    await screen.findByText(en.contacts.manage);
     fireEvent.change(document.querySelector<HTMLInputElement>("input[type=file]")!, { target: { files: [new File(["x"], "c.vcf")] } });
     expect(await screen.findByText(/3 left out/)).toBeTruthy();
   }, 30_000);
@@ -82,7 +83,7 @@ describe("ContactsPage (BUG-635)", () => {
     vi.spyOn(XMLHttpRequest.prototype, "setRequestHeader").mockImplementation(() => undefined);
     const read = vi.spyOn(api, "form").mockImplementation((async () => ({ created: 1, merged: 0, skipped: 0 })) as typeof api.form);
     open("UTC", 0);
-    await screen.findByText(en.contacts.mergeDuplicates);
+    await screen.findByText(en.contacts.manage);
     fireEvent.change(document.querySelector<HTMLInputElement>("input[type=file]")!, { target: { files: [new File(["x"], "c.vcf")] } });
     await waitFor(() => expect(read).toHaveBeenCalledTimes(1));
     await new Promise((r) => setTimeout(r, 100));
