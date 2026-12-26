@@ -7,6 +7,7 @@ import { ApiError } from "../../api/client";
 import { adminApi, type PolicyValue, type RoutingRule } from "./adminApi";
 import { useOnce } from "../../useOnce";
 import { useAsk } from "../../useAsk";
+import { withChange } from "../settings/settingsApi";
 
 /** Policies by tenant and org unit, routing rules, inbox category rules (PROMPT 7.4). */
 export function PoliciesAdmin() {
@@ -33,11 +34,16 @@ function PolicyTable({ unit }: { unit: string | null }) {
   const qc = useQueryClient();
   const policies = useQuery({ queryKey: ["admin-policies", unit], queryFn: () => adminApi.policies(unit) });
   const save = (key: string, value: unknown) =>
-    void adminApi.setPolicy(key, unit, value).then(
+    void (async () => adminApi.setPolicy(key, unit, Array.isArray(value) ? await asItIsNow(key, value) : value))().then(
       () => { void message.success(t("settings.saved")); return qc.invalidateQueries({ queryKey: ["admin-policies"] }); },
       (e: unknown) => void message.error(e instanceof ApiError ? e.title : t("errors.generic")));
   const effective = (p: PolicyValue) => (unit ? p.unitValue ?? p.tenantValue ?? p.default : p.tenantValue ?? p.default);
   const own = (p: PolicyValue) => (unit ? p.unitValue : p.tenantValue);
+  // A list: what was added or taken out here, done to the list as the server has it. Saved whole, it lost what a colleague had added since.
+  const asItIsNow = async (key: string, value: string[]) => {
+    const [before, now] = [policies.data, await adminApi.policies(unit)].map((list) => list?.find((p) => p.key === key));
+    return before && now ? withChange((effective(now) as string[] | null) ?? [], (effective(before) as string[] | null) ?? [], value) : value;
+  };
 
   return (
     <Table<PolicyValue> rowKey="key" size="small" pagination={false} loading={policies.isPending} dataSource={policies.data ?? []} scroll={{ x: true }}

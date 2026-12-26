@@ -89,3 +89,21 @@ describe("a number of a policy", () => {
     expect(save.disabled).toBe(true);
   }, 30_000);
 });
+
+describe("a list of a policy", () => {
+  it("keeps what another administrator added since the page was opened", async () => {
+    let stored = ["a.test"];
+    vi.spyOn(api, "get").mockImplementation((async (path: string) => (path.includes("policies") ? [{ key: "org_block_list", type: "list", default: [], tenantValue: stored, unitValue: null }] : [])) as typeof api.get);
+    const put = vi.spyOn(api, "put").mockImplementation((async () => true) as never);
+    const me = { email: "me@x.test", locale: "en", timeZone: "UTC", hourCycle: null, weekStart: 1, permissions: Object.values(AdminPermission), domains: [] } as unknown as Me;
+    render(<MemoryRouter><QueryClientProvider client={new QueryClient()}><App><MeContext.Provider value={me}><PoliciesAdmin /></MeContext.Provider></App></QueryClientProvider></MemoryRouter>);
+    const box = await screen.findByRole("combobox", { name: en.admin.policies.k.org_block_list });
+    stored = ["a.test", "b.test"];
+    fireEvent.change(box, { target: { value: "c.test " } });
+    const save = [...box.closest("td")!.querySelectorAll<HTMLButtonElement>("button.ant-btn")].pop()!;
+    await waitFor(() => expect(save.disabled).toBe(false));
+    fireEvent.click(save);
+    await waitFor(() => expect(put).toHaveBeenCalled());
+    expect(put.mock.calls[0]).toEqual(["/api/v1/admin/policies/org_block_list", { orgUnitId: null, value: ["a.test", "b.test", "c.test"] }]);
+  }, 30_000);
+});
