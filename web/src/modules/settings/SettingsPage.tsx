@@ -7,7 +7,7 @@ import { api, ApiError } from "../../api/client";
 import type { Labels, LabelSummary, Me } from "../../api/types";
 import { config } from "../../config";
 import { bytes } from "../../format";
-import { useMe } from "../../session";
+import { useMe, useUserFormat } from "../../session";
 import { matchesTimeZone, timeZoneOptions } from "../../timeZones";
 import { mailKeys } from "../mail/mailApi";
 import { userLabels } from "../mail/labels";
@@ -318,7 +318,10 @@ function Appearance() {
 function CalendarOptions({ s, save }: { s: MailSettings; save: (p: SettingsPatch) => void }) {
   const { t, i18n } = useTranslation();
   const dayName = (d: number) => new Intl.DateTimeFormat(i18n.language, { weekday: "short", timeZone: "UTC" }).format(new Date(Date.UTC(2026, 0, 4 + d)));
-  const hours = Array.from({ length: 25 }, (_, h) => ({ value: h, label: `${String(h).padStart(2, "0")}:00` }));
+  const { locale, hourCycle } = useUserFormat();
+  const clock = new Intl.DateTimeFormat(locale, { timeStyle: "short", timeZone: "UTC", hourCycle: hourCycle ?? undefined });
+  const hours = Array.from({ length: 25 }, (_, h) => ({ value: h, label: clock.format(new Date(Date.UTC(2026, 0, 4, h))) }));
+  if (!clock.resolvedOptions().hour12) hours[24]!.label = "24:00"; // the end of the day, not its beginning
   return (
     <section className="bm-cal-options" aria-label={t("settings.calendar.title")}>
       <Typography.Text strong>{t("settings.calendar.title")}</Typography.Text>

@@ -42,4 +42,21 @@ describe("SettingsPage", () => {
     fireEvent.click(document.querySelector<HTMLElement>(".bm-settings-list input[type=checkbox]")!);
     await waitFor(() => expect(put).toHaveBeenCalledWith("/api/v1/mail/labels/l1", { name: "New", colorBg: "#112233", colorText: null, showInMessageList: false }));
   }, 30_000);
+
+  it("writes working hours as the person's clock does", async () => {
+    vi.spyOn(api, "get").mockImplementation((async (path: string) => (path === "/api/v1/me/settings" ? settings : [])) as typeof api.get);
+    const shown = async (locale: string, hourCycle: Me["hourCycle"]) => {
+      const me = { id: "u", email: "an@x.test", displayName: "An", locale, timeZone: "Asia/Ho_Chi_Minh", hourCycle, weekStart: 1, permissions: [] } as unknown as Me;
+      const view = render(<MemoryRouter><QueryClientProvider client={new QueryClient()}><App><MeContext.Provider value={me}><SettingsPage /></MeContext.Provider></App></QueryClientProvider></MemoryRouter>);
+      const box = await screen.findByRole("combobox", { name: "End" });
+      fireEvent.mouseDown(box);
+      const list = [...document.querySelectorAll(".ant-select-item-option-content")].map((x) => x.textContent);
+      const now = box.closest(".ant-select")!.querySelector(".ant-select-selection-item")!.textContent;
+      view.unmount();
+      return [now, list[0]].map((x) => x!.replace("\u202f", " "));
+    };
+    expect(await shown("en", null)).toEqual(["5:00 PM", "9:00 AM"]);
+    expect(await shown("en", "h23")).toEqual(["17:00", "09:00"]);
+    expect(await shown("vi", null)).toEqual(["17:00", "09:00"]);
+  }, 60_000);
 });
