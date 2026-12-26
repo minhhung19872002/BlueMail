@@ -51,4 +51,20 @@ describe("limits of an organisation", () => {
     await waitFor(() => expect(document.querySelectorAll(".ant-drawer .ant-form-item-explain-error")).toHaveLength(2));
     expect(put).not.toHaveBeenCalled();
   }, 30_000);
+
+  it("storage is shown and typed in round numbers", async () => {
+    const detail = { ...tenant, userLimit: 5, storageQuotaBytes: 1181116006, outboundDailyLimit: 10, defaultLocale: "en", defaultTimeZone: "UTC", suspendTemporary: false, branding: "{}",
+      usage: { users: 5, storageBytes: 0, received30d: 0, sent30d: 0, domains: [] } };
+    vi.spyOn(api, "get").mockImplementation((async (path: string) => (path.endsWith("/tenants/t1") ? detail : { items: [tenant], total: 1 })) as typeof api.get);
+    const put = vi.spyOn(api, "put").mockImplementation((async () => true) as typeof api.put);
+    page();
+    fireEvent.click(await screen.findByText("Acme"));
+    const box = await waitFor(() => { const e = document.querySelector<HTMLInputElement>(".ant-drawer #storageQuotaBytes"); expect(e).toBeTruthy(); return e!; });
+    expect(box.value).toBe("1.1");
+    fireEvent.change(box, { target: { value: "1.3" } });
+    fireEvent.blur(box);
+    expect(box.value).toBe("1.3");
+    fireEvent.click(document.querySelector<HTMLElement>('.ant-drawer button[type="submit"]')!);
+    await waitFor(() => expect(put).toHaveBeenCalledWith("/api/v1/admin/tenants/t1", expect.objectContaining({ storageQuotaBytes: Math.round(1.3 * 1024 ** 3) })));
+  }, 30_000);
 });

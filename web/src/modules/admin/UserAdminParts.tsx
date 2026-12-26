@@ -9,6 +9,9 @@ import { AdminPermission, adminApi } from "./adminApi";
 
 const GB = 1024 * 1024 * 1024;
 
+/** A size in GB as people read it: 5,000,000,000 bytes were 4.656612873077393. */
+const inGb = (n: number) => Math.round((n / GB) * 1000) / 1000;
+
 /**
  * One person's mail (PROMPT 7.1, docs/13): storage, organisational unit, mail programs, sign-ins. Name, addresses, password,
  * administrator role and deletion are BlueID's and are changed in the BlueID portal.
@@ -40,9 +43,9 @@ export function UserDrawer({ id, onClose }: { id: string; onClose: () => void })
           ]} />
           <BlueIdPortalNotice what="people" />
           {u.hasMailbox && <Form layout="vertical" disabled={!canEdit} key={u.id + u.quotaBytes}
-            initialValues={{ quotaGb: u.quotaBytes / GB, imapEnabled: u.imapEnabled }}
+            initialValues={{ quotaGb: inGb(u.quotaBytes), imapEnabled: u.imapEnabled }}
             onFinish={(v: { quotaGb: number; imapEnabled: boolean }) =>
-              void adminApi.updateUser(id, { displayName: u.displayName, isTenantAdmin: u.isTenantAdmin, quotaBytes: Math.round(v.quotaGb * GB),
+              void adminApi.updateUser(id, { displayName: u.displayName, isTenantAdmin: u.isTenantAdmin, quotaBytes: v.quotaGb === inGb(u.quotaBytes) ? u.quotaBytes : Math.round(v.quotaGb * GB),
                 orgUnitId: u.orgUnitId, imapEnabled: v.imapEnabled })
                 .then(() => { void message.success(t("settings.saved")); return refresh(); }, fail)}>
             <Form.Item name="quotaGb" label={t("admin.users.quotaGb")} rules={[{ required: true }]}><InputNumber min={0.1} step={1} /></Form.Item>
