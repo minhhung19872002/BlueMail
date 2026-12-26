@@ -812,7 +812,11 @@ internal sealed partial class ImapSession(
     /// </summary>
     public async Task RecheckAsync()
     {
-        if (_login is not null && !await logins.StillValidAsync(_login, CancellationToken.None))
+        if (_login is not null && await logins.StillValidAsync(_login, CancellationToken.None))
+        {
+            await logins.StillUsedAsync(_login, LoginProtocol.Imap);
+        }
+        else if (_login is not null)
         {
             _revoked = true;
             _mailboxChanged.Release();

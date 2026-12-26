@@ -99,7 +99,7 @@ public sealed class MailLoginService(IServiceScopeFactory scopes, IConnectionMul
         if (valkey is not null)
         {
             await valkey.GetDatabase().StringSetAsync(FamiliarKey(name, ip), 1, FamiliarFor);
-            await ActivatorUtilities.CreateInstance<AdminCenter.ActivityRecorder>(scope.ServiceProvider, valkey).RecordAsync(login.TenantId, login.UserId, protocol, ct);
+            await ActivatorUtilities.CreateInstance<AdminCenter.ActivityRecorder>(scope.ServiceProvider, valkey).RecordAsync(login.TenantId, login.UserId, protocol);
         }
 
         return (login, MailLoginFailure.None);
@@ -226,6 +226,19 @@ public sealed class MailLoginService(IServiceScopeFactory scopes, IConnectionMul
         var tenant = await db.Tenants.IgnoreQueryFilters().Where(t => t.Id == user.TenantId).Select(t => t.Status).FirstAsync(ct);
         // Only a suspended tenant is closed; a trial one works as on the web, for sending and for receiving (BUG-246).
         return tenant == TenantStatus.Suspended ? "disabled" : null;
+    }
+
+    /// <summary>
+    /// The person uses their mail with this program today too: a connection stays open for days, and only the day of its sign-in counted,
+    /// so a person at a mail program all week looked inactive in the reports (BUG-756).
+    /// </summary>
+    public async Task StillUsedAsync(MailLogin login, LoginProtocol protocol)
+    {
+        if (valkey is not null)
+        {
+            await using var scope = scopes.CreateAsyncScope();
+            await ActivatorUtilities.CreateInstance<AdminCenter.ActivityRecorder>(scope.ServiceProvider, valkey).RecordAsync(login.TenantId, login.UserId, protocol);
+        }
     }
 
     /// <summary>

@@ -152,7 +152,17 @@ public sealed record SaveMigrationConnectionCommand(Guid? Id, string? Kind, stri
 public sealed class SaveMigrationConnectionHandler(BlueMailDbContext db, ICurrentUser me, TenantKeyProvider keys, AuditWriter audit)
     : IRequestHandler<SaveMigrationConnectionCommand, MigrationConnectionDto>
 {
-    public async Task<MigrationConnectionDto> Handle(SaveMigrationConnectionCommand c, CancellationToken ct)
+    /// <summary>Two administrators with the same ETag: one saves, the other reads again (BUG-757).</summary>
+    public Task<MigrationConnectionDto> Handle(SaveMigrationConnectionCommand c, CancellationToken ct) =>
+        c.Id is null ? SaveAsync(c, ct) : AdminCenter.EtagRace.GuardAsync(async () =>
+        {
+            await using var tx = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, ct);
+            var saved = await SaveAsync(c, ct);
+            await tx.CommitAsync(ct);
+            return saved;
+        });
+
+    private async Task<MigrationConnectionDto> SaveAsync(SaveMigrationConnectionCommand c, CancellationToken ct)
     {
         MigrationConnection conn;
         var errors = new List<FieldError>();

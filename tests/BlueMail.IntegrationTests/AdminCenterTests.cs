@@ -359,11 +359,27 @@ public sealed class AdminCenterTests(StackFixture stack)
         await using var scope = stack.BlueIdApi.Services.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<BlueMail.Infrastructure.Persistence.BlueMailDbContext>();
         var recorder = scope.ServiceProvider.GetRequiredService<BlueMail.Application.Features.AdminCenter.ActivityRecorder>();
-        await recorder.RecordAsync(tenant, user, BlueMail.Domain.Identity.LoginProtocol.Imap, default); // the web was marked by the sign-in
-        await recorder.RecordAsync(tenant, user, BlueMail.Domain.Identity.LoginProtocol.Imap, default);
+        await recorder.RecordAsync(tenant, user, BlueMail.Domain.Identity.LoginProtocol.Imap); // the web was marked by the sign-in
+        await recorder.RecordAsync(tenant, user, BlueMail.Domain.Identity.LoginProtocol.Imap);
         var row = Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.AsNoTracking(Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.IgnoreQueryFilters(db.UserActivityDays))
             .Single(a => a.UserId == user && a.Day == today);
         (row.Web, row.Imap, row.Smtp).Should().Be((true, true, false), "one row a day, with every way in");
+
+        // BUG-756: a write that fails stops nobody's request and is tried again; it was remembered as done for the rest of the day.
+        var other = Guid.NewGuid();
+        await stack.SqlAsync("ALTER TABLE mail.user_activity_days RENAME TO user_activity_days_away");
+        try
+        {
+            await recorder.RecordAsync(tenant, other, BlueMail.Domain.Identity.LoginProtocol.Web);
+        }
+        finally
+        {
+            await stack.SqlAsync("ALTER TABLE mail.user_activity_days_away RENAME TO user_activity_days");
+        }
+
+        await recorder.RecordAsync(tenant, other, BlueMail.Domain.Identity.LoginProtocol.Web);
+        Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.IgnoreQueryFilters(db.UserActivityDays).Count(a => a.UserId == other && a.Day == today).Should().Be(1);
+        await stack.SqlAsync($"DELETE FROM mail.user_activity_days WHERE user_id = '{other}'");
 
         BlueMail.Domain.Admin.UserActivityDay Used(int ago, bool web, bool imap, bool smtp) =>
             new() { TenantId = tenant, UserId = Guid.NewGuid(), Day = today.AddDays(-ago), Web = web, Imap = imap, Smtp = smtp };
@@ -991,6 +1007,16 @@ public sealed class AdminCenterTests(StackFixture stack)
         var etag = contact.GetProperty("etag").GetString()!;
         created.Headers.ETag!.Tag.Should().Be(etag);
 
+        // BUG-757: administrators with the same ETag at the same moment: one saves, the others read again; all of them "saved".
+        var raced = await Task.WhenAll(Enumerable.Range(0, 8).Select(i => Task.Run(async () =>
+        {
+            using var patch = new HttpRequestMessage(HttpMethod.Patch, $"/blueadmin/v1/contacts/{id}") { Content = Json($$"""{"jobTitle":"J{{i}}"}""") };
+            patch.Headers.TryAddWithoutValidation("If-Match", etag);
+            return (int)(await center.SendAsync(patch)).StatusCode;
+        })));
+        raced.Order().Should().Equal(200, 412, 412, 412, 412, 412, 412, 412);
+        etag = (await Body(await center.GetAsync($"/blueadmin/v1/contacts/{id}"))).GetProperty("data").GetProperty("etag").GetString()!;
+
         // The rules: a valid outside address, not the organisation's own domain, not already somebody or something here.
         await ExpectError(await center.PostAsync("/blueadmin/v1/contacts", Json($$"""{"displayName":"X","email":"lan.tran-{{tag}}@doitac.test"}""")),
             HttpStatusCode.Conflict, "contact_email_taken");
@@ -1077,8 +1103,8 @@ public sealed class AdminCenterTests(StackFixture stack)
             var db = scope.ServiceProvider.GetRequiredService<BlueMail.Infrastructure.Persistence.BlueMailDbContext>();
             var rows = Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.IgnoreQueryFilters(db.AuditLogs)
                 .Where(a => a.TenantId == tenant && a.Action.StartsWith("contact.")).OrderBy(a => a.Id).ToList();
-            rows.Where(a => a.EntityId == id.ToString()).Select(a => a.Action).Should().Equal("contact.create", "contact.update", "contact.delete");
-            rows.Single(a => a.Action == "contact.update").NewValue.Should().Contain("jobTitle").And.Contain("hiddenFromDirectory").And.NotContain("company");
+            rows.Where(a => a.EntityId == id.ToString()).Select(a => a.Action).Should().Equal("contact.create", "contact.update", "contact.update", "contact.delete");
+            rows.Last(a => a.Action == "contact.update").NewValue.Should().Contain("jobTitle").And.Contain("hiddenFromDirectory").And.NotContain("company");
         }
 
         center.DefaultRequestHeaders.AcceptLanguage.ParseAdd("vi");

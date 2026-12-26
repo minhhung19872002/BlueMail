@@ -29,6 +29,12 @@ public sealed class BlueIdMailProgramTests(StackFixture stack)
         return (await c.PostAsync("/blueid/events", body)).StatusCode;
     }
 
+    private async Task<T> Db<T>(Func<BlueMail.Infrastructure.Persistence.BlueMailDbContext, Task<T>> f)
+    {
+        await using var scope = stack.BlueIdApi.Services.CreateAsyncScope();
+        return await f(scope.ServiceProvider.GetRequiredService<BlueMail.Infrastructure.Persistence.BlueMailDbContext>());
+    }
+
     /// <summary>A licensed person BlueMail knows (signed in to the web once).</summary>
     private async Task<FakeBlueId.Person> PersonAsync()
     {
@@ -51,6 +57,20 @@ public sealed class BlueIdMailProgramTests(StackFixture stack)
         login!.UserId.Should().Be(BlueIdKeys.Of(who.Sub));
         login.AppPasswordId.Should().Be(BlueIdKeys.Of(id));
         (await logins.StillValidAsync(login, default)).Should().BeTrue();
+
+        // BUG-756: a connection still open on another day counts that day too; what is not written is tried again.
+        var today = DateOnly.FromDateTime(DateTime.UtcNow);
+        async Task<bool> Used() => await Db(db => db.UserActivityDays.IgnoreQueryFilters().AnyAsync(a => a.UserId == login.UserId && a.Day == today && a.Imap));
+        (await Used()).Should().BeTrue("the sign-in");
+        await Db(db => db.UserActivityDays.IgnoreQueryFilters().Where(a => a.UserId == login.UserId).ExecuteDeleteAsync());
+        await using (var scope = stack.BlueIdApi.Services.CreateAsyncScope())
+        {
+            var mark = $"bm:act:{today:yyyyMMdd}:{login.UserId:N}:{LoginProtocol.Imap}";
+            (await scope.ServiceProvider.GetRequiredService<StackExchange.Redis.IConnectionMultiplexer>().GetDatabase().KeyDeleteAsync(mark)).Should().BeTrue("a new day");
+        }
+
+        await logins.StillUsedAsync(login, LoginProtocol.Imap);
+        (await Used()).Should().BeTrue("the open connection");
         (await logins.AuthenticateAsync(who.Email, "wrong wrong wrong wrong", false, LoginProtocol.Smtp, Client, default)).Failure.Should().Be(MailLoginFailure.Wrong);
 
         // Revoked at the portal: BlueID refuses new sign-ins and tells BlueMail, which closes the open connection.

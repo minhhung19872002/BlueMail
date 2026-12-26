@@ -260,13 +260,18 @@ public sealed class CreateCenterContactHandler(BlueMailDbContext db, ICurrentUse
 
 public sealed class PatchCenterContactHandler(BlueMailDbContext db, ICurrentUser me, AuditWriter audit) : IRequestHandler<PatchCenterContactCommand, CenterContactDto>
 {
-    public async Task<CenterContactDto> Handle(PatchCenterContactCommand c, CancellationToken ct)
+    /// <summary>Two administrators with the same ETag: one saves, the other reads again (BUG-757).</summary>
+    public Task<CenterContactDto> Handle(PatchCenterContactCommand c, CancellationToken ct) => EtagRace.GuardAsync(() => SaveAsync(c, ct));
+
+    private async Task<CenterContactDto> SaveAsync(PatchCenterContactCommand c, CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(c.IfMatch))
         {
             throw new AppException("if_match_required", System.Net.HttpStatusCode.PreconditionFailed);
         }
 
+        // The contact and its groups: both or neither.
+        await using var tx = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, ct);
         var contact = await db.OrgContacts.FirstOrDefaultAsync(x => x.Id == c.Id, ct) ?? throw AppException.NotFound("contact_not_found");
         if (!string.Equals(c.IfMatch.Trim(), CenterContacts.Etag(contact), StringComparison.Ordinal))
         {
@@ -284,7 +289,6 @@ public sealed class PatchCenterContactHandler(BlueMailDbContext db, ICurrentUser
         var changed = after.Keys.Where(k => !Equals(before[k], after[k])).ToList();
         if (changed.Count > 0)
         {
-            await using var tx = await db.Database.BeginTransactionAsync(ct); // the contact and its groups: both or neither
             await CenterContacts.SaveAsync(db, ct);
             if (changed.Contains("email"))
             {

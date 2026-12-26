@@ -20,6 +20,8 @@
 - Sau BUG-250..258: fuzz `smtp` 60 giây (seed 20261221), `imap` và `dkim` 90 giây (seed 20261222) sạch; interop DKIM với dkimpy 10/10.
 - Fuzz 17 đích × 240 giây với seed 20261221 sạch (2026-12-21, sau BUG-360..366, gồm MX đổi thứ tự feedback).
 - Fuzz 17 đích × 30 giây với seed 20261220 sạch (2026-12-20); e2e đủ bộ (trừ org-apps, migration-real) xanh ở 1366/375 px sau react-router 7.
+- BUG-757: hai quản trị viên cùng sửa một liên hệ hoặc kết nối chuyển thư thì không còn đè lên nhau.
+- BUG-756: báo cáo dùng thư không còn thiếu ngày của người để chương trình thư mở liên tục.
 - BUG-755: xem thư gốc của thư rất dài không còn hỏng chữ có dấu.
 - BUG-754: nhập được danh bạ CSV do Excel và Outlook lưu trên Windows tiếng Việt, tên giữ đúng dấu.
 - BUG-753: bấm đúp không còn tạo hai quy tắc phân loại; lưu nhóm lịch trùng tên thì báo trước là sẽ thay.

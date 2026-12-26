@@ -112,7 +112,7 @@ internal static class BlueIdApiAuthentication
                 {
                     // The person used their mail today (usage reports); the admin center acting for them is not their use.
                     await ctx.HttpContext.RequestServices.GetRequiredService<BlueMail.Application.Features.AdminCenter.ActivityRecorder>()
-                        .RecordAsync(tenantId, userId, BlueMail.Domain.Identity.LoginProtocol.Web, ctx.HttpContext.RequestAborted);
+                        .RecordAsync(tenantId, userId, BlueMail.Domain.Identity.LoginProtocol.Web);
                 }
             };
         });

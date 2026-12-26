@@ -1157,6 +1157,16 @@ public sealed class CloudMigrationTests(StackFixture stack)
         patch.Headers.TryAddWithoutValidation("If-Match", one.Headers.ETag!.ToString());
         (await Data(await center.SendAsync(patch))).GetProperty("name").GetString().Should().Be(name + " 2");
 
+        // BUG-757: with the same ETag at the same moment one saves, the others read again.
+        var now = (await center.GetAsync($"/blueadmin/v1/migration/connections/{id}")).Headers.ETag!.ToString();
+        var raced = await Task.WhenAll(Enumerable.Range(0, 6).Select(i => Task.Run(async () =>
+        {
+            using var p = new HttpRequestMessage(HttpMethod.Patch, $"/blueadmin/v1/migration/connections/{id}") { Content = JsonContent.Create(new { name = $"{name} r{i}" }) };
+            p.Headers.TryAddWithoutValidation("If-Match", now);
+            return (int)(await center.SendAsync(p)).StatusCode;
+        })));
+        raced.Order().Should().Equal(200, 412, 412, 412, 412, 412);
+
         var batches = await Data(await center.GetAsync("/blueadmin/v1/migration/batches"));
         batches.TryGetProperty("nextCursor", out _).Should().BeTrue();
 
