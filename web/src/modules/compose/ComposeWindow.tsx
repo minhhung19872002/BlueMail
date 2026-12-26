@@ -319,6 +319,9 @@ export function ComposeWindow({ w }: { w: ComposeWindowState }) {
   };
 
   const now = new Date();
+  // The time picked, unless it is past: the server sends such a message at once.
+  const picked = custom && fromPicker(custom, fmt.timeZone);
+  const later = picked && picked.isAfter(now) ? picked : null;
   const sendMenu: MenuProps = {
     items: [
       ...scheduleSuggestions(now, me.timeZone).map((s) => ({ key: "at:" + s.at.toISOString(), label: `${t(`compose.schedule.${s.key}`)} · ${dateTime(s.at.toISOString(), fmt)}` })),
@@ -510,13 +513,13 @@ export function ComposeWindow({ w }: { w: ComposeWindowState }) {
               <Button type="text" icon={<DeleteOutlined />} aria-label={t("compose.discard")} onClick={() => void discard()} />
             </Tooltip>
           </div>
-          <Modal open={scheduleOpen} title={t("compose.schedule.custom")} onCancel={() => setScheduleOpen(false)} okButtonProps={{ disabled: !custom }}
+          <Modal open={scheduleOpen} title={t("compose.schedule.custom")} onCancel={() => setScheduleOpen(false)} okButtonProps={{ disabled: !later }}
             onOk={() => {
-              if (!custom) return;
+              if (!later) return;
               setScheduleOpen(false);
-              void send({ scheduleAt: fromPicker(custom, fmt.timeZone).toDate() });
+              void send({ scheduleAt: later.toDate() });
             }}>
-            <DatePicker showTime={{ format: "HH:mm" }} value={custom} onChange={setCustom} disabledDate={(d) => d.isBefore(new Date(), "day")} className="bm-full" />
+            <DatePicker showTime={{ format: "HH:mm" }} value={custom} onChange={setCustom} disabledDate={(d) => d.isBefore(pickerToday(fmt.timeZone), "day")} className="bm-full" />
             <Typography.Paragraph type="secondary" className="bm-hint">{t("compose.schedule.zone", { zone: me.timeZone })}</Typography.Paragraph>
           </Modal>
         </>
@@ -606,7 +609,7 @@ function MessageOptions({ state, patch, onReplyTo }: { state: DraftState; patch:
     {expiring && (
       <Modal open title={t("compose.expires.set")} onCancel={() => setExpiring(false)} footer={null} destroyOnHidden>
         <DatePicker showTime={{ format: "HH:mm", minuteStep: 15 }} format="YYYY-MM-DD HH:mm" aria-label={t("compose.expires.set")} autoFocus
-          disabledDate={(d) => d.isBefore(new Date(), "day")}
+          disabledDate={(d) => d.isBefore(pickerToday(fmt.timeZone), "day")}
           onChange={(d: Dayjs | null) => { if (d) { patch({ expiresAt: fromPicker(d, fmt.timeZone).toISOString() }); setExpiring(false); } }} />
       </Modal>
     )}

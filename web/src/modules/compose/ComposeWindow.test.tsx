@@ -72,4 +72,36 @@ describe("ComposeWindow", () => {
     press();
     await waitFor(() => expect(send).toHaveBeenCalledTimes(2));
   }, 30_000);
+
+  it("schedules for later today by the person's clock, and never for a time that is past", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-24T05:00:00Z") }); // 18:00 on the 23rd in Pago Pago
+    try {
+      vi.spyOn(api, "get").mockImplementation((async (path: string) => (path.includes("settings")
+        ? { theme: "SYSTEM", density: "DEFAULT", readingPane: "RIGHT", textSize: "MEDIUM", undoSendSeconds: 10, composeFormat: "HTML" } : path.includes("labels") ? { labels: [] } : [])) as typeof api.get);
+      const send = vi.fn(() => new Promise<never>(() => undefined));
+      vi.spyOn(composeApi, "in").mockReturnValue({ fromOptions: async () => [], save: async () => ({ id: "d1", version: 1 }), send } as unknown as ReturnType<typeof composeApi.in>);
+      useCompose.getState().open({ initial: { ...emptyDraft(), to: [{ name: null, address: "an@x.test" }], subject: "Hello", html: "<p>Hi</p>" }, mailboxId: null });
+      const me = { email: "me@x.test", locale: "en", timeZone: "Pacific/Pago_Pago", hourCycle: null, weekStart: 1, permissions: [], domains: ["x.test"] } as unknown as Me;
+      render(<MemoryRouter><QueryClientProvider client={new QueryClient()}><App><MeContext.Provider value={me}><ComposeWindow w={useCompose.getState().windows[0]!} /></MeContext.Provider></App></QueryClientProvider></MemoryRouter>);
+      await screen.findByLabelText(en.compose.subject);
+      fireEvent.click(document.querySelector(".ant-dropdown-trigger.ant-btn-primary, .ant-dropdown-button .ant-dropdown-trigger, .ant-space-compact .ant-dropdown-trigger")!);
+      fireEvent.click(await screen.findByText(en.compose.schedule.custom));
+      const input = (await waitFor(() => { const x = document.querySelector<HTMLInputElement>(".ant-modal .ant-picker input"); if (!x) throw new Error("no picker"); return x; }));
+      const pick = (value: string) => {
+        fireEvent.mouseDown(input);
+        fireEvent.focus(input);
+        fireEvent.change(input, { target: { value } });
+        fireEvent.click(document.querySelector(".ant-picker-ok button")!);
+      };
+      const ok = () => document.querySelector<HTMLButtonElement>(".ant-modal-footer .ant-btn-primary")!;
+      pick("2026-12-23 10:00:00");
+      expect(ok().disabled, "past").toBe(true);
+      pick("2026-12-23 20:00:00");
+      expect(ok().disabled, "later today").toBe(false);
+      fireEvent.click(ok());
+      await waitFor(() => expect(send).toHaveBeenCalledWith("d1", expect.objectContaining({ scheduleAt: "2026-12-24T07:00:00.000Z" })));
+    } finally {
+      vi.useRealTimers();
+    }
+  }, 30_000);
 });
