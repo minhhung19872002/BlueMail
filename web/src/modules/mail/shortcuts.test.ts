@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ShortcutReader, helpRows, inverse, isTyping } from "./shortcuts";
+import { ShortcutReader, helpRows, isTyping } from "./shortcuts";
 
 const none = { ctrl: false, alt: false, meta: false };
 
@@ -19,14 +19,12 @@ describe("keyboard shortcuts", () => {
     expect(r.read("c", { ctrl: true, alt: false, meta: false })).toBeNull();
   });
 
-  it("covers every key of PROMPT 6.12 and undo has an inverse for list actions", () => {
+  it("covers every key of PROMPT 6.12", () => {
     const keys = helpRows.map((h) => h.keys);
     for (const k of ["c", "/", "j", "k", "n", "p", "o", "Enter", "u", "e", "#", "!", "s", "+", "-", "x", "r", "a", "f", "Shift+i", "Shift+u", "l", "v", "b", "m", "z",
       "g i", "g s", "g t", "g d", "g a", "* a", "* n", "Esc", "?"]) {
       expect(keys).toContain(k);
     }
-    expect(inverse.archive).toBe("moveToInbox");
-    expect(inverse.snooze).toBe("unsnooze");
   });
 
   it("leaves the keys to a dialog or a message being written, and Enter to the button in focus", () => {

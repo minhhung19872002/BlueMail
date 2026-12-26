@@ -7,6 +7,7 @@ import type { LabelSummary } from "../../api/types";
 import { useSaveSettings, useSettings, type QuickStep, type QuickStepAction } from "../settings/settingsApi";
 import { ownLabels } from "../settings/rulesApi";
 import { act, mailKeys, type MailAction, type Rows } from "./mailApi";
+import { forgetUndo } from "./undo";
 
 /** Actions a Quick Step may contain (the server keeps the same list: reversible actions only). */
 export const quickStepActions = [
@@ -31,6 +32,8 @@ export function canRun(step: QuickStep, labels: LabelSummary[]): boolean {
 
 /** Runs the actions in order on the conversations; stops at the first failure. */
 export async function runQuickStep(step: QuickStep, rows: Rows): Promise<void> {
+  // Several actions are not one that Undo can take back, and what was done before them is no longer the last thing done.
+  forgetUndo();
   for (const a of step.actions) {
     await act({ action: a.action as MailAction, ...rows, labelId: a.labelId ?? undefined });
   }

@@ -213,6 +213,9 @@
       "unsnoozed": "{count, plural, one {Conversation back in the Inbox} other {# conversations back in the Inbox}}",
       "deletedOne": "Message moved to Trash."
     },
+    "undo": {
+      "done": "Undone."
+    },
     "reportPhishing": "Report phishing",
     "phishingDone": "Reported as phishing. Thank you.",
     "blockSender": "Block {address}",
@@ -2338,6 +2341,7 @@
     }
   },
   "ribbon": {
+    "undo": "Undo",
     "title": "Ribbon",
     "tab": {
       "file": "File",

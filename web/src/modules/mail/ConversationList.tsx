@@ -7,10 +7,10 @@ import type { ConversationSummary, LabelSummary } from "../../api/types";
 import { ApiError } from "../../api/client";
 import { dateTime, listTime } from "../../format";
 import { useMe, useUserFormat } from "../../session";
-import { act, getBulkJob, getSnoozed, listConversations, mailKeys, maxBulk, maxSelection, rowId, rowsOf, scopeKey, startBulkJob, type ListScope, type MailAction, type Rows } from "./mailApi";
+import { getBulkJob, getSnoozed, listConversations, mailKeys, maxBulk, maxSelection, rowId, rowsOf, scopeKey, startBulkJob, type ListScope, type MailAction, type Rows } from "./mailApi";
 import { SnoozeMenu } from "./SnoozeMenu";
 import { useShortcuts } from "./ShortcutHost";
-import { inverse } from "./shortcuts";
+import { actUndoable, doneKeys, forgetUndo, useDoneMessage } from "./undo";
 import { baseSubject, createRulePath, ruleCriteria } from "./rules";
 import { useSettings, type HoverAction } from "../settings/settingsApi";
 import { useMailTargets } from "../../store/mailTarget";
@@ -121,14 +121,13 @@ export function ConversationList({ scope, systemKey, labels, title, openThreadId
   };
 
   const ask = useAsk();
-  // What "undo" takes back: the last action done here, by a key or a button. Null after a background job, which it cannot take back.
-  const lastAction = useRef<{ action: MailAction; threadIds: string[] } | null>(null);
-  const run = async (action: MailAction, threadIds: string[], labelId?: string, snoozeUntil?: Date, undoing = false) => {
+  const sayDone = useDoneMessage();
+  const run = async (action: MailAction, threadIds: string[], labelId?: string, snoozeUntil?: Date) => {
     if (action === "deleteForever" && threadIds.length > 0 && !(await ask(t("mail.deleteForeverTitle"), t("mail.deleteForeverBody"), t("mail.deleteForever")))) return;
-    // "All of this list" is what the selection means, never one row's own buttons, its menu or "undo": deleting one conversation
+    // "All of this list" is what the selection means, never one row's own buttons or its menu: deleting one conversation
     // deleted all of them (BUG-614).
     if (allMatching && threadIds.length === selected.size && threadIds.every((id) => selected.has(id))) {
-      lastAction.current = null;
+      forgetUndo(); // a background job cannot be taken back
       return runBulk(action, labelId, snoozeUntil);
     }
     if (threadIds.length === 0) return;
@@ -136,26 +135,16 @@ export function ConversationList({ scope, systemKey, labels, title, openThreadId
       message.warning(t("mail.selectionTooLarge", { max: maxSelection }));
       return;
     }
-    const before = lastAction.current;
-    const now = undoing ? null : { action, threadIds };
-    lastAction.current = now;
     try {
-      await act({ action, ...rowsOf(threadIds, single), labelId, fromLabelId: action === "moveTo" ? scope.labelId ?? undefined : undefined, snoozeUntil: snoozeUntil?.toISOString() }).catch((e: unknown) => {
-        if (lastAction.current === now) lastAction.current = before; // not done: nothing to take back
-        throw e;
-      });
+      await actUndoable({ action, ...rowsOf(threadIds, single), labelId, fromLabelId: action === "moveTo" ? scope.labelId ?? undefined : undefined, snoozeUntil: snoozeUntil?.toISOString() });
       if (action === "snooze" || action === "unsnooze") await qc.invalidateQueries({ queryKey: ["snoozed"] });
       setSelected(new Set());
       await qc.invalidateQueries({ queryKey: mailKeys.lists });
       await qc.invalidateQueries({ queryKey: mailKeys.labels });
       if (single) await qc.invalidateQueries({ queryKey: ["thread"] });
       else for (const id of threadIds) await qc.invalidateQueries({ queryKey: mailKeys.thread(id) });
-      const done: Partial<Record<MailAction, string>> = {
-        archive: "mail.done.archived", trash: "mail.done.trashed", spam: "mail.done.spam", deleteForever: "mail.done.deleted",
-        moveTo: "mail.done.moved", untrash: "mail.done.restored", notSpam: "mail.done.restored", snooze: "mail.done.snoozed", unsnooze: "mail.done.unsnoozed",
-      };
-      const k = done[action];
-      if (k) message.success(t(k, { count: threadIds.length }));
+      const k = doneKeys[action];
+      if (k) sayDone(t(k, { count: threadIds.length }));
     } catch (e) {
       message.error(e instanceof ApiError && e.title ? e.title : t("errors.actionFailed"));
     }
@@ -273,11 +262,6 @@ export function ConversationList({ scope, systemKey, labels, title, openThreadId
     select: () => { if (focusedId) setSelected((s) => { const n = new Set(s); if (n.has(focusedId)) n.delete(focusedId); else n.add(focusedId); return n; }); },
     selectAll: () => setSelected(new Set(lines.map(rowId))),
     markAllRead,
-    undo: () => {
-      const last = lastAction.current;
-      const back = last && inverse[last.action];
-      if (last && back) void run(back as MailAction, last.threadIds, undefined, undefined, true);
-    },
   }, openThreadId === null);
   // As in the ribbon, the ticked conversations win over the one open beside the list: "#" deleted that one, not those.
   useShortcuts({

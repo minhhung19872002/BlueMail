@@ -213,6 +213,9 @@
       "unsnoozed": "{count} hội thoại đã về Hộp thư đến",
       "deletedOne": "Đã chuyển thư vào Thùng rác."
     },
+    "undo": {
+      "done": "Đã hoàn tác."
+    },
     "reportPhishing": "Báo cáo lừa đảo",
     "phishingDone": "Đã báo cáo lừa đảo. Cảm ơn bạn.",
     "blockSender": "Chặn {address}",
@@ -2338,6 +2341,7 @@
     }
   },
   "ribbon": {
+    "undo": "Hoàn tác",
     "title": "Thanh lệnh",
     "tab": {
       "file": "Tệp",

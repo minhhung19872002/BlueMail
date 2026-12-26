@@ -71,9 +71,3 @@ export function isTyping(target: EventTarget | null, key = ""): boolean {
   if (target.closest("[role=menu],[role=listbox],[role=dialog]") !== null) return true;
   return key === "Enter" && target.closest("button:not(.bm-conv-main),a[href],[role=button],[role=tab]") !== null;
 }
-
-/** The inverse of an action, for "z" (undo the last action in the list). */
-export const inverse: Partial<Record<string, string>> = {
-  archive: "moveToInbox", trash: "untrash", spam: "notSpam", markRead: "markUnread", markUnread: "markRead", star: "unstar", unstar: "star",
-  important: "notImportant", notImportant: "important", mute: "unmute", snooze: "unsnooze",
-};

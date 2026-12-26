@@ -16,12 +16,13 @@ import { useSignOut } from "./useSignOut";
 import { FeedbackDialog, feedbackEvent } from "./FeedbackDialog";
 import { bytes, number } from "../format";
 import { countFor, labelPalette, systemViews, userLabels } from "../modules/mail/labels";
-import { act, createLabel, deleteLabel, mailKeys, type Rows } from "../modules/mail/mailApi";
+import { createLabel, deleteLabel, mailKeys, type Rows } from "../modules/mail/mailApi";
 import { dragType } from "../modules/mail/ConversationList";
 import { useMailboxLive } from "../modules/mail/realtime";
 import { SearchBox } from "../modules/mail/SearchBox";
 import { NewSearchFolder, searchFolderPath, useSearchFolderCounts } from "../modules/mail/SearchFolders";
 import { ShortcutHost } from "../modules/mail/ShortcutHost";
+import { actUndoable, UndoHost } from "../modules/mail/undo";
 import { rulesApi, rulesKeys, vacationActive } from "../modules/settings/rulesApi";
 import { useSaveSettings, useSettings, withChange, type MailSettings } from "../modules/settings/settingsApi";
 import { ComposeDock } from "../modules/compose/ComposeDock";
@@ -127,9 +128,9 @@ export function AppShell() {
         if (!raw) return;
         e.preventDefault();
         const rows = JSON.parse(raw) as Rows;
-        void act({ action: move ? "moveTo" : "addLabel", ...rows, labelId })
+        void actUndoable({ action: move ? "moveTo" : "addLabel", ...rows, labelId })
           .then(refresh)
-          .then(() => void message.success(t("mail.done.labelled", { count: (rows.messageIds ?? rows.threadIds ?? []).length })));
+          .then(() => void message.success(t(move ? "mail.done.moved" : "mail.done.labelled", { count: (rows.messageIds ?? rows.threadIds ?? []).length })));
       },
     });
 
@@ -496,6 +497,7 @@ export function AppShell() {
       <CalendarReminders />
       <PartBoundary><ComposeDock /></PartBoundary>
         <ShortcutHost enabled={settings?.keyboardShortcuts ?? false} />
+        <UndoHost enabled={location.pathname.startsWith("/mail")} />
       </Layout>
     </Layout>
   );

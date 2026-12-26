@@ -4,12 +4,13 @@ import { useQueries, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import type { ConversationPage, LabelSummary } from "../../api/types";
 import { dragType } from "./ConversationList";
-import { act, listConversations, mailKeys, type Rows } from "./mailApi";
+import { listConversations, mailKeys, type Rows } from "./mailApi";
 import { number } from "../../format";
 import { useMe } from "../../session";
 import { noActions, rulesApi, rulesKeys } from "../settings/rulesApi";
 import type { Category } from "../settings/settingsApi";
 import { holds, useMyAddresses } from "./useMyAddresses";
+import { actUndoable } from "./undo";
 import { useOwnMailbox } from "../../store/mailbox";
 
 /** Who wrote last, other than the person: a rule for one's own address, after answering, sorted nothing of the sender's (BUG-664). */
@@ -62,7 +63,7 @@ export function InboxTabs({ categories, active, labels, onChange }: { categories
       e.preventDefault();
       const rows = JSON.parse(raw) as Rows;
       const who = senders(rows);
-      void act({ action: "moveTo", ...rows, labelId: to.id, fromLabelId: from?.id })
+      void actUndoable({ action: "moveTo", ...rows, labelId: to.id, fromLabelId: from?.id })
         .then(() => qc.invalidateQueries({ queryKey: mailKeys.lists }))
         .then(() => {
           if (who.length === 0 || !own) return;

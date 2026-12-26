@@ -508,7 +508,14 @@ kbd { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; bor
   align-items: center; gap: 2px; white-space: normal; line-height: 1.2; }
 .bm-rb-icon { font-size: 22px; color: var(--bm-primary); line-height: 1; }
 .bm-rb-cmd:disabled .bm-rb-icon { color: inherit; }
+.bm-rb-plain { color: var(--bm-text); }
+.bm-rb-green { color: var(--bm-success); }
+.bm-rb-amber { color: var(--bm-warning); }
+.bm-rb-red { color: var(--bm-danger); }
+.bm-rb-purple { color: var(--bm-primary); color: light-dark(#7719aa, #c8a2e8); }
 .bm-rb-label { font-size: 12px; text-align: center; }
+/* Room for two lines always, as Outlook: the ribbon does not change height when "Mark all as read" comes and goes. */
+.bm-ribbon-classic .bm-rb-label { min-block-size: 2lh; }
 .bm-rb-caret { font-size: 8px; margin-inline-start: 3px; }
 .bm-ribbon-simplified .bm-rb-body { padding-block: 2px; }
 .bm-ribbon-simplified .ant-btn.bm-rb-cmd { flex-direction: row; max-inline-size: none; min-inline-size: 0; gap: 6px; block-size: 32px; }

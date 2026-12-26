@@ -21,6 +21,7 @@ import { followUpDue, taskKeys, tasksApi, type FollowUp } from "../tasks/tasksAp
 import { FollowUpCustom } from "../tasks/FollowUpCustom";
 import { useMailTargets } from "../../store/mailTarget";
 import { useShortcuts } from "./ShortcutHost";
+import { actUndoable, doneKeys, useDoneMessage } from "./undo";
 import { api, ApiError } from "../../api/client";
 import { authWarnings, avatarColor, domainOf, initials, isExternal, looksLike, messageDocument, senderDetails } from "./mailView";
 const PdfPreview = lazy(() => import("./PdfPreview").then((m) => ({ default: m.PdfPreview })));
@@ -137,15 +138,18 @@ export function ThreadView({ threadId, messageId: only = null, labels, systemKey
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [thread.data ? threadId : null, seenState, markMode, markSeconds, !!settings]);
 
+  const sayDone = useDoneMessage();
   const run = async (action: MailAction, close = true, snoozeUntil?: Date) => {
     if (action === "markUnread") keepUnread(msgs.map((m) => m.message.id));
-    await act({ action, ...rows, snoozeUntil: snoozeUntil?.toISOString() });
+    await actUndoable({ action, ...rows, snoozeUntil: snoozeUntil?.toISOString() });
     if (action === "snooze" || action === "unsnooze") await qc.invalidateQueries({ queryKey: ["snoozed"] });
     await qc.invalidateQueries({ queryKey: mailKeys.lists });
     await qc.invalidateQueries({ queryKey: mailKeys.labels });
     await qc.invalidateQueries({ queryKey: mailKeys.thread(threadId) });
-    if (close) onClose();
-    else message.success(t("mail.done.saved"));
+    if (!close) { message.success(t("mail.done.saved")); return; }
+    onClose();
+    const k = doneKeys[action];
+    if (k && action !== "reportPhishing") sayDone(t(k, { count: 1 }));
   };
 
   // An answer begun and kept as a draft is in the conversation too: "Reply" is about the last mail that was sent or received.
@@ -302,7 +306,7 @@ export function ThreadView({ threadId, messageId: only = null, labels, systemKey
                   message.info(t("mail.cleanUp.none"));
                   return;
                 }
-                await act({ action: "trash", messageIds: ids });
+                await actUndoable({ action: "trash", messageIds: ids });
                 await qc.invalidateQueries({ queryKey: mailKeys.thread(threadId) });
                 await qc.invalidateQueries({ queryKey: mailKeys.lists });
                 message.success(t("mail.cleanUp.done", { count: ids.length }));
@@ -326,7 +330,7 @@ export function ThreadView({ threadId, messageId: only = null, labels, systemKey
         {chips.map((l) => (
           <Tag key={l.id} closable onClose={(e) => {
             e.preventDefault(); // gone when the label is, not when the server refused
-            void act({ action: "removeLabel", ...rows, labelId: l.id }).then(() => {
+            void actUndoable({ action: "removeLabel", ...rows, labelId: l.id }).then(() => {
               void qc.invalidateQueries({ queryKey: mailKeys.thread(threadId) });
               void qc.invalidateQueries({ queryKey: mailKeys.lists });
               void qc.invalidateQueries({ queryKey: mailKeys.labels });
@@ -409,6 +413,7 @@ function MessageItem({ m, open, toggle, inSpam, unfinished, fromHere, onlyOne, o
   const own = useOwnMailbox();
   const fmt = useUserFormat();
   const { message, modal } = App.useApp();
+  const sayDone = useDoneMessage();
   const [showImages, setShowImages] = useState(false);
   const [showHtml, setShowHtml] = useState(false);
   const [original, setOriginal] = useState(false);
@@ -487,11 +492,11 @@ function MessageItem({ m, open, toggle, inSpam, unfinished, fromHere, onlyOne, o
       if (key === "reply" || key === "replyAll" || key === "forward" || key === "forwardAttachment") startCompose(key);
       if (key === "deleteOne") {
         // Only this message goes to Trash; the rest of the conversation stays (PROMPT 6.3).
-        void act({ action: "trash", messageIds: [msg.id] }).then(() => { message.success(t("mail.done.deletedOne")); onChanged(onlyOne); },
+        void actUndoable({ action: "trash", messageIds: [msg.id] }).then(() => { sayDone(t("mail.done.deletedOne")); onChanged(onlyOne); },
           () => void message.error(t("errors.actionFailed")));
       }
       if (key === "unreadFromHere") {
-        void act({ action: "markUnread", messageIds: fromHere }).then(() => { onKeepUnread(fromHere); onChanged(true); }, () => void message.error(t("errors.actionFailed")));
+        void actUndoable({ action: "markUnread", messageIds: fromHere }).then(() => { onKeepUnread(fromHere); onChanged(true); }, () => void message.error(t("errors.actionFailed")));
       }
       if (key === "toTask") {
         void tasksApi.fromMessage(msg.id).then(() => { void qc.invalidateQueries({ queryKey: taskKeys.all }); message.success(t("tasks.addedFromMail")); },
@@ -552,7 +557,7 @@ function MessageItem({ m, open, toggle, inSpam, unfinished, fromHere, onlyOne, o
           okButtonProps: { danger: true },
           // Outlook "Block Sender": later mail goes to Spam, and this message moves there now.
           onOk: () => rulesApi.block(sender)
-            .then(() => act({ action: "spam", messageIds: [msg.id] }))
+            .then(() => actUndoable({ action: "spam", messageIds: [msg.id] }))
             .then(() => {
               void qc.invalidateQueries({ queryKey: mailKeys.lists });
               message.success(t("mail.blocked", { address: sender }));

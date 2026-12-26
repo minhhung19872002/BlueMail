@@ -9,6 +9,7 @@ import en from "../../i18n/locales/en.json";
 import { MeContext } from "../../session";
 import { ConversationList } from "./ConversationList";
 import { sendCommand } from "./shortcuts";
+import { UndoHost } from "./undo";
 import "../../i18n";
 import "../../testCleanup";
 
@@ -71,6 +72,7 @@ describe("ConversationList with every conversation selected", () => {
     render(
       <MemoryRouter><QueryClientProvider client={qc}><App><MeContext.Provider value={me}>
         <ConversationList scope={{ labelId: "inbox" }} systemKey={systemKey} labels={[]} title="Inbox" openThreadId={openThread} onOpen={() => undefined} />
+        <UndoHost enabled />
       </MeContext.Provider></App></QueryClientProvider></MemoryRouter>);
     return { post, qc };
   };

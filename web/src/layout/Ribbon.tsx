@@ -8,7 +8,7 @@ import {
   InboxOutlined, LayoutOutlined, MenuOutlined, MailOutlined, MenuFoldOutlined, PrinterOutlined, PushpinFilled, PushpinOutlined, QuestionCircleOutlined,
   ReadOutlined, RollbackOutlined, SettingOutlined, ShareAltOutlined, StopOutlined, TagOutlined, UnorderedListOutlined, UpOutlined,
   CarryOutOutlined, ColumnHeightOutlined, EyeOutlined, UsergroupAddOutlined, UserOutlined, SafetyOutlined, ImportOutlined, CoffeeOutlined,
-  FilterOutlined, SignatureOutlined, ForwardOutlined, InfoCircleOutlined, LogoutOutlined, CommentOutlined,
+  FilterOutlined, SignatureOutlined, ForwardOutlined, InfoCircleOutlined, LogoutOutlined, CommentOutlined, UndoOutlined,
 } from "@ant-design/icons";
 import { feedbackEvent } from "./FeedbackDialog";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -16,7 +16,8 @@ import { useTranslation } from "react-i18next";
 import { api, ApiError } from "../api/client";
 import type { Labels } from "../api/types";
 import { systemViews, userLabels } from "../modules/mail/labels";
-import { act, mailKeys, type MailAction } from "../modules/mail/mailApi";
+import { mailKeys, type MailAction } from "../modules/mail/mailApi";
+import { actUndoable, doneKeys, useDoneMessage, useUndoCommand } from "../modules/mail/undo";
 import { SnoozeMenu } from "../modules/mail/SnoozeMenu";
 import { helpEvent, sendCommand } from "../modules/mail/shortcuts";
 import { useCompose } from "../modules/compose/composeStore";
@@ -32,13 +33,15 @@ import { useOwnMailbox } from "../store/mailbox";
 type Tab = "file" | "home" | "view" | "help";
 
 /** One ribbon command: a big icon over its label (classic) or icon and label on one line (simplified). */
-function Cmd({ icon, label, onClick, disabled, menu, pressed }: {
+function Cmd({ icon, label, onClick, disabled, menu, pressed, tone }: {
+  /** Outlook colours some commands: archive green, junk amber, answers purple, the flag red. */
+  tone?: "green" | "amber" | "purple" | "red" | "plain";
   icon: ReactNode; label: string; onClick?: () => void; disabled?: boolean; menu?: MenuProps; pressed?: boolean;
 }) {
   const button = (
     <Button type="text" className="bm-rb-cmd" disabled={disabled} onClick={menu ? undefined : onClick} aria-pressed={pressed}
       aria-label={label} aria-haspopup={menu ? "menu" : undefined}>
-      <span className="bm-rb-icon" aria-hidden>{icon}</span>
+      <span className={tone ? `bm-rb-icon bm-rb-${tone}` : "bm-rb-icon"} aria-hidden>{icon}</span>
       <span className="bm-rb-label">{label}{menu && <DownOutlined className="bm-rb-caret" />}</span>
     </Button>
   );
@@ -89,23 +92,21 @@ export function Ribbon({ onToggleFolders, onToggleMyDay, myDay }: { onToggleFold
 
   const ask = useAsk();
   const leave = useSignOut();
+  const sayDone = useDoneMessage();
+  const { can: canUndo, undo } = useUndoCommand();
   const run = async (action: MailAction, opts: { labelId?: string; snoozeUntil?: Date; leaves?: boolean } = {}): Promise<boolean> => {
     if (!target) return false;
     if (action === "deleteForever" && !(await ask(t("mail.deleteForeverTitle"), t("mail.deleteForeverBody"), t("mail.deleteForever")))) return false;
     try {
-      await act({ action, ...target.rows, labelId: opts.labelId, fromLabelId: action === "moveTo" ? fromLabelId : undefined,
+      await actUndoable({ action, ...target.rows, labelId: opts.labelId, fromLabelId: action === "moveTo" ? fromLabelId : undefined,
         snoozeUntil: opts.snoozeUntil?.toISOString() });
       if (opts.leaves) target.leave();
       await qc.invalidateQueries({ queryKey: mailKeys.lists });
       await qc.invalidateQueries({ queryKey: mailKeys.labels });
       await qc.invalidateQueries({ queryKey: ["thread"] });
       if (action === "snooze") await qc.invalidateQueries({ queryKey: ["snoozed"] });
-      const done: Partial<Record<MailAction, string>> = {
-        archive: "mail.done.archived", trash: "mail.done.trashed", spam: "mail.done.spam", deleteForever: "mail.done.deleted",
-        moveTo: "mail.done.moved", snooze: "mail.done.snoozed", reportPhishing: "mail.phishingDone",
-      };
-      const k = done[action];
-      if (k) message.success(t(k, { count: target.count }));
+      const k = doneKeys[action];
+      if (k) sayDone(t(k, { count: target.count }));
       return true;
     } catch (e) {
       message.error(e instanceof ApiError && e.title ? e.title : t("errors.actionFailed"));
@@ -213,19 +214,19 @@ export function Ribbon({ onToggleFolders, onToggleMyDay, myDay }: { onToggleFold
       </Group>
       <Group name={t("ribbon.group.delete")}>
         {inTrash || inSpam
-          ? <Cmd icon={<DeleteOutlined />} label={t("mail.deleteForever")} disabled={none} onClick={() => void run("deleteForever", { leaves: true })} />
-          : <Cmd icon={<DeleteOutlined />} label={t("ribbon.delete")} disabled={none} onClick={() => void run("trash", { leaves: true })} />}
-        <Cmd icon={<InboxOutlined />} label={t("mail.archive")} disabled={none || view?.systemKey !== "INBOX"} onClick={() => void run("archive", { leaves: true })} />
+          ? <Cmd tone="plain" icon={<DeleteOutlined />} label={t("mail.deleteForever")} disabled={none} onClick={() => void run("deleteForever", { leaves: true })} />
+          : <Cmd tone="plain" icon={<DeleteOutlined />} label={t("ribbon.delete")} disabled={none} onClick={() => void run("trash", { leaves: true })} />}
+        <Cmd tone="green" icon={<InboxOutlined />} label={t("mail.archive")} disabled={none || view?.systemKey !== "INBOX"} onClick={() => void run("archive", { leaves: true })} />
       </Group>
       <Group name={t("ribbon.group.report")}>
         {inSpam
-          ? <Cmd icon={<StopOutlined />} label={t("mail.notSpam")} disabled={none} onClick={() => void run("notSpam", { leaves: true })} />
-          : <Cmd icon={<StopOutlined />} label={t("ribbon.report")} disabled={none} menu={reportMenu} />}
+          ? <Cmd tone="amber" icon={<StopOutlined />} label={t("mail.notSpam")} disabled={none} onClick={() => void run("notSpam", { leaves: true })} />
+          : <Cmd tone="amber" icon={<StopOutlined />} label={t("ribbon.report")} disabled={none} menu={reportMenu} />}
       </Group>
       <Group name={t("ribbon.group.respond")}>
-        <Cmd icon={<RollbackOutlined />} label={t("ribbon.reply")} disabled={!threadOpen} onClick={() => sendCommand("reply")} />
-        <Cmd icon={<UsergroupAddOutlined />} label={t("ribbon.replyAll")} disabled={!threadOpen} onClick={() => sendCommand("replyAll")} />
-        <Cmd icon={<ShareAltOutlined />} label={t("ribbon.forward")} disabled={!threadOpen} onClick={() => sendCommand("forward")} />
+        <Cmd tone="purple" icon={<RollbackOutlined />} label={t("ribbon.reply")} disabled={!threadOpen} onClick={() => sendCommand("reply")} />
+        <Cmd tone="purple" icon={<UsergroupAddOutlined />} label={t("ribbon.replyAll")} disabled={!threadOpen} onClick={() => sendCommand("replyAll")} />
+        <Cmd tone="purple" icon={<ShareAltOutlined />} label={t("ribbon.forward")} disabled={!threadOpen} onClick={() => sendCommand("forward")} />
       </Group>
       <Group name={t("ribbon.group.move")}>
         <Cmd icon={<FolderOpenOutlined />} label={t("ribbon.move")} disabled={none} menu={moveMenu} />
@@ -233,23 +234,26 @@ export function Ribbon({ onToggleFolders, onToggleMyDay, myDay }: { onToggleFold
       <Group name={t("ribbon.group.tags")}>
         {none
           ? <Cmd icon={<ReadOutlined />} label={t("mail.markAllRead")} disabled={threadOpen} onClick={() => sendCommand("markAllRead")} />
-          : <Cmd icon={<MailOutlined />} label={target.unread ? t("ribbon.markRead") : t("ribbon.markUnread")}
+          : <Cmd tone="plain" icon={<MailOutlined />} label={target.unread ? t("ribbon.markRead") : t("ribbon.markUnread")}
               onClick={() => void run(target.unread ? "markRead" : "markUnread")} />}
-        <Cmd icon={<TagOutlined />} label={t("ribbon.categorize")} disabled={none} menu={categorizeMenu} />
-        <Cmd icon={target?.starred ? <FlagFilled className="bm-flag-on" /> : <FlagOutlined />} label={t("ribbon.flag")}
+        <Cmd tone="plain" icon={<TagOutlined />} label={t("ribbon.categorize")} disabled={none} menu={categorizeMenu} />
+        <Cmd tone="red" icon={target?.starred ? <FlagFilled className="bm-flag-on" /> : <FlagOutlined />} label={t("ribbon.flag")}
           disabled={none} pressed={target?.starred} menu={flagMenu} />
-        <Cmd icon={target?.pinned ? <PushpinFilled /> : <PushpinOutlined />} label={target?.pinned ? t("mail.unpin") : t("mail.pin")}
+        <Cmd tone="plain" icon={target?.pinned ? <PushpinFilled /> : <PushpinOutlined />} label={target?.pinned ? t("mail.unpin") : t("mail.pin")}
           disabled={none} pressed={target?.pinned} onClick={() => void run(target?.pinned ? "unpin" : "pin")} />
         {none
-          ? <Cmd icon={<ClockCircleOutlined />} label={t("ribbon.snooze")} disabled />
+          ? <Cmd tone="plain" icon={<ClockCircleOutlined />} label={t("ribbon.snooze")} disabled />
           : <SnoozeMenu onSnooze={(until) => void run("snooze", { snoozeUntil: until, leaves: true })}
               trigger={<Button type="text" className="bm-rb-cmd" aria-label={t("ribbon.snooze")} aria-haspopup="menu">
-                <span className="bm-rb-icon" aria-hidden><ClockCircleOutlined /></span>
+                <span className="bm-rb-icon bm-rb-plain" aria-hidden><ClockCircleOutlined /></span>
                 <span className="bm-rb-label">{t("ribbon.snooze")}<DownOutlined className="bm-rb-caret" /></span>
               </Button>} />}
       </Group>
       <Group name={t("ribbon.group.print")}>
-        <Cmd icon={<PrinterOutlined />} label={t("mail.print")} disabled={!threadOpen} onClick={() => window.print()} />
+        <Cmd tone="plain" icon={<PrinterOutlined />} label={t("mail.print")} disabled={!threadOpen} onClick={() => window.print()} />
+      </Group>
+      <Group name={t("ribbon.undo")}>
+        <Cmd tone="plain" icon={<UndoOutlined />} label={t("ribbon.undo")} disabled={!canUndo} onClick={undo} />
       </Group>
     </>
   );
@@ -290,7 +294,7 @@ export function Ribbon({ onToggleFolders, onToggleMyDay, myDay }: { onToggleFold
         <Cmd icon={<ForwardOutlined />} label={t("nav.forwarding")} onClick={() => navigate("/settings/forwarding")} />
       </Group>
       <Group name={t("ribbon.group.print")}>
-        <Cmd icon={<PrinterOutlined />} label={t("mail.print")} disabled={!threadOpen} onClick={() => window.print()} />
+        <Cmd tone="plain" icon={<PrinterOutlined />} label={t("mail.print")} disabled={!threadOpen} onClick={() => window.print()} />
       </Group>
       <Group name={t("ribbon.group.options")}>
         <Cmd icon={<SettingOutlined />} label={t("ribbon.options")} onClick={() => navigate("/settings")} />
