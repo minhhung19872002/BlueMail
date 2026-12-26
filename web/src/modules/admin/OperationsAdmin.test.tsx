@@ -62,3 +62,22 @@ describe("sending health", () => {
     screen.getByText("1.2%");
   }, 30_000);
 });
+
+describe("the last page of a list", () => {
+  it("goes back to the page before when its last row is gone", async () => {
+    const all = Array.from({ length: 51 }, (_, i) => ({ id: i + 1, address: `p${i + 1}@x.test`, reason: "MANUAL", detail: null, createdAt: "2026-12-24T00:00:00Z", expiresAt: null }));
+    vi.spyOn(api, "get").mockImplementation((async (path: string) => {
+      if (!path.includes("suppressions")) return { items: [], total: 0 };
+      const page = Number(new URL(path, "http://x").searchParams.get("page"));
+      return { items: all.slice((page - 1) * 50, page * 50), total: all.length, page, pageSize: 50 };
+    }) as typeof api.get);
+    vi.spyOn(api, "delete").mockImplementation((async () => { all.pop(); return true; }) as never);
+    page();
+    fireEvent.click(screen.getByText(en.admin.ops.suppressions));
+    await screen.findByText("p1@x.test");
+    fireEvent.click(document.querySelector<HTMLElement>(".ant-pagination-item-2")!);
+    await screen.findByText("p51@x.test");
+    fireEvent.click(screen.getByText(en.admin.suppressions.remove));
+    await screen.findByText("p1@x.test");
+  }, 30_000);
+});

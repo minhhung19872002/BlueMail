@@ -10,6 +10,7 @@ import { dayEnd, dayStart } from "../../picker";
 import { AdminPermission, adminApi, type QueueItem, type TraceRow } from "./adminApi";
 import { SendingLocks } from "./SendingAdmin";
 import { useAsk } from "../../useAsk";
+import { usePageInRange } from "./usePageInRange";
 
 /** Message trace, outbound queue, suppression list, sending health (PROMPT 7.5). */
 export function OperationsAdmin() {
@@ -134,6 +135,7 @@ function Queue() {
   // What is selected is what is on the screen: "Cancel" stopped mail of the filter or page looked at before (BUG-642).
   const show = (p: number) => { setPage(p); setSelected([]); };
   const items = useQuery({ queryKey: ["admin-queue", status, domain, page], queryFn: () => adminApi.queue(status, domain, page) });
+  usePageInRange(items.data, page, 50, show);
   const ask = useAsk();
   const stop = async () => { if (await ask(t("admin.queue.cancelTitle"), t("admin.queue.cancelBody"), t("admin.queue.cancel"))) act(adminApi.cancel(selected), "admin.queue.cancelled"); };
   const act = (p: Promise<number>, key: string) => void p.then(
@@ -163,6 +165,7 @@ function Suppressions() {
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(1);
   const items = useQuery({ queryKey: ["admin-suppressions", search, page], queryFn: () => adminApi.suppressions(search, page) });
+  usePageInRange(items.data, page, 50, setPage);
   return (
     <>
       <Input.Search placeholder={t("admin.suppressions.search")} aria-label={t("admin.suppressions.search")} allowClear onSearch={(v) => { setSearch(v); setPage(1); }} />

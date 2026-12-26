@@ -7,6 +7,7 @@ import { dateTime } from "../../format";
 import { useCan, useUserFormat } from "../../session";
 import { AdminPermission, adminApi, type QuarantineItem, type SpamSettings } from "./adminApi";
 import { useAsk } from "../../useAsk";
+import { usePageInRange } from "./usePageInRange";
 
 /** Spam settings, DNS block lists and the quarantine (PROMPT 6, 7.5). */
 export function SecurityAdmin() {
@@ -67,6 +68,7 @@ function Quarantine() {
   const [status, setStatus] = useState("HELD");
   const [page, setPage] = useState(1);
   const items = useQuery({ queryKey: ["admin-quarantine", status, page], queryFn: () => adminApi.quarantine(status, page) });
+  usePageInRange(items.data, page, 50, setPage);
   const ask = useAsk();
   const discard = async (id: QuarantineItem["id"]) => { if (await ask(t("admin.quarantine.deleteTitle"), t("admin.quarantine.deleteBody"), t("admin.delete"))) act(adminApi.discard(id)); };
   const act = (p: Promise<unknown>) => void p.then(() => qc.invalidateQueries({ queryKey: ["admin-quarantine"] }),
