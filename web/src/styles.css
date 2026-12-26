@@ -569,6 +569,9 @@ kbd { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; bor
 /* Format Painter armed: the text cursor shows a brush-like copy cursor. */
 .bm-editor.bm-painting { cursor: copy; }
 
+/* The cross that takes a label off stands on the label's own colour, not on the page's (invisible in dark mode). */
+.bm-thread-head .ant-tag .ant-tag-close-icon.ant-tag-close-icon { color: inherit; }
+
 /* A long title runs under the dialog's close button: keep clear of it. */
 .ant-modal .ant-modal-title { padding-inline-end: 24px; }
 
