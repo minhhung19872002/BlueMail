@@ -2067,6 +2067,152 @@ public class SendingTests(StackFixture stack)
         (await FailureNotices(rfc)).Should().Be(1, "it comes when there is memory again");
     }
 
+    /// <summary>A server that takes connections and says nothing, on another loopback address at the port of <paramref name="mx"/>.</summary>
+    private static System.Net.Sockets.TcpListener Silent(FakeMx mx)
+    {
+        var silent = new System.Net.Sockets.TcpListener(IPAddress.Parse("127.0.0.2"), mx.Port);
+        silent.Start(1000);
+        return silent;
+    }
+
+    private DeliveryWorker DirectWorker(FakeUdpDns fakeDns, OutboundOptions options)
+    {
+        var dns = new DnsClient(new DnsClientOptions { Servers = [fakeDns.EndPoint], Timeout = TimeSpan.FromSeconds(2), Attempts = 1 });
+        var scopes = stack.Api.Services.GetRequiredService<IServiceScopeFactory>();
+        return new DeliveryWorker(scopes, new MxResolver(dns), new MtaStsResolver(dns, new HttpClient()), dns, options,
+            new SendingIps(scopes, dns, options, NullLogger<SendingIps>.Instance), stack.Api.Services.GetRequiredService<Verp>(), new DnssecValidator(dns),
+            NullLogger<DeliveryWorker>.Instance);
+    }
+
+    private Task<int> NothingElseDueAsync() =>
+        Db(db => db.OutboundRecipients.IgnoreQueryFilters().Where(r => r.Status == RecipientDeliveryStatus.Queued || r.Status == RecipientDeliveryStatus.Deferred)
+            .ExecuteUpdateAsync(r => r.SetProperty(x => x.NextAttemptAt, DateTimeOffset.UtcNow.AddDays(1))));
+
+    [Fact]
+    public async Task Silent_servers_do_not_take_every_turn()
+    {
+        // Every turn went to connections nobody answered on, for five minutes each: no other mail left.
+        await NothingElseDueAsync();
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        await using var mx = new FakeMx();
+        using var silent = Silent(mx);
+        await using var fakeDns = new FakeUdpDns();
+        fakeDns.A[$"slow-{tag}.test"] = [IPAddress.Parse("127.0.0.2")];
+        fakeDns.A[$"fast-{tag}.test"] = [IPAddress.Loopback];
+        using var worker = DirectWorker(fakeDns, new OutboundOptions { Helo = "out1.acme.test", SmtpPort = mx.Port, Dane = false, AllowPrivateMx = true, StopGrace = TimeSpan.Zero,
+            MaxParallelDomains = 1, SilentAfter = TimeSpan.FromSeconds(1) });
+        using var stop = new CancellationTokenSource();
+        var (slowId, _) = await QueueExternal("lucas@acme.test", $"x@slow-{tag}.test");
+        var (_, slow) = await worker.StartAsync(stop.Token);
+        try
+        {
+            using var connected = await silent.AcceptTcpClientAsync().WaitAsync(TimeSpan.FromSeconds(20));
+            var (fastId, _) = await QueueExternal("lucas@acme.test", $"x@fast-{tag}.test");
+            var (count, fast) = await worker.StartAsync(stop.Token);
+            count.Should().Be(1);
+            await fast.WaitAsync(TimeSpan.FromSeconds(15));
+            (await Recipients(fastId)).Single().Status.Should().Be(RecipientDeliveryStatus.Delivered);
+            slow.IsCompleted.Should().BeFalse();
+
+            // It speaks at last: its message takes a turn again and goes out.
+            await using var s = connected.GetStream();
+            var r = new StreamReader(s, Encoding.ASCII);
+            foreach (var line in new[] { "220 slow.test", "", "250 slow.test", "", "250 ok", "", "250 ok", "", "354 go", "DATA", "250 2.0.0 taken" })
+            {
+                if (line == "DATA")
+                {
+                    while (await r.ReadLineAsync() is { } l && l != ".")
+                    {
+                    }
+                }
+                else if (line.Length == 0)
+                {
+                    await r.ReadLineAsync();
+                }
+                else
+                {
+                    await s.WriteAsync(Encoding.ASCII.GetBytes(line + "\r\n"));
+                }
+            }
+
+            await slow.WaitAsync(TimeSpan.FromSeconds(20));
+            (await Recipients(slowId)).Single().Status.Should().Be(RecipientDeliveryStatus.Delivered);
+        }
+        finally
+        {
+            await stop.CancelAsync();
+            await slow.ContinueWith(_ => { }, TaskScheduler.Default);
+            await LeaveNothingQueuedAsync($"x@slow-{tag}.test");
+        }
+    }
+
+    [Fact]
+    public async Task A_few_domains_with_much_mail_and_silent_servers_leave_room_for_the_others()
+    {
+        // A hundred messages of one domain were taken at once: those of ten such domains were all that is taken at a time.
+        await NothingElseDueAsync();
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        await using var mx = new FakeMx();
+        using var silent = Silent(mx);
+        await using var fakeDns = new FakeUdpDns();
+        for (var d = 0; d < 10; d++)
+        {
+            fakeDns.A[$"d{d}-{tag}.test"] = [IPAddress.Parse("127.0.0.2")];
+        }
+
+        fakeDns.A[$"fast-{tag}.test"] = [IPAddress.Loopback];
+        var (first, _) = await QueueExternal("lucas@acme.test", $"x@fast-{tag}.test");
+        await stack.SqlAsync($"""
+            WITH m AS (INSERT INTO mta.outbound_messages (id, tenant_id, sender_user_id, blob_sha256, size, envelope_from, dkim_domain, rfc_message_id, smtp_utf8, eight_bit, priority, is_notification, sender_locale, notify_success, created_at)
+                SELECT gen_random_uuid(), tenant_id, sender_user_id, blob_sha256, size, envelope_from, dkim_domain, rfc_message_id, smtp_utf8, eight_bit, priority, is_notification, sender_locale, notify_success, created_at
+                FROM mta.outbound_messages, generate_series(1, 1000) WHERE id = '{first}' RETURNING id, tenant_id),
+            n AS (SELECT id, tenant_id, row_number() OVER () AS i FROM m)
+            INSERT INTO mta.outbound_recipients (tenant_id, outbound_message_id, rcpt, domain, status, attempts, next_attempt_at)
+            SELECT tenant_id, id, 'x@d' || i % 10 || '-{tag}.test', 'd' || i % 10 || '-{tag}.test', 'QUEUED', 0, now() - (i % 10 + 1) * interval '1 hour' FROM n
+            """);
+        using var worker = DirectWorker(fakeDns, new OutboundOptions { Helo = "out1.acme.test", SmtpPort = mx.Port, Dane = false, AllowPrivateMx = true, StopGrace = TimeSpan.Zero, SilentAfter = TimeSpan.FromSeconds(1) });
+        using var stop = new CancellationTokenSource();
+        var running = new List<Task>();
+        try
+        {
+            for (var i = 0; i < 60 && (await Recipients(first)).Single().Status != RecipientDeliveryStatus.Delivered; i++)
+            {
+                var (count, done) = await worker.StartAsync(stop.Token);
+                running.Add(done);
+                await Task.Delay(count > 0 ? 10 : 500);
+            }
+
+            (await Recipients(first)).Single().Status.Should().Be(RecipientDeliveryStatus.Delivered);
+        }
+        finally
+        {
+            await stop.CancelAsync();
+            await Task.WhenAll(running).ContinueWith(_ => { }, TaskScheduler.Default);
+            await stack.SqlAsync($"DELETE FROM mta.outbound_recipients WHERE domain LIKE 'd%-{tag}.test'");
+        }
+    }
+
+    [Fact]
+    public async Task A_message_too_large_for_the_memory_left_is_not_an_attempt_and_keeps_no_server_waiting()
+    {
+        // It waited with the connection open until the server hung up: an attempt that failed for nothing the server did, again and again.
+        await NothingElseDueAsync();
+        await using var mx = new FakeMx();
+        var (id, _) = await QueueExternalHtml("lucas@acme.test", "<p>" + new string('x', 1_200_000) + "</p>", $"x@big-{Guid.NewGuid().ToString("N")[..8]}.test");
+        var now = DateTimeOffset.UtcNow;
+        using var worker = Worker(mx, () => now, patienceSeconds: 1);
+        using (await BlueMail.Application.Scanning.MessageMemory.ReserveAsync(long.MaxValue, default))
+        {
+            await worker.RunOnceAsync(default).WaitAsync(TimeSpan.FromSeconds(20));
+        }
+
+        var row = (await Recipients(id)).Single();
+        (row.Status, row.Attempts, row.LockedUntil).Should().Be((RecipientDeliveryStatus.Queued, 0, null));
+        now = now.AddMinutes(1);
+        await worker.RunOnceAsync(default);
+        (await Recipients(id)).Single().Status.Should().Be(RecipientDeliveryStatus.Delivered);
+    }
+
     private Task<(Guid MessageId, string RfcId)> QueueExternal(string sender, params string[] rcpts) => QueueExternalHtml(sender, "<p>hi</p>", rcpts);
 
     private async Task<(Guid MessageId, string RfcId)> QueueExternalHtml(string sender, string html, params string[] rcpts)
@@ -2081,12 +2227,12 @@ public class SendingTests(StackFixture stack)
         return (m.Id, m.RfcMessageId!);
     }
 
-    private DeliveryWorker Worker(FakeMx mx, Func<DateTimeOffset> clock, double stopGraceSeconds = 40, int parallel = 32)
+    private DeliveryWorker Worker(FakeMx mx, Func<DateTimeOffset> clock, double stopGraceSeconds = 40, int parallel = 32, double patienceSeconds = 60)
     {
         var dns = new DnsClient(new DnsClientOptions { Servers = [new IPEndPoint(IPAddress.Loopback, 9)], Timeout = TimeSpan.FromMilliseconds(200), Attempts = 1 });
         var scopes = stack.Api.Services.GetRequiredService<IServiceScopeFactory>();
         var options = new OutboundOptions { Helo = "out1.acme.test", Smarthost = "127.0.0.1:" + mx.Port, Clock = clock, Lease = TimeSpan.FromMinutes(15),
-            StopGrace = TimeSpan.FromSeconds(stopGraceSeconds), MaxParallelDomains = parallel };
+            StopGrace = TimeSpan.FromSeconds(stopGraceSeconds), MaxParallelDomains = parallel, Patience = TimeSpan.FromSeconds(patienceSeconds) };
         return new DeliveryWorker(scopes, new MxResolver(dns), new MtaStsResolver(dns, new HttpClient()), dns, options,
             new SendingIps(scopes, dns, options, NullLogger<SendingIps>.Instance), stack.Api.Services.GetRequiredService<Verp>(), new DnssecValidator(dns),
             NullLogger<DeliveryWorker>.Instance);

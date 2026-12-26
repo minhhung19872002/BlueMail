@@ -83,7 +83,8 @@ public sealed class AuditWriter(BlueMailDbContext db)
     /// <summary>
     /// The hash of the newest row, asked while the chain is locked. A serializable (or repeatable read) transaction sees the table as it
     /// was at its start, before it had the lock: rows others added since are asked over a connection of their own. Linking to the older
-    /// row forked the chain, and the verification reported it as tampered with (BUG-758).
+    /// row forked the chain, and the verification reported it as tampered with (BUG-758). That connection is not one of the pool: those
+    /// may all be with writers that wait for the chain. There is one at a time, as it is opened under the lock.
     /// </summary>
     private async Task<byte[]> LastHashAsync(CancellationToken ct)
     {
@@ -94,7 +95,8 @@ public sealed class AuditWriter(BlueMailDbContext db)
         }
 
         // A row this transaction wrote itself is newer than every committed one (ids are given out under the lock).
-        await using var other = (NpgsqlConnection)((ICloneable)db.Database.GetDbConnection()).Clone();
+        var own = (NpgsqlConnection)db.Database.GetDbConnection();
+        await using var other = own.CloneWith(new NpgsqlConnectionStringBuilder(own.ConnectionString) { Pooling = false }.ConnectionString);
         await other.OpenAsync(ct);
         await using var cmd = new NpgsqlCommand("SELECT hash FROM audit.audit_logs WHERE id > @seen ORDER BY id DESC LIMIT 1", other);
         cmd.Parameters.AddWithValue("seen", seen?.Id ?? 0L);

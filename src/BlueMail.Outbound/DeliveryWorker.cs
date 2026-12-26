@@ -25,6 +25,12 @@ public sealed record OutboundOptions
     /// <summary>A message whose content is on its way when the process stops may take this much longer (less than the host's stop limit).</summary>
     public TimeSpan StopGrace { get; init; } = TimeSpan.FromSeconds(40);
 
+    /// <summary>A server that has not answered for this long gives its turn to others while it is waited for.</summary>
+    public TimeSpan SilentAfter { get; init; } = TimeSpan.FromSeconds(10);
+
+    /// <summary>How long a connected server is kept waiting for a turn and for memory; then the message is put back.</summary>
+    public TimeSpan Patience { get; init; } = TimeSpan.FromMinutes(1);
+
     /// <summary>Relay everything through this host instead of MX (PROMPT 2.4 smarthost), "host:port".</summary>
     public string? Smarthost { get; init; }
 
@@ -116,11 +122,21 @@ public sealed class DeliveryWorker(
                 ORDER BY next_attempt_at
                 LIMIT {options.BatchSize}
                 FOR UPDATE SKIP LOCKED)
-            RETURNING r.id, r.outbound_message_id AS message_id, r.tenant_id, r.rcpt, r.domain, r.attempts, r.last_mx -- snake_case: the naming convention applies to SqlQuery types
+            RETURNING r.id, r.outbound_message_id AS message_id, r.tenant_id, r.rcpt, r.domain, r.attempts, r.next_attempt_at, r.last_mx -- snake_case: the naming convention applies to SqlQuery types
             """).ToListAsync(ct);
         if (batch.Count == 0)
         {
             return (0, _owed);
+        }
+
+        // The rest of a domain's mail stays free: a hundred each of ten domains with silent servers were all that is held at a time.
+        var kept = batch.GroupBy(b => b.Domain, StringComparer.Ordinal)
+            .SelectMany(d => d.GroupBy(b => b.MessageId).OrderBy(m => m.Min(b => b.NextAttemptAt)).Take(ShareOf(d.Key)).SelectMany(m => m)).ToList();
+        if (kept.Count < batch.Count)
+        {
+            var free = batch.Except(kept).Select(b => b.Id).ToArray();
+            await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE mta.outbound_recipients SET locked_until = NULL WHERE id = ANY ({free}) AND status IN ('QUEUED', 'DEFERRED')", ct);
+            batch = kept;
         }
 
         batch.ForEach(b => _held[b.Id] = b.Domain);
@@ -211,7 +227,14 @@ public sealed class DeliveryWorker(
         return rcpts.FindAll(r => open.Contains(r.Id));
     }
 
-    private sealed record ClaimedRow(long Id, Guid MessageId, Guid TenantId, string Rcpt, string Domain, int Attempts, string? LastMx);
+    private sealed record ClaimedRow(long Id, Guid MessageId, Guid TenantId, string Rcpt, string Domain, int Attempts, DateTimeOffset NextAttemptAt, string? LastMx);
+
+    /// <summary>Messages of one domain taken at once: enough for its connections, and for three seconds of its rate.</summary>
+    private int ShareOf(string domain)
+    {
+        var limit = LimitFor(domain);
+        return Math.Max(2 * Math.Max(1, limit.MaxConnections), limit.MaxMessagesPerMinute / 20);
+    }
 
     private DestinationLimit LimitFor(string domain)
     {
@@ -297,18 +320,43 @@ public sealed class DeliveryWorker(
         try
         {
             await WaitAsync(_turns, rcpts, ct);
+            var turn = new Turn(_turns);
             try
             {
-                await DeliverInTurnAsync(messageId, domain, rcpts, ct);
+                await DeliverInTurnAsync(messageId, domain, rcpts, turn, ct);
             }
             finally
             {
-                _turns.Release();
+                turn.GiveBack();
             }
         }
         finally
         {
             slot.Release();
+        }
+    }
+
+    /// <summary>One of the turns, held from the start; given back while a server is silent, and taken again once it speaks.</summary>
+    private sealed class Turn(SemaphoreSlim turns)
+    {
+        private bool _held = true;
+
+        public void GiveBack()
+        {
+            if (_held)
+            {
+                _held = false;
+                turns.Release();
+            }
+        }
+
+        public async Task TakeAsync(CancellationToken ct)
+        {
+            if (!_held)
+            {
+                await turns.WaitAsync(ct);
+                _held = true;
+            }
         }
     }
 
@@ -330,7 +378,7 @@ public sealed class DeliveryWorker(
         }
     }
 
-    private async Task DeliverInTurnAsync(Guid messageId, string domain, List<Claimed> rcpts, CancellationToken ct)
+    private async Task DeliverInTurnAsync(Guid messageId, string domain, List<Claimed> rcpts, Turn turn, CancellationToken ct)
     {
         await using var scope = scopes.CreateAsyncScope();
         var sp = scope.ServiceProvider;
@@ -374,7 +422,18 @@ public sealed class DeliveryWorker(
             return;
         }
 
-        var results = await AttemptAsync(sp, domain, msg, rcpts.Select(r => r.Rcpt).ToList(), from, ct);
+        Dictionary<string, Outcome> results;
+        try
+        {
+            results = await AttemptAsync(sp, domain, msg, rcpts.Select(r => r.Rcpt).ToList(), from, turn, ct);
+        }
+        catch (NoRoomException)
+        {
+            // Not an attempt: the server would have hung up on a message that waits here, and that counted against it.
+            await db.OutboundRecipients.IgnoreQueryFilters().Where(r => rcpts.Select(x => x.Id).Contains(r.Id))
+                .ExecuteUpdateAsync(r => r.SetProperty(x => x.LockedUntil, (DateTimeOffset?)null).SetProperty(x => x.NextAttemptAt, options.Clock().AddSeconds(30)), ct);
+            return;
+        }
 
         // Stored even when the process stops now: a restart in this moment sent the message again.
         try
@@ -460,7 +519,7 @@ public sealed class DeliveryWorker(
 
     /// <summary>Tries the MX hosts in order until one gives a definite answer for the recipients.</summary>
     private async Task<Dictionary<string, Outcome>> AttemptAsync(IServiceProvider sp, string domain, OutboundMessage msg, List<string> rcpts,
-        IReadOnlyList<SourceIp> from, CancellationToken ct)
+        IReadOnlyList<SourceIp> from, Turn turn, CancellationToken ct)
     {
         Dictionary<string, Outcome> All(Outcome o) => rcpts.ToDictionary(r => r, _ => o, StringComparer.OrdinalIgnoreCase);
         var usable = from.ToList();
@@ -587,7 +646,7 @@ public sealed class DeliveryWorker(
                 HostAttempt? r = null;
                 while (usable.Find(u => u.Reaches(ip)) is { } own)
                 {
-                    r = await TryHostAsync(sp, domain, host.Host, ip, port, msg, rcpts, policy, dane, own, ct);
+                    r = await TryHostAsync(sp, domain, host.Host, ip, port, msg, rcpts, policy, dane, own, turn, ct);
                     if (!r.SourceUnusable)
                     {
                         break;
@@ -625,7 +684,7 @@ public sealed class DeliveryWorker(
     private sealed record HostAttempt(bool Definite, Dictionary<string, Outcome> Results, bool SourceUnusable = false);
 
     private async Task<HostAttempt> TryHostAsync(IServiceProvider sp, string domain, string host, IPAddress ip, int port, OutboundMessage msg,
-        List<string> rcpts, StsPolicy? policy, DanePolicy? dane, SourceIp source, CancellationToken ct)
+        List<string> rcpts, StsPolicy? policy, DanePolicy? dane, SourceIp source, Turn turn, CancellationToken ct)
     {
         // DANE takes precedence over MTA-STS (RFC 8461 2).
         var useDane = dane is { State: DaneState.Required };
@@ -646,12 +705,18 @@ public sealed class DeliveryWorker(
         var greeted = false;
         try
         {
-            await client.ConnectAsync(host, ip, port, ct);
+            var connecting = client.ConnectAsync(host, ip, port, ct);
+            if (await Task.WhenAny(connecting, Task.Delay(options.SilentAfter, ct)) != connecting)
+            {
+                turn.GiveBack(); // a few silent servers had every turn, for minutes
+            }
+
+            await connecting;
             greeted = true;
             await TlsResultAsync(domain, policyType, host, ipText, source, client.TlsActive ? null : TlsFailures.StartTlsNotSupported, ct, policyString);
             // Up to MaxParallelDomains copies of one large message at once ran the container out of memory, and after the restart the
             // same batch did it again: nothing went out (BUG-273). Taken once the server answers: silent ones held the memory of all.
-            using var memory = await Application.Scanning.MessageMemory.ReserveAsync(msg.Size * 2, ct);
+            using var memory = await RoomAsync(client, turn, msg.Size * 2, ct);
             var content = await ReadMessageAsync(sp, msg, ct);
             var (perRcpt, final) = await client.SendAsync(ReturnPath(msg, rcpts[0]), rcpts, content, msg.SmtpUtf8, msg.EightBit, ct, msg.NotifySuccess);
             await client.QuitAsync(ct);
@@ -710,6 +775,26 @@ public sealed class DeliveryWorker(
                 e.LocalAddressUnusable);
         }
     }
+
+    /// <summary>A turn (when it was given back) and the memory for a message, while the server waits: not longer than most servers do.</summary>
+    private async Task<IDisposable> RoomAsync(SmtpClient client, Turn turn, long bytes, CancellationToken ct)
+    {
+        using var patience = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        patience.CancelAfter(options.Patience);
+        try
+        {
+            await turn.TakeAsync(patience.Token);
+            return await Application.Scanning.MessageMemory.ReserveAsync(bytes, patience.Token);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            await client.QuitAsync(ct);
+            throw new NoRoomException();
+        }
+    }
+
+    /// <summary>This process has no turn or no memory for the message now: nothing the server did.</summary>
+    private sealed class NoRoomException : Exception;
 
     /// <summary>
     /// MAIL FROM: a VERP address for our users' mail (late bounces find the message), made for the recipients' domain (one

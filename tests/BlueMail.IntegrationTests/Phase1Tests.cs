@@ -227,6 +227,21 @@ public sealed class ConstraintTests(StackFixture stack)
         return Open;
     }
     [Fact]
+    public async Task A_serializable_change_is_audited_when_every_connection_of_the_pool_is_in_use()
+    {
+        // It asked for a second one while everybody else waited for the chain with theirs: all of them stood still until the time limit.
+        var open = await OwnDatabaseAsync();
+        await using var db = open(";Pooling=true;Maximum Pool Size=1;Timeout=3");
+        await using (var tx = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable))
+        {
+            await new AuditWriter(db).WriteAsync(new AuditEntry("test.full_pool", AuditResult.Success));
+            await tx.CommitAsync();
+        }
+
+        (await new AuditChainVerifier(db).VerifyAsync()).Valid.Should().BeTrue();
+    }
+
+    [Fact]
     public async Task A_break_of_the_audit_chain_already_reported_does_not_hide_a_later_one()
     {
         // A chain forked by an earlier version failed the nightly check at the same row for ever: a row changed later was never named.
