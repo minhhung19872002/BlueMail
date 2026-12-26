@@ -27,13 +27,13 @@ public sealed class ListMyMailboxesHandler(BlueMailDbContext db, ICurrentUser me
                              join s in db.SharedMailboxes.AsNoTracking() on g.SharedMailboxId equals s.Id
                              join m in db.Mailboxes.AsNoTracking() on s.Id equals m.OwnerId
                              where g.UserId == me.UserId && g.CanRead && m.OwnerKind == MailboxOwnerKind.Shared
-                             orderby s.Name
+                             orderby EF.Functions.Collate(s.Name, NameOrder.Collation)
                              select new MyMailboxDto(m.Id, s.Email, s.Name, "shared", g.CanSendAs, g.CanSendOnBehalf)).ToListAsync(ct));
         list.AddRange(await (from g in db.MailboxDelegates.AsNoTracking()
                              join u in db.Users.AsNoTracking() on g.OwnerUserId equals u.Id
                              join m in db.Mailboxes.AsNoTracking() on u.Id equals m.OwnerId
                              where g.UserId == me.UserId && g.CanRead && m.OwnerKind == MailboxOwnerKind.User && m.LockedAt == null
-                             orderby u.DisplayName
+                             orderby EF.Functions.Collate(u.DisplayName, NameOrder.Collation)
                              select new MyMailboxDto(m.Id, u.PrimaryEmail, u.DisplayName, "delegated", g.CanSendAs, g.CanSendOnBehalf)).ToListAsync(ct));
         return list;
     }

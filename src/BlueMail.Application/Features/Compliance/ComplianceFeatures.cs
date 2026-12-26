@@ -217,7 +217,7 @@ public sealed class ListRetentionRulesHandler(BlueMailDbContext db, ICurrentUser
     public async Task<IReadOnlyList<RetentionRuleDto>> Handle(ListRetentionRulesQuery q, CancellationToken ct)
     {
         me.Require(Permissions.AdminComplianceView);
-        return (await db.RetentionRules.AsNoTracking().Where(r => r.DeletedAt == null).OrderBy(r => r.Name).ToListAsync(ct))
+        return (await db.RetentionRules.AsNoTracking().Where(r => r.DeletedAt == null).OrderBy(r => EF.Functions.Collate(r.Name, NameOrder.Collation)).ToListAsync(ct))
             .Select(r => new RetentionRuleDto(r.Id, r.Name, EnumNames.ToUpperSnake(r.Action.ToString()), r.Days, r.Query, r.OrgUnitId, r.IsEnabled, r.LastRunAt, r.LastRunDeleted))
             .ToList();
     }

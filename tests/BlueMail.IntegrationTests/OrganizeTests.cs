@@ -883,6 +883,36 @@ public class OrganizeTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task Names_are_listed_in_the_order_people_read_them()
+    {
+        // BUG-752: in the order of the bytes, Á and Đ came after Z and small letters after capitals.
+        var (tenant, _, _) = await MailboxOf("hoa@bluemail.test");
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        var email = $"order-{tag}@bluemail.test";
+        var user = await stack.SignInNewPersonAsync(tenant, email);
+        using var api = stack.BlueIdClient(stack.BlueId.UserToken(user.ToString(), tenant.ToString(), email, licenses: ["mail.standard"]));
+        (await api.GetAsync("/api/v1/me")).EnsureSuccessStatusCode();
+        string[] read = ["An", "Ánh", "bảo", "Dũng", "Đặng", "Yến", "Zoe"];
+        await Db(async db =>
+        {
+            db.Groups.AddRange(read.Reverse().Select((n, i) => new BlueMail.Domain.Identity.Group { Id = Guid.NewGuid(), TenantId = tenant, Name = $"{n} {tag}", Email = $"o{i}-{tag}@bluemail.test" }));
+            return await db.SaveChangesAsync();
+        });
+        foreach (var n in read.Reverse())
+        {
+            await Data(await api.PostAsJsonAsync("/api/v1/contacts", new { displayName = $"{n} {tag}", emails = Array.Empty<object>(), phones = Array.Empty<object>() }));
+            await Data(await api.PostAsJsonAsync("/api/v1/mail/labels", new { name = $"{n} {tag}" }));
+        }
+
+        var expected = read.Select(n => $"{n} {tag}").ToArray();
+        (await Data(await api.GetAsync($"/api/v1/contacts/directory?q={tag}"))).EnumerateArray().Where(x => x.GetProperty("kind").GetString() == "GROUP")
+            .Select(x => x.GetProperty("name").GetString()).Should().Equal(expected);
+        (await Data(await api.GetAsync($"/api/v1/contacts?q={tag}"))).GetProperty("items").EnumerateArray().Select(x => x.GetProperty("displayName").GetString()).Should().Equal(expected);
+        (await Data(await api.GetAsync("/api/v1/mail/labels"))).GetProperty("labels").EnumerateArray().Select(x => x.GetProperty("name").GetString())
+            .Where(x => x!.EndsWith(tag, StringComparison.Ordinal)).Should().Equal(expected);
+    }
+
+    [Fact]
     public async Task Contact_groups_are_bounded_however_they_are_made()
     {
         // BUG-237: groups had no limit by hand, and a file's CATEGORIES made one per name, any number of times.

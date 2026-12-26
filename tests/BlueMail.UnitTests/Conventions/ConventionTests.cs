@@ -117,6 +117,20 @@ public partial class LocalizationTests
 
 public class LicenceAllowListTests
 {
+    /// <summary>The database's own order is that of the bytes: Á and Đ after Z (BUG-752).</summary>
+    [Fact]
+    public void Lists_of_names_are_ordered_as_people_read_them()
+    {
+        var plain = new List<string>();
+        foreach (var file in Repo.SourceFiles("*.cs").Where(f => f.Contains("BlueMail.Application", StringComparison.Ordinal) || f.EndsWith("PgMailStore.cs", StringComparison.Ordinal)))
+        {
+            plain.AddRange(Regex.Matches(File.ReadAllText(file), @"(OrderBy|ThenBy)(Descending)?\(\w+ => \w+\.(DisplayName|Name)\)|\borderby \w+\.(DisplayName|Name)\b")
+                .Select(m => $"{Path.GetFileName(file)}: {m.Value}"));
+        }
+
+        plain.Should().BeEmpty("a list of names is ordered with EF.Functions.Collate(name, NameOrder.Collation)");
+    }
+
     [Fact]
     public void Every_nuget_package_is_listed_in_docs_09()
     {

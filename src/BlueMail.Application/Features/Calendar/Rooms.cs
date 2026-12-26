@@ -19,7 +19,7 @@ public sealed record ListRoomsQuery(bool IncludeDisabled = false) : IRequest<IRe
 public sealed class ListRoomsHandler(BlueMailDbContext db) : IRequestHandler<ListRoomsQuery, IReadOnlyList<RoomDto>>
 {
     public async Task<IReadOnlyList<RoomDto>> Handle(ListRoomsQuery q, CancellationToken ct) =>
-        await db.Rooms.AsNoTracking().Where(r => q.IncludeDisabled || !r.Disabled).OrderBy(r => r.Name).Take(1000)
+        await db.Rooms.AsNoTracking().Where(r => q.IncludeDisabled || !r.Disabled).OrderBy(r => EF.Functions.Collate(r.Name, NameOrder.Collation)).Take(1000)
             .Select(r => new RoomDto(r.Id, r.Name, r.Email, r.Capacity, r.Location, r.Disabled)).ToListAsync(ct);
 }
 

@@ -110,7 +110,7 @@ public sealed class ListContactsHandler(BlueMailDbContext db, ICurrentUser me) :
         }
 
         var total = await query.CountAsync(ct);
-        var rows = await query.OrderBy(c => c.DisplayName).ThenBy(c => c.Id).Skip((page - 1) * size).Take(size).ToListAsync(ct);
+        var rows = await query.OrderBy(c => EF.Functions.Collate(c.DisplayName, NameOrder.Collation)).ThenBy(c => c.Id).Skip((page - 1) * size).Take(size).ToListAsync(ct);
         var ids = rows.Select(r => r.Id).ToList();
         var groups = shared ? [] : await db.ContactGroupMembers.AsNoTracking().Where(m => ids.Contains(m.ContactId)).ToListAsync(ct);
         return new Paged<ContactDto>(rows.Select(r => ContactMapping.ToDto(r, groups.Where(x => x.ContactId == r.Id).Select(x => x.GroupId).ToList())).ToList(),
@@ -292,7 +292,7 @@ public sealed record ListContactGroupsQuery : IRequest<IReadOnlyList<ContactGrou
 public sealed class ListContactGroupsHandler(BlueMailDbContext db, ICurrentUser me) : IRequestHandler<ListContactGroupsQuery, IReadOnlyList<ContactGroupDto>>
 {
     public async Task<IReadOnlyList<ContactGroupDto>> Handle(ListContactGroupsQuery q, CancellationToken ct) =>
-        await db.ContactGroups.AsNoTracking().Where(g => g.UserId == me.UserId).OrderBy(g => g.Name)
+        await db.ContactGroups.AsNoTracking().Where(g => g.UserId == me.UserId).OrderBy(g => EF.Functions.Collate(g.Name, NameOrder.Collation))
             .Select(g => new ContactGroupDto(g.Id, g.Name,
                 db.ContactGroupMembers.Count(m => m.GroupId == g.Id && db.Contacts.Any(c => c.Id == m.ContactId && c.DeletedAt == null))))
             .ToListAsync(ct);
@@ -537,7 +537,7 @@ public sealed class ExportContactsHandler(BlueMailDbContext db, ICurrentUser me,
                 .Join(db.ContactGroups.Where(g => g.UserId == me.UserId), m => m.GroupId, g => g.Id, (m, g) => new { m.ContactId, g.Name })
                 .ToListAsync(ct))
             .ToLookup(x => x.ContactId, x => x.Name);
-        var rows = query.OrderBy(c => c.DisplayName).ThenBy(c => c.Id).AsAsyncEnumerable();
+        var rows = query.OrderBy(c => EF.Functions.Collate(c.DisplayName, NameOrder.Collation)).ThenBy(c => c.Id).AsAsyncEnumerable();
         var csv = q.Format == "csv";
         var file = BlobStore.TempFile();
         try
@@ -748,18 +748,18 @@ public sealed class ListDirectoryHandler(BlueMailDbContext db) : IRequestHandler
         var users = await db.Users.AsNoTracking().Where(u => u.DeletedAt == null && u.Status == UserStatus.Active && !hidden.Contains(u.Id)
                                                              && (term == "" || EF.Functions.ILike(u.PrimaryEmail, like, Common.LikePattern.Escape) ||
                                                                  EF.Functions.ILike(EF.Functions.Unaccent(u.DisplayName), EF.Functions.Unaccent(like), Common.LikePattern.Escape)))
-            .OrderBy(u => u.DisplayName).Take(500)
+            .OrderBy(u => EF.Functions.Collate(u.DisplayName, NameOrder.Collation)).Take(500)
             .Select(u => new DirectoryEntryDto("USER", u.Id, u.DisplayName, u.PrimaryEmail,
                 db.OrgUnits.Where(o => o.Id == u.OrgUnitId).Select(o => o.Name).FirstOrDefault()))
             .ToListAsync(ct);
         var groups = await db.Groups.AsNoTracking().Where(g => g.DeletedAt == null && (term == "" || EF.Functions.ILike(EF.Functions.Unaccent(g.Name), EF.Functions.Unaccent(like), Common.LikePattern.Escape) || EF.Functions.ILike(g.Email, like, Common.LikePattern.Escape)))
-            .OrderBy(g => g.Name).Take(200).Select(g => new DirectoryEntryDto("GROUP", g.Id, g.Name, g.Email, null)).ToListAsync(ct);
+            .OrderBy(g => EF.Functions.Collate(g.Name, NameOrder.Collation)).Take(200).Select(g => new DirectoryEntryDto("GROUP", g.Id, g.Name, g.Email, null)).ToListAsync(ct);
         var shared = await db.SharedMailboxes.AsNoTracking().Where(s => s.DeletedAt == null && (term == "" || EF.Functions.ILike(EF.Functions.Unaccent(s.Name), EF.Functions.Unaccent(like), Common.LikePattern.Escape) || EF.Functions.ILike(s.Email, like, Common.LikePattern.Escape)))
-            .OrderBy(s => s.Name).Take(200).Select(s => new DirectoryEntryDto("SHARED", s.Id, s.Name, s.Email, null)).ToListAsync(ct);
+            .OrderBy(s => EF.Functions.Collate(s.Name, NameOrder.Collation)).Take(200).Select(s => new DirectoryEntryDto("SHARED", s.Id, s.Name, s.Email, null)).ToListAsync(ct);
         // Organisation mail contacts (outside people the administrators added, P-MAIL-12), unless hidden.
         var contacts = await db.OrgContacts.AsNoTracking().Where(c => !c.HiddenFromDirectory && (term == "" || EF.Functions.ILike(c.Email, like, Common.LikePattern.Escape)
                                                                       || EF.Functions.ILike(EF.Functions.Unaccent(c.DisplayName), EF.Functions.Unaccent(like), Common.LikePattern.Escape)))
-            .OrderBy(c => c.DisplayName).Take(200).Select(c => new DirectoryEntryDto("CONTACT", c.Id, c.DisplayName, c.Email, c.Company)).ToListAsync(ct);
+            .OrderBy(c => EF.Functions.Collate(c.DisplayName, NameOrder.Collation)).Take(200).Select(c => new DirectoryEntryDto("CONTACT", c.Id, c.DisplayName, c.Email, c.Company)).ToListAsync(ct);
         return [.. users, .. groups, .. shared, .. contacts];
     }
 }

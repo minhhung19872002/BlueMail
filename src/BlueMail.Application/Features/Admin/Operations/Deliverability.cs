@@ -24,7 +24,7 @@ public sealed class ListIpPoolsHandler(BlueMailDbContext db) : IRequestHandler<L
     {
         var now = DateTimeOffset.UtcNow;
         var today = DateOnly.FromDateTime(now.UtcDateTime);
-        var pools = await db.IpPools.AsNoTracking().OrderBy(p => p.Name).ToListAsync(ct);
+        var pools = await db.IpPools.AsNoTracking().OrderBy(p => EF.Functions.Collate(p.Name, NameOrder.Collation)).ToListAsync(ct);
         var ips = await db.SendingIps.AsNoTracking().OrderBy(i => i.Address).ToListAsync(ct);
         var sent = await db.SendingIpDays.AsNoTracking().Where(d => d.Day == today).ToDictionaryAsync(d => d.SendingIpId, d => d.Sent, ct);
         var tenants = await db.Tenants.IgnoreQueryFilters().AsNoTracking().Where(t => t.DeletedAt == null).GroupBy(t => t.IpPoolId)

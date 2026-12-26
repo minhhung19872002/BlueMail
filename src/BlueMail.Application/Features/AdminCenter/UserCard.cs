@@ -210,7 +210,7 @@ internal sealed class CardBuilder(BlueMailDbContext db, string web, CultureInfo 
                 Field("aliases", "emails", "mailbox", aliases, false);
                 var holds = await db.LegalHolds.AsNoTracking().Where(h => h.ReleasedAt == null && (h.UserId == user.Id
                         || (h.Scope == HoldScope.OrgUnit && h.OrgUnitId != null && h.OrgUnitId == user.OrgUnitId) || h.Scope == HoldScope.Query))
-                    .OrderBy(h => h.Name).Select(h => new { h.Id, h.Name, h.Scope }).ToListAsync(ct);
+                    .OrderBy(h => EF.Functions.Collate(h.Name, NameOrder.Collation)).Select(h => new { h.Id, h.Name, h.Scope }).ToListAsync(ct);
                 Field("legalHolds", "list", "mailbox", holds.Select(h => new Dictionary<string, string>
                 {
                     ["id"] = h.Id.ToString(), ["label"] = h.Name, ["detail"] = CenterText.Of("mail.card.hold." + h.Scope.ToString().ToLowerInvariant(), c),
@@ -220,7 +220,7 @@ internal sealed class CardBuilder(BlueMailDbContext db, string web, CultureInfo 
                 Access(await (from m in db.MailboxDelegates.AsNoTracking()
                               join u in db.Users.AsNoTracking() on m.UserId equals u.Id
                               where m.OwnerUserId == user.Id && u.DeletedAt == null
-                              orderby u.DisplayName
+                              orderby EF.Functions.Collate(u.DisplayName, NameOrder.Collation)
                               select new Grantee(u.Id, u.BlueIdSub, u.DisplayName, u.PrimaryEmail, m.CanRead, m.CanSendAs, m.CanSendOnBehalf)).ToListAsync(ct), sensitive: true);
             }
         }
@@ -240,7 +240,7 @@ internal sealed class CardBuilder(BlueMailDbContext db, string web, CultureInfo 
             Access(await (from m in db.SharedMailboxMembers.AsNoTracking()
                           join u in db.Users.AsNoTracking() on m.UserId equals u.Id
                           where m.SharedMailboxId == shared.Id && u.DeletedAt == null
-                          orderby u.DisplayName
+                          orderby EF.Functions.Collate(u.DisplayName, NameOrder.Collation)
                           select new Grantee(u.Id, u.BlueIdSub, u.DisplayName, u.PrimaryEmail, m.CanRead, m.CanSendAs, m.CanSendOnBehalf)).ToListAsync(ct), sensitive: false);
         }
         else if (s.Room is { } room)

@@ -100,8 +100,9 @@ public sealed class TenantIsolationTests(StackFixture stack)
     [Fact]
     public async Task Own_mailbox_has_system_labels_with_counts_from_rows()
     {
-        var token = await OidcLogin.LoginAsync(stack, "jonas@acme.test", StackFixture.UserPassword);
-        using var api = OidcLogin.ApiClient(stack, token);
+        // A new person: other tests send the sample people mail.
+        var tid = Guid.NewGuid().ToString();
+        using var api = stack.BlueIdClient(stack.BlueId.UserToken(Guid.NewGuid().ToString(), tid, $"empty-{tid[..8]}@bid.test", licenses: ["mail.standard"]));
         var labels = await api.GetFromJsonAsync<JsonElement>("/api/v1/mail/labels");
         var keys = labels.GetProperty("data").GetProperty("labels").EnumerateArray().Select(l => l.GetProperty("systemKey").GetString()).ToList();
         keys.Should().Contain(SystemLabels.All);

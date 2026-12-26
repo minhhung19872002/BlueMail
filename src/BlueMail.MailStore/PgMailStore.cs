@@ -110,7 +110,7 @@ public sealed partial class PgMailStore(BlueMailDbContext db, BlobStore blobs, I
         access.Require(MailboxRights.Read);
         var labels = await db.Labels.IgnoreQueryFilters().AsNoTracking()
             .Where(l => l.TenantId == access.TenantId && l.MailboxId == access.MailboxId && l.DeletedAt == null)
-            .OrderBy(l => l.SystemKey == null).ThenBy(l => l.Name).ThenBy(l => l.Id)
+            .OrderBy(l => l.SystemKey == null).ThenBy(l => EF.Functions.Collate(l.Name, NameOrder.Collation)).ThenBy(l => l.Id)
             .ToListAsync(ct);
 
         // Counts come from the same rows as the lists (PROMPT 14.7), computed per request - in one grouped query for

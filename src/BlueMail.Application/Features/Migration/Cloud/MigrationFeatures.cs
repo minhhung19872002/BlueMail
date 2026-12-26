@@ -129,7 +129,7 @@ public sealed record ListMigrationConnectionsQuery : IRequest<IReadOnlyList<Migr
 public sealed class ListMigrationConnectionsHandler(BlueMailDbContext db) : IRequestHandler<ListMigrationConnectionsQuery, IReadOnlyList<MigrationConnectionDto>>
 {
     public async Task<IReadOnlyList<MigrationConnectionDto>> Handle(ListMigrationConnectionsQuery q, CancellationToken ct) =>
-        (await db.MigrationConnections.AsNoTracking().Where(c => c.DeletedAt == null).OrderBy(c => c.Name).ToListAsync(ct)).Select(MigrationRules.Dto).ToList();
+        (await db.MigrationConnections.AsNoTracking().Where(c => c.DeletedAt == null).OrderBy(c => EF.Functions.Collate(c.Name, NameOrder.Collation)).ToListAsync(ct)).Select(MigrationRules.Dto).ToList();
 }
 
 public sealed record GetMigrationConnectionQuery(Guid Id) : IRequest<MigrationConnectionDto>;

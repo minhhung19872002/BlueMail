@@ -42,12 +42,12 @@ public sealed class ListContactSharesHandler(BlueMailDbContext db, ICurrentUser 
         var mine = await (from s in db.ContactShares.AsNoTracking()
                           join u in db.Users.AsNoTracking() on s.GranteeUserId equals u.Id
                           where s.OwnerUserId == me.UserId
-                          orderby u.DisplayName
+                          orderby EF.Functions.Collate(u.DisplayName, NameOrder.Collation)
                           select new ContactShareDto(u.Id, u.PrimaryEmail, u.DisplayName)).ToListAsync(ct);
         var withMe = await (from s in db.ContactShares.AsNoTracking()
                             join u in db.Users.AsNoTracking() on s.OwnerUserId equals u.Id
                             where s.GranteeUserId == me.UserId && u.DeletedAt == null
-                            orderby u.DisplayName
+                            orderby EF.Functions.Collate(u.DisplayName, NameOrder.Collation)
                             select new ContactShareDto(u.Id, u.PrimaryEmail, u.DisplayName)).ToListAsync(ct);
         return new ContactSharesDto(mine, withMe);
     }

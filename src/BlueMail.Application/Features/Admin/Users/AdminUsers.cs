@@ -41,7 +41,7 @@ public sealed class ListUsersHandler(BlueMailDbContext db, ICurrentUser me) : IR
 
         // Count and page run on the same filtered set; order ends with the unique id (PROMPT 14.7).
         var total = await query.CountAsync(ct);
-        var items = await query.OrderBy(u => u.DisplayName).ThenBy(u => u.Id)
+        var items = await query.OrderBy(u => EF.Functions.Collate(u.DisplayName, NameOrder.Collation)).ThenBy(u => u.Id)
             .Skip((page - 1) * size).Take(size)
             .Select(u => new UserDto(u.Id, u.PrimaryEmail, u.DisplayName, u.Status, u.IsTenantAdmin,
                 db.Mailboxes.Where(m => m.OwnerId == u.Id && m.OwnerKind == Domain.Mail.MailboxOwnerKind.User && m.DeletedAt == null).Select(m => m.QuotaBytes).FirstOrDefault(),

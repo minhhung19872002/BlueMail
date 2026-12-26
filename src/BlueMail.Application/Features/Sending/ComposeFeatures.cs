@@ -451,17 +451,17 @@ public sealed class SuggestRecipientsHandler(MailboxOpener opener, BlueMailDbCon
             .Select(e => new SuggestedAddress(c.DisplayName, e, "contact"))).ToList();
         var users = await db.Users.AsNoTracking().Where(u => u.TenantId == access.TenantId && u.DeletedAt == null && !hidden.Contains(u.Id) &&
                 (EF.Functions.ILike(u.PrimaryEmail, like, Common.LikePattern.Escape) || EF.Functions.ILike(EF.Functions.Unaccent(u.DisplayName), EF.Functions.Unaccent(like), Common.LikePattern.Escape)))
-            .OrderBy(u => u.DisplayName).Take(8).Select(u => new SuggestedAddress(u.DisplayName, u.PrimaryEmail, "user")).ToListAsync(ct);
+            .OrderBy(u => EF.Functions.Collate(u.DisplayName, NameOrder.Collation)).Take(8).Select(u => new SuggestedAddress(u.DisplayName, u.PrimaryEmail, "user")).ToListAsync(ct);
         var groups = await db.Groups.AsNoTracking().Where(g => g.TenantId == access.TenantId && g.DeletedAt == null &&
                 (EF.Functions.ILike(g.Email, like, Common.LikePattern.Escape) || EF.Functions.ILike(EF.Functions.Unaccent(g.Name), EF.Functions.Unaccent(like), Common.LikePattern.Escape)))
-            .OrderBy(g => g.Name).ThenBy(g => g.Email).Take(4).Select(g => new SuggestedAddress(g.Name, g.Email, "group")).ToListAsync(ct);
+            .OrderBy(g => EF.Functions.Collate(g.Name, NameOrder.Collation)).ThenBy(g => g.Email).Take(4).Select(g => new SuggestedAddress(g.Name, g.Email, "group")).ToListAsync(ct);
         var shared = await db.SharedMailboxes.AsNoTracking().Where(s => s.TenantId == access.TenantId && s.DeletedAt == null &&
                 (EF.Functions.ILike(s.Email, like, Common.LikePattern.Escape) || EF.Functions.ILike(EF.Functions.Unaccent(s.Name), EF.Functions.Unaccent(like), Common.LikePattern.Escape)))
-            .OrderBy(s => s.Name).ThenBy(s => s.Email).Take(4).Select(s => new SuggestedAddress(s.Name, s.Email, "shared")).ToListAsync(ct);
+            .OrderBy(s => EF.Functions.Collate(s.Name, NameOrder.Collation)).ThenBy(s => s.Email).Take(4).Select(s => new SuggestedAddress(s.Name, s.Email, "shared")).ToListAsync(ct);
         // The organisation's mail contacts (P-MAIL-12) are in the address book like Outlook's GAL contacts.
         var orgContacts = await db.OrgContacts.AsNoTracking().Where(c => c.TenantId == access.TenantId && !c.HiddenFromDirectory &&
                 (EF.Functions.ILike(c.Email, like, Common.LikePattern.Escape) || EF.Functions.ILike(EF.Functions.Unaccent(c.DisplayName), EF.Functions.Unaccent(like), Common.LikePattern.Escape)))
-            .OrderBy(c => c.DisplayName).Take(4).Select(c => new SuggestedAddress(c.DisplayName, c.Email, "orgContact")).ToListAsync(ct);
+            .OrderBy(c => EF.Functions.Collate(c.DisplayName, NameOrder.Collation)).Take(4).Select(c => new SuggestedAddress(c.DisplayName, c.Email, "orgContact")).ToListAsync(ct);
         // Who wrote to the mailbox is its mail: only for those who may read it (a member with "send as" only may not, BUG-234).
         // Only those the mailbox answered: any stranger's From, spam and phishing too, was offered next to the colleague of the same
         // name, an address the person never wrote to (BUG-342).
@@ -485,7 +485,7 @@ public sealed record ListSignaturesQuery : IRequest<IReadOnlyList<SignatureDto>>
 public sealed class ListSignaturesHandler(BlueMailDbContext db, ICurrentUser me) : IRequestHandler<ListSignaturesQuery, IReadOnlyList<SignatureDto>>
 {
     public async Task<IReadOnlyList<SignatureDto>> Handle(ListSignaturesQuery q, CancellationToken ct) =>
-        await db.Signatures.AsNoTracking().Where(s => s.UserId == me.UserId).OrderBy(s => s.Name)
+        await db.Signatures.AsNoTracking().Where(s => s.UserId == me.UserId).OrderBy(s => EF.Functions.Collate(s.Name, NameOrder.Collation))
             .Select(s => new SignatureDto(s.Id, s.Name, s.Html, s.IsDefaultNew, s.IsDefaultReply, s.FromAddress)).ToListAsync(ct);
 }
 
@@ -574,7 +574,7 @@ public sealed record ListTemplatesQuery : IRequest<IReadOnlyList<TemplateDto>>;
 public sealed class ListTemplatesHandler(BlueMailDbContext db, ICurrentUser me) : IRequestHandler<ListTemplatesQuery, IReadOnlyList<TemplateDto>>
 {
     public async Task<IReadOnlyList<TemplateDto>> Handle(ListTemplatesQuery q, CancellationToken ct) =>
-        await db.Templates.AsNoTracking().Where(t => t.UserId == me.UserId).OrderBy(t => t.Name)
+        await db.Templates.AsNoTracking().Where(t => t.UserId == me.UserId).OrderBy(t => EF.Functions.Collate(t.Name, NameOrder.Collation))
             .Select(t => new TemplateDto(t.Id, t.Name, t.Subject, t.Html)).ToListAsync(ct);
 }
 

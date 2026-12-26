@@ -26,7 +26,7 @@ public sealed class ListGroupsHandler(BlueMailDbContext db) : IRequestHandler<Li
 {
     public async Task<IReadOnlyList<GroupDto>> Handle(ListGroupsQuery q, CancellationToken ct)
     {
-        var groups = await db.Groups.AsNoTracking().OrderBy(g => g.Name).ToListAsync(ct);
+        var groups = await db.Groups.AsNoTracking().OrderBy(g => EF.Functions.Collate(g.Name, NameOrder.Collation)).ToListAsync(ct);
         var members = await (from m in db.GroupMembers.AsNoTracking()
                              join u in db.Users.AsNoTracking() on m.UserId equals u.Id into us
                              from u in us.DefaultIfEmpty()
@@ -187,7 +187,7 @@ public sealed class ListSharedMailboxesHandler(BlueMailDbContext db) : IRequestH
 {
     public async Task<IReadOnlyList<SharedMailboxDto>> Handle(ListSharedMailboxesQuery q, CancellationToken ct)
     {
-        var boxes = await db.SharedMailboxes.AsNoTracking().OrderBy(s => s.Name).ToListAsync(ct);
+        var boxes = await db.SharedMailboxes.AsNoTracking().OrderBy(s => EF.Functions.Collate(s.Name, NameOrder.Collation)).ToListAsync(ct);
         var members = await (from m in db.SharedMailboxMembers.AsNoTracking() join u in db.Users.AsNoTracking() on m.UserId equals u.Id
                              select new { m.SharedMailboxId, m.UserId, u.PrimaryEmail, m.CanRead, m.CanSendAs, m.CanSendOnBehalf }).ToListAsync(ct);
         var byBox = members.ToLookup(m => m.SharedMailboxId);
@@ -237,6 +237,6 @@ public sealed record ListOrgUnitsQuery : IRequest<IReadOnlyList<OrgUnitDto>>;
 public sealed class ListOrgUnitsHandler(BlueMailDbContext db) : IRequestHandler<ListOrgUnitsQuery, IReadOnlyList<OrgUnitDto>>
 {
     public async Task<IReadOnlyList<OrgUnitDto>> Handle(ListOrgUnitsQuery q, CancellationToken ct) =>
-        await db.OrgUnits.AsNoTracking().OrderBy(o => o.Name)
+        await db.OrgUnits.AsNoTracking().OrderBy(o => EF.Functions.Collate(o.Name, NameOrder.Collation))
             .Select(o => new OrgUnitDto(o.Id, o.Name, o.ParentId, db.Users.Count(u => u.OrgUnitId == o.Id && u.DeletedAt == null))).ToListAsync(ct);
 }

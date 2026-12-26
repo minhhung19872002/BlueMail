@@ -37,7 +37,7 @@ internal static class CenterGroups
     public static async Task<CenterGroupDto> DtoAsync(BlueMailDbContext db, Group g, CancellationToken ct)
     {
         var outside = await db.GroupMembers.AsNoTracking().Where(m => m.GroupId == g.Id && m.ExternalEmail != null).Select(m => m.ExternalEmail!).ToListAsync(ct);
-        var contacts = await db.OrgContacts.AsNoTracking().Where(c => outside.Contains(c.Email)).OrderBy(c => c.DisplayName).ThenBy(c => c.Id)
+        var contacts = await db.OrgContacts.AsNoTracking().Where(c => outside.Contains(c.Email)).OrderBy(c => EF.Functions.Collate(c.DisplayName, NameOrder.Collation)).ThenBy(c => c.Id)
             .Select(c => new CenterGroupContactDto(c.Id, c.DisplayName, c.Email)).ToListAsync(ct);
         var others = outside.Except(contacts.Select(c => c.Email), StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
         var etag = "\"" + Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new { g.AllowExternal, contacts = contacts.Select(c => c.Id).Order(), others })))[..20] + "\"";

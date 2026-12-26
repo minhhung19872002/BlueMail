@@ -230,7 +230,7 @@ public sealed class ListCenterContactsHandler(BlueMailDbContext db) : IRequestHa
         var rows = await db.OrgContacts.AsNoTracking()
             .Where(c => term == "" || EF.Functions.ILike(c.Email, like, Common.LikePattern.Escape) || EF.Functions.ILike(EF.Functions.Unaccent(c.DisplayName), EF.Functions.Unaccent(like), Common.LikePattern.Escape)
                         || (c.Company != null && EF.Functions.ILike(EF.Functions.Unaccent(c.Company), EF.Functions.Unaccent(like), Common.LikePattern.Escape)))
-            .OrderBy(c => c.DisplayName).ThenBy(c => c.Id)
+            .OrderBy(c => EF.Functions.Collate(c.DisplayName, NameOrder.Collation)).ThenBy(c => c.Id)
             .Skip(offset).Take(q.Top + 1).ToListAsync(ct);
         var next = rows.Count > q.Top ? CenterContacts.WriteCursor(offset + q.Top) : null;
         return new CenterContactPageDto([.. rows.Take(q.Top).Select(CenterContacts.Dto)], next);
