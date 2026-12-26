@@ -58,7 +58,11 @@ describe("days in cloud migration", () => {
     fireEvent.mouseDown(await waitFor(() => { const e = document.querySelector<HTMLElement>(".ant-modal .ant-select-selector"); expect(e).toBeTruthy(); return e!; }));
     fireEvent.click(await screen.findByText(`Contoso (${en.cloudMigration.kind.M365})`));
     fireEvent.change(document.getElementById("cm-batch-name")!, { target: { value: "One" } });
-    fireEvent.change(document.getElementById("cm-mail-since")!, { target: { value: "2026-11-05" } });
+    const since = document.getElementById("cm-mail-since")!;
+    expect(since.getAttribute("type")).not.toBe("date"); // the browser's own field is in the browser's language: "mm/dd/yyyy" in Vietnamese
+    fireEvent.mouseDown(since);
+    fireEvent.change(since, { target: { value: "2026-11-05" } });
+    fireEvent.keyDown(since, { key: "Enter", code: "Enter", keyCode: 13 });
     fireEvent.change(document.getElementById("cm-people")!, { target: { value: "a@contoso.test,a@x.test" } });
     fireEvent.click(screen.getByText(en.cloudMigration.start));
     await waitFor(() => expect(post).toHaveBeenCalledTimes(1));

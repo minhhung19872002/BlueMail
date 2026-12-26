@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Alert, App, Button, Checkbox, Descriptions, Drawer, Form, Input, Modal, Popconfirm, Radio, Select, Space, Table, Tag, Typography, Upload } from "antd";
+import { Alert, App, Button, Checkbox, DatePicker, Descriptions, Drawer, Form, Input, Modal, Popconfirm, Radio, Select, Space, Table, Tag, Typography, Upload } from "antd";
 import { CheckCircleOutlined, CloseCircleOutlined, DownloadOutlined, PlusOutlined, ReloadOutlined, UploadOutlined } from "@ant-design/icons";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
@@ -194,7 +194,7 @@ function ConnectionModal({ connection, onClose }: { connection: Connection | nul
               <Input.Password id="cm-secret" autoComplete="new-password" value={secret} onChange={(e) => setSecret(e.target.value)} />
             </Form.Item>
             <Form.Item label={t("cloudMigration.secretExpires")} htmlFor="cm-expires">
-              <Input id="cm-expires" type="date" value={expires} onChange={(e) => setExpires(e.target.value)} />
+              <DatePicker id="cm-expires" value={expires ? dayjs(expires) : null} onChange={(d) => setExpires(d?.format("YYYY-MM-DD") ?? "")} />
             </Form.Item>
           </>
         ) : (
@@ -289,7 +289,7 @@ function BatchModal({ onClose }: { onClose: (id?: string) => void }) {
   const [saving, setSaving] = useState(false);
   const parsed = parsePeople(people);
   const unread = unreadLines(people);
-  const today = pickerToday(timeZone).format("YYYY-MM-DD");
+  const today = pickerToday(timeZone);
   return (
     <Modal open width={640} title={t("cloudMigration.newBatch")} onCancel={() => onClose()} okText={t("cloudMigration.start")} confirmLoading={saving}
       okButtonProps={{ disabled: !connectionId || !name.trim() || workloads.length === 0 || parsed.length === 0 }}
@@ -311,7 +311,7 @@ function BatchModal({ onClose }: { onClose: (id?: string) => void }) {
         </Form.Item>
         {workloads.includes("MAIL") && (
           <Form.Item label={t("cloudMigration.mailSince")} extra={t("cloudMigration.mailSinceHint")} htmlFor="cm-mail-since">
-            <Input id="cm-mail-since" type="date" value={since} max={today} onChange={(e) => setSince(e.target.value)} />
+            <DatePicker id="cm-mail-since" value={since ? dayjs(since) : null} disabledDate={(d) => d.isAfter(today, "day")} onChange={(d) => setSince(d?.format("YYYY-MM-DD") ?? "")} />
           </Form.Item>
         )}
         <Form.Item label={t("cloudMigration.peopleList")} required extra={t("cloudMigration.peopleHint", { count: parsed.length })} htmlFor="cm-people">
