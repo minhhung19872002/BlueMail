@@ -118,8 +118,9 @@ public sealed class ContactsController(ISender mediator) : ControllerBase
         // The text (two bytes a character), its unfolded lines and decoded photos: about ten times the file (measured 190 MB for
         // 25 MB). Large imports take a share of the budget for large messages first, so a few at once wait instead (BUG-303).
         using var memory = await BlueMail.Application.Scanning.MessageMemory.ReserveAsync(file.Length * 10, ct);
-        using var reader = new StreamReader(file.OpenReadStream(), Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
-        return ApiResponses.Ok(await mediator.Send(new ImportContactsCommand(file.FileName, await reader.ReadToEndAsync(ct), groupId), ct));
+        await using var upload = file.OpenReadStream();
+        var text = await BlueMail.Application.Common.UploadedText.ReadAsync(upload, System.Globalization.CultureInfo.CurrentUICulture, ct);
+        return ApiResponses.Ok(await mediator.Send(new ImportContactsCommand(file.FileName, text, groupId), ct));
     }
 
     [HttpGet("export")]

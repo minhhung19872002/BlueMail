@@ -847,6 +847,25 @@ public class OrganizeTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task Contacts_saved_by_excel_or_outlook_on_a_vietnamese_windows_are_imported()
+    {
+        // BUG-754: columns parted by ";" gave "no contacts in the file"; the letters of windows-1258 were saved as U+FFFD.
+        var (tenant, _, _) = await MailboxOf("hoa@bluemail.test");
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        var email = $"ansi-{tag}@bluemail.test";
+        var user = await stack.SignInNewPersonAsync(tenant, email);
+        using var api = stack.BlueIdClient(stack.BlueId.UserToken(user.ToString(), tenant.ToString(), email, licenses: ["mail.standard"]));
+        api.DefaultRequestHeaders.AcceptLanguage.ParseAdd("vi");
+        (await api.GetAsync("/api/v1/me")).EnsureSuccessStatusCode();
+        await Db(db => db.Users.IgnoreQueryFilters().Where(u => u.Id == user).ExecuteUpdateAsync(u => u.SetProperty(x => x.Locale, "vi")));
+        var file = BlueMail.Mime.Charsets.GetEncoding("windows-1258")!.GetBytes($"Name;E-mail Address\r\nĐă\u0323ng Lan {tag};lan.{tag}@partner.test\r\n");
+        using var form = new MultipartFormDataContent { { new ByteArrayContent(file), "file", "danh-ba.csv" } };
+        (await Data(await api.PostAsync("/api/v1/contacts/import", form))).GetProperty("created").GetInt32().Should().Be(1);
+        (await Data(await api.GetAsync($"/api/v1/contacts?q={tag}"))).GetProperty("items").EnumerateArray().Should().ContainSingle()
+            .Which.GetProperty("displayName").GetString().Should().Be($"Đặng Lan {tag}");
+    }
+
+    [Fact]
     public async Task Names_are_found_without_their_accents_everywhere()
     {
         // BUG-751: "ke toan" did not find the group "Kế toán", and the suggestions dropped a contact the database had found.

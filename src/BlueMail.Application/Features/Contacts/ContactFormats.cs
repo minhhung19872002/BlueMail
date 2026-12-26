@@ -505,7 +505,8 @@ public static class ContactCsv
         var row = new List<string>();
         var field = new StringBuilder();
         var quoted = false;
-        for (var i = 0; i < text.Length; i++)
+        var (separator, start) = Separator(text);
+        for (var i = start; i < text.Length; i++)
         {
             var c = text[i];
             if (quoted)
@@ -531,7 +532,7 @@ public static class ContactCsv
             {
                 quoted = true;
             }
-            else if (c == ',')
+            else if (c == separator)
             {
                 row.Add(field.ToString());
                 field.Clear();
@@ -568,6 +569,40 @@ public static class ContactCsv
         }
 
         return rows;
+    }
+
+    /// <summary>
+    /// What parts the columns, and where the text begins: Excel writes the list separator of Windows, ";" in Vietnam and most of Europe
+    /// (their decimal comma), and tabs in "Unicode text"; with "," alone such a file had one column and no contacts (BUG-754). The first
+    /// line tells, or Excel's own <c>sep=;</c> before it.
+    /// </summary>
+    private static (char Separator, int Start) Separator(string text)
+    {
+        var begin = 0;
+        while (begin < text.Length && text[begin] is '\r' or '\n')
+        {
+            begin++;
+        }
+
+        if (text.Length > begin + 4 && text.AsSpan(begin).StartsWith("sep=", StringComparison.OrdinalIgnoreCase)
+            && (text.Length == begin + 5 || text[begin + 5] is '\r' or '\n'))
+        {
+            return (text[begin + 4], begin + 5);
+        }
+
+        var (commas, semicolons, tabs, quoted) = (0, 0, 0, false);
+        for (var i = begin; i < text.Length && (quoted || text[i] is not ('\r' or '\n')); i++)
+        {
+            switch (text[i])
+            {
+                case '"': quoted = !quoted; break;
+                case ',' when !quoted: commas++; break;
+                case ';' when !quoted: semicolons++; break;
+                case '\t' when !quoted: tabs++; break;
+            }
+        }
+
+        return (semicolons > commas && semicolons >= tabs ? ';' : tabs > commas ? '\t' : ',', begin);
     }
 
     public static IReadOnlyList<ContactCard> Read(string text)

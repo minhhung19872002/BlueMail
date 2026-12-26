@@ -91,6 +91,39 @@ public class VCardTests
 
 public class ContactCsvTests
 {
+    /// <summary>BUG-754: Excel parts columns with ";" where the comma is the decimal sign, and with tabs in "Unicode text".</summary>
+    [Theory]
+    [InlineData("Name;E-mail Address;Notes\r\nLan;lan@x.test;\"a, b; c\"\r\n", "a, b; c")]
+    [InlineData("Name\tE-mail Address\tNotes\r\nLan\tlan@x.test\ta, b; c\r\n", "a, b; c")]
+    [InlineData("sep=;\r\nName;E-mail Address;Notes\r\nLan;lan@x.test;x\r\n", "x")]
+    [InlineData("Name,\"E-mail Address\",Notes\r\nLan,lan@x.test,a; b; c; d\r\n", "a; b; c; d")]
+    public void Columns_are_parted_by_what_the_first_line_uses(string csv, string notes)
+    {
+        var c = ContactCsv.Read(csv).Should().ContainSingle().Which;
+        c.DisplayName.Should().Be("Lan");
+        c.Emails.Should().ContainSingle().Which.Value.Should().Be("lan@x.test");
+        c.Notes.Should().Be(notes);
+    }
+
+    /// <summary>BUG-754: Outlook and Excel's plain "CSV" write the code page of the person's Windows.</summary>
+    [Fact]
+    public void A_file_is_read_in_the_code_page_of_the_persons_windows()
+    {
+        const string text = "Name,Notes\r\nNguyễn Đặng Ước,Hà Nội\r\n";
+        static string Read(byte[] b, string culture) => BlueMail.Application.Common.UploadedText.Decode(b, System.Globalization.CultureInfo.GetCultureInfo(culture));
+        // windows-1258 has the vowels and the tones apart: "ễ" is ê and a combining tilde.
+        var vietnamese = BlueMail.Mime.Charsets.GetEncoding("windows-1258")!;
+        var apart = text.Replace("ễ", "ê\u0303").Replace("ặ", "ă\u0323").Replace("Ướ", "Ươ\u0301").Replace("ộ", "ô\u0323");
+        Read(vietnamese.GetBytes(apart), "vi").Should().Be(text);
+        Read(BlueMail.Mime.Charsets.GetEncoding("windows-1252")!.GetBytes("José Müller"), "en").Should().Be("José Müller");
+        Read(BlueMail.Mime.Charsets.GetEncoding("shift_jis")!.GetBytes("山田 太郎"), "ja").Should().Be("山田 太郎");
+        Read(Encoding.UTF8.GetBytes(text), "vi").Should().Be(text);
+        Read([.. Encoding.UTF8.GetPreamble(), .. Encoding.UTF8.GetBytes(text)], "vi").Should().Be(text);
+        Read([.. Encoding.Unicode.GetPreamble(), .. Encoding.Unicode.GetBytes(text)], "vi").Should().Be(text);
+        Read([.. Encoding.UTF8.GetBytes(text), 0xE9], "vi").Should().Be(text + "\uFFFD", "one broken byte does not change how the rest is read");
+        Read([], "vi").Should().BeEmpty();
+    }
+
     [Fact]
     public void Google_and_outlook_exports_are_read()
     {
