@@ -1,15 +1,16 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { App } from "antd";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { api } from "../../api/client";
 import type { Me } from "../../api/types";
 import en from "../../i18n/locales/en.json";
+import vietnamese from "../../i18n/locales/vi.json";
 import { MeContext } from "../../session";
 import { AdminPermission } from "./adminApi";
 import { SecurityAdmin } from "./SecurityAdmin";
-import "../../i18n";
+import i18n from "../../i18n";
 import "../../testCleanup";
 
 window.matchMedia ??= ((query: string) => ({ matches: false, media: query, addListener: () => undefined, removeListener: () => undefined, addEventListener: () => undefined, removeEventListener: () => undefined })) as unknown as typeof window.matchMedia;
@@ -55,4 +56,21 @@ it("the spam score goes no higher than the server takes", async () => {
   fireEvent.change(box, { target: { value: "50" } });
   fireEvent.blur(box);
   expect(Number(box.value)).toBe(30);
+}, 30_000);
+
+it("a fraction typed as Vietnamese writes it is that fraction: \"7,5\" was read as 75", async () => {
+  await i18n.changeLanguage("vi");
+  try {
+    vi.spyOn(api, "get").mockImplementation((async (path: string) => (path.includes("spam") ? settings : { items: [], total: 0 })) as typeof api.get);
+    const put = vi.spyOn(api, "put").mockResolvedValue(true);
+    page();
+    const box = await screen.findByLabelText(vietnamese.admin.spam.rejectThreshold);
+    fireEvent.change(box, { target: { value: "7,5" } });
+    fireEvent.blur(box);
+    fireEvent.click(document.querySelector('button[type="submit"]')!);
+    await waitFor(() => expect(put).toHaveBeenCalled());
+    expect(put.mock.calls[0]![1]).toMatchObject({ rejectThreshold: 7.5 });
+  } finally {
+    await i18n.changeLanguage("en");
+  }
 }, 30_000);

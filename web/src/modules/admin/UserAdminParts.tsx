@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { ApiError } from "../../api/client";
 import { BlueIdPortalNotice } from "../../auth/BlueIdPortalNotice";
-import { bytes, dateTime } from "../../format";
+import { bytes, dateTime, decimalSeparator } from "../../format";
 import { useCan, useUserFormat } from "../../session";
 import { AdminPermission, adminApi } from "./adminApi";
 
@@ -48,7 +48,7 @@ export function UserDrawer({ id, onClose }: { id: string; onClose: () => void })
               void adminApi.updateUser(id, { displayName: u.displayName, isTenantAdmin: u.isTenantAdmin, quotaBytes: v.quotaGb === inGb(u.quotaBytes) ? u.quotaBytes : Math.round(v.quotaGb * GB),
                 orgUnitId: u.orgUnitId, imapEnabled: v.imapEnabled })
                 .then(() => { void message.success(t("settings.saved")); return refresh(); }, fail)}>
-            <Form.Item name="quotaGb" label={t("admin.users.quotaGb")} rules={[{ required: true }]}><InputNumber min={0.1} step={1} /></Form.Item>
+            <Form.Item name="quotaGb" label={t("admin.users.quotaGb")} rules={[{ required: true }]}><InputNumber min={0.1} step={1} decimalSeparator={decimalSeparator(i18n.language)} /></Form.Item>
             <Form.Item name="imapEnabled" valuePropName="checked" label={t("admin.users.imap")}><Switch /></Form.Item>
             {canEdit && <Button type="primary" htmlType="submit">{t("admin.save")}</Button>}
           </Form>}

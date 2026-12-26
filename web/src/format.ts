@@ -35,6 +35,9 @@ export function date(iso: string, f: UserFormat): string {
 /** 1,234.5 / 1.234,5 in the person's language, not the browser's. */
 export const number = (n: number, locale: string, digits = 0): string => new Intl.NumberFormat(locale, { maximumFractionDigits: digits }).format(n);
 
+/** For fields that take fractions: without it "7,5" typed in Vietnamese was read as 75. */
+export const decimalSeparator = (locale: string): string => new Intl.NumberFormat(locale).formatToParts(1.5).find((p) => p.type === "decimal")!.value;
+
 const units = ["byte", "kilobyte", "megabyte", "gigabyte", "terabyte"] as const;
 
 /** 3.2 GB / 3,2 GB depending on locale. */

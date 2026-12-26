@@ -2,7 +2,7 @@ import { App, Button, Checkbox, Descriptions, Drawer, Form, Input, InputNumber, 
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { ApiError } from "../../api/client";
-import { bytes } from "../../format";
+import { bytes, decimalSeparator } from "../../format";
 import { adminApi, type TenantDetail } from "./adminApi";
 import { accentPattern, parseBranding, withBranding } from "../../layout/branding";
 import { matchesTimeZone, timeZoneOptions } from "../../timeZones";
@@ -34,7 +34,7 @@ export function TenantDrawer({ id, canEdit, onClose }: { id: string; canEdit: bo
             <Form.Item name="plan" label={t("admin.tenants.plan")} rules={[{ required: true }]}><Input /></Form.Item>
             <Form.Item name="userLimit" label={t("admin.tenants.userLimit")} rules={[{ required: true }]} extra={t("admin.tenants.zeroUnlimited")}><InputNumber min={0} /></Form.Item>
             <Form.Item name="storageQuotaBytes" label={t("admin.tenants.storageGb")} rules={[{ required: true }]} extra={t("admin.tenants.zeroUnlimited")}
-              getValueProps={(v: number | null) => ({ value: v === null ? null : Math.round((v / 1024 ** 3) * 1000) / 1000 })} normalize={(v: number | null) => (v === null ? null : Math.round(v * 1024 ** 3))}><InputNumber min={0} /></Form.Item>
+              getValueProps={(v: number | null) => ({ value: v === null ? null : Math.round((v / 1024 ** 3) * 1000) / 1000 })} normalize={(v: number | null) => (v === null ? null : Math.round(v * 1024 ** 3))}><InputNumber min={0} decimalSeparator={decimalSeparator(i18n.language)} /></Form.Item>
             <Form.Item name="outboundDailyLimit" label={t("admin.tenants.dailyLimit")} rules={[{ required: true }]} extra={t("admin.tenants.zeroUnlimited")}><InputNumber min={0} /></Form.Item>
             <Form.Item name="defaultLocale" label={t("admin.tenants.locale")}><Select options={[{ value: "vi", label: "Tiếng Việt" }, { value: "en", label: "English" }]} /></Form.Item>
             <Form.Item name="defaultTimeZone" label={t("admin.tenants.timeZone")}>
