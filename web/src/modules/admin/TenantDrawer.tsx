@@ -28,7 +28,7 @@ export function TenantDrawer({ id, canEdit, onClose }: { id: string; canEdit: bo
             { key: "mail", label: t("admin.tenants.mail30d"), children: t("admin.tenants.mail30dValue", { received: d.usage.received30d, sent: d.usage.sent30d }) },
             { key: "domains", label: t("adminTenants.domains"), children: d.usage.domains.join(", ") },
           ]} />
-          <Form<TenantForm> layout="vertical" disabled={!canEdit} initialValues={{ ...d, ...parseBranding(d.branding) }} key={JSON.stringify(d)}
+          <Form<TenantForm> layout="vertical" disabled={!canEdit} initialValues={{ ...d, ...parseBranding(d.branding) }} key={JSON.stringify({ ...d, usage: null }) /* not the usage: read again after a lost connection, it took what was being typed */}
             onFinish={({ logoUrl, accentColor, ...v }) => void adminApi.updateTenant(id, { ...v, branding: withBranding(d.branding, logoUrl, accentColor) }).then(() => { void message.success(t("settings.saved")); return tenant.refetch(); }, fail)}>
             <Form.Item name="name" label={t("adminTenants.name")} rules={[{ required: true }]}><Input dir="auto" /></Form.Item>
             <Form.Item name="plan" label={t("admin.tenants.plan")} rules={[{ required: true }]}><Input /></Form.Item>

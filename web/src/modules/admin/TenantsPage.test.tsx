@@ -1,4 +1,4 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { onlineManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { App } from "antd";
 import { MemoryRouter } from "react-router-dom";
@@ -68,3 +68,18 @@ describe("limits of an organisation", () => {
     await waitFor(() => expect(put).toHaveBeenCalledWith("/api/v1/admin/tenants/t1", expect.objectContaining({ storageQuotaBytes: Math.round(1.3 * 1024 ** 3) })));
   }, 30_000);
 });
+
+it("what is being typed stays when the figures of the organisation are read again", async () => {
+  let received = 1;
+  const detail = () => ({ ...tenant, userLimit: 5, storageQuotaBytes: 1024 ** 3, outboundDailyLimit: 10, defaultLocale: "en", defaultTimeZone: "UTC", suspendTemporary: false, branding: "{}",
+    usage: { users: 5, storageBytes: 0, received30d: received, sent30d: 0, domains: [] } });
+  vi.spyOn(api, "get").mockImplementation((async (path: string) => (path.endsWith("/tenants/t1") ? detail() : { items: [tenant], total: 1 })) as typeof api.get);
+  page();
+  fireEvent.click(await screen.findByText("Acme"));
+  fireEvent.change(await screen.findByLabelText(en.adminTenants.name), { target: { value: "Acme Group" } });
+  received = 77;
+  onlineManager.setOnline(false);
+  onlineManager.setOnline(true);
+  await screen.findByText(/77 received/, {}, { timeout: 5000 });
+  expect((screen.getByLabelText(en.adminTenants.name) as HTMLInputElement).value).toBe("Acme Group");
+}, 30_000);
