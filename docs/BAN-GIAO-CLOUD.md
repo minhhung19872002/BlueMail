@@ -25,6 +25,10 @@ Máy cloud không có `GITHUB_PACKAGES_TOKEN`. Phần máy chủ build và thử
 **Chưa kiểm:** gói BlueID thật, BlueID thật, các script `dev-phase*-check.sh`, Outlook và điện thoại thật, trình đọc màn hình.
 
 ## Việc tiếp theo, trên máy có BlueID dev
+**Bước 1 đến 3 đã xong ngày 2026-12-27** (commit `36bd28d2`, gói BlueID và BlueID dev thật): đơn vị 2025/2025, tích hợp 649/649, interop 68/68, phase 3, 6, 7, 11, 12 đạt (imaptest 0/460),
+e2e đủ bộ chạy trước BUG-1025..1027: 188 đạt, 64 bỏ qua, 2 đỏ; hai phép đỏ và các phép lịch đã chạy lại đạt. Chưa chạy ở đâu: Drive, Office, BlueAdmin thật, chuyển thư thật (P10-18).
+Còn bước 4 và 5: chờ Hung quyết. Giờ có **ba** bước nâng cấp mới (thêm `OutboundReturnTold`).
+
 1. Trên `main`, đặt `GITHUB_PACKAGES_TOKEN`, build, chạy đủ bộ đơn vị và tích hợp với gói thật.
 2. Build lại các container mail, rồi `sh scripts/dev-phase11-check.sh` (imaptest phải giữ 0/460), `dev-phase3`, `6`, `7`, `12`, rồi bộ interop.
 3. e2e với BlueID thật, cả máy tính và điện thoại. Nhiều tên nút cho trình đọc màn hình và định dạng ngày đã đổi (BUG-869, BUG-876), nên vài phép thử có thể phải sửa theo.
