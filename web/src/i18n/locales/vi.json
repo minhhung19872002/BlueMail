@@ -2188,6 +2188,7 @@
       "monthly": "Hằng tháng",
       "yearly": "Hằng năm",
       "custom": "Tuỳ chỉnh (theo lời mời)",
+      "endsBefore": "Ngày kết thúc trước lần đầu tiên. Hãy chọn ngày kết thúc muộn hơn.",
       "dialog": "Tùy chỉnh…"
     },
     "reminder": {

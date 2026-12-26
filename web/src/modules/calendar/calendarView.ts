@@ -170,7 +170,41 @@ function lastDay(until: string, zone: string): string {
   return time && time[0] !== "T235959Z" ? dayjs.utc(`${day}T${time[1]}:${time[2]}:${time[3]}Z`).tz(zone).format("YYYY-MM-DD") : day;
 }
 
-/** The RRULE for a dialog rule; UNTIL is the end of that day in the calendar's time zone ("UTC" for all-day events), written in UTC. */
+const endOf = (day: string, zone: string) => dayjs.tz(`${day}T23:59:59`, zone).utc().format("YYYYMMDD[T]HHmmss[Z]");
+
+/** The rule with the same last day in another zone: an event that becomes an all-day one, or the other way round. */
+export const untilInZone = (rule: string, from: string, to: string): string =>
+  rule.replace(/UNTIL=(\d{8}[^;]*)/i, (_, until: string) => `UNTIL=${endOf(lastDay(until.toUpperCase(), from), to)}`);
+
+/**
+ * Whether the rule ends before its first time on or after `start` (YYYY-MM-DD): the server lists no time of such a series at all,
+ * so the event could not be seen or deleted any more.
+ */
+export function endsBeforeItBegins(r: RepeatRule, start: string, weekStart = 1): boolean {
+  if (!r.until) return false;
+  if (r.until < start) return true;
+  const first = dayjs.utc(start);
+  if (r.unit === "WEEKLY" && r.days.length > 0) {
+    const inWeek = (first.day() - weekStart + 7) % 7;
+    for (let i = 0; i < 7 * (r.interval + 1); i++) {
+      const d = first.add(i, "day");
+      if (Math.floor((i + inWeek) / 7) % r.interval === 0 && r.days.includes(d.day())) return r.until < d.format("YYYY-MM-DD");
+    }
+  }
+  if (r.unit === "MONTHLY" && r.nth) {
+    for (let m = 0; m <= 1; m++) {
+      const month = first.startOf("month").add(m * r.interval, "month");
+      const days = Array.from({ length: month.daysInMonth() }, (_, i) => month.add(i, "day")).filter((d) => d.day() === r.days[0]);
+      const d = r.nth < 0 ? days[days.length - 1] : days[r.nth - 1];
+      if (d && !d.isBefore(first)) return r.until < d.format("YYYY-MM-DD");
+    }
+  }
+  return false;
+}
+
+/**
+ * The RRULE for a dialog rule; UNTIL is the end of that day in the calendar's time zone ("UTC" for all-day events), written in UTC.
+ */
 export function repeatToRrule(r: RepeatRule, zone = "UTC"): string {
   const days = r.unit === "WEEKLY" ? [...new Set(r.days)].sort((a, b) => ((a + 6) % 7) - ((b + 6) % 7)) : [];
   return [
@@ -178,7 +212,7 @@ export function repeatToRrule(r: RepeatRule, zone = "UTC"): string {
     ...(r.interval > 1 ? [`INTERVAL=${r.interval}`] : []),
     ...(days.length > 0 ? [`BYDAY=${days.map((d) => rruleDays[d]).join(",")}`] : []),
     ...(r.unit === "MONTHLY" && r.nth && r.days.length === 1 ? [`BYDAY=${r.nth}${rruleDays[r.days[0]!]}`] : []),
-    ...(r.until ? [`UNTIL=${dayjs.tz(`${r.until}T23:59:59`, zone).utc().format("YYYYMMDD[T]HHmmss[Z]")}`] : r.count ? [`COUNT=${r.count}`] : []),
+    ...(r.until ? [`UNTIL=${endOf(r.until, zone)}`] : r.count ? [`COUNT=${r.count}`] : []),
   ].join(";");
 }
 

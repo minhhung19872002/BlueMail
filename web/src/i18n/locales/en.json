@@ -2188,6 +2188,7 @@
       "monthly": "Every month",
       "yearly": "Every year",
       "custom": "Custom (from the invitation)",
+      "endsBefore": "It ends before its first time. Choose a later last day.",
       "dialog": "Custom…"
     },
     "reminder": {

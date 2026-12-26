@@ -24,7 +24,12 @@ export function useRepeatLabel() {
 }
 
 /** Outlook's recurrence dialog (tasks and appointments): every N units, week days or the Nth week day of the month, and the range. */
-export function RepeatEditor({ initial, onOk, onCancel, regenerate = false }: { initial: RepeatRule; onOk: (r: RepeatRule) => void; onCancel: () => void; regenerate?: boolean }) {
+export function RepeatEditor({ initial, start, onOk, onCancel, regenerate = false }: {
+  initial: RepeatRule;
+  /** The day the event is on or the task is due (YYYY-MM-DD): "End by" begins a month after it. */
+  start?: string;
+  onOk: (r: RepeatRule) => void; onCancel: () => void; regenerate?: boolean;
+}) {
   const { t, i18n } = useTranslation();
   const [rule, setRule] = useState(initial);
   const day = (d: number) => new Intl.DateTimeFormat(i18n.language, { weekday: "short", timeZone: "UTC" }).format(new Date(Date.UTC(2026, 0, 4 + d)));
@@ -66,7 +71,7 @@ export function RepeatEditor({ initial, onOk, onCancel, regenerate = false }: { 
         )}
         {/* Outlook "Range of recurrence": no end date, end by a date, or end after N occurrences. */}
         <Radio.Group value={rule.until ? "until" : rule.count ? "count" : "none"} aria-label={t("tasks.repeat.range")}
-          onChange={(e) => setRule({ ...rule, until: e.target.value === "until" ? rule.until ?? dayjs().add(1, "month").format("YYYY-MM-DD") : null,
+          onChange={(e) => setRule({ ...rule, until: e.target.value === "until" ? rule.until ?? dayjs(start).add(1, "month").format("YYYY-MM-DD") : null,
             count: e.target.value === "count" ? rule.count ?? 10 : null })}>
           <Space direction="vertical">
             <Radio value="none">{t("tasks.repeat.noEnd")}</Radio>

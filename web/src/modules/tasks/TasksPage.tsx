@@ -288,6 +288,7 @@ function TaskStepsEditor({ task }: { task: TaskItem }) {
 function RepeatSelect({ value, onChange }: { value?: TaskRecurrence | null; onChange?: (v: TaskRecurrence | null) => void }) {
   const { t } = useTranslation();
   const label = useRepeatLabel();
+  const due = Form.useFormInstance().getFieldValue("due") as dayjs.Dayjs | null;
   const [editing, setEditing] = useState<RepeatRule | null>(null);
   const custom = value && !(taskRecurrences as readonly string[]).includes(value) ? value : null;
   return (
@@ -302,7 +303,7 @@ function RepeatSelect({ value, onChange }: { value?: TaskRecurrence | null; onCh
           ...(custom ? [{ value: custom, label: label(custom) }] : []),
           { value: "CUSTOM", label: t("tasks.repeat.custom") },
         ]} />
-      {editing && <RepeatEditor regenerate initial={editing} onCancel={() => setEditing(null)} onOk={(r) => { onChange?.(formatRepeat(r)); setEditing(null); }} />}
+      {editing && <RepeatEditor regenerate initial={editing} start={due?.format("YYYY-MM-DD")} onCancel={() => setEditing(null)} onOk={(r) => { onChange?.(formatRepeat(r)); setEditing(null); }} />}
     </>
   );
 }

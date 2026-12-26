@@ -17,7 +17,7 @@ import { CalendarGroups } from "./CalendarGroups";
 import { EmailCalendar } from "./EmailCalendar";
 import { RepeatEditor, useRepeatLabel } from "../tasks/RepeatEditor";
 import { formatRepeat, type RepeatRule } from "../tasks/tasksApi";
-import { addDays, availability, eventColors, formatColor, eventDates, eventTitle, layoutDay, secondZoneLabels, showAsClass, zoneName, isoWeek, repeatKind, repeatToRrule, ruleFor, rruleToRepeat, step, visibleDays, type CalendarView, type RepeatKind } from "./calendarView";
+import { addDays, availability, eventColors, formatColor, eventDates, eventTitle, layoutDay, secondZoneLabels, showAsClass, zoneName, isoWeek, repeatKind, endsBeforeItBegins, repeatToRrule, ruleFor, rruleToRepeat, step, untilInZone, visibleDays, type CalendarView, type RepeatKind } from "./calendarView";
 import { useOnce } from "../../useOnce";
 import { fold } from "../mail/search";
 
@@ -515,7 +515,8 @@ function EventEditor({ initial, tz, onClose }: { initial: EditorInit; tz: string
   const [editingRule, setEditingRule] = useState<RepeatRule | null>(null);
   // The rule made in the dialog: its last day is written when saving, for the calendar's zone or an all-day event (BUG-606).
   const [dialogRule, setDialogRule] = useState<RepeatRule | null>(null);
-  const customRule = dialogRule ?? rruleToRepeat(custom, src?.allDay ? "UTC" : tz);
+  const ruleZone = src?.allDay ? "UTC" : tz;
+  const customRule = dialogRule ?? rruleToRepeat(custom, ruleZone);
   const repeatLabel = useRepeatLabel();
   // Outlook "Room Finder": adding a room puts its address among the guests; it answers at once when the meeting is saved.
   const rooms = useQuery({ queryKey: ["calendar-rooms"], queryFn: calendarApi.rooms, staleTime: 5 * 60_000 });
@@ -553,7 +554,9 @@ function EventEditor({ initial, tz, onClose }: { initial: EditorInit; tz: string
       end: v.allDay ? `${v.end.add(1, "day").format("YYYY-MM-DD")}T00:00:00Z` : fromPicker(v.end, tz).toISOString(),
       allDay: v.allDay,
       timeZone: tz,
-      recurrenceRule: v.repeat === "custom" && dialogRule ? repeatToRrule(dialogRule, v.allDay ? "UTC" : tz) : ruleFor(v.repeat, custom ?? e?.recurrenceRule ?? null),
+      recurrenceRule: v.repeat === "custom" && dialogRule ? repeatToRrule(dialogRule, v.allDay ? "UTC" : tz)
+        : v.repeat === "custom" && custom && src && src.allDay !== v.allDay ? untilInZone(custom, ruleZone, v.allDay ? "UTC" : tz)
+          : ruleFor(v.repeat, custom ?? e?.recurrenceRule ?? null),
       attendees: v.guests.map((address) => ({ name: e?.attendees.find((a) => a.address === address)?.name ?? null, address: address.trim() })),
       reminderMinutes: v.reminder,
       color: v.color,
@@ -622,7 +625,10 @@ function EventEditor({ initial, tz, onClose }: { initial: EditorInit; tz: string
             <DatePicker showTime={allDay ? false : { format: "HH:mm", minuteStep: 5 }} format={allDay ? "YYYY-MM-DD" : "YYYY-MM-DD HH:mm"} allowClear={false} />
           </Form.Item>
         </Space>
-        <Form.Item name="repeat" label={t("calendar.fields.repeat")} hidden={!!initial.occurrence}>
+        <Form.Item name="repeat" label={t("calendar.fields.repeat")} hidden={!!initial.occurrence} dependencies={["start"]} rules={initial.occurrence ? [] : [{
+          validator: (_, kind: RepeatKind) => (kind === "custom" && customRule && endsBeforeItBegins(customRule, (form.getFieldValue("start") as Dayjs).format("YYYY-MM-DD"))
+            ? Promise.reject(new Error(t("calendar.repeat.endsBefore"))) : Promise.resolve()),
+        }]}>
           <Select aria-label={t("calendar.fields.repeat")}
             onSelect={(k: RepeatKind | "dialog") => {
               if (k !== "dialog") return;
@@ -639,7 +645,7 @@ function EventEditor({ initial, tz, onClose }: { initial: EditorInit; tz: string
             ]} />
         </Form.Item>
         {editingRule && (
-          <RepeatEditor initial={editingRule} onCancel={() => setEditingRule(null)} onOk={(r) => {
+          <RepeatEditor initial={editingRule} start={(form.getFieldValue("start") as Dayjs).format("YYYY-MM-DD")} onCancel={() => setEditingRule(null)} onOk={(r) => {
             const rule = repeatToRrule(r);
             setEditingRule(null);
             const simple = repeatKind(rule);
