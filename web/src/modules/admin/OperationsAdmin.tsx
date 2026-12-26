@@ -40,8 +40,10 @@ function Trace() {
   const [range, setRange] = useState<[Dayjs | null, Dayjs | null] | null>(null);
   const [page, setPage] = useState(1);
   const [open, setOpen] = useState<number | null>(null);
+  const [asked, setAsked] = useState(0); // in the key: searching for the same again asks the server again, mail arrives all the time
+  const search = () => { setApplied(filter); setPage(1); setAsked(asked + 1); };
   const rows = useQuery({
-    queryKey: ["admin-trace", applied, range?.[0]?.toISOString(), range?.[1]?.toISOString(), page],
+    queryKey: ["admin-trace", applied, range?.[0]?.toISOString(), range?.[1]?.toISOString(), page, asked],
     queryFn: () => adminApi.trace({ ...applied, from: range?.[0] ? dayStart(range[0], fmt.timeZone) : undefined, to: range?.[1] ? dayEnd(range[1], fmt.timeZone) : undefined, page }),
   });
   return (
@@ -49,10 +51,10 @@ function Trace() {
       <Space wrap>
         {(["sender", "recipient", "messageId"] as const).map((k) => (
           <Input key={k} placeholder={t(`admin.trace.${k}`)} aria-label={t(`admin.trace.${k}`)} value={filter[k]} allowClear
-            onChange={(e) => setFilter({ ...filter, [k]: e.target.value })} onPressEnter={() => { setApplied(filter); setPage(1); }} />
+            onChange={(e) => setFilter({ ...filter, [k]: e.target.value })} onPressEnter={search} />
         ))}
         <DatePicker.RangePicker value={range} onChange={(v) => { setRange(v); setPage(1); }} aria-label={t("admin.trace.period")} />
-        <Button type="primary" onClick={() => { setApplied(filter); setPage(1); }}>{t("admin.trace.search")}</Button>
+        <Button type="primary" onClick={search}>{t("admin.trace.search")}</Button>
       </Space>
       <Table<TraceRow> rowKey="id" size="small" loading={rows.isPending} dataSource={rows.data?.items ?? []} scroll={{ x: true }}
         onRow={(r) => ({ onClick: () => setOpen(r.id), style: { cursor: "pointer" } })}

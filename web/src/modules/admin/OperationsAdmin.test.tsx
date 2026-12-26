@@ -81,3 +81,17 @@ describe("the last page of a list", () => {
     await screen.findByText("p1@x.test");
   }, 30_000);
 });
+
+describe("message trace", () => {
+  const hop = { id: 7, at: "2026-12-24T00:00:00Z", direction: "INBOUND", status: "DELIVERED", envelopeFrom: "a@y.test", rcpt: "new@x.test", messageId: null, size: 1, remoteIp: null, remoteHost: null, smtpResponse: null, spamScore: null };
+
+  it("searching again finds what has arrived since", async () => {
+    let items: object[] = [];
+    vi.spyOn(api, "get").mockImplementation((async () => ({ items, total: items.length })) as typeof api.get);
+    page();
+    await waitFor(() => expect(document.querySelector(".ant-spin-spinning")).toBeNull());
+    items = [hop];
+    fireEvent.click(screen.getByText(en.admin.trace.search));
+    await screen.findByText("new@x.test");
+  }, 30_000);
+});
