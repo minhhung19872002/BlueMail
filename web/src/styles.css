@@ -398,7 +398,11 @@ kbd { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; bor
 /* Phones: the date-and-time picker stacks the time columns under the calendar so it fits a 375 px screen. */
 @media (max-width: 767px) {
   .ant-picker-datetime-panel { flex-direction: column; }
-  .ant-picker-dropdown { max-inline-size: calc(100vw - 16px); }
+  /* antd opens it at the left edge of its field: from a field in the middle, Sundays were past the screen's edge. */
+  .ant-picker-dropdown { max-inline-size: calc(100vw - 16px); left: auto !important; right: 8px !important; }
+  /* A list wider than its field (addresses), and a menu opened from another menu: both inside the screen. */
+  .ant-select-dropdown { max-inline-size: calc(100vw - 48px); }
+  .ant-dropdown-menu-submenu-popup { left: 8px !important; right: auto !important; }
 }
 
 .bm-break-all { word-break: break-all; }
