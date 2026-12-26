@@ -29,4 +29,17 @@ describe("SettingsPage", () => {
     await waitFor(() => expect(put).toHaveBeenCalled());
     expect(put.mock.calls[0]).toEqual(["/api/v1/me/profile", { locale: "vi", timeZone: "Asia/Ho_Chi_Minh", hourCycle: "h23", weekStart: 1 }]);
   }, 30_000);
+
+  it("showing or hiding a label keeps the name and colour another device has given it since", async () => {
+    const label = { id: "l1", name: "Old", colorBg: null, colorText: null, systemKey: null, parentId: null, showInList: "SHOW", showInMessageList: true, unread: 0, total: 0 };
+    let name = "Old";
+    vi.spyOn(api, "get").mockImplementation((async (path: string) => (path === "/api/v1/me/settings" ? settings : path.includes("labels") ? { labels: [{ ...label, name, colorBg: name === "Old" ? null : "#112233" }] } : [])) as typeof api.get);
+    const put = vi.spyOn(api, "put").mockResolvedValue(true);
+    const me = { id: "u", email: "an@x.test", displayName: "An", locale: "en", timeZone: "UTC", hourCycle: null, weekStart: 1 } as unknown as Me;
+    render(<MemoryRouter initialEntries={["/settings?tab=labels"]}><QueryClientProvider client={new QueryClient()}><App><MeContext.Provider value={me}><SettingsPage /></MeContext.Provider></App></QueryClientProvider></MemoryRouter>);
+    await screen.findByText("Old");
+    name = "New";
+    fireEvent.click(document.querySelector<HTMLElement>(".bm-settings-list input[type=checkbox]")!);
+    await waitFor(() => expect(put).toHaveBeenCalledWith("/api/v1/mail/labels/l1", { name: "New", colorBg: "#112233", colorText: null, showInMessageList: false }));
+  }, 30_000);
 });

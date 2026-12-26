@@ -202,18 +202,21 @@ function LabelSettings() {
   const { t } = useTranslation();
   const qc = useQueryClient();
   const labels = useQuery({ queryKey: mailKeys.labels, queryFn: () => api.get<Labels>("/api/v1/mail/labels") });
-  const update = (l: LabelSummary, patch: { showInList?: string; showInMessageList?: boolean }) =>
-    void api.put(`/api/v1/mail/labels/${l.id}`, { name: l.name, colorBg: l.colorBg, colorText: l.colorText, ...patch })
-      .then(() => qc.invalidateQueries({ queryKey: mailKeys.labels }));
+  const update = async (l: LabelSummary, patch: { showInList?: string; showInMessageList?: boolean }) => {
+    // Name and colour go along: as they are now. Those of this page took back a new name given on another device.
+    const { name, colorBg, colorText } = (await api.get<Labels>("/api/v1/mail/labels")).labels.find((x) => x.id === l.id) ?? l;
+    await api.put(`/api/v1/mail/labels/${l.id}`, { name, colorBg, colorText, ...patch });
+    await qc.invalidateQueries({ queryKey: mailKeys.labels });
+  };
   return (
     <List className="bm-settings-list" dataSource={labels.data ? userLabels(labels.data.labels).concat(labels.data.labels.filter((l) => l.systemKey === null && l.showInList === "HIDE")) : []}
       renderItem={(l) => (
         <List.Item>
           <span className="bm-label-name">{l.name}</span>
           <Space wrap>
-            <Select value={l.showInList} onChange={(v: string) => update(l, { showInList: v })} aria-label={t("settings.showInList", { name: l.name })}
+            <Select value={l.showInList} onChange={(v: string) => void update(l, { showInList: v })} aria-label={t("settings.showInList", { name: l.name })}
               options={["SHOW", "IF_UNREAD", "HIDE"].map((v) => ({ value: v, label: t(`settings.visibility.${v}`) }))} />
-            <Checkbox checked={l.showInMessageList} onChange={(e) => update(l, { showInMessageList: e.target.checked })}>{t("settings.showInMessages")}</Checkbox>
+            <Checkbox checked={l.showInMessageList} onChange={(e) => void update(l, { showInMessageList: e.target.checked })}>{t("settings.showInMessages")}</Checkbox>
           </Space>
         </List.Item>
       )} />
