@@ -63,6 +63,29 @@ describe("an event of several days", () => {
     await details();
     expect(document.querySelector(".ant-modal-body")!.textContent).toMatch(/16 March 2027.*09:00 – .*18 March 2027.*17:00/);
   }, 30_000);
+
+  it("keeps its length when it moves over the change to summer time", async () => {
+    open({ start: "2027-03-27T00:00:00Z", end: "2027-03-30T00:00:00Z" });
+    await details();
+    fireEvent.click(screen.getByText(en.calendar.edit));
+    await screen.findByLabelText(en.calendar.fields.start);
+    pick(en.calendar.fields.start, "2027-04-10");
+    await waitFor(() => expect(input(en.calendar.fields.start).value).toBe("2027-04-10"));
+    expect(input(en.calendar.fields.end).value).toBe("2027-04-12");
+  }, 30_000);
+});
+
+describe("an all-day event that gets a time", () => {
+  it("can be saved: it begins with the work day and still ends on its last day", async () => {
+    const put = open({});
+    await details();
+    fireEvent.click(screen.getByText(en.calendar.edit));
+    await screen.findByLabelText(en.calendar.fields.start);
+    fireEvent.click(screen.getAllByRole("switch")[0]!);
+    fireEvent.click(screen.getByText(en.calendar.save));
+    await waitFor(() => expect(put.mock.calls).toHaveLength(1));
+    expect(put.mock.calls[0]![1]).toMatchObject({ allDay: false, start: "2027-03-27T07:00:00.000Z", end: "2027-03-29T06:30:00.000Z" });
+  }, 30_000);
 });
 
 describe("New event", () => {

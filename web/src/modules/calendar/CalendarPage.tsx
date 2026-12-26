@@ -518,7 +518,8 @@ function EventEditor({ initial, tz, onClose }: { initial: EditorInit; tz: string
   const src = initial.event;
   const e = initial.copy ? null : src;
   // Outlook "Default reminders" for new events.
-  const defaultReminder = useSettings()?.defaultReminderMinutes ?? null;
+  const settings = useSettings();
+  const defaultReminder = settings?.defaultReminderMinutes ?? null;
   // Outlook "Recurrence…" dialog: a custom rule made here, or the event's own rule when the dialog can show it.
   const [custom, setCustom] = useState<string | null>(repeatKind(src?.recurrenceRule ?? null) === "custom" ? src!.recurrenceRule : null);
   const [editingRule, setEditingRule] = useState<RepeatRule | null>(null);
@@ -554,6 +555,14 @@ function EventEditor({ initial, tz, onClose }: { initial: EditorInit; tz: string
   };
 
   const previousStart = useRef<Dayjs>(initialValues.start);
+  // From "all day" to a time: both dates stood at midnight, so the end was not after the start, or the last day was lost.
+  const onAllDay = (on: boolean) => {
+    const [from, until] = [form.getFieldValue("start") as Dayjs, form.getFieldValue("end") as Dayjs];
+    if (on || [from, until].some((d) => d.format("HH:mm") !== "00:00")) return;
+    const begin = from.hour(settings?.workStartHour ?? 8);
+    form.setFieldsValue({ start: begin, end: until.hour(begin.hour()).minute(30) });
+    previousStart.current = begin;
+  };
 
   const save = async (v: EditorValues) => {
     const input: EventInput = {
@@ -615,15 +624,17 @@ function EventEditor({ initial, tz, onClose }: { initial: EditorInit; tz: string
         <Form.Item name="summary" label={t("calendar.fields.title")} rules={[{ required: true, whitespace: true, message: t("calendar.fields.titleRequired") }, { max: 500 }]}>
           <Input autoFocus dir="auto" />
         </Form.Item>
-        <Form.Item name="allDay" label={t("calendar.allDay")} valuePropName="checked"><Switch /></Form.Item>
+        <Form.Item name="allDay" label={t("calendar.allDay")} valuePropName="checked"><Switch onChange={onAllDay} /></Form.Item>
         <Space wrap>
           <Form.Item name="start" label={t("calendar.fields.start")} rules={[{ required: true }]}>
             <DatePicker showTime={allDay ? false : { format: "HH:mm", minuteStep: 5 }} format={allDay ? "YYYY-MM-DD" : "YYYY-MM-DD HH:mm"} allowClear={false}
               onChange={(v) => {
                 // Keep the length when the start moves (the form already holds the new start here, so use the previous one).
                 if (!v) return;
-                const len = (form.getFieldValue("end") as Dayjs).diff(previousStart.current);
-                form.setFieldValue("end", v.add(len > 0 ? len : allDay ? 0 : 30 * 60_000, "millisecond"));
+                // Counted as the clock shows it: over a change of the computer's clock, an hour more or less took a day off an all-day event.
+                const wall = (d: Dayjs) => dayjs.utc(d.format("YYYY-MM-DDTHH:mm"));
+                const len = wall(form.getFieldValue("end") as Dayjs).diff(wall(previousStart.current), "minute");
+                form.setFieldValue("end", dayjs(wall(v).add(len > 0 ? len : allDay ? 0 : 30, "minute").format("YYYY-MM-DDTHH:mm")));
                 previousStart.current = v;
                 void form.validateFields(["end"]).catch(() => undefined);
               }} />
