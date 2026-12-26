@@ -128,6 +128,7 @@ body { background: var(--bm-bg); color: var(--bm-text); }
 .bm-att-card { inline-size: 220px; }
 .bm-attachments .bm-att-name { max-inline-size: 190px; } /* past antd's own max-width: 100% */
 .bm-att-infected { opacity: 0.8; }
+.bm-details { max-inline-size: min(560px, 100vw - 48px); overflow-wrap: anywhere; }
 .bm-zip { padding-inline: 0; }
 .bm-preview-img { max-inline-size: 100%; display: block; margin-inline: auto; }
 .bm-preview-text { inline-size: 100%; block-size: 70vh; border: 1px solid var(--bm-border); }

@@ -551,7 +551,7 @@ function MessageItem({ m, open, toggle, inSpam, fromHere, onlyOne, onKeepUnread,
       </div>
       <Typography.Text type="secondary" className="bm-msg-to">
         {t("mail.toLine", { to: [...msg.to, ...msg.cc].map((a) => a.name || a.address).join(", ") || "—" })}
-        <Popover trigger="click" placement="bottomLeft" content={<SenderDetailsTable m={msg} />}>
+        <Popover trigger="click" placement="bottomLeft" align={{ overflow: { shiftX: true, adjustY: true } }} content={<SenderDetailsTable m={msg} />}>
           <Button type="text" size="small" icon={<CaretDownOutlined />} aria-label={t("mail.details.show")} />
         </Popover>
       </Typography.Text>
