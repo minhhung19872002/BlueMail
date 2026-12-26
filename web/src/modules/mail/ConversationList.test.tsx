@@ -58,7 +58,7 @@ describe("ConversationList with every conversation selected", () => {
     expect(post.mock.calls).toEqual([["/api/v1/mail/bulk-jobs", expect.objectContaining({ action: "trash", scopeLabelId: "inbox" })]]);
   }, 30_000);
 
-  const show = (state: { items: ReturnType<typeof conversation>[]; second?: ReturnType<typeof conversation>[] }, systemKey = "INBOX") => {
+  const show = (state: { items: ReturnType<typeof conversation>[]; second?: ReturnType<typeof conversation>[] }, systemKey = "INBOX", openThread: string | null = null) => {
     vi.spyOn(api, "get").mockImplementation((async (path: string) => {
       if (!path.startsWith("/api/v1/mail/conversations")) return null;
       if (path.includes("pinned")) return { items: [], nextCursor: null, total: 0, totalExact: true, sort: "date" };
@@ -70,7 +70,7 @@ describe("ConversationList with every conversation selected", () => {
     const qc = new QueryClient();
     render(
       <MemoryRouter><QueryClientProvider client={qc}><App><MeContext.Provider value={me}>
-        <ConversationList scope={{ labelId: "inbox" }} systemKey={systemKey} labels={[]} title="Inbox" openThreadId={null} onOpen={() => undefined} />
+        <ConversationList scope={{ labelId: "inbox" }} systemKey={systemKey} labels={[]} title="Inbox" openThreadId={openThread} onOpen={() => undefined} />
       </MeContext.Provider></App></QueryClientProvider></MemoryRouter>);
     return { post, qc };
   };
@@ -147,5 +147,17 @@ describe("ConversationList with every conversation selected", () => {
     fireEvent.click(await screen.findByText("Select all 3,400 conversations in this list"));
     fireEvent.click(within(screen.getByLabelText("Conversation actions")).getByLabelText("Delete"));
     await waitFor(() => expect(post).toHaveBeenCalledWith("/api/v1/mail/bulk-jobs", expect.objectContaining({ action: "trash", messagesOnly: true })));
+  }, 30_000);
+
+  it("a shortcut acts on the ticked conversations although another one is open beside the list", async () => {
+    const { post } = show({ items: [1, 2, 3].map(conversation) }, "INBOX", "t1");
+    await screen.findByText("Subject 3");
+    reactAct(() => { sendCommand("trash"); });
+    expect(post, "nothing ticked: the reading pane's own").not.toHaveBeenCalled();
+    const ticks = screen.getAllByLabelText("Select conversation");
+    fireEvent.click(ticks[1]!);
+    fireEvent.click(ticks[2]!);
+    reactAct(() => { sendCommand("trash"); });
+    await waitFor(() => expect(post).toHaveBeenCalledWith("/api/v1/mail/actions", expect.objectContaining({ action: "trash", threadIds: ["t2", "t3"] })));
   }, 30_000);
 });

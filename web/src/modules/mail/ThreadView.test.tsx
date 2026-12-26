@@ -8,6 +8,7 @@ import type { LabelSummary, Me } from "../../api/types";
 import en from "../../i18n/locales/en.json";
 import { MeContext } from "../../session";
 import { useMailbox } from "../../store/mailbox";
+import { useMailTargets } from "../../store/mailTarget";
 import { composeApi } from "../compose/composeApi";
 import { useCompose } from "../compose/composeStore";
 import { mailKeys } from "./mailApi";
@@ -140,6 +141,18 @@ describe("ThreadView marks mail as read", () => {
     await waitFor(() => expect(useCompose.getState().windows.map((w) => w.draftId)).toEqual(["d1"]));
     expect(byMessage).toHaveBeenCalledWith("m2");
     useCompose.setState({ windows: [] });
+  }, 30_000);
+
+  it("leaves the shortcuts to the conversations ticked in the list", async () => {
+    const { post } = await open("NEVER", [message("m1", true)]);
+    const list = { rows: { threadIds: ["t2"] }, count: 1, messageIds: ["m9"], unread: false, starred: false, pinned: false, leave: () => undefined };
+    reactAct(() => useMailTargets.getState().setList(list));
+    reactAct(() => { sendCommand("trash"); });
+    await settle(50);
+    expect(post).not.toHaveBeenCalled();
+    reactAct(() => useMailTargets.getState().setList(null));
+    reactAct(() => { sendCommand("trash"); });
+    await waitFor(() => expect(post).toHaveBeenCalledWith("/api/v1/mail/actions", expect.objectContaining({ action: "trash", threadIds: ["t1"] })));
   }, 30_000);
 
   it("knows mail sent from an alias as the person's own (BUG-681)", async () => {

@@ -166,6 +166,11 @@ export function ThreadView({ threadId, messageId: only = null, labels, systemKey
     reply: () => replyWith("reply"),
     replyAll: () => replyWith("replyAll"),
     forward: () => replyWith("forward"),
+    nextMessage: () => { const last = [...msgs].reverse().find((m) => !isOpen(m.message.id)); if (last) setExpanded((s) => new Map(s).set(last.message.id, true)); },
+    prevMessage: () => setExpanded(new Map()),
+  });
+  const ticked = useMailTargets((s) => s.list !== null); // the list's own shortcuts act on those
+  useShortcuts({
     archive: () => void run("archive"),
     trash: () => void run("trash"),
     spam: () => void run("spam"),
@@ -176,9 +181,7 @@ export function ThreadView({ threadId, messageId: only = null, labels, systemKey
     markUnread: () => void run("markUnread"),
     mute: () => void run("mute"),
     snooze: () => document.querySelector<HTMLElement>(".bm-thread [data-shortcut=snooze]")?.click(),
-    nextMessage: () => { const last = [...msgs].reverse().find((m) => !isOpen(m.message.id)); if (last) setExpanded((s) => new Map(s).set(last.message.id, true)); },
-    prevMessage: () => setExpanded(new Map()),
-  });
+  }, !ticked);
 
   if (thread.isPending) return <Spin className="bm-list-spin" />;
   if (thread.isError || !thread.data || msgs.length === 0) return <Alert type="warning" showIcon message={t("errors.loadThread")} action={<Button onClick={onClose}>{t("mail.back")}</Button>} />;

@@ -263,6 +263,17 @@ export function ConversationList({ scope, systemKey, labels, title, openThreadId
     open: () => { const c = items[focused]; if (c) onOpen(c.threadId, c.latestMessageId, c.messageId); },
     select: () => { if (focusedId) setSelected((s) => { const n = new Set(s); if (n.has(focusedId)) n.delete(focusedId); else n.add(focusedId); return n; }); },
     selectAll: () => setSelected(new Set(items.map(rowId))),
+    markAllRead,
+    undo: () => {
+      const back = lastAction && inverse[lastAction.action];
+      if (lastAction && back) {
+        void run(back as MailAction, lastAction.threadIds);
+        setLastAction(null);
+      }
+    },
+  }, openThreadId === null);
+  // As in the ribbon, the ticked conversations win over the one open beside the list: "#" deleted that one, not those.
+  useShortcuts({
     selectNone: () => setSelected(new Set()),
     archive: () => act1("archive"),
     trash: () => act1("trash"),
@@ -272,19 +283,11 @@ export function ConversationList({ scope, systemKey, labels, title, openThreadId
     notImportant: () => act1("notImportant"),
     markRead: () => act1("markRead"),
     markUnread: () => act1("markUnread"),
-    markAllRead,
     mute: () => act1("mute"),
     label: () => document.querySelector<HTMLElement>("[data-shortcut=label]")?.click(),
     move: () => document.querySelector<HTMLElement>("[data-shortcut=move]")?.click(),
     snooze: () => document.querySelector<HTMLElement>("[data-shortcut=snooze]")?.click(),
-    undo: () => {
-      const back = lastAction && inverse[lastAction.action];
-      if (lastAction && back) {
-        void run(back as MailAction, lastAction.threadIds);
-        setLastAction(null);
-      }
-    },
-  }, openThreadId === null);
+  }, openThreadId === null || selected.size > 0);
   const allOnPage = items.length > 0 && items.every((c) => selected.has(rowId(c)));
   const inTrash = systemKey === "TRASH";
   const inSpam = systemKey === "SPAM";
