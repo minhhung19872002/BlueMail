@@ -20,6 +20,18 @@
 - Sau BUG-250..258: fuzz `smtp` 60 giây (seed 20261221), `imap` và `dkim` 90 giây (seed 20261222) sạch; interop DKIM với dkimpy 10/10.
 - Fuzz 17 đích × 240 giây với seed 20261221 sạch (2026-12-21, sau BUG-360..366, gồm MX đổi thứ tự feedback).
 - Fuzz 17 đích × 30 giây với seed 20261220 sạch (2026-12-20); e2e đủ bộ (trừ org-apps, migration-real) xanh ở 1366/375 px sau react-router 7.
+- BUG-875: lựa chọn dài và bộ chọn khoảng ngày hiện đủ trên điện thoại.
+- BUG-874: việc lưu hỏng không còn dấu tích.
+- BUG-873: trộn thư hỏng thì báo ở mọi trang.
+- BUG-872: trả lời chậm không đóng thư đang đọc.
+- BUG-871: đóng hộp thoại xong bàn phím về đúng chỗ.
+- BUG-870: mở được dòng trong bảng bằng bàn phím.
+- BUG-869: tên nút cho trình đọc màn hình theo đúng ngôn ngữ.
+- BUG-868: số và ngày theo đúng ngôn ngữ đã chọn.
+- BUG-867: gõ 7,5 trong tiếng Việt được hiểu đúng.
+- BUG-866: lưu bộ lọc hỏng thì thấy ngay trên điện thoại.
+- BUG-865: chữ đang gõ không mất khi lưu hỏng.
+- BUG-864: ô bắt buộc còn trống không còn gây báo lỗi giả.
 - BUG-863: Enter trong ô tìm kiếm luôn tìm theo chữ đã gõ.
 - BUG-862: sao chép giá trị DNS không được thì có báo.
 - BUG-861: thấy rõ vị trí khi dùng bàn phím.
