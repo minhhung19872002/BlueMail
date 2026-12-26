@@ -5,6 +5,7 @@ import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { api } from "../../api/client";
 import type { Me } from "../../api/types";
+import en from "../../i18n/locales/en.json";
 import { MeContext } from "../../session";
 import { TasksPage } from "./TasksPage";
 import type { TaskItem } from "./tasksApi";
@@ -57,6 +58,22 @@ describe("TasksPage", () => {
     await waitFor(() => expect(calls).toHaveLength(2));
     expect(calls[0]).toContain("Quote for An");
     expect(calls[1]).toContain("assign");
+  }, 30_000);
+
+  it("a task that cannot be saved is not assigned, and its form shows why", async () => {
+    const patch = vi.spyOn(api, "patch");
+    const post = vi.spyOn(api, "post");
+    await open([task]);
+    fireEvent.click(await screen.findByText("Quote"));
+    fireEvent.change(await screen.findByDisplayValue("Quote"), { target: { value: "" } });
+    fireEvent.click(screen.getByText("Assign task"));
+    fireEvent.change(await screen.findByLabelText("Colleague's email address"), { target: { value: "an@x.test" } });
+    fireEvent.click(within(document.querySelector<HTMLElement>(".ant-modal-footer")!).getByText("OK"));
+    await waitFor(() => expect(screen.queryByLabelText("Colleague's email address")).toBeNull());
+    expect(screen.queryByText(en.errors.actionFailed)).toBeNull();
+    await screen.findByText(en.tasks.fields.titleRequired);
+    expect(patch).not.toHaveBeenCalled();
+    expect(post).not.toHaveBeenCalled();
   }, 30_000);
 
   it("keeps every step ticked while the answer to the first is on its way", async () => {

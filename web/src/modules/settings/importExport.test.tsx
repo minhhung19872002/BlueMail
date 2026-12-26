@@ -31,6 +31,16 @@ describe("ImapImportForm (BUG-674)", () => {
   }, 30_000);
 });
 
+it("an empty field is said at the field, not as a failure of the page", async () => {
+  const post = vi.spyOn(api, "post");
+  render(<QueryClientProvider client={new QueryClient()}><App><ImapImportForm onStart={async () => undefined} /></App></QueryClientProvider>);
+  fireEvent.click(screen.getByText(en.import.test));
+  await waitFor(() => expect(document.querySelectorAll(".ant-form-item-explain-error").length).toBeGreaterThan(0), { timeout: 10_000 });
+  await act(() => new Promise((r) => setTimeout(r, 100)));
+  expect(screen.queryByText(en.errors.generic)).toBeNull();
+  expect(post).not.toHaveBeenCalled();
+}, 30_000);
+
 it("a test that ends after the form was changed says nothing about what is in it now", async () => {
   let done: (r: object) => void = () => undefined;
   vi.spyOn(api, "post").mockImplementation((() => new Promise((r) => { done = r as typeof done; })) as typeof api.post);

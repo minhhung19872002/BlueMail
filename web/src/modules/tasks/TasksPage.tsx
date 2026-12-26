@@ -12,7 +12,7 @@ import { dueState, formatRepeat, changesOf, parseRepeat, stepsLabel, taskKeys, t
 import { RepeatEditor, useRepeatLabel } from "./RepeatEditor";
 import { act, listConversations, mailKeys } from "../mail/mailApi";
 import { eventColors } from "../calendar/calendarView";
-import { useOnce } from "../../useOnce";
+import { formRefused, useOnce } from "../../useOnce";
 
 /** To-dos like Outlook / Microsoft To Do: smart lists, quick add, important, due dates, tasks made from messages. */
 export function TasksPage() {
@@ -196,7 +196,8 @@ function TaskDrawer({ task, onClose, onSaved, onOpenMail }: { task: TaskItem; on
               setAssigning(false);
               onSaved();
             } catch (e) {
-              message.error(e instanceof ApiError ? e.title : t("errors.actionFailed"));
+              if (formRefused(e)) setAssigning(false); // the field that is wrong is behind this dialog, and says why
+              else message.error(e instanceof ApiError ? e.title : t("errors.actionFailed"));
             }
           })}>
           <Typography.Paragraph type="secondary">{t("tasks.assignHelp")}</Typography.Paragraph>

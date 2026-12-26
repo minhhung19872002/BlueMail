@@ -51,7 +51,8 @@ export function FeedbackDialog({ pathname }: { pathname: string }) {
   }, [form, pathname]);
 
   const send = async () => {
-    const v = await form.validateFields();
+    const v = await form.validateFields().catch(() => null); // the field says what is missing
+    if (!v) return;
     setSending(true);
     try {
       await api.post("/api/v1/me/feedback", {

@@ -9,6 +9,7 @@ import { uploadFile } from "../../api/uploads";
 import { config } from "../../config";
 import { bytes, dateTime } from "../../format";
 import { useUserFormat } from "../../session";
+import { formRefused } from "../../useOnce";
 
 // Moving mail in and data out (PROMPT 7.7): IMAP and file imports, "download my data".
 
@@ -81,7 +82,7 @@ export function ImapImportForm({ onStart, extra, m365 }: { onStart: (s: ImapSour
     try {
       await fn();
     } catch (e) {
-      void message.error(errorText(t, e));
+      if (!formRefused(e)) void message.error(errorText(t, e)); // an empty field says so itself
     } finally {
       setBusy(false);
     }
