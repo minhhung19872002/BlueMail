@@ -25,7 +25,7 @@ export function SmimeBanner({ s }: { s: SmimeSummary }) {
     ]} />
   );
   const action = details ? (
-    <Popover trigger="click" placement="bottomRight" content={details}><Button size="small" type="link">{t("smime.read.details")}</Button></Popover>
+    <Popover trigger="click" placement="bottomRight" align={{ overflow: { shiftX: true, adjustY: true } }} content={details}><Button size="small" type="link">{t("smime.read.details")}</Button></Popover>
   ) : undefined;
   return (
     <div data-testid="smime-banner">
