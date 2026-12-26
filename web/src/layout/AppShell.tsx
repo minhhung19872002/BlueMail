@@ -78,6 +78,7 @@ export function AppShell() {
   const setReadingPane = useUi((s) => s.setReadingPane);
   const setUndoSeconds = useUi((s) => s.setUndoSeconds);
   const openCompose = useCompose((s) => s.open);
+  const writing = useCompose((s) => s.windows.some((w) => !w.minimized)); // a message fills a phone's screen: nothing floats over it
   // A mailto: link (from a message, or the browser's mail handler) arrives as ?mailto=: open it in a compose window once.
   useEffect(() => {
     const params = new URLSearchParams(location.search);
@@ -484,7 +485,7 @@ export function AppShell() {
         </Content>
         </Layout>
         </Layout>
-        {narrow && location.pathname.startsWith("/mail") && (
+        {narrow && !writing && location.pathname.startsWith("/mail") && (
         // Phones: the folder pane (with its Compose button) is closed, so Compose floats like in Outlook mobile.
         <FloatButton type="primary" icon={<EditOutlined />} aria-label={t("compose.compose")} tooltip={t("compose.compose")}
           className="bm-compose-fab" onClick={() => openCompose({})} />
