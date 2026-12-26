@@ -970,8 +970,8 @@
     "until": "Đến {time}"
   },
   "tabs": {
-    "ruleTitle": "Làm vậy với thư sau này từ những người gửi này?",
-    "ruleBody": "Thư từ {senders} sẽ vào {tab}.",
+    "ruleTitle": "Chuyển cả thư sau này từ những người gửi này vào {tab}?",
+    "ruleBody": "Áp dụng cho thư từ {senders}.",
     "ruleYes": "Có",
     "ruleNo": "Không, chỉ những thư này",
     "ruleSaved": "Đã lưu quy tắc thành bộ lọc."

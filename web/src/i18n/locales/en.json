@@ -970,8 +970,8 @@
     "until": "Until {time}"
   },
   "tabs": {
-    "ruleTitle": "Do this for future messages from these senders?",
-    "ruleBody": "Mail from {senders} will go to {tab}.",
+    "ruleTitle": "Move future messages from these senders to {tab} too?",
+    "ruleBody": "This applies to mail from {senders}.",
     "ruleYes": "Yes",
     "ruleNo": "No, only these",
     "ruleSaved": "Rule saved as a filter."

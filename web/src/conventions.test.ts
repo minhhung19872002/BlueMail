@@ -54,6 +54,29 @@ describe("translations", () => {
       }
     }
   });
+
+  it("a text gets every value it names where it is shown", () => {
+    // t("key", { a, b: … }): a value left out makes the whole text come out raw, braces and all.
+    const names = (s: string) => new Set([...s.matchAll(/\{(\w+)\s*[,}]/g)].map((m) => m[1]!));
+    const texts = flatten(en);
+    const missing: string[] = [];
+    for (const f of sources) {
+      const s = readFileSync(f, "utf8");
+      for (const m of s.matchAll(/\bt\(\s*"([a-zA-Z0-9_.]+)"\s*(,\s*\{)?/g)) {
+        const wanted = names(texts[m[1]!] ?? "");
+        if (wanted.size === 0 || (!m[2] && s[m.index + m[0].length] !== ")")) continue; // given as a variable
+        let i = m.index + m[0].length;
+        let given = "";
+        for (let depth = 1; m[2] && depth > 0; i++) {
+          depth += "{([".includes(s[i]!) ? 1 : "})]".includes(s[i]!) ? -1 : 0;
+          if (depth === 1) given += s[i];
+        }
+        if (given.includes("...")) continue;
+        for (const w of wanted) if (!new RegExp(`(^|,)\\s*${w}\\s*(:|,|$)`).test(given)) missing.push(`${f}: ${m[1]} {${w}}`);
+      }
+    }
+    expect(missing).toEqual([]);
+  });
 });
 
 describe("source conventions", () => {
