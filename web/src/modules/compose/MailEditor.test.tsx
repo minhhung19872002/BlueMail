@@ -73,4 +73,14 @@ describe("MailEditor", () => {
     fireEvent.keyDown(body, { key: "Enter" });
     expect(onMention).not.toHaveBeenCalled();
   }, 30_000);
+
+  it("adds no line break when Ctrl+Enter sends the message", async () => {
+    const { at, body } = await open({ initialHtml: "<p>Best regards</p>" });
+    act(() => { at.editor!.commands.focus("end"); });
+    fireEvent.keyDown(body, { key: "Enter", ctrlKey: true });
+    fireEvent.keyDown(body, { key: "Enter", metaKey: true });
+    expect(at.editor!.getHTML()).toBe("<p>Best regards</p>");
+    fireEvent.keyDown(body, { key: "Enter", shiftKey: true });
+    expect(at.editor!.getHTML()).toContain("<br>");
+  }, 30_000);
 });

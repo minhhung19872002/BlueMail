@@ -87,6 +87,7 @@ export function MailEditor({ initialHtml, onChange, onImage, onReady, ariaLabel,
       },
       handleDrop: (_view, event) => insertImages((event as DragEvent).dataTransfer?.files),
       handleKeyDown: (_view, event) => {
+        if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) return true; // sends the message (its window hears it too): no line break
         const p = picker.current;
         if (!p.open || p.count === 0) return false;
         if (event.key === "ArrowDown" || event.key === "ArrowUp") { p.move(event.key === "ArrowDown" ? 1 : -1); return true; }
