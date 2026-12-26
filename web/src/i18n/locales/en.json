@@ -2676,6 +2676,7 @@
       "PRAISE": "Something I like"
     },
     "rating": "How do you rate BlueMail? (optional)",
+    "stars": "{n} of 5 stars",
     "area": "About",
     "areas": {
       "mail": "Reading mail",

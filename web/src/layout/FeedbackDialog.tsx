@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { App, Checkbox, Form, Input, Modal, Radio, Rate, Select, Typography } from "antd";
+import { StarFilled } from "@ant-design/icons";
 import { useTranslation } from "react-i18next";
 import { version } from "../../package.json";
 import { api, ApiError } from "../api/client";
@@ -75,7 +76,7 @@ export function FeedbackDialog({ pathname }: { pathname: string }) {
           <Radio.Group optionType="button" options={feedbackKinds.map((k) => ({ value: k, label: t(`feedback.kinds.${k}`) }))} />
         </Form.Item>
         <Form.Item name="rating" label={t("feedback.rating")}>
-          <Rate aria-label={t("feedback.rating")} />
+          <Rate aria-label={t("feedback.rating")} character={({ index = 0 }) => <StarFilled aria-label={t("feedback.stars", { n: index + 1 })} />} />
         </Form.Item>
         <Form.Item name="area" label={t("feedback.area")}>
           <Select aria-label={t("feedback.area")} options={feedbackAreas.map((a) => ({ value: a, label: t(`feedback.areas.${a}`) }))} />

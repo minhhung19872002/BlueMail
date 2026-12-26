@@ -2676,6 +2676,7 @@
       "PRAISE": "Điều tôi thích"
     },
     "rating": "Bạn chấm BlueMail mấy sao? (không bắt buộc)",
+    "stars": "{n} trên 5 sao",
     "area": "Về phần",
     "areas": {
       "mail": "Đọc thư",
