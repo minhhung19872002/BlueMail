@@ -59,3 +59,19 @@ describe("routing rules", () => {
     await waitFor(() => expect(del).toHaveBeenCalledTimes(1));
   }, 30_000);
 });
+
+describe("direction of a routing rule", () => {
+  it("made outgoing, an incoming-only action gives way to one that can be chosen", async () => {
+    vi.spyOn(api, "get").mockImplementation((async (path: string) => (path.includes("routing") ? [{ ...rule, action: { type: "QUARANTINE", address: null } }] : [])) as typeof api.get);
+    const put = vi.spyOn(api, "put").mockImplementation((async () => "r1") as never);
+    const me = { email: "me@x.test", locale: "en", timeZone: "UTC", hourCycle: null, weekStart: 1, permissions: Object.values(AdminPermission), domains: [] } as unknown as Me;
+    render(<MemoryRouter><QueryClientProvider client={new QueryClient()}><App><MeContext.Provider value={me}><PoliciesAdmin /></MeContext.Provider></App></QueryClientProvider></MemoryRouter>);
+    fireEvent.click(await screen.findByText("Old rule"));
+    await waitFor(() => expect(screen.getByDisplayValue("Old rule")).toBeTruthy());
+    fireEvent.mouseDown(document.querySelector<HTMLElement>(".ant-modal #direction")!.closest(".ant-select")!.querySelector(".ant-select-selector")!);
+    fireEvent.click(await waitFor(() => { const e = document.querySelector<HTMLElement>(`.ant-select-item-option[title="${en.admin.routing.dir.OUTBOUND}"]`); expect(e).toBeTruthy(); return e!; }));
+    const action = () => document.querySelector<HTMLElement>(".ant-modal #action_type")!.closest(".ant-select")!.textContent;
+    await waitFor(() => expect(action()).toBe(en.admin.routing.a.BCC.replace("{address}", "…")));
+    expect(put).not.toHaveBeenCalled();
+  }, 30_000);
+});

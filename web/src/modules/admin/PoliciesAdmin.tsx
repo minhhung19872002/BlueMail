@@ -124,7 +124,10 @@ function RoutingRules() {
               onClick={(e) => { e.stopPropagation(); void remove(r); }} /> },
         ]} />
       <Modal open={editing !== null} title={t("admin.routing.title")} onCancel={() => setEditing(null)} onOk={() => void once(save)} confirmLoading={busy} okText={t("admin.save")} forceRender>
-        <Form<RuleForm> form={form} layout="vertical">
+        <Form<RuleForm> form={form} layout="vertical" onValuesChange={(changed: Partial<RuleForm>, all) => {
+          // Outgoing mail is only copied or refused: "REDIRECT" stayed as a code that no choice names, and saving was refused.
+          if (changed.direction === "OUTBOUND" && ["REDIRECT", "QUARANTINE"].includes(all.action.type)) form.setFieldValue(["action", "type"], "BCC");
+        }}>
           <Form.Item name="name" label={t("admin.routing.name")} rules={[{ required: true }]}><Input /></Form.Item>
           <Form.Item name="direction" label={t("admin.routing.direction")}>
             <Select options={["INBOUND", "OUTBOUND"].map((d) => ({ value: d, label: t(`admin.routing.dir.${d}`) }))} />
