@@ -29,3 +29,25 @@ it("a dialog that is done gives the focus back to what opened it, one dialog at 
   await press("save");
   await waitFor(() => expect(document.activeElement).toBe(first));
 }, 30_000);
+
+function Long() {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <FocusReturn />
+      <Button onClick={() => setOpen(true)}>{"write"}</Button>
+      {open && <div className="bm-compose">{Array.from({ length: 40 }, (_, i) => <button key={i} onClick={() => setOpen(false)}>{`tool ${i}`}</button>)}</div>}
+    </>
+  );
+}
+
+it("also after the Tab key went through a whole new mail with all its tools", async () => {
+  render(<Long />);
+  const write = screen.getByRole("button", { name: "write" });
+  write.focus();
+  fireEvent.click(write);
+  const tools = screen.getAllByRole("button", { name: /^tool/ });
+  for (const b of tools) b.focus();
+  fireEvent.click(tools.at(-1)!);
+  await waitFor(() => expect(document.activeElement).toBe(write));
+});

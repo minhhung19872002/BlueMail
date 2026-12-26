@@ -13,7 +13,7 @@ export function FocusReturn() {
     const note = (e: FocusEvent) => {
       if (!(e.target instanceof HTMLElement)) return;
       const now = e.target;
-      before = [...before.filter((x) => x !== now && x.isConnected), now].slice(-30);
+      before = [...before.filter((x) => x !== now && x.isConnected), now]; // each once: no more than the page has
     };
     const back = () => {
       if (document.activeElement && document.activeElement !== document.body) return;
