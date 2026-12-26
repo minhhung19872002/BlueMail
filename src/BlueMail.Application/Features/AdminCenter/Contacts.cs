@@ -295,10 +295,10 @@ public sealed class PatchCenterContactHandler(BlueMailDbContext db, ICurrentUser
                 await CenterGroups.FollowAsync(db, me.TenantId, (string)before["email"]!, contact.Email, ct);
             }
 
-            await tx.CommitAsync(ct);
             await audit.WriteAsync(new AuditEntry("contact.update", AuditResult.Success, me.TenantId, me.UserId == Guid.Empty ? null : me.UserId, me.Email, me.Ip,
                 me.UserAgent, "org_contact", contact.Id.ToString(), JsonSerializer.Serialize(changed.ToDictionary(k => k, k => before[k])),
                 JsonSerializer.Serialize(changed.ToDictionary(k => k, k => after[k]))), ct);
+            await tx.CommitAsync(ct);
         }
 
         return CenterContacts.Dto(contact);
@@ -315,9 +315,9 @@ public sealed class DeleteCenterContactHandler(BlueMailDbContext db, ICurrentUse
         db.OrgContacts.Remove(contact);
         await db.SaveChangesAsync(ct);
         before["groupsLeft"] = await CenterGroups.FollowAsync(db, me.TenantId, contact.Email, null, ct);
-        await tx.CommitAsync(ct);
         await audit.WriteAsync(new AuditEntry("contact.delete", AuditResult.Success, me.TenantId, me.UserId == Guid.Empty ? null : me.UserId, me.Email, me.Ip,
             me.UserAgent, "org_contact", contact.Id.ToString(), JsonSerializer.Serialize(before), null), ct);
+        await tx.CommitAsync(ct);
         return Unit.Value;
     }
 }
