@@ -414,8 +414,9 @@ kbd { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; bor
   /* A list wider than its field (addresses), and a menu opened from another menu: both inside the screen. */
   .ant-select-dropdown { max-inline-size: calc(100vw - 48px); }
   .ant-dropdown-menu-submenu-popup { left: 8px !important; right: auto !important; }
-  /* A period: the second month, with the arrow to the next one, was outside the screen. */
-  .ant-picker-range-wrapper .ant-picker-panels { flex-direction: column; }
+  /* A period: one month at a time. The second one, with the only arrows forward, was outside the screen. */
+  .ant-picker-range-wrapper .ant-picker-panels > :nth-child(2) { display: none; }
+  .ant-picker-range-wrapper .ant-picker-panels :is(.ant-picker-header-next-btn, .ant-picker-header-super-next-btn) { visibility: visible !important; }
 }
 /* Two choices that begin alike ("Không bao giờ đánh dấu …") are told apart by their end: it goes on the next line instead of "…". */
 .ant-select-dropdown .ant-select-item .ant-select-item-option-content { white-space: normal; overflow-wrap: break-word; }
