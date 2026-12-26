@@ -837,6 +837,7 @@
     "deleteConfirm": "Xoá bộ lọc này?",
     "save": "Lưu bộ lọc",
     "saved": "Đã lưu bộ lọc.",
+    "skipped": "Bộ lọc này đang bị bỏ qua: không đọc được điều kiện của nó. Hãy sửa lại điều kiện.",
     "none": "Chưa có bộ lọc nào.",
     "import": "Nhập bộ lọc Gmail",
     "export": "Xuất (định dạng Gmail)",

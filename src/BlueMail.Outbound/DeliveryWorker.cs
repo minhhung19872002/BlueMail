@@ -41,7 +41,7 @@ public sealed record OutboundOptions
     public Func<DateTimeOffset> Clock { get; init; } = () => DateTimeOffset.UtcNow;
 }
 
-internal sealed record Claimed(long Id, Guid MessageId, Guid TenantId, string Rcpt, string Domain, int Attempts);
+internal sealed record Claimed(long Id, Guid MessageId, Guid TenantId, string Rcpt, string Domain, int Attempts, string? LastMx);
 
 /// <summary>
 /// Delivers the outbound queue (PROMPT 2.4). Recipients are claimed with a lease (UPDATE ... locked_until ...
@@ -116,7 +116,7 @@ public sealed class DeliveryWorker(
                 ORDER BY next_attempt_at
                 LIMIT {options.BatchSize}
                 FOR UPDATE SKIP LOCKED)
-            RETURNING r.id, r.outbound_message_id AS message_id, r.tenant_id, r.rcpt, r.domain, r.attempts -- snake_case: the naming convention applies to SqlQuery types
+            RETURNING r.id, r.outbound_message_id AS message_id, r.tenant_id, r.rcpt, r.domain, r.attempts, r.last_mx -- snake_case: the naming convention applies to SqlQuery types
             """).ToListAsync(ct);
         if (batch.Count == 0)
         {
@@ -125,7 +125,7 @@ public sealed class DeliveryWorker(
 
         batch.ForEach(b => _held[b.Id] = b.Domain);
 
-        var groups = batch.Select(b => new Claimed(b.Id, b.MessageId, b.TenantId, b.Rcpt, b.Domain, b.Attempts))
+        var groups = batch.Select(b => new Claimed(b.Id, b.MessageId, b.TenantId, b.Rcpt, b.Domain, b.Attempts, b.LastMx))
             .GroupBy(c => (c.MessageId, c.Domain)).ToList();
         return (batch.Count, Task.WhenAll([_owed, .. groups.ConvertAll(g => Task.Run(() => DeliverClaimedAsync(g.Key.MessageId, g.Key.Domain, g.ToList(), ct), CancellationToken.None))]));
     }
@@ -211,7 +211,7 @@ public sealed class DeliveryWorker(
         return rcpts.FindAll(r => open.Contains(r.Id));
     }
 
-    private sealed record ClaimedRow(long Id, Guid MessageId, Guid TenantId, string Rcpt, string Domain, int Attempts);
+    private sealed record ClaimedRow(long Id, Guid MessageId, Guid TenantId, string Rcpt, string Domain, int Attempts, string? LastMx);
 
     private DestinationLimit LimitFor(string domain)
     {
@@ -343,6 +343,12 @@ public sealed class DeliveryWorker(
 
         var msg = await db.OutboundMessages.AsNoTracking().IgnoreQueryFilters().FirstAsync(m => m.Id == messageId, ct);
 
+        rcpts = await DeliverHereAsync(sp, msg, rcpts, ct);
+        if (rcpts.Count == 0)
+        {
+            return;
+        }
+
         if (_domainBackoff.TryGetValue(domain, out var until) && until > options.Clock())
         {
             await RecordAsync(sp, msg, rcpts.Select(r => (r, Outcome.Deferred("421 4.7.0 local backoff: receiver asked to slow down", null, null, null))).ToList(), ct);
@@ -395,6 +401,52 @@ public sealed class DeliveryWorker(
         {
             await sp.GetRequiredService<SenderReputation>().EvaluateAsync(msg.TenantId, sender, ct);
         }
+    }
+
+    /// <summary>
+    /// Mail for our own people that waited for their mailbox (<see cref="Application.Features.Rules.SystemMail.QueueNotReadyAsync"/>).
+    /// Returns the recipients that are somebody else's.
+    /// </summary>
+    private async Task<List<Claimed>> DeliverHereAsync(IServiceProvider sp, OutboundMessage msg, List<Claimed> rcpts, CancellationToken ct)
+    {
+        var host = sp.GetRequiredService<Infrastructure.Configuration.BmSettings>().MailHostname;
+        var ours = rcpts.FindAll(r => host.Equals(r.LastMx, StringComparison.OrdinalIgnoreCase));
+        if (ours.Count == 0)
+        {
+            return rcpts;
+        }
+
+        using var memory = await Application.Scanning.MessageMemory.ReserveAsync(msg.Size * 4, ct); // as a submitted message (BUG-272)
+        var message = await ReadMessageAsync(sp, msg, ct);
+        foreach (var r in ours)
+        {
+            await using var own = scopes.CreateAsyncScope();
+            Outcome outcome;
+            try
+            {
+                if (await own.ServiceProvider.GetRequiredService<Application.Features.Rules.SystemMail>().DeliverQueuedAsync(msg, r.Rcpt, message, ct) is not { } reply)
+                {
+                    continue;
+                }
+
+                outcome = new Outcome(reply[0] switch
+                {
+                    '2' => RecipientDeliveryStatus.Delivered,
+                    '4' => RecipientDeliveryStatus.Deferred,
+                    _ => RecipientDeliveryStatus.Bounced,
+                }, reply, host, null, null);
+            }
+            catch (Exception e) when (e is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                log.LogError(e, "Delivery of {Message} to a mailbox here failed", msg.Id);
+                outcome = Outcome.Deferred("451 4.3.0 local problem while delivering", host, null, null);
+            }
+
+            await RecordAsync(sp, msg, [(r, outcome)], CancellationToken.None);
+            rcpts = rcpts.FindAll(x => x.Id != r.Id);
+        }
+
+        return rcpts;
     }
 
     internal sealed record Outcome(RecipientDeliveryStatus Status, string Response, string? Mx, string? Ip, bool? Tls, bool Suppress = false)

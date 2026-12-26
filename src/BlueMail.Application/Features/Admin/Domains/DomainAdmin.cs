@@ -257,7 +257,7 @@ public sealed class SetCatchAllHandler(BlueMailDbContext db, ICurrentUser me, Re
         if (target is not null)
         {
             var r = await resolver.ResolveAsync(target, 0, ct);
-            if (r.Status != RecipientStatus.Ok || r.TenantId != me.TenantId)
+            if (r.Status != RecipientStatus.Ok || r.TenantId != me.TenantId || r.Kind == "catch-all") // nobody's own address
             {
                 throw AppException.BadRequest("catch_all_not_internal");
             }

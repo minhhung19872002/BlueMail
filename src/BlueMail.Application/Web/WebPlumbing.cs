@@ -27,6 +27,18 @@ public sealed record ApiFieldError(string Field, string Code, string Message);
 
 public static class Problems
 {
+    /// <summary>The code of an answer that has only its status (no such route, a body the server refused).</summary>
+    public static string CodeOf(int status) => status switch
+    {
+        StatusCodes.Status401Unauthorized => "unauthenticated",
+        StatusCodes.Status403Forbidden => "permission_denied",
+        StatusCodes.Status404NotFound => "not_found",
+        StatusCodes.Status405MethodNotAllowed => "method_not_allowed",
+        StatusCodes.Status413PayloadTooLarge => "request_too_large",
+        StatusCodes.Status415UnsupportedMediaType => "unsupported_media_type",
+        _ => "bad_request",
+    };
+
     public static ApiProblem Build(HttpContext http, HttpStatusCode status, string code, IReadOnlyDictionary<string, object?>? args = null,
         IReadOnlyList<FieldError>? fields = null)
     {
@@ -244,7 +256,7 @@ public sealed class ErrorHandlingMiddleware(RequestDelegate next, ILogger<ErrorH
         }
         catch (BadHttpRequestException ex) when (!http.Response.HasStarted)
         {
-            await Problems.WriteAsync(http, (HttpStatusCode)ex.StatusCode, "bad_request");
+            await Problems.WriteAsync(http, (HttpStatusCode)ex.StatusCode, Problems.CodeOf(ex.StatusCode));
         }
         catch (OperationCanceledException) when (http.RequestAborted.IsCancellationRequested)
         {

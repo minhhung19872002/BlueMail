@@ -97,8 +97,8 @@ function TraceDrawer({ id, onClose }: { id: number; onClose: () => void }) {
           {d.data.storedIn.map((s) => (
             <Descriptions key={s.mailbox} size="small" column={1} bordered title={t("admin.trace.storedIn", { mailbox: s.mailbox })} items={[
               { key: "labels", label: t("admin.trace.labels"), children: s.labels.join(", ") },
-              { key: "auth", label: t("admin.trace.auth"), children: <pre className="bm-pre">{JSON.stringify(s.authResults, null, 2)}</pre> },
-              { key: "spam", label: t("admin.spam.score"), children: s.spamScore != null && number(s.spamScore, fmt.locale, 1) },
+              { key: "auth", label: t("admin.trace.auth"), children: s.authResults == null ? "—" : <pre className="bm-pre">{JSON.stringify(s.authResults, null, 2)}</pre> },
+              { key: "spam", label: t("admin.spam.score"), children: s.spamScore == null ? "—" : number(s.spamScore, fmt.locale, 1) },
             ]} />
           ))}
           {d.data.queue.length > 0 && <QueueTable items={d.data.queue} />}

@@ -269,11 +269,14 @@ public sealed partial class PgMailStore
             return await Scalar<Guid?>(c, tx, ct, """
                 SELECT th.id FROM mail.threads th WHERE th.tenant_id = @t AND th.mailbox_id = @mb AND th.normalized_subject = @ns AND th.last_message_at > @since
                   AND th.deleted_at IS NULL
+                  AND EXISTS (SELECT 1 FROM mail.messages n WHERE n.tenant_id = @t AND n.thread_id = th.id AND n.deleted_at IS NULL AND n.expunged_at IS NULL
+                              AND n.received_at > @since AND n.received_at < @until)
                   AND EXISTS (SELECT 1 FROM mail.messages m WHERE m.tenant_id = @t AND m.thread_id = th.id AND m.deleted_at IS NULL AND m.expunged_at IS NULL
                               AND (lower(split_part(m.from_addr, '@', 2)) = @dom
                                    OR EXISTS (SELECT 1 FROM jsonb_array_elements(m.to_addrs || m.cc_addrs) a WHERE lower(split_part(a->>'address', '@', 2)) = @dom)))
                 ORDER BY th.last_message_at DESC LIMIT 1
                 """, ("t", r.TenantId), ("mb", mailbox), ("ns", TextCut.ForIndex(f.NormalizedSubject, 998)), ("since", r.ReceivedAt - SubjectThreadWindow),
+                ("until", r.ReceivedAt + SubjectThreadWindow), // an old message can come later (import): last_message_at alone let it join a conversation of today
                 ("dom", from[(at + 1)..].ToLowerInvariant()));
         }
 

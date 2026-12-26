@@ -460,7 +460,16 @@ internal sealed partial class ImapSession
             _w.Line("* " + _sel.Recent.Count(u => freshByUid.ContainsKey(u)) + " RECENT");
         }
 
-        _sel.Modseq = allowExpunge || rows.Count == fresh.Count ? highest : _sel.Modseq;
+        var held = !allowExpunge && rows.Count != fresh.Count;
+        _sel.Modseq = held ? _sel.Modseq : highest;
+        if (_qresync && (held || _sel.ExpungeHeld))
+        {
+            // RFC 7162 3.2: newer mod-sequences were just told but not the expunge. A client that lost its connection now would come
+            // back with those and never hear of the expunge: tell it which one is complete, and the new one once it is.
+            _w.Line($"* OK [HIGHESTMODSEQ {_sel.Modseq}] {(held ? "Expunges are still to be told" : "Highest")}");
+            _sel.ExpungeHeld = held;
+        }
+
         await UpdateLiveAsync(highest, ct);
     }
 

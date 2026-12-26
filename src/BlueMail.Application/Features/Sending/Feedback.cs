@@ -458,8 +458,10 @@ public sealed class FeedbackProcessor(IServiceProvider sp, BlueMailDbContext db,
         return db.Database.ExecuteSqlInterpolatedAsync($"""
             INSERT INTO mta.suppressions (tenant_id, address, reason, detail, created_at, expires_at)
             VALUES ({tenant}, {address.ToLowerInvariant()}, {reason}, {Truncate(detail, 1000)}, now(), {expires})
-            ON CONFLICT (tenant_id, address) DO UPDATE SET reason = excluded.reason, detail = excluded.detail, expires_at = excluded.expires_at
-            """, ct);
+            ON CONFLICT (tenant_id, address) DO UPDATE SET reason = excluded.reason, detail = excluded.detail, expires_at = excluded.expires_at,
+                created_at = excluded.created_at
+            WHERE excluded.expires_at IS NULL OR mta.suppressions.expires_at IS NOT NULL
+            """, ct); // an entry that ends never takes the place of one that does not
     }
 
     /// <summary>

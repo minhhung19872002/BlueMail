@@ -18,7 +18,8 @@ namespace BlueMail.Application.Features.Compliance;
 /// </summary>
 public sealed class ComplianceWorker(IServiceScopeFactory scopes, ILogger<ComplianceWorker> log) : BackgroundService
 {
-    public static readonly TimeSpan Lease = TimeSpan.FromMinutes(10);
+    /// <summary>How long a claimed export is this worker's without a sign of life (shorter in a test).</summary>
+    public TimeSpan Lease { get; init; } = TimeSpan.FromMinutes(10);
     public static readonly TimeSpan ExportLifetime = TimeSpan.FromDays(7);
     public static readonly TimeSpan HousekeepingEvery = TimeSpan.FromHours(1);
     private DateTimeOffset _lastHousekeeping = DateTimeOffset.MinValue;
@@ -70,6 +71,8 @@ public sealed class ComplianceWorker(IServiceScopeFactory scopes, ILogger<Compli
 
         var export = await db.DataExports.IgnoreQueryFilters().AsNoTracking().FirstAsync(e => e.Id == claimed[0], ct);
         var path = Path.Combine(Path.GetTempPath(), "bm-export-" + export.Id.ToString("N") + ".zip");
+        using var ended = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var lease = KeepLeaseAsync(export.Id, ended.Token);
         try
         {
             var incomplete = await BuildAsync(scope.ServiceProvider, export, path, ct);
@@ -89,8 +92,9 @@ public sealed class ComplianceWorker(IServiceScopeFactory scopes, ILogger<Compli
                 .SetProperty(x => x.Status, JobStatus.Done).SetProperty(x => x.Error, incomplete ? "export_incomplete" : null).SetProperty(x => x.Chunks, chunks).SetProperty(x => x.SizeBytes, size).SetProperty(x => x.Sha256, sha)
                 .SetProperty(x => x.FinishedAt, DateTimeOffset.UtcNow).SetProperty(x => x.ExpiresAt, DateTimeOffset.UtcNow + ExportLifetime)
                 .SetProperty(x => x.LockedUntil, (DateTimeOffset?)null), ct);
-            if (finished == 0)
+            if (finished == 0 && !await db.DataExports.IgnoreQueryFilters().AnyAsync(e => e.Id == export.Id && e.Status == JobStatus.Done, ct))
             {
+                // Not those of an export another worker finished meanwhile: they have the same names.
                 await exports.DeleteAsync(export.TenantId, export.Id, ct);
             }
         }
@@ -102,14 +106,43 @@ public sealed class ComplianceWorker(IServiceScopeFactory scopes, ILogger<Compli
         }
         finally
         {
+            await ended.CancelAsync();
+            await lease;
             File.Delete(path);
         }
 
         return true;
     }
 
+    /// <summary>
+    /// Renews the lease while the export runs: the run itself does so only between messages, and searching a large tenant or
+    /// storing a large file outlives the lease, which would let another worker build the same export.
+    /// </summary>
+    private async Task KeepLeaseAsync(Guid export, CancellationToken ended)
+    {
+        while (true)
+        {
+            try
+            {
+                await Task.Delay(Lease / 5, ended);
+                await using var scope = scopes.CreateAsyncScope();
+                await scope.ServiceProvider.GetRequiredService<BlueMailDbContext>().DataExports.IgnoreQueryFilters()
+                    .Where(e => e.Id == export && e.Status == JobStatus.Running)
+                    .ExecuteUpdateAsync(e => e.SetProperty(x => x.LockedUntil, DateTimeOffset.UtcNow + Lease), ended);
+            }
+            catch (OperationCanceledException) when (ended.IsCancellationRequested)
+            {
+                return;
+            }
+            catch (Exception ex)
+            {
+                log.LogWarning(ex, "Export {Export}: the lease was not renewed", export);
+            }
+        }
+    }
+
     /// <summary>True when the file lacks something; its INCOMPLETE.txt says what.</summary>
-    private static async Task<bool> BuildAsync(IServiceProvider sp, DataExport export, string path, CancellationToken ct)
+    private async Task<bool> BuildAsync(IServiceProvider sp, DataExport export, string path, CancellationToken ct)
     {
         var db = sp.GetRequiredService<BlueMailDbContext>();
         var builder = sp.GetRequiredService<ExportBuilder>();
@@ -228,7 +261,26 @@ public sealed class ComplianceWorker(IServiceScopeFactory scopes, ILogger<Compli
                 .SetProperty(x => x.LastRunAt, DateTimeOffset.UtcNow).SetProperty(x => x.LastRunDeleted, removed), ct);
         }
 
-        await store.ExpungeReleasedAsync(20_000, ct);
+        try
+        {
+            var failed = new Dictionary<Guid, Exception>();
+            int failedBefore;
+            do
+            {
+                failedBefore = failed.Count;
+                await store.ExpungeReleasedAsync(20_000, failed, ct);
+            }
+            while (failed.Count > failedBefore); // one that failed may have taken the others' places
+
+            foreach (var (mailbox, ex) in failed)
+            {
+                log.LogError(ex, "Released mail of mailbox {Mailbox} could not be removed; the others' was, this one again at the next run", mailbox);
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            log.LogError(ex, "Released mail could not be removed; again at the next run"); // the expired exports below still go
+        }
 
         var exports = sp.GetRequiredService<ExportStore>();
         foreach (var e in await db.DataExports.IgnoreQueryFilters().Where(e => e.Chunks > 0

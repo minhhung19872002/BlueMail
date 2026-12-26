@@ -109,6 +109,7 @@ public sealed class PeriodicJobs(IServiceScopeFactory scopes, ILogger<PeriodicJo
     /// <summary>
     /// The audit log's hash chain is checked every night: nobody asked it, so a row changed in the database itself went unseen (BUG-759).
     /// A broken chain fails the job: an error in the log and a failed job on the dashboard. Not retried: it does not mend itself.
+    /// Each break is reported once and then listed in the audit log itself: one from long ago would hide those that come later.
     /// The newest rows taken away leave a chain that fits; that is not seen here.
     /// </summary>
     [DisableConcurrentExecution(timeoutInSeconds: 1800)]
@@ -117,10 +118,20 @@ public sealed class PeriodicJobs(IServiceScopeFactory scopes, ILogger<PeriodicJo
     {
         await using var scope = scopes.CreateAsyncScope();
         var result = await scope.ServiceProvider.GetRequiredService<BlueMail.Infrastructure.Audit.AuditChainVerifier>().VerifyAsync(ct);
-        if (!result.Valid)
+        if (result.New.Count > 0)
         {
-            throw new InvalidOperationException(
-                $"The audit log was changed outside BlueMail: row {result.FirstBrokenId} does not fit the chain ({result.Checked} rows before it do)");
+            await scope.ServiceProvider.GetRequiredService<BlueMail.Infrastructure.Audit.AuditWriter>().WriteAsync(new BlueMail.Infrastructure.Audit.AuditEntry("audit.chain_break",
+                BlueMail.Domain.Audit.AuditResult.Failure, Entity: "audit_log", EntityId: result.New[0].Id.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                NewValueJson: System.Text.Json.JsonSerializer.Serialize(result.New)), ct);
+            throw new InvalidOperationException("The audit log was changed outside BlueMail or by two writers at once: "
+                + string.Join(", ", result.New.Take(20).Select(b => $"row {b.Id} does not fit the chain ({b.RowsBefore} rows before it)")) + (result.New.Count > 20 ? ", ..." : "")
+                + $"; {result.New.Count} new, {result.Known} reported before");
+        }
+
+        if (result.Known > 0)
+        {
+            log.LogWarning("Audit chain checked: {Rows} rows, nothing new; {Known} rows that do not fit were reported before", result.Checked, result.Known);
+            return;
         }
 
         log.LogInformation("Audit chain checked: {Rows} rows", result.Checked);

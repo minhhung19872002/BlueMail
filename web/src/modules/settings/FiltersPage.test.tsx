@@ -76,6 +76,15 @@ describe("FiltersPage", () => {
     expect(save.mock.calls[0]![0].actions).toMatchObject({ star: true, forwardTo: null });
   }, 30_000);
 
+  it("says which filter is skipped because its condition cannot be read", async () => {
+    vi.spyOn(api, "get").mockResolvedValue([]);
+    vi.spyOn(rulesApi, "filters").mockResolvedValue([filterOf("an"), { ...filterOf("broken"), problem: "dangling_or" }]);
+    page();
+    const said = await screen.findAllByText(/filter is skipped/i);
+    expect(said).toHaveLength(1);
+    expect(said[0]!.closest(".ant-list-item")!.textContent).toContain("from:broken");
+  }, 30_000);
+
   it("names a label that is hidden in the folder list", async () => {
     const label = { id: "11111111-2222-3333-4444-555555555555", name: "Receipts", systemKey: null, showInList: "HIDE" };
     vi.spyOn(ownLabels, "queryFn").mockResolvedValue({ labels: [label] } as unknown as Labels);

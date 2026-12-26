@@ -110,7 +110,10 @@ function Filters() {
         ]}>
           <List.Item.Meta
             title={<code className="bm-query">{f.criteria}</code>}
-            description={<ActionSummary f={f} />}
+            description={<>
+              <ActionSummary f={f} />
+              {f.problem && <Alert className="bm-mt-8" type="warning" showIcon message={t("filters.skipped")} />}
+            </>}
           />
           {!f.isEnabled && <Tag>{t("filters.disabled")}</Tag>}
         </List.Item>

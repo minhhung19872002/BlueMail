@@ -716,7 +716,11 @@ public sealed class Calendars(BlueMailDbContext db, SystemMail mail, BmSettings 
             try
             {
                 var signed = await mail.SignAsync(organizer.TenantId, domain, bytes, ct);
-                await mail.SendAsync(organizer.TenantId, organizer.Id, organizer.PrimaryEmail, a.Address, signed, notification: false, organizer.Locale, null, ct);
+                if (await mail.TrySendAsync(organizer.TenantId, organizer.Id, organizer.PrimaryEmail, a.Address, signed, notification: false, organizer.Locale, null, ct) is { } refused)
+                {
+                    returned ??= bytes;
+                    failed.Add(new Sending.DsnRecipient(a.Address, Sending.DsnAction.Failed, refused.Split(' ')[1], settings.MailHostname, refused, now));
+                }
             }
             catch (AppException ex)
             {

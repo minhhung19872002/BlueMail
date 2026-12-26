@@ -34,6 +34,8 @@ export interface Filter {
   actions: FilterActions;
   sortOrder: number;
   isEnabled: boolean;
+  /** Why deliveries skip it (its condition cannot be read), else null. */
+  problem?: string | null;
 }
 
 export interface FilterJob {

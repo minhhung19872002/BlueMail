@@ -455,4 +455,16 @@ public class SignedUrlTests
     [InlineData("hoá đơn.pdf", "hoá đơn.pdf")]
     public void File_names_are_made_safe(string name, string expected) =>
         SignedContent.SafeFileName(name).Should().Be(expected);
+
+    [Fact]
+    public void Files_of_one_name_in_an_archive_are_numbered_without_counting_from_the_start_each_time()
+    {
+        var few = new ZipNames();
+        new[] { "a.txt", "A.txt", "a (3).txt", "a.txt", "b", "b" }.Select(few.Next).Should().Equal("a.txt", "A (2).txt", "a (3).txt", "a (4).txt", "b", "b (2)");
+
+        var many = new ZipNames();
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        Enumerable.Range(0, 20_000).Select(_ => many.Next("scan.pdf")).Distinct().Should().HaveCount(20_000);
+        clock.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(3));
+    }
 }

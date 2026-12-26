@@ -798,6 +798,13 @@ public partial class DeliverabilityTests(StackFixture stack)
         checkedGuesses.Should().BeLessThanOrEqualTo(ConfidentialService.MaxCodeAttempts - 1, "one wrong code was tried before");
         (await anon.PostAsJsonAsync($"/api/v1/confidential/{token}/open", new { code })).StatusCode.Should().Be(HttpStatusCode.Forbidden);
 
+        // A code that cannot be sent is said to be: the reader waited for it, and was told it was on its way.
+        await Db(db => db.ConfidentialRecipients.IgnoreQueryFilters().Where(r => r.Id == rcptId)
+            .ExecuteUpdateAsync(r => r.SetProperty(x => x.CodeExpiresAt, (DateTimeOffset?)null).SetProperty(x => x.CodesSent, 0).SetProperty(x => x.Address, "nobody-" + tag + "@acme.test")));
+        var unsent = await anon.PostAsync($"/api/v1/confidential/{token}/code", null);
+        (unsent.StatusCode, (await unsent.Content.ReadAsStringAsync()).Contains("confidential_code_not_sent", StringComparison.Ordinal)).Should().Be((HttpStatusCode.Conflict, true));
+        await Db(db => db.ConfidentialRecipients.IgnoreQueryFilters().Where(r => r.Id == rcptId).ExecuteUpdateAsync(r => r.SetProperty(x => x.Address, reader)));
+
         // BUG-188: a new code every minute reset the guesses, so the link alone bought thousands of guesses a day (and mailed
         // the reader as many codes). A few codes a day, then none.
         var sent = 1;
@@ -966,5 +973,111 @@ public partial class DeliverabilityTests(StackFixture stack)
                 return await db.IpPools.Where(p => p.Id == pool).ExecuteDeleteAsync();
             });
         }
+    }
+
+    /// <summary>A person of their own: the complaints of these tests would stop the sending of someone the other tests use.</summary>
+    private async Task<HttpClient> NewSenderAsync()
+    {
+        var tenant = await Db(db => db.Users.IgnoreQueryFilters().Where(u => u.PrimaryEmail == "olivia@acme.test").Select(u => u.TenantId).SingleAsync());
+        var email = $"sender-{Guid.NewGuid().ToString("N")[..8]}@acme.test";
+        var user = await stack.SignInNewPersonAsync(tenant, email);
+        return stack.BlueIdClient(stack.BlueId.UserToken(user.ToString(), tenant.ToString(), email, licenses: ["mail.standard"]));
+    }
+
+    [Fact]
+    public async Task A_complaint_stays_on_the_suppression_list_when_the_address_bounces_later()
+    {
+        // The bounce took the complaint's place and ended after 90 days: whoever had complained got mail again.
+        using var api = await NewSenderAsync();
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        var rcpt = $"angry-{tag}@partner.test";
+        var o = await SendAsync(api, new { to = new[] { new { address = rcpt } }, subject = "Stop " + tag, html = "<p>x</p>" });
+        await using var mx = new FakeMx();
+        (await Worker(mx).RunOnceAsync(default)).Should().BeGreaterThan(0);
+        var queued = await Db(db => db.OutboundMessages.IgnoreQueryFilters().AsNoTracking().SingleAsync(m => m.OutgoingId == o.Id));
+        await using (var scope = stack.ApiScope())
+        {
+            var processor = scope.ServiceProvider.GetRequiredService<FeedbackProcessor>();
+            (await processor.HandleAsync(ComplaintOf(rcpt), new VerpTarget(queued.Id, null), default)).Should().Be(1);
+            (await processor.HandleAsync(Crlf($"""
+                From: mailer-daemon@partner.test
+                To: fatima@acme.test
+                Subject: Undelivered
+                Message-ID: <angry-{tag}@mx.partner.test>
+                MIME-Version: 1.0
+                Content-Type: multipart/report; report-type=delivery-status; boundary="b"
+
+                --b
+                Content-Type: text/plain
+
+                gone
+                --b
+                Content-Type: message/delivery-status
+
+                Reporting-MTA: dns; mx.partner.test
+
+                Final-Recipient: rfc822; {rcpt}
+                Action: failed
+                Status: 5.1.1
+                Diagnostic-Code: smtp; 550 5.1.1 no such user
+                --b--
+                """), new VerpTarget(queued.Id, null), default)).Should().Be(1);
+        }
+
+        (await Db(db => db.Suppressions.IgnoreQueryFilters().AsNoTracking().SingleAsync(s => s.TenantId == queued.TenantId && s.Address == rcpt)))
+            .Should().Match<Suppression>(s => s.Reason == SuppressionReason.Complaint && s.ExpiresAt == null);
+    }
+
+    private static byte[] ComplaintOf(string rcpt) => Crlf($"""
+        From: fbl@partner.test
+        To: x@acme.test
+        Subject: complaint
+        MIME-Version: 1.0
+        Content-Type: multipart/report; report-type=feedback-report; boundary="b2"
+
+        --b2
+        Content-Type: text/plain
+
+        This is an email abuse report.
+        --b2
+        Content-Type: message/feedback-report
+
+        Feedback-Type: abuse
+        User-Agent: x/1.0
+        Version: 1
+        Original-Rcpt-To: <{rcpt}>
+        Reporting-MTA: dns; mail.partner.test
+        --b2--
+        """);
+
+    [Fact]
+    public async Task A_complaint_about_an_address_that_bounced_long_ago_is_counted_now()
+    {
+        // It kept the date of the old bounce: the sending health of this week showed no complaint.
+        using var api = await NewSenderAsync();
+        using var admin = await Client("olivia@acme.test");
+        async Task<int> Complaints() => (await Data(await admin.GetAsync("/api/v1/admin/health?days=7"))).GetProperty("complaints").GetInt32();
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        var rcpt = $"back-{tag}@partner.test";
+        var tenant = await Db(db => db.Users.IgnoreQueryFilters().Where(u => u.PrimaryEmail == "olivia@acme.test").Select(u => u.TenantId).SingleAsync());
+        await Db(async db =>
+        {
+            db.Suppressions.Add(new Suppression
+            {
+                TenantId = tenant, Address = rcpt, Reason = SuppressionReason.HardBounce, CreatedAt = DateTimeOffset.UtcNow.AddDays(-100), ExpiresAt = DateTimeOffset.UtcNow.AddDays(-10),
+            });
+            return await db.SaveChangesAsync();
+        });
+        var o = await SendAsync(api, new { to = new[] { new { address = rcpt } }, subject = "Again " + tag, html = "<p>x</p>" });
+        await using var mx = new FakeMx();
+        (await Worker(mx).RunOnceAsync(default)).Should().BeGreaterThan(0);
+        var queued = await Db(db => db.OutboundMessages.IgnoreQueryFilters().AsNoTracking().SingleAsync(m => m.OutgoingId == o.Id));
+        var before = await Complaints();
+        await using (var scope = stack.ApiScope())
+        {
+            (await scope.ServiceProvider.GetRequiredService<FeedbackProcessor>().HandleAsync(ComplaintOf(rcpt), new VerpTarget(queued.Id, null), default)).Should().Be(1);
+        }
+
+        (await Complaints()).Should().Be(before + 1);
     }
 }

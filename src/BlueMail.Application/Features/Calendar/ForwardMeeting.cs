@@ -127,6 +127,14 @@ public sealed class ForwardEventHandler(BlueMailDbContext db, ICurrentUser me, C
         }.ToBytes();
         var domain = user.PrimaryEmail[(user.PrimaryEmail.LastIndexOf('@') + 1)..];
         var signed = await mail.SignAsync(user.TenantId, domain, bytes, ct);
-        await mail.SendAsync(user.TenantId, user.Id, user.PrimaryEmail, organizer, signed, notification: false, user.Locale, null, ct);
+        if (await mail.TrySendAsync(user.TenantId, user.Id, user.PrimaryEmail, organizer, signed, notification: false, user.Locale, null, ct) is { } refused)
+        {
+            // The new guests have their invitations; the person who added them hears that the organizer does not know.
+            var now = DateTimeOffset.UtcNow;
+            var id = $"dsn-f-{Guid.NewGuid():N}@{settings.MailHostname}";
+            var notice = Sending.DsnBuilder.Build(settings.MailHostname, user.PrimaryEmail, user.Locale, e.Summary, null, Sending.DsnBuilder.HeadersOf(bytes),
+                [new Sending.DsnRecipient(organizer, Sending.DsnAction.Failed, refused.Split(' ')[1], settings.MailHostname, refused, now)], now, id, now);
+            await mail.SendAsync(user.TenantId, null, "", user.PrimaryEmail, notice, notification: true, user.Locale, id, ct);
+        }
     }
 }

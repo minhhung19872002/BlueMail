@@ -6,6 +6,7 @@ using System.Text;
 using System.Text.Json;
 using BlueMail.Application.Features.Sending;
 using BlueMail.Dns;
+using BlueMail.Domain.Admin;
 using BlueMail.Domain.Mail;
 using BlueMail.Infrastructure.Persistence;
 using BlueMail.IntegrationTests.Infrastructure;
@@ -357,6 +358,39 @@ public class SendingTests(StackFixture stack)
 
         (await CountMessages("mei@bluemail.test", rfc, "INBOX")).Should().Be(1);
         (await Db(db => db.Quarantine.IgnoreQueryFilters().CountAsync(q => q.Subject == "Held " + tag))).Should().Be(1);
+    }
+
+    [Fact]
+    public async Task A_post_held_for_a_moderator_is_held_once_when_only_its_log_row_failed()
+    {
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        using var admin = await Client("lan@bluemail.test");
+        using var ngoc = await Client("ngoc@bluemail.test");
+        var address = $"moderated-{tag}@bluemail.test";
+        var gid = (await Data(await admin.PostAsJsonAsync("/api/v1/admin/groups", new
+        {
+            email = address, name = "Moderated", description = (string?)null, whoCanPost = "ANYONE", allowExternal = false, moderated = true,
+        }))).GetGuid();
+        (await admin.PostAsJsonAsync($"/api/v1/admin/groups/{gid}/members", new { email = "tuan@bluemail.test", role = "MEMBER" })).EnsureSuccessStatusCode();
+        var draft = await SaveDraft(ngoc, new { subject = "Held " + tag, html = "<p>x</p>", to = new[] { new { address } } });
+        var id = (await Data(await ngoc.PostAsJsonAsync($"/api/v1/mail/drafts/{draft}/send", new { undoSeconds = 0 }))).GetProperty("outgoingId").GetGuid();
+        await MakeDue(id);
+        await stack.SqlAsync($$"""
+            CREATE FUNCTION mail.log_{{tag}}() RETURNS trigger LANGUAGE plpgsql AS $f$ BEGIN RAISE EXCEPTION 'refused'; END $f$;
+            CREATE TRIGGER log_{{tag}} BEFORE INSERT ON admin.mail_log FOR EACH ROW WHEN (NEW.rcpt = '{{address}}') EXECUTE FUNCTION mail.log_{{tag}}();
+            """);
+        try
+        {
+            await FluentActions.Awaiting(() => Dispatcher.RunOnceAsync(default)).Should().ThrowAsync<Exception>();
+        }
+        finally
+        {
+            await stack.SqlAsync($"DROP TRIGGER log_{tag} ON admin.mail_log; DROP FUNCTION mail.log_{tag}();");
+        }
+
+        await TryAgainAsync(id);
+        (await Db(db => db.Quarantine.IgnoreQueryFilters().CountAsync(q => q.Subject == "Held " + tag))).Should().Be(1);
+        (await Db(db => db.MailLog.IgnoreQueryFilters().CountAsync(l => l.Rcpt == address && l.Status == MailLogStatus.Quarantined))).Should().Be(1);
     }
 
     [Fact]
@@ -1360,6 +1394,102 @@ public class SendingTests(StackFixture stack)
         (await Status(second), await FailureNotices(rfc2)).Should().Be((OutgoingStatus.Submitted, 1));
         (await Db(db => db.MailLog.IgnoreQueryFilters().Where(l => l.RfcMessageId == rfc2 && l.Rcpt == never.Email).Select(l => l.SmtpResponse).SingleAsync())).Should().StartWith("450 4.2.1");
     }
+
+    [Fact]
+    public async Task An_invitation_to_a_colleague_whose_mailbox_is_not_ready_waits_for_it()
+    {
+        // BlueID away, or before the first sign-in: the meeting was saved, the invitation gone, and nobody was told.
+        var (lan, minh, never) = await NewOrganisationAsync();
+        using var api = stack.BlueIdClient(stack.BlueId.UserToken(lan.Sub, lan.Tid, lan.Email));
+        (await api.GetAsync("/api/v1/me")).EnsureSuccessStatusCode();
+        await PostponeQueueAsync();
+        var title = "Wait " + Guid.NewGuid().ToString("N")[..8];
+        var start = DateTimeOffset.UtcNow.AddDays(3);
+        await Data(await api.PostAsJsonAsync("/api/v1/calendar/events", new
+        {
+            summary = title, start, end = start.AddHours(1), allDay = false, timeZone = "UTC",
+            attendees = new[] { new { name = (string?)null, address = minh.Email }, new { name = (string?)null, address = never.Email } },
+        }));
+        var sent = await Db(db => (from m in db.OutboundMessages.IgnoreQueryFilters() join r in db.OutboundRecipients.IgnoreQueryFilters() on m.Id equals r.OutboundMessageId
+                                   where m.EnvelopeFrom == lan.Email select new { r.Rcpt, m.Id, m.RfcMessageId }).ToListAsync());
+        sent.Select(x => x.Rcpt).Should().BeEquivalentTo(minh.Email, never.Email);
+        var (his, hers) = (sent.Single(x => x.Rcpt == minh.Email), sent.Single(x => x.Rcpt == never.Email));
+
+        await using var mx = new FakeMx();
+        var now = DateTimeOffset.UtcNow.AddMinutes(2);
+        using var worker = Worker(mx, () => now);
+        (await worker.RunOnceAsync(default)).Should().Be(2);
+        var row = (await Recipients(his.Id)).Single();
+        (row.Status, row.LastResponse, mx.Received.Count).Should().Be((RecipientDeliveryStatus.Deferred, "450 4.2.1 Mailbox not ready", 0));
+        using (var minhApi = stack.BlueIdClient(stack.BlueId.UserToken(minh.Sub, minh.Tid, minh.Email)))
+        {
+            (await minhApi.GetAsync("/api/v1/me")).EnsureSuccessStatusCode();
+        }
+
+        now = now.AddMinutes(10);
+        await worker.RunOnceAsync(default);
+        (await Recipients(his.Id)).Single().Status.Should().Be(RecipientDeliveryStatus.Delivered);
+        (await CountMessages(minh.Email, his.RfcMessageId!, "INBOX"), mx.Received.Count).Should().Be((1, 0), "delivered here, not by MX");
+        (await Db(db => db.InviteMessages.IgnoreQueryFilters().CountAsync(x => db.Messages.IgnoreQueryFilters().Any(m => m.Id == x.MessageId && m.RfcMessageId == his.RfcMessageId))))
+            .Should().Be(1, "an invitation like any other");
+
+        // Never ready: the organizer hears of it, as of mail to anybody else.
+        now = now.AddDays(6);
+        await worker.RunOnceAsync(default);
+        (await Recipients(hers.Id)).Single().Status.Should().Be(RecipientDeliveryStatus.Expired);
+        (await FailureNotices(hers.RfcMessageId!)).Should().Be(1);
+    }
+
+    [Fact]
+    public async Task A_mail_programs_message_to_a_colleague_whose_mailbox_is_not_ready_waits_for_it()
+    {
+        // Taken at RCPT, then BlueID went away: the web tries again, here the sender got a failure notice at once.
+        var (lan, minh, _) = await NewOrganisationAsync();
+        using var api = stack.BlueIdClient(stack.BlueId.UserToken(lan.Sub, lan.Tid, lan.Email));
+        (await api.GetAsync("/api/v1/me")).EnsureSuccessStatusCode();
+        await PostponeQueueAsync();
+        var me = await Db(db => db.Users.IgnoreQueryFilters().SingleAsync(u => u.PrimaryEmail == lan.Email));
+        await using var scope = stack.BlueIdApi.Services.CreateAsyncScope();
+        var submit = ActivatorUtilities.CreateInstance<RawSubmission>(scope.ServiceProvider);
+        var rfc = Guid.NewGuid().ToString("N") + "@program.test";
+        var raw = Encoding.ASCII.GetBytes($"From: {lan.Email}\r\nTo: {minh.Email}\r\nSubject: soon\r\nMessage-ID: <{rfc}>\r\n\r\nx\r\n");
+        for (var i = 0; i < 2; i++) // a program that did not hear the answer submits again
+        {
+            (await submit.SubmitAsync(new BlueMail.Application.Features.MailAccess.MailLogin(me.Id, me.TenantId, lan.Email, "", null, null), [minh.Email], new MemoryStream(raw), default))
+                .Code.Should().Be(250);
+        }
+
+        (await FailureNotices(rfc)).Should().Be(0);
+        var id = await Db(db => db.OutboundMessages.IgnoreQueryFilters().Where(m => m.RfcMessageId == rfc).Select(m => m.Id).SingleAsync());
+        using (var minhApi = stack.BlueIdClient(stack.BlueId.UserToken(minh.Sub, minh.Tid, minh.Email)))
+        {
+            (await minhApi.GetAsync("/api/v1/me")).EnsureSuccessStatusCode();
+        }
+
+        await using var mx = new FakeMx();
+        using var worker = Worker(mx, () => DateTimeOffset.UtcNow.AddMinutes(2));
+        (await worker.RunOnceAsync(default)).Should().Be(1);
+        (await Recipients(id)).Single().Status.Should().Be(RecipientDeliveryStatus.Delivered);
+        (await CountMessages(minh.Email, rfc, "INBOX"), mx.Received.Count, await FailureNotices(rfc)).Should().Be((1, 0, 0));
+    }
+
+    /// <summary>An organisation of its own at the test BlueID; the second and third person have no mailbox before they sign in.</summary>
+    private async Task<(FakeBlueId.Person Lan, FakeBlueId.Person Minh, FakeBlueId.Person Never)> NewOrganisationAsync()
+    {
+        var tid = Guid.NewGuid().ToString();
+        var domain = $"n{Guid.NewGuid():N}"[..12] + ".bid.test";
+        await stack.PushBlueIdEventAsync(stack.BlueId.Set("tenant.domain_verified", "tenant", tid, tid, new { domain }));
+        FakeBlueId.Person Person(string name) => new(Guid.NewGuid().ToString(), tid, name + "@" + domain, [], ["mail.standard"]);
+        var people = (Person("lan"), Person("minh"), Person("never"));
+        stack.BlueId.AddAddress(people.Item2.Email, people.Item2);
+        stack.BlueId.AddAddress(people.Item3.Email, people.Item3);
+        return people;
+    }
+
+    /// <summary>What other tests left in the queue is not due while this one looks at it.</summary>
+    private Task PostponeQueueAsync() => Db(db => db.OutboundRecipients.IgnoreQueryFilters()
+        .Where(r => r.Status == RecipientDeliveryStatus.Queued || r.Status == RecipientDeliveryStatus.Deferred)
+        .ExecuteUpdateAsync(r => r.SetProperty(x => x.NextAttemptAt, DateTimeOffset.UtcNow.AddDays(30))));
 
     [Fact]
     public async Task A_send_that_does_not_happen_takes_nothing_of_the_days_allowance()

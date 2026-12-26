@@ -47,6 +47,21 @@ describe("routing rules", () => {
     expect(screen.queryByDisplayValue("archive@x.test")).toBeNull();
   }, 30_000);
 
+  it("a new rule is sent without an id: an empty one is no id the server can read, and every new rule was refused", async () => {
+    vi.spyOn(api, "get").mockImplementation((async () => []) as typeof api.get);
+    const post = vi.spyOn(api, "post").mockImplementation((async () => "r2") as typeof api.post);
+    const me = { email: "me@x.test", locale: "en", timeZone: "UTC", hourCycle: null, weekStart: 1, permissions: Object.values(AdminPermission), domains: [] } as unknown as Me;
+    render(<MemoryRouter><QueryClientProvider client={new QueryClient()}><App><MeContext.Provider value={me}><PoliciesAdmin /></MeContext.Provider></App></QueryClientProvider></MemoryRouter>);
+    fireEvent.click(await screen.findByText(en.admin.routing.new));
+    const field = (id: string, value: string) => fireEvent.change(document.querySelector<HTMLElement>(`.ant-modal #${id}`)!, { target: { value } });
+    field("name", "Copy secrets");
+    field("condition_subjectContains", "secret");
+    field("action_address", "archive@x.test");
+    fireEvent.click(document.querySelector<HTMLElement>(".ant-modal-footer .ant-btn-primary")!);
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+    expect(post.mock.calls[0]![1]).toMatchObject({ id: null, name: "Copy secrets", condition: { subjectContains: "secret" } });
+  }, 30_000);
+
   it("asks before a rule is deleted (BUG-655)", async () => {
     vi.spyOn(api, "get").mockImplementation((async (path: string) => (path.includes("routing") ? [rule] : [])) as typeof api.get);
     const del = vi.spyOn(api, "delete").mockImplementation((async () => undefined) as typeof api.delete);

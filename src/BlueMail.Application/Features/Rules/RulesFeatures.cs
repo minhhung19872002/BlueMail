@@ -23,7 +23,8 @@ namespace BlueMail.Application.Features.Rules;
 
 // ---------- filters ----------
 
-public sealed record FilterDto(Guid Id, string Criteria, FilterActions Actions, int SortOrder, bool IsEnabled);
+/// <param name="Problem">Why no mail meets it: the code of what is wrong in its condition, which deliveries skip. Null when it can be read.</param>
+public sealed record FilterDto(Guid Id, string Criteria, FilterActions Actions, int SortOrder, bool IsEnabled, string? Problem = null);
 
 public sealed record ListFiltersQuery : IRequest<IReadOnlyList<FilterDto>>;
 
@@ -38,7 +39,20 @@ public sealed class ListFiltersHandler(MailboxOpener opener, BlueMailDbContext d
         // Without labels deleted since: the form sent them back and saving the filter was refused (BUG-564).
         var there = await FilterRules.LabelsThereAsync(db, access, filters.SelectMany(f => f.Actions.LabelIds), ct);
         return filters.Select(f => new FilterDto(f.Row.Id, f.Row.Criteria, f.Actions with { LabelIds = [.. f.Actions.LabelIds.Where(there.Contains)] },
-            f.Row.SortOrder, f.Row.IsEnabled)).ToList();
+            f.Row.SortOrder, f.Row.IsEnabled, ProblemOf(f.Row.Criteria))).ToList();
+    }
+
+    private static string? ProblemOf(string criteria)
+    {
+        try
+        {
+            SearchParser.Parse(criteria, SearchContext.Utc());
+            return null;
+        }
+        catch (SearchSyntaxException e)
+        {
+            return e.Code;
+        }
     }
 }
 

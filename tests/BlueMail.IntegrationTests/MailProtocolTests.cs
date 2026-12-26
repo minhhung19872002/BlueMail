@@ -798,6 +798,59 @@ public class MailProtocolTests(StackFixture stack)
         });
 
     [Fact]
+    public async Task A_qresync_client_that_loses_its_connection_while_an_expunge_is_held_back_still_learns_of_it() =>
+        await RawImapAsync("tuan@bluemail.test", "tuan tuan tuan tuan", async Run =>
+        {
+            // RFC 7162 3.2: the answer to FETCH by number may not contain the expunge, but it told a newer MODSEQ (another message's flag).
+            // The client kept that as the highest one, and the removed message stayed in it for ever.
+            var box = await TwoMessagesAsync(Run);
+            (await Run($"SELECT {box}"))[^1].Should().Contain(" OK");
+            long known = 0;
+            string validity = "";
+            await RawImapAsync("tuan@bluemail.test", "tuan tuan tuan tuan", async Other =>
+            {
+                static long Code(List<string> lines) => long.Parse(System.Text.RegularExpressions.Regex.Matches(string.Join('\n', lines), @"\[HIGHESTMODSEQ (\d+)\]")[^1].Groups[1].Value,
+                    System.Globalization.CultureInfo.InvariantCulture);
+                (await Other("ENABLE QRESYNC"))[^1].Should().Contain(" OK");
+                var selected = await Other($"SELECT {box}");
+                known = Code(selected);
+                validity = System.Text.RegularExpressions.Regex.Match(string.Join('\n', selected), @"UIDVALIDITY (\d+)").Groups[1].Value;
+                (await Run("UID STORE 1 +FLAGS (\\Deleted)"))[^1].Should().Contain(" OK");
+                (await Run("EXPUNGE"))[^1].Should().Contain(" OK").And.NotContain("HIGHESTMODSEQ", "this client did not ask for QRESYNC");
+                (await Run("UID STORE 2 +FLAGS (\\Flagged)"))[^1].Should().Contain(" OK");
+
+                var answer = await Other("FETCH 1 (FLAGS)");
+                answer.Should().NotContain(l => l.Contains("VANISHED", StringComparison.Ordinal)).And.Contain(l => l.StartsWith("* 2 FETCH (UID 2 ", StringComparison.Ordinal));
+                Code(answer).Should().Be(known, "newer mod-sequences were told, but not the expunge");
+            });
+
+            await RawImapAsync("tuan@bluemail.test", "tuan tuan tuan tuan", async Back =>
+            {
+                await Back("ENABLE QRESYNC");
+                (await Back($"SELECT {box} (QRESYNC ({validity} {known}))")).Should().Contain("* VANISHED (EARLIER) 1");
+            });
+            (await Run($"DELETE {box}"))[^1].Should().Contain(" OK");
+        });
+
+    [Fact]
+    public async Task With_qresync_answers_to_store_and_expunge_carry_uid_and_modseq() =>
+        await RawImapAsync("tuan@bluemail.test", "tuan tuan tuan tuan", async Run =>
+        {
+            // RFC 7162 3.2.4, 3.2.7: a QRESYNC client files changes under the UID; STORE by number answered without it.
+            var box = await TwoMessagesAsync(Run);
+            (await Run("ENABLE QRESYNC"))[^1].Should().Contain(" OK");
+            (await Run($"SELECT {box}"))[^1].Should().Contain(" OK");
+            (await Run("STORE 1 +FLAGS (\\Flagged)"))[0].Should().MatchRegex(@"^\* 1 FETCH \(UID 1 FLAGS \(.*\\Flagged.*\) MODSEQ \(\d+\)\)$");
+            (await Run("STORE 1 +FLAGS.SILENT (\\Answered)"))[0].Should().MatchRegex(@"^\* 1 FETCH \(UID 1 MODSEQ \(\d+\)\)$");
+            (await Run("FETCH 2 (BODY[TEXT])"))[0].Should().StartWith("* 2 FETCH (UID 2 ", "reading it set \\Seen");
+            (await Run("STORE 1 +FLAGS.SILENT (\\Deleted)"))[^1].Should().Contain(" OK");
+            var gone = await Run("EXPUNGE");
+            gone.Should().Contain("* VANISHED 1");
+            gone[^1].Should().MatchRegex(@"OK \[HIGHESTMODSEQ \d+\] ");
+            (await Run($"DELETE {box}"))[^1].Should().Contain(" OK");
+        });
+
+    [Fact]
     public async Task All_mail_holds_every_message_outside_trash_and_spam() =>
         await RawImapAsync("tuan@bluemail.test", "tuan tuan tuan tuan", async Run =>
         {

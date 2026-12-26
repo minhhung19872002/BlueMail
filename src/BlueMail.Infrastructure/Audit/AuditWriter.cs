@@ -179,29 +179,61 @@ public sealed class AuditWriter(BlueMailDbContext db)
     }
 }
 
-public sealed record AuditVerification(bool Valid, long Checked, long? FirstBrokenId);
+/// <param name="Mark">What stands there now: the same row changed again is another break.</param>
+public sealed record AuditBreak(long Id, long RowsBefore, string Mark);
+
+/// <param name="New">Rows that do not fit and were not reported yet, at most <see cref="AuditChainVerifier.MaxNew"/> of them.</param>
+/// <param name="Known">Rows that do not fit and were reported by an earlier check.</param>
+public sealed record AuditVerification(long Checked, IReadOnlyList<AuditBreak> New, int Known)
+{
+    public bool Valid => New.Count == 0 && Known == 0;
+}
 
 public sealed class AuditChainVerifier(BlueMailDbContext db)
 {
-    /// <summary>Walks the whole chain in id order and reports the first row whose links or content do not match.</summary>
+    /// <summary>The audit row that lists breaks already reported: a row of the chain itself, so nothing has to be changed or stored elsewhere.</summary>
+    public const string BreakAction = "audit.chain_break";
+
+    public const int MaxNew = 1000;
+
+    /// <summary>
+    /// Walks the whole chain in id order. A row that does not fit (its link or its content) does not end the walk: the next one is held
+    /// against it as it stands, so that every change is found, also after an old one.
+    /// </summary>
     public async Task<AuditVerification> VerifyAsync(CancellationToken ct = default)
     {
+        var reported = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var json in await db.AuditLogs.IgnoreQueryFilters().AsNoTracking().Where(x => x.Action == BreakAction && x.NewValue != null).Select(x => x.NewValue!).ToListAsync(ct))
+        {
+            reported.UnionWith(JsonSerializer.Deserialize<List<AuditBreak>>(json)!.Select(b => b.Mark));
+        }
+
         byte[] prev = [];
         long count = 0, lastId = 0;
+        var known = 0;
+        var fresh = new List<AuditBreak>();
         while (true)
         {
             var batch = await db.AuditLogs.AsNoTracking().Where(x => x.Id > lastId).OrderBy(x => x.Id).Take(1000).ToListAsync(ct);
             if (batch.Count == 0)
             {
-                return new AuditVerification(true, count, null);
+                return new AuditVerification(count, fresh, known);
             }
 
             foreach (var row in batch)
             {
-                if (!CryptographicOperations.FixedTimeEquals(row.PrevHash, prev) ||
-                    !CryptographicOperations.FixedTimeEquals(AuditWriter.ComputeHash(row), row.Hash))
+                var content = AuditWriter.ComputeHash(row);
+                if (!CryptographicOperations.FixedTimeEquals(row.PrevHash, prev) || !CryptographicOperations.FixedTimeEquals(content, row.Hash))
                 {
-                    return new AuditVerification(false, count, row.Id);
+                    var mark = row.Id.ToString(CultureInfo.InvariantCulture) + ":" + Convert.ToHexStringLower(SHA256.HashData([.. prev, .. content, .. row.Hash]));
+                    if (reported.Contains(mark))
+                    {
+                        known++;
+                    }
+                    else if (fresh.Count < MaxNew)
+                    {
+                        fresh.Add(new AuditBreak(row.Id, count, mark));
+                    }
                 }
 
                 prev = row.Hash;

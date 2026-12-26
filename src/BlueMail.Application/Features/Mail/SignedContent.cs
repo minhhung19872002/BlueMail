@@ -128,11 +128,11 @@ public sealed class SignedContent(SignedUrls signer, IMailStore stores, PgMailSt
                 using (var zip = new ZipArchive(zipStream, ZipArchiveMode.Create, leaveOpen: true))
                 {
                     // The message is read once for all its files (BUG-321: once per file, and a message may hold 10 000).
-                    var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    var names = new ZipNames();
                     var files = m.Attachments.Where(a => !a.Inline && a.VirusStatus != VirusStatus.Infected).DistinctBy(a => a.PartPath).ToDictionary(a => a.PartPath, StringComparer.Ordinal);
                     await store.ForEachPartAsync(access, m.Id, [.. files.Keys], async (info, content, t) =>
                     {
-                        var name = Unique(SafeFileName(files[info.PartPath].FileName ?? "attachment"), used);
+                        var name = names.Next(SafeFileName(files[info.PartPath].FileName ?? "attachment"));
                         var entry = zip.CreateEntry(name, CompressionLevel.Fastest);
                         await using var es = await entry.OpenAsync(t);
                         await content.CopyToAsync(es, t);
@@ -146,19 +146,6 @@ public sealed class SignedContent(SignedUrls signer, IMailStore stores, PgMailSt
             default:
                 throw AppException.NotFound("link_expired");
         }
-    }
-
-    private static string Unique(string name, HashSet<string> used)
-    {
-        var candidate = name;
-        var ext = Path.GetExtension(name);
-        var stem = Path.GetFileNameWithoutExtension(name);
-        for (var i = 2; !used.Add(candidate); i++)
-        {
-            candidate = $"{stem} ({i}){ext}";
-        }
-
-        return candidate;
     }
 
     /// <summary>A file name safe on every OS: no path parts, control or reserved characters, never empty or dots only.</summary>
@@ -186,5 +173,30 @@ public sealed class SignedContent(SignedUrls signer, IMailStore stores, PgMailSt
     {
         var s = SafeFileName(string.IsNullOrWhiteSpace(subject) ? "message" : subject);
         return TextCut.At(s, 80) + ext;
+    }
+}
+
+/// <summary>The names in one archive: the second "a.txt" is "a (2).txt" (names that differ only in case are the same).</summary>
+public sealed class ZipNames
+{
+    private readonly HashSet<string> _used = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>The next number to try per name: from 2 each time, thousands of files of one name took minutes.</summary>
+    private readonly Dictionary<string, int> _next = new(StringComparer.OrdinalIgnoreCase);
+
+    public string Next(string name)
+    {
+        var candidate = name;
+        var ext = Path.GetExtension(name);
+        var stem = Path.GetFileNameWithoutExtension(name);
+        var i = _next.GetValueOrDefault(name, 2);
+        for (; !_used.Add(candidate); i++)
+        {
+            candidate = $"{stem} ({i}){ext}";
+        }
+
+        _next[name] = i;
+
+        return candidate;
     }
 }

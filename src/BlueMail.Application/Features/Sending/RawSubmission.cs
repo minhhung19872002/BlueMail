@@ -217,6 +217,7 @@ public sealed class RawSubmission(IServiceProvider sp, BlueMailDbContext db, PgM
 
         // 2. Our recipients get it directly, through their own rules; the rest go to the outbound queue.
         var external = new List<string>();
+        var waiting = new List<string>();
         foreach (var rcpt in recipients.Concat(routing.Where(a => a.Type == "BCC" && a.Address is not null).Select(a => a.Address!)).Distinct(StringComparer.OrdinalIgnoreCase))
         {
             var r = await OutgoingDispatcher.FitsAlreadyAsync(db, await resolver.ResolveAsync(rcpt, forRecipients.Length, ct), rfcId, own: access.MailboxId, ct);
@@ -227,6 +228,12 @@ public sealed class RawSubmission(IServiceProvider sp, BlueMailDbContext db, PgM
                     external.Add(rcpt);
                 }
 
+                continue;
+            }
+
+            if (r.Status == RecipientStatus.NotYetProvisioned)
+            {
+                waiting.Add(rcpt); // accepted at RCPT, and BlueID went away since: tried again, as from the web
                 continue;
             }
 
@@ -311,11 +318,18 @@ public sealed class RawSubmission(IServiceProvider sp, BlueMailDbContext db, PgM
         // Not twice to the same person when a program submits again. By recipient: a program that sends one message in parts (too many
         // recipients for one transaction, Bcc on its own) got a 250 for each part, and the outside recipients of all but the first
         // never got it (BUG-502).
-        if (external.Count > 0)
+        if (external.Count + waiting.Count > 0)
         {
-            var queued = await db.OutboundMessages.IgnoreQueryFilters().Where(m => m.TenantId == login.TenantId && m.RfcMessageId == rfcId && m.SenderUserId == login.UserId)
+            var queued = await db.OutboundMessages.IgnoreQueryFilters().Where(m => m.TenantId == login.TenantId && m.RfcMessageId == rfcId && (m.SenderUserId == login.UserId || m.SenderUserId == null))
                 .Join(db.OutboundRecipients.IgnoreQueryFilters(), m => m.Id, x => x.OutboundMessageId, (_, x) => x.Rcpt).ToListAsync(ct);
             external.RemoveAll(x => queued.Contains(x, StringComparer.OrdinalIgnoreCase));
+            foreach (var rcpt in waiting.Where(x => !queued.Contains(x, StringComparer.OrdinalIgnoreCase)))
+            {
+                // The archive address of a routing rule is not the sender's business: no notice about it.
+                Guid? sender = recipients.Contains(rcpt, StringComparer.OrdinalIgnoreCase) ? login.UserId : null;
+                await sp.GetRequiredService<Rules.SystemMail>().QueueNotReadyAsync(login.TenantId, sender, from, rcpt,
+                    await OutgoingDispatcher.SignAsync(sp, login.TenantId, from, forRecipients, ct), notification: false, null, rfcId, ct);
+            }
         }
 
         if (external.Count > 0)
@@ -338,7 +352,7 @@ public sealed class RawSubmission(IServiceProvider sp, BlueMailDbContext db, PgM
 
         // One mailbox that fails keeps nobody else from their copy (BUG-508). Nobody reached: the program tries again. Otherwise the message
         // is accepted and its sender hears about that recipient, as from any other server.
-        if (stuck is not null && reached == 0 && external.Count == 0)
+        if (stuck is not null && reached == 0 && external.Count == 0 && waiting.Count == 0)
         {
             throw new InvalidOperationException("No recipient's mailbox took the message", stuck);
         }

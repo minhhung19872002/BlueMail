@@ -1102,6 +1102,41 @@ public class OrganizeTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task A_person_who_puts_20000_messages_in_the_trash_does_not_stop_the_clean_up_for_everybody()
+    {
+        // For each message the whole change log of the folder was read: past the database's 30 seconds, at every run, for every mailbox.
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        var m = await Receive("ngoc@bluemail.test", $"From: x@shop.test\nTo: ngoc@bluemail.test\nSubject: many {tag}\nMessage-ID: <m{tag}@t>\n\nx\n");
+        var (tenant, mailbox, _) = await MailboxOf("ngoc@bluemail.test");
+        try
+        {
+            await stack.SqlAsync($"""
+                CREATE TABLE mail.many_{tag} AS SELECT gen_random_uuid() AS id, g AS n,
+                    (SELECT id FROM mail.labels WHERE mailbox_id = '{mailbox}' AND system_key = 'TRASH') AS label FROM generate_series(1, 20000) g;
+                INSERT INTO mail.messages (tenant_id, id, mailbox_id, blob_sha256, thread_id, rfc_message_id, received_at, size, modseq)
+                    SELECT m.tenant_id, x.id, m.mailbox_id, m.blob_sha256, m.thread_id, 'many-' || x.id, now(), 10, 1
+                    FROM mail.messages m, mail.many_{tag} x WHERE m.tenant_id = '{tenant}' AND m.id = '{m.Message}';
+                INSERT INTO mail.message_labels (tenant_id, message_id, label_id, imap_uid, modseq) SELECT '{tenant}', id, label, 1000000 + n, 1 FROM mail.many_{tag};
+                INSERT INTO mail.label_changes (tenant_id, label_id, imap_uid, modseq, change, occurred_at)
+                    SELECT '{tenant}', label, 1000000 + n, 1, 'ADDED', now() FROM mail.many_{tag};
+                INSERT INTO mail.label_changes (tenant_id, label_id, imap_uid, modseq, change, occurred_at)
+                    SELECT '{tenant}', label, 2000000 + n, 1, 'REMOVED', now() FROM mail.many_{tag}; -- as many were there before and were taken out again
+                ANALYZE mail.messages; ANALYZE mail.message_labels; ANALYZE mail.label_changes;
+                """);
+            await stack.Api.Services.GetRequiredService<BlueMail.Application.Jobs.PeriodicJobs>().PurgeTrashAndSpamAsync(default);
+        }
+        finally
+        {
+            await stack.SqlAsync($"""
+                DELETE FROM mail.label_changes WHERE label_id = (SELECT label FROM mail.many_{tag} LIMIT 1) AND imap_uid > 1000000;
+                DELETE FROM mail.message_labels WHERE label_id = (SELECT label FROM mail.many_{tag} LIMIT 1) AND imap_uid > 1000000;
+                DELETE FROM mail.messages WHERE tenant_id = '{tenant}' AND mailbox_id = '{mailbox}' AND rfc_message_id LIKE 'many-%';
+                DROP TABLE mail.many_{tag};
+                """);
+        }
+    }
+
+    [Fact]
     public async Task Trash_and_spam_are_emptied_after_30_days_except_legal_hold()
     {
         var tag = Guid.NewGuid().ToString("N")[..8];

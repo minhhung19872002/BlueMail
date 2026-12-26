@@ -1094,6 +1094,129 @@ public class ComplianceMigrationTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task Released_mail_that_cannot_be_removed_keeps_no_expired_export_and_nobody_elses_mail()
+    {
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        var (tenant, user, stuckMailbox) = await Who("mei@bluemail.test");
+        var stuck = await DeliverAsync("mei@bluemail.test", "kẹt " + tag, DateTimeOffset.UtcNow.AddDays(-400), SystemLabels.Inbox);
+        var other = await DeliverAsync("hoa@bluemail.test", "đi " + tag, DateTimeOffset.UtcNow.AddDays(-400), SystemLabels.Inbox);
+        var export = new Domain.Compliance.DataExport
+        {
+            Id = Guid.NewGuid(), TenantId = tenant, Kind = Domain.Compliance.ExportKind.UserData, RequestedBy = user, SubjectUserId = user, Chunks = 1,
+            Status = Domain.Compliance.JobStatus.Done, CreatedAt = DateTimeOffset.UtcNow.AddDays(-8), ExpiresAt = DateTimeOffset.UtcNow.AddDays(-1),
+        };
+        await Db(async db =>
+        {
+            db.DataExports.Add(export);
+            await db.SaveChangesAsync();
+            // Hidden for a hold or KEEP_MIN that is over now.
+            return await db.Messages.IgnoreQueryFilters().Where(m => m.Id == stuck || m.Id == other).ExecuteUpdateAsync(m => m.SetProperty(x => x.DeletedAt, DateTimeOffset.UtcNow));
+        });
+        await stack.SqlAsync($"""
+            CREATE FUNCTION mail.stuck_{tag}() RETURNS trigger LANGUAGE plpgsql AS $f$ BEGIN RAISE EXCEPTION 'refused'; END $f$;
+            CREATE TRIGGER stuck_{tag} BEFORE UPDATE ON mail.messages FOR EACH ROW
+                WHEN (NEW.expunged_at IS NOT NULL AND NEW.mailbox_id = '{stuckMailbox}') EXECUTE FUNCTION mail.stuck_{tag}();
+            """);
+        try
+        {
+            await stack.Api.Services.GetRequiredService<ComplianceWorker>().HousekeepingAsync(default);
+        }
+        catch (Exception ex) when (ex is Npgsql.PostgresException)
+        {
+            // The checks below say what it kept from happening.
+        }
+        finally
+        {
+            await stack.SqlAsync($"DROP TRIGGER stuck_{tag} ON mail.messages; DROP FUNCTION mail.stuck_{tag}();");
+        }
+
+        using var all = new FluentAssertions.Execution.AssertionScope();
+        (await State(other)).Expunged.Should().NotBeNull("another mailbox's mail");
+        (await Db(db => db.DataExports.IgnoreQueryFilters().Where(e => e.Id == export.Id).Select(e => e.Chunks).SingleAsync())).Should().Be(0, "the export expired");
+        (await State(stuck)).Expunged.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task An_export_that_takes_longer_than_its_lease_stays_the_workers_own()
+    {
+        var (tenant, user, _) = await Who("hoa@bluemail.test");
+        var lease = TimeSpan.FromSeconds(3);
+        using var worker = new ComplianceWorker(stack.Api.Services.GetRequiredService<IServiceScopeFactory>(),
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<ComplianceWorker>.Instance) { Lease = lease };
+        for (var attempt = 0; ; attempt++)
+        {
+            attempt.Should().BeLessThan(10, "this worker gets an export before the test host's own does");
+            var id = Guid.NewGuid();
+            await using var c = new Npgsql.NpgsqlConnection(stack.ConnectionString);
+            await c.OpenAsync();
+            await using var tx = await c.BeginTransactionAsync();
+            // The export waits for the contacts, as it would for slow storage.
+            await using (var cmd = new Npgsql.NpgsqlCommand("LOCK TABLE contact.contacts IN ACCESS EXCLUSIVE MODE", c, tx))
+            {
+                await cmd.ExecuteNonQueryAsync();
+            }
+
+            await Db(async db =>
+            {
+                db.DataExports.Add(new Domain.Compliance.DataExport
+                {
+                    Id = id, TenantId = tenant, Kind = Domain.Compliance.ExportKind.UserData, RequestedBy = user, SubjectUserId = user,
+                    Status = Domain.Compliance.JobStatus.Queued, CreatedAt = DateTimeOffset.UtcNow.AddMinutes(-1),
+                });
+                return await db.SaveChangesAsync();
+            });
+            var run = worker.RunExportOnceAsync(default);
+            await Task.Delay(1000);
+            var mine = await Db(db => db.DataExports.IgnoreQueryFilters().AnyAsync(e => e.Id == id && e.LockedUntil < DateTimeOffset.UtcNow + lease));
+            if (mine)
+            {
+                await Task.Delay(lease * 2);
+                (await Db(db => db.DataExports.IgnoreQueryFilters().Where(e => e.Id == id).Select(e => e.LockedUntil).SingleAsync()))
+                    .Should().BeAfter(DateTimeOffset.UtcNow).And.BeBefore(DateTimeOffset.UtcNow + (lease * 2), "it was renewed by this worker, not taken by the test host's own");
+            }
+
+            await tx.RollbackAsync();
+            await run;
+            if (mine)
+            {
+                return;
+            }
+        }
+    }
+
+    [Fact]
+    public async Task A_second_run_of_an_export_that_ends_later_keeps_the_finished_ones_files()
+    {
+        // A worker that lost its lease (a long upload) while another built the same export: the later one found it done and removed its files.
+        var s3 = stack.Api.Services.GetRequiredService<Amazon.S3.IAmazonS3>();
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        using var admin = await Client("lan@bluemail.test");
+        await DeliverAsync("hoa@bluemail.test", "hai lần " + tag, DateTimeOffset.UtcNow, SystemLabels.Inbox);
+        var tenant = (await Who("hoa@bluemail.test")).Item1;
+        // The other worker finishes while this one uploads.
+        await stack.SqlAsync($"""
+            CREATE FUNCTION compliance.twice_{tag}() RETURNS trigger LANGUAGE plpgsql AS $f$ BEGIN
+                NEW.status := 'DONE'; NEW.finished_at := now(); NEW.expires_at := now() + interval '7 days'; RETURN NEW; END $f$;
+            CREATE TRIGGER twice_{tag} BEFORE UPDATE ON compliance.data_exports FOR EACH ROW
+                WHEN (OLD.chunks = 0 AND NEW.chunks = 1 AND NEW.query LIKE '%{tag}%') EXECUTE FUNCTION compliance.twice_{tag}();
+            """);
+        Guid export;
+        try
+        {
+            export = (await Data(await admin.PostAsJsonAsync("/api/v1/admin/compliance/ediscovery/export", new { query = "subject:" + tag, format = "MBOX" }))).GetGuid();
+            (await WaitJob(admin, "/api/v1/admin/compliance/exports", export)).GetProperty("status").GetString().Should().Be("DONE");
+            await Task.Delay(3000); // the end of this run, whichever worker of the test host has it
+        }
+        finally
+        {
+            await stack.SqlAsync($"DROP TRIGGER twice_{tag} ON compliance.data_exports; DROP FUNCTION compliance.twice_{tag}();");
+        }
+
+        ((await s3.ListObjectsV2Async(new Amazon.S3.Model.ListObjectsV2Request { BucketName = "bm-exports", Prefix = $"x/{tenant:N}/{export:N}/" })).S3Objects ?? [])
+            .Should().NotBeEmpty("the export can still be downloaded");
+    }
+
+    [Fact]
     public async Task A_rule_whose_words_look_for_nothing_or_that_says_me_deletes_nothing()
     {
         // BUG-571: "***" (or an emoji) matched every message; BUG-572: an organisation has no "me", so "-from:me" did as well.

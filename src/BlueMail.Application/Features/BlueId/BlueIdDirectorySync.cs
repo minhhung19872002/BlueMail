@@ -190,7 +190,7 @@ public sealed class BlueIdDirectorySync(BlueMailDbContext db, BlueIdDirectoryMir
 
         async Task TakeAsync(JsonElement item)
         {
-            switch (await ApplyAsync(tid, tenantId, item, ct))
+            switch (await ApplyAsync(tid, tenantId, state, item, ct))
             {
                 case Applied.Person: people++; break;
                 case Applied.Removed: removed++; break;
@@ -440,6 +440,7 @@ public sealed class BlueIdDirectorySync(BlueMailDbContext db, BlueIdDirectoryMir
                 continue;
             }
 
+            everyone = [.. await InCopyAsync(tenantId, everyone, ct)];
             var rows = await db.GroupMembers.IgnoreQueryFilters().Where(m => m.GroupId == group.Id && m.UserId != null && m.DeletedAt == null).ToListAsync(ct);
             foreach (var left in rows.Where(m => m.ViaNestedGroup && !everyone.Contains(m.UserId!.Value)))
             {
@@ -535,7 +536,7 @@ public sealed class BlueIdDirectorySync(BlueMailDbContext db, BlueIdDirectoryMir
             nested.UnionWith(Members(delta, "added", "group"));
             nested.ExceptWith(Members(delta, "removed", "group"));
             group.BlueIdNestedGroups = [.. nested.Order(StringComparer.Ordinal)];
-            foreach (var who in Members(delta, "added", "user").Select(BlueIdKeys.Of))
+            foreach (var who in await InCopyAsync(tenantId, Members(delta, "added", "user").Select(BlueIdKeys.Of), ct))
             {
                 if (members.FirstOrDefault(m => m.UserId == who) is { } had)
                 {
@@ -570,6 +571,16 @@ public sealed class BlueIdDirectorySync(BlueMailDbContext db, BlueIdDirectoryMir
         }
 
         return true;
+    }
+
+    /// <summary>
+    /// Those of these people the copy has. Guests (D52), shared mailboxes and rooms are in groups too and have no row of a person: one of
+    /// them made the whole group fail at every round, and one in a nested group ended the tenant's round.
+    /// </summary>
+    private async Task<List<Guid>> InCopyAsync(Guid tenantId, IEnumerable<Guid> people, CancellationToken ct)
+    {
+        var ids = people.Distinct().ToList();
+        return ids.Count == 0 ? ids : await db.Users.IgnoreQueryFilters().Where(u => u.TenantId == tenantId && ids.Contains(u.Id)).Select(u => u.Id).ToListAsync(ct);
     }
 
     /// <summary>BlueID ids of one type (user or group) in a membersDelta list (contract 8.4 member objects).</summary>
@@ -628,7 +639,7 @@ public sealed class BlueIdDirectorySync(BlueMailDbContext db, BlueIdDirectoryMir
         return gone.Count;
     }
 
-    private async Task<Applied> ApplyAsync(string tid, Guid tenantId, JsonElement u, CancellationToken ct)
+    private async Task<Applied> ApplyAsync(string tid, Guid tenantId, BlueIdSyncState state, JsonElement u, CancellationToken ct)
     {
         var sub = u.GetProperty("id").GetString()!;
         var userId = BlueIdKeys.Of(sub);
@@ -681,6 +692,12 @@ public sealed class BlueIdDirectorySync(BlueMailDbContext db, BlueIdDirectoryMir
         await mirror.EnsureUserAsync(new BlueIdPerson(sub, tid, email, Str(u, "displayName") ?? email, Str(u, "locale"), Str(u, "timeZone"), licensed), ct);
 
         var user = await db.Users.IgnoreQueryFilters().FirstAsync(x => x.Id == userId, ct);
+        if (!user.BlueIdListed)
+        {
+            // Groups that named them before they were in the copy (a guest who became a member) name them again only in a full round.
+            state.GroupsDeltaToken = null; // saved with the person
+        }
+
         user.BlueIdListed = true;
         Guid? unit = Str(u, "orgUnitId") is { } ou ? BlueIdKeys.Of(ou) : null;
         if (unit is { } x && !await db.OrgUnits.IgnoreQueryFilters().AnyAsync(o => o.Id == x && o.TenantId == tenantId && o.DeletedAt == null, ct))

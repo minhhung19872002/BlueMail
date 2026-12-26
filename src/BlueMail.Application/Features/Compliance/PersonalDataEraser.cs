@@ -103,8 +103,9 @@ public sealed class PersonalDataEraser(BlueMailDbContext db, PgMailStore store, 
 
         // The row stays as the key of the audit log and holds; what describes the person goes.
         await db.Users.IgnoreQueryFilters().Where(u => u.Id == userId)
-            .ExecuteUpdateAsync(u => u.SetProperty(x => x.DisplayName, "").SetProperty(x => x.Locale, (string?)null)
-                .SetProperty(x => x.TimeZone, (string?)null), ct);
+            .ExecuteUpdateAsync(u => u.SetProperty(x => x.DisplayName, "").SetProperty(x => x.GivenName, (string?)null).SetProperty(x => x.FamilyName, (string?)null)
+                .SetProperty(x => x.Locale, (string?)null).SetProperty(x => x.TimeZone, (string?)null).SetProperty(x => x.RegionalSettingsChosenAt, (DateTimeOffset?)null)
+                .SetProperty(x => x.HourCycle, (string?)null).SetProperty(x => x.WeekStart, (int?)null).SetProperty(x => x.ManagerSub, (string?)null), ct);
 
         log.LogInformation("Erased the data of user {UserId}: {Messages} messages removed, {Kept} of the mailbox still kept by holds or retention, {Rows} other rows",
             userId, messages, kept, rows);

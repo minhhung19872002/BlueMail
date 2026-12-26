@@ -1562,6 +1562,36 @@ public class CalendarTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task A_guest_or_organizer_who_cannot_get_the_mail_is_named_to_the_one_who_sent_it()
+    {
+        using var lucas = await Client("lucas@acme.test");
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        var gone = $"nobody-{tag}@acme.test"; // our domain, nobody there: the meeting was saved and no one was told
+        var start = new DateTimeOffset(2027, 11, 2, 9, 0, 0, TimeSpan.Zero);
+        var id = (await Data(await lucas.PostAsJsonAsync("/api/v1/calendar/events", new
+        {
+            summary = "Gone " + tag, start, end = start.AddHours(1), allDay = false, timeZone = "UTC",
+            attendees = new[] { new { name = (string?)null, address = "sofia@acme.test" }, new { name = (string?)null, address = gone } },
+        }))).GetProperty("id").GetGuid();
+        async Task<string> Notice()
+        {
+            var notice = await LatestMessage(lucas, "Delivery Status Notification (Failure)");
+            return await (await lucas.GetAsync($"/api/v1/mail/messages/{notice}/original")).Content.ReadAsStringAsync();
+        }
+
+        (await Notice()).Should().Contain(gone).And.Contain("5.1.1").And.NotContain("sofia@acme.test");
+
+        // A guest who brings somebody: the organizer who left does not hear of it, and the guest is told so.
+        await using var scope = stack.ApiScope();
+        var db = scope.ServiceProvider.GetRequiredService<BlueMailDbContext>();
+        var left = $"left-{tag}@acme.test";
+        await db.CalendarItems.IgnoreQueryFilters().Where(x => x.Id == id)
+            .ExecuteUpdateAsync(x => x.SetProperty(e => e.IsOrganizer, false).SetProperty(e => e.OrganizerEmail, left));
+        await Data(await lucas.PostAsJsonAsync($"/api/v1/calendar/events/{id}/forward", new { addresses = new[] { "jonas@acme.test" } }));
+        (await Notice()).Should().Contain(left).And.NotContain(gone);
+    }
+
+    [Fact]
     public async Task Forwarding_a_meeting_as_a_guest_invites_them_and_tells_the_organizer()
     {
         using var lucas = await Client("lucas@acme.test");

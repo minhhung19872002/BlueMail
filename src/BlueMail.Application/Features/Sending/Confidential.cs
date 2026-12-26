@@ -201,8 +201,11 @@ public sealed class ConfidentialService(IServiceProvider sp, BlueMailDbContext d
             ExtraHeaders = [("Auto-Submitted", "auto-generated")],
         }.ToBytes();
         var domain = msg.FromAddress[(msg.FromAddress.LastIndexOf('@') + 1)..];
-        await systemMail.SendAsync(msg.TenantId, msg.SenderUserId, msg.FromAddress, rcpt.Address, await systemMail.SignAsync(msg.TenantId, domain, mail, ct),
-            notification: false, locale, id, ct);
+        if (!await systemMail.SendAsync(msg.TenantId, msg.SenderUserId, msg.FromAddress, rcpt.Address, await systemMail.SignAsync(msg.TenantId, domain, mail, ct),
+                notification: false, locale, id, ct))
+        {
+            throw AppException.Conflict("confidential_code_not_sent"); // the reader waited for a code that never came
+        }
     }
 
     /// <summary>

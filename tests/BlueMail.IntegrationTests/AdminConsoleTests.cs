@@ -1134,4 +1134,62 @@ public class AdminConsoleTests(StackFixture stack)
             .EnsureSuccessStatusCode();
         (await platform.PutAsJsonAsync($"/api/v1/admin/tenants/{bm}", body with { suspendTemporary = true })).EnsureSuccessStatusCode();
     }
+
+    [Fact]
+    public async Task A_catch_all_works_with_every_address_the_console_accepts_for_it()
+    {
+        // An address of an alias domain or "lan+lost@" was accepted, and mail to unknown addresses was refused all the same.
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        var (domain, alias) = ($"hung-{tag}.test", $"hungphu-{tag}.test");
+        using var admin = await Client("lan@bluemail.test");
+        var tenant = (await Data(await admin.GetAsync("/api/v1/me"))).GetProperty("tenantId").GetGuid();
+        var id = (await Data(await admin.PostAsJsonAsync("/api/v1/admin/domains", new { domain }))).GetGuid();
+        var aliasId = (await Data(await admin.PostAsJsonAsync("/api/v1/admin/domains", new { domain = alias, aliasOfDomainId = id }))).GetGuid();
+        await Db(db => db.Domains.IgnoreQueryFilters().Where(d => d.Id == id || d.Id == aliasId).ExecuteUpdateAsync(d => d.SetProperty(x => x.VerifiedAt, DateTimeOffset.UtcNow)));
+        await stack.SignInNewPersonAsync(tenant, $"thu.ky@{domain}");
+        var box = (await Resolve($"thu.ky@{domain}")).MailboxIds.Single();
+        Task<HttpResponseMessage> Set(Guid of, string target) => admin.PutAsJsonAsync($"/api/v1/admin/domains/{of}/catch-all", new { target });
+        foreach (var target in new[] { $"thu.ky@{domain}", $"thu.ky@{alias}", $"thu.ky+lac@{domain}" })
+        {
+            (await Set(id, target)).EnsureSuccessStatusCode();
+            (await Resolve($"nobody@{domain}")).Should().Match<ResolvedRecipient>(
+                r => r.Status == RecipientStatus.Ok && r.Kind == "catch-all" && r.Address == $"nobody@{domain}" && r.MailboxIds.Single() == box, target);
+        }
+
+        // Somebody's address, not one that only another catch-all takes.
+        (await Set(aliasId, $"thu.ky@{domain}")).EnsureSuccessStatusCode();
+        (await Set(id, $"nobody@{alias}")).StatusCode.Should().Be(HttpStatusCode.BadRequest);
+    }
+
+    [Fact]
+    public async Task A_member_writing_from_the_alias_domain_may_post_to_the_group()
+    {
+        // The alias domain counted as the organisation's, and its people as strangers.
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        var (domain, alias) = ($"to-{tag}.test", $"tophu-{tag}.test");
+        using var admin = await Client("lan@bluemail.test");
+        var tenant = (await Data(await admin.GetAsync("/api/v1/me"))).GetProperty("tenantId").GetGuid();
+        var id = (await Data(await admin.PostAsJsonAsync("/api/v1/admin/domains", new { domain }))).GetGuid();
+        var aliasId = (await Data(await admin.PostAsJsonAsync("/api/v1/admin/domains", new { domain = alias, aliasOfDomainId = id }))).GetGuid();
+        await Db(db => db.Domains.IgnoreQueryFilters().Where(d => d.Id == id || d.Id == aliasId).ExecuteUpdateAsync(d => d.SetProperty(x => x.VerifiedAt, DateTimeOffset.UtcNow)));
+        foreach (var who in new[] { "ha", "son", "tam" })
+        {
+            await stack.SignInNewPersonAsync(tenant, $"{who}@{domain}");
+        }
+
+        var gid = (await Data(await admin.PostAsJsonAsync("/api/v1/admin/groups", new
+        {
+            email = $"to-{tag}@bluemail.test", name = "Tổ", description = (string?)null, whoCanPost = "MEMBERS", allowExternal = false, moderated = true,
+        }))).GetGuid();
+        (await admin.PostAsJsonAsync($"/api/v1/admin/groups/{gid}/members", new { email = $"ha@{domain}", role = "MANAGER" })).EnsureSuccessStatusCode();
+        (await admin.PostAsJsonAsync($"/api/v1/admin/groups/{gid}/members", new { email = $"son@{domain}", role = "MEMBER" })).EnsureSuccessStatusCode();
+        await using var scope = stack.ApiScope();
+        var posting = scope.ServiceProvider.GetRequiredService<BlueMail.Application.Features.Admin.Directory.GroupPosting>();
+        foreach (var at in new[] { domain, alias })
+        {
+            (await posting.CheckAsync(tenant, gid, $"ha@{at}", default)).Should().Be(BlueMail.Application.Features.Admin.Directory.PostingDecision.Allow, at);
+            (await posting.CheckAsync(tenant, gid, $"Son@{at}", default)).Should().Be(BlueMail.Application.Features.Admin.Directory.PostingDecision.Moderate, at);
+            (await posting.CheckAsync(tenant, gid, $"tam@{at}", default)).Should().Be(BlueMail.Application.Features.Admin.Directory.PostingDecision.Refuse, at);
+        }
+    }
 }

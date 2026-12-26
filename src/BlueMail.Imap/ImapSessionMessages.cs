@@ -301,6 +301,11 @@ internal sealed partial class ImapSession
                 {
                     items.Add(new FetchItem("FLAGS")); // RFC 3501 6.4.5: the \Seen change is reported
                 }
+
+                if (_condstore && items.All(i => i.Name != "UID"))
+                {
+                    items.Insert(0, new FetchItem("UID")); // and with CONDSTORE under its UID (RFC 7162 3.2.4)
+                }
             }
         }
 
@@ -563,9 +568,15 @@ internal sealed partial class ImapSession
                 }
 
                 _sel.Rows[seq - 1] = f;
+                // With CONDSTORE every answer to a STORE has the UID and the new mod-sequence, a silent one too (RFC 7162 3.2.4, example 14).
+                var id = uid || _condstore ? $"UID {f.Uid} " : "";
                 if (!silent || unchangedSince is not null || !SameFlags(f, After(row, change)))
                 {
-                    _w.Line($"* {seq} FETCH ({(uid ? $"UID {f.Uid} " : "")}FLAGS ({Flags(f)}){(_condstore ? $" MODSEQ ({f.Modseq})" : "")})");
+                    _w.Line($"* {seq} FETCH ({id}FLAGS ({Flags(f)}){(_condstore ? $" MODSEQ ({f.Modseq})" : "")})");
+                }
+                else if (_condstore && f.Modseq != row.Modseq)
+                {
+                    _w.Line($"* {seq} FETCH ({id}MODSEQ ({f.Modseq}))");
                 }
             }
         }

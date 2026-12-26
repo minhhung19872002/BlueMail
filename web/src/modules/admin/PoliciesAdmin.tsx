@@ -93,7 +93,7 @@ function RoutingRules() {
   const save = async () => {
     const v = await form.validateFields();
     try {
-      await adminApi.saveRoutingRule({ ...v, id: editing?.id ?? null });
+      await adminApi.saveRoutingRule({ ...v, id: editing?.id || null });
       setEditing(null);
       await refresh();
     } catch (e) {

@@ -246,8 +246,8 @@ public sealed class OutgoingDispatcher(IServiceScopeFactory scopes, BmSettings s
                         }
 
                         await sp.GetRequiredService<Admin.Directory.GroupPosting>().HoldAsync(r.TenantId, message, o.FromAddress, o.FromAddress, state.Subject,
-                            r.MailboxIds.ToList(), ct, outside: outside);
-                        await LogAsync(db, o, rcpt, message.Length, MailDirection.Internal, MailLogStatus.Quarantined, "250 2.0.0 held for the group's moderator", ct);
+                            r.MailboxIds.ToList(), ct, outside: outside,
+                            logRow: LogRow(o.TenantId, o.RfcMessageId, o.FromAddress, rcpt, message.Length, MailDirection.Internal, MailLogStatus.Quarantined, "250 2.0.0 held for the group's moderator"));
                     }
 
                     break;
@@ -272,8 +272,8 @@ public sealed class OutgoingDispatcher(IServiceScopeFactory scopes, BmSettings s
                         }
 
                         await sp.GetRequiredService<Admin.Directory.GroupPosting>().HoldAsync(r.TenantId, message, o.FromAddress, o.FromAddress, state.Subject,
-                            verdict.Mailboxes.ToList(), ct, reason: OtherTenantInbound.RoutingReason, outside: outside);
-                        await LogAsync(db, o, rcpt, message.Length, MailDirection.Internal, MailLogStatus.Quarantined, "250 2.0.0 held by the recipient's organisation", ct);
+                            verdict.Mailboxes.ToList(), ct, reason: OtherTenantInbound.RoutingReason, outside: outside,
+                            logRow: LogRow(o.TenantId, o.RfcMessageId, o.FromAddress, rcpt, message.Length, MailDirection.Internal, MailLogStatus.Quarantined, "250 2.0.0 held by the recipient's organisation"));
                         break;
                     }
 
@@ -562,11 +562,13 @@ public sealed class OutgoingDispatcher(IServiceScopeFactory scopes, BmSettings s
     internal static async Task LogAsync(BlueMailDbContext db, Guid tenant, string rfcMessageId, string from, string rcpt, long size, MailDirection dir, MailLogStatus status,
         string response, CancellationToken ct)
     {
-        db.MailLog.Add(new MailLogEntry
-        {
-            TenantId = tenant, Direction = dir, RfcMessageId = rfcMessageId.Trim('<', '>'), EnvelopeFrom = from, Rcpt = rcpt, Size = size,
-            Status = status, SmtpResponse = response, OccurredAt = DateTimeOffset.UtcNow,
-        });
+        db.MailLog.Add(LogRow(tenant, rfcMessageId, from, rcpt, size, dir, status, response));
         await db.SaveChangesAsync(ct);
     }
+
+    private static MailLogEntry LogRow(Guid tenant, string rfcMessageId, string from, string rcpt, long size, MailDirection dir, MailLogStatus status, string response) => new()
+    {
+        TenantId = tenant, Direction = dir, RfcMessageId = rfcMessageId.Trim('<', '>'), EnvelopeFrom = from, Rcpt = rcpt, Size = size,
+        Status = status, SmtpResponse = response, OccurredAt = DateTimeOffset.UtcNow,
+    };
 }

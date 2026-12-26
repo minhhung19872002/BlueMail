@@ -865,6 +865,26 @@ public partial class RulesTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task The_list_of_filters_says_which_one_is_skipped_because_its_condition_cannot_be_read()
+    {
+        // Saved when "OR a" in braces was still taken: no mail met it any more, and only the server's log said so.
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        using var api = await Client("tuan@bluemail.test");
+        var id = (await Data(await api.PostAsJsonAsync("/api/v1/mail/filters", new { criteria = "keep" + tag, actions = new { star = true } }))).GetGuid();
+        async Task<string?> Problem() => (await Data(await api.GetAsync("/api/v1/mail/filters"))).EnumerateArray().Single(f => f.GetProperty("id").GetGuid() == id).GetProperty("problem").GetString();
+        try
+        {
+            (await Problem()).Should().BeNull();
+            await Db(db => db.Filters.IgnoreQueryFilters().Where(f => f.Id == id).ExecuteUpdateAsync(f => f.SetProperty(x => x.Criteria, "{OR keep" + tag + "}")));
+            (await Problem()).Should().Be("dangling_or");
+        }
+        finally
+        {
+            await api.DeleteAsync($"/api/v1/mail/filters/{id}");
+        }
+    }
+
+    [Fact]
     public async Task Never_spam_does_not_undo_what_a_filter_before_it_did()
     {
         // "Never send to Spam" put the mail in the Inbox and a second category on it, after the first filter had said otherwise.

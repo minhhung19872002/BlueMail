@@ -331,24 +331,22 @@ public sealed partial class PgMailStore
             foreach (var label in add)
             {
                 // Messages not yet in the label get consecutive new UIDs (RFC 3501: UIDs strictly ascending per folder).
-                var missing = new List<Guid>();
-                // New UIDs follow the caller's order (IMAP COPY keeps the source order, RFC 3501 6.4.7).
-                var inOrder = ids.Where(id => Array.IndexOf(target, id) >= 0).ToArray();
-                await using (var cmd = new NpgsqlCommand("""
-                    SELECT u.m FROM unnest(@ids) WITH ORDINALITY AS u(m, ord)
-                    WHERE NOT EXISTS (SELECT 1 FROM mail.message_labels ml WHERE ml.tenant_id = @t AND ml.message_id = u.m AND ml.label_id = @l)
-                    ORDER BY u.ord
-                    """, c, t))
+                // Which are in it is asked in one go: as a join, PostgreSQL may compare every message with every one of a folder that just grew.
+                var absent = target.ToHashSet();
+                await using (var cmd = new NpgsqlCommand("SELECT message_id FROM mail.message_labels WHERE tenant_id = @t AND label_id = @l AND message_id = ANY(@ids)", c, t))
                 {
-                    cmd.Parameters.AddWithValue("ids", inOrder);
+                    cmd.Parameters.AddWithValue("ids", target);
                     cmd.Parameters.AddWithValue("t", access.TenantId);
                     cmd.Parameters.AddWithValue("l", label);
                     await using var rd = await cmd.ExecuteReaderAsync(ct);
                     while (await rd.ReadAsync(ct))
                     {
-                        missing.Add(rd.GetGuid(0));
+                        absent.Remove(rd.GetGuid(0));
                     }
                 }
+
+                // New UIDs follow the caller's order (IMAP COPY keeps the source order, RFC 3501 6.4.7).
+                var missing = ids.Where(absent.Remove).ToList();
 
                 if (missing.Count == 0)
                 {
