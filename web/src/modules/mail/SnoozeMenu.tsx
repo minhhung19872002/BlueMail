@@ -19,7 +19,7 @@ export function SnoozeMenu({ onSnooze, trigger }: { onSnooze: (until: Date) => v
 
   return (
     <>
-      <Dropdown trigger={["click"]} menu={{
+      <Dropdown trigger={["click"]} align={{ overflow: { shiftX: true, adjustY: true } }} menu={{
         items: [
           ...presets.map((p) => ({ key: p.key, label: <span className="bm-snooze-item"><span>{t(`snooze.${p.key}`)}</span><span className="bm-muted">{dateTime(p.at.toISOString(), fmt)}</span></span> })),
           { type: "divider" as const },
