@@ -534,6 +534,8 @@
     "templateName": "Tên mẫu",
     "templateSaved": "Đã lưu mẫu.",
     "editDraft": "Viết tiếp",
+    "draftElsewhere": "Thư nháp này được viết bằng chương trình thư khác hoặc do người khác viết nên không thể viết tiếp ở đây.",
+    "draftElsewhereCopy": "Chọn “{action}” trong menu Thêm của thư để mở một bản sao và viết tiếp.",
     "discard": "Huỷ thư nháp",
     "discarded": "Đã huỷ thư nháp.",
     "discardFailed": "Chưa xoá được thư nháp. Thư vẫn còn trong Thư nháp.",

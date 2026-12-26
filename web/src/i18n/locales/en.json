@@ -534,6 +534,8 @@
     "templateName": "Template name",
     "templateSaved": "Template saved.",
     "editDraft": "Continue writing",
+    "draftElsewhere": "This draft was written in another mail program or by somebody else, so it can't be continued here.",
+    "draftElsewhereCopy": "“{action}” in its More menu opens a copy to write on.",
     "discard": "Discard draft",
     "discarded": "Draft discarded.",
     "discardFailed": "The draft could not be deleted. It is still in Drafts.",

@@ -435,6 +435,12 @@ function MessageItem({ m, open, toggle, inSpam, unfinished, fromHere, onlyOne, o
   const sender = msg.from?.address;
   const startCompose = (mode: "reply" | "replyAll" | "forward" | "forwardAttachment") =>
     void composeApi.fromMessage(msg.id, mode).then((initial) => openCompose({ initial }), () => void message.error(t("errors.actionFailed")));
+  const continueDraft = () => void composeApi.byMessage(msg.id).then((d) => openCompose({ draftId: d.id }), (e) => {
+    // Written over IMAP or by a colleague in a shared mailbox: there is no compose window's draft behind it, and trying again never helps.
+    if (e instanceof ApiError && e.code === "draft_not_found") {
+      void message.info([t("compose.draftElsewhere"), ...(holds(mine, sender) ? [t("compose.draftElsewhereCopy", { action: t("mail.resend") })] : [])].join(" "), 8);
+    } else void message.error(t("errors.actionFailed"));
+  });
   const more: MenuProps = {
     items: [
       // Per-message actions like Outlook's "..." on a message in a conversation.
@@ -647,7 +653,7 @@ function MessageItem({ m, open, toggle, inSpam, unfinished, fromHere, onlyOne, o
       {msg.rfcMessageId && holds(mine, sender) && <ConfidentialBanner rfcMessageId={msg.rfcMessageId} />}
       {unfinished ? (
         <Space className="bm-reply-bar">
-          <Button icon={<EditOutlined />} onClick={() => void composeApi.byMessage(msg.id).then((d) => openCompose({ draftId: d.id }), () => void message.error(t("errors.actionFailed")))}>{t("compose.editDraft")}</Button>
+          <Button icon={<EditOutlined />} onClick={continueDraft}>{t("compose.editDraft")}</Button>
         </Space>
       ) : <ReplyBar messageId={msg.id} />}
       {original && <OriginalModal id={msg.id} onClose={() => setOriginal(false)} />}

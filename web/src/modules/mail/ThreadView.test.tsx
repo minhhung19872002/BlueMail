@@ -3,7 +3,7 @@ import { act as reactAct, fireEvent, render, screen, waitFor } from "@testing-li
 import { App } from "antd";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { api } from "../../api/client";
+import { api, ApiError } from "../../api/client";
 import type { LabelSummary, Me } from "../../api/types";
 import en from "../../i18n/locales/en.json";
 import { MeContext } from "../../session";
@@ -192,5 +192,15 @@ describe("ThreadView marks mail as read", () => {
     } finally {
       useMailbox.setState({ mailboxId: null });
     }
+  }, 30_000);
+
+  it("says why a draft of another mail program cannot be continued, and how to get a copy of it", async () => {
+    const draft = message("m1", true, ["DRAFTS"]);
+    Object.assign(draft.message, { draft: true, from: { name: "Me", address: "me@x.test" } });
+    await open("NEVER", [draft]);
+    vi.spyOn(composeApi, "byMessage").mockRejectedValue(new ApiError(404, "draft_not_found", "Draft not found."));
+    fireEvent.click(await screen.findByText(en.compose.editDraft));
+    await screen.findByText(`${en.compose.draftElsewhere} ${en.compose.draftElsewhereCopy.replace("{action}", en.mail.resend)}`);
+    expect(screen.queryByText(en.errors.actionFailed)).toBeNull();
   }, 30_000);
 });
