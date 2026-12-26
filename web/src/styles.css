@@ -219,7 +219,9 @@ body { background: var(--bm-bg); color: var(--bm-text); }
 .bm-subject { border-block-end: 1px solid var(--bm-border) !important; border-radius: 0 !important; padding-inline: 0 !important; }
 .bm-editor-wrap { flex: 1; display: flex; flex-direction: column; min-block-size: 0; }
 .bm-editor { min-block-size: 220px; max-block-size: 50vh; overflow: auto; padding: 12px; outline: none; overflow-wrap: anywhere; }
-.bm-compose-max .bm-editor { max-block-size: none; flex: 1; }
+/* A window of fixed size: the text takes the room there is and scrolls in it (its box is inside one of the editor's own). */
+.bm-compose-max .bm-editor-wrap > div:has(> .bm-editor) { flex: 1; min-block-size: 0; display: flex; flex-direction: column; }
+.bm-compose-max .bm-editor { max-block-size: none; min-block-size: 0; flex: 1; }
 .bm-editor p.is-editor-empty:first-child::before { content: attr(data-placeholder); color: var(--bm-textMuted); float: inline-start; block-size: 0; pointer-events: none; }
 .bm-editor blockquote { margin-inline: 0.8ex 0; border-inline-start: 2px solid var(--bm-border); padding-inline-start: 1ex; color: var(--bm-textMuted); }
 .bm-editor img { max-inline-size: 100%; }
