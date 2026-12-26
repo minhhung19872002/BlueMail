@@ -474,6 +474,59 @@ public sealed class MxDeliveryTests(StackFixture stack)
         }
     }
 
+    [Theory]
+    [InlineData("reject", "failed", "5.1.1")]
+    [InlineData("quarantine", "failed", "5.1.1")]
+    [InlineData("reject", "delivered", "2.0.0")]
+    public async Task An_unsigned_report_to_our_return_path_counts_and_the_sender_is_told_in_our_words(string policy, string action, string status)
+    {
+        // BUG-1025: mail servers seldom sign the reports they make; from a domain with p=reject the MX refused them, and the sender never
+        // learned that their mail had come back. What a stranger wrote in one is still not shown (BUG-362).
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        var rcpt = $"gone-{tag}@partner.test";
+        var (tenant, user, mailbox) = await Db(db => db.Mailboxes.IgnoreQueryFilters()
+            .Join(db.Users.IgnoreQueryFilters().Where(u => u.PrimaryEmail == "mei@bluemail.test"), m => m.OwnerId, u => u.Id, (m, u) => new ValueTuple<Guid, Guid, Guid>(m.TenantId, u.Id, m.Id)).SingleAsync());
+        var sent = new BlueMail.Domain.Mail.OutboundMessage
+        {
+            Id = Guid.CreateVersion7(), TenantId = tenant, SenderUserId = user, BlobSha256 = new byte[32], Size = 100, EnvelopeFrom = "mei@bluemail.test",
+            RfcMessageId = $"sent-{tag}@bluemail.test", NotifySuccess = true, CreatedAt = DateTimeOffset.UtcNow,
+        };
+        await Db(async db =>
+        {
+            db.OutboundMessages.Add(sent);
+            db.OutboundRecipients.Add(new BlueMail.Domain.Mail.OutboundRecipient
+            {
+                TenantId = tenant, OutboundMessageId = sent.Id, Rcpt = rcpt, Domain = "partner.test", Status = BlueMail.Domain.Mail.RecipientDeliveryStatus.Delivered,
+                NextAttemptAt = DateTimeOffset.UtcNow,
+            });
+            return await db.SaveChangesAsync();
+        });
+        await using var udp = new FakeUdpDns();
+        udp.Txt["_dmarc.partner.test"] = $"v=DMARC1; p={policy}";
+        var dns = new DnsClient(new DnsClientOptions { Servers = [udp.EndPoint], Timeout = TimeSpan.FromSeconds(2), Attempts = 2 });
+        var path = stack.Api.Services.GetRequiredService<BlueMail.Application.Features.Sending.Verp>().Encode(sent.Id, "bluemail.test", "partner.test");
+        var report = $"From: MAILER-DAEMON@partner.test\nTo: {path}\nSubject: Click here {tag}\nMessage-ID: <r-{tag}@partner.test>\nDate: {DateTimeOffset.UtcNow:r}\n" +
+            "MIME-Version: 1.0\nContent-Type: multipart/report; report-type=delivery-status; boundary=\"b\"\n\n--b\nContent-Type: text/plain\n\nhttp://evil.test\n" +
+            $"--b\nContent-Type: message/delivery-status\n\nReporting-MTA: dns; mx.partner.test\n\nFinal-Recipient: rfc822; {rcpt}\nAction: {action}\nStatus: {status}\n" +
+            "Diagnostic-Code: smtp; see http://evil.test\n--b--\n";
+
+        // The same from an address is mail like any other, and so is one that also goes to a person.
+        if (policy == "reject")
+        {
+            (await SendAsync(dns, report, [path], "x@partner.test")).Code.Should().Be(550);
+            (await SendAsync(dns, report, [path, "mei@bluemail.test"], "")).Code.Should().Be(550);
+        }
+
+        (await SendAsync(dns, report, [path], "")).Code.Should().Be(250);
+
+        var notice = await Db(db => db.Messages.IgnoreQueryFilters().AsNoTracking().Where(m => m.MailboxId == mailbox && m.InReplyTo == sent.RfcMessageId).SingleAsync());
+        notice.Subject.Should().Be(action == "failed" ? "Delivery Status Notification (Failure)" : "Delivery Status Notification (Success)");
+        notice.Snippet.Should().NotContain("evil.test");
+        (await Db(db => db.Messages.IgnoreQueryFilters().CountAsync(m => m.MailboxId == mailbox && m.Subject == "Click here " + tag))).Should().Be(0, "a stranger's words are not shown");
+        (await Db(db => db.OutboundRecipients.IgnoreQueryFilters().Where(r => r.OutboundMessageId == sent.Id).Select(r => r.Status).SingleAsync()))
+            .Should().Be(action == "failed" ? BlueMail.Domain.Mail.RecipientDeliveryStatus.Bounced : BlueMail.Domain.Mail.RecipientDeliveryStatus.Delivered);
+    }
+
     [Fact]
     public async Task A_block_list_the_organisation_switched_is_there_once_and_its_own_switch_counts()
     {

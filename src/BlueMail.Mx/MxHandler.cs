@@ -327,7 +327,11 @@ public sealed class MxHandler(
 
         // DMARC reject policy: refuse in session. A valid ARC chain from a forwarder does not override it here;
         // trusted-forwarder overrides are a tenant setting (Phase 7).
-        if (dmarc.Result == DmarcResult.Fail && dmarc.Disposition == DmarcPolicy.Reject)
+        // Not a report to our own return paths, from the null sender: mail servers seldom sign the bounces they make, so the sender
+        // never learned of a refusal by a domain with p=reject (BUG-1025). It counts; its text is not shown (FeedbackProcessor).
+        var returned = session.From is { IsNull: true } && session.Recipients.Count > 0
+            && session.Recipients.All(rc => _feedback.TryGetValue(rc.Address, out var path) && path is not null);
+        if (dmarc.Result == DmarcResult.Fail && dmarc.Disposition == DmarcPolicy.Reject && !returned)
         {
             var reject = new SmtpReply(550, "5.7.1", "Rejected by DMARC policy of " + dmarc.PolicyDomain);
             await LogAllAsync(scope, session, msgId, message.Length, MailLogStatus.Rejected, reject, null, auth, ct);
@@ -414,7 +418,8 @@ public sealed class MxHandler(
             var processor = scope.ServiceProvider.GetRequiredService<Application.Features.Sending.FeedbackProcessor>();
             foreach (var queued in _feedback.Values.Distinct())
             {
-                await processor.HandleAsync(report, queued, authenticated, ct, JsonSerializer.Serialize(auth), statuses);
+                await processor.HandleAsync(report, queued, authenticated, ct, JsonSerializer.Serialize(auth), statuses,
+                    contentRefused: dmarc.Result == DmarcResult.Fail && dmarc.Disposition != DmarcPolicy.None);
             }
         }
 

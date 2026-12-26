@@ -5,16 +5,6 @@ test("delivery receipt: the sender gets a success report", async ({ page }) => {
   test.skip(isPhone(page), "same compose window on phones");
   const subject = `Xác nhận chuyển ${tag()}`;
   await signIn(page, "emma.smith@bluemail.test");
-  // How many remote success reports hoa has now (the new one is counted below).
-  const reports = async () => {
-    await page.goto(`/mail/search?q=${encodeURIComponent('subject:"Successful Mail Delivery Report"')}`);
-    const range = page.getByText(/^\d+–\d+ trên [\d.]+$/);
-    // An empty result shows no range: wait for either the range or the empty list.
-    await range.or(page.locator(".bm-empty")).first().waitFor({ timeout: 15_000 });
-    if (!(await range.first().isVisible())) return 0;
-    return Number((await range.first().innerText()).split("trên ")[1]!.replace(/\./g, ""));
-  };
-  const before = await reports();
   await openCompose(page);
   const to = page.getByRole("combobox", { name: "Tới" });
   for (const a of ["minh.jensen@bluemail.test", "nguon@doitac.test"]) {
@@ -41,6 +31,10 @@ test("delivery receipt: the sender gets a success report", async ({ page }) => {
   await expect(page.getByText("minh.jensen@bluemail.test: 250 2.0.0 delivered to the mailbox").first()).toBeVisible();
   await page.screenshot({ path: `out/delivery-receipt-${page.viewportSize()?.width}.png` });
 
-  // doitac.test's Postfix was asked with NOTIFY=SUCCESS: its own report reaches the Inbox through the VERP return path.
-  await expect.poll(reports, { timeout: 90_000, intervals: [3_000] }).toBeGreaterThan(before);
+  // doitac.test's Postfix was asked with NOTIFY=SUCCESS. Its report reaches the return path unsigned from a p=reject domain: BlueMail
+  // tells the sender in its own words (BUG-1025).
+  await expect(async () => {
+    await page.goto(`/mail/search?q=${encodeURIComponent(`subject:"Delivery Status Notification (Success)" "${subject}" "reported by the mail server of doitac.test"`)}`);
+    await expect(page.locator(".bm-conv-main").first()).toBeVisible({ timeout: 3_000 });
+  }).toPass({ timeout: 90_000, intervals: [3_000] });
 });

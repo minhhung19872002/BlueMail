@@ -301,9 +301,11 @@ public sealed class FeedbackProcessor(IServiceProvider sp, BlueMailDbContext db,
     /// <summary>
     /// As above; <paramref name="authenticatedDomains"/>: the domains the report message itself is authenticated for (DKIM pass,
     /// SPF pass of the envelope sender). A report to the feedback address speaks only for recipients of those domains.
+    /// <paramref name="contentRefused"/>: the policy of the report's From domain refuses it; what it says of our message counts, its text
+    /// is shown to nobody.
     /// </summary>
     public async Task<int> HandleAsync(byte[] raw, VerpTarget? target, IReadOnlyCollection<string> authenticatedDomains, CancellationToken ct,
-        string? authResultsJson = null, IReadOnlyDictionary<string, BlueMail.Domain.Mail.VirusStatus>? attachmentStatus = null)
+        string? authResultsJson = null, IReadOnlyDictionary<string, BlueMail.Domain.Mail.VirusStatus>? attachmentStatus = null, bool contentRefused = false)
     {
         var report = ReportParser.Parse(raw);
         OutboundMessage? msg = null;
@@ -400,7 +402,7 @@ public sealed class FeedbackProcessor(IServiceProvider sp, BlueMailDbContext db,
 
             if (recorded > 0)
             {
-                await DeliverToSenderAsync(msg, raw, authResultsJson, attachmentStatus, ct);
+                await TellAsync(report.Recipients.Where(r => told.Any(t => t.Rcpt.Equals(r.Address, StringComparison.OrdinalIgnoreCase))), DsnAction.Failed);
                 foreach (var row in told)
                 {
                     row.DsnSentAt ??= DateTimeOffset.UtcNow;
@@ -416,7 +418,7 @@ public sealed class FeedbackProcessor(IServiceProvider sp, BlueMailDbContext db,
                 // recipient it may speak for (BUG-362: any number of them went to the Inbox).
                 try
                 {
-                    await DeliverToSenderAsync(msg, raw, authResultsJson, attachmentStatus, ct);
+                    await TellAsync(report.Recipients.Where(r => r.Action is "delivered" or "relayed" or "expanded" && allowed.Contains(r.Address)), DsnAction.Delivered);
                 }
                 catch when (receipts.Length > 0)
                 {
@@ -434,6 +436,31 @@ public sealed class FeedbackProcessor(IServiceProvider sp, BlueMailDbContext db,
         }
 
         return recorded;
+
+        async Task TellAsync(IEnumerable<ReportRecipient> about, DsnAction action) => await (contentRefused
+            ? DeliverToSenderAsync(msg, await OwnNoticeAsync(msg, about, action, ct), null, null, ct, ours: true)
+            : DeliverToSenderAsync(msg, raw, authResultsJson, attachmentStatus, ct));
+    }
+
+    /// <summary>
+    /// Our own words for a report whose text may not be shown (BUG-1025): the recipients, which are ours, and the status code; nothing the
+    /// sender of the report wrote.
+    /// </summary>
+    private async Task<byte[]> OwnNoticeAsync(OutboundMessage msg, IEnumerable<ReportRecipient> about, DsnAction action, CancellationToken ct)
+    {
+        var host = sp.GetRequiredService<BlueMail.Infrastructure.Configuration.BmSettings>().MailHostname;
+        var subject = await db.Messages.IgnoreQueryFilters().Where(m => m.TenantId == msg.TenantId && m.RfcMessageId == msg.RfcMessageId
+                && db.Mailboxes.IgnoreQueryFilters().Any(b => b.Id == m.MailboxId && b.OwnerId == msg.SenderUserId))
+            .Select(m => m.Subject).FirstOrDefaultAsync(ct);
+        var now = DateTimeOffset.UtcNow;
+        var rcpts = about.DistinctBy(r => r.Address, StringComparer.OrdinalIgnoreCase).Select(r =>
+        {
+            var digits = r.Status.Split('.');
+            var status = digits.Length == 3 && digits.All(d => d.Length is > 0 and <= 3 && d.All(char.IsAsciiDigit)) ? r.Status : action == DsnAction.Failed ? "5.0.0" : "2.0.0";
+            return new DsnRecipient(r.Address, action, status, null, $"{status} reported by the mail server of {Verp.DomainOf(r.Address)}", now);
+        }).ToList();
+        return DsnBuilder.Build(host, msg.EnvelopeFrom, msg.SenderLocale, subject ?? "", msg.RfcMessageId,
+            msg.RfcMessageId is { } id ? $"Message-ID: <{id}>" : "", rcpts, msg.CreatedAt, $"dsn-r-{Guid.NewGuid():N}@{host}", now);
     }
 
     /// <summary>True when one of <paramref name="authenticated"/> is in the organisational domain of <paramref name="recipientDomain"/>.</summary>
@@ -496,7 +523,7 @@ public sealed class FeedbackProcessor(IServiceProvider sp, BlueMailDbContext db,
     /// keeps what the MX found ("{}" = nothing proven when there is nothing), never the "from inside" of no results (BUG-362).
     /// </summary>
     private async Task DeliverToSenderAsync(OutboundMessage msg, byte[] raw, string? authResultsJson,
-        IReadOnlyDictionary<string, BlueMail.Domain.Mail.VirusStatus>? attachmentStatus, CancellationToken ct)
+        IReadOnlyDictionary<string, BlueMail.Domain.Mail.VirusStatus>? attachmentStatus, CancellationToken ct, bool ours = false)
     {
         if (msg.SenderUserId is not { } user || msg.IsNotification)
         {
@@ -511,7 +538,7 @@ public sealed class FeedbackProcessor(IServiceProvider sp, BlueMailDbContext db,
         }
 
         await OutgoingDispatcher.DeliverRawAsync(sp.GetRequiredService<PgMailStore>(), msg.TenantId, raw,
-            new MailboxDelivery(mailbox.Value, [SystemLabels.Inbox, SystemLabels.CategoryUpdates]), ct, authResultsJson ?? "{}", attachmentStatus);
+            new MailboxDelivery(mailbox.Value, [SystemLabels.Inbox, SystemLabels.CategoryUpdates]), ct, ours ? null : authResultsJson ?? "{}", attachmentStatus);
     }
 
     private static string? Truncate(string? s, int max) => TextCut.At(s, max);
