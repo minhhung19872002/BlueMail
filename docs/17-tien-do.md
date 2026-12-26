@@ -20,6 +20,25 @@
 - Sau BUG-250..258: fuzz `smtp` 60 giây (seed 20261221), `imap` và `dkim` 90 giây (seed 20261222) sạch; interop DKIM với dkimpy 10/10.
 - Fuzz 17 đích × 240 giây với seed 20261221 sạch (2026-12-21, sau BUG-360..366, gồm MX đổi thứ tự feedback).
 - Fuzz 17 đích × 30 giây với seed 20261220 sạch (2026-12-20); e2e đủ bộ (trừ org-apps, migration-real) xanh ở 1366/375 px sau react-router 7.
+- BUG-832: bước nhanh không ghi đè thiết bị khác.
+- BUG-831: thư dài cuộn được khi phóng to cửa sổ.
+- BUG-830: nút soạn thư không đè lên thư đang viết.
+- BUG-829: cửa sổ chi tiết thư nằm gọn trong màn hình.
+- BUG-828: tiêu đề thư luôn thấy được cạnh nhãn dài.
+- BUG-827: tên tệp dài không làm tràn trang.
+- BUG-826: hẹn giờ gửi không nhận giờ đã qua.
+- BUG-825: menu hẹn giờ gửi không còn mục trùng.
+- BUG-824: Ctrl+Enter không thêm dòng vào thư.
+- BUG-823: tìm đúng chữ đã gõ.
+- BUG-822: phím tắt tác động đúng dòng vừa bấm.
+- BUG-821: phím tắt tác động đúng thư đã tích.
+- BUG-820: phím tắt không tác động thư phía sau hộp thoại.
+- BUG-819: trả lời không còn nhắm vào thư nháp của mình.
+- BUG-818: thư đang đọc không tự gập.
+- BUG-817: thư mới tự hiện lại sau khi máy ngủ.
+- BUG-816: thư chờ tự gửi khi máy chủ trở lại.
+- BUG-815: thư viết khi mất mạng gửi được sau khi nối lại.
+- BUG-814: hết cảnh báo thứ tự hook khi mở thư.
 - BUG-813: trang quản trị vừa màn hình điện thoại.
 - BUG-812: để trống giới hạn không còn thành không giới hạn.
 - BUG-811: đổi chiều quy tắc định tuyến lưu được.

@@ -47,4 +47,22 @@ describe("QuickStepsMenu", () => {
     await screen.findByText(en.quickSteps.done.replace("{name}", "Kept"));
     expect(post.mock.calls.map(([, b]) => (b as { action: string }).action)).toEqual(["addLabel"]);
   }, 30_000);
+
+  it("keeps a step another device added while the dialog was open", async () => {
+    const step = (id: string) => ({ id, name: id, actions: [{ action: "archive", labelId: null }] });
+    let stored = { quickSteps: [step("Here")], theme: "SYSTEM", density: "DEFAULT", readingPane: "RIGHT", textSize: "MEDIUM" };
+    vi.spyOn(api, "get").mockImplementation((async (path: string) => path.includes("settings") ? stored : { labels: [] }) as typeof api.get);
+    vi.spyOn(api, "patch").mockImplementation((async (_: string, b: object) => { stored = { ...stored, ...b }; return stored; }) as typeof api.patch);
+    const me = { email: "me@x.test", locale: "en", timeZone: "UTC", hourCycle: null, weekStart: 1, permissions: [], domains: [] } as unknown as Me;
+    render(<MemoryRouter><QueryClientProvider client={new QueryClient()}><App><MeContext.Provider value={me}>
+      <QuickStepsMenu rows={{ threadIds: ["t1"] } as never} labels={[]} onLeft={() => undefined} /></MeContext.Provider></App></QueryClientProvider></MemoryRouter>);
+    await waitFor(() => expect(api.get).toHaveBeenCalled());
+    fireEvent.click(screen.getByLabelText(en.quickSteps.title));
+    await screen.findByText("Here");
+    fireEvent.click(screen.getByText(en.quickSteps.manage));
+    fireEvent.change(await screen.findByDisplayValue("Here"), { target: { value: "Changed" } });
+    stored = { ...stored, quickSteps: [step("Here"), step("Phone")] };
+    fireEvent.click(document.querySelector<HTMLElement>(".ant-modal-footer .ant-btn-primary")!);
+    await waitFor(() => expect(stored.quickSteps.map((s) => s.name)).toEqual(["Changed", "Phone"]));
+  }, 30_000);
 });

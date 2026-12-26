@@ -86,6 +86,7 @@ function QuickStepsEditor({ steps, onClose }: { steps: QuickStep[]; onClose: () 
   const { message } = App.useApp();
   const save = useSaveSettings();
   const [draft, setDraft] = useState<QuickStep[]>(() => steps.map((s) => ({ ...s, actions: s.actions.map((a) => ({ ...a })) })));
+  const [opened] = useState(() => new Set(steps.map((s) => s.id)));
   const [busy, setBusy] = useState(false);
   // Quick steps are the person's, for the own mailbox's labels: with those of an open shared mailbox they worked nowhere else.
   const labels = useQuery(ownLabels);
@@ -100,7 +101,8 @@ function QuickStepsEditor({ steps, onClose }: { steps: QuickStep[]; onClose: () 
   const submit = async () => {
     setBusy(true);
     try {
-      await save({ quickSteps: draft.map((s) => ({ ...s, name: s.name.trim() })) });
+      // With those another device added since this dialog was opened.
+      await save((now) => ({ quickSteps: [...draft.map((s) => ({ ...s, name: s.name.trim() })), ...now.quickSteps.filter((s) => !opened.has(s.id))] }));
       message.success(t("quickSteps.saved"));
       onClose();
     } catch {
