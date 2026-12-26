@@ -137,9 +137,9 @@ const rruleDays = ["SU", "MO", "TU", "WE", "TH", "FR", "SA"];
 /**
  * An event RRULE (RFC 5545) as the recurrence dialog edits it, or null when it uses parts the dialog does not show
  * (BYMONTHDAY, BYMONTH, several ordinal days...): those rules are kept as they are.
- * The last day is that of the calendar's time zone ("UTC" for all-day events).
+ * The last day is that of the calendar's time zone ("UTC" for all-day events); `first` is one time of the series, in the event's own zone.
  */
-export function rruleToRepeat(rule: string | null, zone = "UTC"): RepeatRule | null {
+export function rruleToRepeat(rule: string | null, zone = "UTC", first?: SeriesTime): RepeatRule | null {
   if (!rule) return null;
   const r: RepeatRule = { unit: "DAILY", interval: 1, days: [], until: null, count: null, nth: null };
   let freq = "";
@@ -148,7 +148,7 @@ export function rruleToRepeat(rule: string | null, zone = "UTC"): RepeatRule | n
     if (key === "FREQ" && ["DAILY", "WEEKLY", "MONTHLY", "YEARLY"].includes(value)) freq = value;
     else if (key === "INTERVAL" && /^\d{1,2}$/.test(value) && Number(value) >= 1) r.interval = Number(value);
     else if (key === "COUNT" && /^\d{1,3}$/.test(value) && Number(value) >= 1) r.count = Number(value);
-    else if (key === "UNTIL" && /^\d{8}/.test(value)) r.until = lastDay(value, zone);
+    else if (key === "UNTIL" && /^\d{8}/.test(value)) r.until = lastDay(value, zone, first);
     else if (key === "BYDAY") {
       const items = value.split(",").map((v) => /^(-1|[1-4])?(SU|MO|TU|WE|TH|FR|SA)$/.exec(v));
       if (items.some((m) => !m)) return null;
@@ -163,18 +163,37 @@ export function rruleToRepeat(rule: string | null, zone = "UTC"): RepeatRule | n
   return r;
 }
 
-/** The day an UNTIL names; "T235959Z" is that day whatever the zone, as it was written before BUG-606. */
-function lastDay(until: string, zone: string): string {
+/** A time of the series and the zone the event was made in, which its times follow. */
+export interface SeriesTime { at: string; zone: string }
+
+/**
+ * The day an UNTIL names; "T235959Z" is that day whatever the zone, as it was written before BUG-606. The end of a day in the event's
+ * zone can be the next day here although the last meeting is not: with `first`, it is the day of the last time the series can have.
+ */
+function lastDay(until: string, zone: string, first?: SeriesTime): string {
   const day = `${until.slice(0, 4)}-${until.slice(4, 6)}-${until.slice(6, 8)}`;
   const time = /^T(\d{2})(\d{2})(\d{2})Z$/.exec(until.slice(8));
-  return time && time[0] !== "T235959Z" ? dayjs.utc(`${day}T${time[1]}:${time[2]}:${time[3]}Z`).tz(zone).format("YYYY-MM-DD") : day;
+  if (!time || time[0] === "T235959Z") return day;
+  const end = dayjs.utc(`${day}T${time[1]}:${time[2]}:${time[3]}Z`);
+  return (first && lastTime(end, first) || end).tz(zone).format("YYYY-MM-DD");
+}
+
+function lastTime(end: Dayjs, first: SeriesTime): Dayjs | null {
+  try {
+    const there = end.tz(first.zone);
+    const on = (d: Dayjs) => dayjs.tz(`${d.format("YYYY-MM-DD")}T${dayjs.utc(first.at).tz(first.zone).format("HH:mm:ss")}`, first.zone);
+    const last = on(there);
+    return last.isAfter(end) ? on(there.subtract(1, "day")) : last;
+  } catch {
+    return null; // a zone the browser does not know, from an imported event
+  }
 }
 
 const endOf = (day: string, zone: string) => dayjs.tz(`${day}T23:59:59`, zone).utc().format("YYYYMMDD[T]HHmmss[Z]");
 
 /** The rule with the same last day in another zone: an event that becomes an all-day one, or the other way round. */
-export const untilInZone = (rule: string, from: string, to: string): string =>
-  rule.replace(/UNTIL=(\d{8}[^;]*)/i, (_, until: string) => `UNTIL=${endOf(lastDay(until.toUpperCase(), from), to)}`);
+export const untilInZone = (rule: string, from: string, to: string, first?: SeriesTime): string =>
+  rule.replace(/UNTIL=(\d{8}[^;]*)/i, (_, until: string) => `UNTIL=${endOf(lastDay(until.toUpperCase(), from, first), to)}`);
 
 /**
  * Whether the rule ends before its first time on or after `start` (YYYY-MM-DD): the server lists no time of such a series at all,

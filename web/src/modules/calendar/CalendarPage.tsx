@@ -526,7 +526,8 @@ function EventEditor({ initial, tz, onClose }: { initial: EditorInit; tz: string
   // The rule made in the dialog: its last day is written when saving, for the calendar's zone or an all-day event (BUG-606).
   const [dialogRule, setDialogRule] = useState<RepeatRule | null>(null);
   const ruleZone = src?.allDay ? "UTC" : tz;
-  const customRule = dialogRule ?? rruleToRepeat(custom, ruleZone);
+  const seriesTime = src && !src.allDay ? { at: src.start, zone: src.timeZone } : undefined;
+  const customRule = dialogRule ?? rruleToRepeat(custom, ruleZone, seriesTime);
   const weekStart = useMe().weekStart ?? 1;
   const repeatLabel = useRepeatLabel();
   // Outlook "Room Finder": adding a room puts its address among the guests; it answers at once when the meeting is saved.
@@ -574,7 +575,7 @@ function EventEditor({ initial, tz, onClose }: { initial: EditorInit; tz: string
       allDay: v.allDay,
       timeZone: tz,
       recurrenceRule: v.repeat === "custom" && dialogRule ? repeatToRrule(dialogRule, v.allDay ? "UTC" : tz, weekStart)
-        : v.repeat === "custom" && custom && src && src.allDay !== v.allDay ? untilInZone(custom, ruleZone, v.allDay ? "UTC" : tz)
+        : v.repeat === "custom" && custom && src && src.allDay !== v.allDay ? untilInZone(custom, ruleZone, v.allDay ? "UTC" : tz, seriesTime)
           : ruleFor(v.repeat, custom ?? e?.recurrenceRule ?? null),
       attendees: v.guests.map((address) => ({ name: e?.attendees.find((a) => a.address === address)?.name ?? null, address: address.trim() })),
       reminderMinutes: v.reminder,

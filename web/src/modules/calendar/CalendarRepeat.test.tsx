@@ -21,13 +21,13 @@ const base = { id: "e1", uid: "e1", summary: "Audit", location: null, descriptio
   color: "blue", showAs: "BUSY", private: false };
 
 /** The editor of an event on Tuesday 12 January 2027, 10:00 in New York, opened on 26 December. */
-async function edit(more: Partial<typeof base> & { seriesStart?: string }, weekStart = 1) {
+async function edit(more: Partial<typeof base> & { seriesStart?: string }, weekStart = 1, timeZone = "America/New_York") {
   vi.useFakeTimers({ toFake: ["Date"], now: new Date(more.recurring ? "2027-01-12T12:00:00Z" : "2026-12-26T12:00:00Z") });
   const event = { ...base, ...more };
   vi.spyOn(api, "get").mockImplementation((async (path: string) => path === "/api/v1/me/settings" ? null
     : path.includes("/shares") ? { mine: [], withMe: [] } : /\/calendar\/events/.test(path) ? [event] : []) as typeof api.get);
   const put = vi.spyOn(api, "put").mockImplementation((async () => event) as typeof api.put);
-  const me = { email: "me@x.test", locale: "en", timeZone: "America/New_York", hourCycle: null, weekStart, permissions: [], domains: [] } as unknown as Me;
+  const me = { email: "me@x.test", locale: "en", timeZone, hourCycle: null, weekStart, permissions: [], domains: [] } as unknown as Me;
   render(<MemoryRouter><QueryClientProvider client={new QueryClient()}><App><MeContext.Provider value={me}><CalendarPage /></MeContext.Provider></App></QueryClientProvider></MemoryRouter>);
   fireEvent.click(await screen.findByText(en.calendar.views.month));
   if (!more.recurring) fireEvent.click(screen.getByLabelText(en.calendar.next));
@@ -74,6 +74,19 @@ describe("the end of a repeating event", () => {
     save();
     await waitFor(() => expect(put).toHaveBeenCalled());
     expect(rule(put)).toBe("FREQ=DAILY;UNTIL=20270115T235959Z");
+  }, 30_000);
+
+  it("is the day of the last meeting for somebody in another time zone than the one it was made in", async () => {
+    // Until the end of 15 January in New York. The last one, there at 10:00, is at 22:00 in Hanoi on the same day; the end of that day is on the 16th.
+    const recurring = { recurring: true, recurrenceRule: "FREQ=DAILY;UNTIL=20270116T045959Z" };
+    const put = await edit({ ...recurring, seriesStart: base.start }, 1, "Asia/Ho_Chi_Minh");
+    const dialogDay = async () => { await customRepeat(); return dialog()!.closest(".ant-modal")!.querySelector<HTMLInputElement>(".ant-picker input")!.value; };
+    expect(await dialogDay()).toBe("2027-01-15");
+    // Taken over unchanged it adds no meeting: 23:59 on the 15th in Hanoi, before the one of the 16th at 15:00 UTC.
+    dialogOk();
+    save();
+    await waitFor(() => expect(put).toHaveBeenCalled());
+    expect(rule(put)).toBe("FREQ=DAILY;UNTIL=20270115T165959Z");
   }, 30_000);
 });
 

@@ -165,6 +165,14 @@ describe("appointment recurrence dialog", () => {
     expect(rruleToRepeat("FREQ=DAILY;UNTIL=20261218", "America/Los_Angeles")?.until).toBe("2026-12-18");
   });
 
+  it("ends on the day of the last time, seen from another zone than the event's own", () => {
+    const until = (at: string, zone: string, rule = "FREQ=DAILY;UNTIL=20270116T045959Z") => rruleToRepeat(rule, "Asia/Ho_Chi_Minh", { at, zone })?.until;
+    expect(until("2027-01-12T15:00:00Z", "America/New_York"), "10:00 there, 22:00 here").toBe("2027-01-15");
+    expect(until("2027-01-13T01:00:00Z", "America/New_York"), "20:00 there, 08:00 the next day here").toBe("2027-01-16");
+    expect(until("2027-01-12T15:00:00Z", "America/New_York", "FREQ=DAILY;UNTIL=20270115T140000Z"), "before that day's own").toBe("2027-01-14");
+    expect(until("2027-01-12T15:00:00Z", "Eastern Standard Time"), "a zone the browser does not know").toBe("2027-01-16");
+  });
+
   it("leaves rules it cannot show to stay as they are", () => {
     for (const r of ["FREQ=MONTHLY;BYMONTHDAY=15", "FREQ=YEARLY;BYMONTH=3", "FREQ=MONTHLY;BYDAY=1MO,3MO", "FREQ=HOURLY", "FREQ=WEEKLY;BYSETPOS=1"]) {
       expect(rruleToRepeat(r)).toBeNull();
