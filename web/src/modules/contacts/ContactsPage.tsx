@@ -94,7 +94,6 @@ function ContactList({ other, favorites = false }: { other: boolean; favorites?:
     } catch (e) {
       fail(e);
     }
-    return false;
   };
 
   const merge = async () => {
@@ -145,7 +144,7 @@ function ContactList({ other, favorites = false }: { other: boolean; favorites?:
               department: null, website: null, addresses: [], birthday: null, nickname: null, manager: null, anniversary: null } })}>
               {t("contacts.new")}
             </Button>
-            <Upload accept=".vcf,.csv,text/vcard,text/csv" showUploadList={false} beforeUpload={(f) => void importFile(f) as unknown as boolean}>
+            <Upload accept=".vcf,.csv,text/vcard,text/csv" showUploadList={false} beforeUpload={(f) => { void importFile(f); return false; /* or antd sends the file to the page's address as well */ }}>
               <Button icon={<UploadOutlined />}>{t("contacts.import")}</Button>
             </Upload>
             <Dropdown trigger={["click"]} open={exportOpen} onOpenChange={setExportOpen} menu={{ items: [{ key: "vcf", label: "vCard (.vcf)" }, { key: "csv", label: "CSV (Google)" }],

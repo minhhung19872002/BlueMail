@@ -39,4 +39,19 @@ describe("saving a calendar group (BUG-689)", () => {
     fireEvent.change(name, { target: { value: "Team " } });
     expect(await screen.findByText(i18n.t("calendar.groups.replaces"))).toBeTruthy();
   }, 30_000);
+
+  it("keeps a group another device added meanwhile", async () => {
+    const [here, there] = [{ id: "g", name: "Team", members: ["b"] }, { id: "p", name: "Phone", members: ["b"] }];
+    vi.spyOn(settingsApi, "useSettings").mockReturnValue({ calendarGroups: [here] } as never);
+    let stored = { calendarGroups: [here, there] };
+    vi.spyOn(settingsApi, "useSaveSettings").mockReturnValue((async (p: settingsApi.SettingsPatch) => {
+      stored = { ...stored, ...(typeof p === "function" ? p(stored as never) : p) } as typeof stored;
+    }) as never);
+    render(<App><CalendarGroups shown={["a"]} available={["a", "b"]} onOpen={() => undefined} /></App>);
+    fireEvent.click(screen.getByRole("button", { name: new RegExp(i18n.t("calendar.groups.button")) }));
+    fireEvent.click(await screen.findByText(i18n.t("calendar.groups.save")));
+    fireEvent.change(await screen.findByRole("textbox", { name: i18n.t("calendar.groups.name") }), { target: { value: "Team" } });
+    fireEvent.click(screen.getByRole("button", { name: "OK" }));
+    await waitFor(() => expect(stored.calendarGroups.map((g) => [g.name, g.members])).toEqual([["Phone", ["b"]], ["Team", ["a"]]]));
+  }, 30_000);
 });

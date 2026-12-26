@@ -76,6 +76,19 @@ describe("ContactsPage (BUG-635)", () => {
     expect(await screen.findByText(/3 left out/)).toBeTruthy();
   }, 30_000);
 
+  it("reads an import once: the file is not sent to the address of the page as well", async () => {
+    const sent = vi.spyOn(XMLHttpRequest.prototype, "open").mockImplementation(() => undefined);
+    vi.spyOn(XMLHttpRequest.prototype, "send").mockImplementation(() => undefined);
+    vi.spyOn(XMLHttpRequest.prototype, "setRequestHeader").mockImplementation(() => undefined);
+    const read = vi.spyOn(api, "form").mockImplementation((async () => ({ created: 1, merged: 0, skipped: 0 })) as typeof api.form);
+    open("UTC", 0);
+    await screen.findByText(en.contacts.mergeDuplicates);
+    fireEvent.change(document.querySelector<HTMLInputElement>("input[type=file]")!, { target: { files: [new File(["x"], "c.vcf")] } });
+    await waitFor(() => expect(read).toHaveBeenCalledTimes(1));
+    await new Promise((r) => setTimeout(r, 100));
+    expect(sent).not.toHaveBeenCalled();
+  }, 30_000);
+
   it("counts the people of a group anew after an import into it", async () => {
     let members = 0;
     vi.spyOn(api, "form").mockImplementation((async () => { members = 5; return { created: 5, merged: 0, skipped: 0 }; }) as typeof api.form);

@@ -20,6 +20,24 @@
 - Sau BUG-250..258: fuzz `smtp` 60 giây (seed 20261221), `imap` và `dkim` 90 giây (seed 20261222) sạch; interop DKIM với dkimpy 10/10.
 - Fuzz 17 đích × 240 giây với seed 20261221 sạch (2026-12-21, sau BUG-360..366, gồm MX đổi thứ tự feedback).
 - Fuzz 17 đích × 30 giây với seed 20261220 sạch (2026-12-20); e2e đủ bộ (trừ org-apps, migration-real) xanh ở 1366/375 px sau react-router 7.
+- BUG-798: nhóm lịch không ghi đè thiết bị khác.
+- BUG-797: nhập danh bạ chỉ gửi một lần.
+- BUG-796: danh sách bộ lọc đọc được trên điện thoại.
+- BUG-795: thẻ người gửi an toàn vừa màn hình điện thoại.
+- BUG-794: ô chọn ngày theo ngày đầu tuần của người dùng.
+- BUG-793: tải tệp bị từ chối có nói lý do.
+- BUG-792: câu hỏi khi kéo thư sang thẻ khác hiện đủ tên.
+- BUG-791: bản xuất eDiscovery có tên đúng.
+- BUG-790: kết quả thử IMAP chỉ tính cho thông tin đã thử.
+- BUG-789: quy tắc màu lịch không ghi đè thiết bị khác.
+- BUG-788: mục yêu thích và danh sách cài đặt không ghi đè thiết bị khác.
+- BUG-787: đổi một mục hồ sơ không ghi đè mục đổi ở thiết bị khác.
+- BUG-786: mở lại bộ lọc, chữ ký, mẫu ngay sau khi lưu thấy bản mới.
+- BUG-785: chuyển tiếp không quay về địa chỉ cũ khi đổi nhanh.
+- BUG-784: dời nhiều bộ lọc liên tiếp giữ đủ.
+- BUG-783: nhập bộ lọc chỉ gửi một lần.
+- BUG-782: bộ lọc hiện tên cả nhãn đang ẩn.
+- BUG-781: bộ lọc chuyển tiếp tới địa chỉ đã gỡ sửa lại được.
 - BUG-780: lịch và danh bạ vừa màn hình điện thoại.
 - BUG-779: ảnh mới của người liên hệ hiện ngay.
 - BUG-778: số người trong nhóm danh bạ cập nhật ngay.

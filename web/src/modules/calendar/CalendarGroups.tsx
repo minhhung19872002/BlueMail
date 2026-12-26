@@ -20,9 +20,10 @@ export function CalendarGroups({ shown, available, onOpen }: { shown: string[]; 
   const [name, setName] = useState("");
   const groups = settings?.calendarGroups ?? [];
 
-  const store = async (next: CalendarGroup[]): Promise<boolean> => {
+  // Changed from the groups as the server has them: another device may have added one.
+  const store = async (change: (now: CalendarGroup[]) => CalendarGroup[]): Promise<boolean> => {
     try {
-      await save({ calendarGroups: next });
+      await save((now) => ({ calendarGroups: change(now.calendarGroups) }));
       return true;
     } catch (e) {
       message.error(e instanceof ApiError ? e.title : t("errors.actionFailed"));
@@ -47,7 +48,7 @@ export function CalendarGroups({ shown, available, onOpen }: { shown: string[]; 
               modal.confirm({
                 title: t("calendar.groups.deleteOne", { name: g.name }),
                 okButtonProps: { danger: true },
-                onOk: async () => { await store(groups.filter((x) => x.id !== g.id)); },
+                onOk: async () => { await store((now) => now.filter((x) => x.id !== g.id)); },
               });
             }
             return;
@@ -62,7 +63,7 @@ export function CalendarGroups({ shown, available, onOpen }: { shown: string[]; 
         <Modal open title={t("calendar.groups.save")} onCancel={() => setNaming(false)} okButtonProps={{ disabled: !name.trim() }}
           confirmLoading={busy} onOk={() => void once(async () => {
             // Not kept: the dialog stays, with the name.
-            if (await store([...groups.filter((g) => g.name !== name.trim()), { id: crypto.randomUUID().replace(/-/g, ""), name: name.trim(), members: shown }])) setNaming(false);
+            if (await store((now) => [...now.filter((g) => g.name !== name.trim()), { id: crypto.randomUUID().replace(/-/g, ""), name: name.trim(), members: shown }])) setNaming(false);
           })}>
           <Input autoFocus value={name} maxLength={40} onChange={(e) => setName(e.target.value)} aria-label={t("calendar.groups.name")}
             placeholder={t("calendar.groups.name")} dir="auto" />
