@@ -37,7 +37,7 @@ function SpamSettingsForm() {
       <Typography.Title level={5}>{t("admin.spam.title")}</Typography.Title>
       <Form form={form} layout="vertical" initialValues={settings.data} className="bm-settings-form"
         onFinish={(v) => void adminApi.saveSpamSettings(v).then(() => { void message.success(t("settings.saved")); return qc.invalidateQueries({ queryKey: ["admin-spam"] }); }, fail)}>
-        <Form.Item name="spamThreshold" label={t("admin.spam.spamThreshold")} rules={[{ required: true }]} extra={t("admin.spam.spamThresholdHint")}><InputNumber min={1} max={50} step={0.5} /></Form.Item>
+        <Form.Item name="spamThreshold" label={t("admin.spam.spamThreshold")} rules={[{ required: true }]} extra={t("admin.spam.spamThresholdHint")}><InputNumber min={1} max={30} step={0.5} /></Form.Item>
         <Form.Item name="rejectThreshold" label={t("admin.spam.rejectThreshold")} rules={[{ required: true }]} extra={t("admin.spam.rejectThresholdHint")}><InputNumber min={1} max={100} step={0.5} /></Form.Item>
         <Form.Item name="greylisting" valuePropName="checked"><Checkbox>{t("admin.spam.greylisting")}</Checkbox></Form.Item>
         <Form.Item name="suspiciousAttachments" label={t("admin.spam.suspicious")}>

@@ -47,3 +47,12 @@ describe("why a message is in quarantine", () => {
     expect(tag.textContent).toBe((en.admin.quarantine as unknown as { why: Record<string, string> }).why?.[code]);
   }, 30_000);
 });
+
+it("the spam score goes no higher than the server takes", async () => {
+  vi.spyOn(api, "get").mockImplementation((async (path: string) => (path.includes("spam") ? settings : { items: [], total: 0 })) as typeof api.get);
+  page();
+  const box = await screen.findByLabelText<HTMLInputElement>(en.admin.spam.spamThreshold);
+  fireEvent.change(box, { target: { value: "50" } });
+  fireEvent.blur(box);
+  expect(Number(box.value)).toBe(30);
+}, 30_000);
