@@ -124,7 +124,7 @@ body { background: var(--bm-bg); color: var(--bm-text); }
 .bm-msg-text { white-space: pre-wrap; overflow-wrap: anywhere; font-family: inherit; margin: 0; }
 .bm-attachments { margin-block: 8px 12px; padding-block-end: 8px; border-block-end: 1px solid var(--bm-border); }
 .bm-att-card { inline-size: 220px; }
-.bm-att-name { max-inline-size: 190px; }
+.bm-attachments .bm-att-name { max-inline-size: 190px; } /* past antd's own max-width: 100% */
 .bm-att-infected { opacity: 0.8; }
 .bm-zip { padding-inline: 0; }
 .bm-preview-img { max-inline-size: 100%; display: block; margin-inline: auto; }
