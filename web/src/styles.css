@@ -167,7 +167,7 @@ body { background: var(--bm-bg); color: var(--bm-text); }
 }
 .bm-nav-heading { cursor: default; color: var(--bm-textMuted); }
 /* The icon rail (collapsed label column) has no room for headings or counts: they showed as cut-off words. */
-.ant-layout-sider-collapsed .bm-nav-heading, .ant-layout-sider-collapsed .bm-nav-count { display: none; }
+.ant-layout-sider-collapsed .bm-nav-heading, .ant-layout-sider-collapsed .bm-nav-count, .ant-layout-sider-collapsed .bm-nav-fav { display: none; }
 
 /* The list is narrow in a split pane even on big screens: stack sender over subject by the list's own width. */
 .bm-split-list { container-type: inline-size; }
