@@ -20,6 +20,7 @@ export function SendingAdmin() {
   const [poolForm, setPoolForm] = useState<Partial<IpPool> | null>(null);
   const [ipForm, setIpForm] = useState<{ poolId: string } | null>(null);
   const fail = (e: unknown) => void message.error(e instanceof ApiError ? e.title : t("errors.generic"));
+  const formFail = (e: unknown) => { if (e instanceof Error) fail(e); }; // what the form refuses is said at its fields
   const refresh = () => qc.invalidateQueries({ queryKey: ["admin-ip-pools"] });
 
   return (
@@ -73,10 +74,10 @@ export function SendingAdmin() {
         ]} />
 
       {poolForm && (
-        <PoolModal pool={poolForm} onClose={() => setPoolForm(null)} onSaved={() => { setPoolForm(null); void refresh(); }} onError={fail} />
+        <PoolModal pool={poolForm} onClose={() => setPoolForm(null)} onSaved={() => { setPoolForm(null); void refresh(); }} onError={formFail} />
       )}
       {ipForm && (
-        <IpModal poolId={ipForm.poolId} onClose={() => setIpForm(null)} onSaved={() => { setIpForm(null); void refresh(); }} onError={fail} />
+        <IpModal poolId={ipForm.poolId} onClose={() => setIpForm(null)} onSaved={() => { setIpForm(null); void refresh(); }} onError={formFail} />
       )}
     </Space>
   );
