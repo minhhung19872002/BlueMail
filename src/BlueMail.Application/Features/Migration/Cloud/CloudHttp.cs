@@ -133,6 +133,7 @@ public sealed class CloudHttp(IConfiguration cfg)
 
     private static async Task<(string, DateTimeOffset)?> TokenFromAsync(HttpResponseMessage response, CancellationToken ct)
     {
+        M365AppTokens.RefusedOrAway(response);
         if (!response.IsSuccessStatusCode)
         {
             return null;
@@ -200,14 +201,24 @@ internal sealed class CloudApi(CloudHttp http, Func<CancellationToken, Task<(str
                     continue;
                 case HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden:
                     var detail = await response.Content.ReadAsStringAsync(ct);
+                    if (response.StatusCode == HttpStatusCode.Forbidden && IsRateLimit(detail))
+                    {
+                        // Google's way to say "slow down" on several of its APIs: taken for a missing permission, the rest of the data was left out.
+                        if (attempt < CloudHttp.MaxAttempts)
+                        {
+                            await WaitAsync(response, attempt, ct);
+                            continue;
+                        }
+
+                        response.Dispose();
+                        throw new HttpRequestException("Source answered 403: rate limit", null, HttpStatusCode.TooManyRequests);
+                    }
+
                     response.Dispose();
                     throw new CloudAccessDeniedException(TextCut.At(detail, 500));
                 case HttpStatusCode.TooManyRequests or HttpStatusCode.ServiceUnavailable or HttpStatusCode.BadGateway or HttpStatusCode.GatewayTimeout
                     or HttpStatusCode.InternalServerError when attempt < CloudHttp.MaxAttempts:
-                    var wait = response.Headers.RetryAfter?.Delta
-                               ?? (response.Headers.RetryAfter?.Date is { } d ? d - DateTimeOffset.UtcNow : TimeSpan.FromSeconds(Math.Pow(2, attempt)));
-                    response.Dispose();
-                    await Task.Delay(wait < TimeSpan.Zero ? TimeSpan.Zero : wait > http.MaxRetryDelay ? http.MaxRetryDelay : wait, ct);
+                    await WaitAsync(response, attempt, ct);
                     continue;
             }
 
@@ -219,6 +230,31 @@ internal sealed class CloudApi(CloudHttp http, Func<CancellationToken, Task<(str
             }
 
             return response;
+        }
+    }
+
+    /// <summary>As long as the service asks, else longer at each attempt.</summary>
+    private async Task WaitAsync(HttpResponseMessage response, int attempt, CancellationToken ct)
+    {
+        var wait = response.Headers.RetryAfter?.Delta
+                   ?? (response.Headers.RetryAfter?.Date is { } d ? d - DateTimeOffset.UtcNow : TimeSpan.FromSeconds(Math.Pow(2, attempt)));
+        response.Dispose();
+        await Task.Delay(wait < TimeSpan.Zero ? TimeSpan.Zero : wait > http.MaxRetryDelay ? http.MaxRetryDelay : wait, ct);
+    }
+
+    /// <summary>Google's error body: <c>{"error":{"errors":[{"reason":"userRateLimitExceeded"}]}}</c>. A used-up daily quota is not one to wait for here.</summary>
+    internal static bool IsRateLimit(string body)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(body);
+            return doc.RootElement.ValueKind == JsonValueKind.Object && doc.RootElement.TryGetProperty("error", out var error) && error.ValueKind == JsonValueKind.Object
+                && error.TryGetProperty("errors", out var errors) && errors.ValueKind == JsonValueKind.Array
+                && errors.EnumerateArray().Any(e => CloudMapping.Str(e, "reason") is "rateLimitExceeded" or "userRateLimitExceeded");
+        }
+        catch (JsonException)
+        {
+            return false;
         }
     }
 

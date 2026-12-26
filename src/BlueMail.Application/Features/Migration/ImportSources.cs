@@ -38,7 +38,7 @@ public sealed class ImportOptions
         {
             addresses = IPAddress.TryParse(host, out var literal) ? [literal] : await System.Net.Dns.GetHostAddressesAsync(host, ct);
         }
-        catch (System.Net.Sockets.SocketException)
+        catch (Exception e) when (e is System.Net.Sockets.SocketException or ArgumentException) // the second: longer than a host name can be
         {
             return (null, "import_host_not_found");
         }

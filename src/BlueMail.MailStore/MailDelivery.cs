@@ -176,8 +176,8 @@ public sealed partial class PgMailStore
             ("priority", f.Priority), ("mdnTo", (object?)f.DispositionNotificationTo ?? DBNull.Value),
             ("voting", (object?)f.VotingOptions?.ToArray() ?? DBNull.Value),
             ("sensitivity", (object?)f.Sensitivity ?? DBNull.Value), ("expires", (object?)f.ExpiresAt?.ToUniversalTime() ?? DBNull.Value),
-            ("vSubject", SearchText.Prepare(f.Subject, 4000)), ("vPeople", SearchText.Prepare(people, 20_000)), ("vFiles", SearchText.Prepare(files, 20_000)),
-            ("vBody", SearchText.Prepare(f.BodyText)));
+            ("vSubject", SearchText.Index(f.Subject, 4000)), ("vPeople", SearchText.Index(people, 20_000)), ("vFiles", SearchText.Index(files, 20_000)),
+            ("vBody", SearchText.Index(f.BodyText)));
 
         // Labels: system keys of this mailbox plus explicit label ids, each with a fresh UID.
         var labelIds = new List<Guid>();

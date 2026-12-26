@@ -108,6 +108,14 @@ public class SearchTextTests
         SearchText.Prepare("สวัสดี").Split(' ', StringSplitOptions.RemoveEmptyEntries).Should().HaveCount(5);
     }
 
+    /// <summary>Half a character in the text for the search vector is refused by the database's driver: the message was never delivered.</summary>
+    [Fact]
+    public void Characters_outside_the_basic_plane_stay_whole()
+    {
+        SearchText.Prepare("𠮷野家 𨋢").Split(' ', StringSplitOptions.RemoveEmptyEntries).Should().Equal("𠮷野", "野家", "𨋢");
+        SearchText.Prepare("𠮷𠮷田").Split(' ', StringSplitOptions.RemoveEmptyEntries).Should().Equal("𠮷𠮷", "𠮷田");
+    }
+
     [Fact]
     public void Clean_removes_nul_and_lone_surrogates()
     {

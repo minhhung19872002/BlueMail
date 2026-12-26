@@ -51,10 +51,12 @@ public sealed class SnoozeService(BlueMailDbContext db, PgMailStore store)
     }
 
     /// <summary>Unsnooze now (by the user, at the time, or because new mail arrived): back in the Inbox, newest message unread.</summary>
-    public async Task WakeAsync(MailboxAccess access, IReadOnlyCollection<Guid> threadIds, SnoozeStatus status, CancellationToken ct)
+    /// <param name="dueOnly">Only snoozes whose time has come: not one the person put off again since the due ones were read.</param>
+    public async Task WakeAsync(MailboxAccess access, IReadOnlyCollection<Guid> threadIds, SnoozeStatus status, CancellationToken ct, bool dueOnly = false)
     {
         var active = await db.Snoozes.IgnoreQueryFilters()
-            .Where(s => s.MailboxId == access.MailboxId && threadIds.Contains(s.ThreadId) && s.Status == SnoozeStatus.Active).Select(s => s.Id).ToListAsync(ct);
+            .Where(s => s.MailboxId == access.MailboxId && threadIds.Contains(s.ThreadId) && s.Status == SnoozeStatus.Active
+                        && (!dueOnly || s.UntilAt <= DateTimeOffset.UtcNow)).Select(s => s.Id).ToListAsync(ct);
         if (active.Count == 0)
         {
             return; // another worker or request already did it
@@ -169,7 +171,7 @@ public sealed class MailMaintenanceWorker(IServiceScopeFactory scopes, ILogger<M
             {
                 try
                 {
-                    await service.WakeAsync(PgMailStore.SystemAccess(s.TenantId, s.MailboxId), [s.ThreadId], SnoozeStatus.Woken, ct);
+                    await service.WakeAsync(PgMailStore.SystemAccess(s.TenantId, s.MailboxId), [s.ThreadId], SnoozeStatus.Woken, ct, dueOnly: true);
                     woken++;
                 }
                 catch (Exception e) when (e is not OperationCanceledException || !ct.IsCancellationRequested)

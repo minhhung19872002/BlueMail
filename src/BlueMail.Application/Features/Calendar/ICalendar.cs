@@ -502,46 +502,145 @@ public static class ICalendar
         await to.WriteAsync(end.AsMemory(), ct);
     }
 
-    /// <summary>VTIMEZONE (RFC 5545 3.6.5) for a zone from its adjustment rule in force at <paramref name="at"/>.</summary>
+    /// <summary>
+    /// VTIMEZONE (RFC 5545 3.6.5) of a zone for events from <paramref name="at"/> on. Written from the changes of the zone's offset, not
+    /// from its adjustment rules: on Linux those are one summer time each with fixed dates, so a series got only winter time, or
+    /// "every 29 March". Changes on the same weekday of a month each year become a yearly rule, others are written one by one.
+    /// </summary>
     public static IEnumerable<string> VTimeZone(TimeZoneInfo zone, DateTimeOffset at)
     {
         static string Off(TimeSpan t) => (t < TimeSpan.Zero ? "-" : "+") + t.Duration().ToString("hhmm", CultureInfo.InvariantCulture);
-        static string Rule(TimeZoneInfo.TransitionTime t) => t.IsFixedDateRule
-            ? $"FREQ=YEARLY;BYMONTH={t.Month};BYMONTHDAY={t.Day}"
-            : $"FREQ=YEARLY;BYMONTH={t.Month};BYDAY={(t.Week == 5 ? -1 : t.Week)}{t.DayOfWeek.ToString()[..2].ToUpperInvariant()}";
-        static string Start(TimeZoneInfo.TransitionTime t) => "19700101T" + t.TimeOfDay.ToString("HHmmss", CultureInfo.InvariantCulture);
+        static IEnumerable<string> Part(bool daylight, DateTime start, string? rule, TimeSpan before, TimeSpan after)
+        {
+            var name = daylight ? "DAYLIGHT" : "STANDARD";
+            yield return "BEGIN:" + name;
+            yield return "DTSTART:" + start.ToString("yyyyMMdd'T'HHmmss", CultureInfo.InvariantCulture);
+            if (rule is not null)
+            {
+                yield return "RRULE:" + rule;
+            }
 
-        yield return "BEGIN:VTIMEZONE";
-        yield return "TZID:" + zone.Id;
-        var local = TimeZoneInfo.ConvertTime(at, zone).DateTime;
-        var rule = zone.GetAdjustmentRules().FirstOrDefault(r => r.DateStart <= local && r.DateEnd >= local && r.DaylightDelta != TimeSpan.Zero);
-        var standard = zone.BaseUtcOffset + (rule?.BaseUtcOffsetDelta ?? TimeSpan.Zero);
-        if (rule is null)
-        {
-            yield return "BEGIN:STANDARD";
-            yield return "DTSTART:19700101T000000";
-            yield return "TZOFFSETFROM:" + Off(standard);
-            yield return "TZOFFSETTO:" + Off(standard);
-            yield return "END:STANDARD";
-        }
-        else
-        {
-            var daylight = standard + rule.DaylightDelta;
-            yield return "BEGIN:DAYLIGHT";
-            yield return "DTSTART:" + Start(rule.DaylightTransitionStart);
-            yield return "RRULE:" + Rule(rule.DaylightTransitionStart);
-            yield return "TZOFFSETFROM:" + Off(standard);
-            yield return "TZOFFSETTO:" + Off(daylight);
-            yield return "END:DAYLIGHT";
-            yield return "BEGIN:STANDARD";
-            yield return "DTSTART:" + Start(rule.DaylightTransitionEnd);
-            yield return "RRULE:" + Rule(rule.DaylightTransitionEnd);
-            yield return "TZOFFSETFROM:" + Off(daylight);
-            yield return "TZOFFSETTO:" + Off(standard);
-            yield return "END:STANDARD";
+            yield return "TZOFFSETFROM:" + Off(before);
+            yield return "TZOFFSETTO:" + Off(after);
+            yield return "END:" + name;
         }
 
-        yield return "END:VTIMEZONE";
+        var parts = new List<string>();
+        var beginning = false; // whether a rule reaches back before the first event
+        var changes = OffsetChanges(zone, at.UtcDateTime, out var first, out var end);
+        foreach (var kind in changes.GroupBy(c => (c.Before, c.After, c.Daylight)))
+        {
+            var all = kind.ToList();
+            var (from, rule, shift) = YearlyRule(all, end);
+            foreach (var c in all.Take(from))
+            {
+                parts.AddRange(Part(c.Daylight, c.Local, null, c.Before, c.After));
+            }
+
+            if (rule is not null)
+            {
+                var start = all[from].Local.AddSeconds(-shift);
+                if (from == 0 && all[0].Utc <= at.UtcDateTime)
+                {
+                    beginning = true;
+                    start = FirstIn1970(start, all.Select(c => c.Local.AddSeconds(-shift).Day).Min());
+                }
+
+                parts.AddRange(Part(kind.Key.Daylight, start, rule, kind.Key.Before, kind.Key.After));
+            }
+        }
+
+        return
+        [
+            "BEGIN:VTIMEZONE", "TZID:" + zone.Id,
+            .. beginning ? [] : Part(false, new DateTime(1970, 1, 1), null, first, first),
+            .. parts, "END:VTIMEZONE",
+        ];
+    }
+
+    /// <summary>A change of a zone's offset; Local is the wall clock just before it, which is how RFC 5545 names the moment.</summary>
+    private readonly record struct OffsetChange(DateTime Utc, DateTime Local, TimeSpan Before, TimeSpan After, bool Daylight);
+
+    /// <summary>
+    /// The changes from a year before <paramref name="at"/> until 2037, twelve years at the least. That is the last year the system's zone
+    /// tables spell out; what .NET makes of the rule behind them is off by a day or a week for some (Cairo, Jerusalem, Santiago).
+    /// </summary>
+    private static List<OffsetChange> OffsetChanges(TimeZoneInfo zone, DateTime at, out TimeSpan first, out DateTime end)
+    {
+        var from = new DateTime(Math.Clamp(at.Year, 2, 2027) - 1, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        end = new DateTime(2038, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        var result = new List<OffsetChange>();
+        var before = first = zone.GetUtcOffset(from);
+        for (var t = from; t < end; t = t.AddDays(7))
+        {
+            var (lo, hi) = (t, t.AddDays(7));
+            var after = zone.GetUtcOffset(hi);
+            if (after == before)
+            {
+                continue;
+            }
+
+            while (hi - lo > TimeSpan.FromSeconds(1))
+            {
+                var mid = lo.AddSeconds(Math.Floor((hi - lo).TotalSeconds / 2));
+                (lo, hi) = zone.GetUtcOffset(mid) == before ? (mid, hi) : (lo, mid);
+            }
+
+            result.Add(new OffsetChange(hi, DateTime.SpecifyKind(hi + before, DateTimeKind.Unspecified), before, after, zone.IsDaylightSavingTime(hi)));
+            before = after;
+        }
+
+        return result;
+    }
+
+    /// <summary>
+    /// The rule that the changes from index From on follow until the end, and how many seconds before the change it names: midnight at the
+    /// end of "the last Thursday" is some Friday, even of the next month, so there the rule says 23:59:59. No rule: From is the count.
+    /// </summary>
+    private static (int From, string? Rule, int Shift) YearlyRule(List<OffsetChange> changes, DateTime end)
+    {
+        const int enough = 10; // years after which each weekday has been seen on its first and last possible day
+        (int From, string? Rule, int Shift) best = (changes.Count, null, 0);
+        if (changes[^1].Utc < end.AddDays(-370))
+        {
+            return best; // the zone gave it up
+        }
+
+        foreach (var shift in changes[^1].Local.TimeOfDay == TimeSpan.Zero ? [0, 1] : new[] { 0 })
+        {
+            var last = changes[^1].Local.AddSeconds(-shift);
+            var (min, max) = (last.Day, last.Day);
+            var from = changes.Count - 1;
+            for (; from > 0; from--)
+            {
+                var (d, next) = (changes[from - 1].Local.AddSeconds(-shift), changes[from].Local.AddSeconds(-shift));
+                if (d.Year != next.Year - 1 || d.Month != last.Month || d.DayOfWeek != last.DayOfWeek || d.TimeOfDay != last.TimeOfDay
+                    || Math.Max(max, d.Day) - Math.Min(min, d.Day) > 6)
+                {
+                    break;
+                }
+
+                (min, max) = (Math.Min(min, d.Day), Math.Max(max, d.Day));
+            }
+
+            if (changes.Count - from >= enough && from < best.From)
+            {
+                var day = last.DayOfWeek.ToString()[..2].ToUpperInvariant();
+                best = (from, "FREQ=YEARLY;BYMONTH=" + last.Month.ToString(CultureInfo.InvariantCulture)
+                              + (min % 7 == 1 && min < 28 ? $";BYDAY={(min / 7) + 1}{day}"
+                                  : max == DateTime.DaysInMonth(2026, last.Month) ? ";BYDAY=-1" + day
+                                  : $";BYDAY={day};BYMONTHDAY={string.Join(',', Enumerable.Range(min, max - min + 1))}"), shift);
+            }
+        }
+
+        return best;
+    }
+
+    /// <summary>The same weekday and time in 1970, in the seven days from <paramref name="day"/> on.</summary>
+    private static DateTime FirstIn1970(DateTime like, int day)
+    {
+        var d = new DateTime(1970, like.Month, day) + like.TimeOfDay;
+        return d.AddDays(((int)like.DayOfWeek - (int)d.DayOfWeek + 7) % 7);
     }
 
     private static string Utc(DateTimeOffset t) => t.UtcDateTime.ToString("yyyyMMdd'T'HHmmss'Z'", CultureInfo.InvariantCulture);

@@ -245,6 +245,30 @@ public sealed class AdminCenterTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task Keeping_a_copy_of_forwarded_mail_needs_an_address_to_forward_to()
+    {
+        var (center, tenant, user, domain, _) = await TenantWithDomainAsync();
+        using var _c = center;
+        await using var scope = stack.BlueIdApi.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<BlueMail.Infrastructure.Persistence.BlueMailDbContext>();
+        var sub = Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.IgnoreQueryFilters(db.Users).Single(u => u.Id == user).BlueIdSub!;
+        async Task<string> Etag() => (await Body(await center.GetAsync($"/blueadmin/v1/users/{sub}/card"))).GetProperty("data").GetProperty("etag").GetString()!;
+        async Task<HttpResponseMessage> Patch(string values) => await center.SendAsync(PatchCard(sub, $$"""{"values":{{values}}}""", await Etag()));
+        int Audited() => Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.IgnoreQueryFilters(db.AuditLogs)
+            .Count(a => a.TenantId == tenant && a.Action == "card.update" && a.EntityId == user.ToString());
+
+        var alone = await Patch("""{"forwardingKeepCopy":false}""");
+        alone.StatusCode.Should().Be(HttpStatusCode.BadRequest, "without an address there is nothing to keep it with");
+        (await Body(alone)).GetProperty("errors")[0].GetProperty("field").GetString().Should().Be("forwardingAddress");
+        Audited().Should().Be(0);
+
+        (await Patch($$"""{"forwardingAddress":"boss@{{domain}}"}""")).StatusCode.Should().Be(HttpStatusCode.OK);
+        (await Patch("""{"forwardingKeepCopy":false}""")).StatusCode.Should().Be(HttpStatusCode.OK);
+        (await Patch("""{"forwardingAddress":null,"forwardingKeepCopy":true}""")).StatusCode.Should().Be(HttpStatusCode.OK, "ending the forward is not refused");
+        Audited().Should().Be(3);
+    }
+
+    [Fact]
     public async Task The_summary_counts_mailboxes_and_lists_what_an_administrator_should_look_at()
     {
         var (center, tenant, user, domain, tid) = await TenantWithDomainAsync();

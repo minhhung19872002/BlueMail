@@ -470,13 +470,20 @@ public sealed class ImportErrorsCsvHandler(BlueMailDbContext db, ICurrentUser me
 
 public sealed record CancelImportCommand(Guid JobId) : IRequest<Unit>;
 
-public sealed class CancelImportHandler(BlueMailDbContext db, ICurrentUser me) : IRequestHandler<CancelImportCommand, Unit>
+public sealed class CancelImportHandler(BlueMailDbContext db, ICurrentUser me, AuditWriter audit) : IRequestHandler<CancelImportCommand, Unit>
 {
     public async Task<Unit> Handle(CancelImportCommand c, CancellationToken ct)
     {
         var job = await ImportAccess.FindAsync(db, me, c.JobId, ct);
         var n = await db.ImportJobs.Where(j => j.Id == job.Id && (j.Status == JobStatus.Queued || j.Status == JobStatus.Running)).ExecuteUpdateAsync(j => j
             .SetProperty(x => x.Status, JobStatus.Cancelled).SetProperty(x => x.FinishedAt, DateTimeOffset.UtcNow).SetProperty(x => x.PasswordCipher, (byte[]?)null), ct);
-        return n == 0 ? throw AppException.Conflict("import_finished") : Unit.Value;
+        if (n == 0)
+        {
+            throw AppException.Conflict("import_finished");
+        }
+
+        await audit.WriteAsync(new AuditEntry("import.cancel", AuditResult.Success, job.TenantId, me.UserId, me.Email, me.Ip, me.UserAgent, "user", job.UserId.ToString(),
+            NewValueJson: JsonSerializer.Serialize(new { job = job.Id, source = job.Source.ToString() })), ct);
+        return Unit.Value;
     }
 }

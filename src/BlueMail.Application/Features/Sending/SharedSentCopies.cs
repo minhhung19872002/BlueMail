@@ -33,10 +33,7 @@ public static class SharedSentCopies
             return;
         }
 
-        var same = await db.Messages.IgnoreQueryFilters()
-            .Where(m => m.TenantId == access.TenantId && m.MailboxId == mailbox && m.RfcMessageId == rfcId && m.ExpungedAt == null && m.DeletedAt == null)
-            .Select(m => m.Id).ToListAsync(ct);
-        if (same.Count > 0 && (await store.InSystemLabelsAsync(PgMailStore.SystemAccess(access.TenantId, mailbox), same, [SystemLabels.Sent], ct)).Count > 0)
+        if (await InSentAsync(db, store, access.TenantId, mailbox, rfcId, ct))
         {
             return;
         }
@@ -44,4 +41,23 @@ public static class SharedSentCopies
         await OutgoingDispatcher.DeliverRawAsync(store, access.TenantId, message, new MailboxDelivery(mailbox, [SystemLabels.Sent], Seen: true), ct,
             attachmentStatus: attachmentStatus);
     }
+
+    /// <summary>A message with this Message-ID is under Sent; one in another folder (a draft, a copy that came in) is not the Sent copy.</summary>
+    internal static async Task<bool> InSentAsync(BlueMailDbContext db, PgMailStore store, Guid tenant, Guid mailbox, string rfcId, CancellationToken ct)
+    {
+        var same = await WithIdAsync(db, tenant, mailbox, rfcId, ct);
+        return same.Count > 0 && (await store.InSystemLabelsAsync(PgMailStore.SystemAccess(tenant, mailbox), same, [SystemLabels.Sent], ct)).Count > 0;
+    }
+
+    /// <summary>One that came in: neither the Sent copy nor a draft.</summary>
+    internal static async Task<bool> CameInAsync(BlueMailDbContext db, PgMailStore store, Guid tenant, Guid mailbox, string rfcId, CancellationToken ct)
+    {
+        var same = await WithIdAsync(db, tenant, mailbox, rfcId, ct);
+        return same.Except(await store.InSystemLabelsAsync(PgMailStore.SystemAccess(tenant, mailbox), same, [SystemLabels.Sent, SystemLabels.Drafts], ct)).Any();
+    }
+
+    private static Task<List<Guid>> WithIdAsync(BlueMailDbContext db, Guid tenant, Guid mailbox, string rfcId, CancellationToken ct) =>
+        db.Messages.IgnoreQueryFilters()
+            .Where(m => m.TenantId == tenant && m.MailboxId == mailbox && m.RfcMessageId == rfcId && m.ExpungedAt == null && m.DeletedAt == null)
+            .Select(m => m.Id).ToListAsync(ct);
 }

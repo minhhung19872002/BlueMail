@@ -78,7 +78,23 @@ public static class SearchText
     public static string People(MessageFacts f) => string.Join(' ', new[] { f.From }.Concat(f.To).Concat(f.Cc).Where(a => a is not null)
         .SelectMany(a => new[] { a!.Name, a.Address, a.Address.Split('@')[0], a.Address.Contains('@', StringComparison.Ordinal) ? a.Address.Split('@')[1].Replace('.', ' ') : null }));
 
-    public static string Prepare(string? text, int maxChars = MaxBodyChars)
+    public static string Prepare(string? text, int maxChars = MaxBodyChars) => Prepare(text, maxChars, null);
+
+    /// <summary>
+    /// The text as it goes into the index: <see cref="Prepare(string?, int)"/>, and after it the last character of each run in a script
+    /// without spaces. No pair begins with that one, so a search for it alone (<see cref="IsSingle"/>) would miss it.
+    /// </summary>
+    public static string Index(string? text, int maxChars = MaxBodyChars)
+    {
+        var ends = new HashSet<Rune>();
+        var prepared = Prepare(text, maxChars, ends);
+        return ends.Count == 0 ? prepared : prepared + " " + string.Join(' ', ends);
+    }
+
+    /// <summary>A word of a prepared query that is one character of a script without spaces: looked for at the start of the pairs.</summary>
+    public static bool IsSingle(string word) => Rune.TryGetRuneAt(word, 0, out var r) && r.Utf16SequenceLength == word.Length && IsUnspacedScript(r);
+
+    private static string Prepare(string? text, int maxChars, HashSet<Rune>? ends)
     {
         if (string.IsNullOrEmpty(text))
         {
@@ -88,26 +104,27 @@ public static class SearchText
         var s = text.Length > maxChars ? text[..maxChars] : text;
         s = Clean(s)!.Normalize(NormalizationForm.FormC).ToLowerInvariant();
         var sb = new StringBuilder(s.Length + 16);
-        var run = new StringBuilder();
+        var run = new List<Rune>(); // whole characters: a pair cut out of the middle of one from Extension B cannot be stored
         void FlushRun()
         {
-            if (run.Length == 0)
+            if (run.Count == 0)
             {
                 return;
             }
 
-            var r = run.ToString();
             sb.Append(' ');
-            if (r.Length == 1)
+            if (run.Count == 1)
             {
-                sb.Append(r);
+                sb.Append(run[0].ToString());
             }
             else
             {
-                for (var i = 0; i < r.Length - 1; i++)
+                for (var i = 0; i < run.Count - 1; i++)
                 {
-                    sb.Append(r, i, 2).Append(' ');
+                    sb.Append(run[i].ToString()).Append(run[i + 1].ToString()).Append(' ');
                 }
+
+                ends?.Add(run[^1]);
             }
 
             sb.Append(' ');
@@ -118,7 +135,7 @@ public static class SearchText
         {
             if (IsUnspacedScript(rune))
             {
-                run.Append(rune.ToString());
+                run.Add(rune);
                 continue;
             }
 

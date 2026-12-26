@@ -28,10 +28,25 @@ public sealed record MessageChange
     public bool? Draft { get; init; }
     public IReadOnlyList<string> AddKeywords { get; init; } = [];
     public IReadOnlyList<string> RemoveKeywords { get; init; } = [];
+    /// <summary>IMAP STORE FLAGS: <see cref="AddKeywords"/> are all the keywords from now on; the others go, also those the caller has not seen yet.</summary>
+    public bool ReplaceKeywords { get; init; }
     public (Guid LabelId, bool Value)? DeletedIn { get; init; }
+
+    /// <summary>
+    /// IMAP EXPUNGE: only messages that are in this folder and marked \Deleted there when the change is made, not when the caller
+    /// last looked. The others are left alone.
+    /// </summary>
+    public Guid? OnlyDeletedIn { get; init; }
+
+    /// <summary>
+    /// IMAP STORE UNCHANGEDSINCE (RFC 7162 3.1.3): only messages in this folder whose modseq is not above the value when the change is
+    /// made; the others are left alone and named in <see cref="ChangeResult.Skipped"/>.
+    /// </summary>
+    public (Guid LabelId, long Modseq)? UnchangedSince { get; init; }
 }
 
-public sealed record ChangeResult(int Messages, long Modseq);
+/// <param name="Skipped">With <see cref="MessageChange.UnchangedSince"/>: the messages it kept from changing.</param>
+public sealed record ChangeResult(int Messages, long Modseq, IReadOnlyCollection<Guid>? Skipped = null);
 
 public sealed class LabelNotFoundException() : Exception("Label not found in this mailbox.");
 
@@ -92,6 +107,7 @@ public sealed partial class PgMailStore
 
         long modseq;
         int touched;
+        Guid[] applied;
         var unscheduled = new List<Guid>();
         await using (var tx = await db.Database.BeginTransactionAsync(ct))
         {
@@ -125,11 +141,27 @@ public sealed partial class PgMailStore
 
             // Lock the rows (concurrent changes to the same messages are serialised; the mailbox row orders modseqs).
             var live = new List<Guid>();
-            await using (var cmd = new NpgsqlCommand("""
-                SELECT id FROM mail.messages WHERE tenant_id = @t AND mailbox_id = @mb AND id = ANY(@ids) AND deleted_at IS NULL AND expunged_at IS NULL
-                ORDER BY id FOR UPDATE
+            var stillDeleted = change.OnlyDeletedIn is null ? ""
+                : "AND EXISTS (SELECT 1 FROM mail.message_labels ml WHERE ml.tenant_id = m.tenant_id AND ml.message_id = m.id AND ml.label_id = @only AND ml.imap_deleted)";
+            var unchanged = change.UnchangedSince is null ? ""
+                : "AND EXISTS (SELECT 1 FROM mail.message_labels ml WHERE ml.tenant_id = m.tenant_id AND ml.message_id = m.id AND ml.label_id = @since_l AND greatest(m.modseq, ml.modseq) <= @since)";
+            await using (var cmd = new NpgsqlCommand($"""
+                SELECT m.id FROM mail.messages m WHERE m.tenant_id = @t AND m.mailbox_id = @mb AND m.id = ANY(@ids) AND m.deleted_at IS NULL AND m.expunged_at IS NULL
+                {stillDeleted} {unchanged}
+                ORDER BY m.id FOR UPDATE
                 """, c, t))
             {
+                if (change.OnlyDeletedIn is { } only)
+                {
+                    cmd.Parameters.AddWithValue("only", only);
+                }
+
+                if (change.UnchangedSince is { } since)
+                {
+                    cmd.Parameters.AddWithValue("since_l", since.LabelId);
+                    cmd.Parameters.AddWithValue("since", since.Modseq);
+                }
+
                 cmd.Parameters.AddWithValue("t", access.TenantId);
                 cmd.Parameters.AddWithValue("mb", access.MailboxId);
                 cmd.Parameters.AddWithValue("ids", ids);
@@ -141,6 +173,7 @@ public sealed partial class PgMailStore
             }
 
             var target = live.ToArray();
+            applied = target;
             var changedIds = new HashSet<Guid>();
 
             if (change.Expunge)
@@ -205,17 +238,17 @@ public sealed partial class PgMailStore
             }
 
             if (!change.Expunge && (change.Answered is not null || change.Forwarded is not null || change.Draft is not null
-                                    || change.AddKeywords.Count > 0 || change.RemoveKeywords.Count > 0))
+                                    || change.AddKeywords.Count > 0 || change.RemoveKeywords.Count > 0 || change.ReplaceKeywords))
             {
                 await using var cmd = new NpgsqlCommand("""
                     WITH upd AS (
                         UPDATE mail.messages m SET answered = coalesce(@ans, answered), forwarded = coalesce(@fwd, forwarded), draft = coalesce(@dr, draft),
-                            keywords = ARRAY(SELECT DISTINCT k FROM unnest(array_cat(m.keywords, @add)) k WHERE NOT k = ANY(@rem) ORDER BY k),
+                            keywords = ARRAY(SELECT DISTINCT k FROM unnest(array_cat(CASE WHEN @all THEN NULL ELSE m.keywords END, @add)) k WHERE NOT k = ANY(@rem) ORDER BY k),
                             modseq = @modseq, updated_at = now()
                         WHERE tenant_id = @t AND id = ANY(@ids)
                           AND (answered IS DISTINCT FROM coalesce(@ans, answered) OR forwarded IS DISTINCT FROM coalesce(@fwd, forwarded)
                                OR draft IS DISTINCT FROM coalesce(@dr, draft)
-                               OR keywords IS DISTINCT FROM ARRAY(SELECT DISTINCT k FROM unnest(array_cat(m.keywords, @add)) k WHERE NOT k = ANY(@rem) ORDER BY k))
+                               OR keywords IS DISTINCT FROM ARRAY(SELECT DISTINCT k FROM unnest(array_cat(CASE WHEN @all THEN NULL ELSE m.keywords END, @add)) k WHERE NOT k = ANY(@rem) ORDER BY k))
                         RETURNING id)
                     SELECT id FROM upd
                     """, c, t);
@@ -223,6 +256,7 @@ public sealed partial class PgMailStore
                 cmd.Parameters.Add(new NpgsqlParameter("fwd", NpgsqlTypes.NpgsqlDbType.Boolean) { Value = (object?)change.Forwarded ?? DBNull.Value });
                 cmd.Parameters.Add(new NpgsqlParameter("dr", NpgsqlTypes.NpgsqlDbType.Boolean) { Value = (object?)change.Draft ?? DBNull.Value });
                 cmd.Parameters.AddWithValue("add", change.AddKeywords.ToArray());
+                cmd.Parameters.AddWithValue("all", change.ReplaceKeywords);
                 cmd.Parameters.AddWithValue("rem", change.RemoveKeywords.ToArray());
                 cmd.Parameters.AddWithValue("modseq", modseq);
                 cmd.Parameters.AddWithValue("t", access.TenantId);
@@ -368,7 +402,7 @@ public sealed partial class PgMailStore
             await ApplyAsync(access, unscheduled, new MessageChange { AddSystem = [SystemLabels.Drafts], RemoveSystem = [SystemLabels.Scheduled] }, ct);
         }
 
-        return new ChangeResult(touched, modseq);
+        return new ChangeResult(touched, modseq, change.UnchangedSince is null ? null : ids.Except(applied).ToHashSet());
     }
 
     /// <summary>

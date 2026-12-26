@@ -24,6 +24,9 @@ public sealed record RecurrenceRule(
 
     public IReadOnlyList<int> ByMinute { get; init; } = [];
 
+    /// <summary>UNTIL was a date, or a time without "Z": it is in the series' own time zone (<see cref="Until"/> holds it as if UTC).</summary>
+    public bool UntilLocal { get; init; }
+
     /// <summary>WKST: the first day of the week (Monday by default).</summary>
     public DayOfWeek WeekStart { get; init; } = DayOfWeek.Monday;
 
@@ -41,6 +44,7 @@ public sealed record RecurrenceRule(
         int interval = 1;
         int? count = null;
         DateTimeOffset? until = null;
+        var untilLocal = false;
         var byDay = new List<(int, DayOfWeek)>();
         var byMonthDay = new List<int>();
         var byMonth = new List<int>();
@@ -103,6 +107,7 @@ public sealed record RecurrenceRule(
                     break;
                 case "UNTIL":
                     until = ParseUntil(value);
+                    untilLocal = !value.EndsWith('Z');
                     if (until is null)
                     {
                         return null;
@@ -214,7 +219,7 @@ public sealed record RecurrenceRule(
 
         return freq is null ? null : new RecurrenceRule(freq, interval, count, until, byDay, byMonthDay, byMonth, bySetPos.Count > 0 ? bySetPos : null)
         {
-            ByYearDay = byYearDay, ByWeekNo = byWeekNo, ByHour = byHour, ByMinute = byMinute, WeekStart = weekStart,
+            ByYearDay = byYearDay, ByWeekNo = byWeekNo, ByHour = byHour, ByMinute = byMinute, WeekStart = weekStart, UntilLocal = untilLocal,
         };
     }
 
@@ -323,7 +328,7 @@ public static class Recurrence
             }
 
             var at = new DateTimeOffset(candidate, zone.GetUtcOffset(candidate));
-            if (rule.Until is { } until && at > until)
+            if (rule.Until is { } until && (rule.UntilLocal ? candidate > until.DateTime : at > until))
             {
                 break;
             }

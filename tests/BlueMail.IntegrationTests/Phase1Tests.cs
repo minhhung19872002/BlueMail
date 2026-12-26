@@ -217,6 +217,20 @@ public sealed class ConstraintTests(StackFixture stack)
         gate.Release(25);
         await Task.WhenAll(tasks);
 
+        // BUG-758: a serializable transaction sees the rows of its start; its audit row linked to one that others had followed meanwhile.
+        await using (var early = stack.ApiScope())
+        await using (var late = stack.ApiScope())
+        {
+            var db = early.ServiceProvider.GetRequiredService<BlueMail.Infrastructure.Persistence.BlueMailDbContext>();
+            await using var tx = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable);
+            await db.Tenants.IgnoreQueryFilters().CountAsync(); // what it sees is fixed now
+            await late.ServiceProvider.GetRequiredService<AuditWriter>().WriteAsync(new AuditEntry("test.meanwhile", AuditResult.Success));
+            var audit = early.ServiceProvider.GetRequiredService<AuditWriter>();
+            await audit.WriteAsync(new AuditEntry("test.serializable", AuditResult.Success, EntityId: "1"));
+            await audit.WriteAsync(new AuditEntry("test.serializable", AuditResult.Success, EntityId: "2"));
+            await tx.CommitAsync();
+        }
+
         await using var verifyScope = stack.ApiScope();
         var verification = await verifyScope.ServiceProvider.GetRequiredService<AuditChainVerifier>().VerifyAsync();
         verification.Valid.Should().BeTrue();
@@ -228,6 +242,32 @@ public sealed class ConstraintTests(StackFixture stack)
         await update.Should().ThrowAsync<PostgresException>().WithMessage("*append-only*");
         var delete = async () => await new NpgsqlCommand("DELETE FROM audit.audit_logs", conn).ExecuteNonQueryAsync();
         await delete.Should().ThrowAsync<PostgresException>();
+
+        // BUG-759: somebody with the database itself can switch the trigger off; the nightly check says which row was changed.
+        var nightly = stack.Api.Services.GetRequiredService<Application.Jobs.PeriodicJobs>();
+        await nightly.CheckAuditChainAsync(default);
+        await using var pick = new NpgsqlCommand("SELECT id, action FROM audit.audit_logs ORDER BY id OFFSET 3 LIMIT 1", conn);
+        long id;
+        string action;
+        await using (var r = await pick.ExecuteReaderAsync())
+        {
+            await r.ReadAsync();
+            (id, action) = (r.GetInt64(0), r.GetString(1));
+        }
+
+        async Task Forge(string to) => await stack.SqlAsync("ALTER TABLE audit.audit_logs DISABLE TRIGGER trg_audit_logs_no_update; "
+            + $"UPDATE audit.audit_logs SET action = '{to}' WHERE id = {id}; ALTER TABLE audit.audit_logs ENABLE TRIGGER trg_audit_logs_no_update");
+        await Forge("forged");
+        try
+        {
+            await FluentActions.Awaiting(() => nightly.CheckAuditChainAsync(default)).Should().ThrowAsync<InvalidOperationException>().WithMessage($"*row {id} *(3 rows*");
+        }
+        finally
+        {
+            await Forge(action);
+        }
+
+        await nightly.CheckAuditChainAsync(default);
     }
 
     [Fact]

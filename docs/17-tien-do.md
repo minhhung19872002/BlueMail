@@ -143,6 +143,8 @@
 - BUG-762: quy tắc tô màu lịch không còn mất chữ đang gõ.
 - BUG-761: hộp theo dõi tuỳ chỉnh không còn mang ngày của thư trước.
 - BUG-760: chọn lặp lại theo thứ trong tháng thì lưu đúng như màn hình ghi.
+- BUG-759: chuỗi băm của nhật ký kiểm tra được kiểm mỗi đêm; trước đây không ai kiểm.
+- BUG-758: chuỗi băm của nhật ký kiểm tra không còn rẽ nhánh khi BlueAdmin lưu đúng lúc có việc khác ghi nhật ký.
 - BUG-757: hai quản trị viên cùng sửa một liên hệ hoặc kết nối chuyển thư thì không còn đè lên nhau.
 - BUG-756: báo cáo dùng thư không còn thiếu ngày của người để chương trình thư mở liên tục.
 - BUG-755: xem thư gốc của thư rất dài không còn hỏng chữ có dấu.

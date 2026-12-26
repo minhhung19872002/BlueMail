@@ -271,16 +271,31 @@ public sealed partial class PgMailStore
     public async Task<IReadOnlySet<Guid>> ImapTextMatchAsync(MailboxAccess access, IReadOnlyCollection<Guid> ids, string text, CancellationToken ct = default)
     {
         access.Require(MailboxRights.Read);
+        // The words as the index has them: raw, a text without spaces was one long word that no index entry equals.
+        var words = new List<string>();
+        string Word(string w)
+        {
+            words.Add(w);
+            return "@w" + (words.Count - 1);
+        }
+
+        var prepared = SearchText.Prepare(text);
+        var indexed = string.IsNullOrWhiteSpace(prepared) ? "false" : "search_vector @@ " + Search.SearchSql.Query(prepared, phrase: false, Word);
         var c = await OpenConnAsync(ct);
-        await using var cmd = new NpgsqlCommand("""
+        await using var cmd = new NpgsqlCommand($"""
             SELECT id FROM mail.messages WHERE tenant_id = @t AND mailbox_id = @mb AND id = ANY(@ids)
-              AND (search_vector @@ plainto_tsquery('simple', public.f_unaccent(@q))
+              AND ({indexed}
                    OR public.f_unaccent(lower(coalesce(subject, ''))) LIKE '%' || public.f_unaccent(lower(@q)) || '%')
             """, c);
         cmd.Parameters.AddWithValue("t", access.TenantId);
         cmd.Parameters.AddWithValue("mb", access.MailboxId);
         cmd.Parameters.AddWithValue("ids", ids.ToArray());
         cmd.Parameters.AddWithValue("q", text);
+        for (var i = 0; i < words.Count; i++)
+        {
+            cmd.Parameters.AddWithValue("w" + i, words[i]);
+        }
+
         var set = new HashSet<Guid>();
         await using var rd = await cmd.ExecuteReaderAsync(ct);
         while (await rd.ReadAsync(ct))

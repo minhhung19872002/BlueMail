@@ -28,6 +28,15 @@ public sealed record SmtpClientOptions
     public TimeSpan ConnectTimeout { get; init; } = TimeSpan.FromSeconds(30);
     public TimeSpan CommandTimeout { get; init; } = TimeSpan.FromMinutes(5);   // RFC 5321 4.5.3.2
     public TimeSpan DataTimeout { get; init; } = TimeSpan.FromMinutes(10);
+
+    /// <summary>QUIT is a courtesy: the outcome is known, and nobody waits long for its answer.</summary>
+    public TimeSpan QuitTimeout { get; init; } = TimeSpan.FromSeconds(5);
+
+    /// <summary>
+    /// How long a message whose content is on its way may still take once the caller stops: cut off there, nobody knows whether the server
+    /// took it, and it is sent again.
+    /// </summary>
+    public TimeSpan StopGrace { get; init; }
     public TlsRequirement Tls { get; init; } = TlsRequirement.Opportunistic;
 
     /// <summary>When TLS is required (MTA-STS enforce), the certificate must be valid for one of these names.</summary>
@@ -46,6 +55,9 @@ public sealed class SmtpClientException(string message, SmtpResponse? response =
 {
     public SmtpResponse? Response { get; } = response;
     public bool Transient { get; } = transient;
+
+    /// <summary>The connection could not leave from <see cref="SmtpClientOptions.LocalAddress"/>: nothing the server did.</summary>
+    public bool LocalAddressUnusable { get; init; }
 }
 
 /// <summary>Result per recipient of one transaction.</summary>
@@ -81,7 +93,14 @@ public sealed class SmtpClient : IAsyncDisposable
         _tcp = new TcpClient(address.AddressFamily);
         if (_options.LocalAddress is { } local)
         {
-            _tcp.Client.Bind(new IPEndPoint(local, 0));
+            try
+            {
+                _tcp.Client.Bind(new IPEndPoint(local, 0));
+            }
+            catch (Exception e) when (e is SocketException or ArgumentException) // not an address of this host; of the other family
+            {
+                throw new SmtpClientException("cannot send from " + local + ": " + e.Message) { LocalAddressUnusable = true };
+            }
         }
 
         using (var cts = CancellationTokenSource.CreateLinkedTokenSource(ct))
@@ -210,7 +229,7 @@ public sealed class SmtpClient : IAsyncDisposable
                 CertificateChainPolicy = new X509ChainPolicy { DisableCertificateDownloads = true, RevocationMode = X509RevocationMode.NoCheck },
             }, handshake.Token);
         }
-        catch (AuthenticationException e)
+        catch (Exception e) when (e is AuthenticationException or IOException) // IOException: the server closed or reset the connection
         {
             throw new SmtpClientException("TLS handshake failed: " + e.Message);
         }
@@ -310,9 +329,16 @@ public sealed class SmtpClient : IAsyncDisposable
 
             await WriteAsync(Encoding.UTF8.GetBytes(group.ToString()), ct);
             var mailReply = await ReadAsync(_options.CommandTimeout, ct);
-            foreach (var rcpt in recipients)
+            try
             {
-                results.Add(new RecipientResult(rcpt, await ReadAsync(_options.CommandTimeout, ct)));
+                foreach (var rcpt in recipients)
+                {
+                    results.Add(new RecipientResult(rcpt, await ReadAsync(_options.CommandTimeout, ct)));
+                }
+            }
+            catch (SmtpClientException) when (!mailReply.IsPositive)
+            {
+                // closed right after the refusal, which is the answer
             }
 
             if (!mailReply.IsPositive)
@@ -336,16 +362,26 @@ public sealed class SmtpClient : IAsyncDisposable
 
         if (!results.Any(r => r.Response.IsPositive))
         {
-            await CommandAsync("RSET", ct);
+            try
+            {
+                await CommandAsync("RSET", ct);
+            }
+            catch (SmtpClientException)
+            {
+                // closed right after the refusals, which are the answers
+            }
+
             return (results, null);
         }
 
         SmtpResponse final;
+        ct.ThrowIfCancellationRequested();
         if (Extensions.Contains("CHUNKING"))
         {
-            await WriteAsync(Encoding.ASCII.GetBytes("BDAT " + message.LongLength.ToString(CultureInfo.InvariantCulture) + " LAST\r\n"), ct);
-            await WriteAsync(message, _options.DataTimeout, ct);
-            final = await ReadAsync(_options.DataTimeout, ct);
+            using var content = new Finishing(_options.StopGrace, ct);
+            await WriteAsync(Encoding.ASCII.GetBytes("BDAT " + message.LongLength.ToString(CultureInfo.InvariantCulture) + " LAST\r\n"), content.Token);
+            await WriteAsync(message, _options.DataTimeout, content.Token);
+            final = await ReadAsync(_options.DataTimeout, content.Token);
         }
         else
         {
@@ -355,11 +391,30 @@ public sealed class SmtpClient : IAsyncDisposable
                 throw new SmtpClientException("DATA refused", d, !d.IsPermanent);
             }
 
-            await WriteDotStuffedAsync(message, ct);
-            final = await ReadAsync(_options.DataTimeout, ct);
+            ct.ThrowIfCancellationRequested();
+            using var content = new Finishing(_options.StopGrace, ct);
+            await WriteDotStuffedAsync(message, content.Token);
+            final = await ReadAsync(_options.DataTimeout, content.Token);
         }
 
         return (results, final);
+    }
+
+    /// <summary>A token that ends a grace period after the caller's does.</summary>
+    private sealed class Finishing : IDisposable
+    {
+        private readonly CancellationTokenSource _late = new();
+        private readonly CancellationTokenRegistration _stop;
+
+        public Finishing(TimeSpan grace, CancellationToken ct) => _stop = ct.Register(() => _late.CancelAfter(grace));
+
+        public CancellationToken Token => _late.Token;
+
+        public void Dispose()
+        {
+            _stop.Dispose(); // waits for a running callback, so it never meets a disposed source
+            _late.Dispose();
+        }
     }
 
     /// <summary>RFC 5321 4.5.2: a leading "." gets doubled; the message ends with CRLF.CRLF. Bare LF and lone CR become CRLF.</summary>
@@ -403,15 +458,18 @@ public sealed class SmtpClient : IAsyncDisposable
 
     public async Task ResetAsync(CancellationToken ct) => await CommandAsync("RSET", ct);
 
+    /// <summary>Never throws: what the server answered before stands, whatever becomes of the QUIT.</summary>
     public async Task QuitAsync(CancellationToken ct)
     {
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        cts.CancelAfter(_options.QuitTimeout);
         try
         {
-            await CommandAsync("QUIT", ct);
+            await CommandAsync("QUIT", cts.Token);
         }
-        catch (Exception e) when (e is SmtpClientException or IOException)
+        catch (Exception e) when (e is SmtpClientException or IOException or OperationCanceledException)
         {
-            // already closed
+            // already closed, slow, or the caller stops
         }
     }
 

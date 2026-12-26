@@ -20,6 +20,16 @@ public sealed class LzmaTests
         watch.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(2));
     }
 
+    /// <summary>Two blocks written on their own (xz and 7-Zip with several threads): after the reset the second starts from position 0.</summary>
+    [Fact]
+    public void A_second_block_that_resets_the_dictionary_is_read_from_its_own_start()
+    {
+        // Python: lzma.compress(a, FORMAT_RAW, filters=[{"id": FILTER_LZMA2, "preset": 6}])[:-1] + the same of b
+        var packed = Convert.FromBase64String("4ADqADxdADIaSqclTNST/8j1P7DWlohoLgeGS5jfChPa1bk2L4NLFyEuA4f35e0/M3bknKmI02cSYL638EFLXciwAOAA8gBFXQAyGkqnJVWP0+seb6JEu5n7h+DpltclAxKkzAS0GEJfcs9yEdmfmgp1/epx2K1BuYgQiGmq7n8Ik7DlILtjJuvvArWGE+QA");
+        var text = string.Concat(Enumerable.Range(0, 20).Select(i => $"dir/a{i}.txt\n")) + "zzzzz" + string.Concat(Enumerable.Range(0, 20).Select(i => $"dir/b{i * 7}.exe\n"));
+        System.Text.Encoding.ASCII.GetString(Lzma.DecodeLzma2(packed, text.Length) ?? []).Should().Be(text);
+    }
+
     [Theory]
     [InlineData(long.MaxValue - 40)]
     [InlineData(long.MaxValue)]

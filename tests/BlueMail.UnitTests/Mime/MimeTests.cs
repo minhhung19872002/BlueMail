@@ -31,11 +31,12 @@ public class EncodedWordTests
     [InlineData("From: \"a@attacker.test\"@bank.test\r\n", "\"a@attacker.test\"@bank.test")]
     [InlineData("From: Nguyễn <nguyễn@công-ty.việt>\r\n", "nguyễn@công-ty.việt")]
     [InlineData("From: a+tag@[192.0.2.1]\r\n", "a+tag@[192.0.2.1]")]
+    [InlineData("From: root@db_1.x.test\r\n", "root@db_1.x.test")]
     public void The_author_is_known_only_with_exactly_one_from_line_of_one_address(string from, string? author)
     {
         // BUG-179: From reads the first field; a second one went unchecked by DMARC and submission.
         var m = MimeMessage.Parse(new MemoryStream(Encoding.UTF8.GetBytes(from + "To: c@x.test\r\nSubject: s\r\n\r\nbody\r\n")));
-        m.SingleFrom?.Address.Should().Be(author);
+        (m.SingleFrom?.Address).Should().Be(author);
     }
 
     [Fact]
@@ -328,6 +329,12 @@ public class TextFormatTests
         root.ReadText(new MemoryStream(bytes)).TrimEnd('\n').Should().Be("Hello " + string.Join(' ', Enumerable.Repeat("word", 40)));
     }
 
+    [Theory]
+    [InlineData("See you \n-- \nAn", "See you \n-- \nAn")]
+    [InlineData("> See you \n> -- \n> An", "> See you \n> -- \n> An")]
+    public void A_signature_is_not_joined_to_a_paragraph_that_ends_in_a_space(string flowed, string text) =>
+        FormatFlowed.Decode(flowed, delSp: false).Should().Be(text); // RFC 3676 4.3
+
     [Fact]
     public void Html_to_text_drops_scripts_and_decodes_entities()
     {
@@ -515,6 +522,34 @@ public class BuilderTests
 
 public class AddressParserRegressionTests
 {
+    [Theory]
+    [InlineData("=?utf-8?Q?john@x.test?= <john@x.test>", "john@x.test", "john@x.test")]
+    [InlineData("=?utf-8?Q?Nguy=E1=BB=85n,_An?= <an@x.test>", "Nguyễn, An", "an@x.test")]
+    [InlineData("=?iso-8859-1?Q?M=FCller_(Einkauf)?= <m@x.test>", "Müller (Einkauf)", "m@x.test")]
+    [InlineData("=?utf-8?q?B=C3=A1n_h=C3=A0ng:_mi=E1=BB=81n_B=E1=BA=AFc;?= <s@x.test>", "Bán hàng: miền Bắc;", "s@x.test")]
+    [InlineData("=?utf-8?Q?[H=E1=BB=87_th=E1=BB=91ng]?= IT <s@x.test>", "[Hệ thống] IT", "s@x.test")]
+    public void Signs_left_plain_in_an_encoded_name_do_not_take_it_apart(string input, string name, string address)
+    {
+        // RFC 2047 5(3) wants them encoded, many senders do not; programs show the decoded name.
+        AddressParser.Parse(input).Should().Equal(new MailboxAddress(name, address));
+        AddressParser.Parse(input + ", b@y.test").Should().HaveCount(2);
+    }
+
+    [Theory]
+    [InlineData("john@x.test <john@x.test>", "john@x.test")]
+    [InlineData("John Doe john@x.test <john@x.test>", "John Doe john@x.test")]
+    [InlineData("Sales @ ACME <john@x.test>", "Sales @ ACME")]
+    [InlineData("[JIRA] An Le[2] <john@x.test>", "[JIRA] An Le[2]")]
+    [InlineData("An (home)Le <john@x.test>", "An Le")]
+    public void An_unquoted_name_is_kept_as_it_was_written(string input, string name) =>
+        AddressParser.Parse(input).Should().Equal(new MailboxAddress(name, "john@x.test"));
+
+    [Theory]
+    [InlineData("<=?utf-8?Q?a@bank.test>,b?=@evil.test>")]
+    [InlineData("=?utf-8?Q?a<a@bank.test>?= <x@evil.test>")]
+    public void An_encoded_word_does_not_hide_the_brackets_of_an_address(string input) =>
+        AddressParser.Parse(input)[0].Address.Should().Contain("bank.test", "the first address in brackets is read, as before");
+
     // docs/08 BUG-011: found by fuzzing (mime-36). A stray ')' or ']' produced an empty atom and an endless loop.
     [Theory]
     [InlineData("An)Nguyen <an@doitac.test>", "an@doitac.test")]
@@ -531,6 +566,49 @@ public class AddressParserRegressionTests
 
 public class DateParserRegressionTests
 {
+    [Theory]
+    [InlineData("Tue, 5 Nov 2026 10:00:00 +07:00", 7 * 60)]
+    [InlineData("Tue, 5 Nov 2026 10:00:00 -03:30", -(3 * 60 + 30))]
+    [InlineData("Tue, 5 Nov 2026 10:00:00 GMT+0700", 7 * 60)]
+    [InlineData("Tue, 5 Nov 2026 10:00:00 UTC-05:00 (EST)", -5 * 60)]
+    [InlineData("Tue, 5 Nov 2026 10:00:00 +07", 7 * 60)]
+    [InlineData("Tue, 5 Nov 2026 10:00:00 +0700", 7 * 60)]
+    [InlineData("Tue, 5 Nov 2026 10:00:00 -0000", 0)]
+    [InlineData("Tue, 5 Nov 2026 10:00:00 GMT", 0)]
+    [InlineData("Tue, 5 Nov 2026 10:00:00 +7x", 0)]
+    [InlineData("Tue, 5 Nov 2026 10:00:00 +", 0)]
+    public void Zones_written_with_a_colon_or_after_gmt_are_read(string input, int minutes) =>
+        DateParser.Parse(input).Should().Be(new DateTimeOffset(2026, 11, 5, 10, 0, 0, TimeSpan.FromMinutes(minutes)));
+
+    /// <summary>Scripts and devices write these in Date: read as no date, the mail had no sent time and counted as spam-like.</summary>
+    [Theory]
+    [InlineData("2026-11-05T10:00:00+07:00", 7 * 60)]
+    [InlineData("2026-11-05T10:00:00.123Z", 0)]
+    [InlineData("2026-11-05T10:00-0330", -(3 * 60 + 30))]
+    [InlineData("2026-11-05 10:00:00 +0700", 7 * 60)]
+    [InlineData("2026-11-05 10:00:00+07", 7 * 60)]
+    [InlineData("2026-11-05 10:00:00", 0)]
+    [InlineData("Thu, 5-Nov-2026 10:00:00 +0700", 7 * 60)]
+    [InlineData("05-Nov-26 10:00:00 GMT", 0)]
+    [InlineData("Thu Nov  5 10:00:00 2026", 0)]
+    [InlineData("Thu Nov 5 10:00:00 +07 2026", 7 * 60)]
+    [InlineData("Thu Nov  5 10:00:00 EST 2026", -5 * 60)]
+    [InlineData("Thu Nov  5 10:00:00 2026 +0700", 7 * 60)]
+    public void Dates_of_iso_8601_and_of_unix_programs_are_read(string input, int minutes) =>
+        DateParser.Parse(input).Should().Be(new DateTimeOffset(2026, 11, 5, 10, 0, 0, TimeSpan.FromMinutes(minutes)));
+
+    [Theory]
+    [InlineData("2026-11-05")]
+    [InlineData("2026-13-05T10:00:00Z")]
+    [InlineData("2026-00-05T10:00:00Z")]
+    [InlineData("2026-11-31T10:00:00Z")]
+    [InlineData("2026-11-05T")]
+    [InlineData("2026-11-05TT Z Z")]
+    [InlineData("5-Nov 10:00:00 +0700")]
+    [InlineData("--- 10:00:00 +0700")]
+    [InlineData("Nov 5 10:00:00")]
+    public void Half_dates_are_none(string input) => DateParser.Parse(input).Should().BeNull();
+
     // docs/08 BUG-012: found by fuzzing (mime-9531). Out-of-range years threw ArgumentOutOfRangeException.
     [Theory]
     [InlineData("1 Jan 0000 00:00 +0000")]
@@ -538,6 +616,21 @@ public class DateParserRegressionTests
     [InlineData("1 Jan 0001 00:00 +1400")]   // would be before 0001-01-01 in UTC
     [InlineData("31 Dec 9999 23:59 -1400")]  // would be after 9999-12-31 in UTC
     public void Unrepresentable_dates_are_null_not_exceptions(string input) => DateParser.Parse(input).Should().BeNull();
+}
+
+public class HtmlToTextRegressionTests
+{
+    [Theory]
+    [InlineData("<p>I <3 you, 5 < 6 and 7 > 2</p><p>next</p>", "I <3 you, 5 < 6 and 7 > 2\n\nnext")]
+    [InlineData("<p>price < 100</p>", "price < 100")]
+    [InlineData("<html><head><title>a < b</title></head><body>text</body></html>", "text")]
+    [InlineData("<style>/* a < b */ p{}</style><p>text</p>", "text")]
+    [InlineData("<script>for (i = 0; i<n; i++) { x = '<!--'; }</script>text", "text")]
+    [InlineData("<html><head><meta charset=utf-8><title>t</title><body><p>text</p></body></html>", "text")]
+    [InlineData("<a href=\"x\" title=\"1 > 0\">link</a> <img alt='a>b' src=x>end", "link end")]
+    [InlineData("<a title=\"open>link</a> end", "link end")]
+    [InlineData("<STYLE>p{}</STYLE >text<script>never closed <p>x</p>", "text")]
+    public void Text_beside_signs_that_are_no_tags_is_kept(string html, string text) => HtmlToText.Convert(html).Should().Be(text);
 }
 
 public class CharsetRegressionTests
@@ -549,6 +642,56 @@ public class CharsetRegressionTests
         Charsets.GetEncoding("utf-7").Should().BeNull("UTF-7 is disabled in .NET and is a known XSS vector");
         EncodedWords.Decode("=?utf-7?Q?abc?=").Should().Be("abc");
         Charsets.Decode("Grüße"u8.ToArray(), "UTF-7").Should().Be("Grüße");
+    }
+
+    [Theory]
+    [InlineData("iso-2022-kr", "\u001b$)C\u000e>H3gGO<<?d\u000f abc", "안녕하세요 abc")]
+    [InlineData("hz-gb-2312", "~{<:Ky2;~} hi", "己所不 hi")]
+    public void Charsets_that_write_other_scripts_in_ascii_bytes_are_decoded(string charset, string bytes, string text) =>
+        Charsets.Decode(Encoding.ASCII.GetBytes(bytes), charset).Should().Be(text);
+
+    [Theory]
+    [InlineData("cp932", "shift_jis", "①高橋様")]
+    [InlineData("ms932", "shift_jis", "日本語")]
+    [InlineData("Windows-31J", "shift_jis", "日本語")]
+    [InlineData("cp949", "ks_c_5601-1987", "안녕하세요")]
+    [InlineData("ms949", "ks_c_5601-1987", "안녕하세요")]
+    [InlineData("windows-949", "ks_c_5601-1987", "안녕하세요")]
+    [InlineData("UHC", "ks_c_5601-1987", "안녕하세요")]
+    [InlineData("ms936", "gbk", "您好")]
+    [InlineData("cp950", "big5", "您好")]
+    [InlineData("iso-2022-jp-ms", "iso-2022-jp", "日本語")]
+    [InlineData("iso-2022-jp-2", "iso-2022-jp", "日本語")]
+    [InlineData("cp50221", "iso-2022-jp", "日本語")]
+    [InlineData("cp1253", "windows-1253", "Καλημέρα")]
+    [InlineData("cp1254", "windows-1254", "değiştirildi")]
+    [InlineData("iso8859-9", "iso-8859-9", "değiştirildi")]
+    [InlineData("cp1255", "windows-1255", "שלום")]
+    [InlineData("cp1257", "windows-1257", "ačiū")]
+    [InlineData("iso8859-5", "iso-8859-5", "Привет")]
+    [InlineData("iso8859-7", "iso-8859-7", "Καλημέρα")]
+    [InlineData("iso8859-15", "iso-8859-15", "10 €")]
+    [InlineData("win-1251", "windows-1251", "Привет")]
+    [InlineData("koi8_r", "koi8-r", "Привет")]
+    [InlineData("cp874", "windows-874", "สวัสดี")]
+    public void Names_mail_programs_use_for_a_charset_are_known(string label, string charset, string text) =>
+        Charsets.Decode(Charsets.GetEncoding(charset)!.GetBytes(text), label).Should().Be(text);
+
+    [Theory]
+    [InlineData("iso-8859-1")]
+    [InlineData("us-ascii")]
+    [InlineData("ANSI_X3.4-1968")]
+    [InlineData(null)]
+    public void Text_of_windows_programs_under_the_label_of_a_smaller_charset_keeps_its_signs(string? label)
+    {
+        // Browsers and mail programs read "iso-8859-1" as windows-1252 (WHATWG Encoding, names and labels): 0x80-0x9F are quotes,
+        // dashes and the euro there, and control characters nobody writes in ISO 8859-1.
+        const string text = "It’s “10 €” – café";
+        var bytes = Charsets.GetEncoding("windows-1252")!.GetBytes(text);
+        Charsets.Decode(bytes, label).Should().Be(text);
+        var message = MimeMessage.Parse(new MemoryStream([.. Encoding.ASCII.GetBytes((label is null ? "" : $"Content-Type: text/plain; charset={label}\r\n") + "Subject: "),
+            .. bytes, .. "\r\n\r\n"u8, .. bytes]));
+        message.Subject.Should().Be(text);
     }
 
     // docs/08 BUG-157: every label a stranger wrote stayed in a process-wide cache for good.

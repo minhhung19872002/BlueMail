@@ -67,7 +67,9 @@ public sealed class BlueIdEventTests(StackFixture stack)
         {
             var r = await api.GetAsync("/api/v1/mail/labels");
             r.StatusCode.Should().Be(HttpStatusCode.Forbidden);
-            (await r.Content.ReadAsStringAsync()).Should().Contain("mailbox_locked");
+            var problem = await r.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>();
+            problem.GetProperty("code").GetString().Should().Be("mailbox_locked");
+            problem.GetProperty("title").GetString().Should().StartWith("Hộp thư", "in the person's language");
         }
 
         // It comes back: the same mailbox, unlocked.

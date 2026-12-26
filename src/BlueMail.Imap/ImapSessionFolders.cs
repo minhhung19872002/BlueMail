@@ -311,7 +311,8 @@ internal sealed partial class ImapSession
         MailStore.ImapFolderStatus st;
         try
         {
-            (rows, st) = await WithStoreAsync(async s => (await s.ImapListAsync(_access!, f.LabelId, ct), await s.ImapStatusAsync(_access!, f.LabelId, ct)));
+            // The status first: with a modseq newer than the list, a message or flag that came between the two was never told (RefreshAsync).
+            (st, rows) = await WithStoreAsync(async s => (await s.ImapStatusAsync(_access!, f.LabelId, ct), await s.ImapListAsync(_access!, f.LabelId, ct)));
         }
         catch
         {
@@ -322,7 +323,7 @@ internal sealed partial class ImapSession
         _selShare = share;
         sel.Rows = rows.ToList();
         sel.UidValidity = st.UidValidity;
-        sel.UidNext = st.UidNext;
+        sel.UidNext = rows.Count == 0 ? st.UidNext : Math.Max(st.UidNext, rows[^1].Uid + 1);
         sel.Modseq = st.HighestModseq;
         ObserveFolder(f.LabelId, sel.Rows.Count == 0 ? 0 : sel.Rows[^1].Uid);
         var seenUpTo = RecentSeen[f.LabelId];

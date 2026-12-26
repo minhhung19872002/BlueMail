@@ -207,7 +207,7 @@ public sealed class RawSubmission(IServiceProvider sp, BlueMailDbContext db, PgM
         Exception? stuck = null;
 
         // 1. Sent copy (once: a retried submission or the client's own IMAP APPEND to Sent does not duplicate it).
-        if (!await OutgoingDispatcher.HasMessageAsync(db, login.TenantId, access.MailboxId, rfcId, ct))
+        if (!await SharedSentCopies.InSentAsync(db, store, login.TenantId, access.MailboxId, rfcId, ct))
         {
             await OutgoingDispatcher.DeliverRawAsync(store, login.TenantId, forSent, new MailboxDelivery(access.MailboxId, [SystemLabels.Sent], Seen: true), ct,
                 attachmentStatus: scan.Statuses);
@@ -219,16 +219,32 @@ public sealed class RawSubmission(IServiceProvider sp, BlueMailDbContext db, PgM
         var external = new List<string>();
         foreach (var rcpt in recipients.Concat(routing.Where(a => a.Type == "BCC" && a.Address is not null).Select(a => a.Address!)).Distinct(StringComparer.OrdinalIgnoreCase))
         {
-            var r = await resolver.ResolveAsync(rcpt, forRecipients.Length, ct);
+            var r = await OutgoingDispatcher.FitsAlreadyAsync(db, await resolver.ResolveAsync(rcpt, forRecipients.Length, ct), rfcId, own: access.MailboxId, ct);
             if (r.Status == RecipientStatus.NotOurDomain)
             {
-                external.Add(rcpt);
+                if (!external.Contains(rcpt, StringComparer.OrdinalIgnoreCase)) // an outside member of a group before it
+                {
+                    external.Add(rcpt);
+                }
+
                 continue;
             }
 
             if (r.Status != RecipientStatus.Ok)
             {
-                continue; // refused at RCPT already; a race (user deleted meanwhile) loses only this copy
+                // Accepted at RCPT, where the size was not known yet, or turned off since: the sender hears of it, as from the web.
+                var (status, text) = OutgoingDispatcher.RefusalOf(r.Status);
+                if (recipients.Contains(rcpt, StringComparer.OrdinalIgnoreCase))
+                {
+                    failed.Add(new DsnRecipient(rcpt, DsnAction.Failed, status, settings.MailHostname, text, DateTimeOffset.UtcNow));
+                }
+                else
+                {
+                    // The archive address of a routing rule is not the sender's business.
+                    await OutgoingDispatcher.LogAsync(db, login.TenantId, rfcId, from, rcpt, forRecipients.Length, MailDirection.Internal, MailLogStatus.Bounced, text, ct);
+                }
+
+                continue;
             }
 
             var verdict = verdicts.GetValueOrDefault(rcpt) ?? new OtherTenantVerdict(null, false, r.MailboxIds, [], r.ExternalMembers ?? []); // a routing BCC: no other tenant's rule
@@ -252,11 +268,12 @@ public sealed class RawSubmission(IServiceProvider sp, BlueMailDbContext db, PgM
 
             external.AddRange(verdict.OutsideMembers.Where(x => !external.Contains(x, StringComparer.OrdinalIgnoreCase)));
             var missed = false;
-            foreach (var mb in verdict.Mailboxes.Where(mb => mb != access.MailboxId))
+            foreach (var mb in verdict.Mailboxes)
             {
                 try
                 {
-                    if (await OutgoingDispatcher.HasMessageAsync(db, r.TenantId, mb, rfcId, ct))
+                    // Mail to myself: my Sent copy and the program's draft have this Message-ID too (as BUG-120 on the web).
+                    if (mb == access.MailboxId ? await SharedSentCopies.CameInAsync(db, store, r.TenantId, mb, rfcId, ct) : await OutgoingDispatcher.HasMessageAsync(db, r.TenantId, mb, rfcId, ct))
                     {
                         continue;
                     }
@@ -328,7 +345,7 @@ public sealed class RawSubmission(IServiceProvider sp, BlueMailDbContext db, PgM
 
         foreach (var f in failed)
         {
-            await OutgoingDispatcher.LogAsync(db, login.TenantId, rfcId, from, f.Address, forRecipients.Length, MailDirection.Internal, MailLogStatus.Bounced, "451 4.3.0 The mailbox could not take the message", ct);
+            await OutgoingDispatcher.LogAsync(db, login.TenantId, rfcId, from, f.Address, forRecipients.Length, MailDirection.Internal, MailLogStatus.Bounced, f.DiagnosticCode, ct);
         }
 
         if (failed.Count > 0)

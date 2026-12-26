@@ -179,7 +179,7 @@ public sealed class MailboxRules(BlueMailDbContext db, PgMailStore store, System
             var subject = SearchSubject.FromFacts(m.Facts, m.ReceivedAt, m.Raw.LongLength, deliveredTo, labels);
             var folder = await PgTextFolder.CreateAsync(await OpenAsync(ct), SearchMatcher.TextsToFold(subject, parsed.Select(p => p.Node)), ct);
             var matcher = new SearchMatcher(folder, owner.Addresses);
-            bool? rescuable = null;
+            var acting = new List<FilterActions>();
             foreach (var (f, node) in parsed)
             {
                 if (!matcher.Matches(node, subject))
@@ -188,15 +188,24 @@ public sealed class MailboxRules(BlueMailDbContext db, PgMailStore store, System
                 }
 
                 matched.Add(f.Id);
-                var a = FilterActions.Parse(f.Actions);
-                // "Never send it to Spam" does not rescue a From that is not its sender's, as a safe sender does not (BUG-204).
-                if (a.NeverSpam && labels.Contains(SystemLabels.Spam) && !m.SpamIsFinal
-                    && (rescuable ??= m.Auth is null || await Mail.SenderProof.FromProvenAsync(db, tenant, from, m.Auth, ct)))
+                acting.Add(FilterActions.Parse(f.Actions));
+                if (acting[^1].StopProcessing)
                 {
-                    labels.Remove(SystemLabels.Spam);
-                    labels.AddRange([SystemLabels.Inbox, org?.Category ?? SystemLabels.CategoryPrimary]);
+                    break;
                 }
+            }
 
+            // "Never send it to Spam" does not rescue a From that is not its sender's, as a safe sender does not (BUG-204). Before what the
+            // filters do: after an earlier one it put the mail back in the Inbox, with a second category.
+            if (acting.Any(a => a.NeverSpam) && labels.Contains(SystemLabels.Spam) && !m.SpamIsFinal
+                && (m.Auth is null || await Mail.SenderProof.FromProvenAsync(db, tenant, from, m.Auth, ct)))
+            {
+                labels.Remove(SystemLabels.Spam);
+                labels.AddRange([SystemLabels.Inbox, org?.Category ?? SystemLabels.CategoryPrimary]);
+            }
+
+            foreach (var a in acting)
+            {
                 if (a.SkipInbox)
                 {
                     labels.Remove(SystemLabels.Inbox);
@@ -225,11 +234,6 @@ public sealed class MailboxRules(BlueMailDbContext db, PgMailStore store, System
                 if (a.ForwardTo is { } to && userId is not null)
                 {
                     forwards.Add(to);
-                }
-
-                if (a.StopProcessing)
-                {
-                    break;
                 }
             }
         }
@@ -276,7 +280,8 @@ public sealed class MailboxRules(BlueMailDbContext db, PgMailStore store, System
             forwardedInstead = instead;
         }
 
-        var vacation = !spam && !labels.Contains(SystemLabels.Trash)
+        // In Trash because a filter deleted it: no reply. In Trash only because it is forwarded without a copy: the reply goes (docs/00 D43).
+        var vacation = !spam && (!labels.Contains(SystemLabels.Trash) || forwardedInstead is not null)
                        && (!adminOnly || await db.Vacations.IgnoreQueryFilters().AnyAsync(v => v.UserId == owner2 && v.TenantId == tenant && v.AdminSetAt != null, ct));
         var isImportant = important ?? (!spam && (org?.Important ?? false));
         if (FlagRequested(m, spam))

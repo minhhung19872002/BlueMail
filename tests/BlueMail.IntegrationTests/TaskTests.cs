@@ -80,6 +80,33 @@ public class TaskTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task The_flag_of_the_assigners_message_follows_the_assignees_progress()
+    {
+        // The assigner's task was completed with the assignee's, its message stayed flagged; completing it oneself clears the flag.
+        using var joao = await Client("joao@acme.test");
+        using var amara = await Client("amara@acme.test");
+        var subject = "Flagged " + Guid.NewGuid().ToString("N")[..8];
+        await Data(await joao.PostAsJsonAsync("/api/v1/mail/drafts", new
+        {
+            state = new { to = new[] { new { address = "amara@acme.test" } }, subject, html = "<p>x</p>", attachments = Array.Empty<object>() },
+        }));
+        await using var scope = stack.ApiScope();
+        var db = scope.ServiceProvider.GetRequiredService<BlueMail.Infrastructure.Persistence.BlueMailDbContext>();
+        var m = await db.Messages.IgnoreQueryFilters().AsNoTracking().SingleAsync(x => x.Subject == subject);
+        await scope.ServiceProvider.GetRequiredService<BlueMail.MailStore.PgMailStore>()
+            .ApplyAsync(BlueMail.MailStore.PgMailStore.SystemAccess(m.TenantId, m.MailboxId), [m.Id], new BlueMail.MailStore.MessageChange { Starred = true });
+        Task<bool> Flagged() => db.Messages.IgnoreQueryFilters().Where(x => x.Id == m.Id).Select(x => x.Flagged).SingleAsync();
+        var id = (await Data(await joao.PostAsJsonAsync("/api/v1/tasks", new { messageId = m.Id }))).GetProperty("id").GetGuid();
+        await Data(await joao.PostAsJsonAsync($"/api/v1/tasks/{id}/assign", new { email = "amara@acme.test" }));
+        var copy = (await Data(await amara.GetAsync("/api/v1/tasks?view=my"))).EnumerateArray().Single(t => t.GetProperty("title").GetString() == subject).GetProperty("id").GetGuid();
+        (await Flagged()).Should().BeTrue();
+        await Data(await amara.PutAsJsonAsync($"/api/v1/tasks/{copy}", new { title = subject, completed = true }));
+        (await Flagged()).Should().BeFalse();
+        await Data(await amara.PutAsJsonAsync($"/api/v1/tasks/{copy}", new { title = subject, completed = false }));
+        (await Flagged()).Should().BeTrue("the assigner's task is open again");
+    }
+
+    [Fact]
     public async Task One_person_assigns_another_a_bounded_number_of_open_tasks()
     {
         // BUG-365: assigned tasks go straight into the assignee's list and count for its bound (2000 open): one colleague filled it, and
@@ -389,5 +416,39 @@ public class TaskTests(StackFixture stack)
             copies.Should().ContainSingle().Which.Should().Be((await db.Tasks.IgnoreQueryFilters().SingleAsync(x => x.Id == id)).AssignedToId!.Value);
             await db.Tasks.IgnoreQueryFilters().Where(x => x.OriginTaskId == id || x.Id == id).ExecuteDeleteAsync();
         }
+    }
+
+    [Fact]
+    public async Task Every_two_weeks_counts_weeks_from_the_day_the_persons_week_starts_on()
+    {
+        Guid tenant;
+        await using (var scope = stack.ApiScope())
+        {
+            tenant = await scope.ServiceProvider.GetRequiredService<BlueMail.Infrastructure.Persistence.BlueMailDbContext>().Users.IgnoreQueryFilters()
+                .Where(u => u.PrimaryEmail == "joao@acme.test").Select(u => u.TenantId).SingleAsync();
+        }
+
+        async Task<string?[]> Dues(int? weekStart)
+        {
+            var email = $"week-{Guid.NewGuid().ToString("N")[..8]}@acme.test";
+            using var api = stack.BlueIdClient(stack.BlueId.UserToken((await stack.SignInNewPersonAsync(tenant, email)).ToString(), tenant.ToString(), email, licenses: ["mail.standard"]));
+            (await api.PutAsJsonAsync("/api/v1/me/profile", new { locale = "en", timeZone = "UTC", weekStart })).EnsureSuccessStatusCode();
+            const string recurrence = "WEEKLY;INTERVAL=2;BYDAY=MO,SU";
+            var task = await Data(await api.PostAsJsonAsync("/api/v1/tasks", new { title = "Shift", dueDate = "2026-12-06", recurrence })); // a Sunday
+            var dues = new string?[2];
+            for (var i = 0; i < dues.Length; i++)
+            {
+                await Data(await api.PutAsJsonAsync($"/api/v1/tasks/{task.GetProperty("id").GetGuid()}",
+                    new { title = "Shift", dueDate = task.GetProperty("dueDate").GetString(), recurrence, completed = true }));
+                task = (await Data(await api.GetAsync("/api/v1/tasks?view=my"))).EnumerateArray().Single();
+                dues[i] = task.GetProperty("dueDate").GetString();
+            }
+
+            return dues;
+        }
+
+        (await Dues(0)).Should().Equal(["2026-12-07", "2026-12-20"], "the Monday after is in the same week, the next Sunday begins the week after next");
+        (await Dues(1)).Should().Equal("2026-12-14", "2026-12-20");
+        (await Dues(null)).Should().Equal("2026-12-14", "2026-12-20");
     }
 }

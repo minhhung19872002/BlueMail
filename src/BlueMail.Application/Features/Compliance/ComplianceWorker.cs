@@ -97,7 +97,7 @@ public sealed class ComplianceWorker(IServiceScopeFactory scopes, ILogger<Compli
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
             log.LogError(ex, "Export {Export} failed", export.Id);
-            await db.DataExports.IgnoreQueryFilters().Where(e => e.Id == export.Id).ExecuteUpdateAsync(e => e
+            await db.DataExports.IgnoreQueryFilters().Where(e => e.Id == export.Id && e.Status == JobStatus.Running).ExecuteUpdateAsync(e => e // a cancelled one stays so
                 .SetProperty(x => x.Status, JobStatus.Failed).SetProperty(x => x.Error, "export_failed").SetProperty(x => x.FinishedAt, DateTimeOffset.UtcNow), ct);
         }
         finally

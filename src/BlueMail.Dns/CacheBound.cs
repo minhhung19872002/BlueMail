@@ -27,7 +27,8 @@ public static class CacheBound
 
         if (cache.Count >= max)
         {
-            foreach (var k in cache.OrderBy(kv => age(kv.Value)).Take(Math.Max(1, max / 10)).Select(kv => kv.Key).ToList())
+            // ToArray: a snapshot under the dictionary's locks; sorting the live one throws when another thread adds an entry meanwhile.
+            foreach (var k in cache.ToArray().OrderBy(kv => age(kv.Value)).Take(Math.Max(1, max / 10)).Select(kv => kv.Key).ToList())
             {
                 cache.TryRemove(k, out _);
             }

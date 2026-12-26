@@ -30,6 +30,9 @@ internal sealed class FakeMx : IAsyncDisposable
     /// <summary>When set, the final reply to DATA/BDAT waits for it (to simulate a worker killed mid-transaction).</summary>
     public TaskCompletionSource? HoldFinalReply { get; set; }
 
+    /// <summary>Set once the content of a message has arrived.</summary>
+    public TaskCompletionSource ContentArrived { get; } = new();
+
     /// <summary>The words of the reply to an accepted message.</summary>
     public string FinalText { get; set; } = "queued as fake";
 
@@ -83,6 +86,7 @@ internal sealed class FakeMx : IAsyncDisposable
         {
             using var ms = new MemoryStream();
             await m.CopyToAsync(ms, ct);
+            mx.ContentArrived.TrySetResult();
             if (mx.HoldFinalReply is { } hold)
             {
                 await hold.Task.WaitAsync(ct);
@@ -259,6 +263,7 @@ public class SendingTests(StackFixture stack)
 
         (await Round(first, fails: false)).Status.Should().Be(OutgoingStatus.Submitted);
         (await CountMessages("amara@acme.test", rfc, "INBOX"), await CountMessages("olivia@acme.test", rfc, "INBOX"), await Outside(first)).Should().Be((1, 1, 1));
+        (await Db(db => db.MailLog.IgnoreQueryFilters().CountAsync(l => l.RfcMessageId == rfc && l.Rcpt == "olivia@acme.test"))).Should().Be(1, "delivered once: the trace said so again at every try");
 
         // It does not: after an hour the send is done and its sender hears about that one recipient.
         var (second, rfc2) = await Queue();
@@ -270,6 +275,182 @@ public class SendingTests(StackFixture stack)
 
         (await CountMessages("amara@acme.test", rfc2, "INBOX"), await CountMessages("olivia@acme.test", rfc2, "INBOX"), await Outside(second)).Should().Be((0, 1, 1));
         (await Db(db => db.Messages.IgnoreQueryFilters().CountAsync(m => m.Subject == "Delivery Status Notification (Failure)" && m.InReplyTo == rfc2))).Should().Be(1);
+    }
+
+    /// <summary>Leaves the person's mailbox only <paramref name="bytes"/> of room; returns the quota it had.</summary>
+    private async Task<(Guid Mailbox, long Quota)> LeaveRoomAsync(string email, long bytes)
+    {
+        var box = await Db(db => db.Mailboxes.IgnoreQueryFilters().Where(m => m.OwnerKind == MailboxOwnerKind.User && m.DeletedAt == null
+            && db.Users.IgnoreQueryFilters().Any(u => u.Id == m.OwnerId && u.PrimaryEmail == email)).Select(m => new { m.Id, m.QuotaBytes }).SingleAsync());
+        var used = await Db(db => db.Messages.IgnoreQueryFilters().Where(m => m.MailboxId == box.Id && m.ExpungedAt == null && m.DeletedAt == null).SumAsync(m => m.Size));
+        await SetQuotaAsync(box.Id, used + bytes);
+        return (box.Id, box.QuotaBytes);
+    }
+
+    private Task<int> SetQuotaAsync(Guid mailbox, long bytes) =>
+        Db(db => db.Mailboxes.IgnoreQueryFilters().Where(m => m.Id == mailbox).ExecuteUpdateAsync(s => s.SetProperty(m => m.QuotaBytes, bytes)));
+
+    /// <summary>Queues a send of the web and tries it once while one mailbox refuses it; the caller tries it again.</summary>
+    private async Task<(Guid Id, string Rfc)> SendWhileStuckAsync(HttpClient api, string stuck, string subject, params string[] to)
+    {
+        var draft = await SaveDraft(api, new { subject, html = "<p>x</p>", to = to.Select(address => new { name = (string?)null, address }).ToArray() });
+        var id = (await Data(await api.PostAsJsonAsync($"/api/v1/mail/drafts/{draft}/send", new { undoSeconds = 0 }))).GetProperty("outgoingId").GetGuid();
+        await MakeDue(id);
+        var mailbox = await Db(db => db.Mailboxes.IgnoreQueryFilters().Where(m => db.Users.IgnoreQueryFilters().Any(u => u.Id == m.OwnerId && u.PrimaryEmail == stuck)).Select(m => m.Id).SingleAsync());
+        await using (await stack.RefuseWritesAsync(mailbox))
+        {
+            var round = () => Dispatcher.RunOnceAsync(default);
+            await round.Should().ThrowAsync<Exception>();
+        }
+
+        var rfc = (await Db(db => db.Outgoing.IgnoreQueryFilters().Where(o => o.Id == id).Select(o => o.RfcMessageId).SingleAsync())).Trim('<', '>');
+        return (id, rfc);
+    }
+
+    /// <summary>The lease of a failed try is over: the dispatcher takes the send again.</summary>
+    private async Task TryAgainAsync(Guid id)
+    {
+        await Db(db => db.Outgoing.IgnoreQueryFilters().Where(o => o.Id == id).ExecuteUpdateAsync(o => o.SetProperty(x => x.ClaimedAt, DateTimeOffset.UtcNow.AddHours(-1))));
+        await Dispatcher.RunOnceAsync(default);
+        (await Db(db => db.Outgoing.IgnoreQueryFilters().AsNoTracking().SingleAsync(o => o.Id == id))).Status.Should().Be(OutgoingStatus.Submitted);
+    }
+
+    private Task<int> FailureNotices(string rfc) =>
+        Db(db => db.Messages.IgnoreQueryFilters().CountAsync(m => m.Subject == "Delivery Status Notification (Failure)" && m.InReplyTo == rfc));
+
+    [Fact]
+    public async Task Someone_who_has_the_message_is_not_reported_as_full_when_the_send_is_tried_again()
+    {
+        // The first try gave Olivia her copy, which left no room for a second: the next try told the sender "552 Mailbox full" about her.
+        using var tomas = await Client("tomas@acme.test");
+        var (id, rfc) = await SendWhileStuckAsync(tomas, "amara@acme.test", "full after", "amara@acme.test", "olivia@acme.test");
+        (await CountMessages("olivia@acme.test", rfc, "INBOX")).Should().Be(1);
+        var (mailbox, quota) = await LeaveRoomAsync("olivia@acme.test", 10);
+        try
+        {
+            await TryAgainAsync(id);
+        }
+        finally
+        {
+            await SetQuotaAsync(mailbox, quota);
+        }
+
+        (await CountMessages("olivia@acme.test", rfc, "INBOX"), await CountMessages("amara@acme.test", rfc, "INBOX"), await FailureNotices(rfc)).Should().Be((1, 1, 0));
+    }
+
+    [Fact]
+    public async Task A_post_held_for_a_moderator_is_held_once_however_often_the_send_is_tried()
+    {
+        // Another recipient's mailbox failed: every try put one more copy before the moderator.
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        using var admin = await Client("lan@bluemail.test");
+        using var ngoc = await Client("ngoc@bluemail.test");
+        var address = $"moderated-{tag}@bluemail.test";
+        var gid = (await Data(await admin.PostAsJsonAsync("/api/v1/admin/groups", new
+        {
+            email = address, name = "Moderated", description = (string?)null, whoCanPost = "ANYONE", allowExternal = false, moderated = true,
+        }))).GetGuid();
+        (await admin.PostAsJsonAsync($"/api/v1/admin/groups/{gid}/members", new { email = "tuan@bluemail.test", role = "MEMBER" })).EnsureSuccessStatusCode();
+
+        var (id, rfc) = await SendWhileStuckAsync(ngoc, "mei@bluemail.test", "Held " + tag, address, "mei@bluemail.test");
+        await TryAgainAsync(id);
+
+        (await CountMessages("mei@bluemail.test", rfc, "INBOX")).Should().Be(1);
+        (await Db(db => db.Quarantine.IgnoreQueryFilters().CountAsync(q => q.Subject == "Held " + tag))).Should().Be(1);
+    }
+
+    [Fact]
+    public async Task A_mail_program_hears_when_the_message_does_not_fit_in_a_colleagues_mailbox()
+    {
+        // RCPT is asked before the size is known: the message was answered 250 and that recipient left out without a word.
+        var lan = await Db(db => db.Users.IgnoreQueryFilters().SingleAsync(u => u.PrimaryEmail == "lan@bluemail.test"));
+        await using var scope = stack.BlueIdApi.Services.CreateAsyncScope();
+        var submit = ActivatorUtilities.CreateInstance<RawSubmission>(scope.ServiceProvider);
+        var login = new BlueMail.Application.Features.MailAccess.MailLogin(lan.Id, lan.TenantId, lan.PrimaryEmail, "", null, null);
+        var rfc = Guid.NewGuid().ToString("N") + "@bluemail.test";
+        async Task Send() => (await submit.SubmitAsync(login, ["mei@bluemail.test", "hoa@bluemail.test"], new MemoryStream(Encoding.ASCII.GetBytes(
+            $"From: lan@bluemail.test\r\nTo: mei@bluemail.test, hoa@bluemail.test\r\nSubject: big\r\nMessage-ID: <{rfc}>\r\n\r\n{string.Concat(Enumerable.Repeat("0123456789\r\n", 500))}")), CancellationToken.None))
+            .Code.Should().Be(250);
+
+        var (mailbox, quota) = await LeaveRoomAsync("mei@bluemail.test", 1000);
+        try
+        {
+            await Send();
+            (await CountMessages("mei@bluemail.test", rfc, "INBOX"), await CountMessages("hoa@bluemail.test", rfc, "INBOX"), await FailureNotices(rfc)).Should().Be((0, 1, 1));
+            (await Db(db => db.MailLog.IgnoreQueryFilters().Where(l => l.RfcMessageId == rfc && l.Rcpt == "mei@bluemail.test").Select(l => l.SmtpResponse).SingleAsync()))
+                .Should().Be("552 5.2.2 Mailbox full");
+        }
+        finally
+        {
+            await SetQuotaAsync(mailbox, quota);
+        }
+
+        // Submitted again: Mei gets it now; Hoa has it, so a mailbox without room for a second copy is no failure.
+        (mailbox, quota) = await LeaveRoomAsync("hoa@bluemail.test", 1000);
+        try
+        {
+            await Send();
+        }
+        finally
+        {
+            await SetQuotaAsync(mailbox, quota);
+        }
+
+        (await CountMessages("mei@bluemail.test", rfc, "INBOX"), await CountMessages("hoa@bluemail.test", rfc, "INBOX"), await FailureNotices(rfc)).Should().Be((1, 1, 1));
+    }
+
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    public async Task An_outside_member_of_a_group_who_is_addressed_too_gets_one_copy_from_a_mail_program(bool groupFirst, bool otherSpelling)
+    {
+        // The group first: the member was queued twice, which the queue refuses, and the program tried again for ever.
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        using var admin = await Client("lan@bluemail.test");
+        var (address, outside) = ($"nhom-{tag}@bluemail.test", $"bob-{tag}@partner.test");
+        var gid = (await Data(await admin.PostAsJsonAsync("/api/v1/admin/groups", new
+        {
+            email = address, name = "Outside", description = (string?)null, whoCanPost = "ANYONE", allowExternal = false, moderated = false,
+        }))).GetGuid();
+        (await admin.PostAsJsonAsync($"/api/v1/admin/groups/{gid}/members", new { email = outside, role = "MEMBER" })).EnsureSuccessStatusCode();
+
+        var lan = await Db(db => db.Users.IgnoreQueryFilters().SingleAsync(u => u.PrimaryEmail == "lan@bluemail.test"));
+        await using var scope = stack.BlueIdApi.Services.CreateAsyncScope();
+        var submit = ActivatorUtilities.CreateInstance<RawSubmission>(scope.ServiceProvider);
+        var login = new BlueMail.Application.Features.MailAccess.MailLogin(lan.Id, lan.TenantId, lan.PrimaryEmail, "", null, null);
+        var direct = otherSpelling ? outside.Replace("bob", "Bob", StringComparison.Ordinal) : outside;
+        var reply = await submit.SubmitAsync(login, groupFirst ? [address, direct] : [direct, address], new MemoryStream(Encoding.ASCII.GetBytes(
+            $"From: lan@bluemail.test\r\nTo: {address}, {direct}\r\nSubject: both\r\nMessage-ID: <{tag}@bluemail.test>\r\n\r\nx\r\n")), CancellationToken.None);
+        reply.Code.Should().Be(250, reply.Text);
+
+        var queued = await Db(db => db.OutboundRecipients.IgnoreQueryFilters().Where(r => r.Rcpt.ToLower() == outside).Select(r => r.Rcpt).ToListAsync());
+        foreach (var rcpt in queued)
+        {
+            await LeaveNothingQueuedAsync(rcpt);
+        }
+
+        queued.Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task A_message_first_saved_as_a_draft_by_the_mail_program_still_gets_its_sent_copy()
+    {
+        // The draft has the same Message-ID: it counted as the Sent copy, and once the program deleted it nothing was left.
+        var lan = await Db(db => db.Users.IgnoreQueryFilters().SingleAsync(u => u.PrimaryEmail == "lan@bluemail.test"));
+        var mailbox = await Db(db => db.Mailboxes.IgnoreQueryFilters().Where(m => m.OwnerId == lan.Id && m.OwnerKind == MailboxOwnerKind.User && m.DeletedAt == null).Select(m => m.Id).SingleAsync());
+        await using var scope = stack.BlueIdApi.Services.CreateAsyncScope();
+        var submit = ActivatorUtilities.CreateInstance<RawSubmission>(scope.ServiceProvider);
+        var login = new BlueMail.Application.Features.MailAccess.MailLogin(lan.Id, lan.TenantId, lan.PrimaryEmail, "", null, null);
+        var rfc = Guid.NewGuid().ToString("N") + "@bluemail.test";
+        var raw = Encoding.ASCII.GetBytes($"From: lan@bluemail.test\r\nTo: hoa@bluemail.test\r\nSubject: from a draft\r\nMessage-ID: <{rfc}>\r\n\r\nx\r\n");
+        await OutgoingDispatcher.DeliverRawAsync(scope.ServiceProvider.GetRequiredService<PgMailStore>(), lan.TenantId, raw, new MailboxDelivery(mailbox, [SystemLabels.Drafts]), default);
+
+        for (var k = 0; k < 2; k++)
+        {
+            (await submit.SubmitAsync(login, ["hoa@bluemail.test"], new MemoryStream(raw), CancellationToken.None)).Code.Should().Be(250);
+            (await CountMessages("lan@bluemail.test", rfc, SystemLabels.Sent)).Should().Be(1, "once, also when it is submitted again");
+        }
     }
 
     [Fact]
@@ -1103,6 +1284,106 @@ public class SendingTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task Mail_to_myself_from_a_mail_program_arrives_in_my_inbox_once()
+    {
+        // As BUG-120 on the web: the sender's own mailbox was left out, by address and in a group, and the trace said "delivered".
+        var lan = await Db(db => db.Users.IgnoreQueryFilters().SingleAsync(u => u.PrimaryEmail == "lan@bluemail.test"));
+        var mailbox = await Db(db => db.Mailboxes.IgnoreQueryFilters().Where(m => m.OwnerId == lan.Id && m.OwnerKind == MailboxOwnerKind.User && m.DeletedAt == null).Select(m => m.Id).SingleAsync());
+        var group = $"self-{Guid.NewGuid().ToString("N")[..8]}@bluemail.test";
+        using var admin = await Client("lan@bluemail.test");
+        var gid = (await Data(await admin.PostAsJsonAsync("/api/v1/admin/groups", new
+        {
+            email = group, name = group, description = (string?)null, whoCanPost = "ANYONE", allowExternal = false, moderated = false,
+        }))).GetGuid();
+        (await admin.PostAsJsonAsync($"/api/v1/admin/groups/{gid}/members", new { email = "lan@bluemail.test", role = "MEMBER" })).EnsureSuccessStatusCode();
+        await using var scope = stack.BlueIdApi.Services.CreateAsyncScope();
+        var submit = ActivatorUtilities.CreateInstance<RawSubmission>(scope.ServiceProvider);
+        var login = new BlueMail.Application.Features.MailAccess.MailLogin(lan.Id, lan.TenantId, lan.PrimaryEmail, "", null, null);
+        foreach (var (to, draft) in new[] { ("lan@bluemail.test", false), (group, false), ("lan@bluemail.test", true) })
+        {
+            var rfc = Guid.NewGuid().ToString("N") + "@bluemail.test";
+            var raw = Encoding.ASCII.GetBytes($"From: lan@bluemail.test\r\nTo: {to}\r\nSubject: note to self\r\nMessage-ID: <{rfc}>\r\n\r\nx\r\n");
+            if (draft)
+            {
+                await OutgoingDispatcher.DeliverRawAsync(scope.ServiceProvider.GetRequiredService<PgMailStore>(), lan.TenantId, raw, new MailboxDelivery(mailbox, [SystemLabels.Drafts]), default);
+            }
+
+            for (var k = 0; k < 2; k++) // a program that did not hear the answer submits again
+            {
+                (await submit.SubmitAsync(login, [to], new MemoryStream(raw), CancellationToken.None)).Code.Should().Be(250);
+                (await CountMessages("lan@bluemail.test", rfc, SystemLabels.Sent), await CountMessages("lan@bluemail.test", rfc, SystemLabels.Inbox)).Should().Be((1, 1), to);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task A_colleague_whose_mailbox_is_not_ready_gets_the_message_when_it_is()
+    {
+        // Not ready, or BlueID away: the web said "550 No such user here" at once, where the MX and submission say 450.
+        var tid = Guid.NewGuid().ToString();
+        var domain = $"n{Guid.NewGuid():N}"[..12] + ".bid.test";
+        await stack.PushBlueIdEventAsync(stack.BlueId.Set("tenant.domain_verified", "tenant", tid, tid, new { domain }));
+        var lan = new FakeBlueId.Person(Guid.NewGuid().ToString(), tid, "lan@" + domain, [], ["mail.standard"]);
+        var minh = new FakeBlueId.Person(Guid.NewGuid().ToString(), tid, "minh@" + domain, [], ["mail.standard"]);
+        var never = new FakeBlueId.Person(Guid.NewGuid().ToString(), tid, "never@" + domain, [], ["mail.standard"]);
+        stack.BlueId.AddAddress(minh.Email, minh);
+        stack.BlueId.AddAddress(never.Email, never);
+        using var api = stack.BlueIdClient(stack.BlueId.UserToken(lan.Sub, lan.Tid, lan.Email));
+        (await api.GetAsync("/api/v1/me")).EnsureSuccessStatusCode();
+        var dispatcher = stack.BlueIdApi.Services.GetRequiredService<OutgoingDispatcher>();
+        async Task<(Guid Id, string Rfc)> Queue(string to)
+        {
+            var draft = await SaveDraft(api, new { from = lan.Email, to = new[] { new { address = to } }, subject = "soon", html = "<p>x</p>" });
+            var id = (await Data(await api.PostAsJsonAsync($"/api/v1/mail/drafts/{draft}/send", new { undoSeconds = 0 }))).GetProperty("outgoingId").GetGuid();
+            await MakeDue(id);
+            return (id, (await Db(db => db.Outgoing.IgnoreQueryFilters().Where(o => o.Id == id).Select(o => o.RfcMessageId).SingleAsync())).Trim('<', '>'));
+        }
+
+        Task<OutgoingStatus> Status(Guid id) => Db(db => db.Outgoing.IgnoreQueryFilters().Where(o => o.Id == id).Select(o => o.Status).SingleAsync());
+        var (first, rfc) = await Queue(minh.Email);
+        var round = () => dispatcher.RunOnceAsync(default);
+        await round.Should().ThrowAsync<InvalidOperationException>("it is tried again");
+        (await Status(first), await FailureNotices(rfc)).Should().Be((OutgoingStatus.Submitting, 0));
+        using (var minhApi = stack.BlueIdClient(stack.BlueId.UserToken(minh.Sub, minh.Tid, minh.Email)))
+        {
+            (await minhApi.GetAsync("/api/v1/me")).EnsureSuccessStatusCode();
+        }
+
+        await Db(db => db.Outgoing.IgnoreQueryFilters().Where(o => o.Id == first).ExecuteUpdateAsync(o => o.SetProperty(x => x.ClaimedAt, DateTimeOffset.UtcNow.AddHours(-1))));
+        await round();
+        (await Status(first), await CountMessages(minh.Email, rfc, "INBOX"), await FailureNotices(rfc)).Should().Be((OutgoingStatus.Submitted, 1, 0));
+
+        // Still not after an hour: its sender hears of it, in the words the others use.
+        var (second, rfc2) = await Queue(never.Email);
+        await Db(db => db.Outgoing.IgnoreQueryFilters().Where(o => o.Id == second).ExecuteUpdateAsync(o => o.SetProperty(x => x.Attempts, OutgoingDispatcher.MaxMailboxAttempts - 1)));
+        await round();
+        (await Status(second), await FailureNotices(rfc2)).Should().Be((OutgoingStatus.Submitted, 1));
+        (await Db(db => db.MailLog.IgnoreQueryFilters().Where(l => l.RfcMessageId == rfc2 && l.Rcpt == never.Email).Select(l => l.SmtpResponse).SingleAsync())).Should().StartWith("450 4.2.1");
+    }
+
+    [Fact]
+    public async Task A_send_that_does_not_happen_takes_nothing_of_the_days_allowance()
+    {
+        using var api = await Client("priya@acme.test");
+        var person = await Db(db => db.Users.IgnoreQueryFilters().Where(u => u.PrimaryEmail == "priya@acme.test").Select(u => u.Id).SingleAsync());
+        await using var scope = stack.ApiScope();
+        var valkey = scope.ServiceProvider.GetRequiredService<StackExchange.Redis.IConnectionMultiplexer>().GetDatabase();
+        async Task<int> Used() => (int)await valkey.StringGetAsync($"bm:sendlimit:person:{DateTime.UtcNow:yyyyMMdd}:{person:N}");
+        var draft = await SaveDraft(api, new { to = new[] { new { address = "tomas@acme.test" }, new { address = "amara@acme.test" } }, subject = "allowance", html = "<p>x</p>" });
+        var before = await Used();
+        foreach (var body in new object[] { new { undoSeconds = 30 }, new { scheduleAt = DateTimeOffset.UtcNow.AddHours(3) } })
+        {
+            var sent = await Data(await api.PostAsJsonAsync($"/api/v1/mail/drafts/{draft}/send", body));
+            (await api.PostAsJsonAsync($"/api/v1/mail/drafts/{draft}/send", body)).StatusCode.Should().Be(HttpStatusCode.Conflict);
+            (await Used()).Should().Be(before + 2, "a second click sends nothing");
+            var cancel = $"/api/v1/mail/outgoing/{sent.GetProperty("outgoingId").GetGuid()}/cancel";
+            await Data(await api.PostAsync(cancel, null));
+            await api.PostAsync(cancel, null);
+            (await Used()).Should().Be(before, "taken back, once");
+        }
+    }
+
+    [Fact]
     public async Task Send_undo_resend_and_crash_safe_dispatch_never_duplicates()
     {
         using var api = await Client("priya@acme.test");
@@ -1534,6 +1815,128 @@ public class SendingTests(StackFixture stack)
         }
     }
 
+    [Fact]
+    public async Task A_silent_server_holds_neither_the_mail_nor_the_memory_of_the_others()
+    {
+        // The next pass waited for the slowest server of this one: one silent host stopped the mail of everyone for minutes.
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        await Db(db => db.OutboundRecipients.IgnoreQueryFilters().Where(r => r.Status == RecipientDeliveryStatus.Queued || r.Status == RecipientDeliveryStatus.Deferred)
+            .ExecuteUpdateAsync(r => r.SetProperty(x => x.NextAttemptAt, DateTimeOffset.UtcNow.AddDays(1))));
+        await using var mx = new FakeMx();
+        using var silent = new System.Net.Sockets.TcpListener(IPAddress.Parse("127.0.0.2"), mx.Port); // takes connections and says nothing
+        silent.Start();
+        await using var fakeDns = new FakeUdpDns();
+        fakeDns.A[$"slow-{tag}.test"] = [IPAddress.Parse("127.0.0.2")];
+        fakeDns.A[$"fast-{tag}.test"] = [IPAddress.Loopback];
+        var dns = new DnsClient(new DnsClientOptions { Servers = [fakeDns.EndPoint], Timeout = TimeSpan.FromSeconds(2), Attempts = 1 });
+        var scopes = stack.Api.Services.GetRequiredService<IServiceScopeFactory>();
+        var now = DateTimeOffset.UtcNow;
+        var options = new OutboundOptions { Helo = "out1.acme.test", SmtpPort = mx.Port, Dane = false, AllowPrivateMx = true, StopGrace = TimeSpan.Zero, Clock = () => now };
+        var worker = new DeliveryWorker(scopes, new MxResolver(dns), new MtaStsResolver(dns, new HttpClient()), dns, options,
+            new SendingIps(scopes, dns, options, NullLogger<SendingIps>.Instance), stack.Api.Services.GetRequiredService<Verp>(), new DnssecValidator(dns),
+            NullLogger<DeliveryWorker>.Instance);
+        var (slowId, _) = await QueueExternalHtml("lucas@acme.test", "<p>" + new string('x', 1_200_000) + "</p>", $"x@slow-{tag}.test");
+        using var stop = new CancellationTokenSource();
+        now = DateTimeOffset.UtcNow;
+        var (slowCount, slow) = await worker.StartAsync(stop.Token).WaitAsync(TimeSpan.FromSeconds(30));
+        try
+        {
+            slowCount.Should().Be(1);
+            using var connected = await silent.AcceptTcpClientAsync().WaitAsync(TimeSpan.FromSeconds(20));
+            BlueMail.Application.Scanning.MessageMemory.InUseMb.Should().Be(0, "a server that says nothing holds no memory of the others");
+
+            var (fastId, _) = await QueueExternal("lucas@acme.test", $"x@fast-{tag}.test");
+            now = DateTimeOffset.UtcNow;
+            var (fastCount, fast) = await worker.StartAsync(default);
+            fastCount.Should().Be(1);
+            await fast.WaitAsync(TimeSpan.FromSeconds(30));
+            (await Recipients(fastId)).Single().Status.Should().Be(RecipientDeliveryStatus.Delivered);
+
+            now = now.AddMinutes(14);
+            (await worker.StartAsync(default)).Count.Should().Be(0);
+            now = now.AddMinutes(14);
+            (await worker.StartAsync(default)).Count.Should().Be(0, "the lease of a delivery that still runs is renewed: no second worker sends it");
+            slow.IsCompleted.Should().BeFalse();
+        }
+        finally
+        {
+            await stop.CancelAsync();
+            await slow.ContinueWith(_ => { }, TaskScheduler.Default);
+            await Db(db => db.OutboundRecipients.IgnoreQueryFilters().Where(r => r.OutboundMessageId == slowId)
+                .ExecuteUpdateAsync(r => r.SetProperty(x => x.Status, RecipientDeliveryStatus.Cancelled).SetProperty(x => x.LockedUntil, (DateTimeOffset?)null)));
+        }
+    }
+
+    /// <summary>One message is being handed over and a second waits for its turn: <paramref name="meanwhile"/>, then the first is finished.</summary>
+    private async Task<(OutboundRecipient Waiting, int Received)> WhileOneWaitsAsync(Func<long, CancellationTokenSource, Task> meanwhile)
+    {
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        await Db(db => db.OutboundRecipients.IgnoreQueryFilters().Where(r => r.Status == RecipientDeliveryStatus.Queued || r.Status == RecipientDeliveryStatus.Deferred)
+            .ExecuteUpdateAsync(r => r.SetProperty(x => x.NextAttemptAt, DateTimeOffset.UtcNow.AddDays(1))));
+        await using var mx = new FakeMx { HoldFinalReply = new TaskCompletionSource() };
+        using var stop = new CancellationTokenSource();
+        using var worker = Worker(mx, () => DateTimeOffset.UtcNow, parallel: 1);
+        await QueueExternal("lucas@acme.test", $"x@one-{tag}.test");
+        var (_, first) = await worker.StartAsync(stop.Token);
+        await mx.ContentArrived.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        var (id, _) = await QueueExternal("lucas@acme.test", $"x@two-{tag}.test");
+        var (count, second) = await worker.StartAsync(stop.Token);
+        count.Should().Be(1);
+        var waiting = (await Recipients(id)).Single();
+        waiting.LockedUntil.Should().NotBeNull("it is taken and waits for the first one's turn to end");
+
+        await meanwhile(waiting.Id, stop);
+        mx.HoldFinalReply.SetResult();
+        await Task.WhenAll(first, second).ContinueWith(_ => { }, TaskScheduler.Default).WaitAsync(TimeSpan.FromSeconds(30));
+        return ((await Recipients(id)).Single(), mx.Received.Count);
+    }
+
+    [Fact]
+    public async Task A_message_cancelled_while_it_waits_for_its_turn_is_not_sent()
+    {
+        // Behind slow servers a message waits here for a long time: it went out after the administrator had been told it was cancelled.
+        using var admin = await Client("olivia@acme.test");
+        var (row, received) = await WhileOneWaitsAsync(async (id, _) =>
+            (await admin.PostAsJsonAsync("/api/v1/admin/queue/cancel", new { ids = new[] { id } })).EnsureSuccessStatusCode());
+        (received, row.Status, row.Attempts).Should().Be((1, RecipientDeliveryStatus.Cancelled, 0));
+    }
+
+    [Fact]
+    public async Task What_waits_for_its_turn_when_the_worker_stops_goes_out_at_once_after_the_restart()
+    {
+        // It was not begun, but stayed taken until its lease ended: a quarter of an hour's delay at every restart.
+        var (row, received) = await WhileOneWaitsAsync((_, stop) => stop.CancelAsync());
+        (received, row.Status, row.Attempts, row.LockedUntil).Should().Be((1, RecipientDeliveryStatus.Queued, 0, null));
+    }
+
+    [Fact]
+    public async Task A_notice_that_waits_for_memory_does_not_hold_the_mail_of_the_others()
+    {
+        // Large messages on their way to slow servers have all the memory: the pass waited with the notice, and with it everyone's mail.
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        var (largeId, rfc) = await QueueExternalHtml("lucas@acme.test", "<p>" + new string('x', 1_200_000) + "</p>", $"x@large-{tag}.test");
+        await Db(db => db.OutboundRecipients.IgnoreQueryFilters().Where(r => r.OutboundMessageId == largeId).ExecuteUpdateAsync(r => r
+            .SetProperty(x => x.Status, RecipientDeliveryStatus.Bounced).SetProperty(x => x.LastResponse, "550 5.1.1 no").SetProperty(x => x.LockedUntil, DateTimeOffset.UtcNow.AddMinutes(-1))));
+        var (smallId, _) = await QueueExternal("lucas@acme.test", $"x@small-{tag}.test");
+        await using var mx = new FakeMx();
+        using var worker = Worker(mx, () => DateTimeOffset.UtcNow);
+        Task done;
+        using (await BlueMail.Application.Scanning.MessageMemory.ReserveAsync(long.MaxValue / 2, default))
+        {
+            (_, done) = await worker.StartAsync(default).WaitAsync(TimeSpan.FromSeconds(20));
+            for (var i = 0; i < 100 && (await Recipients(smallId)).Single().Status != RecipientDeliveryStatus.Delivered; i++)
+            {
+                await Task.Delay(100);
+            }
+
+            (await Recipients(smallId)).Single().Status.Should().Be(RecipientDeliveryStatus.Delivered);
+            (await FailureNotices(rfc)).Should().Be(0);
+        }
+
+        await done.WaitAsync(TimeSpan.FromSeconds(30));
+        (await FailureNotices(rfc)).Should().Be(1, "it comes when there is memory again");
+    }
+
     private Task<(Guid MessageId, string RfcId)> QueueExternal(string sender, params string[] rcpts) => QueueExternalHtml(sender, "<p>hi</p>", rcpts);
 
     private async Task<(Guid MessageId, string RfcId)> QueueExternalHtml(string sender, string html, params string[] rcpts)
@@ -1548,11 +1951,12 @@ public class SendingTests(StackFixture stack)
         return (m.Id, m.RfcMessageId!);
     }
 
-    private DeliveryWorker Worker(FakeMx mx, Func<DateTimeOffset> clock)
+    private DeliveryWorker Worker(FakeMx mx, Func<DateTimeOffset> clock, double stopGraceSeconds = 40, int parallel = 32)
     {
         var dns = new DnsClient(new DnsClientOptions { Servers = [new IPEndPoint(IPAddress.Loopback, 9)], Timeout = TimeSpan.FromMilliseconds(200), Attempts = 1 });
         var scopes = stack.Api.Services.GetRequiredService<IServiceScopeFactory>();
-        var options = new OutboundOptions { Helo = "out1.acme.test", Smarthost = "127.0.0.1:" + mx.Port, Clock = clock, Lease = TimeSpan.FromMinutes(15) };
+        var options = new OutboundOptions { Helo = "out1.acme.test", Smarthost = "127.0.0.1:" + mx.Port, Clock = clock, Lease = TimeSpan.FromMinutes(15),
+            StopGrace = TimeSpan.FromSeconds(stopGraceSeconds), MaxParallelDomains = parallel };
         return new DeliveryWorker(scopes, new MxResolver(dns), new MtaStsResolver(dns, new HttpClient()), dns, options,
             new SendingIps(scopes, dns, options, NullLogger<SendingIps>.Instance), stack.Api.Services.GetRequiredService<Verp>(), new DnssecValidator(dns),
             NullLogger<DeliveryWorker>.Instance);
@@ -1655,12 +2059,38 @@ public class SendingTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task A_message_on_its_way_when_the_worker_stops_is_finished_and_stored_as_delivered()
+    {
+        // The stop cut the wait for the reply, the QUIT or the storing of the outcome: after the lease the receiver got the message again.
+        await using var mx = new FakeMx { HoldFinalReply = new TaskCompletionSource() };
+        var (msgId, _) = await QueueExternal("fatima@acme.test", $"stop-{Guid.NewGuid().ToString("N")[..8]}@partner.test");
+        using var stop = new CancellationTokenSource();
+        var run = Worker(mx, () => DateTimeOffset.UtcNow).RunOnceAsync(stop.Token);
+        await mx.ContentArrived.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        await stop.CancelAsync();
+        await Task.Delay(500);
+        mx.HoldFinalReply.SetResult();
+        try
+        {
+            await run.WaitAsync(TimeSpan.FromSeconds(30));
+        }
+        catch (OperationCanceledException)
+        {
+            // stopped
+        }
+
+        var row = (await Recipients(msgId)).Single();
+        (row.Status, row.LockedUntil).Should().Be((RecipientDeliveryStatus.Delivered, null));
+        mx.Received.Should().ContainSingle();
+    }
+
+    [Fact]
     public async Task Worker_killed_before_the_final_reply_retries_after_the_lease_and_delivers_once()
     {
         await using var mx = new FakeMx();
         var (msgId, _) = await QueueExternal("fatima@acme.test", "kill@partner.test");
         var now = DateTimeOffset.UtcNow;
-        var worker = Worker(mx, () => now);
+        var worker = Worker(mx, () => now, stopGraceSeconds: 0);
 
         mx.HoldFinalReply = new TaskCompletionSource();
         using (var kill = new CancellationTokenSource(TimeSpan.FromSeconds(2)))
@@ -2248,12 +2678,12 @@ public class SendingTests(StackFixture stack)
         await Db(db => db.ForwardingAddresses.IgnoreQueryFilters().Where(f => f.UserId == sid).ExecuteUpdateAsync(f => f.SetProperty(x => x.AdminSetAt, DateTimeOffset.UtcNow)));
         await Db(db => db.Vacations.IgnoreQueryFilters().Where(f => f.UserId == sid).ExecuteUpdateAsync(f => f.SetProperty(x => x.AdminSetAt, DateTimeOffset.UtcNow)));
         await Send("lucas@acme.test", null, "After " + tag, desk);
-        (await Count(desk, "After " + tag, SystemLabels.Inbox), await Count(desk, "After " + tag, SystemLabels.Trash), await Count("priya@acme.test", "After " + tag, SystemLabels.Inbox))
-            .Should().Be((0, 1, 1), "forwarded, and no copy is kept in the Inbox");
+        (await Count(desk, "After " + tag, SystemLabels.Inbox), await Count(desk, "After " + tag, SystemLabels.Trash), await Count("priya@acme.test", "After " + tag, SystemLabels.Inbox), await Count("lucas@acme.test", "Auto: After " + tag, SystemLabels.Inbox))
+            .Should().Be((0, 1, 1, 1), "forwarded, no copy is kept in the Inbox, and the sender gets the automatic reply");
         await Db(db => db.ForwardingAddresses.IgnoreQueryFilters().Where(f => f.UserId == sid).ExecuteUpdateAsync(f => f.SetProperty(x => x.KeepCopy, true)));
         await Send("lucas@acme.test", null, "Kept " + tag, desk);
         (await Count(desk, "Kept " + tag, SystemLabels.Inbox), await Count("priya@acme.test", "Kept " + tag, SystemLabels.Inbox), await Count("lucas@acme.test", "Auto: Kept " + tag, SystemLabels.Inbox))
-            .Should().Be((1, 1, 1));
+            .Should().Be((1, 1, 0), "answered once already");
 
         // Copies of what members send: off as in Exchange, then on for "send as" only.
         await Send("jonas@acme.test", desk, "No copy " + tag, "amara@acme.test");

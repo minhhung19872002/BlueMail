@@ -341,7 +341,7 @@ public sealed class ComposeFromMessageHandler(MailboxOpener opener, PgMailStore 
         string T(string key) => JsonStringLocalizerFactory.Get(key, culture);
         var local = TimeZoneInfo.ConvertTime(m.SentAt ?? m.ReceivedAt, zone);
         var dtf = culture.DateTimeFormat;
-        var when = local.ToString(dtf.LongDatePattern + " " + dtf.ShortTimePattern, culture);
+        var when = local.ForMail(dtf.LongDatePattern + " " + dtf.ShortTimePattern, culture);
         var rows = new List<(string Key, string Value)>
         {
             ("quote.from", m.From is null ? "" : Person(m.From)),

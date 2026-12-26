@@ -340,8 +340,25 @@ public sealed class SearchParser
                 // {a b c} = a OR b OR c
                 Enter(t.Pos);
                 var items = new List<SearchNode>();
-                while (Peek().Kind is not (Kind.RBrace or Kind.End))
+                while (Peek() is { Kind: not (Kind.RBrace or Kind.End) } item)
                 {
+                    if (item is { Kind: Kind.Word, Text: "AND" })
+                    {
+                        throw new SearchSyntaxException("unexpected_token", item.Pos, item.Text);
+                    }
+
+                    // "{a OR b}" is "{a b}": as a word of its own it found every message with "or" in it.
+                    if (item is { Kind: Kind.Word, Text: "OR" or "|" })
+                    {
+                        Next();
+                        if (items.Count == 0 || Peek() is { Kind: Kind.RBrace or Kind.End } or { Kind: Kind.Word, Text: "OR" or "|" })
+                        {
+                            throw new SearchSyntaxException("dangling_or", item.Pos);
+                        }
+
+                        continue;
+                    }
+
                     items.Add(ParseUnary(field));
                 }
 

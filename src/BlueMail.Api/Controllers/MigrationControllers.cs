@@ -8,8 +8,24 @@ using Microsoft.AspNetCore.Mvc;
 
 namespace BlueMail.Api.Controllers;
 
-public sealed record MigrationConnectionBody(string? Kind, string? Name, string? DirectoryId, string? ClientId, string? Secret, string? ServiceAccountKey,
-    DateTimeOffset? SecretExpiresAt);
+public sealed record MigrationConnectionBody(string? Kind, string? Name, string? DirectoryId, string? ClientId, string? Secret, string? ServiceAccountKey)
+{
+    private readonly DateTimeOffset? _secretExpiresAt;
+
+    /// <summary>Null clears the date, a body without it keeps the stored one.</summary>
+    public DateTimeOffset? SecretExpiresAt
+    {
+        get => _secretExpiresAt;
+        init
+        {
+            _secretExpiresAt = value;
+            SecretExpiresAtGiven = true;
+        }
+    }
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool SecretExpiresAtGiven { get; private init; }
+}
 
 public sealed record MigrationCheckBody(string? TestAddress);
 
@@ -37,7 +53,8 @@ public sealed class AdminMigrationController(ISender mediator) : ControllerBase
     [HttpPut("connections/{id:guid}")]
     [RequirePermission(Permissions.AdminMigrationEdit)]
     public async Task<ApiResponse<MigrationConnectionDto>> SaveConnection(Guid id, [FromBody] MigrationConnectionBody b, CancellationToken ct) =>
-        ApiResponses.Ok(await mediator.Send(new SaveMigrationConnectionCommand(id, b.Kind, b.Name, b.DirectoryId, b.ClientId, b.Secret, b.ServiceAccountKey, b.SecretExpiresAt), ct));
+        ApiResponses.Ok(await mediator.Send(new SaveMigrationConnectionCommand(id, b.Kind, b.Name, b.DirectoryId, b.ClientId, b.Secret, b.ServiceAccountKey, b.SecretExpiresAt,
+            SecretExpiresAtGiven: b.SecretExpiresAtGiven), ct));
 
     [HttpDelete("connections/{id:guid}/secret")]
     [RequirePermission(Permissions.AdminMigrationEdit)]
@@ -132,7 +149,7 @@ public sealed class AdminCenterMigrationController(ISender mediator) : Controlle
     public async Task<ApiResponse<MigrationConnectionDto>> SaveConnection(Guid id, [FromBody] MigrationConnectionBody b, CancellationToken ct)
     {
         var c = await mediator.Send(new SaveMigrationConnectionCommand(id, b.Kind, b.Name, b.DirectoryId, b.ClientId, b.Secret, b.ServiceAccountKey, b.SecretExpiresAt,
-            Request.Headers.IfMatch.ToString(), RequireIfMatch: true), ct);
+            Request.Headers.IfMatch.ToString(), RequireIfMatch: true, SecretExpiresAtGiven: b.SecretExpiresAtGiven), ct);
         Response.Headers.ETag = c.Etag;
         return ApiResponses.Ok(c);
     }

@@ -766,7 +766,13 @@ public sealed class AddForwardingHandler(BlueMailDbContext db, ICurrentUser me, 
             TextBody = body,
             ExtraHeaders = [("Auto-Submitted", "auto-generated")],
         }.ToBytes();
-        await mail.SendAsync(me.TenantId, me.UserId, "", target, await mail.SignAsync(me.TenantId, userDomain, message, ct), notification: true, user.Locale, null, ct);
+        if (!await mail.SendAsync(me.TenantId, me.UserId, "", target, await mail.SignAsync(me.TenantId, userDomain, message, ct), notification: true, user.Locale, null, ct))
+        {
+            // An address of our own domains nobody has: no code arrives, so it does not stay in the list. Deleted ones count for the day.
+            await db.ForwardingAddresses.Where(f => f.Id == row.Id && f.VerifiedAt == null).ExecuteUpdateAsync(f => f.SetProperty(x => x.DeletedAt, DateTimeOffset.UtcNow), ct);
+            throw AppException.BadRequest("forwarding_unreachable");
+        }
+
         await audit.WriteAsync(new AuditEntry("forwarding.add", AuditResult.Success, me.TenantId, me.UserId, me.Email, me.Ip, me.UserAgent, "forwarding", target), ct);
         return row.Id;
     }

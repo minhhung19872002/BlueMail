@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Http.Json;
 using System.Text.Json;
 using BlueMail.Infrastructure.Configuration;
 using BlueMail.IntegrationTests.Infrastructure;
@@ -214,7 +215,9 @@ public sealed class BlueIdWebSessionTests(StackFixture stack)
             {
                 using var refused = await web.GetAsync(path);
                 refused.StatusCode.Should().Be(HttpStatusCode.Forbidden, "signed in at BlueID, but the organisation's mail is suspended (PROMPT 7.1)");
-                (await refused.Content.ReadAsStringAsync()).Should().Contain("tenant_suspended");
+                var problem = await refused.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>();
+                problem.GetProperty("code").GetString().Should().Be("tenant_suspended");
+                problem.GetProperty("title").GetString().Should().Be("Tổ chức này đang bị tạm khoá.", "the web shows this text, and the person's language is Vietnamese");
             }
 
             await Set(BlueMail.Domain.Tenants.TenantStatus.Active);

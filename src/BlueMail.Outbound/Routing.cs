@@ -235,7 +235,7 @@ public sealed class MtaStsResolver(DnsClient dns, HttpClient http)
                 return policy;
             }
         }
-        catch (Exception e) when (e is HttpRequestException or TaskCanceledException or System.Security.Authentication.AuthenticationException)
+        catch (Exception e) when (e is HttpRequestException or IOException or TaskCanceledException or System.Security.Authentication.AuthenticationException)
         {
             // fall through: keep the cached policy if any
         }

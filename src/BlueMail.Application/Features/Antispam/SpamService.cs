@@ -274,10 +274,17 @@ public static partial class SpamInputs
 /// <summary>DNS block list lookups for enabled sources (all off by default, docs/00 Z4).</summary>
 public sealed class DnsblChecker(BlueMailDbContext db, DnsClient dns)
 {
+    /// <summary>The lists of an organisation: a list it switched itself is its own row, which stands in the place of the platform's.</summary>
+    public static async Task<IReadOnlyList<DnsblSource>> OfTenantAsync(BlueMailDbContext db, Guid tenantId, CancellationToken ct) =>
+        (await db.DnsblSources.AsNoTracking().Where(s => s.TenantId == null || s.TenantId == tenantId).ToListAsync(ct))
+            .GroupBy(s => s.Zone, StringComparer.OrdinalIgnoreCase)
+            .Select(g => (Order: g.Min(s => s.Id), Source: g.OrderBy(s => s.TenantId is null).First()))
+            .OrderBy(x => x.Order).Select(x => x.Source).ToList();
+
     public async Task<IReadOnlyList<(string Source, double Score)>> CheckAsync(Guid tenantId, IPAddress ip, string? fromDomain, IEnumerable<string> linkHosts,
         CancellationToken ct)
     {
-        var sources = await db.DnsblSources.AsNoTracking().Where(s => s.Enabled && (s.TenantId == null || s.TenantId == tenantId)).ToListAsync(ct);
+        var sources = (await OfTenantAsync(db, tenantId, ct)).Where(s => s.Enabled).ToList();
         var hits = new List<(string, double)>();
         foreach (var s in sources)
         {

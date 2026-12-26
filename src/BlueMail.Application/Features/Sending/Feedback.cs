@@ -238,7 +238,9 @@ public sealed class SenderReputation(BlueMailDbContext db, AuditWriter audit, Ab
             FROM mta.outbound_recipients r JOIN mta.outbound_messages m ON m.id = r.outbound_message_id
             WHERE m.sender_user_id = {user} AND m.created_at > {since} AND NOT m.is_notification
             """).ToListAsync(ct);
-        var late = await db.FeedbackEvents.IgnoreQueryFilters().Where(e => e.SenderUserId == user && e.ReceivedAt > since)
+        // Of the late bounces also only those of addresses that do not exist: a full mailbox says nothing about the sender.
+        var late = await db.FeedbackEvents.IgnoreQueryFilters().Where(e => e.SenderUserId == user && e.ReceivedAt > since
+                && (e.Kind != FeedbackKind.AsyncBounce || e.Status!.StartsWith("5.1.")))
             .GroupBy(e => e.Kind).Select(g => new { g.Key, Count = g.Count() }).ToListAsync(ct);
         var asyncBounces = late.FirstOrDefault(x => x.Key == FeedbackKind.AsyncBounce)?.Count ?? 0;
         var complaints = late.FirstOrDefault(x => x.Key == FeedbackKind.Complaint)?.Count ?? 0;

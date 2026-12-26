@@ -19,27 +19,42 @@ public sealed record ReportDto(string Kind, DateTimeOffset From, DateTimeOffset 
 
 public sealed record ReportQuery(string Kind, DateTimeOffset? From, DateTimeOffset? To) : IRequest<ReportDto>;
 
-public sealed class ReportHandler(BlueMailDbContext db) : IRequestHandler<ReportQuery, ReportDto>
+public sealed class ReportHandler(BlueMailDbContext db, ICurrentUser me) : IRequestHandler<ReportQuery, ReportDto>
 {
     public const int Limit = 50_000;
     public const double SpamScore = 5.0;
     public static readonly string[] Kinds = ["MAIL_BY_DAY", "SPAM_RATE", "STORAGE_BY_USER", "DMARC_REPORTS", "TLS_REPORTS"];
 
+    /// <summary>The zone whose days the caller chose and reads: their own, else the organisation's (as <c>GetMeHandler</c>).</summary>
+    internal static async Task<TimeZoneInfo> ZoneAsync(BlueMailDbContext db, ICurrentUser me, CancellationToken ct)
+    {
+        var id = await db.Users.AsNoTracking().Where(u => u.Id == me.UserId).Select(u => u.TimeZone).FirstOrDefaultAsync(ct)
+                 ?? await db.Tenants.AsNoTracking().Where(t => t.Id == me.TenantId).Select(t => t.DefaultTimeZone).FirstOrDefaultAsync(ct);
+        return id is not null && TimeZoneInfo.TryFindSystemTimeZoneById(id, out var zone) ? zone : TimeZoneInfo.Utc;
+    }
+
     public async Task<ReportDto> Handle(ReportQuery q, CancellationToken ct)
     {
         var to = q.To?.ToUniversalTime() ?? DateTimeOffset.UtcNow; // BUG-590
-        var from = q.From?.ToUniversalTime() ?? to.AddDays(-30);
+        var from = q.From?.ToUniversalTime() ?? (to - DateTimeOffset.MinValue > TimeSpan.FromDays(30) ? to.AddDays(-30) : DateTimeOffset.MinValue);
         if (from >= to)
         {
             throw AppException.BadRequest("date_range_reversed");
         }
+
+        var zone = await ZoneAsync(db, me, ct);
+        // PostgreSQL knows IANA names only.
+        var zoneId = zone.HasIanaId ? zone.Id : TimeZoneInfo.TryConvertWindowsIdToIanaId(zone.Id, out var iana) ? iana : "UTC";
+        // Reporters write their reports for whole UTC days: those with the dates the caller chose, not those that begin inside the caller's days.
+        var firstDay = new DateTimeOffset(TimeZoneInfo.ConvertTime(from, zone).Date, TimeSpan.Zero);
+        var lastDay = new DateTimeOffset(TimeZoneInfo.ConvertTime(to.AddTicks(-1), zone).Date, TimeSpan.Zero).Add(TimeSpan.FromDays(1) - TimeSpan.FromTicks(1));
 
         var log = db.MailLog.AsNoTracking().Where(l => l.OccurredAt >= from && l.OccurredAt < to);
         switch (q.Kind)
         {
             case "MAIL_BY_DAY":
             {
-                var rows = await log.GroupBy(l => l.OccurredAt.Date).OrderBy(g => g.Key).Take(Limit + 1).Select(g => new
+                var rows = await log.GroupBy(l => TimeZoneInfo.ConvertTimeBySystemTimeZoneId(l.OccurredAt.UtcDateTime, zoneId).Date).OrderBy(g => g.Key).Take(Limit + 1).Select(g => new
                 {
                     Day = g.Key,
                     Received = g.Count(l => l.Direction == MailDirection.Inbound && l.Status == MailLogStatus.Delivered),
@@ -54,7 +69,7 @@ public sealed class ReportHandler(BlueMailDbContext db) : IRequestHandler<Report
 
             case "SPAM_RATE":
             {
-                var rows = await log.Where(l => l.Direction == MailDirection.Inbound).GroupBy(l => l.OccurredAt.Date).OrderBy(g => g.Key).Take(Limit + 1).Select(g => new
+                var rows = await log.Where(l => l.Direction == MailDirection.Inbound).GroupBy(l => TimeZoneInfo.ConvertTimeBySystemTimeZoneId(l.OccurredAt.UtcDateTime, zoneId).Date).OrderBy(g => g.Key).Take(Limit + 1).Select(g => new
                 {
                     Day = g.Key,
                     Total = g.Count(),
@@ -87,7 +102,7 @@ public sealed class ReportHandler(BlueMailDbContext db) : IRequestHandler<Report
                 // Aggregate reports received about our domains (PROMPT 7.6): who sent mail as the domain, and whether it passed.
                 var rows = await (from r in db.AggregateReports.AsNoTracking()
                                   join x in db.AggregateReportRows.AsNoTracking() on r.Id equals x.ReportId
-                                  where r.Kind == AggregateReportKind.Dmarc && r.BeginAt >= @from && r.BeginAt < to
+                                  where r.Kind == AggregateReportKind.Dmarc && r.BeginAt >= firstDay && r.BeginAt <= lastDay
                                   group x by new { Day = r.BeginAt.Date, r.Domain, r.OrgName, x.Source, x.Disposition, x.DkimPass, x.SpfPass } into g
                                   orderby g.Key.Day, g.Key.Domain, g.Key.OrgName, g.Key.Source
                                   select new { g.Key.Day, g.Key.Domain, g.Key.OrgName, g.Key.Source, Messages = g.Sum(x => x.Count), g.Key.DkimPass, g.Key.SpfPass, g.Key.Disposition })
@@ -101,7 +116,7 @@ public sealed class ReportHandler(BlueMailDbContext db) : IRequestHandler<Report
             {
                 var rows = await (from r in db.AggregateReports.AsNoTracking()
                                   join x in db.AggregateReportRows.AsNoTracking() on r.Id equals x.ReportId
-                                  where r.Kind == AggregateReportKind.TlsRpt && r.BeginAt >= @from && r.BeginAt < to
+                                  where r.Kind == AggregateReportKind.TlsRpt && r.BeginAt >= firstDay && r.BeginAt <= lastDay
                                   orderby r.BeginAt, r.Domain, r.OrgName
                                   select new { r.BeginAt, r.Domain, r.OrgName, x.Source, x.Count, x.Failed, x.Detail })
                     .Take(Limit + 1).ToListAsync(ct);
@@ -132,10 +147,12 @@ public sealed class ExportReportHandler(ISender mediator, ICurrentUser me, BlueM
         var locale = await db.Users.AsNoTracking().Where(u => u.Id == me.UserId).Select(u => u.Locale).FirstOrDefaultAsync(ct) ?? "en";
         var c = CultureInfo.GetCultureInfo(locale);
         string T(string key, Dictionary<string, object?>? args = null) => JsonStringLocalizerFactory.Format(JsonStringLocalizerFactory.Get(key, c), c, args);
+        var zone = await ReportHandler.ZoneAsync(db, me, ct);
+        string At(DateTimeOffset t) => TimeZoneInfo.ConvertTime(t, zone).ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture) + " " + zone.Id;
         var preamble = new List<string>
         {
             T("report.kind." + r.Kind),
-            T("report.filter", new() { ["from"] = r.From.UtcDateTime.ToString("yyyy-MM-dd HH:mm 'UTC'", CultureInfo.InvariantCulture), ["to"] = r.To.UtcDateTime.ToString("yyyy-MM-dd HH:mm 'UTC'", CultureInfo.InvariantCulture) }),
+            T("report.filter", new() { ["from"] = At(r.From), ["to"] = At(r.To) }),
             r.Truncated ? T("report.truncated", new() { ["limit"] = r.Limit }) : T("report.complete", new() { ["count"] = r.Rows.Count }),
         };
         var header = r.Columns.Select(col => T("report.col." + col)).ToList();

@@ -19,6 +19,23 @@ public class LargeBodyTextTests
         text.Should().StartWith(start.TrimEnd('\uFFFD'), "a character cut at the end is the only difference");
         Encoding.UTF8.GetByteCount(start).Should().BeLessThanOrEqualTo(1003);
     }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("; charset=us-ascii")]
+    [InlineData("; charset=iso-8859-1")]
+    public void A_bounded_read_that_cuts_a_character_still_recognises_utf8_under_a_wrong_label(string charset)
+    {
+        var text = string.Concat(Enumerable.Repeat("Tiếng Việt có dấu 🙂 ", 2000));
+        var raw = Encoding.UTF8.GetBytes($"Content-Type: text/plain{charset}\r\nContent-Transfer-Encoding: 8bit\r\n\r\n{text}");
+        var m = MimeMessage.Parse(raw);
+        for (var max = 1000; max < 1040; max++)
+        {
+            var start = m.Root.ReadText(new MemoryStream(raw), max);
+            text.Should().StartWith(start, "the whole beginning was read as windows-1252 when the limit fell inside a character");
+            Encoding.UTF8.GetByteCount(start).Should().BeInRange(max - 3, max);
+        }
+    }
 }
 
 /// <summary>Allocations: with no other test running at the same time.</summary>

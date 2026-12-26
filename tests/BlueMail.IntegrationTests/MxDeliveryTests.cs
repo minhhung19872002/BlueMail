@@ -311,4 +311,206 @@ public sealed class MxDeliveryTests(StackFixture stack)
             await admin.DeleteAsync($"/api/v1/admin/groups/{gid}");
         }
     }
+
+    private static string Letter(string to, string subject) =>
+        $"From: an@partner.test\nTo: {to}\nSubject: {subject}\nMessage-ID: <{Guid.NewGuid():N}@partner.test>\nDate: {DateTimeOffset.UtcNow:r}\n\nhello\n";
+
+    private Task<List<string>> HoldersAsync(string subject) => Db(db => (from m in db.Messages.IgnoreQueryFilters()
+        join b in db.Mailboxes.IgnoreQueryFilters() on m.MailboxId equals b.Id
+        join u in db.Users.IgnoreQueryFilters() on b.OwnerId equals u.Id
+        where m.Subject == subject
+        orderby u.PrimaryEmail
+        select u.PrimaryEmail).ToListAsync());
+
+    private Task<Guid> MailboxAsync(string person) => Db(db => db.Mailboxes.IgnoreQueryFilters()
+        .Where(m => db.Users.IgnoreQueryFilters().Any(u => u.Id == m.OwnerId && u.PrimaryEmail == person)).Select(m => m.Id).SingleAsync());
+
+    private static async Task<Guid> CreatedAsync(HttpClient admin, string url, object body)
+    {
+        var r = await admin.PostAsJsonAsync(url, body);
+        r.EnsureSuccessStatusCode();
+        return (await r.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>()).GetProperty("data").GetGuid();
+    }
+
+    [Fact]
+    public async Task A_person_named_beside_a_moderated_group_gets_their_own_copy_at_once()
+    {
+        // "To: group, mei": mei is a member too, and her own copy waited for the group's moderator.
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        using var admin = OidcLogin.ApiClient(stack, await OidcLogin.LoginAsync(stack, "lan@bluemail.test", StackFixture.UserPassword));
+        var group = $"duyet-{tag}@bluemail.test";
+        var gid = await CreatedAsync(admin, "/api/v1/admin/groups",
+            new { email = group, name = "Duyệt", description = (string?)null, whoCanPost = "ANYONE", allowExternal = true, moderated = true });
+        try
+        {
+            foreach (var member in new[] { "mei@bluemail.test", "quang@bluemail.test" })
+            {
+                await CreatedAsync(admin, $"/api/v1/admin/groups/{gid}/members", new { email = member, role = "MEMBER" });
+            }
+
+            await using var udp = new FakeUdpDns();
+            var dns = new DnsClient(new DnsClientOptions { Servers = [udp.EndPoint], Timeout = TimeSpan.FromSeconds(2), Attempts = 2 });
+            (await SendAsync(dns, Letter(group, "both-" + tag), [group, "mei@bluemail.test"])).Code.Should().Be(250);
+            (await HoldersAsync("both-" + tag)).Should().Equal("mei@bluemail.test");
+            var held = await Db(db => db.Quarantine.IgnoreQueryFilters().Where(q => q.Subject == "both-" + tag).SingleAsync());
+            held.Reason.Should().Be("group_moderation");
+            held.Recipients.Should().Contain((await MailboxAsync("quang@bluemail.test")).ToString()).And.NotContain((await MailboxAsync("mei@bluemail.test")).ToString());
+        }
+        finally
+        {
+            await admin.DeleteAsync($"/api/v1/admin/groups/{gid}");
+        }
+    }
+
+    [Theory]
+    [InlineData("REJECT", "BCC")]
+    [InlineData("BCC", "REJECT")]
+    [InlineData("REJECT", "REDIRECT")]
+    public async Task Mail_a_rule_refuses_goes_nowhere_whatever_the_order_of_the_rules(string first, string second)
+    {
+        // The rule after REJECT put the refused message into its target's inbox, and the sender was told it had been accepted.
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        using var admin = OidcLogin.ApiClient(stack, await OidcLogin.LoginAsync(stack, "lan@bluemail.test", StackFixture.UserPassword));
+        var rules = new List<Guid>();
+        try
+        {
+            foreach (var type in new[] { first, second })
+            {
+                rules.Add(await CreatedAsync(admin, "/api/v1/admin/routing-rules", new
+                {
+                    name = type + tag, direction = "INBOUND", condition = new { subjectContains = "refused-" + tag },
+                    action = new { type, address = type == "REJECT" ? null : "quang@bluemail.test" }, isEnabled = true,
+                }));
+            }
+
+            await using var udp = new FakeUdpDns();
+            var dns = new DnsClient(new DnsClientOptions { Servers = [udp.EndPoint], Timeout = TimeSpan.FromSeconds(2), Attempts = 2 });
+            var reply = await SendAsync(dns, Letter("mei@bluemail.test", "refused-" + tag), ["mei@bluemail.test"]);
+            (await HoldersAsync("refused-" + tag)).Should().BeEmpty();
+            reply.Code.Should().Be(550);
+            (await Db(db => db.Quarantine.IgnoreQueryFilters().CountAsync(q => q.Subject == "refused-" + tag))).Should().Be(0);
+        }
+        finally
+        {
+            foreach (var rule in rules)
+            {
+                await admin.DeleteAsync($"/api/v1/admin/routing-rules/{rule}");
+            }
+        }
+    }
+
+    [Fact]
+    public async Task Spam_above_the_reject_threshold_is_refused_although_a_rule_copies_the_mail()
+    {
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        using var admin = OidcLogin.ApiClient(stack, await OidcLogin.LoginAsync(stack, "lan@bluemail.test", StackFixture.UserPassword));
+        var tenant = await Db(db => db.Users.IgnoreQueryFilters().Where(u => u.PrimaryEmail == "mei@bluemail.test").Select(u => u.TenantId).SingleAsync());
+        var before = await Db(db => db.SpamSettings.IgnoreQueryFilters().AsNoTracking().SingleOrDefaultAsync(s => s.TenantId == tenant));
+        var rule = await CreatedAsync(admin, "/api/v1/admin/routing-rules", new
+        {
+            name = "archive" + tag, direction = "INBOUND", condition = new { subjectContains = "junk-" + tag }, action = new { type = "BCC", address = "quang@bluemail.test" }, isEnabled = true,
+        });
+        try
+        {
+            await Db(async db =>
+            {
+                await db.SpamSettings.IgnoreQueryFilters().Where(s => s.TenantId == tenant).ExecuteDeleteAsync();
+                db.SpamSettings.Add(new BlueMail.Domain.Mail.SpamSettings { TenantId = tenant, SpamThreshold = -2000, RejectThreshold = -1000, UpdatedAt = DateTimeOffset.UtcNow });
+                return await db.SaveChangesAsync();
+            });
+            await using var udp = new FakeUdpDns();
+            var dns = new DnsClient(new DnsClientOptions { Servers = [udp.EndPoint], Timeout = TimeSpan.FromSeconds(2), Attempts = 2 });
+            var reply = await SendAsync(dns, Letter("mei@bluemail.test", "junk-" + tag), ["mei@bluemail.test"]);
+            (await HoldersAsync("junk-" + tag)).Should().BeEmpty();
+            reply.Code.Should().Be(550);
+        }
+        finally
+        {
+            await admin.DeleteAsync($"/api/v1/admin/routing-rules/{rule}");
+            await Db(async db =>
+            {
+                await db.SpamSettings.IgnoreQueryFilters().Where(s => s.TenantId == tenant).ExecuteDeleteAsync();
+                if (before is not null)
+                {
+                    db.SpamSettings.Add(before);
+                    await db.SaveChangesAsync();
+                }
+
+                return 0;
+            });
+        }
+    }
+
+    [Theory]
+    [InlineData("blocked_extensions", ".csv")]
+    [InlineData("org_block_list", "an@partner.test")]
+    [InlineData("max_message_size_mb", null)]
+    public async Task What_one_organisation_refuses_still_reaches_the_other(string policy, string? entry)
+    {
+        // One message for people of two organisations here: the policy of one refused it for both.
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        using var admin = OidcLogin.ApiClient(stack, await OidcLogin.LoginAsync(stack, "olivia@acme.test", StackFixture.UserPassword));
+        object value = entry is null ? 1 : new[] { entry };
+        (await admin.PutAsJsonAsync("/api/v1/admin/policies/" + policy, new { value })).EnsureSuccessStatusCode();
+        try
+        {
+            await using var udp = new FakeUdpDns();
+            var dns = new DnsClient(new DnsClientOptions { Servers = [udp.EndPoint], Timeout = TimeSpan.FromSeconds(2), Attempts = 2 });
+            string Mail(string subject) => $"From: an@partner.test\nTo: mei@bluemail.test, sofia@acme.test\nSubject: {subject}\nMessage-ID: <{Guid.NewGuid():N}@partner.test>\n" +
+                $"Date: {DateTimeOffset.UtcNow:r}\nMIME-Version: 1.0\nContent-Type: multipart/mixed; boundary=\"b\"\n\n--b\nContent-Type: text/plain\n\nhello\n" +
+                (entry is null ? string.Concat(Enumerable.Repeat(new string('x', 70) + "\n", 16_000)) : "") +
+                "--b\nContent-Type: text/csv\nContent-Disposition: attachment; filename=\"list.csv\"\n\na,b\n--b--\n";
+            // The envelope sender is another address: the block list refuses that one at RCPT, for its own recipient only.
+            (await SendAsync(dns, Mail("two-" + tag), ["sofia@acme.test", "mei@bluemail.test"], "bounce@partner.test")).Code.Should().Be(250);
+            (await HoldersAsync("two-" + tag)).Should().Equal("mei@bluemail.test");
+            (await Db(db => db.Quarantine.IgnoreQueryFilters().Where(q => q.Subject == "two-" + tag).Select(q => q.Recipients).SingleAsync()))
+                .Should().Contain((await MailboxAsync("sofia@acme.test")).ToString(), "its administrator still sees it");
+
+            (await SendAsync(dns, Mail("one-" + tag), ["sofia@acme.test"], "bounce@partner.test")).Code.Should().BeOneOf(550, 552, 554);
+        }
+        finally
+        {
+            await admin.PutAsJsonAsync("/api/v1/admin/policies/" + policy, new { value = (string?)null });
+        }
+    }
+
+    [Fact]
+    public async Task A_block_list_the_organisation_switched_is_there_once_and_its_own_switch_counts()
+    {
+        // Switching a platform list makes the organisation's own row: both were shown and both were asked.
+        using var admin = OidcLogin.ApiClient(stack, await OidcLogin.LoginAsync(stack, "lan@bluemail.test", StackFixture.UserPassword));
+        var tenant = await Db(db => db.Users.IgnoreQueryFilters().Where(u => u.PrimaryEmail == "lan@bluemail.test").Select(u => u.TenantId).SingleAsync());
+        const string zone = "psbl.surriel.com";
+        async Task<List<(int Id, bool Enabled)>> Shown() => (await admin.GetFromJsonAsync<System.Text.Json.JsonElement>("/api/v1/admin/spam/settings"))
+            .GetProperty("data").GetProperty("lists").EnumerateArray().Where(l => l.GetProperty("zone").GetString() == zone)
+            .Select(l => (l.GetProperty("id").GetInt32(), l.GetProperty("enabled").GetBoolean())).ToList();
+        await using var udp = new FakeUdpDns();
+        udp.A["77.2.0.192." + zone] = [IPAddress.Parse("127.0.0.2")];
+        async Task<int> Hits()
+        {
+            var dns = new DnsClient(new DnsClientOptions { Servers = [udp.EndPoint], Timeout = TimeSpan.FromSeconds(2), Attempts = 2 });
+            await using var scope = stack.ApiScope();
+            return (await new DnsblChecker(scope.ServiceProvider.GetRequiredService<BlueMailDbContext>(), dns).CheckAsync(tenant, IPAddress.Parse("192.0.2.77"), null, [], default)).Count;
+        }
+
+        Task<int> Platform(bool on) => Db(db => db.DnsblSources.Where(s => s.TenantId == null && s.Zone == zone).ExecuteUpdateAsync(u => u.SetProperty(s => s.Enabled, on)));
+        try
+        {
+            var before = (await Shown()).Should().ContainSingle().Subject;
+            (await admin.PutAsJsonAsync("/api/v1/admin/spam/lists/" + before.Id, new { enabled = true })).EnsureSuccessStatusCode();
+            var after = (await Shown()).Should().ContainSingle("one list, one switch").Subject;
+            after.Enabled.Should().BeTrue();
+            (await Hits()).Should().Be(1);
+
+            await Platform(true);
+            (await Hits()).Should().Be(1, "one list counts once");
+            (await admin.PutAsJsonAsync("/api/v1/admin/spam/lists/" + after.Id, new { enabled = false })).EnsureSuccessStatusCode();
+            (await Hits()).Should().Be(0, "the organisation switched it off");
+        }
+        finally
+        {
+            await Platform(false);
+            await Db(db => db.DnsblSources.Where(s => s.TenantId == tenant && s.Zone == zone).ExecuteDeleteAsync());
+        }
+    }
 }

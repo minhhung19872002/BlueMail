@@ -430,7 +430,8 @@ public class SmtpTransportTests
         }
 
         await Task.Delay(500);
-        (GC.GetTotalMemory(false) - baseLive).Should().BeLessThan(32L * 1024 * 1024, "64 MB without a LF are not kept");
+        // What is still held, garbage collected first: with a large processor cache .NET lets all 64 MB of read buffers lie until then.
+        (GC.GetTotalMemory(true) - baseLive).Should().BeLessThan(32L * 1024 * 1024, "64 MB without a LF are not kept");
         (await Converse(s, "\r\n.\r\n", 1)).Should().Contain("552");
         await Converse(s, "QUIT\r\n", 1);
         await server;
@@ -449,6 +450,58 @@ public class SmtpTransportTests
         await Converse(s, "QUIT\r\n", 1);
         await server;
         Encoding.ASCII.GetString(h.Messages.Single()).Should().Be("ab.\r\n.\r\n");
+    }
+
+    [Theory]
+    [InlineData("BDAT 9\r\nold text\n", 1, "RSET\r\n")]
+    [InlineData("BDAT 9\r\nold text\n", 1, "RSET\r\nEHLO c.test\r\n")]
+    public async Task Chunks_of_an_abandoned_transaction_are_not_part_of_the_next_message(string abandoned, int replies, string abandon)
+    {
+        var (client, server, h) = await Start();
+        var s = client.GetStream();
+        await Converse(s, "", 1);
+        await Converse(s, "EHLO c.test\r\nMAIL FROM:<a@x.test>\r\nRCPT TO:<lan@bluemail.test>\r\n", 3);
+        (await Converse(s, abandoned, replies)).Should().Contain("250 2.0.0 9 octets");
+        await Converse(s, abandon, abandon.Split("\r\n").Length - 1);
+        await Converse(s, "MAIL FROM:<b@x.test>\r\nRCPT TO:<lan@bluemail.test>\r\n", 2);
+        (await Converse(s, "BDAT 5 LAST\r\nnew\r\n", 1)).Should().Contain("Queued");
+        await Converse(s, "QUIT\r\n", 1);
+        await server;
+        Encoding.ASCII.GetString(h.Messages.Single()).Should().Be("new\r\n");
+    }
+
+    [Fact]
+    public async Task A_chunk_refused_outside_a_transaction_does_not_spoil_the_next_one()
+    {
+        var (client, server, h) = await Start();
+        var s = client.GetStream();
+        await Converse(s, "", 1);
+        await Converse(s, "EHLO c.test\r\n", 1);
+        (await Converse(s, "BDAT 9\r\nold text\n", 1)).Should().StartWith("503");
+        await Converse(s, "MAIL FROM:<a@x.test>\r\nRCPT TO:<lan@bluemail.test>\r\n", 2);
+        (await Converse(s, "BDAT 5 LAST\r\nnew\r\n", 1)).Should().Contain("Queued");
+        await Converse(s, "QUIT\r\n", 1);
+        await server;
+        Encoding.ASCII.GetString(h.Messages.Single()).Should().Be("new\r\n");
+    }
+
+    [Fact]
+    public async Task A_chunk_sent_in_the_clear_is_not_put_before_a_message_sent_over_tls()
+    {
+        using var cert = SelfSigned();
+        var (client, server, h) = await Start(cert: cert);
+        var s = client.GetStream();
+        await Converse(s, "", 1);
+        await Converse(s, "EHLO c.test\r\n", 1);
+        await Converse(s, "BDAT 9\r\ninjected\n", 1);
+        await Converse(s, "STARTTLS\r\n", 1);
+        await using var tls = new SslStream(s, false, (_, presented, _, _) => presented?.GetCertHashString() == cert.GetCertHashString());
+        await tls.AuthenticateAsClientAsync("mx.bluemail.test");
+        await Converse(tls, "EHLO c.test\r\nMAIL FROM:<a@x.test>\r\nRCPT TO:<lan@bluemail.test>\r\n", 3);
+        (await Converse(tls, "BDAT 5 LAST\r\nnew\r\n", 1)).Should().Contain("Queued");
+        await Converse(tls, "QUIT\r\n", 1);
+        await server;
+        Encoding.ASCII.GetString(h.Messages.Single()).Should().Be("new\r\n");
     }
 
     [Fact]

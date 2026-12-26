@@ -180,7 +180,7 @@ public sealed class DnsClient(DnsClientOptions options)
 
         if (_cache.Count >= options.MaxCacheEntries)
         {
-            foreach (var k in _cache.OrderBy(kv => kv.Value.Order).Take(Math.Max(1, options.MaxCacheEntries / 10)).Select(kv => kv.Key).ToList())
+            foreach (var k in _cache.ToArray().OrderBy(kv => kv.Value.Order).Take(Math.Max(1, options.MaxCacheEntries / 10)).Select(kv => kv.Key).ToList())
             {
                 _cache.TryRemove(k, out _);
             }

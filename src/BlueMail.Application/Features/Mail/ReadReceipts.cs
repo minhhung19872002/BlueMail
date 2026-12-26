@@ -155,7 +155,7 @@ public static class MdnBuilder
     public static byte[] Build(MdnInput i)
     {
         var culture = i.Culture;
-        string Local(DateTimeOffset d) => TimeZoneInfo.ConvertTime(d, i.Zone).ToString("g", culture);
+        string Local(DateTimeOffset d) => TimeZoneInfo.ConvertTime(d, i.Zone).ForMail("g", culture);
         var args = new Dictionary<string, object?>
         {
             ["subject"] = i.OriginalSubject,

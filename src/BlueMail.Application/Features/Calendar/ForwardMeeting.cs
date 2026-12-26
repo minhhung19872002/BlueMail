@@ -56,6 +56,8 @@ public sealed class ForwardEventHandler(BlueMailDbContext db, ICurrentUser me, C
             throw AppException.BadRequest("too_many_attendees");
         }
 
+        // A guest forwarding also writes to the organizer.
+        await calendars.RequireAllowanceAsync(user, ct, added, e.IsOrganizer || e.OrganizerEmail is null ? [] : [new AttendeeDto(null, e.OrganizerEmail, null)]);
         List<AttendeeDto> WithAdded(List<AttendeeDto> now) =>
             [.. now, .. added.Where(a => now.All(p => !p.Address.Equals(a.Address, StringComparison.OrdinalIgnoreCase)))];
         people = await Calendars.ChangePeopleAsync(db, e, WithAdded, ct);

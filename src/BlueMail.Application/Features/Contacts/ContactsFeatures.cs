@@ -499,12 +499,15 @@ public static class ContactMerge
     public static bool Fits(ContactCard c) => c.Emails.Count <= ContactMapping.MaxEmails && c.Phones.Count <= ContactMapping.MaxPhones
         && c.Addresses.Count <= ContactMapping.MaxAddresses && (c.Notes?.Length ?? 0) <= ContactMapping.MaxNotes;
 
+    /// <summary>The same number however it is spaced; letters count, some numbers are written with them ("1800-FLOWERS").</summary>
+    private static string PhoneKey(string value) => new string(value.Where(char.IsLetterOrDigit).ToArray()).ToUpperInvariant() is { Length: > 0 } key ? key : value;
+
     /// <summary>Union of addresses and numbers; blank fields filled from the other card; notes kept from both.</summary>
     public static ContactCard Combine(ContactCard a, ContactCard b) => new()
     {
         DisplayName = string.IsNullOrWhiteSpace(a.DisplayName) || a.Emails.Any(e => e.Value == a.DisplayName) ? b.DisplayName : a.DisplayName,
         Emails = a.Emails.Concat(b.Emails).DistinctBy(e => e.Value.Trim().ToLowerInvariant()).ToList(),
-        Phones = a.Phones.Concat(b.Phones).DistinctBy(p => new string(p.Value.Where(char.IsAsciiDigit).ToArray())).ToList(),
+        Phones = a.Phones.Concat(b.Phones).DistinctBy(p => PhoneKey(p.Value)).ToList(),
         Org = a.Org ?? b.Org,
         Title = a.Title ?? b.Title,
         Department = a.Department ?? b.Department,
@@ -674,55 +677,62 @@ public sealed class MergeDuplicatesHandler(BlueMailDbContext db, ICurrentUser me
         // The groups of all of them at once: three queries for each merged contact took minutes in a large address book.
         var groupsOf = (await db.ContactGroupMembers.AsNoTracking().Where(m => ids.Contains(m.ContactId)).Select(m => new { m.ContactId, m.GroupId }).ToListAsync(ct))
             .GroupBy(m => m.ContactId).ToDictionary(g => g.Key, g => g.Select(m => m.GroupId).ToHashSet());
-        var gone = new List<Guid>();
-        var owner = new Dictionary<string, Contact>(StringComparer.Ordinal);
-        foreach (var contact in all)
+        var gone = new HashSet<Guid>();
+        var joined = new List<(Guid Group, Guid Contact)>();
+        // Again until nothing merges: one that took over an address may now share it with another before or after it.
+        for (var before = -1; before != removed;)
         {
-            var keep = contact.EmailKeys.Select(k => owner.GetValueOrDefault(k)).FirstOrDefault(k => k is not null && k.DeletedAt == null);
-            if (keep is null)
+            before = removed;
+            var owner = new Dictionary<string, Contact>(StringComparer.Ordinal);
+            foreach (var contact in all.Where(x => !gone.Contains(x.Id)))
             {
-                foreach (var k in contact.EmailKeys)
+                var keep = contact.EmailKeys.Select(k => owner.GetValueOrDefault(k)).FirstOrDefault(k => k is not null && k.DeletedAt == null);
+                if (keep is null)
                 {
-                    owner[k] = contact;
+                    foreach (var k in contact.EmailKeys)
+                    {
+                        owner[k] = contact;
+                    }
+
+                    continue;
                 }
 
-                continue;
-            }
-
-            var both = ContactMerge.Combine(ContactMapping.ToCard(keep), ContactMapping.ToCard(contact));
-            if (!ContactMerge.Fits(both))
-            {
-                continue; // stays as it is
-            }
-
-            ContactMapping.Apply(keep, both);
-            keep.IsFavorite |= contact.IsFavorite;
-            keep.IsAutoSaved &= contact.IsAutoSaved;
-            keep.ContactCount += contact.ContactCount;
-            keep.LastContactedAt = new[] { keep.LastContactedAt, contact.LastContactedAt }.Max();
-            keep.PhotoSha256 ??= contact.PhotoSha256;
-            keep.PhotoContentType ??= contact.PhotoContentType;
-            foreach (var k in keep.EmailKeys)
-            {
-                owner[k] = keep;
-            }
-
-            if (groupsOf.GetValueOrDefault(contact.Id) is { } groups)
-            {
-                if (!groupsOf.TryGetValue(keep.Id, out var already))
+                var both = ContactMerge.Combine(ContactMapping.ToCard(keep), ContactMapping.ToCard(contact));
+                if (!ContactMerge.Fits(both))
                 {
-                    groupsOf[keep.Id] = already = [];
+                    continue; // stays as it is
                 }
 
-                db.ContactGroupMembers.AddRange(groups.Where(already.Add).Select(g => new ContactGroupMember { TenantId = me.TenantId, GroupId = g, ContactId = keep.Id }));
-            }
+                ContactMapping.Apply(keep, both);
+                keep.IsFavorite |= contact.IsFavorite;
+                keep.IsAutoSaved &= contact.IsAutoSaved;
+                keep.ContactCount += contact.ContactCount;
+                keep.LastContactedAt = new[] { keep.LastContactedAt, contact.LastContactedAt }.Max();
+                keep.PhotoSha256 ??= contact.PhotoSha256;
+                keep.PhotoContentType ??= contact.PhotoContentType;
+                foreach (var k in keep.EmailKeys)
+                {
+                    owner.TryAdd(k, keep);
+                }
 
-            gone.Add(contact.Id);
-            // Gone for good, as a deleted contact (BUG-222): a merged copy kept its details, hidden, for ever (BUG-328).
-            db.Contacts.Remove(contact);
-            removed++;
+                if (groupsOf.GetValueOrDefault(contact.Id) is { } groups)
+                {
+                    if (!groupsOf.TryGetValue(keep.Id, out var already))
+                    {
+                        groupsOf[keep.Id] = already = [];
+                    }
+
+                    joined.AddRange(groups.Where(already.Add).Select(g => (g, keep.Id)));
+                }
+
+                gone.Add(contact.Id);
+                // Gone for good, as a deleted contact (BUG-222): a merged copy kept its details, hidden, for ever (BUG-328).
+                db.Contacts.Remove(contact);
+                removed++;
+            }
         }
 
+        db.ContactGroupMembers.AddRange(joined.Where(x => !gone.Contains(x.Contact)).Select(x => new ContactGroupMember { TenantId = me.TenantId, GroupId = x.Group, ContactId = x.Contact }));
         await db.ContactGroupMembers.Where(m => gone.Contains(m.ContactId)).ExecuteDeleteAsync(ct);
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);

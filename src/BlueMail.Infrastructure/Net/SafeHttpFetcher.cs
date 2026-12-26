@@ -287,6 +287,14 @@ public sealed class SafeHttpFetcher : IDisposable
         return ms.Length == ms.Capacity ? ms.GetBuffer() : ms.ToArray();
     }
 
+    /// <summary>The type of a picture from its first bytes, null when it is none of the common ones.</summary>
+    private static string? ImageTypeOf(ReadOnlySpan<byte> b) =>
+        b.StartsWith((ReadOnlySpan<byte>)[0x89, (byte)'P', (byte)'N', (byte)'G', 0x0D, 0x0A, 0x1A, 0x0A]) ? "image/png"
+        : b.StartsWith((ReadOnlySpan<byte>)[0xFF, 0xD8, 0xFF]) ? "image/jpeg"
+        : b.StartsWith("GIF87a"u8) || b.StartsWith("GIF89a"u8) ? "image/gif"
+        : b.Length >= 12 && b.StartsWith("RIFF"u8) && b[8..12].SequenceEqual("WEBP"u8) ? "image/webp"
+        : null;
+
     private async Task<FetchedImage> DownloadAsync(string url, Uri uri, CancellationToken ct)
     {
         for (var hop = 0; hop <= MaxRedirects; hop++)
@@ -331,13 +339,20 @@ public sealed class SafeHttpFetcher : IDisposable
                     throw new FetchException(FetchFailure.Upstream);
                 }
 
-                var type = resp.Content.Headers.ContentType?.MediaType ?? "";
-                if (!ImageTypes.Contains(type))
+                var type = (resp.Content.Headers.ContentType?.MediaType ?? "").ToLowerInvariant() switch
+                {
+                    "image/jpg" or "image/pjpeg" => "image/jpeg",
+                    "image/x-png" => "image/png",
+                    var t => t,
+                };
+                var unnamed = type is "application/octet-stream" or "binary/octet-stream"; // what file stores say when nobody named a type
+                if (!unnamed && !ImageTypes.Contains(type))
                 {
                     throw new FetchException(FetchFailure.NotAnImage);
                 }
 
-                var image = new FetchedImage(await ReadBodyAsync(resp, ct), type.ToLowerInvariant());
+                var content = await ReadBodyAsync(resp, ct);
+                var image = new FetchedImage(content, unnamed ? ImageTypeOf(content) ?? throw new FetchException(FetchFailure.NotAnImage) : type);
                 _cache.Set(url, image, new MemoryCacheEntryOptions { Size = image.Content.Length + 256, AbsoluteExpirationRelativeToNow = TimeSpan.FromHours(6) });
                 return image;
             }

@@ -562,8 +562,15 @@ public sealed class PatternRuleScanner : IFileScanner
                         }
 
                         ct.ThrowIfCancellationRequested();
-                        await using var es = await e.OpenAsync(ct);
-                        Match(await Head(es, e.Length, ct), e.Length, (fileName ?? "") + "/" + e.FullName, findings);
+                        try
+                        {
+                            await using var es = await e.OpenAsync(ct);
+                            Match(await Head(es, e.Length, ct), e.Length, (fileName ?? "") + "/" + e.FullName, findings);
+                        }
+                        catch (Exception ex) when (ex is InvalidDataException or IOException or NotSupportedException)
+                        {
+                            // this entry only: a damaged one in front must not hide the rest
+                        }
                     }
                 }
                 catch (Exception ex) when (ex is InvalidDataException or IOException or NotSupportedException) // ZLibException is an IOException (BUG-073)

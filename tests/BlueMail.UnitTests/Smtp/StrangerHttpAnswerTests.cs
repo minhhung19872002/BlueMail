@@ -1,5 +1,7 @@
 using System.Net;
+using System.Net.Sockets;
 using System.Text;
+using BlueMail.Dns;
 using BlueMail.Outbound;
 
 namespace BlueMail.UnitTests.Smtp;
@@ -63,5 +65,57 @@ public class StrangerHttpAnswerTests
         var policy = await MtaStsResolver.FetchPolicyAsync(http, "good.test", "1", default);
         policy.Should().NotBeNull();
         policy!.Mx.Should().Equal("mx.good.test");
+    }
+
+    /// <summary>The headers and part of the body, then the end of the connection.</summary>
+    private sealed class CutOff : MemoryStream
+    {
+        public bool Broke { get; private set; }
+
+        public CutOff() : base("version: STSv1\r\nmode: enf"u8.ToArray())
+        {
+        }
+
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            var n = await base.ReadAsync(buffer, cancellationToken);
+            Broke = n == 0;
+            return Broke ? throw new HttpIOException(HttpRequestError.ResponseEnded) : n;
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_policy_that_is_cut_off_is_like_one_that_cannot_be_fetched(bool known)
+    {
+        // It ended the whole attempt, each time: no mail reached the domain. RFC 8461 5.1: go on with the policy known, or none.
+        using var dns = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
+        var answer = Task.Run(async () =>
+        {
+            var q = await dns.ReceiveAsync();
+            var end = Array.IndexOf(q.Buffer, (byte)0, 12) + 5; // the question: name, type, class
+            byte[] txt = [.. "v=STSv1; id=2"u8];
+            byte[] reply = [.. q.Buffer[..2], 0x81, 0x80, 0, 1, 0, 1, 0, 0, 0, 0, .. q.Buffer[12..end],
+                0xC0, 12, 0, 16, 0, 1, 0, 0, 0, 60, 0, (byte)(txt.Length + 1), (byte)txt.Length, .. txt];
+            await dns.SendAsync(reply, q.RemoteEndPoint);
+        });
+        var cut = new CutOff();
+        using var http = new HttpClient(new Answer(() =>
+        {
+            var c = new StreamContent(cut);
+            c.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("text/plain");
+            return c;
+        }));
+        var sts = new MtaStsResolver(new DnsClient(new DnsClientOptions { Servers = [(IPEndPoint)dns.Client.LocalEndPoint!], Timeout = TimeSpan.FromSeconds(5), Attempts = 1 }), http);
+        var old = new StsPolicy(StsMode.Enforce, ["mx.cut.test"], TimeSpan.FromDays(1), "1");
+        if (known)
+        {
+            sts.Keep("cut.test", old);
+        }
+
+        (await sts.GetAsync("cut.test", default)).Should().Be(known ? old : null);
+        await answer;
+        cut.Broke.Should().BeTrue("the new policy was asked for");
     }
 }

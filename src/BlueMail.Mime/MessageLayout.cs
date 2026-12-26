@@ -130,11 +130,18 @@ public sealed class MessageLayout
                 continue;
             }
 
-            var isText = e.MediaType is "text/plain" or "text/html";
+            // Without a boundary, or one that never comes, a multipart is one text: nothing else says what is in it.
+            var broken = e.MediaType.StartsWith("multipart/", StringComparison.Ordinal);
+            if (broken && e.BodyLength == 0)
+            {
+                continue;
+            }
+
+            var isText = broken || e.MediaType is "text/plain" or "text/html";
             if (isText && e.ContentDisposition?.Value != "attachment" && (i == 0 || (kind != "related" && e.FileName is null))
                 && _html.Count < MaxTextParts && _text.Count < MaxTextParts)
             {
-                var plain = e.MediaType == "text/plain";
+                var plain = e.MediaType != "text/html";
                 if (kind == "alternative")
                 {
                     (plain ? text : html)?.Add(e);
@@ -186,8 +193,11 @@ public sealed class MessageLayout
             return false; // another form of the text (an invitation has its own card), or a control part
         }
 
-        return e.FileName is not null || (kind != "alternative" && (type.StartsWith("image/", StringComparison.Ordinal) || type.StartsWith("audio/", StringComparison.Ordinal)
-            || type.StartsWith("video/", StringComparison.Ordinal) || type.StartsWith("application/", StringComparison.Ordinal)));
+        // Whatever else is there without a name (text/csv, text/markdown, a message in base64) is a file as well: it is shown nowhere else.
+        // The parts of a report that are for programs say what its text says.
+        return e.FileName is not null || (kind != "alternative" && type is not ("message/delivery-status" or "message/global-delivery-status"
+            or "message/disposition-notification" or "message/global-disposition-notification" or "message/feedback-report"
+            or "text/rfc822-headers" or "message/global-headers"));
     }
 
     /// <summary>

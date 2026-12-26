@@ -171,7 +171,8 @@ public sealed class UnsubscribeHandler(MailboxOpener opener, PgMailStore store, 
         var rest = uri["mailto:".Length..];
         var q = rest.IndexOf('?', StringComparison.Ordinal);
         var to = Uri.UnescapeDataString(q < 0 ? rest : rest[..q]).Split(',')[0].Trim();
-        var query = System.Web.HttpUtility.ParseQueryString(q < 0 ? "" : rest[(q + 1)..]);
+        // "+" is a space in forms, not here (RFC 6068): the list did not know its own token again.
+        var query = System.Web.HttpUtility.ParseQueryString(q < 0 ? "" : rest[(q + 1)..].Replace("+", "%2B", StringComparison.Ordinal));
         return (System.Net.Mail.MailAddress.TryCreate(to, out _) ? to : null, query);
     }
 }

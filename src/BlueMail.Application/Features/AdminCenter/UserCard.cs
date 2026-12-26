@@ -361,6 +361,17 @@ public sealed class PatchCenterCardHandler(BlueMailDbContext db, ICurrentUser me
             throw new ValidationFailedException([new FieldError("autoReplyMessage", "field_required")]); // people got an empty answer (BUG-746)
         }
 
+        if (changes.ContainsKey("forwardingKeepCopy") && changes.GetValueOrDefault("forwardingAddress", current["forwardingAddress"]) is null)
+        {
+            // Kept with the address: without one nothing was stored, though the answer and the audit row said so.
+            if (!changes.ContainsKey("forwardingAddress"))
+            {
+                throw new ValidationFailedException([new FieldError("forwardingAddress", "field_required")]);
+            }
+
+            changes.Remove("forwardingKeepCopy"); // the forward is being ended
+        }
+
         if (changes.Count > 0)
         {
             await ApplyAsync(subject, changes, current, ct);

@@ -177,7 +177,7 @@ public sealed partial class Invites(PgMailStore store, BlueMailDbContext db, Sys
     }
 
     /// <summary>The zone times are shown in to this user: theirs, else the organisation's default, else <paramref name="fallback"/>.</summary>
-    private async Task<TimeZoneInfo> ReaderZoneAsync(MailboxAccess access, string? fallback, CancellationToken ct)
+    public async Task<TimeZoneInfo> ReaderZoneAsync(MailboxAccess access, string? fallback, CancellationToken ct)
     {
         var userZone = await db.Users.IgnoreQueryFilters().AsNoTracking().Where(u => u.Id == access.ActorUserId).Select(u => u.TimeZone).FirstOrDefaultAsync(ct);
         var tenantZone = await db.Tenants.IgnoreQueryFilters().AsNoTracking().Where(x => x.Id == access.TenantId).Select(x => x.DefaultTimeZone).FirstOrDefaultAsync(ct);
@@ -376,9 +376,11 @@ public sealed partial class Invites(PgMailStore store, BlueMailDbContext db, Sys
 
         if (item.StartAt != start.ToUniversalTime() || item.EndAt != end.ToUniversalTime())
         {
+            var organizer = await db.Users.IgnoreQueryFilters().AsNoTracking().FirstAsync(u => u.Id == access.PersonId, ct);
+            await calendars.RequireAllowanceAsync(organizer, ct, Calendars.People(item.Attendees));
             item.StartAt = start.ToUniversalTime();
             item.EndAt = end.ToUniversalTime();
-            item.Sequence++;
+            await Calendars.RaiseSequenceAsync(db, item, ct);
             // Everyone answers the new time again (RFC 5546 3.2.2.1); the proposer's tentative yes stays theirs to give.
             var people = Calendars.People(item.Attendees).Select(p => p with { Response = "NEEDS-ACTION" }).ToList();
             item.Attendees = System.Text.Json.JsonSerializer.Serialize(people, Calendars.Json);
@@ -390,7 +392,6 @@ public sealed partial class Invites(PgMailStore store, BlueMailDbContext db, Sys
                 await Calendars.ChangePeopleAsync(db, item, now => Calendars.WithRooms(now, answered, roomAddresses), ct);
             }
 
-            var organizer = await db.Users.IgnoreQueryFilters().AsNoTracking().FirstAsync(u => u.Id == access.PersonId, ct);
             await calendars.SendAsync(organizer, item, "REQUEST", people.Where(p => !roomAddresses.Contains(p.Address)).ToList(), ct);
         }
 
@@ -408,6 +409,11 @@ public sealed partial class Invites(PgMailStore store, BlueMailDbContext db, Sys
         var uid = SplitUid(series.Uid, occurrence);
         var split = await db.CalendarItems.IgnoreQueryFilters()
             .FirstOrDefaultAsync(x => x.TenantId == access.TenantId && x.UserId == access.PersonId && x.Uid == uid && x.DeletedAt == null, ct);
+        if (split is null || split.StartAt != start || split.EndAt != end)
+        {
+            await calendars.RequireAllowanceAsync(organizer, ct, Calendars.People(series.Attendees), Calendars.People((split ?? series).Attendees));
+        }
+
         await using var tx = await db.Database.BeginTransactionAsync(ct); // out of the series and a meeting of its own: both or neither
         if (split is null)
         {
@@ -444,7 +450,7 @@ public sealed partial class Invites(PgMailStore store, BlueMailDbContext db, Sys
         }
         else
         {
-            split.Sequence++;
+            await Calendars.RaiseSequenceAsync(db, split, ct);
         }
 
         split.StartAt = start;
@@ -605,7 +611,7 @@ public sealed partial class Invites(PgMailStore store, BlueMailDbContext db, Sys
             // The user's zone, else the organisation's default (as everywhere else), else the event's.
             var tenantZone = await db.Tenants.IgnoreQueryFilters().AsNoTracking().Where(x => x.Id == access.TenantId).Select(x => x.DefaultTimeZone).FirstOrDefaultAsync(ct);
             var zone = CalendarLimits.Zone(user.TimeZone ?? tenantZone ?? e.TimeZone);
-            args["when"] = TimeZoneInfo.ConvertTime(p.Start, zone).ToString("f", culture) + " – " + TimeZoneInfo.ConvertTime(p.End, zone).ToString("t", culture);
+            args["when"] = TimeZoneInfo.ConvertTime(p.Start, zone).ForMail("f", culture) + " – " + TimeZoneInfo.ConvertTime(p.End, zone).ForMail("t", culture);
         }
 
         var now = DateTimeOffset.UtcNow;

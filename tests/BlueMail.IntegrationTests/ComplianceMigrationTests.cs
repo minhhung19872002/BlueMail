@@ -637,7 +637,10 @@ public class ComplianceMigrationTests(StackFixture stack)
         var colleague = await Db(db => db.Users.IgnoreQueryFilters().Where(x => x.PrimaryEmail == "mei@bluemail.test").Select(x => x.Id).SingleAsync());
         await Db(async db =>
         {
-            db.ImportJobs.AddRange(Job(Guid.NewGuid(), tenant, colleague, JobStatus.Running, 100000), Job(a, tenant, user, JobStatus.Queued, 99999), Job(b, other.Item1, other.Item2, JobStatus.Queued, 99998));
+            var endless = Job(a, tenant, user, JobStatus.Queued, 99999);
+            (endless.Source, endless.Host, endless.Port, endless.Username) = (Domain.Migration.ImportSource.Imap, "127.0.0.1", StackFixture.ImapSourcePort, tag);
+            endless.PasswordCipher = await stack.Api.Services.GetRequiredService<BlueMail.Infrastructure.Security.TenantKeyProvider>().EncryptAsync(tenant, "import-password", a, "x"u8.ToArray(), default);
+            db.ImportJobs.AddRange(Job(Guid.NewGuid(), tenant, colleague, JobStatus.Running, 100000), endless, Job(b, other.Item1, other.Item2, JobStatus.Queued, 99998));
             return await db.SaveChangesAsync();
         });
         async Task<(JobStatus Status, string? Error)> State(Guid id) => await Db(async db =>
@@ -645,9 +648,12 @@ public class ComplianceMigrationTests(StackFixture stack)
             var j = await db.ImportJobs.IgnoreQueryFilters().AsNoTracking().SingleAsync(x => x.Id == id);
             return (j.Status, j.Error);
         });
+        var worker = stack.Api.Services.GetRequiredService<Application.Features.Migration.ImportWorker>();
+        var usual = worker.MaxRun;
+        var silent = new System.Net.Sockets.TcpListener(IPAddress.Loopback, StackFixture.ImapSourcePort); // takes the connection and never says a word
+        silent.Start();
         try
         {
-            var worker = stack.Api.Services.GetRequiredService<Application.Features.Migration.ImportWorker>();
             // The API's own import loop may take a job before the calls here: what counts is which job ran, not who ran it.
             for (var i = 0; i < 100 && (await State(b)).Status != JobStatus.Failed; i++)
             {
@@ -658,21 +664,22 @@ public class ComplianceMigrationTests(StackFixture stack)
             (await State(b)).Status.Should().Be(JobStatus.Failed, "the other organisation's job ran (it has no file)");
             (await State(a)).Status.Should().Be(JobStatus.Queued, "its organisation has one running");
 
-            // A run has an end.
+            // A run has an end. The API's own loop may be the one that takes the job, so the time is set on its worker; and the job must
+            // outlast that time by itself: one without a file failed on its own before a time of zero was even noticed.
+            worker.MaxRun = TimeSpan.FromSeconds(1);
             await Db(db => db.ImportJobs.IgnoreQueryFilters().Where(j => j.FileName == tag && j.Status == JobStatus.Running).ExecuteDeleteAsync());
-            var brief = new Application.Features.Migration.ImportWorker(stack.Api.Services.GetRequiredService<IServiceScopeFactory>(),
-                Microsoft.Extensions.Logging.Abstractions.NullLogger<Application.Features.Migration.ImportWorker>.Instance) { MaxRun = TimeSpan.Zero };
-            for (var i = 0; i < 20 && !await brief.RunOnceAsync(default); i++)
+            for (var i = 0; i < 100 && (await State(a)).Status is JobStatus.Queued or JobStatus.Running; i++)
             {
-                await Task.Delay(200); // taken by the API's own loop, which knows no such short end: queued again
-                await Db(db => db.ImportJobs.IgnoreQueryFilters().Where(j => j.Id == a)
-                    .ExecuteUpdateAsync(j => j.SetProperty(x => x.Status, JobStatus.Queued).SetProperty(x => x.Error, (string?)null).SetProperty(x => x.LockedUntil, (DateTimeOffset?)null)));
+                await worker.RunOnceAsync(default);
+                await Task.Delay(100);
             }
 
             (await State(a)).Should().Be((JobStatus.Failed, "import_too_long"));
         }
         finally
         {
+            worker.MaxRun = usual;
+            silent.Stop();
             await Db(db => db.ImportJobs.IgnoreQueryFilters().Where(j => j.FileName == tag).ExecuteDeleteAsync());
         }
     }
@@ -1248,6 +1255,124 @@ public class ComplianceMigrationTests(StackFixture stack)
         var allocated = GC.GetTotalAllocatedBytes(precise: true) - before;
         job.GetProperty("status").GetString().Should().Be("DONE", job.ToString());
         allocated.Should().BeLessThan(50L * 1024 * 1024, "the 30 MB message goes through a temporary file");
+    }
+
+    [Fact]
+    public async Task A_host_longer_than_a_name_can_be_is_that_rows_error_in_an_import_list()
+    {
+        using var admin = await Client("lan@bluemail.test");
+        var host = string.Join('.', Enumerable.Repeat("abcdefghi", 30)); // 299 characters
+        using var form = new MultipartFormDataContent { { new StringContent($"email,host,port,username,password\nhoa@bluemail.test,{host},993,hoa,x\n"), "file", "people.csv" } };
+        var result = await Data(await admin.PostAsync("/api/v1/admin/imports/batch", form));
+        result.GetProperty("created").GetInt32().Should().Be(0);
+        result.GetProperty("errors").EnumerateArray().Should().NotBeEmpty().And.OnlyContain(e => e.GetProperty("row").GetInt32() == 1 && e.GetProperty("field").GetString() == "host");
+    }
+
+    [Fact]
+    public async Task Who_cancelled_a_persons_import_is_in_the_audit_log()
+    {
+        using var admin = await Client("lan@bluemail.test");
+        var (tenant, hoa, _) = await Who("hoa@bluemail.test");
+        var job = Guid.NewGuid();
+        await Db(async db =>
+        {
+            // Running somewhere else: the API's own worker leaves it alone.
+            db.ImportJobs.Add(new Domain.Migration.ImportJob
+            {
+                Id = job, TenantId = tenant, UserId = hoa, RequestedBy = hoa, Source = Domain.Migration.ImportSource.Imap, Host = "imap.x.test", Username = "hoa", Status = JobStatus.Running,
+                LockedUntil = DateTimeOffset.UtcNow.AddMinutes(10), CreatedAt = DateTimeOffset.UtcNow,
+            });
+            return await db.SaveChangesAsync();
+        });
+        (await admin.PostAsync($"/api/v1/me/imports/{job}/cancel", null)).EnsureSuccessStatusCode();
+        (await admin.PostAsync($"/api/v1/me/imports/{job}/cancel", null)).StatusCode.Should().Be(HttpStatusCode.Conflict);
+        var rows = await Db(db => db.AuditLogs.IgnoreQueryFilters().Where(a => a.Action == "import.cancel").Select(a => new { a.ActorEmail, a.EntityId, a.NewValue }).ToListAsync());
+        rows.Where(a => a.NewValue!.Contains(job.ToString())).Select(a => (a.ActorEmail, a.EntityId)).Should().Equal(("lan@bluemail.test", hoa.ToString()));
+    }
+
+    [Fact]
+    public async Task An_export_cancelled_while_it_fails_stays_cancelled()
+    {
+        var (tenant, lan, _) = await Who("lan@bluemail.test");
+        var (id, name) = (Guid.NewGuid(), "cancel_" + Guid.NewGuid().ToString("N")[..12]);
+        // Cancelled as soon as a worker takes it (its person is erased at that moment); building it fails.
+        await stack.SqlAsync($$"""
+            CREATE FUNCTION compliance.{{name}}() RETURNS trigger LANGUAGE plpgsql AS $f$ BEGIN NEW.status := 'CANCELLED'; RETURN NEW; END $f$;
+            CREATE TRIGGER {{name}} BEFORE UPDATE ON compliance.data_exports FOR EACH ROW WHEN (NEW.id = '{{id}}' AND NEW.status = 'RUNNING') EXECUTE FUNCTION compliance.{{name}}();
+            """);
+        try
+        {
+            await Db(async db =>
+            {
+                db.DataExports.Add(new DataExport { Id = id, TenantId = tenant, RequestedBy = lan, Kind = ExportKind.EDiscovery, Query = "from:(", Format = "EML", Status = JobStatus.Queued, CreatedAt = DateTimeOffset.UtcNow });
+                return await db.SaveChangesAsync();
+            });
+            var worker = stack.Api.Services.GetRequiredService<ComplianceWorker>();
+            var watch = Stopwatch.StartNew();
+            while (await Db(db => db.DataExports.IgnoreQueryFilters().AnyAsync(e => e.Id == id && e.StartedAt == null)))
+            {
+                watch.Elapsed.Should().BeLessThan(TimeSpan.FromMinutes(1));
+                if (!await worker.RunExportOnceAsync(default))
+                {
+                    await Task.Delay(100);
+                }
+            }
+
+            await Task.Delay(1000); // when the API's own worker took it
+            (await Db(db => db.DataExports.IgnoreQueryFilters().Where(e => e.Id == id).Select(e => e.Status).SingleAsync())).Should().Be(JobStatus.Cancelled);
+        }
+        finally
+        {
+            await stack.SqlAsync($"DROP TRIGGER {name} ON compliance.data_exports; DROP FUNCTION compliance.{name}();");
+        }
+    }
+
+    [Fact]
+    public async Task A_hold_released_by_two_people_at_once_is_released_once()
+    {
+        using var admin = await Client("lan@bluemail.test");
+        var (_, hoa, _) = await Who("hoa@bluemail.test");
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        var hold = (await Data(await admin.PostAsJsonAsync("/api/v1/admin/compliance/holds", new { name = "Twice " + tag, scope = "USER", userId = hoa, reason = "x" }))).GetGuid();
+        // Slow enough that every request has read the hold before the first one is done.
+        await stack.SqlAsync($$"""
+            CREATE FUNCTION compliance.slow_{{tag}}() RETURNS trigger LANGUAGE plpgsql AS $f$ BEGIN PERFORM pg_sleep(1); RETURN NEW; END $f$;
+            CREATE TRIGGER slow_{{tag}} BEFORE UPDATE ON compliance.legal_holds FOR EACH ROW WHEN (NEW.id = '{{hold}}') EXECUTE FUNCTION compliance.slow_{{tag}}();
+            """);
+        try
+        {
+            var answers = await Task.WhenAll(Enumerable.Range(0, 3).Select(_ => Task.Run(async () => (int)(await admin.PostAsync($"/api/v1/admin/compliance/holds/{hold}/release", null)).StatusCode)));
+            answers.Order().Should().Equal(200, 409, 409);
+            (await Db(db => db.AuditLogs.IgnoreQueryFilters().CountAsync(a => a.Action == "compliance.hold.release" && a.EntityId == hold.ToString()))).Should().Be(1);
+        }
+        finally
+        {
+            await stack.SqlAsync($"DROP TRIGGER slow_{tag} ON compliance.legal_holds; DROP FUNCTION compliance.slow_{tag}();");
+        }
+    }
+
+    [Fact]
+    public async Task An_ediscovery_search_counts_past_one_page_of_the_store()
+    {
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        using var admin = await Client("lan@bluemail.test");
+        var one = await DeliverAsync("hoa@bluemail.test", "đếm " + tag, DateTimeOffset.UtcNow, SystemLabels.Inbox);
+        await stack.SqlAsync($"""
+            INSERT INTO mail.messages SELECT r.* FROM mail.messages m, generate_series(1, 5000) g,
+                LATERAL jsonb_populate_record(NULL::mail.messages, to_jsonb(m) || jsonb_build_object('id', gen_random_uuid(), 'rfc_message_id', '{tag}-' || g)) r
+            WHERE m.id = '{one}'
+            """);
+        try
+        {
+            var found = await Data(await admin.PostAsJsonAsync("/api/v1/admin/compliance/ediscovery/search", new { query = "subject:" + tag }));
+            (found.GetProperty("count").GetInt32(), found.GetProperty("countCapped").GetBoolean(), found.GetProperty("items").GetArrayLength()).Should().Be((5001, false, 100));
+            (await Db(db => db.AuditLogs.IgnoreQueryFilters().Where(a => a.Action == "compliance.ediscovery.search").Select(a => a.NewValue!).ToListAsync()))
+                .Single(v => v.Contains(tag)).Should().Contain("5001", "the audit row says how much was found");
+        }
+        finally
+        {
+            await stack.SqlAsync($"DELETE FROM mail.messages WHERE rfc_message_id LIKE '{tag}-%'");
+        }
     }
 
     [Fact]

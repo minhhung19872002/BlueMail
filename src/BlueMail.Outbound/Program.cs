@@ -77,6 +77,8 @@ builder.Services.AddSingleton<TlsReportSender>();
 builder.Services.AddSingleton<DmarcReportSender>();
 builder.Services.AddSingleton<DeliveryWorker>();
 builder.Services.AddHostedService<OutboundLoop>();
+// Messages on their way are finished first (OutboundOptions.StopGrace); compose gives the container 60 s.
+builder.Services.Configure<HostOptions>(o => o.ShutdownTimeout = TimeSpan.FromSeconds(55));
 builder.Services.AddHostedService<SampleMail>(); // only with BM_SEED_SAMPLE_DATA=true
 
 var healthPort = Int("BM_HEALTH_PORT", 8080);
@@ -87,29 +89,60 @@ app.MapHealthChecks("/health", new HealthCheckOptions { Predicate = _ => false }
 app.MapHealthChecks("/health/ready", new HealthCheckOptions { Predicate = c => c.Tags.Contains("ready") });
 app.Run();
 
-/// <summary>Submits due sends, then delivers due queue entries; sleeps briefly only when there was nothing to do.</summary>
+/// <summary>
+/// Submits due sends, delivers due queue entries and sends reports, each in a loop of its own, so that none waits for another: mail to a
+/// colleague waited for the slowest server outside. A loop sleeps briefly only when there was nothing to do.
+/// </summary>
 internal sealed class OutboundLoop(OutgoingDispatcher dispatcher, DeliveryWorker worker, TlsReportSender reports, DmarcReportSender dmarcReports,
     ILogger<OutboundLoop> log) : BackgroundService
 {
-    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    protected override Task ExecuteAsync(CancellationToken stoppingToken)
     {
         var nextReports = DateTimeOffset.UtcNow.AddMinutes(1);
-        while (!stoppingToken.IsCancellationRequested)
-        {
-            List<Func<CancellationToken, Task<int>>> steps = [dispatcher.RunOnceAsync, worker.RunOnceAsync];
-            if (DateTimeOffset.UtcNow >= nextReports)
+        return Task.WhenAll(
+            LoopAsync([dispatcher.RunOnceAsync], log, stoppingToken),
+            DeliverAsync(worker.StartAsync, log, stoppingToken),
+            LoopAsync([async ct =>
             {
+                if (DateTimeOffset.UtcNow < nextReports)
+                {
+                    return 0;
+                }
+
                 nextReports = DateTimeOffset.UtcNow.AddHours(1); // yesterday's TLS and DMARC reports go out in the first hour of the day
-                steps.Add(async ct => { await reports.RunOnceAsync(ct); return 0; });
-                steps.Add(async ct => { await dmarcReports.RunOnceAsync(ct); return 0; });
-            }
+                await RoundAsync([reports.RunOnceAsync, dmarcReports.RunOnceAsync], log, ct);
+                return 0;
+            }], log, stoppingToken));
+    }
 
-            var busy = await RoundAsync(steps, log, stoppingToken);
-
-            if (busy == 0)
+    internal static async Task LoopAsync(IReadOnlyList<Func<CancellationToken, Task<int>>> steps, ILogger log, CancellationToken ct)
+    {
+        while (!ct.IsCancellationRequested)
+        {
+            if (await RoundAsync(steps, log, ct) == 0)
             {
-                await Task.Delay(TimeSpan.FromSeconds(1), stoppingToken).ContinueWith(_ => { }, TaskScheduler.Default);
+                await Task.Delay(TimeSpan.FromSeconds(1), ct).ContinueWith(_ => { }, TaskScheduler.Default);
             }
+        }
+    }
+
+    /// <summary>Starts deliveries as they become due; at the stop it waits for those being finished.</summary>
+    internal static async Task DeliverAsync(Func<CancellationToken, Task<(int Count, Task Done)>> start, ILogger log, CancellationToken ct)
+    {
+        var running = new List<Task>();
+        try
+        {
+            await LoopAsync([async token =>
+            {
+                running.RemoveAll(t => t.IsCompleted);
+                var (count, done) = await start(token);
+                running.Add(done);
+                return count;
+            }], log, ct);
+        }
+        finally
+        {
+            await Task.WhenAll(running).ContinueWith(_ => { }, TaskScheduler.Default);
         }
     }
 

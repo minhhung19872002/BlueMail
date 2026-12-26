@@ -49,7 +49,7 @@ builder.Services.AddSingleton(new MxListenerOptions
     MaxConnectionsPerIp = Int("BM_MX_MAX_CONNECTIONS_PER_IP", 20),
     PreGreetDelay = TimeSpan.FromMilliseconds(Int("BM_MX_PREGREET_MS", 2000)),
 });
-builder.Services.AddSingleton<TlsCertificateSource>();
+builder.Services.AddSingleton(sp => new BlueMail.Infrastructure.Net.ServerCertificate(cfg, settings.MailHostname, sp.GetRequiredService<ILogger<BlueMail.Infrastructure.Net.ServerCertificate>>()));
 // Refused recipients per client network and hour, across connections: each one is a mail log row (BUG-390).
 builder.Services.AddSingleton(new BlueMail.Protocols.Smtp.RefusalBudget(Int("BM_MX_REFUSALS_PER_HOUR", 2000)));
 

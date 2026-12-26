@@ -184,6 +184,26 @@ public class SpamRuleTests
         fresh.Should().NotContain(["DMARC_PASS", "DKIM_VALID_ALIGNED"]).And.Contain("SENDER_DOMAIN_NEW");
     }
 
+    [Theory]
+    [InlineData("report.pdf", "https://contoso.sharepoint.example/:b:/g/x", false)]
+    [InlineData("Báo-giá.xlsx", "https://drive.partner.example/d/1", false)]
+    [InlineData("bank.example", "https://evil.example/", true)]
+    [InlineData("ngân-hàng.vn", "https://xn--ngn-hng-dwao.vn/", false)]
+    [InlineData("ngân-hàng.vn", "https://ngân-hàng.vn/", false)]
+    [InlineData("ngân-hàng.vn", "https://evil.example/", true)]
+    public void A_link_text_that_names_a_file_or_the_same_host_is_not_deceptive(string text, string href, bool deceptive) =>
+        SpamRules.Deceptive(text, href).Should().Be(deceptive);
+
+    [Theory]
+    [InlineData("You won't be charged a processing fee for this transfer.", false)]
+    [InlineData("You won’t need your bank account details here.", false)]
+    [InlineData("See what you wonder about: bank account details", false)]
+    [InlineData("You won! Send us your bank account details.", true)]
+    [InlineData("YOU HAVE WON the lottery", true)]
+    [InlineData("Chúc mừng bạn trúng thưởng, chỉ cần trả phí xử lý.", true)]
+    public void Prize_phrases_count_as_whole_words(string body, bool fraud) =>
+        SpamRules.Score(Clean() with { TextBody = body }, null).Hits.Any(h => h.Code == "ADVANCE_FEE").Should().Be(fraud);
+
     [Fact]
     public void Mixed_script_domain_is_flagged()
     {

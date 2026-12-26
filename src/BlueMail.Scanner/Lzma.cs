@@ -56,7 +56,7 @@ public static class Lzma
 
                 if (control is 0x01 or 0x02)
                 {
-                    // Stored chunk (0x01 also resets the dictionary, which for one output buffer changes nothing).
+                    // Stored chunk (0x01 also resets the dictionary).
                     if (p + 2 > input.Length)
                     {
                         return null;
@@ -64,6 +64,11 @@ public static class Lzma
 
                     var stored = BinaryPrimitives.ReadUInt16BigEndian(input[p..]) + 1;
                     p += 2;
+                    if (control == 0x01)
+                    {
+                        decoder.ResetDictionary();
+                    }
+
                     if (p + stored > input.Length || !decoder.Copy(input.Slice(p, stored)))
                     {
                         return null;
@@ -95,6 +100,11 @@ public static class Lzma
                 else if (needProperties)
                 {
                     return null;
+                }
+
+                if (reset == 3)
+                {
+                    decoder.ResetDictionary();
                 }
 
                 if (reset >= 1)
@@ -130,6 +140,7 @@ public static class Lzma
         public byte[] Output { get; } = new byte[size];
         public int Position { get; private set; }
 
+        private int _start; // of the current dictionary: positions and the byte before count from here
         private int _lc, _lp, _pb;
         private ushort[] _literals = [];
         private readonly ushort[] _isMatch = new ushort[NumStates << PosBitsMax];
@@ -145,6 +156,8 @@ public static class Lzma
         private readonly LenDecoder _repLen = new();
         private int _state;
         private uint _rep0, _rep1, _rep2, _rep3;
+
+        public void ResetDictionary() => _start = Position;
 
         public bool SetProperties(byte d)
         {
@@ -211,11 +224,11 @@ public static class Lzma
             var lpMask = (1 << _lp) - 1;
             while (Position < end)
             {
-                var posState = Position & pbMask;
+                var posState = (Position - _start) & pbMask;
                 if (rc.Bit(ref _isMatch[(_state << PosBitsMax) + posState]) == 0)
                 {
-                    var prev = Position > 0 ? Output[Position - 1] : 0;
-                    var offset = 0x300 * (((Position & lpMask) << _lc) + (prev >> (8 - _lc)));
+                    var prev = Position > _start ? Output[Position - 1] : 0;
+                    var offset = 0x300 * ((((Position - _start) & lpMask) << _lc) + (prev >> (8 - _lc)));
                     var symbol = 1;
                     if (_state >= 7)
                     {

@@ -1,3 +1,4 @@
+using System.Data;
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
@@ -5,6 +6,8 @@ using System.Text.Json;
 using BlueMail.Domain.Audit;
 using BlueMail.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
+using Npgsql;
 
 namespace BlueMail.Infrastructure.Audit;
 
@@ -42,7 +45,7 @@ public sealed class AuditWriter(BlueMailDbContext db)
         try
         {
             await db.Database.ExecuteSqlRawAsync("SELECT pg_advisory_xact_lock({0})", [ChainLockKey], ct);
-            var prev = await db.AuditLogs.OrderByDescending(x => x.Id).Select(x => x.Hash).FirstOrDefaultAsync(ct) ?? [];
+            var prev = await LastHashAsync(ct);
             var row = new AuditLog
             {
                 TenantId = e.TenantId,
@@ -75,6 +78,27 @@ public sealed class AuditWriter(BlueMailDbContext db)
                 await tx.DisposeAsync();
             }
         }
+    }
+
+    /// <summary>
+    /// The hash of the newest row, asked while the chain is locked. A serializable (or repeatable read) transaction sees the table as it
+    /// was at its start, before it had the lock: rows others added since are asked over a connection of their own. Linking to the older
+    /// row forked the chain, and the verification reported it as tampered with (BUG-758).
+    /// </summary>
+    private async Task<byte[]> LastHashAsync(CancellationToken ct)
+    {
+        var seen = await db.AuditLogs.OrderByDescending(x => x.Id).Select(x => new { x.Id, x.Hash }).FirstOrDefaultAsync(ct);
+        if (db.Database.CurrentTransaction?.GetDbTransaction().IsolationLevel is not (IsolationLevel.Serializable or IsolationLevel.RepeatableRead or IsolationLevel.Snapshot))
+        {
+            return seen?.Hash ?? [];
+        }
+
+        // A row this transaction wrote itself is newer than every committed one (ids are given out under the lock).
+        await using var other = (NpgsqlConnection)((ICloneable)db.Database.GetDbConnection()).Clone();
+        await other.OpenAsync(ct);
+        await using var cmd = new NpgsqlCommand("SELECT hash FROM audit.audit_logs WHERE id > @seen ORDER BY id DESC LIMIT 1", other);
+        cmd.Parameters.AddWithValue("seen", seen?.Id ?? 0L);
+        return await cmd.ExecuteScalarAsync(ct) as byte[] ?? seen?.Hash ?? [];
     }
 
     public static DateTimeOffset TruncateToMicroseconds(DateTimeOffset t) =>

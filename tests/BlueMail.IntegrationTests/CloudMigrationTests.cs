@@ -85,6 +85,10 @@ public sealed class CloudMigrationTests(StackFixture stack)
         public string EventChangeKey { get; set; } = "ck1";
         public string EventSubject { get; set; } = "Họp dự án";
         public string ContactChangeKey { get; set; } = "c1v1";
+
+        /// <summary>Runs before a token is answered; its result is the answer instead, unless null.</summary>
+        public Func<Task<HttpResponseMessage?>>? OnToken { get; set; }
+
         private bool _throttled;
 
         private static HttpResponseMessage Json(object o, HttpStatusCode s = HttpStatusCode.OK) => new(s) { Content = JsonContent.Create(o) };
@@ -94,6 +98,9 @@ public sealed class CloudMigrationTests(StackFixture stack)
             id, isRead = read, flag = new { flagStatus = flagged ? "flagged" : "notFlagged" }, receivedDateTime = "2026-11-01T02:00:00Z", isDraft = false,
             categories = categories ?? [],
         };
+
+        /// <summary>Messages whose content the server fails at, every time.</summary>
+        public HashSet<string> Broken { get; } = [];
 
         /// <summary>The calendar's events as this JSON instead of the usual ones.</summary>
         public string? RawEvents { get; set; }
@@ -121,6 +128,11 @@ public sealed class CloudMigrationTests(StackFixture stack)
             {
                 var form = System.Web.HttpUtility.ParseQueryString(await request.Content!.ReadAsStringAsync(ct));
                 Requests.Add($"token {form["scope"]}");
+                if (OnToken is { } first && await first() is { } answer)
+                {
+                    return answer;
+                }
+
                 return form["client_secret"] == Secret && form["client_id"] == App && form["scope"] == CloudHttp.GraphScope
                     ? Json(new { token_type = "Bearer", expires_in = 3599, access_token = "graph-token" })
                     : Json(new { error = "invalid_client" }, HttpStatusCode.Unauthorized);
@@ -345,6 +357,11 @@ public sealed class CloudMigrationTests(StackFixture stack)
             if (path.StartsWith("/v1.0/users/anna@contoso.test/messages/", StringComparison.Ordinal) && path.EndsWith("/$value", StringComparison.Ordinal))
             {
                 var id = path.Split('/')[^2];
+                if (Broken.Contains(id))
+                {
+                    return Json(new { error = new { code = "ErrorInternalServerError" } }, HttpStatusCode.InternalServerError);
+                }
+
                 return Mail.TryGetValue(id, out var mime)
                     ? new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(Encoding.UTF8.GetBytes(mime)) }
                     : Json(new { error = new { code = "ErrorItemNotFound" } }, HttpStatusCode.NotFound);
@@ -840,6 +857,9 @@ public sealed class CloudMigrationTests(StackFixture stack)
         public const string ServiceAccount = "mover@bluemail-move.iam.gserviceaccount.com";
         public List<string> Requests { get; } = [];
 
+        /// <summary>Answers to come that say "slow down" the way Google does: 403 with a reason.</summary>
+        public int Busy { get; set; }
+
         /// <summary>After the first run: one more occurrence cancelled (the series itself keeps its etag), and the series listed twice.</summary>
         public bool Later { get; set; }
 
@@ -877,6 +897,13 @@ public sealed class CloudMigrationTests(StackFixture stack)
             if (request.Headers.Authorization?.Parameter != "g:binh@workspace.test")
             {
                 return Json(new { error = new { code = 401 } }, HttpStatusCode.Unauthorized);
+            }
+
+            if (Busy > 0 && path == "/gmail/v1/users/me/messages/g1")
+            {
+                Busy--;
+                return Json(new { error = new { code = 403, message = "User Rate Limit Exceeded", errors = new[] { new { domain = "usageLimits", reason = "userRateLimitExceeded" } } } },
+                    HttpStatusCode.Forbidden);
             }
 
             string Raw822(string id, string subject) => B64Url($"From: a@khach.test\r\nTo: binh@workspace.test\r\nSubject: {subject}\r\nMessage-ID: <{id}-{tag}@gmail.test>\r\n\r\nbody\r\n");
@@ -1128,6 +1155,259 @@ public sealed class CloudMigrationTests(StackFixture stack)
         {
             http.Handler = null;
         }
+    }
+
+    [Fact]
+    public async Task A_message_the_source_fails_at_is_reported_and_the_others_are_moved()
+    {
+        var http = stack.Api.Services.GetRequiredService<CloudHttp>();
+        var graph = new FakeGraph();
+        foreach (var id in new[] { "m1", "m2", "m3", "m4", "m5" })
+        {
+            graph.Mail[id] = Mime(id + "-" + graph.Tag, id + " " + graph.Tag);
+        }
+
+        graph.Broken.Add("m2");
+        http.Handler = graph;
+        http.MaxRetryDelay = TimeSpan.FromMilliseconds(1);
+        try
+        {
+            using var admin = await Admin();
+            var (_, target, mailbox) = await NewTarget("broken");
+            var email = await Db(db => db.Users.IgnoreQueryFilters().Where(u => u.Id == target).Select(u => u.PrimaryEmail).SingleAsync());
+            var conn = await Data(await admin.PostAsJsonAsync("/api/v1/admin/migration/connections", new
+            {
+                kind = "M365", name = "Broken " + graph.Tag, directoryId = FakeGraph.Directory, clientId = FakeGraph.App, secret = FakeGraph.Secret,
+            }));
+            var created = await Data(await admin.PostAsJsonAsync("/api/v1/admin/migration/batches", new
+            {
+                connectionId = conn.GetProperty("id").GetGuid(), name = "Broken " + graph.Tag, workloads = new[] { "MAIL" },
+                users = new[] { new { source = "anna@contoso.test", target = email } },
+            }));
+            var batch = created.GetProperty("batch").GetProperty("id").GetGuid();
+            var person = (await WaitBatch(admin, batch)).GetProperty("users")[0];
+            (person.GetProperty("status").GetString(), person.GetProperty("imported").GetInt32(), person.GetProperty("failed").GetInt32()).Should().Be(("DONE", 4, 1), person.ToString());
+            var job = person.GetProperty("jobId").GetGuid();
+            (await Db(db => db.ImportErrors.IgnoreQueryFilters().Where(e => e.JobId == job).Select(e => e.Code).ToListAsync())).Should().Equal("source_unreadable");
+
+            // It comes with the next run once the source can give it.
+            graph.Broken.Clear();
+            await Data(await admin.PostAsync($"/api/v1/admin/migration/batches/{batch}/run", null));
+            (await WaitBatch(admin, batch)).GetProperty("users")[0].GetProperty("imported").GetInt32().Should().Be(1);
+            (await Db(db => db.Messages.IgnoreQueryFilters().CountAsync(m => m.MailboxId == mailbox))).Should().Be(5);
+
+            // A source that fails at everything is away: the job says so instead of listing a whole mailbox as unreadable.
+            var (_, second, _) = await NewTarget("away");
+            var secondEmail = await Db(db => db.Users.IgnoreQueryFilters().Where(u => u.Id == second).Select(u => u.PrimaryEmail).SingleAsync());
+            graph.Broken.UnionWith(graph.Mail.Keys);
+            created = await Data(await admin.PostAsJsonAsync("/api/v1/admin/migration/batches", new
+            {
+                connectionId = conn.GetProperty("id").GetGuid(), name = "Away " + graph.Tag, workloads = new[] { "MAIL" },
+                users = new[] { new { source = "anna@contoso.test", target = secondEmail } },
+            }));
+            person = (await WaitBatch(admin, created.GetProperty("batch").GetProperty("id").GetGuid())).GetProperty("users")[0];
+            (person.GetProperty("status").GetString(), person.GetProperty("error").GetString()).Should().Be(("FAILED", "import_connection_failed"), person.ToString());
+        }
+        finally
+        {
+            http.Handler = null;
+            http.MaxRetryDelay = TimeSpan.FromSeconds(60);
+        }
+    }
+
+    [Fact]
+    public async Task Googles_rate_limit_is_waited_out_and_not_taken_for_a_missing_permission()
+    {
+        var http = stack.Api.Services.GetRequiredService<CloudHttp>();
+        var t = Guid.NewGuid().ToString("N")[..8];
+        using var rsa = RSA.Create(2048);
+        var google = new FakeGoogle(rsa, t) { Busy = 2 };
+        http.Handler = google;
+        http.MaxRetryDelay = TimeSpan.FromMilliseconds(1);
+        try
+        {
+            using var admin = await Admin();
+            var (_, target, _) = await NewTarget("busy");
+            var email = await Db(db => db.Users.IgnoreQueryFilters().Where(u => u.Id == target).Select(u => u.PrimaryEmail).SingleAsync());
+            var keyFile = JsonSerializer.Serialize(new
+            {
+                type = "service_account", private_key_id = "k1", private_key = rsa.ExportPkcs8PrivateKeyPem(), client_email = FakeGoogle.ServiceAccount, client_id = "1234567890",
+            });
+            var conn = await Data(await admin.PostAsJsonAsync("/api/v1/admin/migration/connections", new { kind = "GOOGLE", name = "Busy " + t, serviceAccountKey = keyFile }));
+            var created = await Data(await admin.PostAsJsonAsync("/api/v1/admin/migration/batches", new
+            {
+                connectionId = conn.GetProperty("id").GetGuid(), name = "Busy " + t, workloads = new[] { "MAIL" }, users = new[] { new { source = "binh@workspace.test", target = email } },
+            }));
+            var batch = created.GetProperty("batch").GetProperty("id").GetGuid();
+            var person = (await WaitBatch(admin, batch)).GetProperty("users")[0];
+            (person.GetProperty("status").GetString(), person.GetProperty("imported").GetInt32(), google.Busy).Should().Be(("DONE", 2, 0), person.ToString());
+            person.GetProperty("report").GetProperty("workloads").GetProperty("MAIL").GetProperty("error").ValueKind.Should().Be(JsonValueKind.Null);
+        }
+        finally
+        {
+            http.Handler = null;
+            http.MaxRetryDelay = TimeSpan.FromSeconds(60);
+        }
+    }
+
+    [Fact]
+    public async Task A_check_is_of_the_application_and_secret_it_was_made_with()
+    {
+        var http = stack.Api.Services.GetRequiredService<CloudHttp>();
+        var graph = new FakeGraph();
+        http.Handler = graph;
+        try
+        {
+            using var admin = await Admin();
+            var conn = await Data(await admin.PostAsJsonAsync("/api/v1/admin/migration/connections", new
+            {
+                kind = "M365", name = "Check " + graph.Tag, directoryId = FakeGraph.Directory, clientId = FakeGraph.App, secret = FakeGraph.Secret,
+            }));
+            var url = $"/api/v1/admin/migration/connections/{conn.GetProperty("id").GetGuid()}";
+            async Task<bool?> SignedIn(Task<HttpResponseMessage> answer) =>
+                (await Data(await answer)).GetProperty("check") is { ValueKind: JsonValueKind.Object } check ? check.GetProperty("signedIn").GetBoolean() : null;
+
+            (await SignedIn(admin.PostAsJsonAsync(url + "/check", new { }))).Should().BeTrue();
+            (await SignedIn(admin.PutAsJsonAsync(url, new { name = "Check 2 " + graph.Tag, clientId = FakeGraph.App }))).Should().BeTrue("the application is the same");
+            (await SignedIn(admin.PutAsJsonAsync(url, new { clientId = Guid.NewGuid() }))).Should().BeNull("nobody checked the new application");
+            (await SignedIn(admin.PutAsJsonAsync(url, new { clientId = FakeGraph.App }))).Should().BeNull();
+
+            // The secret is replaced while the old one is being checked.
+            graph.OnToken = async () =>
+            {
+                graph.OnToken = null;
+                (await admin.PutAsJsonAsync(url, new { secret = "another" })).EnsureSuccessStatusCode();
+                return null;
+            };
+            (await SignedIn(admin.PostAsJsonAsync(url + "/check", new { }))).Should().BeNull("the result is the old secret's");
+            (await SignedIn(admin.PostAsJsonAsync(url + "/check", new { }))).Should().BeFalse();
+        }
+        finally
+        {
+            http.Handler = null;
+        }
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.TooManyRequests, 1, "migration_connection_failed")]
+    [InlineData(HttpStatusCode.ServiceUnavailable, 1, "migration_connection_failed")]
+    [InlineData(HttpStatusCode.Unauthorized, 1, "migration_app_refused")]
+    [InlineData(HttpStatusCode.Unauthorized, 2, "migration_app_refused")]
+    public async Task A_busy_token_endpoint_is_not_a_refused_application(HttpStatusCode status, int atToken, string code)
+    {
+        var http = stack.Api.Services.GetRequiredService<CloudHttp>();
+        var graph = new FakeGraph();
+        var asked = 0;
+        graph.OnToken = () => Task.FromResult(++asked == atToken ? new HttpResponseMessage(status) { Content = JsonContent.Create(new { error = "x" }) } : null);
+        http.Handler = graph;
+        try
+        {
+            using var admin = await Admin();
+            var id = (await Data(await admin.PostAsJsonAsync("/api/v1/admin/migration/connections", new
+            {
+                kind = "M365", name = "Token " + graph.Tag, directoryId = FakeGraph.Directory, clientId = FakeGraph.App, secret = FakeGraph.Secret,
+            }))).GetProperty("id").GetGuid();
+            var check = (await Data(await admin.PostAsJsonAsync($"/api/v1/admin/migration/connections/{id}/check", new { }))).GetProperty("check");
+            (check.GetProperty("signedIn").GetBoolean(), check.GetProperty("signInError").GetString()).Should().Be((false, code));
+            if (atToken == 1)
+            {
+                var tokens = new Application.Features.Migration.M365AppTokens(new Microsoft.Extensions.Configuration.ConfigurationBuilder().Build()) { BackchannelHandler = new Fixed(status) };
+                var ask = () => tokens.TokenAsync("contoso.test", FakeGraph.App, "x", default);
+                if (code == "migration_app_refused")
+                {
+                    (await ask()).Should().BeNull();
+                }
+                else
+                {
+                    await ask.Should().ThrowAsync<HttpRequestException>("the import over IMAP asks the same endpoint");
+                }
+            }
+        }
+        finally
+        {
+            http.Handler = null;
+        }
+    }
+
+    private sealed class Fixed(HttpStatusCode status) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct) => Task.FromResult(new HttpResponseMessage(status));
+    }
+
+    [Fact]
+    public async Task An_item_with_a_very_long_source_id_is_known_again_at_the_next_run()
+    {
+        var http = stack.Api.Services.GetRequiredService<CloudHttp>();
+        var graph = new FakeGraph();
+        string Event(string subject, string version) => JsonSerializer.Serialize(new
+        {
+            id = new string('x', 1600), iCalUId = "uid-longid-" + graph.Tag, changeKey = version, type = "singleInstance", subject, isAllDay = false, isOrganizer = true, showAs = "busy",
+            start = new { dateTime = "2026-12-10T02:00:00.0000000", timeZone = "UTC" }, end = new { dateTime = "2026-12-10T03:00:00.0000000", timeZone = "UTC" }, originalStartTimeZone = "UTC",
+        });
+        graph.RawEvents = Event("Before", "v1");
+        http.Handler = graph;
+        try
+        {
+            using var admin = await Admin();
+            var (_, target, _) = await NewTarget("longid");
+            var email = await Db(db => db.Users.IgnoreQueryFilters().Where(u => u.Id == target).Select(u => u.PrimaryEmail).SingleAsync());
+            var conn = await Data(await admin.PostAsJsonAsync("/api/v1/admin/migration/connections", new
+            {
+                kind = "M365", name = "Long " + graph.Tag, directoryId = FakeGraph.Directory, clientId = FakeGraph.App, secret = FakeGraph.Secret,
+            }));
+            var created = await Data(await admin.PostAsJsonAsync("/api/v1/admin/migration/batches", new
+            {
+                connectionId = conn.GetProperty("id").GetGuid(), name = "Long " + graph.Tag, workloads = new[] { "CALENDAR" }, users = new[] { new { source = "anna@contoso.test", target = email } },
+            }));
+            var batch = created.GetProperty("batch").GetProperty("id").GetGuid();
+            async Task<(int, int, int)> Counts()
+            {
+                var c = (await WaitBatch(admin, batch)).GetProperty("users")[0].GetProperty("report").GetProperty("workloads").GetProperty("CALENDAR");
+                return (c.GetProperty("imported").GetInt32(), c.GetProperty("updated").GetInt32(), c.GetProperty("failed").GetInt32());
+            }
+
+            (await Counts()).Should().Be((1, 0, 0));
+            graph.RawEvents = Event("After", "v2");
+            await Data(await admin.PostAsync($"/api/v1/admin/migration/batches/{batch}/run", null));
+            (await Counts()).Should().Be((0, 1, 0));
+            (await Db(db => db.CalendarItems.IgnoreQueryFilters().Where(x => x.UserId == target).Select(x => x.Summary).ToListAsync())).Should().Equal("After");
+        }
+        finally
+        {
+            http.Handler = null;
+        }
+    }
+
+    [Fact]
+    public async Task The_end_of_a_connections_secret_is_cleared_by_null_and_kept_when_not_sent()
+    {
+        using var admin = await Admin();
+        var tenant = await Db(db => db.Users.IgnoreQueryFilters().Where(x => x.PrimaryEmail == "lan@bluemail.test").Select(x => x.TenantId).SingleAsync());
+        var sub = Guid.NewGuid().ToString();
+        using var center = stack.BlueIdClient(stack.BlueId.AdminCenterUserToken(sub, tenant.ToString(), $"center-{sub[..6]}@bluemail.test", roles: ["Mail.Admin"]));
+        var id = (await Data(await admin.PostAsJsonAsync("/api/v1/admin/migration/connections", new
+        {
+            kind = "M365", name = "Ends " + sub[..6], directoryId = FakeGraph.Directory, clientId = FakeGraph.App, secret = "s3cret", secretExpiresAt = "2027-12-01T00:00:00Z",
+        }))).GetProperty("id").GetGuid();
+        async Task<string?> Put(string body) =>
+            (await Data(await admin.PutAsync($"/api/v1/admin/migration/connections/{id}", new StringContent(body, Encoding.UTF8, "application/json")))).GetProperty("secretExpiresAt").ToString();
+        async Task<string?> Patch(string body)
+        {
+            var etag = (await center.GetAsync($"/blueadmin/v1/migration/connections/{id}")).Headers.ETag!.ToString();
+            using var p = new HttpRequestMessage(HttpMethod.Patch, $"/blueadmin/v1/migration/connections/{id}") { Content = new StringContent(body, Encoding.UTF8, "application/json") };
+            p.Headers.TryAddWithoutValidation("If-Match", etag);
+            return (await Data(await center.SendAsync(p))).GetProperty("secretExpiresAt").ToString();
+        }
+
+        foreach (var (name, change) in new (string, Func<string, Task<string?>>)[] { ("PUT", Put), ("PATCH", Patch) })
+        {
+            (await change("""{"secretExpiresAt":"2028-03-01T00:00:00Z"}""")).Should().StartWith("2028-03-01", name);
+            (await change("""{"clientId":null}""")).Should().StartWith("2028-03-01", name + " without the date keeps it");
+            (await change("""{"secretExpiresAt":null}""")).Should().BeEmpty(name + " with null clears it");
+        }
+
+        (await Db(db => db.AuditLogs.IgnoreQueryFilters().Where(a => a.EntityId == id.ToString() && a.Action == "migration.connection.update").Select(a => a.NewValue).ToListAsync()))
+            .Should().Contain(v => v!.Contains("2028-03-01"), "the audit row names the date");
     }
 
     [Fact]

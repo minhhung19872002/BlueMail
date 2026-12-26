@@ -654,6 +654,149 @@ public class MailProtocolTests(StackFixture stack)
             (await Run($"DELETE {box}"))[^1].Should().Contain(" OK");
         });
 
+    [Theory]
+    [InlineData("CLOSE", true)]
+    [InlineData("EXPUNGE", true)]
+    [InlineData("UID EXPUNGE", true)]
+    [InlineData("EXPUNGE", false)]
+    public async Task Expunge_leaves_what_another_client_restored_since(string command, bool moved) =>
+        await RawImapAsync("tuan@bluemail.test", "tuan tuan tuan tuan", async Run =>
+        {
+            // The session's own list still said \Deleted: the message was deleted for good, out of the Inbox too.
+            var id = Guid.NewGuid().ToString("N");
+            var msg = $"From: a@doitac.test\r\nSubject: restored\r\nMessage-ID: <{id}@t>\r\n\r\nx\r\n";
+            var find = $"UID SEARCH HEADER Message-ID {id}";
+            static string Uid(List<string> lines) => lines.Single(l => l.StartsWith("* SEARCH", StringComparison.Ordinal))["* SEARCH".Length..].Trim();
+            (await Run($"APPEND Trash {{{msg.Length}+}}\r\n{msg}"))[^1].Should().Contain(" OK");
+            (await Run("SELECT Trash"))[^1].Should().Contain(" OK");
+            var uid = Uid(await Run(find));
+            (await Run($"UID STORE {uid} +FLAGS.SILENT (\\Deleted)"))[^1].Should().Contain(" OK");
+            await RawImapAsync("tuan@bluemail.test", "tuan tuan tuan tuan", async Other =>
+            {
+                (await Other("SELECT Trash"))[^1].Should().Contain(" OK");
+                (await Other(moved ? $"UID MOVE {uid} INBOX" : $"UID STORE {uid} -FLAGS (\\Deleted)"))[^1].Should().Contain(" OK");
+            });
+
+            (await Run(command == "UID EXPUNGE" ? $"UID EXPUNGE {uid}" : command))[^1].Should().Contain(" OK");
+
+            (await Run($"SELECT {(moved ? "INBOX" : "Trash")}"))[^1].Should().Contain(" OK");
+            var left = Uid(await Run(find));
+            left.Should().NotBeEmpty("it was restored before the expunge");
+
+            // What is marked now does go.
+            (await Run($"UID STORE {left} +FLAGS.SILENT (\\Deleted)"))[^1].Should().Contain(" OK");
+            (await Run("EXPUNGE")).Should().Contain(l => l.EndsWith(" EXPUNGE", StringComparison.Ordinal));
+            Uid(await Run(find)).Should().BeEmpty();
+        });
+
+    /// <summary>A new folder with two messages, for two clients that change them.</summary>
+    private static async Task<string> TwoMessagesAsync(Func<string, Task<List<string>>> run)
+    {
+        var box = "Two" + Guid.NewGuid().ToString("N")[..6];
+        const string msg = "From: a@doitac.test\r\nSubject: two\r\n\r\nx\r\n";
+        (await run($"CREATE {box}"))[^1].Should().Contain(" OK");
+        (await run($"APPEND {box} {{{msg.Length}+}}\r\n{msg}"))[^1].Should().Contain(" OK");
+        (await run($"APPEND {box} {{{msg.Length}+}}\r\n{msg}"))[^1].Should().Contain(" OK");
+        return box;
+    }
+
+    [Fact]
+    public async Task Store_unchangedsince_spares_what_another_client_changed_meanwhile() =>
+        await RawImapAsync("tuan@bluemail.test", "tuan tuan tuan tuan", async Run =>
+        {
+            // RFC 7162 3.1.3: compared with this session's own old list, so the other client's flags were overwritten.
+            var box = await TwoMessagesAsync(Run);
+            var modseq = System.Text.RegularExpressions.Regex.Match(string.Join("\n", await Run($"SELECT {box} (CONDSTORE)")), @"HIGHESTMODSEQ (\d+)").Groups[1].Value;
+            await RawImapAsync("tuan@bluemail.test", "tuan tuan tuan tuan", async Other =>
+            {
+                (await Other($"SELECT {box}"))[^1].Should().Contain(" OK");
+                (await Other("STORE 1 +FLAGS (\\Flagged)"))[^1].Should().Contain(" OK");
+            });
+
+            var answer = await Run($"STORE 1:2 (UNCHANGEDSINCE {modseq}) FLAGS (\\Seen)");
+            answer[^1].Should().Contain(" OK [MODIFIED 1] ");
+            answer.Should().Contain(l => l.StartsWith("* 1 FETCH ", StringComparison.Ordinal) && l.Contains("\\Flagged", StringComparison.Ordinal) && !l.Contains("\\Seen", StringComparison.Ordinal), "the client learns what it is now");
+            answer.Should().Contain(l => l.StartsWith("* 2 FETCH ", StringComparison.Ordinal) && l.Contains("\\Seen", StringComparison.Ordinal));
+            (await Run("FETCH 1 (FLAGS)")).Should().Contain(l => l.Contains("\\Flagged", StringComparison.Ordinal) && !l.Contains("\\Seen", StringComparison.Ordinal));
+            (await Run($"DELETE {box}"))[^1].Should().Contain(" OK");
+        });
+
+    [Fact]
+    public async Task Storing_the_flags_of_a_message_replaces_a_keyword_another_client_just_added() =>
+        await RawImapAsync("tuan@bluemail.test", "tuan tuan tuan tuan", async Run =>
+        {
+            // RFC 3501 6.4.6: "replace the flags": only the keywords this session knew of were taken away.
+            var box = await TwoMessagesAsync(Run);
+            (await Run($"SELECT {box}"))[^1].Should().Contain(" OK");
+            (await Run("STORE 1:2 +FLAGS (mine keep)"))[^1].Should().Contain(" OK");
+            await RawImapAsync("tuan@bluemail.test", "tuan tuan tuan tuan", async Other =>
+            {
+                (await Other($"SELECT {box}"))[^1].Should().Contain(" OK");
+                (await Other("STORE 1 +FLAGS (theirs)"))[^1].Should().Contain(" OK");
+            });
+
+            var answer = await Run("STORE 1:2 FLAGS.SILENT (\\Seen keep)");
+            answer.Should().NotContain(l => l.Contains(" FETCH ", StringComparison.Ordinal), "it is as this client asked");
+            (await Run("FETCH 1:2 (FLAGS)")).Where(l => l.StartsWith("* ", StringComparison.Ordinal)).Should().HaveCount(2)
+                .And.OnlyContain(l => l.Contains("\\Seen", StringComparison.Ordinal) && l.Contains("keep", StringComparison.Ordinal)
+                                      && !l.Contains("mine", StringComparison.Ordinal) && !l.Contains("theirs", StringComparison.Ordinal));
+            (await Run("STORE 1 FLAGS ()"))[^1].Should().Contain(" OK");
+            (await Run("FETCH 1 (FLAGS)")).Should().NotContain(l => l.Contains("keep", StringComparison.Ordinal));
+            (await Run($"DELETE {box}"))[^1].Should().Contain(" OK");
+        });
+
+    [Fact]
+    public async Task A_silent_store_still_tells_what_another_client_changed() =>
+        await RawImapAsync("tuan@bluemail.test", "tuan tuan tuan tuan", async Run =>
+        {
+            // RFC 3501 6.4.6: .SILENT holds back only this change; the other client's flag was never told.
+            var box = await TwoMessagesAsync(Run);
+            (await Run($"SELECT {box}"))[^1].Should().Contain(" OK");
+            await RawImapAsync("tuan@bluemail.test", "tuan tuan tuan tuan", async Other =>
+            {
+                (await Other($"SELECT {box}"))[^1].Should().Contain(" OK");
+                (await Other("STORE 1 +FLAGS (\\Flagged)"))[^1].Should().Contain(" OK");
+            });
+
+            var answer = await Run("STORE 1:2 +FLAGS.SILENT (\\Seen zeta Alpha)");
+            answer.Should().Contain(l => l.StartsWith("* 1 FETCH ", StringComparison.Ordinal) && l.Contains("\\Flagged", StringComparison.Ordinal) && l.Contains("\\Seen", StringComparison.Ordinal));
+            answer.Should().NotContain(l => l.StartsWith("* 2 FETCH ", StringComparison.Ordinal), "nobody else changed this one");
+            (await Run("STORE 1:2 -FLAGS.SILENT (\\Seen zeta)")).Should().NotContain(l => l.Contains(" FETCH ", StringComparison.Ordinal));
+            (await Run("STORE 1:2 FLAGS.SILENT (\\Answered)")).Should().NotContain(l => l.Contains(" FETCH ", StringComparison.Ordinal));
+            (await Run($"DELETE {box}"))[^1].Should().Contain(" OK");
+        });
+
+    [Fact]
+    public async Task A_message_that_arrives_while_a_folder_is_selected_is_told_by_the_next_command() =>
+        await RawImapAsync("tuan@bluemail.test", "tuan tuan tuan tuan", async Run =>
+        {
+            // The list was read before the folder's HIGHESTMODSEQ: what came between them stayed unknown until something else changed.
+            var box = await TwoMessagesAsync(Run);
+            await RawImapAsync("tuan@bluemail.test", "tuan tuan tuan tuan", async Other =>
+            {
+                const string msg = "From: a@doitac.test\r\nSubject: between\r\n\r\nx\r\n";
+                var came = 0;
+                using var listener = new System.Diagnostics.ActivityListener
+                {
+                    ShouldListenTo = s => s.Name == "Npgsql",
+                    Sample = (ref System.Diagnostics.ActivityCreationOptions<System.Diagnostics.ActivityContext> _) => System.Diagnostics.ActivitySamplingResult.AllData,
+                    ActivityStopped = a =>
+                    {
+                        // Right after SELECT read the folder's messages (the statement that lists every one of them).
+                        if (a.TagObjects.Any(t => t.Value is string sql && sql.Contains("ORDER BY ml.imap_uid", StringComparison.Ordinal)) && Interlocked.Exchange(ref came, 1) == 0)
+                        {
+                            Task.Run(() => Other($"APPEND {box} {{{msg.Length}+}}\r\n{msg}")).GetAwaiter().GetResult()[^1].Should().Contain(" OK");
+                        }
+                    },
+                };
+                System.Diagnostics.ActivitySource.AddActivityListener(listener);
+                var select = await Run($"SELECT {box}");
+                came.Should().Be(1, "the message came while the folder was read");
+                (select.Contains("* 3 EXISTS") || (await Run("NOOP")).Contains("* 3 EXISTS")).Should().BeTrue("the client hears of the third message");
+            });
+            (await Run($"DELETE {box}"))[^1].Should().Contain(" OK");
+        });
+
     [Fact]
     public async Task All_mail_holds_every_message_outside_trash_and_spam() =>
         await RawImapAsync("tuan@bluemail.test", "tuan tuan tuan tuan", async Run =>

@@ -45,6 +45,28 @@ public class HostileAuthTests
         r.Status.Should().Be(ArcStatus.Fail);
     }
 
+    /// <summary>
+    /// RFC 8617 5.1.2: the seal of a failed chain covers its own set only, "as if this newest ARC Set was the only set present"; over
+    /// the broken sets nobody can check it. A chain with a malformed set got a second "i=1; cv=none", as if there had been none.
+    /// </summary>
+    [Theory]
+    [InlineData("ARC-Seal: i=1; a=rsa-sha256; cv=none; d=x.test; s=s; b=AAAA\r\nARC-Message-Signature: i=1; d=x.test; b=AAAA\r\nARC-Authentication-Results: i=1; x.test\r\n", 2)]
+    [InlineData("ARC-Seal: i=2; a=rsa-sha256; cv=pass; d=x.test; s=s; b=AAAA\r\n", 3)]
+    public void The_seal_of_a_failed_chain_covers_its_own_set_only(string chain, int instance)
+    {
+        var message = Encoding.ASCII.GetBytes(chain + "From: a@x.test\r\n\r\nbody\r\n");
+        var set = Encoding.ASCII.GetString(new ArcSigner("us.test", "s", Key).Sign(new MemoryStream(message), "mx.us.test", "arc=fail", ArcStatus.Fail));
+        var fields = set.Replace("\r\n\t", " ").Split("\r\n", StringSplitOptions.RemoveEmptyEntries); // AS, AMS, AAR
+        fields.Should().HaveCount(3).And.OnlyContain(f => f.Contains($": i={instance};"));
+        fields[0].Should().Contain("cv=fail");
+
+        static string Relaxed(string f) => f[..f.IndexOf(':')].ToLowerInvariant() + ":" + string.Join(' ', f[(f.IndexOf(':') + 1)..].Split(' ', StringSplitOptions.RemoveEmptyEntries));
+        var b = fields[0].LastIndexOf("b=", StringComparison.Ordinal) + 2;
+        var signed = Relaxed(fields[2]) + "\r\n" + Relaxed(fields[1]) + "\r\n" + Relaxed(fields[0][..b]);
+        Key.VerifyData(Encoding.ASCII.GetBytes(signed), Convert.FromBase64String(fields[0][b..].Replace(" ", "")), HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1)
+            .Should().BeTrue();
+    }
+
     [Theory]
     [InlineData("s..x._domainkey.a.test")]
     [InlineData("._domainkey.a.test")]

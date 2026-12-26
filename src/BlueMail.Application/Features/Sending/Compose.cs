@@ -818,6 +818,7 @@ public sealed class SendService(BlueMailDbContext db, PgMailStore store, SenderP
         catch (DbUpdateException ex) when (ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation })
         {
             db.ChangeTracker.Clear();
+            await sendingLimit.ReleaseAsync(access.TenantId, access.ActorUserId, recipients.Count + outsideMembers); // a second click counted twice
             throw new ComposeException("already_sending");
         }
 
@@ -840,6 +841,7 @@ public sealed class SendService(BlueMailDbContext db, PgMailStore store, SenderP
             return null;
         }
 
+        var draft = await drafts.GetAsync(access, row.DraftId, ct); // as it was sent: it cannot change before the next line
         var n = await db.Outgoing.IgnoreQueryFilters()
             .Where(o => o.Id == outgoingId && (o.Status == OutgoingStatus.UndoWindow || o.Status == OutgoingStatus.Scheduled))
             .ExecuteUpdateAsync(o => o.SetProperty(x => x.Status, OutgoingStatus.Cancelled).SetProperty(x => x.UpdatedAt, DateTimeOffset.UtcNow), ct);
@@ -848,7 +850,14 @@ public sealed class SendService(BlueMailDbContext db, PgMailStore store, SenderP
             return null;
         }
 
-        if (row.Status == OutgoingStatus.Scheduled && await drafts.GetAsync(access, row.DraftId, ct) is { MessageId: { } m })
+        // Not sent: its recipients do not count for today. A mail scheduled on an earlier day was counted then.
+        if (draft is not null && row.CreatedAt.UtcDateTime.Date == DateTime.UtcNow.Date)
+        {
+            var recipients = draft.State.AllRecipients.ToList();
+            await sendingLimit.ReleaseAsync(access.TenantId, access.ActorUserId, recipients.Count + await groups.CountOutsideMembersAsync(recipients.Select(r => r.Address), ct));
+        }
+
+        if (row.Status == OutgoingStatus.Scheduled && draft is { MessageId: { } m })
         {
             await store.ApplyAsync(access, [m], new MessageChange { AddSystem = [SystemLabels.Drafts], RemoveSystem = [SystemLabels.Scheduled] }, ct);
         }

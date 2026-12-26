@@ -440,6 +440,21 @@ public partial class RulesTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task Text_of_scripts_without_spaces_is_found_for_a_mail_program_too()
+    {
+        // SEARCH BODY/TEXT in a folder too large to read every message: the words went to the index unprepared.
+        var (tenant, mailbox, user) = await MailboxOf("ngoc@bluemail.test");
+        var id = await Receive("ngoc@bluemail.test", $"From: a@example.jp\nTo: ngoc@bluemail.test\nSubject: x\nMessage-ID: <z{Guid.NewGuid():N}@t>\nContent-Type: text/plain; charset=utf-8\n\nHợp đồng 合同已经签署\n");
+        await using var scope = stack.ApiScope();
+        var store = scope.ServiceProvider.GetRequiredService<PgMailStore>();
+        var access = await store.OpenAsync(tenant, user, mailbox);
+        foreach (var (text, found) in new[] { ("合同已经", true), ("署", true), ("hop dong", true), ("hop dong 合", true), ("合同签署", false), ("猫", false), ("***", false) })
+        {
+            (await store.ImapTextMatchAsync(access, [id], text)).Contains(id).Should().Be(found, text);
+        }
+    }
+
+    [Fact]
     public async Task Search_in_sql_and_the_filter_matcher_agree_on_every_operator()
     {
         var tag = Guid.NewGuid().ToString("N")[..8];
@@ -478,7 +493,7 @@ public partial class RulesTests(StackFixture stack)
 
         var queries = new[]
         {
-            "hop dong", "HỢP ĐỒNG", "\"bao gia va hop dong\"", "\"hop dong bao gia\"", "签署", "合同", "契約", "khuyen mai -giam", "{giam khuyen} 50",
+            "契", "書", "署", "同", "\"同\"", "请 署", "契 " + tag, "猫", "hop dong", "HỢP ĐỒNG", "\"bao gia va hop dong\"", "\"hop dong bao gia\"", "签署", "合同", "契約", "khuyen mai -giam", "{giam khuyen} 50",
             "from:an@acme", "from:nguyen", "from:tanaka", "to:me", "cc:hoa", "subject:\"hop dong\"", "subject:zazolc", "subject:(gesla jazn)",
             "filename:pdf", "filename:baocao_q4", "has:attachment", "-has:attachment", "list:shop", "rfc822msgid:a" + tag + "@t",
             "in:inbox", "category:primary", "is:unread", "larger:1", "smaller:1K", "lukasz OR tanaka", "strasse cafe naive", "deliveredto:me",
@@ -506,7 +521,9 @@ public partial class RulesTests(StackFixture stack)
 
         // BUG-612: a whole address is that person only. "Sweep" of an@ put the mail of lan@ in the Trash, and a stranger named "an@acme.test"
         // passed the filter "from an@acme.test: never spam".
-        foreach (var (q, expected) in new[] { ("from:AN@acme.test", new[] { 0 }), ("from:@acme.test", [0, 4]), ("cc:hoa@bluemail.test", [0]), ("to:ngoc@bluemail.test", [0, 1, 2, 3]) })
+        foreach (var (q, expected) in new[] { ("from:AN@acme.test", new[] { 0 }), ("from:@acme.test", [0, 4]), ("cc:hoa@bluemail.test", [0]), ("to:ngoc@bluemail.test", [0, 1, 2, 3]),
+                                      // One character of a script without spaces: the index has pairs of them.
+                                      ("契", [2]), ("書", [2]), ("署", [2]), ("\"同\"", [2]), ("请 署", [2]), ("猫", []) })
         {
             (await store.SearchMessagesAsync(access, SearchParser.Parse(q, SearchContext.Utc())!, [], null, 5000)).Select(x => x.Id).Where(ids.Contains)
                 .Should().BeEquivalentTo(expected.Select(i => subjects[i].Id), q);
@@ -839,6 +856,26 @@ public partial class RulesTests(StackFixture stack)
         {
             var id = await Receive("tuan@bluemail.test", $"From: a@partner.test\nTo: tuan@bluemail.test\nSubject: dừng{tag}\nMessage-ID: <s{tag}@t>\n\nx\n");
             (await Labels(id)).Should().Contain(SystemLabels.Starred).And.Contain(SystemLabels.Inbox, "the second filter did not run");
+        }
+        finally
+        {
+            await api.DeleteAsync($"/api/v1/mail/filters/{first.GetGuid()}");
+            await api.DeleteAsync($"/api/v1/mail/filters/{second.GetGuid()}");
+        }
+    }
+
+    [Fact]
+    public async Task Never_spam_does_not_undo_what_a_filter_before_it_did()
+    {
+        // "Never send to Spam" put the mail in the Inbox and a second category on it, after the first filter had said otherwise.
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        using var api = await Client("tuan@bluemail.test");
+        var first = await Data(await api.PostAsJsonAsync("/api/v1/mail/filters", new { criteria = "keep" + tag, actions = new { skipInbox = true, category = "SOCIAL" } }));
+        var second = await Data(await api.PostAsJsonAsync("/api/v1/mail/filters", new { criteria = "keep" + tag, actions = new { neverSpam = true } }));
+        try
+        {
+            var id = await Receive("tuan@bluemail.test", $"From: a@partner.test\nTo: tuan@bluemail.test\nSubject: keep{tag}\nMessage-ID: <n{tag}@t>\n\nx\n", spam: true);
+            (await Labels(id)).Should().Contain(SystemLabels.CategorySocial).And.NotContain([SystemLabels.Inbox, SystemLabels.Spam, SystemLabels.CategoryPrimary]);
         }
         finally
         {
@@ -1502,6 +1539,18 @@ public partial class RulesTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task Forwarding_to_a_colleagues_address_that_does_not_exist_says_so()
+    {
+        // The page said the code was sent; nobody got one.
+        using var api = await Client("tuan@bluemail.test");
+        var target = $"nobody-{Guid.NewGuid():N}@bluemail.test";
+        var add = await api.PostAsJsonAsync("/api/v1/mail/forwarding", new { targetEmail = target });
+        add.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await add.Content.ReadAsStringAsync()).Should().Contain("forwarding_unreachable");
+        (await (await api.GetAsync("/api/v1/mail/forwarding")).Content.ReadAsStringAsync()).Should().NotContain(target);
+    }
+
+    [Fact]
     public async Task Forwarding_codes_guessed_all_at_once_still_count_one_by_one()
     {
         // BUG-167: read-compare-save let parallel guesses all see the same count of failed attempts.
@@ -1680,6 +1729,39 @@ public partial class RulesTests(StackFixture stack)
         }
 
         await api.PutAsJsonAsync("/api/v1/mail/vacation", new { enabled = false, subject = "", html = "" });
+    }
+
+    [Fact]
+    public async Task Mail_forwarded_without_a_copy_still_gets_the_automatic_reply()
+    {
+        // Leaver steps offer both together (docs/00 D43): the copy in Trash that the forward leaves was taken for a deleted message.
+        var (tenant, _, _) = await MailboxOf("quang@bluemail.test");
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        var email = $"away-{tag}@bluemail.test";
+        var user = await stack.SignInNewPersonAsync(tenant, email);
+        using var api = stack.BlueIdClient(stack.BlueId.UserToken(user.ToString(), tenant.ToString(), email, licenses: ["mail.standard"]));
+        (await api.GetAsync("/api/v1/me")).EnsureSuccessStatusCode();
+        (await api.PutAsJsonAsync("/api/v1/mail/vacation", new { enabled = true, subject = "Away", html = "<p>away</p>" })).EnsureSuccessStatusCode();
+        var target = $"next.{tag}@partner.test";
+        await Db(async db =>
+        {
+            db.ForwardingAddresses.Add(new BlueMail.Domain.Mail.ForwardingAddress
+            {
+                TenantId = tenant, UserId = user, TargetEmail = target, VerifiedAt = DateTimeOffset.UtcNow, IsActive = true, KeepCopy = false,
+            });
+            return await db.SaveChangesAsync();
+        });
+        var sender = $"asks.{tag}@partner.test";
+        var id = await Receive(email, $"From: {sender}\nTo: {email}\nSubject: Hello {tag}\nMessage-ID: <a{tag}@t>\n\nx\n", sender);
+        (await Labels(id)).Should().Contain(SystemLabels.Trash);
+        (await Queued(target)).Should().ContainSingle("forwarded");
+        (await Queued(sender)).Should().ContainSingle("the automatic reply goes");
+
+        // Deleted by a filter: no reply, as before.
+        (await api.PostAsJsonAsync("/api/v1/mail/filters", new { criteria = "subject:unwanted", actions = new { trash = true } })).EnsureSuccessStatusCode();
+        var other = $"other.{tag}@partner.test";
+        await Receive(email, $"From: {other}\nTo: {email}\nSubject: unwanted {tag}\nMessage-ID: <b{tag}@t>\n\nx\n", other);
+        (await Queued(other)).Should().BeEmpty();
     }
 
     [Fact]

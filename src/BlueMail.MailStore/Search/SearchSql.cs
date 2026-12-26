@@ -91,8 +91,29 @@ public sealed class SearchSql
             return "true"; // only punctuation: matches like Gmail (nothing to look for)
         }
 
-        var fn = t.Phrase ? "phraseto_tsquery" : "plainto_tsquery";
-        return $"m.search_vector @@ {fn}('simple', public.f_unaccent({P(prepared)}))";
+        return "m.search_vector @@ " + Query(prepared, t.Phrase, P);
+    }
+
+    /// <summary>
+    /// The tsquery of a prepared text. One character of a script without spaces is a prefix (the index has pairs of them), which the GIN
+    /// index answers as well; inside a longer phrase it stays a word of its own.
+    /// </summary>
+    internal static string Query(string prepared, bool phrase, Func<string, string> parameter)
+    {
+        var words = prepared.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        var singles = phrase && words.Length > 1 ? [] : words.Where(SearchText.IsSingle).Distinct().ToList();
+        if (singles.Count == 0)
+        {
+            return $"{(phrase ? "phraseto_tsquery" : "plainto_tsquery")}('simple', public.f_unaccent({parameter(prepared)}))";
+        }
+
+        var parts = singles.Select(w => $"to_tsquery('simple', quote_literal(public.f_unaccent({parameter(w)})) || ':*')").ToList();
+        if (words.Except(singles).ToList() is { Count: > 0 } others)
+        {
+            parts.Insert(0, $"plainto_tsquery('simple', public.f_unaccent({parameter(string.Join(' ', others))}))");
+        }
+
+        return "(" + string.Join(" && ", parts) + ")";
     }
 
     private string Address(AddressNode a)
