@@ -11,10 +11,10 @@
 - BUG-760 đến BUG-768 (chỉ web) đã vào `main`: phép thử web 311/311 và kiểm kiểu xanh; **chưa triển khai**, đã xem trên Chromium ở 1366 và 375 px với API giả (trừ BUG-761 và BUG-766, chỉ có phép thử đơn vị), chưa chạy e2e.
 - BUG-758: phần `AuditWriter` đã thử riêng trên PostgreSQL 16 (Serializable và RepeatableRead: mã cũ hỏng chuỗi, mã mới giữ đúng); bộ kiểm chuỗi chỉ đúng dòng bị sửa. Việc `audit-chain-check` (BUG-759) vẫn chưa được build.
 - Máy cloud thiếu `GITHUB_PACKAGES_TOKEN`, nên chưa build được Application, Api và chưa chạy được bộ test .NET; `wip/cloud-handoff` chưa đưa vào `main`.
-- BUG-769 đến BUG-832 (chỉ web) đã vào `main`: phép thử web 395/395, kiểm kiểu và bản build sản phẩm xanh; 32 trang mở trên Chromium với API giả ở 375 px (tiếng Việt) và 1366 px (tiếng Anh) không còn chỗ tràn, chưa bấm hết mọi nút. **Chưa chạy e2e, chưa triển khai.**
+- BUG-769 đến BUG-847 (chỉ web) đã vào `main`: phép thử web 412/412, kiểm kiểu và bản build sản phẩm xanh; 32 trang mở trên Chromium với API giả ở 375 px (tiếng Việt) và 1366 px (tiếng Anh) không còn chỗ tràn, chưa bấm hết mọi nút. **Chưa chạy e2e, chưa triển khai.**
 - Thư viện mail (MIME, DNS, SMTP, IMAP, DMARC, chống spam): 17 lỗi đã sửa trong máy cloud, **chưa vào `main`**, chưa có số lỗi. Chỉ thử trong dự án test tạm (866/867; ca còn lại đỏ từ trước vì OpenSSL trên Linux không nạp được chứng chỉ mẫu); chưa build cùng Application, chưa chạy test tích hợp.
 - Còn ở máy chủ: `latestMessageId` của danh sách hội thoại có thể là thư nháp của chính người dùng, nên bấm chuột phải rồi Trả lời là trả lời thư nháp; `MailHtml.LooksDeceptive` coi chữ `report.pdf` trong liên kết là lừa đảo; `TaskRecurrence.NextWeekday` luôn tính tuần từ thứ Hai.
-- Số lỗi kế tiếp là BUG-833.
+- Số lỗi kế tiếp là BUG-848.
 
 ## Phần dở trên `wip/cloud-handoff`
 | Phần | Đã kiểm | Chưa kiểm |

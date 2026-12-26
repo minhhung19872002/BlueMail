@@ -20,6 +20,21 @@
 - Sau BUG-250..258: fuzz `smtp` 60 giây (seed 20261221), `imap` và `dkim` 90 giây (seed 20261222) sạch; interop DKIM với dkimpy 10/10.
 - Fuzz 17 đích × 240 giây với seed 20261221 sạch (2026-12-21, sau BUG-360..366, gồm MX đổi thứ tự feedback).
 - Fuzz 17 đích × 30 giây với seed 20261220 sạch (2026-12-20); e2e đủ bộ (trừ org-apps, migration-real) xanh ở 1366/375 px sau react-router 7.
+- BUG-847: danh sách chính sách không ghi đè người khác.
+- BUG-846: quy tắc lưu giữ không còn hiện dấu ba chấm.
+- BUG-845: sửa câu số ít tiếng Anh.
+- BUG-844: dung lượng trong quản trị dễ đọc.
+- BUG-843: ngưỡng thư rác đúng giới hạn.
+- BUG-842: thêm tên miền không giữ lựa chọn bí danh cũ.
+- BUG-841: ngày cuối của chuỗi lặp đúng ở mọi múi giờ.
+- BUG-840: ẩn hiện nhãn không ghi đè tên mới.
+- BUG-839: lỗi nhập thư luôn có chữ.
+- BUG-838: dung lượng cập nhật sau khi xoá thư cũ.
+- BUG-837: chữ ký mới không tự lấy mặc định.
+- BUG-836: thư nháp của chương trình khác có lời giải thích.
+- BUG-835: tên người nhận gõ dở còn nguyên khi thu nhỏ.
+- BUG-834: phím hoàn tác đúng thao tác cuối.
+- BUG-833: chọn tất cả gồm cả thư đã ghim.
 - BUG-832: bước nhanh không ghi đè thiết bị khác.
 - BUG-831: thư dài cuộn được khi phóng to cửa sổ.
 - BUG-830: nút soạn thư không đè lên thư đang viết.

@@ -101,17 +101,21 @@ describe("FiltersPage", () => {
 
   it("keeps both of two moves made quickly one after the other", async () => {
     let order = ["a", "b", "c", "d"];
+    let saved = () => undefined as void;
+    const first = new Promise<void>((r) => { saved = r; });
+    const shown = () => [...document.querySelectorAll("code.bm-query")].map((x) => x.textContent);
     vi.spyOn(api, "get").mockResolvedValue([]);
     vi.spyOn(rulesApi, "filters").mockImplementation(async () => order.map((id) => filterOf(id)));
-    vi.spyOn(rulesApi, "reorder").mockImplementation(async (ids) => { await wait(50); order = ids; return true; });
+    vi.spyOn(rulesApi, "reorder").mockImplementation(async (ids) => { await first; order = ids; return true; });
     page();
     await screen.findByText("from:a");
     fireEvent.click(screen.getAllByLabelText("Move down")[0]!); // b a c d
-    await act(() => wait(5));
+    await waitFor(() => expect(shown()[0]).toBe("from:b")); // not saved yet
     fireEvent.click(screen.getAllByLabelText("Move down")[2]!); // b a d c
-    await act(() => wait(300));
-    expect(order).toEqual(["b", "a", "d", "c"]);
-    expect([...document.querySelectorAll("code.bm-query")].map((x) => x.textContent)).toEqual(["from:b", "from:a", "from:d", "from:c"]);
+    saved();
+    await waitFor(() => expect(order).toEqual(["b", "a", "d", "c"]));
+    await act(() => wait(50));
+    expect(shown()).toEqual(["from:b", "from:a", "from:d", "from:c"]);
   }, 30_000);
 
   it("opens a filter again as it was just saved", async () => {

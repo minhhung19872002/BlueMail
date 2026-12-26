@@ -18,13 +18,16 @@ describe("ForwardingPage", () => {
     let active = { id: "a" as string | null, keepCopy: true };
     vi.spyOn(rulesApi, "forwarding").mockImplementation(async () => ({ externalAllowed: true,
       addresses: ["a", "b"].map((id) => ({ id, targetEmail: `${id}@x.test`, verified: true, isActive: active.id === id, keepCopy: active.keepCopy })) }));
-    vi.spyOn(rulesApi, "setActive").mockImplementation(async (id, keepCopy) => { await wait(50); active = { id, keepCopy }; return true; });
+    let saved = () => undefined as void;
+    const first = new Promise<void>((r) => { saved = r; });
+    vi.spyOn(rulesApi, "setActive").mockImplementation(async (id, keepCopy) => { await first; active = { id, keepCopy }; return true; });
     render(<QueryClientProvider client={new QueryClient()}><App><ForwardingPage /></App></QueryClientProvider>);
     fireEvent.click(await screen.findByRole("radio", { name: /b@x\.test/ }));
-    await act(() => wait(5));
+    await waitFor(() => expect(screen.getByRole<HTMLInputElement>("radio", { name: /b@x\.test/ }).checked).toBe(true)); // not saved yet
     fireEvent.click(screen.getByRole("checkbox"));
-    await act(() => wait(300));
-    expect(active).toEqual({ id: "b", keepCopy: false });
+    saved();
+    await waitFor(() => expect(active).toEqual({ id: "b", keepCopy: false }));
+    await act(() => wait(50));
     expect(screen.getByRole<HTMLInputElement>("radio", { name: /b@x\.test/ }).checked).toBe(true);
     expect(screen.getByRole<HTMLInputElement>("checkbox").checked).toBe(false);
   }, 30_000);
