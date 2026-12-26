@@ -8,6 +8,10 @@ import { useMailbox } from "../../store/mailbox";
 import { getChanges, mailKeys } from "./mailApi";
 import { useSettings } from "../settings/settingsApi";
 
+/** The wait before each try to connect; the last one repeats: a page left open over a night has to be live again in the morning. */
+const waits = [0, 2000, 5000, 10000, 30000];
+const waitBefore = (tries: number) => waits[Math.min(tries, waits.length - 1)]!;
+
 /**
  * Live mailbox (PROMPT 6.2): the hub only says "mailbox X changed"; the client then asks /mail/changes since the
  * last modseq it knows and refreshes what changed. After a reconnect the same call catches up, so a dropped
@@ -30,7 +34,7 @@ export function useMailboxLive(): void {
     const conn = new HubConnectionBuilder()
       // bff: the hub uses the same session cookie as every request (docs/13 3.3).
       .withUrl(config().apiBase + "/hubs/mail", { headers: { [CsrfHeader]: "1" } })
-      .withAutomaticReconnect([0, 2000, 5000, 10000, 30000])
+      .withAutomaticReconnect({ nextRetryDelayInMilliseconds: (c) => waitBefore(c.previousRetryCount) })
       .configureLogging(LogLevel.Warning)
       .build();
 
@@ -70,18 +74,23 @@ export function useMailboxLive(): void {
       await catchUp();
     });
 
-    (async () => {
-      try {
-        await catchUp();
-        if (disposed) return;
-        await conn.start();
-        if (disposed) {
-          await conn.stop();
+    void (async () => {
+      for (let tries = 0; !disposed; tries++) {
+        try {
+          if (since === null) await catchUp();
+          if (disposed) return;
+          if (conn.state === HubConnectionState.Disconnected) await conn.start();
+          if (disposed) {
+            await conn.stop();
+            return;
+          }
+          await subscribe();
+          if (tries > 0) await catchUp();
           return;
+        } catch {
+          // The list still works without live updates meanwhile. (The automatic reconnect is for connections that were once made.)
+          await new Promise((r) => setTimeout(r, waitBefore(tries + 1)));
         }
-        await subscribe();
-      } catch {
-        // The list still works without live updates; the next navigation refetches.
       }
     })();
 
