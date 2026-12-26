@@ -17,6 +17,7 @@ import { MeContext } from "./session";
 import { startWeekOn } from "./picker";
 import { AppShell } from "./layout/AppShell";
 import { ProfileFailure } from "./layout/ProfileFailure";
+import { FocusReturn } from "./layout/FocusReturn";
 import { IconNames } from "./layout/IconNames";
 import { UnhandledFailures } from "./layout/UnhandledFailures";
 import { PartBoundary } from "./layout/PartBoundary";
@@ -145,6 +146,7 @@ export function App() {
       <AntApp>
         <UnhandledFailures />
         <IconNames />
+        <FocusReturn />
         <PartBoundary>
         <Suspense fallback={<Spin fullscreen />}>
         <Routes>
