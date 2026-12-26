@@ -22,7 +22,17 @@ export function OfflineBar() {
       if (had) await qc.invalidateQueries();
     };
     void run();
+    // Back when a request gets through again, which is not only when the browser finds a network: with the server away for a while
+    // (a restart, a VPN) what was written waited until the page was loaded again.
+    let away = offlineMail.snapshot().offline;
+    const unsubscribe = offlineMail.subscribe(() => {
+      const now = offlineMail.snapshot();
+      const back = away && !now.offline;
+      away = now.offline;
+      if (back && now.pending > 0) void run();
+    });
     const online = () => {
+      away = false; // this runs it itself
       offlineMail.setOffline(false);
       void run();
     };
@@ -32,9 +42,12 @@ export function OfflineBar() {
     window.addEventListener("online", online);
     window.addEventListener("offline", offline);
     const timer = window.setInterval(() => {
-      if (navigator.onLine && offlineMail.usable) void offlineMail.sync();
+      if (!navigator.onLine || !offlineMail.usable) return;
+      const now = offlineMail.snapshot();
+      void (now.offline || now.pending > 0 ? run() : offlineMail.sync());
     }, 5 * 60_000);
     return () => {
+      unsubscribe();
       window.removeEventListener("online", online);
       window.removeEventListener("offline", offline);
       window.clearInterval(timer);
