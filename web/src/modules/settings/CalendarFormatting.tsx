@@ -74,7 +74,7 @@ export function CalendarFormatting({ s, save }: { s: MailSettings; save: (p: Set
             onChange={(field: CalendarFormatField) => patch(r.id, { field }, true)} />
           <Input size="small" style={{ inlineSize: 160 }} maxLength={100} value={r.contains} placeholder={t("settings.calendar.formatting.contains")}
             aria-label={t("settings.calendar.formatting.contains")} onChange={(e) => patch(r.id, { contains: e.target.value }, false)} onBlur={leave} />
-          <Select size="small" style={{ minInlineSize: 120 }} value={r.color} aria-label={t("settings.calendar.formatting.color")}
+          <Select size="small" style={{ minInlineSize: 120 }} popupMatchSelectWidth={false} value={r.color} aria-label={t("settings.calendar.formatting.color")}
             options={Object.entries(eventColors).map(([k, c]) => ({
               value: k, label: <span><span className="bm-cal-swatch" style={{ background: c }} aria-hidden /> {t(`calendar.colors.${k}`)}</span>,
             }))}

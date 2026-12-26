@@ -214,7 +214,7 @@ function LabelSettings() {
         <List.Item>
           <span className="bm-label-name">{l.name}</span>
           <Space wrap>
-            <Select value={l.showInList} onChange={(v: string) => void update(l, { showInList: v })} aria-label={t("settings.showInList", { name: l.name })}
+            <Select value={l.showInList} popupMatchSelectWidth={false} onChange={(v: string) => void update(l, { showInList: v })} aria-label={t("settings.showInList", { name: l.name })}
               options={["SHOW", "IF_UNREAD", "HIDE"].map((v) => ({ value: v, label: t(`settings.visibility.${v}`) }))} />
             <Checkbox checked={l.showInMessageList} onChange={(e) => void update(l, { showInMessageList: e.target.checked })}>{t("settings.showInMessages")}</Checkbox>
           </Space>

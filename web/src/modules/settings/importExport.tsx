@@ -99,7 +99,7 @@ export function ImapImportForm({ onStart, extra, m365 }: { onStart: (s: ImapSour
         <Form.Item name="host" label={t("import.host")} rules={[{ required: true }]} className="bm-grow"><Input autoComplete="off" /></Form.Item>
         <Form.Item name="port" label={t("import.port")} rules={[{ required: true }]}><InputNumber min={1} max={65535} /></Form.Item>
         <Form.Item name="tls" label={t("import.security")}>
-          <Select options={[{ value: "IMPLICIT", label: "SSL/TLS" }, { value: "STARTTLS", label: "STARTTLS" }]} />
+          <Select popupMatchSelectWidth={false} options={[{ value: "IMPLICIT", label: "SSL/TLS" }, { value: "STARTTLS", label: "STARTTLS" }]} />
         </Form.Item>
       </Space.Compact>
       <Form.Item name="username" label={t("import.username")} rules={[{ required: true }]}><Input autoComplete="off" /></Form.Item>

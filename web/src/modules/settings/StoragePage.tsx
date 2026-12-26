@@ -93,7 +93,7 @@ export function StoragePage() {
       <Table<LargeMessage> rowKey="messageId" size="small" pagination={false} dataSource={s.largest} scroll={{ x: true }} className="bm-mt-8"
         onRow={(m) => rowOpener(() => navigate(`/mail/all?t=${m.threadId}`))}
         columns={[
-          { title: t("storage.subject"), render: (_, m) => <span dir="auto">{m.subject ?? t("mail.noSubject")}</span> },
+          { title: t("storage.subject"), render: (_, m) => <span dir="auto" className="bm-table-text">{m.subject ?? t("mail.noSubject")}</span> },
           { title: t("storage.from"), render: (_, m) => <span dir="auto">{m.from ?? ""}</span> },
           { title: t("storage.size"), render: (_, m) => bytes(m.size, me.locale), align: "end" },
         ]} />
