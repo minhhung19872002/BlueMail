@@ -185,7 +185,8 @@ function Health() {
   const { t, i18n } = useTranslation();
   const [days, setDays] = useState(7);
   const h = useQuery({ queryKey: ["admin-health", days], queryFn: () => adminApi.health(days) });
-  const pct = (n: number) => (n * 100).toLocaleString(i18n.language, { maximumFractionDigits: 1 }) + "%";
+  // The server's rates are percentages already (0 to 100).
+  const pct = (n: number) => n.toLocaleString(i18n.language, { maximumFractionDigits: 1 }) + "%";
   return (
     <>
       <Segmented value={days} onChange={(v) => setDays(Number(v))} options={[1, 7, 30].map((d) => ({ value: d, label: t("admin.health.days", { count: d }) }))} />

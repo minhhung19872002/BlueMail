@@ -50,3 +50,15 @@ describe("delivery queue", () => {
     await waitFor(() => expect(post).toHaveBeenCalledWith("/api/v1/admin/queue/cancel", { ids: [1] }));
   }, 30_000);
 });
+
+describe("sending health", () => {
+  it("shows the server's percentages as they are: 1.2 is 1.2 %, not 120 %", async () => {
+    vi.spyOn(api, "get").mockImplementation((async (path: string) => (path.includes("health")
+      ? { days: 7, delivered: 988, bounced: 12, complaints: 0, bounceRate: 1.2, domains: [{ domain: "one.test", delivered: 98, deferred: 0, bounced: 2, deliveryRate: 98 }], ipListings: [] }
+      : { items: [], total: 0 })) as typeof api.get);
+    page();
+    fireEvent.click(screen.getByText(en.admin.ops.health));
+    await screen.findByText("98%");
+    screen.getByText("1.2%");
+  }, 30_000);
+});
