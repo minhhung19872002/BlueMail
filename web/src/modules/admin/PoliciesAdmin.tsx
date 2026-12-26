@@ -180,7 +180,7 @@ function CategoryRules() {
           onClick={() => void once(() => adminApi.addCategoryRule({ fromDomain: draft.fromDomain.trim() || null, listId: draft.listId.trim() || null, category: draft.category })
             .then(() => { setDraft({ fromDomain: "", listId: "", category: draft.category }); return refresh(); }, fail))}>{t("admin.add")}</Button>
       </Space.Compact>
-      <Table rowKey="id" size="small" loading={rules.isPending} dataSource={rules.data ?? []} pagination={{ pageSize: 20 }}
+      <Table rowKey="id" size="small" loading={rules.isPending} dataSource={rules.data ?? []} pagination={{ pageSize: 20 }} scroll={{ x: true }}
         columns={[
           { title: t("admin.categories.match"), render: (_, r) => r.fromDomain ?? r.listId },
           { title: t("admin.categories.category"), render: (_, r) => t(`filters.cat.${r.category}`) },
