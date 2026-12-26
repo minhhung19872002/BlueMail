@@ -8,10 +8,10 @@
 - `wip/cloud-handoff`: BUG-758 và BUG-759, **chưa kiểm đủ, chưa triển khai**. Tài liệu 08 và 17 của hai lỗi này cũng ở nhánh đó.
 
 ## Phiên cloud (2026-12-26)
-- BUG-760 đến BUG-766 (chỉ web) đã vào `main`: phép thử web 311/311 và kiểm kiểu xanh; **chưa triển khai**, chưa chạy e2e, chưa xem trên màn hình thật.
+- BUG-760 đến BUG-768 (chỉ web) đã vào `main`: phép thử web 311/311 và kiểm kiểu xanh; **chưa triển khai**, đã xem trên Chromium ở 1366 và 375 px với API giả (trừ BUG-761 và BUG-766, chỉ có phép thử đơn vị), chưa chạy e2e.
 - BUG-758: phần `AuditWriter` đã thử riêng trên PostgreSQL 16 (Serializable và RepeatableRead: mã cũ hỏng chuỗi, mã mới giữ đúng); bộ kiểm chuỗi chỉ đúng dòng bị sửa. Việc `audit-chain-check` (BUG-759) vẫn chưa được build.
 - Máy cloud thiếu `GITHUB_PACKAGES_TOKEN`, nên chưa build được Application, Api và chưa chạy được bộ test .NET; `wip/cloud-handoff` chưa đưa vào `main`.
-- Số lỗi kế tiếp là BUG-767.
+- Số lỗi kế tiếp là BUG-769.
 
 ## Phần dở trên `wip/cloud-handoff`
 | Phần | Đã kiểm | Chưa kiểm |

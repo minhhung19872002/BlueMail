@@ -335,7 +335,7 @@ function CalendarOptions({ s, save }: { s: MailSettings; save: (p: SettingsPatch
           aria-label={t("settings.calendar.secondZone")} filterOption={matchesTimeZone} options={timeZoneOptions()}
           onChange={(v: string | undefined) => save({ secondTimeZone: v ?? null })} />
       </Space>
-      <Space wrap>
+      <Space align="start">
         <Switch size="small" checked={s.showWeekNumbers} onChange={(showWeekNumbers) => save({ showWeekNumbers })} aria-label={t("settings.calendar.weekNumbers")} />
         <Typography.Text>{t("settings.calendar.weekNumbers")}</Typography.Text>
       </Space>
@@ -346,20 +346,20 @@ function CalendarOptions({ s, save }: { s: MailSettings; save: (p: SettingsPatch
           options={([5, 6, 10, 15, 30, 60] as const).map((m) => ({ value: m, label: t("settings.calendar.minutes", { count: m }) }))}
           onChange={(calendarTimeScale: MailSettings["calendarTimeScale"]) => save({ calendarTimeScale })} />
       </Space>
-      <Space wrap>
+      <Space align="start">
         <Switch size="small" checked={s.eventsFromEmail} onChange={(eventsFromEmail) => save({ eventsFromEmail })} aria-label={t("settings.calendar.eventsFromEmail")} />
         <Typography.Text>{t("settings.calendar.eventsFromEmail")}</Typography.Text>
       </Space>
-      <Space wrap>
+      <Space align="start">
         <Switch size="small" checked={s.deleteUpdatedInvitations} onChange={(deleteUpdatedInvitations) => save({ deleteUpdatedInvitations })}
           aria-label={t("settings.calendar.deleteUpdated")} />
         <Typography.Text>{t("settings.calendar.deleteUpdated")}</Typography.Text>
       </Space>
-      <Space wrap>
+      <Space align="start">
         <Switch size="small" checked={s.showDeclinedEvents} onChange={(showDeclinedEvents) => save({ showDeclinedEvents })} aria-label={t("settings.calendar.declined")} />
         <Typography.Text>{t("settings.calendar.declined")}</Typography.Text>
       </Space>
-      <Space wrap>
+      <Space align="start">
         <Switch size="small" checked={s.showLunarDates} onChange={(showLunarDates) => save({ showLunarDates })} aria-label={t("settings.calendar.lunarDates")} />
         <Typography.Text>{t("settings.calendar.lunarDates")}</Typography.Text>
       </Space>

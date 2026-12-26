@@ -517,6 +517,13 @@ kbd { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; bor
 .bm-cal-hours-second { color: var(--bm-textMuted); border-inline-end: 1px dashed var(--bm-border); }
 .bm-cal-options { display: flex; flex-direction: column; gap: 8px; margin-block: 16px; }
 
+/* A long hint in the box ("Add and verify an address…") made it wider than a phone's dialog (BUG-768). */
+.ant-space:has(> .ant-space-item > .bm-filter-select), .ant-space-item:has(> .bm-filter-select) { max-width: 100%; }
+.bm-filter-select { max-width: 100%; }
+
+/* antd gives a radio group font-size 0: plain words among the choices ("End after [10] occurrences") could not be seen (BUG-767). */
+.ant-radio-group .ant-space-item { font-size: 14px; }
+
 /* Task "Repeat > Custom": unit picker next to the interval. */
 .bm-repeat-unit { min-width: 120px; }
 

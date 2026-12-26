@@ -41,6 +41,26 @@ test("a weekly task: completing it brings the next one a week later", async ({ p
   await expect(page.locator("li", { hasText: title })).toHaveCount(0);
 });
 
+test("the custom repeat dialog says what the number after \"End after\" counts (BUG-767)", async ({ page }) => {
+  const title = `Lặp lại tuỳ chỉnh ${tag()}`;
+  await signIn(page, "emma.smith@bluemail.test", "/tasks");
+  const box = page.getByRole("textbox", { name: "Thêm việc" });
+  await box.fill(title);
+  await box.press("Enter");
+  await page.getByText(title).click();
+  const drawer = page.getByRole("dialog", { name: "Việc" });
+  await drawer.getByRole("combobox", { name: "Lặp lại" }).click();
+  await page.locator(".ant-select-dropdown:visible .ant-select-item-option").last().click();
+  const dialog = page.getByRole("dialog", { name: "Lặp lại" });
+  await expect(dialog.getByText("lần", { exact: true })).toBeVisible();
+  await dialog.getByRole("button", { name: "Hủy" }).click();
+
+  await drawer.getByRole("button", { name: "Xoá việc" }).click();
+  const removed = page.waitForResponse((r) => r.url().includes("/api/v1/tasks/") && r.request().method() === "DELETE");
+  await page.getByRole("dialog").getByRole("button", { name: /OK|Đồng ý/ }).last().click();
+  expect((await removed).ok()).toBeTruthy();
+});
+
 test("steps inside a task, as Microsoft To Do", async ({ page }) => {
   const title = `Chuẩn bị họp ${tag()}`;
   await signIn(page, "emma.smith@bluemail.test", "/tasks");
