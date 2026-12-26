@@ -23,18 +23,21 @@ interface Props {
   /** A chip dragged in from another field: remove it there. */
   onMovedIn: (r: Recipient, from: RecipientFieldName) => void;
   typed?: TypedRecipients;
+  /** Where the text that is no chip yet is kept while the window is minimised and this field is not on screen. */
+  unfinished?: MutableRefObject<Partial<Record<RecipientFieldName, string>>>;
 }
 
 const kindIcon = { user: <UserOutlined />, group: <TeamOutlined />, shared: <InboxOutlined />, orgContact: <ContactsOutlined />, contact: <ContactsOutlined />, recent: <HistoryOutlined /> } as const;
 
 /** To / Cc / Bcc (PROMPT 6.4): suggestions, paste a list, external recipients marked, drag chips between fields. */
-export function RecipientField({ label, field, value, onChange, ourDomains, autoFocus, onMovedIn, typed }: Props) {
+export function RecipientField({ label, field, value, onChange, ourDomains, autoFocus, onMovedIn, typed, unfinished }: Props) {
   const { t } = useTranslation();
-  const [text, showText] = useState("");
+  const [text, showText] = useState(unfinished?.current[field] ?? "");
   // Also what was typed since the last drawing: Ctrl+Enter makes a chip and sends in one go.
-  const now = useRef("");
+  const now = useRef(text);
   const setText = (s: string) => {
     now.current = s;
+    if (unfinished) unfinished.current[field] = s;
     showText(s);
   };
   const [options, setOptions] = useState<Suggestion[]>([]);

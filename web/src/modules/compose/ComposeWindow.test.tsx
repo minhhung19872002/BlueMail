@@ -104,4 +104,25 @@ describe("ComposeWindow", () => {
       vi.useRealTimers();
     }
   }, 30_000);
+
+  it("keeps a half-typed name when the window is minimised", async () => {
+    vi.spyOn(api, "get").mockImplementation((async (path: string) => (path.includes("settings")
+      ? { theme: "SYSTEM", density: "DEFAULT", readingPane: "RIGHT", textSize: "MEDIUM", undoSendSeconds: 10, composeFormat: "HTML" } : path.includes("labels") ? { labels: [] } : [])) as typeof api.get);
+    vi.spyOn(composeApi, "suggest").mockResolvedValue([]);
+    vi.spyOn(composeApi, "in").mockReturnValue({ fromOptions: async () => [], save: async () => ({ id: "d1", version: 1 }) } as unknown as ReturnType<typeof composeApi.in>);
+    useCompose.getState().open({ initial: { ...emptyDraft(), subject: "Hello", html: "<p>Hi</p>" }, mailboxId: null });
+    const me = { email: "me@x.test", locale: "en", timeZone: "UTC", hourCycle: null, weekStart: 1, permissions: [], domains: ["x.test"] } as unknown as Me;
+    const Window = () => { const w = useCompose((s) => s.windows)[0]; return w ? <ComposeWindow w={w} /> : null; };
+    render(<MemoryRouter><QueryClientProvider client={new QueryClient()}><App><MeContext.Provider value={me}><Window /></MeContext.Provider></App></QueryClientProvider></MemoryRouter>);
+    const to = async () => (await screen.findAllByLabelText(en.compose.to)).find((x): x is HTMLInputElement => x.tagName === "INPUT")!;
+    fireEvent.change(await to(), { target: { value: "binh" } });
+    fireEvent.click(screen.getByLabelText(en.compose.minimize));
+    fireEvent.click(await screen.findByText("Hello"));
+    expect((await to()).value).toBe("binh");
+    // Made a chip or taken away: it does not come back.
+    fireEvent.change(await to(), { target: { value: "" } });
+    fireEvent.click(screen.getByLabelText(en.compose.minimize));
+    fireEvent.click(await screen.findByText("Hello"));
+    expect((await to()).value).toBe("");
+  }, 30_000);
 });

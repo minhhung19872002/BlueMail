@@ -200,6 +200,7 @@ export function ComposeWindow({ w }: { w: ComposeWindowState }) {
   };
 
   const typed: TypedRecipients = useRef({});
+  const unfinished = useRef<Partial<Record<RecipientFieldName, string>>>({});
 
   // One send at a time: the second of two was refused, and an error was shown for a message that had gone (BUG-649).
   const [sending, once] = useOnce();
@@ -391,20 +392,20 @@ export function ComposeWindow({ w }: { w: ComposeWindowState }) {
               </div>
             )}
             <RecipientField label={t("compose.to")} field="to" value={state.to} onChange={(v) => patch({ to: v })} ourDomains={me.domains}
-              autoFocus={state.mode === "new" || state.mode === "forward"} onMovedIn={moveOut} typed={typed} />
+              autoFocus={state.mode === "new" || state.mode === "forward"} onMovedIn={moveOut} typed={typed} unfinished={unfinished} />
             {!showCc && <Button type="link" size="small" className="bm-cc-toggle" onClick={() => setShowCc(true)}>{t("compose.ccBcc")}</Button>}
             {showCc && (
               <>
                 <RecipientField label={t("compose.cc")} field="cc" value={state.cc} onChange={(v) => patch({ cc: v })} ourDomains={me.domains}
-                  onMovedIn={moveOut} typed={typed} />
+                  onMovedIn={moveOut} typed={typed} unfinished={unfinished} />
                 <RecipientField label={t("compose.bcc")} field="bcc" value={state.bcc} onChange={(v) => patch({ bcc: v })} ourDomains={me.domains}
-                  onMovedIn={moveOut} typed={typed} />
+                  onMovedIn={moveOut} typed={typed} unfinished={unfinished} />
               </>
             )}
             {(replyToOpen || (state.replyTo?.length ?? 0) > 0) && (
               // Outlook "Direct replies to": answers go to these addresses instead of From.
               <RecipientField label={t("compose.replyTo")} field="replyTo" value={state.replyTo ?? []} onChange={(v) => patch({ replyTo: v })}
-                ourDomains={me.domains} autoFocus={replyToOpen && (state.replyTo?.length ?? 0) === 0} onMovedIn={moveOut} typed={typed} />
+                ourDomains={me.domains} autoFocus={replyToOpen && (state.replyTo?.length ?? 0) === 0} onMovedIn={moveOut} typed={typed} unfinished={unfinished} />
             )}
             <Input variant="borderless" className="bm-subject" value={state.subject} maxLength={998} placeholder={t("compose.subject")} aria-label={t("compose.subject")}
               onChange={(e) => patch({ subject: e.target.value })} />
