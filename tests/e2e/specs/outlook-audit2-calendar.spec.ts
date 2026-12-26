@@ -73,11 +73,11 @@ test("Day, Work week, Week, Month and Schedule views; Today, Back and Forward", 
   await views.getByText("Tuần", { exact: true }).click();
   const title = async () => (await page.locator(".bm-cal-title, .bm-cal-toolbar h4, .bm-cal-toolbar .ant-typography").first().innerText()).trim();
   const now = await title();
-  await page.getByRole("button", { name: "Sau" }).click();
+  await page.getByRole("button", { name: "Sau", exact: true }).click();
   await expect.poll(title).not.toBe(now);
-  await page.getByRole("button", { name: "Trước" }).click();
+  await page.getByRole("button", { name: "Trước", exact: true }).click();
   await expect.poll(title).toBe(now);
-  await page.getByRole("button", { name: "Sau" }).click();
+  await page.getByRole("button", { name: "Sau", exact: true }).click();
   await page.getByRole("button", { name: "Hôm nay" }).click();
   await expect.poll(title).toBe(now);
 });
@@ -114,10 +114,14 @@ test("Share my calendar with a colleague who opens it; Calendar groups; Publish 
   const minh = await other(browser, page, "minh.jensen@bluemail.test", "/calendar");
   try {
     await goTo(minh, "2027-04-07");
-    const others = minh.getByRole("combobox", { name: "Hiện lịch của người khác" });
-    await others.click({ force: true });
-    await minh.locator(".ant-select-dropdown:visible .ant-select-item-option", { hasText: /Emma/i }).first().click();
-    await minh.keyboard.press("Escape");
+    if (isPhone(page)) {
+      const others = minh.getByRole("combobox", { name: "Hiện lịch của người khác" });
+      await others.click({ force: true });
+      await minh.locator(".ant-select-dropdown:visible .ant-select-item-option", { hasText: /Emma/i }).first().click();
+      await minh.keyboard.press("Escape");
+    } else {
+      await minh.getByRole("group", { name: "Hiện lịch của người khác" }).getByRole("checkbox", { name: /Emma/i }).check();
+    }
     await expect(minh.getByRole("button", { name: new RegExp(title) }).filter({ visible: true }).first()).toBeVisible();
 
     // Calendar Groups: the calendars shown now, saved under a name, then deleted.

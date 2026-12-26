@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useQueries } from "@tanstack/react-query";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { useSettings } from "../settings/settingsApi";
-import { App, Button, Checkbox, DatePicker, Form, Input, Modal, Segmented, Select, Space, Spin, Switch, Tag, Tooltip, Typography } from "antd";
+import { App, Button, Checkbox, DatePicker, Form, Grid, Input, Modal, Segmented, Select, Space, Spin, Switch, Tag, Tooltip, Typography } from "antd";
 import { CalendarOutlined, ContactsOutlined, CopyOutlined, PrinterOutlined, DeleteOutlined, EditOutlined, EnvironmentOutlined, ShareAltOutlined, LeftOutlined, LockOutlined, PlusOutlined, RightOutlined, SyncOutlined, TeamOutlined } from "@ant-design/icons";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
@@ -14,6 +14,7 @@ import { fromPicker, toPicker } from "../../picker";
 import { calendarApi, calendarKeys, showAsValues, type LunarDate, type CalendarEvent, type EventInput, type SharedCalendar, type ShowAs } from "./calendarApi";
 import { CalendarSharing } from "./CalendarSharing";
 import { CalendarGroups } from "./CalendarGroups";
+import { CalendarList, MiniMonth } from "./CalendarSidePane";
 import { GuestSelect } from "./GuestSelect";
 import { EmailCalendar } from "./EmailCalendar";
 import { RepeatEditor, useRepeatLabel } from "../tasks/RepeatEditor";
@@ -25,6 +26,10 @@ import { focusField } from "../../dialogFocus";
 
 /** Height of one row of the day/week grid; an hour is (60 / time scale) rows (Outlook "Time scale"). */
 const SlotPx = 24;
+
+/** One colour for each calendar somebody shared (Outlook), in the order they are listed; an event with a colour of its own keeps it. */
+const sharedColors = ["teal", "purple", "orange", "green", "red", "gray"];
+const sharedColor = (list: SharedCalendar[], userId: string): string => sharedColors[Math.max(0, list.findIndex((s) => s.userId === userId)) % sharedColors.length]!;
 
 /** Calendar like Outlook on the web: day, week and month views, events with guests (invitations go out by mail). */
 export function CalendarPage() {
@@ -58,11 +63,15 @@ export function CalendarPage() {
   // Calendars others shared with the user, shown over their own (Outlook: several calendars side by side).
   const shares = useQuery({ queryKey: [...calendarKeys.all, "shares"], queryFn: calendarApi.shares });
   const [shown, setShown] = useState<string[]>([]);
-  const sharedCalendars = (shares.data?.withMe ?? []).filter((s) => shown.includes(s.userId));
+  const [ownShown, setOwnShown] = useState(true);
+  // Outlook: the small month and the list of calendars beside the calendar, where there is room.
+  const sidePane = Grid.useBreakpoint().lg === true;
+  const withMe = shares.data?.withMe ?? [];
+  const sharedCalendars = withMe.filter((s) => shown.includes(s.userId));
   const others = useQueries({
     queries: sharedCalendars.map((s) => ({
       queryKey: [...calendarKeys.range(from, to), s.userId],
-      queryFn: async () => (await calendarApi.list(from, to, s.userId)).map((e): CalendarEvent => ({ ...e, owner: s, color: e.color ?? "gray" })),
+      queryFn: async () => (await calendarApi.list(from, to, s.userId)).map((e): CalendarEvent => ({ ...e, owner: s, color: e.color ?? sharedColor(withMe, s.userId) })),
     })),
   });
   // Outlook "Add a global calendar": the Vietnamese lunar date of each visible day.
@@ -83,7 +92,7 @@ export function CalendarPage() {
   const formatting = settings?.calendarFormatting ?? [];
   const events = {
     isPending: own.isPending,
-    data: [...(own.data ?? []), ...others.flatMap((q) => q.data ?? [])].sort((a, b) => a.start.localeCompare(b.start))
+    data: [...(ownShown || !sidePane ? own.data ?? [] : []), ...others.flatMap((q) => q.data ?? [])].sort((a, b) => a.start.localeCompare(b.start))
       .map((e) => { const c = formatColor(e, formatting); return c ? { ...e, formatColor: c } : e; }),
   };
 
@@ -101,7 +110,7 @@ export function CalendarPage() {
     }
     return map;
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [own.data, others.map((q) => q.dataUpdatedAt).join(), tz, JSON.stringify(formatting)]);
+  }, [own.data, ownShown, sidePane, others.map((q) => q.dataUpdatedAt).join(), tz, JSON.stringify(formatting)]);
 
   // Outlook: a new event is on the day being looked at, unless today is in view.
   const newEvent = () => {
@@ -111,7 +120,10 @@ export function CalendarPage() {
   };
   const newAt = (start: Dayjs, allDay = false) => setEditing({ event: null, start, allDay });
 
-  return (
+  const groups = withMe.length > 0 && <CalendarGroups shown={shown} available={withMe.map((s) => s.userId)} onOpen={setShown} />;
+  const goTo = (d: Dayjs) => setAnchor(dayjs.tz(d.format("YYYY-MM-DD"), tz).hour(12));
+
+  const page = (
     <section className="bm-cal" aria-labelledby="cal-title">
       <div className="bm-cal-toolbar" role="toolbar" aria-label={t("calendar.toolbar")}>
         <Button type="primary" icon={<PlusOutlined />} onClick={newEvent}>{t("calendar.newEvent")}</Button>
@@ -119,7 +131,7 @@ export function CalendarPage() {
         <Button type="text" icon={<LeftOutlined className="bm-flip-rtl" />} aria-label={t("calendar.previous")} onClick={() => setAnchor((a) => step(view, a, -1))} />
         <Button type="text" icon={<RightOutlined className="bm-flip-rtl" />} aria-label={t("calendar.next")} onClick={() => setAnchor((a) => step(view, a, 1))} />
         <DatePicker aria-label={t("calendar.goTo")} placeholder={t("calendar.goTo")} allowClear={false} format={dates.date}
-          onChange={(d) => { if (d) setAnchor(dayjs.tz(d.format("YYYY-MM-DD"), tz).hour(12)); }} />
+          onChange={(d) => { if (d) goTo(d); }} />
         {/* Outlook "Print": the view as shown (day, week or month), without the toolbars. */}
         <Tooltip title={t("calendar.print")}>
           <Button type="text" icon={<PrinterOutlined />} aria-label={t("calendar.print")} onClick={() => window.print()} />
@@ -131,18 +143,16 @@ export function CalendarPage() {
             ? t("calendar.weeks", { from: isoWeek(days[0]!), to: isoWeek(days[days.length - 1]!) })
             : t("calendar.week", { n: isoWeek(days[0]!) })}</Tag>
         )}
-        {(shares.data?.withMe.length ?? 0) > 0 && (
+        {!sidePane && withMe.length > 0 && (
           <Select mode="multiple" allowClear maxTagCount="responsive" style={{ minInlineSize: 200 }} placeholder={t("calendar.share.others")}
             aria-label={t("calendar.share.others")} value={shown} onChange={setShown}
-            options={(shares.data?.withMe ?? []).map((s: SharedCalendar) => ({ value: s.userId, label: s.name }))} />
+            options={withMe.map((s) => ({ value: s.userId, label: s.name }))} />
         )}
-        {(shares.data?.withMe.length ?? 0) > 0 && (
-          <CalendarGroups shown={shown} available={(shares.data?.withMe ?? []).map((s) => s.userId)} onOpen={setShown} />
-        )}
-        <CalendarSharing />
-        <EmailCalendar tz={tz} />
+        {!sidePane && groups}
         <Segmented className="bm-cal-views" value={view} onChange={(v) => setView(v as CalendarView)} aria-label={t("calendar.view")}
           options={(["day", "workweek", "week", "month", "agenda"] as const).map((v) => ({ value: v, label: t(`calendar.views.${v}`) }))} />
+        <CalendarSharing />
+        <EmailCalendar tz={tz} />
       </div>
       {events.isPending ? <Spin /> : view === "agenda" ? (
         <Agenda days={days} byDate={byDate} tz={tz} onOpen={setOpen} lunar={lunar} />
@@ -157,6 +167,21 @@ export function CalendarPage() {
         onDuplicate={() => { setEditing({ event: open, start: dayjs(open.start).tz(tz), allDay: open.allDay, copy: true }); setOpen(null); }} />}
       {editing && <EventEditor key={editing.event?.id ?? "new"} initial={editing} tz={tz} onClose={() => setEditing(null)} />}
     </section>
+  );
+  if (!sidePane) return page;
+  return (
+    <div className="bm-cal-layout">
+      <aside className="bm-cal-side" aria-label={t("calendar.sidePane")}>
+        <MiniMonth anchor={anchor} inView={view === "month" ? days.filter((d) => d.month() === anchor.month()) : days} weekStart={weekStart} tz={tz} onDay={goTo} />
+        <CalendarList title={t("calendar.mine")} entries={[{ id: "me", name: t("calendar.mineOnly"), color: eventColors.blue! }]}
+          shown={ownShown ? ["me"] : []} onChange={(s) => setOwnShown(s.length > 0)} />
+        {withMe.length > 0 && (
+          <CalendarList title={t("calendar.share.others")} entries={withMe.map((s) => ({ id: s.userId, name: s.name, color: eventColors[sharedColor(withMe, s.userId)]! }))}
+            shown={shown} onChange={setShown} extra={groups} />
+        )}
+      </aside>
+      {page}
+    </div>
   );
 }
 

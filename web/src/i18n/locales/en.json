@@ -2162,6 +2162,12 @@
     "editEvent": "Edit event",
     "today": "Today",
     "previous": "Previous",
+    "miniMonth": "Small month",
+    "previousMonth": "Previous month",
+    "nextMonth": "Next month",
+    "sidePane": "Calendar pane",
+    "mine": "My calendars",
+    "mineOnly": "Calendar",
     "next": "Next",
     "view": "View",
     "views": {

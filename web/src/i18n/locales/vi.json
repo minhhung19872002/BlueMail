@@ -2162,6 +2162,12 @@
     "editEvent": "Sửa sự kiện",
     "today": "Hôm nay",
     "previous": "Trước",
+    "miniMonth": "Lịch tháng nhỏ",
+    "previousMonth": "Tháng trước",
+    "nextMonth": "Tháng sau",
+    "sidePane": "Ngăn lịch",
+    "mine": "Lịch của tôi",
+    "mineOnly": "Lịch",
     "next": "Sau",
     "view": "Chế độ xem",
     "views": {
