@@ -54,7 +54,12 @@ export function MailMerge({ groupId, groupName }: { groupId: string; groupName: 
     setOpen(true);
     setDone(null);
     setFailed(null);
-    setTargets(await mergeTargets(groupId));
+    setTargets(null); // never those of the group before: "Send" would write to them
+    try {
+      setTargets(await mergeTargets(groupId));
+    } catch (e) {
+      message.error(e instanceof ApiError && e.title ? e.title : t("errors.actionFailed"));
+    }
   };
 
   const send = async () => {
