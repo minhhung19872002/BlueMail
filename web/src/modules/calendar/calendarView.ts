@@ -204,8 +204,9 @@ export function endsBeforeItBegins(r: RepeatRule, start: string, weekStart = 1):
 
 /**
  * The RRULE for a dialog rule; UNTIL is the end of that day in the calendar's time zone ("UTC" for all-day events), written in UTC.
+ * "Every 2 weeks on Sunday and Monday" needs to say where a week begins, as Outlook does: the standard's own is Monday.
  */
-export function repeatToRrule(r: RepeatRule, zone = "UTC"): string {
+export function repeatToRrule(r: RepeatRule, zone = "UTC", weekStart = 1): string {
   const days = r.unit === "WEEKLY" ? [...new Set(r.days)].sort((a, b) => ((a + 6) % 7) - ((b + 6) % 7)) : [];
   return [
     `FREQ=${r.unit}`,
@@ -213,6 +214,7 @@ export function repeatToRrule(r: RepeatRule, zone = "UTC"): string {
     ...(days.length > 0 ? [`BYDAY=${days.map((d) => rruleDays[d]).join(",")}`] : []),
     ...(r.unit === "MONTHLY" && r.nth && r.days.length === 1 ? [`BYDAY=${r.nth}${rruleDays[r.days[0]!]}`] : []),
     ...(r.until ? [`UNTIL=${endOf(r.until, zone)}`] : r.count ? [`COUNT=${r.count}`] : []),
+    ...(days.length > 0 && r.interval > 1 && weekStart !== 1 ? [`WKST=${rruleDays[weekStart]}`] : []),
   ].join(";");
 }
 

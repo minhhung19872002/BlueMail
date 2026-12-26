@@ -517,6 +517,7 @@ function EventEditor({ initial, tz, onClose }: { initial: EditorInit; tz: string
   const [dialogRule, setDialogRule] = useState<RepeatRule | null>(null);
   const ruleZone = src?.allDay ? "UTC" : tz;
   const customRule = dialogRule ?? rruleToRepeat(custom, ruleZone);
+  const weekStart = useMe().weekStart ?? 1;
   const repeatLabel = useRepeatLabel();
   // Outlook "Room Finder": adding a room puts its address among the guests; it answers at once when the meeting is saved.
   const rooms = useQuery({ queryKey: ["calendar-rooms"], queryFn: calendarApi.rooms, staleTime: 5 * 60_000 });
@@ -554,7 +555,7 @@ function EventEditor({ initial, tz, onClose }: { initial: EditorInit; tz: string
       end: v.allDay ? `${v.end.add(1, "day").format("YYYY-MM-DD")}T00:00:00Z` : fromPicker(v.end, tz).toISOString(),
       allDay: v.allDay,
       timeZone: tz,
-      recurrenceRule: v.repeat === "custom" && dialogRule ? repeatToRrule(dialogRule, v.allDay ? "UTC" : tz)
+      recurrenceRule: v.repeat === "custom" && dialogRule ? repeatToRrule(dialogRule, v.allDay ? "UTC" : tz, weekStart)
         : v.repeat === "custom" && custom && src && src.allDay !== v.allDay ? untilInZone(custom, ruleZone, v.allDay ? "UTC" : tz)
           : ruleFor(v.repeat, custom ?? e?.recurrenceRule ?? null),
       attendees: v.guests.map((address) => ({ name: e?.attendees.find((a) => a.address === address)?.name ?? null, address: address.trim() })),
@@ -626,7 +627,7 @@ function EventEditor({ initial, tz, onClose }: { initial: EditorInit; tz: string
           </Form.Item>
         </Space>
         <Form.Item name="repeat" label={t("calendar.fields.repeat")} hidden={!!initial.occurrence} dependencies={["start"]} rules={initial.occurrence ? [] : [{
-          validator: (_, kind: RepeatKind) => (kind === "custom" && customRule && endsBeforeItBegins(customRule, (form.getFieldValue("start") as Dayjs).format("YYYY-MM-DD"))
+          validator: (_, kind: RepeatKind) => (kind === "custom" && customRule && endsBeforeItBegins(customRule, (form.getFieldValue("start") as Dayjs).format("YYYY-MM-DD"), weekStart)
             ? Promise.reject(new Error(t("calendar.repeat.endsBefore"))) : Promise.resolve()),
         }]}>
           <Select aria-label={t("calendar.fields.repeat")}
@@ -646,7 +647,7 @@ function EventEditor({ initial, tz, onClose }: { initial: EditorInit; tz: string
         </Form.Item>
         {editingRule && (
           <RepeatEditor initial={editingRule} start={(form.getFieldValue("start") as Dayjs).format("YYYY-MM-DD")} onCancel={() => setEditingRule(null)} onOk={(r) => {
-            const rule = repeatToRrule(r);
+            const rule = repeatToRrule(r, "UTC", weekStart);
             setEditingRule(null);
             const simple = repeatKind(rule);
             if (simple === "custom") {

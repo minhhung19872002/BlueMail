@@ -76,3 +76,16 @@ describe("the end of a repeating event", () => {
     expect(rule(put)).toBe("FREQ=DAILY;UNTIL=20270115T235959Z");
   }, 30_000);
 });
+
+describe("every second week", () => {
+  it.each([[0, ";WKST=SU"], [1, ""]])("is counted in the person's own weeks (first day %s)", async (weekStart, wkst) => {
+    const put = await edit({}, weekStart);
+    await customRepeat();
+    fireEvent.change(screen.getByLabelText(en.tasks.repeat.interval), { target: { value: "2" } });
+    for (const d of ["Sun", "Mon"]) fireEvent.click(screen.getByRole("checkbox", { name: d }));
+    dialogOk();
+    save();
+    await waitFor(() => expect(put).toHaveBeenCalled());
+    expect(rule(put)).toBe("FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,SU" + wkst);
+  }, 30_000);
+});
