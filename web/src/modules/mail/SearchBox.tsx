@@ -11,6 +11,12 @@ import type { Labels } from "../../api/types";
 import { composeApi, type Suggestion } from "../compose/composeApi";
 import { useOwnMailbox } from "../../store/mailbox";
 
+/**
+ * Before the value of a suggestion: the list picks by itself the one that begins with the text typed, and Enter then searched for
+ * that instead. No text typed begins with a line break; the arrow keys still choose a suggestion.
+ */
+const suggested = "\n";
+
 /** Search box with Gmail operators and an advanced form that writes the operators for you (PROMPT 6.7). */
 export function SearchBox() {
   const { t } = useTranslation();
@@ -114,10 +120,10 @@ export function SearchBox() {
         maxLength={2000}
         value={text}
         onSearch={onType}
-        onChange={(v) => setText(v)}
+        onChange={(v: string) => setText(v.replace(suggested, ""))}
         onSelect={(_, o) => { const q = (o as { query: string }).query; setText(q); go(q); }}
         options={suggestions.map((s) => ({
-          value: s.query,
+          value: suggested + s.query,
           query: s.query,
           label: (
             <span className="bm-suggest" title={t(`search.suggest.${s.kind}`)}>
