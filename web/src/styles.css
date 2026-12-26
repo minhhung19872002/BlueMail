@@ -56,6 +56,10 @@ body { background: var(--bm-bg); color: var(--bm-text); }
   all: unset; display: grid; grid-template-columns: minmax(120px, 200px) minmax(0, 1fr); gap: 12px; min-inline-size: 0; cursor: pointer;
 }
 .bm-conv-main:focus-visible, .bm-icon-btn:focus-visible, .bm-msg-collapsed:focus-visible { outline: 2px solid var(--bm-primary); outline-offset: 2px; }
+/* Where the keyboard is: these drew nothing, or next to nothing (antd takes the outline off links and borderless boxes). */
+.bm-msg-from:focus-visible, .bm-compose-head:focus-visible { outline: 2px solid var(--bm-primary); outline-offset: -2px; }
+.bm-cal-agenda-item:focus-visible, .bm-emoji:focus-visible, a:not(.ant-btn):focus-visible,
+.ant-select-borderless:has(input:focus-visible), .ant-picker-borderless:has(input:focus-visible) { outline: 2px solid var(--bm-primary) !important; border-radius: 4px; }
 .bm-conv-from, .bm-conv-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bm-conv-count { margin-inline-start: 4px; color: var(--bm-textMuted); font-size: 12px; }
 .bm-snippet { color: var(--bm-textMuted); }
