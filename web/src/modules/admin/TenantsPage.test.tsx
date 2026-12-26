@@ -33,3 +33,22 @@ describe("organisations", () => {
     await waitFor(() => expect(put).toHaveBeenCalledWith("/api/v1/admin/tenants/t1/status", { status: "SUSPENDED" }));
   }, 30_000);
 });
+
+describe("limits of an organisation", () => {
+  it("an emptied limit is asked for at its field, not sent", async () => {
+    const detail = { ...tenant, userLimit: 5, storageQuotaBytes: 1024 ** 3, outboundDailyLimit: 10, defaultLocale: "en", defaultTimeZone: "UTC", suspendTemporary: false, branding: "{}",
+      usage: { users: 5, storageBytes: 0, received30d: 0, sent30d: 0, domains: [] } };
+    vi.spyOn(api, "get").mockImplementation((async (path: string) => (path.endsWith("/tenants/t1") ? detail : { items: [tenant], total: 1 })) as typeof api.get);
+    const put = vi.spyOn(api, "put").mockImplementation((async () => true) as typeof api.put);
+    page();
+    fireEvent.click(await screen.findByText("Acme"));
+    for (const id of ["userLimit", "storageQuotaBytes"]) {
+      const box = await waitFor(() => { const e = document.querySelector<HTMLInputElement>(`.ant-drawer #${id}`); expect(e).toBeTruthy(); return e!; });
+      fireEvent.change(box, { target: { value: "" } });
+      fireEvent.blur(box);
+    }
+    fireEvent.click(document.querySelector<HTMLElement>('.ant-drawer button[type="submit"]')!);
+    await waitFor(() => expect(document.querySelectorAll(".ant-drawer .ant-form-item-explain-error")).toHaveLength(2));
+    expect(put).not.toHaveBeenCalled();
+  }, 30_000);
+});

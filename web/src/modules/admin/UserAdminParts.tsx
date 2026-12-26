@@ -45,7 +45,7 @@ export function UserDrawer({ id, onClose }: { id: string; onClose: () => void })
               void adminApi.updateUser(id, { displayName: u.displayName, isTenantAdmin: u.isTenantAdmin, quotaBytes: Math.round(v.quotaGb * GB),
                 orgUnitId: u.orgUnitId, imapEnabled: v.imapEnabled })
                 .then(() => { void message.success(t("settings.saved")); return refresh(); }, fail)}>
-            <Form.Item name="quotaGb" label={t("admin.users.quotaGb")}><InputNumber min={0.1} step={1} /></Form.Item>
+            <Form.Item name="quotaGb" label={t("admin.users.quotaGb")} rules={[{ required: true }]}><InputNumber min={0.1} step={1} /></Form.Item>
             <Form.Item name="imapEnabled" valuePropName="checked" label={t("admin.users.imap")}><Switch /></Form.Item>
             {canEdit && <Button type="primary" htmlType="submit">{t("admin.save")}</Button>}
           </Form>}

@@ -75,3 +75,17 @@ describe("direction of a routing rule", () => {
     expect(put).not.toHaveBeenCalled();
   }, 30_000);
 });
+
+describe("a number of a policy", () => {
+  it("cannot be saved empty: that took the default without a word", async () => {
+    vi.spyOn(api, "get").mockImplementation((async (path: string) => (path.includes("policies") ? [{ key: "max_message_size_mb", type: "int", default: 50, tenantValue: 25, unitValue: null }] : [])) as typeof api.get);
+    const me = { email: "me@x.test", locale: "en", timeZone: "UTC", hourCycle: null, weekStart: 1, permissions: Object.values(AdminPermission), domains: [] } as unknown as Me;
+    render(<MemoryRouter><QueryClientProvider client={new QueryClient()}><App><MeContext.Provider value={me}><PoliciesAdmin /></MeContext.Provider></App></QueryClientProvider></MemoryRouter>);
+    const box = await screen.findByLabelText(en.admin.policies.k.max_message_size_mb);
+    const save = box.closest("td")!.querySelector<HTMLButtonElement>("button.ant-btn")!;
+    fireEvent.change(box, { target: { value: "30" } });
+    expect(save.disabled).toBe(false);
+    fireEvent.change(box, { target: { value: "" } });
+    expect(save.disabled).toBe(true);
+  }, 30_000);
+});

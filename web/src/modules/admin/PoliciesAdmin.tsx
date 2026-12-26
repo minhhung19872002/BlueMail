@@ -63,7 +63,7 @@ function PolicyEditor({ p, value, onSave }: { p: PolicyValue; value: unknown; on
     p.type === "int" ? <InputNumber min={0} value={v as number} aria-label={label} onChange={(n) => setV(n)} />
     : p.type === "list" ? <Select mode="tags" className="bm-policy-list" value={(v as string[]) ?? []} aria-label={label} onChange={setV} tokenSeparators={[",", " "]} open={false} />
     : <Input.TextArea rows={2} value={(v as string) ?? ""} aria-label={label} onChange={(e) => setV(e.target.value)} />;
-  return <Space align="start">{editor}<Button size="small" disabled={JSON.stringify(v) === JSON.stringify(value)} onClick={() => onSave(v)}>{t("admin.save")}</Button></Space>;
+  return <Space align="start">{editor}<Button size="small" disabled={v === null || JSON.stringify(v) === JSON.stringify(value)} onClick={() => onSave(v)}>{t("admin.save")}</Button></Space>;
 }
 
 type RuleForm = Omit<RoutingRule, "sortOrder">;
