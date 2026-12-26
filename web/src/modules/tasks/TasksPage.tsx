@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { App, Button, Checkbox, DatePicker, Drawer, Empty, Form, Input, InputNumber, Modal, Segmented, Select, Space, Spin, Tag, Tooltip, Typography } from "antd";
+import { App, Button, Checkbox, DatePicker, Drawer, Empty, Form, Grid, Input, InputNumber, Modal, Segmented, Select, Space, Spin, Tag, Tooltip, Typography } from "antd";
 import { BellOutlined, CalendarOutlined, CloseOutlined, DeleteOutlined, MailOutlined, OrderedListOutlined, PlusOutlined, RetweetOutlined, StarFilled, StarOutlined, UserOutlined } from "@ant-design/icons";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
@@ -26,6 +26,8 @@ export function TasksPage() {
   const navigate = useNavigate();
   const [view, setView] = useState<TaskView | "flagged">("my");
   const [title, setTitle] = useState("");
+  // Microsoft To Do: the lists stand beside the tasks where there is room.
+  const side = Grid.useBreakpoint().lg === true;
   const [open, setOpen] = useState<TaskItem | null>(null);
   const list = useQuery({ queryKey: taskKeys.view(view as TaskView), queryFn: () => tasksApi.list(view as TaskView), enabled: view !== "flagged" });
   const today = new Intl.DateTimeFormat("en-CA", { timeZone: fmt.timeZone }).format(new Date());
@@ -55,10 +57,11 @@ export function TasksPage() {
   const dueLabel = (d: string) => new Intl.DateTimeFormat(fmt.locale, { timeZone: "UTC", weekday: "short", day: "numeric", month: "short" }).format(new Date(d + "T00:00:00Z"));
 
   return (
-    <section className="bm-tasks" aria-labelledby="tasks-title">
+    <section className={side ? "bm-tasks bm-tasks-side" : "bm-tasks"} aria-labelledby="tasks-title">
       <Typography.Title level={4} id="tasks-title">{t("tasks.title")}</Typography.Title>
-      <Segmented value={view} onChange={(v) => setView(v as TaskView | "flagged")} aria-label={t("tasks.lists")} className="bm-tasks-views"
+      <Segmented vertical={side} value={view} onChange={(v) => setView(v as TaskView | "flagged")} aria-label={t("tasks.lists")} className="bm-tasks-views"
         options={(["my", "important", "planned", "flagged", "completed"] as const).map((v) => ({ value: v, label: t(`tasks.views.${v}`) }))} />
+      <div className="bm-tasks-main">
       {view === "flagged" ? <FlaggedMail onOpen={(threadId) => navigate(`/mail/starred?t=${threadId}`)} /> : <>
       {view !== "completed" && (
         <Space.Compact className="bm-tasks-add">
@@ -104,6 +107,7 @@ export function TasksPage() {
         </ul>
       )}
       </>}
+      </div>
       {open && (
         <TaskDrawer task={open} onClose={() => setOpen(null)} onSaved={() => { setOpen(null); void refresh(); }}
           onOpenMail={(threadId) => navigate(`/mail/all?t=${threadId}`)} />

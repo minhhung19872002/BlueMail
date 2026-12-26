@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { App } from "antd";
 import dayjs from "dayjs";
 import { MemoryRouter } from "react-router-dom";
@@ -14,6 +14,8 @@ import "../../i18n";
 import "../../testCleanup";
 
 window.matchMedia ??= ((query: string) => ({ matches: false, media: query, addListener: () => undefined, removeListener: () => undefined, addEventListener: () => undefined, removeEventListener: () => undefined })) as unknown as typeof window.matchMedia;
+
+Element.prototype.scrollTo ??= (() => undefined) as typeof Element.prototype.scrollTo;
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -35,6 +37,24 @@ describe("CalendarPage", () => {
     expect(await chip()).toBe(css(eventColors.blue!));
     settings({ calendarFormatting: [{ field: "SUBJECT", contains: "audit", color: "red", enabled: true }], workDays: [1, 2, 3, 4, 5], theme: "SYSTEM", density: "DEFAULT", readingPane: "RIGHT", textSize: "MEDIUM", undoSendSeconds: 5 });
     await waitFor(async () => expect(await chip()).toBe(css(eventColors.red!)));
+  }, 30_000);
+
+  it("keeps the event being written when the window gets wide enough for the side pane", async () => {
+    const heard: ((e: MediaQueryListEvent) => void)[] = [];
+    let wide = false;
+    vi.spyOn(window, "matchMedia").mockImplementation((query) => ({
+      get matches() { return wide; }, media: query, addListener: (f: (e: MediaQueryListEvent) => void) => heard.push(f), removeListener: () => undefined,
+      addEventListener: (_: string, f: (e: MediaQueryListEvent) => void) => heard.push(f), removeEventListener: () => undefined }) as unknown as MediaQueryList);
+    vi.spyOn(api, "get").mockImplementation((async (path: string) => path === "/api/v1/me/settings" ? null : path.includes("/shares") ? { mine: [], withMe: [] } : []) as typeof api.get);
+    const me = { email: "me@x.test", locale: "en", timeZone: "UTC", hourCycle: null, weekStart: 1, permissions: [], domains: [] } as unknown as Me;
+    render(<MemoryRouter><QueryClientProvider client={new QueryClient()}><App><MeContext.Provider value={me}><CalendarPage /></MeContext.Provider></App></QueryClientProvider></MemoryRouter>);
+    fireEvent.click(await screen.findByText(en.calendar.newEvent));
+    fireEvent.change(await screen.findByLabelText(en.calendar.fields.title), { target: { value: "Board" } });
+    expect(document.querySelector(".bm-cal-side")).toBeNull();
+    wide = true;
+    act(() => heard.forEach((f) => f({ matches: true } as MediaQueryListEvent)));
+    await waitFor(() => expect(document.querySelector(".bm-cal-side")).toBeTruthy());
+    expect((screen.getByLabelText(en.calendar.fields.title) as HTMLInputElement).value).toBe("Board");
   }, 30_000);
 
   const open = async (more: object, button = en.calendar.edit) => {

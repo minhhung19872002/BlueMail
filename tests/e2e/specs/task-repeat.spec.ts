@@ -124,6 +124,16 @@ test("a custom repeat: every 2 weeks on Monday and Friday, ending on a date", as
   await drawer.getByRole("button", { name: "Lưu" }).click();
   const body = await (await saved).json();
   expect(body.data.recurrence).toBe("WEEKLY;INTERVAL=2;BYDAY=MO,FR;UNTIL=2026-12-18");
-  await expect(page.locator("li", { hasText: title }).getByText(/^Mỗi 2 tuần vào .+ đến 2026-12-18$/)).toBeVisible();
+  await expect(page.locator("li", { hasText: title }).getByText(/^Mỗi 2 tuần vào .+ đến 18 thg 12, 2026$/)).toBeVisible();
   await expectNoHorizontalScroll(page);
+
+  // Taken away again, with what failed runs left: the list of this person had grown long.
+  await page.evaluate(async () => {
+    const headers = { "X-BlueMail-Csrf": "1" };
+    const all = (await (await fetch("/api/v1/tasks?view=my", { headers })).json()).data as { id: string; title: string }[];
+    for (const x of all.filter((x) => /^Trực ca [a-z0-9]{1,6}$/.test(x.title))) await fetch(`/api/v1/tasks/${x.id}`, { method: "DELETE", headers });
+  });
+  await page.reload();
+  await expect(page.getByRole("textbox", { name: "Thêm việc" })).toBeVisible();
+  await expect(page.locator("li", { hasText: /^Trực ca / })).toHaveCount(0);
 });

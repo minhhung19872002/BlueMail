@@ -168,18 +168,20 @@ export function CalendarPage() {
       {editing && <EventEditor key={editing.event?.id ?? "new"} initial={editing} tz={tz} onClose={() => setEditing(null)} />}
     </section>
   );
-  if (!sidePane) return page;
+  // One tree for both widths: the event being written stays when the window gets wider or narrower.
   return (
-    <div className="bm-cal-layout">
-      <aside className="bm-cal-side" aria-label={t("calendar.sidePane")}>
-        <MiniMonth anchor={anchor} inView={view === "month" ? days.filter((d) => d.month() === anchor.month()) : days} weekStart={weekStart} tz={tz} onDay={goTo} />
-        <CalendarList title={t("calendar.mine")} entries={[{ id: "me", name: t("calendar.mineOnly"), color: eventColors.blue! }]}
-          shown={ownShown ? ["me"] : []} onChange={(s) => setOwnShown(s.length > 0)} />
-        {withMe.length > 0 && (
-          <CalendarList title={t("calendar.share.others")} entries={withMe.map((s) => ({ id: s.userId, name: s.name, color: eventColors[sharedColor(withMe, s.userId)]! }))}
-            shown={shown} onChange={setShown} extra={groups} />
-        )}
-      </aside>
+    <div className={sidePane ? "bm-cal-layout" : undefined}>
+      {sidePane && (
+        <aside className="bm-cal-side" aria-label={t("calendar.sidePane")}>
+          <MiniMonth anchor={anchor} inView={view === "month" ? days.filter((d) => d.month() === anchor.month()) : days} weekStart={weekStart} tz={tz} onDay={goTo} />
+          <CalendarList title={t("calendar.mine")} entries={[{ id: "me", name: t("calendar.mineOnly"), color: eventColors.blue! }]}
+            shown={ownShown ? ["me"] : []} onChange={(s) => setOwnShown(s.length > 0)} />
+          {withMe.length > 0 && (
+            <CalendarList title={t("calendar.share.others")} entries={withMe.map((s) => ({ id: s.userId, name: s.name, color: eventColors[sharedColor(withMe, s.userId)]! }))}
+              shown={shown} onChange={setShown} extra={groups} />
+          )}
+        </aside>
+      )}
       {page}
     </div>
   );

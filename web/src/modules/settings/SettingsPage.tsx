@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { Alert, App, Button, Checkbox, Descriptions, Form, Input, InputNumber, List, Progress, Radio, Select, Space, Switch, Tabs, Typography } from "antd";
+import { Grid, Alert, App, Button, Checkbox, Descriptions, Form, Input, InputNumber, List, Progress, Radio, Select, Space, Switch, Tabs, Typography } from "antd";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { api, ApiError } from "../../api/client";
@@ -27,10 +27,12 @@ export function SettingsPage() {
   const { t } = useTranslation();
   const [params, setParams] = useSearchParams();
   const tab = params.get("tab") ?? "general";
+  // Outlook: the categories stand beside the options where there is room.
+  const side = Grid.useBreakpoint().lg === true;
   return (
     <section aria-labelledby="settings-title">
       <Typography.Title level={4} id="settings-title">{t("settings.title")}</Typography.Title>
-      <Tabs activeKey={tab} onChange={(k) => setParams({ tab: k })} items={[
+      <Tabs className="bm-settings-tabs" tabPosition={side ? "left" : "top"} activeKey={tab} onChange={(k) => setParams({ tab: k })} items={[
         { key: "general", label: t("settings.tabs.general"), children: <General /> },
         { key: "labels", label: t("settings.tabs.labels"), children: <LabelSettings /> },
         { key: "inbox", label: t("settings.tabs.inbox"), children: <InboxSettings /> },

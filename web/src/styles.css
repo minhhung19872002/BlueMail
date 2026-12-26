@@ -437,6 +437,13 @@ kbd { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; bor
 
 /* To-dos (Outlook To Do style). */
 .bm-tasks { max-inline-size: 860px; }
+.bm-tasks-side { max-inline-size: 1100px; display: grid; grid-template-columns: 200px minmax(0, 1fr); column-gap: 24px; align-items: start; }
+.bm-tasks-side > h4 { grid-column: 1 / -1; }
+.bm-tasks-side .bm-tasks-views { background: transparent; padding: 0; }
+.bm-tasks-side .ant-segmented-item { text-align: start; }
+.bm-tasks-side .ant-segmented-item-selected, .bm-tasks-side .ant-segmented-thumb { box-shadow: none; background: color-mix(in srgb, var(--bm-primary) 14%, transparent); }
+.bm-settings-tabs.ant-tabs-left > .ant-tabs-nav { position: sticky; inset-block-start: 0; align-self: flex-start; max-block-size: calc(100vh - 160px); }
+.bm-settings-tabs.ant-tabs-left > .ant-tabs-nav .ant-tabs-tab { margin: 0; padding-block: 7px; }
 .bm-tasks-views { margin-block-end: 12px; }
 .bm-tasks-add { inline-size: 100%; margin-block-end: 12px; }
 .bm-task-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
