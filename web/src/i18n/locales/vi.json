@@ -2273,6 +2273,7 @@
     },
     "nothingPlanned": "Không có sự kiện",
     "email": {
+      "slow": "Việc này lâu hơn bình thường. BlueMail vẫn đang thử lại; bạn cũng có thể huỷ và thử lại sau.",
       "button": "Gửi lịch qua email",
       "title": "Gửi lịch qua email",
       "create": "Tạo thư",

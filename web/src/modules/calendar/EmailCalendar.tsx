@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { App, Button, Form, Modal, Radio, Select } from "antd";
+import { useEffect, useRef, useState } from "react";
+import { Alert, App, Button, Form, Modal, Radio, Select } from "antd";
 import { MailOutlined } from "@ant-design/icons";
 import { useTranslation } from "react-i18next";
 import dayjs from "dayjs";
@@ -21,17 +21,28 @@ export function EmailCalendar({ tz }: { tz: string }) {
   const openCompose = useCompose((s) => s.open);
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
+  // The upload is tried again for more than half a minute: said after some seconds, and the person need not wait for it.
+  const [slow, setSlow] = useState(false);
+  const stop = useRef<(() => void) | null>(null);
+  useEffect(() => {
+    if (!busy) return;
+    const timer = window.setTimeout(() => setSlow(true), 5000);
+    return () => { window.clearTimeout(timer); setSlow(false); };
+  }, [busy]);
   const [range, setRange] = useState<Range>("next7");
   const [detail, setDetail] = useState<Detail>("BUSY");
 
   const make = async () => {
     setBusy(true);
+    let stopped = false;
+    stop.current = () => { stopped = true; };
     try {
       const [from, to] = rangeDays(range, dayjs().tz(tz));
       const [events, ics] = await Promise.all([
         calendarApi.list(from.toISOString(), to.toISOString()),
         api.blob(`/api/v1/calendar/export.ics?from=${encodeURIComponent(from.toISOString())}&to=${encodeURIComponent(to.toISOString())}&detail=${detail}`),
       ]);
+      if (stopped) return;
       const dayFmt = new Intl.DateTimeFormat(fmt.locale, { timeZone: tz, weekday: "long", day: "numeric", month: "long", year: "numeric" });
       const dateFmt = new Intl.DateTimeFormat(fmt.locale, { timeZone: "UTC", weekday: "long", day: "numeric", month: "long", year: "numeric" });
       const timeFmt = new Intl.DateTimeFormat(fmt.locale, { timeZone: tz, hour: "2-digit", minute: "2-digit", hourCycle: fmt.hourCycle ?? undefined });
@@ -44,7 +55,8 @@ export function EmailCalendar({ tz }: { tz: string }) {
         });
       const file = new File([ics], "calendar.ics", { type: "text/calendar" });
       const uploadId = await new Promise<string>((resolve, reject) => {
-        uploadFile(file, { progress: () => {}, done: resolve, error: reject });
+        const handle = uploadFile(file, { progress: () => {}, done: resolve, error: reject });
+        stop.current = () => { stopped = true; handle.abort(); reject(new Error("stopped")); };
       });
       openCompose({
         initial: {
@@ -56,17 +68,27 @@ export function EmailCalendar({ tz }: { tz: string }) {
       });
       setOpen(false);
     } catch {
-      message.error(t("errors.actionFailed"));
+      if (!stopped) message.error(t("errors.actionFailed"));
     } finally {
-      setBusy(false);
+      if (!stopped) {
+        stop.current = null;
+        setBusy(false);
+      }
     }
+  };
+
+  const cancel = () => {
+    stop.current?.();
+    stop.current = null;
+    setBusy(false);
+    setOpen(false);
   };
 
   return (
     <>
       <Button icon={<MailOutlined />} onClick={() => setOpen(true)}>{t("calendar.email.button")}</Button>
       {open && (
-        <Modal open title={t("calendar.email.title")} onCancel={() => !busy && setOpen(false)} onOk={() => void make()} okText={t("calendar.email.create")}
+        <Modal open title={t("calendar.email.title")} onCancel={cancel} onOk={() => void make()} okText={t("calendar.email.create")}
           okButtonProps={{ loading: busy }}>
           <Form layout="vertical">
             <Form.Item label={t("calendar.email.range")}>
@@ -80,6 +102,7 @@ export function EmailCalendar({ tz }: { tz: string }) {
               </Radio.Group>
             </Form.Item>
           </Form>
+          {slow && <Alert type="info" showIcon role="status" message={t("calendar.email.slow")} />}
         </Modal>
       )}
     </>
