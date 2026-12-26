@@ -20,3 +20,19 @@ test("Calendar, People and To Do have no mail folders beside them, as Outlook; p
     await expectNoHorizontalScroll(page);
   }
 });
+
+test("Reply stays where it is while the text of the message loads (BUG-1020)", async ({ page }) => {
+  await signIn(page, "emma.smith@bluemail.test");
+  await page.goto("/mail/inbox");
+  let release = () => {};
+  const held = new Promise<void>((r) => { release = r; });
+  await page.route(/\/mail\/messages\/[^/]+\/body/, async (route) => { await held; await route.continue(); });
+  await page.locator(".bm-conv-main").first().click();
+  const reply = page.locator(".bm-reply-bar").last();
+  await expect(reply).toBeAttached();
+  const top = () => reply.evaluate((e) => Math.round(e.getBoundingClientRect().top + (e.closest(".bm-thread")?.scrollTop ?? 0)));
+  const before = await top();
+  release();
+  await expect(page.locator("iframe.bm-msg-frame").last()).toBeAttached();
+  expect(Math.abs((await top()) - before)).toBeLessThanOrEqual(8);
+});

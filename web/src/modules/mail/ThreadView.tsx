@@ -625,7 +625,7 @@ function MessageItem({ m, open, toggle, inSpam, unfinished, fromHere, onlyOne, o
           </div>
         </div>
       )}
-      {body.isPending && <Spin />}
+      {body.isPending && <div className="bm-msg-frame bm-msg-loading"><Spin /></div>}
       {/* Without this a message whose text could not be loaded looked like an empty one (BUG-604). */}
       {body.isError && (
         <Alert className="bm-banner" type="warning" showIcon message={t("errors.loadBody")}
