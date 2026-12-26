@@ -805,3 +805,9 @@ Cảnh báo và lỗi của các tiến trình (`logs.app_logs`, bảng của Se
 
 Phương án bỏ: phân vùng theo tháng rồi bỏ phân vùng cũ (nhanh hơn nhưng cần sửa bảng đang có dữ liệu, chưa cần ở quy mô hiện tại);
 xoá nhật ký đăng nhập cùng người bị xoá vĩnh viễn (nhật ký bảo mật được giữ có hạn là đủ; 90 ngày sau chúng tự hết).
+
+## D54. Soạn thư trong khung đọc như Outlook (2026-12-27)
+
+Đề bài mục 6.4 đặt cửa sổ soạn nổi ở góc dưới. Người dùng sau đó yêu cầu "làm giống Outlook", nên khi có khung đọc đủ rộng (từ 440 × 320 px)
+thư mới và thư trả lời mở ngay trong khung đọc, nút Gửi và thanh định dạng ở trên. Các phần khác của 6.4 vẫn giữ: mở nhiều thư, thu nhỏ, toàn màn
+hình; nút "Mở ra cửa sổ riêng" đưa về cửa sổ nổi. Trang không có khung đọc và điện thoại dùng cách cũ.

@@ -192,6 +192,7 @@ test("Junk: report a message as junk, then Not junk brings it back without trust
   await expect(row).toHaveCount(0);
   await waitForRow(page, subject, "/mail/spam");
   await row.locator(".bm-conv-main").click();
+  const back = page.waitForResponse((r) => r.url().includes("/api/v1/mail/actions") && r.request().postDataJSON()?.action === "notSpam");
   await command(page, "Không phải thư rác", "Không phải thư rác").click();
   if (isPhone(page)) {
     // The reading pane's Not junk also offers to trust the sender (Outlook); the ribbon's only moves the message back.
@@ -199,6 +200,7 @@ test("Junk: report a message as junk, then Not junk brings it back without trust
     await expect(ask).toBeVisible();
     await ask.getByRole("button", { name: "Để sau" }).click();
   }
+  expect((await back).ok()).toBeTruthy();
   await waitForRow(page, subject);
   await expectNoHorizontalScroll(page);
   // Clean up: the test message goes to Trash.

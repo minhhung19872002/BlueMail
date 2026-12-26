@@ -553,6 +553,8 @@
     "discardFailed": "Chưa xoá được thư nháp. Thư vẫn còn trong Thư nháp.",
     "saved": "Đã lưu",
     "minimize": "Thu nhỏ",
+    "popOut": "Mở ra cửa sổ riêng",
+    "popIn": "Đưa lại vào khung đọc",
     "maximize": "Toàn màn hình",
     "restore": "Thoát toàn màn hình",
     "close": "Lưu và đóng",

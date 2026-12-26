@@ -11,6 +11,8 @@ export interface ComposeWindowState {
   initial: DraftState | null;
   minimized: boolean;
   maximized: boolean;
+  /** Taken out of the reading pane into a window of its own (Outlook "Open in a new window"). */
+  floating?: boolean;
 }
 
 interface ComposeStore {

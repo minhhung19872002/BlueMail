@@ -50,7 +50,7 @@ test("Outlook formatting: highlight, emoji and a table with an added row survive
     await expect(page.locator(".bm-conv-main", { hasText: subject })).toHaveCount(1, { timeout: 3_000 });
   }).toPass({ timeout: 60_000, intervals: [2_000] });
   await page.locator(".bm-conv-main", { hasText: subject }).click();
-  const frame = page.frameLocator(".bm-msg-frame").last();
+  const frame = page.frameLocator("iframe.bm-msg-frame").last();
   await expect(frame.locator("[style*='background-color']", { hasText: "Hạn chót" })).toHaveCount(1);
   await expect(frame.getByText("🎉")).toBeVisible();
   await expect(frame.locator("h2")).toHaveText("Kế hoạch");

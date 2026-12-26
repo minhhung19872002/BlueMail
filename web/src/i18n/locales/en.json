@@ -553,6 +553,8 @@
     "discardFailed": "The draft could not be deleted. It is still in Drafts.",
     "saved": "Saved",
     "minimize": "Minimise",
+    "popOut": "Open in a window of its own",
+    "popIn": "Back to the reading pane",
     "maximize": "Full screen",
     "restore": "Exit full screen",
     "close": "Save and close",

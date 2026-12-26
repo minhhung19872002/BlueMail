@@ -234,6 +234,14 @@ body { background: var(--bm-bg); color: var(--bm-text); }
   border-radius: 12px 12px 0 0; box-shadow: 0 8px 28px color-mix(in srgb, var(--bm-text) 28%, transparent); overflow: hidden;
 }
 .bm-compose-max { position: fixed; inset: 5vh 10vw; inline-size: auto; max-block-size: none; border-radius: 12px; }
+/* In the reading pane (Outlook): Send and the commands above, the text takes the room there is. */
+.bm-compose-pane { position: fixed; max-block-size: none; border-radius: 8px; box-shadow: none; }
+.bm-compose-pane > .bm-compose-bar { order: -5; }
+.bm-compose-pane > .bm-compose-foot { order: -4; flex-wrap: wrap; border-block-end: 1px solid var(--bm-border); }
+.bm-compose-pane > .bm-compose-alert { order: -3; }
+.bm-compose-pane > .bm-compose-fields { order: -2; }
+.bm-compose-pane > .bm-compose-atts { order: -1; }
+.bm-compose-pane .bm-editor-toolbar { order: -1; border-block-start: 0; border-block-end: 1px solid var(--bm-border); }
 .bm-compose-min { inline-size: 280px; flex-direction: row; align-items: center; }
 .bm-compose-head { all: unset; flex: 1; padding: 10px 12px; cursor: pointer; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bm-compose-bar { display: flex; align-items: center; padding-block: 4px; padding-inline: 12px 4px; background: var(--bm-surfaceRaised); }
@@ -254,8 +262,8 @@ body { background: var(--bm-bg); color: var(--bm-text); }
 .bm-editor-wrap { flex: 1; display: flex; flex-direction: column; min-block-size: 0; }
 .bm-editor { min-block-size: 220px; max-block-size: 50vh; overflow: auto; padding: 12px; outline: none; overflow-wrap: anywhere; }
 /* A window of fixed size: the text takes the room there is and scrolls in it (its box is inside one of the editor's own). */
-.bm-compose-max .bm-editor-wrap > div:has(> .bm-editor) { flex: 1; min-block-size: 0; display: flex; flex-direction: column; }
-.bm-compose-max .bm-editor { max-block-size: none; min-block-size: 0; flex: 1; }
+:is(.bm-compose-max, .bm-compose-pane) .bm-editor-wrap > div:has(> .bm-editor) { flex: 1; min-block-size: 0; display: flex; flex-direction: column; }
+:is(.bm-compose-max, .bm-compose-pane) .bm-editor { max-block-size: none; min-block-size: 0; flex: 1; }
 .bm-editor p.is-editor-empty:first-child::before { content: attr(data-placeholder); color: var(--bm-textMuted); float: inline-start; block-size: 0; pointer-events: none; }
 .bm-editor blockquote { margin-inline: 0.8ex 0; border-inline-start: 2px solid var(--bm-border); padding-inline-start: 1ex; color: var(--bm-textMuted); }
 .bm-editor img { max-inline-size: 100%; }

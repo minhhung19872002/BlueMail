@@ -38,7 +38,7 @@ test.describe("mail", () => {
 
     // Send, then undo inside the window: the draft opens again.
     await page.getByRole("button", { name: "Gửi", exact: true }).click();
-    await page.getByRole("button", { name: "Hoàn tác" }).click();
+    await page.locator(".ant-notification").getByRole("button", { name: "Hoàn tác" }).click();
     await expect(page.getByPlaceholder("Tiêu đề")).toHaveValue(subject);
 
     // Wait for the send request itself: the first send's notice may still be fading out.

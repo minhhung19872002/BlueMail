@@ -7,9 +7,10 @@ import { useSettings } from "../settings/settingsApi";
 import { followUpDue, type FollowUp } from "../tasks/tasksApi";
 import { Alert, App, Button, Checkbox, DatePicker, Dropdown, Input, Modal, Progress, Select, Space, Spin, Tag, Tooltip, Typography, type MenuProps } from "antd";
 import {
-  ArrowDownOutlined, CloseOutlined, ControlOutlined, DeleteOutlined, DownOutlined, ExclamationOutlined, ExpandAltOutlined, FileTextOutlined, LockOutlined, MinusOutlined, PaperClipOutlined, ShrinkOutlined, SignatureOutlined,
+  ArrowDownOutlined, CloseOutlined, ControlOutlined, DeleteOutlined, DownOutlined, ExclamationOutlined, ExpandAltOutlined, ExportOutlined, FileTextOutlined, ImportOutlined, LockOutlined, MinusOutlined, PaperClipOutlined, ShrinkOutlined, SignatureOutlined,
 } from "@ant-design/icons";
 import type { Editor } from "@tiptap/react";
+import type { PaneBox } from "./readingPane";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import dayjs, { type Dayjs } from "dayjs";
@@ -48,7 +49,7 @@ interface Uploading {
 }
 
 /** One compose window (PROMPT 6.4). */
-export function ComposeWindow({ w }: { w: ComposeWindowState }) {
+export function ComposeWindow({ w, pane = null, hasPane = false }: { w: ComposeWindowState; pane?: PaneBox | null; hasPane?: boolean }) {
   const { t } = useTranslation();
   const { message, modal, notification } = App.useApp();
   const me = useMe();
@@ -350,7 +351,8 @@ export function ComposeWindow({ w }: { w: ComposeWindowState }) {
 
   return (
     <div
-      className={`bm-compose${w.maximized ? " bm-compose-max" : ""}`}
+      className={`bm-compose${w.maximized ? " bm-compose-max" : pane ? " bm-compose-pane" : ""}`}
+      style={pane && !w.maximized ? { insetBlockStart: pane.top, left: pane.left, inlineSize: pane.width, blockSize: pane.height } : undefined}
       role="dialog"
       aria-label={title}
       onKeyDown={(e) => {
@@ -371,6 +373,10 @@ export function ComposeWindow({ w }: { w: ComposeWindowState }) {
         <span className="bm-compose-title">{title}</span>
         <Space size={0}>
           <Button size="small" type="text" icon={<MinusOutlined />} aria-label={t("compose.minimize")} onClick={() => update(w.key, { minimized: true })} />
+          {hasPane && !w.maximized && (
+            <Button size="small" type="text" icon={pane ? <ExportOutlined /> : <ImportOutlined />} aria-label={t(pane ? "compose.popOut" : "compose.popIn")}
+              title={t(pane ? "compose.popOut" : "compose.popIn")} onClick={() => update(w.key, { floating: !!pane })} />
+          )}
           <Button size="small" type="text" icon={w.maximized ? <ShrinkOutlined /> : <ExpandAltOutlined />} aria-label={w.maximized ? t("compose.restore") : t("compose.maximize")}
             onClick={() => update(w.key, { maximized: !w.maximized })} />
           <Button size="small" type="text" icon={<CloseOutlined />} aria-label={t("compose.close")} onClick={() => void closeWindow()} />

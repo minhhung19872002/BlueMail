@@ -15,6 +15,7 @@ import { ThreadView } from "./ThreadView";
 import { mailKeys } from "./mailApi";
 import { composeApi } from "../compose/composeApi";
 import { useCompose } from "../compose/composeStore";
+import { setReadingPane } from "../compose/readingPane";
 import { InboxTabs } from "./InboxTabs";
 import { NewSearchFolder, searchFolderPath } from "./SearchFolders";
 import { bothQueries, jumpQuery } from "./mailView";
@@ -137,7 +138,7 @@ export function MailboxPage() {
       {split ? (
         <>
           <div className="bm-split-list">{listWithTabs}</div>
-          <div className="bm-split-reader">{reader ?? <div className="bm-nothing-open"><MailOutlined aria-hidden /><Typography.Text type="secondary">{t("mail.nothingSelected")}</Typography.Text></div>}</div>
+          <div className="bm-split-reader" ref={setReadingPane}>{reader ?? <div className="bm-nothing-open"><MailOutlined aria-hidden /><Typography.Text type="secondary">{t("mail.nothingSelected")}</Typography.Text></div>}</div>
         </>
       ) : (
         reader ?? listWithTabs
