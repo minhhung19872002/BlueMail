@@ -9,6 +9,7 @@ import { api, ApiError } from "../../api/client";
 import { usePickerFormats, useUserFormat } from "../../session";
 import type { UserFormat } from "../../format";
 import { mailKeys } from "./mailApi";
+import { focusField } from "../../dialogFocus";
 
 export type InviteResponse = "ACCEPTED" | "TENTATIVE" | "DECLINED";
 
@@ -190,8 +191,8 @@ export function InviteCard({ messageId }: { messageId: string }) {
         )}
         {note && (
           <Modal open title={t("invite.send.editTitle", { answer: t(`invite.answer.${note.r}`) })} okText={t("invite.send.ok")}
-            onCancel={() => setNote(null)} onOk={() => { respond.mutate({ r: note.r, send: true, comment: note.text.trim() || null }); }} confirmLoading={respond.isPending}>
-            <Input.TextArea autoFocus rows={4} maxLength={2000} value={note.text} aria-label={t("invite.send.noteLabel")}
+            onCancel={() => setNote(null)} onOk={() => { respond.mutate({ r: note.r, send: true, comment: note.text.trim() || null }); }} confirmLoading={respond.isPending} afterOpenChange={focusField}>
+            <Input.TextArea rows={4} maxLength={2000} value={note.text} aria-label={t("invite.send.noteLabel")}
               placeholder={t("invite.send.noteLabel")} onChange={(e) => setNote({ ...note, text: e.target.value })} />
           </Modal>
         )}
@@ -222,8 +223,8 @@ export function InviteCard({ messageId }: { messageId: string }) {
         )}
         {declineNote !== null && (
           <Modal open title={t("invite.proposal.declineTitle")} okText={t("invite.proposal.declineSend")}
-            onCancel={() => setDeclineNote(null)} onOk={() => decline.mutate(declineNote.trim() || null)} confirmLoading={decline.isPending}>
-            <Input.TextArea autoFocus rows={4} maxLength={2000} value={declineNote} aria-label={t("invite.send.noteLabel")}
+            onCancel={() => setDeclineNote(null)} onOk={() => decline.mutate(declineNote.trim() || null)} confirmLoading={decline.isPending} afterOpenChange={focusField}>
+            <Input.TextArea rows={4} maxLength={2000} value={declineNote} aria-label={t("invite.send.noteLabel")}
               placeholder={t("invite.send.noteLabel")} onChange={(e) => setDeclineNote(e.target.value)} />
           </Modal>
         )}

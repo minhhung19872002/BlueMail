@@ -51,3 +51,15 @@ it("guests of an event are suggested as in a new mail", async () => {
   fireEvent.blur(box);
   await waitFor(() => expect(guests()[3]).toBe("bo@x.test"));
 }, 60_000);
+
+it("a new event begins with typing its title", async () => {
+  // As browsers do, unlike jsdom: what is not drawn cannot get the focus.
+  const focus = HTMLElement.prototype.focus;
+  vi.spyOn(HTMLElement.prototype, "focus").mockImplementation(function (this: HTMLElement, o?: FocusOptions) { if (!this.closest("[style*='display: none']")) focus.call(this, o); });
+  await newEvent();
+  const title = await screen.findByLabelText(en.calendar.fields.title);
+  await waitFor(() => {
+    fireEvent(document.querySelector(".ant-modal")!, new Event("webkitAnimationEnd", { bubbles: true })); // jsdom draws no animation
+    expect(document.activeElement).toBe(title);
+  });
+}, 30_000);

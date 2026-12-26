@@ -14,6 +14,7 @@ import { RepeatEditor, useRepeatLabel } from "./RepeatEditor";
 import { act, listConversations, mailKeys } from "../mail/mailApi";
 import { eventColors } from "../calendar/calendarView";
 import { formRefused, useOnce } from "../../useOnce";
+import { focusField } from "../../dialogFocus";
 
 /** To-dos like Outlook / Microsoft To Do: smart lists, quick add, important, due dates, tasks made from messages. */
 export function TasksPage() {
@@ -187,7 +188,7 @@ function TaskDrawer({ task, onClose, onSaved, onOpenMail }: { task: TaskItem; on
       </Space>
       {task.assignedTo && <Typography.Paragraph type="secondary" className="bm-mt-8">{t("tasks.assignedNote", { name: task.assignedTo })}</Typography.Paragraph>}
       {assigning && (
-        <Modal open title={t("tasks.assign")} onCancel={() => setAssigning(false)} okButtonProps={{ disabled: !assignee.trim() }}
+        <Modal open title={t("tasks.assign")} onCancel={() => setAssigning(false)} afterOpenChange={focusField} okButtonProps={{ disabled: !assignee.trim() }}
           confirmLoading={busy} onOk={() => void once(async () => {
             try {
               // What was typed and not saved yet first: the colleague got the old title and date, and the drawer closed over the rest (BUG-633).
@@ -203,7 +204,7 @@ function TaskDrawer({ task, onClose, onSaved, onOpenMail }: { task: TaskItem; on
             }
           })}>
           <Typography.Paragraph type="secondary">{t("tasks.assignHelp")}</Typography.Paragraph>
-          <Input autoFocus type="email" value={assignee} onChange={(e) => setAssignee(e.target.value)} placeholder={t("tasks.assignEmail")} aria-label={t("tasks.assignEmail")} maxLength={320} />
+          <Input type="email" value={assignee} onChange={(e) => setAssignee(e.target.value)} placeholder={t("tasks.assignEmail")} aria-label={t("tasks.assignEmail")} maxLength={320} />
         </Modal>
       )}
     </Drawer>

@@ -41,6 +41,7 @@ import { OfflineBar } from "../offline/OfflineBar";
 import { useAdminSections } from "../modules/admin/adminSections";
 import { useUi, type Density, type ReadingPane, type ThemePreference } from "../store/ui";
 import { useOnce } from "../useOnce";
+import { focusField } from "../dialogFocus";
 
 const { Header, Sider, Content } = Layout;
 
@@ -459,8 +460,8 @@ export function AppShell() {
         <NewSearchFolder open={newFolder} onClose={() => setNewFolder(false)}
           onCreated={(f) => { setNewFolder(false); navigate(searchFolderPath(f.id)); }} />
         <Modal open={newLabel !== null} title={t("mail.newLabel")} okText={t("mail.create")} confirmLoading={savingLabel} onOk={() => void saveLabel()}
-          onCancel={() => setNewLabel(null)} okButtonProps={{ disabled: !newLabel?.trim() }}>
-          <Input autoFocus maxLength={225} value={newLabel ?? ""} onChange={(e) => setNewLabel(e.target.value)} onPressEnter={() => void saveLabel()}
+          onCancel={() => setNewLabel(null)} afterOpenChange={focusField} okButtonProps={{ disabled: !newLabel?.trim() }}>
+          <Input maxLength={225} value={newLabel ?? ""} onChange={(e) => setNewLabel(e.target.value)} onPressEnter={() => void saveLabel()}
             aria-label={t("mail.labelName")} placeholder={t("mail.labelName")} />
           <div className="bm-palette" role="radiogroup" aria-label={t("mail.labelColor")}>
             {labelPalette.map((c, i) => (

@@ -21,6 +21,7 @@ import { formatRepeat, type RepeatRule } from "../tasks/tasksApi";
 import { addDays, availability, eventColors, formatColor, eventDates, eventTitle, layoutDay, secondZoneLabels, showAsClass, zoneName, isoWeek, repeatKind, endsBeforeItBegins, repeatToRrule, ruleFor, rruleToRepeat, step, untilInZone, visibleDays, type CalendarView, type RepeatKind } from "./calendarView";
 import { useOnce } from "../../useOnce";
 import { fold } from "../mail/search";
+import { focusField } from "../../dialogFocus";
 
 /** Height of one row of the day/week grid; an hour is (60 / time scale) rows (Outlook "Time scale"). */
 const SlotPx = 24;
@@ -454,7 +455,7 @@ function EventDetails({ event, onClose, onEdit, onDuplicate }: { event: Calendar
     }>
       {forwarding !== null && (
         <Modal open title={t("calendar.forward.title")} onCancel={() => setForwarding(null)} onOk={() => void forward()} confirmLoading={busy} okText={t("calendar.forward.send")}
-          okButtonProps={{ disabled: forwarding.length === 0 }} destroyOnHidden>
+          okButtonProps={{ disabled: forwarding.length === 0 }} destroyOnHidden afterOpenChange={focusField}>
           <Typography.Paragraph type="secondary">{t(event.isOrganizer ? "calendar.forward.hintOrganizer" : "calendar.forward.hintGuest")}</Typography.Paragraph>
           <GuestSelect value={forwarding} label={t("calendar.forward.to")} placeholder={t("calendar.forward.to")} onChange={(v) => setForwarding(v.slice(0, 20))} />
         </Modal>
@@ -622,10 +623,10 @@ function EventEditor({ initial, tz, onClose }: { initial: EditorInit; tz: string
 
   return (
     <Modal open title={e ? t("calendar.editEvent") : t("calendar.newEvent")} onCancel={onClose} okText={t("calendar.save")}
-      okButtonProps={{ loading: busy }} onOk={() => form.submit()} destroyOnHidden>
+      okButtonProps={{ loading: busy }} onOk={() => form.submit()} destroyOnHidden afterOpenChange={focusField}>
       <Form form={form} layout="vertical" initialValues={initialValues} onFinish={(v) => void save(v)} requiredMark={false}>
         <Form.Item name="summary" label={t("calendar.fields.title")} rules={[{ required: true, whitespace: true, message: t("calendar.fields.titleRequired") }, { max: 500 }]}>
-          <Input autoFocus dir="auto" />
+          <Input dir="auto" />
         </Form.Item>
         <Form.Item name="allDay" label={t("calendar.allDay")} valuePropName="checked"><Switch onChange={onAllDay} /></Form.Item>
         <Space wrap>

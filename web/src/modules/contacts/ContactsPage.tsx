@@ -106,7 +106,9 @@ function ContactList({ other, favorites = false }: { other: boolean; favorites?:
     let name = "";
     modal.confirm({
       title: t("contacts.newGroup"),
-      content: <Input autoFocus maxLength={200} aria-label={t("contacts.groupName")} onChange={(e) => { name = e.target.value; }} />,
+      // antd gives the focus to a button of this dialog, or to what is told here once it is drawn.
+      autoFocusButton: null,
+      content: <Input ref={(x) => { if (x) window.setTimeout(() => x.focus()); }} maxLength={200} aria-label={t("contacts.groupName")} onChange={(e) => { name = e.target.value; }} />,
       // Closed only when saved: the name typed was gone with a failure (BUG-673).
       onOk: (close: () => void) => {
         if (!name.trim()) return;

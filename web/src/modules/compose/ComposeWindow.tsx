@@ -35,6 +35,7 @@ import { SmimeButtons, SmimeRecipientsWarning } from "./SmimeCompose";
 import { useOnce } from "../../useOnce";
 import { watchUnsaved } from "./unsaved";
 import { DriveAttachButton, driveErrorText, driveLinkHtml, driveShareProblems, uploadFromDrive } from "./DriveAttach";
+import { focusField } from "../../dialogFocus";
 
 const linkThreshold = 25 * 1024 * 1024;
 
@@ -610,8 +611,8 @@ function MessageOptions({ state, patch, onReplyTo }: { state: DraftState; patch:
     <CustomChoices open={custom} initial={voting ?? []} onClose={() => setCustom(false)}
       onSave={(options) => { setCustom(false); patch({ votingOptions: options }); }} />
     {expiring && (
-      <Modal open title={t("compose.expires.set")} onCancel={() => setExpiring(false)} footer={null} destroyOnHidden>
-        <DatePicker showTime={{ format: dates.time, minuteStep: 15 }} format={dates.dateTime} aria-label={t("compose.expires.set")} autoFocus
+      <Modal open title={t("compose.expires.set")} onCancel={() => setExpiring(false)} footer={null} destroyOnHidden afterOpenChange={focusField}>
+        <DatePicker showTime={{ format: dates.time, minuteStep: 15 }} format={dates.dateTime} aria-label={t("compose.expires.set")}
           disabledDate={(d) => d.isBefore(pickerToday(fmt.timeZone), "day")}
           onChange={(d: Dayjs | null) => { if (d) { patch({ expiresAt: fromPicker(d, fmt.timeZone).toISOString() }); setExpiring(false); } }} />
       </Modal>

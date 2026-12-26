@@ -4,6 +4,7 @@ import { StarFilled } from "@ant-design/icons";
 import { useTranslation } from "react-i18next";
 import { version } from "../../package.json";
 import { api, ApiError } from "../api/client";
+import { focusField } from "../dialogFocus";
 
 /** Fired by Help › Send feedback (ribbon) and the account menu; the dialog lives once in the app shell. */
 export const feedbackEvent = "bm:feedback";
@@ -70,7 +71,7 @@ export function FeedbackDialog({ pathname }: { pathname: string }) {
 
   return (
     <Modal open={open} title={t("feedback.title")} onCancel={() => setOpen(false)} onOk={() => void send()} okText={t("feedback.send")}
-      confirmLoading={sending} width="min(560px, 96vw)" destroyOnHidden>
+      confirmLoading={sending} width="min(560px, 96vw)" destroyOnHidden afterOpenChange={(o) => focusField(o, "textarea")}>
       <Typography.Paragraph type="secondary">{t("feedback.intro")}</Typography.Paragraph>
       <Form form={form} layout="vertical" requiredMark={false}>
         <Form.Item name="kind" label={t("feedback.kind")}>
@@ -84,7 +85,7 @@ export function FeedbackDialog({ pathname }: { pathname: string }) {
         </Form.Item>
         <Form.Item name="text" label={t("feedback.text")}
           rules={[{ validator: (_, v: string | undefined) => (v && v.trim() ? Promise.resolve() : Promise.reject(new Error(t("feedback.textRequired")))) }]}>
-          <Input.TextArea autoFocus rows={5} maxLength={feedbackMaxText} showCount aria-label={t("feedback.text")} placeholder={t("feedback.textHint")} />
+          <Input.TextArea rows={5} maxLength={feedbackMaxText} showCount aria-label={t("feedback.text")} placeholder={t("feedback.textHint")} />
         </Form.Item>
         <Form.Item name="contactAllowed" valuePropName="checked" extra={t("feedback.contactHelp")}>
           <Checkbox>{t("feedback.contact")}</Checkbox>

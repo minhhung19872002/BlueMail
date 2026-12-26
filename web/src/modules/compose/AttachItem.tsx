@@ -6,6 +6,7 @@ import { useTranslation } from "react-i18next";
 import { apiFor } from "../../api/client";
 import { getThread, listConversations } from "../mail/mailApi";
 import type { DraftAttachment } from "./composeApi";
+import { focusField } from "../../dialogFocus";
 
 /** A file name for a message attached as .eml: its subject, without characters file systems refuse. */
 export function emlName(subject: string | null): string {
@@ -35,8 +36,8 @@ export function AttachItem({ mailboxId, open, onClose, onPick }: { mailboxId: st
     onClose();
   };
   return (
-    <Modal open={open} title={t("compose.attachItem.title")} onCancel={onClose} footer={null} destroyOnHidden width="min(560px, 96vw)">
-      <SearchInput autoFocus placeholder={t("compose.attachItem.search")} aria-label={t("compose.attachItem.search")} onSearch={setQ} />
+    <Modal open={open} title={t("compose.attachItem.title")} onCancel={onClose} footer={null} destroyOnHidden width="min(560px, 96vw)" afterOpenChange={focusField}>
+      <SearchInput placeholder={t("compose.attachItem.search")} aria-label={t("compose.attachItem.search")} onSearch={setQ} />
       {found.isError && (
         <Alert type="warning" showIcon message={t("errors.loadList")} action={<Button size="small" onClick={() => void found.refetch()}>{t("common.retry")}</Button>} />
       )}

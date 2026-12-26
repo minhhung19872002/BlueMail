@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 import { useSaveSettings, useSettings, type CalendarGroup } from "../settings/settingsApi";
 import { ApiError } from "../../api/client";
 import { useOnce } from "../../useOnce";
+import { focusField } from "../../dialogFocus";
 
 /**
  * Outlook "Calendar groups": open a saved set of shared calendars at once, save the calendars shown now as a group,
@@ -60,12 +61,12 @@ export function CalendarGroups({ shown, available, onOpen }: { shown: string[]; 
         <Button icon={<AppstoreOutlined />}>{t("calendar.groups.button")}</Button>
       </Dropdown>
       {naming && (
-        <Modal open title={t("calendar.groups.save")} onCancel={() => setNaming(false)} okButtonProps={{ disabled: !name.trim() }}
+        <Modal open title={t("calendar.groups.save")} onCancel={() => setNaming(false)} afterOpenChange={focusField} okButtonProps={{ disabled: !name.trim() }}
           confirmLoading={busy} onOk={() => void once(async () => {
             // Not kept: the dialog stays, with the name.
             if (await store((now) => [...now.filter((g) => g.name !== name.trim()), { id: crypto.randomUUID().replace(/-/g, ""), name: name.trim(), members: shown }])) setNaming(false);
           })}>
-          <Input autoFocus value={name} maxLength={40} onChange={(e) => setName(e.target.value)} aria-label={t("calendar.groups.name")}
+          <Input value={name} maxLength={40} onChange={(e) => setName(e.target.value)} aria-label={t("calendar.groups.name")}
             placeholder={t("calendar.groups.name")} dir="auto" />
           {groups.some((g) => g.name === name.trim()) && <Alert className="bm-settings-gap" type="warning" showIcon message={t("calendar.groups.replaces")} />}
         </Modal>
