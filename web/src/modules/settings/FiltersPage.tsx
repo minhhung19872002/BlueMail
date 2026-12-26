@@ -218,7 +218,7 @@ function FilterEditor({ value, onClose, onSaved }: { value: Editing; onClose: ()
         <Space wrap>
           <span>{t("filters.a.forward")}</span>
           <Select className="bm-filter-select" allowClear value={a.forwardTo ?? undefined} onChange={(v?: string) => set({ forwardTo: v ?? null })}
-            aria-label={t("filters.a.forward")} placeholder={verified.length ? undefined : t("filters.noVerified")} disabled={!verified.length}
+            aria-label={t("filters.a.forward")} placeholder={verified.length ? undefined : t("filters.noVerified")} disabled={!verified.length && !a.forwardTo}
             options={verified.map((x) => ({ value: x.targetEmail, label: x.targetEmail }))} />
         </Space>
         <Checkbox checked={a.trash} onChange={(e) => set({ trash: e.target.checked })}>{t("filters.a.trash")}</Checkbox>

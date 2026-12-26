@@ -13,6 +13,10 @@ window.matchMedia ??= ((query: string) => ({ matches: false, media: query, addLi
 
 afterEach(() => vi.restoreAllMocks());
 
+const page = () => render(<MemoryRouter><QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><App><FiltersPage /></App></QueryClientProvider></MemoryRouter>);
+const filterOf = (id: string, more: Partial<Filter["actions"]> = {}) => ({ id, criteria: `from:${id}`, actions: { ...noActions, star: true, ...more }, isEnabled: true, sortOrder: 0 }) as Filter;
+const okButton = () => document.querySelector<HTMLButtonElement>(".ant-modal-footer .ant-btn-primary")!;
+
 describe("FiltersPage", () => {
   it("keeps both boxes ticked quickly one after the other (BUG-764)", async () => {
     let stored = { blockedTopLevelDomains: [], blockedEncodings: ["THAI"], theme: "SYSTEM", density: "DEFAULT", readingPane: "RIGHT", textSize: "MEDIUM", undoSendSeconds: 10 };
@@ -54,5 +58,18 @@ describe("FiltersPage", () => {
     await waitFor(() => expect(ok().disabled).toBe(false));
     fireEvent.click(ok());
     await waitFor(() => expect(apply).toHaveBeenCalledWith("f1"));
+  }, 30_000);
+
+  it("lets a forward be taken off when its address is no longer verified", async () => {
+    vi.spyOn(api, "get").mockResolvedValue([]);
+    vi.spyOn(rulesApi, "filters").mockResolvedValue([filterOf("an", { forwardTo: "old@x.test" })]);
+    vi.spyOn(rulesApi, "forwarding").mockResolvedValue({ externalAllowed: true, addresses: [] });
+    const save = vi.spyOn(rulesApi, "saveFilter").mockResolvedValue("an");
+    page();
+    fireEvent.click(await screen.findByLabelText("Edit filter"));
+    fireEvent.mouseDown(await waitFor(() => document.querySelector(".ant-modal .ant-select-clear")!));
+    fireEvent.click(okButton());
+    await waitFor(() => expect(save).toHaveBeenCalled());
+    expect(save.mock.calls[0]![0].actions).toMatchObject({ star: true, forwardTo: null });
   }, 30_000);
 });
