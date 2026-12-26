@@ -44,7 +44,8 @@ function Signatures() {
 
   return (
     <>
-      <Button icon={<PlusOutlined />} onClick={() => setEdit({ id: null, name: "", html: "", isDefaultNew: (q.data?.length ?? 0) === 0, isDefaultReply: (q.data?.length ?? 0) === 0, fromAddress: null })}>
+      {/* The first one is the default. Not before the list is there: it took the default from the signature that had it. */}
+      <Button icon={<PlusOutlined />} disabled={q.isPending} onClick={() => setEdit({ id: null, name: "", html: "", isDefaultNew: q.data?.length === 0, isDefaultReply: q.data?.length === 0, fromAddress: null })}>
         {t("signatures.new")}
       </Button>
       {q.data && q.data.length === 0 && <Empty description={t("signatures.none")} />}

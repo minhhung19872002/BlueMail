@@ -47,4 +47,18 @@ describe("SignaturesPage", () => {
     await renameAndReopen();
     expect(nameBox()!.value).toBe("New name");
   }, 30_000);
+
+  it("a new signature is the default only when it is known to be the first", async () => {
+    let answer: (s: Signature[]) => void = () => undefined;
+    vi.spyOn(composeApi, "signatures").mockReturnValue(new Promise((r) => { answer = r; }));
+    render(<QueryClientProvider client={new QueryClient()}><App><SignaturesPage /></App></QueryClientProvider>);
+    const add = () => document.querySelector(".ant-tabs-tabpane-active .anticon-plus")!.closest("button")!;
+    fireEvent.click(add());
+    await act(() => wait(50));
+    const boxes = () => [...document.querySelectorAll<HTMLInputElement>(".ant-modal input[type=checkbox]")].map((x) => x.checked);
+    expect(boxes(), "the list is not there yet").not.toEqual([true, true]);
+    await act(async () => { answer([{ id: "s", name: "Old name", html: "", isDefaultNew: true, isDefaultReply: true, fromAddress: null }]); await wait(50); });
+    fireEvent.click(add());
+    await waitFor(() => expect(boxes()).toEqual([false, false]));
+  }, 30_000);
 });
