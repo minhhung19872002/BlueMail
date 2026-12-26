@@ -119,18 +119,29 @@ export function ConversationList({ scope, systemKey, labels, title, openThreadId
   };
 
   const ask = useAsk();
-  const run = async (action: MailAction, threadIds: string[], labelId?: string, snoozeUntil?: Date) => {
+  // What "undo" takes back: the last action done here, by a key or a button. Null after a background job, which it cannot take back.
+  const lastAction = useRef<{ action: MailAction; threadIds: string[] } | null>(null);
+  const run = async (action: MailAction, threadIds: string[], labelId?: string, snoozeUntil?: Date, undoing = false) => {
     if (action === "deleteForever" && threadIds.length > 0 && !(await ask(t("mail.deleteForeverTitle"), t("mail.deleteForeverBody"), t("mail.deleteForever")))) return;
     // "All of this list" is what the selection means, never one row's own buttons, its menu or "undo": deleting one conversation
     // deleted all of them (BUG-614).
-    if (allMatching && threadIds.length === selected.size && threadIds.every((id) => selected.has(id))) return runBulk(action, labelId, snoozeUntil);
+    if (allMatching && threadIds.length === selected.size && threadIds.every((id) => selected.has(id))) {
+      lastAction.current = null;
+      return runBulk(action, labelId, snoozeUntil);
+    }
     if (threadIds.length === 0) return;
     if (threadIds.length > maxSelection) {
       message.warning(t("mail.selectionTooLarge", { max: maxSelection }));
       return;
     }
+    const before = lastAction.current;
+    const now = undoing ? null : { action, threadIds };
+    lastAction.current = now;
     try {
-      await act({ action, ...rowsOf(threadIds, single), labelId, fromLabelId: action === "moveTo" ? scope.labelId ?? undefined : undefined, snoozeUntil: snoozeUntil?.toISOString() });
+      await act({ action, ...rowsOf(threadIds, single), labelId, fromLabelId: action === "moveTo" ? scope.labelId ?? undefined : undefined, snoozeUntil: snoozeUntil?.toISOString() }).catch((e: unknown) => {
+        if (lastAction.current === now) lastAction.current = before; // not done: nothing to take back
+        throw e;
+      });
       if (action === "snooze" || action === "unsnooze") await qc.invalidateQueries({ queryKey: ["snoozed"] });
       setSelected(new Set());
       await qc.invalidateQueries({ queryKey: mailKeys.lists });
@@ -251,13 +262,8 @@ export function ConversationList({ scope, systemKey, labels, title, openThreadId
   // The last page was emptied: the one before it, not "nothing here" (BUG-617).
   const emptied = cursors.length > 1 && !page.isPlaceholderData && page.data?.items.length === 0;
   useEffect(() => { if (emptied) setCursors((c) => (c.length > 1 ? c.slice(0, -1) : c)); }, [emptied, cursors.length]);
-  const [lastAction, setLastAction] = useState<{ action: MailAction; threadIds: string[] } | null>(null);
   const target = () => (sel.length > 0 ? sel : focusedId ? [focusedId] : []);
-  const act1 = (action: MailAction) => {
-    const ids = target();
-    setLastAction(allMatching ? null : { action, threadIds: ids }); // a background job cannot be undone for one page only
-    void run(action, ids);
-  };
+  const act1 = (action: MailAction) => void run(action, target());
   useShortcuts({
     next: () => setFocused((f) => Math.max(0, Math.min(f + 1, lines.length - 1))),
     prev: () => setFocused((f) => Math.max(f - 1, 0)),
@@ -266,11 +272,9 @@ export function ConversationList({ scope, systemKey, labels, title, openThreadId
     selectAll: () => setSelected(new Set(lines.map(rowId))),
     markAllRead,
     undo: () => {
-      const back = lastAction && inverse[lastAction.action];
-      if (lastAction && back) {
-        void run(back as MailAction, lastAction.threadIds);
-        setLastAction(null);
-      }
+      const last = lastAction.current;
+      const back = last && inverse[last.action];
+      if (last && back) void run(back as MailAction, last.threadIds, undefined, undefined, true);
     },
   }, openThreadId === null);
   // As in the ribbon, the ticked conversations win over the one open beside the list: "#" deleted that one, not those.

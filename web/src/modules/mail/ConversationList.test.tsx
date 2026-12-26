@@ -189,4 +189,32 @@ describe("ConversationList with every conversation selected", () => {
     fireEvent.click(within(screen.getByLabelText("Conversation actions")).getByLabelText("Delete"));
     await waitFor(() => expect(post).toHaveBeenCalledWith("/api/v1/mail/actions", expect.objectContaining({ action: "trash", threadIds: ["t9", "t1", "t2"] })));
   }, 30_000);
+
+  it("undo takes back the last action that was done: not one that failed, nor an older one", async () => {
+    const { post } = show({ items: [1, 2, 3].map(conversation) });
+    const focus = async (n: number) => { const row = (await screen.findByText(`Subject ${n}`)).closest("button")!; reactAct(() => row.focus()); };
+    const undone = async (action: string, id: string) => {
+      post.mockClear();
+      reactAct(() => { sendCommand("undo"); });
+      await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+      expect(post.mock.calls[0]).toEqual(["/api/v1/mail/actions", expect.objectContaining({ action, threadIds: [id] })]);
+    };
+    await focus(1);
+    reactAct(() => { sendCommand("star"); });
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+
+    await focus(2);
+    post.mockRejectedValueOnce(new Error("no"));
+    reactAct(() => { sendCommand("trash"); });
+    await screen.findByText(en.errors.actionFailed);
+    await undone("unstar", "t1");
+
+    // By a row's own button, after a shortcut on another one.
+    post.mockClear();
+    reactAct(() => { sendCommand("star"); });
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+    fireEvent.click(within(screen.getByText("Subject 3").closest("li")!).getByLabelText("Delete"));
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(2));
+    await undone("untrash", "t3");
+  }, 30_000);
 });
