@@ -79,6 +79,7 @@ export function MailMerge({ groupId, groupName }: { groupId: string; groupName: 
     // The window stays with those who did not get theirs: "Send" tries only them again.
     setTargets(left);
     setDone(null);
+    message.error(t("mailMerge.left", { count: left.length })); // seen also when the person went to another page meanwhile
     setFailed(error instanceof ApiError && error.title ? error.title : t("errors.actionFailed"));
   };
 
