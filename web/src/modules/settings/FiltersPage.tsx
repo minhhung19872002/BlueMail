@@ -353,7 +353,7 @@ function SafeSenders() {
         </List.Item>
       )} />
       {settings && (
-        <Space direction="vertical" className="bm-mt-8">
+        <Space direction="vertical" className="bm-mt-8 bm-full">
           <Checkbox checked={settings.trustContacts} onChange={(e) => void saveSettings({ trustContacts: e.target.checked })}>{t("filters.safe.trustContacts")}</Checkbox>
           <Checkbox checked={settings.trustPeopleIEmail} onChange={(e) => void saveSettings({ trustPeopleIEmail: e.target.checked })}>{t("filters.safe.trustPeopleIEmail")}</Checkbox>
           {/* Outlook "Safe Recipients": mailing lists the user receives. */}
