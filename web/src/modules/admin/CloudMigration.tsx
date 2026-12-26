@@ -4,9 +4,11 @@ import { CheckCircleOutlined, CloseCircleOutlined, DownloadOutlined, PlusOutline
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
+import dayjs from "dayjs";
 import { api, ApiError } from "../../api/client";
 import { date, dateTime } from "../../format";
 import { useUserFormat } from "../../session";
+import { dayStart, pickerToday } from "../../picker";
 
 // Moving the organisation from Microsoft 365 or Google Workspace (docs/00 D45): read-only connections, batches of people,
 // a report per person. Field names follow BlueDrive's M365 migration so BlueAdmin can show both alike.
@@ -116,7 +118,7 @@ function Connections() {
           { title: t("cloudMigration.app"), render: (_, c) => <Typography.Text type="secondary">{c.kind === "M365" ? c.clientId : c.clientEmail}</Typography.Text> },
           { title: t("cloudMigration.secret"), render: (_, c) => c.hasSecret
             ? <Space direction="vertical" size={0}><Tag color="green">{t("cloudMigration.secretKept")}</Tag>
-              {c.secretExpiresAt && <Typography.Text type="secondary">{t("cloudMigration.expires", { at: dateTime(c.secretExpiresAt, fmt) })}</Typography.Text>}</Space>
+              {c.secretExpiresAt && <Typography.Text type="secondary">{t("cloudMigration.expires", { at: date(c.secretExpiresAt, { ...fmt, timeZone: "UTC" }) })}</Typography.Text>}</Space>
             : <Tag color="red">{t("cloudMigration.noSecret")}</Tag> },
           { title: t("cloudMigration.check"), render: (_, c) => !c.check ? <Typography.Text type="secondary">{t("cloudMigration.notChecked")}</Typography.Text> : (
             <Space wrap size={4}>
@@ -275,6 +277,7 @@ function Batches() {
 
 function BatchModal({ onClose }: { onClose: (id?: string) => void }) {
   const { t } = useTranslation();
+  const { timeZone } = useUserFormat();
   const fail = useFail();
   const connections = useQuery({ queryKey: ["cloud-connections"], queryFn: cloudApi.connections });
   const [connectionId, setConnectionId] = useState<string | undefined>();
@@ -285,14 +288,14 @@ function BatchModal({ onClose }: { onClose: (id?: string) => void }) {
   const [saving, setSaving] = useState(false);
   const parsed = parsePeople(people);
   const unread = unreadLines(people);
-  const today = new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+  const today = pickerToday(timeZone).format("YYYY-MM-DD");
   return (
     <Modal open width={640} title={t("cloudMigration.newBatch")} onCancel={() => onClose()} okText={t("cloudMigration.start")} confirmLoading={saving}
       okButtonProps={{ disabled: !connectionId || !name.trim() || workloads.length === 0 || parsed.length === 0 }}
       onOk={() => {
         setSaving(true);
-        // The day starts at midnight where the administrator is.
-        const mailSince = since ? new Date(`${since}T00:00:00`).toISOString() : undefined;
+        // The day starts at midnight in the zone the page shows dates in, not the computer's.
+        const mailSince = since ? dayStart(dayjs(since), timeZone) : undefined;
         void cloudApi.createBatch({ connectionId: connectionId!, name, workloads, users: parsed, mailSince }).then((d) => onClose(d.batch.id), fail).finally(() => setSaving(false));
       }}>
       <Form layout="vertical">

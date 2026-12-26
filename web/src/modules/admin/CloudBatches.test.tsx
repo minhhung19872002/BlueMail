@@ -37,3 +37,31 @@ describe("migration batches", () => {
     await waitFor(() => expect(document.querySelector(".ant-drawer .ant-tag")?.textContent).toBe(en.cloudMigration.status.RUNNING));
   }, 30_000);
 });
+
+describe("days in cloud migration", () => {
+  const away = { ...me, timeZone: "America/Los_Angeles" } as Me;
+  const show = () => render(<MemoryRouter><QueryClientProvider client={new QueryClient()}><App><MeContext.Provider value={away}><CloudMigration /></MeContext.Provider></App></QueryClientProvider></MemoryRouter>);
+  const connection = { id: "c1", kind: "M365", name: "Contoso", directoryId: null, clientId: null, clientEmail: null, hasSecret: true, secretExpiresAt: "2027-01-15T00:00:00Z",
+    createdAt: "2026-12-24T00:00:00Z", checkedAt: null, check: null };
+
+  it("the day a secret expires is the day typed in, west of Greenwich too", async () => {
+    vi.spyOn(api, "get").mockImplementation((async (path: string) => (path.endsWith("/connections") ? [connection] : [])) as typeof api.get);
+    show();
+    await screen.findByText(en.cloudMigration.expires.replace("{at}", "Jan 15, 2027"));
+  }, 30_000);
+
+  it("mail since a day starts at midnight in the zone the page shows", async () => {
+    vi.spyOn(api, "get").mockImplementation((async (path: string) => (path.endsWith("/connections") ? [connection] : [])) as typeof api.get);
+    const post = vi.spyOn(api, "post").mockImplementation((() => new Promise(() => undefined)) as never);
+    show();
+    fireEvent.click(await screen.findByText(en.cloudMigration.newBatch));
+    fireEvent.mouseDown(await waitFor(() => { const e = document.querySelector<HTMLElement>(".ant-modal .ant-select-selector"); expect(e).toBeTruthy(); return e!; }));
+    fireEvent.click(await screen.findByText(`Contoso (${en.cloudMigration.kind.M365})`));
+    fireEvent.change(document.getElementById("cm-batch-name")!, { target: { value: "One" } });
+    fireEvent.change(document.getElementById("cm-mail-since")!, { target: { value: "2026-11-05" } });
+    fireEvent.change(document.getElementById("cm-people")!, { target: { value: "a@contoso.test,a@x.test" } });
+    fireEvent.click(screen.getByText(en.cloudMigration.start));
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+    expect(post.mock.calls[0]![1]).toMatchObject({ mailSince: "2026-11-05T08:00:00.000Z" });
+  }, 30_000);
+});
