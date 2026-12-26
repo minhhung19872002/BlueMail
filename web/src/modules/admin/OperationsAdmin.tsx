@@ -113,7 +113,7 @@ function QueueTable({ items, selected, onSelect, loading, pagination }: {
   const fmt = useUserFormat();
   return (
     <Table<QueueItem> rowKey="id" size="small" loading={loading} dataSource={items} scroll={{ x: true }} pagination={pagination ?? false}
-      rowSelection={onSelect ? { selectedRowKeys: selected, onChange: (k) => onSelect(k as number[]) } : undefined}
+      rowSelection={onSelect ? { selectedRowKeys: selected, onChange: (k) => onSelect(k as number[]), getCheckboxProps: (q) => ({ "aria-label": q.rcpt } as object) } : undefined}
       columns={[
         { title: t("admin.trace.recipient"), dataIndex: "rcpt" },
         { title: t("admin.trace.sender"), dataIndex: "envelopeFrom" },

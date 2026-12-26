@@ -28,7 +28,7 @@ describe("delivery queue", () => {
     page();
     fireEvent.click(screen.getByText(en.admin.ops.queue));
     await screen.findByText("a@one.test");
-    fireEvent.click(document.querySelector<HTMLElement>(".ant-table-tbody .ant-checkbox-input")!);
+    fireEvent.click(screen.getByRole("checkbox", { name: "a@one.test" }));
     const cancel = screen.getByText(en.admin.queue.cancel).closest("button")!;
     expect(cancel.disabled).toBe(false);
     fireEvent.change(screen.getByLabelText(en.admin.queue.domain), { target: { value: "other.test" } });
