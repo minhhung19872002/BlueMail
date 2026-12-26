@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Checkbox, DatePicker, InputNumber, Modal, Radio, Select, Space } from "antd";
 import { useTranslation } from "react-i18next";
 import dayjs from "dayjs";
+import { usePickerFormats } from "../../session";
 import { parseRepeat, taskRecurrences, type RepeatRule, type RepeatUnit } from "./tasksApi";
 
 /** "Every 2 weeks on Mon, Fri until 2026-12-18", or the simple choice's name. */
@@ -33,6 +34,7 @@ export function RepeatEditor({ initial, start, onOk, onCancel, regenerate = fals
   const { t, i18n } = useTranslation();
   const [rule, setRule] = useState(initial);
   const day = (d: number) => new Intl.DateTimeFormat(i18n.language, { weekday: "short", timeZone: "UTC" }).format(new Date(Date.UTC(2026, 0, 4 + d)));
+  const dates = usePickerFormats();
   return (
     <Modal open title={t("tasks.repeat.customTitle")} onCancel={onCancel} onOk={() => onOk(rule)} okText={t("tasks.save")} destroyOnHidden>
       <Space direction="vertical" className="bm-full">
@@ -77,7 +79,7 @@ export function RepeatEditor({ initial, start, onOk, onCancel, regenerate = fals
             <Radio value="none">{t("tasks.repeat.noEnd")}</Radio>
             <Space wrap>
               <Radio value="until">{t("tasks.repeat.endBy")}</Radio>
-              <DatePicker format="YYYY-MM-DD" allowClear={false} value={rule.until ? dayjs(rule.until) : null} aria-label={t("tasks.repeat.endBy")}
+              <DatePicker format={dates.date} allowClear={false} value={rule.until ? dayjs(rule.until) : null} aria-label={t("tasks.repeat.endBy")}
                 disabled={!rule.until} onChange={(d) => d && setRule({ ...rule, until: d.format("YYYY-MM-DD"), count: null })} />
             </Space>
             <Space wrap>

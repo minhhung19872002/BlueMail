@@ -18,7 +18,7 @@ import { failureText } from "../../api/failure";
 import { uploadFile, type UploadHandle } from "../../api/uploads";
 import { bytes, dateTime } from "../../format";
 import { fromPicker, pickerToday } from "../../picker";
-import { useMe, useUserFormat } from "../../session";
+import { useMe, usePickerFormats, useUserFormat } from "../../session";
 import { useUi } from "../../store/ui";
 import { mailKeys } from "../mail/mailApi";
 import { confidentialDays } from "../mail/confidentialApi";
@@ -52,6 +52,7 @@ export function ComposeWindow({ w }: { w: ComposeWindowState }) {
   const { message, modal, notification } = App.useApp();
   const me = useMe();
   const fmt = useUserFormat();
+  const dates = usePickerFormats();
   const qc = useQueryClient();
   const undoSeconds = useUi((s) => s.undoSeconds);
   const { close, update, open } = useCompose();
@@ -520,7 +521,7 @@ export function ComposeWindow({ w }: { w: ComposeWindowState }) {
               setScheduleOpen(false);
               void send({ scheduleAt: later.toDate() });
             }}>
-            <DatePicker showTime={{ format: "HH:mm" }} value={custom} onChange={setCustom} disabledDate={(d) => d.isBefore(pickerToday(fmt.timeZone), "day")} className="bm-full" />
+            <DatePicker showTime={{ format: dates.time }} format={dates.dateTime} value={custom} onChange={setCustom} disabledDate={(d) => d.isBefore(pickerToday(fmt.timeZone), "day")} className="bm-full" />
             <Typography.Paragraph type="secondary" className="bm-hint">{t("compose.schedule.zone", { zone: me.timeZone })}</Typography.Paragraph>
           </Modal>
         </>
@@ -533,6 +534,7 @@ export function ComposeWindow({ w }: { w: ComposeWindowState }) {
 function MessageOptions({ state, patch, onReplyTo }: { state: DraftState; patch: (p: Partial<DraftState>) => void; onReplyTo: () => void }) {
   const { t } = useTranslation();
   const fmt = useUserFormat();
+  const dates = usePickerFormats();
   const importance = state.importance ?? "normal";
   const [custom, setCustom] = useState(false);
   const voting = state.votingOptions ?? null;
@@ -609,7 +611,7 @@ function MessageOptions({ state, patch, onReplyTo }: { state: DraftState; patch:
       onSave={(options) => { setCustom(false); patch({ votingOptions: options }); }} />
     {expiring && (
       <Modal open title={t("compose.expires.set")} onCancel={() => setExpiring(false)} footer={null} destroyOnHidden>
-        <DatePicker showTime={{ format: "HH:mm", minuteStep: 15 }} format="YYYY-MM-DD HH:mm" aria-label={t("compose.expires.set")} autoFocus
+        <DatePicker showTime={{ format: dates.time, minuteStep: 15 }} format={dates.dateTime} aria-label={t("compose.expires.set")} autoFocus
           disabledDate={(d) => d.isBefore(pickerToday(fmt.timeZone), "day")}
           onChange={(d: Dayjs | null) => { if (d) { patch({ expiresAt: fromPicker(d, fmt.timeZone).toISOString() }); setExpiring(false); } }} />
       </Modal>

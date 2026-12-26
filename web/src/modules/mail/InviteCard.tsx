@@ -6,7 +6,7 @@ import { fromPicker, toPicker } from "../../picker";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { api, ApiError } from "../../api/client";
-import { useUserFormat } from "../../session";
+import { usePickerFormats, useUserFormat } from "../../session";
 import type { UserFormat } from "../../format";
 import { mailKeys } from "./mailApi";
 
@@ -256,6 +256,7 @@ function ProposeTime({ messageId, start, end, recurring, onClose, onSent }: {
   const { message } = App.useApp();
   const fmt = useUserFormat();
   const tz = fmt.timeZone || "UTC";
+  const dates = usePickerFormats();
   // Pickers show wall times in the user's zone.
   const [from, setFrom] = useState<Dayjs>(toPicker(start, tz));
   const [to, setTo] = useState<Dayjs>(toPicker(end, tz));
@@ -282,7 +283,7 @@ function ProposeTime({ messageId, start, end, recurring, onClose, onSent }: {
           <Space direction="vertical" size={2}>
             <Typography.Text>{t("invite.proposal.meeting")}</Typography.Text>
             {/* Choosing the meeting moves the proposed times to its day, keeping the hours. */}
-            <DatePicker allowClear={false} value={meeting} aria-label={t("invite.proposal.meeting")} onChange={(d) => {
+            <DatePicker format={dates.date} allowClear={false} value={meeting} aria-label={t("invite.proposal.meeting")} onChange={(d) => {
               if (!d) return;
               const days = d.startOf("day").diff(meeting.startOf("day"), "day");
               setMeeting(d);
@@ -292,9 +293,9 @@ function ProposeTime({ messageId, start, end, recurring, onClose, onSent }: {
           </Space>
         )}
         <Space wrap>
-          <DatePicker showTime={{ format: "HH:mm", minuteStep: 5 }} format="YYYY-MM-DD HH:mm" allowClear={false} value={from} aria-label={t("calendar.fields.start")}
+          <DatePicker showTime={{ format: dates.time, minuteStep: 5 }} format={dates.dateTime} allowClear={false} value={from} aria-label={t("calendar.fields.start")}
             onChange={(d) => { if (d) { setTo(d.add(to.diff(from), "millisecond")); setFrom(d); } }} />
-          <DatePicker showTime={{ format: "HH:mm", minuteStep: 5 }} format="YYYY-MM-DD HH:mm" allowClear={false} value={to} aria-label={t("calendar.fields.end")}
+          <DatePicker showTime={{ format: dates.time, minuteStep: 5 }} format={dates.dateTime} allowClear={false} value={to} aria-label={t("calendar.fields.end")}
             onChange={(d) => d && setTo(d)} status={valid ? undefined : "error"} />
         </Space>
         {!valid && <Typography.Text type="danger">{t("calendar.fields.endAfterStart")}</Typography.Text>}

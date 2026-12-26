@@ -1,5 +1,7 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
+import type { Me } from "../../api/types";
+import { MeContext } from "../../session";
 import { RepeatEditor } from "./RepeatEditor";
 import { formatRepeat, type RepeatRule } from "./tasksApi";
 import "../../i18n";
@@ -10,7 +12,7 @@ window.matchMedia ??= ((query: string) => ({ matches: false, media: query, addLi
 describe("RepeatEditor", () => {
   it("saves the week day it shows after 'regenerate' was ticked and unticked (BUG-760)", () => {
     const ok = vi.fn<(r: RepeatRule) => void>();
-    render(<RepeatEditor regenerate initial={{ unit: "MONTHLY", interval: 1, days: [2], nth: 2, until: null }} onOk={ok} onCancel={() => undefined} />);
+    render(<MeContext.Provider value={{ locale: "en", hourCycle: null } as unknown as Me}><RepeatEditor regenerate initial={{ unit: "MONTHLY", interval: 1, days: [2], nth: 2, until: null }} onOk={ok} onCancel={() => undefined} /></MeContext.Provider>);
     const regenerate = screen.getAllByRole("checkbox")[0]!;
     fireEvent.click(regenerate);
     fireEvent.click(regenerate);

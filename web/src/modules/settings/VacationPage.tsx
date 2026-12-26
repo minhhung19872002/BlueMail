@@ -5,7 +5,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { ApiError } from "../../api/client";
 import { dayEnd, dayStart, toPicker } from "../../picker";
-import { useUserFormat } from "../../session";
+import { usePickerFormats, useUserFormat } from "../../session";
 import { MailEditor } from "../compose/LazyMailEditor";
 import { rulesApi, rulesKeys, type Vacation } from "./rulesApi";
 
@@ -15,6 +15,7 @@ export function VacationPage() {
   const { message } = App.useApp();
   const qc = useQueryClient();
   const tz = useUserFormat().timeZone;
+  const dates = usePickerFormats();
   const q = useQuery({ queryKey: rulesKeys.vacation, queryFn: rulesApi.vacation, refetchOnMount: "always" });
   const [v, setV] = useState<Vacation | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -49,9 +50,9 @@ export function VacationPage() {
           aria-label={t("vacation.title")} />
         <Space wrap>
           <span>{t("vacation.from")}</span>
-          <DatePicker value={day(v.startAt)} onChange={(d) => setDates({ startAt: iso(d, false) })} aria-label={t("vacation.from")} />
+          <DatePicker format={dates.date} value={day(v.startAt)} onChange={(d) => setDates({ startAt: iso(d, false) })} aria-label={t("vacation.from")} />
           <span>{t("vacation.until")}</span>
-          <DatePicker value={day(v.endAt)} onChange={(d) => setDates({ endAt: iso(d, true) })} aria-label={t("vacation.until")} />
+          <DatePicker format={dates.date} value={day(v.endAt)} onChange={(d) => setDates({ endAt: iso(d, true) })} aria-label={t("vacation.until")} />
         </Space>
         <Input value={v.subject} maxLength={500} placeholder={t("vacation.subject")} aria-label={t("vacation.subject")} onChange={(e) => setV({ ...v, subject: e.target.value })} />
         <Card size="small">

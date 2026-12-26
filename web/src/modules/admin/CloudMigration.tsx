@@ -7,7 +7,7 @@ import type { TFunction } from "i18next";
 import dayjs from "dayjs";
 import { api, ApiError } from "../../api/client";
 import { date, dateTime } from "../../format";
-import { useUserFormat } from "../../session";
+import { usePickerFormats, useUserFormat } from "../../session";
 import { rowOpener } from "../../rowOpener";
 import { dayStart, pickerToday } from "../../picker";
 
@@ -153,6 +153,7 @@ function ConnectionModal({ connection, onClose }: { connection: Connection | nul
   const [directoryId, setDirectoryId] = useState(connection?.directoryId ?? "");
   const [clientId, setClientId] = useState(connection?.clientId ?? "");
   const [secret, setSecret] = useState("");
+  const dates = usePickerFormats();
   const [expires, setExpires] = useState(connection?.secretExpiresAt?.slice(0, 10) ?? "");
   const [key, setKey] = useState<{ name: string; text: string } | null>(null);
   const [saving, setSaving] = useState(false);
@@ -194,7 +195,7 @@ function ConnectionModal({ connection, onClose }: { connection: Connection | nul
               <Input.Password id="cm-secret" autoComplete="new-password" value={secret} onChange={(e) => setSecret(e.target.value)} />
             </Form.Item>
             <Form.Item label={t("cloudMigration.secretExpires")} htmlFor="cm-expires">
-              <DatePicker id="cm-expires" value={expires ? dayjs(expires) : null} onChange={(d) => setExpires(d?.format("YYYY-MM-DD") ?? "")} />
+              <DatePicker id="cm-expires" format={dates.date} value={expires ? dayjs(expires) : null} onChange={(d) => setExpires(d?.format("YYYY-MM-DD") ?? "")} />
             </Form.Item>
           </>
         ) : (
@@ -279,6 +280,7 @@ function Batches() {
 function BatchModal({ onClose }: { onClose: (id?: string) => void }) {
   const { t } = useTranslation();
   const { timeZone } = useUserFormat();
+  const dates = usePickerFormats();
   const fail = useFail();
   const connections = useQuery({ queryKey: ["cloud-connections"], queryFn: cloudApi.connections });
   const [connectionId, setConnectionId] = useState<string | undefined>();
@@ -311,7 +313,7 @@ function BatchModal({ onClose }: { onClose: (id?: string) => void }) {
         </Form.Item>
         {workloads.includes("MAIL") && (
           <Form.Item label={t("cloudMigration.mailSince")} extra={t("cloudMigration.mailSinceHint")} htmlFor="cm-mail-since">
-            <DatePicker id="cm-mail-since" value={since ? dayjs(since) : null} disabledDate={(d) => d.isAfter(today, "day")} onChange={(d) => setSince(d?.format("YYYY-MM-DD") ?? "")} />
+            <DatePicker id="cm-mail-since" format={dates.date} value={since ? dayjs(since) : null} disabledDate={(d) => d.isAfter(today, "day")} onChange={(d) => setSince(d?.format("YYYY-MM-DD") ?? "")} />
           </Form.Item>
         )}
         <Form.Item label={t("cloudMigration.peopleList")} required extra={t("cloudMigration.peopleHint", { count: parsed.length })} htmlFor="cm-people">

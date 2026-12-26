@@ -6,7 +6,7 @@ import { useTranslation } from "react-i18next";
 import type { Dayjs } from "dayjs";
 import { ApiError } from "../../api/client";
 import { date, number } from "../../format";
-import { useUserFormat } from "../../session";
+import { usePickerFormats, useUserFormat } from "../../session";
 import { dayEnd, dayStart } from "../../picker";
 import { adminApi, download, type Report } from "./adminApi";
 
@@ -19,6 +19,7 @@ export function ReportsAdmin() {
   const { t } = useTranslation();
   const { message } = App.useApp();
   const fmt = useUserFormat();
+  const dates = usePickerFormats();
   const [kind, setKind] = useState<string>("MAIL_BY_DAY");
   const [range, setRange] = useState<[Dayjs | null, Dayjs | null] | null>(null);
   const from = range?.[0] ? dayStart(range[0], fmt.timeZone) : null;
@@ -38,7 +39,7 @@ export function ReportsAdmin() {
       <Space wrap className="bm-no-print">
         <Select value={kind} onChange={setKind} className="bm-report-select" aria-label={t("admin.reports.kind")}
           options={kinds.map((k) => ({ value: k, label: t(`admin.reports.k.${k}`) }))} />
-        <DatePicker.RangePicker value={range} onChange={setRange} aria-label={t("admin.trace.period")} />
+        <DatePicker.RangePicker format={dates.date} value={range} onChange={setRange} aria-label={t("admin.trace.period")} />
         <Button icon={<DownloadOutlined />} onClick={() => void exportXlsx()}>{t("admin.reports.xlsx")}</Button>
         <Button icon={<PrinterOutlined />} onClick={() => window.print()}>{t("admin.reports.print")}</Button>
       </Space>

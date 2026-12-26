@@ -81,7 +81,7 @@ describe("the end of a repeating event", () => {
     const recurring = { recurring: true, recurrenceRule: "FREQ=DAILY;UNTIL=20270116T045959Z" };
     const put = await edit({ ...recurring, seriesStart: base.start }, 1, "Asia/Ho_Chi_Minh");
     const dialogDay = async () => { await customRepeat(); return dialog()!.closest(".ant-modal")!.querySelector<HTMLInputElement>(".ant-picker input")!.value; };
-    expect(await dialogDay()).toBe("2027-01-15");
+    expect(await dialogDay()).toBe("01/15/2027");
     // Taken over unchanged it adds no meeting: 23:59 on the 15th in Hanoi, before the one of the 16th at 15:00 UTC.
     dialogOk();
     save();

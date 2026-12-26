@@ -94,9 +94,9 @@ describe("ComposeWindow", () => {
         fireEvent.click(document.querySelector(".ant-picker-ok button")!);
       };
       const ok = () => document.querySelector<HTMLButtonElement>(".ant-modal-footer .ant-btn-primary")!;
-      pick("2026-12-23 10:00:00");
+      pick("12/23/2026 10:00");
       expect(ok().disabled, "past").toBe(true);
-      pick("2026-12-23 20:00:00");
+      pick("12/23/2026 20:00");
       expect(ok().disabled, "later today").toBe(false);
       fireEvent.click(ok());
       await waitFor(() => expect(send).toHaveBeenCalledWith("d1", expect.objectContaining({ scheduleAt: "2026-12-24T07:00:00.000Z" })));

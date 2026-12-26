@@ -9,7 +9,7 @@ import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import dayjs, { type Dayjs } from "dayjs";
 import { ApiError } from "../../api/client";
-import { useMe, useUserFormat } from "../../session";
+import { useMe, usePickerFormats, useUserFormat } from "../../session";
 import { fromPicker, toPicker } from "../../picker";
 import { calendarApi, calendarKeys, showAsValues, type LunarDate, type CalendarEvent, type EventInput, type SharedCalendar, type ShowAs } from "./calendarApi";
 import { CalendarSharing } from "./CalendarSharing";
@@ -28,6 +28,7 @@ const SlotPx = 24;
 export function CalendarPage() {
   const { t } = useTranslation();
   const fmt = useUserFormat();
+  const dates = usePickerFormats();
   const me = useMe();
   const tz = fmt.timeZone;
   const weekStart = me.weekStart ?? 1;
@@ -115,7 +116,7 @@ export function CalendarPage() {
         <Button onClick={() => setAnchor(dayjs().tz(tz))}>{t("calendar.today")}</Button>
         <Button type="text" icon={<LeftOutlined className="bm-flip-rtl" />} aria-label={t("calendar.previous")} onClick={() => setAnchor((a) => step(view, a, -1))} />
         <Button type="text" icon={<RightOutlined className="bm-flip-rtl" />} aria-label={t("calendar.next")} onClick={() => setAnchor((a) => step(view, a, 1))} />
-        <DatePicker aria-label={t("calendar.goTo")} placeholder={t("calendar.goTo")} allowClear={false} format="YYYY-MM-DD"
+        <DatePicker aria-label={t("calendar.goTo")} placeholder={t("calendar.goTo")} allowClear={false} format={dates.date}
           onChange={(d) => { if (d) setAnchor(dayjs.tz(d.format("YYYY-MM-DD"), tz).hour(12)); }} />
         {/* Outlook "Print": the view as shown (day, week or month), without the toolbars. */}
         <Tooltip title={t("calendar.print")}>
@@ -512,6 +513,7 @@ function EventEditor({ initial, tz, onClose }: { initial: EditorInit; tz: string
   const { t } = useTranslation();
   const { message, modal } = App.useApp();
   const qc = useQueryClient();
+  const dates = usePickerFormats();
   const [form] = Form.useForm<EditorValues>();
   const [busy, setBusy] = useState(false);
   // The event being edited; for a duplicate, only the source of the values (the copy is a new event).
@@ -628,7 +630,7 @@ function EventEditor({ initial, tz, onClose }: { initial: EditorInit; tz: string
         <Form.Item name="allDay" label={t("calendar.allDay")} valuePropName="checked"><Switch onChange={onAllDay} /></Form.Item>
         <Space wrap>
           <Form.Item name="start" label={t("calendar.fields.start")} rules={[{ required: true }]}>
-            <DatePicker showTime={allDay ? false : { format: "HH:mm", minuteStep: 5 }} format={allDay ? "YYYY-MM-DD" : "YYYY-MM-DD HH:mm"} allowClear={false}
+            <DatePicker showTime={allDay ? false : { format: dates.time, minuteStep: 5 }} format={allDay ? dates.date : dates.dateTime} allowClear={false}
               onChange={(v) => {
                 // Keep the length when the start moves (the form already holds the new start here, so use the previous one).
                 if (!v) return;
@@ -644,7 +646,7 @@ function EventEditor({ initial, tz, onClose }: { initial: EditorInit; tz: string
             validator: (_, value: Dayjs) => !value || (allDay ? !value.isBefore(getFieldValue("start"), "day") : value.isAfter(getFieldValue("start")))
               ? Promise.resolve() : Promise.reject(new Error(t("calendar.fields.endAfterStart"))),
           })]}>
-            <DatePicker showTime={allDay ? false : { format: "HH:mm", minuteStep: 5 }} format={allDay ? "YYYY-MM-DD" : "YYYY-MM-DD HH:mm"} allowClear={false} />
+            <DatePicker showTime={allDay ? false : { format: dates.time, minuteStep: 5 }} format={allDay ? dates.date : dates.dateTime} allowClear={false} />
           </Form.Item>
         </Space>
         <Form.Item name="repeat" label={t("calendar.fields.repeat")} hidden={!!initial.occurrence} dependencies={["start"]} rules={initial.occurrence ? [] : [{

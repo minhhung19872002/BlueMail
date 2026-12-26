@@ -76,6 +76,6 @@ describe("the calendar when the clock changes", () => {
   it("a click on 10:00 makes an event at 10:00", async () => {
     open("2027-03-16T15:00:00Z");
     fireEvent.click((await screen.findAllByRole("group"))[0]!, { clientY: 480 });
-    expect((await screen.findByLabelText<HTMLInputElement>(en.calendar.fields.start)).value).toBe("2027-03-14 10:00");
+    expect((await screen.findByLabelText<HTMLInputElement>(en.calendar.fields.start)).value).toBe("03/14/2027 10:00 AM");
   }, 30_000);
 });

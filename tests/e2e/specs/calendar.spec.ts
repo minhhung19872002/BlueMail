@@ -194,7 +194,7 @@ test("propose new time for one meeting of a series", async ({ page, browser }) =
   await day.fill("2027-02-17");
   await day.press("Enter");
   const from = propose.getByRole("textbox", { name: "Bắt đầu" });
-  await expect(from).toHaveValue("2027-02-17 09:00");
+  await expect(from).toHaveValue("17/02/2027 09:00");
   await from.click();
   await from.fill("2027-02-17 14:00");
   await from.press("Enter");

@@ -18,16 +18,16 @@ describe("FollowUpCustom", () => {
     const due = () => screen.getByLabelText<HTMLInputElement>("Due date").value;
     const remind = () => screen.getByLabelText<HTMLInputElement>("Remind me").value;
     const view = render(ui(true));
-    expect(due()).toBe("2026-12-27");
+    expect(due()).toBe("12/27/2026");
     fireEvent.mouseDown(screen.getByLabelText("Remind me"));
     fireEvent.change(screen.getByLabelText("Remind me"), { target: { value: "2026-12-30 10:00" } });
     fireEvent.click(document.querySelector<HTMLElement>(".ant-picker-ok button")!);
-    expect(remind()).toBe("2026-12-30 10:00");
+    expect(remind()).toBe("12/30/2026 10:00 AM");
 
     view.rerender(ui(false));
     vi.setSystemTime(new Date("2026-12-27T09:00:00Z"));
     view.rerender(ui(true));
     expect(remind()).toBe("");
-    expect(due()).toBe("2026-12-28");
+    expect(due()).toBe("12/28/2026");
   }, 30_000);
 });

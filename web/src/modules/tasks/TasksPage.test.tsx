@@ -116,7 +116,7 @@ describe("TasksPage", () => {
     fireEvent.mouseDown(await screen.findByRole("combobox", { name: "Repeat" }));
     fireEvent.click([...document.querySelectorAll(".ant-select-item-option-content")].find((x) => x.textContent === "Custom…")!);
     fireEvent.click(await screen.findByRole("radio", { name: "End by" }));
-    expect(screen.getAllByLabelText<HTMLInputElement>("End by").map((x) => x.value)).toContain("2031-06-06");
+    expect(screen.getAllByLabelText<HTMLInputElement>("End by").map((x) => x.value)).toContain("06/06/2031");
   }, 30_000);
 
   it("says when only some of the flagged mail is listed (BUG-634)", async () => {

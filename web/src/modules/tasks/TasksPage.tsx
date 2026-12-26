@@ -8,7 +8,7 @@ import dayjs from "dayjs";
 import { fromPicker, toPicker } from "../../picker";
 import { ApiError } from "../../api/client";
 import { dateTime } from "../../format";
-import { useUserFormat } from "../../session";
+import { usePickerFormats, useUserFormat } from "../../session";
 import { dueState, formatRepeat, changesOf, parseRepeat, stepsLabel, taskKeys, tasksApi, taskRecurrences, type RepeatRule, type TaskItem, type TaskRecurrence, type TaskStep, type TaskView, type TaskStatus, taskStatuses } from "./tasksApi";
 import { RepeatEditor, useRepeatLabel } from "./RepeatEditor";
 import { act, listConversations, mailKeys } from "../mail/mailApi";
@@ -115,6 +115,7 @@ function TaskDrawer({ task, onClose, onSaved, onOpenMail }: { task: TaskItem; on
   const { t } = useTranslation();
   const { message, modal } = App.useApp();
   const tz = useUserFormat().timeZone;
+  const dates = usePickerFormats();
   const [assigning, setAssigning] = useState(false);
   const [busy, once] = useOnce();
   const [assignee, setAssignee] = useState("");
@@ -153,8 +154,8 @@ function TaskDrawer({ task, onClose, onSaved, onOpenMail }: { task: TaskItem; on
         <Space wrap>
           <Form.Item name="start" label={t("tasks.fields.start")} dependencies={["due"]} rules={[({ getFieldValue }) => ({
             validator: (_, v: dayjs.Dayjs | null) => (v && getFieldValue("due") && v.isAfter(getFieldValue("due"), "day") ? Promise.reject(new Error(t("tasks.startAfterDue"))) : Promise.resolve()),
-          })]}><DatePicker format="YYYY-MM-DD" /></Form.Item>
-          <Form.Item name="due" label={t("tasks.fields.due")}><DatePicker format="YYYY-MM-DD" /></Form.Item>
+          })]}><DatePicker format={dates.date} /></Form.Item>
+          <Form.Item name="due" label={t("tasks.fields.due")}><DatePicker format={dates.date} /></Form.Item>
         </Space>
         <Space wrap>
           <Form.Item name="status" label={t("tasks.fields.status")}>
@@ -172,7 +173,7 @@ function TaskDrawer({ task, onClose, onSaved, onOpenMail }: { task: TaskItem; on
         })]}>
           <RepeatSelect />
         </Form.Item>
-        <Form.Item name="remind" label={t("tasks.fields.remind")}><DatePicker showTime={{ format: "HH:mm", minuteStep: 5 }} format="YYYY-MM-DD HH:mm" /></Form.Item>
+        <Form.Item name="remind" label={t("tasks.fields.remind")}><DatePicker showTime={{ format: dates.time, minuteStep: 5 }} format={dates.dateTime} /></Form.Item>
         <Form.Item name="category" label={t("tasks.fields.category")}>
           <Select allowClear placeholder={t("tasks.noCategory")} options={Object.entries(eventColors).map(([k, c]) => ({
             value: k, label: <span><span className="bm-cal-swatch" style={{ background: c }} aria-hidden /> {t(`calendar.colors.${k}`)}</span>,

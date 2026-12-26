@@ -6,7 +6,7 @@ import { SearchInput } from "../../SearchInput";
 import { useTranslation } from "react-i18next";
 import { ApiError } from "../../api/client";
 import { pickerToday } from "../../picker";
-import { useUserFormat } from "../../session";
+import { usePickerFormats, useUserFormat } from "../../session";
 import { useAsk } from "../../useAsk";
 import { useCompose } from "../compose/composeStore";
 import { emptyDraft } from "../compose/composeApi";
@@ -269,6 +269,7 @@ function ContactEditor({ id, value, groups, onClose, onSaved }: {
   const { message } = App.useApp();
   const [c, setC] = useState(value);
   const [photo, setPhoto] = useState<File | null>(null);
+  const dates = usePickerFormats();
   const birthYear = useRef(value.birthday && !value.birthday.startsWith("--") ? value.birthday.slice(0, 4) : null);
   // A new contact whose photo was refused is saved already: saving again changes it instead of adding a second one (BUG-611).
   const [savedId, setSavedId] = useState(id);
@@ -304,7 +305,7 @@ function ContactEditor({ id, value, groups, onClose, onSaved }: {
           onChange={(e) => setC({ ...c, website: e.target.value || null })} />
         <Space wrap>
           <DatePicker value={c.birthday && !c.birthday.startsWith("--") ? dayjs(c.birthday) : c.birthday ? dayjs(`2000${c.birthday.slice(1)}`) : null}
-            format={c.birthday?.startsWith("--") ? "DD/MM" : "DD/MM/YYYY"} placeholder={t("contacts.birthday")} aria-label={t("contacts.birthday")}
+            format={c.birthday?.startsWith("--") ? dates.dayMonth : dates.date} placeholder={t("contacts.birthday")} aria-label={t("contacts.birthday")}
             onChange={(d) => {
               const noYear = !!c.birthday?.startsWith("--");
               if (!noYear) birthYear.current = d ? d.format("YYYY") : null;
@@ -314,7 +315,7 @@ function ContactEditor({ id, value, groups, onClose, onSaved }: {
             onChange={(e) => setC({ ...c, birthday: c.birthday ? withYear(c.birthday, e.target.checked, birthYear.current) : null })}>
             {t("contacts.noYear")}
           </Checkbox>
-          <DatePicker value={c.anniversary && !c.anniversary.startsWith("--") ? dayjs(c.anniversary) : null} format="DD/MM/YYYY"
+          <DatePicker value={c.anniversary && !c.anniversary.startsWith("--") ? dayjs(c.anniversary) : null} format={dates.date}
             placeholder={t("contacts.anniversary")} aria-label={t("contacts.anniversary")}
             onChange={(d) => setC({ ...c, anniversary: d ? d.format("YYYY-MM-DD") : null })} />
         </Space>

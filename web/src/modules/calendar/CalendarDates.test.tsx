@@ -70,8 +70,8 @@ describe("an event of several days", () => {
     fireEvent.click(screen.getByText(en.calendar.edit));
     await screen.findByLabelText(en.calendar.fields.start);
     pick(en.calendar.fields.start, "2027-04-10");
-    await waitFor(() => expect(input(en.calendar.fields.start).value).toBe("2027-04-10"));
-    expect(input(en.calendar.fields.end).value).toBe("2027-04-12");
+    await waitFor(() => expect(input(en.calendar.fields.start).value).toBe("10/04/2027"));
+    expect(input(en.calendar.fields.end).value).toBe("12/04/2027");
   }, 30_000);
 });
 
@@ -94,14 +94,14 @@ describe("New event", () => {
     fireEvent.click(await screen.findByText(en.calendar.views.day));
     for (let i = 0; i < 5; i++) fireEvent.click(screen.getByLabelText(en.calendar.next));
     fireEvent.click(screen.getByText(en.calendar.newEvent));
-    expect((await screen.findByLabelText<HTMLInputElement>(en.calendar.fields.start)).value).toBe("2027-03-20 11:00");
+    expect((await screen.findByLabelText<HTMLInputElement>(en.calendar.fields.start)).value).toBe("20/03/2027 11:00");
   }, 30_000);
 
   it("is today when today is in view", async () => {
     open({});
     fireEvent.click(await screen.findByText(en.calendar.views.month));
     fireEvent.click(screen.getByText(en.calendar.newEvent));
-    expect((await screen.findByLabelText<HTMLInputElement>(en.calendar.fields.start)).value).toBe("2027-03-15 11:00");
+    expect((await screen.findByLabelText<HTMLInputElement>(en.calendar.fields.start)).value).toBe("15/03/2027 11:00");
   }, 30_000);
 });
 

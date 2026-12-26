@@ -18,7 +18,7 @@ import { useCompose } from "../compose/composeStore";
 import { InboxTabs } from "./InboxTabs";
 import { NewSearchFolder, searchFolderPath } from "./SearchFolders";
 import { bothQueries, jumpQuery } from "./mailView";
-import { useUserFormat } from "../../session";
+import { usePickerFormats, useUserFormat } from "../../session";
 import { useSettings, type Category } from "../settings/settingsApi";
 
 /**
@@ -39,6 +39,7 @@ export function MailboxPage() {
   const [saving, setSaving] = useState(false);
   const navigate = useNavigate();
   const fmt = useUserFormat();
+  const dates = usePickerFormats();
 
   if (!labels.data || (folderId && !settings)) return <Spin className="bm-list-spin" />;
   const all = labels.data.labels;
@@ -109,7 +110,7 @@ export function MailboxPage() {
   const setJump = (day: string | null) => setSearch((s) => { if (day) s.set("j", day); else s.delete("j"); s.delete("t"); return s; });
   const jumpBar = sort === "date" && !asc && (
     <span className="bm-jump">
-      <DatePicker size="small" variant="borderless" allowClear={false} value={jumpDay && jump ? dayjs(jumpDay) : null} placeholder={t("mail.jump.label")}
+      <DatePicker size="small" format={dates.date} variant="borderless" allowClear={false} value={jumpDay && jump ? dayjs(jumpDay) : null} placeholder={t("mail.jump.label")}
         suffixIcon={<CalendarOutlined />} aria-label={t("mail.jump.label")} inputReadOnly={!screens.md} disabledDate={(d) => d.isAfter(dayjs(), "day")}
         onChange={(d) => setJump(d ? d.format("YYYY-MM-DD") : null)} />
       {jump && <Tag closable onClose={() => setJump(null)}>{t("mail.jump.active", { date: new Intl.DateTimeFormat(fmt.locale, { timeZone: "UTC", dateStyle: "medium" }).format(new Date(jumpDay + "T12:00:00Z")) })}</Tag>}

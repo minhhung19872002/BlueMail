@@ -6,7 +6,7 @@ import { useTranslation } from "react-i18next";
 import type { Dayjs } from "dayjs";
 import { ApiError } from "../../api/client";
 import { dateTime, number } from "../../format";
-import { useCan, useUserFormat } from "../../session";
+import { useCan, usePickerFormats, useUserFormat } from "../../session";
 import { rowOpener } from "../../rowOpener";
 import { dayEnd, dayStart } from "../../picker";
 import { AdminPermission, adminApi, type QueueItem, type TraceRow } from "./adminApi";
@@ -37,6 +37,7 @@ const statusColor = (s: string) => (/DELIVERED|SENT/.test(s) ? "green" : /DEFER|
 function Trace() {
   const { t } = useTranslation();
   const fmt = useUserFormat();
+  const dates = usePickerFormats();
   const [filter, setFilter] = useState({ sender: "", recipient: "", messageId: "" });
   const [applied, setApplied] = useState(filter);
   const [range, setRange] = useState<[Dayjs | null, Dayjs | null] | null>(null);
@@ -55,7 +56,7 @@ function Trace() {
           <Input key={k} placeholder={t(`admin.trace.${k}`)} aria-label={t(`admin.trace.${k}`)} value={filter[k]} allowClear
             onChange={(e) => setFilter({ ...filter, [k]: e.target.value })} onPressEnter={search} />
         ))}
-        <DatePicker.RangePicker value={range} onChange={(v) => { setRange(v); setPage(1); }} aria-label={t("admin.trace.period")} />
+        <DatePicker.RangePicker format={dates.date} value={range} onChange={(v) => { setRange(v); setPage(1); }} aria-label={t("admin.trace.period")} />
         <Button type="primary" onClick={search}>{t("admin.trace.search")}</Button>
       </Space>
       <Table<TraceRow> rowKey="id" size="small" loading={rows.isPending} dataSource={rows.data?.items ?? []} scroll={{ x: true }}

@@ -3,7 +3,7 @@ import { Button, DatePicker, Dropdown, Modal, Tooltip } from "antd";
 import { ClockCircleOutlined } from "@ant-design/icons";
 import dayjs, { type Dayjs } from "dayjs";
 import { useTranslation } from "react-i18next";
-import { useMe, useUserFormat } from "../../session";
+import { useMe, usePickerFormats, useUserFormat } from "../../session";
 import { dateTime } from "../../format";
 import { fromPicker, pickerToday } from "../../picker";
 import { snoozePresets } from "./snooze";
@@ -13,6 +13,7 @@ export function SnoozeMenu({ onSnooze, trigger }: { onSnooze: (until: Date) => v
   const { t } = useTranslation();
   const me = useMe();
   const fmt = useUserFormat();
+  const dates = usePickerFormats();
   const [picking, setPicking] = useState(false);
   const [custom, setCustom] = useState<Dayjs | null>(null);
   const presets = snoozePresets(dayjs(), me.timeZone || "UTC");
@@ -34,7 +35,7 @@ export function SnoozeMenu({ onSnooze, trigger }: { onSnooze: (until: Date) => v
       </Dropdown>
       <Modal open={picking} title={t("snooze.pick")} onCancel={() => setPicking(false)} okButtonProps={{ disabled: !custom || fromPicker(custom, fmt.timeZone).isBefore(dayjs()) }}
         onOk={() => { if (custom) onSnooze(fromPicker(custom, fmt.timeZone).toDate()); setPicking(false); }}>
-        <DatePicker showTime={{ format: "HH:mm", minuteStep: 5 }} format="YYYY-MM-DD HH:mm" value={custom} onChange={setCustom} className="bm-full"
+        <DatePicker showTime={{ format: dates.time, minuteStep: 5 }} format={dates.dateTime} value={custom} onChange={setCustom} className="bm-full"
           disabledDate={(d) => d.isBefore(pickerToday(fmt.timeZone))} aria-label={t("snooze.pick")} />
       </Modal>
     </>
