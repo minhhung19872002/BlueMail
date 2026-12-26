@@ -98,6 +98,8 @@ function GroupDrawer({ group, canEdit, onClose, onSaved, onDelete }: {
     if (e instanceof ApiError && e.fieldErrors.length > 0) form.setFields(e.fieldErrors.map((f) => ({ name: f.field as keyof GroupForm, errors: [f.message] })));
     else void message.error(e instanceof ApiError ? e.title : t("errors.generic"));
   };
+  // A refused member has nothing to do with the fields of the group: "email" there is the group's own address.
+  const memberFail = (e: unknown) => void message.error(e instanceof ApiError ? e.title : t("errors.generic"));
   const save = async (v: GroupForm) => {
     try {
       const id = await adminApi.saveGroup(group?.id ?? null, v);
@@ -133,7 +135,7 @@ function GroupDrawer({ group, canEdit, onClose, onSaved, onDelete }: {
               <Select value={member.role} onChange={(role) => setMember({ ...member, role })} aria-label={t("admin.groups.role")} className="bm-member-role"
                 options={["MEMBER", "MANAGER", "OWNER"].map((v) => ({ value: v, label: t(`admin.groups.roles.${v}`) }))} />
               <Button icon={<PlusOutlined />} disabled={!member.email.trim()}
-                onClick={() => void adminApi.addMember(group.id, member.email.trim(), member.role).then(() => { setMember({ email: "", role: "MEMBER" }); return onSaved(group.id); }, fail)}>
+                onClick={() => void adminApi.addMember(group.id, member.email.trim(), member.role).then(() => { setMember({ email: "", role: "MEMBER" }); return onSaved(group.id); }, memberFail)}>
                 {t("admin.add")}
               </Button>
             </Space.Compact>
@@ -144,7 +146,7 @@ function GroupDrawer({ group, canEdit, onClose, onSaved, onDelete }: {
               { title: t("admin.groups.role"), render: (_, m) => t(`admin.groups.roles.${m.role}`) },
               { title: <span className="bm-visually-hidden">{t("common.actions")}</span>, render: (_, m) => canEdit && !(fromBlueId && m.userId) &&
                 <Button size="small" type="text" icon={<DeleteOutlined />} aria-label={t("admin.groups.removeMember", { email: m.email })}
-                  onClick={() => void adminApi.removeMember(group.id, m.id).then(() => onSaved(group.id), fail)} /> },
+                  onClick={() => void adminApi.removeMember(group.id, m.id).then(() => onSaved(group.id), memberFail)} /> },
             ]} />
         </>
       )}

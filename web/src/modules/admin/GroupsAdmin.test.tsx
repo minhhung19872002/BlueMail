@@ -3,7 +3,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { App } from "antd";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { api } from "../../api/client";
+import { api, ApiError } from "../../api/client";
 import type { Me } from "../../api/types";
 import en from "../../i18n/locales/en.json";
 import { MeContext } from "../../session";
@@ -43,5 +43,20 @@ describe("shared mailbox members", () => {
     tick(en.admin.shared.canSendOnBehalf);
     await waitFor(() => expect(put).toHaveBeenCalledTimes(2));
     expect(put.mock.calls[1]![1]).toMatchObject({ canRead: true, canSendAs: true, canSendOnBehalf: true });
+  }, 30_000);
+});
+
+describe("group members", () => {
+  it("a refused member address is not reported as a wrong address of the group", async () => {
+    const group = { id: "g1", email: "all@x.test", name: "All", description: null, whoCanPost: "DOMAIN", allowExternal: false, moderated: false, members: [] };
+    vi.spyOn(api, "get").mockImplementation((async (path: string) => (path.endsWith("/groups") ? [group] : [])) as typeof api.get);
+    vi.spyOn(api, "post").mockRejectedValue(new ApiError(400, "validation_failed", "Not valid", [{ field: "email", code: "invalid_email", message: "Enter a valid address" }]));
+    page();
+    fireEvent.click(await screen.findByText("all@x.test"));
+    const box = await screen.findByLabelText(en.admin.groups.memberEmail);
+    fireEvent.change(box, { target: { value: "abc" } });
+    fireEvent.click(box.parentElement!.querySelector("button")!);
+    await waitFor(() => expect(document.querySelector(".ant-message-error")?.textContent).toBe("Enter a valid address"));
+    expect(document.querySelector(".ant-form-item-explain-error")).toBeNull();
   }, 30_000);
 });
