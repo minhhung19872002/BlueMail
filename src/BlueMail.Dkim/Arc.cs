@@ -261,11 +261,14 @@ internal static class ArcSets
         return null;
     }
 
-    /// <summary>RFC 8617 5.1.1: AAR, AMS, AS of every set 1..instance in order, relaxed; the last AS without b= and CRLF.</summary>
-    public static byte[] SealData(SortedDictionary<int, ArcSet> sets, int instance, byte[] sealRaw)
+    /// <summary>
+    /// RFC 8617 5.1.1: AAR, AMS, AS of every set first..instance in order, relaxed; the last AS without b= and CRLF. The first is 1,
+    /// except in the seal of a failed chain (5.1.2), which covers only its own set.
+    /// </summary>
+    public static byte[] SealData(SortedDictionary<int, ArcSet> sets, int instance, byte[] sealRaw, int first = 1)
     {
         using var ms = new MemoryStream();
-        for (var j = 1; j <= instance; j++)
+        for (var j = first; j <= instance; j++)
         {
             ms.Write(Canonicalizer.Header(sets[j].Aar, Canon.Relaxed));
             ms.Write(Canonicalizer.Header(sets[j].Ams, Canon.Relaxed));
@@ -304,7 +307,7 @@ public sealed class ArcSigner
     /// <summary>
     /// Returns the three header lines (AS, AMS, AAR, each with CRLF) to prepend. <paramref name="authServId"/> and
     /// <paramref name="authResults"/> form the AAR ("authserv-id; spf=pass ..."). <paramref name="chainStatus"/> is
-    /// the result of validating the existing chain (None when there is none).
+    /// the result of validating the existing chain (None when there is none). Empty when the chain already has the most sets allowed.
     /// </summary>
     public byte[] Sign(Stream message, string authServId, string authResults, ArcStatus chainStatus)
     {
@@ -312,13 +315,21 @@ public sealed class ArcSigner
         var headers = RawMessage.ReadHeaders(message);
         var bodyStart = message.Position;
         var existing = ArcSets.Collect(headers, out var err);
-        var i = err is null ? existing.Count + 1 : 1;
+        // A malformed chain is a failed one, not none: its highest number counts, whatever is missing or double below it.
+        var i = err is null ? existing.Count + 1
+            : headers.Where(h => h.Name.StartsWith("ARC-", StringComparison.OrdinalIgnoreCase)).Select(h => ArcSets.Instance(h.Value) ?? 0)
+                .Where(n => n is > 0 and <= ArcVerifier.MaxInstances).DefaultIfEmpty(0).Max() + 1;
+        if (i > ArcVerifier.MaxInstances)
+        {
+            return [];
+        }
+
         if (err is null && existing.Count > 0 && existing[existing.Count].SealTags.GetValueOrDefault("cv") == "fail")
         {
             chainStatus = ArcStatus.Fail; // a failed chain stays failed; we seal it as such
         }
 
-        var cv = i == 1 ? "none" : chainStatus == ArcStatus.Pass ? "pass" : "fail";
+        var cv = i == 1 && err is null ? "none" : err is not null ? "fail" : chainStatus == ArcStatus.Pass ? "pass" : "fail";
         var now = Clock().ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture);
         var inst = i.ToString(CultureInfo.InvariantCulture);
 
@@ -335,7 +346,7 @@ public sealed class ArcSigner
         var sets = err is null ? existing : [];
         var sealUnsigned = Encoding.ASCII.GetBytes($"ARC-Seal: i={inst}; a=rsa-sha256; t={now}; cv={cv};\r\n\td={Domain}; s={Selector};\r\n\tb=");
         sets[i] = new ArcSet(i, new RawHeader(sealUnsigned), new RawHeader(ams), new RawHeader(aar), [], []);
-        var sealData = ArcSets.SealData(sets, i, sealUnsigned);
+        var sealData = ArcSets.SealData(sets, i, sealUnsigned, cv == "fail" ? i : 1);
         var seal = sealUnsigned.Concat(Encoding.ASCII.GetBytes(DkimSigner.FoldBase64(Convert.ToBase64String(_key.SignData(sealData, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1))))).ToArray();
 
         return [.. seal, .. "\r\n"u8, .. ams, .. "\r\n"u8, .. aar, .. "\r\n"u8];

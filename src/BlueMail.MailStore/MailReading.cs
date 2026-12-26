@@ -444,14 +444,14 @@ public sealed partial class PgMailStore
         var c = await OpenConnAsync(ct);
         var key = q.Threads ? "thread_id" : "id";
         var rows = new List<(Guid Key, Guid Id, DateTimeOffset At, string? Subject, string? Snippet, string? FromName, string? FromAddr, bool Seen, bool Flagged,
-            bool Important, bool HasAtt, Guid[] Labels, bool Muted, short Priority, bool Pinned, Guid Thread)>();
+            bool Important, bool HasAtt, Guid[] Labels, bool Muted, short Priority, bool Pinned, Guid Thread, bool Draft)>();
         await using (var cmd = new NpgsqlCommand($"""
             SELECT m.{key}, m.id, m.received_at, m.subject, m.snippet, m.from_name, m.from_addr, m.seen, m.flagged, m.is_important, m.has_attachments,
                    ARRAY(SELECT ml.label_id FROM mail.message_labels ml WHERE ml.tenant_id = m.tenant_id AND ml.message_id = m.id),
-                   coalesce((SELECT t.muted FROM mail.threads t WHERE t.id = m.thread_id), false), m.priority, @pin = ANY(m.keywords), m.thread_id
+                   coalesce((SELECT t.muted FROM mail.threads t WHERE t.id = m.thread_id), false), m.priority, @pin = ANY(m.keywords), m.thread_id, m.draft
             FROM mail.messages m
             WHERE m.tenant_id = @t AND m.mailbox_id = @mb AND m.{key} = ANY(@keys) AND m.deleted_at IS NULL AND m.expunged_at IS NULL
-            ORDER BY m.received_at
+            ORDER BY m.received_at, m.id
             """, c))
         {
             cmd.Parameters.AddWithValue("t", access.TenantId);
@@ -463,7 +463,7 @@ public sealed partial class PgMailStore
             {
                 rows.Add((rd.GetGuid(0), rd.GetGuid(1), rd.GetFieldValue<DateTimeOffset>(2), rd.IsDBNull(3) ? null : rd.GetString(3), rd.IsDBNull(4) ? null : rd.GetString(4),
                     rd.IsDBNull(5) ? null : rd.GetString(5), rd.IsDBNull(6) ? null : rd.GetString(6), rd.GetBoolean(7), rd.GetBoolean(8), rd.GetBoolean(9),
-                    rd.GetBoolean(10), rd.GetFieldValue<Guid[]>(11), rd.GetBoolean(12), rd.GetInt16(13), rd.GetBoolean(14), rd.GetGuid(15)));
+                    rd.GetBoolean(10), rd.GetFieldValue<Guid[]>(11), rd.GetBoolean(12), rd.GetInt16(13), rd.GetBoolean(14), rd.GetGuid(15), rd.GetBoolean(16)));
             }
         }
 
@@ -486,8 +486,11 @@ public sealed partial class PgMailStore
 
         // What a row shows comes from the messages its list is about: not from the spam and the deleted mail of the same conversation, or a
         // stranger's answer in Spam gave the conversation in the Inbox its subject and first lines (BUG-630).
-        var bins = await db.Labels.IgnoreQueryFilters().AsNoTracking()
-            .Where(l => l.TenantId == access.TenantId && l.MailboxId == access.MailboxId && HiddenFromAllMail.Contains(l.SystemKey)).Select(l => l.Id).ToListAsync(ct);
+        var special = await db.Labels.IgnoreQueryFilters().AsNoTracking()
+            .Where(l => l.TenantId == access.TenantId && l.MailboxId == access.MailboxId && (HiddenFromAllMail.Contains(l.SystemKey) || l.SystemKey == SystemLabels.Drafts))
+            .Select(l => new { l.Id, l.SystemKey }).ToListAsync(ct);
+        var bins = special.Where(l => l.SystemKey != SystemLabels.Drafts).Select(l => l.Id).ToList();
+        var drafts = q.View != MailView.Label ? null : special.FirstOrDefault(l => l.SystemKey == SystemLabels.Drafts && l.Id == q.LabelId)?.Id;
         var bin = q.View == MailView.Label && q.LabelId is { } listed && bins.Contains(listed) ? q.LabelId : null;
         foreach (var all in rows.GroupBy(r => r.Key))
         {
@@ -498,12 +501,19 @@ public sealed partial class PgMailStore
             }
 
             var latest = g[^1];
+            // The message the row stands for: what one answers, forwards or opens. Not one's own unfinished answer, except in Drafts, which opens it.
+            var named = g.FindLast(r => drafts is { } d ? r.Labels.Contains(d) : !r.Draft);
+            if (named.Id == Guid.Empty)
+            {
+                named = latest;
+            }
+
             var participants = g.Where(r => r.FromAddr is not null)
                 .GroupBy(r => r.FromAddr!, StringComparer.OrdinalIgnoreCase)
                 .Select(p => new Participant(p.Last().FromName, p.Key, p.Any(r => !r.Seen)))
                 .ToList();
             result[all.Key] = new ConversationSummary(
-                latest.Thread, latest.Id, latest.At, latest.Subject, latest.Snippet, participants, g.Count, g.Count(r => !r.Seen),
+                latest.Thread, named.Id, latest.At, latest.Subject, latest.Snippet, participants, g.Count, g.Count(r => !r.Seen),
                 g.Any(r => r.Flagged), g.Any(r => r.Important), g.Any(r => r.HasAtt),
                 g.SelectMany(r => names.GetValueOrDefault(r.Id) ?? []).Distinct().Take(5).ToList(),
                 all.SelectMany(r => r.Labels).Distinct().ToList(), latest.Muted,

@@ -133,6 +133,14 @@ public class ReadReceiptTests
     }
 
     [Fact]
+    public void Times_in_english_mail_have_plain_spaces()
+    {
+        // The server's ICU puts a narrow no-break space (U+202F) before "AM", which a search for the typed text does not find.
+        var bytes = MdnBuilder.Build(Input() with { Culture = CultureInfo.GetCultureInfo("en-US") });
+        MimeMessage.Parse(bytes).Root.Children[0].ReadText(new MemoryStream(bytes)).Should().Contain("was read on 11/28/2026 10:30 AM.");
+    }
+
+    [Fact]
     public void Mdn_repeats_the_original_recipient_the_mx_recorded()
     {
         var bytes = MdnBuilder.Build(Input() with { OriginalRecipient = "rfc822;sales@bluemail.test" });

@@ -64,6 +64,24 @@ public class AuthenticationResultsTests
             "Authentication-Results: mx.bluemail.test; this is the body\r\n");
     }
 
+    /// <summary>"mx.bluemail\.test" in quotes is our name too (RFC 5322 3.2.4): read the same way.</summary>
+    [Theory]
+    [InlineData("\"mx.bluemail\\.test\"")]
+    [InlineData("\"\\m\\x.bluemail.test\"")]
+    public async Task Our_name_in_quotes_with_escaped_letters_is_forged_too(string id)
+    {
+        var (text, removed) = await CopyAsync($"Authentication-Results: {id}; dmarc=pass\r\nFrom: a@b.test\r\n\r\nbody\r\n");
+        removed.Should().Be(1);
+        text.Should().Be("From: a@b.test\r\n\r\nbody\r\n");
+    }
+
+    [Theory]
+    [InlineData("\"mx.bluemail.test\\\"\"")]
+    [InlineData("\"mx.bluemail.test\\")]
+    [InlineData("\"other.test")]
+    public async Task Another_name_in_quotes_stays(string id) =>
+        (await CopyAsync($"Authentication-Results: {id}")).Removed.Should().Be(0);
+
     [Theory]
     [InlineData(1)]
     [InlineData(7)]

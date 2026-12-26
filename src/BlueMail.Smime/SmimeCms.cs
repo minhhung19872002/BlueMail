@@ -324,12 +324,25 @@ public static class SmimeCms
     private static async Task VerifyAsync(SignedCms cms, SmimeTrust trust, string? sender, List<SmimeSignature> signatures, List<X509Certificate2> certificates,
         CancellationToken ct)
     {
-        if (cms.SignerInfos.Count > MaxSigners || cms.Certificates.Count > MaxCertificates)
+        X509Certificate2Collection carried;
+        try
+        {
+            carried = cms.Certificates;
+        }
+        catch (Exception e) when (e is ArgumentException or CryptographicException)
+        {
+            // On Linux one certificate that OpenSSL cannot read (Windows lists it) makes .NET refuse them all: the signature is bad,
+            // the message can still be read.
+            signatures.Add(new SmimeSignature(SmimeSignatureStatus.Invalid, null, null, [], "certificate_unreadable"));
+            return;
+        }
+
+        if (cms.SignerInfos.Count > MaxSigners || carried.Count > MaxCertificates)
         {
             throw new CryptographicException("Too many signers or certificates.");
         }
 
-        certificates.AddRange(cms.Certificates.Where(c => certificates.All(x => x.Thumbprint != c.Thumbprint)));
+        certificates.AddRange(carried.Where(c => certificates.All(x => x.Thumbprint != c.Thumbprint)));
         if (cms.SignerInfos.Count == 0)
         {
             signatures.Add(new SmimeSignature(SmimeSignatureStatus.Invalid, null, null, [], "no_signer"));
@@ -340,7 +353,7 @@ public static class SmimeCms
         {
             try
             {
-                signatures.Add(await VerifySignerAsync(si, cms.Certificates, trust, sender, ct));
+                signatures.Add(await VerifySignerAsync(si, carried, trust, sender, ct));
             }
             catch (Exception e) when (e is ArgumentException or CryptographicException)
             {

@@ -18,7 +18,7 @@ public sealed class HeaderField(string name, byte[] rawValue)
     {
         var text = Charsets.IsAscii(RawValue) || Charsets.IsValidUtf8(RawValue)
             ? Encoding.UTF8.GetString(RawValue)
-            : (Charsets.GetEncoding(fallbackCharset) ?? Charsets.Latin1Fallback).GetString(RawValue);
+            : (Charsets.ForReading(fallbackCharset) ?? Charsets.Latin1Fallback).GetString(RawValue);
         return Unfold(text);
     }
 

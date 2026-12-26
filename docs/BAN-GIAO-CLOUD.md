@@ -4,10 +4,9 @@
 
 ## Trạng thái
 - **Production:** mã đến BUG-757 (`9c450e2`), triển khai ngày 2026-12-26. Mọi thứ sau đó **chưa triển khai**.
-- **`main`:** thêm BUG-760 đến BUG-885, chỉ web. 460/460 phép thử web và kiểm kiểu xanh. Số lỗi kế tiếp: BUG-886.
-- **`wip/cloud-mail-libs`** (`52b57d9`): `main` cộng toàn bộ phần sửa máy chủ, gồm BUG-758, BUG-759 và 128 mục trong `docs/18-sua-may-chu-cloud.md` của nhánh.
-  **Chưa vào `main`**, vì chưa kiểm với gói `BlueID.AspNetCore` thật. Các mục này chưa có số lỗi: cấp số khi đưa vào `main`.
-- `wip/cloud-handoff`: nhánh cũ, đã nằm trong nhánh trên; không dùng nữa.
+- **`main`:** BUG-758 đến BUG-1013: web và toàn bộ phần sửa máy chủ (danh sách ở `docs/18-sua-may-chu-cloud.md`). Chủ dự án quyết định gộp phần máy chủ
+  **trước khi kiểm với gói `BlueID.AspNetCore` thật**: làm xong các bước 1 đến 3 ở mục "Việc tiếp theo" rồi mới triển khai. Số lỗi kế tiếp: BUG-1014.
+- `wip/cloud-mail-libs` và `wip/cloud-handoff`: đã nằm trong `main`; không dùng nữa.
 
 ## Kết quả thử trên máy cloud
 Máy cloud không có `GITHUB_PACKAGES_TOKEN`. Phần máy chủ build và thử với một gói BlueID thay thế tạm, không có trong repo.
@@ -26,10 +25,10 @@ Máy cloud không có `GITHUB_PACKAGES_TOKEN`. Phần máy chủ build và thử
 **Chưa kiểm:** gói BlueID thật, BlueID thật, các script `dev-phase*-check.sh`, Outlook và điện thoại thật, trình đọc màn hình.
 
 ## Việc tiếp theo, trên máy có BlueID dev
-1. Lấy `wip/cloud-mail-libs`, đặt `GITHUB_PACKAGES_TOKEN`, build, chạy đủ bộ đơn vị và tích hợp với gói thật.
+1. Trên `main`, đặt `GITHUB_PACKAGES_TOKEN`, build, chạy đủ bộ đơn vị và tích hợp với gói thật.
 2. Build lại các container mail, rồi `sh scripts/dev-phase11-check.sh` (imaptest phải giữ 0/460), `dev-phase3`, `6`, `7`, `12`, rồi bộ interop.
 3. e2e với BlueID thật, cả máy tính và điện thoại. Nhiều tên nút cho trình đọc màn hình và định dạng ngày đã đổi (BUG-869, BUG-876), nên vài phép thử có thể phải sửa theo.
-4. Xanh hết thì cấp số lỗi, gộp vào `main`, rồi triển khai theo `docs/14-chay-that.md`.
+4. Xanh hết thì triển khai theo `docs/14-chay-that.md`.
 5. **Trước khi triển khai:** sao lưu cơ sở dữ liệu. Có hai bước nâng cấp mới: `ScrubExpungedMessagesRest` xoá dữ liệu còn sót của thư đã xoá vĩnh viễn (không hoàn lại được), `LabelChangesAddedIndex` tạo một chỉ mục và
    khoá ghi `mail.label_changes` trong lúc tạo. Kiểm chuỗi nhật ký kiểm tra ở production (chỉ đọc) xem BUG-758 đã làm hỏng gì chưa; lúc kiểm ngày 2026-12-26 chưa có dòng nào.
 

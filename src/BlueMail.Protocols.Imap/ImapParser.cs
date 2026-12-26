@@ -145,7 +145,8 @@ public sealed class ImapParser
                         return ImapNil.Instance;
                     }
 
-                    return atom.Length <= 18 && atom.All(char.IsAsciiDigit) ? new ImapNumber(long.Parse(atom, System.Globalization.CultureInfo.InvariantCulture)) : new ImapAtom(atom);
+                    // "0123" is a name or a password as well: only text that a number gives back unchanged is a number.
+                    return atom.Length <= 18 && (atom.Length == 1 || atom[0] != '0') && atom.All(char.IsAsciiDigit) ? new ImapNumber(long.Parse(atom, System.Globalization.CultureInfo.InvariantCulture)) : new ImapAtom(atom);
                 }
         }
     }

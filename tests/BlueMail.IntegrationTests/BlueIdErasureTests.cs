@@ -153,6 +153,14 @@ public sealed class BlueIdErasureTests(StackFixture stack)
             await db.SaveChangesAsync();
             // A hold on one message (as compliance.f_recompute_hold_counts would set it).
             await db.Database.ExecuteSqlAsync($"UPDATE mail.messages SET legal_hold_count = 1 WHERE tenant_id = {tenant} AND id = {ids[0]}");
+            // What a read receipt request, an address group, voting buttons and IMAP keywords leave on a message.
+            await db.Database.ExecuteSqlAsync($"""
+                UPDATE mail.messages SET mdn_to = 'an@doitac.test', to_group = 'Nhóm kín', cc_group = 'Nhóm kín', voting_options = ARRAY['Đồng ý'], keywords = ARRAY['kiện']
+                WHERE tenant_id = {tenant} AND mailbox_id = {mailbox}
+                """);
+            await db.Database.ExecuteSqlAsync($"""
+                UPDATE identity.users SET given_name = 'Sofia', family_name = 'Rossi', hour_cycle = 'h23', week_start = 1, manager_sub = 'someone' WHERE id = {user}
+                """);
         }
 
         return (sub, tid, tenant, user, mailbox, ids[0]);
@@ -172,6 +180,8 @@ public sealed class BlueIdErasureTests(StackFixture stack)
         await Until(() => Db(db => db.Contacts.IgnoreQueryFilters().AllAsync(c => c.UserId != user)), "the erasure runs as a background job");
         await Until(() => Db(db => db.Users.IgnoreQueryFilters().AnyAsync(u => u.Id == user && u.Status == UserStatus.Deleted && u.DisplayName == "")),
             "the person's row keeps only its keys");
+        var row = await Db(db => db.Users.IgnoreQueryFilters().AsNoTracking().SingleAsync(u => u.Id == user));
+        new object?[] { row.GivenName, row.FamilyName, row.HourCycle, row.WeekStart, row.ManagerSub }.Should().OnlyContain(v => v == null, "nothing describes the person");
 
         var messages = await Db(db => db.Messages.IgnoreQueryFilters().Where(m => m.TenantId == tenant && m.MailboxId == mailbox)
             .Select(m => new { m.Id, m.DeletedAt, m.ExpungedAt }).ToListAsync());
@@ -181,7 +191,8 @@ public sealed class BlueIdErasureTests(StackFixture stack)
         // Deleted for good is gone from the database too, not only from S3 (BUG-226): what is left serves IMAP and sync only.
         var gone = messages.Where(m => m.Id != held).Select(m => m.Id).ToList();
         var left = await Db(db => db.Database.SqlQuery<string>($"""
-            SELECT concat_ws('|', subject, normalized_subject, from_addr, snippet, search_vector::text, to_addrs::text, mime_structure::text) AS "Value"
+            SELECT concat_ws('|', subject, normalized_subject, from_addr, snippet, search_vector::text, to_addrs::text, mime_structure::text,
+                mdn_to, to_group, cc_group, voting_options::text, CASE WHEN cardinality(keywords) > 0 THEN keywords::text END) AS "Value"
             FROM mail.messages WHERE tenant_id = {tenant} AND id = ANY({gone.ToArray()})
             """).ToListAsync());
         left.Should().HaveCount(2).And.OnlyContain(v => v == "[]|{}", "no subject, sender, snippet, words or file names stay");

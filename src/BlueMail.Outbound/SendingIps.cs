@@ -8,7 +8,11 @@ using Microsoft.EntityFrameworkCore;
 namespace BlueMail.Outbound;
 
 /// <summary>The address a delivery leaves from and the HELO name that goes with it.</summary>
-public sealed record SourceIp(int? Id, IPAddress? Address, string Helo);
+public sealed record SourceIp(int? Id, IPAddress? Address, string Helo)
+{
+    /// <summary>An IPv4 address reaches IPv4 hosts only, an IPv6 address IPv6 hosts.</summary>
+    public bool Reaches(IPAddress destination) => Address is null || Address.AddressFamily == destination.AddressFamily;
+}
 
 /// <summary>
 /// Picks the sending IP for a tenant (PROMPT 2.4): the tenant's pool (or the default pool), only addresses whose PTR
@@ -25,26 +29,29 @@ public sealed class SendingIps(IServiceScopeFactory scopes, DnsClient dns, Outbo
 
     public void Dispose() => _reload.Dispose();
 
-    /// <summary>Null when the pool exists but every address is at its cap or unusable now (try later).</summary>
-    public async Task<SourceIp?> ChooseAsync(Guid tenant, CancellationToken ct)
+    /// <summary>
+    /// The addresses to send from, the best first; the others are for destinations it cannot reach and for when it cannot be used.
+    /// Empty when the pool exists but every address is at its cap or unusable now (try later).
+    /// </summary>
+    public async Task<IReadOnlyList<SourceIp>> ChooseAsync(Guid tenant, CancellationToken ct)
     {
         await LoadAsync(ct);
         if (_ips.Count == 0)
         {
-            return new SourceIp(null, null, options.Helo);
+            return [new SourceIp(null, null, options.Helo)];
         }
 
         var poolId = _tenantPools.GetValueOrDefault(tenant) ?? _pools.FirstOrDefault(p => p.IsDefault)?.Id;
         if (poolId is null)
         {
-            return new SourceIp(null, null, options.Helo); // no pool applies to this tenant: the host's own address
+            return [new SourceIp(null, null, options.Helo)]; // no pool applies to this tenant: the host's own address
         }
 
         var candidates = _ips.Where(i => i.PoolId == poolId && i.Enabled && i.PtrOk != false).ToList();
         if (candidates.Count == 0)
         {
             log.LogWarning("No usable sending IP in pool {Pool} for tenant {Tenant}", poolId, tenant);
-            return null;
+            return [];
         }
 
         var now = options.Clock();
@@ -53,13 +60,13 @@ public sealed class SendingIps(IServiceScopeFactory scopes, DnsClient dns, Outbo
         var db = scope.ServiceProvider.GetRequiredService<BlueMailDbContext>();
         var ids = candidates.Select(c => c.Id).ToList();
         var used = await db.SendingIpDays.AsNoTracking().Where(d => d.Day == today && ids.Contains(d.SendingIpId)).ToDictionaryAsync(d => d.SendingIpId, d => d.Sent, ct);
-        var pick = candidates
+        return candidates
             .Select(c => (Ip: c, Used: used.GetValueOrDefault(c.Id), Cap: WarmupSchedule.CapOn(c.WarmupStartedAt, now)))
             .Where(x => x.Cap is null || x.Used < x.Cap)
             .OrderBy(x => x.Cap is null ? 0 : 1) // warm addresses first, new ones take what is left of their cap
             .ThenBy(x => x.Used)
-            .FirstOrDefault();
-        return pick.Ip is null ? null : new SourceIp(pick.Ip.Id, IPAddress.Parse(pick.Ip.Address), pick.Ip.Helo);
+            .Select(x => new SourceIp(x.Ip.Id, IPAddress.Parse(x.Ip.Address), x.Ip.Helo))
+            .ToList();
     }
 
     /// <summary>Counts messages handed over from an address today (warm-up cap and reporting).</summary>

@@ -32,14 +32,10 @@ public sealed class AwayDecliner(BlueMailDbContext db, PgMailStore store, Calend
         try
         {
             loaded = await invites.LoadAsync(access, messageId, ct);
-            if (loaded is { } l)
-            {
-                await tracker.TrackAsync(access, messageId, l.Event, l.Sender, ct);
-            }
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
-            // Delivery is done; a meeting mail that cannot be read or tracked only misses this housekeeping.
+            // Delivery is done; a meeting mail that cannot be read only misses this housekeeping.
             log.LogError(ex, "Reading the meeting mail {Message} of mailbox {Mailbox} after delivery failed", messageId, mailboxId);
             return;
         }
@@ -47,6 +43,17 @@ public sealed class AwayDecliner(BlueMailDbContext db, PgMailStore store, Calend
         if (loaded is not { } meeting)
         {
             return;
+        }
+
+        try
+        {
+            await tracker.TrackAsync(access, messageId, meeting.Event, meeting.Sender, ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            // Only the tidying up of older meeting mail: the calendar still takes what this one says.
+            db.ChangeTracker.Clear();
+            log.LogError(ex, "Recording the meeting mail {Message} of mailbox {Mailbox} failed", messageId, mailboxId);
         }
 
         try
@@ -84,6 +91,14 @@ public sealed class AwayDecliner(BlueMailDbContext db, PgMailStore store, Calend
         if (v is not { Enabled: true, DeclineInvitations: true, StartAt: { } from, EndAt: { } until } || DateTimeOffset.UtcNow >= until)
         {
             return;
+        }
+
+        if (meeting.Event.AllDay)
+        {
+            // An all-day event is kept as its date at midnight UTC: compared with the period as the person's calendar and clock show it.
+            var zone = await invites.ReaderZoneAsync(access, null, ct);
+            from = new DateTimeOffset(TimeZoneInfo.ConvertTime(from, zone).DateTime, TimeSpan.Zero);
+            until = new DateTimeOffset(TimeZoneInfo.ConvertTime(until, zone).DateTime, TimeSpan.Zero);
         }
 
         if (meeting.Event.Method != "REQUEST" || meeting.Event.Status == "CANCELLED" || meeting.Event.Start >= until || meeting.Event.Start < from)

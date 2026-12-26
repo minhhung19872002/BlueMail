@@ -184,4 +184,34 @@ public sealed class AggregateReportParserTests
         var xml = DmarcXml.Replace("<begin>1795392000</begin><end>1795478399</end>", range, StringComparison.Ordinal);
         AggregateReportParser.Parse(Mail("application/xml", "r.xml", Encoding.UTF8.GetBytes(xml))).Should().BeEmpty();
     }
+
+    [Theory]
+    [InlineData("9223372036854775807")]
+    [InlineData("-5")]
+    public void A_count_no_server_can_have_gives_no_report(string count)
+    {
+        // Two of the largest numbers in one report: the sum of the admin's report overflowed, an error for as long as they are kept.
+        var xml = DmarcXml.Replace("<count>12</count>", $"<count>{count}</count>", StringComparison.Ordinal);
+        xml.Should().Contain(count);
+        AggregateReportParser.Parse(Mail("application/xml", "r.xml", Encoding.UTF8.GetBytes(xml))).Should().BeEmpty();
+        foreach (var number in new[] { "5326", "303" })
+        {
+            var tls = TlsJson.Replace("count\": " + number, "count\": " + count, StringComparison.Ordinal);
+            tls.Should().Contain(count);
+            AggregateReportParser.Parse(Mail("application/tlsrpt+json", "r.json", Encoding.UTF8.GetBytes(tls))).Should().BeEmpty();
+        }
+    }
+
+    [Fact]
+    public void A_tls_report_with_local_times_is_read_in_utc_and_one_without_a_time_is_dropped()
+    {
+        // PostgreSQL takes only UTC here: storing failed and the sender was told to try again, for days.
+        var local = TlsJson.Replace("2026-11-22T00:00:00Z", "2026-11-22T07:00:00+07:00", StringComparison.Ordinal);
+        var r = AggregateReportParser.Parse(Mail("application/tlsrpt+json", "r.json", Encoding.UTF8.GetBytes(local))).Should().ContainSingle().Subject;
+        r.BeginAt.Offset.Should().Be(TimeSpan.Zero);
+        r.BeginAt.Should().Be(new DateTimeOffset(2026, 11, 22, 0, 0, 0, TimeSpan.Zero));
+
+        var none = TlsJson.Replace("\"2026-11-22T00:00:00Z\"", "null", StringComparison.Ordinal);
+        AggregateReportParser.Parse(Mail("application/tlsrpt+json", "r.json", Encoding.UTF8.GetBytes(none))).Should().BeEmpty();
+    }
 }

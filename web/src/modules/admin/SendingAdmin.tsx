@@ -95,7 +95,7 @@ function PoolModal({ pool, onClose, onSaved, onError }: { pool: Partial<IpPool>;
         <Form.Item name="kind" label={t("admin.sending.poolKind")}>
           <Select options={["TRIAL", "SHARED", "DEDICATED"].map((k) => ({ value: k, label: t(`admin.sending.kind.${k}`) }))} />
         </Form.Item>
-        <Form.Item name="isDefault" valuePropName="checked"><Checkbox>{t("admin.sending.makeDefault")}</Checkbox></Form.Item>
+        <Form.Item name="isDefault" valuePropName="checked"><Checkbox disabled={pool.isDefault === true}>{t("admin.sending.makeDefault")}</Checkbox></Form.Item>
       </Form>
     </Modal>
   );

@@ -391,6 +391,28 @@ public class MailReadingApiTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task The_row_of_a_conversation_names_the_draft_only_in_drafts()
+    {
+        // "Reply" in the list answered the person's own unfinished draft, and Drafts opened the mail that came after it.
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        const string me = "thao@bluemail.test";
+        using var api = await Client(me);
+        async Task<Guid> Named(string key) => (await Data(await api.GetAsync($"/api/v1/mail/conversations?labelId={await LabelId(api, key)}&limit=100"))).GetProperty("items")
+            .EnumerateArray().Should().ContainSingle(c => c.GetProperty("subject").GetString()!.Contains(tag)).Which.GetProperty("latestMessageId").GetGuid();
+        var first = await Deliver(me, $"From: a@doitac.test\nTo: {me}\nSubject: plan {tag}\nMessage-ID: <k1{tag}@t>\n\nfirst\n");
+        var reply = await Data(await api.GetAsync($"/api/v1/mail/compose/from-message/{first.MessageId}?mode=reply"));
+        var draft = (await Data(await api.PostAsJsonAsync("/api/v1/mail/drafts", new { state = reply }))).GetProperty("messageId").GetGuid();
+        (await Db(db => db.Messages.IgnoreQueryFilters().Where(m => m.Id == draft).Select(m => m.ThreadId).SingleAsync())).Should().Be(first.ThreadId, "one conversation");
+        (await Named(SystemLabels.Inbox)).Should().Be(first.MessageId);
+        (await Named(SystemLabels.Drafts)).Should().Be(draft);
+
+        var later = await Deliver(me, $"From: a@doitac.test\nTo: {me}\nSubject: Re: plan {tag}\nMessage-ID: <k2{tag}@t>\nIn-Reply-To: <k1{tag}@t>\n\nlater\n");
+        later.ThreadId.Should().Be(first.ThreadId);
+        (await Named(SystemLabels.Inbox)).Should().Be(later.MessageId);
+        (await Named(SystemLabels.Drafts)).Should().Be(draft);
+    }
+
+    [Fact]
     public async Task A_thread_view_lists_a_bounded_number_of_attachments_per_message()
     {
         // BUG-377: every attachment row of every message was loaded and listed: a stranger's message of 10 000 tiny parts, in a

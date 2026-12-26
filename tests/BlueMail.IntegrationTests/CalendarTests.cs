@@ -1073,6 +1073,40 @@ public class CalendarTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task A_meeting_a_guest_marked_private_stays_private_when_the_organizer_changes_it()
+    {
+        // The organizer's next version made it public again: everybody the guest shares the calendar with read it.
+        using var lucas = await Client("lucas@acme.test");
+        using var sofia = await Client("sofia@acme.test");
+        using var tomas = await Client("tomas@acme.test");
+        var sofiaId = (await Data(await sofia.GetAsync("/api/v1/me"))).GetProperty("id").GetGuid();
+        var title = "Quiet " + Guid.NewGuid().ToString("N")[..8];
+        var start = new DateTimeOffset(2027, 4, 13, 9, 0, 0, TimeSpan.Zero);
+        object Body(string location, bool hidden = false) => new
+        {
+            summary = title, location, start, end = start.AddHours(1), allDay = false, timeZone = "UTC", attendees = new[] { new { name = "Sofia", address = "sofia@acme.test" } }, @private = hidden,
+        };
+        async Task<JsonElement> Mine() => (await Data(await sofia.GetAsync(Range(start.AddDays(-1), start.AddDays(1))))).EnumerateArray().Single(e => e.GetProperty("summary").GetString() == title);
+        var id = (await Data(await lucas.PostAsJsonAsync("/api/v1/calendar/events", Body("Room 1")))).GetProperty("id").GetGuid();
+        await Data(await sofia.PostAsJsonAsync($"/api/v1/mail/messages/{await LatestMessage(sofia, "Invitation: " + title)}/invite/respond", new { response = "ACCEPTED", sendReply = false }));
+        (await Mine()).GetProperty("private").GetBoolean().Should().BeFalse();
+        await Data(await sofia.PutAsJsonAsync($"/api/v1/calendar/events/{(await Mine()).GetProperty("id").GetGuid()}", Body("Room 1", hidden: true)));
+
+        await Data(await lucas.PutAsJsonAsync($"/api/v1/calendar/events/{id}", Body("Room 2")));
+        (await Mine()).GetProperty("location").GetString().Should().Be("Room 2");
+        (await Mine()).GetProperty("private").GetBoolean().Should().BeTrue();
+        await Data(await sofia.PutAsJsonAsync("/api/v1/calendar/shares", new { email = "tomas@acme.test", permission = "VIEW" }));
+        try
+        {
+            (await (await tomas.GetAsync(Range(start.AddDays(-1), start.AddDays(1)) + $"&owner={sofiaId}")).Content.ReadAsStringAsync()).Should().NotContain(title).And.NotContain("Room 2");
+        }
+        finally
+        {
+            await Data(await sofia.PutAsJsonAsync("/api/v1/calendar/shares", new { email = "tomas@acme.test", permission = "NONE" }));
+        }
+    }
+
+    [Fact]
     public async Task A_guest_proposes_a_new_time_and_the_organizer_accepts_it()
     {
         using var lucas = await Client("lucas@acme.test");
@@ -1528,6 +1562,36 @@ public class CalendarTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task A_guest_or_organizer_who_cannot_get_the_mail_is_named_to_the_one_who_sent_it()
+    {
+        using var lucas = await Client("lucas@acme.test");
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        var gone = $"nobody-{tag}@acme.test"; // our domain, nobody there: the meeting was saved and no one was told
+        var start = new DateTimeOffset(2027, 11, 2, 9, 0, 0, TimeSpan.Zero);
+        var id = (await Data(await lucas.PostAsJsonAsync("/api/v1/calendar/events", new
+        {
+            summary = "Gone " + tag, start, end = start.AddHours(1), allDay = false, timeZone = "UTC",
+            attendees = new[] { new { name = (string?)null, address = "sofia@acme.test" }, new { name = (string?)null, address = gone } },
+        }))).GetProperty("id").GetGuid();
+        async Task<string> Notice()
+        {
+            var notice = await LatestMessage(lucas, "Delivery Status Notification (Failure)");
+            return await (await lucas.GetAsync($"/api/v1/mail/messages/{notice}/original")).Content.ReadAsStringAsync();
+        }
+
+        (await Notice()).Should().Contain(gone).And.Contain("5.1.1").And.NotContain("sofia@acme.test");
+
+        // A guest who brings somebody: the organizer who left does not hear of it, and the guest is told so.
+        await using var scope = stack.ApiScope();
+        var db = scope.ServiceProvider.GetRequiredService<BlueMailDbContext>();
+        var left = $"left-{tag}@acme.test";
+        await db.CalendarItems.IgnoreQueryFilters().Where(x => x.Id == id)
+            .ExecuteUpdateAsync(x => x.SetProperty(e => e.IsOrganizer, false).SetProperty(e => e.OrganizerEmail, left));
+        await Data(await lucas.PostAsJsonAsync($"/api/v1/calendar/events/{id}/forward", new { addresses = new[] { "jonas@acme.test" } }));
+        (await Notice()).Should().Contain(left).And.NotContain(gone);
+    }
+
+    [Fact]
     public async Task Forwarding_a_meeting_as_a_guest_invites_them_and_tells_the_organizer()
     {
         using var lucas = await Client("lucas@acme.test");
@@ -1655,6 +1719,46 @@ public class CalendarTests(StackFixture stack)
         {
             await olivia.PutAsJsonAsync("/api/v1/mail/vacation", new { enabled = false, subject = "", html = "" });
         }
+    }
+
+    [Fact]
+    public async Task All_day_invitations_are_declined_by_the_days_of_the_away_period_where_the_person_is()
+    {
+        // The day was taken as midnight UTC: in New York the day one is back was declined, and the first day away was not.
+        Guid tenant;
+        await using (var scope = stack.ApiScope())
+        {
+            tenant = await scope.ServiceProvider.GetRequiredService<BlueMailDbContext>().Users.IgnoreQueryFilters()
+                .Where(u => u.PrimaryEmail == "lucas@acme.test").Select(u => u.TenantId).SingleAsync();
+        }
+
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        var email = $"west-{tag}@acme.test";
+        var sub = await stack.SignInNewPersonAsync(tenant, email);
+        using var guest = stack.BlueIdClient(stack.BlueId.UserToken(sub.ToString(), tenant.ToString(), email, licenses: ["mail.standard"]));
+        using var lucas = await Client("lucas@acme.test");
+        (await guest.PutAsJsonAsync("/api/v1/me/profile", new { locale = "en", timeZone = "America/New_York" })).EnsureSuccessStatusCode();
+        var zone = TimeZoneInfo.FindSystemTimeZoneById("America/New_York");
+        var first = DateTime.SpecifyKind(DateTimeOffset.UtcNow.Date.AddDays(10), DateTimeKind.Unspecified);
+        var back = first.AddDays(5);
+        (await guest.PutAsJsonAsync("/api/v1/mail/vacation", new
+        {
+            enabled = true, startAt = new DateTimeOffset(first, zone.GetUtcOffset(first)), endAt = new DateTimeOffset(back, zone.GetUtcOffset(back)), subject = "Away",
+            html = "<p>Away</p>", onlyContacts = false, onlyOrganization = false, declineInvitations = true,
+        })).EnsureSuccessStatusCode();
+        async Task Invite(string title, DateTime day, string? recurrenceRule = null) => await Data(await lucas.PostAsJsonAsync("/api/v1/calendar/events", new
+        {
+            summary = $"{title} {tag}", start = new DateTimeOffset(day, TimeSpan.Zero), end = new DateTimeOffset(day.AddDays(1), TimeSpan.Zero), allDay = true, timeZone = "UTC", recurrenceRule,
+            attendees = new[] { new { name = "West", address = email } },
+        }));
+        await Invite("First", first);
+        await Invite("Last", back.AddDays(-1));
+        await Invite("Back", back);
+        await Invite("Until back", back.AddDays(-1), "FREQ=DAILY;COUNT=2");
+        await Invite("Before", first.AddDays(-1));
+
+        (await Data(await lucas.GetAsync("/api/v1/mail/conversations?view=all&limit=100"))).GetProperty("items").EnumerateArray().Select(c => c.GetProperty("subject").GetString()!)
+            .Where(s => s.StartsWith("Declined: ", StringComparison.Ordinal) && s.Contains(tag)).Should().BeEquivalentTo($"Declined: First {tag}", $"Declined: Last {tag}");
     }
 
     [Fact]
@@ -2034,6 +2138,40 @@ public class CalendarTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task A_cancellation_that_cannot_be_recorded_still_reaches_the_calendar()
+    {
+        // The record is only for tidying up old invitations; when it failed, the meeting stayed in the calendar.
+        using var lucas = await Client("lucas@acme.test");
+        using var priya = await Client("priya@acme.test");
+        var title = "Unrecorded " + Guid.NewGuid().ToString("N")[..8];
+        var start = new DateTimeOffset(2027, 4, 20, 9, 0, 0, TimeSpan.Zero);
+        var id = (await Data(await lucas.PostAsJsonAsync("/api/v1/calendar/events", new
+        {
+            summary = title, start, end = start.AddHours(1), allDay = false, timeZone = "UTC", attendees = new[] { new { name = "Priya", address = "priya@acme.test" } },
+        }))).GetProperty("id").GetGuid();
+        await Data(await priya.PostAsJsonAsync($"/api/v1/mail/messages/{await LatestMessage(priya, "Invitation: " + title)}/invite/respond", new { response = "ACCEPTED", sendReply = false }));
+        await using var scope = stack.ApiScope();
+        var db = scope.ServiceProvider.GetRequiredService<BlueMailDbContext>();
+        var mine = db.CalendarItems.IgnoreQueryFilters().AsNoTracking().Where(x => x.Summary == title && !x.IsOrganizer);
+        var mailbox = await db.Mailboxes.IgnoreQueryFilters().Where(m => db.Users.IgnoreQueryFilters().Any(u => u.Id == m.OwnerId && u.PrimaryEmail == "priya@acme.test")).Select(m => m.Id).SingleAsync();
+        (await mine.SingleAsync()).Status.Should().Be("CONFIRMED");
+        await stack.SqlAsync($$"""
+            CREATE FUNCTION mail.refuse_record() RETURNS trigger LANGUAGE plpgsql AS $f$ BEGIN RAISE EXCEPTION 'refused'; END $f$;
+            CREATE TRIGGER refuse_record BEFORE INSERT ON mail.invite_messages FOR EACH ROW WHEN (NEW.mailbox_id = '{{mailbox}}') EXECUTE FUNCTION mail.refuse_record();
+            """);
+        try
+        {
+            await Data(await lucas.DeleteAsync($"/api/v1/calendar/events/{id}"));
+        }
+        finally
+        {
+            await stack.SqlAsync("DROP TRIGGER refuse_record ON mail.invite_messages; DROP FUNCTION mail.refuse_record();");
+        }
+
+        (await mine.SingleAsync()).Status.Should().Be("CANCELLED");
+    }
+
+    [Fact]
     public async Task A_guest_who_deletes_a_meeting_can_tell_its_organizer()
     {
         // BUG-730: it was gone from the guest's calendar and the organizer went on counting on them.
@@ -2294,6 +2432,104 @@ public class CalendarTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task A_meeting_whose_guests_cannot_be_told_past_the_days_sending_limit_stays_as_it_is()
+    {
+        // The change was saved and only its mail refused: a new event was there once more at every click, a deleted meeting was gone
+        // without a word to its guests, a changed one stood in their calendars at the old time.
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        await using var scope = stack.ApiScope();
+        var db = scope.ServiceProvider.GetRequiredService<BlueMailDbContext>();
+        var tenant = await db.Users.IgnoreQueryFilters().Where(u => u.PrimaryEmail == "somchai@bluemail.test").Select(u => u.TenantId).SingleAsync();
+        var me = $"occ-{tag}@bluemail.test";
+        var sub = await stack.SignInNewPersonAsync(tenant, me);
+        using var api = stack.BlueIdClient(stack.BlueId.UserToken(sub.ToString(), tenant.ToString(), me, licenses: ["mail.standard"]));
+        var start = new DateTimeOffset(2027, 8, 2, 9, 0, 0, TimeSpan.Zero);
+        var second = start.AddDays(7);
+        object Body(DateTimeOffset at, string? recurrenceRule, bool updateOnlyChanged, params string[] guests) => new
+        {
+            summary = "Limit " + tag, start = at, end = at.AddHours(1), allDay = false, timeZone = "UTC", recurrenceRule, updateOnlyChanged,
+            attendees = guests.Select(address => new { name = (string?)null, address }),
+        };
+        const string somchai = "somchai@bluemail.test";
+        var person = await db.Users.IgnoreQueryFilters().Where(u => u.PrimaryEmail == me).Select(u => u.Id).SingleAsync();
+        var valkey = scope.ServiceProvider.GetRequiredService<StackExchange.Redis.IConnectionMultiplexer>().GetDatabase();
+        var key = $"bm:sendlimit:person:{DateTime.UtcNow:yyyyMMdd}:{person:N}";
+        Task Left(int recipients) => valkey.StringSetAsync(key, BlueMail.Application.Features.Sending.TenantSendingLimit.MaxRecipientsPerPersonPerDay - recipients, TimeSpan.FromHours(1));
+        async Task<List<DateTimeOffset>> Times() => (await Data(await api.GetAsync(Range(start.AddDays(-1), start.AddDays(20))))).EnumerateArray()
+            .Select(e => e.GetProperty("start").GetDateTimeOffset()).Order().ToList();
+
+        var id = (await Data(await api.PostAsJsonAsync("/api/v1/calendar/events", Body(start, "FREQ=WEEKLY;COUNT=3", false, somchai)))).GetProperty("id").GetGuid();
+        var one = $"/api/v1/calendar/events/{id}?occurrence={Uri.EscapeDataString(second.ToString("O"))}";
+        await Left(0);
+        foreach (var refused in new[]
+                 {
+                     await api.PostAsJsonAsync("/api/v1/calendar/events", Body(start.AddDays(1), null, false, somchai)),
+                     await api.PutAsJsonAsync($"/api/v1/calendar/events/{id}", Body(start.AddHours(2), "FREQ=WEEKLY;COUNT=3", false, somchai)),
+                     await api.PutAsJsonAsync($"/api/v1/calendar/events/{id}", Body(start.AddHours(2), "FREQ=WEEKLY;COUNT=3", false)), // the guest gets a cancellation
+                     await api.PutAsJsonAsync(one, Body(second.AddHours(5), null, false, somchai)),
+                     await api.PutAsJsonAsync(one, Body(second.AddHours(5), null, false)),
+                     await api.PostAsJsonAsync($"/api/v1/calendar/events/{id}/forward", new { addresses = new[] { "mei@bluemail.test" } }),
+                     await api.DeleteAsync(one),
+                     await api.DeleteAsync($"/api/v1/calendar/events/{id}"),
+                 })
+        {
+            refused.StatusCode.Should().Be(HttpStatusCode.TooManyRequests, refused.RequestMessage!.Method + " " + refused.RequestMessage.RequestUri);
+            (await Times()).Should().Equal(start, second, start.AddDays(14));
+        }
+
+        var kept = await db.CalendarItems.IgnoreQueryFilters().AsNoTracking().SingleAsync(x => x.Id == id);
+        (kept.Sequence, Application.Features.Calendar.Calendars.People(kept.Attendees).Select(p => p.Address).Single()).Should().Be((0, somchai));
+        await Data(await api.PostAsJsonAsync("/api/v1/calendar/events", Body(start.AddDays(1), null, false))); // nobody to tell
+
+        // The mail of one change needs as much as is left, or none of it goes; what is known only on the way (here the series' changed
+        // meeting) is told to the organizer.
+        await Left(1);
+        (await api.PutAsJsonAsync(one, Body(second.AddHours(5), null, false, somchai))).StatusCode.Should().Be(HttpStatusCode.TooManyRequests, "the series and the changed meeting");
+        await Left(2);
+        await Data(await api.PutAsJsonAsync(one, Body(second.AddHours(5), null, false, somchai)));
+        await Left(1);
+        await Data(await api.PutAsJsonAsync($"/api/v1/calendar/events/{id}", Body(start, "FREQ=WEEKLY;COUNT=3", true, somchai, "mei@bluemail.test")));
+        var notice = await LatestMessage(api, "Delivery Status Notification (Failure)");
+        (await (await api.GetAsync($"/api/v1/mail/messages/{notice}/original")).Content.ReadAsStringAsync()).Should().Contain("mei@bluemail.test").And.Contain("sending limit").And.NotContain(somchai);
+        await valkey.KeyDeleteAsync(key);
+        await Data(await api.DeleteAsync($"/api/v1/calendar/events/{id}"));
+        (await Times()).Should().Equal(start.AddDays(1));
+    }
+
+    [Fact]
+    public async Task Changes_of_one_meeting_made_at_once_reach_the_guests_under_numbers_of_their_own()
+    {
+        // The number was read, raised and written back: two changes at once went out under one, and guests ignored the second.
+        using var lucas = await Client("lucas@acme.test");
+        var title = "Numbers " + Guid.NewGuid().ToString("N")[..6];
+        var start = new DateTimeOffset(2027, 5, 3, 9, 0, 0, TimeSpan.Zero);
+        object Body(int minutes) => new
+        {
+            summary = title, start = start.AddMinutes(minutes), end = start.AddHours(1), allDay = false, timeZone = "UTC", recurrenceRule = "FREQ=DAILY;COUNT=30", reminderMinutes = (int?)null,
+            attendees = new[] { new { name = (string?)null, address = "sofia@acme.test" } },
+        };
+        var id = (await Data(await lucas.PostAsJsonAsync("/api/v1/calendar/events", Body(0)))).GetProperty("id").GetGuid();
+        for (var round = 0; round < 3; round++)
+        {
+            await Task.WhenAll(Enumerable.Range(1, 6).Select(i => Task.Run(async () =>
+                await Data(i % 3 == 0
+                    ? await lucas.DeleteAsync($"/api/v1/calendar/events/{id}?occurrence={Uri.EscapeDataString(start.AddDays((round * 6) + i).ToString("O"))}")
+                    : await lucas.PutAsJsonAsync($"/api/v1/calendar/events/{id}", Body(0))))));
+        }
+
+        await using var scope = stack.ApiScope();
+        var db = scope.ServiceProvider.GetRequiredService<BlueMailDbContext>();
+        var item = await db.CalendarItems.IgnoreQueryFilters().AsNoTracking().SingleAsync(x => x.Id == id);
+        var sent = await db.InviteMessages.IgnoreQueryFilters().Where(x => x.Uid == item.Uid && x.Method == "REQUEST"
+            && db.Mailboxes.IgnoreQueryFilters().Any(m => m.Id == x.MailboxId && db.Users.IgnoreQueryFilters().Any(u => u.Id == m.OwnerId && u.PrimaryEmail == "sofia@acme.test")))
+            .Select(x => x.Sequence).ToListAsync();
+        sent.Should().BeEquivalentTo(Enumerable.Range(0, 19), "one invitation and 18 changes");
+        item.Sequence.Should().Be(18);
+        item.ExceptionDates.Should().HaveCount(6);
+        await Data(await lucas.DeleteAsync($"/api/v1/calendar/events/{id}"));
+    }
+
+    [Fact]
     public async Task Moving_a_whole_series_keeps_its_deleted_and_changed_meetings_out()
     {
         // BUG-721: they stayed out at the old time of day only: the deleted meeting came back, and the changed one stood there twice.
@@ -2372,6 +2608,38 @@ public class CalendarTests(StackFixture stack)
         // The organizer forwarding the series adds guests too.
         await Data(await lucas.PostAsJsonAsync($"/api/v1/calendar/events/{id}/forward", new { addresses = new[] { "ivan@acme.test" } }));
         (await GuestsOf(title + " moved")).Should().BeEquivalentTo("tomas@acme.test", "ivan@acme.test");
+        await Data(await lucas.DeleteAsync($"/api/v1/calendar/events/{id}"));
+    }
+
+    [Fact]
+    public async Task Changed_meetings_of_a_series_keep_the_version_they_were_sent_with_when_a_guests_mailbox_fails()
+    {
+        // After one failed mail the number of the next meeting was sent but not stored: its next change had the same one, and guests ignored it.
+        using var lucas = await Client("lucas@acme.test");
+        var title = "Versions " + Guid.NewGuid().ToString("N")[..6];
+        var start = new DateTimeOffset(2027, 11, 1, 9, 0, 0, TimeSpan.Zero);
+        object Body(DateTimeOffset at, string? rule, params string[] guests) => new
+        {
+            summary = title, start = at, end = at.AddHours(1), allDay = false, timeZone = "UTC", recurrenceRule = rule, reminderMinutes = (int?)null,
+            attendees = guests.Select(address => new { name = (string?)null, address }),
+        };
+        var id = (await Data(await lucas.PostAsJsonAsync("/api/v1/calendar/events", Body(start, "FREQ=WEEKLY;COUNT=4", "sofia@acme.test")))).GetProperty("id").GetGuid();
+        foreach (var at in new[] { start.AddDays(7), start.AddDays(14) })
+        {
+            await Data(await lucas.PutAsJsonAsync($"/api/v1/calendar/events/{id}?occurrence={Uri.EscapeDataString(at.ToString("O"))}", Body(at.AddHours(3), null, "sofia@acme.test")));
+        }
+
+        await using var scope = stack.ApiScope();
+        var db = scope.ServiceProvider.GetRequiredService<BlueMailDbContext>();
+        var apart = db.CalendarItems.IgnoreQueryFilters().Where(x => x.Summary == title && x.IsOrganizer && x.RecurrenceRule == null).OrderBy(x => x.StartAt).Select(x => x.Sequence);
+        (await apart.ToListAsync()).Should().Equal(0, 0);
+        var mailbox = await db.Mailboxes.IgnoreQueryFilters().Where(m => db.Users.IgnoreQueryFilters().Any(u => u.Id == m.OwnerId && u.PrimaryEmail == "tomas@acme.test")).Select(m => m.Id).SingleAsync();
+        await using (await stack.RefuseWritesAsync(mailbox))
+        {
+            await Data(await lucas.PutAsJsonAsync($"/api/v1/calendar/events/{id}", Body(start, "FREQ=WEEKLY;COUNT=4", "sofia@acme.test", "tomas@acme.test")));
+        }
+
+        (await apart.ToListAsync()).Should().Equal(1, 1);
         await Data(await lucas.DeleteAsync($"/api/v1/calendar/events/{id}"));
     }
 

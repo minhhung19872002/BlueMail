@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Http.Json;
 using System.Text.Json;
 using BlueMail.Infrastructure.Configuration;
 using BlueMail.IntegrationTests.Infrastructure;
@@ -69,6 +70,62 @@ public sealed class BlueIdWebSessionTests(StackFixture stack)
             using var withHeader = new HttpRequestMessage(HttpMethod.Put, "/api/v1/me/settings") { Content = new StringContent("{}", System.Text.Encoding.UTF8, "application/json") };
             withHeader.Headers.Add("X-BlueMail-Csrf", "1");
             (await web.SendAsync(withHeader)).StatusCode.Should().NotBe(HttpStatusCode.Forbidden);
+        }
+    }
+
+    [Fact]
+    public async Task A_web_sign_in_is_the_last_sign_in_administrators_see()
+    {
+        // The Users page said "Last sign-in: Never" for everybody: nothing wrote it, nor the web sign-ins of the person's page.
+        var before = DateTimeOffset.UtcNow.AddSeconds(-5);
+        var (web, who) = await SignInAsync();
+        using (web)
+        {
+            (await web.GetAsync("/api/v1/me")).StatusCode.Should().Be(HttpStatusCode.OK);
+            (await web.GetAsync("/api/v1/me/settings")).StatusCode.Should().Be(HttpStatusCode.OK);
+        }
+
+        using var admin = stack.BlueIdClient(stack.BlueId.UserToken(Guid.NewGuid().ToString(), who.Tid, $"boss-{who.Email}", roles: ["Mail.Admin"]));
+        var id = BlueMail.Infrastructure.Configuration.BlueIdKeys.Of(who.Sub);
+        var user = JsonDocument.Parse(await admin.GetStringAsync($"/api/v1/admin/users/{id}")).RootElement.GetProperty("data");
+        user.GetProperty("lastLoginAt").ValueKind.Should().Be(JsonValueKind.String, "the person has just signed in");
+        user.GetProperty("lastLoginAt").GetDateTimeOffset().Should().BeAfter(before);
+        user.GetProperty("recentLogins").EnumerateArray().Should().ContainSingle("one sign-in, however many requests follow it")
+            .Which.GetProperty("protocol").GetString().Should().Be("WEB");
+    }
+
+    [Fact]
+    public async Task The_background_jobs_pages_work_in_a_browser_that_also_holds_the_web_session()
+    {
+        // The dashboard's own script cannot send the web app's CSRF header: its figures and its buttons (trigger, retry, delete)
+        // were refused in every real browser. Its own check (ticket and same origin) decides there.
+        var (web, who) = await SignInAsync();
+        using (web)
+        {
+            (await web.GetAsync("/api/v1/me")).StatusCode.Should().Be(HttpStatusCode.OK);
+            await using var scope = stack.BlueIdApi.Services.CreateAsyncScope();
+            var id = BlueMail.Infrastructure.Configuration.BlueIdKeys.Of(who.Sub);
+            var stamp = await scope.ServiceProvider.GetRequiredService<BlueMail.Infrastructure.Persistence.BlueMailDbContext>().Users.IgnoreQueryFilters()
+                .Where(u => u.Id == id).Select(u => u.SecurityStamp).SingleAsync();
+            var ticket = BlueMail.Api.Auth.JobsDashboard.Issue(scope.ServiceProvider.GetRequiredService<Microsoft.AspNetCore.DataProtection.IDataProtectionProvider>(),
+                id, Guid.NewGuid(), stamp!, DateTimeOffset.UtcNow);
+
+            async Task<HttpResponseMessage> Post(string? origin, bool withTicket)
+            {
+                using var ask = new HttpRequestMessage(HttpMethod.Post, "/hangfire/stats") { Content = new FormUrlEncodedContent([new("metrics[]", "recurring:count")]) };
+                ask.Headers.Add("Origin", origin);
+                if (withTicket)
+                {
+                    ask.Headers.Add("Cookie", $"{BlueMail.Api.Auth.JobsDashboard.CookieName}={ticket}");
+                }
+
+                return await web.SendAsync(ask);
+            }
+
+            var own = await Post("https://localhost", withTicket: true);
+            own.StatusCode.Should().Be(HttpStatusCode.OK, await own.Content.ReadAsStringAsync());
+            (await Post("https://drive.localhost", withTicket: true)).IsSuccessStatusCode.Should().BeFalse("another app's page");
+            (await Post("https://localhost", withTicket: false)).IsSuccessStatusCode.Should().BeFalse("the web session alone opens nothing");
         }
     }
 
@@ -214,7 +271,9 @@ public sealed class BlueIdWebSessionTests(StackFixture stack)
             {
                 using var refused = await web.GetAsync(path);
                 refused.StatusCode.Should().Be(HttpStatusCode.Forbidden, "signed in at BlueID, but the organisation's mail is suspended (PROMPT 7.1)");
-                (await refused.Content.ReadAsStringAsync()).Should().Contain("tenant_suspended");
+                var problem = await refused.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>();
+                problem.GetProperty("code").GetString().Should().Be("tenant_suspended");
+                problem.GetProperty("title").GetString().Should().Be("Tổ chức này đang bị tạm khoá.", "the web shows this text, and the person's language is Vietnamese");
             }
 
             await Set(BlueMail.Domain.Tenants.TenantStatus.Active);

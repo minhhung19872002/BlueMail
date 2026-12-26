@@ -1,7 +1,5 @@
 using System.Collections.Concurrent;
 using System.Net;
-using System.Security.Cryptography;
-using System.Security.Cryptography.X509Certificates;
 using BlueMail.Infrastructure.Net;
 using BlueMail.Protocols.Smtp;
 using Microsoft.AspNetCore.Connections;
@@ -20,7 +18,7 @@ public sealed class SmtpConnectionHandler(
     IServiceProvider services,
     MxOptions mx,
     MxListenerOptions limits,
-    TlsCertificateSource certificates,
+    ServerCertificate certificates,
     RefusalBudget refusals,
     ILogger<SmtpConnectionHandler> log) : ConnectionHandler
 {
@@ -72,60 +70,6 @@ public sealed class SmtpConnectionHandler(
             Interlocked.Decrement(ref _active);
             PerIp.AddOrUpdate(net, 0, (_, n) => n - 1);
             PerIp.TryRemove(new KeyValuePair<IPAddress, int>(net, 0));
-        }
-    }
-}
-
-/// <summary>
-/// Certificate for STARTTLS: PEM files from BM_TLS_CERT / BM_TLS_KEY, reloaded when they change (Caddy renews them).
-/// Without them a self-signed certificate is generated: opportunistic TLS between MTAs does not validate
-/// certificates (RFC 7435), so encryption still works; MTA-STS needs a real certificate (docs/03).
-/// </summary>
-public sealed class TlsCertificateSource(IConfiguration config, MxOptions mx, ILogger<TlsCertificateSource> log)
-{
-    private readonly Lock _gate = new();
-    private X509Certificate2? _cert;
-    private DateTime _loadedStamp;
-
-    public X509Certificate2? Get()
-    {
-        var certPath = config["BM_TLS_CERT"];
-        var keyPath = config["BM_TLS_KEY"];
-        lock (_gate)
-        {
-            if (!string.IsNullOrEmpty(certPath) && !string.IsNullOrEmpty(keyPath) && File.Exists(certPath) && File.Exists(keyPath))
-            {
-                var stamp = File.GetLastWriteTimeUtc(certPath);
-                if (_cert is null || stamp != _loadedStamp)
-                {
-                    using var pem = X509Certificate2.CreateFromPemFile(certPath, keyPath);
-                    _cert = X509CertificateLoader.LoadPkcs12(pem.Export(X509ContentType.Pkcs12), null); // SslStream on Linux/Windows needs an exportable key
-                    _loadedStamp = stamp;
-                    log.LogInformation("Loaded TLS certificate {Subject}, expires {Expiry}", _cert.Subject, _cert.NotAfter);
-                }
-
-                return _cert;
-            }
-
-            if (_cert is null && !string.IsNullOrEmpty(certPath))
-            {
-                // Set but not readable (a folder of root's, BUG-420): said as such, not as "not set".
-                log.LogError("TLS certificate {Cert} or key {Key} cannot be read: falling back to a self-signed certificate", certPath, keyPath);
-            }
-
-            if (_cert is null)
-            {
-                using var rsa = RSA.Create(2048);
-                var req = new CertificateRequest("CN=" + mx.Hostname, rsa, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
-                var san = new SubjectAlternativeNameBuilder();
-                san.AddDnsName(mx.Hostname);
-                req.CertificateExtensions.Add(san.Build());
-                using var self = req.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddYears(1));
-                _cert = X509CertificateLoader.LoadPkcs12(self.Export(X509ContentType.Pkcs12), null);
-                log.LogWarning("BM_TLS_CERT/BM_TLS_KEY not set: STARTTLS uses a self-signed certificate for {Host}", mx.Hostname);
-            }
-
-            return _cert;
         }
     }
 }

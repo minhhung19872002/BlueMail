@@ -43,9 +43,10 @@ public static class Birthdays
             return null;
         }
 
-        if (v.Length > 10 && v[10] == 'T')
+        var time = v.IndexOf('T', StringComparison.Ordinal);
+        if (time is 8 or 10)
         {
-            v = v[..10]; // a date-time: the date part
+            v = v[..time]; // a date-time ("19850412T000000", "1985-04-12T00:00:00Z"): the date part
         }
 
         var noYear = v.StartsWith("--", StringComparison.Ordinal);
@@ -464,18 +465,18 @@ public static class VCard
         var qpSoftBreak = false;
         foreach (var raw in lines)
         {
-            if ((raw.StartsWith(' ') || raw.StartsWith('\t')) && current.Length > 0)
-            {
-                current.Append(raw, 1, raw.Length - 1);
-                continue;
-            }
-
             if (qpSoftBreak)
             {
                 // vCard 2.1 quoted-printable continues with "=" at the end of a line
                 current.Length--;
                 current.Append(raw);
                 qpSoftBreak = raw.EndsWith('=');
+                continue;
+            }
+
+            if ((raw.StartsWith(' ') || raw.StartsWith('\t')) && current.Length > 0)
+            {
+                current.Append(raw, 1, raw.Length - 1);
                 continue;
             }
 

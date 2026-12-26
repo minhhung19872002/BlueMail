@@ -143,4 +143,28 @@ public sealed class BlueIdSignInTests(StackFixture stack)
         renamed.StatusCode.Should().Be(HttpStatusCode.Conflict);
         (await renamed.Content.ReadAsStringAsync()).Should().Contain("managed_by_blueid");
     }
+
+    [Fact]
+    public async Task Every_refusal_of_the_api_says_its_code_and_reason()
+    {
+        // Some answered with a status alone, or with ASP.NET's own English text and no code.
+        using var user = stack.BlueIdClient(stack.BlueId.UserToken(Guid.NewGuid().ToString(), Guid.NewGuid().ToString(), $"loi-{Guid.NewGuid():N}@acme-port.test"));
+        user.DefaultRequestHeaders.Add("Tus-Resumable", "1.0.0");
+        async Task<(int, string?, string?)> Refused(HttpMethod method, string url, HttpContent? body = null)
+        {
+            using var request = new HttpRequestMessage(method, url) { Content = body };
+            var r = await user.SendAsync(request);
+            r.Content.Headers.ContentType?.MediaType.Should().Be("application/problem+json", url);
+            var p = await r.Content.ReadFromJsonAsync<JsonElement>();
+            return ((int)r.StatusCode, p.TryGetProperty("code", out var c) ? c.GetString() : null, p.GetProperty("title").GetString());
+        }
+
+        (await Refused(HttpMethod.Get, "/api/v1/no-such-thing")).Should().Be((404, "not_found", "Không tìm thấy."));
+        (await Refused(HttpMethod.Put, "/api/v1/me")).Should().Be((405, "method_not_allowed", "Thao tác này không dùng được ở đây."));
+        (await Refused(HttpMethod.Post, "/api/v1/uploads")).Should().Be((400, "bad_request", "Yêu cầu không hợp lệ."));
+        (await Refused(HttpMethod.Patch, "/api/v1/uploads/" + Guid.NewGuid(), new StringContent("x"))).Should()
+            .Be((415, "unsupported_media_type", "Loại nội dung này không được chấp nhận ở đây."));
+        (await Refused(HttpMethod.Post, "/api/v1/confidential/x/open", new StringContent("{\"code\":\"" + new string('1', 100_000) + "\"}", System.Text.Encoding.UTF8, "application/json")))
+            .Should().Be((413, "request_too_large", "Yêu cầu quá lớn."));
+    }
 }

@@ -22,6 +22,9 @@ public sealed record OutboundOptions
     public TimeSpan Lease { get; init; } = TimeSpan.FromMinutes(15);
     public bool UseIpv6 { get; init; }
 
+    /// <summary>A message whose content is on its way when the process stops may take this much longer (less than the host's stop limit).</summary>
+    public TimeSpan StopGrace { get; init; } = TimeSpan.FromSeconds(40);
+
     /// <summary>Relay everything through this host instead of MX (PROMPT 2.4 smarthost), "host:port".</summary>
     public string? Smarthost { get; init; }
 
@@ -38,7 +41,7 @@ public sealed record OutboundOptions
     public Func<DateTimeOffset> Clock { get; init; } = () => DateTimeOffset.UtcNow;
 }
 
-internal sealed record Claimed(long Id, Guid MessageId, Guid TenantId, string Rcpt, string Domain, int Attempts);
+internal sealed record Claimed(long Id, Guid MessageId, Guid TenantId, string Rcpt, string Domain, int Attempts, string? LastMx);
 
 /// <summary>
 /// Delivers the outbound queue (PROMPT 2.4). Recipients are claimed with a lease (UPDATE ... locked_until ...
@@ -54,59 +57,129 @@ public sealed class DeliveryWorker(
     SendingIps sources,
     Verp verp,
     DnssecValidator dnssec,
-    ILogger<DeliveryWorker> log)
+    ILogger<DeliveryWorker> log) : IDisposable
 {
     private readonly ConcurrentDictionary<string, SemaphoreSlim> _domainSlots = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, DateTimeOffset> _domainBackoff = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, Queue<DateTimeOffset>> _domainRate = new(StringComparer.OrdinalIgnoreCase);
     private List<DestinationLimit>? _limits;
 
+    private readonly SemaphoreSlim _turns = new(options.MaxParallelDomains);
+
+    public void Dispose() => _turns.Dispose();
+
     private DateTimeOffset _lastOwed;
+    private Task _owed = Task.CompletedTask;
+    private DateTimeOffset _lastRenewed;
+
+    /// <summary>Recipients claimed and not settled yet, with their domains.</summary>
+    private readonly ConcurrentDictionary<long, string> _held = new();
 
     /// <summary>One pass over due recipients. Returns how many recipients were attempted.</summary>
     public async Task<int> RunOnceAsync(CancellationToken ct)
+    {
+        var (count, done) = await StartAsync(ct);
+        await done;
+        return count;
+    }
+
+    /// <summary>
+    /// Claims due recipients and starts their delivery without waiting for it: <paramref name="ct"/> stops both. One silent server held
+    /// the pass, and with it everyone's mail, for minutes.
+    /// </summary>
+    internal async Task<(int Count, Task Done)> StartAsync(CancellationToken ct)
     {
         await using var scope = scopes.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<BlueMailDbContext>();
         _limits ??= await db.DestinationLimits.AsNoTracking().ToListAsync(ct);
         var now = options.Clock();
-        if (now - _lastOwed >= TimeSpan.FromMinutes(1))
+        await RenewLeasesAsync(db, now, ct);
+        if (now - _lastOwed >= TimeSpan.FromMinutes(1) && _owed.IsCompleted)
         {
             _lastOwed = now;
-            await SendOwedNoticesAsync(ct);
+            _owed = Task.Run(() => SendOwedAsync(ct), CancellationToken.None); // beside the mail: a notice may wait long for memory
         }
 
+        if (_held.Count >= options.BatchSize * 10)
+        {
+            return (0, _owed);
+        }
+
+        // A domain with enough of its mail waiting for a connection here gets no more for now: the others have their turn.
+        var full = _held.Values.GroupBy(d => d, StringComparer.Ordinal).Where(g => g.Count() >= 2 * Math.Max(1, LimitFor(g.Key).MaxConnections)).Select(g => g.Key).ToArray();
         var batch = await db.Database.SqlQuery<ClaimedRow>($"""
             UPDATE mta.outbound_recipients r SET locked_until = {now + options.Lease}
             WHERE r.id IN (
                 SELECT id FROM mta.outbound_recipients
                 WHERE status IN ('QUEUED', 'DEFERRED') AND next_attempt_at <= {now} AND (locked_until IS NULL OR locked_until < {now})
+                    AND domain <> ALL ({full})
                 ORDER BY next_attempt_at
                 LIMIT {options.BatchSize}
                 FOR UPDATE SKIP LOCKED)
-            RETURNING r.id, r.outbound_message_id AS message_id, r.tenant_id, r.rcpt, r.domain, r.attempts -- snake_case: the naming convention applies to SqlQuery types
+            RETURNING r.id, r.outbound_message_id AS message_id, r.tenant_id, r.rcpt, r.domain, r.attempts, r.last_mx -- snake_case: the naming convention applies to SqlQuery types
             """).ToListAsync(ct);
         if (batch.Count == 0)
         {
-            return 0;
+            return (0, _owed);
         }
 
-        var groups = batch.Select(b => new Claimed(b.Id, b.MessageId, b.TenantId, b.Rcpt, b.Domain, b.Attempts))
+        batch.ForEach(b => _held[b.Id] = b.Domain);
+
+        var groups = batch.Select(b => new Claimed(b.Id, b.MessageId, b.TenantId, b.Rcpt, b.Domain, b.Attempts, b.LastMx))
             .GroupBy(c => (c.MessageId, c.Domain)).ToList();
-        await Parallel.ForEachAsync(groups, new ParallelOptions { MaxDegreeOfParallelism = options.MaxParallelDomains, CancellationToken = ct },
-            async (g, token) =>
-            {
-                try
-                {
-                    await DeliverGroupAsync(g.Key.MessageId, g.Key.Domain, g.ToList(), token);
-                }
-                catch (Exception e) when (e is not OperationCanceledException || !token.IsCancellationRequested)
-                {
-                    log.LogError(e, "Delivery of {Message} to {Domain} failed unexpectedly", g.Key.MessageId, g.Key.Domain);
-                    await CountFailureAsync(g.Key.MessageId, g.ToList(), token);
-                }
-            });
-        return batch.Count;
+        return (batch.Count, Task.WhenAll([_owed, .. groups.ConvertAll(g => Task.Run(() => DeliverClaimedAsync(g.Key.MessageId, g.Key.Domain, g.ToList(), ct), CancellationToken.None))]));
+    }
+
+    private async Task SendOwedAsync(CancellationToken ct)
+    {
+        try
+        {
+            await SendOwedNoticesAsync(ct);
+        }
+        catch (Exception e) when (e is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            log.LogError(e, "Failure notices still owed could not be sent; trying again in a minute");
+        }
+    }
+
+    private async Task DeliverClaimedAsync(Guid messageId, string domain, List<Claimed> rcpts, CancellationToken ct)
+    {
+        try
+        {
+            await DeliverGroupAsync(messageId, domain, rcpts, ct);
+        }
+        catch (Exception e) when (e is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            log.LogError(e, "Delivery of {Message} to {Domain} failed unexpectedly", messageId, domain);
+            await CountFailureAsync(messageId, rcpts, ct);
+        }
+        finally
+        {
+            rcpts.ForEach(r => _held.TryRemove(r.Id, out _));
+        }
+    }
+
+    /// <summary>
+    /// What is still being delivered, or waits for its turn, stays ours: servers may take longer over a message than a lease lasts, and
+    /// another worker (this one too) would send it a second time.
+    /// </summary>
+    private async Task RenewLeasesAsync(BlueMailDbContext db, DateTimeOffset now, CancellationToken ct)
+    {
+        if (now - _lastRenewed < options.Lease / 5)
+        {
+            return;
+        }
+
+        var ids = _held.Keys.ToArray();
+        if (ids.Length > 0)
+        {
+            await db.Database.ExecuteSqlInterpolatedAsync($"""
+                UPDATE mta.outbound_recipients SET locked_until = {now + options.Lease}
+                WHERE id = ANY ({ids}) AND status IN ('QUEUED', 'DEFERRED') AND locked_until IS NOT NULL
+                """, ct);
+        }
+
+        _lastRenewed = now;
     }
 
     /// <summary>
@@ -138,7 +211,7 @@ public sealed class DeliveryWorker(
         return rcpts.FindAll(r => open.Contains(r.Id));
     }
 
-    private sealed record ClaimedRow(long Id, Guid MessageId, Guid TenantId, string Rcpt, string Domain, int Attempts);
+    private sealed record ClaimedRow(long Id, Guid MessageId, Guid TenantId, string Rcpt, string Domain, int Attempts, string? LastMx);
 
     private DestinationLimit LimitFor(string domain)
     {
@@ -218,10 +291,63 @@ public sealed class DeliveryWorker(
 
     private async Task DeliverGroupAsync(Guid messageId, string domain, List<Claimed> rcpts, CancellationToken ct)
     {
+        // The domain's connection first: mail that waits for a slow server takes none of the turns the others share.
+        var slot = _domainSlots.GetOrAdd(domain, d => new SemaphoreSlim(Math.Max(1, LimitFor(d).MaxConnections)));
+        await WaitAsync(slot, rcpts, ct);
+        try
+        {
+            await WaitAsync(_turns, rcpts, ct);
+            try
+            {
+                await DeliverInTurnAsync(messageId, domain, rcpts, ct);
+            }
+            finally
+            {
+                _turns.Release();
+            }
+        }
+        finally
+        {
+            slot.Release();
+        }
+    }
+
+    /// <summary>Waits for a turn. At a stop the recipients are free at once: nothing was begun, and their lease made them wait after the restart.</summary>
+    private async Task WaitAsync(SemaphoreSlim turn, List<Claimed> rcpts, CancellationToken ct)
+    {
+        try
+        {
+            await turn.WaitAsync(ct);
+        }
+        catch (OperationCanceledException)
+        {
+            await using var scope = scopes.CreateAsyncScope();
+            var ids = rcpts.ConvertAll(r => r.Id);
+            await scope.ServiceProvider.GetRequiredService<BlueMailDbContext>().OutboundRecipients.IgnoreQueryFilters()
+                .Where(r => ids.Contains(r.Id) && (r.Status == RecipientDeliveryStatus.Queued || r.Status == RecipientDeliveryStatus.Deferred))
+                .ExecuteUpdateAsync(r => r.SetProperty(x => x.LockedUntil, (DateTimeOffset?)null), CancellationToken.None);
+            throw;
+        }
+    }
+
+    private async Task DeliverInTurnAsync(Guid messageId, string domain, List<Claimed> rcpts, CancellationToken ct)
+    {
         await using var scope = scopes.CreateAsyncScope();
         var sp = scope.ServiceProvider;
         var db = sp.GetRequiredService<BlueMailDbContext>();
+        rcpts = await UnrecordedAsync(db, rcpts, ct); // the wait for the turn may have been long: an administrator cancelled some meanwhile
+        if (rcpts.Count == 0)
+        {
+            return;
+        }
+
         var msg = await db.OutboundMessages.AsNoTracking().IgnoreQueryFilters().FirstAsync(m => m.Id == messageId, ct);
+
+        rcpts = await DeliverHereAsync(sp, msg, rcpts, ct);
+        if (rcpts.Count == 0)
+        {
+            return;
+        }
 
         if (_domainBackoff.TryGetValue(domain, out var until) && until > options.Clock())
         {
@@ -239,8 +365,8 @@ public sealed class DeliveryWorker(
             return;
         }
 
-        var source = await sources.ChooseAsync(msg.TenantId, ct);
-        if (source is null)
+        var from = await sources.ChooseAsync(msg.TenantId, ct);
+        if (from.Count == 0)
         {
             // Every address of the pool is at its warm-up cap (or unusable): not an attempt, try again later.
             await db.OutboundRecipients.IgnoreQueryFilters().Where(r => rcpts.Select(x => x.Id).Contains(r.Id))
@@ -248,59 +374,97 @@ public sealed class DeliveryWorker(
             return;
         }
 
-        var slot = _domainSlots.GetOrAdd(domain, _ => new SemaphoreSlim(Math.Max(1, limit.MaxConnections)));
-        await slot.WaitAsync(ct);
+        var results = await AttemptAsync(sp, domain, msg, rcpts.Select(r => r.Rcpt).ToList(), from, ct);
+
+        // Stored even when the process stops now: a restart in this moment sent the message again.
         try
         {
-            // Up to MaxParallelDomains copies of one large message at once ran the container out of memory, and after the restart the
-            // same batch did it again: nothing went out (BUG-273).
-            Dictionary<string, Outcome> results;
-            using (await Application.Scanning.MessageMemory.ReserveAsync(msg.Size * 2, ct))
-            {
-                results = await AttemptAsync(domain, msg, await ReadMessageAsync(sp, msg, ct), rcpts.Select(r => r.Rcpt).ToList(), source, ct);
-            }
+            await RecordAsync(sp, msg, rcpts.Select(r => (r, results[r.Rcpt])).ToList(), CancellationToken.None);
+        }
+        catch (Exception e)
+        {
+            // The receiver may have the message: without the outcome it is sent again. Once more, with the reply's codes only (BUG-494).
+            log.LogError(e, "The outcome of {Message} to {Domain} was not stored; storing it without the reply's words", messageId, domain);
+            await using var again = scopes.CreateAsyncScope();
+            var left = await UnrecordedAsync(again.ServiceProvider.GetRequiredService<BlueMailDbContext>(), rcpts, CancellationToken.None);
+            await RecordAsync(again.ServiceProvider, msg, [.. left.Select(r => (r, results[r.Rcpt] with { Response = CodesOf(results[r.Rcpt].Response), Mx = null }))],
+                CancellationToken.None);
+        }
 
+        var handedOver = results.Values.Where(o => o.Status == RecipientDeliveryStatus.Delivered).ToList();
+        if (handedOver.Count > 0 && handedOver[0].SourceId is { } ipId) // one transaction delivers them all
+        {
+            await sources.CountAsync(ipId, handedOver.Count, CancellationToken.None);
+        }
+
+        if (msg.SenderUserId is { } sender && results.Values.Any(o => o.Suppress))
+        {
+            await sp.GetRequiredService<SenderReputation>().EvaluateAsync(msg.TenantId, sender, ct);
+        }
+    }
+
+    /// <summary>
+    /// Mail for our own people that waited for their mailbox (<see cref="Application.Features.Rules.SystemMail.QueueNotReadyAsync"/>).
+    /// Returns the recipients that are somebody else's.
+    /// </summary>
+    private async Task<List<Claimed>> DeliverHereAsync(IServiceProvider sp, OutboundMessage msg, List<Claimed> rcpts, CancellationToken ct)
+    {
+        var host = sp.GetRequiredService<Infrastructure.Configuration.BmSettings>().MailHostname;
+        var ours = rcpts.FindAll(r => host.Equals(r.LastMx, StringComparison.OrdinalIgnoreCase));
+        if (ours.Count == 0)
+        {
+            return rcpts;
+        }
+
+        using var memory = await Application.Scanning.MessageMemory.ReserveAsync(msg.Size * 4, ct); // as a submitted message (BUG-272)
+        var message = await ReadMessageAsync(sp, msg, ct);
+        foreach (var r in ours)
+        {
+            await using var own = scopes.CreateAsyncScope();
+            Outcome outcome;
             try
             {
-                await RecordAsync(sp, msg, rcpts.Select(r => (r, results[r.Rcpt])).ToList(), ct);
+                if (await own.ServiceProvider.GetRequiredService<Application.Features.Rules.SystemMail>().DeliverQueuedAsync(msg, r.Rcpt, message, ct) is not { } reply)
+                {
+                    continue;
+                }
+
+                outcome = new Outcome(reply[0] switch
+                {
+                    '2' => RecipientDeliveryStatus.Delivered,
+                    '4' => RecipientDeliveryStatus.Deferred,
+                    _ => RecipientDeliveryStatus.Bounced,
+                }, reply, host, null, null);
             }
             catch (Exception e) when (e is not OperationCanceledException || !ct.IsCancellationRequested)
             {
-                // The receiver may have the message: without the outcome it is sent again. Once more, with the reply's codes only (BUG-494).
-                log.LogError(e, "The outcome of {Message} to {Domain} was not stored; storing it without the reply's words", messageId, domain);
-                await using var again = scopes.CreateAsyncScope();
-                var left = await UnrecordedAsync(again.ServiceProvider.GetRequiredService<BlueMailDbContext>(), rcpts, ct);
-                await RecordAsync(again.ServiceProvider, msg, [.. left.Select(r => (r, results[r.Rcpt] with { Response = CodesOf(results[r.Rcpt].Response), Mx = null }))], ct);
+                log.LogError(e, "Delivery of {Message} to a mailbox here failed", msg.Id);
+                outcome = Outcome.Deferred("451 4.3.0 local problem while delivering", host, null, null);
             }
 
-            var handedOver = results.Values.Count(o => o.Status == RecipientDeliveryStatus.Delivered);
-            if (source.Id is { } ipId && handedOver > 0)
-            {
-                await sources.CountAsync(ipId, handedOver, ct);
-            }
+            await RecordAsync(sp, msg, [(r, outcome)], CancellationToken.None);
+            rcpts = rcpts.FindAll(x => x.Id != r.Id);
+        }
 
-            if (msg.SenderUserId is { } sender && results.Values.Any(o => o.Suppress))
-            {
-                await sp.GetRequiredService<SenderReputation>().EvaluateAsync(msg.TenantId, sender, ct);
-            }
-        }
-        finally
-        {
-            slot.Release();
-        }
+        return rcpts;
     }
 
     internal sealed record Outcome(RecipientDeliveryStatus Status, string Response, string? Mx, string? Ip, bool? Tls, bool Suppress = false)
     {
+        /// <summary>The pool address it left from, when delivered.</summary>
+        public int? SourceId { get; init; }
+
         public static Outcome Deferred(string response, string? mx, string? ip, bool? tls) => new(RecipientDeliveryStatus.Deferred, response, mx, ip, tls);
         public static Outcome Bounced(string response, string? mx, string? ip, bool? tls, bool suppress = false) => new(RecipientDeliveryStatus.Bounced, response, mx, ip, tls, suppress);
     }
 
     /// <summary>Tries the MX hosts in order until one gives a definite answer for the recipients.</summary>
-    private async Task<Dictionary<string, Outcome>> AttemptAsync(string domain, OutboundMessage msg, byte[] content, List<string> rcpts, SourceIp source,
-        CancellationToken ct)
+    private async Task<Dictionary<string, Outcome>> AttemptAsync(IServiceProvider sp, string domain, OutboundMessage msg, List<string> rcpts,
+        IReadOnlyList<SourceIp> from, CancellationToken ct)
     {
         Dictionary<string, Outcome> All(Outcome o) => rcpts.ToDictionary(r => r, _ => o, StringComparer.OrdinalIgnoreCase);
+        var usable = from.ToList();
+        var source = from[0]; // for reports about what happens before a connection
 
         IReadOnlyList<MxHost> hosts;
         int port = options.SmtpPort;
@@ -417,10 +581,29 @@ public sealed class DeliveryWorker(
                 }
             }
 
-            foreach (var ip in ips.Take(Math.Min(3, MaxAddresses - tried)))
+            foreach (var ip in ips.Where(i => usable.Exists(u => u.Reaches(i))).Take(Math.Min(3, MaxAddresses - tried)).ToList())
             {
                 tried++;
-                var r = await TryHostAsync(domain, host.Host, ip, port, msg, content, rcpts, policy, dane, source, ct);
+                HostAttempt? r = null;
+                while (usable.Find(u => u.Reaches(ip)) is { } own)
+                {
+                    r = await TryHostAsync(sp, domain, host.Host, ip, port, msg, rcpts, policy, dane, own, ct);
+                    if (!r.SourceUnusable)
+                    {
+                        break;
+                    }
+
+                    // Never counted as used, a pool address missing on this host was the least used, so first, for every message of the
+                    // tenant: all of them failed until they expired.
+                    log.LogError("Sending IP {Ip} cannot be used on this host; trying the pool's next one", own.Address);
+                    usable.Remove(own);
+                }
+
+                if (r is null)
+                {
+                    continue; // the addresses that reach it turned out unusable
+                }
+
                 if (r.Definite)
                 {
                     return r.Results;
@@ -439,10 +622,10 @@ public sealed class DeliveryWorker(
     /// <summary>Addresses connected to per attempt, over all MX hosts (Postfix smtp_mx_address_limit, BUG-309).</summary>
     internal const int MaxAddresses = 5;
 
-    private sealed record HostAttempt(bool Definite, Dictionary<string, Outcome> Results);
+    private sealed record HostAttempt(bool Definite, Dictionary<string, Outcome> Results, bool SourceUnusable = false);
 
-    private async Task<HostAttempt> TryHostAsync(string domain, string host, IPAddress ip, int port, OutboundMessage msg, byte[] content, List<string> rcpts,
-        StsPolicy? policy, DanePolicy? dane, SourceIp source, CancellationToken ct)
+    private async Task<HostAttempt> TryHostAsync(IServiceProvider sp, string domain, string host, IPAddress ip, int port, OutboundMessage msg,
+        List<string> rcpts, StsPolicy? policy, DanePolicy? dane, SourceIp source, CancellationToken ct)
     {
         // DANE takes precedence over MTA-STS (RFC 8461 2).
         var useDane = dane is { State: DaneState.Required };
@@ -453,6 +636,7 @@ public sealed class DeliveryWorker(
         {
             Helo = source.Helo,
             LocalAddress = source.Address,
+            StopGrace = options.StopGrace,
             Tls = useDane || stsRequired ? TlsRequirement.Required : TlsRequirement.Opportunistic,
             ValidCertificateNames = stsRequired ? [host] : [],
             CertificateCheck = useDane ? (leaf, chain) => Dns.Dane.Matches(dane!, host, leaf, chain) : null,
@@ -465,6 +649,10 @@ public sealed class DeliveryWorker(
             await client.ConnectAsync(host, ip, port, ct);
             greeted = true;
             await TlsResultAsync(domain, policyType, host, ipText, source, client.TlsActive ? null : TlsFailures.StartTlsNotSupported, ct, policyString);
+            // Up to MaxParallelDomains copies of one large message at once ran the container out of memory, and after the restart the
+            // same batch did it again: nothing went out (BUG-273). Taken once the server answers: silent ones held the memory of all.
+            using var memory = await Application.Scanning.MessageMemory.ReserveAsync(msg.Size * 2, ct);
+            var content = await ReadMessageAsync(sp, msg, ct);
             var (perRcpt, final) = await client.SendAsync(ReturnPath(msg, rcpts[0]), rcpts, content, msg.SmtpUtf8, msg.EightBit, ct, msg.NotifySuccess);
             await client.QuitAsync(ct);
             var results = new Dictionary<string, Outcome>(StringComparer.OrdinalIgnoreCase);
@@ -484,7 +672,7 @@ public sealed class DeliveryWorker(
                 }
                 else if (final.IsPositive)
                 {
-                    o = new Outcome(RecipientDeliveryStatus.Delivered, final.ToString(), mxName, ipText, client.TlsActive);
+                    o = new Outcome(RecipientDeliveryStatus.Delivered, final.ToString(), mxName, ipText, client.TlsActive) { SourceId = source.Id };
                 }
                 else
                 {
@@ -518,7 +706,8 @@ public sealed class DeliveryWorker(
             }
 
             // A permanent answer to the whole transaction is definite; connection problems try the next host.
-            return new HostAttempt(outcome.Status == RecipientDeliveryStatus.Bounced, rcpts.ToDictionary(r => r, _ => outcome, StringComparer.OrdinalIgnoreCase));
+            return new HostAttempt(outcome.Status == RecipientDeliveryStatus.Bounced, rcpts.ToDictionary(r => r, _ => outcome, StringComparer.OrdinalIgnoreCase),
+                e.LocalAddressUnusable);
         }
     }
 
@@ -591,14 +780,21 @@ public sealed class DeliveryWorker(
 
             var next = now + RetrySchedule.After(attempts);
             var row = await db.OutboundRecipients.IgnoreQueryFilters().FirstAsync(x => x.Id == r.Id, ct);
-            row.Status = status;
+            // An administrator cancelled it while it was being tried: it is not tried again, and the sender gets no notice (as for any cancel).
+            var cancelled = row.Status == RecipientDeliveryStatus.Cancelled && status != RecipientDeliveryStatus.Delivered;
+            var response = TextCut.At(o.Response, 1000);
             row.Attempts = attempts;
-            row.NextAttemptAt = next;
             row.LockedUntil = null;
             row.LastMx = o.Mx;
             row.LastIp = o.Ip;
             row.LastTls = o.Tls;
-            row.LastResponse = TextCut.At(o.Response, 1000);
+            if (!cancelled)
+            {
+                row.Status = status;
+                row.NextAttemptAt = next;
+                row.LastResponse = response;
+            }
+
             if (status == RecipientDeliveryStatus.Delivered)
             {
                 row.DeliveredAt = now;
@@ -606,13 +802,13 @@ public sealed class DeliveryWorker(
 
             var dsn = new DsnRecipient(r.Rcpt, status == RecipientDeliveryStatus.Deferred ? DsnAction.Delayed : DsnAction.Failed, StatusCode(o.Response, status),
                 o.Mx, o.Response, now);
-            if (status is RecipientDeliveryStatus.Bounced or RecipientDeliveryStatus.Expired && row.DsnSentAt is null && !msg.IsNotification)
+            if (!cancelled && status is RecipientDeliveryStatus.Bounced or RecipientDeliveryStatus.Expired && row.DsnSentAt is null && !msg.IsNotification)
             {
                 dsnFailed.Add(dsn);
                 owed.Add(row);
                 row.LockedUntil = now + options.Lease; // a notice is owed: SendOwedNoticesAsync sends it when this process does not
             }
-            else if (status == RecipientDeliveryStatus.Deferred && row.DelayNoticeAt is null && now - msg.CreatedAt >= RetrySchedule.DelayNoticeAfter && !msg.IsNotification)
+            else if (!cancelled && status == RecipientDeliveryStatus.Deferred && row.DelayNoticeAt is null && now - msg.CreatedAt >= RetrySchedule.DelayNoticeAfter && !msg.IsNotification)
             {
                 dsnDelayed.Add(dsn);
                 row.DelayNoticeAt = now;
@@ -623,7 +819,7 @@ public sealed class DeliveryWorker(
             {
                 await db.Database.ExecuteSqlInterpolatedAsync($"""
                     INSERT INTO mta.suppressions (tenant_id, address, reason, detail, created_at, expires_at)
-                    VALUES ({msg.TenantId}, {r.Rcpt.ToLowerInvariant()}, 'HARD_BOUNCE', {row.LastResponse}, now(), now() + interval '90 days')
+                    VALUES ({msg.TenantId}, {r.Rcpt.ToLowerInvariant()}, 'HARD_BOUNCE', {response}, now(), now() + interval '90 days')
                     ON CONFLICT (tenant_id, address) DO UPDATE SET detail = excluded.detail, expires_at = excluded.expires_at
                     """, ct);
             }
@@ -644,7 +840,7 @@ public sealed class DeliveryWorker(
                 },
                 RemoteIp = o.Ip,
                 RemoteHost = o.Mx,
-                SmtpResponse = row.LastResponse,
+                SmtpResponse = response,
                 Details = System.Text.Json.JsonSerializer.Serialize(new { attempt = attempts, tls = o.Tls, delayNotice }),
                 OccurredAt = now,
             });

@@ -194,9 +194,14 @@ public sealed class ReleaseLegalHoldHandler(BlueMailDbContext db, ICurrentUser m
         }
 
         await using var tx = await db.Database.BeginTransactionAsync(ct);
-        hold.ReleasedAt = DateTimeOffset.UtcNow;
-        hold.ReleasedBy = me.UserId;
-        await db.SaveChangesAsync(ct);
+        // Two administrators at once: one releases it, the other is told so, and the audit log names one.
+        var now = DateTimeOffset.UtcNow;
+        if (await db.LegalHolds.Where(h => h.Id == hold.Id && h.ReleasedAt == null).ExecuteUpdateAsync(h => h
+                .SetProperty(x => x.ReleasedAt, now).SetProperty(x => x.ReleasedBy, me.UserId).SetProperty(x => x.UpdatedAt, now), ct) == 0)
+        {
+            throw AppException.Conflict("hold_released");
+        }
+
         await scope.RecomputeAsync(hold, ct);
         await audit.WriteAsync(new AuditEntry("compliance.hold.release", AuditResult.Success, me.TenantId, me.UserId, me.Email, me.Ip, me.UserAgent, "legal_hold",
             hold.Id.ToString(), NewValueJson: JsonSerializer.Serialize(new { hold.Name })), ct);
@@ -298,7 +303,7 @@ public sealed class EDiscoverySearchHandler(BlueMailDbContext db, ICurrentUser m
         me.Require(Permissions.AdminComplianceView);
         var node = await scope.ParseAsync(me.TenantId, q.Query, ct) ?? throw AppException.BadRequest("search_empty");
         var boxes = q.MailboxIds is { Count: > 0 } ? q.MailboxIds : null;
-        var hits = await store.ComplianceSearchAsync(me.TenantId, boxes, node, null, includeHidden: true, null, CountCap + 1, ct);
+        var (hits, more) = await ComplianceWorker.HitsAsync(store, me.TenantId, boxes, node, CountCap, ct); // page by page: one search gives at most 5000
         var preview = hits.Take(100).Select(h => h.MessageId).ToList();
         var rows = await db.Messages.IgnoreQueryFilters().AsNoTracking().Where(m => m.TenantId == me.TenantId && preview.Contains(m.Id))
             .Select(m => new { m.Id, m.FromAddr, m.Subject, m.LegalHoldCount, m.MailboxId }).ToListAsync(ct);
@@ -314,11 +319,11 @@ public sealed class EDiscoverySearchHandler(BlueMailDbContext db, ICurrentUser m
         var byId = rows.ToDictionary(r => r.Id);
         // Every eDiscovery search is recorded (PROMPT 7.5): who looked for what.
         await audit.WriteAsync(new AuditEntry("compliance.ediscovery.search", AuditResult.Success, me.TenantId, me.UserId, me.Email, me.Ip, me.UserAgent, "query", null,
-            NewValueJson: JsonSerializer.Serialize(new { q.Query, mailboxes = boxes, found = Math.Min(hits.Count, CountCap) })), ct);
+            NewValueJson: JsonSerializer.Serialize(new { q.Query, mailboxes = boxes, found = hits.Count, more })), ct);
         return new EDiscoveryResult(
             hits.Take(100).Where(h => byId.ContainsKey(h.MessageId)).Select(h => new EDiscoveryHitDto(h.MessageId, names.GetValueOrDefault(h.MailboxId, ""), h.ReceivedAt,
                 byId[h.MessageId].FromAddr, byId[h.MessageId].Subject, h.HiddenFromUser, byId[h.MessageId].LegalHoldCount > 0)).ToList(),
-            Math.Min(hits.Count, CountCap), hits.Count > CountCap);
+            hits.Count, more);
     }
 }
 

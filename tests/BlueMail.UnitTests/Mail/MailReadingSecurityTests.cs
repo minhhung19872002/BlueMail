@@ -71,6 +71,14 @@ public class MailHtmlTests
         r.HasRemoteImages.Should().BeFalse();
     }
 
+    [Theory] // RFC 2392: percent-encoded, and "+" is only itself
+    [InlineData("CAF+abc@mail.example", "CAF+abc@mail.example")]
+    [InlineData("CAF%2Babc@mail.example", "CAF+abc@mail.example")]
+    [InlineData("a%20b@x", "a b@x")]
+    [InlineData("a+b@x", "a b@x")] // written as in a form, as before
+    public void A_picture_is_found_by_its_id_with_a_plus(string src, string id) =>
+        MailHtml.Sanitize($"<img src=\"cid:{src}\">", cid => cid == id ? "https://mail.test/found" : null, u => u, showRemote: false).Html.Should().Contain("https://mail.test/found");
+
     [Fact]
     public void Links_open_in_new_tab_without_referrer_and_deceptive_links_are_marked()
     {
@@ -81,6 +89,15 @@ public class MailHtmlTests
         MailHtml.LooksDeceptive("Click here", "https://evil.test").Should().BeFalse("ordinary link text names no host");
         MailHtml.LooksDeceptive("ngân-hàng.vn", "https://xn--ngn-hng-dwao.vn/").Should().BeFalse("IDN shown as U-label");
     }
+
+    [Theory]
+    [InlineData("report.pdf", false)]
+    [InlineData("Báo-giá.XLSX", false)]
+    [InlineData("bank.example", true)]
+    [InlineData("https://bank.example/report.pdf", true)]
+    [InlineData("files.zip", true)] // .zip is a top-level domain
+    public void The_name_of_a_file_as_link_text_is_no_host_name(string text, bool deceptive) =>
+        MailHtml.LooksDeceptive(text, "https://files.evil.test/x").Should().Be(deceptive);
 
     [Fact]
     public void A_link_to_a_host_that_is_no_valid_idn_is_marked_instead_of_failing_the_message()
@@ -210,6 +227,46 @@ public class SafeHttpFetcherTests
         using var f = new SafeHttpFetcher(server);
         (await f.FetchRevocationAsync(new Uri("http://crl.example/a.crl"), post ? [1] : null, null, default)).Should().BeNull();
         server.Sent.Should().BeLessThan(2 * SafeHttpFetcher.MaxBytes);
+    }
+
+    private sealed class Answer(string type, byte[] body) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var content = new ByteArrayContent(body);
+            content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue(type);
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = content });
+        }
+    }
+
+    /// <summary>"image/jpg" is no registered type but a common one, and file stores name none ("binary/octet-stream"): the picture was missing.</summary>
+    [Theory]
+    [InlineData("image/jpg", "FFD8FFE000104A4649460001", "image/jpeg")]
+    [InlineData("image/pjpeg", "FFD8FFE000104A4649460001", "image/jpeg")]
+    [InlineData("image/x-png", "89504E470D0A1A0A0000000D", "image/png")]
+    [InlineData("binary/octet-stream", "89504E470D0A1A0A0000000D", "image/png")]
+    [InlineData("application/octet-stream", "FFD8FFE000104A4649460001", "image/jpeg")]
+    [InlineData("application/octet-stream", "474946383961010001000000", "image/gif")]
+    [InlineData("application/octet-stream", "524946461A00000057454250", "image/webp")]
+    [InlineData("image/png", "89504E470D0A1A0A0000000D", "image/png")]
+    public async Task Pictures_under_another_name_for_their_type_are_shown(string type, string bytes, string expected)
+    {
+        using var server = new Answer(type, Convert.FromHexString(bytes));
+        using var f = new SafeHttpFetcher(server);
+        (await f.FetchAsync("https://images.example/a", default)).ContentType.Should().Be(expected);
+    }
+
+    [Theory]
+    [InlineData("application/octet-stream", "3C7376672078")] // <svg x
+    [InlineData("binary/octet-stream", "")]
+    [InlineData("text/html", "89504E470D0A1A0A0000000D")]
+    [InlineData("image/svg+xml", "3C7376672078")]
+    public async Task What_is_no_picture_is_still_refused(string type, string bytes)
+    {
+        using var server = new Answer(type, Convert.FromHexString(bytes));
+        using var f = new SafeHttpFetcher(server);
+        var act = () => f.FetchAsync("https://images.example/a", default);
+        (await act.Should().ThrowAsync<FetchException>()).Which.Reason.Should().Be(FetchFailure.NotAnImage);
     }
 
     [Fact]
@@ -398,4 +455,16 @@ public class SignedUrlTests
     [InlineData("hoá đơn.pdf", "hoá đơn.pdf")]
     public void File_names_are_made_safe(string name, string expected) =>
         SignedContent.SafeFileName(name).Should().Be(expected);
+
+    [Fact]
+    public void Files_of_one_name_in_an_archive_are_numbered_without_counting_from_the_start_each_time()
+    {
+        var few = new ZipNames();
+        new[] { "a.txt", "A.txt", "a (3).txt", "a.txt", "b", "b" }.Select(few.Next).Should().Equal("a.txt", "A (2).txt", "a (3).txt", "a (4).txt", "b", "b (2)");
+
+        var many = new ZipNames();
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        Enumerable.Range(0, 20_000).Select(_ => many.Next("scan.pdf")).Distinct().Should().HaveCount(20_000);
+        clock.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(3));
+    }
 }

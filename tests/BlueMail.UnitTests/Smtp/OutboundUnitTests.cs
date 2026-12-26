@@ -253,6 +253,114 @@ public class SmtpClientTests
         await server;
     }
 
+    /// <summary>A server that says its lines in turn: "" reads one line of the client. Then it closes the connection.</summary>
+    private static (int Port, Task Server) Script(bool reset, params string[] lines)
+    {
+        var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var server = Task.Run(async () =>
+        {
+            using var c = await listener.AcceptTcpClientAsync();
+            listener.Stop();
+            var s = c.GetStream();
+            var r = new StreamReader(s, Encoding.ASCII);
+            foreach (var line in lines)
+            {
+                if (line.Length == 0)
+                {
+                    await r.ReadLineAsync();
+                }
+                else
+                {
+                    await s.WriteAsync(Encoding.ASCII.GetBytes(line + "\r\n"));
+                }
+            }
+
+            if (reset)
+            {
+                c.LingerState = new LingerOption(true, 0); // RST in place of FIN
+            }
+        });
+        return (((IPEndPoint)listener.LocalEndpoint).Port, server);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_server_that_drops_the_connection_in_the_tls_handshake_fails_like_any_other_host(bool reset)
+    {
+        // The IOException of the handshake left the attempt: the other MX hosts were never tried, and the mail bounced after five days.
+        var (port, server) = Script(reset, "220 broken.test", "", "250-broken.test", "250 STARTTLS", "", "220 go ahead");
+        await using var client = new SmtpClient(new SmtpClientOptions { Helo = "out.test" });
+        var connect = () => client.ConnectAsync("broken.test", IPAddress.Loopback, port, default).WaitAsync(TimeSpan.FromSeconds(20));
+        var e = (await connect.Should().ThrowAsync<SmtpClientException>()).Which;
+        e.Transient.Should().BeTrue();
+        e.Message.Should().Contain("TLS", "the TLS report counts it");
+        await server;
+    }
+
+    [Fact]
+    public async Task A_server_that_closes_after_refusing_every_recipient_has_refused_them()
+    {
+        // The RSET after the answers failed and took them along: "no such user" was tried again for five days.
+        var (port, server) = Script(false, "220 strict.test", "", "250 strict.test", "", "250 sender ok", "", "550 5.1.1 no such user");
+        await using var client = new SmtpClient(new SmtpClientOptions { Helo = "out.test" });
+        await client.ConnectAsync("strict.test", IPAddress.Loopback, port, default);
+        var (rcpts, final) = await client.SendAsync("a@out.test", ["gone@strict.test"], "x\r\n"u8.ToArray(), false, false, default);
+        rcpts.Single().Response.Should().Match<SmtpResponse>(r => r.Code == 550 && r.Enhanced == "5.1.1");
+        final.Should().BeNull();
+        await server;
+    }
+
+    [Fact]
+    public async Task With_pipelining_a_server_that_closes_after_refusing_the_sender_has_refused_it()
+    {
+        // Its missing answers to the RCPTs hid the refusal behind "connection closed", and the mail was tried again for five days.
+        var (port, server) = Script(false, "220 strict.test", "", "250-strict.test", "250 PIPELINING", "", "", "", "554 5.7.1 not from you");
+        await using var client = new SmtpClient(new SmtpClientOptions { Helo = "out.test" });
+        await client.ConnectAsync("strict.test", IPAddress.Loopback, port, default);
+        var send = () => client.SendAsync("a@out.test", ["b@strict.test", "c@strict.test"], "x\r\n"u8.ToArray(), false, false, default);
+        var e = (await send.Should().ThrowAsync<SmtpClientException>()).Which;
+        e.Transient.Should().BeFalse();
+        e.Response!.Code.Should().Be(554);
+        await server;
+    }
+
+    [Theory]
+    [InlineData("192.0.2.1")] // not an address of this host
+    [InlineData("::1")] // of the other family
+    public async Task A_sending_address_that_cannot_be_used_is_told_apart_from_a_server_that_fails(string local)
+    {
+        var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        await using var client = new SmtpClient(new SmtpClientOptions { Helo = "out.test", LocalAddress = IPAddress.Parse(local) });
+        var connect = () => client.ConnectAsync("mx.test", IPAddress.Loopback, ((IPEndPoint)listener.LocalEndpoint).Port, default);
+        var e = (await connect.Should().ThrowAsync<SmtpClientException>()).Which;
+        e.LocalAddressUnusable.Should().BeTrue();
+        e.Transient.Should().BeTrue();
+        listener.Stop();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_quit_without_an_answer_neither_holds_the_outcome_nor_loses_it(bool stopping)
+    {
+        // The outcome of the message waited five minutes for the answer to QUIT, and a stop in that time lost it: the message went out again.
+        var (port, server) = Script(false, "220 lazy.test", "", "250 lazy.test", "", ""); // the last read ends when the client closes
+        await using var client = new SmtpClient(new SmtpClientOptions { Helo = "out.test", QuitTimeout = TimeSpan.FromSeconds(1) });
+        await client.ConnectAsync("lazy.test", IPAddress.Loopback, port, default);
+        using var stop = new CancellationTokenSource();
+        if (stopping)
+        {
+            await stop.CancelAsync();
+        }
+
+        await client.QuitAsync(stop.Token).WaitAsync(TimeSpan.FromSeconds(20));
+        await client.DisposeAsync();
+        await server;
+    }
+
     [Fact]
     public async Task With_pipelining_mail_and_every_rcpt_go_in_one_group_and_replies_match_in_order()
     {

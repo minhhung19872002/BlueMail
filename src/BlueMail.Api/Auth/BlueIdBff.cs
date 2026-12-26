@@ -110,6 +110,7 @@ internal static class BlueIdBff
                     ctx.TokenEndpointRequest.SetParameter("resource", blueId.Resource);
                     ctx.TokenEndpointRequest.RedirectUri = settings.WebUrl + "/signin-oidc";
                 };
+                o.Events.OnTicketReceived = RecordSignInAsync;
                 o.Events.OnRedirectToIdentityProviderForSignOut = ctx =>
                 {
                     ctx.ProtocolMessage.PostLogoutRedirectUri = settings.WebUrl + "/signout-callback-oidc";
@@ -159,6 +160,39 @@ internal static class BlueIdBff
         && !r.Any(char.IsControl)
             ? r
             : "/";
+
+    /// <summary>
+    /// The sign-in goes to the person's sign-in history and to "last sign-in", which administrators see. The access token comes straight
+    /// from BlueID's token endpoint; every request checks it again. Never fails the sign-in itself.
+    /// </summary>
+    private static async Task RecordSignInAsync(TicketReceivedContext ctx)
+    {
+        var services = ctx.HttpContext.RequestServices;
+        try
+        {
+            if (ctx.Properties?.GetTokenValue("access_token") is not { } token
+                || BlueIdApiAuthentication.Caller(new ClaimsPrincipal(new ClaimsIdentity(new JsonWebTokenHandler().ReadJsonWebToken(token).Claims))) is not { } caller)
+            {
+                return;
+            }
+
+            var person = await services.GetRequiredService<BlueMail.Application.Features.BlueId.BlueIdDirectoryMirror>()
+                .EnsureUserRegionalAsync(caller.Person, ctx.HttpContext.RequestAborted);
+            await using var scope = services.CreateAsyncScope();
+            var db = scope.ServiceProvider.GetRequiredService<BlueMail.Infrastructure.Persistence.BlueMailDbContext>();
+            var agent = ctx.Request.Headers.UserAgent.ToString();
+            await BlueMail.Application.Features.MailAccess.SignInLog.AddAsync(db, new BlueMail.Domain.Identity.LoginEvent
+            {
+                TenantId = BlueIdKeys.Of(caller.Person.Tid), UserId = person.UserId, Protocol = BlueMail.Domain.Identity.LoginProtocol.Web,
+                Result = BlueMail.Domain.Identity.LoginResult.Success, Ip = ctx.HttpContext.Connection.RemoteIpAddress?.ToString(),
+                UserAgent = agent.Length > 300 ? agent[..300] : agent, OccurredAt = DateTimeOffset.UtcNow,
+            }, CancellationToken.None);
+        }
+        catch (Exception e)
+        {
+            services.GetRequiredService<ILogger<BffSessions>>().LogWarning(e, "A web sign-in was not recorded");
+        }
+    }
 
     private static async Task<string> AssertionAsync(HttpContext http, OpenIdConnectOptions oidc)
     {
@@ -351,6 +385,7 @@ internal sealed class BffTokenRelay(RequestDelegate next)
     {
         if (http.Request.Headers.Authorization.Count > 0 || http.Request.Path.StartsWithSegments("/blueid")
             || http.Request.Path.StartsWithSegments("/signin-oidc") || http.Request.Path.StartsWithSegments("/signout-callback-oidc") // BlueID's own POSTs
+            || http.Request.Path.StartsWithSegments(JobsDashboard.Path) // its own ticket and origin check; its script cannot send our header
             || !http.Request.Cookies.ContainsKey(BlueIdBff.CookieName))
         {
             await next(http);

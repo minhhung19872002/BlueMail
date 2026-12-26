@@ -49,6 +49,8 @@ public class OrganizeTests(StackFixture stack)
         {
             while (!Volatile.Read(ref done))
             {
+                // What is held at this moment, not what was let go: with a large processor cache .NET leaves hundreds of MB of garbage.
+                GC.Collect();
                 peak = Math.Max(peak, GC.GetTotalMemory(false));
                 await Task.Delay(2);
             }
@@ -191,6 +193,38 @@ public class OrganizeTests(StackFixture stack)
         await Db(db => db.Snoozes.IgnoreQueryFilters().Where(x => x.Id == row.Id).ExecuteUpdateAsync(x => x.SetProperty(y => y.UntilAt, DateTimeOffset.UtcNow.AddSeconds(-1))));
         await worker.WakeDueAsync(default);
         (await Labels(first.Message)).Should().Contain(SystemLabels.Inbox).And.NotContain(SystemLabels.Snoozed);
+    }
+
+    [Fact]
+    public async Task A_conversation_snoozed_again_while_others_wake_stays_snoozed()
+    {
+        // The due ones are read together; one put off until next week while those before it woke came back at once.
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        var threads = new List<(Guid Message, Guid Thread)>();
+        foreach (var (who, seconds) in new[] { ("kenji@bluemail.test", -20), ("tuan@bluemail.test", -10) })
+        {
+            using var api = await Client(who);
+            var m = await Receive(who, $"From: c@partner.test\nTo: {who}\nSubject: again {tag}\nMessage-ID: <a{seconds}{tag}@t>\n\nx\n");
+            (await api.PostAsJsonAsync("/api/v1/mail/actions", new { action = "snooze", threadIds = new[] { m.Thread }, snoozeUntil = DateTimeOffset.UtcNow.AddHours(3) })).EnsureSuccessStatusCode();
+            await Db(db => db.Snoozes.IgnoreQueryFilters().Where(x => x.ThreadId == m.Thread).ExecuteUpdateAsync(x => x.SetProperty(y => y.UntilAt, DateTimeOffset.UtcNow.AddSeconds(seconds))));
+            threads.Add(m);
+        }
+
+        var mailbox = await Db(db => db.Messages.IgnoreQueryFilters().Where(m => m.Id == threads[0].Message).Select(m => m.MailboxId).SingleAsync());
+        using var tuan = await Client("tuan@bluemail.test");
+        await using (await stack.OnWriteAsync(mailbox, "PERFORM pg_sleep(3);"))
+        {
+            var waking = Task.Run(() => stack.Api.Services.GetRequiredService<MailMaintenanceWorker>().WakeDueAsync(default));
+            await Task.Delay(1000);
+            (await tuan.PostAsJsonAsync("/api/v1/mail/actions", new { action = "snooze", threadIds = new[] { threads[1].Thread }, snoozeUntil = DateTimeOffset.UtcNow.AddDays(7) })).EnsureSuccessStatusCode();
+            waking.IsCompleted.Should().BeFalse("the first one is still waking");
+            await waking;
+        }
+
+        (await Labels(threads[0].Message)).Should().Contain(SystemLabels.Inbox);
+        (await Labels(threads[1].Message)).Should().Contain(SystemLabels.Snoozed).And.NotContain(SystemLabels.Inbox);
+        (await Db(db => db.Snoozes.IgnoreQueryFilters().AsNoTracking().SingleAsync(x => x.ThreadId == threads[1].Thread))).Status.Should().Be(SnoozeStatus.Active);
+        await Db(db => db.Snoozes.IgnoreQueryFilters().Where(x => x.ThreadId == threads[1].Thread).ExecuteDeleteAsync());
     }
 
     [Fact]
@@ -675,6 +709,41 @@ public class OrganizeTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task Merging_duplicates_leaves_none_that_share_an_address_and_keeps_their_groups()
+    {
+        // C{b, a} went into B; B then had the address of A and stayed beside it until somebody merged again.
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        Guid tenant;
+        await using (var first = stack.ApiScope()) { tenant = await first.ServiceProvider.GetRequiredService<BlueMailDbContext>().Users.IgnoreQueryFilters().Where(u => u.PrimaryEmail == "thao@bluemail.test").Select(u => u.TenantId).SingleAsync(); }
+        var email = $"chain-{tag}@bluemail.test";
+        var userId = await stack.SignInNewPersonAsync(tenant, email);
+        using var api = stack.BlueIdClient(stack.BlueId.UserToken(userId.ToString(), tenant.ToString(), email, licenses: ["mail.standard"]));
+        await using var scope = stack.ApiScope();
+        var db = scope.ServiceProvider.GetRequiredService<BlueMailDbContext>();
+        foreach (var (name, emails) in new[] { ("A", new[] { "a@x.test" }), ("B", ["b@x.test"]), ("C", ["b@x.test", "a@x.test"]) })
+        {
+            var c = new BlueMail.Domain.Contacts.Contact { Id = Guid.NewGuid(), TenantId = tenant, UserId = userId };
+            Application.Features.Contacts.ContactMapping.Apply(c, new Application.Features.Contacts.ContactCard
+            {
+                DisplayName = name, Emails = emails.Select(e => new Application.Features.Contacts.LabeledValue(e, null)).ToList(),
+            });
+            db.Contacts.Add(c);
+            var group = Guid.NewGuid();
+            db.ContactGroups.Add(new BlueMail.Domain.Contacts.ContactGroup { Id = group, TenantId = tenant, UserId = userId, Name = "G" + name + tag });
+            await db.SaveChangesAsync(); // one after the other: A is the oldest
+            db.ContactGroupMembers.Add(new BlueMail.Domain.Contacts.ContactGroupMember { TenantId = tenant, GroupId = group, ContactId = c.Id });
+            await db.SaveChangesAsync();
+        }
+
+        (await Data(await api.PostAsync("/api/v1/contacts/merge-duplicates", null))).GetInt32().Should().Be(2);
+        var left = await db.Contacts.IgnoreQueryFilters().AsNoTracking().Where(c => c.UserId == userId).ToListAsync();
+        left.Should().ContainSingle().Which.EmailKeys.Should().BeEquivalentTo("a@x.test", "b@x.test");
+        left[0].DisplayName.Should().Be("A");
+        (await db.ContactGroupMembers.IgnoreQueryFilters().CountAsync(m => m.ContactId == left[0].Id)).Should().Be(3);
+        (await Data(await api.PostAsync("/api/v1/contacts/merge-duplicates", null))).GetInt32().Should().Be(0);
+    }
+
+    [Fact]
     public async Task Duplicates_are_merged_in_batches_across_a_large_address_book()
     {
         // BUG-397: merging loaded every contact of the person (up to 50 000) as tracked entities at once; now only sets sharing an
@@ -718,11 +787,11 @@ public class OrganizeTests(StackFixture stack)
             await db.SaveChangesAsync();
         }
 
-        (await Data(await api.PostAsync("/api/v1/contacts/merge-duplicates", null))).GetInt32().Should().Be(pairs + 1, "each copy, and T3 into T1");
+        (await Data(await api.PostAsync("/api/v1/contacts/merge-duplicates", null))).GetInt32().Should().Be(pairs + 2, "each copy, T3 into T1, and T2, whose address T1 has then");
         await using (var scope = stack.ApiScope())
         {
             var db = scope.ServiceProvider.GetRequiredService<BlueMailDbContext>();
-            (await db.Contacts.IgnoreQueryFilters().CountAsync(c => c.UserId == userId)).Should().Be(pairs + 2 + 10);
+            (await db.Contacts.IgnoreQueryFilters().CountAsync(c => c.UserId == userId)).Should().Be(pairs + 1 + 10);
             var member = await db.ContactGroupMembers.IgnoreQueryFilters().Where(m => m.GroupId == group).Select(m => m.ContactId).SingleAsync();
             (await db.Contacts.IgnoreQueryFilters().Where(c => c.Id == member).Select(c => c.DisplayName).SingleAsync()).Should().Be($"P{pairs - 1}");
         }
@@ -1030,6 +1099,41 @@ public class OrganizeTests(StackFixture stack)
 
         await jobs.PurgeTrashAndSpamAsync(default);
         (await Gone(messages[0])).Should().BeTrue("tried again at the next run");
+    }
+
+    [Fact]
+    public async Task A_person_who_puts_20000_messages_in_the_trash_does_not_stop_the_clean_up_for_everybody()
+    {
+        // For each message the whole change log of the folder was read: past the database's 30 seconds, at every run, for every mailbox.
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        var m = await Receive("ngoc@bluemail.test", $"From: x@shop.test\nTo: ngoc@bluemail.test\nSubject: many {tag}\nMessage-ID: <m{tag}@t>\n\nx\n");
+        var (tenant, mailbox, _) = await MailboxOf("ngoc@bluemail.test");
+        try
+        {
+            await stack.SqlAsync($"""
+                CREATE TABLE mail.many_{tag} AS SELECT gen_random_uuid() AS id, g AS n,
+                    (SELECT id FROM mail.labels WHERE mailbox_id = '{mailbox}' AND system_key = 'TRASH') AS label FROM generate_series(1, 20000) g;
+                INSERT INTO mail.messages (tenant_id, id, mailbox_id, blob_sha256, thread_id, rfc_message_id, received_at, size, modseq)
+                    SELECT m.tenant_id, x.id, m.mailbox_id, m.blob_sha256, m.thread_id, 'many-' || x.id, now(), 10, 1
+                    FROM mail.messages m, mail.many_{tag} x WHERE m.tenant_id = '{tenant}' AND m.id = '{m.Message}';
+                INSERT INTO mail.message_labels (tenant_id, message_id, label_id, imap_uid, modseq) SELECT '{tenant}', id, label, 1000000 + n, 1 FROM mail.many_{tag};
+                INSERT INTO mail.label_changes (tenant_id, label_id, imap_uid, modseq, change, occurred_at)
+                    SELECT '{tenant}', label, 1000000 + n, 1, 'ADDED', now() FROM mail.many_{tag};
+                INSERT INTO mail.label_changes (tenant_id, label_id, imap_uid, modseq, change, occurred_at)
+                    SELECT '{tenant}', label, 2000000 + n, 1, 'REMOVED', now() FROM mail.many_{tag}; -- as many were there before and were taken out again
+                ANALYZE mail.messages; ANALYZE mail.message_labels; ANALYZE mail.label_changes;
+                """);
+            await stack.Api.Services.GetRequiredService<BlueMail.Application.Jobs.PeriodicJobs>().PurgeTrashAndSpamAsync(default);
+        }
+        finally
+        {
+            await stack.SqlAsync($"""
+                DELETE FROM mail.label_changes WHERE label_id = (SELECT label FROM mail.many_{tag} LIMIT 1) AND imap_uid > 1000000;
+                DELETE FROM mail.message_labels WHERE label_id = (SELECT label FROM mail.many_{tag} LIMIT 1) AND imap_uid > 1000000;
+                DELETE FROM mail.messages WHERE tenant_id = '{tenant}' AND mailbox_id = '{mailbox}' AND rfc_message_id LIKE 'many-%';
+                DROP TABLE mail.many_{tag};
+                """);
+        }
     }
 
     [Fact]

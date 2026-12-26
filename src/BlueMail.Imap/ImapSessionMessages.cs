@@ -301,6 +301,11 @@ internal sealed partial class ImapSession
                 {
                     items.Add(new FetchItem("FLAGS")); // RFC 3501 6.4.5: the \Seen change is reported
                 }
+
+                if (_condstore && items.All(i => i.Name != "UID"))
+                {
+                    items.Insert(0, new FetchItem("UID")); // and with CONDSTORE under its UID (RFC 7162 3.2.4)
+                }
             }
         }
 
@@ -537,20 +542,22 @@ internal sealed partial class ImapSession
             {
                 Seen = Set("\\Seen"), Starred = Set("\\Flagged"), Answered = Set("\\Answered"), Draft = Set("\\Draft"), Forwarded = Set("$Forwarded"),
                 AddKeywords = op == "-FLAGS" ? [] : keywords,
-                RemoveKeywords = op switch
-                {
-                    "-FLAGS" => keywords,
-                    "FLAGS" => targets.SelectMany(t => t.Row.Keywords).Distinct().Except(keywords).ToList(),
-                    _ => [],
-                },
+                RemoveKeywords = op == "-FLAGS" ? keywords : [],
+                ReplaceKeywords = op == "FLAGS",
                 DeletedIn = Set("\\Deleted") is { } d ? (_sel!.Folder.LabelId, d) : null,
+                UnchangedSince = unchangedSince is { } limit ? (_sel!.Folder.LabelId, limit) : null, // what others changed since this session last looked
             };
             if (_sel!.Folder.SystemKey == SystemLabels.Starred && change.Starred == false)
             {
                 change = change with { Starred = false }; // un-flagging in "Starred" removes it from the folder, as in Gmail
             }
 
-            await WithStoreAsync(s => s.ApplyAsync(_access!, targets.Select(t => t.Row.MessageId).ToList(), change, ct));
+            if ((await WithStoreAsync(s => s.ApplyAsync(_access!, targets.Select(t => t.Row.MessageId).ToList(), change, ct))).Skipped is { Count: > 0 } skipped)
+            {
+                modified.AddRange(targets.Where(t => skipped.Contains(t.Row.MessageId)));
+                targets = targets.Except(modified).ToList();
+            }
+
             var fresh = (await WithStoreAsync(s => s.ImapRowsAsync(_access!, _sel.Folder.LabelId, targets.Select(t => t.Row.Uid).ToList(), ct))).ToDictionary(r => r.Uid);
             AnnounceKeywords(fresh.Values);
             foreach (var (seq, row) in targets)
@@ -561,9 +568,15 @@ internal sealed partial class ImapSession
                 }
 
                 _sel.Rows[seq - 1] = f;
-                if (!silent || (unchangedSince is not null))
+                // With CONDSTORE every answer to a STORE has the UID and the new mod-sequence, a silent one too (RFC 7162 3.2.4, example 14).
+                var id = uid || _condstore ? $"UID {f.Uid} " : "";
+                if (!silent || unchangedSince is not null || !SameFlags(f, After(row, change)))
                 {
-                    _w.Line($"* {seq} FETCH ({(uid ? $"UID {f.Uid} " : "")}FLAGS ({Flags(f)}){(_condstore ? $" MODSEQ ({f.Modseq})" : "")})");
+                    _w.Line($"* {seq} FETCH ({id}FLAGS ({Flags(f)}){(_condstore ? $" MODSEQ ({f.Modseq})" : "")})");
+                }
+                else if (_condstore && f.Modseq != row.Modseq)
+                {
+                    _w.Line($"* {seq} FETCH ({id}MODSEQ ({f.Modseq}))");
                 }
             }
         }
@@ -572,6 +585,16 @@ internal sealed partial class ImapSession
         var modifiedCode = modified.Count > 0 ? $"[MODIFIED {ImapArgs.UidSet(modified.Select(m => (uint)(uid ? m.Row.Uid : m.Seq)))}] " : "";
         Ok(tag, modifiedCode + (uid ? "UID " : "") + "STORE completed");
     }
+
+    /// <summary>The flags the client expects after its STORE: the row it knew with this change.</summary>
+    private static ImapMessageRow After(ImapMessageRow r, MessageChange c) => r with
+    {
+        Seen = c.Seen ?? r.Seen, Flagged = c.Starred ?? r.Flagged, Answered = c.Answered ?? r.Answered, Draft = c.Draft ?? r.Draft, Forwarded = c.Forwarded ?? r.Forwarded,
+        Deleted = c.DeletedIn?.Value ?? r.Deleted, Keywords = [.. (c.ReplaceKeywords ? [] : r.Keywords).Union(c.AddKeywords).Except(c.RemoveKeywords)],
+    };
+
+    /// <summary>Not the same after a .SILENT: another session changed the message as well, and this client is told (RFC 3501 6.4.6).</summary>
+    private static bool SameFlags(ImapMessageRow a, ImapMessageRow b) => FlagsOf(a).Split(' ').ToHashSet(StringComparer.Ordinal).SetEquals(FlagsOf(b).Split(' '));
 
     private static readonly HashSet<string> KnownFlags = new(StringComparer.OrdinalIgnoreCase) { "\\Seen", "\\Answered", "\\Flagged", "\\Deleted", "\\Draft" };
 
@@ -652,7 +675,8 @@ internal sealed partial class ImapSession
     /// <summary>
     /// Messages marked \Deleted here leave the folder: in Trash and Spam they are deleted for good (the store keeps what
     /// legal holds and retention keep, docs/00 D22); in All Mail they go to Trash (a message leaves All Mail only there, D51);
-    /// elsewhere the label is removed, like Gmail's IMAP.
+    /// elsewhere the label is removed, like Gmail's IMAP. What this session last saw may be old: a message restored or no longer
+    /// \Deleted since then stays (the store checks).
     /// </summary>
     private async Task ExpungeCoreAsync(ImapSequenceSet? uidSet, bool report, CancellationToken ct)
     {
@@ -664,7 +688,7 @@ internal sealed partial class ImapSession
             var change = sel.Folder.IsTrashOrSpam ? new MessageChange { Expunge = true }
                 : sel.Folder.SystemKey == SystemLabels.AllMail ? new MessageChange { AddSystem = [SystemLabels.Trash], RemoveSystem = [SystemLabels.Inbox] }
                 : Remove(new MessageChange(), sel.Folder);
-            await WithStoreAsync(s => s.ApplyAsync(_access!, doomed, change, ct));
+            await WithStoreAsync(s => s.ApplyAsync(_access!, doomed, change with { OnlyDeletedIn = sel.Folder.LabelId }, ct));
         }
 
         if (report)

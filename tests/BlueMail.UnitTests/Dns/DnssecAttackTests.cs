@@ -193,6 +193,49 @@ public sealed class DnssecAttackTests : IDisposable
         clock.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(3));
     }
 
+    private static byte[] Shift(byte[] hash, int by)
+    {
+        var h = (byte[])hash.Clone();
+        h[^1] = (byte)(h[^1] + by);
+        return h;
+    }
+
+    /// <summary>The NSEC3 of a name that exists, or (covers) one around the hash of a name that does not.</summary>
+    private DnsRecord[] Nsec3Of(string name, bool covers, bool optOut = false, params DnsType[] types)
+    {
+        var hash = DnssecValidator.Nsec3Hash(name, [], 0);
+        var (owner, next) = covers ? (Shift(hash, -1), Shift(hash, 1)) : (hash, Shift(hash, 1));
+        var bitmap = new byte[32];
+        foreach (var t in types)
+        {
+            bitmap[(int)t / 8] |= (byte)(0x80 >> ((int)t % 8));
+        }
+
+        var flags = (byte)(optOut ? 1 : 0);
+        return _victim.Sign(new DnsRecord(Hex32(owner) + ".victim.test.", DnsType.NSEC3, 1, 300, new Nsec3Data(1, flags, 0, [], next, types.ToHashSet()))
+        {
+            RawRdata = [1, flags, 0, 0, 0, 20, .. next, .. types.Length == 0 ? (byte[])[] : [0, 32, .. bitmap]],
+        });
+    }
+
+    [Theory]
+    [InlineData(false, false, DnssecStatus.Secure)]
+    [InlineData(true, false, DnssecStatus.Insecure)] // an unsigned delegation may hide under opt-out
+    [InlineData(false, true, DnssecStatus.Bogus)] // a delegation is no closest encloser: what is below it is not the zone's to deny
+    public async Task A_mail_host_without_tlsa_in_an_nsec3_zone_is_proven_to_have_none(bool optOut, bool delegation, DnssecStatus expected)
+    {
+        // _tcp.mx does not exist: every denial below mx proves only that (RFC 5155 8.3), not _25._tcp.mx itself.
+        DnsRecord[] host = Nsec3Of("mx.victim.test.", covers: false, false, delegation ? [DnsType.NS] : [DnsType.A, DnsType.RRSIG]);
+        DnsRecord[] below = [.. host, .. Nsec3Of("_tcp.mx.victim.test.", covers: true, optOut)];
+        Answer("mx.victim.test.", DnsType.DS, [], Nsec3Of("mx.victim.test.", covers: false, false, DnsType.A, DnsType.RRSIG));
+        Answer("_tcp.mx.victim.test.", DnsType.DS, [], Nsec3Of("_tcp.mx.victim.test.", covers: true, optOut));
+        Answer(Name, DnsType.DS, [], below);
+        Answer(Name, DnsType.TLSA, [], below);
+        var r = await Validator().ResolveAsync(Name, DnsType.TLSA);
+        r.Status.Should().Be(expected, r.Reason);
+        r.Records.Should().BeEmpty();
+    }
+
     [Fact]
     public async Task Many_signatures_and_keys_with_one_tag_are_not_all_tried()
     {

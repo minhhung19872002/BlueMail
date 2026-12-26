@@ -275,6 +275,11 @@ public sealed class SaveEventHandler(BlueMailDbContext db, ICurrentUser me, Cale
         }
 
         var user = await db.Users.AsNoTracking().FirstAsync(u => u.Id == owner, ct);
+        // A change of a meeting is read, numbered and saved in one go: two at once went to the guests under the same number, and guests ignore the second.
+        await using var tx = c.Id is null || c.Occurrence is not null ? null : await db.Database.BeginTransactionAsync(ct);
+        var mine = await Mail.MailboxIdentity.PersonalAddressesAsync(db, user, ct);
+        var guests = (c.Attendees ?? []).Where(a => !mine.Contains(a.Address.Trim())).DistinctBy(a => a.Address.Trim().ToLowerInvariant())
+            .Select(a => new AttendeeDto(string.IsNullOrWhiteSpace(a.Name) ? null : a.Name.Trim(), a.Address.Trim().ToLowerInvariant(), "NEEDS-ACTION")).ToList();
         CalendarItem e;
         var before = new List<AttendeeDto>();
         (string Summary, string? Location, string? Description, DateTimeOffset StartAt, DateTimeOffset EndAt, bool AllDay, string? RecurrenceRule)? detailsBefore = null;
@@ -301,18 +306,18 @@ public sealed class SaveEventHandler(BlueMailDbContext db, ICurrentUser me, Cale
                 throw AppException.BadRequest("too_many_events");
             }
 
+            var seriesGuests = Calendars.People(series.Attendees);
+            await calendars.RequireAllowanceAsync(user, ct, seriesGuests, guests);
             if (!await Calendars.ExcludeAsync(db, series, occurrence, ct))
             {
                 throw AppException.NotFound("event_not_found"); // already changed or deleted, e.g. a second click: no second copy
             }
 
             await rooms.ReleaseAsync(series.Id, occurrence, ct);
-            var seriesGuests = Calendars.People(series.Attendees);
             if (seriesGuests.Count > 0)
             {
-                var organizer = await db.Users.AsNoTracking().FirstAsync(u => u.Id == owner, ct);
                 var roomEmails = await db.Rooms.AsNoTracking().Select(r => r.Email).ToListAsync(ct);
-                await calendars.SendAsync(organizer, series, "REQUEST", seriesGuests.Where(g => !roomEmails.Contains(g.Address)).ToList(), ct);
+                await calendars.SendAsync(user, series, "REQUEST", seriesGuests.Where(g => !roomEmails.Contains(g.Address)).ToList(), ct);
             }
 
             return await SaveAsync(c with { Id = null, Occurrence = null, RecurrenceRule = null }, Invites.SplitUid(series.Uid, occurrence), ct);
@@ -335,12 +340,19 @@ public sealed class SaveEventHandler(BlueMailDbContext db, ICurrentUser me, Cale
                 e.ShowAs = c.ShowAs ?? e.ShowAs;
                 e.Private = c.Private;
                 await db.SaveChangesAsync(ct);
+                await tx!.CommitAsync(ct);
                 return Calendars.Dto(e, e.StartAt, e.EndAt);
+            }
+
+            await Calendars.RaiseSequenceAsync(db, e, ct); // the row is mine from here to the commit...
+            await db.Entry(e).ReloadAsync(ct); // ...and may have changed while I waited for it
+            if (e.DeletedAt is not null)
+            {
+                throw AppException.NotFound("event_not_found");
             }
 
             before = Calendars.People(e.Attendees);
             detailsBefore = (e.Summary, e.Location, e.Description, e.StartAt, e.EndAt, e.AllDay, e.RecurrenceRule);
-            e.Sequence++;
         }
         else
         {
@@ -384,21 +396,32 @@ public sealed class SaveEventHandler(BlueMailDbContext db, ICurrentUser me, Cale
         e.Color = c.Color;
         e.ShowAs = c.ShowAs ?? ShowAs.Busy;
         e.Private = c.Private;
-        var mine = await Mail.MailboxIdentity.PersonalAddressesAsync(db, user, ct);
         // Moved: nobody has answered the new time yet (RFC 5546 3.2.2.1); the list went on saying "accepted" (BUG-732).
         var moved = detailsBefore is { } was && (was.StartAt, was.EndAt, was.AllDay, was.RecurrenceRule) != (e.StartAt, e.EndAt, e.AllDay, e.RecurrenceRule);
-        List<AttendeeDto> Invited(List<AttendeeDto> now) => (c.Attendees ?? []).Where(a => !mine.Contains(a.Address.Trim()))
-            .DistinctBy(a => a.Address.Trim().ToLowerInvariant())
-            .Select(a => new AttendeeDto(string.IsNullOrWhiteSpace(a.Name) ? null : a.Name.Trim(), a.Address.Trim().ToLowerInvariant(),
-                moved ? "NEEDS-ACTION" : now.FirstOrDefault(b => b.Address.Equals(a.Address.Trim(), StringComparison.OrdinalIgnoreCase))?.Response ?? "NEEDS-ACTION"))
-            .ToList();
+        List<AttendeeDto> Invited(List<AttendeeDto> now) => guests
+            .Select(a => moved ? a : a with { Response = now.FirstOrDefault(b => b.Address.Equals(a.Address, StringComparison.OrdinalIgnoreCase))?.Response ?? a.Response }).ToList();
         var people = Invited(before);
+        // Invitations (or updates) to the guests; a guest removed from the list gets a cancellation. Outlook "Send updates only to
+        // added or deleted attendees": when only the guest list changed, the others are not mailed again.
+        var onlyGuestsChanged = c.UpdateOnlyChanged && detailsBefore == (e.Summary, e.Location, e.Description, e.StartAt, e.EndAt, e.AllDay, e.RecurrenceRule);
+        bool Told(AttendeeDto p) => !onlyGuestsChanged || before.All(b => !b.Address.Equals(p.Address, StringComparison.OrdinalIgnoreCase));
+        var removed = before.Where(b => people.All(p => !p.Address.Equals(b.Address, StringComparison.OrdinalIgnoreCase))).ToList();
+        if (splitUid is null) // one meeting of a series: asked before it left the series
+        {
+            await calendars.RequireAllowanceAsync(user, ct, people.Where(Told), removed);
+        }
+
         if (c.Id is null)
         {
             e.Attendees = JsonSerializer.Serialize(people, Calendars.Json);
         }
 
         await db.SaveChangesAsync(ct);
+        if (tx is not null)
+        {
+            await tx.CommitAsync(ct);
+        }
+
         if (c.Id is not null)
         {
             people = await Calendars.ChangePeopleAsync(db, e, Invited, ct);
@@ -411,13 +434,8 @@ public sealed class SaveEventHandler(BlueMailDbContext db, ICurrentUser me, Cale
             people = await Calendars.ChangePeopleAsync(db, e, now => Calendars.WithRooms(now, answered, roomAddresses), ct);
         }
 
-        // Invitations (or updates) to the guests; a guest removed from the list gets a cancellation. Outlook "Send updates only to
-        // added or deleted attendees": when only the guest list changed, the others are not mailed again.
-        var onlyGuestsChanged = c.UpdateOnlyChanged && detailsBefore == (e.Summary, e.Location, e.Description, e.StartAt, e.EndAt, e.AllDay, e.RecurrenceRule);
-        var invited = people.Where(p => !roomAddresses.Contains(p.Address)
-                                        && (!onlyGuestsChanged || before.All(b => !b.Address.Equals(p.Address, StringComparison.OrdinalIgnoreCase)))).ToList();
+        var invited = people.Where(p => !roomAddresses.Contains(p.Address) && Told(p)).ToList();
         await calendars.SendAsync(user, e, "REQUEST", invited, ct);
-        var removed = before.Where(b => people.All(p => !p.Address.Equals(b.Address, StringComparison.OrdinalIgnoreCase))).ToList();
         var removedAddresses = removed.Select(x => x.Address).ToList();
         var removedRooms = await db.Rooms.AsNoTracking().Where(r => removedAddresses.Contains(r.Email)).Select(r => r.Email).ToListAsync(ct);
         await calendars.SendAsync(user, e, "CANCEL", removed.Where(b => !removedRooms.Contains(b.Address)).ToList(), ct);
@@ -460,6 +478,11 @@ public sealed class DeleteEventHandler(BlueMailDbContext db, ICurrentUser me, Ca
         {
             // One occurrence of a series: an EXDATE (RFC 5545 3.8.5.1); guests get the updated series. A guest's own copy keeps the
             // organizer's version: raised here, the organizer's next change looked old and was ignored (BUG-718).
+            if (e.IsOrganizer)
+            {
+                await calendars.RequireAllowanceAsync(user, ct, Calendars.People(e.Attendees));
+            }
+
             if (!await Calendars.ExcludeAsync(db, e, at, ct, mine: e.IsOrganizer))
             {
                 return true; // already deleted
@@ -487,6 +510,8 @@ public sealed class DeleteEventHandler(BlueMailDbContext db, ICurrentUser me, Ca
         }
 
         var now = DateTimeOffset.UtcNow;
+        var cancelled = e.IsOrganizer ? splits.Where(s => s.EndAt > now && s.Status != "CANCELLED").Prepend(e).ToList() : [];
+        await calendars.RequireAllowanceAsync(user, ct, [.. cancelled.Select(x => Calendars.People(x.Attendees))]);
         foreach (var x in splits.Prepend(e))
         {
             x.DeletedAt = now;
@@ -498,13 +523,10 @@ public sealed class DeleteEventHandler(BlueMailDbContext db, ICurrentUser me, Ca
             await rooms.ReleaseAsync(x.Id, null, ct);
         }
 
-        if (e.IsOrganizer)
+        foreach (var x in cancelled)
         {
-            foreach (var x in splits.Where(s => s.EndAt > now && s.Status != "CANCELLED").Prepend(e))
-            {
-                x.Sequence++;
-                await calendars.SendAsync(user, x, "CANCEL", Calendars.People(x.Attendees), ct);
-            }
+            await Calendars.RaiseSequenceAsync(db, x, ct);
+            await calendars.SendAsync(user, x, "CANCEL", Calendars.People(x.Attendees), ct);
         }
 
         return true;
@@ -513,7 +535,7 @@ public sealed class DeleteEventHandler(BlueMailDbContext db, ICurrentUser me, Ca
 
 /// <summary>Calendar storage helpers and the iMIP mail an organizer sends (RFC 6047).</summary>
 public sealed class Calendars(BlueMailDbContext db, SystemMail mail, BmSettings settings, StackExchange.Redis.IConnectionMultiplexer valkey,
-    ILogger<Calendars> log)
+    Sending.TenantSendingLimit allowance, Admin.Directory.GroupPosting groups, ILogger<Calendars> log)
 {
     public static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
@@ -572,12 +594,33 @@ public sealed class Calendars(BlueMailDbContext db, SystemMail mail, BmSettings 
     {
         var at = occurrence.ToUniversalTime();
         var step = mine ? 1 : 0;
+        // With the read after it: the number mailed is the one of this change, not of the next.
+        await using var tx = db.Database.CurrentTransaction is null ? await db.Database.BeginTransactionAsync(ct) : null;
         var n = await db.Database.ExecuteSqlInterpolatedAsync($"""
             UPDATE cal.events SET exception_dates = array_append(exception_dates, {at}), sequence = sequence + {step}, updated_at = now()
             WHERE id = {series.Id} AND deleted_at IS NULL AND NOT ({at} = ANY(exception_dates))
             """, ct);
         await db.Entry(series).ReloadAsync(ct);
+        if (tx is not null)
+        {
+            await tx.CommitAsync(ct);
+        }
+
         return n > 0;
+    }
+
+    /// <summary>
+    /// The next number of a meeting (iCalendar SEQUENCE), raised and stored in the database at once: no two changes have the same, and
+    /// a mail that fails later, which clears the change tracker, does not lose it.
+    /// </summary>
+    public static async Task RaiseSequenceAsync(BlueMailDbContext db, CalendarItem item, CancellationToken ct)
+    {
+        var next = await db.Database.SqlQuery<int>($"UPDATE cal.events SET sequence = sequence + 1, updated_at = now() WHERE id = {item.Id} RETURNING sequence AS value").ToListAsync(ct);
+        if (next.Count > 0)
+        {
+            var sequence = db.Entry(item).Property(x => x.Sequence);
+            (sequence.CurrentValue, sequence.OriginalValue, sequence.IsModified) = (next[0], next[0], false);
+        }
     }
 
     public static EventOccurrenceDto Dto(CalendarItem e, DateTimeOffset start, DateTimeOffset end) => new(
@@ -603,6 +646,32 @@ public sealed class Calendars(BlueMailDbContext db, SystemMail mail, BmSettings 
         Private = e.Private,
     };
 
+    /// <summary>
+    /// Refuses a change whose guests cannot be told today, before any of it is saved: a new event was there once more at every try, a
+    /// deleted meeting was gone and its guests still came. One list for each mail that follows; rooms get none.
+    /// </summary>
+    public async Task RequireAllowanceAsync(User organizer, CancellationToken ct, params IEnumerable<AttendeeDto>[] mails)
+    {
+        var lists = mails.Select(m => m.Select(p => p.Address).ToList()).ToList();
+        var all = lists.SelectMany(a => a).Distinct().ToList();
+        if (all.Count == 0)
+        {
+            return;
+        }
+
+        var rooms = await db.Rooms.IgnoreQueryFilters().Where(r => r.TenantId == organizer.TenantId && r.DeletedAt == null && all.Contains(r.Email)).Select(r => r.Email).ToListAsync(ct);
+        var recipients = 0;
+        foreach (var people in lists.Select(l => l.Except(rooms, StringComparer.OrdinalIgnoreCase).ToList()))
+        {
+            recipients += people.Count + await groups.CountOutsideMembersAsync(people, ct);
+        }
+
+        if (recipients > 0 && await allowance.WouldExceedAsync(organizer.TenantId, organizer.Id, recipients, ct) is { } limited)
+        {
+            throw new AppException(limited, System.Net.HttpStatusCode.TooManyRequests);
+        }
+    }
+
     /// <summary>Sends <paramref name="method"/> (REQUEST or CANCEL) to each of <paramref name="to"/>, one message each.</summary>
     public async Task SendAsync(User organizer, CalendarItem e, string method, IReadOnlyList<AttendeeDto> to, CancellationToken ct)
     {
@@ -621,7 +690,7 @@ public sealed class Calendars(BlueMailDbContext db, SystemMail mail, BmSettings 
         {
             ["summary"] = e.Summary,
             ["name"] = organizer.DisplayName,
-            ["when"] = e.AllDay ? e.StartAt.ToString("D", culture) : local.ToString("f", culture),
+            ["when"] = (e.AllDay ? e.StartAt : local).ForMail(e.AllDay ? "D" : "f", culture),
             ["where"] = e.Location ?? "",
         };
         var key = method == "CANCEL" ? "calendar.cancel" : "calendar.invite";
@@ -647,9 +716,20 @@ public sealed class Calendars(BlueMailDbContext db, SystemMail mail, BmSettings 
             try
             {
                 var signed = await mail.SignAsync(organizer.TenantId, domain, bytes, ct);
-                await mail.SendAsync(organizer.TenantId, organizer.Id, organizer.PrimaryEmail, a.Address, signed, notification: false, organizer.Locale, null, ct);
+                if (await mail.TrySendAsync(organizer.TenantId, organizer.Id, organizer.PrimaryEmail, a.Address, signed, notification: false, organizer.Locale, null, ct) is { } refused)
+                {
+                    returned ??= bytes;
+                    failed.Add(new Sending.DsnRecipient(a.Address, Sending.DsnAction.Failed, refused.Split(' ')[1], settings.MailHostname, refused, now));
+                }
             }
-            catch (Exception ex) when (ex is not AppException) // the day's limit holds for all of them: the organizer is told at once
+            catch (AppException ex)
+            {
+                // The day's limit, asked before the change was saved, reached since then or by what was not known yet.
+                log.LogWarning("Meeting mail {Method} of event {Event} to one guest not sent: {Limit}", method, e.Id, ex.Code);
+                returned ??= bytes;
+                failed.Add(new Sending.DsnRecipient(a.Address, Sending.DsnAction.Failed, "4.5.3", settings.MailHostname, "452 4.5.3 The day's sending limit is reached", now));
+            }
+            catch (Exception ex)
             {
                 log.LogError(ex, "Meeting mail {Method} of event {Event} to one guest failed", method, e.Id);
                 db.ChangeTracker.Clear();
@@ -815,8 +895,7 @@ public sealed class Calendars(BlueMailDbContext db, SystemMail mail, BmSettings 
                 continue;
             }
 
-            split.Sequence++;
-            await db.SaveChangesAsync(ct);
+            await RaiseSequenceAsync(db, split, ct);
             await ChangePeopleAsync(db, split, list => [.. list.Where(p => !Has(cancel, p)), .. invite.Where(p => !Has(list, p))], ct);
             await SendAsync(organizer, split, "REQUEST", invite, ct);
             await SendAsync(organizer, split, "CANCEL", cancel, ct);
@@ -1061,7 +1140,7 @@ public sealed class Calendars(BlueMailDbContext db, SystemMail mail, BmSettings 
         item.IsOrganizer = false;
         item.Attendees = JsonSerializer.Serialize(e.Attendees.Select(a => new AttendeeDto(a.Name, a.Address.ToLowerInvariant(), a.PartStat)).ToList(), Json);
         item.Status = e.Method == "CANCEL" || e.Status == "CANCELLED" ? "CANCELLED" : "CONFIRMED";
-        item.Private = e.Private;
+        item.Private |= e.Private; // what the guest hid stays hidden from those who see their calendar
         if (item.MyResponse != "TENTATIVE")
         {
             item.ShowAs = e.ShowAs ?? item.ShowAs;

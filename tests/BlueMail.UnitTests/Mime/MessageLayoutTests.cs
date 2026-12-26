@@ -90,4 +90,33 @@ public sealed class MessageLayoutTests
             .Attachments.Select(a => a.FileName).Should().Equal("data.csv", "notes.txt");
         Facts("alternative", Plain("Meeting"), Part("Content-Type: text/calendar; method=REQUEST; charset=utf-8", "BEGIN:VCALENDAR")).Attachments.Should().BeEmpty();
     }
+
+    [Theory]
+    [InlineData("Content-Type: text/csv")]
+    [InlineData("Content-Type: text/markdown")]
+    [InlineData("Content-Type: text/x-patch\nContent-Disposition: inline")]
+    [InlineData("Content-Type: font/woff2")]
+    [InlineData("Content-Type: message/rfc822\nContent-Transfer-Encoding: base64")]
+    public void A_part_without_a_name_is_a_file_too(string headers)
+    {
+        Facts("mixed", Plain("see below"), Part(headers, "YSxi")).Attachments.Should().ContainSingle().Which.Inline.Should().BeFalse();
+    }
+
+    [Fact]
+    public void Other_forms_of_the_text_and_the_parts_of_a_report_for_programs_are_no_files()
+    {
+        Facts("alternative", Plain("*text*"), Part("Content-Type: text/markdown", "*text*"), Html("<b>text</b>")).Attachments.Should().BeEmpty();
+        Facts("report", Plain("could not be delivered"), Part("Content-Type: message/delivery-status", "Reporting-MTA: dns;a.test"),
+            Part("Content-Type: text/rfc822-headers", "Subject: x")).Attachments.Should().BeEmpty();
+        Facts("report", Plain("was read"), Part("Content-Type: message/disposition-notification", "Disposition: x; displayed")).Attachments.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData("multipart/mixed")] // no boundary parameter
+    [InlineData("multipart/alternative; boundary=never-seen")]
+    public void A_multipart_that_cannot_be_taken_apart_is_shown_as_text(string type)
+    {
+        var raw = Encoding.UTF8.GetBytes($"From: an@a.test\r\nMIME-Version: 1.0\r\nContent-Type: {type}\r\n\r\nHello Lan,\r\nsee you.\r\n");
+        MessageFacts.Extract(MimeMessage.Parse(raw), new MemoryStream(raw)).BodyText.Trim().Should().Be("Hello Lan,\nsee you.");
+    }
 }

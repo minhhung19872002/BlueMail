@@ -223,6 +223,90 @@ public sealed class ICalendarTests
             .Should().Contain("DTSTART:20261207T080000Z").And.Contain("STATUS:CANCELLED").And.NotContain("VTIMEZONE");
     }
 
+    [Theory]
+    [InlineData("Europe/Paris")]
+    [InlineData("America/New_York")]
+    [InlineData("Australia/Sydney")] // summer time runs over New Year
+    [InlineData("Australia/Lord_Howe")] // half an hour
+    [InlineData("Asia/Jerusalem")] // the Friday before the last Sunday
+    [InlineData("Africa/Cairo")] // until midnight at the end of the last Thursday, which is sometimes 1 November; none from 2015 to 2022
+    [InlineData("America/Santiago")]
+    [InlineData("America/Nuuk")]
+    [InlineData("Africa/Casablanca")] // by the moon: no yearly rule
+    [InlineData("Asia/Gaza")]
+    [InlineData("Asia/Almaty")] // changed its offset for good in 2024
+    [InlineData("Asia/Ho_Chi_Minh")]
+    public void The_written_zone_says_the_same_as_the_zone(string id)
+    {
+        // On Linux a zone's adjustment rules are one summer time each: a series that began in December got winter time only (every
+        // summer meeting an hour late for the guests), one that began in July "summer time from every 29 March to every 25 October".
+        var zone = TimeZoneInfo.FindSystemTimeZoneById(id);
+        foreach (var start in new[] { "2020-02-03", "2026-07-06", "2026-12-07", "2030-01-07" }.Select(d => DateTimeOffset.Parse(d + "T12:00:00Z", System.Globalization.CultureInfo.InvariantCulture)))
+        {
+            var lines = ICalendar.VTimeZone(zone, start).ToList();
+            var onsets = Onsets(lines).OrderBy(o => o.Utc).ToList();
+            for (var t = start; t.Year < 2038; t = t.AddDays(1)) // the years the system's tables spell out
+            {
+                if (onsets.Last(o => o.Utc <= t.UtcDateTime).Offset is var written && written != zone.GetUtcOffset(t))
+                {
+                    Assert.Fail($"{id} from {start:d}: {t:u} is written as {written}, not {zone.GetUtcOffset(t)}\n{string.Join('\n', lines)}");
+                }
+            }
+        }
+    }
+
+    [Fact]
+    public void A_zone_is_written_with_the_yearly_rules_every_calendar_reads()
+    {
+        foreach (var day in new[] { new DateTimeOffset(2026, 12, 7, 8, 0, 0, TimeSpan.Zero), new DateTimeOffset(2026, 7, 6, 8, 0, 0, TimeSpan.Zero) })
+        {
+            ICalendar.VTimeZone(TimeZoneInfo.FindSystemTimeZoneById("Europe/Paris"), day).Should().Equal("BEGIN:VTIMEZONE", "TZID:Europe/Paris",
+                "BEGIN:DAYLIGHT", "DTSTART:19700329T020000", "RRULE:FREQ=YEARLY;BYMONTH=3;BYDAY=-1SU", "TZOFFSETFROM:+0100", "TZOFFSETTO:+0200", "END:DAYLIGHT",
+                "BEGIN:STANDARD", "DTSTART:19701025T030000", "RRULE:FREQ=YEARLY;BYMONTH=10;BYDAY=-1SU", "TZOFFSETFROM:+0200", "TZOFFSETTO:+0100", "END:STANDARD",
+                "END:VTIMEZONE");
+            ICalendar.VTimeZone(TimeZoneInfo.FindSystemTimeZoneById("America/New_York"), day)
+                .Should().Contain(["RRULE:FREQ=YEARLY;BYMONTH=3;BYDAY=2SU", "RRULE:FREQ=YEARLY;BYMONTH=11;BYDAY=1SU"]);
+        }
+    }
+
+    /// <summary>What a VTIMEZONE says (RFC 5545 3.6.5), read apart from the code that wrote it: each onset and the offset from then on.</summary>
+    private static IEnumerable<(DateTime Utc, TimeSpan Offset)> Onsets(IReadOnlyList<string> lines)
+    {
+        static TimeSpan Off(string s) => TimeSpan.ParseExact(s[1..], "hhmm", System.Globalization.CultureInfo.InvariantCulture) * (s[0] == '-' ? -1 : 1);
+        foreach (var begin in Enumerable.Range(0, lines.Count).Where(i => lines[i] is "BEGIN:STANDARD" or "BEGIN:DAYLIGHT"))
+        {
+            var part = lines.Skip(begin + 1).TakeWhile(l => !l.StartsWith("END:", StringComparison.Ordinal)).Select(l => l.Split(':', 2)).ToDictionary(l => l[0], l => l[1]);
+            var (start, before, after) = (DateTime.ParseExact(part["DTSTART"], "yyyyMMdd'T'HHmmss", System.Globalization.CultureInfo.InvariantCulture),
+                Off(part["TZOFFSETFROM"]), Off(part["TZOFFSETTO"]));
+            yield return (start - before, after);
+            if (!part.TryGetValue("RRULE", out var text))
+            {
+                continue;
+            }
+
+            var rule = text.Split(';').Select(p => p.Split('=')).ToDictionary(p => p[0], p => p[1]);
+            var month = int.Parse(rule["BYMONTH"], System.Globalization.CultureInfo.InvariantCulture);
+            (start.Month, start.DayOfWeek.ToString()[..2].ToUpperInvariant()).Should().Be((month, rule["BYDAY"][^2..]), "DTSTART is the rule's first onset");
+            for (var year = start.Year; year < 2060; year++)
+            {
+                var days = Enumerable.Range(1, DateTime.DaysInMonth(year, month)).Select(d => new DateTime(year, month, d))
+                    .Where(d => d.DayOfWeek.ToString().StartsWith(rule["BYDAY"][^2..], StringComparison.OrdinalIgnoreCase)).ToList();
+                var on = rule["BYDAY"][..^2] switch
+                {
+                    "" => days.Single(d => rule["BYMONTHDAY"].Split(',').Contains(d.Day.ToString(System.Globalization.CultureInfo.InvariantCulture))),
+                    "-1" => days[^1],
+                    var n => days[int.Parse(n, System.Globalization.CultureInfo.InvariantCulture) - 1],
+                };
+                if (year == start.Year)
+                {
+                    on.Should().Be(start.Date, "DTSTART is the rule's first onset");
+                }
+
+                yield return (on + start.TimeOfDay - before, after);
+            }
+        }
+    }
+
     [Fact]
     public void A_reply_can_carry_the_attendees_note()
     {

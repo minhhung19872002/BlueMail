@@ -154,7 +154,8 @@ public static partial class MailHtml
                     el.RemoveAttribute("srcset");
                     if (src.StartsWith("cid:", StringComparison.OrdinalIgnoreCase))
                     {
-                        var url = cidUrl(WebUtility.UrlDecode(src[4..]).Trim('<', '>'));
+                        // UrlDecode makes a space of "+", which in an id is only itself (RFC 2392).
+                        var url = cidUrl(WebUtility.UrlDecode(src[4..]).Trim('<', '>')) ?? cidUrl(Uri.UnescapeDataString(src[4..]).Trim('<', '>'));
                         if (url is null)
                         {
                             el.RemoveAttribute("src");
@@ -289,6 +290,11 @@ public static partial class MailHtml
         }
 
         var shown = m.Groups["host"].Value.TrimEnd('.').ToLowerInvariant();
+        if (BlueMail.Antispam.SpamRules.IsFileName(shown))
+        {
+            return false;
+        }
+
         string real;
         try
         {

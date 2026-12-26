@@ -1,0 +1,142 @@
+# Phần sửa máy chủ làm trên máy cloud (2026-12-26)
+
+Đã vào `main` ngày 2026-12-26, trước khi kiểm với gói `BlueID.AspNetCore` thật (chủ dự án quyết định). **Chưa triển khai.** Mỗi dòng nói điều đã đúng
+sau khi sửa, giữ nguyên tiếng Anh như lời commit. Kết quả thử và việc còn lại: `docs/BAN-GIAO-CLOUD.md`.
+
+## Thư đi, thư đến, thư chờ (32)
+- **BUG-886** smtp: BDAT and STARTTLS follow the standard more strictly
+- **BUG-887** dnssec: a mail host without TLSA records in an NSEC3-signed zone is proven to have none, instead of bogus
+- **BUG-888** antispam: "you won't be charged a processing fee" is not counted as a prize fraud ("you won" was found inside "you won't")
+- **BUG-889** antispam: a link whose text is a file name ("report.pdf") or the same internationalized host in letters is not counted as deceptive
+- **BUG-890** dmarc: records with small mistakes are read as other servers read them
+- **BUG-891** dmarc: subdomains with "_" or a hyphen at an edge are handled as names
+- **BUG-892** store: a message with a character like "𠮷" (𠮷野家) among others is delivered; the text for its search index was cut through the character and refused by the database driver
+- **BUG-893** outbound: a server that drops the connection in the TLS handshake no longer ends the attempt; the next host is tried
+- **BUG-894** outbound: a refusal counts when the server closes the connection right after it
+- **BUG-895** sending: a colleague who has the message is not reported as full when the send is tried again
+- **BUG-896** sending: a post that waits for a moderator is held once, however often the send is tried
+- **BUG-897** submission: the sender hears when a message does not fit in a colleague's mailbox
+- **BUG-898** submission: a group and its outside member addressed together no longer block the message
+- **BUG-899** submission: a draft with the same Message-ID does not count as the Sent copy
+- **BUG-900** outbound: a message cancelled while it is being tried stays cancelled
+- **BUG-901** dns: making room in a full cache (DNS answers, MTA-STS policies, DNSSEC keys) no longer fails the lookup when another one adds an entry at that moment
+- **BUG-902** arc: the seal of a failed chain follows RFC 8617 5.1.2
+- **BUG-903** auth: Authentication-Results fields are recognised by their server name in every spelling
+- **BUG-904** outbound: an MTA-STS policy that is cut off while it is read no longer stops the mail to its domain
+- **BUG-905** outbound: a pool address that is not on this host or of the other family no longer stops the pool's mail
+- **BUG-906** outbound: a restart while a message is being handed over no longer sends it a second time
+- **BUG-907** outbound: a slow or silent server no longer holds up the mail of everyone else, or gets its mail twice
+- **BUG-908** submission: mail to oneself from a mail program reaches the inbox
+- **BUG-909** sending: a send that does not happen gives its recipients back to the day's limit
+- **BUG-910** sending: a colleague whose mailbox is not ready is tried again
+- **BUG-911** tls: a broken renewal keeps the certificate in use
+- **BUG-912** outbound: a message cancelled while it waits for its turn is not sent
+- **BUG-913** outbound: mail that only waited for its turn at a stop goes out at once after the restart
+- **BUG-914** outbound: a failure notice that waits for memory no longer holds the queue
+- **BUG-915** confidential mail: a code that cannot be sent is said to be
+- **BUG-916** submission: a colleague whose mailbox is not ready is tried again
+- **BUG-917** sending: a post held for a moderator and its log row are stored together
+
+## Đọc thư, tệp, ảnh (21)
+- **BUG-918** mime: Korean text in iso-2022-kr and Chinese text in hz-gb-2312 are decoded, not shown as escape codes
+- **BUG-919** mime: charset names mail programs use (cp932, windows-31j, cp949, uhc, iso-2022-jp-ms, cp1253, iso8859-15 and others) are known: such mail was unreadable
+- **BUG-920** mime: quotes, dashes and the euro sign of Windows programs under the label iso-8859-1 or us-ascii are kept
+- **BUG-921** mime: a long UTF-8 body without a charset is not read as windows-1252 when the read limit falls inside a character
+- **BUG-922** mime: an encoded name with a comma, @ or brackets left plain in it ("=?utf-8?Q?Nguy=E1=BB=85n,_An?=") is one name, not two broken addresses
+- **BUG-923** mime: an unquoted name that is an address ("john@x.com <john@x.com>") is shown as written, without spaces around the @
+- **BUG-924** mime: text of an HTML message is not lost after a "<" that is no tag ("I <3 you"), after a title or style with "<" in it, or after a <head> that is not closed
+- **BUG-925** mime: parts without a name (text/csv, text/markdown, a message in base64) are listed as files, and a multipart without a usable boundary is shown as text; the reader saw nothing of them
+- **BUG-926** mime: the time of a message with a zone like "+07:00", "+07" or "GMT+0700" is not hours off
+- **BUG-927** mime: the signature line of a format=flowed message is not joined to the paragraph above it
+- **BUG-928** mime: a Date header in ISO 8601 form, as "5-Nov-2026" or as the C library writes it is read; such mail had no sent time
+- **BUG-929** scanner: archives with an entry that cannot be unpacked are examined further
+- **BUG-930** images: remote pictures served as "image/jpg" or without a type (application/octet-stream, by their first bytes) are shown
+- **BUG-931** scanner: LZMA2 data of several blocks, each with its own dictionary, is unpacked; positions counted on from the block before
+- **BUG-932** mail: a row of the list answers the mail, not one's own draft; Drafts still opens the draft
+- **BUG-933** mail: a picture whose Content-ID has a "+" is shown
+- **BUG-934** mail: unsubscribing by mail keeps a "+" of the address the list gave
+- **BUG-935** mail: a conversation snoozed again while others wake stays snoozed
+- **BUG-936** mail: a BlueDrive link with "&" gives its recipients access
+- **BUG-937** mail: a file name as link text is not taken for another host
+- **BUG-938** mail: what is sent for people to a colleague whose mailbox is not ready waits in the queue
+
+## IMAP và tìm kiếm (11)
+- **BUG-939** imap: folder names, user names and passwords of digits with leading zeros keep them when sent without quotes
+- **BUG-940** search: "{from:a OR from:b}" is "from a or b"; "OR" was looked for as a word, so a filter took every message with "or" in it
+- **BUG-941** imap: EXPUNGE and CLOSE leave a message restored or unmarked since the session last looked
+- **BUG-942** imap: STORE UNCHANGEDSINCE sees what other sessions changed
+- **BUG-943** imap: a silent STORE no longer hides another session's flag change
+- **BUG-944** imap: a message that arrives while a folder is being selected is not hidden
+- **BUG-945** imap: STORE FLAGS replaces keywords this session has not seen yet
+- **BUG-946** search: one character of a script without spaces is found
+- **BUG-947** imap: SEARCH TEXT and BODY find text of scripts without spaces in large folders
+- **BUG-948** imap: a QRESYNC client that loses its connection while an expunge is held back learns of it afterwards
+- **BUG-949** imap: with CONDSTORE/QRESYNC the answers to STORE and to a FETCH that sets \Seen carry the UID, and EXPUNGE the new mod-sequence
+
+## Lịch, việc, danh bạ, bộ lọc (19)
+- **BUG-950** tasks: every N weeks counts from the day the person's week starts on
+- **BUG-951** calendar: one changed meeting of a series is kept when the sending limit is reached
+- **BUG-952** calendar: a meeting a guest marked private stays so when the organizer changes it
+- **BUG-953** calendar: a series that ends on a day ends on that day where the series is, not in UTC
+- **BUG-954** rules: all-day invitations are declined by the person's own days away
+- **BUG-955** calendar: meeting mail that cannot be recorded still reaches the calendar
+- **BUG-956** contacts: merging keeps numbers that differ only in letters
+- **BUG-957** contacts: a quoted-printable vCard line that goes on with a space is read whole
+- **BUG-958** contacts: a birthday written as "19850412T000000" is kept
+- **BUG-959** calendar: a changed meeting keeps the version it was sent with after another mail failed
+- **BUG-960** rules: "never spam" does not undo what an earlier filter did
+- **BUG-961** rules: forwarding to a colleague's address nobody has says so
+- **BUG-962** contacts: merging duplicates leaves none behind
+- **BUG-963** calendar: every change of a meeting has a sequence number of its own
+- **BUG-964** rules: mail forwarded without keeping a copy still gets the automatic reply
+- **BUG-965** tasks: the flag of the assigner's message follows an assigned task
+- **BUG-966** calendar: a change whose guests cannot be told past the sending limit is not saved
+- **BUG-967** calendar: the organizer is told which guests cannot get the invitation
+- **BUG-968** filters: the owner is told which filter is skipped
+
+## Quản trị, chuyển thư, lưu giữ, API (45)
+- **BUG-969** migration: the end date of a connection's secret can be cleared
+- **BUG-970** admin: reports count by the reader's own days, not by UTC days
+- **BUG-971** admin: the default IP pool cannot be given up, only moved to another pool
+- **BUG-972** compliance: an eDiscovery search counts past 5000 and says when it stopped
+- **BUG-973** domains: a moment without DNS answers no longer counts as broken records
+- **BUG-974** migration: one message the cloud source fails at no longer stops the person's move
+- **BUG-975** migration: Google's rate limit is waited out, not taken for a missing permission
+- **BUG-976** import: a host name that is too long is its row's error, not a server error
+- **BUG-977** import: cancelling an import leaves an audit row
+- **BUG-978** migration: the check result is dropped with the application it was made with
+- **BUG-979** migration: a busy token endpoint is reported as such, not as a refused application
+- **BUG-980** compliance: an export cancelled while it fails stays cancelled
+- **BUG-981** admin center: keeping a copy without a forwarding address is refused, not silently dropped
+- **BUG-982** migration: an item with a very long source id is known again at the next run
+- **BUG-983** compliance: a hold released by two people at once is released once
+- **BUG-984** Write the zone of a repeating meeting from its real changes of offset
+- **BUG-985** Write times in outgoing mail with a plain space before AM and PM
+- **BUG-986** Open signed mail that carries a certificate OpenSSL cannot read
+- **BUG-987** a person named beside a moderated group gets their own copy at once
+- **BUG-988** refused mail is not copied by another routing rule
+- **BUG-989** one organisation's mail policy speaks for its own recipients only
+- **BUG-990** check the counts in received aggregate reports
+- **BUG-991** read the times of TLS reports in UTC
+- **BUG-992** a late bounce of a full mailbox does not count against the sender
+- **BUG-993** an organisation's own switch of a DNS block list replaces the platform's
+- **BUG-994** refusals before authorization are told in the person's language
+- **BUG-995** ask BlueID who an address belongs to before the domain's catch-all takes it
+- **BUG-996** a catch-all works with every address accepted as its target
+- **BUG-997** a group member writing from the alias domain is known as the member
+- **BUG-998** a complaint stays on the suppression list when the address bounces later
+- **BUG-999** a complaint about an address that bounced before counts from its own day
+- **BUG-1000** every refusal of the API carries its code and a translated reason
+- **BUG-1001** name the files of a large archive in one pass
+- **BUG-1002** a guest in a BlueID group does not keep its members out
+- **BUG-1003** Erasure clears every column that describes the person
+- **BUG-1004** Mail deleted for good keeps no receipt address, group names, voting buttons or keywords
+- **BUG-1005** An old message imported later no longer joins a current conversation by its subject
+- **BUG-1006** Released mail of one mailbox that fails stops neither the others nor the removal of expired exports
+- **BUG-1007** an export keeps its lease while it runs, and a second run keeps the finished files
+- **BUG-1008** index for the purge of Trash and Spam, which read the whole change log for each message
+- **BUG-1009** copying into a large folder asks once which messages are in it
+- **BUG-1010** audit: a break already reported does not hide a later one
+- **BUG-1011** api: the background jobs pages show their figures and their buttons work in a browser
+- **BUG-1012** administration: "Last sign-in" and the recent sign-ins show web sign-ins
+- **BUG-1013** api: an endpoint the admin center asks for and BlueMail does not offer stays a 404 without a code

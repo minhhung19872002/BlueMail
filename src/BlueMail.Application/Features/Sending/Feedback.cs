@@ -238,7 +238,9 @@ public sealed class SenderReputation(BlueMailDbContext db, AuditWriter audit, Ab
             FROM mta.outbound_recipients r JOIN mta.outbound_messages m ON m.id = r.outbound_message_id
             WHERE m.sender_user_id = {user} AND m.created_at > {since} AND NOT m.is_notification
             """).ToListAsync(ct);
-        var late = await db.FeedbackEvents.IgnoreQueryFilters().Where(e => e.SenderUserId == user && e.ReceivedAt > since)
+        // Of the late bounces also only those of addresses that do not exist: a full mailbox says nothing about the sender.
+        var late = await db.FeedbackEvents.IgnoreQueryFilters().Where(e => e.SenderUserId == user && e.ReceivedAt > since
+                && (e.Kind != FeedbackKind.AsyncBounce || e.Status!.StartsWith("5.1.")))
             .GroupBy(e => e.Kind).Select(g => new { g.Key, Count = g.Count() }).ToListAsync(ct);
         var asyncBounces = late.FirstOrDefault(x => x.Key == FeedbackKind.AsyncBounce)?.Count ?? 0;
         var complaints = late.FirstOrDefault(x => x.Key == FeedbackKind.Complaint)?.Count ?? 0;
@@ -456,8 +458,10 @@ public sealed class FeedbackProcessor(IServiceProvider sp, BlueMailDbContext db,
         return db.Database.ExecuteSqlInterpolatedAsync($"""
             INSERT INTO mta.suppressions (tenant_id, address, reason, detail, created_at, expires_at)
             VALUES ({tenant}, {address.ToLowerInvariant()}, {reason}, {Truncate(detail, 1000)}, now(), {expires})
-            ON CONFLICT (tenant_id, address) DO UPDATE SET reason = excluded.reason, detail = excluded.detail, expires_at = excluded.expires_at
-            """, ct);
+            ON CONFLICT (tenant_id, address) DO UPDATE SET reason = excluded.reason, detail = excluded.detail, expires_at = excluded.expires_at,
+                created_at = excluded.created_at
+            WHERE excluded.expires_at IS NULL OR mta.suppressions.expires_at IS NOT NULL
+            """, ct); // an entry that ends never takes the place of one that does not
     }
 
     /// <summary>

@@ -49,6 +49,20 @@ public sealed class RecurrenceTests
         Local(r, NewYork).Last().Should().Be(new DateTime(1997, 12, 22, 9, 0, 0));
     }
 
+    [Theory] // A day, or a time without "Z", is one of the calendar the series is in, not of UTC.
+    [InlineData("America/Los_Angeles", 19, "20261218", 5)] // the 18th at 19:00 is the 19th in UTC
+    [InlineData("Asia/Ho_Chi_Minh", 6, "20261218", 5)] // the 19th at 06:00 is the 18th in UTC
+    [InlineData("America/Los_Angeles", 19, "20261218T190000", 5)]
+    [InlineData("Asia/Ho_Chi_Minh", 6, "20261218T055959", 4)]
+    [InlineData("America/Los_Angeles", 19, "20261218T235959Z", 4)] // in UTC as it says
+    [InlineData("America/Los_Angeles", 19, "20261219T030000Z", 5)]
+    public void The_last_day_of_a_series_is_a_day_where_the_series_is(string zone, int hour, string until, int count)
+    {
+        var z = TimeZoneInfo.FindSystemTimeZoneById(zone);
+        var start = At(z, 2026, 12, 14, hour);
+        Run("FREQ=DAILY;UNTIL=" + until, start, z, start, start.AddDays(30)).Should().HaveCount(count);
+    }
+
     [Fact]
     public void Monthly_on_the_first_friday_and_the_last_day()
     {

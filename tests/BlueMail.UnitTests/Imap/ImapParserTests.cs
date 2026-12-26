@@ -191,6 +191,18 @@ public class ImapParserTests
     }
 
     [Fact]
+    public async Task Digits_with_leading_zeros_keep_them()
+    {
+        // Servers write a folder "01" without quotes, programs a PIN or a user name: as a number it was another name.
+        (await Parse("* LIST (\\HasNoChildren) / 01\r\n")).Single().Data[3].AsText().Should().Be("01");
+        using var line = (await new ImapReader(new MemoryStream("a1 LOGIN 0912345678 00420\r\n"u8.ToArray())).ReadLineAsync(null, default))!;
+        new ImapParser(line).ReadAll().Select(v => v.AsText()).Should().Equal("a1", "LOGIN", "0912345678", "00420");
+        var fetch = (await Parse("* 1 FETCH (UID 007 RFC822.SIZE 0)\r\n")).Single();
+        fetch.Kind.Should().Be("FETCH");
+        fetch.Data[2].AsList().Select(v => v.AsNumber()).Should().Equal(null, 7, null, 0);
+    }
+
+    [Fact]
     public async Task Literal_cut_short_is_an_error_not_a_hang()
     {
         var act = () => Parse("* 1 FETCH (BODY[] {100}\r\nshort");

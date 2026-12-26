@@ -10,7 +10,7 @@ public sealed record MailboxAddress(string? Name, string Address)
 
     /// <summary>
     /// An addr-spec that every reader takes the same way (RFC 5322 3.4.1, RFC 6532 UTF-8): a local part (dot-atom or a quoted
-    /// string without control characters), one "@", a domain of letters, digits, hyphens and dots or an address literal. The
+    /// string without control characters), one "@", a domain of letters, digits, hyphens, underscores and dots or an address literal. The
     /// parser keeps what it can of broken input ("a@x\0@y", "a@x>b@y", an encoded-word); where the domain DMARC checks could
     /// differ from what a program shows, the address is not well-formed (BUG-179).
     /// </summary>
@@ -56,7 +56,7 @@ public sealed record MailboxAddress(string? Name, string Address)
         }
 
         return domain.Length > 0 && !domain.StartsWith('.') && !domain.EndsWith('.') && !domain.Contains("..", StringComparison.Ordinal)
-               && domain.All(c => char.IsLetterOrDigit(c) || c is '-' or '.' || c > 127);
+               && domain.All(c => char.IsLetterOrDigit(c) || c is '-' or '.' or '_' || c > 127);
     }
 }
 
@@ -125,7 +125,8 @@ public static class AddressParser
 
     private enum T { Atom, Quoted, Special, Comment, Domain }
 
-    private readonly record struct Token(T Kind, string Text);
+    /// <param name="Joined">It stands right after the token before, with no space: "john" "@" "x.test".</param>
+    private readonly record struct Token(T Kind, string Text, bool Joined = false);
 
     private static void ParseAddress(List<Token> tokens, ref int i, List<MailboxAddress> output)
     {
@@ -209,10 +210,10 @@ public static class AddressParser
     private static string PhraseText(List<Token> phrase)
     {
         var sb = new StringBuilder();
-        var atoms = new List<string>();
+        var atoms = new StringBuilder();
         void FlushAtoms()
         {
-            if (atoms.Count == 0)
+            if (atoms.Length == 0)
             {
                 return;
             }
@@ -222,7 +223,7 @@ public static class AddressParser
                 sb.Append(' ');
             }
 
-            sb.Append(EncodedWords.Decode(string.Join(' ', atoms)));
+            sb.Append(EncodedWords.Decode(atoms.ToString()));
             atoms.Clear();
         }
 
@@ -240,7 +241,7 @@ public static class AddressParser
             }
             else
             {
-                atoms.Add(t.Text);
+                atoms.Append(atoms.Length > 0 && !t.Joined ? " " : "").Append(t.Text);
             }
         }
 
@@ -252,6 +253,7 @@ public static class AddressParser
     {
         var tokens = new List<Token>();
         var i = 0;
+        var inBrackets = false;
         while (i < s.Length)
         {
             var c = s[i];
@@ -261,6 +263,7 @@ public static class AddressParser
                 continue;
             }
 
+            var joined = i > 0 && s[i - 1] is not (' ' or '\t' or '\r' or '\n' or ')') && tokens.Count > 0;
             if (c == '"')
             {
                 var sb = new StringBuilder();
@@ -321,15 +324,23 @@ public static class AddressParser
             {
                 var end = s.IndexOf(']', i);
                 end = end < 0 ? s.Length - 1 : end;
-                tokens.Add(new Token(T.Domain, s[i..(end + 1)]));
+                tokens.Add(new Token(T.Domain, s[i..(end + 1)], joined));
                 i = end + 1;
                 continue;
             }
 
             if ("<>:;,@".Contains(c))
             {
-                tokens.Add(c == '@' ? new Token(T.Atom, "@") : new Token(T.Special, c.ToString()));
+                tokens.Add(c == '@' ? new Token(T.Atom, "@", joined) : new Token(T.Special, c.ToString()));
+                inBrackets = c == '<' || (inBrackets && c != '>');
                 i++;
+                continue;
+            }
+
+            if (c == '=' && !inBrackets && EncodedWordLength(s.AsSpan(i)) is > 0 and var length)
+            {
+                tokens.Add(new Token(T.Atom, s.Substring(i, length), joined));
+                i += length;
                 continue;
             }
 
@@ -346,11 +357,35 @@ public static class AddressParser
                 continue;
             }
 
-            tokens.Add(new Token(T.Atom, s[startAtom..i]));
+            tokens.Add(new Token(T.Atom, s[startAtom..i], joined));
         }
 
         // Atoms around '@' and '.' form one address token sequence; join "a" "@" "b" without spaces later.
         return tokens;
+    }
+
+    private static readonly System.Buffers.SearchValues<char> EndOfEncodedText = System.Buffers.SearchValues.Create("? \t\r\n<>\"");
+
+    /// <summary>
+    /// The length of an encoded-word at the start, 0 when there is none. Many senders leave signs in it that have a meaning in an
+    /// address list ("=?utf-8?Q?Nguy=E1=BB=85n,_An?="), against RFC 2047 5(3): it is one word of the name all the same. Not with
+    /// brackets or quotes in it: which address the header names must not depend on how those are read.
+    /// </summary>
+    private static int EncodedWordLength(ReadOnlySpan<char> s)
+    {
+        if (!s.StartsWith("=?", StringComparison.Ordinal))
+        {
+            return 0;
+        }
+
+        var mark = s[2..].IndexOfAny('?', ' ', '\t') + 2;
+        if (mark < 3 || mark + 3 > s.Length || s[mark] != '?' || s[mark + 1] is not ('B' or 'b' or 'Q' or 'q') || s[mark + 2] != '?')
+        {
+            return 0;
+        }
+
+        var end = s[(mark + 3)..].IndexOfAny(EndOfEncodedText) + mark + 3;
+        return end >= mark + 3 && end + 1 < s.Length && s[end] == '?' && s[end + 1] == '=' ? end + 2 : 0;
     }
 }
 
@@ -385,6 +420,7 @@ public static class DateParser
             parts.RemoveAt(0);
         }
 
+        ReadOtherForms(parts);
         if (parts.Count < 4)
         {
             return null;
@@ -433,12 +469,15 @@ public static class DateParser
         var offsetMinutes = 0;
         if (parts.Count > 4)
         {
-            var z = parts[4];
-            if ((z[0] is '+' or '-') && z.Length >= 5 && int.TryParse(z.AsSpan(1, 4), NumberStyles.None, CultureInfo.InvariantCulture, out var hhmm))
+            // Some programs write "+07:00", "+07" or "GMT+0700": read as no zone, the mail was hours off.
+            var z = parts[4].StartsWith("GMT", StringComparison.OrdinalIgnoreCase) || parts[4].StartsWith("UTC", StringComparison.OrdinalIgnoreCase)
+                ? parts[4][3..].Replace(":", "", StringComparison.Ordinal) : parts[4].Replace(":", "", StringComparison.Ordinal);
+            z = z.Length == 3 && z[0] is '+' or '-' ? z + "00" : z;
+            if (z.Length >= 5 && z[0] is '+' or '-' && int.TryParse(z.AsSpan(1, 4), NumberStyles.None, CultureInfo.InvariantCulture, out var hhmm))
             {
                 offsetMinutes = ((hhmm / 100 * 60) + (hhmm % 100)) * (z[0] == '-' ? -1 : 1);
             }
-            else if (Zones.TryGetValue(z, out var named))
+            else if (Zones.TryGetValue(parts[4], out var named))
             {
                 offsetMinutes = (named / 100 * 60) + (named % 100);
             }
@@ -465,6 +504,55 @@ public static class DateParser
     public static string Format(DateTimeOffset t) =>
         t.ToString("ddd, d MMM yyyy HH:mm:ss ", CultureInfo.InvariantCulture) +
         (t.Offset < TimeSpan.Zero ? "-" : "+") + t.Offset.Duration().ToString("hhmm", CultureInfo.InvariantCulture);
+
+    /// <summary>
+    /// Puts what programs outside mail write (ISO 8601 "2026-11-05T10:00:00+07:00", "5-Nov-2026 10:00", the C library's
+    /// "Nov 5 10:00:00 2026") in the order day, month, year, time, zone.
+    /// </summary>
+    private static void ReadOtherForms(List<string> parts)
+    {
+        if (parts.Count == 0)
+        {
+            return;
+        }
+
+        var date = parts[0].Split('-');
+        if (date.Length >= 3 && date[0].Length == 4 && date[1].Length == 2 && parts[0].Length >= 10
+            && int.TryParse(date[1], NumberStyles.None, CultureInfo.InvariantCulture, out var month) && month is >= 1 and <= 12)
+        {
+            var rest = parts[0][10..];
+            var day = parts[0][8..10];
+            parts.RemoveAt(0);
+            if (rest.Length > 0 && rest[0] is 'T' or 't')
+            {
+                parts.Insert(0, rest[1..]);
+            }
+
+            if (parts.Count > 0 && parts[0].IndexOfAny(['+', '-', 'Z', 'z']) is > 0 and var zone)
+            {
+                parts.Insert(1, parts[0][zone..]);
+                parts[0] = parts[0][..zone];
+            }
+
+            parts.InsertRange(0, [day, CultureInfo.InvariantCulture.DateTimeFormat.AbbreviatedMonthNames[month - 1], date[0]]);
+        }
+        else if (date.Length == 3 && date[1].Length >= 3 && Months.ContainsKey(date[1][..3]))
+        {
+            parts.RemoveAt(0);
+            parts.InsertRange(0, date);
+        }
+        else if (parts.Count >= 4 && parts[2].Contains(':', StringComparison.Ordinal))
+        {
+            // The year is last ("10:00:00 2026", "10:00:00 EST 2026") or before the zone ("10:00:00 2026 +0700").
+            var year = parts.FindIndex(3, p => p.Length == 4 && p.All(char.IsAsciiDigit));
+            if (year > 0)
+            {
+                var y = parts[year];
+                parts.RemoveAt(year);
+                parts.Insert(2, y);
+            }
+        }
+    }
 
     private static string StripComments(string s)
     {

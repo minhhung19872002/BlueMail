@@ -77,12 +77,11 @@ public sealed class MailLoginService(IServiceScopeFactory scopes, IConnectionMul
         var tenant = login?.TenantId ?? await db.Users.IgnoreQueryFilters().Where(u => u.PrimaryEmail == name).Select(u => (Guid?)u.TenantId).FirstOrDefaultAsync(ct);
         if (tenant is { } t)
         {
-            db.LoginEvents.Add(new LoginEvent
+            await SignInLog.AddAsync(db, new LoginEvent
             {
                 TenantId = t, UserId = target, Protocol = protocol, Ip = ip.ToString(), Result = login is null ? LoginResult.Failure : LoginResult.Success,
                 Reason = login is null ? reason : (bearer ? "token" : login.AppPasswordId is null ? "password" : "app_password"), OccurredAt = DateTimeOffset.UtcNow,
-            });
-            await db.SaveChangesAsync(ct);
+            }, ct);
         }
 
         if (login is null && reason == BlueIdUnreachable)

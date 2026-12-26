@@ -477,6 +477,60 @@ public class AdminConsoleTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task Reports_count_by_the_readers_own_days()
+    {
+        var (tid, tag) = (Guid.NewGuid().ToString(), Guid.NewGuid().ToString("N")[..8]);
+        HttpClient Admin(string name, string zone) => stack.BlueIdClient(stack.BlueId.UserToken(Guid.NewGuid().ToString(), tid, $"{name}-{tag}@zones.test", ["Mail.Admin"], tweak: c => c["zoneinfo"] = zone));
+        using var hanoi = Admin("hanoi", "Asia/Ho_Chi_Minh");
+        using var newYork = Admin("newyork", "America/New_York");
+        var tenant = (await Data(await hanoi.GetAsync("/api/v1/me"))).GetProperty("tenantId").GetGuid();
+        (await newYork.GetAsync("/api/v1/me")).EnsureSuccessStatusCode();
+
+        // A winter day two or more days ago: UTC+7, and UTC-5 or -4.
+        var day = DateOnly.FromDateTime(DateTime.UtcNow).AddDays(-3);
+        DateTimeOffset Utc(int days, int hour) => new(day.AddDays(days).ToDateTime(new TimeOnly(hour, 0)), TimeSpan.Zero);
+        await Db(async db =>
+        {
+            foreach (var at in new[] { Utc(-1, 18), Utc(0, 1) })
+            {
+                db.MailLog.Add(new MailLogEntry { TenantId = tenant, Direction = MailDirection.Inbound, RfcMessageId = Guid.NewGuid() + "@x", EnvelopeFrom = "a@x.test", Rcpt = "b@zones.test",
+                    Size = 1, Status = MailLogStatus.Delivered, SpamScore = 7, OccurredAt = at });
+            }
+
+            foreach (var d in new[] { -1, 0, 1 })
+            {
+                var report = new Domain.Mail.AggregateReport { TenantId = tenant, Domain = "zones.test", Kind = Domain.Mail.AggregateReportKind.TlsRpt, OrgName = "reporter " + d, ReportId = tag + d,
+                    BeginAt = Utc(d, 0), EndAt = Utc(d, 23) };
+                db.AggregateReports.Add(report);
+                await db.SaveChangesAsync();
+                db.AggregateReportRows.Add(new Domain.Mail.AggregateReportRow { ReportId = report.Id, TenantId = tenant, Source = "sts", Count = 1 });
+            }
+
+            return await db.SaveChangesAsync();
+        });
+
+        async Task<List<JsonElement>> Rows(HttpClient api, string kind, DateTimeOffset from) => [.. (await Data(await api.GetAsync(
+            $"/api/v1/admin/reports/{kind}?from={Uri.EscapeDataString(from.ToString("O"))}&to={Uri.EscapeDataString(from.AddDays(1).ToString("O"))}"))).GetProperty("rows").EnumerateArray()];
+        var name = day.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+        // Midnight to midnight in Hanoi: both messages are of that day.
+        foreach (var kind in new[] { "mail_by_day", "spam_rate" })
+        {
+            (await Rows(hanoi, kind, Utc(-1, 17))).Select(r => (r[0].GetString(), r[1].GetInt32())).Should().Equal([(name, 2)], kind);
+        }
+
+        // A reporter's day is a UTC day: the one with the chosen date, west and east of Greenwich.
+        var offset = TimeZoneInfo.FindSystemTimeZoneById("America/New_York").GetUtcOffset(Utc(0, 12));
+        (await Rows(newYork, "tls_reports", Utc(0, 0) - offset)).Select(r => (r[0].GetString(), r[2].GetString())).Should().Equal((name, "reporter 0"));
+        (await Rows(hanoi, "tls_reports", Utc(-1, 17))).Select(r => (r[0].GetString(), r[2].GetString())).Should().Equal((name, "reporter 0"));
+
+        var xlsx = await hanoi.GetAsync($"/api/v1/admin/reports/mail_by_day/xlsx?from={Uri.EscapeDataString(Utc(-1, 17).ToString("O"))}&to={Uri.EscapeDataString(Utc(0, 17).ToString("O"))}");
+        using var zip = new System.IO.Compression.ZipArchive(await xlsx.Content.ReadAsStreamAsync());
+        (await new StreamReader(zip.GetEntry("xl/worksheets/sheet1.xml")!.Open()).ReadToEndAsync()).Should().Contain(name + " 00:00 Asia/Ho_Chi_Minh");
+
+        (await hanoi.GetAsync("/api/v1/admin/reports/mail_by_day?to=0001-01-02T00:00:00Z")).StatusCode.Should().Be(HttpStatusCode.OK, "a date long ago is no server error");
+    }
+
+    [Fact]
     public async Task Dmarc_and_tls_reports_received_are_stored_once_for_the_owner_and_shown_in_reports()
     {
         // PROMPT 7.6: "tổng hợp báo cáo DMARC và TLS-RPT nhận về". Reports arrive at MX for dmarc-reports@ / tls-reports@.
@@ -738,6 +792,52 @@ public class AdminConsoleTests(StackFixture stack)
             .Should().Equal("bug239-revocation");
         await Db(db => db.DataProtectionKeys.Where(k => k.FriendlyName!.StartsWith("bug239-")).ExecuteDeleteAsync());
         dp.Unprotect(dp.Protect("y")).Should().Be("y", "the sealed key still opens");
+    }
+
+    [Fact]
+    public async Task A_moment_without_dns_answers_breaks_no_domain()
+    {
+        var domain = $"silent-{Guid.NewGuid().ToString("N")[..8]}.test";
+        using var admin = await Client("lan@bluemail.test");
+        var id = (await Data(await admin.PostAsJsonAsync("/api/v1/admin/domains", new { domain }))).GetGuid();
+        foreach (var r in (await Data(await admin.GetAsync($"/api/v1/admin/domains/{id}/records"))).GetProperty("records").EnumerateArray())
+        {
+            var (type, name, expected) = (r.GetProperty("type").GetString()!, r.GetProperty("name").GetString()!, r.GetProperty("expected").GetString()!);
+            stack.Dns.Records.AddOrUpdate((type, name), [type == "MX" ? expected.Split(' ')[1] : expected], (_, old) => [.. old, expected]);
+        }
+
+        async Task<string> Flags(bool check)
+        {
+            var d = (await Data(await admin.GetAsync($"/api/v1/admin/domains/{id}/records?check={check}"))).GetProperty("domain");
+            return string.Join(' ', new[] { "mxOk", "spfOk", "dkimOk", "dmarcOk", "mtaStsOk" }.Where(f => d.GetProperty(f).GetBoolean()));
+        }
+
+        (await Flags(check: true)).Should().Be("mxOk spfOk dkimOk dmarcOk mtaStsOk");
+        var watch = stack.Api.Services.GetRequiredService<BlueMail.Application.Features.Admin.Domains.DomainWatchWorker>();
+        var longAgo = new DateTimeOffset(1980, 1, 1, 0, 0, 0, TimeSpan.Zero);
+        async Task<int> Watch()
+        {
+            await Db(db => db.Domains.IgnoreQueryFilters().Where(d => d.Id == id).ExecuteUpdateAsync(d => d.SetProperty(x => x.LastCheckedAt, longAgo.AddDays(-1))));
+            return await watch.RunOnceAsync(longAgo, default);
+        }
+
+        stack.Dns.Silent[domain] = true;
+        try
+        {
+            (await Watch()).Should().Be(0, "nothing is known to be broken: no administrator is told");
+            (await Flags(check: true)).Should().Be("mxOk spfOk dkimOk dmarcOk mtaStsOk");
+        }
+        finally
+        {
+            stack.Dns.Silent.TryRemove(domain, out _);
+        }
+
+        // An answer that the record is gone still counts.
+        stack.Dns.Records.TryRemove(("MX", domain), out _);
+        (await Watch()).Should().Be(1);
+        stack.Dns.Silent[domain] = true;
+        (await Flags(check: true)).Should().Be("spfOk dkimOk dmarcOk mtaStsOk", "no answer does not mend a broken record either");
+        stack.Dns.Silent.TryRemove(domain, out _);
     }
 
     [Fact]
@@ -1033,5 +1133,63 @@ public class AdminConsoleTests(StackFixture stack)
         (await platform.PutAsJsonAsync($"/api/v1/admin/tenants/{bm}", body with { branding = """{"logoUrl":"https://x.test/l.png","accentColor":"#0f6cbd"}""" }))
             .EnsureSuccessStatusCode();
         (await platform.PutAsJsonAsync($"/api/v1/admin/tenants/{bm}", body with { suspendTemporary = true })).EnsureSuccessStatusCode();
+    }
+
+    [Fact]
+    public async Task A_catch_all_works_with_every_address_the_console_accepts_for_it()
+    {
+        // An address of an alias domain or "lan+lost@" was accepted, and mail to unknown addresses was refused all the same.
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        var (domain, alias) = ($"hung-{tag}.test", $"hungphu-{tag}.test");
+        using var admin = await Client("lan@bluemail.test");
+        var tenant = (await Data(await admin.GetAsync("/api/v1/me"))).GetProperty("tenantId").GetGuid();
+        var id = (await Data(await admin.PostAsJsonAsync("/api/v1/admin/domains", new { domain }))).GetGuid();
+        var aliasId = (await Data(await admin.PostAsJsonAsync("/api/v1/admin/domains", new { domain = alias, aliasOfDomainId = id }))).GetGuid();
+        await Db(db => db.Domains.IgnoreQueryFilters().Where(d => d.Id == id || d.Id == aliasId).ExecuteUpdateAsync(d => d.SetProperty(x => x.VerifiedAt, DateTimeOffset.UtcNow)));
+        await stack.SignInNewPersonAsync(tenant, $"thu.ky@{domain}");
+        var box = (await Resolve($"thu.ky@{domain}")).MailboxIds.Single();
+        Task<HttpResponseMessage> Set(Guid of, string target) => admin.PutAsJsonAsync($"/api/v1/admin/domains/{of}/catch-all", new { target });
+        foreach (var target in new[] { $"thu.ky@{domain}", $"thu.ky@{alias}", $"thu.ky+lac@{domain}" })
+        {
+            (await Set(id, target)).EnsureSuccessStatusCode();
+            (await Resolve($"nobody@{domain}")).Should().Match<ResolvedRecipient>(
+                r => r.Status == RecipientStatus.Ok && r.Kind == "catch-all" && r.Address == $"nobody@{domain}" && r.MailboxIds.Single() == box, target);
+        }
+
+        // Somebody's address, not one that only another catch-all takes.
+        (await Set(aliasId, $"thu.ky@{domain}")).EnsureSuccessStatusCode();
+        (await Set(id, $"nobody@{alias}")).StatusCode.Should().Be(HttpStatusCode.BadRequest);
+    }
+
+    [Fact]
+    public async Task A_member_writing_from_the_alias_domain_may_post_to_the_group()
+    {
+        // The alias domain counted as the organisation's, and its people as strangers.
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        var (domain, alias) = ($"to-{tag}.test", $"tophu-{tag}.test");
+        using var admin = await Client("lan@bluemail.test");
+        var tenant = (await Data(await admin.GetAsync("/api/v1/me"))).GetProperty("tenantId").GetGuid();
+        var id = (await Data(await admin.PostAsJsonAsync("/api/v1/admin/domains", new { domain }))).GetGuid();
+        var aliasId = (await Data(await admin.PostAsJsonAsync("/api/v1/admin/domains", new { domain = alias, aliasOfDomainId = id }))).GetGuid();
+        await Db(db => db.Domains.IgnoreQueryFilters().Where(d => d.Id == id || d.Id == aliasId).ExecuteUpdateAsync(d => d.SetProperty(x => x.VerifiedAt, DateTimeOffset.UtcNow)));
+        foreach (var who in new[] { "ha", "son", "tam" })
+        {
+            await stack.SignInNewPersonAsync(tenant, $"{who}@{domain}");
+        }
+
+        var gid = (await Data(await admin.PostAsJsonAsync("/api/v1/admin/groups", new
+        {
+            email = $"to-{tag}@bluemail.test", name = "Tổ", description = (string?)null, whoCanPost = "MEMBERS", allowExternal = false, moderated = true,
+        }))).GetGuid();
+        (await admin.PostAsJsonAsync($"/api/v1/admin/groups/{gid}/members", new { email = $"ha@{domain}", role = "MANAGER" })).EnsureSuccessStatusCode();
+        (await admin.PostAsJsonAsync($"/api/v1/admin/groups/{gid}/members", new { email = $"son@{domain}", role = "MEMBER" })).EnsureSuccessStatusCode();
+        await using var scope = stack.ApiScope();
+        var posting = scope.ServiceProvider.GetRequiredService<BlueMail.Application.Features.Admin.Directory.GroupPosting>();
+        foreach (var at in new[] { domain, alias })
+        {
+            (await posting.CheckAsync(tenant, gid, $"ha@{at}", default)).Should().Be(BlueMail.Application.Features.Admin.Directory.PostingDecision.Allow, at);
+            (await posting.CheckAsync(tenant, gid, $"Son@{at}", default)).Should().Be(BlueMail.Application.Features.Admin.Directory.PostingDecision.Moderate, at);
+            (await posting.CheckAsync(tenant, gid, $"tam@{at}", default)).Should().Be(BlueMail.Application.Features.Admin.Directory.PostingDecision.Refuse, at);
+        }
     }
 }

@@ -837,6 +837,7 @@
     "deleteConfirm": "Delete this filter?",
     "save": "Save filter",
     "saved": "Filter saved.",
+    "skipped": "This filter is skipped: its condition cannot be read. Edit it to correct the condition.",
     "none": "No filters yet.",
     "import": "Import Gmail filters",
     "export": "Export (Gmail format)",

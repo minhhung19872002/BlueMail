@@ -117,10 +117,10 @@ public sealed record SearchSubject
         ReceivedAt = receivedAt,
         Size = size,
         SystemLabels = systemLabels,
-        IndexSubject = SearchText.Prepare(f.Subject, 4000),
-        IndexPeople = SearchText.Prepare(SearchText.People(f), 20_000),
-        IndexFiles = SearchText.Prepare(string.Join(' ', f.Attachments.Select(a => a.FileName)), 20_000),
-        IndexBody = SearchText.Prepare(f.BodyText),
+        IndexSubject = SearchText.Index(f.Subject, 4000),
+        IndexPeople = SearchText.Index(SearchText.People(f), 20_000),
+        IndexFiles = SearchText.Index(string.Join(' ', f.Attachments.Select(a => a.FileName)), 20_000),
+        IndexBody = SearchText.Index(f.BodyText),
     };
 }
 
@@ -246,9 +246,9 @@ public sealed class SearchMatcher(ITextFolder fold, IReadOnlyList<string> myAddr
             _tokens[m] = fields;
         }
 
-        if (!t.Phrase)
+        if (!t.Phrase || q.Length == 1)
         {
-            return q.All(w => fields.Any(f => f.Contains(w)));
+            return q.All(w => fields.Any(f => SearchText.IsSingle(w) ? f.Any(x => x.StartsWith(w, StringComparison.Ordinal)) : f.Contains(w)));
         }
 
         return fields.Any(f => IndexOf(f, q) >= 0);

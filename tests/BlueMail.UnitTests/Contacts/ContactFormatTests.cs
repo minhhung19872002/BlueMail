@@ -243,6 +243,23 @@ public class ContactCsvTests
         m.Phones.Should().ContainSingle("same digits");
         m.Org.Should().Be("ACME");
     }
+
+    [Fact]
+    public void Merge_keeps_numbers_that_differ_only_in_letters()
+    {
+        static ContactCard Card(params string[] phones) => new() { DisplayName = "An", Phones = phones.Select(p => new LabeledValue(p, null)).ToList() };
+        ContactMerge.Combine(Card("1800-FLOWERS", "reception"), Card("1800-TAXI", "front desk", "1800 flowers")).Phones.Select(p => p.Value)
+            .Should().Equal("1800-FLOWERS", "reception", "1800-TAXI", "front desk");
+    }
+
+    [Fact]
+    public void A_quoted_printable_line_goes_on_with_its_space_in_vcard_2_1()
+    {
+        // The space was taken for a folded line, which left the "=" in the text.
+        var card = VCard.Read("BEGIN:VCARD\r\nVERSION:2.1\r\nFN:An\r\nNOTE;ENCODING=QUOTED-PRINTABLE:one=\r\n two=\r\nthree\r\nORG:AC\r\n ME\r\nEND:VCARD\r\n").Single();
+        card.Notes.Should().Be("one twothree");
+        card.Org.Should().Be("ACME");
+    }
 }
 
 public class UnsubscribeAndSettingsTests
@@ -256,6 +273,15 @@ public class UnsubscribeAndSettingsTests
         o.OneClick.Should().BeTrue();
         UnsubscribeOptions.Parse("<http://news.vn/u>", null).Should().Match<UnsubscribeOptions>(x => !x.Any, "plain http is not offered");
         UnsubscribeOptions.Parse("<https://news.vn/u>", null).OneClick.Should().BeFalse("no List-Unsubscribe-Post");
+    }
+
+    [Fact]
+    public void A_plus_in_an_unsubscribe_address_is_a_plus_rfc_6068()
+    {
+        var (to, query) = UnsubscribeHandler.ParseMailto("mailto:u+1@list.example?subject=unsub-ab+cd%20%2B1&body=a+b");
+        to.Should().Be("u+1@list.example");
+        query["subject"].Should().Be("unsub-ab+cd +1");
+        query["body"].Should().Be("a+b");
     }
 
     [Fact]
@@ -411,6 +437,8 @@ public class ContactDetailsTests
     [InlineData("19850412", "1985-04-12")]
     [InlineData("1985-04-12", "1985-04-12")]
     [InlineData("1985-04-12T00:00:00Z", "1985-04-12")]
+    [InlineData("19850412T000000", "1985-04-12")]
+    [InlineData("19850412T000000Z", "1985-04-12")]
     [InlineData("--0412", "--04-12")]
     [InlineData("--02-29", "--02-29")]
     [InlineData("1985-02-30", null)]

@@ -221,7 +221,7 @@ public sealed class OutgoingDispatcher(IServiceScopeFactory scopes, BmSettings s
         {
             var hidden = smime?.Hidden.ContainsKey(rcpt) == true;
             var message = hidden ? SecureMail.SmimeSending.Apply(smime!, plain, rcpt) : forRecipients; // BUG-579
-            var r = await resolver.ResolveAsync(rcpt, message.Length, ct);
+            var r = await FitsAlreadyAsync(db, await resolver.ResolveAsync(rcpt, message.Length, ct), rfcId, own: o.MailboxId, ct);
             switch (r.Status)
             {
                 case RecipientStatus.NotOurDomain:
@@ -239,9 +239,15 @@ public sealed class OutgoingDispatcher(IServiceScopeFactory scopes, BmSettings s
                     }
                     else
                     {
+                        var outside = Waiting(rcpt, r.ExternalMembers);
+                        if (await HeldBeforeAsync(db, o, rfcId, rcpt, ct))
+                        {
+                            break;
+                        }
+
                         await sp.GetRequiredService<Admin.Directory.GroupPosting>().HoldAsync(r.TenantId, message, o.FromAddress, o.FromAddress, state.Subject,
-                            r.MailboxIds.ToList(), ct, outside: Waiting(rcpt, r.ExternalMembers));
-                        await LogAsync(db, o, rcpt, message.Length, MailDirection.Internal, MailLogStatus.Quarantined, "250 2.0.0 held for the group's moderator", ct);
+                            r.MailboxIds.ToList(), ct, outside: outside,
+                            logRow: LogRow(o.TenantId, o.RfcMessageId, o.FromAddress, rcpt, message.Length, MailDirection.Internal, MailLogStatus.Quarantined, "250 2.0.0 held for the group's moderator"));
                     }
 
                     break;
@@ -259,9 +265,15 @@ public sealed class OutgoingDispatcher(IServiceScopeFactory scopes, BmSettings s
                     AddExternal(verdict.ExternalCopies);
                     if (verdict.Quarantine)
                     {
+                        var outside = Waiting(rcpt, verdict.OutsideMembers);
+                        if (await HeldBeforeAsync(db, o, rfcId, rcpt, ct))
+                        {
+                            break;
+                        }
+
                         await sp.GetRequiredService<Admin.Directory.GroupPosting>().HoldAsync(r.TenantId, message, o.FromAddress, o.FromAddress, state.Subject,
-                            verdict.Mailboxes.ToList(), ct, reason: OtherTenantInbound.RoutingReason, outside: Waiting(rcpt, verdict.OutsideMembers));
-                        await LogAsync(db, o, rcpt, message.Length, MailDirection.Internal, MailLogStatus.Quarantined, "250 2.0.0 held by the recipient's organisation", ct);
+                            verdict.Mailboxes.ToList(), ct, reason: OtherTenantInbound.RoutingReason, outside: outside,
+                            logRow: LogRow(o.TenantId, o.RfcMessageId, o.FromAddress, rcpt, message.Length, MailDirection.Internal, MailLogStatus.Quarantined, "250 2.0.0 held by the recipient's organisation"));
                         break;
                     }
 
@@ -310,13 +322,12 @@ public sealed class OutgoingDispatcher(IServiceScopeFactory scopes, BmSettings s
                     await LogAsync(db, o, rcpt, message.Length, MailDirection.Internal, MailLogStatus.Delivered, "250 2.0.0 delivered internally", ct);
                     delivered.Add(new DsnRecipient(rcpt, DsnAction.Delivered, "2.0.0", settings.MailHostname, "250 2.0.0 delivered to the mailbox", DateTimeOffset.UtcNow));
                     break;
+                case RecipientStatus.NotYetProvisioned when o.Attempts < MaxMailboxAttempts:
+                    // BlueID cannot say now whether the address exists, or the person has no mailbox yet: tried again, as the MX asks of others.
+                    stuck ??= new InvalidOperationException("The mailbox of a recipient is not ready");
+                    break;
                 default:
-                    var (status, text) = r.Status switch
-                    {
-                        RecipientStatus.OverQuota => ("5.2.2", "552 5.2.2 Mailbox full"),
-                        RecipientStatus.TenantSuspended or RecipientStatus.MailboxDisabled => ("5.2.1", "550 5.2.1 Mailbox disabled"),
-                        _ => ("5.1.1", "550 5.1.1 No such user here"),
-                    };
+                    var (status, text) = RefusalOf(r.Status);
                     failed.Add(new DsnRecipient(rcpt, DsnAction.Failed, status, settings.MailHostname, text, DateTimeOffset.UtcNow));
                     await LogAsync(db, o, rcpt, message.Length, MailDirection.Internal, MailLogStatus.Bounced, text, ct);
                     break;
@@ -435,6 +446,16 @@ public sealed class OutgoingDispatcher(IServiceScopeFactory scopes, BmSettings s
 
     private string DeliveredDsnMessageId(Outgoing o) => $"dsn-ok-{o.Id:N}@{settings.MailHostname}";
 
+    /// <summary>
+    /// An earlier try of this send already holds it for this recipient. Each try builds the message again with another Date and other
+    /// boundaries, so <c>HoldAsync</c> did not know it and the moderator got one more copy per try.
+    /// </summary>
+    private static Task<bool> HeldBeforeAsync(BlueMailDbContext db, Outgoing o, string rfcId, string rcpt, CancellationToken ct) =>
+        LoggedBeforeAsync(db, o, rfcId, rcpt, MailDirection.Internal, MailLogStatus.Quarantined, ct);
+
+    private static Task<bool> LoggedBeforeAsync(BlueMailDbContext db, Outgoing o, string rfcId, string rcpt, MailDirection dir, MailLogStatus status, CancellationToken ct) =>
+        db.MailLog.IgnoreQueryFilters().AnyAsync(l => l.TenantId == o.TenantId && l.RfcMessageId == rfcId && l.Rcpt == rcpt && l.Direction == dir && l.Status == status, ct);
+
     private Task<bool> HasDsnAsync(BlueMailDbContext db, Outgoing o, CancellationToken ct) => HasMessageAsync(db, o.TenantId, o.MailboxId, DsnMessageId(o), ct);
 
     public static Task<bool> HasMessageAsync(BlueMailDbContext db, Guid tenant, Guid mailbox, string rfcId, CancellationToken ct) =>
@@ -442,6 +463,24 @@ public sealed class OutgoingDispatcher(IServiceScopeFactory scopes, BmSettings s
 
     private static Task<int> CountMessagesAsync(BlueMailDbContext db, Guid tenant, Guid mailbox, string rfcId, CancellationToken ct) =>
         db.Messages.IgnoreQueryFilters().CountAsync(m => m.TenantId == tenant && m.MailboxId == mailbox && m.RfcMessageId == rfcId && m.ExpungedAt == null && m.DeletedAt == null, ct);
+
+    /// <summary>What the sender is told about one of our recipients that cannot get the message.</summary>
+    internal static (string Status, string Text) RefusalOf(RecipientStatus status) => status switch
+    {
+        RecipientStatus.OverQuota => ("5.2.2", "552 5.2.2 Mailbox full"),
+        RecipientStatus.NotYetProvisioned => ("4.2.1", "450 4.2.1 Mailbox not ready"),
+        RecipientStatus.TenantSuspended or RecipientStatus.MailboxDisabled => ("5.2.1", "550 5.2.1 Mailbox disabled"),
+        _ => ("5.1.1", "550 5.1.1 No such user here"),
+    };
+
+    /// <summary>
+    /// A try after a failure: a mailbox that took the message on an earlier one has no room for a second, and its owner was reported
+    /// to the sender as "Mailbox full". (<paramref name="own"/>: the sender's mailbox, where one copy is the Sent copy.)
+    /// </summary>
+    internal static async Task<ResolvedRecipient> FitsAlreadyAsync(BlueMailDbContext db, ResolvedRecipient r, string rfcId, Guid own, CancellationToken ct) =>
+        r.Status == RecipientStatus.OverQuota && await CountMessagesAsync(db, r.TenantId, r.MailboxIds[0], rfcId, ct) >= (r.MailboxIds[0] == own ? 2 : 1)
+            ? r with { Status = RecipientStatus.Ok }
+            : r;
 
     /// <returns>The id of the stored message.</returns>
     public static async Task<Guid> DeliverRawAsync(PgMailStore store, Guid tenant, byte[] raw, MailboxDelivery target, CancellationToken ct,
@@ -511,17 +550,25 @@ public sealed class OutgoingDispatcher(IServiceScopeFactory scopes, BmSettings s
         await tx.CommitAsync(ct);
     }
 
-    private static Task LogAsync(BlueMailDbContext db, Outgoing o, string rcpt, long size, MailDirection dir, MailLogStatus status, string response, CancellationToken ct) =>
-        LogAsync(db, o.TenantId, o.RfcMessageId, o.FromAddress, rcpt, size, dir, status, response, ct);
+    /// <summary>What became of one recipient of a send, said once: every further try for the others said it again.</summary>
+    private static async Task LogAsync(BlueMailDbContext db, Outgoing o, string rcpt, long size, MailDirection dir, MailLogStatus status, string response, CancellationToken ct)
+    {
+        if (!await LoggedBeforeAsync(db, o, o.RfcMessageId.Trim('<', '>'), rcpt, dir, status, ct))
+        {
+            await LogAsync(db, o.TenantId, o.RfcMessageId, o.FromAddress, rcpt, size, dir, status, response, ct);
+        }
+    }
 
     internal static async Task LogAsync(BlueMailDbContext db, Guid tenant, string rfcMessageId, string from, string rcpt, long size, MailDirection dir, MailLogStatus status,
         string response, CancellationToken ct)
     {
-        db.MailLog.Add(new MailLogEntry
-        {
-            TenantId = tenant, Direction = dir, RfcMessageId = rfcMessageId.Trim('<', '>'), EnvelopeFrom = from, Rcpt = rcpt, Size = size,
-            Status = status, SmtpResponse = response, OccurredAt = DateTimeOffset.UtcNow,
-        });
+        db.MailLog.Add(LogRow(tenant, rfcMessageId, from, rcpt, size, dir, status, response));
         await db.SaveChangesAsync(ct);
     }
+
+    private static MailLogEntry LogRow(Guid tenant, string rfcMessageId, string from, string rcpt, long size, MailDirection dir, MailLogStatus status, string response) => new()
+    {
+        TenantId = tenant, Direction = dir, RfcMessageId = rfcMessageId.Trim('<', '>'), EnvelopeFrom = from, Rcpt = rcpt, Size = size,
+        Status = status, SmtpResponse = response, OccurredAt = DateTimeOffset.UtcNow,
+    };
 }

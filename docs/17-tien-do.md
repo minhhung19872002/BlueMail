@@ -20,6 +20,7 @@
 - Sau BUG-250..258: fuzz `smtp` 60 giây (seed 20261221), `imap` và `dkim` 90 giây (seed 20261222) sạch; interop DKIM với dkimpy 10/10.
 - Fuzz 17 đích × 240 giây với seed 20261221 sạch (2026-12-21, sau BUG-360..366, gồm MX đổi thứ tự feedback).
 - Fuzz 17 đích × 30 giây với seed 20261220 sạch (2026-12-20); e2e đủ bộ (trừ org-apps, migration-real) xanh ở 1366/375 px sau react-router 7.
+- BUG-886 đến BUG-1013: phần sửa máy chủ làm trên máy cloud, xem `docs/18-sua-may-chu-cloud.md`; chưa kiểm với gói BlueID thật.
 - BUG-885: tra vết thư nội bộ không còn chữ null.
 - BUG-884: menu của thư không còn tràn màn hình.
 - BUG-883: thêm được quy tắc định tuyến mới.
@@ -146,6 +147,8 @@
 - BUG-762: quy tắc tô màu lịch không còn mất chữ đang gõ.
 - BUG-761: hộp theo dõi tuỳ chỉnh không còn mang ngày của thư trước.
 - BUG-760: chọn lặp lại theo thứ trong tháng thì lưu đúng như màn hình ghi.
+- BUG-759: chuỗi băm của nhật ký kiểm tra được kiểm mỗi đêm; trước đây không ai kiểm.
+- BUG-758: chuỗi băm của nhật ký kiểm tra không còn rẽ nhánh khi BlueAdmin lưu đúng lúc có việc khác ghi nhật ký.
 - BUG-757: hai quản trị viên cùng sửa một liên hệ hoặc kết nối chuyển thư thì không còn đè lên nhau.
 - BUG-756: báo cáo dùng thư không còn thiếu ngày của người để chương trình thư mở liên tục.
 - BUG-755: xem thư gốc của thư rất dài không còn hỏng chữ có dấu.

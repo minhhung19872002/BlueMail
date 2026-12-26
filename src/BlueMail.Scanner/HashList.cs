@@ -156,11 +156,18 @@ public sealed class KnownHashScanner(MalwareHashList list) : IFileScanner
                     }
 
                     ct.ThrowIfCancellationRequested();
-                    await using var s = await e.OpenAsync(ct);
-                    var h = Sha256Value.From(await SHA256.HashDataAsync(s, ct));
-                    if (list.Contains(h))
+                    try
                     {
-                        findings.Add(new ScanFinding(ScanCodes.KnownMalwareHash, ScanStatus.Malicious, (fileName ?? "") + "/" + e.FullName, h.ToString()));
+                        await using var s = await e.OpenAsync(ct);
+                        var h = Sha256Value.From(await SHA256.HashDataAsync(s, ct));
+                        if (list.Contains(h))
+                        {
+                            findings.Add(new ScanFinding(ScanCodes.KnownMalwareHash, ScanStatus.Malicious, (fileName ?? "") + "/" + e.FullName, h.ToString()));
+                        }
+                    }
+                    catch (Exception ex) when (ex is InvalidDataException or IOException or NotSupportedException)
+                    {
+                        // this entry only: a damaged one in front must not hide the rest
                     }
                 }
             }

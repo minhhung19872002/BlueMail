@@ -57,6 +57,8 @@ public sealed class BlueIdMailProgramTests(StackFixture stack)
         login!.UserId.Should().Be(BlueIdKeys.Of(who.Sub));
         login.AppPasswordId.Should().Be(BlueIdKeys.Of(id));
         (await logins.StillValidAsync(login, default)).Should().BeTrue();
+        (await Db(db => db.Users.IgnoreQueryFilters().Where(u => u.Id == login.UserId).Select(u => u.LastLoginAt).SingleAsync()))
+            .Should().NotBeNull("a person who only uses a mail program has signed in too");
 
         // BUG-756: a connection still open on another day counts that day too; what is not written is tried again.
         var today = DateOnly.FromDateTime(DateTime.UtcNow);

@@ -96,6 +96,12 @@ public sealed class SmtpTransport(Stream stream, SmtpServerSession session, Smtp
                 }
 
                 step = await session.HandleLineAsync(line, tooLong, ct);
+                if (_bdatFile is not null && step.Action != SmtpAction.ReadChunk && !session.InChunks)
+                {
+                    // RSET, or chunks refused outside a transaction: what came is not the beginning of the next message, nor of one
+                    // sent over TLS after it came in the clear.
+                    await DropChunksAsync();
+                }
             }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -118,6 +124,7 @@ public sealed class SmtpTransport(Stream stream, SmtpServerSession session, Smtp
         finally
         {
             await _reader.CompleteAsync();
+            await DropChunksAsync();
         }
     }
 
@@ -374,10 +381,19 @@ public sealed class SmtpTransport(Stream stream, SmtpServerSession session, Smtp
         }
         finally
         {
-            await _bdatFile.DisposeAsync();
-            _bdatFile = null;
-            _bdatTooBig = false;
+            await DropChunksAsync();
         }
+    }
+
+    private async Task DropChunksAsync()
+    {
+        if (_bdatFile is { } file)
+        {
+            _bdatFile = null;
+            await file.DisposeAsync();
+        }
+
+        _bdatTooBig = false;
     }
 
     private async Task WriteAsync(IReadOnlyList<SmtpReply> replies, CancellationToken ct)

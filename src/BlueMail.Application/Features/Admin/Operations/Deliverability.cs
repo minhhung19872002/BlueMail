@@ -56,6 +56,12 @@ public sealed class SaveIpPoolHandler(BlueMailDbContext db, ICurrentUser me, Aud
             db.IpPools.Add(pool);
         }
 
+        if (pool.IsDefault && !c.IsDefault)
+        {
+            // Without one, organisations with no pool of their own send from the host's address, past every warm-up cap. Another pool takes over instead.
+            throw AppException.Conflict("ip_pool_default_needed");
+        }
+
         if (c.IsDefault && !pool.IsDefault)
         {
             // Exactly one default pool (unique index): the previous one stops being default in the same transaction.

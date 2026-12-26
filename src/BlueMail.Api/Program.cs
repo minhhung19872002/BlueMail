@@ -43,9 +43,12 @@ builder.Services.AddSingleton<IStringLocalizerFactory, JsonStringLocalizerFactor
 builder.Services.AddControllers()
     .AddJsonOptions(o => WebJson.ConfigureRequests(o.JsonSerializerOptions));
 builder.Services.Configure<ApiBehaviorOptions>(o =>
+{
+    o.SuppressMapClientErrors = true; // MVC's own body has no code and is English only: EmptyAuthProblems writes ours
     o.InvalidModelStateResponseFactory = ctx => AdminCenterContract.IsPath(ctx.HttpContext.Request.Path)
         ? BlueMail.Api.Controllers.AdminCenterValidation.Result(ctx.ModelState) // BlueAdmin contract 3.4: validation_failed with the fields
-        : new ObjectResult(Problems.Build(ctx.HttpContext, HttpStatusCode.BadRequest, "bad_request")) { StatusCode = 400, ContentTypes = { "application/problem+json" } });
+        : new ObjectResult(Problems.Build(ctx.HttpContext, HttpStatusCode.BadRequest, "bad_request")) { StatusCode = 400, ContentTypes = { "application/problem+json" } };
+});
 builder.Services.AddSingleton<BlueMail.Scanner.MalwareHashList>();
 builder.Services.AddSingleton<BlueMail.Scanner.PatternRuleScanner>();
 builder.Services.AddHostedService<BlueMail.Application.Scanning.ScannerFeeds>();
@@ -152,9 +155,7 @@ if (!app.Environment.IsProduction())
 app.UseMiddleware<EmptyAuthProblems>(); // BlueID's 401/403 carry headers only; BlueMail adds the problem JSON
 app.UseMiddleware<BffTokenRelay>(); // the web session's cookie becomes the BlueID access token it holds
 app.UseAuthentication();
-app.UseMiddleware<BlueMail.Api.Auth.AdminCenterScopeGate>(); // mail.admin tokens open /blueadmin only, and only they do (docs/00 D42)
-app.UseMiddleware<MailboxLockGate>();
-app.UseMiddleware<BlueMail.Application.Web.JsonBodyBudgetMiddleware>(); // large JSON bodies of signed-in callers wait for memory (BUG-304)
+// Before the gates below: what they refuse with is told in the person's language too.
 app.UseRequestLocalization(o =>
 {
     o.SetDefaultCulture("en");
@@ -169,6 +170,9 @@ app.UseRequestLocalization(o =>
         o.RequestCultureProviders.Remove(accept);
     }
 });
+app.UseMiddleware<BlueMail.Api.Auth.AdminCenterScopeGate>(); // mail.admin tokens open /blueadmin only, and only they do (docs/00 D42)
+app.UseMiddleware<MailboxLockGate>();
+app.UseMiddleware<BlueMail.Application.Web.JsonBodyBudgetMiddleware>(); // large JSON bodies of signed-in callers wait for memory (BUG-304)
 app.UseAuthorization();
 
 app.MapHealthChecks("/health", new HealthCheckOptions { Predicate = _ => false }).AllowAnonymous();

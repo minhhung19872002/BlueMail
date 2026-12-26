@@ -6,15 +6,17 @@ using Microsoft.Extensions.Logging;
 namespace BlueMail.Infrastructure.Net;
 
 /// <summary>
-/// TLS certificate of a mail service (submission, IMAP): PEM files from BM_TLS_CERT / BM_TLS_KEY, reloaded when they
+/// TLS certificate of a mail service (MX, submission, IMAP): PEM files from BM_TLS_CERT / BM_TLS_KEY, reloaded when they
 /// change so a renewal needs no restart (PROMPT 8.1). Without them a self-signed certificate for the host name is made;
-/// mail programs will warn about it, so production always sets the files.
+/// mail programs will warn about it, so production always sets the files. (Between mail servers, opportunistic TLS does not
+/// validate it, RFC 7435; MTA-STS needs a real one, docs/03.)
 /// </summary>
 public sealed class ServerCertificate(IConfiguration config, string hostname, ILogger<ServerCertificate> log)
 {
     private readonly Lock _gate = new();
     private X509Certificate2? _cert;
     private DateTime _loadedStamp;
+    private (DateTime, DateTime) _brokenStamp;
 
     public X509Certificate2 Get()
     {
@@ -27,16 +29,32 @@ public sealed class ServerCertificate(IConfiguration config, string hostname, IL
                 var stamp = File.GetLastWriteTimeUtc(certPath);
                 if (_cert is null || stamp != _loadedStamp)
                 {
-                    using var pem = X509Certificate2.CreateFromPemFile(certPath, keyPath);
-                    _cert = X509CertificateLoader.LoadPkcs12(pem.Export(X509ContentType.Pkcs12), null);
-                    _loadedStamp = stamp;
-                    log.LogInformation("Loaded TLS certificate {Subject}, expires {Expiry}", _cert.Subject, _cert.NotAfter);
+                    try
+                    {
+                        using var pem = X509Certificate2.CreateFromPemFile(certPath, keyPath);
+                        _cert = X509CertificateLoader.LoadPkcs12(pem.Export(X509ContentType.Pkcs12), null); // SslStream needs an exportable key
+                        _loadedStamp = stamp;
+                        log.LogInformation("Loaded TLS certificate {Subject}, expires {Expiry}", _cert.Subject, _cert.NotAfter);
+                    }
+                    catch (Exception ex) when (ex is CryptographicException or ArgumentException or IOException or UnauthorizedAccessException)
+                    {
+                        // Half written, or the key is not renewed yet: every connection failed until the next renewal. The one in use stays,
+                        // the files are read again for the next connection, and it is said once for each state of the files.
+                        var broken = (stamp, File.GetLastWriteTimeUtc(keyPath));
+                        if (broken != _brokenStamp)
+                        {
+                            _brokenStamp = broken;
+                            log.LogError(ex, "TLS certificate {Cert} with key {Key} cannot be used: {InUse} stays in use", certPath, keyPath, _cert?.Subject ?? "a self-signed certificate");
+                        }
+                    }
                 }
 
-                return _cert;
+                if (_cert is not null)
+                {
+                    return _cert;
+                }
             }
-
-            if (_cert is null && !string.IsNullOrEmpty(certPath))
+            else if (_cert is null && !string.IsNullOrEmpty(certPath))
             {
                 // Set but not readable (a folder of root's, BUG-420): said as such, not as "not set".
                 log.LogError("TLS certificate {Cert} or key {Key} cannot be read: falling back to a self-signed certificate", certPath, keyPath);
@@ -51,7 +69,7 @@ public sealed class ServerCertificate(IConfiguration config, string hostname, IL
                 req.CertificateExtensions.Add(san.Build());
                 using var self = req.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddYears(1));
                 _cert = X509CertificateLoader.LoadPkcs12(self.Export(X509ContentType.Pkcs12), null);
-                log.LogWarning("BM_TLS_CERT/BM_TLS_KEY not set: using a self-signed certificate for {Host}", hostname);
+                log.LogWarning("No usable BM_TLS_CERT/BM_TLS_KEY: using a self-signed certificate for {Host}", hostname);
             }
 
             return _cert;

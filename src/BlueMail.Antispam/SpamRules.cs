@@ -238,7 +238,7 @@ public static partial class SpamRules
             Hit("PHISHING_PHRASE", 1.5, phrase);
         }
 
-        var fee = AdvanceFee.Where(p => lowered.Contains(p, StringComparison.Ordinal)).ToList();
+        var fee = AdvanceFee.Where(p => ContainsWords(lowered, p)).ToList();
         if (fee.Count >= 2)
         {
             Hit("ADVANCE_FEE", Math.Min(5.0, 3.0 + (fee.Count - 2)), string.Join(", ", fee.Take(4)));
@@ -307,6 +307,27 @@ public static partial class SpamRules
         return new SpamVerdict(Math.Round(hits.Sum(h => h.Score), 2), hits, bayes?.Probability);
     }
 
+    /// <summary>The phrase as words of the text, also in the plural: "you won" is not in "you won't be charged a processing fee".</summary>
+    private static bool ContainsWords(string text, string phrase)
+    {
+        for (var at = text.IndexOf(phrase, StringComparison.Ordinal); at >= 0; at = text.IndexOf(phrase, at + 1, StringComparison.Ordinal))
+        {
+            var end = at + phrase.Length;
+            if (end < text.Length && text[end] == 's')
+            {
+                end++;
+            }
+
+            var contracted = end + 1 < text.Length && text[end] is '\'' or '’' && char.IsLetter(text[end + 1]);
+            if (!contracted && (end >= text.Length || !char.IsLetterOrDigit(text[end])) && (at == 0 || !char.IsLetterOrDigit(text[at - 1]) || !char.IsLetterOrDigit(phrase[0])))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     private static string ToUnicode(string domain)
     {
         try
@@ -330,6 +351,28 @@ public static partial class SpamRules
         return at < 0 || at == address.Length - 1 ? null : address[(at + 1)..].Trim().TrimEnd('>').ToLowerInvariant();
     }
 
+    /// <summary>Endings of file names that are no top-level domains.</summary>
+    private static readonly HashSet<string> FileEndings = new(StringComparer.Ordinal)
+    {
+        "pdf", "doc", "docx", "xls", "xlsx", "xlsm", "ppt", "pptx", "odt", "ods", "odp", "rtf", "txt", "csv", "xml", "html", "htm", "ics", "eml", "js",
+        "rar", "jpg", "jpeg", "png", "gif", "mp3", "mp4", "dwg",
+    };
+
+    /// <summary>What reads like a host name in a link's text but is the name of a file ("report.pdf").</summary>
+    public static bool IsFileName(string shown) => FileEndings.Contains(shown[(shown.LastIndexOf('.') + 1)..].ToLowerInvariant());
+
+    private static string AsciiHost(string host)
+    {
+        try
+        {
+            return new IdnMapping().GetAscii(host).ToLowerInvariant();
+        }
+        catch (ArgumentException)
+        {
+            return host.ToLowerInvariant();
+        }
+    }
+
     /// <summary>Visible link text that names a host different from the target host.</summary>
     public static bool Deceptive(string text, string href)
     {
@@ -345,7 +388,13 @@ public static partial class SpamRules
         }
 
         var shown = m.Groups["host"].Value.ToLowerInvariant();
-        var real = target.Host.ToLowerInvariant();
+        if (IsFileName(shown))
+        {
+            return false;
+        }
+
+        var real = AsciiHost(target.Host);
+        shown = AsciiHost(shown); // the same name may stand in letters on one side and in its ASCII form on the other
         return !(real == shown || real.EndsWith("." + shown, StringComparison.Ordinal) || shown.EndsWith("." + real, StringComparison.Ordinal));
     }
 

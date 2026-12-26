@@ -125,7 +125,14 @@ public sealed class MimeEntity
             bytes = ms.ToArray();
         }
 
-        var text = Charsets.Decode(bytes, Charset);
+        // Text under a missing or wrong label is known as UTF-8 by being valid: a character cut at the limit made it all windows-1252.
+        ReadOnlySpan<byte> whole = bytes;
+        if (bytes.Length >= maxBytes && WithoutCutCharacter(bytes) is var kept && Charsets.IsValidUtf8(kept))
+        {
+            whole = kept;
+        }
+
+        var text = Charsets.Decode(whole, Charset);
         text = text.Replace("\r\n", "\n", StringComparison.Ordinal);
         if (string.Equals(ContentType["format"], "flowed", StringComparison.OrdinalIgnoreCase))
         {
@@ -133,6 +140,26 @@ public sealed class MimeEntity
         }
 
         return text;
+    }
+
+    /// <summary>The bytes without the beginning of a UTF-8 character whose rest is missing at the end.</summary>
+    private static ReadOnlySpan<byte> WithoutCutCharacter(ReadOnlySpan<byte> bytes)
+    {
+        for (var back = 1; back <= 3 && back <= bytes.Length; back++)
+        {
+            var b = bytes[^back];
+            if (b >= 0xC0)
+            {
+                return back < (b >= 0xF0 ? 4 : b >= 0xE0 ? 3 : 2) ? bytes[..^back] : bytes;
+            }
+
+            if (b < 0x80)
+            {
+                break;
+            }
+        }
+
+        return bytes;
     }
 }
 

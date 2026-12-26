@@ -189,4 +189,32 @@ public sealed class BlueIdRecipientTests(StackFixture stack)
         moved.MailboxIds.Should().BeEmpty();
         moved.ExternalMembers.Should().BeEquivalentTo(hoa.Email, lan.Email);
     }
+
+    [Fact]
+    public async Task Somebody_only_blueid_knows_yet_comes_before_the_domains_catch_all()
+    {
+        // The first mail to a new colleague was put in the catch-all's mailbox: another person read it, and it never reached them.
+        var tid = Guid.NewGuid().ToString();
+        var domain = $"c{Guid.NewGuid():N}"[..12] + ".bid.test";
+        await Push(stack.BlueId.Set("tenant.domain_verified", "tenant", tid, tid, new { domain }));
+        var lan = new FakeBlueId.Person(Guid.NewGuid().ToString(), tid, "lan@" + domain, [], ["mail.standard"]);
+        using (var api = stack.BlueIdClient(stack.BlueId.UserToken(lan.Sub, lan.Tid, lan.Email)))
+        {
+            (await api.GetAsync("/api/v1/me")).StatusCode.Should().Be(HttpStatusCode.OK);
+        }
+
+        await using var scope = stack.BlueIdApi.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<BlueMailDbContext>();
+        await db.Domains.IgnoreQueryFilters().Where(d => d.Domain == domain).ExecuteUpdateAsync(d => d.SetProperty(x => x.CatchAllTarget, lan.Email));
+
+        var minh = new FakeBlueId.Person(Guid.NewGuid().ToString(), tid, "minh@" + domain, [], ["mail.standard"]);
+        stack.BlueId.AddAddress(minh.Email, minh);
+        (await Resolve(minh.Email)).Status.Should().Be(RecipientStatus.NotYetProvisioned, "the sender retries until the mailbox is there");
+        (await Resolve("minh+news@" + domain)).Status.Should().Be(RecipientStatus.NotYetProvisioned);
+        (await Resolve("nobody@" + domain)).Should().Match<ResolvedRecipient>(r => r.Status == RecipientStatus.Ok && r.Kind == "catch-all" && r.Address == "nobody@" + domain);
+
+        // Nobody can say whose it is: later, not to the catch-all.
+        var down = new RecipientResolver(db, new UnreachableBlueId(scope.ServiceProvider.GetRequiredService<IAddressDirectory>(), new HttpRequestException("connection refused")));
+        (await down.ResolveAsync("somebody@" + domain, 1000, default)).Status.Should().Be(RecipientStatus.NotYetProvisioned);
+    }
 }

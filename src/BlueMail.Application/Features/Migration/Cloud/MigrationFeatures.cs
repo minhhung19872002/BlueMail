@@ -144,10 +144,12 @@ public sealed class GetMigrationConnectionHandler(BlueMailDbContext db) : IReque
 /// <summary>
 /// Create (Id null) or change a connection. Microsoft 365: directoryId, clientId, secret; Google: serviceAccountKey (the
 /// JSON key file, kept: client_email, client_id and the private key). An empty secret/key on change keeps the stored one.
+/// A change without a date for the secret's end keeps the stored one; <see cref="SecretExpiresAtGiven"/> tells a null that clears it.
 /// <see cref="IfMatch"/> is required when <see cref="RequireIfMatch"/> (BlueAdmin, contract 3.4).
 /// </summary>
 public sealed record SaveMigrationConnectionCommand(Guid? Id, string? Kind, string? Name, string? DirectoryId, string? ClientId, string? Secret,
-    string? ServiceAccountKey, DateTimeOffset? SecretExpiresAt, string? IfMatch = null, bool RequireIfMatch = false) : IRequest<MigrationConnectionDto>;
+    string? ServiceAccountKey, DateTimeOffset? SecretExpiresAt, string? IfMatch = null, bool RequireIfMatch = false,
+    bool SecretExpiresAtGiven = false) : IRequest<MigrationConnectionDto>;
 
 public sealed class SaveMigrationConnectionHandler(BlueMailDbContext db, ICurrentUser me, TenantKeyProvider keys, AuditWriter audit)
     : IRequestHandler<SaveMigrationConnectionCommand, MigrationConnectionDto>
@@ -196,6 +198,7 @@ public sealed class SaveMigrationConnectionHandler(BlueMailDbContext db, ICurren
         }
 
         var creating = c.Id is null;
+        var (oldDirectory, oldClient) = (conn.DirectoryId, conn.ClientId);
         if (c.Name is not null || creating)
         {
             var name = c.Name?.Trim() ?? "";
@@ -267,7 +270,7 @@ public sealed class SaveMigrationConnectionHandler(BlueMailDbContext db, ICurren
             throw new ValidationFailedException(errors);
         }
 
-        if (c.SecretExpiresAt is not null || creating)
+        if (c.SecretExpiresAt is not null || c.SecretExpiresAtGiven || creating)
         {
             conn.SecretExpiresAt = c.SecretExpiresAt?.ToUniversalTime();
         }
@@ -276,7 +279,11 @@ public sealed class SaveMigrationConnectionHandler(BlueMailDbContext db, ICurren
         {
             conn.SecretCipher = await keys.EncryptAsync(me.TenantId, MigrationSecrets.Purpose, conn.Id, secret, ct);
             CryptographicOperations.ZeroMemory(secret);
-            conn.CheckedAt = null;
+        }
+
+        if (secret is not null || conn.DirectoryId != oldDirectory || conn.ClientId != oldClient)
+        {
+            conn.CheckedAt = null; // the check was of another application
             conn.CheckResult = null;
         }
 
@@ -297,7 +304,7 @@ public sealed class SaveMigrationConnectionHandler(BlueMailDbContext db, ICurren
 
         // The audit row names what changed, never the secret.
         await MigrationRules.WriteAuditAsync(audit, me, creating ? "migration.connection.create" : "migration.connection.update", "migration_connection", conn.Id,
-            new { kind = MigrationRules.Kind(conn.Kind), conn.Name, conn.DirectoryId, conn.ClientId, conn.ClientEmail, secretChanged = secret is not null }, ct);
+            new { kind = MigrationRules.Kind(conn.Kind), conn.Name, conn.DirectoryId, conn.ClientId, conn.ClientEmail, conn.SecretExpiresAt, secretChanged = secret is not null }, ct);
         return MigrationRules.Dto(conn);
     }
 
@@ -381,7 +388,7 @@ public sealed class CheckMigrationConnectionHandler(BlueMailDbContext db, Tenant
 {
     public async Task<MigrationConnectionDto> Handle(CheckMigrationConnectionCommand c, CancellationToken ct)
     {
-        var conn = await db.MigrationConnections.FirstOrDefaultAsync(x => x.Id == c.Id && x.DeletedAt == null, ct) ?? throw AppException.NotFound("migration_connection_not_found");
+        var conn = await db.MigrationConnections.AsNoTracking().FirstOrDefaultAsync(x => x.Id == c.Id && x.DeletedAt == null, ct) ?? throw AppException.NotFound("migration_connection_not_found");
         var address = c.TestAddress?.Trim().ToLowerInvariant();
         if (address is not null && !BlueMail.Domain.Common.EmailAddress.TryParse(address, out _))
         {
@@ -406,12 +413,19 @@ public sealed class CheckMigrationConnectionHandler(BlueMailDbContext db, Tenant
             {
                 result = new ConnectionCheckDto(false, "migration_connection_failed", null, null, null, null, null, address, null);
             }
+            catch (ImportFailedException e)
+            {
+                // The first token was given, the next one refused (the secret was removed at the source in that moment).
+                result = new ConnectionCheckDto(false, e.Code, null, null, null, null, null, address, null);
+            }
         }
 
-        conn.CheckedAt = DateTimeOffset.UtcNow;
-        conn.CheckResult = JsonSerializer.Serialize(result, CloudReport.Json);
-        await db.SaveChangesAsync(ct);
-        return MigrationRules.Dto(conn);
+        // A check takes up to a minute: its result is not stored over a secret or application changed meanwhile.
+        var json = JsonSerializer.Serialize(result, CloudReport.Json);
+        await db.MigrationConnections.Where(x => x.Id == conn.Id && x.SecretCipher == conn.SecretCipher && x.DirectoryId == conn.DirectoryId && x.ClientId == conn.ClientId)
+            .ExecuteUpdateAsync(x => x.SetProperty(y => y.CheckedAt, DateTimeOffset.UtcNow).SetProperty(y => y.CheckResult, json), ct);
+        return MigrationRules.Dto(await db.MigrationConnections.AsNoTracking().FirstOrDefaultAsync(x => x.Id == c.Id && x.DeletedAt == null, ct)
+                                  ?? throw AppException.NotFound("migration_connection_not_found"));
     }
 
     private static async Task<bool> CanAsync(CloudApi api, string url, CancellationToken ct)

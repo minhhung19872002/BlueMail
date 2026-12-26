@@ -95,20 +95,50 @@ public sealed partial class PgMailStore
     /// Removes for good what the user deleted earlier but a legal hold or KEEP_MIN retention kept, once neither applies
     /// any more (hold released, period over). Same condition as the expunge. Returns how many.
     /// </summary>
-    public async Task<int> ExpungeReleasedAsync(int limit, CancellationToken ct = default)
+    /// <param name="failed">Mailboxes that failed, with why: the others go on, and a next call with the same map leaves them out.</param>
+    public async Task<int> ExpungeReleasedAsync(int limit, IDictionary<Guid, Exception> failed, CancellationToken ct = default)
     {
         var c = await OpenConnAsync(ct);
-        await using var cmd = new NpgsqlCommand("""
-            WITH due AS (
-                SELECT tenant_id, id FROM mail.messages
-                WHERE deleted_at IS NOT NULL AND expunged_at IS NULL AND legal_hold_count = 0
-                  AND received_at < now() - make_interval(days => compliance.f_keep_min_days(tenant_id, mailbox_id))
-                LIMIT @lim)
-            UPDATE mail.messages m SET expunged_at = now(), updated_at = now()
-            FROM due WHERE m.tenant_id = due.tenant_id AND m.id = due.id AND m.legal_hold_count = 0 AND m.expunged_at IS NULL
-            """, c);
-        cmd.Parameters.AddWithValue("lim", limit);
-        return await cmd.ExecuteNonQueryAsync(ct);
+        var due = new List<(Guid Tenant, Guid Mailbox, Guid Id)>();
+        await using (var cmd = new NpgsqlCommand("""
+            SELECT tenant_id, mailbox_id, id FROM mail.messages
+            WHERE deleted_at IS NOT NULL AND expunged_at IS NULL AND legal_hold_count = 0 AND NOT (mailbox_id = ANY(@failed))
+              AND received_at < now() - make_interval(days => compliance.f_keep_min_days(tenant_id, mailbox_id))
+            LIMIT @lim
+            """, c))
+        {
+            cmd.Parameters.AddWithValue("lim", limit);
+            cmd.Parameters.AddWithValue("failed", failed.Keys.ToArray());
+            await using var rd = await cmd.ExecuteReaderAsync(ct);
+            while (await rd.ReadAsync(ct))
+            {
+                due.Add((rd.GetGuid(0), rd.GetGuid(1), rd.GetGuid(2)));
+            }
+        }
+
+        var done = 0;
+        foreach (var g in due.GroupBy(x => (x.Tenant, x.Mailbox)))
+        {
+            try
+            {
+                // The conditions again: a hold or a KEEP_MIN rule may have come since the rows were read.
+                await using var cmd = new NpgsqlCommand("""
+                    UPDATE mail.messages SET expunged_at = now(), updated_at = now()
+                    WHERE tenant_id = @t AND id = ANY(@ids) AND deleted_at IS NOT NULL AND expunged_at IS NULL AND legal_hold_count = 0
+                      AND received_at < now() - make_interval(days => compliance.f_keep_min_days(tenant_id, mailbox_id))
+                    """, c);
+                cmd.Parameters.AddWithValue("t", g.Key.Tenant);
+                cmd.Parameters.AddWithValue("ids", g.Select(x => x.Id).ToArray());
+                done += await cmd.ExecuteNonQueryAsync(ct);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                failed[g.Key.Mailbox] = ex;
+                c = await OpenConnAsync(ct); // a timeout may have broken the connection
+            }
+        }
+
+        return done;
     }
 
     /// <summary>Recomputes legal_hold_count of every message of the mailboxes from the active holds (docs/00 D22).</summary>

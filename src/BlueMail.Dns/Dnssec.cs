@@ -354,6 +354,26 @@ public sealed class DnssecValidator
                 }
             }
 
+            // A name below one that does not exist: the zone proves that one's absence (closest encloser, RFC 5155 8.3), not this name's.
+            // Every mail host without TLSA records in an NSEC3 zone is such a case (_25._tcp.<host>).
+            var labels = child.TrimEnd('.').Split('.');
+            var apex = parent.Name == "." ? 0 : parent.Name.TrimEnd('.').Split('.').Length;
+            for (var i = 2; i <= labels.Length - apex; i++)
+            {
+                var encloser = Nsec3Hash(string.Join('.', labels[i..]) + ".", p.Salt, p.Iterations);
+                if (nsec3.FirstOrDefault(n => OwnerHash(n).SequenceEqual(encloser)) is not { } match)
+                {
+                    continue;
+                }
+
+                var types = ((Nsec3Data)match.Data).Types;
+                var next = Nsec3Hash(string.Join('.', labels[(i - 1)..]) + ".", p.Salt, p.Iterations);
+                var cover = nsec3.FirstOrDefault(n => HashCovers(OwnerHash(n), ((Nsec3Data)n.Data).NextHashedOwner, next));
+                return cover is null || types.Contains((DnsType)39) /* DNAME */ || IsCut(types)
+                    ? (false, false, false, "no NSEC3 proof that a name above " + child + " is absent")
+                    : (true, false, ((Nsec3Data)cover.Data).OptOut, null);
+            }
+
             return (false, false, false, "no NSEC3 matches or covers " + child);
         }
 

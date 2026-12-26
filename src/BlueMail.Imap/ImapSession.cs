@@ -55,6 +55,9 @@ internal sealed class Selected(Folder folder, bool readOnly)
     public long UidValidity { get; set; }
     public long UidNext { get; set; }
 
+    /// <summary>An expunge is held back (RFC 3501 7.4.1) and this QRESYNC client was told the mod-sequence before it.</summary>
+    public bool ExpungeHeld { get; set; }
+
     /// <summary>\Recent for this session (RFC 3501 2.3.2): messages that arrived since another session last selected the folder.</summary>
     public HashSet<long> Recent { get; } = [];
 
@@ -592,7 +595,7 @@ internal sealed partial class ImapSession(
                     End(p);
                     RequireWritable();
                     await ExpungeCoreAsync(set, report: true, ct);
-                    Ok(tag, "EXPUNGE completed");
+                    Ok(tag, (_qresync ? $"[HIGHESTMODSEQ {_sel.Modseq}] " : "") + "EXPUNGE completed"); // RFC 7162 3.2.7, 3.2.9
                     return true;
                 }
 

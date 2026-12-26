@@ -311,7 +311,8 @@ internal sealed partial class ImapSession
         MailStore.ImapFolderStatus st;
         try
         {
-            (rows, st) = await WithStoreAsync(async s => (await s.ImapListAsync(_access!, f.LabelId, ct), await s.ImapStatusAsync(_access!, f.LabelId, ct)));
+            // The status first: with a modseq newer than the list, a message or flag that came between the two was never told (RefreshAsync).
+            (st, rows) = await WithStoreAsync(async s => (await s.ImapStatusAsync(_access!, f.LabelId, ct), await s.ImapListAsync(_access!, f.LabelId, ct)));
         }
         catch
         {
@@ -322,7 +323,7 @@ internal sealed partial class ImapSession
         _selShare = share;
         sel.Rows = rows.ToList();
         sel.UidValidity = st.UidValidity;
-        sel.UidNext = st.UidNext;
+        sel.UidNext = rows.Count == 0 ? st.UidNext : Math.Max(st.UidNext, rows[^1].Uid + 1);
         sel.Modseq = st.HighestModseq;
         ObserveFolder(f.LabelId, sel.Rows.Count == 0 ? 0 : sel.Rows[^1].Uid);
         var seenUpTo = RecentSeen[f.LabelId];
@@ -459,7 +460,16 @@ internal sealed partial class ImapSession
             _w.Line("* " + _sel.Recent.Count(u => freshByUid.ContainsKey(u)) + " RECENT");
         }
 
-        _sel.Modseq = allowExpunge || rows.Count == fresh.Count ? highest : _sel.Modseq;
+        var held = !allowExpunge && rows.Count != fresh.Count;
+        _sel.Modseq = held ? _sel.Modseq : highest;
+        if (_qresync && (held || _sel.ExpungeHeld))
+        {
+            // RFC 7162 3.2: newer mod-sequences were just told but not the expunge. A client that lost its connection now would come
+            // back with those and never hear of the expunge: tell it which one is complete, and the new one once it is.
+            _w.Line($"* OK [HIGHESTMODSEQ {_sel.Modseq}] {(held ? "Expunges are still to be told" : "Highest")}");
+            _sel.ExpungeHeld = held;
+        }
+
         await UpdateLiveAsync(highest, ct);
     }
 

@@ -729,4 +729,36 @@ public sealed class BlueIdDirectorySyncTests(StackFixture stack)
         (await Db(db => db.DkimKeys.IgnoreQueryFilters().CountAsync(k => k.TenantId == tenantId && k.Status == DkimKeyStatus.Active && k.DeletedAt == null)))
             .Should().Be(1);
     }
+
+    [Fact]
+    public async Task A_guest_in_a_group_does_not_keep_its_members_out()
+    {
+        // The guest has no copy here (D52): the group failed at every round, and in a nested group the whole organisation's round did.
+        var tid = Guid.NewGuid().ToString();
+        var domain = $"q{Guid.NewGuid():N}"[..12] + ".bid.test";
+        stack.BlueId.ServeTenant(tid, "Công ty Có Khách", domain);
+        var (an, binh) = (Person(tid, "an", domain, ["mail.standard"]), Person(tid, "binh", domain, ["mail.standard"]));
+        var guest = new FakeBlueId.DirectoryUser(Guid.NewGuid().ToString(), tid, $"khach-{Guid.NewGuid():N}@nha.test", "Khách", [], AccountType: "GUEST");
+        foreach (var p in new[] { an, binh, guest })
+        {
+            stack.BlueId.PutUser(p);
+        }
+
+        var inner = new FakeBlueId.DirectoryGroup(Guid.NewGuid().ToString(), tid, "Dự án", null, [binh.Sub, guest.Sub], "SECURITY");
+        var team = new FakeBlueId.DirectoryGroup(Guid.NewGuid().ToString(), tid, "Nhóm", $"nhom@{domain}", [an.Sub, guest.Sub], Groups: [inner.Id]);
+        stack.BlueId.PutGroup(inner);
+        stack.BlueId.PutGroup(team);
+        await SyncAsync(tid);
+        Task<List<Guid>> People() => Db(db => (from m in db.GroupMembers.IgnoreQueryFilters()
+            join g in db.Groups.IgnoreQueryFilters() on m.GroupId equals g.Id
+            where g.BlueIdGroupId == team.Id && m.UserId != null && m.DeletedAt == null
+            select m.UserId!.Value).ToListAsync());
+        (await People()).Should().BeEquivalentTo([BlueIdKeys.Of(an.Sub), BlueIdKeys.Of(binh.Sub)]);
+        (await Db(db => db.BlueIdSyncStates.IgnoreQueryFilters().Where(s => s.Tid == tid).Select(s => s.LastError).SingleAsync())).Should().BeNull();
+
+        // The guest joins the organisation: BlueID says nothing new about the group.
+        stack.BlueId.PutUser(guest with { AccountType = "MEMBER", Email = $"khach@{domain}", Licenses = ["mail.standard"] });
+        await SyncAsync(tid);
+        (await People()).Should().BeEquivalentTo([BlueIdKeys.Of(an.Sub), BlueIdKeys.Of(binh.Sub), BlueIdKeys.Of(guest.Sub)]);
+    }
 }

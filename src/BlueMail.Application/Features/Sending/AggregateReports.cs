@@ -152,7 +152,7 @@ public static class AggregateReportParser
             var evaluated = Child(row, "policy_evaluated");
             rows.Add(new ParsedAggregateRow(
                 Text(row, "source_ip"),
-                long.Parse(Text(row, "count"), CultureInfo.InvariantCulture),
+                Count(long.Parse(Text(row, "count"), CultureInfo.InvariantCulture)),
                 0,
                 // none / quarantine / reject; the column holds 20 and anyone can send a report (BUG-233).
                 Optional(evaluated, "disposition") is { } disposition ? TextCut.At(disposition, 20).ToLowerInvariant() : null,
@@ -165,6 +165,9 @@ public static class AggregateReportParser
         return new ParsedAggregateReport(AggregateReportKind.Dmarc, Text(policy, "domain").ToLowerInvariant().TrimEnd('.'), Text(meta, "org_name"), Text(meta, "report_id"),
             UnixTime(Text(range, "begin")), UnixTime(Text(range, "end")), rows);
     }
+
+    // A sender's number too: the admin reports add them up, and the sum of a few of the largest does not fit.
+    private static long Count(long value) => value is >= 0 and <= int.MaxValue ? value : throw new InvalidDataException("count out of range");
 
     // A sender's number: outside DateTimeOffset's range it is a broken report (InvalidDataException, skipped), not a crash.
     private static DateTimeOffset UnixTime(string value)
@@ -185,8 +188,11 @@ public static class AggregateReportParser
         var org = Str(r.GetProperty("organization-name"));
         var id = Str(r.GetProperty("report-id"));
         var range = r.GetProperty("date-range");
-        var begin = DateTimeOffset.Parse(range.GetProperty("start-datetime").GetString()!, CultureInfo.InvariantCulture);
-        var end = DateTimeOffset.Parse(range.GetProperty("end-datetime").GetString()!, CultureInfo.InvariantCulture);
+        // In UTC: PostgreSQL stores no other offset, and saving a report with local times failed at every try of its sender.
+        DateTimeOffset Time(string name) => DateTimeOffset.Parse(range.GetProperty(name).GetString() ?? throw new InvalidDataException("missing " + name),
+            CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal);
+        var begin = Time("start-datetime");
+        var end = Time("end-datetime");
         var byDomain = new Dictionary<string, List<ParsedAggregateRow>>(StringComparer.OrdinalIgnoreCase);
         foreach (var p in r.GetProperty("policies").EnumerateArray().Take(MaxRows))
         {
@@ -204,7 +210,7 @@ public static class AggregateReportParser
             }
 
             rows.Add(new ParsedAggregateRow(Str(policy.GetProperty("policy-type")),
-                summary.GetProperty("total-successful-session-count").GetInt64(), summary.GetProperty("total-failure-session-count").GetInt64(),
+                Count(summary.GetProperty("total-successful-session-count").GetInt64()), Count(summary.GetProperty("total-failure-session-count").GetInt64()),
                 null, null, null, null, string.IsNullOrEmpty(failures) ? null : TextCut.At(failures, 1000)));
         }
 

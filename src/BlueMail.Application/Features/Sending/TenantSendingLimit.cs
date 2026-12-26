@@ -27,7 +27,7 @@ public sealed class TenantSendingLimit(BlueMailDbContext db, IConnectionMultiple
         var redis = valkey.GetDatabase();
         if (person is { } p)
         {
-            personKey = $"bm:sendlimit:person:{DateTime.UtcNow:yyyyMMdd}:{p:N}";
+            personKey = PersonKey(p);
             var mine = await redis.StringIncrementAsync(personKey, recipients);
             if (mine == recipients)
             {
@@ -54,6 +54,36 @@ public sealed class TenantSendingLimit(BlueMailDbContext db, IConnectionMultiple
         return null;
     }
 
+    /// <summary>What <see cref="ReserveAsync"/> would answer, without taking anything: asked before something is saved whose mail follows.</summary>
+    public async Task<string?> WouldExceedAsync(Guid tenant, Guid person, int recipients, CancellationToken ct)
+    {
+        var redis = valkey.GetDatabase();
+        if ((long)await redis.StringGetAsync(PersonKey(person)) + recipients > MaxRecipientsPerPersonPerDay)
+        {
+            return "personal_daily_send_limit";
+        }
+
+        var limit = await db.Tenants.IgnoreQueryFilters().Where(t => t.Id == tenant).Select(t => t.OutboundDailyLimit).FirstOrDefaultAsync(ct);
+        return limit > 0 && (long)await redis.StringGetAsync(TenantKey(tenant)) + recipients > limit ? "daily_send_limit" : null;
+    }
+
+    /// <summary>Gives back what was reserved today for a send that does not happen.</summary>
+    public async Task ReleaseAsync(Guid tenant, Guid person, int recipients)
+    {
+        var redis = valkey.GetDatabase();
+        foreach (var key in new[] { PersonKey(person), TenantKey(tenant) })
+        {
+            if (await redis.KeyExistsAsync(key)) // midnight passed: a new day has nothing to give back
+            {
+                await redis.StringDecrementAsync(key, recipients);
+            }
+        }
+    }
+
+    private static string PersonKey(Guid person) => $"bm:sendlimit:person:{DateTime.UtcNow:yyyyMMdd}:{person:N}";
+
+    private static string TenantKey(Guid tenant) => $"bm:sendlimit:{DateTime.UtcNow:yyyyMMdd}:{tenant:N}";
+
     /// <summary>Reserves <paramref name="recipients"/> of today's allowance; false (nothing reserved) when that would pass the limit.</summary>
     /// <param name="whenUnset">The limit to apply when the platform set none (0 = unlimited).</param>
     public async Task<bool> TryReserveAsync(Guid tenant, int recipients, int whenUnset, CancellationToken ct)
@@ -64,7 +94,7 @@ public sealed class TenantSendingLimit(BlueMailDbContext db, IConnectionMultiple
             limit = whenUnset;
         }
 
-        var key = $"bm:sendlimit:{DateTime.UtcNow:yyyyMMdd}:{tenant:N}";
+        var key = TenantKey(tenant);
         var redis = valkey.GetDatabase();
         var used = await redis.StringIncrementAsync(key, recipients);
         if (used == recipients)

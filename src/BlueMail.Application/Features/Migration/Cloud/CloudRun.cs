@@ -160,6 +160,9 @@ internal sealed partial class ImportRun
 
     // ---------- mail ----------
 
+    /// <summary>So many messages in a row that the source refuses are an outage of the source, not unreadable messages.</summary>
+    private const int MaxUnreadableInARow = 5;
+
     private async Task CloudMailAsync(MailboxAccess access, ImportLabels labels, ICloudSource source, CancellationToken ct)
     {
         var prefix = source.KeyPrefix;
@@ -167,6 +170,7 @@ internal sealed partial class ImportRun
             .Where(x => x.TenantId == access.TenantId && x.MailboxId == access.MailboxId && x.SourceKey.StartsWith(prefix)).Select(x => x.SourceKey).ToListAsync(ct))
             .ToHashSet(StringComparer.Ordinal);
         var counts = Counts("MAIL");
+        var unreadable = 0;
         await foreach (var m in source.MailAsync(job.MailSince, ct))
         {
             _total++;
@@ -190,7 +194,17 @@ internal sealed partial class ImportRun
                 Sync(counts);
                 continue;
             }
+            catch (HttpRequestException e) when (e.StatusCode is { } status and not System.Net.HttpStatusCode.TooManyRequests && ++unreadable < MaxUnreadableInARow)
+            {
+                // The source fails at this one message (after the retries): it ended the job there at every run, and nothing after it was moved.
+                sp.GetRequiredService<ILogger<ImportWorker>>().LogWarning("Import {Job}: a message is unreadable at the source ({Status})", job.Id, (int)status);
+                await ErrorAsync(m.Folder, null, "source_unreadable", m.Key[prefix.Length..], ct);
+                Sync(counts);
+                await BeatAsync(force: false, ct);
+                continue;
+            }
 
+            unreadable = 0;
             if (message is null)
             {
                 await ErrorAsync(m.Folder, null, "source_unreadable", m.Key[prefix.Length..], ct);
@@ -220,8 +234,14 @@ internal sealed partial class ImportRun
     // ---------- items by source id ----------
 
     /// <summary>The earlier record of this source item, if any.</summary>
-    private Task<MigratedItem?> MigratedAsync(string kind, string key, CancellationToken ct) =>
-        _db.MigratedItems.IgnoreQueryFilters().FirstOrDefaultAsync(x => x.TenantId == job.TenantId && x.UserId == job.UserId && x.Kind == kind && x.SourceKey == key, ct);
+    private Task<MigratedItem?> MigratedAsync(string kind, string key, CancellationToken ct)
+    {
+        var stored = StoredKey(key);
+        return _db.MigratedItems.IgnoreQueryFilters().FirstOrDefaultAsync(x => x.TenantId == job.TenantId && x.UserId == job.UserId && x.Kind == kind && x.SourceKey == stored, ct);
+    }
+
+    /// <summary>The key as its column holds it: looked up uncut, an item with a longer one was never known again.</summary>
+    private static string StoredKey(string key) => TextCut.ForIndex(key, 1500)!;
 
     /// <summary>After the item is stored: one that fails is counted as failed only.</summary>
     private static void Count(WorkloadCounts counts, bool isNew)
@@ -243,7 +263,7 @@ internal sealed partial class ImportRun
         {
             _db.MigratedItems.Add(new MigratedItem
             {
-                TenantId = job.TenantId, UserId = job.UserId, Kind = kind, SourceKey = TextCut.ForIndex(key, 1500), TargetId = target,
+                TenantId = job.TenantId, UserId = job.UserId, Kind = kind, SourceKey = StoredKey(key), TargetId = target,
                 Version = TextCut.At(version, 512), CreatedAt = now, UpdatedAt = now,
             });
         }

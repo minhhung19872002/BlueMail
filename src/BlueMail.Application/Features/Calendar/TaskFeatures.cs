@@ -191,7 +191,7 @@ public static class TaskRecurrence
             }
         }
 
-        // Monday-first order, as the week is counted (ISO 8601).
+        // Stored Monday first (ISO 8601), whatever day the person's week starts on.
         // An end date or a number of occurrences, not both (as in Outlook's "Range of recurrence").
         // Counting from the completion day has no week days (Outlook offers only "N units after").
         return (until is not null && count is not null) || (fromCompletion && days.Count > 0) || (day is not null && (nth is not null || fromCompletion)) ? null
@@ -200,9 +200,10 @@ public static class TaskRecurrence
 
     /// <summary>
     /// The next due date after <paramref name="due"/> (from the due date, not the completion day, as To Do; from
-    /// <paramref name="completedOn"/> for FROM=COMPLETION rules), or null when the series has ended.
+    /// <paramref name="completedOn"/> for FROM=COMPLETION rules), or null when the series has ended. "Every 2 weeks" counts weeks from
+    /// <paramref name="weekStart"/>.
     /// </summary>
-    public static DateOnly? Next(DateOnly due, string text, DateOnly? completedOn = null)
+    public static DateOnly? Next(DateOnly due, string text, DateOnly? completedOn = null, DayOfWeek weekStart = DayOfWeek.Monday)
     {
         var r = Parse(text) ?? throw new ArgumentOutOfRangeException(nameof(text));
         if (r.Count == 1)
@@ -218,7 +219,7 @@ public static class TaskRecurrence
         var next = r.Unit switch
         {
             "DAILY" => due.AddDays(r.Interval),
-            "WEEKLY" when r.Days.Count > 0 => NextWeekday(due, r),
+            "WEEKLY" when r.Days.Count > 0 => NextWeekday(due, r, weekStart),
             "WEEKLY" => due.AddDays(7 * r.Interval),
             "MONTHLY" when r.Nth is { } nth => NthWeekday(due.AddDays(1 - due.Day).AddMonths(r.Interval), r.Days[0], nth),
             "MONTHLY" => OnDay(due.AddMonths(r.Interval), r.Day),
@@ -256,7 +257,9 @@ public static class TaskRecurrence
         return new DateTimeOffset(local, zone.GetUtcOffset(local)).ToUniversalTime();
     }
 
-    private static int Offset(DayOfWeek d) => ((int)d + 6) % 7;
+    private static int Offset(DayOfWeek d) => Offset(d, DayOfWeek.Monday);
+
+    private static int Offset(DayOfWeek d, DayOfWeek weekStart) => ((int)d - (int)weekStart + 7) % 7;
 
     /// <summary>The <paramref name="nth"/> (1-4, or -1 = last) <paramref name="day"/> of the month that starts on <paramref name="first"/>.</summary>
     public static DateOnly NthWeekday(DateOnly first, DayOfWeek day, int nth)
@@ -270,19 +273,21 @@ public static class TaskRecurrence
         return first.AddDays(((int)day - (int)first.DayOfWeek + 7) % 7 + 7 * (nth - 1));
     }
 
-    // A later chosen day in the same week (Monday to Sunday), else the first chosen day N weeks on.
-    private static DateOnly NextWeekday(DateOnly due, Rule r)
+    // A later chosen day in the same week, else the first chosen day N weeks on.
+    private static DateOnly NextWeekday(DateOnly due, Rule r, DayOfWeek weekStart)
     {
-        var monday = due.AddDays(-Offset(due.DayOfWeek));
-        foreach (var d in r.Days)
+        var today = Offset(due.DayOfWeek, weekStart);
+        var week = due.AddDays(-today);
+        var days = r.Days.Select(d => Offset(d, weekStart)).Order().ToList();
+        foreach (var d in days)
         {
-            if (Offset(d) > Offset(due.DayOfWeek))
+            if (d > today)
             {
-                return monday.AddDays(Offset(d));
+                return week.AddDays(d);
             }
         }
 
-        return monday.AddDays(7 * r.Interval + Offset(r.Days[0]));
+        return week.AddDays(7 * r.Interval + days[0]);
     }
 }
 
@@ -441,6 +446,7 @@ public sealed class SaveTaskHandler(BlueMailDbContext db, ICurrentUser me, Mailb
         // An assigned task reports its progress to the assigner's copy (Outlook "status report").
         var theirs = t.OriginTaskId is { } origin ? await db.Tasks.FirstOrDefaultAsync(x => x.Id == origin && x.AssignedToId == me.UserId, ct) : null;
         var theirsCompleting = completed && theirs is { CompletedAt: null };
+        var theirsReopening = !completed && theirs is { CompletedAt: not null };
         if (theirs is not null)
         {
             theirs.CompletedAt = t.CompletedAt;
@@ -483,6 +489,12 @@ public sealed class SaveTaskHandler(BlueMailDbContext db, ICurrentUser me, Mailb
             await FlagMessageAsync(t, flagged: reopening, ct);
         }
 
+        // The assigner's task was completed (or opened again) with this one: the flag of their message follows as well.
+        if (theirs is not null && ((theirsCompleting && theirsNext is null) || theirsReopening))
+        {
+            await FlagMessageAsync(theirs, flagged: theirsReopening, ct);
+        }
+
         return TaskViews.Dto(t, await TaskViews.NamesAsync(db, [t], ct));
     }
 
@@ -497,8 +509,9 @@ public sealed class SaveTaskHandler(BlueMailDbContext db, ICurrentUser me, Mailb
             return null;
         }
 
-        var zone = CalendarLimits.Zone(await db.Users.Where(u => u.Id == t.UserId).Select(u => u.TimeZone).FirstOrDefaultAsync(ct));
-        if (TaskRecurrence.Next(due, rule, DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(DateTimeOffset.UtcNow, zone).DateTime)) is not { } nextDue)
+        var owner = await db.Users.Where(u => u.Id == t.UserId).Select(u => new { u.TimeZone, u.WeekStart }).FirstOrDefaultAsync(ct);
+        var zone = CalendarLimits.Zone(owner?.TimeZone);
+        if (TaskRecurrence.Next(due, rule, DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(DateTimeOffset.UtcNow, zone).DateTime), (DayOfWeek)(owner?.WeekStart ?? 1)) is not { } nextDue)
         {
             return null;
         }
@@ -525,7 +538,7 @@ public sealed class SaveTaskHandler(BlueMailDbContext db, ICurrentUser me, Mailb
 
         try
         {
-            var access = await opener.OpenAsync(null, ct);
+            var access = t.UserId == me.UserId ? await opener.OpenAsync(null, ct) : await store.OpenAsync(t.TenantId, t.UserId, null, ct);
             await store.ApplyAsync(access, [messageId], new MessageChange { Starred = flagged }, ct);
         }
         catch (Exception ex) when (ex is MailboxAccessDeniedException or AppException)

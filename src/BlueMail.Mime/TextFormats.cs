@@ -125,9 +125,9 @@ public static class FormatFlowed
 
             var isSignature = line == "-- ";
             var flowed = !isSignature && line.EndsWith(' ');
-            if (currentDepth >= 0 && depth != currentDepth)
+            if (currentDepth >= 0 && (isSignature || depth != currentDepth))
             {
-                EndParagraph(); // quote depth changed: the paragraph ends (4.5)
+                EndParagraph(); // quote depth changed, or the signature begins: the paragraph ends (4.5, 4.3)
             }
 
             currentDepth = depth;
@@ -146,7 +146,7 @@ public static class FormatFlowed
 
 /// <summary>
 /// Plain text from HTML for snippets, the search index and the text/plain alternative when composing.
-/// A small tag stripper, not a renderer: drops script/style/head, turns block elements into line breaks,
+/// A small tag stripper, not a renderer: drops script/style/title, turns block elements into line breaks,
 /// decodes entities, collapses whitespace. Safe HTML for display uses HtmlSanitizer, not this.
 /// </summary>
 public static class HtmlToText
@@ -156,68 +156,125 @@ public static class HtmlToText
         "p", "div", "br", "tr", "li", "h1", "h2", "h3", "h4", "h5", "h6", "blockquote", "table", "ul", "ol", "hr", "pre", "section", "article", "header", "footer",
     };
 
-    private static readonly HashSet<string> Skip = new(StringComparer.OrdinalIgnoreCase) { "script", "style", "head", "title", "noscript", "template" };
+    /// <summary>Elements whose content is not text of the page; tags inside are not read, their end tag alone ends them.</summary>
+    private static readonly HashSet<string> Skip = new(StringComparer.OrdinalIgnoreCase) { "script", "style", "title", "noscript", "template" };
 
     public static string Convert(string html, int maxChars = 1_000_000)
     {
         var sb = new StringBuilder(Math.Min(html.Length, maxChars));
         var i = 0;
-        string? skipping = null;
+        var quotes = new Quotes();
         while (i < html.Length && sb.Length < maxChars)
         {
             var c = html[i];
-            if (c == '<')
+            if (c != '<' || i + 1 >= html.Length || !(char.IsAsciiLetter(html[i + 1]) || html[i + 1] is '/' or '!' or '?'))
             {
-                if (html.AsSpan(i).StartsWith("<!--"))
-                {
-                    var endComment = html.IndexOf("-->", i + 4, StringComparison.Ordinal);
-                    i = endComment < 0 ? html.Length : endComment + 3;
-                    continue;
-                }
-
-                var end = html.IndexOf('>', i + 1);
-                if (end < 0)
-                {
-                    break;
-                }
-
-                var tag = html[(i + 1)..end].Trim();
-                var closing = tag.StartsWith('/');
-                var name = new string(tag.TrimStart('/').TakeWhile(ch => char.IsAsciiLetterOrDigit(ch)).ToArray());
-                if (skipping is not null)
-                {
-                    if (closing && string.Equals(name, skipping, StringComparison.OrdinalIgnoreCase))
-                    {
-                        skipping = null;
-                    }
-                }
-                else if (!closing && Skip.Contains(name) && !tag.EndsWith('/'))
-                {
-                    skipping = name;
-                }
-                else if (Block.Contains(name))
-                {
-                    sb.Append('\n');
-                }
-                else if (string.Equals(name, "td", StringComparison.OrdinalIgnoreCase) || string.Equals(name, "th", StringComparison.OrdinalIgnoreCase))
-                {
-                    sb.Append(' ');
-                }
-
-                i = end + 1;
+                sb.Append(c); // "<" before anything else is a sign of the text ("I <3 you", "5 < 6"), as browsers read it
+                i++;
                 continue;
             }
 
-            if (skipping is null)
+            if (html.AsSpan(i).StartsWith("<!--"))
             {
-                sb.Append(c);
+                var endComment = html.IndexOf("-->", i + 2, StringComparison.Ordinal);
+                i = endComment < 0 ? html.Length : endComment + 3;
+                continue;
             }
 
-            i++;
+            var end = TagEnd(html, i + 1, ref quotes);
+            if (end < 0)
+            {
+                break;
+            }
+
+            var tag = html.AsSpan(i + 1, end - i - 1).Trim();
+            var closing = tag.StartsWith('/');
+            var letters = tag.TrimStart('/');
+            var length = 0;
+            while (length < letters.Length && char.IsAsciiLetterOrDigit(letters[length]))
+            {
+                length++;
+            }
+
+            var name = letters[..length].ToString();
+            i = end + 1;
+            if (!closing && Skip.Contains(name) && !tag.EndsWith('/'))
+            {
+                i = EndOfSkipped(html, i, name);
+            }
+            else if (Block.Contains(name))
+            {
+                sb.Append('\n');
+            }
+            else if (string.Equals(name, "td", StringComparison.OrdinalIgnoreCase) || string.Equals(name, "th", StringComparison.OrdinalIgnoreCase))
+            {
+                sb.Append(' ');
+            }
         }
 
         var decoded = WebUtility.HtmlDecode(sb.ToString());
         return Collapse(decoded);
+    }
+
+    /// <summary>Quote marks known not to come any more: looked for once, not again for every tag of a stranger's page.</summary>
+    private struct Quotes
+    {
+        public bool NoDouble, NoSingle;
+    }
+
+    /// <summary>The "&gt;" that ends a tag: not one inside a quoted value (title="1 &gt; 0"), unless that value never ends. -1 when there is none.</summary>
+    private static int TagEnd(string html, int from, ref Quotes quotes)
+    {
+        var value = false; // right after "="
+        for (var i = from; i < html.Length; i++)
+        {
+            var c = html[i];
+            if (c == '>')
+            {
+                return i;
+            }
+
+            if (value && c is '"' or '\'' && !(c == '"' ? quotes.NoDouble : quotes.NoSingle))
+            {
+                var close = html.IndexOf(c, i + 1);
+                if (close >= 0)
+                {
+                    i = close;
+                }
+                else if (c == '"')
+                {
+                    quotes.NoDouble = true;
+                }
+                else
+                {
+                    quotes.NoSingle = true;
+                }
+
+                value = false;
+                continue;
+            }
+
+            value = c == '=' || (value && char.IsWhiteSpace(c));
+        }
+
+        return -1;
+    }
+
+    /// <summary>The place after the end tag of a skipped element, or the end of the page.</summary>
+    private static int EndOfSkipped(string html, int from, string name)
+    {
+        var tag = "</" + name;
+        for (var at = html.IndexOf(tag, from, StringComparison.OrdinalIgnoreCase); at >= 0; at = html.IndexOf(tag, at + 2, StringComparison.OrdinalIgnoreCase))
+        {
+            var after = at + tag.Length;
+            if (after < html.Length && !char.IsAsciiLetterOrDigit(html[after]))
+            {
+                var end = html.IndexOf('>', after);
+                return end < 0 ? html.Length : end + 1;
+            }
+        }
+
+        return html.Length;
     }
 
     private static string Collapse(string s)

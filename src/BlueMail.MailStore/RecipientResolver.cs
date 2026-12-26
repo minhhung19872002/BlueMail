@@ -36,7 +36,9 @@ public sealed class RecipientResolver(BlueMailDbContext db, IAddressDirectory? d
 {
     public const int MaxGroupExpansionDepth = 3;
 
-    public async Task<ResolvedRecipient> ResolveAsync(string address, long declaredSize, CancellationToken ct)
+    public Task<ResolvedRecipient> ResolveAsync(string address, long declaredSize, CancellationToken ct) => ResolveAsync(address, declaredSize, catchAll: true, ct);
+
+    private async Task<ResolvedRecipient> ResolveAsync(string address, long declaredSize, bool catchAll, CancellationToken ct)
     {
         if (!EmailAddress.TryParse(address, out var parsed))
         {
@@ -84,18 +86,26 @@ public sealed class RecipientResolver(BlueMailDbContext db, IAddressDirectory? d
             }
         }
 
-        if (domain.CatchAllTarget is { } catchAll && EmailAddress.TryParse(catchAll, out var target))
+        // Before the catch-all: what BlueID knows is somebody's address, and their mail must not land in another person's mailbox.
+        if (directory is not null)
         {
-            var r = await ResolveExactAsync(domain.TenantId, target.Value.Value, 0, ct);
-            if (r is not null)
+            foreach (var candidate in candidates)
             {
-                return await WithQuotaAsync(r with { Address = email.Value, Kind = "catch-all" }, declaredSize, ct);
+                if (await FromDirectoryAsync(domain.TenantId, candidate, declaredSize, relay, ct) is { } known)
+                {
+                    return known with { Address = email.Value };
+                }
             }
         }
 
-        if (directory is not null && await FromDirectoryAsync(domain.TenantId, email.Value, declaredSize, relay, ct) is { } known)
+        if (catchAll && domain.CatchAllTarget is { } target)
         {
-            return known;
+            // As any recipient (an address of an alias domain, "lan+lost@", an alias only BlueID knows; its quota), but no further catch-all.
+            var r = await ResolveAsync(target, declaredSize, catchAll: false, ct);
+            if (r.TenantId == domain.TenantId && r.Status is not (RecipientStatus.Unknown or RecipientStatus.NotOurDomain))
+            {
+                return r with { Address = email.Value, Kind = "catch-all" };
+            }
         }
 
         return relay

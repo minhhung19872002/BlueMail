@@ -130,9 +130,90 @@ public sealed class SmimeTests
     [Fact]
     public void A_certificate_whose_extensions_cannot_be_read_names_no_address()
     {
-        using var cert = X509CertificateLoader.LoadCertificate(Convert.FromBase64String(CertWithEmptyExtensionOid));
+        var der = Convert.FromBase64String(CertWithEmptyExtensionOid);
+        if (OperatingSystem.IsLinux())
+        {
+            // OpenSSL does not load it at all, so nothing can be asked of it; what a message carrying it does is the test below.
+            FluentActions.Invoking(() => X509CertificateLoader.LoadCertificate(der)).Should().Throw<System.Security.Cryptography.CryptographicException>();
+            return;
+        }
+
+        using var cert = X509CertificateLoader.LoadCertificate(der);
         SmimeCms.Addresses(cert).Should().BeEmpty();
         SmimeCms.CanEncryptTo(cert, DateTimeOffset.UtcNow).Should().BeFalse();
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Mail_signed_with_a_certificate_that_cannot_be_read_still_opens(bool opaque)
+    {
+        // On Linux (the server's image) .NET refuses to list the certificates of such a message: the whole mail was "malformed" and an
+        // opaque-signed one showed nothing but smime.p7m, where Windows shows it with a bad signature.
+        var broken = Convert.FromBase64String(CertWithEmptyExtensionOid);
+        var tbs = new System.Formats.Asn1.AsnReader(broken, System.Formats.Asn1.AsnEncodingRules.DER).ReadSequence().ReadSequence();
+        tbs.ReadEncodedValue(); // version
+        var serial = tbs.ReadIntegerBytes().ToArray();
+        tbs.ReadEncodedValue(); // signature algorithm
+        var issuer = tbs.ReadEncodedValue().ToArray();
+
+        var signed = new System.Security.Cryptography.Pkcs.SignedCms(new System.Security.Cryptography.Pkcs.ContentInfo(Entity), detached: !opaque);
+        signed.ComputeSignature(new System.Security.Cryptography.Pkcs.CmsSigner(An) { IncludeOption = X509IncludeOption.None }, silent: true);
+        var cms = Convert.ToBase64String(WithCertificate(signed.Encode(), broken, issuer, serial), Base64FormattingOptions.InsertLineBreaks);
+        var mail = Encoding.ASCII.GetBytes("From: lan@doitac.test\r\nTo: an@bluemail.test\r\nSubject: x\r\nMIME-Version: 1.0\r\n" + (opaque
+            ? "Content-Type: application/pkcs7-mime; smime-type=signed-data\r\nContent-Transfer-Encoding: base64\r\n\r\n" + cms + "\r\n"
+            : "Content-Type: multipart/signed; protocol=\"application/pkcs7-signature\"; micalg=sha-256; boundary=b1\r\n\r\n--b1\r\n" + Encoding.ASCII.GetString(Entity)
+              + "\r\n--b1\r\nContent-Type: application/pkcs7-signature\r\nContent-Transfer-Encoding: base64\r\n\r\n" + cms + "\r\n--b1--\r\n"));
+
+        var opened = await SmimeCms.OpenAsync(mail, [], Trust(), "lan@doitac.test");
+        opened.Error.Should().BeNull();
+        opened.Content.Should().Equal(Entity);
+        opened.Signatures.Should().ContainSingle().Which.Should().Match<SmimeSignature>(s =>
+            s.Status == SmimeSignatureStatus.Invalid && s.Detail == "certificate_unreadable" && s.SignerAddresses.Count == 0);
+    }
+
+    /// <summary>A SignedData without certificates (RFC 5652 5.1) with this one put in, which its signer info then names.</summary>
+    private static byte[] WithCertificate(byte[] cms, byte[] certificate, byte[] issuer, byte[] serial)
+    {
+        var context0 = new System.Formats.Asn1.Asn1Tag(System.Formats.Asn1.TagClass.ContextSpecific, 0, true);
+        var info = new System.Formats.Asn1.AsnReader(cms, System.Formats.Asn1.AsnEncodingRules.BER).ReadSequence();
+        var w = new System.Formats.Asn1.AsnWriter(System.Formats.Asn1.AsnEncodingRules.BER);
+        using (w.PushSequence())
+        {
+            w.WriteEncodedValue(info.ReadEncodedValue().Span); // signedData
+            var data = info.ReadSequence(context0).ReadSequence();
+            using (w.PushSequence(context0))
+            using (w.PushSequence())
+            {
+                w.WriteEncodedValue(data.ReadEncodedValue().Span); // version
+                w.WriteEncodedValue(data.ReadEncodedValue().Span); // digest algorithms
+                w.WriteEncodedValue(data.ReadEncodedValue().Span); // content
+                using (w.PushSetOf(context0))
+                {
+                    w.WriteEncodedValue(certificate);
+                }
+
+                var signer = data.ReadSetOf().ReadSequence();
+                using (w.PushSetOf())
+                using (w.PushSequence())
+                {
+                    w.WriteEncodedValue(signer.ReadEncodedValue().Span); // version
+                    signer.ReadEncodedValue();
+                    using (w.PushSequence())
+                    {
+                        w.WriteEncodedValue(issuer);
+                        w.WriteInteger(serial);
+                    }
+
+                    while (signer.HasData)
+                    {
+                        w.WriteEncodedValue(signer.ReadEncodedValue().Span);
+                    }
+                }
+            }
+        }
+
+        return w.Encode();
     }
 
     [Fact]

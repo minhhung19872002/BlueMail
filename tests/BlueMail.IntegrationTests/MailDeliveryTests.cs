@@ -26,14 +26,16 @@ public class MailDeliveryTests(StackFixture stack)
 
     private static MemoryStream Raw(string text) => new(Encoding.UTF8.GetBytes(text.ReplaceLineEndings("\r\n")));
 
-    private async Task<IReadOnlyList<DeliveredMessage>> Deliver(Guid tenant, Stream raw, params MailboxDelivery[] targets)
+    private Task<IReadOnlyList<DeliveredMessage>> Deliver(Guid tenant, Stream raw, params MailboxDelivery[] targets) => DeliverAt(DateTimeOffset.UtcNow, tenant, raw, targets);
+
+    private async Task<IReadOnlyList<DeliveredMessage>> DeliverAt(DateTimeOffset at, Guid tenant, Stream raw, params MailboxDelivery[] targets)
     {
         await using var scope = stack.ApiScope();
         var store = scope.ServiceProvider.GetRequiredService<PgMailStore>();
         raw.Position = 0;
         var facts = MessageFacts.Extract(MimeMessage.Parse(raw), raw);
         raw.Position = 0;
-        return await store.DeliverAsync(new DeliveryRequest(tenant, raw, facts, targets, DateTimeOffset.UtcNow));
+        return await store.DeliverAsync(new DeliveryRequest(tenant, raw, facts, targets, at));
     }
 
     private async Task<T> Scalar<T>(string sql, params (string, object)[] ps)
@@ -284,6 +286,61 @@ public class MailDeliveryTests(StackFixture stack)
         var fresh = Raw($"From: c@doitac.test\nTo: minh@bluemail.test\nSubject: Báo giá {id}\nMessage-ID: <n{id}@doitac.test>\n\nnew\n");
         var d4 = await Deliver(tenant, fresh, new MailboxDelivery(minh, [SystemLabels.Inbox]));
         d4[0].ThreadId.Should().NotBe(d2[0].ThreadId);
+    }
+
+    [Fact]
+    public async Task Copying_a_very_large_folder_in_two_parts_takes_seconds()
+    {
+        // The second copy compared every message with every message already in the folder (the database did not know yet how many there
+        // are), minutes for a folder of 80 000, with the mailbox locked: no mail came in meanwhile.
+        var (tenant, tuan) = await MailboxOf("tuan@bluemail.test");
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        var m = (await Deliver(tenant, Raw($"From: a@doitac.test\nTo: tuan@bluemail.test\nSubject: big {tag}\nMessage-ID: <{tag}@t>\n\nx\n"), new MailboxDelivery(tuan, [SystemLabels.Inbox])))[0].MessageId;
+        await using var scope = stack.ApiScope();
+        var store = scope.ServiceProvider.GetRequiredService<PgMailStore>();
+        var db = scope.ServiceProvider.GetRequiredService<BlueMailDbContext>();
+        var access = PgMailStore.SystemAccess(tenant, tuan);
+        var folder = await store.CreateLabelAsync(access, "big " + tag, null, null, null);
+        try
+        {
+            await stack.SqlAsync($"""
+                INSERT INTO mail.messages (tenant_id, id, mailbox_id, blob_sha256, thread_id, rfc_message_id, received_at, size, modseq)
+                    SELECT tenant_id, gen_random_uuid(), mailbox_id, blob_sha256, thread_id, 'big-{tag}-' || g, now(), 10, 1
+                    FROM mail.messages, generate_series(1, 40000) g WHERE tenant_id = '{tenant}' AND id = '{m}';
+                ANALYZE mail.messages; ANALYZE mail.message_labels;
+                """);
+            var ids = await db.Messages.IgnoreQueryFilters().Where(x => x.MailboxId == tuan && x.RfcMessageId!.StartsWith("big-" + tag)).Select(x => x.Id).ToListAsync();
+            await store.ApplyAsync(access, ids[..20000], new MessageChange { AddLabels = [folder] });
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            // 5 000 of them are in the folder already.
+            (await store.ApplyAsync(access, ids[15000..], new MessageChange { AddLabels = [folder] })).Messages.Should().Be(20000);
+            watch.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(20));
+            (await db.MessageLabels.IgnoreQueryFilters().Where(l => l.LabelId == folder).OrderBy(l => l.ImapUid).Select(l => l.MessageId).ToListAsync())
+                .Should().Equal(ids, "new UIDs in the order given");
+        }
+        finally
+        {
+            await stack.SqlAsync($"""
+                DELETE FROM mail.message_labels WHERE tenant_id = '{tenant}' AND message_id IN (SELECT id FROM mail.messages WHERE tenant_id = '{tenant}' AND rfc_message_id LIKE 'big-{tag}-%');
+                DELETE FROM mail.messages WHERE tenant_id = '{tenant}' AND rfc_message_id LIKE 'big-{tag}-%';
+                """);
+        }
+    }
+
+    [Fact]
+    public async Task An_old_message_imported_later_joins_by_subject_only_the_conversation_of_its_time()
+    {
+        // The window of 14 days had one side only: an old "Re: Invoice" that an import brings joined this week's conversation of that subject.
+        var (tenant, minh) = await MailboxOf("minh@bluemail.test");
+        var id = Guid.NewGuid().ToString("N");
+        var now = DateTimeOffset.UtcNow;
+        var inbox = new MailboxDelivery(minh, [SystemLabels.Inbox]);
+        MemoryStream Mail(string subject) => Raw($"From: a@doitac.test\nTo: minh@bluemail.test\nSubject: {subject} {id}\nMessage-ID: <{Guid.NewGuid():N}@doitac.test>\n\nx\n");
+        var today = (await DeliverAt(now, tenant, Mail("Invoice"), inbox))[0].ThreadId;
+        var old = (await DeliverAt(now.AddYears(-3), tenant, Mail("Re: Invoice"), inbox))[0].ThreadId;
+        old.Should().NotBe(today);
+        (await DeliverAt(now.AddYears(-3).AddDays(5), tenant, Mail("Re: Invoice"), inbox))[0].ThreadId.Should().Be(old);
+        (await DeliverAt(now.AddDays(-3), tenant, Mail("Re: Invoice"), inbox))[0].ThreadId.Should().Be(today, "imported mail of the same days still joins");
     }
 
     [Fact]

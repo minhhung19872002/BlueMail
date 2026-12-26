@@ -151,8 +151,8 @@ public sealed class GetSpamSettingsHandler(BlueMailDbContext db, ICurrentUser me
     public async Task<SpamSettingsDto> Handle(GetSpamSettingsQuery q, CancellationToken ct)
     {
         var s = await db.SpamSettings.AsNoTracking().FirstOrDefaultAsync(ct) ?? new SpamSettings { TenantId = me.TenantId };
-        var lists = await db.DnsblSources.AsNoTracking().Where(l => l.TenantId == null || l.TenantId == me.TenantId).OrderBy(l => l.Id)
-            .Select(l => new DnsblDto(l.Id, l.Name, l.Zone, l.Kind.ToString().ToUpperInvariant(), l.Score, l.Enabled, l.TenantId == null, l.LicenseNote)).ToListAsync(ct);
+        var lists = (await DnsblChecker.OfTenantAsync(db, me.TenantId, ct))
+            .Select(l => new DnsblDto(l.Id, l.Name, l.Zone, l.Kind.ToString().ToUpperInvariant(), l.Score, l.Enabled, l.TenantId == null, l.LicenseNote)).ToList();
         return new SpamSettingsDto(s.SpamThreshold, s.RejectThreshold, s.Greylisting, EnumNames.ToUpperSnake(s.SuspiciousAttachments.ToString()), s.PhishingReportAddress, lists);
     }
 }

@@ -129,6 +129,37 @@ public class KnownHashTests
         r.Findings.Should().ContainSingle(f => f.Code == ScanCodes.KnownMalwareHash && f.Path == "pack.zip/inner/tool.exe");
     }
 
+    /// <summary>One entry that cannot be unpacked in front of a known file ended the search: the archive was only "unreadable", not malicious.</summary>
+    [Fact]
+    public async Task An_unreadable_entry_does_not_hide_the_ones_after_it()
+    {
+        var bad = Encoding.ASCII.GetBytes("a file on the list: enable content to view the invoice");
+        using var file = new MemoryStream();
+        using (var a = new ZipArchive(file, ZipArchiveMode.Create, leaveOpen: true))
+        {
+            await using (var first = await a.CreateEntry("a.txt").OpenAsync())
+            {
+                await first.WriteAsync(new byte[100]);
+            }
+
+            await using var e = await a.CreateEntry("tool.exe").OpenAsync();
+            await e.WriteAsync(bad);
+        }
+
+        var zip = file.ToArray();
+        zip[8] = 99; // compression method of the first entry: one nobody knows, in its own header and in the directory
+        zip[zip.AsSpan().IndexOf("PK\u0001\u0002"u8) + 10] = 99;
+
+        var list = new MalwareHashList();
+        list.Replace([Sha256Value.From(System.Security.Cryptography.SHA256.HashData(bad))]);
+        (await new KnownHashScanner(list).ScanAsync(new MemoryStream(zip), "pack.zip")).Findings
+            .Should().ContainSingle(f => f.Code == ScanCodes.KnownMalwareHash && f.Path == "pack.zip/tool.exe");
+
+        var rules = PatternRuleSet.Parse("rule invoice_lure : malicious\n text $a = \"enable content to view the invoice\" nocase\n when $a\nend");
+        (await new PatternRuleScanner(rules).ScanAsync(new MemoryStream(zip), "pack.zip")).Findings
+            .Should().ContainSingle(f => f.Detail == "invoice_lure" && f.Path == "pack.zip/tool.exe");
+    }
+
     [Fact]
     public async Task Empty_list_finds_nothing_and_the_default_composite_includes_layers_7_and_8()
     {

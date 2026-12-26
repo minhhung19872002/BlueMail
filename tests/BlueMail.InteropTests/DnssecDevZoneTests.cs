@@ -51,7 +51,13 @@ public sealed class DnssecDevZoneTests
         var unsignedMx = await Dane.PolicyAsync(Validator(), "mail.doitac.test", 25, mxSecure: false, default);
         unsignedMx.State.Should().Be(DaneState.None);
 
-        var outside = await Dane.PolicyAsync(Validator(), "mx.bluemail.test", 25, mxSecure: true, default);
-        outside.State.Should().Be(DaneState.None); // no DNSSEC for bluemail.test: no DANE, not a failure
+        // No DNSSEC for bluemail.test: its MX set is not secure (as the delivery worker finds out first), so no DANE, not a failure.
+        var mx = await Validator().ResolveAsync("bluemail.test", DnsType.MX);
+        var outside = await Dane.PolicyAsync(Validator(), "mx.bluemail.test", 25, mx.Status == DnssecStatus.Secure, default);
+        outside.State.Should().Be(DaneState.None);
+
+        // After a secure MX set the same missing answer is a failed lookup: the mail waits (BUG-456).
+        var lost = await Dane.PolicyAsync(Validator(), "mx.bluemail.test", 25, mxSecure: true, default);
+        lost.State.Should().Be(DaneState.Unavailable);
     }
 }

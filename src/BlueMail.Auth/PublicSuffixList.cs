@@ -170,7 +170,9 @@ public sealed class PublicSuffixList
         string ascii;
         try
         {
-            ascii = Idn.GetAscii(domain.Trim().TrimEnd('.').ToLowerInvariant());
+            // As it is when in ASCII: IdnMapping refuses a hyphen at the edge of a label, which DNS does not.
+            ascii = domain.Trim().TrimEnd('.').ToLowerInvariant();
+            ascii = System.Text.Ascii.IsValid(ascii) ? ascii : Idn.GetAscii(ascii);
         }
         catch (ArgumentException)
         {

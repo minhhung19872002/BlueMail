@@ -15,10 +15,20 @@ public sealed record DmarcRecord(DmarcPolicy Policy, DmarcPolicy? SubdomainPolic
     /// <summary>Parses a "v=DMARC1; p=...; ..." record (RFC 7489 6.3). Null when it is not a valid DMARC record.</summary>
     public static DmarcRecord? Parse(string txt)
     {
-        var tags = TagList.Parse(txt);
-        if (tags is null || !tags.TryGetValue("v", out var v) || v != "DMARC1" || !txt.TrimStart().StartsWith("v=DMARC1", StringComparison.Ordinal))
+        // Unlike in a DKIM key, a mistake after the version is passed over (6.3): "v=DMARC1; p=reject; pct" still says reject.
+        var tags = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var part in txt.Split(';'))
         {
-            return null;
+            var pair = part.Split('=', 2, StringSplitOptions.TrimEntries);
+            if (tags.Count == 0 && pair is not ["v", "DMARC1"])
+            {
+                return null; // the version comes first
+            }
+
+            if (pair is [{ Length: > 0 } name, var value])
+            {
+                tags.TryAdd(name, value);
+            }
         }
 
         static DmarcPolicy? Policy(string? s) => s?.ToLowerInvariant() switch
@@ -116,14 +126,20 @@ public sealed class DmarcEvaluator(DnsClient dns, PublicSuffixList? psl = null)
         bool DkimAligned(bool strict) => dkim.Any(d => d.Status == DkimStatus.Pass && d.Domain is not null && Aligned(d.Domain, from, strict));
     }
 
-    private static readonly System.Globalization.IdnMapping Idn = new() { UseStd3AsciiRules = true };
+    private static readonly System.Globalization.IdnMapping Idn = new();
 
-    /// <summary>The domain in lower-case A-labels (xn--) without a final dot, or null when it is not a valid host name.</summary>
+    /// <summary>
+    /// The domain in lower-case A-labels (xn--) without a final dot, or null when it is no name DNS and mail take. "_" and a hyphen at an
+    /// edge are no host name, but mail is sent from such subdomains, so they are names here
+    /// and belong to the policy of the domain above them.
+    /// </summary>
     public static string? AsciiName(string domain)
     {
         try
         {
-            return Idn.GetAscii(domain.Trim().TrimEnd('.').Normalize(System.Text.NormalizationForm.FormC)).ToLowerInvariant();
+            var name = domain.Trim().TrimEnd('.');
+            name = (Ascii.IsValid(name) ? name : Idn.GetAscii(name.Normalize(NormalizationForm.FormC))).ToLowerInvariant();
+            return name.Length <= 253 && name.Split('.').All(l => l.Length is > 0 and <= 63 && l.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_')) ? name : null;
         }
         catch (ArgumentException)
         {
@@ -372,8 +388,21 @@ public static class AuthenticationResults
         string id;
         if (p < value.Length && value[p] == '"')
         {
-            var close = value.IndexOf('"', p + 1);
-            id = close < 0 ? value[(p + 1)..] : value[(p + 1)..close];
+            var name = new StringBuilder();
+            for (var q = p + 1; q < value.Length && value[q] != '"'; q++)
+            {
+                if (value[q] == '\\' && q + 1 < value.Length)
+                {
+                    q++; // a quoted-pair stands for its character
+                }
+
+                if (value[q] is not ('\r' or '\n'))
+                {
+                    name.Append(value[q]);
+                }
+            }
+
+            id = name.ToString();
         }
         else
         {

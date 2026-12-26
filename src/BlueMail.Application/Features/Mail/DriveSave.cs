@@ -308,12 +308,16 @@ public sealed class DriveSharing(DriveAccess access, DriveClient drive, ILogger<
     /// <summary>Valid links that are still in the text (a link the person deleted from the message gives no one access).</summary>
     public static IReadOnlyList<DraftDriveLink> Normalize(IReadOnlyList<DraftDriveLink>? links, string html) =>
         (links ?? [])
-            .Where(l => !string.IsNullOrWhiteSpace(l.Id) && l.Id.Length <= 100 && html.Contains(l.WebUrl ?? "\0", StringComparison.Ordinal)
+            .Where(l => !string.IsNullOrWhiteSpace(l.Id) && l.Id.Length <= 100 && InText(l.WebUrl ?? "\0", html)
                 && Uri.TryCreate(l.WebUrl, UriKind.Absolute, out var u) && (u.Scheme == Uri.UriSchemeHttps || u.Scheme == Uri.UriSchemeHttp))
             .DistinctBy(l => l.Id)
             .Take(MaxLinks)
             .Select(l => l with { Name = BlueMail.Domain.Common.TextCut.At(l.Name ?? "", 255), Role = l.Role == "edit" ? "edit" : "view" })
             .ToList();
+
+    /// <summary>As it is, or as an attribute writes it ("&amp;amp;").</summary>
+    private static bool InText(string url, string html) =>
+        html.Contains(url, StringComparison.Ordinal) || html.Contains(url.Replace("&", "&amp;", StringComparison.Ordinal), StringComparison.Ordinal);
 
     public async Task<IReadOnlyList<DriveShareResult>> GrantAsync(string userAccessToken, IReadOnlyList<DraftDriveLink> links,
         IReadOnlyList<string> recipients, CancellationToken ct)

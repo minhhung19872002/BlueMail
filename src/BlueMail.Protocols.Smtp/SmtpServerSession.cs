@@ -351,6 +351,7 @@ public sealed class SmtpServerSession(SmtpServerOptions options, ISmtpHandler ha
 
         envelope.From = path;
         _state = State.Mail;
+        ResetBdat(); // a chunk refused before this transaction says nothing about it
         return SmtpStep.Reply(new SmtpReply(250, "2.1.0", "Sender OK"));
     }
 
@@ -472,6 +473,9 @@ public sealed class SmtpServerSession(SmtpServerOptions options, ISmtpHandler ha
             ? new SmtpStep(SmtpAction.Continue, []) // caller completes the message
             : SmtpStep.Reply(new SmtpReply(250, "2.0.0", size.ToString(CultureInfo.InvariantCulture) + " octets received"));
     }
+
+    /// <summary>True while a transaction is sending its message in chunks.</summary>
+    internal bool InChunks => _state == State.Bdat;
 
     /// <summary>True when the final BDAT chunk arrived for a valid transaction (the message should be delivered).</summary>
     public bool BdatReadyToDeliver => _state == State.Bdat && !_bdatFailed;

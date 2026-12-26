@@ -49,11 +49,23 @@ public sealed class DomainService(BlueMailDbContext db, DomainRecordPlanner plan
             d.VerifiedAt = DateTimeOffset.UtcNow;
         }
 
-        d.MxOk = Ok(RecordKind.Mx);
-        d.SpfOk = Ok(RecordKind.Spf);
-        d.DkimOk = checks.Any(c => c.Kind == RecordKind.Dkim && c.Required && c.State == RecordState.Ok);
-        d.DmarcOk = Ok(RecordKind.Dmarc);
-        d.MtaStsOk = Ok(RecordKind.MtaSts) && (Ok(RecordKind.MtaStsHost) || checks.All(c => c.Kind != RecordKind.MtaStsHost));
+        // DNS gave no answer about these records (SERVFAIL, a timeout) and nothing is known to be wrong: what the last check found stands.
+        // Counted as broken, one bad moment of DNS told administrators of a loss that was none and eased our MTA-STS policy.
+        bool NoAnswer(params RecordKind[] kinds)
+        {
+            var states = checks.Where(c => kinds.Contains(c.Kind)).Select(c => c.State).ToList();
+            return states.Contains(RecordState.Unknown) && states.TrueForAll(s => s is RecordState.Unknown or RecordState.Ok);
+        }
+
+        // The key that signs now: during a rotation the next key's record may still be missing.
+        var signing = plans.Where(p => p.Status == "ACTIVE").Select(p => p.Selector + "._domainkey." + d.Domain).ToList();
+        d.MxOk = Ok(RecordKind.Mx) || (d.MxOk && NoAnswer(RecordKind.Mx));
+        d.SpfOk = Ok(RecordKind.Spf) || (d.SpfOk && NoAnswer(RecordKind.Spf));
+        d.DkimOk = checks.Any(c => c.Kind == RecordKind.Dkim && c.Required && c.State == RecordState.Ok)
+                   || (d.DkimOk && checks.Any(c => signing.Contains(c.Name) && c.State == RecordState.Unknown));
+        d.DmarcOk = Ok(RecordKind.Dmarc) || (d.DmarcOk && NoAnswer(RecordKind.Dmarc));
+        d.MtaStsOk = (Ok(RecordKind.MtaSts) && (Ok(RecordKind.MtaStsHost) || checks.All(c => c.Kind != RecordKind.MtaStsHost)))
+                     || (d.MtaStsOk && NoAnswer(RecordKind.MtaSts, RecordKind.MtaStsHost));
         d.LastCheckedAt = DateTimeOffset.UtcNow;
         d.LastCheck = JsonSerializer.Serialize(checks, ApiJson.Options);
 
@@ -245,7 +257,7 @@ public sealed class SetCatchAllHandler(BlueMailDbContext db, ICurrentUser me, Re
         if (target is not null)
         {
             var r = await resolver.ResolveAsync(target, 0, ct);
-            if (r.Status != RecipientStatus.Ok || r.TenantId != me.TenantId)
+            if (r.Status != RecipientStatus.Ok || r.TenantId != me.TenantId || r.Kind == "catch-all") // nobody's own address
             {
                 throw AppException.BadRequest("catch_all_not_internal");
             }

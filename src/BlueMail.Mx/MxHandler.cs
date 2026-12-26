@@ -334,34 +334,37 @@ public sealed class MxHandler(
             return reject;
         }
 
-        // Organisation policies on content (PROMPT 7.4): size, blocked file types, blocked senders in From.
+        // Organisation policies on content (PROMPT 7.4): size, blocked file types, blocked senders in From. They speak for that
+        // organisation's recipients only: with people of another one among the recipients the message is taken, and refused for the first alone.
+        var refusedByPolicy = new Dictionary<Guid, SmtpReply>();
         {
             var policies = scope.ServiceProvider.GetRequiredService<BlueMail.Application.Features.Admin.Policies.PolicyService>();
             var tenants = _recipients.Values.Select(r => r.TenantId).Distinct().ToList();
-            if (_maxBytes.Values.Any(m => m > 0 && message.Length > m))
-            {
-                var big = new SmtpReply(552, "5.3.4", "Message too big for this recipient");
-                await LogAllAsync(scope, session, msgId, message.Length, MailLogStatus.Rejected, big, null, auth, ct);
-                return big;
-            }
-
+            var names = parsed.Root.Walk().Where(p => p.FileName is not null).Select(p => p.FileName!).ToList();
             foreach (var t in tenants)
             {
-                var blocked = await policies.ListAsync(t, null, BlueMail.Application.Features.Admin.Policies.PolicyKeys.BlockedExtensions, ct);
-                var names = parsed.Root.Walk().Where(p => p.FileName is not null).Select(p => p.FileName!).ToList();
-                if (names.Any(n => BlueMail.Application.Features.Admin.Policies.PolicyService.ExtensionBlocked(blocked, n)))
+                if (_recipients.Any(r => r.Value.TenantId == t && _maxBytes.GetValueOrDefault(r.Key) is > 0 and var max && message.Length > max))
                 {
-                    var refused = new SmtpReply(554, "5.7.1", "Attachment type not accepted by the recipient's organisation");
-                    await LogAllAsync(scope, session, msgId, message.Length, MailLogStatus.Rejected, refused, null, auth, ct);
-                    return refused;
+                    refusedByPolicy[t] = new SmtpReply(552, "5.3.4", "Message too big for this recipient");
+                    continue;
                 }
 
-                if (BlueMail.Application.Features.Admin.Policies.PolicyService.ListMatches(await policies.ListAsync(t, null, BlueMail.Application.Features.Admin.Policies.PolicyKeys.OrgBlockList, ct), parsed.From[0].Address))
+                var blocked = await policies.ListAsync(t, null, BlueMail.Application.Features.Admin.Policies.PolicyKeys.BlockedExtensions, ct);
+                if (names.Any(n => BlueMail.Application.Features.Admin.Policies.PolicyService.ExtensionBlocked(blocked, n)))
                 {
-                    var refused = new SmtpReply(550, "5.7.1", "Sender blocked by the recipient's organisation");
-                    await LogAllAsync(scope, session, msgId, message.Length, MailLogStatus.Rejected, refused, null, auth, ct);
-                    return refused;
+                    refusedByPolicy[t] = new SmtpReply(554, "5.7.1", "Attachment type not accepted by the recipient's organisation");
                 }
+                else if (BlueMail.Application.Features.Admin.Policies.PolicyService.ListMatches(await policies.ListAsync(t, null, BlueMail.Application.Features.Admin.Policies.PolicyKeys.OrgBlockList, ct), parsed.From[0].Address))
+                {
+                    refusedByPolicy[t] = new SmtpReply(550, "5.7.1", "Sender blocked by the recipient's organisation");
+                }
+            }
+
+            if (refusedByPolicy.Count > 0 && refusedByPolicy.Count == tenants.Count)
+            {
+                var refused = refusedByPolicy[tenants[0]];
+                await LogAllAsync(scope, session, msgId, message.Length, MailLogStatus.Rejected, refused, null, auth, ct);
+                return refused;
             }
         }
 
@@ -509,7 +512,9 @@ public sealed class MxHandler(
         }
 
         // Moderated groups: the copies for their members wait in quarantine for a moderator (PROMPT 7.3).
-        var heldMailboxes = accepted.Where(a => _moderated.Contains(a.Address)).SelectMany(a => a.MailboxIds).ToHashSet();
+        // Not of who is a recipient without that group too: their own copy waits for nobody, as when a colleague sends it.
+        var heldMailboxes = accepted.Where(a => _moderated.Contains(a.Address)).SelectMany(a => a.MailboxIds)
+            .Except(accepted.Where(a => !_moderated.Contains(a.Address)).SelectMany(a => a.MailboxIds)).ToHashSet();
         plan = plan.Select(p => heldMailboxes.Contains(p.Verdict.MailboxId) && p.Verdict.Decision != SpamDecision.Reject
             ? (p.Tenant, p.Verdict with { Decision = SpamDecision.Quarantine }) : p).ToList();
 
@@ -529,7 +534,14 @@ public sealed class MxHandler(
         {
             var routed = new BlueMail.Application.Features.Admin.Policies.RoutedMessage(parsed.From[0].Address, accepted.Where(a => a.TenantId == tenant).Select(a => a.Address).ToList(), parsed.Subject,
                 facts.HasAttachments);
-            foreach (var action in await routing.EvaluateAsync(tenant, BlueMail.Domain.Tenants.RoutingDirection.Inbound, routed, ct))
+            var actions = refusedByPolicy.ContainsKey(tenant) ? [new BlueMail.Application.Features.Admin.Policies.RoutingAction("REJECT")]
+                : await routing.EvaluateAsync(tenant, BlueMail.Domain.Tenants.RoutingDirection.Inbound, routed, ct);
+            if (actions.FirstOrDefault(a => a.Type == "REJECT") is { } refusal)
+            {
+                actions = [refusal]; // refused mail is not copied or sent on, whichever rule comes first (as OtherTenantInbound)
+            }
+
+            foreach (var action in actions)
             {
                 var mine = plan.Where(p => p.Tenant == tenant).ToList();
                 switch (action.Type)
@@ -548,7 +560,8 @@ public sealed class MxHandler(
                         var r = await routingResolver.ResolveAsync(target, message.Length, ct);
                         if (r.Status == RecipientStatus.Ok && r.TenantId == tenant)
                         {
-                            var template = mine.FirstOrDefault().Verdict ?? await RelayVerdictAsync(tenant);
+                            // The best verdict of the organisation's recipients: what every one of them refuses is refused, not copied to an inbox.
+                            var template = mine.Select(p => p.Verdict).MinBy(v => v.Decision) ?? await RelayVerdictAsync(tenant);
                             if (action.Type == "REDIRECT")
                             {
                                 plan.RemoveAll(p => p.Tenant == tenant);
@@ -557,7 +570,7 @@ public sealed class MxHandler(
                             }
 
                             plan.AddRange(r.MailboxIds.Where(mb => !plan.Any(p => p.Verdict.MailboxId == mb))
-                                .Select(mb => (tenant, template with { MailboxId = mb, Decision = template.Decision == SpamDecision.Reject ? SpamDecision.Inbox : template.Decision })));
+                                .Select(mb => (tenant, template with { MailboxId = mb })));
                             if (r.ExternalMembers is { Count: > 0 } others)
                             {
                                 routedOutside.Add((tenant, others));

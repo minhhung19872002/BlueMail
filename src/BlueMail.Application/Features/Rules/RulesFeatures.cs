@@ -23,7 +23,8 @@ namespace BlueMail.Application.Features.Rules;
 
 // ---------- filters ----------
 
-public sealed record FilterDto(Guid Id, string Criteria, FilterActions Actions, int SortOrder, bool IsEnabled);
+/// <param name="Problem">Why no mail meets it: the code of what is wrong in its condition, which deliveries skip. Null when it can be read.</param>
+public sealed record FilterDto(Guid Id, string Criteria, FilterActions Actions, int SortOrder, bool IsEnabled, string? Problem = null);
 
 public sealed record ListFiltersQuery : IRequest<IReadOnlyList<FilterDto>>;
 
@@ -38,7 +39,20 @@ public sealed class ListFiltersHandler(MailboxOpener opener, BlueMailDbContext d
         // Without labels deleted since: the form sent them back and saving the filter was refused (BUG-564).
         var there = await FilterRules.LabelsThereAsync(db, access, filters.SelectMany(f => f.Actions.LabelIds), ct);
         return filters.Select(f => new FilterDto(f.Row.Id, f.Row.Criteria, f.Actions with { LabelIds = [.. f.Actions.LabelIds.Where(there.Contains)] },
-            f.Row.SortOrder, f.Row.IsEnabled)).ToList();
+            f.Row.SortOrder, f.Row.IsEnabled, ProblemOf(f.Row.Criteria))).ToList();
+    }
+
+    private static string? ProblemOf(string criteria)
+    {
+        try
+        {
+            SearchParser.Parse(criteria, SearchContext.Utc());
+            return null;
+        }
+        catch (SearchSyntaxException e)
+        {
+            return e.Code;
+        }
     }
 }
 
@@ -766,7 +780,13 @@ public sealed class AddForwardingHandler(BlueMailDbContext db, ICurrentUser me, 
             TextBody = body,
             ExtraHeaders = [("Auto-Submitted", "auto-generated")],
         }.ToBytes();
-        await mail.SendAsync(me.TenantId, me.UserId, "", target, await mail.SignAsync(me.TenantId, userDomain, message, ct), notification: true, user.Locale, null, ct);
+        if (!await mail.SendAsync(me.TenantId, me.UserId, "", target, await mail.SignAsync(me.TenantId, userDomain, message, ct), notification: true, user.Locale, null, ct))
+        {
+            // An address of our own domains nobody has: no code arrives, so it does not stay in the list. Deleted ones count for the day.
+            await db.ForwardingAddresses.Where(f => f.Id == row.Id && f.VerifiedAt == null).ExecuteUpdateAsync(f => f.SetProperty(x => x.DeletedAt, DateTimeOffset.UtcNow), ct);
+            throw AppException.BadRequest("forwarding_unreachable");
+        }
+
         await audit.WriteAsync(new AuditEntry("forwarding.add", AuditResult.Success, me.TenantId, me.UserId, me.Email, me.Ip, me.UserAgent, "forwarding", target), ct);
         return row.Id;
     }

@@ -30,4 +30,18 @@ describe("IP pools", () => {
     expect(document.querySelector(".ant-message-error")).toBeNull();
     expect(post).not.toHaveBeenCalled();
   }, 30_000);
+
+  it("the default pool stays the default until another one is", async () => {
+    const pool = (id: string, isDefault: boolean) => ({ id, name: id, kind: "SHARED", isDefault, tenants: 0, ips: [] });
+    vi.spyOn(api, "get").mockImplementation((async (url: string) => (url.endsWith("/ip-pools") ? [pool("main", true), pool("spare", false)] : [])) as typeof api.get);
+    page();
+    const edit = await waitFor(() => { const b = screen.getAllByText(en.admin.sending.editPool); expect(b).toHaveLength(2); return b; });
+    for (const [i, off] of [true, false].entries()) {
+      fireEvent.click(edit[i]!);
+      const box = await screen.findByRole<HTMLInputElement>("checkbox", { name: en.admin.sending.makeDefault });
+      expect([box.checked, box.disabled]).toEqual([off, off]);
+      fireEvent.click(document.querySelector<HTMLElement>(".ant-modal-close")!);
+      await waitFor(() => expect(screen.queryByRole("checkbox", { name: en.admin.sending.makeDefault })).toBeNull());
+    }
+  }, 30_000);
 });

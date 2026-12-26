@@ -202,6 +202,87 @@ public sealed class ConstraintTests(StackFixture stack)
         results.Count(r => r == "domain_taken").Should().Be(2);
     }
 
+    /// <summary>A database of its own with every table: what is broken in its audit chain stays there.</summary>
+    private async Task<Func<string, BlueMail.Infrastructure.Persistence.BlueMailDbContext>> OwnDatabaseAsync()
+    {
+        NpgsqlConnection.ClearAllPools(); // the idle connections of earlier tests can be all that PostgreSQL allows
+        var name = "audit_" + Guid.NewGuid().ToString("N")[..8];
+        await stack.SqlAsync($"CREATE DATABASE {name}");
+        var cs = new NpgsqlConnectionStringBuilder(stack.ConnectionString) { Database = name, Pooling = false };
+        await using (var c = new NpgsqlConnection(cs.ConnectionString))
+        {
+            await c.OpenAsync();
+            await new NpgsqlCommand("CREATE EXTENSION IF NOT EXISTS unaccent; CREATE EXTENSION IF NOT EXISTS pg_trgm; CREATE EXTENSION IF NOT EXISTS pgcrypto;", c).ExecuteNonQueryAsync();
+        }
+
+        BlueMail.Infrastructure.Persistence.BlueMailDbContext Open(string more)
+        {
+            var b = new DbContextOptionsBuilder<BlueMail.Infrastructure.Persistence.BlueMailDbContext>();
+            b.UseNpgsql(cs.ConnectionString + more, n => n.MigrationsHistoryTable("__ef_migrations", "public")).UseSnakeCaseNamingConvention().UseOpenIddict<Guid>();
+            return new BlueMail.Infrastructure.Persistence.BlueMailDbContext(b.Options, new BlueMail.Infrastructure.Tenancy.TenantContext());
+        }
+
+        await using var db = Open("");
+        await db.Database.MigrateAsync();
+        return Open;
+    }
+    [Fact]
+    public async Task A_break_of_the_audit_chain_already_reported_does_not_hide_a_later_one()
+    {
+        // A chain forked by an earlier version failed the nightly check at the same row for ever: a row changed later was never named.
+        var open = await OwnDatabaseAsync();
+        await using var db = open("");
+        var writer = new AuditWriter(db);
+        for (var i = 0; i < 6; i++)
+        {
+            await writer.WriteAsync(new AuditEntry("test.row", AuditResult.Success, EntityId: i.ToString(System.Globalization.CultureInfo.InvariantCulture)));
+        }
+
+        var ids = await db.AuditLogs.OrderBy(x => x.Id).Select(x => x.Id).ToListAsync();
+        async Task Forge(long id, string set)
+        {
+            await db.Database.OpenConnectionAsync();
+            await using var cmd = new NpgsqlCommand($"""
+                ALTER TABLE audit.audit_logs DISABLE TRIGGER trg_audit_logs_no_update;
+                UPDATE audit.audit_logs SET {set} WHERE id = {id};
+                ALTER TABLE audit.audit_logs ENABLE TRIGGER trg_audit_logs_no_update;
+                """, (NpgsqlConnection)db.Database.GetDbConnection());
+            await cmd.ExecuteNonQueryAsync();
+            await db.Database.CloseConnectionAsync();
+            db.ChangeTracker.Clear();
+        }
+
+        // The fork: row 3 links to row 1, with a hash that fits; row 4 links to it.
+        var (first, third, fourth) = (await db.AuditLogs.AsNoTracking().SingleAsync(x => x.Id == ids[1]), await db.AuditLogs.AsNoTracking().SingleAsync(x => x.Id == ids[3]),
+            await db.AuditLogs.AsNoTracking().SingleAsync(x => x.Id == ids[4]));
+        third.PrevHash = first.Hash;
+        third.Hash = AuditWriter.ComputeHash(third);
+        await Forge(third.Id, $"prev_hash = '\\x{Convert.ToHexString(third.PrevHash)}', hash = '\\x{Convert.ToHexString(third.Hash)}'");
+        fourth.PrevHash = third.Hash;
+        fourth.Hash = AuditWriter.ComputeHash(fourth);
+        await Forge(fourth.Id, $"prev_hash = '\\x{Convert.ToHexString(fourth.PrevHash)}', hash = '\\x{Convert.ToHexString(fourth.Hash)}'");
+        var fifth = await db.AuditLogs.AsNoTracking().SingleAsync(x => x.Id == ids[5]);
+        fifth.PrevHash = fourth.Hash;
+        await Forge(fifth.Id, $"prev_hash = '\\x{Convert.ToHexString(fifth.PrevHash)}', hash = '\\x{Convert.ToHexString(AuditWriter.ComputeHash(fifth))}'");
+
+        var services = new Microsoft.Extensions.DependencyInjection.ServiceCollection();
+        services.AddScoped(_ => open(""));
+        services.AddScoped<AuditChainVerifier>();
+        services.AddScoped<AuditWriter>();
+        await using var provider = services.BuildServiceProvider();
+        var nightly = ActivatorUtilities.CreateInstance<Application.Jobs.PeriodicJobs>(stack.Api.Services, provider.GetRequiredService<IServiceScopeFactory>());
+        var check = () => nightly.CheckAuditChainAsync(default);
+        await check.Should().ThrowAsync<InvalidOperationException>().WithMessage($"*row {ids[3]} *(3 rows*", "it is said once");
+        await check.Should().NotThrowAsync("nothing is new");
+
+        await Forge(ids[5], "action = 'forged'");
+        (await check.Should().ThrowAsync<InvalidOperationException>()).Which.Message.Should().Contain($"row {ids[5]} ").And.NotContain($"row {ids[3]} ");
+        await check.Should().NotThrowAsync();
+        await Forge(ids[3], "action = 'forged too'"); // the row known as broken is changed again
+        await check.Should().ThrowAsync<InvalidOperationException>().WithMessage($"*row {ids[3]} *");
+        (await db.AuditLogs.CountAsync(x => x.Action == "audit.chain_break")).Should().Be(3);
+    }
+
     [Fact]
     public async Task Audit_chain_stays_valid_under_parallel_writers_and_refuses_edits()
     {
@@ -217,6 +298,20 @@ public sealed class ConstraintTests(StackFixture stack)
         gate.Release(25);
         await Task.WhenAll(tasks);
 
+        // BUG-758: a serializable transaction sees the rows of its start; its audit row linked to one that others had followed meanwhile.
+        await using (var early = stack.ApiScope())
+        await using (var late = stack.ApiScope())
+        {
+            var db = early.ServiceProvider.GetRequiredService<BlueMail.Infrastructure.Persistence.BlueMailDbContext>();
+            await using var tx = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable);
+            await db.Tenants.IgnoreQueryFilters().CountAsync(); // what it sees is fixed now
+            await late.ServiceProvider.GetRequiredService<AuditWriter>().WriteAsync(new AuditEntry("test.meanwhile", AuditResult.Success));
+            var audit = early.ServiceProvider.GetRequiredService<AuditWriter>();
+            await audit.WriteAsync(new AuditEntry("test.serializable", AuditResult.Success, EntityId: "1"));
+            await audit.WriteAsync(new AuditEntry("test.serializable", AuditResult.Success, EntityId: "2"));
+            await tx.CommitAsync();
+        }
+
         await using var verifyScope = stack.ApiScope();
         var verification = await verifyScope.ServiceProvider.GetRequiredService<AuditChainVerifier>().VerifyAsync();
         verification.Valid.Should().BeTrue();
@@ -228,6 +323,32 @@ public sealed class ConstraintTests(StackFixture stack)
         await update.Should().ThrowAsync<PostgresException>().WithMessage("*append-only*");
         var delete = async () => await new NpgsqlCommand("DELETE FROM audit.audit_logs", conn).ExecuteNonQueryAsync();
         await delete.Should().ThrowAsync<PostgresException>();
+
+        // BUG-759: somebody with the database itself can switch the trigger off; the nightly check says which row was changed.
+        var nightly = stack.Api.Services.GetRequiredService<Application.Jobs.PeriodicJobs>();
+        await nightly.CheckAuditChainAsync(default);
+        await using var pick = new NpgsqlCommand("SELECT id, action FROM audit.audit_logs ORDER BY id OFFSET 3 LIMIT 1", conn);
+        long id;
+        string action;
+        await using (var r = await pick.ExecuteReaderAsync())
+        {
+            await r.ReadAsync();
+            (id, action) = (r.GetInt64(0), r.GetString(1));
+        }
+
+        async Task Forge(string to) => await stack.SqlAsync("ALTER TABLE audit.audit_logs DISABLE TRIGGER trg_audit_logs_no_update; "
+            + $"UPDATE audit.audit_logs SET action = '{to}' WHERE id = {id}; ALTER TABLE audit.audit_logs ENABLE TRIGGER trg_audit_logs_no_update");
+        await Forge("forged");
+        try
+        {
+            await FluentActions.Awaiting(() => nightly.CheckAuditChainAsync(default)).Should().ThrowAsync<InvalidOperationException>().WithMessage($"*row {id} *(3 rows*");
+        }
+        finally
+        {
+            await Forge(action);
+        }
+
+        await nightly.CheckAuditChainAsync(default);
     }
 
     [Fact]

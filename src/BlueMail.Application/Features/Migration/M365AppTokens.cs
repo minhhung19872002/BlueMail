@@ -42,6 +42,7 @@ public sealed partial class M365AppTokens(IConfiguration cfg)
             ["grant_type"] = "client_credentials", ["client_id"] = clientId, ["client_secret"] = secret, ["scope"] = Scope,
         });
         using var response = await http.PostAsync($"{Authority}/{Uri.EscapeDataString(tenant)}/oauth2/v2.0/token", body, ct);
+        RefusedOrAway(response);
         if (!response.IsSuccessStatusCode)
         {
             return null;
@@ -49,6 +50,18 @@ public sealed partial class M365AppTokens(IConfiguration cfg)
 
         using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
         return json.RootElement.TryGetProperty("access_token", out var token) && token.GetString() is { Length: > 0 } t ? t : null;
+    }
+
+    /// <summary>
+    /// A token endpoint that is busy or down (429, 5xx) says nothing about the application: a lost connection, not a refusal that sends the
+    /// administrator looking for a wrong secret. Without a status code: it is not the answer to one message of a move.
+    /// </summary>
+    internal static void RefusedOrAway(HttpResponseMessage response)
+    {
+        if (response.StatusCode == System.Net.HttpStatusCode.TooManyRequests || (int)response.StatusCode >= 500)
+        {
+            throw new HttpRequestException($"The token endpoint answered {(int)response.StatusCode}");
+        }
     }
 
     [GeneratedRegex(@"^(?=.{1,253}$)([a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)+[a-zA-Z]{2,63}$", RegexOptions.CultureInvariant)]

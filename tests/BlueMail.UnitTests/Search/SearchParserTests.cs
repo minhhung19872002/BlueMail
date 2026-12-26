@@ -47,6 +47,20 @@ public class SearchParserTests
     public void Address_operators(string q, AddressField field) =>
         P(q).Should().BeOfType<AddressNode>().Which.Field.Should().Be(field);
 
+    /// <summary>"OR" was searched as a word: a filter "{from:a OR from:b}" took every message with "or" in it.</summary>
+    [Theory]
+    [InlineData("{from:an@acme.vn OR from:lan@acme.vn}", "{from:an@acme.vn from:lan@acme.vn}")]
+    [InlineData("{a | b OR c}", "{a b c}")]
+    [InlineData("subject:{hop OR dong}", "subject:{hop dong}")]
+    public void Or_inside_braces_is_the_or_they_mean(string q, string same) => P(q).Should().BeEquivalentTo(P(same), o => o.RespectingRuntimeTypes());
+
+    [Theory]
+    [InlineData("{OR a}", "dangling_or")]
+    [InlineData("{a OR}", "dangling_or")]
+    [InlineData("{a OR OR b}", "dangling_or")]
+    [InlineData("{a AND b}", "unexpected_token")]
+    public void Joining_words_out_of_place_in_braces_are_named(string q, string code) => Fail(q).Should().Be(code);
+
     [Fact]
     public void Me_is_the_searchers_addresses()
     {
@@ -201,6 +215,8 @@ public class SearchMatcherTests
     [InlineData("\"bao gia va hop dong\"", true)]
     [InlineData("\"hop dong bao gia\"", false)]
     [InlineData("签署", true)]
+    [InlineData("合", true)]
+    [InlineData("猫", false)]
     [InlineData("hop -dong", false)]
     [InlineData("hop OR khong", true)]
     [InlineData("{khong co gi}", false)]
