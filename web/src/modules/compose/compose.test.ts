@@ -55,6 +55,9 @@ describe("scheduling", () => {
     ]);
     const evening = scheduleSuggestions(new Date("2026-11-23T13:00:00Z"), "Asia/Ho_Chi_Minh");
     expect(evening.map((s) => s.key)).toEqual(["tomorrowMorning", "mondayMorning"]);
+    // On a Sunday tomorrow is Monday: one entry, not the same time twice.
+    const sunday = scheduleSuggestions(new Date("2026-11-22T13:00:00Z"), "Asia/Ho_Chi_Minh");
+    expect(sunday.map((s) => [s.key, s.at.toISOString()])).toEqual([["tomorrowMorning", "2026-11-23T01:00:00.000Z"]]);
   });
 });
 

@@ -135,7 +135,7 @@ export function scheduleSuggestions(now: Date, timeZone: string): ScheduleSugges
   const weekdays = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
   const toMonday = ((8 - weekdays.indexOf(p.weekday)) % 7) || 7;
   const mo = day(toMonday);
-  out.push({ key: "mondayMorning", at: zonedToUtc(mo.y, mo.m, mo.d, 8, 0, timeZone) });
+  if (toMonday > 1) out.push({ key: "mondayMorning", at: zonedToUtc(mo.y, mo.m, mo.d, 8, 0, timeZone) }); // else it is tomorrow
   return out;
 }
 
