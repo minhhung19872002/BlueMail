@@ -164,7 +164,7 @@ function CategoryRules() {
   return (
     <>
       <Typography.Title level={5} className="bm-settings-gap">{t("admin.categories.title")}</Typography.Title>
-      <Space.Compact className="bm-full">
+      <Space.Compact className="bm-full bm-admin-add">
         <Input placeholder={t("admin.categories.fromDomain")} aria-label={t("admin.categories.fromDomain")} value={draft.fromDomain} onChange={(e) => setDraft({ ...draft, fromDomain: e.target.value })} />
         <Input placeholder={t("admin.categories.listId")} aria-label={t("admin.categories.listId")} value={draft.listId} onChange={(e) => setDraft({ ...draft, listId: e.target.value })} />
         <Select value={draft.category} className="bm-filter-select" aria-label={t("admin.categories.category")} onChange={(category) => setDraft({ ...draft, category })}

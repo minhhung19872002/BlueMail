@@ -79,7 +79,7 @@ function TraceDrawer({ id, onClose }: { id: number; onClose: () => void }) {
   const d = useQuery({ queryKey: ["admin-trace-detail", id], queryFn: () => adminApi.traceDetail(id) });
   const r = d.data?.row;
   return (
-    <Drawer open width="min(860px, 100vw)" title={r?.messageId ?? t("admin.ops.trace")} onClose={onClose}>
+    <Drawer open className="bm-admin-trace" width="min(860px, 100vw)" title={<span className="bm-admin-id">{r?.messageId ?? t("admin.ops.trace")}</span>} onClose={onClose}>
       {r && d.data && (
         <Space direction="vertical" className="bm-full">
           <Descriptions size="small" column={1} bordered items={[
@@ -212,7 +212,7 @@ function Health() {
               { title: t("admin.health.rate"), render: (_, d) => pct(d.deliveryRate) },
             ]} />
           <Typography.Title level={5}>{t("admin.health.ipLists")}</Typography.Title>
-          <Table rowKey={(r) => r.ip + r.list} size="small" pagination={false} dataSource={h.data.ipListings}
+          <Table rowKey={(r) => r.ip + r.list} size="small" pagination={false} dataSource={h.data.ipListings} scroll={{ x: true }}
             locale={{ emptyText: t("admin.health.noIps") }}
             columns={[
               { title: "IP", dataIndex: "ip" },

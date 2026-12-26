@@ -130,7 +130,7 @@ function GroupDrawer({ group, canEdit, onClose, onSaved, onDelete }: {
         <>
           <Typography.Title level={5} className="bm-settings-gap">{t("admin.groups.members")}</Typography.Title>
           {canEdit && (
-            <Space.Compact className="bm-full">
+            <Space.Compact className="bm-full bm-admin-add">
               <Input className="bm-member-email" placeholder={t("admin.groups.memberEmail")} aria-label={t("admin.groups.memberEmail")} value={member.email} onChange={(e) => setMember({ ...member, email: e.target.value })} />
               <Select value={member.role} onChange={(role) => setMember({ ...member, role })} aria-label={t("admin.groups.role")} className="bm-member-role"
                 options={["MEMBER", "MANAGER", "OWNER"].map((v) => ({ value: v, label: t(`admin.groups.roles.${v}`) }))} />
@@ -140,7 +140,7 @@ function GroupDrawer({ group, canEdit, onClose, onSaved, onDelete }: {
               </Button>
             </Space.Compact>
           )}
-          <Table rowKey="id" size="small" pagination={false} dataSource={group.members}
+          <Table rowKey="id" size="small" pagination={false} dataSource={group.members} scroll={{ x: true }}
             columns={[
               { title: t("admin.groups.memberEmail"), render: (_, m) => <Space>{m.email}{!m.userId && <Tag>{t("admin.groups.externalMember")}</Tag>}</Space> },
               { title: t("admin.groups.role"), render: (_, m) => t(`admin.groups.roles.${m.role}`) },
@@ -179,7 +179,7 @@ function SharedDrawer({ box, canEdit, onClose, onChanged }: { box: SharedMailbox
           </Button>
         </Space.Compact>
       )}
-      <Table rowKey="userId" size="small" pagination={false} dataSource={box.members}
+      <Table rowKey="userId" size="small" pagination={false} dataSource={box.members} scroll={{ x: true }}
         columns={[
           { title: t("admin.groups.memberEmail"), dataIndex: "email" },
           ...(["canRead", "canSendAs", "canSendOnBehalf"] as const).map((k) => ({

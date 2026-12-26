@@ -577,3 +577,12 @@ kbd { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; bor
 /* Cloud migration (D45): rows that open a report, spacing above tables in the report drawer. */
 .bm-clickable { cursor: pointer; }
 .bm-mb { margin-block-end: 12px; }
+
+/* Administration on a phone: the switch between views scrolls inside itself, boxes to add something stand one under the other,
+   a long Message-ID breaks. */
+.bm-admin .ant-segmented { max-inline-size: 100%; overflow-x: auto; }
+.bm-admin-id, .bm-admin-trace .ant-descriptions-title, .bm-admin-trace .ant-descriptions-item-content { overflow-wrap: anywhere; white-space: normal; }
+@media (max-width: 767px) {
+  .bm-admin-add.ant-space-compact { flex-wrap: wrap; row-gap: 8px; }
+  .bm-admin-add.ant-space-compact > * { flex: 1 1 100%; inline-size: 100%; margin-inline-end: 0; }
+}

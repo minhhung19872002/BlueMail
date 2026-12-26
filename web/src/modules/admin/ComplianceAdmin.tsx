@@ -225,7 +225,7 @@ function Exports() {
     <>
       <Typography.Paragraph type="secondary">{t("compliance.exportsIntro")}</Typography.Paragraph>
       {useCan(AdminPermission.ComplianceEdit) && (
-        <Space.Compact className="bm-full">
+        <Space.Compact className="bm-full bm-admin-add">
           <UserPicker placeholder={t("compliance.userExport")} label={t("compliance.userExport")} value={userId} onChange={setUserId} />
           <Button disabled={!userId} onClick={() => userId && void complianceApi.userExport(userId).then(() => qc.invalidateQueries({ queryKey: ["admin-exports"] }),
             (e: unknown) => void message.error(errorText(t, e)))}>{t("compliance.exportUser")}</Button>

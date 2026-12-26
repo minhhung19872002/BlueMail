@@ -39,7 +39,7 @@ export function DomainsAdmin() {
   return (
     <>
       {canEdit && (
-        <Space.Compact className="bm-full bm-settings-gap">
+        <Space.Compact className="bm-full bm-settings-gap bm-admin-add">
           <Input value={name} onChange={(e) => setName(e.target.value)} placeholder={t("admin.domains.add")} aria-label={t("admin.domains.add")} onPressEnter={() => void add()} />
           <Select allowClear placeholder={t("admin.domains.aliasOf")} aria-label={t("admin.domains.aliasOf")} value={aliasOf ?? undefined} onChange={(v?: string) => setAliasOf(v ?? null)}
             className="bm-filter-select" options={(domains.data ?? []).filter((d) => !d.aliasOf).map((d) => ({ value: d.id, label: d.domain }))} />
