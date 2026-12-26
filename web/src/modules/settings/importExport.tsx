@@ -3,6 +3,7 @@ import { Alert, App, Button, Form, Input, InputNumber, Progress, Select, Space, 
 import { DownloadOutlined, UploadOutlined } from "@ant-design/icons";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
+import type { TFunction } from "i18next";
 import { api, ApiError } from "../../api/client";
 import { uploadFile } from "../../api/uploads";
 import { config } from "../../config";
@@ -55,6 +56,11 @@ export function errorText(t: (k: "errors.generic") => string, e: unknown) {
   return e instanceof ApiError ? e.title : t("errors.generic");
 }
 
+/** Why an import stopped, in words: a code without a text of its own was shown as "importErrors.migration_…". */
+function importError(t: TFunction, code: string | null) {
+  return t(`importErrors.${code}`, { defaultValue: t(`cloudMigration.err.${code}`, { defaultValue: t("importErrors.import_failed") }) });
+}
+
 /** IMAP source form with a "test" step; known providers fill in the server. */
 export function ImapImportForm({ onStart, extra, m365 }: { onStart: (s: ImapSource) => Promise<unknown>; extra?: React.ReactNode; m365?: M365App | null }) {
   const { t } = useTranslation();
@@ -103,7 +109,7 @@ export function ImapImportForm({ onStart, extra, m365 }: { onStart: (s: ImapSour
         </Form.Item>}
       {test && (test.ok
         ? <Alert type="success" showIcon message={t("import.testOk", { folders: test.folders, messages: test.messages })} description={test.gmail ? t("import.gmailNote") : undefined} />
-        : <Alert type="error" showIcon message={t(`importErrors.${test.error ?? "import_failed"}`)} />)}
+        : <Alert type="error" showIcon message={importError(t, test.error)} />)}
       <Space className="bm-settings-gap">
         <Button loading={busy} onClick={() => void run(async () => {
           const values = await form.validateFields();
@@ -149,7 +155,7 @@ export function ImportJobsTable({ queryKey, load, showUser }: { queryKey: string
             <Tag color={j.status === "DONE" ? "green" : j.status === "FAILED" ? "red" : running(j.status) ? "blue" : "default"}>{t(`import.status.${j.status}`)}</Tag>
             {running(j.status) && j.total > 0 && <Progress percent={Math.round(((j.imported + j.skipped + j.failed) / j.total) * 100)} size="small" aria-label={t("common.progress")} />}
             {j.currentFolder && running(j.status) && <Typography.Text type="secondary">{j.currentFolder}</Typography.Text>}
-            {j.error && <Typography.Text type="danger">{t(`importErrors.${j.error}`)}</Typography.Text>}
+            {j.error && <Typography.Text type="danger">{importError(t, j.error)}</Typography.Text>}
           </Space>
         ) },
         { title: t("import.counts"), render: (_, j) => t("import.countsValue", { imported: j.imported, skipped: j.skipped, failed: j.failed }) },

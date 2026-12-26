@@ -4,7 +4,7 @@ import { App } from "antd";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { api } from "../../api/client";
 import en from "../../i18n/locales/en.json";
-import { ExportsTable, ImapImportForm, type DataExport } from "./importExport";
+import { ExportsTable, ImapImportForm, ImportJobsTable, type DataExport, type ImportJob } from "./importExport";
 import "../../i18n";
 import "../../testCleanup";
 
@@ -51,4 +51,13 @@ it("names an eDiscovery export as the server calls it", async () => {
   const row = { id: "e", kind: "EDISCOVERY", subject: null, query: null, format: "ZIP", status: "QUEUED", total: 0, done: 0, sizeBytes: 0, sha256: null, error: null, createdAt: "2026-12-01T00:00:00Z", finishedAt: null, expiresAt: null } as DataExport;
   render(<QueryClientProvider client={new QueryClient()}><App><ExportsTable queryKey={["x"]} load={async () => [row]} /></App></QueryClientProvider>);
   expect(await screen.findByText("eDiscovery")).toBeTruthy();
+}, 30_000);
+
+it("says in words why an import failed, also for a reason without a text of its own", async () => {
+  const job = (id: string, error: string) => ({ id, userId: "u", userEmail: null, source: "M365", host: null, username: `${id}@x.test`, fileName: null, status: "FAILED", total: 0, imported: 0, skipped: 0, failed: 0,
+    currentFolder: null, error, createdAt: "2026-12-01T00:00:00Z", finishedAt: null, batchId: null }) as ImportJob;
+  render(<QueryClientProvider client={new QueryClient()}><App><ImportJobsTable queryKey={["y"]} load={async () => [job("a", "import_auth_failed"), job("b", "migration_access_denied"), job("c", "migration_connection_not_found")]} /></App></QueryClientProvider>);
+  await screen.findByText(en.importErrors.import_auth_failed);
+  const texts = [...document.querySelectorAll(".ant-typography-danger")].map((x) => x.textContent);
+  expect(texts).toEqual([en.importErrors.import_auth_failed, en.cloudMigration.err.migration_access_denied, en.importErrors.import_failed]);
 }, 30_000);
