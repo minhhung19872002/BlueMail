@@ -38,7 +38,11 @@ export function CalendarReminders() {
         if (stopped) return;
         for (const r of dueReminders(events, now, shown, fmt.timeZone)) {
           shown.add(reminderKey(r.event));
-          const when = new Intl.DateTimeFormat(fmt.locale, { timeZone: fmt.timeZone, timeStyle: "short", hourCycle: fmt.hourCycle ?? undefined })
+          // A day ahead, "Starts at 10:00" read as this morning.
+          const day = new Intl.DateTimeFormat("en-CA", { timeZone: fmt.timeZone });
+          const today = day.format(new Date(r.event.start)) === day.format(now);
+          const when = new Intl.DateTimeFormat(fmt.locale, { timeZone: fmt.timeZone, timeStyle: "short", hourCycle: fmt.hourCycle ?? undefined,
+            ...(today ? {} : { dateStyle: "medium" }) })
             .format(new Date(r.event.start));
           const date = new Intl.DateTimeFormat(fmt.locale, { timeZone: "UTC", weekday: "long", day: "numeric", month: "long" }).format(new Date(r.event.start));
           const body = r.event.allDay ? [t("calendar.allDay"), date, r.event.location].filter(Boolean).join(" · ")

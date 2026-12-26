@@ -81,3 +81,10 @@ describe("New event", () => {
     expect((await screen.findByLabelText<HTMLInputElement>(en.calendar.fields.start)).value).toBe("2027-03-15 11:00");
   }, 30_000);
 });
+
+describe("a reminder", () => {
+  it.each([["the day before says which day", "2027-03-16T09:15:00Z", /Starts at .*16 Mar.*10:15/], ["today says the time", "2027-03-15T09:30:00Z", /Starts at 10:30/]])("%s", async (_, start, text) => {
+    open({ allDay: false, start, end: "2027-03-16T11:00:00Z", reminderMinutes: 1440 }, undefined, <CalendarReminders />);
+    expect(await screen.findByText(text)).toBeTruthy();
+  }, 30_000);
+});
