@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button, Input, Select, Space, Switch, Typography } from "antd";
 import { DeleteOutlined, PlusOutlined } from "@ant-design/icons";
 import { useTranslation } from "react-i18next";
@@ -8,6 +8,24 @@ import type { CalendarFormatField, CalendarFormatRule, MailSettings } from "./se
 const fields: CalendarFormatField[] = ["SUBJECT", "ORGANIZER", "LOCATION"];
 const maxRules = 20;
 
+const same = (a: CalendarFormatRule, b: CalendarFormatRule) =>
+  a.name === b.name && a.field === b.field && a.contains === b.contains && a.color === b.color && a.enabled === b.enabled;
+
+/**
+ * The rules on the screen when saved ones arrive: a rule changed here since the last answer (typed, being saved, or new without text)
+ * stays as it is, the others are taken as saved. The answer to one field's save used to undo what was typed in the next (BUG-762).
+ */
+function merge(shown: CalendarFormatRule[], before: CalendarFormatRule[], saved: CalendarFormatRule[]): CalendarFormatRule[] {
+  const find = (list: CalendarFormatRule[], id: string) => list.find((r) => r.id === id);
+  const kept = shown.flatMap((r) => {
+    const was = find(before, r.id);
+    if (!was || !same(r, was)) return [r];
+    const now = find(saved, r.id);
+    return now ? [now] : [];
+  });
+  return [...kept, ...saved.filter((r) => !find(shown, r.id) && !find(before, r.id))];
+}
+
 /**
  * Outlook calendar "Conditional formatting": rules, applied in order, that show matching events in a colour. Text is
  * saved when the field loses focus; switches, lists and deletions at once.
@@ -15,7 +33,12 @@ const maxRules = 20;
 export function CalendarFormatting({ s, save }: { s: MailSettings; save: (p: Partial<MailSettings>) => void }) {
   const { t } = useTranslation();
   const [rules, setRules] = useState<CalendarFormatRule[]>(s.calendarFormatting);
-  useEffect(() => setRules(s.calendarFormatting), [s.calendarFormatting]);
+  const answered = useRef(s.calendarFormatting);
+  useEffect(() => {
+    const before = answered.current;
+    answered.current = s.calendarFormatting;
+    setRules((shown) => merge(shown, before, s.calendarFormatting));
+  }, [s.calendarFormatting]);
   const commit = (next: CalendarFormatRule[]) => {
     setRules(next);
     // A rule without text is kept on screen until it has some; the server drops it otherwise.

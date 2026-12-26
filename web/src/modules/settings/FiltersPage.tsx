@@ -163,6 +163,8 @@ function FilterEditor({ value, onClose, onSaved }: { value: Editing; onClose: ()
     return () => { current = false; window.clearTimeout(h); };
   }, [edit.criteria, t]);
 
+  // The box "also apply to N" is gone while N is counted: saving then left existing mail alone without a word (BUG-763).
+  const counting = applyExisting && count === null && error === null;
   const [busy, once] = useOnce();
   const save = async () => {
     try {
@@ -197,7 +199,7 @@ function FilterEditor({ value, onClose, onSaved }: { value: Editing; onClose: ()
 
   return (
     <Modal open width="min(680px, 96vw)" title={edit.id ? t("filters.edit") : t("filters.new")} onCancel={saved ? onSaved : onClose} onOk={() => void once(save)} confirmLoading={busy}
-      okText={t("filters.save")} okButtonProps={{ disabled: !edit.criteria.trim() || !hasAction(a) || job !== null }}>
+      okText={t("filters.save")} okButtonProps={{ disabled: !edit.criteria.trim() || !hasAction(a) || job !== null || counting }}>
       <Space direction="vertical" className="bm-full">
         <label htmlFor="filter-criteria">{t("filters.criteria")}</label>
         <Input.TextArea id="filter-criteria" autoSize={{ minRows: 1, maxRows: 4 }} maxLength={2000} value={edit.criteria} placeholder={t("filters.criteriaHint")}

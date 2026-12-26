@@ -39,7 +39,8 @@ export function RepeatEditor({ initial, onOk, onCancel, regenerate = false }: { 
             options={(["DAILY", "WEEKLY", "MONTHLY", "YEARLY"] as RepeatUnit[]).map((u) => ({ value: u, label: t("tasks.repeat.units", { unit: u }) }))} />
         </Space>
         {regenerate && (
-          <Checkbox checked={!!rule.fromCompletion} onChange={(e) => setRule({ ...rule, fromCompletion: e.target.checked, days: e.target.checked ? [] : rule.days })}>
+          // The week days stay (formatRepeat leaves them out): without the tick they are shown again, and must be saved as shown (BUG-760).
+          <Checkbox checked={!!rule.fromCompletion} onChange={(e) => setRule({ ...rule, fromCompletion: e.target.checked })}>
             {t("tasks.repeat.regenerate")}
           </Checkbox>
         )}
