@@ -437,6 +437,7 @@
     "revoked": "The device was signed out."
   },
   "common": {
+    "more": "More",
     "clear": "Clear",
     "search": "Search",
     "retry": "Try again",

@@ -1,5 +1,6 @@
 import { render, screen } from "@testing-library/react";
-import { Button } from "antd";
+import { Button, ConfigProvider, Pagination } from "antd";
+import vietnamese from "antd/locale/vi_VN";
 import { PlusOutlined, StarFilled } from "@ant-design/icons";
 import { expect, it } from "vitest";
 import i18n from "../i18n";
@@ -24,4 +25,10 @@ it("the search button and the clear button are named in the person's language", 
   expect(await screen.findByRole("button", { name: "Tìm" })).toBeTruthy();
   expect(screen.getByRole("button", { name: "Xoá chữ đã gõ" })).toBeTruthy();
   await i18n.changeLanguage("en");
+});
+
+it("the arrows of a list of pages say what they do", async () => {
+  render(<ConfigProvider locale={vietnamese}><IconNames /><Pagination total={90} current={2} /></ConfigProvider>);
+  expect(await screen.findByRole("button", { name: "Trang Trước" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Trang Kế" })).toBeTruthy();
 });
