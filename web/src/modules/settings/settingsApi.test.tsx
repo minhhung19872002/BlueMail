@@ -1,7 +1,7 @@
 import { renderHook } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { settingsKey, useSaveSettings, type MailSettings } from "./settingsApi";
+import { settingsKey, useSaveSettings, withChange, type MailSettings } from "./settingsApi";
 import "../../testCleanup";
 
 vi.mock("../../config", () => ({ config: () => ({ apiBase: "" }) }));
@@ -29,5 +29,18 @@ describe("useSaveSettings (BUG-529)", () => {
     await Promise.all([result.current({ readAsPlainText: true }), result.current({ trustContacts: true })]);
     expect(sent).toEqual([{ method: "PATCH", body: { readAsPlainText: true } }, { method: "PATCH", body: { trustContacts: true } }]);
     expect(qc.getQueryData(settingsKey)).toEqual({ externalImages: "ASK", readAsPlainText: true, trustContacts: true });
+  });
+
+  it("adds to the list as the server has it now, not to the copy this page read earlier", async () => {
+    let stored = { favorites: ["/mail/inbox", "/mail/label/phone"] }; // the second one was added on the phone
+    vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => {
+      if (init.method === "PATCH") stored = { ...stored, ...(JSON.parse(init.body as string) as typeof stored) };
+      return new Response(JSON.stringify({ success: true, data: stored }), { status: 200 });
+    });
+    const qc = new QueryClient();
+    qc.setQueryData(settingsKey, { favorites: ["/mail/inbox"] } as unknown as MailSettings);
+    const { result } = renderHook(() => useSaveSettings(), { wrapper: ({ children }) => <QueryClientProvider client={qc}>{children}</QueryClientProvider> });
+    await result.current((now) => ({ favorites: withChange(now.favorites, [], ["/mail/label/desk"]) }));
+    expect(stored.favorites).toEqual(["/mail/inbox", "/mail/label/phone", "/mail/label/desk"]);
   });
 });

@@ -181,8 +181,8 @@ export function useSettings(): MailSettings | undefined {
 let saving: Promise<unknown> = Promise.resolve();
 
 /**
- * What to save. A list is given as a function of the settings as they are when its turn comes: made from the page's copy, two boxes
- * ticked quickly one after the other each sent the list without the other (BUG-764).
+ * What to save. A list is given as a function of the settings as the server has them when its turn comes: made from the page's copy, two
+ * boxes ticked quickly one after the other each sent the list without the other (BUG-764), and what another device added was lost.
  */
 export type SettingsPatch = Partial<MailSettings> | ((now: MailSettings) => Partial<MailSettings>);
 
@@ -197,8 +197,7 @@ export function useSaveSettings() {
   const qc = useQueryClient();
   return (patch: SettingsPatch): Promise<MailSettings> => {
     const done = saving.then(async () => {
-      const saved = await settingsApi.change(
-        typeof patch === "function" ? patch(qc.getQueryData<MailSettings>(settingsKey) ?? await settingsApi.get()) : patch);
+      const saved = await settingsApi.change(typeof patch === "function" ? patch(await settingsApi.get()) : patch);
       await qc.cancelQueries({ queryKey: settingsKey }); // a read begun before the change
       qc.setQueryData(settingsKey, saved);
       return saved;
