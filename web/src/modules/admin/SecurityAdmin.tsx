@@ -3,7 +3,7 @@ import { App, Button, Checkbox, Form, Input, InputNumber, Select, Space, Switch,
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { ApiError } from "../../api/client";
-import { dateTime } from "../../format";
+import { dateTime, number } from "../../format";
 import { useCan, useUserFormat } from "../../session";
 import { AdminPermission, adminApi, type QuarantineItem, type SpamSettings } from "./adminApi";
 import { useAsk } from "../../useAsk";
@@ -22,7 +22,7 @@ export function SecurityAdmin() {
 }
 
 function SpamSettingsForm() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const { message } = App.useApp();
   const qc = useQueryClient();
   const settings = useQuery({ queryKey: ["admin-spam"], queryFn: adminApi.spamSettings });
@@ -50,7 +50,7 @@ function SpamSettingsForm() {
       <Table rowKey="id" size="small" pagination={false} dataSource={settings.data.lists} scroll={{ x: true }}
         columns={[
           { title: t("admin.spam.list"), render: (_, l) => <Space direction="vertical" size={0}><strong>{l.name}</strong><code>{l.zone}</code></Space> },
-          { title: t("admin.spam.score"), dataIndex: "score" },
+          { title: t("admin.spam.score"), render: (_, l) => number(l.score, i18n.language, 1) },
           { title: t("admin.spam.license"), render: (_, l) => <Typography.Text type="secondary">{l.licenseNote}</Typography.Text> },
           { title: t("admin.routing.enabled"), render: (_, l) => <Switch checked={l.enabled} aria-label={l.name}
             onChange={(on) => void adminApi.toggleList(l.id, on).then(() => qc.invalidateQueries({ queryKey: ["admin-spam"] }), fail)} /> },
@@ -88,7 +88,7 @@ function Quarantine() {
           { title: t("admin.quarantine.from"), render: (_, q) => q.fromAddress ?? q.envelopeFrom },
           { title: t("admin.quarantine.subject"), render: (_, q) => <span dir="auto">{q.subject}</span> },
           { title: t("admin.quarantine.reason"), render: (_, q) => <Tag>{t(`admin.quarantine.why.${q.reason}`, { defaultValue: q.reason })}</Tag> },
-          { title: t("admin.spam.score"), render: (_, q) => q.spamScore?.toFixed(1) },
+          { title: t("admin.spam.score"), render: (_, q) => q.spamScore != null && number(q.spamScore, fmt.locale, 1) },
           { title: <span className="bm-visually-hidden">{t("common.actions")}</span>, render: (_, q) => canEdit && q.status === "HELD" && (
             <Space>
               <Button size="small" onClick={() => act(adminApi.release(q.id))}>{t("admin.quarantine.release")}</Button>

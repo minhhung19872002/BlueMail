@@ -32,6 +32,9 @@ export function date(iso: string, f: UserFormat): string {
   return new Intl.DateTimeFormat(f.locale, { timeZone: f.timeZone, dateStyle: "medium" }).format(new Date(iso));
 }
 
+/** 1,234.5 / 1.234,5 in the person's language, not the browser's. */
+export const number = (n: number, locale: string, digits = 0): string => new Intl.NumberFormat(locale, { maximumFractionDigits: digits }).format(n);
+
 const units = ["byte", "kilobyte", "megabyte", "gigabyte", "terabyte"] as const;
 
 /** 3.2 GB / 3,2 GB depending on locale. */

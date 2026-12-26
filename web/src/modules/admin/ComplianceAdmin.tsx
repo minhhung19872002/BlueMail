@@ -4,7 +4,7 @@ import { DeleteOutlined, PlusOutlined, UploadOutlined } from "@ant-design/icons"
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { api } from "../../api/client";
-import { dateTime } from "../../format";
+import { dateTime, number } from "../../format";
 import { useCan, useUserFormat } from "../../session";
 import { errorText, ExportsTable, ImapImportForm, ImportJobsTable, migrationApi, type DataExport, type M365App } from "../settings/importExport";
 import { AdminPermission, adminApi } from "./adminApi";
@@ -70,7 +70,7 @@ function Holds() {
           { title: t("compliance.name"), render: (_, h) => <Space direction="vertical" size={0}><strong>{h.name}</strong>{h.reason && <Typography.Text type="secondary">{h.reason}</Typography.Text>}</Space> },
           { title: t("compliance.scope"), render: (_, h) => <Space direction="vertical" size={0}>{t(`compliance.scopes.${h.scope}`)}
             <Typography.Text type="secondary">{h.userEmail ?? h.orgUnitName ?? h.query}</Typography.Text></Space> },
-          { title: t("compliance.matched"), render: (_, h) => (h.scope === "QUERY" ? h.matched : "—") },
+          { title: t("compliance.matched"), render: (_, h) => (h.scope === "QUERY" ? number(h.matched, fmt.locale) : "—") },
           { title: t("admin.trace.at"), render: (_, h) => dateTime(h.createdAt, fmt) },
           { title: t("admin.trace.status"), render: (_, h) => (h.releasedAt ? <Tag>{t("compliance.released", { at: dateTime(h.releasedAt, fmt) })}</Tag> : <Tag color="red">{t("compliance.active")}</Tag>) },
           { title: <span className="bm-visually-hidden">{t("common.actions")}</span>, render: (_, h) => canEdit && !h.releasedAt &&

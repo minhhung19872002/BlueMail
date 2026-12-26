@@ -17,7 +17,7 @@ window.matchMedia ??= ((query: string) => ({ matches: false, media: query, addLi
 afterEach(() => vi.restoreAllMocks());
 
 const me = { email: "me@x.test", locale: "en", timeZone: "UTC", hourCycle: null, weekStart: 1, permissions: Object.values(AdminPermission), domains: [] } as unknown as Me;
-const page = () => render(<MemoryRouter><QueryClientProvider client={new QueryClient()}><App><MeContext.Provider value={me}><ReportsAdmin /></MeContext.Provider></App></QueryClientProvider></MemoryRouter>);
+const page = (who = me) => render(<MemoryRouter><QueryClientProvider client={new QueryClient()}><App><MeContext.Provider value={who}><ReportsAdmin /></MeContext.Provider></App></QueryClientProvider></MemoryRouter>);
 
 describe("reports", () => {
   it("offers the DMARC and TLS reports the server makes", async () => {
@@ -42,3 +42,11 @@ describe("the chart of mail by day", () => {
     expect(bars[89]!.textContent).toBe(`${day(89)}: 89`);
   }, 30_000);
 });
+
+it("writes numbers in the person's language, whatever the browser's is", async () => {
+  vi.spyOn(api, "get").mockImplementation((async () => ({ kind: "MAIL_BY_DAY", from: "2026-12-01T00:00:00Z", to: "2026-12-02T00:00:00Z", columns: ["day", "received"],
+    rows: [["2026-12-01", 12345]], truncated: false, limit: 50_000 })) as typeof api.get);
+  page({ ...me, locale: "vi" });
+  expect(await screen.findByText("12.345", { selector: "td" })).toBeTruthy();
+  expect(document.querySelector(".bm-chart-bar")!.textContent).toBe("2026-12-01: 12.345");
+}, 30_000);

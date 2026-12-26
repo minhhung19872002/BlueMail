@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 import { api, ApiError } from "../../api/client";
 import { getBulkJob, mailKeys, startBulkJob, type BulkJob } from "../mail/mailApi";
-import { bytes } from "../../format";
+import { bytes, number } from "../../format";
 import { useMe } from "../../session";
 
 interface FolderUsage {
@@ -79,7 +79,7 @@ export function StoragePage() {
       <Table<FolderUsage> rowKey="labelId" size="small" pagination={false} dataSource={s.folders} scroll={{ x: true }}
         columns={[
           { title: t("storage.folder"), render: (_, f) => <span dir="auto">{folderName(f)}</span> },
-          { title: t("storage.messages"), dataIndex: "messages", align: "end" },
+          { title: t("storage.messages"), render: (_, f) => number(f.messages, me.locale), align: "end" },
           { title: t("storage.size"), render: (_, f) => bytes(f.bytes, me.locale), align: "end" },
           { title: "", render: (_, f) => f.systemKey === "TRASH" ? null : (
             <Dropdown trigger={["click"]} menu={{ items: ["3m", "6m", "1y", "2y"].map((p) => ({ key: p, label: t(`storage.period.${p}`) })), onClick: ({ key }) => cleanOlder(f, key) }}>

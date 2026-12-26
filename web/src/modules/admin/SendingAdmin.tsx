@@ -3,14 +3,14 @@ import { App, Button, Checkbox, Form, Input, Modal, Select, Space, Table, Tag, T
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { ApiError } from "../../api/client";
-import { dateTime } from "../../format";
+import { dateTime, number } from "../../format";
 import { useCan, useUserFormat } from "../../session";
 import { AdminPermission, adminApi, type IpPool } from "./adminApi";
 import { useOnce } from "../../useOnce";
 
 /** Platform sending (PROMPT 2.4, Phase 12): IP pools, warm-up of new addresses, PTR checks, TLS reporting results. */
 export function SendingAdmin() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const { message } = App.useApp();
   const qc = useQueryClient();
   const canEdit = useCan(AdminPermission.TenantsEdit);
@@ -48,7 +48,7 @@ export function SendingAdmin() {
                 : <Tag color={ip.ptrOk ? "green" : "red"}>{t(ip.ptrOk ? "admin.sending.ptrOk" : "admin.sending.ptrBad")}</Tag> },
               { title: t("admin.sending.warmup"), render: (_, ip) => ip.capToday === null ? t("admin.sending.warm")
                 : t("admin.sending.warmupDay", { day: ip.warmupDay ?? 1, cap: ip.capToday }) },
-              { title: t("admin.sending.sentToday"), dataIndex: "sentToday" },
+              { title: t("admin.sending.sentToday"), render: (_, ip) => number(ip.sentToday, i18n.language) },
               { title: t("admin.sending.enabled"), render: (_, ip) => canEdit
                 ? <Checkbox checked={ip.enabled} aria-label={t("admin.sending.enabled")}
                     onChange={(e) => void adminApi.saveSendingIp({ id: ip.id, poolId: p.id, address: ip.address, helo: ip.helo, enabled: e.target.checked, startWarmup: false })

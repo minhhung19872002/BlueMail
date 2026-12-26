@@ -4,7 +4,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import type { Dayjs } from "dayjs";
 import { ApiError } from "../../api/client";
-import { dateTime } from "../../format";
+import { dateTime, number } from "../../format";
 import { useCan, useUserFormat } from "../../session";
 import { dayEnd, dayStart } from "../../picker";
 import { AdminPermission, adminApi, type QueueItem, type TraceRow } from "./adminApi";
@@ -66,7 +66,7 @@ function Trace() {
           { title: t("admin.trace.sender"), render: (_, r) => r.envelopeFrom || <Typography.Text type="secondary" title={t("admin.trace.nullSender")}>&lt;&gt;</Typography.Text> },
           { title: t("admin.trace.recipient"), dataIndex: "rcpt" },
           { title: t("admin.trace.status"), render: (_, r) => <Tag color={statusColor(r.status)}>{t(`admin.trace.st.${r.status}`, { defaultValue: r.status })}</Tag> },
-          { title: t("admin.spam.score"), render: (_, r) => r.spamScore?.toFixed(1) },
+          { title: t("admin.spam.score"), render: (_, r) => r.spamScore != null && number(r.spamScore, fmt.locale, 1) },
         ]} />
       {open !== null && <TraceDrawer id={open} onClose={() => setOpen(null)} />}
     </>
@@ -89,13 +89,13 @@ function TraceDrawer({ id, onClose }: { id: number; onClose: () => void }) {
             { key: "status", label: t("admin.trace.status"), children: <Tag color={statusColor(r.status)}>{t(`admin.trace.st.${r.status}`, { defaultValue: r.status })}</Tag> },
             { key: "remote", label: t("admin.trace.remote"), children: [r.remoteHost, r.remoteIp].filter(Boolean).join(" ") },
             { key: "smtp", label: t("admin.trace.smtp"), children: <code>{r.smtpResponse}</code> },
-            { key: "size", label: t("admin.trace.size"), children: r.size.toLocaleString() },
+            { key: "size", label: t("admin.trace.size"), children: number(r.size, fmt.locale) },
           ]} />
           {d.data.storedIn.map((s) => (
             <Descriptions key={s.mailbox} size="small" column={1} bordered title={t("admin.trace.storedIn", { mailbox: s.mailbox })} items={[
               { key: "labels", label: t("admin.trace.labels"), children: s.labels.join(", ") },
               { key: "auth", label: t("admin.trace.auth"), children: <pre className="bm-pre">{JSON.stringify(s.authResults, null, 2)}</pre> },
-              { key: "spam", label: t("admin.spam.score"), children: s.spamScore?.toFixed(1) },
+              { key: "spam", label: t("admin.spam.score"), children: s.spamScore != null && number(s.spamScore, fmt.locale, 1) },
             ]} />
           ))}
           {d.data.queue.length > 0 && <QueueTable items={d.data.queue} />}
@@ -191,24 +191,25 @@ function Health() {
   const [days, setDays] = useState(7);
   const h = useQuery({ queryKey: ["admin-health", days], queryFn: () => adminApi.health(days) });
   // The server's rates are percentages already (0 to 100).
-  const pct = (n: number) => n.toLocaleString(i18n.language, { maximumFractionDigits: 1 }) + "%";
+  const num = (n: string | number) => number(Number(n), i18n.language);
+  const pct = (n: number) => number(n, i18n.language, 1) + "%";
   return (
     <>
       <Segmented value={days} onChange={(v) => setDays(Number(v))} options={[1, 7, 30].map((d) => ({ value: d, label: t("admin.health.days", { count: d }) }))} />
       {h.data && (
         <>
           <Space wrap size="large">
-            <Statistic title={t("admin.health.delivered")} value={h.data.delivered} />
-            <Statistic title={t("admin.health.bounced")} value={h.data.bounced} />
+            <Statistic title={t("admin.health.delivered")} value={h.data.delivered} formatter={num} />
+            <Statistic title={t("admin.health.bounced")} value={h.data.bounced} formatter={num} />
             <Statistic title={t("admin.health.bounceRate")} value={pct(h.data.bounceRate)} />
-            <Statistic title={t("admin.health.complaints")} value={h.data.complaints} />
+            <Statistic title={t("admin.health.complaints")} value={h.data.complaints} formatter={num} />
           </Space>
           <Table rowKey="domain" size="small" pagination={{ pageSize: 20 }} dataSource={h.data.domains} scroll={{ x: true }}
             columns={[
               { title: t("admin.queue.domain"), dataIndex: "domain" },
-              { title: t("admin.health.delivered"), dataIndex: "delivered" },
-              { title: t("admin.health.deferred"), dataIndex: "deferred" },
-              { title: t("admin.health.bounced"), dataIndex: "bounced" },
+              { title: t("admin.health.delivered"), render: (_, d) => num(d.delivered) },
+              { title: t("admin.health.deferred"), render: (_, d) => num(d.deferred) },
+              { title: t("admin.health.bounced"), render: (_, d) => num(d.bounced) },
               { title: t("admin.health.rate"), render: (_, d) => pct(d.deliveryRate) },
             ]} />
           <Typography.Title level={5}>{t("admin.health.ipLists")}</Typography.Title>

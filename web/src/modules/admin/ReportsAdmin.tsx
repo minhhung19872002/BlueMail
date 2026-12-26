@@ -5,7 +5,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import type { Dayjs } from "dayjs";
 import { ApiError } from "../../api/client";
-import { date } from "../../format";
+import { date, number } from "../../format";
 import { useUserFormat } from "../../session";
 import { dayEnd, dayStart } from "../../picker";
 import { adminApi, download, type Report } from "./adminApi";
@@ -54,7 +54,7 @@ export function ReportsAdmin() {
             columns={r.columns.map((c, i) => ({
               title: t(`admin.reports.col.${c}`),
               align: typeof r.rows[0]?.[i] === "number" ? ("right" as const) : undefined,
-              render: (_: unknown, row: Report["rows"][number]) => cell(row[i] ?? null, c, t),
+              render: (_: unknown, row: Report["rows"][number]) => cell(row[i] ?? null, c, t, fmt.locale),
             }))} />
         </>
       )}
@@ -62,16 +62,17 @@ export function ReportsAdmin() {
   );
 }
 
-function cell(v: string | number | boolean | null, column: string, t: (k: string) => string) {
+function cell(v: string | number | boolean | null, column: string, t: (k: string) => string, locale: string) {
   if (v === null) return "";
   if (typeof v === "boolean") return t(v ? "admin.domains.yes" : "admin.domains.no");
-  if (typeof v === "number") return v.toLocaleString(undefined, { maximumFractionDigits: column.endsWith("percent") ? 1 : 0 });
+  if (typeof v === "number") return number(v, locale, column.endsWith("percent") ? 1 : 0);
   return v;
 }
 
 /** A plain SVG bar chart: one series, labelled axis, values readable from the table underneath. */
 function BarChart({ report, column }: { report: Report; column: string }) {
   const { t } = useTranslation();
+  const { locale } = useUserFormat();
   const ci = report.columns.indexOf(column);
   // By day: the newest year (the first 60 days hid the rest of a longer period). Otherwise the largest 60, which come first.
   const rows = report.columns[0] === "day" ? report.rows.slice(-366) : report.rows.slice(0, 60);
@@ -89,7 +90,7 @@ function BarChart({ report, column }: { report: Report; column: string }) {
           return (
             <g key={v}>
               <line x1={left} x2={w} y1={y} y2={y} className="bm-chart-grid" />
-              <text x={left - 6} y={y + 4} textAnchor="end" className="bm-chart-tick">{v.toLocaleString(undefined, { maximumFractionDigits: 1 })}</text>
+              <text x={left - 6} y={y + 4} textAnchor="end" className="bm-chart-tick">{number(v, locale, 1)}</text>
             </g>
           );
         })}
@@ -97,7 +98,7 @@ function BarChart({ report, column }: { report: Report; column: string }) {
           const bh = (h - top - bottom) * (v / max);
           return (
             <rect key={i} x={left + i * bw + (bw - barW) / 2} y={h - bottom - bh} width={barW} height={bh} rx={2} className="bm-chart-bar">
-              <title>{`${String(rows[i]?.[0])}: ${v.toLocaleString()}`}</title>
+              <title>{`${String(rows[i]?.[0])}: ${number(v, locale)}`}</title>
             </rect>
           );
         })}

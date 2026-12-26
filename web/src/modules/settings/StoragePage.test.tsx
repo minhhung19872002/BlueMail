@@ -35,3 +35,10 @@ it("shows the new sizes when \"delete older\" has finished", async () => {
   await waitFor(() => expect(post).toHaveBeenCalled());
   expect(await screen.findByText("3", {}, { timeout: 8000 })).toBeTruthy();
 }, 30_000);
+
+it("writes how many messages a folder has as the person's language does", async () => {
+  vi.spyOn(api, "get").mockResolvedValue({ usedBytes: 0, quotaBytes: 0, largest: [], folders: [{ labelId: "l", name: "Old", systemKey: null, bytes: 1, messages: 12345 }] });
+  const me = { email: "me@x.test", locale: "vi", timeZone: "UTC", permissions: [] } as unknown as Me;
+  render(<MemoryRouter><QueryClientProvider client={new QueryClient()}><App><MeContext.Provider value={me}><StoragePage /></MeContext.Provider></App></QueryClientProvider></MemoryRouter>);
+  expect(await screen.findByText("12.345")).toBeTruthy();
+}, 30_000);
