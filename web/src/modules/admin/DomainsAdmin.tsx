@@ -85,7 +85,15 @@ function DomainDrawer({ id, canEdit, onClose, onDelete }: { id: string; canEdit:
       setChecking(false);
     }
   };
-  const copy = (v: string) => void navigator.clipboard.writeText(v).then(() => void message.success(t("admin.copied")));
+  // A browser may refuse the clipboard, and outside https it has none: say so instead of letting an old value be pasted into the DNS.
+  const copy = async (v: string) => {
+    try {
+      await navigator.clipboard.writeText(v);
+      void message.success(t("admin.copied"));
+    } catch {
+      void message.error(t("admin.copyFailed"));
+    }
+  };
   const d = data.data?.domain;
   // Outside mail goes to another system while BlueMail keeps, or refuses, what is sent from here (BUG-739).
   const mxElsewhere = d?.mailRouting === "AUTHORITATIVE" ? data.data?.records.find((r) => r.kind === "MX" && r.state === "WRONG")?.found ?? [] : [];

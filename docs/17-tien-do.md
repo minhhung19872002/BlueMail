@@ -20,6 +20,8 @@
 - Sau BUG-250..258: fuzz `smtp` 60 giây (seed 20261221), `imap` và `dkim` 90 giây (seed 20261222) sạch; interop DKIM với dkimpy 10/10.
 - Fuzz 17 đích × 240 giây với seed 20261221 sạch (2026-12-21, sau BUG-360..366, gồm MX đổi thứ tự feedback).
 - Fuzz 17 đích × 30 giây với seed 20261220 sạch (2026-12-20); e2e đủ bộ (trừ org-apps, migration-real) xanh ở 1366/375 px sau react-router 7.
+- BUG-863: Enter trong ô tìm kiếm luôn tìm theo chữ đã gõ.
+- BUG-862: sao chép giá trị DNS không được thì có báo.
 - BUG-861: thấy rõ vị trí khi dùng bàn phím.
 - BUG-860: chữ dài và cỡ chữ lớn không làm tràn trang.
 - BUG-859: sự kiện ngắn không hiện nửa dòng chữ.

@@ -1267,6 +1267,7 @@
     "delete": "Delete",
     "copy": "Copy",
     "copied": "Copied.",
+    "copyFailed": "Could not copy. Select the value and copy it yourself.",
     "section": {
       "users": "Users",
       "domains": "Domains",

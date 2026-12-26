@@ -39,9 +39,13 @@ export function SearchBox() {
   const [contacts, setContacts] = useState<Suggestion[]>([]);
   const timer = useRef<number>(undefined);
   const chosen = useRef(false);
+  // A list that has just appeared holds its first suggestion for a moment by itself: with Enter only one reached by the arrow keys counts.
+  const byArrow = useRef(false);
+  const entering = useRef(false);
   useEffect(() => setRecent(mailboxId ? readRecent(mailboxId) : []), [mailboxId]);
   useEffect(() => () => window.clearTimeout(timer.current), []);
   const onType = (q: string) => {
+    byArrow.current = false;
     setText(q);
     window.clearTimeout(timer.current);
     if (q.trim().length < 2) {
@@ -123,13 +127,27 @@ export function SearchBox() {
         onSearch={onType}
         onChange={(v: string) => setText(v.replace(suggested, ""))}
         onInputKeyDown={(e) => {
+          if (e.key === "ArrowDown" || e.key === "ArrowUp") byArrow.current = true;
           if (e.key !== "Enter" || e.nativeEvent.isComposing) return;
           // An open list keeps Enter from the form also when no suggestion is chosen.
           e.preventDefault();
           chosen.current = false;
-          queueMicrotask(() => { if (!chosen.current) go(text); });
+          entering.current = true;
+          queueMicrotask(() => {
+            entering.current = false;
+            if (chosen.current) return;
+            setText(text); // the list may have put its suggestion in the box
+            go(text);
+          });
         }}
-        onSelect={(_, o) => { chosen.current = true; const q = (o as { query: string }).query; setText(q); go(q); }}
+        onSelect={(_, o) => {
+          if (entering.current && !byArrow.current) return;
+          chosen.current = true;
+          byArrow.current = false;
+          const q = (o as { query: string }).query;
+          setText(q);
+          go(q);
+        }}
         options={suggestions.map((s) => ({
           value: suggested + s.query,
           query: s.query,

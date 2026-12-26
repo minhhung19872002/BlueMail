@@ -1267,6 +1267,7 @@
     "delete": "Xoá",
     "copy": "Sao chép",
     "copied": "Đã sao chép.",
+    "copyFailed": "Không sao chép được. Hãy bôi đen giá trị rồi tự sao chép.",
     "section": {
       "users": "Người dùng",
       "domains": "Tên miền",

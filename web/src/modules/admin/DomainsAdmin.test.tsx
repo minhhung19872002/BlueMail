@@ -95,3 +95,19 @@ it("a domain added after an alias is not made an alias of the same one", async (
   await add("z.test");
   expect(post.mock.calls.map(([, b]) => (b as { aliasOfDomainId: string | null }).aliasOfDomainId)).toEqual(["d1", null]);
 }, 30_000);
+
+describe("copying a DNS value", () => {
+  it.each([["refuses", { writeText: () => Promise.reject(new Error("denied")) }], ["is missing (no https)", undefined]])("is not passed over in silence when the clipboard %s (BUG-862)", async (_, clipboard) => {
+    Object.defineProperty(navigator, "clipboard", { value: clipboard, configurable: true });
+    try {
+      const records = [{ kind: "MX", type: "MX", name: "x.test", expected: "10 mx.ours.test", required: true, state: "OK", found: [] }];
+      vi.spyOn(api, "get").mockImplementation((async (path: string) => (path.includes("/domains/") ? { domain, records } : [domain])) as typeof api.get);
+      page();
+      fireEvent.click(await screen.findByText("x.test"));
+      fireEvent.click((await screen.findAllByLabelText(en.admin.copy))[1]!);
+      await screen.findByText(en.admin.copyFailed);
+    } finally {
+      Reflect.deleteProperty(navigator, "clipboard");
+    }
+  }, 30_000);
+});

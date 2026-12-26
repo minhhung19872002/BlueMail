@@ -35,6 +35,33 @@ describe("SearchBox", () => {
     await waitFor(() => expect(at).toBe("?q=invoice 2024"));
   }, 30_000);
 
+  it("searches for what was typed when Enter comes in the moment the suggestions appear (BUG-863)", async () => {
+    let answer: () => void = () => undefined;
+    const labels = new Promise((done) => { answer = () => done({ mailboxId: "box", labels: [] }); });
+    vi.spyOn(api, "get").mockImplementation((async (path: string) => (path.includes("labels") ? labels : [])) as typeof api.get);
+    rememberSearch("box", "invoice 2024");
+    let at = "";
+    const Where = () => { at = decodeURIComponent(useLocation().search); return null; };
+    render(<MemoryRouter><QueryClientProvider client={new QueryClient()}><SearchBox /><Where /></QueryClientProvider></MemoryRouter>);
+    const input = screen.getByRole<HTMLInputElement>("combobox");
+    fireEvent.mouseDown(input);
+    fireEvent.change(input, { target: { value: "inv" } });
+    // The observer runs right after the list is drawn, before it has taken back its choice of the first suggestion.
+    const pressed = new Promise<void>((done) => {
+      const seen = new MutationObserver(() => {
+        if (!screen.queryAllByText("invoice 2024").length) return;
+        seen.disconnect();
+        input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", keyCode: 13, which: 13, bubbles: true, cancelable: true } as KeyboardEventInit));
+        done();
+      });
+      seen.observe(document.body, { childList: true, subtree: true });
+    });
+    answer();
+    await pressed;
+    await waitFor(() => expect(at).toBe("?q=inv"));
+    expect(input.value).toBe("inv");
+  }, 30_000);
+
   it("names every box of the advanced search", async () => {
     vi.spyOn(api, "get").mockImplementation((async (path: string) => (path.includes("labels") ? { mailboxId: "box", labels: [] } : [])) as typeof api.get);
     render(<MemoryRouter><QueryClientProvider client={new QueryClient()}><SearchBox /></QueryClientProvider></MemoryRouter>);
