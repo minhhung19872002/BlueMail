@@ -54,7 +54,7 @@ export function ThreadView({ threadId, messageId: only = null, labels, systemKey
   const { message, modal } = App.useApp();
   const qc = useQueryClient();
   const thread = useQuery({ queryKey: mailKeys.thread(threadId), queryFn: () => getThread(threadId) });
-  const [expanded, setExpanded] = useState<Set<string>>(new Set());
+  const [expanded, setExpanded] = useState<Map<string, boolean>>(new Map()); // what the person opened (true) or folded (false)
   const [showOlder, setShowOlder] = useState(false);
   const { mine } = useMyAddresses();
   const own = useOwnMailbox();
@@ -74,8 +74,12 @@ export function ThreadView({ threadId, messageId: only = null, labels, systemKey
   const rows = rowsOf([only ?? threadId], only !== null);
   // The latest message of the conversation that offers voting buttons (Outlook "Use voting buttons").
   const voteRequest = [...msgs].reverse().find((m) => m.message.votingOptions && m.message.votingOptions.length > 1);
-  // Open by default: unread messages and the last one (PROMPT 6.3).
-  const defaultOpen = useMemo(() => new Set(msgs.filter((m, i) => !m.message.seen || i === msgs.length - 1).map((m) => m.message.id)), [msgs]);
+  // Open by default: unread messages and the last one (PROMPT 6.3), as they were when first shown. The pane marks them read and new
+  // answers arrive: each refresh after that folded what was being read.
+  const shownBefore = useRef(new Set<string>()).current;
+  const defaultOpen = useRef(new Set<string>()).current;
+  msgs.forEach((m, i) => { if ((!m.message.seen && !shownBefore.has(m.message.id)) || i === msgs.length - 1) defaultOpen.add(m.message.id); shownBefore.add(m.message.id); });
+  const isOpen = (id: string) => expanded.get(id) ?? defaultOpen.has(id);
 
   // Outlook "Mark as read": at once, after N seconds in the pane, when another conversation is chosen, or never.
   const markMode = settings?.markAsRead ?? "IMMEDIATE";
@@ -171,8 +175,8 @@ export function ThreadView({ threadId, messageId: only = null, labels, systemKey
     markUnread: () => void run("markUnread"),
     mute: () => void run("mute"),
     snooze: () => document.querySelector<HTMLElement>(".bm-thread [data-shortcut=snooze]")?.click(),
-    nextMessage: () => setExpanded((s) => { const last = [...msgs].reverse().find((m) => !s.has(m.message.id) && !defaultOpen.has(m.message.id)); const n = new Set(s); if (last) n.add(last.message.id); return n; }),
-    prevMessage: () => setExpanded(new Set()),
+    nextMessage: () => { const last = [...msgs].reverse().find((m) => !isOpen(m.message.id)); if (last) setExpanded((s) => new Map(s).set(last.message.id, true)); },
+    prevMessage: () => setExpanded(new Map()),
   });
 
   if (thread.isPending) return <Spin className="bm-list-spin" />;
@@ -202,7 +206,7 @@ export function ThreadView({ threadId, messageId: only = null, labels, systemKey
   const inboxLabelId = labels.find((l) => l.systemKey === "INBOX")?.id;
   const userLabelIds = new Set(msgs.flatMap((m) => m.message.labelIds));
   const chips = labels.filter((l) => l.systemKey === null && userLabelIds.has(l.id));
-  const hidden = !showOlder && msgs.length > 4 ? msgs.slice(1, -2).filter((m) => !defaultOpen.has(m.message.id)) : [];
+  const hidden = !showOlder && msgs.length > 4 ? msgs.slice(1, -2).filter((m) => !isOpen(m.message.id)) : [];
   const hiddenIds = new Set(hidden.map((m) => m.message.id));
   const newestFirst = settings?.conversationOrder === "NEWEST_FIRST";
   // Where the "older messages" button goes: at the first folded message in the order shown.
@@ -332,14 +336,14 @@ export function ThreadView({ threadId, messageId: only = null, labels, systemKey
             <Button key="older" className="bm-older" onClick={() => setShowOlder(true)}>{t("mail.olderMessages", { count: hidden.length })}</Button>
           ) : null;
         }
-        const open = expanded.has(m.message.id) !== defaultOpen.has(m.message.id);
+        const open = isOpen(m.message.id);
         return (
           <MessageItem
             key={m.message.id}
             m={m}
             inSpam={systemKey === "SPAM"}
             open={open}
-            toggle={() => setExpanded((s) => { const n = new Set(s); if (n.has(m.message.id)) n.delete(m.message.id); else n.add(m.message.id); return n; })}
+            toggle={() => setExpanded((s) => new Map(s).set(m.message.id, !open))}
             fromHere={msgs.slice(i).map((x) => x.message.id)}
             onlyOne={msgs.length === 1}
             onKeepUnread={keepUnread}

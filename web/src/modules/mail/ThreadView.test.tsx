@@ -70,6 +70,19 @@ describe("ThreadView marks mail as read", () => {
     await waitFor(() => expect(marked()).toBe(2));
   }, 30_000);
 
+  it("without folding what is being read, nor when an answer arrives", async () => {
+    const opened = () => document.querySelectorAll(".bm-msg").length;
+    const { change } = await open("NEVER", [message("m1", false), message("m2", false), message("m3", true)]);
+    expect(opened()).toBe(3);
+    await change([message("m1", true), message("m2", true), message("m3", true)]);
+    await settle(100);
+    expect(opened(), "marked read").toBe(3);
+    fireEvent.click(document.querySelector(".bm-msg-from")!); // folded by the person
+    expect(opened(), "folded").toBe(2);
+    await change([message("m1", true), message("m2", true), message("m3", true), message("m4", true)]);
+    await waitFor(() => expect(opened(), "m2, m3 and the new m4").toBe(3));
+  }, 30_000);
+
   it("when it is left, unless the person chose Mark as unread", async () => {
     const left = await open("ON_LEAVE", [message("m1", false)]);
     await settle(100);
