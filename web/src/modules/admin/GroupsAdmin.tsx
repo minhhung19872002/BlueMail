@@ -45,7 +45,7 @@ export function GroupsAdmin() {
 
       <Typography.Title level={5}>{t("admin.shared.title")}</Typography.Title>
       <BlueIdPortalNotice what="resources" />
-      <Table<SharedMailbox> rowKey="id" size="small" pagination={false} loading={shared.isPending} dataSource={shared.data ?? []}
+      <Table<SharedMailbox> rowKey="id" size="small" pagination={false} loading={shared.isPending} dataSource={shared.data ?? []} scroll={{ x: true }}
         onRow={(s) => rowOpener(() => setSharedOpen(s))}
         columns={[
           { title: t("admin.groups.email"), dataIndex: "email" },
