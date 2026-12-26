@@ -314,9 +314,9 @@ kbd { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; bor
 .bm-org-apps a:hover, .bm-org-apps a:focus-visible { background: color-mix(in srgb, var(--bm-primary) 10%, transparent); }
 .bm-org-app-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bm-tile-icon { inline-size: 24px; block-size: 24px; flex: none; border-radius: 4px; object-fit: contain; }
-.bm-tile-initial { display: inline-grid; place-items: center; font-size: 13px; font-weight: 600; color: #fff; background: var(--bm-primary); }
+.bm-tile-initial { display: inline-grid; place-items: center; font-size: 13px; font-weight: 600; color: var(--bm-onPrimary); background: var(--bm-primary); }
 .ant-menu .bm-tile-icon { inline-size: 18px; block-size: 18px; }
-.ant-menu .bm-tile-initial.bm-tile-icon { display: inline-block; font-size: 11px; line-height: 18px; text-align: center; color: #fff; }
+.ant-menu .bm-tile-initial.bm-tile-icon { display: inline-block; font-size: 11px; line-height: 18px; text-align: center; color: var(--bm-onPrimary); }
 .bm-nav-fav { visibility: hidden; }
 .bm-nav-item:hover .bm-nav-fav, .bm-nav-fav:focus-visible, .bm-nav-fav[aria-pressed="true"] { visibility: visible; }
 .bm-nav-fav[aria-pressed="true"] { color: var(--bm-warning); }
@@ -336,7 +336,7 @@ kbd { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; bor
 .bm-cal-other { background: color-mix(in srgb, var(--bm-bg) 70%, var(--bm-surface)); color: var(--bm-textMuted); }
 .bm-cal-daynum { all: unset; cursor: pointer; align-self: flex-start; min-inline-size: 24px; text-align: center; border-radius: 12px; font-size: 13px; }
 .bm-cal-daynum:focus-visible, .bm-cal-chip:focus-visible, .bm-cal-event:focus-visible, .bm-cal-more:focus-visible { outline: 2px solid var(--bm-primary); outline-offset: 1px; }
-.bm-cal-today .bm-cal-daynum, .bm-cal-week-day.bm-cal-today { color: #fff; background: var(--bm-primary); }
+.bm-cal-today .bm-cal-daynum, .bm-cal-week-day.bm-cal-today { color: var(--bm-onPrimary); background: var(--bm-primary); }
 .bm-cal-week-day.bm-cal-today { border-radius: 6px; }
 .bm-cal-week-day.bm-cal-today .bm-cal-lunar { color: inherit; }
 .bm-cal-chip { all: unset; cursor: pointer; display: block; font-size: 12px; padding: 1px 4px; border-inline-start: 3px solid; border-radius: 3px;
