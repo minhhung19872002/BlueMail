@@ -57,17 +57,19 @@ export class ShortcutReader {
   }
 }
 
-/** True when the key goes to a text field, an editor or a menu that owns the keyboard. */
-export function isTyping(target: EventTarget | null): boolean {
+/** True when the key goes to a text field, an editor, a menu or a dialog that owns the keyboard, or presses the button in focus. */
+export function isTyping(target: EventTarget | null, key = ""): boolean {
   if (!(target instanceof HTMLElement)) return false;
   if (target.isContentEditable) return true;
   const tag = target.tagName;
   if (tag === "TEXTAREA" || tag === "SELECT") return true;
   if (tag === "INPUT") {
     const type = (target as HTMLInputElement).type;
-    return !["checkbox", "radio", "button", "submit"].includes(type);
+    if (!["checkbox", "radio", "button", "submit"].includes(type)) return true;
   }
-  return target.closest("[role=menu],[role=listbox],[role=dialog] input") !== null;
+  // In a dialog or a message being written, "#" deleted the mail behind it, and Enter on "OK" opened a conversation instead.
+  if (target.closest("[role=menu],[role=listbox],[role=dialog]") !== null) return true;
+  return key === "Enter" && target.closest("button:not(.bm-conv-main),a[href],[role=button],[role=tab]") !== null;
 }
 
 /** The inverse of an action, for "z" (undo the last action in the list). */

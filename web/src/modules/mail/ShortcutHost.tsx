@@ -42,7 +42,7 @@ export function ShortcutHost({ enabled }: { enabled: boolean }) {
     if (!enabled) return;
     const reader = new ShortcutReader();
     const onKey = (e: KeyboardEvent) => {
-      if (isTyping(e.target)) return;
+      if (isTyping(e.target, e.key)) return;
       const cmd = reader.read(e.key, { ctrl: e.ctrlKey, alt: e.altKey, meta: e.metaKey });
       if (!cmd) return;
       const shell: Partial<Record<Command, () => void>> = {

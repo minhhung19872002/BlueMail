@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ShortcutReader, helpRows, inverse } from "./shortcuts";
+import { ShortcutReader, helpRows, inverse, isTyping } from "./shortcuts";
 
 const none = { ctrl: false, alt: false, meta: false };
 
@@ -27,5 +27,22 @@ describe("keyboard shortcuts", () => {
     }
     expect(inverse.archive).toBe("moveToInbox");
     expect(inverse.snooze).toBe("unsnooze");
+  });
+
+  it("leaves the keys to a dialog or a message being written, and Enter to the button in focus", () => {
+    document.body.innerHTML = `
+      <div role="dialog"><button id="ok">OK</button><span id="plain" tabindex="0"></span></div>
+      <button id="archive"><span id="icon"></span></button><a id="link" href="/x">x</a><input type="checkbox" id="check">
+      <button class="bm-conv-main" id="row">Subject</button>`;
+    const at = (id: string) => document.getElementById(id);
+    for (const id of ["ok", "plain"]) for (const key of ["#", "Enter", "Escape"]) expect(isTyping(at(id), key), id + key).toBe(true);
+    for (const id of ["archive", "icon", "link"]) {
+      expect(isTyping(at(id), "Enter"), id).toBe(true);
+      expect(isTyping(at(id), "#"), id).toBe(false);
+    }
+    expect(isTyping(at("row"), "Enter")).toBe(false); // the row the keyboard is on, which j and k moved
+    expect(isTyping(at("check"), "Enter")).toBe(false);
+    expect(isTyping(document.body, "Enter")).toBe(false);
+    document.body.innerHTML = "";
   });
 });
