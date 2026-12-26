@@ -191,6 +191,12 @@ public sealed partial class Invites(PgMailStore store, BlueMailDbContext db, Sys
         return (seriesUid.Length + suffix.Length > 255 ? seriesUid[..(255 - suffix.Length)] : seriesUid) + suffix;
     }
 
+    /// <summary>The series and the time a UID of <see cref="SplitUid"/> names; null for any other.</summary>
+    public static (string Uid, DateTimeOffset At)? SplitOf(string uid) =>
+        SplitSuffix().Match(uid) is { Success: true } split
+        && DateTimeOffset.TryParseExact(split.Groups[1].Value, "yyyyMMdd'T'HHmmss'Z'", CultureInfo.InvariantCulture,
+            DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var at) ? (uid[..split.Index], at) : null;
+
     /// <summary>What an answer is kept under: one meeting of a series has an answer of its own (BUG-550).</summary>
     public static string AnswerUid(CalendarEvent e) => e.RecurrenceAt is { } at ? SplitUid(e.Uid, at) : e.Uid;
 
@@ -399,8 +405,8 @@ public sealed partial class Invites(PgMailStore store, BlueMailDbContext db, Sys
     }
 
     /// <summary>
-    /// Outlook "Accept proposal" for one occurrence: that time leaves the series (EXDATE, the guests get the updated series) and
-    /// becomes a meeting of its own at the proposed time, which every guest answers again.
+    /// Outlook "Accept proposal" for one occurrence: that time leaves the series (EXDATE) and becomes
+    /// a meeting of its own at the proposed time, which every guest is told of and answers again.
     /// </summary>
     private async Task SplitOccurrenceAsync(MailboxAccess access, CalendarItem series, DateTimeOffset occurrence, DateTimeOffset start, DateTimeOffset end,
         CancellationToken ct)
@@ -411,7 +417,7 @@ public sealed partial class Invites(PgMailStore store, BlueMailDbContext db, Sys
             .FirstOrDefaultAsync(x => x.TenantId == access.TenantId && x.UserId == access.PersonId && x.Uid == uid && x.DeletedAt == null, ct);
         if (split is null || split.StartAt != start || split.EndAt != end)
         {
-            await calendars.RequireAllowanceAsync(organizer, ct, Calendars.People(series.Attendees), Calendars.People((split ?? series).Attendees));
+            await calendars.RequireAllowanceAsync(organizer, ct, Calendars.People((split ?? series).Attendees));
         }
 
         await using var tx = await db.Database.BeginTransactionAsync(ct); // out of the series and a meeting of its own: both or neither
@@ -441,6 +447,7 @@ public sealed partial class Invites(PgMailStore store, BlueMailDbContext db, Sys
                 OrganizerEmail = series.OrganizerEmail, OrganizerName = series.OrganizerName, Summary = series.Summary, Location = series.Location,
                 Description = series.Description, AllDay = series.AllDay, TimeZone = series.TimeZone, ReminderMinutes = series.ReminderMinutes,
                 Color = series.Color, ShowAs = series.ShowAs, Private = series.Private, Status = series.Status, Attendees = series.Attendees,
+                Sequence = series.Sequence,
             };
             db.CalendarItems.Add(split);
         }
@@ -468,9 +475,7 @@ public sealed partial class Invites(PgMailStore store, BlueMailDbContext db, Sys
             await db.SaveChangesAsync(ct);
         }
 
-        var seriesGuests = Calendars.People(series.Attendees).Where(g => !roomAddresses.Contains(g.Address)).ToList();
-        await calendars.SendAsync(organizer, series, "REQUEST", seriesGuests, ct);
-        await calendars.SendAsync(organizer, split, "REQUEST", answered.Where(p => !roomAddresses.Contains(p.Address)).ToList(), ct);
+        await calendars.TellOfOneAsync(organizer, series, split, answered.Where(p => !roomAddresses.Contains(p.Address)).ToList(), [], ct);
     }
 
     public async Task<InviteDto> RespondAsync(MailboxAccess access, Guid messageId, CalendarEvent e, HashSet<string> mine, string response, bool sendReply,
@@ -561,13 +566,12 @@ public sealed partial class Invites(PgMailStore store, BlueMailDbContext db, Sys
     public async Task DeclineDeletedAsync(MailboxAccess access, CalendarItem item, DateTimeOffset? occurrence, CancellationToken ct)
     {
         var (uid, at) = (item.Uid, occurrence);
-        // A changed meeting of a series is kept under the series' UID and its time (SplitUid); another BlueMail sends it as a meeting of
+        // A changed meeting of a series is kept under the series' UID and its time (SplitUid); an older BlueMail sent it as a meeting of
         // its own under that same UID, and then its invitation is on record.
-        if (at is null && SplitSuffix().Match(uid) is { Success: true } split
-            && DateTimeOffset.TryParseExact(split.Groups[1].Value, "yyyyMMdd'T'HHmmss'Z'", CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var original)
+        if (at is null && SplitOf(uid) is { } split
             && !await db.InviteMessages.IgnoreQueryFilters().AnyAsync(x => x.TenantId == access.TenantId && x.MailboxId == access.MailboxId && x.Uid == uid, ct))
         {
-            (uid, at) = (uid[..split.Index], original);
+            (uid, at) = (split.Uid, split.At);
         }
 
         var start = occurrence ?? item.StartAt;

@@ -424,4 +424,28 @@ public sealed class ICalendarTests
         var start = new DateTimeOffset(2027, 3, 1, 9, 0, 0, TimeSpan.Zero);
         Recurrence.Expand(start, TimeSpan.FromHours(1), rule, TimeZoneInfo.Utc, start, start.AddDays(28)).Should().HaveCount(4);
     }
+
+    [Fact]
+    public void A_series_is_written_with_its_meetings_that_were_changed_on_their_own()
+    {
+        // BUG-1027
+        var start = new DateTimeOffset(2028, 2, 7, 2, 0, 0, TimeSpan.Zero);
+        var zone = TimeZoneInfo.FindSystemTimeZoneById("Asia/Ho_Chi_Minh");
+        CalendarEvent Event(DateTimeOffset at, string? rule) => new("REQUEST", "s@x", 3, "Weekly", null, null, at, at.AddHours(1), false, zone.Id, rule, null,
+            new CalendarPerson(null, "o@x.test", null, null), [new CalendarPerson(null, "g@x.test", "ACCEPTED", null)], "CONFIRMED");
+        var changed = Event(start.AddDays(7).AddHours(5), null) with { Summary = "Moved", RecurrenceAt = start.AddDays(7) };
+        var text = ICalendar.Organizer("REQUEST", Event(start, "FREQ=WEEKLY;COUNT=3") with { Overrides = [changed] }, zone, start);
+        text.Should().Contain("RECURRENCE-ID;TZID=Asia/Ho_Chi_Minh:20280214T090000");
+        var read = ICalendar.Parse(text)!;
+        (read.Summary, read.RecurrenceAt).Should().Be(("Weekly", null));
+        var one = read.Overrides.Should().ContainSingle().Subject;
+        (one.Summary, one.RecurrenceAt, one.Start).Should().Be(("Moved", start.AddDays(7), start.AddDays(7).AddHours(5)));
+
+        // Alone, and of a series of whole days.
+        ICalendar.Parse(ICalendar.Organizer("CANCEL", changed, zone, start))!.RecurrenceAt.Should().Be(start.AddDays(7));
+        ICalendar.Organizer("REQUEST", changed with { RecurrenceAt = new DateTimeOffset(2028, 2, 14, 0, 0, 0, TimeSpan.Zero), RecurrenceIsDate = true }, zone, start)
+            .Should().Contain("RECURRENCE-ID;VALUE=DATE:20280214\r\n");
+        Invites.SplitOf(Invites.SplitUid("s@x", start)).Should().Be(("s@x", start));
+        Invites.SplitOf("s@x").Should().BeNull();
+    }
 }

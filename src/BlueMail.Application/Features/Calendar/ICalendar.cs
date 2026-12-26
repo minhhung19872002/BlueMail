@@ -36,6 +36,9 @@ public sealed record CalendarEvent(
     /// <summary>RECURRENCE-ID as a time: the occurrence of a series this event is about (RFC 5545 3.8.4.4).</summary>
     public DateTimeOffset? RecurrenceAt { get; init; }
 
+    /// <summary>For writing: the series is of whole days, so its RECURRENCE-ID is a date, whatever this meeting became.</summary>
+    public bool RecurrenceIsDate { get; init; }
+
     /// <summary>The meetings of this series that the same calendar object moves, changes or cancels (each with its RECURRENCE-ID).</summary>
     public IReadOnlyList<CalendarEvent> Overrides { get; init; } = [];
 }
@@ -376,10 +379,30 @@ public static class ICalendar
             }
         }
 
+        WriteEvent(sb, method, e, zone, zoned, now);
+        foreach (var one in e.Overrides)
+        {
+            WriteEvent(sb, method, one, zone, zoned, now); // the meetings of the series changed on their own (RFC 5546 3.2.2)
+        }
+
+        Add("END:VCALENDAR");
+        return sb.ToString();
+    }
+
+    private static void WriteEvent(StringBuilder sb, string method, CalendarEvent e, TimeZoneInfo zone, bool zoned, DateTimeOffset now)
+    {
+        void Add(string line) => Fold(sb, line);
         Add("BEGIN:VEVENT");
         Add("UID:" + EscapeText(e.Uid));
         Add("DTSTAMP:" + Utc(now));
         Add("SEQUENCE:" + e.Sequence.ToString(CultureInfo.InvariantCulture));
+        if (e.RecurrenceAt is { } at)
+        {
+            Add(e.RecurrenceIsDate ? "RECURRENCE-ID;VALUE=DATE:" + at.UtcDateTime.ToString("yyyyMMdd", CultureInfo.InvariantCulture)
+                : zoned ? "RECURRENCE-ID;TZID=" + zone.Id + ":" + TimeZoneInfo.ConvertTime(at, zone).ToString("yyyyMMdd'T'HHmmss", CultureInfo.InvariantCulture)
+                : "RECURRENCE-ID:" + Utc(at));
+        }
+
         if (e.Organizer is { } o)
         {
             Add("ORGANIZER" + Cn(o.Name) + ":mailto:" + o.Address);
@@ -441,8 +464,6 @@ public static class ICalendar
         }
 
         Add("END:VEVENT");
-        Add("END:VCALENDAR");
-        return sb.ToString();
     }
 
     /// <summary>

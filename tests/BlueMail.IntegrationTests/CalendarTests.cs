@@ -415,6 +415,37 @@ public class CalendarTests(StackFixture stack)
         (item.OrganizerEmail, item.StartAt).Should().Be(("lucas@acme.test", start), "the meeting stays the organizer's");
     }
 
+    [Theory]
+    [InlineData(null)]
+    [InlineData("  ")]
+    [InlineData("Room 3")]
+    public async Task An_invitation_names_the_place_only_when_there_is_one(string? location)
+    {
+        // BUG-1026: the text of an invitation without a place ended in an empty "Where:".
+        using var lucas = await Client("lucas@acme.test");
+        using var priya = await Client("priya@acme.test");
+        var title = "Place " + Guid.NewGuid().ToString("N")[..8];
+        var start = new DateTimeOffset(DateTimeOffset.UtcNow.Date.AddDays(5).AddHours(9), TimeSpan.Zero);
+        await Data(await lucas.PostAsJsonAsync("/api/v1/calendar/events", new
+        {
+            summary = title, start, end = start.AddHours(1), allDay = false, timeZone = "UTC", location,
+            attendees = new[] { new { name = "Priya", address = "priya@acme.test" } },
+        }));
+        var invite = await LatestMessage(priya, "Invitation: " + title);
+        await using var scope = stack.ApiScope();
+        var db = scope.ServiceProvider.GetRequiredService<BlueMail.Infrastructure.Persistence.BlueMailDbContext>();
+        var text = await db.Messages.IgnoreQueryFilters().Where(m => m.Id == invite).Select(m => m.Snippet).SingleAsync();
+        text.Should().Contain("When:");
+        if (string.IsNullOrWhiteSpace(location))
+        {
+            text.Should().NotContain("Where:");
+        }
+        else
+        {
+            text.Should().Contain("Where: " + location);
+        }
+    }
+
     [Fact]
     public async Task A_guest_answers_only_for_themselves_and_only_the_organizer_cancels_or_moves_a_meeting()
     {
@@ -1240,10 +1271,10 @@ public class CalendarTests(StackFixture stack)
             .Where(e => e.GetProperty("summary").GetString() == title).Select(e => e.GetProperty("start").GetDateTimeOffset()).Order().ToList();
         week.Should().Equal(start, start.AddDays(1), wednesday.AddHours(5), start.AddDays(3), start.AddDays(4));
 
-        // Priya gets the series without that day and the moved meeting; accepting again sends nothing.
+        // Priya gets one mail about the moved meeting (BUG-1027); accepting again sends nothing.
         await Data(await lucas.PostAsync($"/api/v1/mail/messages/{counter}/invite/accept-proposal", null));
         var list = await Data(await priya.GetAsync("/api/v1/mail/conversations?view=all&limit=100&threads=false"));
-        list.GetProperty("items").EnumerateArray().Count(c => c.GetProperty("subject").GetString() == "Invitation: " + title).Should().Be(3);
+        list.GetProperty("items").EnumerateArray().Count(c => c.GetProperty("subject").GetString() == "Invitation: " + title).Should().Be(2);
     }
 
     [Fact]
@@ -2484,8 +2515,7 @@ public class CalendarTests(StackFixture stack)
         // The mail of one change needs as much as is left, or none of it goes; what is known only on the way (here the series' changed
         // meeting) is told to the organizer.
         await Left(1);
-        (await api.PutAsJsonAsync(one, Body(second.AddHours(5), null, false, somchai))).StatusCode.Should().Be(HttpStatusCode.TooManyRequests, "the series and the changed meeting");
-        await Left(2);
+        (await api.PutAsJsonAsync(one, Body(second.AddHours(5), null, false, somchai, "mei@bluemail.test"))).StatusCode.Should().Be(HttpStatusCode.TooManyRequests, "two people to tell");
         await Data(await api.PutAsJsonAsync(one, Body(second.AddHours(5), null, false, somchai)));
         await Left(1);
         await Data(await api.PutAsJsonAsync($"/api/v1/calendar/events/{id}", Body(start, "FREQ=WEEKLY;COUNT=3", true, somchai, "mei@bluemail.test")));
@@ -2523,7 +2553,7 @@ public class CalendarTests(StackFixture stack)
         var sent = await db.InviteMessages.IgnoreQueryFilters().Where(x => x.Uid == item.Uid && x.Method == "REQUEST"
             && db.Mailboxes.IgnoreQueryFilters().Any(m => m.Id == x.MailboxId && db.Users.IgnoreQueryFilters().Any(u => u.Id == m.OwnerId && u.PrimaryEmail == "sofia@acme.test")))
             .Select(x => x.Sequence).ToListAsync();
-        sent.Should().BeEquivalentTo(Enumerable.Range(0, 19), "one invitation and 18 changes");
+        sent.Should().BeEquivalentTo(Enumerable.Range(0, 19), "one invitation and 18 changes, to a guest who has not answered");
         item.Sequence.Should().Be(18);
         item.ExceptionDates.Should().HaveCount(6);
         await Data(await lucas.DeleteAsync($"/api/v1/calendar/events/{id}"));
@@ -2572,8 +2602,8 @@ public class CalendarTests(StackFixture stack)
 
         await Data(await lucas.DeleteAsync($"/api/v1/calendar/events/{id}"));
         (await Mine()).Should().Equal(title + " other");
-        var mails = (await Data(await priya.GetAsync("/api/v1/mail/conversations?view=all&limit=100&threads=false"))).ToString();
-        mails.Split(title + " moved").Length.Should().BeGreaterThan(mails.Split(title + " other").Length, "the moved meeting was invited and cancelled, the other only invited");
+        await LatestMessage(priya, "Cancelled: " + title);
+        await LatestMessage(priya, "Cancelled: " + title + " moved");
         await Data(await lucas.DeleteAsync($"/api/v1/calendar/events/{other}"));
     }
 
@@ -2632,14 +2662,95 @@ public class CalendarTests(StackFixture stack)
         await using var scope = stack.ApiScope();
         var db = scope.ServiceProvider.GetRequiredService<BlueMailDbContext>();
         var apart = db.CalendarItems.IgnoreQueryFilters().Where(x => x.Summary == title && x.IsOrganizer && x.RecurrenceRule == null).OrderBy(x => x.StartAt).Select(x => x.Sequence);
-        (await apart.ToListAsync()).Should().Equal(0, 0);
+        var sent = await apart.ToListAsync();
         var mailbox = await db.Mailboxes.IgnoreQueryFilters().Where(m => db.Users.IgnoreQueryFilters().Any(u => u.Id == m.OwnerId && u.PrimaryEmail == "tomas@acme.test")).Select(m => m.Id).SingleAsync();
         await using (await stack.RefuseWritesAsync(mailbox))
         {
             await Data(await lucas.PutAsJsonAsync($"/api/v1/calendar/events/{id}", Body(start, "FREQ=WEEKLY;COUNT=4", "sofia@acme.test", "tomas@acme.test")));
         }
 
-        (await apart.ToListAsync()).Should().Equal(1, 1);
+        (await apart.ToListAsync()).Should().Equal(sent.Select(n => n + 1));
+        await Data(await lucas.DeleteAsync($"/api/v1/calendar/events/{id}"));
+    }
+
+    [Fact]
+    public async Task Moving_one_meeting_of_a_series_moves_it_in_the_guests_calendar_with_one_mail()
+    {
+        // BUG-1027: the guest got the series without that meeting and a new invitation: the meeting was gone from their calendar until
+        // they answered. As in Outlook: one mail about that meeting, which moves and asks again; deleting one sends its cancellation.
+        using var lucas = await Client("lucas@acme.test");
+        using var priya = await Client("priya@acme.test");
+        using var tomas = await Client("tomas@acme.test");
+        var title = "One moves " + Guid.NewGuid().ToString("N")[..6];
+        var start = new DateTimeOffset(2028, 2, 7, 9, 0, 0, TimeSpan.Zero);
+        object Body(string summary, DateTimeOffset at, string? rule, params string[] guests) => new
+        {
+            summary, start = at, end = at.AddHours(1), allDay = false, timeZone = "Asia/Ho_Chi_Minh", recurrenceRule = rule, reminderMinutes = (int?)null,
+            attendees = guests.Select(address => new { name = (string?)null, address }),
+        };
+        async Task<int> Mails(HttpClient who) => (await Data(await who.GetAsync("/api/v1/mail/conversations?view=all&limit=100&threads=false"))).GetProperty("items").EnumerateArray()
+            .Count(m => m.GetProperty("subject").GetString()!.Contains(title, StringComparison.Ordinal));
+        async Task<List<(string, DateTimeOffset, string?)>> Theirs() => [.. (await Data(await priya.GetAsync(Range(start.AddDays(-1), start.AddDays(40))))).EnumerateArray()
+            .Where(e => e.GetProperty("summary").GetString()!.StartsWith(title, StringComparison.Ordinal))
+            .Select(e => (e.GetProperty("summary").GetString()!, e.GetProperty("start").GetDateTimeOffset(), e.GetProperty("myResponse").GetString())).OrderBy(e => e.Item2)];
+
+        var id = (await Data(await lucas.PostAsJsonAsync("/api/v1/calendar/events", Body(title, start, "FREQ=WEEKLY;COUNT=4", "priya@acme.test", "tomas@acme.test")))).GetProperty("id").GetGuid();
+        await Data(await priya.PostAsJsonAsync($"/api/v1/mail/messages/{await LatestMessage(priya, "Invitation: " + title)}/invite/respond", new { response = "ACCEPTED", sendReply = true }));
+        var (before, tomasBefore) = (await Mails(priya), await Mails(tomas));
+
+        // The second one moves by five hours, and Tomas no longer comes to it.
+        var second = start.AddDays(7);
+        string One(int week) => $"/api/v1/calendar/events/{id}?occurrence={Uri.EscapeDataString(start.AddDays(7 * week).ToString("O"))}";
+        var moved = (await Data(await lucas.PutAsJsonAsync(One(1), Body(title + " moved", second.AddHours(5), null, "priya@acme.test")))).GetProperty("id").GetGuid();
+        (await Mails(priya)).Should().Be(before + 1);
+        (await Mails(tomas)).Should().Be(tomasBefore + 1);
+        var again = await LatestMessage(tomas, "Invitation: " + title); // not answered yet: the series, without that meeting for him
+        (await (await tomas.GetAsync($"/api/v1/mail/messages/{again}/original")).Content.ReadAsStringAsync()).Should().NotContain(title + " moved");
+        (await Theirs()).Should().Equal((title, start, "ACCEPTED"), (title + " moved", second.AddHours(5), "NEEDS-ACTION"), (title, start.AddDays(14), "ACCEPTED"), (title, start.AddDays(21), "ACCEPTED"));
+
+        // Their answer is for that meeting, in the organizer's list too.
+        await Data(await priya.PostAsJsonAsync($"/api/v1/mail/messages/{await LatestMessage(priya, "Invitation: " + title + " moved")}/invite/respond", new { response = "ACCEPTED", sendReply = true }));
+        var mine = (await Data(await lucas.GetAsync(Range(start.AddDays(-1), start.AddDays(40))))).EnumerateArray().Where(e => e.GetProperty("id").GetGuid() == moved).Single();
+        mine.GetProperty("attendees")[0].GetProperty("response").GetString().Should().Be("ACCEPTED");
+
+        // A change of the whole series says that this one is elsewhere; it stays there, once.
+        await Data(await lucas.PutAsJsonAsync($"/api/v1/calendar/events/{id}", Body(title + " again", start, "FREQ=WEEKLY;COUNT=4", "priya@acme.test", "tomas@acme.test")));
+        (await Theirs()).Should().Equal((title + " again", start, "ACCEPTED"), (title + " moved", second.AddHours(5), "ACCEPTED"), (title + " again", start.AddDays(14), "ACCEPTED"), (title + " again", start.AddDays(21), "ACCEPTED"));
+
+        // Moved once more: the same meeting, not another.
+        await Data(await lucas.PutAsJsonAsync($"/api/v1/calendar/events/{moved}", Body(title + " moved", second.AddHours(6), null, "priya@acme.test")));
+        (await Theirs()).Should().HaveCount(4).And.Contain((title + " moved", second.AddHours(6), "NEEDS-ACTION"));
+
+        before = await Mails(priya);
+        await Data(await lucas.DeleteAsync(One(2)));
+        (await Mails(priya)).Should().Be(before + 1);
+        await LatestMessage(priya, "Cancelled: " + title + " again");
+        (await Theirs()).Select(e => e.Item2).Should().Equal(start, second.AddHours(6), start.AddDays(21));
+        await Data(await lucas.DeleteAsync($"/api/v1/calendar/events/{id}"));
+    }
+
+    [Fact]
+    public async Task A_guest_who_answers_a_series_late_gets_its_meetings_as_they_are_now()
+    {
+        // BUG-1027: told of the moved and the deleted meeting alone, their "yes" to the series brought both back at the old time.
+        using var lucas = await Client("lucas@acme.test");
+        using var priya = await Client("priya@acme.test");
+        var title = "Late yes " + Guid.NewGuid().ToString("N")[..6];
+        var start = new DateTimeOffset(2028, 3, 6, 9, 0, 0, TimeSpan.Zero);
+        object Body(string summary, DateTimeOffset at, string? rule) => new
+        {
+            summary, start = at, end = at.AddHours(1), allDay = false, timeZone = "UTC", recurrenceRule = rule, reminderMinutes = (int?)null,
+            attendees = new[] { new { name = (string?)null, address = "priya@acme.test" } },
+        };
+        var id = (await Data(await lucas.PostAsJsonAsync("/api/v1/calendar/events", Body(title, start, "FREQ=WEEKLY;COUNT=4")))).GetProperty("id").GetGuid();
+        string One(int week) => $"/api/v1/calendar/events/{id}?occurrence={Uri.EscapeDataString(start.AddDays(7 * week).ToString("O"))}";
+        await Data(await lucas.PutAsJsonAsync(One(1), Body(title + " moved", start.AddDays(7).AddHours(5), null)));
+        await Data(await lucas.DeleteAsync(One(2)));
+        await Data(await priya.PostAsJsonAsync($"/api/v1/mail/messages/{await LatestMessage(priya, "Invitation: " + title)}/invite/respond", new { response = "ACCEPTED", sendReply = true }));
+        (await Data(await priya.GetAsync(Range(start.AddDays(-1), start.AddDays(40))))).EnumerateArray()
+            .Where(e => e.GetProperty("summary").GetString()!.StartsWith(title, StringComparison.Ordinal))
+            .Select(e => (e.GetProperty("summary").GetString(), e.GetProperty("start").GetDateTimeOffset())).OrderBy(e => e.Item2)
+            .Should().Equal((title, start), (title + " moved", start.AddDays(7).AddHours(5)), (title, start.AddDays(21)));
         await Data(await lucas.DeleteAsync($"/api/v1/calendar/events/{id}"));
     }
 

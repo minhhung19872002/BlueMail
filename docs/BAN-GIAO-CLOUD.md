@@ -44,7 +44,7 @@ Máy cloud không có `GITHUB_PACKAGES_TOKEN`. Phần máy chủ build và thử
 - **Hộp thư rất lớn:** tìm cuộc trò chuyện của thư đến trước (`FindAnyThreadAsync`) không có chỉ mục, khoảng 160 ms với 100.000 thư. `ExpungeReleasedAsync` mất 4 giây với 100.000 thư đang giữ. `mail.outgoing` không bao giờ được dọn.
 - **Việc nền:** các bước của `PruneLogsAsync` không tách nhau. Một lần xoá S3 hỏng làm lùi cả lô ở `BlobRefs.CollectAsync`. Khoá Hangfire hết hạn sau 10 phút, còn có việc chạy tới 30 phút.
 - **IMAP:** khi thử tải nặng, máy khách đứng 16 đến 28 giây (Dovecot cũng vậy). APPEND báo "BAD Message literal expected" với hai thư mẫu lạ; chưa rõ vì sao.
-- **Lịch:** lời mời không có địa điểm vẫn hiện "Where:" trống. Dời một buổi của chuỗi làm buổi đó biến khỏi lịch khách tới khi họ trả lời, và khách nhận hai thư.
+- **Lịch:** đã sửa (BUG-1026, BUG-1027).
 - **Khác:** chia sẻ lịch, danh bạ cho người đã bị xoá vĩnh viễn vẫn còn. eDiscovery ghi "người dùng đã xoá" cho bản nháp cũ bị thay.
 - **Web:** tiếng Việt với giờ 12 tiếng, ô ngày hiện AM/PM còn trang hiện SA/CH. Khoảng 220 nút chưa được bấm thử khi lưu lỗi hoặc mất mạng.
 - **Chưa đọc lại:** phần lớn `ImportWorker`, `DomainWatchWorker`, script sao lưu, cấu hình EF so với các bước nâng cấp.

@@ -263,8 +263,8 @@ public sealed class SaveEventHandler(BlueMailDbContext db, ICurrentUser me, Cale
 {
     public Task<EventOccurrenceDto> Handle(SaveEventCommand c, CancellationToken ct) => SaveAsync(c, null, ct);
 
-    /// <param name="splitUid">The UID of a new event that was one meeting of a series: it names the series, which takes it along when deleted (BUG-719).</param>
-    private async Task<EventOccurrenceDto> SaveAsync(SaveEventCommand c, string? splitUid, CancellationToken ct)
+    /// <param name="from">The series a new event was one meeting of, and its time there: its UID names the series, which takes it along when deleted (BUG-719).</param>
+    private async Task<EventOccurrenceDto> SaveAsync(SaveEventCommand c, (CalendarItem Series, DateTimeOffset At)? from, CancellationToken ct)
     {
         // Someone else's calendar needs an EDIT share; meetings (guests) stay with their organizer.
         var owner = await CalendarPermissions.ResolveAsync(db, me, c.Owner, CalendarPermissions.Edit, ct);
@@ -307,20 +307,14 @@ public sealed class SaveEventHandler(BlueMailDbContext db, ICurrentUser me, Cale
             }
 
             var seriesGuests = Calendars.People(series.Attendees);
-            await calendars.RequireAllowanceAsync(user, ct, seriesGuests, guests);
+            await calendars.RequireAllowanceAsync(user, ct, guests, seriesGuests.Where(g => guests.All(p => !p.Address.Equals(g.Address, StringComparison.OrdinalIgnoreCase))));
             if (!await Calendars.ExcludeAsync(db, series, occurrence, ct))
             {
                 throw AppException.NotFound("event_not_found"); // already changed or deleted, e.g. a second click: no second copy
             }
 
             await rooms.ReleaseAsync(series.Id, occurrence, ct);
-            if (seriesGuests.Count > 0)
-            {
-                var roomEmails = await db.Rooms.AsNoTracking().Select(r => r.Email).ToListAsync(ct);
-                await calendars.SendAsync(user, series, "REQUEST", seriesGuests.Where(g => !roomEmails.Contains(g.Address)).ToList(), ct);
-            }
-
-            return await SaveAsync(c with { Id = null, Occurrence = null, RecurrenceRule = null }, Invites.SplitUid(series.Uid, occurrence), ct);
+            return await SaveAsync(c with { Id = null, Occurrence = null, RecurrenceRule = null }, (series, occurrence), ct);
         }
 
         if (c.Id is { } id)
@@ -363,7 +357,8 @@ public sealed class SaveEventHandler(BlueMailDbContext db, ICurrentUser me, Cale
 
             e = new CalendarItem
             {
-                Id = Guid.NewGuid(), TenantId = me.TenantId, UserId = owner, Uid = splitUid ?? Guid.NewGuid().ToString("N") + "@bluemail",
+                Id = Guid.NewGuid(), TenantId = me.TenantId, UserId = owner, Uid = from is { } one ? Invites.SplitUid(one.Series.Uid, one.At) : Guid.NewGuid().ToString("N") + "@bluemail",
+                Sequence = from?.Series.Sequence ?? 0, // a change of the series as its guests have it
                 IsOrganizer = true, OrganizerEmail = user.PrimaryEmail, OrganizerName = user.DisplayName,
             };
             db.CalendarItems.Add(e);
@@ -398,6 +393,13 @@ public sealed class SaveEventHandler(BlueMailDbContext db, ICurrentUser me, Cale
         e.Private = c.Private;
         // Moved: nobody has answered the new time yet (RFC 5546 3.2.2.1); the list went on saying "accepted" (BUG-732).
         var moved = detailsBefore is { } was && (was.StartAt, was.EndAt, was.AllDay, was.RecurrenceRule) != (e.StartAt, e.EndAt, e.AllDay, e.RecurrenceRule);
+        if (from is { } part)
+        {
+            // The guests of the series are this meeting's: they are told of the change, or that they no longer come (BUG-1027).
+            before = Calendars.People(part.Series.Attendees);
+            moved = (part.At, part.At + (part.Series.EndAt - part.Series.StartAt), part.Series.AllDay) != (e.StartAt, e.EndAt, e.AllDay);
+        }
+
         List<AttendeeDto> Invited(List<AttendeeDto> now) => guests
             .Select(a => moved ? a : a with { Response = now.FirstOrDefault(b => b.Address.Equals(a.Address, StringComparison.OrdinalIgnoreCase))?.Response ?? a.Response }).ToList();
         var people = Invited(before);
@@ -406,7 +408,7 @@ public sealed class SaveEventHandler(BlueMailDbContext db, ICurrentUser me, Cale
         var onlyGuestsChanged = c.UpdateOnlyChanged && detailsBefore == (e.Summary, e.Location, e.Description, e.StartAt, e.EndAt, e.AllDay, e.RecurrenceRule);
         bool Told(AttendeeDto p) => !onlyGuestsChanged || before.All(b => !b.Address.Equals(p.Address, StringComparison.OrdinalIgnoreCase));
         var removed = before.Where(b => people.All(p => !p.Address.Equals(b.Address, StringComparison.OrdinalIgnoreCase))).ToList();
-        if (splitUid is null) // one meeting of a series: asked before it left the series
+        if (from is null) // one meeting of a series: asked before it left the series
         {
             await calendars.RequireAllowanceAsync(user, ct, people.Where(Told), removed);
         }
@@ -435,9 +437,15 @@ public sealed class SaveEventHandler(BlueMailDbContext db, ICurrentUser me, Cale
         }
 
         var invited = people.Where(p => !roomAddresses.Contains(p.Address) && Told(p)).ToList();
-        await calendars.SendAsync(user, e, "REQUEST", invited, ct);
         var removedAddresses = removed.Select(x => x.Address).ToList();
         var removedRooms = await db.Rooms.AsNoTracking().Where(r => removedAddresses.Contains(r.Email)).Select(r => r.Email).ToListAsync(ct);
+        if (from is { } whole)
+        {
+            await calendars.TellOfOneAsync(user, whole.Series, e, invited, removed.Where(b => !removedRooms.Contains(b.Address)).ToList(), ct);
+            return Calendars.Dto(e, e.StartAt, e.EndAt);
+        }
+
+        await calendars.SendAsync(user, e, "REQUEST", invited, ct);
         await calendars.SendAsync(user, e, "CANCEL", removed.Where(b => !removedRooms.Contains(b.Address)).ToList(), ct);
         if (c.Id is not null && e.RecurrenceRule is not null)
         {
@@ -476,7 +484,7 @@ public sealed class DeleteEventHandler(BlueMailDbContext db, ICurrentUser me, Ca
         var user = await db.Users.AsNoTracking().FirstAsync(u => u.Id == owner, ct);
         if (c.Occurrence is { } at && e.RecurrenceRule is not null)
         {
-            // One occurrence of a series: an EXDATE (RFC 5545 3.8.5.1); guests get the updated series. A guest's own copy keeps the
+            // One occurrence of a series: an EXDATE (RFC 5545 3.8.5.1); guests are told that this one is cancelled. A guest's own copy keeps the
             // organizer's version: raised here, the organizer's next change looked old and was ignored (BUG-718).
             if (e.IsOrganizer)
             {
@@ -491,7 +499,7 @@ public sealed class DeleteEventHandler(BlueMailDbContext db, ICurrentUser me, Ca
             await rooms.ReleaseAsync(e.Id, at, ct);
             if (e.IsOrganizer)
             {
-                await calendars.SendAsync(user, e, "REQUEST", Calendars.People(e.Attendees), ct);
+                await calendars.TellOfOneAsync(user, e, Calendars.OneOf(e, at), [], Calendars.People(e.Attendees), ct);
             }
 
             return true;
@@ -683,7 +691,26 @@ public sealed class Calendars(BlueMailDbContext db, SystemMail mail, BmSettings 
         var all = People(e.Attendees);
         var zone = CalendarLimits.Zone(e.TimeZone);
         var now = DateTimeOffset.UtcNow;
-        var ics = ICalendar.Organizer(method, ToEvent(e, method, method == "CANCEL" ? to : all), zone, now);
+        // One meeting of a series goes out as that (RECURRENCE-ID), so it changes in the guest's calendar; as a meeting of its own it was
+        // gone from there until they answered, and they got a second mail about the series without it (BUG-1027).
+        var written = ToEvent(e, method, method == "CANCEL" ? to : all);
+        if (await SeriesOfAsync(e, ct) is { } of)
+        {
+            written = written with { Uid = of.Series.Uid, RecurrenceAt = of.At, RecurrenceIsDate = of.Series.AllDay };
+        }
+
+        // A series says which of its meetings are other than the rule, to the guests of those: for the rest the time is left out.
+        var apart = method == "REQUEST" && e.RecurrenceRule is not null ? await ChangedAsync(e, ct) : [];
+        string IcsFor(AttendeeDto a)
+        {
+            var theirs = apart.Where(s => People(s.Item.Attendees).Any(p => p.Address.Equals(a.Address, StringComparison.OrdinalIgnoreCase))).ToList();
+            return ICalendar.Organizer(method, theirs.Count == 0 ? written : written with
+            {
+                ExceptionDates = [.. e.ExceptionDates.Except(theirs.Select(s => s.At))],
+                Overrides = [.. theirs.Select(s => ToEvent(s.Item, method, People(s.Item.Attendees)) with { Uid = e.Uid, RecurrenceAt = s.At, RecurrenceIsDate = e.AllDay })],
+            }, zone, now);
+        }
+
         var culture = CultureInfo.GetCultureInfo(organizer.Locale ?? "en");
         var local = TimeZoneInfo.ConvertTime(e.StartAt, CalendarLimits.Zone(organizer.TimeZone ?? e.TimeZone));
         var args = new Dictionary<string, object?>
@@ -710,8 +737,10 @@ public sealed class Calendars(BlueMailDbContext db, SystemMail mail, BmSettings 
                 MessageId = MessageBuilder.NewMessageId(settings.MailHostname),
                 Date = now,
                 TextBody = JsonStringLocalizerFactory.Format(JsonStringLocalizerFactory.Get(key + ".body", culture), culture, args)
+                           + (method == "CANCEL" || string.IsNullOrWhiteSpace(e.Location) ? "" // an empty "Where:" says nothing (BUG-1026)
+                               : JsonStringLocalizerFactory.Format(JsonStringLocalizerFactory.Get("calendar.invite.where", culture), culture, args))
                            + (e.Description is null ? "" : "\r\n" + e.Description + "\r\n"),
-                Calendar = (method, ics),
+                Calendar = (method, IcsFor(a)),
             }.ToBytes();
             try
             {
@@ -911,6 +940,54 @@ public sealed class Calendars(BlueMailDbContext db, SystemMail mail, BmSettings 
                         && x.OrganizerEmail == series.OrganizerEmail).ToListAsync(ct);
         return [.. items.Select(x => (x, DateTimeOffset.TryParseExact(x.Uid[prefix.Length..], "yyyyMMdd'T'HHmmss'Z'", CultureInfo.InvariantCulture,
             DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var at) ? at : (DateTimeOffset?)null)).Where(x => x.Item2 is not null).Select(x => (x.x, x.Item2!.Value))];
+    }
+
+    /// <summary>One meeting of a series as it stands there, for a mail about it; not stored.</summary>
+    public static CalendarItem OneOf(CalendarItem series, DateTimeOffset at) => new()
+    {
+        Id = series.Id, TenantId = series.TenantId, UserId = series.UserId, Uid = Invites.SplitUid(series.Uid, at), Sequence = series.Sequence, IsOrganizer = series.IsOrganizer,
+        OrganizerEmail = series.OrganizerEmail, OrganizerName = series.OrganizerName, Summary = series.Summary, Location = series.Location, Description = series.Description,
+        StartAt = at.ToUniversalTime(), EndAt = at.ToUniversalTime() + (series.EndAt - series.StartAt), AllDay = series.AllDay, TimeZone = series.TimeZone,
+        ShowAs = series.ShowAs, Private = series.Private, Status = series.Status, Attendees = series.Attendees,
+    };
+
+    /// <summary>
+    /// Tells the guests of a series about its meeting <paramref name="one"/>, changed or cancelled for them: one mail each. Who has not
+    /// answered the series gets the series again with that in it: their "yes" to the first invitation would bring the old time back.
+    /// </summary>
+    public async Task TellOfOneAsync(User organizer, CalendarItem series, CalendarItem one, List<AttendeeDto> invited, List<AttendeeDto> removed, CancellationToken ct)
+    {
+        var waiting = People(series.Attendees).Where(p => p.Response is null or "NEEDS-ACTION").Select(p => p.Address).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        await SendAsync(organizer, one, "REQUEST", invited.Where(p => !waiting.Contains(p.Address)).ToList(), ct);
+        await SendAsync(organizer, one, "CANCEL", removed.Where(p => !waiting.Contains(p.Address)).ToList(), ct);
+        await SendAsync(organizer, series, "REQUEST", invited.Concat(removed).Where(p => waiting.Contains(p.Address)).ToList(), ct);
+    }
+
+    /// <summary>The series a meeting kept beside it belongs to (deleted or not), and its time there.</summary>
+    private async Task<(CalendarItem Series, DateTimeOffset At)?> SeriesOfAsync(CalendarItem e, CancellationToken ct)
+    {
+        if (e.RecurrenceRule is not null || Invites.SplitOf(e.Uid) is not { } split)
+        {
+            return null;
+        }
+
+        var series = await db.CalendarItems.IgnoreQueryFilters().AsNoTracking()
+            .Where(x => x.TenantId == e.TenantId && x.UserId == e.UserId && x.Uid == split.Uid && x.IsOrganizer == e.IsOrganizer && x.OrganizerEmail == e.OrganizerEmail && x.RecurrenceRule != null)
+            .OrderBy(x => x.DeletedAt != null).FirstOrDefaultAsync(ct);
+        return series is null ? null : (series, split.At);
+    }
+
+    /// <summary>
+    /// The meetings changed on their own that are still times of the series: the newest ones, as many as a reader takes. Moving the whole
+    /// series leaves the others meetings beside it.
+    /// </summary>
+    private async Task<List<(CalendarItem Item, DateTimeOffset At)>> ChangedAsync(CalendarItem series, CancellationToken ct)
+    {
+        var zone = CalendarLimits.SeriesZone(series.TimeZone, series.AllDay);
+        var rule = RecurrenceRule.Parse(series.RecurrenceRule);
+        return [.. (await SplitsAsync(series, ct)).Where(s => s.Item.Status != "CANCELLED" && series.ExceptionDates.Contains(s.At)
+                && Recurrence.Expand(series.StartAt, series.EndAt - series.StartAt, rule, zone, s.At, s.At.AddTicks(1), []).Contains(s.At))
+            .OrderByDescending(s => s.At).Take(ICalendar.MaxOverrides)];
     }
 
     /// <summary>
