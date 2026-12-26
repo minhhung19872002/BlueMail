@@ -17,7 +17,7 @@ import { CalendarGroups } from "./CalendarGroups";
 import { EmailCalendar } from "./EmailCalendar";
 import { RepeatEditor, useRepeatLabel } from "../tasks/RepeatEditor";
 import { formatRepeat, type RepeatRule } from "../tasks/tasksApi";
-import { availability, eventColors, formatColor, eventDates, eventTitle, layoutDay, secondZoneLabels, showAsClass, zoneName, isoWeek, repeatKind, repeatToRrule, ruleFor, rruleToRepeat, step, visibleDays, type CalendarView, type RepeatKind } from "./calendarView";
+import { addDays, availability, eventColors, formatColor, eventDates, eventTitle, layoutDay, secondZoneLabels, showAsClass, zoneName, isoWeek, repeatKind, repeatToRrule, ruleFor, rruleToRepeat, step, visibleDays, type CalendarView, type RepeatKind } from "./calendarView";
 import { useOnce } from "../../useOnce";
 import { fold } from "../mail/search";
 
@@ -50,7 +50,7 @@ export function CalendarPage() {
   const workDays = settings?.workDays ?? [1, 2, 3, 4, 5];
   const days = useMemo(() => visibleDays(view, anchor, weekStart, workDays), [view, anchor, weekStart, workDays.join()]); // eslint-disable-line react-hooks/exhaustive-deps
   const from = days[0]!.toISOString();
-  const to = days[days.length - 1]!.add(1, "day").toISOString();
+  const to = addDays(days[days.length - 1]!, 1).toISOString();
   const own = useQuery({ queryKey: calendarKeys.range(from, to), queryFn: () => calendarApi.list(from, to) });
   // Calendars others shared with the user, shown over their own (Outlook: several calendars side by side).
   const shares = useQuery({ queryKey: [...calendarKeys.all, "shares"], queryFn: calendarApi.shares });
@@ -322,8 +322,9 @@ function TimeGrid({ days, byDate, events, tz, lunar, onOpen, onNew, work, second
             <div key={key} className="bm-cal-col" style={{ blockSize: 24 * HourPx, ["--bm-hour-px" as string]: `${HourPx}px`, ["--bm-slot-px" as string]: `${SlotPx}px` }} role="group" aria-label={head.format(d.toDate())}
               onClick={(ev) => {
                 const y = ev.clientY - (ev.currentTarget as HTMLElement).getBoundingClientRect().top;
-                const minutes = Math.floor((y / HourPx) * (60 / scale)) * scale;
-                onNew(d.tz(tz, true).startOf("day").add(minutes, "minute"));
+                const minutes = Math.min(1440 - scale, Math.floor((y / HourPx) * (60 / scale)) * scale);
+                // By the clock: so many minutes after midnight is another hour on a day the clock changes.
+                onNew(dayjs.tz(`${key}T${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`, tz));
               }}>
               {/* Outlook shades the time outside the work hours (and whole days off). */}
               {work.days.includes(d.day()) ? (

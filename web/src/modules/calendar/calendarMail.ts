@@ -1,5 +1,6 @@
 import type { Dayjs } from "dayjs";
 import type { CalendarEvent } from "./calendarApi";
+import { addDays } from "./calendarView";
 
 // "E-mail Calendar" message parts (a message body, so plain inline styles, not theme tokens).
 
@@ -12,10 +13,10 @@ export const escapeHtml = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, 
 export function rangeDays(range: Range, today: Dayjs): [Dayjs, Dayjs] {
   const start = today.startOf("day");
   switch (range) {
-    case "today": return [start, start.add(1, "day")];
-    case "tomorrow": return [start.add(1, "day"), start.add(2, "day")];
-    case "next7": return [start, start.add(7, "day")];
-    default: return [start, start.add(30, "day")];
+    case "today": return [start, addDays(start, 1)];
+    case "tomorrow": return [addDays(start, 1), addDays(start, 2)];
+    case "next7": return [start, addDays(start, 7)];
+    default: return [start, addDays(start, 30)];
   }
 }
 

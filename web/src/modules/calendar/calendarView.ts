@@ -11,26 +11,32 @@ export type CalendarView = "day" | "workweek" | "week" | "month" | "agenda";
 /** Outlook "Schedule" view: the next days as one list. */
 export const AgendaDays = 7;
 
+/**
+ * Midnight `n` days after (or before) a midnight. dayjs keeps the old offset when it adds days: once the clock had changed in between,
+ * the new day began an hour early or late.
+ */
+export const addDays = (midnight: Dayjs, n: number): Dayjs => midnight.add(n, "day").startOf("day");
+
 /** The days a view shows around `anchor` (in the user's zone); weeks start on `weekStart` (0 = Sunday, 1 = Monday). */
 export function visibleDays(view: CalendarView, anchor: Dayjs, weekStart: number, workDays: number[] = [1, 2, 3, 4, 5]): Dayjs[] {
   const day = anchor.startOf("day");
   if (view === "day") return [day];
-  if (view === "agenda") return Array.from({ length: AgendaDays }, (_, i) => day.add(i, "day"));
+  if (view === "agenda") return Array.from({ length: AgendaDays }, (_, i) => addDays(day, i));
   if (view === "week" || view === "workweek") {
-    const first = day.subtract((day.day() - weekStart + 7) % 7, "day");
-    const week = Array.from({ length: 7 }, (_, i) => first.add(i, "day"));
+    const first = addDays(day, -((day.day() - weekStart + 7) % 7));
+    const week = Array.from({ length: 7 }, (_, i) => addDays(first, i));
     // Outlook's "Work week": the work days chosen in the calendar options (Monday to Friday by default).
     return view === "workweek" ? week.filter((d) => workDays.includes(d.day())) : week;
   }
   const month = day.startOf("month");
-  const first = month.subtract((month.day() - weekStart + 7) % 7, "day");
-  return Array.from({ length: 42 }, (_, i) => first.add(i, "day"));
+  const first = addDays(month, -((month.day() - weekStart + 7) % 7));
+  return Array.from({ length: 42 }, (_, i) => addDays(first, i));
 }
 
 /** Moves the anchor one view forward (+1) or back (-1). */
 export function step(view: CalendarView, anchor: Dayjs, direction: 1 | -1): Dayjs {
-  if (view === "agenda") return anchor.add(direction * AgendaDays, "day");
-  return anchor.add(direction, view === "workweek" ? "week" : view);
+  if (view === "agenda") return addDays(anchor, direction * AgendaDays);
+  return anchor.add(direction, view === "workweek" ? "week" : view).startOf("day");
 }
 
 export interface Span {
@@ -54,7 +60,7 @@ export function eventDates(e: Span, tz: string): string[] {
 
 export interface Placed<T> {
   item: T;
-  /** Minutes from midnight of the day, clipped to the day. */
+  /** Where the hours of the clock put it (10:00 is 600, also on a day the clock changes), clipped to the day. */
   top: number;
   height: number;
   column: number;
@@ -67,7 +73,8 @@ export interface Placed<T> {
  */
 export function layoutDay<T extends Span>(events: T[], day: Dayjs, tz: string): Placed<T>[] {
   const dayStart = day.tz(tz, true).startOf("day");
-  const dayEnd = dayStart.add(1, "day");
+  const dayEnd = addDays(dayStart, 1);
+  const minute = (t: Dayjs) => { const w = t.tz(tz); return w.hour() * 60 + w.minute() + w.second() / 60; };
   const timed = events
     .filter((e) => !e.allDay)
     .map((e) => ({ e, s: dayjs(e.start), f: dayjs(e.end) }))
@@ -83,8 +90,8 @@ export function layoutDay<T extends Span>(events: T[], day: Dayjs, tz: string): 
     cluster = [];
   };
   for (const x of timed) {
-    const s = Math.max(x.s.valueOf(), dayStart.valueOf());
-    const f = Math.min(Math.max(x.f.valueOf(), x.s.valueOf() + 15 * 60_000), dayEnd.valueOf());
+    const s = x.s.isBefore(dayStart) ? 0 : minute(x.s);
+    const f = x.f.isBefore(dayEnd) ? Math.max(minute(x.f), s + 15) : 1440;
     if (s >= clusterEnd) {
       flush();
       clusterEnd = -Infinity;
@@ -92,7 +99,7 @@ export function layoutDay<T extends Span>(events: T[], day: Dayjs, tz: string): 
     const used = new Set(cluster.filter((c) => c.end > s).map((c) => c.p.column));
     let column = 0;
     while (used.has(column)) column++;
-    const p: Placed<T> = { item: x.e, top: (s - dayStart.valueOf()) / 60_000, height: Math.max(15, (f - s) / 60_000), column, columns: 1 };
+    const p: Placed<T> = { item: x.e, top: s, height: Math.max(15, f - s), column, columns: 1 };
     placed.push(p);
     cluster.push({ p, end: f });
     clusterEnd = Math.max(clusterEnd, f);
