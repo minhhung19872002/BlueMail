@@ -26,4 +26,17 @@ describe("saving a calendar group (BUG-689)", () => {
     await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
     expect((screen.getByRole("textbox", { name: i18n.t("calendar.groups.name") }) as HTMLInputElement).value).toBe("Team");
   }, 30_000);
+
+  it("says that a group of the same name is replaced (BUG-753)", async () => {
+    vi.spyOn(settingsApi, "useSettings").mockReturnValue({ calendarGroups: [{ id: "g", name: "Team", members: ["b"] }] } as never);
+    vi.spyOn(settingsApi, "useSaveSettings").mockReturnValue(vi.fn() as never);
+    render(<App><CalendarGroups shown={["a"]} available={["a", "b"]} onOpen={() => undefined} /></App>);
+    fireEvent.click(screen.getByRole("button", { name: new RegExp(i18n.t("calendar.groups.button")) }));
+    fireEvent.click(await screen.findByText(i18n.t("calendar.groups.save")));
+    const name = await screen.findByRole("textbox", { name: i18n.t("calendar.groups.name") });
+    fireEvent.change(name, { target: { value: "Tea" } });
+    expect(screen.queryByText(i18n.t("calendar.groups.replaces"))).toBeNull();
+    fireEvent.change(name, { target: { value: "Team " } });
+    expect(await screen.findByText(i18n.t("calendar.groups.replaces"))).toBeTruthy();
+  }, 30_000);
 });

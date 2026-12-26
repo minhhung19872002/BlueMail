@@ -155,6 +155,7 @@ function CategoryRules() {
   const qc = useQueryClient();
   const rules = useQuery({ queryKey: ["admin-category-rules"], queryFn: adminApi.categoryRules });
   const [draft, setDraft] = useState({ fromDomain: "", listId: "", category: "PROMOTIONS" });
+  const [busy, once] = useOnce();
   const refresh = () => qc.invalidateQueries({ queryKey: ["admin-category-rules"] });
   const fail = (e: unknown) => void message.error(e instanceof ApiError ? (e.fieldErrors[0]?.message ?? e.title) : t("errors.generic"));
   return (
@@ -165,9 +166,9 @@ function CategoryRules() {
         <Input placeholder={t("admin.categories.listId")} aria-label={t("admin.categories.listId")} value={draft.listId} onChange={(e) => setDraft({ ...draft, listId: e.target.value })} />
         <Select value={draft.category} className="bm-filter-select" aria-label={t("admin.categories.category")} onChange={(category) => setDraft({ ...draft, category })}
           options={["PRIMARY", "SOCIAL", "PROMOTIONS", "UPDATES", "FORUMS"].map((c) => ({ value: c, label: t(`filters.cat.${c}`) }))} />
-        <Button icon={<PlusOutlined />} disabled={!draft.fromDomain.trim() && !draft.listId.trim()}
-          onClick={() => void adminApi.addCategoryRule({ fromDomain: draft.fromDomain.trim() || null, listId: draft.listId.trim() || null, category: draft.category })
-            .then(() => { setDraft({ fromDomain: "", listId: "", category: draft.category }); return refresh(); }, fail)}>{t("admin.add")}</Button>
+        <Button icon={<PlusOutlined />} loading={busy} disabled={!draft.fromDomain.trim() && !draft.listId.trim()}
+          onClick={() => void once(() => adminApi.addCategoryRule({ fromDomain: draft.fromDomain.trim() || null, listId: draft.listId.trim() || null, category: draft.category })
+            .then(() => { setDraft({ fromDomain: "", listId: "", category: draft.category }); return refresh(); }, fail))}>{t("admin.add")}</Button>
       </Space.Compact>
       <Table rowKey="id" size="small" loading={rules.isPending} dataSource={rules.data ?? []} pagination={{ pageSize: 20 }}
         columns={[

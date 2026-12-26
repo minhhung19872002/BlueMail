@@ -19,6 +19,21 @@ afterEach(() => vi.restoreAllMocks());
 const rule = { id: "r1", name: "Old rule", direction: "INBOUND", sortOrder: 1, isEnabled: true,
   condition: { senderContains: "boss@x.test", recipientContains: null, subjectContains: null, hasAttachment: null }, action: { type: "BCC", address: "archive@x.test" } };
 
+describe("inbox tab rules", () => {
+  it("a double click adds one rule (BUG-753)", async () => {
+    vi.spyOn(api, "get").mockImplementation((async () => []) as typeof api.get);
+    const post = vi.spyOn(api, "post").mockImplementation((() => new Promise(() => undefined)) as typeof api.post);
+    const me = { email: "me@x.test", locale: "en", timeZone: "UTC", hourCycle: null, weekStart: 1, permissions: Object.values(AdminPermission), domains: [] } as unknown as Me;
+    render(<MemoryRouter><QueryClientProvider client={new QueryClient()}><App><MeContext.Provider value={me}><PoliciesAdmin /></MeContext.Provider></App></QueryClientProvider></MemoryRouter>);
+    const domain = await screen.findByLabelText(en.admin.categories.fromDomain);
+    fireEvent.change(domain, { target: { value: "shop.test" } });
+    const add = domain.closest(".ant-space-compact")!.querySelector("button")!;
+    fireEvent.click(add);
+    fireEvent.click(add);
+    expect(post).toHaveBeenCalledTimes(1);
+  }, 30_000);
+});
+
 describe("routing rules", () => {
   it("a new rule starts empty, without the conditions of the one looked at before (BUG-640)", async () => {
     vi.spyOn(api, "get").mockImplementation((async (path: string) => (path.includes("routing") ? [rule] : [])) as typeof api.get);

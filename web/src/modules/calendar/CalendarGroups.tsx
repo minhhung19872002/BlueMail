@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { App, Button, Dropdown, Input, Modal } from "antd";
+import { Alert, App, Button, Dropdown, Input, Modal } from "antd";
 import { AppstoreOutlined } from "@ant-design/icons";
 import { useTranslation } from "react-i18next";
 import { useSaveSettings, useSettings, type CalendarGroup } from "../settings/settingsApi";
@@ -66,6 +66,7 @@ export function CalendarGroups({ shown, available, onOpen }: { shown: string[]; 
           })}>
           <Input autoFocus value={name} maxLength={40} onChange={(e) => setName(e.target.value)} aria-label={t("calendar.groups.name")}
             placeholder={t("calendar.groups.name")} dir="auto" />
+          {groups.some((g) => g.name === name.trim()) && <Alert className="bm-settings-gap" type="warning" showIcon message={t("calendar.groups.replaces")} />}
         </Modal>
       )}
     </>

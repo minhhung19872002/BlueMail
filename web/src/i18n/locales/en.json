@@ -2244,6 +2244,7 @@
       "save": "Save shown calendars as a group",
       "delete": "Delete a group",
       "name": "Group name",
+      "replaces": "A group with this name exists. Saving replaces its calendars.",
       "deleteOne": "Delete the group \"{name}\"?"
     },
     "nothingPlanned": "Nothing planned",

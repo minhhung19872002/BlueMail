@@ -2244,6 +2244,7 @@
       "save": "Lưu các lịch đang hiện thành nhóm",
       "delete": "Xoá nhóm",
       "name": "Tên nhóm",
+      "replaces": "Đã có nhóm mang tên này. Lưu sẽ thay các lịch trong nhóm đó.",
       "deleteOne": "Xoá nhóm \"{name}\"?"
     },
     "nothingPlanned": "Không có sự kiện",

@@ -20,6 +20,7 @@
 - Sau BUG-250..258: fuzz `smtp` 60 giây (seed 20261221), `imap` và `dkim` 90 giây (seed 20261222) sạch; interop DKIM với dkimpy 10/10.
 - Fuzz 17 đích × 240 giây với seed 20261221 sạch (2026-12-21, sau BUG-360..366, gồm MX đổi thứ tự feedback).
 - Fuzz 17 đích × 30 giây với seed 20261220 sạch (2026-12-20); e2e đủ bộ (trừ org-apps, migration-real) xanh ở 1366/375 px sau react-router 7.
+- BUG-753: bấm đúp không còn tạo hai quy tắc phân loại; lưu nhóm lịch trùng tên thì báo trước là sẽ thay.
 - BUG-752: danh sách tên xếp đúng thứ tự tiếng Việt (Á sau A, Đ sau D), không còn bị đẩy xuống sau Z.
 - BUG-751: gõ tên không dấu vẫn ra người, nhóm, hộp thư chung, phòng họp và thư ngoại tuyến.
 - BUG-750: liên kết tệp đã mở ngừng ngay khi người đó bị thu giấy phép thư hoặc bị tắt web.
