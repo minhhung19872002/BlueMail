@@ -361,10 +361,13 @@ function EventDetails({ event, onClose, onEdit, onDuplicate }: { event: Calendar
   const fmt = useUserFormat();
   const { message, modal } = App.useApp();
   const qc = useQueryClient();
+  const severalDays = eventDates(event, fmt.timeZone).length > 1;
+  const date = new Intl.DateTimeFormat(fmt.locale, { timeZone: "UTC", dateStyle: "full" });
+  const dateTime = new Intl.DateTimeFormat(fmt.locale, { timeZone: fmt.timeZone, dateStyle: "full", timeStyle: "short", hourCycle: fmt.hourCycle ?? undefined });
+  const time = new Intl.DateTimeFormat(fmt.locale, { timeZone: fmt.timeZone, timeStyle: "short", hourCycle: fmt.hourCycle ?? undefined });
   const when = event.allDay
-    ? new Intl.DateTimeFormat(fmt.locale, { timeZone: "UTC", dateStyle: "full" }).format(new Date(event.start))
-    : `${new Intl.DateTimeFormat(fmt.locale, { timeZone: fmt.timeZone, dateStyle: "full", timeStyle: "short", hourCycle: fmt.hourCycle ?? undefined }).format(new Date(event.start))} – ${
-      new Intl.DateTimeFormat(fmt.locale, { timeZone: fmt.timeZone, timeStyle: "short", hourCycle: fmt.hourCycle ?? undefined }).format(new Date(event.end))}`;
+    ? date.format(new Date(event.start)) + (severalDays ? ` – ${date.format(new Date(Date.parse(event.end) - 1))}` : "")
+    : `${dateTime.format(new Date(event.start))} – ${(severalDays ? dateTime : time).format(new Date(event.end))}`;
   const owner = event.owner;
   // A contact's birthday is changed in Contacts, not here.
   // A contact's birthday or anniversary: changed in Contacts.
