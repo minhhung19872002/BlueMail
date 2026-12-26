@@ -2215,7 +2215,7 @@
     },
     "reminder": {
       "none": "No reminder",
-      "before": "{count, plural, =0 {At the start} one {# minute before} other {# minutes before}}"
+      "before": "{count, plural, =0 {At the start} =60 {1 hour before} =120 {2 hours before} =1440 {1 day before} one {# minute before} other {# minutes before}}"
     },
     "colors": {
       "blue": "Blue",

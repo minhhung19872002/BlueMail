@@ -2215,7 +2215,7 @@
     },
     "reminder": {
       "none": "Không nhắc",
-      "before": "{count, plural, =0 {Lúc bắt đầu} other {Trước # phút}}"
+      "before": "{count, plural, =0 {Lúc bắt đầu} =60 {Trước 1 giờ} =120 {Trước 2 giờ} =1440 {Trước 1 ngày} other {Trước # phút}}"
     },
     "colors": {
       "blue": "Xanh dương",
