@@ -501,7 +501,7 @@ public sealed class AdminCenterTests(StackFixture stack)
 
         center.DefaultRequestHeaders.AcceptLanguage.ParseAdd("vi");
         var list = (await Body(await center.GetAsync("/blueadmin/v1/reports"))).GetProperty("data").GetProperty("items");
-        list.EnumerateArray().Select(r => r.GetProperty("name").GetString()).Should().Equal("activeUsers", "mailActivity", "mailboxUsage", "emailApps", "adoption");
+        list.EnumerateArray().Select(r => r.GetProperty("name").GetString()).Should().Equal("activeUsers", "mailActivity", "mailboxUsage", "emailApps", "adoption", "groupActivity");
         list[0].GetProperty("title").GetString().Should().Be("Người dùng thư hoạt động");
         list[0].GetProperty("periods").EnumerateArray().Select(p => p.GetString()).Should().Contain("D30");
 
@@ -936,6 +936,68 @@ public sealed class AdminCenterTests(StackFixture stack)
         var (sub, _, email) = NewPerson();
         using var reader = stack.BlueIdClient(stack.BlueId.AdminCenterUserToken(sub, tid, email, ["Mail.ComplianceReader"]));
         (await reader.GetAsync("/blueadmin/v1/settings")).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Copies_to_members_are_a_collaboration_groups_choice_and_its_mail_is_counted(bool collaboration)
+    {
+        // P-MAIL-27.
+        var (center, tenant, _, domain, _) = await TenantWithDomainAsync();
+        using var _c = center;
+        await using var scope = stack.BlueIdApi.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<BlueMail.Infrastructure.Persistence.BlueMailDbContext>();
+        var gid = Guid.NewGuid().ToString();
+        db.Groups.Add(new BlueMail.Domain.Identity.Group
+        {
+            TenantId = tenant, Email = $"team@{domain}", Name = "Team", BlueIdGroupId = gid, BlueIdAliases = [$"duan@{domain}"],
+            Type = collaboration ? BlueMail.Domain.Identity.GroupType.Collaboration : BlueMail.Domain.Identity.GroupType.Distribution,
+        });
+        void Log(string to, int daysAgo, BlueMail.Domain.Admin.MailLogStatus status = BlueMail.Domain.Admin.MailLogStatus.Delivered) => db.MailLog.Add(new BlueMail.Domain.Admin.MailLogEntry
+        {
+            TenantId = tenant, Rcpt = $"{to}@{domain}", Status = status, Direction = BlueMail.Domain.Admin.MailDirection.Inbound,
+            OccurredAt = new DateTimeOffset(DateTime.UtcNow.Date, TimeSpan.Zero).AddDays(-daysAgo).AddMinutes(1),
+        });
+        Log("team", 0); // today is not a whole day yet
+        Log("team", 1);
+        Log("duan", 7);
+        Log("team", 8);
+        Log("team", 2, BlueMail.Domain.Admin.MailLogStatus.Rejected);
+        Log("other", 2);
+        await db.SaveChangesAsync();
+
+        async Task<JsonElement> Shown() => (await Body(await center.GetAsync($"/blueadmin/v1/groups/{gid}"))).GetProperty("data");
+        async Task<HttpResponseMessage> Patch(string body, string etag)
+        {
+            var r = new HttpRequestMessage(HttpMethod.Patch, $"/blueadmin/v1/groups/{gid}") { Content = new StringContent(body, System.Text.Encoding.UTF8, "application/json") };
+            r.Headers.TryAddWithoutValidation("If-Match", etag);
+            return await center.SendAsync(r);
+        }
+
+        var d = await Shown();
+        d.GetProperty("collaboration").GetBoolean().Should().Be(collaboration);
+        d.GetProperty("copyToMembers").ValueKind.Should().Be(collaboration ? JsonValueKind.False : JsonValueKind.Null);
+        async Task<string> Report(string period) => string.Join(';', (await Body(await center.GetAsync($"/blueadmin/v1/reports/groupActivity?period={period}"))).GetProperty("data").GetProperty("rows")
+            .EnumerateArray().Select(r => $"{r.GetProperty("group").GetProperty("id").GetString() == gid} {r.GetProperty("group").GetProperty("displayName").GetString()} {r.GetProperty("mailReceived").GetInt32()} {r.GetProperty("lastActivityDate").GetString()}"));
+        var yesterday = DateTime.UtcNow.Date.AddDays(-1).ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+        (await Report("D7")).Should().Be(collaboration ? $"True Team 2 {yesterday}" : "");
+        (await Report("D30")).Should().Be(collaboration ? $"True Team 3 {yesterday}" : "");
+        (d.GetProperty("state").GetString(), d.GetProperty("url").GetString()).Should().Be((collaboration ? "PENDING" : null, null), "no mailbox yet");
+
+        var etag = d.GetProperty("etag").GetString()!;
+        var saved = await Patch("""{"copyToMembers":true}""", etag);
+        if (!collaboration)
+        {
+            (await Body(saved)).GetProperty("errors")[0].GetProperty("field").GetString().Should().Be("copyToMembers");
+            return;
+        }
+
+        saved.StatusCode.Should().Be(HttpStatusCode.OK);
+        d = await Shown();
+        d.GetProperty("copyToMembers").GetBoolean().Should().BeTrue();
+        d.GetProperty("etag").GetString().Should().NotBe(etag);
+        (await Patch("""{"copyToMembers":"yes"}""", d.GetProperty("etag").GetString()!)).IsSuccessStatusCode.Should().BeFalse();
     }
 
     [Fact]

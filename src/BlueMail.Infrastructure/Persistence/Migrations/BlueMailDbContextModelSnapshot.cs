@@ -1649,6 +1649,10 @@ namespace BlueMail.Infrastructure.Persistence.Migrations
                         .HasColumnName("blue_id_nested_groups")
                         .HasDefaultValueSql("'{}'::text[]");
 
+                    b.Property<bool>("CopyToMembers")
+                        .HasColumnType("boolean")
+                        .HasColumnName("copy_to_members");
+
                     b.Property<DateTimeOffset>("CreatedAt")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("timestamp with time zone")
@@ -2149,6 +2153,10 @@ namespace BlueMail.Infrastructure.Persistence.Migrations
                         .HasColumnType("character varying(320)")
                         .HasColumnName("email");
 
+                    b.Property<Guid?>("GroupId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("group_id");
+
                     b.Property<string>("Name")
                         .IsRequired()
                         .HasMaxLength(200)
@@ -2189,6 +2197,11 @@ namespace BlueMail.Infrastructure.Persistence.Migrations
                         .IsUnique()
                         .HasDatabaseName("ix_shared_mailboxes_email")
                         .HasFilter("deleted_at IS NULL");
+
+                    b.HasIndex("GroupId")
+                        .IsUnique()
+                        .HasDatabaseName("ix_shared_mailboxes_group_id")
+                        .HasFilter("group_id IS NOT NULL AND deleted_at IS NULL");
 
                     b.ToTable("shared_mailboxes", "identity");
                 });
@@ -7712,6 +7725,15 @@ namespace BlueMail.Infrastructure.Persistence.Migrations
                         .HasForeignKey("ParentId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .HasConstraintName("fk_org_units_org_units_parent_id");
+                });
+
+            modelBuilder.Entity("BlueMail.Domain.Identity.SharedMailbox", b =>
+                {
+                    b.HasOne("BlueMail.Domain.Identity.Group", null)
+                        .WithMany()
+                        .HasForeignKey("GroupId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_shared_mailboxes_groups_group_id");
                 });
 
             modelBuilder.Entity("BlueMail.Domain.Identity.SharedMailboxMember", b =>

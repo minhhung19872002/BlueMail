@@ -82,7 +82,8 @@ public class OrgUnit : TenantEntity
     public string Name { get; set; } = "";
 }
 
-public enum GroupType { Distribution, Security }
+/// <summary>Collaboration: BlueID's type COLLABORATION (contract 1.84), people who work together, with a shared mailbox of their own.</summary>
+public enum GroupType { Distribution, Security, Collaboration }
 
 public enum GroupPostPermission { Anyone, Domain, Members, Managers }
 
@@ -95,6 +96,12 @@ public class Group : TenantEntity
     public GroupPostPermission WhoCanPost { get; set; } = GroupPostPermission.Domain;
     public bool AllowExternal { get; set; }
     public bool Moderated { get; set; }
+
+    /// <summary>
+    /// Collaboration groups: mail to the group also goes to each member's own mailbox (Microsoft 365 "Send copies of group conversations
+    /// and events to group members", P-MAIL-27). Off: it is only in the group's shared mailbox.
+    /// </summary>
+    public bool CopyToMembers { get; set; }
 
     /// <summary>The BlueID group with a mail address this group follows (docs/13 B6); its people members come from BlueID.</summary>
     public string? BlueIdGroupId { get; set; }
@@ -126,6 +133,9 @@ public class SharedMailbox : TenantEntity
 
     /// <summary>The BlueID resource account (kind SHARED_MAILBOX) this mailbox belongs to (contract 1.19 sections 8.6, 13).</summary>
     public string? BlueIdSub { get; set; }
+
+    /// <summary>The collaboration group whose mailbox this is (P-MAIL-27): its members, name and address are the group's.</summary>
+    public Guid? GroupId { get; set; }
 
     /// <summary>Mail a member sends as this mailbox from their own one is also kept in its Sent (Exchange MessageCopyForSentAsEnabled).</summary>
     public bool SaveSentAs { get; set; }

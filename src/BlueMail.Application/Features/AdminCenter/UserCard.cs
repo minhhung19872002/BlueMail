@@ -49,7 +49,7 @@ internal static class CardData
             return new CardSubject("user", user.Id, sub, user, null, null);
         }
 
-        var shared = await db.SharedMailboxes.FirstOrDefaultAsync(s => s.BlueIdSub == sub || s.Id == id, ct);
+        var shared = await db.SharedMailboxes.FirstOrDefaultAsync(s => s.GroupId == null && (s.BlueIdSub == sub || s.Id == id), ct);
         if (shared is not null)
         {
             return new CardSubject("shared", shared.Id, sub, null, shared, null);

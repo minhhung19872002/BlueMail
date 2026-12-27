@@ -47,6 +47,24 @@ describe("shared mailbox members", () => {
 });
 
 describe("group members", () => {
+  it("only a collaboration group offers copies to its members, and saves the choice (P-MAIL-27)", async () => {
+    const group = { id: "g1", email: "all@x.test", name: "All", description: null, whoCanPost: "DOMAIN", allowExternal: false, moderated: false, members: [], fromBlueId: true };
+    vi.spyOn(api, "get").mockImplementation((async (path: string) => (path.endsWith("/groups")
+      ? [group, { ...group, id: "g2", email: "team@x.test", name: "Team", collaboration: true, copyToMembers: false }] : [])) as typeof api.get);
+    const put = vi.spyOn(api, "put").mockResolvedValue("g2" as never);
+    page();
+    fireEvent.click(await screen.findByText("all@x.test"));
+    await screen.findByLabelText(en.admin.groups.memberEmail);
+    expect(screen.queryByText(en.admin.groups.copyToMembers)).toBeNull();
+    fireEvent.click(document.querySelector(".ant-drawer-close")!);
+    await waitFor(() => expect(screen.queryByLabelText(en.admin.groups.memberEmail)).toBeNull());
+    fireEvent.click(screen.getByText("team@x.test"));
+    fireEvent.click(await screen.findByText(en.admin.groups.copyToMembers));
+    fireEvent.click(screen.getByText(en.admin.save));
+    await waitFor(() => expect(put).toHaveBeenCalledTimes(1));
+    expect(put.mock.calls[0]![1]).toMatchObject({ copyToMembers: true, name: "Team" });
+  }, 30_000);
+
   it("a refused member address is not reported as a wrong address of the group", async () => {
     const group = { id: "g1", email: "all@x.test", name: "All", description: null, whoCanPost: "DOMAIN", allowExternal: false, moderated: false, members: [] };
     vi.spyOn(api, "get").mockImplementation((async (path: string) => (path.endsWith("/groups") ? [group] : [])) as typeof api.get);

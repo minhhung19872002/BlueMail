@@ -455,7 +455,7 @@ public sealed class SuggestRecipientsHandler(MailboxOpener opener, BlueMailDbCon
         var groups = await db.Groups.AsNoTracking().Where(g => g.TenantId == access.TenantId && g.DeletedAt == null &&
                 (EF.Functions.ILike(g.Email, like, Common.LikePattern.Escape) || EF.Functions.ILike(EF.Functions.Unaccent(g.Name), EF.Functions.Unaccent(like), Common.LikePattern.Escape)))
             .OrderBy(g => EF.Functions.Collate(g.Name, NameOrder.Collation)).ThenBy(g => g.Email).Take(4).Select(g => new SuggestedAddress(g.Name, g.Email, "group")).ToListAsync(ct);
-        var shared = await db.SharedMailboxes.AsNoTracking().Where(s => s.TenantId == access.TenantId && s.DeletedAt == null &&
+        var shared = await db.SharedMailboxes.AsNoTracking().Where(s => s.TenantId == access.TenantId && s.DeletedAt == null && s.GroupId == null && // the group above
                 (EF.Functions.ILike(s.Email, like, Common.LikePattern.Escape) || EF.Functions.ILike(EF.Functions.Unaccent(s.Name), EF.Functions.Unaccent(like), Common.LikePattern.Escape)))
             .OrderBy(s => EF.Functions.Collate(s.Name, NameOrder.Collation)).ThenBy(s => s.Email).Take(4).Select(s => new SuggestedAddress(s.Name, s.Email, "shared")).ToListAsync(ct);
         // The organisation's mail contacts (P-MAIL-12) are in the address book like Outlook's GAL contacts.

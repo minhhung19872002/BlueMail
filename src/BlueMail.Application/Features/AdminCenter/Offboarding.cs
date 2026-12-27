@@ -157,7 +157,7 @@ public sealed class RunCenterOffboardingHandler(BlueMailDbContext db, ICurrentUs
             {
                 preview.Add(step switch
                 {
-                    "removeFromSharedAccess" when !await db.SharedMailboxMembers.AnyAsync(m => m.UserId == user.Id, ct)
+                    "removeFromSharedAccess" when !await CenterGroups.SharedAccess(db, user.Id).AnyAsync(ct)
                                                   && !await db.MailboxDelegates.AnyAsync(m => m.UserId == user.Id, ct) =>
                         CenterOperations.Result(step, "SKIPPED", "mail.off.result.noSharedAccess", culture),
                     "exportMailbox" when await ExportBlockerAsync(user, ct) is { } why => CenterOperations.Result(step, "WOULD_FAIL", why, culture),
@@ -445,7 +445,7 @@ public sealed class RunCenterOffboardingHandler(BlueMailDbContext db, ICurrentUs
 
             case "removeFromSharedAccess":
             {
-                var rows = await db.SharedMailboxMembers.Where(m => m.UserId == user.Id).ToListAsync(ct);
+                var rows = await CenterGroups.SharedAccess(db, user.Id).ToListAsync(ct);
                 var delegated = await db.MailboxDelegates.Where(m => m.UserId == user.Id).ToListAsync(ct); // colleagues' own mailboxes (P-MAIL-19)
                 if (rows.Count + delegated.Count == 0)
                 {

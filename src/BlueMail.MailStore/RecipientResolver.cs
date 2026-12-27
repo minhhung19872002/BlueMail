@@ -133,18 +133,20 @@ public sealed class RecipientResolver(BlueMailDbContext db, IAddressDirectory? d
         }
 
         var sharedId = await db.SharedMailboxes.IgnoreQueryFilters().AsNoTracking()
-            .Where(s => s.TenantId == tenant && s.Email == email && s.DeletedAt == null).Select(s => (Guid?)s.Id).FirstOrDefaultAsync(ct);
+            .Where(s => s.TenantId == tenant && s.Email == email && s.DeletedAt == null && s.GroupId == null) // a group's own is below, with its posting rules
+            .Select(s => (Guid?)s.Id).FirstOrDefaultAsync(ct);
         if (sharedId is { } sid)
         {
             var mailbox = await MailboxOfAsync(tenant, sid, ct);
             return mailbox is null ? null : new ResolvedRecipient(RecipientStatus.Ok, tenant, email, [mailbox.Value], "shared");
         }
 
-        var groupId = await db.Groups.IgnoreQueryFilters().AsNoTracking()
+        var group = await db.Groups.IgnoreQueryFilters().AsNoTracking()
             .Where(g => g.TenantId == tenant && (g.Email == email || g.BlueIdAliases.Contains(email)) && g.DeletedAt == null)
-            .OrderBy(g => g.Email != email).Select(g => (Guid?)g.Id).FirstOrDefaultAsync(ct);
-        if (groupId is { } gid && depth < MaxGroupExpansionDepth)
+            .OrderBy(g => g.Email != email).Select(g => new { g.Id, g.Type, g.CopyToMembers }).FirstOrDefaultAsync(ct);
+        if (group is not null && depth < MaxGroupExpansionDepth)
         {
+            var gid = group.Id;
             // Group expansion at delivery (PROMPT 7.3): internal members' mailboxes. External members go through the
             // outbound queue (Phase 5); a group with only external members is still a valid recipient.
             var memberUsers = await db.GroupMembers.IgnoreQueryFilters().AsNoTracking()
@@ -153,6 +155,17 @@ public sealed class RecipientResolver(BlueMailDbContext db, IAddressDirectory? d
             var mailboxes = await db.Mailboxes.IgnoreQueryFilters().AsNoTracking()
                 .Where(m => m.TenantId == tenant && memberUsers.Contains(m.OwnerId) && m.DeletedAt == null && m.LockedAt == null) // docs/13 3.4 (BUG-110)
                 .Select(m => m.Id).ToListAsync(ct);
+            if (group.Type == GroupType.Collaboration)
+            {
+                // Its shared mailbox (P-MAIL-27), and the members' own only when the group sends them copies. People outside, and members
+                // whose mail is elsewhere, cannot open that mailbox: they always get theirs.
+                var own = await db.Mailboxes.IgnoreQueryFilters().AsNoTracking()
+                    .Where(m => m.TenantId == tenant && m.DeletedAt == null && m.LockedAt == null
+                                && db.SharedMailboxes.IgnoreQueryFilters().Any(s => s.Id == m.OwnerId && s.TenantId == tenant && s.GroupId == gid && s.DeletedAt == null))
+                    .Select(m => m.Id).ToListAsync(ct);
+                mailboxes = group.CopyToMembers || own.Count == 0 ? [.. own, .. mailboxes] : own; // never to nobody while the mailbox is being made
+            }
+
             var external = await db.GroupMembers.IgnoreQueryFilters().AsNoTracking()
                 .Where(m => m.TenantId == tenant && m.GroupId == gid && m.DeletedAt == null && m.ExternalEmail != null).Select(m => m.ExternalEmail!).ToListAsync(ct);
             // Members whose mailbox is at the other mail system of a shared domain: they were left out without a word (BUG-740).

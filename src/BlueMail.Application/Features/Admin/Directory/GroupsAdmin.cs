@@ -18,7 +18,7 @@ namespace BlueMail.Application.Features.Admin.Directory;
 public sealed record GroupMemberDto(Guid Id, Guid? UserId, string Email, string? Name, string Role);
 
 public sealed record GroupDto(Guid Id, string Email, string Name, string? Description, string WhoCanPost, bool AllowExternal, bool Moderated, IReadOnlyList<GroupMemberDto> Members,
-    bool FromBlueId = false);
+    bool FromBlueId = false, bool Collaboration = false, bool CopyToMembers = false);
 
 public sealed record ListGroupsQuery : IRequest<IReadOnlyList<GroupDto>>;
 
@@ -36,11 +36,12 @@ public sealed class ListGroupsHandler(BlueMailDbContext db) : IRequestHandler<Li
         return groups.Select(g => new GroupDto(g.Id, g.Email, g.Name, g.Description, EnumNames.ToUpperSnake(g.WhoCanPost.ToString()), g.AllowExternal, g.Moderated,
             byGroup[g.Id].OrderBy(m => m.Email)
                 .Select(m => new GroupMemberDto(m.Id, m.UserId, m.Email, m.Name, EnumNames.ToUpperSnake(m.Role.ToString()))).ToList(),
-            g.BlueIdGroupId != null)).ToList();
+            g.BlueIdGroupId != null, g.Type == GroupType.Collaboration, g.CopyToMembers)).ToList();
     }
 }
 
-public sealed record SaveGroupCommand(Guid? Id, string Email, string Name, string? Description, string WhoCanPost, bool AllowExternal, bool Moderated) : IRequest<Guid>;
+public sealed record SaveGroupCommand(Guid? Id, string Email, string Name, string? Description, string WhoCanPost, bool AllowExternal, bool Moderated,
+    bool? CopyToMembers = null) : IRequest<Guid>;
 
 public sealed class SaveGroupValidator : AbstractValidator<SaveGroupCommand>
 {
@@ -76,6 +77,11 @@ public sealed class SaveGroupHandler(BlueMailDbContext db, ICurrentUser me, Audi
         g.WhoCanPost = Enum.Parse<GroupPostPermission>(c.WhoCanPost, true);
         g.AllowExternal = c.AllowExternal;
         g.Moderated = c.Moderated;
+        if (g.Type == GroupType.Collaboration)
+        {
+            g.CopyToMembers = c.CopyToMembers ?? g.CopyToMembers;
+        }
+
         await db.SaveChangesAsync(ct);
         await audit.WriteAsync(new AuditEntry("group.save", AuditResult.Success, me.TenantId, me.UserId, me.Email, me.Ip, me.UserAgent, "group", g.Id.ToString(),
             NewValueJson: JsonSerializer.Serialize(c)), ct);
@@ -187,7 +193,8 @@ public sealed class ListSharedMailboxesHandler(BlueMailDbContext db) : IRequestH
 {
     public async Task<IReadOnlyList<SharedMailboxDto>> Handle(ListSharedMailboxesQuery q, CancellationToken ct)
     {
-        var boxes = await db.SharedMailboxes.AsNoTracking().OrderBy(s => EF.Functions.Collate(s.Name, NameOrder.Collation)).ToListAsync(ct);
+        var boxes = await db.SharedMailboxes.AsNoTracking().Where(s => s.GroupId == null).OrderBy( // a group's is with the group
+            s => EF.Functions.Collate(s.Name, NameOrder.Collation)).ToListAsync(ct);
         var members = await (from m in db.SharedMailboxMembers.AsNoTracking() join u in db.Users.AsNoTracking() on m.UserId equals u.Id
                              select new { m.SharedMailboxId, m.UserId, u.PrimaryEmail, m.CanRead, m.CanSendAs, m.CanSendOnBehalf }).ToListAsync(ct);
         var byBox = members.ToLookup(m => m.SharedMailboxId);
@@ -204,7 +211,12 @@ public sealed class SetSharedMemberHandler(BlueMailDbContext db, ICurrentUser me
 {
     public async Task<Unit> Handle(SetSharedMemberCommand c, CancellationToken ct)
     {
-        _ = await db.SharedMailboxes.AsNoTracking().FirstOrDefaultAsync(s => s.Id == c.SharedMailboxId, ct) ?? throw AppException.NotFound("not_found");
+        var box = await db.SharedMailboxes.AsNoTracking().FirstOrDefaultAsync(s => s.Id == c.SharedMailboxId, ct) ?? throw AppException.NotFound("not_found");
+        if (box.GroupId is not null)
+        {
+            throw AppException.Conflict(BlueIdGroups.Managed); // the group's members, from BlueID
+        }
+
         _ = await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == c.UserId, ct) ?? throw AppException.NotFound("user_not_found");
         var m = await db.SharedMailboxMembers.FirstOrDefaultAsync(x => x.SharedMailboxId == c.SharedMailboxId && x.UserId == c.UserId, ct);
         if (!c.CanRead && !c.CanSendAs && !c.CanSendOnBehalf)

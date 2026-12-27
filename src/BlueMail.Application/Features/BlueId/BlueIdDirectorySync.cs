@@ -398,7 +398,99 @@ public sealed class BlueIdDirectorySync(BlueMailDbContext db, BlueIdDirectoryMir
             await SyncNestedMembersAsync(tid, tenantId, ct);
         }
 
+        await SyncGroupMailboxAccessAsync(tenantId, ct);
+
         return (count, waiting.Count);
+    }
+
+    /// <summary>
+    /// The mailbox of a collaboration group (contract 1.84 section 8.7, P-MAIL-27), once however often it is asked. One of the same address
+    /// BlueMail had on its own becomes the group's with its mail; one closed with its group opens again when BlueID restores the group.
+    /// </summary>
+    private async Task EnsureGroupMailboxAsync(Group group, CancellationToken ct)
+    {
+        var box = await db.SharedMailboxes.IgnoreQueryFilters().Where(s => s.GroupId == group.Id)
+                      .OrderBy(s => s.DeletedAt != null).ThenByDescending(s => s.DeletedAt).FirstOrDefaultAsync(ct)
+                  ?? await db.SharedMailboxes.IgnoreQueryFilters()
+                      .FirstOrDefaultAsync(s => s.TenantId == group.TenantId && s.Email == group.Email && s.BlueIdSub == null && s.GroupId == null && s.DeletedAt == null, ct);
+        if (box is null)
+        {
+            // Mail a member sends as the group is kept in its Sent, so the others see it was answered.
+            box = new SharedMailbox { Id = BlueIdKeys.Of(group.BlueIdGroupId!), TenantId = group.TenantId, SaveSentAs = true, SaveSentOnBehalf = true };
+            db.SharedMailboxes.Add(box);
+        }
+
+        box.GroupId = group.Id;
+        box.DeletedAt = null;
+        box.Email = group.Email;
+        box.Name = group.Name;
+        await db.SaveChangesAsync(ct);
+        await store.ProvisionMailboxAsync(group.TenantId, box.Id, MailboxOwnerKind.Shared, ct);
+        await db.Mailboxes.IgnoreQueryFilters().Where(m => m.TenantId == group.TenantId && m.OwnerId == box.Id && m.LockReason == GroupDeleted)
+            .ExecuteUpdateAsync(u => u.SetProperty(m => m.LockedAt, (DateTimeOffset?)null).SetProperty(m => m.LockReason, (string?)null), ct);
+    }
+
+    /// <summary>Lock reason of a collaboration group's mailbox after the group was deleted at BlueID: its mail is kept for a restore.</summary>
+    public const string GroupDeleted = "group_deleted";
+
+    /// <summary>The group is gone (for now: BlueID may restore it): nobody opens its mailbox, its address is free, its mail stays.</summary>
+    private async Task CloseGroupMailboxAsync(Group group, CancellationToken ct)
+    {
+        var now = DateTimeOffset.UtcNow;
+        await db.Mailboxes.IgnoreQueryFilters()
+            .Where(m => m.TenantId == group.TenantId && m.LockedAt == null && db.SharedMailboxes.IgnoreQueryFilters().Any(s => s.Id == m.OwnerId && s.GroupId == group.Id))
+            .ExecuteUpdateAsync(u => u.SetProperty(m => m.LockedAt, now).SetProperty(m => m.LockReason, GroupDeleted), ct);
+        await db.SharedMailboxes.IgnoreQueryFilters().Where(s => s.GroupId == group.Id && s.DeletedAt == null)
+            .ExecuteUpdateAsync(u => u.SetProperty(s => s.DeletedAt, now), ct);
+    }
+
+    /// <summary>Who may open the mailboxes of collaboration groups and write as them: the groups' people, no one else.</summary>
+    private async Task SyncGroupMailboxAccessAsync(Guid tenantId, CancellationToken ct)
+    {
+        var boxes = await db.SharedMailboxes.IgnoreQueryFilters().AsNoTracking().Where(s => s.TenantId == tenantId && s.GroupId != null)
+            .Select(s => new { s.Id, GroupId = s.GroupId!.Value, Open = s.DeletedAt == null }).ToListAsync(ct);
+        if (boxes.Count == 0)
+        {
+            return;
+        }
+
+        var groupIds = boxes.Where(b => b.Open).Select(b => b.GroupId).ToList();
+        var people = (await db.GroupMembers.IgnoreQueryFilters().AsNoTracking()
+            .Where(m => m.TenantId == tenantId && groupIds.Contains(m.GroupId) && m.UserId != null && m.DeletedAt == null)
+            .Select(m => new { m.GroupId, UserId = m.UserId!.Value }).ToListAsync(ct)).ToLookup(m => m.GroupId, m => m.UserId);
+        var boxIds = boxes.Select(b => b.Id).ToList();
+        var access = (await db.SharedMailboxMembers.IgnoreQueryFilters().Where(m => m.TenantId == tenantId && boxIds.Contains(m.SharedMailboxId) && m.DeletedAt == null)
+            .ToListAsync(ct)).ToLookup(m => m.SharedMailboxId);
+        var touched = new HashSet<Guid>();
+        foreach (var box in boxes)
+        {
+            var wanted = box.Open ? people[box.GroupId].ToHashSet() : [];
+            foreach (var m in access[box.Id])
+            {
+                if (!wanted.Remove(m.UserId))
+                {
+                    m.DeletedAt = DateTimeOffset.UtcNow;
+                    touched.Add(m.UserId);
+                }
+                else if (!m.CanRead || !m.CanSendAs)
+                {
+                    (m.CanRead, m.CanSendAs) = (true, true);
+                    touched.Add(m.UserId);
+                }
+            }
+
+            foreach (var who in wanted)
+            {
+                db.SharedMailboxMembers.Add(new SharedMailboxMember { TenantId = tenantId, SharedMailboxId = box.Id, UserId = who, CanRead = true, CanSendAs = true });
+                touched.Add(who);
+            }
+        }
+
+        await db.SaveChangesAsync(ct);
+        foreach (var who in touched)
+        {
+            await sessions.InvalidateUserAsync(who); // what a session may open was decided at sign-in
+        }
     }
 
     /// <summary>People who are members of a mail group only through nested BlueID groups (contract 8.4 transitiveMembers).</summary>
@@ -494,6 +586,7 @@ public sealed class BlueIdDirectorySync(BlueMailDbContext db, BlueIdDirectoryMir
             {
                 group.DeletedAt = DateTimeOffset.UtcNow;
                 await db.SaveChangesAsync(ct);
+                await CloseGroupMailboxAsync(group, ct);
             }
 
             return false;
@@ -520,8 +613,17 @@ public sealed class BlueIdDirectorySync(BlueMailDbContext db, BlueIdDirectoryMir
             }
 
             group.Description = Str(g, "description");
-            group.Type = Str(g, "type") == "MAIL_SECURITY" ? GroupType.Security : GroupType.Distribution;
+            group.Type = Str(g, "type") switch
+            {
+                "MAIL_SECURITY" => GroupType.Security,
+                "COLLABORATION" => GroupType.Collaboration,
+                _ => GroupType.Distribution,
+            };
             await db.SaveChangesAsync(ct);
+            if (group.Type == GroupType.Collaboration)
+            {
+                await EnsureGroupMailboxAsync(group, ct);
+            }
         }
 
         if (group is null)

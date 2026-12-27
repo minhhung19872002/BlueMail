@@ -11,7 +11,7 @@ import { AdminPermission, adminApi, type Group, type Room, type SharedMailbox } 
 import { UserPicker } from "./UserPicker";
 import { useOnce } from "../../useOnce";
 
-type GroupForm = Omit<Group, "id" | "members" | "fromBlueId">;
+type GroupForm = Omit<Group, "id" | "members" | "fromBlueId" | "collaboration">;
 
 /** Groups with posting rules and external members, and shared mailboxes (PROMPT 7.3). */
 export function GroupsAdmin() {
@@ -40,7 +40,7 @@ export function GroupsAdmin() {
           { title: t("admin.groups.name"), render: (_, g) => <span dir="auto">{g.name}</span> },
           { title: t("admin.groups.whoCanPost"), render: (_, g) => t(`admin.groups.post.${g.whoCanPost}`) },
           { title: t("admin.groups.members"), render: (_, g) => g.members.length },
-          { title: t("admin.groups.flags"), render: (_, g) => <Space>{g.allowExternal && <Tag>{t("admin.groups.external")}</Tag>}{g.moderated && <Tag color="orange">{t("admin.groups.moderated")}</Tag>}</Space> },
+          { title: t("admin.groups.flags"), render: (_, g) => <Space>{g.collaboration && <Tag color="blue">{t("admin.groups.collaboration")}</Tag>}{g.allowExternal && <Tag>{t("admin.groups.external")}</Tag>}{g.moderated && <Tag color="orange">{t("admin.groups.moderated")}</Tag>}</Space> },
         ]} />
 
       <Typography.Title level={5}>{t("admin.shared.title")}</Typography.Title>
@@ -125,6 +125,9 @@ function GroupDrawer({ group, canEdit, onClose, onSaved, onDelete }: {
         </Form.Item>
         <Form.Item name="allowExternal" valuePropName="checked"><Checkbox>{t("admin.groups.allowExternal")}</Checkbox></Form.Item>
         <Form.Item name="moderated" valuePropName="checked"><Checkbox>{t("admin.groups.moderatedHint")}</Checkbox></Form.Item>
+        {group?.collaboration && (
+          <Form.Item name="copyToMembers" valuePropName="checked" extra={t("admin.groups.copyToMembersHint")}><Checkbox>{t("admin.groups.copyToMembers")}</Checkbox></Form.Item>
+        )}
         {canEdit && <Button type="primary" htmlType="submit">{t("admin.save")}</Button>}
       </Form>
       {group && (

@@ -108,6 +108,15 @@ public sealed class PeriodicJobs(IServiceScopeFactory scopes, ILogger<PeriodicJo
             .EraseUserAsync(BlueMail.Infrastructure.Configuration.BlueIdKeys.Of(tid), BlueMail.Infrastructure.Configuration.BlueIdKeys.Of(sub), ct);
     }
 
+    /// <summary>A group BlueID deleted for good (contract 7.2 group.deleted with permanent).</summary>
+    [AutomaticRetry(Attempts = 5)]
+    public async Task EraseBlueIdGroupAsync(string tid, string groupId, CancellationToken ct)
+    {
+        await using var scope = scopes.CreateAsyncScope();
+        await scope.ServiceProvider.GetRequiredService<Features.Compliance.PersonalDataEraser>()
+            .EraseGroupAsync(BlueMail.Infrastructure.Configuration.BlueIdKeys.Of(tid), groupId, ct);
+    }
+
     /// <summary>A tenant that ended at BlueID (contract 7.5 tenant.deleted).</summary>
     [AutomaticRetry(Attempts = 5)]
     public async Task EraseBlueIdTenantAsync(string tid, CancellationToken ct)

@@ -82,6 +82,11 @@ public sealed class BlueIdMailEvents(BlueMailDbContext db, BlueIdDirectoryMirror
             case "tenant.subscription_changed":
                 await SubscriptionAsync(e, ct);
                 break;
+            case "group.deleted" when e.Payload.ValueKind == JsonValueKind.Object && e.Payload.TryGetProperty("permanent", out var p) && p.ValueKind == JsonValueKind.True:
+                // No restore any more (contract 8.7): a collaboration group's mailbox is emptied; legal holds keep what they hold.
+                jobs.Enqueue<Jobs.PeriodicJobs>(j => j.EraseBlueIdGroupAsync(e.TenantId, e.SubjectId, CancellationToken.None));
+                jobs.Enqueue<Jobs.PeriodicJobs>(j => j.SyncBlueIdTenantAsync(e.TenantId, CancellationToken.None));
+                break;
             case var kind when DirectoryEvents.Contains(kind):
                 jobs.Enqueue<Jobs.PeriodicJobs>(j => j.SyncBlueIdTenantAsync(e.TenantId, CancellationToken.None));
                 break;

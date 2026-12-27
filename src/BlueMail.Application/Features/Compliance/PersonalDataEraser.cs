@@ -112,6 +112,37 @@ public sealed class PersonalDataEraser(BlueMailDbContext db, PgMailStore store, 
         return new ErasureResult(messages, kept, rows);
     }
 
+    /// <summary>
+    /// A group BlueID deleted for good: the mail of its shared mailbox goes (P-MAIL-27), as a person's does. The mail its members got in
+    /// their own mailboxes is theirs and stays.
+    /// </summary>
+    public async Task<ErasureResult> EraseGroupAsync(Guid tenantId, string blueIdGroupId, CancellationToken ct)
+    {
+        var groups = await db.Groups.IgnoreQueryFilters().Where(g => g.TenantId == tenantId && g.BlueIdGroupId == blueIdGroupId).Select(g => g.Id).ToListAsync(ct);
+        if (groups.Count == 0)
+        {
+            return new ErasureResult(0, 0, 0);
+        }
+
+        var now = DateTimeOffset.UtcNow;
+        await db.Groups.IgnoreQueryFilters().Where(g => groups.Contains(g.Id) && g.DeletedAt == null).ExecuteUpdateAsync(g => g.SetProperty(x => x.DeletedAt, now), ct);
+        var boxes = await db.SharedMailboxes.IgnoreQueryFilters().Where(s => s.TenantId == tenantId && s.GroupId != null && groups.Contains(s.GroupId.Value)).Select(s => s.Id).ToListAsync(ct);
+        await db.SharedMailboxes.IgnoreQueryFilters().Where(s => boxes.Contains(s.Id) && s.DeletedAt == null).ExecuteUpdateAsync(s => s.SetProperty(x => x.DeletedAt, now), ct);
+        var people = await db.SharedMailboxMembers.IgnoreQueryFilters().Where(m => boxes.Contains(m.SharedMailboxId)).Select(m => m.UserId).Distinct().ToListAsync(ct);
+        var rows = await db.SharedMailboxMembers.IgnoreQueryFilters().Where(m => boxes.Contains(m.SharedMailboxId)).ExecuteDeleteAsync(ct);
+        rows += await db.GroupMembers.IgnoreQueryFilters().Where(m => groups.Contains(m.GroupId)).ExecuteDeleteAsync(ct);
+        foreach (var who in people)
+        {
+            await sessions.InvalidateUserAsync(who);
+        }
+
+        var mailboxes = await db.Mailboxes.IgnoreQueryFilters().Where(m => m.TenantId == tenantId && m.OwnerKind == MailboxOwnerKind.Shared && boxes.Contains(m.OwnerId))
+            .Select(m => m.Id).ToListAsync(ct);
+        var (messages, kept) = await EraseMailboxesAsync(tenantId, mailboxes, ct);
+        log.LogInformation("Erased the mailbox of group {Group}: {Messages} messages removed, {Kept} still kept by holds or retention", blueIdGroupId, messages, kept);
+        return new ErasureResult(messages, kept, rows);
+    }
+
     /// <summary>A tenant that ended at BlueID (contract 7.5 tenant.deleted): nobody of it signs in again, and its data goes.</summary>
     public async Task<ErasureResult> EraseTenantAsync(Guid tenantId, CancellationToken ct)
     {

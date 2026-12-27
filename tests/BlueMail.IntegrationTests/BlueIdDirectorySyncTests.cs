@@ -615,6 +615,108 @@ public sealed class BlueIdDirectorySyncTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task A_collaboration_group_has_a_shared_mailbox_its_members_open_and_send_from()
+    {
+        // BlueID contract 1.84 section 8.7, P-MAIL-27.
+        var tid = Guid.NewGuid().ToString();
+        var domain = $"g{Guid.NewGuid():N}"[..12] + ".bid.test";
+        stack.BlueId.ServeTenant(tid, "Công ty Cộng Tác", domain);
+        var an = Person(tid, "an", domain, ["mail.standard"]);
+        var binh = Person(tid, "binh", domain, ["mail.standard"]);
+        stack.BlueId.PutUser(an);
+        stack.BlueId.PutUser(binh);
+        var team = new FakeBlueId.DirectoryGroup(Guid.NewGuid().ToString(), tid, "Dự án A", $"duan@{domain}", [an.Sub], "COLLABORATION", Aliases: [$"project@{domain}"]);
+        stack.BlueId.PutGroup(team);
+        await SyncAsync(tid);
+        await SyncAsync(tid);
+        var tenant = BlueIdKeys.Of(tid);
+        async Task<Guid> OwnAsync(string sub) => await Db(db => db.Mailboxes.IgnoreQueryFilters().Where(m => m.OwnerId == BlueIdKeys.Of(sub)).Select(m => m.Id).SingleAsync());
+        var (anBox, binhBox) = (await OwnAsync(an.Sub), await OwnAsync(binh.Sub));
+        var box = await Db(db => (from m in db.Mailboxes.IgnoreQueryFilters()
+            join s in db.SharedMailboxes.IgnoreQueryFilters() on m.OwnerId equals s.Id
+            join g in db.Groups.IgnoreQueryFilters() on s.GroupId equals g.Id
+            where g.BlueIdGroupId == team.Id && s.Email == $"duan@{domain}" && s.Name == "Dự án A" && g.Type == GroupType.Collaboration
+            select m.Id).SingleAsync());
+
+        async Task<BlueMail.MailStore.ResolvedRecipient> Resolve(string local)
+        {
+            await using var scope = stack.BlueIdApi.Services.CreateAsyncScope();
+            return await scope.ServiceProvider.GetRequiredService<BlueMail.MailStore.RecipientResolver>().ResolveAsync($"{local}@{domain}", 0, default);
+        }
+
+        async Task<string> Rights(string sub)
+        {
+            await using var scope = stack.BlueIdApi.Services.CreateAsyncScope();
+            try
+            {
+                return (await scope.ServiceProvider.GetRequiredService<BlueMail.MailStore.PgMailStore>().OpenAsync(tenant, BlueIdKeys.Of(sub), box)).Rights.ToString();
+            }
+            catch (BlueMail.MailStore.MailboxAccessDeniedException)
+            {
+                return "denied";
+            }
+        }
+
+        using var center = stack.BlueIdClient(stack.BlueId.AdminCenterUserToken(an.Sub, tid, $"an@{domain}"));
+        async Task<(string? State, string? Url)> Center()
+        {
+            var d = (await center.GetFromJsonAsync<JsonElement>($"/blueadmin/v1/groups/{team.Id}")).GetProperty("data");
+            return (d.GetProperty("state").GetString(), d.GetProperty("url").GetString()?.Split("/mail/")[1]);
+        }
+
+        const string Member = "Read, Write, SendAs";
+        foreach (var local in new[] { "duan", "project" })
+        {
+            var r = await Resolve(local);
+            (r.Status, r.Kind, r.GroupId is not null).Should().Be((BlueMail.MailStore.RecipientStatus.Ok, "group", true), "the group's posting rules hold");
+            r.MailboxIds.Should().Equal(box);
+        }
+
+        (await Rights(an.Sub), await Rights(binh.Sub)).Should().Be((Member, "denied"));
+        (await Center()).Should().Be(("PROVISIONED", $"inbox?mailbox=duan%40{domain}"));
+
+        // Copies to the members (docs/11 M-119).
+        await Db(db => db.Groups.IgnoreQueryFilters().Where(g => g.BlueIdGroupId == team.Id).ExecuteUpdateAsync(g => g.SetProperty(x => x.CopyToMembers, true)));
+        (await Resolve("duan")).MailboxIds.Should().BeEquivalentTo([box, anBox]);
+
+        // Members, name and address follow BlueID.
+        stack.BlueId.PutGroup(team with { DisplayName = "Dự án B", Mail = $"duanb@{domain}", Members = [binh.Sub] });
+        await SyncAsync(tid);
+        (await Rights(an.Sub), await Rights(binh.Sub)).Should().Be(("denied", Member));
+        (await Resolve("duanb")).MailboxIds.Should().BeEquivalentTo([box, binhBox]);
+        (await Resolve("duan")).Status.Should().Be(BlueMail.MailStore.RecipientStatus.Unknown);
+
+        // Deleted at BlueID: closed, the mail kept; restored: the same mailbox again; deleted for good: its mail goes.
+        await using (var scope = stack.BlueIdApi.Services.CreateAsyncScope())
+        {
+            var raw = System.Text.Encoding.ASCII.GetBytes($"From: x@far.test\r\nTo: duanb@{domain}\r\nSubject: kept\r\nMessage-ID: <{Guid.NewGuid():N}@far.test>\r\n\r\nhello\r\n");
+            var facts = BlueMail.MailStore.MessageFacts.Extract(BlueMail.Mime.MimeMessage.Parse(new MemoryStream(raw)), new MemoryStream(raw));
+            await scope.ServiceProvider.GetRequiredService<BlueMail.MailStore.PgMailStore>().DeliverAsync(new BlueMail.MailStore.DeliveryRequest(tenant, new MemoryStream(raw), facts,
+                [new BlueMail.MailStore.MailboxDelivery(box, [BlueMail.Domain.Mail.SystemLabels.Inbox])], DateTimeOffset.UtcNow), default);
+        }
+
+        Task<int> Mail() => Db(db => db.Messages.IgnoreQueryFilters().CountAsync(m => m.MailboxId == box && m.ExpungedAt == null));
+        stack.BlueId.RemoveGroup(tid, team.Id);
+        await SyncAsync(tid);
+        ((await Resolve("duanb")).Status, await Rights(binh.Sub), await Mail()).Should().Be((BlueMail.MailStore.RecipientStatus.Unknown, "denied", 1));
+        (await Center()).Should().Be(("CLOSED", null));
+        stack.BlueId.PutGroup(team with { Members = [an.Sub, binh.Sub] });
+        await SyncAsync(tid);
+        (await Resolve("duan")).MailboxIds.Should().BeEquivalentTo([box, anBox, binhBox], "the choice of copies came back with it");
+        (await Rights(an.Sub), await Rights(binh.Sub), await Mail()).Should().Be((Member, Member, 1));
+        stack.BlueId.RemoveGroup(tid, team.Id);
+        await using (var scope = stack.BlueIdApi.Services.CreateAsyncScope())
+        {
+            var eraser = scope.ServiceProvider.GetRequiredService<BlueMail.Application.Features.Compliance.PersonalDataEraser>();
+            (await eraser.EraseGroupAsync(tenant, team.Id, default)).Messages.Should().Be(1);
+            (await eraser.EraseGroupAsync(tenant, team.Id, default)).Messages.Should().Be(0, "running it again changes nothing");
+        }
+
+        await SyncAsync(tid);
+        ((await Resolve("duan")).Status, await Rights(an.Sub), await Mail()).Should().Be((BlueMail.MailStore.RecipientStatus.Unknown, "denied", 0));
+    }
+
+    [Fact]
     public async Task Mail_to_a_groups_other_addresses_is_the_groups_even_where_a_catch_all_takes_the_rest()
     {
         // Contract 1.44: a group with mail may have more than one address.

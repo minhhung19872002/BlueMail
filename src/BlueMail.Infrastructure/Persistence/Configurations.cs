@@ -195,6 +195,8 @@ internal sealed class SharedMailboxConfig : IEntityTypeConfiguration<SharedMailb
         b.Property(x => x.BlueIdSub).HasMaxLength(255);
         b.HasIndex(x => x.Email).IsUnique().HasFilter(Sql.NotDeleted);
         b.HasIndex(x => x.BlueIdSub).IsUnique().HasFilter("blue_id_sub IS NOT NULL AND deleted_at IS NULL");
+        b.HasIndex(x => x.GroupId).IsUnique().HasFilter("group_id IS NOT NULL AND deleted_at IS NULL"); // one mailbox per group
+        b.HasOne<Group>().WithMany().HasForeignKey(x => x.GroupId).OnDelete(DeleteBehavior.Restrict);
     }
 
     public void Configure(EntityTypeBuilder<SharedMailboxMember> b)

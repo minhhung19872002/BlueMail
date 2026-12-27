@@ -811,3 +811,16 @@ xoá nhật ký đăng nhập cùng người bị xoá vĩnh viễn (nhật ký 
 Đề bài mục 6.4 đặt cửa sổ soạn nổi ở góc dưới. Người dùng sau đó yêu cầu "làm giống Outlook", nên khi có khung đọc đủ rộng (từ 440 × 320 px)
 thư mới và thư trả lời mở ngay trong khung đọc, nút Gửi và thanh định dạng ở trên. Các phần khác của 6.4 vẫn giữ: mở nhiều thư, thu nhỏ, toàn màn
 hình; nút "Mở ra cửa sổ riêng" đưa về cửa sổ nổi. Trang không có khung đọc và điện thoại dùng cách cũ.
+
+## D55. Hộp thư chung của nhóm cộng tác (2026-12-27)
+
+BlueID 1.84 có loại nhóm `COLLABORATION` (như nhóm Microsoft 365). Ở BlueMail nó vẫn là một nhóm thư (`identity.groups`, quy tắc ai được gửi, địa chỉ
+phụ, thành viên bên ngoài như mọi nhóm) và có thêm một hộp thư chung gắn vào (`shared_mailboxes.group_id`). Các lựa chọn:
+
+- Thư gửi tới nhóm vào hộp thư chung. Vào thêm hộp thư riêng của thành viên chỉ khi bật `copy_to_members` (mặc định tắt, như Microsoft 365).
+  Thành viên bên ngoài và người có hộp thư ở hệ thống khác không mở được hộp thư chung nên luôn nhận bản của mình.
+- Ai mở và gửi từ hộp thư chung là do thành viên của nhóm ở BlueID, không chỉnh tay được. Thư gửi với địa chỉ nhóm từ hộp thư riêng cũng được giữ
+  trong mục Đã gửi của nhóm, để người khác biết đã trả lời.
+- BlueID xoá nhóm (còn khôi phục được): khoá hộp thư, giữ thư, địa chỉ được trả lại. Khôi phục: mở lại đúng hộp thư đó. Xoá hẳn: xoá thư
+  theo cách của D40, lệnh giữ pháp lý vẫn giữ phần của nó.
+- Nhóm loại này đã chép trước bản này bị coi là danh sách phân phối; bước nâng cấp cho mỗi tổ chức đọc lại toàn bộ nhóm một lần.

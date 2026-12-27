@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text;
 using BlueMail.Application.Common;
 using BlueMail.Domain.Admin;
+using BlueMail.Domain.Identity;
 using BlueMail.Domain.Mail;
 using BlueMail.Infrastructure.Persistence;
 using MediatR;
@@ -40,6 +41,8 @@ public static class CenterReports
         // Contract 10.3 (P-MAIL-15): days in the period the person sent mail. BlueMail has no mobile app, so no `mobility` column.
         ("adoption", "PER_USER", AdoptionPeriods, [("user", "user", false), ("communication", "int", true),
             ("lastActivityDate", "date", false)]), // the last of those days (P-MAIL-26)
+        // Contract 10.6 (P-MAIL-27): mail to each collaboration group, a row also for one that got none.
+        ("groupActivity", "PER_GROUP", Periods, [("group", "group", false), ("lastActivityDate", "date", false), ("mailReceived", "int", true)]),
     ];
 
     public static IReadOnlyList<CenterReportColumnDto> Columns(string name, CultureInfo c) =>
@@ -174,6 +177,36 @@ public sealed class GetCenterReportHandler(BlueMailDbContext db) : IRequestHandl
                 break;
             }
 
+            case "groupActivity":
+            {
+                var groups = await db.Groups.AsNoTracking().Where(g => g.Type == GroupType.Collaboration && g.BlueIdGroupId != null)
+                    .Select(g => new { g.BlueIdGroupId, g.Name, g.Email, g.BlueIdAliases }).ToListAsync(ct);
+                var addresses = groups.SelectMany(g => g.BlueIdAliases.Append(g.Email)).Distinct().ToList();
+                var got = await db.MailLog.AsNoTracking()
+                    .Where(l => addresses.Contains(l.Rcpt) && l.OccurredAt >= start && l.OccurredAt < end && l.Status == MailLogStatus.Delivered && l.Direction != MailDirection.Outbound)
+                    .GroupBy(l => l.Rcpt).Select(g => new { Rcpt = g.Key, Count = g.Count(), Last = g.Max(l => l.OccurredAt) }).ToDictionaryAsync(x => x.Rcpt, ct);
+                var offset = Offset(q);
+                var take = q.All ? MaxCsvRows : q.Top;
+                var page = groups.Select(g =>
+                    {
+                        var mine = g.BlueIdAliases.Append(g.Email).Distinct().Where(got.ContainsKey).Select(a => got[a]).ToList();
+                        return new { g.BlueIdGroupId, g.Name, Count = mine.Sum(x => x.Count), Last = mine.Count == 0 ? (DateTimeOffset?)null : mine.Max(x => x.Last) };
+                    })
+                    .OrderByDescending(g => g.Count).ThenBy(g => g.BlueIdGroupId, StringComparer.Ordinal).Skip(offset).Take(take + 1).ToList();
+                if (page.Count > take)
+                {
+                    page.RemoveAt(page.Count - 1);
+                    next = q.All ? null : WriteCursor(offset + take);
+                }
+
+                rows = [.. page.Select(g => (IReadOnlyDictionary<string, object?>)new Dictionary<string, object?>
+                {
+                    ["group"] = new CenterGroupRefDto(g.BlueIdGroupId!, g.Name),
+                    ["lastActivityDate"] = g.Last is { } l ? Date(DateOnly.FromDateTime(l.UtcDateTime)) : null, ["mailReceived"] = g.Count,
+                })];
+                break;
+            }
+
             default: // mailboxUsage: now, whatever the period; people with the most mail first
             {
                 var offset = Offset(q);
@@ -243,6 +276,9 @@ public sealed class GetCenterReportHandler(BlueMailDbContext db) : IRequestHandl
 /// <summary>A person in a report (contract 10.2): BlueID's sub, the name, and the address that stands for them in CSV.</summary>
 public sealed record CenterUserRefDto(string Id, string DisplayName, string UserPrincipalName);
 
+/// <summary>A group in a report (contract 10.6): BlueID's id and the name, which stands for it in CSV.</summary>
+public sealed record CenterGroupRefDto(string Id, string DisplayName);
+
 /// <summary>Contract 10.2 CSV: UTF-8 with BOM, the first line the columns' labels, a person as their address.</summary>
 public static class CenterReportCsv
 {
@@ -256,6 +292,7 @@ public static class CenterReportCsv
             {
                 null => "",
                 CenterUserRefDto u => u.UserPrincipalName,
+                CenterGroupRefDto g => g.DisplayName,
                 IFormattable f => f.ToString(null, CultureInfo.InvariantCulture),
                 var v => v.ToString() ?? "",
             }))).Append("\r\n");

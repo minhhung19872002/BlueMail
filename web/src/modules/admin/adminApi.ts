@@ -44,7 +44,9 @@ export interface OrgUnit { id: string; name: string; parentId: string | null; us
 
 // ---- groups / shared ----
 export interface GroupMember { id: string; userId: string | null; email: string; name: string | null; role: string }
-export interface Group { id: string; email: string; name: string; description: string | null; whoCanPost: string; allowExternal: boolean; moderated: boolean; members: GroupMember[]; fromBlueId?: boolean }
+export interface Group { id: string; email: string; name: string; description: string | null; whoCanPost: string; allowExternal: boolean; moderated: boolean; members: GroupMember[]; fromBlueId?: boolean;
+  /** A BlueID collaboration group: it has a shared mailbox its members read and send from. */
+  collaboration?: boolean; copyToMembers?: boolean }
 export interface SharedMember { userId: string; email: string; canRead: boolean; canSendAs: boolean; canSendOnBehalf: boolean }
 export interface SharedMailbox { id: string; email: string; name: string; members: SharedMember[] }
 

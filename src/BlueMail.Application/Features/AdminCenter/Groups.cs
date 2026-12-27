@@ -6,6 +6,7 @@ using BlueMail.Application.Common;
 using BlueMail.Domain.Audit;
 using BlueMail.Domain.Identity;
 using BlueMail.Infrastructure.Audit;
+using BlueMail.Infrastructure.Configuration;
 using BlueMail.Infrastructure.Persistence;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
@@ -19,8 +20,14 @@ public sealed record CenterGroupContactDto(Guid Id, string DisplayName, string E
 
 /// <param name="WhoCanPost">Read only. MEMBERS or MANAGERS refuse other people outside even with <paramref name="AllowExternalSenders"/>.</param>
 /// <param name="OtherExternalMembers">Read only: outside members typed in as plain addresses in BlueMail's own console.</param>
+/// <param name="Collaboration">Read only: BlueID's type COLLABORATION, a group with a shared mailbox here (P-MAIL-27).</param>
+/// <param name="CopyToMembers">Mail to the group also goes to the members' own mailboxes; null (and not settable) for other groups, whose mail only goes there.</param>
+/// <param name="State">Read only, of a collaboration group's mailbox: PENDING (being made), PROVISIONED, CLOSED (the group was deleted, its mail is kept for a
+/// restore). Null for other groups.</param>
+/// <param name="Url">Where its members open that mailbox; null when there is nothing to open.</param>
 public sealed record CenterGroupDto(string Id, string Name, string Email, bool AllowExternalSenders, string WhoCanPost, bool Moderated,
-    IReadOnlyList<CenterGroupContactDto> Contacts, IReadOnlyList<string> OtherExternalMembers, string Etag);
+    IReadOnlyList<CenterGroupContactDto> Contacts, IReadOnlyList<string> OtherExternalMembers, bool Collaboration, bool? CopyToMembers,
+    string? State, string? Url, string Etag);
 
 /// <param name="Id">The group's id at BlueID.</param>
 public sealed record GetCenterGroupQuery(string Id) : IRequest<CenterGroupDto>;
@@ -31,17 +38,41 @@ internal static class CenterGroups
 {
     public const int MaxContacts = 500;
 
+    /// <summary>The shared mailboxes someone was let into. Those of collaboration groups are not among them: they follow the group's members.</summary>
+    public static IQueryable<SharedMailboxMember> SharedAccess(BlueMailDbContext db, Guid userId) =>
+        db.SharedMailboxMembers.Where(m => m.UserId == userId && !db.SharedMailboxes.Any(s => s.Id == m.SharedMailboxId && s.GroupId != null));
+
     public static async Task<Group> FindAsync(BlueMailDbContext db, string id, CancellationToken ct) =>
         await db.Groups.FirstOrDefaultAsync(g => g.BlueIdGroupId == id, ct) ?? throw AppException.NotFound("group_not_found");
 
-    public static async Task<CenterGroupDto> DtoAsync(BlueMailDbContext db, Group g, CancellationToken ct)
+    /// <summary>To read only: a deleted collaboration group whose mail is still kept is shown too, as CLOSED.</summary>
+    public static async Task<Group> FindToReadAsync(BlueMailDbContext db, Guid tenant, string id, CancellationToken ct) =>
+        await db.Groups.AsNoTracking().FirstOrDefaultAsync(g => g.BlueIdGroupId == id, ct)
+        ?? await db.Groups.IgnoreQueryFilters().AsNoTracking()
+            .Where(g => g.TenantId == tenant && g.BlueIdGroupId == id && g.DeletedAt != null
+                        && db.SharedMailboxes.IgnoreQueryFilters().Any(s => s.GroupId == g.Id
+                            && db.Mailboxes.IgnoreQueryFilters().Any(m => m.OwnerId == s.Id && m.LockReason == BlueId.BlueIdDirectorySync.GroupDeleted)))
+            .OrderByDescending(g => g.DeletedAt).FirstOrDefaultAsync(ct)
+        ?? throw AppException.NotFound("group_not_found");
+
+    public static async Task<CenterGroupDto> DtoAsync(BlueMailDbContext db, Group g, string webUrl, CancellationToken ct)
     {
+        string? state = null;
+        if (g.Type == GroupType.Collaboration)
+        {
+            state = g.DeletedAt is not null ? "CLOSED"
+                : await db.SharedMailboxes.AnyAsync(s => s.GroupId == g.Id && db.Mailboxes.Any(m => m.OwnerId == s.Id && m.LockedAt == null), ct) ? "PROVISIONED" : "PENDING";
+        }
+
+
         var outside = await db.GroupMembers.AsNoTracking().Where(m => m.GroupId == g.Id && m.ExternalEmail != null).Select(m => m.ExternalEmail!).ToListAsync(ct);
         var contacts = await db.OrgContacts.AsNoTracking().Where(c => outside.Contains(c.Email)).OrderBy(c => EF.Functions.Collate(c.DisplayName, NameOrder.Collation)).ThenBy(c => c.Id)
             .Select(c => new CenterGroupContactDto(c.Id, c.DisplayName, c.Email)).ToListAsync(ct);
         var others = outside.Except(contacts.Select(c => c.Email), StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
-        var etag = "\"" + Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new { g.AllowExternal, contacts = contacts.Select(c => c.Id).Order(), others })))[..20] + "\"";
-        return new CenterGroupDto(g.BlueIdGroupId!, g.Name, g.Email, g.AllowExternal, EnumNames.ToUpperSnake(g.WhoCanPost.ToString()), g.Moderated, contacts, others, etag);
+        var etag = "\"" + Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new { g.AllowExternal, g.CopyToMembers, contacts = contacts.Select(c => c.Id).Order(), others })))[..20] + "\"";
+        return new CenterGroupDto(g.BlueIdGroupId!, g.Name, g.Email, g.AllowExternal, EnumNames.ToUpperSnake(g.WhoCanPost.ToString()), g.Moderated, contacts, others,
+            g.Type == GroupType.Collaboration, g.Type == GroupType.Collaboration ? g.CopyToMembers : null,
+            state, state == "PROVISIONED" ? webUrl.TrimEnd('/') + "/mail/inbox?mailbox=" + Uri.EscapeDataString(g.Email) : null, etag);
     }
 
     /// <summary>
@@ -57,14 +88,14 @@ internal static class CenterGroups
     }
 }
 
-public sealed class GetCenterGroupHandler(BlueMailDbContext db) : IRequestHandler<GetCenterGroupQuery, CenterGroupDto>
+public sealed class GetCenterGroupHandler(BlueMailDbContext db, ICurrentUser me, BmSettings settings) : IRequestHandler<GetCenterGroupQuery, CenterGroupDto>
 {
     public async Task<CenterGroupDto> Handle(GetCenterGroupQuery q, CancellationToken ct) =>
-        await CenterGroups.DtoAsync(db, await CenterGroups.FindAsync(db, q.Id, ct), ct);
+        await CenterGroups.DtoAsync(db, await CenterGroups.FindToReadAsync(db, me.TenantId, q.Id, ct), settings.WebUrl, ct);
 }
 
-/// <summary><c>{ allowExternalSenders, contacts: [contact id] }</c>, both optional; <c>contacts</c> replaces the contacts, never the other members.</summary>
-public sealed class PatchCenterGroupHandler(BlueMailDbContext db, ICurrentUser me, AuditWriter audit) : IRequestHandler<PatchCenterGroupCommand, CenterGroupDto>
+/// <summary><c>{ allowExternalSenders, copyToMembers, contacts: [contact id] }</c>, all optional; <c>contacts</c> replaces the contacts, never the other members.</summary>
+public sealed class PatchCenterGroupHandler(BlueMailDbContext db, ICurrentUser me, AuditWriter audit, BmSettings settings) : IRequestHandler<PatchCenterGroupCommand, CenterGroupDto>
 {
     public Task<CenterGroupDto> Handle(PatchCenterGroupCommand c, CancellationToken ct) => EtagRace.GuardAsync(() => SaveAsync(c, ct));
 
@@ -77,7 +108,7 @@ public sealed class PatchCenterGroupHandler(BlueMailDbContext db, ICurrentUser m
             throw new AppException("if_match_required", HttpStatusCode.PreconditionFailed);
         }
 
-        var before = await CenterGroups.DtoAsync(db, group, ct);
+        var before = await CenterGroups.DtoAsync(db, group, settings.WebUrl, ct);
         if (!string.Equals(c.IfMatch.Trim(), before.Etag, StringComparison.Ordinal))
         {
             throw new AppException("etag_mismatch", HttpStatusCode.PreconditionFailed);
@@ -90,6 +121,7 @@ public sealed class PatchCenterGroupHandler(BlueMailDbContext db, ICurrentUser m
 
         var errors = new List<FieldError>();
         var external = group.AllowExternal;
+        var copies = group.CopyToMembers;
         List<OrgContact>? wanted = null;
         foreach (var p in c.Body.EnumerateObject())
         {
@@ -98,13 +130,16 @@ public sealed class PatchCenterGroupHandler(BlueMailDbContext db, ICurrentUser m
                 case "allowExternalSenders" when p.Value.ValueKind is JsonValueKind.True or JsonValueKind.False:
                     external = p.Value.GetBoolean();
                     break;
+                case "copyToMembers" when group.Type == GroupType.Collaboration && p.Value.ValueKind is JsonValueKind.True or JsonValueKind.False:
+                    copies = p.Value.GetBoolean();
+                    break;
                 case "contacts" when await ContactsAsync(p.Value, ct) is { } found:
                     wanted = found;
                     break;
-                case "allowExternalSenders" or "contacts":
+                case "allowExternalSenders" or "contacts" or "copyToMembers":
                     errors.Add(new FieldError(p.Name, "field_invalid"));
                     break;
-                case "id" or "name" or "email" or "whoCanPost" or "moderated" or "otherExternalMembers" or "etag":
+                case "id" or "name" or "email" or "whoCanPost" or "moderated" or "otherExternalMembers" or "collaboration" or "state" or "url" or "etag":
                     errors.Add(new FieldError(p.Name, "field_read_only"));
                     break;
                 default:
@@ -119,6 +154,7 @@ public sealed class PatchCenterGroupHandler(BlueMailDbContext db, ICurrentUser m
         }
 
         group.AllowExternal = external;
+        group.CopyToMembers = copies;
         if (wanted is not null)
         {
             var there = before.Contacts.Select(x => x.Email).ToHashSet(StringComparer.Ordinal);
@@ -129,7 +165,7 @@ public sealed class PatchCenterGroupHandler(BlueMailDbContext db, ICurrentUser m
         }
 
         await db.SaveChangesAsync(ct);
-        var after = await CenterGroups.DtoAsync(db, group, ct);
+        var after = await CenterGroups.DtoAsync(db, group, settings.WebUrl, ct);
         if (after.Etag != before.Etag)
         {
             await audit.WriteAsync(new AuditEntry("group.save", AuditResult.Success, me.TenantId, me.UserId == Guid.Empty ? null : me.UserId, me.Email, me.Ip, me.UserAgent,
@@ -140,7 +176,7 @@ public sealed class PatchCenterGroupHandler(BlueMailDbContext db, ICurrentUser m
         return after;
     }
 
-    private static string Values(CenterGroupDto g) => JsonSerializer.Serialize(new { allowExternalSenders = g.AllowExternalSenders, contacts = g.Contacts.Select(x => x.Email) });
+    private static string Values(CenterGroupDto g) => JsonSerializer.Serialize(new { allowExternalSenders = g.AllowExternalSenders, copyToMembers = g.CopyToMembers, contacts = g.Contacts.Select(x => x.Email) });
 
     private async Task<List<OrgContact>?> ContactsAsync(JsonElement value, CancellationToken ct)
     {
