@@ -3,6 +3,7 @@ import { Alert, App, Button, Input, Modal, Space, Table, Typography } from "antd
 import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import type { ThreadMessage } from "../../api/types";
+import { focusField } from "../../dialogFocus";
 import { useMe } from "../../session";
 import { useMailbox } from "../../store/mailbox";
 import { useOnce } from "../../useOnce";
@@ -164,13 +165,13 @@ function VoteTally({ request, messages, ours }: { request: ThreadMessage; messag
 }
 
 /** Compose: choose a preset or type custom choices. */
-export function CustomChoices({ open, initial, onClose, onSave }: { open: boolean; initial: string[]; onClose: () => void; onSave: (options: string[]) => void }) {
+export function CustomChoices({ initial, onClose, onSave }: { initial: string[]; onClose: () => void; onSave: (options: string[]) => void }) {
   const { t } = useTranslation();
   const [text, setText] = useState(initial.join("; "));
   const options = normalizeOptions(text.split(";"));
   return (
-    <Modal open={open} title={t("vote.custom")} onCancel={onClose} okButtonProps={{ disabled: !options }} destroyOnHidden
-      onOk={() => options && onSave(options)} afterOpenChange={(o) => { if (o) setText(initial.join("; ")); }}>
+    <Modal open title={t("vote.custom")} onCancel={onClose} okButtonProps={{ disabled: !options }} destroyOnHidden
+      onOk={() => options && onSave(options)} afterOpenChange={focusField}>
       <Input value={text} onChange={(e) => setText(e.target.value)} aria-label={t("vote.custom")} placeholder={t("vote.customPlaceholder")} />
       <Typography.Text type="secondary">{t("vote.customHint")}</Typography.Text>
     </Modal>

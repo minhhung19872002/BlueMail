@@ -614,8 +614,8 @@ function MessageOptions({ state, patch, onReplyTo }: { state: DraftState; patch:
         <Button type={selected.length > 0 ? "link" : "text"} icon={icon} aria-label={t("compose.options")} />
       </Tooltip>
     </Dropdown>
-    <CustomChoices open={custom} initial={voting ?? []} onClose={() => setCustom(false)}
-      onSave={(options) => { setCustom(false); patch({ votingOptions: options }); }} />
+    {custom && <CustomChoices initial={voting ?? []} onClose={() => setCustom(false)}
+      onSave={(options) => { setCustom(false); patch({ votingOptions: options }); }} />}
     {expiring && (
       <Modal open title={t("compose.expires.set")} onCancel={() => setExpiring(false)} footer={null} destroyOnHidden afterOpenChange={focusField}>
         <DatePicker showTime={{ format: dates.time, minuteStep: 15 }} format={dates.dateTime} aria-label={t("compose.expires.set")}

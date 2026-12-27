@@ -1,8 +1,9 @@
-import { useRef, useState } from "react";
-import { App, Button, Divider, Input, List, Modal, Select, Space, Typography, type InputRef } from "antd";
+import { useState } from "react";
+import { App, Button, Divider, Input, List, Modal, Select, Space, Typography } from "antd";
 import { ShareAltOutlined } from "@ant-design/icons";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
+import { focusField } from "../../dialogFocus";
 import { useAsk } from "../../useAsk";
 import { useOnce } from "../../useOnce";
 import { ApiError } from "../../api/client";
@@ -14,7 +15,6 @@ export function CalendarSharing() {
   const { message } = App.useApp();
   const qc = useQueryClient();
   const [open, setOpen] = useState(false);
-  const emailRef = useRef<InputRef>(null);
   const [email, setEmail] = useState("");
   const [permission, setPermission] = useState<"VIEW" | "EDIT">("VIEW");
   const shares = useQuery({ queryKey: [...calendarKeys.all, "shares"], queryFn: calendarApi.shares, enabled: open });
@@ -54,10 +54,10 @@ export function CalendarSharing() {
       {open && (
         <Modal open title={t("calendar.share.title")} onCancel={() => setOpen(false)} footer={null} destroyOnHidden
           // Focus starts in the dialog (the address to share with), so Esc closes it as in Outlook (BUG-125).
-          afterOpenChange={(o) => { if (o) emailRef.current?.focus(); }}>
+          afterOpenChange={focusField}>
           <Typography.Paragraph type="secondary">{t("calendar.share.intro")}</Typography.Paragraph>
           <Space.Compact style={{ inlineSize: "100%" }}>
-            <Input ref={emailRef} value={email} onChange={(e) => setEmail(e.target.value)} placeholder={t("calendar.share.email")} aria-label={t("calendar.share.email")}
+            <Input value={email} onChange={(e) => setEmail(e.target.value)} placeholder={t("calendar.share.email")} aria-label={t("calendar.share.email")}
               onPressEnter={() => email.trim() && void set(email.trim(), permission)} />
             <Select value={permission} onChange={setPermission} options={permissions} aria-label={t("calendar.share.permission")} style={{ minInlineSize: 120 }} />
             <Button type="primary" disabled={!email.trim()} onClick={() => void set(email.trim(), permission)}>{t("calendar.share.add")}</Button>
