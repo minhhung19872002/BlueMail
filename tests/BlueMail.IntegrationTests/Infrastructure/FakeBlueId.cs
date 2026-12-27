@@ -628,7 +628,8 @@ public sealed class FakeBlueId : IAsyncDisposable
         }
 
         var since = r.Query["deltaToken"].ToString() is { Length: > 0 } t ? long.Parse(t, System.Globalization.CultureInfo.InvariantCulture) : 0L;
-        var changes = _groups.Where(g => g.Key.Tid == tid && g.Value.Seq > since).OrderBy(g => g.Value.Seq).ToList();
+        // A first round lists what there is, and nothing of what is gone.
+        var changes = _groups.Where(g => g.Key.Tid == tid && g.Value.Seq > since && (since > 0 || g.Value.Group is not null)).OrderBy(g => g.Value.Seq).ToList();
         var items = changes.Select(c => c.Value.Group is { } g
             ? (object)new
             {

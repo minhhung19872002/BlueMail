@@ -316,6 +316,7 @@ public sealed class BlueIdDirectorySync(BlueMailDbContext db, BlueIdDirectoryMir
     {
         var full = state.GroupsDeltaToken is null;
         var seen = new Dictionary<Guid, HashSet<Guid>>(); // full round: the people each group has, to drop the others after
+        var listed = new HashSet<string>(StringComparer.Ordinal); // full round: every group BlueID has, also one that could not be taken over
         var count = 0;
         var changed = false;
         var waiting = new List<JsonElement>();
@@ -341,6 +342,7 @@ public sealed class BlueIdDirectorySync(BlueMailDbContext db, BlueIdDirectoryMir
                 state.GroupsDeltaToken = null;
                 full = true;
                 waiting.Clear();
+                listed.Clear();
                 path = "/directory/v1/groups/delta";
                 continue;
             }
@@ -351,6 +353,11 @@ public sealed class BlueIdDirectorySync(BlueMailDbContext db, BlueIdDirectoryMir
                 foreach (var g in Items(data))
                 {
                     changed |= g.TryGetProperty("membersDelta", out _) || g.TryGetProperty("@removed", out _);
+                    if (Str(g, "id") is { } groupId)
+                    {
+                        listed.Add(groupId);
+                    }
+
                     if (!await TryAsync(state, g, waiting, TakeAsync, ct))
                     {
                         waiting.Add(g.Clone());
@@ -361,6 +368,11 @@ public sealed class BlueIdDirectorySync(BlueMailDbContext db, BlueIdDirectoryMir
                 {
                     path = "/directory/v1/groups/delta?cursor=" + Uri.EscapeDataString(next);
                     continue;
+                }
+
+                if (full)
+                {
+                    await RemoveAbsentGroupsAsync(tenantId, listed, ct); // before the second try: one that waits may want the address of one gone
                 }
 
                 waiting = await AgainAsync(state, waiting, TakeAsync, ct);
@@ -428,6 +440,27 @@ public sealed class BlueIdDirectorySync(BlueMailDbContext db, BlueIdDirectoryMir
         await store.ProvisionMailboxAsync(group.TenantId, box.Id, MailboxOwnerKind.Shared, ct);
         await db.Mailboxes.IgnoreQueryFilters().Where(m => m.TenantId == group.TenantId && m.OwnerId == box.Id && m.LockReason == GroupDeleted)
             .ExecuteUpdateAsync(u => u.SetProperty(m => m.LockedAt, (DateTimeOffset?)null).SetProperty(m => m.LockReason, (string?)null), ct);
+    }
+
+    /// <summary>
+    /// A full round lists the groups BlueID has and says nothing of one deleted since the last round: its mailbox stayed open and it took
+    /// mail for ever (BUG-1042). A full round comes with every person newly listed, not only when the token is too old.
+    /// </summary>
+    private async Task RemoveAbsentGroupsAsync(Guid tenantId, HashSet<string> listed, CancellationToken ct)
+    {
+        foreach (var group in await db.Groups.IgnoreQueryFilters()
+            .Where(g => g.TenantId == tenantId && g.BlueIdGroupId != null && g.DeletedAt == null && !listed.Contains(g.BlueIdGroupId)).ToListAsync(ct))
+        {
+            await RemoveGroupAsync(group, ct);
+            log.LogInformation("BlueID group {Id} is no longer listed in a full round, treated as deleted", group.BlueIdGroupId);
+        }
+    }
+
+    private async Task RemoveGroupAsync(Group group, CancellationToken ct)
+    {
+        group.DeletedAt = DateTimeOffset.UtcNow;
+        await db.SaveChangesAsync(ct);
+        await CloseGroupMailboxAsync(group, ct);
     }
 
     /// <summary>Lock reason of a collaboration group's mailbox after the group was deleted at BlueID: its mail is kept for a restore.</summary>
@@ -584,9 +617,7 @@ public sealed class BlueIdDirectorySync(BlueMailDbContext db, BlueIdDirectoryMir
             // Deleted at BlueID, or no longer a mail group: BlueMail's group goes too.
             if (group is not null)
             {
-                group.DeletedAt = DateTimeOffset.UtcNow;
-                await db.SaveChangesAsync(ct);
-                await CloseGroupMailboxAsync(group, ct);
+                await RemoveGroupAsync(group, ct);
             }
 
             return false;

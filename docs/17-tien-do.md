@@ -20,6 +20,7 @@
 - Sau BUG-250..258: fuzz `smtp` 60 giây (seed 20261221), `imap` và `dkim` 90 giây (seed 20261222) sạch; interop DKIM với dkimpy 10/10.
 - Fuzz 17 đích × 240 giây với seed 20261221 sạch (2026-12-21, sau BUG-360..366, gồm MX đổi thứ tự feedback).
 - Fuzz 17 đích × 30 giây với seed 20261220 sạch (2026-12-20); e2e đủ bộ (trừ org-apps, migration-real) xanh ở 1366/375 px sau react-router 7.
+- BUG-1042: nhóm đã xoá ở BlueID luôn đóng ở BlueMail, cả khi BlueMail đọc lại toàn bộ danh bạ. P-MAIL-27, P-MAIL-28 đã thử thật với BlueAdmin dev.
 - BUG-1041: eDiscovery gọi đúng tên bản nháp cũ, không ghi là người dùng đã xoá.
 - BUG-1040: nhật ký ghi thất bại khi thư thông báo của BlueAdmin không tới được ai.
 - BUG-1039: chép thư chỉ có byte NUL qua IMAP không còn làm đứt kết nối.

@@ -717,6 +717,38 @@ public sealed class BlueIdDirectorySyncTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task A_group_deleted_before_a_full_round_closes_too()
+    {
+        // BUG-1042: a full round lists what there is. The group deleted since the last one was in no answer, and stayed as it was.
+        var tid = Guid.NewGuid().ToString();
+        var domain = $"g{Guid.NewGuid():N}"[..12] + ".bid.test";
+        stack.BlueId.ServeTenant(tid, "Công ty Vắng Mặt", domain);
+        var an = Person(tid, "an", domain, ["mail.standard"]);
+        stack.BlueId.PutUser(an);
+        var team = new FakeBlueId.DirectoryGroup(Guid.NewGuid().ToString(), tid, "Dự án", $"duan@{domain}", [an.Sub], "COLLABORATION");
+        var list = new FakeBlueId.DirectoryGroup(Guid.NewGuid().ToString(), tid, "Danh sách", $"danhsach@{domain}", [an.Sub]);
+        var stays = new FakeBlueId.DirectoryGroup(Guid.NewGuid().ToString(), tid, "Còn lại", $"conlai@{domain}", [an.Sub], "COLLABORATION");
+        stack.BlueId.PutGroup(team);
+        stack.BlueId.PutGroup(list);
+        stack.BlueId.PutGroup(stays);
+        await SyncAsync(tid);
+        await SyncAsync(tid);
+
+        // Another group takes the address at once, and somebody new makes the next round a full one.
+        stack.BlueId.RemoveGroup(tid, team.Id);
+        stack.BlueId.RemoveGroup(tid, list.Id);
+        stack.BlueId.PutGroup(new FakeBlueId.DirectoryGroup(Guid.NewGuid().ToString(), tid, "Dự án mới", $"duan@{domain}", [], "COLLABORATION"));
+        var binh = Person(tid, "binh", domain, ["mail.standard"]);
+        stack.BlueId.PutUser(binh);
+        await SyncAsync(tid);
+
+        (await Db(db => db.Groups.IgnoreQueryFilters().Where(g => g.TenantId == BlueIdKeys.Of(tid) && g.DeletedAt == null).Select(g => g.Name).ToListAsync()))
+            .Should().BeEquivalentTo(["Còn lại", "Dự án mới"]);
+        (await Db(db => db.SharedMailboxMembers.IgnoreQueryFilters().Where(m => m.UserId == BlueIdKeys.Of(an.Sub) && m.DeletedAt == null)
+            .Join(db.SharedMailboxes.IgnoreQueryFilters(), m => m.SharedMailboxId, s => s.Id, (m, s) => s.Email).ToListAsync())).Should().Equal($"conlai@{domain}");
+    }
+
+    [Fact]
     public async Task Mail_to_a_groups_other_addresses_is_the_groups_even_where_a_catch_all_takes_the_rest()
     {
         // Contract 1.44: a group with mail may have more than one address.
