@@ -20,6 +20,7 @@
 - Sau BUG-250..258: fuzz `smtp` 60 giây (seed 20261221), `imap` và `dkim` 90 giây (seed 20261222) sạch; interop DKIM với dkimpy 10/10.
 - Fuzz 17 đích × 240 giây với seed 20261221 sạch (2026-12-21, sau BUG-360..366, gồm MX đổi thứ tự feedback).
 - Fuzz 17 đích × 30 giây với seed 20261220 sạch (2026-12-20); e2e đủ bộ (trừ org-apps, migration-real) xanh ở 1366/375 px sau react-router 7.
+- BUG-1045: hộp thư dùng chung và phòng tạo ở BlueAdmin có ngay sau vài giây, không còn hiện là người chưa có giấy phép.
 - BUG-1044: hộp thoại mới mở không còn giật con trỏ khỏi ô người dùng đã bấm vào.
 - BUG-1043: đăng nhập lúc BlueID tạm ngưng, bị huỷ hoặc từ trang cũ hiện một trang có nút Thử lại, không còn JSON thô.
 - BUG-1042: nhóm đã xoá ở BlueID luôn đóng ở BlueMail, cả khi BlueMail đọc lại toàn bộ danh bạ. P-MAIL-27, P-MAIL-28 đã thử thật với BlueAdmin dev.

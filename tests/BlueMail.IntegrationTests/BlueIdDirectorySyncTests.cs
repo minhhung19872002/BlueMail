@@ -436,6 +436,61 @@ public sealed class BlueIdDirectorySyncTests(StackFixture stack)
         (await Db(db => db.Mailboxes.IgnoreQueryFilters().CountAsync(m => m.OwnerId == box.Id && m.LockedAt == null))).Should().Be(1);
     }
 
+    [Theory] // BUG-1045: the event made a person without a licence of it, and the mailbox waited for the periodic sync
+    [InlineData("SHARED_MAILBOX")]
+    [InlineData("ROOM")]
+    [InlineData("EQUIPMENT")]
+    public async Task A_resource_account_made_at_BlueID_is_never_a_person_and_is_there_soon_after_its_event(string kind)
+    {
+        var tid = Guid.NewGuid().ToString();
+        var domain = $"e{Guid.NewGuid():N}"[..12] + ".bid.test";
+        stack.BlueId.ServeTenant(tid, "Công ty Sự Kiện", domain);
+        await SyncAsync(tid);
+        var account = new FakeBlueId.DirectoryUser(Guid.NewGuid().ToString(), tid, $"hotro@{domain}", "Hỗ trợ", [], AccountType: "RESOURCE",
+            Resource: new FakeBlueId.DirectoryResource(kind, 8, "Tầng 2"));
+        stack.BlueId.PutUser(account);
+
+        await stack.PushBlueIdEventAsync(stack.BlueId.Set("user.created", "user", account.Sub, tid,
+            new { upn = account.Email, mail = account.Email, displayName = account.DisplayName, accountType = "resource", source = "local", resourceKind = kind.ToLowerInvariant() }));
+
+        var id = BlueIdKeys.Of(account.Sub);
+        (await Db(db => db.Users.IgnoreQueryFilters().AnyAsync(u => u.Id == id))).Should().BeFalse("a resource account is not a person");
+        if (kind == "EQUIPMENT")
+        {
+            return; // BlueMail has no use for it
+        }
+
+        // The sync queued by the event brings it, with what the event does not say (a room's capacity and place).
+        Task<bool> There() => kind == "ROOM"
+            ? Db(db => db.Rooms.IgnoreQueryFilters().AnyAsync(r => r.BlueIdSub == account.Sub && r.Capacity == 8 && r.Location == "Tầng 2"))
+            : Db(db => db.Mailboxes.IgnoreQueryFilters().AnyAsync(m => m.OwnerId == id && m.OwnerKind == BlueMail.Domain.Mail.MailboxOwnerKind.Shared && m.LockedAt == null));
+        for (var i = 0; i < 60 && !await There(); i++)
+        {
+            await Task.Delay(500);
+        }
+
+        (await There()).Should().BeTrue("nobody waits for the periodic sync");
+    }
+
+    [Theory]
+    [InlineData("ROOM")]
+    [InlineData("EQUIPMENT")]
+    public async Task A_room_or_equipment_copied_as_a_person_before_is_set_aside(string kind)
+    {
+        var tid = Guid.NewGuid().ToString();
+        var domain = $"q{Guid.NewGuid():N}"[..12] + ".bid.test";
+        stack.BlueId.ServeTenant(tid, "Công ty Thiết Bị", domain);
+        var projector = Person(tid, "maychieu", domain, []);
+        stack.BlueId.PutUser(projector);
+        await SyncAsync(tid);
+
+        stack.BlueId.PutUser(projector with { AccountType = "RESOURCE", Resource = new FakeBlueId.DirectoryResource(kind) });
+        await SyncAsync(tid);
+
+        (await Db(db => db.Users.IgnoreQueryFilters().Where(u => u.Id == BlueIdKeys.Of(projector.Sub)).Select(u => u.DeletedAt).SingleAsync()))
+            .Should().NotBeNull("a room or a projector is not a person (BUG-1045)");
+    }
+
     [Fact]
     public async Task A_person_BlueID_turns_into_a_shared_mailbox_keeps_the_mail_for_the_owner()
     {

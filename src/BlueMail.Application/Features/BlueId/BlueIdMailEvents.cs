@@ -109,6 +109,14 @@ public sealed class BlueIdMailEvents(BlueMailDbContext db, BlueIdDirectoryMirror
             return; // guests are served by their home organisation (D52)
         }
 
+        if (string.Equals(Str(e.Payload, "accountType"), "resource", StringComparison.OrdinalIgnoreCase))
+        {
+            // A shared mailbox, room or equipment is not a person (BUG-1045). The event leaves out what a room has (capacity, place), so the
+            // directory delta makes it, now rather than at the next periodic round.
+            jobs.Enqueue<Jobs.PeriodicJobs>(j => j.SyncBlueIdTenantAsync(e.TenantId, CancellationToken.None));
+            return;
+        }
+
         await mirror.EnsureUserAsync(new BlueIdPerson(e.SubjectId, e.TenantId, mail, Str(e.Payload, "displayName") ?? mail, null, null, HasMailLicense: false), ct);
     }
 

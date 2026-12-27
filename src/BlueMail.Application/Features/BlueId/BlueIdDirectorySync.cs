@@ -814,6 +814,12 @@ public sealed class BlueIdDirectorySync(BlueMailDbContext db, BlueIdDirectoryMir
             var kind = hasResource ? Str(r, "kind") : null;
             int? capacity = hasResource && r.TryGetProperty("capacity", out var c) && c.ValueKind == JsonValueKind.Number && c.TryGetInt32(out var n) ? n : null;
             var location = hasResource ? Str(r, "location") : null;
+            if (kind != "SHARED_MAILBOX")
+            {
+                // A copy made as a person (BUG-1045) hides the room and stays in the address book; a shared mailbox takes its copy over itself.
+                await SetAsideAsync(tenantId, [userId], ct);
+            }
+
             return kind is not null && await mirror.EnsureResourceAsync(tid, sub, kind, email, Str(u, "displayName") ?? email, capacity, location, enabled, ct,
                        Str(u, "managerId"))
                 ? Applied.Person
