@@ -20,6 +20,7 @@
 - Sau BUG-250..258: fuzz `smtp` 60 giây (seed 20261221), `imap` và `dkim` 90 giây (seed 20261222) sạch; interop DKIM với dkimpy 10/10.
 - Fuzz 17 đích × 240 giây với seed 20261221 sạch (2026-12-21, sau BUG-360..366, gồm MX đổi thứ tự feedback).
 - Fuzz 17 đích × 30 giây với seed 20261220 sạch (2026-12-20); e2e đủ bộ (trừ org-apps, migration-real) xanh ở 1366/375 px sau react-router 7.
+- BUG-1034: nút trong dải thông báo trên điện thoại cao đủ để chạm.
 - BUG-1033: phục hồi từ bản sao lưu báo cho chương trình thư và bản ngoại tuyến đánh số lại từ đầu, không hiện nhầm thư.
 - P-MAIL-28: câu hỏi "có muốn giới thiệu BlueMail không" (0–10), nhiều nhất 90 ngày một lần, tổ chức tắt được; BlueAdmin chỉ đọc số đếm (docs/15).
 - P-MAIL-27: nhóm cộng tác của BlueID 1.84 có hộp thư chung, thành viên đọc và gửi; tuỳ chọn gửi bản sao cho từng người; báo cáo theo nhóm cho BlueAdmin (docs/00 D55, docs/15).

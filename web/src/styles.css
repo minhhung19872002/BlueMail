@@ -210,7 +210,7 @@ body { background: var(--bm-bg); color: var(--bm-text); }
   .bm-banner .ant-alert-action { flex-basis: 100%; margin-inline-start: 0; margin-block-start: 8px; }
   /* "Always show images from this sender" in the largest text size, and a long label over a message, take two lines. */
   .bm-banner .ant-space, .bm-banner .ant-space-item { max-inline-size: 100%; }
-  .bm-banner .ant-btn { white-space: normal; block-size: auto; max-inline-size: 100%; }
+  .bm-banner .ant-btn { white-space: normal; block-size: auto; min-block-size: 40px; max-inline-size: 100%; }
   .bm-thread-head .ant-tag { white-space: normal; max-inline-size: 100%; }
   /* The time goes under the sender: beside it, in the largest text size, one letter of the name was left. */
   .bm-msg-head { flex-wrap: wrap; row-gap: 0; }
