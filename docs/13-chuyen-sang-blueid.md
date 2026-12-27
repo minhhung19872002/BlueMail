@@ -218,6 +218,7 @@ R5 ✅ (mục 3.4, đã dùng ở B1); R6 ✅ BlueID BUG-122 (BlueMail vẫn dù
   `mta.outbound_recipients.return_told_at` ghi đã báo; 404 `mail_not_found` và 400 coi là xong, còn lại (404 không mã, 401/403, 429, 5xx, mất
   mạng) chờ lượt sau, tối đa 30 ngày. Bản thật cần: BlueID 1.82, phạm vi `internal.mail.returns` cho ứng dụng BlueMail, rồi đặt biến trên.
   Mã: `BlueIdMailReturns`; phép thử: `BlueIdMailReturnTests`.
+  Thử với BlueID dev thật (2026-12-27, hợp đồng 1.86): lời mời khách tới địa chỉ không có, nơi nhận trả 550 5.1.1, BlueID nhận báo cáo (204).
 
 ## 7. Rủi ro
 - Web dev với BlueID: `web/public/config.json` thêm `"auth": "bff"` (không commit), vite chuyển `/signin*`, `/signout*` tới API.
