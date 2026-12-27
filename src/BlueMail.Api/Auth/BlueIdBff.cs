@@ -111,6 +111,14 @@ internal static class BlueIdBff
                     ctx.TokenEndpointRequest.RedirectUri = settings.WebUrl + "/signin-oidc";
                 };
                 o.Events.OnTicketReceived = RecordSignInAsync;
+                o.Events.OnRemoteFailure = async ctx =>
+                {
+                    ctx.HandleResponse();
+                    Log(ctx.HttpContext).LogWarning(ctx.Failure, "A sign-in through BlueID did not finish");
+                    await (SignInPage.IsAway(ctx.Failure, ctx.HttpContext)
+                        ? SignInPage.UnavailableAsync(ctx.HttpContext, ctx.Properties)
+                        : SignInPage.UnfinishedAsync(ctx.HttpContext, ctx.Properties));
+                };
                 o.Events.OnRedirectToIdentityProviderForSignOut = ctx =>
                 {
                     ctx.ProtocolMessage.PostLogoutRedirectUri = settings.WebUrl + "/signout-callback-oidc";
@@ -125,7 +133,7 @@ internal static class BlueIdBff
     public static void Map(WebApplication app, BmSettings settings)
     {
         // /signin?returnTo=/mail/inbox[&claims=<base64url from WWW-Authenticate>] after a 401 (contract 7.6).
-        app.MapGet("/signin", (string? returnTo, string? claims, [Microsoft.AspNetCore.Mvc.FromQuery(Name = "ui_locales")] string? uiLocales) =>
+        app.MapGet("/signin", async (HttpContext http, string? returnTo, string? claims, [Microsoft.AspNetCore.Mvc.FromQuery(Name = "ui_locales")] string? uiLocales) =>
         {
             var props = new AuthenticationProperties { RedirectUri = LocalPath(returnTo) };
             if (claims is { Length: > 0 and < 2048 })
@@ -139,7 +147,15 @@ internal static class BlueIdBff
                 props.Items["ui_locales"] = uiLocales;
             }
 
-            return Results.Challenge(props, [OidcScheme]);
+            try
+            {
+                await http.ChallengeAsync(OidcScheme, props);
+            }
+            catch (Exception e) when (!http.Response.HasStarted && SignInPage.IsAway(e, http))
+            {
+                Log(http).LogWarning(e, "BlueID could not start a sign-in now");
+                await SignInPage.UnavailableAsync(http, props);
+            }
         }).AllowAnonymous();
         // A GET (the app navigates to it) with a SameSite=Lax cookie: a page of another site, or of another app of the same site, that
         // sent the browser here ended the session and BlueID's (BUG-355). Browsers say where a navigation came from; only the app's
@@ -150,6 +166,8 @@ internal static class BlueIdBff
         // A logout token is a few KB; the form of anyone calling here is not read past that (BUG-290).
         app.MapPost("/blueid/backchannel-logout", BackchannelLogoutAsync).AllowAnonymous().DisableAntiforgery();
     }
+
+    private static ILogger Log(HttpContext http) => http.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(BlueIdBff));
 
     /// <summary>
     /// Only paths of this site, never another origin (no open redirect): a path or "/". Browsers drop tabs and line breaks from a URL and read a backslash as "/", so a value with control

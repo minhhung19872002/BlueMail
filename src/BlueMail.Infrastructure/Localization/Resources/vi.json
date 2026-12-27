@@ -31,6 +31,8 @@
   "error.too_long": "Giá trị quá dài.",
   "error.too_many": "Quá nhiều mục trong một yêu cầu.",
   "error.signin_unavailable": "Đăng nhập tạm thời chưa sẵn sàng. Vui lòng thử lại sau giây lát.",
+  "signin.unfinished": "Chưa đăng nhập xong: đã huỷ, quá lâu hoặc từ một trang cũ. Vui lòng đăng nhập lại.",
+  "signin.retry": "Thử lại",
   "error.offline_disabled": "Tổ chức của bạn đã tắt đọc thư ngoại tuyến.",
   "error.unauthenticated": "Vui lòng đăng nhập.",
   "error.use_delete_endpoint": "Hãy dùng thao tác xoá để xoá người dùng.",

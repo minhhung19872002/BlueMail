@@ -225,7 +225,8 @@ public sealed class BlueIdWebSessionTests(StackFixture stack)
                 away.Headers.TryGetValues("Set-Cookie", out var cleared).Should().BeFalse("the session cookie stays: {0}", string.Join(" | ", cleared ?? []));
 
                 var before = stack.BlueId.Refreshes;
-                (await web.GetAsync("/api/v1/me")).StatusCode.Should().Be(HttpStatusCode.OK, "back as soon as BlueID answers, no new sign-in");
+                var again = await web.GetAsync("/api/v1/me");
+                again.StatusCode.Should().Be(HttpStatusCode.OK, "back as soon as BlueID answers, no new sign-in: {0} {1}", again.Headers.WwwAuthenticate, await again.Content.ReadAsStringAsync());
                 (stack.BlueId.Refreshes - before).Should().Be(1);
             }
         }
@@ -234,6 +235,74 @@ public sealed class BlueIdWebSessionTests(StackFixture stack)
             stack.BlueId.AccessTokenSeconds = 900;
             stack.BlueId.RefreshDown = false;
         }
+    }
+
+    [Fact]
+    public async Task Sign_in_while_blueid_is_away_shows_a_page_with_a_way_to_try_again()
+    {
+        // BUG-1043: the browser opens these addresses itself and showed the raw JSON of an "internal_error".
+        using var web = stack.BlueIdApi.CreateClient(new WebApplicationFactoryClientOptions
+        {
+            AllowAutoRedirect = false, HandleCookies = true, BaseAddress = new Uri("https://localhost"),
+        });
+        const string start = "/signin?returnTo=%2Fmail%2Finbox%3Fq%3D%22%3E%3Cb%3E&ui_locales=vi";
+        var retry = "href=\"/signin?returnTo=%2Fmail%2Finbox%3Fq%3D%22%3E%3Cb%3E&amp;ui_locales=vi\"";
+        stack.BlueId.SignInDown = true;
+        try
+        {
+            var away = await web.GetAsync(start);
+            away.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
+            away.Content.Headers.ContentType!.MediaType.Should().Be("text/html");
+            away.Headers.CacheControl!.NoStore.Should().BeTrue();
+            var page = await away.Content.ReadAsStringAsync();
+            page.Should().Contain("lang=\"vi\"").And.Contain("Vui lòng thử lại").And.Contain(retry);
+
+            // BlueID goes away between its sign-in page and the code exchange.
+            stack.BlueId.SignInDown = false;
+            var sub = Guid.NewGuid().ToString();
+            stack.BlueId.NextSignIn = new FakeBlueId.Person(sub, Guid.NewGuid().ToString(), $"away-{sub[..6]}@acme-bid.test", [], ["mail.standard"]);
+            var toBlueId = await web.GetAsync(start);
+            toBlueId.StatusCode.Should().Be(HttpStatusCode.Redirect);
+            using var blueId = new HttpClient(stack.BlueId.Handler, disposeHandler: false) { BaseAddress = new Uri(FakeBlueId.Issuer) };
+            await blueId.GetAsync(toBlueId.Headers.Location!.PathAndQuery);
+            stack.BlueId.SignInDown = true;
+            using var answer = new FormUrlEncodedContent(stack.BlueId.LastFormPost);
+            var back = await web.PostAsync("/signin-oidc", answer);
+            back.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
+            (await back.Content.ReadAsStringAsync()).Should().Contain("Vui lòng thử lại").And.Contain(retry);
+        }
+        finally
+        {
+            stack.BlueId.SignInDown = false;
+        }
+    }
+
+    [Fact]
+    public async Task A_sign_in_that_did_not_finish_shows_a_page_with_a_way_to_try_again()
+    {
+        using var web = stack.BlueIdApi.CreateClient(new WebApplicationFactoryClientOptions
+        {
+            AllowAutoRedirect = false, HandleCookies = true, BaseAddress = new Uri("https://localhost"),
+        });
+
+        // Cancelled at BlueID.
+        var toBlueId = await web.GetAsync("/signin?returnTo=%2Fcalendar&ui_locales=vi");
+        using var blueId = new HttpClient(stack.BlueId.Handler, disposeHandler: false) { BaseAddress = new Uri(FakeBlueId.Issuer) };
+        await blueId.GetAsync(toBlueId.Headers.Location!.PathAndQuery);
+        using var cancelled = new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["error"] = "access_denied", ["state"] = stack.BlueId.LastAuthorize["state"], ["iss"] = FakeBlueId.Issuer,
+        });
+        var refused = await web.PostAsync("/signin-oidc", cancelled);
+        refused.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await refused.Content.ReadAsStringAsync()).Should().Contain("Chưa đăng nhập xong").And.Contain("href=\"/signin?returnTo=%2Fcalendar&amp;ui_locales=vi\"");
+
+        // An old page: nothing says where it was going, or in which language.
+        using var old = new FormUrlEncodedContent(new Dictionary<string, string> { ["code"] = "x", ["state"] = "old" });
+        var stale = await web.PostAsync("/signin-oidc", old);
+        stale.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        stale.Content.Headers.ContentType!.MediaType.Should().Be("text/html");
+        (await stale.Content.ReadAsStringAsync()).Should().Contain("href=\"/signin?returnTo=%2F\"");
     }
 
     [Fact]

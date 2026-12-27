@@ -31,6 +31,8 @@
   "error.too_long": "The value is too long.",
   "error.too_many": "Too many items in one request.",
   "error.signin_unavailable": "Sign-in is briefly unavailable. Please try again in a moment.",
+  "signin.unfinished": "The sign-in did not finish: it was cancelled, took too long or came from an old page. Please sign in again.",
+  "signin.retry": "Try again",
   "error.offline_disabled": "Your organisation has turned off offline mail.",
   "error.unauthenticated": "Please sign in.",
   "error.use_delete_endpoint": "Use the delete action to delete a user.",

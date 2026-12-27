@@ -27,6 +27,7 @@ public sealed class FakeBlueId : IAsyncDisposable
 
     public FakeBlueId()
     {
+        _ = _key.ExportParameters(false); // .NET makes the key at its first use, and threads that meet there each get another one
         var builder = WebApplication.CreateBuilder();
         builder.WebHost.UseTestServer();
         _app = builder.Build();
@@ -37,9 +38,11 @@ public sealed class FakeBlueId : IAsyncDisposable
             token_endpoint = Issuer + "connect/token",
             authorization_endpoint = Issuer + "connect/authorize",
             end_session_endpoint = Issuer + "connect/logout",
+            pushed_authorization_request_endpoint = Issuer + "connect/par",
             id_token_signing_alg_values_supported = new[] { "RS256", "ES256" },
         }));
         _app.MapGet("/connect/authorize", Authorize);
+        _app.MapPost("/connect/par", PushAuthorizationAsync);
         _app.MapPost("/connect/token", TokenAsync);
         _app.MapPost("/internal/v1/app-passwords/verify", VerifyAppPasswordAsync);
         _app.MapGet("/internal/v1/users/by-address", ByAddress);
@@ -219,8 +222,31 @@ public sealed class FakeBlueId : IAsyncDisposable
     private readonly ConcurrentDictionary<string, (Person Who, string Sid)> _refresh = new();
     private int _refreshes;
 
+    /// <summary>BlueID is restarting: its proxy answers the pushed authorization request and the code exchange with a 502 page.</summary>
+    public bool SignInDown { get; set; }
+
+    private readonly ConcurrentDictionary<string, Dictionary<string, Microsoft.Extensions.Primitives.StringValues>> _pushed = new();
+
+    /// <summary>RFC 9126, as the real BlueID: the browser only carries the request_uri.</summary>
+    private async Task<IResult> PushAuthorizationAsync(HttpRequest r)
+    {
+        if (SignInDown)
+        {
+            return Results.Text("<html>502 Bad Gateway</html>", "text/html", statusCode: 502);
+        }
+
+        var uri = "urn:ietf:params:oauth:request_uri:" + Guid.NewGuid().ToString("N");
+        _pushed[uri] = (await r.ReadFormAsync()).ToDictionary(x => x.Key, x => x.Value);
+        return Results.Json(new { request_uri = uri, expires_in = 60 }, statusCode: 201);
+    }
+
     private IResult Authorize(HttpRequest r)
     {
+        if (_pushed.TryRemove(r.Query["request_uri"].ToString(), out var pushed))
+        {
+            r.Query = new QueryCollection(pushed);
+        }
+
         LastAuthorize = r.Query.ToDictionary(q => q.Key, q => q.Value.ToString());
         if (NextSignIn is not { } who || r.Query["code_challenge_method"] != "S256" || string.IsNullOrEmpty(r.Query["resource"]))
         {
@@ -251,6 +277,11 @@ public sealed class FakeBlueId : IAsyncDisposable
     private async Task<IResult> TokenAsync(HttpRequest r)
     {
         var f = await r.ReadFormAsync();
+        if (SignInDown && f["grant_type"] == "authorization_code")
+        {
+            return Results.Text("<html>502 Bad Gateway</html>", "text/html", statusCode: 502);
+        }
+
         if (RefreshDown && f["grant_type"] == "refresh_token")
         {
             return Results.Json(new { error = "temporarily_unavailable" }, statusCode: 503);
