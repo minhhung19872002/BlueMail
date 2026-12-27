@@ -12,6 +12,9 @@
 - BlueID (phiên BlueID, 2026-12-16): ứng dụng `bluemail` đã đăng ký; tenant nền tảng có tên miền `mail.bluestar.com.vn` (dịch vụ email,
   **chưa xác minh**: cần TXT `mail` = `blueid-verify=…`, giá trị ở trang Tên miền của BlueID), 10 chỗ `mail.standard`, `admin@bluestar.com.vn` có Mail.Admin + MAIL_ADMIN.
 - Cập nhật lên `a6f96ff` (BUG-237) cùng ngày bằng `bluemail.sh up`.
+- **Cập nhật lên `36bd28d2` (đến BUG-1027) ngày 2026-12-27**, chủ sản phẩm đồng ý. Sao lưu ngay trước đó: `~/bluemail-backups/nightly/20261226T235846Z`
+  (đọc lại được, 14 đối tượng S3). Ba bước nâng cấp đã chạy (`ScrubExpungedMessagesRest`, `LabelChangesAddedIndex`, `OutboundReturnTold`);
+  mọi dịch vụ khoẻ, web và `/health` trả 200, vẫn đủ 9 thư. Bản trước: `9c450e2`. `BM_BLUEID_MAIL_SENDERS` để trống (báo thư BlueID bị trả lại: tắt).
 
 Kế hoạch chuẩn bị (2026-12-06). Chủ sản phẩm chọn hai bước:
 

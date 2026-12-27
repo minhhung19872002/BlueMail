@@ -3,7 +3,7 @@
 Đọc trước: `CLAUDE.md`, `docs/08-so-loi.md` (sổ lỗi), `docs/17-tien-do.md` (tiến độ và các việc thiết kế còn mở).
 
 ## Trạng thái
-- **Production:** mã đến BUG-757 (`9c450e2`), triển khai ngày 2026-12-26. Mọi thứ sau đó **chưa triển khai**.
+- **Production:** mã đến BUG-1027 (`36bd28d2`), triển khai ngày 2026-12-27 (docs/14).
 - **`main`:** BUG-758 đến BUG-1013: web và toàn bộ phần sửa máy chủ (danh sách ở `docs/18-sua-may-chu-cloud.md`). Chủ dự án quyết định gộp phần máy chủ
   **trước khi kiểm với gói `BlueID.AspNetCore` thật**: làm xong các bước 1 đến 3 ở mục "Việc tiếp theo" rồi mới triển khai. Số lỗi kế tiếp: BUG-1014.
 - `wip/cloud-mail-libs` và `wip/cloud-handoff`: đã nằm trong `main`; không dùng nữa.
@@ -26,8 +26,8 @@ Máy cloud không có `GITHUB_PACKAGES_TOKEN`. Phần máy chủ build và thử
 
 ## Việc tiếp theo, trên máy có BlueID dev
 **Bước 1 đến 3 đã xong ngày 2026-12-27** (commit `36bd28d2`, gói BlueID và BlueID dev thật): đơn vị 2025/2025, tích hợp 649/649, interop 68/68, phase 3, 6, 7, 11, 12 đạt (imaptest 0/460),
-e2e đủ bộ chạy trước BUG-1025..1027: 188 đạt, 64 bỏ qua, 2 đỏ; hai phép đỏ và các phép lịch đã chạy lại đạt. Chưa chạy ở đâu: Drive, Office, BlueAdmin thật, chuyển thư thật (P10-18).
-Còn bước 4 và 5: chờ Hung quyết. Giờ có **ba** bước nâng cấp mới (thêm `OutboundReturnTold`).
+e2e đủ bộ chạy trước BUG-1025..1027: 188 đạt, 64 bỏ qua, 2 đỏ; hai phép đỏ và các phép lịch đã chạy lại đạt. Ô ứng dụng với BlueAdmin dev thật: đạt. Chưa chạy ở đâu: Drive, Office, chuyển thư thật (P10-18).
+Đã triển khai cùng ngày, sau khi Hung đồng ý (docs/14).
 
 1. Trên `main`, đặt `GITHUB_PACKAGES_TOKEN`, build, chạy đủ bộ đơn vị và tích hợp với gói thật.
 2. Build lại các container mail, rồi `sh scripts/dev-phase11-check.sh` (imaptest phải giữ 0/460), `dev-phase3`, `6`, `7`, `12`, rồi bộ interop.
