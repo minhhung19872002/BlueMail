@@ -151,7 +151,7 @@ test("Contact groups: new group, add a contact to it, filter by it, delete it", 
   await signIn(page, "minh.jensen@bluemail.test", "/contacts");
   // Leftovers of a failed run: groups and members named by this test.
   for (const g of await call<{ id: string; name: string }[]>(page, "GET", "/api/v1/contacts/groups"))
-    if (/^Nhóm [0-9a-z]{1,6}$/.test(g.name)) await call(page, "DELETE", `/api/v1/contacts/groups/${g.id}`);
+    if (/^(Nhóm|Trộn thư) [0-9a-z]{1,6}$/.test(g.name)) await call(page, "DELETE", `/api/v1/contacts/groups/${g.id}`);
   const stale = (await call<{ items: { id: string; displayName: string }[] }>(page, "GET", `/api/v1/contacts?q=${encodeURIComponent("Thành viên")}`)).items
     .filter((c) => /^Thành viên [0-9a-z]{1,6}$/.test(c.displayName));
   if (stale.length) await call(page, "POST", "/api/v1/contacts/delete", { ids: stale.map((c) => c.id) });
@@ -186,6 +186,8 @@ test("Contact groups: new group, add a contact to it, filter by it, delete it", 
     }).toPass({ timeout: 20_000 });
     await groupOption.click();
     await expectNoHorizontalScroll(page);
+    await dialog.locator(".ant-modal-title").click(); // the menu stays open for more groups, and a long one covers the buttons
+    await expect(groupOption).toBeHidden();
     const saved = page.waitForResponse((r) => new URL(r.url()).pathname === `/api/v1/contacts/${contactId}` && r.request().method() === "PUT");
     await dialog.locator(".ant-modal-footer .ant-btn-primary").click();
     expect((await saved).request().postDataJSON().groupIds).toEqual([made!.id]);

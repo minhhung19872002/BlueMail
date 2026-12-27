@@ -39,7 +39,7 @@ test("offline mail: read, search, act and write without a connection; sent when 
   await page.getByRole("switch", { name: "Dùng thư ngoại tuyến trên thiết bị này" }).click();
   await page.getByRole("combobox", { name: "Lưu thư" }).click({ force: true });
   await page.getByTitle("7 ngày gần nhất").click();
-  await expect(page.locator(".bm-offline-status")).toContainText(/hội thoại trên thiết bị/, { timeout: 60_000 });
+  await expect(page.locator(".bm-offline-status")).toContainText(/(^|\D)[1-9][\d.]* hội thoại trên thiết bị/, { timeout: 60_000 }); // "0" while the copy is made anew for 7 days
   const before = await copySize(page);
   expect(before.threads).toBeGreaterThan(0);
   expect(before.key).toBe(true);
