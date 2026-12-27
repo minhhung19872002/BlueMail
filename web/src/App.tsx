@@ -14,7 +14,7 @@ import { directionOf, pickLanguage } from "./i18n";
 import { antdTheme, applyCssVariables, type Mode } from "./theme/tokens";
 import { useUi } from "./store/ui";
 import { MeContext } from "./session";
-import { startWeekOn } from "./picker";
+import { dayHalfCells, startWeekOn, writeDayHalves } from "./picker";
 import { AppShell } from "./layout/AppShell";
 import { ProfileFailure } from "./layout/ProfileFailure";
 import { FocusReturn } from "./layout/FocusReturn";
@@ -39,7 +39,8 @@ const ConfidentialPage = lazy(() => import("./modules/mail/ConfidentialPage").th
 
 // Vite may hand over the CommonJS build of antd/locale wrapped in { default } (seen: dialogs in English for vi).
 const unwrap = (m: Locale): Locale => (m as Locale & { default?: Locale }).default ?? m;
-const antdLocales = { en: unwrap(enUS), vi: unwrap(viVN) } as const;
+const withDayHalves = (l: Locale): Locale => ({ ...l, DatePicker: l.DatePicker && { ...l.DatePicker, lang: { ...l.DatePicker.lang, ...dayHalfCells } } });
+const antdLocales = { en: withDayHalves(unwrap(enUS)), vi: withDayHalves(unwrap(viVN)) } as const;
 
 function useSystemDark(): boolean {
   const query = "(prefers-color-scheme: dark)";
@@ -61,6 +62,7 @@ function Authenticated() {
     if (!me.data) return;
     void i18n.changeLanguage(pickLanguage([me.data.locale]));
     startWeekOn(me.data.weekStart ?? 1);
+    writeDayHalves(me.data.locale);
   }, [me.data, i18n]);
 
   if (me.isPending) return <Spin fullscreen />;

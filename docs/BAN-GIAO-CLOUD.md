@@ -50,7 +50,7 @@ e2e đủ bộ chạy trước BUG-1025..1027: 188 đạt, 64 bỏ qua, 2 đỏ;
 - **IMAP:** khi thử tải nặng, máy khách đứng 16 đến 28 giây (Dovecot cũng vậy). APPEND báo "BAD Message literal expected" với hai thư mẫu lạ; chưa rõ vì sao.
 - **Lịch:** đã sửa (BUG-1026, BUG-1027).
 - **Khác:** chia sẻ lịch, danh bạ cho người đã bị xoá vĩnh viễn vẫn còn. eDiscovery ghi "người dùng đã xoá" cho bản nháp cũ bị thay.
-- **Web:** tiếng Việt với giờ 12 tiếng, ô ngày hiện AM/PM còn trang hiện SA/CH. Khoảng 220 nút chưa được bấm thử khi lưu lỗi hoặc mất mạng.
+- **Web:** khoảng 220 nút chưa được bấm thử khi lưu lỗi hoặc mất mạng.
 - **Chưa đọc lại:** phần lớn `ImportWorker`, `DomainWatchWorker`, script sao lưu, cấu hình EF so với các bước nâng cấp.
 
 ## Chạy phép thử
