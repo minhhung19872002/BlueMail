@@ -1,0 +1,54 @@
+# The unit, integration and web tests on GitHub-hosted runners: the machine they were written on is shared and short of memory.
+# Not here: what needs the dev compose (real Dovecot and dnspython, interop, phase checks) and the browser tests with BlueID dev.
+name: tests
+
+on:
+  push:
+    branches: [main]
+    paths: ["src/**", "tests/**", "web/**", "deploy/garage/**", "Directory.*", "*.slnx", ".github/workflows/tests.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  server:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      # Pinned to commits: a tag can be moved to other code, which would read the package token below.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: 10.0.x
+      - name: Restore
+        env:
+          GITHUB_PACKAGES_TOKEN: ${{ secrets.BLUEID_PACKAGES_TOKEN }}
+        run: dotnet restore BlueMail.slnx
+      - run: dotnet build BlueMail.slnx --no-restore -nologo -v q
+      - name: Unit tests
+        run: dotnet test tests/BlueMail.UnitTests --no-build
+      - name: Integration tests
+        if: ${{ !cancelled() }}
+        run: >-
+          dotnet test tests/BlueMail.IntegrationTests --no-build --blame-hang-timeout 5m
+          --filter "FullyQualifiedName!~Imap_import_keeps_folders&FullyQualifiedName!~DnssecLiveTests"
+
+  web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: npx tsc -b
+      - run: npx vitest run
