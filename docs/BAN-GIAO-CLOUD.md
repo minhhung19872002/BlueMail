@@ -49,6 +49,7 @@ e2e đủ bộ chạy trước BUG-1025..1027: 188 đạt, 64 bỏ qua, 2 đỏ;
 - **Cấu hình EF so với các bước nâng cấp:** `dotnet ef migrations has-pending-model-changes` không thấy khác (2026-12-27).
 
 ## Chạy phép thử
+- **Trên GitHub (từ 2026-12-27):** `.github/workflows/tests.yml` chạy đơn vị, tích hợp và web mỗi khi push mã, hoặc `gh workflow run tests`. Xem kết quả: `gh run list -w tests`. Không gồm hai phép thử cần container dev, bộ interop, các phase và e2e.
 - `dotnet build BlueMail.slnx`, rồi `dotnet test tests/BlueMail.UnitTests` và `dotnet test tests/BlueMail.IntegrationTests` (cần Docker). Web: trong `web/`, `npx tsc -b` và `npx vitest run`.
 - Restore cần biến môi trường `GITHUB_PACKAGES_TOKEN` (quyền đọc gói BlueID).
 - Đỏ đã biết khi không có container dev `tools` và `doitac`: `ComplianceMigrationTests.Imap_import_keeps_folders…`, `DnssecLiveTests.Agrees_with_dnspython_on_real_zones`.
