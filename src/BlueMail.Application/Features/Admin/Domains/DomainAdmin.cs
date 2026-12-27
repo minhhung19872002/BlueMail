@@ -400,9 +400,12 @@ public sealed class DomainWatchWorker(IServiceScopeFactory scopes, ILogger<Domai
         var before = (d.MxOk, d.SpfOk, d.DkimOk);
         await scope.ServiceProvider.GetRequiredService<DomainService>().CheckAsync(d, ct);
         var lost = new List<string>();
-        if (before.MxOk && !d.MxOk) lost.Add("MX");
-        if (before.SpfOk && !d.SpfOk) lost.Add("SPF");
-        if (before.DkimOk && !d.DkimOk) lost.Add("DKIM");
+        // Only what the domain needs: another mail system's MX is right for a shared domain (D39), and an alias receives only (BUG-1029).
+        var receivesHere = d.MailRouting == DomainMailRouting.Authoritative;
+        var sends = d.AliasOfDomainId is null;
+        if (receivesHere && before.MxOk && !d.MxOk) lost.Add("MX");
+        if (sends && before.SpfOk && !d.SpfOk) lost.Add("SPF");
+        if (sends && before.DkimOk && !d.DkimOk) lost.Add("DKIM");
         if (lost.Count > 0)
         {
             await NotifyAsync(scope.ServiceProvider, d, lost, ct);

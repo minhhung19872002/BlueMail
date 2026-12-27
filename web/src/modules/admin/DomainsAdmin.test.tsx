@@ -61,6 +61,18 @@ describe("mail of the domain goes elsewhere", () => {
   }, 30_000);
 });
 
+describe("the MX of a domain shared with another mail system", () => {
+  it.each([["INTERNAL_RELAY", 0], ["AUTHORITATIVE", 1]])("%s: called wrong %i times (BUG-1029)", async (mailRouting, wrong) => {
+    const records = [{ kind: "MX", type: "MX", name: "x.test", expected: "10 mx.ours.test", required: true, state: "WRONG", found: ["mx.other.test"] }];
+    vi.spyOn(api, "get").mockImplementation((async (path: string) => (path.includes("/domains/") ? { domain: { ...domain, mailRouting }, records } : [domain])) as typeof api.get);
+    page();
+    fireEvent.click(await screen.findByText("x.test"));
+    await screen.findByText(en.admin.domains.found.replace("{value}", "mx.other.test"));
+    expect(screen.queryAllByText(en.admin.domains.st.WRONG)).toHaveLength(wrong);
+    expect(screen.queryAllByText(en.admin.domains.mxShared)).toHaveLength(1 - wrong);
+  }, 30_000);
+});
+
 describe("catch-all address after saving", () => {
   it("is shown when the domain is opened again", async () => {
     let stored: string | null = null;

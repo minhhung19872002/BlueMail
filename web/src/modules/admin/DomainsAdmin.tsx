@@ -98,6 +98,8 @@ function DomainDrawer({ id, canEdit, onClose, onDelete }: { id: string; canEdit:
   const d = data.data?.domain;
   // Outside mail goes to another system while BlueMail keeps, or refuses, what is sent from here (BUG-739).
   const mxElsewhere = d?.mailRouting === "AUTHORITATIVE" ? data.data?.records.find((r) => r.kind === "MX" && r.state === "WRONG")?.found ?? [] : [];
+  // A shared domain may well keep the other system's MX: nothing is wrong, and nothing has to be changed (BUG-1029).
+  const mxShared = (r: DnsRecordCheck) => d?.mailRouting === "INTERNAL_RELAY" && r.kind === "MX" && r.state === "WRONG";
   const saveCatchAll = async () => {
     try {
       await adminApi.catchAll(id, (catchAll ?? d?.catchAllTarget)?.trim() || null);
@@ -136,7 +138,7 @@ function DomainDrawer({ id, canEdit, onClose, onDelete }: { id: string; canEdit:
               { title: t("admin.domains.type"), dataIndex: "type" },
               { title: t("admin.domains.name"), render: (_, r) => <Space><code className="bm-query bm-dns-name">{r.name}</code><Button size="small" type="text" icon={<CopyOutlined />} aria-label={t("admin.copy")} onClick={() => copy(r.name)} /></Space> },
               { title: t("admin.domains.value"), render: (_, r) => <Space><code className="bm-query bm-dns-value">{r.expected}</code><Button size="small" type="text" icon={<CopyOutlined />} aria-label={t("admin.copy")} onClick={() => copy(r.expected)} /></Space> },
-              { title: t("admin.domains.state"), render: (_, r) => <Space direction="vertical" size={0}><Tag color={stateColor[r.state]}>{t(`admin.domains.st.${r.state}`)}</Tag>
+              { title: t("admin.domains.state"), render: (_, r) => <Space direction="vertical" size={0}>{mxShared(r) ? <Tag>{t("admin.domains.mxShared")}</Tag> : <Tag color={stateColor[r.state]}>{t(`admin.domains.st.${r.state}`)}</Tag>}
                 {r.state === "WRONG" && r.found.map((f) => <Typography.Text key={f} type="secondary" className="bm-query">{t("admin.domains.found", { value: f })}</Typography.Text>)}</Space> },
             ]} />
           <Typography.Title level={5}>{t("admin.domains.kind.DKIM")}</Typography.Title>

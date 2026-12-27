@@ -308,6 +308,7 @@
   "import.error.unreadable": "Message could not be read",
   "import.error.malicious": "Dangerous content: not imported",
   "import.error.source_folder_unreadable": "The source server did not let this account open the folder: its mail was not imported",
+  "import.error.gmail_all_mail_hidden": "Gmail does not show \"All Mail\" to mail programs: archived mail without a label was not imported. In Gmail, open Settings > Labels, turn on \"Show in IMAP\" for All Mail, then run the import again",
   "import.error.source_unreadable": "The source server could not give this message (run the import again later)",
   "import.error.import_failed": "Error while importing",
   "error.app_password_limit": "You already have the maximum of 20 app passwords.",

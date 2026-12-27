@@ -44,14 +44,13 @@ e2e đủ bộ chạy trước BUG-1025..1027: 188 đạt, 64 bỏ qua, 2 đỏ;
 
 ## Nghi vấn chưa xử lý
 - **Gửi thư:** máy nhận im lặng sau lời chào vẫn giữ lượt gửi 5 đến 10 phút. Bản sao lưu trữ, chuyển tiếp và thư thả khỏi cách ly tới địa chỉ đã hỏng chỉ ghi nhật ký. Thông báo từ BlueAdmin vẫn báo thành công khi mọi người nhận bị từ chối.
-- **Tên miền:** `DomainWatchWorker` có thể báo nhầm "mất MX" một lần sau khi chuyển sang `INTERNAL_RELAY`, và báo SPF, DKIM cho tên miền phụ.
 - **Hộp thư rất lớn:** tìm cuộc trò chuyện của thư đến trước (`FindAnyThreadAsync`) không có chỉ mục, khoảng 160 ms với 100.000 thư. `ExpungeReleasedAsync` mất 4 giây với 100.000 thư đang giữ. `mail.outgoing` không bao giờ được dọn.
-- **Việc nền:** các bước của `PruneLogsAsync` không tách nhau. Một lần xoá S3 hỏng làm lùi cả lô ở `BlobRefs.CollectAsync`. Khoá Hangfire hết hạn sau 10 phút, còn có việc chạy tới 30 phút.
+- **Việc nền:** khoá Hangfire hết hạn sau 10 phút, còn có việc chạy tới 30 phút.
 - **IMAP:** khi thử tải nặng, máy khách đứng 16 đến 28 giây (Dovecot cũng vậy). APPEND báo "BAD Message literal expected" với hai thư mẫu lạ; chưa rõ vì sao.
 - **Lịch:** đã sửa (BUG-1026, BUG-1027).
 - **Khác:** chia sẻ lịch, danh bạ cho người đã bị xoá vĩnh viễn vẫn còn. eDiscovery ghi "người dùng đã xoá" cho bản nháp cũ bị thay.
 - **Web:** khoảng 220 nút chưa được bấm thử khi lưu lỗi hoặc mất mạng.
-- **Chưa đọc lại:** phần lớn `ImportWorker`, `DomainWatchWorker`, script sao lưu, cấu hình EF so với các bước nâng cấp.
+- **Chưa đọc lại:** script sao lưu, cấu hình EF so với các bước nâng cấp.
 
 ## Chạy phép thử
 - `dotnet build BlueMail.slnx`, rồi `dotnet test tests/BlueMail.UnitTests` và `dotnet test tests/BlueMail.IntegrationTests` (cần Docker). Web: trong `web/`, `npx tsc -b` và `npx vitest run`.

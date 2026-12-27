@@ -414,188 +414,143 @@ public sealed class PeriodicJobs(IServiceScopeFactory scopes, ILogger<PeriodicJo
         var signIns = DateTimeOffset.UtcNow.AddDays(-LoginEventDays);
         var mail = DateTimeOffset.UtcNow.AddDays(-MailLogDays);
         long deleted = 0;
-        int n;
-        do
+        var failed = new List<Exception>();
+        // One step that fails (a table locked for long, a row something else still names) must not keep what the later steps delete (BUG-1031).
+        async Task CleanAsync(FormattableString sql)
         {
-            n = await db.Database.ExecuteSqlAsync($"""
-                DELETE FROM identity.login_events WHERE id IN (SELECT id FROM identity.login_events WHERE occurred_at < {signIns} LIMIT 5000)
-                """, ct);
-            deleted += n;
+            try
+            {
+                int n;
+                do
+                {
+                    n = await db.Database.ExecuteSqlAsync(sql, ct);
+                    deleted += n;
+                }
+                while (n > 0 && !ct.IsCancellationRequested);
+            }
+            catch (Exception ex) when (!ct.IsCancellationRequested)
+            {
+                log.LogError(ex, "A clean-up step failed, the others go on: {Sql}", sql.Format);
+                failed.Add(ex);
+            }
         }
-        while (n > 0 && !ct.IsCancellationRequested);
+
+        await CleanAsync($"""
+            DELETE FROM identity.login_events WHERE id IN (SELECT id FROM identity.login_events WHERE occurred_at < {signIns} LIMIT 5000)
+            """);
 
         // Greylisting: a triple that never came back within GreylistDays was not a mail server retrying.
         var unpassed = DateTimeOffset.UtcNow.AddDays(-GreylistDays);
         var stale = DateTimeOffset.UtcNow.AddDays(-GreylistPassedDays);
-        do
-        {
-            n = await db.Database.ExecuteSqlAsync($"""
-                DELETE FROM spam.greylist WHERE id IN (SELECT id FROM spam.greylist WHERE (passed_at IS NULL AND first_seen < {unpassed}) OR passed_at < {stale} LIMIT 5000)
-                """, ct);
-            deleted += n;
-        }
-        while (n > 0 && !ct.IsCancellationRequested);
+        await CleanAsync($"""
+            DELETE FROM spam.greylist WHERE id IN (SELECT id FROM spam.greylist WHERE (passed_at IS NULL AND first_seen < {unpassed}) OR passed_at < {stale} LIMIT 5000)
+            """);
 
         foreach (var tenant in await db.Tenants.IgnoreQueryFilters().AsNoTracking().Select(t => t.Id).ToListAsync(ct))
         {
-            do
-            {
-                n = await db.Database.ExecuteSqlAsync($"""
-                    DELETE FROM admin.mail_log WHERE id IN (SELECT id FROM admin.mail_log WHERE tenant_id = {tenant} AND occurred_at < {mail} LIMIT 5000)
-                    """, ct);
-                deleted += n;
-            }
-            while (n > 0 && !ct.IsCancellationRequested);
+            await CleanAsync($"""
+                DELETE FROM admin.mail_log WHERE id IN (SELECT id FROM admin.mail_log WHERE tenant_id = {tenant} AND occurred_at < {mail} LIMIT 5000)
+                """);
         }
 
         // The outbound queue says who every message went to and what the remote server answered: kept like the mail log, unless a
         // recipient is still waiting (BUG-217). Recipients go with their message (cascade); late reports find nothing and are logged.
-        do
-        {
-            n = await db.Database.ExecuteSqlAsync($"""
-                DELETE FROM mta.outbound_messages WHERE id IN (
-                  SELECT o.id FROM mta.outbound_messages o WHERE o.created_at < {mail}
-                    AND NOT EXISTS (SELECT 1 FROM mta.outbound_recipients r WHERE r.outbound_message_id = o.id AND r.status IN ('QUEUED', 'DEFERRED'))
-                  LIMIT 1000)
-                """, ct);
-            deleted += n;
-        }
-        while (n > 0 && !ct.IsCancellationRequested);
+        await CleanAsync($"""
+            DELETE FROM mta.outbound_messages WHERE id IN (
+              SELECT o.id FROM mta.outbound_messages o WHERE o.created_at < {mail}
+                AND NOT EXISTS (SELECT 1 FROM mta.outbound_recipients r WHERE r.outbound_message_id = o.id AND r.status IN ('QUEUED', 'DEFERRED'))
+              LIMIT 1000)
+            """);
 
-        do
-        {
-            n = await db.Database.ExecuteSqlAsync($"""
-                DELETE FROM mta.feedback_events WHERE id IN (SELECT id FROM mta.feedback_events WHERE received_at < {mail} LIMIT 5000)
-                """, ct);
-            deleted += n;
-        }
-        while (n > 0 && !ct.IsCancellationRequested);
+        await CleanAsync($"""
+            DELETE FROM mta.feedback_events WHERE id IN (SELECT id FROM mta.feedback_events WHERE received_at < {mail} LIMIT 5000)
+            """);
 
         // Aggregate reports received about our domains: kept for a while, by arrival (BUG-228). Rows go with them (cascade).
         var reports = DateTimeOffset.UtcNow.AddDays(-BlueMail.Application.Features.Sending.AggregateReportProcessor.RetentionDays);
-        do
-        {
-            n = await db.Database.ExecuteSqlAsync($"""
-                DELETE FROM mta.aggregate_reports WHERE id IN (SELECT id FROM mta.aggregate_reports WHERE received_at < {reports} LIMIT 1000)
-                """, ct);
-            deleted += n;
-        }
-        while (n > 0 && !ct.IsCancellationRequested);
+        await CleanAsync($"""
+            DELETE FROM mta.aggregate_reports WHERE id IN (SELECT id FROM mta.aggregate_reports WHERE received_at < {reports} LIMIT 1000)
+            """);
 
         var drafts = DateTimeOffset.UtcNow.AddDays(-FinishedDraftDays);
-        do
-        {
-            n = await db.Database.ExecuteSqlAsync($"""
-                DELETE FROM mail.drafts WHERE id IN (
-                  SELECT d.id FROM mail.drafts d
-                  WHERE d.deleted_at < {drafts}
-                    AND NOT EXISTS (SELECT 1 FROM mail.outgoing o WHERE o.draft_id = d.id AND o.status IN ('UNDO_WINDOW', 'SCHEDULED', 'SUBMITTING'))
-                  LIMIT 1000)
-                """, ct);
-            deleted += n;
-        }
-        while (n > 0 && !ct.IsCancellationRequested);
+        await CleanAsync($"""
+            DELETE FROM mail.drafts WHERE id IN (
+              SELECT d.id FROM mail.drafts d
+              WHERE d.deleted_at < {drafts}
+                AND NOT EXISTS (SELECT 1 FROM mail.outgoing o WHERE o.draft_id = d.id AND o.status IN ('UNDO_WINDOW', 'SCHEDULED', 'SUBMITTING'))
+              LIMIT 1000)
+            """);
 
         // Which days each person used mail: the reports go back 180 days, "last active" needs only the latest day (BUG-235).
         var activity = DateOnly.FromDateTime(mail.UtcDateTime);
-        do
-        {
-            n = await db.Database.ExecuteSqlAsync($"""
-                DELETE FROM mail.user_activity_days WHERE ctid IN (
-                  SELECT a.ctid FROM mail.user_activity_days a WHERE a.day < {activity}
-                    AND EXISTS (SELECT 1 FROM mail.user_activity_days b WHERE b.user_id = a.user_id AND b.day > a.day)
-                  LIMIT 5000)
-                """, ct);
-            deleted += n;
-        }
-        while (n > 0 && !ct.IsCancellationRequested);
+        await CleanAsync($"""
+            DELETE FROM mail.user_activity_days WHERE ctid IN (
+              SELECT a.ctid FROM mail.user_activity_days a WHERE a.day < {activity}
+                AND EXISTS (SELECT 1 FROM mail.user_activity_days b WHERE b.user_id = a.user_id AND b.day > a.day)
+              LIMIT 5000)
+            """);
 
         // Quarantine (BUG-260): mail nobody decided on is deleted after QuarantineDays, its content collected a week later (BlobRefs);
         // a decided row (a stranger's subject and address, the recipients) goes with the mail log.
         var undecided = DateTimeOffset.UtcNow.AddDays(-QuarantineDays);
-        deleted += await db.Quarantine.IgnoreQueryFilters().Where(q => q.Status == BlueMail.Domain.Mail.QuarantineStatus.Held && q.CreatedAt < undecided)
-            .ExecuteUpdateAsync(q => q.SetProperty(x => x.Status, BlueMail.Domain.Mail.QuarantineStatus.Deleted).SetProperty(x => x.DecidedAt, DateTimeOffset.UtcNow), ct);
-        do
-        {
-            n = await db.Database.ExecuteSqlAsync($"""
-                DELETE FROM admin.quarantine WHERE id IN (SELECT id FROM admin.quarantine WHERE status <> 'HELD' AND decided_at < {mail} LIMIT 1000)
-                """, ct);
-            deleted += n;
-        }
-        while (n > 0 && !ct.IsCancellationRequested);
+        await CleanAsync($"UPDATE admin.quarantine SET status = 'DELETED', decided_at = now() WHERE status = 'HELD' AND created_at < {undecided}");
+        await CleanAsync($"""
+            DELETE FROM admin.quarantine WHERE id IN (SELECT id FROM admin.quarantine WHERE status <> 'HELD' AND decided_at < {mail} LIMIT 1000)
+            """);
 
         // Warnings and errors of the processes (BUG-259). Serilog's sink makes the table on its first write: none yet, nothing to do.
         if ((await db.Database.SqlQuery<bool>($"SELECT to_regclass('logs.app_logs') IS NOT NULL AS value").ToListAsync(ct))[0])
         {
             var appLogs = DateTimeOffset.UtcNow.AddDays(-AppLogDays);
-            do
-            {
-                n = await db.Database.ExecuteSqlAsync($"""
-                    DELETE FROM logs.app_logs WHERE ctid IN (SELECT ctid FROM logs.app_logs WHERE occurred_at < {appLogs} LIMIT 5000)
-                    """, ct);
-                deleted += n;
-            }
-            while (n > 0 && !ct.IsCancellationRequested);
+            await CleanAsync($"""
+                DELETE FROM logs.app_logs WHERE ctid IN (SELECT ctid FROM logs.app_logs WHERE occurred_at < {appLogs} LIMIT 5000)
+                """);
         }
 
         // Expired confidential mail (recipients go with it, cascade) and shared large files (BUG-231).
         var links = DateTimeOffset.UtcNow.AddDays(-ExpiredLinkDays);
-        do
-        {
-            n = await db.Database.ExecuteSqlAsync($"""
-                DELETE FROM mail.confidential_messages WHERE id IN (SELECT id FROM mail.confidential_messages WHERE expires_at < {links} LIMIT 1000)
-                """, ct);
-            n += await db.Database.ExecuteSqlAsync($"""
-                DELETE FROM mail.large_attachments WHERE id IN (SELECT id FROM mail.large_attachments WHERE expires_at < {links} LIMIT 1000)
-                """, ct);
-            deleted += n;
-        }
-        while (n > 0 && !ct.IsCancellationRequested);
+        await CleanAsync($"""
+            DELETE FROM mail.confidential_messages WHERE id IN (SELECT id FROM mail.confidential_messages WHERE expires_at < {links} LIMIT 1000)
+            """);
+
+        await CleanAsync($"""
+            DELETE FROM mail.large_attachments WHERE id IN (SELECT id FROM mail.large_attachments WHERE expires_at < {links} LIMIT 1000)
+            """);
 
         // Who got an auto reply: past VacationInterval a row changes nothing (the next mail is answered either way), it only keeps a
         // stranger's address (BUG-223).
         var replied = DateTimeOffset.UtcNow - Features.Rules.MailboxRules.VacationInterval;
-        do
-        {
-            n = await db.Database.ExecuteSqlAsync($"""
-                DELETE FROM mail.vacation_replies WHERE id IN (SELECT id FROM mail.vacation_replies WHERE last_replied_at < {replied} LIMIT 5000)
-                """, ct);
-            deleted += n;
-        }
-        while (n > 0 && !ct.IsCancellationRequested);
+        await CleanAsync($"""
+            DELETE FROM mail.vacation_replies WHERE id IN (SELECT id FROM mail.vacation_replies WHERE last_replied_at < {replied} LIMIT 5000)
+            """);
 
         // Meeting mail the person deleted for good: its row (UID, a guest's address) stayed after the message itself (BUG-337).
-        do
-        {
-            n = await db.Database.ExecuteSqlAsync($"""
-                DELETE FROM mail.invite_messages WHERE id IN (
-                  SELECT im.id FROM mail.invite_messages im
-                  JOIN mail.messages m ON m.tenant_id = im.tenant_id AND m.id = im.message_id
-                  WHERE m.expunged_at IS NOT NULL LIMIT 5000)
-                """, ct);
-            deleted += n;
-        }
-        while (n > 0 && !ct.IsCancellationRequested);
+        await CleanAsync($"""
+            DELETE FROM mail.invite_messages WHERE id IN (
+              SELECT im.id FROM mail.invite_messages im
+              JOIN mail.messages m ON m.tenant_id = im.tenant_id AND m.id = im.message_id
+              WHERE m.expunged_at IS NOT NULL LIMIT 5000)
+            """);
 
         // Answers to invitations (also the away declines a stranger's invitations cause) were kept for ever (BUG-389): one goes
         // when it is older than InviteResponseDays and its invitation has left the mailbox.
         var answered = DateTimeOffset.UtcNow.AddDays(-InviteResponseDays);
-        do
-        {
-            n = await db.Database.ExecuteSqlAsync($"""
-                DELETE FROM mail.invite_responses WHERE id IN (
-                  SELECT ir.id FROM mail.invite_responses ir
-                  WHERE ir.responded_at < {answered} AND NOT EXISTS (
-                    SELECT 1 FROM mail.invite_messages im WHERE im.mailbox_id = ir.mailbox_id AND im.uid = ir.uid)
-                  LIMIT 5000)
-                """, ct);
-            deleted += n;
-        }
-        while (n > 0 && !ct.IsCancellationRequested);
+        await CleanAsync($"""
+            DELETE FROM mail.invite_responses WHERE id IN (
+              SELECT ir.id FROM mail.invite_responses ir
+              WHERE ir.responded_at < {answered} AND NOT EXISTS (
+                SELECT 1 FROM mail.invite_messages im WHERE im.mailbox_id = ir.mailbox_id AND im.uid = ir.uid)
+              LIMIT 5000)
+            """);
 
         if (deleted > 0)
         {
             log.LogInformation("Deleted {Count} sign-in, mail log and outbound rows past their retention", deleted);
+        }
+
+        if (failed.Count > 0)
+        {
+            throw new AggregateException("Some clean-up steps failed.", failed); // shown as failed, and tried again
         }
     }
 

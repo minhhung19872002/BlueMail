@@ -131,7 +131,7 @@ public sealed class TestImapSourceHandler(ImportOptions options, M365AppTokens t
             await ImportSignIn.SignInAsync(client, s.Username.Trim(), s.M365?.ClientSecret ?? s.Password, s.M365?.TenantId.Trim(), s.M365?.ClientId.Trim(), tokens, timeout.Token);
             var folders = (await client.ListAsync(timeout.Token)).Where(f => f.Selectable).ToList();
             long messages = 0;
-            foreach (var f in folders.Where(f => !client.IsGmail || f.SpecialUse is "\\ALL" or "\\JUNK" or "\\TRASH"))
+            foreach (var f in ImportMapping.Sources(client.IsGmail, folders).Folders)
             {
                 messages += (await client.TryExamineAsync(f, timeout.Token)).Selected?.Exists ?? 0; // a folder that does not open is left out
             }

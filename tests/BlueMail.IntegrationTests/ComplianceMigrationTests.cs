@@ -538,6 +538,117 @@ public class ComplianceMigrationTests(StackFixture stack)
         }
     }
 
+    [Theory] // BUG-1030: with All Mail hidden from IMAP only Spam and Trash came over, and the import said "done"
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Gmail_is_imported_whole_whether_or_not_it_shows_all_mail(bool hidden)
+    {
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        const string email = "kenji@bluemail.test";
+        var (_, _, mailbox) = await Who(email);
+        using var api = await Client(email);
+        // Folder, special use, the messages in it by number; Gmail leaves the open folder out of a message's labels.
+        (string Name, string Use, int[] Mail)[] folders =
+        [
+            ("INBOX", "", [1]), ("Work " + tag, "", [1]), ("[Gmail]/Sent Mail", "\\Sent", [2]), ("[Gmail]/Spam", "\\Junk", [3]), ("[Gmail]/Trash", "\\Trash", [4]),
+            .. hidden ? Array.Empty<(string, string, int[])>() : [("[Gmail]/All Mail", "\\All", [1, 2, 5])],
+        ];
+        string Labels(string folder, int n) => n switch
+        {
+            1 => folder == "INBOX" ? $"\"Work {tag}\"" : folder.StartsWith("Work", StringComparison.Ordinal) ? "\\Inbox" : $"\\Inbox \"Work {tag}\"",
+            2 => folder.EndsWith("Sent Mail", StringComparison.Ordinal) ? "" : "\\Sent",
+            _ => "",
+        };
+
+        var tls = Path.Combine(StackFixture.RepoRoot(), "deploy", "dev", "postfix", "tls");
+        using var pem = System.Security.Cryptography.X509Certificates.X509Certificate2.CreateFromPemFile(Path.Combine(tls, "cert.pem"), Path.Combine(tls, "key.pem"));
+        using var cert = System.Security.Cryptography.X509Certificates.X509CertificateLoader.LoadPkcs12(pem.Export(System.Security.Cryptography.X509Certificates.X509ContentType.Pkcs12), null);
+        var listener = new System.Net.Sockets.TcpListener(IPAddress.Loopback, StackFixture.ImapSourcePort);
+        listener.Start();
+        using var stop = new CancellationTokenSource();
+        async Task ServeAsync(System.Net.Sockets.TcpClient tcp)
+        {
+            using var _ = tcp;
+            await using var ssl = new System.Net.Security.SslStream(tcp.GetStream());
+            await ssl.AuthenticateAsServerAsync(cert);
+            using var reader = new StreamReader(ssl, Encoding.Latin1);
+            Task Say(string text) => ssl.WriteAsync(Encoding.Latin1.GetBytes(text)).AsTask();
+            await Say("* OK [CAPABILITY IMAP4rev1 SPECIAL-USE X-GM-EXT-1] ready\r\n");
+            var open = folders[0];
+            while (await reader.ReadLineAsync(stop.Token) is { } line)
+            {
+                var id = line[..line.IndexOf(' ', StringComparison.Ordinal)];
+                var cmd = line[(id.Length + 1)..];
+                if (cmd.StartsWith("CAPABILITY", StringComparison.Ordinal))
+                {
+                    await Say("* CAPABILITY IMAP4rev1 SPECIAL-USE X-GM-EXT-1\r\n");
+                }
+                else if (cmd.StartsWith("LIST", StringComparison.Ordinal))
+                {
+                    await Say(string.Concat(folders.Select(f => $"* LIST ({f.Use}) \"/\" \"{f.Name}\"\r\n")));
+                }
+                else if (cmd.StartsWith("EXAMINE", StringComparison.Ordinal))
+                {
+                    open = folders.Single(f => cmd.EndsWith($"\"{f.Name}\"", StringComparison.Ordinal) || cmd == "EXAMINE " + f.Name);
+                    await Say($"* {open.Mail.Length} EXISTS\r\n* OK [UIDVALIDITY 7] ok\r\n");
+                }
+                else if (cmd.StartsWith("UID SEARCH", StringComparison.Ordinal))
+                {
+                    await Say($"* SEARCH {string.Join(' ', open.Mail)}\r\n");
+                }
+                else if (cmd.StartsWith("UID FETCH", StringComparison.Ordinal))
+                {
+                    for (var i = 0; i < open.Mail.Length; i++)
+                    {
+                        var n = open.Mail[i];
+                        var body = $"From: a@doitac.test\r\nSubject: {tag} {n}\r\nMessage-ID: <g{n}.{tag}@doitac.test>\r\n\r\nx\r\n";
+                        await Say($"* {i + 1} FETCH (UID {n} FLAGS (\\Seen) INTERNALDATE \"14-Dec-2026 09:00:00 +0700\" RFC822.SIZE {body.Length} X-GM-LABELS ({Labels(open.Name, n)})"
+                            + (cmd.Contains("BODY", StringComparison.Ordinal) ? $" BODY[] {{{body.Length}}}\r\n{body}" : "") + ")\r\n");
+                    }
+                }
+
+                await Say(id + " OK done\r\n");
+            }
+        }
+
+        var server = Task.Run(async () =>
+        {
+            while (true)
+            {
+                var tcp = await listener.AcceptTcpClientAsync(stop.Token);
+                _ = Task.Run(() => ServeAsync(tcp));
+            }
+        });
+        try
+        {
+            var source = new { host = "127.0.0.1", port = StackFixture.ImapSourcePort, tls = "IMPLICIT", username = $"gmail-{tag}@doitac.test", password = "secret" };
+            var test = await Data(await api.PostAsJsonAsync("/api/v1/me/imports/test", source));
+            var id = (await Data(await api.PostAsJsonAsync("/api/v1/me/imports", source))).GetGuid();
+            var job = await WaitJob(api, "/api/v1/me/imports", id);
+            var errors = await Db(db => db.ImportErrors.IgnoreQueryFilters().Where(e => e.JobId == id).Select(e => e.Code).ToListAsync());
+            var mail = await Db(db => (from m in db.Messages.IgnoreQueryFilters()
+                                       where m.MailboxId == mailbox && m.Subject!.StartsWith(tag)
+                                       select m.Subject + ": " + string.Join(",", (from ml in db.MessageLabels.IgnoreQueryFilters()
+                                                                                    join l in db.Labels.IgnoreQueryFilters() on ml.LabelId equals l.Id
+                                                                                    where ml.MessageId == m.Id
+                                                                                    orderby l.Name select l.Name))).ToListAsync());
+            using (new FluentAssertions.Execution.AssertionScope())
+            {
+                job.GetProperty("status").GetString().Should().Be("DONE", job.ToString());
+                test.GetProperty("messages").GetInt64().Should().Be(5, test.ToString());
+                errors.Should().Equal(hidden ? ["gmail_all_mail_hidden"] : []);
+                mail.Select(m => m[(tag.Length + 1)..][..1]).Order().Should().Equal(hidden ? ["1", "2", "3", "4"] : ["1", "2", "3", "4", "5"]);
+                mail.Single(m => m.StartsWith(tag + " 1", StringComparison.Ordinal)).Should().Contain("Work " + tag);
+            }
+        }
+        finally
+        {
+            await stop.CancelAsync();
+            listener.Stop();
+            await Task.WhenAny(server, Task.Delay(TimeSpan.FromSeconds(5)));
+        }
+    }
+
     private async Task<Guid> UploadAsync(string email, string fileName, byte[] content)
     {
         var (tenant, user, _) = await Who(email);

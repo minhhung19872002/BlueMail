@@ -63,6 +63,17 @@ public static class ImportMapping
         ["Bulk Mail"] = SystemLabels.Spam, ["Thư rác"] = SystemLabels.Spam,
     };
 
+    /// <summary>
+    /// The folders an import reads. Gmail shows every message in All Mail with its labels; Spam and Trash are the only mail outside it. The
+    /// person can hide All Mail from mail programs: then it is read folder by folder like any other server, or only Spam and Trash came
+    /// over and the import said "done" (BUG-1030).
+    /// </summary>
+    public static (List<ImapFolder> Folders, bool AllMail) Sources(bool gmail, IReadOnlyList<ImapFolder> folders)
+    {
+        var allMail = gmail && folders.Any(f => f.SpecialUse == "\\ALL");
+        return (folders.Where(f => allMail ? f.SpecialUse is "\\ALL" or "\\JUNK" or "\\TRASH" : f.SpecialUse != "\\ALL" || folders.Count == 1).ToList(), allMail);
+    }
+
     /// <summary>The labels for a folder: (system label or null, user label path or null). Archive / All Mail give neither.</summary>
     public static (string? System, IReadOnlyList<string>? UserPath) Folder(ImapFolder folder)
     {

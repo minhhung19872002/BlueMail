@@ -20,6 +20,7 @@
 - Sau BUG-250..258: fuzz `smtp` 60 giây (seed 20261221), `imap` và `dkim` 90 giây (seed 20261222) sạch; interop DKIM với dkimpy 10/10.
 - Fuzz 17 đích × 240 giây với seed 20261221 sạch (2026-12-21, sau BUG-360..366, gồm MX đổi thứ tự feedback).
 - Fuzz 17 đích × 30 giây với seed 20261220 sạch (2026-12-20); e2e đủ bộ (trừ org-apps, migration-real) xanh ở 1366/375 px sau react-router 7.
+- BUG-1029..1032: không báo nhầm "mất MX" với tên miền dùng chung; nhập Gmail đang ẩn Tất cả thư không còn bỏ sót thư; một bước dọn hỏng hay một tệp S3 không xoá được không chặn phần còn lại. Chưa triển khai.
 - BUG-1028: ô nhập giờ và cột chọn giờ ghi SA/CH như phần còn lại của trang khi dùng tiếng Việt với giờ 12 tiếng; gõ SA/CH hay AM/PM đều nhận. Chưa triển khai.
 - BUG-1027: dời, sửa hay bỏ một buổi của chuỗi họp gửi khách một thư cho đúng buổi đó như Outlook; buổi đó đổi ngay trong lịch khách. BUG-1026: lời mời không có địa điểm không còn dòng "Địa điểm:" trống.
 - E2E với BlueID thật, đủ bộ (254 phép): máy tính và điện thoại 188 đạt, 64 bỏ qua (phần lớn là phép chỉ cho máy tính), 2 đỏ: `delivery-receipt` (BUG-1025, đã sửa) và `undo` (kéo thả quá nhanh khi máy bận, chạy lại 5/5).

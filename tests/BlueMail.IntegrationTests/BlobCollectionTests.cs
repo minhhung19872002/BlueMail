@@ -90,6 +90,53 @@ public class BlobCollectionTests(StackFixture stack)
         (await blobs.ExistsAsync(tenant, shas["confidential-revoked"], default)).Should().BeTrue("the sender may give access back");
     }
 
+    /// <summary>The real storage, except for one object that it never deletes.</summary>
+    private sealed class StuckObject(Amazon.Runtime.AWSCredentials credentials, Amazon.S3.AmazonS3Config config, string key) : Amazon.S3.AmazonS3Client(credentials, config)
+    {
+        public override Task<Amazon.S3.Model.DeleteObjectResponse> DeleteObjectAsync(string bucketName, string objectKey, CancellationToken cancellationToken = default) =>
+            objectKey == key ? throw new Amazon.S3.AmazonS3Exception("stuck") : base.DeleteObjectAsync(bucketName, objectKey, cancellationToken);
+    }
+
+    [Fact]
+    public async Task One_object_that_cannot_be_deleted_keeps_no_other_back() // BUG-1032
+    {
+        await using var scope = stack.ApiScope();
+        var sp = scope.ServiceProvider;
+        var db = sp.GetRequiredService<BlueMailDbContext>();
+        var store = sp.GetRequiredService<PgMailStore>();
+        var blobs = sp.GetRequiredService<BlobStore>();
+        var settings = sp.GetRequiredService<BlueMail.Infrastructure.Configuration.BmSettings>();
+        var (tenant, mailbox) = await Mailbox(db, "sofia@acme.test");
+        var shas = new List<byte[]>();
+        foreach (var name in new[] { "stuck", "free" })
+        {
+            var raw = Raw(name);
+            var id = (await Deliver(store, tenant, mailbox, raw)).MessageId;
+            shas.Add(await BlobStore.HashAsync(new MemoryStream(raw), default));
+            await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE mail.messages SET deleted_at = now(), expunged_at = now() WHERE tenant_id = {tenant} AND id = {id}");
+            await Age(db, shas[^1]);
+        }
+
+        using var s3 = new StuckObject(new Amazon.Runtime.BasicAWSCredentials(settings.S3AccessKey, settings.S3SecretKey),
+            new Amazon.S3.AmazonS3Config { ServiceURL = settings.S3Endpoint, ForcePathStyle = true, AuthenticationRegion = settings.S3Region }, BlobStore.ObjectKey(tenant, shas[0]));
+        var half = new BlobStore(s3, sp.GetRequiredService<BlueMail.Infrastructure.Security.TenantKeyProvider>());
+        var run = async () =>
+        {
+            while (await BlobRefs.CollectAsync(db, half, BlobRefs.Grace, 1000, NullLogger.Instance, default) > 0)
+            {
+            }
+        };
+        await run.Should().NotThrowAsync();
+        (await blobs.ExistsAsync(tenant, shas[1], default)).Should().BeFalse("nothing is wrong with this one");
+        (await db.Blobs.IgnoreQueryFilters().AsNoTracking().SingleAsync(b => b.TenantId == tenant && b.Sha256 == shas[0])).CollectedAt.Should().BeNull("it is tried again the next night");
+
+        while (await BlobRefs.CollectAsync(db, blobs, BlobRefs.Grace, 1000, NullLogger.Instance, default) > 0)
+        {
+        }
+
+        (await blobs.ExistsAsync(tenant, shas[0], default)).Should().BeFalse("the storage deletes it now");
+    }
+
     [Fact]
     public async Task Unreferenced_old_blobs_go_live_and_recent_ones_stay_and_content_can_come_back()
     {

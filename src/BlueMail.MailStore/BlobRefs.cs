@@ -23,6 +23,9 @@ public static class BlobRefs
     /// <summary>Longer than any writer needs between <see cref="EnsureAsync"/> and committing its reference.</summary>
     public static readonly TimeSpan Grace = TimeSpan.FromDays(2);
 
+    /// <summary>Objects of one batch that may fail before the run stops: more, and it is the storage that is away.</summary>
+    private const int MaxFailures = 10;
+
     public static async Task EnsureAsync(BlueMailDbContext db, BlobStore blobs, Guid tenantId, byte[] sha256, Stream content, CancellationToken ct)
     {
         var marked = await db.Database.ExecuteSqlInterpolatedAsync(
@@ -83,18 +86,35 @@ public static class BlobRefs
             }
         }
 
-        // Objects go while the rows are still locked (see the class remarks); any failure rolls the rows back.
+        // Objects go while the rows are still locked (see the class remarks). One that cannot be deleted keeps its row for the next night and
+        // the others go: always first in the order, it held the whole collection up for good (BUG-1032). Storage that answers nothing at all
+        // fails the run, which rolls every row back.
+        var kept = new List<(Guid Tenant, byte[] Sha)>();
         foreach (var (tenant, sha) in gone)
         {
-            await blobs.DeleteAsync(tenant, sha, ct);
+            try
+            {
+                await blobs.DeleteAsync(tenant, sha, ct);
+            }
+            catch (Exception ex) when (!ct.IsCancellationRequested && kept.Count < MaxFailures)
+            {
+                log.LogError(ex, "Blob {Sha} of tenant {Tenant} could not be deleted from storage", Convert.ToHexStringLower(sha), tenant);
+                kept.Add((tenant, sha));
+            }
+        }
+
+        foreach (var (tenant, sha) in kept)
+        {
+            await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE mail.blobs SET collected_at = NULL WHERE tenant_id = {tenant} AND sha256 = {sha}", ct);
         }
 
         await tx.CommitAsync(ct);
-        if (gone.Count > 0)
+        var deleted = gone.Count - kept.Count;
+        if (deleted > 0)
         {
-            log.LogInformation("Deleted {Count} unreferenced blobs", gone.Count);
+            log.LogInformation("Deleted {Count} unreferenced blobs", deleted);
         }
 
-        return gone.Count;
+        return deleted;
     }
 }

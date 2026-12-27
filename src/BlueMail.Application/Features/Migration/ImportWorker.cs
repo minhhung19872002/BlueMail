@@ -264,13 +264,15 @@ internal sealed partial class ImportRun(IServiceProvider sp, ImportJob job)
         await ImportSignIn.SignInAsync(client, job.Username!, password, job.OAuthTenant, job.OAuthClientId, sp.GetRequiredService<M365AppTokens>(), ct);
         var folders = (await client.ListAsync(ct)).Where(f => f.Selectable).ToList();
 
-        // Gmail shows every message in [Gmail]/All Mail with its labels; Spam and Trash are the only mail outside it.
         var gmail = client.IsGmail;
-        var sources = gmail
-            ? folders.Where(f => f.SpecialUse is "\\ALL" or "\\JUNK" or "\\TRASH").ToList()
-            : folders.Where(f => f.SpecialUse != "\\ALL" || folders.Count == 1).ToList();
+        var (sources, allMail) = ImportMapping.Sources(gmail, folders);
 
         var prefix = $"imap:{job.Host!.ToLowerInvariant()}:{job.Username!.ToLowerInvariant()}:";
+        if (gmail && !allMail && _settled.Add(prefix))
+        {
+            await ErrorAsync(null, null, "gmail_all_mail_hidden", null, ct); // archived mail without a label is in no folder we can see
+        }
+
         var plan = new List<(ImapFolder Folder, ImapSelected Selected)>();
         foreach (var f in sources)
         {
@@ -346,7 +348,7 @@ internal sealed partial class ImportRun(IServiceProvider sp, ImportJob job)
                             system.Add(folderSystem);
                         }
 
-                        if (folderUser is not null && !gmail)
+                        if (folderUser is not null && !allMail)
                         {
                             user.Add(folderUser);
                         }

@@ -795,6 +795,37 @@ public class AdminConsoleTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task One_clean_up_step_that_fails_keeps_no_later_step_from_deleting() // BUG-1031
+    {
+        var tag = "step-" + Guid.NewGuid().ToString("N")[..8];
+        var old = DateTimeOffset.UtcNow.AddDays(-Application.Jobs.PeriodicJobs.MailLogDays - 1);
+        var tenant = await Db(db => db.Tenants.Select(t => t.Id).FirstAsync());
+        await Db(async db =>
+        {
+            db.Quarantine.Add(new BlueMail.Domain.Mail.QuarantinedMessage
+            {
+                TenantId = tenant, BlobSha256 = new byte[32], Subject = tag, FromAddress = "x@spam.test", Reason = "SPAM", Status = BlueMail.Domain.Mail.QuarantineStatus.Deleted, DecidedAt = old,
+            });
+            return await db.SaveChangesAsync();
+        });
+        await Db(db => db.Database.ExecuteSqlRawAsync("""
+            CREATE FUNCTION public.refuse_clean_up() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'refused'; END $$;
+            CREATE TRIGGER refuse_clean_up BEFORE DELETE ON identity.login_events FOR EACH STATEMENT EXECUTE FUNCTION public.refuse_clean_up();
+            """));
+        try
+        {
+            var run = () => stack.Api.Services.GetRequiredService<Application.Jobs.PeriodicJobs>().PruneLogsAsync(default);
+            await run.Should().ThrowAsync<Exception>("the job shows that a step failed");
+            (await Db(db => db.Quarantine.IgnoreQueryFilters().CountAsync(q => q.Subject == tag))).Should().Be(0);
+        }
+        finally
+        {
+            await Db(db => db.Database.ExecuteSqlRawAsync("DROP FUNCTION public.refuse_clean_up() CASCADE"));
+            await Db(db => db.Quarantine.IgnoreQueryFilters().Where(q => q.Subject == tag).ExecuteDeleteAsync());
+        }
+    }
+
+    [Fact]
     public async Task A_moment_without_dns_answers_breaks_no_domain()
     {
         var domain = $"silent-{Guid.NewGuid().ToString("N")[..8]}.test";
@@ -838,6 +869,34 @@ public class AdminConsoleTests(StackFixture stack)
         stack.Dns.Silent[domain] = true;
         (await Flags(check: true)).Should().Be("spfOk dkimOk dmarcOk mtaStsOk", "no answer does not mend a broken record either");
         stack.Dns.Silent.TryRemove(domain, out _);
+    }
+
+    [Theory] // BUG-1029
+    [InlineData("INTERNAL_RELAY", false, "MX", 0)] // the other mail system receives: its MX is the right one
+    [InlineData("INTERNAL_RELAY", false, "TXT", 1)] // mail is still sent from here
+    [InlineData("AUTHORITATIVE", true, "TXT", 0)] // an alias receives only
+    [InlineData("AUTHORITATIVE", true, "MX", 1)]
+    public async Task The_domain_watch_reports_only_records_the_domain_needs(string routing, bool alias, string goes, int told)
+    {
+        var domain = $"needs-{Guid.NewGuid().ToString("N")[..8]}.test";
+        using var admin = await Client("lan@bluemail.test");
+        Guid? target = alias ? (await Data(await admin.PostAsJsonAsync("/api/v1/admin/domains", new { domain = "main-" + domain }))).GetGuid() : null;
+        var id = (await Data(await admin.PostAsJsonAsync("/api/v1/admin/domains", new { domain, aliasOfDomainId = target }))).GetGuid();
+        foreach (var r in (await Data(await admin.GetAsync($"/api/v1/admin/domains/{id}/records"))).GetProperty("records").EnumerateArray())
+        {
+            var (type, name, expected) = (r.GetProperty("type").GetString()!, r.GetProperty("name").GetString()!, r.GetProperty("expected").GetString()!);
+            stack.Dns.Records.AddOrUpdate((type, name), [type == "MX" ? expected.Split(' ')[1] : expected], (_, old) => [.. old, expected]);
+        }
+
+        (await Data(await admin.GetAsync($"/api/v1/admin/domains/{id}/records?check=true"))).GetProperty("domain").GetProperty("mxOk").GetBoolean().Should().BeTrue();
+        await Db(db => db.Domains.IgnoreQueryFilters().Where(d => d.Id == id).ExecuteUpdateAsync(d => d
+            .SetProperty(x => x.LastCheckedAt, new DateTimeOffset(1979, 1, 1, 0, 0, 0, TimeSpan.Zero))
+            .SetProperty(x => x.MailRouting, routing == "INTERNAL_RELAY" ? BlueMail.Domain.Tenants.DomainMailRouting.InternalRelay : BlueMail.Domain.Tenants.DomainMailRouting.Authoritative)));
+        stack.Dns.Records[(goes, domain)] = goes == "MX" ? ["mx.other.test"] : [];
+
+        var watch = stack.Api.Services.GetRequiredService<BlueMail.Application.Features.Admin.Domains.DomainWatchWorker>();
+        (await watch.RunOnceAsync(new DateTimeOffset(1980, 1, 1, 0, 0, 0, TimeSpan.Zero), default)).Should().Be(told);
+        await Db(db => db.Domains.IgnoreQueryFilters().Where(d => d.Id == id).ExecuteUpdateAsync(d => d.SetProperty(x => x.LastCheckedAt, DateTimeOffset.UtcNow)));
     }
 
     [Fact]

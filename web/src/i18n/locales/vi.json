@@ -1317,6 +1317,7 @@
       "state": "Trạng thái",
       "recommended": "khuyến nghị",
       "found": "Đang có: {value}",
+      "mxShared": "Ở hệ thống thư kia",
       "retireAt": " – gỡ sau {at}",
       "rotate": "Đổi khoá DKIM",
       "catchAll": "Địa chỉ nhận thư lạc",

@@ -308,6 +308,7 @@
   "import.error.unreadable": "Không đọc được thư",
   "import.error.malicious": "Nội dung nguy hiểm: không nhập",
   "import.error.source_folder_unreadable": "Máy chủ nguồn không cho tài khoản này mở thư mục: thư trong đó chưa được nhập",
+  "import.error.gmail_all_mail_hidden": "Gmail đang ẩn \"Tất cả thư\" với phần mềm thư: thư đã lưu trữ mà không có nhãn chưa được nhập. Trong Gmail, vào Cài đặt > Nhãn, bật \"Hiển thị trong IMAP\" cho Tất cả thư rồi chạy nhập lại",
   "import.error.source_unreadable": "Máy chủ nguồn không trả được thư này (chạy lại việc nhập sau)",
   "import.error.import_failed": "Lỗi khi nhập",
   "error.app_password_limit": "Bạn đã có tối đa 20 mật khẩu ứng dụng.",

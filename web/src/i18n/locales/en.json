@@ -1317,6 +1317,7 @@
       "state": "State",
       "recommended": "recommended",
       "found": "Found: {value}",
+      "mxShared": "At the other mail system",
       "retireAt": " – removed after {at}",
       "rotate": "Rotate DKIM key",
       "catchAll": "Catch-all address",
