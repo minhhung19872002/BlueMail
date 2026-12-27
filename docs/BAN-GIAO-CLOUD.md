@@ -43,11 +43,10 @@ e2e đủ bộ chạy trước BUG-1025..1027: 188 đạt, 64 bỏ qua, 2 đỏ;
 - **Đã sửa nhưng chưa chạy phép thử trên mã cũ để thấy đỏ:** tên tệp khi tải nhiều đính kèm, chỗ hỏng cũ của chuỗi nhật ký không che chỗ mới, thư chờ duyệt lưu cùng dòng nhật ký, một phần của "thư đã xoá vĩnh viễn".
 
 ## Nghi vấn chưa xử lý
-- **Gửi thư:** máy nhận im lặng sau lời chào giữ lượt gửi 5 đến 10 phút (đúng thời gian chờ của SMTP). Để nguyên: mỗi tên miền giữ tối đa 10 trong 32 lượt, phải có nhiều tên miền cùng im lặng mới chậm thư nơi khác. Bản sao lưu trữ, chuyển tiếp và thư thả khỏi cách ly tới địa chỉ đã hỏng chỉ ghi nhật ký.
+- **Gửi thư:** máy nhận im lặng sau lời chào giữ lượt gửi 5 đến 10 phút (đúng thời gian chờ của SMTP). Để nguyên: mỗi tên miền giữ tối đa 10 trong 32 lượt, phải có nhiều tên miền cùng im lặng mới chậm thư nơi khác. Bản chuyển tiếp hoặc thư thả khỏi cách ly tới địa chỉ đã hỏng chỉ ghi nhật ký; thư chuyển tiếp không giữ bản sao thì quay lại Hộp thư đến (đã đọc lại 2026-12-27, không mất thư).
 - **IMAP:** khi thử tải nặng, máy khách đứng 16 đến 28 giây (Dovecot cũng vậy). APPEND từng báo "BAD Message literal expected" với hai thư mẫu lạ; thử lại 50 thư mẫu và 15 thư tự đặt (2026-12-27) không gặp lại.
-- **Lịch:** đã sửa (BUG-1026, BUG-1027).
 - **Web:** khoảng 220 nút chưa được bấm thử khi lưu lỗi hoặc mất mạng. Nút không tự báo lỗi thì `UnhandledFailures` báo thay (đã rà mã ngày 2026-12-27, không thấy nút nào im lặng).
-- **Chưa đọc lại:** cấu hình EF so với các bước nâng cấp.
+- **Cấu hình EF so với các bước nâng cấp:** `dotnet ef migrations has-pending-model-changes` không thấy khác (2026-12-27).
 
 ## Chạy phép thử
 - `dotnet build BlueMail.slnx`, rồi `dotnet test tests/BlueMail.UnitTests` và `dotnet test tests/BlueMail.IntegrationTests` (cần Docker). Web: trong `web/`, `npx tsc -b` và `npx vitest run`.
