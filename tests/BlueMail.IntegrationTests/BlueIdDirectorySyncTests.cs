@@ -865,6 +865,38 @@ public sealed class BlueIdDirectorySyncTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task A_guest_of_a_collaboration_group_gets_nothing_of_its_mail()
+    {
+        // P-MAIL-30 (contract 1.89 guestAccess): BlueMail serves no guests (D52), whatever the organisation's switch says.
+        var tid = Guid.NewGuid().ToString();
+        var domain = $"k{Guid.NewGuid():N}"[..12] + ".bid.test";
+        stack.BlueId.ServeTenant(tid, "Công ty Mời Khách", domain);
+        var an = Person(tid, "an", domain, ["mail.standard"]);
+        var guest = new FakeBlueId.DirectoryUser(Guid.NewGuid().ToString(), tid, $"khach-{Guid.NewGuid():N}@nha.test", "Khách", ["mail.standard"], AccountType: "GUEST");
+        stack.BlueId.PutUser(an);
+        stack.BlueId.PutUser(guest);
+        var team = new FakeBlueId.DirectoryGroup(Guid.NewGuid().ToString(), tid, "Dự án", $"duan@{domain}", [an.Sub, guest.Sub], "COLLABORATION");
+        stack.BlueId.PutGroup(team);
+        await SyncAsync(tid);
+        await SyncAsync(tid);
+        await Db(db => db.Groups.IgnoreQueryFilters().Where(g => g.BlueIdGroupId == team.Id).ExecuteUpdateAsync(x => x.SetProperty(g => g.CopyToMembers, true)));
+
+        await using (var scope = stack.BlueIdApi.Services.CreateAsyncScope())
+        {
+            var r = await scope.ServiceProvider.GetRequiredService<BlueMail.MailStore.RecipientResolver>().ResolveAsync($"duan@{domain}", 0, default);
+            var owners = await Db(db => db.Mailboxes.IgnoreQueryFilters().Where(m => r.MailboxIds.Contains(m.Id)).Select(m => m.OwnerId).ToListAsync());
+            var shared = await Db(db => db.SharedMailboxes.IgnoreQueryFilters().Where(x => x.Email == $"duan@{domain}").Select(x => x.Id).SingleAsync());
+            owners.Should().BeEquivalentTo([shared, BlueIdKeys.Of(an.Sub)], "the group's mailbox and the member's copy");
+            r.ExternalMembers.Should().BeEmpty("no copy goes to the guest's address either");
+        }
+
+        using var blueId = stack.BlueIdApi.CreateClient();
+        using var body = new StringContent(stack.BlueId.Set("tenant.collaboration_groups_changed", "tenant", tid, tid, new { guestsMayAccess = false }), System.Text.Encoding.ASCII);
+        body.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/secevent+jwt");
+        (await blueId.PostAsync("/blueid/events", body)).StatusCode.Should().Be(HttpStatusCode.Accepted);
+    }
+
+    [Fact]
     public async Task A_guest_in_a_group_does_not_keep_its_members_out()
     {
         // The guest has no copy here (D52): the group failed at every round, and in a nested group the whole organisation's round did.
