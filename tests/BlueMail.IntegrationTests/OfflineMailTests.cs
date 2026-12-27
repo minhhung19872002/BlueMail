@@ -71,6 +71,43 @@ public sealed class OfflineMailTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task After_a_restore_older_copies_are_made_again_and_folder_uids_start_anew()
+    {
+        // BUG-1033: what came after the backup is gone and its numbers go to other mail.
+        await Deliver("before the backup", DateTimeOffset.UtcNow);
+        using var api = await Session("restore-" + Guid.NewGuid().ToString("N"));
+        async Task<(long Highest, bool TooOld)> Changes(long since)
+        {
+            var d = await Data(await api.GetAsync($"/api/v1/mail/changes?sinceModseq={since}"));
+            return (d.GetProperty("highestModseq").GetInt64(), d.GetProperty("tooOld").GetBoolean());
+        }
+
+        var seen = (await Changes(long.MaxValue / 2)).Highest + 3; // a copy that knew three changes the backup does not have
+        await using var scope = stack.ApiScope();
+        var db = scope.ServiceProvider.GetRequiredService<BlueMailDbContext>();
+        var (user, _) = await Who();
+        var mailbox = await db.Mailboxes.IgnoreQueryFilters().Where(m => m.OwnerId == user).Select(m => m.Id).SingleAsync();
+        Task<Dictionary<Guid, long>> Validity() => db.Labels.IgnoreQueryFilters().AsNoTracking().Where(l => l.MailboxId == mailbox).ToDictionaryAsync(l => l.Id, l => l.UidValidity);
+        var before = await Validity();
+
+        // The script itself, for this mailbox only.
+        var sql = await File.ReadAllTextAsync(Path.Combine(StackFixture.RepoRoot(), "scripts", "after-restore.sql"));
+        sql.Should().Contain(PgMailStore.ModseqSeries.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        foreach (var statement in sql.Split('\n').Where(l => l.StartsWith("UPDATE", StringComparison.Ordinal)))
+        {
+            var one = statement.Trim().TrimEnd(';') + (statement.Contains("mail.labels", StringComparison.Ordinal) ? " WHERE mailbox_id = {0}" : " WHERE id = {0}");
+            (await db.Database.ExecuteSqlRawAsync(one, mailbox)).Should().BePositive();
+        }
+
+        (await Validity()).Should().OnlyContain(l => l.Value > before[l.Key]);
+        (await Changes(seen)).TooOld.Should().BeTrue();
+        var now = (await Changes(seen)).Highest;
+        await Deliver("after the restore", DateTimeOffset.UtcNow);
+        (await Changes(now)).Should().Be((now + 1, false), "a copy made since goes on as always");
+        (await Changes(seen)).TooOld.Should().BeTrue("also one that comes back later");
+    }
+
+    [Fact]
     public async Task A_message_that_cannot_be_read_keeps_nothing_else_out_of_the_copy()
     {
         // BUG-562: one message whose content could not be read failed its page of the copy, at every try: offline mail never got past it.

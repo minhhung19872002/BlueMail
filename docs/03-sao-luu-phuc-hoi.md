@@ -40,6 +40,9 @@ mới: chép `.env`, `docker compose … up -d postgres valkey s3`, `sh scripts/
 rồi `restore.sh`. Kịch bản dừng mọi tiến trình BlueMail, tạo lại CSDL từ bản dump, chép bucket về, khởi động lại.
 Phục hồi **thay thế** dữ liệu hiện có của bản cài đó.
 
+Sau khi nạp bản dump, kịch bản chạy `scripts/after-restore.sql`: chương trình thư (IMAP) và bản đọc ngoại tuyến tải lại từ đầu, vì số của thư đến
+sau bản sao lưu sẽ được cấp cho thư khác (BUG-1033). Thư còn nằm trong hàng gửi lúc sao lưu mà sau đó đã gửi đi thì được gửi thêm một lần.
+
 Sau phục hồi: đăng nhập web, mở vài thư cũ có tệp đính kèm, kiểm IMAP; thư đến trong lúc hệ thống dừng được bên gửi
 thử lại (lỗi tạm `4xx`), không mất.
 

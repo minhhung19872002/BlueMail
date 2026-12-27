@@ -657,14 +657,14 @@ public sealed class BlueIdDirectorySyncTests(StackFixture stack)
             }
         }
 
-        using var center = stack.BlueIdClient(stack.BlueId.AdminCenterUserToken(an.Sub, tid, $"an@{domain}"));
+        using var center = stack.BlueIdClient(stack.BlueId.AdminCenterUserToken(an.Sub, tid, $"an@{domain}", ["Mail.Admin"]));
         async Task<(string? State, string? Url)> Center()
         {
             var d = (await center.GetFromJsonAsync<JsonElement>($"/blueadmin/v1/groups/{team.Id}")).GetProperty("data");
             return (d.GetProperty("state").GetString(), d.GetProperty("url").GetString()?.Split("/mail/")[1]);
         }
 
-        const string Member = "Read, Write, SendAs";
+        const string Member = nameof(BlueMail.MailStore.MailboxRights.Owner); // read, write and send as
         foreach (var local in new[] { "duan", "project" })
         {
             var r = await Resolve(local);

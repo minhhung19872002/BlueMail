@@ -864,12 +864,21 @@ public sealed partial class PgMailStore
         }
     }
 
+    /// <summary>Change numbers of one series lie between two multiples of this; a restore from a backup starts the next (BUG-1033).</summary>
+    public const long ModseqSeries = 1_000_000_000;
+
     public async Task<MailChanges> GetChangesAsync(MailboxAccess access, long sinceModseq, CancellationToken ct = default)
     {
         access.Require(MailboxRights.Read);
         const int Max = 2000;
         var highest = await db.Mailboxes.IgnoreQueryFilters().AsNoTracking()
             .Where(m => m.TenantId == access.TenantId && m.Id == access.MailboxId).Select(m => m.HighestModseq).FirstAsync(ct);
+        if (sinceModseq / ModseqSeries != highest / ModseqSeries)
+        {
+            // Read before the database was restored from a backup (scripts/after-restore.sql): the same numbers mean other mail now.
+            return new MailChanges(highest, [], [], TooOld: true);
+        }
+
         var rows = await db.Messages.IgnoreQueryFilters().AsNoTracking()
             .Where(m => m.TenantId == access.TenantId && m.MailboxId == access.MailboxId && m.Modseq > sinceModseq)
             .OrderBy(m => m.Modseq).Take(Max + 1)

@@ -49,4 +49,5 @@ restore "$work/cutdump"; code=$?
 check "a damaged dump is refused before anything is stopped or dropped" '[ $code -ne 0 ] && ! grep -q "stop \|DROP" "$work/calls"'
 restore "$work/good"; code=$?
 check "a good one is restored" '[ $code -eq 0 ] && grep -q DROP "$work/calls" && grep -q "stop api worker" "$work/calls"'
+check "and mail programs and offline copies are told that the numbers start anew (BUG-1033)" 'tail -n +"$(grep -n "exit-on-error" "$work/calls" | cut -d: -f1)" "$work/calls" | grep -q "psql -q -U u -d bluemail"'
 exit $failed

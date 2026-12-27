@@ -50,7 +50,7 @@ e2e đủ bộ chạy trước BUG-1025..1027: 188 đạt, 64 bỏ qua, 2 đỏ;
 - **Lịch:** đã sửa (BUG-1026, BUG-1027).
 - **Khác:** chia sẻ lịch, danh bạ cho người đã bị xoá vĩnh viễn vẫn còn. eDiscovery ghi "người dùng đã xoá" cho bản nháp cũ bị thay.
 - **Web:** khoảng 220 nút chưa được bấm thử khi lưu lỗi hoặc mất mạng.
-- **Chưa đọc lại:** script sao lưu, cấu hình EF so với các bước nâng cấp.
+- **Chưa đọc lại:** cấu hình EF so với các bước nâng cấp.
 
 ## Chạy phép thử
 - `dotnet build BlueMail.slnx`, rồi `dotnet test tests/BlueMail.UnitTests` và `dotnet test tests/BlueMail.IntegrationTests` (cần Docker). Web: trong `web/`, `npx tsc -b` và `npx vitest run`.

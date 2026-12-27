@@ -48,6 +48,7 @@ main() {
   MSYS_NO_PATHCONV=1 $compose exec -T postgres psql -U "$user" -d postgres -v ON_ERROR_STOP=1 \
     -c "DROP DATABASE IF EXISTS bluemail WITH (FORCE)" -c "CREATE DATABASE bluemail"
   MSYS_NO_PATHCONV=1 $compose exec -T postgres pg_restore -U "$user" -d bluemail --no-owner --exit-on-error < "$dir/bluemail.dump"
+  MSYS_NO_PATHCONV=1 $compose exec -T postgres psql -q -U "$user" -d bluemail -v ON_ERROR_STOP=1 --single-transaction < "$(dirname "$0")/after-restore.sql"
 
   echo "3/4 S3 buckets <- $dir/s3"
   # The S3 keys go to rclone in a file only the owner reads, never on a command line (`ps` shows those to everyone, BUG-421).
