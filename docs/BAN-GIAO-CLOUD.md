@@ -43,13 +43,10 @@ e2e đủ bộ chạy trước BUG-1025..1027: 188 đạt, 64 bỏ qua, 2 đỏ;
 - **Đã sửa nhưng chưa chạy phép thử trên mã cũ để thấy đỏ:** tên tệp khi tải nhiều đính kèm, chỗ hỏng cũ của chuỗi nhật ký không che chỗ mới, thư chờ duyệt lưu cùng dòng nhật ký, một phần của "thư đã xoá vĩnh viễn".
 
 ## Nghi vấn chưa xử lý
-- **Gửi thư:** máy nhận im lặng sau lời chào vẫn giữ lượt gửi 5 đến 10 phút. Bản sao lưu trữ, chuyển tiếp và thư thả khỏi cách ly tới địa chỉ đã hỏng chỉ ghi nhật ký. Thông báo từ BlueAdmin vẫn báo thành công khi mọi người nhận bị từ chối.
-- **Hộp thư rất lớn:** tìm cuộc trò chuyện của thư đến trước (`FindAnyThreadAsync`) không có chỉ mục, khoảng 160 ms với 100.000 thư. `ExpungeReleasedAsync` mất 4 giây với 100.000 thư đang giữ. `mail.outgoing` không bao giờ được dọn.
-- **Việc nền:** khoá Hangfire hết hạn sau 10 phút, còn có việc chạy tới 30 phút.
-- **IMAP:** khi thử tải nặng, máy khách đứng 16 đến 28 giây (Dovecot cũng vậy). APPEND báo "BAD Message literal expected" với hai thư mẫu lạ; chưa rõ vì sao.
+- **Gửi thư:** máy nhận im lặng sau lời chào giữ lượt gửi 5 đến 10 phút (đúng thời gian chờ của SMTP). Để nguyên: mỗi tên miền giữ tối đa 10 trong 32 lượt, phải có nhiều tên miền cùng im lặng mới chậm thư nơi khác. Bản sao lưu trữ, chuyển tiếp và thư thả khỏi cách ly tới địa chỉ đã hỏng chỉ ghi nhật ký.
+- **IMAP:** khi thử tải nặng, máy khách đứng 16 đến 28 giây (Dovecot cũng vậy). APPEND từng báo "BAD Message literal expected" với hai thư mẫu lạ; thử lại 50 thư mẫu và 15 thư tự đặt (2026-12-27) không gặp lại.
 - **Lịch:** đã sửa (BUG-1026, BUG-1027).
-- **Khác:** chia sẻ lịch, danh bạ cho người đã bị xoá vĩnh viễn vẫn còn. eDiscovery ghi "người dùng đã xoá" cho bản nháp cũ bị thay.
-- **Web:** khoảng 220 nút chưa được bấm thử khi lưu lỗi hoặc mất mạng.
+- **Web:** khoảng 220 nút chưa được bấm thử khi lưu lỗi hoặc mất mạng. Nút không tự báo lỗi thì `UnhandledFailures` báo thay (đã rà mã ngày 2026-12-27, không thấy nút nào im lặng).
 - **Chưa đọc lại:** cấu hình EF so với các bước nâng cấp.
 
 ## Chạy phép thử

@@ -171,6 +171,15 @@ public sealed class BlueIdErasureTests(StackFixture stack)
     {
         var (sub, tid, tenant, user, mailbox, held) = await PersonWithDataAsync();
 
+        // Colleagues shared their calendar and contacts with the person: that names the person too (BUG-1037).
+        var colleague = Guid.NewGuid();
+        await Db(async db =>
+        {
+            db.CalendarShares.Add(new BlueMail.Domain.Calendar.CalendarShare { TenantId = tenant, OwnerUserId = colleague, GranteeUserId = user });
+            db.ContactShares.Add(new BlueMail.Domain.Contacts.ContactShare { TenantId = tenant, OwnerUserId = colleague, GranteeUserId = user });
+            return await db.SaveChangesAsync();
+        });
+
         // A soft delete (restorable for 30 days) only revokes: the data stays.
         (await Push(stack.BlueId.Set("user.deleted", "user", sub, tid, new { restoreUntil = "2027-01-05T00:00:00Z", permanent = false })))
             .Should().Be(HttpStatusCode.Accepted);
@@ -212,6 +221,8 @@ public sealed class BlueIdErasureTests(StackFixture stack)
         labels.Should().HaveCount(4).And.OnlyContain(l => l.Deleted && l.Name == "" && l.ColorBg == null,
             "their labels go, those of the message a hold keeps too (expunging took them off it), and a deleted label keeps no name (BUG-230)");
         (await Db(db => db.UserSettings.IgnoreQueryFilters().CountAsync(s => s.UserId == user))).Should().Be(0);
+        (await Db(db => db.CalendarShares.IgnoreQueryFilters().CountAsync(s => s.OwnerUserId == colleague))).Should().Be(0);
+        (await Db(db => db.ContactShares.IgnoreQueryFilters().CountAsync(s => s.OwnerUserId == colleague))).Should().Be(0);
         (await Db(db => db.GroupMembers.IgnoreQueryFilters().CountAsync(g => g.UserId == user))).Should().Be(0, "out of every group (D40)");
         (await Db(db => db.ConfidentialMessages.IgnoreQueryFilters().CountAsync(c => c.SenderUserId == user))).Should().Be(0, "their confidential links open nothing (BUG-213)");
         (await Db(db => db.LargeAttachments.IgnoreQueryFilters().CountAsync(l => l.UserId == user))).Should().Be(0, "their shared files are not served any more");

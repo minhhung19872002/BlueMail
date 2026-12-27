@@ -92,6 +92,20 @@ public sealed partial class PgMailStore
     }
 
     /// <summary>
+    /// Index ix_messages_kept, and the keep time asked once per mailbox: asked per message it took 4 s for 100 000 kept ones (BUG-1035).
+    /// </summary>
+    internal const string ReleasedSql = """
+        WITH boxes AS MATERIALIZED (
+          SELECT k.tenant_id, k.mailbox_id, now() - make_interval(days => compliance.f_keep_min_days(k.tenant_id, k.mailbox_id)) AS until
+          FROM (SELECT DISTINCT tenant_id, mailbox_id FROM mail.messages
+                WHERE deleted_at IS NOT NULL AND expunged_at IS NULL AND legal_hold_count = 0 AND NOT (mailbox_id = ANY(@failed))) k)
+        SELECT m.tenant_id, m.mailbox_id, m.id FROM boxes b
+        JOIN mail.messages m ON m.tenant_id = b.tenant_id AND m.mailbox_id = b.mailbox_id AND m.received_at < b.until
+        WHERE m.deleted_at IS NOT NULL AND m.expunged_at IS NULL AND m.legal_hold_count = 0
+        LIMIT @lim
+        """;
+
+    /// <summary>
     /// Removes for good what the user deleted earlier but a legal hold or KEEP_MIN retention kept, once neither applies
     /// any more (hold released, period over). Same condition as the expunge. Returns how many.
     /// </summary>
@@ -100,12 +114,7 @@ public sealed partial class PgMailStore
     {
         var c = await OpenConnAsync(ct);
         var due = new List<(Guid Tenant, Guid Mailbox, Guid Id)>();
-        await using (var cmd = new NpgsqlCommand("""
-            SELECT tenant_id, mailbox_id, id FROM mail.messages
-            WHERE deleted_at IS NOT NULL AND expunged_at IS NULL AND legal_hold_count = 0 AND NOT (mailbox_id = ANY(@failed))
-              AND received_at < now() - make_interval(days => compliance.f_keep_min_days(tenant_id, mailbox_id))
-            LIMIT @lim
-            """, c))
+        await using (var cmd = new NpgsqlCommand(ReleasedSql, c))
         {
             cmd.Parameters.AddWithValue("lim", limit);
             cmd.Parameters.AddWithValue("failed", failed.Keys.ToArray());

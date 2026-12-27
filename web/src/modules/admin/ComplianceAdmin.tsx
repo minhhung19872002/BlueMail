@@ -18,7 +18,7 @@ import { useAsk } from "../../useAsk";
 
 interface Hold { id: string; name: string; scope: string; userEmail: string | null; orgUnitName: string | null; query: string | null; reason: string | null; matched: number; createdAt: string; releasedAt: string | null }
 interface Rule { id: string; name: string; action: "DELETE_AFTER" | "KEEP_MIN"; days: number; query: string | null; orgUnitId: string | null; isEnabled: boolean; lastRunAt: string | null; lastRunDeleted: number }
-interface Hit { messageId: string; mailbox: string; receivedAt: string; from: string | null; subject: string | null; hiddenFromUser: boolean; held: boolean }
+interface Hit { messageId: string; mailbox: string; receivedAt: string; from: string | null; subject: string | null; hiddenFromUser: boolean; held: boolean; draft: boolean }
 
 const complianceApi = {
   holds: () => api.get<Hold[]>("/api/v1/admin/compliance/holds"),
@@ -211,7 +211,7 @@ function EDiscovery() {
               { title: t("admin.trace.at"), render: (_, h) => dateTime(h.receivedAt, fmt) },
               { title: t("admin.quarantine.from"), dataIndex: "from" },
               { title: t("admin.quarantine.subject"), render: (_, h) => <span dir="auto">{h.subject}</span> },
-              { title: t("compliance.state"), render: (_, h) => <Space>{h.hiddenFromUser && <Tag>{t("compliance.hidden")}</Tag>}{h.held && <Tag color="red">{t("compliance.held")}</Tag>}</Space> },
+              { title: t("compliance.state"), render: (_, h) => <Space>{h.hiddenFromUser && <Tag>{t(h.draft ? "compliance.oldDraft" : "compliance.hidden")}</Tag>}{h.held && <Tag color="red">{t("compliance.held")}</Tag>}</Space> },
             ]} />
         </>
       )}

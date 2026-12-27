@@ -33,6 +33,25 @@ describe("eDiscovery", () => {
   }, 30_000);
 });
 
+it("does not say that somebody deleted a draft BlueMail replaced (BUG-1041)", async () => {
+  const hit = { mailbox: "a@x.test", receivedAt: "2026-12-27T01:00:00Z", from: "a@x.test", held: true };
+  vi.spyOn(api, "get").mockImplementation((async () => []) as typeof api.get);
+  vi.spyOn(api, "post").mockResolvedValue({ count: 3, countCapped: false, items: [
+    { ...hit, messageId: "1", subject: "First words", hiddenFromUser: true, draft: true },
+    { ...hit, messageId: "2", subject: "Thrown away", hiddenFromUser: true, draft: false },
+    { ...hit, messageId: "3", subject: "Still written", hiddenFromUser: false, draft: true }] });
+  const me = { email: "me@x.test", locale: "en", timeZone: "UTC", hourCycle: null, weekStart: 1, permissions: Object.values(AdminPermission), domains: [] } as unknown as Me;
+  render(<MemoryRouter><QueryClientProvider client={new QueryClient()}><App><MeContext.Provider value={me}><ComplianceAdmin /></MeContext.Provider></App></QueryClientProvider></MemoryRouter>);
+  fireEvent.click(screen.getByText("eDiscovery"));
+  await screen.findByLabelText("Search");
+  fireEvent.click(document.querySelector<HTMLElement>(".ant-input-search-button")!);
+  const row = async (subject: string) => (await screen.findByText(subject)).closest("tr")!.textContent;
+  expect(await row("First words")).toContain(en.compliance.oldDraft);
+  expect(await row("First words")).not.toContain(en.compliance.hidden);
+  expect(await row("Thrown away")).toContain(en.compliance.hidden);
+  expect(await row("Still written")).not.toContain(en.compliance.oldDraft);
+}, 30_000);
+
 it("counts one message as one message", async () => {
   vi.spyOn(api, "get").mockImplementation((async () => []) as typeof api.get);
   vi.spyOn(api, "post").mockResolvedValue({ items: [], count: 1, countCapped: false });

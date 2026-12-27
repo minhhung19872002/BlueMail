@@ -287,7 +287,8 @@ public sealed class DeleteRetentionRuleHandler(BlueMailDbContext db, ICurrentUse
 
 // ---- eDiscovery ----
 
-public sealed record EDiscoveryHitDto(Guid MessageId, string Mailbox, DateTimeOffset ReceivedAt, string? From, string? Subject, bool HiddenFromUser, bool Held);
+/// <param name="Draft">A hidden draft is mostly one BlueMail replaced with a newer version, or sent: nobody deleted it (BUG-1041).</param>
+public sealed record EDiscoveryHitDto(Guid MessageId, string Mailbox, DateTimeOffset ReceivedAt, string? From, string? Subject, bool HiddenFromUser, bool Held, bool Draft);
 
 public sealed record EDiscoveryResult(IReadOnlyList<EDiscoveryHitDto> Items, int Count, bool CountCapped);
 
@@ -306,7 +307,7 @@ public sealed class EDiscoverySearchHandler(BlueMailDbContext db, ICurrentUser m
         var (hits, more) = await ComplianceWorker.HitsAsync(store, me.TenantId, boxes, node, CountCap, ct); // page by page: one search gives at most 5000
         var preview = hits.Take(100).Select(h => h.MessageId).ToList();
         var rows = await db.Messages.IgnoreQueryFilters().AsNoTracking().Where(m => m.TenantId == me.TenantId && preview.Contains(m.Id))
-            .Select(m => new { m.Id, m.FromAddr, m.Subject, m.LegalHoldCount, m.MailboxId }).ToListAsync(ct);
+            .Select(m => new { m.Id, m.FromAddr, m.Subject, m.LegalHoldCount, m.MailboxId, m.Draft }).ToListAsync(ct);
         var boxIds = rows.Select(r => r.MailboxId).Distinct().ToList();
         var names = await (from m in db.Mailboxes.IgnoreQueryFilters()
                            where boxIds.Contains(m.Id)
@@ -322,7 +323,7 @@ public sealed class EDiscoverySearchHandler(BlueMailDbContext db, ICurrentUser m
             NewValueJson: JsonSerializer.Serialize(new { q.Query, mailboxes = boxes, found = hits.Count, more })), ct);
         return new EDiscoveryResult(
             hits.Take(100).Where(h => byId.ContainsKey(h.MessageId)).Select(h => new EDiscoveryHitDto(h.MessageId, names.GetValueOrDefault(h.MailboxId, ""), h.ReceivedAt,
-                byId[h.MessageId].FromAddr, byId[h.MessageId].Subject, h.HiddenFromUser, byId[h.MessageId].LegalHoldCount > 0)).ToList(),
+                byId[h.MessageId].FromAddr, byId[h.MessageId].Subject, h.HiddenFromUser, byId[h.MessageId].LegalHoldCount > 0, byId[h.MessageId].Draft)).ToList(),
             hits.Count, more);
     }
 }

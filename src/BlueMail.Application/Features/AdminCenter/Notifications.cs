@@ -149,7 +149,7 @@ public sealed class SendCenterNotificationHandler(BlueMailDbContext db, ICurrent
             stuck?.Throw(); // nobody has it: the caller may try again
         }
 
-        await audit.WriteAsync(new AuditEntry("notification.mail.send", AuditResult.Success, tenant, null, CenterNotifications.AppActor, me.Ip, me.UserAgent,
+        await audit.WriteAsync(new AuditEntry("notification.mail.send", sent > 0 ? AuditResult.Success : AuditResult.Failure, tenant, null, CenterNotifications.AppActor, me.Ip, me.UserAgent,
             "notification", id.ToString(), null, JsonSerializer.Serialize(new { from = from.Value.Value, recipients = to.Count, accepted = sent })), ct);
         log.LogInformation("Notification {Id} of tenant {Tenant} from {Domain}: {Accepted}/{Count} recipients accepted", id, tenant, domain, sent, to.Count);
         return id;

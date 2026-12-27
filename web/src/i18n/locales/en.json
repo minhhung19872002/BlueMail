@@ -2041,6 +2041,7 @@
     "mailbox": "Mailbox",
     "state": "State",
     "hidden": "deleted by the user",
+    "oldDraft": "earlier draft",
     "held": "on hold",
     "exportsIntro": "eDiscovery exports and complete data of a user (access requests).",
     "userExport": "User whose data to export",

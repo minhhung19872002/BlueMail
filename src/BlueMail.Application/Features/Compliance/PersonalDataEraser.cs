@@ -30,8 +30,8 @@ public sealed class PersonalDataEraser(BlueMailDbContext db, PgMailStore store, 
     internal static readonly (string Table, string Column)[] PersonalTables =
     [
         ("admin.product_feedback", "user_id"), // only feedback sent with consent to be contacted names the person
-        ("cal.calendar_feeds", "user_id"), ("cal.calendar_shares", "owner_user_id"), ("cal.events", "user_id"), ("cal.tasks", "user_id"),
-        ("contact.contact_groups", "user_id"), ("contact.contact_shares", "owner_user_id"), ("contact.contacts", "user_id"),
+        ("cal.calendar_feeds", "user_id"), ("cal.calendar_shares", "owner_user_id"), ("cal.calendar_shares", "grantee_user_id"), ("cal.events", "user_id"), ("cal.tasks", "user_id"),
+        ("contact.contact_groups", "user_id"), ("contact.contact_shares", "owner_user_id"), ("contact.contact_shares", "grantee_user_id"), ("contact.contacts", "user_id"),
         ("contact.directory_overrides", "user_id"),
         ("identity.group_members", "user_id"), // gone from every group, as Exchange does for a deleted person (D40)
         ("identity.mailbox_delegates", "owner_user_id"), ("identity.mailbox_delegates", "user_id"),

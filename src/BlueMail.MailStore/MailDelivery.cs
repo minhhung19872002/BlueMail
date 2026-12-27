@@ -234,6 +234,14 @@ public sealed partial class PgMailStore
         return held < MaxThreadMessages ? found : null;
     }
 
+    /// <summary>An answer that came before the message it answers. Asked for every new message: index ix_messages_answers (BUG-1035).</summary>
+    internal const string AnswerFirstSql = """
+        SELECT thread_id FROM mail.messages WHERE tenant_id = @t AND mailbox_id = @mb AND deleted_at IS NULL
+          AND (in_reply_to IS NOT NULL OR "references" <> '{}'::text[]) AND mail.f_answered_hashes("references", in_reply_to) @> ARRAY[hashtextextended(@mid, 0)]
+          AND (in_reply_to = @mid OR @mid = ANY("references"))
+        ORDER BY received_at DESC LIMIT 1
+        """;
+
     private static async Task<Guid?> FindAnyThreadAsync(NpgsqlConnection c, NpgsqlTransaction tx, DeliveryRequest r, Guid mailbox, CancellationToken ct)
     {
         var f = r.Facts;
@@ -252,10 +260,7 @@ public sealed partial class PgMailStore
 
         if (f.RfcMessageId is not null)
         {
-            var t = await Scalar<Guid?>(c, tx, ct, """
-                SELECT thread_id FROM mail.messages WHERE tenant_id = @t AND mailbox_id = @mb AND deleted_at IS NULL AND (in_reply_to = @mid OR @mid = ANY("references"))
-                ORDER BY received_at DESC LIMIT 1
-                """, ("t", r.TenantId), ("mb", mailbox), ("mid", f.RfcMessageId));
+            var t = await Scalar<Guid?>(c, tx, ct, AnswerFirstSql, ("t", r.TenantId), ("mb", mailbox), ("mid", f.RfcMessageId));
             if (t is not null)
             {
                 return t;

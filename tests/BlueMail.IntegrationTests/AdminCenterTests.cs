@@ -687,6 +687,17 @@ public sealed class AdminCenterTests(StackFixture stack)
                 Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.IgnoreQueryFilters(db.OutboundRecipients), r => r.Rcpt == $"sau-{tag}@partner.test")).Should().Be(1);
         }
 
+        // Nobody could receive it: taken all the same (contract 9.1), and the audit says that it reached no one (BUG-1040).
+        var nobody = (await Body(await app.PostAsJsonAsync("/blueadmin/v1/notifications/mail", Mail($"thongbao@{domain}", new[] { $"khong-co-{tag}@{domain}" }))))
+            .GetProperty("data").GetProperty("id").GetGuid().ToString();
+        await using (var scope = stack.BlueIdApi.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<BlueMail.Infrastructure.Persistence.BlueMailDbContext>();
+            (await Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.SingleAsync(
+                Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.IgnoreQueryFilters(db.AuditLogs), a => a.EntityId == nobody))
+                .Result.Should().Be(BlueMail.Domain.Audit.AuditResult.Failure);
+        }
+
         // In BlueMail's audit, the admin center's application is the actor; nothing of the text is kept.
         var from = Uri.EscapeDataString(DateTimeOffset.UtcNow.AddMinutes(-5).ToString("O"));
         var to = Uri.EscapeDataString(DateTimeOffset.UtcNow.AddMinutes(1).ToString("O"));
@@ -713,13 +724,13 @@ public sealed class AdminCenterTests(StackFixture stack)
         // A person (even an administrator through the admin center) cannot send this way.
         (await center.PostAsJsonAsync("/blueadmin/v1/notifications/mail", Mail($"thongbao@{domain}", new[] { $"lan@{domain}" }))).StatusCode.Should().Be(HttpStatusCode.Forbidden);
 
-        // The tenant's daily limit, counted in recipients (four so far).
+        // The tenant's daily limit, counted in recipients (five so far).
         await using (var scope = stack.BlueIdApi.Services.CreateAsyncScope())
         {
             var db = scope.ServiceProvider.GetRequiredService<BlueMail.Infrastructure.Persistence.BlueMailDbContext>();
             await Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.ExecuteUpdateAsync(
                 Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.IgnoreQueryFilters(db.Tenants).Where(t => t.Id == tenant),
-                s => s.SetProperty(t => t.OutboundDailyLimit, 5));
+                s => s.SetProperty(t => t.OutboundDailyLimit, 6));
         }
 
         (await app.PostAsJsonAsync("/blueadmin/v1/notifications/mail", Mail($"thongbao@{domain}", new[] { $"lan@{domain}" }))).StatusCode.Should().Be(HttpStatusCode.Accepted);

@@ -1046,7 +1046,22 @@ public class AdminConsoleTests(StackFixture stack)
                 Status = BlueMail.Domain.Mail.OutgoingStatus.Scheduled, SendAt = now.AddDays(30), RfcMessageId = $"<{tag}@bluemail.test>",
             });
 
+            // Finished send requests (BUG-1036): a year for recalling, then they go; one still waiting never does.
+            foreach (var (name, status, age) in new[]
+                     {
+                         ("sent-old", BlueMail.Domain.Mail.OutgoingStatus.Submitted, 366), ("sent-new", BlueMail.Domain.Mail.OutgoingStatus.Submitted, 364),
+                         ("failed-old", BlueMail.Domain.Mail.OutgoingStatus.Failed, 366), ("waiting-old", BlueMail.Domain.Mail.OutgoingStatus.Scheduled, 366),
+                     })
+            {
+                db.Outgoing.Add(new BlueMail.Domain.Mail.Outgoing
+                {
+                    TenantId = tenant, UserId = lan, MailboxId = mailbox, DraftId = Guid.NewGuid(), FromAddress = "lan@bluemail.test", Status = status,
+                    SendAt = now.AddDays(-age), RfcMessageId = $"{tag}-{name}",
+                });
+            }
+
             await db.SaveChangesAsync();
+            await db.Database.ExecuteSqlAsync($"UPDATE mail.outgoing SET updated_at = send_at WHERE rfc_message_id LIKE {tag + "-%"}");
 
             // Warnings and errors of every process (Serilog's table, made by the sink on its first write): addresses and IPs in
             // their text, kept for ever while the log files beside them go after 14 days (BUG-259).
@@ -1103,7 +1118,9 @@ public class AdminConsoleTests(StackFixture stack)
             .Should().Equal([tag + "-recent@doitac.test"]);
         (await Db(db => db.Drafts.IgnoreQueryFilters().Where(d => drafts.Contains(d.Id)).Select(d => d.Id).ToListAsync()))
             .Should().BeEquivalentTo(drafts.Skip(1), "only the draft sent long ago, with no send pending, goes");
-        await Db(db => db.Outgoing.IgnoreQueryFilters().Where(o => o.RfcMessageId == $"<{tag}@bluemail.test>").ExecuteDeleteAsync());
+        (await Db(db => db.Outgoing.IgnoreQueryFilters().Where(o => o.RfcMessageId.StartsWith(tag)).Select(o => o.RfcMessageId).OrderBy(s => s).ToListAsync()))
+            .Should().Equal([tag + "-sent-new", tag + "-waiting-old"], "finished send requests go after a year (BUG-1036)");
+        await Db(db => db.Outgoing.IgnoreQueryFilters().Where(o => o.RfcMessageId.Contains(tag)).ExecuteDeleteAsync());
         await Db(db => db.Drafts.IgnoreQueryFilters().Where(d => drafts.Contains(d.Id)).ExecuteDeleteAsync());
         (await Db(db => db.VacationReplies.IgnoreQueryFilters().Where(v => v.Sender.StartsWith(tag)).Select(v => v.Sender).ToListAsync()))
             .Should().Equal([tag + "-new@x.test"], "past the interval a row only keeps a stranger's address");

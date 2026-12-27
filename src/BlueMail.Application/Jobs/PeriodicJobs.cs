@@ -12,7 +12,7 @@ namespace BlueMail.Application.Jobs;
 
 /// <summary>
 /// Periodic business jobs run by Hangfire (PROMPT 1, 9; PostgreSQL storage, schema <c>hangfire</c>; docs/00 D35).
-/// Each takes a distributed lock so two worker processes never run the same job at once, and each is safe to run
+/// Each is <see cref="OneAtATimeAttribute"/> so two worker processes never run the same job at once, and each is safe to run
 /// again after a crash. Queues that need low latency (bulk actions, filters, imports/exports, snoozes) and the
 /// outbound queue keep their lease-based workers.
 /// </summary>
@@ -71,8 +71,14 @@ public sealed class PeriodicJobs(IServiceScopeFactory scopes, ILogger<PeriodicJo
     /// </summary>
     public const int QuarantineDays = 30;
 
+    /// <summary>
+    /// Finished send requests: recalling a message asks whether it was sent here, so they stay a year; one row per message sent was
+    /// kept for ever (BUG-1036).
+    /// </summary>
+    public const int FinishedSendDays = 365;
+
     /// <summary>Every tenant's directory from BlueID (docs/13 B1): users delta, domains, licences.</summary>
-    [DisableConcurrentExecution(timeoutInSeconds: 1800)]
+    [OneAtATime]
     [AutomaticRetry(Attempts = 1)]
     public async Task SyncBlueIdDirectoryAsync(CancellationToken ct)
     {
@@ -81,7 +87,7 @@ public sealed class PeriodicJobs(IServiceScopeFactory scopes, ILogger<PeriodicJo
     }
 
     /// <summary>BlueID's own mail that came back (its contract 1.82).</summary>
-    [DisableConcurrentExecution(timeoutInSeconds: 600)]
+    [OneAtATime]
     [AutomaticRetry(Attempts = 0)]
     public async Task TellBlueIdReturnsAsync(CancellationToken ct)
     {
@@ -91,7 +97,7 @@ public sealed class PeriodicJobs(IServiceScopeFactory scopes, ILogger<PeriodicJo
 
     /// <summary>One tenant right away (its mail subscription started, or a person or group changed: contract 7.2).</summary>
     /// <remarks>One at a time: a burst of events must not read the same delta token side by side.</remarks>
-    [DisableConcurrentExecution(timeoutInSeconds: 600)]
+    [OneAtATime(WaitSeconds = 600)]
     [AutomaticRetry(Attempts = 3)]
     public async Task SyncBlueIdTenantAsync(string tid, CancellationToken ct)
     {
@@ -131,7 +137,7 @@ public sealed class PeriodicJobs(IServiceScopeFactory scopes, ILogger<PeriodicJo
     /// Each break is reported once and then listed in the audit log itself: one from long ago would hide those that come later.
     /// The newest rows taken away leave a chain that fits; that is not seen here.
     /// </summary>
-    [DisableConcurrentExecution(timeoutInSeconds: 1800)]
+    [OneAtATime]
     [AutomaticRetry(Attempts = 0)]
     public async Task CheckAuditChainAsync(CancellationToken ct)
     {
@@ -157,7 +163,7 @@ public sealed class PeriodicJobs(IServiceScopeFactory scopes, ILogger<PeriodicJo
     }
 
     /// <summary>Series that go on past the year their rooms were booked for keep them (BUG-586).</summary>
-    [DisableConcurrentExecution(timeoutInSeconds: 600)]
+    [OneAtATime]
     [AutomaticRetry(Attempts = 2)]
     public async Task ExtendRoomBookingsAsync(CancellationToken ct)
     {
@@ -175,7 +181,7 @@ public sealed class PeriodicJobs(IServiceScopeFactory scopes, ILogger<PeriodicJo
     }
 
     /// <summary>Outlook "AutoArchive": for every user who turned it on, old read Inbox mail is archived.</summary>
-    [DisableConcurrentExecution(timeoutInSeconds: 600)]
+    [OneAtATime]
     [AutomaticRetry(Attempts = 2)]
     public async Task AutoArchiveAsync(CancellationToken ct)
     {
@@ -215,7 +221,7 @@ public sealed class PeriodicJobs(IServiceScopeFactory scopes, ILogger<PeriodicJo
     }
 
     /// <summary>Deletes forever what stayed 30 days in Trash or Spam (PROMPT 6.5; legal holds are respected by the store).</summary>
-    [DisableConcurrentExecution(timeoutInSeconds: 600)]
+    [OneAtATime]
     [AutomaticRetry(Attempts = 2)]
     public async Task PurgeTrashAndSpamAsync(CancellationToken ct)
     {
@@ -345,7 +351,7 @@ public sealed class PeriodicJobs(IServiceScopeFactory scopes, ILogger<PeriodicJo
     ];
 
     /// <summary>S3 objects nothing refers to any more (docs/00 D34).</summary>
-    [DisableConcurrentExecution(timeoutInSeconds: 600)]
+    [OneAtATime]
     [AutomaticRetry(Attempts = 2)]
     public async Task CollectBlobsAsync(CancellationToken ct)
     {
@@ -361,7 +367,7 @@ public sealed class PeriodicJobs(IServiceScopeFactory scopes, ILogger<PeriodicJo
     /// Uploaded files past their expiry (compose attachments 2 days, large-file links 30 days + 1, mbox imports): their S3 chunks go.
     /// A file a live draft still names or an import not finished yet still reads is kept (docs/00 D40: "uploads expire").
     /// </summary>
-    [DisableConcurrentExecution(timeoutInSeconds: 600)]
+    [OneAtATime]
     [AutomaticRetry(Attempts = 2)]
     public async Task CollectUploadsAsync(CancellationToken ct)
     {
@@ -414,7 +420,7 @@ public sealed class PeriodicJobs(IServiceScopeFactory scopes, ILogger<PeriodicJo
     /// Sign-in rows past <see cref="LoginEventDays"/> and mail log rows past <see cref="MailLogDays"/> go, in batches (BUG-214: both grew for
     /// ever and kept people's addresses). The mail log goes tenant by tenant, along its (tenant_id, occurred_at) index.
     /// </summary>
-    [DisableConcurrentExecution(timeoutInSeconds: 1800)]
+    [OneAtATime]
     [AutomaticRetry(Attempts = 2)]
     public async Task PruneLogsAsync(CancellationToken ct)
     {
@@ -488,6 +494,12 @@ public sealed class PeriodicJobs(IServiceScopeFactory scopes, ILogger<PeriodicJo
               WHERE d.deleted_at < {drafts}
                 AND NOT EXISTS (SELECT 1 FROM mail.outgoing o WHERE o.draft_id = d.id AND o.status IN ('UNDO_WINDOW', 'SCHEDULED', 'SUBMITTING'))
               LIMIT 1000)
+            """);
+
+        var sends = DateTimeOffset.UtcNow.AddDays(-FinishedSendDays);
+        await CleanAsync($"""
+            DELETE FROM mail.outgoing WHERE id IN (
+              SELECT id FROM mail.outgoing WHERE status IN ('SUBMITTED', 'CANCELLED', 'FAILED') AND send_at < {sends} AND updated_at < {sends} LIMIT 5000)
             """);
 
         // Which days each person used mail: the reports go back 180 days, "last active" needs only the latest day (BUG-235).
@@ -566,7 +578,7 @@ public sealed class PeriodicJobs(IServiceScopeFactory scopes, ILogger<PeriodicJo
     }
 
     /// <summary>DNS of every domain not checked for <see cref="DomainWatchWorker.Interval"/> (PROMPT 7.2).</summary>
-    [DisableConcurrentExecution(timeoutInSeconds: 1800)]
+    [OneAtATime]
     [AutomaticRetry(Attempts = 1)]
     public Task CheckDomainsAsync(CancellationToken ct) =>
         scopes.CreateScope().ServiceProvider.GetRequiredService<DomainWatchWorker>().RunOnceAsync(DateTimeOffset.UtcNow - DomainWatchWorker.Interval, ct);
@@ -589,6 +601,7 @@ public static class JobsRegistration
                 SchemaName = Schema,
                 PrepareSchemaIfNecessary = true,
                 DistributedLockTimeout = TimeSpan.FromMinutes(10),
+                UseSlidingInvisibilityTimeout = true, // a job of more than 30 minutes was taken for lost and started again
             }));
         if (runServer)
         {
@@ -596,6 +609,7 @@ public static class JobsRegistration
             {
                 o.WorkerCount = 2;
                 o.ServerName = "bluemail-" + Environment.MachineName;
+                o.FilterProvider = new Hangfire.Common.JobFilterProviderCollection(Hangfire.Common.JobFilterProviders.Providers, new OneAtATimeFilter(connectionString));
             });
         }
 

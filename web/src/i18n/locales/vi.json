@@ -2041,6 +2041,7 @@
     "mailbox": "Hộp thư",
     "state": "Trạng thái",
     "hidden": "người dùng đã xoá",
+    "oldDraft": "bản nháp cũ",
     "held": "đang giữ",
     "exportsIntro": "Bản xuất eDiscovery và toàn bộ dữ liệu của một người dùng (yêu cầu truy cập dữ liệu).",
     "userExport": "Người dùng cần xuất dữ liệu",

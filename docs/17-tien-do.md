@@ -20,6 +20,11 @@
 - Sau BUG-250..258: fuzz `smtp` 60 giây (seed 20261221), `imap` và `dkim` 90 giây (seed 20261222) sạch; interop DKIM với dkimpy 10/10.
 - Fuzz 17 đích × 240 giây với seed 20261221 sạch (2026-12-21, sau BUG-360..366, gồm MX đổi thứ tự feedback).
 - Fuzz 17 đích × 30 giây với seed 20261220 sạch (2026-12-20); e2e đủ bộ (trừ org-apps, migration-real) xanh ở 1366/375 px sau react-router 7.
+- BUG-1041: eDiscovery gọi đúng tên bản nháp cũ, không ghi là người dùng đã xoá.
+- BUG-1040: nhật ký ghi thất bại khi thư thông báo của BlueAdmin không tới được ai.
+- BUG-1039: chép thư chỉ có byte NUL qua IMAP không còn làm đứt kết nối.
+- BUG-1038: việc định kỳ chạy lâu không còn bị chạy chồng hai lượt.
+- BUG-1035, 1036, 1037: nhận thư nhanh ở hộp thư rất lớn, dọn yêu cầu gửi đã xong sau một năm, xoá vĩnh viễn một người thì xoá cả chia sẻ họ nhận.
 - BUG-1034: nút trong dải thông báo trên điện thoại cao đủ để chạm.
 - BUG-1033: phục hồi từ bản sao lưu báo cho chương trình thư và bản ngoại tuyến đánh số lại từ đầu, không hiện nhầm thư.
 - P-MAIL-28: câu hỏi "có muốn giới thiệu BlueMail không" (0–10), nhiều nhất 90 ngày một lần, tổ chức tắt được; BlueAdmin chỉ đọc số đếm (docs/15).

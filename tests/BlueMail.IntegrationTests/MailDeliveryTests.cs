@@ -57,6 +57,7 @@ public class MailDeliveryTests(StackFixture stack)
     [InlineData("from", 399)]
     [InlineData("han", 0)]
     [InlineData("id", 0)]
+    [InlineData("reply", 0)]
     public async Task Long_headers_in_any_script_are_delivered(string field, int before)
     {
         // Half an emoji at the cut is no text to PostgreSQL, and an index entry has at most 2704 bytes: 998 Han characters have 2994.
@@ -67,7 +68,8 @@ public class MailDeliveryTests(StackFixture stack)
         var subject = field switch { "subject" => emoji, "han" => han, _ => "s" };
         var name = field == "from" ? emoji : "X";
         var id = field == "id" ? han : Guid.NewGuid().ToString();
-        var raw = Raw($"From: \"{name}\" <x@doitac.test>\nTo: hoa@bluemail.test\nSubject: {subject}\nMessage-ID: <{id}@t>\n\nbody\n");
+        var reply = field == "reply" ? $"In-Reply-To: <{han}@t>\nReferences: <{han}1@t> <{han}@t>\n" : "";
+        var raw = Raw($"From: \"{name}\" <x@doitac.test>\nTo: hoa@bluemail.test\nSubject: {subject}\nMessage-ID: <{id}@t>\n{reply}\nbody\n");
         (await Deliver(tenant, raw, new MailboxDelivery(mailbox, [SystemLabels.Inbox]))).Should().ContainSingle();
     }
 
@@ -286,6 +288,66 @@ public class MailDeliveryTests(StackFixture stack)
         var fresh = Raw($"From: c@doitac.test\nTo: minh@bluemail.test\nSubject: Báo giá {id}\nMessage-ID: <n{id}@doitac.test>\n\nnew\n");
         var d4 = await Deliver(tenant, fresh, new MailboxDelivery(minh, [SystemLabels.Inbox]));
         d4[0].ThreadId.Should().NotBe(d2[0].ThreadId);
+    }
+
+    [Theory]
+    [InlineData("In-Reply-To: <{0}>")]
+    [InlineData("References: <other@t> <{0}>")]
+    public async Task An_answer_that_comes_before_its_message_is_in_the_same_conversation(string header)
+    {
+        var (tenant, mailbox) = await MailboxOf("hoa@bluemail.test");
+        var (_, other) = await MailboxOf("lan@bluemail.test");
+        var id = Guid.NewGuid() + "@doitac.test";
+        MemoryStream Answer() => Raw($"From: b@doitac.test\nTo: hoa@bluemail.test\nSubject: Answer {id}\nMessage-ID: <{Guid.NewGuid()}@doitac.test>\n{string.Format(System.Globalization.CultureInfo.InvariantCulture, header, id)}\n\nyes\n");
+        var elsewhere = (await Deliver(tenant, Answer(), new MailboxDelivery(other, [SystemLabels.Inbox])))[0].ThreadId;
+        var answer = (await Deliver(tenant, Answer(), new MailboxDelivery(mailbox, [SystemLabels.Inbox])))[0].ThreadId;
+        var asked = Raw($"From: a@doitac.test\nTo: hoa@bluemail.test\nSubject: Question {id}\nMessage-ID: <{id}>\n\nmay I?\n");
+        var first = (await Deliver(tenant, asked, new MailboxDelivery(mailbox, [SystemLabels.Inbox])))[0].ThreadId;
+        first.Should().Be(answer).And.NotBe(elsewhere);
+    }
+
+    [Fact]
+    public async Task Questions_asked_all_the_time_read_their_index_not_the_whole_mailbox()
+    {
+        // BUG-1035: a condition that no longer reads as the index's own is answered all the same, only slowly.
+        // Which index a small table is read by says nothing: here the one asked about is the only one there is.
+        async Task<string> Plan(string index, string sql, params (string, object)[] ps)
+        {
+            await using var c = new NpgsqlConnection(stack.ConnectionString);
+            await c.OpenAsync();
+            string definition;
+            await using (var ask = new NpgsqlCommand("SELECT pg_get_indexdef(('mail.' || @i)::regclass)", c))
+            {
+                ask.Parameters.AddWithValue("i", index);
+                definition = (string)(await ask.ExecuteScalarAsync())!;
+            }
+
+            await using (var make = new NpgsqlCommand("CREATE TEMP TABLE plan_messages (LIKE mail.messages); SET enable_seqscan = off; "
+                + definition.Replace("ON ONLY mail.messages", "ON plan_messages", StringComparison.Ordinal).Replace(index, "plan_index", StringComparison.Ordinal), c))
+            {
+                await make.ExecuteNonQueryAsync();
+            }
+
+            await using var cmd = new NpgsqlCommand("EXPLAIN (VERBOSE) " + sql.Replace("mail.messages", "plan_messages", StringComparison.Ordinal), c);
+            foreach (var (n, v) in ps)
+            {
+                cmd.Parameters.AddWithValue(n, v);
+            }
+
+            var lines = new List<string>();
+            await using var rd = await cmd.ExecuteReaderAsync();
+            while (await rd.ReadAsync())
+            {
+                lines.Add(rd.GetString(0));
+            }
+
+            return string.Join('\n', lines);
+        }
+
+        (await Plan("ix_messages_answers", PgMailStore.AnswerFirstSql, ("t", Guid.NewGuid()), ("mb", Guid.NewGuid()), ("mid", "x@y"))).Should()
+            .Contain("Index Cond: (mail.f_answered_hashes(").And.NotContain("Seq Scan");
+        (await Plan("ix_messages_kept", PgMailStore.ReleasedSql, ("failed", Array.Empty<Guid>()), ("lim", 10))).Should()
+            .Contain("using plan_index", AtLeast.Twice()).And.NotContain("Seq Scan");
     }
 
     [Fact]

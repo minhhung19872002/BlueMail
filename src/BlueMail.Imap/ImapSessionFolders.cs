@@ -862,20 +862,25 @@ internal sealed partial class ImapSession
             .Where(e => e.IsLeaf && raw.AsSpan((int)e.BodyOffset, (int)e.BodyLength).Contains((byte)0))
             .OrderByDescending(e => e.HeaderOffset)
             .ToList();
-        var result = raw;
+        byte[] result = [.. raw];
         foreach (var e in parts)
         {
             var header = Encoding.Latin1.GetString(result, (int)e.HeaderOffset, (int)(e.BodyOffset - e.HeaderOffset));
             header = Regex.Replace(header, @"^Content-Transfer-Encoding:[^\n]*\n(?:[ \t][^\n]*\n)*", "",
                 RegexOptions.IgnoreCase | RegexOptions.Multiline, TimeSpan.FromSeconds(1));
-            var eol = header.EndsWith("\r\n\r\n", StringComparison.Ordinal) ? "\r\n" : "\n";
-            header = header[..^eol.Length] + "Content-Transfer-Encoding: base64" + eol + eol;
+            // The part may have no header, or no empty line after it (a message of one NUL ended the connection, BUG-1039).
+            var eol = header.Length == 0 || header.Contains("\r\n", StringComparison.Ordinal) ? "\r\n" : "\n";
+            header = header == eol ? "" : header.EndsWith(eol + eol, StringComparison.Ordinal) ? header[..^eol.Length]
+                : header.Length == 0 || header.EndsWith(eol, StringComparison.Ordinal) ? header : header + eol;
+            header += "Content-Transfer-Encoding: base64" + eol + eol;
             var decoded = TransferDecoding.Decode(result.AsSpan((int)e.BodyOffset, (int)e.BodyLength), e.TransferEncoding);
             var body = TransferDecoding.EncodeBase64Lines(decoded);
             result = [.. result.AsSpan(0, (int)e.HeaderOffset), .. Encoding.Latin1.GetBytes(header), .. Encoding.ASCII.GetBytes(body),
                 .. result.AsSpan((int)e.BodyEndOffset)];
         }
 
+        // Left are those in headers and between parts: no text has them.
+        result.AsSpan().Replace((byte)0, (byte)' ');
         return result;
     }
 

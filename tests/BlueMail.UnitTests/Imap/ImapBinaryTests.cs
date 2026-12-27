@@ -77,6 +77,34 @@ public class ImapBinaryTests
         ImapSession.WithoutNul(Message).Should().BeSameAs(Message, "messages without NUL stay as they are");
     }
 
+    [Theory]
+    [InlineData("\0")]
+    [InlineData("\r\n\0")]
+    [InlineData("\n\0")]
+    [InlineData("From: a@x.test\r\nno header line \0")]
+    [InlineData("From: a@x.test\nno header line \0")]
+    [InlineData("From: a@x.test\r\n\0")]
+    [InlineData("Subject: a\0b\r\n\r\nx")]
+    [InlineData("Subject: a\0b")]
+    [InlineData("Content-Type: multipart/mixed; boundary=b\r\n\r\npre\0\r\n--b\r\n\r\none\0\r\n--b\r\n\0\r\n--b--\r\nend\0")]
+    [InlineData("Content-Type: multipart/mixed; boundary=b\n\n--b\n\none\0\n--b\n\0\n--b--\n")]
+    public void A_part_with_nul_but_no_proper_header_is_stored_too(string message)
+    {
+        // BUG-1039: a message of one NUL ended the connection.
+        var raw = Encoding.Latin1.GetBytes(message);
+        var stored = ImapSession.WithoutNul(raw);
+        stored.Should().NotContain(0);
+        Encoding.Latin1.GetString(raw).Should().Be(message, "the caller's bytes stay");
+        static List<byte[]> Bodies(byte[] m) => [.. BlueMail.Mime.MimeMessage.Parse(m).Root.Walk().Where(e => e.IsLeaf)
+            .Select(e => BlueMail.Mime.TransferDecoding.Decode(m.AsSpan((int)e.BodyOffset, (int)e.BodyLength), e.TransferEncoding))];
+        var (before, after) = (Bodies(raw), Bodies(stored));
+        after.Should().HaveSameCount(before);
+        for (var i = 0; i < before.Count; i++)
+        {
+            after[i].Should().Equal(before[i]);
+        }
+    }
+
     /// <summary>A stranger's message whose inner boundary starts like the outer closing line ended the connection at every FETCH (BUG-479).</summary>
     [Theory]
     [InlineData("a", "a--x")]

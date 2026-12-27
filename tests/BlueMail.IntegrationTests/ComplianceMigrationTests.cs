@@ -1051,6 +1051,38 @@ public class ComplianceMigrationTests(StackFixture stack)
     }
 
     [Fact]
+    public async Task A_replaced_draft_is_found_as_a_draft_and_not_as_mail_somebody_deleted()
+    {
+        // BUG-1041: BlueMail hides a draft's earlier version at every save; eDiscovery said "deleted by the user" of each.
+        var tag = "nhap" + Guid.NewGuid().ToString("N")[..8];
+        using var admin = await Client("lan@bluemail.test");
+        using var user = await Client("mei@bluemail.test");
+        var (_, mei, _) = await Who("mei@bluemail.test");
+        var hold = (await Data(await admin.PostAsJsonAsync("/api/v1/admin/compliance/holds", new { name = "Nháp " + tag, scope = "USER", userId = mei, reason = "Kiện tụng" })))
+            .GetGuid();
+        try
+        {
+            object State(string html) => new { from = "mei@bluemail.test", to = new[] { new { address = "an@doitac.test" } }, subject = tag, html };
+            var first = await Data(await user.PostAsJsonAsync("/api/v1/mail/drafts", new { state = State("<p>một</p>") }));
+            var draftId = first.GetProperty("id").GetGuid();
+            var second = await Data(await user.PostAsJsonAsync("/api/v1/mail/drafts", new { draftId, version = first.GetProperty("version").GetInt32(), state = State("<p>hai</p>") }));
+            var thrownAway = await DeliverAsync("mei@bluemail.test", tag, DateTimeOffset.UtcNow, SystemLabels.Inbox);
+            await DeleteForeverAsync("mei@bluemail.test", thrownAway);
+
+            var items = (await Data(await admin.PostAsJsonAsync("/api/v1/admin/compliance/ediscovery/search", new { query = "subject:" + tag }))).GetProperty("items")
+                .EnumerateArray().ToDictionary(i => i.GetProperty("messageId").GetGuid(), i => (Hidden: i.GetProperty("hiddenFromUser").GetBoolean(), Draft: i.GetProperty("draft").GetBoolean()));
+            items[first.GetProperty("messageId").GetGuid()].Should().Be((true, true));
+            items[second.GetProperty("messageId").GetGuid()].Should().Be((false, true));
+            items[thrownAway].Should().Be((true, false));
+            (await user.DeleteAsync($"/api/v1/mail/drafts/{draftId}")).EnsureSuccessStatusCode();
+        }
+        finally
+        {
+            (await admin.PostAsync($"/api/v1/admin/compliance/holds/{hold}/release", null)).EnsureSuccessStatusCode();
+        }
+    }
+
+    [Fact]
     public async Task A_legal_hold_is_placed_and_released_whole_or_not_at_all()
     {
         // BUG-521: the hold was stored first and its messages marked after: when that failed it was listed as active, protected nothing,
