@@ -240,6 +240,60 @@ namespace BlueMail.Infrastructure.Persistence.Migrations
                         });
                 });
 
+            modelBuilder.Entity("BlueMail.Domain.Admin.SurveyAnswer", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<DateOnly>("Day")
+                        .HasColumnType("date")
+                        .HasColumnName("day");
+
+                    b.Property<int>("Score")
+                        .HasColumnType("integer")
+                        .HasColumnName("score");
+
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("tenant_id");
+
+                    b.HasKey("Id")
+                        .HasName("pk_survey_answers");
+
+                    b.HasIndex("TenantId", "Day")
+                        .HasDatabaseName("ix_survey_answers_tenant_id_day");
+
+                    b.ToTable("survey_answers", "admin", t =>
+                        {
+                            t.HasCheckConstraint("ck_survey_answers_score", "score BETWEEN 0 AND 10");
+                        });
+                });
+
+            modelBuilder.Entity("BlueMail.Domain.Admin.SurveyPrompt", b =>
+                {
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("user_id");
+
+                    b.Property<bool>("Answered")
+                        .HasColumnType("boolean")
+                        .HasColumnName("answered");
+
+                    b.Property<DateTimeOffset>("AskedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("asked_at");
+
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("tenant_id");
+
+                    b.HasKey("UserId")
+                        .HasName("pk_survey_prompts");
+
+                    b.ToTable("survey_prompts", "mail");
+                });
+
             modelBuilder.Entity("BlueMail.Domain.Admin.UserActivityDay", b =>
                 {
                     b.Property<Guid>("UserId")

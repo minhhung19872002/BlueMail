@@ -38,6 +38,7 @@ import { useMe } from "../session";
 import { isHeading, useFolded, type Heading } from "./foldedHeadings";
 import { BrandMark } from "./BrandMark";
 import { OrgMessages } from "./OrgMessages";
+import { SurveyBar } from "./SurveyBar";
 import { OrgAppsButton, TileIcon, useOrgApps } from "./OrgApps";
 import { OfflineBar } from "../offline/OfflineBar";
 import { useAdminSections } from "../modules/admin/adminSections";
@@ -489,6 +490,7 @@ export function AppShell() {
         <Content className="bm-content">
           <OfflineBar />
           <OrgMessages />
+          <SurveyBar />
           {vacationActive(vacation.data) && (
             // "While it is on there is a reminder at the top of the page" (PROMPT 6.8)
             <Alert className="bm-banner bm-vacation-banner" type="info" showIcon message={t("vacation.banner")} action={

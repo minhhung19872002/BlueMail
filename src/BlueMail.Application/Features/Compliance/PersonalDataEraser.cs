@@ -40,7 +40,7 @@ public sealed class PersonalDataEraser(BlueMailDbContext db, PgMailStore store, 
         // What anyone with a link could open (BUG-213): confidential mail they sent (its recipients' links go with it) and shared large files.
         ("mail.confidential_messages", "sender_user_id"), ("mail.large_attachments", "user_id"), ("mail.center_requests", "subject_user_id"), ("mail.drafts", "user_id"), ("mail.filter_jobs", "user_id"),
         ("mail.filters", "user_id"), ("mail.forwarding", "user_id"), ("mail.outgoing", "user_id"), ("mail.safe_senders", "user_id"),
-        ("mail.signatures", "user_id"), ("mail.smime_certificates", "user_id"), ("mail.smime_identities", "user_id"), ("mail.snoozes", "user_id"), ("mail.templates", "user_id"), ("mail.user_activity_days", "user_id"), ("mail.user_settings", "user_id"),
+        ("mail.signatures", "user_id"), ("mail.smime_certificates", "user_id"), ("mail.smime_identities", "user_id"), ("mail.snoozes", "user_id"), ("mail.survey_prompts", "user_id"), ("mail.templates", "user_id"), ("mail.user_activity_days", "user_id"), ("mail.user_settings", "user_id"),
         ("mail.vacation", "user_id"), ("mail.vacation_replies", "user_id"), ("migration.batch_users", "user_id"), ("migration.import_jobs", "user_id"),
         ("migration.migrated_items", "user_id"), ("spam.training", "user_id"),
     ];

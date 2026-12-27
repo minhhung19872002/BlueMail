@@ -1476,6 +1476,7 @@
         "new_mailbox_imap": "Chương trình thư cho người mới",
         "smime": "S/MIME (thư ký số và mã hoá)",
         "smime_trusted_roots": "Tổ chức cấp chứng thư tin cậy (S/MIME)",
+        "nps_survey": "Câu hỏi khảo sát",
         "user_feedback": "Góp ý của người dùng",
         "calendar_publishing": "Công khai lịch",
         "calendar_publishing_details": "Chi tiết trong lịch công khai"
@@ -1493,6 +1494,7 @@
         "new_mailbox_imap": "Hộp thư mới dùng được từ chương trình thư (IMAP và gửi SMTP).",
         "smime": "Cho phép nhập chứng thư số, ký số và mã hoá thư. Tắt: thư đã ký vẫn hiển thị, nhưng không ký hay mã hoá được nữa.",
         "smime_trusted_roots": "Chứng thư gốc riêng của tổ chức (PEM, một hoặc nhiều), được tin cậy cùng các tổ chức công cộng khi kiểm tra chữ ký.",
+        "nps_survey": "Thỉnh thoảng hỏi người dùng có muốn giới thiệu BlueMail không. Câu trả lời chỉ được đếm, không kèm tên.",
         "user_feedback": "Người dùng được gửi góp ý về BlueMail tới quản trị viên của tổ chức (Trợ giúp > Gửi góp ý).",
         "calendar_publishing": "Cho phép tạo liên kết bí mật tới lịch để ứng dụng lịch khác theo dõi. Tắt: các liên kết đã có ngừng hoạt động.",
         "calendar_publishing_details": "Lịch công khai được hiện tiêu đề, địa điểm và ghi chú. Tắt: chỉ hiện thời gian bận, kể cả với liên kết đã có."
@@ -2694,6 +2696,12 @@
         "other": "Thư này dùng dạng S/MIME không mở được."
       }
     }
+  },
+  "survey": {
+    "question": "Bạn có muốn giới thiệu BlueMail cho đồng nghiệp không?",
+    "scale": "0: không hề, 10: chắc chắn. Câu trả lời chỉ được đếm, không kèm tên bạn.",
+    "score": "{n} trên 10",
+    "thanks": "Cảm ơn bạn đã trả lời."
   },
   "feedback": {
     "title": "Gửi góp ý",

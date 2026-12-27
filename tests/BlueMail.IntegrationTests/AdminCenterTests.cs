@@ -501,7 +501,7 @@ public sealed class AdminCenterTests(StackFixture stack)
 
         center.DefaultRequestHeaders.AcceptLanguage.ParseAdd("vi");
         var list = (await Body(await center.GetAsync("/blueadmin/v1/reports"))).GetProperty("data").GetProperty("items");
-        list.EnumerateArray().Select(r => r.GetProperty("name").GetString()).Should().Equal("activeUsers", "mailActivity", "mailboxUsage", "emailApps", "adoption", "groupActivity");
+        list.EnumerateArray().Select(r => r.GetProperty("name").GetString()).Should().Equal("activeUsers", "mailActivity", "mailboxUsage", "emailApps", "adoption", "groupActivity", "nps");
         list[0].GetProperty("title").GetString().Should().Be("Người dùng thư hoạt động");
         list[0].GetProperty("periods").EnumerateArray().Select(p => p.GetString()).Should().Contain("D30");
 
@@ -936,6 +936,52 @@ public sealed class AdminCenterTests(StackFixture stack)
         var (sub, _, email) = NewPerson();
         using var reader = stack.BlueIdClient(stack.BlueId.AdminCenterUserToken(sub, tid, email, ["Mail.ComplianceReader"]));
         (await reader.GetAsync("/blueadmin/v1/settings")).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+    }
+
+    [Fact]
+    public async Task People_are_asked_once_in_90_days_whether_they_recommend_it_and_only_the_numbers_are_kept()
+    {
+        // P-MAIL-28, contract 10.5.
+        var (center, tenant, user, _, tid) = await TenantWithDomainAsync();
+        using var _c = center;
+        using var me = stack.BlueIdClient(stack.BlueId.UserToken(user.ToString(), tid, $"nps-{user.ToString()[..6]}@acme-center.test"));
+        await using var scope = stack.BlueIdApi.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<BlueMail.Infrastructure.Persistence.BlueMailDbContext>();
+        async Task<bool> Ask() => (await Body(await me.PostAsync("/api/v1/me/survey/ask", null))).GetProperty("data").GetProperty("ask").GetBoolean();
+        Task<HttpResponseMessage> Answer(int score) => me.PostAsync("/api/v1/me/survey", new StringContent($$"""{"score":{{score}}}""", System.Text.Encoding.UTF8, "application/json"));
+        Task<int> Sql(FormattableString sql) => Microsoft.EntityFrameworkCore.RelationalDatabaseFacadeExtensions.ExecuteSqlAsync(db.Database, sql);
+
+        (await Ask()).Should().BeFalse("not in the first days");
+        var early = await Answer(9);
+        early.StatusCode.Should().Be(HttpStatusCode.Conflict);
+        (await early.Content.ReadAsStringAsync()).Should().Contain("survey_not_asked");
+        await Sql($"INSERT INTO mail.user_activity_days (user_id, day, tenant_id, web, imap, smtp) VALUES ({user}, current_date - 15, {tenant}, true, false, false)");
+        var asked = await Task.WhenAll(Enumerable.Range(0, 6).Select(_ => Task.Run(Ask)));
+        asked.Count(a => a).Should().Be(1, "one question, however many tabs");
+
+        (await Answer(11)).StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        var answers = await Task.WhenAll(Enumerable.Range(0, 6).Select(_ => Task.Run(() => Answer(9))));
+        answers.Count(a => a.IsSuccessStatusCode).Should().Be(1, "one answer");
+        (await Ask()).Should().BeFalse();
+        await Sql($"UPDATE mail.survey_prompts SET asked_at = now() - interval '91 days' WHERE user_id = {user}");
+        (await Ask()).Should().BeTrue();
+
+        foreach (var (score, ago) in new[] { (10, 1), (8, 1), (6, 1), (0, 1), (7, 3), (9, 8) })
+        {
+            await Sql($"INSERT INTO admin.survey_answers (id, tenant_id, day, score) VALUES ({Guid.NewGuid()}, {tenant}, (now() AT TIME ZONE 'UTC')::date - {ago}, {score})");
+        }
+
+        var rows = (await Body(await center.GetAsync("/blueadmin/v1/reports/nps?period=D7"))).GetProperty("data").GetProperty("rows").EnumerateArray()
+            .Select(r => (r.GetProperty("topic").ValueKind, r.GetProperty("promoters").GetInt32(), r.GetProperty("passives").GetInt32(), r.GetProperty("detractors").GetInt32()));
+        rows.Should().Equal((JsonValueKind.Null, 0, 1, 0), (JsonValueKind.Null, 1, 1, 2));
+        (await center.GetAsync("/blueadmin/v1/reports/nps?period=D180")).StatusCode.Should().Be(HttpStatusCode.BadRequest);
+
+        // The organisation turns it off.
+        await Sql($"UPDATE mail.survey_prompts SET asked_at = now() - interval '91 days' WHERE user_id = {user}");
+        var patch = new HttpRequestMessage(HttpMethod.Patch, "/blueadmin/v1/settings") { Content = new StringContent("""{"values":{"npsSurvey":false}}""", System.Text.Encoding.UTF8, "application/json") };
+        patch.Headers.TryAddWithoutValidation("If-Match", (await Body(await center.GetAsync("/blueadmin/v1/settings"))).GetProperty("data").GetProperty("etag").GetString());
+        (await center.SendAsync(patch)).StatusCode.Should().Be(HttpStatusCode.OK);
+        (await Ask()).Should().BeFalse();
     }
 
     [Theory]

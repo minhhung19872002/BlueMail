@@ -34,6 +34,17 @@ public sealed class MeController(ISender mediator) : ControllerBase
     public async Task<ApiResponse<BlueMail.Application.Features.Me.SendFeedbackResult>> Feedback([FromBody] BlueMail.Application.Features.Me.SendFeedbackCommand body,
         CancellationToken ct) => ApiResponses.Ok(await mediator.Send(body, ct));
 
+    /// <summary>Whether to ask "would you recommend BlueMail?" now (P-MAIL-28). A yes is given once in 90 days.</summary>
+    [HttpPost("survey/ask")]
+    [SelfGuarded("About the caller only.")]
+    public async Task<ApiResponse<BlueMail.Application.Features.Me.SurveyAskDto>> AskSurvey(CancellationToken ct) =>
+        ApiResponses.Ok(await mediator.Send(new BlueMail.Application.Features.Me.AskSurveyCommand(), ct));
+
+    [HttpPost("survey")]
+    [SelfGuarded("The caller's own answer, kept without their name.")]
+    public async Task<ApiResponse<Unit>> AnswerSurvey([FromBody] BlueMail.Application.Features.Me.AnswerSurveyCommand body, CancellationToken ct) =>
+        ApiResponses.Ok(await mediator.Send(body, ct));
+
     /// <summary>The organisation's logo (branding <c>logoUrl</c>), fetched through SafeHttpFetcher: the page may load images only from itself.</summary>
     [HttpGet("brand-logo")]
     [SelfGuarded("The logo of the caller's own organisation only.")]

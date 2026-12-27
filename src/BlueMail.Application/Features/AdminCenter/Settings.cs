@@ -96,6 +96,7 @@ public static class CenterSettings
         (CalendarSharing, "enum", "security", ["security"], PolicyKeys.CalendarPublishing, null),
         ("offlineMail", "bool", "security", ["security"], PolicyKeys.OfflineMail, null),
         ("userFeedback", "bool", "security", null, PolicyKeys.UserFeedback, null),
+        ("npsSurvey", "bool", "security", null, PolicyKeys.NpsSurvey, null), // P-MAIL-28
         ("maxMessageSizeMb", "int", "limits", null, PolicyKeys.MaxMessageSizeMb, new() { ["min"] = 1, ["max"] = 1000 }),
         ("defaultQuotaBytes", "bytes", "newMailboxes", null, PolicyKeys.NewMailboxQuotaMb, new() { ["min"] = MinQuotaBytes, ["max"] = MaxQuotaBytes }),
         ("mailProgramsForNewUsers", "bool", "newMailboxes", null, PolicyKeys.NewMailboxMailPrograms, null),

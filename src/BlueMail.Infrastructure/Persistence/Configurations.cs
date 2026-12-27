@@ -1298,6 +1298,23 @@ internal sealed class UserActivityDayConfig : IEntityTypeConfiguration<BlueMail.
     }
 }
 
+internal sealed class SurveyConfig : IEntityTypeConfiguration<BlueMail.Domain.Admin.SurveyAnswer>, IEntityTypeConfiguration<BlueMail.Domain.Admin.SurveyPrompt>
+{
+    public void Configure(EntityTypeBuilder<BlueMail.Domain.Admin.SurveyAnswer> b)
+    {
+        b.ToTable("survey_answers", "admin", t => t.HasCheckConstraint("ck_survey_answers_score", "score BETWEEN 0 AND 10"));
+        b.Property(x => x.Id).ValueGeneratedNever();
+        b.HasIndex(x => new { x.TenantId, x.Day });
+    }
+
+    public void Configure(EntityTypeBuilder<BlueMail.Domain.Admin.SurveyPrompt> b)
+    {
+        b.ToTable("survey_prompts", "mail");
+        b.HasKey(x => x.UserId);
+        b.Property(x => x.UserId).ValueGeneratedNever();
+    }
+}
+
 internal sealed class ProductFeedbackConfig : IEntityTypeConfiguration<BlueMail.Domain.Admin.ProductFeedback>
 {
     public void Configure(EntityTypeBuilder<BlueMail.Domain.Admin.ProductFeedback> b)

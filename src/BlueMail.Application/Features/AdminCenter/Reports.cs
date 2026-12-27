@@ -29,6 +29,9 @@ public static class CenterReports
     /// <summary>Contract 10.3: the adoption score asks for the last 7 or 30 days only.</summary>
     public static readonly IReadOnlyList<string> AdoptionPeriods = ["D7", "D30"];
 
+    /// <summary>Contract 10.5.</summary>
+    public static readonly IReadOnlyList<string> SurveyPeriods = ["D7", "D30", "D90"];
+
     /// <summary>Name, kind, periods and columns (key, type, chart) of each report BlueMail offers.</summary>
     public static readonly IReadOnlyList<(string Name, string Kind, IReadOnlyList<string> Periods, (string Key, string Type, bool Chart)[] Columns)> All =
     [
@@ -43,6 +46,8 @@ public static class CenterReports
             ("lastActivityDate", "date", false)]), // the last of those days (P-MAIL-26)
         // Contract 10.6 (P-MAIL-27): mail to each collaboration group, a row also for one that got none.
         ("groupActivity", "PER_GROUP", Periods, [("group", "group", false), ("lastActivityDate", "date", false), ("mailReceived", "int", true)]),
+        // Contract 10.5 (P-MAIL-28): answers to "would you recommend BlueMail?", without names. BlueMail asks about no single part, so no topic.
+        ("nps", "DAILY", SurveyPeriods, [("date", "date", false), ("topic", "string", false), ("promoters", "int", true), ("passives", "int", true), ("detractors", "int", true)]),
     ];
 
     public static IReadOnlyList<CenterReportColumnDto> Columns(string name, CultureInfo c) =>
@@ -174,6 +179,19 @@ public sealed class GetCenterReportHandler(BlueMailDbContext db) : IRequestHandl
                     ["user"] = new CenterUserRefDto(r.BlueIdSub ?? r.Id.ToString(), r.DisplayName.Length > 0 ? r.DisplayName : r.PrimaryEmail, r.PrimaryEmail),
                     ["communication"] = r.Days, ["lastActivityDate"] = Date(DateOnly.FromDateTime(r.Last)),
                 })];
+                break;
+            }
+
+            case "nps":
+            {
+                // Days nobody answered are left out (contract 10.5).
+                rows = [.. (await db.SurveyAnswers.AsNoTracking().Where(a => a.Day >= from && a.Day <= to).GroupBy(a => a.Day).OrderBy(g => g.Key)
+                        .Select(g => new { Day = g.Key, Promoters = g.Count(a => a.Score >= 9), Passives = g.Count(a => a.Score == 7 || a.Score == 8), Detractors = g.Count(a => a.Score <= 6) })
+                        .ToListAsync(ct))
+                    .Select(d => (IReadOnlyDictionary<string, object?>)new Dictionary<string, object?>
+                    {
+                        ["date"] = Date(d.Day), ["topic"] = null, ["promoters"] = d.Promoters, ["passives"] = d.Passives, ["detractors"] = d.Detractors,
+                    })];
                 break;
             }
 

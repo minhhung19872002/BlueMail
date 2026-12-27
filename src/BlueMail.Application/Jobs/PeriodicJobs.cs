@@ -499,6 +499,8 @@ public sealed class PeriodicJobs(IServiceScopeFactory scopes, ILogger<PeriodicJo
               LIMIT 5000)
             """);
 
+        await CleanAsync($"DELETE FROM admin.survey_answers WHERE day < {activity}"); // the report goes back 90 days
+
         // Quarantine (BUG-260): mail nobody decided on is deleted after QuarantineDays, its content collected a week later (BlobRefs);
         // a decided row (a stranger's subject and address, the recipients) goes with the mail log.
         var undecided = DateTimeOffset.UtcNow.AddDays(-QuarantineDays);

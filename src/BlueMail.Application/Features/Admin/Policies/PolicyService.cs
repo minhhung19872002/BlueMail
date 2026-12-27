@@ -26,6 +26,7 @@ public static class PolicyKeys
     public const string Smime = "smime";
     public const string SmimeTrustedRoots = "smime_trusted_roots";
     public const string UserFeedback = "user_feedback";
+    public const string NpsSurvey = "nps_survey";
     public const string CalendarPublishing = "calendar_publishing";
     public const string CalendarPublishingDetails = "calendar_publishing_details";
 
@@ -44,6 +45,7 @@ public static class PolicyKeys
         new(Smime, "bool", true),
         new(SmimeTrustedRoots, "text", ""),
         new(UserFeedback, "bool", true),
+        new(NpsSurvey, "bool", true),
         // Publishing a calendar to anyone with the link: free/busy only unless the organisation allows details (as Microsoft 365, BUG-345).
         new(CalendarPublishing, "bool", true),
         new(CalendarPublishingDetails, "bool", false),

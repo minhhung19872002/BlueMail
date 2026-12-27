@@ -317,6 +317,8 @@ body { background: var(--bm-bg); color: var(--bm-text); }
 .bm-vacation-banner { margin: 8px 8px 0; }
 .bm-org-message { margin: 8px 8px 0; }
 .bm-org-message .ant-alert-description { white-space: pre-line; overflow-wrap: anywhere; }
+.bm-survey { display: flex; flex-wrap: wrap; gap: 4px; margin-block: 4px; }
+.bm-survey .ant-btn { min-inline-size: 40px; padding-inline: 8px; }
 @media (max-width: 767px) {
   .bm-search { margin-inline: 4px; min-width: 0; }
   .bm-brand { display: none; }
