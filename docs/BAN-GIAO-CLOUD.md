@@ -2,11 +2,13 @@
 
 Đọc trước: `CLAUDE.md`, `docs/08-so-loi.md` (sổ lỗi), `docs/17-tien-do.md` (tiến độ và các việc thiết kế còn mở).
 
-## Trạng thái
-- **Production:** mã đến BUG-1027 (`36bd28d2`), triển khai ngày 2026-12-27 (docs/14).
-- **`main`:** BUG-758 đến BUG-1013: web và toàn bộ phần sửa máy chủ (danh sách ở `docs/18-sua-may-chu-cloud.md`). Chủ dự án quyết định gộp phần máy chủ
-  **trước khi kiểm với gói `BlueID.AspNetCore` thật**: làm xong các bước 1 đến 3 ở mục "Việc tiếp theo" rồi mới triển khai. Số lỗi kế tiếp: BUG-1014.
-- `wip/cloud-mail-libs` và `wip/cloud-handoff`: đã nằm trong `main`; không dùng nữa.
+## Trạng thái (2026-12-28, tạm dừng theo lời Hung)
+- **Production:** `e865afdd` (mã đến BUG-1045), triển khai ngày 2026-12-28 (docs/14). Bản trước: `36bd28d2`. Chưa đăng nhập thử bằng tài khoản thật, chưa tạo thử phòng họp hay hộp thư chung ở đó.
+- **`main`:** trùng mã với production; sau đó chỉ có tài liệu. Số lỗi kế tiếp: BUG-1046.
+- **Không có phần dở nào ngoài `main`.** `wip/cloud-mail-libs` đã nằm trong `main`. `wip/cloud-handoff` còn một commit cũ ghi "WIP" (BUG-758, BUG-759); bản hoàn chỉnh của hai lỗi này đã ở `main`, đừng gộp nhánh đó.
+- **Phép thử của `e865afdd` trên GitHub:** đơn vị 2035/2035, tích hợp 677/677, web 493/493.
+- **Chưa chạy lại cho `e865afdd`** (lần cuối ở `523237c4` hoặc ngay trước đó): interop 68/68, phase 3, 6, 7, 11, 12, imaptest 0/460, e2e 34 trong 37 tệp. Chưa chạy: e2e `drive`, `office-view`, `migration-real`.
+- **Để sau:** P-MAIL-29 (chờ BlueMail có tính năng dùng thử, docs/15). So sánh với Outlook (docs/11) không còn dòng nào ghi thiếu.
 
 ## Kết quả thử trên máy cloud
 Máy cloud không có `GITHUB_PACKAGES_TOKEN`. Phần máy chủ build và thử với một gói BlueID thay thế tạm, không có trong repo.
@@ -65,7 +67,8 @@ e2e đủ bộ chạy trước BUG-1025..1027: 188 đạt, 64 bỏ qua, 2 đỏ;
 - Cảnh báo "tên miền hỏng" không tới ai từ khi đăng nhập bằng BlueID: ghi nhớ quyền quản trị lúc đăng nhập (đề xuất), hay xin danh sách từ BlueID.
 - Hỏi trước khi đóng hộp thoại còn chữ chưa lưu (đề xuất: có). Máy nhận hỏng TLS thì gửi không mã hoá (đề xuất: không). Báo người gửi khi địa chỉ nhận đang bị chặn gửi (đề xuất: có). Máy nhận từ chối ngay lời chào thì thử máy kế (đề xuất: có).
 - Đã làm theo đề xuất, bạn đảo lại được: thư tự gửi cho mình từ Outlook vào Hộp thư đến; chuyển tiếp không giữ bản sao vẫn trả lời tự động.
-- Sao lưu trên VM: chỉ có một bản, ngày 2026-12-16. Cần quyết định chạy ngay, đặt lịch hằng ngày và nơi giữ bản ngoài VM.
+- Sao lưu trên VM: mới chỉ có các bản chạy tay (mới nhất ngày 2026-12-28, trước khi triển khai). Cần quyết định lịch hằng ngày và nơi giữ bản ngoài VM.
+- Câu hỏi khảo sát "có giới thiệu BlueMail không" đang bật theo mặc định (chính sách `nps_survey`): giữ hay tắt.
 - `mail.bluestar.com.vn`: bản ghi TXT xác minh ở BlueID; sau đó mới lấy được khoá công khai DKIM để tạo bản ghi. PTR và các cổng thư vào do nhà mạng.
 - Có chặn tệp `.library-ms`, `.search-ms`, `.appref-ms`, `.rdp` không (đề xuất: có); có báo người tổ chức khi lời mời bị từ chối nhận không (đề xuất: có).
 - P10-18 (thử chuyển thư từ tenant thật): cần người có quyền tự đăng nhập và xác thực MFA.
