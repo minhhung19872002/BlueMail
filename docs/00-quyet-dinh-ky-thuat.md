@@ -824,3 +824,15 @@ phụ, thành viên bên ngoài như mọi nhóm) và có thêm một hộp thư
 - BlueID xoá nhóm (còn khôi phục được): khoá hộp thư, giữ thư, địa chỉ được trả lại. Khôi phục: mở lại đúng hộp thư đó. Xoá hẳn: xoá thư
   theo cách của D40, lệnh giữ pháp lý vẫn giữ phần của nó.
 - Nhóm loại này đã chép trước bản này bị coi là danh sách phân phối; bước nâng cấp cho mỗi tổ chức đọc lại toàn bộ nhóm một lần.
+
+## D56. Bốn câu hỏi còn mở: làm như Microsoft (2026-12-31)
+
+Chủ dự án trả lời "làm như MS" cho các câu hỏi trong bản bàn giao. Đối chiếu tài liệu Microsoft ngày 2026-12-31:
+
+- **Đuôi tệp bị chặn:** thêm `.library-ms`, `.search-ms`, `.appref-ms` (đều có trong danh sách mặc định của Outlook, `Set-OwaMailboxPolicy -BlockedFileTypes`).
+  Không chặn `.rdp`: danh sách đó không có. Tổ chức muốn chặn thì thêm ở chính sách `blocked_extensions`. Danh sách của Outlook còn dài hơn của
+  BlueMail (`.py`, `.cer`, `.mdb`, `.theme`…), nhưng Outlook chỉ không cho mở tệp, còn BlueMail từ chối cả thư, nên không chép nguyên danh sách.
+- **Khảo sát "có giới thiệu BlueMail không":** giữ bật. Chính sách khảo sát trong sản phẩm của Microsoft 365 cũng bật mặc định và quản trị viên tắt được.
+- **Lời mời họp không tới được khách:** người tổ chức nhận thư báo, như thư thường (đã có từ BUG-967).
+- **Sao lưu:** tự động, giữ trong hệ thống, như Microsoft 365 Backup. BlueMail chạy mỗi đêm và giữ 7 bản (Microsoft: 10 phút một lần, giữ một năm).
+  Bản sao nằm cùng máy chủ nên không chống được việc hỏng máy; nơi giữ bản thứ hai vẫn chờ chủ dự án.

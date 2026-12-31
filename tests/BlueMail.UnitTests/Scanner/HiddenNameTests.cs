@@ -10,6 +10,14 @@ public class HiddenNameTests
 {
     private static async Task<ScanResult> Scan(byte[] data, string name) => await new BlueMailScanner().ScanAsync(new MemoryStream(data), name);
 
+    [Theory] // Outlook's default list has the first three and not .rdp (docs/00 D56)
+    [InlineData("Shared.library-ms", ScanStatus.Malicious)]
+    [InlineData("Results.search-ms", ScanStatus.Malicious)]
+    [InlineData("Setup.appref-ms", ScanStatus.Malicious)]
+    [InlineData("server.rdp", ScanStatus.Clean)]
+    public async Task Windows_shortcut_files_are_blocked_as_in_Outlook(string name, ScanStatus expected) =>
+        (await Scan("full address:s:server"u8.ToArray(), name)).Status.Should().Be(expected);
+
     private static byte[] Rar4(ushort flags, byte[] name, int headerRest)
     {
         var rest = new byte[Math.Max(headerRest, 25 + name.Length)];

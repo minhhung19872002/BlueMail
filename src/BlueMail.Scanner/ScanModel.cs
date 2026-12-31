@@ -103,6 +103,7 @@ public sealed record ScannerPolicy
         "msi", "msix", "msixbundle", "msp", "mst", "nsh", "pif", "ps1", "ps1xml", "ps2", "psc1", "psm1", "reg", "scf", "scr",
         "sct", "shb", "sys", "vb", "vbe", "vbs", "vhd", "vhdx", "vxd", "wsc", "wsf", "wsh", "xll", "xlam", "docm", "dotm", "xlsm",
         "xltm", "pptm", "potm", "ppam", "sldm", "elf", "sh", "command", "app", "pkg", "deb", "rpm", "run", "url", "website", "settingcontent-ms",
+        "library-ms", "search-ms", "appref-ms", // as Outlook, which lets .rdp through (docs/00 D56)
     };
 
     /// <summary>Detected content types blocked whatever the name says.</summary>

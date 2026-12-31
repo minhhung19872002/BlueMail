@@ -20,6 +20,7 @@
 - Sau BUG-250..258: fuzz `smtp` 60 giây (seed 20261221), `imap` và `dkim` 90 giây (seed 20261222) sạch; interop DKIM với dkimpy 10/10.
 - Fuzz 17 đích × 240 giây với seed 20261221 sạch (2026-12-21, sau BUG-360..366, gồm MX đổi thứ tự feedback).
 - Fuzz 17 đích × 30 giây với seed 20261220 sạch (2026-12-20); e2e đủ bộ (trừ org-apps, migration-real) xanh ở 1366/375 px sau react-router 7.
+- Tệp `.library-ms`, `.search-ms`, `.appref-ms` bị chặn như Outlook; sao lưu bản thật chạy tự động mỗi đêm (docs/00 D56).
 - BUG-1046: người được tạo rồi bị xoá ở BlueID giữa hai lượt đồng bộ không còn nằm lại trong danh bạ và giữ địa chỉ thư.
 - BUG-1045: hộp thư dùng chung và phòng tạo ở BlueAdmin có ngay sau vài giây, không còn hiện là người chưa có giấy phép.
 - BUG-1044: hộp thoại mới mở không còn giật con trỏ khỏi ô người dùng đã bấm vào.
