@@ -6,9 +6,9 @@
 - **Production:** `e865afdd` (mã đến BUG-1045), triển khai ngày 2026-12-28 (docs/14). Bản trước: `36bd28d2`. Chưa đăng nhập thử bằng tài khoản thật, chưa tạo thử phòng họp hay hộp thư chung ở đó.
 - **`main`:** hơn production BUG-1046 và ba đuôi tệp bị chặn (D56), cùng ngày 2026-12-31, không có bước nâng cấp cơ sở dữ liệu. Chưa triển khai, chờ Hung. Số lỗi kế tiếp: BUG-1047.
 - **Không có phần dở nào ngoài `main`.** `wip/cloud-mail-libs` đã nằm trong `main`. `wip/cloud-handoff` còn một commit cũ ghi "WIP" (BUG-758, BUG-759); bản hoàn chỉnh của hai lỗi này đã ở `main`, đừng gộp nhánh đó.
-- **Phép thử của `e865afdd` trên GitHub:** đơn vị 2035/2035, tích hợp 677/677, web 493/493.
-- **Chạy lại cho mã này ngày 2026-12-31, trên container dựng mới:** phase 3, 6, 7, 11, 12 đạt (90 mục, 0 hỏng), imaptest 0/460 (phần mở rộng 8/374 như mức đã ghi), interop 68/68.
-- **E2e chưa chạy lại:** ngày 2026-12-31 máy thiếu RAM nên bị dừng ở tệp đầu tiên, chưa có kết quả nào. Lần cuối ở `523237c4` hoặc ngay trước đó, 34 trong 37 tệp; từ đó mã chỉ đổi hai tệp đồng bộ danh bạ (BUG-1045). Chưa chạy lần nào: e2e `drive`, `office-view`, `migration-real`.
+- **Phép thử trên GitHub của `37a3384b` (mã mới nhất):** đơn vị 2039/2039, tích hợp 678/678, web đạt; hai image đã dựng.
+- **Chạy trên máy ngày 2026-12-31 với mã `e865afdd`:** phase 3, 6, 7, 11, 12 đạt (90 mục, 0 hỏng), imaptest 0/460 (phần mở rộng 8/374 như mức đã ghi), interop 68/68, e2e đủ bộ trên máy tính và điện thoại 192 đạt, 0 đỏ, 67 bỏ qua.
+- **Chưa chạy lần nào:** e2e `drive`, `office-view`, `migration-real`. BUG-1046 đã thử với BlueID dev thật: người đã xoá rời danh bạ sau một, hai lượt đồng bộ.
 - **Để sau:** P-MAIL-29 (chờ BlueMail có tính năng dùng thử, docs/15). So sánh với Outlook (docs/11) không còn dòng nào ghi thiếu.
 
 ## Kết quả thử trên máy cloud
