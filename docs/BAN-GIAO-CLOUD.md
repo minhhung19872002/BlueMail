@@ -4,7 +4,7 @@
 
 ## Trạng thái (2026-12-31)
 - **Production:** `e865afdd` (mã đến BUG-1045), triển khai ngày 2026-12-28 (docs/14). Bản trước: `36bd28d2`. Chưa đăng nhập thử bằng tài khoản thật, chưa tạo thử phòng họp hay hộp thư chung ở đó.
-- **`main`:** trùng mã với production; sau đó chỉ có tài liệu. Số lỗi kế tiếp: BUG-1046.
+- **`main`:** hơn production một bản sửa: BUG-1046 (2026-12-31, không có bước nâng cấp cơ sở dữ liệu). Chưa triển khai, chờ Hung. Số lỗi kế tiếp: BUG-1047.
 - **Không có phần dở nào ngoài `main`.** `wip/cloud-mail-libs` đã nằm trong `main`. `wip/cloud-handoff` còn một commit cũ ghi "WIP" (BUG-758, BUG-759); bản hoàn chỉnh của hai lỗi này đã ở `main`, đừng gộp nhánh đó.
 - **Phép thử của `e865afdd` trên GitHub:** đơn vị 2035/2035, tích hợp 677/677, web 493/493.
 - **Chạy lại cho mã này ngày 2026-12-31, trên container dựng mới:** phase 3, 6, 7, 11, 12 đạt (90 mục, 0 hỏng), imaptest 0/460 (phần mở rộng 8/374 như mức đã ghi), interop 68/68.

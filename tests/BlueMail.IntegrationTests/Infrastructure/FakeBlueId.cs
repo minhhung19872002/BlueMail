@@ -51,6 +51,7 @@ public sealed class FakeBlueId : IAsyncDisposable
         _app.MapGet("/internal/v1/tenants", ListTenants);
         _app.MapGet("/directory/v1/domains", Domains);
         _app.MapGet("/directory/v1/users/delta", UsersDelta);
+        _app.MapGet("/directory/v1/users/{id}", OneUser);
         _app.MapGet("/directory/v1/groups/delta", GroupsDelta);
         _app.MapGet("/directory/v1/groups/{id}/transitiveMembers", TransitiveMembers);
         _app.MapGet("/directory/v1/orgUnits", OrgUnits);
@@ -681,7 +682,13 @@ public sealed class FakeBlueId : IAsyncDisposable
     /// The person is no longer listed at all, with no @removed: what a first round (no delta token) shows for someone deleted while the
     /// product's delta token had expired (contract 8.5, docs/13 R11).
     /// </summary>
-    public void ForgetUser(string tid, string sub) => _users.TryRemove((tid, sub), out _);
+    public void ForgetUser(string tid, string sub)
+    {
+        _users.TryRemove((tid, sub), out _);
+        _forgotten[(tid, sub)] = true;
+    }
+
+    private readonly ConcurrentDictionary<(string Tid, string Sub), bool> _forgotten = new();
 
     public void RemoveUser(string tid, string sub, bool hard = false) =>
         _users[(tid, sub)] = (Interlocked.Increment(ref _changeSeq), null, hard ? "hardDeleted" : "deleted");
@@ -725,6 +732,30 @@ public sealed class FakeBlueId : IAsyncDisposable
             : Results.Json(new { code = "forbidden" }, statusCode: 403);
 
     /// <summary>Contract 8.5: one page; deltaToken = the highest change seq seen; removed people carry @removed.</summary>
+    private static object UserJson(DirectoryUser u) => new
+    {
+        id = u.Sub, tenantId = u.Tid, userPrincipalName = u.Email, mail = u.Email, displayName = u.DisplayName,
+        addresses = new[] { new { address = u.Email, type = "PRIMARY" } }.Concat((u.Aliases ?? []).Select(a => new { address = a, type = "ALIAS" })),
+        accountType = u.AccountType, status = u.Status, accountEnabled = u.Status == "ACTIVE", licenses = u.Licenses,
+        locale = u.Locale, timeZone = u.TimeZone, orgUnitId = u.OrgUnitId, managerId = u.ManagerId,
+        resource = u.Resource is { } r ? new { kind = r.Kind, capacity = r.Capacity, location = r.Location } : null,
+    };
+
+    /// <summary>One person (contract 8.4). Someone who only signed in is not in this directory's list, but not deleted either: no answer about them.</summary>
+    private IResult OneUser(HttpRequest r, string id)
+    {
+        if (TokenTid(r) is not { } tid || !_tenants.ContainsKey(tid))
+        {
+            return Results.Json(new { code = "forbidden" }, statusCode: 403);
+        }
+
+        var known = _users.TryGetValue((tid, id), out var entry);
+        return known && entry.User is { } u ? Envelope(UserJson(u))
+            : known || _forgotten.ContainsKey((tid, id))
+                ? Results.Json(new { success = false, data = (object?)null, message = "", errors = new[] { new { code = "user_not_found", field = (string?)null } } }, statusCode: 404)
+                : Results.StatusCode(503);
+    }
+
     private IResult UsersDelta(HttpRequest r)
     {
         if (TokenTid(r) is not { } tid || !_tenants.ContainsKey(tid))
@@ -747,14 +778,7 @@ public sealed class FakeBlueId : IAsyncDisposable
 
         var changes = _users.Where(u => u.Key.Tid == tid && u.Value.Seq > since).OrderBy(u => u.Value.Seq).ToList();
         var items = changes.Select(c => c.Value.User is { } u
-            ? (object)new
-            {
-                id = u.Sub, tenantId = u.Tid, userPrincipalName = u.Email, mail = u.Email, displayName = u.DisplayName,
-                addresses = new[] { new { address = u.Email, type = "PRIMARY" } }.Concat((u.Aliases ?? []).Select(a => new { address = a, type = "ALIAS" })),
-                accountType = u.AccountType, status = u.Status, accountEnabled = u.Status == "ACTIVE", licenses = u.Licenses,
-                locale = u.Locale, timeZone = u.TimeZone, orgUnitId = u.OrgUnitId, managerId = u.ManagerId,
-                resource = u.Resource is { } r ? new { kind = r.Kind, capacity = r.Capacity, location = r.Location } : null,
-            }
+            ? UserJson(u)
             : new Dictionary<string, object> { ["id"] = c.Key.Sub, ["@removed"] = new { reason = c.Value.Removed } }).ToList();
         var max = changes.Count == 0 ? since : changes[^1].Value.Seq;
         return Envelope(new { items, deltaToken = max.ToString(System.Globalization.CultureInfo.InvariantCulture) });

@@ -436,6 +436,36 @@ public sealed class BlueIdDirectorySyncTests(StackFixture stack)
         (await Db(db => db.Mailboxes.IgnoreQueryFilters().CountAsync(m => m.OwnerId == box.Id && m.LockedAt == null))).Should().Be(1);
     }
 
+    [Fact] // BUG-1046: nothing in the delta says that they went, so they stayed active and kept their address
+    public async Task A_person_made_and_deleted_between_two_rounds_does_not_stay_in_the_copy()
+    {
+        var tid = Guid.NewGuid().ToString();
+        var domain = $"m{Guid.NewGuid():N}"[..12] + ".bid.test";
+        stack.BlueId.ServeTenant(tid, "Công ty Nhầm", domain);
+        await SyncAsync(tid);
+        var mistake = Person(tid, "nhan.vien", domain, []);
+        var signedIn = Person(tid, "dang.nhap", domain, []); // BlueID gives no answer about them: they stay
+        foreach (var p in new[] { mistake, signedIn })
+        {
+            await stack.PushBlueIdEventAsync(stack.BlueId.Set("user.created", "user", p.Sub, tid, new { upn = p.Email, mail = p.Email, displayName = p.DisplayName }));
+        }
+
+        stack.BlueId.ForgetUser(tid, mistake.Sub);
+        await stack.PushBlueIdEventAsync(stack.BlueId.Set("user.deleted", "user", mistake.Sub, tid, new { }));
+        var again = Person(tid, "nhan.vien", domain, ["mail.standard"]); // made once more, with the same address
+        stack.BlueId.PutUser(again);
+
+        await SyncAsync(tid);
+
+        (await Db(db => db.Users.IgnoreQueryFilters().SingleAsync(u => u.Id == BlueIdKeys.Of(mistake.Sub))))
+            .Should().Match<User>(u => u.DeletedAt != null && u.BlueIdAbsentSince != null && u.Status == UserStatus.Suspended);
+        (await Db(db => db.Users.IgnoreQueryFilters().SingleAsync(u => u.Id == BlueIdKeys.Of(again.Sub))))
+            .Should().Match<User>(u => u.DeletedAt == null && u.PrimaryEmail == again.Email && u.Status == UserStatus.Active);
+        (await Db(db => db.Mailboxes.IgnoreQueryFilters().AnyAsync(m => m.OwnerId == BlueIdKeys.Of(again.Sub)))).Should().BeTrue();
+        (await Db(db => db.Users.IgnoreQueryFilters().SingleAsync(u => u.Id == BlueIdKeys.Of(signedIn.Sub))))
+            .Should().Match<User>(u => u.DeletedAt == null && u.Status == UserStatus.Active);
+    }
+
     [Theory] // BUG-1045: the event made a person without a licence of it, and the mailbox waited for the periodic sync
     [InlineData("SHARED_MAILBOX")]
     [InlineData("ROOM")]

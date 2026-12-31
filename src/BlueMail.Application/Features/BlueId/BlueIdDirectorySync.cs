@@ -178,6 +178,7 @@ public sealed class BlueIdDirectorySync(BlueMailDbContext db, BlueIdDirectoryMir
                     continue;
                 }
 
+                removed += await CheckNeverListedAsync(tid, tenantId, state, listed, TakeAsync, ct); // before the second try: an address may be free now
                 waiting = await AgainAsync(state, waiting, TakeAsync, ct);
                 if (waiting.Count == 0) // else the next round lists them once more
                 {
@@ -742,6 +743,58 @@ public sealed class BlueIdDirectorySync(BlueMailDbContext db, BlueIdDirectoryMir
         if (count > 0)
         {
             log.LogInformation("BlueID tenant {TenantId}: {Count} people no longer listed in a full round, treated as deleted (data kept)", tenantId, count);
+        }
+
+        return count;
+    }
+
+    /// <summary>So many people are asked about one by one in a round; the others wait for the next.</summary>
+    private const int MaxNeverListed = 50;
+
+    /// <summary>
+    /// People of the copy no round has listed: someone made and deleted at BlueID between two rounds (this service was stopped, or it took
+    /// a minute) came with <c>user.created</c>, and the delta has nothing to say about them. They stayed active for ever and kept their
+    /// address from the next person who got it (BUG-1046). BlueID is asked about each: only its <c>user_not_found</c> (contract 8.1) sets
+    /// one aside, any other failure leaves them as they are. Returns how many were set aside.
+    /// </summary>
+    private async Task<int> CheckNeverListedAsync(string tid, Guid tenantId, BlueIdSyncState state, HashSet<Guid> listed, Func<JsonElement, Task> apply,
+        CancellationToken ct)
+    {
+        var people = await db.Users.IgnoreQueryFilters().AsNoTracking()
+            .Where(u => u.TenantId == tenantId && u.BlueIdSub != null && !u.BlueIdListed && u.DeletedAt == null && u.Status == UserStatus.Active && !listed.Contains(u.Id))
+            .OrderBy(u => u.CreatedAt).ThenBy(u => u.Id).Select(u => new { u.Id, Sub = u.BlueIdSub! }).Take(MaxNeverListed).ToListAsync(ct);
+        var gone = new List<Guid>();
+        var failed = new List<JsonElement>();
+        var errors = 0;
+        foreach (var person in people)
+        {
+            try
+            {
+                using var answer = await GetAsync(await TenantTokenAsync(tid, ct), "/directory/v1/users/" + Uri.EscapeDataString(person.Sub), ct);
+                var item = Data(answer.RootElement);
+                if (Str(item, "id") == person.Sub && !await TryAsync(state, item, failed, apply, ct))
+                {
+                    failed.Add(item.Clone());
+                }
+            }
+            catch (HttpRequestException e) when (e.StatusCode == HttpStatusCode.NotFound && e.Message.Contains("\"user_not_found\"", StringComparison.Ordinal))
+            {
+                gone.Add(person.Id);
+            }
+            catch (Exception e) when (e is HttpRequestException or JsonException || (e is OperationCanceledException && !ct.IsCancellationRequested))
+            {
+                log.LogWarning(e, "BlueID could not say whether user {Sub} still exists; the next round asks again", person.Sub);
+                if (++errors == 3)
+                {
+                    break; // BlueID is away
+                }
+            }
+        }
+
+        var count = await SetAsideAsync(tenantId, gone, ct);
+        if (count > 0)
+        {
+            log.LogInformation("BlueID tenant {TenantId}: {Count} people deleted before a round listed them, treated as deleted (data kept)", tenantId, count);
         }
 
         return count;
