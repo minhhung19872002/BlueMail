@@ -18,6 +18,8 @@
 - **Cập nhật lên `e865afdd` (đến BUG-1045) ngày 2026-12-28**, chủ sản phẩm đồng ý. Sao lưu ngay trước đó: `~/bluemail-backups/nightly/20261227T221333Z`
   (đọc lại được, 24 đối tượng S3). Ba bước nâng cấp đã chạy (`CollaborationGroups`, `Survey`, `AnswersAndKeptIndexes`); mọi dịch vụ khoẻ,
   web và `/health` trả 200, vẫn đủ 15 thư. Bản trước: `36bd28d2`. Khảo sát (`nps_survey`) để theo mặc định: bật.
+- **Cập nhật lên `37a3384b` (BUG-1046, D56) ngày 2026-12-31**, chủ sản phẩm đồng ý, và từ nay cho triển khai ngay mỗi thay đổi đã kiểm đạt, không hỏi lại. Sao lưu ngay trước
+  đó: `~/bluemail-backups/nightly/20261231T062451Z` (149 bảng đọc được). Không có bước nâng cấp cơ sở dữ liệu. Bản trước: `e865afdd`.
 
 Kế hoạch chuẩn bị (2026-12-06). Chủ sản phẩm chọn hai bước:
 
